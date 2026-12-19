@@ -211,7 +211,7 @@ export class World {
 
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.tiles.every((t) => t.dist > this.groundRadius || t.near.state === "ready");
+    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.groundRadius || t.near.state === "ready");
   }
 
   get position(): [number, number] {

@@ -167,7 +167,7 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "click to look · WASD move · E/Q up, down · Shift fast · G walk · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · [ ] time · P pause time";
 
   let last = performance.now();
   engine.runRenderLoop(() => {
