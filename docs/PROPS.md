@@ -205,6 +205,40 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 | `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk, drooping feathers. Fall back to `palm_canary`. |
 | `tree_young` | Any tree with a trunk under 3 inches | 3.5 m | 1.6 m | Thin stem tied to two wooden stakes, small light crown. |
 
+### How to draw them
+
+Built so far: `tree_plane`, `tree_ficus`, `palm_canary` (`blender/props/trees.py`, one GLB per kind, v0-v2 with three LODs each). The other 16 kinds have no model yet.
+**Call `setupTree(mesh)` from `src/props-dev/trees.ts` once for every mesh that `loadProps()` returns for a `tree_*` or `palm_*` kind, before its first frame.**
+It does the three things below and adds `TreePlugin` to the material (once per material).
+
+**Vertex colours are data, linear, not a colour:**
+
+| Channel | Meaning |
+| --- | --- |
+| R | sway: 0 at the foot of the trunk, 1 at the edge of the crown |
+| G | flutter of the leaf card: 0 on wood, up to 1 at the tip of a twig |
+| B | phase: random per main limb (per frond on palms). On LOD2 it marks the quad instead: 0, 1/4, 2/4, 3/4 |
+| A | crown occlusion: 1 = open sky, near 0 = deep inside the crown |
+
+1. `mesh.useVertexColors = false` and `mesh.hasVertexAlpha = false`. Babylon otherwise multiplies them into albedo and alpha: G is 0 on wood, so **trunks turn blue and
+   purple**, and the occlusion in A eats holes into the leaves' alpha test.
+2. `material.twoSidedLighting = false`. The normals of the leaf cards point out of the crown on both sides of a card; flipping them gives confetti.
+3. The plugin reads the `color` attribute itself: A darkens sky light fully and sunlight by half, R, G and B move the vertices. Set the exported `wind` object every frame:
+   `x`, `z` = direction times the sway at the crown's edge in metres, `flutter` in metres (about a quarter of that), `time` in seconds.
+   The shadow map does not see the wind; that would need a `ShadowDepthWrapper`.
+
+**Materials:** `bark_<kind>`, `leaves_<kind>`, `impostor_<kind>`. Leaves are alpha TEST (`alphaCutoff` in the GLB, 0.40-0.42; never blend them), double-sided. The colour under the alpha is filled in,
+and alpha has a soft edge below the cutoff where the ordinary box-filtered mips would thin the crown out: don't change the cutoff.
+**Translucency** is in the material (`KHR_materials_diffuse_transmission`, which Babylon loads as sub-surface translucency: factor, tint, the albedo as its colour) and as `translucency: {k, tint}` in the manifest;
+there is no texture for it.
+
+**LOD2** is an atlas of 8 views by 3 variants, albedo with alpha and normals in the plane of the picture. Column k shows the tree from the azimuth `k * 45` degrees, with the camera at local
+`(-sin a, 0, cos a)`; k = 0 looks at the front (+z). Row n (from the top) is variant n. The mesh has four one-sided quads that cross in the trunk and carry the views 0, 2, 4, 6.
+With the plugin, quad 0 turns about y to the camera and takes the nearest view (`u += k / 8`), the other quads collapse; views switch without a blend. Without the plugin the four fixed quads are drawn as they are.
+Impostors have their own shade in the albedo: `receiveShadows = false` and no shadow casting.
+
+**Distances:** `to` in the manifest's `lods`: LOD0 to 45 m, LOD1 to 120 m (palms 50 and 130), LOD2 beyond. Only the switches of `tree_plane` have been compared on screen, at 110 m.
+
 ## Parked cars
 
 `parked_car`: row `[x, y, z, heading, 1, variant, color, pitch, roll]`. Front of the car = +z, origin on the road under the centre of the

@@ -10,3 +10,4 @@
 | Facade textures: Bricks059, Bricks060, Bricks101, Bricks105, Concrete014, Concrete034, CorrugatedSteel005, Granite005B, Gravel043, Asphalt031, Plaster001, Plaster003, RoofingTiles014A, Travertine009, Wood049, WoodSiding011 | ambientCG.com | CC0 |
 | Shop sign lettering, drawn into a texture (the fonts themselves are not shipped): Abril Fatface, Alfa Slab One, Anton, Bebas Neue, Limelight, Lobster, Monoton, Pacifico, Poppins, Righteous, Rye, Staatliches | Google Fonts | SIL Open Font Licence |
 | Landmark textures (rock and concrete detail): Granite002B, Granite005B, Concrete034 | ambientCG.com | CC0 |
+| Tree bark: japanese_sycamore, fever_tree_bark (leaves, palm trunk and everything else on the trees are our own) | polyhaven.com | CC0 |
