@@ -92,6 +92,8 @@ export class Props {
 
   private resolve(kind: string, variant: number): string | null {
     const k = this.manifest.kinds;
+    // a species without a model yet borrows one of about its shape
+    if (kind.startsWith("tree_") && !(kind in k) && !(`${kind}.v0` in k)) kind = /ficus|magnolia|pitto|metros|olive|brisbane/.test(kind) ? "tree_ficus" : "tree_plane";
     return `${kind}.v${variant}` in k ? `${kind}.v${variant}` : kind in k ? kind : `${kind}.v0` in k ? `${kind}.v0` : null;
   }
 

@@ -23,7 +23,7 @@ import { Heights } from "../../core/heights";
 import { Post } from "../../core/post";
 import { Sky } from "../../core/sky";
 import { loadArray, loadSkyMap } from "../../core/textures";
-import { createGroundMaterial } from "../../world/groundMaterial";
+import { createGroundMaterial, GROUND_LAYERS } from "../../world/groundMaterial";
 import { World } from "../../world/world";
 import { createFacadeMaterial } from "../material";
 
@@ -59,7 +59,7 @@ async function start() {
     shadows.bias = 0.0012;
     shadows.normalBias = 0.02;
   }
-  const L = [0, 1, 2, 3, 4, 5, 6, 7, 8], dir = "assets/ground/";
+  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/";
   const [color, detail] = await Promise.all([
     loadArray(scene, "ground colour", 1024, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
     loadArray(scene, "ground detail", 1024, L.map((n) => `${dir}${n}_d.webp`)),
@@ -74,9 +74,9 @@ async function start() {
   water.metallic = 0;
   const paintM = (r: number, g: number, b: number) => { const m = new PBRMaterial("paint", scene); m.albedoColor = new Color3(r, g, b); m.roughness = 0.7; m.metallic = 0; m.zOffset = -2; return m; };
   const paint = { paint_white: paintM(0.62, 0.62, 0.6), paint_yellow: paintM(0.62, 0.4, 0.07), paint_red: paintM(0.29, 0.075, 0.06), paint_green: paintM(0.1, 0.3, 0.13), rail: paintM(0.3, 0.29, 0.27) };
-  const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial });
+  const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
-  const world = new World(scene, heights, { ground, water, facade, paint }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: water, facade, paint }, shadows);
   const post = params.has("nopost") ? null : new Post(scene, camera, env, sky);
   const probe = new EngineInstrumentation(engine);
   probe.captureGPUFrameTime = params.has("bench");

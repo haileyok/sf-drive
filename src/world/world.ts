@@ -22,6 +22,8 @@ interface Tile {
   dist: number;
   near: Level;
   marks: Level;
+  /** cracks, patches, lane tracks and tree beds */
+  wear: Level;
   far: Mesh | null;
   lod: [Level, Level, Level];
   shownLod: -1 | 0 | 1 | 2;
@@ -30,6 +32,7 @@ interface Tile {
 export interface WorldMaterials {
   ground: Material;
   water: Material;
+  wear: Material;
   facade: Material | null;
   paint: Record<string, Material>;
 }
@@ -39,6 +42,7 @@ export class World {
   readonly tiles: Tile[] = [];
   readonly pool = new TilePool();
   groundRadius = 620;
+  wearRadius = 340;
   lod0Radius = 230;
   lod1Radius = 1100;
   private readonly hillMaterial: StandardMaterial;
@@ -53,7 +57,7 @@ export class World {
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
-          near: none(), marks: none(), far: null, lod: [none(), none(), none()], shownLod: -1,
+          near: none(), marks: none(), wear: none(), far: null, lod: [none(), none(), none()], shownLod: -1,
         };
         t.far = this.makeFar(t);
         this.tiles.push(t);
@@ -173,9 +177,16 @@ export class World {
             const d = await this.pool.request({ type: "sfm", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
             return (d ?? []).filter((m) => m.material in this.mats.paint).map((m) => this.place(t, m, this.mats.paint[m.material], false));
           });
+        if (t.wear.state === "none" && t.dist < this.wearRadius)
+          void this.load(t, t.wear, async () => {
+            const d = await this.pool.request({ type: "ground", url: `data/wear/${t.id}.sfm` }, () => (t.dist < this.wearRadius ? t.dist + 20 : Infinity));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "wear" ? this.mats.wear : this.mats.ground, false));
+          });
+        if (t.wear.state === "ready" && t.dist > this.wearRadius + 120) this.drop(t.wear);
       } else if (t.dist > this.groundRadius + 200) {
         if (t.near.state === "ready") this.drop(t.near);
         if (t.marks.state === "ready") this.drop(t.marks);
+        if (t.wear.state === "ready") this.drop(t.wear);
       }
       if (this.mats.facade) {
         const want = this.wantLod(t);
@@ -200,6 +211,7 @@ export class World {
     const near = t.near.state === "ready" && t.near.meshes.length > 0;
     for (const m of t.near.meshes) m.setEnabled(near);
     for (const m of t.marks.meshes) m.setEnabled(near);
+    for (const m of t.wear.meshes) m.setEnabled(near);
     t.far?.setEnabled(!near);
     const want = this.wantLod(t);
     const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
@@ -211,7 +223,8 @@ export class World {
 
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.groundRadius || t.near.state === "ready");
+    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.groundRadius || t.near.state === "ready")
+      && this.tiles.every((t) => t.dist >= this.wearRadius || t.wear.state === "ready");
   }
 
   get position(): [number, number] {

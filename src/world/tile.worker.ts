@@ -2,7 +2,7 @@
 import { type MeshData, parseSfm } from "../core/sfm";
 
 const KIND: Record<string, number> = {
-  asphalt: 0, sidewalk: 1, sidewalk_brick: 2, curb: 3, lot: 4, grass: 5, dirt: 6, rock: 7, path: 8, structure: 9,
+  asphalt: 0, sidewalk: 1, sidewalk_brick: 2, curb: 3, lot: 4, grass: 5, dirt: 6, rock: 7, path: 8, structure: 9, patch: 11, tar: 12, bed: 13,
 };
 
 /** One mesh per tile: every ground material becomes a number per vertex. Water stays on its own. */

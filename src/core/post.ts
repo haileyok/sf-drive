@@ -78,7 +78,8 @@ export class Post {
     };
     this.meter = new LightMeter(scene, () => this.target.getInternalTexture());
     engine.onResizeObservable.add(() => this.resize());
-    scene.onBeforeCameraRenderObservable.add((c) => { if (c === camera) this.jitter(); });
+    // not earlier: the cascaded shadows recompute the camera's projection, which would undo the shift
+    scene.onBeforeDrawPhaseObservable.add(() => { if (scene.activeCamera === camera) this.jitter(); });
     scene.onAfterRenderObservable.add(() => this.render());
     this.update(0);
   }

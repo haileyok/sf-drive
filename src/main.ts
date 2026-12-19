@@ -22,11 +22,12 @@ import { cullCascades } from "./core/shadowCull";
 import { loadArray, loadSkyMap } from "./core/textures";
 import { createFacadeMaterial } from "./buildings/material";
 import { loadBackdrop } from "./world/backdrop";
-import { createGroundMaterial } from "./world/groundMaterial";
+import { createGroundMaterial, GROUND_LAYERS } from "./world/groundMaterial";
 import { Props } from "./world/props";
 import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
+import { createRoadWear } from "./world/roadWear";
 import { createWater } from "./world/water";
 import { World } from "./world/world";
 
@@ -77,15 +78,20 @@ async function start() {
   shadows.transparencyShadow = true;
   cullCascades(shadows);
 
-  const L = [0, 1, 2, 3, 4, 5, 6, 7, 8], dir = "assets/ground/";
+  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/";
+  const texels = Number(new URLSearchParams(location.search).get("tex") ?? 2048); // ?tex=1024 for small graphics cards
   const [color, detail] = await Promise.all([
-    loadArray(scene, "ground colour", 1024, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
-    loadArray(scene, "ground detail", 1024, L.map((n) => `${dir}${n}_d.webp`)),
+    loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
+    loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`)),
   ]);
   env.skyMap = await loadSkyMap(scene, heights);
   const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
+
+  const road = new Texture("data/roadmap.png", scene, true, false, Texture.BILINEAR_SAMPLINGMODE);
+  road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
+  road.gammaSpace = false;
 
   const flat = (name: string, c: Color3, rough: number, metal = 0) => {
     const m = new PBRMaterial(name, scene);
@@ -103,9 +109,9 @@ async function start() {
     rail: flat("rail", new Color3(0.36, 0.34, 0.32), 0.35, 1),
   };
   const water = createWater(scene, sky);
-  const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial });
+  const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
-  const world = new World(scene, heights, { ground, water, facade: createFacadeMaterial(scene, env, sky), paint }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), facade: createFacadeMaterial(scene, env, sky), paint }, shadows);
   const props = new Props(scene, env, shadows);
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);

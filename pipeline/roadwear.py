@@ -1,0 +1,396 @@
+"""How streets wear: age of the asphalt, tar seams and open cracks, utility patches, tracks and oil per lane, soil beds round trees.
+
+  python roadwear.py [--near x,z,r]      # needs the streets' data and GROUND's tiles; run again when the roads change
+
+Writes public/data/wear/{tile}.sfm with the materials
+  patch  uv = metres along and across, + 64 * tone (0..7) on v
+  tar    uv = metres along, -1..1 across; + 4 on v for an open crack
+  bed    uv = -1..1 inside the bed, up to 1.18 for its edge; + 4 * (edge + 5 * fill) on v; edge: none, concrete, brick, timber, steel;
+         fill: soil, mulch, gravel
+  wear   multiplies what is under it: uv = metres from the middle of the lane (+ 16 for parking), metres along;
+         color = age, how close to a stop line, seed, fade at the ends
+and public/data/roadmap.png (2 m grid over the core, row 0 = south, RGBA):
+  R  distance to the kerb, positive on the road: (R - 128) * 5 cm;  G  distance to the nearest building, 5 cm steps
+  B  age of the asphalt, 0 fresh .. 1 worn out;                     A  1 in the open street, 0 in junctions
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import defaultdict
+from functools import lru_cache
+
+import numpy as np
+import shapely
+from PIL import Image
+from scipy.spatial import cKDTree
+
+import sfm
+from common import CORE, OUT, TILE, tile_id, tiles
+from streets_base import base, log, masks, rnd
+from streets_cross import Aerial
+from streets_data import right_of, unit
+
+LIFT = {"patch": .006, "tar": .010, "wear": .012, "bed": .004}
+NEAR = None
+
+
+# ---------------------------------------------------------------- exact heights of GROUND's meshes
+
+@lru_cache(maxsize=400)
+def _faces(i, j):
+    """Triangles of the road and of the sidewalk in one tile: (tree, corners (n, 3, 3), is sidewalk)."""
+    T, W = [], []
+    f = OUT / "ground" / f"{tile_id(i, j)}.sfm"
+    for m in (sfm.read(f) if f.exists() else []):
+        if m["material"] in ("asphalt", "sidewalk", "sidewalk_brick"):
+            t = np.asarray(m["position"], float)[np.asarray(m["index"]).reshape(-1, 3)]
+            T.append(t + [i * TILE, 0, j * TILE])
+            W.append(np.full(len(t), m["material"] != "asphalt"))
+    if not T:
+        return None
+    T, W = np.concatenate(T), np.concatenate(W)
+    return shapely.STRtree(shapely.polygons(T[:, [0, 1, 2, 0]][:, :, [0, 2]])), T, W
+
+
+def surface(p, walk: bool):
+    """Heights and normals of the road (or sidewalk) mesh at points; NaN where there is none."""
+    p = np.asarray(p, float).reshape(-1, 2)
+    y, n = np.full(len(p), np.nan), np.zeros((len(p), 3))
+    ij = np.floor(p / TILE).astype(int)
+    for i, j in np.unique(ij, axis=0):
+        q = _faces(int(i), int(j))
+        if q is None:
+            continue
+        tree, T, W = q
+        at = np.where((ij == (i, j)).all(1))[0]
+        a, b = tree.query(shapely.points(p[at]), predicate="intersects")
+        ok = W[b] == walk
+        a, b = at[a[ok]], b[ok]
+        t = T[b]
+        nn = np.cross(t[:, 2] - t[:, 0], t[:, 1] - t[:, 0])
+        nn *= np.where(nn[:, 1] < 0, -1, 1)[:, None]
+        good = nn[:, 1] > 1e-7
+        a, t, nn = a[good], t[good], nn[good]
+        y[a] = t[:, 0, 1] - ((p[a, 0] - t[:, 0, 0]) * nn[:, 0] + (p[a, 1] - t[:, 0, 2]) * nn[:, 2]) / nn[:, 1]
+        n[a] = unit(nn)
+    return y, n
+
+
+# ---------------------------------------------------------------- age
+
+def ages(g) -> dict:
+    """edge id -> 0 (just paved) .. 1 (worn out), from how pale the asphalt is in the aerial photo, shadows left out."""
+    im, raw = Aerial(), {}
+    for e in g.edges:
+        L = e.line.len
+        if e.level != 0 or not e.onroad or L < 12 or e.width < 4:
+            continue
+        a, b = (e.trim[0], L - e.trim[1]) if L - sum(e.trim) > 8 else (L * .2, L * .8)
+        s, o = np.arange(a, b, .8), np.linspace(-.32, .32, 9) * e.width + e.shift
+        S, O = np.meshgrid(s, o)
+        c = im.rgb(*e.at(S.ravel(), O.ravel()).T)
+        c = c[~np.isnan(c[:, 0])]
+        if len(c) < 40:
+            continue
+        lin = (c / 255) ** 2.2
+        lum, blue = lin @ [.3, .6, .1], c[:, 2] / np.maximum(c[:, 0], 1)
+        lit = (lum > .035) & (blue < 1.12)
+        if lit.mean() > .2:
+            raw[e.id] = float(np.median(lum[lit]))
+    lo, hi = np.percentile(list(raw.values()), [6, 94])
+    log("asphalt: linear brightness from the air, 6th and 94th percentile", round(lo, 3), round(hi, 3), "blocks", len(raw), "of", len(g.edges))
+    return {e.id: float(np.clip((raw[e.id] - lo) / (hi - lo), 0, 1)) if e.id in raw else .25 + .6 * rnd("age", e.id) for e in g.edges}
+
+
+def roadmap(g, age):
+    x0, z0, x1, z1 = CORE
+    n = [int((x1 - x0) / 2), int((z1 - z0) / 2)]
+    X, Z = np.meshgrid(x0 + (np.arange(n[0]) + .5) * 2, z0 + (np.arange(n[1]) + .5) * 2)
+    x, z, m = X.ravel(), Z.ravel(), masks()
+    P, A = [], []
+    for e in g.edges:
+        if e.level == 0:
+            p = e.at(np.arange(.5, max(e.line.len, 1), 2.0), e.shift)
+            P.append(p)
+            A.append(np.full(len(p), age[e.id]))
+    deg = defaultdict(int)
+    for e in g.edges:
+        deg[e.a] += 1
+        deg[e.b] += 1
+    J = np.array([p for e in g.edges for n_, p in ((e.a, e.line.p[0]), (e.b, e.line.p[-1])) if deg[n_] >= 3])
+    c = np.c_[x, z]
+    near = cKDTree(np.concatenate(P)).query(c, workers=8)[1]
+    dj = cKDTree(J).query(c, workers=8)[0]
+    out = np.stack([128 + m.curb(x, z) / .05, m.bd[m.ij(x, z)] / .05, np.concatenate(A)[near] * 255, np.clip((dj - 9) / 14, 0, 1) * 255], -1)
+    f = OUT / "roadmap.tmp.png"
+    Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8).reshape(n[1], n[0], 4), "RGBA").save(f)
+    f.replace(OUT / "roadmap.png")
+
+
+# ---------------------------------------------------------------- shapes
+
+def cross2(a, b):
+    return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+
+class Sheet:
+    """Collects strips of quads; heights come from the road at the end, for all at once."""
+
+    def __init__(self):
+        self.parts = defaultdict(list)
+
+    def strip(self, mat, left, right, uv_l, uv_r, col=None):
+        n = len(left)
+        if n < 2:
+            return
+        p = np.empty((2 * n, 2))
+        p[0::2], p[1::2] = left, right
+        uv = np.empty((2 * n, 2))
+        uv[0::2], uv[1::2] = uv_l, uv_r
+        a = np.arange(n - 1) * 2
+        idx = np.concatenate([np.c_[a, a + 2, a + 3], np.c_[a, a + 3, a + 1]])
+        self.parts[mat].append((p, uv, None if col is None else np.repeat(col, 2, 0), idx))
+
+    def tiles(self):
+        out = defaultdict(list)
+        m = masks()
+        for mat, parts in self.parts.items():
+            at = np.cumsum([0] + [len(q[0]) for q in parts])
+            p, uv = (np.concatenate([q[k] for q in parts]) for k in (0, 1))
+            col = np.concatenate([q[2] for q in parts]) if parts[0][2] is not None else None
+            idx = np.concatenate([q[3] + a for q, a in zip(parts, at)])
+            y, nrm = surface(p, False)
+            ok = ~np.isnan(y) & (m.curb(p[:, 0], p[:, 1]) > (.02 if mat != "wear" else -.2))
+            idx = idx[ok[idx].all(1)]
+            t = p[idx]
+            flip = cross2(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) < 0
+            idx[flip] = idx[flip][:, ::-1]                           # counter-clockwise from above
+            key = np.floor(p[idx].mean(1) / TILE).astype(int)
+            o = np.lexsort((key[:, 1], key[:, 0]))
+            idx, key = idx[o], key[o]
+            cut = np.r_[0, np.where((np.diff(key, axis=0) != 0).any(1))[0] + 1, len(idx)]
+            for a, b in zip(cut[:-1], cut[1:]):
+                if a == b:
+                    continue
+                i, j = key[a]
+                v, inv = np.unique(idx[a:b], return_inverse=True)
+                q = {"name": mat, "material": mat, "position": np.c_[p[v, 0] - i * TILE, y[v] + LIFT[mat], p[v, 1] - j * TILE],
+                     "normal": nrm[v], "uv": uv[v], "index": inv.reshape(-1, 3)}
+                if col is not None:
+                    q["color"] = col[v]
+                out[int(i), int(j)].append(q)
+            log(mat, len(idx), "triangles")
+        return out
+
+
+def crack(S, rng, e, s0, o0, s1, o1, width, wander, opened, depth=0):
+    """A crack along an edge from (s0, o0) to (s1, o1), both in metres along and across it; it wanders, swells and may fork."""
+    L = float(np.hypot(s1 - s0, o1 - o0))
+    n = max(3, int(L / (.16 if opened else .22)) + 1)
+    t = np.linspace(0, 1, n)
+    off = np.zeros(n)
+    for k, amp in ((3, 1.0), (7, .45), (17, .2), (41, .09)):          # slow bends, then smaller ones
+        if n > k / 2:
+            off += np.interp(t * k * max(1, L / 9), np.arange(int(k * max(1, L / 9)) + 2), rng.normal(0, amp, int(k * max(1, L / 9)) + 2))
+    off = (off - off[0] * (1 - t) - off[-1] * t) * wander
+    d = np.array([s1 - s0, o1 - o0]) / max(L, 1e-6)
+    s, o = s0 + (s1 - s0) * t - d[1] * off, o0 + (o1 - o0) * t + d[0] * off
+    w = width * np.clip(1 + rng.normal(0, .22, n) + .5 * np.interp(t * 5, np.arange(7), rng.normal(0, .5, 7)), .35, 2.0) * np.minimum(1, np.minimum(t, 1 - t) * L / .5 + .15)
+    c = e.at(np.clip(s, 0, e.line.len), o)
+    r = right_of(unit(np.gradient(c, axis=0)))
+    a = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]
+    v = 4.0 if opened else 0.0
+    S.strip("tar", c - r * w[:, None] / 2, c + r * w[:, None] / 2, np.c_[a, np.full(n, v - 1)], np.c_[a, np.full(n, v + 1)])
+    if depth < 2:
+        for _ in range(rng.poisson(L / (7 if opened else 16))):
+            k = int(rng.integers(1, n - 1))
+            b = float(rng.uniform(.4, 1.0 + .25 * min(L, 8)))
+            h = np.arctan2(d[1], d[0]) + rng.choice([-1, 1]) * rng.uniform(.5, 1.3)
+            crack(S, rng, e, s[k], o[k], s[k] + np.cos(h) * b, o[k] + np.sin(h) * b, width * .75, wander * .6, opened, depth + 1)
+
+
+def patch(S, rng, e, s0, s1, o0, o1, sealed):
+    tone = int(rng.integers(0, 8))
+    n = max(2, int((s1 - s0) / 1.0) + 2)
+    m = max(2, int((o1 - o0) / 1.0) + 2)
+    s, oo = np.linspace(s0, s1, n), np.linspace(o0, o1, m)
+    # cut with a saw, so straight, but never quite square to the street
+    sk = rng.normal(0, .012)
+    for a, b in zip(oo[:-1], oo[1:]):
+        S.strip("patch", e.at(s + sk * a, np.full(n, a)), e.at(s + sk * b, np.full(n, b)), np.c_[s, np.full(n, a - o0 + 64 * tone + 1)], np.c_[s, np.full(n, b - o0 + 64 * tone + 1)])
+    if sealed:
+        for a, b, c, d in ((s0, o0, s1, o0), (s0, o1, s1, o1), (s0, o0, s0, o1), (s1, o0, s1, o1)):
+            crack(S, rng, e, a, b, c, d, .065, .006, False, 9)
+
+
+def streets(g, age):
+    S = Sheet()
+    for e in g.edges:
+        L = e.line.len
+        if e.level != 0 or not e.onroad or L < 6 or not e.lanes or e.width < 3:
+            continue
+        if NEAR is not None and np.hypot(*(e.at(L / 2) - NEAR[:2])) > NEAR[2] + L / 2:
+            continue
+        rng = np.random.default_rng([abs(int(e.id)) % 2 ** 32, 7])
+        a, lo, hi = age[e.id], e.shift - e.width / 2, e.shift + e.width / 2
+        s0, s1 = min(e.trim[0], L * .3), L - min(e.trim[1], L * .3)
+
+        # ---- tracks and oil, lane by lane
+        for k, ln in enumerate(e.lanes):
+            if ln.kind not in ("drive", "bus", "parking", "turn", "left", "right") or s1 - s0 < 4:
+                continue
+            park = ln.kind == "parking"
+            s = np.linspace(s0 - 3, s1 + 3, max(2, int((s1 - s0 + 6) / 2) + 1)).clip(0, L)
+            half = ln.width / 2
+            fade = np.clip(np.minimum(s - s[0], s[-1] - s) / 5, 0, 1)
+            end = s1 if ln.dir > 0 else s0
+            stop = np.clip(1 - np.abs(s - end) / 16, 0, 1) * (0 if park else 1)
+            col = np.c_[np.full(len(s), a), stop, np.full(len(s), rnd("lane", e.id, k)), fade]
+            u = 16.0 if park else 0.0
+            S.strip("wear", e.at(s, np.full(len(s), ln.offset - half)), e.at(s, np.full(len(s), ln.offset + half)),
+                    np.c_[np.full(len(s), u - half), s], np.c_[np.full(len(s), u + half), s], col)
+
+        # ---- cracks: tar where the city sealed them, open where it hasn't been yet
+        if a > .12 and s1 - s0 > 5:
+            sealer = rng.random() < .55
+            bad = np.clip((a - .12) / .7, 0, 1.2)
+            seams = sorted({round(ln.offset + ln.width / 2, 2) for ln in e.lanes[:-1]} | ({round(e.shift, 2)} if len(e.lanes) < 3 else set()))
+            for o in seams:                                         # where two passes of the paver met
+                if lo + .8 < o < hi - .8 and rng.random() < .35 + .6 * bad:
+                    x = s0 - rng.uniform(0, 6)
+                    while x < s1:
+                        run = rng.uniform(6, 45)
+                        opened = not sealer or rng.random() < .25
+                        o2 = o + rng.normal(0, .1)
+                        crack(S, rng, e, max(x, 0), o2, min(x + run, L), o2 + rng.normal(0, .12), .022 if opened else .07, .035, opened)
+                        x += run + rng.exponential(10 * (1.3 - min(bad, 1)))
+            x = s0 + rng.uniform(0, 12)
+            while x < s1:                                           # across the street, from the sun and the cold
+                o0, o1 = (lo, rng.uniform(e.shift - 1, hi)) if rng.random() < .5 else (rng.uniform(lo, e.shift + 1), hi)
+                opened = not sealer or rng.random() < .4
+                crack(S, rng, e, x, o0, x + rng.normal(0, .8), o1, .016 if opened else .06, .16, opened)
+                x += rng.exponential(5 + 34 * (1.1 - min(bad, 1.05)))
+            for _ in range(rng.poisson((s1 - s0) * bad * .06)):     # short ones anywhere
+                p, q, h, b = rng.uniform(s0, s1), rng.uniform(lo + .5, hi - .5), rng.uniform(0, np.pi), rng.uniform(.8, 4)
+                crack(S, rng, e, p, q, p + np.cos(h) * b, q + np.sin(h) * b, .014, .12, True)
+
+        # ---- where gas, water and cables were dug up
+        if s1 - s0 > 10 and e.cls != "service":
+            span = s1 - s0
+            for _ in range(rng.poisson(span / 100 * (.35 + .9 * a))):
+                w, b = rng.uniform(.6, 1.1), min(span, rng.uniform(8, 50))
+                p, q = rng.uniform(s0, s1 - b), rng.uniform(lo + 1, hi - 1 - w)
+                patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
+                for _ in range(rng.poisson(b / 14)):                # house connections off the trench
+                    c = p + rng.uniform(0, b - .8)
+                    side = rng.random() < .5
+                    patch(S, rng, e, c, c + rng.uniform(.5, .9), lo + .1 if side else q + w, q if side else hi - .1, rng.random() < .4)
+            for _ in range(rng.poisson(span / 100 * (.8 + 1.6 * a))):
+                b, w = rng.uniform(.8, 3.2), rng.uniform(.8, 2.4)
+                p, q = rng.uniform(s0, max(s0 + .1, s1 - b)), rng.uniform(lo + .3, max(lo + .4, hi - w - .3))
+                patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
+    return S.tiles()
+
+
+# ---------------------------------------------------------------- beds
+
+RING = np.array([-1.18, -1.15, -1.0, -.97, -.5, 0, .5, .97, 1.0, 1.15, 1.18])
+
+
+def beds():
+    """A hole in the pavement with soil for every tree that stands on a sidewalk."""
+    m, rows = masks(), []
+    for i, j in tiles():
+        f = OUT / "props" / f"{tile_id(i, j)}.json"
+        if not f.exists() or (NEAR is not None and np.hypot((i + .5) * TILE - NEAR[0], (j + .5) * TILE - NEAR[1]) > NEAR[2] + 180):
+            continue
+        for kind, q in json.loads(f.read_text()).items():
+            if kind.startswith(("tree_", "palm_")):
+                rows += [(r[0] + i * TILE, r[2] + j * TILE) for r in q]
+    c = np.array(rows)
+    on = ~np.isnan(surface(c, True)[0])
+    c = c[on]
+    gx, gz = m.grad(c[:, 0], c[:, 1], 1.0)
+    u = np.c_[gx, gz]                                                # across the sidewalk, towards the road
+    t = np.c_[gz, -gx]
+    room = -m.curb(c[:, 0], c[:, 1])                                 # to the kerb line
+    r = np.array([rnd("bed", *np.round(p, 1)) for p in c])
+    r2 = np.array([rnd("bed2", *np.round(p, 1)) for p in c])
+    half = np.minimum(np.array([.48, .55, .61, .61, .68, .76])[(r * 5.99).astype(int)] / 1.18 * 1.12, (room - .17) / 1.18)
+    good = half > .3
+    c, u, t, half, r, r2 = (v[good] for v in (c, u, t, half, r, r2))
+    along = half * (1 + .5 * (r2 > .8))                              # some are longer than wide
+    edge = np.searchsorted([.46, .62, .76, .86], r2 * .999)          # none, concrete, brick, timber, steel
+    fill = np.searchsorted([.55, .88], np.array([rnd("fill", *np.round(p, 1)) for p in c]))
+    K = len(RING)
+    A, B = np.meshgrid(RING, RING, indexing="ij")
+    A, B = A.ravel(), B.ravel()
+    lim = np.where(edge == 0, 1.0, 1.18)[:, None]                    # without an edging the pavement is simply cut
+    p, y, keep = np.zeros((len(c), K * K, 2)), np.zeros((len(c), K * K)), np.zeros(len(c), bool)
+    for shrink in (1, .8, .64, .5):                                  # the whole bed must lie on the sidewalk
+        at = np.where(~keep & (half * shrink > .24))[0]
+        a_, b_ = A[None].clip(-lim[at], lim[at]) * along[at, None] * shrink, B[None].clip(-lim[at], lim[at]) * half[at, None] * shrink
+        q = c[at, None] + u[at, None] * b_[..., None] + t[at, None] * a_[..., None]
+        yy = surface(q.reshape(-1, 2), True)[0].reshape(len(at), -1)
+        ok = ~np.isnan(yy).any(1)
+        p[at[ok]], y[at[ok]] = q[ok], yy[ok]
+        keep[at[ok]] = True
+    log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
+    p, y, edge, fill, r, c = (v[keep] for v in (p, y, edge, fill, r, c))
+    q = np.maximum(np.abs(A), np.abs(B))
+    rng = np.random.default_rng(5)
+    rim = np.array([.0, .045, .03, .06, .035])[edge][:, None]
+    mound = (.02 + .07 * r)[:, None] * (1 - np.minimum(q, 1) ** 2)[None] + rng.normal(0, .008, y.shape) * (q < .95)
+    h = np.where((q > 1.16) & (edge[:, None] > 0), .0, np.where(q > .98, rim, mound))
+    y = y + h + LIFT["bed"]
+    k = np.arange((K - 1) * K).reshape(K - 1, K)[:, :-1].ravel()
+    idx = np.concatenate([np.c_[k, k + K, k + K + 1], np.c_[k, k + K + 1, k + 1]])
+    v0 = np.stack([p[0, :, 0], p[0, :, 1]], -1)[idx]
+    if (cross2(v0[:, 1] - v0[:, 0], v0[:, 2] - v0[:, 0]) < 0).mean() > .5:
+        idx = idx[:, ::-1]
+    # smooth normals of the bed itself, per tile below, from its own triangles
+    out = defaultdict(list)
+    ij = np.floor(c / TILE).astype(int)
+    for i, j in np.unique(ij, axis=0):
+        at = np.where((ij == (i, j)).all(1))[0]
+        P = np.stack([p[at][..., 0] - i * TILE, y[at], p[at][..., 1] - j * TILE], -1)
+        tri = P[:, idx]
+        fn = np.cross(tri[:, :, 2] - tri[:, :, 0], tri[:, :, 1] - tri[:, :, 0])
+        N = np.zeros_like(P)
+        for a in range(3):
+            np.add.at(N, (slice(None), idx[:, a]), fn)
+        N *= np.where(N[..., 1:2] < 0, -1, 1)
+        uv = np.stack([np.broadcast_to(A, (len(at), K * K)), B[None] + 4 * (edge[at] + 5 * fill[at])[:, None]], -1)
+        out[int(i), int(j)].append({"name": "bed", "material": "bed", "position": P.reshape(-1, 3), "normal": unit(N.reshape(-1, 3)), "uv": uv.reshape(-1, 2),
+                                    "index": (idx[None] + (np.arange(len(at)) * K * K)[:, None, None]).reshape(-1, 3)})
+    return out
+
+
+def run():
+    global NEAR
+    if "--near" in sys.argv:
+        NEAR = np.array([float(v) for v in sys.argv[sys.argv.index("--near") + 1].split(",")])
+    g, _ = base()
+    age = ages(g)
+    for name in ("Hayes Street", "Steiner Street", "Grove Street", "Fulton Street"):
+        q = [round(age[e.id], 2) for e in g.edges if e.name == name and np.hypot(*(e.at(e.line.len / 2) - [-1540, -290])) < 200]
+        log("age", name, q)
+    roadmap(g, age)
+    a, b = streets(g, age), beds()
+    d = OUT / "wear"
+    d.mkdir(exist_ok=True)
+    size = 0
+    for i, j in tiles():
+        ms = a.get((i, j), []) + b.get((i, j), [])
+        if NEAR is not None and not ms:
+            continue
+        f = d / f"{tile_id(i, j)}.sfm"
+        sfm.write(f.with_suffix(".tmp"), ms)
+        f.with_suffix(".tmp").replace(f)
+        size += f.stat().st_size
+    log("wear", round(size / 1e6, 1), "MB")
+
+
+if __name__ == "__main__":
+    run()
