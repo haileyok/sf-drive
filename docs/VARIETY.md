@@ -27,6 +27,8 @@ A look counts only if you can tell it from its siblings at 10 m by its outline o
 | Roofs: vents, chimneys, tanks, air units, aerials, solar panels, skylights | 120 |
 | Doors, stairs, gates, awnings, shop signs, window interiors (facade kits) | 250 |
 
+Thousands of *kinds* of small things are a separate system: docs/ITEMS.md.
+
 ## Format (`public/assets/props/manifest.json`, extends PROPS in ARCHITECTURE.md)
 ```
 { "looks":     { "tree_ficus": 20 },               // the game picks v0..v19 itself; the variant in the tile files is ignored

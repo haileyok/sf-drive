@@ -280,7 +280,9 @@ def streets(g, age):
             span = s1 - s0
             for _ in range(rng.poisson(span / 100 * (.35 + .9 * a))):
                 w, b = rng.uniform(.6, 1.1), min(span, rng.uniform(8, 50))
-                p, q = rng.uniform(s0, s1 - b), rng.uniform(lo + 1, hi - 1 - w)
+                if e.width < w + 2.4:                               # an alley: no room for a trench along it
+                    continue
+                p, q = rng.uniform(s0, max(s0, s1 - b)), rng.uniform(lo + 1, hi - 1 - w)
                 patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
                 for _ in range(rng.poisson(b / 14)):                # house connections off the trench
                     c = p + rng.uniform(0, b - .8)
@@ -289,6 +291,8 @@ def streets(g, age):
             for _ in range(rng.poisson(span / 100 * (.8 + 1.6 * a))):
                 b, w = rng.uniform(.8, 3.2), rng.uniform(.8, 2.4)
                 p, q = rng.uniform(s0, max(s0 + .1, s1 - b)), rng.uniform(lo + .3, max(lo + .4, hi - w - .3))
+                if p + b > s1 or q + w > hi:
+                    continue
                 patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
     return S.tiles()
 
