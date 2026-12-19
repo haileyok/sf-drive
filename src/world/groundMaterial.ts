@@ -123,8 +123,8 @@ void sidewalkSurf(vec2 uv, vec2 p, float dist, vec4 road) {
   float speck = smoothstep(0.25, 0.75, noiseF(p * 0.019 + h2 * 0.35));
   float big = noiseF(p * 0.05 + 0.3), mid = noiseF(p * 0.23 + 0.7), fine = noiseF(p * 1.1);
   vec3 tint = mix(vec3(0.225, 0.208, 0.182), vec3(0.315, 0.300, 0.275), h2) * (0.90 + 0.20 * h1);
-  bool fresh = h3 > 0.972;                                   // a slab replaced not long ago
-  if (fresh) tint = vec3(0.41, 0.40, 0.375);
+  bool fresh = h3 > 0.986;                                   // a slab replaced not long ago
+  if (fresh) tint = vec3(0.355, 0.345, 0.32);
   vec3 c = tint * mix(a.c, a.c * grit.c, 0.55 * speck);
   // years of feet, rain and drips: blotches at three sizes, darker by the walls and the kerb
   float grime = smoothstep(0.30, 0.78, big * 0.45 + mid * 0.4 + fine * 0.15);
@@ -147,7 +147,7 @@ void sidewalkSurf(vec2 uv, vec2 p, float dist, vec4 road) {
   c = mix(c, mix(vec3(0.045, 0.041, 0.036), vec3(0.055, 0.070, 0.022), moss), j * 0.82);
   vec2 n = a.n * 0.7 + (vec2(h1, h4) - 0.5) * 0.03;
   // rounded shoulders of the joint
-  n += sign(f) * vec2(1.0 - smoothstep(hw.x, hw.x + 0.012, dj.x), 1.0 - smoothstep(hw.y, hw.y + 0.012, dj.y)) * 0.55 * (1.0 - smoothstep(0.003, 0.012, w));
+  n += sign(f) * vec2(1.0 - smoothstep(hw.x, hw.x + 0.012, dj.x), 1.0 - smoothstep(hw.y, hw.y + 0.012, dj.y)) * 0.28 * (1.0 - j) * (1.0 - smoothstep(0.002, 0.008, w));
 
   // one slab in nine is cracked: the crack is a real one, from the asphalt scan
   if (h4 > 0.89 && !fresh) {
@@ -244,7 +244,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       float lum = clamp(dot(air, vec3(0.3, 0.6, 0.1)) * 0.6, 0.08, 0.24);
       vec3 paved = con.c * lum * vec3(1.0, 0.95, 0.87) * (0.6 + 0.7 * m);
       // near a street an unbuilt strip is a front garden more often than not
-      float k = smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.35 * (1.0 - smoothstep(4.0, 9.0, -road.x)));
+      float k = smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.75 * (1.0 - smoothstep(6.0, 12.0, -road.x)));
       g_albedo = mix(paved, mix(brown, lush, 0.7), k); g_rough = 0.9; g_ao = 1.0;
       g_normal = vec3(mix(con.n * 0.5, g1.n, k).x, 0.0, mix(con.n * 0.5, g1.n, k).y);
     }
