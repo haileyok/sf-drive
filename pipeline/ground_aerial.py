@@ -1,6 +1,6 @@
 """NAIP aerial colour (public domain, USGS National Map): the core at 0.3 m and the backdrop at 10 m.
 
-  python ground_aerial.py        # fetch what is missing, write public/data/aerial.jpg
+  python ground_aerial.py        # fetch what is missing, write WORK/aerial_8192.jpg and public/data/aerial.jpg (4096 px)
 
 Raw chunks are cached in RAW/naip. WORK/aerial_core.npy is the core mosaic at 0.297 m/px, row 0 = south.
 """
@@ -85,9 +85,11 @@ def main():
     core = mosaic(core_jobs(), CHUNKS, PX)
     WORK.mkdir(parents=True, exist_ok=True)
     np.save(WORK / "aerial_core.npy", core)
-    im = Image.fromarray(core[::-1]).resize((8192, 8192), Image.LANCZOS)
+    big = Image.fromarray(core[::-1]).resize((8192, 8192), Image.LANCZOS)      # row 0 = north
+    big.save(WORK / "aerial_8192.jpg", quality=90, subsampling=0)
     OUT.mkdir(parents=True, exist_ok=True)
-    im.save(OUT / "aerial.jpg", quality=86, subsampling=2, progressive=True)  # row 0 = north
+    # 4096 px in the game: 8192 px would take about 360 MB of GPU memory
+    big.resize((4096, 4096), Image.LANCZOS).save(OUT / "aerial.jpg", quality=88, subsampling=2, progressive=True)
     print("aerial.jpg", (OUT / "aerial.jpg").stat().st_size / 1e6, "MB", file=sys.stderr)
 
 

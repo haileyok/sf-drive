@@ -14,8 +14,9 @@ stop sign when the data has one.
 `pipeline/common.py` is the source of truth. World = UTM 10N (EPSG:26910) minus (551424, 4181376), metres.
 `x` east, `z` north, `y` up (NAVD88). That is Babylon's default **left-handed** frame; do not flip.
 Headings: radians, 0 = +z (north), clockwise seen from above (so +x is pi/2); this is Babylon's `rotation.y`.
-Front faces: Babylon's default left-handed convention (clockwise as seen from outside). Check with
-back-face culling **on**.
+Front faces: Babylon's default left-handed convention: **counter-clockwise as seen from outside** (on the ground,
+seen from above with x right and z up; `CreateGround` does the same). Verified by rendering one triangle of each
+winding with back-face culling on. Check with back-face culling **on**.
 
 Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
 i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
@@ -66,7 +67,8 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   `curb`, `lot`, `grass`, `dirt`, `rock`, `path`, `water`, `structure` (elevated freeway decks and columns).
   Conforming to the hills, vertices no more than about 4 m apart on slopes, no cracks between tiles or
   materials, normals from the smooth surface. UVs are not needed: ground shaders use world x/z.
-- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 8192 px, for tinting grass, lots and roofs.
+- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
+  roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/backdrop.sfm` + texture: terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   with a hole for the core. Simple blocks for the city buildings outside the core come from BUILDINGS.
 
