@@ -6,6 +6,7 @@ crosswalk over leg n. A phase lists the groups that are green in it.
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from functools import cache
 
@@ -40,8 +41,9 @@ def signal_sites() -> list[dict]:
     """
     g, bands = base()
     ot, _ = osm_signals()
-    rows = [r for r in layer("signals") if r["g"] is not None and r.get("type") in ("SIGNAL", "FLASHER")]
-    # two cable car crossings are listed as flashers but have full signals in OSM and signal poles in the sign inventory
+    rows = [r for r in layer("signals") if r["g"] is not None and r.get("type") in ("SIGNAL", "FLASHER", "OTHER")]
+    # two cable car crossings and one in Mission Bay are listed as flasher or other, but OSM has full signals there and the
+    # sign inventory has signal poles
     rows = [r for r in rows if r["type"] == "SIGNAL" or ot.query(xz([r])[0])[0] < 12]
     q = xz(rows)
     keep = in_core(q, 60)
@@ -51,7 +53,8 @@ def signal_sites() -> list[dict]:
         if a.edge.cls != "service" and a.edge.level == 0 or a.edge.rank <= 1:
             by_cl[a.cluster].append(a)
     tr = tree_of(q)
-    named = [{norm_name(r.get(f"street{n}")) for n in (1, 2, 3, 4)} - {""} for r in rows]
+    named = [{norm_name(re.sub(r"\(.*?\)", "", r.get(f"street{n}") or "")) for n in (1, 2, 3, 4)} - {""} for r in rows]
+    same = lambda a, b: a == b or len(min(a, b, key=len)) > 5 and (a.startswith(b) or b.startswith(a))        # noqa: E731
     own, extra = defaultdict(list), defaultdict(list)
     for c, aps in by_cl.items():
         nn = np.array([g.node[n] for n in g.clusters[c]["nodes"]])
@@ -60,9 +63,9 @@ def signal_sites() -> list[dict]:
         best = None
         for i in {i for w in tr.query_ball_point(nn, 62) for i in w}:
             d = np.hypot(*(nn - q[i]).T).min()
-            sh = len(streets & named[i])
+            sh = sum(any(same(a, b) for b in named[i]) for a in streets)
             main = d < (13 if sh < 2 else 27)
-            also = lit < 14 and (sh >= 2 or sh == 1 and len(streets) == 1 and d < 36)
+            also = lit < 14 and (sh >= 2 or sh == 1 and d < 36 or not streets and d < 27)
             if (main or also) and (best is None or d < best[0]):
                 best = (d, i, main)
         if best:
@@ -261,7 +264,10 @@ def _timing(sites):
                 need.append(max(12.0, 6 + min(ph["clear"], 20) if ph["legs"] else 12.0))
                 want.append(sum(max(len(a.lanes), 1) * (1.4 if a.edge.rank <= 3 else 1.0) for a in ph["through"]))
         lost = len(s["phases"]) * (YELLOW + ALLRED)
-        while sum(need) + lost > C:
+        if sum(need) + lost > 90:          # many phases: shorter ones, never below 7 s
+            k = (90 - lost) / sum(need)
+            need = [max(7.0, n * k) for n in need]
+        while sum(need) + lost > C + 1e-6:
             C += 10
         spare = C - lost - sum(need)
         tw = sum(want)
@@ -536,6 +542,12 @@ def heads():
                 elif i is None and k is not None:
                     put(k, a.heading, "signal_head_12", 3.2, a.gid, "pole")
             nh = sum(1 for h in out[n0:] if h["group"] == a.gid)
+            if nh == 1:                     # the manual asks for two faces: use the near left corner
+                k = poles.take(a.pos(-0.7, -(lf + 0.8)), 4.5, 3.0, False) if not shared_l else poles.take(a.pos(-0.7, rt_ + 0.8), 6.0, 3.0, False)
+                last = poles.p[k] if k is not None else None
+                if last is not None and all(np.hypot(h["x"] - last[0], h["z"] - last[1]) > 1.2 for h in out[n0:]):
+                    put(k, a.heading, "signal_head_8", 2.95, a.gid, "pole")
+                    nh = 2
             if nh == 0:
                 # no sidewalk anywhere near: beside the lanes, rather than leave a signal that nobody can see
                 poles.p.append(a.pos(-0.7, rt_ + 0.6))
