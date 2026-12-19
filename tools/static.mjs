@@ -1,0 +1,60 @@
+// Serves files from disk with gzip and ETags. Used by the dev server (vite.config.ts) and by tools/serve.mjs.
+import { createReadStream, promises as fs } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
+  ".jpg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm",
+};
+const PACK = new Set([".sfm", ".bin", ".json", ".js", ".html", ".css", ".wasm", ".glb"]);
+const zip = promisify(gzip);
+const cache = new Map(); // etag -> gzipped bytes
+let held = 0;
+const MAX = 600e6;
+
+/** @returns (req, res, next) handler for files under `root`; calls next() when there's no such file. */
+export function files(root, { prefixes = null, spa = false } = {}) {
+  const base = resolve(root);
+  return async (req, res, next) => {
+    try {
+      if (req.method !== "GET" && req.method !== "HEAD") return next();
+      let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      if (prefixes && !prefixes.some((p) => path.startsWith(p))) return next();
+      if (path.endsWith("/")) path += "index.html";
+      const file = normalize(join(base, path));
+      if (!file.startsWith(base + sep)) return next();
+      const st = await fs.stat(file).catch(() => null);
+      if (!st?.isFile()) {
+        if (!prefixes && !spa) return next();
+        res.statusCode = 404;
+        return res.end("not found");
+      }
+      const ext = extname(file), tag = `"${file.length}-${st.size}-${Math.round(st.mtimeMs)}"`;
+      res.setHeader("Content-Type", TYPES[ext] ?? "application/octet-stream");
+      res.setHeader("ETag", tag);
+      res.setHeader("Cache-Control", "no-cache");
+      if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
+      if (PACK.has(ext) && st.size > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
+        const key = file + tag;
+        let z = cache.get(key);
+        if (!z) {
+          z = await zip(await fs.readFile(file), { level: 5 });
+          cache.set(key, z);
+          held += z.length;
+          for (const [k, v] of cache) { if (held <= MAX) break; cache.delete(k); held -= v.length; }
+        }
+        res.setHeader("Content-Encoding", "gzip");
+        res.setHeader("Vary", "Accept-Encoding");
+        res.setHeader("Content-Length", z.length);
+        return res.end(req.method === "HEAD" ? undefined : z);
+      }
+      res.setHeader("Content-Length", st.size);
+      if (req.method === "HEAD") return res.end();
+      createReadStream(file).on("error", next).pipe(res);
+    } catch (e) {
+      next(e);
+    }
+  };
+}

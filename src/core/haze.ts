@@ -6,6 +6,10 @@ import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPlugin
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
 import { SKY_LOOKUP_GLSL, type Sky } from "./sky";
+import { CITY_LIGHT_GLSL, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS, bindCityLight } from "../world/cityLight";
+
+/** Materials that call lampLight() and skyVisibility() themselves; all others get them here. */
+const OWN_LIGHT = /^(ground|facade)/;
 
 /** Air between the camera and a point: blue-ish distance haze plus the marine layer, coloured by the sky behind it. */
 export const HAZE_GLSL = /* glsl */ `
@@ -25,15 +29,21 @@ vec3 applyHaze(vec3 col, vec3 cam, vec3 p, sampler2D lut, vec4 light, vec4 air, 
 
 class HazeDefines {
   HAZE = false;
+  HAZE_LAMPS = false;
 }
 
 export class HazePlugin extends MaterialPluginBase {
+  private readonly lamps: boolean;
+
   constructor(material: Material, private readonly env: Env, private readonly sky: Sky) {
-    super(material, "Haze", 500, new HazeDefines() as unknown as Record<string, boolean>);
+    super(material, "Haze", 500, new HazeDefines() as unknown as Record<string, boolean>, false);
+    this.lamps = !OWN_LIGHT.test(material.name);
+    this._pluginManager._addPlugin(this);
     this._enable(true);
   }
   override prepareDefines(d: MaterialDefines): void {
     (d as unknown as HazeDefines).HAZE = true;
+    (d as unknown as HazeDefines).HAZE_LAMPS = this.lamps;
   }
   override getClassName(): string {
     return "HazePlugin";
@@ -43,11 +53,12 @@ export class HazePlugin extends MaterialPluginBase {
   }
   override getSamplers(s: string[]): void {
     s.push("hazeLut");
+    if (this.lamps) s.push(...CITY_LIGHT_SAMPLERS);
   }
   override getUniforms() {
     return {
-      ubo: [{ name: "hazeLight", size: 4, type: "vec4" }, { name: "hazeAir", size: 4, type: "vec4" }, { name: "hazeGlow", size: 3, type: "vec3" }],
-      fragment: "uniform vec4 hazeLight; uniform vec4 hazeAir; uniform vec3 hazeGlow;",
+      ubo: [{ name: "hazeLight", size: 4, type: "vec4" }, { name: "hazeAir", size: 4, type: "vec4" }, { name: "hazeGlow", size: 3, type: "vec3" }, ...(this.lamps ? CITY_LIGHT_UNIFORMS.ubo : [])],
+      fragment: `uniform vec4 hazeLight; uniform vec4 hazeAir; uniform vec3 hazeGlow; ${this.lamps ? CITY_LIGHT_UNIFORMS.fragment : ""}`,
     };
   }
   override bindForSubMesh(u: UniformBuffer, _scene: Scene): void {
@@ -56,11 +67,23 @@ export class HazePlugin extends MaterialPluginBase {
     u.updateFloat4("hazeAir", a[0], a[1], a[2], 0);
     u.updateFloat3("hazeGlow", this.sky.glow.r, this.sky.glow.g, this.sky.glow.b);
     u.setTexture("hazeLut", this.sky.lut);
+    if (this.lamps) bindCityLight(u, this.env);
   }
   override getCustomCode(type: string) {
     if (type !== "fragment") return null;
+    const lamps: Record<string, string> = this.lamps
+      ? {
+          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
+            float hz_vis = skyVisibility(vPositionW, normalW);
+            #ifdef REFLECTION
+            finalIrradiance *= hz_vis; finalRadianceScaled *= mix(hz_vis, 1.0, 0.35);
+            #endif
+            finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW);`,
+        }
+      : {};
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `uniform sampler2D hazeLut;\n${HAZE_GLSL}`,
+      ...lamps,
+      CUSTOM_FRAGMENT_DEFINITIONS: `uniform sampler2D hazeLut;\n${this.lamps ? CITY_LIGHT_GLSL : ""}\n${HAZE_GLSL}`,
       CUSTOM_FRAGMENT_BEFORE_FOG: "finalColor.rgb = applyHaze(finalColor.rgb, vEyePosition.xyz, vPositionW, hazeLut, hazeLight, hazeAir, hazeGlow);",
     };
   }

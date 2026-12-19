@@ -19,7 +19,13 @@ import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
 import { loadArray, loadSkyMap } from "./core/textures";
+import { loadBackdrop } from "./world/backdrop";
 import { createGroundMaterial } from "./world/groundMaterial";
+import { Props } from "./world/props";
+import { Roads } from "./world/roads";
+import { Signals } from "./world/signals";
+import { StreetLights } from "./world/streetLights";
+import { createWater } from "./world/water";
 import { World } from "./world/world";
 
 declare global {
@@ -93,11 +99,18 @@ async function start() {
     paint_green: flat("paint_green", new Color3(0.1, 0.3, 0.13), 0.85),
     rail: flat("rail", new Color3(0.36, 0.34, 0.32), 0.35, 1),
   };
-  const water = flat("water", new Color3(0.012, 0.03, 0.035), 0.12);
-  water.zOffset = 0;
+  const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial });
 
   const world = new World(scene, heights, { ground, water, facade: null, paint }, shadows);
+  const props = new Props(scene, env, shadows);
+  const signals = new Signals(props);
+  const lamps = new StreetLights(scene, env);
+  await props.init().catch((e) => console.warn("no props", e));
+  const roads = new Roads();
+  await Promise.all([signals.init(), lamps.init(), roads.init(), loadBackdrop(scene, water)]);
+  const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.warn("no lamp map"));
+  lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
 
   const q = new URLSearchParams(location.search);
@@ -123,7 +136,7 @@ async function start() {
     let ok = 0;
     while (ok < 12) {
       await new Promise((r) => requestAnimationFrame(r));
-      ok = world.settled && sky.ready && scene.isReady() ? ok + 1 : 0;
+      ok = world.settled && props.settled && sky.ready && scene.isReady() ? ok + 1 : 0;
     }
     $("load").style.opacity = "0";
     window.__ready = true;
@@ -137,7 +150,7 @@ async function start() {
     post.update(0);
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -160,16 +173,21 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
+    signals.update(dt);
+    props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
+    lamps.update(camera.position.x, camera.position.z);
     post.update(dt);
     scene.render();
     if (++frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
+      const at = roads.nearest(camera.position.x, camera.position.z);
+      $("place").textContent = at && at.dist < 25 ? at.edge.name : "";
       $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
       const s = [...times].sort((a, b) => a - b);
       window.__stats = {
         fps: Math.round(engine.getFps()), msMedian: +(s[s.length >> 1] ?? 0).toFixed(1), ms95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(1),
         draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, activeMeshes: scene.getActiveMeshes().length,
-        tris: Math.round(scene.getActiveIndices() / 3), exposure: +post.exposure.toFixed(3), errors: world.pool.errors.length,
+        tris: Math.round(scene.getActiveIndices() / 3), props: props.count, signals: signals.count, exposure: +post.exposure.toFixed(3), errors: world.pool.errors.length,
       };
     }
   });

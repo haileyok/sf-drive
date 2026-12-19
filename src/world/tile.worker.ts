@@ -45,7 +45,8 @@ let buildings: Promise<Build> | null = null;
 
 async function run(q: TileRequest): Promise<MeshData[]> {
   const r = await fetch(q.url);
-  if (r.status === 404 || !r.ok) return [];
+  if (r.status === 404) return []; // no such tile
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   if (q.type === "buildings") {
     const load = modules["../buildings/index.ts"];
     if (!load) return [];
@@ -54,7 +55,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
     return buildTile(await r.json(), q.lod);
   }
   const buf = await r.arrayBuffer();
-  if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) return []; // dev server fallback page
+  if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
   return q.type === "ground" ? mergeGround(meshes) : meshes.map(own);
 }

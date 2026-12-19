@@ -53,7 +53,8 @@ export class TilePool {
       if (low === Infinity) { job.done(null); continue; } // no longer wanted
       const id = this.next++;
       this.waiting.set(id, job.done);
-      this.idle.pop()!.postMessage({ ...job.q, id } as TileRequest);
+      // a worker resolves relative addresses against its own script, not the page
+      this.idle.pop()!.postMessage({ ...job.q, url: new URL(job.q.url, document.baseURI).href, id } as TileRequest);
     }
   }
 }

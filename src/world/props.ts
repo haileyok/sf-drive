@@ -1,0 +1,282 @@
+import "@babylonjs/core/Meshes/thinInstanceMesh";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Scene } from "@babylonjs/core/scene";
+import type { Env } from "../core/env";
+import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { InstanceGlowPlugin } from "./instanceGlow";
+
+const TILE = 256;
+/** x, y, z (world), heading, scale, variant, then whatever the kind adds. */
+export type Row = number[] & { extra?: unknown };
+type Rows = Record<string, (number | string)[][]>;
+
+/** How far away each family of things is still drawn, and where the coarse model takes over. */
+const RANGE: [RegExp, number, number][] = [
+  [/^tree_|^palm_/, 1400, 45],
+  [/^lamp_|^signal_(mast|pole|post)|^utility_pole|^muni_pole/, 700, 45],
+  [/^signal_head/, 500, 40],
+  [/^parked_car/, 420, 32],
+  [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
+  [/^sign$|^street_blade|^sign_post/, 190, 22],
+  [/./, 170, 18],
+];
+
+interface Bucket {
+  mesh: Mesh;
+  slot: string;
+  matrix: Float32Array;
+  color: Float32Array | null;
+  glow: Float32Array | null;
+  n: number;
+}
+interface Kind {
+  key: string;
+  prop: Prop;
+  range: number;
+  near: number;
+  lods: Bucket[][];
+}
+interface Placed {
+  key: string;
+  m: Float32Array; // 16
+  x: number; y: number; z: number;
+  tint: number;
+  glow: Float32Array | null; // one value per emissive slot, owned by whoever drives it
+}
+
+/** Emissive slots and the light they give when fully on (linear, scene units). */
+export const SLOTS: Record<string, [number, number, number]> = {
+  lens_red: [1.0, 0.035, 0.02], lens_yellow: [1.0, 0.42, 0.02], lens_green: [0.05, 1.0, 0.42],
+  ped_hand: [1.0, 0.24, 0.02], ped_walk: [0.9, 0.95, 1.0], ped_count: [1.0, 0.24, 0.02],
+  lamp_glow: [1.0, 0.86, 0.68], head_light: [1, 0.96, 0.9], tail_light: [1.0, 0.03, 0.02],
+};
+
+export class Props {
+  private manifest: Manifest = { kinds: {} };
+  private readonly kinds = new Map<string, Kind | "loading" | "missing">();
+  private readonly tiles = new Map<string, Placed[] | "loading">();
+  private readonly fixed: Placed[] = [];
+  private lx = 1e9;
+  private lz = 1e9;
+  private lyaw = 9;
+  private dirty = true;
+  private loads = 0;
+  radius = 700;
+  count = 0;
+
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
+
+  async init(): Promise<void> {
+    this.manifest = await loadManifest("assets/props/");
+  }
+
+  get settled(): boolean {
+    return this.loads === 0 && !this.dirty;
+  }
+
+  /** Things placed by code rather than by tile files (signal heads). Returns handles whose `glow` may be changed. */
+  addFixed(kind: string, variant: number, x: number, y: number, z: number, heading: number, glow: Float32Array | null): void {
+    const key = this.resolve(kind, variant);
+    if (!key) return;
+    this.fixed.push(this.make(key, x, y, z, heading, 1, 0, 0, -1, glow));
+    this.dirty = true;
+  }
+
+  private resolve(kind: string, variant: number): string | null {
+    const k = this.manifest.kinds;
+    return `${kind}.v${variant}` in k ? `${kind}.v${variant}` : kind in k ? kind : `${kind}.v0` in k ? `${kind}.v0` : null;
+  }
+
+  private make(key: string, x: number, y: number, z: number, h: number, s: number, pitch: number, roll: number, tint: number, glow: Float32Array | null): Placed {
+    // Babylon: rotation = (pitch, heading, roll) as yaw-pitch-roll, row vectors
+    const cy = Math.cos(h), sy = Math.sin(h), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+    const m = new Float32Array([
+      s * (cr * cy + sr * sp * sy), s * sr * cp, s * (-cr * sy + sr * sp * cy), 0,
+      s * (-sr * cy + cr * sp * sy), s * cr * cp, s * (sr * sy + cr * sp * cy), 0,
+      s * cp * sy, s * -sp, s * cp * cy, 0,
+      x, y, z, 1,
+    ]);
+    return { key, m, x, y, z, tint, glow };
+  }
+
+  private ensure(key: string): Kind | null {
+    const k = this.kinds.get(key);
+    if (k === "loading" || k === "missing") return null;
+    if (k) return k;
+    // everything in the same file comes along, so that it's fetched once
+    const glb = this.manifest.kinds[key].glb;
+    const names = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb);
+    for (const n of names) this.kinds.set(n, "loading");
+    this.loads++;
+    loadProps(this.scene, "assets/props/", this.manifest, names)
+      .then((map) => {
+        for (const [n, prop] of map) this.kinds.set(n, this.prepare(n, prop));
+      })
+      .catch((e) => {
+        console.error(`props ${glb}:`, e);
+        for (const n of names) this.kinds.set(n, "missing");
+      })
+      .finally(() => {
+        this.loads--;
+        this.dirty = true;
+      });
+    return null;
+  }
+
+  private prepare(key: string, prop: Prop): Kind {
+    const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/\.v\d+$/, "")))!;
+    const lods = prop.lods.map((meshes, l) =>
+      meshes.map((mesh): Bucket => {
+        const mat = mesh.material as PBRMaterial | null;
+        const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
+        const glows = slot in SLOTS;
+        if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
+          mat.emissiveColor = Color3.Black();
+          mat.emissiveTexture = null;
+          new InstanceGlowPlugin(mat, SLOTS[slot]);
+        }
+        if (mat) {
+          mat.maxSimultaneousLights = 4;
+          mat.zOffset = 0;
+        }
+        mesh.isPickable = false;
+        mesh.receiveShadows = true;
+        mesh.alwaysSelectAsActiveMesh = true;
+        mesh.doNotSyncBoundingInfo = true;
+        if (l <= 1 && !glows) this.shadows?.addShadowCaster(mesh, false);
+        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, n: 0 };
+      }),
+    );
+    return { key, prop, range, near, lods };
+  }
+
+  private async loadTile(id: string, i: number, j: number): Promise<void> {
+    this.tiles.set(id, "loading");
+    this.loads++;
+    const out: Placed[] = [];
+    try {
+      const r = await fetch(`data/props/${id}.json`);
+      if (r.ok && r.headers.get("content-type")?.includes("json")) {
+        const rows = (await r.json()) as Rows;
+        for (const [kind, list] of Object.entries(rows))
+          for (const q of list) {
+            const n = q as number[];
+            const key = this.resolve(kind, n[5] ?? 0);
+            if (!key) continue;
+            const car = kind === "parked_car" || kind === "scooter";
+            out.push(this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? n[6] : -1, kind.startsWith("lamp_") ? this.lampGlow : null));
+          }
+      }
+    } catch (e) {
+      console.error(`props tile ${id}:`, e);
+    }
+    this.tiles.set(id, out);
+    this.loads--;
+    this.dirty = true;
+  }
+
+  /** Shared by every street lamp. */
+  readonly lampGlow = new Float32Array([0]);
+  /** Call when a glow value changed. */
+  touch(): void {
+    this.dirty = true;
+  }
+
+  update(x: number, y: number, z: number, yaw: number, fov: number): void {
+    const lamp = Math.round(Math.min(1, Math.max(0, (this.env.night - 0.25) * 4)) * 20) / 20;
+    if (lamp !== this.lampGlow[0]) {
+      this.lampGlow[0] = lamp;
+      this.dirty = true;
+    }
+    const moved = Math.hypot(x - this.lx, z - this.lz);
+    let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
+    if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    if (!this.dirty && moved < 3 && turn < 0.12) return;
+    const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
+    for (let j = tj - R; j <= tj + R; j++)
+      for (let i = ti - R; i <= ti + R; i++) {
+        if (i < -10 || i > 8 || j < -9 || j > 9) continue;
+        const d = Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * TILE) - 128), Math.max(0, Math.abs(z - (j + 0.5) * TILE) - 128));
+        const id = `${i}_${j}`;
+        if (d < this.radius && !this.tiles.has(id)) void this.loadTile(id, i, j);
+      }
+    this.lx = x; this.lz = z; this.lyaw = yaw;
+    this.dirty = false;
+    this.fill(x, y, z, yaw, fov);
+  }
+
+  private fill(x: number, y: number, z: number, yaw: number, fov: number): void {
+    for (const k of this.kinds.values()) if (typeof k === "object") for (const l of k.lods) for (const b of l) b.n = 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
+    const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
+    let n = 0;
+    const put = (p: Placed) => {
+      const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
+      const known = this.kinds.get(p.key);
+      const range = typeof known === "object" ? known.range : 400;
+      if (d > range) return;
+      if (d > 70 && (dx * fx + dz * fz) / d < cut) return; // behind the camera, beyond the reach of its shadow
+      const k = typeof known === "object" ? known : this.ensure(p.key);
+      if (!k) return;
+      const top = k.lods.length - 1;
+      const l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
+      for (const b of k.lods[l]) {
+        if (b.n * 16 >= b.matrix.length) this.grow(b);
+        b.matrix.set(p.m, b.n * 16);
+        if (b.color) {
+          const c = p.tint < 0 ? 0xffffff : p.tint;
+          b.color[b.n * 4] = Math.pow(((c >> 16) & 255) / 255, 2.2);
+          b.color[b.n * 4 + 1] = Math.pow(((c >> 8) & 255) / 255, 2.2);
+          b.color[b.n * 4 + 2] = Math.pow((c & 255) / 255, 2.2);
+          b.color[b.n * 4 + 3] = 1;
+        }
+        if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : 0;
+        b.n++;
+      }
+      n++;
+    };
+    for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) put(p);
+    for (const p of this.fixed) put(p);
+    for (const k of this.kinds.values())
+      if (typeof k === "object")
+        for (const l of k.lods)
+          for (const b of l) {
+            if (b.n === 0) {
+              if (b.mesh.isEnabled(false)) b.mesh.setEnabled(false);
+              continue;
+            }
+            const have = (b.mesh as unknown as { __cap?: number }).__cap;
+            if (have !== b.matrix.length) {
+              b.mesh.thinInstanceSetBuffer("matrix", b.matrix, 16, false);
+              if (b.color) b.mesh.thinInstanceSetBuffer("color", b.color, 4, false);
+              if (b.glow) b.mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
+              (b.mesh as unknown as { __cap?: number }).__cap = b.matrix.length;
+            } else {
+              b.mesh.thinInstancePartialBufferUpdate("matrix", b.matrix.subarray(0, b.n * 16), 0);
+              if (b.color) b.mesh.thinInstancePartialBufferUpdate("color", b.color.subarray(0, b.n * 4), 0);
+              if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
+            }
+            b.mesh.thinInstanceCount = b.n;
+            if (!b.mesh.isEnabled(false)) b.mesh.setEnabled(true);
+          }
+    this.count = n;
+  }
+
+  private grow(b: Bucket): void {
+    const up = <T extends Float32Array>(a: T) => {
+      const c = new Float32Array(a.length * 2);
+      c.set(a);
+      return c as T;
+    };
+    b.matrix = up(b.matrix);
+    if (b.color) b.color = up(b.color);
+    if (b.glow) b.glow = up(b.glow);
+  }
+}
+
+/** Where each slot finds its value in a `glow` array of a signal head. */
+export const GLOW_INDEX: Record<string, number> = { lens_red: 0, lens_yellow: 1, lens_green: 2, ped_hand: 0, ped_walk: 1, ped_count: 2, lamp_glow: 0 };

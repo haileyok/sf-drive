@@ -35,7 +35,8 @@ try {
     if (m.type() === "error") bad = true;
   });
   page.on("pageerror", (e) => { bad = true; console.log("[pageerror]", e.stack ?? e.message); });
-  page.on("requestfailed", (r) => console.log("[request failed]", r.url(), r.failure()?.errorText));
+  let failed = 0;
+  page.on("requestfailed", (r) => { if (failed++ < 6) console.log("[request failed]", r.url(), r.failure()?.errorText); });
   // The first WebGL context of a fresh headless GPU process is always lost; spend it on a blank page.
   await page.goto("about:blank");
   await page.evaluate(async () => {
