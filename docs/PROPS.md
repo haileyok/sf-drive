@@ -1,7 +1,8 @@
 # Street props: kinds, models and columns
 
-STREETS places these (`pipeline/streets*.py`), PROPS models them (`public/assets/props/{kind}.glb`, plus
-`{kind}_lod1.glb`), the engine instances them. If you change a kind, change this file in the same commit.
+STREETS places these (`pipeline/streets*.py`), PROPS models them, the engine instances them. The models come as one GLB per
+family with `public/assets/props/manifest.json`; the format is in `docs/ARCHITECTURE.md` (PROPS). If you change a kind, change
+this file in the same commit.
 
 ## Rows
 
@@ -14,8 +15,8 @@ STREETS places these (`pipeline/streets*.py`), PROPS models them (`public/assets
   with heading `h` faces `(sin h, cos h)`. With +z to the front, +x is on the *left hand of someone looking at the
   front* (left-handed frame, seen from above: +z up the page, +x to the right).
 - `scale` is uniform. 1 unless a table says otherwise (trees).
-- `variant` is an integer; the tables say what it means. Where a variant changes the shape, the glb holds one
-  top-level node per variant, named `v0`, `v1`, ... A model with one shape needs no such nodes.
+- `variant` is an integer; the tables say what it means. Where a variant changes the shape, the manifest has one entry per
+  variant, `<kind>.v0`, `<kind>.v1`, ... A model with one shape is just `<kind>`.
 - `y` is the ground under the origin: the **top of the sidewalk** for things on sidewalks (road surface + 0.15), the
   road for things on the road. Poles and trees should run 0.3 m below the origin so that slopes show no gap.
 - Props stay upright on hills, except `parked_car`, which has pitch and roll columns.
@@ -32,7 +33,7 @@ the names given below, so the engine can drive them.
 | `signal_post` | The SF corner post: round steel, 114 mm (4.5 in) diameter, **3.4 m** tall, domed cap, cast base 0.35 m wide and 0.3 m high with four anchor bolts, galvanised grey (weathered, a few stickers up to 2 m). Front = the street it stands beside; no arm. |
 | `signal_pole` | Taller post, 150 mm at the base tapering to 110 mm, **5.5 m**, for heads mounted over parked trucks on wide streets. Same finish and base. |
 | `signal_mast` | Pole with mast arm: octagonal or round tapered steel, 250 mm at the base to 180 mm, **6.4 m** tall, arm leaving at **5.9 m** with a gentle rise, so the arm centre is at **6.1 m** at the tip. The arm runs along local **+x** (towards the middle of the road for a driver who looks at the front). Variant = arm length: `v0` 6 m, `v1` 9 m, `v2` 12 m. Base plate 0.5 m with bolts. |
-| `signal_mast_lamp` | The same with a street light above: pole **9.1 m**, a 2.4 m lamp arm along +x with one LED cobra head (lens at local x 2.5, y 9.0). Same variants. Lens material `lamp_lens`. |
+| `signal_mast_lamp` | The same with a street light above: pole **9.1 m**, a 2.4 m lamp arm along +x with one LED cobra head (lens at local x 2.5, y 9.0). Same variants. Lens material `lamp_glow`. |
 | `signal_cabinet` | Controller cabinet at one corner of each signalised intersection: aluminium (often painted dark green, or wrapped in art), 0.76 wide x 0.43 deep x 1.3 m high on a 0.15 m concrete plinth. Door = front. Variant 0 bare aluminium, 1 dark green, 2 art wrap. |
 
 Heads (*mounted*; not in the props files but rows of `signals.json` `heads`, same model rules; `kind` there is the
@@ -129,7 +130,7 @@ below that at all-way stops, and two `street_blade` near 3.4 and 3.62 m, at righ
 
 ## Street lamps
 
-`heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_lens` (emissive, driven by `night`).
+`heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
 "Lens" is the light's local position; `lamps.bin` uses the same numbers, so keep to them.
 
 | Kind | Real thing | Lens (x, y, z) |
@@ -207,7 +208,7 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 ## Parked cars
 
 `parked_car`: row `[x, y, z, heading, 1, variant, color, pitch, roll]`. Front of the car = +z, origin on the road under the centre of the
-car. `color` is an integer `0xRRGGBB` for the paint (material `car_paint`). `pitch` and `roll` in radians: rotate by
+car. `color` is an integer `0xRRGGBB` for the paint (material `paint`). `pitch` and `roll` in radians: rotate by
 `heading` (y), then `pitch` (x, positive = nose down), then `roll` (z), Babylon's `rotation = (pitch, heading, roll)`; they lay the car on the hill.
 
 | v | Body | Length x width x height |
