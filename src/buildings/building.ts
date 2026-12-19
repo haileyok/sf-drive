@@ -1,0 +1,167 @@
+import { type Wall, outline, simplify, wallLength } from "./outline";
+import { L, SASH, USE } from "./layers";
+import { type Scheme, rnd, roofMat, scheme } from "./palette";
+import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
+import { Frame, type Sink, type WinSpec } from "./sink";
+import type { Building, Lod, Part, Style } from "./types";
+
+/** Heights of the floors, common to all walls of a building. */
+export interface Levels {
+  /** pavement at the main front */
+  g: number;
+  /** floor levels; [0] is the first floor above the base or the ground floor itself */
+  floors: number[];
+  fh: number;
+  /** ground floor of shops, lobbies or garages: from g to floors[0] when there is a separate base */
+  base: number;
+}
+
+export interface Ctx {
+  s: Sink;
+  b: Building;
+  lod: Lod;
+  c: Scheme;
+  lv: Levels;
+  r: (k: number) => number;
+}
+
+/** Usual storey, height of the ground floor and what the cornice takes, in metres. */
+const STOREY: Record<Style, [number, number, number]> = {
+  victorian: [3.55, 2.6, 0.9], edwardian: [3.2, 2.7, 0.7], marina: [3.0, 2.6, 0.5], midcentury: [2.8, 2.6, 0.35], modern_res: [3.05, 3.4, 0.4],
+  apartment_old: [3.15, 3.5, 0.7], commercial_old: [3.8, 4.8, 1.0], warehouse: [4.2, 4.4, 0.6], storefront: [3.4, 4.3, 0.6], office_mid: [3.7, 5.0, 1.0],
+  tower_glass: [3.9, 6.5, 2.0], tower_stone: [3.7, 6.0, 1.5], civic: [4.6, 5.0, 1.2], church: [6, 0, 0], shed: [2.8, 0, 0.1],
+};
+
+export function levels(b: Building, top: number, g: number): Levels {
+  const [std, gf, cap] = STOREY[b.style] ?? STOREY.edwardian, H = top - g;
+  const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury";
+  let base = gf, n: number, fh: number;
+  if (b.style === "church" || b.style === "shed") { base = 0.15; n = Math.max(1, Math.round((H - cap) / std)); fh = (H - cap - base) / n; }
+  else if (H < base + std * 0.8 + cap * 0.5) {
+    // low: a single floor, raised a little for houses
+    base = res ? Math.min(1.1, Math.max(0.15, H - cap * 0.6 - 2.9)) : 0;
+    n = 1; fh = Math.max(2.4, H - cap * 0.6 - base);
+  } else {
+    n = Math.max(1, Math.round((H - cap - base) / std));
+    fh = (H - cap - base) / n;
+    if (res && fh > std + 0.25) { const k = Math.min(0.6, (fh - std) * n * 0.6); base += k; fh = (H - cap - base) / n; }
+    if (!res && fh > std + 0.3) { const k = Math.min(1.2, (fh - std) * n * 0.6); base += k; fh = (H - cap - base) / n; }
+    if (fh < std - 0.25) { const k = Math.min(0.5, (std - fh) * n * 0.6); base -= k; fh = (H - cap - base) / n; }
+  }
+  const floors: number[] = [];
+  for (let i = 0; i <= n; i++) floors.push(g + base + i * fh);
+  return { g, floors, fh, base };
+}
+
+const useOf = (b: Building) =>
+  b.use === "office" || b.use === "civic" || b.use === "school" || b.use === "hospital" || b.use === "industrial" ? USE.office : b.style === "church" ? USE.church : USE.home;
+
+const q = (v: number, step: number) => Math.round(v / step) * step;
+
+/** Window grid of a side or back wall, or of any wall seen from afar. */
+export function gridSpec(x: Ctx, len: number, fh: number, front: boolean): { spec: WinSpec; n: number } {
+  const { b, c, r } = x, st = b.style;
+  let step = 2.9, w = 0.95, h = 1.6, sill = 0.8, kind: number = SASH.hung, casing = 0.09, reveal = 0.07;
+  if (st === "victorian") { h = 2.0; w = 0.9; sill = 0.65; step = 2.6; }
+  else if (st === "midcentury" || st === "marina") { w = 1.5; h = 1.3; sill = 0.9; kind = SASH.slider; casing = 0; reveal = 0.06; step = 3.4; }
+  else if (st === "modern_res") { w = 1.7; h = 2.0; sill = 0.45; kind = SASH.casement; casing = 0; reveal = 0.1; step = 3.2; }
+  else if (st === "apartment_old") { w = 1.05; h = 1.65; step = 2.7; casing = 0.06; reveal = 0.12; }
+  else if (st === "commercial_old") { w = 1.5; h = 2.1; step = 2.7; casing = 0; reveal = 0.2; kind = SASH.hung; }
+  else if (st === "warehouse") { w = 2.5; h = 2.3; step = 4.2; sill = 1.1; casing = 0; reveal = 0.2; kind = SASH.industrial; }
+  else if (st === "storefront") { w = 1.3; h = 1.6; casing = 0; reveal = 0.12; step = 3.4; }
+  else if (st === "office_mid") { step = 3.0; w = 2.3; h = 1.9; sill = 0.95; casing = 0; reveal = 0.25; kind = SASH.punched; }
+  else if (st === "tower_glass") { step = 1.55; w = 1.5; h = fh - 1.0; sill = 0.85; casing = 0; reveal = 0; kind = SASH.curtain; }
+  else if (st === "tower_stone") { step = 2.4; w = 1.45; h = 2.1; sill = 0.8; casing = 0; reveal = 0.25; }
+  else if (st === "civic") { step = 3.6; w = 1.5; h = fh * 0.62; sill = 0.9; casing = 0.12; reveal = 0.25; }
+  else if (st === "church") { step = 4; w = 1.3; h = fh * 0.55; sill = 1.6; casing = 0.12; reveal = 0.25; kind = SASH.lancet + 16; }
+  if (!front && st !== "tower_glass" && st !== "office_mid" && st !== "tower_stone") step *= 1.25;
+  h = Math.min(h, fh - 0.7);
+  if (h < 0.5) h = 0.5;
+  sill = Math.min(sill, fh - h - 0.3);
+  const n = Math.max(1, Math.round(len / step)), cw = len / n;
+  w = Math.min(w, cw - (kind === SASH.curtain ? 0.05 : 0.3));
+  return {
+    n, spec: {
+      kind: kind | (front || kind === SASH.curtain || st === "office_mid" || st === "tower_stone" ? 0 : 32), use: useOf(b), cw, ch: fh, ww: q(Math.max(0.4, w), 0.025), wh: q(h, 0.025), sill: q(sill, 0.025),
+      casing: x.lod === 2 && casing > 0 ? casing : casing, reveal, seed: Math.floor(r(500) * 255), trim: c.trimRgb, sash: c.sash,
+    },
+  };
+}
+
+/** Cell sizes must survive the trip through a byte, or the windows drift along a long wall. */
+function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0: number, fh: number, g: { spec: WinSpec; n: number }): void {
+  const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40;
+  const pad = (len - cw * g.n) / 2;
+  const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+  if (pad > 0.004) { x.s.front(F, 0, pad, y0, y1); x.s.front(F, len - pad, len, y0, y1); }
+  // floors are drawn one by one because the rounded cell height would drift too
+  const n = Math.max(1, Math.round((y1 - floor0) / fh));
+  if (floor0 > y0) x.s.front(F, pad, len - pad, y0, floor0);
+  if (Math.abs(ch - fh) * n < 0.06) { x.s.window(F, spec, pad, len - pad, floor0, floor0 + ch * n, 0, pad, floor0); if (floor0 + ch * n < y1) x.s.front(F, pad, len - pad, floor0 + ch * n, y1); return; }
+  for (let i = 0; i < n; i++) {
+    const v = floor0 + i * fh, e = i === n - 1 ? y1 : v + fh;
+    x.s.window(F, { ...spec, seed: (spec.seed + i * 37) & 255 }, pad, len - pad, v, Math.min(e, v + ch), 0, pad, v);
+    if (e > v + ch) x.s.front(F, pad, len - pad, v + ch, e);
+  }
+}
+
+function plainWall(x: Ctx, w: Wall, bottom: number, top: (px: number, pz: number) => number, shape: RoofShape): void {
+  const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+  if (!shape.pitched) { x.s.front(F, 0, F.len, bottom, top(w.x0, w.z0), 0, 0.75, 1); return; }
+  const us = [0, F.len];
+  for (const f of shape.fold) { const a = f(w.x0, w.z0), b = f(w.x1, w.z1); if (a * b < 0) us.splice(1, 0, (F.len * a) / (a - b)); }
+  for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(F.x(us[i], 0), F.z(us[i], 0)), bottom, top(F.x(us[i + 1], 0), F.z(us[i + 1], 0)));
+}
+
+function buildPart(x: Ctx, part: Part, main: boolean): void {
+  const { s, b, c, lod, lv } = x;
+  let walls = outline(part, false);
+  if (walls.length < 3) return;
+  if (lod === 2) walls = simplify(walls, 0.8);
+  const ring = ringOf(walls), shape = shapeOf(part, ring);
+  const ph = shape.pitched ? 0 : Math.min(part.roof?.parapet ?? 0.5, 1.4);
+  for (const w of walls) {
+    const len = wallLength(w);
+    if (len < 0.05) continue;
+    const lo = (w as Wall & { lo?: number }).lo;
+    if (lo !== undefined && lo >= part.y1) continue;
+    const ground = Math.min(w.ga, w.gb), bottom = Math.max(lo ?? -Infinity, part.y0 > lv.g + 2.5 ? part.y0 : Math.min(part.y0, ground) - 0.4);
+    s.use(c.body);
+    if (w.k === "party" || len < 1.8 || shape.pitched || b.style === "shed") { plainWall(x, w, bottom, (px, pz) => shape.at(px, pz) + ph, shape); continue; }
+    const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+    let f0 = lv.floors[0];
+    while (f0 < Math.max(bottom, ground - 0.5)) f0 += lv.fh;
+    const top = part.y1 + ph, n = Math.round((part.y1 - f0) / lv.fh);
+    if (n < 1) { s.front(F, 0, len, bottom, top); continue; }
+    const end = Math.min(part.y1, f0 + n * lv.fh);
+    wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street"));
+    s.front(F, 0, len, end, top);
+  }
+  if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : 0.35)), shape, roofMat(b, true), c.trim, 0.16, lod === 0);
+  else {
+    flatRoof(s, ring, part.holes, part.y1, c.roof);
+    if (part.roof?.type === "dome" && part.roof.ridge! > part.y1 + 0.5) domeRoof(s, ring, part.y1, part.roof.ridge!, roofMat(b, true));
+  }
+  void main;
+}
+
+export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
+  const r = (k: number) => rnd(b.seed, k);
+  s.seed = Math.floor(r(0) * 255);
+  s.shift = r(11) * 40;
+  // pavement at the main front
+  let g = b.base, best = -1, top = -Infinity;
+  for (const p of b.parts) {
+    top = Math.max(top, p.y1);
+    const n = p.ring.length / 2;
+    p.edges?.forEach((e, i) => {
+      if (e.k !== "street") return;
+      const j = (i + 1) % n, l = Math.hypot(p.ring[j * 2] - p.ring[i * 2], p.ring[j * 2 + 1] - p.ring[i * 2 + 1]) / (1 + (e.d ?? 20) / 12);
+      if (l > best) { best = l; g = e.w; }
+    });
+  }
+  s.ground = g;
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r };
+  b.parts.forEach((p, i) => buildPart(x, p, i === 0));
+  void L;
+}

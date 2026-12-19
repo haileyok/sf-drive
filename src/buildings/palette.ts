@@ -1,0 +1,172 @@
+import { L } from "./layers";
+import type { Mat } from "./sink";
+import type { Building, Style } from "./types";
+
+/** Integer hash to 0..1; every decision about a building comes from its seed and a fixed key, never from call order. */
+export function rnd(seed: number, key: number): number {
+  let h = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(key + 0x7f4a7c15, 0xc2b2ae35);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12; h = Math.imul(h, 0x297a2d39); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+export const pick = <T>(a: readonly T[], r: number): T => a[Math.min(a.length - 1, Math.floor(r * a.length))];
+type RGB = readonly [number, number, number];
+const hex = (s: string): RGB => [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+const list = (s: string): RGB[] => s.trim().split(/\s+/).map(hex);
+
+/** Paint schemes as house painters in San Francisco use them: body, trim, accent. */
+const VICTORIAN = `
+d9cfb4 f1ece0 7b3f35|c7cfd2 f4f2ec 3f5568|9fb3b8 f3efe4 7a4a3a|e6d9b8 fbf7ec 5d6f58|b9c4ae f2eee0 6b3b34|6f8a94 efece4 b08d4a
+40566b eae6da b8923f|51655a ece6d4 a1552f|d8b9a2 f5efe4 6d4a45|cfc3cf f5f2f0 5a4a68|e8dfd0 ffffff 8b7d6b|a9a89f f3f1ea 2f3a44
+8b9aa5 f6f4ee 33465a|dcc58c f7f1df 5b6b45|b7a48a f3ecdc 5a2e2a|efe6d2 faf8f0 a8743a|7d7f80 f0efeb 1f2a33|c4a7a0 f4ece6 5d3a44
+92a890 f0ebdd 7b5a3a|e3cdb0 f8f3e8 446274|5c6b7d e9e4d8 a3483c|cbd5c5 ffffff 5d7a6e|f0e7d6 ffffff b5a07a|3d4a50 dcd6c8 a87f3d|d2d6d8 ffffff 6a7680
+e0d2be f8f4ea 7a5a48|bccbd6 f7f5ef 53708a|a7887a f1e9dd 3f3a3a|f3efe6 ffffff c2b8a3|b48f6c f2e9da 4d3a2c`.trim().split(/[|\n]/).map(list);
+const STUCCO = `
+e9dfca f6f1e6 8a5a40|efe8da ffffff a08c74|dccbb0 f4ecdc 7a4b35|e7cfb5 f8f0e2 6e4a3a|d8d3c7 f4f2ec 6b655c|c9b799 efe7d6 5b4636|e4d6c8 faf5ee 8d6b5a
+cfd3cd f3f3ee 5c6660|e6c9b8 f8efe7 84513f|d5dcd9 f7f8f5 55696b|f2ead2 ffffff b18a4c|b9b2a6 ece8e0 443f3a|dfe0dc ffffff 7c7c78|c7a98c f0e6d8 54392b
+e8e2cf fdfbf4 5f7a6a|bcc6cb f2f3f1 4b5d68|eedfc0 fff9ea a35f3b|a8aca6 eceae3 38403f`.trim().split(/[|\n]/).map(list);
+const MODERN = `
+f0efec d8d7d3 3a3c3e|dcdad4 f2f1ee 2c2e30|8d9194 e3e3e0 25282b|3c4144 c9c9c6 1e2022|c9c2b5 f0ede6 3a3632|e8e4da ffffff 9a5a34|54605f dddcd6 23282a
+b7bcbd efefed 2f4a5c|efece4 ffffff 5a6b58|7a6a5c e6e0d6 2a2623|a04f37 e9e4da 2b2b2c|d3cfc6 f4f2ed 4b4f52`.trim().split(/[|\n]/).map(list);
+const STONE = list("ddd2bd cfc4b0 e4dccb c8c0b2 d6cdbf bfb6a6 e0d6c2 d9d0c0 c4b8a2 e6dfd2");
+const TERRACOTTA = list("e9e2d0 e6dcc4 ddd3bd f0ebdf d9d6cb e2d2b4 cfd2c8");
+const GRANITE = list("a9a69f b8b4ac 97948d c2beb6 8c8a86 aaa098");
+const CONCRETE = list("b9b5ab c6c1b5 a8a49b d2cdc1 9b9890 c9beac bcb8b0 ddd8cc");
+const BRICKPAINT = list("e8e3d8 d9d3c6 b9b6ae 8e9ba3 6d7a74 c7ab8f 54606a a5503f ece9e2 3e4347");
+const TOWER_METAL = list("8d9296 3a3d40 b9bdbf 5b5347 2b2d2f c9c6bd 6f7579 a59a86");
+export const GOLD: RGB = [196, 152, 62];
+
+export interface Scheme {
+  body: Mat;
+  /** Second wall material: upper floors, gables, bay fronts. */
+  body2: Mat;
+  trim: Mat;
+  accent: Mat;
+  base: Mat;
+  roof: Mat;
+  trimRgb: RGB;
+  accentRgb: RGB;
+  door: RGB;
+  sash: number;
+}
+
+const mat = (layer: number, c: RGB, wear: number): Mat => ({ layer, r: c[0], g: c[1], b: c[2], wear });
+const mul = (c: RGB, k: number): RGB => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];
+const DOORS = list("5b2f22 3a2418 7a4a2a 1f2a33 6a1f1c 2f4238 101214 8a5b34 e8e4da 33465a");
+const srgb = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255;
+
+export function roofMat(b: Building, pitched: boolean): Mat {
+  const r = rnd(b.seed, 900);
+  const c = b.roofColor;
+  // roofColor: linear 0..1 or sRGB 0..255 from the aerial photo
+  let rgb: RGB | null = null;
+  if (c && c.length >= 3) rgb = c[0] > 1 || c[1] > 1 || c[2] > 1 ? [c[0], c[1], c[2]] : [c[0] * 255, c[1] * 255, c[2] * 255];
+  const l = rgb ? (rgb[0] + rgb[1] + rgb[2]) / 3 : 110;
+  const wood = b.style === "marina" || (rgb && rgb[0] > rgb[2] * 1.45);
+  if (pitched) {
+    if (wood && b.style !== "victorian" && b.style !== "edwardian") return mat(L.clay, [255, 246, 236], 0.4);
+    const k = rgb ? Math.min(1.15, Math.max(0.55, l / 118)) : 0.6 + 0.6 * r;
+    return mat(L.asphshingle, r < 0.5 ? [98 * k, 95 * k, 92 * k] : r < 0.8 ? [110 * k, 98 * k, 86 * k] : [84 * k, 90 * k, 96 * k], 0.4);
+  }
+  if (!rgb) return r < 0.55 ? mat(L.tar, mul([120, 116, 110], 0.7 + 0.5 * r), 0.5) : mat(L.membrane, mul([205, 204, 198], 0.75 + 0.3 * r), 0.7);
+  return l > 118 ? mat(L.membrane, mul(rgb, Math.min(1.35, 215 / l)), 0.7) : mat(r < 0.7 ? L.tar : L.membrane, mul(rgb, 0.95), 0.5);
+}
+
+export function scheme(b: Building): Scheme {
+  const s = b.seed, q = (k: number) => rnd(s, k);
+  const st: Style = b.style;
+  const wear = 0.15 + 0.6 * q(1) * q(2) + (b.year && b.year < 1950 ? 0.08 : 0);
+  let trio: RGB[], body: Mat, body2: Mat, sash = q(3) < 0.62 ? 0 : q(3) < 0.8 ? 1 : 2, base: Mat | null = null, trimLayer: number = L.trim;
+  const roof = roofMat(b, false);
+  if (st === "victorian") {
+    trio = pick(VICTORIAN, q(4));
+    const lay = q(5) < 0.58 ? L.drop : q(5) < 0.9 ? L.lap : L.stucco;
+    body = mat(lay, trio[0], wear);
+    body2 = mat(q(6) < 0.7 ? L.fish : lay, q(7) < 0.4 ? mul(trio[0], 0.86) : trio[0], wear);
+    sash = q(3) < 0.5 ? 0 : q(3) < 0.62 ? 7 : q(3) < 0.74 ? 8 : q(3) < 0.86 ? 4 : 2;
+  } else if (st === "edwardian") {
+    trio = pick(q(8) < 0.7 ? VICTORIAN : STUCCO, q(4));
+    const lay = q(5) < 0.55 ? L.lap : q(5) < 0.82 ? L.stucco : L.drop;
+    body = mat(lay, trio[0], wear);
+    body2 = q(6) < 0.25 ? mat(L.shake, q(7) < 0.5 ? [120, 96, 74] : trio[0], wear) : body;
+  } else if (st === "marina") {
+    trio = pick(STUCCO, q(4));
+    body = body2 = mat(L.stucco, trio[0], wear);
+    sash = q(3) < 0.55 ? 0 : 3;
+  } else if (st === "midcentury") {
+    trio = pick(STUCCO, q(4));
+    body = mat(L.stucco, trio[0], wear);
+    body2 = q(6) < 0.25 ? mat(L.lap, trio[0], wear) : q(6) < 0.4 ? mat(L.slat, [225, 215, 205], wear) : body;
+    sash = q(3) < 0.65 ? 5 : 0;
+  } else if (st === "modern_res") {
+    trio = pick(MODERN, q(4));
+    const k = q(5);
+    body = k < 0.55 ? mat(L.stucco, trio[0], wear * 0.7) : k < 0.8 ? mat(L.trim, trio[0], wear * 0.6) : mat(L.brickred, [225, 215, 210], wear);
+    body2 = q(6) < 0.35 ? mat(L.slat, [235, 225, 215], wear * 0.6) : q(6) < 0.6 ? mat(L.corr, trio[2], 0.3) : mat(L.trim, trio[2], 0.3);
+    sash = q(3) < 0.8 ? 2 : 5;
+  } else if (st === "apartment_old") {
+    const k = q(5);
+    trio = pick(STUCCO, q(4));
+    body = k < 0.5 ? mat(L.stucco, trio[0], wear) : k < 0.72 ? mat(L.brickred, mul([238, 230, 224], 0.8 + 0.25 * q(9)), wear) : k < 0.86 ? mat(L.brickbuff, mul([245, 240, 232], 0.8 + 0.2 * q(9)), wear) : mat(L.brickdark, [255, 245, 240], wear);
+    body2 = body;
+    if (k >= 0.5) { const t = pick(TERRACOTTA, q(10)); trio = [t, t, trio[2]]; trimLayer = L.trim; }
+  } else if (st === "commercial_old") {
+    const k = q(5), t = pick(q(6) < 0.5 ? TERRACOTTA : STONE, q(4));
+    trio = [t, mul(t, 1.03), pick(GRANITE, q(7))];
+    body = k < 0.3 ? mat(L.brickred, [225, 218, 212], wear) : k < 0.5 ? mat(L.brickbuff, [240, 235, 228], wear) : k < 0.6 ? mat(L.brickdark, [255, 248, 244], wear) : k < 0.86 ? mat(L.ashlar, t, wear) : mat(L.stucco, t, wear);
+    body2 = mat(L.ashlar, t, wear);
+    base = q(11) < 0.5 ? mat(L.granite, pick(GRANITE, q(12)), 0.4) : body2;
+    sash = q(3) < 0.4 ? 4 : q(3) < 0.75 ? 2 : 6;
+  } else if (st === "warehouse") {
+    const k = q(5);
+    trio = [pick(CONCRETE, q(4)), pick(CONCRETE, q(6)), hex("3a4146")];
+    body = k < 0.42 ? mat(L.brickred, mul([235, 228, 222], 0.75 + 0.3 * q(9)), wear + 0.15) : k < 0.55 ? mat(L.brickdark, [255, 248, 244], wear) : k < 0.72 ? mat(L.brickpaint, pick(BRICKPAINT, q(9)), wear) : k < 0.93 ? mat(L.concrete, pick(CONCRETE, q(9)), wear + 0.2) : mat(L.corr, pick(CONCRETE, q(9)), wear + 0.2);
+    body2 = body;
+    sash = q(3) < 0.5 ? 2 : q(3) < 0.75 ? 4 : 5;
+  } else if (st === "storefront") {
+    trio = pick(q(8) < 0.5 ? STUCCO : MODERN, q(4));
+    const k = q(5);
+    body = k < 0.5 ? mat(L.stucco, trio[0], wear) : k < 0.72 ? mat(L.brickpaint, pick(BRICKPAINT, q(9)), wear) : k < 0.88 ? mat(L.brickred, [230, 222, 216], wear) : mat(L.lap, trio[0], wear);
+    body2 = body;
+    sash = q(3) < 0.5 ? 2 : 5;
+  } else if (st === "office_mid") {
+    const c = pick(CONCRETE, q(4));
+    trio = [c, mul(c, 1.05), pick(TOWER_METAL, q(6))];
+    body = q(5) < 0.62 ? mat(L.concrete, c, wear) : q(5) < 0.8 ? mat(L.boardform, c, wear) : mat(L.ashlar, pick(STONE, q(4)), wear);
+    body2 = mat(L.trim, trio[2], 0.2);
+    sash = q(3) < 0.6 ? 2 : 6;
+  } else if (st === "tower_glass") {
+    const c = pick(TOWER_METAL, q(4));
+    trio = [c, c, mul(c, 0.7)];
+    body = mat(L.trim, c, 0.12);
+    body2 = mat(L.trim, trio[2], 0.1);
+    base = mat(L.granite, pick(GRANITE, q(7)), 0.3);
+    sash = q(3) < 0.5 ? 5 : 2;
+  } else if (st === "tower_stone" || st === "civic") {
+    const c = pick(q(5) < 0.5 ? STONE : q(5) < 0.75 ? TERRACOTTA : GRANITE, q(4));
+    trio = [c, mul(c, 1.02), pick(GRANITE, q(6))];
+    body = mat(st === "tower_stone" && q(5) > 0.9 ? L.brickbuff : L.ashlar, c, wear * 0.8);
+    body2 = body;
+    base = mat(L.granite, q(7) < 0.5 ? c : trio[2], 0.35);
+    sash = q(3) < 0.4 ? 4 : q(3) < 0.7 ? 6 : 2;
+  } else if (st === "church") {
+    trio = pick(STUCCO, q(4));
+    const k = q(5);
+    body = k < 0.45 ? mat(L.stucco, trio[0], wear) : k < 0.7 ? mat(L.lap, trio[1], wear) : k < 0.88 ? mat(L.brickred, [232, 224, 218], wear) : mat(L.ashlar, pick(STONE, q(9)), wear);
+    body2 = body;
+  } else {
+    trio = pick(q(8) < 0.5 ? STUCCO : VICTORIAN, q(4));
+    body = body2 = mat(q(5) < 0.4 ? L.stucco : q(5) < 0.75 ? L.lap : L.corr, trio[0], wear + 0.1);
+  }
+  const col = b.color;
+  if (col && col.length >= 3) {
+    const f = col[0] > 1 || col[1] > 1 || col[2] > 1 ? 1 : 255;
+    const c: RGB = [col[0] * f, col[1] * f, col[2] * f];
+    const natural = body.layer === L.brickred || body.layer === L.brickdark || body.layer === L.brickbuff;
+    if (!natural) { const same = body2 === body; body = { ...body, r: c[0], g: c[1], b: c[2] }; if (same) body2 = body; }
+  }
+  void srgb;
+  return {
+    body, body2, trim: mat(trimLayer, trio[1], wear * 0.6), accent: mat(L.trim, trio[2], wear * 0.6), base: base ?? body, roof,
+    trimRgb: trio[1], accentRgb: trio[2], door: q(13) < 0.35 ? trio[2] : pick(DOORS, q(14)), sash,
+  };
+}

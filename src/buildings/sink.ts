@@ -1,0 +1,414 @@
+import type { MeshData } from "../core/sfm";
+
+/** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
+export class Frame {
+  constructor(readonly ox: number, readonly oz: number, readonly tx: number, readonly tz: number, readonly len: number) {}
+  get nx() {
+    return this.tz;
+  }
+  get nz() {
+    return -this.tx;
+  }
+  static between(x0: number, z0: number, x1: number, z1: number): Frame {
+    const l = Math.hypot(x1 - x0, z1 - z0) || 1e-6;
+    return new Frame(x0, z0, (x1 - x0) / l, (z1 - z0) / l, l);
+  }
+  x(u: number, w: number) {
+    return this.ox + this.tx * u + this.tz * w;
+  }
+  z(u: number, w: number) {
+    return this.oz + this.tz * u - this.tx * w;
+  }
+  /** Sub-frame between two points given in this frame. */
+  sub(u0: number, w0: number, u1: number, w1: number): Frame {
+    return Frame.between(this.x(u0, w0), this.z(u0, w0), this.x(u1, w1), this.z(u1, w1));
+  }
+}
+
+export interface Mat {
+  layer: number;
+  r: number;
+  g: number;
+  b: number;
+  /** 0 clean .. 1 streaked and dirty */
+  wear: number;
+}
+
+export interface WinSpec {
+  /** sash type, plus ARCHED */
+  kind: number;
+  use: number;
+  /** cell, then opening, in metres; quantised to what fits a byte */
+  cw: number;
+  ch: number;
+  ww: number;
+  wh: number;
+  sill: number;
+  /** trim around the opening drawn by the shader, and its recess behind the wall face */
+  casing: number;
+  reveal: number;
+  seed: number;
+  trim: readonly number[];
+  sash: number;
+}
+
+export const F_FRONT = 1, F_TOP = 2, F_BOTTOM = 4, F_LEFT = 8, F_RIGHT = 16, F_BACK = 32;
+
+class Buf {
+  n = 0;
+  m = 0;
+  cap: number;
+  icap: number;
+  pos: Float32Array;
+  nor: Int8Array;
+  uv: Float32Array;
+  tint: Uint8Array;
+  dat: Uint8Array;
+  trim: Uint8Array | null = null;
+  win: Uint8Array | null = null;
+  win2: Uint8Array | null = null;
+  idx: Uint32Array;
+  constructor(cap: number, glass: boolean) {
+    this.cap = cap;
+    this.icap = (cap * 3) >> 1;
+    this.pos = new Float32Array(cap * 3);
+    this.nor = new Int8Array(cap * 4);
+    this.uv = new Float32Array(cap * 2);
+    this.tint = new Uint8Array(cap * 4);
+    this.dat = new Uint8Array(cap * 4);
+    this.idx = new Uint32Array(this.icap);
+    if (glass) {
+      this.trim = new Uint8Array(cap * 4);
+      this.win = new Uint8Array(cap * 4);
+      this.win2 = new Uint8Array(cap * 4);
+    }
+  }
+  room(v: number, i: number) {
+    if (this.n + v > this.cap) {
+      const c = (this.cap = Math.max(this.cap * 2, this.n + v));
+      const f = <T extends Float32Array | Int8Array | Uint8Array>(a: T, s: number): T => {
+        const b = new (a.constructor as new (n: number) => T)(c * s);
+        b.set(a);
+        return b;
+      };
+      this.pos = f(this.pos, 3); this.nor = f(this.nor, 4); this.uv = f(this.uv, 2); this.tint = f(this.tint, 4); this.dat = f(this.dat, 4);
+      if (this.trim) { this.trim = f(this.trim, 4); this.win = f(this.win!, 4); this.win2 = f(this.win2!, 4); }
+    }
+    if (this.m + i > this.icap) {
+      this.icap = Math.max(this.icap * 2, this.m + i);
+      const b = new Uint32Array(this.icap);
+      b.set(this.idx);
+      this.idx = b;
+    }
+  }
+}
+
+const byte = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v + 0.5) | 0;
+
+/** Collects the geometry of a tile in two meshes: opaque surfaces, and everything with windows in it. */
+export class Sink {
+  readonly solid: Buf;
+  readonly glass: Buf;
+  /** Current material; set with `use`. */
+  layer = 0;
+  r = 255;
+  g = 255;
+  b = 255;
+  wear = 0.3;
+  seed = 0;
+  /** Ground elevation at the building, for dirt near the pavement and light from the street. */
+  ground = 0;
+  /** Moves the texture along the wall so that houses don't share the same pattern. */
+  shift = 0;
+
+  constructor(cap = 60000) {
+    this.solid = new Buf(cap, false);
+    this.glass = new Buf(cap >> 2, true);
+  }
+
+  use(m: Mat) {
+    this.layer = m.layer;
+    this.r = m.r;
+    this.g = m.g;
+    this.b = m.b;
+    this.wear = m.wear;
+  }
+
+  private put(B: Buf, x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, ao: number) {
+    const i = B.n++, i3 = i * 3, i4 = i * 4, i2 = i * 2;
+    B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
+    B.nor[i4] = nx * 127; B.nor[i4 + 1] = ny * 127; B.nor[i4 + 2] = nz * 127;
+    B.uv[i2] = u; B.uv[i2 + 1] = v;
+    B.tint[i4] = this.r; B.tint[i4 + 1] = this.g; B.tint[i4 + 2] = this.b; B.tint[i4 + 3] = byte(ao * 255);
+    B.dat[i4] = this.layer; B.dat[i4 + 1] = this.seed; B.dat[i4 + 2] = byte((y - this.ground) * 10); B.dat[i4 + 3] = byte(this.wear * 255);
+  }
+
+  /** Four corners given clockwise as seen from outside (lower left first), written counter-clockwise: Babylon's front face here. */
+  private two(B: Buf, a: number) {
+    const I = B.idx;
+    let m = B.m;
+    I[m++] = a; I[m++] = a + 2; I[m++] = a + 1; I[m++] = a; I[m++] = a + 3; I[m++] = a + 2;
+    B.m = m;
+  }
+
+  /** Rectangle facing outwards at depth w. */
+  front(F: Frame, u0: number, u1: number, v0: number, v1: number, w = 0, ao0 = 1, ao1 = 1) {
+    if (u1 - u0 < 1e-3 || v1 - v0 < 1e-3) return;
+    const B = this.solid, nx = F.nx, nz = F.nz, s = this.shift;
+    B.room(4, 6);
+    const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
+    this.put(B, x0, v0, z0, nx, 0, nz, u0 + s, v0, ao0);
+    this.put(B, x0, v1, z0, nx, 0, nz, u0 + s, v1, ao1);
+    this.put(B, x1, v1, z1, nx, 0, nz, u1 + s, v1, ao1);
+    this.put(B, x1, v0, z1, nx, 0, nz, u1 + s, v0, ao0);
+    this.two(B, a);
+  }
+
+  /** Same, with a slanted lower or upper edge. */
+  frontSlant(F: Frame, u0: number, u1: number, v00: number, v01: number, v10: number, v11: number, w = 0, ao = 1) {
+    const B = this.solid, nx = F.nx, nz = F.nz, s = this.shift;
+    B.room(4, 6);
+    const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
+    this.put(B, x0, v00, z0, nx, 0, nz, u0 + s, v00, ao);
+    this.put(B, x0, v01, z0, nx, 0, nz, u0 + s, v01, ao);
+    this.put(B, x1, v11, z1, nx, 0, nz, u1 + s, v11, ao);
+    this.put(B, x1, v10, z1, nx, 0, nz, u1 + s, v10, ao);
+    this.two(B, a);
+  }
+
+  /** Rectangle facing outwards with explicit texture coordinates (atlases). */
+  decal(F: Frame, u0: number, u1: number, v0: number, v1: number, w: number, s0: number, t0: number, s1: number, t1: number, ao = 1) {
+    const B = this.solid, nx = F.nx, nz = F.nz;
+    B.room(4, 6);
+    const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
+    this.put(B, x0, v0, z0, nx, 0, nz, s0, t0, ao);
+    this.put(B, x0, v1, z0, nx, 0, nz, s0, t1, ao);
+    this.put(B, x1, v1, z1, nx, 0, nz, s1, t1, ao);
+    this.put(B, x1, v0, z1, nx, 0, nz, s1, t0, ao);
+    this.two(B, a);
+  }
+
+  /** Horizontal rectangle, facing up or down. */
+  flat(F: Frame, u0: number, u1: number, w0: number, w1: number, v: number, up: boolean, ao = 1) {
+    const B = this.solid, ny = up ? 1 : -1;
+    B.room(4, 6);
+    const a = B.n;
+    const p = (u: number, w: number) => this.put(B, F.x(u, w), v, F.z(u, w), 0, ny, 0, u + this.shift, w, ao);
+    if (up) { p(u0, w1); p(u0, w0); p(u1, w0); p(u1, w1); } else { p(u0, w0); p(u0, w1); p(u1, w1); p(u1, w0); }
+    this.two(B, a);
+  }
+
+  /** Rectangle across the wall at u, facing along +T (dir 1) or -T (dir -1). */
+  cross(F: Frame, u: number, v0: number, v1: number, w0: number, w1: number, dir: number, aoIn = 1, aoOut = 1) {
+    const B = this.solid, nx = F.tx * dir, nz = F.tz * dir;
+    B.room(4, 6);
+    const a = B.n;
+    const p = (w: number, v: number, ao: number) => this.put(B, F.x(u, w), v, F.z(u, w), nx, 0, nz, w * -dir, v, ao);
+    if (dir > 0) { p(w1, v0, aoOut); p(w1, v1, aoOut); p(w0, v1, aoIn); p(w0, v0, aoIn); }
+    else { p(w0, v0, aoIn); p(w0, v1, aoIn); p(w1, v1, aoOut); p(w1, v0, aoOut); }
+    this.two(B, a);
+  }
+
+  box(F: Frame, u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, faces = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, ao = 1) {
+    if (faces & F_FRONT) this.front(F, u0, u1, v0, v1, w1, ao, ao);
+    if (faces & F_TOP) this.flat(F, u0, u1, w0, w1, v1, true, ao);
+    if (faces & F_BOTTOM) this.flat(F, u0, u1, w0, w1, v0, false, ao * 0.75);
+    if (faces & F_LEFT) this.cross(F, u0, v0, v1, w0, w1, -1, ao * 0.85, ao);
+    if (faces & F_RIGHT) this.cross(F, u1, v0, v1, w0, w1, 1, ao * 0.85, ao);
+    if (faces & F_BACK) {
+      const B = this.solid;
+      B.room(4, 6);
+      const a = B.n, nx = -F.nx, nz = -F.nz;
+      const p = (u: number, v: number) => this.put(B, F.x(u, w0), v, F.z(u, w0), nx, 0, nz, -u, v, ao);
+      p(u1, v0); p(u1, v1); p(u0, v1); p(u0, v0);
+      this.two(B, a);
+    }
+  }
+
+  /** Any planar quad; corners clockwise as seen from outside, the normal follows from them. Texture: planar in metres. */
+  quad(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, x3: number, y3: number, z3: number, ao0 = 1, ao1 = ao0) {
+    let nx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), ny = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), nz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+    let l = Math.hypot(nx, ny, nz);
+    if (l < 1e-9) {
+      nx = (y2 - y0) * (z3 - z0) - (z2 - z0) * (y3 - y0); ny = (z2 - z0) * (x3 - x0) - (x2 - x0) * (z3 - z0); nz = (x2 - x0) * (y3 - y0) - (y2 - y0) * (x3 - x0);
+      l = Math.hypot(nx, ny, nz);
+      if (l < 1e-9) return;
+    }
+    nx /= l; ny /= l; nz /= l;
+    const B = this.solid;
+    B.room(4, 6);
+    const a = B.n;
+    // tangent: horizontal direction in the plane, as the shader reconstructs it
+    let tx = -nz, tz = nx;
+    const tl = Math.hypot(tx, tz);
+    if (tl < 0.02) { tx = 1; tz = 0; } else { tx /= tl; tz /= tl; }
+    const bx = -tz * ny, by = tz * nx - tx * nz, bz = tx * ny;
+    const p = (x: number, y: number, z: number, ao: number) => this.put(B, x, y, z, nx, ny, nz, x * tx + z * tz + this.shift, x * bx + y * by + z * bz, ao);
+    p(x0, y0, z0, ao0); p(x1, y1, z1, ao1); p(x2, y2, z2, ao1); p(x3, y3, z3, ao0);
+    this.two(B, a);
+  }
+
+  tri(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, ao = 1) {
+    const B = this.solid, m = B.m;
+    this.quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x2, y2, z2, ao);
+    if (B.m > m) B.m -= 3;
+  }
+
+  /** Horizontal polygon given by triangles over points (x, z), facing up or down. */
+  cap(pts: ArrayLike<number>, tris: ArrayLike<number>, y: number, up = true, ao = 1) {
+    const B = this.solid, n = pts.length / 2;
+    B.room(n, tris.length);
+    const a = B.n;
+    for (let i = 0; i < n; i++) this.put(B, pts[i * 2], y, pts[i * 2 + 1], 0, up ? 1 : -1, 0, pts[i * 2] + this.shift, pts[i * 2 + 1], ao);
+    for (let t = 0; t < tris.length; t += 3) {
+      let i = tris[t], j = tris[t + 1], k = tris[t + 2];
+      const c = (pts[j * 2] - pts[i * 2]) * (pts[k * 2 + 1] - pts[i * 2 + 1]) - (pts[j * 2 + 1] - pts[i * 2 + 1]) * (pts[k * 2] - pts[i * 2]);
+      // seen from above with x right and z up, front faces run counter-clockwise
+      if (c > 0 !== up) { const q = j; j = k; k = q; }
+      B.idx[B.m++] = a + i; B.idx[B.m++] = a + j; B.idx[B.m++] = a + k;
+    }
+  }
+
+  /**
+   * Extrudes a profile along a path of (x, z) points that has the outside on its right.
+   * profile: pairs (distance outwards, height above y), from the bottom of the moulding to its top.
+   */
+  sweep(path: number[], closed: boolean, y: number, profile: readonly number[], caps = true, ao = 1, atlas?: { t0: number; t1: number; per: number }) {
+    const n = path.length / 2, segs = closed ? n : n - 1, np = profile.length / 2;
+    if (segs < 1) return;
+    const mx: number[] = [], mz: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const p = i > 0 ? i - 1 : closed ? n - 1 : -1, q = i < n - 1 ? i + 1 : closed ? 0 : -1;
+      let ax = 0, az = 0, bx = 0, bz = 0;
+      if (p >= 0) { const l = Math.hypot(path[i * 2] - path[p * 2], path[i * 2 + 1] - path[p * 2 + 1]) || 1; ax = (path[i * 2 + 1] - path[p * 2 + 1]) / l; az = -(path[i * 2] - path[p * 2]) / l; }
+      if (q >= 0) { const l = Math.hypot(path[q * 2] - path[i * 2], path[q * 2 + 1] - path[i * 2 + 1]) || 1; bx = (path[q * 2 + 1] - path[i * 2 + 1]) / l; bz = -(path[q * 2] - path[i * 2]) / l; }
+      if (p < 0) { mx.push(bx); mz.push(bz); } else if (q < 0) { mx.push(ax); mz.push(az); } else {
+        const d = Math.max(0.35, 1 + ax * bx + az * bz);
+        mx.push((ax + bx) / d); mz.push((az + bz) / d);
+      }
+    }
+    const B = this.solid;
+    let along = this.shift;
+    for (let s = 0; s < segs; s++) {
+      const i = s, j = (s + 1) % n;
+      const x0 = path[i * 2], z0 = path[i * 2 + 1], x1 = path[j * 2], z1 = path[j * 2 + 1];
+      const l = Math.hypot(x1 - x0, z1 - z0);
+      if (l < 1e-4) continue;
+      const nx = (z1 - z0) / l, nz = -(x1 - x0) / l, tx = (x1 - x0) / l, tz = (z1 - z0) / l;
+      let v = 0;
+      for (let k = 0; k < np - 1; k++) {
+        const d0 = profile[k * 2], h0 = profile[k * 2 + 1], d1 = profile[k * 2 + 2], h1 = profile[k * 2 + 3];
+        const pl = Math.hypot(d1 - d0, h1 - h0);
+        if (pl < 1e-5) continue;
+        const no = (h1 - h0) / pl, ny = -(d1 - d0) / pl;
+        B.room(4, 6);
+        const a = B.n;
+        const e = (ex: number, ez: number, m: number, d: number, h: number, u: number, vv: number, o: number) => {
+          const px = ex + mx[m] * d, pz = ez + mz[m] * d;
+          const uu = along + u + (px - ex) * tx + (pz - ez) * tz;
+          if (atlas) this.put(B, px, y + h, pz, nx * no, ny, nz * no, uu / atlas.per, atlas.t0 + (atlas.t1 - atlas.t0) * ((h - profile[1]) / (profile[np * 2 - 1] - profile[1])), o);
+          else this.put(B, px, y + h, pz, nx * no, ny, nz * no, uu, vv, o);
+        };
+        const o = ny < -0.5 ? ao * 0.7 : ao;
+        e(x0, z0, i, d0, h0, 0, v, o * (d0 < d1 ? 0.85 : 1)); e(x0, z0, i, d1, h1, 0, v + pl, o); e(x1, z1, j, d1, h1, l, v + pl, o); e(x1, z1, j, d0, h0, l, v, o * (d0 < d1 ? 0.85 : 1));
+        this.two(B, a);
+        v += pl;
+      }
+      along += l;
+    }
+    if (caps && !closed) {
+      for (const e of [0, n - 1]) {
+        const x = path[e * 2], z = path[e * 2 + 1], ex = mx[e], ez = mz[e], f = e === 0;
+        // fan from the inner bottom corner
+        const y0 = y + profile[1];
+        for (let k = 0; k < np - 1; k++) {
+          const ax = x + ex * profile[k * 2], az = z + ez * profile[k * 2], ay = y + profile[k * 2 + 1];
+          const bx = x + ex * profile[k * 2 + 2], bz = z + ez * profile[k * 2 + 2], by = y + profile[k * 2 + 3];
+          if (f) this.tri(x, y0, z, bx, by, bz, ax, ay, az, ao);
+          else this.tri(x, y0, z, ax, ay, az, bx, by, bz, ao);
+        }
+      }
+    }
+  }
+
+  /** Vertical round shaft with n sides. */
+  shaft(x: number, z: number, r0: number, r1: number, y0: number, y1: number, n: number, top = false, ao = 1) {
+    const B = this.solid;
+    B.room((n + 1) * 2 + n, n * 6 + (n - 2) * 3);
+    const a = B.n;
+    for (let k = 0; k <= n; k++) {
+      const t = (k / n) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+      this.put(B, x + c * r0, y0, z + s * r0, c, 0, s, t * r0, y0, ao);
+      this.put(B, x + c * r1, y1, z + s * r1, c, 0, s, t * r0, y1, ao);
+    }
+    for (let k = 0; k < n; k++) {
+      const i = a + k * 2, I = B.idx;
+      I[B.m++] = i; I[B.m++] = i + 3; I[B.m++] = i + 1; I[B.m++] = i; I[B.m++] = i + 2; I[B.m++] = i + 3;
+    }
+    if (top) {
+      const c0 = B.n;
+      for (let k = 0; k < n; k++) { const t = (k / n) * Math.PI * 2; this.put(B, x + Math.cos(t) * r1, y1, z + Math.sin(t) * r1, 0, 1, 0, Math.cos(t) * r1, Math.sin(t) * r1, ao); }
+      for (let k = 1; k < n - 1; k++) { const I = B.idx; I[B.m++] = c0; I[B.m++] = c0 + k; I[B.m++] = c0 + k + 1; }
+    }
+  }
+
+  /** Straight bar of square section between two points. */
+  bar(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, t: number) {
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, l = Math.hypot(dx, dy, dz);
+    if (l < 1e-4) return;
+    const h = Math.hypot(dx, dz);
+    let ax: number, az: number;
+    if (h < 1e-4) { ax = 1; az = 0; } else { ax = dz / h; az = -dx / h; }
+    // a: horizontal, b: across both
+    const bx = (dy * az) / l, by = (dz * ax - dx * az) / l, bz = (-dy * ax) / l;
+    const k = t / 2;
+    const c = [[1, 1], [1, -1], [-1, -1], [-1, 1]];
+    for (let i = 0; i < 4; i++) {
+      const p = c[i], q = c[(i + 1) % 4];
+      const px = (ax * p[0] + bx * p[1]) * k, py = by * p[1] * k, pz = (az * p[0] + bz * p[1]) * k;
+      const qx = (ax * q[0] + bx * q[1]) * k, qy = by * q[1] * k, qz = (az * q[0] + bz * q[1]) * k;
+      this.quad(x0 + px, y0 + py, z0 + pz, x1 + px, y1 + py, z1 + pz, x1 + qx, y1 + qy, z1 + qz, x0 + qx, y0 + qy, z0 + qz);
+    }
+  }
+
+  /** Part of a wall with windows drawn by the shader; (ou, ov) is the lower left corner of cell 0, 0. */
+  window(F: Frame, s: WinSpec, u0: number, u1: number, v0: number, v1: number, w: number, ou: number, ov: number, ao0 = 1, ao1 = 1) {
+    if (u1 - u0 < 1e-3 || v1 - v0 < 1e-3) return;
+    const B = this.glass, nx = F.nx, nz = F.nz;
+    B.room(4, 6);
+    const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
+    this.put(B, x0, v0, z0, nx, 0, nz, u0 - ou, v0 - ov, ao0);
+    this.put(B, x0, v1, z0, nx, 0, nz, u0 - ou, v1 - ov, ao1);
+    this.put(B, x1, v1, z1, nx, 0, nz, u1 - ou, v1 - ov, ao1);
+    this.put(B, x1, v0, z1, nx, 0, nz, u1 - ou, v0 - ov, ao0);
+    for (let k = 0; k < 4; k++) {
+      const i = (a + k) * 4;
+      B.dat[i + 1] = s.seed; B.dat[i + 3] = s.kind;
+      B.trim![i] = s.trim[0]; B.trim![i + 1] = s.trim[1]; B.trim![i + 2] = s.trim[2]; B.trim![i + 3] = s.sash;
+      B.win![i] = byte(s.cw * 20); B.win![i + 1] = byte(s.ch * 40); B.win![i + 2] = byte(s.ww * 40); B.win![i + 3] = byte(s.wh * 40);
+      B.win2![i] = byte(s.sill * 40); B.win2![i + 1] = byte(s.casing * 200); B.win2![i + 2] = byte(s.reveal * 200); B.win2![i + 3] = s.use;
+    }
+    this.two(B, a);
+  }
+
+  finish(): MeshData[] {
+    const out: MeshData[] = [];
+    for (const [name, B] of [["facade", this.solid], ["facade_glass", this.glass]] as const) {
+      if (!B.m) continue;
+      const attributes: MeshData["attributes"] = {
+        position: { data: B.pos.slice(0, B.n * 3), size: 3, normalized: false },
+        normal: { data: B.nor.slice(0, B.n * 4), size: 4, normalized: true },
+        fuv: { data: B.uv.slice(0, B.n * 2), size: 2, normalized: false },
+        ftint: { data: B.tint.slice(0, B.n * 4), size: 4, normalized: true },
+        fdat: { data: B.dat.slice(0, B.n * 4), size: 4, normalized: true },
+      };
+      if (B.trim) {
+        attributes.ftrim = { data: B.trim.slice(0, B.n * 4), size: 4, normalized: true };
+        attributes.fwin = { data: B.win!.slice(0, B.n * 4), size: 4, normalized: true };
+        attributes.fwin2 = { data: B.win2!.slice(0, B.n * 4), size: 4, normalized: true };
+      }
+      out.push({ name, material: name, vertexCount: B.n, attributes, index: B.idx.slice(0, B.m) });
+    }
+    return out;
+  }
+}

@@ -1,0 +1,68 @@
+/**
+ * Texture layers shared by the generator and the material, in the order of the texture arrays.
+ * size: metres covered by one tile (0 = atlas, uv given in 0..1). gain: the albedo factor for a white tint.
+ * Layers are written by blender/facades/build_textures.py.
+ */
+export const LAYERS = [
+  { name: "lap", size: 1.6, gain: 2 },
+  { name: "drop", size: 1.6, gain: 2 },
+  { name: "stucco", size: 2.2, gain: 2 },
+  { name: "trim", size: 1.1, gain: 2 },
+  { name: "brickred", size: 1.62, gain: 1 },
+  { name: "brickdark", size: 1.12, gain: 1 },
+  { name: "brickbuff", size: 2.1, gain: 1 },
+  { name: "brickpaint", size: 1.12, gain: 2 },
+  { name: "ashlar", size: 2.4, gain: 2 },
+  { name: "granite", size: 2.4, gain: 2 },
+  { name: "concrete", size: 2.6, gain: 2 },
+  { name: "boardform", size: 2.4, gain: 2 },
+  { name: "fish", size: 1.2, gain: 2 },
+  { name: "shake", size: 1.4, gain: 2 },
+  { name: "slat", size: 1.4, gain: 1 },
+  { name: "corr", size: 1.216, gain: 2 },
+  { name: "tar", size: 2.2, gain: 2 },
+  { name: "membrane", size: 4, gain: 2 },
+  { name: "asphshingle", size: 2.4, gain: 2 },
+  { name: "clay", size: 2.6, gain: 1 },
+  { name: "doors", size: 0, gain: 2 },
+  { name: "garage", size: 0, gain: 2 },
+  { name: "ornament", size: 0, gain: 2 },
+  { name: "signs", size: 0, gain: 1 },
+] as const;
+
+export type LayerName = (typeof LAYERS)[number]["name"];
+export const L = Object.fromEntries(LAYERS.map((l, i) => [l.name, i])) as Record<LayerName, number>;
+
+export const ROOMS = 16;
+
+/** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
+export const SASH = {
+  fixed: 0, hung: 1, hung2: 2, hungMulti: 3, casement: 4, slider: 5, industrial: 6, curtain: 7, shop: 8, chicago: 9, picture: 10, french: 11, lancet: 12, punched: 13, transom: 14, louvre: 15,
+} as const;
+/** [cols top, rows top, cols bottom, rows bottom, split 0..1, frame width, muntin width, setback of the lower sash] */
+export const SASH_TABLE: readonly (readonly number[])[] = [
+  [1, 1, 1, 1, 0, 0.045, 0.02, 0], // fixed
+  [1, 1, 1, 1, 0.5, 0.055, 0.02, 0.035], // hung
+  [2, 1, 2, 1, 0.5, 0.055, 0.022, 0.035], // hung2
+  [3, 2, 1, 1, 0.55, 0.055, 0.018, 0.035], // hungMulti
+  [2, 1, 2, 1, 0.72, 0.055, 0.05, 0], // casement with transom
+  [1, 1, 2, 1, 1, 0.04, 0.045, 0], // slider
+  [4, 2, 4, 2, 0.5, 0.045, 0.022, 0], // industrial
+  [1, 1, 1, 1, 0, 0.03, 0.03, 0], // curtain
+  [3, 1, 1, 1, 0.76, 0.06, 0.04, 0], // shop
+  [3, 1, 3, 1, 0.7, 0.06, 0.06, 0], // chicago
+  [3, 1, 3, 1, 1, 0.05, 0.05, 0], // picture
+  [2, 1, 2, 3, 0.8, 0.06, 0.03, 0], // french
+  [2, 5, 2, 5, 0.5, 0.05, 0.02, 0], // lancet
+  [1, 1, 2, 1, 1, 0.05, 0.05, 0], // punched office pair
+  [1, 1, 1, 1, 0.75, 0.05, 0.05, 0], // transom
+  [1, 6, 1, 6, 0.5, 0.05, 0.05, 0], // louvre
+];
+/** Who is behind the glass: decides rooms, curtains and when the light is on. */
+export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6 } as const;
+/** Set on top of the sash type when the head of the opening is a semicircle. */
+export const ARCHED = 16;
+/** Sash paint, index stored with the trim colour. */
+export const SASH_COLORS: readonly (readonly [number, number, number])[] = [
+  [236, 233, 224], [214, 206, 188], [40, 42, 44], [86, 60, 42], [58, 74, 66], [150, 152, 152], [96, 78, 56], [120, 40, 34], [34, 48, 66], [180, 160, 116],
+];

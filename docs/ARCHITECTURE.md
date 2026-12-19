@@ -111,11 +111,15 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
 
 ### FACADES
-`src/buildings/` exports `buildTile(json, lod): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
-and in Node) and `createFacadeMaterial(scene, env)`.
+`src/buildings/index.ts` exports `buildTile(json, lod): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
+and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
 LOD0 (up to about 220 m): real relief: bay windows, cornices, insets, doors, garages, stoops. LOD1: flat walls with the
 full facade shader. LOD2: the same shader on decimated blocks.
 At night, windows light up at random with believable colours and an interior seen through the glass.
+A tile gives up to two meshes, `facade` (opaque) and `facade_glass` (everything with windows). Vertex attributes: `position` f32x3,
+`normal` i8n x4, `fuv` f32x2 (metres, or 0..1 for atlas layers), `ftint` u8n x4 (sRGB tint, a = ambient occlusion), `fdat` u8n x4 (texture layer, seed,
+height above the pavement in 0.1 m, dirt or window type); `facade_glass` also `ftrim` u8n x4 (sRGB trim, sash colour), `fwin` and `fwin2` u8n x4
+(cell and window sizes, see `Sink.window`). The material picks the window shader when a mesh has `fwin`.
 
 ### PROPS
 `public/assets/props/{family}.glb` and `public/assets/landmarks/{family}.glb`, one GLB per family because a family shares its
