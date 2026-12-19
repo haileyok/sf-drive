@@ -544,19 +544,32 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
   for (let i = 0; i < n; i++) {
     const w = walls[(s0 + i + (closed ? 0 : 1)) % n];
     if (!link(w)) { flush(); continue; }
+    const first = !cur, last = !closed && !link(walls[(s0 + i + 2) % n]);
     if (!cur) cur = [w.x0, w.z0];
     const f = at.get(w);
+    let end = [w.x1, w.z1];
     if (f) {
       any = true;
       f.bays.forEach((y, j) => {
         const p = bayPlan(y), prev = f.bays[j - 1], next = f.bays[j + 1];
         // no room for the cornice to return to the wall between two close bays: it runs straight across
         const L = prev && y.u0 - prev.u1 < 1.5, R = next && next.u0 - y.u1 < 1.5;
+        // nor between a bay and the end of the front: there it runs on to the property line
+        const stub = y.angled ? 0.5 : 0.95, E0 = first && !prev && y.u0 < stub, E1 = last && !next && f.F.len - y.u1 < stub;
+        for (const [on, a, e, u, dir] of [[E0, 0, y.u0 + (p[2] - p[0]), 0, -1], [E1, y.u1 - (p[6] - p[4]), f.F.len, f.F.len, 1]] as const) {
+          if (!on) continue;
+          s.use(c.trim);
+          s.flat(f.F, a, e, 0, y.p, top - 0.45, false, 0.6);
+          s.flat(f.F, a, e, 0, y.p, top - 0.03, true);
+          s.cross(f.F, u, top - 0.45, top - 0.03, 0, y.p, dir);
+        }
+        if (E0) cur = world(f.F, [0, y.p]);
+        if (E1) end = world(f.F, [f.F.len, y.p]);
         if (R) { s.use(c.trim); s.flat(f.F, y.u1 - (p[6] - p[4]), next.u0 + (p[2] - p[0]), 0, Math.min(y.p, next.p), top - 0.45, false, 0.6); s.flat(f.F, y.u1 - (p[6] - p[4]), next.u0 + (p[2] - p[0]), 0, Math.min(y.p, next.p), top - 0.03, true); }
-        cur!.push(...world(f.F, p.slice(L ? 2 : 0, R ? 6 : 8)));
+        cur!.push(...world(f.F, p.slice(L || E0 ? 2 : 0, R || E1 ? 6 : 8)));
       });
     }
-    cur.push(w.x1, w.z1);
+    cur.push(end[0], end[1]);
   }
   if (closed && cur && any) { (cur as number[]).splice(-2, 2); chains.push({ path: cur, closed: true }); } else flush();
   const zone = top - y0, hi = k.hi;
