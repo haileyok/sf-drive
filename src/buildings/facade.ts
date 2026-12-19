@@ -320,7 +320,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           s.use(c.accent);
           s.box(F, u0, u1, v0 - 0.16, v0 - 0.02, 0, d, ALL, 0.9);
           railAlong(k, F, u0, u1, d - 0.04, v0, c.accent, 1.05, 0.11, 0.014);
-          for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); if (k.hi) for (let m = 1; m < 9; m++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * m) / 9 - 0.007, (d * m) / 9 + 0.007, SIDES | F_BACK); }
+          if (k.hi) for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); for (let m = 1; m < 9; m++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * m) / 9 - 0.007, (d * m) / 9 + 0.007, SIDES | F_BACK); }
         });
     }
   }
@@ -688,6 +688,8 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
   const ribbon = z.bay === 1.6, curtain = z.kind === SASH.curtain;
   const w = q(Math.min(z.w, cw - (curtain || ribbon ? 0.05 : z.pw / z.m)), 0.05);
   if (floors[0] > bottom) { s.use(c.body); s.front(F, 0, len, bottom, floors[0]); }
+  const y0 = Math.max(floors[0], bottom);
+  if (!k.hi && pad > 0.003) { s.use(c.body); s.front(F, 0, pad, y0, top); s.front(F, len - pad, len, y0, top); }
   for (let i = 0; i < n; i++) {
     const v0 = floors[i], v1 = i === n - 1 ? top : floors[i + 1], fh = floors[i + 1] - v0;
     if (v1 <= bottom + 0.1) continue;
@@ -697,7 +699,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
     const relief = k.hi && v0 < x.lv.g + 60;
     const sp: WinSpec = { kind: z.kind | (arch ? 16 : 0), use: street && i === 0 && st !== "tower_glass" ? k.use : k.use, cw, ch, ww: w, wh: h, sill, casing: 0, reveal: relief ? 0 : z.rev, seed: (Math.floor(r(500 + key) * 255) + i * 37) & 255, trim: c.trimRgb, sash: c.sash };
     s.use(c.body);
-    if (pad > 0.003) { s.front(F, 0, pad, v0, v1); s.front(F, len - pad, len, v0, v1); }
+    if (k.hi && pad > 0.003) { s.front(F, 0, pad, v0, v1); s.front(F, len - pad, len, v0, v1); }
     if (v1 > v0 + ch) s.front(F, pad, len - pad, v0 + ch, v1, 0, 1, i === n - 1 ? 0.8 : 1);
     if (!relief || curtain) { s.use(c.body); s.window(F, sp, pad, len - pad, v0, Math.min(v1, v0 + ch), 0, pad, v0); continue; }
     const t = Math.min(v1, v0 + ch);
@@ -729,7 +731,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
   }
   // piers
   if (z.pd > 0.05 && n > 0 && (k.hi || !curtain)) {
-    const y0 = Math.max(floors[0], bottom), y1 = Math.max(y0, curtain ? top - 0.12 : floors[n] - 0.05);
+    const y1 = Math.max(y0, curtain ? top - 0.12 : floors[n] - 0.05);
     s.use(curtain ? c.trim : st === "office_mid" ? c.body : c.trim);
     const hw = Math.min(z.pw / 2, (cw * z.m - (z.m === 1 ? w : w + cw * (z.m - 1))) / 2 - 0.02 + (curtain ? 1 : 0));
     if (hw > 0.1 || curtain)

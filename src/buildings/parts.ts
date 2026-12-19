@@ -287,8 +287,9 @@ export function rail(k: Look, F: Frame, u: number, w0: number, y0: number, w1: n
 export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
   const { s } = k;
   s.use(m);
+  // from afar two flat strips are enough
+  if (!k.hi) { s.front(F, u0, u1, y + h - t * 1.6, y + h + t * 1.6, w); s.front(F, u0, u1, y + h * 0.5 - t, y + h * 0.5 + t, w); return; }
   s.bar(F.x(u0, w), y + h, F.z(u0, w), F.x(u1, w), y + h, F.z(u1, w), t * 2.4);
-  if (!k.hi) { s.bar(F.x(u0, w), y + h * 0.5, F.z(u0, w), F.x(u1, w), y + h * 0.5, F.z(u1, w), t * 2); return; }
   s.bar(F.x(u0, w), y + 0.08, F.z(u0, w), F.x(u1, w), y + 0.08, F.z(u1, w), t * 1.8);
   const n = Math.max(1, Math.round((u1 - u0) / gap));
   for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; s.box(F, u - t / 2, u + t / 2, y, y + h, w - t / 2, w + t / 2, F_FRONT | F_LEFT | F_RIGHT | 32); }
@@ -302,17 +303,18 @@ export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: nu
   for (let i = first; i <= last; i++) {
     const y = floors[i] - 0.05;
     s.use(color);
-    s.box(F, u0, u1, y - 0.06, y, 0.02, d, ALL, 0.8);
+    s.box(F, u0, u1, y - 0.06, y, 0.02, d, k.hi ? ALL : F_FRONT | F_BOTTOM, 0.8);
     railAlong(k, F, u0, u1, d - 0.03, y, color, 0.9, 0.16, 0.018);
     for (const u of [u0 + 0.02, u1 - 0.02]) {
-      s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
+      if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
       if (k.hi) for (let j = 1; j < 6; j++) { const w = (j / 6) * d; s.box(F, u - 0.008, u + 0.008, y, y + 0.9, w - 0.008, w + 0.008, SIDES | 32); }
       if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
     }
     if (i < last) {
       // stair up to the next balcony
       const flip = i % 2 === 0, a = flip ? u0 + 0.5 : u1 - 0.5, b = flip ? u1 - 0.6 : u0 + 0.6, y1 = floors[i + 1] - 0.05;
-      for (const w of [0.42, 0.86]) s.bar(F.x(a, w), y, F.z(a, w), F.x(b, w), y1, F.z(b, w), 0.045);
+      if (k.hi) for (const w of [0.42, 0.86]) s.bar(F.x(a, w), y, F.z(a, w), F.x(b, w), y1, F.z(b, w), 0.045);
+      else { const l = flip ? a : b, e = flip ? b : a, yl = flip ? y : y1, ye = flip ? y1 : y; s.frontSlant(F, l, e, yl - 0.05, yl + 0.05, ye - 0.05, ye + 0.05, 0.86); }
       if (k.hi) for (let j = 1; j < 12; j++) { const t = j / 12, u = a + (b - a) * t, v = y + (y1 - y) * t; s.box(F, u - 0.09, u + 0.09, v - 0.012, v, 0.42, 0.86, F_FRONT | F_TOP | F_BOTTOM); }
     } else if (k.hi) {
       // gooseneck ladder over the parapet
