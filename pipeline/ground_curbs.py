@@ -25,6 +25,30 @@ DRIVE = {"residential", "primary", "secondary", "tertiary", "unclassified", "liv
          "secondary_link", "tertiary_link", "trunk", "busway"}
 
 
+# Kerbs that the city's layer leaves out, drawn by eye on the aerial image. Ends snap to a loose end within 4 m.
+PATCHES = [
+    [(646.9, -1228.2), (667.0, -1253.6)],                                  # Potrero Center, truck court
+    [(398.4, 1754.0), (358.6, 1745.9), (357.8, 1742.9)],                   # alley south of Broadway & Hyde
+    [(817.7, -362.3), (830.1, -371.6)],                                    # under I-80 between 8th and 9th
+    [(970.7, -424.4), (979.8, -433.4)],                                    # its ramp mouth at 8th & Bryant
+    [(1489.7, -943.9), (1351.6, -1082.0), (1336.8, -1070.6), (1325.5, -1065.6)],   # yard south of Townsend & 7th
+    [(-315.8, -856.1), (-313.3, -864.4), (-310.6, -873.9), (-304.4, -882.2), (-296.0, -890.7)],   # Mission & Duboce
+    [(2006.0, 1103.2), (2005.0, 1110.6)],                                  # alley at Folsom & Beale
+    [(-1081.0, -1633.5), (-912.8, -1597.0)],                               # north side of Chula Lane
+    [(2202.7, -57.8), (2206.0, -62.5), (2228.0, -86.3), (2255.5, -114.0), (2272.0, -106.0)],   # 3rd Street at the ballpark
+    [(2330.0, 90.0), (2330.0, -85.0)],                                     # and its far side, outside the core
+    [(692.4, -510.3), (681.5, -497.5)],                                    # ramp mouth at 9th & Bryant
+    [(492.5, -1005.9), (530.0, -1005.0), (588.0, -1000.0), (656.5, -994.8)],   # under the freeway, 11th & Division
+]
+
+
+# Faces that the rules below get wrong: a point inside, and what it is.
+FORCE = [
+    ((2262.0, -50.0), "block"),                                            # ballpark plaza, no parcel there
+    ((2192.0, -828.0), "block"),                                           # Koret quad, Mission Bay
+]
+
+
 def cached(name, fn):
     f = WORK / f"ground_cache_{name}.pkl"
     if f.exists():
@@ -84,7 +108,7 @@ def loose_ends(u):
     return ps, e[m], np.repeat(np.arange(len(ps)), 2)[m]
 
 
-def close_ends(ls, radii, to_line=3.0):
+def close_ends(ls, radii, to_line=3.0, last=5.0):
     """Join loose ends to each other (nearest pairs first) and to lines they almost touch."""
     u = union_lines(ls)
     n = 0
@@ -111,7 +135,35 @@ def close_ends(ls, radii, to_line=3.0):
                 add.append(LineString([e[i], e[i] + v / d * (d + 0.03)]))
         n += len(add)
         u = union_lines(ps + add)
+    for _ in range(2):
+        ps, e, own = loose_ends(u)
+        st, add = shapely.STRtree(ps), []
+        for i in range(len(e)):
+            p = Point(e[i])
+            # not back onto the line's own end; anything else within reach will do
+            near = [(ps[j].distance(p), j) for j in st.query(p.buffer(last)) if j != own[i]]
+            near = [t for t in near if 0 < t[0] < last]
+            if near:
+                d, j = min(near)
+                q = ps[j].interpolate(ps[j].project(p))
+                v = np.array([q.x, q.y]) - e[i]
+                add.append(LineString([e[i], e[i] + v / d * (d + 0.03)]))
+        n += len(add)
+        u = union_lines(ps + add)
     return parts(u, "LineString"), n
+
+
+def snap_patches(ls):
+    _, e, _ = loose_ends(union_lines(ls))
+    t, out = cKDTree(e), []
+    for p in PATCHES:
+        p = [np.array(q, float) for q in p]
+        for k in (0, -1):
+            d, i = t.query(p[k])
+            if d < 4:
+                p[k] = e[i]
+        out.append(LineString(p))
+    return out
 
 
 def land_polygon(ways):
@@ -176,7 +228,8 @@ def classify(faces, land, isl, par_u):
     n = np.bincount(ids.ravel(), minlength=len(faces) + 1)[1:]
     npar = np.bincount(ids[par], minlength=len(faces) + 1)[1:]
     cl = [g for g, t in centerlines() if t["layer"] in ("STREETS", "PRIVATE", "FREEWAYS")]
-    pts = sample_lines(cl, 2.0)
+    osm = [g for g, t in load_osm()[0] if t.get("highway") in DRIVE and t.get("tunnel") != "yes" and t.get("bridge") != "yes"]
+    pts = np.concatenate([sample_lines(cl, 2.0), sample_lines(osm, 2.0)])
     st = shapely.STRtree(faces)
     hit = st.query(shapely.points(pts), predicate="within")[1]
     cen = np.bincount(hit, minlength=len(faces)) * 2.0
@@ -202,6 +255,12 @@ def classify(faces, land, isl, par_u):
             lab.append("block")
         else:
             lab.append("island" if 2 * a / f.length > 0.3 else "sliver")
+    for (x, z), c in FORCE:
+        for k in st.query(Point(x, z), predicate="intersects"):
+            if faces[k].area > 2e5:
+                print(f"WARNING: ({x}, {z}) lies in an open face, not relabelled")
+            else:
+                lab[k] = c
     return lab
 
 
@@ -213,7 +272,8 @@ def build():
     isl = [g for g, t in cur if t["layer"] == "ISLANDS"]
     par_u = shapely.unary_union([g for g, _ in parcels()]).buffer(0.3, join_style="mitre").buffer(-0.3, join_style="mitre")
 
-    ls, n1 = close_ends([shapely.intersection(g, DOM) for g in ring_lines], [0.5, 2, 6, 12, 20])
+    ls, n1 = close_ends([shapely.intersection(g, DOM) for g in ring_lines], [0.5, 2, 6, 12, 20], 3.0)
+    ls = parts(union_lines(ls + snap_patches(ls)), "LineString")
     true_near = shapely.unary_union(shapely.buffer(shapely.simplify(np.array(ring_lines, dtype=object), 0.3), 4.5, quad_segs=2))
     fb = fallback_road(par_u, land, ways)
     fb_lines = [p for p in parts(shapely.line_merge(shapely.unary_union(
@@ -227,13 +287,20 @@ def build():
             p = p.difference(inner[i])
         keep += [q for q in parts(p, "LineString") if q.length > 8]
     fb_lines = keep
+    pn = shapely.unary_union([LineString(p) for p in PATCHES]).buffer(16)
+    # a kerb cannot cross the axis of a big street
+    axes = shapely.unary_union([g for g, t in ways if t.get("highway") in ("primary", "secondary", "trunk") and t.get("tunnel") != "yes"
+                                and t.get("bridge") != "yes"])
+    hits = [q for p in fb_lines for q in shapely.get_parts(p.intersection(axes)) if q.geom_type == "Point"]
+    pn = shapely.unary_union([pn] + [q.buffer(9) for q in hits])
+    fb_lines = [q for p in fb_lines for q in parts(p.difference(pn), "LineString") if q.length > 8]
     ls2, n2 = close_ends(ls + fb_lines, [6, 9], 9.0)
     ls2 = parts(union_lines(ls2 + [DOM.exterior] + parts(land.boundary.intersection(DOM), "LineString")), "LineString")
     faces = [f for f in parts(shapely.polygonize(ls2))]
     print(f"curbs: {len(ring_lines)} lines, {n1} joins, {len(fb_lines)} fallback lines, {n2} joins, {len(faces)} faces")
 
     lab = classify(faces, land, isl, par_u)
-    out = dict(faces=faces, label=np.array(lab), land=land, fb=fb, fb_lines=fb_lines, lines=ls2)
+    out = dict(faces=faces, label=np.array(lab), land=land, fb=fb, fb_lines=fb_lines, lines=ls2, loose=loose_ends(union_lines(ls2))[1])
     pickle.dump(out, open(WORK / "ground_faces.pkl", "wb"))
     return out
 
