@@ -92,6 +92,17 @@ B = { id, use, style, year, stories, units, seed, name?,
                  roof:{type:"flat|gable|hip|shed|dome|pyramid", ridge?, axis?, parapet?} } ],
       color?, roofColor:[r,g,b], landmark?: "<glb name>" }  // landmark set: skip generation, a model replaces it
 ```
+Edge details: `w` is the ground height next to the middle of the wall; `street` edges also have `wa` and `wb`, the ground heights at
+the start and the end of the edge (sidewalks slope), `d`, the distance to the curb, and `shop:1` where the ground floor is a shop front.
+These heights are the ground surface without the 0.15 m curb: add `CURB_H` where a sidewalk touches the wall. `party` walls touch a neighbour and have no windows.
+`use` is one of: `house`, `flats`, `apartments`, `mixed` (homes over shops), `hotel`, `retail`, `office`, `industrial`, `parking`,
+`civic`, `school`, `hospital`, `church`, `shed`. `stories` counts the floors above the front sidewalk, with a garage or raised basement as one.
+An edge may have `lo`: the wall is hidden below that elevation by a neighbour or by a lower part of the same building, so start it there
+(and skip it when `lo >= y1`; a wall with `lo` has no ground floor). Parts of a building do not overlap: a tower on a podium is a part with a high `y1` next to (or inside a hole of) the
+podium part. `y0` is above the ground only for bridges and overhangs. `y1` is the top of a flat roof (the parapet rises above it) or the eaves.
+`roof.ridge` is the elevation of the ridge (gable, hip), of the apex (pyramid, dome) or of the high side (shed). `roof.axis` is a heading in radians:
+the direction of the ridge line (gable, hip), or the direction in which the roof falls (shed). `roof.parapet` is the height of the parapet above `y1`.
+`year` 0 = unknown. `parts[0]` is the main body (the largest). `shops` lists the OSM names of the shops in the building: `[{n,k,x,z}]`, tile-local.
 `style` is one of: `victorian`, `edwardian`, `marina`, `midcentury`, `modern_res`, `apartment_old` (brick or stucco,
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
