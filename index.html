@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sf-drive</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d10; overflow: hidden; font: 13px/1.4 system-ui, sans-serif; color: #fff; }
+      canvas { width: 100%; height: 100%; display: block; outline: none; }
+      #hud { position: fixed; left: 20px; bottom: 18px; pointer-events: none; text-shadow: 0 1px 3px #000a; }
+      #place { font-size: 21px; font-weight: 600; letter-spacing: 0.01em; }
+      #clock { font-variant-numeric: tabular-nums; opacity: 0.9; }
+      #help { position: fixed; right: 20px; bottom: 18px; text-align: right; opacity: 0.75; pointer-events: none; text-shadow: 0 1px 3px #000a; }
+      #credit { position: fixed; right: 20px; top: 12px; font-size: 11px; opacity: 0.55; pointer-events: none; text-shadow: 0 1px 2px #000a; }
+      #load { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0d10; transition: opacity 0.6s; font-size: 15px; }
+    </style>
+  </head>
+  <body>
+    <canvas id="c"></canvas>
+    <div id="hud"><div id="place"></div><div id="clock"></div></div>
+    <div id="help"></div>
+    <div id="credit">© OpenStreetMap contributors · City and County of San Francisco · USGS · USDA</div>
+    <div id="load">Loading San Francisco</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

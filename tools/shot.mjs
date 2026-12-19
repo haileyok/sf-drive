@@ -29,12 +29,20 @@ try {
   page.on("console", (m) => {
     if (!["error", "warning"].includes(m.type())) return;
     const t = m.text().slice(0, 1200);
+    if (page.url() === "about:blank" || t.includes("GPU stall due to ReadPixels")) return;
     seen.set(t, (seen.get(t) ?? 0) + 1);
     if (seen.get(t) === 1) console.log(`[${m.type()}] ${t}`);
     if (m.type() === "error") bad = true;
   });
   page.on("pageerror", (e) => { bad = true; console.log("[pageerror]", e.stack ?? e.message); });
   page.on("requestfailed", (r) => console.log("[request failed]", r.url(), r.failure()?.errorText));
+  // The first WebGL context of a fresh headless GPU process is always lost; spend it on a blank page.
+  await page.goto("about:blank");
+  await page.evaluate(async () => {
+    document.createElement("canvas").getContext("webgl2")?.clear(16384);
+    for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r));
+  });
+  seen.clear();
   const go = (q) => a.url + (q ? (a.url.includes("?") ? "&" : "?") + q : "");
   const ready = () => page.waitForFunction(() => window.__ready === true, undefined, { timeout: Number(a.timeout), polling: 100 });
   const snap = async (path) => {

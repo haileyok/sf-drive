@@ -1,0 +1,180 @@
+import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
+import "@babylonjs/core/Lights/Clustered/clusteredLightingSceneComponent";
+import "@babylonjs/core/Materials/Textures/Loaders/ktxTextureLoader";
+import "@babylonjs/core/Rendering/depthRendererSceneComponent";
+import { Engine } from "@babylonjs/core/Engines/engine";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Scene } from "@babylonjs/core/scene";
+import { Env } from "./core/env";
+import { FlyCamera } from "./core/flyCamera";
+import { installHaze } from "./core/haze";
+import { Heights } from "./core/heights";
+import { Post } from "./core/post";
+import { Sky } from "./core/sky";
+import { loadArray, loadSkyMap } from "./core/textures";
+import { createGroundMaterial } from "./world/groundMaterial";
+import { World } from "./world/world";
+
+declare global {
+  interface Window {
+    __ready: boolean;
+    __stats: unknown;
+    __goto: (q: string) => Promise<void>;
+    __game: unknown;
+  }
+}
+
+const canvas = document.getElementById("c") as HTMLCanvasElement;
+const $ = (id: string) => document.getElementById(id)!;
+
+async function start() {
+  const engine = new Engine(canvas, false, { useNDCHalfZRange: true, stencil: false, powerPreference: "high-performance", audioEngine: false } as never, true);
+  engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
+  const scene = new Scene(engine);
+  scene.clearColor = new Color4(0, 0, 0, 1);
+  scene.skipPointerMovePicking = true;
+  scene.autoClear = true;
+
+  const env = new Env();
+  env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
+  const sky = new Sky(scene, env);
+  scene.environmentTexture = sky.environment;
+  installHaze(scene, env, sky);
+
+  const heights = await Heights.load();
+  const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
+
+  const sun = new DirectionalLight("sun", new Vector3(0, -1, 0), scene);
+  sun.intensity = 1;
+  sun.shadowMinZ = -600;
+  sun.shadowMaxZ = 1500;
+  const shadows = new CascadedShadowGenerator(2048, sun, false, camera);
+  shadows.numCascades = 4;
+  shadows.lambda = 0.88;
+  shadows.shadowMaxZ = 1400;
+  shadows.cascadeBlendPercentage = 0.08;
+  shadows.stabilizeCascades = true;
+  shadows.depthClamp = true;
+  shadows.filter = ShadowGenerator.FILTER_PCF;
+  shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
+  shadows.bias = 0.0012;
+  shadows.normalBias = 0.02;
+  shadows.transparencyShadow = true;
+
+  const L = [0, 1, 2, 3, 4, 5, 6, 7, 8], dir = "assets/ground/";
+  const [color, detail] = await Promise.all([
+    loadArray(scene, "ground colour", 1024, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
+    loadArray(scene, "ground detail", 1024, L.map((n) => `${dir}${n}_d.webp`)),
+  ]);
+  env.skyMap = await loadSkyMap(scene, heights);
+  const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
+  aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
+  aerial.anisotropicFilteringLevel = 8;
+
+  const flat = (name: string, c: Color3, rough: number, metal = 0) => {
+    const m = new PBRMaterial(name, scene);
+    m.albedoColor = c;
+    m.roughness = rough;
+    m.metallic = metal;
+    m.zOffset = -2;
+    return m;
+  };
+  const paint = {
+    paint_white: flat("paint_white", new Color3(0.62, 0.62, 0.6), 0.7),
+    paint_yellow: flat("paint_yellow", new Color3(0.62, 0.4, 0.07), 0.7),
+    paint_red: flat("paint_red", new Color3(0.29, 0.075, 0.06), 0.85),
+    paint_green: flat("paint_green", new Color3(0.1, 0.3, 0.13), 0.85),
+    rail: flat("rail", new Color3(0.36, 0.34, 0.32), 0.35, 1),
+  };
+  const water = flat("water", new Color3(0.012, 0.03, 0.035), 0.12);
+  water.zOffset = 0;
+  const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial });
+
+  const world = new World(scene, heights, { ground, water, facade: null, paint }, shadows);
+  const post = new Post(scene, camera, env, sky);
+
+  const q = new URLSearchParams(location.search);
+  const view = (p: URLSearchParams) => {
+    const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
+    const x = n("x", -1990), z = n("z", -1450);
+    camera.position.set(x, p.has("y") ? n("y", 0) : heights.walkAt(x, z) + n("h", 1.7), z);
+    camera.yaw = (n("yaw", 50) * Math.PI) / 180;
+    camera.pitch = (n("pitch", 4) * Math.PI) / 180;
+    camera.fov = (n("fov", 55) * Math.PI) / 180;
+    env.hours = n("t", env.hours);
+    env.fog = n("fog", env.fog);
+    env.wetness = n("wet", env.wetness);
+    env.paused = p.has("t") || p.has("pause");
+    if (p.get("hud") === "0") for (const id of ["hud", "help", "credit"]) $(id).style.display = "none";
+  };
+  view(q);
+
+  let frames = 0;
+  const times: number[] = [];
+  const settle = async () => {
+    window.__ready = false;
+    let ok = 0;
+    while (ok < 12) {
+      await new Promise((r) => requestAnimationFrame(r));
+      ok = world.settled && sky.ready && scene.isReady() ? ok + 1 : 0;
+    }
+    $("load").style.opacity = "0";
+    window.__ready = true;
+  };
+  window.__goto = async (s) => {
+    window.__ready = false;
+    view(new URLSearchParams(s));
+    world.update(camera.position.x, camera.position.y, camera.position.z);
+    env.update(0);
+    sky.update(0);
+    post.update(0);
+    await settle();
+  };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun };
+
+  addEventListener("keydown", (e) => {
+    if (e.code === "KeyG") camera.walking = !camera.walking;
+    if (e.code === "KeyP") env.paused = !env.paused;
+    if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
+    if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
+  });
+  $("help").textContent = "click to look · WASD move · E/Q up, down · Shift fast · G walk · [ ] time · P pause time";
+
+  let last = performance.now();
+  engine.runRenderLoop(() => {
+    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+    times.push(now - last);
+    if (times.length > 120) times.shift();
+    last = now;
+    camera.step(dt);
+    env.update(dt);
+    sky.update(dt);
+    sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
+    sun.diffuse.copyFrom(sky.lightColor);
+    sun.specular.copyFrom(sky.lightColor);
+    world.update(camera.position.x, camera.position.y, camera.position.z);
+    post.update(dt);
+    scene.render();
+    if (++frames % 20 === 0) {
+      const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
+      $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+      const s = [...times].sort((a, b) => a - b);
+      window.__stats = {
+        fps: Math.round(engine.getFps()), msMedian: +(s[s.length >> 1] ?? 0).toFixed(1), ms95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(1),
+        draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, activeMeshes: scene.getActiveMeshes().length,
+        tris: Math.round(scene.getActiveIndices() / 3), exposure: +post.exposure.toFixed(3), errors: world.pool.errors.length,
+      };
+    }
+  });
+  addEventListener("resize", () => engine.resize());
+  await settle();
+}
+
+void start();

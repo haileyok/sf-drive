@@ -1,0 +1,187 @@
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import type { Material } from "@babylonjs/core/Materials/material";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Scene } from "@babylonjs/core/scene";
+import type { Heights } from "../core/heights";
+import { toMesh } from "../core/meshes";
+import type { MeshData } from "../core/sfm";
+import { TilePool } from "./tilePool";
+
+export const TILE = 256;
+const I0 = -10, I1 = 9, J0 = -9, J1 = 10;
+
+interface Level {
+  meshes: Mesh[];
+  state: "none" | "loading" | "ready";
+}
+interface Tile {
+  i: number; j: number; id: string;
+  cx: number; cz: number;
+  dist: number;
+  near: Level;
+  marks: Level;
+  far: Mesh | null;
+  lod: [Level, Level, Level];
+  shownLod: -1 | 0 | 1 | 2;
+}
+
+export interface WorldMaterials {
+  ground: Material;
+  water: Material;
+  facade: Material | null;
+  paint: Record<string, Material>;
+}
+
+/** Keeps the tiles around the camera at the right level of detail. */
+export class World {
+  readonly tiles: Tile[] = [];
+  readonly pool = new TilePool();
+  groundRadius = 620;
+  lod0Radius = 230;
+  lod1Radius = 1100;
+  private camX = 0;
+  private camZ = 0;
+
+  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
+    const none = (): Level => ({ meshes: [], state: "none" });
+    for (let j = J0; j < J1; j++)
+      for (let i = I0; i < I1; i++) {
+        const t: Tile = {
+          i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
+          near: none(), marks: none(), far: null, lod: [none(), none(), none()], shownLod: -1,
+        };
+        t.far = this.makeFar(t);
+        this.tiles.push(t);
+      }
+  }
+
+  /** Coarse terrain with the aerial photo on it, for where the detailed ground isn't loaded. */
+  private makeFar(t: Tile): Mesh {
+    const n = 17, s = TILE / (n - 1);
+    const position = new Float32Array(n * n * 3), normal = new Int8Array(n * n * 4), kind = new Float32Array(n * n).fill(10), guv = new Float32Array(n * n * 2);
+    const index = new Uint32Array((n - 1) * (n - 1) * 6);
+    const N = { x: 0, y: 1, z: 0 };
+    for (let k = 0, v = 0; k < n; k++)
+      for (let i = 0; i < n; i++, v++) {
+        const x = i * s, z = k * s, wx = t.i * TILE + x, wz = t.j * TILE + z;
+        position.set([x, this.heights.at(wx, wz) - 0.35, z], v * 3);
+        this.heights.normalTo(wx, wz, N, 8);
+        normal.set([N.x * 127, N.y * 127, N.z * 127, 0], v * 4);
+      }
+    for (let k = 0, o = 0; k < n - 1; k++)
+      for (let i = 0; i < n - 1; i++) {
+        const a = k * n + i;
+        index.set([a, a + 1, a + n + 1, a, a + n + 1, a + n], o);
+        o += 6;
+      }
+    const m = toMesh(`far ${t.id}`, {
+      name: "far", material: "ground", vertexCount: n * n, index,
+      attributes: {
+        position: { data: position, size: 3, normalized: false }, normal: { data: normal, size: 4, normalized: true },
+        kind: { data: kind, size: 1, normalized: false }, guv: { data: guv, size: 2, normalized: false },
+      },
+    }, this.scene);
+    m.position.set(t.i * TILE, 0, t.j * TILE);
+    m.freezeWorldMatrix();
+    m.material = this.mats.ground;
+    m.receiveShadows = true;
+    return m;
+  }
+
+  private place(t: Tile, d: MeshData, material: Material | null, casts: boolean): Mesh {
+    const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
+    m.position.set(t.i * TILE, 0, t.j * TILE);
+    m.freezeWorldMatrix();
+    m.material = material;
+    m.receiveShadows = true;
+    m.setEnabled(false);
+    if (casts) this.shadows?.addShadowCaster(m);
+    return m;
+  }
+
+  private drop(l: Level): void {
+    for (const m of l.meshes) {
+      this.shadows?.removeShadowCaster(m);
+      m.dispose(false, false);
+    }
+    l.meshes = [];
+    l.state = "none";
+  }
+
+  private async load(t: Tile, l: Level, make: () => Promise<Mesh[]>): Promise<void> {
+    l.state = "loading";
+    const meshes = await make();
+    if (l.state !== "loading") return;
+    l.meshes = meshes;
+    l.state = "ready";
+    this.refresh(t);
+  }
+
+  private wantLod(t: Tile): 0 | 1 | 2 {
+    return t.dist < this.lod0Radius ? 0 : t.dist < this.lod1Radius ? 1 : 2;
+  }
+
+  update(x: number, y: number, z: number): void {
+    this.camX = x;
+    this.camZ = z;
+    const up = Math.max(0, y - this.heights.at(x, z) - 60);
+    for (const t of this.tiles) {
+      const dx = Math.max(0, Math.abs(x - t.cx) - TILE / 2), dz = Math.max(0, Math.abs(z - t.cz) - TILE / 2);
+      t.dist = Math.hypot(dx, dz, up);
+      if (t.dist < this.groundRadius) {
+        if (t.near.state === "none")
+          void this.load(t, t.near, async () => {
+            const d = await this.pool.request({ type: "ground", url: `data/ground/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist : Infinity));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, m.material === "ground"));
+          });
+        if (t.marks.state === "none")
+          void this.load(t, t.marks, async () => {
+            const d = await this.pool.request({ type: "sfm", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
+            return (d ?? []).filter((m) => m.material in this.mats.paint).map((m) => this.place(t, m, this.mats.paint[m.material], false));
+          });
+      } else if (t.dist > this.groundRadius + 200) {
+        if (t.near.state === "ready") this.drop(t.near);
+        if (t.marks.state === "ready") this.drop(t.marks);
+      }
+      if (this.mats.facade) {
+        const want = this.wantLod(t);
+        // the coarse level always stays, as the fallback while a finer one is being built
+        for (const l of want === 2 ? [2] : [2, want]) {
+          const lv = t.lod[l];
+          if (lv.state === "none")
+            void this.load(t, lv, async () => {
+              const pr = l === 2 ? () => t.dist + 300 : () => (this.wantLod(t) === l ? t.dist + 60 * (1 - l) : Infinity);
+              const d = await this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: l as 0 | 1 | 2 }, pr);
+              return (d ?? []).map((m) => this.place(t, m, this.mats.facade, true));
+            });
+        }
+        if (t.dist > this.lod0Radius + 120 && t.lod[0].state === "ready") this.drop(t.lod[0]);
+        if (t.dist > this.lod1Radius + 250 && t.lod[1].state === "ready") this.drop(t.lod[1]);
+      }
+      this.refresh(t);
+    }
+  }
+
+  private refresh(t: Tile): void {
+    const near = t.near.state === "ready" && t.near.meshes.length > 0;
+    for (const m of t.near.meshes) m.setEnabled(near);
+    for (const m of t.marks.meshes) m.setEnabled(near);
+    t.far?.setEnabled(!near);
+    const want = this.wantLod(t);
+    const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
+    if (show !== t.shownLod) {
+      t.shownLod = show;
+      t.lod.forEach((lv, l) => lv.meshes.forEach((m: AbstractMesh) => m.setEnabled(l === show)));
+    } else if (show !== -1) for (const m of t.lod[show].meshes) m.setEnabled(true);
+  }
+
+  /** True when everything wanted around the camera is on screen. */
+  get settled(): boolean {
+    return this.pool.pending === 0 && this.tiles.every((t) => t.dist > this.groundRadius || t.near.state === "ready");
+  }
+
+  get position(): [number, number] {
+    return [this.camX, this.camZ];
+  }
+}

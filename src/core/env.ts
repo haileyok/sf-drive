@@ -35,7 +35,14 @@ export class Env {
   fog = 0.15;
   /** Baked street-light illuminance over the core (RGB, 1 m per pixel), or null until loaded. */
   lampMap: BaseTexture | null = null;
-  /** World rectangle covered by the lamp map: xmin, zmin, xmax, zmax. */
+  /**
+   * What the sky looks like from the street, same rectangle, half floats: R = share of the sky seen at the
+   * ground, G = height in metres of the roofs around, B = ground elevation. Null until loaded.
+   */
+  skyMap: BaseTexture | null = null;
+  /** Stand-in for maps that aren't loaded; set by the engine. */
+  blackTexture!: BaseTexture;
+  /** World rectangle covered by the lamp and sky maps: xmin, zmin, xmax, zmax. */
   readonly lampRect: [number, number, number, number] = [-2560, -2304, 2304, 2560];
 
   readonly onChange = new Observable<Env>();

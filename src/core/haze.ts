@@ -1,0 +1,77 @@
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import type { Material } from "@babylonjs/core/Materials/material";
+import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
+import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
+import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager";
+import type { Scene } from "@babylonjs/core/scene";
+import type { Env } from "./env";
+import { SKY_LOOKUP_GLSL, type Sky } from "./sky";
+
+/** Air between the camera and a point: blue-ish distance haze plus the marine layer, coloured by the sky behind it. */
+export const HAZE_GLSL = /* glsl */ `
+${SKY_LOOKUP_GLSL}
+vec3 applyHaze(vec3 col, vec3 cam, vec3 p, sampler2D lut, vec4 light, vec4 air, vec3 glow) {
+  vec3 v = p - cam; float dist = length(v); vec3 d = v / max(dist, 1e-3);
+  // exponential height layers, integrated along the ray
+  float dy = abs(v.y) < 0.01 ? 0.01 : v.y;
+  float lo = exp(-max(cam.y, 0.0) / 900.0) * (1.0 - exp(-dy / 900.0)) * 900.0 / dy * dist;
+  float ma = exp(-max(cam.y - 20.0, -20.0) / air.z) * (1.0 - exp(clamp(-dy / air.z, -40.0, 40.0))) * air.z / dy * dist;
+  vec3 tau = vec3(0.55, 0.8, 1.35) * air.x * lo + air.y * ma;
+  vec3 T = exp(-tau);
+  vec3 sky = skyLookup(lut, normalize(vec3(d.x, max(d.y, 0.035), d.z)), light.xy);
+  vec3 inscatter = sky + glow * 1.1;
+  return col * T + inscatter * (1.0 - T);
+}`;
+
+class HazeDefines {
+  HAZE = false;
+}
+
+export class HazePlugin extends MaterialPluginBase {
+  constructor(material: Material, private readonly env: Env, private readonly sky: Sky) {
+    super(material, "Haze", 500, new HazeDefines() as unknown as Record<string, boolean>);
+    this._enable(true);
+  }
+  override prepareDefines(d: MaterialDefines): void {
+    (d as unknown as HazeDefines).HAZE = true;
+  }
+  override getClassName(): string {
+    return "HazePlugin";
+  }
+  override isReadyForSubMesh(): boolean {
+    return this.sky.lut.isReady();
+  }
+  override getSamplers(s: string[]): void {
+    s.push("hazeLut");
+  }
+  override getUniforms() {
+    return {
+      ubo: [{ name: "hazeLight", size: 4, type: "vec4" }, { name: "hazeAir", size: 4, type: "vec4" }, { name: "hazeGlow", size: 3, type: "vec3" }],
+      fragment: "uniform vec4 hazeLight; uniform vec4 hazeAir; uniform vec3 hazeGlow;",
+    };
+  }
+  override bindForSubMesh(u: UniformBuffer, _scene: Scene): void {
+    const L = this.sky.lightDir, n = Math.hypot(L.x, L.z) || 1, a = hazeAir(this.env);
+    u.updateFloat4("hazeLight", L.x / n, L.z / n, 0, 0);
+    u.updateFloat4("hazeAir", a[0], a[1], a[2], 0);
+    u.updateFloat3("hazeGlow", this.sky.glow.r, this.sky.glow.g, this.sky.glow.b);
+    u.setTexture("hazeLut", this.sky.lut);
+  }
+  override getCustomCode(type: string) {
+    if (type !== "fragment") return null;
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: `uniform sampler2D hazeLut;\n${HAZE_GLSL}`,
+      CUSTOM_FRAGMENT_BEFORE_FOG: "finalColor.rgb = applyHaze(finalColor.rgb, vEyePosition.xyz, vPositionW, hazeLut, hazeLight, hazeAir, hazeGlow);",
+    };
+  }
+}
+
+/** Haze density per metre, marine layer density per metre, and its thickness in metres. */
+export function hazeAir(env: Env): [number, number, number] {
+  return [3.6e-5, 9e-5 * env.fog * env.fog * 40 * env.fog + 1.2e-5 * env.fog, 70 + 90 * env.fog];
+}
+
+/** Every PBR material created afterwards in this scene gets the haze. Call before creating any. */
+export function installHaze(scene: Scene, env: Env, sky: Sky): void {
+  RegisterMaterialPlugin("Haze", (m) => (m.getClassName() === "PBRMaterial" && m.getScene() === scene ? new HazePlugin(m, env, sky) : null));
+}
