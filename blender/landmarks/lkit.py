@@ -1,0 +1,839 @@
+"""Toolkit of the landmarks, on top of blender/props/kit.py.
+
+Axes while modelling: Blender, metres, Z up, front = -Y. Someone who looks at the front has +X on the right.
+Game frame: x = -X, y = Z, z = -Y.   Site.world(x, z) turns world coordinates into model X, Y.
+
+Site      where a landmark stands (world x, z, heading in degrees, ground elevation)
+LM        Builder with a tint per face (vertex colour) and UVs in metres divided by the tile size of the material
+Wall      a straight wall seen from outside: u to the right, z up, d out of the wall
+finish()  objects l0 and l1, vertex AO, LOD1 baked from LOD0 (textures tex/<name>_far_*.webp), GLB, manifest, sheets
+The GLB refers to the shared texture sheets in tex/ by URI, so that every landmark uses one copy.
+"""
+import json
+import math
+import random
+import struct
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parents[1] / "props"))
+from kit import *  # noqa
+from kit import _nt
+import numpy as np
+from mathutils.geometry import tessellate_polygon
+
+TEX = OUT_LANDMARKS / "tex"
+LW = WORK / "landmarks"
+LSHEETS = LW / "sheets"
+for _d in (TEX, LW, LSHEETS):
+    _d.mkdir(parents=True, exist_ok=True)
+MATS = {}  # material name -> glTF description
+
+
+# ------------------------------------------------------------------ materials
+
+def _tinted(m):
+    """base colour = texture x vertex colour"""
+    nt = m.node_tree
+    b = bsdf(m)
+    i = b.inputs["Base Color"]
+    a = nt.nodes.new("ShaderNodeVertexColor")
+    a.layer_name = "Col"
+    x = nt.nodes.new("ShaderNodeMix")
+    x.data_type, x.blend_type = "RGBA", "MULTIPLY"
+    x.inputs[0].default_value = 1
+    if i.is_linked:
+        nt.links.new(i.links[0].from_socket, x.inputs[6])
+    else:
+        x.inputs[6].default_value = i.default_value
+    nt.links.new(a.outputs["Color"], x.inputs[7])
+    nt.links.new(x.outputs[2], i)
+    return m
+
+
+def sheet_mat(name, tile=1.0, emissive=False, double=False, base=None):
+    """material on tex/<base>_{c,m,n,e}.webp"""
+    base = base or name
+    n = name if name.startswith("lm_") or base != name else "lm_" + name
+    if n in MATS and SLOTS.get(n) and SLOTS[n].name in bpy.data.materials:
+        return SLOTS[n]
+    f = lambda k: TEX / f"{base}_{k}.webp"
+    m = slot(n, image=f("c"), orm=f("m"), normal=f("n"), emit_image=f("e") if emissive else None, double=double)
+    m["tile"] = tile
+    MATS[n] = dict(base=base, emissive=emissive, double=double)
+    return _tinted(m)
+
+
+def plain(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, double=False):
+    """untextured, tinted by the vertex colour as well; names of lights end in _glow"""
+    if name in MATS and SLOTS.get(name) and SLOTS[name].name in bpy.data.materials:
+        return SLOTS[name]
+    m = slot(name, color=color, rough=rough, metal=metal, emit=emit, strength=strength, double=double)
+    m["tile"] = 1.0
+    MATS[name] = dict(color=srgb(color)[:3], rough=rough, metal=metal, emit=[c * strength for c in srgb(emit)[:3]] if emit else None, double=double)
+    return _tinted(m)
+
+
+class Lib:
+    """the shared sheets, made when first used"""
+    T = dict(stone=3.6, smooth=3.0, granite=2.0, brick=1.6, metal=4.0, alu=2.0, roof=6.0)
+
+    def __getattr__(self, k):
+        if k in self.T:
+            return sheet_mat(k, self.T[k])
+        if k in ("tower_windows", "sash_windows"):
+            return sheet_mat(k, 1.0, emissive=True)
+        raise AttributeError(k)
+
+
+M = Lib()
+
+
+def col(h, k=1.0):
+    """wanted albedo '#rrggbb' -> vertex tint (the sheets have a mean albedo of 0.75)"""
+    return tuple(min(1.0, c * k / .75) for c in srgb(h)[:3])
+
+
+# ------------------------------------------------------------------ window cells
+
+class Cells:
+    """picks cells of the window sheets; returns UV corners (bottom-left, bottom-right, top-right, top-left)"""
+
+    def __init__(self, seed, lit=.45):
+        self.r = random.Random(seed)
+        self.lit = lit
+
+    @staticmethod
+    def uv(c0, c1, r0, r1, C, R):
+        return [(c0 / C, 1 - r1 / R), (c1 / C, 1 - r1 / R), (c1 / C, 1 - r0 / R), (c0 / C, 1 - r0 / R)]
+
+    def floor(self):
+        """row and first column of an office floor"""
+        q = self.r.random()
+        k = self.lit
+        row = self.r.randrange(0, 6) if q < k * .55 else self.r.randrange(6, 9) if q < k else self.r.randrange(9, 12) if q < k + (1 - k) * .45 else self.r.randrange(12, 16)
+        return row, self.r.randrange(16)
+
+    def office(self, row, c, n=1.0):
+        return self.uv(c, c + n, row, row + 1, 16, 16)
+
+    def sash(self, lit=None):
+        r = self.r.randrange(2) + (0 if self.r.random() < (self.lit if lit is None else lit) else 2)
+        c = self.r.randrange(16)
+        return self.uv(c, c + 1, r, r + 1, 16, 8)
+
+    def panes(self, n=1.0, c=None):
+        c = self.r.randrange(16) if c is None else c
+        return self.uv(c, c + n, 5, 6, 16, 8)
+
+    def hall(self, n=2.0, top=0.0, bottom=1.0, c=None):
+        c = self.r.randrange(16) if c is None else c
+        return self.uv(c, c + n, 4 + top, 4 + bottom, 16, 8)
+
+    def stained(self, k=0, n=1.0, top=0.0, bottom=1.0):
+        c = self.r.randrange(8 - int(math.ceil(n))) + 8 * k
+        return self.uv(c, c + n, 6 + top, 6 + bottom, 16, 8)
+
+    def door(self, k):
+        return self.uv(k * 2, k * 2 + 2, 7, 8, 16, 8)
+
+
+# ------------------------------------------------------------------ geometry
+
+class Site:
+    def __init__(self, name, x, z, heading, base_y, source):
+        self.name, self.x, self.z, self.h, self.y, self.source = name, x, z, math.radians(heading), base_y, source
+
+    def world(self, x, z):
+        dx, dz = x - self.x, z - self.z
+        c, s = math.cos(self.h), math.sin(self.h)
+        return -(dx * c - dz * s), -(dx * s + dz * c)
+
+    def to_world(self, X, Y):
+        lx, lz = -X, -Y
+        c, s = math.cos(self.h), math.sin(self.h)
+        return self.x + lx * c + lz * s, self.z - lx * s + lz * c
+
+
+def V2(p):
+    return Vector((p[0], p[1]))
+
+
+class LM(Builder):
+    def __init__(self, name):
+        super().__init__(name)
+        self.tint = (1.0, 1.0, 1.0)
+        self.vary = 0.0
+        self.cols = []
+        self.rng = random.Random(name)
+
+    def raw(self, verts, faces, uvs, mat, islands=None):
+        t = mat.get("tile", 0)
+        if t and t != 1.0:
+            uvs = [[(p[0] / t, p[1] / t) for p in u] for u in uvs]
+        n = len(self.f)
+        r = super().raw(verts, faces, uvs, mat, islands)
+        for f in self.f[n:]:
+            k = 1 + self.rng.uniform(-self.vary, self.vary) if self.vary else 1.0
+            self.cols.append([tuple(c * k for c in self.tint)] * len(f))
+        return r
+
+    def flat(self, rings, z, mat, up=True):
+        """horizontal polygon with holes; rings of (x, y), the first one outside"""
+        rings = [[Vector((p[0], p[1], 0)) for p in r] for r in rings]
+        pts = [p for r in rings for p in r]
+        T = tessellate_polygon(rings)
+        F = []
+        for t in T:
+            a, b, c = (pts[i] for i in t)
+            s = (b - a).cross(c - a).z
+            if abs(s) < 1e-9:
+                continue
+            F.append(list(t) if (s > 0) == up else list(t)[::-1])
+        self.raw([(p.x, p.y, z) for p in pts], F, [[(pts[i].x, pts[i].y) for i in f] for f in F], mat)
+
+    def band(self, path, prof, mat, closed=True, caps=False, u0=0.0):
+        """mitred moulding along a counter-clockwise path of (x, y); prof = [(out, z)] from bottom to top"""
+        P = [V2(p) for p in path]
+        n = len(P)
+        nr = []
+        for i in range(n if closed else n - 1):
+            d = (P[(i + 1) % n] - P[i]).normalized()
+            nr.append(Vector((d.y, -d.x)))
+        mit = []
+        for i in range(n):
+            if not closed and i in (0, n - 1):
+                mit.append(nr[0 if i == 0 else -1])
+                continue
+            a, b = nr[i - 1], nr[i % len(nr)]
+            mit.append((a + b) / max(.25, 1 + a.dot(b)))
+        m = len(prof)
+        L = [0.0]
+        for a, b in zip(prof, prof[1:]):
+            L.append(L[-1] + math.hypot(a[0] - b[0], a[1] - b[1]))
+        L = [v + prof[0][1] for v in L]
+        V, F, U = [], [], []
+        run = u0
+        for i in range(n if closed else n - 1):
+            j = (i + 1) % n
+            ln = (P[j] - P[i]).length
+            b = len(V)
+            for k in (i, j):
+                V += [(P[k].x + mit[k].x * d, P[k].y + mit[k].y * d, z) for d, z in prof]
+            for k in range(m - 1):
+                F.append([b + k, b + m + k, b + m + k + 1, b + k + 1])
+                U.append([(run, L[k]), (run + ln, L[k]), (run + ln, L[k + 1]), (run, L[k + 1])])
+            run += ln
+        self.raw(V, F, U, mat)
+        if caps and not closed:
+            for k, fl in ((0, 1), (n - 1, 0)):
+                pts = [(P[k].x + mit[k].x * d, P[k].y + mit[k].y * d, z) for d, z in prof]
+                self.poly(pts if fl == 0 else pts[::-1], mat)
+
+    def walls(self, path, z0, z1, mat, closed=True):
+        self.band(path, [(0, z0), (0, z1)], mat, closed)
+
+    def column(self, x, y, z0, h, r, mat, seg=14, order="doric", base=True, taper=.85, sy=1.0):
+        """r = radius at the bottom of the shaft"""
+        z, p = 0.0, []
+        k = r * taper
+        if base:
+            self.box((x, y, z0 + r * .17), (r * 2.8, r * 2.8 * sy, r * .34), mat, faces="xXyYZ")
+            p += [(r * 1.38, r * .34), (r * 1.38, r * .55), (r * 1.18, r * .68), (r * 1.2, r * .85), (r, r * .98)]
+        else:
+            p += [(r, 0)]
+        cap = {"doric": r * .9, "ionic": r * 1.0, "corinthian": r * 2.3}[order]
+        t = h - cap
+        b = p[-1][1]
+        p += [(r * .99, b + (t - b) * .35), (r * (taper + .06), b + (t - b) * .75), (k, t - r * .1), (k * 1.12, t - r * .05), (k * 1.12, t + r * .05), (k, t + r * .08)]
+        if order == "corinthian":
+            p += [(k * 1.02, t + cap * .1), (k * 1.3, t + cap * .32), (k * 1.08, t + cap * .36), (k * 1.42, t + cap * .62), (k * 1.12, t + cap * .66), (k * 1.6, t + cap * .88)]
+            self.lathe(p, mat, seg, (x, y, z0), sy=sy)
+            self.box((x, y, z0 + h - cap * .06), (r * 2.75, r * 2.75 * sy, cap * .13), mat, faces="xXyYz")
+            for a in range(4):  # corner volutes
+                t2 = math.radians(45 + 90 * a)
+                self.box((x + math.cos(t2) * k * 1.62, y + math.sin(t2) * k * 1.62 * sy, z0 + h - cap * .22), (r * .34, r * .34, cap * .22), mat, faces="xXyYz")
+        elif order == "ionic":
+            p += [(k * 1.05, t + cap * .3), (k * 1.3, t + cap * .55)]
+            self.lathe(p, mat, seg, (x, y, z0), sy=sy)
+            for s in (-1, 1):
+                self.cyl((x + s * r * 1.12, y - r * 1.05, z0 + t + cap * .42), (x + s * r * 1.12, y + r * 1.05, z0 + t + cap * .42), r * .4, mat=mat, seg=10, cap0=True, cap1=True)
+            self.box((x, y, z0 + h - cap * .16), (r * 2.6, r * 2.4 * sy, cap * .32), mat, faces="xXyYz")
+        else:
+            p += [(k, t + cap * .35), (k * 1.32, t + cap * .62)]
+            self.lathe(p, mat, seg, (x, y, z0), sy=sy)
+            self.box((x, y, z0 + h - cap * .19), (r * 2.6, r * 2.6 * sy, cap * .38), mat, faces="xXyYz")
+
+    def finish(self, sharp=32.0, merge=2e-4, collection=None):
+        me = bpy.data.meshes.new(self.name)
+        me.from_pydata(self.v, [], self.f)
+        for m in self.mats:
+            me.materials.append(m)
+        me.polygons.foreach_set("material_index", self.mi)
+        uvl = me.uv_layers.new(name="UVMap")
+        uvl.data.foreach_set("uv", np.array([c for u in self.uv for p in u for c in p], np.float32))
+        d = me.attributes.new("dens", "FLOAT", "FACE")
+        d.data.foreach_set("value", np.array(self.dn, np.float32))
+        ca = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
+        ca.data.foreach_set("color", np.array([c for f in self.cols for p in f for c in (*p, 1.0)], np.float32))
+        me.color_attributes.active_color = ca
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=merge)
+        bm.to_mesh(me)
+        bm.free()
+        me.polygons.foreach_set("use_smooth", [True] * len(me.polygons))
+        me.set_sharp_from_angle(angle=math.radians(sharp))
+        me.update()
+        ob = bpy.data.objects.new(self.name, me)
+        (collection or bpy.context.scene.collection).objects.link(ob)
+        return ob
+
+
+class Wall:
+    """a to b counter-clockwise round the building, seen from outside: u to the right from a, z up, d outwards"""
+
+    def __init__(self, B, a, b, uo=0.0):
+        self.B, self.a, self.b = B, V2(a), V2(b)
+        self.L = (self.b - self.a).length
+        self.t = (self.b - self.a) / self.L
+        self.n = Vector((self.t.y, -self.t.x))
+        self.uo = uo
+
+    def P(self, u, z, d=0.0):
+        p = self.a + self.t * u + self.n * d
+        return (p.x, p.y, z)
+
+    def rect(self, u0, u1, z0, z1, mat, d=0.0, uv=None):
+        if u1 - u0 < 1e-4 or z1 - z0 < 1e-4:
+            return
+        o = self.uo
+        self.B.raw([self.P(u0, z0, d), self.P(u1, z0, d), self.P(u1, z1, d), self.P(u0, z1, d)], [[0, 1, 2, 3]],
+                   [uv or [(u0 + o, z0), (u1 + o, z0), (u1 + o, z1), (u0 + o, z1)]], mat)
+
+    def slab(self, u0, u1, z0, z1, d0, d1, mat, faces="FLRTB"):
+        """box standing out of the wall from d0 to d1 (d1 > d0); no back"""
+        P, B, o = self.P, self.B, self.uo
+        if "F" in faces:
+            self.rect(u0, u1, z0, z1, mat, d1)
+        q = {"L": ([P(u0, z0, d0), P(u0, z0, d1), P(u0, z1, d1), P(u0, z1, d0)], [(d0, z0), (d1, z0), (d1, z1), (d0, z1)]),
+             "R": ([P(u1, z0, d1), P(u1, z0, d0), P(u1, z1, d0), P(u1, z1, d1)], [(d1, z0), (d0, z0), (d0, z1), (d1, z1)]),
+             "T": ([P(u0, z1, d1), P(u1, z1, d1), P(u1, z1, d0), P(u0, z1, d0)], [(u0 + o, d1), (u1 + o, d1), (u1 + o, d0), (u0 + o, d0)]),
+             "B": ([P(u0, z0, d0), P(u1, z0, d0), P(u1, z0, d1), P(u0, z0, d1)], [(u0 + o, d0), (u1 + o, d0), (u1 + o, d1), (u0 + o, d1)])}
+        for k in faces:
+            if k in q:
+                B.raw(q[k][0], [[0, 1, 2, 3]], [q[k][1]], mat)
+
+    def reveal(self, u0, u1, z0, z1, d0, d1, mat, faces="LRTB"):
+        """the four sides of an opening that goes from d0 (outside) in to d1 (inside)"""
+        P, B, o = self.P, self.B, self.uo
+        q = {"L": ([P(u0, z0, d0), P(u0, z0, d1), P(u0, z1, d1), P(u0, z1, d0)], [(d0, z0), (d1, z0), (d1, z1), (d0, z1)]),
+             "R": ([P(u1, z0, d1), P(u1, z0, d0), P(u1, z1, d0), P(u1, z1, d1)], [(d1, z0), (d0, z0), (d0, z1), (d1, z1)]),
+             "B": ([P(u0, z0, d0), P(u1, z0, d0), P(u1, z0, d1), P(u0, z0, d1)], [(u0 + o, d0), (u1 + o, d0), (u1 + o, d1), (u0 + o, d1)]),
+             "T": ([P(u0, z1, d1), P(u1, z1, d1), P(u1, z1, d0), P(u0, z1, d0)], [(u0 + o, d1), (u1 + o, d1), (u1 + o, d0), (u0 + o, d0)])}
+        for k in faces:
+            B.raw(q[k][0], [[0, 1, 2, 3]], [q[k][1]], mat)
+
+    def punched(self, us, zs, mat, depth, win, u0=0.0, u1=None, z0=None, z1=None, sill=0.0, d=0.0, skip=()):
+        """wall with a grid of openings us x zs; win(i, j) -> (material, uv) or None for a blank; no T-junctions"""
+        u1 = self.L if u1 is None else u1
+        z0 = zs[0][0] if z0 is None else z0
+        z1 = zs[-1][1] if z1 is None else z1
+        U = [u0] + [v for a in us for v in a] + [u1]
+        Z = [z0] + [v for a in zs for v in a] + [z1]
+        for i in range(len(U) - 1):
+            for j in range(len(Z) - 1):
+                if U[i + 1] - U[i] < 1e-4 or Z[j + 1] - Z[j] < 1e-4:
+                    continue
+                w = win(i // 2, j // 2) if i % 2 and j % 2 else None
+                if not w:
+                    self.rect(U[i], U[i + 1], Z[j], Z[j + 1], mat, d)
+                    continue
+                self.reveal(U[i], U[i + 1], Z[j], Z[j + 1], d, d - depth, mat)
+                self.rect(U[i], U[i + 1], Z[j], Z[j + 1], w[0], d - depth, w[1])
+                if sill:
+                    self.slab(U[i] - .08, U[i + 1] + .08, Z[j] - sill, Z[j], d, d + sill * .8, mat)
+
+    @staticmethod
+    def curve(w, rise=None, n=10, pointed=0.0):
+        """arch from (-w/2, 0) over the top to (w/2, 0); pointed 0 = round, 1 = equilateral Gothic, more = lancet"""
+        h = w / 2
+        if pointed <= 0:
+            k = (rise or h) / h
+            return [(-h * math.cos(math.pi * i / n), h * k * math.sin(math.pi * i / n)) for i in range(n + 1)]
+        R = h * (1 + pointed)  # radius; centre of the left arc at x = R - h
+        cx = R - h
+        a1 = math.acos(cx / R)
+        m = max(2, n // 2)
+        left = [(cx - R * math.cos(a1 * i / m), R * math.sin(a1 * i / m)) for i in range(m + 1)]
+        return left + [(-x, y) for x, y in left[-2::-1]]
+
+    def arch(self, u0, u1, z0, zs, mat, depth, glass=None, ul=None, ur=None, ztop=None, d=0.0, n=10, rise=None, pointed=0.0, sill=True, trim=0.0, trim_d=.1):
+        """opening u0..u1 from z0 up to the springing zs, with an arch above, in the wall rectangle ul..ur, z0..ztop.
+        glass = (material, uv corners)"""
+        ul, ur = u0 if ul is None else ul, u1 if ur is None else ur
+        C = self.curve(u1 - u0, rise, n, pointed)
+        c = (u0 + u1) / 2
+        A = [(c + x, zs + y) for x, y in C]
+        top = max(y for _, y in A)
+        ztop = top if ztop is None else ztop
+        B, P, o = self.B, self.P, self.uo
+        for a, b in ((ul, u0), (u1, ur)):
+            self.rect(a, b, z0, zs, mat, d)
+            self.rect(a, b, zs, ztop, mat, d)
+        for (xa, ya), (xb, yb) in zip(A, A[1:]):
+            q = [(xa, ya), (xb, yb), (xb, ztop), (xa, ztop)]
+            if ztop - max(ya, yb) < 1e-3:
+                q = [p for k, p in enumerate(q) if not (k == 2 and ztop - yb < 1e-3) and not (k == 3 and ztop - ya < 1e-3)]
+            if len(q) > 2:
+                B.raw([P(x, y, d) for x, y in q], [list(range(len(q)))], [[(x + o, y) for x, y in q]], mat)
+            B.raw([P(xa, ya, d), P(xa, ya, d - depth), P(xb, yb, d - depth), P(xb, yb, d)], [[0, 1, 2, 3]], [[(d, ya), (d - depth, ya), (d - depth, yb), (d, yb)]], mat)
+            if trim:
+                k0, k1 = [(1 + trim / max(1e-6, math.hypot(x - c, max(0, y - zs)) or 1)) for x, y in ((xa, ya), (xb, yb))]
+                a2, b2 = (c + (xa - c) * k0, zs + (ya - zs) * k0), (c + (xb - c) * k1, zs + (yb - zs) * k1)
+                e = d + trim_d
+                B.raw([P(xa, ya, e), P(xb, yb, e), P(*b2, e), P(*a2, e), P(xa, ya, d), P(xb, yb, d), P(*b2, d), P(*a2, d)], [[0, 1, 2, 3], [4, 5, 1, 0], [3, 2, 6, 7]],
+                      [[(xa, ya), (xb, yb), b2, a2], [(xa, 0), (xb, 0), (xb, .1), (xa, .1)], [(xa, 0), (xb, 0), (xb, .1), (xa, .1)]], mat)
+        self.reveal(u0, u1, z0, zs, d, d - depth, mat, "LRB" if sill else "LR")
+        if glass:
+            self.glazing(A, u0, u1, z0, zs, top, glass, d - depth)
+        return A
+
+    def glazing(self, A, u0, u1, z0, zs, top, glass, d):
+        m, uv = glass
+        (a, b), (e, _), (_, f) = uv[0], uv[1], uv[2]
+        g = lambda x, y: (a + (e - a) * (x - u0) / (u1 - u0), b + (f - b) * (y - z0) / (top - z0))
+        if zs > z0 + 1e-4:
+            self.B.raw([self.P(u0, z0, d), self.P(u1, z0, d), self.P(u1, zs, d), self.P(u0, zs, d)], [[0, 1, 2, 3]], [[g(u0, z0), g(u1, z0), g(u1, zs), g(u0, zs)]], m)
+        pts = [(u1, zs)] + [p for p in A[::-1][1:-1]] + [(u0, zs)]
+        self.B.raw([self.P(x, y, d) for x, y in pts], [list(range(len(pts)))], [[g(x, y) for x, y in pts]], m)
+
+    def repeat(self, u0, u1, n, w, z0, z1, d0, d1, mat, faces="FLRB"):
+        """n equal blocks (dentils, modillions, balusters) with their centres evenly between u0 and u1"""
+        for i in range(n):
+            c = u0 + (u1 - u0) * (i + .5) / n
+            self.slab(c - w / 2, c + w / 2, z0, z1, d0, d1, mat, faces)
+
+
+def bays(L, n, w, m0=0.0, m1=None):
+    """n openings of width w, evenly spaced over a wall of length L between the margins"""
+    m1 = m0 if m1 is None else m1
+    p = (L - m0 - m1) / n
+    return [(m0 + p * (i + .5) - w / 2, m0 + p * (i + .5) + w / 2) for i in range(n)]
+
+
+def rect_ring(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def ngon(n, r, cx=0.0, cy=0.0, phase=0.0, sy=1.0):
+    return [(cx + r * math.cos(2 * math.pi * i / n + phase), cy + r * math.sin(2 * math.pi * i / n + phase) * sy) for i in range(n)]
+
+
+# ------------------------------------------------------------------ vertex AO
+
+def vertex_ao(ob, dist=5.0, strength=.55, samples=96):
+    """ambient occlusion per face corner, multiplied into the vertex colours. Every corner becomes one texel of a bake."""
+    me = ob.data
+    n = len(me.loops)
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    lv = np.empty(n, np.int32)
+    me.loops.foreach_get("vertex_index", lv)
+    tot = np.array([p.loop_total for p in me.polygons])
+    ctr, nrm = np.empty(len(tot) * 3, np.float32), np.empty(len(tot) * 3, np.float32)
+    me.polygons.foreach_get("center", ctr)
+    me.polygons.foreach_get("normal", nrm)
+    ctr, nrm = np.repeat(ctr.reshape(-1, 3), tot, 0), np.repeat(nrm.reshape(-1, 3), tot, 0)
+    p = co[lv]
+    p = p + (ctr - p) * .22 + nrm * .02
+    side = int(math.ceil(math.sqrt(n)))
+    # a small triangle per corner, turned to the face normal, covering its texel
+    ref = np.where(np.abs(nrm[:, 2:3]) < .9, np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))
+    t = np.cross(ref, nrm)
+    t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-9
+    s = np.cross(nrm, t)
+    r = .004
+    V = np.stack([p - t * r - s * r, p + t * 3 * r - s * r, p - t * r + s * 3 * r], 1).reshape(-1, 3)
+    hm = bpy.data.meshes.new("_ao")
+    hm.from_pydata(V.tolist(), [], np.arange(n * 3).reshape(-1, 3).tolist())
+    i = np.arange(n)
+    u0, v0 = (i % side) / side, (i // side) / side
+    e = 1 / side
+    uv = np.stack([np.stack([u0, v0], 1), np.stack([u0 + 2 * e, v0], 1), np.stack([u0, v0 + 2 * e], 1)], 1)
+    uv = uv * [1, 1]
+    # keep each triangle inside its own texel: half-size, around the centre
+    c = np.stack([u0 + e / 2, v0 + e / 2], 1)[:, None]
+    uv = c + (uv - np.stack([u0, v0], 1)[:, None] - e * .66) * .72
+    hm.uv_layers.new(name="UVMap").data.foreach_set("uv", uv.astype(np.float32).ravel())
+    ho = bpy.data.objects.new("_ao", hm)
+    sc = bpy.context.scene
+    sc.collection.objects.link(ho)
+    m = bpy.data.materials.new("_ao")
+    nt = _nt(m)
+    img = bpy.data.images.new("_ao", side, side, float_buffer=True, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    tn = nt.nodes.new("ShaderNodeTexImage")
+    tn.image = img
+    nt.nodes.active = tn
+    hm.materials.append(m)
+    sc.world = sc.world or bpy.data.worlds.new("w")
+    sc.world.light_settings.distance = dist
+    others = [o for o in sc.objects if o not in (ob, ho) and not o.hide_render]
+    for o in others:
+        o.hide_render = True
+    sc.cycles.samples = samples
+    sc.cycles.use_denoising = False
+    select([ho])
+    bpy.ops.object.bake(type="AO", margin=0, use_clear=False)
+    for o in others:
+        o.hide_render = False
+    a = np.empty(side * side * 4, np.float32)
+    img.pixels.foreach_get(a)
+    ao = a.reshape(-1, 4)[:n, 0]
+    bpy.data.objects.remove(ho)
+    bpy.data.images.remove(img)
+    glass = np.array(["window" in x.name or "glow" in x.name for x in me.materials])
+    mi = np.empty(len(tot), np.int32)
+    me.polygons.foreach_get("material_index", mi)
+    k = np.where(glass[np.repeat(mi, tot)], strength * .5, strength)
+    c = np.empty(n * 4, np.float32)
+    ca = me.color_attributes["Col"].data
+    ca.foreach_get("color", c)
+    c = c.reshape(-1, 4)
+    c[:, :3] *= (1 - k + k * np.clip(ao, 0, 1))[:, None]
+    ca.foreach_set("color", c.ravel())
+    me.update()
+    log(f"{ob.name}: vertex AO of {n} corners, mean {ao.mean():.2f}")
+
+
+# ------------------------------------------------------------------ LOD1 from LOD0
+
+def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_uv=False):
+    """bake colour, roughness, metal, normal and emission of l0 on the atlas of l1; material <name>_far_windows"""
+    import PIL.Image as PI
+    s = bpy.context.scene
+    if not keep_uv:
+        pack_atlas([l1], margin=.003)
+        log(f"{name}: far atlas use {uv_use([l1]):.2f}")
+    s.render.bake.use_selected_to_active = True
+    s.render.bake.cage_extrusion = extrude
+    s.render.bake.max_ray_distance = reach
+    s.cycles.use_denoising = False
+    mine = [m for m in l1.data.materials if not m.get("slot")]
+    tn = []
+
+    def target(img):
+        for m, t in tn:
+            m.node_tree.nodes.remove(t)
+        tn.clear()
+        for m in mine:
+            t = m.node_tree.nodes.new("ShaderNodeTexImage")
+            t.image = img
+            m.node_tree.nodes.active = t
+            tn.append((m, t))
+        for m in l1.data.materials:
+            if m.get("slot"):
+                t = m.node_tree.nodes.new("ShaderNodeTexImage")
+                t.image = dummy
+                m.node_tree.nodes.active = t
+                tn.append((m, t))
+    dummy = bpy.data.images.new("_dummy", 8, 8)
+
+    def run(kind, cs="Non-Color", spp=samples):
+        img = bpy.data.images.new(f"{name}_{kind}", size, size, float_buffer=True, alpha=False)
+        img.colorspace_settings.name = cs
+        target(img)
+        s.cycles.samples = spp
+        select([l0, l1])
+        bpy.context.view_layer.objects.active = l1
+        bpy.ops.object.bake(type=kind, margin=max(4, size // 128), use_clear=True, use_selected_to_active=True, cage_extrusion=extrude, max_ray_distance=reach)
+        a = np.empty(size * size * 4, np.float32)
+        img.pixels.foreach_get(a)
+        bpy.data.images.remove(img)
+        return a.reshape(size, size, 4)[::-1, :, :3].copy()
+
+    def channel(ch):
+        undo = []
+        for m in l0.data.materials:
+            nt, b = m.node_tree, bsdf(m)
+            out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+            e = nt.nodes.new("ShaderNodeEmission")
+            if ch:
+                i = b.inputs[ch]
+                if i.is_linked:
+                    nt.links.new(i.links[0].from_socket, e.inputs["Color"])
+                else:
+                    v = i.default_value
+                    e.inputs["Color"].default_value = tuple(v) if hasattr(v, "__len__") else (v, v, v, 1)
+            else:
+                i = b.inputs["Emission Color"]
+                if i.is_linked:
+                    nt.links.new(i.links[0].from_socket, e.inputs["Color"])
+                    e.inputs["Strength"].default_value = 1
+                else:
+                    e.inputs["Color"].default_value = i.default_value
+                    e.inputs["Strength"].default_value = b.inputs["Emission Strength"].default_value if "_glow" in m.name else 0
+            nt.links.new(e.outputs[0], out.inputs["Surface"])
+            undo.append((nt, e, b, out))
+        r = run("EMIT")
+        for nt, e, b, out in undo:
+            nt.nodes.remove(e)
+            nt.links.new(b.outputs[0], out.inputs["Surface"])
+        return r
+    for m in l0.data.materials:  # strengths may be zero for a day sheet
+        if "_day" in m:
+            del m["_day"]
+    c = channel("Base Color")
+    r, mt = channel("Roughness")[..., 0], channel("Metallic")[..., 0]
+    e = channel(None)
+    nr = run("NORMAL")
+    for m, t in tn:
+        m.node_tree.nodes.remove(t)
+    s.render.bake.use_selected_to_active = False
+    nr[nr.sum(-1) < 1e-4] = (.5, .5, 1)
+    to8 = lambda x: (np.clip(x, 0, 1) * 255 + .5).astype(np.uint8)
+    enc = lambda x: np.where(x <= .0031308, x * 12.92, 1.055 * np.clip(x, 0, 1) ** (1 / 2.4) - .055)
+    kb = 0
+    for k, a, q in (("c", enc(c), 80), ("m", np.stack([np.ones_like(r), r, mt], -1), 75), ("n", nr, 80), ("e", enc(e), 78)):
+        f = TEX / f"{name}_far_{k}.webp"
+        im = PI.fromarray(to8(a))
+        if k in "mn":
+            im = im.resize((size // 2, size // 2), PI.BOX)
+        im.save(f, quality=q, method=6)
+        kb += f.stat().st_size / 1024
+    old = bpy.data.materials.get(f"{name}_far_windows")
+    if old:
+        bpy.data.materials.remove(old)
+        MATS.pop(f"{name}_far_windows", None)
+        SLOTS.pop(f"{name}_far_windows", None)
+    fm = sheet_mat(f"{name}_far_windows", 1.0, emissive=True, base=f"{name}_far")
+    ca = l1.data.color_attributes.get("Col")
+    if ca:
+        ca.data.foreach_set("color", np.ones(len(l1.data.loops) * 4, np.float32))
+    swap_atlas(l1, fm)
+    log(f"{name}: far textures {size}px, {kb:.0f} kB")
+
+
+# ------------------------------------------------------------------ GLB
+
+def write_glb(path, objs):
+    """own writer: normals i8, colours u8, positions rounded to 1/1024 m, textures by URI in tex/"""
+    bin_, views, accs, meshes, nodes = bytearray(), [], [], [], []
+    mats, mat_ids, imgs, texs = [], {}, [], []
+
+    def view(b, target, stride=None):
+        while len(bin_) % 4:
+            bin_.append(0)
+        v = {"buffer": 0, "byteOffset": len(bin_), "byteLength": len(b), "target": target}
+        if stride:
+            v["byteStride"] = stride
+        bin_.extend(b)
+        views.append(v)
+        return len(views) - 1
+
+    def acc(v, ct, n, ty, **kw):
+        accs.append({"bufferView": v, "componentType": ct, "count": n, "type": ty, **kw})
+        return len(accs) - 1
+
+    def texture(uri):
+        if uri not in imgs:
+            imgs.append(uri)
+            i = len(imgs) - 1
+            texs.append({"sampler": 0, "source": i, "extensions": {"EXT_texture_webp": {"source": i}}})
+        return {"index": imgs.index(uri)}
+
+    def material(name):
+        if name in mat_ids:
+            return mat_ids[name]
+        d = MATS[name]
+        if "base" in d:
+            t = lambda k: texture(f"tex/{d['base']}_{k}.webp")
+            j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": t("c"), "metallicRoughnessTexture": t("m")}, "normalTexture": t("n"), "occlusionTexture": t("m")}
+            if d["emissive"]:
+                j |= {"emissiveTexture": t("e"), "emissiveFactor": [1, 1, 1]}
+        else:
+            j = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*map(float, d["color"]), 1], "roughnessFactor": d["rough"], "metallicFactor": d["metal"]}}
+            if d["emit"]:
+                k = max(d["emit"])
+                j["emissiveFactor"] = [round(c / max(k, 1), 5) for c in d["emit"]]
+                if k > 1:
+                    j["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": round(k, 4)}}
+        if d.get("double"):
+            j["doubleSided"] = True
+        mats.append(j)
+        mat_ids[name] = len(mats) - 1
+        return mat_ids[name]
+    nv = 0
+    for ob in objs:
+        me = ob.data
+        me.calc_loop_triangles()
+        nl = len(me.loops)
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        lv = np.empty(nl, np.int32)
+        me.loops.foreach_get("vertex_index", lv)
+        pos = co.reshape(-1, 3)[lv]
+        nr = np.empty(nl * 3, np.float32)
+        me.corner_normals.foreach_get("vector", nr)
+        nr = nr.reshape(-1, 3)
+        uv = np.empty(nl * 2, np.float32)
+        me.uv_layers.active.data.foreach_get("uv", uv)
+        uv = uv.reshape(-1, 2)
+        c = np.empty(nl * 4, np.float32)
+        me.color_attributes["Col"].data.foreach_get("color", c)
+        c = (np.clip(c.reshape(-1, 4), 0, 1) * 255 + .5).astype(np.uint8)
+        c[:, 3] = 255
+        pos = np.round(np.stack([pos[:, 0], pos[:, 2], -pos[:, 1]], 1) * 1024) / 1024
+        ni = np.round(np.stack([nr[:, 0], nr[:, 2], -nr[:, 1], nr[:, 0] * 0], 1) * 127).astype(np.int8)
+        uv = np.round(np.stack([uv[:, 0], 1 - uv[:, 1]], 1) * 4096) / 4096
+        nt = len(me.loop_triangles)
+        tl, tm = np.empty(nt * 3, np.int32), np.empty(nt, np.int32)
+        me.loop_triangles.foreach_get("loops", tl)
+        me.loop_triangles.foreach_get("material_index", tm)
+        tl = tl.reshape(-1, 3)
+        prims = []
+        for k in np.unique(tm):
+            t = tl[tm == k]
+            p = pos[t]
+            t = t[np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) > 1e-7]
+            if not len(t):
+                continue
+            rec = np.concatenate([pos[t.ravel()].astype(np.float32).view(np.uint8).reshape(-1, 12), ni[t.ravel()].view(np.uint8).reshape(-1, 4),
+                                  uv[t.ravel()].astype(np.float32).view(np.uint8).reshape(-1, 8), c[t.ravel()]], 1)
+            vo = np.ascontiguousarray(rec).view(np.dtype((np.void, rec.shape[1]))).ravel()
+            _, first, inv = np.unique(vo, return_index=True, return_inverse=True)
+            order = np.argsort(first)  # keep the order of first use
+            rank = np.empty_like(order)
+            rank[order] = np.arange(len(order))
+            idx, src = rank[inv.ravel()], t.ravel()[first[order]]
+            n = len(src)
+            nv += n
+            P = pos[src].astype(np.float32)
+            a = {"POSITION": acc(view(P.tobytes(), 34962), 5126, n, "VEC3", min=P.min(0).tolist(), max=P.max(0).tolist()),
+                 "NORMAL": acc(view(ni[src].tobytes(), 34962, 4), 5120, n, "VEC3", normalized=True),
+                 "TEXCOORD_0": acc(view(uv[src].astype(np.float32).tobytes(), 34962), 5126, n, "VEC2"),
+                 "COLOR_0": acc(view(c[src].tobytes(), 34962), 5121, n, "VEC4", normalized=True)}
+            w = np.uint16 if n < 65535 else np.uint32
+            i = acc(view(idx.astype(w).tobytes(), 34963), 5123 if w == np.uint16 else 5125, len(idx), "SCALAR")
+            prims.append({"attributes": a, "indices": i, "material": material(me.materials[k].name)})
+        meshes.append({"name": ob.name, "primitives": prims})
+        nodes.append({"name": ob.name, "mesh": len(meshes) - 1})
+    ext = ["KHR_mesh_quantization"] + (["EXT_texture_webp"] if imgs else []) + (["KHR_materials_emissive_strength"] if any("extensions" in m for m in mats) else [])
+    g = {"asset": {"version": "2.0", "generator": "sf-drive lkit"}, "extensionsUsed": ext, "extensionsRequired": ["KHR_mesh_quantization"], "scene": 0,
+         "scenes": [{"nodes": list(range(len(nodes)))}], "nodes": nodes, "meshes": meshes, "materials": mats, "accessors": accs, "bufferViews": views,
+         "buffers": [{"byteLength": len(bin_)}]}
+    if imgs:
+        g |= {"images": [{"uri": u, "mimeType": "image/webp"} for u in imgs], "textures": texs, "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}]}
+    js = json.dumps(g, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    bin_ += b"\0" * (-len(bin_) % 4)
+    Path(path).write_bytes(struct.pack("<4sII", b"glTF", 2, 28 + len(js) + len(bin_)) + struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(bin_), b"BIN\0") + bin_)
+    import gzip
+    log(f"{Path(path).name}: {Path(path).stat().st_size / 1e6:.2f} MB ({len(gzip.compress(bytes(bin_), 6)) / 1e6:.2f} gzipped), {nv} vertices, materials {list(mat_ids)}")
+
+
+# ------------------------------------------------------------------ pictures
+
+def glow(on):
+    """emission of all materials off (day) or on"""
+    for m in bpy.data.materials:
+        try:
+            b = bsdf(m)
+        except Exception:
+            continue
+        i = b.inputs["Emission Strength"]
+        if on and "_day" in m:
+            i.default_value = m["_day"]
+            del m["_day"]
+        elif not on and "_day" not in m:
+            m["_day"] = i.default_value
+            i.default_value = 0
+
+
+def pictures(ob, out, views, size=(700, 700), cols=3, night=(), samples=48, sun=40.0, sun_el=38.0, lod=None):
+    """views: (az, el, dist, (x, y, z) target, fov); az 0 = in front, 90 = from +X. `night` = indices drawn with the lights on"""
+    s = bpy.context.scene
+    hid = [o for o in s.objects if o.type == "MESH" and o != ob and not o.hide_render]
+    for o in hid:
+        o.hide_render = True
+    was = ob.hide_render
+    ob.hide_render = False
+    try:
+        s.view_settings.view_transform = "AgX"
+    except Exception:
+        pass
+    g = ground_plane(6000, "#6b6963")
+    lt = bpy.data.lights.new("_sun", "SUN")
+    lo = bpy.data.objects.new("_sun", lt)
+    s.collection.objects.link(lo)
+    lo.rotation_euler = (math.radians(90 - sun_el), 0, math.radians(sun))
+    lt.angle = math.radians(.6)
+    tmp, lab = [], []
+    (LW / "tmp").mkdir(exist_ok=True)
+    for i, (az, el, dist, tgt, fov) in enumerate(views):
+        n = i in night
+        world(polyhaven_hdri("kloofendal_48d_partly_cloudy_puresky"), .8 if not n else .012, 60)
+        lt.energy = 0 if n else 3.2
+        glow(n)
+        p = LW / "tmp" / f"{Path(out).stem}_{i}.png"
+        shoot(p, tgt, az, el, dist, fov, size, samples, exposure=0.0 if not n else 1.0)
+        tmp.append(p)
+        lab.append(f"{ob.name} {tris(ob)} tris  az {az} el {el} dist {dist}{' night' if n else ''}")
+    glow(True)
+    for o in hid:
+        o.hide_render = False
+    ob.hide_render = was
+    bpy.data.objects.remove(g)
+    bpy.data.objects.remove(lo)
+    montage(tmp, out, cols, lab)
+    for p in tmp:
+        p.unlink()
+
+
+# ------------------------------------------------------------------ the usual end of a script
+
+def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False):
+    """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake"""
+    name = site.name
+    B = LM(f"{name}.l0")
+    build(B)
+    l0 = B.finish()
+    log(f"{l0.name}: {tris(l0)} tris")
+    if ao:
+        vertex_ao(l0, ao, ao_k)
+    only = flag("sheet")
+    vs = list(views or [])
+    if flag("no-bake"):
+        l1 = None
+    else:
+        F = LM(f"{name}.l1")
+        far(F)
+        l1 = F.finish(sharp=25)
+        log(f"{l1.name}: {tris(l1)} tris")
+        bake_far(l0, l1, name, far_size, extrude, reach, keep_uv=far_keep_uv)
+        f = OUT_LANDMARKS / f"{name}.glb"
+        write_glb(f, [l0, l1])
+        e = entry(f.name, [l0, l1], x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
+                  footprint=[round(float(v), 2) for p in (footprint or []) for v in site.to_world(*p)], **(extra or {}))
+        e["lods"][0]["to"] = 350
+        if notes:
+            e["notes"] = notes
+        import fcntl
+        with open(LW / "manifest.lock", "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            manifest(OUT_LANDMARKS, name, {name: e})
+    if only is not None and vs:
+        idx = [int(k) for k in str(only).split(",")] if only is not True else range(len(vs))
+        pictures(l0, LSHEETS / f"{name}.png", [vs[k] for k in idx], size, cols, [j for j, k in enumerate(idx) if k in night])
+        if l1 and only is True:
+            pictures(l1, LSHEETS / f"{name}_far.png", vs[:3], (500, 500), 3, [j for j in range(3) if j in night])
+    return l0, l1
+
+
+def far_mat():
+    m = bpy.data.materials.get("_far")
+    if not m:
+        m = bpy.data.materials.new("_far")
+        _nt(m)
+    return m
