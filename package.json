@@ -1,0 +1,25 @@
+{
+  "name": "sf-drive",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@babylonjs/addons": "^9.40.0",
+    "@babylonjs/core": "^9.40.0",
+    "@babylonjs/loaders": "^9.40.0",
+    "@babylonjs/materials": "^9.40.0",
+    "earcut": "^3.2.5"
+  },
+  "devDependencies": {
+    "@types/earcut": "^3.0.0",
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

@@ -1,0 +1,69 @@
+import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Observable } from "@babylonjs/core/Misc/observable";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+
+const LAT = (37.775 * Math.PI) / 180;
+const smooth = (a: number, b: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Time of day and weather, the one place where day and night are computed.
+ * Materials read the fields; subscribe to `onChange` for per-frame updates.
+ */
+export class Env {
+  /** Solar time in hours, 0..24. */
+  hours = 16.5;
+  /** Day of the year; decides how high the sun gets. 265 = late September, the clearest weeks in SF. */
+  day = 265;
+  /** Real seconds for a full 24 h. */
+  cycleSeconds = 720;
+  paused = false;
+
+  /** Unit vector towards the sun / the moon. */
+  readonly sunDir = new Vector3(0, 1, 0);
+  readonly moonDir = new Vector3(0, -1, 0);
+  /** Linear colour of direct sunlight at ground level, already dimmed near the horizon. */
+  readonly sunColor = new Color3(1, 1, 1);
+  /** 0 by day, 1 at night. Street lights and windows follow it. */
+  night = 0;
+  /** 0 dry .. 1 soaked. */
+  wetness = 0;
+  /** 0 clear .. 1 thick marine layer. */
+  fog = 0.15;
+  /** Baked street-light illuminance over the core (RGB, 1 m per pixel), or null until loaded. */
+  lampMap: BaseTexture | null = null;
+  /** World rectangle covered by the lamp map: xmin, zmin, xmax, zmax. */
+  readonly lampRect: [number, number, number, number] = [-2560, -2304, 2304, 2560];
+
+  readonly onChange = new Observable<Env>();
+
+  constructor() {
+    this.update(0);
+  }
+
+  update(dt: number): void {
+    if (!this.paused) this.hours = (this.hours + (dt * 24) / this.cycleSeconds) % 24;
+    const decl = -0.4093 * Math.cos((2 * Math.PI * (this.day + 10)) / 365);
+    this.dirAt(this.hours, decl, this.sunDir);
+    this.dirAt((this.hours + 12.8) % 24, 0.25, this.moonDir);
+    const el = this.sunDir.y; // sine of the elevation
+    this.night = 1 - smooth(-0.1, 0.05, el);
+    // Cheap Rayleigh/Mie extinction along the slant path: white at noon, amber, then red at the horizon.
+    const path = 1 / Math.max(0.035, el + 0.03);
+    const vis = smooth(-0.02, 0.03, el);
+    this.sunColor.set(Math.exp(-0.035 * path) * vis, Math.exp(-0.085 * path) * vis, Math.exp(-0.2 * path) * vis);
+    this.onChange.notifyObservers(this);
+  }
+
+  /** Direction to a body at the given hour angle and declination; x east, y up, z north. */
+  private dirAt(hours: number, decl: number, out: Vector3): void {
+    const h = ((hours - 12) * Math.PI) / 12;
+    const up = Math.sin(LAT) * Math.sin(decl) + Math.cos(LAT) * Math.cos(decl) * Math.cos(h);
+    const east = -Math.cos(decl) * Math.sin(h);
+    const north = Math.cos(LAT) * Math.sin(decl) - Math.sin(LAT) * Math.cos(decl) * Math.cos(h);
+    out.set(east, up, north).normalize();
+  }
+}

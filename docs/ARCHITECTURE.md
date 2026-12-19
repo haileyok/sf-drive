@@ -1,0 +1,131 @@
+# Architecture and data contracts
+
+Goal: a **hyper-realistic**, drivable San Francisco from Corona Heights to the Financial District in
+Babylon.js (WebGL2, runs in a normal desktop browser). Fast day/night cycle, working street lights and
+traffic lights, stop signs and signals where they really are. Later: a playable character and a
+Porsche-style coupe.
+
+Quality bar: at street level, a still from the game should pass for a photo at a glance. When accuracy
+and prettiness conflict on *where things are*, accuracy wins. Never invent the position of a signal or a
+stop sign when the data has one.
+
+## Frame
+
+`pipeline/common.py` is the source of truth. World = UTM 10N (EPSG:26910) minus (551424, 4181376), metres.
+`x` east, `z` north, `y` up (NAVD88). That is Babylon's default **left-handed** frame; do not flip.
+Headings: radians, 0 = +z (north), clockwise seen from above (so +x is pi/2); this is Babylon's `rotation.y`.
+Front faces: Babylon's default left-handed convention (clockwise as seen from outside). Check with
+back-face culling **on**.
+
+Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
+i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
+Tile geometry is stored in **tile-local** coordinates for x and z (subtract i*256, j*256); y stays absolute.
+
+Handy places (x, z): Corona Heights (-1995,-1464); Castro & Market (-1795,-1945); Alamo Square (-1590,-245);
+City Hall (-296,111); Van Ness & Market (-150,-315); Union Square (950,1035); Transamerica Pyramid
+(1330,1885); Salesforce Tower (1880,1240); Ferry Building (1955,1923).
+
+## Layout and ownership
+
+| Path | What | Owner |
+| --- | --- | --- |
+| `pipeline/common.py`, `heightfield.py`, `fetch_city.py` | frame, base heights, downloads | lead |
+| `pipeline/ground*.py` | ground surfaces, bridges, backdrop terrain, aerial colour map | GROUND |
+| `pipeline/streets*.py` | road graph, markings, signals, signs, lamps, trees, furniture placement | STREETS |
+| `pipeline/buildings*.py`, `lidar*.py` | building shapes and attributes | BUILDINGS |
+| `src/buildings/`, `blender/facades/` | building geometry generator, facade material and textures | FACADES |
+| `blender/props/`, `blender/landmarks/` | street furniture, trees, parked cars, landmark models | PROPS |
+| everything else in `src/`, `tools/`, configs | engine, sky, light, streaming, UI | lead |
+
+Generated output goes to `public/data/` and `public/assets/` and is git-ignored: commit the scripts.
+Raw downloads live in `~/scratch-ref/sf-drive/raw`, scratch output in `~/scratch-ref/sf-drive/work`.
+
+## Binary mesh format `SFM1` (`.sfm`)
+
+Little endian: `"SFM1"`, `uint32 jsonLength`, JSON (space-padded to a multiple of 4), then buffers.
+```
+{ "meshes": [ { "name": "road", "material": "asphalt", "vertices": 123, "indices": 456,
+    "attributes": { "position": {"offset":0,"type":"f32","size":3},
+                    "normal":   {"offset":..,"type":"i8n","size":4},     // normalised, 4th byte 0
+                    "color":    {"offset":..,"type":"u8n","size":4},
+                    "uv":       {"offset":..,"type":"f32","size":2} },
+    "index": {"offset":..,"type":"u32"} } ], "bounds": [minx,miny,minz,maxx,maxy,maxz] }
+```
+Offsets are relative to the first byte after the JSON and are multiples of 4. Attributes are optional except
+`position`. Writer: `pipeline/sfm.py`. Reader: `src/core/sfm.ts`. The dev server sends gzip.
+
+## Outputs
+
+### GROUND
+- `WORK/ground_h_final.npy`: 1 m grid, same shape as `ground_h.npy`; roads smoothed so that they are pleasant
+  to drive. The heights of the **road surface**; sidewalks stand `CURB_H = 0.15` above it.
+- `public/data/height.bin` + `height.json`: the final surface for the game (2 m grid, uint16 quantised).
+- `public/data/surface.png`: 1 m/px, one channel, class of the ground at each point:
+  0 other/lot, 1 road, 2 sidewalk, 3 island/median, 4 park grass, 5 bare rock/dirt, 6 water, 7 path/plaza, 8 building.
+- `public/data/ground/{id}.sfm`: meshes by material: `asphalt`, `sidewalk`, `sidewalk_brick` (Market Street),
+  `curb`, `lot`, `grass`, `dirt`, `rock`, `path`, `water`, `structure` (elevated freeway decks and columns).
+  Conforming to the hills, vertices no more than about 4 m apart on slopes, no cracks between tiles or
+  materials, normals from the smooth surface. UVs are not needed: ground shaders use world x/z.
+- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 8192 px, for tinting grass, lots and roofs.
+- `public/data/backdrop.sfm` + texture: terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+  with a hole for the core. Simple blocks for the city buildings outside the core come from BUILDINGS.
+
+### STREETS
+- `public/data/markings/{id}.sfm`: paint as geometry 1-2 cm above the road, materials `paint_white`,
+  `paint_yellow`, `paint_red` (transit lanes), `paint_green` (bike lanes), `rail` (tram tracks and cable slot).
+- `public/data/roadgraph.json`: `{nodes:[{id,x,z,control:"signal|stop|none",...}], edges:[{id,a,b,name,oneway,
+  lanes:[{dir,offset,width,kind}],speed,points:[[x,z],...]}]}` for traffic and for the HUD street name.
+- `public/data/signals.json`: per signalised intersection `{id,x,z,cycle,offset,phases:[{green,yellow,allred,
+  approaches:[headGroup...]}]}` and `heads:[{group,x,y,z,heading,kind,mount}]`.
+- `public/data/props/{id}.json`: `{ "<prop kind>": [[x,y,z,heading,scale,variant,...extra], ...] }` in tile-local
+  x/z. Prop kinds are listed in `docs/PROPS.md` (PROPS and STREETS keep it in step).
+- `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
+  `public/data/lampmap.png`: 1 m/px over the core, baked street-light illuminance on the ground (RGB, lamp colour).
+
+### BUILDINGS
+`public/data/buildings/{id}.json`: `{ "buildings": [B, ...] }`; a building is in the tile of its centroid. Tile-local x/z.
+```
+B = { id, use, style, year, stories, units, seed, name?,
+      base,               // ground elevation where the walls start (lowest point along the footprint)
+      parts: [ { ring:[x0,z0,x1,z1,...], holes?:[...], y0, y1,            // absolute elevations; ring counter-clockwise from above
+                 edges:[{k:"street|side|party|rear", w:<front ground height>, d:<distance to the curb>}...],
+                 roof:{type:"flat|gable|hip|shed|dome|pyramid", ridge?, axis?, parapet?} } ],
+      color?, roofColor:[r,g,b], landmark?: "<glb name>" }  // landmark set: skip generation, a model replaces it
+```
+`style` is one of: `victorian`, `edwardian`, `marina`, `midcentury`, `modern_res`, `apartment_old` (brick or stucco,
+3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
+`tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
+`public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
+
+### FACADES
+`src/buildings/` exports `buildTile(json, lod): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
+and in Node) and `createFacadeMaterial(scene, env)`.
+LOD0 (up to about 220 m): real relief: bay windows, cornices, insets, doors, garages, stoops. LOD1: flat walls with the
+full facade shader. LOD2: the same shader on decimated blocks.
+At night, windows light up at random with believable colours and an interior seen through the glass.
+
+### PROPS
+`public/assets/props/{kind}.glb`, `public/assets/landmarks/{name}.glb` (origin at ground centre, +z is the front,
+metres, y up, real size, PBR metallic-roughness). See `docs/PROPS.md`. LODs as `{kind}_lod1.glb`.
+
+### Env (`src/core/env.ts`)
+One object with time of day, sun and moon direction and colour, `night` 0..1, fog, wetness, and the lamp map.
+Materials read it; nobody else computes day or night.
+
+## Budgets
+
+Target 60 fps at 1440p on a recent MacBook, better on a real GPU. Visible: under 2000 draw calls and about 8 M
+triangles; first view under 60 MB of downloads; under 2 GB of GPU memory. Merge by material and tile, use thin
+instances for repeated things, texture arrays instead of many materials.
+
+## Working on this machine
+
+- Heavy jobs: `taskset -c 0-11,24-35 nice -n 19 ...`. The other cores belong to someone else's benchmarks.
+  The GPU is shared as well; render with it, but don't fill its 24 GB.
+- Python: `~/scratch-ref/sf-drive/venv/bin/python` (add packages with `uv pip install --python <that>`).
+- Blender 5.3.1: `~/scratch-ref/sf-drive/tools/blender-5.3.1-linux-x64/blender -b -P script.py -- args`; Cycles on OptiX.
+- Browser: `node tools/shot.mjs` takes a screenshot of the running game on the RTX 4090 (see the file header).
+- Look at what you made. Render it or screenshot it, open the picture, compare it with reality, fix it, repeat.
+- Third-party assets: only CC0 or public domain, each listed in `docs/CREDITS.md`. Unpack downloads in their own
+  directory and treat them as untrusted.
+- Commit only your own paths: `git commit -m "..." -- <paths>`. Nothing gets pushed or published.
