@@ -8,8 +8,10 @@ from functools import cache
 
 import numpy as np
 
+import streets_paint
 from common import CORE, TILE, tile_id
 from heightfield import H
+from streets_cross import Aerial
 from streets_cross import build as crosswalks
 from streets_data import layer, log, masks, norm_name, tree_of, xz
 from streets_graph import build as graph
@@ -22,6 +24,7 @@ LIVE = {"IS", "PI", "In Service", "Pending Installation"}
 def base():
     """(graph, bands). Every approach gets `band` (its painted or unpainted crosswalk) and a stop line that fits it."""
     g, bands = graph(), crosswalks()
+    g.edges_by_id = {e.id: e for e in g.edges}
     by = defaultdict(list)
     for i, b in enumerate(bands):
         b["id"] = i
@@ -45,6 +48,7 @@ def base():
         e.trim[a.end] = float(stop)
         t = e.line.tan(a.stop, 2.5) * (1 if a.end else -1)
         a.heading = float(np.arctan2(t[0], t[1]))
+    streets_paint.apply(g, Aerial())
     return g, bands
 
 

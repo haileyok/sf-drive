@@ -13,7 +13,7 @@ import numpy as np
 
 from common import CORE, OUT
 from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, on_sidewalk, real_poles, rnd, signs, to_road, tree_of, xz)
-from streets_data import norm_name, right_of, unit
+from streets_data import norm_name, osm, right_of, unit
 
 YELLOW, ALLRED = 3.5, 1.0
 
@@ -25,10 +25,24 @@ def angdiff(a, b):
 # ------------------------------------------------------------------ junctions
 
 @cache
+def osm_signals():
+    """KD-tree and list of OSM's traffic signal nodes: the independent second source."""
+    ns = [n for n in osm()["node"] if n["t"].get("highway") == "traffic_signals"]
+    return tree_of([(n["x"], n["z"]) for n in ns]), ns
+
+
+@cache
 def signal_sites() -> list[dict]:
-    """One dict per working signal of the city: {id, row, p, aps: approaches (in and out), mid}."""
+    """One dict per working signal of the city: {id, row, p, aps: approaches (in and out), mid}.
+
+    The city has one row for a whole junction on Market Street, where the side streets often meet each other half a block away.
+    Such a second crossing (named in the same row and with a signal in OSM) becomes a site of its own with its own phases.
+    """
     g, bands = base()
-    rows = [r for r in layer("signals") if r["g"] is not None and r.get("type") == "SIGNAL"]
+    ot, _ = osm_signals()
+    rows = [r for r in layer("signals") if r["g"] is not None and r.get("type") in ("SIGNAL", "FLASHER")]
+    # two cable car crossings are listed as flashers but have full signals in OSM and signal poles in the sign inventory
+    rows = [r for r in rows if r["type"] == "SIGNAL" or ot.query(xz([r])[0])[0] < 12]
     q = xz(rows)
     keep = in_core(q, 60)
     rows, q = [r for r, k in zip(rows, keep) if k], q[keep]
@@ -36,26 +50,43 @@ def signal_sites() -> list[dict]:
     for a in g.approaches:
         if a.edge.cls != "service" and a.edge.level == 0 or a.edge.rank <= 1:
             by_cl[a.cluster].append(a)
-    # each junction cluster belongs to the nearest signal
     tr = tree_of(q)
-    own = defaultdict(list)
+    named = [{norm_name(r.get(f"street{n}")) for n in (1, 2, 3, 4)} - {""} for r in rows]
+    own, extra = defaultdict(list), defaultdict(list)
     for c, aps in by_cl.items():
         nn = np.array([g.node[n] for n in g.clusters[c]["nodes"]])
-        d, i = tr.query(nn)
-        k = int(d.argmin())
-        streets = {norm_name(a.edge.name) for a in aps}
-        r = rows[i[k]]
-        named = {norm_name(r.get(f"street{n}")) for n in (1, 2, 3, 4)} - {""}
-        shared = len(streets & named)
-        if d[k] < (13 if shared < 2 else 27):
-            own[int(i[k])].append(c)
+        streets = {norm_name(a.edge.name) for a in aps} - {""}
+        lit = min(ot.query(nn)[0].min(), min(ot.query(a.pos(0))[0] for a in aps))
+        best = None
+        for i in {i for w in tr.query_ball_point(nn, 62) for i in w}:
+            d = np.hypot(*(nn - q[i]).T).min()
+            sh = len(streets & named[i])
+            main = d < (13 if sh < 2 else 27)
+            also = lit < 14 and (sh >= 2 or sh == 1 and len(streets) == 1 and d < 36)
+            if (main or also) and (best is None or d < best[0]):
+                best = (d, i, main)
+        if best:
+            (own if best[2] else extra)[best[1]].append(c)
     sites = []
     for i, r in enumerate(rows):
-        aps = [a for c in own.get(i, []) for a in by_cl[c]]
-        s = {"id": int(r["objectid"]), "row": r, "p": q[i], "aps": aps, "mid": False}
-        if sum(a.inbound for a in aps) < 1 or "MIDBLOCK" in str([r.get(f"street{n}") for n in (1, 2, 3)]):
-            s["aps"], s["mid"] = _midblock(g, bands, q[i]), True
-        sites.append(s)
+        groups = [own.get(i, [])]
+        for c in extra.get(i, []):
+            v = np.array([g.clusters[c]["x"], g.clusters[c]["z"]])
+            for grp in groups:
+                if any(np.hypot(g.clusters[k]["x"] - v[0], g.clusters[k]["z"] - v[1]) < 26 for k in grp):
+                    grp.append(c)
+                    break
+            else:
+                groups.append([c])
+        if not groups[0] and len(groups) > 1:
+            groups = groups[1:]
+        for n, grp in enumerate(groups):
+            aps = [a for c in grp for a in by_cl[c]]
+            p = q[i] if n == 0 else np.array([[g.clusters[c]["x"], g.clusters[c]["z"]] for c in grp]).mean(0)
+            s = {"id": int(r["objectid"]) + 100000 * n, "row": r, "p": p, "aps": aps, "mid": False, "part": n}
+            if n == 0 and (sum(a.inbound for a in aps) < 1 or "MIDBLOCK" in str([r.get(f"street{k}") for k in (1, 2, 3)])):
+                s["aps"], s["mid"] = _midblock(g, bands, q[i], named[i]), True
+            sites.append(s)
     return sites
 
 
@@ -82,19 +113,31 @@ class Mid:
         return (lf, r) if self.end == 1 else (r, lf)
 
 
-def _midblock(g, bands, p):
-    near = [b for b in bands if np.hypot(*(b["c"] - p)) < 32]
-    if not near:
-        return []
+def _midblock(g, bands, p, named):
+    """Stop lines on both sides of a signalled crosswalk in the middle of a block."""
+    ok = lambda e: e.cls != "service" and e.level == 0 and e.onroad        # noqa: E731
+    near = [b for b in bands if np.hypot(*(b["c"] - p)) < 32 and ok(g.edges_by_id[b["edge"]])]
     sig = [b for b in near if b["signal"]] or near
+    if not sig:
+        # OSM has no crossing here: the crosswalk runs through the city's position of the signal
+        es = [e for e in g.edges if ok(e) and np.hypot(*(e.line.at(np.linspace(0, e.line.len, 9)) - p).T).min() < 40]
+        es = [e for e in es if e.line.project(p)[2][0] < 16]
+        es = [e for e in es if norm_name(e.name) in named] or es
+        for e in es:
+            k = float(np.clip(e.line.project(p)[0][0], 0, e.line.len))
+            t = e.line.tan(k, 3)
+            b = {"c": e.at(k, e.shift), "u": right_of(t), "t": t, "a": -e.width / 2, "b": e.width / 2, "w": 4.0, "style": "bars", "color": "white",
+                 "edge": e.id, "s": k, "way": 0, "signal": True, "score": 0.0, "stripes": 0.0, "id": len(bands), "ap": None}
+            bands.append(b)
+            sig.append(b)
+    if not sig:
+        return []
     b0 = min(sig, key=lambda b: np.hypot(*(b["c"] - p)))
     out = []
     for b in sig:
         if np.hypot(*(b["c"] - b0["c"])) > 24 or abs(b["t"] @ b0["t"]) < 0.8:
             continue
-        e = next(x for x in g.edges if x.id == b["edge"])
-        if e.cls == "service":
-            continue
+        e = g.edges_by_id[b["edge"]]
         for end in (0, 1):
             off = b["w"] / 2 + 1.2
             m = Mid(e, end, b, float(np.clip(b["s"] - off if end else b["s"] + off, 0, e.line.len)))
@@ -342,6 +385,19 @@ def _offsets(sites):
 
 # ------------------------------------------------------------------ poles and heads
 
+def nearest_walk(want, reach):
+    """Nearest point about 0.8 m behind a curb and outside buildings."""
+    m = masks()
+    r, a = np.meshgrid(np.arange(0.5, reach, 0.5), np.linspace(0, 2 * np.pi, 32, endpoint=False))
+    q = np.asarray(want) + np.c_[(r * np.sin(a)).ravel(), (r * np.cos(a)).ravel()]
+    sd = m.curb(q[:, 0], q[:, 1])
+    ok = (sd < -0.55) & (sd > -1.3) & (m.bdist(q[:, 0], q[:, 1]) > 0.35)
+    if not ok.any():
+        return None
+    q = q[ok]
+    return q[np.hypot(*(q - want).T).argmin()]
+
+
 class Poles:
     """Poles of one junction. Real ones (named by the sign inventory) attract the computed positions."""
 
@@ -363,7 +419,10 @@ class Poles:
         if best is None:
             q, ok = on_sidewalk([want], 0.75, 5.0)
             if not ok[0]:
-                return None
+                w = nearest_walk(want, 9.0)
+                if w is None:
+                    return None
+                q = [w]
             for i, o in enumerate(self.p):
                 if np.hypot(*(o - q[0])) < 1.6:
                     best = (0, i)
@@ -477,6 +536,15 @@ def heads():
                 elif i is None and k is not None:
                     put(k, a.heading, "signal_head_12", 3.2, a.gid, "pole")
             nh = sum(1 for h in out[n0:] if h["group"] == a.gid)
+            if nh == 0:
+                # no sidewalk anywhere near: beside the lanes, rather than leave a signal that nobody can see
+                poles.p.append(a.pos(-0.7, rt_ + 0.6))
+                poles.kind.append("signal_post")
+                poles.used.append(True)
+                poles.face.append(None)
+                put(len(poles.p) - 1, a.heading, "signal_head_12", 3.2, a.gid, "pole")
+                stat["heads beside the lanes for want of a sidewalk"] += 1
+                nh = 1
             stat[f"approaches with {min(nh, 3)}+ heads" if nh >= 3 else f"approaches with {nh} heads"] += 1
             a.nheads = nh
         # pedestrian heads: one at each end of a crosswalk, looking across it
@@ -484,7 +552,7 @@ def heads():
             b = leg.band
             for sgn, k in ((1, b["b"]), (-1, b["a"])):
                 end = b["c"] + b["u"] * (k + sgn * 0.8)
-                i = poles.take(end + b["t"] * 0, 4.2, 4.2)
+                i = poles.take(end, 4.2, 4.2)
                 if i is None:
                     stat["pedestrian heads without a place"] += 1
                     continue

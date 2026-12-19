@@ -104,14 +104,15 @@ def build() -> list[dict]:
                         col = "yellow" if yellow else "white"
                         sp = _span(m, q, u, -26, 26) or sp
                         if style == "?":
-                            style = "bars" if stripes > 6 else "lines"
-                if style == "?":
+                            style = "bars" if stripes > 2.5 else "lines"
+                guess = style == "?"
+                if guess:
                     d, j = cont.query(q)
                     style = "bars" if d < 25 and flags[j].get("continental") == "YES" else "lines"
                 if "yellow" in c["colour"]:
                     col = "yellow"
                 out.append({"c": q, "u": u, "t": t, "a": float(sp[0]), "b": float(sp[1]), "w": w, "style": style, "color": col,
-                            "edge": e.id, "s": float(s + shift), "way": c["id"], "signal": c["type"] == "traffic_signals", "score": score})
+                            "edge": e.id, "s": float(s + shift), "way": c["id"], "signal": c["type"] == "traffic_signals", "score": score, "guess": guess, "stripes": r[4] if r else 0.0})
         # neighbours share a colour: a school's crossings are yellow at the whole intersection
         tr = tree_of([c["c"] for c in out])
         for c in out:
@@ -120,6 +121,10 @@ def build() -> list[dict]:
                 c["color2"] = "yellow" if sum(n["color"] == "yellow" for n in near) * 2 > len(near) else "white"
         for c in out:
             c["color"] = c.pop("color2", c["color"])
+            if c.pop("guess"):               # nothing to see and no tag: like the other crossings of the junction
+                near = [out[j]["style"] for j in tr.query_ball_point(c["c"], 26) if out[j]["score"] > 9 and out[j]["style"]]
+                if near:
+                    c["style"] = max(set(near), key=near.count)
         log("crosswalk bands", len(out), "placed by the aerial", len(shifts), "shift percentiles",
             np.percentile(shifts, [5, 25, 50, 75, 95]).round(1))
         return out

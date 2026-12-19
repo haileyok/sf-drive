@@ -15,11 +15,11 @@ from common import OUT, TILE, tile_id, tiles
 from heightfield import H
 from sfm import write as write_sfm
 from streets_base import base, in_core, layer, log, masks, on_sidewalk, rnd, tree_of, xz
-from streets_cross import Aerial
 from streets_data import Line, norm_name, osm, right_of, unit
 
-LIFT = {"paint_red": .012, "paint_green": .012, "paint_white": .020, "paint_yellow": .020, "rail": .026}
-STEP = 1.0
+# GROUND's asphalt mesh follows the height grid within 1 cm and the paint within 5 mm, so these stay above it
+LIFT = {"paint_red": .017, "paint_green": .017, "paint_white": .024, "paint_yellow": .024, "rail": .029}
+STEP, TOL = 1.0, .005
 
 
 class Paint:
@@ -33,10 +33,14 @@ class Paint:
         left, right = np.asarray(left, float), np.asarray(right, float)
         if len(left) < 2:
             return
+        if len(left) > 2:
+            k = _thin(np.c_[left, H.sample(*left.T), right, H.sample(*right.T)])
+            left, right = left[k], right[k]
         a, b, c, d = left[:-1], left[1:], right[1:], right[:-1]
         if keep_road:
             mid = (a + b + c + d) / 4
-            ok = (self.m.curb(mid[:, 0], mid[:, 1]) > 0.03) & (self.m.curb(a[:, 0], a[:, 1]) > -0.25) & (self.m.curb(d[:, 0], d[:, 1]) > -0.25)
+            ok = (self.m.curb(mid[:, 0], mid[:, 1]) > 0.03) & (self.m.curb(*((a + mid) / 2).T) > 0) & (self.m.curb(*((c + mid) / 2).T) > 0) \
+                & (self.m.curb(a[:, 0], a[:, 1]) > -0.25) & (self.m.curb(d[:, 0], d[:, 1]) > -0.25)
             a, b, c, d = a[ok], b[ok], c[ok], d[ok]
         self.tri[mat].append(np.stack([a, b, c], 1))
         self.tri[mat].append(np.stack([a, c, d], 1))
@@ -118,6 +122,23 @@ class Paint:
             size += f.stat().st_size
             n += bool(ms)
         log(f"markings: {n} tiles, {tris} triangles, {size / 1e6:.1f} MB", {k: round(v / 1000, 1) for k, v in self.len.items()}, "km of lines")
+
+
+def _thin(v):
+    """Indices of the rows to keep so that straight pieces between them stay within TOL of all the rows, at most 12 m apart."""
+    todo = [(0, len(v) - 1)]
+    out = {0, len(v) - 1}
+    while todo:
+        i, j = todo.pop()
+        if j - i < 2:
+            continue
+        t = np.linspace(0, 1, j - i + 1)[1:-1, None]
+        d = np.abs(v[i + 1:j] - v[i] - (v[j] - v[i]) * t)
+        if j - i > 12 or d[:, (2, 5)].max() > TOL or d.max() > .02:
+            m = (i + j) // 2
+            out.add(m)
+            todo += [(i, m), (m, j)]
+    return np.array(sorted(out))
 
 
 def _groups(key):
@@ -217,28 +238,12 @@ def bicycle():
 CHEVRON = [_slant(-.5, 0, -.08, .42, .16), [(.5, 0), (.34, 0), (-.08, .42), (.08, .42)], _slant(-.5, .32, -.08, .74, .16), [(.5, .32), (.34, .32), (-.08, .74), (.08, .74)]]
 
 
-# ------------------------------------------------------------------ colour of the lanes in the aerial image
+# ------------------------------------------------------------------ along the blocks
 
-def tint(im, e, lo, hi, s):
-    """(red, green) paint strength of the strip lo..hi right of the axis at arc lengths s, against the whole road there."""
-    k = np.linspace(lo + .4, hi - .4, 4)
-    c = np.stack([im.rgb(*e.at(s, o).T) for o in k], 1)                   # n, 4, 3
-    c = np.nanmedian(c, 1)
-    sm = c.sum(1)
-    return c[:, 0] / np.maximum((c[:, 1] + c[:, 2]) / 2, 1), c[:, 1] / np.maximum((c[:, 0] + c[:, 2]) / 2, 1), sm
-
-
-def _smooth(ok, fill=3, drop=2):
-    """Close short holes and drop short runs in a row of booleans."""
-    from scipy.ndimage import binary_closing, binary_opening
-    ok = binary_closing(np.pad(ok, fill), np.ones(fill)).astype(bool)[fill:-fill]
-    return binary_opening(np.pad(ok, drop), np.ones(drop)).astype(bool)[drop:-drop]
-
-
-def lanes(P: Paint, g, im, ctl, stat):
+def lanes(P: Paint, g, ctl, stat):
     m = masks()
-    city_red = _city_transit()
-    meters = xz([r for r in layer("meters") if r["on_offstreet_type"] == "ON" and r["active_meter_flag"] in ("M", "P", "T")])
+    meters = xz([r for r in layer("meters") if r["on_offstreet_type"] == "ON" and r["active_meter_flag"] in ("M", "P", "T")
+                 and (r.get("cap_color") or "") != "Black"])           # black caps: motorcycles, a metre and a half apart
     mt = tree_of(meters)
     for e in g.edges:
         L = e.line.len
@@ -248,34 +253,16 @@ def lanes(P: Paint, g, im, ctl, stat):
         if b - a < 2:
             continue
         ends = [ctl.get((e.id, 0), "none"), ctl.get((e.id, 1), "none")]
-        # ---- coloured lanes
-        s = np.arange(a + 1, b - .5, 2.0)
+        # ---- coloured lanes, where the aerial shows the colour
         for ln in e.lanes:
-            lo, hi = ln.offset - ln.width / 2, ln.offset + ln.width / 2
-            if ln.kind == "bus" and len(s) > 2:
-                r, gr, sm = tint(im, e, lo, hi, s)
-                dark = sm < 190
-                red = r > 1.09
-                share = red[~dark].mean() if (~dark).sum() > 3 else np.nan
-                paint = share > .4 if np.isfinite(share) else (red.mean() > .3 or (e.id in city_red or e.cls == "busway"))
-                ln.red = bool(paint)
-                stat["transit lane edges red"] += bool(paint)
-                stat["transit lane edges not red"] += not paint
-                if paint:
-                    P.line("paint_red", e, a, b, ln.offset, ln.width - .22)
-            elif ln.kind == "drive" and e.id in city_red and len(s) > 3 and e.rank <= 4:
-                # the city lists a transit lane that OSM's tags miss
-                r, gr, sm = tint(im, e, lo, hi, s)
-                if (r > 1.12).mean() > .6:
-                    ln.kind, ln.red = "bus", True
-                    P.line("paint_red", e, a, b, ln.offset, ln.width - .22)
-                    stat["transit lanes found in the aerial"] += 1
-            elif ln.kind == "bike" and len(s) > 2:
-                r, gr, sm = tint(im, e, lo - .2, hi + .2, s)
-                ok = _smooth(gr > 1.055)
-                for i, j in _runs(ok):
-                    P.line("paint_green", e, s[i] - 1, min(s[j - 1] + 1, b), ln.offset, ln.width - .15)
-                    stat["m of green bike lane"] += int(s[j - 1] - s[i] + 2)
+            if ln.kind == "bus":
+                stat["transit lane edges red" if ln.red else "transit lane edges not red"] += 1
+            for p, q in ln.red:
+                # a block that is mostly red is red from end to end: trucks and trees hide the rest
+                P.line("paint_red", e, max(p, a) if p > a + 12 else a, min(q, b) if q < b - 12 else b, ln.offset, ln.width - .22)
+            for p, q in ln.green:
+                P.line("paint_green", e, max(p, a), min(q, b), ln.offset, ln.width - .15)
+                stat["m of green bike lane"] += int(q - p)
         if e.marked:
             _lines(P, e, a, b, ends, stat)
         # ---- meters: a T where two stalls meet
@@ -291,6 +278,7 @@ def lanes(P: Paint, g, im, ctl, stat):
                     continue
                 sm, off, _ = e.line.project(meters[ids])
                 sm = np.sort(sm[np.abs(off - (ln.offset + side * ln.width / 2)) < 1.8])
+                sm = sm[np.r_[True, np.diff(sm) > 4.2]] if len(sm) else sm
                 edge = ln.offset - side * ln.width / 2
                 for k in sm:
                     if a + 1 < k < b - 1:
@@ -367,30 +355,6 @@ def _lines(P, e, a, b, ends, stat):
                     P.quad("paint_white", q, right_of(d), d, .12, .95)
         elif "parking" in k and (k & road) and e.rank <= 3:
             pass
-
-
-def _city_transit():
-    """Edges beside which the city's layer has a permanent transit lane."""
-    import shapely
-    g, _ = base()
-    pts, ang = [], []
-    for r in layer("transit_lanes"):
-        if r["g"] is None or r.get("status") != "Existing permanent transit lanes":
-            continue
-        for part in shapely.get_parts(r["g"]):
-            ln = Line(shapely.get_coordinates(part))
-            if ln.len > 1:
-                s = np.arange(0, ln.len, 6.0)
-                pts.append(ln.at(s))
-                ang.append(ln.tan(s, 3))
-    tr, ang = tree_of(np.concatenate(pts)), np.concatenate(ang)
-    out = set()
-    for e in g.edges:
-        s = np.linspace(e.line.len * .2, e.line.len * .8, 5)
-        d, k = tr.query(e.line.at(s))
-        if ((d < 14) & (np.abs((ang[k] * e.line.tan(s)).sum(1)) > .9)).mean() > .6:
-            out.add(e.id)
-    return out
 
 
 # ------------------------------------------------------------------ junctions
@@ -542,8 +506,8 @@ def controls():
 def run():
     g, bands = base()
     stat = defaultdict(int)
-    P, im, ctl = Paint(), Aerial(), controls()
-    lanes(P, g, im, ctl, stat)
+    P, ctl = Paint(), controls()
+    lanes(P, g, ctl, stat)
     junctions(P, g, bands, ctl, stat)
     legends(P, g, stat)
     rails(P, stat)
