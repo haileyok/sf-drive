@@ -43,7 +43,8 @@ const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT;
  */
 export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, ops: Op[], wall: Mat, w = 0, ao0 = 1, ao1 = 1): void {
   const { s } = k;
-  let at = u0;
+  // at: how far the wall is drawn; seg: where the cell of the next window starts
+  let at = u0, seg = u0;
   for (let i = 0; i < ops.length; i++) {
     const o = ops[i];
     if (o.hole) {
@@ -51,13 +52,14 @@ export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1:
       s.front(F, at, o.u0, v0, v1, w, ao0, ao1);
       s.front(F, o.u0, o.u1, v0, o.v0, w, ao0, 0.95);
       s.front(F, o.u0, o.u1, o.v1, v1, w, 0.92, ao1);
-      at = o.u1;
+      at = seg = o.u1;
       continue;
     }
-    const n = ops[i + 1], c = (o.u0 + o.u1) / 2, sp = spec(k, o, Math.max(c - at, (n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1) - c), v0, v1);
+    const n = ops[i + 1], c = (o.u0 + o.u1) / 2, end = n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1, sp = spec(k, o, Math.max(c - seg, end - c), v0, v1);
+    seg = end;
     const ou = c - sp.cw / 2, ov = o.v0 - sp.sill;
     if (!k.hi) {
-      const end = n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1, a = Math.max(at, ou + 0.01), b = Math.min(end, ou + sp.cw - 0.01), lo = Math.max(v0, ov + 0.005), hi = Math.min(v1, ov + sp.ch - 0.005);
+      const a = Math.max(at, ou + 0.01), b = Math.min(end, ou + sp.cw - 0.01), lo = Math.max(v0, ov + 0.005), hi = Math.min(v1, ov + sp.ch - 0.005);
       s.use(wall);
       s.front(F, at, a, v0, v1, w, ao0, ao1);
       s.front(F, b, end, v0, v1, w, ao0, ao1);
