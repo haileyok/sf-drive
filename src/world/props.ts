@@ -6,6 +6,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { setupTree, wind } from "../props-dev/trees";
 import { InstanceGlowPlugin } from "./instanceGlow";
 
 const TILE = 256;
@@ -142,6 +143,7 @@ export class Props {
           mat.maxSimultaneousLights = 4;
           mat.zOffset = 0;
         }
+        if (mat && /^(tree|palm)_/.test(key)) setupTree(mesh); // vertex colours are wind and shade data here
         mesh.isPickable = false;
         mesh.receiveShadows = true;
         mesh.alwaysSelectAsActiveMesh = true;
@@ -186,6 +188,8 @@ export class Props {
   }
 
   update(x: number, y: number, z: number, yaw: number, fov: number): void {
+    // the usual breeze from the ocean, west to east
+    wind.x = 0.09; wind.z = 0.03; wind.flutter = 0.022; wind.time = performance.now() / 1000;
     const lamp = Math.round(Math.min(1, Math.max(0, (this.env.night - 0.25) * 4)) * 20) / 20;
     if (lamp !== this.lampGlow[0]) {
       this.lampGlow[0] = lamp;
