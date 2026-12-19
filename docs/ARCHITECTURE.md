@@ -105,8 +105,19 @@ full facade shader. LOD2: the same shader on decimated blocks.
 At night, windows light up at random with believable colours and an interior seen through the glass.
 
 ### PROPS
-`public/assets/props/{kind}.glb`, `public/assets/landmarks/{name}.glb` (origin at ground centre, +z is the front,
-metres, y up, real size, PBR metallic-roughness). See `docs/PROPS.md`. LODs as `{kind}_lod1.glb`.
+`public/assets/props/{family}.glb` and `public/assets/landmarks/{family}.glb`, one GLB per family because a family shares its
+texture atlas, each folder with a `manifest.json` that says where every kind is:
+```
+{ "kinds": { "<kind>" or "<kind>.v<n>": {          // .v<n> only where the variant changes the shape
+    "family": "street", "glb": "street.glb",
+    "lods": [ { "node": "<kind>.v<n>.l<k>", "tris": 1234, "slots": ["street", "lens_red", ...] }, ... ],   // near to far
+    "size": [x, y, z], "min": [x, y, z], "max": [x, y, z], ... } } }     // metres, in the game's frame; extra keys allowed
+```
+Models: origin at the ground centre (mounted parts: centre of the part), +z is the front, y up, metres, PBR metallic-roughness.
+`slots` are material names. Those the engine drives keep fixed names: `lens_red`, `lens_yellow`, `lens_green`, `ped_walk`,
+`ped_hand`, `ped_count`, `lamp_glow`, `head_light`, `tail_light` (emissive), `paint` (tint), `*_windows` (landmarks at night).
+Babylon's glTF loader adds a `__root__` node that turns and mirrors; `src/props-dev/loader.ts` bakes it into the vertices, so that an
+instance matrix is just scale, heading and position. Models carry no light sources. Kinds, sizes, origins: `docs/PROPS.md`.
 
 ### Env (`src/core/env.ts`)
 One object with time of day, sun and moon direction and colour, `night` 0..1, fog, wetness, and the lamp map.
