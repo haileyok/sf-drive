@@ -468,6 +468,39 @@ def red_light(B, x, y, z, r=.15, pole=1.6):
     B.sphere((x, y, z + pole + r * .6), r, plain("aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0), 8, 5)
 
 
+def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=True, stroke=.18, vertical=False, step=1.25):
+    """raised letters on the wall w, from depth d0 to d1; width squeezes or stretches the line; vertical = one letter below the other"""
+    from glyphs import text_shapes
+    items = [(text, 0, 0)] if not vertical else [(c, 0, -i * height * step) for i, c in enumerate(text)]
+    for txt, du, dz in items:
+        g, wd = text_shapes(txt, height, stroke=stroke)
+        k = width / wd if width and not vertical else 1.0
+        off = -wd / 2 if vertical else 0
+        for poly in getattr(g, "geoms", [g]):
+            if poly.is_empty:
+                continue
+            rings = [list(r.coords)[:-1] for r in [poly.exterior, *poly.interiors]]
+            rings = [[(u0 + du + (x + off) * k, z0 + dz + y) for x, y in r] for r in rings]
+            pts = [p for r in rings for p in r]
+            T = tessellate_polygon([[Vector((x, y, 0)) for x, y in r] for r in rings])
+            for d, fl, m in ((d1, False, face), (d0, True, side)):
+                if fl and not back:
+                    continue
+                F = []
+                for t in T:
+                    a, b, c = (Vector(pts[i]) for i in t)
+                    s = (b - a).cross(c - a)
+                    if abs(s) > 1e-9:
+                        F.append(list(t) if (s > 0) != fl else list(t)[::-1])
+                B.raw([w.P(x, y, d) for x, y in pts], F, [[pts[i] for i in f] for f in F], m)
+            for q, r in enumerate(rings):
+                ar = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
+                if (ar < 0) != (q > 0):
+                    r = r[::-1]
+                for (a, za), (b, zb) in zip(r, r[1:] + r[:1]):
+                    B.quad(w.P(a, za, d1), w.P(a, za, d0), w.P(b, zb, d0), w.P(b, zb, d1), side)
+
+
 # ------------------------------------------------------------------ vertex AO
 
 def vertex_ao(ob, dist=5.0, strength=.55, samples=96):

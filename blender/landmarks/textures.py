@@ -6,7 +6,7 @@
 Tiles: stone 3.6 m (ashlar, 0.6 m courses, 1.2 m blocks), smooth 3 m, granite 2 m, brick 1.6 m, metal 4 m, alu 2 m, roof 6 m.
 Window sheets: tower_windows 16 x 16 cells (a row is one continuous office floor, 16 windows of 1.5 m; rows 0-5 fully lit,
 6-8 half, 9-11 one or two rooms, 12-15 dark), sash_windows 16 x 8 cells, see SASH below.
-Rock and concrete detail: Granite002B, Granite005B, Travertine009, Concrete034 of ambientCG (CC0).
+Rock and concrete detail: Granite002B, Granite005B, Concrete034 of ambientCG (CC0).
 """
 import io
 import os
