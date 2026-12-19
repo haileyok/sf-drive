@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
 
-S = Site("transamerica", 1156.45, 1880.43, -99.5, 5.45, "lidar 2023, axis and centre fitted to slices at 20..250 m; front = Montgomery Street")
+S = Site("transamerica_pyramid", 1156.45, 1880.43, -99.5, 5.45, "lidar 2023, axis and centre fitted to slices at 20..250 m; front = Montgomery Street")
 hw = lambda z: 24.54 - .0894 * z
 hs = lambda z: 5.55 - .0885 * (z - 200.5)  # spire
 FL, S0, BAY = 4.13, 2.11, 1.475
@@ -29,32 +29,6 @@ def pt(k, u, z, d=0.0, h=hw):
 def q(B, k, pts, mat, h=hw, uv=None):
     P = [pt(k, *p, h=h) for p in pts]
     B.raw(P, [list(range(len(P)))], [uv or [(p[0] + 40 * k, p[1] + (p[2] if len(p) > 2 else 0) * .7) for p in pts]], mat)
-
-
-def beam(B, a, b, w, h, mat, faces=(0, 1, 2, 3), chamfer=.12, ext=0.0):
-    """bar of an eight-sided section w x h from a to b"""
-    a, b = Vector(a), Vector(b)
-    t = (b - a).normalized()
-    a, b = a - t * ext, b + t * ext
-    s = t.cross(Vector((0, 0, 1)))
-    s = s.normalized() if s.length > .05 else Vector((1, 0, 0))
-    n = s.cross(t)
-    c = chamfer
-    sec = [(-w / 2 + c, -h / 2), (w / 2 - c, -h / 2), (w / 2, -h / 2 + c), (w / 2, h / 2 - c), (w / 2 - c, h / 2), (-w / 2 + c, h / 2), (-w / 2, h / 2 - c), (-w / 2, -h / 2 + c)]
-    if not c:
-        sec = [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
-    m = len(sec)
-    V = [tuple(p + s * x + n * y) for p in (a, b) for x, y in sec]
-    L = (b - a).length
-    r = 0.0
-    U, F = [], []
-    for i in range(m):
-        j = (i + 1) % m
-        e = math.dist(sec[i], sec[j])
-        F.append([i, i + m, j + m, j])
-        U.append([(0, r), (L, r), (L, r + e), (0, r + e)])
-        r += e
-    B.raw(V, F, U, mat)
 
 
 def tetrapods():
@@ -306,7 +280,7 @@ def spire(B, far=False):
         B.band(rect_ring(-r, -r, r, r), [(-.1, Z_TIP), (.0, Z_TIP), (.0, Z_TIP + .12), (-.1, Z_TIP + .12)], M.alu)
         B.band(rect_ring(-r, -r, r, r), [(-.1, Z_TIP + .72), (.05, Z_TIP + .72), (.05, Z_TIP + .85)], M.alu)
         B.flat([rect_ring(-r - .05, -r - .05, r + .05, r + .05)], Z_TIP + .85, M.alu)
-        red = plain("transamerica_aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0)
+        red = plain("aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0)
         for x, y in ((r, r), (-r, -r)):
             B.sphere((x, y, Z_TIP + 1.05), .14, red, 8, 5)
 

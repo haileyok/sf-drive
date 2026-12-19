@@ -232,13 +232,13 @@ def tower(N=2048, C=16, RW=16):
             m = np.full((ch, cw), .65)
             rg = np.full((ch, cw), .05)
             q = R.random()
-            if blind_all or q < .42:
+            if blind_all or q < .36:
                 drop = R.choice((.18, .3, .45, .62, 1.0), p=(.36, .26, .2, .12, .06)) + R.uniform(-.03, .03)
                 on = np.clip((drop - v) * ch / 1.5, 0, 1)
                 slat = .9 + .1 * np.sin(v * ch * 2 * np.pi / 6.5)
-                bc = np.array([.52, .51, .485]) * R.uniform(.72, 1.0) * slat[..., None]
+                bc = np.array([.38, .38, .37]) * R.uniform(.7, 1.0) * slat[..., None]
                 day = day * (1 - on[..., None]) + bc * on[..., None]
-                m = m * (1 - on * .8)
+                m = m * (1 - on * .6)
                 back = em.mean((0, 1)) * 1.05 * slat[..., None] * (.75 + .5 * v)[..., None]
                 em = em * (1 - on[..., None]) + back * on[..., None]
             fr = np.minimum(np.minimum(u, 1 - u) * cw, np.minimum(v, 1 - v) * ch)
@@ -286,7 +286,7 @@ def sash(N=2048, C=16, RW=8):
                 o = on[..., None]
                 day = day * (1 - o) + col * o
                 em = em * (1 - o) + avg * through * o
-                m = m * (1 - on * .8)
+                m = m * (1 - on * .6)
             if q < .62:  # curtains, gathered at both sides
                 wd = R.uniform(.12, .34)
                 cc = np.array([(.5, .48, .42), (.42, .36, .28), (.5, .5, .5), (.3, .14, .11), (.36, .37, .3)][R.integers(5)])
@@ -419,7 +419,31 @@ def sash(N=2048, C=16, RW=8):
     save("sash_windows", c, ao, rough, metal, n, e, nq=92)
 
 
-ALL = dict(stone=stone, smooth=smooth, granite=granite, brick=brick, metal=metal, alu=alu, roof=roof, tower_windows=tower, sash_windows=sash)
+def crown():
+    """crown of the Salesforce Tower, wrapped once round it: perforated white panels; at night a soft picture in low resolution"""
+    W, H = 1024, 256
+    a = np.full((H, W, 3), .78, np.float32) * (1 - .1 * noise(W, 1.4, m=H)[..., None])
+    rows, cs = 9, 128
+    v, u = np.mgrid[0:H, 0:W]
+    fv, fu = (v / H * rows) % 1, (u / W * cs) % 1
+    seam = (fv < .07) | (fu < .1)
+    hole = .72 + .28 * (((u + v) % 2) == 0)  # perforation: about half see-through, reads as grey
+    a = np.where(seam[..., None], a, a * hole[..., None] * np.array([.80, .83, .86]))
+    pick = R.uniform(.92, 1.06, (rows, cs))[(v * rows // H), (u * cs // W)]
+    a *= pick[..., None]
+    # picture: evening clouds, blurred like the real one (light is thrown on the inside of the panels)
+    s = noise(W, 3.0, sx=.35, sy=1.0, m=H)
+    t = noise(W, 3.2, sx=.5, sy=1.0, m=H)
+    y = (v / H)[..., None]
+    sky = np.array([.10, .22, .75]) * (1 - y) + np.array([1.0, .33, .30]) * y
+    sun = np.array([1.0, .62, .25])
+    e = sky * (.35 + .5 * s[..., None]) + sun * (np.clip(t - .55, 0, 1) * 1.7 * y[..., 0])[..., None] + np.array([.75, .8, 1.0]) * (np.clip(s - .62, 0, 1) * 1.1)[..., None]
+    e = nd.gaussian_filter(e, (3, 4, 0), mode=("nearest", "wrap", "nearest"))
+    e *= (np.where(seam, .35, 1) * (.75 + .25 * hole))[..., None]
+    save("salesforce_crown", a, 1.0, np.where(seam, .35, .5), np.where(seam, .7, .35), normal(blur(np.where(seam, .03, 0), .7), 8), e * .9)
+
+
+ALL = dict(crown=crown, stone=stone, smooth=smooth, granite=granite, brick=brick, metal=metal, alu=alu, roof=roof, tower_windows=tower, sash_windows=sash)
 if __name__ == "__main__":
     for k in sys.argv[1:] or ALL:
         ALL[k]()

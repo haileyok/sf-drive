@@ -116,6 +116,11 @@ class Cells:
     def office(self, row, c, n=1.0):
         return self.uv(c, c + n, row, row + 1, 16, 16)
 
+    def home(self, n=1.0, lit=None):
+        """a flat behind curtain-wall glass: lit or dark by itself"""
+        c = self.r.randrange(16)
+        return self.office(self.r.randrange(0, 6) if self.r.random() < (self.lit if lit is None else lit) else self.r.randrange(12, 16), c, n)
+
     def sash(self, lit=None):
         r = self.r.randrange(2) + (0 if self.r.random() < (self.lit if lit is None else lit) else 2)
         c = self.r.randrange(16)
@@ -427,6 +432,40 @@ def rect_ring(x0, y0, x1, y1):
 
 def ngon(n, r, cx=0.0, cy=0.0, phase=0.0, sy=1.0):
     return [(cx + r * math.cos(2 * math.pi * i / n + phase), cy + r * math.sin(2 * math.pi * i / n + phase) * sy) for i in range(n)]
+
+
+def beam(B, a, b, w, h, mat, faces=(0, 1, 2, 3), chamfer=.12, ext=0.0):
+    """bar of an eight-sided section w x h from a to b"""
+    a, b = Vector(a), Vector(b)
+    t = (b - a).normalized()
+    a, b = a - t * ext, b + t * ext
+    s = t.cross(Vector((0, 0, 1)))
+    s = s.normalized() if s.length > .05 else Vector((1, 0, 0))
+    n = s.cross(t)
+    c = chamfer
+    sec = [(-w / 2 + c, -h / 2), (w / 2 - c, -h / 2), (w / 2, -h / 2 + c), (w / 2, h / 2 - c), (w / 2 - c, h / 2), (-w / 2 + c, h / 2), (-w / 2, h / 2 - c), (-w / 2, -h / 2 + c)]
+    if not c:
+        sec = [(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)]
+    m = len(sec)
+    V = [tuple(p + s * x + n * y) for p in (a, b) for x, y in sec]
+    L = (b - a).length
+    r = 0.0
+    U, F = [], []
+    for i in range(m):
+        j = (i + 1) % m
+        e = math.dist(sec[i], sec[j])
+        F.append([i, i + m, j + m, j])
+        U.append([(0, r), (L, r), (L, r + e), (0, r + e)])
+        r += e
+    B.raw(V, F, U, mat)
+
+
+def red_light(B, x, y, z, r=.15, pole=1.6):
+    """aviation light on a short pole that starts at z"""
+    B.tint = (1, 1, 1)
+    if pole:
+        B.cyl((x, y, z), (x, y, z + pole), .05, mat=M.metal, seg=5)
+    B.sphere((x, y, z + pole + r * .6), r, plain("aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0), 8, 5)
 
 
 # ------------------------------------------------------------------ vertex AO
