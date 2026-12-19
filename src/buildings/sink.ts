@@ -178,6 +178,7 @@ export class Sink {
 
   /** Rectangle facing outwards with explicit texture coordinates (atlases). */
   decal(F: Frame, u0: number, u1: number, v0: number, v1: number, w: number, s0: number, t0: number, s1: number, t1: number, ao = 1) {
+    if (u1 - u0 < 1e-3 || v1 - v0 < 1e-3) return;
     const B = this.solid, nx = F.nx, nz = F.nz;
     B.room(4, 6);
     const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
@@ -190,6 +191,7 @@ export class Sink {
 
   /** Horizontal rectangle, facing up or down. */
   flat(F: Frame, u0: number, u1: number, w0: number, w1: number, v: number, up: boolean, ao = 1) {
+    if (u1 - u0 < 1e-3 || w1 - w0 < 1e-3) return;
     const B = this.solid, ny = up ? 1 : -1;
     B.room(4, 6);
     const a = B.n;
@@ -200,6 +202,7 @@ export class Sink {
 
   /** Rectangle across the wall at u, facing along +T (dir 1) or -T (dir -1). */
   cross(F: Frame, u: number, v0: number, v1: number, w0: number, w1: number, dir: number, aoIn = 1, aoOut = 1) {
+    if (v1 - v0 < 1e-3 || w1 - w0 < 1e-3) return;
     const B = this.solid, nx = F.tx * dir, nz = F.tz * dir;
     B.room(4, 6);
     const a = B.n;
@@ -210,6 +213,7 @@ export class Sink {
   }
 
   box(F: Frame, u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, faces = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, ao = 1) {
+    if (u1 - u0 < 1e-3 || v1 - v0 < 1e-3 || w1 - w0 < 1e-3) return;
     if (faces & F_FRONT) this.front(F, u0, u1, v0, v1, w1, ao, ao);
     if (faces & F_TOP) this.flat(F, u0, u1, w0, w1, v1, true, ao);
     if (faces & F_BOTTOM) this.flat(F, u0, u1, w0, w1, v0, false, ao * 0.75);

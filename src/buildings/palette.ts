@@ -52,7 +52,6 @@ export interface Scheme {
 const mat = (layer: number, c: RGB, wear: number): Mat => ({ layer, r: c[0], g: c[1], b: c[2], wear });
 const mul = (c: RGB, k: number): RGB => [Math.min(255, c[0] * k), Math.min(255, c[1] * k), Math.min(255, c[2] * k)];
 const DOORS = list("5b2f22 3a2418 7a4a2a 1f2a33 6a1f1c 2f4238 101214 8a5b34 e8e4da 33465a");
-const srgb = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255;
 
 export function roofMat(b: Building, pitched: boolean): Mat {
   const r = rnd(b.seed, 900);
@@ -68,7 +67,7 @@ export function roofMat(b: Building, pitched: boolean): Mat {
     return mat(L.asphshingle, r < 0.5 ? [98 * k, 95 * k, 92 * k] : r < 0.8 ? [110 * k, 98 * k, 86 * k] : [84 * k, 90 * k, 96 * k], 0.4);
   }
   if (!rgb) return r < 0.55 ? mat(L.tar, mul([120, 116, 110], 0.7 + 0.5 * r), 0.5) : mat(L.membrane, mul([205, 204, 198], 0.75 + 0.3 * r), 0.7);
-  return l > 118 ? mat(L.membrane, mul(rgb, Math.min(1.35, 215 / l)), 0.7) : mat(r < 0.7 ? L.tar : L.membrane, mul(rgb, 0.95), 0.5);
+  return l > 128 ? mat(L.membrane, mul(rgb, 1.12), 0.7) : mat(r < 0.7 ? L.tar : L.membrane, mul(rgb, 1.08), 0.5);
 }
 
 export function scheme(b: Building): Scheme {
@@ -164,7 +163,6 @@ export function scheme(b: Building): Scheme {
     const natural = body.layer === L.brickred || body.layer === L.brickdark || body.layer === L.brickbuff;
     if (!natural) { const same = body2 === body; body = { ...body, r: c[0], g: c[1], b: c[2] }; if (same) body2 = body; }
   }
-  void srgb;
   return {
     body, body2, trim: mat(trimLayer, trio[1], wear * 0.6), accent: mat(L.trim, trio[2], wear * 0.6), base: base ?? body, roof,
     trimRgb: trio[1], accentRgb: trio[2], door: q(13) < 0.35 ? trio[2] : pick(DOORS, q(14)), sash,

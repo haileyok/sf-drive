@@ -9,6 +9,8 @@ export interface Edge {
   d?: number;
   /** Has a shop on the ground floor. */
   shop?: number;
+  /** Hidden below this elevation by a neighbour or a lower part of the same building. */
+  lo?: number;
 }
 
 export interface Roof {

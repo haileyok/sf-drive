@@ -1,0 +1,400 @@
+/** Building blocks of a street front: openings, trim, bays, cornices, doors, stairs, shop fronts, fire escapes. */
+import { ARCHED, L, SASH } from "./layers";
+import { type Scheme, rnd } from "./palette";
+import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
+
+export interface Look {
+  s: Sink;
+  c: Scheme;
+  /** full relief */
+  hi: boolean;
+  seed: number;
+  use: number;
+}
+
+export type Trim = "vic" | "edw" | "flat" | "stone" | "none";
+
+export interface Op {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+  kind: number;
+  trim: Trim;
+  /** depth of the glass behind the wall */
+  rev: number;
+  use?: number;
+  hood?: number;
+  arch?: boolean;
+  /** key for the random room */
+  key: number;
+  /** only an opening: whatever stands in it is drawn by the caller */
+  hole?: boolean;
+}
+
+export const q = (v: number, step = 0.025) => Math.round(v / step) * step;
+const CAS: Record<Trim, number> = { vic: 0.13, edw: 0.11, flat: 0.09, stone: 0, none: 0 };
+const SIDES = F_FRONT | F_LEFT | F_RIGHT;
+const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT;
+
+/**
+ * Wall between u0..u1 and v0..v1 (one storey) with openings in it, sorted by u. A window's cell is the piece of wall around it,
+ * the same at both levels of detail, so that rooms, curtains and lights stay the same when the relief goes.
+ */
+export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, ops: Op[], wall: Mat, w = 0, ao0 = 1, ao1 = 1): void {
+  const { s } = k;
+  let at = u0;
+  for (let i = 0; i < ops.length; i++) {
+    const o = ops[i];
+    if (o.hole) {
+      s.use(wall);
+      s.front(F, at, o.u0, v0, v1, w, ao0, ao1);
+      s.front(F, o.u0, o.u1, v0, o.v0, w, ao0, 0.95);
+      s.front(F, o.u0, o.u1, o.v1, v1, w, 0.92, ao1);
+      at = o.u1;
+      continue;
+    }
+    const n = ops[i + 1], c = (o.u0 + o.u1) / 2, sp = spec(k, o, Math.max(c - at, (n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1) - c), v0, v1);
+    const ou = c - sp.cw / 2, ov = o.v0 - sp.sill;
+    if (!k.hi) {
+      const end = n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1, a = Math.max(at, ou + 0.01), b = Math.min(end, ou + sp.cw - 0.01), lo = Math.max(v0, ov + 0.005), hi = Math.min(v1, ov + sp.ch - 0.005);
+      s.use(wall);
+      s.front(F, at, a, v0, v1, w, ao0, ao1);
+      s.front(F, b, end, v0, v1, w, ao0, ao1);
+      if (lo - v0 > 0.02) s.front(F, a, b, v0, lo, w, ao0, ao0);
+      if (v1 - hi > 0.02) s.front(F, a, b, hi, v1, w, ao1, ao1);
+      s.window(F, sp, a, b, lo - v0 > 0.02 ? lo : v0, v1 - hi > 0.02 ? hi : v1, w, ou, ov, ao0, ao1);
+      at = end;
+      continue;
+    }
+    s.use(wall);
+    s.front(F, at, o.u0, v0, v1, w, ao0, ao1);
+    if (o.v0 - v0 > 0.9) { s.front(F, o.u0, o.u1, v0, o.v0 - 0.8, w, ao0, 0.97); s.front(F, o.u0, o.u1, o.v0 - 0.8, o.v0, w, 0.97, 0.6); }
+    else s.front(F, o.u0, o.u1, v0, o.v0, w, ao0, 0.65);
+    s.front(F, o.u0, o.u1, o.v1, v1, w, 0.92, ao1);
+    windowIn(k, F, o, wall, w, sp, ou, ov);
+    at = o.u1;
+  }
+  s.use(wall);
+  s.front(F, at, u1, v0, v1, w, ao0, ao1);
+}
+
+function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
+  const ww = Math.min(6.35, q(o.u1 - o.u0)), wh = Math.min(6.3, q(o.v1 - o.v0)), sill = Math.min(q(Math.max(0, o.v0 - v0)), 6.3 - wh);
+  return {
+    kind: o.kind | (o.arch ? ARCHED : 0), use: o.use ?? k.use, cw: Math.min(12.7, Math.ceil(Math.max(half * 2, ww + 0.1) * 20) / 20), ch: Math.min(6.35, Math.ceil(Math.max(v1 - o.v0 + sill, wh + sill) * 40) / 40), ww, wh, sill,
+    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + o.key) * 255), trim: k.c.trimRgb, sash: k.c.sash,
+  };
+}
+
+/** The window itself with real depth: glass behind the wall, reveals, casing, sill and hood. */
+export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinSpec, ou: number, ov: number): void {
+  const { s, c } = k;
+  const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0;
+  s.use(wall);
+  const inner = wood ? c.trim : wall;
+  s.window(F, sp, u0, u1, v0, v1, w - rev, ou, ov, 0.95, 0.75);
+  s.use(inner);
+  let vs = v1;
+  if (o.arch) {
+    // spandrels over the arch, and its curved soffit
+    const r = (u1 - u0) / 2, uc = (u0 + u1) / 2, n = 8;
+    vs = v1 - r;
+    for (let i = 0; i < n; i++) {
+      const a = Math.PI * (1 - i / n), b = Math.PI * (1 - (i + 1) / n);
+      const ua = uc + r * Math.cos(a), va = vs + r * Math.sin(a), ub = uc + r * Math.cos(b), vb = vs + r * Math.sin(b);
+      s.use(wall);
+      s.frontSlant(F, ua, ub, va, v1, vb, v1, w, 0.92);
+      s.use(inner);
+      s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ub, w - rev), vb, F.z(ub, w - rev), F.x(ub, w), vb, F.z(ub, w), 0.85, 0.55);
+      if (o.trim !== "none") {
+        // archivolt
+        s.use(c.trim);
+        const R = r + 0.14, pu = (t: number, q0: number) => uc + q0 * Math.cos(t), pv = (t: number, q0: number) => vs + q0 * Math.sin(t), t = w + 0.05;
+        s.quad(F.x(pu(a, r), t), pv(a, r), F.z(pu(a, r), t), F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t), F.x(pu(b, r), t), pv(b, r), F.z(pu(b, r), t));
+        s.quad(F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(a, R), w), pv(a, R), F.z(pu(a, R), w), F.x(pu(b, R), w), pv(b, R), F.z(pu(b, R), w), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t));
+      }
+    }
+  } else s.flat(F, u0, u1, w - rev, w, v1, false, 0.55);
+  s.use(inner);
+  s.cross(F, u0, v0, vs, w - rev, w, 1, 0.65, 0.95);
+  s.cross(F, u1, v0, vs, w - rev, w, -1, 0.65, 0.95);
+  s.flat(F, u0, u1, w - rev, w, v0, true, 0.9);
+  if (o.trim === "none") return;
+  s.use(c.trim);
+  if (o.trim === "stone") {
+    s.box(F, u0 - 0.1, u1 + 0.1, v0 - 0.16, v0, w, w + 0.09, ALL, 0.96);
+    if (!o.arch) {
+      s.box(F, u0 - 0.12, u1 + 0.12, v1, v1 + 0.26, w, w + 0.035, ALL, 0.96);
+      if (o.hood) s.box(F, (u0 + u1) / 2 - 0.11, (u0 + u1) / 2 + 0.11, v1 - 0.02, v1 + 0.34, w, w + 0.08, ALL, 0.96);
+    }
+    return;
+  }
+  const t = o.trim === "flat" ? 0.02 : 0.035;
+  s.box(F, u0 - m, u0, v0, v1, w, w + t, SIDES, 0.97);
+  s.box(F, u1, u1 + m, v0, v1, w, w + t, SIDES, 0.97);
+  if (!o.arch) s.box(F, u0 - m, u1 + m, v1, v1 + m * 1.5, w, w + t + 0.01, ALL, 0.97);
+  s.box(F, u0 - m - 0.03, u1 + m + 0.03, v0 - m * 0.8, v0, w, w + 0.085, ALL, 0.97);
+  const hv = v1 + m * 1.5, h = o.hood ?? 0;
+  if (o.trim === "flat" || o.arch) return;
+  s.box(F, u0 - m - 0.05, u1 + m + 0.05, hv, hv + 0.055, w, w + 0.12, ALL, 0.97);
+  if (o.trim === "vic") {
+    // apron and little brackets under the sill
+    s.box(F, u0 - m * 0.6, u0 - m * 0.6 + 0.07, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
+    s.box(F, u1 + m * 0.6 - 0.07, u1 + m * 0.6, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
+    if (h === 1) pediment(s, F, u0 - m - 0.06, u1 + m + 0.06, hv + 0.055, 0.26, w, 0.12);
+    else if (h === 2) {
+      s.box(F, u0 - m - 0.02, u1 + m + 0.02, hv + 0.055, hv + 0.2, w, w + 0.05, SIDES, 0.95);
+      s.box(F, u0 - m - 0.09, u1 + m + 0.09, hv + 0.2, hv + 0.27, w, w + 0.18, ALL, 0.97);
+    }
+  }
+}
+
+/** Small triangular pediment. */
+export function pediment(s: Sink, F: Frame, u0: number, u1: number, v: number, h: number, w: number, d: number): void {
+  const um = (u0 + u1) / 2, X = (u: number, z: number) => F.x(u, z), Z = (u: number, z: number) => F.z(u, z), t = Math.min(0.09, h * 0.35);
+  // tympanum
+  s.tri(X(u0, w + d * 0.4), v, Z(u0, w + d * 0.4), X(um, w + d * 0.4), v + h, Z(um, w + d * 0.4), X(u1, w + d * 0.4), v, Z(u1, w + d * 0.4), 0.85);
+  for (const [a, b] of [[u0, um], [um, u1]]) {
+    const va = a === um ? v + h : v, vb = b === um ? v + h : v;
+    s.quad(X(a, w + d), va - (a === um ? t : 0), Z(a, w + d), X(a, w + d), va + (a === um ? 0 : t * 0.4), Z(a, w + d), X(b, w + d), vb + (b === um ? 0 : t * 0.4), Z(b, w + d), X(b, w + d), vb - (b === um ? t : 0), Z(b, w + d));
+    s.quad(X(a, w + d), va + (a === um ? 0 : t * 0.4), Z(a, w + d), X(a, w), va + (a === um ? 0 : t * 0.4), Z(a, w), X(b, w), vb + (b === um ? 0 : t * 0.4), Z(b, w), X(b, w + d), vb + (b === um ? 0 : t * 0.4), Z(b, w + d));
+  }
+}
+
+/** Raised rectangle of moulding on a wall. */
+export function panel(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1: number, w = 0, m = 0.045, t = 0.022): void {
+  if (u1 - u0 < 0.25 || v1 - v0 < 0.2) return;
+  s.box(F, u0, u1, v0, v0 + m, w, w + t, F_FRONT | F_TOP);
+  s.box(F, u0, u1, v1 - m, v1, w, w + t, F_FRONT | F_TOP | F_BOTTOM);
+  s.box(F, u0, u0 + m, v0 + m, v1 - m, w, w + t, SIDES);
+  s.box(F, u1 - m, u1, v0 + m, v1 - m, w, w + t, SIDES);
+}
+
+export const BELT = [0, 0, 0.05, 0.03, 0.05, 0.1, 0.085, 0.13, 0.085, 0.17, 0, 0.2] as const;
+export const WATER = [0, 0, 0.04, 0, 0.04, 0.16, 0.075, 0.18, 0.075, 0.22, 0, 0.27] as const;
+
+export interface Bay {
+  u0: number;
+  u1: number;
+  p: number;
+  /** angled sides, or a box */
+  angled: boolean;
+}
+
+/** Plan of a bay in the frame of the wall: (u, w) pairs from left to right. */
+export function bayPlan(b: Bay): number[] {
+  const sr = b.angled ? Math.min(b.p * 0.8, (b.u1 - b.u0) * 0.27) : 0;
+  return [b.u0, 0, b.u0 + sr, b.p, b.u1 - sr, b.p, b.u1, 0];
+}
+
+export const world = (F: Frame, plan: number[]): number[] => {
+  const o: number[] = [];
+  for (let i = 0; i < plan.length; i += 2) o.push(F.x(plan[i], plan[i + 1]), F.z(plan[i], plan[i + 1]));
+  return o;
+};
+
+/** Brackets under a cornice along a path of (x, z) points. */
+export function brackets(s: Sink, path: number[], y: number, h: number, d: number, width: number, gap: number): void {
+  const prof = [0, -h, d * 0.28, -h, d * 0.34, -h * 0.72, d * 0.62, -h * 0.42, d, -h * 0.16, d, 0];
+  for (let i = 0; i + 3 < path.length; i += 2) {
+    const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
+    if (F.len < width * 2.2) continue;
+    const n = Math.max(1, Math.round((F.len - width * 1.6) / gap));
+    for (let j = 0; j <= n; j++) {
+      const u = width * 0.8 + ((F.len - width * 1.6) * j) / n, a = u - width / 2, b = u + width / 2;
+      for (let p = 0; p + 3 < prof.length; p += 2) {
+        const w0 = prof[p], v0 = y + prof[p + 1], w1 = prof[p + 2], v1 = y + prof[p + 3];
+        s.quad(F.x(a, w0), v0, F.z(a, w0), F.x(a, w1), v1, F.z(a, w1), F.x(b, w1), v1, F.z(b, w1), F.x(b, w0), v0, F.z(b, w0), p === 0 ? 0.6 : 0.9);
+      }
+      for (let p = 2; p + 3 < prof.length; p += 2) {
+        const w0 = prof[p], v0 = y + prof[p + 1], w1 = prof[p + 2], v1 = y + prof[p + 3];
+        s.quad(F.x(a, 0), v0, F.z(a, 0), F.x(a, 0), v1, F.z(a, 0), F.x(a, w1), v1, F.z(a, w1), F.x(a, w0), v0, F.z(a, w0), 0.8);
+        s.quad(F.x(b, w0), v0, F.z(b, w0), F.x(b, w1), v1, F.z(b, w1), F.x(b, 0), v1, F.z(b, 0), F.x(b, 0), v0, F.z(b, 0), 0.8);
+      }
+    }
+  }
+}
+
+export function dentils(s: Sink, path: number[], y: number, h: number, d0: number, d1: number, gap: number): void {
+  for (let i = 0; i + 3 < path.length; i += 2) {
+    const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
+    const n = Math.floor(F.len / gap);
+    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT, 0.85); }
+  }
+}
+
+const DOOR_W = 0.95, DOOR_H = 2.2;
+/** One leaf from the atlas, 4 x 2. */
+export function door(s: Sink, F: Frame, u: number, v: number, w: number, kind: number, color: readonly number[], width = DOOR_W, height = DOOR_H, ao = 0.9): void {
+  s.layer = L.doors; s.r = color[0]; s.g = color[1]; s.b = color[2]; s.wear = 0.1;
+  const c = kind % 4, r = kind >> 2;
+  // the first row of the image is the top row of doors; textures are stored bottom up
+  s.decal(F, u - width / 2, u + width / 2, v, v + height, w, c * 0.25 + 0.002, r === 0 ? 0.501 : 0.001, c * 0.25 + 0.248, r === 0 ? 0.999 : 0.499, ao);
+}
+
+export function garageDoor(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, rev: number, kind: number, color: readonly number[], frame: Mat): void {
+  const { s } = k;
+  s.layer = L.garage; s.r = color[0]; s.g = color[1]; s.b = color[2]; s.wear = 0.35;
+  const c = kind & 1, r = kind >> 1;
+  s.decal(F, u0, u1, v0, v1, -rev, c * 0.5 + 0.002, r === 0 ? 0.502 : 0.002, c * 0.5 + 0.498, r === 0 ? 0.998 : 0.498, 0.88);
+  s.use(frame);
+  s.cross(F, u0, v0, v1, -rev, 0, 1, 0.6, 0.9);
+  s.cross(F, u1, v0, v1, -rev, 0, -1, 0.6, 0.9);
+  s.flat(F, u0, u1, -rev, 0, v1, false, 0.5);
+  if (!k.hi) return;
+  s.box(F, u0 - 0.1, u0, v0, v1 + 0.1, 0, 0.025, SIDES);
+  s.box(F, u1, u1 + 0.1, v0, v1 + 0.1, 0, 0.025, SIDES);
+  s.box(F, u0, u1, v1, v1 + 0.1, 0, 0.025, F_FRONT | F_BOTTOM);
+}
+
+/** Straight flight from depth w0 (bottom, outside) to w1 (top), between two elevations. Solid underneath. */
+export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: Mat, sides = true): void {
+  const { s } = k, n = Math.max(1, Math.round((y1 - y0) / 0.178)), rise = (y1 - y0) / n, run = (w0 - w1) / n;
+  s.use(m);
+  if (!k.hi) {
+    s.quad(F.x(u0, w0), y0, F.z(u0, w0), F.x(u0, w1), y1, F.z(u0, w1), F.x(u1, w1), y1, F.z(u1, w1), F.x(u1, w0), y0, F.z(u1, w0), 0.85);
+  } else
+    for (let i = 0; i < n; i++) {
+      const a = w0 - i * run, v = y0 + (i + 1) * rise;
+      s.front(F, u0, u1, v - rise, v, a, 0.75, 0.95);
+      s.flat(F, u0, u1, a - run, a, v, true, 0.95);
+    }
+  if (!sides) return;
+  // stringers down into the ground
+  const b = y0 - 1.2;
+  s.quad(F.x(u0, w1), b, F.z(u0, w1), F.x(u0, w1), y1, F.z(u0, w1), F.x(u0, w0), y0 + rise, F.z(u0, w0), F.x(u0, w0), b, F.z(u0, w0), 0.85);
+  s.quad(F.x(u1, w0), b, F.z(u1, w0), F.x(u1, w0), y0 + rise, F.z(u1, w0), F.x(u1, w1), y1, F.z(u1, w1), F.x(u1, w1), b, F.z(u1, w1), 0.85);
+}
+
+/** Handrail with balusters along a sloping or level line at offset u, from (w0, y0) to (w1, y1). */
+export function rail(k: Look, F: Frame, u: number, w0: number, y0: number, w1: number, y1: number, m: Mat, h = 0.92, gap = 0.16, t = 0.03): void {
+  const { s } = k, l = Math.abs(w1 - w0);
+  s.use(m);
+  s.bar(F.x(u, w0), y0 + h, F.z(u, w0), F.x(u, w1), y1 + h, F.z(u, w1), t * 1.9);
+  if (!k.hi) return;
+  const n = Math.max(1, Math.round(l / gap));
+  for (let i = 0; i <= n; i++) {
+    const a = i / n, w = w0 + (w1 - w0) * a, y = y0 + (y1 - y0) * a, big = i === 0 || i === n;
+    const f = Frame.between(F.x(u, w), F.z(u, w), F.x(u + 1, w), F.z(u + 1, w)), e = big ? t * 1.6 : t * 0.5;
+    s.box(f, -e, e, y, y + h + (big ? 0.12 : 0), -e, e, F_FRONT | F_LEFT | F_RIGHT | (big ? F_TOP : 0) | 32, 0.95);
+  }
+}
+
+/** Level railing parallel to the wall. */
+export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
+  const { s } = k;
+  s.use(m);
+  s.bar(F.x(u0, w), y + h, F.z(u0, w), F.x(u1, w), y + h, F.z(u1, w), t * 2.4);
+  if (!k.hi) { s.bar(F.x(u0, w), y + h * 0.5, F.z(u0, w), F.x(u1, w), y + h * 0.5, F.z(u1, w), t * 2); return; }
+  s.bar(F.x(u0, w), y + 0.08, F.z(u0, w), F.x(u1, w), y + 0.08, F.z(u1, w), t * 1.8);
+  const n = Math.max(1, Math.round((u1 - u0) / gap));
+  for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; s.box(F, u - t / 2, u + t / 2, y, y + h, w - t / 2, w + t / 2, F_FRONT | F_LEFT | F_RIGHT | 32); }
+}
+
+const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
+
+/** Balconies with ladders over the floors of an old apartment house. */
+export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
+  const { s } = k, d = 1.0;
+  for (let i = first; i <= last; i++) {
+    const y = floors[i] - 0.05;
+    s.use(color);
+    s.box(F, u0, u1, y - 0.06, y, 0.02, d, ALL, 0.8);
+    railAlong(k, F, u0, u1, d - 0.03, y, color, 0.9, 0.16, 0.018);
+    for (const u of [u0 + 0.02, u1 - 0.02]) {
+      s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
+      if (k.hi) for (let j = 1; j < 6; j++) { const w = (j / 6) * d; s.box(F, u - 0.008, u + 0.008, y, y + 0.9, w - 0.008, w + 0.008, SIDES | 32); }
+      if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
+    }
+    if (i < last) {
+      // stair up to the next balcony
+      const flip = i % 2 === 0, a = flip ? u0 + 0.5 : u1 - 0.5, b = flip ? u1 - 0.6 : u0 + 0.6, y1 = floors[i + 1] - 0.05;
+      for (const w of [0.42, 0.86]) s.bar(F.x(a, w), y, F.z(a, w), F.x(b, w), y1, F.z(b, w), 0.045);
+      if (k.hi) for (let j = 1; j < 12; j++) { const t = j / 12, u = a + (b - a) * t, v = y + (y1 - y) * t; s.box(F, u - 0.09, u + 0.09, v - 0.012, v, 0.42, 0.86, F_FRONT | F_TOP | F_BOTTOM); }
+    } else if (k.hi) {
+      // gooseneck ladder over the parapet
+      const u = u1 - 0.7;
+      for (const e of [-0.2, 0.2]) s.bar(F.x(u + e, 0.25), y, F.z(u + e, 0.25), F.x(u + e, 0.25), floors[floors.length - 1] + 1.1, F.z(u + e, 0.25), 0.03);
+      for (let v = y + 0.3; v < floors[floors.length - 1] + 1; v += 0.3) s.bar(F.x(u - 0.2, 0.25), v, F.z(u - 0.2, 0.25), F.x(u + 0.2, 0.25), v, F.z(u + 0.2, 0.25), 0.022);
+    }
+  }
+}
+
+export interface Shop {
+  u0: number;
+  u1: number;
+  /** pavement, top of the opening */
+  g0: number;
+  g1: number;
+  top: number;
+  key: number;
+  sign: boolean;
+}
+
+const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
+const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40], [226, 222, 212], [92, 30, 28]];
+const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
+
+/** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
+export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
+  const { s } = k, r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, floor = Math.max(o.g0, o.g1) + 0.02;
+  const frame = FRAMES[Math.floor(r(1) * FRAMES.length)], fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
+  const rev = 0.16, bh = 0.38 + 0.25 * r(2), signH = o.sign ? 0.62 : 0, head = Math.min(o.top - signH, floor + 3.7);
+  // reveals and what lies under the floor on a slope
+  s.use(bulk);
+  s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
+  s.use(wall);
+  s.cross(F, o.u0, floor - 0.6, head, -rev, 0, 1, 0.6, 0.95);
+  s.cross(F, o.u1, floor - 0.6, head, -rev, 0, -1, 0.6, 0.95);
+  s.flat(F, o.u0, o.u1, -rev, 0, head, false, 0.5);
+  if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
+  const dw = 1.05, dc = w > 3.2 ? o.u0 + w * (r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78) : -1, dd = 1.0;
+  const glass = (a: number, b: number, key: number) => {
+    const n = Math.max(1, Math.round((b - a) / 2.4)), pw = (b - a) / n;
+    for (let i = 0; i < n; i++) {
+      const sp: WinSpec = { kind: SASH.shop, use: 2, cw: Math.min(12.7, q(Math.max(pw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(pw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), casing: 0, reveal: 0, seed: Math.floor(r(40 + key) * 255), trim: frame, sash: frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2 };
+      s.use(fm);
+      s.window(F, sp, a + i * pw, a + (i + 1) * pw, floor + bh, head, -rev, a + (i + 0.5) * pw - sp.cw / 2, floor + bh - sp.sill, 0.95, 0.7);
+      if (k.hi && i) s.box(F, a + i * pw - 0.03, a + i * pw + 0.03, floor + bh, head, -rev, -rev + 0.05, SIDES);
+    }
+    s.use(bulk);
+    s.front(F, a, b, floor, floor + bh, -rev + 0.02, 0.75, 0.95);
+    if (k.hi) { s.use(fm); s.box(F, a, b, floor + bh - 0.03, floor + bh + 0.04, -rev, -rev + 0.07, F_FRONT | F_TOP | F_BOTTOM); }
+  };
+  if (dc > 0) {
+    const a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12;
+    glass(o.u0, a, 1);
+    glass(b, o.u1, 2);
+    // recessed doorway with splayed glass sides
+    s.use(fm);
+    door(s, F, dc, floor, -rev - dd, 7, frame, dw, 2.25, 0.75);
+    s.use(fm);
+    s.front(F, a, dc - dw / 2, floor, head, -rev - dd, 0.7, 0.6); s.front(F, dc + dw / 2, b, floor, head, -rev - dd, 0.7, 0.6);
+    s.front(F, dc - dw / 2, dc + dw / 2, floor + 2.25, head, -rev - dd, 0.7, 0.5);
+    s.cross(F, a, floor, head, -rev - dd, -rev, 1, 0.5, 0.8);
+    s.cross(F, b, floor, head, -rev - dd, -rev, -1, 0.5, 0.8);
+    s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
+    s.use(bulk);
+    s.flat(F, a, b, -rev - dd, 0, floor + 0.01, true, 0.75);
+  } else glass(o.u0, o.u1, 1);
+  if (!k.hi && !o.sign) return;
+  if (o.sign) {
+    const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
+    s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.1;
+    s.box(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, ALL);
+    s.layer = L.signs;
+    const i = Math.floor(r(6) * 32), cx = i & 1, cy = i >> 1, tw = Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), th = tw / 8, vm = (v0 + v1) / 2;
+    s.decal(F, uc - tw / 2, uc + tw / 2, vm - th / 2, vm + th / 2, 0.094, cx * 0.5 + 0.002, 1 - (cy + 1) / 16 + 0.002, cx * 0.5 + 0.498, 1 - cy / 16 - 0.002);
+  }
+  if (r(7) < 0.38) {
+    const col = AWNINGS[Math.floor(r(8) * AWNINGS.length)], y1 = head + 0.02, y0 = Math.max(floor + 2.35, y1 - 0.85), p = 1.15, a = o.u0 + 0.05, b = o.u1 - 0.05;
+    s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.4;
+    const X = (u: number, d: number) => F.x(u, d), Z = (u: number, d: number) => F.z(u, d);
+    s.quad(X(a, p), y0, Z(a, p), X(a, 0.02), y1, Z(a, 0.02), X(b, 0.02), y1, Z(b, 0.02), X(b, p), y0, Z(b, p));
+    s.quad(X(b, p), y0, Z(b, p), X(b, 0.02), y1, Z(b, 0.02), X(a, 0.02), y1, Z(a, 0.02), X(a, p), y0, Z(a, p), 0.5);
+    s.front(F, a, b, y0 - 0.22, y0, p);
+    s.tri(X(a, 0.02), y0, Z(a, 0.02), X(a, 0.02), y1, Z(a, 0.02), X(a, p), y0, Z(a, p));
+    s.tri(X(b, p), y0, Z(b, p), X(b, 0.02), y1, Z(b, 0.02), X(b, 0.02), y0, Z(b, 0.02));
+  }
+}

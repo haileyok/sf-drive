@@ -1,8 +1,10 @@
 import { type Wall, outline, simplify, wallLength } from "./outline";
-import { L, SASH, USE } from "./layers";
+import { SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
-import { Frame, type Sink, type WinSpec } from "./sink";
+import { clutter } from "./clutter";
+import { CURB, buildFronts, gridWall } from "./facade";
+import { F_BACK, F_TOP, Frame, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
 /** Heights of the floors, common to all walls of a building. */
@@ -23,6 +25,8 @@ export interface Ctx {
   c: Scheme;
   lv: Levels;
   r: (k: number) => number;
+  /** who lives or works behind the windows */
+  use: number;
 }
 
 /** Usual storey, height of the ground floor and what the cornice takes, in metres. */
@@ -105,44 +109,88 @@ function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0:
   }
 }
 
-function plainWall(x: Ctx, w: Wall, bottom: number, top: (px: number, pz: number) => number, shape: RoofShape): void {
-  const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
-  if (!shape.pitched) { x.s.front(F, 0, F.len, bottom, top(w.x0, w.z0), 0, 0.75, 1); return; }
+/** Wall without windows, following the roof under a gable. */
+function plainWall(x: Ctx, w: Wall, bottom: number, extra: number, shape: RoofShape): void {
+  const F = Frame.between(w.x0, w.z0, w.x1, w.z1), top = (u: number) => Math.max(bottom, shape.at(F.x(u, 0), F.z(u, 0)) + extra);
+  if (!shape.pitched) { if (top(0) > bottom) x.s.front(F, 0, F.len, bottom, top(0), 0, 0.8, 1); return; }
   const us = [0, F.len];
   for (const f of shape.fold) { const a = f(w.x0, w.z0), b = f(w.x1, w.z1); if (a * b < 0) us.splice(1, 0, (F.len * a) / (a - b)); }
-  for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(F.x(us[i], 0), F.z(us[i], 0)), bottom, top(F.x(us[i + 1], 0), F.z(us[i + 1], 0)));
+  for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(us[i]), bottom, top(us[i + 1]));
 }
 
-function buildPart(x: Ctx, part: Part, main: boolean): void {
-  const { s, b, c, lod, lv } = x;
-  let walls = outline(part, false);
+/** How far the wall rises above a flat roof: at the street, and on the other sides. */
+function parapets(b: Building, part: Part, r: (k: number) => number): [number, number] {
+  const p = part.roof?.parapet ?? 0.5;
+  switch (b.style) {
+    case "victorian": return [Math.max(p, 0.65 + 0.4 * r(20)), 0.3];
+    case "edwardian": case "apartment_old": return [Math.max(p, 0.55 + 0.35 * r(20)), 0.35];
+    case "marina": return [Math.max(p, 0.45 + 0.3 * r(20)), 0.35];
+    case "midcentury": case "shed": return [Math.min(p, 0.35), 0.2];
+    default: { const v = Math.min(1.5, Math.max(p, 0.6 + 0.5 * r(20))); return [v, Math.max(0.4, v - 0.25)]; }
+  }
+}
+
+function buildPart(x: Ctx, part: Part): void {
+  const { s, b, c, lod, lv, r } = x;
+  const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury" || b.style === "modern_res" || b.style === "apartment_old";
+  let walls = outline(part, lod < 2 && res);
   if (walls.length < 3) return;
   if (lod === 2) walls = simplify(walls, 0.8);
   const ring = ringOf(walls), shape = shapeOf(part, ring);
-  const ph = shape.pitched ? 0 : Math.min(part.roof?.parapet ?? 0.5, 1.4);
+  const [pf, ps] = shape.pitched ? [0, 0] : parapets(b, part, r);
+  const done = lod < 2 ? buildFronts(x, part, walls, shape, STOREY[b.style]?.[2] ?? 0.7, pf) : null;
+  const tower = b.style === "tower_glass" || b.style === "tower_stone" || b.style === "office_mid" || b.style === "civic";
   for (const w of walls) {
+    if (done?.has(w)) continue;
     const len = wallLength(w);
-    if (len < 0.05) continue;
-    const lo = (w as Wall & { lo?: number }).lo;
-    if (lo !== undefined && lo >= part.y1) continue;
-    const ground = Math.min(w.ga, w.gb), bottom = Math.max(lo ?? -Infinity, part.y0 > lv.g + 2.5 ? part.y0 : Math.min(part.y0, ground) - 0.4);
-    s.use(c.body);
-    if (w.k === "party" || len < 1.8 || shape.pitched || b.style === "shed") { plainWall(x, w, bottom, (px, pz) => shape.at(px, pz) + ph, shape); continue; }
+    if (len < 0.05 || w.lo >= part.y1) continue;
+    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, part.y0 > lv.g + 2.5 ? part.y0 : Math.min(part.y0, ground) - 0.5);
+    const up = w.k === "street" ? pf : ps, top = part.y1 + up;
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+    s.use(c.body);
+    if (!shape.pitched && lod < 2 && up > 0.05) s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_TOP | F_BACK, 0.9);
+    if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, up, shape); continue; }
+    if (tower && lod < 2 && !shape.pitched && len > 3) {
+      const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
+      for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
+      gridWall(x, { s, c, hi: lod === 0, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
+      continue;
+    }
     let f0 = lv.floors[0];
     while (f0 < Math.max(bottom, ground - 0.5)) f0 += lv.fh;
-    const top = part.y1 + ph, n = Math.round((part.y1 - f0) / lv.fh);
-    if (n < 1) { s.front(F, 0, len, bottom, top); continue; }
+    while (f0 - lv.fh > ground + 0.9 && f0 - lv.fh > bottom) f0 -= lv.fh;
+    const n = Math.round((part.y1 - f0) / lv.fh);
+    if (n < 1) { plainWall(x, w, bottom, up, shape); continue; }
     const end = Math.min(part.y1, f0 + n * lv.fh);
     wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street"));
-    s.front(F, 0, len, end, top);
+    if (shape.pitched) plainWall(x, w, end, 0, shape); else s.front(F, 0, len, end, top);
   }
-  if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : 0.35)), shape, roofMat(b, true), c.trim, 0.16, lod === 0);
+  // courtyards
+  part.holes?.forEach((h, hi) => {
+    const m = h.length / 2;
+    let a = 0;
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m; a += h[i * 2] * h[j * 2 + 1] - h[j * 2] * h[i * 2 + 1]; }
+    // seen from the yard the wall runs the other way round
+    for (let i = 0; i < m; i++) {
+      const p = a > 0 ? (m - i) % m : i, e = a > 0 ? m - 1 - i : (i + 1) % m, F = Frame.between(h[p * 2], h[p * 2 + 1], h[e * 2], h[e * 2 + 1]);
+      if (F.len < 0.05) continue;
+      const lo = part.holeEdges?.[hi]?.[a > 0 ? e : p]?.lo ?? -Infinity, bottom = Math.max(lo, part.y0 - 0.5), n = Math.round((part.y1 - lv.floors[0]) / lv.fh);
+      if (bottom >= part.y1) continue;
+      s.use(c.body);
+      if (F.len > 2.2 && n > 0 && bottom < lv.floors[0] + 0.1) { const end = Math.min(part.y1, lv.floors[0] + n * lv.fh); wideGrid(x, F, F.len, bottom, end, lv.floors[0], (end - lv.floors[0]) / n, gridSpec(x, F.len, (end - lv.floors[0]) / n, false)); s.front(F, 0, F.len, end, part.y1 + ps); }
+      else s.front(F, 0, F.len, bottom, part.y1 + ps, 0, 0.6, 1);
+    }
+  });
+  if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : w.k === "street" ? 0.42 : 0.3)), shape, roofMat(b, true), c.trim, 0.16, lod === 0);
   else {
     flatRoof(s, ring, part.holes, part.y1, c.roof);
     if (part.roof?.type === "dome" && part.roof.ridge! > part.y1 + 0.5) domeRoof(s, ring, part.y1, part.roof.ridge!, roofMat(b, true));
+    else if (lod < 2 && !part.holes?.length) {
+      let a = 0;
+      for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length; a += ring[i] * ring[j + 1] - ring[j] * ring[i + 1]; }
+      clutter(x, ring, part.y1, Math.abs(a) / 2);
+    }
   }
-  void main;
 }
 
 export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
@@ -157,11 +205,10 @@ export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
     p.edges?.forEach((e, i) => {
       if (e.k !== "street") return;
       const j = (i + 1) % n, l = Math.hypot(p.ring[j * 2] - p.ring[i * 2], p.ring[j * 2 + 1] - p.ring[i * 2 + 1]) / (1 + (e.d ?? 20) / 12);
-      if (l > best) { best = l; g = e.w; }
+      if (l > best) { best = l; g = e.w + CURB; }
     });
   }
   s.ground = g;
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r };
-  b.parts.forEach((p, i) => buildPart(x, p, i === 0));
-  void L;
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b) };
+  for (const p of b.parts) buildPart(x, p);
 }

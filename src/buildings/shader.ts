@@ -14,7 +14,7 @@ flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2;
 #endif
 vec3 f_alb, f_nrm, f_emit; float f_rough, f_ao, f_sun, f_f0, f_glass, f_metal;
 const float F_SCALE[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.size ? 1 / l.size : 1)))};
-const float F_GAIN[${LAYERS.length}] = ${farr(LAYERS.map((l) => l.gain))};
+const float F_GAIN[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.gain === 2 ? 1.5 : l.gain)))};
 
 float fh1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float fh2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -30,7 +30,7 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)); r = d.z;
   if (l == ${L.signs}) {
     // letters on a painted board
-    float m = c.r; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
+    float m = c.r; tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
     c = mix(tint, ink, m); r = 0.42;
     return;
   }
@@ -91,27 +91,37 @@ vec3 roomLight(int use, vec4 h, float floorR) {
   return vec3(1.0, 0.76, 0.5) * mix(0.5, 1.0, step(17.0, t)) * step(t, 31.0 + h.x) * 0.42 * step(h.z, 0.9);
 }
 
+float faa(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }
 /** The other side of the street in a window: rgb radiance, a = how much of the sky it hides. */
 vec4 canyon(vec3 P, vec3 N, vec3 R, vec3 amb) {
   float o = max(dot(R, N), 0.02);
   vec3 S = vec3(N.x, 0.0, N.z);
-  float D = 21.0, t = D / o;
-  vec3 T = vec3(-N.z, 0.0, N.x);
   float hag = vFdat.x * 25.5, tall = 13.0;
-  if (cityLamp.w > 0.5) { vec4 s = texture(citySkyMap, cityUv(P.xz + N.xz * 12.0)); hag = max(P.y - s.b, 0.0); tall = max(s.g, 7.0); }
+  if (cityLamp.w > 0.5) { vec4 s = texture(citySkyMap, cityUv(P.xz + N.xz * 14.0)); hag = max(P.y - s.b, 0.0); tall = s.g; }
+  // no houses opposite: trees and hedges at the end of the lawn
+  float park = 1.0 - smoothstep(2.5, 5.5, tall), D = mix(20.0, 45.0, park), t = D / o;
+  tall = mix(tall, 7.5, park);
+  vec3 T = vec3(-N.z, 0.0, N.x);
   float x = dot(P, T) + dot(R, T) * t, y = hag + R.y * t;
-  float lot = floor(x / 7.6), hl = fh2(vec2(lot, floor(dot(P, S) / 60.0))), top = tall * (0.75 + 0.5 * hl);
-  float soft = 0.6 + t * 0.012;
+  float side = floor(dot(P, S) / 60.0), lot = floor(x / 7.6), hl = fh2(vec2(lot, side)), top = tall * (0.78 + 0.44 * hl) + park * 3.0 * (fnoise(vec2(x * 0.011, 0.3)) + 0.7 * fnoise(vec2(x * 0.05, 0.7)) - 0.8);
+  float soft = 0.04 + t * 0.006;
   float cover = 1.0 - smoothstep(-soft, soft, y - top);
-  vec3 base = mix(vec3(0.42, 0.37, 0.3), vec3(0.3, 0.34, 0.37), fh1(hl * 7.3)) * (0.55 + 0.75 * fh1(hl * 3.1));
-  float wx = abs(fract(x / 2.53) - 0.5), wy = abs(fract(y / 3.3) - 0.45);
-  float win = smoothstep(0.27, 0.2, wx) * smoothstep(0.34, 0.26, wy) * step(2.5, y);
-  float sun = max(dot(-S, fSunDir.xyz), 0.0) * smoothstep(0.0, 6.0, y - max(0.0, tall - D * max(fSunDir.y, 0.0) / max(length(fSunDir.xz), 0.05)));
-  vec3 wall = base * (amb * 0.8 + fSunCol.rgb * sun) * (1.0 - 0.72 * win);
-  vec3 street = vec3(0.12) * (amb + fSunCol.rgb * max(fSunDir.y, 0.0) * 0.6);
-  float lit = win * step(0.55, fh2(vec2(floor(x / 2.53), floor(y / 3.3)))) * fClock.y * step(fClock.x > 12.0 ? fClock.x : 24.0, 23.5);
-  wall += vec3(1.0, 0.65, 0.34) * lit * 0.12 * fClock.z;
-  return vec4(mix(street, wall, smoothstep(-0.4, 0.4, y)), cover);
+  float h1 = fh1(hl * 7.3), h2 = fh1(hl * 3.1);
+  vec3 base = (h1 < 0.4 ? vec3(0.5, 0.45, 0.36) : h1 < 0.6 ? vec3(0.36, 0.4, 0.42) : h1 < 0.75 ? vec3(0.45, 0.33, 0.27) : h1 < 0.88 ? vec3(0.3, 0.35, 0.3) : vec3(0.55, 0.54, 0.5)) * (0.55 + 0.6 * h2);
+  float pw = 7.6 / (2.0 + floor(h2 * 1.99)), gx = fract(x / pw) - 0.5, gy = fract((y - 0.6) / 3.25), sx = soft / pw, sy = soft / 3.25;
+  float up = step(3.0, y) * step(y, top - 1.0), win = faa(gx, -0.2, 0.2, sx) * faa(gy, 0.3, 0.82, sy) * up, frame = faa(gx, -0.26, 0.26, sx) * faa(gy, 0.25, 0.88, sy) * up;
+  float ground = faa(gx, -0.36, 0.36, sx) * faa(y, 0.2, 2.5, soft) * step(0.4, fh2(vec2(floor(x / pw), 3.0)));
+  float cornice = faa(y, top - 0.75, top - 0.1, soft);
+  float sun = max(dot(-S, fSunDir.xyz), 0.0) * smoothstep(0.0, 4.0, y - max(0.0, tall - D * max(fSunDir.y, 0.0) / max(length(fSunDir.xz), 0.05)));
+  vec3 lit = amb * 0.55 + fSunCol.rgb * sun;
+  vec3 paint = mix(base, vec3(0.6, 0.58, 0.53), max(frame, cornice) * 0.75);
+  vec3 wall = paint * lit * (1.0 - 0.86 * win) * (1.0 - 0.7 * ground) + win * amb * 0.05;
+  vec3 green = vec3(0.045, 0.07, 0.025) * (0.6 + 0.8 * fnoise(vec2(x, y) * 0.02)) * (amb + fSunCol.rgb * (0.25 + sun));
+  wall = mix(wall, green, park);
+  float on = win * step(0.6, fh2(vec2(floor(x / pw), floor((y - 0.6) / 3.25)))) * fClock.y * step(fClock.x > 12.0 ? fClock.x : 24.0, 23.5) * (1.0 - park);
+  wall += vec3(1.0, 0.65, 0.34) * on * 0.1 * fClock.z;
+  vec3 street = mix(vec3(0.11), vec3(0.06, 0.09, 0.03), park * step(9.0, t)) * (amb + fSunCol.rgb * max(fSunDir.y, 0.0) * 0.6);
+  return vec4(mix(street, wall, smoothstep(-0.1, 0.1, y)), cover);
 }
 
 void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
@@ -132,7 +142,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
 
   // wall around the window
   vec3 c = vec3(0.0); vec2 n = vec2(0.0); float r = 0.8, ao = vFtint.a, glass = 0.0; vec3 emit = vec3(0.0), nw = N; float f0 = 1.0, metal = 0.0;
-  vec3 tint = flin(vFtint.rgb), trimC = flin(vFtrim.rgb);
+  vec3 tint = flin(vFtint.rgb), trimC = flin(vFtrim.rgb) * 0.75;
   bool curtain = k == ${SASH.curtain};
   if (trim < 0.999) {
     if (curtain) {
@@ -167,7 +177,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       float g = panes(q2, op, A, Bk, top, fw, e, pid);
       vec2 q3 = q2 + s * 0.022;
       float g2 = panes(q3, op, A, Bk, top, fw, e2, pid2);
-      vec3 sash = curtain ? trimC : F_SASH[int(vFtrim.a)];
+      vec3 sash = curtain ? trimC : F_SASH[int(vFtrim.a)] * 0.8;
       // ---- glass
       float old = (k >= 1 && k <= 3) || k == 6 || k == 12 ? 1.0 : 0.35;
       vec2 tl = (vec2(fh3(vec3(id * 3.0 + pid2, sd + 5.0)), fh3(vec3(id * 3.0 + pid2 + 9.0, sd + 8.0))) - 0.5) * (0.010 + 0.022 * old);
@@ -187,7 +197,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       vec3 rc = flin(textureLod(fRooms, vec3(clamp(ruv, 0.004, 0.996), room), lod).rgb) * 4.0;
       rc *= mix(vec3(1.0), vec3(0.85 + 0.3 * h.w, 1.0, 1.15 - 0.3 * h.w), 0.5);
       vec3 lamp = roomLight(use, h, fh3(vec3(id.y, sd, 7.0))) * fClock.z;
-      vec3 day = vec3(0.92, 1.0, 1.06) * fSunDir.w * (big > 0.5 ? 0.13 : 0.085) * exp(-d * 1.5);
+      vec3 day = vec3(0.92, 1.0, 1.06) * fSunDir.w * (big > 0.5 ? 0.13 : use == ${USE.service} ? 0.03 : 0.085) * exp(-d * 1.5);
       vec3 in_ = rc * (lamp + day);
       // ---- curtains and blinds, a hand's breadth behind the glass
       vec2 qc = q3 + s * 0.09; float cx = abs(qc.x / op.x - 0.5) * 2.0, cy = qc.y / op.y, ca = 0.0; vec3 cc = vec3(0.7, 0.68, 0.62);
@@ -196,17 +206,17 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         cc = kd < 0.6 ? vec3(0.74, 0.72, 0.66) : kd < 0.75 ? vec3(0.6, 0.52, 0.4) : kd < 0.85 ? vec3(0.32, 0.35, 0.4) : vec3(0.62, 0.62, 0.6);
         float fold = 1.0 + 0.22 * sin(qc.x * 74.0 + sin(qc.x * 21.0 + kd * 9.0) * 2.0) * det;
         if (kc < 0.30) ca = smoothstep(0.42 + 0.35 * kd, 0.46 + 0.35 * kd, cx + 0.03 * sin(cy * 5.0 + kd * 20.0)), cc *= fold;
-        else if (kc < 0.52) { ca = step(1.0 - (0.15 + 0.75 * kd), cy); cc *= 0.95; }
-        else if (kc < 0.66) { ca = 0.72; cc = vec3(0.8, 0.79, 0.76) * fold; }
-        else if (kc < 0.78) { float bl = fract(qc.y / 0.05); ca = mix(0.8, smoothstep(0.12, 0.2, bl), 1.0 - smoothstep(0.01, 0.03, fw.y)); cc = vec3(0.72, 0.71, 0.67) * mix(0.9, 0.75 + 0.35 * bl, det); }
-        else if (kc < 0.84) { ca = 1.0; cc *= fold; }
+        else if (kc < 0.52) { ca = step(1.0 - (0.12 + 0.62 * kd * kd), cy); cc *= 0.9; }
+        else if (kc < 0.64) { ca = 0.62; cc = vec3(0.8, 0.79, 0.76) * fold; }
+        else if (kc < 0.75) { float bl = abs(fract(qc.y / 0.05) - 0.5) * 2.0, fy = fw.y / 0.05, vis = 1.0 - smoothstep(0.18, 0.5, fy); ca = mix(0.86, smoothstep(0.98, 0.98 - max(0.16, fy * 2.0), bl), vis); cc = vec3(0.68, 0.67, 0.63) * mix(0.85, 1.05 - 0.4 * bl, vis); }
+        else if (kc < 0.79) { ca = 1.0; cc *= fold; }
       } else if (off > 0.5) {
         float drop = fh3(vec3(id, sd + 51.0));
-        if (kc < 0.55) { float bl = fract(qc.y / 0.035); ca = step(1.0 - drop * drop * 0.95, cy) * mix(0.85, smoothstep(0.1, 0.2, bl), det); cc = vec3(0.66, 0.66, 0.63); }
+        if (kc < 0.55) { float bl = abs(fract(qc.y / 0.035) - 0.5) * 2.0, fy = fw.y / 0.035; ca = step(1.0 - drop * drop * 0.95, cy) * mix(0.88, smoothstep(0.98, 0.98 - max(0.16, fy * 2.0), bl), 1.0 - smoothstep(0.18, 0.5, fy)); cc = vec3(0.62, 0.62, 0.59); }
       } else if (use == ${USE.church}) { ca = 0.96; vec2 gq = floor(qc * vec2(9.0, 7.0)); cc = 0.35 * mix(vec3(0.75, 0.2, 0.12), mix(vec3(0.1, 0.25, 0.75), vec3(0.8, 0.62, 0.15), fh2(gq + 3.0)), fh2(gq)); }
       float ln = dot(lamp, vec3(0.35));
       in_ = mix(in_, cc * (lamp * 0.42 + day * 0.35), ca);
-      vec3 ga = cc * ca * 0.62 + 0.006;
+      vec3 ga = cc * ca * 0.4 + 0.006;
       wc = ga; wr = 0.035; wg = 1.0; wn = gn; we = in_ * 0.84; wao = 0.8;
       wf = off > 0.5 || curtain ? 2.0 + 4.5 * step(0.45, fh1(sd * 0.71)) * fh1(sd * 1.37) : 2.1;
       if (curtain) { vec3 gt = mix(vec3(0.62, 0.8, 0.86), vec3(0.8, 0.84, 0.8), fh1(sd * 2.17)); we *= gt * 0.8; wc *= gt; }
@@ -216,8 +226,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       if (fr + inner > 0.001) {
         float fb = 1.0 - (1.0 - fr) * (1.0 - inner);
         vec3 fc = sash * mix(1.0, 0.45, inner / max(fb, 1e-3));
-        vec2 bev = (smoothstep(0.014, 0.0, abs(e)) * sign(vec2(op * 0.5 - q2))) * nearK * 0.0;
-        wc = mix(wc, fc, fb); wr = mix(wr, 0.42, fb); wg *= 1.0 - fb; we *= 1.0 - fb; wf = mix(wf, 1.0, fb); wn = normalize(mix(wn, N + T * bev.x + B * bev.y, fb)); wao = mix(wao, 0.92, fb);
+        wc = mix(wc, fc, fb); wr = mix(wr, 0.42, fb); wg *= 1.0 - fb; we *= 1.0 - fb; wf = mix(wf, 1.0, fb); wn = normalize(mix(wn, N, fb)); wao = mix(wao, 0.92, fb);
       }
       // the head and the jamb shade the glass
       wao *= 0.55 + 0.45 * smoothstep(0.0, 0.22, op.y - q1.y);

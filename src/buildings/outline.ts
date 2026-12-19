@@ -13,13 +13,15 @@ export interface Wall {
   /** ground height at both ends */
   ga: number;
   gb: number;
+  /** the wall starts here, above a neighbour or a lower part; -Infinity when it stands on the ground */
+  lo: number;
   /** projections found in the footprint, in metres along the wall */
   bays: { u0: number; u1: number; p: number }[];
 }
 
 interface E {
   ax: number; az: number; bx: number; bz: number; l: number; dx: number; dz: number;
-  k: Edge["k"]; w: number; wa: number; wb: number; d: number; shop: boolean;
+  k: Edge["k"]; w: number; wa: number; wb: number; d: number; shop: boolean; lo: number;
 }
 
 function edgesOf(ring: number[], edges: Edge[] | undefined, y0: number): E[] {
@@ -29,12 +31,12 @@ function edgesOf(ring: number[], edges: Edge[] | undefined, y0: number): E[] {
     const ax = ring[i * 2], az = ring[i * 2 + 1], bx = ring[j * 2], bz = ring[j * 2 + 1], l = Math.hypot(bx - ax, bz - az);
     if (l < 0.02) continue;
     const w = e?.w ?? y0;
-    out.push({ ax, az, bx, bz, l, dx: (bx - ax) / l, dz: (bz - az) / l, k: e?.k ?? "rear", w, wa: e?.wa ?? w, wb: e?.wb ?? w, d: e?.d ?? 99, shop: !!e?.shop });
+    out.push({ ax, az, bx, bz, l, dx: (bx - ax) / l, dz: (bz - az) / l, k: e?.k ?? "rear", w, wa: e?.wa ?? w, wb: e?.wb ?? w, d: e?.d ?? 99, shop: !!e?.shop, lo: e?.lo ?? -Infinity });
   }
   // merge almost collinear neighbours of the same kind
   for (let i = 0; i < out.length && out.length > 3; ) {
     const a = out[i], b = out[(i + 1) % out.length];
-    if (a !== b && a.k === b.k && a.dx * b.dx + a.dz * b.dz > 0.9988 && a.shop === b.shop) {
+    if (a !== b && a.k === b.k && a.dx * b.dx + a.dz * b.dz > 0.9988 && a.shop === b.shop && a.lo === b.lo) {
       const l = Math.hypot(b.bx - a.ax, b.bz - a.az);
       const m: E = { ...a, bx: b.bx, bz: b.bz, l, dx: (b.bx - a.ax) / l, dz: (b.bz - a.az) / l, wb: b.wb, w: (a.w * a.l + b.w * b.l) / (a.l + b.l), d: (a.d * a.l + b.d * b.l) / (a.l + b.l) };
       out[i] = m;
@@ -45,7 +47,7 @@ function edgesOf(ring: number[], edges: Edge[] | undefined, y0: number): E[] {
   return out;
 }
 
-const plain = (e: E): Wall => ({ x0: e.ax, z0: e.az, x1: e.bx, z1: e.bz, k: e.k, shop: e.shop, d: e.d, ga: e.k === "street" ? e.wa : e.w, gb: e.k === "street" ? e.wb : e.w, bays: [] });
+const plain = (e: E): Wall => ({ x0: e.ax, z0: e.az, x1: e.bx, z1: e.bz, k: e.k, shop: e.shop, d: e.d, ga: e.k === "street" ? e.wa : e.w, gb: e.k === "street" ? e.wb : e.w, lo: e.lo, bays: [] });
 
 /** Turns a run of street edges with small steps into straight walls, and reads bay windows out of the steps. */
 function front(run: E[], wantBays: boolean): Wall[] {
@@ -70,6 +72,7 @@ function front(run: E[], wantBays: boolean): Wall[] {
     for (let i = 1; i < g.length; i++) if (u <= g[i][0]) { const s = g[i][0] - g[i - 1][0]; return s < 1e-3 ? g[i][1] : g[i - 1][1] + ((g[i][1] - g[i - 1][1]) * (u - g[i - 1][0])) / s; }
     return g[g.length - 1][1];
   };
+  const lo = Math.min(...run.map((e) => e.lo));
   const ub = U(run[run.length - 1].bx, run[run.length - 1].bz);
   ps[0].u0 = 0; ps[ps.length - 1].u1 = ub;
   for (let i = 1; i < ps.length; i++) { const m = (ps[i - 1].u1 + ps[i].u0) / 2; ps[i - 1].u1 = ps[i].u0 = m; }
@@ -114,9 +117,9 @@ function front(run: E[], wantBays: boolean): Wall[] {
   const out: Wall[] = [];
   const X = (u: number, w: number) => ox + tx * u + tz * w, Z = (u: number, w: number) => oz + tz * u - tx * w;
   ps.forEach((p, i) => {
-    if (i) { const q = ps[i - 1], y = G(p.u0); out.push({ x0: X(p.u0, q.w), z0: Z(p.u0, q.w), x1: X(p.u0, p.w), z1: Z(p.u0, p.w), k: "side", shop: false, d: 99, ga: y, gb: y, bays: [] }); }
+    if (i) { const q = ps[i - 1], y = G(p.u0); out.push({ x0: X(p.u0, q.w), z0: Z(p.u0, q.w), x1: X(p.u0, p.w), z1: Z(p.u0, p.w), k: "side", shop: false, d: 99, ga: y, gb: y, lo, bays: [] }); }
     out.push({
-      x0: X(p.u0, p.w), z0: Z(p.u0, p.w), x1: X(p.u1, p.w), z1: Z(p.u1, p.w), k: "street", shop, d: dl ? d / dl - p.w : 99, ga: G(p.u0), gb: G(p.u1),
+      x0: X(p.u0, p.w), z0: Z(p.u0, p.w), x1: X(p.u1, p.w), z1: Z(p.u1, p.w), k: "street", shop, d: dl ? d / dl - p.w : 99, ga: G(p.u0), gb: G(p.u1), lo,
       bays: bays.filter((b) => (b.u0 + b.u1) / 2 > p.u0 && (b.u0 + b.u1) / 2 < p.u1).map((b) => ({ u0: Math.max(0.05, b.u0 - p.u0), u1: Math.min(p.u1 - p.u0 - 0.05, b.u1 - p.u0), p: b.p })).sort((a, b) => a.u0 - b.u0),
     });
   });
@@ -145,7 +148,7 @@ function join(walls: Wall[]): Wall[] {
       if (Math.hypot(x - a.x1, z - a.z1) < 2.6 && Math.hypot(x - b.x0, z - b.z0) < 2.6 && t > 0.1 && (x - b.x1) * bx + (z - b.z1) * bz < 0) { a.x1 = b.x0 = x; a.z1 = b.z0 = z; continue; }
     }
     if (gap < 0.25) { a.x1 = b.x0; a.z1 = b.z0; continue; }
-    out.push({ x0: a.x1, z0: a.z1, x1: b.x0, z1: b.z0, k: a.k === "street" ? b.k : a.k, shop: false, d: 99, ga: a.gb, gb: b.ga, bays: [] });
+    out.push({ x0: a.x1, z0: a.z1, x1: b.x0, z1: b.z0, k: a.k === "street" ? b.k : a.k, shop: false, d: 99, ga: a.gb, gb: b.ga, lo: Math.min(a.lo, b.lo), bays: [] });
   }
   return out;
 }
