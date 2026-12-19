@@ -51,7 +51,24 @@ SOLID = [
 ]
 
 
+# Raised paving that neither the kerb map nor OSM knows, drawn on the aerial.
 ISLANDS = [
+    # the promenade in front of the Ferry Building, up to the bike path's edge
+    [(1839.0, 2046.0), (1853.0, 2026.0), (1872.5, 2001.0), (1880.0, 1990.0), (1888.5, 1979.0), (1893.6, 1972.6), (1910.4, 1952.0),
+     (1929.3, 1927.6), (1935.5, 1916.0), (1955.5, 1887.5), (1963.0, 1880.5), (1979.3, 1860.0), (2001.0, 1834.0), (2004.0, 1828.0),
+     (2016.0, 1813.0), (2024.6, 1805.0), (2042.6, 1784.0), (2058.0, 1765.0), (2068.0, 1749.5), (2087.0, 1729.5), (2093.5, 1721.5),
+     (2125.0, 1750.0), (2090.0, 1800.0), (1960.0, 1960.0), (1870.0, 2060.0)],
+    # the tram tracks in the middle of the Embarcadero: south-east of the plaza up to Mission Street, and on to Howard Street
+    [(1992.0, 1793.0), (2000.0, 1794.0), (2007.0, 1796.5), (2013.5, 1800.0), (2017.5, 1795.0), (2026.5, 1784.5), (2035.0, 1774.0),
+     (2043.5, 1763.5), (2053.0, 1752.0), (2057.0, 1745.5), (2050.0, 1741.0), (2043.5, 1741.0), (2022.0, 1764.5), (2003.0, 1783.0),
+     (1994.0, 1789.0)],
+    [(2067.5, 1717.0), (2072.0, 1722.5), (2078.0, 1726.0), (2087.0, 1714.5), (2104.5, 1695.3), (2122.0, 1675.5), (2142.0, 1654.5),
+     (2160.0, 1636.5), (2169.0, 1628.5), (2178.0, 1617.0), (2186.0, 1607.5), (2183.0, 1598.0), (2161.0, 1620.0), (2145.0, 1635.0),
+     (2128.6, 1651.5), (2115.7, 1663.0), (2095.7, 1681.5), (2082.0, 1696.0), (2075.0, 1705.0), (2069.0, 1711.0)],
+    # the trees beside Embarcadero Plaza
+    [(1833.0, 1975.0), (1839.0, 1971.0), (1846.0, 1962.0), (1850.5, 1949.0), (1854.5, 1935.5), (1858.5, 1927.0), (1862.0, 1919.5),
+     (1866.0, 1912.0), (1870.5, 1904.0), (1874.5, 1895.5), (1879.0, 1888.5), (1884.0, 1881.5), (1892.0, 1873.0), (1906.0, 1859.0),
+     (1880.0, 1860.0), (1855.0, 1885.0), (1840.0, 1920.0), (1830.0, 1960.0)],
 ]
 
 # Faces that the rules below get wrong: a point inside, and what it is.
@@ -319,6 +336,7 @@ def report(road, ways, fw, par_u, say=True):
     core = box(*CORE)
     ax = axes_of(ways)
     lines = shapely.unary_union([g for g, _, _ in ax if g.intersects(core)]).intersection(core)
+    lines = lines.difference(shapely.unary_union([Polygon(r).buffer(0.5) for r in ISLANDS + SOLID]))    # trams on the Embarcadero, the tunnel
     shapely.prepare(road)
     miss = [p for p in parts(shapely.line_merge(lines.difference(road.union(fw).buffer(0.3))), "LineString") if p.length > 6]
     on = par_u.intersection(road.intersection(core)).difference(fw)
@@ -432,10 +450,44 @@ def add_streets(faces, lab, ways, fw, land):
     return overlay(faces, lab, new, "road", only=("block", "island", "sliver"))
 
 
-def islands_by_hand(areas):
-    """Plazas and medians in the street that the kerb map leaves out: from OSM by name, the rest drawn on the aerial."""
-    out = [g for g, t in areas if t.get("name") in ("Harry Bridges Plaza",)]
-    return out + [Polygon(r) for r in ISLANDS]
+def open_space(areas, ways, road):
+    """Plazas, lawns, beds and kerbed islands that OSM maps where the kerb map has only street. No car goes there."""
+    out = []
+    for g, t in areas:
+        le, lu, na = t.get("leisure"), t.get("landuse"), t.get("natural")
+        if not (t.get("highway") in ("pedestrian", "footway") or le in ("park", "garden", "playground", "dog_park")
+                or lu in ("grass", "forest", "recreation_ground", "flowerbed") or na in ("wood", "scrub", "grassland")
+                or t.get("place") == "square" or t.get("barrier") == "kerb") or t.get("building") \
+                or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or t.get("layer", "0") != "0" \
+                or t.get("name") in ("Salesforce Park",) or not g.intersects(road):
+            continue
+        out.append(g.buffer(0))
+    side = [g.buffer(2.3, cap_style="flat") for g, t in ways if t.get("highway") == "service" and t.get("bridge", "no") == "no"
+            and t.get("tunnel", "no") == "no" and t.get("service") not in ("parking_aisle", "driveway", "drive-through")]
+    cars = shapely.unary_union([g.buffer(n * 1.6 + 0.3, cap_style="flat") for g, n, _ in axes_of(ways)] + side)
+    u = shapely.unary_union(out).intersection(road).difference(cars)
+    keep = [p for p in parts(u.buffer(-0.75).buffer(0.75, quad_segs=3)) if p.area > 12]
+    print(f"open space that the kerb map has as street: {sum(p.area for p in keep):.0f} m2 in {len(keep)} pieces")
+    return shapely.unary_union(keep).simplify(0.05)
+
+
+def paper_streets(ways, road):
+    """Street land without a street: stairs, alleys for walking, gardens. Tram and bike tracks stay road."""
+    cars = [(g, t) for g, t in ways if (t.get("highway") in STREET or t.get("highway") in ("service", "track")) and t.get("tunnel", "no") == "no"]
+    keep = [g.buffer(6) for g, t in ways if t.get("railway") in ("tram", "light_rail") or t.get("highway") == "cycleway"]
+    far = road.difference(shapely.unary_union([g.buffer(13) for g, _ in cars])).intersection(box(*CORE))
+    far = shapely.unary_union([p for p in parts(far.buffer(-1.5).buffer(1.5)) if p.area > 60])
+    room = road.difference(shapely.unary_union([g.buffer(5.5 if t.get("highway") != "service" else 3.0, cap_style="flat") for g, t in cars] + keep))
+    got = far.difference(shapely.unary_union(keep)).buffer(7, join_style="mitre", mitre_limit=2).intersection(room)
+    got = [p for p in parts(got.buffer(-1.0).buffer(1.0, quad_segs=3)) if p.area > 60 and p.intersection(far).area > 40]
+    print(f"street land without a street: {sum(p.area for p in got):.0f} m2 in {len(got)} pieces")
+    return shapely.unary_union(got).simplify(0.05)
+
+
+def piers(areas):
+    """Piers one can walk or drive on: part of the land. Floating gates stay out."""
+    return [g.buffer(0) for g, t in areas if t.get("man_made") == "pier" and g.area > 700 and g.intersects(DOM)
+            and "Gate" not in t.get("name", "") and t.get("floating", "no") == "no"]
 
 
 def overlay(faces, lab, g, name, only=None):
@@ -470,7 +522,8 @@ def close_blocks(faces, lab, ways, fw, par_u):
 
 def build():
     ways, areas = load_osm()
-    land = land_polygon(ways)
+    land = shapely.unary_union([land_polygon(ways)] + [p.intersection(DOM) for p in piers(areas)])
+    land = shapely.make_valid(land.buffer(0.2, join_style="mitre").buffer(-0.2, join_style="mitre"))
     cur = curbs()
     ring_lines = [g for g, t in cur]
     isl = [g for g, t in cur if t["layer"] == "ISLANDS"]
@@ -514,8 +567,12 @@ def build():
     faces, lab = add_streets(faces, lab, ways, fw, land)
     for ring in SOLID:
         faces, lab = overlay(faces, lab, Polygon(ring), "block")
-    for g in islands_by_hand(areas):
-        faces, lab = overlay(faces, lab, g, "island", only=("road",))
+    for ring in ISLANDS:
+        faces, lab = overlay(faces, lab, Polygon(ring), "island", only=("road",))
+    road = shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"])
+    more = open_space(areas, ways, road)
+    faces, lab = overlay(faces, lab, more, "island", only=("road",))
+    faces, lab = overlay(faces, lab, paper_streets(ways, road.difference(more)), "island", only=("road",))
     faces, lab = close_blocks(faces, lab, ways, fw, par_u)
     report(shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"]), ways, fw, par_u)
     out = dict(faces=faces, label=np.array(lab), land=land, fb=fb, fb_lines=fb_lines, lines=ls2, loose=loose_ends(union_lines(ls2))[1])

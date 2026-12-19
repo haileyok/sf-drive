@@ -1,0 +1,338 @@
+"""Retaining walls between the sidewalk and lots that lie higher or lower.
+
+Called by ground_surface.py (`python ground_surface.py walls` repeats only this). The lidar's 1 m terrain turns a wall into a
+ramp; here the ramp becomes a wall again. Along every line where paving meets a lot, the lot's level is read from the terrain
+a metre or two inside and compared with the sidewalk's plane. Where they differ and no building stands on the line, a RUN
+of wall is made:
+
+  p      (n, 2) points on the lot line, world metres, the lot on the left
+  foot   sidewalk height there, kerb included            top   underside of the cap
+  back   the lot's height just behind the wall           s     metres along the run
+  a, b   mitred offset directions into the lot           cap, over, thick   sizes of cap, overhang and wall
+
+`build` also returns the lots' height field, which runs level with the walls' tops, and how deep each cell lies behind a wall.
+"""
+from __future__ import annotations
+
+import pickle
+
+import numpy as np
+import shapely
+from scipy.ndimage import distance_transform_edt, gaussian_filter, median_filter
+from scipy.spatial import cKDTree
+from shapely.geometry import box
+
+import ground_levels as gl
+from common import CORE, WORK
+from ground_curbs import buildings, parcels
+from heightfield import NX, NZ, X0, Z0
+
+CURB_H = 0.15
+STEP = 0.5                     # sampling along the lines
+UP, KEEP = 0.40, 0.25          # a wall starts where the levels differ by UP and goes on down to KEEP
+NATURAL = 0.70                 # the same for parks and hillsides
+SHORT, GAP = 1.5, 1.25         # no wall shorter, no gap narrower
+PAVED = {"sidewalk", "brick", "curbtop", "median"}
+LOTS = {"lot", "path", "pitch", "grass", "dirt", "rock"}
+WILD = {"grass", "dirt", "rock"}
+
+
+def bil(H, p):
+    fx, fz = np.clip(p[..., 0] - X0, 0, NX - 1.001), np.clip(p[..., 1] - Z0, 0, NZ - 1.001)
+    i, k = fx.astype(int), fz.astype(int)
+    u, v = fx - i, fz - k
+    return (H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v
+
+
+def lot_lines():
+    """Directed lines between paving and lots, lot on the left: [(coordinates, is it wild ground)]."""
+    S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
+    seg, kind = [], []
+    for f, lv in zip(S["faces"], S["level"]):
+        if lv or f[3] not in PAVED | LOTS:
+            continue
+        g = shapely.geometry.polygon.orient(f[2])
+        for r in [g.exterior] + list(g.interiors):
+            c = np.round(np.asarray(r.coords) * 100).astype(np.int64)
+            seg.append(np.concatenate([c[:-1], c[1:]], 1))
+            kind.append(np.full(len(c) - 1, 0 if f[3] in PAVED else 2 if f[3] in WILD else 1))
+    seg, kind = np.concatenate(seg), np.concatenate(kind)
+    lot, pav = kind > 0, kind == 0
+    rev = {tuple(s) for s in seg[pav][:, [2, 3, 0, 1]].tolist()}
+    out = []
+    for wild in (1, 2):
+        ls = [((a, b), (c, d)) for a, b, c, d in seg[kind == wild].tolist() if (a, b, c, d) in rev]
+        m = shapely.line_merge(shapely.multilinestrings([np.array(l) / 100 for l in ls]), directed=True)
+        out += [(np.asarray(g.coords), wild == 2) for g in shapely.get_parts(m)]
+    return out
+
+
+def building_grid():
+    from rasterio.features import rasterize
+    from rasterio.transform import Affine
+
+    n = int(CORE[2] - CORE[0] + 128) * 2
+    t = Affine(0.5, 0, CORE[0] - 64, 0, 0.5, CORE[1] - 64)
+    return rasterize([(g.buffer(0.1), 1) for g, _ in buildings()], (n, n), transform=t, dtype=np.uint8), CORE[0] - 64, CORE[1] - 64
+
+
+def sample_line(c, wild):
+    """Points every STEP metres, corners kept, with unit normals to the left."""
+    d = np.diff(c, axis=0)
+    ln = np.hypot(*d.T)
+    ok = ln > 1e-6
+    c, d, ln = np.vstack([c[:-1][ok], c[-1:]]), d[ok], ln[ok]
+    P, N, C = [], [], []
+    for a, v, l in zip(c, d, ln):
+        n = max(int(round(l / STEP)), 1)
+        t = np.arange(n) / n
+        P.append(a + v * t[:, None])
+        N.append(np.tile([-v[1] / l, v[0] / l], (n, 1)))
+        C.append(np.arange(n) == 0)
+    P.append(c[-1:])
+    N.append(N[-1][-1:])
+    C.append(np.array([True]))
+    return np.concatenate(P), np.concatenate(N), np.concatenate(C)
+
+
+def intervals(m):
+    d = np.diff(np.concatenate([[0], m.astype(int), [0]]))
+    return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
+
+
+def level_top(s, y):
+    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit."""
+    if len(s) > 3:
+        k, b = np.polyfit(s, y, 1)
+    else:
+        k, b = 0.0, y.mean()
+    if abs(k) < 0.045:
+        k, b = 0.0, np.median(y)
+    v = k * s + b
+    if len(s) >= 12 and np.abs(np.asarray(y) - v).max() > 0.3:
+        # break where that helps most
+        best = None
+        for q in range(5, len(s) - 5):
+            e = sum(np.abs(y[r] - np.polyval(np.polyfit(s[r], y[r], 1), s[r])).max() for r in (np.s_[:q + 1], np.s_[q:]))
+            if best is None or e < best[0]:
+                best = (e, q)
+        q = best[1]
+        return level_top(s[:q + 1], y[:q + 1]) + level_top(s[q:], y[q:])
+    return [(s[0], s[-1], v)]
+
+
+def build(street, upper):
+    h = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
+    soft = gaussian_filter(np.array(h, np.float32), 0.7) - CURB_H
+    bg, bx, bz = building_grid()
+
+    def built(p):
+        i, k = ((p[..., 0] - bx) * 2).astype(int), ((p[..., 1] - bz) * 2).astype(int)
+        return bg[np.clip(k, 0, bg.shape[0] - 1), np.clip(i, 0, bg.shape[1] - 1)] > 0
+
+    cls = np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    away = shapely.unary_union([gl.zone_poly(n) for n in gl.ZONES]).buffer(16)
+    shapely.prepare(away)
+    par = [g for g, _ in parcels()]
+    pst = shapely.STRtree(par)
+    probe = np.arange(0.25, 4.3, 0.25)
+    runs, tot = [], 0.0
+    for c, wild in lot_lines():
+        if len(c) < 2:
+            continue
+        p, n, corner = sample_line(c, wild)
+        tot += len(p) * STEP
+        foot = bil(street, p) + CURB_H
+        # room behind the line until a building starts or the lot ends
+        q = p[:, None] + n[:, None] * probe[None, :, None]
+        inlot = np.isin(cls[np.clip(np.rint(q[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(q[..., 0] - X0).astype(int), 0, NX - 1)], (0, 5))
+        stop = built(q) | (~inlot & (probe > 1.3))
+        room = np.where(stop.any(1), probe[stop.argmax(1)] - 0.25, 4.25)
+        near = np.where(room >= 1.9, 1.5, room * 0.75)
+        far = np.minimum(np.maximum(near, room - 0.4), 3.2)
+        y1, y2 = bil(soft, p + n * near[:, None]), bil(soft, p + n * far[:, None])
+        with np.errstate(all="ignore"):
+            slope = np.where(far - near > 0.8, (y2 - y1) / (far - near), 0.0)
+        # back to the line along the lot's own slope; the terrain model still ramps a little there
+        slope = np.clip(slope, -0.45, 0.45) if not wild else slope
+        back = y1 - near * slope * (1.0 if wild else 0.5) + CURB_H
+        open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - foot) < 9)
+        lim = NATURAL if wild else UP
+        for a, b in intervals(open_):
+            if b - a < 4:
+                continue
+            dy = median_filter(back[a:b] - foot[a:b], 5, mode="nearest")
+            dy = gaussian_filter(dy, 1.2, mode="nearest")
+            for sign in (1, -1):
+                keep = np.zeros(b - a, bool)
+                for u, v in intervals(sign * dy > KEEP):
+                    if (sign * dy[u:v]).max() > lim:
+                        keep[u:v] = True
+                for u, v in intervals(~keep):
+                    if u > 0 and v < b - a and (v - u) * STEP < GAP and (sign * dy[u:v]).min() > 0.0:
+                        keep[u:v] = True
+                for u, v in intervals(keep):
+                    if (v - u) * STEP < SHORT:
+                        continue
+                    sl = slice(a + u, a + v)
+                    runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=foot[sl] + dy[u:v], up=sign > 0, wild=wild))
+    # one piece per parcel, so that each owner's wall has its own height
+    out, whole = [], box(*CORE)
+    for r in runs:
+        pts = shapely.points(r["p"] + r["n"] * 0.8)
+        who = np.full(len(pts), -1)
+        a, b = pst.query(pts, predicate="intersects")
+        who[a] = b
+        if r["wild"]:
+            who[:] = -1
+        cut = [0] + [i for i in range(1, len(who)) if who[i] != who[i - 1] and min(i, len(who) - i) * STEP >= SHORT] + [len(who)]
+        cut = [c for k, c in enumerate(cut) if k == 0 or c - cut[k - 1] >= 3 or c == len(who)]
+        for i, j in zip(cut[:-1], cut[1:]):
+            e = min(j + 1, len(who))                         # pieces share the point between them
+            if e - i < 3:
+                continue
+            sl = slice(i, e)
+            s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(r["p"][sl], axis=0).T))])
+            rnd = np.random.default_rng(int(abs(r["p"][i] @ [73, 179]) * 100) % (1 << 31))
+            pieces = level_top(s, r["back"][sl])
+            for s0, s1, v in pieces:
+                k = np.nonzero((s >= s0 - 1e-6) & (s <= s1 + 1e-6))[0]
+                if len(k) < 2:
+                    continue
+                kk = np.arange(i, e)[k]
+                out.append(piece(r, kk, s[k], v, rnd))
+    keep = [r for r in out if whole.contains(shapely.Point(r["p"][len(r["p"]) // 2]))]
+    ln = np.array([r["s"][-1] for r in keep])
+    ht = np.array([np.abs(r["back"] - r["foot"]).max() for r in keep])
+    print(f"walls: {len(keep)} pieces, {ln.sum() / 1000:.1f} km of {tot / 1000:.0f} km of lot lines; height median {np.median(ht):.2f} m, "
+          f"p90 {np.percentile(ht, 90):.2f}, max {ht.max():.2f}; {sum(not r['up'] for r in keep)} pieces go down from the sidewalk")
+    lot, behind = lot_field(upper, soft, keep)
+    return lot, behind, keep
+
+
+def piece(r, k, s, v, rnd):
+    p, n, foot = r["p"][k], r["n"][k], r["foot"][k]
+    m = n.copy()
+    m[1:] += n[:-1]
+    m /= np.maximum(np.hypot(*m.T), 1e-9)[:, None]
+    m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
+    cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
+    if r["up"]:
+        top = np.maximum(v + 0.03 + 0.12 * rnd.random(), foot + 0.30)
+    else:
+        deep = (foot - v).max()
+        top = foot + (0.10 if deep < 0.75 else 0.80 + 0.12 * rnd.random())
+    # drop the points that a straight line gives as well
+    keep = np.zeros(len(k), bool)
+    keep[[0, -1]] = True
+    keep |= r["corner"][k]
+    s_ = s
+    lastk = 0
+    for q in range(1, len(k) - 1):
+        if keep[q] or s_[q] - s_[lastk] >= 3.0:
+            keep[q] = True
+            lastk = q
+    fine = dict(fp=p, fn=n, fy=np.asarray(v))                  # for the lots' height field
+    return dict(p=p[keep], off=m[keep], foot=foot[keep], back=np.asarray(v)[keep], top=top[keep], s=s[keep], up=r["up"], cap=cap, over=over,
+                thick=thick, wild=r["wild"], **fine)
+
+
+def lot_field(upper, soft, runs):
+    """`upper` with the lots' own level behind the walls (and a little in front, so that it can be read right at the line)."""
+    lot, behind = upper.copy(), np.zeros(upper.shape, np.float32)
+    if not runs:
+        return lot, behind
+    P, N, Y, T = (np.concatenate([r[k] for r in runs]) for k in ("fp", "fn", "fy", "fn"))
+    end = np.concatenate([np.r_[1, np.zeros(len(r["fp"]) - 2), 2] for r in runs]).astype(int)
+    m = np.zeros(upper.shape, bool)
+    m[np.clip(np.rint(P[:, 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(P[:, 0] - X0).astype(int), 0, NX - 1)] = True
+    k, i = np.nonzero(distance_transform_edt(~m) < 7.0)
+    c = np.column_stack([i + X0, k + Z0]).astype(float)
+    d, j = cKDTree(P).query(c)
+    r = c - P[j]
+    dep = (r * N[j]).sum(1)                                     # metres behind the line
+    along = r[:, 0] * N[j][:, 1] - r[:, 1] * N[j][:, 0]         # along the line's direction (the lot is on its left)
+    past = np.where(end[j] == 1, -along, np.where(end[j] == 2, along, 0.0)) > 0.5
+    ok = ~past & (dep > -2.6)
+    k, i, dep, j = k[ok], i[ok], dep[ok], j[ok]
+    x = np.clip((dep - 0.6) / 2.2, 0, 1)
+    x = x * x * (3 - 2 * x)
+    top = Y[j] - CURB_H
+    lot[k, i] = top * (1 - x) + soft[k, i] * x
+    # beyond the reach of the smoothing the lot field is the plain terrain; meet it again within the last metres
+    f = np.clip((dep - 4.5) / 2.0, 0, 1)
+    lot[k, i] = lot[k, i] * (1 - f) + upper[k, i] * f
+    behind[k, i] = np.maximum(dep, 0)
+    return lot, behind
+
+
+# ---- geometry ------------------------------------------------------------------------------------------------------
+
+def mesh(r):
+    """One piece as (positions, normals, uv, triangles), world x/z. uv: metres along the wall, metres above the sidewalk."""
+    p, off, s, foot, top = r["p"], r["off"], r["s"], r["foot"], r["top"]
+    o0, o1, cap, ov = -0.02, r["thick"], r["cap"], r["over"]
+    low_f = np.minimum(foot, r["back"]) - 0.25 if not r["up"] else foot - 0.25
+    low_b = np.minimum(r["back"], foot) - 0.30 if not r["up"] else r["back"] - 0.30
+    n = len(p)
+    d = np.gradient(p, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    left = np.column_stack([-d[:, 1], d[:, 0]])
+    # cross section from the front foot over the cap to the back foot: (offset, height)
+    f = lambda o, y: (np.full(n, o), y)
+    sec = [f(o0, foot - 0.25), f(o0, top), f(o0 - ov, top), f(o0 - ov, top + cap), f(o1 + ov, top + cap), f(o1 + ov, top), f(o1, top), f(o1, low_b)]
+    P, N, U, T = [], [], [], []
+    m = 0
+    for (oa, ya), (ob, yb) in zip(sec[:-1], sec[1:]):
+        dy, do = (yb - ya).mean(), (ob - oa).mean()
+        L = max(np.hypot(dy, do), 1e-9)
+        # going up the front the outside is on the street's side (-left)
+        nn = np.column_stack([-left[:, 0] * dy / L, np.full(n, do / L), -left[:, 1] * dy / L])
+        A = np.column_stack([p[:, 0] + off[:, 0] * oa, ya, p[:, 1] + off[:, 1] * oa])
+        B = np.column_stack([p[:, 0] + off[:, 0] * ob, yb, p[:, 1] + off[:, 1] * ob])
+        flat = abs(dy) < 1e-6
+        va, vb = (oa, ob) if flat else (ya - foot, yb - foot)
+        P += [A, B]
+        N += [nn, nn]
+        U += [np.column_stack([s, va]), np.column_stack([s, vb])]
+        i = np.arange(n - 1)
+        T += [np.column_stack([m + i, m + i + 1, m + n + i + 1]), np.column_stack([m + i, m + n + i + 1, m + n + i])]
+        m += 2 * n
+    # both ends
+    for e, sg in ((0, -1), (n - 1, 1)):
+        q = [np.array([p[e, 0] + off[e, 0] * o[e], y[e], p[e, 1] + off[e, 1] * o[e]]) for o, y in sec]
+        q = [q[0], q[1], q[6], q[7]], [q[2], q[3], q[4], q[5]]
+        nn = np.array([d[e, 0] * sg, 0, d[e, 1] * sg])
+        for w in q:
+            w = np.array(w)
+            P.append(w)
+            N.append(np.tile(nn, (4, 1)))
+            U.append(np.column_stack([(w[:, [0, 2]] - p[e]) @ left[e], w[:, 1] - foot[e]]))
+            t = np.array([[0, 1, 2], [0, 2, 3]]) + m
+            T.append(t if sg > 0 else t[:, ::-1])
+            m += 4
+    P, N, U, T = np.concatenate(P), np.concatenate(N), np.concatenate(U), np.concatenate(T)
+    # counter-clockwise from outside in this frame: check each triangle against its normal
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    g = np.cross(b - a, c - a)
+    # x right, z up on paper and y towards the viewer make a left-handed triad, so an outward face has cross . n < 0
+    bad = (g * N[T[:, 0]]).sum(1) > 0
+    T[bad] = T[bad][:, ::-1]
+    return P, N, U, T
+
+
+def tiles(runs):
+    """{(i, j): mesh dict} in tile coordinates; a piece belongs to the tile of its middle."""
+    from common import TILE
+
+    got = {}
+    for r in runs:
+        c = r["p"][len(r["p"]) // 2]
+        got.setdefault((int(np.floor(c[0] / TILE)), int(np.floor(c[1] / TILE))), []).append(mesh(r))
+    out = {}
+    for (i, j), ms in got.items():
+        n = np.cumsum([0] + [len(m[0]) for m in ms])
+        P = np.concatenate([m[0] for m in ms]) - [i * TILE, 0, j * TILE]
+        out[i, j] = dict(name="retaining", material="structure", position=P, normal=np.concatenate([m[1] for m in ms]),
+                         uv=np.concatenate([m[2] for m in ms]), index=np.concatenate([m[3] + a for m, a in zip(ms, n)]))
+    return out

@@ -1,15 +1,22 @@
-"""The final ground surface: smooth roads, sidewalks and lots that join them without steps.
+"""The final ground surface: smooth roads, planar sidewalks, and lots that join them or stand behind a wall.
 
-  python ground_surface.py [levels]   # WORK/ground_h_{final,lower,upper,deck}.npy, public/data/height.bin + height.json
+  python ground_surface.py [levels|walls]   # after ground_classes.py
+  -> WORK/ground_h_{final,street,lot,lower,upper,deck}.npy, WORK/ground_walls.pkl, public/data/height.bin + height.json
 
-The four differ near the places in ground_levels.py only: final has the lower street inside the zones and the upper
-ground outside, lower and upper continue each across the walls, deck is the upper street with its bridges.
+street  roads and sidewalks, running on smoothly into the lots
+lot     the same, but behind a retaining wall (ground_walls.py) the lot's own level up to the wall
+final   what one stands on: lot behind the walls, street elsewhere; for everyone who places things
+lower, upper, deck   differ from street near the places in ground_levels.py only: street has the lower street inside the
+        zones and the upper ground outside, lower and upper continue each across the walls, deck is the upper street with its bridges
 
 H is the *road level* everywhere: the true surface is H on roads and water and H + CURB_H on everything
 that stands behind a kerb. It is continuous across the kerb line, so kerbs are always CURB_H high.
 
 Roads: a robust, moving, second-order local fit (Gaussian weights, only road cells count) to the 1 m lidar
 DEM. The quadratic terms keep the crests at intersections that a plain blur would shave off.
+
+Sidewalks: a plane that rises CROSS from the kerb, whose height comes from the road. The lidar says nothing about them
+up to WIDE metres from the kerb, because hedges, stoops and walls beside a 3 m strip bend a 1 m grid. Wide plazas follow the lidar.
 """
 from __future__ import annotations
 
@@ -20,7 +27,8 @@ import sys
 from multiprocessing import Pool
 
 import numpy as np
-from scipy.ndimage import binary_erosion, correlate1d, distance_transform_edt, gaussian_filter
+from scipy.ndimage import binary_dilation, binary_erosion, correlate1d, distance_transform_edt, gaussian_filter, label
+from scipy.spatial import cKDTree
 
 from common import CORE, OUT, WORK
 from ground_io import put
@@ -30,6 +38,8 @@ CURB_H = 0.15
 PROCS = int(os.environ.get("SF_PROCS", 18))
 CH, PADC = 512, 40            # chunk and overlap in cells
 S_ROAD, S_WALK = 4.0, 3.0     # Gaussian sigma of the fits, metres
+CROSS = 0.02                  # cross slope of a sidewalk
+WIDE = (5.5, 9.0)             # from here to there a wide sidewalk turns from the kerb's plane to the lidar's surface
 
 _g = {}
 
@@ -96,36 +106,105 @@ def fill_nearest(a, ok):
 
 
 def _init():
-    _g["h"] = np.load(WORK / "ground_h.npy", mmap_mode="r")
+    _g["h"] = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     _g["c"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
 
 
-def smooth(h, cls, valid=None):
-    """The road-level surface of one window. Cells that are not valid belong to another level and count for nothing."""
-    road, walk, water, rough = cls == 1, cls == 2, cls == 6, cls == 5
+def soft_ground(h, valid=None):
+    """Lots, yards, parks: lightly smoothed terrain."""
     if valid is None:
-        soft = gaussian_filter(h, 1.2)
-        ok_ = np.ones(h.shape)
-    else:
-        ok_ = valid.astype(float)
-        m = gaussian_filter(ok_, 1.2)
-        soft, _ = fill_nearest(gaussian_filter(np.where(valid, h, 0), 1.2) / np.maximum(m, 1e-9), m > 0.02)
-    # lots, yards, parks: light smoothing; rock keeps its detail
-    out = np.where(rough, h, soft) - CURB_H
-    if walk.any():
+        return gaussian_filter(h, 1.2)
+    m = gaussian_filter(valid.astype(float), 1.2)
+    return fill_nearest(gaussian_filter(np.where(valid, h, 0), 1.2) / np.maximum(m, 1e-9), m > 0.02)[0]
+
+
+def from_kerbs(road_h, road, street, flat, solid, near):
+    """Height of the sidewalk plane on the cells `near`: the kerb's height, averaged over the block's kerb with weights that fall
+    with the distance (so that the two sides of a corner blend), plus the cross slope. NaN where no kerb is within 30 m."""
+    lab, _ = label(solid)
+    P, V, L = [], [], []
+    for ax in (0, 1):
+        for up in (False, True):
+            a = [slice(None)] * 2
+            b = [slice(None)] * 2
+            a[ax], b[ax] = slice(1, None) if up else slice(None, -1), slice(None, -1) if up else slice(1, None)
+            a, b = tuple(a), tuple(b)                       # a: the road's cell, b: the raised one beside it
+            k, i = np.nonzero(road[a] & street[b] & np.isfinite(road_h[a]) & np.isfinite(road_h[b]))
+            if not len(k):
+                continue
+            ka, ia, kb, ib = k + a[0].indices(road.shape[0])[0], i + a[1].indices(road.shape[1])[0], \
+                k + b[0].indices(road.shape[0])[0], i + b[1].indices(road.shape[1])[0]
+            P.append(np.column_stack([(ka + kb) / 2, (ia + ib) / 2]))
+            V.append((road_h[ka, ia] + road_h[kb, ib]) / 2)
+            L.append(lab[kb, ib])
+    out, dist = np.full(road.shape, np.nan), np.full(road.shape, np.inf)
+    if not P:
+        return out, dist
+    P, V, L = np.concatenate(P), np.concatenate(V), np.concatenate(L)
+    o = np.argsort(L, kind="stable")
+    P, V, L = P[o], V[o], L[o]
+    qk, qi = np.nonzero(near)
+    ql = lab[qk, qi]
+    oq = np.argsort(ql, kind="stable")
+    qk, qi, ql = qk[oq], qi[oq], ql[oq]
+    ids = np.unique(L)
+    s0, s1 = np.searchsorted(L, ids), np.searchsorted(L, ids, side="right")
+    q0, q1 = np.searchsorted(ql, ids), np.searchsorted(ql, ids, side="right")
+    for a, b, c, d in zip(s0, s1, q0, q1):
+        if d <= c:
+            continue
+        n = min(b - a, 48)
+        q = np.column_stack([qk[c:d], qi[c:d]]).astype(float)
+        r, j = cKDTree(P[a:b]).query(q, k=[*range(1, n + 1)], distance_upper_bound=30.0)
+        ok = np.isfinite(r)
+        j = np.where(ok, j, 0)
+        w = np.where(ok, 1 / (np.where(ok, r, 1) + 0.25) ** 3, 0)
+        sw = w.sum(1)
+        good = sw > 0
+        out[qk[c:d][good], qi[c:d][good]] = (w * V[a:b][j]).sum(1)[good] / sw[good]
+        dist[qk[c:d], qi[c:d]] = r[:, 0]
+    d = np.minimum(np.where(np.isfinite(dist), dist, 0), 6.0)
+    return out + np.where(flat, 0.0, CROSS) * d, dist
+
+
+def smooth(h, cls, valid=None):
+    """The road-level surface of one window. Cells that are not valid belong to another level and count for nothing.
+    Classes: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
+    road, walk, isl, water, rough = (cls == c for c in (1, 2, 3, 6, 5))
+    street = walk | isl
+    ok_ = np.ones(h.shape) if valid is None else valid.astype(float)
+    out = np.where(rough, h, soft_ground(h, valid)) - CURB_H
+    # paving after the lidar
+    if street.any():
         # the kerb itself and building fronts blur into the first cells, so give them less weight
-        w = np.where(walk, np.where(binary_erosion(walk), 1.0, 0.25), 0.0) * ok_
+        w = np.where(street, np.where(binary_erosion(street), 1.0, 0.25), 0.0) * ok_
         v, m = fit(h, w, S_WALK, 0.08)
-        out = np.where(walk, np.where(m > 0.01, v - CURB_H, out), out)
+        out = np.where(street & (m > 0.01), v - CURB_H, out)
     if road.any():
         w = np.where(road, np.where(binary_erosion(road), 1.0, 0.1), 0.0) * ok_
         v, m = fit(h, w, S_ROAD, 0.05)
         ok = road & (m > 1e-4)
-        # carry the road level across the kerb and fade into the block's own height
         near, dist = fill_nearest(np.where(ok, v, 0), ok)
-        ext = np.where(m > 0.05, np.where(np.abs(v - near) < 0.08 * np.maximum(dist, 1), v, near), near)
-        t = np.exp(-(np.maximum(dist - 0.7, 0) / 2.2) ** 2)
-        out = np.where(road, np.where(ok, v, out), out * (1 - t) + ext * t)
+        # the fit runs on across the kerb; further out it may bend away, so keep it near the closest road cell
+        ext = np.where(m > 0.05, np.where(dist < 2.5, v, np.clip(v, near - 0.2 * dist, near + 0.2 * dist)), near)
+        base = np.where(road, np.where(ok, v, out), out)
+        # paving as a plane from the kerb, three cells into the lots as well
+        margin = binary_dilation(street, np.ones((3, 3)), iterations=3) & ~road & ~water
+        S, d = from_kerbs(np.where(m > 0.05, ext, np.nan), ok, street, isl, ~road & ~water, margin)
+        have = np.isfinite(S)
+        t = np.exp(-(np.maximum(dist - 0.7, 0) / 0.8) ** 2)              # the kerb line itself keeps the road's height
+        S = np.where(have, S * (1 - t) + (ext + np.where(isl, 0, CROSS) * np.minimum(d, 6)) * t, 0)
+        x = np.clip((d - WIDE[0]) / (WIDE[1] - WIDE[0]), 0, 1)
+        b = x * x * (3 - 2 * x)
+        paved = np.where(street & have, S * (1 - b) + out * b, base)
+        # carry the paving's level into the lots and fade into the lot's own height
+        hard = road | street
+        edge, dl = fill_nearest(np.where(margin & have & ~street, S, paved), hard | margin & have & (distance_transform_edt(~hard) <= 2.9))
+        dl = distance_transform_edt(~hard)
+        wide = distance_transform_edt(~(street & (b > 0))) <= 3.0         # beside a wide plaza its own edge is the better guess
+        edge = np.where(wide & ~hard, fill_nearest(paved, hard)[0], edge)
+        t = np.exp(-(np.maximum(dl - 1.6, 0) / 2.0) ** 2)
+        out = np.where(hard, paved, out * (1 - t) + edge * t)
     if valid is not None:
         # do not trust the fits further than a step beyond their data
         out, _ = fill_nearest(out, distance_transform_edt(~valid) <= 2.0)
@@ -147,7 +226,7 @@ def levels(H):
 
     import ground_levels as gl
 
-    h0, c0 = np.load(WORK / "ground_h.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    h0, c0 = np.load(WORK / "ground_h_in.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy", mmap_mode="r")
     deck = np.load(WORK / "deck.npy", mmap_mode="r")
     R = {k: H.copy() for k in ("final", "lower", "upper", "deck")}
     P = PADC + 4
@@ -216,13 +295,34 @@ def levels(H):
 REACH_FAR = 28
 
 
-def class0():
-    """Coarse classes for the smoothing: 1 road, 2 sidewalk or island, 5 keep detail, 6 water, 0 the rest."""
+def with_piers():
+    """The survey's terrain, with the decks of those piers that it left out (it shows the water under them)."""
     import shapely
 
-    D = pickle.load(open(WORK / "ground_faces.pkl", "rb"))
+    from ground_curbs import piers
+    from ground_osm import load
+
+    h = np.load(WORK / "ground_h.npy")
+    dsm = np.load(WORK / "dsm.npy", mmap_mode="r")
+    for g in piers(load()[1]):
+        m = rasterize([g.buffer(0.7)]) > 0
+        core_ = rasterize([g.buffer(-1.5)]) > 0
+        if core_.sum() < 20 or np.median(h[core_]) > 1.5:
+            continue
+        top = float(np.nanpercentile(dsm[core_], 30))
+        h[m & (h < 1.5)] = top
+        print(f"pier at {shapely.centroid(g)}: deck at {top:.2f} m")
+    return h
+
+
+def class0():
+    """Coarse classes for the smoothing: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
+    import shapely
+
+    import ground_levels as gl
     from ground_curbs import buildings, parcels
 
+    D = pickle.load(open(WORK / "ground_faces.pkl", "rb"))
     lab, faces = D["label"], D["faces"]
     cls = np.zeros((NZ, NX), np.uint8)
     solid = rasterize([f for f, l in zip(faces, lab) if l in ("block", "island", "sliver")])
@@ -230,9 +330,18 @@ def class0():
     bld = rasterize([g for g, _ in buildings()])
     d_road = distance_transform_edt(solid > 0)
     cls[(solid > 0) & (par == 0) & (bld == 0) & (d_road < 14)] = 2
-    cls[rasterize([f for f, l in zip(faces, lab) if l == "island"]) > 0] = 2
+    cls[rasterize([f for f, l in zip(faces, lab) if l == "island"]) > 0] = 3
     cls[rasterize([f for f, l in zip(faces, lab) if l == "road"]) > 0] = 1
     cls[rasterize([f for f, l in zip(faces, lab) if l == "water"]) > 0] = 6
+    # the partition knows better where the paving is; under and over bridges it has the lower street, so not there
+    S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
+    code = dict(road=1, sidewalk=2, brick=2, curbtop=2, median=3, water=6)
+    r = rasterize([f[2] for f in S["faces"]], np.uint8, [10 + code.get(f[3], 0) for f in S["faces"]])
+    r[rasterize([gl.zones_union().buffer(4)]) > 0] = 0
+    r = np.where(r == 0, 255, r - 10)
+    # a green island is still an island
+    r = np.where((r == 0) & (cls == 3), 3, np.where((r == 2) & (cls == 3), 3, r))
+    cls = np.where(r == 255, cls, r).astype(np.uint8)
     ys, xs = np.mgrid[0:NZ, 0:NX]
     ch = (np.hypot(xs + X0 + 2010, ys + Z0 + 1470) < 170) & (cls == 0) & (bld == 0)
     cls[ch] = 5
@@ -262,6 +371,7 @@ def write_height_bin(H):
 
 
 def main():
+    put(WORK / "ground_h_in.npy", with_piers())
     cls = class0()
     put(WORK / "ground_class0.npy", cls)
     H = np.empty((NZ, NX), np.float32)
@@ -276,13 +386,26 @@ def main():
 def finish(H):
     for k, a in levels(H).items():
         assert np.isfinite(a).all()
-        put(WORK / f"ground_h_{k}.npy", a)
-        if k == "final":
-            write_height_bin(a)
+        put(WORK / f"ground_h_{'street' if k == 'final' else k}.npy", a)
+    walls()
+
+
+def walls():
+    import ground_walls
+
+    street, upper = np.load(WORK / "ground_h_street.npy"), np.load(WORK / "ground_h_upper.npy")
+    lot, behind, runs = ground_walls.build(street, upper)
+    put(WORK / "ground_walls.pkl", runs)
+    put(WORK / "ground_h_lot.npy", lot)
+    put(WORK / "ground_h_final.npy", np.where(behind >= 1.0, lot, street).astype(np.float32))
+    # the game's coarse grid would smear a wall over the sidewalk: there the paving wins
+    write_height_bin(np.where(behind >= 2.9, lot, street))
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["levels"]:
         finish(np.load(WORK / "ground_h_base.npy"))
+    elif sys.argv[1:] == ["walls"]:
+        walls()
     else:
         main()

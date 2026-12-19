@@ -26,6 +26,7 @@ from heightfield import NX, NZ, X0, Z0
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", lot="lot", grass="grass",
            dirt="dirt", rock="rock", path="path", pitch="path", water="water")
+LOTS = {"lot", "grass", "dirt", "rock", "path", "pitch"}
 RAISED = {"curbtop", "sidewalk", "brick", "median", "lot", "grass", "dirt", "rock", "path", "pitch"}
 # largest vertical error of the mesh against the height grid, metres
 TOL = dict(road=0.010, curbtop=0.012, sidewalk=0.014, brick=0.012, median=0.014, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
@@ -36,7 +37,7 @@ _g = {}
 
 
 def _init():
-    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("final", "lower", "upper", "deck")}
+    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("street", "lot", "lower", "upper", "deck")}
     _g["windows"] = [shapely.box(*b).buffer(4) for b, _ in gl.windows()]
     _g["bld"] = np.load(WORK / "surface_class.npy", mmap_mode="r")
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
@@ -47,13 +48,15 @@ def _init():
     for f in S["decks"]:
         d.setdefault(f[:2], []).append((*f[2:], 0))
     _g["tiles"], _g["decks"] = t, d
+    import ground_walls
+    _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
     r = WORK / "ground_ramps.pkl"
     _g["ramps"] = pickle.load(open(r, "rb")) if r.exists() else None
 
 
-def height(p, lev="final"):
+def height(p, lev="street"):
     """Bilinear road level at world points (n, 2)."""
     H = _g["H"][lev]
     fx, fz = np.clip(p[:, 0] - X0, 0, NX - 1.001), np.clip(p[:, 1] - Z0, 0, NZ - 1.001)
@@ -62,7 +65,7 @@ def height(p, lev="final"):
     return ((H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v)
 
 
-def normal(p, lev="final", e=1.0):
+def normal(p, lev="street", e=1.0):
     gx = (height(p + [e, 0], lev) - height(p - [e, 0], lev)) / (2 * e)
     gz = (height(p + [0, e], lev) - height(p - [0, e], lev)) / (2 * e)
     n = np.column_stack([-gx, np.ones(len(p)), -gz])
@@ -155,11 +158,14 @@ def tile(ij):
     if not F:
         return None
     two = any(w.intersects(shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)) for w in _g["windows"])
-    meshes, lost, extra = layer(i, j, F, ("upper", "lower") if two else ("final",), "final")
+    # streets, lots behind their walls, and the lower level where there is one
+    meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "street")
     D = _g["decks"].get((i, j))
     if D:
         more, *_ = layer(i, j, D, ("deck",), "deck")
         meshes += more
+    if (i, j) in _g["walls"]:
+        meshes.append(_g["walls"][i, j])
     meshes += _g["extra"].get((i, j), [])
     path = OUT / "ground" / f"{tile_id(i, j)}.sfm"
     tmp = path.with_suffix(".tmp")
@@ -172,7 +178,7 @@ def tile(ij):
 
 
 def layer(i, j, F, levs, quad):
-    """Meshes of the faces F. levs: the height fields of level 0 (and 1); quad: the one the interior points come from."""
+    """Meshes of the faces F. levs: the height fields of streets, lots (and level 1); quad: the one the interior points come from."""
     org = np.array([i * TILE, j * TILE])
     polys, names = [f[0] for f in F], [f[1] for f in F]
     side, block, level = np.array([f[2] for f in F]), np.array([f[3] for f in F]), np.array([f[4] for f in F])
@@ -205,6 +211,8 @@ def layer(i, j, F, levs, quad):
     E = np.column_stack([vinv[:len(A)], vinv[len(A):]])
     # interior points, not too close to an edge
     q, qs = interior(i, j, names, polys, quad)
+    # each face's height field
+    ff = np.where(level > 0, 2, np.where([c in LOTS for c in names], 1, 0)) if len(levs) > 1 else np.zeros(len(polys), int)
     if len(q):
         st = shapely.STRtree(shapely.linestrings(np.stack([V[E[:, 0]], V[E[:, 1]]], 1)))
         idx, d = st.query_nearest(shapely.points(q), return_distance=True, all_matches=False)
@@ -227,21 +235,28 @@ def layer(i, j, F, levs, quad):
     T[ar < 0] = T[ar < 0][:, [0, 2, 1]]
     hv, nv = height(W, levs[0]), normal(W, levs[0])
     meshes, nw = [], len(W)
-    lt = level[fid]
+    lt = ff[fid]
     if lt.any():
-        # the lower level gets vertices of its own; where the levels meet they are welded, elsewhere a wall joins them
-        h1, n1 = height(W, levs[1]), normal(W, levs[1])
-        both = np.zeros(nw, int)
-        both[T[lt == 0].ravel()] |= 1
-        both[T[lt == 1].ravel()] |= 2
-        weld = (both == 3) & (np.abs(h1 - hv) < 0.12)
-        hv[weld] = h1[weld] = (hv[weld] + h1[weld]) / 2
-        nv[weld] = n1[weld] = (nv[weld] + n1[weld]) / 2
+        # every field gets vertices of its own; where two agree they are welded, elsewhere a wall joins them
+        hs, ns = [hv], [nv]
+        used = np.zeros((len(levs), nw), bool)
+        for q in range(len(levs)):
+            used[q, T[lt == q].ravel()] = True
+        for q in range(1, len(levs)):
+            h1, n1 = height(W, levs[q]), normal(W, levs[q])
+            for o in range(q):
+                weld = used[q] & used[o] & (np.abs(h1 - hs[o]) < (0.10 if levs[q] == "lot" else 0.12))
+                h1[weld], n1[weld] = hs[o][weld], ns[o][weld]     # the sidewalk stays plane, the other gives way
+            hs.append(h1)
+            ns.append(n1)
         T = T + (nw * lt)[:, None]
-        W, hv, nv = np.concatenate([W, W]), np.concatenate([hv, h1]), np.concatenate([nv, n1])
+        W, hv, nv = np.concatenate([W] * len(levs)), np.concatenate(hs), np.concatenate(ns)
     ytop = hv + CURB_H * (1 - ramp_drop(W))
     if lt.any():
-        walls(meshes, W, T, lt, nw, np.where(np.isin(cls, list(RAISED))[:, None], ytop[T], hv[T]), org)
+        yt = np.where(np.isin(cls, list(RAISED))[:, None], ytop[T], hv[T])
+        for lo, hi in ((1, 0), (2, 0), (2, 1)):
+            if (lt == lo).any() and (lt == hi).any():
+                walls(meshes, W, T, lt, nw, yt, org, lo, hi)
 
     def emit(mat, name, tris, y, nrm):
         used, ix = np.unique(tris, return_inverse=True)
@@ -273,15 +288,15 @@ def layer(i, j, F, levs, quad):
     return meshes, lost, extra
 
 
-def walls(meshes, W, T, lt, nw, y, org):
-    """Vertical faces between the two levels. y: heights of the triangles' corners."""
+def walls(meshes, W, T, lt, nw, y, org, low, high):
+    """Vertical faces between two fields. y: heights of the triangles' corners."""
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
     ye = np.concatenate([y[:, [0, 1]], y[:, [1, 2]], y[:, [2, 0]]])
     lv = np.tile(lt, 3)
     code = (e[:, 0] % nw) * nw + e[:, 1] % nw
-    up = np.nonzero(lv == 0)[0]
+    up = np.nonzero(lv == high)[0]
     o = up[np.argsort(code[up])]
-    lo = np.nonzero(lv == 1)[0]
+    lo = np.nonzero(lv == low)[0]
     rev = (e[lo, 1] % nw) * nw + e[lo, 0] % nw
     k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
     m = code[o][k] == rev
@@ -302,7 +317,10 @@ def walls(meshes, W, T, lt, nw, y, org):
         P, Q = W[p] - org, W[q] - org
         quad = np.stack([np.column_stack(c) for c in ((P[:, 0], b0, P[:, 1]), (Q[:, 0], b1, Q[:, 1]), (Q[:, 0], t1, Q[:, 1]), (P[:, 0], t0, P[:, 1]))], 1)
         ix = (np.arange(len(p))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
-        meshes.append(dict(name="retaining", material="structure", position=quad.reshape(-1, 3), normal=np.repeat(nn, 4, 0), index=ix))
+        z0 = np.zeros(len(p))
+        uv = np.stack([np.column_stack(c) for c in ((z0, z0), (ln, z0), (ln, t1 - b1), (z0, t0 - b0))], 1)
+        meshes.append(dict(name="retaining", material="structure", position=quad.reshape(-1, 3), normal=np.repeat(nn, 4, 0),
+                           uv=uv.reshape(-1, 2), index=ix))
 
 
 def curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org):
@@ -365,7 +383,7 @@ def curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org):
         # no face where the kerb is flush (ramps)
         hgt = np.repeat(np.maximum(ta - la, tb - lb) > 0.004, 2)
         if water:
-            walls.append(dict(name="seawall", material="structure", position=quad, normal=np.repeat(nn, 4, 0), index=qi[hgt]))
+            walls.append(dict(name="seawall", material="structure", position=quad, normal=np.repeat(nn, 4, 0), uv=quv, index=qi[hgt]))
         else:
             pos.append(quad)
             nrm.append(np.repeat(nn, 4, 0))

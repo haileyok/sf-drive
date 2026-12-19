@@ -173,6 +173,14 @@ def rock_polys():
 
 # ---- one block -----------------------------------------------------------------------------------------------------
 
+def both(a, b):
+    """Intersection; on a millimetre grid where GEOS gives up on nearly coincident edges."""
+    try:
+        return a.intersection(b)
+    except shapely.errors.GEOSException:
+        return shapely.intersection(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+
+
 def _block(k):
     """Split block k. Returns [(polygon, class, side)], sides (local list)."""
     B, kind, kerb = _g["blocks"][k]
@@ -215,7 +223,7 @@ def _block(k):
             rest = rest.difference(shapely.unary_union([p for p in parts(got) if p.area > 0.5]))
         st, geo = _g["par"]
         hit = [geo[i] for i in st.query(rest, predicate="intersects")]
-        lots = clean(rest.intersection(shapely.unary_union(hit)), 0.25).intersection(rest) if hit else None
+        lots = both(clean(both(rest, shapely.unary_union(hit)), 0.25), rest) if hit else None
         if lots is not None:
             lp = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > 12]).intersection(rest) for p in parts(lots) if p.area > 6]
             lots = shapely.unary_union(lp) if lp else None
@@ -324,10 +332,15 @@ def build():
     wb = water.buffer(0.05)
     shapely.prepare(wb)
     bl = []
-    for q, kind in blocks:
+    bst = shapely.STRtree([q for q, _ in blocks])
+    for n, (q, kind) in enumerate(blocks):
         kerb = q.boundary
         if wb.intersects(q):
             kerb = kerb.difference(wb.buffer(0.3))
+        # nor is there one where an island leans on a block
+        beside = [blocks[i][0] for i in bst.query(q, predicate="dwithin", distance=0.03) if i != n]
+        if beside:
+            kerb = kerb.difference(shapely.unary_union(beside).buffer(0.05))
         bl.append((q, kind, None if kerb.is_empty else kerb))
     _g["blocks"] = bl
     ov = overlays()
