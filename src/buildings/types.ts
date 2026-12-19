@@ -1,8 +1,8 @@
 /** Building description as written by the BUILDINGS pipeline (docs/ARCHITECTURE.md). Tile-local x/z, absolute y. */
 export interface Edge {
   k: "street" | "side" | "party" | "rear";
-  /** Ground height in front of the middle of the wall, and at both ends. */
-  w: number;
+  /** Ground height in front of the middle of the wall, and at both ends. Missing where the wall stands on something else. */
+  w?: number;
   wa?: number;
   wb?: number;
   /** Distance to the curb. */

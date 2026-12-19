@@ -35,6 +35,7 @@ function floorsOf(x: Ctx, part: Part, cap: number): number[] {
   const { lv, b } = x, f = lv.floors;
   if (part === b.parts[0] && Math.abs(part.y1 - (f[f.length - 1] + cap)) < 0.6) return f;
   const n = Math.max(0, Math.round((part.y1 - cap - f[0]) / lv.fh)), out: number[] = [];
+  if (part.y1 < f[0] + 1.6) return [Math.max(part.y1 - Math.min(cap, 0.5), part.y1 - 0.8)];
   for (let i = 0; i <= n; i++) out.push(i === n && n > 0 ? part.y1 - cap : f[0] + i * lv.fh);
   return n ? out : [f[0]];
 }
@@ -105,6 +106,12 @@ interface ResLook {
 }
 
 function resLook(x: Ctx): ResLook {
+  const z = resBase(x), b = x.b;
+  if (z.unit && (b.stories >= 5 || b.units > 9)) { z.unit = 0; z.stoop = 0; }
+  return z;
+}
+
+function resBase(x: Ctx): ResLook {
   const { r, b } = x, hood = Math.floor(r(30) * 3);
   switch (b.style) {
     case "victorian": return { w: 0.86, h: 2.05, sill: 0.62, step: 1.9, kind: SASH.hung, trim: "vic", rev: 0.09, hood, unit: 7.6, bay: 0.92, bw: 2.9, bp: 0.85, angled: r(31) < 0.72, bk: SASH.hung, garage: 0.45, stoop: 0.92 };
@@ -222,7 +229,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           const gw = 2.45 + 0.25 * r(44), m = z.unit ? (st === "midcentury" && q1 - q0 > gw * 2 + 0.6 ? 2 : 1) : Math.min(2, Math.floor((q1 - q0) / (gw + 0.6)));
           for (let j = 0; j < m; j++) {
             const bc = bays.find((y) => (y.u0 + y.u1) / 2 > q0 + gw / 2 && (y.u0 + y.u1) / 2 < q1 - gw / 2), cc = m > 1 ? q0 + ((q1 - q0) * (j + 0.5)) / m : bc ? (bc.u0 + bc.u1) / 2 : (q0 + q1) / 2;
-            const v = Math.max(f.gnd(cc - gw / 2), f.gnd(cc + gw / 2));
+            const g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
             if (!canGarage(cc) || f0 - v < 2.2) continue;
             garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
           }
@@ -298,7 +305,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       let p = a;
       for (const h of [...cut, { u0: e, u1: e } as Entry]) {
         if (h.u0 - p > z.w + 0.5) {
-          ops.push(...row(p, h.u0, z.w, z.step, (u0, u1, j) => (Math.max(f.gnd(u0), f.gnd(u1)) > v0 + z.sill || (!f.main && r(f.key + 20 + i * 9 + j) < 0.1) ? null : win(u0, u1, v0, i))));
+          ops.push(...row(p, h.u0, z.w, z.step, (u0, u1, j) => (Math.max(f.gnd(u0), f.gnd(u1)) > v0 + z.sill || (!f.main && n < 5 && r(f.key + 20 + i * 9 + j) < 0.1) ? null : win(u0, u1, v0, i))));
         }
         if (h.u1 > h.u0) ops.push({ u0: h.u0, u1: h.u1, v0: Math.min(h.y, v0), v1: h.head, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         p = h.u1;
@@ -306,17 +313,18 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       const mat = st === "modern_res" && r(48) < 0.5 && i % 2 === 1 ? c.body2 : wall;
       strip(k, F, a, e, v0, v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? 0.8 : 1);
       if (k.hi && st === "victorian" && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(F, a, e, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
-      if (st === "modern_res" && i > 0 && ops.length && e - a > 2.2 && r(49) < 0.6) {
-        // balcony
-        const u0 = a + 0.2, u1 = e - 0.2, d = 1.15;
-        s.use(c.accent);
-        s.box(F, u0, u1, v0 - 0.16, v0 - 0.02, 0, d, ALL, 0.9);
-        railAlong(k, F, u0, u1, d - 0.04, v0, c.accent, 1.05, 0.11, 0.014);
-        for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); if (k.hi) for (let j = 1; j < 9; j++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * j) / 9 - 0.007, (d * j) / 9 + 0.007, SIDES | F_BACK); }
-      }
+      if (st === "modern_res" && i > 0 && e - a > 2.2 && r(49) < 0.6)
+        ops.forEach((o, j) => {
+          if (o.hole || (ops.length > 1 && (j + (r(64) < 0.5 ? 1 : 0)) % 2)) return;
+          const u0 = Math.max(a + 0.1, o.u0 - 0.55), u1 = Math.min(e - 0.1, o.u1 + 0.55), d = 1.2;
+          s.use(c.accent);
+          s.box(F, u0, u1, v0 - 0.16, v0 - 0.02, 0, d, ALL, 0.9);
+          railAlong(k, F, u0, u1, d - 0.04, v0, c.accent, 1.05, 0.11, 0.014);
+          for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); if (k.hi) for (let m = 1; m < 9; m++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * m) / 9 - 0.007, (d * m) / 9 + 0.007, SIDES | F_BACK); }
+        });
     }
   }
-  if (n < 1) { s.use(wall); s.front(F, 0, len, Math.max(f0, f.bottom), top); }
+  if (n < 1) { s.use(wall); s.front(F, 0, len, Math.max(f0, f.bottom), top, 0, 1, 0.85); }
   bays.forEach((y, bi) => bay(x, k, f, y, bi, floors, n, top, bayFrom, z, wall));
   // ---- belts
   const banded = st === "victorian" && r(63) < 0.4;
@@ -440,7 +448,10 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
   if (e.porch) {
     s.box(F, u0 - 0.12, u1 + 0.12, y0 - 0.5, e.y, 0, ow, ALL, 0.9);
     steps(k, F, u0, u1, e.g, e.y, ow + e.out, ow, stone);
-  } else if (rise > 0.03) steps(k, F, u0, u1, e.g, e.y, e.out, -e.inn, stone, e.out > 0.1);
+  } else if (rise > 0.03) {
+    steps(k, F, u0, u1, e.g, e.y, e.out, -e.inn, stone, e.out > 0.1);
+    s.front(F, u0, u1, y0, e.g, e.out, 0.7, 0.8);
+  }
   if (rise > 0.6 && e.out > 0.5) {
     const iron: Mat = vic ? c.trim : { layer: L.trim, r: 34, g: 34, b: 36, wear: 0.3 }, yw = e.g + (rise * e.out) / R;
     for (const u of [u0 - 0.03, u1 + 0.03]) {
@@ -641,6 +652,7 @@ interface ComLook {
 
 function comLook(x: Ctx, fh: number): ComLook {
   const { b, r } = x, a = r(30), e = r(31);
+  if (b.use === "parking" || /garage/i.test(b.name ?? "")) return { bay: 1.6, m: 1, w: 1.6, h: Math.max(1.1, fh - 1.5), sill: 1.05, kind: SASH.fixed, trim: "none", rev: 0.45, hood: 0, pw: 0.7, pd: 0, arch: false };
   switch (b.style) {
     case "commercial_old": return a < 0.34 ? { bay: 4.6, m: 1, w: 3.3, h: 2.15, sill: 0.75, kind: SASH.chicago, trim: "none", rev: 0.24, hood: 0, pw: 0.8, pd: 0.14, arch: false }
       : { bay: 4.8, m: 2, w: 1.35, h: 2.15, sill: 0.8, kind: SASH.hung, trim: e < 0.6 ? "stone" : "none", rev: 0.22, hood: r(32) < 0.4 ? 1 : 0, pw: 0.75, pd: e < 0.7 ? 0.14 : 0, arch: r(33) < 0.2 };
@@ -660,7 +672,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
   const { s, c, b, r } = x, len = F.len, fh0 = n > 0 ? floors[1] - floors[0] : 3.5, z = comLook(x, fh0), st = b.style;
   if (n < 1 || len < 1.4) { s.use(c.body); s.front(F, 0, len, bottom, top); return; }
   const nb = Math.max(1, Math.round((len - z.pw * 0.5) / z.bay)), cols = nb * z.m, cw = Math.floor((len / cols) * 20) / 20, pad = (len - cw * cols) / 2;
-  const ribbon = st === "office_mid" && z.w > cw - 0.12 + 0.02 && z.bay < 2, curtain = z.kind === SASH.curtain;
+  const ribbon = z.bay === 1.6, curtain = z.kind === SASH.curtain;
   const w = q(Math.min(z.w, cw - (curtain || ribbon ? 0.05 : z.pw / z.m)), 0.05);
   if (floors[0] > bottom) { s.use(c.body); s.front(F, 0, len, bottom, floors[0]); }
   for (let i = 0; i < n; i++) {
@@ -707,7 +719,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
     const y0 = Math.max(floors[0], bottom), y1 = Math.max(y0, curtain ? top - 0.12 : floors[n] - 0.05);
     s.use(curtain ? c.trim : st === "office_mid" ? c.body : c.trim);
     const hw = Math.min(z.pw / 2, (cw * z.m - (z.m === 1 ? w : w + cw * (z.m - 1))) / 2 - 0.02 + (curtain ? 1 : 0));
-    if (hw > 0.02 || curtain)
+    if (hw > 0.1 || curtain)
       for (let j = 0; j <= nb; j++) {
         const u = clamp(pad + j * cw * z.m, hw, len - hw);
         s.box(F, u - hw, u + hw, y0, y1, 0, z.pd, SIDES | (y0 > bottom + 0.1 ? F_BOTTOM : 0) | F_TOP);

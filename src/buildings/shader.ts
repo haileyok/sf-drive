@@ -27,10 +27,10 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   vec2 uv = uvm * F_SCALE[l];
   c = flin(texture(fAlb, vec3(uv, float(l))).rgb) * F_GAIN[l];
   vec3 d = texture(fNrm, vec3(uv, float(l))).xyz;
-  n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)); r = d.z;
+  n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)) * (l == ${L.stucco} ? 0.55 : 1.0); r = d.z;
   if (l == ${L.signs}) {
     // letters on a painted board
-    float m = c.r; tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
+    float m = smoothstep(0.08, 0.55, c.r); tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
     c = mix(tint, ink, m); r = 0.42;
     return;
   }
@@ -195,8 +195,9 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       float room = use == ${USE.home} ? floor(h.x * 7.99) : off > 0.5 ? 8.0 + floor(h.x * 3.99) : use == ${USE.shop} ? 12.0 + floor(fh1(sd * 0.37 + id.y) * 2.99) : use == ${USE.lobby} ? 15.0 : 7.0;
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0));
       vec3 rc = flin(textureLod(fRooms, vec3(clamp(ruv, 0.004, 0.996), room), lod).rgb) * 4.0;
+      if (use == ${USE.shop}) rc = mix(vec3(dot(rc, vec3(0.3, 0.59, 0.11))), rc, 0.5);
       rc *= mix(vec3(1.0), vec3(0.85 + 0.3 * h.w, 1.0, 1.15 - 0.3 * h.w), 0.5);
-      vec3 lamp = roomLight(use, h, fh3(vec3(id.y, sd, 7.0))) * fClock.z;
+      vec3 lamp = roomLight(use, h, fh3(vec3(id.y, sd, 7.0))) * fClock.z * mix(big > 0.5 ? 0.3 : 0.14, 1.0, fClock.y);
       vec3 day = vec3(0.92, 1.0, 1.06) * fSunDir.w * (big > 0.5 ? 0.13 : use == ${USE.service} ? 0.03 : 0.085) * exp(-d * 1.5);
       vec3 in_ = rc * (lamp + day);
       // ---- curtains and blinds, a hand's breadth behind the glass

@@ -58,7 +58,7 @@ export function levels(b: Building, top: number, g: number): Levels {
 }
 
 const useOf = (b: Building) =>
-  b.use === "office" || b.use === "civic" || b.use === "school" || b.use === "hospital" || b.use === "industrial" ? USE.office : b.style === "church" ? USE.church : USE.home;
+  b.use === "office" || b.use === "civic" || b.use === "school" || b.use === "hospital" || b.use === "industrial" ? USE.office : b.use === "parking" || /garage/i.test(b.name ?? "") ? USE.service : b.style === "church" ? USE.church : USE.home;
 
 const q = (v: number, step: number) => Math.round(v / step) * step;
 
@@ -203,7 +203,7 @@ export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
     top = Math.max(top, p.y1);
     const n = p.ring.length / 2;
     p.edges?.forEach((e, i) => {
-      if (e.k !== "street") return;
+      if (e.k !== "street" || e.w === undefined) return;
       const j = (i + 1) % n, l = Math.hypot(p.ring[j * 2] - p.ring[i * 2], p.ring[j * 2 + 1] - p.ring[i * 2 + 1]) / (1 + (e.d ?? 20) / 12);
       if (l > best) { best = l; g = e.w + CURB; }
     });
