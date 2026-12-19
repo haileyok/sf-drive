@@ -10,15 +10,24 @@
 import "@babylonjs/loaders/glTF/2.0";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
 
 export interface ManifestEntry {
-  family: string; glb: string; size: number[]; min: number[]; max: number[];
+  family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string; size: number[]; min: number[]; max: number[];
   lods: { node: string; tris: number; slots: string[]; to?: number }[];
   [extra: string]: unknown;
 }
-export interface Manifest { kinds: Record<string, ManifestEntry> }
+export interface SharedMaterial { color: string; normal?: string; orm?: string; cutoff?: number; twoSided?: boolean }
+export interface Manifest {
+  kinds: Record<string, ManifestEntry>;
+  /** kinds whose variants are interchangeable, with how many there are */
+  looks?: Record<string, number>;
+  /** materials shared by all files, by slot name */
+  materials?: Record<string, SharedMaterial>;
+}
 /** meshes[lod] = one Mesh per material, transform-free, disabled until it gets thin instances */
 export interface Prop { entry: ManifestEntry; lods: Mesh[][] }
 
@@ -26,9 +35,50 @@ export async function loadManifest(base: string): Promise<Manifest> {
   return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
 }
 
-export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[]): Promise<Map<string, Prop>> {
+const shared = new WeakMap<Scene, Map<string, PBRMaterial>>();
+/** The one material of this slot, if the manifest lists it; made on first use. */
+function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
+  const d = manifest.materials?.[slot];
+  if (!d) return null;
+  const all = shared.get(scene) ?? shared.set(scene, new Map()).get(scene)!;
+  const have = all.get(slot);
+  if (have) return have;
+  const m = new PBRMaterial(slot, scene);
+  const tex = (url: string, srgb: boolean) => {
+    const t = new Texture(base + url, scene, { invertY: false });
+    t.gammaSpace = srgb;
+    t.anisotropicFilteringLevel = 8;
+    return t;
+  };
+  m.albedoTexture = tex(d.color, true);
+  if (d.normal) m.bumpTexture = tex(d.normal, false);
+  m.metallic = d.orm ? 1 : 0;
+  m.roughness = d.orm ? 1 : 0.8;
+  if (d.orm) {
+    m.metallicTexture = tex(d.orm, false);
+    m.useAmbientOcclusionFromMetallicTextureRed = true;
+    m.useRoughnessFromMetallicTextureGreen = true;
+    m.useRoughnessFromMetallicTextureAlpha = false;
+    m.useMetallnessFromMetallicTextureBlue = true;
+  }
+  if (d.cutoff !== undefined) {
+    m.albedoTexture.hasAlpha = true;
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    m.alphaCutOff = d.cutoff;
+  }
+  m.backFaceCulling = !d.twoSided;
+  m.twoSidedLighting = !!d.twoSided;
+  // same as Babylon's glTF loader in a left-handed scene
+  m.invertNormalMapX = !scene.useRightHandedSystem;
+  m.invertNormalMapY = scene.useRightHandedSystem;
+  all.set(slot, m);
+  return m;
+}
+
+/** `part`: "far" loads `glb`, "near" loads the LOD0 file of kinds that have one. LODs from the other file come back empty. */
+export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far"): Promise<Map<string, Prop>> {
   const out = new Map<string, Prop>();
-  const files = new Set(names.map((n) => manifest.kinds[n].glb));
+  const files = new Set(names.map((n) => (part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb)));
   const nodes = new Map<string, Mesh[]>();
   await Promise.all([...files].map(async (f) => {
     const c = await LoadAssetContainerAsync(base + f, scene);
@@ -46,6 +96,9 @@ export async function loadProps(scene: Scene, base: string, manifest: Manifest, 
       vd.transform(w);
       vd.applyToMesh(m, false);
       m.computeWorldMatrix(true);
+      const own = m.material;
+      const one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
+      if (one) m.material = one;
       m.setEnabled(false); // enable it with its first thin instance, or it draws once at the origin
       (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
     }

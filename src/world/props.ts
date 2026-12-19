@@ -39,6 +39,10 @@ interface Kind {
   range: number;
   near: number;
   lods: Bucket[][];
+  /** the LOD0 file: not asked for, on its way, there (or no such file) */
+  close: "no" | "loading" | "yes";
+  /** last time somebody stood near enough to need it, ms */
+  used: number;
 }
 interface Placed {
   key: string;
@@ -91,6 +95,22 @@ export class Props {
     return `${kind}.v${variant}` in k ? `${kind}.v${variant}` : kind in k ? kind : `${kind}.v0` in k ? `${kind}.v0` : null;
   }
 
+  /** A look for something standing at x, z: always the same one for a spot, and not one that already stands within 45 m if that can be had. */
+  private look(kind: string, x: number, z: number, out: Placed[]): string | null {
+    const n = this.manifest.looks?.[kind] ?? 0;
+    if (n < 2) return null;
+    let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+    const near = new Set<string>();
+    for (const p of out) if (Math.abs(p.x - x) < 45 && Math.abs(p.z - z) < 45) near.add(p.key);
+    let key = "";
+    for (let k = 0; k < 8; k++) {
+      h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+      key = `${kind}.v${(h ^ (h >>> 13)) % n >>> 0}`;
+      if (!near.has(key)) break;
+    }
+    return key in this.manifest.kinds ? key : null;
+  }
+
   private make(key: string, x: number, y: number, z: number, h: number, s: number, pitch: number, roll: number, tint: number, glow: Float32Array | null): Placed {
     // Babylon: rotation = (pitch, heading, roll) as yaw-pitch-roll, row vectors
     const cy = Math.cos(h), sy = Math.sin(h), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
@@ -129,8 +149,11 @@ export class Props {
 
   private prepare(key: string, prop: Prop): Kind {
     const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/\.v\d+$/, "")))!;
-    const lods = prop.lods.map((meshes, l) =>
-      meshes.map((mesh): Bucket => {
+    return { key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), close: prop.entry.near ? "no" : "yes", used: 0 };
+  }
+
+  private buckets(key: string, meshes: Mesh[], l: number): Bucket[] {
+    return meshes.map((mesh): Bucket => {
         const mat = mesh.material as PBRMaterial | null;
         const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
         const glows = slot in SLOTS;
@@ -150,9 +173,36 @@ export class Props {
         mesh.doNotSyncBoundingInfo = true;
         if (l <= 1 && !glows) this.shadows?.addShadowCaster(mesh, false);
         return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, n: 0 };
-      }),
-    );
-    return { key, prop, range, near, lods };
+    });
+  }
+
+  /** Fetches the close-up model of a kind that keeps it in a file of its own. */
+  private approach(k: Kind): void {
+    k.close = "loading";
+    this.loads++;
+    loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near")
+      .then((map) => {
+        k.lods[0] = this.buckets(k.key, map.get(k.key)!.lods[0], 0);
+        k.close = "yes";
+      })
+      .catch((e) => console.error(`props ${k.key} (near):`, e)) // stays "loading": not asked for again
+      .finally(() => {
+        this.loads--;
+        this.dirty = true;
+      });
+  }
+
+  /** Throws away close-up models nobody has been near for a while. */
+  private leave(now: number): void {
+    for (const k of this.kinds.values()) {
+      if (typeof k !== "object" || !k.prop.entry.near || k.close !== "yes" || now - k.used < 20000) continue;
+      for (const b of k.lods[0]) {
+        this.shadows?.removeShadowCaster(b.mesh, false);
+        b.mesh.dispose(false, false);
+      }
+      k.lods[0] = [];
+      k.close = "no";
+    }
   }
 
   private async loadTile(id: string, i: number, j: number): Promise<void> {
@@ -166,7 +216,7 @@ export class Props {
         for (const [kind, list] of Object.entries(rows))
           for (const q of list) {
             const n = q as number[];
-            const key = this.resolve(kind, n[5] ?? 0);
+            const key = this.look(kind, n[0] + i * TILE, n[2] + j * TILE, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
             const car = kind === "parked_car" || kind === "scooter";
             out.push(this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? n[6] : -1, kind.startsWith("lamp_") ? this.lampGlow : null));
@@ -217,6 +267,8 @@ export class Props {
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
     const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
+    const now = performance.now();
+    this.leave(now);
     let n = 0;
     const put = (p: Placed) => {
       const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
@@ -227,7 +279,12 @@ export class Props {
       const k = typeof known === "object" ? known : this.ensure(p.key);
       if (!k) return;
       const top = k.lods.length - 1;
-      const l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
+      let l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
+      if (k.prop.entry.near && d < k.near * 1.6) {
+        k.used = now;
+        if (k.close === "no") this.approach(k);
+        if (l === 0 && k.close !== "yes") l = 1;
+      }
       for (const b of k.lods[l]) {
         if (b.n * 16 >= b.matrix.length) this.grow(b);
         b.matrix.set(p.m, b.n * 16);
