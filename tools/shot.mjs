@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Start it with tools/gpu.sh.
 // Screenshot a page of the game with headless Chromium on the RTX 4090.
 //   node tools/shot.mjs --out shots/a.png [--url http://127.0.0.1:5173/] [--query "x=1&y=2"] [--size 1600x900]
 //                       [--wait 500] [--timeout 90000] [--eval "js run after ready"] [--shots "name:query;name:query"]
@@ -17,6 +18,10 @@ const { values: a } = parseArgs({
     timeout: { type: "string", default: "90000" }, eval: { type: "string" }, shots: { type: "string" },
   },
 });
+if (!process.env.GPU_JOB) {
+  console.error("run this through tools/gpu.sh: one GPU job at a time");
+  process.exit(2);
+}
 const [width, height] = a.size.split("x").map(Number);
 const browser = await chromium.launch({
   channel: "chromium", headless: true,

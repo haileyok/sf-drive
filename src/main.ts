@@ -148,6 +148,7 @@ async function start() {
     post.update(0);
     for (let i = 0; i < 3; i++) await frame();
     $("load").style.opacity = "0";
+    $("load").style.pointerEvents = "none"; // or it would swallow every click and drag
     window.__ready = true;
   };
   window.__goto = async (s) => {
