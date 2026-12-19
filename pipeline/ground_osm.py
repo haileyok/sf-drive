@@ -9,6 +9,7 @@ import pickle
 
 import shapely
 
+from ground_io import put
 from common import RAW, WORK, core_ll_bbox, geom_to_xz
 
 KEYS = ("highway railway leisure landuse natural water waterway bridge tunnel layer man_made surface amenity sport "
@@ -58,7 +59,7 @@ def build():
 
     H().apply_file(str(RAW / "osm/SanFrancisco.osm.pbf"), locations=True)
     WORK.mkdir(parents=True, exist_ok=True)
-    pickle.dump((ways, areas), open(F, "wb"))
+    put(F, (ways, areas))
     print(f"osm: {len(ways)} ways, {len(areas)} areas")
 
 

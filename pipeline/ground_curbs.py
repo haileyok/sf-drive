@@ -14,9 +14,10 @@ import pickle
 import numpy as np
 import shapely
 from scipy.spatial import cKDTree
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 
 from common import CORE, RAW, WORK, geom_to_xz
+from ground_io import put
 from ground_osm import load as load_osm
 
 PAD = 150.0
@@ -50,12 +51,14 @@ SOLID = [
 ]
 
 
+ISLANDS = [
+]
+
 # Faces that the rules below get wrong: a point inside, and what it is.
 FORCE = [
     ((2262.0, -50.0), "block"),                                            # ballpark plaza, no parcel there
     ((2192.0, -828.0), "block"),                                           # Koret quad, Mission Bay
     ((700.0, 698.0), "block"),                                             # Hallidie Plaza
-    ((-140.0, 2015.0), "block"),                                           # the garden over Broadway's tunnel
     ((-1492.0, 660.0), "road"), ((-1494.0, 671.0), "road"),                # Fillmore's bridge over Geary: see ground_levels.py
 ]
 
@@ -65,7 +68,7 @@ def cached(name, fn):
     if f.exists():
         return pickle.load(open(f, "rb"))
     v = fn()
-    pickle.dump(v, open(f, "wb"))
+    put(f, v)
     return v
 
 
@@ -290,6 +293,181 @@ def classify(faces, land, isl, par_u):
     return lab
 
 
+STREET = DRIVE | {"trunk_link", "motorway", "motorway_link"}
+
+
+def axes_of(ways):
+    """Centre lines that cars and buses use on the ground: (line, lanes, kind)."""
+    out = []
+    for g, t in ways:
+        hw = t.get("highway")
+        if hw not in STREET or t.get("tunnel", "no") != "no" or t.get("bridge", "no") != "no" or t.get("layer", "0").startswith("-") \
+                or t.get("access") == "private" and hw == "service":
+            continue
+        try:
+            n = int(t.get("lanes", ""))
+        except ValueError:
+            n = 1 if hw == "busway" or t.get("oneway") == "yes" and hw in ("residential", "living_street", "unclassified") else 2
+        for p in parts(g.intersection(DOM), "LineString"):
+            if p.length > 1:
+                out.append((p, n, hw))
+    return out
+
+
+def report(road, ways, fw, par_u, say=True):
+    """The two numbers that tell whether the road is right: private land in it, and streets that miss it (core only)."""
+    core = box(*CORE)
+    ax = axes_of(ways)
+    lines = shapely.unary_union([g for g, _, _ in ax if g.intersects(core)]).intersection(core)
+    shapely.prepare(road)
+    miss = [p for p in parts(shapely.line_merge(lines.difference(road.union(fw).buffer(0.3))), "LineString") if p.length > 6]
+    on = par_u.intersection(road.intersection(core)).difference(fw)
+    on = [p for p in parts(on.buffer(-1.5).buffer(1.5)) if p.area > 150]
+    # land that has a street's axis in it is a street, whoever owns it
+    st = shapely.STRtree([g for g, _, _ in ax])
+    bad = []
+    for p in on:
+        ln = sum(ax[i][0].intersection(p).length for i in st.query(p, predicate="intersects"))
+        if ln * 14 < p.area:
+            bad.append(p)
+    if say:
+        print(f"CHECK parcel land in the road: {sum(p.area for p in bad):.0f} m2 in {len(bad)} pieces ({sum(p.area for p in on):.0f} m2 with streets on"
+              f" parcels); streets outside the road: {sum(p.length for p in miss):.0f} m in {len(miss)} pieces of {lines.length / 1000:.0f} km")
+        for p in sorted(bad, key=lambda p: -p.area)[:12]:
+            print(f"   parcel in road {p.area:6.0f} m2 at ({p.representative_point().x:.0f}, {p.representative_point().y:.0f})")
+        for p in sorted(miss, key=lambda p: -p.length)[:12]:
+            c = p.interpolate(0.5, normalized=True)
+            print(f"   street outside {p.length:6.0f} m at ({c.x:.0f}, {c.y:.0f})")
+    return bad, miss
+
+
+def strip(line, n, tree, lots, others):
+    """Kerb to kerb along an axis: out to the lots on both sides less a sidewalk, but at least the lanes."""
+    m = max(int(line.length / 4), 2)
+    s = np.linspace(0, line.length, m + 1)
+    p = shapely.get_coordinates(shapely.line_interpolate_point(line, s))
+    d = np.gradient(p, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    nl = np.column_stack([-d[:, 1], d[:, 0]])
+    least = n * 3.2 / 2
+    off = []
+    for side in (1, -1):
+        a, b = p + nl * side * (least + 1.0), p + nl * side * 19.0
+        rays = shapely.linestrings(np.stack([a, b], 1))
+        dist = np.full(len(p), np.nan)
+        i, j = tree.query(rays, predicate="intersects")
+        for q, k in zip(i, j):
+            h = rays[q].intersection(lots[k])
+            if not h.is_empty:
+                x = shapely.get_coordinates(h)
+                v = np.hypot(*(x - p[q]).T).min()
+                dist[q] = np.fmin(dist[q], v)
+        w = np.nanmedian(dist) - 3.2 if np.isfinite(dist).mean() > 0.4 else least + 0.4
+        # half way to the next axis of the same street
+        near = others(LineString(p[1:-1] if len(p) > 3 else p), nl[len(p) // 2] * side)
+        if near is not None:
+            w = min(w, max(least, near - least - 0.4))
+        off.append(float(np.clip(w, least, 10.5)))
+    return Polygon(np.vstack([p + nl * off[0], (p - nl * off[1])[::-1]])).buffer(0)
+
+
+def add_streets(faces, lab, ways, fw, land):
+    """Streets that the kerb map does not know (Mission Bay, Octavia Boulevard, the bus lanes on Van Ness): carve them."""
+    from shapely.ops import substring
+
+    ax = axes_of(ways)
+    road = shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"]).union(fw)
+    lots = [l for g, _ in parcels() for l in parts(shapely.segmentize(g.boundary, 40.0), "LineString")]
+    # short pieces make the ray casting local
+    cut = [LineString(c[k:k + 8]) for l in lots for c in [np.asarray(l.coords)] for k in range(0, len(c) - 1, 7)]
+    tree, atree = shapely.STRtree(cut), shapely.STRtree([a[0] for a in ax])
+    rb = road.buffer(0.3)
+    shapely.prepare(rb)
+    out = []
+    for q, (g, n, hw) in enumerate(ax):
+        if rb.covers(g):
+            continue
+
+        def others(line, side):
+            best, mid = None, np.array(line.interpolate(0.5, normalized=True).coords[0])
+            for i in atree.query(LineString([mid, mid + side * 24]), predicate="intersects"):
+                if i == q:
+                    continue
+                x = LineString([mid + side * 0.5, mid + side * 24]).intersection(ax[i][0])
+                if x.is_empty:
+                    continue
+                v = np.hypot(*(shapely.get_coordinates(x) - mid).T).min()
+                best = v if best is None else min(best, v)
+            return best
+
+        for p in parts(g.difference(rb), "LineString"):
+            if p.length < 4:
+                continue
+            a, b = sorted((g.project(Point(p.coords[0])), g.project(Point(p.coords[-1]))))
+            line = substring(g, max(a - 2.5, 0), min(b + 2.5, g.length))
+            if line.length > 1:
+                out.append(strip(line, n, tree, cut, others))
+                # turns: the ends of consecutive pieces overlap in a disc
+                for e in (line.coords[0], line.coords[-1]):
+                    out.append(Point(e).buffer(n * 3.2 / 2, quad_segs=4))
+    if not out:
+        return faces, lab
+    new = shapely.unary_union(out)
+    lanes_ = shapely.unary_union([g.buffer(1.7, cap_style="flat") for g, _, _ in ax]).intersection(new)
+    bst = [g for g, _ in buildings()]
+    t = shapely.STRtree(bst)
+    hit = t.query(new, predicate="intersects")
+    new = new.difference(shapely.unary_union([bst[i] for i in hit]).buffer(0.5)).union(lanes_).intersection(land)
+    # no medians thinner than 1.2 m, and round corners
+    area = new.buffer(9)
+    rest = area.difference(road.union(new))
+    keep = []
+    for p in parts(rest.buffer(-0.6, join_style="mitre").buffer(0.6, join_style="mitre")):
+        r = p.buffer(-4.0).buffer(4.0, quad_segs=4)
+        small = [c for c in parts(p.difference(r)) if c.area < 7 and c.intersects(new.buffer(0.05))]
+        keep.append(p.difference(shapely.unary_union(small)) if small else p)
+    new = area.intersection(new.buffer(4.5)).difference(shapely.unary_union(keep)).difference(road)
+    new = shapely.unary_union([p for p in parts(new) if p.area > 2.0]).simplify(0.05)
+    print(f"streets missing from the kerb map: {new.area:.0f} m2 added")
+    return overlay(faces, lab, new, "road", only=("block", "island", "sliver"))
+
+
+def islands_by_hand(areas):
+    """Plazas and medians in the street that the kerb map leaves out: from OSM by name, the rest drawn on the aerial."""
+    out = [g for g, t in areas if t.get("name") in ("Harry Bridges Plaza",)]
+    return out + [Polygon(r) for r in ISLANDS]
+
+
+def overlay(faces, lab, g, name, only=None):
+    """Give the part of the map under g another label."""
+    F, L = [], []
+    shapely.prepare(g)
+    for f, l in zip(faces, lab):
+        if l == name or l == "water" or only and l not in only or not g.intersects(f):
+            F.append(f)
+            L.append(l)
+            continue
+        i, d = f.intersection(g), f.difference(g)
+        F += [p for p in parts(i) if p.area > 1e-3]
+        L += [name] * (len(F) - len(L))
+        F += [p for p in parts(d) if p.area > 1e-3]
+        L += [l] * (len(F) - len(L))
+    return F, L
+
+
+def close_blocks(faces, lab, ways, fw, par_u):
+    """Private land that is still road although no street runs there: its lots plus a sidewalk become a block."""
+    road = shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"])
+    bad, _ = report(road, ways, fw, par_u, say=False)
+    if not bad:
+        return faces, lab
+    lanes_ = shapely.unary_union([g.buffer(n * 1.6 + 0.5, cap_style="flat") for g, n, _ in axes_of(ways)] + [fw])
+    g = shapely.unary_union(bad).buffer(3.0, join_style="mitre", mitre_limit=1.5).difference(lanes_)
+    g = g.buffer(-1.0).buffer(1.0, quad_segs=3)
+    print(f"blocks closed by their lots: {g.area:.0f} m2 in {len(parts(g))} pieces")
+    return overlay(faces, lab, g, "block", only=("road",))
+
+
 def build():
     ways, areas = load_osm()
     land = land_polygon(ways)
@@ -324,8 +502,7 @@ def build():
     fw = freeways(ways).intersection(DOM)
     # kerbs end where a freeway begins; a little inside it, so that the lines surely cross and the rings stay closed
     fwi = fw.buffer(-0.06)
-    ls2 = [q for p in ls2 for q in parts(p.difference(fwi), "LineString")] + parts(fw.boundary, "LineString") \
-        + [shapely.LinearRing(p) for p in SOLID]
+    ls2 = [q for p in ls2 for q in parts(p.difference(fwi), "LineString")] + parts(fw.boundary, "LineString") 
     ls2 = parts(union_lines(ls2 + [DOM.exterior] + parts(land.boundary.intersection(DOM), "LineString")), "LineString")
     faces = [f for f in parts(shapely.polygonize(ls2))]
     print(f"curbs: {len(ring_lines)} lines, {n1} joins, {len(fb_lines)} fallback lines, {n2} joins, {len(faces)} faces")
@@ -334,8 +511,15 @@ def build():
     shapely.prepare(fw)
     on = shapely.contains(fw, shapely.point_on_surface(np.array(faces, dtype=object)))
     lab = ["road" if o and l != "water" else l for l, o in zip(lab, on)]
+    faces, lab = add_streets(faces, lab, ways, fw, land)
+    for ring in SOLID:
+        faces, lab = overlay(faces, lab, Polygon(ring), "block")
+    for g in islands_by_hand(areas):
+        faces, lab = overlay(faces, lab, g, "island", only=("road",))
+    faces, lab = close_blocks(faces, lab, ways, fw, par_u)
+    report(shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"]), ways, fw, par_u)
     out = dict(faces=faces, label=np.array(lab), land=land, fb=fb, fb_lines=fb_lines, lines=ls2, loose=loose_ends(union_lines(ls2))[1])
-    pickle.dump(out, open(WORK / "ground_faces.pkl", "wb"))
+    put(WORK / "ground_faces.pkl", out)
     return out
 
 

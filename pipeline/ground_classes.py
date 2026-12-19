@@ -25,6 +25,7 @@ from shapely.geometry import LineString, Polygon, box
 import ground_levels as gl
 from common import CORE, I0, I1, J0, J1, OUT, TILE, WORK
 from ground_curbs import buildings, centerlines, clean, parcels, parts
+from ground_io import put
 from ground_osm import load as load_osm
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
@@ -397,9 +398,9 @@ def build():
     a, b = shapely.STRtree([p for p, *_ in ditems]).query(drep, predicate="intersects")
     decks = [(int(np.floor(drep[i].x / TILE)), int(np.floor(drep[i].y / TILE)), dfc[i], *ditems[k][1:]) for i, k in dict(zip(a, b)).items()]
     print(f"{level.sum()} faces on a lower level, {len(decks)} on bridges")
-    pickle.dump(dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings), open(WORK / "surfaces.pkl", "wb"))
+    put(WORK / "surfaces.pkl", dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings))
     roads = shapely.unary_union([f for _, _, f, c, _, _ in out if c == "road"])
-    pickle.dump(parts(roads), open(WORK / "road_polygons.pkl", "wb"))
+    put(WORK / "road_polygons.pkl", parts(roads))
     raster(out)
     tot = {}
     for _, _, f, c, _, _ in out:
@@ -415,7 +416,7 @@ def raster(out):
     cl = rasterize(ps, np.uint8, [CLASS_ID[c] for _, _, _, c, _, _ in out])
     b = rasterize([g for g, _ in buildings()])
     cl = np.where((b > 0) & ((cl == 0) | (cl == 7) | (cl == 4)), 8, cl)
-    np.save(WORK / "surface_class.npy", cl.astype(np.uint8))
+    put(WORK / "surface_class.npy", cl.astype(np.uint8))
     # the image: pixel (c, r) covers x in [x0 + c, x0 + c + 1), z in (z1 - r - 1, z1 - r]
     from rasterio.features import rasterize as rz
     from rasterio.transform import Affine
@@ -425,8 +426,7 @@ def raster(out):
     im = rz([(f, CLASS_ID[c]) for _, _, f, c, _, _ in out], (n, n), transform=t, dtype=np.uint8)
     bm = rz([(g, 1) for g, _ in buildings()], (n, n), transform=t, dtype=np.uint8) > 0
     im[bm & np.isin(im, (0, 4, 7))] = 8
-    OUT.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(im, "L").save(OUT / "surface.png", optimize=True)
+    put(OUT / "surface.png", Image.fromarray(im, "L"), optimize=True)
 
 
 if __name__ == "__main__":

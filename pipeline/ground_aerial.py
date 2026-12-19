@@ -16,6 +16,7 @@ from io import BytesIO
 import numpy as np
 from PIL import Image
 
+from ground_io import put
 from common import CORE, E0, N0, OUT, RAW, WORK
 
 URL = ("https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer/exportImage"
@@ -84,12 +85,12 @@ def main():
                 print(f"naip {k}/{len(jobs)} {time.time() - t:.0f}s", flush=True)
     core = mosaic(core_jobs(), CHUNKS, PX)
     WORK.mkdir(parents=True, exist_ok=True)
-    np.save(WORK / "aerial_core.npy", core)
+    put(WORK / "aerial_core.npy", core)
     big = Image.fromarray(core[::-1]).resize((8192, 8192), Image.LANCZOS)      # row 0 = north
-    big.save(WORK / "aerial_8192.jpg", quality=90, subsampling=0)
+    put(WORK / "aerial_8192.jpg", big, quality=90, subsampling=0)
     OUT.mkdir(parents=True, exist_ok=True)
     # 4096 px in the game: 8192 px would take about 360 MB of GPU memory
-    big.resize((4096, 4096), Image.LANCZOS).save(OUT / "aerial.jpg", quality=88, subsampling=2, progressive=True)
+    put(OUT / "aerial.jpg", big.resize((4096, 4096), Image.LANCZOS), quality=88, subsampling=2, progressive=True)
     print("aerial.jpg", (OUT / "aerial.jpg").stat().st_size / 1e6, "MB", file=sys.stderr)
 
 

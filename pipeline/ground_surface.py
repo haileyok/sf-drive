@@ -23,6 +23,7 @@ import numpy as np
 from scipy.ndimage import binary_erosion, correlate1d, distance_transform_edt, gaussian_filter
 
 from common import CORE, OUT, WORK
+from ground_io import put
 from heightfield import NX, NZ, X0, Z0
 
 CURB_H = 0.15
@@ -253,9 +254,8 @@ def write_height_bin(H):
     a = H[k0:k1 + 1:st, i0:i1 + 1:st]
     lo, hi = float(np.floor(a.min())), float(np.ceil(a.max()))
     q = np.rint((a - lo) / (hi - lo) * 65535).astype("<u2")
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "height.bin").write_bytes(q.tobytes())
-    (OUT / "height.json").write_text(json.dumps(dict(
+    put(OUT / "height.bin", q.tobytes())
+    put(OUT / "height.json", json.dumps(dict(
         x0=X0 + i0, z0=Z0 + k0, step=st, nx=a.shape[1], nz=a.shape[0], base=lo, scale=(hi - lo) / 65535, curb=CURB_H,
         note="row k is z = z0 + k*step (south to north); y = base + q*scale; road level, add curb behind kerbs")))
     print("height.bin", a.shape, f"{(hi - lo) / 65535 * 1000:.1f} mm steps", file=sys.stderr)
@@ -263,22 +263,20 @@ def write_height_bin(H):
 
 def main():
     cls = class0()
-    np.save(WORK / "ground_class0.npy", cls)
+    put(WORK / "ground_class0.npy", cls)
     H = np.empty((NZ, NX), np.float32)
     jobs = [(k, i) for k in range(0, NZ, CH) for i in range(0, NX, CH)]
     with Pool(PROCS, _init) as p:
         for k0, i0, v in p.imap_unordered(_chunk, jobs):
             H[k0:k0 + v.shape[0], i0:i0 + v.shape[1]] = v
-    np.save(WORK / "ground_h_base.npy", H)
+    put(WORK / "ground_h_base.npy", H)
     finish(H)
 
 
 def finish(H):
     for k, a in levels(H).items():
         assert np.isfinite(a).all()
-        tmp = WORK / f"ground_h_{k}.tmp.npy"
-        np.save(tmp, a)
-        tmp.replace(WORK / f"ground_h_{k}.npy")
+        put(WORK / f"ground_h_{k}.npy", a)
         if k == "final":
             write_height_bin(a)
 
