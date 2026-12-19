@@ -908,14 +908,20 @@ def export(objs, path, quality=88, vcol=False, fmt="WEBP"):
 
 
 def manifest(folder, family, entries):
-    """entries: {kind: {"glb":..., "lods":[{"node":..., "tris":..., "slots":[...]}], "size":[w,h,d], ...}} ; replaces this family's entries"""
+    """entries: {kind: {"glb":..., "lods":[{"node":..., "tris":..., "slots":[...]}], "size":[w,h,d], ...}} ; replaces this family's
+    entries. Locked and written in one step, so builds may run side by side and the game never reads half a file."""
+    import fcntl
     f = Path(folder) / "manifest.json"
-    data = json.loads(f.read_text()) if f.exists() else {"kinds": {}}
-    data["kinds"] = {k: v for k, v in data["kinds"].items() if v.get("family") != family}
-    for k, v in entries.items():
-        data["kinds"][k] = {"family": family, **v}
-    data["kinds"] = dict(sorted(data["kinds"].items()))
-    f.write_text(json.dumps(data, indent=1))
+    with open(f.with_name(".manifest.kit.lock"), "w") as lock:  # not the callers' own lock files: they may already hold those
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(f.read_text()) if f.exists() else {"kinds": {}}
+        data["kinds"] = {k: v for k, v in data["kinds"].items() if v.get("family") != family}
+        for k, v in entries.items():
+            data["kinds"][k] = {"family": family, **v}
+        data["kinds"] = dict(sorted(data["kinds"].items()))
+        tmp = f.with_name(f".manifest.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=1))
+        os.replace(tmp, f)
 
 
 def entry(glb, lods, **extra):
