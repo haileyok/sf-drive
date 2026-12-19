@@ -17,6 +17,7 @@ import numpy as np
 import shapely
 import triangle as trilib
 
+import ground_levels as gl
 import sfm
 from common import OUT, TILE, WORK, tile_id
 from ground_surface import CURB_H
@@ -35,35 +36,40 @@ _g = {}
 
 
 def _init():
-    _g["H"] = np.load(WORK / "ground_h_final.npy", mmap_mode="r")
+    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("final", "lower", "upper", "deck")}
+    _g["windows"] = [shapely.box(*b).buffer(4) for b, _ in gl.windows()]
     _g["bld"] = np.load(WORK / "surface_class.npy", mmap_mode="r")
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
     _g["sides"], _g["blocks"] = S["sides"], S["blocks"]
-    t = {}
-    for f in S["faces"]:
-        t.setdefault(f[:2], []).append(f[2:])
-    _g["tiles"] = t
+    t, d = {}, {}
+    for f, lv in zip(S["faces"], S["level"]):
+        t.setdefault(f[:2], []).append((*f[2:], int(lv)))
+    for f in S["decks"]:
+        d.setdefault(f[:2], []).append((*f[2:], 0))
+    _g["tiles"], _g["decks"] = t, d
+    r = WORK / "ground_structures.pkl"
+    _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
     r = WORK / "ground_ramps.pkl"
     _g["ramps"] = pickle.load(open(r, "rb")) if r.exists() else None
 
 
-def height(p):
+def height(p, lev="final"):
     """Bilinear road level at world points (n, 2)."""
-    H = _g["H"]
+    H = _g["H"][lev]
     fx, fz = np.clip(p[:, 0] - X0, 0, NX - 1.001), np.clip(p[:, 1] - Z0, 0, NZ - 1.001)
     i, k = fx.astype(int), fz.astype(int)
     u, v = fx - i, fz - k
     return ((H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v)
 
 
-def normal(p, e=1.0):
-    gx = (height(p + [e, 0]) - height(p - [e, 0])) / (2 * e)
-    gz = (height(p + [0, e]) - height(p - [0, e])) / (2 * e)
+def normal(p, lev="final", e=1.0):
+    gx = (height(p + [e, 0], lev) - height(p - [e, 0], lev)) / (2 * e)
+    gz = (height(p + [0, e], lev) - height(p - [0, e], lev)) / (2 * e)
     n = np.column_stack([-gx, np.ones(len(p)), -gz])
     return n / np.linalg.norm(n, axis=1)[:, None]
 
 
-def split_edges(a, b, tol, minlen, maxlen=24.0):
+def split_edges(a, b, tol, minlen, levs, maxlen=24.0):
     """Bisect edges until linear interpolation meets tol. Returns the pieces in order per edge."""
     owner = np.arange(len(a))
     t = np.linspace(0, 1, 11)[1:-1]
@@ -71,10 +77,11 @@ def split_edges(a, b, tol, minlen, maxlen=24.0):
     par = np.column_stack([np.zeros(len(a)), np.ones(len(a))])
     while len(a):
         L = np.hypot(*(b - a).T)
-        ha, hb = height(a), height(b)
         err = np.zeros(len(a))
-        for s in t:
-            err = np.maximum(err, np.abs(height(a + (b - a) * s) - (ha + (hb - ha) * s)))
+        for lev in levs:
+            ha, hb = height(a, lev), height(b, lev)
+            for s in t:
+                err = np.maximum(err, np.abs(height(a + (b - a) * s, lev) - (ha + (hb - ha) * s)))
         sp = ((err > tol[owner]) & (L > 2 * minlen[owner])) | (L > maxlen)
         done.append((owner[~sp], par[~sp], a[~sp], b[~sp]))
         m = np.round((a[sp] + b[sp]) / 2, 4)
@@ -89,22 +96,22 @@ def split_edges(a, b, tol, minlen, maxlen=24.0):
     return own[o], A[o], B[o]
 
 
-def interior(i, j, names, faces):
+def interior(i, j, names, faces, lev):
     """Quadtree corners where the surface bends, as world points with their cell size."""
     from rasterio.features import rasterize
     from rasterio.transform import Affine
 
     n = int(TILE)
     x0, z0 = int(i * TILE - X0), int(j * TILE - Z0)
-    h = np.array(_g["H"][z0:z0 + n + 1, x0:x0 + n + 1], float)
+    h = np.array(_g["H"][lev][z0:z0 + n + 1, x0:x0 + n + 1], float)
     T = Affine(1, 0, i * TILE - 0.5, 0, 1, j * TILE - 0.5)
     tolv = np.array([TOL[c] for c in names])
     mins = np.array([MINSTEP.get(c, 2) for c in names])
     ids = rasterize([(f, k + 1) for k, f in enumerate(faces)], (n + 1, n + 1), transform=T, dtype=np.int32)
     tol = np.concatenate([[9.0], tolv])[ids]
     mn = np.concatenate([[64], mins])[ids]
-    bld = np.array(_g["bld"][z0:z0 + n + 1, x0:x0 + n + 1]) == 8
-    tol[bld] = 9.0
+    if lev != "deck":
+        tol[np.array(_g["bld"][z0:z0 + n + 1, x0:x0 + n + 1]) == 8] = 9.0
     pts = {}
     active = np.ones((8, 8), bool)      # cells of 32 m
     s = 32
@@ -147,9 +154,28 @@ def tile(ij):
     F = _g["tiles"].get((i, j))
     if not F:
         return None
+    two = any(w.intersects(shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)) for w in _g["windows"])
+    meshes, lost, extra = layer(i, j, F, ("upper", "lower") if two else ("final",), "final")
+    D = _g["decks"].get((i, j))
+    if D:
+        more, *_ = layer(i, j, D, ("deck",), "deck")
+        meshes += more
+    meshes += _g["extra"].get((i, j), [])
+    path = OUT / "ground" / f"{tile_id(i, j)}.sfm"
+    tmp = path.with_suffix(".tmp")
+    sfm.write(tmp, meshes)
+    tmp.replace(path)
+    cnt = {}
+    for q in meshes:
+        cnt[q["name"]] = cnt.get(q["name"], 0) + len(q["index"])
+    return tile_id(i, j), sum(len(q["index"]) for q in meshes), path.stat().st_size, lost, extra, cnt
+
+
+def layer(i, j, F, levs, quad):
+    """Meshes of the faces F. levs: the height fields of level 0 (and 1); quad: the one the interior points come from."""
     org = np.array([i * TILE, j * TILE])
     polys, names = [f[0] for f in F], [f[1] for f in F]
-    side, block = np.array([f[2] for f in F]), np.array([f[3] for f in F])
+    side, block, level = np.array([f[2] for f in F]), np.array([f[3] for f in F]), np.array([f[4] for f in F])
     # unique edges in canonical order, on the 1 cm grid
     segs, own = [], []
     for k, f in enumerate(polys):
@@ -172,13 +198,13 @@ def tile(ij):
     border = ((a == b) & ((a == org) | (a == org + TILE))).any(1)
     tol[border] = 0.010                       # a rule the neighbour can repeat without knowing our classes
     ml[border] = 1.0
-    _, A, B = split_edges(a, b, tol, ml)
+    _, A, B = split_edges(a, b, tol, ml, levs)
     key, vinv = np.unique(np.round(np.concatenate([A, B]) * 10000).astype(np.int64), axis=0, return_inverse=True)
     vinv = vinv.ravel()
     V = key / 10000.0
     E = np.column_stack([vinv[:len(A)], vinv[len(A):]])
     # interior points, not too close to an edge
-    q, qs = interior(i, j, names, polys)
+    q, qs = interior(i, j, names, polys, quad)
     if len(q):
         st = shapely.STRtree(shapely.linestrings(np.stack([V[E[:, 0]], V[E[:, 1]]], 1)))
         idx, d = st.query_nearest(shapely.points(q), return_distance=True, all_matches=False)
@@ -199,9 +225,23 @@ def tile(ij):
     p0, p1, p2 = W[T[:, 0]], W[T[:, 1]], W[T[:, 2]]
     ar = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
     T[ar < 0] = T[ar < 0][:, [0, 2, 1]]
-    hv, nv = height(W), normal(W)
+    hv, nv = height(W, levs[0]), normal(W, levs[0])
+    meshes, nw = [], len(W)
+    lt = level[fid]
+    if lt.any():
+        # the lower level gets vertices of its own; where the levels meet they are welded, elsewhere a wall joins them
+        h1, n1 = height(W, levs[1]), normal(W, levs[1])
+        both = np.zeros(nw, int)
+        both[T[lt == 0].ravel()] |= 1
+        both[T[lt == 1].ravel()] |= 2
+        weld = (both == 3) & (np.abs(h1 - hv) < 0.12)
+        hv[weld] = h1[weld] = (hv[weld] + h1[weld]) / 2
+        nv[weld] = n1[weld] = (nv[weld] + n1[weld]) / 2
+        T = T + (nw * lt)[:, None]
+        W, hv, nv = np.concatenate([W, W]), np.concatenate([hv, h1]), np.concatenate([nv, n1])
     ytop = hv + CURB_H * (1 - ramp_drop(W))
-    meshes = []
+    if lt.any():
+        walls(meshes, W, T, lt, nw, np.where(np.isin(cls, list(RAISED))[:, None], ytop[T], hv[T]), org)
 
     def emit(mat, name, tris, y, nrm):
         used, ix = np.unique(tris, return_inverse=True)
@@ -230,11 +270,39 @@ def tile(ij):
             meshes.append(dict(name=c, material=MAT[c], index=ix.reshape(-1, 3), normal=nv[v], uv=uv,
                                position=np.column_stack([W[v, 0] - org[0], ytop[v], W[v, 1] - org[1]])))
     curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org)
-    path = OUT / "ground" / f"{tile_id(i, j)}.sfm"
-    tmp = path.with_suffix(".tmp")
-    sfm.write(tmp, meshes)
-    tmp.replace(path)
-    return tile_id(i, j), sum(len(m["index"]) for m in meshes), path.stat().st_size, lost, extra, {m["name"]: len(m["index"]) for m in meshes}
+    return meshes, lost, extra
+
+
+def walls(meshes, W, T, lt, nw, y, org):
+    """Vertical faces between the two levels. y: heights of the triangles' corners."""
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    ye = np.concatenate([y[:, [0, 1]], y[:, [1, 2]], y[:, [2, 0]]])
+    lv = np.tile(lt, 3)
+    code = (e[:, 0] % nw) * nw + e[:, 1] % nw
+    up = np.nonzero(lv == 0)[0]
+    o = up[np.argsort(code[up])]
+    lo = np.nonzero(lv == 1)[0]
+    rev = (e[lo, 1] % nw) * nw + e[lo, 0] % nw
+    k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
+    m = code[o][k] == rev
+    lo, hi = lo[m], o[k[m]]
+    # b -> a on the upper side: the upper ground lies to the left, the face looks to the right, at the lower street
+    a, b = e[hi, 0] % nw, e[hi, 1] % nw
+    ya, yb, za, zb = ye[hi, 0], ye[hi, 1], ye[lo, 1], ye[lo, 0]
+    for sign in (1, -1):
+        s = (np.maximum(sign * (ya - za), sign * (yb - zb)) > 0.02) & (sign * (ya - za + yb - zb) > 0)
+        if not s.any():
+            continue
+        p, q = (a[s], b[s]) if sign > 0 else (b[s], a[s])
+        t0, t1, b0, b1 = (ya[s], yb[s], za[s], zb[s]) if sign > 0 else (zb[s], za[s], yb[s], ya[s])
+        t0, t1 = np.maximum(t0, b0), np.maximum(t1, b1)
+        d = W[q] - W[p]
+        ln = np.maximum(np.hypot(*d.T), 1e-6)
+        nn = np.column_stack([d[:, 1] / ln, np.zeros(len(p)), -d[:, 0] / ln])
+        P, Q = W[p] - org, W[q] - org
+        quad = np.stack([np.column_stack(c) for c in ((P[:, 0], b0, P[:, 1]), (Q[:, 0], b1, Q[:, 1]), (Q[:, 0], t1, Q[:, 1]), (P[:, 0], t0, P[:, 1]))], 1)
+        ix = (np.arange(len(p))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+        meshes.append(dict(name="retaining", material="structure", position=quad.reshape(-1, 3), normal=np.repeat(nn, 4, 0), index=ix))
 
 
 def curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org):

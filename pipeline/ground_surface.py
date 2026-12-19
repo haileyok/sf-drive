@@ -1,6 +1,9 @@
 """The final ground surface: smooth roads, sidewalks and lots that join them without steps.
 
-  python ground_surface.py   # WORK/ground_h_final.npy, public/data/height.bin + height.json
+  python ground_surface.py [levels]   # WORK/ground_h_{final,lower,upper,deck}.npy, public/data/height.bin + height.json
+
+The four differ near the places in ground_levels.py only: final has the lower street inside the zones and the upper
+ground outside, lower and upper continue each across the walls, deck is the upper street with its bridges.
 
 H is the *road level* everywhere: the true surface is H on roads and water and H + CURB_H on everything
 that stands behind a kerb. It is continuous across the kerb line, so kerbs are always CURB_H high.
@@ -96,24 +99,25 @@ def _init():
     _g["c"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
 
 
-def _chunk(job):
-    k0, i0 = job
-    a, b = max(k0 - PADC, 0), min(k0 + CH + PADC, NZ)
-    c, d = max(i0 - PADC, 0), min(i0 + CH + PADC, NX)
-    h = np.array(_g["h"][a:b, c:d], float)
-    cls = np.array(_g["c"][a:b, c:d])
+def smooth(h, cls, valid=None):
+    """The road-level surface of one window. Cells that are not valid belong to another level and count for nothing."""
     road, walk, water, rough = cls == 1, cls == 2, cls == 6, cls == 5
-    out = np.array(h)
+    if valid is None:
+        soft = gaussian_filter(h, 1.2)
+        ok_ = np.ones(h.shape)
+    else:
+        ok_ = valid.astype(float)
+        m = gaussian_filter(ok_, 1.2)
+        soft, _ = fill_nearest(gaussian_filter(np.where(valid, h, 0), 1.2) / np.maximum(m, 1e-9), m > 0.02)
     # lots, yards, parks: light smoothing; rock keeps its detail
-    soft = gaussian_filter(h, 1.2)
     out = np.where(rough, h, soft) - CURB_H
     if walk.any():
         # the kerb itself and building fronts blur into the first cells, so give them less weight
-        w = np.where(walk, np.where(binary_erosion(walk), 1.0, 0.25), 0.0)
+        w = np.where(walk, np.where(binary_erosion(walk), 1.0, 0.25), 0.0) * ok_
         v, m = fit(h, w, S_WALK, 0.08)
         out = np.where(walk, np.where(m > 0.01, v - CURB_H, out), out)
     if road.any():
-        w = np.where(road, np.where(binary_erosion(road), 1.0, 0.1), 0.0)
+        w = np.where(road, np.where(binary_erosion(road), 1.0, 0.1), 0.0) * ok_
         v, m = fit(h, w, S_ROAD, 0.05)
         ok = road & (m > 1e-4)
         # carry the road level across the kerb and fade into the block's own height
@@ -121,8 +125,94 @@ def _chunk(job):
         ext = np.where(m > 0.05, np.where(np.abs(v - near) < 0.08 * np.maximum(dist, 1), v, near), near)
         t = np.exp(-(np.maximum(dist - 0.7, 0) / 2.2) ** 2)
         out = np.where(road, np.where(ok, v, out), out * (1 - t) + ext * t)
-    out = np.where(water, 0.0, out)
+    if valid is not None:
+        # do not trust the fits further than a step beyond their data
+        out, _ = fill_nearest(out, distance_transform_edt(~valid) <= 2.0)
+    return np.where(water, 0.0, out)
+
+
+def _chunk(job):
+    k0, i0 = job
+    a, b = max(k0 - PADC, 0), min(k0 + CH + PADC, NZ)
+    c, d = max(i0 - PADC, 0), min(i0 + CH + PADC, NX)
+    out = smooth(np.array(_g["h"][a:b, c:d], float), np.array(_g["c"][a:b, c:d]))
     return k0, i0, out[k0 - a:k0 - a + CH, i0 - c:i0 - c + CH].astype(np.float32)
+
+
+def levels(H):
+    """Second fits around the places with two levels, full size: dict of
+    final (the lower street inside the zones, the upper ground elsewhere), lower, upper and deck (bridges included)."""
+    import shapely
+
+    import ground_levels as gl
+
+    h0, c0 = np.load(WORK / "ground_h.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    deck = np.load(WORK / "deck.npy", mmap_mode="r")
+    R = {k: H.copy() for k in ("final", "lower", "upper", "deck")}
+    P = PADC + 4
+    line = shapely.LineString
+    for b, names in gl.windows():
+        i0, k0, i1, k1 = int(b[0] - X0), int(b[1] - Z0), int(b[2] - X0) + 1, int(b[3] - Z0) + 1
+        i1, k1 = min(i1, NX), min(k1, NZ)
+        sl = np.s_[max(k0 - P, 0):min(k1 + P, NZ), max(i0 - P, 0):min(i1 + P, NX)]
+        zz, xx = np.mgrid[sl]
+        x, z = (xx + X0).ravel(), (zz + Z0).ravel()
+
+        def inside(g):
+            return shapely.contains_xy(g, x, z).reshape(xx.shape)
+
+        h, c, dk = np.array(h0[sl], float), np.array(c0[sl]), np.array(deck[sl], float)
+        W = [w for n in names for w in gl.walls(n)]
+        near = shapely.unary_union([w.buffer(1.0) for w in W] + [w.buffer(2.5) for n in names for w in gl.walls(n, "p")])
+        above = inside(shapely.unary_union([gl.one_side(w, gl.REACH, False) for w in W] + [near]))
+        below = inside(shapely.unary_union([gl.one_side(w, gl.REACH, True) for w in W] + [near] +
+                                          [gl.one_side(w, gl.PORTAL.get(n, 4.0), False) for n in names for w in gl.walls(n, "p")]))
+        zone = shapely.unary_union([gl.zone_poly(n) for n in names])
+        inz, near = inside(zone), inside(near)
+        decks = [(n, d) for n, d in gl.DECKS.items() if d["zone"] in names]
+        # the lower level: what lies under a bridge is street, unless it is water. The survey has no points there and
+        # slopes up to the bridge's ends, so those cells say nothing
+        cl, bad = c.copy(), np.zeros(c.shape, bool)
+        for n in names:
+            for kind, g in gl.UNDER.get(n, []):
+                g = gl.zone_poly(n) if g is None else gl.deck_poly(n) if g == "deck" else g
+                m = inside(g.intersection(gl.zone_poly(n)))
+                cl[m] = np.where((cl[m] == 6) | (kind == "water"), 6, 1 if kind == "road" else 2)
+        for n, d in decks:
+            bad |= inside(gl.deck_poly(n).intersection(shapely.unary_union([w.buffer(gl.SMEAR) for w in gl.walls(d["zone"])])))
+        L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad)
+        # nor does it know exactly where the bridges end
+        ends = shapely.unary_union([w.intersection(gl.deck_poly(n).buffer(1.5)) for n, d in decks for w in gl.walls(d["zone"])]).buffer(3.5)
+        below |= inside(ends)
+        # the upper level, without and with the bridges
+        A = smooth(h, c, ~below)
+        cu, hu, valid, band = c.copy(), h.copy(), ~below, np.zeros(c.shape, bool)
+        for n, d in decks:
+            Z = gl.zone_poly(d["zone"]).buffer(1.0)
+            band |= inside(shapely.unary_union([gl.one_side(line(d["left"]).intersection(Z), gl.REACH, True),
+                                                gl.one_side(line(d["right"]).intersection(Z), gl.REACH, False)]))
+        for n, d in decks:
+            m = inside(gl.deck_strip(n)) & (inz | near)
+            band &= ~m
+            got = m & np.isfinite(dk)
+            hu[got] = dk[got]
+            valid[m] = got[m]
+            cu[m] = 1
+        cu[(band | inz) & (cu == 6)] = 0
+        D = smooth(hu, cu, valid & ~band)
+        core = np.s_[k0 - sl[0].start:k1 - sl[0].start, i0 - sl[1].start:i1 - sl[1].start]
+        full = np.s_[k0:k1, i0:i1]
+        up = np.where(band, A, D)
+        for k, v in dict(final=np.where(inz, L, up), lower=np.where(inz | above | bad, L, up), upper=up, deck=D).items():
+            R[k][full] = v[core]
+        far = ~inside(zone.buffer(REACH_FAR))
+        far = far[core]
+        dif = np.abs(up[core] - H[full])[far]
+        print(f"levels {'+'.join(names)}: {inz.sum()} cells below, {dif.max() if dif.size else 0:.3f} m change outside")
+    return R
+
+
+REACH_FAR = 28
 
 
 def class0():
@@ -179,12 +269,22 @@ def main():
     with Pool(PROCS, _init) as p:
         for k0, i0, v in p.imap_unordered(_chunk, jobs):
             H[k0:k0 + v.shape[0], i0:i0 + v.shape[1]] = v
-    assert np.isfinite(H).all()
-    tmp = WORK / "ground_h_final.tmp.npy"
-    np.save(tmp, H)
-    tmp.replace(WORK / "ground_h_final.npy")
-    write_height_bin(H)
+    np.save(WORK / "ground_h_base.npy", H)
+    finish(H)
+
+
+def finish(H):
+    for k, a in levels(H).items():
+        assert np.isfinite(a).all()
+        tmp = WORK / f"ground_h_{k}.tmp.npy"
+        np.save(tmp, a)
+        tmp.replace(WORK / f"ground_h_{k}.npy")
+        if k == "final":
+            write_height_bin(a)
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["levels"]:
+        finish(np.load(WORK / "ground_h_base.npy"))
+    else:
+        main()

@@ -4,6 +4,8 @@
 
 WORK/surfaces.pkl: dict
   faces   list of (tile_i, tile_j, polygon in world x/z, class name, side index or -1, block index or -1)
+  level   per face: 1 where it is the lower of two streets (ground_levels.py), else 0
+  decks   faces of the bridges above those, same tuples
   sides   list of (ox, oz, dx, dz): kerb frame, d along the kerb, block on the left of d
   rings   list of kerb rings (LinearRing, block on the left), index = block index
 Class names: road, curbtop, sidewalk, brick, median, lot, grass, dirt, rock, path, pitch, water.
@@ -20,6 +22,7 @@ import shapely
 from PIL import Image
 from shapely.geometry import LineString, Polygon, box
 
+import ground_levels as gl
 from common import CORE, I0, I1, J0, J1, OUT, TILE, WORK
 from ground_curbs import buildings, centerlines, clean, parcels, parts
 from ground_osm import load as load_osm
@@ -293,6 +296,19 @@ def build():
     solid = clean(solid, 0.1)
     islands = parts(clean(shapely.unary_union(sel.get("island", [])).difference(solid), 0.08))
     water = shapely.unary_union(sel.get("water", []))
+    # where one street runs above another, the kerb map shows the upper one: say what is below
+    under_path = []
+    for n, lst in gl.UNDER.items():
+        done = shapely.Polygon()
+        for kind, g in lst:
+            g = (gl.zone_poly(n) if g is None else gl.deck_poly(n) if g == "deck" else g).intersection(gl.zone_poly(n)).difference(done)
+            done = done.union(g)
+            medians = [p for p in islands if p.intersection(g).area > 0.9 * p.area] if kind == "road" else []
+            solid = solid.union(g) if kind in ("sidewalk", "path") else solid.difference(g)
+            islands = [q for p in islands if not any(p is m for m in medians) for q in parts(p.difference(g))] + medians
+            water = water.union(g) if kind == "water" else water.difference(g)
+            if kind == "path":
+                under_path.append(g)
     road = dom.difference(shapely.unary_union([solid, water] + islands))
     road_b = road.buffer(0.02)
     blocks = []
@@ -315,6 +331,7 @@ def build():
     _g["blocks"] = bl
     ov = overlays()
     ov["rock"] += [(p, {}) for p in rock_polys()]
+    ov["path"] += [(p, {}) for p in under_path]
     _g["ov"] = {}
     for c in PRIO:
         geo = [q for g, _ in ov[c] for q in parts(g.simplify(0.12))]
@@ -326,7 +343,7 @@ def build():
     _g["green"] = green_test()
     mk = shapely.unary_union([g for g, t in centerlines() if (t["streetname"] or "").strip() == "MARKET ST"])
     # red brick: Steuart Street to Octavia Boulevard
-    _g["brick"] = mk.intersection(box(-560, -760, 2400, 2400)).buffer(18.9)
+    _g["brick"] = mk.intersection(box(-560, -760, 2400, 2400)).buffer(18.9).union(Polygon([(640, 640), (640, 702), (742, 716), (742, 660)]))
     t = []
     with Pool(PROCS) as pool:
         res = pool.map(_block, range(len(bl)), chunksize=8)
@@ -339,10 +356,14 @@ def build():
     # one arrangement for all, with the tile grid in it
     grid = [LineString([(i * TILE, CORE[1] - 20), (i * TILE, CORE[3] + 20)]) for i in range(I0, I1 + 1)] + \
            [LineString([(CORE[0] - 20, j * TILE), (CORE[2] + 20, j * TILE)]) for j in range(J0, J1 + 1)]
-    lines = [p.boundary for p, *_ in items] + [water.boundary.intersection(dom)] + grid
-    u = shapely.unary_union(shapely.set_precision(np.array(lines, dtype=object), G), grid_size=G)
-    fc = [f for f in parts(shapely.polygonize(parts(u, "LineString"))) if core.contains(f.representative_point())]
-    rep = shapely.point_on_surface(np.array(fc, dtype=object))
+
+    def arrange(lines):
+        u = shapely.unary_union(shapely.set_precision(np.array(lines + grid, dtype=object), G), grid_size=G)
+        fc = [f for f in parts(shapely.polygonize(parts(u, "LineString"))) if core.contains(f.representative_point())]
+        return u, fc, shapely.point_on_surface(np.array(fc, dtype=object))
+
+    zones = gl.zones_union()
+    u, fc, rep = arrange([p.boundary for p, *_ in items] + [water.boundary.intersection(dom)] + [gl.zone_poly(n).boundary for n in gl.ZONES])
     st = shapely.STRtree([p for p, *_ in items])
     a, b = st.query(rep, predicate="intersects")
     owner = np.full(len(fc), -1)
@@ -363,7 +384,20 @@ def build():
         out.append((int(np.floor(rep[i].x / TILE)), int(np.floor(rep[i].y / TILE)), f, c, s, k))
     print(f"faces owned twice: {dbl}, tiny: {small}; area sum / core = {sum(f.area for f in fc) / core.area:.6f}")
     rings = [b[0] for b in bl]
-    pickle.dump(dict(faces=out, sides=np.array(sides), blocks=rings), open(WORK / "surfaces.pkl", "wb"))
+    level = shapely.contains(zones, rep).astype(np.uint8)
+    # the bridges' own tops
+    ditems = []
+    for n in gl.DECKS:
+        fs, sd = gl.deck_faces(n)
+        for k in range(len(sd)):
+            rings.append(max(parts(shapely.unary_union([p for p, _, q in fs if q == k]).buffer(0.01)), key=lambda p: p.area))
+        ditems += [(p, c, len(sides) + k if k >= 0 else -1, len(rings) - len(sd) + k if k >= 0 else -1) for p, c, k in fs]
+        sides += sd
+    _, dfc, drep = arrange([p.boundary for p, *_ in ditems])
+    a, b = shapely.STRtree([p for p, *_ in ditems]).query(drep, predicate="intersects")
+    decks = [(int(np.floor(drep[i].x / TILE)), int(np.floor(drep[i].y / TILE)), dfc[i], *ditems[k][1:]) for i, k in dict(zip(a, b)).items()]
+    print(f"{level.sum()} faces on a lower level, {len(decks)} on bridges")
+    pickle.dump(dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings), open(WORK / "surfaces.pkl", "wb"))
     roads = shapely.unary_union([f for _, _, f, c, _, _ in out if c == "road"])
     pickle.dump(parts(roads), open(WORK / "road_polygons.pkl", "wb"))
     raster(out)

@@ -39,6 +39,14 @@ PATCHES = [
     [(2330.0, 90.0), (2330.0, -85.0)],                                     # and its far side, outside the core
     [(692.4, -510.3), (681.5, -497.5)],                                    # ramp mouth at 9th & Bryant
     [(492.5, -1005.9), (530.0, -1005.0), (588.0, -1000.0), (656.5, -994.8)],   # under the freeway, 11th & Division
+    [(669.3, 684.5), (666.4, 700.6)],                                      # Hallidie Plaza's brick paving: Cyril Magnin side,
+    [(725.6, 710.4), (737.6, 712.6)],                                      # Powell Street's end,
+    [(733.9, 689.0), (741.8, 709.4)],                                      # and Market Street's side of the turntable
+]
+
+# Ground that is no street although the kerb map leaves it open.
+SOLID = [
+    [(-167.0, 2015.5), (-151.9, 2020.6), (-116.3, 2026.9), (-113.8, 2010.0), (-150.6, 2002.5), (-164.0, 1998.0)],   # over Broadway's tunnel
 ]
 
 
@@ -46,6 +54,9 @@ PATCHES = [
 FORCE = [
     ((2262.0, -50.0), "block"),                                            # ballpark plaza, no parcel there
     ((2192.0, -828.0), "block"),                                           # Koret quad, Mission Bay
+    ((700.0, 698.0), "block"),                                             # Hallidie Plaza
+    ((-140.0, 2015.0), "block"),                                           # the garden over Broadway's tunnel
+    ((-1492.0, 660.0), "road"), ((-1494.0, 671.0), "road"),                # Fillmore's bridge over Geary: see ground_levels.py
 ]
 
 
@@ -220,6 +231,21 @@ def fallback_road(par_u, land, ways):
     return shapely.unary_union(keep)
 
 
+def freeways(ways):
+    """Freeways and ramps where they run on the ground: the lanes and shoulders as one shape."""
+    out = []
+    for g, t in ways:
+        if t.get("highway") not in ("motorway", "motorway_link") or t.get("bridge", "no") != "no" or t.get("tunnel") == "yes":
+            continue
+        try:
+            n = int(t.get("lanes", ""))
+        except ValueError:
+            n = 4 if t["highway"] == "motorway" else 1
+        out.append(g.buffer(n * 3.65 / 2 + (2.6 if t["highway"] == "motorway" else 1.9), cap_style="flat", quad_segs=3))
+    u = shapely.unary_union(out).buffer(3.0, join_style="mitre", mitre_limit=2).buffer(-3.0, join_style="mitre", mitre_limit=2)
+    return u.buffer(-0.5).buffer(0.5, quad_segs=2).simplify(0.12)
+
+
 def classify(faces, land, isl, par_u):
     from ground_surface import rasterize
 
@@ -227,7 +253,7 @@ def classify(faces, land, isl, par_u):
     par = rasterize(parts(par_u)) > 0
     n = np.bincount(ids.ravel(), minlength=len(faces) + 1)[1:]
     npar = np.bincount(ids[par], minlength=len(faces) + 1)[1:]
-    cl = [g for g, t in centerlines() if t["layer"] in ("STREETS", "PRIVATE", "FREEWAYS")]
+    cl = [g for g, t in centerlines() if t["layer"] in ("STREETS", "PRIVATE")]
     osm = [g for g, t in load_osm()[0] if t.get("highway") in DRIVE and t.get("tunnel") != "yes" and t.get("bridge") != "yes"]
     pts = np.concatenate([sample_lines(cl, 2.0), sample_lines(osm, 2.0)])
     st = shapely.STRtree(faces)
@@ -295,11 +321,19 @@ def build():
     pn = shapely.unary_union([pn] + [q.buffer(9) for q in hits])
     fb_lines = [q for p in fb_lines for q in parts(p.difference(pn), "LineString") if q.length > 8]
     ls2, n2 = close_ends(ls + fb_lines, [6, 9], 9.0)
+    fw = freeways(ways).intersection(DOM)
+    # kerbs end where a freeway begins; a little inside it, so that the lines surely cross and the rings stay closed
+    fwi = fw.buffer(-0.06)
+    ls2 = [q for p in ls2 for q in parts(p.difference(fwi), "LineString")] + parts(fw.boundary, "LineString") \
+        + [shapely.LinearRing(p) for p in SOLID]
     ls2 = parts(union_lines(ls2 + [DOM.exterior] + parts(land.boundary.intersection(DOM), "LineString")), "LineString")
     faces = [f for f in parts(shapely.polygonize(ls2))]
     print(f"curbs: {len(ring_lines)} lines, {n1} joins, {len(fb_lines)} fallback lines, {n2} joins, {len(faces)} faces")
 
     lab = classify(faces, land, isl, par_u)
+    shapely.prepare(fw)
+    on = shapely.contains(fw, shapely.point_on_surface(np.array(faces, dtype=object)))
+    lab = ["road" if o and l != "water" else l for l, o in zip(lab, on)]
     out = dict(faces=faces, label=np.array(lab), land=land, fb=fb, fb_lines=fb_lines, lines=ls2, loose=loose_ends(union_lines(ls2))[1])
     pickle.dump(out, open(WORK / "ground_faces.pkl", "wb"))
     return out
