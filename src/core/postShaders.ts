@@ -1,0 +1,246 @@
+/** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
+
+const VIEW = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+varying vec2 vUV;
+uniform vec4 proj;   // m00, m11, m22, m32 of the projection without jitter
+uniform vec4 size;   // width, height, 1 / width, 1 / height
+uniform vec2 jitter; // offset of this frame in NDC
+float toZ(float d) { return proj.w / (d - proj.z); }
+vec3 viewAt(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0 - jitter) / proj.xy * z, z); }
+`;
+
+/** Horizon-based ambient occlusion (r) and short shadows towards the sun (g); b = view depth for the blur. */
+export const AO = VIEW + /* glsl */ `
+uniform sampler2D depthMap;
+uniform vec4 sun;
+uniform vec2 noise;
+uniform vec2 use;
+const float PI = 3.14159265;
+float depthAt(vec2 uv) { return texture2DLodEXT(depthMap, uv, 0.0).r; }
+vec3 P(vec2 uv) { return viewAt(uv, toZ(max(depthAt(uv), 1e-7))); }
+float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+void main() {
+  float d = depthAt(vUV);
+  if (d <= 1e-6) { gl_FragColor = vec4(1.0, 1.0, 60000.0, 1.0); return; }
+  vec3 p = viewAt(vUV, toZ(d));
+  vec2 px = size.zw;
+  // the flatter neighbour on each axis belongs to the same surface
+  vec3 l = p - P(vUV - vec2(px.x, 0.0)), r = P(vUV + vec2(px.x, 0.0)) - p;
+  vec3 b = p - P(vUV - vec2(0.0, px.y)), t = P(vUV + vec2(0.0, px.y)) - p;
+  vec3 dx = abs(l.z) < abs(r.z) ? l : r, dy = abs(b.z) < abs(t.z) ? b : t;
+  vec3 n = normalize(cross(dy, dx));
+  vec3 v = normalize(-p);
+  if (dot(n, v) < 0.0) n = -n;
+  float n1 = ign(gl_FragCoord.xy, noise.x), n2 = ign(gl_FragCoord.yx + 37.0, noise.x + 11.0);
+  float ao = 1.0;
+  if (use.x > 0.5) {
+    const float R = 2.4;
+    float reach = min(R * proj.y * 0.5 / p.z, 0.22); // in units of the picture's height
+    float sum = 0.0;
+    if (reach * size.y > 1.5) {
+      for (int s = 0; s < 3; s++) {
+        float phi = (float(s) + n1) * PI / 3.0;
+        vec2 o = vec2(cos(phi), sin(phi));
+        vec3 dir = vec3(o, 0.0), ortho = dir - dot(dir, v) * v, axis = normalize(cross(dir, v));
+        vec3 pn = n - axis * dot(n, axis);
+        float pl = length(pn), cn = clamp(dot(pn, v) / max(pl, 1e-4), 0.0, 1.0);
+        float g = sign(dot(ortho, pn)) * acos(cn);
+        for (int k = 0; k < 2; k++) {
+          float side = k == 0 ? -1.0 : 1.0;
+          float low = cos(g + side * PI * 0.5), hc = low;
+          for (int j = 0; j < 5; j++) {
+            float q = (float(j) + n2) / 5.0;
+            q = q * q + 1.3 / (reach * size.y);
+            vec2 uv = vUV + side * o * q * reach * vec2(size.y * size.z, 1.0);
+            vec3 e = P(uv) - p;
+            float len = length(e);
+            float w = clamp(1.6 - 1.6 * len / R, 0.0, 1.0);
+            hc = max(hc, mix(low, dot(e / max(len, 1e-4), v), w));
+          }
+          float h = g + clamp(side * acos(clamp(hc, -1.0, 1.0)) - g, -PI * 0.5, PI * 0.5);
+          sum += pl * (cn + 2.0 * h * sin(g) - cos(2.0 * h - g)) * 0.25;
+        }
+      }
+      ao = clamp(sum / 3.0, 0.03, 1.0);
+      ao = pow(ao, 1.15);
+      ao = mix(ao, 1.0, smoothstep(250.0, 600.0, p.z));
+    }
+  }
+  float lit = 1.0;
+  if (use.y > 0.5 && sun.w > 0.5 && dot(n, sun.xyz) > 0.0 && p.z < 90.0) {
+    float len = clamp(p.z * 0.022, 0.12, 0.8);
+    vec3 at = p + n * (0.004 + p.z * 0.0012);
+    for (int j = 0; j < 14; j++) {
+      vec3 q = at + sun.xyz * len * (float(j) + n2) / 14.0;
+      if (q.z < 0.1) break;
+      vec2 uv = (q.xy * proj.xy / q.z + jitter) * 0.5 + 0.5;
+      if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+      float gap = q.z - toZ(max(depthAt(uv), 1e-7));
+      if (gap > 0.004 + p.z * 0.0006 && gap < 0.12 + len * 0.35) { lit = 0.0; break; }
+    }
+    lit = mix(lit, 1.0, smoothstep(55.0, 90.0, p.z));
+  }
+  gl_FragColor = vec4(ao, lit, p.z, 1.0);
+}`;
+
+export const AO_BLUR = VIEW + /* glsl */ `
+uniform sampler2D aoMap; uniform sampler2D depthMap;
+void main() {
+  vec4 c = texture2D(aoMap, vUV);
+  vec2 sum = c.rg; float w = 1.0, z = c.b;
+  float dz = max(fwidth(z), z * 0.0015);
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    if (i == 0 && j == 0) continue;
+    vec2 o = vec2(float(i), float(j));
+    vec4 s = texture2D(aoMap, vUV + o * size.zw);
+    float k = exp(-dot(o, o) * 0.22) * exp(-abs(s.b - z) / (dz * (1.0 + length(o)) + 0.004));
+    sum += s.rg * k; w += k;
+  }
+  gl_FragColor = vec4(sum / w, z, 1.0);
+}`;
+
+/** Alpha of the scene = share of ambient light: occlusion takes that part, contact shadows take the rest. */
+export const APPLY = /* glsl */ `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D sceneMap; uniform sampler2D aoMap;
+void main() {
+  vec4 c = texture2D(sceneMap, vUV); vec3 a = texture2D(aoMap, vUV).rgb;
+  float amb = clamp(c.a, 0.0, 1.0);
+  // light that bounces between nearby surfaces keeps corners of bright walls from going black
+  vec3 hue = clamp(c.rgb / max(max(c.r, max(c.g, c.b)), 1e-4), 0.0, 1.0) * 0.55;
+  vec3 ao = max(vec3(a.r), ((a.r * (2.0404 * hue - 0.3324) + (-4.7951 * hue + 0.6417)) * a.r + (2.7552 * hue + 0.6903)) * a.r);
+  float direct = a.b > 50000.0 ? 0.0 : 1.0 - amb;
+  vec3 k = 1.0 - amb * (1.0 - clamp(ao, 0.0, 1.0)) - direct * (1.0 - a.g) * 0.85;
+  gl_FragColor = vec4(min(max(c.rgb, 0.0) * k, vec3(500.0)), 1.0);
+}`;
+
+export const TAA = VIEW + /* glsl */ `
+uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap;
+uniform mat4 invRotProj; uniform mat4 prevRotProj;
+uniform vec3 moved; uniform float blend;
+vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
+vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
+vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 2e-3); }
+vec3 bicubic(vec2 uv) {
+  vec2 p = uv * size.xy, c = floor(p - 0.5) + 0.5, f = p - c, f2 = f * f, f3 = f2 * f;
+  vec2 w0 = -0.5 * f3 + f2 - 0.5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1.0, w3 = 0.5 * f3 - 0.5 * f2, w2 = 1.0 - w0 - w1 - w3;
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) * size.zw, t3 = (c + 2.0) * size.zw, t12 = (c + w2 / w12) * size.zw;
+  vec4 s = vec4(0.0);
+  s += vec4(texture2D(historyMap, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y;
+  s += vec4(texture2D(historyMap, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y;
+  s += vec4(texture2D(historyMap, t12).rgb, 1.0) * w12.x * w12.y;
+  s += vec4(texture2D(historyMap, vec2(t3.x, t12.y)).rgb, 1.0) * w3.x * w12.y;
+  s += vec4(texture2D(historyMap, vec2(t12.x, t3.y)).rgb, 1.0) * w12.x * w3.y;
+  return max(s.rgb / s.a, 0.0);
+}
+void main() {
+  vec2 off = jitter * 0.5 * size.xy; // this frame's samples sit here, in pixels
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9);
+  float ws = 0.0, near = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 o = vec2(float(i), float(j)), uv = vUV + o * size.zw;
+    vec3 c = toY(squash(texture2D(sceneMap, uv).rgb));
+    near = max(near, texture2D(depthMap, uv).r);
+    m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c);
+    vec2 q = o - off; float w = exp(-2.3 * dot(q, q));
+    sum += c * w; ws += w;
+  }
+  vec3 cur = sum / ws;
+  if (blend > 0.99) { gl_FragColor = vec4(unsquash(max(toRgb(cur), 0.0)), 1.0); return; }
+  // where was this point in the last frame?
+  vec2 ndc = vUV * 2.0 - 1.0;
+  vec4 far = invRotProj * vec4(ndc, proj.z + proj.w, 1.0); // a point one metre deep
+  vec3 ray = far.xyz / far.w;
+  vec4 old = near <= 1e-6 ? prevRotProj * vec4(ray * 50000.0, 1.0) : prevRotProj * vec4(ray * toZ(near) + moved, 1.0);
+  vec2 was = old.xy / old.w * 0.5 + 0.5;
+  float a = blend;
+  if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
+  vec3 h = toY(squash(bicubic(was)));
+  m1 /= 9.0;
+  vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
+  float speed = length((was - vUV) * size.xy);
+  vec3 ext = sd * mix(1.9, 1.1, clamp(speed * 0.2, 0.0, 1.0)) + 0.002;
+  vec3 c0 = max(m1 - ext, lo - 0.002), c1 = min(m1 + ext, hi + 0.002);
+  // pull the old colour towards the middle of what's here now, not just to the nearest limit
+  vec3 mid = 0.5 * (c0 + c1), e = 0.5 * (c1 - c0) + 1e-5, d = h - mid, u = abs(d / e);
+  float k = max(u.x, max(u.y, u.z));
+  if (k > 1.0) h = mid + d / k;
+  a = max(a, clamp(speed * 0.004, 0.0, 0.12));
+  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), 1.0);
+}`;
+
+export const DOWN = /* glsl */ `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D src; uniform vec2 texel; uniform float first;
+vec4 tap(float x, float y) {
+  vec3 c = texture2D(src, vUV + vec2(x, y) * texel).rgb;
+  float w = first > 0.5 ? 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.25) : 1.0;
+  return vec4(c, 1.0) * w;
+}
+void main() {
+  vec4 s = 0.125 * (tap(-1.0, -1.0) + tap(1.0, -1.0) + tap(-1.0, 1.0) + tap(1.0, 1.0));
+  s += 0.125 * tap(0.0, 0.0);
+  s += 0.0625 * (tap(0.0, -2.0) + tap(-2.0, 0.0) + tap(2.0, 0.0) + tap(0.0, 2.0));
+  s += 0.03125 * (tap(-2.0, -2.0) + tap(2.0, -2.0) + tap(-2.0, 2.0) + tap(2.0, 2.0));
+  gl_FragColor = vec4(s.rgb / max(s.a, 1e-4), 1.0);
+}`;
+
+export const UP = /* glsl */ `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D src; uniform vec2 texel; uniform float amount;
+void main() {
+  vec3 s = texture2D(src, vUV).rgb * 4.0;
+  s += (texture2D(src, vUV + vec2(texel.x, 0.0)).rgb + texture2D(src, vUV - vec2(texel.x, 0.0)).rgb + texture2D(src, vUV + vec2(0.0, texel.y)).rgb + texture2D(src, vUV - vec2(0.0, texel.y)).rgb) * 2.0;
+  s += texture2D(src, vUV + texel).rgb + texture2D(src, vUV - texel).rgb + texture2D(src, vUV + vec2(texel.x, -texel.y)).rgb + texture2D(src, vUV + vec2(-texel.x, texel.y)).rgb;
+  gl_FragColor = vec4(s / 16.0 * amount, 1.0);
+}`;
+
+/** Exposure, glare, a film-like curve (AgX), light sharpening, grain. */
+export const FINAL = /* glsl */ `
+precision highp float;
+varying vec2 vUV;
+uniform sampler2D sceneMap; uniform sampler2D bloomMap;
+uniform vec4 size; uniform float exposure; uniform float glare; uniform float seed; uniform float night;
+vec3 agx(vec3 c) {
+  // AgX by Troy Sobotka; polynomial fit by Benjamin Wrensch (MIT)
+  const mat3 IN = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+  const mat3 OUT = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438, -0.0980208811401368, 1.15190312990417, -0.0980434501171241, -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+  c = IN * c;
+  c = clamp((log2(max(c, 1e-10)) + 12.47393) / 16.5, 0.0, 1.0);
+  vec3 x2 = c * c, x4 = x2 * x2;
+  c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;
+  // the curve alone is a flat negative; a print has more contrast and colour
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = pow(max(c, 0.0), vec3(1.22));
+  c = l + (c - l) * 1.0;
+  float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(l2 + (c - l2) * 1.22, 0.0);
+  c = OUT * c;
+  return clamp(c, 0.0, 1.0); // already encoded for the display
+}
+vec3 at(vec2 o) { return max(texture2D(sceneMap, vUV + o * size.zw).rgb, 0.0); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main() {
+  vec3 c = at(vec2(0.0));
+  // sharpen what the averaging of frames softened, on brightness only and never beyond the neighbours
+  vec3 a = at(vec2(0.0, -1.0)), b = at(vec2(-1.0, 0.0)), d = at(vec2(1.0, 0.0)), e = at(vec2(0.0, 1.0));
+  vec3 L = vec3(0.2126, 0.7152, 0.0722);
+  float l = dot(c, L), la = dot(a, L), lb = dot(b, L), ld = dot(d, L), le = dot(e, L);
+  float lo = min(l, min(min(la, lb), min(ld, le))), hi = max(l, max(max(la, lb), max(ld, le)));
+  float s = clamp(l + (l - 0.25 * (la + lb + ld + le)) * 0.55, lo, hi);
+  c *= s / max(l, 1e-5);
+  vec3 g = texture2D(bloomMap, vUV).rgb / 4.0;
+  c = mix(c, g, glare);
+  vec2 q = (vUV - 0.5) * vec2(size.x * size.w, 1.0);
+  c *= 1.0 / pow(1.0 + dot(q, q) * 0.16, 2.0); // a lens lets less light into the corners
+  c = agx(c * exposure);
+  float n = hash(gl_FragCoord.xy + seed * 113.0) + hash(gl_FragCoord.yx + seed * 71.0 + 19.0) - 1.0;
+  c += n * mix(0.006, 0.011, night) * (1.0 - 0.6 * dot(c, L)) + (hash(gl_FragCoord.xy + 7.0) - 0.5) / 255.0;
+  gl_FragColor = vec4(c, 1.0);
+}`;

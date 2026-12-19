@@ -1,8 +1,8 @@
 import { EffectRenderer, EffectWrapper } from "@babylonjs/core/Materials/effectRenderer";
 import { Constants } from "@babylonjs/core/Engines/constants";
-import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { RenderTargetWrapper } from "@babylonjs/core/Engines/renderTargetWrapper";
+import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture";
 import type { Scene } from "@babylonjs/core/scene";
 
 const W = 48, H = 27;
@@ -20,7 +20,7 @@ export class LightMeter {
   private busy = false;
   private frame = 0;
 
-  constructor(scene: Scene, private readonly camera: Camera) {
+  constructor(scene: Scene, private readonly source: () => InternalTexture | null) {
     const engine = scene.getEngine() as Engine;
     this.renderer = new EffectRenderer(engine);
     this.rt = engine.createRenderTargetTexture({ width: W, height: H }, {
@@ -40,13 +40,13 @@ export class LightMeter {
           gl_FragColor = vec4(s / 16.0);
         }`,
     });
-    scene.onAfterRenderCameraObservable.add(() => this.measure(engine));
+    scene.onAfterRenderObservable.add(() => this.measure(engine));
     for (let i = 0; i < W * H; i++) this.sorted.push({ l: 0, w: 0 });
   }
 
   private measure(engine: Engine): void {
     if (this.busy || ++this.frame % 4) return;
-    const src = this.camera._getFirstPostProcess()?.inputTexture?.texture;
+    const src = this.source();
     if (!src || !this.fx.effect.isReady()) return;
     this.fx.onApplyObservable.clear();
     this.fx.onApplyObservable.addOnce(() => {

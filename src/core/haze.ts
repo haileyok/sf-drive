@@ -84,7 +84,22 @@ export class HazePlugin extends MaterialPluginBase {
     return {
       ...lamps,
       CUSTOM_FRAGMENT_DEFINITIONS: `uniform sampler2D hazeLut;\n${this.lamps ? CITY_LIGHT_GLSL : ""}\n${HAZE_GLSL}`,
-      CUSTOM_FRAGMENT_BEFORE_FOG: "finalColor.rgb = applyHaze(finalColor.rgb, vEyePosition.xyz, vPositionW, hazeLut, hazeLight, hazeAir, hazeGlow);",
+      // Alpha carries the share of light that isn't straight from the sun, for the occlusion pass (post.ts).
+      CUSTOM_FRAGMENT_BEFORE_FOG: /* glsl */ `
+        vec3 hz_before = finalColor.rgb;
+        finalColor.rgb = applyHaze(finalColor.rgb, vEyePosition.xyz, vPositionW, hazeLut, hazeLight, hazeAir, hazeGlow);
+        #ifndef ALPHABLEND
+        {
+          const vec3 L = vec3(0.2126, 0.7152, 0.0722);
+          float all = max(dot(hz_before, L), 1e-5), own = dot(finalEmissive, L);
+          #ifdef SPECULARTERM
+          own += dot(finalSpecularScaled, L);
+          #endif
+          own += dot(diffuseBase * surfaceAlbedo, L);
+          float through = clamp(all / max(dot(finalColor.rgb, L), 1e-5), 0.0, 1.0);
+          finalColor.a = clamp(1.0 - own / all, 0.0, 1.0) * through;
+        }
+        #endif`,
     };
   }
 }

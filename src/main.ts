@@ -140,13 +140,13 @@ async function start() {
     let ok = 0;
     while (ok < 12) {
       await frame();
-      ok = world.settled && props.settled && sky.ready && scene.isReady() ? ok + 1 : 0;
+      ok = world.settled && props.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
     }
     // let the light meter see the finished picture, then jump to its exposure
     const seen = post.meter.readings;
     for (let i = 0; i < 90 && post.meter.readings < seen + 2; i++) await frame();
     post.update(0);
-    for (let i = 0; i < 3; i++) await frame();
+    for (let i = 0; i < 40; i++) await frame(); // enough for the averaged frames to settle
     $("load").style.opacity = "0";
     $("load").style.pointerEvents = "none"; // or it would swallow every click and drag
     window.__ready = true;
@@ -158,6 +158,7 @@ async function start() {
     env.update(0);
     sky.update(0);
     post.update(0);
+    post.reset();
     await settle();
   };
   window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads };
