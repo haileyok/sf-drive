@@ -1,4 +1,6 @@
 // Turntable for props: props.html?kinds=hydrant,meter.v0&lod=0&az=30&el=10&dist=6&night=0&gap=2&base=props
+// Trees: lods=0,1,2 (every LOD of each kind side by side), wind=0.15, noplug (without the tree plugin), rows=4 (repeat into depth), step=12,
+// matte (magenta background, no ground; for measuring)
 import { Engine } from "@babylonjs/core/Engines/engine";
 import { Scene } from "@babylonjs/core/scene";
 import { ArcRotateCamera } from "@babylonjs/core/Cameras/arcRotateCamera";
@@ -14,6 +16,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import "@babylonjs/core/Helpers/sceneHelpers";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { loadManifest, loadProps } from "./loader";
+import { setupTree, wind } from "./trees";
 
 const w = window as unknown as Record<string, unknown>;
 const q = new URLSearchParams(location.search);
@@ -56,6 +59,8 @@ gm.metallic = 0; gm.roughness = 0.9;
 ground.material = gm;
 ground.receiveShadows = true;
 
+if (q.has("matte")) { ground.setEnabled(false); scene.clearColor = new Color4(1, 0, 1, 1); } // for tools that measure (with nosky)
+
 const base = `/assets/${q.get("base") ?? "props"}/`;
 const manifest = await loadManifest(base);
 const all = Object.keys(manifest.kinds);
@@ -63,11 +68,15 @@ const want = (q.get("kinds") ?? "").split(",").filter(Boolean);
 const names = want.length ? want.flatMap((k) => all.filter((n) => n === k || n.startsWith(`${k}.`) || (k.endsWith("*") && n.startsWith(k.slice(0, -1))))) : all;
 const props = await loadProps(scene, base, manifest, names);
 const lod = num("lod", 0), gap = num("gap", 0.8);
+const lodList = q.has("lods") ? q.get("lods")!.split(",").map(Number) : [lod];
+const rows = num("rows", 1), rowStep = num("step", 12);
 let x = 0, drawn = 0;
 const heading = (num("heading", 0) * Math.PI) / 180;
 const spots: { name: string; x: number }[] = [];
 const paints = ["#8d1b1b", "#1d2f4f", "#c9ccd0", "#22252a", "#6f7a80", "#e9e9e6", "#3b5a46", "#7f8f9f"].map((h) => Color3.FromHexString(h).toLinearSpace());
-for (const [i, n] of names.entries()) {
+const isTree = /^(tree|palm)_/;
+wind.x = num("wind", 0); wind.flutter = num("wind", 0) * 0.25;
+for (const [i, n] of names.entries()) for (const lod of lodList) {
   const p = props.get(n)!;
   const wd = Math.max(p.entry.size[0], p.entry.size[2] * Math.abs(Math.sin(heading)));
   const px = x + wd / 2;
@@ -78,8 +87,11 @@ for (const [i, n] of names.entries()) {
     const mat = Matrix.Compose(new Vector3(1, 1, 1), Quaternion.RotationYawPitchRoll(heading, 0, 0), new Vector3(px, num("y", 0), 0));
     m.setEnabled(true);
     m.thinInstanceAdd(mat);
-    m.receiveShadows = true;
-    shadows.addShadowCaster(m);
+    for (let r = 1; r < rows; r++) m.thinInstanceAdd(Matrix.Compose(new Vector3(1, 1, 1), Quaternion.RotationYawPitchRoll(heading + r * 2.1, 0, 0), new Vector3(px + (r % 2) * rowStep * 0.4, num("y", 0), -r * rowStep)));
+    if (isTree.test(n)) setupTree(m, !q.has("noplug"));
+    const far = !!m.material?.name.startsWith("impostor"); // far trees carry their shade in the picture
+    m.receiveShadows = !far;
+    if (!far || q.has("farshadow")) shadows.addShadowCaster(m);
     drawn += m.getTotalIndices() / 3;
     const pm = m.material as PBRMaterial;
     if (pm.name === "paint") { const c = pm.clone("paint")!; c.albedoColor = paints[i % paints.length]; m.material = c; }
@@ -100,5 +112,5 @@ camera.radius = num("dist", Math.max(x * 1.1, h * 1.9));
 w.__stats = { names: names.length, tris: drawn, meshes: scene.meshes.length, spots };
 await scene.whenReadyAsync();
 let frames = 0;
-engine.runRenderLoop(() => { scene.render(); if (++frames > 20) w.__ready = true; });
+engine.runRenderLoop(() => { wind.time = q.has("t") ? num("t", 0) : performance.now() / 1000; scene.render(); if (++frames > 20) w.__ready = true; });
 addEventListener("resize", () => engine.resize());
