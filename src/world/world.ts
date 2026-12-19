@@ -1,6 +1,7 @@
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { Material } from "@babylonjs/core/Materials/material";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Heights } from "../core/heights";
@@ -40,10 +41,13 @@ export class World {
   groundRadius = 620;
   lod0Radius = 230;
   lod1Radius = 1100;
+  private readonly hillMaterial: StandardMaterial;
   private camX = 0;
   private camZ = 0;
 
   constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
+    this.hillMaterial = new StandardMaterial("hill casters", scene);
+    this.hillMaterial.backFaceCulling = false;
     const none = (): Level => ({ meshes: [], state: "none" });
     for (let j = J0; j < J1; j++)
       for (let i = I0; i < I1; i++) {
@@ -53,6 +57,35 @@ export class World {
         };
         t.far = this.makeFar(t);
         this.tiles.push(t);
+      }
+    if (shadows) this.makeHillCasters(shadows);
+  }
+
+  /** Hills shade the city through a coarse copy of the terrain that only the shadow maps see. */
+  private makeHillCasters(shadows: CascadedShadowGenerator): void {
+    const n = 33, s = 16, size = (n - 1) * s;
+    for (let z0 = J0 * TILE; z0 < J1 * TILE; z0 += size)
+      for (let x0 = I0 * TILE; x0 < I1 * TILE; x0 += size) {
+        const position = new Float32Array(n * n * 3), index = new Uint32Array((n - 1) * (n - 1) * 6);
+        for (let k = 0, v = 0; k < n; k++)
+          for (let i = 0; i < n; i++, v++) {
+            // the lowest ground around, so that the coarse surface never rises above the real one
+            let y = 1e9;
+            for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) y = Math.min(y, this.heights.at(x0 + i * s + a * 6, z0 + k * s + b * 6));
+            position.set([i * s, y - 0.5, k * s], v * 3);
+          }
+        for (let k = 0, o = 0; k < n - 1; k++)
+          for (let i = 0; i < n - 1; i++, o += 6) {
+            const a = k * n + i;
+            index.set([a, a + 1, a + n + 1, a, a + n + 1, a + n], o);
+          }
+        const m = toMesh(`hill ${x0} ${z0}`, { name: "hill", material: "shadow", vertexCount: n * n, index, attributes: { position: { data: position, size: 3, normalized: false } } }, this.scene);
+        m.position.set(x0, 0, z0);
+        m.freezeWorldMatrix();
+        m.layerMask = 0; // no camera sees it
+        m.material = this.hillMaterial;
+        m.isPickable = false;
+        shadows.addShadowCaster(m);
       }
   }
 
@@ -133,7 +166,7 @@ export class World {
         if (t.near.state === "none")
           void this.load(t, t.near, async () => {
             const d = await this.pool.request({ type: "ground", url: `data/ground/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, m.material === "ground"));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, false));
           });
         if (t.marks.state === "none")
           void this.load(t, t.marks, async () => {

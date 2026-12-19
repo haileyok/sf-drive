@@ -18,7 +18,9 @@ import { installHaze } from "./core/haze";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
+import { cullCascades } from "./core/shadowCull";
 import { loadArray, loadSkyMap } from "./core/textures";
+import { createFacadeMaterial } from "./buildings/material";
 import { loadBackdrop } from "./world/backdrop";
 import { createGroundMaterial } from "./world/groundMaterial";
 import { Props } from "./world/props";
@@ -73,6 +75,7 @@ async function start() {
   shadows.bias = 0.0012;
   shadows.normalBias = 0.02;
   shadows.transparencyShadow = true;
+  cullCascades(shadows);
 
   const L = [0, 1, 2, 3, 4, 5, 6, 7, 8], dir = "assets/ground/";
   const [color, detail] = await Promise.all([
@@ -102,7 +105,7 @@ async function start() {
   const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial });
 
-  const world = new World(scene, heights, { ground, water, facade: null, paint }, shadows);
+  const world = new World(scene, heights, { ground, water, facade: createFacadeMaterial(scene, env, sky), paint }, shadows);
   const props = new Props(scene, env, shadows);
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
@@ -133,11 +136,17 @@ async function start() {
   const times: number[] = [];
   const settle = async () => {
     window.__ready = false;
+    const frame = () => new Promise((r) => requestAnimationFrame(r));
     let ok = 0;
     while (ok < 12) {
-      await new Promise((r) => requestAnimationFrame(r));
+      await frame();
       ok = world.settled && props.settled && sky.ready && scene.isReady() ? ok + 1 : 0;
     }
+    // let the light meter see the finished picture, then jump to its exposure
+    const seen = post.meter.readings;
+    for (let i = 0; i < 90 && post.meter.readings < seen + 2; i++) await frame();
+    post.update(0);
+    for (let i = 0; i < 3; i++) await frame();
     $("load").style.opacity = "0";
     window.__ready = true;
   };

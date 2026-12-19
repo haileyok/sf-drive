@@ -40,6 +40,8 @@ export class Env {
    * ground, G = height in metres of the roofs around, B = ground elevation. Null until loaded.
    */
   skyMap: BaseTexture | null = null;
+  /** Mean light (radiance) coming off the walls and pavement of a street: what reaches a spot from where it can't see sky. */
+  readonly bounce = new Color3(0, 0, 0);
   /** Stand-in for maps that aren't loaded; set by the engine. */
   blackTexture!: BaseTexture;
   /** World rectangle covered by the lamp and sky maps: xmin, zmin, xmax, zmax. */

@@ -39,7 +39,7 @@ void asphaltSurf(vec2 p, float dist) {
   float big = noiseF(p * 0.0137), mid = noiseF(p * 0.071 + 0.37), age = smoothstep(0.35, 0.65, noiseF(p * 0.0041 + 0.7));
   Surf a = layer(0.0, p * 0.42, 0.0), b = layer(1.0, rot(p, 0.7) * 0.55, 0.0);
   float k = clamp(age * 0.8 + (mid - 0.5) * 0.9, 0.0, 1.0);
-  vec3 c = mix(b.c * vec3(0.056, 0.057, 0.061), a.c * vec3(0.137, 0.134, 0.13), k);
+  vec3 c = mix(b.c * vec3(0.082, 0.083, 0.087), a.c * vec3(0.158, 0.155, 0.15), k);
   vec2 n = mix(unrot(b.n, 0.7), a.n, k) * 0.8;
   float r = mix(0.86, 0.93, k);
   c *= 0.78 + 0.44 * big;

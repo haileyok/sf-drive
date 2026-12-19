@@ -416,6 +416,9 @@ export class Sky {
       0.16 * (this.lightColor.g * s + skyG) + 0.0029 * n,
       0.15 * (this.lightColor.b * s + skyB) + 0.002 * n,
     );
+    // About half of a street's surfaces are in the sun; walls catch it when it's low, pavement when it's high.
+    const lit = (0.5 * (0.55 * Math.max(0, L.y) + 0.32 * Math.sqrt(Math.max(0, 1 - L.y * L.y)) * Math.min(1, Math.max(0, L.y * 12)))) / Math.PI;
+    this.env.bounce.set(0.34 * (this.lightColor.r * lit + 0.45 * skyR), 0.32 * (this.lightColor.g * lit + 0.45 * skyG), 0.29 * (this.lightColor.b * lit + 0.45 * skyB));
     const w = (2 * Math.PI) / N;
     for (const [d, k] of up) {
       sh.addLight(d, k, w);
