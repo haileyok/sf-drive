@@ -23,12 +23,11 @@ RES_CLS = {"D", "Z", "F", "A5", "A", "LZ", "A15", "ZBM", "FS", "ZEU", "CO", "DA"
            "F5", "TIA", "DBM", "FA", "DF", "F2", "LZBM", "DD5", "FS15", "OA", "AG", "XV", "AC", "ACG", "DA5", "OA5", "OA15", "TI15"}
 SHOP_CLS = {"FS", "FS5", "FS15", "F2", "AC", "ACG", "C", "CZ", "CM", "HC", "RH1", "OC", "C1", "CD", "B", "BZ", "CG", "OA", "OA5", "OA15"}
 
-FLOOR = {"victorian": 3.65, "edwardian": 3.3, "marina": 3.1, "midcentury": 2.85, "modern_res": 3.05, "apartment_old": 3.2,
-         "commercial_old": 4.1, "warehouse": 4.6, "storefront": 4.6, "office_mid": 3.8, "tower_glass": 4.0,
+# usual floor height, and what the ground floor has on top of that; roof build-up below the measured roof surface
+FLOOR = {"victorian": 3.25, "edwardian": 3.1, "marina": 2.9, "midcentury": 2.75, "modern_res": 3.0, "apartment_old": 3.05,
+         "commercial_old": 3.9, "warehouse": 4.6, "storefront": 4.4, "office_mid": 3.7, "tower_glass": 3.9,
          "tower_stone": 3.7, "civic": 4.8, "church": 7.0, "shed": 2.8}
-# roof build-up and parapet above the top ceiling, and extra height of the ground floor
-CAP = {"victorian": 1.0, "edwardian": 0.8, "apartment_old": 0.9, "commercial_old": 1.2, "warehouse": 0.8, "storefront": 0.8,
-       "office_mid": 1.5, "tower_glass": 3.0, "tower_stone": 2.0, "civic": 1.5, "church": 0.0}
+GROUND = {"apartment_old": 0.8, "commercial_old": 1.3, "modern_res": 0.8, "office_mid": 2.0, "tower_glass": 2.5, "tower_stone": 2.5, "civic": 1.0}
 
 
 def lot_facts(mbl, parcels, assr, land):
@@ -177,21 +176,20 @@ def decide_style(r):
 
 
 def decide_stories(style, h, hint):
-    """Floors above the front sidewalk (a garage or raised basement counts), in agreement with the height."""
-    fl, cap = FLOOR[style], CAP.get(style, 0.5)
-    n = (h - cap) / fl
-    if style in ("commercial_old", "office_mid", "tower_glass", "tower_stone", "apartment_old", "modern_res"):
-        n = (h - cap - 1.2) / fl
-    lo, hi = max(1, int(np.floor(n - 0.35))), max(1, int(np.ceil(n + 0.35)))
-    k = max(1, round(n))
-    if hint:
-        # the assessor often leaves the garage level out of low buildings
-        for c in ([hint, hint + 1] if h < 16 else [hint]):
-            if lo <= c <= hi:
-                per = (h - cap) / c
-                if 2.6 <= per <= 6.5 or style in ("church", "civic", "warehouse"):
-                    return int(c)
-    return int(k)
+    """Floors above the front sidewalk (a garage or raised basement counts), in agreement with the height h of the roof or eaves.
+
+    hint is a storey count from the assessor, OSM or the tower list. The assessor leaves the garage level out of low buildings."""
+    fl, extra = FLOOR[style], GROUND.get(style, 0.0) + (4.0 if h > 45 else 0.4)
+    best, out = 1e9, 1
+    for k in range(1, max(2, int(h / 2.4) + 2)):
+        per = (h - extra) / k
+        c = abs(np.log(max(per, 0.5) / fl))
+        if hint:
+            d = min(abs(k - hint), abs(k - hint - 1)) if h < 16 else abs(k - hint)
+            c += 0.35 * min(d / max(hint, 2), 0.6)
+        if c < best:
+            best, out = c, k
+    return out
 
 
 POI_KEYS = ("shop", "amenity", "office", "craft", "healthcare", "tourism")
@@ -252,3 +250,70 @@ def join_osm(polys, osm_buildings, shift):
     cov /= np.maximum(shapely.area(polys), 1e-6)
     best[cov < 0.3] = -1
     return best, cov
+
+
+# Well-known buildings: name pattern -> facts. Colours are sRGB 0..1, the general impression of the wall.
+KNOWN = [
+    (r"^Transamerica Pyramid", {"style": "tower_stone", "year": 1972, "color": [0.86, 0.85, 0.82]}),
+    (r"^555 California", {"style": "tower_stone", "year": 1969, "color": [0.40, 0.25, 0.20]}),
+    (r"^101 California", {"style": "tower_glass", "year": 1982}),
+    (r"Embarcadero Center \d|Embarcadero Center West", {"style": "office_mid", "color": [0.72, 0.69, 0.63]}),
+    (r"^Russ Building", {"style": "tower_stone", "year": 1927, "color": [0.71, 0.62, 0.49]}),
+    (r"Shell Building", {"style": "tower_stone", "year": 1929, "color": [0.69, 0.60, 0.48]}),
+    (r"Hobart Building", {"style": "tower_stone", "year": 1914, "color": [0.78, 0.73, 0.64]}),
+    (r"140 New Montgomery|Pacific Telephone", {"style": "tower_stone", "year": 1925, "color": [0.80, 0.77, 0.70]}),
+    (r"Hunter-?Dulin", {"style": "tower_stone", "year": 1927, "color": [0.76, 0.66, 0.53]}),
+    (r"^Mills (Building|Tower)", {"style": "commercial_old", "year": 1892, "color": [0.76, 0.70, 0.60]}),
+    (r"Phelan Building", {"style": "commercial_old", "year": 1908, "color": [0.85, 0.82, 0.74]}),
+    (r"^Flood Building", {"style": "commercial_old", "year": 1904, "color": [0.66, 0.64, 0.58]}),
+    (r"Hibernia Bank", {"style": "civic", "year": 1892, "color": [0.80, 0.78, 0.72]}),
+    (r"Hallidie Building", {"style": "commercial_old", "year": 1918, "color": [0.25, 0.33, 0.47]}),
+    (r"San Francisco Federal Building$", {"style": "tower_glass", "year": 2007, "color": [0.55, 0.57, 0.58]}),
+    (r"Phill?ip Burton", {"style": "office_mid", "year": 1964, "color": [0.62, 0.63, 0.62]}),
+    (r"Asian Art Museum", {"style": "civic", "year": 1917, "color": [0.74, 0.72, 0.67]}),
+    (r"Main Library", {"style": "civic", "year": 1996, "color": [0.76, 0.75, 0.71]}),
+    (r"Bill Graham", {"style": "civic", "year": 1915, "color": [0.76, 0.74, 0.68]}),
+    (r"Herbst Theatre|War Memorial", {"style": "civic", "year": 1932, "color": [0.75, 0.73, 0.67]}),
+    (r"San Francisco Armory", {"style": "civic", "year": 1914, "color": [0.45, 0.27, 0.21]}),
+    (r"San Francisco Mint$", {"style": "civic", "year": 1937, "color": [0.72, 0.70, 0.65]}),
+    (r"Old Federal Reserve", {"style": "civic", "year": 1924, "color": [0.80, 0.78, 0.72]}),
+    (r"^The Fairmont|Fairmont San Francisco", {"style": "civic", "year": 1907, "color": [0.88, 0.87, 0.82]}),
+    (r"Mark Hopkins", {"style": "tower_stone", "year": 1926, "color": [0.75, 0.67, 0.55]}),
+    (r"Westin St\.? Francis", {"style": "commercial_old", "year": 1904, "color": [0.45, 0.43, 0.41]}),
+    (r"Hyatt Regency San Francisco$", {"style": "office_mid", "year": 1973, "color": [0.77, 0.74, 0.68]}),
+    (r"Rincon Annex", {"style": "civic", "year": 1940, "color": [0.80, 0.78, 0.71]}),
+    (r"Mission Dolores Basilica", {"style": "church", "year": 1918, "color": [0.90, 0.88, 0.82]}),
+    (r"Old Mission Dolores", {"style": "church", "year": 1791, "color": [0.93, 0.91, 0.86]}),
+    (r"Saints Peter and Paul", {"style": "church", "year": 1924, "color": [0.92, 0.91, 0.87]}),
+    (r"Old Saint Mary", {"style": "church", "year": 1854, "color": [0.55, 0.30, 0.24]}),
+    (r"Chronicle Building", {"style": "commercial_old", "year": 1924, "color": [0.74, 0.70, 0.62]}),
+    (r"Contemporary Jewish Museum", {"style": "civic", "year": 1907, "color": [0.55, 0.33, 0.26]}),
+    (r"Salesforce Transit Center", {"style": "tower_glass", "year": 2018, "color": [0.90, 0.90, 0.90]}),
+    (r"Federal Reserve Bank", {"style": "office_mid", "year": 1983, "color": [0.72, 0.70, 0.66]}),
+    (r"One Rincon Hill", {"style": "tower_glass", "year": 2008}),
+    (r"Park Tower at Transbay|Millennium Tower|181 Fremont|Salesforce Tower|^Lumina|LUMINA|Infinity", {"style": "tower_glass"}),
+]
+# The Painted Ladies, 710 to 720 Steiner Street, and the larger house at 722: general impression of their colours.
+PAINTED = {"710": [0.78, 0.66, 0.52], "712": [0.90, 0.85, 0.68], "714": [0.60, 0.68, 0.74], "716": [0.88, 0.84, 0.74],
+           "718": [0.66, 0.74, 0.62], "720": [0.86, 0.74, 0.62], "722": [0.83, 0.80, 0.70]}
+
+
+def known(name, addr=""):
+    m = re.fullmatch(r"(7\d\d) STEINER ST", addr or "")
+    if m and m[1] in PAINTED:
+        return {"style": "victorian", "color": PAINTED[m[1]]}
+    for pat, facts in KNOWN:
+        if name and re.search(pat, name):
+            return dict(facts)
+    return {}
+
+
+def parapet(style, area, seed, main):
+    """Parapet height by style, with some variation."""
+    r = ((seed * 2654435761) % 2**32) / 2**32
+    if not main:
+        return round(0.25 + 0.35 * r, 2)
+    lo, hi = {"victorian": (0.5, 1.1), "edwardian": (0.5, 1.0), "marina": (0.4, 0.8), "midcentury": (0.2, 0.5), "modern_res": (0.6, 1.1),
+              "apartment_old": (0.7, 1.2), "commercial_old": (0.9, 1.5), "warehouse": (0.5, 1.2), "storefront": (0.7, 1.4),
+              "office_mid": (0.8, 1.2), "tower_glass": (1.0, 1.4), "tower_stone": (1.0, 1.5), "civic": (0.9, 1.5)}.get(style, (0.2, 0.4))
+    return round(lo + (hi - lo) * r, 2)

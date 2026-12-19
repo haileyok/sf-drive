@@ -205,6 +205,42 @@ def osm():
     return out
 
 
+def road_pieces():
+    """Road surface of ground_classes.py (repaired curbs) in pieces of up to 128 m; empty when not built yet.
+
+    Private lots are taken out: alleys that were closed and built over are still in the curb data, and a curb ring that fails to
+    close would turn a whole block into road."""
+    f = WORK / "road_polygons.pkl"
+    if not f.exists():
+        return np.array([], object)
+    out = []
+    lots = np.array([p["poly"] for p in parcels().values()])
+    tree = shapely.STRtree(lots)
+    for g in pickle.loads(f.read_bytes()):
+        x0, z0, x1, z1 = g.bounds
+        for x in np.arange(np.floor(x0 / 128) * 128, x1, 128):
+            for z in np.arange(np.floor(z0 / 128) * 128, z1, 128):
+                c = shapely.make_valid(shapely.clip_by_rect(g, x, z, x + 128, z + 128))
+                if c.is_empty:
+                    continue
+                c = c.difference(shapely.union_all(shapely.make_valid(lots[tree.query(c, predicate="intersects")])))
+                out += [q for q in shapely.get_parts(c) if q.geom_type == "Polygon" and q.area > 0]
+    return np.array(out, object)
+
+
+def curb_lines():
+    """Lines between road and block: the city's curb layer, and the edges of the road surface, which has the gaps repaired."""
+    f = WORK / "road_polygons.pkl"
+    out = list(curbs()["lines"])
+    if not f.exists():
+        return out
+    core = shapely.box(*CORE).buffer(-0.5)
+    for g in pickle.loads(f.read_bytes()):
+        for r in (g.exterior, *g.interiors):
+            out += [q for q in shapely.get_parts(shapely.LineString(r.coords).intersection(core)) if q.geom_type == "LineString"]
+    return out
+
+
 if __name__ == "__main__":
     for fn in (footprints, parcels, assessor, landuse, curbs, tall, centerlines, osm):
         r = fn(rebuild=True)
