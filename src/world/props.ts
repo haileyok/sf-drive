@@ -19,6 +19,7 @@ import { setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 import { TilePool } from "./tilePool";
+import { NIGHT } from "../core/accents";
 
 /*
  * On the player's machine the page runs without a compiler, and every line here costs ten times as much. So nothing in `fill` grows with the number
@@ -421,7 +422,7 @@ export class Props {
     if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
       mat.emissiveColor = Color3.Black();
       mat.emissiveTexture = null;
-      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night);
+      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night, slot === "lamp_glow" ? NIGHT.streetLamp : slot === "tail_light" ? NIGHT.tail : slot === "head_light" ? NIGHT.head : NIGHT.signal);
     }
     const face = slot === "blade_face" || slot === "blade_text";
     if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);

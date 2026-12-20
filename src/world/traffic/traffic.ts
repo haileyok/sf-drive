@@ -21,6 +21,7 @@ import { SLOTS } from "../props";
 import type { Signals } from "../signals";
 import { Network, type Approach, type Graph } from "./network";
 import { Sim, type Car } from "./sim";
+import { NIGHT } from "../../core/accents";
 
 /** Paint as it's seen on San Francisco's streets, with how common it is. */
 const PAINT: [number, number][] = [
@@ -179,7 +180,7 @@ export class Traffic {
       if (lamp && !mat.pluginManager?.getPlugin("InstanceGlow")) {
         mat.emissiveColor = Color3.Black();
         mat.emissiveTexture = null;
-        new InstanceGlowPlugin(mat, SLOTS[slot] ?? { head: [1, 0.95, 0.86], tail: [1, 0.03, 0.02], brake: [1, 0.03, 0.02], left: [1, 0.36, 0.02], right: [1, 0.36, 0.02], reverse: [1, 0.96, 0.9] }[lamp]);
+        new InstanceGlowPlugin(mat, SLOTS[slot] ?? { head: [1, 0.95, 0.86], tail: [1, 0.03, 0.02], brake: [1, 0.03, 0.02], left: [1, 0.36, 0.02], right: [1, 0.36, 0.02], reverse: [1, 0.96, 0.9] }[lamp], () => this.env.night, lamp === "head" ? NIGHT.head : NIGHT.tail, lamp === "head" ? NIGHT.beam : 0);
       }
       MoverPlugin.on(mat);
       mat.maxSimultaneousLights = 4;
@@ -296,7 +297,7 @@ export class Traffic {
       const m = n[2], f = n[3].length / 2 + 0.1;
       l.position.set(m[12] + m[8] * f + m[4] * 0.68, m[13] + m[9] * f + m[5] * 0.68, m[14] + m[10] * f + m[6] * 0.68);
       l.direction.set(m[8] - m[4] * 0.085, m[9] - m[5] * 0.085, m[10] - m[6] * 0.085);
-      l.intensity = 9 * night;
+      l.intensity = NIGHT.headlight * night;
     });
   }
 
