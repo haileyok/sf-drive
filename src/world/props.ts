@@ -2,9 +2,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Buffer, type VertexBuffer } from "@babylonjs/core/Buffers/buffer";
-import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
@@ -15,9 +13,9 @@ import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
 import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
+import { Gangs, type Hand, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
-import { setBand, setupTree, TREE_LODS, wind } from "../props-dev/trees";
-import { casterLayers } from "../core/shadowCull";
+import { setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 import { TilePool } from "./tilePool";
@@ -66,10 +64,10 @@ interface Part {
   glowAt: number;
   color: Float32Array | null;
   sign: Float32Array | null;
-  layers: boolean[];
+  hand: Hand;
 }
 /** All meshes of one LOD of a kind, or one of its shadow meshes: the same things stand in all of them, at the same places. */
-interface Form {
+interface Form extends Troop {
   kind: Kind;
   l: number;
   shade: boolean;
@@ -87,6 +85,7 @@ interface Form {
   /** Instances are sorted. The first `seen` stand in the picture, up to `fine` they throw their shadow into the finest map too, all of them into the coarser ones. */
   seen: number;
   fine: number;
+  maps: Int32Array;
   /** the places that changed */
   from: number;
   to: number;
@@ -94,8 +93,6 @@ interface Form {
   /** how far a thing reaches from its place, m, and the box round all of them */
   wide: number;
   tall: number;
-  x0: number; y0: number; z0: number; x1: number; y1: number; z1: number;
-  box: BoundingInfo;
 }
 /** What all things of one key have in common. */
 interface Sort {
@@ -194,11 +191,11 @@ export class Props {
   private dirty = true;
   private loads = 0;
   private readonly names: BladeText;
-  /** the forms in use, those of them with lamps, and those whose number differs from pass to pass */
+  /** the forms in use, and those of them with lamps */
   private live: Form[] = [];
   private lit: Form[] = [];
-  private odd: Form[] = [];
-  private pass = 0;
+  /** Babylon sees one mesh for each material */
+  private readonly gangs: Gangs;
   private round = 0;
   /** some lamp has changed */
   private lamps = false;
@@ -214,10 +211,7 @@ export class Props {
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
     this.names = new BladeText(scene);
     this.far = new FarTrees(scene, "assets/props/", () => this.manifest, shadows);
-    // the shadow maps need things that the picture doesn't, and each map its own form of them
-    const map = shadows?.getShadowMap();
-    map?.onBeforeRenderObservable.add((layer) => this.counts(layer === 0 ? 1 : 2));
-    map?.onAfterUnbindObservable.add(() => this.counts(0));
+    this.gangs = new Gangs(scene, shadows);
   }
 
   async init(): Promise<void> {
@@ -226,17 +220,6 @@ export class Props {
 
   get settled(): boolean {
     return this.loads === 0 && !this.dirty;
-  }
-
-  /** How many of each form the coming pass draws: 0 the picture, 1 the finest shadow map, 2 the others. */
-  private counts(pass: number): void {
-    if (pass === this.pass) return;
-    this.pass = pass;
-    const odd = this.odd;
-    for (let i = 0; i < odd.length; i++) {
-      const f = odd[i], n = (pass === 0 ? f.seen : pass === 1 ? f.fine : f.n) || f.n, parts = f.parts; // never 0: that would mean a plain mesh
-      for (let k = 0; k < parts.length; k++) parts[k].store.instancesCount = n;
-    }
   }
 
   /** What stands on the ground around x, z, as boxes a car can run into. */
@@ -410,30 +393,28 @@ export class Props {
   private bands(k: Kind): void {
     if (!k.tree) return;
     const { n0, n1, f0, f1 } = k.tree;
-    for (const b of k.lods[0].parts) setBand(b.mesh, -2, -1, n0, n1);
-    for (const b of k.lods[1].parts) k.close === "yes" ? setBand(b.mesh, n0, n1, f0, f1) : setBand(b.mesh, -2, -1, f0, f1);
+    for (const b of k.lods[0].parts) b.hand.band = new Float32Array([-2, -1, n0, n1]);
+    for (const b of k.lods[1].parts) b.hand.band = new Float32Array(k.close === "yes" ? [n0, n1, f0, f1] : [-2, -1, f0, f1]);
   }
 
   private form(k: Kind, meshes: Mesh[], l: number, shade = false): Form {
-    const { size } = k.prop.entry, parts = meshes.map((m) => this.part(k, m, l, shade));
+    const { size } = k.prop.entry;
     const f: Form = {
-      kind: k, l, shade, parts, glows: parts.some((p) => p.glow), signs: parts.some((p) => p.sign), paints: parts.some((p) => p.color),
+      kind: k, l, shade, parts: [], glows: false, signs: false, paints: false, picture: 0, maps: new Int32Array(4), mirror: 0,
       who: new Array<Placed | null>(16).fill(null), matrix: new Float32Array(16 * 16), buffer: null, round: -1, n: 0, seen: 0, fine: 0, from: 0, to: -1, on: false,
-      wide: Math.max(size[0], size[2]) * 0.75, tall: size[1] + 1, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, box: new BoundingInfo(Vector3.Zero(), Vector3.Zero()) };
-    for (const p of parts) {
-      p.mesh.doNotSyncBoundingInfo = true;
-      p.mesh.setBoundingInfo(f.box);
-      if (!shade) p.mesh.isInFrustum = () => f.seen > 0;
-    }
+      wide: Math.max(size[0], size[2]) * 0.75, tall: size[1] + 1, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
+    f.parts = meshes.map((m) => this.part(k, f, m));
+    f.glows = f.parts.some((p) => p.glow);
+    f.signs = f.parts.some((p) => p.sign);
+    f.paints = f.parts.some((p) => p.color);
     return f;
   }
 
-  private part(k: Kind, mesh: Mesh, l: number, shade: boolean): Part {
+  private part(k: Kind, f: Form, mesh: Mesh): Part {
+    const { l, shade } = f;
+    mesh.doNotSyncBoundingInfo = true;
     const store = (mesh as unknown as { _thinInstanceDataStorage: Part["store"] })._thinInstanceDataStorage;
-    if (shade) {
-      this.shadows!.addShadowCaster(mesh, false);
-      return { mesh, slot: "shade", store, glow: null, glowAt: 0, color: null, sign: null, layers: [] };
-    }
+    if (shade) return { mesh, slot: "shade", store, glow: null, glowAt: 0, color: null, sign: null, hand: this.gangs.join(mesh, f, true, []) };
     const { key } = k, mat = mesh.material as PBRMaterial | null;
     const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
     const glows = slot in SLOTS;
@@ -448,18 +429,17 @@ export class Props {
       mat.maxSimultaneousLights = 4;
       mat.zOffset = 0;
     }
-    if (mat && /^(tree|palm)_/.test(key)) { // vertex colours are wind and shade data here
+    const tree = !!mat && TREES.test(key);
+    if (tree) { // vertex colours are wind and shade data here
       const d = this.manifest.materials?.[slot] as { translucency?: { k: number }; tone?: number[] } | undefined;
       setupTree(mesh, true, d?.translucency, d?.tone);
     }
     mesh.isPickable = false;
     mesh.receiveShadows = true;
-    mesh.alwaysSelectAsActiveMesh = true;
-    if (l <= 1 && !glows && !k.own) {
-      this.shadows?.addShadowCaster(mesh, false); // `finish` says into which maps
-      if (/^tree_(bits|stake)/.test(slot)) this.shadows?.removeShadowCaster(mesh, false); // too small to tell
-    }
-    return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: slot === "paint" ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null, layers: [] };
+    const color = slot === "paint", extra = [...(color ? ["instanceColor"] : []), ...(glows ? ["glow"] : []), ...(face ? ["sign"] : [])];
+    const casts = l <= 1 && !glows && !k.own && !/^tree_(bits|stake)/.test(slot); // those are too small to tell
+    return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: color ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null,
+      hand: this.gangs.join(mesh, f, casts, extra, tree ? new Float32Array([-2, -1, 1e8, 2e8]) : null) };
   }
 
   /** Fetches the close-up model of a kind that keeps it in a file of its own. */
@@ -487,10 +467,8 @@ export class Props {
     for (let i = this.close.length - 1; i >= 0; i--) {
       const k = this.close[i];
       if (now - k.used < 20000) continue;
-      for (const b of k.lods[0].parts) {
-        this.shadows?.removeShadowCaster(b.mesh, false);
-        b.mesh.dispose(false, false);
-      }
+      for (const b of k.lods[0].parts) b.mesh.dispose(false, false);
+      k.lods[0].buffer?.dispose();
       k.lods[0] = this.form(k, [], 0);
       k.close = "no";
       this.bands(k);
@@ -737,10 +715,10 @@ export class Props {
     for (let i = 0; i < this.asideForm.length; i++) this.add(this.asideForm[i], this.asideThing[i]);
     for (let i = 0; i < live.length; i++) live[i].fine = live[i].n;
     for (let i = 0; i < this.coarseForm.length; i++) this.add(this.coarseForm[i], this.coarseThing[i]);
-    this.odd = [];
     this.lit = [];
-    this.pass = 0;
+    this.gangs.clear();
     for (let i = 0; i < live.length; i++) this.finish(live[i]);
+    this.gangs.sort();
     for (let i = 0; i < last.length; i++) {
       const f = last[i];
       if (f.round === this.round) continue;
@@ -846,20 +824,22 @@ export class Props {
       f.buffer.updateDirectly(f.matrix.subarray(f.from * 16, (f.to + 1) * 16), f.from * 16);
       if (f.paints) for (const p of parts) if (p.color) p.mesh.thinInstancePartialBufferUpdate("color", p.color.subarray(f.from * 4, (f.to + 1) * 4), f.from * 4);
     }
-    const b = f.box.boundingBox;
-    if (b.minimum.x !== f.x0 || b.maximum.x !== f.x1 || b.minimum.z !== f.z0 || b.maximum.z !== f.z1 || b.minimum.y !== f.y0 - 1 || b.maximum.y !== f.y1) f.box.reConstruct(LO.set(f.x0, f.y0 - 1, f.z0), HI.set(f.x1, f.y1, f.z1));
+    f.y0--;
     if (f.signs) this.sign(f);
     if (f.glows) { this.lit.push(f); this.glow(f); }
-    const seen = f.seen || n, first = f.fine || n, one = k.lods.length === 1;
-    if (seen !== n || first !== n) this.odd.push(f);
+    const { maps, shade } = f, one = k.lods.length === 1, tree = !shade && TREES.test(k.key), seen = f.seen || n;
+    f.picture = shade ? 0 : f.seen;
+    f.mirror = tree ? seen : 0;
     // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
-    const a = f.shade ? l === 0 && f.fine > 0 : l === 0 ? k.fine === 0 : f.fine > 0, m1 = f.shade ? l === 0 : l > 0 || one, m2 = f.shade ? l > 0 || k.shade.length === 1 : m1, m3 = !f.shade && l > 0 && TREES.test(k.key) && !k.tree;
+    maps[0] = (shade ? l === 0 && f.fine > 0 : l === 0 ? k.fine === 0 : f.fine > 0) ? f.fine || n : 0;
+    maps[1] = (shade ? l === 0 : l > 0 || one) ? n : 0;
+    maps[2] = (shade ? l > 0 || k.shade.length === 1 : l > 0 || one) ? n : 0;
+    maps[3] = tree && l > 0 && !k.tree ? n : 0;
     for (let i = 0; i < parts.length; i++) {
-      const p = parts[i], q = p.layers;
-      p.store.instancesCount = seen;
-      if (q[0] !== a || q[1] !== m1 || q[2] !== m2 || q[3] !== m3) casterLayers.set(p.mesh, (p.layers = [a, m1, m2, m3]));
-      if (!f.shade) p.mesh.alwaysSelectAsActiveMesh = f.seen > 0;
+      const p = parts[i];
+      p.store.instancesCount = seen;                           // streetMirror.ts looks where the cars are
       if (!f.on) p.mesh.setEnabled(true);
+      p.hand.gang.add(p.hand);
     }
     f.on = true;
   }
@@ -868,7 +848,7 @@ export class Props {
   private send(f: Form): void {
     const old = f.buffer, b = (f.buffer = new Buffer(this.scene.getEngine(), f.matrix, true, 16, false, true)), rows: VertexBuffer[] = [];
     for (let i = 0; i < 4; i++) rows.push(b.createVertexBuffer(`world${i}`, i * 4, 4));
-    for (const { mesh, store, color, glow, sign } of f.parts) {
+    for (const { mesh, store, color, glow, sign, hand } of f.parts) {
       store.matrixBuffer = b;
       store.matrixData = f.matrix;
       store.matrixBufferSize = f.matrix.length;
@@ -876,7 +856,7 @@ export class Props {
       if (color) mesh.thinInstanceSetBuffer("color", color, 4, false);
       if (glow) mesh.thinInstanceSetBuffer("glow", glow, 1, false);
       if (sign) mesh.thinInstanceSetBuffer("sign", sign, 4, false);
-      if (!old) (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty(); // see traffic.ts
+      hand.bound.clear();
     }
     old?.dispose();
   }
@@ -925,7 +905,7 @@ export class Props {
   }
 }
 
-const LO = new Vector3(), HI = new Vector3(), TREES = /^(tree|palm)_/;
+const TREES = /^(tree|palm)_/;
 /** Tiles stay until not even a tree of theirs can be seen, m. */
 const KEEP = RANGE[0][1] + 60;
 const at = (i: number, j: number): number => ((j + 128) << 8) | (i + 128);
