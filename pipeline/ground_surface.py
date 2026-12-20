@@ -1,11 +1,12 @@
 """The final ground surface: smooth roads, planar sidewalks, and lots that join them or stand behind a wall.
 
   python ground_surface.py [levels|walls]   # after ground_classes.py
-  -> WORK/ground_h_{final,street,lot,lower,upper,deck}.npy, WORK/ground_walls.pkl, public/data/height.bin + height.json
+  -> WORK/ground_h_{final,street,road,lot,lower,upper,deck}.npy, WORK/ground_walls.pkl, public/data/height.bin + height.json
 
 street  roads and sidewalks, running on smoothly into the lots
+road    the same with the roads' crown (ground_crown.py); top: with the gutters as well
 lot     the same, but behind a retaining wall (ground_walls.py) the lot's own level up to the wall
-final   what one stands on: lot behind the walls, street elsewhere; for everyone who places things
+final   what one stands on: lot behind the walls, top elsewhere; for everyone who places things
 lower, upper, deck   differ from street near the places in ground_levels.py only: street has the lower street inside the
         zones and the upper ground outside, lower and upper continue each across the walls, deck is the upper street with its bridges
 
@@ -30,15 +31,16 @@ import numpy as np
 from scipy.ndimage import binary_dilation, binary_erosion, correlate1d, distance_transform_edt, gaussian_filter, label
 from scipy.spatial import cKDTree
 
+import ground_profile as gp
 from common import CORE, OUT, WORK
 from ground_io import put
 from heightfield import NX, NZ, X0, Z0
 
-CURB_H = 0.15
+CURB_H = gp.CURB_H
 PROCS = int(os.environ.get("SF_PROCS", 18))
 CH, PADC = 512, 40            # chunk and overlap in cells
 S_ROAD, S_WALK = 4.0, 3.0     # Gaussian sigma of the fits, metres
-CROSS = 0.02                  # cross slope of a sidewalk
+CROSS = gp.CROSS              # cross slope of a sidewalk
 WIDE = (5.5, 9.0)             # from here to there a wide sidewalk turns from the kerb's plane to the lidar's surface
 
 _g = {}
@@ -335,7 +337,7 @@ def class0():
     cls[rasterize([f for f, l in zip(faces, lab) if l == "water"]) > 0] = 6
     # the partition knows better where the paving is; under and over bridges it has the lower street, so not there
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
-    code = dict(road=1, sidewalk=2, brick=2, curbtop=2, median=3, water=6)
+    code = dict(road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, water=6)
     r = rasterize([f[2] for f in S["faces"]], np.uint8, [10 + code.get(f[3], 0) for f in S["faces"]])
     r[rasterize([gl.zones_union().buffer(4)]) > 0] = 0
     r = np.where(r == 0, 255, r - 10)
@@ -391,12 +393,16 @@ def finish(H):
 
 
 def walls():
+    import ground_crown
     import ground_walls
 
     street, upper = np.load(WORK / "ground_h_street.npy"), np.load(WORK / "ground_h_upper.npy")
     lot, behind, runs = ground_walls.build(street, upper)
     put(WORK / "ground_walls.pkl", runs)
     put(WORK / "ground_h_lot.npy", lot)
+    # roads with their crown
+    ground_crown.build()
+    street = np.load(WORK / "ground_h_top.npy")
     put(WORK / "ground_h_final.npy", np.where(behind >= 1.0, lot, street).astype(np.float32))
     # the game's coarse grid would smear a wall over the sidewalk: there the paving wins
     write_height_bin(np.where(behind >= 2.9, lot, street))

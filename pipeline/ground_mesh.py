@@ -4,7 +4,8 @@
 
 Every tile is one constrained Delaunay triangulation of the partition's edges plus interior points from a
 quadtree on the surface's curvature. Edges are subdivided by a rule that depends only on the edge and the
-height grid, so both sides of an edge (and both tiles at a border) get the same vertices.
+height functions, so both sides of an edge (and both tiles at a border) get the same vertices.
+Heights and normals of roads, kerbs and paving are ground_profile.py's functions, not samples of a grid.
 """
 from __future__ import annotations
 
@@ -18,18 +19,20 @@ import shapely
 import triangle as trilib
 
 import ground_levels as gl
+import ground_profile as gp
 import sfm
 from common import OUT, TILE, WORK, tile_id
 from ground_surface import CURB_H
 from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
-MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", lot="lot", grass="grass",
-           dirt="dirt", rock="rock", path="path", pitch="path", water="water")
-LOTS = {"lot", "grass", "dirt", "rock", "path", "pitch"}
-RAISED = {"curbtop", "sidewalk", "brick", "median", "lot", "grass", "dirt", "rock", "path", "pitch"}
-# largest vertical error of the mesh against the height grid, metres
-TOL = dict(road=0.010, curbtop=0.012, sidewalk=0.014, brick=0.012, median=0.014, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
+MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
+           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", water="water")
+LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch")
+PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
+ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind
+# largest vertical error of the mesh against the height functions, metres
+TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
            path=0.03, pitch=0.03, water=9.0)
 MINSTEP = dict(rock=1, dirt=2, grass=2)
 SEA = 0.0
@@ -37,11 +40,15 @@ _g = {}
 
 
 def _init():
-    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("street", "lot", "lower", "upper", "deck")}
+    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("street", "road", "lot", "lower", "upper", "deck")}
     _g["windows"] = [shapely.box(*b).buffer(4) for b, _ in gl.windows()]
     _g["bld"] = np.load(WORK / "surface_class.npy", mmap_mode="r")
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
     _g["sides"], _g["blocks"] = S["sides"], S["blocks"]
+    _g["kerbs"] = {k: gp.Kerbs(v) for k, v in S["kerbs"].items()}
+    _g["crown"] = np.load(WORK / "ground_crown.npy", mmap_mode="r")
+    _g["ramps"] = gp.load_ramps()
+    _g["c0"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
     t, d = {}, {}
     for f, lv in zip(S["faces"], S["level"]):
         t.setdefault(f[:2], []).append((*f[2:], int(lv)))
@@ -52,40 +59,53 @@ def _init():
     _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
-    r = WORK / "ground_ramps.pkl"
-    _g["ramps"] = pickle.load(open(r, "rb")) if r.exists() else None
 
 
-def height(p, lev="street"):
+def height(p, lev):
     """Bilinear road level at world points (n, 2)."""
-    H = _g["H"][lev]
-    fx, fz = np.clip(p[:, 0] - X0, 0, NX - 1.001), np.clip(p[:, 1] - Z0, 0, NZ - 1.001)
-    i, k = fx.astype(int), fz.astype(int)
-    u, v = fx - i, fz - k
-    return ((H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v)
+    return gp.bil(_g["H"][lev], p)
 
 
-def normal(p, lev="street", e=1.0):
-    gx = (height(p + [e, 0], lev) - height(p - [e, 0], lev)) / (2 * e)
-    gz = (height(p + [0, e], lev) - height(p - [0, e], lev)) / (2 * e)
-    n = np.column_stack([-gx, np.ones(len(p)), -gz])
-    return n / np.linalg.norm(n, axis=1)[:, None]
+def road(p, lev, kerbs):
+    d, g = kerbs.near(p, block=False)
+    return gp.road(p, d, g, _g["H"][lev], None if lev == "deck" else _g["crown"])
 
 
-def split_edges(a, b, tol, minlen, levs, maxlen=24.0):
-    """Bisect edges until linear interpolation meets tol. Returns the pieces in order per edge."""
+def paved(p, lev, kerbs):
+    """(height, gradient without the ramps' part, share of the ramps' gradient, ramp code) of paving."""
+    o, g = kerbs.near(p, block=True)
+    y, s, k, c = gp.paving(o, p, _g["ramps"] if lev != "deck" else gp.Ramps([]))
+    b, q = gp.plane(p, o, g, _g["H"][lev], gp.cross(p, o, g, _g["c0"]))
+    return b + y, q + g * s[:, None], k, c
+
+
+def split_edges(a, b, tol, minlen, kind, levs, kerbs, maxlen=24.0):
+    """Bisect edges until linear interpolation meets tol. kind: 0 measured on the height fields levs, 1 on the road, 2 on both.
+    Returns the pieces in order per edge."""
     owner = np.arange(len(a))
     t = np.linspace(0, 1, 11)[1:-1]
     done = []
     par = np.column_stack([np.zeros(len(a)), np.ones(len(a))])
+
+    def errors(a, b, f):
+        ha, hb = f(a), f(b)
+        e = np.zeros(len(a))
+        for s in t:
+            e = np.maximum(e, np.abs(f(a + (b - a) * s) - (ha + (hb - ha) * s)))
+        return e
+
     while len(a):
         L = np.hypot(*(b - a).T)
         err = np.zeros(len(a))
+        k = kind[owner]
+        long = L > 2 * minlen[owner]
+        m = np.nonzero((k != 1) & long)[0]
         for lev in levs:
-            ha, hb = height(a, lev), height(b, lev)
-            for s in t:
-                err = np.maximum(err, np.abs(height(a + (b - a) * s, lev) - (ha + (hb - ha) * s)))
-        sp = ((err > tol[owner]) & (L > 2 * minlen[owner])) | (L > maxlen)
+            err[m] = np.maximum(err[m], errors(a[m], b[m], lambda p: height(p, lev)))
+        m = np.nonzero((k != 0) & long)[0]
+        if len(m):
+            err[m] = np.maximum(err[m], errors(a[m], b[m], lambda p: road(p, levs[0], kerbs)[0]))
+        sp = ((err > tol[owner]) & long) | (L > maxlen)
         done.append((owner[~sp], par[~sp], a[~sp], b[~sp]))
         m = np.round((a[sp] + b[sp]) / 2, 4)
         pm = par[sp].mean(1)
@@ -143,15 +163,6 @@ def interior(i, j, names, faces, lev):
     return np.array([k for k, _ in keys], float) + [i * TILE, j * TILE], np.array([v for _, v in keys], float)
 
 
-def ramp_drop(p):
-    """How far the kerb is lowered at world points: 0 none .. 1 flush with the road."""
-    R = _g["ramps"]
-    if not R:
-        return np.zeros(len(p))
-    from ground_ramps import drop
-    return drop(R, p)
-
-
 def tile(ij):
     i, j = ij
     F = _g["tiles"].get((i, j))
@@ -159,7 +170,7 @@ def tile(ij):
         return None
     two = any(w.intersects(shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)) for w in _g["windows"])
     # streets, lots behind their walls, and the lower level where there is one
-    meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "street")
+    meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "road")
     D = _g["decks"].get((i, j))
     if D:
         more, *_ = layer(i, j, D, ("deck",), "deck")
@@ -182,11 +193,14 @@ def layer(i, j, F, levs, quad):
     org = np.array([i * TILE, j * TILE])
     polys, names = [f[0] for f in F], [f[1] for f in F]
     side, block, level = np.array([f[2] for f in F]), np.array([f[3] for f in F]), np.array([f[4] for f in F])
-    # unique edges in canonical order, on the 1 cm grid
+    deck = levs[0] == "deck"
+    kerbs = [_g["kerbs"]["deck"]] if deck else [_g["kerbs"][0], _g["kerbs"][1]]
+    knd = np.array([ROAD if c in ("road", "water") else PAVE if c in PAVED else LOT for c in names])
+    # unique edges in canonical order, on the millimetre grid
     segs, own = [], []
     for k, f in enumerate(polys):
         for r in [f.exterior] + list(f.interiors):
-            c = np.round(np.asarray(r.coords) * 100).astype(np.int64)
+            c = np.round(np.asarray(r.coords) * 1000).astype(np.int64)
             segs.append(np.concatenate([c[:-1], c[1:]], 1))
             own.append(np.full(len(c) - 1, k))
     segs, own = np.concatenate(segs), np.concatenate(own)
@@ -200,19 +214,20 @@ def layer(i, j, F, levs, quad):
     np.minimum.at(tol, inv, np.array([TOL[c] for c in names])[own])
     ml = np.full(len(ue), 9.0)
     np.minimum.at(ml, inv, np.array([0.6 if c == "rock" else 1.0 for c in names])[own])
-    a, b = ue[:, :2] / 100.0, ue[:, 2:] / 100.0
+    kind = np.ones(len(ue), int)
+    np.minimum.at(kind, inv, np.array([c == "road" for c in names], int)[own])
+    a, b = ue[:, :2] / 1000.0, ue[:, 2:] / 1000.0
     border = ((a == b) & ((a == org) | (a == org + TILE))).any(1)
-    tol[border] = 0.010                       # a rule the neighbour can repeat without knowing our classes
+    tol[border] = 0.005                       # a rule the neighbour can repeat without knowing our classes
     ml[border] = 1.0
-    _, A, B = split_edges(a, b, tol, ml, levs)
+    kind[border] = 2
+    _, A, B = split_edges(a, b, tol, ml, kind, levs, kerbs[0])
     key, vinv = np.unique(np.round(np.concatenate([A, B]) * 10000).astype(np.int64), axis=0, return_inverse=True)
     vinv = vinv.ravel()
     V = key / 10000.0
     E = np.column_stack([vinv[:len(A)], vinv[len(A):]])
     # interior points, not too close to an edge
     q, qs = interior(i, j, names, polys, quad)
-    # each face's height field
-    ff = np.where(level > 0, 2, np.where([c in LOTS for c in names], 1, 0)) if len(levs) > 1 else np.zeros(len(polys), int)
     if len(q):
         st = shapely.STRtree(shapely.linestrings(np.stack([V[E[:, 0]], V[E[:, 1]]], 1)))
         idx, d = st.query_nearest(shapely.points(q), return_distance=True, all_matches=False)
@@ -233,168 +248,164 @@ def layer(i, j, F, levs, quad):
     p0, p1, p2 = W[T[:, 0]], W[T[:, 1]], W[T[:, 2]]
     ar = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
     T[ar < 0] = T[ar < 0][:, [0, 2, 1]]
-    hv, nv = height(W, levs[0]), normal(W, levs[0])
-    meshes, nw = [], len(W)
-    lt = ff[fid]
-    if lt.any():
-        # every field gets vertices of its own; where two agree they are welded, elsewhere a wall joins them
-        hs, ns = [hv], [nv]
-        used = np.zeros((len(levs), nw), bool)
-        for q in range(len(levs)):
-            used[q, T[lt == q].ravel()] = True
-        for q in range(1, len(levs)):
-            h1, n1 = height(W, levs[q]), normal(W, levs[q])
-            for o in range(q):
-                weld = used[q] & used[o] & (np.abs(h1 - hs[o]) < (0.10 if levs[q] == "lot" else 0.12))
-                h1[weld], n1[weld] = hs[o][weld], ns[o][weld]     # the sidewalk stays plane, the other gives way
-            hs.append(h1)
-            ns.append(n1)
-        T = T + (nw * lt)[:, None]
-        W, hv, nv = np.concatenate([W] * len(levs)), np.concatenate(hs), np.concatenate(ns)
-    ytop = hv + CURB_H * (1 - ramp_drop(W))
-    if lt.any():
-        yt = np.where(np.isin(cls, list(RAISED))[:, None], ytop[T], hv[T])
-        for lo, hi in ((1, 0), (2, 0), (2, 1)):
-            if (lt == lo).any() and (lt == hi).any():
-                walls(meshes, W, T, lt, nw, yt, org, lo, hi)
+    # every group has heights of its own; where two agree they are welded, elsewhere a wall joins them
+    nw = len(W)
+    grp = 3 * (0 if deck else level[fid]) + knd[fid]
+    used = np.zeros((6, nw), bool)
+    for q in np.unique(grp):
+        used[q, T[grp == q].ravel()] = True
+    H, G, share = np.zeros((6, nw)), np.zeros((6, nw, 2)), np.zeros(nw)
+    for q in np.unique(grp):
+        u = np.nonzero(used[q])[0]
+        lv, k = q // 3, q % 3
+        lev = levs[0] if lv == 0 else levs[2]
+        if k == ROAD:
+            H[q, u], G[q, u] = road(W[u], lev, kerbs[lv])
+            s = used[q + PAVE, u] | used[q + LOT, u]
+            H[q, u[s]] = height(W[u[s]], lev)
+        elif k == PAVE:
+            H[q, u], G[q, u], share[u], _ = paved(W[u], lev, kerbs[lv])
+        else:
+            lev = levs[1] if lv == 0 and not deck else lev
+            H[q, u], G[q, u] = height(W[u], lev) + CURB_H, gp.slope(_g["H"][lev], W[u])
+    for q in (0, 3):                          # one height for the foot of the kerb
+        m = used[q + ROAD] & used[q + PAVE]
+        H[q + ROAD, m] = H[q + PAVE, m]
+    # the paving stays as it is, lots give way; then the lower level gives way to the street
+    for hi, lo, gap in ((LOT, PAVE, 0.10), (LOT, ROAD, 0.10), (3, 0, 0.12), (4, 1, 0.12), (5, 2, 0.12), (5, 4, 0.12), (5, 3, 0.12)):
+        dy = CURB_H if lo % 3 == ROAD and hi % 3 == LOT else 0.0
+        m = used[hi] & used[lo] & (np.abs(H[hi] - H[lo] - dy) < gap)
+        H[hi, m], G[hi, m] = H[lo, m] + dy, G[lo, m]
+    meshes = []
+    steps(meshes, W, T, grp, cls, H, org)
+    code = np.full(len(T), -1)
+    m = (grp == PAVE) & (not deck)
+    if m.any():
+        cen = W[T[m]].mean(1)
+        code[m] = _g["ramps"].height(cen)[2]
 
-    def emit(mat, name, tris, y, nrm):
-        used, ix = np.unique(tris, return_inverse=True)
-        meshes.append(dict(name=name, material=mat, index=ix.reshape(-1, 3), normal=nrm[used],
-                           position=np.column_stack([W[used, 0] - org[0], y[used], W[used, 1] - org[1]])))
+    def normals(g):
+        n = np.column_stack([-g[:, 0], np.ones(len(g)), -g[:, 1]])
+        return n / np.linalg.norm(n, axis=1)[:, None]
+
+    def emit(name, s, attr=None, uv=None, mat=None):
+        """Triangles s with a vertex for every combination of (plan vertex, group, ramp plane, attr)."""
+        t = T[s]
+        c = [t.ravel(), np.repeat(grp[s], 3), np.repeat(code[s], 3)] + ([np.repeat(attr[s], 3)] if attr is not None else [])
+        k, ix = np.unique(np.column_stack(c), axis=0, return_inverse=True)
+        v, gr, cd = k[:, 0], k[:, 1], k[:, 2]
+        g = G[gr, v] + share[v][:, None] * _g["ramps"].grad(cd)
+        m = dict(name=name, material=mat or MAT[name], index=ix.reshape(-1, 3), normal=normals(g),
+                 position=np.column_stack([W[v, 0] - org[0], H[gr, v], W[v, 1] - org[1]]))
+        if uv is not None:
+            m["uv"] = uv(v, k[:, 3] if attr is not None else cd)
+        meshes.append(m)
 
     for c in dict.fromkeys(names):
         s = cls == c
-        if not s.any() or c in ("curbtop", "sidewalk", "brick", "median"):
+        if not s.any() or c in PAVED:
             continue
         if c == "water":
-            emit("water", c, T[s], np.full(len(W), SEA), np.tile([0.0, 1, 0], (len(W), 1)))
+            u, ix = np.unique(T[s], return_inverse=True)
+            meshes.append(dict(name="water", material="water", index=ix.reshape(-1, 3), normal=np.tile([0.0, 1, 0], (len(u), 1)),
+                               position=np.column_stack([W[u, 0] - org[0], np.full(len(u), SEA), W[u, 1] - org[1]])))
         else:
-            emit(MAT[c], c, T[s], ytop if c in RAISED else hv, nv)
+            emit(c, s)
+
     # scored concrete and brick: one kerb frame per block side
+    def frame(v, sd):
+        S = _g["sides"][np.maximum(sd, 0)]
+        rel = W[v] - S[:, :2]
+        uv = np.column_stack([(rel * S[:, 2:]).sum(1), rel[:, 1] * S[:, 2] - rel[:, 0] * S[:, 3]])
+        uv[sd < 0] = (W[v] - org)[sd < 0]
+        return uv
+
     for c in ("sidewalk", "brick", "median"):
-        s = cls == c
+        s = (cls == c) & (code < 0)
         if s.any():
-            tr = T[s]
-            k, ix = np.unique(np.column_stack([tr.ravel(), np.repeat(side[fid[s]], 3)]), axis=0, return_inverse=True)
-            v, sdv = k[:, 0], k[:, 1]
-            S = _g["sides"][np.maximum(sdv, 0)]
-            rel = W[v] - S[:, :2]
-            uv = np.column_stack([(rel * S[:, 2:]).sum(1), rel[:, 1] * S[:, 2] - rel[:, 0] * S[:, 3]])
-            uv[sdv < 0] = (W[v] - org)[sdv < 0]
-            meshes.append(dict(name=c, material=MAT[c], index=ix.reshape(-1, 3), normal=nv[v], uv=uv,
-                               position=np.column_stack([W[v, 0] - org[0], ytop[v], W[v, 1] - org[1]])))
-    curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org)
+            emit(c, s, side[fid], frame)
+
+    # ramps and their plates: metres across and up the ramp, from the middle of its foot
+    def ramp(v, cd):
+        uv = W[v] - org
+        for k in np.unique(cd[cd >= 0] // 4):
+            m = (cd >= 0) & (cd // 4 == k)
+            a, b = _g["ramps"].frame(k, W[v[m]])
+            uv[m] = np.column_stack([a, b])
+        return uv
+
+    s = np.isin(cls, ("sidewalk", "brick", "median")) & (code >= 0)
+    if s.any():
+        emit("ramp", s, None, ramp)
+    s = cls == "tactile"
+    if s.any():
+        def plate(v, cd):
+            uv = ramp(v, cd)
+            k = np.maximum(cd // 4, 0)
+            return uv + np.column_stack([_g["ramps"].w[k] / 2, np.full(len(v), -gp.CURB_W)])
+        emit("tactile", s, None, plate)
+    # kerbs: metres along the ring, metres up the face and over the top
+    s = cls == "curbtop"
+    if s.any():
+        U, bk = np.zeros((len(T), 3)), block[fid]
+        for b in np.unique(bk[s]):
+            m = s & (bk == b)
+            u, _, L = ring_uv(b, W[T[m]].reshape(-1, 2))
+            u = u.reshape(-1, 3)
+            U[m] = u + np.where(((u.max(1) - u.min(1)) > L / 2)[:, None] & (u < L / 2), L, 0)
+        t = T[s]
+        k, ix = np.unique(np.column_stack([t.ravel(), np.repeat(grp[s], 3), np.repeat(code[s], 3), np.round(U[s].ravel() * 1000)]), axis=0, return_inverse=True)
+        k = k.astype(np.int64)
+        v, gr, cd = k[:, 0], k[:, 1], k[:, 2]
+        g = G[gr, v] + share[v][:, None] * _g["ramps"].grad(cd)
+        o = np.zeros(len(v))
+        for lv in np.unique(gr // 3):
+            m = gr // 3 == lv
+            o[m] = kerbs[lv].near(W[v[m]], block=True)[0]
+        meshes.append(dict(name="curb", material="curb", index=ix.reshape(-1, 3), normal=normals(g), uv=np.column_stack([k[:, 3] / 1000, gp.kerb(o)[2]]),
+                           position=np.column_stack([W[v, 0] - org[0], H[gr, v], W[v, 1] - org[1]])))
     return meshes, lost, extra
 
 
-def walls(meshes, W, T, lt, nw, y, org, low, high):
-    """Vertical faces between two fields. y: heights of the triangles' corners."""
-    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
-    ye = np.concatenate([y[:, [0, 1]], y[:, [1, 2]], y[:, [2, 0]]])
-    lv = np.tile(lt, 3)
-    code = (e[:, 0] % nw) * nw + e[:, 1] % nw
-    up = np.nonzero(lv == high)[0]
-    o = up[np.argsort(code[up])]
-    lo = np.nonzero(lv == low)[0]
-    rev = (e[lo, 1] % nw) * nw + e[lo, 0] % nw
-    k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
-    m = code[o][k] == rev
-    lo, hi = lo[m], o[k[m]]
-    # b -> a on the upper side: the upper ground lies to the left, the face looks to the right, at the lower street
-    a, b = e[hi, 0] % nw, e[hi, 1] % nw
-    ya, yb, za, zb = ye[hi, 0], ye[hi, 1], ye[lo, 1], ye[lo, 0]
-    for sign in (1, -1):
-        s = (np.maximum(sign * (ya - za), sign * (yb - zb)) > 0.02) & (sign * (ya - za + yb - zb) > 0)
-        if not s.any():
-            continue
-        p, q = (a[s], b[s]) if sign > 0 else (b[s], a[s])
-        t0, t1, b0, b1 = (ya[s], yb[s], za[s], zb[s]) if sign > 0 else (zb[s], za[s], yb[s], ya[s])
-        t0, t1 = np.maximum(t0, b0), np.maximum(t1, b1)
-        d = W[q] - W[p]
-        ln = np.maximum(np.hypot(*d.T), 1e-6)
-        nn = np.column_stack([d[:, 1] / ln, np.zeros(len(p)), -d[:, 0] / ln])
-        P, Q = W[p] - org, W[q] - org
-        quad = np.stack([np.column_stack(c) for c in ((P[:, 0], b0, P[:, 1]), (Q[:, 0], b1, Q[:, 1]), (Q[:, 0], t1, Q[:, 1]), (P[:, 0], t0, P[:, 1]))], 1)
-        ix = (np.arange(len(p))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
-        z0 = np.zeros(len(p))
-        uv = np.stack([np.column_stack(c) for c in ((z0, z0), (ln, z0), (ln, t1 - b1), (z0, t0 - b0))], 1)
-        meshes.append(dict(name="retaining", material="structure", position=quad.reshape(-1, 3), normal=np.repeat(nn, 4, 0),
-                           uv=uv.reshape(-1, 2), index=ix))
-
-
-def curb(meshes, W, T, fid, cls, block, hv, nv, ytop, org):
-    """Kerb tops with u along the ring, and vertical faces wherever raised ground meets road or water."""
-    pos, nrm, uv, idx, n = [], [], [], [], 0
-    s = cls == "curbtop"
-    if s.any():
-        tr, bk = T[s], block[fid[s]]
-        for b in np.unique(bk):
-            v, ix = np.unique(tr[bk == b], return_inverse=True)
-            ix = ix.reshape(-1, 3)
-            u, d, L = ring_uv(b, W[v])
-            U = u[ix]
-            wrap = (U.max(1) - U.min(1)) > L / 2
-            ui = U + np.where(wrap[:, None] & (U < L / 2), L, 0)
-            k, jx = np.unique(np.column_stack([v[ix].ravel(), np.round(ui.ravel() * 1000)]), axis=0, return_inverse=True)
-            vv = k[:, 0].astype(int)
-            dd = np.zeros(len(W))
-            dd[v] = d
-            pos.append(np.column_stack([W[vv, 0] - org[0], ytop[vv], W[vv, 1] - org[1]]))
-            nrm.append(nv[vv])
-            uv.append(np.column_stack([k[:, 1] / 1000, dd[vv]]))
-            idx.append(jx.reshape(-1, 3) + n)
-            n += len(vv)
-    # directed edges -> the triangle on the other side
+def steps(meshes, W, T, grp, cls, H, org):
+    """Vertical faces where two groups meet at different heights, and down into the water."""
     nw = len(W)
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
     tid = np.tile(np.arange(len(T)), 3)
     code, rev = e[:, 0] * nw + e[:, 1], e[:, 1] * nw + e[:, 0]
     o = np.argsort(code)
     k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
-    other = np.where(code[o][k] == rev, tid[o][k], -1)
-    raised = np.array([c in RAISED for c in cls])
-    low = np.array([c in ("road", "water") for c in cls])
-    m = raised[tid] & (other >= 0) & low[other]
-    wet = cls[other] == "water"
-    walls = []
-    for water in (False, True):
-        q = m & (wet == water)
-        if not q.any():
-            continue
-        # a -> b runs with the raised ground on its left, so the face looks to the right
-        a, b, bk = e[q, 0], e[q, 1], block[fid[tid[q]]]
+    hit = code[o][k] == rev
+    t0, t1 = tid, np.where(hit, tid[o][k], 0)
+    wet = cls == "water"
+
+    def quads(name, mat, a, b, la, lb, ta, tb):
+        # a -> b has the upper ground on its left, the face looks to the right
         d = W[b] - W[a]
         ln = np.maximum(np.hypot(*d.T), 1e-6)
         nn = np.column_stack([d[:, 1] / ln, np.zeros(len(a)), -d[:, 0] / ln])
-        la, lb = (np.full(len(a), -3.0), np.full(len(a), -3.0)) if water else (hv[a], hv[b])
-        ua, ub = np.zeros(len(a)), ln.copy()
-        for bb in np.unique(bk[bk >= 0]):
-            z = bk == bb
-            u0, _, L = ring_uv(bb, W[a[z]])
-            u1, _, _ = ring_uv(bb, W[b[z]])
-            ua[z], ub[z] = u0, np.where(u1 - u0 > L / 2, u1 - L, np.where(u0 - u1 > L / 2, u1 + L, u1))
-        ta, tb = ytop[a], ytop[b]
-        xa, za, xb, zb = W[a, 0] - org[0], W[a, 1] - org[1], W[b, 0] - org[0], W[b, 1] - org[1]
-        quad = np.stack([np.column_stack(c) for c in ((xa, la, za), (xb, lb, zb), (xb, tb, zb), (xa, ta, za))], 1).reshape(-1, 3)
-        zero = np.zeros(len(a))
-        quv = np.stack([np.column_stack(c) for c in ((ua, zero), (ub, zero), (ub, tb - lb), (ua, ta - la))], 1).reshape(-1, 2)
-        qi = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
-        # no face where the kerb is flush (ramps)
-        hgt = np.repeat(np.maximum(ta - la, tb - lb) > 0.004, 2)
-        if water:
-            walls.append(dict(name="seawall", material="structure", position=quad, normal=np.repeat(nn, 4, 0), uv=quv, index=qi[hgt]))
-        else:
-            pos.append(quad)
-            nrm.append(np.repeat(nn, 4, 0))
-            uv.append(quv)
-            idx.append(qi[hgt] + n)
-            n += len(quad)
-    if n:
-        used, jx = np.unique(np.concatenate(idx), return_inverse=True)
-        meshes.append(dict(name="curb", material="curb", position=np.concatenate(pos)[used], normal=np.concatenate(nrm)[used],
-                           uv=np.concatenate(uv)[used], index=jx.reshape(-1, 3)))
-    meshes += walls
+        P, Q, z0 = W[a] - org, W[b] - org, np.zeros(len(a))
+        pos = np.stack([np.column_stack(c) for c in ((P[:, 0], la, P[:, 1]), (Q[:, 0], lb, Q[:, 1]), (Q[:, 0], tb, Q[:, 1]), (P[:, 0], ta, P[:, 1]))], 1)
+        uv = np.stack([np.column_stack(c) for c in ((z0, z0), (ln, z0), (ln, tb - lb), (z0, ta - la))], 1)
+        ix = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+        meshes.append(dict(name=name, material=mat, position=pos.reshape(-1, 3), normal=np.repeat(nn, 4, 0), uv=uv.reshape(-1, 2), index=ix))
+
+    s = hit & ~wet[t0] & wet[t1]
+    if s.any():
+        a, b, g = e[s, 0], e[s, 1], grp[t0[s]]
+        sea = np.full(s.sum(), -3.0)
+        quads("seawall", "structure", a, b, sea, sea, H[g, a], H[g, b])
+    s = hit & ~wet[t0] & ~wet[t1] & (grp[t0] != grp[t1])
+    a, b, g, h = e[s, 0], e[s, 1], grp[t0[s]], grp[t1[s]]
+    ya, yb, za, zb = H[g, a], H[g, b], H[h, a], H[h, b]
+    m = (np.maximum(ya - za, yb - zb) > 0.02) & (ya - za + yb - zb > 0)
+    if m.any():
+        a, b, za, zb = a[m], b[m], za[m], zb[m]
+        ya, yb = np.maximum(ya[m], za), np.maximum(yb[m], zb)
+        low = (h[m] % 3 == ROAD) & (np.maximum(ya - za, yb - zb) < 0.25)          # a lot right at the street
+        for q, name, mat in ((low, "kerb", "curb"), (~low, "retaining", "structure")):
+            if q.any():
+                quads(name, mat, a[q], b[q], za[q], zb[q], ya[q], yb[q])
 
 
 _rings = {}

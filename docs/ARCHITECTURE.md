@@ -58,15 +58,26 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 ## Outputs
 
 ### GROUND
-- `WORK/ground_h_final.npy`: 1 m grid, same shape as `ground_h.npy`; roads smoothed so that they are pleasant
-  to drive. The heights of the **road surface**; sidewalks stand `CURB_H = 0.15` above it.
+- **Heights for anything that lies or stands on the ground: `from ground_height import road_y, walk_y, ground_y`**
+  (`pipeline/ground_height.py`; world x, z, arrays or numbers, NaN where there is no such surface, `normal=True` for normals too).
+  They read the triangles of `public/data/ground/*.sfm`, so they are exact; run them after `ground_mesh.py`.
+- `WORK/ground_h_final.npy`: 1 m grid, same shape as `ground_h.npy`, for uses that need no more than 3 cm on the street:
+  roads with crown and gutters, the paving's level less `CURB_H = 0.15`, lots at their own level behind retaining walls.
+- Cross-section (`pipeline/ground_profile.py`, a function of the plan): crown after the lidar, 1.5 to 5.5 % of the half width, none in
+  junctions; the last 0.5 m a gutter 2 cm deep; kerb 15 cm high, its face leaning back 1 : 6 with an edge of 3 cm radius, so the kerb
+  line in plan (`WORK/surfaces.pkl`, `kerbs`: segments with the block on the left) is the foot of the kerb and the joint with the sidewalk
+  17 cm behind it; ramps (`WORK/ground_ramps.pkl`) 1.22 m wide, 1.83 m long, flared, with a lip of 6 mm.
 - `public/data/height.bin` + `height.json`: the final surface for the game (2 m grid, uint16 quantised).
 - `public/data/surface.png`: 1 m/px, one channel, class of the ground at each point:
   0 other/lot, 1 road, 2 sidewalk, 3 island/median, 4 park grass, 5 bare rock/dirt, 6 water, 7 path/plaza, 8 building.
 - `public/data/ground/{id}.sfm`: meshes by material: `asphalt`, `sidewalk`, `sidewalk_brick` (Market Street),
-  `curb`, `lot`, `grass`, `dirt`, `rock`, `path`, `water`, `structure` (elevated freeway decks and columns).
+  `curb`, `tactile` (dome plates of kerb ramps), `lot`, `grass`, `dirt`, `rock`, `path` (also the mesh named `ramp`), `water`,
+  `structure` (retaining walls, elevated freeway decks and columns).
   Conforming to the hills, vertices no more than about 4 m apart on slopes, no cracks between tiles or
-  materials, normals from the smooth surface. UVs are not needed: ground shaders use world x/z.
+  materials, normals from the smooth surface. Ground shaders use world x/z; UVs in metres exist on `sidewalk`, `sidewalk_brick`
+  (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
+  `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
+  `structure` (along, up; on a wall's level top across, along, so u stays below 0.5).
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/backdrop.sfm` + texture: terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),

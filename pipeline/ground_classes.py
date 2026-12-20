@@ -7,8 +7,10 @@ WORK/surfaces.pkl: dict
   level   per face: 1 where it is the lower of two streets (ground_levels.py), else 0
   decks   faces of the bridges above those, same tuples
   sides   list of (ox, oz, dx, dz): kerb frame, d along the kerb, block on the left of d
-  rings   list of kerb rings (LinearRing, block on the left), index = block index
-Class names: road, curbtop, sidewalk, brick, median, lot, grass, dirt, rock, path, pitch, water.
+  blocks  the blocks' polygons, index = block index
+  kerbs   {0, 1: kerb segments (n, 4) of that level, "deck": of the bridges}, block on the left
+Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, water.
+Kerb, gutter and ramps are cut into strips where their cross-section bends (ground_profile.py).
 """
 from __future__ import annotations
 
@@ -23,15 +25,18 @@ from PIL import Image
 from shapely.geometry import LineString, Polygon, box
 
 import ground_levels as gl
+import ground_profile as gp
+import ground_ramps
 from common import CORE, I0, I1, J0, J1, OUT, TILE, WORK
 from ground_curbs import buildings, centerlines, clean, parcels, parts
 from ground_io import put
 from ground_osm import load as load_osm
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
-CURB_W = 0.15
-G = 0.01                       # snapping grid of the partition
-CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7,
+CURB_W = gp.CURB_W
+G = 0.001                      # snapping grid of the partition
+GUTTER = (0.25, 0.5)           # lines beside the kerb on the road
+CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7,
                 building=8)
 PRIO = ["rock", "dirt", "pitch", "path", "grass"]   # overlays inside blocks, first wins
 _g = {}
@@ -181,20 +186,44 @@ def both(a, b):
         return shapely.intersection(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
 
 
+def less(a, b):
+    """Difference, with the same way out."""
+    try:
+        return a.difference(b)
+    except shapely.errors.GEOSException:
+        return shapely.difference(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+
+
 def _block(k):
     """Split block k. Returns [(polygon, class, side)], sides (local list)."""
     B, kind, kerb = _g["blocks"][k]
     out, sides = [], []
     inner = B.buffer(-CURB_W, join_style="mitre", mitre_limit=2)
+    lines = []
     # a kerb only where the block meets a road; elsewhere (water) the surface runs to the edge
     if kerb is not None:
-        top = B.difference(inner)
-        if not kerb.covers(B.boundary):
-            top = top.intersection(kerb.buffer(CURB_W * 1.5, cap_style="flat"))
-            inner = B.difference(top)
-        out += [(p, "curbtop", -1) for p in parts(top)]
+        whole = kerb.covers(B.boundary)
+        near = None if whole else kerb.buffer(CURB_W * 1.5, cap_style="flat")
+        a, top = B, []
+        for o in gp.OFFSETS:
+            b = B.buffer(-o, join_style="mitre", mitre_limit=2)
+            t = less(a, b)
+            top.append(t if whole else both(t, near))
+            a = b
+        if not whole:
+            inner = less(B, shapely.unary_union(top))
+        out += [(p, "curbtop", -1) for t in top for p in parts(t)]
+        for o in GUTTER:
+            g = B.buffer(o, join_style="mitre", mitre_limit=2).boundary
+            lines.append(g if whole else g.intersection(kerb.buffer(o * 1.6, cap_style="flat")))
     else:
         inner = B
+    mine = _g["at"].get(k, [])
+    R = _g["ramps"]
+    plates = both(shapely.unary_union([R.plate(r) for r in mine if R.items[r]["plate"]]), inner) if mine else None
+    if mine:
+        clip = B.buffer(0.04)
+        lines += [l.intersection(clip) for r in mine for l in R.lines(r) + _g["valleys"].get(r, [])]
     for r in [B.exterior] + list(B.interiors):
         rr = np.asarray(shapely.LinearRing(r.coords).coords)[:-1]
         if not shapely.LinearRing(rr).is_ccw:
@@ -205,6 +234,9 @@ def _block(k):
             s, c = ring_sides(rr)
             sides.append((s, c))
     rest = inner
+    if plates is not None and not plates.is_empty:
+        out += [(p, "tactile", -1) for p in parts(plates)]
+        rest = less(rest, plates)
     if kind == "island":
         g = _g["green"](B)
         out += [(p, "grass" if g else "median", -2) for p in parts(rest)]
@@ -218,18 +250,18 @@ def _block(k):
             if c in ("grass",):
                 # the strip in front of a park is still a sidewalk where the curb is the park's edge
                 u = u.difference(B.exterior.buffer(_g["park_walk"], quad_segs=2))
-            got = clean(rest.intersection(u), 0.1).intersection(rest)
+            got = both(clean(both(rest, u), 0.1), rest)
             out += [(p, c, -1) for p in parts(got) if p.area > 0.5]
-            rest = rest.difference(shapely.unary_union([p for p in parts(got) if p.area > 0.5]))
+            rest = less(rest, shapely.unary_union([p for p in parts(got) if p.area > 0.5]))
         st, geo = _g["par"]
         hit = [geo[i] for i in st.query(rest, predicate="intersects")]
         lots = both(clean(both(rest, shapely.unary_union(hit)), 0.25), rest) if hit else None
         if lots is not None:
-            lp = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > 12]).intersection(rest) for p in parts(lots) if p.area > 6]
+            lp = [both(Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > 12]), rest) for p in parts(lots) if p.area > 6]
             lots = shapely.unary_union(lp) if lp else None
         if lots is not None and not lots.is_empty:
             out += [(p, "lot", -1) for p in parts(lots)]
-            rest = rest.difference(lots)
+            rest = less(rest, lots)
         # what is left between kerb and parcels: sidewalk, cut at the block's corners
         cuts = []
         for s, cs in sides:
@@ -266,7 +298,7 @@ def _block(k):
         elif sd == -2:
             sd = -1
         res.append((shapely.to_wkb(p), c, sd))
-    return k, res, [(float(o[0]), float(o[1]), float(d[0]), float(d[1])) for o, d in flat]
+    return k, res, [(float(o[0]), float(o[1]), float(d[0]), float(d[1])) for o, d in flat], [shapely.to_wkb(l) for l in lines if not l.is_empty]
 
 
 # ---- everything ----------------------------------------------------------------------------------------------------
@@ -325,12 +357,11 @@ def build():
         for p in ps:
             if p.area < 0.3 or not p.intersects(dom):
                 continue
-            p = shapely.set_precision(p, G)
             for q in parts(p):
-                q = Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 1.0])
-                blocks.append((q, kind))
+                blocks.append((Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 1.0]), kind))
     wb = water.buffer(0.05)
     shapely.prepare(wb)
+    blocks = rounded(blocks, shapely.unary_union([wb] + [gl.zone_poly(n).boundary for n in gl.ZONES]))
     bl = []
     bst = shapely.STRtree([q for q, _ in blocks])
     for n, (q, kind) in enumerate(blocks):
@@ -343,6 +374,12 @@ def build():
             kerb = kerb.difference(shapely.unary_union(beside).buffer(0.05))
         bl.append((q, kind, None if kerb.is_empty else kerb))
     _g["blocks"] = bl
+    _g["ramps"] = gp.Ramps(ground_ramps.place(bl))
+    _g["at"], _g["valleys"] = {}, {}
+    for r, l in _g["ramps"].valleys():
+        _g["valleys"].setdefault(r, []).append(l)
+    for i, r in enumerate(_g["ramps"].items):
+        _g["at"].setdefault(r["block"], []).append(i)
     ov = overlays()
     ov["rock"] += [(p, {}) for p in rock_polys()]
     ov["path"] += [(p, {}) for p in under_path]
@@ -361,8 +398,9 @@ def build():
     t = []
     with Pool(PROCS) as pool:
         res = pool.map(_block, range(len(bl)), chunksize=8)
-    sides, items = [], []
-    for k, ps, sd in sorted(res, key=lambda r: r[0]):
+    sides, items, extra = [], [], []
+    for k, ps, sd, ln in sorted(res, key=lambda r: r[0]):
+        extra += parts(shapely.from_wkb(np.array(ln, dtype=object)), "LineString") if ln else []
         off = len(sides)
         sides += sd
         items += [(shapely.from_wkb(w), c, s + off if s >= 0 else -1, k) for w, c, s in ps]
@@ -377,7 +415,7 @@ def build():
         return u, fc, shapely.point_on_surface(np.array(fc, dtype=object))
 
     zones = gl.zones_union()
-    u, fc, rep = arrange([p.boundary for p, *_ in items] + [water.boundary.intersection(dom)] + [gl.zone_poly(n).boundary for n in gl.ZONES])
+    u, fc, rep = arrange([p.boundary for p, *_ in items] + extra + [water.boundary.intersection(dom)] + [gl.zone_poly(n).boundary for n in gl.ZONES])
     st = shapely.STRtree([p for p, *_ in items])
     a, b = st.query(rep, predicate="intersects")
     owner = np.full(len(fc), -1)
@@ -393,10 +431,11 @@ def build():
             _, c, s, k = items[owner[i]]
         else:
             c, s, k = ("water" if wet[i] else "road"), -1, -1
-        if f.area < 0.004:
+        if f.area < 1e-5:
             small += 1
         out.append((int(np.floor(rep[i].x / TILE)), int(np.floor(rep[i].y / TILE)), f, c, s, k))
-    print(f"faces owned twice: {dbl}, tiny: {small}; area sum / core = {sum(f.area for f in fc) / core.area:.6f}")
+    out, thin = slivers(out, owner >= 0)
+    print(f"faces owned twice: {dbl}, tiny: {small}, slivers given to a neighbour: {thin}; area sum / core = {sum(f.area for f in fc) / core.area:.6f}")
     rings = [b[0] for b in bl]
     level = shapely.contains(zones, rep).astype(np.uint8)
     # the bridges' own tops
@@ -411,14 +450,103 @@ def build():
     a, b = shapely.STRtree([p for p, *_ in ditems]).query(drep, predicate="intersects")
     decks = [(int(np.floor(drep[i].x / TILE)), int(np.floor(drep[i].y / TILE)), dfc[i], *ditems[k][1:]) for i, k in dict(zip(a, b)).items()]
     print(f"{level.sum()} faces on a lower level, {len(decks)} on bridges")
-    put(WORK / "surfaces.pkl", dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings))
-    roads = shapely.unary_union([f for _, _, f, c, _, _ in out if c == "road"])
+    kerbs = {lv: kerb_segments([f for f, l in zip(out, level) if l == lv]) for lv in (0, 1)}
+    kerbs["deck"] = kerb_segments(decks)
+    print(f"kerb lines: {sum(np.hypot(*(s[:, 2:] - s[:, :2]).T).sum() for s in kerbs.values()) / 1000:.0f} km in {sum(map(len, kerbs.values()))} segments")
+    put(WORK / "surfaces.pkl", dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings, kerbs=kerbs))
+    # without the gutter's lines in it
+    roads = shapely.unary_union([f for _, _, f, c, _, _ in out if c == "road"]).simplify(0.004)
     put(WORK / "road_polygons.pkl", parts(roads))
     raster(out)
     tot = {}
     for _, _, f, c, _, _ in out:
         tot[c] = tot.get(c, 0) + f.area
     print({c: f"{v / core.area:.3%}" for c, v in sorted(tot.items(), key=lambda t: -t[1])})
+
+
+PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
+
+
+def directed(faces):
+    """Every face's edges as millimetres, the face on their left."""
+    seg = []
+    for f in faces:
+        g = shapely.geometry.polygon.orient(f[2])
+        for r in [g.exterior] + list(g.interiors):
+            c = np.rint(np.asarray(r.coords) * 1000).astype(np.int64)
+            seg.append(np.concatenate([c[:-1], c[1:]], 1))
+    return np.concatenate(seg) if seg else np.zeros((0, 4), np.int64)
+
+
+def slivers(out, owned):
+    """Faces a millimetre or two wide that nobody owns (two lines that should be one) get the class of their longest neighbour."""
+    F = np.array([f[2] for f in out], dtype=object)
+    todo = ~owned & (2 * shapely.area(F) / shapely.length(F) < 0.012)
+    n = int(todo.sum())
+    v = lambda q: np.ascontiguousarray(q).view([("", np.int64)] * 4).ravel()
+    near = np.nonzero(todo)[0]
+    near = np.unique(np.concatenate([near, shapely.STRtree(F).query(F[near], predicate="intersects")[1]])) if n else near
+    seg = [directed([out[i]]) for i in near]
+    who = np.repeat(near, [len(q) for q in seg])
+    seg = np.concatenate(seg) if n else np.zeros((0, 4), np.int64)
+    o = np.argsort(v(seg))
+    key, rev = v(seg)[o], v(seg[:, [2, 3, 0, 1]])
+    k = np.clip(np.searchsorted(key, rev), 0, max(len(o) - 1, 0))
+    hit = key[k] == rev if n else np.zeros(0, bool)
+    a, b, ln = who[hit], who[o][k[hit]], np.hypot(*(seg[hit][:, 2:] - seg[hit][:, :2]).T)
+    out = list(out)
+    for _ in range(4):
+        m = todo[a] & ~todo[b]
+        if not m.any():
+            break
+        best = {}
+        for i, j, l in zip(a[m], b[m], ln[m]):
+            best.setdefault(i, {}).setdefault(out[j][3:], [0, j])[0] += l
+        for i, c in best.items():
+            out[i] = (*out[i][:3], *max(c.items(), key=lambda t: t[1][0])[0])
+            todo[i] = False
+    return out, n
+
+
+def facing(a, b):
+    """Those directed edges of a that b has the other way round."""
+    if not len(a) or not len(b):
+        return a[:0]
+    v = lambda q: np.ascontiguousarray(q).view([("", np.int64)] * 4).ravel()
+    return a[np.isin(v(a), v(b[:, [2, 3, 0, 1]]))]
+
+
+def kerb_segments(faces):
+    """Where paving meets the road, paving on the left, metres."""
+    lots = ("lot", "grass", "dirt", "rock", "path", "pitch")
+    return facing(directed([f for f in faces if f[3] in PAVED + lots]), directed([f for f in faces if f[3] == "road"])) / 1000.0
+
+
+def rounded(blocks, fixed):
+    """Corner returns as curves. Blocks that lean on each other are rounded as one, so that no gap opens between them."""
+    geo = [q for q, _ in blocks]
+    st = shapely.STRtree(geo)
+    a, b = st.query(geo, predicate="dwithin", distance=0.03)
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(len(geo),) * 2), directed=False)
+    order = np.argsort(lab, kind="stable")
+    out = []
+    for ids in np.split(order, np.cumsum(np.bincount(lab))[:-1]):
+        if len(ids) == 1:
+            q, kind = blocks[ids[0]]
+            out += [(p, kind) for p in parts(gp.smooth_polygon(q, fixed if fixed.intersects(q) else None))]
+            continue
+        ids = sorted(ids, key=lambda i: -geo[i].area)
+        u = clean(shapely.unary_union([geo[i] for i in ids]).buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre"), 0.05)
+        rest = shapely.unary_union([gp.smooth_polygon(p, fixed if fixed.intersects(p) else None) for p in parts(u)])
+        for i in ids[1:]:
+            q = both(geo[i].buffer(0.05, join_style="mitre"), rest)
+            out += [(p, blocks[i][1]) for p in parts(q) if p.area > 0.3]
+            rest = rest.difference(q)
+        out += [(p, blocks[ids[0]][1]) for p in parts(rest) if p.area > 0.3]
+    return [(q, kind) for p, kind in out for q in parts(shapely.set_precision(p, G)) if q.area > 0.3]
 
 
 def raster(out):

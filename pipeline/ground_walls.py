@@ -32,7 +32,7 @@ STEP = 0.5                     # sampling along the lines
 UP, KEEP = 0.40, 0.25          # a wall starts where the levels differ by UP and goes on down to KEEP
 NATURAL = 0.70                 # the same for parks and hillsides
 SHORT, GAP = 1.5, 1.25         # no wall shorter, no gap narrower
-PAVED = {"sidewalk", "brick", "curbtop", "median"}
+PAVED = {"sidewalk", "brick", "curbtop", "median", "tactile"}
 LOTS = {"lot", "path", "pitch", "grass", "dirt", "rock"}
 WILD = {"grass", "dirt", "rock"}
 
@@ -53,7 +53,7 @@ def lot_lines():
             continue
         g = shapely.geometry.polygon.orient(f[2])
         for r in [g.exterior] + list(g.interiors):
-            c = np.round(np.asarray(r.coords) * 100).astype(np.int64)
+            c = np.round(np.asarray(r.coords) * 1000).astype(np.int64)
             seg.append(np.concatenate([c[:-1], c[1:]], 1))
             kind.append(np.full(len(c) - 1, 0 if f[3] in PAVED else 2 if f[3] in WILD else 1))
     seg, kind = np.concatenate(seg), np.concatenate(kind)
@@ -62,7 +62,7 @@ def lot_lines():
     out = []
     for wild in (1, 2):
         ls = [((a, b), (c, d)) for a, b, c, d in seg[kind == wild].tolist() if (a, b, c, d) in rev]
-        m = shapely.line_merge(shapely.multilinestrings([np.array(l) / 100 for l in ls]), directed=True)
+        m = shapely.line_merge(shapely.multilinestrings([np.array(l) / 1000 for l in ls]), directed=True)
         out += [(np.asarray(g.coords), wild == 2) for g in shapely.get_parts(m)]
     return out
 
@@ -269,7 +269,8 @@ def lot_field(upper, soft, runs):
 # ---- geometry ------------------------------------------------------------------------------------------------------
 
 def mesh(r):
-    """One piece as (positions, normals, uv, triangles), world x/z. uv: metres along the wall, metres above the sidewalk."""
+    """One piece as (positions, normals, uv, triangles), world x/z. uv: metres along the wall, metres above the sidewalk;
+    on the cap's top metres from the street side, metres along."""
     p, off, s, foot, top = r["p"], r["off"], r["s"], r["foot"], r["top"]
     o0, o1, cap, ov = -0.02, r["thick"], r["cap"], r["over"]
     low_f = np.minimum(foot, r["back"]) - 0.25 if not r["up"] else foot - 0.25
@@ -290,11 +291,10 @@ def mesh(r):
         nn = np.column_stack([-left[:, 0] * dy / L, np.full(n, do / L), -left[:, 1] * dy / L])
         A = np.column_stack([p[:, 0] + off[:, 0] * oa, ya, p[:, 1] + off[:, 1] * oa])
         B = np.column_stack([p[:, 0] + off[:, 0] * ob, yb, p[:, 1] + off[:, 1] * ob])
-        flat = abs(dy) < 1e-6
-        va, vb = (oa, ob) if flat else (ya - foot, yb - foot)
         P += [A, B]
         N += [nn, nn]
-        U += [np.column_stack([s, va]), np.column_stack([s, vb])]
+        # level faces have the short way first, so that uv.x stays below 0.5 there
+        U += [np.column_stack([oa, s]), np.column_stack([ob, s])] if abs(dy) < 1e-6 else [np.column_stack([s, ya - foot]), np.column_stack([s, yb - foot])]
         i = np.arange(n - 1)
         T += [np.column_stack([m + i, m + i + 1, m + n + i + 1]), np.column_stack([m + i, m + n + i + 1, m + n + i])]
         m += 2 * n
