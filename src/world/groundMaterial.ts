@@ -198,21 +198,64 @@ void patchSurf(vec2 uv, vec2 p, vec4 road) {
   g_hollow = 0.05 + 0.16 * (0.5 - s.h); g_soak = 0.55; g_film = 0.25;              // the trench has settled
 }
 
-// Sealed and open cracks. The strip repeats the asphalt under it, so that its rim is as ragged as we like without a hard edge.
+// Cells of a worn out road: x how far to the nearest crack, y how far to the one after that (both in cells), z a number for the cell.
+// Some of the walls between two cells have not cracked yet: they are left out.
+vec3 cells(vec2 q) {
+  vec2 i = floor(q), f = q - i, near = vec2(0.0), to = vec2(0.0); float m = 9.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y)); float h = hash2(i + o); vec2 r = o + 0.12 + 0.76 * vec2(h, fract(h * 57.31)) - f; float d = dot(r, r);
+    if (d < m) { m = d; near = o; to = r; }
+  }
+  vec2 e = vec2(1.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    if (x == 0 && y == 0) continue;
+    vec2 o = near + vec2(float(x), float(y)); float h = hash2(i + o); vec2 r = o + 0.12 + 0.76 * vec2(h, fract(h * 57.31)) - f;
+    if (fract(h * 13.7 + hash2(i + near) * 13.7) < 0.24) continue;
+    float d = dot(0.5 * (to + r), normalize(r - to)); if (d < e.x) e = vec2(d, e.x); else e.y = min(e.y, d);
+  }
+  return vec3(e, hash2(i + near + 7.7));
+}
+
+// Cracks, on strips that repeat the asphalt under them, so that the crack can be as ragged as we like without a hard edge. uv.x: metres along the strip,
+// uv.y: -1 .. 1 across it, plus 0 for a crack that the city has sealed, 4 for an open one, 8 for a patch where the road has gone to pieces,
+// 12 + 4 * tone for the joint of a refilled trench (which lies where v is positive), 44 + 4 * tone for a sealed crack across such a trench.
 void tarSurf(vec2 uv, vec2 p, vec4 road) {
-  asphaltSurf(p, road);
-  bool opened = uv.y > 2.0;
-  float v = abs(uv.y - (opened ? 4.0 : 0.0));
-  float n = noiseF(p * 1.9, 0.93) * 0.6 + noiseF(p * 5.3 + 0.3, 2.41) * 0.4;
-  if (opened) {
-    float k = 1.0 - smoothstep(0.35, 0.95, v + (n - 0.5) * 1.1);
-    g_albedo = mix(g_albedo * (1.0 - 0.35 * (1.0 - v)), vec3(0.013, 0.012, 0.011), k * 0.9);
-    g_ao = 1.0 - 0.7 * k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.22 * k;
+  float code = floor((uv.y + 2.0) * 0.25), v = uv.y - 4.0 * code, s = uv.x;
+  if (code > 10.5 || (code > 2.5 && v > 0.0)) patchSurf(vec2(0.0, 64.0 * (code - (code > 10.5 ? 11.0 : 3.0)) + 1.0), p, road); else asphaltSurf(p, road);
+  if (code > 2.5) code = 0.0;
+  // which way across is, how many metres half the strip measures there, and how many a pixel
+  vec2 px = dFdx(p), py = dFdy(p), dv = vec2(dFdx(uv.y), dFdy(uv.y));
+  float det = px.x * py.y - px.y * py.x; det = abs(det) < 1e-12 ? 1e-12 : det;
+  vec2 side = vec2(dv.x * py.y - dv.y * px.y, dv.y * px.x - dv.x * py.x) / det; float W = 1.0 / max(length(side), 0.5); side *= W;
+  float w = max(length(dv) * W, 0.0012), close = 1.0 - smoothstep(0.003, 0.012, w), n = noiseF(p * 5.3 + 0.3, 2.41);
+  if (code < 0.5) {
+    // rubber and bitumen, poured from a wand by somebody who walks along: it swells and thins out, runs into the stones at its rim, stands up a little,
+    // shines when the sun is low; tyres rub it off the highest stones and dust greys it
+    float one = v > 0.0 ? 0.17 : 0.63, e = 0.66 + 0.55 * (noiseF(vec2(s * 0.42, one), -1.25) - 0.5) + 0.0045 / W * (n - 0.5) * 2.0;
+    float k = cover(v * W, e * W, w), x = min(abs(v) / max(e, 0.05), 1.0);
+    float old = smoothstep(0.35, 0.70, noiseF(p * 0.047 + 0.4, -4.41)), worn = smoothstep(0.44, 0.66, noiseF(p * 0.9 + 0.7, -0.15) * 0.6 + 0.4 * n) * (0.25 + 0.5 * old);
+    vec3 tar = mix(vec3(0.0125, 0.0125, 0.0135), vec3(0.036, 0.035, 0.034), old) * (0.8 + 0.4 * n);
+    g_albedo = mix(g_albedo * (1.0 - 0.18 * (1.0 - abs(v))), mix(tar, g_albedo, worn * 0.55), k);
+    g_normal = mix(g_normal, g_normal * 0.35 * (1.0 + worn) + vec3(side.x, 0.0, side.y) * (sign(v) * x * x * x * 0.32 * close + (noiseF(p * 1.7 + 0.2, 0.77) - 0.5) * 0.24), k);
+    g_rough = mix(g_rough, 0.52 + 0.14 * old + 0.14 * worn, k); g_spec = mix(g_spec, 0.42 - 0.2 * worn, k); g_ao = mix(g_ao, 1.0, k * (1.0 - worn));
+    g_soak = mix(g_soak, 0.92, k); g_film = mix(g_film, 0.15, k); g_hollow -= 0.07 * k;
+  } else if (code < 1.5) {
+    // the road has torn: a jagged line, a few millimetres wide, its rims broken away here and there
+    float c = clamp((noiseF(vec2(s * 0.37, 0.23), -1.43) - 0.5) * 1.6 + (noiseF(vec2(s * 2.3, 0.71), 1.20) - 0.5) * 1.1, -0.72, 0.72);
+    float d = abs(v - c) * W, thin = clamp(W * 25.0, 0.3, 1.0), hw = (0.0009 + 0.0062 * smoothstep(0.36, 0.72, noiseF(vec2(s * 0.8, 0.47), -0.32) * 0.65 + 0.35 * n)) * thin;
+    float k = cover(d, hw, w), rim = (1.0 - smoothstep(hw, hw + 0.013, d)) * smoothstep(0.35, 0.65, n + 0.12) * thin;
+    g_albedo = mix(g_albedo * (1.0 - 0.42 * rim), vec3(0.012, 0.011, 0.010), k * 0.95);
+    g_normal += vec3(side.x, 0.0, side.y) * sign(c - v) * rim * 0.22 * close;
+    g_ao = min(g_ao, 1.0 - 0.75 * k); g_spec *= 1.0 - k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.10 * rim + 0.18 * k;
   } else {
-    float k = 1.0 - smoothstep(0.62, 0.95, v + (n - 0.5) * 0.75);
-    float worn = smoothstep(0.5, 0.75, noiseF(p * 0.21 + 0.4, -2.25)) * 0.45;
-    g_albedo = mix(g_albedo, vec3(0.017, 0.017, 0.018), k * (0.93 - worn));
-    g_rough = mix(g_rough, 0.42 + 0.3 * n, k); g_normal *= 1.0 - 0.75 * k; g_film = mix(g_film, 0.20, k); g_hollow -= 0.06 * k;
+    // where wheels have bent a tired road too often it breaks into pieces a hand wide, the more the nearer the middle
+    float much = (1.0 - smoothstep(0.30, 0.98, abs(v) + (noiseF(p * 0.33 + 0.1, -1.60) - 0.5) * 1.1)); if (much < 0.01) return;
+    vec2 q = p / 0.155 + vec2(noiseF(p * 0.83, -0.27), noiseF(p * 0.83 + 0.51, -0.27)) * 1.5 + vec2(n, noiseF(p * 5.3 + 0.81, 2.41)) * 0.34;
+    vec3 b = cells(q); float d = b.x * 0.155, more = smoothstep(0.35, 0.65, noiseF(p * 0.71 + 0.33, -0.49)) * much, hw = 0.0007 + 0.0038 * more;
+    float k = cover(d, hw, w) * smoothstep(0.02, 0.30, much), rim = (1.0 - smoothstep(hw, hw + 0.006 + 0.016 * more, d)) * much;
+    g_albedo *= 1.0 + (b.z - 0.5) * 0.16 * much; g_albedo = mix(g_albedo, vec3(0.036, 0.033, 0.029), rim * (0.30 + 0.45 * more)); g_albedo = mix(g_albedo, vec3(0.012, 0.011, 0.010), k * 0.92);
+    g_normal += vec3(b.z - 0.5, 0.0, fract(b.z * 31.7) - 0.5) * 0.09 * much * close;
+    g_ao = min(g_ao, 1.0 - 0.7 * k); g_spec *= 1.0 - k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.06 * much + 0.12 * rim;
   }
 }
 
