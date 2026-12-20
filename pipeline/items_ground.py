@@ -76,8 +76,9 @@ def name(p):
 
 
 # what only stands on soil or a lawn, and what never does
-GREEN = set("agapanthus agave calla_lily canna calathea_clump cordyline elephant_ear fern_clump flax grass_clump ground_cover flower_spikes gazania_patch hydrangea lavender_bush periwinkle_patch rose_bush succulent_bed shrub_round bed_edging "
-            "stepping_stones river_stones lawn_mower lawn_sign flamingo pinwheel solar_light hedge_low hedge_mid hedge_tall picket_fence picnic_blanket chicken_coop".split())
+GREEN = set("agapanthus agave calla_lily canna calathea_clump cordyline elephant_ear fern_clump flax grass_clump bunch_grass ground_cover flower_spikes gazania_patch hydrangea lavender_bush periwinkle_patch rose_bush succulent_bed shrub_round bed_edging "
+            "echium nasturtium poppies fuchsia camellia rhododendron ceanothus mexican_sage princess_flower angel_trumpet dahlias sunflowers strelitzia tree_fern banana_plant pampas_grass bamboo_clump horsetail prickly_pear "
+            "column_cactus yucca aeonium ice_plant blue_fescue euphorbia protea lemon_tree japanese_maple pompon_tree spreading_juniper artichoke stepping_stones river_stones lawn_mower lawn_sign flamingo pinwheel solar_light hedge_low hedge_mid hedge_tall picket_fence picnic_blanket chicken_coop".split())
 HARD = set("ev_charger vending_machine ice_freezer propane_cage donation_bin parcel_locker news_box bike_stand motorbike moped trench_drain manhole_lid pull_box vault_lights cellar_door valet_stand mop_bucket cafe_table cafe_chair stock_cart keg_stack bread_trays".split())
 
 

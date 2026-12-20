@@ -55,7 +55,7 @@ def limb(k, pts, r, m, **kw):
 @kind("mannequin", 7, WIN, "window", scale=(.97, 1.03), budget=8000)
 def mannequin(k):
     """dressed figures: coat, dress, suit, shirt and jeans, a raincoat, only a sweater, knitwear"""
-    skin = Mat("plastic", k.each(["#e6e2da", "#d9d4c8", "#2a2b2d", "#e6e2da", "#c9a88a", "#2a2b2d", "#d9d4c8"]), .3, wear=0, dirt=.05)
+    skin = Mat("plastic", k.each(["#e6e2da", "#d9d4c8", "#2a2b2d", "#e6e2da", "#c9a88a", "#2a2b2d", "#d9d4c8"]), .3, wear=0, dirt=.05).but(fixed=True)
     f = k.each([1, 1, 0, 0, 1, 1, 1])
     z0 = .84
     head = k.n % 3 != 1
@@ -1139,7 +1139,7 @@ def cafe_shelf(k):
 @kind("barber_chair", 3, {"shop_window": 2}, "seating", scale=(1, 1), budget=8000)
 def barber_chair(k):
     m = Mat("leather", k.each(["#8a1f22", "#1c1d1f", "#2f5a54"]), .35, wear=.2, dirt=.1)
-    wh = Mat("ceramic", "#e4e0d6", .15, wear=.1, dirt=.1) if k.n != 1 else CHROME
+    wh = Mat("ceramic", "#e4e0d6", .15, wear=.1, dirt=.1).but(fixed=True) if k.n != 1 else CHROME
     k.lathe(fillet([(0, 0), (.30, 0), (.31, .02), (.12, .07), (.09, .12), (.075, .34), (0, .34)], .012), wh, 40), k.lathe([(.055, .3), (.055, .42), (0, .42)], CHROME, 20)
     k.box((0, 0, .44), (.46, .44, .05), wh, .015), k.pillow((0, -.02, .53), (.50, .50, .13), m, .05, (8, 8, 2), .015)
     with k.at(0, .26, .80, rx=-14):

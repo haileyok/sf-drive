@@ -154,7 +154,7 @@ vec3 mirrored(float rough) {
       }
       vec2 rim = min(uv, 1.0 - uv);
       vec3 c = max(texelFetch(sceneMap, ivec2(uv * size.xy), 0).rgb, 0.0);
-      return c * min(1.0, 7.0 / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
+      return c * min(1.0, 3.0 / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
     }
     was = s; s *= 1.42;
   }
@@ -334,7 +334,7 @@ export const FINAL = /* glsl */ `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D sceneMap; uniform sampler2D bloomMap;
-uniform vec4 size; uniform sampler2D exposureMap; uniform float glare; uniform float seed; uniform float night;
+uniform vec4 size; uniform sampler2D exposureMap; uniform float glare; uniform float seed; uniform float night; uniform sampler2D cells; uniform float even;
 vec3 agx(vec3 c) {
   // AgX by Troy Sobotka; polynomial fit by Benjamin Wrensch (MIT)
   const mat3 IN = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
@@ -354,6 +354,15 @@ vec3 agx(vec3 c) {
 }
 vec3 at(vec2 o) { return max(texture2D(sceneMap, vUV + o * size.zw).rgb, 0.0); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+/** Mean brightness (log2) of what lies around in the picture and is lit about like this spot, l: the sunny wall doesn't count for the shade beside it. */
+float around(float l) {
+  vec2 p = vUV * vec2(textureSize(cells, 0)) - 0.5; ivec2 o = ivec2(floor(p)), m = textureSize(cells, 0) - 1; float s = 0.0, n = 1e-5;
+  for (int j = -1; j <= 2; j++) for (int i = -1; i <= 2; i++) {
+    vec2 d = vec2(o + ivec2(i, j)) - p; float v = texelFetch(cells, clamp(o + ivec2(i, j), ivec2(0), m), 0).r, k = max(0.0, 1.0 - dot(d, d) * 0.25), w = k * k * exp(-(v - l) * (v - l) * 0.16);
+    s += v * w; n += w;
+  }
+  return n > 2e-5 ? s / n : l;
+}
 void main() {
   vec3 c = at(vec2(0.0));
   // sharpen what the averaging of frames softened, on brightness only and never beyond the neighbours
@@ -367,7 +376,11 @@ void main() {
   c = mix(c, g, glare);
   vec2 q = (vUV - 0.5) * vec2(size.x * size.w, 1.0);
   c *= 1.0 / pow(1.0 + dot(q, q) * 0.16, 2.0); // a lens lets less light into the corners
-  c = agx(c * texelFetch(exposureMap, ivec2(0), 0).r);
+  vec4 film = texelFetch(exposureMap, ivec2(0), 0);
+  // an eye looks into the shade and at the sunny wall one after the other: each part of the picture gets a little of its own exposure
+  float off = around(log2(max(dot(c, L), 1e-5))) - log2(max(film.a, 1e-5));
+  c *= exp2(-clamp(off, -5.0, 5.0) * even);
+  c = agx(c * film.r * vec3(film.g, 1.0, film.b));
   float n = hash(gl_FragCoord.xy + seed * 113.0) + hash(gl_FragCoord.yx + seed * 71.0 + 19.0) - 1.0;
   c += n * mix(0.006, 0.011, night) * (1.0 - 0.6 * dot(c, L)) + (hash(gl_FragCoord.xy + 7.0) - 0.5) / 255.0;
   gl_FragColor = vec4(c, 1.0);
