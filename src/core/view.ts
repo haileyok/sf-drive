@@ -114,6 +114,9 @@ class View {
   private mx = 0;
   private my = 0;
   private mz = 0;
+  private ax = 0;
+  private ay = 0;
+  private az = 0;
   /** metres per second the eye moves; whoever races past needs no doorbells */
   speed = 0;
   /** the scene is drawn with this much of the finished picture's width and height (post.ts makes the rest from earlier frames) */
@@ -151,10 +154,21 @@ class View {
     this.texels = size;
   }
 
-  /** Before a side of the mirror for the cars is drawn. */
-  reflect(x: number, y: number, z: number): void {
+  /** Before a side of the mirror for the cars is drawn, the one that looks along (ax, ay, az). */
+  reflect(x: number, y: number, z: number, ax: number, ay: number, az: number): void {
     this.begin("mirror");
     this.mx = x; this.my = y; this.mz = z;
+    this.ax = ax; this.ay = ay; this.az = az;
+  }
+
+  /** Does a ball show in this side of the mirror, larger than the share `small` of its distance? */
+  faces(cx: number, cy: number, cz: number, r: number, small: number): boolean {
+    const x = cx - this.mx, y = cy - this.my, z = cz - this.mz, d = Math.sqrt(x * x + y * y + z * z);
+    if (r < d * small) return false;
+    const along = x * this.ax + y * this.ay + z * this.az;
+    if (d > r && along < -r) return false;
+    const u = Math.sqrt(Math.max(0, d * d - along * along)); // off the axis; the corners of the side stand at sqrt(2)
+    return u <= Math.max(0, along) * 1.4143 + r * 1.7321;
   }
 
   /**
