@@ -11,3 +11,4 @@
 | Shop sign lettering, drawn into a texture (the fonts themselves are not shipped): Abril Fatface, Alfa Slab One, Anton, Bebas Neue, Limelight, Lobster, Monoton, Pacifico, Poppins, Righteous, Rye, Staatliches | Google Fonts | SIL Open Font Licence |
 | Landmark textures (rock and concrete detail): Granite002B, Granite005B, Concrete034 | ambientCG.com | CC0 |
 | Tree bark: japanese_sycamore, fever_tree_bark (leaves, palm trunk and everything else on the trees are our own) | polyhaven.com | CC0 |
+| Trees from scans: island_tree_01 (leaves), searsia_burchellii (dead twigs), chinese_hackberry_bark, brown_mud_03 (soil on the foot); cut out, recoloured and grown on our own skeletons | polyhaven.com | CC0 |

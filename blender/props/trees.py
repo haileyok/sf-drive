@@ -628,6 +628,8 @@ import trees_palms
 BUILDERS = {"broadleaf": build_broadleaf, "feather": trees_palms.build_feather}
 
 if __name__ == "__main__":
+    sys.modules["trees"] = sys.modules["__main__"]
+    import trees_looks
     want = kit.flag("kinds")
-    for k in (want.split(",") if want else SPECIES):
-        build(k)
+    for k in (want.split(",") if want else {**SPECIES, **trees_looks.SPECIES}):
+        (trees_looks.build if k in trees_looks.SPECIES else build)(k)

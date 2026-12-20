@@ -16,6 +16,11 @@ def unit(v):
     return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
 
 
+def KD(P):
+    """nearest-point search. The balanced tree of SciPy 1.18.1 crashes inside Blender 5.3.1 for some point sets"""
+    return cKDTree(P, balanced_tree=False)
+
+
 def smooth(x, a, b):
     t = np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
@@ -80,7 +85,7 @@ def colonize(sk, A, step, di, dk, rng, lvl, inertia=.6, trop=(0, 0, .08), noise=
     ok[list(range(n)) if frm is None else frm] = True
     kids = {}
     trop = np.asarray(trop, float)
-    dist, near = cKDTree(P[:n][ok[:n]]).query(A)
+    dist, near = KD(P[:n][ok[:n]]).query(A)
     near = np.nonzero(ok[:n])[0][near]
     alive = dist > dk
     for it in range(maxit):
@@ -552,6 +557,11 @@ def write_glb(path, nodes, materials, images, extras=None):
         J["nodes"].append({"name": name, "mesh": len(J["meshes"]) - 1, "translation": mid.tolist(), "scale": [sc] * 3})
     J["scenes"] = [{"nodes": list(range(len(J["nodes"])))}]
     J["accessors"], J["bufferViews"] = acc, views
+    if not imgs:                                                   # textures come from the shared materials
+        for k in ("images", "textures", "samplers"):
+            del J[k]
+        for k in ("extensionsUsed", "extensionsRequired"):
+            J[k] = [e for e in J[k] if e != "EXT_texture_webp"]
     while len(blob) % 4:
         blob.append(0)
     J["buffers"] = [{"byteLength": len(blob)}]
