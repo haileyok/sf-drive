@@ -167,14 +167,16 @@ def letter_box(k):
         m = Mat("paint", BLACK, .45, wear=.7, dirt=.5) if k.n == 0 else Mat("steel", "#7d4a30", .45, wear=.3, dirt=.6)
         w, h, d = .16, .30, .09
         slab(k, w, h, d, m, bev=.004, div=(2, 1, 3))
-        with k.at(0, 0, h / 2, rx=-14 if k.n == 0 else 3):
+        with k.at(0, 0, h / 2, rx=-22 if k.n == 0 else 3):
             k.box((0, -d / 2 - .008, .004), (w + .018, d + .03, .004), m, .0015), k.box((0, -d - .022, -.008), (w + .018, .003, .026), m, .001)
         for x in (-.05, .05):
             k.tube(spline([(x, -.03, -h / 2), (x, -.035, -h / 2 - .03), (x, -.06, -h / 2 - .045), (x, -.09, -h / 2 - .03), (x, -.092, -h / 2 - .005), (x, -.08, -h / 2 - .002)], 4), .003, m, 6)
         if k.n == 0:
             for i in range(2):
-                with k.at(-.01 + .02 * i, 0, 0, rx=-6 - 5 * i, ry=4 - 7 * i):
-                    k.box((0, -.045 + .01 * i, h / 2 + .02), (.115, .0015, .13), env, 0, (3, 1, 3))
+                with k.at(-.01 + .02 * i, -.066 + .012 * i, h / 2 - .018, rx=44 - 5 * i, ry=3 - 6 * i):      # leaning out under the lid
+                    k.box((0, 0, 0), (.115, .0015, .13), env, 0, (3, 1, 3))
+            for x in (-1, 1):       # the ears that the lid turns on
+                slab(k, .003, .036, d * .55, m, x * (w / 2 + .003), h / 2 - .004, 0, .001)
             P = [(-.12, -.063, -h / 2 - .028), (.13, -.063, -h / 2 - .024)]
             k.tube(P, .017, Mat("paper", "#cfcbbf", .9, dirt=.2), 12)
         else:
@@ -808,8 +810,24 @@ def flood_light(k):
     else:  # wall pack
         with k.at(ry=90):
             k.prism([(-.09, 0), (.09, 0), (.09, -.04), (.02, -.14), (-.07, -.12), (-.09, -.05)], -.15, .15, m, .005)
-        with k.at(0, -.0875, -.055, rx=54.5):
-            k.box((0, 0, .002), (.26, .1, .012), GLASS("#f2ead6", .2), .003)
+        st, ga = Mat("steel", STEEL, .4, wear=.2, dirt=.5), Mat("galv", "#8d8f8e", .5, wear=.3, dirt=.6)
+        with k.at(0, -.0875, -.055, rx=54.5):  # a ribbed lens in a hinged frame
+            k.prism(rrect(.286, .124, .008, 2), -.004, .007, m, .002, holes=[rrect(.256, .094, .004, 2)])
+            k.box((0, 0, .001), (.257, .095, .006), GLASS("#f2ead6", .2), 0)
+            for i in range(21):
+                k.tube([(-.120 + i * .012, -.045, .005), (-.120 + i * .012, .045, .005)], .0042, GLASS("#f2ead6", .15), 5, caps=False, detail=True)
+            for a in (-1, 1):
+                for b in (-1, 1):
+                    screw(k, (a * .134, b * .053, .007), (0, 0, 1), .0045)
+                k.box((a * .09, -.066, .002), (.030, .010, .012), st, .002, detail=True)
+        k.lathe(fillet([(0, 0), (.017, 0), (.017, .030), (.013, .036), (0, .036)], .003), Mat("plastic", "#7a8ea0", .3, wear=0, dirt=.5), 14, c=(.09, -.022, .088))  # the light cell
+        k.tube([(-.06, -.016, .088), (-.06, -.016, .34)], .0107, ga, 10), k.lathe(fillet([(.0107, 0), (.017, 0), (.017, .022), (.0107, .024)], .002), ga, 12, c=(-.06, -.016, .088))
+        k.box((-.06, -.012, .24), (.050, .006, .018), ga, .001), k.box((-.06, -.0225, .24), (.026, .006, .018), ga, .002)
+        for q in (-1, 1):
+            screw(k, (-.06 + q * .020, -.015, .24), (0, -1, 0), .004)
+        for i in range(5):
+            k.box((-.09 + i * .045, -.0905, .0315 - .004), (.020, .0015, .0025), Mat("soil", "#141414", dirt=0, wear=0), 0, detail=True)
+        k.touch((-.1, -.09, -.03), .09, .8, dirt=True), k.touch((.12, -.05, .03), .07, .8)
 
 
 @kind("window_ac", 4, {"wall_high": 5, "alley": 2}, "climate", mount=(3, 8.5))

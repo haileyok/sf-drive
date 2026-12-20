@@ -23,7 +23,7 @@ from ground_io import tile_file
 
 ROAD = ("road",)
 WALK = ("sidewalk", "brick", "median", "curb", "ramp", "tactile")
-LAND = ("lot", "grass", "dirt", "rock", "path", "pitch")
+LAND = ("lot", "yard", "grass", "dirt", "rock", "path", "pitch")
 CELL = 2.0
 N = int(TILE / CELL)
 

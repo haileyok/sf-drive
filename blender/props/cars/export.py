@@ -22,6 +22,7 @@ MATERIALS = {
     "head_light": dict(color="tex/car_parts_c.webp", roughness=.15),
     "tail_light": dict(color="tex/car_parts_c.webp", normal="tex/car_parts_n.webp", roughness=.15),
     "cab_light": dict(color="tex/car_parts_c.webp", roughness=.3, emissive="#97855f"),  # lit day and night: the box on a cab, the strips in a bus
+    "car_cover": dict(color="tex/car_cover_c.webp", normal="tex/car_cover_n.webp", orm="tex/car_cover_orm.webp"),
     "sign_led": dict(color="#40200a", roughness=.5, emissive="#e07f1c"),
 }
 
@@ -36,9 +37,9 @@ def materials(parts_):
 
 def textures(out):
     (out / "tex").mkdir(parents=True, exist_ok=True)
-    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm"):
+    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm", "car_cover_c", "car_cover_n", "car_cover_orm"):
         im = Image.open(TEX / f"{n}.png").convert("RGB")
-        im.save(out / "tex" / f"{n}.webp", **(dict(lossless=True, method=6) if n.endswith("_n") else dict(quality=90, method=6)))
+        im.save(out / "tex" / f"{n}.webp", **(dict(lossless=True, method=6) if n.endswith("_n") else dict(quality=86 if "cover" in n else 90, method=6)))
         print(n, im.size, (out / "tex" / f"{n}.webp").stat().st_size)
 
 

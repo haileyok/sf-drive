@@ -11,11 +11,12 @@ Writes public/data/wear/{tile}.sfm with the materials
          color = age, how close to a stop line, seed, fade at the ends
 and public/data/roadmap.png (2 m grid over the core, row 0 = south, RGBA):
   R  distance to the kerb, positive on the road: (R - 128) * 5 cm;  G  distance to the nearest building, 5 cm steps
-  B  age of the asphalt, 0 fresh .. 1 worn out;                     A  1 in the open street, 0 in junctions
+  B  age of the asphalt, 0 fresh .. 1 worn out;                     A  255 - 8 n, n = colour of the kerb (KERB) + 8 where the gutter is concrete
 """
 from __future__ import annotations
 
 import json
+import pickle
 import sys
 from collections import defaultdict
 from functools import lru_cache
@@ -26,8 +27,8 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 import sfm
-from common import CORE, OUT, TILE, tile_id, tiles
-from streets_base import base, log, masks, rnd
+from common import CORE, OUT, TILE, WORK, tile_id, tiles
+from streets_base import base, layer, log, masks, rnd, xz
 from streets_cross import Aerial
 from streets_data import right_of, unit
 
@@ -103,26 +104,79 @@ def ages(g) -> dict:
     return {e.id: float(np.clip((raw[e.id] - lo) / (hi - lo), 0, 1)) if e.id in raw else .25 + .6 * rnd("age", e.id) for e in g.edges}
 
 
+KERB = dict(bare=0, red=1, yellow=2, white=3, green=4, blue=5)
+
+
+def kerb_paint(c):
+    """Number in KERB for the points c, all along the kerbs: red at hydrants, bus stops, some corners and beside drives; the meters' colours; white
+    in front of hotels, schools and churches."""
+    rows, spots = defaultdict(list), []                              # spots: x, z, reach, colour; the last one wins
+    for i, j in tiles():
+        f = OUT / "props" / f"{tile_id(i, j)}.json"
+        for kind, q in (json.loads(f.read_text()).items() if f.exists() else ()):
+            if kind in ("hydrant", "hydrant_awss", "bus_stop_pole"):
+                rows[kind] += [(r[0] + i * TILE, r[2] + j * TILE) for r in q]
+        f = OUT / "buildings" / f"{tile_id(i, j)}.json"
+        for b in json.loads(f.read_text())["buildings"] if f.exists() else ():
+            if b["use"] in ("hotel", "school", "church", "hospital") and rnd("load", b["id"]) < .6:
+                r = np.array(b["parts"][0]["ring"]).reshape(-1, 2)
+                e = [k for k, q in enumerate(b["parts"][0]["edges"]) if q["k"] == "street"]
+                if e:
+                    k = max(e, key=lambda k: np.hypot(*(r[(k + 1) % len(r)] - r[k])))
+                    m = (r[k] + r[(k + 1) % len(r)]) / 2 + [i * TILE, j * TILE]
+                    n = right_of(unit((r[(k + 1) % len(r)] - r[k])[None]))[0]
+                    d = b["parts"][0]["edges"][k].get("d")
+                    if d is not None and d < 12:
+                        spots.append((*(m + n * d), 5.0, "white"))
+    cap = dict(Yellow="yellow", Red="yellow", Green="green", Blue="blue", White="white")
+    for r, p in zip(layer("meters"), xz(layer("meters"))):
+        if r["cap_color"] in cap and r["on_offstreet_type"] == "ON" and r["active_meter_flag"] in ("M", "P", "T"):
+            spots.append((*p, 3.2, cap[r["cap_color"]]))
+    R = pickle.load(open(WORK / "ground_ramps.pkl", "rb"))["ramps"]
+    for r in R:
+        h = rnd("red", *np.round(r["p"], 1))
+        t = np.array([r["n"][1], -r["n"][0]])
+        if r.get("drive"):
+            if h < .3:
+                spots += [(*(r["p"] + t * s * (r["w"] / 2 + r["F"] + .7)), 1.1, "red") for s in (-1, 1)]
+        elif h < .38:
+            spots.append((*r["p"], 4.5, "red"))
+    spots += [(*p, 2.3, "red") for k in ("hydrant", "hydrant_awss") for p in rows[k]]
+    spots += [(*p, 11.0, "red") for p in rows["bus_stop_pole"] if rnd("bus", *np.round(p, 1)) < .7]
+    out, tree = np.zeros(len(c), int), cKDTree(c)
+    for x, z, r, col in spots:
+        # reach is measured from the point of the kerb that is nearest, along one side of the street only
+        d, k = tree.query([x, z])
+        if d < 4:
+            q = c[k]
+            out[[i for i in tree.query_ball_point(q, r)]] = KERB[col]
+    log("kerbs painted:", {k: round(float((out == v).mean()), 3) for k, v in KERB.items()})
+    return out
+
+
 def roadmap(g, age):
     x0, z0, x1, z1 = CORE
     n = [int((x1 - x0) / 2), int((z1 - z0) / 2)]
     X, Z = np.meshgrid(x0 + (np.arange(n[0]) + .5) * 2, z0 + (np.arange(n[1]) + .5) * 2)
     x, z, m = X.ravel(), Z.ravel(), masks()
-    P, A = [], []
+    P, A, C = [], [], []
     for e in g.edges:
         if e.level == 0:
             p = e.at(np.arange(.5, max(e.line.len, 1), 2.0), e.shift)
             P.append(p)
             A.append(np.full(len(p), age[e.id]))
-    deg = defaultdict(int)
-    for e in g.edges:
-        deg[e.a] += 1
-        deg[e.b] += 1
-    J = np.array([p for e in g.edges for n_, p in ((e.a, e.line.p[0]), (e.b, e.line.p[-1])) if deg[n_] >= 3])
+            C.append(np.full(len(p), rnd("gutter", e.name, round(e.line.p[0][0] / 400), round(e.line.p[0][1] / 400)) < .6))
     c = np.c_[x, z]
     near = cKDTree(np.concatenate(P)).query(c, workers=8)[1]
-    dj = cKDTree(J).query(c, workers=8)[0]
-    out = np.stack([128 + m.curb(x, z) / .05, m.bd[m.ij(x, z)] / .05, np.concatenate(A)[near] * 255, np.clip((dj - 9) / 14, 0, 1) * 255], -1)
+    # paint: from points along the kerbs to the cells around them
+    seg = np.asarray(pickle.load(open(WORK / "surfaces.pkl", "rb"))["kerbs"][0], float)
+    n_ = np.maximum(np.ceil(np.hypot(*(seg[:, 2:] - seg[:, :2]).T)).astype(int), 1)
+    t = (np.arange(n_.sum()) - np.repeat(np.cumsum(n_) - n_, n_) + .5) / np.repeat(n_, n_)
+    k = np.repeat(seg[:, :2], n_, 0) + np.repeat(seg[:, 2:] - seg[:, :2], n_, 0) * t[:, None]
+    col = kerb_paint(k)
+    dk, ik = cKDTree(k).query(c, distance_upper_bound=3.0, workers=8)
+    code = np.where(np.isfinite(dk), col[np.minimum(ik, len(k) - 1)], 0) + 8 * np.concatenate(C)[near]
+    out = np.stack([128 + m.curb(x, z) / .05, m.bd[m.ij(x, z)] / .05, np.concatenate(A)[near] * 255, 255 - 8 * code], -1)
     f = OUT / "roadmap.tmp.png"
     Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8).reshape(n[1], n[0], 4), "RGBA").save(f)
     f.replace(OUT / "roadmap.png")

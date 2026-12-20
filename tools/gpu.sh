@@ -17,7 +17,33 @@ if [ -z "$GPU_JOB" ]; then
     esac
   done
   [ "$(nice)" -le 5 ] || echo "gpu.sh: started with nice $(nice); start it without, or it can hold up the driver for everybody" >&2
+  # GPU_FIRST=1 (for the lead): goes before all that wait. Whoever gets the lock next lends it, and waits until this one is through; still one at a time.
+  if [ -n "$GPU_FIRST" ]; then
+    T="$W/gpu.first.$$"
+    echo wait >"$T"
+    trap 'rm -f "$T"' EXIT
+    trap 'exit 143' TERM INT HUP
+    while :; do
+      if [ "$(cat "$T")" = go ]; then env GPU_JOB=1 "$0" "$@"; exit $?; fi
+      if ! grep -lsx go "$W"/gpu.first.* >/dev/null; then
+        env GPU_JOB=1 flock -n -E 99 -o "$LOCK" "$0" "$@"; code=$?
+        [ $code = 99 ] || exit $code
+      fi
+      sleep 0.5
+    done
+  fi
   exec env GPU_JOB=1 flock -o -w "${GPU_WAIT:-3600}" "$LOCK" "$0" "$@"        # -o: only flock itself holds the lock, not what outlives the job
+fi
+if [ -z "$GPU_FIRST" ]; then
+  trap '' TERM INT HUP
+  for t in "$W"/gpu.first.*; do
+    p=${t##*.}
+    [ -e "$t" ] || continue
+    kill -0 "$p" 2>/dev/null || { rm -f "$t"; continue; }
+    echo go >"$t"
+    while [ -e "$t" ] && kill -0 "$p" 2>/dev/null; do sleep 0.5; done
+  done
+  trap - TERM INT HUP
 fi
 # the driver has to answer quickly before anything new is started
 for try in 1 2 3 4 5 6; do

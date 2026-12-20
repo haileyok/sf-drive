@@ -54,7 +54,7 @@ def write(path, nodes):
             v, n = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1), np.stack([n[:, 0], n[:, 2], -n[:, 1]], 1)
             q = np.zeros((len(v), 4), np.int16)
             q[:, :3] = np.round((v - mid) / half * 32767)
-            m = glbpack.oct_encode(n, NORMAL_BITS)
+            m = glbpack.oct_encode(np.nan_to_num(n), NORMAL_BITS)  # triangles without an area have no normal
             t = np.stack([uv[:, 0], 1 - uv[:, 1]], 1)
             flat = t.min(initial=0) >= 0 and t.max(initial=1) <= 1
             t = np.round(t * 65535).astype(np.uint16) if flat else (np.round(t * 32768) / 32768 + 0).astype(np.float32)

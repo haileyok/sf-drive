@@ -10,6 +10,7 @@ Not there: the lower decks of I-280 and of the Bay Bridge approach, which nobody
 """
 from __future__ import annotations
 
+import pickle
 import sys
 from collections import defaultdict
 
@@ -40,6 +41,13 @@ def freeways():
     from ground_osm import load
 
     return [g for g, t in load()[0] if t.get("highway", "").startswith("motorway")]
+
+
+def footprint():
+    """What lies below the freeways, from the last run of this script; ground_classes.py paves it."""
+    f = WORK / "ground_decks.pkl"
+    ps = [p["poly"].buffer(0.8).simplify(0.4) for p in pickle.load(open(f, "rb")) if p["freeway"]] if f.exists() else []
+    return shapely.unary_union(ps)
 
 
 # ---- pieces ----------------------------------------------------------------------------------------------------------
@@ -172,7 +180,8 @@ class Piece:
         g = shapely.Polygon()
         for p in ps:
             g = g.symmetric_difference(p)
-        g = shapely.unary_union([Polygon(straighten(p.exterior), [straighten(q) for q in p.interiors if Polygon(q).area > 4]).buffer(0)
+        g = shapely.unary_union([Polygon(straighten(p.exterior), [straighten(q) for q in p.interiors
+                                                                         if Polygon(q).area > 4 and not Polygon(q).buffer(-0.9).is_empty]).buffer(0)
                                  for p in parts(g)]).simplify(0.025)
         self.poly = max(parts(g), key=lambda p: p.area) if parts(g) else shapely.Polygon()
 
@@ -246,6 +255,7 @@ def cdt(poly, step=8.0, seg=4.0):
 
 
 def flat(bag, name, pc, poly, dy, up, u=None, seg=4.0):
+    """The shader (groundMaterial.ts, deckSurf) reads uv: x 1 for a roadway of asphalt; y as in sides()."""
     for p in parts(poly):
         V, T = cdt(p, 2 * seg, seg)
         g = pc.grad(V)
@@ -255,8 +265,38 @@ def flat(bag, name, pc, poly, dy, up, u=None, seg=4.0):
         bag.add(name, np.column_stack([V[:, 0], pc.y(V) + dy, V[:, 1]]), n if up else -n, uv, T if up else T[:, ::-1])
 
 
+def soffit(bag, pc, poly, dy, ways, wt, seg=4.0):
+    """The underside of a girder. uv: metres along and across the nearest roadway, so that the marks of the formwork follow it."""
+    for p in parts(poly):
+        V, T = cdt(p, 2 * seg, seg)
+        g = pc.grad(V)
+        n = np.column_stack([g[:, 0], -np.ones(len(V)), g[:, 1]])
+        n /= np.linalg.norm(n, axis=1)[:, None]
+        if ways is None:
+            r = p.minimum_rotated_rectangle.exterior.coords
+            e = max(((np.subtract(r[k + 1], r[k])) for k in (0, 1)), key=lambda e: np.hypot(*e))
+            e = e / max(np.hypot(*e), 1e-9)
+            uv = np.column_stack([V @ e, V @ [-e[1], e[0]]])
+            W, ix = V, T
+            nn = n
+        else:
+            w = wt.query_nearest(shapely.points(V[T].mean(1)), all_matches=False)[1]
+            key, ix = np.unique(np.column_stack([T.ravel(), np.repeat(w, 3)]), axis=0, return_inverse=True)
+            ix = ix.reshape(-1, 3)
+            W, nn = V[key[:, 0]], n[key[:, 0]]
+            L, q = np.array(ways, dtype=object)[key[:, 1]], shapely.points(W)
+            s = shapely.line_locate_point(L, q)
+            at = lambda s: shapely.get_coordinates(shapely.line_interpolate_point(L, s))
+            t = at(s + 1) - at(np.maximum(s - 1, 0))
+            t /= np.maximum(np.hypot(*t.T), 1e-9)[:, None]
+            d = W - at(s)
+            uv = np.column_stack([s + (d * t).sum(1), t[:, 0] * d[:, 1] - t[:, 1] * d[:, 0]])
+        bag.add("girder", np.column_stack([W[:, 0], pc.y(W) + dy, W[:, 1]]), nn, uv, ix[:, ::-1])
+
+
 def sides(bag, name, pc, poly, lo, hi, seg=4.0):
-    """Upright faces round a polygon, looking outward."""
+    """Upright faces round a polygon, looking outward. uv: metres along, height above the lower edge, plus 4 on girders; columns count downwards from -1."""
+    off = 4.0 if name == "girder" else 0.0
     for p in parts(poly):
         p = shapely.geometry.polygon.orient(p)
         for r in [p.exterior] + list(p.interiors):
@@ -272,8 +312,9 @@ def sides(bag, name, pc, poly, lo, hi, seg=4.0):
             na, nb = np.where(np.isfinite(m), m, n), np.where(np.isfinite(np.roll(m, -1, 0)), np.roll(m, -1, 0), n)
             ya, yb = pc.y(a), pc.y(b)
             Q = np.stack([np.column_stack(q) for q in ((a[:, 0], ya + lo, a[:, 1]), (b[:, 0], yb + lo, b[:, 1]), (b[:, 0], yb + hi, b[:, 1]), (a[:, 0], ya + hi, a[:, 1]))], 1)
-            z = np.zeros(len(a))
-            uv = np.stack([np.column_stack(q) for q in ((z, z), (ln, z), (ln, z + hi - lo), (z, z + hi - lo))], 1)
+            z, s1 = np.full(len(a), off), np.cumsum(ln)
+            s0 = s1 - ln
+            uv = np.stack([np.column_stack(q) for q in ((s0, z), (s1, z), (s1, z + hi - lo), (s0, z + hi - lo))], 1)
             ix = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
             bag.add(name, Q.reshape(-1, 3), np.stack([na, nb, nb, na], 1).reshape(-1, 3), uv.reshape(-1, 2), ix)
 
@@ -283,7 +324,7 @@ def column(bag, x, z, y0, y1, r, n=15):
     c, s = np.cos(a), np.sin(a)
     P = np.concatenate([np.column_stack([x + r * c, np.full(n, y), z + r * s]) for y in (y0, y1)])
     N = np.tile(np.column_stack([c, np.zeros(n), s]), (2, 1))
-    U = np.concatenate([np.column_stack([a * r, np.full(n, y)]) for y in (0.0, y1 - y0)])
+    U = np.concatenate([np.column_stack([a * r, np.full(n, y)]) for y in (-1.0, -1.0 - (y1 - y0))])
     i = np.arange(n - 1)
     # seen from outside, up is to the left of the way round
     bag.add("column", P, N, U, np.concatenate([np.column_stack([i, i + n + 1, i + n]), np.column_stack([i, i + 1, i + n + 1])]))
@@ -351,9 +392,9 @@ def build():
             sides(q, "parapet", pc, ra, 0.0, rh, seg)
             sides(q, "girder", pc, top, -slab, 0.0, seg)
             if not tol:
-                flat(q, "girder", pc, poly.difference(girder), -slab, False, 0.0)
+                soffit(q, pc, poly.difference(girder), -slab, ways if fw else None, wt)
             sides(q, "girder", pc, gi, -depth, -slab, seg)
-            flat(q, "girder", pc, gi, -depth, False, 0.0, seg)
+            soffit(q, pc, gi, -depth, ways if fw else None, wt, seg)
         # columns
         spots = []
         if fw:

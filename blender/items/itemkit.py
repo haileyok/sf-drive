@@ -202,6 +202,7 @@ class Look:
         s.r = np.random.default_rng(s.seed)
         s.ops, s.parts, s.touches, s.serial, s.round = [], [], [], 0, None
         s.cache = cache if cache is not None else {}
+        s.sheets = []  # prints laid so far: one that comes to lie on another goes on top of it
         s.centre = True
         s.ground, s.wall, s.flat = True, False, False  # flat: lies in the paving, keeps its height above it
 
@@ -712,6 +713,15 @@ class Look:
         e = 1e-3
         O, X, Y, Z = s.place(np.stack([P, P + side * e, P + up * e, P + n * e]))
         X, Y, Z = ((q - O) / np.linalg.norm(q - O) for q in (X, Y, Z))
+        g = np.array([(a, b) for a in (-.5, -.25, 0, .25, .5) for b in (-.5, -.25, 0, .25, .5)])
+        Q = O + g[:, :1] * w * X + g[:, 1:] * h * Y
+        below = 0
+        for o_, x_, y_, z_, w_, h_, l_ in s.sheets:
+            D = Q - o_
+            if z_ @ Z > .9 and ((np.abs(D @ x_) < w_ / 2) & (np.abs(D @ y_) < h_ / 2) & (np.abs(D @ z_) < .02)).any():
+                below = max(below, l_ + 1)
+        s.sheets.append((O, X, Y, Z, w, h, below))
+        off += min(below, 8) * (.0003 if not s.lod else .001)
         ops, s.ops = s.ops, []
         V, N, T = s.solids() if not flat else (np.zeros((0, 3)),) * 3
         pts, uvs, faces = [], [], []
@@ -926,6 +936,8 @@ class Look:
                     dirt = dirt + q
                 else:
                     wear = wear + q * m.wear
+            if s.ground and not s.flat:  # where it stands on the ground it is dirty, not worn
+                wear = wear * np.clip(V[:, 2] / .07, 0, 1)
             dirt, wear = np.clip(dirt, 0, 1), np.clip(wear, 0, 1)
             sgn = np.where(wear > .08, -wear * 128, dirt * 127)
             tint = m.tint if p["tint"] is None else lin(p["tint"])

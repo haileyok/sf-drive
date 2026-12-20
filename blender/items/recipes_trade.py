@@ -186,7 +186,7 @@ def melon_bin(k):
         else:
             fruit(k, "melon", x, y, z, 12, 90)
     with k.at(.1, -R * .72, .115 + H + .02, rx=-8):
-        k.decal("price_4", (0, 0, .07), (0, -1, 0), w=.2, flat=True), k.box((0, .006, .02), (.02, .006, .2), w, .001)
+        k.decal("tag_4", (0, 0, .07), (0, -1, 0), w=.2, flat=True), k.box((0, .006, .02), (.02, .006, .2), w, .001)
 
 
 @kind("basket_stack", 3, {"grocery": 5, "sidewalk_shop": 2, "parking_lot": 1}, "food")
@@ -592,7 +592,7 @@ def ice_freezer(k):
             k.tube([(s * (w / 2 - .06), -.066, -.13), (s * (w / 2 - .06), -.066, .13)], .009, STEEL, 8)
             k.decal("ice", (-s * .02, -.0372, .12), (0, -1, 0), w=min(.52, w - .16), h=min(.52, w - .16) * .5, flat=True, rough=.35, wear=.4)
     k.box((0, -D / 2 + .012, H - .17), (W - .02, .03, .29), Mat("paint", "#1f63b0", .35, wear=.6, dirt=.4), .004), k.decal("ice", (0, -D / 2 - .0036, H - .17), (0, -1, 0), w=.72, h=.268, rough=.35, wear=.4)
-    k.box((0, .1, H + .03), (.6, .4, .06), IRON, .006), k.decal("price_2", (W * .3, -D / 2 - .05, h1 - .12), (0, -1, 0), w=.13, flat=True, rot=3)
+    k.box((0, .1, H + .03), (.6, .4, .06), IRON, .006), k.decal("tag_4", (W * .3, -D / 2 - .05, h1 - .12), (0, -1, 0), w=.13, flat=True, rot=3)
     for i in range(9):
         k.box((0, -D / 2 + .068, .045 + i * .008), (W - .2, .004, .003), IRON, 0, detail=True)
     k.touch((0, -D / 2, 0), .7, 1, dirt=True), k.touch((0, -D / 2, .9), .25, .6)
@@ -830,7 +830,7 @@ def clothes_rail(k):
             break
         hanging(k, kinds_[i % len(kinds_)], k.pick(pal), x, H - .0 - .018, k.u(-13, 13), i)
     with k.at(-L * .18, -.27, H + .02):
-        k.tube([(0, .27, 0), (0, .0, .02)], .003, STEEL, 4), k.decal(f"price_{(4, 7, 1)[k.n]}", (0, -.001, .08), (0, -1, 0), w=.17, flat=True)
+        k.tube([(0, .27, 0), (0, .0, .02)], .003, STEEL, 4), k.decal(f"tag_{(2, 7, 1)[k.n]}", (0, -.001, .08), (0, -1, 0), w=.17, flat=True)
 
 
 def spined(k, i, w, h, t, x, z, front):
@@ -876,7 +876,7 @@ def book_cart(k):
         with k.at((i - .5) * .3 if k.n != 2 else (i - 2) * .17, k.u(-.03, .03), H + .001 if k.n != 2 else sh[0] + .27):
             [book(k, i * 3 + j, .14, .21, .022, 0, 0, j * .0225, k.u(-20, 20)) for j in range(2 if k.n else 1)] if k.n != 2 else None
     with k.at(W * .22, -D / 2 - .004, H - .06):
-        k.decal(f"price_{(2, 5, 7)[k.n]}", (0, 0, 0), (0, -1, 0), w=.16, flat=True, rot=k.u(-4, 4))
+        k.decal(f"tag_{(12, 7, 8)[k.n]}", (0, 0, 0), (0, -1, 0), w=.16, flat=True, rot=k.u(-4, 4))
     k.touch((0, -D / 2, H * .6), .4, .7)
 
 
@@ -942,7 +942,7 @@ def sale_table(k):
         with k.at(.52, .2, z):
             crumple(k, (0, 0, .03), .03)
         mug(.0, -.22, "#d9d2c2"), mug(.09, -.24, "#3a6a6a")
-    k.decal(f"price_{(6, 1, 3, 5)[k.n]}", (W * .1 if k.n != 1 else W * .42, -D / 2 + .1, z + .0015), (0, -.35, 1), (0, 1, .3), w=.12, flat=True)
+    k.decal(f"tag_{(12, 3, 7, 13)[k.n]}", (W * .1 if k.n != 1 else W * .42, -D / 2 + .1, z + .0015), (0, -.35, 1), (0, 1, .3), w=.12, flat=True)
 
 
 @kind("balloon_sign", 3, {"sidewalk_home": 2, "sidewalk_shop": 2, "stoop": 1}, "sign", scale=(1, 1))
@@ -1021,7 +1021,7 @@ def candle_shrine(k):
                 flower_ball(k, (math.cos(a) * .028 * math.sqrt(j), -.17 - .02 * math.sin(j * 3), .045 + math.sin(a) * .02 * math.sqrt(j)), .024, fc if j % 3 else "#e6e0d4", 6, j % 3)
     with k.at(k.each([-.05, .1, .0]), .16, .12, rx=-14, rz=k.u(-8, 8)):  # a picture leaning in the middle
         k.box((0, .004, 0), (.19, .012, .24), Mat("wood_finish", "#5a3a24", .4, wear=.5), .003), k.decal(f"mag_{k.n}", (0, -.0026, 0), (0, -1, 0), w=.15, h=.20, flat=True, rough=.2)
-    k.decal("note_4", (.2, -.27, .0012), (0, 0, 1), (0, 1, 0), w=.12, flat=True, rot=15, curl=.01)
+    k.decal(f"mourn_{k.n}", (.2, -.27, .0012), (0, 0, 1), (0, 1, 0), flat=True, rot=15, curl=.01)
 
 
 @kind("postcard_rack", 2, {"sidewalk_shop": 4, "market": 2, "waterfront": 3}, "shop front", budget=7000)

@@ -214,9 +214,9 @@ def lamp_path_of_gold(m, v):
         u = (a / (2 * np.pi) * fr.shape[1]).astype(int) % fr.shape[1]
         w = np.clip((1 - (z - .56) / .74) * fr.shape[0], 0, fr.shape[0] - 1).astype(int)
         return .024 * fr[w, u]
-    zs = np.linspace(.52, 1.34, m.seg(34, 2, 2))
+    zs = np.linspace(.51, 1.35, m.seg(34, 2, 2))
     column(m, "relief", [(z, .318 - .02 * (z - .52)) for z in zs], 0, col=c, relief=relief, n=m.seg(132, 13, 7), deg=80)
-    column(m, "base", [(1.33, .300), (1.35, .335), (1.40, .345), (1.44, .335), (1.47, .300), (1.55, .265), (1.62, .232), (1.66, .245), (1.70, .245), (1.73, .205)], 0, col=d, deg=48)
+    column(m, "base", [(1.325, .290), (1.33, .325), (1.35, .335), (1.40, .345), (1.44, .335), (1.47, .300), (1.55, .265), (1.62, .232), (1.66, .245), (1.70, .245), (1.73, .205)], 0, col=d, deg=48)
     leaves(m, "leaf", 1.72, .186, 12, .42, .095, .030, c * 1.15)
     column(m, "column", [(1.70, .176, .06), (1.9, .172, .13), (4.5, .148, .13), (7.6, .118, .13), (7.75, .118)], 16, col=c)
     column(m, "column", [(7.7, .120), (7.74, .150), (7.80, .150), (7.84, .125), (8.02, .135), (8.16, .185), (8.21, .190), (8.25, .150), (8.32, .110), (8.75, .082), (8.80, .115), (8.86, .115), (8.90, .080), (9.02, .070), (9.12, .120), (9.17, .135), (9.20, .120)], 0, col=c, deg=48)
@@ -492,7 +492,7 @@ def flagpole(m, v):
 
 def ad_column(m, v):
     c = np.array(m.k.get("paint", (.018, .050, .032)))
-    column(m, "base", [(0, .70), (.10, .70), (.13, .675), (.42, .650), (.46, .690), (.52, .690), (.55, .655), (.60, .640)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
+    column(m, "base", [(0, .70), (.10, .70), (.13, .675), (.42, .650), (.46, .690), (.52, .690), (.55, .655), (.60, .640), (.605, .600)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
     column(m, "drum", [(.60, .620), (3.62, .620)], 0, col=c * 1.2, n=m.seg(48, 18, 9))
     for i in range(3):  # three posters round it, behind glass
         a0 = i * 2 * np.pi / 3 + .10
@@ -503,14 +503,14 @@ def ad_column(m, v):
         F = np.concatenate([np.stack([I, I + 1, I + n + 2], 1), np.stack([I, I + n + 2, I + n + 1], 1)])
         u = np.linspace(0, 1, n + 1)
         k = (i + m.k.get("ad", 0)) % 4
-        m.add("ad", AD, V, F, V * [1, 1, 0] / .634, np.concatenate([np.stack([(k + .004 + .992 * u) / 4, np.full(n + 1, w)], 1) for w in (0, 1)]), (1, 1, 1))
+        m.add("ad", AD, m.bend(V), F, V * [1, 1, 0] / .634, np.concatenate([np.stack([(k + .004 + .992 * u) / 4, np.full(n + 1, w)], 1) for w in (0, 1)]), (1, 1, 1))
         if m.lod < 2:
             for z in (.83, 2.69):
                 b = np.linspace(a[0] - .03, a[-1] + .03, m.seg(16, 6, 3))
                 m.tube("frame", np.stack([.636 * np.cos(b), .636 * np.sin(b), np.full(len(b), z)], 1), .018, (6, 4, 3), "coat", c)
             for b in (a[0] - .035, a[-1] + .035):
                 m.tube("frame", [(.636 * np.cos(b), .636 * np.sin(b), .83), (.636 * np.cos(b), .636 * np.sin(b), 2.69)], .018, (6, 4, 3), "coat", c)
-    column(m, "crown", [(2.80, .640), (2.86, .690), (2.94, .690), (2.98, .650), (3.50, .650), (3.55, .700), (3.62, .780), (3.70, .800), (3.76, .790), (3.80, .740)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
+    column(m, "crown", [(2.795, .600), (2.80, .640), (2.86, .690), (2.94, .690), (2.98, .650), (3.50, .650), (3.55, .700), (3.62, .780), (3.70, .800), (3.76, .790), (3.80, .740)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
     column(m, "dome", [(3.79, .735, .02), (3.95, .720, .03), (4.12, .650, .035), (4.28, .530, .035), (4.42, .360, .03), (4.50, .200), (4.54, .13), (4.60, .11), (4.64, .15), (4.68, .15), (4.72, .07), (4.84, .045), (4.90, .075), (4.96, .055), (5.05, .008), (5.08, 0)], 16, col=c, deg=55)
     leaves(m, "leaf", 3.62, .70, 24, .20, .13, .075, c * 1.4)
 
@@ -522,7 +522,7 @@ LOOKS2 = {
     ("lamp_golden_triangle", 0): [dict(), dict(paint=(.040, .062, .050), hi=(1.3, 1.2, 1.0), paper=1)],
     ("lamp_path_of_gold", 0): [dict(), dict(paint=(.130, .092, .048), paper=4)],
     ("lamp_dragon", 0): [dict()],
-    ("bus_shelter", 0): [dict(), dict(ad=2)], ("bus_shelter", 1): [dict()], ("bus_shelter", 2): [dict()],
+    ("bus_shelter", 0): [dict(lean=0), dict(ad=2, lean=0)], ("bus_shelter", 1): [dict(lean=0)], ("bus_shelter", 2): [dict(lean=0)],
     ("bikeshare", 0): [dict(), dict(bike=dict(crank=1.2, col=(.05, .15, .40)))], ("bikeshare", 1): [dict()], ("bikeshare", 2): [dict()],
     ("flagpole", 0): [dict()], ("flagpole", 1): [dict()], ("flagpole", 2): [dict()],
     ("ad_column", 0): [dict(), dict(ad=1)],

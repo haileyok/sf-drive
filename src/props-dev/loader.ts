@@ -41,6 +41,8 @@ export interface SharedMaterial {
   coat?: number | string;
   /** "#rrggbb" it gives off; the game drives the slots in SLOTS (world/props.ts) itself */
   emissive?: string;
+  /** lit from behind: what it gives off is multiplied by its picture */
+  backlit?: boolean;
   /** reflects the street around it (streetMirror.ts) instead of an empty sky */
   mirror?: boolean;
 }
@@ -101,6 +103,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   }
   if (d.emissive) m.emissiveColor = Color3.FromHexString(d.emissive).toLinearSpace();
+  if (d.backlit && m.albedoTexture) m.emissiveTexture = m.albedoTexture;
   if (d.cutoff !== undefined && m.albedoTexture) {
     m.albedoTexture.hasAlpha = true;
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;

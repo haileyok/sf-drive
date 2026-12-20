@@ -31,7 +31,7 @@ L = {
     "grime": ("acg:SurfaceImperfections015", .65, {}),
     "paint": ("ph:green_metal_rust", .8, dict(under=(STEEL, .8, .45), con=.6)),
     "steel": ("acg:Metal009", .3, dict(under=(RUST, .1, .85), con=.6, turn=1)),
-    "galv": ("fn:galv", .35, dict(under=(RUST, .1, .85))),
+    "galv": ("fn:galv", .35, dict(under=(RUST, .1, .85), dirt=(.215, .205, .19))),     # what settles on zinc is its own pale, dull oxide
     "rust": ("acg:Metal056C", .45, dict(under=(STEEL, .9, .4), con=.8)),
     "plastic": ("acg:Plastic010", .5, dict(under=((.55, .55, .53), 0, .75), scratch=.5)),
     "plastic_grain": ("acg:Plastic018A", .25, dict(under=((.5, .5, .48), 0, .8), nrm=.8)),

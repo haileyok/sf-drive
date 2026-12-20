@@ -87,6 +87,8 @@ On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fa
 fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
 **Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
 `hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m.
+**Kinds that hang from a ceiling**: `pendant_lamps`; its lowest point is at 0, so put it at ceiling height minus `size[1]`. `menu_board` and `cafe_shelf` have a
+`mount` and go on the back wall of a cafe.
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
 
