@@ -200,7 +200,7 @@ class Look:
         s.name, s.n, s.lod = name, n, lod
         s.seed = zlib.crc32(f"{name}.{n}".encode()) % 2 ** 31
         s.r = np.random.default_rng(s.seed)
-        s.ops, s.parts, s.touches, s.serial = [], [], [], 0
+        s.ops, s.parts, s.touches, s.serial, s.round = [], [], [], 0, None
         s.cache = cache if cache is not None else {}
         s.centre = True
         s.ground, s.wall, s.flat = True, False, False  # flat: lies in the paving, keeps its height above it
@@ -244,6 +244,13 @@ class Look:
         s.ops.append(fn)
         yield s
         s.ops.pop()
+
+    @contextmanager
+    def rounded(s, fn, amount=.6):
+        """leaves in here are lit as if they lay on a full round body: fn(points in the item's frame) -> directions out of it, `amount` of them goes into the normals"""
+        s.round, old = (fn, amount), s.round
+        yield s
+        s.round = old
 
     def place(s, V):
         V = np.asarray(V, float).reshape(-1, 3)
@@ -311,8 +318,14 @@ class Look:
             vol = np.einsum("ij,ij->i", V[T[:, 0]] - V.mean(0), face_normals(V, T)).sum()
             if vol < 0:
                 T, Tl = T[:, ::-1], Tl[:, ::-1]
+        out = None
+        if s.round and mat.cut:
+            out = np.asarray(s.round[0](V), float)
+            out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+            back = (face_normals(V, T) * out[T].mean(1)).sum(1) < 0
+            T[back], Tl[back] = T[back][:, ::-1], Tl[back][:, ::-1]
         s.parts.append(dict(V=V, T=T, uv=uv[Tl], mat=mat, sharp=sharp, seed=int(rng.integers(1 << 30)), tint=tint,
-                            jit=rng.normal(0, 1, 3)))
+                            jit=rng.normal(0, 1, 3), out=out, amount=s.round[1] if s.round else 0))
 
     def _boxuv(s, V, L, st, tot, grain):
         """project every face along its main axis; `grain` (0, 1, 2) = the axis that becomes v"""
@@ -548,7 +561,7 @@ class Look:
         """surface fn(u, v) -> points, u and v arrays in 0..1. thick > 0 makes a closed shell, otherwise it is a sheet.
         keep(u, v) -> bool leaves cells out (holes, torn edges)."""
         if s.lod:
-            nu, nv = max(2, int(nu * .5)), max(2, int(nv * .5))
+            nu, nv = max(min(2, nu), int(nu * .5)), max(min(2, nv), int(nv * .5))
         u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
         P = np.asarray(fn(u.ravel(), v.ravel()), float)
         P = P if P.shape[-1] == 3 and P.ndim == 2 else np.stack(np.broadcast_arrays(*P), -1)
@@ -891,6 +904,9 @@ class Look:
         for p, ao in zip(parts, occ):
             m, V, T = p["mat"], p["V"], p["T"]
             nr = _smooth(V, T, p["sharp"])
+            if p["out"] is not None:
+                nr = nr * (1 - p["amount"]) + p["out"][T] * p["amount"]
+                nr /= np.maximum(np.linalg.norm(nr, axis=2, keepdims=True), 1e-9)
             edge = _edges(V, T)
             vn = np.zeros_like(V)
             fn = face_normals(V, T)
@@ -1156,7 +1172,7 @@ def _thin(parts, ratio, small=60):
     """over budget: collapse the parts with many triangles, leave the small ones alone"""
     n = np.array([len(p["T"]) for p in parts])
     want = n.sum() * ratio
-    big = (n > small) & np.array([p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str) for p in parts])
+    big = (n > small) & np.array([p["out"] is None and (p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str)) for p in parts])
     left = max(want - n[~big].sum(), n[big].sum() * .1)
     r = left / max(1, n[big].sum())
     if r >= 1:

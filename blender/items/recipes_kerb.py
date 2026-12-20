@@ -99,6 +99,7 @@ def mattress(k):
         with k.at(0, 0, H / 2 * math.cos(math.radians(lean)), rx=90 - lean):
             k.pillow((0, 0, 0), (W, H, T), m, .05, (16, 12, 2), puff=.018, noise=.012)
             e = rrect(W - .024, H - .024, .05, 3)
+            e = np.concatenate([p + (q - p) * np.linspace(0, 1, 1 + max(1, round(np.linalg.norm(q - p) / .13)))[:-1, None] for p, q in zip(e, np.roll(e, -1, 0))])  # it bends with the mattress
             for z in (-1, 1):
                 k.tube(np.column_stack([e, np.full(len(e), z * (T / 2 - .014))]), .008, pip, 6, closed=True, up=(0, 0, 1), simplify=False)
             for x in (-W * .25, W * .25):

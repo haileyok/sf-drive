@@ -9,7 +9,9 @@ from recipes_plants import _planting
 BRASS, STEEL, BLACK, GREY = "#b39a68", "#a9abab", "#1d1e20", "#8d9190"
 
 
-def GLASS(c="#fff0d2", rough=.35):
+def GLASS(c="#fff0d2", rough=.35, warm=(.47, .39, .27)):
+    """lamp glass. The game lights it with its own colour, so it is as dark and warm as a bulb of 2700 K behind it should look at night"""
+    c = lin(c) * warm
     return Mat("ceramic", c, rough, wear=0, dirt=.12, var=.02, dust=.1, glow=True)
 
 
@@ -747,7 +749,7 @@ def camera(k):
         for s in (-1, 1):
             k.tube([(0, -.03, 0), (s * .07, -.06, .02)], .009, w, 8)
             with k.at(s * .11, -.085, .03, rx=62, rz=s * 24):
-                k.box((0, 0, 0), (.12, .09, .03), w, .006), k.box((0, 0, .0155), (.105, .075, .002), GLASS("#f4f2ea", .3), 0)
+                k.box((0, 0, 0), (.12, .09, .03), w, .006), k.box((0, 0, .0155), (.105, .075, .002), GLASS("#f4f2ea", .3, .45), 0)
         with k.at(0, -.06, -.05, rx=76):
             k.lathe(fillet([(0, -.03), (.026, -.03), (.03, .02), (.022, .034), (0, .036)], .005), w, 20), k.lathe([(.017, .0355), (0, .040)], g, 16)
 
@@ -793,7 +795,7 @@ def flood_light(k):
             with k.at(s * .1, -.12, -.03, rx=52, rz=s * 20):
                 w, h = (.17, .13) if k.n == 0 else (.11, .11)
                 k.prism(rrect(w, h, .012, 3), -.022, .02, m, .005), k.prism(rrect(w - .004, h - .004, .011, 3), .019, .028, m, .003, holes=[rrect(w - .026, h - .026, .006, 2)])
-                k.box((0, 0, .0205), (w - .024, h - .024, .003), GLASS("#e9e9e2", .1), 0)
+                k.box((0, 0, .0205), (w - .024, h - .024, .003), GLASS("#e9e9e2", .1, .4), 0)
                 for a in (-1, 1):
                     for b in (-1, 1):
                         screw(k, (a * (w / 2 - .0065), b * (h / 2 - .0065), .028), (0, 0, 1), .0035)
@@ -1092,4 +1094,4 @@ def string_lights(k):
                 k.lathe(fillet([(0, 0), (.006, 0), (.006, -.014), (0, -.014)][::-1], .001), bl, 7), k.lathe([(0, -.042), (.005, -.034), (.0072, -.022), (.005, -.013), (0, -.012)], GLASS(col, .2), 8, sharp=100)
             else:
                 k.lathe(fillet([(0, .004), (.012, 0), (.0135, -.035), (0, -.036)][::-1], .002), bl, 12)
-                k.lathe([(0, -.108), (.014, -.103), (.0245, -.085), (.024, -.068), (.013, -.045), (.012, -.034), (0, -.034)], GLASS(col, .1), 14, sharp=100, least=6)
+                k.lathe([(0, -.108), (.014, -.103), (.0245, -.085), (.024, -.068), (.013, -.045), (.012, -.034), (0, -.034)], GLASS(col, .1, .6), 14, sharp=100, least=6)

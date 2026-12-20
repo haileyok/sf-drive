@@ -1,0 +1,669 @@
+"""What grows in the ground in front of San Francisco's houses: scanned plants, hedges, strap leaves, flowering shrubs, climbers. Roots at z = 0, no pots."""
+import math
+
+import numpy as np
+from itemkit import TAU, Mat, kind, lin, spline, vnoise
+from itemparts import blade, bush, card, flower_ball, leaf, rosette, sprig
+from scans import plant
+
+YARD = {"front_yard": 5, "yard": 2, "tree_bed": 1}
+STEM = Mat("straw", "#6d7f45", .8, wear=0, dirt=.1)
+BARK = Mat("wood_grey", "#7d6a55", .95, wear=0, dirt=.3, var=.1)
+DARK = Mat("soil", "#161d0e", dirt=0, wear=0, cut=False)
+
+
+def spread(k, n, r, q0=0.0):
+    """n places in a round bed, evenly strewn -> (angle in degrees, x, y, share of the radius)"""
+    for i in range(n):
+        a, q = i * 137.5 + k.u(-14, 14), max(q0, math.sqrt((i + .4) / n))
+        yield a, math.cos(math.radians(a)) * q * r, math.sin(math.radians(a)) * q * r, q
+
+
+def shell(k, label, at, size, tint="#ffffff", tilt=.35, cup=-.22, dark=.55, up=None, n_=2):
+    """patches of leaves over a surface: at = [(point, normal, light 0..1)]"""
+    t0 = lin(tint)
+    for i, (p, n, l) in enumerate(at):
+        n = np.asarray(n, float) / np.linalg.norm(n) + k.r.normal(0, tilt, 3)
+        card(k, label, p, n, size * k.u(.8, 1.2), up=k.r.normal(0, 1, 3) if up is None else np.asarray(up) + k.r.normal(0, .35, 3), cup=cup, tint=np.clip(t0 * (dark + (1 - dark) * l) * k.u(.8, 1.15), 0, 1.3), n_=n_ if k.lod == 0 else 1)
+
+
+# ------------------------------------------------------------------ scans
+@kind("fern_clump", 5, YARD | {"tree_bed": 2}, "greens", scale=(.8, 1.25), budget=8000)
+def fern_clump(k):
+    """sword ferns, 0.7 to 1.2 m across"""
+    sets = k.each([[(0, 0, 0, 1.15), (1, .1, .2, .9)], [(2, 0, 0, 1.1)], [(1, 0, 0, 1.2), (0, -.28, .1, .8), (3, .3, -.12, .9)], [(3, 0, 0, 1.2), (0, .12, .1, .7)], [(1, 0, 0, 1.0), (2, .2, .16, .9), (0, -.2, -.2, .7)]])
+    tint = k.each(["#dfe8cf", "#c9d9b4", "#d5dfc4", "#e3e3b8", "#bccfa8"])
+    order = [0, 1, 2, 3]
+    for j, (i, x, y, s) in enumerate(sets):
+        plant(k, "fern_02", order[i], x, y, 0, k.u(0, 360), s, 2400, tint, dark=.5)
+    for i in range(3 if k.n % 2 else 0):  # last year's fronds
+        a = k.u(0, TAU)
+        sprig(k, "fern_0", (0, 0, .03), (math.cos(a), math.sin(a), .12), k.u(.35, .5), None, .3, .15, "#b98a55", 5)
+
+
+@kind("gazania_patch", 4, YARD | {"tree_bed": 3}, "flowers", scale=(.8, 1.2), budget=8000)
+def gazania_patch(k):
+    """low mats with orange and yellow daisies, 0.5 to 0.9 m"""
+    n, r = k.each([(9, .3), (6, .22), (13, .42), (8, .28)])
+    for j, (a, x, y, q) in enumerate(spread(k, n, r)):
+        i = (j * 3 + k.n) % 8
+        plant(k, "flower_gazania", i, x, y, -.004, k.u(0, 360), k.u(1.15, 1.6), 7200 / n, k.pick(["#ffffff", "#f1f3e6", "#e6ecd6"]), dark=.7)
+
+
+@kind("periwinkle_patch", 3, YARD | {"tree_bed": 3}, "flowers", scale=(.85, 1.2), budget=8000)
+def periwinkle_patch(k):
+    n, r = k.each([(12, .24), (16, .36), (9, .18)])
+    m = int(400 * r) if k.lod == 0 else int(70 * r)
+    for i in range(m):  # low shoots between them
+        q, a = math.sqrt((i + .5) / m), i * 2.39996
+        sprig(k, f"twig_vinca_{i % 2}", (math.cos(a) * q * r, math.sin(a) * q * r, 0), (math.cos(a) * q + k.u(-.4, .4), math.sin(a) * q + k.u(-.4, .4), k.u(.5, 1.4)), k.u(.09, .15) * (1 if k.lod == 0 else 2), k.r.normal(0, .5, 3) + [0, 0, 1], .25, .2, lin("#dfe8cc") * k.u(.45, 1.0), 2, wide=.8)
+    for j, (a, x, y, q) in enumerate(spread(k, n, r)):
+        plant(k, "periwinkle_plant", (j + k.n) % 6, x, y, -.06 if (j + k.n) % 6 != 5 else -.02, k.u(0, 360), k.u(.7, .95), 6300 / n, k.pick(["#ffffff", "#e9f0dc", "#dde8cc"]), rx=k.u(-9, 9), ry=k.u(-9, 9), dark=.45)
+
+
+@kind("dock_weeds", 5, {"tree_bed": 5, "front_yard": 2, "yard": 3, "alley": 3, "parking_lot": 2}, "weeds", scale=(.7, 1.4), budget=6500)
+def dock_weeds(k):
+    """flat rosettes that come up in every crack"""
+    n, r = k.each([(1, 0), (3, .16), (2, .12), (5, .26), (4, .2)])
+    for j, (a, x, y, q) in enumerate(spread(k, n, r)):
+        plant(k, "weed_plant_02", (j + k.n) % 5, x if n > 1 else 0, y if n > 1 else 0, -.004, k.u(0, 360), k.u(1.0, 1.7), 1400, k.pick(["#ffffff", "#eef0d8", "#e4d9b0"]), dark=.8)
+
+
+@kind("dandelions", 4, {"tree_bed": 5, "front_yard": 2, "yard": 3, "alley": 2, "park": 2}, "weeds", scale=(.8, 1.3), budget=7000)
+def dandelions(k):
+    ids = k.each([(0, 3), (1, 4, 2), (2, 3, 4), (0, 2, 4, 3)])
+    for j, i in enumerate(ids):
+        a = j * 2.4 + k.n
+        plant(k, "dandelion_01", i, .13 * j * math.cos(a), .13 * j * math.sin(a), -.003, k.u(0, 360), k.u(1.0, 1.35), 3600 if i < 2 else 1100, "#ffffff", dark=.85)
+
+
+@kind("sourgrass", 4, {"tree_bed": 6, "front_yard": 3, "yard": 4, "alley": 2, "park": 3}, "weeds", scale=(.8, 1.25), budget=7500)
+def sourgrass(k):
+    """yellow oxalis, the weed of every winter and spring in San Francisco"""
+    n, r = k.each([(46, .2), (80, .32), (28, .13), (64, .26)])
+    m = n if k.lod == 0 else n // 3
+    big = 1 if k.lod == 0 else 1.7
+    for j in range(m):  # clover leaves on thin stalks
+        q, a = r * math.sqrt((j + .5) / m), j * 2.39996
+        p = np.array([q * math.cos(a), q * math.sin(a), 0])
+        h = k.u(.05, .13) * (1.1 - .4 * q / r)
+        t = p + [k.u(-.02, .02), k.u(-.02, .02), h]
+        k.tube([p, t], .0012, STEM, 3, caps=False, detail=True)
+        e = k.r.normal(0, .25, 3) + [0, 0, 1]
+        card(k, "bloom_3", t, e, k.u(.035, .055) * big, up=k.r.normal(0, 1, 3), cup=-.35, tint=np.clip(lin("#e9f3c9") * k.u(.7, 1.15), 0, 1.2), n_=2 if k.lod == 0 else 1)
+    f = k.each([10, 22, 5, 15])
+    for j in range(f if k.lod == 0 else f // 2):  # the flowers stand above them, a few to a stalk
+        q, a = r * .9 * math.sqrt((j + .5) / f), j * 2.39996 + 1
+        p = np.array([q * math.cos(a), q * math.sin(a), 0])
+        t = p * 1.12 + [k.u(-.03, .03), k.u(-.03, .03), k.u(.16, .26)]
+        k.tube(spline([p, (p + t) / 2 * [.97, .97, 1.05], t], 3), .0016, STEM, 4, caps=False)
+        for u in range(k.each([3, 4, 3, 4]) if k.lod == 0 else 1):
+            b = u * 1.7 + j
+            c = t + np.array([math.cos(b) * .013, math.sin(b) * .013, k.u(-.004, .012)]) * (u > 0)
+            card(k, "floret_1", c, (math.cos(b) * .7, math.sin(b) * .7, .8), k.u(.018, .026) * (1 if k.lod == 0 else 1.9), cup=.7, tint=np.clip(lin("#f6d81c") * k.u(.85, 1.15), 0, 1.2))
+
+
+@kind("elephant_ear", 3, YARD | {"office_lobby": 2, "cafe_inside": 2, "shop_window": 1}, "greens", scale=(.85, 1.25), budget=8000)
+def elephant_ear(k):
+    plant(k, "potted_plant_02", 1, 0, 0, .1, k.u(0, 360), k.each([1.0, 1.25, .85]), 5200, k.each(["#ffffff", "#e3ecd2", "#f2f2dc"]), dark=.6)
+    if k.n:
+        plant(k, "potted_plant_02", 1, .24, .12, .09, k.u(0, 360), .7, 2400, "#e9f0da", dark=.55)
+
+
+@kind("calathea_clump", 3, YARD | {"office_lobby": 3, "cafe_inside": 3}, "greens", scale=(.9, 1.25), budget=7600)
+def calathea_clump(k):
+    for j, (i, x, y, s) in enumerate(k.each([[(0, 0, 0, 1.2)], [(1, 0, 0, 1.15), (2, .24, .1, 1.1)], [(2, 0, 0, 1.2), (3, -.2, .1, 1.2), (4, .18, -.12, 1.1)]])):
+        plant(k, "calathea_orbifolia_01", i, x, y, 0, k.u(0, 360), s, 3600, k.pick(["#ffffff", "#eaf0dc"]), dark=.6)
+
+
+# ------------------------------------------------------------------ hedges, one metre each: they tile along x
+def hedge(k, H, D, label, twigs, tint, tw, ntw, core="#141b0d", size=.26):
+    """a clipped hedge 1 m long: a dark core, patches of leaves over it, twigs that break the outline"""
+    k.box((0, 0, H * .46), (.98, D * .60, H * .8), Mat("soil", core, dirt=0, wear=0, cut=False), .02)
+    sd = k.seed % 991
+    near = k.lod == 0
+    at = []
+    step = size * (.56 if near else .85)
+    nx, nz, ny = round(1 / step), max(2, round(H / step)), max(2, round(D / step))
+    w = lambda x, z: (vnoise(np.array([[x, 0, z]]), .3, sd)[0] - .5) * .07
+    for i in range(nx):
+        x = (i + .5) / nx - .5
+        for j in range(nz):
+            z = .05 + (j + .3 + .4 * (i % 2)) / nz * (H - .08)
+            for s in (-1, 1):
+                at.append(((x, s * (D / 2 - .035 + w(x + s, z)), z), (0, s, .12), .3 + .7 * z / H))
+        for j in range(ny):
+            y = ((j + .5) / ny - .5) * (D - .06)
+            at.append(((x, y, H - .025 + w(x, y + 3) - .05 * (abs(y) / D * 2) ** 4), (0, y / D * .8, 1), 1.0))
+    for s in (-1, 1):
+        for j in range(nz):
+            for i in range(ny):
+                at.append(((s * .47, ((i + .5) / ny - .5) * D * .8, .06 + (j + .5) / nz * (H - .1)), (s, 0, .1), .35 + .6 * j / nz))
+
+            for t in (-1, 1):
+                at.append(((s * .46, t * (D / 2 - .05), .05 + (j + .5) / nz * (H - .1)), (s, t, .1), .3 + .6 * j / nz))
+
+    def body(P):  # directions out of the clipped block, rounded at its upper edges
+        q = P / [.5, D / 2, 1]
+        return np.column_stack([np.sign(q[:, 0]) * np.clip(np.abs(q[:, 0]) - .9, 0, 1) * 6, np.sign(q[:, 1]) * np.clip(np.abs(q[:, 1]) - .35, 0, 1) * 1.6, np.clip((P[:, 2] - H * .75) / (H * .25), 0, 1) * .9 + .16])
+    with k.rounded(body, .7):
+        shell(k, label, at, size * (1 if near else 1.75), tint, .20, -.10, .45, n_=2 if size > .3 else 1)
+    n = int(ntw * (1 if near else .12))
+    t0 = lin(tint)
+    per = 2 * H + D
+    with k.rounded(body, .45):
+        for i in range(n):  # young shoots all over
+            x, u = k.u(-.5, .5), ((i + .5) / n) * per
+            if u < H:
+                p, d = (x, -D / 2 + .035, u), (0, -1, .7)
+            elif u < H + D:
+                p, d = (x, u - H - D / 2, H - .035), (0, .2 * (u - H - D / 2) / D, 1)
+            else:
+                p, d = (x, D / 2 - .035, per - u), (0, 1, .7)
+            d = np.array(d, float) + k.r.normal(0, .40, 3)
+            z = p[2] / H
+            sprig(k, twigs[i % len(twigs)], p, d, tw * k.u(.7, 1.3) * (1 if near else 2.2), k.r.normal(0, 1, 3) + [0, 0, 1.2], .08, .25, np.clip(t0 * (.45 + .6 * z) * k.u(.75, 1.2), 0, 1.3), 1, wide=.85)
+
+
+EDGE = {"yard_edge": 6, "front_yard": 1}
+BOX = ["twig_box_0", "twig_box_1", "twig_box_2", "twig_box_3"]
+
+
+@kind("hedge_low", 4, EDGE, "hedge", scale=(1, 1), budget=8000)
+def hedge_low(k):
+    """box, 0.4 to 0.7 m high, 1 m long, tiles along x"""
+    H, D, t = k.each([(.55, .4, "#e2e8cc"), (.42, .34, "#d2dcba"), (.7, .46, "#dfe0b8"), (.6, .42, "#c6d2ae")])
+    hedge(k, H, D, "mat_leaf_0", BOX, t, .062, 900, size=.19)
+
+
+@kind("hedge_mid", 4, EDGE, "hedge", scale=(1, 1), budget=8000)
+def hedge_mid(k):
+    """pittosporum and box at the height of a chest"""
+    H, D, t, l = k.each([(1.05, .5, "#dfe6cc", 1), (1.25, .55, "#cfd9b8", 0), (.95, .5, "#e6e4bc", 1), (1.15, .6, "#c9d4b4", 1)])
+    hedge(k, H, D, f"mat_leaf_{l}", BOX if l == 0 else ["laurel_0", "laurel_1", "twig_broad_0"], t, .066 if l == 0 else .10, 900 if l == 0 else 700, size=.21 if l == 0 else .27)
+
+
+@kind("hedge_tall", 3, EDGE, "hedge", scale=(1, 1), budget=8000)
+def hedge_tall(k):
+    """a wall of leaves, 1.7 to 2.1 m"""
+    H, D, t = k.each([(1.8, .6, "#d6dfc2"), (2.1, .65, "#c6d2b2"), (1.7, .55, "#e0dfba")])
+    hedge(k, H, D, "mat_leaf_1", ["twig_broad_0", "twig_broad_1", "laurel_1"], t, .12, 620, size=.33)
+
+
+# ------------------------------------------------------------------ strap leaves
+def straps(k, n, L, w, tints, droop, lean, r0=.06, rough=.4, c=(0, 0, 0), foot=.6, belly=.35, stripe=None, nv=7):
+    n0 = n
+    n = n if k.lod == 0 else max(8, n // 3)
+    for i in range(n):
+        q = (i + .5) / n
+        a = i * 137.5 + k.u(-15, 15)
+        t = lin(tints[i % len(tints)]) * k.u(.75, 1.2)
+        m = Mat("blade", "#ffffff", rough, wear=.05, dirt=.12, var=.08, dust=.2)
+        hi = lin(stripe) if stripe else None
+
+        def col(u, v, t=t):
+            g = (.45 + .55 * np.clip(v * 2.2, 0, 1)) * (1 - .15 * np.clip(v * 5 - 4, 0, 1))
+            base = t[None] * g[:, None]
+            if hi is not None:
+                e = np.clip((np.abs(u - .5) - .28) * 9, 0, 1)[:, None]
+                base = base * (1 - e) + hi[None] * g[:, None] * e
+            return base
+        b = np.array(c, float) + [math.cos(math.radians(a)) * r0 * q, math.sin(math.radians(a)) * r0 * q, 0]
+        blade(k, b, a, lean[0] + (lean[1] - lean[0]) * q, L * k.u(.7, 1.1) * (1 - .15 * q), w * k.u(.8, 1.15) * (1 if k.lod == 0 else 1.7), m, k.u(-35, 35), droop * k.u(.6, 1.3) * (.5 + q), .22, nv, (foot, belly), 2 if not stripe or k.lod else 4, tint=col)
+
+
+@kind("agapanthus", 5, YARD | {"tree_bed": 3}, "flowers", scale=(.85, 1.2), budget=8000)
+def agapanthus(k):
+    """lily of the Nile: strap leaves and balls of blue or white trumpets"""
+    n, fl, c, H = k.each([(70, 6, 0, .85), (56, 4, 1, .75), (90, 9, 0, .95), (44, 0, 0, .8), (64, 5, 0, .7)])
+    straps(k, n, .52, .032, ["#5f8a3c", "#4f7a34", "#6d9444", "#8a9a4a"], .85, (8, 62), .13, foot=.8)
+    for i in range(fl):
+        a = i * 2.39996 + k.n
+        b = np.array([math.cos(a), math.sin(a), 0])
+        q = .2 * math.sqrt((i + .5) / fl)
+        t = b * (q + k.u(.04, .16)) + [0, 0, H * k.u(.85, 1.1)]
+        k.tube(spline([b * q * .4, b * q * .9 + [0, 0, H * .5], t], 5), np.linspace(.006, .0045, 11), STEM, 6)
+        s = k.u(.12, .16)
+        for j in range(5 if k.lod == 0 else 2):  # cards through the middle of the ball
+            e = np.array([math.cos(j * 1.26 + i), math.sin(j * 1.26 + i), .25 * (j % 2)])
+            card(k, f"umbel_{c}", t + [0, 0, .02], e, s * k.u(.9, 1.1) * (1 if k.lod == 0 else 1.2), cup=.15, tint=k.pick(["#ffffff", "#e6e8ff", "#d8dcf4"]) if c == 0 else "#f6f4ec")
+        if k.lod == 0:
+            card(k, f"umbel_{c}", t + [0, 0, .03], (.1, .1, 1), s, cup=-.5, tint="#ffffff")
+    if fl == 0:  # gone over: dry stalks
+        for i in range(4):
+            a = i * 1.7
+            t = np.array([math.cos(a) * .2, math.sin(a) * .2, H * k.u(.7, 1)])
+            k.tube([(t[0] * .3, t[1] * .3, 0), t], .0045, Mat("straw", "#b39a66", .85), 5)
+            for j in range(9):
+                e = k.r.normal(0, 1, 3) + [0, 0, .5]
+                k.tube([t, t + e / np.linalg.norm(e) * .05], .0012, Mat("straw", "#a98d58", .85), 3, detail=True)
+
+
+@kind("flax", 5, YARD | {"tree_bed": 2}, "greens", scale=(.8, 1.2), budget=7500)
+def flax(k):
+    """New Zealand flax: stiff swords, green, bronze and striped"""
+    n, L, t, st = k.each([(60, 1.15, ["#6d2f2c", "#7f3a30", "#5a2826"], None), (54, 1.25, ["#6f8446", "#5f7a40", "#7d8f4c"], None), (48, 1.0, ["#7a8a44", "#6b8040"], "#d9cf8a"), (40, .85, ["#8a3a34", "#a85a48", "#6d3030"], "#e0a08a"), (70, 1.35, ["#4f6a3a", "#66803f"], "#c9c07a")])
+    straps(k, n, L, .05, t, .32, (4, 48), .10, .42, foot=.5, belly=.45, stripe=st)
+
+
+@kind("grass_clump", 5, YARD | {"tree_bed": 4, "park": 2}, "greens", scale=(.8, 1.3), budget=8000)
+def grass_clump(k):
+    """ornamental grasses: blue fescue, feather grass, dwarf mat rush, red fountain grass"""
+    n, L, t, dr, le = k.each([(230, .26, ["#8fa5a0", "#7f9a98", "#a3b5a8"], .5, (3, 70)), (210, .62, ["#b9a868", "#a3a05a", "#c9b87c"], 1.0, (2, 40)), (170, .55, ["#6f8a44", "#7f964a", "#5f7a3c"], .75, (4, 52)), (190, .65, ["#7a4038", "#8f5a44", "#5f3030"], .9, (3, 45)), (240, .42, ["#a8ad62", "#8f9c54", "#b9b070"], .85, (3, 60))])
+    n = n if k.lod == 0 else 46
+    for i in range(n):
+        q, a = math.sqrt((i + .5) / n), i * 137.5 + k.u(-20, 20)
+        c = lin(t[i % 3]) * k.u(.7, 1.25)
+        blade(k, (math.cos(math.radians(a)) * .07 * q, math.sin(math.radians(a)) * .07 * q, 0), a, le[0] + (le[1] - le[0]) * q ** 1.5, L * k.u(.65, 1.15), .006 * (1 if k.lod == 0 else 3.4), Mat("blade", "#ffffff", .55, wear=0, dirt=.1, var=.1, dust=.1), 0, dr * k.u(.5, 1.4), .1, 5, (.8, .3), 1,
+              tint=lambda u, v, c=c: c[None] * (.4 + .6 * np.clip(v * 2, 0, 1))[:, None])
+    if k.n in (1, 3):  # seed heads
+        for i in range(26 if k.lod == 0 else 8):
+            a = i * 2.39996
+            q = .1 + .3 * math.sqrt((i + .5) / 26)
+            p = np.array([math.cos(a) * q, math.sin(a) * q, L * k.u(1.0, 1.25)])
+            k.tube(spline([(p[0] * .1, p[1] * .1, 0), p * [.45, .45, .7], p], 4), .0012, Mat("straw", "#b9a56a", .85), 3, caps=False)
+            e = p * [.8, .8, 0] + [0, 0, .12]
+            sprig(k, "lavender_0", p - e * .3, e, .13, (e[1], -e[0], .1), .3, 0, k.pick(["#efe0b8", "#dcc79a"]) if k.n == 1 else "#e8b0a8", 3)
+
+
+@kind("cordyline", 3, YARD | {"front_yard": 3}, "greens", scale=(.85, 1.2), budget=7500)
+def cordyline(k):
+    """a small palm-like tree: one or three bare trunks with a head of swords"""
+    t = k.each([["#5a7038", "#6b8044"], ["#5f2a2c", "#7a3a36"], ["#66793c", "#7d8a48"]])
+    for j, (x, y, h, lx, ly) in enumerate(k.each([[(0, 0, 1.2, .06, .02)], [(0, 0, .8, -.05, 0), (.12, .05, .55, .14, .04)], [(0, 0, 1.7, .1, 0), (-.1, .06, 1.15, -.16, .08), (.09, -.07, .8, .15, -.12)]])):
+        P = spline([(x, y, -.02), (x + lx * .35, y + ly * .35, h * .5), (x + lx, y + ly, h)], 6)
+        R = np.linspace(.055, .035, len(P)) * (1 + .1 * np.sin(np.arange(len(P)) * 2.1))
+        k.tube(P, R, Mat("wood_grey", "#8c7a64", .95, wear=0, dirt=.35, var=.15), 10)
+        for i in range(14):  # rings of old leaf scars, dry skirts
+            q = P[int(i / 14 * (len(P) - 1))]
+            k.lathe([(.040, -.004), (.050 - .001 * i, 0), (.040, .005)], BARK, 9, c=tuple(q), detail=True)
+        straps(k, 46 if j == 0 else 34, .62, .038, t, .55, (5, 118), .03, .42, tuple(P[-1] - [0, 0, .03]), .6, .5)
+        for i in range(8 if k.lod == 0 else 2):
+            blade(k, P[-1] - [0, 0, .06], i * 47, 135, .42, .035, Mat("blade", "#a88f5c", .85, wear=0, dirt=.3, var=.15), 20, .5, .3, 5, (.6, .4), 1)
+
+
+@kind("calla_lily", 4, YARD | {"tree_bed": 2}, "flowers", scale=(.85, 1.2), budget=8000)
+def calla_lily(k):
+    """arrow leaves and white trumpets; they come up by themselves in wet corners"""
+    n, f = k.each([(22, 5), (30, 9), (14, 2), (26, 6)])
+    lf = Mat("leaf", "#4f7d38", .4, wear=0, dirt=.1, var=.1, dust=.1, cut=True)
+    for i in range(n if k.lod == 0 else n // 2):
+        a, q = i * 2.39996, math.sqrt((i + .5) / n)
+        b = np.array([math.cos(a), math.sin(a), 0])
+        t = b * (.06 + .34 * q) + [0, 0, k.u(.32, .62) * (1.15 - .5 * q)]
+        k.tube(spline([b * .1 * q, b * .16 * q + t * [0, 0, .55], t], 4), .0055, STEM.but(tint=lin("#7f9c4e")), 5, caps=False, detail=q < .3)
+        c = lin(k.pick(["#5b8a3e", "#4d7a36", "#6a9446"])) * k.u(.8, 1.15) * (.6 + .4 * q)
+        leaf(k, t, b + [0, 0, k.u(-.1, .7)], k.u(.22, .34) * (1 if k.lod == 0 else 1.25), k.u(.13, .18) * (1 if k.lod == 0 else 1.25), lf, curl=k.u(.25, .6), nv=5, fold=.35, tint=c, heart=True)
+    white, yel = Mat("ceramic", "#f3f1e6", .35, wear=0, dirt=.08, var=.02, dust=0), Mat("fleece", "#e6b422", .9, wear=0, dirt=0)
+    for i in range(f):
+        a = i * 2.39996 + .7
+        q = .26 * math.sqrt((i + .5) / f)
+        b = np.array([math.cos(a), math.sin(a), 0])
+        t = b * (q + .05) + [0, 0, k.u(.55, .82)]
+        k.tube(spline([b * q * .4, b * q * .8 + [0, 0, .35], t], 5), .0065, STEM.but(tint=lin("#7fa050")), 6)
+        L = k.u(.12, .17)
+        with k.at(*t, rx=k.u(-12, 12), ry=k.u(-12, 12), rz=k.u(0, 360)):
+            def cup(u, v):  # a funnel wrapped round itself, one side drawn out to a tip
+                th = u * TAU * 1.06 - math.pi * .53
+                front = (np.cos(th) * .5 + .5) ** 3
+                r = .008 + (.044 + .012 * front) * v ** 1.7
+                return np.column_stack([r * np.cos(th) * (1 + .5 * front * v ** 3), r * np.sin(th), L * v * (.62 + .38 * front) - .02 * front * v ** 4])
+            k.grid(cup, 14, 6, white.but(cut=True), sharp=80)
+            k.tube([(0, 0, .015), (.002, 0, L * .62)], [.0055, .0035], yel, 6)
+
+
+@kind("canna", 3, YARD | {"tree_bed": 1}, "flowers", scale=(.85, 1.15), budget=7000)
+def canna(k):
+    """big paddle leaves on a stem, red and orange flowers on top"""
+    ld, c = k.each([("#5f8a3c", "#e0401e"), ("#5a3a34", "#ee8a1a"), ("#6d9440", "#f0c12c")])
+    lf = Mat("leaf", ld, .4, wear=0, dirt=.12, var=.1, dust=.1, cut=True)
+    for j in range(k.each([6, 5, 7])):
+        a0, H = j * 2.39996, k.u(.9, 1.4)
+        x, y = .13 * math.sqrt(j) * math.cos(a0), .13 * math.sqrt(j) * math.sin(a0)
+        P = np.array([(x, y, 0), (x + k.u(-.03, .03), y + k.u(-.03, .03), H)])
+        k.tube(P, [.012, .007], STEM.but(tint=lin(ld)), 7)
+        for i in range(8):
+            if k.lod and i % 3:
+                continue
+            t = .06 + .115 * i
+            q = P[0] + (P[1] - P[0]) * t
+            a = a0 + i * 2.6 + k.u(-.3, .3)
+            leaf(k, q, (math.cos(a), math.sin(a), 1.5 - .1 * i), k.u(.40, .54) * (1 - .06 * i), .2 * (1 - .06 * i), lf, curl=k.u(.35, .65), nv=6, fold=.4, tint=lin(ld) * k.u(.7, 1.2) * (.6 + .08 * i), heart=False)
+        for i in range(9 if j % 2 == 0 else 0):
+            e = k.r.normal(0, .8, 3) + [0, 0, .6]
+            card(k, "floret_3", P[1] + [k.u(-.03, .03), k.u(-.03, .03), k.u(-.03, .14)], e, k.u(.06, .09), cup=.6, tint=np.clip(lin(c) * k.u(.8, 1.2), 0, 1.2))
+
+
+# ------------------------------------------------------------------ flowering shrubs
+def dome(k, r, h, label, n, size, tint, core=.72, z0=0.0, c=(0, 0)):
+    """patches of leaves on a dome with a dark inside"""
+    sd = k.seed % 997
+    k.grid(lambda u, v: np.column_stack([c[0] + np.cos(u * TAU) * np.sin(v * math.pi / 2) * r * core, c[1] + np.sin(u * TAU) * np.sin(v * math.pi / 2) * r * core, z0 + np.cos(v * math.pi / 2) * h * core]) * (.86 + .3 * vnoise(np.column_stack([np.cos(u * TAU), np.sin(u * TAU), v * 2]), .5, sd))[:, None] ** [1, 1, 1], 12, 5, DARK, solid=True, closed_u=True)
+    at = []
+    n = n if k.lod == 0 else max(9, n // 3)
+    for i in range(n):
+        z = (i + .5) / n
+        s, a = math.sqrt(1 - z * z), i * 2.39996
+        d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+        w = .84 + .3 * vnoise(d[None] * 1.0, .5, sd + 3)[0]
+        at.append((np.array([c[0], c[1], z0]) + d * [r, r, h] * w * .93 + [0, 0, .02], d / [r, r, h] * min(r, h), .2 + .8 * z))
+    with k.rounded(lambda P: (P - [c[0], c[1], z0 - h * .15]) / [r, r, h] / [r, r, h], .7):
+        shell(k, label, at, size * (1 if k.lod == 0 else 1.6), tint, .24, -.16, .5)
+
+
+@kind("shrub_round", 6, YARD | {"front_yard": 6, "tree_bed": 2, "park": 1}, "shrub", scale=(.75, 1.3), budget=8000)
+def shrub_round(k):
+    """evergreen shrubs clipped or let go: camellia, box, pittosporum, coprosma"""
+    r, h, l, tw, t, n = k.each([(.42, .8, 1, "laurel", "#cfd9bb", 70), (.34, .55, 0, "twig_box", "#dde4c4", 60), (.55, .95, 1, "twig_broad", "#dcdcae", 90), (.38, 1.15, 1, "laurel", "#bccaa8", 84), (.6, .7, 0, "twig_box", "#c6d2ac", 96), (.48, 1.3, 1, "twig_broad", "#d2dcc0", 96)])
+    dome(k, r, h, f"mat_leaf_{l}", int(n * (1.7 if l else 2.6)), .26 if l else .2, t)
+    m = (620 if l else 900) if k.lod == 0 else 40
+    t0, L = lin(t), {"laurel": .12, "twig_box": .062, "twig_broad": .13}[tw]
+    k.round = (lambda P: (P - [0, 0, -h * .15]) / [r, r, h] / [r, r, h], .45)
+    for i in range(m):
+        z = (i + .5) / m
+        s, a = math.sqrt(1 - z * z), i * 2.39996 + 1
+        d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+        p = d * [r, r, h] * k.u(.72, .98)
+        sprig(k, f"{tw}_{i % (2 if tw == 'twig_broad' else 3)}", p, d + [0, 0, .5] + k.r.normal(0, .4, 3), L * k.u(.7, 1.3) * (1 if k.lod == 0 else 2), k.r.normal(0, 1, 3) + [0, 0, 1.2], .1, .25, np.clip(t0 * (.42 + .62 * z) * k.u(.75, 1.2), 0, 1.3), 1, wide=.8)
+    k.round = None
+    if k.n in (0, 3):  # camellias
+        c = [None, "#d8405a"][k.n == 0] or "#f2ece6"
+        for i in range(16 if k.n == 0 else 22):
+            z, a = k.u(.1, .95), i * 2.39996
+            s = math.sqrt(1 - z * z)
+            d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+            for q in range(2):
+                card(k, "floret_4", d * [r, r, h] * (.97 + .02 * q), d + k.r.normal(0, .2, 3), .075 - .03 * q, cup=.5 + .4 * q, tint=np.clip(lin(c) * k.u(.8, 1.15), 0, 1.2))
+    k.tube([(0, 0, 0), (0, 0, h * .4)], .02, BARK, 6)
+
+
+@kind("hydrangea", 4, YARD | {"front_yard": 5}, "flowers", scale=(.85, 1.2), budget=8000)
+def hydrangea(k):
+    """round shrub with big heads, blue, pink, white, or brown and dry"""
+    r, h, cs, f = k.each([(.5, .8, ["#7f95d8", "#94a4de", "#a89ad4"], 15), (.45, .7, ["#d98aa8", "#e3a0b4", "#c97aa8"], 13), (.55, .95, ["#eef0e0", "#dfe8c8", "#f4f1e8"], 17), (.5, .85, ["#a88a68", "#9a7a62", "#b59a78"], 13)])
+    lf = Mat("leaf", "#4f7a3a", .5, wear=0, dirt=.1, var=.12, dust=.1, cut=True)
+    dome(k, r * .85, h * .85, "mat_leaf_1", 40, .28, "#b8c8a0")
+    m = 150 if k.lod == 0 else 36
+    for i in range(m):
+        z = (i + .5) / m
+        s, a = math.sqrt(1 - z * z), i * 2.39996
+        d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+        leaf(k, d * [r, r, h] * k.u(.7, .92), d + [0, 0, k.u(-.2, .5)] + k.r.normal(0, .25, 3), k.u(.12, .17) * (1 if k.lod == 0 else 1.6), k.u(.08, .11) * (1 if k.lod == 0 else 1.6), lf, curl=k.u(.2, .6), nv=3, tint=lin(k.pick(["#5b8a42", "#4a7436", "#6c9446", "#8a9a4a"])) * k.u(.6, 1.15) * (.5 + .55 * z), heart=True)
+    for i in range(f):
+        z = .12 + .86 * (i + .5) / f
+        s, a = math.sqrt(1 - z * z), i * 2.39996 + .8
+        d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+        flower_ball(k, d * [r, r, h] * .97, k.u(.07, .1), cs[i % 3], 22, 0 if k.n != 2 else 2)
+
+
+@kind("lavender_bush", 4, YARD | {"tree_bed": 4}, "flowers", scale=(.8, 1.25), budget=8000)
+def lavender_bush(k):
+    """lavender, rosemary or santolina: grey needles, many spikes"""
+    R, f, t = k.each([(.3, 110, "#ffffff"), (.38, 150, "#ece2ff"), (.3, 0, "#ffffff"), (.26, 80, "#e2d2f0")])
+    if k.n == 2:  # rosemary
+        n = 330 if k.lod == 0 else 60
+        for i in range(n):
+            z = (i + .5) / n
+            s, a = math.sqrt(1 - z * z), i * 2.39996
+            d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+            sprig(k, f"twig_fir_{i % 3}", d * [R, R, .42] * k.u(.35, .85), d * [1, 1, .5] + [0, 0, .8] + k.r.normal(0, .2, 3), k.u(.14, .24), k.r.normal(0, 1, 3), -.05, .3, lin("#c3d0be") * k.u(.55, 1.1) * (.55 + .5 * z), 2, wide=.55 if k.lod == 0 else 1.2)
+        dome(k, R * .9, .36, "mat_leaf_4", 10, .3, "#8a9a80")
+        return
+    bush(k, (0, 0, R * .32), R, ["twig_olive_0", "twig_olive_1"], 230, .16, (1, 1, .8), "#aebfa6", -.25, .4, .1, .8, "#39402c", .3, nv=2)
+    n = f if k.lod == 0 else f // 4
+    for i in range(n):
+        a, q = i * 2.39996, math.sqrt((i + .5) / n)
+        d = np.array([math.cos(a) * q * .8, math.sin(a) * q * .8, 1.0]) + k.r.normal(0, .09, 3)
+        p = np.array([math.cos(a), math.sin(a), 0]) * R * .75 * q + [0, 0, R * .45 * (1.2 - q * .8)]
+        for u in (0, 1.57)[:2 if k.lod == 0 else 1]:
+            sprig(k, f"lavender_{i % 2}", p, d, k.u(.30, .42), (math.cos(u + i), math.sin(u + i), .1), .06, 0, lin(t) * k.u(.75, 1.1), 2, wide=.62 if k.lod == 0 else 1.4)
+
+
+@kind("flower_spikes", 5, YARD | {"tree_bed": 2}, "flowers", scale=(.8, 1.2), budget=8000)
+def flower_spikes(k):
+    """pride of Madeira, red-hot pokers, foxgloves, salvia"""
+    i0, n, H, r, base = k.each([(0, 17, .34, .5, "dome"), (1, 11, .30, .32, "strap"), (2, 5, .62, .2, "leaf"), (3, 36, .26, .36, "dome"), (0, 9, .4, .34, "dome")])
+    z0 = {"dome": r * .9, "strap": .42, "leaf": .12}[base]
+    if base == "dome":
+        dome(k, r, z0 * .95, "mat_leaf_0", 130, .19, "#c3d2b0" if i0 == 0 else "#d9e2bc")
+        for i in range(300 if k.lod == 0 else 30):  # long grey-green leaves
+            z = (i + .5) / (300 if k.lod == 0 else 30)
+            s, a = math.sqrt(1 - z * z), i * 2.39996
+            d = np.array([math.cos(a) * s, math.sin(a) * s, z])
+            sprig(k, f"willow_{i % 2}", d * [r, r, z0] * k.u(.72, .9), d + [0, 0, .5] + k.r.normal(0, .3, 3), k.u(.12, .2), None, .2, .2, lin("#c4d0b4") * k.u(.6, 1.1) * (.5 + .55 * z), 2, wide=1.1 if k.lod == 0 else 2.2)
+    elif base == "strap":
+        straps(k, 70, .6, .018, ["#6f8a50", "#5f7c46", "#84965a"], .9, (4, 60), .1)
+    else:
+        lf = Mat("leaf", "#6a8a4c", .7, wear=0, dirt=.1, var=.1, dust=.1, cut=True)
+        for i in range(26 if k.lod == 0 else 9):
+            a = i * 2.39996
+            leaf(k, (math.cos(a) * .05, math.sin(a) * .05, .01 + .004 * i), (math.cos(a), math.sin(a), .25 + .05 * i * (i > 14)), k.u(.2, .32), .1, lf, curl=.3, nv=4, tint=lin("#6f9050") * k.u(.65, 1.1))
+    for i in range(n if k.lod == 0 else max(3, n // 2)):
+        a, q = i * 2.39996 + k.n, math.sqrt((i + .35) / n)
+        b = np.array([math.cos(a), math.sin(a), 0]) * q
+        p = b * r * .78 + [0, 0, z0 * (1 if base != "dome" else math.sqrt(max(.1, 1 - (q * .8) ** 2)))]
+        d = b * .32 + [0, 0, 1] + k.r.normal(0, .05, 3)
+        L = H * k.u(.75, 1.15)
+        k.tube([b * r * .3, p, p + d * L * .3], .006, STEM, 5, detail=base == "dome")
+        if i0 == 2 and k.lod == 0:  # foxglove: bells round the stalk, buds at the tip
+            d = d / np.linalg.norm(d)
+            k.tube([p, p + d * L], [.0055, .0025], STEM, 5)
+            for j in range(34):
+                q, w_ = j / 34, j * 2.39996
+                e = np.array([math.cos(w_), math.sin(w_), -.75 + 1.2 * q])
+                s = .034 * (1 - .78 * q ** 1.6)
+                col = np.clip(lin(["#c9689a", "#dba0bc", "#efe4dc", "#b9558c", "#d98fb4"][i]) * k.u(.8, 1.15) * (1 - .25 * q) + np.array([.05, .10, .02]) * q ** 3, 0, 1)
+                ex = np.cross(e, (0, 0, 1)); ex /= np.linalg.norm(ex); ez = e / np.linalg.norm(e)
+                M = np.eye(4); M[:3, 0], M[:3, 1], M[:3, 2], M[:3, 3] = ex, np.cross(ez, ex), ez, p + d * L * (.12 + .86 * q)
+                with k.frame(M):
+                    k.lathe([(.12 * s, 0), (.36 * s, .3 * s), (.38 * s, .95 * s), (.58 * s, 1.25 * s), (.30 * s, 1.05 * s), (.2 * s, .3 * s)] if q < .75 else [(0, 0), (.3 * s, .35 * s), (.22 * s, .8 * s), (0, s)], Mat("fleece", col, .7, wear=0, dirt=.03, var=.05, dust=0), 7, sharp=100, least=5)
+            continue
+        for u in range(3 if k.lod == 0 else 1):
+            t = u * 1.05 + i
+            sprig(k, f"spike_{i0}", p, d, L, (math.cos(t), math.sin(t), .05), .02, 0, k.pick(["#ffffff", "#f1ecf6", "#e2dcea"]), 2, rough=.8, wide=1 if k.lod == 0 else 1.4)
+
+
+@kind("rose_bush", 5, YARD | {"front_yard": 5}, "flowers", scale=(.85, 1.2), budget=8000)
+def rose_bush(k):
+    """thorny canes, glossy leaves, layered roses"""
+    cs, H, f = k.each([(["#c9203a", "#b01a30"], .9, 12), (["#f0b8c0", "#e89aa8"], .8, 15), (["#f4ecd6", "#efe2bc"], 1.0, 13), (["#f0a030", "#e87a2a"], .85, 11), (["#e8d048", "#f0dc6a"], .95, 12)])
+    cane = Mat("straw", "#5f7038", .7, wear=0, dirt=.2)
+    j = 0
+    for i in range(8):
+        a = i * 2.39996
+        b = np.array([math.cos(a), math.sin(a), 0])
+        s = .12 + .3 * math.sqrt((i + .5) / 8)
+        t = b * s + [0, 0, H * k.u(.7, 1.05)]
+        P = spline([b * .03, b * s * .55 + [0, 0, H * .45], t], 6)
+        k.tube(P, np.linspace(.008, .003, len(P)), cane, 6)
+        side = [P]
+        for q in range(3):  # side canes
+            p = P[int(len(P) * (.35 + .18 * q))]
+            c = k.u(0, TAU)
+            Q = spline([p, p + [math.cos(c) * .09, math.sin(c) * .09, .10], p + [math.cos(c) * .16, math.sin(c) * .16, k.u(.18, .30)]], 4)
+            k.tube(Q, np.linspace(.004, .002, len(Q)), cane, 5, detail=True)
+            side.append(Q)
+        for q in range(96 if k.lod == 0 else 13):
+            S = side[0 if q % 2 else 1 + q // 2 % 3]
+            p = S[int((.18 + .82 * k.u(0, 1)) * (len(S) - 1))]
+            c = k.u(0, TAU)
+            e = np.array([math.cos(c), math.sin(c), k.u(-.3, .6)])
+            sprig(k, f"serrate_{q % 2}", p + e * k.u(0, .05), e + k.r.normal(0, .2, 3), k.u(.06, .10) * (1 if k.lod == 0 else 2.4), (0, 0, 1) + k.r.normal(0, .4, 3), .25, .3, lin(k.pick(["#cfe0b8", "#b4cc9c", "#dfe8b0", "#c89a7a"], (5, 5, 3, 1))) * k.u(.55, 1.1) * (.5 + .55 * p[2] / H), 1)
+        for q in range(2):
+            if j >= f:
+                break
+            j += 1
+            c = t + [k.u(-.07, .07) * q, k.u(-.07, .07) * q, k.u(0, .05) - .06 * q]
+            n = np.array([k.u(-.4, .4), k.u(-.4, .4), 1]) + b * .5
+            R = k.u(.035, .052)
+            for u in range(4 if k.lod == 0 else 2):  # shells of petals, the inner ones steeper
+                card(k, "floret_4", c + n / np.linalg.norm(n) * .004 * u, n + k.r.normal(0, .1, 3), R * 2 * (1 - .2 * u), up=k.r.normal(0, 1, 3), cup=.35 + .55 * u, tint=np.clip(lin(cs[(i + q) % 2]) * (1.1 - .14 * u) * k.u(.9, 1.1), 0, 1.2), n_=4 if k.lod == 0 else 2)
+
+
+@kind("ground_cover", 4, YARD | {"tree_bed": 4}, "greens", scale=(.85, 1.25), budget=6500)
+def ground_cover(k):
+    """a creeping mat, 0.7 to 1.1 m: periwinkle, ivy, thyme, jasmine"""
+    l, r, t, f = k.each([(4, .4, "#e0e8cc", None), (2, .5, "#d4dec4", None), (0, .36, "#e6e8c0", "#c98ad0"), (3, .45, "#dce4c8", None)])
+    n = 44 if k.lod == 0 else 14
+    at = []
+    for i in range(n):
+        q, a = math.sqrt((i + .5) / n), i * 2.39996
+        x, y = math.cos(a) * q * r, math.sin(a) * q * r
+        at.append(((x, y, .02 + .075 * (1 - q ** 3) * (.6 + .8 * k.u(0, 1))), (x * .5, y * .5, 1), .5 + .5 * k.u(0, 1)))
+    shell(k, f"mat_leaf_{l}", at, .3 if k.lod == 0 else .46, t, .22, -.3, .55)
+    m = 170 if k.lod == 0 else 20
+    tw = [["twig_vinca_0", "twig_vinca_1"], ["ivyleaf_0", "ivyleaf_1", "ivyleaf_2"], ["twig_box_0", "twig_box_2"], ["laurel_0", "laurel_2"]][k.n]
+    for i in range(m):
+        q, a = math.sqrt((i + .5) / m), i * 2.39996 + .5
+        p = (math.cos(a) * q * r, math.sin(a) * q * r, .03 + .06 * (1 - q ** 3))
+        sprig(k, tw[i % len(tw)], p, (math.cos(a + k.u(-1, 1)), math.sin(a + k.u(-1, 1)), k.u(.2, 1.3)), k.u(.05, .09) * (1.4 if k.n == 0 else 1) * (1 if k.lod == 0 else 2), None, .3, .2, lin(t) * k.u(.6, 1.15), 2)
+    if f:
+        for i in range(60 if k.lod == 0 else 14):
+            a, q = k.u(0, TAU), r * .95 * math.sqrt(k.u(0, 1))
+            card(k, "floret_2", (math.cos(a) * q, math.sin(a) * q, k.u(.09, .13)), (k.u(-.4, .4), k.u(-.4, .4), 1), k.u(.012, .02) * (1 if k.lod == 0 else 2.2), tint=f, n_=1)
+
+
+@kind("succulent_bed", 4, YARD | {"tree_bed": 4}, "greens", scale=(.85, 1.2), budget=8000)
+def succulent_bed(k):
+    """echeverias, aeoniums and blue chalk sticks set close together"""
+    n, r = k.each([(16, .3), (11, .24), (22, .4), (13, .3)])
+    cols = [("#8fa88f", "#b8737a"), ("#8aa0a0", "#c08a98"), ("#7f9f5a", None), ("#4a3038", "#7d3f4c"), ("#a8b58a", "#c96a4a"), ("#6f8f5a", "#a8433c")]
+    for i, (a, x, y, q) in enumerate(spread(k, n, r)):
+        c = cols[(i * 5 + k.n) % 6]
+        if (i + k.n) % 5 == 3:  # chalk sticks
+            for j in range(16 if k.lod == 0 else 5):
+                b = j * 2.4
+                p = np.array([x + math.cos(b) * .012 * math.sqrt(j), y + math.sin(b) * .012 * math.sqrt(j), 0])
+                e = np.array([math.cos(b) * .35, math.sin(b) * .35, 1]) * k.u(.07, .13)
+                k.tube([p, p + e * .6, p + e], [.0055, .006, .002], Mat("plastic", "#8fa9ad", .6, wear=0, dirt=.12, var=.1), 5)
+        elif (i + k.n) % 4 == 1:  # aeonium on a stalk
+            h = k.u(.08, .2)
+            k.tube([(x, y, 0), (x + .01, y, h)], .008, BARK, 6)
+            rosette(k, (x + .01, y, h), k.u(.07, .1), c[0], 26, .34, c[1], 78)
+        else:
+            rosette(k, (x, y, .004), k.u(.07, .12), c[0], 24, k.u(.36, .5), c[1], k.u(56, 74))
+    g = Mat("concrete", "#a89c8a", .95, wear=0, dirt=.3, var=.2)
+    for i in range(26):
+        a, q = k.u(0, TAU), r * 1.08 * math.sqrt(k.u(.05, 1))
+        k.lathe([(0, 0), (.011, .001), (.012, .008), (0, .013)], g, 6, c=(q * math.cos(a), q * math.sin(a), -.002), sy=k.u(.6, 1), detail=True)
+
+
+@kind("agave", 4, YARD | {"front_yard": 3, "tree_bed": 2}, "greens", scale=(.7, 1.3), budget=6500)
+def agave(k):
+    """century plant, 0.6 to 1 m, blue, striped or fox-tail"""
+    n, R, t, e, w, m = k.each([(26, .5, "#7f9a98", "#8a5a44", .13, 58), (30, .55, "#6b8450", "#d9cf8e", .10, 64), (38, .42, "#9db3a0", None, .12, 60), (24, .45, "#4f6a58", "#4a3020", .14, 55)])
+    m_ = Mat("blade", "#ffffff", .5, wear=.15, dirt=.2, var=.06, dust=.5)
+    n1 = n if k.lod == 0 else n // 2
+    t0, e0 = lin(t), None if e is None else lin(e)
+    for i in range(n1):
+        q = (i + 1) / n1
+
+        def col(u, v, j=k.u(.85, 1.12)):
+            c = t0[None] * (j * (.55 + .45 * np.clip(v * 2.5, 0, 1)))[:, None]
+            if e0 is not None:
+                b = np.clip((np.abs(u - .5) - (.33 if k.n == 1 else .44)) * 12, 0, 1)[:, None]
+                c = c * (1 - b) + e0 * b
+            q = np.clip(v * 9 - 8, 0, 1)[:, None]  # the dark spine at the tip
+            return c * (1 - q) + np.array([.05, .025, .02]) * q
+        L = R * (.55 + .55 * q)
+        blade(k, (0, 0, (1 - q) * R * .28 + .01), i * 137.5, 6 + m * q, L, R * w * 2 * (1 if k.lod == 0 else 1.4), m_, 0, k.u(-.12, .05) * q, .32, 9, (.75, .5), 4 if k.lod == 0 else 2, tint=col)
+    k.lathe([(0, .12), (.05, .1), (.07, 0)], Mat("wood_grey", "#6a5a48", .95), 10)
+
+
+# ------------------------------------------------------------------ on walls and fences, mounted at the ground
+WALLS = {"wall_climb": 6}
+
+
+def climber(k, W, H, label, twigs, tint, n, nt, tw, shape, size=.36, depth=.09, stem=True, hang=.7):
+    """leaves over a wall: shape(x 0..1, z 0..1) -> how thick they are there, <= 0 for bare wall"""
+    k.ops.append(lambda P: np.column_stack([P[:, 0], np.minimum(P[:, 1], -.003), P[:, 2]]))  # nothing grows into the wall; stays on for the flowers
+    if stem:
+        for i in range(k.each([3, 2, 4, 3])):
+            x = k.u(-.3, .3) * W
+            P = spline([(x * .3, -.03, 0), (x * .5 + k.u(-.1, .1), -.025, H * .3), (x, -.02, H * .62), (x * 1.3, -.02, H * .9)], 6)
+            k.tube(P, np.linspace(.018, .004, len(P)) * k.u(.7, 1.2), BARK, 6)
+            for j in range(4):
+                q = P[int(len(P) * (.25 + .18 * j))]
+                k.tube(spline([q, q + [k.u(-.25, .25), 0, .15], q + [k.u(-.5, .5), .005, k.u(.2, .45)]], 4), .004, BARK, 4, detail=True)
+    at = []
+    n = n if k.lod == 0 else int(n * .42)
+    i = c = 0
+    pts = []
+    while c < n and i < n * 12:
+        i += 1
+        u, v = (i * .7548777) % 1, (i * .5698403) % 1  # evenly strewn
+        d = shape(u, v)
+        if d <= 0:
+            continue
+        c += 1
+        at.append((((u - .5) * W, -.02 - depth * d * k.u(.5, 1), v * H), (k.u(-.2, .2), -1, .25), .35 + .65 * min(1, d)))
+        pts.append((u, v, d))
+    k.round = (lambda P: np.column_stack([0 * P[:, 0], 0 * P[:, 0] - 1, 0 * P[:, 0] + .3]), .55)
+    shell(k, label, at, size * (1 if k.lod == 0 else 1.5), tint, .22, -.12, .5, up=(0, 0, 1))
+    t0 = lin(tint)
+    m = nt if k.lod == 0 else int(nt * .14)
+    for i in range(m):
+        u, v, d = pts[i % len(pts)]
+        p = ((u - .5) * W + k.u(-.11, .11), -.03 - depth * d * k.u(.6, 1.2), max(.02, v * H + k.u(-.11, .11)))
+        e = np.array([k.u(-.9, .9), -k.u(.2, .9), k.u(-1, .5) if hang > .5 else k.u(-.2, 1)])
+        sprig(k, twigs[i % len(twigs)], p, e, tw * k.u(.7, 1.3) * (1 if k.lod == 0 else 2), (0, -1, .5) + k.r.normal(0, .3, 3), .2, .2, np.clip(t0 * k.u(.6, 1.2), 0, 1.3), 1 if tw < .09 else 2)
+    k.round = None
+    return pts
+
+
+def blob(k, cx, cz, rx, rz, rag=.35):
+    sd = k.seed % 983
+
+    def f(u, v):
+        q = 1 - math.hypot((u - cx) / rx, (v - cz) / rz)
+        return q * 1.6 + (vnoise(np.array([[u * 3, v * 3, 0]]), .35, sd)[0] - .5) * rag * 2
+    return f
+
+
+@kind("ivy_wall", 4, WALLS, "greens", scale=(.9, 1.15), budget=8000, mount=(0, 0))
+def ivy_wall(k):
+    """English ivy that has climbed a wall, 1.6 to 3 m high"""
+    W, H, n = k.each([(1.8, 2.4, 150), (1.3, 1.7, 100), (2.4, 3.0, 210), (1.5, 2.8, 140)])
+    f = k.each([blob(k, .5, .25, .55, .8), blob(k, .35, .2, .6, .75), blob(k, .55, .3, .55, .75), blob(k, .6, .35, .42, .75)])
+    climber(k, W, H, "mat_leaf_2", ["ivyleaf_0", "ivyleaf_1", "ivyleaf_2", "ivyleaf_3"], k.each(["#dfe6d2", "#cdd9bf", "#d6dec6", "#e2dfc0"]), n, 330, .07, f, .34)
+
+
+@kind("jasmine_wall", 3, WALLS, "flowers", scale=(.9, 1.15), budget=8000, mount=(0, 0))
+def jasmine_wall(k):
+    """star jasmine on a trellis, white stars"""
+    W, H, n = k.each([(1.4, 2.1, 130), (1.0, 1.6, 90), (1.9, 2.3, 170)])
+    f = k.each([blob(k, .5, .5, .55, .62), blob(k, .5, .5, .55, .62), blob(k, .5, .55, .55, .6)])
+    lat = Mat("wood", "#a5794a", .8, wear=.4, dirt=.4) if k.n != 1 else Mat("wood_paint", "#dcd7ca", .6, wear=.7, dirt=.5)
+    for i in range(7):
+        k.box(((i / 6 - .5) * W * .8, -.012, H * .46), (.022, .010, H * .86), lat, .001, grain=2)
+        k.box((0, -.022, .1 + i / 6 * H * .76), (W * .84, .010, .022), lat, .001, grain=0)
+    climber(k, W, H, "mat_leaf_3", ["laurel_0", "laurel_1", "laurel_2"], k.each(["#dbe3c6", "#cfdab6", "#e2e6cc"]), n, 220, .09, f, .34, .08, hang=.3)
+
+
+@kind("bougainvillea", 5, WALLS, "flowers", scale=(.9, 1.2), budget=8000, mount=(0, 0))
+def bougainvillea(k):
+    """a cascade of magenta, coral or white over a wall or a garage door"""
+    W, H, n, c = k.each([(1.9, 2.6, 60, 0), (2.6, 2.9, 90, 0), (1.5, 2.2, 46, 1), (2.0, 2.8, 64, 2), (3.0, 3.2, 110, 0)])
+    f = k.each([blob(k, .5, .7, .52, .42), blob(k, .45, .72, .55, .36), blob(k, .5, .62, .5, .5), blob(k, .55, .7, .5, .4), blob(k, .5, .78, .55, .3)])
+    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#cfdab4", n, 60, .11, f, .36, .12)
+    m = k.each([520, 640, 430, 520, 680]) if k.lod == 0 else 80
+    for i in range(m):
+        u, v, d = pts[(i * 7) % len(pts)]
+        p = ((u - .5) * W + k.u(-.2, .2), -.05 - .16 * max(0, d) * k.u(.3, 1), v * H + k.u(-.2, .2))
+        e = np.array([k.u(-.8, .8), -k.u(.3, 1), k.u(-.9, .7)])
+        sprig(k, f"bract_{c}", p, e, k.u(.11, .19) * (1 if k.lod == 0 else 2.2), (0, -1, .6) + k.r.normal(0, .3, 3), .35, .2, np.clip(k.u(.65, 1.15) * np.array([1, 1, 1]), 0, 1.2), 2, rough=.7)
+
+
+@kind("vine_fence", 3, WALLS | {"yard_edge": 1}, "greens", scale=(.95, 1.1), budget=8000, mount=(0, 0))
+def vine_fence(k):
+    """potato vine and passion flower hanging over the top of a fence, 0.6 m deep at 1.6 m"""
+    W, H, l, fl, c = k.each([(1.8, 1.75, 1, "floret_1", "#8a6fd0"), (1.4, 1.6, 4, "floret_1", "#f0eef4"), (2.2, 1.85, 1, "floret_2", "#e8a02c")])
+    sd = k.seed % 977
+
+    def f(u, v):
+        edge = .45 + .28 * (vnoise(np.array([[u * W, 0, 0]]), .35, sd)[0] - .5) * 2
+        return (v - edge) * 3 * min(1, 5 * u, 5 * (1 - u)) + .1 if v > edge else 0
+    pts = climber(k, W, H, f"mat_leaf_{l}", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#d4deba", "#dde6c6", "#c8d4ac"]), 110, 190, .11, f, .34, .16, False)
+    for i in range(110 if k.lod == 0 else 26):
+        u, v, d = pts[(i * 5) % len(pts)]
+        card(k, fl, ((u - .5) * W + k.u(-.12, .12), -.10 - .17 * max(0, d) * k.u(.7, 1), v * H + k.u(-.1, .1)), (k.u(-.4, .4), -1, k.u(0, .6)), k.u(.026, .036) * (1 if k.lod == 0 else 2), cup=.25, tint=np.clip(lin(c) * k.u(.8, 1.15), 0, 1.2), n_=1)
