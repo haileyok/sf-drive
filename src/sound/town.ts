@@ -51,30 +51,36 @@ class Spot {
   aim(ear: Ear): number { const dx = this.x - ear.x, dz = this.z - ear.z, flat = Math.max(0.3, Math.hypot(dx, dz)); this.pan.to(clamp(((dx * Math.cos(ear.yaw) - dz * Math.sin(ear.yaw)) / flat) * 0.8 * Math.min(1, flat / 3), -0.8, 0.8), this.desk.ctx.currentTime); return (this.far = Math.hypot(flat, ear.up)); }
 }
 
-/** Far things that are heard for a while: a few places in turn, each with the air in between. */
+const SIDE = 0.8;
+
+/** Far things that are heard for a while: a few places in turn, each with the air in between. They stay where they are, or go their way, while she turns her head. */
 class Distance {
-  private readonly places: { gain: GainNode; air: BiquadFilterNode; pan: StereoPannerNode }[] = [];
+  private readonly places: { gain: GainNode; air: BiquadFilterNode; pan: StereoPannerNode; knob: Knob; from: number; to: number; at: number; long: number }[] = [];
   private next = 0;
   constructor(private readonly desk: Desk, private readonly bank: Bank, to: AudioNode, count: number) {
     const c = desk.ctx;
-    for (let i = 0; i < count; i++) { const p = { gain: c.createGain(), air: c.createBiquadFilter(), pan: c.createStereoPanner() }; p.air.type = "lowpass"; p.air.Q.value = 0.3; p.gain.connect(p.air).connect(p.pan).connect(to); this.places.push(p); }
+    for (let i = 0; i < count; i++) { const pan = c.createStereoPanner(), p = { gain: c.createGain(), air: c.createBiquadFilter(), pan, knob: new Knob(pan.pan, 0, 0.12), from: 0, to: 0, at: 0, long: 0 }; p.air.type = "lowpass"; p.air.Q.value = 0.3; p.gain.connect(p.air).connect(p.pan).connect(to); this.places.push(p); }
   }
-  /** `side` 0 to 1: from where to where it goes while it lasts */
-  play(name: string, gain: number, cut: number, side: number, to = side, rate = 1, wait = 0): void {
-    if (!this.bank.has(name)) return;
-    const p = this.places[(this.next = (this.next + 1) % this.places.length)], c = this.desk.ctx, s = c.createBufferSource(), b = this.bank.get(name).buffer, at = c.currentTime + wait;
+  /** from which direction (radians, as a camera's yaw), and to which it goes while it lasts */
+  play(name: string, gain: number, cut: number, yaw: number, from: number, to = from, rate = 1, wait = 0): void {
+    const c = this.desk.ctx, p = this.places[(this.next = (this.next + 1) % this.places.length)];
+    if (!this.bank.has(name) || p.at + p.long > c.currentTime) return;                   // never one on top of another
+    const s = c.createBufferSource(), b = this.bank.get(name).buffer, at = c.currentTime + wait;
     s.buffer = b; s.playbackRate.value = rate;
-    p.gain.gain.value = gain; p.air.frequency.value = cut;
-    p.pan.pan.cancelScheduledValues(0); p.pan.pan.value = side;
-    if (to !== side) p.pan.pan.setTargetAtTime(to, at, b.duration / rate / 2.5);
+    p.gain.gain.value = gain; p.air.frequency.value = cut; p.from = from; p.to = to; p.at = at; p.long = b.duration / rate;
+    p.knob.to(Math.sin(from - yaw) * SIDE, c.currentTime, 0.004);
     s.connect(p.gain); s.start(at);
+  }
+  turn(yaw: number): void {
+    const now = this.desk.ctx.currentTime;
+    for (const p of this.places) { const t = (now - p.at) / p.long; if (t < 1 && p.long > 0.5) p.knob.to(Math.sin(mix(p.from, p.to, clamp(t, 0, 1)) - yaw) * SIDE, now); }
   }
 }
 
 /** the strokes a gripman gives the gong, seconds */
 const GONGS = [[0, 0.42], [0, 0.24, 0.48], [0, 0.42, 0.62, 0.84], [0, 0.2, 0.4, 0.82, 1.02], [0, 0.5, 0.72, 0.94, 1.36, 1.58]];
 /** the way to the foghorns at the bridge from here: north-west */
-const BRIDGE = { x: -0.72, z: 0.69 };
+const BRIDGE = -0.8;
 
 /** The city around her: beds by place and hour, things that come now and then, posts that tick and doors behind which there is music. */
 export class Town {
@@ -95,10 +101,8 @@ export class Town {
     this.city = bed("bed_city", db(-5), 0.4); this.far = bed("bed_far", db(-10), 0.35); this.wind = bed("bed_wind", db(-6), 0.3); this.leaves = bed("bed_leaves", db(-7), 0.3); this.birds = bed("bed_birds", db(-5), 0.75);
     this.bay = bed("bed_bay", db(-7), 0.3); this.cricket = bed("loop_cricket", db(-13), 0.9); this.hum = bed("loop_hum", db(-13), 0.3); this.cable = bed("loop_cable", db(-10), 0.2);
     this.posts = [new Spot(desk), new Spot(desk)]; this.bars = [new Spot(desk), new Spot(desk)];
-    this.off = new Distance(desk, bank, desk.town, 7);
+    this.off = new Distance(desk, bank, desk.town, 14);
   }
-
-  private side(ear: Ear, x: number, z: number): number { return clamp((x * Math.cos(ear.yaw) - z * Math.sin(ear.yaw)) * 0.85, -0.85, 0.85); }
 
   /** Some nine times a second, in two halves. `duck`: how much of all this gets past one's own engine. */
   tick(dt: number, ear: Ear, duck: number): void {
@@ -155,7 +159,7 @@ export class Town {
       if (s.key < 0) continue;
       const far = s.aim(ear), l = this.lights!.state(this.map.groups[s.what]), walk = l.light === "green" && l.left > 11, k = duck * db(-17) * (3 / Math.max(2, far)) * ease(17 - far, 0, 5);
       s.loud.to(walk ? k : 0, now);
-      if (beat && !walk) this.off.play("tick", k * 0.75, 4200, this.side(ear, (s.x - ear.x) / Math.max(1, far), (s.z - ear.z) / Math.max(1, far)), undefined, 1, wait);
+      if (beat && !walk) this.off.play("tick", k * 0.75, 4200, ear.yaw, Math.atan2(s.x - ear.x, s.z - ear.z), undefined, 1, wait);
     }
     for (const s of this.bars) {
       if (s.key < 0) continue;
@@ -166,12 +170,13 @@ export class Town {
 
   /** Things that come now and then. After each it is quiet for a while. */
   private events(dt: number, ear: Ear, duck: number): void {
-    const { sky, here, chance } = this, h = sky.hours, act = hourly(BUSY, h), up = ease(ear.up, 6, 70), day = between(h, 6, 19.5, 0.8), side = chance() * 1.6 - 0.8;
+    const { sky, here, chance } = this, h = sky.hours, act = hourly(BUSY, h), up = ease(ear.up, 6, 70), day = between(h, 6, 19.5, 0.8), yaw = ear.yaw, side = chance() * 6.283, way = side + 1.2 - 2.4 * chance();
+    this.off.turn(yaw);
     // the foghorns keep their time: two notes, one after the other, as long as the fog is in
     if ((this.horn -= dt) < 0 && sky.marine > 0.32) {
-      const g = duck * db(-14) * ease(sky.marine, 0.3, 0.75) * (0.55 + 0.35 * here[Is.high] + 0.3 * here[Is.bay] + 0.2 * up - 0.25 * here[Is.towers]), s = this.side(ear, BRIDGE.x, BRIDGE.z) * 0.7;
+      const g = duck * db(-14) * ease(sky.marine, 0.3, 0.75) * (0.55 + 0.35 * here[Is.high] + 0.3 * here[Is.bay] + 0.2 * up - 0.25 * here[Is.towers]);
       this.horn = 38 + 14 * chance();
-      this.off.play("foghorn", g, 700, s, s, 0.84); if (chance() < 0.7) this.off.play("foghorn", g * 0.8, 800, s * 0.8, s * 0.8, 1.06, 8.5);
+      this.off.play("foghorn", g, 700, yaw, BRIDGE, BRIDGE, 0.84); if (chance() < 0.7) this.off.play("foghorn", g * 0.8, 800, yaw, BRIDGE + 0.15, BRIDGE + 0.15, 1.06, 8.5);
       this.last = "foghorn";
     }
     if ((this.hush -= dt) > 0) return;
@@ -179,13 +184,13 @@ export class Town {
     let d = chance() / (dt / 60);
     const come = (per: number): boolean => d < per || ((d -= per), false);
     const jump = (name: string) => { this.last = name; this.hush = 5 + 12 * chance(); };
-    if (come(1.6 * ease(here[Is.cable], 0.15, 0.9) * between(h, 6.8, 23.6, 0.4))) { const g = duck * db(-8 - 9 * chance()), cut = 1800 + 4200 * chance(), p = GONGS[Math.floor(chance() * GONGS.length)], v = chance() < 0.5 ? "gong_0" : "gong_1", rate = 0.97 + 0.06 * chance(); for (const t of p) this.off.play(v, g * (0.7 + 0.4 * chance()), cut, side * 0.7, side * 0.7, rate, t); jump("gong"); }
-    else if (come((0.9 * here[Is.green] + 0.1) * day * (1 - 0.6 * here[Is.towers]))) { this.off.play(`crow_${Math.floor(chance() * 3)}`, duck * db(-12 - 9 * chance()), 2200 + 3500 * chance(), side, side * 0.5, 0.94 + 0.12 * chance()); jump("crow"); }
-    else if (come((0.9 * here[Is.bay] + 0.13) * day)) { this.off.play(`gull_${Math.floor(chance() * 2)}`, duck * db(-13 - 9 * chance()), 2600 + 4000 * chance(), side, -side * 0.6, 0.92 + 0.14 * chance()); jump("gull"); }
-    else if (come(0.16 * ease(here[Is.green], 0.2, 0.8) * day)) { this.off.play("parrots_0", duck * db(-11 - 7 * chance()), 5200, side, -side, 0.97 + 0.08 * chance()); jump("parrots"); }
-    else if (come(0.42 * (1 - ease(here[Is.towers], 0.15, 0.5)) * between(h, 6.5, 23.5, 1) * (1 - up))) { this.off.play(`dog_${Math.floor(chance() * 3)}`, duck * db(-15 - 9 * chance()), 900 + 1500 * chance(), side, side, 0.9 + 0.2 * chance()); jump("dog"); }
-    else if (come(0.55 * act * (0.25 + here[Is.towers]))) { this.off.play(`horn_${Math.floor(chance() * 4)}`, duck * db(-26 - 7 * chance()), 900 + 900 * chance(), side, side, 0.92 + 0.14 * chance()); jump("horn"); }
-    else if (come(0.13 * (0.5 + 0.5 * here[Is.roar]) * (0.5 + 0.5 * act))) { this.off.play("siren", duck * db(-15 - 6 * chance()), 1100 + 900 * chance(), side, -side * 0.7, 0.98 + 0.04 * chance()); this.last = "siren"; this.hush = 24 + 20 * chance(); }
-    else if (come(0.12 * between(h, 6, 0.5, 0.5))) { this.off.play("jet", duck * db(-14 - 5 * chance()) * (1 - 0.4 * here[Is.towers]), 1800, side, -side, 0.88 + 0.16 * chance()); this.last = "jet"; this.hush = 20; }
+    if (come(1.6 * ease(here[Is.cable], 0.15, 0.9) * between(h, 6.8, 23.6, 0.4))) { const g = duck * db(-8 - 9 * chance()), cut = 1800 + 4200 * chance(), p = GONGS[Math.floor(chance() * GONGS.length)], v = chance() < 0.5 ? "gong_0" : "gong_1", rate = 0.97 + 0.06 * chance(); for (const t of p) this.off.play(v, g * (0.7 + 0.4 * chance()), cut, yaw, side, side, rate, t); jump("gong"); }
+    else if (come((0.9 * here[Is.green] + 0.1) * day * (1 - 0.6 * here[Is.towers]))) { this.off.play(`crow_${Math.floor(chance() * 3)}`, duck * db(-12 - 9 * chance()), 2200 + 3500 * chance(), yaw, side, way, 0.94 + 0.12 * chance()); jump("crow"); }
+    else if (come((0.9 * here[Is.bay] + 0.13) * day)) { this.off.play(`gull_${Math.floor(chance() * 2)}`, duck * db(-13 - 9 * chance()), 2600 + 4000 * chance(), yaw, side, way, 0.92 + 0.14 * chance()); jump("gull"); }
+    else if (come(0.16 * ease(here[Is.green], 0.2, 0.8) * day)) { this.off.play("parrots_0", duck * db(-11 - 7 * chance()), 5200, yaw, side, way, 0.97 + 0.08 * chance()); jump("parrots"); }
+    else if (come(0.42 * (1 - ease(here[Is.towers], 0.15, 0.5)) * between(h, 6.5, 23.5, 1) * (1 - up))) { this.off.play(`dog_${Math.floor(chance() * 3)}`, duck * db(-15 - 9 * chance()), 900 + 1500 * chance(), yaw, side, side, 0.9 + 0.2 * chance()); jump("dog"); }
+    else if (come(0.55 * act * (0.25 + here[Is.towers]))) { this.off.play(`horn_${Math.floor(chance() * 4)}`, duck * db(-26 - 7 * chance()), 900 + 900 * chance(), yaw, side, side, 0.92 + 0.14 * chance()); jump("horn"); }
+    else if (come(0.13 * (0.5 + 0.5 * here[Is.roar]) * (0.5 + 0.5 * act))) { this.off.play("siren", duck * db(-15 - 6 * chance()), 1100 + 900 * chance(), yaw, side, way, 0.98 + 0.04 * chance()); this.last = "siren"; this.hush = 24 + 20 * chance(); }
+    else if (come(0.12 * between(h, 6, 0.5, 0.5))) { this.off.play("jet", duck * db(-14 - 5 * chance()) * (1 - 0.4 * here[Is.towers]), 1800, yaw, side, side + 2.6, 0.88 + 0.16 * chance()); this.last = "jet"; this.hush = 20; }
   }
 }

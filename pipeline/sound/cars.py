@@ -35,14 +35,14 @@ def do_electric():
     for q, g in ((1240, 0), (2480, -9), (3100, -7), (4650, -15)): s += 10 ** (g / 20) * np.sin(2 * np.pi * q * t + .5 * np.sin(2 * np.pi * t * 2 / 3) + rng.uniform(0, 6.28))
     save("ev_run", loud(y + s / rms(s) * .16, -27))
     y = np.zeros(n)                                                       # a trolley bus: a big motor, its gears, the inverter's steps
-    for q, g in ((97, -6), (194, -3), (582, 0), (679, -7), (1164, -4), (1746, -12), (2328, -10)): y += 10 ** (g / 20) * np.sin(2 * np.pi * round(q * 3) / 3 * t + .9 * np.sin(2 * np.pi * t / 3 * 2) + rng.uniform(0, 6.28))
-    y = y / rms(y) * rough(n, f, rng, .12, .5, 8) + noise(n, f, rng, [60, 200, 700, 2000, 6000], [-6, 0, -3, -9, -26]) * .8; save("trolley_run", loud(y, -26))
+    for q, g in ((97, -14), (194, -4), (582, 0), (679, -7), (1164, -4), (1746, -12), (2328, -10)): y += 10 ** (g / 20) * np.sin(2 * np.pi * round(q * 3) / 3 * t + .9 * np.sin(2 * np.pi * t / 3 * 2) + rng.uniform(0, 6.28))
+    y = y / rms(y) * rough(n, f, rng, .12, .5, 8) + noise(n, f, rng, [60, 200, 700, 2000, 6000, 12000], [-14, -2, 0, -4, -15, -30]) * .9; save("trolley_run", loud(y, -26))
 
 
 def do_rolling():
     """tyres of a car that passes: the hump at 1 kHz that every measurement beside a road shows; in the wet the hiss from 2 kHz up"""
     n = int(3.7 * SR); f = np.fft.rfftfreq(n, 1 / SR); rng = np.random.default_rng(820)
-    save("tyre_dry", loud(noise(n, f, rng, [40, 100, 300, 650, 950, 1500, 2600, 5000, 10000, 18000], [-14, -11, -8, -2, 0, -3, -9, -17, -29, -44]) * rough(n, f, rng, .10), -24))
+    save("tyre_dry", loud(noise(n, f, rng, [40, 100, 160, 300, 650, 950, 1500, 2600, 5000, 10000, 18000], [-14, -9, -5, -5, -1, 0, -5, -11, -19, -34, -48]) * rough(n, f, rng, .10), -24))
     def drop(rng): L = int(rng.uniform(.0015, .008) * SR); t = np.arange(L) / L; return np.sin(2 * np.pi * rng.uniform(1800, 7000) * np.arange(L) / SR) * np.exp(-t * 5) * (1 - np.exp(-t * 20))
     y = noise(n, f, rng, [80, 300, 900, 2000, 4500, 8000, 13000, 20000], [-22, -14, -6, -1, 0, -3, -10, -22]) * rough(n, f, rng, .14); g = press(grains(n, rng, 900, drop, .7), 4); save("tyre_wet", loud(y + g / rms(g) * .4, -24))
 

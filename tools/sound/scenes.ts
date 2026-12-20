@@ -83,6 +83,8 @@ export const PLAYS: Record<string, Play> = {
   // idle, away through three gears, off the pedal, braking, standing, off
   drive: { secs: 34, make: () => drive({ gas: [[0, 0], [6, 1], [13.2, 0], [17, 0.6], [20, 0]], brake: [[0, 0], [22, 0.7], [27.2, 0]], on: [[0, 0], [0.3, 1], [30, 0]] }) },
   // through town: short presses as a player on a keyboard makes them
+  // in, out and in again
+  twice: { secs: 16, make: () => drive({ gas: [[0, 0], [4.4, 1], [5.2, 0], [12, 1], [12.6, 0]], brake: [[0, 0]], on: [[0, 0], [1.2, 1], [6, 0], [9.5, 1]] }) },
   town: { secs: 40, make: () => drive({ gas: [[0, 0], [4, 1], [5.4, 0], [6.6, 1], [7.3, 0], [9, 1], [9.5, 0], [11, 1], [11.6, 0], [18, 1], [19.2, 0], [21, 1], [21.4, 0], [30, 1], [32.5, 0]], brake: [[0, 0], [14, 1], [16.6, 0], [25, 1], [27.5, 0], [35, 1], [38, 0]], steer: [[0, 0], [12.5, 0.6], [13.6, 0], [22, -0.8], [23.4, 0]] }) },
   bonnet: { secs: 24, make: () => drive({ view: 2, gas: [[0, 0], [3.4, 1], [14, 0]], brake: [[0, 0], [17, 0.8], [22, 0]] }) },
   wet: { secs: 20, make: () => drive({ wet: 0.9, gas: [[0, 0], [3.4, 1], [8, 0], [9, 1], [12, 0]], brake: [[0, 0], [14, 0.8], [18, 0]] }) },
@@ -132,6 +134,6 @@ window.render = async (name, dir) => {
     void ctx.resume();
   });
   const b = await ctx.startRendering();
-  const mean = spent.reduce((x, y) => x + y, 0) / spent.length, most = Math.max(...spent);
-  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)}, cars heard at once ${voices}; ${log.join(", ")}` };
+  const most_at = spent.indexOf(Math.max(...spent)) / FPS, mean = spent.reduce((x, y) => x + y, 0) / spent.length, most = Math.max(...spent);
+  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)} at ${most_at.toFixed(2)} s, cars heard at once ${voices}; ${log.join(", ")}` };
 };
