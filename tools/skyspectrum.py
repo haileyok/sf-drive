@@ -2,9 +2,10 @@
 The colours of the sky model (src/core/atmosphere.ts), fitted to the spectrum.
 
 The model works with three colours. Here the same model runs with 48 wavelengths, is turned into linear sRGB with the eye's curves (sun above the air = white),
-and for each of the three colours the Rayleigh and ozone numbers are looked for that come closest: light on the ground, zenith, towards and away from the sun,
+and for each of the three colours the Rayleigh, ozone and haze numbers are looked for that come closest: light on the ground, zenith, towards and away from the sun,
 the horizon below the sun, and the sun itself, from 5 degrees below the horizon to 60 above. Prints the numbers and how far they are off, in stops.
-Run it from its folder: python skyspectrum.py (a minute). After a change: node tools/atmosphere.mjs.
+The haze is six times that of the cleanest air and thins out with the wavelength to the power of 1.2.
+Run it: python skyspectrum.py (a minute). After a change: node tools/atmosphere.mjs.
 
 Ozone cross sections and sunlight above the air: the tables in Eric Bruneton's precomputed atmospheric scattering (BSD); eye curves: Wyman, Sloan, Shirley 2013.
 """
@@ -68,40 +69,55 @@ def show(air,to,el):
     f=(lambda v:v@to.T) if to is not None else (lambda v:v)
     sky=f(air.rad(P,sn)); amb=(f(air.rad(DOME,sn))*y[:,None]*2).mean(0); s=f(air.sun(np.array([RB+.12]),np.array([np.sin(el)])))[0]
     return sky,amb,s
-
-EL=[-5,-4,-3,-2,-1,0,1,2,4,7,12,20,35,60]
-full=Air(RAY,OZ)
-want=[]
-for e in EL:
-    sky,amb,s=show(full,W,np.radians(e)); want.append(np.vstack([amb,sky[0],sky[1],sky[2],sky[4],s]))
-want=np.array(want)
-wt=np.array([2.,1.,1.,1.,1.,1.5])
-def one(c,p):   # one colour alone: the colours don't mix in the model
-    a=Air([p[0]]*1,[p[1]]*1); err=0; out=[]
+def make(k,al):
+    f=(lam/550.)**-al
+    class A(Air):
+        def med(s,h):
+            h=np.asarray(h)[...,None]; r=np.exp(-h/HR); m=np.exp(-h/HM)*k; o=np.maximum(0,1-np.abs(h-25)/15)
+            return s.ray*r, MS*m*f, s.ray*r+ME*m*f+s.ozo*o
+        def rad(s,d,sn,steps=32):
+            d=np.asarray(d,float); r=RB+.12; mu=np.maximum(d[:,1],.002); tm=-r*mu+np.sqrt(np.maximum(0,r*r*(mu*mu-1)+RT*RT)); c=d@sn
+            pr=3/(16*np.pi)*(1+c*c); pm=3/(8*np.pi)*((1-G*G)*(1+c*c))/((2+G*G)*(1+G*G-2*G*c)**1.5)
+            T=np.ones((len(d),s.n)); L=np.zeros_like(T); prev=np.zeros(len(d))
+            for i in range(steps):
+                t1=tm*((i+1)/steps)**2; dt=(t1-prev)[:,None]; t=(t1+prev)/2; prev=t1; p=np.stack([d[:,0]*t,r+mu*t,d[:,2]*t],1); rr=np.linalg.norm(p,axis=1); ms=(p@sn)/rr
+                ry,m,e=s.med(rr-RB); S=s.sun(rr,ms)*(ry*pr[:,None]+m*pm[:,None])+s.bil(s.M,np.clip(ms*.5+.5,0,1)*31,np.clip((rr-RB)/(RT-RB),0,1)*31)*(ry+m)
+                st=np.exp(-e*dt); L+=T*S*(1-st)/e; T=T*st
+            return L
+    return A(RAY,OZ)
+EL=[-5,-4,-3,-2,-1,0,1,2,4,7,12,20,35,60]; wt=np.array([2.,1.,1.,1.,1.,1.5])
+class C(Air):
+    def __init__(s,ray,ozo,k): s.k=k; super().__init__([ray],[ozo])
+    def med(s,h):
+        h=np.asarray(h)[...,None]; r=np.exp(-h/HR); m=np.exp(-h/HM)*s.k; o=np.maximum(0,1-np.abs(h-25)/15); return s.ray*r, MS*m, s.ray*r+ME*m+s.ozo*o
+    rad=lambda s,d,sn,steps=32: type(TPL).rad(s,d,sn,steps)
+TPL=make(6,1.2)
+def goal():
+    w=[]
+    for e in EL: sky,amb,s=show(TPL,W,np.radians(e)); w.append(np.vstack([amb,sky[0],sky[1],sky[2],sky[4],s]))
+    return np.array(w)
+def one(c,p,want):
+    a=C(*p); err=0; out=[]
     for i,e in enumerate(EL):
         sky,amb,s=show(a,None,np.radians(e)); v=np.concatenate([amb,sky[0],sky[1],sky[2],sky[4],s]); w=want[i,:,c]
         for k in range(6):
             if k==5 and (e<1 or w[k]<.02): out.append(np.nan); continue
             d=np.log2(max(v[k],1e-9)/max(w[k],1e-9)); out.append(d); err+=wt[k]*d*d
     return err,out
-def nm(c,p0):
-    p=np.log(p0); S=[p,p+[.15,0],p+[0,.3]]; f=[one(c,np.exp(x))[0] for x in S]
-    for _ in range(45):
-        o=np.argsort(f); S=[S[i] for i in o]; f=[f[i] for i in o]; m=(S[0]+S[1])/2; r=2*m-S[2]; fr=one(c,np.exp(r))[0]
+def job(a):
+    c,want=a; p=np.log([(7.1e-3,2.5e-3,5.5),(14.26e-3,1.75e-3,6.),(32.35e-3,2e-5,7.)][c]); S=[p,p+[.1,0,0],p+[0,.2,0],p+[0,0,.2]]; f=[one(c,np.exp(x),want)[0] for x in S]
+    for _ in range(70):
+        o=np.argsort(f); S=[S[i] for i in o]; f=[f[i] for i in o]; m=sum(S[:3])/3; r=2*m-S[3]; fr=one(c,np.exp(r),want)[0]
         if fr<f[0]:
-            x=3*m-2*S[2]; fx=one(c,np.exp(x))[0]; S[2],f[2]=(x,fx) if fx<fr else (r,fr)
-        elif fr<f[1]: S[2],f[2]=r,fr
+            x=3*m-2*S[3]; fx=one(c,np.exp(x),want)[0]; S[3],f[3]=(x,fx) if fx<fr else (r,fr)
+        elif fr<f[2]: S[3],f[3]=r,fr
         else:
-            x=.5*(m+S[2]); fx=one(c,np.exp(x))[0]
-            if fx<f[2]: S[2],f[2]=x,fx
-            else: S=[S[0]]+[S[0]+.5*(q-S[0]) for q in S[1:]]; f=[f[0]]+[one(c,np.exp(q))[0] for q in S[1:]]
-    i=int(np.argmin(f)); return np.exp(S[i]),f[i]
-def job(c): 
-    p0=[(8.6e-3,2.3e-3),(13.558e-3,1.881e-3),(33.1e-3,.085e-3)][c]; old=[(5.802e-3,.65e-3),(13.558e-3,1.881e-3),(33.1e-3,.085e-3)][c]
-    p,f=nm(c,np.array(p0)); return c,p,f,one(c,old)[0],one(c,p)[1]
+            x=.5*(m+S[3]); fx=one(c,np.exp(x),want)[0]
+            if fx<f[3]: S[3],f[3]=x,fx
+            else: S=[S[0]]+[S[0]+.5*(q-S[0]) for q in S[1:]]; f=[f[0]]+[one(c,np.exp(q),want)[0] for q in S[1:]]
+    i=int(np.argmin(f)); return c,np.exp(S[i]),f[i],one(c,np.exp(S[i]),want)[1]
 if __name__=="__main__":
-    with ProcessPoolExecutor(3) as ex: R=list(ex.map(job,range(3)))
-    for c,p,f,o,out in R:
-        print("RGB"[c],"ray %.4e ozone %.4e"%tuple(p),"error %.3f before %.3f"%(f,o))
-    print("el  | difference in stops: ambient(r g b) zenith sunside away sunlow sun")
-    for i,e in enumerate(EL): print(e," | ".join(" ".join(f"{R[c][4][i*6+k]:+.2f}" for c in range(3)) for k in range(6)))
+    want=goal()
+    with ProcessPoolExecutor(3) as ex: R=list(ex.map(job,[(c,want) for c in range(3)]))
+    for c,p,f,out in R: print("RGB"[c],"ray %.4e ozone %.4e haze %.3f"%tuple(p),"error %.3f"%f)
+    for i,e in enumerate(EL): print(e," | ".join(" ".join(f"{R[c][3][i*6+k]:+.2f}" for c in range(3)) for k in range(6)))

@@ -19,6 +19,7 @@ import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
 import type { Signals } from "../signals";
+import { byIntensity } from "../streetLights";
 import { Network, type Approach, type Graph } from "./network";
 import { Sim, type Car } from "./sim";
 import { NIGHT } from "../../core/accents";
@@ -96,6 +97,7 @@ export class Traffic {
       l.diffuse = l.specular = new Color3(1, 0.95, 0.86);
       l.range = 34;
       l.intensity = 0;
+      byIntensity(l);
       this.beams.push(l);
       lights.addLight(l);
     }

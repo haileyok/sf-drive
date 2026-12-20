@@ -11,10 +11,12 @@ export const RT = 6460;
  * escapes the ozone, which swallows orange, and every dusk turns magenta. They are fitted to the same model worked out with 48 wavelengths and the
  * eye's own curves (tools/skyspectrum.py): sun, zenith, horizon and the light on the ground are within a tenth of a stop of it from noon to nightfall.
  */
-const RAY = [7.101e-3, 14.26e-3, 32.35e-3];
+const RAY = [7.118e-3, 14.26e-3, 32.73e-3];
 const MIE_S = 3.996e-3;
 const MIE_E = 4.44e-3;
-const OZO = [2.512e-3, 1.749e-3, 0];
+const OZO = [2.511e-3, 1.747e-3, 0];
+/** Fine haze, as many times the cleanest air there is: a clear day by the sea (optical depth 0.03). It takes more of the blue, which is what makes a sunset orange. */
+const FINE = [5.09, 6.09, 8.07];
 export const MIE_G = 0.78;
 const HR = 8;
 const HM = 1.2;
@@ -33,7 +35,7 @@ export class AtmosphereModel {
   /** RGBA float tables, ready to be uploaded. */
   readonly transmittance = new Float32Array(TW * TH * 4);
   readonly multi = new Float32Array(MW * MH * 4);
-  /** Scales haze; 1 = a clear Californian day. */
+  /** Scales the haze; 1 = a clear Californian day. */
   readonly mie: number;
   /** `ready`: both tables, three numbers per cell, for the clear day. Without it they are worked out here, which takes seconds where the browser compiles nothing. */
   constructor(mie = 1, ready: Float32Array | null = null) {
@@ -53,7 +55,7 @@ export class AtmosphereModel {
     const o = Math.max(0, 1 - Math.abs(h - 25) / 15);
     for (let c = 0; c < 3; c++) {
       sca[c] = RAY[c] * r;
-      ext[c] = RAY[c] * r + MIE_E * m + OZO[c] * o;
+      ext[c] = RAY[c] * r + MIE_E * m * FINE[c] + OZO[c] * o;
     }
     return MIE_S * m;
   }
@@ -130,7 +132,7 @@ export class AtmosphereModel {
               const m = this.medium(rr - RB, e, s);
               this.sunTransmittance(rr, mu, ts);
               for (let c = 0; c < 3; c++) {
-                const sc = s[c] + m, st = Math.exp(-e[c] * dt), ie = (1 - st) / e[c];
+                const sc = s[c] + m * FINE[c], st = Math.exp(-e[c] * dt), ie = (1 - st) / e[c];
                 L[c] += T[c] * sc * ts[c] * ie * (1 / (4 * Math.PI));
                 F[c] += T[c] * sc * ie;
                 T[c] *= st;
@@ -180,7 +182,7 @@ export class AtmosphereModel {
       this.sunTransmittance(rr, muS, ts);
       this.bilinear(this.multi, MW, MH, clamp(muS * 0.5 + 0.5, 0, 1) * (MW - 1), clamp((rr - RB) / (RT - RB), 0, 1) * (MH - 1), ms);
       for (let c = 0; c < 3; c++) {
-        const S = ts[c] * (s[c] * pr + m * pm) + ms[c] * (s[c] + m);
+        const S = ts[c] * (s[c] * pr + m * FINE[c] * pm) + ms[c] * (s[c] + m * FINE[c]);
         const st = Math.exp(-e[c] * dt);
         out[c] += (T[c] * S * (1 - st)) / e[c];
         T[c] *= st;
@@ -207,11 +209,12 @@ vec3 multiScat(float h, float muS) {
   vec2 uv = (clamp(vec2(muS * 0.5 + 0.5, h / (RT - RB)), 0.0, 1.0) * ${MW - 1}.0 + 0.5) / ${MW}.0;
   return texture2D(multiLut, uv).rgb;
 }
-void medium(float h, float mieK, out vec3 rayS, out float mieS, out vec3 ext) {
+void medium(float h, float mieK, out vec3 rayS, out vec3 mieS, out vec3 ext) {
   float r = exp(-h / ${HR}.0), m = exp(-h / ${HM}) * mieK, o = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
   rayS = vec3(${RAY.join(", ")}) * r;
-  mieS = ${MIE_S} * m;
-  ext = rayS + ${MIE_E} * m + vec3(${OZO.map((v) => v.toFixed(6)).join(", ")}) * o;
+  vec3 fine = vec3(${FINE.map((v) => v.toFixed(3)).join(", ")}) * m;
+  mieS = ${MIE_S} * fine;
+  ext = rayS + ${MIE_E} * fine + vec3(${OZO.map((v) => v.toFixed(6)).join(", ")}) * o;
 }
 vec3 skyScatter(vec3 dir, vec3 sun, float mieK) {
   float r = RB + 0.12, mu = max(dir.y, 0.002);
@@ -227,7 +230,7 @@ vec3 skyScatter(vec3 dir, vec3 sun, float mieK) {
     prev = t1;
     vec3 p = vec3(dir.x * t, r + mu * t, dir.z * t);
     float rr = length(p), muS = dot(p, sun) / rr;
-    vec3 rs, ex; float ms;
+    vec3 rs, ex, ms;
     medium(rr - RB, mieK, rs, ms, ex);
     vec3 S = sunTrans(rr, muS) * (rs * pr + ms * pm) + multiScat(rr - RB, muS) * (rs + ms);
     vec3 st = exp(-ex * dt);
