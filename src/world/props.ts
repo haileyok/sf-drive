@@ -16,7 +16,7 @@ import { FarTrees, type FarThing } from "../props-dev/farTrees";
 import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
 import { StreetMirror } from "../props-dev/streetMirror";
-import { setupTree, TREE_LODS, wind } from "../props-dev/trees";
+import { setupTree, TREE_LODS, wind, withTrees } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 import { TilePool } from "./tilePool";
@@ -40,6 +40,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^signal_head/, 500, 40],
   [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
+  [/^treebed/, 75, 18],
   [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet|^cable_car/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
   [/./, 170, 18],
@@ -55,6 +56,10 @@ const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.
 const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
 const TREE_SHADE = 180;
+/** From here on trees of a kind that are about as tall and as wide throw the same shadow: every look less is a draw less in each of the maps, whose texels are half a metre wide there. */
+const TREE_ALIKE = 90;
+/** So far round the viewer the finest map reaches (19 m ahead, more in the corners), with room for driving on until the next round. */
+const FINEST = 38;
 
 /** One mesh of a form: a material's worth of triangles. */
 interface Part {
@@ -122,9 +127,13 @@ interface Kind {
   range: number;
   near: number;
   lods: Form[];
+  /** Trees: the outermost leaves of LOD0, a form of their own. They stay on top of LOD1 in the middle distance, so that the crown keeps its edge. */
+  fringe: Form | null;
   /** Meshes for its shadow, if it has any of its own. Cars: a finer and a coarse one, all looks of a body use those of the first. Trees: one, for LOD0 and 1. */
   shade: Form[];
   own: boolean;
+  /** Trees: the kind whose shadow stands for this one's from TREE_ALIKE on. */
+  stand: Kind | null;
   /** where LOD2 and LOD3 begin, m */
   coarse: number;
   rough: number;
@@ -167,6 +176,15 @@ export const SLOTS: Record<string, [number, number, number]> = {
 
 /** Side of a cell, m. */
 const CELL = 64;
+/** `l` of the form with a tree's outermost leaves: throws no shadow of its own, and is drawn after the crown under it. */
+const FRINGE = 9;
+/** Props.kerb: the four ways to look for the roadway, and how the edge may move from one metre to the next. */
+const AXES = [[0, 1], [1, 0], [0, -1], [-1, 0]], STEPS = [0, 1, -1, 2, -2];
+const AT = new Float64Array(16), EDGE = new Float64Array(16);
+/** Metres from the trunk that belong to the four numbers of `under` in the list of props. */
+const UNDER = [2, 3, 4, 5.5];
+/** One look of a tree, as Props.tree() weighs it: height, its logarithm, the kind's usual height, lowest leaves, trunk, pruned for a street or not. */
+interface Grown { key: string; own: number; size: number; ref: number; under: number[] | null; wide: number; street: boolean }
 const span = (): Box => ({ cx: 0, cz: 0, r: 0, x0: 1e9, y0: 1e9, z0: 1e9, x1: -1e9, y1: -1e9, z1: -1e9 });
 /** Takes a box with its circle into another one. */
 function widen(b: Box, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
@@ -208,6 +226,10 @@ export class Props {
   /** in the last round nobody could say what houses hide */
   private blind = false;
   private readonly far: FarTrees;
+  private readonly looks = new Map<string, Grown[]>();
+  private readonly beds: { key: string; size: number; bark: number }[] = [];
+  /** what kerb() was asked last */
+  private readonly edge: { x: number; z: number; is: { far: number; heading: number } | null } = { x: NaN, z: NaN, is: null };
   radius = 700;
   count = 0;
   /** With it, trees in lawns get a mound of bare soil with leaves round their foot. */
@@ -220,7 +242,7 @@ export class Props {
   }
 
   async init(): Promise<void> {
-    this.manifest = await loadManifest("assets/props/");
+    this.manifest = await track("props", withTrees("assets/props/", loadManifest("assets/props/")));
   }
 
   get settled(): boolean {
@@ -280,36 +302,161 @@ export class Props {
   }
 
   /** A tree of about the wanted height (scale x the kind's reference height). A look is drawn between 0.8 and 1.25 times its own size, so that leaves
-   *  and bark keep theirs. The nearest height wins, but not over a look that already stands within 45 m; chance decides between equals. */
-  private tree(kind: string, x: number, z: number, scale: number, out: Neighbours): { key: string; scale: number } | null {
-    const n = this.manifest.looks?.[kind] ?? 0, ref = this.manifest.kinds[`${kind}.v0`]?.ref as number | undefined;
-    if (n < 2 || !ref) return null;
-    const near = out.alike(kind, x, z);
-    let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
-    let best: { key: string; scale: number } | null = null, least = Infinity;
-    for (let k = 0; k < n; k++) {
-      h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
-      const key = `${kind}.v${k}`, own = this.manifest.kinds[key]?.height as number | undefined;
-      if (!own) continue;
-      const r = (scale * ref) / own, off = Math.abs(Math.log(r));
-      const cost = Math.max(0, off - 0.223) * 20 + Math.max(0, off - 0.08) * 3 + (near.has(key) ? 1.2 : 0) + ((h ^ (h >>> 13)) >>> 0) / 4294967296;
-      if (cost < least) [best, least] = [{ key, scale: Math.min(1.25, Math.max(0.8, r)) }, cost];
+   *  and bark keep theirs. The nearest height wins, but not over a look that already stands within 45 m; chance decides between equals.
+   *  In paving and beside a roadway: seldom taller than 12 m or thicker than 45 cm (the lists have the height of what the laser met, which may be a house
+   *  behind it), no leaf lower than 2.5 m over the ground, and the side that is pruned higher (trees_grow.clear) towards the kerb. */
+  private tree(kind: string, x: number, z: number, scale: number, out: Neighbours): { key: string; scale: number; heading?: number } | null {
+    const looks = this.grown(kind), ref = looks[0]?.ref ?? 0;
+    if (looks.length < 2 || !ref) return null;
+    const palm = kind.startsWith("palm"), young = kind === "tree_young", c = palm ? 6 : (this.heights?.surfaceAt(x, z) ?? 6), kerb = c === 6 || c === 8 ? null : this.kerb(x, z, c === 4 || c === 5 ? 4 : 5);
+    const paved = !palm && this.paving(x, z) !== 0, street = !palm && !young && (paved || (kerb !== null && kerb.far < 2.6)), high = /eucal|cypress|pine|redwood/.test(kind) ? 14 : 12;
+    let want = scale * ref, steep = 0;
+    if (paved && want > high) want = high + (want - high) * 0.25;
+    if (street) {
+      want = Math.max(want, 4.8);
+      const s = { x: 0, y: 1, z: 0 };
+      this.heights!.normalTo(x, z, s, 2.5);
+      steep = Math.min(0.35, Math.hypot(s.x, s.z) / s.y);
     }
-    return best;
+    const near = out.alike(kind, x, z), size = Math.log(want);
+    let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+    let best: Grown | null = null, scaled = 1, least = Infinity;
+    for (let k = 0; k < looks.length; k++) {
+      h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+      const e = looks[k], off = Math.abs(size - e.size);
+      let cost = (off > 0.223 ? (off - 0.223) * 20 : 0) + (off > 0.08 ? (off - 0.08) * 3 : 0) + ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+      if (cost >= least || (near.has(e.key) && (cost += 1.2) >= least)) continue; // what follows only makes it dearer
+      let s = Math.min(1.25, Math.max(0.8, want / e.own));
+      if (street) {
+        if (e.under) {
+          let low = 9; // how high the leaves hang at 2, 3, 4 and 5.5 m from the trunk, over ground that rises
+          for (let i = 0; i < 4; i++) low = Math.min(low, e.under[i] - steep * UNDER[i]);
+          const up = Math.min(1.25, s * Math.min(1.2, Math.max(1, 2.5 / (Math.max(low, 0.1) * s))));
+          if (up > s) cost += Math.log(up / s) * 5;
+          s = up;
+          cost += Math.max(0, 2.5 - low * s) * 8;
+        }
+        const w = e.wide * s;
+        if (paved) cost += Math.max(0, w / 0.45 - 1) * 4 + (w > 0.6 ? 4 : 0);
+      }
+      if (cost < least) [best, scaled, least] = [e, s, cost];
+    }
+    if (!best) return null;
+    return { key: best.key, scale: scaled, heading: street && kerb && best.street ? kerb.heading + (((h >>> 8) & 255) / 255 - 0.5) * 0.4 : undefined };
   }
 
-  /** Bare soil with fallen leaves or needles for a tree in a lawn, turned to the slope. */
+  /** What tree() asks about the looks of a kind, gathered once. */
+  private grown(kind: string): Grown[] {
+    const have = this.looks.get(kind);
+    if (have) return have;
+    const list: Grown[] = [], { kinds, looks } = this.manifest;
+    for (let k = 0, n = looks?.[kind] ?? 0; k < n; k++) {
+      const key = `${kind}.v${k}`, e = kinds[key] as (ManifestEntry & { height?: number; ref?: number; under?: number[]; wide?: number; street?: boolean }) | undefined;
+      if (e?.height) list.push({ key, own: e.height, size: Math.log(e.height), ref: e.ref ?? 0, under: e.under ?? null, wide: e.wide ?? 0, street: !!e.street });
+    }
+    this.looks.set(kind, list);
+    return list;
+  }
+
+  /** Is it paved round x, z? 0 no (lawn, soil, a yard behind the houses), 1 a sidewalk, 2 a plaza, a path, a car park, or the strip between sidewalk and house. */
+  private paving(x: number, z: number): 0 | 1 | 2 {
+    const g = this.heights, c = g?.surfaceAt(x, z);
+    if (!g || c === undefined) return 0;
+    if (c === 2) return 1;
+    if (c === 1 || c === 7 || c === 8) return 2;
+    if (c === 0) for (let a = 0; a < 6.2; a += Math.PI / 4) if (g.surfaceAt(x + Math.sin(a) * 2.6, z + Math.cos(a) * 2.6) === 2) return 2;
+    return 0;
+  }
+
+  /** Metres to the kerb and the heading towards it. The map of surfaces has cells of 1 m, so the edge of the roadway is followed for 7 m to both sides and a line laid through it: right to 15 cm. */
+  private kerb(x: number, z: number, reach = 5): { far: number; heading: number } | null {
+    const last = this.edge;
+    if (last.x === x && last.z === z) return last.is; // the bed asks right after the tree
+    last.x = x;
+    last.z = z;
+    last.is = null;
+    const g = this.heights!, X = Math.floor(x) + 0.5, Z = Math.floor(z) + 0.5;
+    let ux = 0, uz = 0, d = 0; // the nearest roadway along the map's axes: u across the street, v = (uz, ux) along it
+    for (let r = 1; r <= reach && !d; r++)
+      for (let k = 0; k < 4; k++) if (g.surfaceAt(X + AXES[k][0] * r, Z + AXES[k][1] * r) === 1) { [ux, uz] = AXES[k]; d = r; break; }
+    if (!d) return null;
+    let n = 1, sv = 0, se = d, vv = 0, ve = 0;
+    AT[0] = 0;
+    EDGE[0] = d;
+    for (let side = 1; side > -2; side -= 2)
+      for (let k = 1, e = d; k <= 7; k++) {
+        const v = k * side, i = X + uz * v, j = Z + ux * v;
+        let q = 0, found = false;
+        for (let t = 0; t < STEPS.length && !found; t++) {
+          q = STEPS[t];
+          found = g.surfaceAt(i + ux * (e + q), j + uz * (e + q)) === 1 && g.surfaceAt(i + ux * (e + q - 1), j + uz * (e + q - 1)) !== 1;
+        }
+        if (!found) break;
+        e += q;
+        AT[n] = v;
+        EDGE[n++] = e;
+        sv += v;
+        se += e;
+        vv += v * v;
+        ve += v * e;
+      }
+    let a = 0, b = 0;
+    for (let pass = 0; pass < 2; pass++) { // the second time without what lies off the line: driveways, corners
+      b = n > 2 ? (ve - (sv * se) / n) / (vv - (sv * sv) / n) : 0;
+      a = (se - b * sv) / n;
+      let left = 0, lv = 0, le = 0, lvv = 0, lve = 0;
+      for (let i = 0; i < n; i++) {
+        const v = AT[i], e = EDGE[i];
+        if (Math.abs(e - a - b * v) >= 0.9) continue;
+        left++;
+        lv += v;
+        le += e;
+        lvv += v * v;
+        lve += v * e;
+      }
+      if (pass || left === n || left < 3) break;
+      n = left;
+      sv = lv;
+      se = le;
+      vv = lvv;
+      ve = lve;
+    }
+    const l = Math.hypot(1, b), px = x - X, pz = z - Z; // the edge lies half a cell before the middle of the first cell of roadway
+    return (last.is = { far: (a - 0.5 + b * (px * uz + pz * ux) - px * ux - pz * uz) / l, heading: Math.atan2(ux - b * uz, uz - b * ux) });
+  }
+
+  /** The ground at the foot of a tree, turned to the slope: a mound of soil with leaves or needles in a lawn, in paving an open bed as wide as the roots
+   *  need, with broken and lifted slabs round it (blender/props/trees_foot.py, trees_bed.py). Thin trees on a sidewalk have theirs in the ground itself. */
   private foot(key: string, t: Placed, out: Neighbours): Placed | null {
-    const g = this.heights, c = g?.surfaceAt(t.x, t.z);
-    if (!g || (c !== 4 && c !== 5) || !this.manifest.looks?.treefoot) return null;
-    const own = (this.manifest.kinds[key].height as number | undefined) ?? 8, tall = own * t.sy;
-    const needles = /cypress|pine|redwood/.test(key);
-    const look = needles ? `treefoot.v${(Math.round(t.x * 7) & 1) * 4 + 2}` : this.look("treefoot", t.x, t.z, out);
-    if (!look || !(look in this.manifest.kinds)) return null;
-    const n = { x: 0, y: 1, z: 0 }, h = (Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233)) * 43758.5453) % 6.283;
+    const g = this.heights, { looks, kinds } = this.manifest, palm = key.startsWith("palm"), c = g?.surfaceAt(t.x, t.z), own = (kinds[key].height as number | undefined) ?? 8;
+    if (!g || c === 6) return null;
+    const paved = looks?.treebed ? this.paving(t.x, t.z) : 0, dice = (Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233)) * 43758.5453) % 1, n = { x: 0, y: 1, z: 0 };
     g.normalTo(t.x, t.z, n, 1);
-    const cy = Math.cos(h), sy = Math.sin(h), side = n.x * cy - n.z * sy, front = n.x * sy + n.z * cy;
-    return this.make(look, t.x, t.y - 0.025, t.z, h, Math.min(1.7, Math.max(0.6, 0.5 + tall / 16)), Math.atan2(front, n.y), -Math.asin(side), -1, null);
+    const put = (look: string, x: number, y: number, z: number, h: number, s: number): Placed => {
+      const cy = Math.cos(h), sy = Math.sin(h), side = n.x * cy - n.z * sy, front = n.x * sy + n.z * cy;
+      return this.make(look, x, y, z, h, s, Math.atan2(front, n.y), -Math.asin(side), -1, null);
+    };
+    if (!paved) {
+      if (!looks?.treefoot || (palm && c !== 4 && c !== 5)) return null;
+      const look = /cypress|pine|redwood/.test(key) ? `treefoot.v${(Math.round(t.x * 7) & 1) * 4 + 2}` : this.look("treefoot", t.x, t.z, out);
+      return look && look in kinds ? put(look, t.x, t.y - 0.025, t.z, dice * 6.283, Math.min(1.7, Math.max(0.6, 0.5 + (own * t.sy) / 16))) : null;
+    }
+    const root = ((kinds[key].foot as number | undefined) ?? Math.min(1, 0.15 + own * 0.05)) * t.s;
+    if (paved === 1 && root < 0.42) return null;
+    const need = root + 0.14 + 0.12 * dice, bark = /eucal/.test(key) ? 1 : 0, near = out.alike("treebed", t.x, t.z);
+    if (!this.beds.length) for (let k = 0; k < looks!.treebed; k++) this.beds.push({ key: `treebed.v${k}`, size: Math.log((kinds[`treebed.v${k}`].bed as number[])[1]), bark: kinds[`treebed.v${k}`].bark as number });
+    let look = "", least = Infinity;
+    for (let k = 0, size = Math.log(need); k < this.beds.length; k++) {
+      const q = this.beds[k], off = Math.abs(size - q.size);
+      const cost = off + Math.max(0, off - 0.2) * 8 + (q.bark === bark ? 0 : bark ? 0.5 : 0.12) + (near.has(q.key) ? 0.12 : 0) + ((dice * 97 * (k + 1)) % 1) * 0.1;
+      if (cost < least) [look, least] = [q.key, cost];
+    }
+    // towards the kerb it ends before the kerb's top: moved away from it, and narrower if that isn't enough
+    const [, half, , front] = kinds[look].bed as number[], s = Math.min(1.3, Math.max(0.8, need / half)), k = this.kerb(t.x, t.z), h = k?.heading ?? t.x * 0.7;
+    const over = k ? Math.max(0, front * s + 0.2 - k.far) : 0, back = Math.min(over, half * s * 0.3), thin = Math.max(0.6, 1 - (over - back) / (front * s));
+    const x = t.x - Math.sin(h) * back, z = t.z - Math.cos(h) * back, p = put(look, x, t.y - (n.x * (x - t.x) + n.z * (z - t.z)) / n.y, z, h, s);
+    for (let a = 8; a < 11; a++) p.m[a] *= thin;
+    return p;
   }
 
   /** What is known about a key, worked out when the first thing of it is placed. */
@@ -386,19 +533,28 @@ export class Props {
     const own = wishes.length ? shade.length === wishes.length : !!this.shadows && CARS.test(key) && prop.lods.length > 2; // its other forms then throw none
     const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1), [n0, n1] = TREE_LODS.near, [f0, f1] = entry.far && entry.near ? TREE_LODS.far(entry.height as number) : [0, 0];
     const k: Kind = {
-      key, sort, prop, range, near, lods: [], shade: [], own, coarse: near * coarse, rough: near * rough, tree: entry.far !== undefined && entry.near !== undefined ? { n0, n1, f0, f1 } : null,
+      key, sort, prop, range, near, lods: [], fringe: null, shade: [], own, stand: null, coarse: near * coarse, rough: near * rough, tree: entry.far !== undefined && entry.near !== undefined ? { n0, n1, f0, f1 } : null,
       close: entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
     k.lods = prop.lods.map((meshes, l) => this.form(k, meshes, l));
     k.shade = shade.map((mesh, i) => this.form(k, [mesh], i, true));
+    if (k.tree && own) {
+      const all = (this.stands[entry.family as string] ??= []), near = (a: number, b: number) => Math.abs(Math.log(a / b)) < 0.14, [w, h, b] = entry.size;
+      k.stand = all.find((o) => near(o.prop.entry.size[1], h) && near(o.prop.entry.size[0] + o.prop.entry.size[2], w + b)) ?? k;
+      if (k.stand === k) all.push(k);
+    }
     this.bands(k);
     return k;
   }
+
+  /** Trees: by family those kinds whose shadow stands for others (Kind.stand). */
+  private readonly stands: Record<string, Kind[]> = {};
 
   /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it. */
   private bands(k: Kind): void {
     if (!k.tree) return;
     const { n0, n1, f0, f1 } = k.tree;
     for (const b of k.lods[0].parts) b.hand.band = new Float32Array([-2, -1, n0, n1]);
+    for (const b of k.fringe?.parts ?? []) b.hand.band = new Float32Array([-2, -1, ...TREE_LODS.mid]);
     for (const b of k.lods[1].parts) b.hand.band = new Float32Array(k.close === "yes" ? [n0, n1, f0, f1] : [-2, -1, f0, f1]);
   }
 
@@ -441,8 +597,9 @@ export class Props {
     }
     mesh.isPickable = false;
     mesh.receiveShadows = true;
+    if (/^tree(foot|bed)/.test(slot)) (mesh.material as PBRMaterial).metallicF0Factor = 0.3; // soil doesn't shine, not against a low sun either
     const color = slot === "paint", extra = [...(color ? ["instanceColor"] : []), ...(glows ? ["glow"] : []), ...(face ? ["sign"] : [])];
-    const casts = l <= 1 && !glows && !k.own && !/^tree_(bits|stake)/.test(slot); // those are too small to tell
+    const casts = l <= 1 && !glows && !k.own && !/^tree(_bits|_stake|foot|bed)/.test(slot); // those are too small or too low to tell
     return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: color ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null,
       hand: this.gangs.join(mesh, f, casts, extra, tree ? new Float32Array([-2, -1, 1e8, 2e8]) : null) };
   }
@@ -453,16 +610,28 @@ export class Props {
     this.loads++;
     track("props", loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near"))
       .then((map) => {
-        k.lods[0] = this.form(k, map.get(k.key)!.lods[0], 0);
-        k.close = "yes";
-        this.close.push(k);
-        this.bands(k);
+        this.came.push([k, map.get(k.key)!.lods[0]]);
       })
       .catch((e) => console.error(`props ${k.key} (near):`, e)) // stays "loading": not asked for again
       .finally(() => {
         this.loads--;
         this.dirty = true;
       });
+  }
+  /** Close-up models that came since the last round. They join at the start of one, and the other forms make room at its end: in between a tree would be nowhere. */
+  private readonly came: [Kind, Mesh[]][] = [];
+  private readonly fresh: Kind[] = [];
+  private arrive(): void {
+    for (const [k, all] of this.came) {
+      const leaves = k.tree ? all.filter((m) => m.material?.name.startsWith("leaves_")) : [];
+      const outer = leaves.length > 1 ? leaves.pop() : undefined; // the last ones in the file (blender/props/trees_outer.py)
+      k.lods[0] = this.form(k, all.filter((m) => m !== outer), 0);
+      k.fringe = outer ? this.form(k, [outer], FRINGE) : null;
+      k.close = "yes";
+      this.close.push(k);
+      this.fresh.push(k);
+    }
+    this.came.length = 0;
   }
   /** kinds whose close-up model is here */
   private readonly close: Kind[] = [];
@@ -472,9 +641,12 @@ export class Props {
     for (let i = this.close.length - 1; i >= 0; i--) {
       const k = this.close[i];
       if (now - k.used < 20000) continue;
-      for (const b of k.lods[0].parts) b.mesh.dispose(false, false);
-      k.lods[0].buffer?.dispose();
+      for (const f of [k.lods[0], k.fringe]) {
+        for (const b of f?.parts ?? []) b.mesh.dispose(false, false);
+        f?.buffer?.dispose();
+      }
       k.lods[0] = this.form(k, [], 0);
+      k.fringe = null;
       k.close = "no";
       this.bands(k);
       this.close.splice(i, 1);
@@ -514,7 +686,7 @@ export class Props {
             if (!key) continue;
             // the list has trees in lawns and yards at the height of the road; the ground there lies a kerb higher
             const top = tall && this.heights ? this.heights.walkAt(wx, wz) - n[1] : 0;
-            const p = this.make(key, wx, n[1] + (top > 0 && top < 0.4 ? top : 0), wz, n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out.cars(wx, wz)) : n[6]) : -1, lamp ? this.lampGlow : null);
+            const p = this.make(key, wx, n[1] + (top > 0 && top < 0.4 ? top : 0), wz, tree?.heading ?? n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out.cars(wx, wz)) : n[6]) : -1, lamp ? this.lampGlow : null);
             if (kind === "street_blade") {
               p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
               const long = BladeText.length(p.text[0], p.text[2]);
@@ -683,6 +855,7 @@ export class Props {
   private begin(x: number, y: number, z: number, yaw: number, fov: number, frames: number): void {
     const { job } = this;
     job.on = true;
+    if (this.came.length) this.arrive();
     job.x = x; job.y = y; job.z = z; job.yaw = yaw;
     job.tile = job.cell = job.coarse = job.ms = 0;
     job.aside = -1;
@@ -694,6 +867,8 @@ export class Props {
     this.now = performance.now();
     this.asideForm.length = this.asideThing.length = this.coarseForm.length = this.coarseThing.length = 0;
     this.fx = Math.sin(yaw); this.fz = Math.cos(yaw);
+    const sun = this.shadows?.getLight().getShadowDirection();
+    if (sun) { const y = Math.max(0.05, -sun.y); this.sx = sun.x / y; this.sz = sun.z / y; }
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
     this.cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2)); this.cutSin = Math.sqrt(1 - this.cut * this.cut);
     this.far.begin();
@@ -750,6 +925,8 @@ export class Props {
     this.gangs.clear();
     for (let i = 0; i < live.length; i++) this.finish(live[i]);
     this.gangs.sort();
+    for (const k of this.fresh) this.bands(k);
+    this.fresh.length = 0;
     this.names.flush(view.speed > 16 ? 2 : 64);
     for (let i = 0; i < last.length; i++) {
       const f = last[i];
@@ -874,10 +1051,24 @@ export class Props {
     // trees: two forms round each limit, they dissolve into one another (trees.ts)
     const { n0, n1, f0, f1 } = tree, { slack } = TREE_LODS, close = k.close === "yes";
     if (close && d < n1 + slack) seen ? this.add(lods[0], p) : !own && k.fine === 0 && this.aside(lods[0], p);
+    if (seen && k.fringe && d < TREE_LODS.mid[1] + slack) this.add(k.fringe, p);
     if ((!close || d > n0 - slack) && d < f1 + slack) seen ? this.add(lods[1], p) : !own && this.aside(lods[1], p);
     else if (d < f1 && !own) this.coarse(lods[1], p);
-    if (own && d < f1 + slack) d < TREE_SHADE ? this.aside(k.shade[0], p) : this.coarse(k.shade[0], p);
+    if (own && d < f1 + slack) {
+      const shade = (d > TREE_ALIKE && k.stand ? k.stand : k).shade[0];
+      d < TREE_SHADE && this.shades0(k, p) ? this.aside(shade, p) : this.coarse(shade, p);
+    }
     if (p.far && d > f0 - slack) this.far.put(p.far);
+  }
+
+  /** Metres that a shadow moves over flat ground for each metre of height. */
+  private sx = 0;
+  private sz = 0;
+  /** Does the shadow of this tree come into the finest map? Most trees of a street stand too far down it. */
+  private shades0(k: Kind, p: Placed): boolean {
+    const ax = p.x - this.job.x, az = p.z - this.job.z, h = k.sort.high * p.sy * 1.3, bx = this.sx * h, bz = this.sz * h; // 1.3: downhill it reaches further
+    const t = Math.min(1, Math.max(0, -(ax * bx + az * bz) / (bx * bx + bz * bz + 1e-6))), x = ax + bx * t, z = az + bz * t, r = FINEST + k.sort.half * p.s;
+    return x * x + z * z < r * r;
   }
 
   private aside(f: Form, p: Placed): void { this.asideForm.push(f); this.asideThing.push(p); }
@@ -897,7 +1088,7 @@ export class Props {
     if (f.glows) { this.lit.push(f); this.glow(f); }
     const { maps, shade } = f, one = k.lods.length === 1, tree = !shade && TREES.test(k.key), seen = f.seen || n;
     f.picture = shade ? 0 : f.seen;
-    f.mirror = tree ? seen : 0;
+    f.mirror = tree && l !== FRINGE ? seen : 0;
     // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
     maps[0] = (shade ? l === 0 && f.fine > 0 : l === 0 ? k.fine === 0 : f.fine > 0) ? f.fine || n : 0;
     maps[1] = (shade ? l === 0 : l > 0 || one) ? n : 0;
