@@ -255,8 +255,8 @@ export function simplify(walls: Wall[], tol: number): Wall[] {
     if (m > 0) { keep[m] = 1; rec(a, m); rec(m, b); }
   };
   rec(0, far); rec(far, n);
-  // where a wall comes out from behind the neighbour, or one looks through the house there
-  for (let i = 0; i < n; i++) {
+  // where a wall comes out from behind the neighbour, or one looks through the house there; a kilometre away nobody does
+  for (let i = 0; i < n && tol < 2; i++) {
     const a = walls[i], b = walls[(i + 1) % n];
     if (Math.abs(a.lo - b.lo) < 1 || a.lo === b.lo) continue;
     const open = a.lo < b.lo ? a : b;

@@ -18,6 +18,7 @@ import { byChoice, view } from "../core/view";
 import type { TilePool } from "../world/tilePool";
 import { type FacadeMaterial, nearFade, roomSeen } from "./material";
 import { PLACE_GLSL } from "./pack";
+import { PER, ROOM } from "./space";
 import { BLOCK, ROW } from "./types";
 
 /*
@@ -40,14 +41,6 @@ type Attribute = [name: string, type: number, bytes: number, size: number, norma
 /** See pack.ts; `far`: from level 1 on. */
 const base = (far: boolean): Attribute[] => [["position", Constants.UNSIGNED_SHORT, 8, 4, false], ["normal", Constants.BYTE, 4, 4, true], far ? ["fuv", Constants.SHORT, 4, 2, false] : ["fuv", Constants.FLOAT, 8, 2, false], ["ftint", Constants.UNSIGNED_BYTE, 4, 4, true], ["fdat", Constants.UNSIGNED_BYTE, 4, 4, true]];
 const GLASS: Attribute[] = [["ftrim", Constants.UNSIGNED_BYTE, 4, 4, true], ["fwin", Constants.UNSIGNED_BYTE, 4, 4, true], ["fwin2", Constants.UNSIGNED_BYTE, 4, 4, true]];
-/**
- * Vertices in one buffer: next to the camera, then levels 1 to 3; walls, glass and panes. A new buffer would hold up the picture, so these are all there are, with
- * room for the fullest parts of the city (dev/room.ts); if one is full nevertheless, the houses farthest away go back to a plainer form.
- */
-const TILES = (I1 - I0) * (J1 - J0), ROOM = [[1500e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [3400 * TILES, 1815 * TILES]]; // the last one is for the whole city
-/** Indices for each vertex. */
-const PER = [1.75, 1.95, 1.6, 1.6];
-
 // The sun's maps have to know where the packed vertices are. Everybody else's have three numbers, and the card adds a one.
 {
   const S = ShaderStore.ShadersStore, name = "shadowMapVertexShader", from = ["attribute vec3 position;", "vec3 positionUpdated=position;"];
@@ -593,7 +586,11 @@ export class Houses {
       const of = (name: string) => d.find((m) => m.name === name)?.attributes[name].data as Float32Array | undefined;
       this.put(d.filter((m) => m.index.length), level, wanted, (b) => {
         this.news(k);
-        if (!b) { t.state[level] = "none"; if (level === 3) t.fails = 3; return; }
+        if (!b) {
+          // no room for how it looks from afar: then nothing is to be seen of it from there, but near by it stands
+          if (level === 3) { t.state[3] = "there"; this.fit(k, d); } else t.state[level] = "none";
+          return;
+        }
         t.body[level] = b.some((e) => e) ? b : null;
         t.state[level] = "there";
         if (level === 1) t.street = this.street(of("table"), of("blocks"));

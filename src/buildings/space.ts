@@ -1,0 +1,11 @@
+import { I0, I1, J0, J1 } from "../core/extent";
+
+const TILES = (I1 - I0) * (J1 - J0);
+/**
+ * Vertices in one buffer of houses.ts: next to the camera, then levels 1 to 3; walls, glass and panes. A new buffer would hold up the picture, so these are all there are, with
+ * room for the fullest parts of the city; if one is full nevertheless, the houses farthest away go back to a plainer form. The last one has to hold the whole city: what
+ * finds no room there cannot be seen from afar. dev/room.ts says how full they get; run it whenever there are new tiles.
+ */
+export const ROOM = [[1500e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [3800 * TILES, 2000 * TILES]];
+/** Indices for each vertex. */
+export const PER = [1.75, 1.95, 1.6, 1.6];
