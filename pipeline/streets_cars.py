@@ -20,6 +20,7 @@ from streets_data import right_of
 BODY = [(4.85, 1.84, .16), (4.30, 1.79, .13), (4.65, 1.86, .24), (5.05, 2.00, .11), (4.70, 1.85, .10), (4.58, 1.78, .08), (5.80, 2.03, .06),
         (5.95, 2.05, .04), (3.95, 1.75, .05), (4.70, 1.72, .04), (5.15, 1.99, .05)]
 CUM = np.cumsum([b[2] for b in BODY]) / sum(b[2] for b in BODY)
+STEEP = np.cos(np.radians(20))                      # no street that people park in is steeper; where the ground says so it is a bank, a wall or noise
 PAINT = [(0xE9EAE8, .23), (0x101214, .19), (0x55595E, .17), (0xA9ADB1, .14), (0x2B3F5C, .09), (0x7C1D1F, .05), (0x3C4F7A, .03), (0x2F4238, .03),
          (0xC9C3B4, .02), (0x6E5F4C, .015), (0x8FA7B4, .015), (0xB5562A, .01), (0xD9B23A, .005), (0x5A6B52, .01)]
 PC = np.cumsum([p[1] for p in PAINT]) / sum(p[1] for p in PAINT)
@@ -144,6 +145,9 @@ def run(nopark: list, crowd: list) -> Props:
         ys = ground([c + f * L0 * 0.3, c - f * L0 * 0.3, c + r * W0 * 0.42, c - r * W0 * 0.42], False)
         pitch = -float(np.arctan2(ys[0] - ys[1], L0 * 0.6))
         roll = float(np.arctan2(ys[2] - ys[3], W0 * 0.84))
+        if np.cos(pitch) * np.cos(roll) < STEEP:
+            stat["ground too steep"] += 1
+            continue
         col = 0xF0F1EF if k == 7 and rnd("van", *key) < 0.7 else _paint(rnd("paint", *key))
         for again in range(3):                      # chance alone makes rows of white cars, which look like one car copied
             if col not in last[-2:] or k == 7:
