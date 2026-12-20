@@ -65,8 +65,8 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
     const b = await picture(urls);
     large = b.size > LARGE;
     const at = URL.createObjectURL(b);
-    // a picture unpacked like this can't be turned upside down on its way to the card
-    const bits = rest.invertY === false ? await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none" }).catch(() => null) : null;
+    // WebGL doesn't turn a bitmap upside down on its way to the card as it does with an `<img>`, so that is done here. The largest (maps of the whole city) stay as they are.
+    const bits = large ? null : await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: rest.invertY === false ? "none" : "flipY" }).catch(() => null);
     if (bits) unpacked.set(at, bits);
     return at;
   })();
