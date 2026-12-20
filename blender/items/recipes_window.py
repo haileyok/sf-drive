@@ -1152,3 +1152,47 @@ def barber_chair(k):
     with k.at(0, -.36, .38, rx=62):
         k.pillow((0, 0, 0), (.40, .18, .07), m, .03, (6, 3, 1), .01)
     k.tube([(.10, .10, .30), (.30, .16, .28)], .010, CHROME, 8), k.tube([(.26, .15, .284), (.34, .17, .276)], .015, BLACK, 9)
+
+
+@kind("window_plinth", 6, {"shop_window": 0}, "window", scale=(1, 1), budget=2500)
+def window_plinth(k):
+    """what small things stand on in a window, its top at 0.50 m: a painted block, a cloth over a table, crates, a bench, a trunk, a slab on bricks"""
+    H, W, D = .5, 1.05, .46
+    if k.n == 0:
+        k.box((0, 0, H / 2), (W, D, H), Mat("paint", "#e8e5dc", .6, wear=.25, dirt=.3), .004, (4, 2, 3))
+        k.box((0, 0, .02), (W - .04, D - .04, .04), Mat("plastic", "#232323", .7), .002)
+    elif k.n == 1:
+        cloth = Mat("fleece", "#7a2f35", .9, wear=0, dirt=.12)
+        a = np.linspace(0, TAU, 72, endpoint=False)
+        ring = lambda q, z: np.column_stack([np.clip(np.cos(a) * 1.5, -1, 1) * (W / 2 + q), np.clip(np.sin(a) * 1.5, -1, 1) * (D / 2 + q), np.full(72, z)])  # noqa: E731
+        fold = .018 * np.sin(a * 17 + 1) + .008 * np.sin(a * 29)
+        k.loft([ring(.035 * t + fold * t, H - .006 - t * (H - .03)) for t in (1, .7, .4, .15, 0)] + [ring(-.012, H)], cloth, caps=(False, True), sharp=80)
+    elif k.n == 2:
+        for x, t in ((-.27, 0), (.27, 4)):  # wine crates on end
+            with k.at(x, 0, 0, rz=t):
+                for s in (-1, 1):
+                    k.box((s * .245, 0, H / 2), (.014, D - .06, H), PALE, .002, grain=2), k.box((0, 0, H / 2 + s * (H / 2 - .007)), (.476, D - .06, .014), PALE, .002, grain=0)
+                for i in range(4):
+                    k.box((0, -.02 - .0 + (D - .06) / 2, .065 + i * .123), (.49, .009, .116), PALE.but(tint=PALE.tint * k.u(.85, 1.1)), .001, grain=0)
+                k.box((0, 0, H / 2), (.476, D - .07, .012), PALE, .001, grain=0)
+    elif k.n == 3:
+        k.box((0, 0, H - .02), (W, D, .04), OAK, .004, (3, 1, 1), grain=0)
+        for x in (-1, 1):
+            for y in (-1, 1):
+                k.beam((x * (W / 2 - .08), y * (D / 2 - .06), H - .04), (x * (W / 2 - .04), y * (D / 2 - .03), 0), .034, .034, BLACK, (0, 1, 0), .003)
+        k.beam((-W / 2 + .06, 0, .16), (W / 2 - .06, 0, .16), .02, .02, BLACK)
+    elif k.n == 4:
+        lea = Mat("leather", "#6a4630", .5, wear=.5, dirt=.35)
+        k.box((0, 0, H * .36), (W - .1, D - .04, H * .72), lea, .012, (3, 2, 2)), k.box((0, 0, H * .86), (W - .09, D - .03, H * .27), lea, .02, (3, 2, 2))
+        for x in (-.3, .3):
+            k.box((x, 0, H / 2), (.045, D - .018, H + .002), PALE, .003, grain=2)
+        for x in (-1, 1):
+            for z in (.03, H * .7, H * .75, H - .03):
+                k.box((x * (W / 2 - .075), -D / 2 + .035, z), (.06, .06, .05), BRASS, .006)
+        k.box((0, -D / 2 + .012, H * .73), (.07, .012, .09), BRASS, .003)
+    else:
+        stone = Mat("concrete", "#b9b2a6", .8, wear=.1, dirt=.2)
+        k.box((0, 0, H - .025), (W, D, .05), stone, .004)
+        for x in (-.36, .36):
+            for j in range(6):
+                k.box((x + .004 * (j % 2), .01 * k.u(-1, 1), .038 + j * .0755), (.215 if j % 2 else .20, D - .12, .068), Mat("terracotta", "#a8674f", .85, wear=.1, dirt=.3), .004)

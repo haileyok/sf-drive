@@ -101,6 +101,26 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 `hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m.
 **Kinds that hang from a ceiling**: `pendant_lamps`; its lowest point is at 0, so put it at ceiling height minus `size[1]`. `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
+### Who puts what where
+- `pipeline/items_fixtures.py` (`src/buildings/dev/fixtures.ts`): walls and roofs, on the houses as they are drawn. Kinds that came later draw from random numbers of their own at the
+  end of `wall()`, so that what was there stays.
+- `pipeline/items_place.py`: house fronts, shops, front yards, trees, kerb lids, litter; it calls `items_sites.py` first: building sites, street works, alleys, parking lots, parks, waterfront,
+  rear yards. Try things with `items_place.py --out <folder> --near=x,z,r` and look at them with the game reading that folder.
+- Street works and the boxes of builders stand only in stretches of the parking lane where no car stands, no garage opens and no hydrant or bus stop needs the kerb. Scaffolds only on fronts
+  without bays, on level ground.
+- Nothing stands in a doorway, on its steps or in front of a garage (`WORK/doors.json`). No kind twice within 30 m if the place has others, except what comes in numbers (`OFTEN`), and no
+  look twice within 30 m if the kind has others.
+- `pipeline/items_windows.py`: shop windows and cafes (`WORK/shops.json`), switched off until the panes let things behind them through.
+
+- Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
+  on the ground, and what would hang over a step or an edge isn't placed.
+- What stands before a shop follows what the shop sells (`WORK/shops.json`, `FIRST`, `TABLES` and `OWN` in items_place.py).
+
+### Files the game reads
+`lib/<kind>.v<n>.l0.sfm` is the fine form of one look. The coarse and far forms come in packs (`blender/items/bundle.py`, run by `publish.sh`): `far.l2.sfm` holds the far forms of all kinds,
+`near_0` to `near_5.l1.sfm` the coarse forms of kinds that are placed near each other; the catalogue names the pack (`near`). Coarse forms of rare kinds are files of their own. A visit
+needs about 8 files for all coarse forms instead of about 160.
+
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
 

@@ -229,6 +229,20 @@ function building(b: Building, rows: Row[]): void {
         }
       }
     }
+    // ---- kinds that came later draw from numbers of their own, so that everything above stays where it is
+    const kept = key;
+    key = 100000 + kept * 40;
+    for (const o of shops) {
+      if (o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
+      const at = (u: number) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return x * F.tx + z * F.tz; };
+      const a = Math.max(0.1, Math.min(at(o.u0), at(o.u1)) - 0.8), e = Math.min(len - 0.1, Math.max(at(o.u0), at(o.u1)) + 0.8);
+      if (e - a < 1.6) continue;
+      any("open_sign", 0.3, a, e);
+      if (r() < 0.035) { const m = mount("barber_pole"); for (let t = 0; t < 9; t++) { const u = a + (e - a) * r(); if (fix("barber_pole", u, groundAt(w, u, len) + m)) break; } }
+    }
+    any("poster_layers", home ? 0.004 : shop ? 0.05 : 0.09);
+    if (home) { any("wind_chime", 0.02); any("trellis", 0.025); any("vine_fence", 0.02); }
+    key = kept;
   }
 
   function res(): boolean {
