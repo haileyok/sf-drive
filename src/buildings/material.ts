@@ -15,6 +15,7 @@ import type { Sky } from "../core/sky";
 import { quality } from "../core/quality";
 import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
+import { FarArray } from "./far";
 import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
@@ -57,6 +58,7 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly rooms!: LayerArray;
   /** the same shops larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
   readonly shops!: LayerArray;
+  readonly far!: FarArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
   private skylineLeft = true;
@@ -70,13 +72,15 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
-    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}r_${i}.webp`), 2, true);
+    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
+    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
     void loadSkyline(scene).then((t) => (this.skyline = t), (e) => console.warn("no skyline map", e)).finally(() => (this.skylineLeft = false));
     this._enable(true);
   }
   /** Has the pictures come that the first look at a street can do without. `turn`: one at a time, each when this says so. */
-  later(turn?: () => Promise<void>): Promise<void> {
-    return this.shops.fill(turn);
+  async later(turn?: () => Promise<void>): Promise<void> {
+    await this.shops.fill(turn);
+    await this.far.fill(turn);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
@@ -98,7 +102,7 @@ export class FacadePlugin extends MaterialPluginBase {
     return this.loaded && this.sky.noise.isReady();
   }
   override getSamplers(s: string[]) {
-    s.push("fAlb", "fNrm", "fRooms", "fNoise", "fSky", ...CITY_LIGHT_SAMPLERS);
+    s.push("fAlb", "fNrm", "fRooms", "fFar", "fNoise", "fSky", ...CITY_LIGHT_SAMPLERS);
   }
   override getAttributes(a: string[], _scene: Scene, mesh: AbstractMesh) {
     a.push("fuv", "ftint", "fdat");
@@ -126,9 +130,10 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    const deep = own.shops.full && roomSeen.has(sub.getMesh());
+    const deep = own.far.full && roomSeen.has(sub.getMesh());
     u.updateFloat("fDeep", deep ? 1 : 0);
     u.setTexture("fRooms", deep ? own.shops : own.rooms);
+    if (roomSeen.has(sub.getMesh())) u.setTexture("fFar", own.far);
     u.setTexture("fNoise", sky.noise);
     if (sub.getMesh().isVerticesDataPresent("fwin")) u.setTexture("fSky", own.skyline ?? env.blackTexture);
     bindCityLight(u, env);
@@ -139,6 +144,7 @@ export class FacadePlugin extends MaterialPluginBase {
     this.detail.dispose();
     this.rooms.dispose();
     this.shops.dispose();
+    this.far.dispose();
     this.skyline?.dispose();
   }
   override getCustomCode(type: string): Record<string, string> {
