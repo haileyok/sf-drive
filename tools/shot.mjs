@@ -25,7 +25,7 @@ if (!process.env.GPU_JOB) {
 const [width, height] = a.size.split("x").map(Number);
 const browser = await chromium.launch({
   channel: "chromium", headless: true,
-  args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu", "--disable-gpu-vsync", "--disable-frame-rate-limit"],
+  args: ["--use-angle=vulkan", "--enable-angle-features=preferDeviceLocalMemoryHostVisible", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu", "--disable-gpu-vsync", "--disable-frame-rate-limit"],
 });
 let bad = false;
 try {

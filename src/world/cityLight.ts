@@ -41,8 +41,9 @@ vec3 lampLight(vec3 P, vec3 N) {
   vec4 s = texture2D(citySkyMap, uv);
   vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y));
   if (cityLamp.x < 0.001) return sum;
-  vec3 e = texture2D(cityLampMap, uv).rgb; e *= e;
+  vec4 q = texture2D(cityLampMap, uv); vec3 e = q.rgb * q.rgb;
   float h = max(0.0, P.y - s.b);
+  e *= mix(1.0, exp(-h * 0.5), clamp((1.0 - q.a) * 1.275, 0.0, 1.0));   // what falls out of shops and porches stays low
   float up = exp(-max(0.0, h - 4.5) * 0.24);
   float face = mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
   return sum + e * up * face * cityLamp.x;

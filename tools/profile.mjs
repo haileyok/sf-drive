@@ -8,7 +8,7 @@ if (!process.env.GPU_JOB) {
 }
 const { values: a } = parseArgs({ options: { url: { type: "string", default: "http://127.0.0.1:5173/" }, query: { type: "string", default: "" }, size: { type: "string", default: "1600x900" }, ms: { type: "string", default: "3000" } } });
 const [width, height] = a.size.split("x").map(Number);
-const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-angle=vulkan", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu", "--disable-gpu-vsync", "--disable-frame-rate-limit"] });
+const browser = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-angle=vulkan", "--enable-angle-features=preferDeviceLocalMemoryHostVisible", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu", "--disable-gpu-vsync", "--disable-frame-rate-limit"] });
 try {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.goto("about:blank");

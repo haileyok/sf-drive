@@ -34,10 +34,10 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         const vec4 I_UNDER[${N}] = ${list(4, (l) => [...l.under, l.underMetal])};
         const vec4 I_DIRT[${N}] = ${list(4, (l) => [...l.dirt, l.underRough])};`,
       CUSTOM_VERTEX_MAIN_END: /* glsl */ `
-        int i_l = int(isurf.x * 255.0 + 0.5);
+        int i_l = int(isurf.x * 255.0 + 0.5);                                 // v is up in the models and down in the pictures
         vItint = vec4(pow(itint.rgb, vec3(2.2)), itint.a); vIsurf = vec4(float(i_l), isurf.yzw);
-        if (i_l < ${N}) { vIuv = vec4(iuv / I_METRES[i_l], iuv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
-        else { vIuv = vec4(iuv, iuv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
+        if (i_l < ${N}) { vIuv = vec4(iuv.x / I_METRES[i_l], -iuv.y / I_METRES[i_l], iuv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
+        else { vIuv = vec4(iuv.x, 1.0 - iuv.y, iuv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
     },
     fragment: {
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
@@ -70,7 +70,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             vec3 T = (dx * uy.y - dy * ux.y) * sign(det_), B = (dy * ux.x - dx * uy.x) * sign(det_);
             T /= max(length(T), 1e-9); B /= max(length(B), 1e-9);
             vec2 n = d.xy * 2.0 - 1.0;
-            i_normal = normalize(N + T * n.x + B * n.y);
+            i_normal = normalize(N + T * n.x - B * n.y);
           }
         }`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: "itemSurf(vPositionW, normalize(vNormalW), vEyePosition.xyz);",

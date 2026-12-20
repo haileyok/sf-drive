@@ -25,17 +25,37 @@ for try in 1 2 3 4 5 6; do
   free=""; sleep 20
 done
 [ -n "$free" ] || { echo "gpu.sh: nvidia-smi doesn't answer, not starting" >&2; exit 75; }
+for try in $(seq 1 30); do
+  [ "$(awk '/DMA32/{s=0;for(i=5;i<=NF;i++)s+=$i*2^(i-5)*4/1024; printf "%d", s}' /proc/buddyinfo)" -gt 700 ] && break; sleep 2     # what the last job took comes back slowly
+done
 [ "$free" -gt 6000 ] || { echo "gpu.sh: only $free MiB of GPU memory free, not starting" >&2; exit 75; }
 t0=$(date +%s)
 echo "$(date '+%F %T') start $$ $(echo "$*" | cut -c1-160)" >>"$LOG"
 use=$(mktemp)
 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 >"$use" 2>/dev/null &
 watch=$!
-trap 'kill $watch 2>/dev/null' EXIT
+# The driver takes all its RAM from the lowest zone here (1.2 GB; its own HMM region makes it think the rest is out of reach). When that is
+# used up it hangs in the kernel for minutes and nothing else gets an answer, so a job is ended just before. Seen 2026-12-20.
+low() { awk '/DMA32/{s=0;for(i=5;i<=NF;i++)s+=$i*2^(i-5)*4/1024; printf "%d", s}' /proc/buddyinfo; }
+tree() { local c; for c in $(pgrep -P "$1"); do tree "$c"; echo "$c"; done; }
+(
+  n=0
+  while sleep 0.25; do
+    if [ "$(low)" -lt "${GPU_LOW:-110}" ]; then n=$((n + 1)); else n=0; fi
+    if [ $n -ge 2 ]; then
+      echo "$(date '+%F %T') low   $$ the driver's RAM is nearly used up ($(low) MiB left), job ended" >>"$LOG"
+      echo "gpu.sh: ended, the driver's RAM is nearly used up. Load less at once (one place per job), or run it again." >&2
+      for c in $(tree $$); do case "$(tr '\0' ' ' </proc/$c/cmdline 2>/dev/null)" in *type=gpu-process*|*blender*|node*|*/node*) kill -KILL "$c" 2>/dev/null ;; esac; done
+      break
+    fi
+  done
+) &
+guard=$!
+trap 'kill $watch $guard 2>/dev/null' EXIT
 trap 'exit 143' TERM INT HUP
 timeout --kill-after=20 "${GPU_TIMEOUT:-900}" taskset -c 0-11,24-35 "$@"
 code=$?
-kill $watch 2>/dev/null
+kill $watch $guard 2>/dev/null
 peak=$(sort -n "$use" | tail -1); [ -z "$GPU_TRACE" ] || cp "$use" "$GPU_TRACE"; rm -f "$use"
 # a timeout can leave a browser behind; it belongs to this job, so it goes with it
 pkill -KILL -s $$ -f "ms-playwright.*--type=gpu-process" 2>/dev/null

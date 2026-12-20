@@ -192,11 +192,15 @@ def _neighbours(edges):
     pts, tan, own = np.concatenate(pts), np.concatenate(tan), np.concatenate(own)
     pairs = tree_of(pts).query_pairs(24, output_type="ndarray")
     a, b = np.r_[pairs[:, 0], pairs[:, 1]], np.r_[pairs[:, 1], pairs[:, 0]]
-    ok = (own[a] != own[b]) & (np.abs((tan[a] * tan[b]).sum(1)) > 0.97)
-    a, b = a[ok], b[ok]
+    # the two halves of a divided street also belong together where they run apart or close up at an angle
+    half = np.array([hash(e.t.get("name")) if e.oneway and e.t.get("name") else -1 - i for i, e in enumerate(es)])
+    cos = (tan[a] * tan[b]).sum(1)
+    twin = (half[own[a]] == half[own[b]]) & (cos < -0.75)
+    ok = (own[a] != own[b]) & ((np.abs(cos) > 0.97) | twin)
+    a, b, twin = a[ok], b[ok], twin[ok]
     d = pts[b] - pts[a]
     along, off = (d * tan[a]).sum(1), (d * right_of(tan[a])).sum(1)
-    ok = (np.abs(along) < 2.2) & (np.abs(off) > 2.5)
+    ok = (np.abs(along) < 2.2) & ((np.abs(off) > 2.5) | twin)
     out = {e.id: [] for e in es}
     for i, j, o in zip(own[a[ok]], a[ok], np.c_[off[ok], own[b[ok]]]):
         out[es[i].id].append((float(es[i].line.project(pts[j])[0][0]), float(o[0]), _lane_count(es[int(o[1])])))
@@ -217,6 +221,9 @@ def _measure(e: Edge, m, near=()):
     n = _lane_count(e)
     for sn, off, k in near:
         i = np.abs(s - sn) < 2.2
+        if abs(off) <= 2.5:                 # the halves have met: no width of its own here
+            bad |= i
+            continue
         w = wr if off > 0 else wl
         lim = abs(off) * n / (n + k)
         hit = i & (w > abs(off) - 1.0)
@@ -243,6 +250,9 @@ def _width(e: Edge, m, near=()):
     use = ok & (wl + wr <= lim)
     e.width = float(np.median((wl + wr)[use]))
     e.shift = float(np.median(((wr - wl) / 2)[use]))
+    n = _lane_count(e)
+    if e.line.len < 45 and abs(e.shift) > 3.5 and e.width > 3.4 * n + 6:     # a stub inside a big junction: the rays ran across it
+        e.width, e.shift = 3.4 * n + 1.0, 0.0
 
 
 # ------------------------------------------------------------------ what the city says about each side of a street
