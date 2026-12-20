@@ -28,12 +28,14 @@ CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
+ALONE = {"street_piano": 900}      # metres to the next one of its kind
 LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
 class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
+        self.lone = {}
         self.by, self.tall = {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
@@ -99,6 +101,10 @@ class Place:
 
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):
         """y None: it stands on the ground (False if it can't there), up: so much above it. shop: it stands in a shop with this light."""
+        if kind in ALONE:
+            if any(np.hypot(p[0] - q[0], p[1] - q[1]) < ALONE[kind] for q in self.lone.setdefault(kind, [])):
+                return False
+            self.lone[kind].append(p)
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)

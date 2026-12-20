@@ -319,6 +319,8 @@ class Look:
             tint = np.asarray(tint(V), float)
         V = s.place(V)
         T, Tl = _triangulate(V, L, st, tot)
+        if not len(T):
+            return
         if solid and not mat.cut:
             vol = np.einsum("ij,ij->i", V[T[:, 0]] - V.mean(0), face_normals(V, T)).sum()
             if vol < 0:

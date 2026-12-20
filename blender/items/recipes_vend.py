@@ -248,10 +248,10 @@ def sleeping_cat(k):
         w = np.clip(.030 - P[:, 2], 0, .03)[:, None] / .03
         return (c * (1 - w * .7) + pale * w * .7) * (.86 + .28 * n[:, None])
     # the body is a thick ring that does not close: hips, back, shoulders
-    a0, a1, R = -1.15, 2.75, .098
+    a0, a1, R = -1.15, 2.85, .106
     t = np.linspace(0, 1, 20 if not k.lod else 11)
     ang = a0 + (a1 - a0) * t
-    rad = np.interp(t, [0, .1, .28, .55, .8, .93, 1], [.030, .066, .082, .076, .070, .056, .035])
+    rad = np.interp(t, [0, .1, .28, .55, .8, .93, 1], [.026, .058, .072, .066, .062, .050, .032])
     C = np.column_stack([R * np.cos(ang) * 1.18, R * np.sin(ang), rad * .86])
     m = 16 if not k.lod else 9
     V, along = [], []
@@ -268,14 +268,14 @@ def sleeping_cat(k):
     F = [[i * m + q, i * m + (q + 1) % m, (i + 1) * m + (q + 1) % m, (i + 1) * m + q] for i in range(len(t) - 1) for q in range(m)] + [list(range(m))[::-1], [(len(t) - 1) * m + q for q in range(m)]]
     k.add(V, F, fur, sharp=180, tint=lambda P: coat(P, along))
     # belly in the middle, so that no hole is left
-    ball = lambda c, r, mt=None, n=12, flat=1.0, al=None: k.lathe([(r * math.cos(u), r * math.sin(u) * flat) for u in np.linspace(-1.5, 1.5, 9)], fur, n, c=c, sharp=180, tint=mt or (lambda P: coat(P + np.array(c), P[:, 0] * 3 + .3)))  # noqa: E731
+    ball = lambda c, r, mt=None, n=12, flat=1.0, al=None: k.lathe([(r * math.cos(u), r * math.sin(u) * flat) for u in np.linspace(-math.pi / 2, math.pi / 2, 9)], fur, n, c=c, sharp=180, tint=mt or (lambda P: coat(P + np.array(c), P[:, 0] * 3 + .3)))  # noqa: E731
     ball((.02, .0, .045), .075, flat=.62)
     # the head lies on the hind paws
     h = np.array([.052, -.112, .050])
     face = lambda P: np.where((P[:, 1:2] < -.030) & (P[:, 2:3] < .004), pale, coat(P + h, P[:, 1] * 2.4))  # noqa: E731
     with k.at(*h, rz=52):
-        k.lathe([(.047 * math.cos(u), .043 * math.sin(u)) for u in np.linspace(-1.5, 1.5, 11)], fur, 18, sharp=180, tint=face)
-        k.lathe([(.022 * math.cos(u), .018 * math.sin(u)) for u in np.linspace(-1.5, 1.5, 7)], fur, 12, c=(0, -.036, -.010), sharp=180, tint=lambda P: np.repeat(pale[None], len(P), 0))
+        k.lathe([(.047 * math.cos(u), .043 * math.sin(u)) for u in np.linspace(-math.pi / 2, math.pi / 2, 11)], fur, 18, sharp=180, tint=face)
+        k.lathe([(.022 * math.cos(u), .018 * math.sin(u)) for u in np.linspace(-math.pi / 2, math.pi / 2, 7)], fur, 12, c=(0, -.036, -.010), sharp=180, tint=lambda P: np.repeat(pale[None], len(P), 0))
         k.lathe([(0, -.004), (.005, 0), (0, .004)], Mat("rubber", "#b8746a" if k.n not in (1, 6) else "#2a2426", .6), 7, c=(0, -.058, -.004), detail=True)
         for s in (-1, 1):
             q = np.array([(s * .012, .004, .034), (s * .044, .004, .018), (s * .036, -.002, .066), (s * .028, .014, .026)])
@@ -297,25 +297,43 @@ def street_piano(k):
     a, b, c = [lin(q) for q in k.each([("#2f9ab0", "#f0b43c", "#e8584a"), ("#e85a8a", "#f4e9d0", "#3a5fb0"), ("#f0c22c", "#2a8a5a", "#e8582c"), ("#3a2f6a", "#e8e0d0", "#e0a02c")])]
     W, D, H = 1.48, .30, 1.26
 
-    def paint(P):
-        x, z = P[:, 0], P[:, 2]
-        n = vnoise(np.column_stack([x, 0 * x, z]), .3, k.n + 2)
-        if k.n == 0:  # waves
-            s = np.sin(z * 26 + np.sin(x * 6) * 2.2)
-        elif k.n == 1:  # dots
-            s = .35 - np.hypot((x / .19) % 1 - .5, (z / .19) % 1 - .5) * 1.25
-        elif k.n == 2:  # rays
-            s = np.sin(np.arctan2(z - .2, x + .001) * 22)
-        else:  # stars and hills
-            s = np.sin(x * 9 + 1) * .12 + .62 - z
-        col = np.where(s[:, None] > 0, b, a)
-        t = np.sin(z * 26 + np.sin(x * 6) * 2.2 + 1.4) if k.n == 0 else n - .62 if k.n != 3 else np.sin(x * 9 + 1) * .12 + .36 - z
-        return np.where(t[:, None] > (.75 if k.n == 0 else 0), c, col)
     m = Mat("wood_paint", "#ffffff", .5, wear=.25, dirt=.3)
-    n = (30, 24) if not k.lod else (14, 12)
     k.box((0, .15, H / 2), (W, D, H), Mat("wood_paint", a * .9, .5, wear=.4, dirt=.35), .008, (3, 1, 3))
-    k.grid(lambda u, v: np.column_stack([(u - .5) * W * .985, 0 * u - .003, .10 + v * .50]), *n, m, solid=False, tint=lambda u, v: paint(np.column_stack([(u - .5) * W, 0 * u, .1 + v * .5])))
-    k.grid(lambda u, v: np.column_stack([(u - .5) * W * .985, 0 * u - .003, .78 + v * .46]), *n, m, solid=False, tint=lambda u, v: paint(np.column_stack([(u - .5) * W, 0 * u, .78 + v * .46])))
+    hw, y, hills = W * .492, -.004, lambda x: np.sin(x * 9 + 1) * .07  # noqa: E731
+    strip = lambda lo, hi, col, nu, x0=-hw, x1=hw: k.grid(lambda u, v: np.column_stack([x0 + (x1 - x0) * u, 0 * u + y, lo(x0 + (x1 - x0) * u) * (1 - v) + hi(x0 + (x1 - x0) * u) * v]), nu, 1, m.but(tint=col), solid=False)  # noqa: E731
+    for z0, z1 in ((.10, .60), (.78, 1.24)):                                           # what is painted on the lower and the upper panel
+        inside = lambda f, z0=z0, z1=z1: (lambda x: np.clip(f(x), z0, z1))  # noqa: E731
+        if k.n == 0:  # waves
+            for q in range(12):
+                z = z0 - .10 + q * .058
+                strip(inside(lambda x, z=z: z + .045 * np.sin(x * 6)), inside(lambda x, z=z: z + .036 + .045 * np.sin(x * 6)), [b, c, a * 1.25][q % 3], 24)
+        elif k.n == 1:  # dots
+            for q in range(3):
+                for i in range(9 - q % 2):
+                    p = ((i - (8 - q % 2) / 2) * .16, y, z0 + .09 + q * (z1 - z0 - .18) / 2)
+                    with k.at(*p, rx=90):
+                        k.lathe([(0, 0), (.052, 0), (.052, .0012), (0, .0014)], m.but(tint=c if (i * 5 + q * 3) % 7 == 0 else b), 18, least=9)
+        elif k.n == 2:  # rays of a sun
+            for q in range(17):
+                t0 = .10 + q * (math.pi - .2) / 17
+                if q % 2:
+                    continue
+
+                def ray(u, v, t0=t0, z0=z0, z1=z1):
+                    t = t0 + u * (math.pi - .2) / 17
+                    lo, hi = np.maximum(.10, (z0 - .12) / np.sin(t)), np.minimum((z1 - .12) / np.sin(t), hw / np.maximum(1e-3, np.abs(np.cos(t))))
+                    d = lo + (np.maximum(hi, lo) - lo) * v
+                    return np.column_stack([np.clip(d * np.cos(t), -hw, hw), 0 * u + y, np.clip(.12 + d * np.sin(t), z0, z1)])
+                k.grid(ray, 4, 1, m.but(tint=c if q % 4 else b), solid=False)
+        else:  # hills under stars
+            if z0 < .5:
+                strip(lambda x: 0 * x + .10, lambda x: .42 + hills(x), b, 24), strip(lambda x: 0 * x + .101, lambda x: .24 + .05 * np.sin(x * 7 + 3), c, 24)
+            else:
+                for i in range(15):
+                    p, q = ((i * .618 % 1 - .5) * 1.3, .83 + (i * .377 % 1) * .36), .012 + .02 * (i * .73 % 1)
+                    star = [(p[0] + (q if j % 2 == 0 else q * .42) * math.cos(j * math.pi / 5 + 1.57), p[1] + (q if j % 2 == 0 else q * .42) * math.sin(j * math.pi / 5 + 1.57)) for j in range(10)]
+                    with k.at(0, y, 0, rx=90):
+                        k.prism(star, 0, .0012, m.but(tint=c if i % 4 else b), 0)
     k.box((0, .14, H + .015), (W + .05, D + .07, .03), m.but(tint=c), .008, (3, 1, 1))
     k.box((0, -.13, .665), (W, .27, .07), m.but(tint=b), .008, (3, 1, 1)), k.box((0, -.005, .775), (W, .03, .09), m.but(tint=a * .8), .004)
     for s in (-1, 1):

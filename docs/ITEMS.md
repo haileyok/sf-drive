@@ -123,7 +123,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - Street works and the boxes of builders stand only in stretches of the parking lane where no car stands, no garage opens and no hydrant or bus stop needs the kerb. Scaffolds only on fronts
   without bays, on level ground.
 - Nothing stands in a doorway, on its steps or in front of a garage (`WORK/doors.json`). No kind twice within 30 m if the place has others, except what comes in numbers (`OFTEN`), and no
-  look twice within 30 m if the kind has others.
+  look twice within 30 m if the kind has others. `ALONE` names kinds that are rare in the whole city, with the metres to the next one (street pianos: 900).
 - `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
@@ -131,9 +131,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
   0.15 in the core and where the backdrop's mesh has it beyond; origin of everything that floats: y = 0 is the water, the bow is the front.
 - `vendors()` in items_sites.py: people who sell things from a blanket or a rack on wide pavements of a few streets (`VENDORS`). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
+- Fire escapes (`fire_escape`): `escapes()` in fixtures.ts finds the decks in the mesh of a house by their front edge. Origin of the things for the rail (`recipes_escape.py`) = the top of the rail, which runs
+  along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
-  at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
+  at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. A front that lies inside the room of another shop gets nothing (`behind()`). Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
   the game gives them the light of that room, by day and at night, and shows them only in the fine and coarse form, because beyond 27 m the panes are pictures.
 
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
