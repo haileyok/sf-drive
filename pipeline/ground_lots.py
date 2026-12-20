@@ -23,7 +23,6 @@ WIDE = 2.5                # m from the edge to the middle of a yard that counts 
 LARGE = 120               # m2 from which on a yard for trucks and cars is asphalt
 BAY = 5.5                 # m, how long a parked car's place is
 STEEP = 0.28              # no one paves a slope like this
-SIZES = (1.52, 3.05, 3.96, 4.88)
 
 
 def lie(g):

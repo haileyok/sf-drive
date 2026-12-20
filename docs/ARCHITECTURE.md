@@ -135,6 +135,10 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   `outlines()` gives the holes for everybody who puts things on the ground. No other stair to the underground belongs inside them.
 - Squares (`pipeline/ground_plazas.py`): the paved squares and pedestrian streets of the city with their paving (slabs, brick, stripes) and its direction; those that matter by hand,
   the others from OpenStreetMap, brick where the aerial is reddish. `roadwear.py` puts an iron grate round the trees that stand on one.
+- Lots (`pipeline/ground_lots.py`, run by `ground_mesh.py`): OpenStreetMap draws many car parks smaller than their plot, often only the way between the cars. A plot that
+  is mostly car park is asphalt as a whole; beside a service way the asphalt goes one bay (5.5 m) further on both sides; yards of workshops and shops (the city's land use
+  map) are asphalt too. Other wide yards are concrete in slabs along the plot's borders, nothing on slopes over 28 %. Only what the ground is made of changes, never its
+  height. The direction of the slabs and of the asphalt's patches is in uv.y (`slabs()` and `lotWear()` in `groundMaterial.ts`).
 - Kerb cuts (`pipeline/ground_ramps.py`) in front of the garages of `WORK/driveways.json`: ramps without dome plates, `drive` in `WORK/ground_ramps.pkl`.
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
