@@ -10,7 +10,7 @@ D="$P/$(date +%m%d-%H%M)"
 mkdir -p "$D"
 ( cd "$SRC" && npx vite build --configLoader native --outDir "$D" --emptyOutDir --logLevel warn )
 # without what only the workshop needs: staging folders, lock files and the item packs from before they were split
-OLD=$(cd "$REPO/public/assets/items/lib" && ls | grep -vE '\.l[01]\.sfm$' | sed 's#^#--exclude=/assets/items/lib/#')
+OLD=$(cd "$REPO/public/assets/items/lib" && ls | grep -vE '\.l[012]\.sfm$' | sed 's#^#--exclude=/assets/items/lib/#')
 rsync -aL --exclude='/assets/_*' --exclude='.*' $OLD "$REPO/public/data" "$REPO/public/assets" "$D/"
 [ -f "$D/index.html" ] && [ -d "$D/data/ground" ]
 [ -n "$STAY" ] && { echo "$D (not switched over: STAY is set)"; exit; }

@@ -130,7 +130,7 @@ class ItemPlugin extends MaterialPluginBase {
 
 const TILE = 256, CELL = 64, PER = TILE / CELL;
 /** Distances to a cell's edge within which it is fine, coarse, holds only its large things, and beyond which it is dropped. */
-const FINE = 14, COARSE = 95, LARGE = 330;
+const FINE = 14, COARSE = 45, FAR = 95, LARGE = 330;
 /** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
 const GLOW = 1.1;
 
@@ -197,7 +197,7 @@ export class Items {
             if (Math.hypot(Math.max(0, px - x, x - px - s), Math.max(0, pz - z, z - pz - s), up) < FINE + ((have >> b) & 1 ? 6 : 0)) fine |= 1 << b;
           }
         c.d = d;
-        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 25) ? 1 : 2) + fine * 4;
+        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 15) ? 1 : d < FAR || ((c.lod & 3) === 3 && d < FAR + 25) ? 3 : 2) + fine * 4;
         if (c.want !== c.lod && !c.busy) void this.load(c);
       }
     for (const [k, c] of this.cells) if (!seen.has(k) && !c.busy) { this.drop(c); this.cells.delete(k); }
@@ -211,7 +211,7 @@ export class Items {
   private async load(c: Cell): Promise<void> {
     c.busy = true;
     const lod = c.want;
-    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2, fine: lod >> 2 }, () => c.d);
+    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2 | 3, fine: lod >> 2 }, () => c.d);
     c.busy = false;
     this.drop(c);
     c.lod = lod;
@@ -222,7 +222,7 @@ export class Items {
       inPieces(m, g.pieces);
       m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
       m.receiveShadows = true;
-      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) < 2, lod > 3, false, false]); }
+      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) !== 2, lod > 3, false, false]); }
       c.meshes.push(m);
     }
     if (c.want !== c.lod) void this.load(c); // moved on in the meantime
