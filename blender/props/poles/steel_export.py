@@ -37,12 +37,14 @@ if __name__ == "__main__":
     for (k, v), ix in sorted(by.items()):
         key, far = f"{k}.v{v}", []
         for i in sorted(ix):
-            l = [(f"{key}.v{i}.l{q}", part(src / f"{key}.v{i}.l{q}.npz")) for q in (0, 1, 2)]
-            size, _ = glb.write(out / f"{key}.v{i}.glb", l[:1])
+            name = f"{key}.v{i}" if len(ix) > 1 else key  # the game asks for a look only where there are two or more
+            l = [(f"{name}.l{q}", part(src / f"{key}.v{i}.l{q}.npz")) for q in (0, 1, 2)]
+            size, _ = glb.write(out / f"{name}.glb", l[:1])
             total += size
             far += l[1:]
-            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb")
+            ents[name] = glb.entry(f"{key}.far.glb", l, near=f"{name}.glb")
         total += glb.write(out / f"{key}.far.glb", far)[0]
-        looks[key] = len(ix)
+        if len(ix) > 1:
+            looks[key] = len(ix)
     glb.publish(out, "steel", ents, looks, MATERIALS)
     print(len(ents), "looks of", len(looks), f"kinds, {total / 1e6:.2f} MB")

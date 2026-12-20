@@ -44,7 +44,7 @@ def load(path, shift):
         yield m, d[f"{m}|v"] + shift, d[f"{m}|f"], d[f"{m}|n"], d[f"{m}|q"], d[f"{m}|c"]
 
 
-def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark", "lamp_clear", "lamp_red"), ss=2):
+def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark", "lamp_clear", "lamp_red"), ss=2, sun=None):
     az, el, dist, fov, tx, ty, tz = cam[:7]
     W, H = (int(cam[7]), int(cam[8])) if len(cam) > 8 else (900, 900)
     W, H = W * ss, H * ss
@@ -112,7 +112,7 @@ def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark",
                 n[sel] = nn / np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
     view = eye - pos
     view /= np.linalg.norm(view, axis=1, keepdims=True)
-    sun = np.array([.55, -.62, .56]) @ np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])  # over the camera's shoulder
+    sun = np.array(sun, float) if sun is not None else np.array([.55, -.62, .56]) @ np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]])  # over the camera's shoulder
     sun /= np.linalg.norm(sun)
     hv = sun + view
     hv /= np.linalg.norm(hv, axis=1, keepdims=True)

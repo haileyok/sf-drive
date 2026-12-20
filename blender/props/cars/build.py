@@ -18,8 +18,10 @@ PAINT, PARTS, GLASS, DARK, CLEAR, RED, HEAD, TAIL = "paint", "parts", "car_glass
 class Car(Model):
     tex = tex
 
-    def __init__(self, name, look):
-        self.name, self.look, self.s = name, look, bodies.BODIES[name]
+    def __init__(self, name, look, drive=False):
+        self.name, self.look, self.s, self.drive = name, look, bodies.BODIES[name], drive
+        # a car that drives has a slot of its own for every lamp that can be lit; both sides' blinkers are told apart at the end (lit())
+        self.lamp = dict(head="head", tail="tail", brake="brake", blink="blink", reverse="reverse") if drive else dict(head=HEAD, tail=TAIL, brake=TAIL, blink=PARTS, reverse=PARTS)
         if look.get("dent"):  # pressed into the skin itself, on one side
             sd_, y, z, r, a = look["dent"]
             t = np.linspace(0, 2 * np.pi, 25)[:-1]
@@ -371,16 +373,24 @@ class Car(Model):
         prof = np.concatenate([[(r + .006, -.006), (r + .005, .003), (r + .001, .003)], prof])
         v, f = lathe(prof, 20)
         uvw = np.stack([np.arctan2(v[:, 2], v[:, 1]) / (2 * np.pi) + .5, np.hypot(v[:, 1], v[:, 2]) / r], 1)
-        self.turned(v, f, c, axis, tag, None, area, uvw, mat, col=(.9, .38, .06) if amber else None)
+        self.turned(v, f, c, axis, tag, None, area, uvw, self.lamp["blink"] if amber else mat, col=(.9, .38, .06) if amber else None)
         if lens:
             a = np.linspace(0, np.pi / 2, 5)
             v, f = lathe(np.stack([lens * np.cos(a), lens * .45 * np.sin(a) - depth * .35], 1), 18)
-            self.turned(v, f, c, axis, tag, "bulb", None, None, HEAD, col=(.26, .27, .29))  # dark glass until it is lit
+            self.turned(v, f, c, axis, tag, "bulb", None, None, self.lamp["head"], col=(.26, .27, .29))  # dark glass until it is lit
             v, f = lathe([(lens + .010, -depth * .35 - .004), (lens + .008, -depth * .35 + .004), (lens, -depth * .35 + .004), (lens, -depth * .35 - .01)], 18)
             self.turned(v, f, c, axis, tag, "chrome", None, None, PARTS, both=True)
         else:
             v, f = lathe([(0, -.012), (.007, -.014), (.008, -.022), (.008, -depth)], 8)
-            self.turned(v, f, c, axis, tag, "amber" if amber else "bulb", None, None, PARTS if amber else HEAD)
+            self.turned(v, f, c, axis, tag, "amber" if amber else "bulb", None, None, self.lamp["blink" if amber else "head"])
+
+    def blinker(self, red):
+        """the part of the red lamp that blinks, as on most American cars: the outer end of a wide lamp, the lower part of a tall one"""
+        if not self.drive or red.is_empty:
+            return Polygon()
+        u0, z0, u1, z1 = red.bounds  # u grows from the car's side to its middle
+        w = Polygon([(-9, -9), (u0 + .36 * (u1 - u0), -9), (u0 + .36 * (u1 - u0), 9), (-9, 9)]) if u1 - u0 > 1.2 * (z1 - z0) else Polygon([(-9, -9), (9, -9), (9, z0 + .42 * (z1 - z0)), (-9, z0 + .42 * (z1 - z0))])
+        return red.intersection(w)
 
     def lamps(self):
         L = self.s["lamps"]
@@ -401,7 +411,7 @@ class Car(Model):
             self.layer(raw, reg["view"], core, .034, d, "bezel", L["bezel2"], err=.0012, col=(.75, .75, .77))
         else:
             self.layer(raw, reg["view"], core, .034, d, "bezel", area="ribs", size=.05, err=.0012, r=0)
-        self.layer(raw, reg["view"], drl, .014, d, "drl", "bulb", mat=HEAD, err=.0009, fine=2, col=(.30, .31, .33))  # a frosted rod, grey until it is lit
+        self.layer(raw, reg["view"], drl, .014, d, "drl", "bulb", mat=self.lamp["head"], err=.0009, fine=2, col=(.30, .31, .33))  # a frosted rod, grey until it is lit
         for (u, z, r, dep, lens) in L["bowls"]:
             c = self.at(raw, reg["view"], u, z) + d * (.040 + (.10 * r if lens != "amber" else .004))
             self.bowl(c, r, dep, "headlamp", lens=lens, axis=-d)
@@ -413,15 +423,19 @@ class Car(Model):
         self.box_in(raw, d, .045, "tailbox", "redlens", "redlens")
         ring = P.buffer(-.010).difference(P.buffer(-L.get("tail_ring", .030)))
         self.layer(raw, reg["view"], P.buffer(-.002).difference(P.buffer(-.009)), .004, d, "tailrim", L.get("tail_rim", "gloss"), err=.004, r=0)
-        self.layer(raw, reg["view"], ring, .012, d, "tail", area="ridge", size=.12, mat=TAIL, err=.0015)
+        self.layer(raw, reg["view"], ring, .012, d, "tail", area="ridge", size=.12, mat=self.lamp["tail"], err=.0015)
         core = P.buffer(-L.get("tail_ring", .030) - .006)
         if not core.is_empty:
             cut = Polygon([(-9, -9), (9, -9), (9, L["reverse_z"]), (-9, L["reverse_z"])])
-            self.layer(raw, reg["view"], core.difference(cut.buffer(.004)), .026, d, "tailcore", area="ridge", size=.12, err=.0015, mat=TAIL, col=(.55, .5, .5))
+            red = core.difference(cut.buffer(.004))
+            blink = self.blinker(red)
+            self.layer(raw, reg["view"], red.difference(blink.buffer(.0025)), .026, d, "tailcore", area="ridge", size=.12, err=.0015, mat=self.lamp["brake"], col=(.55, .5, .5))
+            if not blink.is_empty:
+                self.layer(raw, reg["view"], blink, .026, d, "tailcore", area="ridge", size=.12, err=.0015, mat=self.lamp["blink"], col=(.62, .5, .5))
             c = core.difference(cut.buffer(.004)).buffer(-.012)  # bright ring in the middle, as around a bulb
             if not c.is_empty and c.area > .001:
                 self.layer(raw, reg["view"], c.difference(c.buffer(-.005)), .019, d, "tailrim", "chrome", err=.004, r=0, col=(.75, .1, .1))
-            self.layer(raw, reg["view"], core.intersection(cut), .020, d, "reverse", "bulb", err=.0015, col=(.55, .56, .57))
+            self.layer(raw, reg["view"], core.intersection(cut), .020, d, "reverse", "bulb", err=.0015, mat=self.lamp["reverse"], col=(.55, .56, .57))
 
     # ---- openings at the front --------------------------------------------------------------------------------------
     def grilles(self):
@@ -813,7 +827,12 @@ class Car(Model):
                     if q[0] > 0:
                         a = np.array(s["lamps"]["rear_dir"], float) / np.linalg.norm(s["lamps"]["rear_dir"])
                         P_, W, view = Polygon(self.regs["lamp_r"]["poly"]), self.lens_white(), self.regs["lamp_r"]["view"]
-                        for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), (P_.buffer(-.010).difference(W), "redlens", TAIL, None), (W, "bulb", PARTS, (.55, .50, .50))):
+                        red = P_.buffer(-.010).difference(W)
+                        lens = [(red, "redlens", self.lamp["tail"], None)]
+                        if self.drive:
+                            core, bl = red.intersection(P_.buffer(-.028)), self.blinker(red.intersection(P_.buffer(-.028)))
+                            lens = [(red.difference(core), "redlens", "tail", None), (core.difference(bl), "redlens", "brake", None), (bl, "redlens", "blink", None)]
+                        for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
                             self.layer(p, view, poly, 0, a, pn, sw=name_, mat=mat_, err=.004, r=0, col=col_, fine=0)
                 elif fin == "cover":
                     self.sw(pn, "gloss", P - N * .012, F, N)
@@ -829,12 +848,12 @@ class Car(Model):
             for u, z, r, dep, lens in s["lamps"]["bowls"]:
                 c_ = self.at(raw, reg["view"], u, z) + d * .006
                 if lens == "amber":
-                    self.turned(*lathe([(r, 0), (0, .004)], 8), c_, -d, "headlamp", "amber", None, None, PARTS)
+                    self.turned(*lathe([(r, 0), (0, .004)], 8), c_, -d, "headlamp", "amber", None, None, self.lamp["blink"])
                     continue
                 self.turned(*lathe([(r, 0), (r * .5, -.004)], 10), c_, -d, "headlamp", "chrome", None, None, PARTS)
-                self.turned(*lathe([(r * .55, 0), (0, .004)], 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, HEAD)
+                self.turned(*lathe([(r * .55, 0), (0, .004)], 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, self.lamp["head"])
             if s["lamps"]["drl"]:
-                self.layer(raw, reg["view"], LineString(s["lamps"]["drl"]).buffer(.006), .004, d, "drl", "bulb", mat=HEAD, err=.004, r=0, col=(.30, .31, .33))
+                self.layer(raw, reg["view"], LineString(s["lamps"]["drl"]).buffer(.006), .004, d, "drl", "bulb", mat=self.lamp["head"], err=.004, r=0, col=(.30, .31, .33))
         else:
             v, f = surf.mesh(b, .05)
             g = np.full(len(v), 9.0)
@@ -855,7 +874,14 @@ class Car(Model):
                     else:
                         c = P[F_].mean(1)
                         red = panels.region(self.regs["lamp_r"], np.abs(c) * [1, 0, 0] + c * [0, 1, 1]) < 0
-                        self.sw("dark", "gloss", P, F_[~red], N_)
+                        self.sw("dark", "gloss", P, F_[~red] if not self.drive else F_[~red & ~(panels.region(self.regs["lamp_f"], np.abs(c) * [1, 0, 0] + c * [0, 1, 1]) < 0)], N_)
+                        if self.drive:  # lamps that far away are small, but they are what shows of a car at night
+                            front = panels.region(self.regs["lamp_f"], np.abs(c) * [1, 0, 0] + c * [0, 1, 1]) < 0
+                            lo = c[:, 2] < (c[red][:, 2].mean() if red.any() else 0)
+                            self.sw("dark", "red", P, F_[red & lo], N_, mat="brake")
+                            self.sw("dark", "red", P, F_[red & ~lo], N_, mat="tail")
+                            self.sw("dark", "bulb", P, F_[front & ~red], N_, mat="head", col=(.3, .31, .33))
+                            continue
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
         err = {1: dict(seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, shade=.02, box=.05, ladder=.03)}[level]
