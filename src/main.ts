@@ -31,7 +31,7 @@ import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
-import { readyOnce, sameShader } from "./core/readyOnce";
+import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
@@ -131,7 +131,7 @@ async function start() {
   bindCascadesOnce(scene, shadows);
   sortDraws(scene);
   onlyShown(scene);
-  if (!location.search.includes("noready")) readyOnce();
+  if (!location.search.includes("noready")) { readyOnce(); shadowsReadyOnce(shadows); }
   sameShader(engine);
 
   screen.step = "Unpacking textures";
