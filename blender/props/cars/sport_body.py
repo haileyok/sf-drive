@@ -51,7 +51,7 @@ SPORT = dict(
     grilles={"mid": dict(depth=.09, back="mesh", size=.13, slats=[(.211, .005)], slat_in=.02), "side": dict(depth=.10, back="mesh", size=.13, dir=(-.20, .98, 0), slats=[(.262, .0055), (.312, .0055)], slat_in=.018)},
     disc=.172, caliper=("white", (.74, .42, .02)),
     keep={1: dict(strip=.003, marker=0, doorcard=.02, vent=.01, pipe=.004, side=.01, mid=.01, caliper=.006), 2: {}},
-    cabin=dict(front=(.355, 2.33, .16), rows=[(2.90, .27, .50, .36, ())], dash=(.70, 1.83, .800), wheel=(.355, 2.03, .755), shelf=(3.22, 3.62, .86, .58, .48), mirror=(0, 1.90, 1.115), tilt=22),
+    cabin=dict(front=(.355, 2.33, .16), rows=[(2.90, .27, .50, .36, ())], dash=(.70, 1.83, .800), wheel=(.355, 2.03, .755), shelf=(3.22, 3.62, .86, .58, .48), mirror=(0, 1.945, 1.088), tilt=22, hips=.19),
     lay=dict(
         doors=2, frame=.0025, sill=.285, split=[(2.66, .22), (2.745, .50), (2.785, .78), (2.78, 1.0), (2.72, 1.6)], frame_end=3.40, quarter=(2.80, 3.42), vent=None, rear_vent=None,
         belt=[(1.50, .893), (1.95, .901), (2.45, .912), (2.90, .930), (3.18, .958), (3.36, .992)],
