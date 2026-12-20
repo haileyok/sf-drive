@@ -109,6 +109,8 @@ class View {
   private mx = 0;
   private my = 0;
   private mz = 0;
+  /** metres per second the eye moves; whoever races past needs no doorbells */
+  speed = 0;
   /** ?all: everything counts as seen, for comparing pictures */
   off = false;
 

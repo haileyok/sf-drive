@@ -1,8 +1,10 @@
 /**
- * The driver keeps a copy of everything that is uploaded until the graphics card has fetched it, and it may only have a gigabyte for that. While
+ * NVIDIA's driver for Linux keeps a copy of everything that is uploaded until the graphics card has fetched it, and it may only have a gigabyte for that. While
  * a place loads, hundreds of megabytes come at once, so after every `every` bytes the page waits until the card has caught up.
  */
 export function paceUploads(gl: WebGL2RenderingContext, every = 96e6): void {
+  const info = gl.getExtension("WEBGL_debug_renderer_info"), card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (!/nvidia/i.test(card) || !/linux/i.test(navigator.userAgent)) return; // only that driver has the limit, and waiting costs frames
   let bytes = 0;
   const add = (n: number) => { if ((bytes += n) > every) { bytes = 0; gl.finish(); } };
   const size = (d: unknown) => (typeof d === "number" ? 0 : (d as ArrayBufferView | null)?.byteLength ?? 0);

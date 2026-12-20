@@ -10,6 +10,24 @@ export interface MeshData {
   index: Uint32Array;
   /** squares of the map the index list is sorted into: first index, count, box (view.ts) */
   pieces?: Float32Array;
+  /** all attributes in one buffer, ready for the graphics card, and the box around the positions; `attributes` has no data then (`pack`) */
+  packed?: { bytes: Uint8Array; at: Record<string, number>; box: Float32Array };
+}
+
+/** Puts everything into one buffer, one attribute after the other, the position first. For the worker, so that the page only has to hand it on. */
+export function pack(d: MeshData): MeshData {
+  const order = Object.entries(d.attributes).sort(([a], [b]) => Number(b === "position") - Number(a === "position")), at: Record<string, number> = {};
+  let n = 0;
+  for (const [k, a] of order) { at[k] = n; n += (a.data.byteLength + 3) & ~3; }
+  const bytes = new Uint8Array(n), box = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), p = d.attributes.position.data;
+  for (const [k, a] of order) bytes.set(new Uint8Array(a.data.buffer, a.data.byteOffset, a.data.byteLength), at[k]);
+  for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) {
+    const v = p[i + k];
+    if (v < box[k]) box[k] = v;
+    if (v > box[k + 3]) box[k + 3] = v;
+  }
+  const attributes = Object.fromEntries(Object.entries(d.attributes).map(([k, a]) => [k, { ...a, data: new (a.data.constructor as new (n: number) => TypedAttr)(0) }]));
+  return { ...d, attributes, packed: { bytes, at, box } };
 }
 
 interface Header {

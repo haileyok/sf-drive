@@ -1,5 +1,5 @@
 /** Fetches and prepares tile geometry off the main thread. */
-import { type MeshData, parseSfm } from "../core/sfm";
+import { type MeshData, pack, parseSfm } from "../core/sfm";
 import { runPieces, splitPieces } from "../core/view";
 import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
 
@@ -214,10 +214,13 @@ scope.onmessage = async (e) => {
     if (q.type === "items") meshes = meshes.map((m) => splitPieces(m, 16));
     else if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
     else if (q.type === "buildings" && !q.near) meshes = meshes.map((m) => runPieces(m, q.lod === 2 ? 1200 : 600)); // near.ts counts on the order
+    // blocks.ts and near.ts still work with the single attributes
+    if (q.type !== "grass" && !(q.type === "buildings" && (q.near || q.lod === 2))) meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();
     for (const m of meshes) {
       list.add(m.index.buffer);
       if (m.pieces) list.add(m.pieces.buffer);
+      if (m.packed) { list.add(m.packed.bytes.buffer); list.add(m.packed.box.buffer); }
       for (const a of Object.values(m.attributes)) list.add(a.data.buffer);
     }
     scope.postMessage({ id: q.id, meshes, bytes: fetched() }, { transfer: [...list] as ArrayBuffer[] });

@@ -12,9 +12,25 @@ export class TilePool {
   private readonly queue: { q: NewRequest; priority: () => number; done: (m: MeshData[] | null) => void }[] = [];
   private readonly waiting = new Map<number, (m: MeshData[] | null) => void>();
   private next = 1;
+  /** back from the workers, not handed out yet */
+  private readonly back: { done: (m: MeshData[] | null) => void; meshes: MeshData[] | null }[] = [];
+  private static readonly all: TilePool[] = [];
+
+  /** Once per frame: hands out what has arrived, but not more than `mb` megabytes, or `ms` milliseconds of work, so that no frame stands out. */
+  static hand(mb: number, ms: number): void {
+    const t0 = performance.now();
+    let bytes = 0;
+    for (const p of TilePool.all)
+      while (p.back.length && bytes < mb * 1e6 && performance.now() - t0 < ms) {
+        const { done, meshes } = p.back.shift()!;
+        for (const m of meshes ?? []) bytes += m.index.byteLength + (m.packed?.bytes.byteLength ?? 0);
+        done(meshes);
+      }
+  }
   readonly errors: string[] = [];
 
   constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
+    TilePool.all.push(this);
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" });
       w.onmessage = (e: MessageEvent<{ id: number; meshes?: MeshData[]; error?: string; bytes?: number }>) => {
@@ -28,7 +44,7 @@ export class TilePool {
         this.waiting.delete(id);
         this.idle.push(w);
         this.pump();
-        done?.(meshes ?? null);
+        if (done) this.back.push({ done, meshes: meshes ?? null });
       };
       w.onerror = (e) => console.error("tile worker:", e.message);
       this.idle.push(w);
@@ -36,7 +52,7 @@ export class TilePool {
   }
 
   get pending(): number {
-    return this.queue.length + this.waiting.size;
+    return this.queue.length + this.waiting.size + this.back.length;
   }
 
   request(q: NewRequest, priority: () => number): Promise<MeshData[] | null> {

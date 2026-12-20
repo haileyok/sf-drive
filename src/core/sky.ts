@@ -273,7 +273,11 @@ export class Sky {
     envTex.gammaSpace = false;
     envTex.lodGenerationScale = 0.8;
     envTex.coordinatesMode = Texture.CUBIC_MODE;
-    for (const f of this.filtered) f.texture!.isReady = true;
+    for (const f of this.filtered) {
+      f.texture!.isReady = true;
+      // The two take turns. Left unset, the second one counted as gamma: wrong reflections, and all shaders built once more.
+      (f.texture as unknown as { _gammaSpace: boolean })._gammaSpace = false;
+    }
     this.updateLight();
   }
 

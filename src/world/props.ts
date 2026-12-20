@@ -304,7 +304,7 @@ export class Props {
     const moved = Math.hypot(x - this.lx, z - this.lz);
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
-    if (!this.dirty && moved < 3 && turn < 0.12) return;
+    if ((!this.dirty || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12) return;
     const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
     for (let j = tj - R; j <= tj + R; j++)
       for (let i = ti - R; i <= ti + R; i++) {
@@ -344,7 +344,7 @@ export class Props {
       let l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
       if (k.prop.entry.near && d < k.near * 1.6) {
         k.used = now;
-        if (k.close === "no") this.approach(k);
+        if (k.close === "no" && view.speed < 20) this.approach(k);
         if (l === 0 && k.close !== "yes") l = 1;
       }
       for (const b of k.lods[l]) {

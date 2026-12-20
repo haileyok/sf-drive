@@ -1,8 +1,8 @@
 import type { Light } from "../signals";
 import { at, type Network, type Path } from "./network";
 
-/** What a body needs of space: length, distance between the axles, both in metres. */
-export interface Body { length: number; base: number }
+/** What a body needs of space: length, distance between the axles, both in metres. `share`: how often it's seen, 1 for an ordinary car. */
+export interface Body { length: number; base: number; share: number }
 
 export interface Car {
   id: number; body: number; tint: number; path: Path; s: number; v: number; a: number; length: number; base: number;
@@ -78,8 +78,16 @@ export class Sim {
     for (let i = this.cars.length - 1; i >= 0; i--) if (Math.hypot(this.cars[i].x - x, this.cars[i].z - z) < r) this.remove(this.cars[i]);
   }
 
+  /** Which body drives next: most are ordinary cars, few are vans, cabs and buses. */
+  private draw(): number {
+    const w = this.bodies.map((b) => b.share);
+    let r = this.rnd() * w.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < w.length; i++) if ((r -= w[i]) < 0) return i;
+    return 0;
+  }
+
   private add(lane: Path, s: number): void {
-    const body = Math.floor(this.rnd() * this.bodies.length), b = this.bodies[body];
+    const body = this.draw(), b = this.bodies[body];
     const c: Car = {
       id: this.count++, body, tint: Math.floor(this.rnd() * 16777216), path: lane, s, v: lane.speed * 0.6, a: 0, length: b.length, base: b.base, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [],
       bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0,

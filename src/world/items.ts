@@ -10,7 +10,7 @@ import { toMesh } from "../core/meshes";
 import type { Env } from "../core/env";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
-import { inPieces } from "../core/view";
+import { inPieces, view } from "../core/view";
 import { TilePool } from "./tilePool";
 
 /**
@@ -190,8 +190,8 @@ export class Items {
         seen.add(key);
         // a cell keeps its level a little longer than it takes to get it, so that nothing flips back and forth
         const have = c.lod < 0 ? 0 : c.lod >> 2;
-        let fine = 0;
-        if (d < FINE + 6)
+        let fine = view.speed > 16 ? have : 0;
+        if (d < FINE + 6 && view.speed <= 16)
           for (let b = 0; b < 16; b++) {
             const s = CELL / 4, px = i * CELL + (b % 4) * s, pz = j * CELL + (b >> 2) * s;
             if (Math.hypot(Math.max(0, px - x, x - px - s), Math.max(0, pz - z, z - pz - s), up) < FINE + ((have >> b) & 1 ? 6 : 0)) fine |= 1 << b;

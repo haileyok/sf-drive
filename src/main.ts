@@ -27,7 +27,7 @@ import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
-import { readyOnce } from "./core/readyOnce";
+import { readyOnce, sameShader } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
@@ -46,6 +46,7 @@ import { Items } from "./world/items";
 import { Traffic } from "./world/traffic/traffic";
 import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
+import { TilePool } from "./world/tilePool";
 import { World } from "./world/world";
 
 declare global {
@@ -114,6 +115,7 @@ async function start() {
   sortDraws(scene);
   onlyShown(scene);
   if (!location.search.includes("noready")) readyOnce();
+  sameShader(engine);
 
   screen.step = "Unpacking textures";
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
@@ -225,6 +227,7 @@ async function start() {
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
   let last = performance.now();
+  const was = camera.position.clone();
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
@@ -234,13 +237,17 @@ async function start() {
     last = now;
     if (!drive.on) camera.step(dt);
     drive.step(dt);
+    const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
+    sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
+    was.copyFrom(p);
+    TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
     env.update(dt);
     sky.update(dt);
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
-    fronts.update(camera.position.x, camera.position.y, camera.position.z);
+    if (sight.speed < 16) fronts.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
