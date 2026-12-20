@@ -42,7 +42,7 @@ export class Player {
   private inCar = false;
   private readonly solid: Box[] = [];
   private readonly close: { x: number; z: number; hx: number; hz: number; a: number; b: number }[] = [];
-  private sx = 1e9; private sz = 1e9; private look = 0;
+  private sx = 1e9; private sz = 1e9; private look = 0; private fresh = false;
   private back = 0; private side = 0.34; private ty = NaN; private tx = 0; private tz = 0; private lastYaw = 0; private lastPitch = 0; private idle = 0; private ran = 0; private far = 3.3;
   private readonly walls: Walls;
   private readonly dark: HTMLElement;
@@ -118,7 +118,7 @@ export class Player {
     this.at = { x, z, yaw };
     if (!this.walker) return;
     for (let r = 0; r < 60 && this.taken(x, z); r++) { const a = r * 2.4, d = 0.9 * Math.sqrt(r + 1) * 1.6; x = this.at.x + Math.sin(a) * d; z = this.at.z + Math.cos(a) * d; }
-    this.walker.reset(x, z, yaw); this.tail!.reset(); this.hem!.reset(); this.stands = true; this.sx = 1e9; this.ty = NaN;
+    this.walker.reset(x, z, yaw); this.tail!.reset(); this.hem!.reset(); this.stands = this.fresh = true; this.sx = 1e9; this.ty = NaN;
   }
 
   private taken(x: number, z: number): boolean {
@@ -230,6 +230,18 @@ export class Player {
     w.x = p.x; w.z = p.z;
   }
 
+  /** With a wall right behind the camera one would be inside her: when nobody turns it, it swings round to the nearest side with room; at once when she has just been put there. */
+  private swing(dt: number): void {
+    const { camera: c, walls: W, walker } = this, w = walker!, room = (a: number) => W.free(w.x, w.z, -Math.sin(a), -Math.cos(a), 2.8);
+    if (this.fresh && W.ready) { this.fresh = false; this.back = 0; this.idle = 9; } else if (this.idle < 0.9) return;
+    const now = this.idle === 9;
+    if (room(c.yaw) > (now ? 2 : 1.35)) return;
+    for (let k = 1; k < 13; k++) for (const s of [1, -1]) if (room(c.yaw + s * k * 0.2) >= 2.4) {
+      c.yaw += s * (now ? k * 0.2 + 0.15 : Math.min(k * 0.2 + 0.15, dt * 1.6));
+      return;
+    }
+  }
+
   /** Over the right shoulder; never in a house, never below the ground; close to a wall it goes up and she isn't drawn when it would be inside her. */
   private follow(dt: number): void {
     const { camera: c, walker, heights, figure } = this, w = walker!;
@@ -237,6 +249,7 @@ export class Player {
     this.idle = moved ? 0 : this.idle + dt;
     if (this.idle > 1.4 && w.speed > 0.8) { const d = turned(w.yaw - c.yaw); if (Math.abs(d) < 2.3) c.yaw += Math.sin(d) * (1 - Math.exp(-dt * 0.9)); }
     c.pitch = Math.max(-0.75, Math.min(1.2, c.pitch));
+    this.swing(dt);
     const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch), y = w.y + 1.5;
     if (Number.isNaN(this.ty) || Math.hypot(w.x - this.tx, w.z - this.tz) > 4) { this.tx = w.x; this.tz = w.z; this.ty = y; this.back = 0; }
     const near = 1 - Math.exp(-dt * 16);

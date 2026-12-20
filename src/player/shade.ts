@@ -197,8 +197,8 @@ export class FigurePlugin extends MaterialPluginBase {
       return {
         CUSTOM_VERTEX_DEFINITIONS: `attribute vec4 fig; attribute vec4 figT; attribute vec2 figUv; ${blink ? "attribute vec3 figBlink;" : ""} ${p === "skin" ? "attribute vec3 figSmile;" : ""} varying vec4 vFig; varying vec4 vFigT; varying vec2 vFigUv;`,
         CUSTOM_VERTEX_UPDATE_POSITION: `${blink ? "positionUpdated += figBlink * figShare.y;" : ""} ${p === "skin" ? "positionUpdated += figSmile * figShare.z;" : ""}`,
-        // her shape in the shadow maps is a coarser one: a point asks for its shade a little outside the skin, or the difference draws lines on the face
-        CUSTOM_VERTEX_UPDATE_WORLDPOS: p === "skin" ? "worldPos.xyz -= figSun.xyz * 0.028;\n#ifdef NORMAL\nworldPos.xyz += normalize(mat3(finalWorld) * normal) * 0.010;\n#endif" : "",
+        // her shape in the shadow maps is a coarser one: a point asks for its shade a little outside the skin, and outside of the whole head where the light only grazes it, or the difference draws lines on the face
+        CUSTOM_VERTEX_UPDATE_WORLDPOS: p === "skin" ? "#ifdef NORMAL\nvec3 fig_n = normalize(mat3(finalWorld) * normal);\nworldPos.xyz += fig_n * 0.010 - figSun.xyz * mix(0.30, 0.028, smoothstep(0.12, 0.40, -dot(fig_n, figSun.xyz)));\n#endif" : "",
         CUSTOM_VERTEX_MAIN_END: `vFig = fig; vFigUv = figUv; vFigT = vec4(normalize(mat3(finalWorld) * figT.xyz), figT.w); ${p === "skin" ? "gl_Position = viewProjection * vec4(vPositionW, 1.0);" : ""}`,
       };
     }
