@@ -4,7 +4,7 @@
   load()       # [(polygon, sign, number)], none over another
 
 What a path's two numbers mean (groundMaterial.ts, plazaSurf): sign 6 slabs in panels, 7 brick, 8 stripes of light and dark setts;
-number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs are (0 .. 7), bands across the brick (1), wide stripes (1).
+number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1).
 """
 from __future__ import annotations
 

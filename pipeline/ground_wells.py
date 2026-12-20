@@ -397,6 +397,27 @@ def crossed(c, tree, got):
     return np.array(out)
 
 
+def border(w, f, p, got, wide=0.46):
+    """Brick at the foot of a wall: a band of dark ones laid across, segment by segment. -> [(face, polygon)] of the band and of what is left"""
+    if f.floor[0] != 7 or f.roof is not None or isinstance(f.y, (Stairs, Escalator)):
+        return [(f, p)]
+    same = shapely.unary_union([q for g, q in got if q is not p and not isinstance(g.y, (Stairs, Escalator)) and abs(g.y(np.array([g.poly.centroid.coords[0]]))[0] - f.y(np.array([p.centroid.coords[0]]))[0]) < 0.3]
+                               + [q for g, q in got if isinstance(g.y, (Stairs, Escalator))] + [w.open] + [LineString(m[:2]) for m in w.doors()]).buffer(0.03)
+    out, left = [], p
+    for ring in (p.exterior, *p.interiors):
+        c = np.asarray(ring.simplify(0.04).coords)
+        for a, b in zip(c[:-1], c[1:]):
+            for l in lines_of(LineString([a, b]).difference(same)):
+                if l.length < 0.3:
+                    continue
+                turn = np.arctan2(b[1] - a[1], b[0] - a[0]) + np.pi / 2
+                for q in parts(l.buffer(wide, cap_style="square", join_style="mitre").intersection(left)):
+                    if q.area > 0.05:
+                        out.append((Face(q, f.y, floor=(7, float(np.round(turn % np.pi, 3)) + 8.0)), q))
+                        left = left.difference(q)
+    return out + [(f, q) for q in parts(shapely.set_precision(left, 0.001))]
+
+
 def build_well(bag, w, ground):
     # faces: the first ones keep their place, the later ones get what is left; what has a roof may lie outside of the ring
     got, taken = [], Polygon()
@@ -412,7 +433,7 @@ def build_well(bag, w, ground):
         print(f"  {w.name}: {rest.area:.1f} m2 of the ring have no floor")
     for f in w.faces:
         f.mouth = w.ring
-    for f, p in got:
+    for f, p in [b for g in got for b in border(w, *g, got)]:
         floor_mesh(bag, f, p)
     # every edge between two faces, once
     edges = shapely.unary_union([p.boundary for _, p in got] + [w.ring.boundary])
