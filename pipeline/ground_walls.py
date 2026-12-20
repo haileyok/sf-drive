@@ -112,25 +112,39 @@ def intervals(m):
     return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
 
 
-def level_top(s, y):
-    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit."""
+def straight(s, y):
+    """The line that most of the points lie on: the terrain of a wall's top has spikes from bushes, rails and parked things."""
     if len(s) > 3:
-        k, b = np.polyfit(s, y, 1)
+        far = np.subtract.outer(s, s) > (s[-1] - s[0]) / 3
+        k = float(np.median((np.subtract.outer(y, y) / np.where(far, np.subtract.outer(s, s), 1))[far]))
     else:
-        k, b = 0.0, y.mean()
+        k = 0.0
     if abs(k) < 0.045:
-        k, b = 0.0, np.median(y)
-    v = k * s + b
-    if len(s) >= 12 and np.abs(np.asarray(y) - v).max() > 0.3:
+        k = 0.0
+    return k * s + np.median(y - k * s)
+
+
+def level_top(s, y):
+    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit over two metres and more."""
+    y = np.asarray(y, float)
+    v = straight(s, y)
+    if len(s) >= 12 and np.abs(median_filter(y - v, 9, mode="nearest")).max() > 0.3:
         # break where that helps most
         best = None
         for q in range(5, len(s) - 5):
-            e = sum(np.abs(y[r] - np.polyval(np.polyfit(s[r], y[r], 1), s[r])).max() for r in (np.s_[:q + 1], np.s_[q:]))
+            e = sum(np.abs(y[r] - straight(s[r], y[r])).sum() for r in (np.s_[:q + 1], np.s_[q:]))
             if best is None or e < best[0]:
                 best = (e, q)
         q = best[1]
-        return level_top(s[:q + 1], y[:q + 1]) + level_top(s[q:], y[q:])
-    return [(s[0], s[-1], v)]
+        l, r = level_top(s[:q + 1], y[:q + 1]), level_top(s[q:], y[q:])
+        # a step of a hand's breadth is no step: the two halves meet
+        d = r[0][2][0] - l[-1][2][-1]
+        if abs(d) < 0.25:
+            for piece_, at, sg in ((l[-1], -1, 1), (r[0], 0, -1)):
+                w = np.linspace(0, 1, len(piece_[2]))
+                piece_[2][:] += sg * d / 2 * (w if at else 1 - w)
+        return l + r
+    return [[s[0], s[-1], v]]
 
 
 def build(street, upper, yards=(), others=()):
@@ -229,13 +243,15 @@ def build(street, upper, yards=(), others=()):
             sl = slice(i, e)
             s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(r["p"][sl], axis=0).T))])
             rnd = np.random.default_rng(int(abs(r["p"][i] @ [73, 179]) * 100) % (1 << 31))
+            made = look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")
+            sizes = shape(rnd, made)                           # one owner, one wall: only the level changes along it
             pieces = level_top(s, r["back"][sl])
             for s0, s1, v in pieces:
                 k = np.nonzero((s >= s0 - 1e-6) & (s <= s1 + 1e-6))[0]
                 if len(k) < 2:
                     continue
                 kk = np.arange(i, e)[k]
-                out.append(piece(r, kk, s[k], v, rnd, look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")))
+                out.append(piece(r, kk, s[k], v, sizes, made))
     keep = [r for r in out if whole.contains(shapely.Point(r["p"][len(r["p"]) // 2]))]
     ln = np.array([r["s"][-1] for r in keep])
     ht = np.array([np.abs(r["back"] - r["foot"]).max() for r in keep])
@@ -245,20 +261,26 @@ def build(street, upper, yards=(), others=()):
     return lot, behind, keep
 
 
-def piece(r, k, s, v, rnd, made):
+def shape(rnd, made):
+    """(cap, overhang, thickness, how far the top stands above the lot, the same for one that goes down from the sidewalk)"""
+    cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
+    if made[0] in (POURED, BOARDS) and rnd.random() < 0.55 or made[0] == STUCCO and rnd.random() < 0.35:
+        over = 0.0                                             # no cap: the top is part of the wall
+    return cap, over, thick, 0.03 + 0.12 * rnd.random(), 0.80 + 0.12 * rnd.random()
+
+
+def piece(r, k, s, v, sizes, made):
     p, n, foot = r["p"][k], r["n"][k], r["foot"][k]
     m = n.copy()
     m[1:] += n[:-1]
     m /= np.maximum(np.hypot(*m.T), 1e-9)[:, None]
     m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
-    cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
-    if made[0] in (POURED, BOARDS) and rnd.random() < 0.55 or made[0] == STUCCO and rnd.random() < 0.35:
-        over = 0.0                                             # no cap: the top is part of the wall
+    cap, over, thick, above, rail = sizes
     if r["up"]:
-        top = np.maximum(v + 0.03 + 0.12 * rnd.random(), foot + 0.30)
+        top = np.maximum(v + above, foot + 0.30)
     else:
         deep = (foot - v).max()
-        top = foot + (0.10 if deep < 0.75 else 0.80 + 0.12 * rnd.random())
+        top = foot + (0.10 if deep < 0.75 else rail)
     # drop the points that a straight line gives as well
     keep = np.zeros(len(k), bool)
     keep[[0, -1]] = True

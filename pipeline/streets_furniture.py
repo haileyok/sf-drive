@@ -6,7 +6,8 @@ from collections import defaultdict
 
 import numpy as np
 
-from streets_base import Props, base, ground, in_core, layer, log, masks, on_sidewalk, rnd, signs, to_road, tree_of, xz
+import ground_ramps
+from streets_base import Props, base, ground, in_core, layer, log, masks, off_ramps, on_sidewalk, rnd, signs, to_road, tree_of, xz
 from streets_data import norm_name, osm, right_of
 from streets_signs import nearest_edge
 
@@ -17,7 +18,7 @@ class Room:
     """What is already on the sidewalk, so that new things keep a distance."""
 
     def __init__(self, solid):
-        self.p = [(float(s[0]), float(s[1]), float(s[2])) for s in solid]
+        self.p = [(float(s[0]), float(s[1]), float(s[2])) for s in solid] + ground_ramps.taken()      # nothing stands on a kerb ramp
         self.g = defaultdict(list)
         for s in self.p:
             self.g[int(s[0] // 4), int(s[1] // 4)].append(s)
@@ -85,6 +86,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
             if not ok[0]:
                 continue
             q = w[0]
+        q = off_ramps([q])[0]
         col = (t.get("colour") or "").lower()
         hi = "red" in col or "blue" in col or "black" in col or "AWSS" in str(t)
         have.append(q)
