@@ -7,7 +7,9 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -31,6 +33,7 @@ import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
+import { SkyField } from "./core/skyField";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
@@ -46,6 +49,7 @@ import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
+import { Sound } from "./sound/sound";
 import { Billboards } from "./world/billboards";
 import { Landmarks } from "./world/landmarks";
 import { Grass } from "./world/grass";
@@ -120,6 +124,7 @@ async function start() {
 
   const env = new Env();
   env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
+  env.blackBlock = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false);
   const sky = new Sky(scene, env, await tables);
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
@@ -132,7 +137,12 @@ async function start() {
   const streets = new Promise<void>((r) => { open = () => { begun = true; r(); }; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
-  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => { sight.horizon = h; }));
+  let field: SkyField | null = null;
+  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => {
+    sight.horizon = h;
+    if (h.tops && !location.search.includes("field=0")) field = new SkyField(scene, env, sky, aerial, { meta: heights.meta, levels: h.tops });
+    h.tops = null;
+  }));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
@@ -215,6 +225,7 @@ async function start() {
   // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
   const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
   if (player) part(rest, "player", streets.then(() => player.load()));
+  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -312,7 +323,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -320,7 +331,7 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound";
 
   let last = performance.now(), work = 0;
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
@@ -349,6 +360,8 @@ async function start() {
     env.update(dt);
     if (env.night > 0) lampMap();
     sky.update(dt);
+    env.eye.copyFrom(camera.position);
+    if (field) { field.update(camera.position.x, camera.position.z, settling ? 4 : 1); env.field = field.texture; }
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
@@ -356,9 +369,10 @@ async function start() {
     houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
-    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
+    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
+    sound?.frame(dt, !screen.open);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);

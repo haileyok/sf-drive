@@ -68,7 +68,7 @@ export class TilePool {
       this.waiting.delete(id);
       w.job = 0;
       this.idle.push(w);
-      if (error && job && job.tries < 3) {
+      if (error && job && job.tries < 1) {                             // the download itself has already tried nine times (steady.ts)
         // the downloads have been tried again already; this is for everything else
         job.tries++;
         console.warn(`once more: ${error}`);
