@@ -158,7 +158,7 @@ RIMS = {  # n spokes; pairs = tangential half spread at hub and rim; w = half wi
 }
 
 
-def rim(kind, R, width, err=.0016, tris=1300):
+def rim(kind, R, width, err=.0012, tris=2400):
     """alloy wheel, axis = X, outer face towards +X, centre of the wheel at the origin; R = rim edge radius"""
     d = RIMS[kind]
     n = d["n"]
@@ -205,7 +205,7 @@ def rim(kind, R, width, err=.0016, tris=1300):
         an = (an + np.pi / 5) % (2 * np.pi / 5) - np.pi / 5
         nut = np.hypot(r * np.cos(an) - .052, r * np.sin(an)) - .0115
         return smax(f, -smax(nut, -(x - (face - d["dish"] - .022)), .003), .004)
-    v, f, nn = iso(fn, (xo - .05, -R - .004, -R - .004), (xo + .006, R + .004, R + .004), .0032, err, tris, nw=.004)
+    v, f, nn = iso(fn, (xo - .05, -R - .004, -R - .004), (xo + .006, R + .004, R + .004), .0032, err, tris, nw=.1)
     return v, f, nn
 
 

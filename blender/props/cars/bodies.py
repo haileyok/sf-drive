@@ -126,6 +126,9 @@ def layout(s):
         A["tailgate"] = dict(view="front", y=(g("lid_y", 3.6), 9), z=(.4, 4), poly=rnd(y["lid_back"]))
     A["door_f"] = dict(view="side", poly=door_f)
     A["door_r"] = dict(view="side", poly=door_r)
+    if g("doors") == 2:  # the pane behind the door is fixed
+        del A["door_r"]
+        door_r = np.zeros((0, 2))
     if "door_r" in y:  # sliding door of a van, at the kerb only
         door_r = rnd(y["door_r"])
         A["door_r"] = dict(view="side", side=g("door_r_side", "L"), poly=door_r)
@@ -156,7 +159,7 @@ def layout(s):
         A["glass_r"] = dict(view="side", fin="glass", only=("door_r",), poly=ring(r))
     if g("quarter"):
         q0, q1 = y["quarter"]
-        A["glass_q"] = dict(view="side", fin="glass", only=("shell",), poly=ring(inn_.difference(R.buffer(.022)).intersection(Polygon([(q0, .5), (q1, .5), (q1, 3), (q0, 3)]))))
+        A["glass_q"] = dict(view="side", fin="glass", only=("shell",), poly=ring(inn_.difference((F if R.is_empty else R).buffer(.022)).intersection(Polygon([(q0, .5), (q1, .5), (q1, 3), (q0, 3)]))))
     A["ws_glass"] = dict(view="top", fin="glass", only=("windscreen",), poly=ring(Polygon(A["windscreen"]["poly"]).buffer(-.045)))
     if inside:
         A["backlight_f"] = dict(view=view, y=(3.0, 9), fin="gloss", only=("tailgate",), poly=rnd(out))
@@ -243,6 +246,8 @@ BODIES = {"hatch": HATCH, "sedan": SEDAN}
 
 
 def outlines(s):
+    if "regions" in s:  # drawn by hand
+        return s["regions"]()
     A = layout(s)
     return {**{k: A[k] for k in s["lay"].get("first", ())}, **A}  # what is cut first wins
 
@@ -253,3 +258,5 @@ def regions(name):
 
 import fleet  # noqa: E402  the other bodies, drawn from these
 BODIES.update(fleet.make(HATCH, SEDAN))
+import bus_body  # noqa: E402
+BODIES["bus"] = bus_body.BUS

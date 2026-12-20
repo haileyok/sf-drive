@@ -124,6 +124,10 @@ def rolled(v, f, n, r, depth, steps=2, keep=None, apart=False):
     e = e[~((np.abs(v[e[:, 0], 0]) < 1e-6) & (np.abs(v[e[:, 1], 0]) < 1e-6))]
     if keep is not None:
         e = e[keep(v[e].mean(1))]
+    if len(e):  # where two colours meet in one panel the points are there twice: no edge
+        _, w = np.unique(np.round(v[e.ravel()], 6), axis=0, return_inverse=True)
+        w = w.reshape(-1, 2)
+        e = e[~np.isin(w[:, 0] * len(v) + w[:, 1], w[:, 1] * len(v) + w[:, 0])]
     if len(e) == 0:
         return v, f, n
     d = v[e[:, 1]] - v[e[:, 0]]

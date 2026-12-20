@@ -9,6 +9,8 @@
 // simply Matrix.Compose(scale, RotationYawPitchRoll(heading, pitch, roll), position).
 import "@babylonjs/loaders/glTF/2.0";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
+import { MeshoptCompression } from "@babylonjs/core/Meshes/Compression/meshoptCompression";
+import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -16,6 +18,11 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { StreetMirror } from "./streetMirror";
+
+// Files may be packed with meshopt (blender/props/glbpack.py). Babylon wants to fetch the unpacker from its own server; ours is part of the
+// bundle, so it finds the global it looks for and the script it loads for it is an empty one.
+(globalThis as { MeshoptDecoder?: unknown }).MeshoptDecoder = MeshoptDecoder;
+MeshoptCompression.Configuration = { decoder: { url: "data:text/javascript," } };
 
 export interface ManifestEntry {
   family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string; size: number[]; min: number[]; max: number[];
@@ -134,7 +141,7 @@ export async function loadProps(scene: Scene, base: string, manifest: Manifest, 
       const own = m.material;
       const one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
       if (one) m.material = one;
-      if (one?.name === "paint") StreetMirror.for(scene).watch(m);
+      if (one?.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
       m.setEnabled(false); // enable it with its first thin instance, or it draws once at the origin
       (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
     }

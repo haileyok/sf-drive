@@ -1,0 +1,529 @@
+"""The larger things along the kerb: ornamental lamps, shelters, shared bicycles, flags, advertising columns. Loaded by kerb.py, which builds them."""
+import numpy as np
+import kerb_sheet
+import steel_sheet
+from bicycle import bicycle
+from parts import iso, lathe, rbox, rot
+from pole import ring, up
+from steel import rrect
+from surf import smax, smin
+
+GLOW, GLASS, AD = "lamp_glow", "kerb_glass", "kerb_ad"
+
+
+# ================================================================ parts
+def column(m, tag, prof, flutes=0, area="coat", col=None, at=(0, 0, 0), size=.5, deg=72, relief=None, sw=None, n=None):
+    """turned iron with flutes: prof = [(z, r, how deep the flutes are here)], from the ground up"""
+    p = np.array([(*q, 0)[:3] for q in prof], float)
+    n = n or (max(flutes * 4, 26) if m.lod == 0 else m.seg(0, 13, 7))
+    a = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    c = np.cos(a * flutes) if flutes and m.lod == 0 else 0 * a
+    r = p[:, 1:2] * (1 - p[:, 2:3] * (.5 - .5 * c))
+    if m.lod:
+        r = p[:, 1:2] * (1 - p[:, 2:3] * .5) * np.ones(n)
+    if relief is not None and m.lod == 0:
+        r = r + relief(np.meshgrid(a, p[:, 0])[0], p[:, :1] * np.ones(n))
+    V = np.stack([r * np.cos(a), r * np.sin(a), p[:, :1] * np.ones(n)], -1).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(len(p) - 1), np.arange(n), indexing="ij")
+    A, B = i * n + j, i * n + (j + 1) % n
+    F = np.concatenate([np.stack([A, B, B + n], -1).reshape(-1, 3), np.stack([A, B + n, A + n], -1).reshape(-1, 3)])
+    P = V[F]
+    F = F[np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) > 1e-10]
+    V, F, N = m.fin(V, F, deg)
+    m.mesh(tag, area, V + np.asarray(at, float), F, N, size, col, sw)
+
+
+def shade(m, tag, prof, at, ribs=0, col=(1, 1, 1), n=(40, 14, 7), deep=.03):
+    """frosted glass that is lit at night; prof = [(z, r)] from below"""
+    p = np.array(prof, float)
+    k = m.seg(*n) if not (ribs and m.lod == 0) else ribs * 3
+    a = np.linspace(0, 2 * np.pi, k + 1)[:-1]
+    c = 1 - deep * (.5 - .5 * np.cos(a * ribs)) * (1 if m.lod == 0 else .5) if ribs else np.ones(k)
+    V = np.stack([p[:, 1:] * c * np.cos(a), p[:, 1:] * c * np.sin(a), p[:, :1] * np.ones(k)], -1).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(len(p) - 1), np.arange(k), indexing="ij")
+    A, B = i * k + j, i * k + (j + 1) % k
+    F = np.concatenate([np.stack([A, B, B + k], -1).reshape(-1, 3), np.stack([A, B + k, A + k], -1).reshape(-1, 3)])
+    P = V[F]
+    F = F[np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) > 1e-10]
+    V, F, N = m.fin(V, F, 80)
+    m.add(tag, GLOW, m.bend(V + np.asarray(at, float)), F, N, steel_sheet.swatch("white", len(V)), col)
+
+
+def leaves(m, tag, z, r, n, h, w, out, col, down=False, turn=0.):
+    """ring of cast leaves that curl away at the tip"""
+    if m.lod:
+        return
+    t = np.linspace(0, 1, 5)
+    wid = np.array([.55, .95, 1., .72, .10]) * w / 2
+    zz = (np.array([0, .32, .62, .88, .94]) * h) * (-1 if down else 1)
+    rr = r + np.array([.0, .10, .28, .72, 1.]) * out
+    V, F = [], []
+    for i in range(n):
+        a = 2 * np.pi * i / n + turn
+        e, s = np.array([np.cos(a), np.sin(a)]), np.array([-np.sin(a), np.cos(a)])
+        b = len(V)
+        for k in range(5):
+            for q, lift in ((-1, 0), (0, .10 * w), (1, 0)):
+                V.append(np.r_[e * (rr[k] + lift) + s * q * wid[k], z + zz[k]])
+        for k in range(4):
+            for q in (0, 1):
+                x = b + k * 3 + q
+                F += [[x, x + 1, x + 4], [x, x + 4, x + 3]]
+    V, F = np.array(V), np.array(F)
+    if down:
+        F = F[:, ::-1]
+    for f in (F, F[:, ::-1]):
+        P = V[f]
+        fn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        N = np.zeros(V.shape)
+        for k in range(3):
+            np.add.at(N, f[:, k], fn)
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        m.mesh(tag, "coat", V, f, N, .5, col)
+
+
+def scroll(p0, p1, turns=1.1, r=.10, n=22, side=1):
+    """a volute that ends at p1, coming from p0: points in the x-z plane"""
+    a = np.linspace(0, turns * 2 * np.pi, n)
+    q = np.stack([np.cos(a), np.sin(a) * side], 1) * (r * (1 - .72 * a / a[-1]))[:, None]
+    q = q - q[0]
+    d = np.array([p1[0] - p0[0], p1[1] - p0[1]])
+    s = np.linspace(0, 1, 8)[:-1, None]
+    body = np.array(p0) + d * s + np.array([0, 1.]) * np.sin(np.pi * s) * .06 * side
+    return np.concatenate([body, np.array(p1) + q])
+
+
+def xz(p, y=0.):
+    p = np.asarray(p, float)
+    return np.stack([p[:, 0], np.full(len(p), y), p[:, 1]], 1)
+
+
+def lathed(m, tag, prof, at, col=None, sw=None, n=(20, 9, 5), area="coat"):
+    """prof = [(z, r)] from below, any slot of the sheet"""
+    m.turned_(tag, None if sw else area, [(r, z) for z, r in prof[::-1]], at, n, .5, col, sw, 42)
+
+
+# ================================================================ lamps
+def lamp_acorn(m, v):
+    k = m.k
+    c = np.array(k.get("paint", (.016, .042, .030)))
+    if v == 2:
+        m.shaft(0, 3.74, lambda z: .052 - .004 * z, (16, 9, 5), (1., 3, 9), low=False)
+        m.footing("plate", .055)
+        m.turned_("head", "coat", [(0, .075), (.10, .070), (.27, .035), (.300, .012), (.300, -.012), (.285, -.020), (.262, -.020)], (0, 0, 3.80), (36, 16, 8), .5, (.33, .35, .36))
+        m.turned_("neck", "coat", [(.06, .02), (.09, -.01), (.050, -.10)], (0, 0, 3.80), (20, 9, 0), .5, (.33, .35, .36)) if m.lod < 2 else None
+        n = m.seg(36, 16, 8)
+        a = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+        V = np.concatenate([np.stack([R * np.cos(a), R * np.sin(a), np.full(n, 3.779)], 1) for R in (.264, .085)])
+        i, j = np.arange(n), (np.arange(n) + 1) % n
+        F = np.concatenate([np.stack([i, i + n, j + n], 1), np.stack([i, j + n, j], 1)])
+        m.add("lens", GLOW, m.bend(V), F, np.tile([0, 0, -1.], (len(V), 1)), steel_sheet.swatch("white", len(V)), (1, 1, 1))
+        m.stickers(k.get("paper", 1), .0465)
+        return
+    base = [(0, .185), (.05, .185), (.058, .172), (.10, .165), (.24, .150, .05), (.40, .125, .06), (.44, .140), (.47, .140), (.50, .112), (.56, .098), (.60, .104), (.63, .104), (.66, .078)]
+    column(m, "column", base, 8, col=c, deg=50)
+    column(m, "column", [(.655, .066, .10), (.9, .064, .16), (2.4, .053, .16), (3.10, .047, .10)], 10, col=c)
+    column(m, "column", [(3.08, .050), (3.11, .066), (3.15, .066), (3.18, .050), (3.26, .056), (3.34, .088), (3.42, .118), (3.45, .126), (3.48, .118), (3.49, .100)], 0, col=c, deg=50)
+    leaves(m, "leaf", 3.19, .050, 8, .20, .046, .050, c * 1.15)
+    leaves(m, "leaf", .60, .076, 8, .16, .060, .012, c * 1.1)
+    if v == 1:
+        a = np.linspace(-.42 * np.pi, .5 * np.pi, m.seg(13, 7, 5))
+        shade(m, "globe", [(3.80 + .215 * np.sin(x) + .0, max(.215 * np.cos(x), 0)) for x in a], (0, 0, -.015 + .0), 0, (.97, .97, .95), (30, 14, 7))
+        lathed(m, "collar", [(3.46, .112), (3.55, .120), (3.60, .108), (3.605, .098)], (0, 0, 0), c)
+    else:
+        shade(m, "globe", [(3.48, .095), (3.52, .130), (3.60, .165), (3.70, .186), (3.82, .194), (3.92, .186), (3.99, .168)], (0, 0, 0), 26, (.96, .97, .95), deep=.045)
+        lathed(m, "cap", [(3.965, .182), (3.975, .188), (3.990, .186), (4.05, .150), (4.12, .085), (4.15, .040), (4.17, .026), (4.19, .040), (4.215, .034), (4.25, .010), (4.27, 0)], (0, 0, 0), c, n=(26, 12, 6))
+        for i in range(4 if m.lod == 0 else 0):  # straps that hold the glass
+            a = i * np.pi / 2 + .4
+            p = np.array([(3.47, .120), (3.55, .160), (3.70, .196), (3.84, .203), (3.98, .186)])
+            m.tube("strap", np.stack([p[:, 1] * np.cos(a), p[:, 1] * np.sin(a), p[:, 0]], 1), .0040, (5, 3, 3), "coat", c)
+    m.stickers(k.get("paper", 0), .0585, (1.2, 1.9))
+    m.footing("joint", .185)
+
+
+def lamp_golden_triangle(m, v):
+    k = m.k
+    c = np.array(k.get("paint", (.030, .060, .040)))
+    g = c * np.array(k.get("hi", (1.5, 1.35, 1.0)))
+    column(m, "base", [(0, .285), (.07, .285), (.08, .262), (.14, .255), (.17, .232), (.58, .205, .05), (.63, .222), (.67, .222), (.70, .190), (.78, .158), (.84, .165), (.87, .150), (.95, .112)], 8, col=c, deg=48)
+    leaves(m, "leaf", .20, .222, 8, .34, .120, .014, g)
+    leaves(m, "leaf", .88, .108, 10, .24, .062, .030, g)
+    column(m, "column", [(.94, .098, .10), (1.2, .095, .15), (2.6, .080, .15), (3.95, .066, .15), (4.02, .066)], 14, col=c)
+    column(m, "column", [(2.30, .086), (2.33, .100), (2.37, .100), (2.40, .086)], 0, col=g, deg=48)
+    column(m, "column", [(4.0, .068), (4.03, .088), (4.07, .088), (4.10, .070), (4.24, .080), (4.33, .115), (4.37, .118), (4.40, .085), (4.52, .056), (4.80, .046), (4.86, .070), (4.90, .070), (4.94, .040), (5.02, .030), (5.08, .052), (5.14, .058), (5.20, .044), (5.27, .012), (5.33, 0)], 0, col=c, deg=48)
+    leaves(m, "leaf", 4.10, .070, 10, .22, .050, .060, g)
+    for s in (-1, 1):
+        for y in ((0,) if m.lod else (-.018, .018)):
+            m.tube("arm", xz(scroll((0, 4.42), (s * .30, 4.36), 1.25, .10 * s, m.seg(22, 8, 4), 1), y), .020, (8, 5, 3), "coat", c)
+        t = np.linspace(0, 1, m.seg(12, 6, 3))
+        p = np.array([(0, 4.30), (s * .22, 4.18), (s * .50, 4.20), (s * .55, 4.60)])
+        b = (1 - t)[:, None] ** 3 * p[0] + 3 * ((1 - t) ** 2 * t)[:, None] * p[1] + 3 * ((1 - t) * t ** 2)[:, None] * p[2] + t[:, None] ** 3 * p[3]
+        m.tube("arm", xz(b), .026, (10, 6, 3), "coat", c)
+        lathed(m, "cup", [(4.52, .030), (4.56, .044), (4.59, .044), (4.62, .034), (4.68, .075), (4.72, .108), (4.745, .112), (4.75, .095)], (s * .55, 0, 0), c, n=(22, 10, 5))
+        leaves(m, "leaf", 4.60, .034, 6, .12, .045, .060, g) if False else None
+        shade(m, "globe", [(4.74, .092), (4.78, .140), (4.85, .172), (4.93, .180), (5.02, .160), (5.09, .115), (5.13, .060)], (s * .55, 0, 0), 20, (.96, .96, .93), deep=.05)
+        lathed(m, "finial", [(5.115, .075), (5.13, .080), (5.145, .060), (5.17, .024), (5.20, .032), (5.23, .020), (5.26, 0)], (s * .55, 0, 0), g, n=(14, 7, 4))
+    m.stickers(k.get("paper", 0), .092, (1.3, 2.1))
+    m.footing("joint", .285)
+
+
+def frieze(m, seed):
+    """walking figures, horses and wagons in low relief, as heights over (angle, z)"""
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import gaussian_filter
+    g = np.random.default_rng(seed)
+    W, H = 1024, 256
+    im = Image.new("L", (W, H), 0)
+    d = ImageDraw.Draw(im)
+    x = 20
+    while x < W - 50:
+        t = g.integers(3)
+        if t == 0:  # somebody walking, a staff in the hand
+            h = g.uniform(150, 180)
+            y = H - 18
+            d.ellipse([x + 14, y - h, x + 36, y - h + 26], fill=230)
+            d.polygon([(x + 10, y - h + 30), (x + 42, y - h + 30), (x + 38, y - h * .45), (x + 12, y - h * .45)], fill=210)
+            d.line([x + 18, y - h * .47, x + 6, y], fill=200, width=13); d.line([x + 30, y - h * .47, x + 44, y], fill=170, width=13)
+            d.line([x + 38, y - h + 40, x + 56, y - h * .55], fill=190, width=10); d.line([x + 58, y - h * .9, x + 58, y], fill=150, width=5)
+            x += 78
+        elif t == 1:  # horse or ox
+            y = H - 18
+            d.ellipse([x + 8, y - 110, x + 112, y - 52], fill=225); d.polygon([(x + 96, y - 100), (x + 128, y - 150), (x + 146, y - 138), (x + 116, y - 72)], fill=215)
+            d.ellipse([x + 122, y - 158, x + 164, y - 130], fill=225)
+            for q in (18, 34, 86, 102):
+                d.line([x + q, y - 66, x + q + g.uniform(-10, 10), y], fill=185, width=10)
+            x += 172
+        else:  # covered wagon
+            y = H - 18
+            d.pieslice([x, y - 170, x + 130, y - 20], 180, 360, fill=205); d.rectangle([x + 4, y - 96, x + 126, y - 56], fill=170)
+            for q in (28, 100):
+                d.ellipse([x + q - 28, y - 56, x + q + 28, y], outline=230, width=9); d.line([x + q, y - 54, x + q, y - 2], fill=200, width=5); d.line([x + q - 26, y - 28, x + q + 26, y - 28], fill=200, width=5)
+            x += 146
+    a = gaussian_filter(np.asarray(im, float) / 255, 3.0)
+    return a
+
+
+def lamp_path_of_gold(m, v):
+    k = m.k
+    c = np.array(k.get("paint", (.150, .098, .044)))
+    d = c * .72
+    column(m, "base", [(0, .43), (.10, .43), (.115, .41), (.16, .40), (.20, .375), (.30, .365), (.34, .385), (.40, .385), (.43, .350), (.52, .330)], 0, col=d, deg=48)
+    fr = frieze(m, 5 + m.k["seed"] % 3)
+
+    def relief(a, z):
+        u = (a / (2 * np.pi) * fr.shape[1]).astype(int) % fr.shape[1]
+        w = np.clip((1 - (z - .56) / .74) * fr.shape[0], 0, fr.shape[0] - 1).astype(int)
+        return .024 * fr[w, u]
+    zs = np.linspace(.52, 1.34, m.seg(34, 2, 2))
+    column(m, "relief", [(z, .318 - .02 * (z - .52)) for z in zs], 0, col=c, relief=relief, n=m.seg(132, 13, 7), deg=80)
+    column(m, "base", [(1.33, .300), (1.35, .335), (1.40, .345), (1.44, .335), (1.47, .300), (1.55, .265), (1.62, .232), (1.66, .245), (1.70, .245), (1.73, .205)], 0, col=d, deg=48)
+    leaves(m, "leaf", 1.72, .186, 12, .42, .095, .030, c * 1.15)
+    column(m, "column", [(1.70, .176, .06), (1.9, .172, .13), (4.5, .148, .13), (7.6, .118, .13), (7.75, .118)], 16, col=c)
+    column(m, "column", [(7.7, .120), (7.74, .150), (7.80, .150), (7.84, .125), (8.02, .135), (8.16, .185), (8.21, .190), (8.25, .150), (8.32, .110), (8.75, .082), (8.80, .115), (8.86, .115), (8.90, .080), (9.02, .070), (9.12, .120), (9.17, .135), (9.20, .120)], 0, col=c, deg=48)
+    leaves(m, "leaf", 7.84, .124, 12, .30, .072, .080, c * 1.2)
+    glass = (1., .74, .40)
+
+    def urn(x, z0, s=1.):
+        P = lambda q: [(z0 + z * s, r * s) for z, r in q]
+        lathed(m, "cup", P([(-.30, .045), (-.27, .075), (-.24, .075), (-.21, .045), (-.12, .090), (-.05, .150), (-.02, .158), (0, .140)]), (x, 0, 0), c, n=(24, 10, 5))
+        shade(m, "globe", P([(-.01, .136), (.04, .180), (.13, .215), (.24, .218), (.36, .185), (.45, .140), (.50, .120)]), (x, 0, 0), 12, glass, deep=.035)
+        lathed(m, "crown", P([(.485, .135), (.50, .146), (.52, .138), (.56, .100), (.62, .058), (.66, .026), (.69, .040), (.73, .036), (.78, .010), (.84, 0)]), (x, 0, 0), c, n=(22, 9, 5))
+        if m.lod == 0:
+            for i in range(6):
+                a = i * np.pi / 3
+                p = np.array(P([(-.02, .152), (.05, .188), (.14, .222), (.25, .225), (.37, .191), (.50, .140)]))
+                m.tube("rib", np.stack([x + p[:, 1] * np.cos(a), p[:, 1] * np.sin(a), p[:, 0]], 1), .0065, (5, 3, 3), "coat", c)
+    for s in (-1, 1):
+        t = np.linspace(0, 1, m.seg(14, 6, 3))[:, None]
+        p = np.array([(0, 8.42), (s * .34, 8.14), (s * .74, 8.02), (s * .75, 8.42)])
+        b = (1 - t) ** 3 * p[0] + 3 * (1 - t) ** 2 * t * p[1] + 3 * (1 - t) * t ** 2 * p[2] + t ** 3 * p[3]
+        m.tube("arm", xz(b), .040, (10, 6, 3), "coat", c)
+        if m.lod < 2:
+            m.tube("arm", xz(scroll((s * .02, 8.62), (s * .36, 8.50), 1.3, .13 * s, m.seg(22, 9, 4))), .024, (8, 5, 3), "coat", c)
+        urn(s * .75, 8.70, .92)
+    urn(0, 9.36, 1.05)
+    k.update(r=.152)
+    if m.lod < 2:  # what the trolley wires hang on
+        lathed(m, "band", [(6.56, .134), (6.565, .140), (6.635, .140), (6.64, .134)], (0, 0, 0), None, "zinc")
+        m.box("eye", "zinc", (0, -.155, 6.60), (.014, .030, .020), .003)
+    m.stickers(k.get("paper", 2), .175, (1.95, 2.5))
+    m.footing("joint", .43)
+
+
+def lamp_dragon(m, v):
+    k = m.k
+    c, gold = np.array((.018, .075, .045)), (1., .95, .85)
+    column(m, "base", [(0, .26), (.10, .26), (.12, .235), (.50, .200), (.54, .222), (.60, .222), (.63, .170), (.72, .120)], 8, col=c, deg=48)
+    column(m, "column", [(.70, .100), (4.05, .070), (4.10, .095), (4.16, .095), (4.20, .075), (4.34, .120), (4.38, .120)], 0, col=c, deg=48)
+    for w in (0, np.pi):  # two dragons up the pole
+        t = np.linspace(0, 1, m.seg(64, 18, 8))
+        a = w + t * 2 * np.pi * 1.75
+        z = .80 + t * 2.95
+        R = np.interp(z, (.7, 4.05), (.100, .070)) + .032
+        b = np.interp(t, (0, .10, .75, .90, 1), (.008, .030, .036, .026, .034))
+        r_ = R + .010 * np.sin(t * 40) * (m.lod == 0)
+        p = np.stack([r_ * np.cos(a), r_ * np.sin(a), z], 1)
+        from parts import sweep
+        q = p[:, :2] / np.linalg.norm(p[:, :2], axis=1, keepdims=True)
+        V, F = sweep(p, ring(1., m.seg(10, 5, 3)), up=np.c_[q, 0 * t], scale=b)
+        V, F, N = m.fin(V, F, 70)
+        m.mesh("dragon", None, V, F, N, col=gold, sw="gold")
+        if m.lod == 0:  # crest, legs, head
+            for i in range(4, 60, 2):
+                e = np.r_[q[i], 0]
+                m.box("dragon", "gold", tuple(p[i] + e * (b[i] + .010)), (.006, .006, .016), .002)
+            for i in (16, 24, 40, 48):
+                s = np.array([-q[i, 1], q[i, 0], 0]) * .07
+                m.tube("dragon", [p[i], p[i] + s + [0, 0, -.05], p[i] + s * 1.3 + [0, 0, -.12]], .012, (6, 4, 3), sw="gold")
+            e, o = np.r_[q[-1], 0], p[-1]
+            T = np.array([-q[-1, 1], q[-1, 0], 0])
+
+            def head(P):
+                x, y, z = (P - o) @ T, (P - o) @ e, P[..., 2] - o[2]
+                h = smin(np.linalg.norm(np.stack([x / 1.2, y, z], -1), axis=-1) - .044, rbox(np.stack([x, y, z], -1), (.075, .012, -.004), (.045, .022, .013), .010), .02)
+                h = smin(h, rbox(np.stack([x, y, z], -1), (.066, .010, -.040), (.036, .018, .007), .006), .008)
+                return h
+            m.solid("dragon", None, head, o - .14, o + .14, .009, .0008, sw="gold", col=gold)
+            for s in (-1, 1):
+                m.tube("dragon", [o + [0, 0, .03], o - T * .05 + [0, 0, .09] + e * s * .02, o - T * .10 + [0, 0, .11] + e * s * .04], .007, (5, 3, 3), sw="gold")
+    # lantern
+    a = np.arange(6) * np.pi / 3
+    hexa = lambda r, z: np.stack([r * np.cos(a), r * np.sin(a), np.full(6, z)], 1)
+    red = (.50, .030, .022)
+
+    def ringband(z0, r0, z1, r1, col=None, sw=None, slot=None):
+        A, B = hexa(r0, z0), hexa(r1, z1)
+        for i in range(6):
+            j = (i + 1) % 6
+            V = np.array([A[i], A[j], B[j], B[i]])
+            n = np.cross(V[1] - V[0], V[3] - V[0]); n /= np.linalg.norm(n)
+            if slot:
+                m.add("lantern", slot, m.bend(V), np.array([[0, 1, 2], [0, 2, 3]]), np.tile(n, (4, 1)), steel_sheet.swatch("white", 4), col)
+            else:
+                m.add("lantern", "kerb", m.bend(V), np.array([[0, 1, 2], [0, 2, 3]]), np.tile(n, (4, 1)), kerb_sheet.swatch(sw, 4), col)
+    ringband(4.38, .12, 4.48, .30, red, "white"); ringband(4.48, .30, 4.53, .31, gold, "gold")
+    ringband(4.53, .285, 5.12, .305, (1., .42, .22), slot=GLOW)
+    ringband(5.12, .315, 5.17, .325, gold, "gold")
+    if m.lod < 2:
+        for i in range(6):
+            p, q = hexa(.292, 4.53)[i], hexa(.312, 5.12)[i]
+            m.tube("lantern", [p, q], .013, (6, 4, 3), sw="gold")
+            for t in (.30, .70):
+                u = [hexa(.290, 4.53)[z] * (1 - t) + hexa(.310, 5.12)[z] * t for z in (i, (i + 1) % 6)]
+                m.tube("lantern", u, .006, (4, 3, 3), sw="gold")
+    for z0, r0, h in ((5.17, .46, .20), (5.40, .26, .16)):  # roofs with turned-up corners
+        n = m.seg(8, 3, 1)
+        ringband(z0 - .02, r0 * .62, z0, r0 * .97, red, "white")
+        for i in range(6):
+            t = np.linspace(0, 1, n + 1)
+            e0, e1 = hexa(r0, z0)[i], hexa(r0, z0)[(i + 1) % 6]
+            s = np.linspace(0, 1, 5 if m.lod == 0 else 3)
+            G = []
+            for x in s:
+                e = e0 * (1 - x) + e1 * x
+                e = e + [0, 0, .075 * (2 * x - 1) ** 4 * (r0 / .46)]
+                G.append(np.stack([e * [1 - y * .72, 1 - y * .72, 1] + [0, 0, h * y ** 1.7 - (e[2] - z0) * y] for y in t]))
+            G = np.array(G)
+            V = G.reshape(-1, 3)
+            w = n + 1
+            F = np.array([f for x in range(len(s) - 1) for y in range(n) for f in ([x * w + y, (x + 1) * w + y, (x + 1) * w + y + 1], [x * w + y, (x + 1) * w + y + 1, x * w + y + 1])])
+            V_, F_, N_ = m.fin(np.concatenate([V]), F, 50)
+            if (N_[:, 2]).sum() < 0:
+                F_, N_ = F_[:, ::-1], -N_
+            m.mesh("roof", "coat", V_, F_, N_, .5, c * 1.2)
+            if m.lod == 0:
+                m.tube("roof", G[0], .012, (6, 4, 3), sw="gold")
+                lathed(m, "bell", [(-.075, .024), (-.07, .026), (-.03, .017), (-.01, .006), (0, 0)], G[0][0] - [0, 0, .01], gold, "gold", n=(10, 6, 4))
+    lathed(m, "finial", [(5.54, .08), (5.57, .085), (5.60, .045), (5.64, .035), (5.70, .055), (5.75, .040), (5.82, .006), (5.86, 0)], (0, 0, 0), gold, "gold")
+    m.footing("joint", .26)
+
+
+# ================================================================ bus shelter
+def bus_shelter(m, v):
+    L, D, H = (4.3, 1.5, 2.6) if v < 2 else (2.9, 1.5, 2.6)
+    yb = .52
+    grey = (.36, .38, .40)
+    n_ = 3 if v < 2 else 2
+    xs = np.linspace(-L / 2 + .12, L / 2 - .12, n_ + 1)
+    for x in xs:
+        m.box("frame", "grey", (x, yb, 1.20), (.030, .030, 1.20), .004, grey)
+        m.box("frame", "grey", (x, yb, .010), (.085, .085, .010), .002, grey)
+        for a in (-1, 1):
+            m.nut((x + a * .06, yb - .06, .020), (0, 0, 1), .009, "rusty")
+        # curved arm that carries the roof out over the sidewalk
+        t = np.linspace(0, 1, m.seg(10, 5, 2))[:, None]
+        p = np.array([(yb, 2.30), (yb - .05, 2.52), (yb - .70, 2.56), (yb - 1.42, 2.60)])
+        b = (1 - t) ** 3 * p[0] + 3 * (1 - t) ** 2 * t * p[1] + 3 * (1 - t) * t ** 2 * p[2] + t ** 3 * p[3]
+        m.tube("frame", np.stack([np.full(len(b), x), b[:, 0], b[:, 1]], 1), .024, (10, 6, 4), "coat", grey)
+    for z in (.36, 2.30):
+        m.box("frame", "grey", (0, yb, z), (L / 2 - .10, .018, .022), .003, grey)
+    for y, z in ((yb + .10, 2.50), (yb - 1.40, 2.62)):
+        m.tube("frame", [(-L / 2, y, z), (L / 2, y, z)], .028, (10, 6, 4), "coat", grey)
+    # wavy red roof
+    nx, ny = m.seg(96, 20, 8), m.seg(5, 2, 1)
+    X, Y = np.meshgrid(np.linspace(-L / 2 - .05, L / 2 + .05, nx + 1), np.linspace(yb + .12, yb - 1.45, ny + 1), indexing="ij")
+    w = .022 if m.lod < 2 else 0
+    Z = np.interp(Y, (yb - 1.45, yb - .5, yb + .12), (2.665, 2.640, 2.56)) + w * np.sin(X * 2 * np.pi / .36) + .010 * np.sin(X * 1.3 + Y)
+    V = np.stack([X, Y, Z], -1).reshape(-1, 3)
+    I = (np.arange(nx)[:, None] * (ny + 1) + np.arange(ny)).ravel()
+    F = np.concatenate([np.stack([I, I + 1, I + ny + 2], 1), np.stack([I, I + ny + 2, I + ny + 1], 1)])
+    P = V[F]
+    if np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])[:, 2].sum() < 0:
+        F = F[:, ::-1]
+    N = np.zeros(V.shape)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    for i in range(3):
+        np.add.at(N, F[:, i], fn)
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    q = kerb_sheet.swatch("white", len(V))
+    m.add("roof", "roof_red", V, F, N, q, (1, 1, 1))
+    m.add("roof", "roof_red", V - [0, 0, .008], F[:, ::-1], -N, q, (1, 1, 1))
+    m.box("film", "dark", (0, yb - .66, 2.662), (L / 2 - .4, .30, .002), .0005, (3, 3, 4))
+    # panes at the back
+    for i in range(n_):
+        x0, x1 = xs[i] + .045, xs[i + 1] - .045
+        c, w_ = (x0 + x1) / 2, (x1 - x0) / 2
+        g = np.array([(x0, yb, .42), (x1, yb, .42), (x1, yb, 2.24), (x0, yb, 2.24)])
+        for s in (-1, 1):
+            f = np.array([[0, 1, 2], [0, 2, 3]])
+            m.add("glass", GLASS, g + [0, s * .004, 0], f if s < 0 else f[:, ::-1], np.tile([0, s, 0.], (4, 1)), kerb_sheet.swatch("white", 4), (1, 1, 1))
+        if m.lod == 0:
+            for z in (.70, 1.96):
+                for x in (x0 - .008, x1 + .008):
+                    m.box("clip", "steel", (x, yb, z), (.020, .012, .028), .002)
+            for z in np.arange(1.02, 1.24, .05):  # etched bands
+                m.box("etch", "white", (c, yb - .0048, z), (w_ * .98, .0003, .012), .0001, (.75, .78, .78))
+        if i == 0:
+            m.box("map", "grey", (c, yb - .022, 1.45), (.40, .012, .50), .004, grey)
+            m.panel("map", "glassface", (c, yb - .0348, 1.45), .74, .94, "-y")
+        if i == 1:
+            m.box("map", "grey", (c, yb - .022, 1.55), (.24, .012, .30), .004, grey)
+            m.panel("map", "times", (c, yb - .0348, 1.55), .42, .55, "-y")
+    # seats: a bent sheet of steel on two brackets
+    w_ = L / 2 - .55
+    if m.lod < 2:
+        s = [(.34, .74), (.30, .52), (.27, .475), (.20, .455), (-.04, .465), (-.075, .455), (-.085, .43)]
+        for i in range(len(s) - 1):
+            (a, za), (b, zb) = s[i], s[i + 1]
+            V = np.array([(-w_, a, za), (w_, a, za), (w_, b, zb), (-w_, b, zb)])
+            m.quadsheet("seat", "steel", V, (.55, .57, .58))
+        for x in np.linspace(-w_ + .35, w_ - .35, 2 if v == 2 else 3):
+            m.box("seat", "grey", (x, .32, .44), (.012, .19, .035), .002, grey)
+        for x in np.linspace(-w_, w_, 4 if v < 2 else 3)[1:-1]:  # so that nobody lies down
+            m.tube("seat", [(x, .27, .47), (x, .23, .62), (x, .0, .63), (x, -.06, .455)], .009, (8, 5, 3), sw="steel")
+    if v == 0:  # advertisement at the end
+        x = -L / 2 - .02
+        m.solid("ad", "coat", lambda P: smax(rbox(P, (x, -.16, 1.30), (.085, .66, 1.00), .020), -rbox(P, (x, -.16, 1.33), (.2, .585, .875), .010) if False else -1 - 0 * P[..., 0], .001), (x - .12, -.86, .27), (x + .12, .54, 2.33), .022, .0010, .5, (.20, .21, .22), nw=.05)
+        for s, f in ((-1, "-x"), (1, "+x")):
+            i = (m.k.get("ad", 0) + (s > 0)) % 4
+            c = np.array([x + s * .0868, -.16, 1.33])
+            r = np.array([0, -s, 0.]) if False else np.array([0, 1., 0]) * s
+            q = np.array([(-.585, -.870), (.585, -.870), (.585, .870), (-.585, .870)])
+            V = c + q[:, :1] * r + q[:, 1:] * [0, 0, 1]
+            F = np.array([[0, 1, 2], [0, 2, 3]])
+            if np.cross(V[1] - V[0], V[2] - V[0])[0] * s < 0:
+                F = F[:, ::-1]
+            u = (q / [1.17, 1.74] + .5)
+            m.add("ad", AD, V, F, np.tile([s, 0, 0.], (4, 1)), np.stack([(i + .004 + .992 * u[:, 0]) / 4, u[:, 1]], 1), (1, 1, 1))
+            m.box("ad", "black", (x + s * .087, -.16, 2.215), (.0015, .60, .012), .0005) if m.lod == 0 else None
+            m.box("ad", "black", (x + s * .087, -.16, .447), (.0015, .60, .012), .0005) if m.lod == 0 else None
+        for y in (-.62, .30):
+            m.box("ad", "grey", (x, y, .15), (.035, .035, .15), .003, grey)
+
+
+# ================================================================ shared bicycles
+def bikeshare(m, v):
+    m.box("rail", "grey", (0, .02, .022), (.375, .30, .022), .006, (.60, .61, .62))
+    m.box("rail", "rubber", (0, .02, .0452), (.36, .26, .001), .0004, (1.5, 1.5, 1.5))
+    if v == 2:
+        def fn(P):
+            return smin(rbox(P, (0, .02, 1.0), (.26, .085, .95), .03), rbox(P, (0, .02, .06), (.30, .16, .05), .02), .03)
+        m.solid("kiosk", "coat", fn, (-.34, -.18, 0), (.34, .22, 1.98), .020, .0010, .5, (.26, .28, .30), nw=.08)
+        if m.lod < 2:
+            for f, y in (("+y", .1058), ("-y", -.0658)):
+                m.panel("kiosk", "kiosk", (0, y, 1.12), .44, .825 * 1.5, f)
+        return
+
+    def dock(P):
+        b = smax(rbox(P, (0, .10, .42), (.085, .11, .40), .035), (P[..., 2] - .80) - .5 * (P[..., 1] - .10), .02)
+        b = smax(b, -rbox(P, (0, .26, .56), (.030, .14, .10), .012), .010)  # where the wheel goes in
+        return smin(b, rbox(P, (0, .08, .07), (.14, .20, .035), .025), .03)
+    m.solid("dock", "coat", dock, (-.18, -.16, .02), (.18, .32, .92), .0125, .0009, .5, (.48, .50, .52), nw=.10)
+    if m.lod < 2:
+        m.box("dock", "blue", (0, -.012, .52), (.055, .003, .14), .001)
+        m.box("dock", "lens", (0, .10, .815), (.030, .022, .004), .001)
+        m.box("dock", "white" if v else "amber", (.045, .06, .800), (.007, .007, .004), .001, (.2, .9, .3) if v else None)
+    if v == 0:
+        b = {"kind": "share", "col": (.045, .13, .36), "seed": m.k["seed"], "rim": "dark", **m.k.get("bike", {})}
+        # nose first into the dock: the front of the bicycle looks away from the street
+        bicycle(m, b, at=(0, .16 - .66 - .33 + .30, 0) if False else (0, -.86, 0), yaw=90)
+
+
+# ================================================================ flags, columns
+def flagpole(m, v):
+    m.shaft(0, 8.86, lambda z: .085 - .0050 * z, (18, 10, 6), (1.5, 4, 9), low=False, skin="galv0", col=(1.1, 1.1, 1.12))
+    m.footing("plate", .09)
+    lathed(m, "ball", [(8.84, .040), (8.86, .055), (8.885, .040), (8.89, .030), (8.92, .078), (8.97, .100), (9.03, .098), (9.08, .072), (9.11, .030), (9.12, 0)], (0, 0, 0), None, "gold", n=(20, 10, 5))
+    m.tube("rope", [(0, -.075, 1.3), (0, -.050, 8.75)], .004, (4, 3, 3), sw="white")
+    m.box("cleat", "steel", (0, -.092, 1.35), (.010, .012, .070), .003)
+    W, H = 1.83, 1.22
+    nx, ny = m.seg(26, 12, 5), m.seg(12, 6, 3)
+    s = np.linspace(0, 1, nx + 1)
+    t = np.linspace(0, 1, ny + 1)
+    S, T = np.meshgrid(s, t, indexing="ij")
+    ph = m.k["seed"] * .7
+    lift = m.k.get("wind", .75)  # 0 hangs down, 1 stands out
+    ang = (1 - lift) * 1.45 * (.35 + .65 * S)
+    x = .045 + W * S * np.cos(ang) * .97
+    z = 8.62 - H * T - W * S * np.sin(ang) * .8 - .10 * S * (1 - T)
+    y = (.02 + .16 * S) * np.sin(S * 7.5 + T * 1.8 + ph) + .05 * S * np.sin(S * 15 - T * 3 + ph)
+    V = np.stack([x, y, z], -1).reshape(-1, 3)
+    I = (np.arange(nx)[:, None] * (ny + 1) + np.arange(ny)).ravel()
+    F = np.concatenate([np.stack([I, I + 1, I + ny + 2], 1), np.stack([I, I + ny + 2, I + ny + 1], 1)])
+    N = np.zeros(V.shape)
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    for i in range(3):
+        np.add.at(N, F[:, i], fn)
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    q = np.stack([(S.ravel() * .992 + .004), (v + .994 - .988 * T.ravel()) / 3], 1)
+    m.add("flag", "flags", m.bend(V), F, N, q, (1, 1, 1))
+    m.add("flag", "flags", m.bend(V - N * .0015), F[:, ::-1], -N, q, (1, 1, 1))
+
+
+def ad_column(m, v):
+    c = np.array(m.k.get("paint", (.018, .050, .032)))
+    column(m, "base", [(0, .70), (.10, .70), (.13, .675), (.42, .650), (.46, .690), (.52, .690), (.55, .655), (.60, .640)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
+    column(m, "drum", [(.60, .620), (3.62, .620)], 0, col=c * 1.2, n=m.seg(48, 18, 9))
+    for i in range(3):  # three posters round it, behind glass
+        a0 = i * 2 * np.pi / 3 + .10
+        n = m.seg(14, 5, 3)
+        a = np.linspace(a0, a0 + 2 * np.pi / 3 - .20, n + 1)
+        V = np.concatenate([np.stack([.634 * np.cos(a), .634 * np.sin(a), np.full(n + 1, z)], 1) for z in (.86, 2.66)])
+        I = np.arange(n)
+        F = np.concatenate([np.stack([I, I + 1, I + n + 2], 1), np.stack([I, I + n + 2, I + n + 1], 1)])
+        u = np.linspace(0, 1, n + 1)
+        k = (i + m.k.get("ad", 0)) % 4
+        m.add("ad", AD, V, F, V * [1, 1, 0] / .634, np.concatenate([np.stack([(k + .004 + .992 * u) / 4, np.full(n + 1, w)], 1) for w in (0, 1)]), (1, 1, 1))
+        if m.lod < 2:
+            for z in (.83, 2.69):
+                b = np.linspace(a[0] - .03, a[-1] + .03, m.seg(16, 6, 3))
+                m.tube("frame", np.stack([.636 * np.cos(b), .636 * np.sin(b), np.full(len(b), z)], 1), .018, (6, 4, 3), "coat", c)
+            for b in (a[0] - .035, a[-1] + .035):
+                m.tube("frame", [(.636 * np.cos(b), .636 * np.sin(b), .83), (.636 * np.cos(b), .636 * np.sin(b), 2.69)], .018, (6, 4, 3), "coat", c)
+    column(m, "crown", [(2.80, .640), (2.86, .690), (2.94, .690), (2.98, .650), (3.50, .650), (3.55, .700), (3.62, .780), (3.70, .800), (3.76, .790), (3.80, .740)], 0, col=c, deg=48, n=m.seg(48, 18, 9))
+    column(m, "dome", [(3.79, .735, .02), (3.95, .720, .03), (4.12, .650, .035), (4.28, .530, .035), (4.42, .360, .03), (4.50, .200), (4.54, .13), (4.60, .11), (4.64, .15), (4.68, .15), (4.72, .07), (4.84, .045), (4.90, .075), (4.96, .055), (5.05, .008), (5.08, 0)], 16, col=c, deg=55)
+    leaves(m, "leaf", 3.62, .70, 24, .20, .13, .075, c * 1.4)
+
+
+MAKE2 = {"lamp_acorn": lamp_acorn, "lamp_golden_triangle": lamp_golden_triangle, "lamp_path_of_gold": lamp_path_of_gold, "lamp_dragon": lamp_dragon, "bus_shelter": bus_shelter, "bikeshare": bikeshare,
+         "flagpole": flagpole, "ad_column": ad_column}
+LOOKS2 = {
+    ("lamp_acorn", 0): [dict(), dict(paint=(.018, .020, .022), paper=2), dict(paint=(.020, .050, .034), knock=(.7, .3), paper=1)], ("lamp_acorn", 1): [dict(), dict(paint=(.018, .020, .022), paper=1)], ("lamp_acorn", 2): [dict(skin="galv0"), dict(skin="galv1", paper=3)],
+    ("lamp_golden_triangle", 0): [dict(), dict(paint=(.040, .062, .050), hi=(1.3, 1.2, 1.0), paper=1)],
+    ("lamp_path_of_gold", 0): [dict(), dict(paint=(.130, .092, .048), paper=4)],
+    ("lamp_dragon", 0): [dict()],
+    ("bus_shelter", 0): [dict(), dict(ad=2)], ("bus_shelter", 1): [dict()], ("bus_shelter", 2): [dict()],
+    ("bikeshare", 0): [dict(), dict(bike=dict(crank=1.2, col=(.05, .15, .40)))], ("bikeshare", 1): [dict()], ("bikeshare", 2): [dict()],
+    ("flagpole", 0): [dict()], ("flagpole", 1): [dict()], ("flagpole", 2): [dict()],
+    ("ad_column", 0): [dict(), dict(ad=1)],
+}

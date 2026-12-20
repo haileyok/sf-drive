@@ -3,13 +3,24 @@ import zlib
 import numpy as np
 import bodies
 
-VARIANT = ["sedan", "compact", "crossover", "suv", "ev", "wedge", "pickup", "van", "city", "boxy", "minivan"]  # order of BODY in pipeline/streets_cars.py
+VARIANT = ["sedan", "compact", "crossover", "suv", "ev", "wedge", "pickup", "van", "city", "boxy", "minivan", "coupe"]  # order of BODY in pipeline/streets_cars.py; the coupe only drives
 RIMS = dict(sedan="split5 ten multi five cover yspoke", compact="cover split5 seven yspoke multi", crossover="five split5 yspoke seven multi", suv="six five split5 seven", ev="turbine multi yspoke", wedge="split5 cover2 turbine",
-            pickup="six five steel seven", van="steel cover2 steel cover", city="turbine cover five seven", boxy="cover cover2 steel seven", minivan="seven split5 cover2 multi")
+            pickup="six five steel seven", van="steel cover2 steel cover", city="turbine cover five seven", boxy="cover cover2 steel seven", minivan="seven split5 cover2 multi", coupe="ten split5 multi yspoke")
+# cabs and company cars among the parked ones: (body, look) -> scheme in livery.py
+COMPANY = {("van", 4): "parcel", ("van", 5): "flowers", ("van", 6): "plumbing", ("van", 7): "bakery", ("van", 8): "linen", ("van", 9): "electric", ("sedan", 5): "cab_yellow", ("crossover", 4): "cab_lantern", ("minivan", 3): "cab_yellow"}
+MOVING = {"cab": ("sedan", "cab_yellow"), "cab2": ("crossover", "cab_lantern"), "cab3": ("minivan", "cab_lantern"), "van1": ("van", "parcel"), "van2": ("van", "bakery"), "van3": ("van", "electric"), "van4": ("van", "linen")}
+DRIVE = VARIANT + list(MOVING) + ["bus"]  # car.v<n> in the traffic
+# the look that stands for all of its body in the distance: nothing on the roof, silver wheels, nothing behind the windscreen
+PLAIN = dict(sedan=2, compact=1, crossover=1, suv=3, ev=1, wedge=1, pickup=2, van=1, city=1, boxy=1, minivan=1)
 FINISH = ["silverpaint", "silverpaint", "alloy", "gunmetal", "blackrim"]
 
 
+BUSES = [dict(number="7305", plate="1204417"), dict(number="7341", plate="1311862", signs=dict(front="22 POTRERO HILL", side="22 POTRERO HILL", rear="22"))]
+
+
 def look(body, i):
+    if body == "bus":
+        return dict(seed=700 + i, rim="steel", rim_finish="silverpaint", dirt=.45, fit=1.6, cap="steel", **BUSES[i % len(BUSES)])
     r = np.random.default_rng(zlib.crc32(f"{body}{i}".encode()))
     pick = lambda a: a[int(r.integers(len(a)))]
     s = bodies.BODIES[body]
@@ -52,12 +63,33 @@ def look(body, i):
         k["dent"] = (pick("LR"), round(float(r.uniform(y0, y1)), 2), round(s["lay"]["sill"] + float(r.uniform(.12, .32)), 2), round(float(r.uniform(.07, .15)), 3), round(float(r.uniform(.008, .020)), 4))
     if r.random() < .07:
         k["patch"] = (pick(["door_f", "door_r", "fender", "hood"]) + "." + pick("LR"), round(float(r.uniform(.35, .8)), 2))
+    if i == PLAIN.get(body):
+        for q in ("shade", "box", "bars", "ladder", "tint", "patch", "dent"):
+            k.pop(q, None)
+        k["rim_finish"], k["dirt"] = "silverpaint", round(.25 + .3 * k["dirt"], 2)
+    return company(body, k, COMPANY[body, i]) if (body, i) in COMPANY else k
+
+
+def company(body, k, name):
+    """nothing on the roof, no family stickers, steel wheels or covers"""
+    for q in ("shade", "box", "tint", "patch", "rails") + (("bars",) if body != "van" else ()):
+        k.pop(q, None)
+    if body == "van" and name not in ("electric", "plumbing"):
+        k.pop("bars", None), k.pop("ladder", None)
+    k["stickers"], k["livery"] = [], name
+    if "cover2" in RIMS[body] and k["rim"] != "steel" or name.startswith("cab"):
+        k["rim"], k["rim_finish"] = "cover2", "silverpaint"
     return k
 
 
 def moving(body):
     """the one look a body has in the traffic: nothing that tells it from the others at once, and no sun shade"""
-    k = look(body, 90 + VARIANT.index(body))
+    if body in MOVING:
+        b, name = MOVING[body]
+        k = company(b, look(b, 90 + DRIVE.index(body)), name)
+        k["dirt"] = round(.15 + .4 * k["dirt"], 2)
+        return k
+    k = look(body, 90 + DRIVE.index(body))
     for q in ("shade", "box", "tint", "patch", "dent") + (() if body == "van" else ("bars",)):
         k.pop(q, None)
     k["dirt"] = round(.15 + .55 * k["dirt"], 2)

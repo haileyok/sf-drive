@@ -90,6 +90,10 @@ def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark",
         sel = S_[i] == k
         if not sel.any():
             continue
+        if m.startswith("paint_"):  # a company's own colour
+            alb[sel] *= (np.array([int(m[j:j + 2], 16) for j in (6, 8, 10)]) / 255) ** 2.2
+            orm[sel] = [1, .15, 0]
+            continue
         base = maps.get(m, m)
         for kind in "c", "n", "orm":
             fp = Path(tex) / f"{base}_{kind}.png"

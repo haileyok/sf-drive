@@ -21,7 +21,7 @@ SW = {  # colour, roughness, metal
     "black": ("#0b0b0c", .55, 0), "gloss": ("#050506", .06, 0), "rubber": ("#121212", .8, 0), "dark": ("#060606", .95, 0), "chrome": ("#d8d9da", .06, 1), "alloy": ("#b4b6b8", .30, 1),
     "steel": ("#6d6b68", .45, 1), "iron": ("#3a322c", .6, .6), "bucket": ("#8f9193", .22, 1), "grey": ("#3b3d40", .7, 0), "beige": ("#8d8373", .85, 0), "headliner": ("#8f8d88", .95, 0),
     "white": ("#d9d9d6", .5, 0), "amber": ("#c05a08", .15, 0), "red": ("#7a0506", .12, 0), "mirror": ("#c9cdd0", .02, 1), "gunmetal": ("#4b4d50", .32, 1), "blackrim": ("#0c0c0d", .25, .2), "silverpaint": ("#9a9c9e", .35, .6),
-    "screen": ("#050608", .12, 0), "tan": ("#6d5a45", .8, 0), "bulb": ("#e9e4d8", .2, 0), "undercoat": ("#151412", .92, 0), "redlens": ("#4a0406", .10, 0), "foil": ("#a9adb2", .38, .6), "primer": ("#5d5c59", .85, 0), "cream": ("#c9c0a6", .6, 0),
+    "screen": ("#050608", .12, 0), "tan": ("#6d5a45", .8, 0), "bulb": ("#e9e4d8", .2, 0), "undercoat": ("#151412", .92, 0), "redlens": ("#4a0406", .10, 0), "foil": ("#a9adb2", .38, .6), "primer": ("#5d5c59", .85, 0), "cream": ("#c9c0a6", .6, 0), "vinyl": ("#f4f4f2", .22, 0),
 }
 SWPOS = {k: (0 + (i % 24) * CELL, 1290 + (i // 24) * CELL) if False else (0 + (i % 8) * CELL, 1290 + (i // 8) * CELL) for i, k in enumerate(SW)}
 
