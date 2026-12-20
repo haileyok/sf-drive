@@ -60,9 +60,7 @@ export class StreetMirror {
   private constructor(private readonly scene: Scene) {
     const p = (this.probe = new ReflectionProbe("streetMirror", SIZE, scene, true, true, true));
     const t = p.cubeTexture, r = t as unknown as Rtt;
-    // lacquer is nearly a mirror: it takes the finest level or the next, or the edges of houses show as stairs on a bonnet; whatever is rough takes the same as before
-    t.lodGenerationScale = 0.9;
-    t.lodGenerationOffset = -0.8;
+    t.lodGenerationScale = 0.8;
     t.refreshRate = 1e9;                                                  // only when step() asks. Not 0: with that Babylon checks every mesh in full, its shadows too
     t.renderList = null;
     const draw = r._renderToTarget.bind(t);
