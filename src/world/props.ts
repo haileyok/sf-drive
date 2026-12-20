@@ -14,7 +14,7 @@ import { track } from "../core/progress";
 import { view } from "../core/view";
 import { FarTrees } from "../props-dev/farTrees";
 import { shadeMesh } from "../props-dev/shade";
-import { setBand, setupTree, TREE_LODS, wind } from "../props-dev/trees";
+import { setBand, setupTree, treeShadow, TREE_LODS, wind } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
@@ -39,10 +39,12 @@ const RANGE: [RegExp, number, number][] = [
 const SHARED = 70;
 const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
 
-/** From where on the coarsest form does, as a multiple of `near`: a car at 90 m is some 60 pixels long. */
-const COARSE: [RegExp, number][] = [[/^parked_car/, 3.4], [/./, 5]];
+/** From where on LOD2 and LOD3 stand in, as multiples of `near`. Cars have a middle form (LOD2 of four) of some 3,000 triangles from 45 m on; at 90 m a car is 60 pixels long. */
+const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [1.65, 4.4] : [3.4, Infinity]);
 /** Shadows of cars come from meshes of their own (shade.ts): the finer one within so many metres, for the two sharpest maps, the coarse one for the third. */
 const SHADE = 60, SHADE_FAR = 240;
+/** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
+const TREE_SHADE = 180;
 
 interface Bucket {
   mesh: Mesh;
@@ -62,10 +64,11 @@ interface Kind {
   range: number;
   near: number;
   lods: Bucket[][];
-  /** the finer and the coarse mesh for its shadow, if it has any of its own; looks of one body use the first look's */
-  shade: [Bucket, Bucket] | null;
-  /** where LOD2 begins, m */
+  /** Meshes for its shadow, if it has any of its own. Cars: a finer and a coarse one, all looks of a body use those of the first. Trees: one, for LOD0 and 1. */
+  shade: Bucket[];
+  /** where LOD2 and LOD3 begin, m */
   coarse: number;
+  rough: number;
   /** the LOD0 file: not asked for, on its way, there (or no such file) */
   close: "no" | "loading" | "yes";
   /** the LOD that throws the shadow into the finest map: cars have 70 to 90 k triangles near by, there LOD1 does it */
@@ -214,7 +217,7 @@ export class Props {
   private common(key: string): string {
     let c = this.plain.get(key);
     if (c === undefined) {
-      const e = this.manifest.kinds[key], own = e?.own || e?.lods.some((l) => l.slots.some((q) => q.startsWith("paint_"))); // a company's van keeps its colours, a covered car its cover
+      const e = this.manifest.kinds[key], own = e?.own || e?.lods.some((l) => l.slots.some((q) => /^(paint_|car_cover)/.test(q))); // a company's van keeps its colours, a covered car its cover
       c = SHARES.test(key) && !own ? key.replace(/(\.v\d+)\.v\d+$/, "$1.v0") : key;
       if (!(c in this.manifest.kinds)) c = key;
       this.plain.set(key, c);
@@ -260,27 +263,28 @@ export class Props {
 
   private prepare(key: string, prop: Prop): Kind {
     const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
-    const shaded = this.shaded(key), k: Kind = {
-      key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), shade: null, coarse: near * COARSE.find(([re]) => re.test(key))![1],
+    const car = !!this.shadows && /^parked_car/.test(key) && prop.lods.length > 2, tree = this.shadows && prop.entry.far && prop.entry.near ? treeShadow(prop.lods[1]) : null;
+    if (car || tree) this.own.add(key); // before its other forms are made: those then throw none
+    const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1);
+    const k: Kind = {
+      key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), shade: [], coarse: near * coarse, rough: near * rough,
       close: prop.entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
-    if (shaded && this.common(key) === key) {
-      const form = (l: number, shrink: number): Bucket =>
-        ({ mesh: shadeMesh(this.scene, `shade ${key}.l${l}`, prop.lods[l].map((mesh) => ({ mesh })), shrink), slot: "shade", matrix: new Float32Array(16 * 16), color: null, glow: null, sign: null, n: 0, seen: 0, fine: 0 });
-      k.shade = [form(1, 0), form(2, 0.03)];
-      for (const b of k.shade) this.shadows!.addShadowCaster(b.mesh, false);
+    const joined = (l: number, shrink: number) => shadeMesh(this.scene, `shade ${key}.l${l}`, prop.lods[l].map((mesh) => ({ mesh })), shrink);
+    for (const mesh of tree ? [tree] : car && this.common(key) === key ? [joined(top - 1, top > 2 ? 0.01 : 0), joined(top, 0.03)] : []) {
+      mesh.isInFrustum = () => false; // never in the picture
+      this.shadows!.addShadowCaster(mesh, false);
+      k.shade.push({ mesh, slot: "shade", matrix: new Float32Array(16 * 16), color: null, glow: null, sign: null, n: 0, seen: 0, fine: 0 });
     }
     this.bands(k);
     return k;
   }
 
-  /** Does this kind throw its shadow with a mesh made for that? */
-  private shaded(key: string): boolean {
-    return !!this.shadows && /^parked_car/.test(key) && this.manifest.kinds[key].lods.length === 3;
-  }
+  /** Kinds that throw their shadow with a mesh made for that. */
+  private readonly own = new Set<string>();
   /** Every mesh of a kind. */
   private *every(k: Kind): Generator<Bucket> {
     for (const l of k.lods) yield* l;
-    if (k.shade) yield* k.shade;
+    yield* k.shade;
   }
 
   /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it. */
@@ -315,7 +319,7 @@ export class Props {
         mesh.receiveShadows = true;
         mesh.alwaysSelectAsActiveMesh = true;
         mesh.doNotSyncBoundingInfo = true;
-        if (l <= 1 && !glows && !this.shaded(key)) {
+        if (l <= 1 && !glows && !this.own.has(key)) {
           this.shadows?.addShadowCaster(mesh, false); // reach() says into which maps
           if (/^tree_(bits|stake)/.test(slot)) this.shadows?.removeShadowCaster(mesh, false); // too small to tell
         }
@@ -477,16 +481,16 @@ export class Props {
       const top = k.lods.length - 1, size = k.prop.entry.size as number[], s = Math.hypot(p.m[0], p.m[1], p.m[2]);
       const seen = inView(dx, dz, Math.max(size[0], size[2]) * 0.6 * s);
       // things out of the picture only matter for their shadow; LOD2 has none, and LOD0 only where the finest map wants it
-      const own = this.shaded(key);
-      if (own && d < SHADE_FAR) {
-        const c = this.common(key), q = this.kinds.get(c), s = typeof q === "object" ? q.shade : (q || this.ensure(c), null);
-        if (s) {
+      const own = this.own.has(key);
+      if (own && !k.prop.entry.far && d < SHADE_FAR) {
+        const c = this.common(key), q = this.kinds.get(c), s = typeof q === "object" ? q.shade : (q || this.ensure(c), []);
+        if (s.length) {
           if (d < SHADE) (d < 25 ? aside : coarse).push([[s[0]], p]);
           coarse.push([[s[1]], p]);
         }
       }
       const form = (l: number) => (seen ? this.add(k.lods[l], p) : !own && l < 2 && (l === 1 || k.fine === 0 || top === 0) && void aside.push([k.lods[l], p]));
-      let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : 2;
+      let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
       if (k.prop.entry.near && d < k.near * 1.6) {
         k.used = now;
         if (k.close === "no" && view.speed < 20) this.approach(k);
@@ -498,7 +502,8 @@ export class Props {
         const close = k.close === "yes";
         if (close && d < n1 + slack) form(0);
         if ((!close || d > n0 - slack) && d < f1 + slack) form(1);
-        else if (d < f1) coarse.push([k.lods[1], p]);
+        else if (d < f1 && !own) coarse.push([k.lods[1], p]);
+        if (own && d < f1 + slack) (d < TREE_SHADE ? aside : coarse).push([k.shade, p]);
         if (d > f0 - slack) this.far.put(p.key, p.m);
       } else {
         form(l);
@@ -518,7 +523,7 @@ export class Props {
     for (const [l, p] of aside) this.add(l, p);
     mark("fine");
     for (const [l, p] of coarse) this.add(l, p);
-    for (const k of this.kinds.values()) if (typeof k === "object") { k.lods.forEach((l, i) => l.forEach((b) => this.reach(k, b, i))); k.shade?.forEach((b, i) => this.reach(k, b, i, true)); }
+    for (const k of this.kinds.values()) if (typeof k === "object") { k.lods.forEach((l, i) => l.forEach((b) => this.reach(k, b, i))); k.shade.forEach((b, i) => this.reach(k, b, i, true)); }
     for (const k of this.kinds.values())
       if (typeof k === "object")
         for (const b of this.every(k)) {
@@ -558,7 +563,7 @@ export class Props {
     }
     b.mesh.getBoundingInfo().reConstruct(lo, hi);
     this.live.push(b);
-    if (shade) { casterLayers.set(b.mesh, l === 0 ? [b.fine > 0, true, false, false] : [false, false, true, false]); return; }
+    if (shade) { casterLayers.set(b.mesh, l ? [false, false, true, false] : [b.fine > 0, true, k.shade.length === 1, false]); return; }
     b.mesh.alwaysSelectAsActiveMesh = b.seen > 0;
     b.mesh.isInFrustum = () => b.seen > 0;
     // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.

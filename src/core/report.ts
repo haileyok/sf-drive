@@ -1,5 +1,6 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import { troubles } from "./progress";
+import { view } from "./view";
 
 /**
  * Tells the server the page came from (tools/serve.mjs, /report) which programs this graphics card refuses and how long frames take, because neither can be
@@ -49,7 +50,7 @@ export function pace(ms: number, work: number, calm: boolean, speed: number, eng
   since += ms;
   if (since < 20000) return;
   const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
-  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext) } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], troubles: troubles.length, ...more() });
+  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext) } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
   first = false;
   times.length = works.length = 0; since = 0; fast = 0;
 }

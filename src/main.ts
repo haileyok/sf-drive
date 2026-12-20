@@ -88,7 +88,7 @@ async function start() {
   if (/[?&]ubo\b/.test(location.search)) engine.disableUniformBuffers = false;
   if (!location.search.includes("nopace")) paceUploads(engine._gl);
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
-  const fit = quality(engine, new URLSearchParams(location.search)), pace = new Pace(engine, !picture && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels);
+  const fit = quality(engine, new URLSearchParams(location.search)), share = Number(new URLSearchParams(location.search).get("share")), pace = new Pace(engine, !picture && !share && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels, picture ? 1e9 : fit.scene, share);
   if (!picture) watchPrograms(engine, fit.card);
   screen.step = "Reading the map";
   const scene = new Scene(engine);
@@ -177,6 +177,7 @@ async function start() {
   const lampMap = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => { env.lampMap = lampMap; } });
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
+  pace.use(post);
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
   if (!location.search.includes("notraffic")) await traffic.init().catch((e) => console.error("no traffic", e));
 
@@ -328,7 +329,7 @@ async function start() {
       const at = roads.nearest(camera.position.x, camera.position.z);
       $("place").textContent = at && at.dist < 25 ? at.edge.name : "";
       const s = [...times].sort((a, b) => a - b);
-      $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}  ·  ${Math.round(1000 / (s[s.length >> 1] || 1))} fps at ${engine.getRenderWidth()} × ${engine.getRenderHeight()}`;
+      $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}  ·  ${Math.round(1000 / (s[s.length >> 1] || 1))} fps at ${engine.getRenderWidth()} × ${engine.getRenderHeight()}${sight.share < 1 ? ` from ${Math.round(engine.getRenderWidth() * sight.share)} × ${Math.round(engine.getRenderHeight() * sight.share)}` : ""}`;
       window.__stats = {
         fps: Math.round(engine.getFps()), msMedian: +(s[s.length >> 1] ?? 0).toFixed(1), ms95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(1),
         draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, activeMeshes: scene.getActiveMeshes().length,

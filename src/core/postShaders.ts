@@ -125,6 +125,7 @@ export const TAA = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
 uniform vec3 moved; uniform float blend; uniform float settle;
+uniform vec4 full;   // the finished picture's width and height, and 1 / them: it may be larger than the scene (size)
 ${TREE_MOTION_GLSL}${MOVER_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
@@ -144,16 +145,21 @@ vec3 bicubic(vec2 uv) {
   return max(s.rgb / s.a, 0.0);
 }
 void main() {
-  vec2 off = jitter * 0.5 * size.xy; // this frame's samples sit here, in pixels
-  vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9);
-  float ws = 0.0, near = 0.0; ivec2 at = ivec2(0);
+  // The scene's pixels around this one of the finished picture; "here": from its middle to the spot the nearest of them has looked at.
+  // In whole numbers: as vUV * size every second column came out wrong beyond 1024, where numbers of 16 bits have no halves left.
+  ivec2 few = ivec2(size.xy + 0.5), many = ivec2(full.xy + 0.5) * 2, last0 = few - 1, p2 = (ivec2(gl_FragCoord.xy) * 2 + 1) * few, i0 = p2 / many;
+  vec2 here = 0.5 - vec2(p2 - i0 * many) / vec2(many) - jitter * 0.5 * size.xy;
+  float dense = full.x * full.y * size.z * size.w;                          // pixels of the picture per pixel of the scene
+  vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0), sharp = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9);
+  float ws = 0.0, vs = 1e-5, near = 0.0; ivec2 at = ivec2(0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 o = vec2(float(i), float(j)), uv = vUV + o * size.zw;
-    vec3 c = toY(squash(texture2D(sceneMap, uv).rgb));
-    float dep = texture2D(depthMap, uv).r; if (dep > near) { near = dep; at = ivec2(i, j); }
+    ivec2 t = clamp(i0 + ivec2(i, j), ivec2(0), last0);
+    vec3 c = toY(squash(texelFetch(sceneMap, t, 0).rgb));
+    float dep = texelFetch(depthMap, t, 0).r; if (dep > near) { near = dep; at = t; }
     m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c);
-    vec2 q = o - off; float w = exp(-2.3 * dot(q, q));
+    vec2 q = vec2(float(i), float(j)) + here; float d2 = dot(q, q), w = exp(-2.3 * d2), v = exp(-2.3 * dense * d2);
     sum += c * w; ws += w;
+    sharp += c * v; vs += v;
   }
   vec3 cur = sum / ws;
   if (blend > 0.99) { gl_FragColor = vec4(unsquash(max(toRgb(cur), 0.0)), near <= 1e-6 ? 60000.0 : clamp(toZ(near), 0.01, 60000.0)); return; }
@@ -161,7 +167,7 @@ void main() {
   vec2 ndc = vUV * 2.0 - 1.0;
   vec4 far = invRotProj * vec4(ndc, proj.z + proj.w, 1.0); // a point one metre deep
   vec3 ray = far.xyz / far.w;
-  float mark = texelFetch(sceneMap, ivec2(gl_FragCoord.xy) + at, 0).a; int mover = moverId(mark);
+  float mark = texelFetch(sceneMap, at, 0).a; int mover = moverId(mark);
   vec3 last = near <= 1e-6 ? ray * 50000.0 : ray * toZ(near) + moved;
   if (mover > 0) {                                                 // a car or a person: where was this point of it?
     vec4 p = vec4(ray * toZ(near), 1.0);
@@ -169,7 +175,7 @@ void main() {
   }
   vec4 old = prevRotProj * vec4(last, 1.0);
   vec2 was = old.xy / old.w * 0.5 + 0.5;
-  if (mover == 0) was -= unpackMotion(mark).xy * size.zw;           // leaves in the wind
+  if (mover == 0) was -= unpackMotion(mark).xy * full.zw;           // leaves in the wind
   float a = blend;
   if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
   // What was there in the last frame: alpha holds its distance, below 0 where it was something that moves.
@@ -185,14 +191,14 @@ void main() {
   if (mover == 0 && old.w > 0.0) {
     float front = max(max(abs(past.x), abs(past.y)), max(abs(past.z), abs(past.w)));
     if (front < old.w * 0.92 - 0.1) {
-      float passed = length(moved) * 0.5 * proj.x * size.x * (1.0 / max(front, 0.1) - 1.0 / old.w);
+      float passed = length(moved) * 0.5 * proj.x * full.x * (1.0 / max(front, 0.1) - 1.0 / old.w);
       a = max(a, smoothstep(0.8, 3.0, passed));
     }
   }
   vec3 h = toY(squash(bicubic(was)));
   m1 /= 9.0;
   vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
-  float speed = length((was - vUV) * size.xy);
+  float speed = length((was - vUV) * full.xy);
   vec3 ext = sd * mix(1.9, 1.1, clamp(speed * 0.2, 0.0, 1.0)) + 0.002;
   vec3 c0 = max(m1 - ext, lo - 0.002), c1 = min(m1 + ext, hi + 0.002);
   // pull the old colour towards the middle of what's here now, not just to the nearest limit
@@ -201,6 +207,9 @@ void main() {
   if (k > 1.0) h = mid + d / k;
   // in motion old frames are gone after a tenth of a second, however few there are in a second
   a = max(a, settle * clamp(speed * 0.5, 0.0, 1.0));
+  // Larger than the scene: only a sample close to this very pixel says much about it, and counts for that much. What has no past takes the soft look.
+  float soft = smoothstep(0.12, 0.6, a), trust = clamp(vs * 2.3 * dense / 3.14159, 0.0, 1.6);
+  cur = mix(sharp / vs, cur, soft); a = min(1.0, a * mix(trust, 1.0, soft));
   float z = near <= 1e-6 ? 60000.0 : clamp(toZ(near), 0.01, 60000.0);
   gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? -z : z);
 }`;

@@ -35,9 +35,11 @@ const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "ta
 const MOST = 220, BEAMS = 20;
 /** Up to here a car is drawn with its close-up model, metres. */
 const CLOSE = 24;
+/** From where on the forms after LOD1 stand in: the middle one of four (3,000 triangles, dark panes, wheels as part of the body; later for a bus with its large panes), the last one. */
+const MIDDLE = 45, MIDDLE_BUS = 90, LAST = 120, LAST_OF_THREE = 95;
 
 interface Batch { mesh: Mesh; lamp: Lamp | null; m: Float32Array; paint: Float32Array | null; glow: Float32Array | null; id: Float32Array; n: number }
-/** `far`, `close`: the file with LOD1 and 2, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
+/** `far`, `close`: the file with LOD1 and coarser, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
 interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Batch, Batch] | null; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
 type Fetched = "no" | "loading" | "yes";
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
@@ -103,7 +105,7 @@ export class Traffic {
   }
 
   private manifest: Manifest = { kinds: {} };
-  /** Gets one file: "far" has LOD1 and 2 of this body and of all others in the same file, "near" LOD0. A body in a single file has all of them in "far". */
+  /** Gets one file: "far" has LOD1 and coarser of this body and of all others in the same file, "near" LOD0. A body in a single file has all of them in "far". */
   private async fetch(body: Body, part: "far" | "near"): Promise<void> {
     const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && kinds[b.key].glb === kinds[body.key].glb);
     for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
@@ -122,9 +124,9 @@ export class Traffic {
   /** Two meshes for the shadow of a body with its wheels: the finer one for the two sharpest maps, the coarse one for the third (shade.ts). */
   private shade(b: Body): void {
     if (!this.shadows || b.shade || b.lods.length < 3) return;
-    const parts = (l: number) => b.lods[l].map(({ mesh }) => ({ mesh })), wheels = (b.wheels?.[1] ?? []).flatMap(({ mesh }) => b.hubs.map((at) => ({ mesh, at })));
-    b.shade = [[...parts(1), ...wheels], parts(2)].map((p, i): Batch => {
-      const mesh = shadeMesh(this.scene, `shade ${b.key}.l${i + 1}`, p, i ? 0.03 : 0), m = new Float32Array(MOST * 16);
+    const top = b.lods.length - 1, parts = (l: number) => b.lods[l].map(({ mesh }) => ({ mesh })), wheels = (top > 2 ? [] : b.wheels?.[1] ?? []).flatMap(({ mesh }) => b.hubs.map((at) => ({ mesh, at })));
+    b.shade = [[...parts(top - 1), ...wheels], parts(top)].map((p, i): Batch => {
+      const mesh = shadeMesh(this.scene, `shade ${b.key}.l${top - 1 + i}`, p, i ? 0.03 : top > 2 ? 0.01 : 0), m = new Float32Array(MOST * 16);
       mesh.thinInstanceSetBuffer("matrix", m, 16, false);
       mesh.thinInstanceCount = 0;
       (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty();
@@ -153,7 +155,7 @@ export class Traffic {
       body.used = now;
       if (body.close === "no" && view.speed < 20) void this.fetch(body, "near");
     }
-    return [body, d < CLOSE && body.close === "yes" ? 0 : d < 95 ? 1 : 2];
+    return [body, d < CLOSE && body.close === "yes" ? 0 : body.lods.length < 4 ? (d < LAST_OF_THREE ? 1 : 2) : d < (body.group === "bus" ? MIDDLE_BUS : MIDDLE) ? 1 : d < LAST ? 2 : 3];
   }
 
   private batches(meshes: Mesh[]): Batch[] {
