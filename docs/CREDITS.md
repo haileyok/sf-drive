@@ -28,6 +28,9 @@
 | The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
 | The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
 | The girl's walking and running: clips 39_01, 39_12, 35_17, 35_19 and 16_46 of the CMU Graphics Lab Motion Capture Database in the BVH conversion by B. Hahne, cut to single cycles and laid on our skeleton. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
+| People on the streets: bodies, faces, hands and bone weights from the base mesh and shape targets of MakeHuman, as packed in MPFB 2.0.18 (only its assets, none of its code), reshaped | makehumancommunity.org, github.com/makehumancommunity/mpfb2 | CC0 (assets) |
+| People on the streets, how they walk: clips 16_58 and 35_01 of the CMU Graphics Lab Motion Capture Database (see the girl's walking for source and thanks) | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
+| People on the streets, how they stand: clips of the 100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura ("Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases", 2022), cut, closed to loops and laid on our skeletons | zenodo.org/records/8127870 | CC BY 4.0 |
 
 ## Notices
 
