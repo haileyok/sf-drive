@@ -498,6 +498,7 @@ export class Props {
               if (b.glow) b.mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
               if (b.sign) b.mesh.thinInstanceSetBuffer("sign", b.sign, 4, false);
               (b.mesh as unknown as { __cap?: number }).__cap = b.matrix.length;
+              if (have === undefined) (b.mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty(); // see traffic.ts
             } else {
               b.mesh.thinInstancePartialBufferUpdate("matrix", b.matrix.subarray(0, b.n * 16), 0);
               if (b.color) b.mesh.thinInstancePartialBufferUpdate("color", b.color.subarray(0, b.n * 4), 0);

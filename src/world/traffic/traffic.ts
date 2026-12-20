@@ -159,6 +159,8 @@ export class Traffic {
       if (b.glow) mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
       mesh.thinInstanceSetBuffer("mover", b.id, 1, false);
       mesh.thinInstanceCount = 0;
+      // The picture may have asked for its shader before it had a paint of its own per car; without this they'd all stay white.
+      (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty();
       return b;
     });
   }
@@ -225,6 +227,7 @@ export class Traffic {
           b.mesh.setEnabled(b.n > 0);
           b.mesh.thinInstanceCount = b.n;
           if (!b.n) continue;
+          this.bounds(b, 1 + body.length * 0.6);
           b.mesh.thinInstancePartialBufferUpdate("matrix", b.m.subarray(0, b.n * 16), 0);
           if (b.paint) b.mesh.thinInstancePartialBufferUpdate("color", b.paint.subarray(0, b.n * 4), 0);
           if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
@@ -240,6 +243,19 @@ export class Traffic {
       l.intensity = 9 * night;
     });
   }
+
+  /** Where the instances stand. Without it they'd all count as standing at the middle of the map, and no shadow map would ask for them. */
+  private bounds(b: Batch, r: number): void {
+    const lo = this.lo.setAll(1e9), hi = this.hi.setAll(-1e9);
+    for (let i = 0; i < b.n; i++) {
+      const o = i * 16 + 12, x = b.m[o], y = b.m[o + 1], z = b.m[o + 2];
+      lo.minimizeInPlaceFromFloats(x - r, y - 1, z - r);
+      hi.maximizeInPlaceFromFloats(x + r, y + 4, z + r);
+    }
+    b.mesh.getBoundingInfo().reConstruct(lo, hi);
+  }
+  private readonly lo = new Vector3();
+  private readonly hi = new Vector3();
 
   private paint(tint: number): number {
     let k = (tint / 16777216) * SUM, i = 0;
