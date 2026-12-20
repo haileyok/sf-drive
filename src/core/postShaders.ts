@@ -205,7 +205,7 @@ void main() {
 export const TAA = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
-uniform vec3 moved; uniform float blend; uniform float settle;
+uniform vec3 moved; uniform float blend; uniform float settle; uniform float crowd;
 uniform vec4 full;   // the finished picture's width and height, and 1 / them: it may be larger than the scene (size)
 ${TREE_MOTION_GLSL}${MOVER_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
@@ -252,7 +252,8 @@ void main() {
   vec3 ray = far.xyz / far.w;
   float mark = texelFetch(sceneMap, at, 0).a; int mover = moverId(mark);
   vec3 last = near <= 1e-6 ? ray * 50000.0 : ray * toZ(near) + moved;
-  if (mover > 0) {                                                 // a car or a person: where was this point of it?
+  if (mover >= 1024) last.xz -= crowdSpeed(mark) * crowd;          // somebody in the crowd, who has walked for that many seconds since
+  else if (mover > 0) {                                            // a car, or a person of their own: where was this point of it?
     vec4 p = vec4(ray * toZ(near), 1.0);
     last = vec3(dot(texelFetch(moverMap, ivec2(mover, 0), 0), p), dot(texelFetch(moverMap, ivec2(mover, 1), 0), p), dot(texelFetch(moverMap, ivec2(mover, 2), 0), p));
   }

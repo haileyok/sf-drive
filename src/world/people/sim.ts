@@ -1,0 +1,360 @@
+import { SIDEWALK, type Net, type Spot } from "./net";
+
+/**
+ * People on foot around the viewer: they walk along the kerbs, keep to the right, step aside for each other, wait for the light and for cars, stand about
+ * and talk. No Babylon and no page here: it runs in a worker, ten steps a second, and in Node for tests.
+ */
+export const STEP = 0.1;
+/** numbers per person in what the card gets, see `write` */
+export const SIZE = 20;
+
+/** What the sim has to know of a look: people.json. */
+export interface Look { share: number; tall: [number, number]; kind: string[]; stride: number; walk: Clip; stands: Clip[]; pace: number; choices: number[] }
+export interface Clip { first: number; moments: number; seconds: number }
+
+const WALKS = 0, WAITS = 1, STANDS = 2;
+export interface Person {
+  id: number; look: number; tall: number; colours: number; pace: number; bold: number; keep: number;
+  /** what they do; the edge they are on, which way (1 or -1), the place ahead they walk to: distance along the edge, step to the left of it */
+  does: number; e: number; dir: number; s: number; off: number;
+  next: number; x: number; y: number; z: number; yaw: number; v: number; grade: number;
+  /** a step ago */
+  x0: number; y0: number; z0: number; yaw0: number;
+  walk: number; walk0: number; stand: number; stand0: number; mix: number; mix0: number; clip: number;
+  /** where they'd like to end up, as a direction */
+  aim: number; since: number; until: number; face: number; waitAt: number;
+  /** goes with: keeps beside that person, 1 left, -1 right */
+  friend: Person | null; side: number;
+  lat: number; flee: number; /** seconds they have been held up; below 0: they squeeze past */ held: number;
+}
+export interface Cars { n: number; /** x, z, speed to x, speed to z, half length for each */ data: Float32Array }
+
+export interface World { hour: number; /** the clock of the traffic lights */ lights: number; x: number; y: number; z: number; /** the way the eye looks, and the cosine of half the angle it sees */ dx: number; dz: number; wide: number; cars: Cars; /** somebody else on foot (the player) */ other: { x: number; z: number; vx: number; vz: number } | null }
+
+const near = (a: number) => { a %= 6.283185307; return a > Math.PI ? a - 6.283185307 : a < -Math.PI ? a + 6.283185307 : a; };
+const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d = Math.min(d, 24 - d) / w; return Math.exp(-d * d); };
+/** Metres around the eye in which there are people, and out of sight of which they come and go. */
+export const FAR = 170, SOON = 75;
+const CELL = 2.5;
+
+/** How many people are out at an hour, 0 .. 1: before shops, before offices, at home. */
+export const shopping = (h: number) => Math.min(1, bell(h, 13, 3.2) + 0.9 * bell(h, 18.2, 2.4) + 0.22 * bell(h, 22, 2) + 0.012);
+export const working = (h: number) => Math.min(1, 0.95 * bell(h, 8.6, 1) + 0.95 * bell(h, 12.6, 1.3) + bell(h, 17.4, 1.2) + 0.3 * bell(h, 14, 4) + 0.008);
+export const living = (h: number) => Math.min(1, 0.6 * bell(h, 8, 1.6) + 0.55 * bell(h, 13, 4) + bell(h, 18, 2.2) + 0.2 * bell(h, 21.5, 1.6) + 0.015);
+
+export class Sim {
+  readonly people: Person[] = [];
+  time = 0;
+  /** for tests: what went on */
+  readonly told = { red: 0, crossings: 0, bumps: 0, stuck: 0 };
+  private ids = 0;
+  private seed = 7;
+  private readonly cells = new Map<number, Person[]>();
+  private readonly p: Spot = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
+  private readonly q: Spot = { x: 0, y: 0, z: 0, dx: 0, dz: 0, lo: 0, hi: 0, tilt: 0 };
+
+  constructor(readonly net: Net, readonly looks: Look[], readonly most = 260) {}
+
+  rnd(): number { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
+
+  /** People on 100 m of an edge at this hour. */
+  rate(e: number, h: number): number {
+    if (this.net.kind[e] !== SIDEWALK) return 0;
+    const s = this.net.shops[e] / 255, d = this.net.desks[e] / 255;
+    return 15 * s * s * shopping(h) + 5 * s * shopping(h) + 26 * d * working(h) + 1.1 * living(h);
+  }
+
+  private sees(w: World, x: number, z: number, r: number): boolean {
+    const X = x - w.x, Z = z - w.z, d = Math.hypot(X, Z);
+    return d < r && (d < 4 || (X * w.dx + Z * w.dz) / d > w.wide);
+  }
+
+  /** People come and go where nobody looks, so that as many are about as belong here at this hour. */
+  private populate(w: World, first: boolean): void {
+    const n = this.net, seen = new Set<number>();
+    let want = 0;
+    const edges: number[] = [], upTo: number[] = [];
+    for (let a = -6; a <= 6; a++) for (let b = -6; b <= 6; b++)
+      for (const e of n.near(w.x + a * 32, w.z + b * 32)) {
+        if (n.kind[e] !== SIDEWALK || seen.has(e)) continue;
+        seen.add(e);
+        const m = n.first[e] + (n.n[e] >> 1), d = Math.hypot(n.x[m] - w.x, n.z[m] - w.z);
+        if (d > FAR + n.len[e] / 2) continue;
+        want += (n.len[e] / 100) * this.rate(e, w.hour) * Math.min(1, FAR / Math.max(1, d)); edges.push(e); upTo.push(want);
+      }
+    const full = want, all = Math.min(this.most, Math.round(want));
+    for (let i = this.people.length - 1; i >= 0; i--) {
+      const p = this.people[i], d = Math.hypot(p.x - w.x, p.z - w.z), over = this.people.length > all * 1.15;
+      if (d > FAR + 40 || ((over || this.time - p.since > 400) && d > SOON && !this.sees(w, p.x, p.z, FAR)) || p.y < -900) this.drop(i);
+    }
+    if (!edges.length) return;
+    for (let tries = first ? all * 5 : 14; tries > 0 && this.people.length < all; tries--) {
+      const r = this.rnd() * full;
+      let lo = 0, hi = edges.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (upTo[m] < r) lo = m + 1; else hi = m; }
+      const e = edges[lo], s = this.rnd() * n.len[e], o = n.spot(e, s, this.p), d = Math.hypot(o.x - w.x, o.z - w.z);
+      if (d > FAR || (!first && (d < SOON * 0.6 || this.sees(w, o.x, o.z, 150))) || (first && d < 3)) continue;
+      if (o.lo + o.hi < 0.1 && this.rnd() < 0.7) continue;
+      const p = this.come(e, s, w.hour);
+      if (this.rnd() < 0.16 && n.shops[e] > 40) this.settle(p, 30 + this.rnd() * 160, true);
+      else if (this.rnd() < 0.24 && this.people.length < all) { const f = this.come(e, s, w.hour); f.friend = p; f.side = this.rnd() < 0.5 ? 1 : -1; f.pace = p.pace = Math.min(f.pace, p.pace) * 0.93; f.dir = p.dir; f.x += 0.6; this.keepStill(f); }
+    }
+  }
+
+  private pick(hour: number): number {
+    const L = this.looks, night = hour > 20.5 || hour < 5.5, desk = hour > 7 && hour < 18.5;
+    const like = (l: Look) => l.share * (l.kind.includes("night") ? (night ? 3 : 0.4) : l.kind.includes("office") ? (desk ? 1.6 : 0.35) : l.kind.includes("old") ? (night ? 0.1 : 0.7) : 1);
+    let sum = 0;
+    for (const l of L) sum += like(l);
+    let r = this.rnd() * sum;
+    for (let i = 0; i < L.length; i++) if ((r -= like(L[i])) < 0) return i;
+    return 0;
+  }
+
+  private come(e: number, s: number, hour: number): Person {
+    const look = this.pick(hour), l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
+    let colours = 0, k = 1;
+    for (const c of l.choices) { colours += Math.floor(this.rnd() * c) * k; k *= 8; }
+    const p: Person = {
+      id: this.ids++, look, tall, colours, pace: l.pace * (0.88 + 0.26 * this.rnd()), bold: this.rnd(), keep: 0.08 + 0.5 * this.rnd(), does: WALKS, e, dir, s, off: 0, next: -1,
+      x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, x0: 0, y0: 0, z0: 0, yaw0: 0, walk: this.rnd() * l.walk.moments, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1,
+      clip: Math.floor(this.rnd() * l.stands.length), aim: 0, since: this.time, until: 0, face: NaN, waitAt: 0, friend: null, side: 1, lat: 0, flee: 0, held: 0,
+    };
+    p.stand = this.rnd() * l.stands[p.clip].moments;
+    const o = this.net.spot(e, s, this.p);
+    p.off = this.wish(p, o); p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = Math.atan2(o.dx * dir, o.dz * dir); p.aim = p.yaw + (this.rnd() - 0.5) * 1.2; p.v = p.pace;
+    this.keepStill(p);
+    this.people.push(p);
+    return p;
+  }
+  private keepStill(p: Person): void { p.x0 = p.x; p.y0 = p.y; p.z0 = p.z; p.yaw0 = p.yaw; p.walk0 = p.walk; p.stand0 = p.stand; p.mix0 = p.mix; }
+
+  private drop(i: number): void {
+    const p = this.people[i];
+    for (const q of this.people) if (q.friend === p) q.friend = null;
+    this.people[i] = this.people[this.people.length - 1]; this.people.pop();
+  }
+
+  /** Where across the free width this person likes to walk: on the right, some more, some less. */
+  private wish(p: Person, o: Spot): number {
+    const w = o.lo + o.hi, q = p.dir > 0 ? p.keep : 1 - p.keep;            // the right of the line is where `lo` is
+    return w > 4 ? (p.dir > 0 ? -o.lo + 0.3 + (3.4 * p.keep) : -o.lo + 0.3 + 3.4 * (1 - p.keep)) : -o.lo + w * q;
+  }
+
+  /** Somebody stops where they are and stands for a while: beside the wall, out of the others' way. */
+  private settle(p: Person, secs: number, now: boolean): void {
+    const o = this.net.spot(p.e, p.s, this.p), wall = Math.min(o.hi, 3.5);
+    p.does = STANDS; p.until = this.time + secs; p.off = wall; p.waitAt = p.s;
+    p.face = Math.atan2(o.dz, -o.dx) + Math.PI + (this.rnd() - 0.5) * 1.3;               // out to the street, more or less
+    if (now) { p.x = o.x - o.dz * wall; p.z = o.z + o.dx * wall; p.y = o.y + o.tilt * wall; p.yaw = p.face; p.v = 0; p.mix = 0; this.keepStill(p); }
+  }
+
+  /** The way on at the end of an edge. */
+  private choose(p: Person, hour: number): number {
+    const n = this.net, node = p.dir > 0 ? n.b[p.e] : n.a[p.e], o = this.q;
+    n.spot(p.e, p.dir > 0 ? n.len[p.e] : 0, o);
+    const cx = o.dx * p.dir, cz = o.dz * p.dir;
+    let best = -1, top = -1e9;
+    for (let i = n.from[node]; i < n.from[node + 1]; i++) {
+      const e = n.around[i];
+      if (e === p.e) continue;
+      const out = n.a[e] === node, l = n.len[e], s = n.spot(e, out ? Math.min(6, l * 0.5) : l - Math.min(6, l * 0.5), this.q), sg = out ? 1 : -1, X = s.dx * sg, Z = s.dz * sg;
+      let v = 1.4 * (X * Math.sin(p.aim) + Z * Math.cos(p.aim)) + 0.7 * (X * cx + Z * cz) + 1.1 * this.rnd();
+      if (n.kind[e] !== SIDEWALK) v += n.kind[p.e] !== SIDEWALK ? -0.9 : 0.15; else v += Math.min(1.2, this.rate(e, hour) / 14);
+      if (v > top) { top = v; best = e; }
+    }
+    return best;
+  }
+
+  /** May somebody step off the kerb? */
+  private may(p: Person, e: number, w: World, secs: number): boolean {
+    const n = this.net, g = n.green(e, w.lights), need = secs / (p.pace * 1.15);
+    if (n.light[e] >= 0) {
+      if (g > 11 || (g > need && p.bold > 0.75)) return true;
+      if (g > 0 || p.bold < 0.9) return false;                              // the hand; a few go when nothing comes
+    }
+    // no light: look left and right
+    const f = n.first[e], l = f + n.n[e] - 1, ax = n.x[f], az = n.z[f], X = n.x[l] - ax, Z = n.z[l] - az, L = Math.hypot(X, Z) || 1, dx = X / L, dz = Z / L, wait = this.time - p.until;
+    const gap = n.light[e] >= 0 ? need + 2 : wait > 5 ? 2.2 : Math.min(need, 5) + 0.6;
+    for (let i = 0; i < w.cars.n; i++) {
+      const o = i * 5, D = w.cars.data, x = D[o] - ax, z = D[o + 1] - az, vx = D[o + 2], vz = D[o + 3], v = Math.hypot(vx, vz);
+      const along = x * dx + z * dz, off = x * -dz + z * dx, to = vx * -dz + vz * dx;               // how far from the crossing's line, how fast towards it
+      if (v < 0.6) { if (Math.abs(off) < D[o + 4] + 0.6 && along > 0 && along < L) return false; continue; }
+      if (along + (vx * dx + vz * dz) * 2 < -3 || along > L + 3 || off * to > 0 && Math.abs(off) > D[o + 4] + 1) continue;
+      if ((Math.abs(off) - D[o + 4]) / Math.max(0.5, Math.abs(to)) < gap) return false;
+    }
+    if (n.light[e] >= 0) this.told.red++;
+    return true;
+  }
+
+  private key(x: number, z: number): number { return (Math.floor(x / CELL) + 4096) * 8192 + Math.floor(z / CELL) + 4096; }
+
+  step(w: World, first = false): void {
+    this.time += STEP;
+    this.populate(w, first);
+    this.cells.clear();
+    for (const p of this.people) { this.keepStill(p); const k = this.key(p.x, p.z), c = this.cells.get(k); if (c) c.push(p); else this.cells.set(k, [p]); }
+    for (const p of this.people) this.move(p, w);
+  }
+
+  private move(p: Person, w: World): void {
+    const n = this.net, l = this.looks[p.look];
+    let tx: number, tz: number, want = p.pace, stop = false;
+    const f = p.friend;
+    if (f && f.does !== STANDS) {
+      // beside the friend where there is room, behind where there isn't
+      const o = n.spot(f.e, clamp(n.nearest(f.e, f.x, f.z, f.s, 4), 0, n.len[f.e]), this.p), room = o.lo + o.hi > 0.75, sx = Math.cos(f.yaw), sz = -Math.sin(f.yaw), k = room ? 0.62 * p.side : 0, b = room ? 0.05 : -0.85;
+      tx = f.x + sx * k + Math.sin(f.yaw) * b; tz = f.z + sz * k + Math.cos(f.yaw) * b;
+      const X = tx - p.x, Z = tz - p.z, d = Math.hypot(X, Z), ahead = X * Math.sin(f.yaw) + Z * Math.cos(f.yaw);
+      p.e = f.e; p.dir = f.dir; p.s = f.s; p.off = f.off; p.does = f.does; p.waitAt = f.waitAt;
+      want = clamp(f.v + ahead * 1.3, 0, 2.4);
+      if (d > 14) p.friend = null;
+      tx += Math.sin(f.yaw) * 0.9; tz += Math.cos(f.yaw) * 0.9;
+      if (f.v < 0.15 && d < 0.35) stop = true; else if (f.v < 0.15) { tx = p.x + X; tz = p.z + Z; want = Math.min(0.9, d * 1.6); }
+      if (stop) p.face = Math.atan2(f.x - p.x, f.z - p.z) * 0.6 + f.yaw * 0.4;
+    } else {
+      if (f && f.does === STANDS) p.friend = null;
+      if (p.does === STANDS) {
+        const o = n.spot(p.e, p.waitAt, this.p); tx = o.x - o.dz * p.off; tz = o.z + o.dx * p.off;
+        const d = Math.hypot(tx - p.x, tz - p.z);
+        if (d < 0.2) stop = true; else want = Math.min(want, 0.3 + d);
+        if (this.time > p.until) { p.does = WALKS; p.face = NaN; p.off = this.wish(p, o); }
+      } else {
+        // the place ahead: far enough on, across the ends of the edges
+        for (let g = 0; g < 14; g++) {
+          const o = n.spot(p.e, clamp(p.s, 0, n.len[p.e]), this.p);
+          tx = o.x - o.dz * p.off; tz = o.z + o.dx * p.off;
+          if (Math.hypot(tx - p.x, tz - p.z) > 0.95 || p.does === WAITS) break;
+          const end = p.dir > 0 ? n.len[p.e] - p.s : p.s;
+          if (n.kind[p.e] !== SIDEWALK) {
+            // on the way to the kerb: may one go over?
+            const kerb = (p.dir > 0 ? n.shops[p.e] : n.desks[p.e]) / 10, done = p.dir > 0 ? p.s : n.len[p.e] - p.s, whole = n.len[p.e];
+            if (done < kerb && done + 0.16 > kerb - 0.35 && p.next !== -2) {
+              if (!p.until) p.until = this.time;
+              if (this.may(p, p.e, w, whole - kerb)) { p.next = -2; p.until = 0; this.told.crossings++; }
+              else { p.does = WAITS; p.waitAt = p.s; break; }
+            }
+          }
+          if (end < 0.16) {
+            const e = this.choose(p, w.hour), node = p.dir > 0 ? n.b[p.e] : n.a[p.e];
+            if (e < 0) { p.dir = -p.dir; p.aim += Math.PI; p.off = this.wish(p, o); p.s += 0.15 * p.dir; continue; }
+            p.e = e; p.dir = n.a[e] === node ? 1 : -1; p.s = p.dir > 0 ? 0 : n.len[e]; p.next = -1; p.until = 0;
+            if (this.rnd() < 0.12) p.aim += (this.rnd() - 0.5) * 2.2;
+            const q = n.spot(e, p.s, this.p); p.off = clamp(p.off, -q.lo, q.hi);
+          } else p.s += 0.16 * p.dir;
+          // sideways to where one likes to walk, not into what stands ahead
+          const q = n.spot(p.e, p.s, this.p), like = clamp(this.wish(p, q), -q.lo, q.hi);
+          p.off = clamp(p.off + clamp(like - p.off, -0.05, 0.05), -q.lo, q.hi);
+        }
+        tx ??= p.x; tz ??= p.z;
+        if (p.does === WAITS) {
+          const d = Math.hypot(tx - p.x, tz - p.z);
+          if (d < 0.3) stop = true; else want = Math.min(want, 0.25 + d);
+          const kerb = (p.dir > 0 ? n.shops[p.e] : n.desks[p.e]) / 10;
+          if (this.may(p, p.e, w, n.len[p.e] - kerb)) { p.does = WALKS; p.next = -2; p.until = 0; this.told.crossings++; }
+          const o = n.spot(p.e, n.len[p.e] / 2, this.p); p.face = Math.atan2(o.dx * p.dir, o.dz * p.dir);
+        } else if (n.light[p.e] >= 0 && n.kind[p.e] !== SIDEWALK) { const g = n.green(p.e, w.lights); if (g < 6) want *= 1.3; }
+      }
+    }
+    // the others: step aside early, slow down late
+    let X = tx - p.x, Z = tz - p.z;
+    const d = Math.hypot(X, Z) || 1e-6;
+    X /= d; Z /= d;
+    let push = 0, slow = 1, hx = 0, hz = 0;
+    const cx = Math.floor(p.x / CELL), cz = Math.floor(p.z / CELL), hs = Math.sin(p.yaw), hc = Math.cos(p.yaw);
+    const meet = (x: number, z: number, vx: number, vz: number, wide: number, friend: boolean) => {
+      const rx = x - p.x, rz = z - p.z, r = Math.hypot(rx, rz);
+      if (r > 4 || r < 1e-4) return;
+      if (r < wide) { const k = (wide - r) / r; hx -= rx * k * 0.5; hz -= rz * k * 0.5; if (r < 0.3) this.told.bumps++; }
+      if (friend || stop) return;
+      const ahead = rx * hs + rz * hc, left = -rx * hc + rz * hs, close = p.v - (vx * hs + vz * hc);
+      if (ahead < 0 || ahead > 3.4) return;
+      const t = close > 0.15 ? ahead / close : 9, miss = left + (-vx * hc + vz * hs) * Math.min(t, 2.5);
+      if (t > 2.6 || Math.abs(miss) > wide + 0.18) return;
+      const k = (1 - Math.abs(miss) / (wide + 0.18)) * (1.3 - t / 2.6);
+      push += (miss > 0.04 ? 1 : miss < -0.04 ? -1 : 1) * k;                                          // to the right when they meet head on
+      if (ahead < 1.1 && Math.abs(left) < wide) slow = Math.min(slow, clamp((vx * hs + vz * hc + 0.25 + (ahead - wide) * 0.8) / Math.max(0.4, p.pace), 0.05, 1));
+    };
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const c = this.cells.get((cx + a + 4096) * 8192 + cz + b + 4096);
+      if (c) for (const q of c) if (q !== p) meet(q.x0, q.z0, Math.sin(q.yaw0) * q.v, Math.cos(q.yaw0) * q.v, 0.56, q.friend === p || p.friend === q);
+    }
+    if (w.other) meet(w.other.x, w.other.z, w.other.vx, w.other.vz, 0.6, false);
+    // a car that comes right at one: run
+    p.flee = Math.max(0, p.flee - STEP);
+    let fx = 0, fz = 0;
+    for (let i = 0; i < w.cars.n; i++) {
+      const o = i * 5, D = w.cars.data, vx = D[o + 2], vz = D[o + 3], v = Math.hypot(vx, vz), rx = p.x - D[o], rz = p.z - D[o + 1];
+      if (v < 2.5 || rx * rx + rz * rz > 900) continue;
+      const ux = vx / v, uz = vz / v, ahead = rx * ux + rz * uz - D[o + 4], side = rx * uz - rz * ux;
+      if (ahead < -1 || ahead > v * 1.15 || Math.abs(side) > 1.45) continue;
+      const k = side >= 0 ? 1 : -1; fx = uz * k; fz = -ux * k; p.flee = 0.5;
+    }
+    if (p.flee > 0 && (fx || fz)) { X = fx; Z = fz; want = 4.4; stop = false; push = 0; slow = 1; p.x += fx * 0.12; p.z += fz * 0.12; }
+    if (push) {
+      // aside within the free width; the right of one's way is -left
+      const o = n.spot(p.e, clamp(n.nearest(p.e, p.x, p.z, p.s, 3), 0, n.len[p.e]), this.p), lat = (p.x - o.x) * -o.dz + (p.z - o.z) * o.dx, room = push * p.dir > 0 ? lat + o.lo : o.hi - lat;
+      const k = clamp(push, -1, 1) * clamp(room / 0.35, 0, 1);
+      X += hc * k * 0.75; Z -= hs * k * 0.75;
+      if (Math.abs(k) < Math.abs(push) * 0.4) slow = Math.min(slow, 0.75);
+      const m = Math.hypot(X, Z) || 1; X /= m; Z /= m;
+    }
+    p.held = stop || p.v > 0.25 ? (p.held < 0 ? p.held + STEP : 0) : p.held < 0 ? p.held + STEP : p.held > 2.2 ? -1.6 : p.held + STEP;
+    if (p.held < 0) slow = Math.max(slow, 0.6);
+    const goal = stop ? 0 : want * slow, a = goal > p.v ? 1.5 : p.flee > 0 ? 9 : 2.6;
+    p.v = p.flee > 0 ? Math.max(p.v, Math.min(goal, p.v + 0.8)) : p.v + clamp(goal - p.v, -a * STEP, a * STEP);
+    // turn: quickly on the spot, in a curve while walking
+    const yaw = stop ? (Number.isNaN(p.face) ? p.yaw : p.face) : Math.atan2(X, Z), turn = near(yaw - p.yaw), rate = stop ? 1.8 : 3.4 + 1.5 * Math.abs(turn);
+    p.yaw += clamp(turn * (stop ? 0.16 : 0.42), -rate * STEP, rate * STEP);
+    if (!stop && Math.abs(turn) > 1.2) p.v = Math.min(p.v, 0.55);
+    p.x += Math.sin(p.yaw) * p.v * STEP + clamp(hx, -0.05, 0.05); p.z += Math.cos(p.yaw) * p.v * STEP + clamp(hz, -0.05, 0.05);
+    // the ground
+    const s = clamp(n.nearest(p.e, p.x, p.z, p.s, 2.5), 0, n.len[p.e]), o = n.spot(p.e, s, this.p), lat = (p.x - o.x) * -o.dz + (p.z - o.z) * o.dx, y = o.y + o.tilt * clamp(lat, -o.lo - 0.5, o.hi + 0.5);
+    p.lat = lat;
+    p.y += clamp(y - p.y, -0.09, 0.09);
+    const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
+    p.grade += (g - p.grade) * 0.35;
+    // the clips: a stride of the walk is as long as the leg allows, standing goes by the clock
+    const stride = l.stride * (p.tall / 1.72) * (0.72 + 0.28 * Math.min(1.5, p.v / l.pace));
+    p.walk += (p.v * STEP * l.walk.moments) / stride;
+    const c = l.stands[p.clip]; p.stand += (STEP * c.moments) / c.seconds;
+    p.mix += clamp(clamp((p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25, 0.25);
+    if (p.mix > 0.98 && this.rnd() < 0.02) p.clip = Math.floor(this.rnd() * l.stands.length);
+  }
+
+  /**
+   * What the card needs of everybody, sorted: into `out`, SIZE numbers each. `group` says which draw a person belongs to (or -1), `count` gets how many there are of each.
+   *   0..3 place and heading at the last step, 4..7 at this one, 8..11 moment of the walk and of the standing at both, 12 13 share of the walk at both, 14 rise of the ground, 15 size
+   *   16 the walk and 17 the standing: first row * 256 + moments, 18 look, 19 colours
+   */
+  write(out: Float32Array, groups: number, group: (p: Person) => number, count: Int32Array): number {
+    count.fill(0);
+    const P = this.people, g = new Int8Array(P.length), from = new Int32Array(groups + 1);
+    for (let i = 0; i < P.length; i++) { g[i] = group(P[i]); if (g[i] >= 0) count[g[i]]++; }
+    for (let i = 0; i < groups; i++) from[i + 1] = from[i] + count[i];
+    for (let i = 0; i < P.length; i++) {
+      if (g[i] < 0) continue;
+      const p = P[i], l = this.looks[p.look], o = from[g[i]]++ * SIZE, m = l.walk.moments, c = l.stands[p.clip], a = Math.floor(p.walk0 / m) * m, b = Math.floor(p.stand0 / c.moments) * c.moments;
+      out[o] = p.x0; out[o + 1] = p.y0; out[o + 2] = p.z0; out[o + 3] = p.yaw0;
+      out[o + 4] = p.x; out[o + 5] = p.y; out[o + 6] = p.z; out[o + 7] = p.yaw;
+      out[o + 8] = p.walk0 - a; out[o + 9] = p.walk - a; out[o + 10] = p.stand0 - b; out[o + 11] = p.stand - b;
+      out[o + 12] = p.mix0; out[o + 13] = p.mix; out[o + 14] = p.grade; out[o + 15] = p.tall;
+      out[o + 16] = l.walk.first * 256 + m; out[o + 17] = c.first * 256 + c.moments; out[o + 18] = p.look; out[o + 19] = p.colours;
+    }
+    return from[groups];
+  }
+
+  /** People who are on a roadway or about to step on it, the nearest first: x, z and speed for each, for the cars. */
+  onRoad(out: Float32Array, x: number, z: number): number {
+    const n = this.net, most = out.length / 4, list: [number, Person][] = [];
+    for (const p of this.people) if (n.kind[p.e] !== SIDEWALK && p.does === WALKS && (p.next === -2 || p.friend)) {
+      const s = p.dir > 0 ? p.s : n.len[p.e] - p.s, far = n.len[p.e] - (p.dir > 0 ? n.desks[p.e] : n.shops[p.e]) / 10;
+      if (s - 1 < far) list.push([(p.x - x) ** 2 + (p.z - z) ** 2, p]);
+    }
+    list.sort((a, b) => a[0] - b[0]);
+    const k = Math.min(most, list.length);
+    for (let i = 0; i < k; i++) { const p = list[i][1]; out[i * 4] = p.x; out[i * 4 + 1] = p.z; out[i * 4 + 2] = Math.sin(p.yaw) * p.v; out[i * 4 + 3] = Math.cos(p.yaw) * p.v; }
+    return k;
+  }
+}

@@ -29,7 +29,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
 
 ### A corner: 16 bytes, for all forms
     u16 x, y, z      place in the resting pose: -1.1 .. 1.1 m for x and z, -0.1 .. 2.1 m for y (soles on y = 0, looks to +z, x to their right)
-    u8  nx, ny       normal, octahedral
+    u8  nx, ny       normal, octahedral around y: p = (n.x, n.z) / (|n.x| + |n.y| + |n.z|); if n.y < 0: p = (1 - |p.yx|) * sign(p); byte = (p * 0.5 + 0.5) * 255
     u16 u, v         place in the look's picture (v = 0 is the picture's top row)
     u32 bones        b0 | b1 << 5 | b2 << 10 | part << 15 | w1 << 19 | w2 << 26
 
@@ -46,7 +46,8 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
                    "forms": [ null or { "file", "corner": 0, "corners", "tri": 0, "tris" },  { "corner", "corners", "tri", "tris" }, {...}, {...} ] } ] }
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
-(3 u16 each, numbers within their own form). `l0` files the same. The four `pictures` of a look are
+(3 u16 each, numbers within their own form). `l0` files the same. In a triangle (a, b, c)
+`cross(b - a, c - a)`, worked out with these numbers, points INTO the body; the other way round it is not drawn. The four `pictures` of a look are
 files of their own (WebP): `layers()` in `src/core/textures.ts` packs them on the card, the number of the look is its layer.
 `moves.bin` has no head: `bodies` x `moments` rows of 24 bones x 3 rows of 4 half floats. A corner in the resting pose, `v = (x, y, z, 1)`, goes to `(dot(row0, v), dot(row1, v), dot(row2, v))`, in metres for somebody 1.72 m tall;
 the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72 m, with the proportions of a smaller person.

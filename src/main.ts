@@ -53,6 +53,7 @@ import { Items } from "./world/items";
 import { Traffic } from "./world/traffic/traffic";
 import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
+import { Crowd, type Scenery } from "./world/people/crowd";
 import { TilePool } from "./world/tilePool";
 import { World } from "./world/world";
 
@@ -215,6 +216,9 @@ async function start() {
   // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
   const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
   if (player) part(rest, "player", streets.then(() => player.load()));
+  // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
+  const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
+  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => streets).then(() => crowd.load(who || undefined)));
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -278,7 +282,7 @@ async function start() {
   };
   const effects = () => Object.values((engine as unknown as { _compiledEffects: Record<string, Fx> })._compiledEffects);
   const times: number[] = [];
-  const there = () => ready && all && marks.settled && world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled;
+  const there = () => ready && all && marks.settled && world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled && (!crowd || crowd.settled);
   /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
   const hidden = () => settling && (picture ? !there() : screen.open && !street);
   const settle = async () => {
@@ -312,7 +316,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -322,6 +326,12 @@ async function start() {
   });
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
+  /** what the people on foot have to know, asked for when they take a step */
+  const scenery = (): Scenery => ({
+    hour: env.hours, lights: signals.time, eye: camera.position, yaw: camera.yaw, half: Math.atan(Math.tan(camera.fov / 2) * Math.max(1, engine.getRenderWidth() / engine.getRenderHeight())),
+    cars: (add) => { const s = traffic.sim; if (s) { for (const c of s.cars) add(c.x, c.z, c.heading, c.v, c.length / 2); if (s.player) add(s.player.x, s.player.z, s.player.heading, s.player.v, s.player.length / 2); } },
+    other: player?.person ?? null,
+  });
   let last = performance.now(), work = 0;
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
@@ -341,6 +351,7 @@ async function start() {
     const people = traffic.sim?.walkers;
     if (people) {
       people.length = 0;
+      if (crowd) for (const p of crowd.road) people.push(p);
       if (player?.person) people.push(player.person);
       else if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
     }
@@ -359,6 +370,7 @@ async function start() {
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
+    if (crowd) { crowd.update(dt, scenery); post.crowd = crowd.moved; }
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);

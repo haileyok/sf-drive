@@ -21,7 +21,13 @@ export const MOVER_GLSL = /* glsl */ `
 /** number of the thing (1 ..) and share of ambient light in one 16-bit float */
 float packMover(float id, float amb, float noise) { return unpackHalf2x16(0x4000u + uint(id + 0.5) * 8u + uint(clamp(amb, 0.0, 1.0) * 7.0 + noise)).x; }
 int moverId(float a) { return a < 1.75 ? 0 : int(((packHalf2x16(vec2(a, 0.0)) & 0xffffu) - 0x4000u) >> 3u); }
-float moverAmbient(float a) { return float((packHalf2x16(vec2(a, 0.0)) & 7u)) / 7.0; }`;
+float moverAmbient(float a) { uint b = packHalf2x16(vec2(a, 0.0)) & 0xffffu; return b >= 0x6000u ? float(b & 3u) / 3.0 : float(b & 7u) / 7.0; }
+/** a mover from 1024 on is somebody in the crowd: metres a second to the east and north */
+vec2 crowdSpeed(float a) { int n = int(((packHalf2x16(vec2(a, 0.0)) & 0xffffu) - 0x6000u) >> 2u); float h = float(n / 28) * 0.0981748; return vec2(sin(h), cos(h)) * float(n % 28) * 0.16; }`;
+
+/** The people of the crowd (world/people) have no numbers: their alpha says how they move. `code`: 64 directions * 28 + steps of 0.16 m/s. */
+export const CROWD_GLSL = /* glsl */ `
+float packCrowd(float code, float amb, float noise) { return unpackHalf2x16(0x6000u + uint(code + 0.5) * 4u + uint(clamp(amb, 0.0, 1.0) * 3.0 + noise)).x; }`;
 
 /** Ground after dark or in the wet: share of ambient light and roughness in one 16-bit float from 1 to 1.75 (768 steps). */
 export const GROUND_GLSL = /* glsl */ `
