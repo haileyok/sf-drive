@@ -13,20 +13,30 @@ import { LAYERS } from "./layers";
 const OX = -2944, OY = -128, OZ = -2688;
 const ATLAS = LAYERS.map((l) => l.size === 0);
 
-/** The mesh with its attributes packed, and the box around it. Everything has to lie between y = -64 and y = 384. `far`: short texture coordinates. */
-export function packHouses<M extends MeshData>(m: M, far: boolean): M & { box: number[] } {
+/** The mesh with its attributes packed, and the box around it. Everything has to lie between y = -64 and y = 384. `far`: short texture coordinates; ax, az: where the tile lies. */
+export function packHouses<M extends MeshData>(m: M, far: boolean, ax = 0, az = 0): M & { box: number[] } {
   const A = m.attributes, n = m.vertexCount, p = A.position.data, nor = A.normal.data as Int8Array, uv = A.fuv.data, dat = A.fdat.data, glass = !!A.fwin;
-  const P = new Uint16Array(n * 4), box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], S = far ? new Int16Array(n * 2) : null;
-  for (let i = 0; i < n; i++) {
-    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], X = Math.round((x - OX) * 4096), Y = Math.round((y - OY) * 2048), Z = Math.round((z - OZ) * 4096);
-    if (x < box[0]) box[0] = x; if (x > box[3]) box[3] = x;
-    if (y < box[1]) box[1] = y; if (y > box[4]) box[4] = y;
-    if (z < box[2]) box[2] = z; if (z > box[5]) box[5] = z;
-    P[i * 4] = X >> 3; P[i * 4 + 1] = Y >> 1; P[i * 4 + 2] = Z >> 3;
-    P[i * 4 + 3] = (far ? 32768 : 0) | ((X >> 19) << 9) | ((Z >> 19) << 3) | (Y >> 17);
-    nor[i * 4 + 3] = (X & 7) | ((Z & 7) << 3) | ((Y & 1) << 6);
-    if (S) { const k = !glass && ATLAS[dat[i * 4]] ? 1024 : 64; for (const c of [0, 1]) S[i * 2 + c] = Math.max(-32768, Math.min(32767, Math.round(uv[i * 2 + c] * k))); }
+  const P = new Uint16Array(n * 4), S = far ? new Int16Array(n * 2) : null, sign = far ? 32768 : 0;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  // some browsers never compile this: few steps rather than short ones
+  for (let i = 0, a = 0, b = 0; i < n; i++, a += 3, b += 4) {
+    const x = p[a] + ax, y = p[a + 1], z = p[a + 2] + az, X = ((x - OX) * 4096 + 0.5) | 0, Y = ((y - OY) * 2048 + 0.5) | 0, Z = ((z - OZ) * 4096 + 0.5) | 0;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+    P[b] = X >> 3; P[b + 1] = Y >> 1; P[b + 2] = Z >> 3;
+    P[b + 3] = sign | ((X >> 19) << 9) | ((Z >> 19) << 3) | (Y >> 17);
+    nor[b + 3] = (X & 7) | ((Z & 7) << 3) | ((Y & 1) << 6);
   }
+  if (S)
+    for (let a = 0, e = n * 2; a < e; a += 2) {
+      const k = !glass && ATLAS[dat[a * 2]] ? 1024 : 64;
+      let u = uv[a] * k + 0.5, v = uv[a + 1] * k + 0.5;
+      // or it would begin again at the other end
+      if (u > 32767 || u < -32767 || v > 32767 || v < -32767) { u = Math.max(-32767, Math.min(32767, u)); v = Math.max(-32767, Math.min(32767, v)); }
+      S[a] = Math.floor(u); S[a + 1] = Math.floor(v);
+    }
+  const box = [x0, y0, z0, x1, y1, z1];
   A.position = { data: P, size: 4, normalized: false };
   if (S) A.fuv = { data: S, size: 2, normalized: false };
   return Object.assign(m, { box });
