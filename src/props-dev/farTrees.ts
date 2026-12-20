@@ -203,18 +203,27 @@ if (farTime.w > 0.5) finalColor.a = packMotion(vec2(0.0), finalColor.a, vec2(0.5
   }
 }
 
-interface List { mesh: Mesh; matrix: Float32Array; look: Float32Array | null; n: number; held: number }
+/** `who` stands at which place: what is still there from the round before isn't written or sent again. */
+interface List { mesh: Mesh; matrix: Float32Array; look: Float32Array | null; who: (FarThing | null)[]; n: number; held: number; from: number; to: number }
 
-function put(l: List, m: ArrayLike<number>, look: number): void {
-  if (l.n * 16 >= l.matrix.length) {
+/** What doesn't change about a tree: where it stands, its row in the picture, and the blob that throws its shadow. */
+export interface FarThing { key: string; m: Float32Array; row: number; blob: Float32Array; list: List | null | undefined }
+
+function put(l: List, t: FarThing, blob: boolean): void {
+  const n = l.n++;
+  if (l.who[n] === t) return;
+  if (n >= l.who.length) {
     const g = new Float32Array(l.matrix.length * 2);
     g.set(l.matrix);
     l.matrix = g;
     if (l.look) { const h = new Float32Array(l.look.length * 2); h.set(l.look); l.look = h; }
+    for (let i = l.who.length; i > 0; i--) l.who.push(null);
   }
-  l.matrix.set(m, l.n * 16);
-  if (l.look) l.look[l.n] = look;
-  l.n++;
+  l.who[n] = t;
+  l.matrix.set(blob ? t.blob : t.m, n * 16);
+  if (l.look) l.look[n] = t.row;
+  if (n < l.from) l.from = n;
+  l.to = n;
 }
 
 export class FarTrees {
@@ -222,12 +231,13 @@ export class FarTrees {
   /** shadows: within CLOSE for the two outer maps, beyond it coarser ones for the outermost, which has one texel for half a metre or more */
   private readonly blobs: List;
   private readonly specks: List;
-  private readonly eye = new Vector3();
-  private readonly blob = new Float32Array(16);
+  private lists: List[];
+  private ex = 0;
+  private ez = 0;
   /** One kind is always drawn, if only as two triangles deep under the ground: the program that all of them share is then made while the loading
    *  screen is up, not in the middle of a drive. */
   private first: List | null = null;
-  private static readonly BURIED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -9000, 0, 1];
+  private static readonly BURIED: FarThing = { key: "", m: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -9000, 0, 1]), row: 0, blob: new Float32Array(16), list: null };
 
   constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest, private readonly shadows: CascadedShadowGenerator | null) {
     const mat = new StandardMaterial("far tree shadows", scene); // only for the shadow maps: draws nothing itself
@@ -236,6 +246,7 @@ export class FarTrees {
     mat.disableLighting = true;
     this.blobs = this.crowns(mat, 4, [false, false, true, true]); // far trees stand beyond 115 m; the finer maps end before that
     this.specks = this.crowns(mat, 2, [false, false, false, true]);
+    this.lists = [this.blobs, this.specks];
   }
 
   /** Lumpy like a crown, and a third of the light comes through: with whole balls each tree in a row stood black in the shadow of the next. */
@@ -264,7 +275,7 @@ export class FarTrees {
     mesh.doNotSyncBoundingInfo = true;
     mesh.setBoundingInfo(new BoundingInfo(new Vector3(-4000, -100, -4000), new Vector3(4000, 400, 4000)));
     mesh.setEnabled(false);
-    return { mesh, matrix: new Float32Array(16 * 64), look: look ? new Float32Array(64) : null, n: 0, held: 0 };
+    return { mesh, matrix: new Float32Array(16 * 64), look: look ? new Float32Array(64) : null, who: new Array<FarThing | null>(64).fill(null), n: 0, held: 0, from: 1e9, to: -1 };
   }
 
   /** Does this look have far pictures? Then its LOD1 ends at TREE_LODS.far(height). */
@@ -321,41 +332,49 @@ export class FarTrees {
     mesh.receiveShadows = true;
     const l = this.list(mesh, true);
     this.kinds.set(family, l);
+    this.lists.push(l);
     return l;
   }
 
+  /** A tree for `put`, made once; null if this look has no far pictures. `m` = its matrix: upright, one scale. */
+  thing(key: string, m: Float32Array): FarThing | null {
+    const f = this.manifest().kinds[key]?.far as Far | undefined;
+    if (!f) return null;
+    const [row, , , , , cx, cy, cz, rx, ry] = f, b = new Float32Array(16);
+    for (let i = 0; i < 3; i++) { b[i] = m[i] * rx; b[4 + i] = m[4 + i] * ry; b[8 + i] = m[8 + i] * rx; b[12 + i] = m[12 + i] + m[i] * cx + m[4 + i] * cy + m[8 + i] * cz; }
+    b[15] = 1;
+    return { key, m, row, blob: b, list: undefined };
+  }
+
   begin(): void {
-    for (const l of this.kinds.values()) if (l) l.n = 0;
-    this.blobs.n = this.specks.n = 0;
-    this.eye.copyFrom(this.scene.activeCamera!.globalPosition);
+    for (const l of this.lists) { l.n = 0; l.from = 1e9; l.to = -1; }
+    const at = this.scene.activeCamera!.globalPosition;
+    this.ex = at.x;
+    this.ez = at.z;
     if (this.first) return;
     for (const [key, e] of Object.entries(this.manifest().kinds)) if (e.far && (this.first = this.kind(key))) break;
   }
 
-  /** `m` = the tree's matrix: upright, one scale */
-  put(key: string, m: Float32Array): void {
-    const l = this.kind(key);
-    if (!l) return;
-    const f = this.manifest().kinds[key].far as Far, [row, , , , , cx, cy, cz, rx, ry] = f, b = this.blob;
-    put(l, m, row);
-    for (let i = 0; i < 3; i++) { b[i] = m[i] * rx; b[4 + i] = m[4 + i] * ry; b[8 + i] = m[8 + i] * rx; b[12 + i] = m[12 + i] + m[i] * cx + m[4 + i] * cy + m[8 + i] * cz; }
-    b[15] = 1;
-    put(Math.hypot(m[12] - this.eye.x, m[14] - this.eye.z) < CLOSE ? this.blobs : this.specks, b, 0);
+  put(t: FarThing): void {
+    if (t.list === undefined) t.list = this.kind(t.key);
+    if (!t.list) return;
+    put(t.list, t, false);
+    const x = t.m[12] - this.ex, z = t.m[14] - this.ez;
+    put(x * x + z * z < CLOSE * CLOSE ? this.blobs : this.specks, t, true);
   }
 
   end(): void {
-    if (this.first && !this.first.n) put(this.first, FarTrees.BURIED, 0);
-    for (const l of [...this.kinds.values(), this.blobs, this.specks]) {
-      if (!l) continue;
+    if (this.first && !this.first.n) put(this.first, FarTrees.BURIED, false);
+    for (const l of this.lists) {
       if (l.mesh.isEnabled(false) !== l.n > 0) l.mesh.setEnabled(l.n > 0);
       if (!l.n) continue;
       if (l.held !== l.matrix.length) {
         l.mesh.thinInstanceSetBuffer("matrix", l.matrix, 16, false);
         if (l.look) l.mesh.thinInstanceSetBuffer("farLook", l.look, 1, false);
         l.held = l.matrix.length;
-      } else {
-        l.mesh.thinInstancePartialBufferUpdate("matrix", l.matrix.subarray(0, l.n * 16), 0);
-        if (l.look) l.mesh.thinInstancePartialBufferUpdate("farLook", l.look.subarray(0, l.n), 0);
+      } else if (l.to >= l.from) {
+        l.mesh.thinInstancePartialBufferUpdate("matrix", l.matrix.subarray(l.from * 16, (l.to + 1) * 16), l.from * 16);
+        if (l.look) l.mesh.thinInstancePartialBufferUpdate("farLook", l.look.subarray(l.from, l.to + 1), l.from);
       }
       l.mesh.thinInstanceCount = l.n;
     }
