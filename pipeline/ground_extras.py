@@ -5,6 +5,8 @@ leaves where the map has steps, and the water of pools and reservoirs above the 
                                # `stairs_rail` to public/data/markings/{id}.sfm; run again, it replaces its own
 
 The treads follow the ground they lie on: each is level, at most one rise above it, and where the hill is flatter they get longer, up to a landing.
+They begin and end where the ground climbs, not on the level pavement before it, and never lie in a roadway; where they run along an edge, the side
+goes down to the ground below as a wall.
 """
 from __future__ import annotations
 
@@ -13,6 +15,8 @@ from collections import defaultdict
 
 import numpy as np
 import shapely
+from scipy.ndimage import minimum_filter1d
+from shapely.ops import substring
 
 import sfm
 from common import CORE, OUT, TILE, WORK
@@ -20,8 +24,11 @@ from ground_curbs import buildings
 from ground_height import ground_y
 from ground_io import tile_file
 from ground_osm import load
+from heightfield import X0, Z0
 
 RISE, CHEEK, STEP = 0.165, 0.16, 0.05
+FOOT, LEAN = 7.4, 0.14                 # the tallest side in metres; ground flatter than this at either end of a line is a path, not stairs
+DRIVE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"}
 MADE = {"dirt", "ground", "wood", "gravel", "earth", "unpaved", "woodchips"}
 
 
@@ -82,6 +89,14 @@ def stairs(line, t, tread, wall, rail):
     if f is None:
         return 0
     s, p, left, y = f
+    m = min(int(1.0 / STEP), len(s) - 1)
+    up = np.flatnonzero(y[m:] - y[:-m] > LEAN * m * STEP)
+    if not len(up):
+        return 0
+    a, b = up[0], up[-1] + m + 1
+    s, p, left, y = s[a:b] - s[a], p[a:b], left[a:b], y[a:b]
+    if s[-1] < 0.3:
+        return 0
     H = y[-1] - y[0]
     if H < 0.35 or H / s[-1] < 0.1 or H / s[-1] > 1.2:
         return 0
@@ -107,17 +122,20 @@ def stairs(line, t, tread, wall, rail):
     cut = sorted({*range(0, len(s) - 1, max(1, int(0.6 / STEP))), len(s) - 1})
     for side in (-1, 1):
         i0, i1 = side * w / 2, side * (w / 2 + CHEEK)
+        low = np.min([ground_y(*(p + left * side * (w / 2 + CHEEK + o)).T) for o in (0.05, 0.35)], 0)
+        low = minimum_filter1d(np.where(np.isfinite(low), low, np.inf), 2 * int(0.6 / STEP) + 1, mode="nearest") - 0.25      # a drop between two corners
+        foot = np.maximum(np.minimum(nose - 0.9, low), nose - FOOT)
         for i, j in zip(cut[:-1], cut[1:]):
             out = np.array([left[i, 0], 0, left[i, 1]]) * side
             up = np.array([-(nose[j] - nose[i]) * (p[j, 0] - p[i, 0]), (s[j] - s[i]) ** 2, -(nose[j] - nose[i]) * (p[j, 1] - p[i, 1])])
             up /= np.linalg.norm(up)
             u0, u1 = s[i], s[j]
             wall.quad(P(i, i0, nose[i]), P(j, i0, nose[j]), P(j, i1, nose[j]), P(i, i1, nose[i]), up, [[u0, code + 8], [u1, code + 8], [u1, code + 8 + CHEEK], [u0, code + 8 + CHEEK]])
-            wall.quad(P(i, i1, nose[i] - 0.9), P(j, i1, nose[j] - 0.9), P(j, i1, nose[j]), P(i, i1, nose[i]), out, [[u0, code], [u1, code], [u1, code + 0.9], [u0, code + 0.9]])
+            wall.quad(P(i, i1, foot[i]), P(j, i1, foot[j]), P(j, i1, nose[j]), P(i, i1, nose[i]), out, [[u0, code], [u1, code], [u1, code + nose[j] - foot[j]], [u0, code + nose[i] - foot[i]]])
             wall.quad(P(i, i0, nose[i] - 0.35), P(j, i0, nose[j] - 0.35), P(j, i0, nose[j]), P(i, i0, nose[i]), -out, [[u0, code + 0.5], [u1, code + 0.5], [u1, code + 0.85], [u0, code + 0.85]])
         for i, sg in ((0, -1), (len(s) - 1, 1)):
             f2 = np.array([left[i, 1], 0, -left[i, 0]]) * sg
-            wall.quad(P(i, i0, nose[i] - 0.9), P(i, i1, nose[i] - 0.9), P(i, i1, nose[i]), P(i, i0, nose[i]), f2, [[0, code], [CHEEK, code], [CHEEK, code + 0.9], [0, code + 0.9]])
+            wall.quad(P(i, i0, foot[i]), P(i, i1, foot[i]), P(i, i1, nose[i]), P(i, i0, nose[i]), f2, [[0, code], [CHEEK, code], [CHEEK, code + nose[i] - foot[i]], [0, code + nose[i] - foot[i]]])
     if t.get("surface") in MADE or H < 0.7:
         return n
     # a pipe rail on one side, on wide stairs in the middle, on the widest on both sides
@@ -137,8 +155,27 @@ def stairs(line, t, tread, wall, rail):
     return n
 
 
+def off_road(g, kind, drive):
+    """The pieces of a line that aren't in a roadway. Streets that are stairs from end to end count as road on the map, but nobody drives there."""
+    if not drive.query(g, predicate="intersects").size:
+        return [g]
+    n = max(int(g.length / 0.25), 2)
+    s = np.linspace(0, g.length, n + 1)
+    q = shapely.line_interpolate_point(g, s)
+    x, z = shapely.get_coordinates(q).T
+    k, i = np.floor(z - Z0).astype(int), np.floor(x - X0).astype(int)
+    on = (kind[np.clip(k, 0, kind.shape[0] - 1), np.clip(i, 0, kind.shape[1] - 1)] == 1)
+    near = np.zeros(len(s), bool)
+    near[drive.query(q, predicate="intersects")[0]] = True
+    free = np.r_[False, ~(on & near), False].astype(int)
+    a, b = np.flatnonzero(np.diff(free) > 0), np.flatnonzero(np.diff(free) < 0) - 1
+    return [substring(g, s[u], s[v]) for u, v in zip(a, b) if s[v] - s[u] > 1.2]
+
+
 def lines():
-    """[(line, tags)]: outdoors, on the ground, clear of houses."""
+    """[(line, tags)]: outdoors, on the ground, clear of houses and of the roadway."""
+    kind = np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    drive = shapely.STRtree([g.buffer(5.5) for g, t in load()[0] if t.get("highway", "").removesuffix("_link") in DRIVE and t.get("tunnel", "no") == "no"])
     core = shapely.box(*CORE)
     bl = [g for g, _ in buildings()]
     st = shapely.STRtree(bl)
@@ -150,7 +187,7 @@ def lines():
         near = [bl[i] for i in st.query(g.buffer(1.1), predicate="intersects")]
         if near and g.buffer(0.8).intersection(shapely.unary_union(near)).area > 0.12 * g.length * 1.6:
             continue
-        out.append((g.simplify(0.1), t))
+        out += [(q, t) for q in off_road(g.simplify(0.1), kind, drive)]
     return out
 
 

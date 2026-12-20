@@ -49,6 +49,7 @@ import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
+import { Sound } from "./sound/sound";
 import { Billboards } from "./world/billboards";
 import { Landmarks } from "./world/landmarks";
 import { Grass } from "./world/grass";
@@ -183,7 +184,7 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows);
-  const facades = createFacadeMaterial(scene, env, sky), houses = new Houses(scene, world.pool, facades, shadows, fit.pixels < 2e6 ? 0.6 : 1);
+  const fronts = createFacadeMaterial(scene, env, sky), houses = new Houses(scene, world.pool, fronts, shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
   props.heights = heights;
   const signals = new Signals(props);
@@ -201,10 +202,11 @@ async function start() {
   part(first, "street names", track("streets", roads.init()));
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
-  part(rest, "items", streets.then(() => items.init(texels)));
-  /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
+  /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
-  part(rest, "shops from close by", streets.then(() => facades.facade.later(turn)));
+  part(rest, "what windows mirror", streets.then(() => fronts.facade.mirrors(scene, turn)));
+  part(rest, "items", streets.then(() => items.init(texels)));
+  part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
   if (texels > soon) {
     part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
   }
@@ -228,6 +230,7 @@ async function start() {
   // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
   const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
   if (player) part(rest, "player", streets.then(() => player.load()));
+  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -325,7 +328,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, get field() { return field; } };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -333,7 +336,7 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound";
 
   let last = performance.now(), work = 0;
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
@@ -371,9 +374,10 @@ async function start() {
     houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
-    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
+    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
+    sound?.frame(dt, !screen.open);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);

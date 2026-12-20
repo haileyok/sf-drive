@@ -12,6 +12,8 @@ export class Drive {
   on = false;
   /** 0 = behind the car, near; 1 = behind, far; 2 = on the bonnet */
   view = 0;
+  /** what the driver's feet and hands do now (the sound listens to it) */
+  pedals: Readonly<Input> = { gas: 0, brake: 0, steer: 0, hand: true };
   /** what happens before one gets in or out: is given the getting in or out itself */
   enter: ((go: () => void) => void) | null = null;
   private readonly guest: Guest;
@@ -78,6 +80,7 @@ export class Drive {
       input.steer = Math.max(-1, Math.min(1, k("KeyD", "ArrowRight") - k("KeyA", "ArrowLeft") + dead(pad?.axes[0] ?? 0)));
       input.hand = !!k("Space") || !!pad?.buttons[0]?.pressed;
     }
+    this.pedals = input;
     if (Math.hypot(car.x - this.sx, car.z - this.sz) > 12) { this.sx = car.x; this.sz = car.z; this.props.solids(car.x, car.z, 40, this.solid); }
     const others: Box[] = this.solid.slice();
     for (const o of sim.cars) if (Math.abs(o.x - car.x) < 12 && Math.abs(o.z - car.z) < 12) others.push({ x: o.x, z: o.z, heading: o.heading, length: o.length, width: 1.82, v: o.v });

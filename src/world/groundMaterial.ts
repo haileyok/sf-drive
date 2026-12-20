@@ -32,7 +32,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D gAerial; uniform sampler2D gNoise; uniform sampler2D gRoad;
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
-vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0; float g_glow = 0.0;
+vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0; float g_glow = 0.0; vec3 g_beyond = vec3(0.0);
 const vec3 STATION = vec3(0.150, 0.140, 0.118);
 // what a drizzle does to the spot (wetSurf), said by each surface: how much lower it lies than what is around it, in the noise's unit; what is left of its
 // colour when it is soaked, and its roughness under a film of water
@@ -467,13 +467,32 @@ void yardSurf(vec2 p, vec3 N, float plant) {
 }
 
 // The ways down to the trains (pipeline/ground_wells.py): glazed tiles, a dark floor, a ceiling of sheet metal. uv.x metres from the daylight.
+// Past 500 it is the wall at the end of a street tunnel, and shows how the tunnel goes on: 100 x ten times the width + 10 + height, across from the middle + 7.
 void tileSurf(vec3 P, vec3 N, vec2 uv) {
+  if (uv.x > 500.0) {
+    float W = 0.05 * floor(uv.x / 100.0), C = 3.18, B = 2.12, x = mod(uv.y + 1.0, 16.0) - 8.0, y = mod(uv.x, 100.0) - 10.0;
+    vec3 V = normalize(P - vEyePosition.xyz); vec2 v = vec2(dot(V, vec3(N.z, 0.0, -N.x)), V.y); float into = max(-dot(V, N), 0.02);
+    // the arch is half an ellipse on two walls
+    vec2 e = vec2(x, y - C) / vec2(W, B), o = v / vec2(W, B); float a = max(dot(o, o), 1e-6), b = dot(e, o), t = (sqrt(max(b * b - a * (dot(e, e) - 1.0), 0.0)) - b) / a;
+    if (y + t * v.y < C) t = (W * sign(v.x) - x) / (abs(v.x) > 1e-4 ? v.x : 1e-4);
+    bool down = v.y < -1e-4 && y + t * v.y < 0.0; if (down) t = -y / v.y;
+    float z = t * into, X = x + t * v.x, Y = y + t * v.y, far = exp(-z / 45.0), spot = noiseF(vec2(z * 0.11, X + Y) * 0.7, -0.5);
+    vec3 c = down ? vec3(0.13, 0.125, 0.12) : Y < C ? vec3(0.50, 0.48, 0.42) * (0.55 + 0.45 * smoothstep(0.2, 1.3, Y)) : vec3(0.33, 0.32, 0.30);
+    if (down) c = mix(c, vec3(0.42), (1.0 - smoothstep(0.06, 0.10, abs(X))) * step(mod(z, 12.0), 3.5) * far);
+    c *= (0.75 + 0.5 * spot) * mix(1.0, 0.72 + 0.56 * abs(fract(z / 9.0) - 0.5), far);
+    // two rows of lamps under the arch
+    float lamp = !down && Y > C ? (1.0 - smoothstep(0.10, 0.16, abs(abs(X) - 0.55 * W))) * mix(0.4, step(fract(z / 9.0), 0.30), far) : 0.0;
+    g_albedo = vec3(0.02); g_glow = 1.0; g_rough = 0.95; g_spec = 0.0; g_ao = 0.0; g_normal = vec3(0.0);
+    g_beyond = (c + lamp * vec3(7.0, 6.3, 5.0)) * (0.35 + 0.65 * exp(-z / 160.0)) * mix(1.0, 0.22, cityLamp.x);      // after dark the lamps are turned down
+    return;
+  }
   bool wall = abs(N.y) < 0.5; vec2 q = wall ? vec2(P.x * N.z - P.z * N.x, P.y) : P.xz, w = width2(q), s = wall ? vec2(0.152) : N.y > 0.0 ? vec2(0.61) : vec2(1.22, 0.305);
   vec2 g = q / s, d = (0.5 - abs(fract(g) - 0.5)) * s; float h = hash2(floor(g)), mid = noiseF(q * 0.31 + 0.2, -1.69), fine = noiseF(q * 1.3 + 0.6, 0.38);
   vec3 c = wall ? vec3(0.56, 0.535, 0.47) * (0.92 + 0.12 * h) : N.y > 0.0 ? vec3(0.150, 0.142, 0.135) * (0.85 + 0.3 * h) : vec3(0.42, 0.41, 0.39);
   c *= mix(0.62, 1.05, smoothstep(0.25, 0.65, mid * 0.6 + fine * 0.4)); c = mix(c, vec3(0.05), max(cover(d.x, 0.0025, w.x), cover(d.y, 0.0025, w.y)) * 0.7);
   g_albedo = c; g_rough = wall ? 0.30 : 0.55; g_spec = 0.35; g_normal = vec3(0.0);
   float in_ = max(uv.x, 0.0); g_ao = 1.0 / (1.0 + 0.16 * in_ * in_); g_glow = 1.0 - exp(-0.35 * in_);
+  if (uv.x > 7.0) g_glow *= mix(1.0, 0.22, cityLamp.x * smoothstep(7.0, 14.0, in_));
 }
 
 // Low walls in front of the yards. uv.x metres along; uv.y = height + 16 * number, on level tops 8 + metres across + 16 * number;
@@ -583,7 +602,7 @@ void chert(vec3 P, vec3 N, float k) {
   vec2 p = P.xz; vec3 w = pow(abs(N), vec3(5.0)); w /= w.x + w.y + w.z;
   vec3 q = P * 0.36; float warp = noiseF(p * 0.05, -4.32) * 0.5;
   Surf x = layer(8.0, vec2(q.z, q.y * 1.5 + warp), 0.0), y = layer(8.0, q.xz * 0.9, 0.0), z = layer(8.0, vec2(q.x, q.y * 1.5 + warp), 0.0);
-  vec3 c = x.c * w.x + y.c * w.y + z.c * w.z, tint = mix(vec3(0.150, 0.088, 0.064), vec3(0.215, 0.150, 0.108), noiseF(p * 0.13 + P.y * 0.07, -2.94));
+  vec3 c = min(pow(x.c * w.x + y.c * w.y + z.c * w.z, vec3(1.6)), vec3(1.15)), tint = mix(vec3(0.122, 0.084, 0.063), vec3(0.180, 0.138, 0.105), noiseF(p * 0.13 + P.y * 0.07, -2.94));
   float lichen = smoothstep(0.55, 0.75, noiseF(p * 0.5 + P.y * 0.2, -1.00)) * smoothstep(0.3, 0.9, N.y);
   vec3 n = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
   g_albedo = mix(g_albedo, mix(c * tint, c * vec3(0.21, 0.195, 0.145), lichen * 0.55), k); g_normal = mix(g_normal, n * 1.5, k);
@@ -710,7 +729,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     }
     if (untended) {
       float steep = smoothstep(0.50, 1.15, sqrt(max(1.0 - N.y * N.y, 0.0)) / max(N.y, 0.05));
-      float stone = steep > 0.0 ? smoothstep(0.44, 0.60, steep * 0.62 + (speck - 0.5) * 0.95 + (kind == 7 ? 0.16 : 0.0) - hill.x * 0.20) : 0.0;
+      float stone = steep > 0.0 ? smoothstep(0.46, 0.58, steep * 0.56 + (speck - 0.5) * 1.15 + (noiseF(p * 1.7 + P.y * 0.6, 0.77) - 0.5) * 0.55 + (kind == 7 ? 0.09 : 0.0) - hill.x * 0.20) : 0.0;
       if (stone > 0.0) { chert(P, N, stone); g_lawn *= 1.0 - stone; }
     }
   } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
@@ -865,7 +884,7 @@ class GroundPlugin extends MaterialPluginBase {
           finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy), g_lawn);
         }
         #endif
-        finalDiffuse += surfaceAlbedo * (lampLight(vPositionW, normalW) * g_ao + g_glow * STATION);`,
+        finalDiffuse += surfaceAlbedo * (lampLight(vPositionW, normalW) * g_ao + g_glow * STATION) + g_beyond * STATION;`,
       // tells the pass that adds the reflections of the street (APPLY in postShaders.ts) that this is ground, and how rough
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "if (g_lawn < 0.5 && max(cityWet.x, cityLamp.x) > 0.001) finalColor.a = packGround(finalColor.a, g_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
     };
