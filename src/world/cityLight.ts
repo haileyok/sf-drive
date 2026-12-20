@@ -53,6 +53,12 @@ vec4 fieldMirror(vec3 P, vec3 N, vec3 R) {
   vec2 q = P.xz + N.xz * 2.6;
   return vec4(fieldLight(cityField, q, P.y + 0.5 - texture2D(citySkyMap, cityUv(q)).b, R), k);
 }
+/** What of the light in the lamp map comes out of houses and stays low (x), and what it is to be multiplied with at this hour (y): shops close, porch lamps stay on. */
+vec2 lampHouses(float a) {
+  if (cityLamp.z < 0.5) return vec2(clamp((1.0 - a) * 1.275, 0.0, 1.0), 1.0);
+  float s = a * 2.0 - 1.004;
+  return vec2(min(abs(s), 1.0), mix(1.0, cityLamp.y, clamp(s, 0.0, 1.0)));
+}
 vec3 lampLight(vec3 P, vec3 N) {
   // a wall is lit by the pool in front of it, less so towards the lamp head and above it
   vec2 uv = cityUv(P.xz + N.xz * 2.2);
@@ -61,8 +67,8 @@ vec3 lampLight(vec3 P, vec3 N) {
   vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y)) * (1.0 - fieldTrust(P));
   if (cityLamp.x < 0.001) return sum;
   vec4 q = texture2D(cityLampMap, uv); vec3 e = q.rgb * q.rgb;
-  float h = max(0.0, P.y - s.b);
-  e *= mix(1.0, exp(-h * 0.5), clamp((1.0 - q.a) * 1.275, 0.0, 1.0));   // what falls out of shops and porches stays low
+  float h = max(0.0, P.y - s.b); vec2 w = lampHouses(q.a);
+  e *= mix(1.0, exp(-h * 0.5), w.x) * w.y;   // what falls out of shops and porches stays low
   float up = exp(-max(0.0, h - 4.5) * 0.24);
   float face = mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
   return sum + e * up * face * cityLamp.x;
@@ -74,18 +80,18 @@ vec3 lampShape(vec3 P, vec3 N) {
   vec4 s = texture2D(citySkyMap, uv);
   vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y)) * (1.0 - fieldTrust(P));
   if (cityLamp.x < 0.001) return sum;
-  vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec3 e = q.rgb * q.rgb, here = o.rgb * o.rgb;
+  vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec2 w = lampHouses(q.a); vec3 e = q.rgb * q.rgb * w.y, here = o.rgb * o.rgb * lampHouses(o.a).y;
   float h = max(0.0, P.y - s.b), lean = clamp(log((e.g + 0.02) / (here.g + 0.02)), -1.0, 1.0);
   vec3 low = e * exp(-h * 0.5);                                         // shops and porches: from the side
   float down = N.y > 0.0 ? mix(0.27, 1.0, N.y) : mix(0.27, 0.05, -N.y);
   float face = clamp(down + 0.7 * lean, 0.05, 1.1);
-  return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), clamp((1.0 - q.a) * 1.275, 0.0, 1.0)) * exp(-max(0.0, h - 4.5) * 0.24) * cityLamp.x;
+  return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), w.x) * exp(-max(0.0, h - 4.5) * 0.24) * cityLamp.x;
 }`;
 
 export function bindCityLight(u: UniformBuffer, env: Env): void {
   const [x0, z0, x1, z1] = env.lampRect;
   u.updateFloat4("cityRect", x0, z0, 1 / (x1 - x0), 1 / (z1 - z0));
-  u.updateFloat4("cityLamp", env.lampMap ? LAMP_E * env.night : 0, 0, 0, env.skyMap ? 1 : 0);
+  u.updateFloat4("cityLamp", env.lampMap ? LAMP_E * env.night : 0, env.shops, env.shopMap ? 1 : 0, env.skyMap ? 1 : 0);
   u.updateFloat4("cityWet", env.wetness, 0, 0, 0);
   u.updateFloat4("cityBounce", env.bounce.r, env.bounce.g, env.bounce.b, 0);
   const f = env.field;

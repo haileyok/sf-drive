@@ -10,6 +10,7 @@ import pickle
 import numpy as np
 import shapely
 
+import items_corner
 import items_courts
 import items_ground
 import items_over
@@ -676,6 +677,8 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["works"] = street_works(P, runs)
     runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
     done["wheels"] = items_wheels.kerb(P, runs, rooms)
+    runs = [r for r in runs if P.free(r["c"], 1.0)]
+    done["corner"] = items_corner.run(P, near, fronts, runs, items_poi.Fronts(fronts), Scene, right_of)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)

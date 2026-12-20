@@ -1,6 +1,6 @@
 /** Finished sounds, from one file each occasion (made by pipeline/sound/pack.py): a list, then Ogg Opus pieces, which the browser unpacks beside the page's own work. */
 
-interface Entry { name: string; at: number; size: number; n: number; pre?: number; fc?: number; rpm?: number; v?: number; cuts?: [number, number][]; [more: string]: unknown }
+interface Entry { name: string; at: number; size: number; n: number; pre?: number; fc?: number; rpm?: number; v?: number; gain?: number; raw?: 1; cuts?: [number, number][]; [more: string]: unknown }
 
 export interface Sample {
   readonly buffer: AudioBuffer;
@@ -8,6 +8,8 @@ export interface Sample {
   readonly from: number; readonly to: number;
   /** engines: cycles a second as recorded, revs a minute; tyres and wind: the speed they were made for */
   readonly fc: number; readonly rpm: number; readonly v: number;
+  /** by how much it was made softer to fit */
+  readonly gain: number;
   /** strips of steps: start and length of each piece */
   readonly cuts: [number, number][];
 }
@@ -16,6 +18,8 @@ const RATE = 48000;
 
 export class Bank {
   private readonly all = new Map<string, Sample>();
+  /** pieces that are no sounds */
+  private readonly bytesOf = new Map<string, ArrayBuffer>();
   bytes = 0;
 
   async load(ctx: BaseAudioContext, url: string): Promise<void> {
@@ -26,13 +30,16 @@ export class Bank {
     let next = 0;
     const work = async () => {
       while (next < list.length) {
-        const e = list[next++], at = 4 + long + e.at, buffer = await ctx.decodeAudioData(body.slice(at, at + e.size)), pre = (e.pre ?? 0) / RATE;
-        this.all.set(e.name, { buffer, from: pre, to: e.pre ? pre + e.n / RATE : 0, fc: e.fc ?? 0, rpm: e.rpm ?? 0, v: e.v ?? 0, cuts: e.cuts ?? [] });
+        const e = list[next++], at = 4 + long + e.at;
+        if (e.raw) { this.bytesOf.set(e.name, await new Response(new Blob([new Uint8Array(body, at, e.size)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer()); continue; }
+        const buffer = await ctx.decodeAudioData(body.slice(at, at + e.size)), pre = (e.pre ?? 0) / RATE;
+        this.all.set(e.name, { buffer, from: pre, to: e.pre ? pre + e.n / RATE : 0, fc: e.fc ?? 0, rpm: e.rpm ?? 0, v: e.v ?? 0, gain: e.gain ?? 1, cuts: e.cuts ?? [] });
       }
     };
     await Promise.all([work(), work(), work()]);
   }
 
+  raw(name: string): ArrayBuffer { const b = this.bytesOf.get(name); if (!b) throw new Error(`nothing called ${name}`); return b; }
   has(name: string): boolean { return this.all.has(name); }
   get(name: string): Sample { const s = this.all.get(name); if (!s) throw new Error(`no sound called ${name}`); return s; }
   /** all whose name begins so, in order of their names */

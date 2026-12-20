@@ -104,6 +104,8 @@ const BIG = ["mural_wide", "mural_tall", "mural_small"], TAGS = ["tag_marker", "
 /** The looks of a thing that suit a shop. */
 const suits = (k: string, o: ShopSpot) => Array.from({ length: CAT[k].looks }, (_, i) => i).filter((i) => { const f = CAT[k].fits?.[i]; return !f || (f.for.includes(o.kind) && !(f.own && o.sign)); });
 const has = (k: string) => k in CAT, HOME = new Set(["flats", "apartments", "house"]), SHOP = new Set(["mixed", "retail"]);
+/** number of the trade (SHOP_ROOMS in parts.ts) that hangs a striped pole beside its door */
+const BARBER = 5;
 const count: Record<string, number> = {};
 /** kind, look, x, z: no work twice near itself */
 const painted: [string, number, number, number][] = [];
@@ -281,7 +283,7 @@ function building(b: Building, rows: Row[], tile: string): void {
       const a = Math.max(0.1, Math.min(at(o.u0), at(o.u1)) - 0.8), e = Math.min(len - 0.1, Math.max(at(o.u0), at(o.u1)) + 0.8);
       if (e - a < 1.6) continue;
       any("open_sign", 0.3, a, e);
-      if (r() < 0.035) { const m = mount("barber_pole"); for (let t = 0; t < 9; t++) { const u = a + (e - a) * r(); if (fix("barber_pole", u, groundAt(w, u, len) + m)) break; } }
+      if (r() < 0.92 && o.kind === BARBER) { const m = mount("barber_pole"); for (let t = 0; t < 24; t++) { const u = a + (e - a) * r(); if (fix("barber_pole", u, groundAt(w, u, len) + m)) break; } }
     }
     any("poster_layers", home ? 0.004 : shop ? 0.05 : 0.09);
     if (home) { any("wind_chime", 0.02); any("trellis", 0.025); any("vine_fence", 0.02); }

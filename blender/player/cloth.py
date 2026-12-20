@@ -102,7 +102,7 @@ class Garment:
 
 
 @njit(cache=True, fastmath=True)
-def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, sew, ks, q, qn, hit, thick, mu, pairs, r, press, slack, pin, pz):
+def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, sew, ks, q, qn, hit, thick, mu, pairs, r, press, slack, pin, pz, calm=False, rounds=1):
     """ small steps with one round over all springs each: stiff cloth needs many small steps, not many rounds. Returns how far the edges are off."""
     p = x.copy()
     for step in range(sub):
@@ -115,8 +115,8 @@ def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, se
             i0, i1, i2, i3 = b[i, 0], b[i, 1], b[i, 2], b[i, 3]; c0, c1, c2, c3 = bk[i, 0], bk[i, 1], bk[i, 2], bk[i, 3]; w = c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3; k = kb * bs[i]; k = k / (k * w + 1.)
             for a in range(3):
                 l = (c0 * x[i0, a] + c1 * x[i1, a] + c2 * x[i2, a] + c3 * x[i3, a] - bt[i, a]) * k; x[i0, a] -= l * c0; x[i1, a] -= l * c1; x[i2, a] -= l * c2; x[i3, a] -= l * c3
-        for i in range(len(e)):
-            a, c = e[i, 0], e[i, 1]; dx, dy, dz = x[c, 0] - x[a, 0], x[c, 1] - x[a, 1], x[c, 2] - x[a, 2]; d = np.sqrt(dx * dx + dy * dy + dz * dz) + 1e-12; s = (d - el[i]) / d * .5
+        for h in range(len(e) * rounds):
+            i = h % len(e); a, c = e[i, 0], e[i, 1]; dx, dy, dz = x[c, 0] - x[a, 0], x[c, 1] - x[a, 1], x[c, 2] - x[a, 2]; d = np.sqrt(dx * dx + dy * dy + dz * dz) + 1e-12; s = (d - el[i]) / d * .5
             if s < 0: s = s * press if d > el[i] * slack else s                        # woven cloth gives way when pushed together, up to a point
             else: s *= ke
             x[a, 0] += dx * s; x[a, 1] += dy * s; x[a, 2] += dz * s; x[c, 0] -= dx * s; x[c, 1] -= dy * s; x[c, 2] -= dz * s
@@ -131,8 +131,12 @@ def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, se
         for i in range(len(hit)):
             j = hit[i]; nx, ny, nz = qn[i, 0], qn[i, 1], qn[i, 2]; d = (x[j, 0] - q[i, 0]) * nx + (x[j, 1] - q[i, 1]) * ny + (x[j, 2] - q[i, 2]) * nz - thick
             if d < 0:
-                d = max(d, -.004); x[j, 0] -= d * nx; x[j, 1] -= d * ny; x[j, 2] -= d * nz; mx, my, mz = x[j, 0] - p[j, 0], x[j, 1] - p[j, 1], x[j, 2] - p[j, 2]; t = mx * nx + my * ny + mz * nz; mx -= t * nx; my -= t * ny; mz -= t * nz; m = np.sqrt(mx * mx + my * my + mz * mz) + 1e-12; s = min(1., mu * -d / m); x[j, 0] -= mx * s; x[j, 1] -= my * s; x[j, 2] -= mz * s
-        for i in range(len(pin)): x[pin[i], 2] = pz
+                d = max(d, -.004)
+                if calm:                                                          # what was inside already is lifted out without gaining speed
+                    t = (p[j, 0] - q[i, 0]) * nx + (p[j, 1] - q[i, 1]) * ny + (p[j, 2] - q[i, 2]) * nz - thick
+                    if t < 0: t = max(t, d); p[j, 0] -= t * nx; p[j, 1] -= t * ny; p[j, 2] -= t * nz
+                x[j, 0] -= d * nx; x[j, 1] -= d * ny; x[j, 2] -= d * nz; mx, my, mz = x[j, 0] - p[j, 0], x[j, 1] - p[j, 1], x[j, 2] - p[j, 2]; t = mx * nx + my * ny + mz * nz; mx -= t * nx; my -= t * ny; mz -= t * nz; m = np.sqrt(mx * mx + my * my + mz * mz) + 1e-12; s = min(1., mu * -d / m); x[j, 0] -= mx * s; x[j, 1] -= my * s; x[j, 2] -= mz * s
+        for i in range(len(pin)): x[pin[i], 2] = pz[i]
         for i in range(len(act)):
             j = act[i]
             for k in range(3): v[j, k] = (x[j, k] - p[j, k]) / dt
@@ -161,10 +165,10 @@ class Body:
     def near(s, x): d, i = s.t.query(x, workers=24); return s.p[i], s.n[i], d
 
 
-def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05):
+def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05, calm=False, rounds=1):
     """body: Body or f(step) -> Body. bend: N m (denim 1e-4, jersey 5e-6), weight: kg/m2, damp: what is left of the speed after a step of dt"""
     one = g.one; act = np.flatnonzero(g.used & (one == np.arange(len(one)))); x, v = g.x.copy(), g.v.copy(); r = g.h * .62; pairs = np.zeros((0, 2), np.int64); sew = g.sew if ks > 0 else g.sew[:0]; B = body; h = dt / sub; kb = bend * h * h / (weight * g.h ** 2 * .866)
-    pi, pz = (np.asarray(pin[0], np.int64), float(pin[1])) if pin is not None else (np.zeros(0, np.int64), 0.)
+    pi, pz = (np.asarray(pin[0], np.int64), np.broadcast_to(np.asarray(pin[1], float), (len(pin[0]),)).copy()) if pin is not None else (np.zeros(0, np.int64), np.zeros(0))
     if getattr(g, 'mem', None) is None or len(g.mem) != len(g.b): g.mem = np.zeros(len(g.b)); g.fresh = True
     bt = np.zeros((len(g.b), 3))
     if give and g.fresh: crease(x, g.b, g.bk, g.mem, bt, 0., getattr(g, 'keep', 0.)); g.fresh = False
@@ -179,7 +183,7 @@ def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90,
         q, qn, d = B.near(x[act]); near = d < .035; w = wind(x[act], s) if wind is not None else np.zeros((len(act), 3))
         if own and s % every == 0: t = cKDTree(x[act]); pr = t.query_pairs(r * 1.35, output_type="ndarray"); pr = act[pr]; far = np.asarray(ring[pr[:, 0], pr[:, 1]]).ravel() == 0; pairs = pr[far].astype(np.int64)
         if give or g.mem.any(): crease(x, g.b, g.bk, g.mem, bt, give * g.h if give else 1e9, rate)
-        err = solve(x, v, act, sub, h, grav, damp ** (1 / sub), w, g.e, g.el, stretch, g.b, g.bk, g.bs, bt, kb, sew, ks, q[near], qn[near], act[near], thick, mu, pairs, r, press, slack, pi, pz)
+        err = solve(x, v, act, sub, h, grav, damp ** (1 / sub), w, g.e, g.el, stretch, g.b, g.bk, g.bs, bt, kb, sew, ks, q[near], qn[near], act[near], thick, mu, pairs, r, press, slack, pi, pz, calm, rounds)
         if say and (s % 50 == 49 or s == steps - 1): print("%s %d: stretch off %.2f%%, moves %.1f mm/s, %d own touches%s" % (say, s + 1, err * 100, np.linalg.norm(v[act], axis=1).mean() * 1e3, len(pairs), ", gap %.1f mm" % (1e3 * np.linalg.norm(x[g.sew[:, 0]] - x[g.sew[:, 1]], axis=1).mean()) if ks else ""), flush=True)
     q, qn, d = B.near(x[act]); d = ((x[act] - q) * qn).sum(1); print('   inside the body: %.2f%% of the corners, deepest %.1f mm' % ((d < -.001).mean() * 100, -d.min() * 1e3)) if say else None
     g.x, g.v = x[one], v[one]

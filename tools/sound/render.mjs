@@ -1,12 +1,12 @@
 // Renders the plays of scenes.ts to WAVs in a browser without a graphics card (Chromium, software rendering; opens no /dev/nvidia*).
-//   node tools/sound/render.mjs <folder with the packs> <out folder> [--jitless] [play ...]
+//   node tools/sound/render.mjs <folder with the packs> <out folder> [--jitless] [--data=<public/data, for the plays in the real city>] [play ...]
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { chromium } from "playwright-core";
 import { rolldown } from "rolldown";
 
-const args = process.argv.slice(2), slow = args.includes("--jitless"), [packs, out, ...want] = args.filter((a) => !a.startsWith("--"));
+const args = process.argv.slice(2), slow = args.includes("--jitless"), data = args.find((a) => a.startsWith("--data="))?.slice(7) ?? new URL("../../public/data", import.meta.url).pathname, [packs, out, ...want] = args.filter((a) => !a.startsWith("--"));
 mkdirSync(out, { recursive: true });
 const built = await rolldown({ input: new URL("scenes.ts", import.meta.url).pathname, logLevel: "silent" });
 const { output: [{ code }] } = await built.generate({ format: "iife" });
@@ -15,6 +15,7 @@ const server = createServer((q, r) => {
   const p = decodeURIComponent(new URL(q.url, "http://x").pathname);
   if (p === "/") { r.setHeader("content-type", "text/html"); r.end("<!doctype html><title>sound</title><script src=scenes.js></script>"); }
   else if (p === "/scenes.js") { r.setHeader("content-type", "text/javascript"); r.end(code); }
+  else if (p.startsWith("/data/")) try { if (p.endsWith(".json")) r.setHeader("content-type", "application/json"); r.end(readFileSync(`${data}/${basename(p)}`)); } catch { r.statusCode = 404; r.end(); }
   else try { r.end(readFileSync(`${packs}/${basename(p)}`)); } catch { r.statusCode = 404; r.end(); }
 }).listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));

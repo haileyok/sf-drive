@@ -543,6 +543,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
     // without a moulding it lies a little inside the walls, so that no crack is left along their lower edge
     const bare = st === "modern_res" || st === "midcentury";
     s.cap(quad, [0, 1, 2, 0, 2, 3], start + (bare ? 0.015 : k.hi ? -0.02 : 0), false, 0.6);
+    if (bare) { s.use(wall); s.front(F, Math.min(pl[0], pl[6]), Math.max(pl[0], pl[6]), start - 0.03, start + 0.016, 0.008); }
     if (k.hi && !bare) s.sweep(path, false, start - 0.26, [-0.25, 0, -0.08, 0.02, -0.03, 0.1, 0.05, 0.14, 0.05, 0.26, 0, 0.27], false, 0.8);
   }
   // lid; the cornice covers it
