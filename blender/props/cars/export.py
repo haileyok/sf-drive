@@ -92,7 +92,7 @@ if __name__ == "__main__":
         mid = sum(info["axles"]) / 2
         body = [(f"{key}.l{i}", fewer(part(f"{s}{e}.npz", mid, info["look"]["dirt"]), k, True)) for i, (e, k) in enumerate(LODS)]
         wheel = [(f"{key}.wheel.l{k}", part(f"{s}.wheel{f'.l{k}' if k else ''}.npz", 0)) for k in (0, 1)]
-        inside = [(f"{key}.{k}", [(f"{key}.{k}.l0", part(f"{s}.{k}.npz", 0 if k == "steer" else mid))]) for k in ("steer", "driver") if Path(f"{s}.{k}.npz").exists()]  # turned or left out by the game
+        inside = [(f"{key}.{k}", [(f"{key}.{k}.l0", part(f"{s}.{k}.npz", 0 if k in ("steer", "door_l", "door_r") else mid))]) for k in ("steer", "driver", "door_l", "door_r") if Path(f"{s}.{k}.npz").exists()]  # turned or left out by the game
         size, gz = glb.write(a.out / f"{key}.far.glb", body[1:] + wheel[1:])  # what the streets are filled with first
         size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1] + [l for _, k in inside for l in k])  # fetched when one of them comes close
         r = lambda *q: [round(float(x), 4) for x in q]
@@ -101,6 +101,8 @@ if __name__ == "__main__":
         if inside:
             x, y, z = info["helm"]
             e["helm"] = r(-x, z, mid - y, np.radians(info["tilt"]))  # middle of the steering wheel, how far it leans
+            if "doors" in info:
+                e["doors"] = [r(-x, z, mid - y) for x, y, z in info["doors"]]  # the hinges, left and right
         if b in WALK_IN or b == "coupe":
             e["share"] = .15 if b in WALK_IN else .35  # how often it drives by, unless traffic.ts says so itself
         glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb"), **{k: glb.entry(f"{key}.far.glb", l, near=f"{key}.near.glb") for k, l in inside}}, None, materials(body), drop=(key + ".",))

@@ -19,6 +19,7 @@ import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
 import type { Signals } from "../signals";
+import { byIntensity } from "../streetLights";
 import { Network, type Approach, type Graph } from "./network";
 import { Sim, type Car } from "./sim";
 import { NIGHT } from "../../core/accents";
@@ -38,7 +39,7 @@ const HOURS = [0.18, 0.1, 0.07, 0.06, 0.09, 0.2, 0.45, 0.8, 1, 0.92, 0.82, 0.84,
 /** Slot of a lamp -> what makes it shine. */
 type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };
-const MOST = 220, BEAMS = 20;
+const MOST = 220, BEAMS = 20, REDS = 8;
 /** Up to here a car is drawn with its close-up model, metres. */
 const CLOSE = 20;
 /** From where on the forms after LOD1 stand in: the middle one of four (3,000 triangles, dark panes, wheels as part of the body; later for a bus with its large panes), the last one. */
@@ -49,8 +50,10 @@ interface Batch { mesh: Mesh; hand: Hand; lamp: Lamp | null; paint: Float32Array
 interface Group extends Troop { batches: Batch[]; n: number; maps: Int32Array; casts: boolean; places: Buffer | null; id: Float32Array | null; fresh: boolean }
 /** `far`, `close`: the file with LOD1 and coarser, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
 interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Group, Group] | null; lods: (Group | null)[]; wheels: (Group | null)[] | null; inside: Inside | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
-/** What isn't part of the body in the close-up model of the car one drives: its steering wheel, which turns, and somebody to drive it. `at`: middle of the wheel and how far it leans, radians. */
-interface Inside { at: number[]; steer: (Group | null)[]; driver: (Group | null)[] }
+/** The two doors of a body that has them apart, in the order of `doors` in the manifest. */
+const DOORS = ["door_l", "door_r"];
+/** What isn't part of the body in the close-up model of the car one drives: its steering wheel, which turns, somebody to drive it and its doors. `at`: middle of the wheel and how far it leans, radians; the hinge of a door. */
+interface Inside { at: number[]; steer: (Group | null)[]; driver: (Group | null)[]; doors: { at: number[]; group: (Group | null)[] }[] }
 type Fetched = "no" | "loading" | "yes";
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
 interface Ride {
@@ -60,8 +63,9 @@ interface Ride {
 }
 
 /** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place.
- *  `turn`: written here, how far the steering wheel is turned, radians, to the right as the driver sees it. `driven`: a figure of one's own sits in it, so nobody else does. */
-export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean; turn?: number; driven?: boolean }
+ *  `turn`: written here, how far the steering wheel is turned, radians, to the right as the driver sees it. `driven`: a figure of one's own sits in it, so nobody else does.
+ *  `door`: how far each stands open, radians, 0 = shut, about 1.1 at most. */
+export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean; turn?: number; driven?: boolean; door?: { left: number; right: number } }
 
 /** Rarer than ordinary cars: a sports car (the one the player has more than others), cabs, the vans of companies, a bus. */
 const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v11": 0.08, "car.v20": 0.15, "car.v21": 0.15, "car.v22": 0.3, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
@@ -79,6 +83,7 @@ export class Traffic {
   private readonly rides = new Map<Car, Ride>();
   private readonly gangs: Gangs;
   private readonly beams: SpotLight[] = [];
+  private readonly reds: SpotLight[] = [];
   private frame = 0;
   private lx = 1e9;
   private lz = 1e9;
@@ -93,7 +98,18 @@ export class Traffic {
       l.diffuse = l.specular = new Color3(1, 0.95, 0.86);
       l.range = 34;
       l.intensity = 0;
+      byIntensity(l);
       this.beams.push(l);
+      lights.addLight(l);
+    }
+    // what tail and brake lamps throw on the road and on the next car: found among the reflections it would sparkle
+    for (let i = 0; i < REDS; i++) {
+      const l = new SpotLight(`red${i}`, new Vector3(0, -1000, 0), new Vector3(0, 0, 1), 2.85, 1, scene, true);
+      l.diffuse = l.specular = new Color3(1, 0.035, 0.02);
+      l.range = 12;
+      l.intensity = 0;
+      byIntensity(l);
+      this.reds.push(l);
       lights.addLight(l);
     }
   }
@@ -111,7 +127,7 @@ export class Traffic {
       const base = hubs.length ? Math.abs(hubs[0][2] - hubs[hubs.length - 1][2]) : e.size[2] * 0.59;
       this.bodies.push({
         key, group: e.size[2] > 8 ? "bus" : e.size[1] > 2.2 ? "van" : "car", far: "no", close: split ? "no" : "yes", used: 0, shade: null, lods: e.lods.map(() => null), wheels: `${key}.wheel` in kinds && hubs.length === 4 ? kinds[`${key}.wheel`].lods.map(() => null) : null,
-        inside: `${key}.steer` in kinds && e.helm ? { at: e.helm as number[], steer: [null], driver: [null] } : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? (e.share as number | undefined) ?? 1,
+        inside: `${key}.steer` in kinds && e.helm ? { at: e.helm as number[], steer: [null], driver: [null], doors: ((e.doors as number[][] | undefined) ?? []).map((at) => ({ at, group: [null] })) } : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? (e.share as number | undefined) ?? 1,
       });
     }
     // The far forms of one car, one van and one bus stand in for those that aren't here yet; the rest comes while the city is already on the screen.
@@ -127,14 +143,14 @@ export class Traffic {
   private async fetch(body: Body, part: "far" | "near", urgent = false): Promise<void> {
     const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && kinds[b.key].glb === kinds[body.key].glb);
     for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
-    const names = all.flatMap((b) => [b.key, ...(b.wheels ? [`${b.key}.wheel`] : []), ...(b.inside && part === "near" ? [`${b.key}.steer`, `${b.key}.driver`] : [])]);
+    const names = all.flatMap((b) => [b.key, ...(b.wheels ? [`${b.key}.wheel`] : []), ...(b.inside && part === "near" ? [`${b.key}.steer`, `${b.key}.driver`, ...b.inside.doors.map((_, i) => `${b.key}.${DOORS[i]}`)] : [])]);
     try {
       const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part, part === "far" ? (n) => this.shades(n) : undefined, urgent));
       const take = (to: (Group | null)[], key: string) => got.get(key)!.lods.forEach((l, i) => { if (l.length) to[i] = this.group(l, i); });
       for (const b of all) {
         take(b.lods, b.key);
         if (b.wheels) take(b.wheels, `${b.key}.wheel`);
-        if (b.inside && part === "near") { take(b.inside.steer, `${b.key}.steer`); take(b.inside.driver, `${b.key}.driver`); }
+        if (b.inside && part === "near") { take(b.inside.steer, `${b.key}.steer`); take(b.inside.driver, `${b.key}.driver`); b.inside.doors.forEach((d, i) => take(d.group, `${b.key}.${DOORS[i]}`)); }
         if (part === "far") { b.far = "yes"; this.shade(b, got.get(b.key)!.shade); } else b.close = "yes";
       }
     } catch (e) { console.error(`traffic ${names.join(" ")} (${part}):`, e); } // stays "loading": not asked for again
@@ -162,7 +178,7 @@ export class Traffic {
   private leave(now: number): void {
     for (const b of this.bodies) {
       if (b.close !== "yes" || !this.manifest.kinds[b.key].near || now - b.used < 20000) continue;
-      for (const l of [b.lods, ...(b.wheels ? [b.wheels] : []), ...(b.inside ? [b.inside.steer, b.inside.driver] : [])]) {
+      for (const l of [b.lods, ...(b.wheels ? [b.wheels] : []), ...(b.inside ? [b.inside.steer, b.inside.driver, ...b.inside.doors.map((d) => d.group)] : [])]) {
         for (const k of l[0]?.batches ?? []) k.mesh.dispose(false, false);
         l[0]?.places?.dispose();
         l[0] = null;
@@ -268,7 +284,7 @@ export class Traffic {
       if (as.shade && d < 60) this.put(as.shade[1], r.m, BARE, r.id);
       this.put(as.lods[lod], r.m, r.colour, r.id);
       if (as.wheels && lod < as.wheels.length) for (let i = 0; i < as.hubs.length; i++) { this.wheel(r.m, r.spin, as.hubs[i], i < 2 ? c.steer : 0, 0); this.put(as.wheels[lod], this.w, r.colour, r.id); }
-      if (as.inside && !lod) { this.helm(r.m, as.inside.at, clamp(c.steer * 4, 1.75)); this.put(as.inside.steer[0], this.w, r.colour, r.id); this.put(as.inside.driver[0], r.m, r.colour, r.id); }
+      if (as.inside && !lod) { this.helm(r.m, as.inside.at, clamp(c.steer * 4, 1.75)); this.put(as.inside.steer[0], this.w, r.colour, r.id); this.put(as.inside.driver[0], r.m, r.colour, r.id); as.inside.doors.forEach((o) => { this.hinge(r.m, o.at, 0); this.put(o.group[0], this.w, r.colour, r.id); }); }
       this.drawn++;
     }
     const g = this.guest;
@@ -282,7 +298,7 @@ export class Traffic {
       if (body.shade) { this.put(body.shade[0], g.m, BARE, this.guestId); this.put(body.shade[1], g.m, BARE, this.guestId); }
       if (body.wheels && lod < body.wheels.length) for (let i = 0; i < body.hubs.length; i++) { this.wheel(g.m, g.spin[i >> 1], body.hubs[i], i < 2 ? g.steer : 0, g.lift[i]); this.put(body.wheels[lod], this.w, colour, this.guestId); }
       g.turn = clamp(g.steer * 4, 1.75);
-      if (body.inside && !lod) { this.helm(g.m, body.inside.at, g.turn); this.put(body.inside.steer[0], this.w, colour, this.guestId); if (!g.driven) this.put(body.inside.driver[0], g.m, colour, this.guestId); }
+      if (body.inside && !lod) { this.helm(g.m, body.inside.at, g.turn); this.put(body.inside.steer[0], this.w, colour, this.guestId); if (!g.driven) this.put(body.inside.driver[0], g.m, colour, this.guestId); body.inside.doors.forEach((o, i) => { this.hinge(g.m, o.at, i ? -(g.door?.right ?? 0) : g.door?.left ?? 0); this.put(o.group[0], this.w, colour, this.guestId); }); }
       if (dark) near.push([-1, null, g.m, body]);
     } else if (this.guestId) { this.movers.free(this.guestId); this.guestId = 0; }
     if (frame % 30 === 0) for (const [c, r] of this.rides) if (r.seen !== frame) { this.movers.free(r.id); this.rides.delete(c); }
@@ -313,6 +329,14 @@ export class Traffic {
       l.position.set(m[12] + m[8] * f + m[4] * 0.68, m[13] + m[9] * f + m[5] * 0.68, m[14] + m[10] * f + m[6] * 0.68);
       l.direction.set(m[8] - m[4] * 0.085, m[9] - m[5] * 0.085, m[10] - m[6] * 0.085);
       l.intensity = NIGHT.headlight * night;
+    });
+    this.reds.forEach((l, i) => {
+      const n = near[i];
+      if (!n) { l.intensity = 0; l.position.y = -1000; return; }
+      const m = n[2], b = -n[3].length / 2 - 0.25, brake = n[1] ? n[1].brake : g?.brake;
+      l.position.set(m[12] + m[8] * b + m[4] * 0.74, m[13] + m[9] * b + m[5] * 0.74, m[14] + m[10] * b + m[6] * 0.74);
+      l.direction.set(-m[8] - m[4] * 0.8, -m[9] - m[5] * 0.8, -m[10] - m[6] * 0.8);       // from the bumper on; the bumper itself stays out of it
+      l.intensity = (brake ? NIGHT.brakeLight : NIGHT.tailLight) * night;
     });
   }
 
@@ -387,6 +411,19 @@ export class Traffic {
     }
     w[3] = w[7] = w[11] = 0;
     for (let j = 0; j < 3; j++) w[12 + j] = hub[0] * M[j] + (hub[1] + lift) * M[4 + j] + hub[2] * M[8 + j] + M[12 + j];
+    w[15] = 1;
+  }
+
+  /** A door: turned about the upright axis of its hinges, `a` radians, the left one outwards with a > 0. */
+  private hinge(M: Float32Array, [x, y, z]: number[], a: number): void {
+    const { w } = this, c = Math.cos(a), s = Math.sin(a);
+    for (let j = 0; j < 3; j++) {
+      w[j] = c * M[j] - s * M[8 + j];
+      w[4 + j] = M[4 + j];
+      w[8 + j] = s * M[j] + c * M[8 + j];
+      w[12 + j] = x * M[j] + y * M[4 + j] + z * M[8 + j] + M[12 + j];
+    }
+    w[3] = w[7] = w[11] = 0;
     w[15] = 1;
   }
 

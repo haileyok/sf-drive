@@ -104,6 +104,16 @@ export class Sim {
     return out;
   }
 
+  /** The places on lanes around x, z, a step of 3 m apart, the nearest first. */
+  *around(x: number, z: number, r: number): Generator<{ x: number; z: number; heading: number; ahead: (metres: number) => { x: number; z: number; dx: number; dz: number } }> {
+    const p = { x: 0, z: 0, dx: 0, dz: 0 }, all: { lane: Path; s: number; d: number }[] = [];
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++)
+      for (const lane of this.grid.get(this.key(x + a * 64, z + b * 64)) ?? [])
+        for (let s = 0; s <= lane.len; s += 3) { at(lane, s, p); const d = Math.hypot(p.x - x, p.z - z); if (d < r) all.push({ lane, s, d }); }
+    all.sort((a, b) => a.d - b.d);
+    for (const { lane, s } of all) { at(lane, s, p); yield { x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz), ahead: (m) => (at(lane, Math.min(lane.len, s + m), p), p) }; }
+  }
+
   /** Makes room: no other car stays within r metres. */
   clear(x: number, z: number, r: number): void {
     for (let i = this.cars.length - 1; i >= 0; i--) if (Math.hypot(this.cars[i].x - x, this.cars[i].z - z) < r) this.remove(this.cars[i]);
