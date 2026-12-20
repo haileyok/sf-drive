@@ -161,7 +161,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 | `bus_stop_pole` | Muni flag pole, 3.0 m, slim, with the round-cornered flag sign and solar lantern on top. |
 | `bench` | Street bench, 1.8 m, dark green steel slats, with a back. Sitting person looks to +z. |
 | `bin` | City litter can, 0.60 m diameter, 1.05 m: concrete-look round body with dark green steel slats and dome lid with an opening. `v1`: Bigbelly solar compactor, 0.65 x 0.65 x 1.25. |
-| `news_rack` | Green pedestal newsrack, 1.9 long (x) x 0.45 x 1.35 m, eight boxes, on two posts. `v1`: three loose plastic boxes (yellow, blue, red), 0.45 x 0.45 x 0.95 each. |
+| `news_rack` | Boxes for papers, front = +z. `v0` (3 looks): green row of eight doors on two posts, 1.93 long (x) x 0.45 x 1.35 m, an advertisement on its back. `v1` (8 looks): two or three loose boxes of sheet metal, at most 1.5 x 0.6 m, 0.93 (free) or 1.0 m (with a slot for coins) high, some chained to the stub of a sign post. Eight invented titles (`kerb/news_sheet.py`: `T`), each with its own skin, front page and card; `kerb/news.py` builds them. |
 | `mailbox` | USPS blue collection box, 0.52 x 0.56 x 1.27 m. Front = the pull handle. |
 | `bike_rack` | Inverted U, 50 mm galvanised tube, 0.86 high x 0.70 long along local x. `v1`: with a circle in it (Yerba Buena). `v2`: with one parked bicycle. |
 | `bikeshare` | One Bay Wheels dock unit with a bike in it: dock 0.35 x 0.75, bike 1.7 m long along z, silver and blue. The front of the bike = -z. A station is a row of these 0.75 m apart. `v0` with a bike, `v1` empty dock, `v2` the kiosk (1.9 m panel). |
@@ -427,6 +427,14 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
    does not have: name whole prefixes, and save the manifest first.
 4. `python bundle.py <folder> [family ...] [--clean]` joins the far forms of a family into one file or two, so that the start asks for a handful of files (over the tunnel too many requests are
    refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
+
+5. After new pictures: `python soft.py <folder>`; after new parked cars: `python bundle.py <folder> cars`. Both only add files and keys that an older page doesn't look at.
+
+**What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
+- `soft.<hash>.bin` holds every picture of the props small (7 MB instead of 58). Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
+  it off). The exchange happens inside the engine's texture, so no material changes and no program is made.
+- Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
+- Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.
 
 **Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
 drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
