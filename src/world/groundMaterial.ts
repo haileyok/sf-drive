@@ -81,7 +81,7 @@ Surf wide(float l, vec2 uv, float where) {
   return mixS(unpack(ca, d), unpack(cb, d), m);
 }
 
-// x: metres to the kerb, positive on the road; y: metres to the nearest building; z: age of the asphalt
+// x: metres to the kerb, positive on the road; y: metres to the nearest building; z: age of the asphalt, on open ground how bare it is (lawn.ts)
 // w: 8 if the gutter is a strip of concrete, plus the colour of the kerb: 0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue
 vec4 roadAt(vec2 p) {
   vec3 r = textureLod(gRoad, ${mapUv("p")}, 0.0).rgb;
@@ -519,7 +519,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   bool uvFrame = false; float leaves = 0.0;
   vec3 gx = dFdx(P), gy = dFdy(P); float gl = length(gx), gt = length(gy);
   g_px = min(gl, gt); g_fine = 1.0 - smoothstep(0.0050, 0.0090, g_px); g_near = 1.0 - smoothstep(0.0100, 0.0190, g_px); g_noise = 10.0 + log2(max(g_px, 0.3 * max(gl, gt)) + 1e-6);
-  vec4 road = kind == 5 ? vec4(-9.0, 9.0, 0.5, 0.0) : roadAt(p);
+  vec4 road = roadAt(p);
   g_spec = 1.0;
   // the road's mesh knows the distance to the kerb exactly, the map only to 5 cm
   if (kind == 0 && vGuv.y > 0.5) road.x = mix(vGuv.y - 1.0, road.x, smoothstep(2.5, 4.0, vGuv.y - 1.0));
@@ -558,11 +558,13 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c = mix(c, vec3(0.047, 0.045, 0.043), face * smoothstep(0.40, 0.70, m2) * 0.72);       // rubber from parking
     c *= 1.0 - 0.42 * face * (1.0 - smoothstep(0.0, 0.07, vGuv.y)); c = mix(c, vec3(0.035), joint * 0.85);
     g_albedo = c; g_ao = 1.0 - 0.25 * face; g_normal = vec3(a.n * 0.7, 0.0); g_spec = 0.6; uvFrame = true; leaves = walkLeaves(p, road) * 0.7 * (1.0 - face);
-  } else if (kind == 5 || kind == 4) {
+  } else if (kind == 4 || kind == 5 || kind == 6) {
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
-    vec2 lawn = lawnAt(p, kind == 4, m, road.x);
-    g_lawn = lawn.y; g_rough = 0.92; g_ao = 0.83; g_albedo = vec3(0.0); g_normal = vec3(0.0);
-    if (lawn.y > 0.0) {
+    vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
+    if (kind != 4) bare = bareAt(road.xz, kind == 6, noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22);
+    lawn.x *= 1.0 - 0.62 * bare.y;
+    g_lawn = lawn.y * (1.0 - bare.x); g_rough = 0.92; g_ao = 0.83; g_albedo = vec3(0.0); g_normal = vec3(0.0);
+    if (g_lawn > 0.0) {
       float k = lawn.x;
       Surf g1 = Surf(vec3(0.91, 0.93, 0.80), vec2(0.0), 0.3, 0.38), dry = Surf(vec3(0.94, 0.93, 0.80), vec2(0.0), 0.5, 0.5);
       if (g_near > 0.0) {
@@ -572,8 +574,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       // the scan is of a meadow, its leaves from yellow to blue: a mown lawn is of one kind of green
       g1.c = mix(vec3(dot(g1.c, vec3(0.25, 0.60, 0.15))), g1.c, 0.38);
       vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(p, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * LAWN_DRY * 1.15;
-      vec2 n = kind == 5 ? mix(dry.n, g1.n, k) : g1.n;
-      g_albedo = mix(brown, lush, k); g_normal = vec3(n.x, 0.0, n.y); g_ao = kind == 5 ? 0.6 + 0.4 * g1.h : 1.0;
+      vec2 n = kind != 4 ? mix(dry.n, g1.n, k) : g1.n;
+      g_albedo = mix(brown, lush, k); g_normal = vec3(n.x, 0.0, n.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
     }
     if (lawn.y < 1.0) {                                                 // the lot's own paving, as bright as in the picture from the air
       Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(3.0, p * 0.27, 0.0), g_near);
@@ -581,12 +583,14 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       g_albedo = mix(con.c * lum * vec3(1.0, 0.95, 0.87) * (0.6 + 0.7 * m), g_albedo, lawn.y);
       g_normal = mix(vec3(con.n.x, 0.0, con.n.y) * 0.5, g_normal, lawn.y); g_rough = 0.9; g_ao = 1.0;
     }
-  } else if (kind == 6) {
-    Surf a = layer(7.0, p * 0.34, 0.0), b = layer(6.0, rot(p, 0.6) * 0.27, 0.0);
-    float m = smoothstep(0.42, 0.62, noiseF(p * 0.06, -4.06) * 0.6 + noiseF(p * 0.4, -1.32) * 0.4);
-    vec3 air = pow(aerialAt(p), vec3(2.2)); air /= max(dot(air, vec3(0.333)), 0.03);
-    g_albedo = mix(a.c * vec3(0.27, 0.19, 0.125), b.c * vec3(0.24, 0.19, 0.105), m) * mix(vec3(1.0), air, 0.4);
-    vec2 n = mix(a.n, unrot(b.n, 0.6), m); g_normal = vec3(n.x, 0.0, n.y); g_rough = 0.95; g_ao = 0.7 + 0.3 * a.h; g_spec = 0.3;
+    if (bare.x > 0.0) {
+      Surf a = layer(7.0, p * 0.34, 0.0), b = layer(6.0, rot(p, 0.6) * 0.27, 0.0);
+      float s = smoothstep(0.42, 0.62, noiseF(p * 0.06, -4.06) * 0.6 + noiseF(p * 0.4, -1.32) * 0.4);
+      vec3 air = pow(aerialAt(p), vec3(2.2)); air /= max(dot(air, vec3(0.333)), 0.03);
+      g_albedo = mix(g_albedo, mix(a.c * vec3(0.27, 0.19, 0.125), b.c * vec3(0.24, 0.19, 0.105), s) * mix(vec3(1.0), air, 0.4), bare.x);
+      vec2 n = mix(a.n, unrot(b.n, 0.6), s);
+      g_normal = mix(g_normal, vec3(n.x, 0.0, n.y), bare.x); g_rough = mix(g_rough, 0.95, bare.x); g_ao = mix(g_ao, 0.7 + 0.3 * a.h, bare.x); g_spec = mix(g_spec, 0.3, bare.x);
+    }
   } else if (kind == 7) {
     // red chert: thin beds, seen on three planes
     vec3 w = pow(abs(N), vec3(5.0)); w /= w.x + w.y + w.z;
@@ -598,6 +602,9 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     g_albedo = mix(c * tint, c * vec3(0.25, 0.23, 0.17), lichen * 0.55);
     g_normal = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
     g_normal *= 1.5; g_rough = 0.82; g_ao = 0.75;
+    // it comes out of the soil with a ragged edge
+    float out_ = road.x > -3.5 ? 1.0 : smoothstep(0.45, 0.60, road.z + (noiseF(p * 0.71 + 0.23, -0.49) * 0.6 + noiseF(p * 2.9, 1.54) * 0.4 - 0.5) * 0.9);
+    if (out_ < 1.0) { Surf a = layer(7.0, p * 0.34, 0.0); g_albedo = mix(a.c * vec3(0.25, 0.165, 0.11), g_albedo, out_); g_normal = mix(vec3(a.n.x, 0.0, a.n.y), g_normal, out_); }
   } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
     // the paths of a park: asphalt laid thin, old, never swept
     asphaltSurf(p, lotRoad(p)); g_albedo *= LOT_TINT;
@@ -623,7 +630,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   } else if (kind == 9 && vGuv.y > 14.0 && N.y > -0.5) {
     wallSurf(P, N, vGuv); uvFrame = true;
   } else if (kind == 9) {
-    if (N.y > 0.9 && vGuv.x > 0.5) asphaltSurf(p, vec4(9.0, 9.0, road.z, 0.0));
+    if (N.y > 0.9 && vGuv.x > 0.5) asphaltSurf(p, vec4(9.0, 9.0, 0.6, 0.0));
     else deckSurf(P, N, vGuv);
   } else {
     vec3 air = pow(aerialAt(p), vec3(2.2));

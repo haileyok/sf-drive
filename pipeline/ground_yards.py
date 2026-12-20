@@ -467,6 +467,8 @@ def walls(Y, street):
 
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
     faces, yards = Y["faces"], Y["yards"]
+    if not faces:
+        return []
     seg, own = [], []
     for f in S["faces"]:
         if f[5] <= -10 or f[3] in gw.PAVED:

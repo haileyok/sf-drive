@@ -40,13 +40,16 @@ const MOVE = /* glsl */ `
   vec2 p = root.xz, uv = ${mapUv("p")};
   bool rim = gtuft.w >= 4.0, lot = !rim && gtuft.w >= 2.0;
   float u = mod(gtuft.w, 2.0), up = mod(uv2.y, 2.0), number = mod(uv2.x, 2.0), side = up > 0.99 ? 0.0 : uv2.x > 1.5 ? 1.0 : -1.0;
-  float kerb = (textureLod(gRoad, uv, 0.0).r * 255.0 - 128.0) * 0.05;
+  vec3 road = textureLod(gRoad, uv, 0.0).rgb; float kerb = (road.r * 255.0 - 128.0) * 0.05;
   float m = g_noise(p * 0.05) * 0.5 + g_noise(p * 0.33) * 0.5;
-  vec2 rule = lawnAt(p, lot, m, kerb); float lawn = rule.y, k = rule.x;
+  // where the lawn passes into soil: only on open ground
+  vec2 rule = lawnAt(p, lot, m, kerb), bare = lot || rim ? vec2(0.0) : bareAt(vec2(kerb, road.b), false, g_noise(p * 0.13 + 0.61) * 0.40 + g_noise(p * 0.71 + 0.23) * 0.38 + g_noise(p * 2.9) * 0.22);
+  float lawn = rule.y, k = rule.x * (1.0 - 0.62 * bare.y);
   float d = distance(vEyePosition.xyz, root), tall = 0.72 + 0.5 * g_noise(p * 0.21 + 0.3) + (g_noise(p * 1.3) > 0.66 ? 0.35 : 0.0);
   tall *= (1.0 - smoothstep(${(FAR * 0.62).toFixed(1)}, ${FAR.toFixed(1)}, d)) * mix(0.55, 1.0, k);
   float part = d < ${f(FULL)} ? 2.0 : d < ${f(MID)} ? 1.0 - ${f(0.55 / (MID - FULL))} * (d - ${f(FULL)}) : ${f(0.64 * MID)} / d;
   tall *= clamp((part - u) * 14.0, 0.0, 1.0);
+  tall *= 1.0 - bare.x;
   if (lawn < 0.5) tall = 0.0;
   // turned and sized by its number, standing on the slope
   float a = u * 6283.1, c = cos(a), s = sin(a), size = 0.85 + 0.35 * fract(u * 97.0);

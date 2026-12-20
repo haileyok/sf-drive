@@ -22,7 +22,7 @@ from common import CORE, E0, MARGIN, N0, RAW
 BASE = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_SanFrancisco_1_B23/"
 DIR = RAW / "lidar" / "ept"
 MAX_LEVEL = 8  # all levels to 8 give about 16 points per square metre; level 9 would add 2 billion points
-http = urllib3.PoolManager(maxsize=96, retries=urllib3.Retry(8, backoff_factor=0.5, status_forcelist=[500, 502, 503]))
+http = urllib3.PoolManager(maxsize=96, headers={"User-Agent": "asset-fetch/1.0"}, retries=urllib3.Retry(8, backoff_factor=0.5, status_forcelist=[500, 502, 503]))
 
 
 def get(path: str) -> bytes:

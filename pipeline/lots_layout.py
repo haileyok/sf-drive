@@ -87,7 +87,7 @@ def run():
             for p in b["parts"]:
                 houses += [q for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + [i * 256, j * 256]).buffer(0)) if q.geom_type == "Polygon"]
     ht = shapely.STRtree(houses)
-    green = shapely.STRtree([f[2] for f in pickle.loads((WORK / "surfaces.pkl").read_bytes())["faces"] if f[3] in ("grass", "median", "water", "dirt")])
+    green = shapely.STRtree([f[2] for f in pickle.loads((WORK / "surfaces.pkl").read_bytes())["faces"] if f[3] in ("grass", "meadow", "ivy", "weeds", "median", "water", "dirt", "rock")])
     stands = []                                                                    # trees and posts
     for f in (OUT / "props").glob("*.json"):
         i, j = map(int, f.stem.split("_"))
