@@ -351,3 +351,58 @@ def realty(c, i):
     a, b, d = [("FOR SALE", "LANTERN & VALE", "charming · 2 bed · 0 parking"), ("FOR RENT", "OSPREY PROPERTY", "1 bed, bright, no dogs named Kevin"), ("SOLD", "SWIFT & SWIFTER", "in nine minutes")][i]
     c.text(300, 110, a, "PlayfairDisplay" if i == 0 else "ArchivoBlack", 108, fg, "mm", 540), c.rect(50, 190, 500, 5, fg), c.text(300, 250, b, "Oswald", 60, fg, "mm", 520), c.text(300, 318, d, "Inter", 28, fg, "mm", 520), c.text(300, 385, ("555-0162", "555-0139", "555-0117")[i], "Inter", 54, fg, "mm")
     aged(c, .15, .2)
+
+
+@label("cement", 330, 480, .62, 3)
+def cement(c, i):
+    n, sub, bg, fg = [("ANVIL", "PORTLAND CEMENT  94 LB", "#c9bda4", "#2a4a6b"), ("HARDPAN", "STUCCO BASE  80 LB", "#d9d4c6", "#a8281e"), ("QUICK BEAR", "MORTAR MIX  60 LB", "#c4b494", "#2b2a27")][i]
+    c.rect(0, 0, 330, 480, bg), c.rect(0, 40, 330, 118, fg), c.rect(0, 166, 330, 5, fg)
+    c.text(165, 99, n, ("AlfaSlabOne", "Anton", "ArchivoBlack")[i], 74, bg, "mm", 296), c.text(165, 205, sub, "BarlowCondensed-Bold", 32, fg, "mm", 296)
+    if i == 0:
+        c.poly([(85, 262), (245, 262), (245, 284), (205, 300), (190, 330), (215, 352), (115, 352), (140, 330), (125, 300), (60, 284), (60, 270)], fg)
+    elif i == 1:
+        for q in range(5):
+            c.line([(70 + 38 * q, 340), (108 + 38 * q, 270)], fg, 9)
+    else:
+        c.oval(165, 312, 56, 46, fg), c.oval(118, 270, 18, 18, fg), c.oval(212, 270, 18, 18, fg), c.oval(165, 328, 20, 14, bg), c.oval(146, 300, 5, 6, bg), c.oval(184, 300, 5, 6, bg)
+    c.paras(24, 385, 282, 11, 3, 5, fg)
+    aged(c, .22, .25, 4)
+
+
+@label("mplate", 178, 102, 1.0, 5)
+def mplate(c, i):
+    """number plates of motorbikes"""
+    bg, fg = [("#f3f1e8", "#22314f"), ("#f3f1e8", "#22314f"), ("#1b1c1e", "#d9a72e"), ("#f3f1e8", "#22314f"), ("#e9e6da", "#2a4a3a")][i]
+    c.rect(0, 0, 178, 102, bg), c.rect(3, 3, 172, 96, None, fg, 1.6, 8)
+    c.text(89, 17, ("GOLDEN COAST", "GOLDEN COAST", "MOTORCYCLE", "GOLDEN COAST", "FOG COUNTY")[i], "BarlowCondensed-Bold", 15, fg, "mm"), c.text(89, 60, ("24F 0913", "19K 4470", "7X 206", "23R 5581", "OTTER 9")[i], "BarlowCondensed-Bold", 54, fg, "mm", 156)
+    for x in (22, 156):
+        c.oval(x, 17, 4, 4, "#6d6a62")
+    aged(c, .15, .25)
+
+
+@label("badge", 180, 52, 1.3, 3, alpha=True)
+def badge(c, i):
+    """names on the tanks of motorbikes and the flanks of mopeds"""
+    t, f, z = [("Kestrel", "Pacifico", 40), ("MARLOW", "Limelight", 38), ("ORSO 650", "BebasNeue", 46), ("Vespertine", "Pacifico", 32)][i]
+    c.text(90, 26, t, f, z, "#f4ecd2", "mm", 170)
+
+
+@label("fixit", 90, 140, 1.4, 1)
+def fixit(c, i):
+    c.rect(0, 0, 90, 140, "#f1efe6"), c.rect(0, 0, 90, 26, "#1d5f7a"), c.text(45, 13, "FIX IT HERE", "ArchivoBlack", 11, "#ffffff", "mm", 82)
+    for q, t in enumerate(["hang it by the seat", "tools stay on their wires", "pump: pull the lever up", "be nice to the next one"]):
+        c.oval(11, 41 + q * 24, 6, 6, "#1d5f7a"), c.text(11, 41 + q * 24, str(q + 1), "Inter", 7, "#ffffff", "mm"), c.text(21, 41 + q * 24, t, "Inter", 6, "#22262a", "lm", 66)
+    aged(c, .2, .3)
+
+
+@label("mourn", 120, 160, 1.0, 3)
+def mourn(c, i):
+    """cards at a shrine in the street"""
+    c.rect(0, 0, 120, 160, ("#f3ede0", "#e9e4f0", "#f6efd2")[i])
+    for x, y, r in ((60, 34, 13), (49, 46, 9), (71, 46, 9)) if i != 1 else ((60, 38, 15),):
+        c.oval(x, y, r, r, ("#c8455a", "#7a6aa8", "#d99a2e")[i])
+    if i == 1:
+        c.oval(66, 34, 13, 13, "#e9e4f0")
+    for j, l in enumerate([("we miss you", "Walt", "- everyone on", "the block"), ("sleep well", "Dolores", "your porch light", "is still on"), ("Mr. Beans", "best cat of", "24th street", "2009 - 2026")][i]):
+        c.hand(60, 74 + j * 22, l, ("CaveatBrush", "Kalam-Bold", "GochiHand")[i], 22 if j != 1 else 27, "#1f2a4a", c.r.uniform(-1.5, 1.5), fit=106)
+    aged(c, .15, .1, 1)

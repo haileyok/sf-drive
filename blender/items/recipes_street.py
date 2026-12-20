@@ -112,7 +112,7 @@ def bicycle(k, paint, style, rim, tyre=.017, fenders=False, basket=False, rack=F
     # brakes, reflectors
     for c, z in ((HB + [-.03, 0, -.04], 0), (ST + [.075, 0, -.1], 0)):
         k.box(c, (.02, .07, .022), al, .005, detail=True)
-    k.box(R + [.02, -.0, .47] if fenders else sp + [.03, 0, -.05], (.012, .05, .035), Mat("plastic", "#b3150f", .25, wear=0), .004)
+    k.box(R + [(r + .024) * math.cos(.5), 0, (r + .024) * math.sin(.5)] if fenders else sp + [.03, 0, -.05], (.016, .04, .046), Mat("plastic", "#b3150f", .25, wear=0), .004)
     if fenders:
         fm = paint.but(tint=paint.tint * .95)
         for c, a0, a1 in ((R, -8, 158), (F, 30, 165)):
@@ -254,7 +254,7 @@ def shopping_cart(k):
                 k.box((0, 0, -.012), (.05, .036, .012), GALV, .002), [k.beam((0, s * .017, -.012), (.02, s * .017, -.105), .03, .003, GALV, (0, 1, 0), 0) for s in (-1, 1)]
                 with k.at(.02, 0, -.105, rx=90):
                     k.lathe(fillet([(0, -.013), (.03, -.012), (.058, -.013), (.06, -.008), (.06, .008), (.058, .013), (.03, .012), (0, .013)], .003), Mat("rubber", "#55575a", .7, dirt=.8), 18)
-        k.decal("price_2" if k.n != 3 else "stick_4", (.545, 0, zt + .05), (1, 0, .2), w=.05, flat=True, detail=True)
+        k.decal("tag_4" if k.n != 3 else "stick_4", (.545, 0, zt + .05), (1, 0, .2), w=.05, flat=True, detail=True)
         if k.n in (2, 3):  # loaded
             fl = Mat("film", ("#1a1a1c", "#e4e2dc")[k.n == 3], .35, wear=0, dirt=.3)
             bag(k, (.1, 0, zb + .05), .21, .46, fl, 5 + k.n, n=(34, 18)), bag(k, (-.27, .02, zb + .08), .17, .36, Mat("film", "#3a5a78" if k.n == 2 else "#1a1a1c", .4, wear=0, dirt=.3), 9, n=(30, 16))
