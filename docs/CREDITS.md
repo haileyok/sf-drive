@@ -25,3 +25,5 @@
 | Flag of California on flagpoles | commons.wikimedia.org | public domain |
 | Lettering on vehicles, street signs, shelters and pay stations, drawn into textures or cut from outlines (the fonts themselves are not shipped): Abril Fatface, Archivo Black, Barlow Condensed, Bebas Neue, Bungee, Lobster, Oswald, Pacifico, Poppins, Righteous, Shrikhand | Google Fonts | SIL Open Font Licence |
 | Packing and thinning of the meshes: meshoptimizer by Arseny Kapoulkine | github.com/zeux/meshoptimizer | MIT |
+| The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
+| The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
