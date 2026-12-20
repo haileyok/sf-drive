@@ -4,7 +4,7 @@ import csv, hashlib, json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../player"))
 from bvh import Bvh, qmul, qinv, rot, axis
-from mh import BONES, BI, PARENT, Person, turn, between, norm
+from mh import BONES, BI, PARENT, Person, base, turn, between, norm
 from looks import TYPES
 
 RAW = os.path.expanduser("~/scratch-ref/sf-drive/raw/player/")
@@ -110,8 +110,8 @@ def two(a, b, la, lb, pole):
     d = b - a; r = np.linalg.norm(d, axis=-1, keepdims=True); r1 = np.minimum(r, (la + lb) * .9985); u = d / r; k = (la * la - lb * lb + r1 * r1) / (2 * r1); h = np.sqrt(np.maximum(la * la - k * k, 0)); p = norm(pole - u * (u * pole).sum(-1, keepdims=True)); return a + u * k + p * h, a + u * r1
 
 
-def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=0., still=.55, chin=None, feet=None, shift=None):
-    """M on a body: (moments, 24, 3, 4). wide: degrees the arms keep away from the hips; arms: f(pose so far) -> hands; shift: (moments, x) of the hips"""
+def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=None, chin=None, feet=None, shift=None, apart=.045, run=False):
+    """M on a body: (moments, 24, 3, 4). wide: degrees the arms keep away from the hips; arms: f(pose so far) -> hands; shift: (moments, x) of the hips; nod: (moments, 3) degrees the head goes down, to its left and over; apart: metres between the soles and the middle; run: both feet leave the ground"""
     J = B.J; n = len(M["@hips"]); s = (np.linalg.norm(J["shinL"] - J["thighL"]) + np.linalg.norm(J["footL"] - J["shinL"])) / M["leg"]; T = M["T"]; I = M["i"]; R = {}
     for k in UP: R[k] = mats(M[k])
     for S, d in (("L", -1), ("R", 1)):
@@ -120,10 +120,11 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=0., still=.55,
     if lean: 
         for k in ("spine", "chest", "neck", "head", "clavL", "clavR"): R[k] = turn(X, lean * (.5 if k == "spine" else 1)) @ R[k]
     f = R["head"][:, :, 2]; pitch = np.degrees(np.arcsin(-f[:, 1])); R["head"] = np.stack([turn(np.cross(Y, q), (-pitch.mean() + (4 if chin is None else chin))) @ r for q, r in zip(f, R["head"])]); R["neck"] = mats(slerp1(quat(R["chest"]), quat(R["head"]), .45))
+    if nod is not None: h = np.stack([turn(Y, -b) @ turn(X, a) @ turn(Z, c) for a, b, c in nod]); R["head"] = h @ R["head"]; R["neck"] = mats(slerp1(quat(R["chest"]), quat(R["head"]), .45))
     # the hips: height over the ankles as in the recording, in our size
     hipc = (M["@thighL"] + M["@thighR"]) / 2; P = np.zeros((n, 3)); foot = {}; low = []
     for S in "LR":
-        F = M["foot" + S]; fv = rot(F, np.broadcast_to(Z, (n, 3))); rv = rot(F, np.broadcast_to(X, (n, 3))); pit = -np.arcsin(fv[:, 1]); yw = np.unwrap(np.arctan2(fv[:, 0], fv[:, 2])); rl = np.arcsin(np.clip(rv[:, 1], -1, 1)); a = M["@foot" + S].copy(); ph = (np.arange(n) / n + (0 if S == "L" else .5)) % 1; flat = (ph > .14) & (ph < .32) if walk else np.ones(n, bool)
+        F = M["foot" + S]; fv = rot(F, np.broadcast_to(Z, (n, 3))); rv = rot(F, np.broadcast_to(X, (n, 3))); pit = -np.arcsin(fv[:, 1]); yw = np.unwrap(np.arctan2(fv[:, 0], fv[:, 2])); rl = np.arcsin(np.clip(rv[:, 1], -1, 1)); a = M["@foot" + S].copy(); ph = (np.arange(n) / n + (0 if S == "L" else .5)) % 1; flat = (ph > .08) & (ph < .22) if run else (ph > .14) & (ph < .32) if walk else np.ones(n, bool)
         th = rot(M["thigh" + S], np.broadcast_to(Z, (n, 3))); foot[S] = [a, pit - np.median(pit[flat]), yw, np.clip(rl - np.median(rl[flat]), -.2, .2), np.arctan2(th[:, 0], th[:, 2]), ph, flat]; low.append(np.median(a[flat][:, 1]))
     ah = (J["footL"][1] + J["footR"][1]) / 2; hy = (hipc[:, 1] - np.mean(low)) * s + ah; th0 = (J["thighL"] + J["thighR"]) / 2 - J["hips"]; P[:, 0] = hipc[:, 0] * s; P[:, 2] = hipc[:, 2] * s; P[:, 1] = hy; P -= np.einsum("nij,j->ni", R["hips"], th0)
     if walk: P[:, 0] -= P[:, 0].mean()
@@ -134,8 +135,8 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=0., still=.55,
         if not walk: pit = pit * 0; rl = rl * 0
         Rx = np.stack([turn(X, np.degrees(t)) for t in pit]); Ry_ = np.stack([turn(Y, np.degrees(t)) for t in yw]); piv = np.where(pit[:, None] > 0, ball, heel); swing = np.einsum("nij,nj->ni", Ry_, np.einsum("nij,nj->ni", Rx, piv) - piv); spot = a + swing; h = spot[:, 1] - np.median(spot[flat][:, 1])
         if walk:
-            vz = np.gradient(np.r_[spot[-1, 2] + stride * 0, spot[:, 2], spot[0, 2]])[1:-1] * n; rel = spot[:, 2] + stride * ph; c0 = np.median(rel[flat]); on = (h < .035) & (np.abs(rel - c0) < .06) & (ph < .75); end = float(np.clip(ph[on].max() if on.any() else .6, .5, .68)); off[S] = end
-            line = c0 - stride * ph; w = np.clip((end - ph) / .02 + 1, 0, 1) * (ph <= end + .02); err0 = c0 - stride * end - np.interp(end, np.sort(ph), spot[np.argsort(ph), 2]); q = np.argsort(ph); err1 = c0 - (spot[q[0], 2]); g = np.clip((ph - end) / (1 - end), 0, 1); g = g * g * (3 - 2 * g); swingz = spot[:, 2] + err0 * (1 - g) + err1 * g; spot[:, 2] = np.where(ph <= end, line, swingz); mx = np.median(spot[flat][:, 0]); mx = d * max(d * mx, .045); gx = np.sin(np.pi * np.clip((ph - end) / (1 - end), 0, 1)); spot[:, 0] = np.where(ph <= end, mx, mx + (spot[:, 0] - np.median(spot[flat][:, 0])) * gx); yw = np.full(n, np.clip(np.median(yw[flat]) * d, np.radians(2), np.radians(16)) * d) * 1. + np.where(ph > end, (yw - np.median(yw[flat])) * gx, 0)
+            vz = np.gradient(np.r_[spot[-1, 2] + stride * 0, spot[:, 2], spot[0, 2]])[1:-1] * n; rel = spot[:, 2] + stride * ph; c0 = np.median(rel[flat]); on = (h < .035) & (np.abs(rel - c0) < .06) & (ph < .75); end = float(np.clip(ph[on].max() if on.any() else .6, *((.28, .42) if run else (.5, .68)))); off[S] = end
+            line = c0 - stride * ph; w = np.clip((end - ph) / .02 + 1, 0, 1) * (ph <= end + .02); err0 = c0 - stride * end - np.interp(end, np.sort(ph), spot[np.argsort(ph), 2]); q = np.argsort(ph); err1 = c0 - (spot[q[0], 2]); g = np.clip((ph - end) / (1 - end), 0, 1); g = g * g * (3 - 2 * g); swingz = spot[:, 2] + err0 * (1 - g) + err1 * g; spot[:, 2] = np.where(ph <= end, line, swingz); mx = np.median(spot[flat][:, 0]); mx = d * max(d * mx, apart); gx = np.sin(np.pi * np.clip((ph - end) / (1 - end), 0, 1)); spot[:, 0] = np.where(ph <= end, mx, mx + (spot[:, 0] - np.median(spot[flat][:, 0])) * gx); yw = np.full(n, np.clip(np.median(yw[flat]) * d, np.radians(2), np.radians(16)) * d) * 1. + np.where(ph > end, (yw - np.median(yw[flat])) * gx, 0)
             h = np.where(ph <= end, 0, np.maximum(h, 0) * np.minimum(1, np.minimum((ph - end) / .06, (1 - ph) / .05))); rl = np.where(ph <= end, 0, rl * gx); bend = np.clip(pit, 0, .9) * np.clip((end + .12 - ph) / .12, 0, 1) * (ph < .9)
         else: m = np.median(a, 0); spot[:] = m; h = np.zeros(n); yw = np.full(n, np.median(yw)); bend = np.zeros(n)
         if feet is not None and S in feet: spot[:, 0], spot[:, 2] = feet[S][0], feet[S][1]; yw = np.full(n, np.radians(feet[S][2]) * d)
@@ -187,7 +188,7 @@ def reach(J, R, P, n, S, hand, palm, along, out=.35, keep=None):
     fr = lambda a, b: frame(b - a, np.cross(b - a, pole)); r = frame((J["farm" + S] - J["uarm" + S])[None], np.array([[d * -1., 0, 0]]) * 0 + np.cross(J["farm" + S] - J["uarm" + S], np.array([d * out, -.2, -1.]))[None])[0]
     hinge = np.cross(el - O["uarm" + S], w - el); hinge = norm(hinge); rh = norm(np.cross(J["farm" + S] - J["uarm" + S], J["hand" + S] - J["farm" + S])); F0 = lambda u: np.stack([rh, norm(u), np.cross(rh, norm(u))], -1); F1 = lambda u: np.stack([hinge, norm(u), np.cross(hinge, norm(u))], -1)
     R["uarm" + S] = F1(el - O["uarm" + S]) @ F0(J["farm" + S] - J["uarm" + S]).T; R["farm" + S] = F1(w - el) @ F0(J["hand" + S] - J["farm" + S]).T
-    f0 = norm(J["finger3-1." + S] - J["hand" + S]); s0 = norm(np.cross(J["finger2-1." + S] - J["hand" + S], J["finger5-1." + S] - J["hand" + S])); s0 *= -np.sign(s0[0]) * d; al = np.einsum("nij,j->ni", C, norm(np.array(along, float))); pa = np.einsum("nij,j->ni", C, norm(np.array(palm, float))); H = frame(al, pa) @ frame(f0[None], s0[None])[0].T
+    f0 = norm(J["finger3-1." + S] - J["hand" + S]); s0 = norm(np.cross(J["finger2-1." + S] - J["hand" + S], J["finger5-1." + S] - J["hand" + S])); s0 *= -np.sign(s0[0]) * d; al, pa = (np.einsum("nij,nj->ni", C, np.broadcast_to(norm(np.array(a, float)), (n, 3))) for a in (along, palm)); H = frame(al, pa) @ frame(f0[None], s0[None])[0].T
     # part of the hand's turn round the forearm belongs to the forearm
     ax = norm(w - el); D = np.einsum("nij,nkj->nik", H, R["farm" + S]); q = quat(D); tw = 2 * np.arctan2((q[:, :3] * ax).sum(1), q[:, 3]); tw = (tw + np.pi) % (2 * np.pi) - np.pi; R["farm" + S] = np.stack([turn(a, np.degrees(t) * .5) for a, t in zip(ax, tw)]) @ R["farm" + S]; R["hand" + S] = H
 
@@ -227,6 +228,54 @@ def sway(M, n, side=1, amount=.042):
     return amount * s
 
 
+def landed(M):
+    """a running cycle that begins where the left foot comes down, not where it is farthest ahead"""
+    h = np.minimum(M["@footL"][:, 1], M["@toeL"][:, 1] + M["T"][M["i"]["footL"]][1] - M["T"][M["i"]["toeL"]][1]); k = int(np.argmax(h < h.min() + .022)); print("   lands %d moments after it is farthest ahead" % k); return {a: np.roll(b, -k, 0) if isinstance(b, np.ndarray) and a not in ("T",) else b for a, b in M.items()}
+
+
+def girth(B, y, a):
+    """how far the skin is from the middle of the trunk at the height y, a degrees from the front to the side"""
+    v = B.v[np.unique(base()["f"][base()["g"] == "body"])]; k = np.flatnonzero((np.abs(v[:, 1] - y) < .02) & (np.abs(v[:, 0]) < .30)); c = np.array([0, B.J["hips"][2]]); q = v[k][:, [0, 2]] - c; t = np.degrees(np.arctan2(np.abs(q[:, 0]), q[:, 1])); m = np.abs(t - a) < 9; r = np.hypot(*q.T)[m]; return float(np.percentile(r[r < np.median(r) + .06], 90))
+
+
+def pocket(B, S="R", y=.075, a=70, b=34):
+    """a hand in the pocket of a jacket: the wrist at the side where the cloth is, the fingers under it along the belly. It goes with the hips"""
+    d = 1 if S == "R" else -1; h = B.J["thighL"][1] + y
+    def spot(a, h, more): r = girth(B, h, a) + more; q = np.radians(a); return np.array([d * r * np.sin(q), h, B.J["hips"][2] + r * np.cos(q)])
+    at, tip = spot(a, h, -.016), spot(b, h - .085, -.060); go = tip - at; out = norm(np.array([d * np.sin(np.radians(a - 18)), .1, np.cos(np.radians(a - 18))]))
+    def f(J, R, P, n):
+        w = np.einsum("nij,j->ni", R["hips"], at - J["hips"]) + P; O = {"hips": P}
+        for k in ("spine", "chest"): O[k] = O[PARENT[k]] + np.einsum("nij,j->ni", R[PARENT[k]], J[k] - J[PARENT[k]])
+        C = np.einsum("nji,njk->nik", R["chest"], R["hips"]); turned = lambda v: np.einsum("nij,j->ni", C, v); reach(J, R, P, n, S, np.einsum("nji,nj->ni", R["chest"], w - O["chest"]), turned(-out), turned(go), .42)
+    return f
+
+
+def both(*fs):
+    def f(J, R, P, n):
+        for g in fs: g(J, R, P, n)
+    return f
+
+
+def keys(n, ks):
+    """a closed curve through (share of the clip, values...), at rest at every one"""
+    k = np.array(ks, float); t = np.arange(n) / n; i = np.clip(np.searchsorted(k[:, 0], t, "right") - 1, 0, len(k) - 2); u = np.clip((t - k[i, 0]) / (k[i + 1, 0] - k[i, 0]), 0, 1); u = (u * u * (3 - 2 * u))[:, None]; return k[i, 1:] * (1 - u) + k[i + 1, 1:] * u
+
+
+# share of the clip, how far the arm is up, the hand (in the axes of the chest, from its joint), how far the palm looks up
+SAYS = dict(R=[(0, 0, .17, -.24, .22, .3), (.07, 0, .17, -.24, .22, .3), (.13, 1, .17, -.17, .29, .6), (.17, 1, .21, -.21, .30, .8), (.21, 1, .18, -.15, .31, .5), (.26, 1, .24, -.19, .29, .9), (.31, 1, .23, -.21, .28, .9), (.36, 1, .15, -.16, .30, .3), (.40, 1, .16, -.21, .30, .4), (.47, .25, .17, -.26, .22, .3), (.52, .25, .17, -.26, .22, .3), (.58, 1, .20, -.13, .30, .7), (.62, 1, .20, -.19, .31, .7), (.66, 1, .25, -.14, .28, 1.), (.73, 1, .22, -.20, .28, .8), (.82, 0, .17, -.24, .22, .3), (1, 0, .17, -.24, .22, .3)],
+            L=[(0, 0, .18, -.23, .21, .5), (.21, 0, .18, -.23, .21, .5), (.27, .9, .22, -.20, .27, .9), (.31, .9, .21, -.22, .27, .9), (.37, 0, .18, -.23, .21, .5), (.60, 0, .18, -.23, .21, .5), (.66, 1, .25, -.16, .27, 1.), (.73, 1, .22, -.21, .27, .9), (.80, 0, .18, -.23, .21, .5), (1, 0, .18, -.23, .21, .5)])
+
+
+def says(S):
+    """what an arm does while its owner talks; it begins and ends hanging, as in standing"""
+    def f(J, R, P, n):
+        d = 1 if S == "R" else -1; k = smooth(np.concatenate([keys(n, SAYS[S])] * 3), 4)[n:2 * n]; w = k[:, :1]; was = {b: quat(R[b + S]) for b in ("uarm", "farm", "hand")}; up = k[:, 4]
+        palm = np.stack([-d * (1 - .55 * up), .95 * up, -.15 + 0 * up], 1); along = np.stack([-d * (.38 - .45 * up), .10 + .10 * up, .92 + 0 * up], 1); Q = {k: v.copy() for k, v in R.items()}
+        reach(J, Q, P, n, S, k[:, 1:4] * [d, 1, 1], palm, along, .28)
+        for b in was: R[b + S] = mats(slerp1(was[b], quat(Q[b + S]), w))
+    return f
+
+
 # name: what it is made of. `for`: f body types it is meant for is written into people.json by the looks
 def clips(B, same=None):
     """same: the strides of the first body, so that one number per clip holds for all"""
@@ -243,6 +292,13 @@ def clips(B, same=None):
     K = "walk_carry"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=carry())
     K = "walk_strap"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K), arms=strap())
     q = {k: v for k, v in SRC("stand_cup", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96, -1, .036); C["stand_cup"] = lay(B, q, False, wide, feet=dict(L=(-.12, .04, 16), R=(.12, -.02, 12)), shift=sh, arms=cup())
+    # at the end, so that what is there keeps its place. Talking and listening are standing with something added that is nothing at both ends: one follows on the other without a jump
+    K = "jog"; C[K] = lay(B, SRC(K, lambda: landed(cycles(get("cmu/35_17"), least=.4, many=3, straight=15))), True, wide + 2, st(K), run=True, apart=.035)
+    K = "walk_pocket"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=pocket(B))
+    q = {k: (v * 1 if isinstance(v, np.ndarray) else v) for k, v in SRC("walk_m", None).items()}; q["hips"] = qmul(axis(Z, np.radians(2.6 * np.sin(2 * np.pi * (np.arange(32) / 32 - .02)))), q["hips"]); K = "walk_heavy"; C[K] = lay(B, q, True, wide + 2, 1.17, lean=-2, apart=.078)
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, -1, .036); C["stand_pocket"] = lay(B, q, False, wide, feet=dict(L=(-.125, -.02, 15), R=(.12, .03, 13)), shift=sh, arms=both(pocket(B, "L"), pocket(B, "R")))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96); F = dict(L=(-.125, .02, 14), R=(.125, -.03, 17)); C["stand_talk"] = lay(B, q, False, wide, feet=F, shift=sh, arms=both(says("L"), says("R")), nod=keys(96, [(0, 0, 0, 0), (.10, 0, 0, 0), (.14, 5, 2, 1), (.18, -1, 3, 2), (.24, 4, -4, -2), (.33, 0, -5, -3), (.40, 6, 1, 0), (.50, 2, 16, 3), (.57, 2, 14, 2), (.62, 5, 0, 0), (.67, -2, -2, -4), (.74, 3, -3, -4), (.85, 0, 0, 0), (1, 0, 0, 0)]))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96); C["stand_listen"] = lay(B, q, False, wide, feet=F, shift=sh, nod=keys(96, [(0, 0, 0, 0), (.10, 1, 0, 4), (.16, 7, 0, 4), (.19, 0, 0, 4), (.22, 6, 0, 4), (.26, 0, 0, 4), (.40, 1, 3, 5), (.47, 2, -34, 0), (.56, 1, -36, 0), (.63, 1, 0, -3), (.70, 7, 0, -4), (.74, 0, 0, -4), (.86, 1, 1, -3), (1, 0, 0, 0)]))
     return C
 
 

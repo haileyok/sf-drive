@@ -42,7 +42,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
     { "files": { "crowd": "crowd.<hash>.bin", "moves": "moves.<hash>.bin", "cloth": { "denim": { "slope", "rough" }, .. } },
       "bodies": 2, "moments": 940,                      moments of all clips together, the same for every body
       "clips": { "walk_a": { "first": 0, "moments": 32, "seconds": 1.05, "stride": 1.42 }, ... },
-      "looks": [ { "name", "body", "pictures": { "colour", "tint", "bump", "hollow" }, "tall", "kind", "share", "pace": 1.35, "shoes": "chelsea", "tint", "clips": { "walk", "stand": [...] },
+      "looks": [ { "name", "body", "pictures": { "colour", "tint", "bump", "hollow" }, "tall", "kind", "share", "pace": 1.35, "shoes": "chelsea", "tint", "clips": { "walk", "stand": [...], "talk": [talking, listening] or nothing },
                    "forms": [ null or { "file", "corner": 0, "corners", "tri": 0, "tris" },  { "corner", "corners", "tri", "tris" }, {...}, {...} ] } ] }
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
@@ -76,10 +76,13 @@ the left heel on the ground.
 
 | Clips | |
 | --- | --- |
-| Walking, 32 moments | a woman calm, a man calm, somebody in a hurry, an old person, one looking at the phone, one with a strap over the shoulder held by a hand, a heavy person, one with a hand in the pocket |
-| Running, 24 | a jogger |
-| Standing, 8 to 14 s at 8 a second | weight on one leg and then on the other, looking at the phone, arms crossed, talking and listening (two that go together), waiting at a kerb and looking left and right |
-| Sitting | on a bench or a cafe chair (seat 0.45 m) |
+| Walking, 32 moments | `walk_w` a woman calm, `walk_m` a man calm, `walk_rush` in a hurry, `walk_old`, `walk_phone` looking at it, `walk_cup`, `walk_carry`, `walk_strap` a hand at the strap of a bag, `walk_heavy`, `walk_pocket` a hand in the jacket |
+| Running, 32 | `jog`, a stride of 2.18 m |
+| Standing, 12 s at 8 a second | `stand_a` weight on one leg and then on the other, `stand_phone`, `stand_old`, `stand_cup`, `stand_pocket` both hands in the jacket, `stand_talk` and `stand_listen` |
+| Not made yet | arms crossed, waiting at a kerb and looking left and right, sitting (seat 0.45 m) |
+
+`stand_talk` and `stand_listen` are `stand_a` with hands and head added, nothing at the beginning and at the end: they follow on each other without a jump. A look with `clips.talk = [talking, listening]` uses them when
+it stands with a friend, and the two take turns; whoever has no such field (a cup or a bag in the hand) stands as always. Eight bodies times 1024 moments are 8192 rows, as many as every card can take: new clips need a shorter old one.
 
 ## Who they are
 The city's people: grown-ups of every age, eighteen to eighty-five (no children: cars can hit people here), every skin and hair, thin and heavy, 1.50 to 1.95 m, about half women. Dressed for San Francisco: layers, hoodies, puffer vests, denim, fleece,

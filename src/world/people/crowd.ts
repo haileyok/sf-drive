@@ -28,7 +28,7 @@ interface Range { corner: number; corners: number; tri: number; tris: number }
 type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** the finest form lies in a file of its own and has pictures of its own */
 interface Fine extends Range { file: string; pictures?: Pictures }
-interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; /** kind of cloth of what is worn, a name of files.cloth */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
+interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; /** kind of cloth of what is worn, a name of files.cloth */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[]; /** talking, and listening */ talk?: [string, string] }; forms: [Fine | null, Range, Range, Range] }
 interface PeopleFile { files: { crowd: string; moves: string; /** tiles of threads */ cloth?: Record<string, { slope: string; rough: string }> }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
 type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(): void };
 
@@ -99,7 +99,7 @@ export class Crowd {
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
       const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds }; };
-      return { share: l.share, tall: l.tall, kind: l.kind, stride: clips[l.clips.walk].stride, walk: clip(l.clips.walk), stands: l.clips.stand.map(clip), pace: l.pace, choices: PARTS.map((p) => Math.min(PALETTES, l.tint[p]?.length || 1)) };
+      return { share: l.share, tall: l.tall, kind: l.kind, stride: clips[l.clips.walk].stride, walk: clip(l.clips.walk), stands: [...l.clips.stand, ...(l.clips.talk ?? [])].map(clip), talk: l.clips.talk ? l.clips.stand.length : 0, pace: l.pace, choices: PARTS.map((p) => Math.min(PALETTES, l.tint[p]?.length || 1)) };
     });
     const begun = new Promise<void>((done, fail) => {
       worker.onerror = (e) => fail(new Error(e.message));

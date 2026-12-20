@@ -22,6 +22,7 @@ class Grid:
 def beyond(w, q, sg, d, near):
     """no place outside the convex outline of the trunk and legs at its height is inside, whatever the directions of the nearest points say: a single wrong one would throw a slab of cloth out behind her"""
     from mh import BI
+    if len(w.W) != len(w.p): return sg                                          # a foot by itself
     arm = w.W[:, [BI[a + s] for a in ("clav", "uarm", "farm", "hand") for s in "LR"]].sum(1); p = w.p[arm < .3]; i = np.flatnonzero((sg < 0) & (d > .008) & (arm[near] < .3)); a = np.arange(64) / 64 * 2 * np.pi; D = np.stack([np.sin(a), np.cos(a)]); lv = np.round(q[i, 1] / .01).astype(int); o = np.argsort(p[:, 1]); y = p[o, 1]; S = p[o][:, [0, 2]] @ D; sg = sg.copy()
     for l in np.unique(lv):
         m, n = np.searchsorted(y, [l * .01 - .016, l * .01 + .016])
