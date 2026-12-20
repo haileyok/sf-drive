@@ -4,7 +4,7 @@ import math
 import numpy as np
 from itemkit import LABELS, TAU, Mat, circle, fillet, lin, rrect, spline, vnoise, vnoise3
 
-ORANGE, TERRA = "#dd3f10", "#a8643f"
+ORANGE, TERRA = "#dd3f10", "#9c6248"
 CARD = "#a0805b #987651 #a98a64 #917049"
 
 
@@ -116,11 +116,27 @@ def carton(k, w, d, h, m, flaps="closed", soft=.008, tape="tape_clear", gap=.003
 
 
 # ------------------------------------------------------------------ pots and plants
+def clay(c, h, seed):
+    """a tint for terracotta pots: salts that have come through the wall, green near the ground, a paler rim"""
+    c = lin(c)
+
+    def fn(V):
+        z = V[:, 2] / h
+        n, l = vnoise(V, .07, seed, 3), vnoise(V * [1, 1, .6] + 3, .045, seed + 5, 3)
+        salt = (np.clip(l * 3 - 1.45, 0, 1) * (.25 + .5 * np.exp(-((z - .35) / .28) ** 2)))[:, None]
+        alga = (np.clip(n * 2.4 - 1.0, 0, 1) * np.clip(.5 - z, 0, .5) * 1.1)[:, None]
+        a = c * (.78 + .42 * n)[:, None]
+        a = a * (1 - salt) + lin("#cfc3b0") * salt
+        return a * (1 - alga) + lin("#59603c") * alga
+    return fn
+
+
 def pot(k, r, h, style="terracotta", tint=None, saucer=False, fill=.88):
     """-> height and radius of the soil"""
-    x, y = 0, 0
+    aged = None
     if style == "terracotta":
-        m = Mat("terracotta", tint or k.pick([TERRA, "#9c5a3a", "#b07048"]), .92, wear=.35, dirt=.6, var=.1, dust=.1)
+        m = Mat("terracotta", tint or k.pick([TERRA, "#8f553c", "#a56d4c"]), .92, wear=.3, dirt=.6, var=.1, dust=.1)
+        aged = clay(m.tint, h, k.seed % 991)
         rb, rim, th = r * .66, h * .2, max(.006, r * .06)
         p = fillet([(0, 0), (rb, 0), (r * .9, h - rim), (r, h - rim), (r * 1.03, h), (r * 1.03 - th * 1.5, h), (r * .92 - th, h * .55), (0, h * .55)], [0, .004, .002, .004, .005, .004, .01, 0])
     elif style == "glazed":
@@ -141,7 +157,7 @@ def pot(k, r, h, style="terracotta", tint=None, saucer=False, fill=.88):
         sd = int(k.r.integers(999))
         k.grid(lambda u, v: (rr * (2 * u - 1), rr * (2 * v - 1), zz + (vnoise(np.column_stack([u, v, 0 * u]), .2, sd) - .5) * .03), 8, 8, s.but(cut=False), solid=True)
         return zz, rr
-    k.lathe(p, m, 30, least=12)
+    k.lathe(p, m, 30, least=12, tint=aged)
     if saucer:
         q = r * .95
         k.lathe(fillet([(0, .0), (q * .9, 0), (q * 1.12, .026), (q * 1.12 - .007, .026), (q * .88, .006), (0, .006)], .003), m, 28, c=(k.u(-.01, .01), k.u(-.01, .01), -.004), least=12)

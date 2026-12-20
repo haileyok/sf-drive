@@ -214,49 +214,91 @@ def skylight(k):
         k.loft([g(.08, .655), g(.07, .69), g(.01, .73)], fr, sharp=15)
 
 
-def bricks(k, W, D, z0, courses, tint, var=.3, out=0.0, bl=.2, bh=.068):
-    """running bond round a shaft"""
-    mortar = Mat("concrete", "#a49b8c", .95, wear=0, dirt=.6)
-    if k.lod:
-        k.box((0, 0, z0 + courses * bh / 2), (W + out * 2, D + out * 2, courses * bh), Mat("terracotta", tint, .95, wear=0, dirt=.6, var=.1), 0, (1, 1, 2))
-        return z0 + courses * bh
-    k.box((0, 0, z0 + courses * bh / 2), (W + out * 2 - .014, D + out * 2 - .014, courses * bh), mortar, 0, (2, 2, 4))
-    m = Mat("terracotta", tint, .95, wear=.25, dirt=.6, var=.1, scale=.6)
+def bricks(k, W, D, z0, courses, tint, var=.24, out=0.0, bl=.2, bh=.068, top=None):
+    """running bond round a shaft. Old brick: brown more than red, some clinkers, no two alike, laid a little unevenly, the mortar washed
+    out between them; soot below the crown (`top`) and pale lime where the rain runs"""
+    top = z0 + courses * bh if top is None else top
+    sd = k.seed % 997
+
+    def weather(c):
+        def fn(V):
+            q = np.column_stack([V[:, 0] + V[:, 1] * 1.3, 0 * V[:, 0], V[:, 2] * .22])
+            soot = np.clip(np.exp(-(top - V[:, 2]) / .22) * (.45 + .9 * vnoise(q, .16, sd)), 0, .82)[:, None]
+            lime = (np.clip(vnoise(q + 7, .13, sd + 3) * 2.6 - 1.55, 0, 1) * np.clip((top - V[:, 2]) / .25, 0, 1) * .42)[:, None]
+            return (c * (1 - lime) + lin("#b9ae9d") * lime) * (1 - soot) + lin("#241d19") * soot
+        return fn
+    mortar = Mat("concrete", "#8f8474", .97, wear=0, dirt=.7, var=.12)
     w, d = W + out * 2, D + out * 2
+    if k.lod:
+        k.box((0, 0, z0 + courses * bh / 2), (w, d, courses * bh), Mat("terracotta", tint, .95, wear=0, dirt=.6, var=.1), 0, (1, 1, 4), tint=weather(lin(tint)))
+        return z0 + courses * bh
+    with k.warp(lump(.0035, .07, sd)):  # joints of uneven depth
+        k.box((0, 0, z0 + courses * bh / 2), (w - .018, d - .018, courses * bh), mortar, 0, (5, 4, max(1, courses // 2)), inset=0, tint=weather(lin("#8f8474")))
+    m = Mat("terracotta", tint, .95, wear=.2, dirt=.6, var=.1, scale=.6)
     nx, ny = max(1, round(w / bl)), max(1, round((d - .2) / bl))
+
+    def one(c, size, inner):
+        t = lin(tint) * k.u(1 - var, 1 + var) * np.array([1, k.u(.9, 1.12), k.u(.86, 1.16)])
+        if k.chance(.09):  # burnt ones from the edge of the kiln
+            t = lin("#3a2a26") * k.u(.8, 1.3)
+        if k.chance(.07):
+            t = lin("#97705a") * k.u(.9, 1.1)
+        with k.at(*c, rx=k.u(-.5, .5), ry=k.u(-.6, .6), rz=k.u(-.7, .7)):
+            h = np.asarray(size) / 2
+            V = np.array([(x, y, z) for z in (-1, 1) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]) * h
+            F = {(0, -1): [0, 1, 5, 4], (1, 0): [1, 2, 6, 5], (0, 1): [2, 3, 7, 6], (-1, 0): [3, 0, 4, 7]}
+            if inner in F:
+                del F[inner]  # nobody sees the side that lies in the wall
+            k.add(V, [*F.values(), [3, 2, 1, 0], [4, 5, 6, 7]], m, tint=lambda V: weather(t)(V + np.asarray(c)), solid=False)
     for c in range(courses):
         z = z0 + (c + .5) * bh
         for s in (-1, 1):
             off = .5 * (c % 2)
             e = np.unique(np.clip((np.arange(-1, nx + 2) + off) / nx, 0, 1))
             for a, b in zip(e[:-1], e[1:]):
-                t = lin(tint) * k.u(1 - var, 1 + var) * np.array([1, k.u(.88, 1.1), k.u(.85, 1.1)])
-                k.box(((a + b - 1) / 2 * w, s * (d / 2 - .045 + k.u(-.002, .002)), z), ((b - a) * w - .010, .09, bh - .010), m.but(tint=t), .0, inset=0)
+                one(((a + b - 1) / 2 * w, s * (d / 2 - .045 + k.u(-.004, .003)), z + k.u(-.0015, .0015)), ((b - a) * w - k.u(.009, .014), .09, bh - k.u(.009, .013)), (0, -s))
             e = np.unique(np.clip((np.arange(-1, ny + 2) + .5 - off) / ny, 0, 1))
             for a, b in zip(e[:-1], e[1:]):
-                t = lin(tint) * k.u(1 - var, 1 + var) * np.array([1, k.u(.88, 1.1), k.u(.85, 1.1)])
-                k.box((s * (w / 2 - .045 + k.u(-.002, .002)), (a + b - 1) / 2 * (d - .19), z), (.09, (b - a) * (d - .19) - .010, bh - .010), m.but(tint=t), .0, inset=0)
+                one((s * (w / 2 - .045 + k.u(-.004, .003)), (a + b - 1) / 2 * (d - .19), z + k.u(-.0015, .0015)), (.09, (b - a) * (d - .19) - k.u(.009, .014), bh - k.u(.009, .013)), (-s, 0))
     return z0 + courses * bh
+
+
+def clay(c, z1, seed, soot=.8):
+    """a tint for chimney pots: black at the mouth, lichen and lime on the rest"""
+    c = lin(c)
+
+    def fn(V):
+        n, l = vnoise(V, .06, seed, 3), vnoise(V + 3, .035, seed + 5, 2)
+        s = np.clip(np.exp(-(z1 - V[:, 2]) / .05) * (.5 + n), 0, .9)[:, None] * soot
+        g = (np.clip(l * 3.4 - 1.95, 0, 1) * .75)[:, None]
+        o = np.where(vnoise(V + 9, .05, seed + 8, 1)[:, None] > .55, lin("#a9a88f"), lin("#b08a3e"))
+        w = (np.clip(vnoise(V * [1, 1, .3] + 5, .05, seed + 9, 2) * 2.6 - 1.4, 0, 1) * .4)[:, None]
+        a = c * (.72 + .5 * n)[:, None]
+        a = a * (1 - w) + lin("#c2b7a4") * w
+        a = a * (1 - g) + o * g
+        return a * (1 - s) + lin("#1b1715") * s
+    return fn
 
 
 @kind("chimney_brick", 4, R, "roof", scale=(1, 1), budget=8000)
 def chimney_brick(k):
     W, D, n = k.each([(.62, .42, 17), (.95, .5, 21), (.45, .45, 13), (.8, .42, 18)])
-    t = k.each(["#8f4a34", "#7d3f2e", "#a86a4a", "#93604a"])
-    z = bricks(k, W, D, 0, n, t)
+    t = k.each(["#74473a", "#663d32", "#80594a", "#6d4a3e"])
+    crown = (n + (4 if k.n != 2 else 2) - 1) * .068
+    z = bricks(k, W, D, 0, n, t, top=crown)
     for i in range(2 if k.n != 2 else 1):
-        z = bricks(k, W, D, z, 1, t, out=.025 * (i + 1))
-    z = bricks(k, W, D, z, 1, t, out=.02)
+        z = bricks(k, W, D, z, 1, t, out=.025 * (i + 1), top=crown)
+    z = bricks(k, W, D, z, 1, t, out=.02, top=crown)
     c = Mat("concrete", "#a39b8c", .95, wear=.5, dirt=.7)
     with k.warp(lump(.008, .12, 3)):
         g = lambda a, b, z: [(-a, -b, z), (a, -b, z), (a, b, z), (-a, b, z)]
         k.loft([g(W / 2 + .035, D / 2 + .035, z), g(W / 2 + .03, D / 2 + .03, z + .035), g(W / 2 - .1, D / 2 - .1, z + .075)], c, sharp=20)
     pots = k.each([2, 3, 1, 2])
-    cl = Mat("terracotta", "#b0633f", .9, wear=.3, dirt=.8)
+    cl = Mat("terracotta", "#8f5b45", .92, wear=.2, dirt=.6, scale=.6)
     for i in range(pots):
         x = (i - (pots - 1) / 2) * W / pots * .92
         h = k.each([.3, .42, .22, .12])
-        k.lathe(fillet([(.09, z + .05), (.09, z + .08), (.078, z + .09), (.074, z + .04 + h), (.09, z + .05 + h), (.09, z + .08 + h), (.07, z + .08 + h), (.062, z + .02 + h), (.06, z + .06), (0, z + .06)], .005), cl.but(tint=cl.tint * k.u(.8, 1.15)), 20, c=(x, 0, 0))
+        k.lathe(fillet([(.09, z + .05), (.09, z + .08), (.078, z + .09), (.074, z + .04 + h), (.09, z + .05 + h), (.09, z + .08 + h), (.07, z + .08 + h), (.062, z + .02 + h), (.06, z + .06), (0, z + .06)], .005, 1), cl, 18, c=(x, 0, 0), tint=clay(k.pick("#8f5b45 #7d4f3f #9a6a50"), z + .08 + h, k.seed % 991 + i))
         k.lathe([(.06, z + .062), (0, z + .062)], DARK, 14, c=(x, 0, 0))
         if k.n == 3 or (k.n == 1 and i == 1):  # a cowl
             for a in range(4):
@@ -279,7 +321,7 @@ def chimney_stucco(k):
     for i in range(n):
         x = (i - (n - 1) / 2) * W / n * .9
         if k.n == 1:
-            k.box((x, 0, H + .16), (.2, .2, .16), Mat("terracotta", "#b0633f", .9, wear=.4, dirt=.8), .008), k.box((x, 0, H + .238), (.15, .15, .008), DARK, 0)
+            k.box((x, 0, H + .16), (.2, .2, .16), Mat("terracotta", "#8f5b45", .92, wear=.3, dirt=.7), .008, (4, 4, 4), tint=clay("#8f5b45", H + .24, k.n * 7 + i)), k.box((x, 0, H + .238), (.15, .15, .008), DARK, 0)
         else:
             r = .085
             k.lathe(fillet([(r, H + .08), (r, H + .3), (r - .003, H + .3), (r - .003, H + .1)], .001), GALV, 20, c=(x, 0, 0)), k.lathe([(r - .004, H + .2), (0, H + .2)], DARK, 16, c=(x, 0, 0))
@@ -379,7 +421,7 @@ def solar_panels(k):
     n, tilt = k.each([(3, 12), (2, 22), (4, 8), (1, 30)])
     W, L = .99, 1.65
     al = Mat("steel", "#b0b2b2", .4, wear=.2, dirt=.4)
-    fr = al if k.n % 2 == 0 else Mat("steel", "#1c1d1f", .45, wear=.2, dirt=.4)
+    fr = al if k.n != 3 else Mat("steel", "#1c1d1f", .45, wear=.2, dirt=.4)
     t = math.radians(tilt)
     z0 = .16
     for i in range(n):
@@ -388,7 +430,9 @@ def solar_panels(k):
             for s in (-1, 1):
                 k.box((s * (W / 2 - .012), 0, 0), (.024, L, .038), fr, .002, grain=1), k.box((0, s * (L / 2 - .012), 0), (W - .048, .024, .038), fr, .002, grain=0)
             k.box((0, 0, -.006), (W - .04, L - .04, .006), Mat("plastic", "#d9d9d4", .6, dirt=.3), 0)
-            k.decal("solar", (0, 0, .013), (0, 0, 1), (0, 1, 0), w=W - .046, h=L - .046, mat=Mat(label="solar", rough=.09, wear=0, dirt=.35, dust=.5), flat=True, nu=3, nv=4)
+            k.decal("solar", (0, 0, .013), (0, 0, 1), (0, 1, 0), w=W - .046, h=L - .046, mat=Mat(label="solar", rough=.07, wear=0, dirt=.2, dust=.35), flat=True, nu=6, nv=12)
+            for q in np.linspace(-.42, .42, 6):  # dust gathers above the lower edge, where the rain leaves it
+                k.touch((q * W, -L / 2 + .02, .013), k.u(.1, .2), k.u(.55, .9), dirt=True)
             k.box((0, L * .32, -.03), (.12, .1, .025), Mat("plastic", "#1c1c1d", .5), .003)
     X = n * (W + .02)
     for s, z in ((-.32, .5 - .32), (.32, .5 + .32)):

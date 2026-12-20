@@ -27,7 +27,9 @@ def label(name, w, h, ppm, n=1, alpha=False):
     """w, h in mm, ppm = pixels per mm; n > 1 makes name_0 ... name_<n-1> and passes the number"""
     def reg(fn):
         for i in range(n):
-            LAB[f"{name}_{i}" if n > 1 else name] = (fn, w, h, ppm, i, alpha)
+            k = f"{name}_{i}" if n > 1 else name
+            assert k not in LAB, f"label {k} is there already"
+            LAB[k] = (fn, w, h, ppm, i, alpha)
         return fn
     return reg
 
@@ -1216,6 +1218,8 @@ def main():
         u = [v * SIZE for v in l["uv"]]
         old[n] = (l["sheet"], round(u[0] - .5) - PAD, round(SIZE - u[3] - .5) - PAD, al(round(u[2] - u[0]) + 1 + 2 * PAD), al(round(u[3] - u[1]) + 1 + 2 * PAD))
     pos, ns, top = place(sizes, old)
+    if ns > 4:
+        sys.exit(f"{ns} sheets, at most 4 are allowed; nothing written, filled {top}")
     sheets = [np.zeros((SIZE, SIZE, 4), np.uint8) + np.array([150, 140, 125, 255], np.uint8) for _ in range(ns)]
     info = {}
     for n, (a, cut) in art.items():
@@ -1614,16 +1618,16 @@ def plaque(c, i):
 
 @label("solar", 990, 1650, .62)
 def solar(c, i):
-    """half-cut cells in glass, busbars, white seams"""
-    c.rect(0, 0, c.w, c.h, "#0e1420")
+    """monocrystalline half cells: nearly black, clipped corners, hair-thin silver fingers and seams"""
+    c.rect(0, 0, c.w, c.h, "#a4a9ac")
     r = c.r
     for a in range(6):
         for b in range(20):
-            x, y = 14 + a * 161.5, 16 + b * 80 + (14 if b > 9 else 0)
-            k = r.uniform(.85, 1.15)
-            c.rect(x, y, 157, 76, tuple(int(v * k) for v in (17, 27, 50)))
-            for q in (.2, .4, .6, .8):
-                c.line([(x + 157 * q, y), (x + 157 * q, y + 76)], "#5f6a78", 1.0)
+            x, y, k = 13 + a * 161.5, 15 + b * 80 + (14 if b > 9 else 0), r.uniform(.8, 1.25)
+            t = 9 if b % 2 == 0 else 0
+            c.poly([(x + t, y), (x + 158 - t, y), (x + 158, y + t), (x + 158, y + 77 - 9 + t), (x + 149 + t, y + 77), (x + 9 - t, y + 77), (x, y + 68 + t), (x, y + t)], tuple(int(v * k) for v in (11, 13, 19)))
+            for q in range(9):
+                c.line([(x + 158 * (q + .5) / 9, y), (x + 158 * (q + .5) / 9, y + 77)], "#3f464e", .9)
     aged(c, .1, .02)
 
 
@@ -1997,4 +2001,7 @@ def oil(c, i):
 
 
 if __name__ == "__main__":
+    sys.modules["labels"], sys.path[:0] = sys.modules["__main__"], [str(Path(__file__).resolve().parent)]
+    import labels_plants  # noqa: E402, F401
+    import labels_shop  # noqa: E402, F401
     main()
