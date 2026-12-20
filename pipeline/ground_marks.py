@@ -1,6 +1,6 @@
 """Three layers of the ground's texture arrays that no scan has: fallen leaves, what years leave on a pavement, and ivy.
 
-  python ground_marks.py [litter|marks|ivy]     -> public/assets/ground/{18,19,20}_{c,d,h}.webp      ($SF_GROUND_TEX: another folder)
+  python ground_marks.py [litter|marks|ivy|ivyleaves]     -> public/assets/ground/{18,19,20}_{c,d,h}.webp      ($SF_GROUND_TEX: another folder)
 
 Everything in the first two has a rank: a number that is the same all over one leaf or one spot. The shader draws what ranks above a limit, so a
 single picture gives a few leaves here and a drift there, and every leaf is either there or not.
@@ -333,8 +333,46 @@ def ivy(seed=3):
     save(IVY, np.clip(c, 0, 1) ** (1 / 2.2), np.dstack([0.5 + 0.5 * np.clip(n, -0.95, 0.95), np.full(h.shape, 0.55) + 0.25 * (1 - h)]), h)
 
 
+def ivyleaves(px=256):
+    """ivy_leaves.webp: 4 x 2 single leaves with their outline in alpha, the stalk at the bottom, for the leaves that stand on the beds (src/world/ivy.ts)."""
+    from scipy.ndimage import distance_transform_edt
+
+    sheet = np.zeros((2 * px, 4 * px, 4), np.float32)
+    dark, young, old = (0.042, 0.070, 0.026), (0.062, 0.112, 0.030), (0.170, 0.125, 0.030)
+    # scan, position of the leaf in it (row, column), quarter turns, mean colour
+    pick = [("LeafSet017", (350, 440), 0, dark), ("LeafSet017", (1070, 480), 0, dark), ("LeafSet017", (1700, 1520), 0, dark), ("LeafSet017", (1050, 1570), 0, young),
+            ("LeafSet029", (345, 350), 1, young), ("LeafSet029", (1020, 1710), 1, dark), ("LeafSet029", (1020, 1030), 1, dark), ("LeafSet029", (1700, 1070), 1, old)]
+    for i, (name, at, turn, tone) in enumerate(pick):
+        d = RAW / "acg_leaf" / "x" / name
+        rgb = np.asarray(Image.open(next(d.glob("*Color.jpg"))).convert("RGB"), np.float32) / 255
+        op = np.asarray(Image.open(next(d.glob("*Opacity.jpg"))).convert("L"), np.float32) / 255
+        lab, _ = label(op > 0.5)
+        on = lab == lab[at]
+        assert lab[at] > 0, (name, at)
+        z, x = np.nonzero(on)
+        s = np.s_[z.min():z.max() + 1, x.min():x.max() + 1]
+        a, c = np.where(on[s], op[s], 0), rgb[s] ** 2.2
+        inside = a > 0.95
+        c = c * np.array(tone) / c[inside].mean(0) * 0.65 + c / (c[inside] @ [0.3, 0.6, 0.1]).mean() * np.dot(tone, [0.3, 0.6, 0.1]) * 0.35
+        c[..., 2] = np.minimum(c[..., 2], 0.7 * c[..., 1])                       # the gain for blue turned dead spots violet
+        j = distance_transform_edt(~inside, return_distances=False, return_indices=True)          # the leaf's colour goes on past its rim
+        im = np.rot90(np.dstack([c[j[0], j[1]], a]), turn)
+        f = (px - 12) / max(im.shape[:2])
+        size = (int(im.shape[1] * f), int(im.shape[0] * f))
+        im = np.dstack([np.asarray(Image.fromarray(im[..., k]).resize(size, Image.BOX if f < 0.5 else Image.LANCZOS)) for k in range(4)])
+        cell = np.empty((px, px, 4), np.float32)
+        cell[:] = [*tone, 0]
+        o = ((px - size[0]) // 2, px - 6 - size[1])
+        cell[o[1]:o[1] + size[1], o[0]:o[0] + size[0]] = im
+        r, q = divmod(i, 4)
+        sheet[r * px:(r + 1) * px, q * px:(q + 1) * px] = cell
+    sheet[..., :3] = np.clip(sheet[..., :3], 0, 1) ** (1 / 2.2)
+    Image.fromarray((np.clip(sheet, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(OUT / "ivy_leaves.webp", quality=92, method=6, exact=True)
+    print("ivy_leaves.webp", sheet.shape)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for f in (litter, marks, ivy):
+    for f in (litter, marks, ivy, ivyleaves):
         if len(sys.argv) < 2 or f.__name__ in sys.argv[1:]:
             f()
