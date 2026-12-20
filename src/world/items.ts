@@ -156,7 +156,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             N = normalize(N - ${f(RELIEF)} * (dx / max(length(dx), 1e-9) * e.x + dy / max(length(dy), 1e-9) * e.y));
             i_albedo *= ${f(FAR_TINT)};
           }
-          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, (vIsurf.y > 0.11 ? ${f(FAR_LEAN)} : 0.45) * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
+          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, 0.45 * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -174,7 +174,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       ...(cut ? {
         // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
         "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
-        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * (vIsurf.y > 0.11 ? ${f(FAR_DEEP)} : mix(16.0, 2.0, smoothstep(0.015, 0.10, texel)))) : 0.0) : 1.0;`,
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;`,
         "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_let;",
       } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
@@ -262,8 +262,6 @@ const PER_FRAME = 1e6;
 const RELIEF = 4;
 /** What brings the picture of a bush from afar to the colour that its twigs have from nearer by. */
 const FAR_TINT = 1;
-/** Seen against the sun a bush has light ends all over: how far its normals lean up from afar, and how much of the sun is lost in a metre of it. */
-const FAR_LEAN = 0.85, FAR_DEEP = 0.8;
 /** Radiance of a lit porch lamp at night. */
 const GLOW = NIGHT.item;
 /** And of a lamp in a shop: about 3.5 times the mean brightness of the room, so that it keeps its tone. Both are darker towards their rim, or a globe would look like a disc. */
