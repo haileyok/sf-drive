@@ -655,13 +655,13 @@ def l_ornament():
 
 # invented names by the room behind them (SHOP_ROOMS in src/buildings/layers.ts has the same order and numbers)
 SIGNS = [
-    "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|PHONE REPAIR|MATTRESSES|PHARMACY|WOBBLY WHEEL CYCLES|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",  # shelves
+    "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|HOUSEWARES|DRY GOODS|PHARMACY|Wobbly Wheel Variety|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",  # shelves
     "Velvet Moth|Stitch & Bobbin|SHOES|Hat Trick Hats|Little Socks|BRIDAL|THRIFT|SECOND HAND CLOTHING|TAILOR & ALTERATIONS|STARCHED CLEANERS",  # clothes
     "COFFEE|Little Crumb Bakery|Slow Drip Society|MORNING LOAF|TEA ANNEX|Gelato Piccino|Donut Parliament|JUICE|BOBA BUREAU|Crepe Errant|Teacup & Saucer|PIE",  # cafe
     "Taqueria Ola Chica|Forno Nonna Pia|PHO LANTERN|Jade Kettle|SUSHI NAMIKO|Thai Basil Boat|NOODLE HOUSE|The Briny Pail|Patty Parade|El Comal Azul|SALT & EMBER|KIKU RAMEN|Mama Odile|TIN SPOON DINER|Saffron Cart|DUMPLINGS|Trattoria Zitta|SMOKE ALLEY BBQ|Curry Leaf Lane|Crab & Lemon",  # restaurant
     "SUDS & SPIN LAUNDROMAT|WASH DRY FOLD|Bubble Time Laundry|COIN LAUNDRY|LAUNDROMAT",  # laundromat
     "BARBER SHOP|NAILS & SPA|Shear Mischief Salon|Beard & Brothers|HAIR|INKWELL TATTOO|Skin & Lash",  # barber
-    "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|TRAVEL AGENCY|ACUPUNCTURE|PLANTS|Room for Lamps",  # gallery
+    "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|Small Hours Gallery|POSTERS & PRINTS|PLANTS|Room for Lamps",  # gallery
     "TIDEWRACK LIQUORS|ALCOVE MARKET|FRESH PRODUCE|LIQUOR & DELI|CORNER GROCERY|7 DAY MARKET|Mercado Girasol|TOBACCO  NEWS|Sunny Side Produce",  # corner store
     "WINE BAR|The Barnacle Tap|NIGHT HERON|COCKTAILS|Low Tide Lounge",  # bar
     "The Crooked Spine Books|USED BOOKS",  # books and records
@@ -681,6 +681,8 @@ def l_signs():
         d = ImageDraw.Draw(im)
         for i, s in enumerate(names[c * 32:(c + 1) * 32]):
             f = pick[(i * 7 + c * 5) % len(pick)]
+            if "Monoton" in f:   # letters made of hairlines: nobody can read them from across the street
+                f = [q for q in pick if any(n in q for n in ("Righteous", "Limelight", "Abril"))][i % 3]
             if s.isupper() and any(q in f for q in ("Lobster", "Pacifico")):
                 s = s.title().replace("Bbq", "BBQ")   # capitals only don't suit handwriting
             size = 92
@@ -691,7 +693,10 @@ def l_signs():
                     break
                 size -= 3
             x, y = (i % 2) * 1024 + 512, (i // 2) * 128 + 64
-            d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft)
+            # hairlines get as thick as a sign painter would make them, or they are gone ten metres away
+            m = Image.new("L", (1024, 128), 0); ImageDraw.Draw(m).text((512 - (b[0] + b[2]) / 2, 64 - (b[1] + b[3]) / 2), s, fill=255, font=ft)
+            e = ndi.distance_transform_edt(np.asarray(m) > 127); t = 2 * np.percentile(e[(e > 0) & (e == ndi.maximum_filter(e, 5))], 60)
+            d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft, stroke_width=max(0, min(2, int(np.ceil((8 - t) / 2)))), stroke_fill=255)
         sheets.append(np.asarray(im.resize((N, N), Image.LANCZOS), np.float32) / 255)
     # without losses: the channels must not run into each other
     Image.fromarray((np.stack(sheets, -1)[::-1] * 255 + 0.5).astype(np.uint8)).save(os.path.join(OUT, "a_signs.webp"), lossless=True, exact=True)

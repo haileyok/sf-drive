@@ -37,10 +37,16 @@ export const L = Object.fromEntries(LAYERS.map((l, i) => [l.name, i])) as Record
 export const HOME_ROOMS = 12;
 export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
 export const MORE_SHOPS = SILL_LAYER + 4;
-export const ROOMS = MORE_SHOPS + 8 * 2;
+export const MORE_ROOMS = MORE_SHOPS + 8 * 2;
+export const ROOMS = MORE_ROOMS + 3 * 2;
 /** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
 export const SHOP_ROOMS: readonly number[] = [16, 10, 12, 20, 5, 7, 9, 9, 5, 2, 1].flatMap((n, kind) => Array<number>(n).fill(kind));
 export const SHOP_KINDS = 11;
+/**
+ * Galleries are four kinds of shops with a room each, told apart by the rest of the light byte (kind * 23 + 0..22): below 8 pictures, 8 to 12 flowers and plants, 13 to 17 ceramics and
+ * lamps, 18 to 22 glasses. Here by name, from the first one of the galleries on.
+ */
+export const GALLERY = 6, GALLERY_NAMES = [0, 1, 3, 0, 2, 0, 0, 1, 2] as const;
 
 /** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
 export const SASH = {
@@ -66,13 +72,20 @@ export const SASH_TABLE: readonly (readonly number[])[] = [
   [1, 6, 1, 6, 0.5, 0.05, 0.05, 0], // louvre
 ];
 /** Who is behind the glass: decides rooms, curtains and when the light is on. */
-export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6, hotel: 7 } as const;
+export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6, hotel: 7, spill: 8 } as const;
 /** Set on top of the sash type when the head of the opening is a semicircle. */
 export const ARCHED = 16;
 /** Set when the sashes are geometry (relief.ts): the shader draws only the pane and what is behind it. */
 export const BARE = 64;
 /** Not a texture: bare metal in the given colour, `wear` is its roughness. */
 export const METAL = 100;
+/**
+ * What makes the board over a shop shine. Letters, boards and lenses say it in the byte where walls have their height above the ground:
+ * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out.
+ */
+export const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6 } as const;
+/** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board. */
+export const SPILL = { ground: 0, near: 1, board: 2 } as const;
 /** Sash paint, index stored with the trim colour. */
 export const SASH_COLORS: readonly (readonly [number, number, number])[] = [
   [236, 233, 224], [214, 206, 188], [40, 42, 44], [86, 60, 42], [58, 74, 66], [150, 152, 152], [96, 78, 56], [120, 40, 34], [34, 48, 66], [180, 160, 116],

@@ -1,4 +1,4 @@
-"""Rooms behind the windows: 28 interiors rendered for pre-projected interior mapping, one picture per group of lights.
+"""Rooms behind the windows: 31 interiors rendered for pre-projected interior mapping, one picture per group of lights.
 
   blender -b -P blender/facades/rooms.py -- <outdir> [index ...]     then   python blender/facades/pack_rooms.py <outdir>
 
@@ -15,11 +15,13 @@ import sys
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 ONLY = [int(a) for a in argv[1:]]
 RES = 512
+WINDOWS = {12: 40, 13: 34, 14: 14, 20: 9, 21: 16, 22: 16, 23: 20, 24: 40, 25: 5, 26: 26, 28: 46, 29: 18, 30: 24}
 HOME = ("day", "ceil", "lamp", "tv", "hall")
 
 
@@ -27,6 +29,16 @@ def mute(c, k=0.5):
     """Things people own are duller than random numbers."""
     g = sum(c) / 3
     return [g + (v - g) * k for v in c]
+
+
+# what is printed on boxes and spines, and what clothes are made of: random numbers would give every shop the pastels of an ice cream parlour
+PRINT = ((0.75, 0.72, 0.62), (0.75, 0.72, 0.62), (0.8, 0.79, 0.75), (0.6, 0.05, 0.04), (0.42, 0.06, 0.07), (0.05, 0.13, 0.33), (0.1, 0.24, 0.42), (0.76, 0.47, 0.06), (0.07, 0.24, 0.13), (0.04, 0.04, 0.05), (0.46, 0.32, 0.19), (0.66, 0.22, 0.07), (0.3, 0.42, 0.46), (0.55, 0.52, 0.45), (0.24, 0.27, 0.16))
+CLOTH = ((0.025, 0.032, 0.06), (0.018, 0.018, 0.02), (0.018, 0.018, 0.02), (0.08, 0.12, 0.21), (0.17, 0.25, 0.38), (0.52, 0.46, 0.37), (0.7, 0.68, 0.63), (0.7, 0.68, 0.63), (0.15, 0.17, 0.09), (0.22, 0.03, 0.04), (0.26, 0.26, 0.27), (0.38, 0.23, 0.12), (0.5, 0.17, 0.1), (0.09, 0.2, 0.22), (0.62, 0.42, 0.4))
+
+
+def tone(q, of=PRINT):
+    k = q.uniform(0.75, 1.2)
+    return [min(0.85, max(0.015, v * k * q.uniform(0.92, 1.08))) for v in q.choice(of)]
 
 
 class Room:
@@ -104,6 +116,28 @@ class Room:
         o = bpy.data.objects.new("l", l); o.location = (x, y, z); bpy.context.scene.collection.objects.link(o)
         self.lit.append((l, power, self.grp))
 
+    def spot(self, x, y, z, at, power, cone=52, c=(0.06, 0.06, 0.06), arm=0.0, e=60):
+        """A small spotlight at (x, y, z) that shines at a place: its can, the lens one sees glow, the cone. `arm`: how far below its rail or the ceiling it hangs."""
+        d = np.subtract(at, (x, y, z)); d = d / np.linalg.norm(d); u = np.cross(d, (0, 0, 1) if abs(d[2]) < 0.9 else (1, 0, 0)); u /= np.linalg.norm(u); v = np.cross(d, u)
+        ring = lambda q, r: [tuple(np.add((x, y, z), np.add(d * q, (u * math.cos(2 * math.pi * k / 14) + v * math.sin(2 * math.pi * k / 14)) * r))) for k in range(14)]
+        self.add(ring(0, 0.045) + ring(-0.13, 0.038), [(k, (k + 1) % 14, 14 + (k + 1) % 14, 14 + k) for k in range(14)] + [tuple(range(14, 28))], self.mat(c, 0.4))
+        self.add(ring(-0.004, 0.042), [tuple(range(14))[::-1]], self.mat((1, 1, 1), 0.5, e))
+        if arm: self.cyl(x, y, z, z + arm, 0.008, c)
+        power *= 6; l = bpy.data.lights.new("l", "SPOT"); l.energy = power; l.shadow_soft_size = 0.03; l.spot_size = math.radians(cone); l.spot_blend = 0.7
+        o = bpy.data.objects.new("l", l); o.location = tuple(np.add((x, y, z), d * 0.02)); o.rotation_euler = Vector(tuple(-d)).to_track_quat("Z", "Y").to_euler(); bpy.context.scene.collection.objects.link(o)
+        self.lit.append((l, power, self.grp))
+
+    def tube(self, x, y0, y1, z, e=30, drop=0.0):
+        """A light fitting for tubes: a white trough with a glowing strip below, hung from wires or on the ceiling."""
+        self.box(x - 0.07, x + 0.07, y0, y1, z, z + 0.05, (0.75, 0.75, 0.74), 0.4); self.box(x - 0.045, x + 0.045, y0 + 0.02, y1 - 0.02, z - 0.012, z, (1, 1, 1), 0.5, e)
+        if drop:
+            for y in (y0 + 0.12, y1 - 0.12): self.cyl(x, y, z + 0.05, z + drop, 0.004, (0.3, 0.3, 0.3), n=6)
+
+    def till(self, x, y, z, f=-1):
+        """A cash register: drawer, screen for the clerk, a card reader. f: the side of the customers (-1 the window)."""
+        self.box(x - 0.2, x + 0.2, y - 0.2, y + 0.2, z, z + 0.1, (0.07, 0.07, 0.08), 0.35); self.box(x - 0.015, x + 0.015, y - 0.02, y + 0.02, z + 0.1, z + 0.24, (0.2, 0.2, 0.2), 0.3)
+        self.box(x - 0.17, x + 0.17, y - 0.02, y + 0.015, z + 0.2, z + 0.44, (0.05, 0.05, 0.06), 0.3); self.box(x - 0.15, x + 0.15, y + f * 0.026 - 0.004, y + f * 0.026 + 0.004, z + 0.225, z + 0.42, (0.35, 0.55, 0.8), 0.3, 1.5); self.box(x + 0.26, x + 0.35, y - 0.16, y, z, z + 0.05, (0.08, 0.08, 0.09), 0.3)
+
     def sheet(self, v, e, grp, seen=False):
         """A glowing rectangle: the window, a screen, an open door."""
         was, self.grp = self.grp, grp
@@ -140,20 +174,39 @@ class Room:
         self.cyl(x, y, h - 0.14, h + 0.12, 0.19, (0.95, 0.88, 0.76), 0.13, emit=2.4)
         self.light(x, y, h + 0.22, p * 0.6, 0.1); self.light(x, y, h - 0.24, p * 0.5, 0.1); self.grp = was
 
-    def pendant(self, x, y, z, r=0.2, p=60, c=(0.95, 0.92, 0.86), e=3):
+    def pendant(self, x, y, z, r=0.2, p=60, c=(0.95, 0.92, 0.86), e=None):
+        # in a shop the globe is what one sees first: many times as bright as the walls
+        e = e or (3 if self.home else 14)
         self.cyl(x, y, z + 0.1, self.H, 0.006, (0.05, 0.05, 0.05)); self.ball(x, y, z, r, c, e, 0.8); self.light(x, y, z - r - 0.08, p, 0.15)
 
     def frame(self, x, z, w, h, side=None, y=None):
         r = self.r
-        cols = [mute([r.uniform(0.05, 0.75) for _ in range(3)], 0.4) for _ in range(3)]
         def put(a0, a1, z0, z1, c, d):
+            a0, a1, z0, z1 = max(a0, x - w / 2), min(a1, x + w / 2), max(z0, z - h / 2), min(z1, z + h / 2)
+            if a1 - a0 < 0.002 or z1 - z0 < 0.002: return
             if side is None: self.box(a0, a1, self.D - d, self.D, z0, z1, c)
             else:
                 X = side * self.W / 2
                 self.box(min(X, X - side * d), max(X, X - side * d), a0, a1, z0, z1, c)
-        put(x - w / 2, x + w / 2, z - h / 2, z + h / 2, r.choice([(0.03, 0.03, 0.03), (0.6, 0.5, 0.3), (0.8, 0.8, 0.8)]), 0.03)
-        put(x - w / 2 + 0.03, x + w / 2 - 0.03, z - h / 2 + 0.03, z + h / 2 - 0.03, cols[0], 0.034)
-        put(x - w * 0.25, x + w * 0.3, z - h * 0.3, z + h * 0.05, cols[1], 0.036); put(x - w * 0.05, x + w * 0.2, z - h * 0.05, z + h * 0.32, cols[2], 0.038)
+        full = (x - w / 2, x + w / 2, z - h / 2, z + h / 2); b = 0.03; put(*full, r.choice([(0.03, 0.03, 0.03), (0.03, 0.03, 0.03), (0.5, 0.38, 0.16), (0.3, 0.18, 0.09), (0.78, 0.78, 0.76)]), 0.03)
+        if r.random() < 0.45: put(full[0] + b, full[1] - b, full[2] + b, full[3] - b, (0.78, 0.77, 0.73), 0.0325); b += 0.13 * min(w, h)
+        a0, a1, z0, z1 = full[0] + b, full[1] - b, full[2] + b, full[3] - b; W, H, k = a1 - a0, z1 - z0, r.randrange(4); f = lambda u0, u1, v0, v1, c, d: put(a0 + W * max(0, u0), a0 + W * min(1, u1), z0 + H * max(0, v0), z0 + H * min(1, v1), c, 0.033 + 0.0004 * d)
+        if k == 0:    # land and sky: a few bands, hills made of steps
+            sky, land = r.choice(((0.55, 0.62, 0.66), (0.72, 0.5, 0.3), (0.3, 0.36, 0.42), (0.75, 0.7, 0.58))), r.choice(((0.12, 0.16, 0.07), (0.3, 0.22, 0.1), (0.06, 0.12, 0.17))); hz = r.uniform(0.3, 0.6); f(0, 1, 0, 1, sky, 0)
+            for j in range(5): f(0, 1, hz + (1 - hz) * j / 5, hz + (1 - hz) * (j + 1) / 5, [v * (1.12 - 0.09 * j) for v in sky], 1)
+            for j in range(24): u = j / 24; f(u, u + 0.043, 0, hz + 0.13 * math.sin(u * r.uniform(4, 4.4) + self.i) * math.sin(u * 9), [v * 1.4 for v in land], 2)
+            for j in range(6): f(0, 1, hz * j / 6 * 0.8, hz * (j + 1) / 6 * 0.8, [v * r.uniform(0.7, 1.3) for v in land], 3)
+        elif k == 1:  # broad strokes one over the other
+            f(0, 1, 0, 1, tone(r), 0); two = [tone(r) for _ in range(3)]
+            for j in range(26): u, v = r.uniform(-0.1, 0.95), r.uniform(-0.05, 0.95); f(u, u + r.uniform(0.05, 0.4), v, v + r.uniform(0.02, 0.09), [q * r.uniform(0.75, 1.25) for q in r.choice(two)], 1 + j)
+        elif k == 2:  # two or three soft fields
+            c = tone(r); f(0, 1, 0, 1, c, 0); m = r.choice((2, 3))
+            for j in range(m): g = tone(r); [f(0.08 - 0.012 * e, 0.92 + 0.012 * e, (j + 0.12) / m - 0.012 * e, (j + 0.88) / m + 0.012 * e, [g[q] * (1 - e / 5) + c[q] * e / 5 for q in range(3)], 6 - e) for e in (4, 3, 2, 1, 0)]
+        else:         # a photograph: greys, a dark figure or a house
+            f(0, 1, 0, 1, (0.4, 0.4, 0.39), 0)
+            for j in range(8): f(0, 1, j / 8, (j + 1) / 8, [0.16 + 0.06 * j * r.uniform(0.8, 1.2)] * 3, 1)
+            u = r.uniform(0.25, 0.6)
+            for j in range(7): e = 0.16 * math.sin(math.pi * (j + 1) / 8) ** 0.5 * r.uniform(0.8, 1.2); f(u - e, u + e, 0.09 * j, 0.09 * (j + 1), (0.05, 0.05, 0.052), 3)
 
     def plant(self, x, y, h=1.3, base=0.0):
         r = self.r
@@ -185,7 +238,7 @@ class Room:
             x = x0 + 0.03; z = z0 + rh * k + 0.012
             while x < x1 - 0.05:
                 if goods:
-                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = mute([r.uniform(0.03, 0.8) for _ in range(3)], 0.55)
+                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = tone(r)
                     for _ in range(n):
                         if x < x1 - w: b(x, x + w * 0.9, 0.05, depth - 0.02, z, z + h, col)
                         x += w
@@ -201,7 +254,7 @@ class Room:
         for s in (-1, 1): self.box(x + s * w / 2 - 0.1, x + s * w / 2 + 0.1, y0, y1, 0.1, 0.62, c, 0.9, bevel=0.05)
         for k in range(3):
             px = x + (k - 1) * w * 0.27 + self.r.uniform(-0.05, 0.05)
-            self.box(px - 0.2, px + 0.2, y1 - 0.40 if face < 0 else y0 + 0.24, y1 - 0.24 if face < 0 else y0 + 0.4, 0.44, 0.8, mute([self.r.uniform(0.1, 0.75) for _ in range(3)]), 0.9, bevel=0.05)
+            self.box(px - 0.2, px + 0.2, y1 - 0.40 if face < 0 else y0 + 0.24, y1 - 0.24 if face < 0 else y0 + 0.4, 0.44, 0.8, tone(self.r), 0.9, bevel=0.05)
 
     def table(self, x, y, w, d, h, c, t=0.04):
         self.box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, h - t, h, c, 0.4)
@@ -251,6 +304,9 @@ class Room:
 
     def render(self):
         sc = bpy.context.scene
+        # every shop lights what stands behind its pane, so that one sees it from the street: lamps right behind the glass that shine into the room
+        if self.i in WINDOWS:
+            for k in range(4): x = (k - 1.5) * self.W * 0.24; self.spot(x, 0.16, self.H - 0.22, (x * 1.05, 1.5, 0.5), WINDOWS[self.i], 62, arm=0.1)
         cam = bpy.data.cameras.new("c"); co = bpy.data.objects.new("c", cam); sc.collection.objects.link(co); sc.camera = co
         co.location = (0, -self.D, self.H / 2); co.rotation_euler = (math.pi / 2, 0, 0)
         cam.sensor_fit = "HORIZONTAL"; cam.angle = 2 * math.atan(self.W / 2 / self.D)
@@ -305,7 +361,7 @@ def r3():
     r.box(-0.66, -0.14, 3.1, 3.6, 1.6, 2.7, (0.5, 0.5, 0.5), 0.3, metal=0.9); r.box(1.05, 1.75, 2.9, 3.6, 0, 1.85, (0.6, 0.6, 0.62), 0.25, metal=0.9)
     r.box(-1.8, 1.0, 3.57, 3.6, 0.92, 1.45, (0.75, 0.78, 0.76), 0.15); r.table(0, 1.6, 1.6, 0.8, 0.9, OAK)
     for x in (-0.45, 0.45): r.pendant(x, 1.6, 1.85, 0.13, 32)
-    for k in range(6): r.cyl(-1.5 + 0.4 * k, 3.35, 0.92, 0.92 + r.r.uniform(0.12, 0.3), 0.05, [r.r.uniform(0.1, 0.8) for _ in range(3)])
+    for k in range(6): r.cyl(-1.5 + 0.4 * k, 3.35, 0.92, 0.92 + r.r.uniform(0.12, 0.3), 0.05, tone(r.r))
     r.panel(-0.6, 0.6, 2.2, 2.5, 2.7, 5); r.hall(-1, 1.5); r.tv(-0.6, 1.2); return r
 
 
@@ -404,7 +460,7 @@ def wares(r, x0, x1, z0, z1, rows, depth=0.45, side=None, a0=0, a1=0, c=(0.62, 0
                 while u + 0.08 < e: cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
             elif kind == "jars":
                 while u + 0.12 < e:
-                    h = min(rh - 0.05, 0.17); cy(u + 0.055, depth - 0.08, z, z + h, 0.05, mute([q.uniform(0.05, 0.6) for _ in range(3)], 0.8), rough=0.15); cy(u + 0.055, depth - 0.08, z + h, z + h + 0.02, 0.052, (0.55, 0.5, 0.4), metal=0.7); u += 0.125
+                    h = min(rh - 0.05, 0.17); cy(u + 0.055, depth - 0.08, z, z + h, 0.05, tone(q), rough=0.15); cy(u + 0.055, depth - 0.08, z + h, z + h + 0.02, 0.052, (0.55, 0.5, 0.4), metal=0.7); u += 0.125
             elif kind == "bins":
                 while u + 0.24 < e: b(u, u + 0.225, 0.08, depth - 0.02, z, z + 0.13, col); b(u + 0.02, u + 0.205, 0.1, depth - 0.05, z + 0.125, z + 0.16, (0.4, 0.38, 0.34)); u += 0.24
             else:
@@ -479,22 +535,32 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         r.box(x0, x0 + 0.7, 2.9, 5.0, 0.08, 0.12, (0.62, 0.62, 0.6)); r.box(x0, x0 + 0.7, 2.9, 5.0, 0.6, 0.64, (0.62, 0.62, 0.6)); r.box(x0 + 0.33, x0 + 0.37, 2.9, 5.0, 0.12, 0.64, (0.62, 0.62, 0.6))
         y = 2.95
         while y < 4.8:
-            c = mute([q.uniform(0.04, 0.7) for _ in range(3)], 0.7); w = q.uniform(0.18, 0.34)
+            c = tone(q); w = q.uniform(0.18, 0.34)
             for t in range(q.randint(1, 3)): r.box(x0 + 0.03, x0 + 0.3, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c); r.box(x0 + 0.4, x0 + 0.67, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c)
-            if q.random() < 0.6: r.cyl(x0 + 0.35, y + w / 2, 0.64, 0.64 + q.uniform(0.2, 0.34), 0.11, mute([q.uniform(0.05, 0.7) for _ in range(3)], 0.8), 0.14)
-            else: r.box(x0 + 0.12, x0 + 0.58, y, y + w - 0.03, 0.64, 0.64 + q.uniform(0.1, 0.35), mute([q.uniform(0.05, 0.7) for _ in range(3)], 0.7))
+            if q.random() < 0.6: r.cyl(x0 + 0.35, y + w / 2, 0.64, 0.64 + q.uniform(0.2, 0.34), 0.11, tone(q), 0.14)
+            else: r.box(x0 + 0.12, x0 + 0.58, y, y + w - 0.03, 0.64, 0.64 + q.uniform(0.1, 0.35), tone(q))
             y += w
     # the counter with its till, brooms in a barrel
     r.box(1.35, 2.7, 1.3, 1.8, 0, 0.94, (0.4, 0.27, 0.17), wood=True); r.box(1.3, 2.75, 1.25, 1.85, 0.94, 0.98, (0.2, 0.13, 0.08), 0.35)
-    r.box(1.9, 2.25, 1.45, 1.7, 0.98, 1.1, (0.08, 0.08, 0.09)); r.box(1.93, 2.22, 1.5, 1.53, 1.12, 1.33, (0.05, 0.05, 0.06)); r.box(1.42, 1.62, 1.4, 1.6, 0.98, 1.2, (0.55, 0.1, 0.07))
+    r.till(2.05, 1.58, 0.98, -1); r.box(1.42, 1.62, 1.4, 1.6, 0.98, 1.2, (0.55, 0.1, 0.07))
     r.cyl(-2.35, 1.0, 0, 0.55, 0.2, (0.35, 0.24, 0.15), 0.24)
     for k in range(6):
         a = k * 1.05; r.bar3((-2.35 + 0.08 * math.cos(a), 1.0 + 0.08 * math.sin(a), 0.1), (-2.35 + 0.2 * math.cos(a), 1.0 + 0.2 * math.sin(a), 1.45), 0.026, (0.55, 0.42, 0.26))
-    for y in (1.2, 3.2, 5.2):
-        for x in (-1.6, 0, 1.6): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.4, 16)
+    # two rows of tubes over the aisles, not all of them lit, and spots on what is to be sold
+    for x in (-1.75, 1.55):
+        for y in (1.9, 4.4): r.tube(x, y - 0.6, y + 0.6, 2.95, 26 if (x, y) != (1.55, 1.9) else 0.0, 0.45)
+    for x in (-1.9, -0.6, 0.7, 1.9): r.spot(x, 4.7, 3.2, (x, 6.2, 1.3), 95, 60, arm=0.2)
+    r.spot(-1.0, 1.4, 3.2, (-1.0, 3.1, 0.8), 80, 46, arm=0.2); r.spot(0.8, 1.4, 3.2, (0.8, 3.1, 0.8), 80, 46, arm=0.2); r.pendant(2.05, 1.5, 2.05, 0.11, 22)
+    r.box(-0.02 - 0.98, -0.02 + -0.98 + 0.04, 2.9, 5.0, 0.64, 1.62, (0.5, 0.5, 0.48)); q2 = random.Random(5)
+    for k in range(2):
+        z = 1.0 + 0.36 * k; r.box(-1.33, -0.67, 2.9, 5.0, z, z + 0.02, (0.62, 0.62, 0.6)); y = 2.93
+        while y < 4.85:
+            w, h, c = q2.uniform(0.09, 0.2), q2.uniform(0.14, 0.31), tone(q2)
+            for x in (-1.31, -0.94): r.box(x, x + 0.25, y, y + w * 0.93, z + 0.02, z + 0.02 + h, c)
+            y += w
     tiles(r, (0.46, 0.45, 0.41), t=0.305); odds(r, 1, 0.5); wares(r, 0, 0, 0.08, 1.35, 3, 0.4, side=1, a0=1.95, a1=2.6)
     # seeds and cards on a turning stand, a stack of baskets, sheets of paper about offers
-    for k in range(5): r.cyl(2.2, 0.95, 0.35 + 0.28 * k, 0.55 + 0.28 * k, 0.17, mute([q.uniform(0.1, 0.8) for _ in range(3)], 0.7), 0.2, n=8)
+    for k in range(5): r.cyl(2.2, 0.95, 0.35 + 0.28 * k, 0.55 + 0.28 * k, 0.17, tone(q), 0.2, n=8)
     r.cyl(2.2, 0.95, 0, 1.75, 0.02, (0.5, 0.5, 0.5), metal=0.9)
     for k in range(6): r.box(-2.75, -2.38, 0.28, 0.72, 0.06 * k, 0.06 * k + 0.05, (0.45, 0.04, 0.03), 0.4)
     for k in range(3): side(r, 1, 0, 0.004, 1.0 + 0.45 * k, 1.36 + 0.45 * k, 1.9, 2.4, [(0.7, 0.62, 0.1), (0.75, 0.74, 0.7), (0.6, 0.08, 0.06)][k])
@@ -506,23 +572,27 @@ def r13():
     for s in (-1, 1):
         r.cyl(s * 2.45, 1.6, 1.62, 1.62, 0.01, (0.1, 0.1, 0.1))
         r.box(s * 2.45 - 0.012, s * 2.45 + 0.012, 1.4, 5.2, 1.6, 1.625, (0.1, 0.1, 0.1)); y = 1.5
-        g = [r.r.uniform(0.05, 0.6) for _ in range(3)]
+        g = tone(r.r, CLOTH)
         while y < 5.1:
-            if r.r.random() < 0.08: g = [r.r.uniform(0.03, 0.7) for _ in range(3)]
+            if r.r.random() < 0.08: g = tone(r.r, CLOTH)
             r.box(s * 2.45 - 0.22, s * 2.45 + 0.22, y, y + 0.03, 1.62 - r.r.uniform(0.7, 1.05), 1.57, [max(0.02, v * r.r.uniform(0.7, 1.3)) for v in g], 0.95); y += 0.055
     r.table(0, 2.6, 1.8, 0.9, 0.8, (0.6, 0.5, 0.38))
-    for k in range(9): r.box(-0.8 + (k % 5) * 0.34, -0.52 + (k % 5) * 0.34, 2.25 + (k // 5) * 0.42, 2.6 + (k // 5) * 0.42, 0.8, 0.8 + r.r.uniform(0.05, 0.2), [r.r.uniform(0.05, 0.8) for _ in range(3)], 0.95)
+    for k in range(9): r.box(-0.8 + (k % 5) * 0.34, -0.52 + (k % 5) * 0.34, 2.25 + (k // 5) * 0.42, 2.6 + (k // 5) * 0.42, 0.8, 0.8 + r.r.uniform(0.05, 0.2), tone(r.r, CLOTH), 0.95)
     # nothing near the window: the items put their own dress forms there (pipeline/items_fixtures.py)
     r.box(-1.0, 1.0, 5.0, 5.5, 0, 1.0, (0.25, 0.24, 0.22)); r.frame(0, 2.2, 1.6, 1.0)
     for x in (-1.8, 0, 1.8):
-        for y in (1.2, 2.8, 4.4): r.cyl(x, y, 3.3, 3.45, 0.06, (1, 1, 1), emit=8); r.light(x, y, 3.2, 55, 0.08)
+        r.box(x - 0.015, x + 0.015, 0.7, 5.0, 3.42, 3.45, (0.06, 0.06, 0.06))
+    for y in (1.5, 2.9, 4.3):
+        for s in (-1, 1): r.spot(s * 1.8, y, 3.3, (s * 2.5, y + 0.35, 1.2), 70, 48, arm=0.12)
+    r.spot(0, 1.2, 3.3, (0, 2.6, 0.8), 95, 44, arm=0.12); r.spot(-0.4, 3.4, 3.3, (-0.3, 6.0, 2.1), 75, 40, arm=0.12); r.spot(0.5, 3.4, 3.3, (0.5, 5.2, 1.0), 55, 36, arm=0.12)
+    r.light(0, 3.0, 3.0, 26, 0.5); r.till(0.55, 5.2, 1.0, -1)
     r.skirting(); odds(r, 1, 0.4)
     for s in (-1, 1):
         # a shelf over the rail with folded things and boxes, a mirror by the window
         side(r, s, 0, 0.34, 1.35, 5.3, 1.86, 1.89, (0.5, 0.36, 0.2)); y = 1.4
         while y < 5.1:
             w = r.r.uniform(0.24, 0.36)
-            if r.r.random() < 0.75: side(r, s, 0.03, 0.31, y, y + w, 1.89, 1.89 + r.r.uniform(0.08, 0.3), mute([r.r.uniform(0.08, 0.75) for _ in range(3)], 0.45), 0.95)
+            if r.r.random() < 0.75: side(r, s, 0.03, 0.31, y, y + w, 1.89, 1.89 + r.r.uniform(0.08, 0.3), tone(r.r, CLOTH), 0.95)
             y += w + 0.05
     side(r, -1, 0, 0.03, 0.55, 1.15, 0.25, 2.05, (0.35, 0.2, 0.1)); side(r, -1, 0, 0.034, 0.6, 1.1, 0.3, 2.0, (0.75, 0.77, 0.78), 0.02, metal=1)
     return r
@@ -536,8 +606,10 @@ def r14():
     r.shelf(-2.4, 1.4, 1.05, 1.75, 2, 0.3, goods=True); r.box(0.4, 1.2, 4.45, 4.85, 1.13, 1.6, (0.5, 0.5, 0.52), 0.25, metal=0.9); r.box(-2.0, -0.8, 4.35, 4.85, 1.13, 1.5, (0.8, 0.75, 0.6), 0.2, 0.6)
     for x, y in ((-1.8, 1.4), (0.1, 1.5), (1.9, 1.3), (-0.9, 2.9), (1.3, 3.0)):
         r.cyl(x, y, 0.7, 0.74, 0.33, OAK); r.cyl(x, y, 0, 0.7, 0.03, (0.05, 0.05, 0.05)); r.cyl(x, y, 0, 0.02, 0.2, (0.05, 0.05, 0.05)); r.chair(x - 0.55, y, (0.08, 0.07, 0.06)); r.chair(x + 0.55, y, (0.08, 0.07, 0.06), -1); r.cyl(x + 0.1, y, 0.74, 0.84, 0.04, (0.8, 0.8, 0.78))
-    for x in (-1.8, -0.6, 0.6, 1.8): r.pendant(x, 4.4, 2.35, 0.14, 42)
-    for x in (-1.6, 0, 1.6): r.pendant(x, 1.9, 2.5, 0.16, 48)
+    for x in (-1.8, -0.6, 0.6): r.pendant(x, 4.4, 2.25, 0.13, 40)
+    for x in (-1.6, 0, 1.6): r.pendant(x, 1.9, 2.3, 0.15, 26)
+    for x in (-1.7, -0.5, 0.7): r.spot(x, 5.0, 3.4, (x, 6.4, 1.9), 60, 50, arm=0.2)
+    r.spot(1.9, 1.0, 3.4, (1.9, 1.3, 0.7), 40, 40, arm=0.2); r.till(-0.1, 4.6, 1.13, -1)
     r.plant(2.4, 5.6, 1.8)
     boards(r, (0.17, 0.1, 0.055)); odds(r, 1, 0.35)
     # a ledge along the wall with high stools, pictures and lamps over it, bags of coffee on a shelf, a board with papers
@@ -565,7 +637,7 @@ def r16():  # a child's room
     r.box(-1.65, -0.7, 1.7, 3.75, 0.0, 0.32, (0.8, 0.79, 0.76)); r.box(-1.62, -0.72, 1.72, 3.72, 0.3, 0.52, (0.75, 0.55, 0.3), 0.95, bevel=0.06); r.box(-1.65, -0.7, 1.7, 3.75, 1.45, 1.6, (0.8, 0.79, 0.76)); r.box(-1.62, -0.72, 1.72, 3.72, 1.58, 1.75, (0.3, 0.45, 0.55), 0.95, bevel=0.05)
     for x, y in ((-1.65, 1.7), (-0.74, 1.7), (-0.74, 3.7)): r.box(x, x + 0.05, y, y + 0.05, 0, 2.0, (0.8, 0.79, 0.76))
     r.shelf(0, 1.6, 0, 1.2, 3, 0.35, goods=True, c=(0.8, 0.79, 0.76)); r.pendant(0.3, 2.0, 2.2, 0.21, 55, (0.95, 0.8, 0.55)); r.lamp(1.2, 3.62, floor=False, base=1.2, p=20); r.frame(0.7, 1.95, 0.5, 0.6)
-    for k in range(9): x = -1.5 + k * 0.38; r.add([(x, 3.74, 2.3 - 0.06 * math.sin(k * 0.37)), (x + 0.2, 3.74, 2.3 - 0.06 * math.sin(k * 0.37 + 0.2)), (x + 0.1, 3.74, 2.08)], [(0, 1, 2)], r.mat(mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.7)))
+    for k in range(9): x = -1.5 + k * 0.38; r.add([(x, 3.74, 2.3 - 0.06 * math.sin(k * 0.37)), (x + 0.2, 3.74, 2.3 - 0.06 * math.sin(k * 0.37 + 0.2)), (x + 0.1, 3.74, 2.08)], [(0, 1, 2)], r.mat(tone(r.r)))
     r.box(-0.4, 1.1, 1.2, 2.8, 0, 0.012, (0.5, 0.42, 0.3), 0.95); r.hall(1, 2.0); r.tv(0.7, 0.8); return r
 
 
@@ -603,7 +675,12 @@ def r20():  # a restaurant with white cloths and a bench along the wall
             r.box(x - 0.4, x + 0.4, y - 0.38, y + 0.38, 0.45, 0.76, (0.8, 0.79, 0.76), 0.9); r.cyl(x, y, 0, 0.5, 0.04, (0.05, 0.05, 0.05)); r.cyl(x + 0.1, y + 0.1, 0.76, 0.86, 0.03, (0.95, 0.7, 0.35), emit=6); r.cyl(x - 0.15, y - 0.1, 0.76, 0.93, 0.03, (0.6, 0.62, 0.62), 0.045, 0.1); r.cyl(x + 0.2, y - 0.15, 0.76, 0.775, 0.12, (0.85, 0.85, 0.83), rough=0.2)
             r.chair(x + 0.62, y, (0.12, 0.07, 0.04), 0.2)
     r.box(0.6, 2.6, 6.3, 6.6, 0, 1.12, (0.18, 0.1, 0.05)); r.shelf(0.6, 2.6, 1.4, 2.6, 3, 0.25, goods=True); r.frame(2.6, 1.9, 0.9, 0.7, side=1); r.frame(4.4, 1.9, 0.9, 0.7, side=1); r.frame(3.6, 1.9, 1.4, 0.8, side=-1); r.door(-0.6)
-    for x, y in ((-1.7, 1.9), (-1.7, 4.5), (1.7, 1.9), (1.7, 4.5), (0, 3.2)): r.pendant(x, y, 2.3, 0.17, 30, (0.95, 0.75, 0.45))
+    for x, y in ((-1.7, 1.9), (-1.7, 4.5), (1.7, 1.9), (1.7, 4.5), (0, 3.2)): r.pendant(x, y, 2.15, 0.15, 9, (0.95, 0.75, 0.45), 12)
+    # each table in its own pool, the rest is dim
+    for k, y in enumerate((1.3, 2.6, 3.9, 5.2)):
+        for x in (-1.75, 1.7) + ((0.0,) if k & 1 else ()): r.spot(x, y - 0.25, 3.5, (x, y, 0.76), 42, 26, e=30)
+    for x in (1.1, 2.1): r.spot(x, 5.6, 3.5, (x, 6.9, 1.9), 40, 40, e=30)
+    for y in (2.6, 3.6, 4.4): r.spot(-1.7 if y == 3.6 else 1.7, y, 3.5, (-2.8 if y == 3.6 else 2.8, y, 1.9), 22, 34, e=30)
     boards(r, (0.14, 0.075, 0.04), 1.1, back=False); odds(r, 1, 0.3)
     for y in (0.9, 2.7, 5.2): wall_lamp(r, 1, y, 2.1)
     r.frame(1.4, 1.95, 0.8, 0.6, side=-1); r.frame(0.75, 1.7, 0.5, 0.75, side=1); r.box(2.1, 2.7, 0.5, 0.95, 0, 1.05, (0.2, 0.11, 0.06), 0.35); r.box(2.2, 2.6, 0.6, 0.85, 1.05, 1.13, (0.75, 0.74, 0.7)); r.plant(-2.45, 0.55, 1.7)
@@ -622,7 +699,10 @@ def r21():  # a laundromat
     r.box(-1.6, 1.6, 6.9, 7, 1.9, 2.7, (0.2, 0.42, 0.55)); r.box(-1.4, 1.4, 6.88, 6.9, 2.1, 2.5, (0.85, 0.84, 0.8)); r.door(1.0)
     for x in (-0.5, 0.0, 0.5, 1.0): r.chair(x - 1.3, 6.4, (0.75, 0.35, 0.1), 1)
     for y in (1.2, 3.2, 5.2):
-        for x in (-1.2, 1.2): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.2, 18)
+        r.tube(-1.2, y - 0.6, y + 0.6, 2.95, 30, 0.25)
+        if y < 5: r.tube(1.2, y - 0.6, y + 0.6, 2.95, 30 if y > 3 else 6, 0.25)
+    r.box(-1.4, 1.4, 6.87, 6.88, 2.1, 2.5, (0.85, 0.84, 0.8), 0.5, 1.6)
+    for s in (-1, 1): side(r, s, 0, 0.012, 0, 7.0, 0, 1.25, (0.2, 0.34, 0.42), 0.4)
     tiles(r, (0.56, 0.56, 0.53), (0.3, 0.42, 0.46), 0.305); odds(r, 1, 0.35); notices(r, -1, 1.0, 2.2, 1.35, 2.1, 12)
     side(r, 1, 0, 0.32, 0.55, 0.88, 0.7, 1.75, (0.6, 0.12, 0.08), 0.3); side(r, 1, 0.32, 0.325, 0.6, 0.83, 1.2, 1.65, (0.75, 0.74, 0.7), 0.3)
     for k in range(3): side(r, -1, 0, 0.004, 2.6 + 0.9 * k, 3.2 + 0.9 * k, 1.5, 1.95, [(0.75, 0.74, 0.7), (0.72, 0.6, 0.12), (0.2, 0.35, 0.55)][k])
@@ -635,13 +715,15 @@ def r22():  # a barber
         for j in range(10):
             if (i + j) & 1: r.box(-2.6 + i * 0.58, -2.6 + (i + 1) * 0.58, j * 0.6, (j + 1) * 0.6, 0, 0.003, (0.72, 0.72, 0.7), 0.2)
     for k in range(4):
-        y = 1.3 + 1.2 * k; r.box(-2.6, -2.2, y - 0.5, y + 0.5, 0.8, 0.86, (0.3, 0.18, 0.1)); r.box(-2.59, -2.57, y - 0.42, y + 0.42, 1.0, 2.1, (0.7, 0.72, 0.73), 0.03, metal=1); r.box(-2.6, -2.52, y - 0.4, y + 0.4, 2.16, 2.24, (1, 1, 1), 0.4, 6)
+        y = 1.3 + 1.2 * k; r.box(-2.6, -2.2, y - 0.5, y + 0.5, 0.8, 0.86, (0.3, 0.18, 0.1)); r.box(-2.59, -2.57, y - 0.42, y + 0.42, 1.0, 2.1, (0.7, 0.72, 0.73), 0.03, metal=1); r.box(-2.6, -2.52, y - 0.4, y + 0.4, 2.16, 2.24, (1, 1, 1), 0.4, 34)
         r.cyl(-1.4, y, 0, 0.04, 0.32, (0.6, 0.6, 0.62), metal=0.9); r.cyl(-1.4, y, 0.04, 0.45, 0.06, (0.6, 0.6, 0.62), metal=0.9); r.box(-1.7, -1.1, y - 0.28, y + 0.28, 0.45, 0.6, (0.32, 0.05, 0.04), 0.4, bevel=0.04); r.box(-1.18, -1.05, y - 0.26, y + 0.26, 0.6, 1.2, (0.32, 0.05, 0.04), 0.4, bevel=0.04)
         for d in (-0.32, 0.32): r.box(-1.65, -1.15, y + d - 0.04, y + d + 0.04, 0.72, 0.78, (0.75, 0.75, 0.75), 0.2, metal=0.9)
-        for _ in range(6): x = -2.5 + r.r.uniform(0, 0.25); yy = y + r.r.uniform(-0.4, 0.4); r.cyl(x, yy, 0.86, 0.86 + r.r.uniform(0.1, 0.24), 0.025, mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.6))
+        for _ in range(6): x = -2.5 + r.r.uniform(0, 0.25); yy = y + r.r.uniform(-0.4, 0.4); r.cyl(x, yy, 0.86, 0.86 + r.r.uniform(0.1, 0.24), 0.025, tone(r.r))
     for k in range(4): r.chair(2.2, 1.4 + 0.7 * k, (0.1, 0.1, 0.1), 1)
     r.frame(2.0, 1.9, 0.7, 1.0, side=1); r.frame(3.4, 1.9, 0.7, 1.0, side=1); r.door(1.4); r.shelf(-1.2, 0.4, 0, 2.0, 5, 0.3, goods=True)
-    for y in (1.6, 3.4, 5.0): r.pendant(0.5, y, 2.6, 0.2, 55)
+    for y in (1.6, 3.4, 5.0): r.pendant(0.5, y, 2.45, 0.19, 24)
+    for k in range(4): r.spot(-0.4, 1.3 + 1.2 * k, 3.15, (-1.5, 1.3 + 1.2 * k, 0.7), 45, 36, arm=0.15)
+    r.spot(1.0, 2.6, 3.15, (2.6, 2.4, 1.9), 40, 52, arm=0.15)
     r.skirting((0.25, 0.25, 0.25)); odds(r, 1, 0.35); boards(r, (0.62, 0.62, 0.58), 0.95, (0.12, 0.12, 0.12), back=False, pitch=0.2)
     for k in range(5): r.cyl(2.42, 0.62 + 0.06 * k, 0.95 + 0.1 * k, 0.99 + 0.1 * k, 0.02, (0.5, 0.5, 0.5))
     r.frame(0.95, 1.75, 0.5, 0.7, side=1); r.frame(0.75, 1.7, 0.55, 0.8, side=-1); r.plant(-2.3, 0.45, 1.3)
@@ -655,7 +737,11 @@ def r23():  # a gallery
     r.box(-0.3, 0.3, 2.6, 3.2, 0, 1.05, (0.82, 0.82, 0.81)); r.ball(0, 2.9, 1.27, 0.22, (0.35, 0.2, 0.1), sz=1.2); r.box(-0.8, 0.8, 4.4, 4.9, 0.3, 0.42, (0.4, 0.26, 0.14)); r.box(1.3, 2.5, 6.0, 6.5, 0, 1.0, (0.8, 0.8, 0.79))
     for x in (-1.7, 0, 1.7):
         r.box(x - 0.015, x + 0.015, 0.8, 6.4, 3.55, 3.58, (0.05, 0.05, 0.05))
-        for y in (1.6, 3.2, 4.8, 6.0): r.cyl(x, y, 3.34, 3.55, 0.05, (0.06, 0.06, 0.06)); r.cyl(x, y, 3.335, 3.34, 0.045, (1, 1, 1), emit=30); r.light(x, y, 3.25, 22, 0.06)
+        for y in (1.6, 3.2, 4.8, 6.0): r.cyl(x, y, 3.34, 3.55, 0.05, (0.06, 0.06, 0.06)); r.light(x, y, 3.2, 1.6, 0.3)
+    for s in (-1, 1):
+        for y, w in ((0.75, 14), (1.8, 34), (3.6, 40), (5.5, 34)): r.spot(s * 1.7, y - 0.15, 3.4, (s * 2.8, y, 1.65), w, 40, c=(0.75, 0.75, 0.74), arm=0.15)
+        r.spot(s * 1.0, 5.2, 3.4, (s * 1.2, 7.0, 1.7), 42, 40, c=(0.75, 0.75, 0.74), arm=0.15)
+    r.spot(0, 1.8, 3.4, (0, 2.9, 1.2), 34, 24, arm=0.15); r.spot(0, 3.6, 3.4, (0, 4.6, 0.4), 22, 34, arm=0.15)
     odds(r, 1, 0.3); r.box(-2.8, 2.8, 0, 7.0, 0, 0.001, (0.36, 0.35, 0.33), 0.25)
     for y in (1.75, 3.5, 5.25): r.box(-2.8, 2.8, y - 0.004, y + 0.004, 0, 0.003, (0.12, 0.12, 0.11))
     for s in (-1, 1): r.frame(0.75, 1.65, 0.6, 0.75, side=s); side(r, s, 0, 0.004, 1.15, 1.25, 1.2, 1.28, (0.75, 0.74, 0.72)); side(r, s, 0, 0.02, 0, 7.0, 0, 0.12, (0.72, 0.72, 0.71))
@@ -669,11 +755,11 @@ def r24():  # a corner store: fruit by the window, coolers at the back
         for i in range(8):
             for j in range(6): r.ball(x - 0.38 + i * 0.108, 0.42 + j * 0.108, 0.66 + 0.03 * j, 0.052, [v * [0.75, 0.9, 1.0, 1.15][(i * 5 + j * 3) % 4] for v in c])
     for k in range(4):
-        x = -2.7 + 1.35 * k; r.box(x, x + 1.33, 6.0, 6.45, 0, 0.1, (0.12, 0.12, 0.13)); r.box(x, x + 1.33, 6.0, 6.45, 2.1, 2.3, (0.12, 0.12, 0.13)); r.box(x, x + 1.33, 6.42, 6.46, 0.1, 2.1, (0.85, 0.93, 1.0), 0.5, 1.1)
+        x = -2.7 + 1.35 * k; r.box(x, x + 1.33, 6.0, 6.45, 0, 0.1, (0.12, 0.12, 0.13)); r.box(x, x + 1.33, 6.0, 6.45, 2.1, 2.3, (0.12, 0.12, 0.13)); r.box(x, x + 1.33, 6.42, 6.46, 0.1, 2.1, (0.85, 0.93, 1.0), 0.5, 2.6)
         for j in range(5):
             z = 0.2 + 0.37 * j; u = x + 0.08; r.box(x, x + 1.33, 6.05, 6.4, z - 0.015, z, (0.6, 0.6, 0.6))
             while u < x + 1.18:
-                w = 0.075; col = mute([r.r.uniform(0.05, 0.9) for _ in range(3)], 0.8); n = r.r.randint(1, 4)
+                w = 0.075; col = tone(r.r); n = r.r.randint(1, 4)
                 for i in range(n):
                     if u + w * i < x + 1.2: r.cyl(u + 0.035 + w * i, 6.12, z, z + 0.24, 0.032, col, 0.026, n=10)
                 u += w * n
@@ -681,20 +767,22 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.shelf(0, 0, 0, 2.1, 6, 0.4, side=-1, a0=1.6, a1=5.8, goods=True, c=(0.75, 0.75, 0.73))
     for k in range(4):
         z = 0.1 + 0.34 * k; r.box(-0.9, -0.3, 2.2, 5.0, z - 0.02, z, (0.7, 0.7, 0.7)); y = 2.2
-        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), mute([r.r.uniform(0.04, 0.85) for _ in range(3)], 0.7)); y += w
-    r.box(1.4, 2.1, 1.7, 3.8, 0, 1.0, (0.3, 0.22, 0.15)); r.box(1.35, 2.15, 1.65, 3.85, 1.0, 1.04, (0.6, 0.6, 0.58)); r.shelf(0, 0, 0.9, 2.4, 5, 0.25, side=1, a0=1.6, a1=4.4, goods=True); r.box(1.5, 1.8, 2.2, 2.6, 1.04, 1.4, (0.1, 0.1, 0.11))
+        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), tone(r.r)); y += w
+    r.box(1.4, 2.1, 1.7, 3.8, 0, 1.0, (0.3, 0.22, 0.15)); r.box(1.35, 2.15, 1.65, 3.85, 1.0, 1.04, (0.6, 0.6, 0.58)); r.shelf(0, 0, 0.9, 2.4, 5, 0.25, side=1, a0=1.6, a1=4.4, goods=True); r.till(1.75, 2.3, 1.04, -1)
     for y in (1.0, 3.0, 5.0):
-        for x in (-1.6, 0.2, 1.8): r.panel(x - 0.08, x + 0.08, y - 0.6, y + 0.6, 3.2, 15)
+        for x in (-1.6, 0.75): r.tube(x, y - 0.6, y + 0.6, 2.95, 24 if (x, y) not in ((0.75, 1.0), (-1.6, 5.0)) else 0.0, 0.25)
+    for x in (-1.9, -0.4, 1.1): r.spot(x, 1.7, 3.1, (x, 0.75, 0.6), 60, 50, arm=0.1)
+    r.pendant(1.75, 2.4, 2.15, 0.12, 20)
     tiles(r, (0.5, 0.49, 0.45), t=0.305); odds(r, 1, 1.3)
     side(r, -1, 0, 0.5, 0.1, 1.5, 0, 0.95, (0.12, 0.2, 0.42), 0.4); side(r, -1, 0.02, 0.48, 0.12, 1.48, 0.95, 0.99, (0.65, 0.75, 0.8), 0.1)
-    for k in range(4): side(r, -1, 0, 0.004, 0.15 + 0.36 * k, 0.45 + 0.36 * k, 1.35 + 0.1 * (k & 1), 1.85 + 0.1 * (k & 1), mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.8))
-    for k in range(7): side(r, 1, 0, 0.004, 0.12 + 0.2 * k, 0.28 + 0.2 * k, 1.25 + 0.3 * (k % 3), 1.48 + 0.3 * (k % 3), mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.8))
+    for k in range(4): side(r, -1, 0, 0.004, 0.15 + 0.36 * k, 0.45 + 0.36 * k, 1.35 + 0.1 * (k & 1), 1.85 + 0.1 * (k & 1), tone(r.r))
+    for k in range(7): side(r, 1, 0, 0.004, 0.12 + 0.2 * k, 0.28 + 0.2 * k, 1.25 + 0.3 * (k % 3), 1.48 + 0.3 * (k % 3), tone(r.r))
     return r
 
 
 def r25():  # a bar: dark wood, a wall of bottles with light behind them
     r = Room(25, 5.6, 3.5, 7.0, (0.13, 0.09, 0.08), (0.2, 0.12, 0.07), (0.1, 0.1, 0.1)); r.box(0.9, 1.5, 1.4, 6.0, 0, 1.08, (0.16, 0.08, 0.04), 0.4); r.box(0.75, 1.6, 1.3, 6.1, 1.08, 1.14, (0.25, 0.13, 0.06), 0.15)
-    r.box(2.72, 2.78, 1.6, 6.0, 1.2, 2.6, (1.0, 0.72, 0.4), 0.5, 0.9)
+    r.box(2.72, 2.78, 1.6, 6.0, 1.2, 2.6, (1.0, 0.72, 0.4), 0.5, 1.6)
     for j in range(3):
         z = 1.2 + 0.45 * j; r.box(2.45, 2.75, 1.6, 6.0, z - 0.02, z, (0.12, 0.07, 0.04)); y = 1.7
         while y < 5.95:
@@ -722,10 +810,13 @@ def r26():  # records and books in bins
             r.box(x0, x0 + 1.2, y0, y0 + 1.0, 0, 0.72, (0.35, 0.22, 0.12)); r.box(x0 + 0.03, x0 + 1.17, y0 + 0.02, y0 + 0.98, 0.72, 0.74, (0.05, 0.05, 0.05))
             for i in range(3):
                 y = y0 + 0.06
-                while y < y0 + 0.92: r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), mute([r.r.uniform(0.03, 0.85) for _ in range(3)], 0.7)); y += 0.03
+                while y < y0 + 0.92: r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), tone(r.r)); y += 0.03
     for k in range(8): r.frame(1.3 + 0.62 * k, 2.0 + 0.4 * (k % 2), 0.38, 0.38, side=-1)
     r.box(1.0, 2.2, 1.0, 1.6, 0, 1.0, (0.3, 0.18, 0.1)); r.box(1.2, 1.7, 1.1, 1.5, 1.0, 1.12, (0.05, 0.05, 0.05)); r.plant(2.3, 0.7, 1.4)
-    for x, y in ((-1.5, 1.8), (0.4, 1.8), (-1.5, 4.2), (0.4, 4.2), (1.9, 3.0)): r.pendant(x, y, 2.6, 0.18, 48)
+    for x, y in ((-1.5, 1.8), (0.0, 1.8), (-1.5, 4.2), (0.0, 4.2)): r.pendant(x, y, 2.35, 0.16, 16)
+    for x in (-1.8, -0.6, 0.6, 1.8): r.spot(x, 5.0, 3.35, (x, 6.4, 1.5), 55, 56, arm=0.12)
+    for y in (2.6, 4.2): r.spot(1.4, y, 3.35, (2.7, y + 0.2, 1.2), 45, 56, arm=0.12); r.spot(-0.6, y - 1.0, 3.35, (-0.8, y - 0.5, 0.8), 45, 44, arm=0.12)
+    r.spot(1.6, 0.7, 3.35, (1.6, 1.3, 1.0), 40, 36, arm=0.12); r.till(1.9, 1.3, 1.0, -1)
     r.skirting((0.3, 0.2, 0.12)); odds(r, 1, 1.9); r.shelf(0, 0, 0, 1.1, 3, 0.3, side=-1, a0=0.3, a1=1.15); notices(r, 1, 0.35, 1.55, 1.35, 2.2, 14)
     for k in range(5): r.frame(0.45 + 0.42 * k, 2.35, 0.36, 0.36, side=-1)
     return r
@@ -756,5 +847,144 @@ def r27():  # empty, to let
     return r
 
 
-for i in ONLY or range(28):
+def turned(r, x, y, z, prof, c, rough=0.35, emit=0.0, n=16):
+    """What a potter's wheel makes: (radius, height) from the foot to the rim."""
+    v = [(x + q * math.cos(2 * math.pi * k / n), y + q * math.sin(2 * math.pi * k / n), z + h) for q, h in prof for k in range(n)]
+    r.add(v, [(j * n + k, j * n + (k + 1) % n, (j + 1) * n + (k + 1) % n, (j + 1) * n + k) for j in range(len(prof) - 1) for k in range(n)], r.mat(c, rough, emit), True)
+
+
+def pot(r, x, y, z, h, c):
+    """A vase, a jug, a bowl or a bottle."""
+    a, k = h * r.r.uniform(0.28, 0.5), r.r.randrange(4)
+    turned(r, x, y, z, [(a * u, h * w) for u, w in (((0.5, 0), (1, 0.35), (0.8, 0.75), (0.45, 0.92), (0.55, 1)), ((0.7, 0), (0.95, 0.2), (1, 0.6), (0.9, 1)), ((0.4, 0), (0.9, 0.18), (1.3, 0.42), (1.36, 0.45)), ((0.8, 0), (0.85, 0.55), (0.3, 0.72), (0.26, 1)))[k]], c)
+
+
+def bunch(r, x, y, z, c, n=16, h=0.42, w=0.17, big=0.034):
+    """Cut flowers of one kind, their stems in a bucket that ends at z: leaves and heads."""
+    q = r.r; v, f, lv, lf = [], [], [], []
+    for k in range(n):
+        a, e = q.uniform(0, 6.28), w * math.sqrt(q.random()); px, py, pz, b = x + e * math.cos(a), y + e * math.sin(a), z + h * q.uniform(0.62, 1.0) - e * 0.4, big * q.uniform(0.75, 1.25); o = len(v)
+        for i in range(5):
+            t = math.pi * i / 4
+            for j in range(7): u = 2 * math.pi * j / 7; v.append((px + b * math.sin(t) * math.cos(u), py + b * math.sin(t) * math.sin(u), pz + b * 0.8 * math.cos(t)))
+        f += [(o + i * 7 + j, o + i * 7 + (j + 1) % 7, o + i * 7 + 7 + (j + 1) % 7, o + i * 7 + 7 + j) for i in range(4) for j in range(7)]
+        for m in range(3):
+            g, l, y0 = q.uniform(0, 6.28), q.uniform(0.07, 0.16), z + (pz - z) * q.uniform(0.1, 0.85); o2 = len(lv); d = (math.cos(g), math.sin(g)); bx, by = x + (px - x) * 0.8, y + (py - y) * 0.8
+            lv += [(bx, by, y0), (bx + d[0] * l * 0.5 - d[1] * 0.02, by + d[1] * l * 0.5 + d[0] * 0.02, y0 + l * 0.6), (bx + d[0] * l, by + d[1] * l, y0 + l * 0.7), (bx + d[0] * l * 0.5 + d[1] * 0.02, by + d[1] * l * 0.5 - d[0] * 0.02, y0 + l * 0.6)]; lf.append((o2, o2 + 1, o2 + 2, o2 + 3))
+    r.add(lv, lf, r.mat(q.choice(((0.05, 0.14, 0.04), (0.08, 0.17, 0.06), (0.1, 0.16, 0.09))), 0.6)); r.add(v, f, r.mat(c, 0.7), True)
+
+
+def bucket(r, x, y, z, c, **k):
+    r.cyl(x, y, z, z + 0.3, 0.1, r.r.choice(((0.42, 0.43, 0.44), (0.42, 0.43, 0.44), (0.08, 0.08, 0.09), (0.12, 0.2, 0.16))), 0.135, rough=0.35, metal=0.5); bunch(r, x, y, z + 0.28, c, **k)
+
+
+BLOOMS = ((0.72, 0.03, 0.05), (0.8, 0.22, 0.32), (0.82, 0.72, 0.62), (0.82, 0.8, 0.74), (0.85, 0.55, 0.04), (0.8, 0.26, 0.03), (0.42, 0.14, 0.5), (0.62, 0.38, 0.68), (0.78, 0.45, 0.42), (0.12, 0.16, 0.5), (0.7, 0.72, 0.4))
+
+
+def r28():  # a florist: buckets on steps on both sides of the window, a cooler at the back, plants on shelves and from the ceiling
+    r = Room(28, 5.6, 3.6, 7.0, (0.16, 0.22, 0.17), (0.36, 0.35, 0.33)); q = r.r; at = 0
+    for s in (-1, 1):
+        for k in range(3):
+            d0, d1, z = 0.05 + 0.42 * k, 0.47 + 0.42 * k, 0.62 - 0.27 * k
+            side(r, s, d0, d1, 0.35, 3.3, max(0.0, z - 0.04), z, (0.36, 0.23, 0.12))
+            for y in (0.4, 1.8, 3.2): side(r, s, d0 + 0.02, d1 - 0.02, y - 0.02, y + 0.02, 0, z - 0.04, (0.3, 0.19, 0.1))
+            for j in range(8): bucket(r, s * (r.W / 2 - (d0 + d1) / 2) + q.uniform(-0.03, 0.03), 0.52 + 0.37 * j, z, BLOOMS[(at := at + q.choice((1, 1, 3))) % 11], n=q.randint(12, 22), h=q.uniform(0.34, 0.55), big=q.choice((0.022, 0.03, 0.036, 0.05)))
+        # house plants on two boards above them
+        for z in (1.62, 2.25):
+            side(r, s, 0, 0.3, 0.4, 5.4, z - 0.03, z, (0.4, 0.27, 0.15))
+            for j in range(9): r.plant(s * (r.W / 2 - 0.16), 0.65 + 0.56 * j + q.uniform(-0.08, 0.08), q.uniform(0.42, 0.62), z)
+    # the counter: a roll of paper, ribbons, a bunch half wrapped, the till
+    r.box(-0.75, 1.15, 3.9, 4.55, 0, 0.92, (0.55, 0.53, 0.48)); r.box(-0.8, 1.2, 3.85, 4.6, 0.92, 0.97, (0.42, 0.27, 0.14)); r.till(0.75, 4.25, 0.97); r.box(-0.65, 0.05, 4.15, 4.4, 0.97, 1.12, (0.5, 0.36, 0.2), 0.9)
+    for k in range(5): r.cyl(-0.6 + 0.13 * k, 4.0, 0.97, 1.03, 0.05, BLOOMS[k * 2], n=14)
+    bunch(r, 0.25, 4.1, 1.0, (0.8, 0.22, 0.32), n=20, h=0.32); bucket(r, 0, 1.55, 0.42, (0.82, 0.8, 0.74), n=26, h=0.6, w=0.24, big=0.045); r.box(-0.45, 0.45, 1.15, 1.95, 0.36, 0.42, (0.38, 0.25, 0.14))
+    for x, y in ((-0.38, 1.22), (0.38, 1.22), (-0.38, 1.88), (0.38, 1.88)): r.box(x - 0.025, x + 0.025, y - 0.025, y + 0.025, 0, 0.36, (0.3, 0.2, 0.1))
+    for x, y in ((-0.3, 1.35), (0.32, 1.4), (-0.28, 1.8), (0.3, 1.8)): bucket(r, x, y, 0.42, BLOOMS[(at := at + 2) % 11], n=14, h=0.34, big=0.03)
+    # the cooler
+    for k in range(3):
+        x = -1.95 + 1.3 * k; r.box(x, x + 1.28, 6.3, 6.95, 0, 0.12, (0.1, 0.1, 0.11)); r.box(x, x + 1.28, 6.3, 6.95, 2.2, 2.4, (0.1, 0.1, 0.11)); r.box(x, x + 1.28, 6.92, 6.96, 0.12, 2.2, (0.85, 0.93, 0.98), 0.5, 1.7); r.box(x + 1.26, x + 1.32, 6.27, 6.33, 0.12, 2.2, (0.4, 0.4, 0.4), 0.3, metal=0.8)
+        for z in (0.12, 1.15):
+            r.box(x, x + 1.28, 6.35, 6.9, z - 0.02, z, (0.6, 0.6, 0.6))
+            for j in range(4): bucket(r, x + 0.18 + 0.31 * j, 6.6, z, BLOOMS[(at := at + 3) % 11], n=16, h=0.42, big=0.034)
+    for x, y, h in ((-1.35, 0.55, 0.9), (1.3, 0.5, 0.7), (-1.1, 5.2, 1.6), (1.9, 5.6, 1.9), (-2.3, 5.9, 1.7)): r.plant(x, y, h)
+    for x, y, z in ((-1.3, 1.0, 2.55), (1.35, 1.3, 2.7), (0.1, 2.6, 2.6), (-1.0, 3.3, 2.75), (1.1, 4.9, 2.7)): r.cyl(x, y, z + 0.28, 3.6, 0.004, (0.2, 0.18, 0.14), n=6); r.plant(x, y, 0.62, z)
+    for x, y, z in ((-0.35, 3.95, 2.25), (0.75, 3.95, 2.25)): turned(r, x, y, z, ((0.2, 0), (0.17, 0.08), (0.05, 0.16), (0.03, 0.22)), (0.05, 0.08, 0.06)); r.ball(x, y, z + 0.03, 0.06, (1, 0.95, 0.85), 40); r.cyl(x, y, z + 0.2, 3.6, 0.006, (0.05, 0.05, 0.05)); r.light(x, y, z - 0.06, 34, 0.06)
+    for s in (-1, 1):
+        for y in (0.7, 1.9, 3.1): r.spot(s * 1.2, y, 3.3, (s * 2.1, y, 0.7), 50, 50, arm=0.2)
+        r.spot(s * 1.0, 4.6, 3.3, (s * 2.6, 4.9, 1.8), 30, 44, arm=0.2)
+    r.spot(0, 0.9, 3.3, (0, 1.6, 0.7), 46, 40, arm=0.2); odds(r, 1, 5.7); tiles(r, (0.34, 0.33, 0.31), t=0.4)
+    return r
+
+
+def r29():  # ceramics and lamps: light wood shelves with pots, a table in the middle, a crowd of hanging lamps
+    r = Room(29, 5.6, 3.6, 7.0, (0.74, 0.71, 0.65), (0.42, 0.3, 0.18)); q = r.r; glaze = ((0.75, 0.73, 0.68), (0.68, 0.62, 0.5), (0.08, 0.16, 0.24), (0.12, 0.22, 0.2), (0.45, 0.2, 0.1), (0.05, 0.05, 0.055), (0.35, 0.42, 0.42), (0.6, 0.45, 0.25), (0.1, 0.24, 0.42))
+    for s in (-1, 1):
+        for k in range(5):
+            z = 0.42 + 0.44 * k; side(r, s, 0, 0.34, 0.4, 6.4, z - 0.035, z, (0.5, 0.36, 0.2)); y = 0.55; c = q.choice(glaze)
+            while y < 6.3:
+                if q.random() < 0.25: c = q.choice(glaze)
+                h = q.uniform(0.09, 0.33); pot(r, s * (r.W / 2 - q.uniform(0.14, 0.2)), y, z, h, [v * q.uniform(0.9, 1.1) for v in c]); y += 0.11 + h * 0.55 + (q.uniform(0.1, 0.4) if q.random() < 0.12 else 0)
+        for y in (0.4, 2.4, 4.4, 6.4): side(r, s, 0, 0.34, y - 0.02, y + 0.02, 0, 2.25, (0.46, 0.33, 0.18))
+    r.table(0, 2.2, 1.3, 2.2, 0.8, (0.45, 0.3, 0.17), 0.05); r.table(0, 4.6, 1.0, 1.0, 0.55, (0.45, 0.3, 0.17), 0.05)
+    for k in range(16): c = q.choice(glaze); x, y = -0.48 + 0.32 * (k % 4), 1.35 + 0.55 * (k // 4); [turned(r, x, y, 0.8 + 0.022 * j, ((0.05, 0), (0.12, 0.02), (0.125, 0.025)), c) for j in range(q.randint(2, 5))] if q.random() < 0.55 else pot(r, x, y, 0.8, q.uniform(0.14, 0.3), c)
+    for x, y in ((-0.25, 4.4), (0.25, 4.75)): pot(r, x, y, 0.55, 0.55, q.choice(glaze))
+    # lamps that stand: a pot for a foot and a shade that glows
+    for x, y, z in ((0.45, 1.3, 0.8), (-0.45, 3.1, 0.8), (0.1, 4.55, 0.55), (-2.0, 0.75, 0.0), (2.05, 6.3, 0.9)):
+        if not z: r.cyl(x, y, 0, 1.3, 0.015, (0.08, 0.07, 0.06)); z = 1.05
+        else: pot(r, x, y, z, 0.26, q.choice(glaze))
+        turned(r, x, y, z + 0.28, ((0.17, 0), (0.12, 0.2)), (0.95, 0.88, 0.76), 0.8, 9); r.light(x, y, z + 0.55, 12, 0.08); r.light(x, y, z + 0.24, 10, 0.08)
+    r.box(1.5, 2.45, 6.05, 6.6, 0, 0.9, (0.5, 0.36, 0.2)); r.till(1.72, 6.25, 0.9)
+    r.box(-1.6, 1.0, 6.7, 7.0, 0, 0.75, (0.5, 0.36, 0.2)); r.frame(-0.2, 1.75, 1.6, 1.1)
+    for k in range(9): pot(r, -1.45 + 0.29 * k, 6.84, 0.75, q.uniform(0.12, 0.36), q.choice(glaze))
+    for k, (x, y, z) in enumerate(((-1.35, 1.0, 2.45), (-0.75, 1.5, 2.75), (0.0, 1.2, 2.4), (0.8, 1.6, 2.7), (1.45, 1.0, 2.5), (-1.2, 2.9, 2.6), (0.1, 3.2, 2.5), (1.25, 3.0, 2.72), (-0.6, 4.6, 2.55), (0.8, 4.8, 2.6))):
+        r.cyl(x, y, z, 3.6, 0.005, (0.05, 0.05, 0.05), n=6)
+        if k % 3 == 0: r.pendant(x, y, z - 0.1, q.uniform(0.1, 0.19), 14, (0.95, 0.9, 0.8), 12)
+        elif k % 3 == 1: turned(r, x, y, z - 0.2, ((0.2, 0), (0.18, 0.07), (0.05, 0.17), (0.03, 0.22)), q.choice(((0.5, 0.33, 0.1), (0.05, 0.05, 0.05), (0.1, 0.2, 0.18))), 0.3); r.ball(x, y, z - 0.17, 0.055, (1, 0.95, 0.85), 34); r.light(x, y, z - 0.26, 16, 0.06)
+        else: turned(r, x, y, z - 0.3, ((0.05, 0), (0.17, 0.06), (0.19, 0.16), (0.13, 0.27), (0.04, 0.3)), (0.95, 0.75, 0.45), 0.5, 7); r.light(x, y, z - 0.38, 14, 0.1)
+    for s in (-1, 1):
+        for y in (1.4, 3.4, 5.4): r.spot(s * 1.5, y, 3.35, (s * 2.7, y, 1.3), 22, 58, arm=0.15)
+    odds(r, 1, 0.2)
+    return r
+
+
+def r30():  # an optician: rows of glasses on boards with light behind them, a table to try them on, letters to read at the back
+    r = Room(30, 5.6, 3.4, 7.0, (0.8, 0.8, 0.78), (0.5, 0.42, 0.31)); q = r.r; rims = ((0.02, 0.02, 0.022), (0.02, 0.02, 0.022), (0.16, 0.07, 0.03), (0.35, 0.22, 0.08), (0.45, 0.03, 0.04), (0.05, 0.1, 0.3), (0.5, 0.5, 0.52), (0.3, 0.42, 0.4))
+    def specs(put, z, c):
+        # two lenses and a bridge: seen from the street a pair is a dozen pixels wide
+        for a in (-0.04, 0.04):
+            put(a - 0.032, a + 0.032, z, z + 0.05, c); put(a - 0.022, a + 0.022, z + 0.009, z + 0.042, (0.55, 0.6, 0.62), 0.002)
+        put(-0.012, 0.012, z + 0.03, z + 0.038, c)
+    for s in (-1, 1):
+        side(r, s, 0, 0.05, 0.5, 5.6, 0.75, 2.45, (0.62, 0.62, 0.6)); X = s * (r.W / 2 - 0.05); side(r, s, 0, 0.42, 0.5, 5.6, 0, 0.62, (0.78, 0.78, 0.76)); side(r, s, 0, 0.44, 0.48, 5.62, 0.62, 0.66, (0.42, 0.28, 0.15))
+        for k in range(6):
+            z = 0.88 + 0.26 * k; side(r, s, 0.05, 0.17, 0.52, 5.58, z - 0.012, z, (0.85, 0.87, 0.87), 0.2); side(r, s, 0.05, 0.056, 0.55, 5.55, z + 0.195, z + 0.222, (1, 1, 1), 0.5, 7)
+            for j in range(26):
+                if q.random() < 0.08: continue
+                y, c = 0.68 + 0.19 * j, q.choice(rims)
+                specs(lambda a, b, z0, z1, col, o=0.0: side(r, s, 0.12, 0.125 + o, y + a, y + b, z0, z1, col, 0.25), z + 0.01, c)
+        for y in (0.5, 2.2, 3.9, 5.6): side(r, s, 0, 0.18, y - 0.025, y + 0.025, 0.66, 2.5, (0.42, 0.28, 0.15))
+        for k in range(3): side(r, s, 0.1, 0.35, 0.8 + 1.7 * k, 1.1 + 1.7 * k, 0.66, 0.95, q.choice(((0.75, 0.74, 0.7), (0.2, 0.32, 0.36), (0.6, 0.12, 0.08))))
+    # two tables with a mirror each
+    for x, y in ((-0.75, 2.6), (0.85, 4.2)):
+        r.table(x, y, 0.9, 0.65, 0.74, (0.42, 0.28, 0.15)); r.box(x - 0.17, x + 0.17, y - 0.015, y + 0.015, 0.8, 1.2, (0.05, 0.05, 0.05), 0.4); r.box(x - 0.15, x + 0.15, y - 0.02, y - 0.015, 0.82, 1.18, (0.75, 0.78, 0.8), 0.05, metal=1.0); r.chair(x, y - 0.75, (0.12, 0.13, 0.14), -1); r.chair(x, y + 0.7, (0.12, 0.13, 0.14), 1)
+        for k in range(3): xx = x - 0.32 + 0.3 * k; specs(lambda a, b, z0, z1, col, o=0.0: r.box(xx + a, xx + b, y - 0.26 - o, y - 0.255, z0, z1, col, 0.25), 0.75, q.choice(rims))
+    # the window: glasses on blocks of different height
+    for k in range(6):
+        x, h = -2.0 + 0.8 * k, (0.75, 0.95, 0.62, 0.88, 0.7, 1.0)[k]; r.box(x - 0.15, x + 0.15, 0.5, 0.8, 0, h, ((0.8, 0.8, 0.78), (0.42, 0.28, 0.15))[k % 2]); xx = x; specs(lambda a, b, z0, z1, col, o=0.0: r.box(xx + a * 1.3, xx + b * 1.3, 0.6 - o, 0.605, z0, z0 + (z1 - z0) * 1.3, col, 0.25), h + 0.005, q.choice(rims)); r.spot(x, 0.35, 3.1, (x, 0.65, h), 20, 26, (0.75, 0.75, 0.74), 0.1)
+    # letters to read, on a lit box
+    r.box(-0.5, 0.5, 6.9, 7.0, 1.0, 2.35, (0.1, 0.1, 0.1)); r.box(-0.46, 0.46, 6.89, 6.9, 1.04, 2.31, (1, 1, 0.98), 0.5, 5)
+    z = 2.22
+    for row in range(7):
+        h, n = 0.2 * 0.72 ** row, row + 1
+        for k in range(n):
+            x = (k - (n - 1) / 2) * h * 1.7
+            for a, b, z0, z1 in q.choice((((-.5, -.3, 0, 1), (-.5, .5, .8, 1), (-.5, .4, .4, .6), (-.5, .5, 0, .2)), ((-.5, -.3, 0, 1), (-.5, .5, .8, 1), (-.5, .4, .4, .6)), ((-.5, .5, .8, 1), (-.1, .1, 0, 1)), ((-.5, -.3, 0, 1), (-.5, .5, 0, .2)), ((-.5, -.3, 0, 1), (.3, .5, 0, 1), (-.5, .5, .4, .6)))): r.box(x + a * h * 0.9, x + b * h * 0.9, 6.885, 6.889, z - h + z0 * h, z - h + z1 * h, (0.01, 0.01, 0.01))
+        z -= h * 1.45
+    r.door(1.7); r.box(-2.5, -1.0, 5.9, 6.5, 0, 1.02, (0.78, 0.78, 0.76)); r.box(-2.55, -0.95, 5.85, 6.55, 1.02, 1.06, (0.42, 0.28, 0.15)); r.till(-1.4, 6.15, 1.06); r.plant(2.35, 6.4, 1.5); r.frame(-1.75, 1.75, 1.1, 0.8)
+    for x, y in ((-0.75, 2.4), (0.85, 4.0), (-1.75, 6.0)): r.pendant(x, y, 2.05, 0.13, 26)
+    for x, y in ((0.0, 5.6), (1.2, 2.0)): r.spot(x, y, 3.2, (x + 0.2, y + 0.3, 0), 30, 60, (0.75, 0.75, 0.74), 0.1)
+    odds(r, 1, 6.1)
+    return r
+
+
+for i in ONLY or range(31):
     globals()[f"r{i}"]().render()

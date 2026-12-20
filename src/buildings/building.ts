@@ -153,6 +153,25 @@ function parapets(b: Building, part: Part, r: (k: number) => number): [number, n
 /** Hangs in the air: a canopy, or a building over a street. `y0` is the base of the building for all other parts. */
 const raised = (b: Building, p: Part) => p.y0 > b.base + 0.5;
 
+/** A wall around a shut-in yard so near behind a shop front that it would stand in the picture of the shop's room: it begins above the shop, at the first floor. */
+function behindShop(b: Building, w: Wall, floor: number, top: number): number {
+  const x = (w.x0 + w.x1) / 2, z = (w.z0 + w.z1) / 2, F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+  const near = b.parts.some((p) => !raised(b, p) && p.edges?.some((e, i) => {
+    if (e.k !== "street" || !e.shop) return false;
+    const r = p.ring, j = ((i + 1) * 2) % r.length, G = Frame.between(r[i * 2], r[i * 2 + 1], r[j], r[j + 1]), at = (px: number, pz: number) => { const u = (px - G.ox) * G.tx + (pz - G.oz) * G.tz, d = -((px - G.ox) * G.nx + (pz - G.oz) * G.nz); return u > 0.2 && u < G.len - 0.2 && d > 0.3 && d < 6.2; };
+    return at(x, z) || at(w.x0, w.z0) || at(w.x1, w.z1);
+  }));
+  if (!near || floor > top - 1) return -Infinity;
+  // shut in: whichever way one looks from it, there is the house again
+  for (let k = 0; k < 8; k++) {
+    const a = ((k + 0.5) / 8 - 0.5) * Math.PI * 0.94, dx = F.nx * Math.cos(a) + F.tx * Math.sin(a), dz = F.nz * Math.cos(a) + F.tz * Math.sin(a);
+    let hit = false;
+    for (let t = 0.4; t < 14 && !hit; t += 0.4) hit = b.parts.some((p) => !raised(b, p) && inRing(p.ring, x + dx * t, z + dz * t) && !p.holes?.some((h) => inRing(h, x + dx * t, z + dz * t)));
+    if (!hit) return -Infinity;
+  }
+  return floor;
+}
+
 const inRing = (r: number[], x: number, z: number): boolean => {
   let c = false;
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > z !== r[j + 1] > z && x < r[i] + ((z - r[i + 1]) / (r[j + 1] - r[i + 1])) * (r[j] - r[i])) c = !c;
@@ -200,7 +219,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (done?.has(w)) continue;
     const len = wallLength(w);
     if (len < 0.05 || w.lo >= part.y1) continue;
-    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5);
+    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5, !x.far && !up ? behindShop(b, w, lv.floors[0], part.y1) : -Infinity);
     const over = w.k === "street" ? pf : ps, top = part.y1 + over;
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
     s.use(c.body);

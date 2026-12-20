@@ -14,7 +14,7 @@ export function shopLight(byte: number, hours: number, night: number, glow = 1):
   const close = bar ? 25.6 + 0.5 * X : k === 3 || k === 4 || k === 7 ? 21.8 + 1.8 * X : k === 2 ? 18.5 + 3 * X : 18.6 + 2.6 * X * X;
   const open = k === 10 ? (Z >= 0.7 ? 0.02 : 0) : t < close || t > (bar ? 39 : 31.5) + 2 * Y ? 1 : Z >= 0.4 ? 0.05 : 0;
   const [a, b] = cool ? [[1, 0.9, 0.74], [0.94, 0.98, 1]] : dim ? [[1, 0.56, 0.24], [1, 0.7, 0.42]] : [[1, 0.7, 0.42], [1, 0.86, 0.68]];
-  const e = 0.8 * open * (dim ? 0.1 : cool ? 0.3 : 0.22) * 2 ** -fr(Z * 7) * glow * (0.3 + (NIGHT.shop - 0.3) * night);
+  const e = 0.8 * open * (dim ? 0.06 : cool ? 0.12 : 0.13) * 2 ** (-1.3 * fr(Z * 7)) * glow * (0.3 + (NIGHT.shop - 0.3) * night);
   return [0, 1, 2].map((i) => (a[i] + (b[i] - a[i]) * W) * e) as [number, number, number];
 }
 export const SHOP_DAY = 0.2;
