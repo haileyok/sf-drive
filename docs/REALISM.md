@@ -4,7 +4,7 @@ The brief, 2026-12-19, about the Folsom Street shot (shots/c1.png): "extremely..
 this doesn't feel hyper realistic. We need to be focusing on extreme realism visually."
 
 ## What makes that shot look fake
-1. **Light.** No contact shadows or ambient occlusion: walls, kerbs and window reveals meet without darkening. Shade is one flat grey.
+1. **Light.** No contact shadows or ambient occlusion: walls, kerbs and window reveals meet without darkening. Shade is one flat grey. (Both done: `src/core/skyField.ts`, see ARCHITECTURE.md.)
 2. **Empty street.** No parked cars, trees, poles, wires, bins or people.
 3. **Clean surfaces.** Tiled 1K textures on large walls, visible repeats, no dirt, streaks, repairs or edge wear. The tar
    lines on the road are drawn from noise and read as scribbles.
