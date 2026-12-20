@@ -1,0 +1,137 @@
+// What polished things reflect: the real street around the parked cars nearest to the camera, instead of a cube with sky above and one
+// grey below. Without it paint, chrome and window glass look like plastic, above all in the shade, where reflections are all a car has.
+//
+// One cube of 256 pixels, one face per frame while the camera moves, now and then when it stands still. It sits among the nearest
+// cars, not at the camera, and moves smoothly with it, so nothing jumps. The cars themselves aren't in it.
+// Shared materials with `mirror: true` in the manifest use it (loader.ts).
+import { ReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Scene } from "@babylonjs/core/scene";
+
+const SIZE = 256;
+/** Too small to see in a car door, or see-through. The dome is called "sky". */
+const SKIP = /^(wire|grass|roadwear|road_wear)/i;
+/** Smaller than this share of a cube face: left out. */
+const SMALL = 0.02;
+const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
+
+interface Rtt {
+  _renderToTarget(face: number, ...rest: unknown[]): void;
+  _texture: { _sphericalPolynomial: unknown } | null;
+}
+
+export class StreetMirror {
+  private static readonly all = new WeakMap<Scene, StreetMirror>();
+  static for(scene: Scene): StreetMirror {
+    return this.all.get(scene) ?? this.all.set(scene, new StreetMirror(scene)).get(scene)!;
+  }
+
+  readonly probe: ReflectionProbe;
+  /** meshes with thin instances that say where the cars are */
+  private readonly cars = new Set<Mesh>();
+  private readonly users = new Set<PBRMaterial>();
+  private readonly at = new Vector3(0, -1e6, 0);
+  private readonly want = new Vector3();
+  private face = 0;
+  private first = 12; // faces to draw at once in the beginning
+  private tick = 0;
+  /** draw calls per face, for the curious */
+  drawn = 0;
+
+  private constructor(private readonly scene: Scene) {
+    const p = (this.probe = new ReflectionProbe("streetMirror", SIZE, scene, true, true, true));
+    const t = p.cubeTexture, r = t as unknown as Rtt;
+    t.lodGenerationScale = 0.8;
+    t.refreshRate = 0;
+    t.renderList = null;
+    const draw = r._renderToTarget.bind(t);
+    r._renderToTarget = (face, ...rest) => {
+      if (face !== this.face) return;
+      draw(face, ...rest);
+      if (face === 5) return; // made its smaller versions itself
+      if (this.first > 0) scene.getEngine().generateMipMapsForCubemap(t.getInternalTexture()!, true);
+    };
+    t.getCustomRenderList = (_f, list, n) => this.seen(list as AbstractMesh[] | null, n);
+    // The sun's disc would shimmer in so few pixels, and the sun lights the cars directly anyway.
+    let dome: ShaderMaterial | null = null;
+    t.onBeforeRenderObservable.add(() => (dome ??= (scene.getMeshByName("sky")?.material as ShaderMaterial) ?? null)?.setFloat("withDisc", 0));
+    t.onAfterRenderObservable.add(() => dome?.setFloat("withDisc", 1));
+    scene.onBeforeRenderObservable.add(() => this.step());
+  }
+
+  use(m: PBRMaterial): void {
+    m.reflectionTexture = this.probe.cubeTexture;
+    this.users.add(m);
+  }
+  /** a mesh whose instances are cars */
+  watch(m: Mesh): void {
+    this.cars.add(m);
+  }
+
+  private readonly shown: AbstractMesh[] = [];
+  private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
+    const out = this.shown, P = this.probe.position, a = AXES[this.face];
+    out.length = 0;
+    for (const m of this.scene.meshes) {
+      if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
+      const mat = m.material as PBRMaterial | null;
+      if (!mat || mat.reflectionTexture === this.probe.cubeTexture) continue; // copies of the materials too
+      if (m.name !== "sky") {
+        if (SKIP.test(mat.name) || SKIP.test(m.name)) continue;
+        if (!m.alwaysSelectAsActiveMesh) {
+          // a ball against the pyramid of this face
+          const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld, r = s.radiusWorld;
+          const x = c.x - P.x, y = c.y - P.y, z = c.z - P.z, d = Math.sqrt(x * x + y * y + z * z);
+          if (r < d * SMALL) continue;
+          const along = x * a.x + y * a.y + z * a.z;
+          if (d > r && along < -r) continue;
+          const u = Math.sqrt(Math.max(0, d * d - along * along)); // off the axis; the corners of the face stand at sqrt(2)
+          if (u > Math.max(0, along) * 1.4143 + r * 1.7321) continue;
+        }
+      }
+      out.push(m);
+    }
+    this.drawn = out.length;
+    return out;
+  }
+
+  private step(): void {
+    const { scene, want, at } = this, cam = scene.activeCamera;
+    if (!cam || !this.users.size) return;
+    this.tick++;
+    const eye = cam.globalPosition;
+    // among the cars nearby, the nearest first; changes smoothly while one walks
+    let w = 0, x = 0, y = 0, z = 0;
+    for (const m of this.cars) {
+      if (m.isDisposed()) { this.cars.delete(m); continue; }
+      if (!m.isEnabled()) continue;
+      const M = (m as unknown as { _thinInstanceDataStorage: { matrixData: Float32Array | null } })._thinInstanceDataStorage?.matrixData;
+      if (!M) continue;
+      for (let i = 0, n = m.thinInstanceCount; i < n; i++) {
+        const X = M[i * 16 + 12], Y = M[i * 16 + 13], Z = M[i * 16 + 14], q = (X - eye.x) ** 2 + (Z - eye.z) ** 2;
+        if (q > 3600) continue;
+        const k = 1 / (1 + (q / 30) ** 2);
+        w += k; x += X * k; y += Y * k; z += Z * k;
+      }
+    }
+    // far from any car the camera itself
+    const own = 0.05;
+    want.set((x + eye.x * own) / (w + own), (y + (eye.y - 1.6) * own) / (w + own) + 1.0, (z + eye.z * own) / (w + own));
+    const far = Vector3.DistanceSquared(want, at) > 0.04;
+    if (far) this.first = Math.max(this.first, Vector3.DistanceSquared(want, at) > 400 ? 6 : 0);
+    const env = scene.environmentTexture as BaseTexture & { _texture: { _sphericalPolynomial?: unknown } | null };
+    const tex = (this.probe.cubeTexture as unknown as Rtt)._texture;
+    if (tex && env?._texture) tex._sphericalPolynomial = env._texture._sphericalPolynomial; // soft light stays the sky's; the city dims it
+    if (!far && this.first <= 0 && this.tick % 5) return;
+    at.copyFrom(want);
+    this.probe.position.copyFrom(want);
+    this.face = (this.face + 1) % 6;
+    if (this.first > 0) this.first--;
+    this.probe.cubeTexture.resetRefreshCounter();
+  }
+}

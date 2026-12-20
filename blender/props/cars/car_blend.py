@@ -1,5 +1,5 @@
 """Blender half of the cars: npz -> materials, GLB, Cycles pictures.
-blender -b -P props/cars/car_blend.py -- pics <out folder> <a.npz> [views] | glb <out.glb> <node name>=<npz> ..."""
+blender -b -P props/cars/car_blend.py -- pics <out folder> <a.npz[=#colour],...> [views] | glb <out.glb> <node name>=<npz> ..."""
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,8 +10,7 @@ import kit
 
 TEX = kit.WORK / "cars" / "tex"
 RAW = Path.home() / "scratch-ref/sf-drive/raw"
-CENTRE = {"hatch": 2.25}  # origin under the middle of the car
-SLOTSET = ["paint", "parts", "car_glass", "lamp_clear", "lamp_red", "head_light", "tail_light"]
+SLOTSET = ["paint", "parts", "car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "head_light", "tail_light"]
 
 
 def materials(color="#c9ccd0"):
@@ -27,7 +26,7 @@ def materials(color="#c9ccd0"):
     nt.links.new(s.outputs["Green"], b.inputs["Coat Roughness"])
     kit.vcol(p)
     kit.vcol(kit.slot("car_parts", image=t("car_parts_c.png"), orm=t("car_parts_orm.png"), normal=t("car_parts_n.png")))
-    for n, c, a in (("car_glass", "#0c1010", .42), ("lamp_clear", "#e8ecee", .10), ("lamp_red", "#6a0305", .62)):
+    for n, c, a in (("car_glass", "#0c1010", .42), ("car_glass_dark", "#060707", .86), ("lamp_clear", "#0a0c0d", .05), ("lamp_red", "#3a0204", .50)):
         kit.slot(n, color=c, rough=.03, alpha=a, blend=True)
     kit.vcol(kit.slot("head_light", image=t("car_parts_c.png"), emit="#fff2dc", strength=0.02, rough=.15))
     kit.vcol(kit.slot("tail_light", image=t("car_parts_c.png"), normal=t("car_parts_n.png"), emit="#ff1a10", strength=0.02, rough=.15))
@@ -35,7 +34,7 @@ def materials(color="#c9ccd0"):
 
 def preview_glass():
     """Cycles only: the surface keeps its full reflection, as it does in the game; the exported file has plain alpha"""
-    for n, tint in (("car_glass", (.42, .50, .47)), ("lamp_clear", (.93, .95, .95)), ("lamp_red", (.75, .02, .02))):
+    for n, tint in (("car_glass", (.42, .50, .47)), ("car_glass_dark", (.10, .12, .12)), ("lamp_clear", (.93, .95, .95)), ("lamp_red", (.75, .02, .02))):
         m = bpy.data.materials[n]
         nt = m.node_tree
         out = next(x for x in nt.nodes if x.type == "OUTPUT_MATERIAL")
@@ -70,13 +69,14 @@ VIEWS = {"front34": (32, 7, 7.2, 34, (0, 0, .62)), "side": (90, 3, 9.5, 28, (0, 
 if __name__ == "__main__":
     a = kit.args()
     kit.reset()
-    materials("#c4c8cc" if len(a) < 5 else a[4])
+    materials()
     if a[0] == "glb":
         # glb <out.glb> <kind.vN>=<npz stem> ... : all levels of each look
         ents, obs = {}, []
         for x in a[2:]:
             n, stem = x.split("=")
-            l = [car(f"{n}.l{k}", stem + (f".l{k}" if k else "") + ".npz", (0, -CENTRE[stem.split("/")[-1].rstrip("0123456789")], 0)) for k in (0, 1, 2)]
+            half = json.loads(Path(stem + ".json").read_text())["length"] / 2  # the origin goes under the middle
+            l = [car(f"{n}.l{k}", stem + (f".l{k}" if k else "") + ".npz", (0, -half, 0)) for k in (0, 1, 2)]
             obs += l
             ents[n] = kit.entry(Path(a[1]).name, l)
         for i in ("car_parts_c.png", "car_parts_orm.png", "car_parts_n.png"):
@@ -84,14 +84,21 @@ if __name__ == "__main__":
         kit.export(obs, a[1], vcol=True, quality=90)
         kit.manifest(Path(a[1]).parent, "cars", ents)
     else:
-        out, npz = Path(a[1]), a[2]
+        # pics <out folder> <a.npz[=#colour],b.npz,...> [views]: several cars in one job, since every job waits for the GPU
+        out = Path(a[1])
         out.mkdir(parents=True, exist_ok=True)
-        ob = car("car", npz)
-        L = ob.dimensions.y
-        ob.location.y = -L / 2
         preview_glass()
         street()
         kit.world(kit.polyhaven_hdri("urban_street_03"), 1.0, rotation=200)
-        for n in (a[3].split(",") if len(a) > 3 and a[3] else ["front34", "side", "rear34", "front"]):
-            az, el, dist, fov, at = VIEWS[n]
-            kit.shoot(out / f"{n}.png", at, az, el, dist, fov, (1400, 800), 96)
+        for x in a[2].split(","):
+            npz, _, col = x.partition("=")
+            next(n for n in bpy.data.materials["paint"].node_tree.nodes if n.type == "MIX").inputs[6].default_value = kit.srgb(col or "#8f9ba3")
+            ob = car("car", npz)
+            ob.location.y = -ob.dimensions.y / 2
+            for n in (a[3].split(",") if len(a) > 3 and a[3] else ["front34", "side", "rear34", "front"]):
+                az, el, dist, fov, at = VIEWS[n]
+                k = max(1, ob.dimensions.y / 4.85) if n in ("front34", "rear34", "side") else 1
+                if n in ("lamp", "tail"):
+                    at = (.62, (-1 if n == "lamp" else 1) * (ob.dimensions.y / 2 - .42), at[2])
+                kit.shoot(out / f"{Path(npz).stem}_{n}.png", at, az, el, dist * k, fov, (1400, 800), 64)
+            bpy.data.objects.remove(ob)

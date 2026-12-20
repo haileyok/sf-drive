@@ -15,6 +15,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
+import { StreetMirror } from "./streetMirror";
 
 export interface ManifestEntry {
   family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string; size: number[]; min: number[]; max: number[];
@@ -33,6 +34,8 @@ export interface SharedMaterial {
   coat?: number | string;
   /** "#rrggbb" it gives off; the game drives the slots in SLOTS (world/props.ts) itself */
   emissive?: string;
+  /** reflects the street around it (streetMirror.ts) instead of an empty sky */
+  mirror?: boolean;
 }
 export interface Manifest {
   kinds: Record<string, ManifestEntry>;
@@ -96,6 +99,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
     m.alphaCutOff = d.cutoff;
   }
+  if (d.mirror) StreetMirror.for(scene).use(m);
   m.backFaceCulling = !d.twoSided;
   m.twoSidedLighting = !!d.twoSided;
   // same as Babylon's glTF loader in a left-handed scene
@@ -130,6 +134,7 @@ export async function loadProps(scene: Scene, base: string, manifest: Manifest, 
       const own = m.material;
       const one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
       if (one) m.material = one;
+      if (one?.name === "paint") StreetMirror.for(scene).watch(m);
       m.setEnabled(false); // enable it with its first thin instance, or it draws once at the origin
       (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
     }

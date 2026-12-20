@@ -55,7 +55,7 @@ class Model:
             q = self.tex.uv(area, P[:, i] / size - cell[:, 0], P[:, j] / size - cell[:, 1])
             P, Fw, N, q = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
             N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
-            cc = None if col is None else col(P)
+            cc = col(P) if callable(col) else col  # a function of the points, or one colour
             self.add(tag, mat, P, Fw, N, q, cc)
             if mirror:
                 m = np.array([-1, 1, 1])
@@ -75,9 +75,9 @@ class Model:
         if (fn @ ax).sum() < 0:
             f = f[:, ::-1]
         if area is None:
-            self.sw(tag, sw, V, f, mat=mat, mirror=True)
+            self.sw(tag, sw, V, f, mat=mat, mirror=True, col=col)
             if both:
-                self.sw(tag, sw, V, f[:, ::-1], mat=mat, mirror=True)
+                self.sw(tag, sw, V, f[:, ::-1], mat=mat, mirror=True, col=col)
             return
         Vs, Fs, Ns = soft(V, f)
         q = self.tex.uv(area, *(uvw[f].reshape(-1, 2) % 1.0001).T)

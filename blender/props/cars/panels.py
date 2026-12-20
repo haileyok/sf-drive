@@ -99,7 +99,12 @@ def flat_odd(v, f, n, lim=.75, more=()):
     m = n[f].mean(1)
     c = (g * m).sum(1) / np.maximum(np.linalg.norm(m, axis=1), 1e-9)
     f, g, c = f[a > 1e-9], g[a > 1e-9], c[a > 1e-9]
-    odd = c < lim
+    E = np.linalg.norm(v[f] - v[f[:, [1, 2, 0]]], axis=2).max(1)
+    thin = a[a > 1e-9] / np.maximum(E, 1e-9) < .0012  # a needle would show as a line: it keeps its smooth normals
+    back = thin & (c < 0)
+    f = f.copy()
+    f[back] = f[back][:, ::-1]
+    odd = (c < lim) & ~thin
     k = len(v)
     V = np.concatenate([v, v[f[odd]].reshape(-1, 3)])
     # turned over: keep the direction of the vertex normals, so that light still falls on it

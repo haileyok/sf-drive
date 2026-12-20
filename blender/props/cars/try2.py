@@ -5,7 +5,7 @@ name, out = sys.argv[1], sys.argv[2]
 t = time.time()
 b, regs, P, holes = skin.skin(name, float(sys.argv[3]) if len(sys.argv) > 3 else .012)
 print("cut", round(time.time() - t, 1))
-C = dict(glass=((.03, .035, .04), "glass"), gloss=((.02, .02, .02), "paint"), frit=((.015, .015, .015), "paint"), trim=((.04, .04, .042), "matte"), cover=((.6, .6, .6), "chrome"), cover_red=((.5, .02, .02), "paint"))
+C = dict(glass=((.03, .035, .04), "glass"), gloss=((.02, .02, .02), "paint"), frit=((.015, .015, .015), "paint"), trim=((.04, .04, .042), "matte"), chrome=((.7, .7, .7), "chrome"), cover=((.6, .6, .6), "chrome"), cover_red=((.5, .02, .02), "paint"))
 V, F, N, M, mats, k, tot = [], [], [], [], {}, 0, 0
 for i, p in enumerate(P):
     q = skin.edge(skin.lighten(p, .0004))

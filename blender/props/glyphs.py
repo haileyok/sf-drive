@@ -7,6 +7,7 @@ import math
 import sys
 from pathlib import Path
 sys.path.append(str(Path.home() / "scratch-ref/sf-drive/tools/bpy-site"))
+import numpy as np
 from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
@@ -88,6 +89,21 @@ def text_shapes(text, height, stroke=0.165, spacing=0.17, stretch=1.0):
         x += w + spacing
     g = unary_union(out) if out else Polygon()
     return affinity.scale(g, height * stretch, height, origin=(0, 0)), max(0, x - spacing) * height * stretch
+
+
+def ess(hh, stroke):
+    """the S as one smooth stroke: two bowls joined by a spline, centred on x = 0"""
+    from scipy.interpolate import CubicSpline
+    from shapely.geometry import LineString
+    r = hh * stroke / 2
+    a = hh * .213
+    t, b = hh * .5 - r, hh * .5
+    p = [(a * .98, b + t * .47), (a * .80, b + t * .80), (0, b + t), (-a * .84, b + t * .79), (-a * .98, b + t * .43), (-a * .60, b + t * .13), (0, b - t * .06),
+         (a * .68, b - t * .25), (a * 1.04, b - t * .55), (a * .82, b - t * .85), (0, b - t), (-a * .84, b - t * .81), (-a * 1.04, b - t * .46)]
+    p = np.array(p)
+    k = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1) ** .5)]
+    q = CubicSpline(k, p)(np.linspace(0, k[-1], 160))
+    return LineString(q).buffer(r, cap_style=2, join_style=1, quad_segs=24)
 
 
 def centered(text, height, cx, y, **k):

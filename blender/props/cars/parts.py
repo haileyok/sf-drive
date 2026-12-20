@@ -149,6 +149,11 @@ RIMS = {  # n spokes; pairs = tangential half spread at hub and rim; w = half wi
     "seven": dict(n=7, pair=(0, 0), w=(.013, .013), dish=.014, k=.012),
     "ten": dict(n=10, pair=(0, 0), w=(.0095, .008), dish=.020, k=.010),
     "six": dict(n=6, pair=(0, 0), w=(.021, .023), dish=.008, k=.016),
+    "multi": dict(n=14, pair=(0, 0), w=(.0075, .0065), dish=.016, k=.007),
+    "yspoke": dict(n=5, pair=(.004, .058), w=(.012, .0085), dish=.014, k=.012),
+    "cover": dict(n=8, disc="cover", pair=(0, 0), w=(0, 0), dish=.004, k=.01),  # plastic trim of a steel wheel
+    "cover2": dict(n=15, disc="cover", pair=(0, 0), w=(0, 0), dish=.010, k=.01, slot=(.70, .125, .010)),
+    "steel": dict(n=12, disc="steel", pair=(0, 0), w=(0, 0), dish=.030, k=.01),
     "turbine": dict(n=9, pair=(0, 0), w=(.012, .016), dish=.010, k=.010, twist=.035),
 }
 
@@ -160,7 +165,27 @@ def rim(kind, R, width, err=.0016, tris=1300):
     xo = width / 2 - .004  # outer lip
     face = xo - .012
 
+    def disc(P):
+        """pressed steel or a plastic cover: one shell with slots or holes"""
+        x, r = P[..., 0], np.hypot(P[..., 1], P[..., 2])
+        a = np.arctan2(P[..., 2], P[..., 1])
+        t = r / R
+        w = 2 * np.pi / n
+        a = (a + w / 2) % w - w / 2
+        if d["disc"] == "steel":
+            z = face - .036 + .024 * np.exp(-((t - .52) / .17) ** 2) - .010 * np.exp(-(t / .22) ** 2) + .020 * np.clip((t - .80) / .2, 0, 1) ** 2
+            hole = np.hypot(r * np.cos(a) - .66 * R, r * np.sin(a)) - .0145
+        else:
+            m, lr, lt = d.get("slot", (.76, .10, .024))
+            z = face - .004 - d["dish"] * (1 - t) + .006 * np.sin(np.clip(t, 0, 1) * np.pi) + .0022 * np.cos(a * n) * np.clip(t * 2 - .5, 0, 1)
+            hole = np.minimum(smax(np.abs(r * np.cos(a) - m * R) - lr * R, np.abs(r * np.sin(a)) - lt * (r / (m * R)), .012), 1)
+        f = smax(np.abs(x - z) - .0035, r - (R - .012), .003)
+        f = smin(f, smax(r - .030, np.abs(x - z) - .007, .006), .006)
+        return smax(f, -hole, .004)
+
     def fn(P):
+        if "disc" in d:
+            return disc(P)
         x, r = P[..., 0], np.hypot(P[..., 1], P[..., 2])
         a = np.arctan2(P[..., 2], P[..., 1]) - d.get("twist", 0) / np.maximum(r, .03) * 0 - d.get("twist", 0) * (r / R) * 6
         w = 2 * np.pi / n

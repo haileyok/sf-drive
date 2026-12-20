@@ -3,14 +3,14 @@ import numpy as np
 import surf, bodies, panels
 from panels import Piece
 
-DEPTH = dict(paint=0, gloss=.0018, trim=.0015, frit=.002, glass=.0045, cover=0, cover_red=0)
+DEPTH = dict(paint=0, gloss=.0018, trim=.0015, chrome=0, frit=.002, glass=.0045, cover=0, cover_red=0)
 
 
-def skin(name, h=.010, err=.0004, side="L"):
-    s = bodies.BODIES[name]
-    b = surf.Body(s)
+def skin(name, h=.010, err=.0004, side="L", s=None):
+    s = s or bodies.BODIES[name]
+    b = surf.Body(s, side)
     v, f = surf.mesh(b, h)
-    regs = {k: r for k, r in bodies.regions(name).items() if r.get("side", side) == side}
+    regs = {k: r for k, r in bodies.outlines(s).items() if r.get("side", side) == side}
     raw = panels.cut(b, v, f, regs)
     out, holes = [], {}
     for pn, fin, V, F in raw:

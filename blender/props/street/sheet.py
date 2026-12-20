@@ -8,6 +8,7 @@ from scipy.ndimage import gaussian_filter, zoom
 from scipy.spatial import cKDTree
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import glyphs as G
+from sheet_tools import lin, mix, noise, polys
 
 S = 2048
 AREA = {"post0": (0, 0, 256, 2048), "post1": (256, 0, 256, 2048), "post2": (512, 0, 256, 2048), "post3": (768, 0, 256, 2048),
@@ -30,24 +31,6 @@ def swatch(name, n):
     return np.tile([(x + CELL / 2) / S, 1 - (y + (CELL - 8) / 2) / S], (n, 1))
 
 
-def lin(h):
-    return np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float) / 255
-
-
-def noise(rng, h, w, s, mode=("nearest", "wrap")):
-    p = int(3 * (s[0] if isinstance(s, tuple) else s)) + 1  # wider than needed: the border of a blurred field is livelier than its middle
-    q = 0 if mode == "wrap" or mode[1] == "wrap" else int(3 * (s[1] if isinstance(s, tuple) else s)) + 1
-    p = 0 if mode == "wrap" else p
-    a = gaussian_filter(rng.standard_normal((h + 2 * p, w + 2 * q)), s, mode=("wrap", "wrap"))
-    a = a[p:p + h, q:q + w]
-    return a / a.std()
-
-
-def mix(a, b, k):
-    k = np.clip(k, 0, 1)
-    return a * (1 - k[..., None]) + np.asarray(b) * k[..., None]
-
-
 def zinc(rng, h, w, px):
     """spangled zinc, dulled by the weather; px = pixels per metre along both axes"""
     n = int(h * w / (px[0] * px[1]) / .00012)
@@ -59,15 +42,6 @@ def zinc(rng, h, w, px):
     tone = rng.normal(0, 1, n)[i[:, 0] % n].reshape(h, w)
     line = np.clip(1 - (d[:, 1] - d[:, 0]).reshape(h, w) / .0006, 0, 1)
     return tone, line
-
-
-def polys(d, g, ox, oy, sc, fill, bg):
-    for p in getattr(g, "geoms", [g]):
-        if p.is_empty:
-            continue
-        d.polygon([(ox + a * sc, oy - b * sc) for a, b in p.exterior.coords], fill=fill)
-        for q in p.interiors:
-            d.polygon([(ox + a * sc, oy - b * sc) for a, b in q.coords], fill=bg)
 
 
 def scribble(d, rng, x, y, w, h, col, width):
@@ -82,14 +56,18 @@ def scribble(d, rng, x, y, w, h, col, width):
     d.line([(x + a, y + b) for a, b in zip(px, py)], fill=col, width=width, joint="curve")
 
 
-def rounded(t, hh, stroke, spacing, r):
-    """lettering with rounder bends in the S"""
+def rounded(t, hh, stroke, spacing):
+    """lettering with a proper S"""
+    from shapely import affinity
+    from shapely.geometry import MultiPolygon
     G._arc.__defaults__ = (48,)
     g, w = G.text_shapes(t, hh, stroke, spacing)
     ps = []
     for i, p in enumerate(sorted(getattr(g, "geoms", [g]), key=lambda p: p.bounds[0])):
-        ps.append(p.buffer(r).buffer(-2 * r).buffer(r) if [c for c in t if c != " "][i] == "S" else p)
-    from shapely.geometry import MultiPolygon
+        if [c for c in t if c != " "][i] == "S":
+            e = G.ess(hh, stroke)
+            p = affinity.translate(e, (p.bounds[0] + p.bounds[2]) / 2 - (e.bounds[0] + e.bounds[2]) / 2, 0)
+        ps.append(p)
     return MultiPolygon([q for p in ps for q in getattr(p, "geoms", [p])]), w
 
 
@@ -161,7 +139,7 @@ def main(folder):
             octo = lambda q: [(cx + x * sc, cy - y * sc) for x, y in ((a - q, -b * (a - q) / a), (a - q, b * (a - q) / a), (b * (a - q) / a, a - q), (-b * (a - q) / a, a - q), (-(a - q), b * (a - q) / a), (-(a - q), -b * (a - q) / a), (-b * (a - q) / a, -(a - q)), (b * (a - q) / a, -(a - q)))]
             d.rectangle([0, 0, w * k4, h * k4], fill=255)
             d.polygon(octo(.0190), fill=0)
-            g, tw = rounded("STOP", .254, .155, .13, .016)
+            g, tw = rounded("STOP", .254, .155, .13)
             f = min(1, .605 / tw)
             from shapely import affinity
             polys(d, affinity.scale(g, f, 1, origin=(0, 0)), cx - tw * f / 2 * sc, cy + .127 * sc, sc, 255, 0)
@@ -181,7 +159,7 @@ def main(folder):
         col = red * (1 - L[..., None]) + white * L[..., None]
         fade = np.clip(.30 - .30 * yy / h + .05 * noise(rng, h, w, 90, "nearest"), 0, .35)
         col = mix(col, col * .7 + .3 * lin("#d9705f"), fade * (1 - L) * .9)
-        col = col * (1 + .035 * noise(rng, h, w, 60, "nearest")[..., None] - .045 * hexa[..., None])
+        col = col * (1 + .035 * noise(rng, h, w, 60, "nearest")[..., None] - .016 * hexa[..., None])
         film = np.clip(noise(rng, h, w, (70, 1.8), "nearest") - .75, 0, 2) * .5  # runs of dirt
         col = mix(col, lin("#4c4038"), .16 * film)
         low = np.clip((yy / h - .72) / .28, 0, 1) * np.clip(.5 + .5 * noise(rng, h, w, 18, "nearest"), 0, 1)
@@ -193,14 +171,14 @@ def main(folder):
             d.line([x0, y0, x0 + np.cos(a_) * l_, y0 + np.sin(a_) * l_], fill=int(rng.uniform(40, 170)), width=1)
         sc_ = np.asarray(im.resize((w, h), Image.BOX), float) / 255
         col = mix(col, lin("#e6d9d2"), sc_ * .7 * (1 - L)); col = mix(col, lin("#77706a"), sc_ * .6 * L)
-        rou = .30 + .10 * film + .25 * low + .06 * hexa + .2 * sc_
+        rou = .30 + .10 * film + .25 * low + .02 * hexa + .2 * sc_
         im = Image.new("RGBA", (w * 2, h * 2), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
         if nm == "stop":
-            scribble(d, rng, 2 * w * .60, 2 * h * .835, 2 * w * .13, 2 * h * .05, (18, 18, 20, 225), 7)
+            scribble(d, rng, 2 * w * .60, 2 * h * .835, 2 * w * .17, 2 * h * .085, (18, 18, 20, 225), 9)
         q = np.asarray(im.resize((w, h), Image.LANCZOS), float) / 255
         col = mix(col, lin("#17171a"), q[..., 3])
-        C[s], R[s], M[s], H[s] = col, rou, 0, -.5 * hexa - 1.0 * sc_ + 1.2 * gaussian_filter(L, 1)
+        C[s], R[s], M[s], H[s] = col, rou, 0, -.12 * hexa - 1.0 * sc_ + 1.2 * gaussian_filter(L, 1)
         for bz in ((.305, -.305) if nm == "stop" else (.0535, -.0535)):  # dirt and rust below the bolts
             by, bx = h / 2 - bz * px, w / 2
             d2 = np.exp(-((xx - bx) / (.006 * px)) ** 2) * np.clip((yy - by) / 6, 0, 1) * np.exp(-np.clip(yy - by, 0, None) / (.06 * px))
@@ -209,10 +187,10 @@ def main(folder):
     s, w, h = at("back")
     br = noise(rng, h, w, (.6, 40), "wrap")
     cl = noise(rng, h, w, 40, "wrap")
-    b_ = lin("#a3a5a6") * (1 + .03 * br[..., None] + .05 * cl[..., None])
+    b_ = lin("#a3a5a6") * (1 + .010 * br[..., None] + .045 * cl[..., None])
     run = np.clip(gaussian_filter(rng.standard_normal((h, w)), (60, 1.5), mode="wrap") / .03 - 1, 0, 2)
-    C[s] = mix(b_, lin("#6d6a64"), .22 * run)
-    R[s], M[s], H[s] = .42 + .06 * cl * .5 + .15 * np.clip(run, 0, 1), .75, .15 * br
+    C[s] = mix(b_, lin("#6d6a64"), .10 * run)
+    R[s], M[s], H[s] = .42 + .06 * cl * .5 + .10 * np.clip(run, 0, 1), .75, .03 * br
     # ---- stickers, 4 x 4 of 126 px, all made up
     s, w, h = at("stickers")
     q = 4
@@ -220,13 +198,13 @@ def main(folder):
     d = ImageDraw.Draw(im)
     c = w * q // 4
 
-    def txt(t, x, y, hh, fill, width=None):
+    def txt(t, x, y, hh, fill, width, bg):
         if not t:
             return
         g, tw = G.text_shapes(t, hh, .19, .16)
         from shapely import affinity
-        f = min(1, width / tw) if width else 1
-        polys(d, affinity.scale(g, f, 1, origin=(0, 0)), x - tw * f / 2, y + hh / 2, 1, fill, None)
+        f = min(1, width / tw)
+        polys(d, affinity.scale(g, f, 1, origin=(0, 0)), x - tw * f / 2, y + hh / 2, 1, fill, bg)
     cards = [("#f2d21b", "SLOW FOG", "#151515"), ("#151515", "SEA CLIFF RADIO", "#f0f0ee"), ("#d8432f", "HELLO", "#f4f4f2"), ("#2b6ea8", "SKATE HILLS", "#f5e9c8"), ("#f1efe8", "LOST CAT", "#222222"), ("#5a3b8c", "NIGHT BUS", "#ffd9ef"), ("#e87722", "GOOD SOUP", "#1b1b1b"), ("#ededed", "RENT IS THEFT", "#b01722"),
              ("#0f5c4a", "TWIN PEAKS AM", "#f2ead0"), ("#111111", "NO", "#ffffff"), ("#f7b6c8", "PALM ST BAND", "#4b1430"), ("#ffffff", "TIRED", "#111111"), ("#c9c7bd", "", "#8a877d"), ("#3a3a3a", "VOID CLUB", "#e6ff3a"), ("#7ec8c1", "OCEAN SIDE", "#12333a"), ("#e9e2c6", "", "#9a937c")]
     for i, (bg, t, fg) in enumerate(cards):
@@ -235,17 +213,17 @@ def main(folder):
         d.rectangle([x, y, x + c, y + c], fill=hx)
         if t == "HELLO":
             d.rectangle([x + 18, y + c * .38, x + c - 18, y + c * .86], fill=(244, 244, 242))
-            txt("HELLO MY NAME IS", x + c / 2, y + c * .2, c * .12, fx, c * .85)
+            txt("HELLO MY NAME IS", x + c / 2, y + c * .2, c * .12, fx, c * .85, hx)
             scribble(d, rng, x + c * .16, y + c * .62, c * .66, c * .26, (20, 22, 90), 12)
         elif i % 3 == 0:
             d.ellipse([x + c * .22, y + c * .10, x + c * .78, y + c * .66], outline=fx, width=14)
             for j in range(3):
                 yy_ = y + c * (.44 + .06 * j); d.line([x + c * .28, yy_, x + c * .72, yy_], fill=fx, width=8)
-            txt(t, x + c / 2, y + c * .82, c * .13, fx, c * .88)
+            txt(t, x + c / 2, y + c * .82, c * .13, fx, c * .88, hx)
         else:
             wds = t.split(" ")
             for j, wd in enumerate(wds):
-                txt(wd, x + c / 2, y + c * (.5 + (j - (len(wds) - 1) / 2) * .27), c * .20, fx, c * .84)
+                txt(wd, x + c / 2, y + c * (.5 + (j - (len(wds) - 1) / 2) * .27), c * .20, fx, c * .84, hx)
     a = np.asarray(im.resize((w, h), Image.LANCZOS), float) / 255
     wear = np.clip(noise(rng, h, w, 6, "nearest") - 1.35, 0, 1) + np.clip(noise(rng, h, w, 1.2, "nearest") - 2.0, 0, 1)
     a = mix(a * (1 + .05 * noise(rng, h, w, 25, "nearest")[..., None]), lin("#c4c0b4"), np.clip(wear, 0, .9))

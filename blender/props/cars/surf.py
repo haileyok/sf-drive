@@ -8,6 +8,9 @@ import numpy as np
 from scipy.interpolate import BSpline, CubicSpline
 
 
+FOLD = .008  # rounding of the folds pressed into the sides, metres
+
+
 def crv(pts, n=600):
     """control polygon [(x, v), ...] -> smooth function v(x); a doubled point makes a tighter bend"""
     p = np.asarray(pts, float)
@@ -51,7 +54,7 @@ def bump(x, w):
 class Body:
     """s: dict of dimensions and curves, see bodies.py"""
 
-    def __init__(self, s):
+    def __init__(self, s, side="L"):
         self.s = s
         g = s.get
         self.wp, self.sec = crv(s["plan"]), crv(s["section"])
@@ -63,15 +66,18 @@ class Body:
         self.bottom = crv(s["bottom"])
         self.sh = crv(s["shoulder_r"])
         from outline import Field
-        self.emb = [(e, Field(np.asarray(e["poly"], float), pad=max(.12, e.get("soft", .02) * 1.5))) for e in g("emboss", [])]
+        if "cab_rear" in s:
+            self.cr = crv([(z, y) for y, z in s["cab_rear"]])
+        self.emb = [(e, Field(np.asarray(e["poly"], float), pad=max(.12, e.get("soft", .02) * 1.5))) for e in g("emboss", []) if e.get("side", side) == side]
 
     def side(self, Y, Z):
         s = self.s
         w = self.wp(Y) + self.sec(Z)
-        for path, amp, up, dn in self.lines:  # a fold: sharp on its line, fading above and below
+        for path, amp, up, dn in self.lines:  # a fold: rounded on its line, fading above and below
             d = Z - path(Y)
             a = amp(Y)
-            w = w + np.where(d > 0, a * np.exp(-np.sqrt(d * d + 2.5e-5) / up), a * np.exp(-np.sqrt(d * d + 2.5e-5) / dn))
+            q = np.sqrt(d * d + FOLD ** 2)
+            w = w + a * np.exp(-q / np.where(d > 0, up, dn))
         for yw, r in ((s["axle_f"], s["arch_r"]), (s["axle_r"], s["arch_r"] + s.get("arch_dr", 0))):
             d = np.hypot(Y - yw, Z - s["wheel_r"]) - r
             w = w + s["flare"] * bump(np.maximum(d, 0), .13) * step(Z, .15, .35)
@@ -104,7 +110,10 @@ class Body:
         top = Z - (self.zt(ye) - s["roof_crown"] * X ** 2)
         sl = np.abs(self.zt(ye + .01) - self.zt(ye - .01)) / .02
         f = smax(f, top / np.sqrt(1 + sl ** 2), s["cant_r"])
-        rear = Y - (self.rr(Z) - s["rear_plan"][0] * (np.abs(X) / s["w"]) ** s["rear_plan"][1])
+        if "cab_rear" in s:  # the cab of a pickup ends before the bed
+            rear = Y - (self.cr(Z) - .05 * (np.abs(X) / s["w"]) ** 4)
+        else:
+            rear = Y - (self.rr(Z) - s["rear_plan"][0] * (np.abs(X) / s["w"]) ** s["rear_plan"][1])
         f = smax(f, rear, .06)
         return smax(f, zb - s.get("sink", .10) - Z, .03)  # ends just inside the lower body
 
@@ -119,7 +128,14 @@ class Body:
                 d = F(flat(e["view"], P[m]))
                 k = step(Y[m], *e["fade"]) if "fade" in e else 1  # grows in along the car
                 lo[m] -= e["amp"] * k * (1 - step(d, -e.get("soft", .02), 0))
-        return smin(lo, self.cabin(X, Y, Z), self.s.get("join", .02))
+        f = smin(lo, self.cabin(X, Y, Z), self.s.get("join", .02))
+        if "bed" in self.s:
+            b = self.s["bed"]
+            (y0, y1), (wx, wy, wz) = b["y"], b["well"]
+            hole = smax(smax(np.abs(X) - b["x"], np.abs(Y - (y0 + y1) / 2) - (y1 - y0) / 2, .04), b["z"] - Z, .04)
+            house = smax(smax(wx - np.abs(X), np.abs(Y - self.s["axle_r"]) - wy, .05), Z - wz, .05)
+            f = smax(f, -smax(hole, -house, .03), .012)
+        return f
 
     def grad(self, P, h=1.5e-3):
         g = np.empty(P.shape)
@@ -178,8 +194,7 @@ def features(body, v, f):
     from outline import flat
     n0 = len(v)
     for path, amp, up, dn in body.lines:
-        m = (np.abs(amp(v[:, 1])) > 1e-4) & (v[:, 0] > .5 * body.s["w"])
-        for d in (-.008, 0, .008):
+        for d in (-2 * FOLD, -FOLD, 0, FOLD, 2 * FOLD):
             m = (np.abs(amp(v[:, 1])) > 1e-4) & (v[:, 0] > .5 * body.s["w"])
             v, f, _, _, _ = split(v, f, np.where(m, v[:, 2] - path(v[:, 1]) - d, 9.0))
     for e, F in body.emb:

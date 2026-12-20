@@ -12,7 +12,8 @@ S = 2048
 AREA = {
     "wall": (0, 0, 2048, 176), "tread": (0, 184, 1024, 320), "cloth": (1040, 184, 320, 320), "grain": (1376, 184, 320, 320), "mesh": (1712, 184, 320, 320),
     "chars": (0, 520, 1152, 480), "plate_top": (1168, 520, 864, 96), "plate_bot": (1168, 632, 864, 96), "plate_edge": (1168, 744, 864, 64),
-    "fins": (1168, 824, 256, 256), "facet": (1440, 824, 256, 256), "ridge": (1712, 824, 256, 256), "dash": (0, 1016, 512, 256), "carpet": (528, 1016, 320, 320), "rust": (864, 1096, 320, 320), "dirtglass": (1200, 1096, 512, 512),
+    "fins": (1168, 824, 256, 256), "facet": (1440, 824, 256, 256), "ridge": (1712, 824, 256, 256), "dash": (0, 1016, 512, 256), "carpet": (528, 1016, 320, 320), "rust": (864, 1096, 320, 320), "stick": (1200, 1096, 512, 512),
+    "ribs": (0, 1640, 256, 256), "foil": (272, 1640, 512, 384),
 }
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 CELL = 60
@@ -20,7 +21,7 @@ SW = {  # colour, roughness, metal
     "black": ("#0b0b0c", .55, 0), "gloss": ("#050506", .06, 0), "rubber": ("#121212", .8, 0), "dark": ("#060606", .95, 0), "chrome": ("#d8d9da", .06, 1), "alloy": ("#b4b6b8", .30, 1),
     "steel": ("#6d6b68", .45, 1), "iron": ("#3a322c", .6, .6), "bucket": ("#8f9193", .22, 1), "grey": ("#3b3d40", .7, 0), "beige": ("#8d8373", .85, 0), "headliner": ("#8f8d88", .95, 0),
     "white": ("#d9d9d6", .5, 0), "amber": ("#c05a08", .15, 0), "red": ("#7a0506", .12, 0), "mirror": ("#c9cdd0", .02, 1), "gunmetal": ("#4b4d50", .32, 1), "blackrim": ("#0c0c0d", .25, .2), "silverpaint": ("#9a9c9e", .35, .6),
-    "screen": ("#050608", .12, 0), "tan": ("#6d5a45", .8, 0), "bulb": ("#e9e4d8", .2, 0), "undercoat": ("#151412", .92, 0),
+    "screen": ("#050608", .12, 0), "tan": ("#6d5a45", .8, 0), "bulb": ("#e9e4d8", .2, 0), "undercoat": ("#151412", .92, 0), "redlens": ("#4a0406", .10, 0), "foil": ("#a9adb2", .38, .6), "primer": ("#5d5c59", .85, 0), "cream": ("#c9c0a6", .6, 0),
 }
 SWPOS = {k: (0 + (i % 24) * CELL, 1290 + (i // 24) * CELL) if False else (0 + (i % 8) * CELL, 1290 + (i // 8) * CELL) for i, k in enumerate(SW)}
 
@@ -95,8 +96,12 @@ def parts():
     n1 = noise(rng, h, w, 1.0) * .06 + noise(rng, h, w, 14) * .15
     H[s] = gaussian_filter(H_, .7) + n1
     dust = np.clip(.5 + .25 * noise(rng, h, w, 30) + .3 * (1 - y), 0, 1)
-    C[s] = lin("#161616") * (1 - .35 * dust[..., None]) + lin("#4a4238") * .35 * dust[..., None]
-    R[s] = .62 + .25 * dust
+    C[s] = lin("#1a1a1b") * (1 - .26 * dust[..., None]) + lin("#45423e") * .26 * dust[..., None]
+    scuff = np.clip(noise(rng, h, w, (2, 40)) - 1.0, 0, 1) * np.exp(-((y - .80) / .10) ** 2)  # rubbed along kerbs
+    C[s] = C[s] * (1 - .55 * scuff[..., None]) + lin("#6a6763") * .55 * scuff[..., None]
+    mud = np.clip(y * 1.6 - .75 + .3 * noise(rng, h, w, 12), 0, 1)
+    C[s] = C[s] * (1 - .16 * mud[..., None]) + lin("#4d4943") * .16 * mud[..., None]
+    R[s] = .62 + .25 * dust + .1 * scuff
     # tread: u around (one eighth of a turn), v across
     s, w, h = at("tread")
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
@@ -115,7 +120,7 @@ def parts():
         T = np.where((v >= a + .02) & (v < b - .02) & (np.abs(fr2 - .5) < .035), np.minimum(T, 4.5), T)
     H[s] = gaussian_filter(T, .8) + noise(rng, h, w, 1.2) * .1
     dust = np.clip(1 - T / 7 * .6 + .15 * noise(rng, h, w, 9), 0, 1)
-    C[s] = lin("#1b1a19") * (1 - .5 * dust[..., None]) + lin("#3e372f") * .5 * dust[..., None]
+    C[s] = lin("#1b1b1b") * (1 - .4 * dust[..., None]) + lin("#3b3835") * .4 * dust[..., None]
     R[s] = .85
     O[s] = .35 + .65 * np.clip(T / 7, 0, 1)
     # cloth, grain, carpet: they tile
@@ -161,8 +166,21 @@ def parts():
     s, w, h = at("ridge")
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     cx, cy = (xx % 16) / 16 - .5, (yy % 16) / 16 - .5
-    H[s] = -(cx ** 2 + cy ** 2) * 9
-    C[s], R[s] = lin("#8a0608"), .12
+    H[s] = -(cx ** 2 + cy ** 2) * 16
+    C[s], R[s], M[s] = lin("#8c0a0c"), .20, .85  # red reflector: dark until light falls straight in
+    # dark ribbed trim between the lamps, and a folding sun shade: silver film over foam, pleated and crumpled
+    s, w, h = at("ribs")
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    fr = (yy % 25.6) / 25.6
+    H[s] = 5 * np.clip(fr / .8, 0, 1) * np.clip((1 - fr) / .12, 0, 1)
+    C[s], R[s], M[s] = lin("#3a3c3f") * (.55 + .45 * np.clip(fr / .5, 0, 1))[..., None], .28, .75
+    s, w, h = at("foil")
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    pl = np.abs((xx / 85.33) % 2 - 1)
+    cr = noise(rng, h, w, 5) + .6 * noise(rng, h, w, 14)
+    H[s] = 14 * pl + 1.1 * cr
+    C[s] = lin("#a4a8ac") * (.72 + .28 * pl + .03 * cr)[..., None]
+    R[s], M[s] = .34 + .05 * cr, .75
     # number plate: characters 7 cells wide in the middle, state name above, small line below. White base, dark blue characters
     x0, y0, w, h = AREA["chars"]
     im = Image.new("RGB", (w, h), (226, 228, 226))
@@ -173,6 +191,10 @@ def parts():
     for i, c in enumerate(CHARS):
         X, Y = i % 12 * cw + cw / 2, i // 12 * chh + chh - 14
         g, wd = text_shapes(c, 132, stroke=.135, stretch=1.0)
+        if c == "S":
+            from shapely import affinity
+            from glyphs import ess
+            g = affinity.translate(ess(132, .135), wd / 2, 0)
         k = min(1.0, 74 / wd)
         for p in getattr(g, "geoms", [g]):
             dl.polygon([(X + (a - wd / 2) * k, Y - b) for a, b in p.exterior.coords], fill=255)
@@ -209,6 +231,33 @@ def parts():
         d.rounded_rectangle([30 + i * 95, 180, 100 + i * 95, 225], 8, outline=(45, 47, 50), fill=(16, 17, 19), width=2)
     d.rounded_rectangle([60, 24, 452, 150], 12, fill=(12, 14, 18), outline=(38, 40, 44), width=3)
     C[s], R[s] = np.asarray(im, float) / 255, .25
+    # bumper stickers, 4 x 4 of 128 px, all made up; 0 and 1 are parking permits
+    s, w, h = at("stick")
+    im = Image.new("RGB", (w, h), (236, 236, 232))
+    d = ImageDraw.Draw(im)
+    cards = [("#f1f1ec", "Q", "#1d6b3a"), ("#f1f1ec", "Z", "#8a2a7a"), ("#111111", "FOG CLUB", "#f2f2f0"), ("#f3d23a", "HONK SOFTLY", "#141414"), ("#ffffff", "26.2", "#111111"), ("#1f5f8b", "SURF COLD", "#f4ead0"), ("#d7432e", "MY OTHER CAR IS A BUS", "#ffffff"), ("#2e2e2e", "KQZX 91", "#ff9d3b"),
+             ("#eceae2", "DOG ON BOARD", "#22333b"), ("#3a6b4a", "PLANT TREES", "#f1efdf"), ("#f2b8c6", "BE NICE", "#5a1735"), ("#f6f4ec", "OCEAN BEACH CHESS", "#1f2d57"), ("#101a3a", "SPACE CAT", "#e7e35a"), ("#e8e8e8", "VOTE", "#b11d2a"), ("#e98a2b", "BIKES", "#141414"), ("#ffffff", "BAKER 7", "#2b2b2b")]
+    c = w // 4
+    for i, (bg, t, fg) in enumerate(cards):
+        x, y = i % 4 * c, i // 4 * c
+        col = [tuple(int(q[j:j + 2], 16) for j in (1, 3, 5)) for q in (bg, fg)]
+        d.rectangle([x, y, x + c, y + c], fill=col[0])
+        ws = t.split(" ") if len(t) > 7 else [t]
+        if i < 2:
+            d.rectangle([x, y, x + c, y + 26], fill=col[1])
+            d.rectangle([x, y + c - 22, x + c, y + c], fill=col[1])
+        for j, wd_ in enumerate(ws):
+            hh = min(70 if i < 2 else 50, c * .78 / len(ws))
+            g, tw = text_shapes(wd_, hh, stroke=.18)
+            k = min(1.0, c * .86 / tw)
+            for p in getattr(g, "geoms", [g]):
+                X, Y = x + c / 2 - tw * k / 2, y + c / 2 + hh / 2 + (j - (len(ws) - 1) / 2) * hh * 1.25
+                d.polygon([(X + a * k, Y - b) for a, b in p.exterior.coords], fill=col[1])
+                for q in p.interiors:
+                    d.polygon([(X + a * k, Y - b) for a, b in q.coords], fill=col[0])
+    a = np.asarray(im, float) / 255
+    wear = np.clip(noise(rng, h, w, 2.0) - 1.6, 0, 1)
+    C[s], R[s] = a * (.86 + .05 * noise(rng, h, w, 20)[..., None]) * (1 - wear[..., None]) + .45 * wear[..., None], .5
     s, w, h = at("rust")
     a = noise(rng, h, w, 5) + .6 * noise(rng, h, w, 1.5)
     C[s] = lin("#5a2c14") * (1 + .25 * a[..., None])
