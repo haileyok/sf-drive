@@ -114,12 +114,17 @@ def place(blocks):
     st = shapely.STRtree(lines)
     nodes, got = survey()
     nt = cKDTree(nodes)
-    ramps, seen, corners = [], [], {}
+    ramps, seen, corners = [], {}, {}
+
+    def around(p):
+        """The ramps' places in the 3 x 3 squares of 2 m about p."""
+        i, k = int(p[0] // 2), int(p[1] // 2)
+        return [q for a in (-1, 0, 1) for b in (-1, 0, 1) for q in seen.get((i + a, k + b), ())]
 
     def add(p, u, k, line, n_ex):
         """p on the kerb, u the walking direction into the block."""
         s = line.project(shapely.Point(p))
-        close = min(seen, key=lambda q: np.hypot(*(p - q)), default=None)
+        close = min(around(p), key=lambda q: np.hypot(*(p - q)), default=None)
         if close is not None and np.hypot(*(p - close)) < 1.7:
             # two crosswalks that end at the same point: the second ramp moves on along the kerb
             t0 = line.project(shapely.Point(close))
@@ -141,9 +146,9 @@ def place(blocks):
         n = kn if c > 0.92 else (kn + u) / np.hypot(*(kn + u))
         if not poly.contains(shapely.Point(p + n * 2.6)):
             return False                                          # a narrow island: people walk through a cut, not over a ramp
-        if any(np.hypot(*(p - q)) < 1.7 for q in seen):
+        if any(np.hypot(*(p - q)) < 1.7 for q in around(p)):
             return False
-        seen.append(p)
+        seen.setdefault((int(p[0] // 2), int(p[1] // 2)), []).append(p)
         ramps.append(dict(p=p, n=n, w=1.22, L=1.83, F=1.5, block=k, plate=n_ex))
         return True
 

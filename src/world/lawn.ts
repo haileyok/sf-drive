@@ -23,13 +23,22 @@ vec2 lawnAt(vec2 p, bool lot, float m, float kerb) {
   float a = lawnNoise(p * 0.021 + 0.37), b = lawnNoise(p * 0.093), c = lawnNoise(p * 0.41 + 0.11);
   return vec2(clamp(0.52 + 0.45 * smoothstep(0.2, 0.8, green + (m - 0.5) * 0.6) - 0.75 * smoothstep(0.50, 0.78, a * 0.45 + b * 0.35 + c * 0.2), 0.0, 1.0), 1.0);
 }
-/** x: how bare the soil is, y: how dry the grass is. road: x = metres to the kerb, y = the blue of gRoad; soil: the mesh is soil; n: noise in 0..1. */
-vec2 bareAt(vec2 road, bool soil, float n) {
-  float t = mix(soil ? 1.0 : 0.0, road.y, smoothstep(-2.9, -3.5, road.x)), s = clamp((t - 0.25) / 0.75, 0.0, 1.0);
+/** x: how bare the soil is, y: 1 where nobody tends the grass. road: x = metres to the kerb, y = the blue of gRoad; soil, wild: what the mesh is; n: noise in 0..1. */
+vec2 bareAt(vec2 road, bool soil, bool wild, float n) {
+  float t = mix(soil ? 1.0 : wild ? 0.25 : 0.0, road.y, smoothstep(-2.9, -3.5, road.x)), s = clamp((t - 0.25) / 0.75, 0.0, 1.0);
   if (s <= 0.0 || s >= 1.0) return vec2(s, smoothstep(0.0, 0.25, t));
   return vec2(smoothstep(0.40, 0.60, s + (n - 0.5) * 1.6 * min(1.0, 4.0 * s * (1.0 - s) + 0.15)), 1.0);
 }
-const vec3 LAWN_LUSH = vec3(0.058, 0.080, 0.029), LAWN_DRY = vec3(0.142, 0.122, 0.064);
+/**
+ * Hills that nobody tends, as the picture from the air shows them; no trees stand in the way there. x: 1 = green scrub, 0 = dry grass; y: how light the
+ * place is against its surroundings; z: tussocks, 0 between them, 1 on them.
+ */
+vec3 wildAt(vec2 p, float n, float t1, float t2) {
+  vec3 a = pow(textureLod(gAerial, ${mapUv("p")}, 1.0).rgb, vec3(2.2)), b = pow(textureLod(gAerial, ${mapUv("p")}, 5.5).rgb, vec3(2.2));
+  const vec3 L = vec3(0.3, 0.6, 0.1);
+  return vec3(smoothstep(-0.25, 0.60, (a.g * 2.0 - a.r - a.b) / max(a.g, 0.02) + (n - 0.5) * 0.8), pow(clamp(dot(a, L) / max(dot(b, L), 0.02), 0.45, 1.8), 0.7), smoothstep(0.34, 0.66, t1 * 0.6 + t2 * 0.4));
+}
+const vec3 LAWN_LUSH = vec3(0.058, 0.080, 0.029), LAWN_DRY = vec3(0.142, 0.122, 0.064), WILD_DRY = vec3(0.225, 0.176, 0.094);
 /** Light that comes through the blades towards the eye when the sun stands behind them; a factor on what the sun gives. */
 vec3 lawnThrough(vec3 toPoint, vec2 toSun) {
   float f = max(dot(normalize(toPoint.xz + 1e-5), toSun), 0.0);
