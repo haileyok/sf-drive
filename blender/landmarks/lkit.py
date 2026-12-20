@@ -278,6 +278,7 @@ class LM(Builder):
         uvl.data.foreach_set("uv", np.array([c for u in self.uv for p in u for c in p], np.float32))
         d = me.attributes.new("dens", "FLOAT", "FACE")
         d.data.foreach_set("value", np.array(self.dn, np.float32))
+        me.attributes.new("fid", "INT", "FACE").data.foreach_set("value", np.arange(len(self.f), dtype=np.int32))
         ca = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
         ca.data.foreach_set("color", np.array([c for f in self.cols for p in f for c in (*p, 1.0)], np.float32))
         me.color_attributes.active_color = ca
@@ -865,9 +866,11 @@ def pictures(ob, out, views, size=(700, 700), cols=3, night=(), samples=48, sun=
 
 # ------------------------------------------------------------------ the usual end of a script
 
-def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350):
+def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350, touch=None, mid=0):
     """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake
-    bake=False: LOD1 has no textures of its own, only slot materials. to: distance where LOD1 takes over"""
+    touch(l0) may change the finished near form.  bake=False: LOD1 has no textures of its own, only slot materials. to: distance where LOD1 takes over
+    mid: distance up to which the near form shows. It then gets a file of its own that is fetched only near the camera, and build() runs a second
+    time with B.fine = False for the form between `mid` and `to`"""
     name = site.name
     B = LM(f"{name}.l0")
     build(B)
@@ -875,6 +878,8 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
     log(f"{l0.name}: {tris(l0)} tris")
     if ao:
         vertex_ao(l0, ao, ao_k)
+    if touch:
+        touch(l0)
     only = flag("sheet")
     vs = list(views or [])
     if flag("no-bake"):
@@ -889,8 +894,24 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
         elif ao:
             vertex_ao(l1, ao, ao_k)
         f = OUT_LANDMARKS / f"{name}.glb"
-        write_glb(f, [l0, l1])
-        e = entry(f.name, [l0, l1], x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
+        forms = [l0, l1]
+        if mid:
+            M_ = LM(f"{name}.mid")
+            M_.fine = False
+            build(M_)
+            lm = M_.finish()
+            log(f"{lm.name}: {tris(lm)} tris")
+            if ao:
+                vertex_ao(lm, ao, ao_k)
+            if touch:
+                touch(lm)
+            forms = [lm, l1]
+            write_glb(OUT_LANDMARKS / f"{name}_near.glb", [l0])
+            extra = dict(near=f"{name}_near.glb", fine=dict(entry("", [l0])["lods"][0], to=mid), **(extra or {}))
+        write_glb(f, forms)
+        for q in [f] + ([OUT_LANDMARKS / f"{name}_near.glb"] if mid else []):
+            pack(q)
+        e = entry(f.name, forms, x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
                   footprint=[round(float(v), 2) for p in (footprint or []) for v in site.to_world(*p)], **(extra or {}))
         e["lods"][0]["to"] = to
         if notes:
@@ -899,12 +920,58 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
         with open(LW / "manifest.lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
             manifest(OUT_LANDMARKS, name, {name: e})
+            sheets(OUT_LANDMARKS)
     if only is not None and vs:
         idx = [int(k) for k in str(only).split(",")] if only is not True else range(len(vs))
         pictures(l0, LSHEETS / f"{name}.png", [vs[k] for k in idx], size, cols, [j for j, k in enumerate(idx) if k in night])
         if l1 and only is True:
             pictures(l1, LSHEETS / f"{name}_far.png", vs[:3], (500, 500), 3, [j for j in range(3) if j in night])
     return l0, l1
+
+
+def sheets(folder):
+    """`sheets` of the manifest: what every material of the files wears, so that the page unpacks them in a worker and makes each material once (src/world/landmarks.ts).
+    A map as in props' `materials`; `glow` = what it gives off, a map or a colour, and how strong"""
+    f = folder / "manifest.json"
+    d = json.loads(f.read_text())
+    srgb = lambda c: "#" + "".join(f"{round(255 * min(1, max(0, x * 12.92 if x <= .0031308 else 1.055 * x ** (1 / 2.4) - .055))):02x}" for x in c[:3])
+    out = {}
+    for e in d["kinds"].values():
+        for g in filter(None, (e["glb"], e.get("near"))):
+            b = (folder / g).read_bytes()
+            J = json.loads(b[20:20 + struct.unpack_from("<I", b, 12)[0]])
+            tex = lambda t: J["images"][J["textures"][t["index"]].get("extensions", {}).get("EXT_texture_webp", J["textures"][t["index"]])["source"]]["uri"]
+            for m in J.get("materials", ()):
+                p, o = m.get("pbrMetallicRoughness", {}), {}
+                o["color"] = tex(p["baseColorTexture"]) if "baseColorTexture" in p else srgb(p.get("baseColorFactor", (1, 1, 1)))
+                if "normalTexture" in m:
+                    o["normal"] = tex(m["normalTexture"])
+                if "metallicRoughnessTexture" in p:
+                    o["orm"] = tex(p["metallicRoughnessTexture"])
+                else:
+                    o["roughness"], o["metallic"] = round(p.get("roughnessFactor", 1), 3), round(p.get("metallicFactor", 1), 3)
+                if any(m.get("emissiveFactor", (0,))):
+                    k = m.get("extensions", {}).get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)
+                    o["glow"] = dict(map=tex(m["emissiveTexture"]), strength=k) if "emissiveTexture" in m else dict(color=srgb(m["emissiveFactor"]), strength=k)
+                if m.get("doubleSided"):
+                    o["twoSided"] = True
+                if m.get("alphaMode") == "MASK":
+                    o["cutoff"] = m.get("alphaCutoff", .5)
+                was = out.setdefault(m["name"], o)
+                assert was == o, f"{g}: {m['name']} differs from the one of another file: {o} / {was}"
+    d["sheets"] = out
+    t = f.with_suffix(".tmp")
+    t.write_text(json.dumps(d, separators=(",", ":")))
+    t.replace(f)
+
+
+def pack(f):
+    """meshopt, in place: a third of the size (blender/props/glbpack.py)"""
+    import subprocess
+    was = f.stat().st_size
+    py = SCRATCH / "venv/bin/python"
+    subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).parents[1] / "props/glbpack.py"), str(f)], check=True, stdout=subprocess.DEVNULL)
+    log(f"{f.name}: {was / 1e6:.2f} -> {f.stat().st_size / 1e6:.2f} MB")
 
 
 def far_mat():
