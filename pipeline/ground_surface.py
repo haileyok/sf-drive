@@ -285,6 +285,9 @@ def levels(H):
                 g = gl.zone_poly(n) if g is None else gl.deck_poly(n) if g == "deck" else g
                 m = inside(g.intersection(gl.zone_poly(n)))
                 cl[m] = np.where((cl[m] == 6) | (kind == "water"), 6, 1 if kind == "road" else 2)
+        for n in names:
+            if n in gl.VOID:
+                bad |= inside(gl.VOID[n])
         for n, d in decks:
             bad |= inside(gl.deck_poly(n).intersection(shapely.unary_union([w.buffer(gl.SMEAR) for w in gl.walls(d["zone"])])))
         L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad)

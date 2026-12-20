@@ -53,6 +53,8 @@ ZONES = {
     # Mission Creek under 4th and 3rd Street
     "fourth": [(*_sd(1720, 2476), "w"), (*_sd(1758, 2476), "o"), (*_sd(1758, 2391), "w"), (*_sd(1720, 2391), "o")],
     "third": [(2275.0, -183.5, "w"), (2300.0, -167.1, "o"), (2274.6, -129.6, "w"), (2251.0, -145.2, "o")],
+    # the streetcars' way down to their tunnel in the middle of Duboce Avenue
+    "duboce": [(-1099.7, -986.7, "w"), (-970.1, -975.9, "p"), (-970.8, -968.2, "w"), (-1052.5, -975.0, "w"), (-1052.2, -978.4, "w"), (-1100.0, -982.4, "o")],
     # the streets under 20th Street's viaduct
     "t20": [(2058.2, -1998.5, "o"), (2320.0, -1981.4, "o"), (2319.0, -1964.6, "o"), (2057.0, -1981.7, "w")],
 }
@@ -73,8 +75,10 @@ DECKS = {
 
 # What lies in a zone at the lower level where the map only shows what is above: class by polygon, first wins.
 _BEALE = [Polygon([_sd(3198, 1118), _sd(3198, 1182), _sd(3227.2, 1182), _sd(3227.2, 1118)])]
+# Where the survey shows neither of the two levels: Duboce's second track lies on a shelf half way down; it goes on the floor of the first.
+VOID = {"duboce": Polygon([(-1056.1, -979.1), (-966.5, -971.6), (-967.1, -964.3), (-1056.8, -971.7)])}
 UNDER = {
-    "geary": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
+    "geary": [("road", None)], "duboce": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
     "t23": [("road", Polygon([(1141.5, -2643), (1180.5, -2643), (1180.5, -2621), (1141.5, -2621)])), ("path", None)],
     "broadway": [("road", None)], "bryant": [("road", "deck")], "hallidie": [("path", None)],
     "fourth": [("water", None)], "third": [("water", None)],
