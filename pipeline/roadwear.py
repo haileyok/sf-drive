@@ -41,7 +41,7 @@ from streets_base import base, layer, log, masks, rnd, xz
 from streets_cross import Aerial
 from streets_data import right_of, unit
 
-LIFT = {"patch": .006, "tar": .010, "wear": .012, "bed": .004}
+LIFT = {"patch": .008, "tar": .012, "wear": .014, "bed": .004}      # paint lies at 3 to 5 mm, rails at 6: a trench has cut the paint away
 DRY = .25
 NEAR = None
 
@@ -276,8 +276,15 @@ SEALED, OPEN, CRAZED, JOINT, OVER = 0.0, 4.0, 8.0, 12.0, 44.0
 class Cuts:
     """The patches of one street, as rectangles (from, to along it, from, to across it): whoever digs later cuts away what was there."""
 
-    def __init__(self, skew):
+    def __init__(self, skew, rail=None):
         self.skew, self.all = skew, []                               # cut with a saw, so straight, but never quite square to the street
+        self.rail = rail                                             # the slab under tram and cable tracks: nobody digs there and no crack crosses it
+
+    def free(self, e, s0, s1, o0, o1):
+        if self.rail is None:
+            return True
+        s, o = np.array([s0, s1, s1, s0]), np.array([o0, o0, o1, o1])
+        return not self.rail.intersects(shapely.Polygon(e.at(s + self.skew * o, o)))
 
     def add(self, s0, s1, o0, o1, tone, glued, cracked):
         self.all.append((s0, s1, o0, o1, tone, glued, cracked))
@@ -307,6 +314,26 @@ class Cuts:
 
 
 NONE = Cuts(0.0)
+
+
+@lru_cache(1)
+def tracks():
+    from streets_data import osm
+
+    out = [shapely.LineString(w["p"]).buffer(1.05, cap_style="flat") for w in osm()["rail"] if len(w["p"]) > 1 and w["t"]["railway"] != "rail" and
+           w["t"].get("tunnel") in (None, "no") and w["t"].get("bridge") != "yes" and not str(w["t"].get("layer", "0")).startswith("-")]
+    return shapely.STRtree(out)
+
+
+def tracks_on(e):
+    """The slabs of the tracks that lie in this street, None if there are none."""
+    way = shapely.LineString(e.at(np.linspace(0, e.line.len, max(2, int(e.line.len / 3) + 1)), 0 * np.linspace(0, 1, max(2, int(e.line.len / 3) + 1)) + e.shift))
+    q = tracks().query(way.buffer(e.width / 2 + 1), predicate="intersects")
+    if not len(q):
+        return None
+    g = shapely.union_all(tracks().geometries[q])
+    shapely.prepare(g)
+    return g
 
 
 def bend(rng, a, b, wander, every):
@@ -374,9 +401,11 @@ def lay(S, rng, e, way, half, kind, ends=(.5, .5), cuts=NONE, own=None):
                 f = f[::-1]
             f = np.minimum.reduce([f, np.roll(f, 1, 1), np.roll(f, -1, 1)])
             keep |= np.r_[False, np.floor(a[1:] / .3) != np.floor(a[:-1] / .3)]
+    if cuts.rail is not None:
+        code[shapely.contains_xy(cuts.rail, c)] = -1
     change = np.flatnonzero(np.diff(code)) + 1
     for i, j in zip(np.r_[0, change], np.r_[change, len(a)]):
-        if code[i] < 0 or j - i < 2:
+        if code[i] < 0 or j - i < 6:                                    # 5 cm each: no crumbs
             continue
         q = np.arange(i, min(j + 1, len(a)))
         q = q[keep[q] | (q == q[0]) | (q == q[-1])]
@@ -494,7 +523,7 @@ def streets(g, age):
                     np.c_[np.full(len(s), u - half), s], np.c_[np.full(len(s), u + half), s], col)
 
         # ---- where gas, water and cables were dug up
-        cuts, give = Cuts(rng.normal(0, .012)), []
+        cuts, give = Cuts(rng.normal(0, .012), tracks_on(e)), []
         if s1 - s0 > 10 and e.cls != "service":
             span = s1 - s0
             for _ in range(rng.poisson(span / 100 * (.35 + .9 * a))):
@@ -502,6 +531,8 @@ def streets(g, age):
                 if e.width < w + 2.4:                               # an alley: no room for a trench along it
                     continue
                 p, q = rng.uniform(s0, max(s0, s1 - b)), rng.uniform(lo + 1, hi - 1 - w)
+                if not cuts.free(e, p, p + b, q, q + w):
+                    continue
                 tone = int(rng.integers(0, 8))
                 cuts.add(p, p + b, q, q + w, tone, rng.random() < .5, rng.random() < .4)
                 if rng.random() < .8 * a:                           # the ground beside a trench gives way
@@ -513,12 +544,12 @@ def streets(g, age):
                     side = rng.random() < .5
                     d, glued = c + rng.uniform(.5, .9), rng.random() < .4
                     o = reach(e, c, d, q if side else q + w, lo + .1 if side else hi - .1)
-                    if abs(o - (q if side else q + w)) > .3:
+                    if abs(o - (q if side else q + w)) > .3 and cuts.free(e, c, d, *sorted((o, q if side else q + w))):
                         cuts.add(c, d, o if side else q + w, q if side else o, tone, glued, False)
             for _ in range(rng.poisson(span / 100 * (.8 + 1.6 * a))):
                 b, w = rng.uniform(.8, 3.2), rng.uniform(.8, 2.4)
                 p, q = rng.uniform(s0, max(s0 + .1, s1 - b)), rng.uniform(lo + .3, max(lo + .4, hi - w - .3))
-                if p + b > s1 or q + w > hi:
+                if p + b > s1 or q + w > hi or not cuts.free(e, p, p + b, q, q + w):
                     continue
                 cuts.add(p, p + b, q, q + w, int(rng.integers(0, 8)), rng.random() < .5, rng.random() < .3)
         patches(S, rng, e, cuts)
