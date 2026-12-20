@@ -99,7 +99,7 @@ def rollneck(q, r, w, high=.044, off=.006, thick=.004, fall=1.05, seed=2):
     y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0))
     for k, t in enumerate((.16, .34, .54, .78, 1., 1.05, .98, .80, .60, .35, 1 - fall)):
         out = k > 4; y = (y1 if t > .3 or out else .5 * y0 + .5 * y1); y = y + (top - y) * min(t, 1.05) + (.0015 * np.sin(s / S * 12.6 + 1) if k > 7 else 0); g = np.maximum(neck(y), low * .97) + off; g = g + (R0 - g) * (max(1 - t / .50, 0) ** 1.7 if not out else .28 * max(1 - (t + .1) / .5, 0) ** 1.5); g = g + wave(k if not out else k * .5, 5) + (thick * (0, .9, 2.0, 2.5, 2.8, 2.9, 2.7)[k - 4] if k > 4 else 0); x = axis(y) + d * g[:, None]; x[:, 1] = y; run += np.linalg.norm(x - prev, axis=1).mean(); prev = x; c = base_.copy(); c[:, 1] = run; X.append(x); A.append(c)
-    e = A[-1].copy(); e[:, 2] = 8; o = d * thick; X += [X[-1] - o * .5 - [0, .0014, 0], X[-1] - o + [0, .001, 0]]; A += [e, e]; rows(q, r, X, A); return q
+    e = A[-1].copy(); e[:, 2] = 8; o = d * thick; X += [X[-1] - o * .5 - [0, .0014, 0], X[-1] - o + [0, .001, 0]]; A += [e, e]; own = add(q, q["x"][r].copy(), np.zeros((0, 3), int), q["A"][r].copy(), q["W"][r].copy()); rows(q, own, X, A, W=q["W"][r], back=True); return q
 
 
 def collar(q, r, w, notch=-.045, lapel=.085, wide=.066, stand=.026, brk=1.02, thick=.0045, lift=.006, shirt=False):
@@ -108,7 +108,7 @@ def collar(q, r, w, notch=-.045, lapel=.085, wide=.066, stand=.026, brk=1.02, th
     # metres along the rim from the notch, positive towards the back of the neck
     side = np.where(s < mid, 0, 1); sn = [s[(side == k)][np.argmin(np.abs(y[side == k] - hn) + 9 * (z[side == k] < 0))] for k in (0, 1)]; t = np.where(side == 0, s - sn[0], sn[1] - s); L0 = [sn[0], S - sn[1]]; L = np.where(side == 0, L0[0], L0[1]); back = np.minimum(np.abs(s - mid), 9); half = np.where(side == 0, mid - sn[0], sn[1] - mid)
     wl = lapel * np.clip((t + L) / L, 0, 1) ** .72; wc = wide * (1 - .10 * smooth(.5, 0, t / half)); wd = np.where(t < 0, wl, wc); wd = np.where(np.abs(t) < .016, np.minimum(wd, .030 + 2.4 * np.abs(t)), wd); h = stand * smooth(-.01, half * .75, t) + .004 * smooth(-L, -L * .7, t); k = 9; T_ = cKDTree(q["x"]); X, B = [], []; upv = np.array([0, 1., 0])
-    U = norm(-i * .45 + upv * .9); fold = p + U * h[:, None] + n * .002
+    cn = w.P.J["neck"]; U = norm(-i * .45 + upv * .9 + norm((cn - p) * [1, 0, 1]) * (.42 * smooth(-.02, half * .4, t))[:, None]); fold = p + U * h[:, None] + n * .002
     return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .010 + .35 * h)
 
 
@@ -193,7 +193,7 @@ def glasses(w, b, wide=.0018, round_=.5, tall=1., dark=False, **k):
     nose = x[(np.abs(x[:, 0]) < .004) & (np.abs(x[:, 1] - y0 - .006) < .004), 2]; z0 = max(z0, nose.max() + .003); bend = lambda X: z0 - 2.0 * np.maximum(np.abs(X) - .008, 0) ** 1.75 * 1.2
     for sg in (-1, 1):
         c, s = np.cos(a), np.sin(a); X = sg * (F["ex"] + .0015) + hx * np.sign(c) * np.abs(c) ** (2 / q); Y = y0 + hy * np.sign(s) * np.abs(s) ** (2 / q) * (1 + .10 * np.sign(c) * sg * (s < 0)); Z = bend(X) - .10 * (y0 + hy - Y); r = np.stack([X, Y, Z], 1); parts.append(tube(r, wide * 1.12, W, closed=True, k=3))
-        if dark: m = r.mean(0) + [0, 0, .0015]; V = np.vstack([r, m[None]]); f = np.array([(i, (i + 1) % 20, 20) for i in range(20)]); nn = normals(V, f); f = f if nn[:, 2].sum() > 0 else f[:, ::-1]; lens.append((V, np.vstack([f, f[:, ::-1]]), np.tile(W, (21, 1))))
+        if dark: m = r.mean(0) + [0, 0, .0015]; V = np.vstack([r, m[None]]); f = np.array([(i, (i + 1) % 20, 20) for i in range(20)]); nn = normals(V, f); f = f if nn[:, 2].sum() > 0 else f[:, ::-1]; lens += [(V, f, np.tile(W, (21, 1))), (V - [0, 0, .0004], f[:, ::-1], np.tile(W, (21, 1)))]
         # the temple runs from the corner of the frame to the top of the ear and bends down behind it
         ear = x[(x[:, 0] * sg > F["xe"] + .001)]; ez, ey = ear[:, 2].mean() - .004, y0 + .004; p0 = np.array([sg * (F["ex"] + hx + .003), y0 + hy * .55, bend(F["ex"] + hx) - .002]); p1 = np.array([sg * (F["xe"] + .004), ey + .006, ez + .004]); L = [p0, p0 + [sg * .0035, 0, -.006]] + [p0 + (p1 - p0) * t for t in np.linspace(.12, 1, 10)] + [p1 + [sg * -.001, -.012, -.014], p1 + [sg * -.002, -.030, -.020]]; L = np.array(L)
         for j in range(2, len(L)):

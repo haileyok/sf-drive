@@ -182,33 +182,38 @@ def low(P, vis, bud, part, extra=1., form=0):
 
 def worn_over(P, i):
     """what lies over the piece i"""
-    p = P[i]; return [q for q in P[i + 1:] if q["part"] in (2, 3, 4) and q["kind"] not in ("plain", "hair", "beard", "lining", "sill")] if p["kind"] == "lining" or p["part"] in (0, 2, 4, 5) and p["kind"] != "sill" else []
+    p = P[i]; return [q for q in P[i + 1:] if q["part"] in (2, 3, 4) and q["kind"] not in ("plain", "hair", "beard", "sill") and not (p["kind"] == "lining" == q["kind"])] if p["kind"] == "lining" or p["part"] in (0, 2, 4, 5) and p["kind"] != "sill" else []
 
 
 def bare(W): return W[:, [BI["head"], BI["handL"], BI["handR"]]].sum(1) > .4
 
 
-def tuck(x, over, gap, most=.02, times=2, free=None):
-    """corners that come through the cloth above them go back under it, `gap` deep"""
-    x = x.copy()
+def limb(W): return W[:, [BI[k + s] for k in ("uarm", "farm", "hand") for s in "LR"]].sum(1)
+
+
+def tuck(x, over, gap, most=.02, times=2, free=None, arm=None):
+    """corners that come through the cloth above them go back under it, `gap` deep. An arm only goes under a sleeve, never into the vest it hangs beside; arm: how much of a corner belongs to an arm"""
+    x = x.copy(); arm = np.zeros(len(x)) if arm is None else arm; which_ = [np.flatnonzero(arm <= .5), np.flatnonzero(arm > .5)]
     for _ in range(times):
         for q in over:
-            if "_out" not in q: q["_out"] = np.flatnonzero((q["A"][:, 2] != 8) & (q["A"][:, 2] != 5)); q["_kt"] = cKDTree(q["x"][q["_out"]])
-            d, i = q["_kt"].query(x, workers=8); i = q["_out"][i]; g = ((x - q["x"][i]) * q["n"][i]).sum(1); beside = np.sqrt(np.maximum(d * d - g * g, 0)); m = np.maximum(g + gap, 0) * (d < most) * smooth(.012, .006, g) * smooth(.012, .006, beside)
-            if free is not None: m = m * ~free
-            x -= q["n"][i] * m[:, None]
+            if "_out" not in q: o = np.flatnonzero((q["A"][:, 2] != 8) & (q["A"][:, 2] != 5)); l = limb(q["W"][o]); q["_out"] = [o[l < .65], o[l > .35]]; q["_kt"] = [cKDTree(q["x"][k]) if len(k) else None for k in q["_out"]]
+            for w, o, t in zip(which_, q["_out"], q["_kt"]):
+                if t is None or not len(w): continue
+                d, i = t.query(x[w], workers=8); i = o[i]; n = q["n"][i] * (-1 if q["kind"] == "lining" else 1); g = ((x[w] - q["x"][i]) * n).sum(1); beside = np.sqrt(np.maximum(d * d - g * g, 0)); m = np.maximum(g + gap, 0) * (d < most) * smooth(.012, .006, g) * smooth(.012, .006, beside)
+                if free is not None: m = m * ~free[w]
+                x[w] -= n * m[:, None]
     return x
 
 
-def below(v, f, over, gap, rounds=3):
-    """coarse triangles are chords: where one of a lower layer cuts through one of the cloth above, it goes further in. over: [(corners, triangles)]"""
+def below(v, f, over, gap, rounds=3, arm=None):
+    """coarse triangles are chords: where one of a lower layer cuts through one of the cloth above, it goes further in. over: [(corners, triangles, arm share)]"""
     v = v.copy()
     if not over or not len(f): return v
-    at = np.cumsum([0] + [len(a) for a, _ in over]); S = Scene(np.vstack([a for a, _ in over]), np.vstack([b + c for (_, b), c in zip(over, at)])); G = norm(np.cross(S.v[S.f[:, 1]] - S.v[S.f[:, 0]], S.v[S.f[:, 2]] - S.v[S.f[:, 0]])); B = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [1, 1, 0], [0, 1, 1], [1, 0, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], float); B /= B.sum(1)[:, None]
+    at = np.cumsum([0] + [len(a) for a, _, _ in over]); S = Scene(np.vstack([a for a, _, _ in over]), np.vstack([b + c for (_, b, _), c in zip(over, at)])); al = np.concatenate([c for _, _, c in over])[S.f].mean(1); own = np.zeros(len(f)) if arm is None else arm[f].mean(1); G = norm(np.cross(S.v[S.f[:, 1]] - S.v[S.f[:, 0]], S.v[S.f[:, 2]] - S.v[S.f[:, 0]])); B = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [1, 1, 0], [0, 1, 1], [1, 0, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], float); B /= B.sum(1)[:, None]
     for _ in range(rounds):
         n = normals(v, f); need = np.zeros(len(v))
         for b in B:
-            p = (v[f] * b[None, :, None]).sum(1); m = norm((n[f] * b[None, :, None]).sum(1)); i, _, _, t = S.hit(p - m * .016, m, .030); s = t - .016; e = np.where((i >= 0) & (s < gap) & ((G[i] * m).sum(1) > .3), gap - s, 0); [np.maximum.at(need, f[:, k], np.where(b[k] > .1, e, 0)) for k in range(3)]
+            p = (v[f] * b[None, :, None]).sum(1); m = norm((n[f] * b[None, :, None]).sum(1)); i, _, _, t = S.hit(p - m * .016, m, .030); s = t - .016; e = np.where((i >= 0) & (s < gap) & ((G[i] * m).sum(1) > .3) & (np.abs(al[i] - own) < .6), gap - s, 0); [np.maximum.at(need, f[:, k], np.where(b[k] > .1, e, 0)) for k in range(3)]
         if need.max() < 1e-4: break
         v -= n * np.minimum(need, .012)[:, None]
     return v
@@ -329,7 +334,7 @@ def main(name):
     for i in reversed(range(len(P))):
         q = P[i]; ov = worn_over(P, i)
         if ov:
-            q["x"] = tuck(q["x"], ov, .0022, free=bare(q["W"]) if q["part"] == 0 else None); q["n"] = normals(q["x"], q["f"])
+            q["x"] = tuck(q["x"], ov, .0022, free=bare(q["W"]) if q["part"] == 0 else None, arm=limb(q["W"])); q["n"] = normals(q["x"], q["f"])
             for k in ("_kd", "_kt", "_out"): q.pop(k, None)
     vis = seen(P, J); say("seen: " + ", ".join("%s %.0f%%" % (p["kind"], 100 * v[0].mean()) for p, v in zip(P, vis)))
     vis = [(np.ones(len(v[0]), bool),) * 2 if p["kind"] in ("wisps", "sill") else v for p, v in zip(P, vis)]
@@ -341,10 +346,10 @@ def main(name):
             l = low(S, [(p["much"] if k else np.ones(len(p["f"]), bool), None) for p in S], bud, part, share, k); n = sum(len(f) for _, _, f in l)
             if n <= most: break
             share *= .97 * most / n
-        o = []; F_ = {id(p): (v, f) for p, v, f in l}
+        o = []; F_ = {id(p): (v, f, limb(skinning(p, v))) for p, v, f in l}
         for p, v, f in reversed(l):
             ov = worn_over(P, next(i for i, q in enumerate(P) if q is p))
-            if ov: free = bare(skinning(p, v)) if p["part"] == 0 else None; v0 = tuck(v, ov, gap, reach, 2, free); v1 = below(v0, f, [F_[id(q)] for q in ov if id(q) in F_], (.0025, .004, .006)[k]) if p["kind"] != "lining" else v0; v = v1 if free is None else np.where((free & (skinning(p, v)[:, BI["neck"]] < .2))[:, None], v0, v1); F_[id(p)] = (v, f)
+            if ov: free = bare(skinning(p, v)) if p["part"] == 0 else None; am = F_[id(p)][2]; v0 = tuck(v, ov, gap, reach, 2, free, am); v1 = below(v0, f, [(F_[id(q)][0], F_[id(q)][1][:, ::-1], F_[id(q)][2]) if q["kind"] == "lining" else F_[id(q)] for q in ov if id(q) in F_], (.0025, .004, .006)[k], arm=am) if p["kind"] != "lining" else v0; v = v1 if free is None else np.where((free & (skinning(p, v)[:, BI["neck"]] < .2))[:, None], v0, v1); F_[id(p)] = (v, f, am)
             o.append((p, v, f))
         o.reverse()
         L.append(o); say("l%d %d: %s" % (k, n, " ".join("%s %d" % (p["kind"], len(f)) for p, _, f in l)))

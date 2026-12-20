@@ -70,6 +70,11 @@ def thicker(w, v, lay, slope=.45, reach=.075):
     return o
 
 
+def steady(n, own):
+    """directions of a surface that was moved outwards; where it folded over on the way, those of the body itself"""
+    return np.where((n * own).sum(1)[:, None] < .4, own, n)
+
+
 def place(v, src):
     """corners, middles of edges, middles of triangles: src says of which corners"""
     two = src[:, 0] == src[:, 2]; return np.where(two[:, None], (v[src[:, 0]] + v[src[:, 1]]) / 2, v[src].mean(1))
@@ -90,7 +95,7 @@ class Moving:
         if inner: o0, o1 = (thicker(w, v, [(q[a], q[b], q["arm1"] if a == "x1" and "arm1" in q else sleeved(w, q)) for q in inner]) for v, a, b in ((P.v0, 'x0', 'n0'), (P.v, 'x1', 'n1'))); s.more = (o1 - o0)[src].mean(1)[:, None]
         else: o0 = o1 = np.zeros(len(P.v))
         put = lambda v, o: v + normals(v, f) * o[:, None]; v0, v1 = put(P.v0, o0), put(P.v, o1)
-        s.p0, s.p1 = place(v0, src), place(v1, src); s.n0, s.n1 = norm(normals(v0, f)[src].sum(1)), norm(normals(v1, f)[src].sum(1)); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J; s.across = None
+        s.p0, s.p1 = place(v0, src), place(v1, src); s.n0, s.n1 = (steady(norm(normals(v, f)[src].sum(1)), norm(normals(u, f)[src].sum(1))) for v, u in ((v0, P.v0), (v1, P.v))); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J; s.across = None
         if cleft:
             lo = [BONES.index(b) for b in ("hips", "thighL", "thighR")]; k = np.flatnonzero(s.W[:, lo].sum(1) > .6); (a0, m0, c0), (a1, m1, c1) = bridged(s.p0[k], s.n0[k]), bridged(s.p1[k], s.n1[k]); on = c0 | c1; k = k[on]; s.across = (k, a0[on], m0[on], a1[on], m1[on]); s.p0[k], s.n0[k], s.p1[k], s.n1[k] = s.across[1:]
         # arms and legs without hands and feet go on as they are for a while: an end of cloth cannot slip off them
@@ -117,7 +122,7 @@ class Moving:
         from mh import BI
         if not inner and not cleft: return w
         b = copy.copy(w); b.p, b.n = w.p.copy(), w.n.copy()
-        if inner: o = thicker(w, w.P.v0, [(q["x0"], q["n0"], sleeved(w, q)) for q in inner]); v = w.P.v0 + normals(w.P.v0, w.f) * o[:, None]; b.p, b.n = place(v, w.src), norm(normals(v, w.f)[w.src].sum(1))
+        if inner: o = thicker(w, w.P.v0, [(q["x0"], q["n0"], sleeved(w, q)) for q in inner]); v = w.P.v0 + normals(w.P.v0, w.f) * o[:, None]; b.p, b.n = place(v, w.src), steady(norm(normals(v, w.f)[w.src].sum(1)), w.n)
         if cleft: k = np.flatnonzero(w.W[:, [BI["hips"], BI["thighL"], BI["thighR"]]].sum(1) > .6); b.p[k], b.n[k], _ = bridged(b.p[k], b.n[k])
         b.t = cKDTree(b.p); b._g = None; return b
 

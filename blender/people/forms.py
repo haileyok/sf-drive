@@ -19,6 +19,17 @@ class Grid:
     def at(g, F, p, order=1): return map_coordinates(F, ((p - g.lo) / g.h).T, order=order, mode="nearest")
 
 
+def beyond(w, q, sg, d, near):
+    """no place outside the convex outline of the trunk and legs at its height is inside, whatever the directions of the nearest points say: a single wrong one would throw a slab of cloth out behind her"""
+    from mh import BI
+    arm = w.W[:, [BI[a + s] for a in ("clav", "uarm", "farm", "hand") for s in "LR"]].sum(1); p = w.p[arm < .3]; i = np.flatnonzero((sg < 0) & (d > .008) & (arm[near] < .3)); a = np.arange(64) / 64 * 2 * np.pi; D = np.stack([np.sin(a), np.cos(a)]); lv = np.round(q[i, 1] / .01).astype(int); o = np.argsort(p[:, 1]); y = p[o, 1]; S = p[o][:, [0, 2]] @ D; sg = sg.copy()
+    for l in np.unique(lv):
+        m, n = np.searchsorted(y, [l * .01 - .016, l * .01 + .016])
+        if n - m < 12: continue
+        j = i[lv == l]; out = ((q[j][:, [0, 2]] @ D) > S[m:n].max(0) + .003).any(1); sg[j[out]] = d[j[out]]
+    return sg
+
+
 class Wearer:
     """the body as points close together, with what each belongs to"""
     def __init__(w, P):
@@ -60,14 +71,14 @@ class Wearer:
     def solid(w, G):
         """for the places of a grid: way to the skin, whether inside the body, which point of it is nearest"""
         if getattr(w, "_g", None) is not G:
-            q = G.points(); d, k = w.t.query(q, 3, workers=8); g = ((q[:, None] - w.p[k]) * w.n[k]).sum(-1); wt = 1 / np.maximum(d, 1e-4) ** 2; sg = (g * wt).sum(1) / wt.sum(1); w._g, w._s = G, (d[:, 0], sg, k[:, 0], q)
+            q = G.points(); d, k = w.t.query(q, 3, workers=8); g = ((q[:, None] - w.p[k]) * w.n[k]).sum(-1); wt = 1 / np.maximum(d, 1e-4) ** 2; sg = beyond(w, q, (g * wt).sum(1) / wt.sum(1), d[:, 0], k[:, 0]); w._g, w._s = G, (d[:, 0], sg, k[:, 0], q)
         return w._s
 
     def field(w, G, pick, ease, soft=1.):
         """distance to the picked part of the body less its looseness: ease(points of the body, normals) -> metres.
         Inside or outside is asked of the whole body: a part alone is open at its ends and has no inside there"""
         i = np.flatnonzero(pick); p, n = w.p[i], w.n[i]; da, sg, ka, q = w.solid(G); d, k = cKDTree(p).query(q, 3, workers=8); wt = 1 / np.maximum(d, 1e-4) ** 2; e = np.asarray(ease(p, n), float) * np.ones(len(p)); E = (e[k] * wt).sum(1) / wt.sum(1)
-        own = pick[ka]; s = np.where((sg < 0) & own, -da, d[:, 0]); m = own & (da < .02) & (np.abs(sg) < da); s[m] = sg[m]; F = (s - E).reshape(G.n); return gaussian_filter(F, soft) if soft else F
+        own = pick[ka]; s = np.where((sg < 0) & own & (da < .16), -da, d[:, 0]); m = own & (da < .02) & (np.abs(sg) < da); s[m] = sg[m]; F = (s - E).reshape(G.n); return gaussian_filter(F, soft) if soft else F
 
 
 PERIOD = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])        # column 0 of A starts again after once round the body, an arm, a leg

@@ -5,6 +5,7 @@ import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cas
 import type { Effect } from "@babylonjs/core/Materials/effect";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -13,7 +14,7 @@ import { track } from "../../core/progress";
 import { casterLayers } from "../../core/shadowCull";
 import { fillArray, layers, LayerTexture } from "../../core/textures";
 import { byChoice, view } from "../../core/view";
-import { CROWD_SHADE, CrowdPlugin, LOOK_WIDE, PALETTES, WIDE, type CrowdMaps } from "./crowdShade";
+import { CLOTHS, CROWD_SHADE, CrowdPlugin, LOOK_WIDE, PALETTES, WIDE, type CrowdMaps } from "./crowdShade";
 import type { Answer, Ask, Begin } from "./people.worker";
 import { SIZE, STEP, TREAD, type Look, type World } from "./sim";
 
@@ -21,14 +22,14 @@ import { SIZE, STEP, TREAD, type Look, type World } from "./sim";
 const ROOM = 384, MOST = 260, TREADS = 3;
 /** Everybody within the first three rings casts a shadow, all in this form, into the three nearer maps of the sun. */
 const SHADE_FORM = 2, SHADE_MAPS = 3;
-const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const;
+const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number }
 type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** the finest form lies in a file of its own and has pictures of its own */
 interface Fine extends Range { file: string; pictures?: Pictures }
-interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
-interface PeopleFile { files: { crowd: string; moves: string }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
+interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; /** kind of cloth of what is worn, a name of files.cloth */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
+interface PeopleFile { files: { crowd: string; moves: string; /** tiles of threads */ cloth?: Record<string, { slope: string; rough: string }> }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
 type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(): void };
 
 const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; };
@@ -50,7 +51,7 @@ export class Crowd {
   private maps: CrowdMaps | null = null;
   private who: RawTexture | null = null;
   private shade: Effect | null = null;
-  private shape: { cwColour: Texture; cwBump: Texture } | null = null;
+  private shape: { cwColour: Texture; cwBump: Texture; cwWeave: Texture } | null = null;
   /** the same four for the finest form, once they have come */
   private fine: Record<"cwCorners" | "cwTris" | "cwColour" | "cwBump", Texture> | null = null;
   /** triangles of the largest of each form */
@@ -85,7 +86,7 @@ export class Crowd {
   /** seconds since the step under way began */
   get since(): number { return this.t; }
   get people(): number { return this.count.reduce((a, b) => a + b, 0); }
-  get settled(): boolean { return this.failed || !this.maps || (this.people > 0 || !this.first) && !!this.shape?.cwColour.isReady() && !!this.shape.cwBump.isReady(); }
+  get settled(): boolean { return this.failed || !this.maps || (this.people > 0 || !this.first) && !!this.shape?.cwColour.isReady() && !!this.shape.cwBump.isReady() && !!this.shape.cwWeave.isReady(); }
 
   /** `turn`: when the next large picture may go to the card */
   async load(turn: () => Promise<void>, dir = "assets/people/", walks = "data/walks.bin"): Promise<void> {
@@ -114,11 +115,12 @@ export class Crowd {
     const [nc, nt] = new Uint32Array(crowd, 0, 2), C = Constants, hc = Math.ceil(nc / WIDE), ht = Math.ceil((nt * 3) / WIDE);
     const corners = new Uint32Array(hc * WIDE * 4), tris = new Uint16Array(ht * WIDE);
     corners.set(new Uint32Array(crowd, 8, nc * 4)); tris.set(new Uint16Array(crowd, 8 + nc * 16, nt * 3));
-    const table = new Float32Array(LOOK_WIDE * looks.length * 4);
+    const weaves = Object.keys(file.files.cloth ?? {}), table = new Float32Array(LOOK_WIDE * looks.length * 4);
     looks.forEach((l, i) => {
       const o = i * LOOK_WIDE * 4;
       // no fine form yet: the next one does
       l.forms.forEach((f, k) => { const g: Range | null = k === 0 ? l.forms[1] : f; if (g) { table.set([g.corner, g.tri * 3, g.tris * 3], o + k * 4); this.most[k] = Math.max(this.most[k], g.tris); } });
+      WOVEN.forEach((p, k) => { table[o + CLOTHS * 4 + k] = 1 + weaves.indexOf(l.cloth?.[p] ?? ""); });
       PARTS.forEach((p, k) => (l.tint[p]?.length ? l.tint[p] : [[0.5, 0.5, 0.5]]).slice(0, 8).forEach((c, j) => table.set(c, o + (PALETTES + k * 8 + j) * 4)));
     });
     this.who = raw("crowd people", new Float32Array(5 * ROOM * 4), 5, ROOM, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT);
@@ -134,7 +136,8 @@ export class Crowd {
       t.anisotropicFilteringLevel = 4;
       return t as unknown as Texture;
     };
-    this.shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow") };
+    const threads = Object.values(file.files.cloth ?? {}), woven = threads.length ? layers(this.scene, "crowd cloth", 512, threads.map((t) => dir + t.slope), threads.map((t) => dir + t.rough), false, lost) : new RawTexture2DArray(new Uint8Array(4).fill(128), 1, 1, 1, C.TEXTUREFORMAT_RGBA, this.scene, false, false);
+    this.shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow"), cwWeave: woven as unknown as Texture };
     this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4), treads: new Float32Array(TREADS * TREAD) };
     this.shade = this.engine.createEffect({ vertexSource: CROWD_SHADE.vertexSource, fragmentSource: CROWD_SHADE.fragmentSource }, [], ["see", "reach", "cwDraw"], Object.keys(this.maps), "") as Effect;
     this.mesh(Math.max(...this.most, ...looks.map((l) => l.forms[0]?.tris ?? 0)));

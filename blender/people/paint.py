@@ -59,7 +59,7 @@ def denim(q, wash=.5, worn=.6, **k):
 
 
 def knit(q, rib=.0072, cable=False, gauge=.0052, band=.055, **k):
-    A, p = q["A"], q["A"][:, 4:7]; u, v = A[:, 0], A[:, 1]; r = q["rim"]; ribs = smooth(band + .003, band - .003, r) * (r < 9); a = np.abs((u / gauge) % 1 - .5) * 2; vee = np.abs(((v + a * gauge * .55) / (gauge * .72)) % 1 - .5) * 2; h0 = .0007 * (1 - a ** 2) + .00045 * vee; rr = np.abs((u / rib) % 1 - .5) * 2; h1 = .0022 * smooth(.25, .75, rr); neck = A[:, 2] == 5; ribs = np.maximum(ribs, neck); h = h0 * (1 - ribs) + (h1 + h0 * .5) * ribs; c = 1 + .10 * (fbm(p, 60, 3, 2) - .5) + .10 * (noise(p, 700, 3) - .5) - .16 * (1 - vee) * (1 - ribs) - .30 * (1 - smooth(.2, .6, rr)) * ribs
+    A, p = q["A"], q["A"][:, 4:7]; u, v = A[:, 0], A[:, 1]; r = q["rim"]; ribs = smooth(band + .003, band - .003, r) * (r < 9); a = np.abs((u / gauge) % 1 - .5) * 2; vee = np.abs(((v + a * gauge * .55) / (gauge * .72)) % 1 - .5) * 2; h0 = .00022 * (1 - a ** 2) + .00014 * vee; rr = np.abs((u / rib) % 1 - .5) * 2; h1 = .0022 * smooth(.25, .75, rr); neck = A[:, 2] == 5; ribs = np.maximum(ribs, neck); h = h0 * (1 - ribs) + (h1 + h0 * .5) * ribs; c = 1 + .10 * (fbm(p, 60, 3, 2) - .5) + .10 * (noise(p, 700, 3) - .5) - .05 * (1 - vee) * (1 - ribs) - .30 * (1 - smooth(.2, .6, rr)) * ribs
     if cable: s = np.abs(p[:, 0]); on = (A[:, 2] == 0) & (s < .12); w = ((s + .015) / .038) % 1; tw = np.sin((v / .045) * 6.283 + np.pi * (w > .5)); h += on * .0045 * np.clip(np.sin(w * 6.283 * 1.0 + tw * .9), 0, 1) * (1 - ribs)
     c = c * (1 - .25 * line(np.where(neck | (A[:, 2] == 8), 9, A[:, 3]), .0022) * (A[:, 3] > -.02)); return c[:, None] * ALL, np.ones(len(u)), np.full(len(u), .93), h
 
@@ -133,7 +133,7 @@ def lycra(q, shorts=False, **k):
     return col, t, np.full(len(c), .62 + .08 * (not shorts)), h
 
 
-def nylon(q, step=.068, zip_=True, rough=.44, **k):
+def nylon(q, step=.068, zip_=True, rough=.54, **k):
     """down jackets: lines of stitching, small creases that run away from them, a zip"""
     A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = A[:, 1] + .004 * np.sin(A[:, 0] * 21 + 3) * (wh == 0); d = np.where(wh < 3, np.abs(v / step - np.round(v / step)) * step, 9); d = d if step < 1 else d * 0 + 9; cr = fbm(np.stack([A[:, 0], v * .22, wh], 1), 130, 3, 4) - .5; near = np.exp(-(d / .014) ** 2) * (wh < 3); c = 1 + .10 * (fbm(p, 14, 3, 2) - .5) + .20 * cr * near; c = c * (1 - .30 * line(d, .0014)); h = .0016 * cr * near - .0008 * line(d, .0016); J = q["w"].J; f = (wh == 0) & (p[:, 2] > J["chest"][2]); z = np.where(f, np.abs(p[:, 0]), 9); h += .0018 * smooth(.012, .009, z); c = c * (1 - .35 * line(z - .012, .0016)); a = np.where(f & (p[:, 1] < J["spine"][1] + .03) & (p[:, 1] > J["spine"][1] - .12), np.abs(np.abs(p[:, 0]) - .125 - .25 * (p[:, 1] - J["spine"][1])), 9); c = c * (1 - .45 * line(a, .0026)); h -= .001 * line(a, .003); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .25 * line(s, .0018)); col = c[:, None] * ALL; t = np.ones(len(c)); ro = rough + .10 * (fbm(p, 60, 2, 5) - .5)
     if zip_: m = z < .0030; col[m] = np.array([.05, .05, .05]) * (.6 + .8 * smooth(.3, .6, np.abs((p[m, 1] / .003) % 1 - .5) * 2))[:, None]; t = np.where(m, 0, t); ro = np.where(m, .4, ro)

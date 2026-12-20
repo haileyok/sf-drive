@@ -41,6 +41,8 @@ const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d
 /** Metres around the eye in which there are people, and out of sight of which they come and go. */
 export const FAR = 170, SOON = 75;
 const CELL = 2.5;
+/** Metres within which nobody should look like somebody else; how much it shows when two have the same skin, hair, top, jacket, trousers, shoes. */
+const ALIKE = 30, SHOWS = [0.3, 1, 1.5, 2.5, 1.5, 0.3];
 
 /** How many people are out at an hour, 0 .. 1: before shops, before offices, at home. */
 export const shopping = (h: number) => Math.min(1, bell(h, 13, 3.2) + 0.9 * bell(h, 18.2, 2.4) + 0.22 * bell(h, 22, 2) + 0.012);
@@ -164,10 +166,36 @@ export class Sim {
     return 0;
   }
 
+  /**
+   * A look and its colours for somebody who turns up at x, z, so that nobody meets their double: a look that nobody within ALIKE has if one of eight tries finds it, and of a dozen sets of
+   * colours the one least like those of the others in the same look, the nearer the more it counts. What shows most counts most: the coat, then top and trousers, then hair.
+   */
+  private guise(hour: number, x: number, z: number): [number, number] {
+    let look = 0, best = Infinity;
+    for (let i = 0; i < 8 && best > 0; i++) {
+      const l = this.pick(hour);
+      let n = 0;
+      for (const p of this.people) if (p.look === l) n += Math.max(0, 1 - Math.hypot(p.x - x, p.z - z) / ALIKE);
+      if (n < best) { best = n; look = l; }
+    }
+    const c = this.looks[look].choices, same = this.people.filter((p) => p.look === look);
+    let colours = 0;
+    best = Infinity;
+    for (let i = 0; i < 12 && best > 0; i++) {
+      let code = 0, k = 1, n = 0;
+      for (const m of c) { code += Math.floor(this.rnd() * m) * k; k *= 8; }
+      for (const p of same) {
+        let like = 0;
+        for (let j = 0; j < c.length; j++) if (((p.colours >> (3 * j)) & 7) === ((code >> (3 * j)) & 7)) like += c[j] > 1 ? SHOWS[j] : 0;
+        if (like > 2) n += (like - 2) / (1 + Math.hypot(p.x - x, p.z - z) / ALIKE);
+      }
+      if (n < best) { best = n; colours = code; }
+    }
+    return [look, colours];
+  }
+
   private come(e: number, s: number, hour: number): Person {
-    const look = this.pick(hour), l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
-    let colours = 0, k = 1;
-    for (const c of l.choices) { colours += Math.floor(this.rnd() * c) * k; k *= 8; }
+    const at = this.net.spot(e, s, this.p), [look, colours] = this.guise(hour, at.x, at.z), l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
     const p: Person = {
       id: this.ids++, look, tall, colours, pace: l.pace * (0.88 + 0.26 * this.rnd()), bold: this.rnd(), keep: 0.08 + 0.5 * this.rnd(), does: WALKS, e, dir, s, off: 0, next: -1,
       x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, x0: 0, y0: 0, z0: 0, yaw0: 0, walk: this.rnd() * l.walk.moments, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1,

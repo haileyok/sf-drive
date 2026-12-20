@@ -39,7 +39,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
 ### Files, exactly
 `assets/people/people.json`:
 
-    { "files": { "crowd": "crowd.<hash>.bin", "moves": "moves.<hash>.bin" },
+    { "files": { "crowd": "crowd.<hash>.bin", "moves": "moves.<hash>.bin", "cloth": { "denim": { "slope", "rough" }, .. } },
       "bodies": 2, "moments": 940,                      moments of all clips together, the same for every body
       "clips": { "walk_a": { "first": 0, "moments": 32, "seconds": 1.05, "stride": 1.42 }, ... },
       "looks": [ { "name", "body", "pictures": { "colour", "tint", "bump", "hollow" }, "tall", "kind", "share", "pace": 1.35, "shoes": "chelsea", "tint", "clips": { "walk", "stand": [...] },
@@ -62,6 +62,9 @@ roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 102
 "top": [..], "jacket": [..], "legs": [..], "shoes": [..] }, "clips": { "walk": "walk_b", "stand": ["stand_a","stand_phone"] }, "share": 1 }`. Linear colours. The worker draws one of each per person.
 `"shoes"` is the kind of shoe by its name in the table of looks, for the sound of the steps. Hard soles: boot, chelsea, dress, loafer. Soft: sneaker, runner, canvas, and every name the game does not know
 (tell SOUND of new ones); "none" without shoes. A file without the field works.
+`"cloth": { "top": "knit", "jacket": "wool", "legs": "denim", "shoes": "leather", "bag": "nylon" }` names what each part is woven of (left out: smooth). The pictures of a look are too coarse for threads, so the
+structure of the cloth is one tiling picture for everybody: `files.cloth` = `{ "denim": { "slope", "rough" }, "wool", "knit", "jersey", "fleece", "nylon", "twill", "leather" }`, 512, 96 mm wide, slope = normal's x
+and y, rough = roughness around .5 (WebP, about 0.5 MB for all). The shader lays it on from the side that a place faces, in the axes of the body as made, for l0 and l1 only. A file without the field draws no threads.
 
 ## Bones and clips
 24 bones, this order: hips, spine, chest, neck, head, clavL, uarmL, farmL, handL, clavR, uarmR, farmR, handR, thighL, shinL, footL, toeL, thighR, shinR, footR, toeR, bag, tail, spare. `spare` is the cloth between the legs, of coats, dresses and long shirts: not a turn but a stretch to the front and to the back in the axes of the hips, as far as the two thighs reach, so its three rows are no rotation (for normals that is good enough: bring them to length 1 after). Fingers are
