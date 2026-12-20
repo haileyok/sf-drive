@@ -22,7 +22,7 @@ export const GROUND = 0.25;
  * What a car door shows: sky, ground, houses and trees. Poles, signs and all the small things of a street are lost in it, and there are hundreds of them:
  * with them each face of this cube was a larger picture than the one on the screen. The number: smaller than this share of a face is left out.
  */
-const KEEP: [RegExp, number][] = [[/^(sky|houses)/, 0.03], [/^(ground|hill|far ground)/, GROUND], [/^backdrop/, 0.03], [/^far city/, 0.1], [/^far (tree|palm)/, 0], [/^(tree|palm)_/, 0]]; // of the last only those near by (gang.ts)
+const KEEP: [RegExp, number][] = [[/^(sky|houses)/, 0.03], [/^(ground|hill|far ground)/, GROUND], [/^backdrop/, 0.03], [/^far city/, 0.1], [/^far (tree|palm)/, 0], [/^(tree|palm)_/, 0], [/^props lamp_glow/, 0]]; // of the last only those near by (gang.ts)
 const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
 
 interface Rtt {
@@ -30,12 +30,16 @@ interface Rtt {
   _texture: { _sphericalPolynomial: unknown } | null;
 }
 
+/** The street lamps: only while they burn. */
+const LAMP = /^props lamp_glow/;
 /** Trunks, stakes and tufts: whoever races past does without them. */
 const FINE = /^(tree|palm)_\S+ (bark|tree_stake|tree_bits)/;
 
 export class StreetMirror {
   /** set by whoever has done much work for this picture: the mirror then waits for the next one */
   static late = false;
+  /** the street lamps burn */
+  static lit = false;
   private static readonly all = new WeakMap<Scene, StreetMirror>();
   static for(scene: Scene): StreetMirror {
     return this.all.get(scene) ?? this.all.set(scene, new StreetMirror(scene)).get(scene)!;
@@ -56,7 +60,9 @@ export class StreetMirror {
   private constructor(private readonly scene: Scene) {
     const p = (this.probe = new ReflectionProbe("streetMirror", SIZE, scene, true, true, true));
     const t = p.cubeTexture, r = t as unknown as Rtt;
-    t.lodGenerationScale = 0.8;
+    // lacquer is nearly a mirror: it takes the finest level or the next, or the edges of houses show as stairs on a bonnet; whatever is rough takes the same as before
+    t.lodGenerationScale = 0.9;
+    t.lodGenerationOffset = -0.8;
     t.refreshRate = 1e9;                                                  // only when step() asks. Not 0: with that Babylon checks every mesh in full, its shadows too
     t.renderList = null;
     const draw = r._renderToTarget.bind(t);
@@ -115,7 +121,7 @@ export class StreetMirror {
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
       const small = this.fit(m);
-      if (small > 1 || (fast && FINE.test(m.name))) continue;
+      if (small > 1 || (fast && FINE.test(m.name)) || (!StreetMirror.lit && LAMP.test(m.name))) continue;
       if (m.name !== "sky" && !m.alwaysSelectAsActiveMesh) {
         const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld;
         if (!view.faces(c.x, c.y, c.z, s.radiusWorld, small)) continue;
