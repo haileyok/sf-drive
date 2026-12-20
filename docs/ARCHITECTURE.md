@@ -288,7 +288,11 @@ of all heights (`height.bin`, houses included). Trust ends at 470 to 570 m; beyo
 - A material takes part with `CITY_LIGHT_GLSL` (`src/world/cityLight.ts`): `finalIrradiance *= skyFactor(P, N, environmentIrradiance)`; what is rough and
   mirrors uses `fieldMirror(P, N, R)`. It costs one sampler (`cityField`, 3D); 16 is the most a program may have, counted in the finished one.
 - Whatever changes where houses or ground are (a new `height.bin`) changes this light; nothing has to be baked.
-- By day a part of the sky's blue is taken away (`SKY_CALM`): three wavelengths make its light that of 18,000 K, a real one has 12,000 to 15,000 K.
+- The sky's three colours aren't single wavelengths but numbers fitted to a model with 48 of them (`tools/skyspectrum.py`, `src/core/atmosphere.ts`): right
+  from noon to nightfall, with the fine haze of a clear day by the sea. By day a small part of its light's blue is taken away (`SKY_CALM`), as walls and
+  streets out of sight do.
+- The grid of lamps (`streetLights.ts`) stays on by day with no lamp burning in it: the same programs serve day and night. A lamp is off while its
+  intensity is 0 (`byIntensity`); nobody calls `setEnabled` on a light, or every program is made anew in the running game.
 - Exposure (`src/core/meter.ts`) comes from 48 x 27 cells of the picture, on the card: the eye opens in the shade, a part of its blue is taken back, and
   the film evens out sun and shade a little (`even`). The blue sky counts for less and is never taken for shade. Judge brightness and colour in the finished
   picture, never by an albedo turned up to look right in one view.
