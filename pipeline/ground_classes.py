@@ -495,6 +495,13 @@ def green_test():
     return f
 
 
+def crevices(solid, r=0.8):
+    """Where the outline goes in between two round corners, as where a widened sidewalk ends at a square: no kerb is built that way."""
+    P = np.array([Polygon(p.exterior) for p in parts(solid)], dtype=object)
+    G = shapely.difference(shapely.buffer(shapely.buffer(P, r, quad_segs=6), -r, quad_segs=6), solid)
+    return [g.buffer(0.02, join_style="mitre") for q in G for g in parts(q) if 0.17 < g.area < 3]
+
+
 def build():
     D = pickle.load(open(WORK / "ground_faces.pkl", "rb"))
     faces, lab = D["faces"], D["label"]
@@ -504,6 +511,7 @@ def build():
     # blocks that touch become one, so that no kerb runs between them; slivers join them
     solid = shapely.unary_union(sel.get("block", []) + sel.get("sliver", []))
     solid = clean(solid, 0.1)
+    solid = clean(shapely.unary_union([solid] + crevices(solid)), 0.05)
     islands = parts(clean(shapely.unary_union(sel.get("island", [])).difference(solid), 0.08))
     water = shapely.unary_union(sel.get("water", []))
     # where one street runs above another, the kerb map shows the upper one: say what is below
@@ -727,6 +735,7 @@ def rounded(blocks, fixed):
         ids = sorted(ids, key=lambda i: -geo[i].area)
         u = clean(shapely.unary_union([geo[i] for i in ids]).buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre"), 0.05)
         rest = shapely.unary_union([gp.smooth_polygon(p, fixed if fixed.intersects(p) else None) for p in parts(u)])
+        rest = clean(shapely.unary_union([rest] + [g for g in crevices(rest) if not fixed.intersects(g)]), 0.0)
         for i in ids[1:]:
             q = both(geo[i].buffer(0.05, join_style="mitre"), rest)
             out += [(p, blocks[i][1]) for p in parts(q) if p.area > 0.3]

@@ -8,13 +8,14 @@ The treads follow the ground they lie on: each is level, at most one rise above 
 """
 from __future__ import annotations
 
+import pickle
 from collections import defaultdict
 
 import numpy as np
 import shapely
 
 import sfm
-from common import CORE, OUT, TILE
+from common import CORE, OUT, TILE, WORK
 from ground_curbs import buildings
 from ground_height import ground_y
 from ground_io import tile_file
@@ -198,8 +199,12 @@ def add(path, meshes, mine):
 def main():
     tiles = defaultdict(lambda: (Bag(), Bag(), Bag(), Bag()))
     n, count, pools = 0, 0, ponds()
+    W = pickle.load(open(WORK / "ground_wells.pkl", "rb"))
+    wells, under = W["rails"], shapely.union_all(W["under"])
     for g, t in lines():
         c = g.interpolate(0.5, normalized=True)
+        if under.contains(c):                    # they have their steps already (ground_wells.py)
+            continue
         treads, dirt, wall, rail = tiles[int(c.x // TILE), int(c.y // TILE)]
         k = stairs(g, t, dirt if t.get("surface") in MADE else treads, wall, rail)
         n, count = n + (k > 0), count + k
@@ -210,7 +215,7 @@ def main():
         org = (i * TILE, j * TILE)
         b = tiles.get((i, j))
         add(f, ([q.mesh("stairs", m, org) for q, m in zip(b[:3], ("path", "dirt", "structure")) if q.k] if b else []) + pools.get((i, j), []), {"stairs", "pond"})
-        add(OUT / "markings" / f.name, [b[3].mesh("stairs_rail", "rail", org)] if b and b[3].k else [], {"stairs_rail"})
+        add(OUT / "markings" / f.name, ([b[3].mesh("stairs_rail", "rail", org)] if b and b[3].k else []) + wells.get((i, j), []), {"stairs_rail", "well_rail"})
     print(f"{n} public stairs with {count} steps; {sum(len(v) for v in pools.values())} sheets of water")
 
 

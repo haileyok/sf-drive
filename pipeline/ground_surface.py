@@ -288,6 +288,8 @@ def levels(H):
         for n in names:
             if n in gl.VOID:
                 bad |= inside(gl.VOID[n])
+            if n in gl.BLUR:
+                below |= inside(gl.BLUR[n])
         for n, d in decks:
             bad |= inside(gl.deck_poly(n).intersection(shapely.unary_union([w.buffer(gl.SMEAR) for w in gl.walls(d["zone"])])))
         L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad)
@@ -607,9 +609,11 @@ def write_height_bin(H):
 
 
 def main():
+    import ground_wells
+
     h, cls = with_piers(), class0()
     put(WORK / "ground_class0.npy", cls)
-    put(WORK / "ground_h_in.npy", fill_shafts(h, cls))
+    put(WORK / "ground_h_in.npy", fill_shafts(ground_wells.shut(np.array(h)), cls))
     H = np.empty((NZ, NX), np.float32)
     jobs = [(k, i) for k in range(0, NZ, CH) for i in range(0, NX, CH)]
     with Pool(PROCS, _init) as p:
