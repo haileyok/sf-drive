@@ -46,6 +46,8 @@ interface Front {
   grounded: boolean;
   bottom: number;
   bays: Bay[];
+  /** how much of either end belongs to the recess of a shop door round the corner */
+  keep: [number, number];
   main: boolean;
   key: number;
   /** tells the walls of one part from those of another, which have the same keys */
@@ -84,8 +86,18 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1), len = F.len;
     const gnd = (u: number) => groundAt(w, u, len), ys = [w.ga, w.gb, ...w.gp.filter((_, j) => j & 1)], gmin = Math.min(...ys), gmax = Math.max(...ys);
     const grounded = w.lo < gmin + 0.8 && part.y0 <= b.base + 0.5;
-    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], main: w === main, key: 100 + i * 200, salt: b.parts.indexOf(part) * 90001 });
+    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], keep: [0, 0], main: w === main, key: 100 + i * 200, salt: b.parts.indexOf(part) * 90001 });
   });
+  // a shop door on the other side of a corner stands in a recess of its own: the hall of the house keeps out of it
+  for (const f of fronts) for (const o of fronts) {
+    if (o === f || !o.grounded || !o.w.shop || floors[0] - o.gmin <= 2.75) continue;
+    for (const e of [0, 1] as const) {
+      const U = e ? f.F.len : 0, V = e ? 0 : o.F.len, d = e ? 1 : -1;
+      if (Math.hypot(f.F.x(U, 0) - o.F.x(V, 0), f.F.z(U, 0) - o.F.z(V, 0)) > 0.05 || d * (o.F.tx * f.F.nx + o.F.tz * f.F.nz) > 0) continue;
+      const cos = -(f.F.tx * o.F.tx + f.F.tz * o.F.tz), sin = Math.max(0.3, Math.sqrt(Math.max(0, 1 - cos * cos))), t = cos > 0 ? (1.75 + 1.16 * cos) / sin : 0.85;
+      f.keep[e] = Math.max(f.keep[e], Math.min(3, t * cos + 1.16 * sin + 0.22));
+    }
+  }
   for (const f of fronts) {
     done.add(f.w);
     k.low = f.gmax + x.low;
@@ -277,6 +289,10 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       else if (rise > (low ? 2.05 : 2.3)) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + (low ? 0.1 : 0.17), g, head: Math.min(f0 - (low ? 0.03 : 0.2), g + (apt ? 3.1 : 2.65)), out: 0.0, inn: 0.32, land: apt ? 1.4 : 1.3, porch: false, doors: dw > 1.75 ? 2 : 1, bottom: g - 1.2 });
       else if (!low && rise <= 0.05) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + 0.05, g, head: Math.min(f0 + 2.6, floors[Math.min(1, n)] - 0.3), out: 0, inn: 0.1, land: 0.6, porch: false, doors: 1, bottom: g - 1.2 });
       const E = entries[entries.length - 1];
+      if (E && E.u1 > a && !E.wing) {
+        const lo = Math.max(a + 0.15, f.keep[0]), hi = Math.min(e - 0.15, len - f.keep[1]), by = hi - lo < E.u1 - E.u0 ? 0 : clamp(E.u0, lo, hi - (E.u1 - E.u0)) - E.u0;
+        if ((f.keep[0] || f.keep[1]) && by) { E.u0 += by; E.u1 += by; }
+      }
       if (garageAt && !shops) {
         // under the bay, or beside the door
         const spans: [number, number][] = [];

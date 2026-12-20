@@ -41,7 +41,7 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     // in bed by eleven, half of them; one in eight is away
     float u = clamp(H.y, 0.03, 0.97), bed = 23.0 + log(u / (1.0 - u)) * (u < 0.5 ? 0.62 : 0.9) + (h.y - 0.5) * 1.3;
     bool up = H.z > 0.12 && ((t > 16.9 + 2.4 * H.x + h.y * 0.8 && t < bed) || (t > 29.7 + 2.3 * H.x && t < 31.9 + h.y));
-    bool on = up ? h.x < (t > 29.0 ? 0.42 : 0.72) : h.x > 0.976 && t > 18.0 && t < 31.0;
+    bool on = up ? h.x < (t > 29.0 ? 0.42 : use == ${USE.hotel} ? 0.55 : 0.72) : h.x > 0.976 && t > 18.0 && t < 31.0;
     if (!on) return;
     float level = 0.30 * exp2(-4.3 * pow(h.z, 0.85)) * scale, s = up ? h.w : 0.95;
     bool kitchen = room == 3.0 || room == 9.0 || room == 11.0;
@@ -171,10 +171,10 @@ void covering(int type, vec2 q, vec2 op, vec4 r, vec2 s, vec3 L, float px, out f
     sun = clamp(0.75 + 0.6 * (wr - 0.5) + 0.3 * crease, 0.0, 1.5); tr = 0.16;
   } else if (type == 10) {
     // or whitened with a rag, in round strokes, so that nobody looks in
-    vec2 g = q * 1.9 + r.xy * 9.0, id = floor(g), e = fract(g) - 0.5 + 0.35 * (vec2(fh2(id + 3.0), fh2(id.yx + 11.0)) - 0.5); float R = length(e), an = atan(e.y, e.x);
-    float arc = 0.5 + 0.5 * sin(R * 46.0 + an * 1.3 + 6.0 * fnoise(q * 0.21)), th = fnoise(q * vec2(0.17, 0.13) + r.zw * 5.0);
-    a = clamp(0.36 + 0.55 * th + 0.26 * (arc - 0.5) * fine, 0.0, 0.93) * smoothstep(-0.02, 0.05, min(q.x, W - q.x) - 0.03 * r.w) * smoothstep(-0.02, 0.06, q.y - 0.04) * smoothstep(0.0, 0.10, H - q.y - 0.05);
-    c = vec3(0.60, 0.60, 0.58) * (0.86 + 0.14 * arc); tr = 0.5;
+    float th = fnoise(q * vec2(0.17, 0.13) + r.zw * 5.0), an = 9.0 * fnoise(q * 0.075 + r.xy * 3.0) + 2.0 * fnoise(q * 0.19 + r.yz), cs = cos(an), sn = sin(an); vec2 v = vec2(cs * q.x + sn * q.y, cs * q.y - sn * q.x);
+    float arc = 0.62 * fnoise(v * vec2(0.13, 1.7) + r.x) + 0.38 * fnoise(v * vec2(0.4, 5.3) + r.y);
+    a = clamp(0.70 + 0.5 * (th - 0.5) + 1.1 * (arc - 0.5) * fine, 0.0, 0.95) * smoothstep(-0.02, 0.05, min(q.x, W - q.x) - 0.04 * arc) * smoothstep(-0.02, 0.06, q.y - 0.05 * th) * smoothstep(0.0, 0.10, H - q.y - 0.10 * arc);
+    c = vec3(0.60, 0.60, 0.58) * (0.80 + 0.28 * arc); tr = 0.5;
   }
 }
 
@@ -292,7 +292,7 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
       float row = float(j) + floor(dot(P.xz, N.xz) / 25.0) * 2.0, soft = 0.012 + tc * blurK, lit = sunOnStreet(vec3(at.x, gc.a + 0.8, at.y));
       vec3 lamp = fClock.y > 0.02 ? lampLight(vec3(at.x, gc.a + 0.8, at.y), vec3(0.0, 1.0, 0.0)) * 0.6 : vec3(0.0);
       vec4 car = parkedCar(a0 + a1 * tc, y, row, soft, amb, fSunCol.rgb * max(dot(-N, fSunDir.xyz), 0.0) * lit + lamp);
-      if (car.a < 0.98 && m < 0.0) { vec4 lid = parkedCar(a0 + a1 * tb, y2, row, soft, amb * 1.6, fSunCol.rgb * max(fSunDir.y, 0.0) * lit + lamp); car = vec4(mix(lid.rgb, car.rgb, car.a), max(car.a, lid.a)); }
+      if (car.a < 0.98 && m < 0.0) { vec4 lid = parkedCar(a0 + a1 * tb, y2, row, soft, amb * 1.6, fSunCol.rgb * max(fSunDir.y, 0.0) * lit + lamp); lid.a *= smoothstep(0.62, 0.74, y); car = vec4(mix(lid.rgb, car.rgb, car.a), max(car.a, lid.a)); }
       col += left * car.a * car.rgb; left *= 1.0 - car.a;
     }
   }
@@ -487,8 +487,8 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         vec2 b2 = vec2((q3.x - bx) + tilt * (q3.y - by), (q3.y - by) - tilt * (q3.x - bx)) / vec2(bw, bw * 0.62) + 0.5;
         float on = bcov(b2.x, 0.0, 1.0, px / bw) * bcov(b2.y, 0.0, 1.0, px / (bw * 0.62)) * step(0.8, op.x);
         if (on > 0.0) {
-          vec2 lt = (clamp(vec2(b2.x, (b2.y - 0.42) / 0.5), 0.004, 0.996) + vec2(1.0, 0.0)) / vec2(2.0, 16.0); // the 96th name of the sheet: for lease
-          float ink = smoothstep(0.15, 0.55, textureLod(fAlb, vec3(lt, ${f(LAYERS.length - 1)}), clamp(log2(px / bw * 1024.0), 0.0, 5.0)).b) * step(0.42, b2.y) * step(b2.y, 0.92), rows = step(0.10, b2.y) * step(b2.y, 0.34) * step(0.16, b2.x) * step(b2.x, 0.84) * step(0.45, fract(b2.y * 12.5)) * step(0.25, fnoise(vec2(b2.x * 1.7, floor(b2.y * 12.5)) + sd));
+          vec2 lt = (clamp(vec2(0.5 + (b2.x - 0.5) * 0.76, (b2.y - 0.45) / 0.42), 0.004, 0.996) + vec2(1.0, 0.0)) / vec2(2.0, 16.0); // the 96th name of the sheet: for lease
+          float ink = smoothstep(0.15, 0.55, textureLod(fAlb, vec3(lt, ${f(LAYERS.length - 1)}), clamp(log2(px / bw * 380.0), 0.0, 5.0)).b) * step(0.45, b2.y) * step(b2.y, 0.87), rows = step(0.10, b2.y) * step(b2.y, 0.34) * step(0.16, b2.x) * step(b2.x, 0.84) * step(0.45, fract(b2.y * 12.5)) * step(0.25, fnoise(vec2(b2.x * 1.7, floor(b2.y * 12.5)) + sd));
           vec3 pb = hf.x < 0.5 ? vec3(0.42, 0.035, 0.03) : vec3(0.66, 0.65, 0.62), pi = hf.x < 0.5 ? vec3(0.72, 0.71, 0.68) : vec3(0.36, 0.03, 0.03); pb = mix(pb, pi, max(ink, rows * 0.8));
           ga = mix(ga, pb, on); in_ = mix(in_, pb * blur * 0.2, on); sunIn *= 1.0 - on; ca = max(ca, on); ws = mix(ws, 1.0, on);
         }
