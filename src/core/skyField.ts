@@ -199,7 +199,7 @@ export class SkyField {
     this.own.name = "skyField"; this.own.gammaSpace = false;
     this.own.wrapU = this.own.wrapV = Texture.WRAP_ADDRESSMODE; this.own.wrapR = Texture.CLAMP_ADDRESSMODE;
     this.stage = engine.createMultipleRenderTarget({ width: SIDE * FIELD_LAYERS, height: SIDE }, { textureCount: 3, types: [2, 2, 2], samplingModes: [1, 1, 1], formats: [5, 5, 5], generateDepthBuffer: false, generateMipMaps: false }, true);
-    const per = (this.per = Math.min(8, gl.getParameter(gl.MAX_DRAW_BUFFERS) as number));
+    const per = (this.per = Math.min(8, (gl.getParameter(gl.MAX_DRAW_BUFFERS) as number | null) || 8));   // null while the card is gone, just before the page starts again
     this.takeFx = new EffectWrapper({ engine, name: "skyTake", fragmentShader: TAKE(per), uniformNames: ["to"], samplerNames: ["red", "green", "blue"] });
     for (let first = 0; first < FIELD_LAYERS * 3; first += per) {
       const f = gl.createFramebuffer()!, on: number[] = [];
