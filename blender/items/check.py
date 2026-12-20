@@ -88,6 +88,9 @@ def main():
             if "mount" in c:
                 need(-.2 < a[2] <= .03, k, n, f"is {a[2]:.3f} m away from its wall")
                 continue
+            if k.startswith("rail_"):          # over the rail of a fire escape, the origin is its top
+                need(-1.05 < a[1] < -.05 and -.05 < b[1] < .75 and -.4 < a[2] and b[2] < .4, k, n, "does not hang on its rail", a.round(2), b.round(2))
+                continue
             need(tall or (-.01 < b[1] < .01 if k in HANGS else -.04 < a[1] < .005), k, n, f"stands at y = {a[1]:.3f}")
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")

@@ -108,8 +108,8 @@ def rail_box(k):
     k.ground, k.centre = False, (0, 0)
     ir = Mat("paint", "#1c1d1f", .5, wear=.6, dirt=.4)
     if k.n == 5:
-        for i in range(5):
-            x = (i - 2) * .22
+        for i in range(4):
+            x = (i - 1.5) * .26 + .02 * (-1) ** i
             m = Mat("galv", ["#a8a49a", "#b8452f", "#d9cfae", "#3f6f86", "#a8a49a"][i], .4, .7, wear=.4, dirt=.4)
             k.lathe(fillet([(0, 0), (.055, 0), (.058, .14), (.054, .14), (.052, .125), (0, .125)], .003), m, 16, c=(x, -.085, -.16)), k.tube([(x, -.03, -.05), (x, -.005, .024), (x, .028, -.02)], .003, ir, 5)
             with k.at(x, -.085, -.035):
