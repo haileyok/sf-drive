@@ -15,6 +15,7 @@ import type { Sky } from "../core/sky";
 import { quality } from "../core/quality";
 import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
+import { FarArray } from "./far";
 import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
@@ -31,12 +32,15 @@ export const roomSeen = new WeakSet<AbstractMesh>();
 /** The facades' texture arrays (core/textures.ts); `left`: how many layers are still to come. */
 class LayerArray extends LayerTexture {
   left: number;
-  constructor(scene: Scene, name: string, size: number, urls: string[], aniso: number) {
+  constructor(scene: Scene, name: string, private readonly size: number, private readonly urls: string[], aniso: number, later = false) {
     super(scene, name);
     this.wrapU = this.wrapV = Texture.WRAP_ADDRESSMODE;
     this.anisotropicFilteringLevel = aniso;
     this.left = urls.length + 1;
-    void fillArray(this, size, urls, { had: () => this.left--, lenient: true }).finally(() => this.left--);
+    if (!later) void this.fill();
+  }
+  fill(turn?: () => Promise<void>): Promise<void> {
+    return fillArray(this, this.size, this.urls, { had: () => this.left--, lenient: true }, turn).finally(() => this.left--);
   }
 }
 
@@ -52,11 +56,11 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly albedo!: LayerArray;
   readonly detail!: LayerArray;
   readonly rooms!: LayerArray;
-  /** the same shops larger and with depth, for the panes of `roomSeen` */
+  /** the same shops larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
   readonly shops!: LayerArray;
+  readonly far!: FarArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
-  private skylineLeft = true;
   /** Brightness of lit windows. */
   glow = 1;
   private readonly t0 = performance.now();
@@ -67,14 +71,23 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
-    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}r_${i}.webp`), 2);
-    void loadSkyline(scene).then((t) => (this.skyline = t), (e) => console.warn("no skyline map", e)).finally(() => (this.skylineLeft = false));
+    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
+    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
     this._enable(true);
+  }
+  /** Has the pictures come that the first look at a street can do without. `turn`: one at a time, each when this says so. */
+  async later(turn?: () => Promise<void>): Promise<void> {
+    await this.shops.fill(turn);
+    await this.far.fill(turn);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
     if (this.walls) return this.walls.loaded;
-    return this.albedo.left + this.detail.left + this.rooms.left + this.shops.left === 0 && !this.skylineLeft;
+    return this.albedo.left + this.detail.left + this.rooms.left === 0;
+  }
+  /** What stands opposite, for the panes to mirror: four megabytes, asked for once the first street is there. Until then they mirror the bare sky. */
+  async mirrors(scene: Scene, turn?: () => Promise<void>): Promise<void> {
+    this.skyline = await loadSkyline(scene, turn);
   }
   override getClassName() {
     return "SfFacadePlugin";
@@ -91,7 +104,7 @@ export class FacadePlugin extends MaterialPluginBase {
     return this.loaded && this.sky.noise.isReady();
   }
   override getSamplers(s: string[]) {
-    s.push("fAlb", "fNrm", "fRooms", "fNoise", "fSky", ...CITY_LIGHT_SAMPLERS);
+    s.push("fAlb", "fNrm", "fRooms", "fFar", "fNoise", "fSky", ...CITY_LIGHT_SAMPLERS);
   }
   override getAttributes(a: string[], _scene: Scene, mesh: AbstractMesh) {
     a.push("fuv", "ftint", "fdat");
@@ -105,9 +118,10 @@ export class FacadePlugin extends MaterialPluginBase {
         { name: "fSunDir", size: 4, type: "vec4" },
         { name: "fSunCol", size: 4, type: "vec4" },
         { name: "fFade", size: 1, type: "float" },
+        { name: "fDeep", size: 1, type: "float" },
       ],
       vertex: "uniform vec4 fClock;",
-      fragment: `${CITY_LIGHT_UNIFORMS.fragment} uniform vec4 fClock; uniform vec4 fSunDir; uniform vec4 fSunCol; uniform float fFade;`,
+      fragment: `${CITY_LIGHT_UNIFORMS.fragment} uniform vec4 fClock; uniform vec4 fSunDir; uniform vec4 fSunCol; uniform float fFade; uniform float fDeep;`,
     };
   }
   override bindForSubMesh(u: UniformBuffer, _scene: Scene, _engine: AbstractEngine, sub: SubMesh) {
@@ -118,7 +132,10 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    u.setTexture("fRooms", roomSeen.has(sub.getMesh()) ? own.shops : own.rooms);
+    const deep = own.far.full && roomSeen.has(sub.getMesh());
+    u.updateFloat("fDeep", deep ? 1 : 0);
+    u.setTexture("fRooms", deep ? own.shops : own.rooms);
+    if (roomSeen.has(sub.getMesh())) u.setTexture("fFar", own.far);
     u.setTexture("fNoise", sky.noise);
     if (sub.getMesh().isVerticesDataPresent("fwin")) u.setTexture("fSky", own.skyline ?? env.blackTexture);
     bindCityLight(u, env);
@@ -129,6 +146,7 @@ export class FacadePlugin extends MaterialPluginBase {
     this.detail.dispose();
     this.rooms.dispose();
     this.shops.dispose();
+    this.far.dispose();
     this.skyline?.dispose();
   }
   override getCustomCode(type: string): Record<string, string> {

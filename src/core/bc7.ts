@@ -211,8 +211,12 @@ export class Packer {
 
   /** Packs a picture and its smaller copies into one layer. The red of `alpha` becomes the fourth channel. Leaves GL's state in disorder: the caller tells Babylon. */
   put(target: WebGLTexture, size: number, layer: number, colour: Pixels, alpha: Pixels | null): void {
-    const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    const { from, to } = this.set(size);
+    this.piece(target, layer, 0, 0, size, 0, 0, Math.log2(size), colour, alpha);
+  }
+
+  /** The pictures go to where they wait, with their smaller copies. */
+  private load(size: number, colour: Pixels, alpha: Pixels | null): { from: [WebGLTexture, WebGLTexture]; to: WebGLTexture } {
+    const gl = this.gl, set = this.set(size);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
@@ -220,39 +224,62 @@ export class Packer {
     gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
     [colour, alpha].forEach((p, k) => {
       gl.activeTexture(gl.TEXTURE0 + k);
-      gl.bindTexture(gl.TEXTURE_2D, from[k]);
+      gl.bindTexture(gl.TEXTURE_2D, set.from[k]);
       gl.bindSampler(k, null);
       if (!p) return;
       if ("data" in p) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, p.data);
       else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, size, size, gl.RGBA, gl.UNSIGNED_BYTE, p);
       gl.generateMipmap(gl.TEXTURE_2D);
     });
+    return set;
+  }
+
+  /** Everything as `level` needs it. */
+  private draw(to: WebGLTexture, two: boolean, target: WebGLTexture): void {
+    const gl = this.gl;
     for (const s of [gl.DEPTH_TEST, gl.BLEND, gl.CULL_FACE, gl.SCISSOR_TEST, gl.STENCIL_TEST, gl.POLYGON_OFFSET_FILL]) gl.disable(s);
     gl.colorMask(true, true, true, true);
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.pack);
-    gl.uniform1i(this.two, alpha ? 1 : 0);
+    gl.uniform1i(this.two, two ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, target);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, to, 0);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    for (let l = 0; size >> l; l++) {
-      const s = size >> l, b = Math.max(1, s >> 2);
-      gl.viewport(0, 0, b, b);
-      gl.uniform3i(this.at, l, s, s);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buf);
-      gl.readPixels(0, 0, b, b, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, this.buf);
-      gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, l, 0, 0, layer, s, s, 1, this.format, b * b * 16, 0);
-      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-    }
+  }
+
+  /** The copy number `l` of the pictures that wait, packed and put at x, y of level `at`. */
+  private level(size: number, l: number, target: WebGLTexture, at: number, x: number, y: number, layer: number): void {
+    const gl = this.gl, s = size >> l, b = Math.max(1, s >> 2);
+    gl.viewport(0, 0, b, b);
+    gl.uniform3i(this.at, l, s, s);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buf);
+    gl.readPixels(0, 0, b, b, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, this.buf);
+    gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, at, x, y, layer, s, s, 1, this.format, b * b * 16, 0);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+  }
+
+  private rest(was: WebGLFramebuffer | null): void {
+    const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+  }
+
+  /**
+   * Packs a square part of a picture into its place in one layer, and its smaller copies into those of the levels `from` .. `to` (of the layer): a megabyte at a time, so that
+   * the large pictures can come while somebody plays. `x`, `y`: its corner on level 0; its side times 2^`up` is what it covers there. Leaves GL's state in disorder, like `put`.
+   */
+  piece(target: WebGLTexture, layer: number, x: number, y: number, side: number, up: number, from: number, to: number, colour: Pixels, alpha: Pixels | null): void {
+    const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null, set = this.load(side, colour, alpha);
+    this.draw(set.to, alpha !== null, target);
+    for (let l = from; l <= to; l++) this.level(side, l - up, target, l, x >> l, y >> l, layer);
+    this.rest(was);
   }
 
   /**

@@ -5,7 +5,8 @@ import { Gears } from "./gears";
 
 /** what of the car is listened to (drive.ts) */
 export interface Driven { on: boolean; view: number; car: CarPhysics; pedals: Readonly<Input> }
-export interface Ear { x: number; z: number; yaw: number }
+/** where one listens from; `up`: metres above the ground beyond a person's height; how fast it moves */
+export interface Ear { x: number; z: number; yaw: number; up: number; vx: number; vz: number }
 
 /** Loops of one kind, each recorded at other revs: two neighbours are heard at a time. All turn in step, so they add up like one engine. */
 class Row {
@@ -39,10 +40,66 @@ const table = (x: number, xs: readonly number[], ys: readonly number[]): number 
 const REVS = [800, 1500, 2500, 4000, 5600, 7300] as const, ON = [-3.5, 0.5, 3, 5, 6.5, 8] as const, OFF = [-3.5, -4, -3.5, -3, -2, -0.5] as const;
 const GRASS = 4, ROCK = 5, FAINT = 1e-4;
 
+/** Everything that turns while somebody drives. It is put together piece by piece while nobody does, so that getting in costs no frame; its loops can run only once. */
+class Rig {
+  readonly speed: Knob;
+  pull!: Row; push!: Row; bayPull!: Row; bayPush!: Row; idle!: Knob;
+  readonly noises: { gain: Knob; rate: Knob; now: number }[] = [];
+  private readonly turn: ConstantSourceNode;
+  private readonly all: AudioBufferSourceNode[] = []; private readonly nodes: AudioNode[] = [];
+  private readonly todo: (() => void)[] = []; private done = 0;
+
+  constructor(private readonly desk: Desk, bank: Bank, exhaust: AudioNode, bay: AudioNode) {
+    const c = desk.ctx, todo = this.todo;
+    this.turn = c.createConstantSource();
+    this.turn.offset.value = 0;
+    this.speed = new Knob(this.turn.offset, 860 / 120, 0.035);
+    // one number, cycles a second, drives the speed of every engine loop: they can't get out of step
+    const engine = (s: Sample, to: AudioNode, into: GainNode[]) => () => {
+      const g = c.createGain(), n = loop(c, s, g), k = c.createGain();
+      g.gain.value = 0; g.connect(to);
+      k.gain.value = 1 / s.fc; n.playbackRate.value = 0; this.turn.connect(k).connect(n.playbackRate);
+      this.all.push(n); this.nodes.push(g, k); into.push(g);
+    };
+    const row = (start: string, to: AudioNode, alike: number, done: (r: Row) => void, first?: Sample) => {
+      const l = bank.row(start), g: GainNode[] = [];
+      for (const s of l) todo.push(engine(s, to, g));
+      todo.push(() => done(first ? new Row([first, ...l], [still[0], ...g], alike) : new Row(l, g, alike)));
+    };
+    const idle = bank.get("ex_idle"), still: GainNode[] = [];
+    todo.push(engine(idle, exhaust, still), () => { this.idle = new Knob(still[0].gain, 0, 0.05); });
+    row("ex_on_", exhaust, 0.6, (r) => { this.pull = r; }, idle); row("ex_off_", exhaust, 0.6, (r) => { this.push = r; }, idle);
+    row("bay_on_", bay, 0.5, (r) => { this.bayPull = r; }); row("bay_off_", bay, 0.5, (r) => { this.bayPush = r; });
+    for (const name of ["roll", "roll_wet", "roll_soft", "air", "gears", "squeal_deep", "squeal_high", "slide_soft"]) todo.push(() => {
+      const g = c.createGain(), n = loop(c, bank.get(name), g);
+      g.gain.value = 0; g.connect(desk.coupe); this.all.push(n); this.nodes.push(g);
+      this.noises.push({ gain: new Knob(g.gain, 0, 0.06), rate: new Knob(n.playbackRate, 1, 0.08), now: 0 });
+    });
+  }
+
+  /** one more piece; true once there are none left */
+  more(): boolean { if (this.done < this.todo.length) this.todo[this.done++](); return this.done === this.todo.length; }
+
+  start(chance: () => number): void {
+    while (!this.more()) { /* somebody was quicker */ }
+    const at = this.desk.ctx.currentTime + 0.02;
+    for (const n of this.all) n.start(at, n.loopStart + (n.playbackRate.value === 0 ? 0 : 0.7 * (n.loopEnd - n.loopStart) * chance()));
+    this.turn.start(at);
+  }
+
+  stop(at: number): void {
+    const { all, nodes } = this;
+    for (const n of all) n.stop(at);
+    this.turn.stop(at);
+    all[0].onended = () => { for (const n of nodes) n.disconnect(); for (const n of all) n.disconnect(); };
+  }
+}
+
 /** The coupe: engine, gears, tyres, wind, knocks. Its loops exist only while somebody drives. */
 export class Coupe {
   readonly gears = new Gears();
-  private live: { stop: (at: number) => void } | null = null;
+  /** the one that runs, and the one for the next drive */
+  private live: Rig | null = null; private next: Rig | null = null; private rest = 0;
   private on = false;
   /** seconds since the key was turned; the engine is only heard by its loops once it has caught */
   private since = 0;
@@ -51,9 +108,6 @@ export class Coupe {
   private readonly tail: BiquadFilterNode; private readonly aside: StereoPannerNode; private readonly lid: BiquadFilterNode;
   private readonly exhaust: Knob; private readonly dull: Knob; private readonly bay: Knob; private readonly lidDull: Knob; private readonly pan: Knob;
   private readonly exhaustIn: GainNode; private readonly bayIn: GainNode;
-  private speedKnob: Knob | null = null;
-  private pull!: Row; private push!: Row; private bayPull!: Row; private bayPush!: Row; private idle!: Knob;
-  private noises: { gain: Knob; rate: Knob; now: number }[] = [];
   private readonly wheels = [0, 0, 0, 0];
   private thumped = 0; private crashed = 0; private flew = false; private squeals = 0; private pops = 0; private nextPop = 0; private lastOne = -1; private clock = 0;
   private handOn = false; private ground = 1; private revsAt = 0;
@@ -75,34 +129,6 @@ export class Coupe {
   /** the gear one hears, for the line at the bottom of the screen */
   get gear(): number { return this.gears.gear; }
 
-  private begin(): void {
-    const c = this.desk.ctx, b = this.bank, all: AudioBufferSourceNode[] = [], nodes: AudioNode[] = [], at = c.currentTime + 0.02;
-    const turn = c.createConstantSource();
-    turn.offset.value = 0;
-    this.speedKnob = new Knob(turn.offset, 860 / 120, 0.035);
-    // one number, cycles a second, drives the speed of every engine loop: they can't get out of step
-    const engine = (s: Sample, to: AudioNode): GainNode => {
-      const g = c.createGain(), n = loop(c, s, g), k = c.createGain();
-      g.gain.value = 0; g.connect(to);
-      k.gain.value = 1 / s.fc; n.playbackRate.value = 0; turn.connect(k).connect(n.playbackRate);
-      all.push(n); nodes.push(g, k);
-      return g;
-    };
-    const idle = b.get("ex_idle"), g0 = engine(idle, this.exhaustIn);
-    this.idle = new Knob(g0.gain, 0, 0.05);
-    const row = (start: string, to: AudioNode, alike: number, first?: Sample): Row => { const l = b.row(start), g = l.map((s) => engine(s, to)); return first ? new Row([first, ...l], [g0, ...g], alike) : new Row(l, g, alike); };
-    this.pull = row("ex_on_", this.exhaustIn, 0.6, idle); this.push = row("ex_off_", this.exhaustIn, 0.6, idle);
-    this.bayPull = row("bay_on_", this.bayIn, 0.5); this.bayPush = row("bay_off_", this.bayIn, 0.5);
-    this.noises = ["roll", "roll_wet", "roll_soft", "air", "gears", "squeal_deep", "squeal_high", "slide_soft"].map((name) => {
-      const g = c.createGain(), s = b.get(name), n = loop(c, s, g);
-      g.gain.value = 0; g.connect(this.desk.coupe); all.push(n); nodes.push(g);
-      return { gain: new Knob(g.gain, 0, 0.06), rate: new Knob(n.playbackRate, 1, 0.08), now: 0 };
-    });
-    for (const n of all) n.start(at, n.loopStart + (n.playbackRate.value === 0 ? 0 : 0.7 * (n.loopEnd - n.loopStart) * this.chance()));
-    turn.start(at);
-    this.live = { stop: (t) => { for (const n of all) n.stop(t); turn.stop(t); all[0].onended = () => { for (const n of nodes) n.disconnect(); for (const n of all) n.disconnect(); }; } };
-  }
-
   private one(name: string, count: number): string { let i = Math.floor(this.chance() * count); if (i === this.lastOne) i = (i + 1) % count; this.lastOne = i; return `${name}_${i}`; }
 
   /** every frame: what happens at a moment */
@@ -113,12 +139,15 @@ export class Coupe {
       this.on = d.on;
       if (d.on) this.getIn(); else this.getOut(now);
     }
-    if (!this.on) return;
+    if (!this.on) {
+      if ((this.rest -= dt) < 0) { if (!this.next) this.next = new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn); else this.next.more(); }
+      return;
+    }
     this.since += dt;
     const p = d.pedals, g = this.gears, runs = this.since > 1.12;
     g.step(dt, car.u, runs ? p.gas : 0, runs ? p.brake : p.brake, p.hand, car.air);
     // revs are what one hears best: twice as often as the rest
-    if (now - this.revsAt > 0.028) { this.revsAt = now; this.speedKnob!.to(g.heard / 120, now); }
+    if (now - this.revsAt > 0.028) { this.revsAt = now; this.live!.speed.to(g.heard / 120, now); }
     if (g.changed) {
       this.pipe.play(this.bank.get(this.one("claw", 2)).buffer, 0.10 + 0.12 * g.pulled, 0.95 + 0.1 * this.chance());
       if (g.changed > 0 && g.pulled > 0.5) this.pipe.play(this.bank.get(this.one("cut", 3)).buffer, (0.2 + 0.4 * g.pulled) * ease(g.rpm, 2600, 6500), 0.95 + 0.1 * this.chance(), 0, 0.012);
@@ -148,16 +177,16 @@ export class Coupe {
   /** some 18 times a second: everything that glides */
   tick(d: Driven, ear: Ear): void {
     if (!this.on || !this.live) return;
-    const { car } = d, now = this.desk.ctx.currentTime, g = this.gears, v = car.speed, bonnet = d.view === 2, wet = this.wet();
+    const { car } = d, rig = this.live, now = this.desk.ctx.currentTime, g = this.gears, v = car.speed, bonnet = d.view === 2, wet = this.wet();
     // ---- engine: until it has caught one hears the starter; then the loops come up under it
     const up = this.since > 2.95 ? 1 : p01((this.since - (d.pedals.gas > 0 || Math.abs(car.u) > 1 ? 1.1 : 2.0)) / 0.95);
     if (this.starter && this.since > 1.1) { if (this.since > 2.7) this.starter = null; else if (d.pedals.gas > 0) this.fadeStarter(now); }
     const l = Math.log2(g.rpm), pull = Math.sqrt(clamp(g.load, 0, 1)), k = 1 / Math.sqrt(pull * pull + (1 - pull) ** 2 + 1.2 * pull * (1 - pull));
-    this.pull.share(l, up * pull * k * db(table(g.rpm, REVS, ON))); this.push.share(l, up * (1 - pull) * k * db(table(g.rpm, REVS, OFF)));
-    this.idle.to(this.pull.level[0] + this.push.level[0], now);
-    this.pull.apply(now, 1); this.push.apply(now, 1);
-    this.bayPull.share(l, up * (0.25 + 0.75 * pull) * db(table(g.rpm, REVS, ON) - 2)); this.bayPush.share(l, up * (1 - pull) * db(table(g.rpm, REVS, OFF) - 3));
-    this.bayPull.apply(now); this.bayPush.apply(now);
+    rig.pull.share(l, up * pull * k * db(table(g.rpm, REVS, ON))); rig.push.share(l, up * (1 - pull) * k * db(table(g.rpm, REVS, OFF)));
+    rig.idle.to(rig.pull.level[0] + rig.push.level[0], now);
+    rig.pull.apply(now, 1); rig.push.apply(now, 1);
+    rig.bayPull.share(l, up * (0.25 + 0.75 * pull) * db(table(g.rpm, REVS, ON) - 2)); rig.bayPush.share(l, up * (1 - pull) * db(table(g.rpm, REVS, OFF) - 3));
+    rig.bayPull.apply(now); rig.bayPush.apply(now);
     // ---- where one is: behind the car the pipes, on the bonnet the wind and, far behind, the engine
     const dx = ear.x - car.x, dz = ear.z - car.z, far = Math.max(1, Math.hypot(dx, dz)), s = Math.sin(car.yaw), c = Math.cos(car.yaw), behind = clamp(0.5 - (dx * s + dz * c) / far / 2, 0, 1), side = clamp(((car.x - 2 * s - ear.x) * Math.cos(ear.yaw) - (car.z - 2 * c - ear.z) * Math.sin(ear.yaw)) / far, -1, 1);
     const near = clamp(6.2 / far, 0.5, 1.15);
@@ -166,7 +195,7 @@ export class Coupe {
     this.pan.to(bonnet ? 0 : 0.35 * side, now);
     // ---- road and air
     this.ground = this.surface(car.x, car.z);
-    const soft = this.ground === GRASS || this.ground === ROCK, roll = Math.min(1.9, (v / 18) ** (v < 18 ? 1.4 : 0.8)) * (car.air ? 0.05 : 1) * (bonnet ? 1 : near), w = ease(wet, 0.12, 0.6), N = this.noises;
+    const soft = this.ground === GRASS || this.ground === ROCK, roll = Math.min(1.9, (v / 18) ** (v < 18 ? 1.4 : 0.8)) * (car.air ? 0.05 : 1) * (bonnet ? 1 : near), w = ease(wet, 0.12, 0.6), N = rig.noises;
     const set = (i: number, gain: number, rate: number) => { const n = N[i]; n.now = gain; n.gain.to(gain < FAINT ? 0 : gain, now); if (gain > FAINT) n.rate.to(rate, now); };
     set(0, soft ? 0 : db(-5) * roll * (1 - 0.5 * w), 0.78 + 0.22 * (v / 18));
     set(1, soft ? 0 : db(-2) * roll * w, 0.82 + 0.18 * (v / 14));
@@ -184,21 +213,22 @@ export class Coupe {
 
   private getIn(): void {
     if (this.live) this.live.stop(this.desk.ctx.currentTime);
-    this.live = null; this.gears.reset(); this.since = -0.34; this.wheels.fill(0); this.squeals = this.pops = 0; this.thumped = this.clock + 0.4; this.handOn = true;
-    this.begin();
+    this.gears.reset(); this.since = -0.34; this.wheels.fill(0); this.squeals = this.pops = 0; this.thumped = this.clock + 0.4; this.handOn = true;
+    this.live = this.next ?? new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn); this.next = null;
+    this.live.start(this.chance);
     this.shots.play(this.bank.get("door_shut").buffer, 0.55, 1, -0.1, 0.02);
     this.starter = this.pipe.play(this.bank.get("start").buffer, db(-6), 1, 0, 0.34);
   }
 
   private getOut(now: number): void {
-    const live = this.live; this.live = null;
+    const live = this.live!; this.live = null; this.rest = 1.5;
     if (this.starter) this.fadeStarter(now);
-    for (const r of [this.pull, this.push, this.bayPull, this.bayPush]) { r.level.fill(0); r.apply(now); }
-    this.idle?.to(0, now, 0.03);
-    for (const n of this.noises) n.gain.to(0, now, 0.03);
+    for (const r of [live.pull, live.push, live.bayPull, live.bayPush]) { r.level.fill(0); r.apply(now); }
+    live.idle.to(0, now, 0.03);
+    for (const n of live.noises) n.gain.to(0, now, 0.03);
     this.pipe.play(this.bank.get("stop").buffer, db(-6));
     this.shots.play(this.bank.get("door_open").buffer, 0.5, 1, 0.1, 0.25); this.shots.play(this.bank.get("door_shut").buffer, 0.5, 0.98, 0.15, 1.35);
-    live?.stop(now + 0.5);
+    live.stop(now + 0.5);
   }
 }
 

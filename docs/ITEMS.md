@@ -20,7 +20,7 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   divided by its mean and scaled to 0.3, `_d` normal x, normal y and the roughness offset around 0.5, `_h` height. `surf/layers.json`: `size`, `mean`,
   `grime` (the layer that breaks up dirt) and per layer `name`, `metres` (how much one picture covers), `under` (linear colour), `underMetal` and
   `underRough` (what shows where it is worn through), `dirt` (linear colour of what settles on it), `trans` (share of light let through; leaves).
-- `labels.webp`, `labels_1.webp` ... (at most 4, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
+- `labels.webp`, `labels_1.webp` ... (five, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
   `labels.json` says where each one is; only the builder needs it.
 - **What the game reads: many small files**, written by `build.py` with `blender/items/itemlib.py` (the format is described there), read by
   `src/world/itemFile.ts`: `lib/<kind>.v<n>.l0.sfm`, one look, fine (about 90 kB, 35 kB sent), `lib/<kind>.l1.sfm`, all looks of a kind, coarse, and
@@ -102,12 +102,17 @@ Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `ite
 sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. There are five sheets, the fifth is for plants. Labels of plants are in
 `labels_plants.py` and `labels_twigs.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
 its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one, let light through and don't shine (items.ts, `i_leaf`).
-Scanned leaves are photographed with light behind them and look lime green in the open: `LIVING` in labels.py takes them down to what leaves look like from the lit side. Sheets of a far form (`far_...`) let only a quarter
-of that light through, because the light in the photograph is already on them. Flat pictures (`cut=True`) throw the shadow of the whole sheet, so nothing that lies on the ground may be one: `decal` makes spills from solid faces (`_blot`).
+Scanned leaves are photographed with light behind them and look lime green in the open: `LIVING` in labels.py takes them down to what leaves look like from the lit side. Sheets of a far form (`far_...`) let next to nothing
+of that light through: a whole bush doesn't, and there is no shadow at that distance that would keep the sun from its foot. Flat pictures (`cut=True`) throw the shadow of the whole sheet, so nothing that lies on the ground may be one: `decal` makes spills from solid faces (`_blot`).
 **Shrubs** are heaps of lobes (`heap`, `body`, `twigs` in recipes_scrub.py; `mound` in recipes_flora.py): a solid inside with the picture `scrub_mass_<n>` and on it hundreds of twigs, each modelled leaf by leaf and photographed
 (`twigs.py`, headless Blender on the CPU). `grown=True`: the recipe makes the leaves of the coarse form itself.
 **Far form of plants**: `farpics.py` photographs each look from the front, the side and above, from its finished fine form; `farform.py` hangs the photographs on eight sheets that stand in one another (16 triangles). So a
 new or changed plant is built twice: `build.py kind`, `farpics.py kind`, `labels.py`, `build.py kind`.
+The photographs have the shade between twigs and between boughs in them, but no light. Round bushes get an outline with boughs in it there, stiff plants (`STIFF`) keep theirs. The normals of the sheets lie in the sheet:
+items.ts makes the round body from them for the side that is looked at, lets what is lighter in the picture stand out (`RELIEF`), and fades sheets that are seen from more than about 55 degrees aside, which would be drawn
+out into stripes. To compare the far form with the coarse one in the same light, let `FORMS.coarse.reach` go to 260 m in a page of your own and take the same picture twice: the mean colours have to match, with the sun
+behind you and in front of you.
+On a slope only the foot of a bush follows the ground, its crown leans a third as much (`bush` in packs.json, `LEAN` in itemBuild.ts).
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
 left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
 `k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
@@ -195,9 +200,15 @@ For trials: `ITEMS_OUT` = another library with its catalogue (build, check, bund
 neighbourhoods decide which coarse forms share a pack (bundle).
 
 ### Files the game reads
-`lib/<kind>.v<n>.l0.sfm` is the fine form of one look. The coarse and far forms come in packs (`blender/items/bundle.py`, run by `publish.sh`): `far.l2.sfm` holds the far forms of all kinds,
-`near_0` to `near_5.l1.sfm` the coarse forms of kinds that are placed near each other; the catalogue names the pack (`near`). Coarse forms of rare kinds are files of their own. A visit
-needs about 8 files for all coarse forms instead of about 160.
+`lib/<kind>.v<n>.l0.sfm` is the fine form of one look. Coarse and far forms under 35 and 20 kB (as sent) come in packs of kinds that stand in the same places (`blender/items/bundle.py`, run by
+`publish.sh`): `near_<n>.l1.sfm` and `far_<n>.l2.sfm`; larger ones and those of kinds that nobody has placed are files of their own. `packs.json` tells the game which form is where, and how many
+label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
+
+The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
+- the labels with 1024 px (`1k/`) and the surfaces with 256 px (`surf/1k/`), 3 MB instead of 33; bundle.py makes them;
+- the forms of what stands within 64 m (`RING`). Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `start_0.l1.sfm`.
+Then come the far forms, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in squares of 256 px (`src/core/finer.ts`). Nothing may appear closer than 60 m
+after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
 
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
