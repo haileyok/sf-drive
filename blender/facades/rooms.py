@@ -456,8 +456,7 @@ def r13():
             r.box(s * 2.45 - 0.22, s * 2.45 + 0.22, y, y + 0.03, 1.62 - r.r.uniform(0.7, 1.05), 1.57, [max(0.02, v * r.r.uniform(0.7, 1.3)) for v in g], 0.95); y += 0.055
     r.table(0, 2.6, 1.8, 0.9, 0.8, (0.6, 0.5, 0.38))
     for k in range(9): r.box(-0.8 + (k % 5) * 0.34, -0.52 + (k % 5) * 0.34, 2.25 + (k // 5) * 0.42, 2.6 + (k // 5) * 0.42, 0.8, 0.8 + r.r.uniform(0.05, 0.2), [r.r.uniform(0.05, 0.8) for _ in range(3)], 0.95)
-    for x in (-0.95, 0.95):  # dress forms near the window
-        r.cyl(x, 0.9, 0.9, 1.45, 0.14, [r.r.uniform(0.05, 0.6) for _ in range(3)], 0.2, 0.9); r.cyl(x, 0.9, 0.35, 0.9, 0.3, [r.r.uniform(0.05, 0.6) for _ in range(3)], 0.14, 0.9); r.cyl(x, 0.9, 0, 0.4, 0.015, (0.05, 0.05, 0.05)); r.cyl(x, 0.9, 1.45, 1.6, 0.05, (0.7, 0.6, 0.5))
+    # nothing near the window: the items put their own dress forms there (pipeline/items_fixtures.py)
     r.box(-1.0, 1.0, 5.0, 5.5, 0, 1.0, (0.25, 0.24, 0.22)); r.frame(0, 2.2, 1.6, 1.0)
     for x in (-1.8, 0, 1.8):
         for y in (1.2, 2.8, 4.4): r.cyl(x, y, 3.3, 3.45, 0.06, (1, 1, 1), emit=8); r.light(x, y, 3.2, 55, 0.08)

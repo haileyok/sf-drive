@@ -1,5 +1,6 @@
 /** Street fronts: where bays, windows, doors, garages and shops go for every building style, and what crowns the wall. */
 import type { Ctx } from "./building";
+import { inside } from "./clutter";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
 import { GOLD, pick } from "./palette";
@@ -295,6 +296,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         for (let j = 0; j < m; j++) {
           const u0 = p + j * sw + (j ? 0.2 : 0), u1 = p + (j + 1) * sw - (j < m - 1 ? 0.2 : 0), g0 = f.gnd(u0), g1 = f.gnd(u1), t = f0 - 0.25;
           if (t - Math.max(g0, g1) < 2.5) continue;
+          const inner = within(b, F, u0, u1);
+          if (inner) { if (inner > 1) ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
           shopFront(k, F, { u0, u1, g0, g1, top: t, key: f.key + i * 13 + j, sign: true }, baseM, c.accent);
           ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         }
@@ -523,9 +526,9 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     for (const e2 of [0, 1]) {
       if (guard === "wall") {
         const a0 = e2 ? u1 : u0 - 0.17, a1 = a0 + 0.17;
-        cheek(k, F, a0, a1, foot, yf, end, yt, e.bottom, 0.6, wall, c.trim);
+        cheek(k, F, a0, a1, foot, yf, end, yt, e.bottom, 0.6, wall, c.trim, e2 ? 1 : -1);
         if (k.hi) { s.use(wall); s.box(F, a0 - 0.05, a1 + 0.05, e.bottom, yf + 0.66, foot - 0.02, foot + 0.25, SIDES, 0.92); s.use(c.trim); s.box(F, a0 - 0.085, a1 + 0.085, yf + 0.66, yf + 0.73, foot - 0.05, foot + 0.285, ALL | F_BACK); if (k.fine) finial(k, F.x((a0 + a1) / 2, foot + 0.115), F.z((a0 + a1) / 2, foot + 0.115), yf + 0.73, r(83)); }
-        if (e.porch) cheek(k, F, a0, a1, ow, e.y, 0, e.y, e.y - 0.05, 0.72, wall, c.trim);
+        if (e.porch) cheek(k, F, a0, a1, ow, e.y, 0, e.y, e.y - 0.05, 0.72, wall, c.trim, e2 ? 1 : -1);
         continue;
       }
       const u = e2 ? u1 - 0.07 : u0 + 0.07;
@@ -861,6 +864,31 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
 }
 
 /** A garage that no drive could reach (pipeline/buildings_doors.py). */
+/**
+ * Does another street front of the house stand in front of this piece of wall, so near that its shop reaches back to here? 1: yes, with open ground between them.
+ * 2: yes, and between them is the inside of the house: the room of that shop goes on through here, and there is no wall.
+ */
+function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
+  let found: 0 | 1 | 2 = 0;
+  for (const p of b.parts) {
+    const n = p.ring.length / 2;
+    if (p.y0 > b.base + 0.5) continue;
+    for (let i = 0; i < n; i++) {
+      if (p.edges?.[i]?.k !== "street") continue;
+      const j = (i + 1) % n, ax = p.ring[i * 2] - F.ox, az = p.ring[i * 2 + 1] - F.oz, bx = p.ring[j * 2] - F.ox, bz = p.ring[j * 2 + 1] - F.oz;
+      const a = ax * F.tx + az * F.tz, c = bx * F.tx + bz * F.tz, wa = ax * F.tz - az * F.tx, wc = bx * F.tz - bz * F.tx, w = (wa + wc) / 2;
+      // walls run the same way round, so one that looks the same way has the same direction
+      if (c - a < 0.5 || Math.abs(wc - wa) > (c - a) * 0.35 || w < 0.3 || w > 6.3) continue;
+      const lo = Math.max(a, u0), hi = Math.min(c, u1);
+      if (hi - lo < 0.4) continue;
+      const x = F.x((lo + hi) / 2, w / 2), z = F.z((lo + hi) / 2, w / 2);
+      if (!b.parts.some((q) => q.y0 <= b.base + 0.5 && inside(q.ring, x, z))) return 1;
+      found = 2;
+    }
+  }
+  return found;
+}
+
 const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
 
 function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
@@ -892,8 +920,9 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, uc - rw / 2, uc + rw / 2, -0.35, 0, g, true, 0.7);
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
-      hole(Math.min(g0, g1) - 0.5, topV);
-      shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
+      const inner = within(b, F, u0, u1);
+      if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
+      if (!inner) shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
     } else {
       const ww = Math.min(u1 - u0 - 0.3, st === "warehouse" ? 3.4 : st === "civic" ? 1.6 : 2.4), uc = (u0 + u1) / 2, v0 = g + 1.15, v1 = Math.min(topV - 0.2, v0 + 2.8);
       if (v1 - v0 > 0.6) ops.push({ u0: uc - ww / 2, u1: uc + ww / 2, v0, v1, kind: st === "warehouse" ? SASH.industrial : SASH.casement, trim: st === "civic" ? "stone" : "none", rev: 0.28, key: f.key + 40 + i, arch: st === "civic" && r(28) < 0.6 && v1 - v0 > ww });
