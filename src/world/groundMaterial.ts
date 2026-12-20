@@ -578,6 +578,17 @@ void deckSurf(vec3 P, vec3 N, vec2 uv) {
 }
 
 // Soil, roots and clippings that a lawn leaves on the paving beside it. e: 1 at the lawn's edge, 0 from 12 cm on (ground_lawn.py SPILL).
+// Red chert in thin beds, seen on three planes. k: how much of it shows.
+void chert(vec3 P, vec3 N, float k) {
+  vec2 p = P.xz; vec3 w = pow(abs(N), vec3(5.0)); w /= w.x + w.y + w.z;
+  vec3 q = P * 0.36; float warp = noiseF(p * 0.05, -4.32) * 0.5;
+  Surf x = layer(8.0, vec2(q.z, q.y * 1.5 + warp), 0.0), y = layer(8.0, q.xz * 0.9, 0.0), z = layer(8.0, vec2(q.x, q.y * 1.5 + warp), 0.0);
+  vec3 c = x.c * w.x + y.c * w.y + z.c * w.z, tint = mix(vec3(0.150, 0.088, 0.064), vec3(0.215, 0.150, 0.108), noiseF(p * 0.13 + P.y * 0.07, -2.94));
+  float lichen = smoothstep(0.55, 0.75, noiseF(p * 0.5 + P.y * 0.2, -1.00)) * smoothstep(0.3, 0.9, N.y);
+  vec3 n = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
+  g_albedo = mix(g_albedo, mix(c * tint, c * vec3(0.21, 0.195, 0.145), lichen * 0.55), k); g_normal = mix(g_normal, n * 1.5, k);
+  g_rough = mix(g_rough, 0.82, k); g_ao = mix(g_ao, 0.75, k);
+}
 void spill(vec2 p, float e) {
   float d = (1.0 - e) * 0.12, n = noiseF(p * 0.9 + 0.2, -0.15) * 0.5 + noiseF(p * 4.1, 2.04) * 0.3 + noiseF(p * 11.0, 3.46) * 0.2;
   float reach = 0.012 + 0.125 * smoothstep(0.32, 0.72, n), k = 1.0 - smoothstep(reach - 0.022, reach + 0.006, d);
@@ -652,13 +663,15 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c = mix(c, vec3(0.047, 0.045, 0.043), face * smoothstep(0.40, 0.70, m2) * 0.72);       // rubber from parking
     c *= 1.0 - 0.42 * face * (1.0 - smoothstep(0.0, 0.07, vGuv.y)); c = mix(c, vec3(0.035), joint * 0.85);
     g_albedo = c; g_ao = 1.0 - 0.25 * face; g_normal = vec3(a.n * 0.7, 0.0); g_spec = 0.6; uvFrame = true; leaves = walkLeaves(p, road) * 0.7 * (1.0 - face);
-  } else if (kind == 4 || kind == 5 || kind == 6) {
+  } else if (kind >= 4 && kind <= 7) {
+    // rock (7) is a hill like the untended grass (5.4): one rule for both says where the stone shows, so the shapes on the map have no edge
+    bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
     vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
     vec3 hill = vec3(0.0, 1.0, 0.5); vec2 lean = vec2(0.0);
     if (kind != 4) {
       float n = noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22;
-      bare = bareAt(road.xz, kind == 6, vKind > 5.2, n);
+      bare = bareAt(road.xz, kind == 6, kind == 6 || untended, n); speck = n;
       if (bare.y > 0.0 && bare.x < 1.0) {
         // tussocks of half a metre to two, with shadow between them
         vec2 q = p * 0.17 + 0.13; float t1 = noiseF(q, -2.56);
@@ -695,20 +708,11 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       vec2 n = mix(a.n, unrot(b.n, 0.6), s);
       g_normal = mix(g_normal, vec3(n.x, 0.0, n.y), bare.x); g_rough = mix(g_rough, 0.95, bare.x); g_ao = mix(g_ao, 0.7 + 0.3 * a.h, bare.x); g_spec = mix(g_spec, 0.3, bare.x);
     }
-  } else if (kind == 7) {
-    // red chert: thin beds, seen on three planes
-    vec3 w = pow(abs(N), vec3(5.0)); w /= w.x + w.y + w.z;
-    vec3 q = P * 0.36; float warp = noiseF(p * 0.05, -4.32) * 0.5;
-    Surf x = layer(8.0, vec2(q.z, q.y * 1.5 + warp), 0.0), y = layer(8.0, q.xz * 0.9, 0.0), z = layer(8.0, vec2(q.x, q.y * 1.5 + warp), 0.0);
-    vec3 c = x.c * w.x + y.c * w.y + z.c * w.z;
-    float lichen = smoothstep(0.55, 0.75, noiseF(p * 0.5 + P.y * 0.2, -1.00)) * smoothstep(0.3, 0.9, N.y);
-    vec3 tint = mix(vec3(0.235, 0.112, 0.078), vec3(0.30, 0.185, 0.125), noiseF(p * 0.13 + P.y * 0.07, -2.94));
-    g_albedo = mix(c * tint, c * vec3(0.25, 0.23, 0.17), lichen * 0.55);
-    g_normal = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
-    g_normal *= 1.5; g_rough = 0.82; g_ao = 0.75;
-    // it comes out of the soil with a ragged edge
-    float out_ = road.x > -3.5 ? 1.0 : smoothstep(0.45, 0.60, road.z + (noiseF(p * 0.71 + 0.23, -0.49) * 0.6 + noiseF(p * 2.9, 1.54) * 0.4 - 0.5) * 0.9);
-    if (out_ < 1.0) { Surf a = layer(7.0, p * 0.34, 0.0); g_albedo = mix(a.c * vec3(0.25, 0.165, 0.11), g_albedo, out_); g_normal = mix(vec3(a.n.x, 0.0, a.n.y), g_normal, out_); }
+    if (untended) {
+      float steep = smoothstep(0.50, 1.15, sqrt(max(1.0 - N.y * N.y, 0.0)) / max(N.y, 0.05));
+      float stone = steep > 0.0 ? smoothstep(0.44, 0.60, steep * 0.62 + (speck - 0.5) * 0.95 + (kind == 7 ? 0.16 : 0.0) - hill.x * 0.20) : 0.0;
+      if (stone > 0.0) { chert(P, N, stone); g_lawn *= 1.0 - stone; }
+    }
   } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
     // the paths of a park: asphalt laid thin, old, never swept
     asphaltSurf(p, lotRoad(p)); g_albedo *= LOT_TINT;
