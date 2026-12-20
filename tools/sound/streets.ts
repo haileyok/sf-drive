@@ -5,6 +5,8 @@ import { Network } from "../../src/world/traffic/network";
 import { Sim, type Body } from "../../src/world/traffic/sim";
 import { Signals } from "../../src/world/signals";
 import type { Props } from "../../src/world/props";
+import { Net } from "../../src/world/people/net";
+import { Sim as People, STEP, TREAD, type Look } from "../../src/world/people/sim";
 
 const json = async (f: string) => (await fetch(`data/${f}`)).json();
 /** the bodies as the game has them, by group */
@@ -18,6 +20,34 @@ async function load() {
   const rgba = c.getImageData(0, 0, px.width, px.height).data, ground = new Uint8Array(px.width * px.height);
   for (let i = 0; i < ground.length; i++) ground[i] = rgba[i * 4];
   return { graph: graph as Graph, approaches: (plan.intersections as { approaches: Approach[] }[]).flatMap((i) => i.approaches), laid, heights: new Heights(meta, new Uint16Array(high), ground, px.width, px.height) };
+}
+
+/** two bodies' walks as in people.json; the shoes are what this is about */
+const LOOKS: Look[] = [1.376, 1.35, 1.376, 1.35].map((stride, i) => ({ share: 1, tall: i & 1 ? [1.68, 1.88] : [1.56, 1.74], kind: [["street"], ["office"], ["office"], ["street"]][i], stride, walk: { first: 0, moments: 32, seconds: 1.1 }, stands: [{ first: 64, moments: 96, seconds: 12 }], pace: 1.35, choices: [3, 3, 3, 3, 3, 3] }));
+
+let net: Promise<Net> | null = null;
+const walks = () => (net ??= fetch("data/walks.bin").then((r) => r.arrayBuffer()).then((b) => new Net(b)));
+/** where most people are within some metres of a place at an hour: on the pavement there */
+export async function busiest(x: number, z: number, hour: number): Promise<{ x: number; z: number }> {
+  const s = new People(await walks(), LOOKS, 260), far = { hour, lights: 0, x, y: 0, z, dx: 0, dz: 1, wide: 0.6, cars: { n: 0, data: new Float32Array(0) }, other: null };
+  for (let i = 0; i < 20; i++) s.step(far, i === 0);
+  let best = { x, z }, most = -1;
+  for (const p of s.people) if (Math.hypot(p.x - x, p.z - z) < 90) { let n = 0; for (const q of s.people) if (Math.hypot(p.x - q.x, p.z - q.z) < 14) n++; if (n > most) { most = n; best = { x: p.x, z: p.z }; } }
+  return best;
+}
+
+/** the people on foot, as crowd.ts tells the ear of them, but without a worker */
+export async function crowd(signals: Signals, traffic: Sim) {
+  const people = new People(await walks(), LOOKS, 260), c = { treads: new Float32Array(3 * TREAD), treading: 0, trod: 0, since: 0, shoes: ["sneaker", "dress", undefined, "runner"] };
+  let first = true, all = 0;
+  return { crowd: c, people, steps: () => all, step(dt: number, hour: number, p: { x: number; y: number; z: number }, yaw: number, me: { x: number; z: number; vx: number; vz: number } | null) {
+    if (!first && (c.since += dt) < STEP) return;
+    c.since = first ? 0 : c.since - STEP;
+    const cars = traffic.cars, data = new Float32Array(cars.length * 5);
+    cars.forEach((q, i) => data.set([q.x, q.z, q.hx * q.v, q.hz * q.v, q.length / 2], i * 5));
+    people.step({ hour, lights: signals.time, x: p.x, y: p.y, z: p.z, dx: Math.sin(yaw), dz: Math.cos(yaw), wide: 0.6, cars: { n: cars.length, data }, other: me }, first);
+    c.treading = people.treads(c.treads, p.x, p.y, p.z, 19); c.trod++; all += c.treading; first = false;
+  } };
 }
 
 /** traffic around a place, already on its way */

@@ -1,10 +1,14 @@
 import { loop, type Bank, type Sample } from "./bank";
 import { clamp, db, ease, Knob, mix, type Desk } from "./desk";
 import type { Ear } from "./coupe";
+import type { Lights } from "./town";
+import { at, type Path } from "../world/traffic/network";
 
 /** what is asked of a car of the traffic (sim.ts) */
-export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number }
-export interface Streets { sim: { readonly cars: readonly Moving[]; readonly walkers: readonly { x: number; z: number; vx: number; vz: number }[] } | null; readonly bodies: readonly { group: string; length: number }[] }
+export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number; /** its way, how far along, and what comes after */ path?: Path; s?: number; next?: Path | null }
+/** somebody's coupe */
+export interface Own { x: number; z: number; heading: number; length: number; v: number }
+export interface Streets { sim: { readonly cars: readonly Moving[]; readonly walkers: readonly { x: number; z: number; vx: number; vz: number }[]; readonly player?: Own | null } | null; readonly bodies: readonly { group: string; length: number }[] }
 
 /** idle and running loops, how fast the second turns at a cruise, how loud engine and tyres are, how deep */
 interface Kind { idle: string; run: string; pull: string; rate: number; engine: number; still: number; tyres: number; reach: number }
@@ -20,7 +24,7 @@ const KINDS = {
 } as const;
 type Name = keyof typeof KINDS;
 
-const VOICES = 8, LOOK = 24, BUILDING = 8, SOUND = 343, NEAR = 3.5, HOME = 5 * db(6.5);
+const VOICES = 8, LOOK = 24, BUILDING = 8, SOUND = 343, NEAR = 3.5, HOME = 5 * db(6.5), LOOKS = 0.4, IN_LANE = 1.5;
 /** revs a minute for each metre a second, gear by gear */
 const GEARS = [255, 158, 109, 81, 63];
 
@@ -60,10 +64,10 @@ class Voice {
   }
 
   /** a moment's sound from where the car is */
-  one(name: string, gain: number, rate = 1): void {
+  one(name: string, gain: number, rate = 1, wait = 0): void {
     const c = this.desk.ctx, s = c.createBufferSource(), g = c.createGain();
     s.buffer = this.bank.get(name).buffer; s.playbackRate.value = rate; g.gain.value = gain;
-    s.connect(g).connect(this.filter); s.start(); s.onended = () => g.disconnect();
+    s.connect(g).connect(this.filter); s.start(c.currentTime + wait); s.onended = () => g.disconnect();
   }
 
   tick(dt: number, ear: Ear, wet: number, surface: (x: number, z: number) => number, chance: () => number, duck: number): void {
@@ -114,9 +118,13 @@ class Voice {
 export class Cars {
   private readonly voices: Voice[] = [];
   private from = 0; private clock = 0; private patience = 0; private hooted = -40; private readonly spot = { x: 0, z: 0 };
+  /** the coupe in somebody's way: for how long, where it stood, how often they have hooted there, when it was last looked at */
+  private held = 0; private times = 0; private asked = 0; private readonly place = { x: 1e9, z: 1e9 }; private readonly q = { x: 0, z: 0, dx: 0, dz: 0 };
 
-  constructor(desk: Desk, bank: Bank, private readonly surface: (x: number, z: number) => number, private readonly wires: () => number, private readonly chance: () => number = Math.random) { for (let i = 0; i < VOICES; i++) this.voices.push(new Voice(desk, bank)); }
+  constructor(desk: Desk, bank: Bank, private readonly surface: (x: number, z: number) => number, private readonly wires: () => number, private readonly lights: Lights | null = null, private readonly chance: () => number = Math.random) { for (let i = 0; i < VOICES; i++) this.voices.push(new Voice(desk, bank)); }
 
+  /** what came last, for tests */
+  last = "";
   /** how many are heard now */
   get count(): number { let n = 0; for (const v of this.voices) if (v.car) n++; return n; }
 
@@ -156,10 +164,50 @@ export class Cars {
         if (on < -0.3 || on > 4.5 || Math.abs(dx * c.hz - dz * c.hx) > 1.2) continue;
         if (Math.hypot(w.x - this.spot.x, w.z - this.spot.z) > 0.6) { this.spot.x = w.x; this.spot.z = w.z; continue; }
         held = true;
-        if (this.patience > 5 && this.clock - this.hooted > 25 && this.chance() < dt * 0.4) { this.hooted = this.clock; this.patience = 0; v.one(c.length > 6.4 ? "horn_3" : this.chance() < 0.12 ? "horn_4" : `horn_${c.id % 4}`, 0.3, c.length > 6.4 ? 0.74 : 0.96 + (c.id % 7) * 0.013); }
+        if (this.patience > 5 && this.clock - this.hooted > 25 && this.chance() < dt * 0.4) { this.hooted = this.clock; this.patience = 0; this.last = "a car hoots at somebody"; v.one(c.length > 6.4 ? "horn_3" : this.chance() < 0.12 ? "horn_4" : `horn_${c.id % 4}`, 0.3, c.length > 6.4 ? 0.74 : 0.96 + (c.id % 7) * 0.013); }
         break;
       }
     }
     this.patience = held ? this.patience + dt : 0;
+    if (s.sim?.player && this.clock > this.asked) { this.asked = this.clock + LOOKS; this.wait(s.sim.player, s.sim.walkers); }
+  }
+
+  /** The coupe stands in a lane and a car can't get by: after some seconds its driver hoots, then less and less often. Asked a few times a second. */
+  private wait(p: Own, walkers: readonly { x: number; z: number }[]): void {
+    if (Math.hypot(p.x - this.place.x, p.z - this.place.z) > 2.5) { this.place.x = p.x; this.place.z = p.z; this.held = this.times = 0; }
+    const v = p.v < 0.4 ? this.voices.find((v) => v.car && v.car.v < 0.4 && v.far < 40 && this.behind(v.car, p)) : undefined;
+    if (!v || !this.free(p, v.car!, walkers)) { this.held = 0; return; }
+    this.held += LOOKS;
+    if (this.held < 6 || this.clock - this.hooted < 14 * 2 ** Math.min(3, this.times) || this.chance() > LOOKS * 0.4) return;
+    this.hooted = this.clock; this.times++; this.last = "a car hoots at the coupe";
+    const c = v.car!, big = c.length > 6.4, name = big ? "horn_3" : `horn_${c.id % 3}`, rate = big ? 0.74 : 0.96 + (c.id % 7) * 0.013;
+    // once, twice, or leaning on it
+    if (this.times > 1 && !big && this.chance() < 0.3) v.one("horn_4", 0.3, rate);
+    else { v.one(name, 0.3, rate); if (this.chance() < 0.4) v.one(name, 0.32, rate, 0.42 + 0.2 * this.chance()); }
+  }
+
+  /** Does `c` stand right behind the coupe, whose middle is in its lane, with nothing to wait for but the coupe? */
+  private behind(c: Moving, p: Own): boolean {
+    const dx = p.x - c.x, dz = p.z - c.z, on = dx * c.hx + dz * c.hz, gap = on - (c.length + p.length) / 2;
+    if (gap < -1.5 || gap > 5) return false;
+    let off = dx * c.hz - dz * c.hx;
+    const way = c.path;
+    if (way) {
+      const q = this.q, u = c.s! + on, then = way.turn ? way.turn.to : c.next;
+      if (u <= way.len) at(way, u, q); else if (then) at(then, u - way.len, q); else return false;
+      off = (p.x - q.x) * q.dz - (p.z - q.z) * q.dx;
+      const lane = way.lane;
+      // nobody goes while it is red; whoever stops at a sign may take a moment longer
+      if (lane?.ctl === "signal" && lane.group && this.lights && this.lights.state(lane.group).light !== "green") return false;
+    }
+    return Math.abs(off) < IN_LANE;                                       // farther to the side is where one parks
+  }
+
+  /** nothing stands in front of the coupe either: nobody on foot, no other car */
+  private free(p: Own, c: Moving, walkers: readonly { x: number; z: number }[]): boolean {
+    const hx = Math.sin(p.heading), hz = Math.cos(p.heading), ahead = (x: number, z: number, more: number): boolean => { const dx = x - p.x, dz = z - p.z, on = dx * hx + dz * hz - p.length / 2; return on > -0.5 && on < 5 + more && Math.abs(dx * hz - dz * hx) < 1.7; };
+    for (const w of walkers) if (ahead(w.x, w.z, 0)) return false;
+    for (const v of this.voices) if (v.car && v.car !== c && ahead(v.car.x, v.car.z, v.car.length / 2)) return false;
+    return true;
   }
 }

@@ -2,7 +2,7 @@ import { Bank } from "./bank";
 import { Cars, type Streets } from "./cars";
 import { Coupe, type Driven, type Ear } from "./coupe";
 import { clamp, Desk } from "./desk";
-import { Feet } from "./feet";
+import { Feet, Passers, type Treads } from "./feet";
 import { EarMap, Is } from "./map";
 import { PACKS } from "./packs";
 import { Room } from "./room";
@@ -20,6 +20,8 @@ export interface Scenery {
   signals: Lights;
   drive: Driven;
   player: { on: boolean; walker: Walker | null } | null;
+  /** the others on foot */
+  crowd: Treads | null;
 }
 
 /** Everything one hears, on one desk. Made for the game (Sound) and, second for second, for the tests (tools/sound/render.mjs). */
@@ -28,6 +30,7 @@ export class Mix {
   private readonly bank = new Bank();
   private coupe: Coupe | null = null;
   private feet: Feet | null = null;
+  private others: Passers | null = null;
   private cars: Cars | null = null;
   private town: Town | null = null;
   private room: Room | null = null;
@@ -41,7 +44,7 @@ export class Mix {
   /** One pack after another; each is heard as soon as it is there. */
   async load(dir = DIR): Promise<void> {
     const { desk, bank, game, chance } = this, ctx = desk.ctx, at = (x: number, z: number) => game.heights.surfaceAt(x, z), wet = () => game.env.wetness;
-    const steps = async () => { await bank.load(ctx, dir + PACKS.steps); this.feet = new Feet(desk, bank, at, (x, z) => game.heights.walkAt(x, z), wet, chance); };
+    const steps = async () => { await bank.load(ctx, dir + PACKS.steps); this.feet = new Feet(desk, bank, at, (x, z) => game.heights.walkAt(x, z), wet, chance); this.others = new Passers(desk, bank, at, wet, chance); };
     const coupe = async () => { await bank.load(ctx, dir + PACKS.coupe); this.coupe = new Coupe(desk, bank, at, wet, chance); };
     // what is needed first comes first
     if (game.drive.on) { await coupe(); await steps(); } else { await steps(); await coupe(); }
@@ -49,7 +52,7 @@ export class Mix {
     this.town = new Town(desk, bank, new EarMap(bank.raw("map")), game.env, game.signals, chance);
     this.room = new Room(desk, bank);
     await bank.load(ctx, dir + PACKS.cars);
-    this.cars = new Cars(desk, bank, at, () => this.town!.here[Is.wires], chance);
+    this.cars = new Cars(desk, bank, at, () => this.town!.here[Is.wires], game.signals, chance);
     // what only comes now and then may come later
     await bank.load(ctx, dir + PACKS.events);
     this.whole = true;
@@ -66,6 +69,7 @@ export class Mix {
     this.clock += dt;
     this.coupe?.frame(dt, game.drive);
     this.feet?.frame(game.player?.walker ?? null, !!game.player?.on, ear);
+    if (game.crowd) this.others?.frame(game.crowd, !game.drive.on && ear.up < 9, ear);
     if (this.clock < this.due) return;
     this.due = Math.max(this.due + 0.0183, this.clock);
     this.turn = (this.turn + 1) % 3;
