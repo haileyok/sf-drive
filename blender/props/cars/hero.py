@@ -348,16 +348,36 @@ class Outside:
             d = .098 - .020 * np.clip(X / hx, -1, 1)
             b = np.clip((yb - Y) / d, 0, 2)
             f = ((e ** 2.4 + b ** 2.0) ** (1 / 2.2) - 1) * hz * .85
-            f = smax(f, Y - yb, .005)
-            return smax(f, -np.maximum((e - .885) * hz, yb - .011 - Y), .0022)
+            return smax(f, Y - yb, .005)
         v, f, n = iso(hull, c - [hx + .02, .125, hz + .02], c + [hx + .02, .085, hz + .02], .0048, .0005, 0, nw=.05)
         from panels import compact
         z_, y_ = lambda P: shape(P)[2], lambda P: shape(P)[1]
-        v, f, n = self.cut(v, f, n, lambda P: y_(P) - yb + .0035, lambda P: (z_(P) + .33) * hz, lambda P: (z_(P) + .17) * hz, lambda P: P[:, 0] - c[0] + .020, lambda P: y_(P) - .012)
+        rim = yb - .0065  # from here on the edge is drawn: a lip that rolls inward to the glass
+        v, f, n = self.cut(v, f, n, lambda P: y_(P) - rim, lambda P: (z_(P) + .33) * hz, lambda P: (z_(P) + .17) * hz, lambda P: P[:, 0] - c[0] + .020, lambda P: y_(P) - .012)
         e, Y, z, X = shape(v[f].mean(1))
-        back = (Y > yb - .0035) | ((Y > yb - .016) & (e < .915))  # rim and the walls of the recess
-        blink = ~back & (z > -.33) & (z < -.17) & (X > -.020) & (Y < .012)
-        low = ~blink & (back | (z < -.33))
+        f, Y, z, X = f[Y < rim], Y[Y < rim], z[Y < rim], X[Y < rim]
+        blink = (z > -.33) & (z < -.17) & (X > -.020) & (Y < .012)
+        low = ~blink & (z < -.33)
+
+        def loop(k, Y, m):
+            """points on the outline at the share k, Y behind the middle"""
+            t = np.linspace(0, TAU, m + 1)[:-1]
+            u = np.sign(np.cos(t)) * (k ** 3 * np.cos(t) ** 2) ** (1 / 3.2)
+            w = np.sign(np.sin(t)) * (k ** 3 * np.sin(t) ** 2) ** (1 / 2.8) * hz * (1 - .10 * u - .10 * np.clip(u, 0, 1) ** 2) - .010 * u - .004 * u * u
+            return np.stack([u * hx, Y - .14 * u * hx, w], 1) + c
+        edge = v[np.abs(y_(v) - rim) < 1e-5]
+        k0 = float(np.median(shape(edge)[0]))
+        prof = [(k0 + .002, rim - .0008), (k0, yb - .0040), (k0 - .010, yb - .0014), (k0 - .026, yb), (k0 - .044, yb - .0006), (k0 - .056, yb - .0026), (k0 - .062, yb - .0060), (k0 - .064, yb - .0110)]
+        m = 72
+        P = np.concatenate([loop(k, Y_, m) for k, Y_ in prof])
+        i, j = [q.ravel() for q in np.meshgrid(np.arange(len(prof) - 1), np.arange(m), indexing="ij")]
+        A, B, C, D = i * m + j, i * m + (j + 1) % m, (i + 1) * m + j, (i + 1) * m + (j + 1) % m
+        F = np.concatenate([np.stack([A, B, D], 1), np.stack([A, D, C], 1)])
+        q = P[F]
+        q = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]) @ [0, 1, 0]
+        if q.sum() < 0:
+            F = F[:, ::-1]
+        self.sw("mirror", "gloss", *weld(*soft(P, F, 50)), mirror=True)
         for ok, sw in ((blink, "bulb"), (low, "gloss"), (~blink & ~low, None)):
             P, Q, N = compact(v, f[ok], n)
             if sw is None:
@@ -365,11 +385,7 @@ class Outside:
                     self.add("mirror", "paint", P * q, Q if q[0] > 0 else Q[:, ::-1], N * q, np.zeros((len(P), 2)) + [.3, .8])
             elif len(Q):
                 self.sw("mirror", sw, P, Q, N, mirror=True, **(dict(mat=self.lamp["blink"], col=(.36, .30, .25)) if sw == "bulb" else {}))
-        t = np.linspace(0, TAU, 41)[:-1]
-        u = np.sign(np.cos(t)) * np.abs(np.cos(t)) ** (2 / 3.2) * hx * .90
-        k = 1 - .10 * u / hx - .10 * np.clip(u / hx, 0, 1) ** 2
-        w = np.sign(np.sin(t)) * np.abs(np.sin(t)) ** (2 / 2.8) * hz * .90 * k - .010 * u / hx - .004 * (u / hx) ** 2
-        g = np.vstack([[0, yb - .0085, 0], np.column_stack([u, yb - .0085 - .14 * u, w])]) + c
+        g = np.vstack([[0, yb - .0085, 0] + c, loop(k0 - .060, yb - .0085, 40)])
         j = np.arange(1, 41)
         n = np.column_stack([.14 + .10 * (g[:, 0] - c[0]) / hx, np.ones(41), .10 * (g[:, 2] - c[2]) / hx])  # a little curved
         v, f, n = facing(g, np.stack([0 * j, j, np.roll(j, -1)], 1), n / np.linalg.norm(n, axis=1, keepdims=True), 1, 1)

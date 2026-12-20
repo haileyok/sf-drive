@@ -100,8 +100,8 @@ class Sport(hero.Wheels, hero.Lamps, hero.Outside, hero.Cabin, build.Car):
         b = self.raw["bumper_f", "paint"]
         self.layer(b, 25, Polygon(box(.60, .392, .885, .404, .004)), -.0050, d, "strip", "bulb", mat=self.lamp["blink"], r=.001, depth=.004, err=.0008, col=(.62, .52, .40))
         self.layer(b, 25, Polygon(box(.592, .386, .893, .410, .007)), -.0026, d, "strip", "gloss", r=0, err=.0008)
-        self.layer(b, "side", Polygon(box(.56, .425, .615, .440, .004)), -.0015, np.array([-1., 0, 0]), "marker", "amber", r=.001, depth=.003, err=.001)
-        self.layer(self.raw["bumper_r", "paint"], "side", Polygon(box(4.03, .425, 4.09, .440, .004)), -.0015, np.array([-1., 0, 0]), "marker", "red", r=.001, depth=.003, err=.001)
+        self.layer(b, "side", Polygon(box(.56, .425, .615, .440, .004)), -.0032, np.array([-1., 0, 0]), "marker", "amber", r=.0012, depth=.005, err=.0005, fine=2)
+        self.layer(self.raw["bumper_r", "paint"], "side", Polygon(box(4.03, .425, 4.09, .440, .004)), -.0032, np.array([-1., 0, 0]), "marker", "red", r=.0012, depth=.005, err=.0005, fine=2)
         lip = self.raw["tailgate", "paint"]
         self.layer(lip, "top", Polygon(box(-.22, 4.268, .22, 4.282, .004)), -.0022, np.array([0, 0, -1.]), "strip", "redlens", mat=self.lamp["brake"], r=.001, depth=.003, err=.0008, col=(.8, .7, .7))
         self.outside()
