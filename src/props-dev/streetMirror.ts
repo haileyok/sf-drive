@@ -13,6 +13,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { pieces, view } from "../core/view";
+import { type Store, storeOf } from "./gang";
 
 const SIZE = 512;
 /** Streets and hills smaller than this share of their distance don't show in it. */
@@ -29,7 +30,12 @@ interface Rtt {
   _texture: { _sphericalPolynomial: unknown } | null;
 }
 
+/** Trunks, stakes and tufts: whoever races past does without them. */
+const FINE = /^(tree|palm)_\S+ (bark|tree_stake|tree_bits)/;
+
 export class StreetMirror {
+  /** set by whoever has done much work for this picture: the mirror then waits for the next one */
+  static late = false;
   private static readonly all = new WeakMap<Scene, StreetMirror>();
   static for(scene: Scene): StreetMirror {
     return this.all.get(scene) ?? this.all.set(scene, new StreetMirror(scene)).get(scene)!;
@@ -37,7 +43,7 @@ export class StreetMirror {
 
   readonly probe: ReflectionProbe;
   /** meshes with thin instances that say where the cars are */
-  private readonly cars = new Set<Mesh>();
+  private readonly cars = new Map<Mesh, Store>();
   private readonly users = new Set<PBRMaterial>();
   private readonly at = new Vector3(0, -1e6, 0);
   private readonly want = new Vector3();
@@ -84,9 +90,11 @@ export class StreetMirror {
   }
   /** a mesh whose instances are cars */
   watch(m: Mesh): void {
-    this.cars.add(m);
+    this.cars.set(m, storeOf(m));
   }
 
+  /** pictures since the last face */
+  private since = 0;
   private readonly shown: AbstractMesh[] = [];
   /** the material each mesh had when it was last asked for, and how large it must look to be in the mirror; 9: never */
   private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; small: number }>();
@@ -94,19 +102,20 @@ export class StreetMirror {
     const mat = m.material as PBRMaterial | null;
     let f = this.fits.get(m);
     if (!f || f.mat !== mat) {
-      const small = !mat || mat.reflectionTexture === this.probe.cubeTexture /* copies of the materials too */ ? 9 : (KEEP.find(([k]) => k.test(m.name))?.[1] ?? 9);
+      const small = !mat || mat.reflectionTexture === this.probe.cubeTexture /* copies of the materials too */ || /^far tree shadows/.test(m.name) ? 9 : (KEEP.find(([k]) => k.test(m.name))?.[1] ?? 9);
       this.fits.set(m, (f = { mat, small }));
     }
     return f.small;
   }
   private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
     const out = this.shown, P = this.probe.position, a = AXES[this.face];
+    const fast = view.speed > 16;
     out.length = 0;
     view.reflect(P.x, P.y, P.z, a.x, a.y, a.z);
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
       const small = this.fit(m);
-      if (small > 1) continue;
+      if (small > 1 || (fast && FINE.test(m.name))) continue;
       if (m.name !== "sky" && !m.alwaysSelectAsActiveMesh) {
         const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld;
         if (!view.faces(c.x, c.y, c.z, s.radiusWorld, small)) continue;
@@ -122,16 +131,17 @@ export class StreetMirror {
   private step(): void {
     const { scene, want, at } = this, cam = scene.activeCamera;
     if (!cam || !this.users.size) return;
+    const { late } = StreetMirror;
+    StreetMirror.late = false;
     this.tick++;
     const eye = cam.globalPosition;
     // among the cars nearby, the nearest first; changes smoothly while one walks
     let w = 0, x = 0, y = 0, z = 0;
-    for (const m of this.cars) {
-      if (m.isDisposed()) { this.cars.delete(m); continue; }
-      if (!m.isEnabled()) continue;
-      const M = (m as unknown as { _thinInstanceDataStorage: { matrixData: Float32Array | null } })._thinInstanceDataStorage?.matrixData;
-      if (!M) continue;
-      for (let i = 0, n = m.thinInstanceCount; i < n; i++) {
+    if (this.tick % 256 === 0) for (const m of this.cars.keys()) if (m.isDisposed()) this.cars.delete(m);
+    for (const s of this.cars.values()) {
+      const n = s.instancesCount, M = s.matrixData;
+      if (!n || !M) continue;
+      for (let i = 0; i < n; i++) {
         const X = M[i * 16 + 12], Y = M[i * 16 + 13], Z = M[i * 16 + 14], q = (X - eye.x) ** 2 + (Z - eye.z) ** 2;
         if (q > 3600) continue;
         const k = 1 / (1 + (q / 30) ** 2);
@@ -142,10 +152,12 @@ export class StreetMirror {
     const own = 0.05;
     want.set((x + eye.x * own) / (w + own), (y + (eye.y - 1.6) * own) / (w + own) + 1.0, (z + eye.z * own) / (w + own));
     const far = Vector3.DistanceSquared(want, at) > 0.04;
-    if (far) this.first = Math.max(this.first, Vector3.DistanceSquared(want, at) > 400 ? 6 : 0);
+    if (far) this.first = Math.max(this.first, Vector3.DistanceSquared(want, at) > Math.max(400, view.speed * view.speed) ? 6 : 0); // a jump: all six at once
     this.soften();
     // one of the dearest pictures of a frame; who races past sees no more than streaks in it
-    if (this.first <= 0 && this.tick % (far ? (view.speed < 6 ? 2 : view.speed < 25 ? 3 : 5) : 6)) return;
+    if (this.first <= 0 && ++this.since < (far ? (view.speed < 6 ? 2 : view.speed < 25 ? 3 : 5) : 6)) return;
+    if (this.first <= 0 && late && this.since < 8) return;
+    this.since = 0;
     at.copyFrom(want);
     this.probe.position.copyFrom(want);
     this.face = (this.face + 1) % 6;
