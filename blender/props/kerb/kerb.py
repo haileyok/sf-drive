@@ -743,7 +743,7 @@ LOOKS = {
 }
 
 import kerb2, kerb3, subway
-for q, l in ((kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3), (subway.MAKE4, subway.LOOKS4)):
+for q, l in ((kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3), (subway.MAKE4, subway.LOOKS4), (kerb2.MAKE5, kerb2.LOOKS5)):
     MAKE.update(q)
     LOOKS.update(l)
 

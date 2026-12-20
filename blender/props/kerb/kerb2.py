@@ -518,6 +518,108 @@ def ad_column(m, v):
     leaves(m, "leaf", 3.62, .70, 24, .20, .13, .075, c * 1.4)
 
 
+# ================================================================ public toilet
+def oval(m, tag, prof, half, R, n, col, flutes=None, deg=40, area="coat"):
+    """a ring with straight sides: prof = [(z, how far out of the line)], from the ground up; flutes = (z from, z to, deep, wide)"""
+    q = m.seg(*n)
+    a = np.linspace(-np.pi / 2, np.pi / 2, q + 1)
+    s = np.linspace(-half, half, max(m.seg(int(2 * half / .011), 9, 2), 2))[1:-1]
+    x = np.concatenate([half + R * np.cos(a), s[::-1], -half - R * np.cos(a), s])
+    y = np.concatenate([R * np.sin(a), 0 * s + R, -R * np.sin(a), 0 * s - R])
+    nx = np.concatenate([np.cos(a), 0 * s, -np.cos(a), 0 * s]); ny = np.concatenate([np.sin(a), 0 * s + 1, -np.sin(a), 0 * s - 1])
+    p = np.array(prof, float)
+    if flutes and m.lod == 0:  # six columns of points for each: the ridge, the slope, the ground, the slope
+        L = 4 * half + 2 * np.pi * R
+        k = int(round(L / flutes[3]))
+        t = ((np.arange(k)[:, None] + [-.30, 0, .30, .40, .50, .60]) / k).ravel() * L % L
+        t = np.sort(t)
+        c = 1 - np.interp(np.abs((t / L * k + .5) % 1 - .5), [.30, .40], [1, 0])
+        g, l, r = (t - np.pi * R / 2) % L, 2 * half, np.pi * R  # from the start of the straight side behind
+        q = np.select([g < l, g < l + r, g < 2 * l + r], [0, 1, 2], 3)
+        b = np.select([q == 1, q == 3], [np.pi / 2 + (g - l) / R, -np.pi / 2 + (g - 2 * l - r) / R], np.where(q == 0, np.pi / 2, -np.pi / 2))
+        nx, ny = np.cos(b), np.sin(b)
+        nx[(q == 0) | (q == 2)] = 0
+        ex = np.select([q == 0, q == 1, q == 2], [half - g, -half, -half + (g - l - r)], half)
+        x, y = ex + R * nx, R * ny
+        out = p[:, 1:2] * np.ones(len(x)) - flutes[2] * c * ((p[:, :1] > flutes[0]) & (p[:, :1] < flutes[1]))
+    else:
+        out = p[:, 1:2] * np.ones(len(x))
+    V = np.stack([x + nx * out, y + ny * out, p[:, :1] * np.ones(len(x))], -1).reshape(-1, 3)
+    k = len(x)
+    i, j = np.meshgrid(np.arange(len(p) - 1), np.arange(k), indexing="ij")
+    A, B = i * k + j, i * k + (j + 1) % k
+    F = np.concatenate([np.stack([A, B, B + k], -1).reshape(-1, 3), np.stack([A, B + k, A + k], -1).reshape(-1, 3)])
+    P = V[F]
+    F = F[np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) > 1e-10]
+    V, F, N = m.fin(V, F, deg)
+    m.mesh(tag, area, V, F, N, .5, col)
+
+
+def street_toilet(m, v):
+    c = np.array(m.k.get("paint", (.016, .052, .034)))
+    gold = (.62, .46, .17)
+    half, R = .65, 1.10
+    n = (56, 16, 7)
+    oval(m, "base", [(0, .05), (.16, .05), (.18, .035), (.30, .030), (.32, .010)], half, R, n, (.30, .29, .27), area="conc")
+    oval(m, "wall", [(.30, .012), (.33, .012), (.335, 0), (.56, 0), (.58, .010), (.60, .010), (.605, 0), (.64, 0), (2.26, 0), (2.30, 0), (2.305, .010), (2.33, .010), (2.335, 0), (2.42, 0)], half, R, (150, 16, 7), c, (.61, 2.29, .010, .078), 30)
+    oval(m, "band", [(2.42, .0), (2.42, .035), (2.46, .045), (2.48, .030), (2.72, .030), (2.75, .05), (2.80, .085), (2.86, .10), (2.89, .095), (2.90, .05)], half, R, n, c * 1.15)
+    oval(m, "gilt", [(2.735, .034), (2.742, .046), (2.752, .046), (2.758, .046)], half, R, n, gold) if m.lod == 0 else None
+    # shallow lead-coloured roof with ribs, and a skylight on it
+    lead = (.16, .20, .19)
+    a = np.linspace(0, 1, m.seg(12, 5, 3))
+    oval(m, "roof", [(2.895 + .30 * np.sin(q * np.pi / 2), .055 - 1.13 * (1 - np.cos(q * np.pi / 2))) for q in a], half, R, n, lead, deg=70)
+    if m.lod < 2:
+        oval(m, "light", [(3.12, -.62), (3.24, -.63), (3.26, -.66), (3.34, -.80), (3.36, -1.05), (3.362, -1.09)], half * .8, R, (30, 10, 5), (.55, .58, .58), deg=30)
+        for x in np.linspace(-half, half, 5):
+            for s in (-1, 1):
+                m.tube("rib", [(x, s * (R + .055 - 1.13 * (1 - np.cos(q * np.pi / 2))), 2.900 + .30 * np.sin(q * np.pi / 2)) for q in np.linspace(.05, .62, 7)], .011, (6, 4, 3), "coat", lead)
+    # the door: slides into the wall
+    y = -R
+    w, h0, h1 = .50, .20, 2.27
+    m.box("frame", "dark", (0, y - .004, (h0 + h1) / 2), (w + .055, .012, (h1 - h0) / 2 + .02), .001)
+    m.box("door", "steel", (0, y - .012, (h0 + h1) / 2), (w - .008, .014, (h1 - h0) / 2 - .012), .003, (.50, .52, .53)) if m.lod else m.solid("door", None, lambda P: smax(rbox(P, (0, y - .012, (h0 + h1) / 2), (w - .008, .014, (h1 - h0) / 2 - .012), .003), -rbox(P, (0, y - .030, 1.55), (w - .10, .008, .56), .003), .002), (-w, y - .04, h0), (w, y + .01, h1), .02, .0008, sw="steel", col=(.50, .52, .53))
+    for s in (-1, 1):
+        m.box("frame", "steel", (s * (w + .030), y - .016, (h0 + h1) / 2), (.026, .026, (h1 - h0) / 2 + .03), .006, (.62, .64, .65))
+    m.box("frame", "steel", (0, y - .016, h1 + .035), (w + .056, .030, .022), .006, (.62, .64, .65))
+    m.box("sill", "steel", (0, y - .10, .185), (w + .06, .13, .010), .003, (.42, .43, .44))
+    if m.lod == 0:
+        m.box("grip", "chrome", (-w + .09, y - .034, 1.05), (.014, .012, .13), .005)
+        for i in range(5):
+            m.box("vent", "dark", (0, y - .0265, .36 + i * .035), (.30, .0008, .008), .0002)
+    m.panel("panel", "wcsign", (0, y - .0325, 2.60), .86, .235, "-y")
+    # what to press, on a steel plate right of the door as one stands before it
+    b = np.radians(20)
+    if m.lod < 2:
+        k0 = len(m.out)
+        m.box("panel", "steel", (0, 0, 0), (.115, .012, .15), .006, (.62, .64, .65))
+        m.panel("panel", "wcpanel", (0, -.0126, .015), .20, .21, "-y")
+        for x in (-.095, .095):
+            m.nut((x, -.012, -.125), (0, -1, 0), .006, "chrome", .004)
+        r = np.array([[np.cos(b), np.sin(b), 0], [-np.sin(b), np.cos(b), 0], [0, 0, 1]])
+        for i in range(k0, len(m.out)):
+            q = m.out[i]
+            m.out[i] = (*q[:2], q[2] @ r + [half + (R + .012) * np.sin(b), -(R + .012) * np.cos(b), 1.22], q[3], q[4] @ r, *q[5:])
+    # posters at both ends and a town map behind
+    for i, a0 in enumerate((0., np.pi)):
+        k = m.seg(16, 6, 3)
+        t = np.linspace(a0 - .50, a0 + .50, k + 1)
+        ex = half * (1 if i == 0 else -1)
+        r = R + .022
+        V = np.concatenate([np.stack([ex + r * np.cos(t), r * np.sin(t), np.full(k + 1, z)], 1) for z in (.72, 2.20)])
+        I = np.arange(k)
+        F = np.concatenate([np.stack([I, I + 1, I + k + 2], 1), np.stack([I, I + k + 2, I + k + 1], 1)])
+        u, j = np.linspace(0, 1, k + 1), (2 * i + 1 + m.k.get("ad", 0)) % 4
+        m.add("ad", AD, m.bend(V), F, np.tile(np.stack([np.cos(t), np.sin(t), 0 * t], 1), (2, 1)), np.concatenate([np.stack([(j + .004 + .992 * u) / 4, np.full(k + 1, w_)], 1) for w_ in (0, 1)]), (1, 1, 1))
+        if m.lod < 2:
+            e = np.linspace(t[0] - .03, t[-1] + .03, m.seg(16, 6, 3))
+            for z in (.695, 2.225):
+                m.tube("frame", np.stack([ex + r * np.cos(e), r * np.sin(e), np.full(len(e), z)], 1), .024, (8, 5, 3), "coat", c * 1.2)
+            for q in (e[0], e[-1]):
+                m.tube("frame", [(ex + r * np.cos(q), r * np.sin(q), .695), (ex + r * np.cos(q), r * np.sin(q), 2.225)], .024, (8, 5, 3), "coat", c * 1.2)
+    m.box("map", "steel", (0, R + .006, 1.45), (.47, .016, .47), .006, (.62, .64, .65))
+    m.panel("map", "glassface", (0, R + .0225, 1.45), .86, .86, "+y")
+
+
 MAKE2 = {"lamp_acorn": lamp_acorn, "lamp_golden_triangle": lamp_golden_triangle, "lamp_path_of_gold": lamp_path_of_gold, "lamp_dragon": lamp_dragon, "bus_shelter": bus_shelter, "bikeshare": bikeshare,
          "flagpole": flagpole, "ad_column": ad_column}
 LOOKS2 = {
@@ -530,3 +632,4 @@ LOOKS2 = {
     ("flagpole", 0): [dict()], ("flagpole", 1): [dict()], ("flagpole", 2): [dict()],
     ("ad_column", 0): [dict(), dict(ad=1)],
 }
+MAKE5, LOOKS5 = {"street_toilet": street_toilet}, {("street_toilet", 0): [dict(lean=0)]}  # last in the list, as the place in it is the seed of all others
