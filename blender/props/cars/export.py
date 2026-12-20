@@ -1,7 +1,7 @@
 """Built cars -> the game: python export.py <folder of the npz files> <public/assets/props> <body> ... [--textures] [--drive]
 Every body gets parked_car.v<n>.far.glb (all but LOD0 of all its looks) and one parked_car.v<n>.v<look>.glb with LOD0.
 With --drive: car.v<n>.glb, the ones in the traffic (src/world/traffic): body with its driver, one wheel as a kind of its own, lamps in slots of their own."""
-import argparse, json, re, sys
+import argparse, json, os, re, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -11,7 +11,7 @@ import tex as sheet
 from looks import DRIVE, PLAIN, VARIANT, WALK_IN
 
 LODS = (("", 0), (".l1", 1), (".m", "mid"), (".l2", 2))  # file, form: near by, from 32 m, from 45 m (3 to 4 k triangles), from 120 m (1 to 2 k)
-TEX = Path.home() / "scratch-ref/sf-drive/work/props/cars/tex"
+TEX = Path(os.environ.get("CAR_TEX") or Path.home() / "scratch-ref/sf-drive/work/props/cars/tex")
 SLOT = {"parts": "car_parts", "head_light": "head_light", "tail_light": "tail_light"}
 MATERIALS = {
     "paint": dict(color="#ffffff", orm="tex/car_film_orm.webp", coat="tex/car_film_coat.webp", mirror=True),  # the game multiplies the car's colour in
@@ -92,14 +92,18 @@ if __name__ == "__main__":
         mid = sum(info["axles"]) / 2
         body = [(f"{key}.l{i}", fewer(part(f"{s}{e}.npz", mid, info["look"]["dirt"]), k, True)) for i, (e, k) in enumerate(LODS)]
         wheel = [(f"{key}.wheel.l{k}", part(f"{s}.wheel{f'.l{k}' if k else ''}.npz", 0)) for k in (0, 1)]
+        inside = [(f"{key}.{k}", [(f"{key}.{k}.l0", part(f"{s}.{k}.npz", 0 if k == "steer" else mid))]) for k in ("steer", "driver") if Path(f"{s}.{k}.npz").exists()]  # turned or left out by the game
         size, gz = glb.write(a.out / f"{key}.far.glb", body[1:] + wheel[1:])  # what the streets are filled with first
-        size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1])  # fetched when one of them comes close
+        size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1] + [l for _, k in inside for l in k])  # fetched when one of them comes close
         r = lambda *q: [round(float(x), 4) for x in q]
         e = glb.entry(f"{key}.far.glb", body, near=f"{key}.near.glb", wheels=[r(-x, z, mid - y) for x, y, z in info["hubs"]], radius=round(info["radius"], 4))
         e["min"][1], e["size"][1] = 0, e["max"][1]
+        if inside:
+            x, y, z = info["helm"]
+            e["helm"] = r(-x, z, mid - y, np.radians(info["tilt"]))  # middle of the steering wheel, how far it leans
         if b in WALK_IN or b == "coupe":
             e["share"] = .15 if b in WALK_IN else .35  # how often it drives by, unless traffic.ts says so itself
-        glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb")}, None, materials(body), drop=(key + ".wheel",))
+        glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb"), **{k: glb.entry(f"{key}.far.glb", l, near=f"{key}.near.glb") for k, l in inside}}, None, materials(body), drop=(key + ".",))
         print(key, b, [x["tris"] for x in e["lods"]], "wheel", [len(p["car_parts"][1]) for _, p in wheel], "wheels", e["wheels"], e["radius"], e["size"], f"far {size / 1e6:.2f} MB, near {size0 / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} and {gz0 / 1e6:.2f} MB", flush=True)
     for b in () if a.drive else a.bodies:
         n = VARIANT.index(b)
