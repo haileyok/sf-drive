@@ -1,5 +1,7 @@
 import type { HeightMeta } from "./heights";
 import { X0, X1, Z0, Z1 } from "./extent";
+import { coarseLand } from "./land";
+import { pack } from "./sfm";
 
 /*
  * Unpacks the pictures and tables of the whole map: heights, kinds of ground, what the sky and the windows see. Millions of cells each, one after the other,
@@ -8,7 +10,7 @@ import { X0, X1, Z0, Z1 } from "./extent";
  * The largest of them come in a smaller form where tools/squeeze.py has made one (all copies to play in have them; while working there are only
  * the originals): every value is stored as its difference to what the neighbours suggest, and packs three times as well.
  */
-export type Ask = { id: number; what: "heights" | "surface" | "sky" | "skyline"; base: string };
+export type Ask = { id: number; what: "heights" | "surface" | "sky" | "skyline" | "land"; base: string };
 export interface Table<T> { data: T; w: number; h: number }
 
 let base = "";
@@ -131,6 +133,11 @@ onmessage = (e: MessageEvent<Ask>) => {
   base = e.data.base;
   queue = queue.then(async () => {
     try {
+      if (what === "land") {
+        const { meta, data } = await heights(), m = coarseLand(meta, data), got = { land: pack(m.land), hills: pack(m.hills) };
+        postMessage({ id, got }, { transfer: [got.land, got.hills].flatMap((d) => [d.index.buffer, d.pieces!.buffer, d.packed!.bytes.buffer]) });
+        return;
+      }
       const got = what === "heights" ? await heights().then(({ data }) => ({ data: data.slice(), w: 0, h: 0 })) : await { surface, sky, skyline }[what]();
       postMessage({ id, got }, { transfer: got ? [got.data.buffer] : [] });
     } catch (x) { postMessage({ id, why: String(x) }); }

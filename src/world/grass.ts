@@ -148,7 +148,7 @@ export class Grass extends Scatter {
     material.metallic = 0; material.roughness = 0.75; material.specularIntensity = 0.5; material.maxSimultaneousLights = 4; material.backFaceCulling = false;
     new GrassPlugin(material, tex, noise);
     super(scene, {
-      plant: "lawn", material, shapes: FORMS.map((_, k) => tuft(k)), perM2: PER_M2, cell: 16, plots: 4, far: FAR, reach: [0.2, 0.2], split: false, share,
+      plant: "lawn", material, shapes: FORMS.map((_, k) => tuft(k)), perM2: PER_M2, cell: 16, plots: 4, wide: MID, far: FAR, reach: [0.2, 0.2], split: false, share,
       shape: (d) => (d < FULL ? 0 : d < MID ? 1 : 2),
     });
     this.ivy = new Ivy(scene);

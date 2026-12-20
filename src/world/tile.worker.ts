@@ -12,6 +12,31 @@ const KIND: Record<string, number> = {
   paint_white: 14, paint_yellow: 15, paint_red: 16, paint_green: 17, tactile: 18, ramp: 19,
 };
 
+/** What of the ground stands up and throws a shadow, by the name of its mesh: freeways into all of the sun's maps, walls into the two finest, kerbs into the first. */
+const FREEWAY = ["deck", "girder", "parapet", "column"], WALL = ["retaining", "seawall"], KERB = "curb";
+
+/** Positions alone, the same faces as in the picture, so that nothing shades itself. `pieces`: the freeways, freeways and walls together, then the kerbs in squares of 32 m. */
+function casters(meshes: MeshData[], far: boolean): MeshData[] {
+  const high = meshes.filter((m) => FREEWAY.includes(m.name)), both = far ? high : [...high, ...meshes.filter((m) => WALL.includes(m.name))];
+  const kerbs = far ? [] : meshes.filter((m) => m.name === KERB).map((m) => splitPieces(m, 32)), all = [...both, ...kerbs];
+  if (!all.length) return [];
+  const position = new Float32Array(all.reduce((a, m) => a + m.vertexCount * 3, 0)), index = new Uint32Array(all.reduce((a, m) => a + m.index.length, 0));
+  let v = 0, i = 0;
+  const pieces: number[] = [], box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], done = () => pieces.push(0, i, ...(i ? box : [0, 0, 0, 0, 0, 0]));
+  all.forEach((m, k) => {
+    if (k === high.length) done();
+    if (k === both.length) done();
+    const p = m.attributes.position.data as Float32Array;
+    position.set(p, v * 3);
+    if (k < both.length) for (let t = 0; t < p.length; t++) { const c = t % 3; if (p[t] < box[c]) box[c] = p[t]; if (p[t] > box[c + 3]) box[c + 3] = p[t]; }
+    else if (m.pieces) for (let o = 0; o < m.pieces.length; o += 8) pieces.push(m.pieces[o] + i, ...m.pieces.subarray(o + 1, o + 8));
+    for (let t = 0; t < m.index.length; t++) index[i + t] = m.index[t] + v;
+    v += m.vertexCount; i += m.index.length;
+  });
+  while (pieces.length < 16) done();
+  return [{ name: "cast", material: "shadow", vertexCount: v, index, attributes: { position: { data: position, size: 3, normalized: false } }, pieces: new Float32Array(pieces) }];
+}
+
 /** One mesh per tile: every ground material becomes a number per vertex. Water stays on its own. */
 function mergeGround(meshes: MeshData[]): MeshData[] {
   const land = meshes.filter((m) => m.material in KIND);
@@ -43,14 +68,35 @@ function mergeGround(meshes: MeshData[]): MeshData[] {
 
 const own = (m: MeshData): MeshData => ({ ...m, index: m.index.slice(), attributes: Object.fromEntries(Object.entries(m.attributes).map(([k, a]) => [k, { ...a, data: a.data.slice() }])) });
 
+/** One mesh for each material, with the box of each of the old ones: every mesh costs the page time in every picture. */
+function join(meshes: MeshData[]): MeshData[] {
+  const by = new Map<string, MeshData[]>();
+  for (const m of meshes) if (m.index.length) by.set(m.material, [...(by.get(m.material) ?? []), m]);
+  return [...by].map(([material, list]) => {
+    const vertexCount = list.reduce((n, m) => n + m.vertexCount, 0), index = new Uint32Array(list.reduce((n, m) => n + m.index.length, 0)), pieces = new Float32Array(list.length * 8);
+    const attributes = Object.fromEntries(Object.entries(list[0].attributes).map(([k, a]) => [k, { ...a, data: new (a.data.constructor as new (n: number) => typeof a.data)(vertexCount * a.size) }]));
+    let v = 0, i = 0;
+    list.forEach((m, k) => {
+      for (const key in attributes) attributes[key].data.set(m.attributes[key].data, v * attributes[key].size);
+      for (let t = 0; t < m.index.length; t++) index[i + t] = m.index[t] + v;
+      const p = m.attributes.position.data, o = k * 8;
+      pieces.set([i, m.index.length, Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], o);
+      for (let t = 0; t < p.length; t++) { const c = t % 3; if (p[t] < pieces[o + 2 + c]) pieces[o + 2 + c] = p[t]; if (p[t] > pieces[o + 5 + c]) pieces[o + 5 + c] = p[t]; }
+      v += m.vertexCount; i += m.index.length;
+    });
+    return { name: material, material, vertexCount, index, attributes, pieces };
+  });
+}
+
 export type TileRequest =
   | { id: number; type: "ground"; url: string }
-  | { id: number; type: "sfm"; url: string }
+  /** `join`: one mesh for each material, the meshes of the file as its pieces */
+  | { id: number; type: "sfm"; url: string; join?: boolean }
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
   | ({ id: number } & ItemRequest)
-  | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean };
+  | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean; wide: number };
 
 type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
@@ -156,18 +202,25 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
       out.push(x + q.tile[0], y1 + dy * t, z + q.tile[1], rim[e + 6], rim[e + 7], h(s, w, k * 3 + 6) * 0.999 + 4);
     }
   }
-  // by plots, and in each by their number, which decides how far off a tuft is still drawn; as x, y, z, number, slope x, slope z
-  const P = q.plots, many = out.length / 6, plot = (o: number) => (q.split && out[o + 5] >= 4 ? P * P : 0) + Math.min(P - 1, Math.floor(((out[o + 2] - q.tile[1] - z0) / size) * P)) * P + Math.min(P - 1, Math.floor(((out[o] - q.tile[0] - x0) / size) * P));
-  const keys = Float64Array.from({ length: many }, (_, k) => plot(k * 6) * 2 + (out[k * 6 + 5] % 2)), rows = Array.from({ length: many }, (_, k) => k).sort((a, b) => keys[a] - keys[b]);
-  const sorted = new Float32Array(out.length), table = new Float32Array(P * P * (q.split ? 8 : 4));            // for each plot (those of the edges after all others): first tuft, how many, lowest and highest
+  // by plots, and in each by their number, which decides how far off a tuft is still drawn; as x, y, z, number, slope x, slope z.
+  // `wide`: those with a number below it once more, by squares of 2 x 2 plots, for where the lawn is far
+  const P = q.plots, H = q.wide ? P / 2 : 0, fine = P * P * (q.split ? 2 : 1), many = out.length / 6, table = new Float32Array((fine + H * H) * 4), keys: number[] = [];   // for each plot (those of the edges after all others): first tuft, how many, lowest and highest
+  const square = (o: number, n: number) => Math.min(n - 1, Math.floor(((out[o + 2] - q.tile[1] - z0) / size) * n)) * n + Math.min(n - 1, Math.floor(((out[o] - q.tile[0] - x0) / size) * n));
+  const key = (plot: number, u: number, k: number) => keys.push((plot * 1048576 + Math.floor(u * 1048575)) * 131072 + k);
+  for (let k = 0; k < many; k++) {
+    const o = k * 6, u = out[o + 5] % 2;
+    key((q.split && out[o + 5] >= 4 ? P * P : 0) + square(o, P), u, k);
+    if (u < q.wide) key(fine + square(o, H), u, k);
+  }
+  const rows = Float64Array.from(keys).sort(), sorted = new Float32Array(rows.length * 6);
   for (let k = 0; k < table.length / 4; k++) { table[k * 4 + 2] = Infinity; table[k * 4 + 3] = -Infinity; }
-  for (const [k, r] of rows.entries()) {
-    const o = r * 6, t = plot(o) * 4, y = out[o + 1];
-    sorted.set([out[o], y, out[o + 2], out[o + 5], out[o + 3], out[o + 4]], k * 6);
+  for (let k = 0; k < rows.length; k++) {
+    const o = (rows[k] % 131072) * 6, t = Math.floor(rows[k] / 137438953472) * 4, y = out[o + 1], s = k * 6;
+    sorted[s] = out[o]; sorted[s + 1] = y; sorted[s + 2] = out[o + 2]; sorted[s + 3] = out[o + 5]; sorted[s + 4] = out[o + 3]; sorted[s + 5] = out[o + 4];
     if (!table[t + 1]++) table[t] = k;
     table[t + 2] = Math.min(table[t + 2], y); table[t + 3] = Math.max(table[t + 3], y);
   }
-  return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
+  return [{ name: "tufts", material: "grass", vertexCount: rows.length, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
 }
 
 async function run(q: TileRequest): Promise<MeshData[]> {
@@ -187,7 +240,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
   if (q.type === "props") return readGlb(buf, new Set(q.nodes), q.shades);
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
-  return q.type === "ground" ? mergeGround(meshes) : meshes.map(own);
+  return q.type === "ground" ? [...mergeGround(meshes), ...casters(meshes, q.url.endsWith("_far.sfm"))] : q.join ? join(meshes) : meshes.map(own);
 }
 
 // the DOM typings describe a window; a worker's postMessage takes (message, options)
@@ -205,7 +258,7 @@ scope.onmessage = async (e) => {
   try {
     let meshes = await run(q);
     // in squares: only those that are seen get drawn
-    if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
+    if (q.type === "ground") meshes = meshes.map((m) => m.pieces ? m : splitPieces(m, q.url.includes("_far") ? 64 : 32));
     // houses.ts keeps its own lists, and items are packed already
     if (q.type === "ground" || q.type === "sfm" || q.type === "props") meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();

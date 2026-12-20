@@ -321,10 +321,10 @@ def atlas(S):
             a[s] = a[s] * (1 - rust) + np.array([.35, .2, .1]) * rust
             a[s] = a[s] * (1 - f) + shade * np.array([1, 1, 1.02]) * f
     # aluminium back: brushed, blotchy
-    al = np.clip(.72 + .035 * fbm(SIZE, 5, 14) + .02 * fbm(SIZE, 6, 80, 3, 8, 1), .3, .92)[..., None] * np.array([1, 1.0, 1.015])
+    al = np.clip(.53 + .045 * fbm(SIZE, 5, 14) + .025 * fbm(SIZE, 6, 80, 3, 8, 1), .2, .8)[..., None] * np.array([.985, 1.0, 1.02])          # weathered: grey, not white in the sun
     a = np.where(mask[..., None] > 0, a, al)
-    rough = np.where(mask > 0, np.clip(.36 + .05 * grime + .06 * streak, .2, .8), np.clip(.48 + .06 * fbm(SIZE, 7, 20), .3, .8))
-    metal = np.where(mask > 0, 0.0, .55)
+    rough = np.where(mask > 0, np.clip(.36 + .05 * grime + .06 * streak, .2, .8), np.clip(.60 + .06 * fbm(SIZE, 7, 20), .3, .9))
+    metal = np.where(mask > 0, 0.0, .35)
     d_ = WORK / "tex"
     d_.mkdir(exist_ok=True)
     Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)).save(d_ / "signs_albedo.png")
