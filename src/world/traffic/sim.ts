@@ -16,6 +16,10 @@ export interface Car {
   hx: number; hz: number;
   /** when it last looked at the others */
   thought: number;
+  /** a bus: how many stops of this lane are behind it, and the seconds it still stands at the next one */
+  halt: number; wait: number;
+  /** metres it has drawn over to the kerb */
+  over: number;
   /** somebody sees it, so its place has to be right in every frame and not only when it thinks; set by whoever draws */
   shown: boolean;
 }
@@ -27,6 +31,8 @@ export interface Lights { state(group: string): { light: Light; left: number } }
 const THINK = 1 / 15;
 /** Cars that may matter to a car are looked up by square: side in metres, and how many of them in a row before they begin again. */
 const CELL = 32, ROW = 64;
+/** Longer than this is a bus, metres. It stands so many seconds at a stop, and moves over by so much for it where nobody parks. */
+const BUS = 9, STAND = 9, OVER = 0.55;
 const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25, NEAR = 130, FAR = 400;
 
 /** How much of its strength a car that drives `v` wants to brake with, `g` metres behind something that drives `vl`. */
@@ -46,6 +52,10 @@ export class Sim {
   private half = 0;
   private readonly first = new Int16Array(ROW * ROW);
   private readonly after = new Int16Array(1024);
+  /** Where buses stop: lane by name, metres from its start to the bus's nose (tools/halts.mjs). */
+  private halts: Record<string, number[]> = {};
+  /** Streets with bus lines: buses stay on them. */
+  private readonly routes = new Set<string>();
   /** The car somebody drives: the others see it and stop for it. */
   player: { id: -1; path: null; x: number; z: number; heading: number; length: number; v: number } | null = null;
   /** People near a road, or on it: cars stop for whoever is in their way or about to walk into it. */
@@ -99,26 +109,39 @@ export class Sim {
     for (let i = this.cars.length - 1; i >= 0; i--) if (Math.hypot(this.cars[i].x - x, this.cars[i].z - z) < r) this.remove(this.cars[i]);
   }
 
-  /** Which body drives next: most are ordinary cars, few are vans, cabs and buses. */
-  private draw(): number {
-    const w = this.bodies.map((b) => b.share);
+  /** From now on buses keep to the streets with stops, and halt there. */
+  lines(halts: Record<string, number[]>): void {
+    const n = new Map<string, number>();
+    this.halts = halts;
+    for (const l of this.net.lanes) { const { name, edge } = l.lane!; if (halts[name]) n.set(edge.name, (n.get(edge.name) ?? 0) + halts[name].length); }
+    for (const [k, v] of n) if (k && v >= 4) this.routes.add(k);
+  }
+
+  /** Which body drives next: most are ordinary cars, few are vans and cabs; a bus only where its line runs. */
+  private draw(lane: Path): number {
+    const line = this.routes.size ? (this.routes.has(lane.lane!.edge.name) ? 6 : 0) : 1, w = this.bodies.map((b) => b.share * (b.length > BUS ? line : 1));
     let r = this.rnd() * w.reduce((a, b) => a + b, 0);
     for (let i = 0; i < w.length; i++) if ((r -= w[i]) < 0) return i;
     return 0;
   }
 
   private add(lane: Path, s: number): void {
-    const body = this.draw(), b = this.bodies[body];
+    const body = this.draw(lane), b = this.bodies[body];
     const c: Car = {
       id: this.count++, body, tint: Math.floor(this.rnd() * 16777216), path: lane, s, v: lane.speed * 0.6, a: 0, length: b.length, base: b.base, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [],
-      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0, hx: 0, hz: 1, thought: this.time, shown: false,
+      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0, hx: 0, hz: 1, thought: this.time, shown: false, halt: 0, wait: 0, over: 0,
     };
+    const at0 = this.stops(c);
+    while (at0 && c.halt < at0.length && at0[c.halt] < s + c.length / 2) c.halt++;       // it has been there already
     this.choose(c);
     this.place(c);
     this.cars.push(c);
     const l = this.list(lane);
     l.push(c); l.sort((a, b2) => b2.s - a.s);
   }
+
+  /** The stops of the lane a bus is on; null for everybody else. */
+  private stops(c: Car): number[] | null { return c.length > BUS && c.path.lane ? this.halts[c.path.lane.name] ?? null : null; }
 
   private remove(c: Car): void {
     for (const p of [c.path, c.next]) { if (!p) continue; const l = this.on.get(p), i = l ? l.indexOf(c) : -1; if (i >= 0) l!.splice(i, 1); this.held.get(p)?.delete(c); }
@@ -127,7 +150,7 @@ export class Sim {
   }
 
   private choose(c: Car): void {
-    const t = c.path.lane!.turns, w = t.map((p) => ({ straight: 4, right: 1.1, left: 0.8, back: 0.5 })[p.turn!.way] * (0.4 + p.turn!.to.lane!.busy)), sum = w.reduce((a, b) => a + b, 0);
+    const t = c.path.lane!.turns, w = t.map((p) => ({ straight: 4, right: 1.1, left: 0.8, back: 0.5 })[p.turn!.way] * (0.4 + p.turn!.to.lane!.busy) * (c.length > BUS && this.routes.size && !this.routes.has(p.turn!.to.lane!.edge.name) ? 0.02 : 1)), sum = w.reduce((a, b) => a + b, 0);
     let r = this.rnd() * sum;
     c.next = t.length ? t[t.length - 1] : null;
     for (let i = 0; i < t.length; i++) if ((r -= w[i]) <= 0) { c.next = t[i]; break; }
@@ -214,7 +237,14 @@ export class Sim {
     let want = p.speed * (p.lane ? c.bold : 1), gap = 1e9, lead = 0;
     const row = this.on.get(p)!, i = row.indexOf(c);
     if (i > 0) { gap = row[i - 1].s - row[i - 1].length / 2 - c.s - c.length / 2; lead = row[i - 1].v; }
-    let stop = 1e9;
+    let stop = 1e9, halt = 1e9;
+    const calls = this.stops(c);
+    if (calls && c.halt < calls.length) {
+      halt = calls[c.halt] - c.s - c.length / 2;
+      if (c.v < 0.25 && halt < 1.6) { if (!c.wait) c.wait = STAND * (0.7 + 1.1 * this.rnd()); if ((c.wait -= dt) <= 0) { c.wait = 0; c.halt++; halt = 1e9; } }
+      else if (halt < -2) { c.halt++; c.wait = 0; halt = 1e9; }           // somebody pushed it past
+    }
+    c.over += ((halt < 16 ? OVER : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));
     if (p.lane) {
       const lane = p.lane, d = lane.stop - c.s - c.length / 2;
       if (i === 0 && c.next) {
@@ -222,7 +252,7 @@ export class Sim {
           if (d < 40 && !c.since) c.since = this.time;
           c.stood = c.v < 0.25 && d < 2.6 ? c.stood + dt : c.stood;
           const reach = (c.v * c.v) / (2 * DEC) + 7;
-          if (d < reach && this.may(c, lane.stop)) { c.go = true; let h = this.held.get(c.next); if (!h) this.held.set(c.next, (h = new Set())); h.add(c); }
+          if (d < reach && halt > 1e8 && this.may(c, lane.stop)) { c.go = true; let h = this.held.get(c.next); if (!h) this.held.set(c.next, (h = new Set())); h.add(c); }
           else if (d < reach && this.full && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { this.choose(c); c.stuck = 6; }   // jammed that way: take another one
           if (!c.go) stop = Math.max(0.01, d);
         }
@@ -248,6 +278,7 @@ export class Sim {
     gap = this.gap; lead = this.lead;
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
     let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
+    if (halt < 1e8) stop = Math.min(stop, Math.max(0.01, halt));
     if (stop < 1e8) a = Math.min(a, ACC * (free - pull(c.v, stop + 0.9, 0, 1.0)));
     c.a += (Math.max(-7, Math.min(ACC, a)) - c.a) * Math.min(1, dt * 8);
   }
@@ -330,7 +361,7 @@ export class Sim {
       c.s -= p.len; c.prev = p; c.path = to;
       const n = this.list(to); n.push(c);                                // the last car of its new way: everybody else came earlier
       for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
-      if (to.lane) this.choose(c);
+      if (to.lane) { this.choose(c); c.halt = 0; c.wait = 0; }
     }
     if (c.shown) this.place(c);
   }
@@ -344,11 +375,13 @@ export class Sim {
     if (c.s + h > c.path.len && (c.path.turn || c.next)) at(c.path.turn ? c.path.turn.to : c.next!, c.s + h - c.path.len, f); else at(c.path, c.s + h, f);
     if (c.s - h < 0 && c.prev) at(c.prev, c.prev.len + c.s - h, r); else at(c.path, c.s - h, r);
     const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz);
-    c.x = (f.x + r.x) / 2 + (dz / l) * c.side; c.z = (f.z + r.z) / 2 - (dx / l) * c.side;
+    const side = c.side + c.over;
+    c.x = (f.x + r.x) / 2 + (dz / l) * side; c.z = (f.z + r.z) / 2 - (dx / l) * side;
     c.heading = Math.atan2(dx, dz); c.hx = dx / l; c.hz = dz / l;
     c.steer = -turn;
     const way = (c.path.turn ?? c.next?.turn)?.way;
     c.blink = way === "left" || way === "back" ? -1 : way === "right" ? 1 : 0;
     if (c.path.lane && c.path.len - c.s > 45) c.blink = 0;
+    if (c.over > 0.12) c.blink = c.wait > 1.5 || c.v > 0.3 && c.a < 0 ? 1 : -1;   // to the kerb, and out again
   }
 }
