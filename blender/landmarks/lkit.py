@@ -50,8 +50,8 @@ def _tinted(m):
     return m
 
 
-def sheet_mat(name, tile=1.0, emissive=False, double=False, base=None):
-    """material on tex/<base>_{c,m,n,e}.webp"""
+def sheet_mat(name, tile=1.0, emissive=False, double=False, base=None, strength=1.0):
+    """material on tex/<base>_{c,m,n,e}.webp; strength: how bright the map e is at its whitest"""
     base = base or name
     n = name if name.startswith("lm_") or base != name else "lm_" + name
     if n in MATS and SLOTS.get(n) and SLOTS[n].name in bpy.data.materials:
@@ -59,7 +59,9 @@ def sheet_mat(name, tile=1.0, emissive=False, double=False, base=None):
     f = lambda k: TEX / f"{base}_{k}.webp"
     m = slot(n, image=f("c"), orm=f("m"), normal=f("n"), emit_image=f("e") if emissive else None, double=double)
     m["tile"] = tile
-    MATS[n] = dict(base=base, emissive=emissive, double=double)
+    if emissive and strength != 1:
+        bsdf(m).inputs["Emission Strength"].default_value = strength
+    MATS[n] = dict(base=base, emissive=emissive, double=double, strength=strength)
     return _tinted(m)
 
 
@@ -582,7 +584,7 @@ def vertex_ao(ob, dist=5.0, strength=.55, samples=96):
 
 # ------------------------------------------------------------------ LOD1 from LOD0
 
-def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_uv=False):
+def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_uv=False, light=False):
     """bake colour, roughness, metal, normal and emission of l0 on the atlas of l1; material <name>_far_windows"""
     import PIL.Image as PI
     s = bpy.context.scene
@@ -641,12 +643,13 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
                     e.inputs["Color"].default_value = tuple(v) if hasattr(v, "__len__") else (v, v, v, 1)
             else:
                 i = b.inputs["Emission Color"]
+                lamp = 2.5 if "_glow" in m.name else 1  # the game gives lamps .75 and windows .3 of their strength (src/world/landmarks.ts); the far sheet counts as windows
                 if i.is_linked:
                     nt.links.new(i.links[0].from_socket, e.inputs["Color"])
-                    e.inputs["Strength"].default_value = 1
+                    e.inputs["Strength"].default_value = (MATS.get(m.name.split(".")[0], {}).get("strength") or 1) * lamp
                 else:
                     e.inputs["Color"].default_value = i.default_value
-                    e.inputs["Strength"].default_value = b.inputs["Emission Strength"].default_value if "_glow" in m.name else 0
+                    e.inputs["Strength"].default_value = b.inputs["Emission Strength"].default_value * lamp
             nt.links.new(e.outputs[0], out.inputs["Surface"])
             undo.append((nt, e, b, out))
         r = run("EMIT")
@@ -660,6 +663,8 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
     c = channel("Base Color")
     r, mt = channel("Roughness")[..., 0], channel("Metallic")[..., 0]
     e = channel(None)
+    peak = min(12.0, max(1.0, float(np.percentile(e.max(-1)[e.max(-1) > 0], 99.9)))) if e.max() > 0 else 1.0
+    e = e / peak
     nr = run("NORMAL")
     for m, t in tn:
         m.node_tree.nodes.remove(t)
@@ -671,7 +676,10 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
     for k, a, q in (("c", enc(c), 80), ("m", np.stack([np.ones_like(r), r, mt], -1), 75), ("n", nr, 80), ("e", enc(e), 78)):
         f = TEX / f"{name}_far_{k}.webp"
         im = PI.fromarray(to8(a))
-        if k in "mn":
+        if light:  # loads before the first picture: about 90 kB with the hull
+            n, q = dict(c=(size, 66), n=(size // 2, 62), m=(size // 4, 60), e=(size // 2, 66))[k]
+            im = im.resize((n, n), PI.BOX)
+        elif k in "mn":
             im = im.resize((size // 2, size // 2), PI.BOX)
         im.save(f, quality=q, method=6)
         kb += f.stat().st_size / 1024
@@ -680,7 +688,7 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
         bpy.data.materials.remove(old)
         MATS.pop(f"{name}_far_windows", None)
         SLOTS.pop(f"{name}_far_windows", None)
-    fm = sheet_mat(f"{name}_far_windows", 1.0, emissive=True, base=f"{name}_far")
+    fm = sheet_mat(f"{name}_far_windows", 1.0, emissive=True, base=f"{name}_far", strength=round(peak, 2))
     ca = l1.data.color_attributes.get("Col")
     if ca:
         ca.data.foreach_set("color", np.ones(len(l1.data.loops) * 4, np.float32))
@@ -725,6 +733,8 @@ def write_glb(path, objs):
             j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": t("c"), "metallicRoughnessTexture": t("m")}, "normalTexture": t("n"), "occlusionTexture": t("m")}
             if d["emissive"]:
                 j |= {"emissiveTexture": t("e"), "emissiveFactor": [1, 1, 1]}
+                if d.get("strength", 1) != 1:
+                    j["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": d["strength"]}}
         else:
             j = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*map(float, d["color"]), 1], "roughnessFactor": d["rough"], "metallicFactor": d["metal"]}}
             if d["emit"]:
@@ -869,8 +879,8 @@ def pictures(ob, out, views, size=(700, 700), cols=3, night=(), samples=48, sun=
 def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350, touch=None, mid=0):
     """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake
     touch(l0) may change the finished near form.  bake=False: LOD1 has no textures of its own, only slot materials. to: distance where LOD1 takes over
-    mid: distance up to which the near form shows. It then gets a file of its own that is fetched only near the camera, and build() runs a second
-    time with B.fine = False for the form between `mid` and `to`"""
+    Three files: <name>.glb is the hull alone, which is there before the first picture; <name>_near.glb and, with `mid`, <name>_mid.glb are fetched as the
+    camera comes near. mid: distance up to which the near form shows; build() then runs a second time with B.fine = False for the form between `mid` and `to`"""
     name = site.name
     B = LM(f"{name}.l0")
     build(B)
@@ -890,11 +900,11 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
         l1 = F.finish(sharp=25)
         log(f"{l1.name}: {tris(l1)} tris")
         if bake:
-            bake_far(l0, l1, name, far_size, extrude, reach, keep_uv=far_keep_uv)
+            bake_far(l0, l1, name, far_size, extrude, reach, keep_uv=far_keep_uv, light=True)
         elif ao:
             vertex_ao(l1, ao, ao_k)
         f = OUT_LANDMARKS / f"{name}.glb"
-        forms = [l0, l1]
+        forms = [("near", l0, mid or to)]
         if mid:
             M_ = LM(f"{name}.mid")
             M_.fine = False
@@ -905,15 +915,17 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
                 vertex_ao(lm, ao, ao_k)
             if touch:
                 touch(lm)
-            forms = [lm, l1]
-            write_glb(OUT_LANDMARKS / f"{name}_near.glb", [l0])
-            extra = dict(near=f"{name}_near.glb", fine=dict(entry("", [l0])["lods"][0], to=mid), **(extra or {}))
-        write_glb(f, forms)
-        for q in [f] + ([OUT_LANDMARKS / f"{name}_near.glb"] if mid else []):
-            pack(q)
-        e = entry(f.name, forms, x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
+            forms.append(("mid", lm, to))
+        write_glb(f, [l1])
+        pack(f)
+        e = entry(f.name, [l1], x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
                   footprint=[round(float(v), 2) for p in (footprint or []) for v in site.to_world(*p)], **(extra or {}))
-        e["lods"][0]["to"] = to
+        e["forms"] = []
+        for k, o, d in forms:
+            g = OUT_LANDMARKS / f"{name}_{k}.glb"
+            write_glb(g, [o])
+            pack(g)
+            e["forms"].append(dict(glb=g.name, to=d, **entry("", [o])["lods"][0]))
         if notes:
             e["notes"] = notes
         import fcntl
@@ -937,7 +949,7 @@ def sheets(folder):
     srgb = lambda c: "#" + "".join(f"{round(255 * min(1, max(0, x * 12.92 if x <= .0031308 else 1.055 * x ** (1 / 2.4) - .055))):02x}" for x in c[:3])
     out = {}
     for e in d["kinds"].values():
-        for g in filter(None, (e["glb"], e.get("near"))):
+        for g in [e["glb"], *(q["glb"] for q in e.get("forms", ()))]:
             b = (folder / g).read_bytes()
             J = json.loads(b[20:20 + struct.unpack_from("<I", b, 12)[0]])
             tex = lambda t: J["images"][J["textures"][t["index"]].get("extensions", {}).get("EXT_texture_webp", J["textures"][t["index"]])["source"]]["uri"]
@@ -957,6 +969,14 @@ def sheets(folder):
                     o["twoSided"] = True
                 if m.get("alphaMode") == "MASK":
                     o["cutoff"] = m.get("alphaCutoff", .5)
+                if "_far_c." in str(o["color"]) and (folder / o["color"].replace("_far_", "_far0_")).exists():  # small maps first (thin.py), these later
+                    o["later"] = {k: o[k] for k in ("color", "normal", "orm") if k in o}
+                    if "map" in o.get("glow", ()):
+                        o["later"]["glow"] = o["glow"]["map"]
+                        o["glow"]["map"] = o["glow"]["map"].replace("_far_", "_far0_")
+                    for k in ("color", "normal", "orm"):
+                        if k in o:
+                            o[k] = o[k].replace("_far_", "_far0_")
                 was = out.setdefault(m["name"], o)
                 assert was == o, f"{g}: {m['name']} differs from the one of another file: {o} / {was}"
     d["sheets"] = out

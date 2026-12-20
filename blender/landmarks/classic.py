@@ -9,8 +9,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
 import lkit
+from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
-Lib.T |= dict(ashlar=3.2, rain=3.2, relief=1.0, gilt=1.0, stucco=2.4, stucco_rain=2.4, tiles=1.0)
+Lib.T |= dict(ashlar=3.2, rain=3.2, relief=1.0, gilt=1.0, stucco=1.6, stucco_rain=3.2, tiles=1.0, castro=1.0)
 _REL = SCRATCH / "work/landmarks/reliefs.npz"
 _rel = {}
 
@@ -46,17 +48,31 @@ class Rooms:
 
 
 class CM(LM):
+    still = False  # True: clocks show a time, for pictures from Blender
+
     def __init__(self, name):
         super().__init__(name)
         self.nn = []  # per face: a fixed normal, or None
         self.fine = True  # False: the middle form, for 110 m and more: no carving, no flutes, no joints
 
+    def thin(self, p, eps=.055):
+        """the points of a profile that matter from 95 m on"""
+        if self.fine or len(p) < 3:
+            return p
+        (ax, ay), (bx, by) = p[0][:2], p[-1][:2]
+        L = math.hypot(bx - ax, by - ay)
+        D = [abs((q[0] - ax) * (by - ay) - (q[1] - ay) * (bx - ax)) / L if L > 1e-6 else math.hypot(q[0] - ax, q[1] - ay) for q in p]
+        i = max(range(1, len(p) - 1), key=D.__getitem__)
+        return [p[0], p[-1]] if D[i] < eps else self.thin(p[:i + 1], eps)[:-1] + self.thin(p[i:], eps)
+
+    def band(self, path, prof, *a, **k):
+        return super().band(path, self.thin(list(prof)), *a, **k)
+
     # the middle form takes rounder things with fewer sides
     def lathe(self, prof, mat, seg=16, *a, **k):
         if not self.fine:
             seg = max(4, round(seg * .6))
-            if len(prof) > 5:
-                prof = [prof[0]] + [p for i, p in enumerate(prof[1:-1]) if i % 2 or p[0] >= max(q[0] for q in prof)] + [prof[-1]]
+            prof = self.thin(list(prof))
         return super().lathe(prof, mat, seg, *a, **k)
 
     def tube(self, path, radius, mat, seg=8, *a, **k):
@@ -95,7 +111,8 @@ class CM(LM):
     def carve(self, w, cell, u, z, width=None, d=0.0, depth=1.0, height=None, flip=False, mat=None):
         """a carved cell on the wall w, middle of its foot at (u, z)"""
         if not self.fine:
-            if cell not in ("rail", "crest", "bull", "tympanum", "giant"):
+            rel(cell)
+            if cell not in ("rail", "crest", "bull", "tympanum", "giant") and f"{cell}_lo_v" not in _rel:
                 return self.lozenge(w, cell, u, z, width, d, height) if rel(cell)[3][2] else self.plate(w, cell, u, z, width, d, height, flip, mat)
             cell += "_lo" if f"{cell}_lo_v" in _rel else ""
         v, f, t, s = rel(cell)
@@ -130,7 +147,7 @@ class CM(LM):
         q = [(U0, V0), (U0 + s[0] * ux, V0), (U0 + s[0] * ux, V0 + s[1] * uy), (U0, V0 + s[1] * uy)]
         if flip:
             q = [q[1], q[0], q[3], q[2]]
-        w.rect(u - s[0] * k / 2, u + s[0] * k / 2, z, z + s[1] * kz, mat or (M.gilt if s[2] else M.relief), d, q)
+        w.rect(u - s[0] * k / 2, u + s[0] * k / 2, z, z + s[1] * kz, mat or (M.gilt if s[2] else M.relief), d + .004, q)
 
     # ---------------- columns, in local coordinates
     def shaft(self, x, y, z0, z1, r0, r1, mat, fl=20, a0=0.0, a1=360.0, rings=3, fine=False, deep=.17):
@@ -165,7 +182,7 @@ class CM(LM):
         if not self.fine:
             rt = r * k
             self.box((x, y + (r * .35 if half else 0), z0 + r * .13), (r * 2.76, r * (2.76 if not half else 2.06), r * .26), mat, faces="xXyZ") if base and plinth else None
-            p = ([(r * 1.36, r * .3), (r * 1.18, r * .7), (r, r * .86)] if base else [(r, 0)]) + [(r * .985, h * .4), (rt, h - r * .6), (rt * 1.42, h - r * .24)]
+            p = ([(r * 1.33, r * .26), (r, r * .82)] if base else [(r, 0)]) + [(rt, h - r * .6), (rt * 1.42, h - r * .24)]
             super().lathe(p, mat, max(5, round(12 * (a1 - a0) / 360)), (x, y, z0), a0, a1)
             o = rt * 1.55
             self.box((x, y if not half else y + (r * .35 - o) / 2, z0 + h - r * .12), (o * 2, o * 2 if not half else o + r * .35, r * .24), mat, faces="xXyYz" if not half else "xXyz")
@@ -192,7 +209,7 @@ class CM(LM):
 
     def baluster(self, x, y, z0, h, r, mat, seg=6):
         if not self.fine:
-            return super().lathe([(.60 * r, 0), (.9 * r, h * .3), (.5 * r, h)], mat, 3, (x, y, z0))
+            return super().lathe([(.78 * r, 0), (.62 * r, h)], mat, 3, (x, y, z0), phase=90)
         p = [(.62, 0), (.62, .07), (.50, .10), (.92, .27), (1.0, .36), (.48, .66), (.40, .80), (.62, .86), (.62, 1.0)] if seg > 5 else [(.60, 0), (1.0, .33), (.42, .74), (.62, 1.0)]
         self.lathe([(a * r, b * h) for a, b in p], mat, seg, (x, y, z0), phase=45)
 
@@ -273,6 +290,9 @@ class CM(LM):
 
     def voussoirs(self, w, c, half, z0, z1, mat, n=7, d=0.0, out=.05, key=.09, splay=.34, gap=.045):
         """flat arch over an opening of 2 x half: wedge blocks standing out of the wall, the keystone further"""
+        if not self.fine:
+            n = 3
+            key = .16
         W = lambda i, t: c + (i / n - .5) * 2 * (half + .06 + splay * t * half * 1.15)
         for i in range(n):
             k = i == n // 2
@@ -295,7 +315,6 @@ class CM(LM):
             two = False
             for a in ((u0 - b, u0, z0, z1 + b), (u1, u1 + b, z0, z1 + b), (u0, u1, z1, z1 + b)):
                 w.rect(*a, mat, d + out)
-            w.reveal(u0, u1, z0, z1, d + out, d, mat, "LRT")
             if sill:
                 w.slab(u0 - b - .06, u1 + b + .06, z0 - sill, z0, d, d + out + .13, mat, "FTB")
             if head:
@@ -386,6 +405,69 @@ class CM(LM):
                     q = [P(u, z0 - .5, a), P(u, z0 - .5, a + run), P(u, z, a + run), P(u, z, a)]
                     self.raw(q if k == 0 else q[::-1], [[0, 1, 2, 3]], [[(a, 0), (a + run, 0), (a + run, z), (a, z)] if k == 0 else [(a, z), (a + run, z), (a + run, 0), (a, 0)]], mat)
 
+    def wedges(self, w, c, r, zs, t, n, mat, d=0.0, out=.018, key=.10, long=1.35, sunk=.05):
+        """round arch of n wedge stones with sunk joints between them, on the wall plane d"""
+        P = w.P
+        if not self.fine:
+            q = arc(c, zs, r, 0, 180, 9)
+            rim(self, w, q, [(0, d - .02), (0, d + out), (-t, d + out), (-t, d)], mat)
+            return
+        g = .016
+        for i in range(n):
+            a0, a1 = math.pi * i / n, math.pi * (i + 1) / n
+            k = key and i == n // 2
+            ro = r + t * (long if k else 1.0)
+            e = d + (key if k else out)
+            q = [(r, a0 + g / r + (a1 - a0 - 2 * g / r) * j / 2) for j in range(3)]
+            o = [(ro, a0 + g / ro + (a1 - a0 - 2 * g / ro) * j / 2) for j in range(3)]
+            poly = [(c - p[0] * math.cos(p[1]), zs + p[0] * math.sin(p[1])) for p in q + o[::-1]]
+            self.raw([P(x, z, e) for x, z in poly], [list(range(6))], [poly], mat)
+            for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+                self.raw([P(x0, y0, e), P(x0, y0, d - sunk), P(x1, y1, d - sunk), P(x1, y1, e)], [[0, 1, 2, 3]], [[(0, x0 + y0), (.05, x0 + y0), (.05, x1 + y1), (0, x1 + y1)]], mat)
+
+    def corinthian(self, x, y, z0, h, r, mat, a0=0.0, a1=360.0, n=8, face=270.0):
+        """capital of height h on a shaft of radius r: two rows of leaves, corner scrolls, hollow abacus; n leaves round the full circle, only those within a0..a1"""
+        full = a1 - a0 > 359
+        if not self.fine:
+            self.lathe([(r * 1.02, 0), (r * 1.22, h * .30), (r * 1.10, h * .34), (r * 1.38, h * .62), (r * 1.2, h * .68), (r * 1.62, h * .88)], mat, 9, (x, y, z0), a0, a1)
+            self.box((x, y, z0 + h * .94), (r * 2.7, r * 2.7, h * .12), mat, faces="xXyYzZ")
+            return
+        self.lathe([(r * 1.08, 0), (r * 1.10, h * .03), (r * 1.0, h * .06), (r * 1.0, h * .5), (r * 1.18, h * .80), (r * 1.34, h * .88)], mat, 16 if full else 10, (x, y, z0), a0, a1)
+
+        def leaf(a, zb, ht, wd, k):
+            t = math.radians(a)
+            e, s = (math.cos(t), math.sin(t)), (-math.sin(t), math.cos(t))
+            V = []
+            pr = [(1.04, 0, .8), (1.10, .45, 1.0), (1.20, .80, .86), (1.42, 1.0, .55), (1.50, .90, .30)]
+            for q, v, b in pr:
+                for u, o in ((-1, -.03), (0, .06), (1, -.03)):
+                    d = r * (q * k + o)
+                    V.append((x + e[0] * d + s[0] * u * wd * b / 2, y + e[1] * d + s[1] * u * wd * b / 2, z0 + zb + v * ht))
+            F = [[j * 3 + i, j * 3 + i + 1, j * 3 + i + 4, j * 3 + i + 3] for j in range(len(pr) - 1) for i in range(2)]
+            self.raw(V, F, [[(0, 0), (.1, 0), (.1, .1), (0, .1)]] * len(F), mat)
+        w = 2 * math.pi * r / n
+        for i in range(n):
+            for zb, ht, o, k in ((h * .05, h * .34, 0, 1.0), (h * .24, h * .42, .5, 1.02)):
+                a = face + 360 * (i + o) / n
+                if full or a0 - 8 <= (a - a0) % 360 + a0 <= a1 + 8:
+                    leaf(a, zb, ht, w * .92, k)
+        for i in range(4):  # scrolls at the corners of the abacus
+            a = face + 45 + 90 * i
+            if full or a0 - 1 <= (a - a0) % 360 + a0 <= a1 + 1:
+                t = math.radians(a)
+                p = [(x + math.cos(t) * r * q, y + math.sin(t) * r * q, z0 + h * v) for q, v in ((1.12, .56), (1.34, .76), (1.66, .87), (1.80, .80), (1.70, .72), (1.60, .77))]
+                self.tube(p, r * .11, mat, 5, True, True)
+        # abacus: a square with hollow sides
+        R, o = r * 1.36, []
+        for i in range(4):
+            t = math.radians(face - 45 + 90 * i)
+            c, s = math.cos(t), math.sin(t)
+            o += [(c * R * 1.36 + s * R * .10, s * R * 1.36 - c * R * .10), (c * R * 1.36 - s * R * .10, s * R * 1.36 + c * R * .10)]
+            m = math.radians(face + 90 * i)
+            o.append((math.cos(m) * R * .86, math.sin(m) * R * .86))
+        for za, zb, k in ((.87, .93, .94), (.93, 1.0, 1.0)):
+            self.prism([(x + a * k, y + b * k) for a, b in o], z0 + h * za, z0 + h * zb, mat, smooth=False)
+
     # ---------------- end
     def finish(self, sharp=32.0, merge=2e-4, collection=None):
         """as in lkit, and faces with a normal of their own keep it"""
@@ -451,6 +533,137 @@ class Round(Wall):
         q = self._cut(u0, u1)
         for a, b in zip(q, q[1:]):
             Wall.reveal(self, a, b, z0, z1, d0, d1, mat, "".join(k for k in faces if k in "TB"))
+
+
+class Tilt(Wall):
+    """a wall turned in its own plane: u runs from (u, z) at `deg` above the horizontal"""
+
+    def __init__(self, w, u, z, deg):
+        self.B, self.w, self.o, self.c, self.s, self.uo, self.n = w.B, w, (u, z), math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0.0, w.n
+
+    def P(self, a, b, d=0.0):
+        return self.w.P(self.o[0] + a * self.c - b * self.s, self.o[1] + a * self.s + b * self.c, d)
+
+
+class Tilt2(Wall):
+    """the back of a wall: u from its right end, looking the other way"""
+
+    def __init__(self, w):
+        self.B, self.w, self.L, self.uo, self.n, self.t = w.B, w, w.L, 0.0, -w.n, -w.t
+
+    def P(self, u, z, d=0.0):
+        return self.w.P(self.L - u, z, -d)
+
+
+def shape(B, w, rings, mat, d=0.0, uv=None, step=None):
+    """polygon with holes on the wall; uv = function of (u, z). step: extra corners that many metres apart, so that shade at the edge does not
+    run over the whole of a large wall"""
+    if not isinstance(rings[0][0], (tuple, list)):
+        rings = [rings]
+    if step and B.fine:
+        return _grid(B, w, rings, mat, d, uv or (lambda x, z: (x, z)), step)
+    R = [[Vector((p[0], p[1], 0)) for p in r] for r in rings]
+    P = [p for r in R for p in r]
+    F = []
+    for t in tessellate_polygon(R):
+        a, b, c = (P[i] for i in t)
+        s = (b - a).cross(c - a).z
+        if abs(s) > 1e-9:
+            F.append(list(t) if s > 0 else list(t)[::-1])
+    uv = uv or (lambda x, z: (x, z))
+    B.raw([w.P(p.x, p.y, d) for p in P], F, [[uv(P[i].x, P[i].y) for i in f] for f in F], mat)
+
+
+def _grid(B, w, rings, mat, d, uv, step):
+    from mathutils.geometry import delaunay_2d_cdt
+    from shapely.geometry import Point, Polygon
+    from shapely.prepared import prep
+    P, E = [], []
+    for r in rings:
+        n0 = len(P)
+        for a, b in zip(r, list(r[1:]) + [r[0]]):
+            k = max(1, round(math.dist(a[:2], b[:2]) / step))
+            P += [Vector((a[0] + (b[0] - a[0]) * i / k, a[1] + (b[1] - a[1]) * i / k)) for i in range(k)]
+        E += [(i, i + 1 if i + 1 < len(P) else n0) for i in range(n0, len(P))]
+    g = Polygon(rings[0], rings[1:]).buffer(0)
+    in_, big = prep(g.buffer(-step * .45)), prep(g)
+    x0, z0, x1, z1 = g.bounds
+    for j in range(1, int((z1 - z0) / (step * .87)) + 1):
+        for i in range(int((x1 - x0) / step) + 1):
+            q = (x0 + step * (i + (.5 if j % 2 else 0)), z0 + step * .87 * j)
+            if in_.contains(Point(q)):
+                P.append(Vector(q))
+    V, _, F, *_ = delaunay_2d_cdt(P, E, [], 0, 1e-5)
+    F = [list(f) for f in F if big.contains(Point(sum(V[i].x for i in f) / 3, sum(V[i].y for i in f) / 3))]
+    F = [f if (V[f[1]] - V[f[0]]).cross(V[f[2]] - V[f[0]]) > 0 else f[::-1] for f in F]
+    B.raw([w.P(p.x, p.y, d) for p in V], F, [[uv(V[i].x, V[i].y) for i in f] for f in F], mat)
+
+
+def rim(B, w, path, prof, mat, closed=False):
+    """moulding along a line (u, z) of the wall, mitred. prof = [(n, d)]: n to the left of the way, d out of the wall"""
+    if not B.fine:
+        prof = B.thin(list(prof))
+    Q = [Vector((p[0], p[1])) for p in path]
+    n = len(Q)
+    m = n if closed else n - 1
+    N = []
+    for i in range(m):
+        t = (Q[(i + 1) % n] - Q[i]).normalized()
+        N.append(Vector((-t.y, t.x)))
+    X = []
+    for i in range(n):
+        if not closed and i in (0, n - 1):
+            t = N[0 if i == 0 else -1]
+            X.append(Vector((0, 1 / t.y)) if abs(Q[i].x) < 1e-6 and abs(t.y) > .7 else t)  # on the axis the two halves meet
+        else:
+            a, b = N[i - 1], N[i % m]
+            X.append((a + b) / max(.45, 1 + a.dot(b)))
+    L = [0.0]
+    for a, b in zip(prof, prof[1:]):
+        L.append(L[-1] + math.hypot(a[0] - b[0], a[1] - b[1]))
+    k = len(prof)
+    V = [w.P(q.x + x.x * a, q.y + x.y * a, d) for q, x in zip(Q, X) for a, d in prof]
+    F, U, run = [], [], 0.0
+    for i in range(m):
+        j = (i + 1) % n
+        ln = (Q[j] - Q[i]).length
+        for h in range(k - 1):
+            F.append([i * k + h, j * k + h, j * k + h + 1, i * k + h + 1])
+            U.append([(run, L[h]), (run + ln, L[h]), (run + ln, L[h + 1]), (run, L[h + 1])])
+        run += ln
+    B.raw(V, F, U, mat)
+
+
+def solid(B, w, g, d0, d1, face, side, back=False):
+    """a flat shapely shape as a plate from d0 to d1"""
+    for p in getattr(g, "geoms", [g]):
+        if p.is_empty:
+            continue
+        p = p.simplify(.004)
+        rings = [list(r.coords)[:-1] for r in (p.exterior, *p.interiors)]
+        shape(B, w, rings, face, d1)
+        for q, r in enumerate(rings):
+            ar = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
+            if (ar < 0) != (q > 0):
+                r = r[::-1]
+            for (a, za), (b, zb) in zip(r, r[1:] + r[:1]):
+                B.quad(w.P(a, za, d1), w.P(a, za, d0), w.P(b, zb, d0), w.P(b, zb, d1), side)
+
+
+def corner(path, r, n=3):
+    """a line with rounded corners"""
+    out = [path[0]]
+    for a, b, c in zip(path, path[1:], path[2:]):
+        a, b, c = map(Vector, (a, b, c))
+        u, v = (a - b), (c - b)
+        t = min(r, u.length * .5, v.length * .5)
+        p, q = b + u.normalized() * t, b + v.normalized() * t
+        out += [tuple((p * (1 - k) ** 2 + b * 2 * k * (1 - k) + q * k * k)) for k in (i / n for i in range(n + 1))]
+    return out + [path[-1]]
+
+
+def arc(cx, cy, r, a0, a1, n, sy=1.0):
+    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cy + sy * r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
 
 
 def ring_path(B, cx, cy, r, prof, mat, seg=64, z=0.0):

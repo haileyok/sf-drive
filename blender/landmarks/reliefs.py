@@ -18,6 +18,9 @@ SCRATCH = Path(os.environ.get("SF_SCRATCH", Path.home() / "scratch-ref/sf-drive"
 TEX = Path(__file__).resolve().parents[2] / "public/assets/landmarks/tex"
 WORK = SCRATCH / "work/landmarks"
 WORK.mkdir(parents=True, exist_ok=True)
+sys.path.insert(0, str(Path(__file__).parent))
+import stucco
+
 R = np.random.default_rng(11)
 
 
@@ -355,7 +358,7 @@ def cells():
     C["giant"] = (p.soft(1.0), 650, "relief")
 
     # ------------- gold leaf
-    # the crest over the doors: scrolls that climb to a ring with a cypher, palmettes, urns
+    # the crest over the doors: scrolls that climb to a ring with a rose, palmettes, urns
     p = Pad(2.4, 1.32, 400)
     p.stroke([(.1, .05), (2.3, .05)], .035, z=.0)
     p.ring(1.2, .66, .235, .235, .035, z=.03)
@@ -379,8 +382,7 @@ def cells():
     p.leaf(1.2, 1.06, 90, .22, .20, z=.03)
     p.leaf(1.2, 1.10, 130, .14, .09, z=.02)
     p.leaf(1.2, 1.10, 50, .14, .09, z=.02)
-    p.stroke([(1.26, .74), (1.22, .77), (1.15, .75), (1.14, .69), (1.25, .63), (1.25, .57), (1.18, .55), (1.13, .58)], .016, z=.03)
-    p.stroke([(1.2, .53), (1.2, .80)], .010, z=.035)
+    p.rosette(1.2, .66, .14, 8, .34, z=.03)
     C["crest"] = (p.soft(.7), 440, "gilt")
     # rail of the great balcony: a mask between scrolls, one panel of 4.6 x 0.9 m
     p = Pad(4.6, .92, 380)
@@ -532,17 +534,19 @@ def lay(C, sheet, N):
     return out
 
 
-LOW = dict(rail=170, crest=120, bull=48, tympanum=260, giant=130)  # second net for the middle form
+LOW = dict(rail=90, crest=60, bull=24, tympanum=260, giant=130,
+           cs_band=170, cs_orn=170, cs_drop=60, cs_col=70, cs_cart=90, cs_oval=100, cs_aed=130, cs_vol=40, cs_frieze=60, cs_leaf=16)  # second net for the middle form
 
 
 def main():
-    C = cells()
+    C = {**cells(), **stucco.cells(Pad, face)}
     data = {}
-    for sheet, N in (("relief", 2048), ("gilt", 2048)):
+    for sheet, N in (("relief", 2048), ("gilt", 2048), ("castro", 2048)):
         at = lay(C, sheet, N)
         nrm = np.zeros((N, N, 3), np.float32)
         nrm[..., 2] = 1
         ao = np.ones((N, N), np.float32)
+        tan = np.zeros((N, N), np.float32)
         for n, (x, y) in at.items():
             p = C[n][0]
             q = np.pad(p.a, 3) * p.s  # pixels
@@ -555,12 +559,17 @@ def main():
             y0 = N - y - p.H  # rows from the top; v = 1 at row 0
             nrm[y0:y0 + p.H, x:x + p.W] = k[3:-3, 3:-3][::-1]
             ao[y0:y0 + p.H, x:x + p.W] = np.clip(o, .15, 1)[3:-3, 3:-3][::-1]
-            for k, want in ((n, C[n][1]), (n + "_lo", LOW.get(n))):
+            if sheet == "castro":  # fields painted tan between the white ornament
+                Y, X = (np.mgrid[0:p.H, 0:p.W] + .5) / p.s
+                for kind, a, b, u, v in stucco.TAN.get(n, ()):
+                    f = ((X - a) / u) ** 2 + ((Y - b) / v) ** 2 < 1 if kind == "o" else (np.abs(X - a) < u) & (np.abs(Y - b) < v)
+                    tan[y0:y0 + p.H, x:x + p.W] = np.maximum(tan[y0:y0 + p.H, x:x + p.W], nd.gaussian_filter((f & (p.a < .024)).astype(np.float32), .8)[::-1])
+            for k, want in ((n, C[n][1] * (1.7 if sheet == "castro" else 1)), (n + "_lo", LOW.get(n))):
                 if want:
                     v, f = mesh(p, want)
                     data[k + "_v"], data[k + "_f"] = v, f
                     data[k + "_u"] = np.column_stack([(x + v[:, 0] * p.s) / N, (y + v[:, 1] * p.s) / N]).astype(np.float32)
-                    data[k + "_s"] = np.array([p.w, p.h, 0 if sheet == "relief" else 1], np.float32)
+                    data[k + "_s"] = np.array([p.w, p.h, 1 if sheet == "gilt" else 0], np.float32)
             print(f"{n}: {p.W}x{p.H} px, {len(f)} triangles")
         grain = nd.gaussian_filter(R.standard_normal((N, N)), .8, mode="wrap")
         grain /= grain.std()
@@ -568,7 +577,11 @@ def main():
         blot /= blot.std()
         to = lambda a: (np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)
         enc = lambda c: np.where(c <= .0031308, c * 12.92, 1.055 * np.clip(c, 0, 1) ** (1 / 2.4) - .055)
-        if sheet == "relief":
+        if sheet == "castro":  # painted many times: the colour comes from the paint, dust lies in the hollows
+            c = .75 * (1 + .015 * grain + .03 * blot) * (.32 + .68 * ao ** 1.5)
+            c = np.stack([c, c * (.96 + .04 * ao), c * (.87 + .13 * ao)], -1) * (1 - tan[..., None] * np.array([.14, .26, .44]))
+            m = np.stack([ao, .72 + .02 * grain, 0 * ao], -1)
+        elif sheet == "relief":
             c = .75 * (1 + .05 * grain + .05 * blot) * (.35 + .65 * ao ** 1.3)
             c = np.stack([c, c * (.985 + .015 * ao), c * (.95 + .05 * ao)], -1)
             m = np.stack([ao, .80 + .02 * grain, 0 * ao], -1)
@@ -584,15 +597,15 @@ def main():
     np.savez(WORK / "reliefs.npz", **data)
     if "--look" in sys.argv:
         ims = []
-        for sheet in ("relief", "gilt"):
+        for sheet in ("relief", "gilt", "castro"):
             n = np.asarray(Image.open(TEX / f"{sheet}_n.webp"), float) / 127.5 - 1
             c = np.asarray(Image.open(TEX / f"{sheet}_c.webp"), float) / 255
             l = np.array([-.5, .62, .6])
             s = np.clip((n * l).sum(-1), 0, 1)[..., None] * .85 + .12
-            ims.append(Image.fromarray(to(c * s * (1.25 if sheet == "relief" else np.array([1.5, 1.2, .55])))).resize((1000, 1000), Image.LANCZOS))
-        s = Image.new("RGB", (2000, 1000))
-        s.paste(ims[0], (0, 0))
-        s.paste(ims[1], (1000, 0))
+            ims.append(Image.fromarray(to(c * s * (1.25 if sheet != "gilt" else np.array([1.5, 1.2, .55])))).resize((1000, 1000), Image.LANCZOS))
+        s = Image.new("RGB", (1000 * len(ims), 1000))
+        for i, im in enumerate(ims):
+            s.paste(im, (1000 * i, 0))
         s.save(WORK / "reliefs.png")
 
 

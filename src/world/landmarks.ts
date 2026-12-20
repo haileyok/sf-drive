@@ -1,6 +1,7 @@
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
@@ -8,25 +9,32 @@ import { texture } from "../core/net";
 import { casterLayers } from "../core/shadowCull";
 import { loadManifest, loadProps, type Manifest, type ManifestEntry, type SharedMaterial } from "../props-dev/loader";
 
-/** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). */
-interface Entry extends ManifestEntry {
-  x: number; z: number; heading: number; base_y: number;
-  /** the finest form, in the file `near` */
-  fine?: ManifestEntry["lods"][0];
-}
-/** `glow`: what a material gives off after dark, a map or "#rrggbb" */
-type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number } }>;
+/** A form in a file of its own, and up to which distance it shows. */
+type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
+/** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `glb` holds the hull alone; `forms`: finest first. */
+interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Dial[] }
+/** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
+type Dial = [number, number, number, number, number];
+/** `glow`: what a material gives off after dark, a map or "#rrggbb"; `later`: larger maps of a hull, for when the building is near enough to need them */
+type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number }; later?: { color: string; normal?: string; orm?: string; glow?: string } }>;
 
 interface Mark {
-  name: string; entry: Entry; x: number; y: number; z: number;
-  /** nearest form first; the last one is the hull */
-  lods: Mesh[][];
-  /** up to which distance each form but the last shows */
-  to: number[];
+  name: string; entry: Entry; x: number; y: number; z: number; forms: Form[];
+  /** the meshes of each form, null until they are asked for; the hull comes last */
+  lods: (Mesh[] | null)[];
+  /** which forms are on their way */
+  coming: Set<number>;
+  /** the hull has its large maps, or they are on their way */
+  sharp: boolean;
   shown: number;
-  /** the finest form has a file of its own: null = not asked for yet, false = on its way, true = there */
-  near: boolean | null;
+  /** the hands of its clocks: each corner's place when they point to twelve, as metres to the right of the dial's middle, above it, and from the wall */
+  hands: { mesh: Mesh; at: Dial[]; from: Float32Array; now: Float32Array }[];
+  /** half minute the hands show */
+  tick: number;
 }
+
+/** Forms are fetched this many metres before they show; within SHARP metres a hull gets its large maps. */
+const AHEAD = 250, SHARP = 1600;
 
 /** Single buildings with a model of their own (docs/LANDMARKS.md). The generated houses in their place are left out by src/buildings. */
 export class Landmarks {
@@ -35,33 +43,39 @@ export class Landmarks {
   private readonly lit = new Map<PBRMaterial, number>();
   private night = -1;
   private asked = false;
-  /** all of them are there, but for the finest forms, which come when the camera does */
-  settled = false;
+  private hulls = false;
+  /** update() has looked for what is near since the hulls came */
+  private looked = false;
   private readonly one = new Map<string, PBRMaterial>();
   private sheets: Sheets = {};
   private base = "";
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
+  /** All hulls are there, and the finer forms of what stands near the camera. */
+  get settled(): boolean { return this.looked && this.all.every((a) => !a.coming.size); }
+
   /** Has them loaded, the first time it is called. */
   start(): void {
     if (this.asked) return;
     this.asked = true;
-    this.init().catch((e) => console.error("no landmarks:", e)).finally(() => { this.settled = true; });
+    this.init().catch((e) => console.error("no landmarks:", e)).finally(() => { this.hulls = true; });
   }
 
-  /** They come one after another; nobody has to wait for them. */
   private async init(base = "assets/landmarks/"): Promise<void> {
     const manifest = await loadManifest(base) as Manifest & { sheets?: Sheets };
     this.base = base;
     this.sheets = manifest.sheets ?? {};
-    for (const [name, e] of Object.entries(manifest.kinds)) this.place(name, e as Entry, await this.load(name, e));
-    this.night = -1;
+    await Promise.all(Object.entries(manifest.kinds).map(async ([name, e]) => {
+      const [hull] = await this.load(name, e.glb, e.lods.slice(-1));
+      if (hull?.length) this.place(name, e as Entry, hull);
+    }));
   }
 
   /** The meshes of one file. With all of its materials in `sheets` a worker unpacks it, and the page makes every material once. */
-  private async load(name: string, e: ManifestEntry): Promise<Mesh[][]> {
-    return (await loadProps(this.scene, this.base, { kinds: { [name]: e }, materials: this.sheets }, [name])).get(name)?.lods ?? [];
+  private async load(name: string, glb: string, lods: ManifestEntry["lods"]): Promise<Mesh[][]> {
+    const kinds = { [name]: { family: name, glb, lods, size: [], min: [], max: [] } };
+    return (await loadProps(this.scene, this.base, { kinds, materials: this.sheets }, [name])).get(name)?.lods ?? [];
   }
 
   /** Puts meshes where the building stands and gives them the sheets all buildings share. */
@@ -98,61 +112,136 @@ export class Landmarks {
     for (const m of twice) m.dispose(false, false);
   }
 
-  private place(name: string, e: Entry, lods: Mesh[][]): void {
-    if (!lods.length) return;
-    const to = e.lods.slice(0, -1).map((l) => l.to ?? 350);
-    if (e.fine && e.near) {
-      lods = [[], ...lods];
-      to.unshift(e.fine.to ?? 100);
-    } else e = { ...e, near: undefined };
-    lods.forEach((meshes, l) => {
-      this.put(e, meshes);
-      if (!this.shadows || l !== lods.length - 1 && !(l === 1 && e.near)) return;
-      for (const m of meshes) {
-        this.shadows.addShadowCaster(m);
-        m.layerMask = 0;
-        m.setEnabled(true);
-      }
-    });
-    this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, to, lods, shown: -1, near: e.near ? null : true });
+  private place(name: string, e: Entry, hull: Mesh[]): void {
+    this.put(e, hull);
+    this.cast(hull);
+    const forms = e.forms ?? [];
+    this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: [...forms.map(() => null), hull], coming: new Set(), sharp: false, shown: -1, hands: [], tick: -1 });
   }
 
-  /** The finest form of one building, fetched as the camera comes near. */
-  private async fetch(a: Mark): Promise<void> {
-    a.near = false;
-    const got = await this.load(a.name, { ...a.entry, glb: a.entry.near!, near: undefined, lods: [a.entry.fine!] });
-    if (!got[0]?.length) return;
-    a.lods[0] = got[0];
-    this.put(a.entry, a.lods[0]);
-    for (const m of a.lods[0]) m.setEnabled(false);
-    a.near = true;
+  /** Meshes that throw a shadow are always enabled; `show` hides them from the camera by their layer. */
+  private cast(meshes: Mesh[]): void {
+    if (!this.shadows) return;
+    for (const m of meshes) {
+      this.shadows.addShadowCaster(m);
+      m.layerMask = 0;
+      m.setEnabled(true);
+    }
+  }
+
+  /** The large maps of a hull take the place of the small ones, all at once and only when they are on the card. */
+  private async sharpen(a: Mark): Promise<void> {
+    for (const m of a.lods[a.lods.length - 1]!) {
+      const mat = m.material as PBRMaterial, big = this.sheets[mat.name]?.later;
+      if (!big) continue;
+      const get = (url: string | undefined, was: Texture | null) => new Promise<Texture | null>((done, fail) => {
+        if (!url || !was) return done(null);
+        const t = texture(this.base + url, this.scene, { invertY: false, onLoad: () => done(t), onError: (e) => fail(new Error(e)) });
+        t.gammaSpace = was.gammaSpace;
+        t.anisotropicFilteringLevel = was.anisotropicFilteringLevel;
+      });
+      const old = [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture, mat.emissiveTexture] as (Texture | null)[];
+      const [c, n, o, e] = await Promise.all([get(big.color, old[0]), get(big.normal, old[1]), get(big.orm, old[2]), get(big.glow, old[3])]);
+      if (c) mat.albedoTexture = c;
+      if (n) mat.bumpTexture = n;
+      if (o) mat.metallicTexture = o;
+      if (e) mat.emissiveTexture = e;
+      [c, n, o, e].forEach((t, i) => { if (t) old[i]?.dispose(); });
+    }
+  }
+
+  /** Takes the hands of the clocks apart, all of them in the mesh with the material lm_hands. */
+  private wind(a: Mark, at: Dial[], meshes: Mesh[]): void {
+    for (const mesh of meshes) {
+      const p = mesh.material?.name.startsWith("lm_hands") && mesh.getVerticesData("position");
+      if (!p) continue;
+      const from = new Float32Array(p.length), now = Float32Array.from(p);
+      for (let i = 0; i < p.length; i += 3) {
+        const d = at.reduce((b, c) => Math.hypot(p[i] - c[0], p[i + 2] - c[2]) < Math.hypot(p[i] - b[0], p[i + 2] - b[2]) ? c : b);
+        const x = p[i] - d[0], z = p[i + 2] - d[2];
+        from[i] = x * d[3] + z * d[4];
+        from[i + 1] = p[i + 1] - d[1];
+        from[i + 2] = Math.abs(x * d[4] - z * d[3]);
+      }
+      mesh.setVerticesData("position", now, true);
+      a.hands.push({ mesh, at, from, now });
+      a.tick = -1;
+    }
+  }
+
+  /** Sets the clocks: a small upload of about 400 corners every half minute of the game's day, and only where the building shows a form that has hands. */
+  private tell(a: Mark): void {
+    const t = Math.floor(this.env.hours * 120);
+    if (t === a.tick || a.shown === a.lods.length - 1) return;
+    a.tick = t;
+    const hour = (t / 120) % 12 / 12 * 2 * Math.PI, minute = (t / 120) % 1 * 2 * Math.PI;
+    const ch = Math.cos(hour), sh = Math.sin(hour), cm = Math.cos(minute), sm = Math.sin(minute);
+    for (const { mesh, at, from, now } of a.hands) {
+      for (let i = 0; i < from.length; i += 3) {
+        const d = at.reduce((b, c) => Math.hypot(now[i] - c[0], now[i + 2] - c[2]) < Math.hypot(now[i] - b[0], now[i + 2] - b[2]) ? c : b);
+        const low = from[i + 2] < 0.41, c = low ? ch : cm, s = low ? sh : sm; // the hour hand lies under the other
+        const x = now[i] - d[0], z = now[i + 2] - d[2], was = x * d[3] + z * d[4], to = from[i] * c + from[i + 1] * s;
+        now[i] += (to - was) * d[3];
+        now[i + 2] += (to - was) * d[4];
+        now[i + 1] = d[1] - from[i] * s + from[i + 1] * c;
+      }
+      mesh.updateVerticesData("position", now);
+    }
+  }
+
+  private async fetch(a: Mark, l: number): Promise<void> {
+    a.coming.add(l);
+    try {
+      const [meshes] = await this.load(a.name, a.forms[l].glb, [a.forms[l]]);
+      if (!meshes?.length) return;
+      this.put(a.entry, meshes);
+      if (l === a.forms.length - 1) this.cast(meshes);
+      if (a.entry.clock) this.wind(a, a.entry.clock, meshes);
+      a.lods[l] = meshes;
+      a.shown = -1;
+    } finally { a.coming.delete(l); }
   }
 
   /**
-   * Shows form `want`. The shadow maps take the plain hull, near and far. Buildings with a middle form throw its shadow into the first two maps as
-   * long as the camera is near, so that columns and cornices shade the wall behind them.
+   * Shows form `want`. Far off the shadow maps take the hull. Near a building the first two maps take its middle form (the finer one if there is no
+   * other), so that columns and cornices shade the wall behind them; the far maps keep the hull.
    */
   private show(a: Mark, want: number): void {
-    const last = a.lods.length - 1, mid = this.shadows && a.entry.near ? 1 : -1, close = mid > 0 && want < last;
+    const last = a.lods.length - 1, close = want < last && !!a.lods[last - 1];
     a.shown = want;
-    a.lods.forEach((ms, l) => ms.forEach((m) => {
-      if (l === last && this.shadows || l === mid) {
+    a.lods.forEach((ms, l) => ms?.forEach((m) => {
+      if (this.shadows && l >= last - 1) {
         m.layerMask = want === l ? 0x0fffffff : 0;
-        if (l === mid) m.setEnabled(close);
-        casterLayers.set(m, l === mid ? [true, true, false, false] : [!close, !close, true, true]);
+        if (l < last) m.setEnabled(close);
+        casterLayers.set(m, l < last ? [true, true, false, false] : [!close, !close, true, true]);
       } else m.setEnabled(want === l);
     }));
   }
 
+  /** Metres to the box round the building, not to its middle: City Hall is 128 m long. */
+  private away(a: Mark, x: number, y: number, z: number): number {
+    const { min, max, heading } = a.entry, c = Math.cos(heading), s = Math.sin(heading), dx = x - a.x, dz = z - a.z;
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    return Math.hypot(Math.max(min[0] - lx, 0, lx - max[0]), Math.max(0, y - a.y - 200), Math.max(min[2] - lz, 0, lz - max[2]));
+  }
+
   update(x: number, y: number, z: number): void {
     for (const a of this.all) {
-      const d = Math.hypot(x - a.x, Math.max(0, y - a.y - 200), z - a.z);
-      if (a.near === null && d < a.to[0] + 250) this.fetch(a).catch((e) => console.error(`no near form of ${a.name}:`, e));
-      let want = a.to.findIndex((t, l) => d < t * (a.shown === l ? 1.08 : 1));
-      if (want < 0) want = a.lods.length - 1;
-      if (want === 0 && a.near !== true) want = 1;
+      const d = this.away(a, x, y, z);
+      let want = a.lods.length - 1;
+      for (let l = want - 1; l >= 0; l--) {
+        const to = a.forms[l].to;
+        if (d < to + AHEAD && !a.lods[l] && !a.coming.has(l)) this.fetch(a, l).catch((e) => { console.error(`${a.name}, form ${l}:`, e); a.lods[l] = []; });
+        if (d < to * (a.shown === l ? 1.08 : 1) && a.lods[l]?.length) want = l;
+      }
+      if (!a.sharp && this.looked && d < SHARP) {
+        a.sharp = true;
+        this.sharpen(a).catch((e) => console.error(`${a.name}, large maps:`, e));
+      }
       if (want !== a.shown) this.show(a, want);
+      if (a.hands.length) this.tell(a);
     }
+    this.looked = this.hulls;
     const n = this.env.night;
     if (Math.abs(n - this.night) < 0.004) return;
     this.night = n;

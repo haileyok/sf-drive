@@ -77,13 +77,13 @@ def small_rail(B, w, c, z, half_, d):
     with B.paint(TEAL, 0):
         P = IRON()
         for q in (.05, .30, .78, .90) if B.fine else (.05, .90):
-            w.slab(c - half_, c + half_, z + q, z + q + .035, d - .02, d + .02, P, "FTB")
+            w.slab(c - half_, c + half_, z + q, z + q + .035, d - .02, d + .02, P, "FTB" if B.fine else "F")
         n = 9
         for i in range(n + 1 if B.fine else 0):
             u = c - half_ + 2 * half_ * i / n
             w.slab(u - .014, u + .014, z + .08, z + .9, d - .012, d + .012, P, "F")
         for q in (-1, 1):
-            w.slab(c + q * half_ - .03, c + q * half_ + .03, z, z + .98, d - .03, d + .03, P, "FLRT")
+            w.slab(c + q * half_ - .03, c + q * half_ + .03, z, z + .98, d - .03, d + .03, P, "FLRT" if B.fine else "F")
     with B.paint(GOLD, 0):
         for i in range(3):
             B.carve(w, "sunflower", c + (i - 1) * half_ * .62, z + .32, .46, d + .02)
@@ -154,7 +154,7 @@ def quarter(B, front):
         small_rail(B, w, c, 10.97, 1.35, 1.30)
         B.tint = ST2
         for q in (-1, 1):  # flat strips behind the columns
-            w.slab(c + q * 1.40 - .16, c + q * 1.40 + .16, 10.9, 20.25, 0, .10, A(), "FLR")
+            w.slab(c + q * 1.40 - .16, c + q * 1.40 + .16, 10.9, 20.25, 0, .10, A(), "FLR" if B.fine else "F")
     for i in range(9):
         B.tint = ST2
         B.doric(14.3 + 1.0 + 4.0 * i, -41.85, 10.9, 9.33, .56, A(), half=True, fl=18, seg=12)
@@ -205,7 +205,7 @@ def quarter(B, front):
                 w.slab(u - .36, u + .36, 11.5, 19.7, 0, .20, A(), "FLR")
                 w.slab(u - .43, u + .43, 10.9, 11.5, 0, .28, A(), "FLRT")
                 w.slab(u - .44, u + .44, 19.7, 20.25, 0, .27, A(), "FLRB")
-                w.slab(u - .39, u + .39, 19.45, 19.55, 0, .24, A(), "FLRTB")
+                w.slab(u - .39, u + .39, 19.45, 19.55, 0, .24, A(), "FLRTB") if B.fine else None
     # ---- attic
     w = Wall(B, (14.3, -40.95), (59.4, -40.95), uo=2)
     cs = [3.0 + 4.0 * i for i in range(8)] + [38.7]
@@ -305,7 +305,7 @@ def entablature(B):
             c = w.L * (i + .5) / k
             B.plate(w, "metope_a" if i % 2 else "metope_b", c, 21.02, .62, .035, .39)
             B.tint = ST2
-            for q in (-1, 1):
+            for q in (-1, 1) if B.fine else ():
                 w.slab(c + q * .52 - .13, c + q * .52 + .13, 21.0, 21.42, .02, .07, A(), "F")
             B.tint = col("#b3afa5")
 
@@ -594,7 +594,7 @@ def door(B, w, c, W, z0, zs, arched, title):
         B.raw([w.P(x, y, d - .02) for x, y in pts], [list(range(len(pts)))], [[g(x, y) for x, y in pts]], glass)
     else:
         w.rect(c - h, c + h, zo, top, glass, d - .02, lob(0, 0, 0, .5))
-    bar = lambda a, b, y0, y1, e0=-.05, e1=.08, m=P, f="FLRTB": w.slab(a, b, y0, y1, d + e0, d + e1, m, f)
+    bar = lambda a, b, y0, y1, e0=-.05, e1=.08, m=P, f="FLRTB": w.slab(a, b, y0, y1, d + e0, d + e1, m, f if B.fine else "F")
     with B.paint(TEAL, 0):
         for q in (-1, 1):
             x = lambda a, b: sorted((c + q * a, c + q * b))
@@ -611,7 +611,7 @@ def door(B, w, c, W, z0, zs, arched, title):
             pass
         if arched:
             for r0 in (h - .07, h * .62):
-                k = 20
+                k = 20 if B.fine else 7
                 for i in range(k):
                     a0, a1 = math.pi * i / k, math.pi * (i + 1) / k
                     lo = zo + .1 - zs
@@ -668,7 +668,7 @@ def door(B, w, c, W, z0, zs, arched, title):
         w.slab(c - dw, c + dw, dt, dt + .05, d - .02, d + .03, G, "FTB")
         B.carve(w, "crest", c, zo + .12, 2 * ow * .96, d + .05, height=1.32 * .96 * 2 * ow / 2.4)
         if arched:
-            k = 24
+            k = 24 if B.fine else 7
             for r0 in (h - .012, h * .62 - .055):
                 for i in range(k):
                     a0, a1 = math.pi * i / k, math.pi * (i + 1) / k
@@ -676,7 +676,7 @@ def door(B, w, c, W, z0, zs, arched, title):
                         continue
                     f = lambda r, a: w.P(c - r * math.cos(a), zs + r * math.sin(a), d + .085)
                     B.quad(f(r0 + .012, a0), f(r0 - .018, a0), f(r0 - .018, a1), f(r0 + .012, a1), G)
-        if title:
+        if title and B.fine:
             letters(B, w, "CITY HALL", c - .56, dt + .24, .20, d - .02, d - .005, plain("lm_letters", "#ffffff", .4, .2), plain("lm_letters", "#ffffff", .4, .2), width=1.12, back=False, stroke=.13)
 
 
@@ -764,6 +764,18 @@ def lamp(B, x, y, z, s):
     """the tall wrought lamp on the cheek: scrolled foot, post, hook, six-sided lantern hung from it"""
     P, G = IRON(), M.gilt
     q = lambda pts, r, m, sg=8: B.tube(pts, r, m, sg)
+    if not B.fine:  # post, hook and lantern
+        lx, lz = x - s * .98, z + 2.55
+        with B.paint(raw("#456f7e"), 0):
+            B.cyl((x, y, z), (x, y, z + 1.5), .30, .07, P, 6)
+            q([(x, y, z + 1.5), (x, y, z + 3.9), (x - s * .5, y, z + 4.42), (lx, y, z + 4.0), (lx, y, lz + 1.2)], .045, P, 6)
+        with B.paint(GOLD, 0):
+            B.lathe([(0, -.3), (.2, .04)], G, 8, (lx, y, lz))
+        with B.paint(raw("#3d6473"), 0):
+            B.lathe([(.37, .82), (.06, 1.2)], P, 8, (lx, y, lz))
+        with B.paint((1, 1, 1), 0):
+            B.lathe([(.20, .04), (.34, .82)], plain("city_hall_lamp_glow", "#d9d4c4", .25, 0, "#ffd9a0", 9.0), 8, (lx, y, lz))
+        return
     with B.paint(raw("#456f7e"), 0):
         for a in range(4):
             t = math.radians(45 + 90 * a)
@@ -835,7 +847,7 @@ def roofs(B, far=False):
                 p = [(ex, ey, 26.1), (ex, ey, 26.75), (ex + nx * 3.6, ey + ny * 3.6, 28.0), (ex + nx * 6.6, ey + ny * 6.6, 26.9), (ex + nx * 6.6, ey + ny * 6.6, 26.1)]
                 B.poly(p[::s], m)
             if not far:
-                n = int(math.dist((x0, y0), (x1, y1)) / 1.5)
+                n = int(math.dist((x0, y0), (x1, y1)) / (1.5 if B.fine else 9))
                 B.tint = col("#9aa09f")
                 for i in range(n + 1):
                     u = Vector((x0, y0)) + t * (i * math.dist((x0, y0), (x1, y1)) / n)
@@ -875,7 +887,7 @@ def drum(B, far=False):
     N = 16
     m = A() if not far else far_mat()
     if far:
-        B.lathe([(17.25, 34.5), (17.25, 38.6), (17.7, 38.9), (17.0, 39.2), (17.0, 41.2), (16.0, 41.2), (16.0, 49.3), (17.5, 50.8), (17.5, 51.3), (14.3, 52.0), (14.3, 55.6), (14.9, 56.3), (13.4, 57.0)], m, 32)
+        B.lathe([(17.25, 34.5), (17.25, 38.6), (17.7, 38.9), (17.0, 39.2), (17.0, 41.2), (16.0, 41.2), (16.0, 49.3), (17.5, 50.8), (17.5, 51.3), (14.3, 52.0), (14.3, 55.6), (14.9, 56.3), (13.4, 57.0)], m, 24)
         for i in range(N):
             t = math.radians(360 / N * (i + .5) - 90)
             B.cyl((16.5 * math.cos(t), 16.5 * math.sin(t), 41.2), (16.5 * math.cos(t), 16.5 * math.sin(t), 49.3), .6, mat=m, seg=4)
@@ -945,7 +957,7 @@ def drum(B, far=False):
     for i in range(N * 5):
         t = 360 / (N * 5) * (i + .5)
         with B.put(0, 0, t):
-            B.box((0, -15.65, 50.72), (.3, .3, .14), A(), faces="xXyz")
+            B.box((0, -15.65, 50.72), (.3, .3, .14), A(), faces="xXyz" if B.fine else "yz")
     B.lathe([(14.15, 55.3), (14.28, 55.4), (14.28, 55.55), (14.62, 55.75), (14.86, 55.95), (14.92, 56.1), (14.92, 56.28), (14.2, 56.45), (13.75, 56.55), (13.75, 57.0), (13.5, 57.1), (13.42, 57.55), (13.2, 57.62)], A(), seg)
 
 
@@ -953,6 +965,9 @@ def urn(B, x, y, z, h):
     """covered vase on the pier, seen from far below"""
     r = h * .15
     B.tint = ST2
+    if not B.fine:
+        B.lathe([(r * 1.1, 0), (r * .5, h * .18), (r * 1.25, h * .5), (r * .5, h * .7), (0, h)], A(), 8, (x, y, z))
+        return
     B.lathe([(r * 1.15, 0), (r * 1.1, h * .10), (r * .55, h * .15), (r * .5, h * .20), (r * 1.1, h * .36), (r * 1.28, h * .50), (r * .85, h * .60), (r * .42, h * .66), (r * .62, h * .70), (r * .55, h * .76), (r * .62, h * .84), (0, h * 1.0)], A(), 7, (x, y, z))
 
 
@@ -962,14 +977,17 @@ DOME = [(13.15, 57.6), (13.15, 59.0), (13.08, 60.5), (12.85, 62.0), (12.42, 63.5
 def dome(B, far=False):
     m = M.metal if not far else far_mat()
     if far:
-        B.lathe(DOME[::2], m, 32)
-        B.lathe([(5.9, 70.35), (5.6, 71), (4.2, 71), (4.2, 73.2), (3.1, 73.2), (3.1, 74.6), (4.1, 75.1), (2.9, 75.6), (2.9, 79.6), (3.4, 79.95), (1.9, 80.5), (1.0, 84), (.55, 89.8), (.35, 90.6), (0, 93.3)], m, 12)
+        B.lathe(DOME[::2], m, 24)
+        B.lathe([(5.9, 70.35), (5.6, 71), (4.2, 71), (4.2, 73.2), (3.1, 73.2), (3.1, 74.6), (4.1, 75.1), (2.9, 75.6), (2.9, 79.6), (3.4, 79.95), (1.9, 80.5), (1.0, 84), (.55, 89.8), (.35, 90.6), (0, 93.3)], m, 8)
         return
     N = 16
     B.vary = .05
     prof = DOME
+    if not B.fine:
+        B.tint = LEAD
+        B.lathe(prof, m, 53)
     # skin of standing seams, in 6 strips per bay
-    for i in range(N * 6):
+    for i in range(N * 6 if B.fine else 0):
         a0, a1 = 360 / (N * 6) * i - 90 - 180 / N, 360 / (N * 6) * (i + 1) - 90 - 180 / N
         k = B.rng.uniform(.88, 1.08)
         B.tint = tuple(v * k for v in LEAD)
@@ -1027,6 +1045,8 @@ class Tilted(Wall):
 
 def seam(B, pts, w, h, mat, taper=0.0):
     """raised strip on the dome along pts, w wide, h high"""
+    if not B.fine:
+        pts = pts[:-1:2] + pts[-1:]
     n = len(pts)
     V, F, U = [], [], []
     L = 0
@@ -1082,7 +1102,7 @@ def lantern(B):
             B.tint = LD
             w.arch(.33, 1.63, 75.4, 77.7, m, .5, None, 0, 1.96, 79.0, n=8, sill=False)
             with B.paint(GOLD, 0):
-                B.plate(w, "festoon", .98, 78.35, 1.5, .02)
+                B.plate(w, "festoon", .98, 78.35, 1.5, .02) if B.fine else None
                 B.sphere((0, -3.0, 75.55), .13, G, 6, 4)
         with B.put(0, 0, a + 22.5):
             urn_g(B, 0, -3.65, 75.12, 1.9)
@@ -1110,6 +1130,10 @@ def lantern(B):
 
 def urn_g(B, x, y, z, h):
     r = h * .13
+    if not B.fine:
+        with B.paint(GOLD, 0):
+            B.sphere((x, y, z + h * .45), r * 1.15, M.gilt, 7, 3, sz=2.6)
+        return
     with B.paint(GOLD, 0):
         B.lathe([(r, 0), (r * .5, h * .12), (r * 1.15, h * .42), (r * .45, h * .62), (r * .8, h * .75), (0, h)], M.gilt, 5, (x, y, z))
 
@@ -1203,4 +1227,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, "city_hall", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=2048, size=(900, 700), mid=95, to=420, touch=lambda o: grime(o, "city_hall"))
+    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=95, to=420, touch=lambda o: grime(o, "city_hall"))
