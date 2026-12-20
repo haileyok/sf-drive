@@ -617,8 +617,32 @@ def main():
 def finish(H):
     for k, a in levels(H).items():
         assert np.isfinite(a).all()
-        put(WORK / f"ground_h_{'street' if k == 'final' else k}.npy", a)
+        put(WORK / f"ground_h_{'land' if k == 'final' else k}.npy", a)
     walls()
+
+
+def level_rim(H, cls):
+    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
+    beside a bank it would go up and down with it."""
+    hard = (cls >= 1) & (cls <= 3)
+    d, near = distance_transform_edt(~hard, return_indices=True)
+    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
+    ok = (k >= 3) & (i >= 3) & (k < NZ - 3) & (i < NX - 3)
+    k, i = k[ok], i[ok]
+    h0 = H[near[0][k, i], near[1][k, i]].astype(float)
+    S, R = np.zeros((len(k), 3, 3)), np.zeros((len(k), 3))
+    for a in range(-3, 4):
+        for b in range(-3, 4):
+            y = H[k + a, i + b] - h0
+            w = np.exp(-(a * a + b * b) / 4.5) * hard[k + a, i + b] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
+            v = np.array([1.0, a, b])
+            S += w[:, None, None] * np.outer(v, v)
+            R += (w * y)[:, None] * v
+    S[:, 1, 1] += 0.1 * S[:, 0, 0]
+    S[:, 2, 2] += 0.1 * S[:, 0, 0]
+    out = H.copy()
+    out[k, i] = h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
+    return out
 
 
 def walls():
@@ -626,10 +650,12 @@ def walls():
     import ground_walls
     import ground_yards
 
-    street, upper = np.load(WORK / "ground_h_street.npy"), np.load(WORK / "ground_h_upper.npy")
+    land, upper = np.load(WORK / "ground_h_land.npy"), np.load(WORK / "ground_h_upper.npy")
+    street = level_rim(land, np.load(WORK / "ground_class0.npy"))
+    put(WORK / "ground_h_street.npy", street)
     Y = ground_yards.levels(street)
     beds = ground_yards.walls(Y, street)
-    lot, behind, runs = ground_walls.build(street, upper, [f["poly"] for f in Y["faces"]], beds)
+    lot, behind, runs = ground_walls.build(land, upper, [f["poly"] for f in Y["faces"]], beds, street)
     runs += beds
     put(WORK / "ground_walls.pkl", runs)
     # the yards' levels for everyone who reads the grids

@@ -147,8 +147,9 @@ def level_top(s, y):
     return [[s[0], s[-1], v]]
 
 
-def build(street, upper, yards=(), others=()):
-    """yards: polygons that ground_yards.py looks after; others: its walls."""
+def build(street, upper, yards=(), others=(), level=None):
+    """yards: polygons that ground_yards.py looks after; others: its walls; level: like `street`, with the edge of the paving levelled, for the foot
+    of the walls. Where there is a wall is said by the ground as it is: levelled, every bank would look like one."""
     h = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     soft = gaussian_filter(np.array(h, np.float32), 0.7) - CURB_H
     bg, bx, bz = building_grid()
@@ -170,7 +171,7 @@ def build(street, upper, yards=(), others=()):
             continue
         p, n, corner = sample_line(c, wild)
         tot += len(p) * STEP
-        foot = bil(street, p) + CURB_H
+        foot, base = bil(street if level is None else level, p) + CURB_H, bil(street, p) + CURB_H
         # room behind the line until a building starts or the lot ends
         q = p[:, None] + n[:, None] * probe[None, :, None]
         inlot = np.isin(cls[np.clip(np.rint(q[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(q[..., 0] - X0).astype(int), 0, NX - 1)], (0, 5))
@@ -188,7 +189,7 @@ def build(street, upper, yards=(), others=()):
         around = bil(soft, p[:, None] + n[:, None] * np.arange(-0.5, 2.6, 0.5)[None, :, None]) + CURB_H
         low, high = around.min(1) - 0.1, around.max(1) + 0.1
         back = np.clip(back, low, high)
-        open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - foot) < 9)
+        open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - base) < 9)
         if front is not None:
             open_[front.query(shapely.points(p + n * 0.15), predicate="intersects")[0]] = False
         # a steep hillside is no wall: there the line back to the paving is long and says little
@@ -197,7 +198,7 @@ def build(street, upper, yards=(), others=()):
             if b - a < 4:
                 continue
             lim = NATURAL + float(np.median(steep[a:b])) if wild else UP
-            dy = median_filter(back[a:b] - foot[a:b], 5, mode="nearest")
+            dy = median_filter(back[a:b] - base[a:b], 5, mode="nearest")
             dy = gaussian_filter(dy, 1.2, mode="nearest")
             for sign in (1, -1):
                 keep = np.zeros(b - a, bool)
@@ -211,7 +212,7 @@ def build(street, upper, yards=(), others=()):
                     if (v - u) * STEP < SHORT:
                         continue
                     sl = slice(a + u, a + v)
-                    runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=foot[sl] + dy[u:v], up=sign > 0, wild=wild,
+                    runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=base[sl] + dy[u:v], up=sign > 0, wild=wild,
                                      low=low[sl], high=high[sl]))
     # a stub in the grass holds nothing back
     P, own = np.concatenate([r["p"] for r in runs] + [r["fp"] for r in others]), np.repeat(np.arange(len(runs) + len(others)), [len(r["p"]) for r in runs] + [len(r["fp"]) for r in others])
