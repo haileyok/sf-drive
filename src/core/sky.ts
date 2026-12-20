@@ -310,6 +310,8 @@ export class Sky {
     this.time += dt;
     this.updateLight();
     if (!this.cubeFx.effect.isReady() || !this.filterFx.effect.isReady() || !this.lut.isReady() || !this.noise.isReady()) return;
+    // Somebody set the clock, or the moon took over from the sun: the table is still that of before, and with the clock standing still nobody would look again.
+    if (this.primed && Vector3.Dot(this.lastDir, this.lightDir) < 0.9995) this.refresh();
     // A full refresh takes seven frames: one to draw the sky into the cube, six to filter it.
     const moved = Vector3.Dot(this.lastDir, this.lightDir) < 0.99998 || this.step > 0;
     if (!this.primed && this.wait <= 0) {
