@@ -62,7 +62,7 @@ def land():
 
 def bushes(P, cat, near, L):
     x0, z0 = CORE[:2]
-    kinds = [k for k in KINDS if k in cat]
+    kinds = [k for k in KINDS if "each" in cat.get(k, ())]
     look = {k: np.array(cat[k]["each"]) for k in kinds}                       # half width, half depth, height
     w, tall = L["w"], L["tall"]
     g = np.random.default_rng(77)

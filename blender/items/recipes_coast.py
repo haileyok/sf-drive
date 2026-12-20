@@ -216,7 +216,7 @@ def douglas_iris(k):
 @kind("matilija_poppy", 3, YARDS | {"park": .5}, "flowers", scale=(.85, 1.15), budget=8000, grown=True)
 def matilija_poppy(k):
     """the fried egg flower: canes with grey lobed leaves, white crepe as wide as a hand and a ball of yolk"""
-    m, H, R, F = k.each([(11, 1.55, .42, 13), (15, 1.8, .55, 20), (8, 1.25, .34, 8)])
+    m, H, R, F = k.each([(11, 1.55, .42, 13), (13, 1.8, .55, 17), (8, 1.25, .34, 8)])
     g = np.random.default_rng((k.seed, 1))
     C, N = [], []
     for i in range(m):
@@ -416,7 +416,7 @@ def cosmos(k):
 def cranesbill(k):
     """geraniums that spread over the ground: violet-blue, pink, white, magenta with grey leaves, and two of the red and salmon ones that others keep in pots"""
     n = k.n
-    r, h, m, F, c, ey = k.each([(.38, .26, 200, 34, ("#7468b4", "#8478c0"), "#e8e4f0"), (.32, .20, 180, 30, ("#d88ab0", "#e09cbc"), "#f0e0e8"), (.30, .18, 170, 26, ("#f0ecec",), "#e8c8d0"), (.34, .20, 200, 32, ("#a8246a", "#b8347a"), "#4a1430"), (.34, .46, 190, 9, ("#c8241c", "#d8342a"), None), (.38, .52, 210, 11, ("#e88a74", "#f0a48c"), None)])
+    r, h, m, F, c, ey = k.each([(.38, .26, 165, 34, ("#7468b4", "#8478c0"), "#e8e4f0"), (.32, .20, 160, 30, ("#d88ab0", "#e09cbc"), "#f0e0e8"), (.30, .18, 170, 26, ("#f0ecec",), "#e8c8d0"), (.34, .20, 160, 32, ("#a8246a", "#b8347a"), "#4a1430"), (.34, .46, 190, 9, ("#c8241c", "#d8342a"), None), (.38, .52, 210, 11, ("#e88a74", "#f0a48c"), None)])
     g = np.random.default_rng((k.seed, 1))
     d = ball(m, .02, g)
     s = .80 + .22 * vnoise(d * 1.0, .5, k.seed % 991)
@@ -470,7 +470,7 @@ def sea_thrift(k):
 def ground_mat(k):
     """what fills the joints between stepping stones: dymondia, silver under its curled leaves; woolly thyme in flower; Irish moss with stars; chamomile; baby tears; clover"""
     n = k.n
-    m, R = k.each([(520, .36), (620, .38), (640, .34), (420, .34), (560, .34), (330, .36)])
+    m, R = k.each([(520, .36), (620, .38), (640, .34), (420, .34), (560, .34), (262, .36)])
     g = np.random.default_rng((k.seed, 1))
     a, q = np.arange(m) * 2.39996 + g.uniform(-.4, .4, m), np.sqrt((np.arange(m) + .5) / m)
     edge = .80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)
@@ -478,7 +478,7 @@ def ground_mat(k):
     P[:, 2] = .006 + k.each([.012, .022, .026, .05, .016, .05]) * (vnoise(P, .09, k.seed % 983) * (1 - q ** 4))
     b = g.uniform(0, TAU, m)
     top = k.each([.012, .022, .026, .05, .016, .05])
-    underlay(k, lambda V: .003 + top * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * (.80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)), ("#6f7a68", "#64785a", "#4f8a2c", "#5a7a34", "#5f8a34", "#3f5f26")[n], ("coir", "fleece", "fleece", "coir", "fleece", "coir")[n], (.3, .55, .8, 1.0), 20)
+    underlay(k, lambda V: .003 + top * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * (.80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)), ("#6f7a68", "#55644a", "#48682a", "#4c662c", "#46642a", "#34501f")[n], "coir", (.3, .55, .8, 1.0), 20)
     if n == 0:
         fol(k, P, ring(b) + [0, 0, .25], .036, .10, ("#8f9f86", "#a8b4a0", "#7f9076", "#c0c8bc"), curl=.12, fold=.4, shape=LANCE, nt=2, seed=2, share=.35), blooms(k, P[g.permutation(m)[:7]] + [0, 0, .006], np.tile([0, 0, 1.0], (7, 1)), .015, 10, ("#e8c83a",), cup=.05, wide=.8, seed=3, share=1, eye="#d8a82c")
     elif n in (1, 2):
@@ -488,7 +488,7 @@ def ground_mat(k):
         blooms(k, P[f] + [0, 0, .011], g.normal(0, .2, (len(f), 3)) + [0, 0, 1], .0072 if n == 1 else .0058, 4 if n == 1 else 5, ("#d8a0c4", "#c88ab4", "#e4bcd4") if n == 1 else ("#f4f4f0",), cup=.1, wide=1.0, seed=3, share=.3)
     elif n == 3:
         for s in (-.7, 0, .7):
-            fol(k, P, ring(b + s) + [0, 0, .75], .030, .05, ("#7fa04c", "#8fae5a", "#6f923e"), curl=.2, nt=1, seed=2, share=.35, shape=lambda t: 1 - .6 * t)
+            fol(k, P, ring(b + s) + [0, 0, .75], .030, .05, ("#7fa04c", "#8fae5a", "#6f923e"), curl=.2, nt=1, seed=2, share=.27, shape=lambda t: 1 - .6 * t)
         f = g.permutation(m)[:20]
         for p in P[f][:20 if not k.lod else 0]:
             k.tube([p, p + [0, 0, .07]], .0008, STEM, 3, detail=True)
@@ -498,7 +498,7 @@ def ground_mat(k):
     else:
         for s in range(3):
             fol(k, P + [0, 0, .012], ring(b + s * TAU / 3) + [0, 0, .22], .0175, .42, ("#5f8a3a", "#6f9a46", "#7fa652"), curl=.1, fold=.1, shape=SPOON, nt=2, seed=2, share=.3)
-        f = g.permutation(m)[:26]
+        f = g.permutation(m)[:21]
         for j, p in enumerate(P[f]):
             e = unit(ball(12, -.1, g))
             blooms(k, p + [0, 0, .030] + e * .008, e, .008, 3, ("#f0ecec", "#ecd8e0"), cup=.3, wide=1.0, seed=20 + j, share=.35)
@@ -508,7 +508,7 @@ def ground_mat(k):
 @kind("grevillea", 5, YARDS | {"park": .5, "tree_bed": 1}, "flowers", scale=(.85, 1.25), budget=8000, grown=True)
 def grevillea(k):
     """needles in combs and flowers like spiders, red, coral, yellow, pink with cream; look 4 low and wide"""
-    r, h, F, c, tip = k.each([(.55, .95, 34, ("#c8243a", "#d83a48"), "#f0a0a8"), (.65, 1.25, 40, ("#e87a54", "#f0906a"), "#f0d08a"), (.5, .85, 30, ("#e8c44a", "#f0d46a"), "#f0a83a"), (.55, 1.0, 34, ("#e094a0", "#e8a8b0"), "#f0e4cc"), (.75, .45, 36, ("#c8243a", "#b81c30"), "#e88a8a")])
+    r, h, F, c, tip = k.each([(.55, .95, 34, ("#c8243a", "#d83a48"), "#f0a0a8"), (.65, 1.25, 33, ("#e87a54", "#f0906a"), "#f0d08a"), (.5, .85, 30, ("#e8c44a", "#f0d46a"), "#f0a83a"), (.55, 1.0, 34, ("#e094a0", "#e8a8b0"), "#f0e4cc"), (.75, .45, 36, ("#c8243a", "#b81c30"), "#e88a8a")])
     g = np.random.default_rng((k.seed, 1))
     d, f = mound(k, r, h, "grevillea", 2, "#eef0dc", "#707c58", .78, 1.4, up=.7, out=.65, share=.60)
     q = np.flatnonzero(d[:, 2] > .02)
@@ -547,7 +547,7 @@ def lantana(k):
         y = np.cross(e, x)
         for m, z, l, c in ((5, .0065, .006, a), (10, .0135, .001, b)):
             t = np.arange(m) / m * TAU
-            blooms(k, p + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * z + e * l, np.tile(e, (m, 1)) + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * .5, .0062, 4, (c,), cup=.05, wide=1.1, seed=20 + i, share=.3)
+            blooms(k, p + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * z + e * l, np.tile(e, (m, 1)) + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * .5, .0062, 4, (c,), cup=.05, wide=1.1, seed=20 + i, share=.2)
 
 
 @kind("nandina", 5, YARD | {"tree_bed": 2, "restaurant": .6}, "shrub", scale=(.85, 1.2), budget=8000, grown=True)

@@ -50,7 +50,7 @@ def cistern_ring(k):
             p, h, w = out(RING + row * .108, a), g.uniform(.0050, .0085), RING * A / q - .010
             tone = lin(c) * g.uniform(.45, .85) * g.uniform(.94, 1.06, 3)
             with k.at(p[0], p[1], 0, rx=g.normal(0, .25), ry=g.normal(0, .25), rz=math.degrees(a)):
-                k.box((0, 0, h / 2), (w * g.uniform(.94, 1.0), .205, h), Mat("terracotta", c, .9, wear=0, dirt=.7, var=.06).but(tint=tone), .003 if not k.lod else 0)
+                k.box((0, 0, h / 2), (w * g.uniform(.94, 1.0), .205, h), Mat("terracotta", c, .9, wear=0, dirt=.3, var=.06).but(tint=tone), .003 if not k.lod else 0)
     if n == 3:                                                                             # somebody has dug here
         x = np.linspace(0, TAU, 15)[:-1]
         k.prism(np.column_stack([.20 + .23 * np.cos(x) * g.uniform(.85, 1.1, 14), .02 + .26 * np.sin(x) * g.uniform(.85, 1.1, 14)]), .002, .0105, Mat("rubber", "#2b2b2c", .95, wear=0, dirt=.5), .003)
