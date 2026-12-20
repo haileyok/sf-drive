@@ -107,6 +107,10 @@ def pack(names):
         r = lambda v: [round(float(x), 3) for x in v]
         cat[name] = {"pack": pk, "looks": meta["looks"], "size": r(hi - lo), "min": r(lo), "max": r(hi), "lods": [round(sum(l) / len(l)) for l in lods],
                      "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"] or any(k.split(".")[2] == "glow" for k in z.files if k != "meta"), "back": meta["back"], "scale": meta["scale"], "half": half} | ({"mount": meta["mount"]} if meta.get("mount") else {})
+        if meta.get("fits"):
+            cat[name]["fits"] = {i: {"for": [v for v in f if v is not True]} | ({"own": 1} if True in f else {}) for i, f in meta["fits"].items()}
+        if meta.get("plain"):       # what is painted on a wall has looks of very different sizes: [left, bottom, right, top] of each
+            cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [z[f"{i}.0.item.position"]]]
     for pk, meshes in packs.items():
         sfm.write(OUT / f"lib/{pk}.sfm", meshes)
         print(f"lib/{pk}.sfm", len(meshes), "meshes", round((OUT / f"lib/{pk}.sfm").stat().st_size / 1e6, 1), "MB")

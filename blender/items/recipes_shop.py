@@ -62,8 +62,15 @@ def coffee_cup(k):
             paper_cup(k, "cup_3", sleeve=True)
 
 
-@kind("sandwich_board", 4, {"sidewalk_shop": 9, "cafe": 4, "market": 1}, "shop front")
+BOARDS = [(("LUNCH", "soup + half", "$11"), (3,)), (("Happy Hour", "4 to 6", "every day"), (8,)), (("WASH & FOLD", "$1.85 / lb", "back by 5"), (4,)), (("OPENING", "tonight 6 to 9", "free wine"), (6,)), (("SALE", "all coats", "30% off"), (1,)),
+          (("COLD DRINKS", "ice · stamps", "phone cards"), (7,)), (("Oat milk", "is on us", "today"), (2,)), (("NEW IN", "come & look", "no pressure"), (0, 1)), (("WALK-INS", "welcome", "cuts from $28"), (5,)), (("We buy", "used records", "fair prices"), (9,)),
+          (("Dumplings", "steamed or", "pan-fried"), (3,)), (("YES", "WE ARE", "OPEN"), (0, 1, 3, 4, 5, 6, 7, 9))]
+
+
+@kind("sandwich_board", 4 + len(BOARDS), {"sidewalk_shop": 9, "cafe": 4, "market": 1}, "shop front", fits={0: (2,), 1: (), 2: (5,), 3: (9,)} | {4 + i: f for i, (_, f) in enumerate(BOARDS)})
 def sandwich_board(k):
+    if k.n >= 4:
+        return lettered_board(k, BOARDS[k.n - 4][0])
     W, H, ang = k.each([(.62, .98, 13), (.6, .95, 15), (.64, 1.02, 12), (.62, .98, 14)])
     lab = k.each([(0, 1), (2, 2), (3, 3), (5, 5)])
     m = [Mat("wood_finish", "#6e4527", .5, wear=.7, dirt=.4), Mat("plastic_grain", "#e4e2dc", .45, wear=.4, dirt=.6), Mat("steel", "#9a9c9d", .4, wear=.3, dirt=.4), Mat("wood", "#a98a5e", .7, wear=.6, dirt=.5)][k.n]
@@ -98,6 +105,36 @@ def sandwich_board(k):
         with k.at(.02, 0, .0, rz=14):
             with k.warp(lump(.02, .12, 4)):
                 k.pillow((0, 0, .05), (.42, .2, .1), Mat("canvas", "#c9782c", .9, dirt=.7, wear=.3), .045, (8, 5, 1), puff=.012)
+
+
+def lettered_board(k, text):
+    """an easel board with painted words: slate, white or coloured, in a wooden or a steel frame"""
+    W, H, ang, b = k.u(.54, .66), k.u(.88, 1.06), k.u(11, 15), .032
+    bg, fg, hi = k.each([("#23262a", "#f3f0e6", "#f2c94c"), ("#efece3", "#1c1d20", "#b8281c"), ("#1f3b33", "#f0e6c8", "#f3f0e6"), ("#23262a", "#f3f0e6", "#e88aa0"), ("#b8281c", "#fbf3e2", "#fbf3e2"), ("#efece3", "#1f3f7a", "#1f3f7a"), ("#23262a", "#f3f0e6", "#8ed0c0"), ("#e9c23c", "#1c1d20", "#1c1d20")])
+    f = k.each(["PermanentMarker", "ArchivoBlack", "CaveatBrush", "Oswald", "Shrikhand"])
+    wood = k.n % 3 != 1
+    m = Mat("wood_finish", k.pick("#6e4527 #8a6238 #3f2a1c"), .5, wear=.7, dirt=.4) if wood else Mat("steel", "#8f9294", .4, wear=.3, dirt=.4)
+    y0 = math.sin(math.radians(ang)) * H + .012
+    for s in (0, 1):
+        with k.at(rz=180 * s):
+            with k.at(0, -y0, 0, rx=-ang, rz=k.u(-1.2, 1.2)):
+                for x in (-1, 1):
+                    k.box((x * (W - b) / 2, 0, H / 2), (b, .024, H), m, .003, grain=2)
+                for z in (b / 2 + .06, H - b / 2):
+                    k.box((0, 0, z), (W - 2 * b, .022, b), m, .003, grain=0)
+                k.box((0, .002, H / 2 + .03), (W - 2 * b + .006, .008, H - .12), Mat("paint", bg, .6, wear=.25, dirt=.45), 0)
+                h = H - .2
+                with k.at(0, -.0022, .11 + h / 2, rx=90):
+                    ink = lambda c: Mat("paper", c, .8, wear=0, dirt=.2, var=.02)  # noqa: E731
+                    k.letters(text[0], f, .115, .0008, ink(hi), y=h * .33, width=W * .76)
+                    k.letters(text[1], f if k.n % 2 else "CaveatBrush", .08, .0008, ink(fg), y=0.0, width=W * .74)
+                    k.letters(text[2], f, .1, .0008, ink(fg if k.n % 2 else hi), y=-h * .31, width=W * .74)
+    for x in (-1, 1):
+        k.box((x * (W / 2 - .09), 0, H * math.cos(math.radians(ang)) - .012), (.04, .05, .006), Mat("steel", "#a5a6a4", .4, wear=.6), .001, detail=True)
+        yy = y0 * (1 - .32)
+        z = .32 * H * .97
+        k.tube(spline([(x * (W / 2 - .02), -yy, z), (x * (W / 2 - .02), 0, z - .04), (x * (W / 2 - .02), yy, z)], 4), .003, Mat("steel", "#9a9c9d", .4), 5)
+        k.touch((x * W / 2, -y0, 0), .16, .9)
 
 
 @kind("folding_chair", 4, {"sidewalk_shop": 3, "cafe": 2, "kerb_bulk": 2, "yard": 1, "stoop": 1}, "furniture")
