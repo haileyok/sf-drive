@@ -103,7 +103,7 @@ def main():
     put(WORK / "aerial_big.jpg", big, quality=90, subsampling=0)
     OUT.mkdir(parents=True, exist_ok=True)
     # 0.6 m would take four times the GPU memory (140 MB)
-    put(OUT / "aerial.jpg", big.resize((AERIAL, AERIAL), Image.LANCZOS), quality=88, subsampling=2, progressive=True)
+    put(OUT / "aerial.jpg", big.resize((AERIAL, AERIAL), Image.LANCZOS), quality=78, subsampling=2, progressive=True)
     print("aerial.jpg", (OUT / "aerial.jpg").stat().st_size / 1e6, "MB", file=sys.stderr)
 
 

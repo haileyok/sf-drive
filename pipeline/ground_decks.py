@@ -53,14 +53,32 @@ def footprint():
 # ---- pieces ----------------------------------------------------------------------------------------------------------
 
 def pieces(d, g):
-    """[(k0, i0, mask, height with NaN where hidden)]"""
+    """[(k0, i0, mask, height with NaN where hidden[, it is a street])]"""
     import ground_levels as gl
 
+    under = []
+    for b in pickle.loads((WORK / "ground_under.pkl").read_bytes()):
+        q, y, (w0, w1) = b["p"][:b["last"] + 1], b["y"][:b["last"] + 1], b["w"]
+        u = np.gradient(q, axis=0)
+        u /= np.maximum(np.hypot(*u.T), 1e-6)[:, None]
+        s = np.column_stack([-u[:, 1], u[:, 0]])
+        area = shapely.Polygon(np.concatenate([q - s * w0, (q + s * w1)[::-1]])).buffer(0)
+        x0, z0, x1, z1 = area.bounds
+        i0, k0, i1, k1 = int(x0 - X0) - 12, int(z0 - Z0) - 12, int(x1 - X0) + 14, int(z1 - Z0) + 14
+        zz, xx = np.mgrid[k0:k1, i0:i1]
+        c = np.column_stack([xx.ravel() + X0, zz.ravel() + Z0]).astype(float)
+        near = np.argmin(((c[:, None] - q[None]) ** 2).sum(-1), 1)
+        hh = y[near].reshape(zz.shape)
+        own = np.isfinite(d[k0:k1, i0:i1]) & (np.abs(d[k0:k1, i0:i1] - hh) < 0.8) & shapely.contains_xy(area.buffer(4), *c.T).reshape(zz.shape)      # what is seen of it
+        mk = shapely.contains_xy(area, *c.T).reshape(zz.shape)
+        under.append((k0, i0, mk, np.where(mk, hh, np.nan), own))
     m = np.isfinite(d)
     m = binary_closing(m, np.ones((3, 3))) & (rasterize([gl.zones_union().buffer(4)]) == 0)
     _, idx = distance_transform_edt(~np.isfinite(d), return_indices=True)
     h = np.where(m, d[tuple(idx)], np.nan)
     m &= h - g > 0.12
+    for k0, i0, mk, _, own in under:
+        m[k0:k0 + mk.shape[0], i0:i0 + mk.shape[1]] &= ~own
     # two roadways side by side, one higher than the other: they stay apart up to where they meet. Not where one passes under the other: there's
     # little enough to be seen of it
     lo, hi = minimum_filter(np.where(m, h, 1e9), 3), maximum_filter(np.where(m, h, -1e9), 3)
@@ -135,7 +153,7 @@ def pieces(d, g):
     for l in np.unique(lb):
         groups[root(l)].append(l)
         hull[root(l)] += hulls.get(l, [])
-    out = []
+    out = [(*u[:4], True) for u in under]
     order = np.argsort(lb, kind="stable")
     st = {l: (s, e) for l, s, e in zip(*np.unique(lb[order], return_index=True), np.append(np.unique(lb[order], return_index=True)[1][1:], len(lb)))}
     for r, ls in groups.items():
@@ -148,7 +166,7 @@ def pieces(d, g):
             zz, xx = np.mgrid[k0:k1, i0:i1]
             mk |= shapely.contains_xy(q, xx.ravel(), zz.ravel()).reshape(mk.shape)
         out.append((k0, i0, mk, hh))
-    print(f"{len(out)} decks, {joined} joined below another one")
+    print(f"{len(out)} decks, {joined} joined below another one, {len(under)} whole bridges of streets below freeways")
     return out
 
 
@@ -164,8 +182,10 @@ def straighten(r, sigma=5.0, step=1.0, most=0.45):
 
 
 class Piece:
-    def __init__(self, k0, i0, mk, hh):
+    def __init__(self, k0, i0, mk, hh, street=False):
         import contourpy
+
+        self.street = street                                  # a street's bridge, whatever runs above it
 
         self.org = np.array([i0 + X0, k0 + Z0], float)
         ok = np.isfinite(hh)
@@ -378,9 +398,9 @@ def build():
         poly = pc.poly
         w = 2 * poly.area / poly.length
         road = wt.query(poly, predicate="intersects")
-        fw = len(road) > 0
+        fw = len(road) > 0 and not pc.street
         lines = shapely.unary_union([ways[i].intersection(poly.buffer(3)) for i in road]) if fw else None
-        depth, over, slab = (DEPTH, min(OVER, 0.28 * w), SLAB) if fw else (0.55, min(0.3, 0.2 * w), 0.25)
+        depth, over, slab = (DEPTH, min(OVER, 0.28 * w), SLAB) if fw else (1.1 if pc.street else 0.55, min(0.3, 0.2 * w), 0.25)
         # open ends: the edge runs across the road, or the next surface is right there
         ends = []
         for r in [poly.exterior] + list(poly.interiors):
@@ -390,7 +410,7 @@ def build():
             ln = np.maximum(np.hypot(*e.T), 1e-9)
             y = pc.y(m)
             out = m + np.column_stack([e[:, 1], -e[:, 0]]) / ln[:, None] * (1.8 if r.is_ccw else -1.8)
-            meet = np.abs(ground(out) - y) < 0.5
+            meet = np.abs(ground(out) - y) < (0.9 if pc.street else 0.5)
             other = np.zeros(len(m), bool)
             i, j = pt.query(shapely.points(out), predicate="intersects")
             for q, o in zip(i, j):

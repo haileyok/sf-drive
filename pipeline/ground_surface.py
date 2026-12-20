@@ -452,10 +452,11 @@ def ease(H):
 
 def meet_decks(H, back=12):
     """The fit pulls a street down just before its bridge, because the ground below the bridge is so near: from `back` m before the deck on, the
-    street goes straight to where the deck begins."""
+    street goes straight to where the deck begins. Where a bridge is hidden by a freeway above it, the street behind is raised to its end."""
     import shapely
 
     import ground_levels as gl
+    import ground_under
     from ground_osm import load
 
     deck = np.load(WORK / "deck.npy", mmap_mode="r")
@@ -474,6 +475,8 @@ def meet_decks(H, back=12):
         """Streets that cross this one at least 2.5 m lower."""
         l, got = shapely.LineString(p), []
         for j in tree.query(l, predicate="dwithin", distance=width):
+            if ways[j][1].get("bridge", "no") != "no":
+                continue
             c = shapely.get_coordinates(shapely.segmentize(lines[j].intersection(l.buffer(width)), 1.0))
             if len(c) < 2:
                 continue
@@ -503,6 +506,15 @@ def meet_decks(H, back=12):
         return line[1:]
 
     out, n = H.copy(), 0
+    hidden = ground_under.bridges(deck, H)
+    put(WORK / "ground_under.pkl", hidden)
+    for b in hidden:
+        k = max(b["last"] - 2, 0)
+        q, want, width = b["p"][k:][::-1], b["y"][k:][::-1].copy(), float(b["w"].max()) + 1
+        want[-2:] -= 0.3
+        lift(out, H, q, want, width, spare=below(q, want, width))
+        print(f"{b['name']}: {b['last']} m of bridge below another one, the street behind it raised by at most {float((want - H[cell(q)])[:-2].max(initial=0)):.1f} m")
+    H = out.copy()
     for i, (c, t) in enumerate(ways):
         q = shapely.get_coordinates(shapely.segmentize(shapely.LineString(c), 2.0))
         if not np.isfinite(np.asarray(deck)[cell(q)]).any():

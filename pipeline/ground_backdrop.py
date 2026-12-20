@@ -255,7 +255,7 @@ def main():
     k = {a: sum(len(m["index"]) for m in meshes if m["name"].startswith(a)) for a in ("terrain", "sea")}
     print(f"backdrop.sfm {f.stat().st_size / 1e6:.1f} MB, {k} triangles in {len(meshes)} meshes, land {(ar[ar > 1e-6][~wet].sum() / 2) / 1e6:.0f} km2")
     im = texture()
-    put(OUT / "backdrop.jpg", im, quality=86, subsampling=2, progressive=True)
+    put(OUT / "backdrop.jpg", im, quality=78, subsampling=2, progressive=True)
     print(f"backdrop.jpg {(OUT / 'backdrop.jpg').stat().st_size / 1e6:.1f} MB")
 
 
