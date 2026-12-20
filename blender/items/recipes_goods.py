@@ -316,10 +316,55 @@ def soda_stack(k):
 
 
 # ------------------------------------------------------------------ bar
+GAME = {"r": "#e8402c", "y": "#f0c83c", "w": "#f2efe4", "b": "#3a7ad8", "g": "#4ab050", "o": "#f08a3a", "p": "#a05ad0", "n": "#1f2f6a", "d": "#4a4f5a", "c": "#5fc8d8"}
+CRAB = ("rr      rr", "r r    r r", "rr      rr", " r wrrw r ", " rrrrrrrr ", "  rrrrrr  ", " r r  r r ")
+
+
+def game(g):
+    """32 by 24 dots of a game that never was"""
+    G = [[" "] * 32 for _ in range(24)]
+
+    def put(x, z, rows, c=None):
+        for j, row in enumerate(rows):
+            for i, q in enumerate(row):
+                if q != " " and 0 <= x + i < 32 and 0 <= z + j < 24:
+                    G[z + j][x + i] = c or q
+    put(1, 0, ["w www w ww", ], None), put(24, 0, ["y yy yy"])                          # points
+    if g == 0:  # a ferry under the moon
+        for i in range(14):
+            put((i * 11 + 3) % 32, 2 + i * 5 % 11, ["w"])
+        put(22, 3, [" www ", "wwwww", "wwwww", "wwwww", " www "])
+        put(0, 17, ["b" * 32, "n" * 32, "bbnnbbbnnnbbbbnnbbbnnnbbbbnnbbbb", "n" * 32, "nnnbbnnnnnbbbnnnnnnbbnnnnbbnnnnn"])
+        put(6, 12, ["    rr   ", "  wwwwww ", "  wbwbww ", "ooooooooo", " ooooooo "])
+    elif g == 1:  # tacos come down
+        for i, (x, z) in enumerate(((3, 3), (12, 5), (22, 3), (7, 10), (17, 11), (26, 9))):
+            put(x, z, [" ggg ", "yyyyy", "yyyyy"] if i % 3 else [" rgr ", "yyyyy", "yyyyy"])
+        put(13, 18, [" www ", " www ", "  o  ", "bbbbb", " b b "]), put(0, 23, ["o" * 32])
+    elif g == 2:  # a road into the fog
+        for z in range(10, 24):
+            w = 2 + (z - 10) * 1.05
+            put(0, z, ["g" * 32 if z % 4 < 2 else " " * 32]), put(int(16 - w), z, ["d" * int(2 * w)]), put(15, z, ["ww"] if z % 4 < 2 else [])
+        for z in (5, 7, 8, 9):
+            put(z % 3 * 2, z, ["c" * (26 - z % 4 * 3)])
+        put(12, 18, [" rrrr ", "rccccr", "rrrrrr", "d    d"])
+    elif g == 3:  # crabs
+        for i in range(3):
+            put(1 + i * 11, 3, CRAB, None if i == 1 else "o")
+        put(6, 12, CRAB, "p"), put(18, 12, CRAB, "p"), put(15, 20, [" w ", "www", "www"]), put(16, 16, ["y", "y"]), put(0, 23, ["y" * 32])
+    else:  # down the hill
+        for x in range(32):
+            for z in range(int(8 + x * .42), 24):
+                G[z][x] = "d" if z < 11 + x * .42 else "g"
+        for x, c in ((2, "p"), (9, "y"), (16, "c")):
+            put(x, int(3 + x * .42), [" ccc "] * 0 + ["  w  ", " www ", "wwwww", "wbwbw", "wwwww", "wbwbw"], None), put(x + 1, int(5 + x * .42), [c * 3])
+        put(22, 12, ["  w ", " rr ", "rr r", " b  ", "b b ", "yyyy"])
+    return G
+
+
 @kind("arcade_cabinet", 5, WIN | {"cafe_inside": 1}, "game", scale=(1, 1), budget=6500, coarse=520, lit=True)
 def arcade_cabinet(k):
     """an old game that still takes quarters; all games are invented"""
-    name, c, a, g = k.each([("MOON FERRY", "#1f2a4a", "#e0b43c", 0), ("TACO PANIC", "#c8432c", "#f2d9a0", 1), ("FOG RUNNER", "#26282b", "#5fb8c8", 2), ("CRAB LORD", "#5a2f6a", "#f08a4a", 3), ("HILL BOMB", "#2f6a4a", "#f2e6c0", 0)])
+    name, c, a, g = k.each([("MOON FERRY", "#1f2a4a", "#e0b43c", 0), ("TACO PANIC", "#c8432c", "#f2d9a0", 1), ("FOG RUNNER", "#26282b", "#5fb8c8", 2), ("CRAB LORD", "#5a2f6a", "#f08a4a", 3), ("HILL BOMB", "#2f6a4a", "#f2e6c0", 4)])
     side = [(-.30, 0), (.36, 0), (.36, 1.74), (-.22, 1.76), (-.26, 1.55), (-.12, 1.47), (-.02, 1.08), (-.32, .97), (-.33, .86), (-.24, .78), (-.24, .10), (-.30, .08)]
     W = .66
     body = Mat("paint", c, .4, wear=.25, dirt=.2)
@@ -333,7 +378,17 @@ def arcade_cabinet(k):
     k.box((0, -.243, 1.655), (W - .035, .012, .17), Mat("plastic", lin(a) * .55, .3, wear=0, dirt=0, glow=True), .003), words(k, name, "ArchivoBlack", .075, c, 0, -.2495, 1.655, W * .84)
     with k.at(0, -.075, 1.27, rx=-14.5):
         k.box((0, .03, 0), (W - .03, .04, .44), BLACK, .003)
-        k.decal(f"screen_{g}", (0, .0065, 0), (0, -1, 0), w=.50, h=.37, flat=True, mat=Mat(label=f"screen_{g}", rough=.1, wear=0, dirt=.02, glow=True))
+        k.box((0, .009, 0), (.52, .004, .39), Mat("ceramic", "#0a0c14", .08, wear=0, dirt=.02), 0)
+        G, px = game(g), .50 / 32
+        for z in range(24):                                                            # the picture: runs of one colour
+            x = 0
+            while x < 32:
+                e = x + 1
+                while e < 32 and G[z][e] == G[z][x]:
+                    e += 1
+                if G[z][x] != " ":
+                    k.box(((x + e) / 2 * px - .25, .0062, .1875 - (z + .5) * px), ((e - x) * px, .002, px), Mat("plastic", lin(GAME[G[z][x]]) * .55, .2, wear=0, dirt=0, glow=True), 0)
+                x = e
     with k.at(0, -.17, 1.030, rx=20):
         k.box((0, 0, 0), (W - .03, .31, .02), BLACK, .003)
         for s in (-1, 1):

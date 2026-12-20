@@ -51,6 +51,11 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 | coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
 | far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280 |
 
+Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
+loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
+Each square says how far away it is still worth drawing (docks and moored boats 2.4 km). `own=2` in a recipe: the far form is made by the recipe itself, too (`k.lod == 2`), instead of being thinned.
+A vertex can say up to 16 m of texture, so `itemkit.add` squeezes the texture of what is longer than 11 m.
+
 What would be under 3 pixels isn't drawn (`seen()` in `itemBuild.ts`; what lies flat counts for an eighth of its length). `itemkit._crush` makes `l1` and `l2` out of the
 recipe: of the leaves a part goes and the others grow by what is lost, faces that nobody can see go, pieces that come in rows (louvres, pickets) get fewer and thicker,
 all small pieces of a kind go together, and what is still too heavy (crates of wire) melts. `build.py` prints a line `THIN` for plants that lose too many leaves. Look at the
@@ -111,19 +116,26 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 **Kinds that hang from a ceiling**: `pendant_lamps`, `paper_lanterns` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
 ### Who puts what where
-- `pipeline/items_fixtures.py` (`src/buildings/dev/fixtures.ts`): walls and roofs, on the houses as they are drawn. Kinds that came later draw from random numbers of their own at the
+- `pipeline/items_fixtures.py` (`src/buildings/dev/fixtures.ts`): walls and roofs, on the houses as they are drawn. Nothing hangs on a sign board. Kinds that came later draw from random numbers of their own at the
   end of `wall()`, so that what was there stays.
 - `pipeline/items_place.py`: house fronts, shops, front yards, trees, kerb lids, litter; it calls `items_sites.py` first: building sites, street works, alleys, parking lots, parks, waterfront,
   rear yards. Try things with `items_place.py --out <folder> --near=x,z,r` and look at them with the game reading that folder.
 - Street works and the boxes of builders stand only in stretches of the parking lane where no car stands, no garage opens and no hydrant or bus stop needs the kerb. Scaffolds only on fronts
   without bays, on level ground.
 - Nothing stands in a doorway, on its steps or in front of a garage (`WORK/doors.json`). No kind twice within 30 m if the place has others, except what comes in numbers (`OFTEN`), and no
-  look twice within 30 m if the kind has others.
+  look twice within 30 m if the kind has others. `ALONE` names kinds that are rare in the whole city, with the metres to the next one (street pianos: 900).
 - `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
-  supermarkets, petrol stations (under the roofs that are there), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+  supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+- `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
+  building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
+  ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
+  0.15 in the core and where the backdrop's mesh has it beyond; origin of everything that floats: y = 0 is the water, the bow is the front.
+- `vendors()` in items_sites.py: people who sell things from a blanket or a rack on wide pavements of a few streets (`VENDORS`). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
+- Fire escapes (`fire_escape`): `escapes()` in fixtures.ts finds the decks in the mesh of a house by their front edge. Origin of the things for the rail (`recipes_escape.py`) = the top of the rail, which runs
+  along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
-  at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
+  at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. A front that lies inside the room of another shop gets nothing (`behind()`). Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
   the game gives them the light of that room, by day and at night, and shows them only in the fine and coarse form, because beyond 27 m the panes are pictures.
 
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner

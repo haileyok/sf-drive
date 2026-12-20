@@ -12,6 +12,7 @@ import shapely
 
 import items_courts
 import items_ground
+import items_over
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
 from streets_base import ground as on_ground
@@ -248,7 +249,9 @@ def sites(P, near, houses, walk):
             continue
         x0, z0, x1, z1 = room.bounds
         A = room.area
-        want = ["mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
+        if t["landuse"] == "construction":
+            items_over.frames(P, room, key)
+        want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
                 "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder"]
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
@@ -447,6 +450,29 @@ def flower_stands(P, near, fronts):
     return k
 
 
+# where people sell on the sidewalk: x0, z0, x1, z1, how many shop fronts of a hundred have somebody before them, what they have
+VENDORS = ((-420, -2300, 60, -1250, 13, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets"), (300, 350, 900, 900, 6, "vendor_blanket"), (-2560, -1006, -1850, -500, 5, "print_rack vendor_blanket"),
+           (1500, 1700, 2200, 2300, 7, "print_rack"), (650, 1300, 950, 2100, 6, "vendor_blanket print_rack"), (100, 2200, 700, 2560, 6, "print_rack"))
+
+
+def vendors(P, fronts):
+    """At the kerb side of a wide sidewalk before shops, open to who walks by."""
+    n = 0
+    for b, k, a, u, nn, L, ya, yb, d, drive in fronts:
+        if b["use"] not in ("mixed", "retail", "commercial") or not 3.0 < d < 7.5 or L < 4 or drive:
+            continue
+        c = a + u * L * (.3 + .4 * rnd("vx", *k))
+        for x0, z0, x1, z1, many, kinds in VENDORS:
+            if x0 < c[0] < x1 and z0 < c[1] < z1 and rnd("vendor", *k) * 100 < many:
+                kind = kinds.split()[int(rnd("vk", *k) * len(kinds.split()))]
+                S = Scene(P, c + nn * (d - 1.15), -nn, ("vendor", *k), "market")
+                if kind in P.cat and S.put(kind, 0, 0, jitter=.05):
+                    n += 1
+                    S.put("milk_crate" if rnd("vc", *k) < .6 else "folding_chair", 1.5, -.1)
+                break
+    return n
+
+
 def markets(P, near, houses):
     """The farmers' markets: two rows of tents that face each other, at the squares that have one and now and then on a car park."""
     _, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
@@ -613,7 +639,7 @@ def rear_yards(P, near, backs, behind):
     return n
 
 
-def run(P, near, fronts, polys, backs, rooms):
+def run(P, near, fronts, polys, backs, rooms, trees):
     """fronts: [(building, key, a, u, n, L, ya, yb, d, has a garage)], polys: footprints, backs: rear walls (rears())."""
     tree = shapely.STRtree(polys)
     houses = lambda g: [polys[i] for i in tree.query(g, predicate="intersects")]  # noqa: E731
@@ -640,7 +666,10 @@ def run(P, near, fronts, polys, backs, rooms):
     done["works"] = street_works(P, runs)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
+    done["vendors"] = vendors(P, fronts)
     done["quays"] = quays(P, near)
+    done["over"] = items_over.garlands(P, near, fronts, trees)
+    done["water"] = items_over.water(P, near)
     done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))
 
     def wall(p, t, side):
