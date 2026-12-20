@@ -101,7 +101,7 @@ def main():
         need(set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
     want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
-    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm")}
+    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm") if f.name != "far.l2.sfm" and not f.name.startswith("near_")}      # those are bundle.py's
     need(want == set(have), "small files missing or left over:", sorted(want ^ set(have))[:8])
     looks = sum(c["looks"] for c in cat.values())
     print(f"{len(cat)} kinds, {looks} looks, triangles on average {tris[0] / looks:.0f} fine, {tris[1] / looks:.0f} coarse, {tris[2] / looks:.0f} far, lib {sum(have.values()) / 1e6:.1f} MB in {len(have)} files (packs {vol / 1e6:.1f} MB)")
