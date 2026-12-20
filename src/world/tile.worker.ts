@@ -96,7 +96,7 @@ export type TileRequest =
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
   | ({ id: number } & ItemRequest)
-  | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean };
+  | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean; wide: number };
 
 type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
@@ -202,18 +202,25 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
       out.push(x + q.tile[0], y1 + dy * t, z + q.tile[1], rim[e + 6], rim[e + 7], h(s, w, k * 3 + 6) * 0.999 + 4);
     }
   }
-  // by plots, and in each by their number, which decides how far off a tuft is still drawn; as x, y, z, number, slope x, slope z
-  const P = q.plots, many = out.length / 6, plot = (o: number) => (q.split && out[o + 5] >= 4 ? P * P : 0) + Math.min(P - 1, Math.floor(((out[o + 2] - q.tile[1] - z0) / size) * P)) * P + Math.min(P - 1, Math.floor(((out[o] - q.tile[0] - x0) / size) * P));
-  const keys = Float64Array.from({ length: many }, (_, k) => plot(k * 6) * 2 + (out[k * 6 + 5] % 2)), rows = Array.from({ length: many }, (_, k) => k).sort((a, b) => keys[a] - keys[b]);
-  const sorted = new Float32Array(out.length), table = new Float32Array(P * P * (q.split ? 8 : 4));            // for each plot (those of the edges after all others): first tuft, how many, lowest and highest
+  // by plots, and in each by their number, which decides how far off a tuft is still drawn; as x, y, z, number, slope x, slope z.
+  // `wide`: those with a number below it once more, by squares of 2 x 2 plots, for where the lawn is far
+  const P = q.plots, H = q.wide ? P / 2 : 0, fine = P * P * (q.split ? 2 : 1), many = out.length / 6, table = new Float32Array((fine + H * H) * 4), keys: number[] = [];   // for each plot (those of the edges after all others): first tuft, how many, lowest and highest
+  const square = (o: number, n: number) => Math.min(n - 1, Math.floor(((out[o + 2] - q.tile[1] - z0) / size) * n)) * n + Math.min(n - 1, Math.floor(((out[o] - q.tile[0] - x0) / size) * n));
+  const key = (plot: number, u: number, k: number) => keys.push((plot * 1048576 + Math.floor(u * 1048575)) * 131072 + k);
+  for (let k = 0; k < many; k++) {
+    const o = k * 6, u = out[o + 5] % 2;
+    key((q.split && out[o + 5] >= 4 ? P * P : 0) + square(o, P), u, k);
+    if (u < q.wide) key(fine + square(o, H), u, k);
+  }
+  const rows = Float64Array.from(keys).sort(), sorted = new Float32Array(rows.length * 6);
   for (let k = 0; k < table.length / 4; k++) { table[k * 4 + 2] = Infinity; table[k * 4 + 3] = -Infinity; }
-  for (const [k, r] of rows.entries()) {
-    const o = r * 6, t = plot(o) * 4, y = out[o + 1];
-    sorted.set([out[o], y, out[o + 2], out[o + 5], out[o + 3], out[o + 4]], k * 6);
+  for (let k = 0; k < rows.length; k++) {
+    const o = (rows[k] % 131072) * 6, t = Math.floor(rows[k] / 137438953472) * 4, y = out[o + 1], s = k * 6;
+    sorted[s] = out[o]; sorted[s + 1] = y; sorted[s + 2] = out[o + 2]; sorted[s + 3] = out[o + 5]; sorted[s + 4] = out[o + 3]; sorted[s + 5] = out[o + 4];
     if (!table[t + 1]++) table[t] = k;
     table[t + 2] = Math.min(table[t + 2], y); table[t + 3] = Math.max(table[t + 3], y);
   }
-  return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
+  return [{ name: "tufts", material: "grass", vertexCount: rows.length, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
 }
 
 async function run(q: TileRequest): Promise<MeshData[]> {

@@ -111,8 +111,8 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
   the paving and 5 cm back from it; where it goes back there is a strip of `dirt`. Park paths run out to the sidewalk with rounded corners.
 - Blades of grass and leaves of ivy (`src/world/scatter.ts`; `grass.ts`, `ivy.ts`): the tile worker spreads them per cell of 16 m, sorted into plots and
-  by a number of their own; the buffer of a cell (24 bytes a plant) is written once. Each picture draws only the plots it sees, with the first n plants, n by
-  distance; turning, size and growth are computed in the vertex shader. Rows along edges carry `4 + number` and the way out instead of the slope.
+  by a number of their own; the buffer of a cell (24 bytes a plant) is written once. Drawn are only the plots in sight (asked again when the eye has moved 0.7 m or
+  turned three degrees; from some distance on 2 x 2 plots at once), with the first n plants, n by distance; turning, size and growth are computed in the vertex shader. Rows along edges carry `4 + number` and the way out instead of the slope.
 - Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
   behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. No wall is planned higher than 1.25 m: above it comes a second
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
