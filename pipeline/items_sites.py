@@ -13,6 +13,7 @@ import shapely
 import items_courts
 import items_ground
 import items_over
+import items_wheels
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
 from streets_base import ground as on_ground
@@ -128,8 +129,8 @@ def street_works(P, runs):
         if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
             put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
         a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
-        fence = S.some("water_barrier orange_net barricade traffic_drum", 1)
-        step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4}[fence]
+        fence = S.some("water_barrier orange_net barricade traffic_drum k_rail", 1)
+        step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4, "k_rail": 3.05}[fence]
         for i in range(int((b - a) / step)):
             put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
         kind = rnd("kd", *key)
@@ -252,7 +253,8 @@ def sites(P, near, houses, walk):
         if t["landuse"] == "construction":
             items_over.frames(P, room, key)
         want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
-                "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder"]
+                "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
+                "scissor_lift", "boom_lift", "forklift", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
         want = want * (1 if A < 2500 else 2 if A < 9000 else 4)
@@ -664,6 +666,8 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["parklets"] = parklets(P, near, runs, rooms)
     runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
     done["works"] = street_works(P, runs)
+    runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
+    done["wheels"] = items_wheels.kerb(P, runs, rooms)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)
@@ -699,6 +703,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["petrol"] = items_courts.stations(P, near)
     done["carts"] = items_courts.carts(P, near)
     done["bays"] = items_courts.bays(P, near)
+    done["on bays"] = items_wheels.lots(P, near)
     done["lots"] = lots(P, near, houses)
     done["parks"] = parks(P, near, lambda p: on("grass", p), lambda p: on("water", p, 22))
 

@@ -46,6 +46,28 @@ KINDS, USED = {}, {}
 TAU = 2 * math.pi
 
 
+# Kinds that grow: so many further looks, made by the same recipe with other random numbers and in other proportions (`build`). The first ones stay as they are.
+# With a minus sign: kinds that must keep their size, because they are set end to end or stand in a box.
+AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_patch": 6, "ground_cover": 8, "agave": 4, "lavender_bush": 4, "flower_spikes": 5, "rose_bush": 5, "fern_clump": 5, "elephant_ear": 3,
+         "calathea_clump": 3, "hydrangea": 4, "canna": 3, "cordyline": 3, "calla_lily": 4, "shrub_round": 6, "grass_clump": 5, "agapanthus": 5, "flax": 3, "dandelions": 4, "dock_weeds": 5, "sourgrass": 4, "trash_bags": 4,
+         "hedge_low": -4, "hedge_mid": -4, "hedge_tall": -3, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
+         "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4}
+# Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
+FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "dryer_bank": -4, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
+        "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
+        "mannequin": 6, "dress_form": 4, "lamp_group": 5, "toy_shelf": 4, "hat_stand": 3, "cooler_box": 4, "rain_boots": 5, "watering_can": 5, "garden_hose": 3, "laundry_line": -7, "folding_chair": 4,
+        "monobloc_chair": 5, "sneakers": 5, "patio_umbrella": 5, "picket_fence": -4, "skateboard": 4, "surfboards": 4, "milk_crate": 4, "broom": 3, "bucket": 4, "book_display": 3, "ceramics_shelf": 4, "donation_bin": 3,
+        "dumpster": 4, "sale_table": -4, "clothes_rail": 4, "hand_truck": 3, "rocking_chair": 4, "shell_chairs": 4, "wood_chair": 5, "storage_tubs": 4, "plant_stand": 4, "terracotta_stack": 3, "easel_painting": -4,
+        "stoop_bench": 5, "garden_shed": 4, "grocery_bag": 3, "shoe_display": 3, "bag_display": 4, "floor_lantern": 4, "glazed_animal": 4, "milk_can": 3, "bird_feeder": 3, "wind_chime": 2, "snake_plant": 4, "agave_pot": 4,
+        "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3}
+PLANTS = set(AGAIN)
+AGAIN |= FREE | {"garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
+                 "roof_hatch": 4, "mini_splits": 2, "pipes_on_blocks": 3, "cell_antenna": 3, "big_dish": 2, "roof_deck": 4, "doorbell": 6, "intercom": 5, "fire_connection": 5, "sprinkler_bell": 4, "camera": 4, "dryer_vent": 5,
+                 "hose_tap": 4, "gas_meter": 3, "window_ac": -4, "phone_box": 5, "outdoor_socket": 3, "conduit_run": -4, "cable_coil": 4, "flood_light": 4, "mail_slot": -5, "drink_fridge": -3, "fire_pit": 4, "grill": 3,
+                 "wheel_stop": -4, "birdbath": 3, "bed_edging": -4, "coffee_cup": 4, "pizza_box": 3, "lucky_cat": 4, "cake_stand": 4, "garden_fountain": 3, "stone_lantern": 2, "rain_barrel": 3, "compost_bin": 2, "hot_tub": 2,
+                 "parcels": 4, "moving_box": 3, "cardboard_bundle": 3, "picnic_table": 3, "river_stones": 3, "firewood": 3, "nightstand": 3, "electric_meter": 3, "solar_light": 2, "water_tank": 3, "cooling_tower": 2}
+
+
 def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
     budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2
@@ -53,7 +75,7 @@ def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=Fals
     suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own)
+        KINDS[name] = dict(fn=fn, base=looks, looks=looks + abs(AGAIN.get(name, 0)), places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own)
         return fn
     return reg
 
@@ -71,6 +93,33 @@ def lin(c):
 def enc(c):
     c = np.clip(c, 0, 1)
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
+HOUSE = "#e9e4d6 #d8cfb8 #c9b48e #b9c2bd #8fa09a #6f8288 #53646c #a4674e #8a4a3c #c98d5a #d7b765 #7d8a5f #56664a #3d5348 #a7a29a #7b7771 #4b4a49 #2c2d30 #b98f94 #8e7f98 #3c4a66 #c4c9cb #6a5340 #ddd9cf".split()
+OBJECT = "#c8342c #e0662c #e8b52a #4f9a48 #1f6d58 #2a78b8 #23407e #6a4b8c #c8688c #e9e6de #b8bcbd #33363a #5ab0b0 #a3562f #d9c9a2 #7f8f3a #8c1f2c #f0d9c8".split()
+CLOTH = "#e8e3d8 #cfc3ab #a8a49b #5d6064 #2b2f3a #37507a #7f9cb8 #8f2f33 #c4774f #d9a441 #6d7f56 #3f5a4a #b58a94 #7a5a78 #e3c7bc #85694c #c9d3d6 #a83f5a".split()
+
+
+def _repaint(seed, free, plant):
+    """Mat -> Mat for the further looks of hard things (AGAIN): one new colour for each colour of the recipe. What shines, prints, black rubber and living things stay as they are."""
+    r, seen = np.random.default_rng(seed + 2), {}
+    wear, dirt = r.uniform(.6, 1.7), r.uniform(.6, 1.6)
+
+    def new(m):
+        if m.label or m.glow or m.layer in ("leaf", "blade", "soil", "straw", "rug", "grime"):
+            return m, 1
+        if plant and m.layer != "terracotta" and m.tint[1] > 1.12 * max(m.tint[0], m.tint[2]):      # a cactus isn't a leaf
+            return m, 1
+        key = (m.layer, *np.round(m.tint, 4))
+        if key not in seen:
+            y = float(m.tint @ (.2126, .7152, .0722))
+            t = m.tint * r.uniform(.72, 1.22) * r.uniform(.95, 1.05, 3)
+            if y > .02 and free and r.random() < (.85 if np.ptp(m.tint) > .04 else .6):
+                l = HOUSE if m.layer in ("paint", "foam", "wood_paint") else CLOTH if m.layer in ("canvas", "fleece", "leather", "quilt") else OBJECT + HOUSE if m.layer in ("plastic", "plastic_grain", "ceramic") else None
+                t = lin(l[int(r.integers(len(l)))]) * r.uniform(.8, 1.15) if l else t
+            seen[key] = np.clip(t, .004, .86) if y > .008 else m.tint
+        return m.but(tint=seen[key], wear=min(1.0, m.wear * wear), dirt=min(1.0, m.dirt * dirt)), seen[key] / np.maximum(m.tint, 1e-3)
+    return new
 
 
 def _hash(i, seed):
@@ -203,7 +252,7 @@ class Look:
         s.name, s.n, s.lod = name, n, lod
         s.seed = zlib.crc32(f"{name}.{n}".encode()) % 2 ** 31
         s.r = np.random.default_rng(s.seed)
-        s.ops, s.parts, s.touches, s.serial, s.round = [], [], [], 0, None
+        s.ops, s.parts, s.touches, s.serial, s.round, s.mirrored, s.paint = [], [], [], 0, None, False, None
         s.cache = cache if cache is not None else {}
         s.sheets = []  # prints laid so far: one that comes to lie on another goes on top of it
         s.centre = True
@@ -247,6 +296,15 @@ class Look:
     def warp(s, fn):
         s.ops.append(fn)
         yield s
+        s.ops.pop()
+
+    @contextmanager
+    def mirror(s):
+        """left for right (x = -x) for all in here; letters don't belong here"""
+        s.ops.append(lambda V: V * [-1., 1., 1.])
+        s.mirrored = not s.mirrored
+        yield s
+        s.mirrored = not s.mirrored
         s.ops.pop()
 
     @contextmanager
@@ -317,6 +375,9 @@ class Look:
             uv = np.array(a[:2]) + uv * (np.array(a[2:]) - np.array(a[:2]))
         if callable(tint):  # a colour (linear) for every point, from its place in the part's own frame
             tint = np.asarray(tint(V), float)
+        if s.paint:
+            mat, q = s.paint(mat)
+            tint = tint if tint is None or np.ndim(q) == 0 else np.clip(lin(tint) * q, 0, .9)
         V = s.place(V)
         T, Tl = _triangulate(V, L, st, tot)
         if not len(T):
@@ -325,6 +386,8 @@ class Look:
             vol = np.einsum("ij,ij->i", V[T[:, 0]] - V.mean(0), face_normals(V, T)).sum()
             if vol < 0:
                 T, Tl = T[:, ::-1], Tl[:, ::-1]
+        elif s.mirrored:
+            T, Tl = T[:, ::-1], Tl[:, ::-1]
         out = None
         if s.round and mat.cut:
             out = np.asarray(s.round[0](V), float)
@@ -1538,6 +1601,13 @@ def build(name, n, lod, cache):
         return KINDS[name]["fn"](n, lod)
     d = KINDS[name]
     k = Look(name, n, lod if d["own"] == 2 else min(lod, 1), cache)
+    if n >= d["base"]:
+        k.n = n % d["base"]
+        if AGAIN[name] > 0:
+            w = np.random.default_rng(k.seed + 1).uniform((.84, .84, .82), (1.18, 1.18, 1.2))
+            k.ops.append(lambda V: V * w)
+        if name not in PLANTS:
+            k.paint = _repaint(k.seed, name in FREE, d["group"] == "plants")
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
     k.flat = "sidewalk_flat" in d["places"]

@@ -16,6 +16,7 @@ import numpy as np
 import shapely
 
 import items_ground
+import items_numbers
 import items_over
 import items_sites
 import items_windows
@@ -29,6 +30,7 @@ HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
 ALONE = {"street_piano": 900}      # metres to the next one of its kind
+SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
 class Place:
@@ -558,10 +560,19 @@ def run(near=None, to=None):
                 P.put(k, q, None, h, key, "tree_bed", None, -.02)
                 P.block(q, .3)
     f = Path(os.environ.get("FIXTURES") or WORK / "fixtures.json")
-    for tile, rows in (json.loads(f.read_text()) if f.exists() else {}).items():      # on walls and roofs
+    walls = json.loads(f.read_text()) if f.exists() else {}                          # on walls and roofs
+    number = items_numbers.figures(walls) if "digit" in CAT else lambda t, n, r: [r]
+    for tile, rows in walls.items():
+        rows = [q for n, r in enumerate(rows) for q in number(tile, n, r)]
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}
         for r in rows:
+            if r[0] in SWAP:
+                l = [(k, w) for k, w in SWAP[r[0]] if k in CAT]
+                key = ("swap", tile, round(r[2], 1), round(r[4], 1))
+                q = rnd(*key) * sum(w for _, w in l)
+                k = next((k for i, (k, w) in enumerate(l) if q < sum(v for _, v in l[:i + 1])), r[0])
+                r = r if k == r[0] else [k, int(CAT[k]["looks"] * rnd("sl", *key)), *r[2:]]
             if r[0] not in CAT:
                 continue
             if r[0] not in at:

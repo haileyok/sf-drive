@@ -102,6 +102,8 @@ Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `ite
 sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. The four sheets are nearly full. Labels of plants are in
 `labels_plants.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
 its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
+`AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
+left and right (put letters outside of it).
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
@@ -126,6 +128,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   look twice within 30 m if the kind has others. `ALONE` names kinds that are rare in the whole city, with the metres to the next one (street pianos: 900).
 - `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+- `pipeline/items_wheels.py`, called by items_sites.py: food trucks at the kerb (`food_truck`, hatch to the walk; near seven or more shops, 360 m apart), on a few large car parks a yard of them with picnic tables,
+  cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
+- `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
+  (look = 10 x make + figure, 14 makes; one make for a house). Doors without an address keep the old kind.
+- `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
