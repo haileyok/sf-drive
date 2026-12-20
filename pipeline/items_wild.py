@@ -13,18 +13,19 @@ from streets_base import ground, log, rnd
 
 # kind: share, for each sort of ground
 TUFTS = {
-    1: (("grass_clump", .54), ("dock_weeds", .16), ("sourgrass", .12), ("dandelions", .10), ("flower_spikes", .08)),
-    2: (("grass_clump", .56), ("dock_weeds", .16), ("sourgrass", .14), ("flower_spikes", .14)),
+    1: (("grass_clump", .74), ("dock_weeds", .11), ("sourgrass", .04), ("dandelions", .11)),
+    2: (("grass_clump", .72), ("dock_weeds", .14), ("sourgrass", .06), ("flower_spikes", .08)),
     3: (("fern_clump", .34), ("ground_cover", .24), ("periwinkle_patch", .20), ("sourgrass", .14), ("calla_lily", .08)),
 }
 ROOM = {1: 15.0, 2: 13.0, 3: 15.0}      # square metres for each
+ESCAPED = 9.0                            # what has come out of the gardens (pride of Madeira, looks 0, 4, 5 and 9 of flower_spikes) stays so near to them
 EDGE = 24.0                              # so far into a wood; nobody sees the ferns behind
 LOW, HIGH = .48, 3.9                     # what the lidar has between these is a bush
 # how much each kind likes it at all, slopes to the south, hollows, the feet of trees, the edge of streets and gardens, windy tops
 LIKES = {
     "coyote_low": (1.0, .2, -.3, -.6, 0, 1.0), "coyote_brush": (2.4, .3, .3, -.4, .2, -.4), "coyote_tall": (1.6, 0, .5, .2, 0, -1.2),
     "sagebrush": (.55, 1.3, -.4, -.5, 0, .2), "bush_lupine": (.35, .5, -.2, -.4, .1, .7), "toyon": (.55, -.2, .7, 1.4, .2, -.6), "coffeeberry": (.45, -.3, 1.0, 1.0, 0, -.5),
-    "french_broom": (.15, .1, 0, .5, .9, -.3), "poison_oak": (.02, -.1, .6, 1.0, .35, -.3), "blackberry": (.10, -.3, 1.6, .9, .3, -.4), "dead_brush": (.16, .2, 0, .1, 0, 0),
+    "french_broom": (.15, .1, 0, .5, .9, -.3), "poison_oak": (-.25, -.1, .45, .55, .2, -.3), "blackberry": (.10, -.3, 1.6, .9, .3, -.4), "dead_brush": (.06, .15, 0, .05, 0, 0),
 }
 KINDS = tuple(LIKES)
 
@@ -149,7 +150,13 @@ def place(P, cat, near=None):
                 u -= s
                 if u <= 0:
                     break
-            if kind in cat and P.free((x, z), .3) and P.put(kind, np.array([x, z]), yy - .03, 6.28 * rnd("wh", *key), key, "wild", size=round(.75 + .6 * rnd("ws", *key), 3)):
+            look = None
+            if kind == "flower_spikes":
+                if in_[int(z - z0), int(x - x0)] > ESCAPED:
+                    kind = "grass_clump"
+                else:
+                    look = ((0, 4, 5, 9)[int(4 * rnd("wl", *key))] + .5) / cat[kind]["looks"]
+            if kind in cat and P.free((x, z), .3) and P.put(kind, np.array([x, z]), yy - .03, 6.28 * rnd("wh", *key), key, "wild", look, size=round(.75 + .6 * rnd("ws", *key), 3)):
                 P.block((x, z), .3 * cat[kind]["size"][0])
                 n[kind] = n.get(kind, 0) + 1
     log("plants on untended ground", n)

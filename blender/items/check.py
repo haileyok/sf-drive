@@ -35,7 +35,7 @@ def main():
     layers = json.loads((A / "surf/layers.json").read_text())["layers"]
     lab = json.loads((A / "labels.json").read_text())
     need(len(layers) <= 32, "more than 32 surfaces")
-    need(lab["sheets"] <= 4, "more than 4 label sheets")
+    need(lab["sheets"] <= 5, "more than 5 label sheets")
     for n in range(len(layers)):
         need(all((A / f"surf/{n}_{k}.webp").exists() for k in "cdh"), "surface files missing for", layers[n]["name"])
     seen, tris, vol = {}, [0, 0, 0], 0

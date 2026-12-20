@@ -47,9 +47,9 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 ### Three forms
 | form | in the game | a metre in pixels at 1440 lines | triangles |
 |---|---|---|---|
-| fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 6000; plants of the front yards at most 1500, because they stand in hundreds (`budget=`) |
+| fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 8000 (`budget=`) |
 | coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
-| far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280 |
+| far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280; plants 10 or 16 |
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
@@ -99,9 +99,13 @@ blender/items/publish.sh                                                        
 Everything is built into a staging folder (`ITEMS_OUT`, by default `~/scratch-ref/sf-drive/work/items/stage`) and looked at there; `publish.sh` runs
 `check.py` and copies what has changed: labels, library, catalogue, in this order.
 Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `itemkit.py`; shared pieces: `itemparts.py`. Labels keep their place on the
-sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. The four sheets are nearly full. Labels of plants are in
-`labels_plants.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
-its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
+sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. There are five sheets, the fifth is for plants. Labels of plants are in
+`labels_plants.py` and `labels_twigs.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
+its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one, let light through and don't shine (items.ts, `i_leaf`).
+**Shrubs** are heaps of lobes (`heap`, `body`, `twigs` in recipes_scrub.py; `mound` in recipes_flora.py): a solid inside with the picture `scrub_mass_<n>` and on it hundreds of twigs, each modelled leaf by leaf and photographed
+(`twigs.py`, headless Blender on the CPU). `grown=True`: the recipe makes the leaves of the coarse form itself.
+**Far form of plants**: `farpics.py` photographs each look from the front, the side and above, from its finished fine form; `farform.py` hangs the photographs on eight sheets that stand in one another (16 triangles). So a
+new or changed plant is built twice: `build.py kind`, `farpics.py kind`, `labels.py`, `build.py kind`.
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
 left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
 `k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
@@ -138,10 +142,15 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   look number bear the same name), canopies of hotels and of old apartment houses at their real door, luggage trolleys, notice boards of churches, pay phones, stands to repair bicycles, flags at car washes, garages and
   new apartment houses, scooters in rows, bicycles at the racks (`bike_rack` of the props) and at posts, grates round trees, what lies at bus stops, paper on wooden poles, and before homes chalk drawings, lemonade and yard
   sales. `P.bare` are pieces of wall that these cover: fixtures there are left out (`covered()` in items_place.py).
+- Front yards (`yards()` in items_place.py): `LOW`, `MID` and `TALL` say what grows there; what is named twice is twice as frequent. `crack_weeds` (0.9 m along x, the wall 4 cm behind the origin) grow in the joint at the foot of a
+  wall or behind the kerb.
 - Litter (`recipes_litter.py`): `FALL` in items_place.py says what lies under each kind of tree (needles, sickle leaves and bark, ginkgo fans, figs, olives with their stains ...), `gutter()` lays `gutter_leaves` along the foot of the kerb
   where the ground really drops, in the colour of the tree above (look % 8), and hub caps, pieces of tail lamps and shreds of tyres here and there. Leaves, needles and berries of one patch are one part with a colour per point
   (`leaves()`, `lobed()`, `rods()`, `beads()`). Small rubbish (group `litter`) weighs a third when a place asks for any kind at all, because it has its own round along the kerbs.
-- `pipeline/items_wild.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
+- `pipeline/items_wild.py`, called by items_place.py: what grows on untended ground (ground_wild.py). The bushes of the hills stand where the lidar has something between .5 and 3.9 m, in that height, and besides at
+  the feet of trees, in hollows and between others; `LIKES` says which kind likes sun, hollows, trees, the edge of streets or windy tops, and each has patches where it rules. Fences (one cell wide) and trails stay
+  clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
+- `pipeline/items_hills.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
   west, serpentine on Potrero Hill, sandstone in the north; `lodged()` sets it into a slope), trunks and stumps under old trees, beds in rows in allotments and community gardens, games painted in schoolyards, lunch tables, ramps of the
   skate parks, signs of the Slow Streets (`SLOW`) and speed panels near schools, sacks, red altars, lions and urns in Chinatown, dogs tied to meters before cafes, and along the quays piles, birds on piles and bollards, fishing rods and
   three floats with sea lions. Dugouts and scoreboards of ball fields: `pitch()` in items_courts.py. **Origins that matter**: the lead of a `dog` ends 0.62 m along +x of the recipe (a post stands there); `pile_cluster` begins 1.6 m above

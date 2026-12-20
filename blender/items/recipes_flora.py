@@ -3,8 +3,9 @@ with a colour of their own at every point. Roots at z = 0, no pots."""
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, kind, lin, spline, vnoise
-from itemparts import bush, sprig
+from itemkit import LABELS, TAU, Mat, kind, lin, spline, vnoise
+from itemparts import sprig
+from recipes_scrub import body, cards, heap, twigs
 from recipes_front import DARK, WALLS, YARD, blob, climber
 from recipes_litter import EGG, LANCE, OVAL, SPOON
 
@@ -165,20 +166,26 @@ def double(k, c, n, r, tints, rings=((1, 11, 82), (.72, 9, 58), (.45, 6, 32)), w
     fol(k, P, D, np.array(L), w, tints, up=n, curl=-.25, fold=.25, shape=SPOON, nt=2, share=1, mat=PETAL, seed=seed, tip=tip)
 
 
-BROAD, OLIVE, BOX, LAUREL, CITRUS = ("twig_broad_0", "twig_broad_1"), ("twig_olive_0", "twig_olive_1"), ("twig_box_0", "twig_box_1", "twig_box_2"), ("laurel_0", "laurel_1", "laurel_2"), ("twig_citrus_0", "twig_citrus_1")
+CLIPPED = ("twig_coyote_0", "twig_coyote_1", "twig_coyote_2")
 
 
-def mound(k, r, h, n, L, w, tints, twig=BROAD, m=230, tl=.2, tone="#a9c07a", z0=0.0, c=(0, 0), out=.5, lift=.3, layers=(.8, 1.08), seed=11, low=-.05, start=.6, spread=.3, **kw):
-    """a shrub: a body of scanned twigs and, on its skin, n leaves of its own, the inner ones darker"""
+def mound(k, r, h, twig, mass, tone, dark, size=.8, m=1.0, z0=0.0, low=-.05, up=.55, out=.7, lobes=4, n=180, seed=11, hang=False, droop=.15, reach=.42, top=.8, share=.72):
+    """a shrub or, with `hang`, the crown of a small tree, made like the scrub of the hills (recipes_scrub.py): lobes with a solid inside and modelled twigs on them.
+    -> n directions and how far out the leaves are there, for flowers and fruit"""
     g = np.random.default_rng((k.seed, seed))
-    bush(k, (c[0], c[1], z0), 1.0, list(twig), m if k.lod < 2 else m // 3, tl * (1 if k.lod < 2 else 1.5), (r, r, h), tone, low=low, start=start, droop=.15, lift=lift, core="#1d2814", spread=spread, shade=.42, nv=2)
+    names = [q for q in LABELS if q.rsplit("_", 1)[0] in ["twig_" + t for t in ([twig] if isinstance(twig, str) else twig)] or q in (twig if not isinstance(twig, str) else ())]
+    L = heap(k, 2 * r, 2 * r, h * (1 - low) if hang else h, lobes, top)
+    if hang:
+        L = [(c + [0, 0, z0 + low * h], q) for c, q in L]
+    card = np.mean([LABELS[q]["m"][0] * LABELS[q]["m"][1] for q in names]) * size ** 2
+    first = len(k.parts)
+    body(k, L, mass, share, dark, None if hang else -.05)
+    twigs(k, L, names, int(min(1300, max(110, m * 6.5 * math.pi * r * (r + 1.7 * h) / card))), size, up=up, out=out, tint=tone, low=-.8 if hang else -.92, deep=.3, droop=droop, reach=reach, hang=hang)
     d = ball(n, low, g)
-    f = g.uniform(*layers, n) * (.92 + .16 * vnoise(d, .5, k.seed % 991))
-    P = d * np.array([r, r, h]) * f[:, None] + [c[0], c[1], z0]
-    P[:, 2] = np.maximum(P[:, 2], .015)
-    D = d * out + [0, 0, lift] + g.normal(0, .45, (n, 3))
-    fol(k, P, D, L, w, tints, light=np.clip(.35 + .85 * (f - .5) + .25 * d[:, 2], .3, 1.25), seed=seed + 1, **kw)
-    return d, f
+    V = (np.concatenate([p["V"] for p in k.parts[first:]]) - [0, 0, z0 if hang else 0]) / [r, r, h]
+    q = np.linalg.norm(V, axis=1)
+    near = d @ (V / np.maximum(q, 1e-6)[:, None]).T > .965                                # as far as the twigs really go there
+    return d, np.array([np.quantile(q[m], .88) if m.sum() > 6 else .9 for m in near])
 
 
 def on(d, f, r, h, idx, k=1.02):
@@ -203,18 +210,18 @@ def echium(k):
     """pride of Madeira: a grey-green mound with blue and violet cones as long as an arm; look 3 has flowered"""
     r, h, n = k.each([(.55, .55, 9), (.75, .7, 13), (.45, .5, 6), (.62, .6, 8)])
     g = np.random.default_rng((k.seed, 1))
-    mound(k, r, h, 190, .19, .10, ("#7f9672", "#8fa680", "#6f8a62"), twig=OLIVE, m=150, tl=.24, tone="#a9bb98", shape=LANCE, curl=.35, lift=.5, nt=2)
+    mound(k, r, h, "salvia", 2, "#d8dccc", "#687062", 1.05, 1.35, up=.8, out=.6, share=.56)
     d = ball(n, .25, g)
-    cs = k.each([("#4a5ac8", "#6a5ad0", "#8a5ac0"), ("#5a4ab8", "#7a5ac8", "#a05ab0"), ("#6a7ad8", "#8a8ae0"), ("#8a7a5a", "#75664a")])
-    for i in range(n):
-        e = unit(d[i] * [.8, .8, 1] + [0, 0, .55])
-        a, l, w = d[i] * [r, r, h] * .82, g.uniform(.30, .46), g.uniform(.036, .048)
-        k.tube([a, a + e * l * .5, a + e * l], [w * .75, w * .62, w * .12], Mat("leaf", cs[0], .8, wear=0, dirt=.05), 7)
-        m = (42, 42, 24)[k.lod]
-        t, b = (np.arange(m) + .5) / m, np.arange(m) * 2.39996
-        e1 = unit(np.cross(e, (.2, .3, 1)))
-        o = np.cos(b)[:, None] * e1 + np.sin(b)[:, None] * np.cross(e, e1)
-        blooms(k, a + e * (t * l)[:, None] + o * (w * (1.05 - .85 * t ** 1.6))[:, None], o + e * .5, .017, 3, cs, cup=.4, wide=.9, seed=20 + i, share=.3)
+    lab = ["twig_echium_2"] if k.n == 3 else [["twig_echium_0"], ["twig_echium_1"], ["twig_echium_0", "twig_echium_1"]][k.n]
+    W, H = LABELS[lab[0]]["m"]
+    for i in range(n):                                                                     # each cone three photographs that cross
+        e, l = unit(d[i] * [.8, .8, 1] + [0, 0, .55] + g.normal(0, .06, 3)), g.uniform(.34, .52)
+        a, x = d[i] * [r, r, h] * .84, unit(np.cross(e, (.2, .3, 1)))
+        y = np.cross(e, x)
+        with k.rounded(lambda V, a=a, e=e: (V - a) - np.outer((V - a) @ e, e) + .3 * W * e, .8):
+            for q in range(3 if not k.lod else 2):
+                b = q * math.pi / (3 if not k.lod else 2)
+                cards(k, lab[i % len(lab)], a[None], e[None], (x * math.cos(b) + y * math.sin(b))[None], l * np.ones(1), np.full((1, 3), .95), 1, 0)
 
 
 @kind("nasturtium", 5, YARD | {"tree_bed": 5, "alley": 1}, "flowers", scale=(.8, 1.3), budget=6500, grown=True)
@@ -259,10 +266,10 @@ def fuchsia(k):
     """an arching shrub hung with small lanterns, pink and purple; it likes the fog"""
     r, h, n = k.each([(.42, .85, 34), (.55, 1.25, 52), (.35, .7, 24), (.5, 1.0, 44)])
     g = np.random.default_rng((k.seed, 1))
-    d, f = mound(k, r, h, 170, .065, .28, ("#4f7a3c", "#5f8c46", "#41692f"), m=250, tl=.17, tone="#9fb878", shape=EGG, curl=.4, z0=.06, nt=2, lift=.1)
+    d, f = mound(k, r, h, "fuchsia", 1, "#e8e8d8", "#b4bc9c", .85, .9, up=.3, out=.8, droop=.45)
     a, b = k.each([("#d8285a", "#6a3aa8"), ("#c81e3c", "#8a2a6a"), ("#f0a8b8", "#f0ece8"), ("#e04a7a", "#e8e0f0")])
     i = g.permutation(150)[:n]
-    C = on(d, f, r, h, i, 1.08) + [0, 0, .06]
+    C = on(d, f, r, h, i, 1.02)
     dn = np.column_stack([g.normal(0, .15, n), g.normal(0, .15, n), -np.ones(n)])
     for q in range(n if not k.lod else 0):
         k.tube([C[q] + [0, 0, .035], C[q] - [0, 0, .012]], [.001, .0035], Mat("leaf", a, .6, wear=0), 4, detail=True)
@@ -276,10 +283,10 @@ def camellia(k):
     r, h, n, c = k.each([(.5, 1.3, 11, ("#c8283c", "#d83a4a")), (.6, 1.7, 16, ("#e88aa0", "#f0a4b4")), (.42, 1.1, 8, ("#f0ece2", "#f5f1e8")), (.55, 1.5, 13, ("#d84a6a", "#e8a0b0")), (.7, 2.1, 17, ("#b81e32", "#c8283c"))])
     g = np.random.default_rng((k.seed, 1))
     trunk(k, [(0, 0, 0), (.02, .01, .2), (0, 0, .4)], .03, .02)
-    d, f = mound(k, r, h * .92, 130, .085, .27, ("#2f5a2c", "#3a6a34", "#274e26", "#48783c"), shape=EGG, curl=.15, fold=.3, z0=h * .08, nt=2, mat=GLOSS, twig=LAUREL + CITRUS, m=300, tl=.15, tone="#8fae84")
+    d, f = mound(k, r, h * .92, "laurel", 1, "#e8ece0", "#8c9884", .62, 1.1)
     for i in range(n):
         q = int(g.integers(8, 110))
-        double(k, on(d, f, r, h * .92, np.array([q]), 1.02)[0] + [0, 0, h * .08], d[q] + [0, 0, .2], g.uniform(.034, .046), c, seed=30 + i)
+        double(k, on(d, f, r, h * .92, np.array([q]), 1.0)[0], d[q] + [0, 0, .2], g.uniform(.034, .046), c, seed=30 + i)
     for i in range(5):
         a, q = g.uniform(0, TAU), r * g.uniform(.7, 1.2)
         double(k, (q * math.cos(a), q * math.sin(a), .008), (0, 0, 1), .038, c if i % 2 else ("#a8684a",), ((1, 9, 86), (.6, 6, 70)), seed=60 + i)
@@ -290,18 +297,7 @@ def rhododendron(k):
     """long leaves in whorls and heads of a dozen bells"""
     r, h, n, c = k.each([(.55, 1.0, 13, ("#c84a8a", "#d8649c")), (.7, 1.35, 19, ("#e8a0b8", "#f0c0cc")), (.5, .9, 11, ("#a83a9a", "#b84fae")), (.62, 1.2, 14, ("#e8562c", "#f0784a"))])
     g = np.random.default_rng((k.seed, 1))
-    bush(k, (0, 0, 0), 1.0, list(LAUREL), 170 if k.lod < 2 else 60, .15, (r, r, h), "#8aa67c", low=-.05, start=.55, core="#1d2814", spread=.4, shade=.4, nv=2)
-    d = ball(64, -.1, g)
-    f = .86 + .28 * vnoise(d, .5, k.seed % 991)
-    P, D, li = [], [], []
-    for i in range(64):
-        e1 = unit(np.cross(d[i], (.2, .1, 1)))
-        e2 = np.cross(d[i], e1)
-        for j in range(7 if i % 3 else 5):
-            a = j * TAU / 7 + i
-            o = math.cos(a) * e1 + math.sin(a) * e2
-            P.append(d[i] * [r, r, h] * f[i] * .93 + o * .012 + [0, 0, .02]), D.append(o + d[i] * .35), li.append(.6 + .5 * d[i][2])
-    fol(k, P, D, .13, .15, ("#3f6a34", "#4d7a3c", "#345a2c"), up=(0, 0, 1), curl=.25, nt=2, light=np.array(li), mat=GLOSS, seed=3)
+    d, f = mound(k, r, h, "laurel", 1, "#f4f6e4", "#a0a890", .85, 1.0, n=64)
     for i in g.permutation(44)[:n]:
         c0 = d[i] * [r, r, h] * f[i] * 1.0
         b = unit(ball(11, .0, g) + d[i] * .5)
@@ -311,12 +307,12 @@ def rhododendron(k):
 @kind("ceanothus", 3, YARDS | {"park": 1.5, "tree_bed": 1}, "flowers", scale=(.8, 1.3), budget=8000, grown=True)
 def ceanothus(k):
     """California lilac: small dark leaves under a haze of blue"""
-    r, h, n, c = k.each([(.65, 1.0, 85, ("#4a68c8", "#5a7ad8", "#3a55b0")), (.9, .7, 110, ("#6a86d8", "#8099e0", "#5570c4")), (.5, 1.4, 75, ("#3a4fb8", "#4a62cc"))])
+    r, h, n, c = k.each([(.65, 1.0, 85, ("#6077b8", "#7288c4", "#5068a4")), (.9, .7, 110, ("#7a8fc8", "#8c9fd0", "#667cb4")), (.5, 1.4, 75, ("#5063ac", "#6074ba"))])
     g = np.random.default_rng((k.seed, 1))
-    d, f = mound(k, r, h, 90, .04, .30, ("#2f5230", "#3d633a", "#264628"), twig=BOX, m=420, tl=.10, tone="#93ab84", shape=OVAL, nt=2)
+    d, f = mound(k, r, h, "ceanothus", 0, "#f0f0ec", "#6c7a5c", .72, 1.0)
     d, f = ball(n, .0, g), .94 + .1 * g.random(n)
     C, i = d * [r, r, h] * f[:, None], np.arange(n)
-    for q in range(4):
+    for q in range(2):
         blooms(k, C + d[i] * (.012 * q) + g.normal(0, .010, (n, 3)), d[i] + g.normal(0, .5, (n, 3)), .021, 3, c, cup=.3, wide=1.1, seed=5 + q, share=.35)
 
 
@@ -325,7 +321,7 @@ def mexican_sage(k):
     """grey leaves and arching wands of violet velvet, whiter towards the tip"""
     r, h, n = k.each([(.45, .5, 20), (.6, .62, 30), (.38, .42, 14)])
     g = np.random.default_rng((k.seed, 1))
-    mound(k, r, h, 110, .10, .13, ("#8a9a7c", "#7a8c6c", "#98a88a"), twig=OLIVE, m=170, tl=.17, tone="#a4b496", shape=LANCE, lift=.7, nt=2)
+    mound(k, r, h, "salvia", 2, "#dcdcd0", "#6a7064", .8, 1.35, up=.8, out=.6, share=.56)
     d = ball(n, .15, g)
     for i in range(n):
         a = d[i] * [r, r, h] * .8
@@ -348,9 +344,9 @@ def princess_flower(k):
     if tree:
         for a in (0, 2.1, 4.2):
             trunk(k, [(0, 0, z0 * .9), (r * .4 * math.cos(a), r * .4 * math.sin(a), z0 + h * .3), (r * .7 * math.cos(a), r * .7 * math.sin(a), z0 + h * .6)], .018, .006, n=6)
-    d, f = mound(k, r, h, 180, .10, .22, ("#5f8450", "#6f945c", "#527446", "#8a6a4a"), m=260, tl=.2, tone="#9fb886", shape=EGG, curl=.3, z0=z0, nt=2, low=-.35 if tree else -.05)
+    d, f = mound(k, r, h, "velvet", 1, "#e4e8d8", "#acb898", .72, 1.0, z0=z0, low=-.35 if tree else -.05, hang=bool(tree))
     i = g.permutation(150)[:n]
-    blooms(k, on(d, f, r, h, i, 1.07) + [0, 0, z0], d[i] + [0, 0, .3] + g.normal(0, .2, (n, 3)), .045, 5, ("#5a2ab0", "#6a38c0", "#4a2298"), cup=.12, wide=1.15, seed=4, share=.7, eye="#e8d8e0", eye_r=.12)
+    blooms(k, on(d, f, r, h, i, 1.0) + [0, 0, z0 if tree else 0], d[i] + [0, 0, .3] + g.normal(0, .2, (n, 3)), .045, 5, ("#5a2ab0", "#6a38c0", "#4a2298"), cup=.12, wide=1.15, seed=4, share=.7, eye="#e8d8e0", eye_r=.12)
 
 
 @kind("angel_trumpet", 4, YARDS, "flowers", scale=(.85, 1.2), budget=8000, grown=True)
@@ -383,7 +379,7 @@ def dahlias(k):
     """the city's own flower: full heads as large as a plate or a ping-pong ball"""
     r, h, n, s, c, tip = k.each([(.34, .62, 9, .062, ("#c8283c", "#a81e32"), None), (.42, .8, 11, .085, ("#f0a83a", "#f0c05a"), "#e8641c"), (.3, .5, 12, .042, ("#8a2a8a", "#a83a9c"), None), (.4, .75, 8, .098, ("#f0c8d0", "#e8a4b8"), "#f5ece4"), (.36, .66, 13, .046, ("#e8562c", "#d83a28"), "#f0b43a")])
     g = np.random.default_rng((k.seed, 1))
-    d, f = mound(k, r, h, 130, .12, .24, ("#3f6a34", "#4f7c3e", "#345a2c"), m=150, tl=.2, tone="#8fae72", shape=EGG, lift=.2, nt=2)
+    d, f = mound(k, r, h, "dahlia", 3, "#d2d4c4", "#8c927c", .62, 1.2)
     for i in range(n):
         q = int(g.integers(0, 80))
         a = d[q] * [r, r, h] * f[q]
@@ -401,11 +397,11 @@ def sunflowers(k):
     for i in range(n):
         x, y, h = (i - (n - 1) / 2) * .26 + g.uniform(-.05, .05), g.uniform(-.12, .12), H * g.uniform(.8, 1.08)
         face = unit(np.array([g.uniform(-.4, .4), -1, .35 if not old else -.9]))
-        P = spline([(x, y, 0), (x + .02, y, h * .5), (x, y, h * .93), np.array([x, y, h]) + face * .05], 5)
+        P = spline([(x, y, 0), (x + g.normal(0, .035), y + g.normal(0, .03), h * .5), (x, y, h * .93), np.array([x, y, h]) + face * .05], 5)
         k.tube(P, np.linspace(.015, .009, len(P)), Mat("straw", "#7f9a4a" if not old else "#9a8a50", .85, wear=0), 7)
-        m = 9
-        t, a = np.linspace(.12, .88, m), np.arange(m) * 2.39996
-        fol(k, along(P, t), np.column_stack([np.cos(a), np.sin(a), 0 * a + .25]), .20 * h / 1.7, .36, ("#5a8a3a", "#6a9a46", "#4d7a32") if not old else ("#8a8a4a", "#7a7038"), shape=EGG, curl=.45, nt=3, seed=20 + i, share=.7)
+        m = 15
+        t, a = np.linspace(.08, .92, m), np.arange(m) * 2.39996
+        fol(k, along(P, t), np.column_stack([np.cos(a), np.sin(a), .55 - .5 * t]), (.30 - .13 * t) * h / 1.7, .43, ("#5a8a3a", "#6a9a46", "#4d7a32") if not old else ("#8a8a4a", "#7a7038"), shape=EGG, curl=.45, nt=3, seed=20 + i, share=.7)
         c = P[-1]
         r = R * g.uniform(.85, 1.1)
         e1 = unit(np.cross(face, (0, 0, 1)))
@@ -670,15 +666,15 @@ def yucca(k):
 @kind("aeonium", 5, YARD | {"tree_bed": 4, "front_yard": 4}, "greens", scale=(.8, 1.25), budget=8000, grown=True)
 def aeonium(k):
     """rosettes on bare branching stems, green, red-edged or nearly black; look 3 in yellow flower"""
-    n, R, H, c, tip = k.each([(11, .30, .36, ("#7fa04a", "#8fb058"), "#b8a04a"), (16, .42, .5, ("#3a1f28", "#4a2630"), "#5a6a34"), (8, .2, .22, ("#8fae68", "#a0bc7a"), "#c8504a"), (13, .34, .4, ("#6f9a44", "#80a850"), None), (20, .5, .42, ("#7f9a50", "#6a3a34", "#3f2028"), "#8a3a3a")])
+    n, R, H, c, tip = k.each([(19, .32, .36, ("#7fa04a", "#8fb058"), "#b8a04a"), (26, .44, .5, ("#3a1f28", "#4a2630"), "#5a6a34"), (13, .22, .22, ("#8fae68", "#a0bc7a"), "#c8504a"), (19, .36, .4, ("#6f9a44", "#80a850"), None), (28, .5, .42, ("#7f9a50", "#6a3a34", "#3f2028"), "#8a3a3a")])
     g = np.random.default_rng((k.seed, 1))
     for i in range(n):
         a, q = i * 2.39996, R * math.sqrt((i + .3) / n)
-        h, r = H * (1 - .55 * (q / R) ** 2) * g.uniform(.75, 1.1), g.uniform(.055, .095)
+        h, r = H * (1 - .55 * (q / R) ** 2) * g.uniform(.8, 1.08), g.uniform(.062, .105)
         t = np.array([q * math.cos(a), q * math.sin(a), h])
-        k.tube([(t[0] * .25, t[1] * .25, 0), (t[0] * .8, t[1] * .8, h * .55), t], [.012, .009, .010], Mat("wood_grey", "#8a7560", .95, wear=0, dirt=.2), 6)
+        k.tube([(t[0] * .25, t[1] * .25, 0), (t[0] * .8, t[1] * .8, h * .55), t], [.010, .006, .007], Mat("wood_grey", "#75695a", .95, wear=0, dirt=.2), 6)
         N = unit(np.array([t[0], t[1], .55]))
-        double(k, t, N, r, (c[i % len(c)],) if k.n == 4 else c, ((1, 13, 80), (.82, 11, 62), (.6, 9, 42), (.36, 6, 20)), w=.27, seed=20 + i, tip=tip)
+        double(k, t, N, r, (c[i % len(c)],) if k.n == 4 else c, ((1, 12, 80), (.80, 10, 58), (.55, 7, 32)), w=.30, seed=20 + i, tip=tip)
         if k.n == 3 and i % 3 == 0:
             m = 60
             z, b = np.linspace(0, 1, m), np.arange(m) * 2.39996
@@ -727,10 +723,10 @@ def euphorbia(k):
         o = np.array([math.cos(a), math.sin(a), 0])
         T = o * q + [0, 0, H * g.uniform(.75, 1.05)]
         S = np.array([o * q * .35, T * [.8, .8, .5], T])
-        k.tube(S, .005, GREEN if k.n != 2 else GREEN.but(tint=lin("#7a4038")), 5)
-        m = 34
-        t, b = np.linspace(.22, 1, m), np.arange(m) * 2.39996
-        fol(k, along(S, t), np.column_stack([np.cos(b), np.sin(b), 0 * b + .25]), .088, .13, pal, shape=SPOON, curl=.35, nt=2, light=.5 + .6 * t, seed=20 + i, share=.4)
+        k.tube(S, .0042, GREEN if k.n != 2 else GREEN.but(tint=lin("#7a4038")), 5)
+        m = 78 if n < 14 else 62
+        t, b = np.linspace(.10, 1, m), np.arange(m) * 2.39996
+        fol(k, along(S, t), np.column_stack([np.cos(b), np.sin(b), 0 * b + .25]), .095, .15, pal, shape=SPOON, curl=.45, nt=2, light=.4 + .65 * t, seed=20 + i, share=.4)
         if k.n != 3:
             e = ball(22, .0, g)
             blooms(k, T + e * [.062, .062, .05] + [0, 0, .02], e + [0, 0, .6], .0135, 3, ("#c8d04a", "#b8c43a", "#d8dc6a") if k.n != 2 else ("#c8a84a", "#a8b04a"), cup=.35, wide=1.25, seed=60 + i, share=.45, eye="#8a9a2a", eye_r=.35)
@@ -741,9 +737,9 @@ def protea(k):
     """shrubs from the Cape that grow here as at home: pincushions, king proteas, conebush in red and yellow"""
     r, h, n = k.each([(.42, .75, 14), (.55, 1.0, 7), (.45, .85, 26), (.5, .7, 20)])
     g = np.random.default_rng((k.seed, 1))
-    d, f = mound(k, r, h, 170, .085, .17, ("#6f8a5a", "#7f9a6a", "#5f7a4e") if k.n != 3 else ("#8a8a4a", "#7a8a4a"), twig=OLIVE, m=200, tl=.17, tone="#a3b48e", shape=SPOON, lift=.6, curl=.05, nt=2)
+    d, f = mound(k, r, h, "cape", 0, "#e4e8d8" if k.n != 3 else "#f0dca0", "#6c7462" if k.n != 3 else "#807a5c", .75, 1.3, up=.9, out=.5, share=.56)
     for i, q in enumerate(g.permutation(90)[:n]):
-        c, N = on(d, f, r, h, np.array([q]), 1.08)[0], unit(d[q] + [0, 0, .5])
+        c, N = on(d, f, r, h, np.array([q]), 1.0)[0], unit(d[q] + [0, 0, .5])
         if k.n == 0:                                                                       # pincushion: a ball of curved pins
             b = unit(ball(46, -.1, g) + N * .35)
             fol(k, c + b * .012, b, .046, .04, ("#f07a2c", "#f0963c", "#e85a24"), up=N, curl=-.5, shape=lambda t: 1 + 0 * t, nt=2, mat=PETAL, seed=20 + i, share=.35, tip="#f0c84a")
@@ -766,11 +762,11 @@ def lemon_tree(k):
     for a in (0, 1.6, 3.1, 4.7):
         trunk(k, [(0, 0, z * .9), (r * .35 * math.cos(a), r * .35 * math.sin(a), z + r * .4), (r * .7 * math.cos(a), r * .7 * math.sin(a), z + r)], .016, .005, n=5)
     h = H - z
-    d, f = mound(k, r, h / 2, 170, .085, .24, ("#3a6a30", "#487a38", "#2f5a28", "#6a9444"), z0=z + h / 2, shape=EGG, curl=.2, fold=.35, nt=2, mat=GLOSS, low=-.92, lift=.05, twig=CITRUS, m=210, tl=.21, tone="#b4c99c")
+    d, f = mound(k, r, h / 2, "lemon", 1, "#f0f4dc", "#a8b490", .68, 1.0, z0=z + h / 2, low=-.95, hang=True, up=.35, out=.8, droop=.25)
     m, s, e = Mat("leather", c, .45, wear=0, dirt=.03, var=.05), .031 if k.n != 2 else .036, 1.28 if k.n != 2 else 1
     for i in range(n if not k.lod else n // 2):
         q = int(g.integers(12, 165))
-        p = d[q] * [r, r, h / 2] * f[q] * .98 + [0, 0, z + h / 2 - .04]
+        p = d[q] * [r, r, h / 2] * f[q] * .94 + [0, 0, z + h / 2 - .03]
         k.grid(lambda u, v, p=p: (p[0] + s * np.sin(v * math.pi) ** .9 * np.cos(u * TAU), p[1] + s * np.sin(v * math.pi) ** .9 * np.sin(u * TAU), p[2] + s * e * np.cos(v * math.pi)), 8, 6, m, closed_u=True, solid=True, sharp=85)
     for i in range(3):
         a, q = i * 2.4, r * g.uniform(.4, .9)
@@ -798,7 +794,7 @@ def japanese_maple(k):
         blooms(k, np.column_stack([w * np.cos(a), w * np.sin(a), .006 + 0 * a]), np.column_stack([g.normal(0, .15, 30), g.normal(0, .15, 30), np.ones(30)]), .038, 5, c, cup=-.1, wide=.55, seed=4)
 
 
-@kind("pompon_tree", 5, YARDS | {"front_yard": 4}, "shrub", scale=(.85, 1.15), budget=8000)
+@kind("pompon_tree", 5, YARDS | {"front_yard": 4}, "shrub", scale=(.85, 1.15), budget=8000, grown=True)
 def pompon_tree(k):
     """juniper, box or pine clipped into balls and plates on bare branches: the pride of the Sunset's front yards"""
     B = k.each([((0, 0, 1.75, .24), (.32, .05, 1.35, .19), (-.30, .10, 1.15, .20), (.10, -.28, .95, .17), (.28, .22, .72, .16), (-.22, -.18, .60, .15)), ((0, 0, 1.45, .22), (0, 0, .98, .27), (0, 0, .42, .33)), ((-.1, 0, 1.9, .20), (.25, .1, 1.6, .20), (-.35, .05, 1.42, .18), (.42, -.05, 1.15, .18), (-.15, -.2, 1.05, .16), (-.42, .1, .85, .17), (.2, .2, .7, .15)),
@@ -810,7 +806,9 @@ def pompon_tree(k):
     for x, y, z, r in B:
         if abs(x) + abs(y) > .1:
             trunk(k, [(.02, 0, z * .62), (x * .5, y * .5, z * .82), (x, y, z)], .02, .009, w, 6)
-        bush(k, (x, y, z), r, list(BOX), int(1650 * r * r / sum(q[3] ** 2 for q in B)), .072, (1, 1, flat), k.each(["#a9bc94", "#b4c69c", "#9fb490", "#b4c69c", "#a4b890"]), -.95, .80, .05, .15, "#26331a", .08, .3, .6, nv=1)
+        ball_ = [(np.array([x, y, z]), np.array([r, r, r * flat]) * .97)]
+        body(k, ball_, 0, .90, k.each(["#8c9a7c", "#94a480", "#808e74", "#94a480", "#86947a"]), None)
+        twigs(k, ball_, CLIPPED, int(1500 * r * r / sum(q[3] ** 2 for q in B)), .27, up=.12, out=.95, tint=k.each(["#c4d0b0", "#ccd8b4", "#b8c4a8", "#ccd8b4", "#c0ccb0"]), low=-.97, deep=.15, hang=True, reach=.30, spread=.35)
 
 
 @kind("spreading_juniper", 4, YARDS | {"tree_bed": 1.5, "park": .5}, "shrub", scale=(.8, 1.3), budget=8000, grown=True)
@@ -818,9 +816,9 @@ def spreading_juniper(k):
     """feathery arms that lean over the wall, blue-green or golden; look 2 twisted like a flame"""
     g = np.random.default_rng((k.seed, 1))
     tall = k.n == 2
-    n, L, c = k.each([(17, .75, ("#5f8268", "#6f9276", "#52755c")), (22, .95, ("#7f9a4a", "#92a854", "#6f8a44")), (20, 1.0, ("#4f7a4a", "#5f8a54", "#447042")), (14, .6, ("#7f9aa0", "#8faab0", "#6f8a90"))])
+    n, L, c = k.each([(17, .75, ("#5f7466", "#6d8272", "#52675a")), (22, .95, ("#7d8a50", "#8c985a", "#6e7a4a")), (20, 1.0, ("#52684a", "#5f7654", "#485e44")), (14, .6, ("#7f9aa0", "#8faab0", "#6f8a90"))])
     P, D, li = [], [], []
-    tone = k.each(["#b9d4c4", "#d4d890", "#b4cc9c", "#b4ccd4"])
+    tone = k.each(["#a3b0a4", "#bcbc8c", "#a0ac8e", "#a4b2b6"])
     for i in range(n):
         a, q = i * 2.39996, (i + .5) / n
         e = np.array([math.cos(a), math.sin(a), 0]) * (.95 - .5 * (1 - q) if not tall else .28 + .1 * q)
@@ -907,7 +905,7 @@ def wisteria_wall(k):
     """ropes of stems and hanging grapes of lilac"""
     W, H, n, c = k.each([(2.0, 2.7, 34, ("#8a78d0", "#a090e0", "#7060b8")), (2.8, 2.9, 50, ("#9a88d8", "#b8a8e8")), (1.7, 2.5, 26, ("#ece8f0", "#d8d0ec"))])
     f = k.each([blob(k, .5, .85, .6, .30), blob(k, .5, .85, .6, .28), blob(k, .45, .82, .6, .32)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#d4e0b4", 60, 90, .10, f, .34, .13)
+    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#a8b48c", 60, 90, .10, f, .34, .13)
     g = np.random.default_rng((k.seed, 1))
     for i in range(n if not k.lod else n // 2):
         u, v, d = pts[(i * 5) % len(pts)]
@@ -923,7 +921,7 @@ def trumpet_vine(k):
     """over a garage or a fence: blood-red trumpets, passion flowers, morning glories, yellow jasmine"""
     W, H, n, c, eye = k.each([(2.2, 2.6, 70, ("#d8381c", "#e8562c"), "#f0a83a"), (2.6, 2.5, 60, ("#d86a9a", "#e88ab0"), "#f0ece0"), (1.8, 2.2, 90, ("#3a4fc8", "#5a5ad8"), "#ece4f4"), (2.4, 2.8, 110, ("#f0c838", "#f0d458"), "#e8a41c")])
     f = k.each([blob(k, .5, .75, .58, .40), blob(k, .5, .7, .6, .42), blob(k, .45, .6, .55, .52), blob(k, .5, .75, .6, .38)])
-    pts = climber(k, W, H, "mat_leaf_1" if k.n != 2 else "mat_leaf_4", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#b9cf9c", "#c4d6a6", "#c8d8ae", "#c0d29c"]), 90, 130, .10, f, .34, .14)
+    pts = climber(k, W, H, "mat_leaf_1" if k.n != 2 else "mat_leaf_4", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#98a880", "#a2b088", "#a6b28e", "#9eac80"]), 90, 130, .10, f, .34, .14)
     g = np.random.default_rng((k.seed, 1))
     P, N = [], []
     for i in range(n):

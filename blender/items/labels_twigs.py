@@ -15,6 +15,11 @@ for f in sorted(DIR.glob("*.json")):
     for n, c in enumerate(json.loads(f.read_text())):
         LAB[f"twig_{f.stem}_{n}"] = (lambda v, _, p=DIR / f"{f.stem}_{n}.png": whole(v, Image.open(p).convert("RGBA")), c["w"] * 1000, c["h"] * 1000, c["px"][0] / c["w"] / 1000, n, True)
 
+for f in sorted((DIR.parent / "far").glob("*.json")):               # whole bushes, see farpics.py
+    for n, c in enumerate(json.loads(f.read_text())):
+        for v, (_, _, w, h) in enumerate(c["box"]):
+            LAB[f"far_{f.stem}_{n}_{v}"] = (lambda q, _, p=f.with_name(f"{f.stem}_{n}_{v}.png"): whole(q, Image.open(p).convert("RGBA")), w * 1000, h * 1000, .056, n, True)
+
 
 MASS = ("coyote", "toyon", "sage", "blackberry")
 

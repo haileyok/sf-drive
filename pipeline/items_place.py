@@ -214,7 +214,7 @@ class Place:
                 n = sum(CAT[kinds[rows[m][0]]]["lods"][0] for m in l)
                 if n <= CELL_TRIS:
                     continue
-                plants = lambda m: CAT[kinds[rows[m][0]]]["group"] in ("greens", "flowers", "plants", "weeds", "hedge", "scrub")  # noqa: E731
+                plants = lambda m: CAT[kinds[rows[m][0]]]["group"] in ("greens", "flowers", "plants", "weeds", "hedge", "shrub", "scrub")  # noqa: E731
                 for m in sorted(l, key=lambda m: (not plants(m), rnd("thin", *tile, *rows[m][2:5]))):
                     out.add(m)
                     n -= CAT[kinds[rows[m][0]]]["lods"][0]
@@ -359,8 +359,11 @@ def fronts(b, o):
 # what stands in rows and heaps in reality, too
 OFTEN = {"trash_bags", "bin_black", "bin_blue", "bin_green", "leaf_litter", "gutter_leaves", "cigarette_ends", "traffic_cone", "traffic_drum", "moving_box", "produce_crate", "milk_crate", "pallet", "soda_cans", "pigeons",
          "gulls", "coffee_cup", "manhole_lid", "water_box", "pull_box", "cleanout", "dock_weeds", "sourgrass", "dandelions", "bottles"}
-LOW, MID, TALL = "ground_cover gazania_patch periwinkle_patch succulent_bed", "lavender_bush grass_clump fern_clump flower_spikes agapanthus calla_lily rose_bush agave calathea_clump", \
-    "hydrangea shrub_round flax cordyline canna elephant_ear"
+# what a name says twice is twice as frequent
+LOW = "ground_cover ground_cover gazania_patch periwinkle_patch succulent_bed succulent_bed nasturtium ice_plant blue_fescue aeonium aeonium poppies"
+MID = "lavender_bush lavender_bush grass_clump fern_clump flower_spikes agapanthus agapanthus calla_lily rose_bush rose_bush agave calathea_clump echium mexican_sage euphorbia protea dahlias artichoke yucca horsetail"
+TALL = "hydrangea hydrangea shrub_round shrub_round flax flax cordyline canna elephant_ear fuchsia camellia camellia rhododendron ceanothus princess_flower angel_trumpet strelitzia strelitzia tree_fern lemon_tree " \
+    "japanese_maple bamboo_clump banana_plant spreading_juniper column_cactus prickly_pear pompon_tree sunflowers pampas_grass"
 WEEDS = "dandelions dock_weeds sourgrass"
 
 
@@ -586,6 +589,11 @@ def run(near=None, to=None):
                 k = P.pick("sidewalk_shop" if shop else "sidewalk_home", (*key, "l", m), "litter", at=p)
                 if k and P.free(p, .1, True):
                     P.put(k, p, None, 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter")
+            if "crack_weeds" in CAT and rnd("crack", *key, m) < .11:                            # green in the joint at the foot of the wall, or behind the kerb
+                foot = rnd("ck", *key, m) < .7
+                p = s((m + .1 + .8 * rnd("cx", *key, m)) * 5 / L) + n * (.04 if foot else d - .17)
+                if P.free(p + n * .1, .28) and items_ground.name(p + n * .1) not in items_ground.SOFT and P.put("crack_weeds", p, None, np.arctan2(*n), (*key, "crack", m), "litter"):
+                    P.block(p + n * .05, .2)
             if rnd("glass", *key, m) < .012 and "car_glass" in CAT:                    # a car stood here with a bag on its seat
                 p = s((m + rnd("gx", *key, m)) * 5 / L) + n * (d + (-.22 if rnd("gs", *key, m) < .6 else .30))
                 P.put("car_glass", p, None, np.arctan2(*n), (*key, "glass", m), "litter")

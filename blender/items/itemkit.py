@@ -23,6 +23,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import farform
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
@@ -1350,7 +1351,7 @@ def _thin(parts, ratio):
                 p["V"], p["T"], p["uv"] = V, T, C.reshape(-1, 3, 2)
 
 
-LEAVES = ("twig_", "litter_", "willow_", "leaf_", "fern_", "mat_leaf_", "umbel_", "scan_", "bloom_", "floret_", "ivyleaf_", "laurel_", "lavender_", "spike_", "bract_", "bigleaf_")
+LEAVES = ("twig_", "litter_", "willow_", "leaf_", "fern_", "mat_leaf_", "umbel_", "scan_", "bloom_", "floret_", "ivyleaf_", "laurel_", "lavender_", "spike_", "bract_", "bigleaf_", "scrub_mass_", "far_")
 
 
 def _leafy(p):
@@ -1518,8 +1519,6 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
     small goes. small: pieces below this size in metres are left out."""
     if sum(len(p["T"]) for p in parts) <= want:
         return parts
-    done = [p for p in parts if grown and form == 2 and (p["mat"].label or "").startswith("scrub_mass")]      # already as simple as it gets, and its picture must not slip
-    parts = [p for p in parts if not any(p is q for q in done)]
     cards, solid, whole = [p for p in parts if _leafy(p)], [], want
     for p in parts:
         t = p["T"]
@@ -1535,8 +1534,7 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
         res = cards if grown else _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
         want = max(want * (.2 if not grown else .3), want - sum(len(p["T"]) for p in res))
     if not solid:
-        return res + done
-    res = res + done
+        return res
     # ---- the pieces
     P = []
     for i, (p, seen) in enumerate(zip(solid, _seen(solid, ground, wall))):
@@ -1634,7 +1632,12 @@ def build(name, n, lod, cache):
     if KINDS[name]["plain"]:
         return KINDS[name]["fn"](n, lod)
     d = KINDS[name]
-    k = Look(name, n, lod if d["own"] == 2 or d["grown"] else min(lod, 1), cache)
+    if lod == 2 and (q := farform.photos(name)):          # a plant whose photographs farpics.py has taken
+        k = Look(name, n, 2, cache)
+        k.flat, k.grown = False, True
+        farform.distant(k, q[n])
+        return k.finish(1000, 2)
+    k = Look(name, n, lod if d["own"] == 2 or d["grown"] and d["group"] != "scrub" else min(lod, 1), cache)
     if n >= d["base"]:
         k.n = n % d["base"]
         if AGAIN[name] > 0:
