@@ -19,6 +19,15 @@ def words(k, text, font, size, c, x, y, z, width=None, detail=False, glow=False,
         k.letters(text, font, size, deep, Mat("paint", c, .45, wear=.1, dirt=.1, glow=glow), width=width, detail=detail)
 
 
+def tag(k, a, b, x, y, z, w=.2, c="#f3efe2"):
+    """a price written by hand on a card"""
+    dark = c == "#262a2d"
+    with k.at(x, y, z, rz=k.u(-3, 3)):
+        k.box((0, 0, 0), (w, .003, w * .68), Mat("paper", c, .8, wear=0, dirt=.05), 0)
+        words(k, a, "CaveatBrush", w * .21, "#f0eee6" if dark else "#1b1b1b", 0, -.0018, w * .15, w * .9, deep=.0004)
+        words(k, b, "PermanentMarker", w * .22, "#e6c35a" if dark else "#c41e1a", 0, -.0018, -w * .14, w * .84, deep=.0004)
+
+
 def disc(k, r, m, c, seg=24, dome=0.0):
     """a round thing on a front that faces -y"""
     with k.at(*c, rx=90):
@@ -231,7 +240,7 @@ def can_pyramid(k):
                         k.lathe([(0, 0), (R * .85, 0), (R, .012), (R, .106), (R * .82, .121), (0, .118)], CHROME, 10), k.wrap(f"can_{q[lv % 2]}", R, .013, .104, 10, 180 + r, 540 + r, metal=.3, rough=.3)
                 else:
                     can(k, f"can_{q[lv % 2]}", x, y, h0 + lv * dz, rz=r - 90)
-    k.decal(f"price_{k.n * 2 % 8}", (0, -.262, h0 - .10), (0, -1, 0), w=.22, flat=True, wear=0, dirt=.05)
+    tag(k, *k.each([("cold ones", "$2.50"), ("hazy ipa", "4 for $17"), ("ginger beer", "2 for $5"), ("small batch", "$3.75 ea")]), 0, -.264, h0 - .13, .24, k.each(["#f3efe2", "#262a2d", "#f6e34a", "#f3efe2"]))
 
 
 @kind("chip_rack", 4, WIN, "store", scale=(1, 1), budget=8000, coarse=520)
@@ -303,7 +312,7 @@ def soda_stack(k):
                 k.box((0, 0, h / 2), (w, d, h), Mat("cardboard", a, .4, wear=.1, dirt=.1), .003, (2, 1, 1))
                 k.box((0, -d / 2 - .0004, h * .5), (w * .94, .001, h * .34), Mat("paint", b, .4, wear=0, dirt=.05), 0), words(k, t, "ArchivoBlack", .027, a, 0, -d / 2 - .001, h * .5, w * .84, deep=.0008)
                 k.box((-w * .36, -d / 2 - .0004, h * .84), (.055, .001, .020), Mat("paint", b, .4, wear=0), 0, detail=True)
-    k.decal(f"price_{(k.n * 2 + 1) % 8}", (0, -d / 2 - .012, h * n[1] * .62), (0, -1, 0), w=.20, flat=True, wear=0, dirt=.05)
+    tag(k, *k.each([("12 pack", "$6.99"), ("any two", "2 for $11"), ("24 cans", "$9.99"), ("pick & mix", "3 for $15")]), 0, -d / 2 - .016, h * n[1] * .62, .23, k.each(["#f6e34a", "#f3efe2"]))
 
 
 # ------------------------------------------------------------------ bar

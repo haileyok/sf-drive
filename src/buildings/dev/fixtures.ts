@@ -150,6 +150,12 @@ function building(b: Building, rows: Row[], tile: string): void {
       for (let t = 0; t < 9; t++) { const u = a + (e - a) * r(); if (fix(k, u, groundAt(w, u, len) + up)) return true; }
       return false;
     };
+    // nothing on the sign boards
+    for (const o of shops) {
+      if (!o.sign || o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
+      const [a, e] = [o.u0, o.u1].map((u) => (o.F.x(u, 0) - F.ox) * F.tx + (o.F.z(u, 0) - F.oz) * F.tz).sort((p, q) => p - q);
+      if (a > -0.3 && e < len + 0.3 && Math.abs((o.F.x(o.u0, 0) - F.ox) * F.nx + (o.F.z(o.u0, 0) - F.oz) * F.nz) < 1.4) face.take(a + 0.15, e - 0.15, o.head, o.top);
+    }
     // ---- round the doors
     const gates: number[][] = [];
     for (const o of doors) {
