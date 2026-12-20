@@ -99,8 +99,9 @@ export class Traffic {
   }
 
   async init(): Promise<void> {
-    const dir = "assets/props/", [graph, plan, manifest] = await Promise.all([
+    const dir = "assets/props/", [graph, plan, manifest, laid] = await Promise.all([
       fetch("data/roadgraph.json").then((r) => r.json() as Promise<Graph>), fetch("data/signals.json").then((r) => r.json() as Promise<{ intersections: { approaches: Approach[] }[] }>), loadManifest(dir),
+      fetch("data/turns.json").then((r) => (r.ok ? r.json() as Promise<Record<string, number[] | null>> : {})).catch(() => ({})),
     ]);
     const kinds = manifest.kinds, split = Object.keys(kinds).filter((k) => /^car\.v\d+$/.test(k)), keys = split.length ? split : ["parked_car.v0"];
     this.manifest = manifest;
@@ -116,7 +117,7 @@ export class Traffic {
     const first = (["car", "van", "bus"] as const).map((g) => this.bodies.find((b) => b.group === g)).filter((b) => !!b);
     await Promise.all(first.map((b) => (b.far === "no" ? this.fetch(b, "far", true) : null))); // one file may hold several bodies
     for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far");
-    this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches)), this.signals, this.bodies);
+    this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches), laid), this.signals, this.bodies);
   }
 
   private manifest: Manifest = { kinds: {} };

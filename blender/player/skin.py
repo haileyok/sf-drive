@@ -80,6 +80,7 @@ def dress(sheet, P0, l, face, u68):
     neck = smooth(l[8][2] - 2, l[8][2] - 26, P[..., 2]); lidL, lidR = l[36:42].mean(0), l[42:48].mean(0)
     lid = np.maximum(ball((P - lidL) * [.8, 1, 1.15], 0, 14.5), ball((P - lidR) * [.8, 1, 1.15], 0, 14.5)); under = np.maximum(ball(P, lidL + [1, 0, -13], 10), ball(P, lidR + [-1, 0, -13], 10))
     thick = np.maximum(thick, 32 * smooth(.12, .45, lid))                    # behind the lids lies the eye: no light comes through
+    mouth_ = l[48:68].mean(0); thick = np.maximum(thick, 26 * smooth(.25, .6, ball((P - mouth_) * [.55, 1, .9], 0, 20)))          # nor behind the lips
     lips = wet = z.copy(); mouth = z.copy(); lash = z.copy(); wat = z.copy()
     if face:
         px = lambda q: q * S
@@ -159,20 +160,21 @@ def combed(s, P0, l, grow, seed):
     Seen from the tie a combed hair is a line of constant angle, so every layer is a row of cells by angle, cut into pieces by the way to the tie.
     grow: mm behind the edge of the hair at any place (mm, mm). Gives cover and colour."""
     from hair import tie_axes
-    c0, tie, right, up = tie_axes(P0); P, M = s.P, s.M; rg = np.random.default_rng(seed); H, WD, C = s.S, 92., np.array(P0["hair"]["color"]); near = M & (grow > -9)
+    c0, tie, right, up = tie_axes(P0); P, M = s.P, s.M; rg = np.random.default_rng(seed); H, WD, C = s.S, 92., np.array(P0["hair"]["color"]); near = M & (grow > -12)
     d = P[near] / 1e3 - c0; r = np.linalg.norm(d, axis=1); d /= r[:, None]; w = np.arccos(np.clip(d @ tie, -1, 1)); a = np.arctan2(d @ up, d @ right); sw = np.maximum(np.sin(w), .05); y = w * WD; h = grow[near]; wob = T.fbm(P, M, 13, 3, seed + 1)[near] * 2.4 + T.fbm(P, M, 5, 2, seed + 2)[near] * .5
     # what lies at a root: mm behind the edge, by angle and way
     na, nw = 720, 360; from scipy.ndimage import map_coordinates; from scipy.stats import binned_statistic_2d
     ga, gw = (a + np.pi) / (2 * np.pi) * na, w / np.pi * nw; tab = np.full((na, nw), np.nan); q = binned_statistic_2d(ga, gw, h, "mean", bins=(np.arange(na + 1), np.arange(nw + 1))).statistic; tab[:] = q; miss = np.isnan(tab); from scipy.ndimage import distance_transform_edt as dt; i = dt(miss, return_distances=False, return_indices=True); tab = tab[tuple(i)]
     look = lambda a_, w_: map_coordinates(tab, [((a_ + np.pi) / (2 * np.pi) * na - .5) % na, np.clip(w_ / np.pi * nw - .5, 0, nw - 1)], order=1, mode="nearest")
     col, cov = np.zeros((len(d), 3)), np.zeros(len(d)); px = s.mm; n = 30
+    thin = T.fbm(P, M, 9, 3, seed + 3)[near] + .6 * T.fbm(P, M, 3.5, 2, seed + 4)[near]; many = np.clip(1 + 1.5 * thin, .12, 1.9)          # denser here, a gap there
     for j in range(n):
-        young = j < 7; slant = rg.normal(0, .30 if young else .13); wc = rg.uniform(.42, .62) if young else rg.uniform(.30, .46); piece = rg.uniform(13, 22) if young else rg.uniform(26, 40)
+        young = j < 9; baby = j < 3; slant = rg.normal(0, .95 if baby else .34 if young else .13); wc = rg.uniform(.42, .62) if young else rg.uniform(.30, .46); piece = rg.uniform(9, 14) if baby else rg.uniform(13, 24) if young else rg.uniform(26, 40)
         x = a * WD + slant * y + wob * rg.uniform(.5, 1.3) + rg.uniform(0, 1); c = np.floor(x / wc).astype(np.int64); R = lambda k, b=0: _hash(c * 7919 + b * 104729 + k * 1299709 + j * 15485863 + seed)
         yo = y + piece * R(1); g = np.floor(yo / piece).astype(np.int64)
         for back in (0, 1):                                              # the hair whose root is in this piece, and the one from the piece before it
             G = g + back; root = (G + R(2, G)) * piece - piece * R(1); hr = look(a, root / WD); start = root - y                    # mm from the root towards the tie
-            have = R(3, G) < (smooth(-7, 5, hr) * .62 if young else smooth(-2.5, 11, hr) * .95); long = piece * (.45 + .55 * R(4, G)) if young else piece * 1.6
+            have = R(3, G) < (smooth(-10, 1, hr) * .20 * many if baby else smooth(-7, 5, hr) * .60 * many if young else smooth(-3.5, 11, hr + 3 * thin) * .95); long = piece * (.45 + .55 * R(4, G)) if young else piece * 1.6
             mid = (.5 + .34 * (R(5, G) - .5)) * wc; dx = np.abs(x - c * wc - mid) * sw; wide = (.055 if young else .080) * (.7 + .6 * R(6, G)) * np.clip(start / 2.5 + .35, 0, 1) * np.clip((long - start) / (long * .5), 0, 1)
             k = np.where(have & (start > 0) & (start < long), np.clip((wide * .5 - dx) / px + .5, 0, 1) * np.minimum(1, wide / px * 1.5), 0); e = R(7, G); t = np.where(e < .5, e * 2, 1)[:, None]; u = np.where(e > .5, e * 2 - 1, 0)[:, None]
             hc = C * ((.34 + .66 * t) * (1 + u * np.array([.45, .75, 1.0]))) * np.array([.86, .80, .80]); hc = hc * (.62 + .38 * smooth(0, 9, start))[:, None]
