@@ -104,7 +104,7 @@ async function start() {
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
 
-  const heights = await track("streets", Heights.load());
+  const heights = await track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
   sight.horizon = await track("streets", Horizon.load(heights));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
@@ -140,7 +140,7 @@ async function start() {
     loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`), texels <= 1024),
     loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`), undefined, texels <= 1024),
   ]);
-  env.skyMap = await track("streets", loadSkyMap(scene, heights));
+  env.skyMap = await skyMap;
   const aerial = texture("data/aerial.jpg", scene);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
