@@ -80,8 +80,10 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   `structure` (along, up; on a wall's level top across, along, so u stays below 0.5).
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
-- `public/data/backdrop.sfm` + texture: terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
-  with a hole for the core. Simple blocks for the city buildings outside the core come from BUILDINGS.
+- `public/data/backdrop.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+  world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
+  The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
+  centre. Simple blocks for the city buildings outside the core come from BUILDINGS.
 
 ### STREETS
 - `public/data/markings/{id}.sfm`: paint as geometry 1-2 cm above the road, materials `paint_white`,

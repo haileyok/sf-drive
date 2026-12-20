@@ -1,4 +1,4 @@
-"""NAIP aerial colour (public domain, USGS National Map): the core at 0.3 m and the backdrop at 10 m.
+"""NAIP aerial colour (public domain, USGS National Map): the core at 0.3 m, the ring around it at 1.25 m, the backdrop at 10 m.
 
   python ground_aerial.py        # fetch what is missing, write WORK/aerial_8192.jpg and public/data/aerial.jpg (4096 px)
 
@@ -25,6 +25,7 @@ CHUNKS, PX = 8, 2048          # core: 8 x 8 chunks of 608 m
 # Backdrop texture: a square of BACK_HALF metres around the core centre
 BACK_C = ((CORE[0] + CORE[2]) / 2, (CORE[1] + CORE[3]) / 2)
 BACK_HALF, BCH, BPX = 20480.0, 4, 2048
+RING_HALF = 5120.0            # the ring: the same around the core centre, in the same number of chunks
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -67,6 +68,14 @@ def back_jobs():
             yield f"back4_{c}_{r}.jpg", (x, z, x + s, z + s), BPX, BPX
 
 
+def ring_jobs():
+    s = 2 * RING_HALF / BCH
+    for r in range(BCH):
+        for c in range(BCH):
+            x, z = BACK_C[0] - RING_HALF + c * s, BACK_C[1] - RING_HALF + r * s
+            yield f"ring4_{c}_{r}.jpg", (x, z, x + s, z + s), BPX, BPX
+
+
 def mosaic(jobs, n, px) -> np.ndarray:
     out = np.zeros((n * px, n * px, 3), np.uint8)
     for name, *_ in jobs:
@@ -77,7 +86,7 @@ def mosaic(jobs, n, px) -> np.ndarray:
 
 
 def main():
-    jobs = list(core_jobs()) + list(back_jobs())
+    jobs = list(core_jobs()) + list(back_jobs()) + list(ring_jobs())
     t = time.time()
     with ThreadPoolExecutor(6) as ex:
         for k, _ in enumerate(ex.map(lambda j: get(*j), jobs)):
