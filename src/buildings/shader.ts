@@ -74,10 +74,10 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   if (kind == ${BOARD.letters}) { f_alb = mix(tint, mix(vec3(0.7), tone, 0.6), m); f_emit = on * (m * 2.6 + (near * 0.5 + wide * 0.6) * (0.05 + tint)); }
   else if (kind == ${BOARD.halo}) { f_alb = mix(tint, vec3(0.30, 0.29, 0.27), m); f_rough = mix(0.5, 0.3, m); f_emit = on * (1.0 - m) * (near * 1.6 + wide * 1.2) * (0.08 + tint) * 2.0; }
   else {
-    // tubes along the edges of the letters, one through the middle of thin ones
-    float soft = inked(textureLod(fAlb, at, max(lod, 0.7)).rgb, name) * in_, tube = smoothstep(0.10, 0.32, soft) * (1.0 - smoothstep(0.50, 0.86, soft) * (1.0 - smoothstep(1.2, 2.2, lod)));
+    // tubes along the edges of the letters; from where those are too fine for the screen, one as wide as the letter
+    float soft = inked(textureLod(fAlb, at, max(lod, 0.7)).rgb, name) * in_, hollow = 1.0 - smoothstep(-1.3, -0.5, log2(max(fw.x, fw.y))), tube = smoothstep(mix(0.22, 0.10, hollow), mix(0.62, 0.32, hollow), soft) * (1.0 - smoothstep(0.50, 0.86, soft) * hollow);
     f_alb = mix(tint, mix(vec3(0.62), tone, 0.45), tube * 0.8);
-    f_emit = mix(on, vec3(dot(on, vec3(0.5))), 0.30) * tube * 7.0 + on * (near * 0.9 + wide * 0.9) * (0.06 + tint);
+    f_emit = mix(on, vec3(dot(on, vec3(0.5))), 0.30) * tube * mix(4.2, 7.0, hollow) + on * (near * 0.9 + wide * 0.9) * (0.06 + tint);
   }
 }
 
