@@ -23,7 +23,7 @@ sys.path[:0] = [str(REPO / "pipeline")]
 sys.path.append(str(SCRATCH / "tools/bpy-site"))
 import sfm  # noqa: E402
 
-A = REPO / "public/assets/items"
+A = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 SURF = json.loads((A / "surf/layers.json").read_text())
 CAT = json.loads((A / "catalogue.json").read_text())
 ARG = sys.argv[sys.argv.index("--") + 1:]

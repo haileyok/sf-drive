@@ -3,7 +3,7 @@
   venv/bin/python blender/items/build.py [--jobs 10] [--pack home] [kind ...]     nothing named = everything
 Every recipes_<pack>.py is one pack. Each kind is kept in WORK/items/built/<kind>.npz, so naming a few kinds rebuilds only those
 (and those whose labels have moved).
-Writes public/assets/items/lib/<pack>.sfm and catalogue.json.
+Writes lib/<pack>.sfm and catalogue.json into the staging folder (ITEMS_OUT); publish.sh checks them and copies them to public/assets/items.
 """
 import json
 import os
@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "pipeline")]
 SCRATCH = Path.home() / "scratch-ref/sf-drive"
 BUILT = SCRATCH / "work/items/built"
-OUT = HERE.parents[1] / "public/assets/items"
+OUT = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 BLENDER = SCRATCH / "tools/blender-5.3.1-linux-x64/blender"
 PACKS = [f.stem[8:] for f in sorted(HERE.glob("recipes_*.py"))]
 

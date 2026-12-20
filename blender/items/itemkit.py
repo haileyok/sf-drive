@@ -14,6 +14,7 @@ Bends     with k.at(x, y, z, rx, ry, rz): ...      with k.warp(lambda P: ...): .
 Wear      each vertex gets occlusion, dirt (hollows, the first centimetres above the ground, tops) and wear (outer edges, k.touch)
 """
 import json
+import os
 import math
 import sys
 import zlib
@@ -31,7 +32,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SCRATCH = Path.home() / "scratch-ref/sf-drive"
 WORK = SCRATCH / "work/items"
-OUT = REPO / "public/assets/items"
+OUT = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")  # publish.sh copies it to public/assets/items
 sys.path.append(str(SCRATCH / "tools/bpy-site"))
 
 SURF = json.loads((OUT / "surf/layers.json").read_text())

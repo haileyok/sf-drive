@@ -1,8 +1,9 @@
 """Read every item file back and test it against docs/ITEMS.md.
 
-  venv/bin/python blender/items/check.py        exits 1 when something is wrong
+  venv/bin/python blender/items/check.py [--live]       the staging folder, or what the game reads; exits 1 when something is wrong
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,10 +13,10 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "pipeline"))
 import sfm  # noqa: E402
 
-A = REPO / "public/assets/items"
+A = REPO / "public/assets/items" if "--live" in sys.argv else Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 2), "itint": (np.uint8, 4), "isurf": (np.uint8, 4)}
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
-             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat".split())
+             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
 bad = []
 
 

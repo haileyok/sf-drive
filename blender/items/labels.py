@@ -1,11 +1,12 @@
 """Everything printed on items, drawn from scratch and packed on 4096 px sheets. All names, products and numbers are invented.
 
-  venv/bin/python -I blender/items/labels.py [--fresh]     -> public/assets/items/labels.webp (labels_1.webp ...), labels.json
+  venv/bin/python -I blender/items/labels.py [--fresh]     -> labels.webp (labels_1.webp ...), labels.json in the staging folder
 What is there keeps its place, new labels fill the gaps (--fresh packs all anew); build.py rebuilds the kinds whose labels have moved.
 labels.json: { "labels": { name: { "uv": [u0, v0, u1, v1] (v up), "sheet": n, "m": [width, height] in metres, "alpha": bool } } }
 Artwork is drawn at twice its size on a canvas in millimetres and scaled down; `alpha` ones are ink, torn paper or leaves.
 """
 import json
+import os
 import math
 import sys
 import zlib
@@ -17,7 +18,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 REPO = Path(__file__).resolve().parents[2]
 RAW = Path.home() / "scratch-ref/sf-drive/raw"
-OUT = REPO / "public/assets/items"
+OUT = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 F1, F2 = RAW / "items/fonts", RAW / "facades/fonts"
 SIZE, PAD, SS = 4096, 4, 2
 LAB = {}
