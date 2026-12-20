@@ -34,8 +34,8 @@ export class Horizon {
   private off = 0;
   /** false: there's no look yet, or the eye was inside a house then */
   private seen = false;
-  /** false: nobody can say what's hidden */
-  private known = false;
+  /** false: nobody can say what's hidden, and `hides` answers no to everything. Such an answer mustn't be kept */
+  known = false;
   /** goes up by one with every look, and whenever `known` changes */
   round = 0;
   /** milliseconds the last look around took the worker */
@@ -252,7 +252,7 @@ export class Pieces implements Choosy {
     c.triangles = 0;
     const m = all || mirror ? 0 : view.cut(this.box, x, y, z);
     if (m < 0) return false;
-    const { Q, K } = view, horizon = picture && !all ? view.horizon : null, now = horizon ? horizon.round + 1 : 0, starts = c.start, counts = c.count;
+    const { Q, K } = view, horizon = picture && !all && view.horizon?.known ? view.horizon : null, now = horizon ? horizon.round + 1 : 0, starts = c.start, counts = c.count;
     let end = -1, runs = 0, sum = 0;
     pieces: for (let i = 0, o = 0; i < n; i++, o += 8) {
       for (let k = 0; k < m; k += 4) if (Q[k] * T[o + K[k]] + Q[k + 1] * T[o + K[k + 1]] + Q[k + 2] * T[o + K[k + 2]] + Q[k + 3] < 0) continue pieces;
