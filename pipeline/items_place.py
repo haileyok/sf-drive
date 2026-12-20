@@ -214,7 +214,7 @@ class Place:
                 n = sum(CAT[kinds[rows[m][0]]]["lods"][0] for m in l)
                 if n <= CELL_TRIS:
                     continue
-                plants = lambda m: CAT[kinds[rows[m][0]]]["group"] in ("greens", "flowers", "plants", "weeds", "hedge")  # noqa: E731
+                plants = lambda m: CAT[kinds[rows[m][0]]]["group"] in ("greens", "flowers", "plants", "weeds", "hedge", "scrub")  # noqa: E731
                 for m in sorted(l, key=lambda m: (not plants(m), rnd("thin", *tile, *rows[m][2:5]))):
                     out.add(m)
                     n -= CAT[kinds[rows[m][0]]]["lods"][0]
@@ -486,7 +486,7 @@ def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
 
 def run(near=None, to=None):
     P = Place()
-    tiles = [(i, j) for i in range(-10, 9) for j in range(-9, 10)]
+    tiles = [(i, j) for i in range(int(CORE[0] // 256), int(CORE[2] // 256)) for j in range(int(CORE[1] // 256), int(CORE[3] // 256))]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
     trees, lamps, crowns = [], [], {}

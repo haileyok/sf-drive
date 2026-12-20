@@ -1046,7 +1046,8 @@ class Look:
                 col = col * (1 - f) + (g * .5 + col * .5 + .06) * 1.15 * f
             a = np.column_stack([enc(col), ao])
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
-            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), m.metal), np.full(len(V), m.rough), (128 + sgn) / 255])
+            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), 1 / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
+                                  np.full(len(V), m.rough), (128 + sgn) / 255])
             o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
             i = T.reshape(-1)
             o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
@@ -1517,6 +1518,8 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
     small goes. small: pieces below this size in metres are left out."""
     if sum(len(p["T"]) for p in parts) <= want:
         return parts
+    done = [p for p in parts if grown and form == 2 and (p["mat"].label or "").startswith("scrub_mass")]      # already as simple as it gets, and its picture must not slip
+    parts = [p for p in parts if not any(p is q for q in done)]
     cards, solid, whole = [p for p in parts if _leafy(p)], [], want
     for p in parts:
         t = p["T"]
@@ -1532,7 +1535,8 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
         res = cards if grown else _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
         want = max(want * (.2 if not grown else .3), want - sum(len(p["T"]) for p in res))
     if not solid:
-        return res
+        return res + done
+    res = res + done
     # ---- the pieces
     P = []
     for i, (p, seen) in enumerate(zip(solid, _seen(solid, ground, wall))):

@@ -15,6 +15,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { MeshData } from "../core/sfm";
 import { SHOP_DAY } from "../buildings/shopLight";
+import { FRAME_ORDER, ONE_CUT } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
 import { enlist } from "../core/crew";
@@ -48,6 +49,27 @@ const SHOP = /* glsl */ `
           return vec4(c * 0.8 * (dim ? 0.1 : cool ? 0.3 : 0.22) * exp2(-fract(Z * 7.0)) * iHour.z * on, 1.0 + on);
         }`;
 
+/** Smooth outlines and light through leaves as TREES has them (TREE_GLSL and setupTree in props-dev/trees.ts), for the twigs of the bushes. */
+const LEAF_LIGHT = /* glsl */ `
+        float leafCut(float a, float cut, float wide, float n) {                        // one pixel wide and thrown by chance: the averaging of frames makes it smooth
+          return (a - cut) / wide + 0.5 > fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy + 31.0), vec2(0.06711056, 0.00583715))) + (n + 0.5) / 16.0) ? 1.0 : 0.0;
+        }
+        vec3 leafSky(vec3 lit, vec3 albedo, float open) {                                // much of what reaches a leaf comes from its neighbours, not blue any more
+          const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+          return mix(lit, dot(lit, Y) * albedo / max(dot(albedo, Y), 1e-4), mix(0.95, 0.72, open));
+        }`;
+
+function letThrough(m: PBRMaterial, k: number): void {
+  const s = m.subSurface;
+  s.useGltfStyleTextures = true;
+  s.volumeIndexOfRefraction = 1;
+  s.minimumThickness = s.maximumThickness = 0;
+  s.useAlbedoToTintTranslucency = true;
+  s.isTranslucencyEnabled = true;
+  s.translucencyIntensity = k;
+  s.tintColor.set(1.5, 1.6, 0.6);
+}
+
 function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Record<"vertex" | "fragment", Record<string, string>> {
   const N = layers.length, list = (n: number, get: (l: Layer) => number[]) => `vec${n}[${N}](${layers.map((l) => vec(n, get(l))).join(",")})`;
   const all = (n: number, get: (l: Layer) => number) => `float[${n}](${layers.map((l) => f(get(l))).join(",")})`;
@@ -77,19 +99,25 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
         precision highp sampler2DArray;
         uniform sampler2DArray iColor; uniform sampler2DArray iDetail; uniform sampler2DArray iLabel;
-        varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
-        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal;
+        varying vec4 vItint; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
+        ${cut ? "\n#ifndef SHADOWS\nvarying vec4 vIsurf;\n#endif\n" : "varying vec4 vIsurf;"}
+        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal; float i_leaf = 0.0; vec3 i_through = vec3(1.0);
+        ${cut ? LEAF_LIGHT : ""}
         void itemSurf(vec3 P, vec3 N, vec3 eye) {
           float l = floor(vIsurf.x + 0.5);
           bool label = l > 31.5;
           vec2 uv = vIuv.xy; vec3 c; vec3 d = vec3(0.5); float h = 0.5;
           vec4 lab = texture2D(iLabel, vec3(uv, l - 32.0), -0.5), sur = texture2D(iColor, vec3(uv, l), -0.5);
           vec3 det = texture2D(iDetail, vec3(uv, l), -0.4).rgb;
-          if (label) { c = pow(lab.rgb, vec3(2.2)); if (lab.a < 0.5 && ${cut}) discard; }
+          if (label) {
+            c = pow(lab.rgb, vec3(2.2));
+            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.11 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py
+            if (leafCut(lab.a, ${f(ONE_CUT)}, max(fwidth(lab.a), 0.03), iHour.w) < 0.5) discard;` : ""}
+          }
           else { c = pow(sur.rgb, vec3(2.2)) / 0.3; d = det; h = sur.a; }
           float g = texture2D(iColor, vec3(vIuv.zw, ${f(grime)}), -0.3).a;
           float s = vIsurf.w * 255.0, dirt = max(0.0, s - 128.0) / 127.0, wear = max(0.0, 128.0 - s) / 128.0;
-          vec3 col = c * vItint.rgb; float rough = vIsurf.z + d.b - 0.5, metal = vIsurf.y;
+          vec3 col = c * vItint.rgb; float rough = vIsurf.z + d.b - 0.5, metal = vIsurf.y * (1.0 - i_leaf);
           float W = smoothstep(0.0, 0.15, wear * 1.15 - 0.45 * (1.0 - h) - 0.55 * (1.0 - g));
           col = mix(col, vIunder.rgb, W); metal = mix(metal, vIunder.a, W); rough = mix(rough, vIdirt.a, W);
           float D = smoothstep(0.0, 0.60, dirt * 1.60 - 0.40 * h - 0.60 * g) * 0.85;
@@ -97,7 +125,10 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           i_albedo = col; i_rough = clamp(mix(rough, 0.95, D), 0.04, 1.0); i_metal = metal * (1.0 - D);
           // parts are turned and mirrored freely, so the tangents come from the picture itself
           vec3 dx = dFdx(P), dy = dFdy(P); vec2 ux = dFdx(uv), uy = dFdy(uv);
-          ${cut ? "vec3 F = cross(dx, dy); if (dot(F, eye - P) < 0.0) F = -F; if (dot(F, N) < 0.0) N = -N;" : ""}
+          ${cut ? `
+          vec3 F = cross(dx, dy); if (dot(F, eye - P) < 0.0) F = -F;
+          if (dot(F, N) < 0.0 && i_leaf < 0.5) N = -N;                                 // the normals of a round bush point out of it on both sides of a twig
+          i_through = col;` : ""}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -111,7 +142,27 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = i_albedo;",
       CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(i_metal, i_rough);",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = i_normal;",
+      ...(cut ? {
+        // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
+        "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.11 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
+        "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_leaf;",
+      } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
+        ${cut ? `
+        #ifdef SS_TRANSLUCENCY
+        finalDiffuse += diffuseTransmissionBase * (i_through - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
+        #endif
+        if (i_leaf > 0.5) {
+          float open = vItint.a;
+          finalDiffuse *= mix(0.55, 1.0, open);
+          #ifdef REFLECTION
+          finalIrradiance = leafSky(finalIrradiance, surfaceAlbedo, open) * mix(0.55, 1.0, open); finalRadianceScaled *= 0.35 * open;
+          #endif
+          #ifdef SPECULARTERM
+          finalSpecularScaled *= 0.2 * mix(0.4, 1.0, open);
+          #endif
+        }` : ""}
         #ifdef REFLECTION
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
@@ -153,9 +204,9 @@ class ItemPlugin extends MaterialPluginBase {
   override getUniforms() {
     return { ubo: [{ name: "iHour", size: 4, type: "vec4" }], vertex: "uniform vec4 iHour;", fragment: "uniform vec4 iHour;" };
   }
-  override bindForSubMesh(u: UniformBuffer) {
+  override bindForSubMesh(u: UniformBuffer, scene: Scene) {
     for (const [k, t] of Object.entries(this.tex)) u.setTexture(k, t);
-    u.updateFloat4("iHour", this.env.hours, this.env.night, 1, 0);
+    u.updateFloat4("iHour", this.env.hours, this.env.night, 1, FRAME_ORDER[scene.getFrameId() % 16]);
   }
   override getCustomCode(type: string): Record<string, string> {
     return this.code[type as "vertex" | "fragment"] ?? {};
@@ -237,21 +288,20 @@ export class Items {
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
-    const surf = (await json(`${dir}surf/layers.json`)) as { grime: number; layers: Layer[] } | null, sheets = await json(`${dir}labels.json`);
+    const surf = (await json(`${dir}surf/layers.json`)) as { grime: number; layers: Layer[] } | null, sheets = (await json(`${dir}labels.json`)) as { sheets: number } | null;
     if (!surf || !sheets) return;
     this.high = ((await json("data/items/tall.json")) as { squares: [number, number, number][] } | null)?.squares ?? [];
     const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2);
-    const names = ["labels", "labels_1", "labels_2", "labels_3"], there: string[] = [];
-    for (const s of names) if ((await fetch(`${dir}${s}.webp`, { method: "HEAD" }).then((r) => r.headers.get("content-type")?.startsWith("image/")).catch(() => false))) there.push(`${dir}${s}.webp`);
     const [iColor, iDetail, iLabel] = await Promise.all([
       loadArray(this.scene, "item colour", size, n.map((i) => `${dir}surf/${i}_c.webp`), n.map((i) => `${dir}surf/${i}_h.webp`)),
       loadArray(this.scene, "item detail", size, n.map((i) => `${dir}surf/${i}_d.webp`)),
-      loadArray(this.scene, "item labels", texels * 2, there),
+      loadArray(this.scene, "item labels", texels * 2, Array.from({ length: sheets.sheets }, (_, i) => `${dir}labels${i ? `_${i}` : ""}.webp`)),
     ]);
     iLabel.wrapU = iLabel.wrapV = 0;
     const make = (name: "item" | "item_cut") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
       m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
+      if (cut) letThrough(m, 0.42);
       new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, !cut), this.env, cut);
       return m;
     };

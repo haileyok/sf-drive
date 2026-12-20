@@ -1235,8 +1235,8 @@ def main():
         u = [v * SIZE for v in l["uv"]]
         old[n] = (l["sheet"], round(u[0] - .5) - PAD, round(SIZE - u[3] - .5) - PAD, al(round(u[2] - u[0]) + 1 + 2 * PAD), al(round(u[3] - u[1]) + 1 + 2 * PAD))
     pos, ns, top = place(sizes, old)
-    if ns > 4:
-        sys.exit(f"{ns} sheets, at most 4 are allowed; nothing written, filled {top}")
+    if ns > 5:
+        sys.exit(f"{ns} sheets, at most 5 are allowed; nothing written, filled {top}")
     sheets = [np.zeros((SIZE, SIZE, 4), np.uint8) + np.array([150, 140, 125, 255], np.uint8) for _ in range(ns)]
     info = {}
     for n, (a, cut) in art.items():
@@ -2021,4 +2021,5 @@ if __name__ == "__main__":
     sys.modules["labels"], sys.path[:0] = sys.modules["__main__"], [str(Path(__file__).resolve().parent)]
     import labels_plants  # noqa: E402, F401
     import labels_shop  # noqa: E402, F401
+    import labels_twigs  # noqa: E402, F401
     main()
