@@ -91,6 +91,8 @@ class Face {
   }
 }
 
+/** Width and height of the openings that the looks of window_bars are made for (BARS in blender/items/recipes_vend.py). */
+const BARS = [[0.92, 1.72], [1.12, 1.68], [1.92, 1.66], [0.92, 0.92]];
 const BIG = ["mural_wide", "mural_tall", "mural_small"], TAGS = ["tag_marker", "tag_marker", "tag_marker", "tag_marker", "stencil", "buff_patch", "tag_spray", "buff_patch", "tag_spray", "tag_spray"];
 /** The looks of a thing that suit a shop. */
 const suits = (k: string, o: ShopSpot) => Array.from({ length: CAT[k].looks }, (_, i) => i).filter((i) => { const f = CAT[k].fits?.[i]; return !f || (f.for.includes(o.kind) && !(f.own && o.sign)); });
@@ -109,9 +111,9 @@ function building(b: Building, rows: Row[], tile: string): void {
   const mesh = s.finish();
   let key = 5000, sides = 0;
   const r = () => rnd(b.seed, key++), home = HOME.has(b.use), shop = SHOP.has(b.use);
-  const put = (k: string, F: Frame, u: number, y: number, w: number, look = r(), turn = 0): void => {
+  const put = (k: string, F: Frame, u: number, y: number, w: number, look = r(), turn = 0, size = 1): void => {
     const c = CAT[k];
-    rows.push([k, Math.min(c.looks - 1, Math.floor(look * c.looks)), r3(F.x(u, w)), r3(y), r3(F.z(u, w)), r3(Math.atan2(F.nx, F.nz) + turn), 1]);
+    rows.push([k, Math.min(c.looks - 1, Math.floor(look * c.looks)), r3(F.x(u, w)), r3(y), r3(F.z(u, w)), r3(Math.atan2(F.nx, F.nz) + turn), r3(size)]);
     count[k] = (count[k] ?? 0) + 1;
   };
   const each = (m: MeshData, f: (a: number[], b: number[], c: number[]) => void, to: (x: number, y: number, z: number) => number[]) => {
@@ -150,6 +152,12 @@ function building(b: Building, rows: Row[], tile: string): void {
       for (let t = 0; t < 9; t++) { const u = a + (e - a) * r(); if (fix(k, u, groundAt(w, u, len) + up)) return true; }
       return false;
     };
+    // nothing on the sign boards
+    for (const o of shops) {
+      if (!o.sign || o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
+      const [a, e] = [o.u0, o.u1].map((u) => (o.F.x(u, 0) - F.ox) * F.tx + (o.F.z(u, 0) - F.oz) * F.tz).sort((p, q) => p - q);
+      if (a > -0.3 && e < len + 0.3 && Math.abs((o.F.x(o.u0, 0) - F.ox) * F.nx + (o.F.z(o.u0, 0) - F.oz) * F.nz) < 1.4) face.take(a + 0.15, e - 0.15, o.head, o.top);
+    }
     // ---- round the doors
     const gates: number[][] = [];
     for (const o of doors) {
@@ -260,6 +268,23 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     any("poster_layers", home ? 0.004 : shop ? 0.05 : 0.09);
     if (home) { any("wind_chime", 0.02); any("trellis", 0.025); any("vine_fence", 0.02); }
+    if (home && has("window_bars") && r() < 0.05 + 0.24 * Math.min(1, grit(w))) {
+      const style = Math.floor(r() * 3), open: { u0: number; u1: number; v0: number; v1: number }[] = [];
+      for (const q of face.windows()) {                                     // the two sashes of a window are one opening
+        const o = open.find((p) => Math.abs(p.u0 - q.u0) < 0.08 && Math.abs(p.u1 - q.u1) < 0.08 && Math.max(p.v0, q.v0) - Math.min(p.v1, q.v1) < 0.22);
+        if (o) { o.v0 = Math.min(o.v0, q.v0); o.v1 = Math.max(o.v1, q.v1); } else open.push({ ...q });
+      }
+      for (const q of open) {
+        const uc = (q.u0 + q.u1) / 2, y = q.v0 - groundAt(w, uc, len), wide = q.u1 - q.u0, high = q.v1 - q.v0;
+        if (y < 0.25 || y > 2.1) continue;
+        const fits = BARS.map(([W, H], i) => ({ i, k: Math.max(wide / W, high / H), off: Math.abs(Math.log(wide / W / (high / H))) })).filter((f) => f.off < 0.2 && f.k > 0.84 && f.k < 1.16).sort((a, b) => a.off - b.off)[0];
+        if (!fits) continue;
+        let at = -1e9;                                                      // the wall and the frame round the opening
+        for (let i = Math.max(0, Math.floor((q.u0 - 0.1) / CELL)); i <= Math.min(face.nu - 1, (q.u1 + 0.1) / CELL); i++) for (let j = Math.max(0, Math.floor((q.v0 + 0.05 - face.v0) / CELL)); j <= Math.min(face.nv - 1, (q.v1 - 0.05 - face.v0) / CELL); j++) at = Math.max(at, face.h[j * face.nu + i]);
+        if (at > -0.6 && at < 1.4) put("window_bars", F, uc, (q.v0 + q.v1) / 2 - (BARS[fits.i][1] * fits.k) / 2, at - 0.03, (style * 4 + fits.i + 0.5) / CAT.window_bars.looks, 0, fits.k);
+      }
+    }
+    if (has("rail_towel")) escapes(F);
     // paint: tags on whatever is bare, bigger things on garage doors
     const g = grit(w), P = painter(F, face);
     if (r() < g * (home ? 0.1 : 0.7)) {
@@ -270,6 +295,59 @@ function building(b: Building, rows: Row[], tile: string): void {
     const many = g > 1.5 ? Math.ceil(len / 3) : home ? 0 : 1;               // alleys that are known for it are full of them
     for (let t = 0; t < many; t++) if (r() < 0.03 + 0.12 * Math.min(1, g) + (g > 1.5 ? 0.6 : 0)) for (const k of r() < 0.5 ? BIG : [...BIG].reverse()) if (P(k, (u) => groundAt(w, u, len), 0.1, len - 0.1)) break;
     key = kept;
+  }
+
+  /** What people keep on their fire escapes: pots and chairs where nothing is in the way, washing, planters, lamps and banners on the rail. */
+  function escapes(F: Frame): void {
+    const to = (x: number, y: number, z: number): number[] => { const dx = x - F.ox, dz = z - F.oz; return [dx * F.tx + dz * F.tz, y, dx * F.nx + dz * F.nz]; };
+    const decks: { u0: number; u1: number; y: number }[] = [];
+    for (const m of mesh) each(m, (p, q, t) => {                            // the front edge of a deck stands 1 m before the wall and is 6 cm high (fireEscape in parts.ts)
+      if (Math.abs(p[2] - 1) + Math.abs(q[2] - 1) + Math.abs(t[2] - 1) > 0.012) return;
+      const y0 = Math.min(p[1], q[1], t[1]), y = Math.max(p[1], q[1], t[1]), u0 = Math.min(p[0], q[0], t[0]), u1 = Math.max(p[0], q[0], t[0]);
+      if (u1 - u0 > 1.7 && y - y0 > 0.05 && y - y0 < 0.07 && !decks.some((o) => Math.abs(o.y - y) < 0.03 && Math.abs(o.u0 - u0) < 0.2)) decks.push({ u0, u1, y });
+    }, to);
+    if (!decks.length) return;
+    decks.sort((p, q) => p.y - q.y);
+    const [ti, tj] = tile.split("_").map(Number), X = ti * 256 + F.ox, Z = tj * 256 + F.oz, china = X > 640 && X < 980 && Z > 1300 && Z < 2080, C = 0.05, nw = 20;
+    const POTS = ["geranium_pot", "geranium_pot", "fern_pot", "succulent_bowl", "cactus_pot", "herb_crate", "herb_crate", "jade_pot", "jade_pot", "rosemary_pot", "lavender_pot", "tomato_pot", "snake_plant", "dead_plant", "dead_plant", "dead_plant", "terracotta_stack", "watering_can", "bucket", "milk_crate", "grass_pot", "ivy_pot", "monobloc_chair", "folding_chair", "sleeping_cat", "cooler_box", "storage_tubs", "broom"].filter(has);
+    for (const d of decks) {
+      const all = r(), nu = Math.ceil((d.u1 - d.u0) / C), full = new Uint8Array(nu * nw);
+      if (all > (china ? 0.75 : 0.5)) continue;
+      const mark = (u: number, y: number, w: number): void => { const i = Math.floor((u - d.u0) / C), j = Math.floor(w / C); if (y > d.y + 0.03 && y < d.y + 0.75 && i >= 0 && i < nu && j >= 0 && j < nw) full[j * nu + i] = 1; };
+      for (const m of mesh) each(m, (p, q, t) => {
+        if (Math.min(p[1], q[1], t[1]) > d.y + 0.75 || Math.max(p[1], q[1], t[1]) < d.y + 0.03 || Math.max(p[2], q[2], t[2]) < 0 || Math.max(p[0], q[0], t[0]) < d.u0 || Math.min(p[0], q[0], t[0]) > d.u1) return;
+        const e = Math.max(Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]), Math.hypot(t[0] - p[0], t[1] - p[1], t[2] - p[2])), n = Math.min(120, Math.ceil(e / 0.04));
+        for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) { const a = i / n, c = j / n; mark(p[0] + (q[0] - p[0]) * a + (t[0] - p[0]) * c, p[1] + (q[1] - p[1]) * a + (t[1] - p[1]) * c, p[2] + (q[2] - p[2]) * a + (t[2] - p[2]) * c); }
+      }, to);
+      // on the rail
+      const at: [number, number][] = [];
+      for (const [k, chance] of [["rail_towel", china ? 0.6 : 0.34], ["rail_towel", china ? 0.4 : 0.1], ["rail_box", 0.26], ["rail_lights", 0.09], ["rail_banner", 0.06]] as const) {
+        if (!has(k) || r() > chance) continue;
+        const look = Math.floor(r() * CAT[k].looks), half = CAT[k].half?.[look] ?? CAT[k].max[0];
+        for (let t = 0; t < 6; t++) {
+          const lo = d.u0 + half + 0.08, hi = d.u1 - half - 0.08, u = lo + (hi - lo) * r();
+          if (hi < lo || at.some(([p, h]) => Math.abs(p - u) < h + half + 0.05)) continue;
+          at.push([u, half]); put(k, F, u, d.y + 0.915, 0.97, (look + 0.5) / CAT[k].looks);
+          break;
+        }
+      }
+      // on the deck
+      const pots = r() < 0.62 ? 1 + Math.floor(3.4 * r()) : 0, same = POTS[Math.floor(r() * POTS.length)];
+      for (let n = 0; n < pots; n++) {
+        const k = r() < 0.4 ? same : POTS[Math.floor(r() * POTS.length)], c = CAT[k], hu = Math.max(c.max[0], -c.min[0]), hw = Math.max(c.max[2], -c.min[2]);
+        if (hw > 0.4 || hu > 0.5) continue;
+        for (let t = 0; t < 14; t++) {
+          const u = d.u0 + hu + 0.04 + (d.u1 - d.u0 - 2 * hu - 0.08) * r(), w = r() < 0.6 ? 0.92 - hw - 0.03 * r() : 0.06 + hw + (0.84 - 2 * hw) * r();
+          const i0 = Math.floor((u - hu - d.u0) / C), i1 = Math.floor((u + hu - d.u0) / C), j0 = Math.floor((w - hw) / C), j1 = Math.floor((w + hw) / C);
+          let free = i0 >= 0 && i1 < nu && j0 >= 0 && j1 < nw - 1;
+          for (let j = j0; free && j <= j1; j++) for (let i = i0; i <= i1; i++) if (full[j * nu + i]) { free = false; break; }
+          if (!free) continue;
+          for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) full[j * nu + i] = 1;
+          put(k, F, u, d.y - 0.004, w, undefined, (r() - 0.5) * 0.7);
+          break;
+        }
+      }
+    }
   }
 
   /** How much is painted on walls here, 0..1. */

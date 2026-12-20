@@ -56,12 +56,8 @@ def _init():
     _g["kerbs"] = {k: gp.Kerbs(v) for k, v in S["kerbs"].items()}
     _g["crown"] = np.load(WORK / "ground_crown.npy", mmap_mode="r")
     _g["ramps"] = gp.load_ramps()
-    # paths in two of three parks are asphalt
-    green = {}
-    for f in S["faces"]:
-        if f[3] == "grass" and f[5] >= 0:
-            green[f[5]] = green.get(f[5], 0) + f[2].area
-    _g["parks"] = {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
+    P, kind = pickle.load(open(WORK / "ground_trails.pkl", "rb"))
+    _g["trails"] = shapely.STRtree(P), np.array(kind)
     _g["c0"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
     _g["fw"] = ground_decks.footprint().buffer(0.05)
     shapely.prepare(_g["fw"])
@@ -101,6 +97,45 @@ def open_up(tiles):
             for i, j in {(int(np.floor(u / TILE)), int(np.floor(v / TILE))) for u, v in hole.exterior.coords}:
                 tiles[i, j] = [(q, *g[1:]) for g in tiles.get((i, j), []) for q in ([g[0]] if not g[0].intersects(hole) else shapely.get_parts(g[0].difference(hole)))
                                if q.geom_type == "Polygon" and q.area > 1e-4]
+
+
+def trails():
+    """The paths, piece by piece as they hang together, with what each is made of from end to end (the shader's sign in uv.x): 0 concrete, 1 asphalt,
+    as in two of three parks, 5 trodden earth, where the ground is mostly steeper than any paving and the map doesn't say that it is paved."""
+    from heightfield import H
+
+    S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
+    green, by = {}, {}
+    for f in S["faces"]:
+        if f[3] == "grass" and f[5] >= 0:
+            green[f[5]] = green.get(f[5], 0) + f[2].area
+        elif f[3] == "path":
+            by.setdefault(f[5], []).append(f[2])
+    parks = {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
+    ways, _ = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
+    paved = shapely.union_all([g.buffer(2.0) for g, t in ways if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway")
+                               and t.get("surface", "").startswith(("asphalt", "concrete", "pav", "brick", "sett"))])
+    shapely.prepare(paved)
+    P, kind = [], []
+    for b, l in by.items():
+        for g in shapely.get_parts(shapely.union_all(l, grid_size=0.001)):
+            k = 0
+            if b in parks:
+                x, z = (v.ravel() for v in np.meshgrid(*(np.arange(g.bounds[a], g.bounds[a + 2] + 1.5, 1.5) for a in (0, 1))))
+                q = shapely.contains_xy(g, x, z)
+                k = 1
+                if q.sum() > 3 and not shapely.contains_xy(paved, x[q], z[q]).mean() > 0.4:
+                    x, z = x[q], z[q]
+                    k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > 0.3).mean() > 0.5 else 1
+            P.append(g)
+            kind.append(k)
+    return P, kind
+
+
+def trail(p):
+    """What the path at the points p is made of (see trails)."""
+    tree, kind = _g["trails"]
+    return kind[tree.nearest(shapely.points(p))]
 
 
 def under_houses():
@@ -479,9 +514,11 @@ def layer(i, j, F, levs, quad):
                 return np.column_stack([np.zeros(len(v)), 1 + d])
             emit(c, s, grp // 3, gutter)
         elif c == "path":
-            asphalt = np.isin(block[fid], list(_g["parks"])) | shapely.contains_xy(_g["fw"], *W[T].mean(1).T)
-            steep = np.hypot(*np.moveaxis(G[grp[:, None], T].mean(1), -1, 0)) > 0.3
-            emit(c, s, np.where(asphalt, np.where(steep, 5, 1), 0), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+            mid = W[T].mean(1)
+            kind = np.zeros(len(T), int)
+            kind[s] = trail(mid[s])
+            kind[(kind == 0) & shapely.contains_xy(_g["fw"], *mid.T)] = 1
+            emit(c, s, kind, lambda v, k: np.column_stack([k, np.zeros(len(v))]))
         elif c == "parking":
             emit("path", s, np.ones(len(T), int), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
         elif c in ("lot", "grass") and (s & verge).any():
@@ -664,6 +701,7 @@ def main(only=None):
     jobs = [t for t in tiles() if not only or tile_id(*t) in only]
     tile_file("").mkdir(parents=True, exist_ok=True)
     put(WORK / "ground_houses.pkl", under_houses())
+    put(WORK / "ground_trails.pkl", trails())
     with Pool(min(PROCS, len(jobs)), _init) as pool:
         res = [r for r in pool.imap_unordered(tile, jobs, chunksize=2) if r]
     n = np.array([r[1] for r in res])

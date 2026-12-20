@@ -1,7 +1,7 @@
 """Lays flat shapes exactly on the drawn road: cuts them along the edges of GROUND's triangles.
 
   from drape import drape
-  for (i, j), (pos, normal, index) in drape(T, lift=.004): ...      # T (n, 3, 2): triangles in world x, z
+  for (i, j), (pos, normal, index) in drape(T, lift=.004): ...      # T (n, 3, 2): triangles in world x, z; lots: on the car parks instead
 
 What hangs over a kerb is cut off at the end of the asphalt. Positions are local to the tile, heights are those of the road plus `lift`,
 normals are the road's own, so paint is lit like the asphalt under it.
@@ -22,13 +22,15 @@ MIN_AREA = 4e-5
 
 
 @lru_cache(maxsize=8)
-def _road(i, j):
-    """Road triangles of one tile by 2 m cells: corners, normals of the corners, triangle numbers sorted by cell, start of each cell."""
+def _road(i, j, lots=False):
+    """Road triangles (or those of the car parks) of one tile by 2 m cells: corners, normals of the corners, triangle numbers sorted by cell, start of each cell."""
     f = OUT / "ground" / f"{tile_id(i, j)}.sfm"
     P, Q = [], []
     for m in sfm.read(f) if f.exists() else []:
-        if m["name"] == "road":
+        if m["name"] == ("path" if lots else "road"):
             k = m["index"]
+            if lots:                                          # uv.x: 1 = asphalt (ground_mesh.py)
+                k = k[np.abs(m["uv"][k[:, 0], 0] - 1) < .1]
             P.append(np.asarray(m["position"], float)[k])
             Q.append(np.asarray(m["normal"], float)[k][:, :, :3] / 127)
     if not P:
@@ -82,7 +84,7 @@ def _clip(poly, n, a, b):
     return out, cnt
 
 
-def drape(T, lift: float):
+def drape(T, lift: float, lots=False):
     T = np.asarray(T, float).copy()
     a = _area2(T)
     T, a = T[np.abs(a) > 1e-7], a[np.abs(a) > 1e-7]
@@ -92,7 +94,7 @@ def drape(T, lift: float):
     for c in {(x, y) for x, y in np.concatenate([lo, hi, np.c_[lo[:, 0], hi[:, 1]], np.c_[hi[:, 0], lo[:, 1]]]).tolist()}:
         who[c] = np.nonzero((lo[:, 0] <= c[0]) & (hi[:, 0] >= c[0]) & (lo[:, 1] <= c[1]) & (hi[:, 1] >= c[1]))[0]
     for (i, j), w in sorted(who.items()):
-        r = _road(i, j)
+        r = _road(i, j, lots)
         if r is None or not len(w):
             continue
         P, Q, tri, start = r

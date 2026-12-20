@@ -45,6 +45,12 @@ export function watchPrograms(engine: Engine, card: string): void {
   gl.getProgramInfoLog = (p) => { const log = program(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && (gl.getAttachedShaders(p) ?? []).every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))) note(gl, log, null); return log; };
 }
 
+/** `what`: "street" when the loading screen goes away, "all" when nothing is on its way any more. Seconds since the page was opened, megabytes that came. */
+export function loaded(what: "street" | "all", mb: number): void {
+  const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  send("loaded", { which: what, mb: Math.round(mb), wasm: head?.wasm, sums: head?.sums, page_ms: n ? Math.round(n.responseEnd) : 0 });
+}
+
 const times: number[] = [], works: number[] = [];
 let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it

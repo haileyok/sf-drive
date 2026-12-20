@@ -19,6 +19,7 @@ import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
+import tables from "./atmosphere.bin?url";
 import { ATMO_GLSL, AtmosphereModel, MH, MW, RB, TH, TW } from "./atmosphere";
 import type { Env } from "./env";
 
@@ -196,7 +197,7 @@ export class Sky {
   clouds = 0.32;
   cirrus = 0.75;
 
-  private readonly model = new AtmosphereModel(1);
+  private readonly model: AtmosphereModel;
   private readonly mat: ShaderMaterial;
   private readonly engine: AbstractEngine;
   private readonly quad: EffectRenderer;
@@ -214,7 +215,13 @@ export class Sky {
   private lastDir = new Vector3(9, 9, 9);
   private readonly cloudVec = new Vector4();
 
-  constructor(scene: Scene, private readonly env: Env) {
+  /** The sky's tables as they lie on the server; null if they don't come, then it works them out itself. */
+  static tables = async (): Promise<Float32Array | null> => {
+    try { const r = await fetch(tables); return r.ok ? new Float32Array(await r.arrayBuffer()) : null; } catch { return null; }
+  };
+
+  constructor(scene: Scene, private readonly env: Env, ready: Float32Array | null = null) {
+    this.model = new AtmosphereModel(1, ready);
     const engine = (this.engine = scene.getEngine());
     const table = (d: Float32Array, w: number, h: number) => {
       const t = RawTexture.CreateRGBATexture(d, w, h, scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);

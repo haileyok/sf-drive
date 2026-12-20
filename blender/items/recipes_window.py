@@ -654,7 +654,7 @@ def tv_wall(k):
         for i, (x, z, w) in enumerate((((-.0, .62, 1.10), (-.30, 1.35, .62), (.36, 1.37, .66)) if k.n == 0 else ((0, .9, 1.25),))):
             h = w * .567
             k.box((x, 0, z), (w + .02, .035, h + .02), BLACK, .003), k.box((x, .03, z), (w * .5, .04, h * .5), BLACK, .01)
-            k.box((x, -.0185, z), (w, .002, h), Mat(label=f"screen_{(i + k.n) % 4}", rough=.12, wear=0, dirt=.02, glow=True), 0) if k.n < 0 else k.decal(f"screen_{(i + k.n) % 4}", (x, -.0195, z), (0, -1, 0), w=w, h=h, flat=True, mat=Mat(label=f"screen_{(i + k.n) % 4}", rough=.1, wear=0, dirt=.02, glow=True))
+            k.box((x, -.0185, z), (w, .002, h), Mat(label=f"screen_{(i + k.n) % 3}", rough=.12, wear=0, dirt=.02, glow=True), 0) if k.n < 0 else k.decal(f"screen_{(i + k.n) % 3}", (x, -.0195, z), (0, -1, 0), w=w, h=h, flat=True, mat=Mat(label=f"screen_{(i + k.n) % 3}", rough=.1, wear=0, dirt=.02, glow=True))
             tag(k, i + 1, (x + w * .42, -.022, z - h / 2 - .035), (0, -1, 0), .07)
         k.box((0, .06, .60 if k.n == 0 else .5), (.06, .05, 1.2 if k.n == 0 else 1.0), BLACK, .003), k.box((0, .04, .02), (.8, .36, .03), BLACK, .004)
     else:
@@ -662,7 +662,7 @@ def tv_wall(k):
         for i, (x, z, w, h, d) in enumerate(((-.27, 0, .56, .42, .36), (.31, 0, .46, .38, .34), (-.05, .42, .44, .36, .32)) if k.n == 1 else ((0, .0, .62, .48, .40), (-.02, .48, .40, .34, .30))):
             m = cab[(i + k.n) % 3]
             k.box((x, 0, z + h / 2), (w, d, h), m, .02, (2, 2, 2)), k.box((x - w * .11, -d / 2 - .004, z + h * .52), (w * .68, .016, h * .80), BLACK, .008)
-            q = (i + k.n) % 4
+            q = (i + k.n) % 3
 
             def bulge_(u, v, x=x, z=z, w=w, h=h, d=d):
                 return np.column_stack([x - w * .11 + (u - .5) * w * .60, -d / 2 - .013 - .018 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2), z + h * .52 + (v - .5) * h * .68])
@@ -1090,7 +1090,7 @@ def _pendants(k):
         elif k.n == 2:  # wicker
             k.lathe([(.05, .20), (.17, .10), (.20, .0), (.15, -.08), (.146, -.08), (.195, 0), (.165, .096), (.046, .196)], Mat("wicker", "#b8905a", .9, wear=0, dirt=.1), 30, c=(x, 0, z), sharp=80), k.lathe([(0, -.03), (.035, 0), (0, .05)], warm, 12, c=(x, 0, z))
         elif k.n == 3:  # milk glass balls
-            k.lathe(fillet([(0, .17), (.035, .17), (.04, .13), (0, .13)], .003), BRASS, 16, c=(x, 0, z)), k.lathe([(.035, .13), (.09, .10), (.12, .02), (.09, -.07), (.03, -.10), (0, -.10)], Mat("ceramic", lin("#fff0d8") * [.6, .52, .4], .1, wear=0, dirt=0, glow=True), 26, c=(x, 0, z), sharp=90)
+            k.lathe(fillet([(0, .17), (.035, .17), (.04, .13), (0, .13)], .003), BRASS, 16, c=(x, 0, z)), k.lathe([(.12 * math.cos(a), .015 + .118 * math.sin(a)) for a in np.linspace(1.28, -1.57, 17 if k.lod == 0 else 9)], Mat("ceramic", lin("#fff0d8") * [.6, .52, .4], .1, wear=0, dirt=0, glow=True), 26 if k.lod == 0 else 14, c=(x, 0, z), sharp=90)
         else:  # a paper moon
             with k.warp(lump(.006, .1, 3)):
                 t = np.linspace(-1.45, 1.45, 26 if k.lod == 0 else 9)

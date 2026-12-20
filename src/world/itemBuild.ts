@@ -6,13 +6,17 @@ import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
  * meshes that go to the graphics card as they are.
  */
 
-/** Forms, and what a square of each holds: `large` the far form of large things (seen to 330 m), `small` the far form of the others, `coarse` and `fine` everything. */
-export type Form = "large" | "small" | "coarse" | "fine";
+/**
+ * Forms, and what a square of each holds: `large` the far form of large things (seen to 330 m), `small` the far form of the others, `coarse` and `fine` everything.
+ * What stands above the roofs, cranes and frames of houses, has a list of its own (data/items/tall.json, x and z of the map): `tall` is their coarse form, `sky` their far one, seen from anywhere.
+ */
+export type Form = "sky" | "tall" | "large" | "small" | "coarse" | "fine";
 export interface ItemRequest { type: "items"; url: string; lib: string; form: Form; /** which square of the tile, and how many metres it measures */ cell: [i: number, j: number, size: number] }
 
 /**
  * Bytes of a vertex. position 3 x int16, a share of `scale` around the middle of the mesh; 2 bytes: roughness (7 bits) and light (1), wear (6) and the upper half of
  * the metalness (2); normal 3 x int8; 1 byte: surface (6) and the lower half of the metalness (2); uv 2 x uint16, 0..1 of a label or 0..16 m; tint and occlusion 4 x uint8.
+ * What stands in a shop has the last bit of u set, and instead of its wear the byte of the shop's light (shopLight.ts): six bits there, one each at the end of v and of the occlusion.
  */
 export const STRIDE = 20;
 /** Metres of a surface that the uv of a vertex can span. */
@@ -22,7 +26,7 @@ const MOST = 36000;
 /** Numbers of a piece in the table of a mesh: first index, count, box, and which part or cell it belongs to (`tag`). */
 export const PIECE = 9;
 
-type Row = [kind: number, look: number, x: number, y: number, z: number, heading: number, scale: number, slopeX?: number, slopeZ?: number];
+type Row = [kind: number, look: number, x: number, y: number, z: number, heading: number, scale: number, slopeX?: number, slopeZ?: number, /** what stands in a shop: its byte in WORK/shops.json */ shop?: number];
 interface Placed { kinds: string[]; rows: Row[] }
 /** where the things of a tile stand, for the tiles used last */
 const placed = new Map<string, Promise<Placed | null>>();
@@ -106,14 +110,16 @@ export async function buildItems(q: ItemRequest): Promise<MeshData[]> {
   const wanted: { r: Row; kind: string; name: string }[] = [];
   for (const r of rows) {
     const kind = p.kinds[r[0]], c = cat[kind];
+    if (c && (q.form === "tall" || q.form === "sky")) { wanted.push({ r, kind, name: `${kind}.v${r[1] < c.looks ? r[1] : 0}` }); continue; }
+    if (r[9] !== undefined && (q.form === "large" || q.form === "small")) continue; // beyond 27 m the panes are pictures
     if (!c || (q.form === "large" ? !large(c.size) : q.form === "small" ? large(c.size) || seen(c.size) < 0.14 : q.form === "coarse" && seen(c.size) < 0.05)) continue;
     wanted.push({ r, kind, name: `${kind}.v${r[1] < c.looks ? r[1] : 0}` });
   }
   // the fine model of one look, or the others of a kind; a fine one that isn't there leaves the coarse one
-  const last = q.form === "coarse" || q.form === "fine" ? ".l1" : ".l2", got = await read(q.lib, new Set(wanted.map((w) => (q.form === "fine" ? `${w.name}.l0` : w.kind + last))), cat);
+  const last = q.form === "coarse" || q.form === "fine" || q.form === "tall" ? ".l1" : ".l2", got = await read(q.lib, new Set(wanted.map((w) => (q.form === "fine" ? `${w.name}.l0` : w.kind + last))), cat);
   if (q.form === "fine") for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => !got.get(`${w.name}.l0`)).map((w) => `${w.kind}.l1`)), cat)) got.set(k, v);
   // things that stand close together share a mesh: the smaller it is, the finer are its steps
-  const floor = q.form === "fine" ? 16 : q.form === "coarse" ? 32 : 96, low = wanted.reduce((a, w) => Math.min(a, w.r[3]), Infinity), sets = new Map<number, Thing[]>();
+  const floor = q.form === "fine" ? 16 : q.form === "coarse" ? 32 : q.form === "large" || q.form === "small" ? 96 : 1000, low = wanted.reduce((a, w) => Math.min(a, w.r[3]), Infinity), sets = new Map<number, Thing[]>();
   for (const { r, kind, name } of wanted) {
     const fine = q.form === "fine" ? got.get(`${name}.l0`) : null, want = name + (fine ? ".l0" : last);
     const x = Math.min(3, Math.floor((r[2] / size - ci) * 4)), z = Math.min(3, Math.floor((r[4] / size - cj) * 4)), quarter = (x >> 1) + 2 * (z >> 1);
@@ -150,7 +156,7 @@ function emit(things: Thing[], material: string, metres: number[]): MeshData {
       box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       table.push(i, 0, ...box, tag);
     }
-    const s = Math.sin(r[5]), c = Math.cos(r[5]), k = r[6], Q = m.position, N = m.normal, h = m.step, [x0, y0, z0] = m.min, glow = m.material === "glow" ? 1 : 0;
+    const inside = r[9] !== undefined, shop = r[9] ?? 0, s = Math.sin(r[5]), c = Math.cos(r[5]), k = r[6], Q = m.position, N = m.normal, h = m.step, [x0, y0, z0] = m.min, glow = m.material === "glow" ? 1 : 0;
     // per entry of the palette: first and second byte without the wear, third byte, and how to get from the file's uv to the card's
     const pal = m.palette.map(([layer, metal, rough, u0, v0, su, sv]) => {
       const label = layer > 200, w = label ? 1 : metres[layer] || 1, l = label ? 32 + 255 - layer : layer, e = Math.round((metal / 255) * 15), f = label ? 65535 : 65535 / REACH;
@@ -163,13 +169,14 @@ function emit(things: Thing[], material: string, metres: number[]): MeshData {
       P[o * 3] = X; P[o * 3 + 1] = Y; P[o * 3 + 2] = Z;
       if (X < box[0]) box[0] = X; if (Y < box[1]) box[1] = Y; if (Z < box[2]) box[2] = Z;
       if (X > box[3]) box[3] = X; if (Y > box[4]) box[4] = Y; if (Z > box[5]) box[5] = Z;
-      U8[b + 6] = e[0]; U8[b + 7] = (m.surf[a * 2 + 1] & 252) | e[1];
+      U8[b + 6] = e[0]; U8[b + 7] = ((inside ? shop : m.surf[a * 2 + 1]) & 252) | e[1];
       I8[b + 8] = Math.round(nx * c + nz * s); I8[b + 9] = ny; I8[b + 10] = Math.round(nz * c - nx * s); U8[b + 11] = e[2];
-      U16[(b + 12) >> 1] = Math.max(0, Math.min(65535, Math.round(m.uv[a * 2] * e[5] + e[3]))); U16[(b + 14) >> 1] = Math.max(0, Math.min(65535, Math.round(m.uv[a * 2 + 1] * e[6] + e[4])));
+      U16[(b + 12) >> 1] = (Math.max(0, Math.min(65535, Math.round(m.uv[a * 2] * e[5] + e[3]))) & 65534) | (inside ? 1 : 0);
+      U16[(b + 14) >> 1] = (Math.max(0, Math.min(65535, Math.round(m.uv[a * 2 + 1] * e[6] + e[4]))) & 65534) | ((shop >> 1) & 1);
       // prints lie 0.4 mm in front of what they are on; the steps of the positions are nearly as large, so for now they are marked and pushed out below
       I16[b >> 1] = e[7];
     }
-    for (let a = 0; a < m.vertexCount; a++) { const b = (v + a) * STRIDE + 16; U8[b] = m.itint[a * 4]; U8[b + 1] = m.itint[a * 4 + 1]; U8[b + 2] = m.itint[a * 4 + 2]; U8[b + 3] = m.itint[a * 4 + 3]; }
+    for (let a = 0; a < m.vertexCount; a++) { const b = (v + a) * STRIDE + 16; U8[b] = m.itint[a * 4]; U8[b + 1] = m.itint[a * 4 + 1]; U8[b + 2] = m.itint[a * 4 + 2]; U8[b + 3] = inside ? (m.itint[a * 4 + 3] & 254) | (shop & 1) : m.itint[a * 4 + 3]; }
     for (let a = 0; a < m.index.length; a++) index[i + a] = m.index[a] + v;
     v += m.vertexCount; i += m.index.length;
     const t = table.length - PIECE;
