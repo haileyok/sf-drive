@@ -409,7 +409,8 @@ void plazaSurf(vec2 p, vec2 uv) {
   if (uv.x > 6.5 && uv.x < 7.5) {
     Surf a = layer(4.0, q * 0.62, 0.0);
     c = a.c * vec3(0.235, 0.128, 0.1) * (0.70 + 0.35 * mid + 0.35 * big); n = a.n * 0.8; ao = mix(0.6, 1.0, a.h);
-    if (v > 0.5) {
+    if (v > 1.5) c *= vec3(0.38, 0.46, 0.52);                                     // at the foot of a wall
+    else if (v > 0.5) {
       vec2 e = abs(fract(q / 6.1) - 0.5) * 6.1; float b = min(e.x, e.y);
       if (b < 0.24) { c = mix(vec3(0.285, 0.272, 0.245), vec3(0.33, 0.32, 0.295), hash2(floor(q / 0.61))); n = vec2(0.0); ao = 1.0; dj = vec2((0.5 - abs(fract((e.x < e.y ? q.y : q.x) / 0.61) - 0.5)) * 0.61, 0.24 - b); }
     }

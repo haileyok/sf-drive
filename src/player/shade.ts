@@ -4,6 +4,7 @@ import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import type { Scene } from "@babylonjs/core/scene";
 
 /**
@@ -175,7 +176,7 @@ export class FigurePlugin extends MaterialPluginBase {
   override getAttributes(a: string[]) { a.push("fig", "figT", "figUv"); if (this.part === "skin" || this.part === "hair" || this.part === "tear") a.push("figBlink"); if (this.part === "skin") a.push("figSmile"); }
   override getSamplers(s: string[]) { s.push(...MAPS[this.part]); }
   override getUniforms() {
-    const all = ["figShare", "figHair", "figCloth", "figLamp"], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
+    const all = ["figShare", "figHair", "figCloth", "figLamp", "figSun"], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
     return { ubo: all.map((name) => ({ name, size: 4, type: "vec4" })), vertex: glsl, fragment: glsl };
   }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
@@ -184,6 +185,9 @@ export class FigurePlugin extends MaterialPluginBase {
     u.updateFloat4("figHair", L.hair[0], L.hair[1], L.hair[2], 0);
     u.updateFloat4("figCloth", CLOTH_SIDE, 0, 0, 0);
     u.updateFloat4("figLamp", L.lamp[0], L.lamp[1], L.lamp[2], L.lamp[3]);
+    // Babylon's own light is a block in one browser and loose values in another (`noubo`), and the vertex code doesn't always know it: the sun comes from here
+    const d = (scene.lights[0] as DirectionalLight).direction, n = Math.hypot(d.x, d.y, d.z) || 1;
+    u.updateFloat4("figSun", d.x / n, d.y / n, d.z / n, 0);
     for (const n of MAPS[this.part]) u.setTexture(n, this.maps[n]);
   }
   override getCustomCode(type: string): Record<string, string> {
@@ -193,8 +197,8 @@ export class FigurePlugin extends MaterialPluginBase {
       return {
         CUSTOM_VERTEX_DEFINITIONS: `attribute vec4 fig; attribute vec4 figT; attribute vec2 figUv; ${blink ? "attribute vec3 figBlink;" : ""} ${p === "skin" ? "attribute vec3 figSmile;" : ""} varying vec4 vFig; varying vec4 vFigT; varying vec2 vFigUv;`,
         CUSTOM_VERTEX_UPDATE_POSITION: `${blink ? "positionUpdated += figBlink * figShare.y;" : ""} ${p === "skin" ? "positionUpdated += figSmile * figShare.z;" : ""}`,
-        // her shape in the shadow maps is a coarser one: a point asks for its shade a little outside the skin, or the difference draws lines on the face
-CUSTOM_VERTEX_UPDATE_WORLDPOS: p === "skin" ? "worldPos.xyz += normalize(mat3(finalWorld) * normal) * 0.010;\n#ifdef LIGHT0\nworldPos.xyz -= normalize(light0.vLightData.xyz) * 0.028;\n#endif" : "",
+        // her shape in the shadow maps is a coarser one: a point asks for its shade a little outside the skin, and outside of the whole head where the light only grazes it, or the difference draws lines on the face
+        CUSTOM_VERTEX_UPDATE_WORLDPOS: p === "skin" ? "#ifdef NORMAL\nvec3 fig_n = normalize(mat3(finalWorld) * normal);\nworldPos.xyz += fig_n * 0.010 - figSun.xyz * mix(0.30, 0.028, smoothstep(0.12, 0.40, -dot(fig_n, figSun.xyz)));\n#endif" : "",
         CUSTOM_VERTEX_MAIN_END: `vFig = fig; vFigUv = figUv; vFigT = vec4(normalize(mat3(finalWorld) * figT.xyz), figT.w); ${p === "skin" ? "gl_Position = viewProjection * vec4(vPositionW, 1.0);" : ""}`,
       };
     }

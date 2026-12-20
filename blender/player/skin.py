@@ -69,7 +69,7 @@ def ball(P, c, r): return np.exp(-((P - np.asarray(c, np.float32)) ** 2).sum(-1)
 
 def dress(sheet, P0, l, face, u68):
     """all maps of one sheet. l: the 68 points in mm"""
-    s = sheet; S, M, P, N = s.S, s.M, s.P, s.N; ao, thick = s.X[..., 0], s.X[..., 1]; seed = P0["skin"]["seed"]; z = np.zeros((S, S), np.float32); t0 = time.time()
+    s = sheet; S, M, P, N = s.S, s.M, s.P, s.N; ao, thick = s.X[..., 0], np.maximum(s.X[..., 1], 3.5); seed = P0["skin"]["seed"]; z = np.zeros((S, S), np.float32); t0 = time.time()
     mid = lambda a, b, k=.5: l[a] * (1 - k) + l[b] * k
     # regions
     nose = np.maximum(ball(P, l[30], 13), np.maximum(ball(P, l[31], 8), ball(P, l[35], 8))); bridge = np.maximum(ball(P, l[28], 11), ball(P, l[27], 11))
@@ -79,6 +79,7 @@ def dress(sheet, P0, l, face, u68):
     earc = [P0["ear"][0], P0["ear"][1]]; ear = np.maximum(ball(P, earc[0], 27), ball(P, earc[1], 27)) ** .5; ear = smooth(.45, .8, ear)
     neck = smooth(l[8][2] - 2, l[8][2] - 26, P[..., 2]); lidL, lidR = l[36:42].mean(0), l[42:48].mean(0)
     lid = np.maximum(ball((P - lidL) * [.8, 1, 1.15], 0, 14.5), ball((P - lidR) * [.8, 1, 1.15], 0, 14.5)); under = np.maximum(ball(P, lidL + [1, 0, -13], 10), ball(P, lidR + [-1, 0, -13], 10))
+    thick = np.maximum(thick, 32 * smooth(.12, .45, lid))                    # behind the lids lies the eye: no light comes through
     lips = wet = z.copy(); mouth = z.copy(); lash = z.copy(); wat = z.copy()
     if face:
         px = lambda q: q * S
@@ -110,8 +111,8 @@ def dress(sheet, P0, l, face, u68):
         h += .16 * np.exp(-((dl * s.mm + .3) / .75) ** 2) * (1 - wet)     # the fine rim around the red
     h = np.where(M, h, 0).astype(np.float32); cav = np.clip(1 - (gaussian_filter(h, .35 / s.mm) - h) * 9, .25, 1)
     # colour: reflectance of pale skin without pigments, weakened by melanin and blood
-    top_ = np.clip(ball(P, l[27] + [0, 0, 55], 40), 0, 1); sk = P0["skin"]; mel = sk["melanin"] * (1 + .10 * T.fbm(P, M, 26, 3, seed + 50) + .10 * T.fbm(P, M, 5, 3, seed + 51) + .10 * lid - .10 * neck + .10 * fore + .12 * top_)
-    blood = sk["blood"] * (.62 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .60 * cheek * (.8 + .5 * dens) + .95 * nose + .85 * ear + .30 * chin + .40 * apple + .06 * lid + .10 * under - .16 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
+    top_ = np.clip(ball(P, l[27] + [0, 0, 55], 40), 0, 1); sk = P0["skin"]; mel = sk["melanin"] * (1 + .10 * T.fbm(P, M, 26, 3, seed + 50) + .10 * T.fbm(P, M, 5, 3, seed + 51) - .02 * lid - .10 * neck + .10 * fore + .12 * top_)
+    blood = sk["blood"] * (.62 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .60 * cheek * (.8 + .5 * dens) + .95 * nose + .85 * ear + .30 * chin + .40 * apple + .20 * lid + .10 * under - .16 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
     veins = np.exp(-(T.fbm(P, M, 9, 2, seed + 63) / .05) ** 2) * np.clip(lid * .8 + ball(P, l[0] * .4 + l[17] * .6 + [0, 8, 22], 16) * .6 + ball(P, l[16] * .4 + l[26] * .6 + [0, 8, 22], 16) * .6, 0, 1)
     blue = .035 * veins + .034 * under
     # freckles: many small, few large, thick over nose and cheeks
@@ -129,8 +130,8 @@ def dress(sheet, P0, l, face, u68):
     od = mel[..., None] * sm + np.clip(blood * (1 - .5 * fr), 0, 2)[..., None] * sb + fr[..., None] * np.array([.36, .74, 1.12]);          # a freckle is pigment, not blood
     col = base * np.exp(-od)
     col = col * (1 - blue[..., None] * np.array([1.6, .75, .1]))
-    red = np.array([.505, .200, .172]) * (1 + .20 * T.fbm(P, M, 4, 3, seed + 80)[..., None]) * (1 - .10 * (T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6) < -.12)[..., None])
-    k = (lips * .82)[..., None]; col = col * (1 - k) + red * k; k = (wet * .55)[..., None]; col = col * (1 - k) + np.array([.42, .125, .11]) * k
+    red = np.array([.490, .158, .142]) * (1 + .20 * T.fbm(P, M, 4, 3, seed + 80)[..., None]) * (1 - .10 * (T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6) < -.12)[..., None])
+    k = (lips * .88)[..., None]; col = col * (1 - k) + red * k; k = (wet * .55)[..., None]; col = col * (1 - k) + np.array([.42, .125, .11]) * k
     k = (wat * .85)[..., None]; col = col * (1 - k) + np.array([.56, .27, .235]) * k
     col *= (1 - .17 * lash * (1 - wat))[..., None]                        # roots of the lashes
     nos = np.zeros_like(z)
@@ -140,7 +141,7 @@ def dress(sheet, P0, l, face, u68):
         br = np.zeros_like(z)
         for q in (l[17:22], l[22:27]):
             for a, b in zip(q[:-1], q[1:]): e = b - a; t = np.clip(((P - a) @ e) / (e @ e), 0, 1); d = np.linalg.norm(P - a - t[..., None] * e, axis=-1); br = np.maximum(br, np.exp(-(np.abs(d) / 3.4) ** 3))
-        col = col * (1 - (br * (.8 + .35 * T.fbm(P, M, 2.4, 2, seed + 93)))[..., None] * np.array([.13, .20, .24]))
+        col = col * (1 - (br * (.95 + .35 * T.fbm(P, M, 2.4, 2, seed + 93)))[..., None] * np.array([.13, .20, .24]))
         k, c_ = brow_hairs(s, P0, l, seed + 97); col = col * (1 - k[..., None]) + c_ * k[..., None]
     root = np.array(P0["hair"]["color"]); k = (top * .50)[..., None]; col = col * (1 - k) + (col * .30 + root * .28) * k          # what is seen between them: skin in the shade of the hair
     if P0["hair"].get("combed", True): k, c_ = combed(s, P0, l, hair, seed + 98); print("  hairs in the skin %.0f s" % (time.time() - t0)); col = col * (1 - k[..., None]) + c_ * k[..., None]; h += .05 * k
@@ -185,12 +186,12 @@ def _hash(i):
 
 def brow_hairs(s, P0, l, seed):
     """the brows hair by hair: upright at the nose, then lying over to the temple, the lower ones up and the upper ones down, so that they meet"""
-    P, M, N = s.P, s.M, s.N; rg = np.random.default_rng(seed); m = np.zeros(M.shape, np.float32); from scipy.spatial import cKDTree; dark = np.array(P0["hair"].get("brow", np.array(P0["hair"]["color"]) * [.33, .34, .40])); o = np.zeros(P.shape, np.float32); o[:] = dark
+    P, M, N = s.P, s.M, s.N; rg = np.random.default_rng(seed); m = np.zeros(M.shape, np.float32); from scipy.spatial import cKDTree; dark = np.array(P0["hair"].get("brow", np.array(P0["hair"]["color"]) * [.42, .37, .36])); o = np.zeros(P.shape, np.float32); o[:] = dark
     for ids, sg in ((range(21, 16, -1), -1), (range(22, 27), 1)):
-        c = l[list(ids)]; box = M & (np.abs(P - c.mean(0)).max(-1) < 42); idx = np.argwhere(box); tr = cKDTree(P[box]); k = np.linspace(0, 1, 5); n = 560
+        c = l[list(ids)]; box = M & (np.abs(P - c.mean(0)).max(-1) < 42); idx = np.argwhere(box); tr = cKDTree(P[box]); k = np.linspace(0, 1, 5); n = 860
         for i in range(n):
-            a = rg.beta(1.15, 1.25); row = np.clip(rg.normal(0, .55), -1, 1); hw = np.interp(a, [0, .12, .5, .8, 1], [2.7, 3.3, 2.9, 1.7, .6]); b = np.array([np.interp(a, k, c[:, j]) for j in range(3)]) + [0, 0, .3 + row * hw]
-            r = np.radians(np.interp(a, [0, .12, .35, .7, 1], [80, 62, 34, 8, -14]) - row * np.interp(a, [0, .3, 1], [6, 24, 14]) + rg.normal(0, 8)); L = np.interp(a, [0, .15, .5, 1], [5.5, 7.5, 7.5, 4.5]) * rg.uniform(.7, 1.1); t = np.arange(0, 1, .05 / L); bend = np.radians(rg.normal(-14, 10)); an = r + bend * t
+            a = rg.beta(1.15, 1.25); row = np.clip(rg.normal(0, .62), -1.15, 1.15); hw = np.interp(a, [0, .12, .5, .8, 1], [2.3, 3.1, 2.9, 1.8, .7]); b = np.array([np.interp(a, k, c[:, j]) for j in range(3)]) + [0, 0, .3 + row * hw]
+            r = np.radians(np.interp(a, [0, .12, .35, .7, 1], [80, 62, 34, 8, -14]) - row * np.interp(a, [0, .3, 1], [6, 24, 14]) + rg.normal(0, 8)); L = np.interp(a, [0, .15, .5, 1], [4.6, 6.8, 7.2, 4.5]) * rg.uniform(.7, 1.1); t = np.arange(0, 1, .05 / L); bend = np.radians(rg.normal(-14, 10)); an = r + bend * t
             q = b + np.stack([sg * np.cumsum(np.cos(an)), 0 * t, np.cumsum(np.sin(an))], 1) * .05; w = rg.uniform(.75, 1) * np.clip(t * 8 + .4, 0, 1) * np.clip((1 - t) * 1.6, 0, 1); at, nn = P[box], N[box]
             for _ in range(3): j = tr.query(q)[1]; q = q - nn[j] * ((q - at[j]) * nn[j]).sum(1)[:, None]          # laid onto the skin
             K = 4 if s.mm > .1 else 14; D, j = tr.query(q, k=K)
@@ -213,15 +214,25 @@ def off_ear(P, ears):
     return o
 
 
+def _soft(z, y, n=200):
+    """a smooth line through points"""
+    from scipy.interpolate import PchipInterpolator
+    t = np.linspace(z[0], z[-1], n); return t, PchipInterpolator(z, y)(t)
+
+
+TEMPLE = _soft([-60, -48, -38, -29, -20, -10, 0, 10, 20, 32, 45, 60, 90], [86, 83, 80, 76, 70.5, 62.5, 54.5, 48.5, 46, 47.5, 51, 56, 60])          # mm above the root of the nose, mm behind it
+
+
 def hairline(P, l):
     """mm inside the hair: over the forehead, round the temple, before the ear, down to the nape; all corners round"""
     x = np.abs(P[..., 0] - l[27][0]); y0 = l[27][2]; z = P[..., 2]; y = P[..., 1] - l[27][1]                     # y grows towards the back
-    w = 2.0 * np.sin(x * .19 + .5) + 1.4 * np.sin(z * .27)
-    front = z - (y0 + 55 - .0050 * x * x + 3.0 * np.exp(-((x - 27) / 10) ** 2)) + w                                                                     # over the forehead, falling to the temples
-    side = -smax(-(y - 46 - .16 * np.maximum(z - y0 - 14, 0) + 1.5 * w - .22 * np.maximum(y0 + 6 - z, 0)), -(z - (y0 - 20)), 9)  # temple and the short hair before the ear
+    w = 1.0 * np.sin(x * .19 + .5) + .7 * np.sin(z * .27)
+    front = z - (y0 + 55 - .0050 * x * x - .020 * np.maximum(x - 36, 0) ** 2 + 1.5 * np.exp(-((x - 27) / 10) ** 2)) + w                                                                     # over the forehead, falling to the temples
+    # the temple: a little back above, forward at its middle, then in a curve back to the ear, where the short hair before it ends
+    q = z - y0 + .8 * w; e = np.interp(q, TEMPLE[0], TEMPLE[1]); g = (np.interp(q + 2, *TEMPLE) - np.interp(q - 2, *TEMPLE)) / 4; side = -smax(-(y - e + .7 * w) / np.sqrt(1 + g * g), -(q + 42), 6)
     back = -smax(-(y - 88), -(z - (y0 - 70 + .10 * np.maximum(y - 95, 0))), 10)                                    # behind the ear, nape
     side = np.where(x > 40, side, -60 + (x - 20).clip(0, 20) * 0)
-    return smax(smax(front, side, 11), back, 9)
+    return smax(smax(front, side, 15), back, 9)
 
 
 if __name__ == "__main__":
