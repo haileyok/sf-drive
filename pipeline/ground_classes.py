@@ -287,7 +287,7 @@ def bank(p, B, k):
         h = np.asarray(_g["h"])[np.clip(np.rint(z - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(x - X0).astype(int), 0, NX - 1)]
         s = np.linalg.lstsq(np.column_stack([x - x.mean(), z - z.mean(), np.ones(len(x))]), h, rcond=None)[0]
         if np.hypot(*s[:2]) > 0.22:
-            out.append((g, ("ivy", "weeds", "ivy", "meadow", "weeds")[(k * 7919 + int(x[0])) % 5]))
+            out.append((g, ("ivy", "meadow", "ivy", "ivy", "meadow")[(k * 7919 + int(x[0])) % 5]))
     return out
 
 
