@@ -81,7 +81,8 @@ export async function loadProps(scene: Scene, base: string, manifest: Manifest, 
   const files = new Set(names.map((n) => (part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb)));
   const nodes = new Map<string, Mesh[]>();
   await Promise.all([...files].map(async (f) => {
-    const c = await LoadAssetContainerAsync(base + f, scene);
+    // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
+    const c = await LoadAssetContainerAsync(base + f, scene, { pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
     const wanted = new Set(names.flatMap((n) => manifest.kinds[n].lods.map((l) => l.node)));
     for (const m of c.meshes) {
       if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;

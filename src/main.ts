@@ -18,6 +18,7 @@ import { installHaze } from "./core/haze";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
+import { bindCascadesOnce, sortDraws } from "./core/drawOrder";
 import { cullCascades } from "./core/shadowCull";
 import { loadArray, loadSkyMap } from "./core/textures";
 import { createFacadeMaterial } from "./buildings/material";
@@ -80,6 +81,8 @@ async function start() {
   shadows.normalBias = 0.02;
   shadows.transparencyShadow = true;
   cullCascades(shadows);
+  bindCascadesOnce(scene, shadows);
+  sortDraws(scene);
 
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/";
   const texels = Number(new URLSearchParams(location.search).get("tex") ?? 2048); // ?tex=1024 for small graphics cards

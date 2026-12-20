@@ -3,7 +3,7 @@ import { type MeshData, parseSfm } from "../core/sfm";
 
 const KIND: Record<string, number> = {
   asphalt: 0, sidewalk: 1, sidewalk_brick: 2, curb: 3, lot: 4, grass: 5, dirt: 6, rock: 7, path: 8, structure: 9, patch: 11, tar: 12, bed: 13,
-  paint_white: 14, paint_yellow: 15, paint_red: 16, paint_green: 17,
+  paint_white: 14, paint_yellow: 15, paint_red: 16, paint_green: 17, tactile: 18, ramp: 19,
 };
 
 /** One mesh per tile: every ground material becomes a number per vertex. Water stays on its own. */
@@ -19,7 +19,7 @@ function mergeGround(meshes: MeshData[]): MeshData[] {
     position.set(m.attributes.position.data as Float32Array, v * 3);
     normal.set(m.attributes.normal.data as Int8Array, v * 4);
     if (m.attributes.uv) guv.set(m.attributes.uv.data as Float32Array, v * 2);
-    kind.fill(KIND[m.material], v, v + m.vertexCount);
+    kind.fill(KIND[m.name === "ramp" ? "ramp" : m.material], v, v + m.vertexCount);
     for (let k = 0; k < m.index.length; k++) index[i + k] = m.index[k] + v;
     v += m.vertexCount; i += m.index.length;
   }

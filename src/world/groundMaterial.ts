@@ -9,7 +9,7 @@ import type { Sky } from "../core/sky";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "./cityLight";
 
 /** Ground kinds, as written into the `kind` vertex attribute by the tile worker. */
-export const KINDS = ["asphalt", "sidewalk", "sidewalk_brick", "curb", "lot", "grass", "dirt", "rock", "path", "structure", "far", "patch", "tar", "bed", "paint_white", "paint_yellow", "paint_red", "paint_green"] as const;
+export const KINDS = ["asphalt", "sidewalk", "sidewalk_brick", "curb", "lot", "grass", "dirt", "rock", "path", "structure", "far", "patch", "tar", "bed", "paint_white", "paint_yellow", "paint_red", "paint_green", "tactile", "ramp"] as const;
 
 export interface GroundTextures {
   /** distance to kerb and buildings, age of the asphalt (pipeline/roadwear.py) */
@@ -125,7 +125,7 @@ void paintSurf(int kind, vec2 p, vec4 road, float dist) {
   float up = h1 * 0.5 + h2 * 0.25 + grit * 0.25;                            // what sticks out is worn first
   float left = 1.0 - smoothstep(-0.10, 0.10, gone * 0.92 - (1.0 - up) - 0.02);
   // chips where the film has let go of the road
-  left *= 1.0 - smoothstep(0.60, 0.66, noiseF(p * 1.37 + 0.6) * 0.55 + fine * 0.45 + gone * 0.10);
+  left *= 1.0 - smoothstep(0.60, 0.67, noiseF(p * 2.3 + 0.6) * 0.40 + fine * 0.25 + noiseF(p * 7.9) * 0.35 + gone * 0.13);
   float crack = 1.0 - smoothstep(0.12, 0.28, h2);
   left *= 1.0 - 0.85 * crack;
   // far away the pattern is smaller than a pixel: use how much is left on average
@@ -230,6 +230,29 @@ void bedSurf(vec2 uv, vec2 p, float dist) {
   g_albedo = c * mix(0.72, 1.0, smoothstep(1.0, 1.06, r));
 }
 
+// Plate with truncated domes for people who feel their way: 23 mm wide, 5 mm high, 60 mm apart, yellow until the feet have had it.
+void tactileSurf(vec2 uv, vec2 p) {
+  vec2 c = (fract(uv / 0.0597) - 0.5) * 0.0597;
+  float r = length(c), wide = smoothstep(0.004, 0.02, max(fwidth(uv.x), fwidth(uv.y))), top = (1.0 - smoothstep(0.0065, 0.0115, r)) * (1.0 - wide);
+  float side = smoothstep(0.0065, 0.008, r) * (1.0 - smoothstep(0.0105, 0.012, r)) * (1.0 - wide);
+  float mid = noiseF(p * 0.71), fine = noiseF(p * 4.3), worn = clamp(smoothstep(0.35, 0.8, mid * 0.6 + fine * 0.4) + 0.45 * top, 0.0, 1.0);
+  Surf a = layer(13.0, p / 1.6, 0.0);
+  g_albedo = mix(vec3(0.46, 0.265, 0.028), vec3(0.215, 0.165, 0.085), worn) * (0.72 + 0.28 * a.c) * (1.0 - 0.35 * side) * (0.75 + 0.4 * fine);
+  float rim = max(smoothstep(0.594, 0.604, abs(uv.x - 0.61)), smoothstep(0.289, 0.299, abs(uv.y - 0.305)));
+  g_albedo = mix(g_albedo, vec3(0.05, 0.046, 0.04), rim * (1.0 - wide));
+  g_rough = 0.74; g_ao = 1.0 - 0.3 * side; g_normal = vec3(c / max(r, 1e-4) * side * 0.9, 0.0);
+}
+
+// The sloped slab from the paving to the street: poured in one go, brushed across, dirtier towards the gutter.
+void rampSurf(vec2 p, vec4 road) {
+  Surf a = layer(3.0, rot(p, 0.4) / 3.0, 0.0), b = layer(13.0, p / 2.4, 0.0);
+  float mid = noiseF(p * 0.23 + 0.7), fine = noiseF(p * 1.1), big = noiseF(p * 0.05 + 0.3);
+  float grime = smoothstep(0.28, 0.75, big * 0.35 + mid * 0.45 + fine * 0.2);
+  g_albedo = mix(a.c, a.c * b.c, 0.5) * vec3(0.275, 0.258, 0.230) * mix(vec3(1.06), vec3(0.62, 0.595, 0.555), grime);
+  g_albedo *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, -road.x + (mid - 0.5) * 0.5));
+  g_rough = clamp(a.r + 0.25, 0.62, 0.96); g_ao = 1.0; g_normal = vec3(a.n.x, 0.0, a.n.y) * 0.6;
+}
+
 void brickSurf(vec2 uv, vec2 p) {
   Surf a = layer(4.0, uv * 0.62, 0.0);
   float s = noiseF(p * 0.06) * 0.6 + noiseF(p * 0.31 + 0.4) * 0.4;
@@ -246,6 +269,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   else if (kind == 11) patchSurf(vGuv, p, road);
   else if (kind == 12) tarSurf(vGuv, p, road);
   else if (kind == 13) bedSurf(vGuv, p, dist);
+  else if (kind == 18) { tactileSurf(vGuv, p); uvFrame = true; }
+  else if (kind == 19) rampSurf(p, road);
   else if (kind > 13) paintSurf(kind, p, road, dist);
   else if (kind == 1) { sidewalkSurf(vGuv, p, dist, road); uvFrame = true; }
   else if (kind == 2) { brickSurf(vGuv, p); uvFrame = true; }
@@ -363,7 +388,7 @@ class GroundPlugin extends MaterialPluginBase {
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
           vGuv = guv; vKind = kind;
           // what lies on the road is drawn a little nearer along the line of sight: same place on screen, no flicker
-          if (kind > 10.5) gl_Position = viewProjection * vec4(mix(worldPos.xyz, vEyePosition.xyz, kind > 13.5 ? 0.0036 : 0.003), 1.0);`,
+          if (kind > 10.5 && kind < 17.5) gl_Position = viewProjection * vec4(mix(worldPos.xyz, vEyePosition.xyz, kind > 13.5 ? 0.0036 : 0.003), 1.0);`,
       };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: FRAG,
