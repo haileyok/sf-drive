@@ -14,11 +14,21 @@ export class Landmarks {
   /** what gives off light after dark, with its full strength */
   private readonly lit = new Map<PBRMaterial, number>();
   private night = -1;
+  private asked = false;
+  /** all of them are there */
+  settled = false;
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
+  /** Has them loaded, the first time it is called. */
+  start(): void {
+    if (this.asked) return;
+    this.asked = true;
+    this.init().catch((e) => console.error("no landmarks:", e)).finally(() => { this.settled = true; });
+  }
+
   /** They come one after another; nobody has to wait for them. */
-  async init(base = "assets/landmarks/"): Promise<void> {
+  private async init(base = "assets/landmarks/"): Promise<void> {
     const manifest = await loadManifest(base), one = new Map<string, PBRMaterial>();
     for (const name of Object.keys(manifest.kinds)) {
       const got = (await loadProps(this.scene, base, manifest, [name])).get(name);

@@ -32,26 +32,25 @@ function pixels(bmp: ImageBitmap, size: number): Uint8ClampedArray {
 /** A texture array that has no room yet: fillArray gives it some. */
 const blank = (scene: Scene) => [null, 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE] as const;
 export class LayerTexture extends RawTexture2DArray {
+  /** all its layers are there; until then whatever wants it isn't drawn */
+  full = false;
   constructor(scene: Scene, name: string) {
     super(...blank(scene));
     this.name = name;
+  }
+  override isReady(): boolean {
+    return this.full && super.isReady();
   }
 }
 
 export interface Fill { alpha?: string[]; /** take the small pictures */ light?: boolean; /** after every layer */ had?: () => void; /** a layer whose picture is missing stays empty */ lenient?: boolean }
 
-/**
- * Fills a texture array from pictures. With `alpha`, the red channel of a second image becomes the alpha channel. Packed as BC7 where the card can
- * (bc7.ts). Every layer goes to the GPU by itself: one upload of hundreds of megabytes keeps the driver busy for everybody.
- */
-export async function fillArray(t: LayerTexture, size: number, rgb: string[], { alpha, light = false, had, lenient }: Fill = {}): Promise<void> {
+type Card = { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
+/** Has the pictures come and puts them into a new texture on the card. */
+async function build(engine: Card, size: number, rgb: string[], { alpha, light = false, had, lenient }: Fill, turn?: () => Promise<void>): Promise<WebGLTexture> {
   loading.textures.want += rgb.length + (alpha?.length ?? 0);
-  const engine = t.getScene()!.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
   const gl = engine._gl, packer = location.search.includes("nopack") ? null : Packer.get(gl), T = gl.TEXTURE_2D_ARRAY;
-  // the engine's own one pixel gives way to a texture with room for everything
-  const tex = t.getInternalTexture()!, hold = tex._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
   gl.activeTexture(gl.TEXTURE0);
-  gl.deleteTexture(hold.underlyingResource);
   let store: WebGLTexture;
   if (packer) store = packer.room(size, rgb.length);
   else {
@@ -59,17 +58,15 @@ export async function fillArray(t: LayerTexture, size: number, rgb: string[], { 
     gl.bindTexture(T, store);
     gl.texStorage3D(T, Math.log2(size) + 1, gl.RGBA8, size, size, rgb.length);
   }
-  hold.set(store);
-  tex.width = tex.height = tex.baseWidth = tex.baseHeight = size;
-  tex.depth = tex.baseDepth = rgb.length;
-  tex.generateMipMaps = true;
   engine.wipeCaches(true);
   packer?.begin();
+  const step = turn ? 1 : 4;
   try {
-    for (let i = 0; i < rgb.length; i += 4)
-      await Promise.all(rgb.slice(i, i + 4).map(async (url, k) => {
+    for (let i = 0; i < rgb.length; i += step)
+      await Promise.all(rgb.slice(i, i + step).map(async (url, k) => {
         try {
           const [c, a] = await Promise.all([picture(url, size, light), alpha ? picture(alpha[i + k], size, light) : null]);
+          await turn?.();
           if (packer) packer.put(store, size, i + k, c, a);
           else {
             const d = a ? pixels(c, size) : null, h = a ? pixels(a, size) : null;
@@ -85,7 +82,7 @@ export async function fillArray(t: LayerTexture, size: number, rgb: string[], { 
           c.close(); a?.close();
           engine.wipeCaches(true);
         } catch (e) {
-          if (!lenient) throw e;
+          if (!lenient) { gl.deleteTexture(store); throw e; }
           console.warn("no texture:", e);
         }
         loading.textures.have += alpha ? 2 : 1;
@@ -97,15 +94,43 @@ export async function fillArray(t: LayerTexture, size: number, rgb: string[], { 
     gl.bindTexture(T, store);
     gl.generateMipmap(T);
   }
-  engine.wipeCaches(true);
-  t.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+  return store;
 }
 
-/** A tiling texture array, once all its layers are there. */
-export async function loadArray(scene: Scene, name: string, size: number, rgb: string[], alpha?: string[], light = false): Promise<RawTexture2DArray> {
+/**
+ * Fills a texture array from pictures. With `alpha`, the red channel of a second image becomes the alpha channel. Packed as BC7 where the card can
+ * (bc7.ts). Every layer goes to the GPU by itself: one upload of hundreds of megabytes keeps the driver busy for everybody.
+ * A texture that is full already keeps its old pictures until all the new ones are there. `turn`: one layer at a time, each when this says so.
+ */
+export async function fillArray(t: LayerTexture, size: number, rgb: string[], fill: Fill = {}, turn?: () => Promise<void>): Promise<void> {
+  const engine = t.getScene()!.getEngine() as unknown as Card, store = await build(engine, size, rgb, fill, turn), gl = engine._gl;
+  const tex = t.getInternalTexture()!, hold = tex._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
+  gl.deleteTexture(hold.underlyingResource);
+  hold.set(store);
+  tex.width = tex.height = tex.baseWidth = tex.baseHeight = size;
+  tex.depth = tex.baseDepth = rgb.length;
+  tex.generateMipMaps = true;
+  tex._cachedAnisotropicFilteringLevel = tex._cachedWrapU = tex._cachedWrapV = null;
+  engine.wipeCaches(true);
+  t.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
+  t.full = true;
+}
+
+/** A tiling texture array that isn't ready until all its layers have come. `failed` hears of it if one doesn't. */
+export function layers(scene: Scene, name: string, size: number, rgb: string[], alpha: string[] | undefined, light: boolean, failed: (e: Error) => void): LayerTexture {
+  const t = tiling(scene, name);
+  fillArray(t, size, rgb, { alpha, light }).catch(failed);
+  return t;
+}
+function tiling(scene: Scene, name: string): LayerTexture {
   const t = new LayerTexture(scene, name);
   t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
   t.anisotropicFilteringLevel = 16;
+  return t;
+}
+/** A tiling texture array, once all its layers are there. */
+export async function loadArray(scene: Scene, name: string, size: number, rgb: string[], alpha?: string[], light = false): Promise<RawTexture2DArray> {
+  const t = tiling(scene, name);
   await fillArray(t, size, rgb, { alpha, light });
   return t;
 }
