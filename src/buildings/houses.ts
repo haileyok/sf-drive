@@ -453,8 +453,8 @@ export class Houses {
     if (this.swap.length) this.fade(dt);
 
     if (!this.known && now < this.patience) this.calm = false;
-    else if (this.stir || jump || this.way >= this.firstDue) {
-      const change: [Tile, number][] = [], still = !this.swap.length, stir = this.stir || jump;
+    else if (this.stir || this.way >= this.firstDue) {
+      const change: [Tile, number][] = [], still = !this.swap.length, stir = this.stir;
       let first = Infinity;
       this.stir = false;
       for (let k = 0; k < this.tiles.length; k++) {
@@ -488,10 +488,13 @@ export class Houses {
   /** All tiles look again. */
   private again(): void { this.due.fill(this.firstDue = 0); }
 
+  /** Something has come, or not come, for this tile. */
+  private news(k: number): void { this.due[k] = this.firstDue = 0; }
+
   /** What a tile should show, and whether it does. Asks for what is missing, and lets go of what is too far away. */
   private look(k: number, jump: boolean, still: boolean, change: [Tile, number][]): void {
     const t = this.tiles[k], d = this.far[k], n = t.now, hid = this.hid[k] === 1, one = this.reach.one * this.fits[1], two = this.reach.two * this.fits[2], own = this.reach.own * 1.4;
-    let ok = true;
+    let ok = true, twice = false;
     if (d <= this.limit) {
       const want = (t.want = d < (n === 1 ? one * 1.12 : hid ? Math.min(BEHIND, one) : one) ? 1 : d < two * (n < 3 ? 1.1 : 1) && !(hid && n > 2) ? 2 : 3);
       if (t.fails < 3) {
@@ -505,7 +508,7 @@ export class Houses {
         if (best !== n) {
           ok = false;
           const S = n === 1 ? t.street : null, plain = !S || S.now.every((f) => f === TILED);
-          if (n === NOTHING || jump) { S?.now.fill(TILED); t.now = best; this.special(t); this.pictured++; this.formed++; }
+          if (n === NOTHING || jump) { twice = true; S?.now.fill(TILED); t.now = best; this.special(t); this.pictured++; this.formed++; }
           // its houses first go back to the form that they have in the tile
           else if (still && !plain) S!.now.forEach((f, h) => { if (f !== TILED) { S!.next[h] = TILED; change.push([t, h]); } });
           else if (still) { t.next = best; change.push([t, -1]); }
@@ -519,7 +522,7 @@ export class Houses {
     let room = Infinity;
     for (const e of [one, one * 1.12, one * KEEP[1], two, two * 1.1, two * KEEP[2], BEHIND, own]) room = Math.min(room, Math.abs(d - e));
     // this far away it can't be otherwise; `far` may be 3 m old
-    this.due[k] = this.way + (d < own ? 1.5 : Math.max(1.5, room - 3));
+    this.due[k] = twice ? 0 : this.way + (d < own ? 1.5 : Math.max(1.5, room - 3));
   }
 
   /** The houses of a tile that shows level 1: which form each should have. True when all have it. */
@@ -585,10 +588,11 @@ export class Houses {
     const wanted = level === 3 ? () => this.far[k] + 300 : () => (t.want <= level && this.far[k] < (level === 1 ? this.reach.one : this.reach.two) * 1.2 ? this.far[k] + later() : Infinity);
     void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: level as 1 | 2 | 3, ask: { rows: level === 1, at: [t.i * TILE, t.j * TILE] } }, wanted).then((d) => {
       this.waiting--;
-      this.stir = true;
+      this.news(k);
       if (!d) { t.state[level] = "none"; if (wanted() < Infinity) t.fails++; return; }
       const of = (name: string) => d.find((m) => m.name === name)?.attributes[name].data as Float32Array | undefined;
       this.put(d.filter((m) => m.index.length), level, wanted, (b) => {
+        this.news(k);
         if (!b) { t.state[level] = "none"; if (level === 3) t.fails = 3; return; }
         t.body[level] = b.some((e) => e) ? b : null;
         t.state[level] = "there";
@@ -608,13 +612,14 @@ export class Houses {
     void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: 0, ask: { ids: some.map((h) => S.T[h * ROW]), fine: form === FINE, at: [t.i * TILE, t.j * TILE] } }, () => (there() && this.far[k] < this.reach.own * 1.4 ? first : Infinity)).then((d) => {
       this.busy--;
       this.waiting--;
-      this.stir = true;
+      // now somebody can ask for more
+      for (const i of this.order) { if (this.far[i] > this.reach.own * 1.4 + 40) break; this.news(i); }
       for (const h of some) {
         const mine = d?.filter((m) => m.name.endsWith(` ${S.T[h * ROW]}`));
         // nothing came for a house that is there: don't ask again, and don't wait for it either
         if (!mine?.length || !there()) { if (d && !mine?.length) S.asked[h] |= 8; else S.asked[h] &= ~bit; continue; }
         const dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
-        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; if (there()) { S.body[form][h] = b; S.held = true; } else this.free(b); });
+        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; this.news(k); if (there()) { S.body[form][h] = b; S.held = true; } else this.free(b); });
       }
     });
   }
@@ -705,7 +710,7 @@ export class Houses {
       const far = new Map(J.map((j) => [j, j.body ? -1 : j.dist()]));
       J.sort((a, b) => { const p = far.get(a)!, q = far.get(b)!; return p < q ? -1 : p > q ? 1 : 0; });
     }
-    const gone = (i: number, b: Body | null) => { const [j] = J.splice(i, 1); this.stir = true; j.done(b); };
+    const gone = (i: number, b: Body | null) => { const [j] = J.splice(i, 1); j.done(b); };
     for (let i = 0; i < J.length && left > 3; ) {
       const j = J[i];
       if (!j.body) {
@@ -751,7 +756,8 @@ export class Houses {
     if (this.frame % 16 === 0) for (const m of C) if (m.subMeshes[0].materialDefines?.isDirty) sure.delete(m);
     for (let i = 0, n = this.rush ? 8 : 1; i < C.length && n && sure.size < C.length; i++) {
       const m = C[(this.frame + i) % C.length];
-      if (sure.has(m)) continue;
+      // the program alone is asked more cheaply than everything it is given
+      if (sure.has(m) || m.subMeshes[0].effect?.isReady() === false) continue;
       n--;
       if (m.isReady(true)) sure.add(m);
     }

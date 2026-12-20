@@ -94,8 +94,10 @@ async function main(): Promise<void> {
   };
   const t0 = now();
   let n = 0;
-  for (; n < 4000 && !(houses.settled && !queue.length && n > 30); n++) { one(0); serve(99); await Promise.resolve(); await new Promise((r) => setImmediate(r)); }
-  console.log(`settled after ${n} pictures, ${((now() - t0) / 1000).toFixed(1)} s; buffers made ${sent.made}, ${JSON.stringify(houses.stats)}, houses [fine, own] ${houses.count}`);
+  // SLOW=n: so many answers from the workers per picture
+  let spent = 0;
+  for (; n < 4000 && !(houses.settled && !queue.length && n > 30); n++) { const r = one(0); spent += r.update + r.lists; serve(Number(process.env.SLOW ?? 99)); await Promise.resolve(); await new Promise((r) => setImmediate(r)); }
+  console.log(`settled after ${n} pictures, ${((now() - t0) / 1000).toFixed(1)} s, of that houses.ts ${spent.toFixed(0)} ms; buffers made ${sent.made}, ${JSON.stringify(houses.stats)}, houses [fine, own] ${houses.count}`);
   sent.made = 0;
   const say = (name: string, L: ReturnType<typeof one>[]) => {
     const of = (f: (r: (typeof L)[number]) => number) => { const a = L.map(f).sort((p, q) => p - q); return `${(a.reduce((p, q) => p + q, 0) / a.length).toFixed(2)} avg, ${a[a.length >> 1].toFixed(2)} median, ${a[Math.floor(a.length * 0.95)].toFixed(2)} 95 %, ${a[a.length - 1].toFixed(2)} most`; };
