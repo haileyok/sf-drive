@@ -11,6 +11,7 @@ import { sunName } from "../core/sunName";
 import type { EffectFallbacks } from "@babylonjs/core/Materials/effectFallbacks";
 import { LAWN_GLSL } from "./lawn";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "./cityLight";
+import { GROUND_GLSL } from "../core/movers";
 
 /** Ground kinds, as written into the `kind` vertex attribute by the tile worker. */
 export const KINDS = ["asphalt", "sidewalk", "sidewalk_brick", "curb", "lot", "grass", "dirt", "rock", "path", "structure", "far", "patch", "tar", "bed", "paint_white", "paint_yellow", "paint_red", "paint_green", "tactile", "ramp"] as const;
@@ -31,7 +32,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D gAerial; uniform sampler2D gNoise; uniform sampler2D gRoad;
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
-vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0;
+vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0;
 #ifdef SFGROUND_FULL
 // How large a pixel is on the ground, set first of all; what is finer than that isn't read, its average is used instead. g_px: its short side in
 // metres (0.01 at 14 m), g_fine: 1 where bumps show, up to 7 .. 12 m, g_near: 1 where stones and cracks show, up to 14 .. 26 m, then 0;
@@ -705,26 +706,29 @@ class GroundPlugin extends MaterialPluginBase {
           if (kind > 10.5 && kind < 17.5) gl_Position = viewProjection * vec4(mix(worldPos.xyz, vEyePosition.xyz, kind > 13.5 ? 0.0036 : 0.003), 1.0);`,
       };
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: FRAG,
+      CUSTOM_FRAGMENT_DEFINITIONS: FRAG + GROUND_GLSL,
       CUSTOM_FRAGMENT_MAIN_BEGIN: "groundSurf(vPositionW, normalize(vNormalW), distance(vEyePosition.xyz, vPositionW));",
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: /* glsl */ `
-        float g_wet = cityWet.x * (0.75 + 0.25 * vNormalW.y);
-        surfaceAlbedo = g_albedo * mix(1.0, 0.5, g_wet);`,
+        // water stands in the low spots and the rest is only damp; the wetter it is the more of it is one mirror
+        float g_low1 = noiseF(vPositionW.xz * 0.05, -4.32), g_low2 = noiseF(vPositionW.xz * 0.31 + 0.7, -1.7);
+        g_wet = cityWet.x > 0.0 ? clamp(cityWet.x * 1.75 - 1.25 * clamp((g_low1 * 0.7 + g_low2 * 0.3 - 0.36) * 4.0, 0.0, 1.0), 0.0, 1.0) * smoothstep(0.8, 0.96, vNormalW.y) : 0.0;
+        surfaceAlbedo = g_albedo * mix(1.0, 0.5, max(g_wet, 0.7 * min(1.0, cityWet.x * 1.5)));`,
       CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: /* glsl */ `
-        metallicRoughness = vec2(0.0, cityWet.x > 0.0 ? mix(g_rough, 0.12 + 0.3 * g_rough * smoothstep(0.35, 0.6, noiseF(vPositionW.xz * 0.05, -4.32)), cityWet.x) : g_rough);`,
+        g_rough = mix(g_rough * mix(1.0, 0.75, min(1.0, cityWet.x * 1.5)), 0.10, sqrt(g_wet));
+        metallicRoughness = vec2(0.0, g_rough);`,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `
         #if defined(DIRLIGHT0) && defined(SFGROUND_FULL)
         if (g_lawn < 0.5) g_normal = relief(g_normal, normalize(vNormalW), -dot(normalize(${sunName(this._material)}.xyz), normalize(vNormalW)));
         #endif
-        normalW = normalize(mix(g_normal, normalize(vNormalW), cityWet.x * 0.7));`,
+        normalW = normalize(mix(g_normal, normalize(vNormalW), g_wet * 0.9));`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         float g_vis = skyVisibility(vPositionW, normalW) * g_ao;
         // stones and pores shade each other: a rough street shines far less at a flat angle than the smooth surface of the model; water fills them
-        float g_shine = mix(g_spec, 1.0, cityWet.x);
+        float g_shine = mix(g_spec, 1.0, g_wet);
         #ifdef REFLECTION
         // a rough street seen at a flat angle mirrors what stands low over it, houses, trees and cars, not the sky: most of what is cut of the
         // sky's reflection comes back as light that the street and the walls throw about; a wet one keeps the mirror
-        float g_keep = mix(g_vis * g_vis * g_shine, g_vis, cityWet.x);
+        float g_keep = mix(g_vis * g_vis * g_shine, g_vis, g_wet);
         vec3 g_low = mix(cityBounce.rgb, vec3(dot(cityBounce.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.65);
         finalIrradiance *= g_vis;
         finalRadianceScaled = finalRadianceScaled * g_keep + g_low * colorSpecularEnvironmentReflectance * vLightingIntensity.z * 0.8 * (g_vis - g_keep);
@@ -744,6 +748,9 @@ class GroundPlugin extends MaterialPluginBase {
         }
         #endif
         finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * g_ao;`,
+      // tells the pass that adds the reflections of the street (APPLY in postShaders.ts) that this is ground, and how rough
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "if (g_lawn < 0.5 && max(cityWet.x, cityLamp.x) > 0.001) finalColor.a = packGround(finalColor.a, g_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
+
     };
   }
 }

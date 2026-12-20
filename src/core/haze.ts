@@ -61,9 +61,10 @@ export class HazePlugin extends MaterialPluginBase {
       fragment: `uniform vec4 hazeLight; uniform vec4 hazeAir; uniform vec3 hazeGlow; ${this.lamps ? CITY_LIGHT_UNIFORMS.fragment : ""}`,
     };
   }
-  override bindForSubMesh(u: UniformBuffer, _scene: Scene): void {
+  override bindForSubMesh(u: UniformBuffer, scene: Scene): void {
     const L = this.sky.lightDir, n = Math.hypot(L.x, L.z) || 1, a = hazeAir(this.env);
-    u.updateFloat4("hazeLight", L.x / n, L.z / n, 0, 0);
+    const own = (this._material as unknown as { reflectionTexture?: unknown }).reflectionTexture;
+    u.updateFloat4("hazeLight", L.x / n, L.z / n, own && own !== scene.environmentTexture ? 0 : 1, 0);
     u.updateFloat4("hazeAir", a[0], a[1], a[2], 0);
     u.updateFloat3("hazeGlow", this.sky.glow.r, this.sky.glow.g, this.sky.glow.b);
     u.setTexture("hazeLut", this.sky.lut);
@@ -80,6 +81,17 @@ export class HazePlugin extends MaterialPluginBase {
             #ifdef CLEARCOAT
             clearcoatOut.finalClearCoatRadianceScaled *= mix(hz_vis, 1.0, 0.35);
             #endif
+            #endif
+            // the cube of the sky knows nothing of the lit street: what polished things see of it after dark is as bright as the spot they stand on
+            #ifdef REFLECTION
+            if (cityLamp.x > 0.001 && hazeLight.z > 0.5) {
+              float hz_up = reflect(-viewDirectionW, normalW).y;
+              vec3 hz_street = lampLight(vPositionW, vec3(0.0, 1.0, 0.0)) * mix(0.1, 0.3, smoothstep(-0.2, 0.1, hz_up)) * (1.0 - smoothstep(0.1, 0.8, hz_up)) * cityLamp.x * 10.0;
+              finalRadianceScaled += hz_street * colorSpecularEnvironmentReflectance;
+              #ifdef CLEARCOAT
+              clearcoatOut.finalClearCoatRadianceScaled += hz_street * (0.04 + 0.96 * pow(1.0 - clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 5.0));
+              #endif
+            }
             #endif
             finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW);`,
         }
