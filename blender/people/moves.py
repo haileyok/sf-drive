@@ -156,7 +156,16 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=0., still=.55,
     for k in BONES:
         if k != "hips": pa = PARENT[k]; O[k] = O[pa] + np.einsum("nij,j->ni", R[pa], J[k] - J[pa])
         out[:, BI[k], :, :3] = R[k]; out[:, BI[k], :, 3] = O[k] - np.einsum("nij,j->ni", R[k], J[k])
+    if walk: out[:, BI["spare"]] = skirt(J, R, P, n)
     return out, dict(stride=stride, seconds=M["secs"], off=off, drop=float(dd.max()))
+
+
+def skirt(J, R, P, n, deep=.45, half=.13):
+    """what the cloth of a coat or a dress between the legs belongs to: no bone, but a stretch to the front and to the back, as far as the two thighs reach `deep` metres below the hips. The hem follows with its weight (garments.hanging)"""
+    f, u = [], []
+    for S in "LR": a = J["shin" + S] - J["thigh" + S]; l = np.linalg.norm(a); v = np.einsum("nji,njk,k->ni", R["hips"], R["thigh" + S], a / l); f.append(v[:, 2] - a[2] / l); u.append(v[:, 1] - a[1] / l)
+    f, u = np.array(f), np.array(u); soft = lambda a: np.log1p(np.exp(a * 24)) / 24 - np.log(2) / 24; F, B = np.maximum(soft(f).max(0), 0) * deep, np.maximum(soft(-f).max(0), 0) * deep; up = np.maximum(u.max(0), 0) * deep * .6; s = (F + B) / (2 * half); zc = J["thighL"][2]; A = np.tile(np.eye(3), (n, 1, 1)); A[:, 2, 2] = 1 + s; t = np.zeros((n, 3)); t[:, 1] = up; t[:, 2] = -zc * s + (F - B) / 2
+    M = np.zeros((n, 3, 4)); M[:, :, :3] = R["hips"] @ A; M[:, :, 3] = np.einsum("nij,nj->ni", R["hips"], t - J["hips"]) + P; return M
 
 
 def quat(R):
@@ -198,8 +207,11 @@ def clips(B, same=None):
     C = {}; get = lambda n: Clip(n); wide = B.wide; st = lambda k: same[k] if same else None
     K = "walk_w"; C[K] = lay(B, SRC("walk_w", lambda: cycles(get("cmu/16_58"), many=3, straight=15)), True, wide, st(K))
     K = "walk_m"; C[K] = lay(B, SRC("walk_m", lambda: cycles(get("cmu/35_01"), many=3, straight=15)), True, wide, st(K))
+    K = "walk_old"; C[K] = lay(B, SRC("walk_w", None), True, wide + 1, 1.04, lean=5, chin=9)              # shorter steps, a little bent (the recording of an old walk is an actor's shuffle)
+    K = "walk_rush"; C[K] = lay(B, SRC(K, lambda: cycles(get("Rushed_FW"), half=True)), True, wide, st(K))
     q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh)
     q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2)
+    q = {k: v for k, v in SRC("stand_old", lambda: standing(get("Old_ID"), 12)).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=8)
     return C
 
 
@@ -212,7 +224,7 @@ def SRC(k, f):
 if __name__ == "__main__":
     out = sys.argv[1]; rows, meta = [], None
     for i, T in enumerate(TYPES):
-        B = Person(**T["body"]); B.wide = T.get("wide", 0); C = clips(B, meta and {k: v["stride"] for k, v in meta.items()}); m, at = {}, 0
+        B = Person(more=T.get("more", ()), **T["body"]); B.wide = T.get("wide", 0); C = clips(B, meta and {k: v["stride"] for k, v in meta.items()}); m, at = {}, 0
         for k, (a, d) in C.items(): m[k] = dict(first=at, moments=len(a), seconds=round(d["seconds"], 3), stride=round(d["stride"], 3)); at += len(a); rows.append(a); print(T["name"], k, {x: (round(y, 3) if isinstance(y, float) else y) for x, y in d.items()})
         meta = meta or m
     a = np.concatenate(rows).astype("<f2"); h = hashlib.sha1(a.tobytes()).hexdigest()[:10]; f = f"moves.{h}.bin"; a.tofile(f"{out}/{f}"); json.dump(dict(file=f, bodies=len(TYPES), moments=at, clips=meta), open(f"{out}/moves.json", "w"), indent=1); print(f, a.nbytes, "bytes", a.shape)

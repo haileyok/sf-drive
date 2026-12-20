@@ -11,9 +11,9 @@ from forms import smooth
 from mh import BI, BONES, PARENT, WORK, norm, normals, turn
 from paint import KIND
 
-BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=300); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
-BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
-BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
+BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=300, frame=420, lens=96, straps=460, peak=150, phones=300); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
+BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
+BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
 
 
 class Scene:
@@ -157,7 +157,7 @@ def low(P, vis, bud, part, extra=1., form=0):
         f = p["f"][on]
         if p["part"] == 5: f = f[(p["A"][f, 2] != 2).all(1)]                      # laces are painted on
         if form: f = f[(p["A"][f, 2] != 8).all(1)]                               # from 9 m on no thickness of cloth
-        if not len(f): continue
+        if not len(f) or form and p["kind"] == "frame": continue                  # a wire of 2 mm is nothing at 9 m
         if p["kind"] == "wisps":
             if form == 0: o.append((p, p["x"], p["f"])); continue
             m = 2 * p["stations"] - 1; k = np.flatnonzero((np.bincount(p["strip"]) == m) & (p["sort"][np.unique(p["strip"], return_index=True)[1]] == 0))[::4]; at = np.searchsorted(p["strip"], k); h = p["stations"] - 1; pick = np.array([0, 2, h, h + 2, 2 * h]); T = np.array([[0, 1, 2], [2, 1, 3], [1, 4, 3]]); V = p["x"][(at[:, None] + pick)].reshape(-1, 3); f = np.vstack([T + 5 * i for i in range(len(k))]); g = np.cross(V[f[:, 1]] - V[f[:, 0]], V[f[:, 2]] - V[f[:, 0]]); wr = (g * p["n"][(at[:, None] + pick)].reshape(-1, 3)[f[:, 0]]).sum(1) < 0; f[wr] = f[wr][:, ::-1]; o.append((p, V, f)); continue
@@ -194,6 +194,20 @@ def tuck(x, over, gap, most=.02, times=2, free=None):
             if free is not None: m = m * ~free
             x -= q["n"][i] * m[:, None]
     return x
+
+
+def below(v, f, over, gap, rounds=3):
+    """coarse triangles are chords: where one of a lower layer cuts through one of the cloth above, it goes further in. over: [(corners, triangles)]"""
+    v = v.copy()
+    if not over or not len(f): return v
+    at = np.cumsum([0] + [len(a) for a, _ in over]); S = Scene(np.vstack([a for a, _ in over]), np.vstack([b + c for (_, b), c in zip(over, at)])); G = norm(np.cross(S.v[S.f[:, 1]] - S.v[S.f[:, 0]], S.v[S.f[:, 2]] - S.v[S.f[:, 0]])); B = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [1, 1, 0], [0, 1, 1], [1, 0, 1], [4, 1, 1], [1, 4, 1], [1, 1, 4]], float); B /= B.sum(1)[:, None]
+    for _ in range(rounds):
+        n = normals(v, f); need = np.zeros(len(v))
+        for b in B:
+            p = (v[f] * b[None, :, None]).sum(1); m = norm((n[f] * b[None, :, None]).sum(1)); i, _, _, t = S.hit(p - m * .016, m, .030); s = t - .016; e = np.where((i >= 0) & (s < gap) & ((G[i] * m).sum(1) > .3), gap - s, 0); [np.maximum.at(need, f[:, k], np.where(b[k] > .1, e, 0)) for k in range(3)]
+        if need.max() < 1e-4: break
+        v -= n * np.minimum(need, .012)[:, None]
+    return v
 
 
 def skinning(p, v):
@@ -271,7 +285,7 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         miss = np.flatnonzero(pr < 0)
         if len(miss):                                                               # nothing along the normal: the nearest place that looks the same way
             c = cKDTree(q["x"][hf].mean(1)); j = c.query(p[k][miss], 6, workers=8)[1]; g = np.einsum("mkj,mj->mk", gn[j], n[k][miss]); pr[miss] = j[np.arange(len(miss)), (g > .1).argmax(1)]; uu[miss] = vv[miss] = 1 / 3
-        w = np.stack([1 - uu - vv, uu, vv], 1)[..., None]; f = hf[pr]; X = (q["x"][f] * w).sum(1); M = norm((q["n"][f] * w).sum(1)); A = (q["A"][f] * w).sum(1); A[:, 2] = q["A"][f[:, 0], 2]; Wt = (q["W"][f] * w).sum(1); r = np.full(len(k), 9.)
+        w = np.stack([1 - uu - vv, uu, vv], 1)[..., None]; f = hf[pr]; X = (q["x"][f] * w).sum(1); M = norm((q["n"][f] * w).sum(1)); Q = q["A"][f]; pr_ = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])[np.clip(Q[:, 0, 2].astype(int), 0, 9)][:, None]; Q[:, :, 0] = Q[:, :1, 0] + (Q[:, :, 0] - Q[:, :1, 0] + pr_ / 2) % pr_ - pr_ / 2; A = (Q * w).sum(1); A[:, 2] = q["A"][f[:, 0], 2]; Wt = (q["W"][f] * w).sum(1); r = np.full(len(k), 9.)
         if "rimpts" in q: r = q.setdefault("_rt", cKDTree(q["rimpts"])).query(A[:, 4:7], workers=8)[0]; r = np.where((A[:, 2] == 5) | (A[:, 2] == 8), 9., r)
         if "collar" in q: c5 = A[:, 2] == 5; r[c5] = q.setdefault("_rc", cKDTree(q["collar"]["rim"])).query(X[c5], workers=8)[0]
         kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face")); look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; c, t, ro, h = KIND[kd](info, **look); col[k], tint[k], rough[k], high[k] = c * np.where(t > .5, .5, 1.)[:, None] if False else c * (1 - .5 * t)[:, None], t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt
@@ -295,6 +309,8 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         """mean over the finer texels that are painted, then the empty ones take their nearest neighbour"""
         x = x.reshape(m, -1); c = np.zeros((R, R, x.shape[1])); c[on] = x; w = on.reshape(size, ss, size, ss).sum((1, 3)); c = c.reshape(size, ss, size, ss, -1).sum((1, 3)) / np.maximum(w, 1)[..., None]; i = distance_transform_edt(w == 0, return_distances=False, return_indices=True); return c[i[0], i[1]]
     sk = np.zeros((size, size)); ok = np.zeros((size, size), bool); yy, xx = np.nonzero(on); yy, xx = yy[kk] // ss, xx[kk] // ss; sk[yy, xx] = sky; ok[yy, xx] = True; i = distance_transform_edt(~ok, return_distances=False, return_indices=True); sk = sk[i[0], i[1]]
+    from scipy.ndimage import grey_closing
+    sk = np.maximum(sk, grey_closing(sk, 9) - .30)                             # what is below comes through the fine cloth by a millimetre here and there: no black dots of that
     return dict(colour=np.clip(down(col), 0, 1), tint=down(tint)[..., 0], bump=np.concatenate([down(np.stack([nx, ny], 1)) * .5 + .5, down(rough)], 2), hollow=sk)
 
 
@@ -314,16 +330,19 @@ def main(name):
     vis = seen(P, J); say("seen: " + ", ".join("%s %.0f%%" % (p["kind"], 100 * v[0].mean()) for p, v in zip(P, vis)))
     vis = [(np.ones(len(v[0]), bool),) * 2 if p["kind"] in ("wisps", "sill") else v for p, v in zip(P, vis)]
     for p, v in zip(P, vis): p["much"] = v[1][v[0]]; p["f"] = p["f"][v[0]]                                  # from here on only what can be seen exists
-    P = [p for p in P if len(p["f"])]; d["pieces"] = P; vis = [(np.ones(len(p["f"]), bool), None) for p in P]; big = [p for p in P if p["kind"] not in ("plain", "wisps")]; L = []
+    P = [p for p in P if len(p["f"])]; d["pieces"] = P; vis = [(np.ones(len(p["f"]), bool), None) for p in P]; big = [p for p in P if p["kind"] not in ("plain", "wisps", "frame", "lens")]; L = []
     for k, (bud, part, most, gap, reach) in enumerate(((BUD0, PART0, 15700, .004, .03), (BUD1, PART1, 2950, .009, .03), (BUD2, PART2, 590, .014, .03))):
         S = P if k < 2 else big; extra = sum(len(p["f"]) if k == 0 else 3 * int((np.bincount(p["strip"]) > 0).sum() / 4 * .85) for p in S if p["kind"] == "wisps" and k < 2) + sum((50, 26, 12)[k] for p in S if p["kind"] == "sill"); ask = sum(bud.get(p["kind"], part.get(p["part"], 0)) for p in S if p["kind"] not in ("wisps", "sill")); share = (most - extra) / ask
         for _ in range(6):
             l = low(S, [(p["much"] if k else np.ones(len(p["f"]), bool), None) for p in S], bud, part, share, k); n = sum(len(f) for _, _, f in l)
             if n <= most: break
             share *= .97 * most / n
-        o = []
-        for p, v, f in l:
-            ov = worn_over(P, next(i for i, q in enumerate(P) if q is p)); o.append((p, tuck(v, ov, gap, reach, 2, bare(skinning(p, v)) if p["part"] == 0 else None) if ov else v, f))
+        o = []; F_ = {id(p): (v, f) for p, v, f in l}
+        for p, v, f in reversed(l):
+            ov = worn_over(P, next(i for i, q in enumerate(P) if q is p))
+            if ov: free = bare(skinning(p, v)) if p["part"] == 0 else None; v0 = tuck(v, ov, gap, reach, 2, free); v1 = below(v0, f, [F_[id(q)] for q in ov if id(q) in F_], (.0025, .004, .006)[k]) if p["kind"] != "lining" else v0; v = v1 if free is None else np.where((free & (skinning(p, v)[:, BI["neck"]] < .2))[:, None], v0, v1); F_[id(p)] = (v, f)
+            o.append((p, v, f))
+        o.reverse()
         L.append(o); say("l%d %d: %s" % (k, n, " ".join("%s %d" % (p["kind"], len(f)) for p, _, f in l)))
     L.append(cage([p for p in big if p["kind"] not in ("lining", "eye", "wisps", "sill")], J)); say("l3 %d" % sum(len(f) for _, _, f in L[-1]))
     A0 = atlas(L[:1], 1024, 3, [1.]); free = np.zeros((512, 512), bool); free[:ROWS] = True; A1 = atlas(L[1:3], 512, 2, [1., .42], free); say("unwrapped"); by = {id(p): p for p in P}; R = {}

@@ -27,7 +27,7 @@ class Wearer:
         # under clothes the trunk is even: what stands out is held by what is worn below
         e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); N = len(P.v); A = sp.coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (N, N)).tocsr(); A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A; k = smooth(.5, .9, W[:, [BI["hips"], BI["spine"], BI["chest"], BI["thighL"], BI["thighR"]]].sum(1))[:, None] * .6
         for q in (P.v, P.v0):
-            for _ in range(14): q += k * (A @ q - q)
+            for _ in range(30): q += k * (A @ q - q)
         v = P.v0; n = normals(v, f)
         if (n[np.unique(f)] * (v[np.unique(f)] - v[np.unique(f)].mean(0))).sum() < 0: f = f[:, ::-1]; n = -n
         w.f = f; e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); u = np.unique(f); m = f.mean(1).astype(int) * 0
@@ -37,6 +37,17 @@ class Wearer:
         w.J = J; w.t = cKDTree(w.p); w.hand = {S: W[:, BI["hand" + S]] for S in "LR"}
         # how far along an arm: 0 shoulder, 1 elbow, 2 wrist; along a leg: 0 hip, 1 knee, 2 ankle
         w.crotch = J["thighL"][1] - .055; w.top = J["neck"][1]
+
+    def reaching(w, far=6, step=.012):
+        """the same body with forearms that go on beyond the wrist: a sleeve has to end somewhere on an arm, not on the round end of one"""
+        import copy
+        b = copy.copy(w); P, N, V, S_ = [w.p], [w.n], [w.W], []
+        for S in "LR":
+            i = BI["farm" + S]; t = w.arm_t(w.p, S); k = np.flatnonzero((w.W[:, i] > .45) & (t > 1.84) & (t < 2.02)); ax = norm(w.J["hand" + S] - w.J["farm" + S]); q = np.zeros((len(k), w.W.shape[1])); q[:, i] = 1
+            for a in range(1, far + 1): P.append(w.p[k] + ax * step * a); N.append(norm(w.n[k] - ax * (w.n[k] @ ax)[:, None])); V.append(q); S_.append((S, len(k)))
+        b.p, b.n, b.W = np.vstack(P), np.vstack(N), np.vstack(V); m = sum(n for _, n in S_); own = np.concatenate([np.full(n, S) for S, n in S_]); z = np.zeros(m); b.arm = {S: np.r_[w.arm[S], (own == S) * 1.] for S in "LR"}; b.leg = {S: np.r_[w.leg[S], z] for S in "LR"}; b.hand = {S: np.r_[w.hand[S], z] for S in "LR"}
+        for k in ("head", "neck", "trunk"): setattr(b, k, np.r_[getattr(w, k), z])
+        b.t = cKDTree(b.p); b._g = None; return b
 
     def along(w, p, a, b, c):
         J = w.J; q = lambda x, y: ((p - J[x]) @ (J[y] - J[x])) / ((J[y] - J[x]) @ (J[y] - J[x])); s, t = q(a, b), q(b, c); return np.where(s + t * 0 < 1, np.where(t > 0, np.maximum(s, 1 + t * (s > .9)), s), 1 + np.maximum(t, 0))
@@ -57,6 +68,9 @@ class Wearer:
         own = pick[ka]; s = np.where((sg < 0) & own, -da, d[:, 0]); m = own & (da < .02) & (np.abs(sg) < da); s[m] = sg[m]; F = (s - E).reshape(G.n); return gaussian_filter(F, soft) if soft else F
 
 
+PERIOD = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])        # column 0 of A starts again after once round the body, an arm, a leg
+
+
 def closing(G, F, r):
     """fills hollows narrower than r"""
     v, f = G.surface(F, r); d = cKDTree(np.vstack([v, v[f].mean(1)])).query(G.points(), workers=8)[0].reshape(G.n); return np.minimum(F, np.where(F < r, r - d, r + d))
@@ -74,7 +88,7 @@ def clip(v, f, A, s):
     s = np.where(np.abs(s) < 1e-7, 1e-7, s); X = np.hstack([v, A]); pos = s > 0; k = pos[f].sum(1); out = [f[k == 3]]; new, at = [], {}; n = len(v); ids = []
     def cut(a, b):
         key = (a, b) if a < b else (b, a)
-        if key not in at: t = s[a] / (s[a] - s[b]); new.append(X[a] * (1 - t) + X[b] * t); at[key] = n + len(new) - 1; ids.append(key)
+        if key not in at: t = s[a] / (s[a] - s[b]); xb = X[b].copy(); r = PERIOD[min(max(int(X[a, 5]), 0), 9)] if X.shape[1] > 5 else 0; xb[3] = X[a, 3] + (X[b, 3] - X[a, 3] + r / 2) % r - r / 2 if r else xb[3]; new.append(X[a] * (1 - t) + xb * t); at[key] = n + len(new) - 1; ids.append(key)
         return at[key]
     T = []
     for t in f[(k == 1) | (k == 2)]:

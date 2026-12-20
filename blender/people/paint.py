@@ -49,7 +49,7 @@ def denim(q, wash=.5, worn=.6, **k):
     out = A[:, 0] * sg; s_out = np.abs(out - np.pi / 2 * .08); s_in = np.abs(out + np.pi / 2 * .08); seam(np.where(leg, (out - np.pi / 2 * .08) * -1, 9), v, .0008, False); seam(np.where(leg & (v < cr), (out + np.pi / 2 * .08), 9), v)
     seam(np.where(p[:, 2] < J["thighL"][2], np.where(v > cr - .02, np.abs(p[:, 0]), 9), 9), v); mid = np.where((p[:, 2] > J["thighL"][2]) & (v > cr + .01), np.abs(p[:, 0]), 9); seam(mid, v, .0005, False); fly = np.where((p[:, 2] > J["thighL"][2]) & (v > cr + .05) & (v < waist - .035), np.abs(p[:, 0] + .034 * smooth(cr + .05, cr + .085, v)), 9); stitch = np.maximum(stitch, stitches(fly, v)); h += .0008 * smooth(.036, .033, np.abs(p[:, 0] + .017) * 2) * (fly < 8)
     band = waist - .036; h += .0014 * smooth(band - .001, band + .001, v); stitch = np.maximum(stitch, np.maximum(stitches(v - band - .003, p[:, 0]), stitches(v - waist + .005, p[:, 0]))); col = col * (1 - .3 * line(v - band, .0018))[:, None]
-    hem = q["piece"]["low"]; h += .0010 * smooth(hem + .017, hem + .015, v); stitch = np.maximum(stitch, stitches(v - hem - .014, A[:, 0])); col = col * (1 + .25 * worn * line(v - hem - .003, .004) - .2 * line(v - hem - .017, .0016))[:, None]
+    e_ = np.where(v < waist - .3, q["rim"], 9); h += .0010 * smooth(.017, .015, e_); stitch = np.maximum(stitch, stitches(e_ - .014, A[:, 0])); col = col * (1 + .25 * worn * line(e_ - .003, .004) - .2 * line(e_ - .017, .0016))[:, None]
     # pockets: two behind, two slanted in front
     bx, by = np.abs(p[:, 0]) - .080, v - (waist - .135); on = (p[:, 2] < J["thighL"][2] - .02); low = .072 - .014 * np.abs(bx) / .066; d = np.maximum(np.abs(bx) - .066 + .006 * smooth(.02, -.07, by), np.maximum(by - .062, -by - low)); d = np.where(on, d, 9); h += .0011 * smooth(.001, -.001, d); stitch = np.maximum(stitch, np.maximum(stitches(d + .003, by + bx), stitches(d + .009, by + bx) * (by < .05))); col = col * (1 - .3 * line(d, .0016))[:, None] * (1 + .10 * worn * smooth(0, -.01, d) * line(d + .004, .004))[:, None]
     fx, fy = np.abs(p[:, 0]), v - band; e = np.where((p[:, 2] > J["thighL"][2]) & (fy < 0) & (fy > -.115), fx - (.085 + .055 * smooth(0, -.10, fy) ** 1.4), 9); h += .0012 * smooth(-.001, .001, e) * (e < .1); stitch = np.maximum(stitch, np.maximum(stitches(e + .004, fy), stitches(e + .010, fy))); col = col * (1 - .4 * line(e, .0018))[:, None]
@@ -75,7 +75,7 @@ def wool(q, fleck=.10, herring=0., coat=True, open_=True, **k):
     A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; f = fbm(p * [1, .45, 1], 420, 3, 2) - .5; c = 1 + fleck * 2 * f + .12 * (fbm(p, 9, 3, 5) - .5); h = .00030 * f * 2
     if herring: a = (A[:, 0] / .012) % 2; b = np.where(a < 1, a, 2 - a); z = np.abs(((A[:, 1] + b * .010) / .0042) % 1 - .5) * 2; c += herring * (z - .5); h += .0002 * z
     if coat:
-        body = A[:, 2] == 0; c = c * (1 - .28 * line(A[:, 3], .0022) * (A[:, 2] < 3)); h -= .0010 * line(A[:, 3], .0024) * (A[:, 2] < 3); back = body & (p[:, 2] < 0); d = np.where(back, np.abs(p[:, 0]), 9); h -= .0008 * line(d, .002); c = c * (1 - .22 * line(d, .0016)); d = np.where(body, sides(A), 9); h -= .0008 * line(d, .002); c = c * (1 - .20 * line(d, .0016)); st = stitches(r - .0075, A[:, 0] + A[:, 1], .0008, .005); h -= .0006 * line(r - .0075, .0014); c = c * (1 - .14 * st); J = q["w"].J; py = J["thighL"][1] + .02; a, b = np.abs(A[:, 0]) - .172, p[:, 1] - py + .03; tilt = b - a * .12; d = np.maximum(np.abs(a) - .056, np.abs(tilt) - .024); d = np.where(body & (p[:, 2] > 0), d, 9); h += .0026 * smooth(.0012, -.0012, d); c = c * (1 - .42 * line(np.where(tilt < 0, d, 9), .0026)) * (1 - .15 * line(d, .002)); sl = (A[:, 2] == 1) | (A[:, 2] == 2); d = np.where(sl, np.abs(np.abs(A[:, 0]) - .13), 9); h -= .0006 * line(d, .002)
+        body = A[:, 2] == 0; c = c * (1 - .28 * line(A[:, 3], .0022) * (A[:, 2] < 3)); h -= .0010 * line(A[:, 3], .0024) * (A[:, 2] < 3); back = body & (p[:, 2] < 0); d = np.where(back, np.abs(p[:, 0]), 9); h -= .0008 * line(d, .002); c = c * (1 - .22 * line(d, .0016)); d = np.where(body, sides(A), 9); h -= .0008 * line(d, .002); c = c * (1 - .20 * line(d, .0016)); st = stitches(r - .0075, A[:, 0] + A[:, 1], .0008, .005); h -= .0006 * line(r - .0075, .0014); c = c * (1 - .14 * st); J = q["w"].J; py = J["thighL"][1] + .02 + k.get("pocket", 0); a, b = np.abs(A[:, 0]) - .172, p[:, 1] - py + .03; tilt = b - a * .12; d = np.maximum(np.abs(a) - .056, np.abs(tilt) - .024); d = np.where(body & (p[:, 2] > 0), d, 9); h += .0026 * smooth(.0012, -.0012, d); c = c * (1 - .42 * line(np.where(tilt < 0, d, 9), .0026)) * (1 - .15 * line(d, .002)); sl = (A[:, 2] == 1) | (A[:, 2] == 2); d = np.where(sl, np.abs(np.abs(A[:, 0]) - .13), 9); h -= .0006 * line(d, .002)
     return c[:, None] * ALL, np.ones(len(c)), np.full(len(c), .94), h
 
 
@@ -94,6 +94,64 @@ def twill(q, worn=.35, patch=True, flap=True, **k):
                 a, b = np.abs(p[:, 0]) - px, v - py; d = np.where(body & (p[:, 2] > J["chest"][2]), np.maximum(np.abs(a) - w_, np.abs(b + .10 * np.abs(a)) - h_), 9); h += .0013 * smooth(.001, -.001, d); c = c * (1 - .36 * line(d, .0017)) * (1 + .15 * worn * line(d + .004, .003)); st = np.maximum(st, stitches(d + .0035, a + b))
                 if flap: g = np.where(d < .02, np.maximum(np.abs(a) - w_ - .002, np.abs(b - h_ + .016 + .10 * np.abs(a)) - .020), 9); h += .0013 * smooth(.001, -.001, g); c = c * (1 - .40 * line(np.where(b < h_ - .02, g, 9), .0020)); u = np.where(g < 0, np.hypot(a, b - h_ + .024), 9); c = c * (1 - .55 * smooth(.0065, .0055, u)); h += .0018 * smooth(.0065, .005, u)
     c = c * (1 - .16 * st); h -= .0003 * st; ins = (wh == 8) | (wh == 9); c = np.where(ins, c * .92, c); return c[:, None] * ALL, np.ones(len(c)), np.full(len(c), .90), h
+
+
+def fleece(q, pocket=True, zip_=False, print_=None, **k):
+    """sweatshirts: smooth outside, ribs at the hem and the cuffs, a pocket in front"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = p[:, 1]; J = q["w"].J; low = q["piece"]["low"]; body = wh == 0; c = 1 + .07 * (fbm(p, 45, 3, 2) - .5) + .08 * (noise(p, 800, 3) - .5) + .05 * (fbm(p, 8, 2, 8) - .5); h = .00012 * (noise(p, 800, 3) - .5); st = np.zeros(len(c)); ribs = smooth(.056, .052, r) * (((wh == 1) | (wh == 2)) | body & (v < low + .09)); rr = np.abs((A[:, 0] / .0052) % 1 - .5) * 2; h += ribs * (.0012 * smooth(.3, .7, rr) - .0004); c = c * (1 - .16 * ribs * (1 - smooth(.2, .6, rr))) * (1 - .3 * line(np.where(ribs > 0, r - .054, 9), .0018)); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .24 * line(s, .0016)); st = np.maximum(st, stitches(s - .0035, A[:, 0] + A[:, 1])); front = body & (p[:, 2] > J["chest"][2])
+    if pocket: y0, y1 = low + .058, low + .235; w_ = .150 - .058 * smooth(y0 + .05, y1 - .015, v); d = np.where(front, np.maximum(np.abs(p[:, 0]) - w_, np.maximum(y0 - v, v - y1)), 9); h += .0016 * smooth(.001, -.001, d); c = c * (1 - .34 * line(d, .0020)); st = np.maximum(st, stitches(d + .0045, v + p[:, 0]))
+    if zip_: d = np.where(front, np.abs(p[:, 0]), 9); h += .0016 * smooth(.007, .005, d); c = c * (1 - .35 * line(d - .0075, .0014)); st = np.maximum(st, stitches(d - .012, v)); z = smooth(.0032, .0026, d)
+    col = (c * (1 - .16 * st))[:, None] * ALL; t = np.ones(len(c)); ro = np.full(len(c), .92)
+    if zip_: teeth = .5 + .5 * smooth(.3, .6, np.abs((v / .0028) % 1 - .5) * 2); col = np.where(z[:, None] > .5, (np.array([.34, .33, .31]) * teeth[:, None]), col); t = t * (1 - (z > .5)); ro = np.where(z > .5, .35, ro)
+    if print_: col, t = motif(q, col, t, **print_)
+    return col, t, ro, h - .0002 * st
+
+
+def motif(q, col, t, kind="bar", colour=(.55, .53, .48), y=-.10, size=.10, **k):
+    """a plain printed shape on the chest: no words, no marks of anybody"""
+    A, p = q["A"], q["A"][:, 4:7]; J = q["w"].J; u, v = p[:, 0] / size, (p[:, 1] - J["uarmL"][1] - y) / size; on = (A[:, 2] == 0) & (p[:, 2] > J["chest"][2]); r = np.hypot(u, v)
+    if kind == "sun": a = np.arctan2(v, u); m = smooth(.02, -.02, r - .55) + smooth(.02, -.02, np.abs(r - .80) - .14) * (np.cos(a * 14) > .1)
+    elif kind == "hills": m = smooth(.02, -.02, r - 1) * (((v < .15 + .35 * np.sin(u * 4 + 1)) & (v > -.12 + .30 * np.sin(u * 4 + 1))) | (v < -.35 + .22 * np.sin(u * 5 - .5)) | (np.hypot(u - .35, v - .55) < .16))
+    elif kind == "waves": m = smooth(.02, -.02, r - 1) * (np.abs(((v + .10 * np.sin(u * 7)) * 3.2) % 1 - .5) < .22)
+    else: m = (np.abs(u) < 1.1) * (np.abs(v) < .10)
+    m = np.clip(m * on * (.82 + .3 * noise(p, 700, 6)), 0, 1); return col * (1 - m)[:, None] + np.array(colour) * m[:, None], t * (1 - m)
+
+
+def shirting(q, check=0., stripe=0., buttons=(.55, .53, .49), **k):
+    """thin cotton: placket with buttons, yoke, cuffs"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = p[:, 1]; J = q["w"].J; body = wh == 0; c = 1 + .05 * (fbm(p, 60, 3, 2) - .5) + .05 * (noise(p, 1000, 3) - .5); h = np.zeros(len(c)); st = np.zeros(len(c)); fr = body & (p[:, 2] > J["chest"][2]); d = np.where(fr, np.abs(p[:, 0]), 9); h += .0008 * smooth(.0165, .0155, d); c = c * (1 - .22 * line(d - .0162, .0012)); st = np.maximum(st, stitches(d - .0125, v)); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .16 * line(s, .0014)); st = np.maximum(st, stitches(s - .004, A[:, 0] + A[:, 1])); s = np.where(body, np.abs(sides(A)), 9); c = c * (1 - .16 * line(s, .0014)); s = np.where(body & (p[:, 2] < 0), np.abs(v - J["uarmL"][1] + .02), 9); c = c * (1 - .18 * line(s, .0014)); st = np.maximum(st, stitches(s - .003, p[:, 0])); st = np.maximum(st, stitches(r - .006, A[:, 0] + A[:, 1])); sl = (wh == 1) | (wh == 2); h += .0009 * sl * smooth(.062, .060, r); c = c * (1 - .22 * line(np.where(sl, r - .061, 9), .0014)); a, b = p[:, 0] + .085, v - J["uarmL"][1] + .15; d2 = np.where(fr, np.maximum(np.abs(a) - .050, np.abs(b) - .060), 9); h += .0006 * smooth(.001, -.001, d2); c = c * (1 - .2 * line(d2, .0012)); st = np.maximum(st, stitches(d2 + .003, a + b))
+    if check: X = np.where(sl, A[:, 0], p[:, 0] + np.where(p[:, 2] < 0, .5, 0)); m1, m2 = smooth(.45, .55, np.abs((X / .034) % 1 - .5) * 2), smooth(.45, .55, np.abs((A[:, 1] / .034) % 1 - .5) * 2); c = c * (1 - check * .5 * (m1 + m2))
+    if stripe: X = np.where(sl, A[:, 0], np.where((np.abs(A[:, 0]) > .165) & (np.abs(A[:, 0]) < .353), p[:, 2], p[:, 0])); c = c * (1 - stripe * smooth(.55, .7, np.abs((X / .009) % 1 - .5) * 2))
+    col = (c * (1 - .10 * st))[:, None] * ALL; t = np.ones(len(c)); y = ((v - J["neck"][1] + .075) / .088); w_ = np.hypot(d, (y - np.round(y)) * .088); bu = fr & (w_ < .0056) & (y < .3); col[bu] = np.array(buttons) * (1 - .5 * line(w_[bu] - .002, .0008))[:, None]; t = np.where(bu, 0, t); h += .0022 * smooth(.0056, .0046, w_) * fr * (y < .3); return col, t, np.where(bu, .3, .84), h
+
+
+def lycra(q, shorts=False, **k):
+    """leggings, tights, sports cloth: smooth, a little shine, flat seams"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; leg = wh >= 3; c = 1 + .05 * (fbm(p, 30, 3, 2) - .5) + .05 * (noise(p, 900, 3) - .5); s = np.where(leg, np.abs(np.abs(A[:, 0]) - np.pi / 2 * .08), 9) if k.get("seams", True) else np.full(len(c), 9.); c = c * (1 - .18 * line(s, .0014)); top = q["piece"]["top"]; h = .0008 * smooth(top - .046, top - .044, p[:, 1]) * leg; c = c * (1 - .2 * line(np.where(leg, p[:, 1] - top + .045, 9), .0016)) * (1 - .12 * line(r - .012, .0012)); s = np.where(~leg & (wh < 3), np.abs(A[:, 3]), 9); c = c * (1 - .2 * line(s, .0014)); col, t = c[:, None] * ALL, np.ones(len(c))
+    if k.get("print_"): col, t = motif(q, col, t, **k["print_"])
+    if k.get("band"): m = leg & (np.abs(A[:, 0] * np.where(wh == 3, -1, 1) - np.pi / 2 * .08) < .012); col[m] = np.array(k["band"]) * c[m][:, None]; t = np.where(m, 0, t)
+    return col, t, np.full(len(c), .62 + .08 * (not shorts)), h
+
+
+def nylon(q, step=.068, zip_=True, rough=.44, **k):
+    """down jackets: lines of stitching, small creases that run away from them, a zip"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = A[:, 1] + .004 * np.sin(A[:, 0] * 21 + 3) * (wh == 0); d = np.where(wh < 3, np.abs(v / step - np.round(v / step)) * step, 9); d = d if step < 1 else d * 0 + 9; cr = fbm(np.stack([A[:, 0], v * .22, wh], 1), 130, 3, 4) - .5; near = np.exp(-(d / .014) ** 2) * (wh < 3); c = 1 + .10 * (fbm(p, 14, 3, 2) - .5) + .20 * cr * near; c = c * (1 - .30 * line(d, .0014)); h = .0016 * cr * near - .0008 * line(d, .0016); J = q["w"].J; f = (wh == 0) & (p[:, 2] > J["chest"][2]); z = np.where(f, np.abs(p[:, 0]), 9); h += .0018 * smooth(.012, .009, z); c = c * (1 - .35 * line(z - .012, .0016)); a = np.where(f & (p[:, 1] < J["spine"][1] + .03) & (p[:, 1] > J["spine"][1] - .12), np.abs(np.abs(p[:, 0]) - .125 - .25 * (p[:, 1] - J["spine"][1])), 9); c = c * (1 - .45 * line(a, .0026)); h -= .001 * line(a, .003); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .25 * line(s, .0018)); col = c[:, None] * ALL; t = np.ones(len(c)); ro = rough + .10 * (fbm(p, 60, 2, 5) - .5)
+    if zip_: m = z < .0030; col[m] = np.array([.05, .05, .05]) * (.6 + .8 * smooth(.3, .6, np.abs((p[m, 1] / .003) % 1 - .5) * 2))[:, None]; t = np.where(m, 0, t); ro = np.where(m, .4, ro)
+    return col, t, ro, h
+
+
+def hivis(q, orange=True, **k):
+    """the vest of those who work beside the traffic: bright cloth, two silver bands round it and two over the shoulders, each on a border of the other colour"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; v = p[:, 1]; J = q["w"].J; f = p[:, 2] > J["chest"][2] * .5; low = q["piece"]["low"]; mesh = .5 + .25 * (np.sin(A[:, 0] * 2600) + np.sin(v * 2600)); c = 1 + .08 * (fbm(p, 30, 3, 2) - .5) - .10 * (1 - mesh); h = .00025 * mesh; d = np.minimum(np.abs(v - low - .095), np.abs(v - low - .235)); e = np.where(v > low + .235, np.abs(np.abs(p[:, 0]) - .108 - .10 * np.maximum(J["uarmL"][1] - v - .12, 0)), 9); d = np.minimum(d, e); other = d < .038; silver = d < .025; col = c[:, None] * ALL; t = np.ones(len(c)); bord = np.array([.80, .16, .02]) if orange else np.array([.42, .62, .02]); col = np.where(other[:, None], bord * c[:, None], col); t = np.where(other, 0, t); g = .50 + .05 * (((A[:, 0] + v) / .004 % 1 > .5) ^ ((A[:, 0] - v) / .004 % 1 > .5)); g = g * (1 - .25 * smooth(.55, .75, fbm(p, 25, 3, 9))); col = np.where(silver[:, None], g[:, None] * [1, 1.01, 1.03], col); ro = np.where(silver, .38, .80); h += .0008 * smooth(.039, .037, d) + .0006 * smooth(.026, .024, d); col = col * (1 - .3 * line(d - .025, .0012) - .25 * line(d - .038, .0012))[:, None]; b = smooth(.013, .011, r) * (r < 9); col = np.where((b > .5)[:, None], [.05, .05, .052], col); t = np.where(b > .5, 0, t); z = np.where(f, np.abs(p[:, 0]), 9); m = z < .011; col = np.where(m[:, None], [.045, .045, .048], col); t = np.where(m, 0, t); h += .0012 * b + .001 * m; dirt = smooth(.55, .8, fbm(p, 12, 4, 11)); col = col * (1 - .22 * dirt)[:, None]; return col, t, ro, h
+
+
+def flowers(q, step=.046, colours=((.62, .55, .46), (.55, .20, .14), (.50, .36, .10)), share=.75, **k):
+    """a printed dress: small flowers strewn over a plain ground"""
+    A, p = q["A"], q["A"][:, 4:7]; wh = A[:, 2]; r = q["rim"]; back = p[:, 2] < 0; sl = (wh == 1) | (wh == 2); U = np.stack([np.where(sl, A[:, 0] + 3, np.where((np.abs(A[:, 0]) > .165) & (np.abs(A[:, 0]) < .353), p[:, 2] + 7, p[:, 0] + 5 * back)), np.where(sl, A[:, 1], p[:, 1])], 1) / step; I = np.floor(U).astype(int); c = 1 + .06 * (fbm(p, 40, 3, 2) - .5) + .06 * (noise(p, 900, 3) - .5); col = c[:, None] * ALL; t = np.ones(len(c)); leaf = np.array([.12, .17, .07])
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            i, j = I[:, 0] + a, I[:, 1] + b; z = i * 0; q1, q2, q3, q4, q5 = (hash3(i, j, z + n, 7) for n in range(5)); o = U - np.stack([i + .2 + .6 * q1, j + .2 + .6 * q2], 1); R = np.hypot(o[:, 0], o[:, 1]); an = np.arctan2(o[:, 1], o[:, 0]) + q3 * 6.28; sz = .24 + .16 * q4; pe = sz * (.62 + .38 * np.abs(np.cos(an * 2.5))); on = q5 < share; m = on & (R < pe); l = on & ~m & (np.abs(np.sin(an * 1.0)) < .24 * smooth(sz * 1.7, sz * .9, R)) & (R < sz * 1.7); K = np.array(colours)[(q3 * 997).astype(int) % len(colours)] * (1.05 - .45 * (R / sz))[:, None]; K = np.where((R < sz * .24)[:, None], [.48, .33, .07], K); col = np.where(m[:, None], K * c[:, None], np.where(l[:, None], leaf * c[:, None], col)); t = np.where(m | l, 0, t)
+    s = np.where(wh < 3, np.abs(A[:, 3]), 9); col = col * (1 - .2 * line(s, .0015) - .12 * line(r - .012, .001))[:, None]; h = np.zeros(len(c)); return col, t, np.full(len(c), .86), h
 
 
 def leather(q, grain=1., **k):
@@ -129,7 +187,7 @@ def lips():
     return np.clip(o, 0, 1)
 
 
-def skin(q, age=30, man=False, beard=0., brow=1., blush=1., lip=(.88, .56, .56), freckles=0., **k):
+def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=(.88, .56, .56), freckles=0., **k):
     """x: places in the resting pose; the landmarks come from the corners of the base mesh"""
     x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00016 * po + .00010 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
     def ball(p, r): return np.exp(-(((np.stack([lx, x[:, 1], x[:, 2]], 1) - p) / r) ** 2).sum(1))
@@ -141,9 +199,11 @@ def skin(q, age=30, man=False, beard=0., brow=1., blush=1., lip=(.88, .56, .56),
     # round the eyes
     d = np.sqrt((ex / .021) ** 2 + ((y + .008) / .013) ** 2); c *= 1 - .13 * (np.exp(-d ** 2) * f)[:, None] * [.95, 1.02, .98] * (1 + age / 80); e = np.linalg.norm(np.stack([lx - H["ex"], x[:, 1] - H["ey"], x[:, 2] - H["ez"]], 1), axis=1) - H["er"]; rim = smooth(.0050, .0022, e) * hd; upper = smooth(-.004, .002, x[:, 1] - H["ey"]); c *= 1 - rim[:, None] * (.35 + .60 * upper)[:, None] * [1, 1, .98]
     # brows: hairs that lean outwards
-    a = (lx - (H["ex"] - .019)) / .047; mid = .0235 + .0042 * np.sin(np.clip(a, 0, 1) * 2.35) - .004 * smooth(.6, 1.05, a); th = .0046 * smooth(-.04, .12, a) * (1 - .72 * smooth(.45, 1.05, a)) * (1.25 if man else .85) * brow; d = np.abs(y - mid) / np.maximum(th, 1e-5); hr = noise(np.stack([lx * 1.0 - y * .9, y * 1.0, x[:, 2] * 0], 1), [1500, 260, 1], 21); b = smooth(1.25, .55, d + .5 * (hr - .5)) * smooth(-.05, .03, a) * smooth(1.06, .92, a) * f * (.62 + .5 * hr); c *= 1 - np.clip(b * 1.15, 0, .95)[:, None] * [.86, .88, .90]
+    a = (lx - (H["ex"] - .019)) / .047; mid = .0235 + .0042 * np.sin(np.clip(a, 0, 1) * 2.35) - .004 * smooth(.6, 1.05, a); th = .0046 * smooth(-.04, .12, a) * (1 - .72 * smooth(.45, 1.05, a)) * (1.25 if man else .85) * brow; d = np.abs(y - mid) / np.maximum(th, 1e-5); hr = noise(np.stack([lx * 1.0 - y * .9, y * 1.0, x[:, 2] * 0], 1), [1500, 260, 1], 21); b = smooth(1.25, .55, d + .5 * (hr - .5)) * smooth(-.05, .03, a) * smooth(1.06, .92, a) * f * (.62 + .5 * hr); c *= 1 - np.clip(b * 1.15, 0, .95)[:, None] * np.array([.86, .88, .90]) * (browtone or (1. if age < 62 else .55))
     # lips
-    L = np.clip(q["lips"], 0, 1); L = smooth(.30, .62, L + .10 * m); c = c * (1 - L[:, None]) + c * L[:, None] * np.array(lip) * (1 + .15 * (noise(x, [900, 60, 900], 5) - .5))[:, None]; slit = q["lips"]; h -= L * .0002 * noise(x, [1100, 60, 60], 7)
+    L = np.clip(q["lips"], 0, 1); L = smooth(.30, .62, L + .10 * m); c = c * (1 - L[:, None]) + c * L[:, None] * np.array(lip) * (1 + .15 * (noise(x, [900, 60, 900], 5) - .5))[:, None]; li = np.flatnonzero(q["lips"] > .5); h -= L * .0002 * noise(x, [1100, 60, 60], 7)
+    if len(li) > 5:                                                            # behind the lips it is dark
+        mo = np.flatnonzero(hd & (q["lips"] < .45) & (lx < .032)); T_ = cKDTree(x[li][:, :2]); dd, j = T_.query(x[mo][:, :2]); back_ = smooth(.0025, .0065, x[li][j, 2] - x[mo, 2]) * smooth(.008, .004, dd); c[mo] = c[mo] * (1 - back_[:, None] * [.80, .90, .90])
     if freckles: s = smooth(.70, .80, noise(x, 420, 31)) * smooth(.35, .6, fbm(x, 40, 2, 33)) * (ball([H["ex"] * .8, H["ey"] - .03, H["ez"]], [.04, .03, .06]) + .15); c *= 1 - freckles * s[:, None] * [.25, .42, .52]
     if age > 45: s = smooth(.74, .80, noise(x, 190, 41)) * (.5 + hand); a_ = (age - 45) / 35; c *= 1 - .30 * a_ * s[:, None] * [.6, 1, 1.1]; fo = f * smooth(.030, .040, y) * smooth(.075, .06, y) * smooth(.045, .03, lx); h -= fo * .0011 * a_ * np.clip(np.sin((y + .004 * np.sin(lx * 60)) * 760), 0, 1) ** 3; cf = f * smooth(.014, .022, ex) * smooth(.045, .03, ex) * smooth(.022, .010, np.abs(y)); h -= cf * .0008 * a_ * np.clip(np.sin(np.arctan2(y, ex) * 26), 0, 1) ** 2
     # nails
@@ -161,13 +221,36 @@ def eye(q, iris=(.09, .05, .025), far=None, **k):
     d = norm(q["A"][:, 4:7]); a = np.degrees(np.arccos(np.clip(d[:, 2], -1, 1))); an = np.arctan2(d[:, 1], d[:, 0]); c = np.array([.60, .57, .54]) * (1 - .25 * smooth(35, 75, a))[:, None] * (1 - np.array([.0, .10, .10]) * smooth(25, 60, a)[:, None]); f = .7 + .6 * noise(np.stack([np.cos(an), np.sin(an), a * .02], 1), 9, 3); ir = np.array(iris) * f[:, None] * (1 + .9 * smooth(16, 9, a))[:, None]; m = smooth(23.0, 21.4, a)[:, None]; ir = ir * (1 - .65 * smooth(18.5, 22, a))[:, None]; c = c * (1 - m) + ir * m; c = c * (1 - smooth(9.2, 8.2, a))[:, None] + .004; up = smooth(.05, .42, d[:, 1]); c = c * (1 - .55 * up)[:, None]; c = c if far is None else np.where(far[:, None], [.10, .068, .052], c); return c, np.zeros(len(a)), np.where(far, .6, .10) if far is not None else np.full(len(a), .10), np.zeros(len(a))
 
 
-def hair_(q, root=.0, tips=.30, **k):
+def hair_(q, root=.0, tips=.30, even=0., **k):
     """single hairs along the locks, every lock with its own tone, dark where it comes out of the head, lighter where it ends"""
     from hair import strands
-    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.42 + 1.00 * s + .75 * (rn - .5)) * (1 - .42 * np.clip(ac, 0, 1.3) ** 2) * (.66 + .34 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .36 + .14 * (1 - s), .0012 * s
+    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.42 + 1.00 * s + .75 * (rn - .5)) * (1 - .42 * np.clip(ac, 0, 1.3) ** 2) * (.66 + .34 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); c = c * (1 - even) + even * (.86 + .22 * (c - .9)); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .60 + .12 * (1 - s), .0007 * s
 
 
 def plain(q, colour=(.02, .02, .02), rough=.5, tint=0., **k): return np.tile(np.array(colour, float), (len(q["x"]), 1)), np.full(len(q["x"]), float(tint)), np.full(len(q["x"]), rough), np.zeros(len(q["x"]))
 
 
-KIND = dict(denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)
+def hat(q, kind="cap", colour=(.05, .055, .07), **k):
+    A, p, x = q["A"], q["A"][:, 4:7], q["x"]; az, h_ = A[:, 0] / .09, A[:, 1]; peak = A[:, 2] == 1; ins = A[:, 2] == 8; c = 1 + .10 * (fbm(p, 60, 3, 2) - .5) + .08 * (noise(p, 900, 3) - .5); h = np.zeros(len(c)); ro = np.full(len(c), .90)
+    if kind == "beanie":
+        d = k.get("fold", .056); u = np.where(h_ < d, A[:, 0], A[:, 0] * .5); rr = np.abs((A[:, 0] / .0068) % 1 - .5) * 2; row = np.abs(((h_ + rr * .0016) / .0036) % 1 - .5) * 2; h = .0019 * smooth(.2, .8, rr) + .0003 * row; c = c * (1 - .34 * (1 - smooth(.15, .6, rr))) * (1 - .08 * (1 - row)) * (1 - .42 * line(h_ - d - .001, .0022)); fz = noise(p, 420, 8); c = c * (1 + .10 * (fz - .5)); ro[:] = .95
+    elif kind == "hard": c = 1 + .06 * (fbm(p, 30, 3, 2) - .5) - .22 * smooth(.62, .74, fbm(p, 55, 4, 5)); ro = .34 + .30 * smooth(.5, .7, fbm(p, 40, 3, 6)); h = .0001 * noise(p, 300, 1)
+    else:
+        a = np.abs((az / np.radians(60)) % 1 - .5) * 2; r = .086 * np.sqrt(np.maximum(1 - (h_ / .135) ** 2, .02)); s = np.where(peak | ins, 9, (1 - a) * np.radians(30) * r); c = c * (1 - .30 * line(s, .0012)); st = np.maximum(stitches(s - .003, h_), stitches(s - .0062, h_)); e = np.hypot(np.where(peak | ins, 9, a * np.radians(30) * r), h_ - .082); c = c * (1 - .7 * smooth(.0024, .0016, e)); h -= .0008 * line(s, .0014); h += .0010 * (line(e - .0032, .0012)); rows_ = np.where(peak, np.abs((A[:, 3] * .066 / .0085) % 1 - .5) * 2, 0); st = np.where(peak, stitches((1 - rows_) * .00425, A[:, 0] * .08), st); h -= peak * .0006 * line((1 - rows_) * .00425, .0010); tw = noise(np.stack([p[:, 0] + p[:, 1], p[:, 1] * .1, p[:, 2]], 1), [900, 60, 900], 5) - .5; c = (c + .10 * tw) * (1 - .15 * st) * (1 + .12 * line(np.where(peak, A[:, 3] - 1, 9), .05)); h += .0001 * tw
+    col = np.array(colour) * c[:, None]; col = np.where(ins[:, None], col * .8, col); return col, np.zeros(len(c)), ro, h
+
+
+def bag(q, colour=(.04, .045, .055), trim=(.02, .02, .022), strap=False, flap=False, leather=False, **k):
+    """packs and purses: x of the piece is where it is worn, A[4:7] its own axes"""
+    x, n, p = q["x"], q["n"], q["A"][:, 4:7]; col = np.tile(np.array(colour, float), (len(x), 1)); h = np.zeros(len(x)); m = p if not strap else x; c = 1 + .12 * (fbm(m, 45, 3, 2) - .5); weave = np.sin(m[:, 0] * 3900) * np.sin((m[:, 1] + m[:, 2]) * 3900); h += .00010 * weave * (not leather); c = c * (1 + .06 * weave * (not leather)); ro = np.full(len(x), .50 if leather else .78)
+    if leather: g = fbm(m, 420, 3, 4) - .5; c = c * (1 + .14 * g) * (1 + .25 * (smooth(.55, .8, fbm(m, 26, 3, 6)))); h += .0003 * g; ro = ro + .10 * g
+    if not strap:
+        w, hi, d = q["piece"]["size"]; T = np.array(trim, float)
+        if flap: e = p[:, 1] - hi * .20 + hi * .30; f = p[:, 2] > d * .3; c = c * (1 - .45 * line(np.where(f, e, 9), .0018)); st = stitches(np.where(f, np.minimum(np.abs(e - .005), np.abs(np.abs(p[:, 0]) - w / 2 + .006)), 9), p[:, 0] + p[:, 1], .0009, .0045); c = c * (1 + .35 * st); b = np.hypot(p[:, 0], e - .012); met = f & (b < .008); col[met] = [.42, .36, .24]; ro = np.where(met, .3, ro)
+        else:
+            back = p[:, 2] < 0; side = np.where((p[:, 1] > -hi * .30) & (np.abs(p[:, 2] + d * .02) < .03), np.abs(p[:, 2] + d * .02), 9); y0 = -hi * .19 + hi * .16; pk = np.where((p[:, 2] < -d * .5) & (np.abs(p[:, 0]) < w * .34), np.abs(p[:, 1] - y0), 9); z = np.minimum(side, pk); m_ = z < .0042; col[m_] = T * .6; tee = z < .0016; al = np.where(side < pk, p[:, 1] + p[:, 0], p[:, 0]); col[tee] = np.array([.16, .16, .16]) * (.5 + .8 * smooth(.3, .6, np.abs((al[tee] / .003) % 1 - .5) * 2))[:, None]; h += .0010 * smooth(.0045, .0035, z); c = c * (1 - .35 * line(z - .0052, .0012)); st = stitches(z - .0085, al, .0008, .0036); c = c * (1 - .2 * st); s = np.abs(np.abs(p[:, 0]) - w * .455 * (1 - .16 * smooth(-.1, .5, p[:, 1] / hi))); s = np.where(back & (p[:, 2] < -d * .25), s, 9); c = c * (1 - .28 * line(s, .0018)); bo = p[:, 1] < -hi * .40; col[bo] = T; c = c * (1 - .3 * line(p[:, 1] + hi * .40, .0016))
+        dirt = smooth(.55, .8, fbm(p, 14, 3, 9)); c = c * (1 + .12 * dirt)
+    return col * c[:, None], np.zeros(len(x)), ro, h
+
+
+KIND = dict(hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)

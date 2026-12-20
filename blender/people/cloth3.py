@@ -23,7 +23,9 @@ class Sheet:
 
     def finer(g, A):
         """every triangle becomes four; A goes along"""
-        f = g.f; n = len(g.r); e = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1); u, inv = np.unique(e, axis=0, return_inverse=True); inv = inv.ravel(); m = len(f); a, b, c = n + inv[:m], n + inv[m:2 * m], n + inv[2 * m:]; mid = lambda q: np.concatenate([q, (q[u[:, 0]] + q[u[:, 1]]) / 2]); g.r, g.x, g.v, g.stiff = mid(g.r), mid(g.x), mid(g.v), mid(g.stiff); g.f = np.vstack([np.stack([f[:, 0], a, c], 1), np.stack([a, f[:, 1], b], 1), np.stack([c, b, f[:, 2]], 1), np.stack([a, b, c], 1)]); g.h /= 2; n = len(g.r); g.one = np.arange(n); g.used = np.ones(n, bool); g.springs(); g.mem = None; return mid(A)
+        f = g.f; n = len(g.r); e = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1); u, inv = np.unique(e, axis=0, return_inverse=True); inv = inv.ravel(); m = len(f); a, b, c = n + inv[:m], n + inv[m:2 * m], n + inv[2 * m:]; mid = lambda q: np.concatenate([q, (q[u[:, 0]] + q[u[:, 1]]) / 2]); g.r, g.x, g.v, g.stiff = mid(g.r), mid(g.x), mid(g.v), mid(g.stiff); g.f = np.vstack([np.stack([f[:, 0], a, c], 1), np.stack([a, f[:, 1], b], 1), np.stack([c, b, f[:, 2]], 1), np.stack([a, b, c], 1)]); g.h /= 2; n = len(g.r); g.one = np.arange(n); g.used = np.ones(n, bool); g.springs(); g.mem = None; B = mid(A)
+        if A.shape[1] > 6: from forms import PERIOD; r = PERIOD[np.clip(A[u[:, 0], 2].astype(int), 0, 9)]; a0 = A[u[:, 0], 0]; a1 = a0 + (A[u[:, 1], 0] - a0 + r / 2) % r - r / 2; m_ = (a0 + a1) / 2; B[len(A):, 0] = (m_ + r / 2) % r - r / 2; B[len(A):, 2] = A[u[:, 0], 2]        # not from one end of the round to the other through its middle
+        return B
 
     def normals(g): return normals(g.x, g.f)
 
@@ -66,12 +68,21 @@ def place(v, src):
 
 class Moving:
     """the body between the pose of its mesh (0) and the resting pose of the crowd (1), with some bending on the way"""
-    def __init__(s, w, hide=None, inner=()):
+    def __init__(s, w, hide=None, inner=(), stumps=()):
         from mh import FING, BONES
         s.w = w; P = w.P; s.keep = np.ones(len(w.p), bool) if hide is None else ~hide; src = w.src[s.keep]; f = w.f; s.more = 0
         if inner: o0, o1 = (thicker(w, v, [(q[a], q[b]) for q in inner]) for v, a, b in ((P.v0, 'x0', 'n0'), (P.v, 'x1', 'n1'))); s.more = (o1 - o0)[src].mean(1)[:, None]
         else: o0 = o1 = np.zeros(len(P.v))
         put = lambda v, o: v + normals(v, f) * o[:, None]; v0, v1 = put(P.v0, o0), put(P.v, o1); s.p0, s.p1 = place(v0, src), place(v1, src); s.n0, s.n1 = norm(normals(v0, f)[src].sum(1)), norm(normals(v1, f)[src].sum(1)); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J
+        # arms and legs without hands and feet go on as they are for a while: an end of cloth cannot slip off them
+        for b, e in stumps:
+            i = BONES.index(b); t = ((s.p0 - P.J0[b]) @ norm(P.J0[e] - P.J0[b])) / np.linalg.norm(P.J0[e] - P.J0[b]); k = np.flatnonzero((s.W[:, i] > .45) & (t > .86) & (t < 1.02)); W_ = np.zeros((len(k), s.W.shape[1])); W_[:, i] = 1
+            for a in range(1, 9):
+                for n_, (p, n, J) in enumerate(((s.p0, s.n0, P.J0), (s.p1, s.n1, P.J))):
+                    ax = norm(J[e] - J[b]); q = p[k] + ax * (.016 * a); m = norm(n[k] - ax * (n[k] @ ax)[:, None])
+                    if n_: s.p1, s.n1 = np.vstack([s.p1, q]), np.vstack([s.n1, m])
+                    else: s.p0, s.n0 = np.vstack([s.p0, q]), np.vstack([s.n0, m])
+                s.W = np.vstack([s.W, W_]); s.more = s.more if np.isscalar(s.more) else np.vstack([s.more, s.more[k]])
         # turns of the bones that carry one pose into the other, for the way between
         s.M = []
         for i, b in enumerate(BONES):
@@ -87,16 +98,17 @@ class Moving:
         if not inner: return w
         o = thicker(w, w.P.v0, [(q["x0"], q["n0"]) for q in inner]); v = w.P.v0 + normals(w.P.v0, w.f) * o[:, None]; b = copy.copy(w); b.p, b.n = place(v, w.src), norm(normals(v, w.f)[w.src].sum(1)); b.t = cKDTree(b.p); b._g = None; return b
 
-    def at(s, t, more=()):
-        """t: 0 .. 1; in between on circles, not on straight lines"""
-        if t <= 0: p, n = s.p0, s.n0
+    def at(s, t, more=(), flex=None):
+        """t: 0 .. 1; in between on circles, not on straight lines. flex: {bone: (axis, degrees)}, joints bent on top of that"""
+        if flex: pass
+        elif t <= 0: p, n = s.p0, s.n0
         elif t >= 1: p, n = s.p1, s.n1
-        else:
-            from mh import turn, PARENT; G = {}
+        if flex or 0 < t < 1:
+            from mh import turn, PARENT; G = {}; X = {}
             for i, b in enumerate(s.names):
                 R1, _ = s.M[i]; a = np.arccos(np.clip((np.trace(R1) - 1) / 2, -1, 1)); ax = np.array([R1[2, 1] - R1[1, 2], R1[0, 2] - R1[2, 0], R1[1, 0] - R1[0, 1]]); R = np.eye(3) if a < 1e-4 else turn(ax, np.degrees(a) * t); j = s.J0[b]
                 if b not in PARENT: o = j * (1 - t) + s.J1[b] * t
                 else: Rp, op = G[PARENT[b]]; o = op + Rp @ (j - s.J0[PARENT[b]])
-                G[b] = (R, o)
+                X[b] = X.get(PARENT.get(b), np.eye(3)) @ (turn(*flex[b]) if flex and b in flex else np.eye(3)); G[b] = (X[b] @ R, o)
             M = np.stack([np.c_[G[b][0], G[b][1] - G[b][0] @ s.J0[b]] for b in s.names]); T = np.tensordot(s.W, M, 1); p = np.einsum("nij,nj->ni", T[:, :, :3], s.p0 + s.n0 * s.more * t) + T[:, :, 3]; n = norm(np.einsum("nij,nj->ni", T[:, :, :3], s.n0))
         return [(p, n)] + list(more)
