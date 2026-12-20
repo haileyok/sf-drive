@@ -247,15 +247,16 @@ class Car(Model):
         q = np.where(wall[:, None], q1, q2)
         TV, TF, TN, TQ = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
         TN /= np.linalg.norm(TN, axis=1, keepdims=True)
-        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01)
+        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01, tris=k.get("rim_tris", 2400))
         rimsw = k.get("rim_finish", "silverpaint")
         # barrel, seen between the spokes
         xo = w / 2 - .012
         bv, bf = lathe([(r0 + .002, xo - .002), (r0 - .004, xo), (r0 - .010, xo - .004), (r0 - .014, xo - .03), (r0 - .026, xo - .06), (r0 - .028, -xo + .02), (r0 - .006, -xo)], 28)
         o = w / 2 - .009
         lv_, lf_ = lathe([(r0 - .016, o - .040), (r0 - .0135, o - .016), (r0 - .012, o - .004), (r0 - .009, o), (r0 - .003, o - .001), (r0 + .001, o - .006)], 40)
-        dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (.134, .004), (.135, -.016), (.080, -.016)], 28)
-        cv, cf, cn = iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
+        rd = s.get("disc", .135)
+        dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (rd - .001, .004), (rd, -.016), (.080, -.016)], 28 if rd < .15 else 40)
+        cv, cf, cn = self.caliper() if hasattr(self, "caliper") else iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
         cap = lathe([(0, .0035), (.020, .003), (.028, .001), (.030, -.004)], 24)
         xc = w / 2 - .005 - .004 - .012 - parts.RIMS[k.get("rim", "split5")]["dish"]
         lug = [lathe([(0, .012), (.0065, .012), (.0085, .008), (.0085, -.004)], 6)]
@@ -309,7 +310,7 @@ class Car(Model):
                     F, N = F[:, ::-1], N
                 self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
                 if not self.drive:
-                    self.sw("caliper", "iron", put(cv, False) + C, cf, nor(cn, False))
+                    self.sw("caliper", s.get("caliper", ("iron",))[0], put(cv, False) + C, cf, nor(cn, False), col=s.get("caliper", (0, None))[1])
                 V, F, N = weld(*soft(move(cap[0], (xc + .003, 0, 0)), cap[1]))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
                     F, N = F[:, ::-1], -N
@@ -326,7 +327,8 @@ class Car(Model):
             self.wheel, self.out = self.out, body
             for x, y, z in self.hubs:  # the calipers stand still
                 m = np.array([1 if x > 0 else -1, 1, 1])
-                self.sw("caliper", "iron", cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m)
+                sw, col = s.get("caliper", ("iron", None))
+                self.sw("caliper", sw, cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m, col=col)
 
     # ---- lamps ----------------------------------------------------------------------------------------------------
     def layer(self, raw, view, poly, off, d, tag, sw=None, area=None, size=.1, mat=PARTS, err=.0006, r=.001, depth=.006, col=None, fine=0):
@@ -905,7 +907,7 @@ class Car(Model):
                 d = np.minimum(d, rbox(rot(P, "x", 12, o + [0, -.09, .045]), o + [0, -.115, .045], (.066, .055, .006), .006))
             return smax(d, -(P[..., 2] - o[2] + (.30 if hair_ == 1 else .085)), .02)
         pick = lambda a: np.array(a[int(r.integers(len(a)))])
-        shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)])
+        shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)]) if not self.look.get("shirt") else np.array(self.look["shirt"])
         tone = pick([(.52, .33, .24), (.42, .25, .17), (.30, .17, .105), (.16, .085, .05), (.09, .048, .03), (.48, .30, .20)])
         dark = pick([(.012, .010, .009), (.03, .018, .011), (.10, .065, .035), (.16, .15, .14)]) if hair_ < 3 else pick([(.02, .025, .04), (.02, .02, .02), (.12, .02, .02)])
         lo, hi = P0 - [.36, .75, .22], P0 + [.36, .42, 1.0]
@@ -934,7 +936,9 @@ class Car(Model):
                         P_, W, view = Polygon(self.regs["lamp_r"]["poly"]), self.lens_white(), self.regs["lamp_r"]["view"]
                         red = P_.buffer(-.010).difference(W)
                         lens = [(red, "redlens", self.lamp["tail"], None)]
-                        if self.drive:
+                        if hasattr(self, "far_lens"):
+                            lens = self.far_lens(P_, red)
+                        elif self.drive:
                             core, bl = red.intersection(P_.buffer(-.028)), self.blinker(red.intersection(P_.buffer(-.028)))
                             lens = [(red.difference(core), "redlens", "tail", None), (core.difference(bl), "redlens", "brake", None), (bl, "redlens", "blink", None)]
                         for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
@@ -1061,8 +1065,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
     a = ap.parse_args()
-    import bus, livery, step as walk_in
-    kind = {"bus": bus.Bus, "step": walk_in.Step}.get(a.body, Car)
+    import bus, livery, sport, step as walk_in
+    kind = {"bus": bus.Bus, "step": walk_in.Step, "sport": sport.Sport}.get(a.body, Car)
     c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)
