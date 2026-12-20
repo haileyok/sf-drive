@@ -4,7 +4,7 @@ import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
 import { buildFronts, gridWall } from "./facade";
-import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, Frame, SEEN, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
 /** Heights of the floors, common to all walls of a building. */
@@ -199,7 +199,10 @@ function buildPart(x: Ctx, part: Part): void {
     const over = w.k === "street" ? pf : ps, top = part.y1 + over;
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
     s.use(c.body);
-    if (!shape.pitched && lod < 2 && over > 0.05) s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_TOP | F_BACK, 0.9);
+    if (!shape.pitched && lod < 2 && over > 0.05) {
+      s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_BACK, 0.9);
+      s.only(SEEN, () => s.flat(F, -0.02, len + 0.02, -0.2, 0, top, true, 0.9));
+    }
     if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, over, shape); continue; }
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];

@@ -3,10 +3,10 @@ import type { Ctx } from "./building";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
 import { GOLD, pick } from "./palette";
-import { type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
-import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
+import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
+import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
 import type { RoofShape } from "./roof";
-import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type WinSpec } from "./sink";
 import type { Part, Style } from "./types";
 
 /** One opening at the foot of a street wall, for tools that ask where doors, stairs and garages ended up (dev/doors.ts). */
@@ -406,6 +406,7 @@ function flatBelt(x: Ctx, k: Look, f: Front, bays: Bay[], y: number, len: number
 function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n: number, top: number, from: number, z: ResLook, wall: Mat): void {
   const { s, c, b, r } = x, { F } = f, st = b.style, pl = bayPlan(y), path = world(F, pl);
   const start = from < 0 ? f.bottom : floors[0], P = [F.sub(pl[0], pl[1], pl[2], pl[3]), F.sub(pl[2], pl[3], pl[4], pl[5]), F.sub(pl[4], pl[5], pl[6], pl[7])];
+  for (const Q of P) Q.bay = P[0].tx * P[1].tx + P[0].tz * P[1].tz > 0.5;
   const mat = st === "modern_res" || (st === "midcentury" && r(55) < 0.6) || (st === "edwardian" && r(55) < 0.2) ? c.body2 : wall;
   const vic = st === "victorian", orn = vic && r(56) < 0.75, gild = vic && r(57) < 0.12;
   if (from < 0) for (let j = 0; j < 3; j++) {
@@ -469,6 +470,7 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
   if (e.inn > 0.12) { s.cross(F, e.u0, y0, e.head, -D, 0, 1, 0.45, 0.85); s.cross(F, e.u1, y0, e.head, -D, 0, -1, 0.45, 0.85); }
   else { s.cross(F, e.u0, e.y, e.head, -D, 0, 1, 0.45, 0.85); s.cross(F, e.u1, e.y, e.head, -D, 0, -1, 0.45, 0.85); }
   s.flat(F, e.u0, e.u1, -D, 0, e.head, false, 0.4);
+  if (k.fine) shell(k, F, e.u0, e.u1, D, y0, e.head);
   if (k.fine && res(st)) {
     lining(k, F.sub(e.u0, 0, e.u0, -D), e.inn + 0.04, D, e.y, e.head, c.trim, paint);
     lining(k, F.sub(e.u1, -D, e.u1, 0), 0, D - e.inn - 0.04, e.y, e.head, c.trim, paint);
@@ -683,7 +685,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
     // back of the parapet
     if (!pitched && top - roof > 0.1) {
       s.use(c.body);
-      for (const f of fronts) s.box(f.F, 0, f.F.len, roof - 0.05, top - 0.03, -0.24, 0, F_TOP | F_BACK, 0.9);
+      for (const f of fronts) { s.box(f.F, 0, f.F.len, roof - 0.05, top - 0.03, -0.24, 0, F_BACK, 0.9); s.only(SEEN, () => s.flat(f.F, 0, f.F.len, -0.24, 0, top - 0.03, true, 0.9)); }
     }
     s.use(c.trim);
     const crownP = (p: readonly number[], a: number, h: number) => {
@@ -706,7 +708,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
         if (k.fine) { bracketsF(k, segs, yc + 0.1 * kH, Math.min(0.62, fr * 0.95), 0.36, 0.1, bg, Math.floor(r(97) * 3), c.accent, bg > 0.8 && r(99) < 0.5); if (r(88) >= 0.7) friezeF(k, segs, yf + 0.08, yc - 0.06, bg, 0.1, two ? c.trim : c.accent); }
         else brackets(s, segs, yc + 0.1 * kH, Math.min(0.62, fr * 0.95), 0.36, 0.1, bg);
         s.use(c.trim);
-        if (r(90) < 0.7) dentils(s, segs, yc - 0.12, 0.1, 0, 0.07, 0.15);
+        if (r(90) < 0.7) dentils(s, segs, yc - 0.12, 0.1, 0, 0.07, 0.15, k.fine);
       }
     } else if (st === "edwardian" || st === "apartment_old") {
       const big = st === "apartment_old" ? 1.15 : 0.95, yc = top - 0.42 * big, fr = clamp(zone * 0.35, 0.25, 0.8);
@@ -714,7 +716,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
       s.sweep(path, cl, yc, crownP(CROWN_E, big, big), true);
       if (hi) {
         s.sweep(path, cl, yc - fr - 0.08, beltOf(k), true);
-        dentils(s, segs, yc - 0.14, 0.12, 0, 0.09, 0.2);
+        dentils(s, segs, yc - 0.14, 0.12, 0, 0.09, 0.2, k.fine);
         if (k.fine) bracketsF(k, segs, yc + 0.1 * big, 0.17, 0.46 * big, 0.12, 0.42, Math.floor(r(97) * 3), c.trim); else brackets(s, segs, yc + 0.1 * big, 0.17, 0.46 * big, 0.12, 0.42);
         if (r(88) < 0.35) { s.layer = L.ornament; s.r = c.trimRgb[0]; s.g = c.trimRgb[1]; s.b = c.trimRgb[2]; const t = Math.floor(r(87) * 4); s.sweep(path, cl, yc - fr + 0.05, [0.012, 0, 0.012, fr - 0.24], false, 0.85, { t0: 1 - (t + 1) / 4 + 0.012, t1: 1 - t / 4 - 0.012, per: ((fr - 0.24) / 0.4) * 1.6 }); }
       }
@@ -725,13 +727,13 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
         s.layer = L.clay; s.r = 255; s.g = 244; s.b = 232; s.wear = 0.3;
         s.sweep(path, cl, top - 0.3, [p - 0.03, 0.02, p, 0.02, p, 0.07, -0.28, 0.36], false);
         s.use(c.trim);
-        if (hi && r(86) < 0.6) dentils(s, segs, top - 0.44, 0.14, 0, 0.13, 0.42);
+        if (hi && r(86) < 0.6) dentils(s, segs, top - 0.44, 0.14, 0, 0.13, 0.42, k.fine);
       } else { s.sweep(path, cl, top - 0.12, [0, 0, 0.07, 0.02, 0.07, 0.1, -0.28, 0.12], true); if (hi) s.sweep(path, cl, top - 0.62, beltOf(k), true); }
     } else if (st === "midcentury") {
       const p = r(84) < 0.5 ? 0.42 : 0.1;
       s.sweep(path, cl, top - 0.2, [0, 0, p, 0, p, 0.2, -0.28, 0.21], true);
     } else if (st === "modern_res" || st === "shed" || st === "storefront" || st === "tower_glass" || st === "office_mid" || st === "warehouse") {
-      if (st === "storefront" && r(84) < 0.45) { s.sweep(path, cl, top - 0.4, crownP(CROWN_E, 0.6, 0.9), true); if (hi) dentils(s, segs, top - 0.52, 0.1, 0, 0.07, 0.18); }
+      if (st === "storefront" && r(84) < 0.45) { s.sweep(path, cl, top - 0.4, crownP(CROWN_E, 0.6, 0.9), true); if (hi) dentils(s, segs, top - 0.52, 0.1, 0, 0.07, 0.18, k.fine); }
       else if (st === "warehouse" && r(84) < 0.5) { s.sweep(path, cl, top - 0.55, [0, 0, 0.06, 0.02, 0.06, 0.2, 0.12, 0.24, 0.12, 0.42, 0.2, 0.46, 0.2, 0.55, -0.28, 0.56], true); }
       else s.sweep(path, cl, top - 0.12, [0, 0, 0.035, 0, 0.035, 0.12, -0.28, 0.13], true);
     } else {
@@ -740,7 +742,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
       s.sweep(path, cl, yc, crownP(CROWN_C, big, big), true);
       if (hi) {
         if (k.fine) bracketsF(k, segs, yc + 0.16 * big, 0.26 * big, 0.55 * big, 0.17, 0.62, Math.floor(r(97) * 3), c.trim); else brackets(s, segs, yc + 0.16 * big, 0.26 * big, 0.55 * big, 0.17, 0.62);
-        dentils(s, segs, yc - 0.2, 0.17, 0, 0.1, 0.28);
+        dentils(s, segs, yc - 0.2, 0.17, 0, 0.1, 0.28, k.fine);
         s.sweep(path, cl, yc - 0.32, beltOf(k), true);
         s.sweep(path, cl, y0 - 0.1, beltOf(k), true);
       }
@@ -822,6 +824,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
       continue;
     }
     // wall in long strips, windows cut between them
+    s.plate(F, pad, len - pad, v0, t, -z.rev - BEHIND);
     s.front(F, pad, len - pad, v0, v0 + sill, 0, 1, 0.75);
     s.front(F, pad, len - pad, v0 + sill + h, t, 0, 0.92, 1);
     let at = pad;

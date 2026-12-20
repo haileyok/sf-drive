@@ -171,7 +171,16 @@ call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`):
 - level 2, to 1400 m, and level 3 beyond: one sheet per wall with its windows, on ever simpler outlines. 60 and 23 triangles.
 Joinery and level 0 are built house by house (`ask.ids`, `ask.fine`); the table that comes with level 1 (`ask.rows`) says where each house lies in its tile,
 so that it can be left out there. A change of level dissolves within 0.35 s: the shader compares the same noise with both forms, so each pixel shows one of them.
-The two widest shadow maps and the mirror of the cars see coarser levels. No program is new after loading: all levels share two.
+The mirror of the cars and the widest shadow map see level 3. No program is new after loading: all levels share two, the shops' panes add two.
+Shadows: the maps of the sun don't get what the picture shows. `sink.ts` sorts the triangles of the three finest levels by what they are for (`SEEN`, `NEAR`, `CAST`, `SHADE`):
+whatever is too thin to throw a shadow (window frames, mouldings, dentils) is for the picture alone, a cornice or a post gets an outline of a few edges, a bracket a
+plain shape of the same size, and the pieces of a wall are put together into as few rectangles as will do, with a plate 7 cm behind the glass. The first map (to 19 m) takes some 3400 triangles of a house
+with joinery (of 23500), the second 1600, the third 160 (level 1, whose walls stand 15 cm back there, so that the windows of level 0 stay in the sun). A house or tile whose shadow
+falls only on what is hidden from the eye is left out (`Houses.shade`). `?thick` puts the triangles of the picture back into the maps, for comparing;
+`dev/tris.ts` counts, `dev/shade.ts` compares the shadow of both forms pixel by pixel. New geometry: small things are sorted by their size on their own; for anything
+large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun a `wedge`, a `plate` or a coarse box.
+Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
+everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
 Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
 Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
 layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
