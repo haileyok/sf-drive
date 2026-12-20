@@ -99,7 +99,7 @@ if __name__ == "__main__":
             l = [(f"{key}.v{i}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for k in (0, 1, 2)]
             size, gz = glb.write(a.out / f"{key}.v{i}.glb", l[:1])
             far += l[1:]
-            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") else {}))  # own: keeps its own form in the distance, where the others share one
+            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") or info["body"] != b else {}))  # own: keeps its own form in the distance, where the others share one
             print(f"{key}.v{i} {s.name}: {[x['tris'] for x in ents[f'{key}.v{i}']['lods']]} triangles, near {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB", flush=True)
         size, gz = glb.write(a.out / f"{key}.far.glb", far)
         print(f"{key}.far.glb: {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB")

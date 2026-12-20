@@ -19,7 +19,13 @@ FINISH = ["silverpaint", "silverpaint", "alloy", "gunmetal", "blackrim"]
 BUSES = [dict(number="7305", plate="1204417"), dict(number="7341", plate="1311862", signs=dict(front="22 POTRERO HILL", side="22 POTRERO HILL", rear="22"))]
 
 
+GUESTS = {("boxy", 3): "sport", ("boxy", 4): "coupe"}  # rare bodies that park where the boxy cars do
+
+
 def look(body, i):
+    if (body, i) in GUESTS:
+        b = GUESTS[body, i]
+        return look(b, 0) if b != "sport" else dict(seed=917, rim="split5", rim_finish="blackrim", rim_tris=3200, dirt=.45, fit=.8, cap="blackrim", plate="0TKV528", frame="gloss", steer=-7)
     if body == "bus":
         return dict(seed=700 + i, rim="steel", rim_finish="silverpaint", dirt=.45, fit=1.6, cap="steel", **BUSES[i % len(BUSES)])
     if body == "step":
