@@ -116,7 +116,7 @@ On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fa
 `shop_window` (stands on the floor of the display, front to the street) and `cafe_inside`. In front yards: `front_yard` (in the soil), `yard_edge` (hedges and
 fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
 **Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
-`hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m, `court_fence` 3 m, `speed_bump` 3 m.
+`split_rail` 3 m, `hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m, `court_fence` 3 m, `speed_bump` 3 m.
 **Kinds that hang from a ceiling**: `pendant_lamps`, `paper_lanterns` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
 ### Who puts what where
@@ -138,6 +138,12 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   look number bear the same name), canopies of hotels and of old apartment houses at their real door, luggage trolleys, notice boards of churches, pay phones, stands to repair bicycles, flags at car washes, garages and
   new apartment houses, scooters in rows, bicycles at the racks (`bike_rack` of the props) and at posts, grates round trees, what lies at bus stops, paper on wooden poles, and before homes chalk drawings, lemonade and yard
   sales. `P.bare` are pieces of wall that these cover: fixtures there are left out (`covered()` in items_place.py).
+- `pipeline/items_wild.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
+  west, serpentine on Potrero Hill, sandstone in the north; `lodged()` sets it into a slope), trunks and stumps under old trees, beds in rows in allotments and community gardens, games painted in schoolyards, lunch tables, ramps of the
+  skate parks, signs of the Slow Streets (`SLOW`) and speed panels near schools, sacks, red altars, lions and urns in Chinatown, dogs tied to meters before cafes, and along the quays piles, birds on piles and bollards, fishing rods and
+  three floats with sea lions. Dugouts and scoreboards of ball fields: `pitch()` in items_courts.py. **Origins that matter**: the lead of a `dog` ends 0.62 m along +x of the recipe (a post stands there); `pile_cluster` begins 1.6 m above
+  the water; `guardian_lion` looks 0/1 and 2/3 are pairs, the even one (ball) stands to the right of who looks at the door; `split_rail` goes end to end every 3 m; `fishing_rods` stand 0.6 m from the edge with their back to the water.
+  Flags on homes (`house_flag`, origin = the bracket on the wall): fixtures.ts, beside the door, more of them round Castro Street. Without a place so far: `crab_stand` (its wharf lies outside of the map), `flex_posts`, `crash_barrels`.
 - `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on

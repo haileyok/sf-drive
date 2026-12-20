@@ -127,7 +127,7 @@ def sea():
 
     import sfm
     s = np.asarray(Image.open(OUT / "surface.png")) == 6
-    T = np.concatenate([m["position"][m["index"].reshape(-1, 3)] for m in sfm.read(OUT / "backdrop.sfm") if m["material"] == "water"])
+    T = np.concatenate([m["position"][m["index"].reshape(-1, 3)] for m in sfm.read(next(f for f in (OUT / "far_land.sfm", OUT / "backdrop.sfm") if f.exists())) if m["material"] == "water"])
 
     def at(p):
         if CORE[0] <= p[0] < CORE[2] and CORE[1] <= p[1] < CORE[3]:

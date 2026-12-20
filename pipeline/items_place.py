@@ -119,6 +119,9 @@ class Place:
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
                 return False
             y, slope = at[0] + up + (LIFT.get(kind, 0) if items_ground.name(p) in items_ground.SOFT else 0), at[1:]
+        if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
+            self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
+            return False
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
         if kind not in t[0]:
             t[0].append(kind)
@@ -215,7 +218,7 @@ class Place:
         d.mkdir(exist_ok=True, parents=True)
         for (i, j), (kinds, rows) in self.tiles.items():      # each beside its place and then over it: the game may be reading
             t = d / f"{i}_{j}.new"
-            t.write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":")))
+            t.write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":"), allow_nan=False))
             t.replace(d / f"{i}_{j}.json")
         items_over.write(self, d)
         for f in d.glob("*_*.json"):

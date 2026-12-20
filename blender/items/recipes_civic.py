@@ -146,7 +146,6 @@ def hotel_canopy(k):
         x, z = np.interp(u, d, prof[:, 0]), np.interp(u, d, prof[:, 1])
         return np.column_stack([x, -.02 - v * D, z - .018 * np.sin(v * math.pi * 3) ** 2 * (z - H + .05) / R])
     k.grid(roof, 20 if shape == 0 else 12, 12, cloth, thick=.004)
-    k.prism([(x, z) for x, z in prof], 0, .004, cloth, 0) if False else None
     with k.at(0, -D - .02, 0, rx=90):      # the front, closed
         k.prism(prof[::-1], 0, .005, cloth, 0)
     # what hangs down all round
@@ -274,8 +273,6 @@ def pay_phone(k):
     def one():
         k.box((0, .13, 1.22), (.50, .02, .78), shell, .004)      # the back
         for s in (-1, 1):
-            with k.at(s * .25, 0, 0, rz=90, rx=0):
-                k.prism([(-.24, .86), (.14, .86), (.14, 1.62), (-.10, 1.62), (-.24, 1.50)], -.008, .008, shell, .002) if False else None
             pts = np.array([(-.24, .86), (.14, .86), (.14, 1.62), (-.12, 1.62), (-.24, 1.48)])
             side = np.array([[0, 0, 1, s * .25], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])
             with k.frame(side):
@@ -284,7 +281,7 @@ def pay_phone(k):
         words(k, "PHONE", "ArchivoBlack", .065, "#f1eee4", 0, -.1825, 1.66, .34, deep=.001)
         if n == 2:      # holes and cables where it was
             for x, z in ((-.1, 1.4), (.12, 1.36), (-.12, 1.1), (.1, 1.08)):
-                k.lathe([(.012, 0), (.012, .002), (0, .002)], BLACK, 8, c=(x, .118, z)) if False else k.box((x, .1185, z), (.022, .002, .022), BLACK, 0)
+                k.box((x, .1185, z), (.022, .002, .022), BLACK, 0)
             k.tube(spline([(0, .115, 1.25), (.03, .05, 1.16), (-.02, .03, 1.05), (.05, .06, .98)], 5), .004, Mat("rubber", "#1c1c1d", .7), 5), k.tube(spline([(.01, .115, 1.25), (-.04, .06, 1.18), (-.06, .04, 1.08)], 5), .003, Mat("rubber", "#a8321e", .7), 5)
         else:
             k.box((0, .07, 1.24), (.20, .10, .52), CHROME, .008), k.box((0, .018, 1.40), (.17, .006, .15), Mat("steel", "#8b8f91", .35, wear=.3), .002), k.box((0, .017, 1.13), (.15, .004, .16), Mat("steel", "#7a7e80", .4, wear=.3), .002)
@@ -330,7 +327,6 @@ def repair_stand(k):
         k.tube([(x, .092, z + .17), (x, .092, z + .06)], .008, Mat("rubber", "#1c1c1d" if i % 2 else "#a8281e", .7), 6), k.tube([(x, .092, z + .06), (x, .092, z - .06)], .0035, CHROME, 5)
     x = .42      # the pump
     k.lathe(fillet([(0, 0), (.10, 0), (.10, .02), (.035, .04), (.030, .06), (.030, .92), (.022, .96), (0, .96)], .005), c, 16, c=(x, 0, 0)), k.tube([(x, 0, .96), (x, 0, 1.10)], .009, CHROME, 7), k.tube([(x - .13, 0, 1.10), (x + .13, 0, 1.10)], .016, Mat("rubber", "#1c1c1d", .7), 8)
-    k.tube(spline([(x, -.03, .16), (x + .06, -.12, .10), (x + .14, -.10, .30), (x + .09, -.04, .60), (x + .045, -.02, .74)], 6), .008, Mat("rubber", "#1c1c1d", .7), 6), k.lathe([(0, .0), (.035, .0), (.035, .02), (0, .02)], CHROME, 14, c=(x, -.05, .22)) if False else None
     k.box((x, -.036, .50), (.05, .016, .05), CHROME, .004)
 
 
@@ -398,13 +394,19 @@ def pole_flyers(k):
         lab = names[(n * 5 + i * 3) % len(names)] if k.chance(.62) else None
         m = Mat(label=lab, rough=.85, wear=0, dirt=.3 + .5 * wet, fade=.35 * wet, tint="#d9cfb6" if wet else "#ffffff") if lab else Mat("paper", plain[int(k.r.integers(7))], .9, wear=0, dirt=.3 + .5 * wet, fade=.3 * wet)
         tilt = k.u(-.05, .05)
-        cut = (lambda u, v, s=s: vnoise(np.column_stack([u * .3, v * .4, 0 * u + s]), .07, 3) > .47 - .25 * np.abs(v - .5)) if wet else None
+        rag = [(k.u(.0, .42) if k.chance(.75) else 0, k.u(0, 99)) for _ in range(4)] if wet else [(0, 0)] * 4      # how far each side is torn off
 
-        def sheet(u, v, r=r, w=w, h=h, a0=a0, z=z, s=s, tilt=tilt, wet=wet):
+        def torn(u, v, rag=rag):
+            """what rain and hands have left of a sheet: its four sides move inwards in ragged lines"""
+            e = [d * (.25 + 1.5 * vnoise(np.column_stack([t * 1.0, 0 * t + q, 0 * t]), .16, 3, 3)) if d else 0 * t for (d, q), t in zip(rag, (v, v, u, u))]
+            return e[0] + (1 - e[0] - e[1]) * u, e[2] + (1 - e[2] - e[3]) * v
+
+        def sheet(u, v, r=r, w=w, h=h, a0=a0, z=z, s=s, tilt=tilt, wet=wet, torn=torn):
+            u, v = torn(u, v)
             a = a0 + (u - .5) * w / R + tilt * (v - .5)
             q = r + .0008 + (.012 if wet else .005) * np.clip(np.abs(v - .5) * 2 - .75, 0, 1) * (1 + np.sin(s + 5 * u)) + .010 * np.clip(np.abs(u - .5) * 2 - .8, 0, 1) * (np.sin(s * 3 + v * 4) > .2)
             return q * np.sin(a), -q * np.cos(a), z + (v - .5) * h
-        k.grid(sheet, 10, 8 if not wet else 12, m, keep=cut)
+        k.grid(sheet, 10 if not wet else 14, 8 if not wet else 16, m, uvfn=(lambda u, v, torn=torn: tuple(q.reshape(u.shape) for q in torn(u.ravel(), v.ravel()))) if lab and wet else None)
         if not lab and not wet and not k.lod:      # written by hand
             t = [("LOST CAT", "answers to Biscuit"), ("ROOM", "quiet  no smoking"), ("PIANO", "lessons  all ages"), ("MOVING", "all must go"), ("BAND", "needs a drummer")][(n + i) % 5]
             with k.warp(lambda P, a0=a0, r=r: np.column_stack([(r + .0035 - P[:, 1]) * np.sin(a0 + P[:, 0] / R), -(r + .0035 - P[:, 1]) * np.cos(a0 + P[:, 0] / R), P[:, 2]])):
@@ -434,7 +436,7 @@ def chalk_art(k):
     n = k.n
     ground = lin("#8d8880")
 
-    def line(P, c, w=.026, closed=False):
+    def line(P, c, w=.034, closed=False):
         """a stroke of chalk: three thin bands beside each other that come and go"""
         P = np.array(P, float)
         if closed:
@@ -445,11 +447,11 @@ def chalk_art(k):
         Q = np.column_stack([np.interp(s, d, P[:, i]) for i in (0, 1)]) + (vnoise(np.column_stack([s, 0 * s, 0 * s + k.u(0, 99)]), .3, 1)[:, None] - .5) * .015
         T = np.gradient(Q, axis=0)
         N = np.column_stack([-T[:, 1], T[:, 0]]) / np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
-        col = Mat("paper", lin(CHALK[c % 7]) * .62 + ground * .38, .97, wear=0, dirt=0, var=.15, cut=False)
+        col = Mat("paper", lin(CHALK[c % 7]) * .80 + ground * .20, .97, wear=0, dirt=0, var=.15, cut=False)
         for b in range(3 if not k.lod else 1):
             o, g = (b - 1) * w * .38, k.u(0, 99)
-            half = w * (.17 if not k.lod else .4) * (.55 + .9 * vnoise(np.column_stack([s, 0 * s + b, 0 * s + g]), .06, 2))
-            V = np.vstack([np.column_stack([Q + N * (o - half)[:, None] if hasattr(o, "__len__") else Q + N * (o - half[:, None]), np.full(m + 1, .0022 + .0002 * b)]), np.column_stack([Q + N * (o + half[:, None]), np.full(m + 1, .0022 + .0002 * b)])])
+            half = w * (.20 if not k.lod else .44) * (.6 + .9 * vnoise(np.column_stack([s, 0 * s + b, 0 * s + g]), .06, 2))
+            V = np.vstack([np.column_stack([Q + N * (o - half)[:, None] if hasattr(o, "__len__") else Q + N * (o - half[:, None]), np.full(m + 1, .0062 + .0002 * b)]), np.column_stack([Q + N * (o + half[:, None]), np.full(m + 1, .0062 + .0002 * b)])])
             F = [(i, i + 1, m + 2 + i, m + 1 + i) for i in range(m) if k.lod or vnoise(np.array([[s[i], b, g]]), .09, 7)[0] > .30]
             if F:
                 k.add(V, F, col, solid=False)
@@ -457,8 +459,8 @@ def chalk_art(k):
     ring = lambda x, y, r, ry=None, a0=0, a1=TAU, m=22: [(x + r * math.cos(a), y + (ry or r) * math.sin(a)) for a in np.linspace(a0, a1, m)]  # noqa: E731
 
     def text(t, x, y, s, c, w=None):
-        with k.at(x, y, .0022):
-            k.letters(t, "GochiHand", s, .001, Mat("paper", lin(CHALK[c % 7]) * .66 + ground * .34, .97, wear=0, dirt=0), width=w)
+        with k.at(x, y, .0062):
+            k.letters(t, "GochiHand", s, .001, Mat("paper", lin(CHALK[c % 7]) * .80 + ground * .20, .97, wear=0, dirt=0), width=w)
 
     def flower(x, y, r, c):
         for a in np.arange(5) / 5 * TAU:
@@ -576,7 +578,7 @@ def lemonade_stand(k):
         c = k.each(["#f0d24a", "", "#7fb0d0", "#e9e4d6"])
         k.grid(lambda u, v: ((u - .5) * 1.12, np.where(v < .5, .22 - v * .94, -.25 - .012 * np.sin(u * 23)), np.where(v < .5, top + .0145, top + .014 - (v - .5) * .60)), 24, 8, Mat("canvas", c, .85, wear=0, dirt=.15), thick=.002)
     t, s_ = k.each([("LEMONADE", "$1  ice cold"), ("LEMONADE", "2 dollars"), ("COOKIES", "for the school trip"), ("FREE LEMONS", "help yourself")])
-    with k.at(0, -.262 if n != 1 else -.182, top - .18 if n != 1 else .38, rx=3):
+    with k.at(0, -.284 if n != 1 else -.182, top - .18 if n != 1 else .38, rx=3):
         k.box((0, 0, 0), (.74, .003, .30), Mat("cardboard", "#c9a878", .9, wear=.1) if n % 2 == 0 else Mat("paper", "#f1ece0", .8, wear=0, dirt=.1), 0), words(k, t, "GochiHand", .13, k.each(["#a8281e", "#23508a", "#1f6a4a", "#d86a1c"]), 0, -.0022, .05, .66, deep=.0006), words(k, s_, "GochiHand", .07, "#1b1b1d", 0, -.0022, -.085, .5, deep=.0006)
     glass = Mat("ceramic", "#e6d060", .06, wear=0, dirt=.02)
     z = top + .016
@@ -616,7 +618,7 @@ def hand_wash(k):
     k.pillow((0, 0, .47), (.66, .56, .94), c, .05, (4, 4, 6))
     k.pillow((0, 0, 1.24), (.30, .54, .62), c.but(tint=c.tint * .92), .04, (3, 4, 4))
     for s in (-1, 1):
-        k.lathe(fillet([(.13, .02), (.15, .01), (.14, 0), (.12, -.04), (0, -.07)], .01), Mat("plastic", "#1d1f20", .3, wear=.1, dirt=.3), 22, c=(s * .20 if False else s * .245, 0, .945), sy=1.25)
+        k.lathe(fillet([(.13, .02), (.15, .01), (.14, 0), (.12, -.04), (0, -.07)], .01), Mat("plastic", "#1d1f20", .3, wear=.1, dirt=.3), 22, c=(s * .245, 0, .945), sy=1.25)
         k.tube(spline([(s * .14, 0, 1.08), (s * .22, 0, 1.13), (s * .27, 0, 1.08)], 4), .011, CHROME, 7)
         with k.at(s * .152, 0, 1.33):
             k.box((s * .045, 0, 0), (.09, .20, .20), Mat("plastic", "#e4e6e2", .35, wear=.2, dirt=.3), .012), k.box((s * .05, -.14, -.02), (.08, .07, .13), Mat("plastic", "#2a2c2e", .3, wear=.1), .010)

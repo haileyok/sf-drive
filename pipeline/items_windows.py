@@ -26,7 +26,7 @@ TURNED = {"shell_chairs"}      # who sits here looks into the shop
 BACK = {4: ("dryer_bank", .81, .95, .8), 5: ("barber_station", 1.5, .95, .9), 7: ("drink_fridge", .74, .8, .5), 8: ("jukebox arcade_cabinet", .95, .7, .45)}
 # What the name on the sign promises (SIGNS in blender/facades/build_textures.py, 16th column of shops.json): on the floor, on a plinth, along the back. "kind:0,2-4" = only these looks.
 SHOWS = {
-    0: ("tool_board:0-2 shop_shelf:6 step_ladder tool_board:0-2", "paint_tins", "shop_shelf:6 tool_board:0-2"), 1: ("shop_shelf:0,1 basket_group vase_group", "orchid_pots", "shop_shelf:0,1"),
+    0: ("tool_board:0-2 shop_shelf:6 step_ladder tool_board:0-2", "paint_tins", "shop_shelf:6 tool_board:0-2"), 1: ("tea_jars shop_shelf:0,1 tea_jars basket_group vase_group", "orchid_pots", "shop_shelf:0,1"),
     2: ("fabric_bolts shop_shelf:4 old_machine:1", "", "shop_shelf:4 fabric_bolts:3"), 3: ("tool_board:3 shop_shelf:6 step_ladder", "paint_tins", "shop_shelf:6"), 4: ("lamp_group floor_lamp", "", ""),
     5: ("table_setting shop_shelf:5 ceramics_shelf", "", "shop_shelf:5 ceramics_shelf"), 6: ("book_display shop_shelf:9 globe_desk old_machine:0,5", "book_display:0,2", "shop_shelf:9 magazine_rack"),
     7: ("toy_shelf shop_shelf:9 kids_bike kids_scooter", "toy_shelf", "shop_shelf:9 toy_shelf"), 8: ("shop_shelf:8,3 orchid_pots", "", "shop_shelf:8,3"), 9: ("device_table tv_wall", "", "shop_shelf:9"),
@@ -35,8 +35,8 @@ SHOWS = {
     16: ("mannequin gown mannequin", "hat_stand jewel_bust bag_display", "clothes_rail"), 17: ("fabric_bolts dress_form old_machine:1 shop_shelf:4", "", "fabric_bolts:3 shop_shelf:4"), 18: ("shoe_display shop_shelf:7", "shoe_display", "shop_shelf:7"),
     19: ("hat_stand mannequin", "hat_stand", "hat_stand"), 20: ("sock_rack shoe_display", "", "sock_rack"), 21: ("gown:0,1 gown:0-2", "jewel_bust shoe_display", ""), 22: ("clothes_rail old_machine luggage_stack mannequin trophies lamp_group hifi_stack guitar_stand jeans_table", "hat_stand bag_display", "clothes_rail"),
     23: ("clothes_rail mannequin jeans_table luggage_stack", "shoe_display bag_display", "clothes_rail"), 24: ("dress_form old_machine:1 fabric_bolts dress_form", "", "clothes_rail fabric_bolts:3"), 25: ("clothes_rail", "", "clothes_rail"),
-    27: ("bread_table:0-3 donut_trays:1,2 bread_table:4", "cake_stand", ""), 29: ("bread_table:0-3 bread_table:0,1", "cake_stand", ""), 30: ("shop_shelf:0 vase_group basket_group", "coffee_grinder", ""), 32: ("donut_trays:0 donut_trays:0,1", "cake_stand", ""),
-    33: ("citrus_pot fruit_stand", "", ""), 36: ("shop_shelf:0 table_setting vase_group", "cake_stand", ""), 37: ("donut_trays:2 bread_table:4", "cake_stand", ""),
+    27: ("bread_table:0-3 donut_trays:1,2 bread_table:4", "cake_stand", ""), 29: ("bread_table:0-3 bread_table:0,1", "cake_stand", ""), 30: ("tea_jars tea_jars shop_shelf:0 vase_group", "coffee_grinder", ""), 32: ("donut_trays:0 donut_trays:0,1", "cake_stand", ""),
+    33: ("citrus_pot fruit_stand", "", ""), 36: ("tea_jars shop_shelf:0 table_setting vase_group", "cake_stand", ""), 37: ("donut_trays:2 bread_table:4", "cake_stand", ""),
     39: ("cheese_table bread_table:0 bottle_shelf", "", ""), 45: ("fish_tank crab_pots", "lucky_cat", ""), 54: ("cheese_table bottle_shelf elephant_ear", "", ""), 55: ("firewood", "", ""), 57: ("fish_tank bottle_shelf", "", ""),
     71: ("flower_buckets orchid_pots flower_buckets vase_group:0,1,3", "orchid_pots", ""), 72: ("eyewear_stand", "", "eyewear_stand:0"), 73: ("easel_painting picture_stack wall_mirror", "", ""), 74: ("ceramics_shelf vase_group vase_group", "", "ceramics_shelf"),
     75: ("globe_desk luggage_stack old_machine:5", "", ""), 76: ("shell_chairs orchid_pots", "", "shop_shelf:0"), 77: ("elephant_ear calathea_clump snake_plant rubber_plant plant_stand cactus_pot orchid_pots", "", ""), 78: ("lamp_group floor_lamp", "", ""),
@@ -71,6 +71,36 @@ def behind(rooms):
     return hid
 
 
+class Corners:
+    """At a corner two fronts look into the same few metres. The longer one furnishes them; and nothing may stand in the glass, or in the recess of the door, of any other front."""
+
+    def __init__(self, rooms):
+        self.r = []
+        for r in rooms:
+            a, b = np.array(r[2:4]), np.array(r[4:6])
+            L = max(np.hypot(*(b - a)), 1e-6)
+            self.r.append((a, (b - a) / L, L, -street(a, b) if L > .01 else np.zeros(2), r[9], r[11]))
+        self.tree = shapely.STRtree([shapely.LineString([r[2:4], r[4:6]]) for r in rooms])
+
+    def clash(self, i, c, p, h, size=1.0):
+        """Does the thing `c` at p, turned by h, that belongs to front i, get into the way of another front?"""
+        x, z = np.array([np.cos(h), -np.sin(h)]), np.array([np.sin(h), np.cos(h)])
+        o = np.asarray(p, float) + (x * (c["max"][0] + c["min"][0]) + z * (c["max"][2] + c["min"][2])) / 2 * size
+        hx, hz = (c["max"][0] - c["min"][0]) / 2 * size, (c["max"][2] - c["min"][2]) / 2 * size
+        L0, n0 = self.r[i][2], self.r[i][3]
+        for j in self.tree.query(shapely.Point(o).buffer(4.5), predicate="intersects"):
+            a, u, L, n, glass, door = self.r[j]
+            if j == i or n @ n0 > .9:      # itself, and neighbours in the same row
+                continue
+            s, t = (o - a) @ u, (o - a) @ n
+            es, et = hx * abs(x @ u) + hz * abs(z @ u), hx * abs(x @ n) + hz * abs(z @ n)
+            if s < -es or s > L + es or t < -1.5 or t - et > 3.2:
+                continue
+            if t - et < glass + .12 or door >= 0 and abs(s - door) < 1.0 + es and t - et < 1.6 or (L, -j) > (L0, -i):
+                return True
+        return False
+
+
 def looks(token):
     """"kind:0,2-4" -> kind, [0, 2, 3, 4]"""
     kind, _, n = token.partition(":")
@@ -100,13 +130,16 @@ def run(P, near=None):
     n = {}
 
     def put(what, p, y, h, key, shop, look=None, size=None):
+        if what in P.cat and corners.clash(i_, P.cat[what], p, h):
+            n["left out at corners"] = n.get("left out at corners", 0) + 1
+            return False
         if what in P.cat and P.put(what, p, y, h, key, "shop_window", look, shop=shop, size=size):
             n[what] = n.get(what, 0) + 1
             return True
         return False
 
     rooms = [r for rows in json.loads(f.read_text()).values() for r in rows]
-    hidden = behind(rooms)
+    hidden, corners = behind(rooms), Corners(rooms)
     n["left out, behind another front"] = len(hidden)
     for i_, r in enumerate(rooms):
         if i_ in hidden:

@@ -19,6 +19,9 @@ def road_wheel(k, c, r, w, rim="#c9c9c5", axis="y", nuts=8, dish=.35, side=0):
     """a wheel of a truck or a trailer: tyre with a tread, dished rim, nuts; side +1 / -1: only that face is worked out"""
     with k.at(*c, rx=90 if axis == "y" else 0, ry=90 if axis == "x" else 0):
         h, q = w / 2, r * .62
+        if k.lod:      # a closed drum with a closed disc in it: nothing thin that the reduction could take away
+            k.lathe([(0, -h * .92), (r * .95, -h), (r, -h * .7), (r, h * .7), (r * .95, h), (0, h * .92)], TYRE, 28, least=12)
+            return k.lathe([(0, -h * 1.03), (q, -h * 1.03), (q, h * 1.03), (0, h * 1.03)], Mat("paint", lin(rim) * .72, .45, .2, wear=0, dirt=.6), 24, least=10)
         k.lathe(fillet([(q, -h * .86), (r * .93, -h), (r, -h * .72), (r, h * .72), (r * .93, h), (q, h * .86)], r * .035), TYRE, 28, least=12)
         if not k.lod:
             for s in (-.33, .33):
@@ -469,7 +472,7 @@ def semi_trailer(k):
     """a trailer that waits without its truck, along x, the doors at +x: 0 white, 8.6 m; 1 white with a name, 13.7 m; 2 a cooled one; 3 a flat bed with steel; 4 a container on a chassis; 5 an old one, painted over and tagged"""
     L = k.each([8.6, 13.7, 12.2, 12.2, 12.4, 8.6])
     W, z0, H = 2.55, 1.18, 2.85
-    c = Mat("paint", k.each(["#dcdbd5", "#d9d8d2", "#e0dfda", "#2c2e30", "#3a3c3e", "#b9b4a4"]), .4, .1, wear=.25, dirt=.5)
+    c = Mat("paint", k.each(["#dcdbd5", "#d9d8d2", "#e0dfda", "#2c2e30", "#3a3c3e", "#b9b4a4"]), .4, .1, wear=.25 if k.n in (3, 4) else .06, dirt=.5, scale=2.6)
     fr = Mat("paint", "#232527", .55, .2, wear=.5, dirt=.7)
     alu = Mat("galv", "#b4b8b9", .42, wear=.25, dirt=.4)
     xb = L / 2 - 1.75                                                                 # the axles

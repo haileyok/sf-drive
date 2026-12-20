@@ -8,7 +8,7 @@ import shapely
 
 import buildings_data
 from common import OUT, WORK
-from ground_height import walk_y
+from ground_height import ground_y, walk_y
 from streets_base import rnd
 
 FLAGS = {"car_wash": (0, .9, 2), "car_repair": (2, .3, 1), "tyres": (5, .8, 2), "car": (4, .8, 3), "furniture": (4, .3, 1), "bed": (4, .4, 1), "fitness_centre": (6, .5, 1), "fuel": (0, .25, 1), "carpet": (4, .4, 1)}      # look, how likely, how many
@@ -81,7 +81,8 @@ def run(P, fronts, near):
         m = a + u * s
         if any(np.hypot(*(m - q[0])) < 25 for q in P.bare):      # two halls in one house share it
             continue
-        y = max(walk_y(*(m + u * w + out * 1.2)) for w in (-2.8, 0, 2.8)) + 3.3
+        y = np.array([[float(f(*(m + u * w + out * 1.2))) for w in (-2.8, 0, 2.8)] for f in (walk_y, ground_y)])
+        y = np.nanmax(np.where(np.isnan(y[0]), y[1], y[0])) + 3.3 if np.isfinite(y).any() else np.nan
         put("marquee", m + out * .02, y, np.arctan2(*out), key, "stage", (i + .5) / P.cat["marquee"]["looks"], size=1)
         P.bare.append((m, u, out, 3.6, y - .7, y + 2.6))
         if i < P.cat["theatre_blade"]["looks"]:

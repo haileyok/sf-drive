@@ -15,6 +15,7 @@ import items_ground
 import items_over
 import items_poi
 import items_wheels
+import items_wild
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
 from streets_base import ground as on_ground
@@ -527,6 +528,7 @@ def quays(P, near):
     shapely.prepare(sea)
     if "dock_bollard" not in P.cat:
         return 0
+    birds = items_wild.Set(P, near)
     lines = [q for g in shapely.get_parts(sea) for q in (g.exterior, *g.interiors) if q.length > 40]
     for i, line in enumerate(lines):
         for m in range(int(line.length / 13)):
@@ -544,7 +546,10 @@ def quays(P, near):
             pier = int((p @ (1, .7)) // 160)                                          # the same post along one pier
             S = Scene(P, p + v * 1.15, -v, key, "waterfront")
             if w < .62:
-                n += S.put("dock_bollard", 0, 0, look=rnd("pier", pier), jitter=.03)
+                look = rnd("pier", pier)
+                if S.put("dock_bollard", 0, 0, look=look, jitter=.03):
+                    n += 1
+                    items_wild.perch(birds, S.at(0, 0), float(on_ground([S.at(0, 0)])[0]), int(look * P.cat["dock_bollard"]["looks"]), key)
             elif w < .72:
                 n += S.put("life_ring", 0, -.2, np.pi, look=rnd("ring", pier))
             if rnd("f", *key) < .11:
@@ -630,10 +635,10 @@ def rear_yards(P, near, backs, behind):
         if deep > 5 and rnd("tb", *k) < .62:
             S = Scene(P, o, out, (*k, "t"), "yard")
             soft = items_ground.name(o + out * 4) in items_ground.SOFT
-            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain"
+            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath pergola garden_arch paddling_pool cornhole" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain pergola patio_sofa patio_set patio_set barrel_sauna sun_lounger"
             what = S.some(big, 0)
             if what in P.cat:
-                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "basketball_hoop", "firewood")      # these face the house from the end of the yard
+                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "basketball_hoop", "firewood", "barrel_sauna")      # these face the house from the end of the yard
                 d = P.cat[what]["size"][2] / 2
                 v = min(deep - d - .5, 7.6 - d) if back else 2.6 + min(2.5, (deep - 5) * .5)
                 S.put(what, (rnd("tu", *k) - .5) * L * .5, v, np.pi if back else 6.28 * rnd("tt", *k), jitter=.05 if back else .06)
@@ -674,6 +679,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["vendors"] = vendors(P, fronts)
     done["quays"] = quays(P, near)
     done["addresses"] = items_poi.run(P, fronts, near)
+    done["wild"] = items_wild.run(P, near, fronts, polys, rooms)
     done["over"] = items_over.garlands(P, near, fronts, trees)
     done["water"] = items_over.water(P, near)
     done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))

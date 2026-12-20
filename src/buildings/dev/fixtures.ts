@@ -69,6 +69,13 @@ class Face {
     }
     return hi;
   }
+  /** How far out the wall comes there, bays and mouldings and all. */
+  out(u0: number, u1: number, v0: number, v1: number): number {
+    let hi = -1e9;
+    for (let j = Math.max(0, Math.floor((v0 - this.v0) / this.cell)); j < Math.min(this.nv, (v1 - this.v0) / this.cell); j++)
+      for (let i = Math.max(0, Math.floor((u0 - this.u0) / this.cell)); i < Math.min(this.nu, (u1 - this.u0) / this.cell); i++) hi = Math.max(hi, this.h[j * this.nu + i]);
+    return hi;
+  }
   /** Nothing else may go here afterwards. */
   take(u0: number, u1: number, v0: number, v1: number): void {
     for (let j = Math.max(0, Math.floor((v0 - this.v0) / this.cell)); j < Math.min(this.nv, (v1 - this.v0) / this.cell); j++)
@@ -160,6 +167,7 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     // ---- round the doors
     const gates: number[][] = [];
+    const [ti, tj] = tile.split("_").map(Number), castro = Math.hypot(ti * 256 + w.x0 + 1650, tj * 256 + w.z0 + 1850) < 620;      // more flags there
     for (const o of doors) {
       if (o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
       const p = [o.u0, o.u1].map((u) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return [x * F.tx + z * F.tz, x * F.nx + z * F.nz]; });
@@ -186,6 +194,15 @@ function building(b: Building, rows: Row[], tile: string): void {
       if (b.units > 3) { beside("intercom", 0.85, side); beside("letter_box", 0.2); } else if (home) { beside("doorbell", 0.85, side); if (!beside("letter_box", 0.5)) beside("mail_slot", 0.35); }
       beside("camera", 0.1); beside("key_box", 0.07); beside("wall_plaque", 0.02); beside("wall_sign", home ? 0.05 : 0.12);
       if (shop) { beside("menu_case", 0.16); beside("wall_ashtray", 0.08); }
+      if (home && has("house_flag") && rnd(b.seed, 90001) < (castro ? 0.13 : 0.035)) {
+        const c = CAT.house_flag;
+        for (let t = 0; t < 8; t++) {
+          const u = t % 2 ? a - 0.25 - 0.12 * t : e + 0.25 + 0.12 * t, y = o.y + c.mount![0] + (c.mount![1] - c.mount![0]) * rnd(b.seed, 90010 + t), w0 = face.flat(u - 0.07, u + 0.07, y - 0.1, y + 0.1, 0.03);
+          if (Number.isNaN(w0) || face.out(u + c.min[0] - 0.1, u + c.max[0] + 0.1, y + c.min[1], y + c.max[1]) > w0 + 0.22) continue;
+          put("house_flag", F, u, y, w0, rnd(b.seed, 90002)); face.take(u - 0.12, u + 0.12, y - 0.2, y + 0.2);
+          break;
+        }
+      }
     }
     // ---- over shop fronts
     for (const o of shops) {
