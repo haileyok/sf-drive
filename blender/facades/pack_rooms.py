@@ -36,7 +36,7 @@ for i, o in enumerate(order):
     k = 10.0 if g == "day" else LEVEL.get(r, 0.30) / np.minimum(a, 4 * np.median(a.mean(-1)) + 1).mean()
     if "-v" in sys.argv:
         print(i, r, g, "mean", (a.mean() * k).round(3), "p5", np.percentile(a.mean(-1) * k, 5).round(3), "p95", np.percentile(a.mean(-1) * k, 95).round(2), "k", round(float(k), 2))
-    Image.fromarray((np.clip(a * k / 4, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)).save(f"{out}/w_{i}.webp", quality=84, method=6)
+    Image.fromarray((np.clip(a * k / 4, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)).save(f"{out}/w_{i}.webp", quality=92 if r in LEVEL else 84, method=6)
 for n in range(4):
     a = np.load(f"{src}/sill_{n}.npy"); al = np.clip(small(a[..., 3:]), 0, 1)
     c = small(a[..., :3]) / np.maximum(al, 0.02)
