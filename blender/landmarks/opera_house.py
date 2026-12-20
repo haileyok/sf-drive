@@ -528,7 +528,7 @@ def once(B, F=None):
         for x0, x1, y0, y1, z in ((-3.6, 3.4, -15.9, -3.9, 33.2), (-3.6, 3.4, 1.1, 5.1, 33.2)):
             B.box(((x0 + x1) / 2, (y0 + y1) / 2, (30 + z) / 2), (x1 - x0, y1 - y0, z - 30), F or M.stucco, faces="xXyYZ")
     with B.paint(raw("#d8d4c8"), 0):
-        B.cyl((0, -48.9, 21), (0, -48.9, 34.5), .11, .05, F or plain("lm_enamel", "#ffffff", .35, 0), 8 if B.fine and not F else 4)
+        B.cyl((0, -48.9, 21), (0, -48.9, 34.5), .11, .05, F or plain("lm_enamel", "#ffffff", .16, 0), 8 if B.fine and not F else 4)
     if B.fine and not F:
         from flood_building import flag_
         flag_(B, (0, -48.9), 31.4, 34.0)

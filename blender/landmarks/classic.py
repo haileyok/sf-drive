@@ -32,11 +32,13 @@ def rooms_mat():
 
 
 class Rooms:
-    """cells of the sheet `rooms`: 12 x 6, rows 0 to 2 lit"""
+    """cells of the sheet `rooms`: 12 x 6, rows 0 to 2 lit. blinds: the share with a pale blind; -1 for shops, -2 for a foyer"""
 
     PALE = ((0, 1), (1, 1), (0, 2), (6, 2), (7, 2), (7, 0), (0, 1), (1, 1), (4, 1), (11, 1), (8, 2), (2, 1))  # with a light blind or curtain
 
     OPEN = tuple((c, 0) for c in (0, 1, 3, 6, 8, 9, 10)) + tuple((c, 1) for c in (3, 5, 6, 8, 9)) + tuple((c, 2) for c in (1, 3, 9, 10))  # nothing hangs before them: shops
+
+    FOYER = ((6, 0), (8, 0), (5, 1), (8, 1), (3, 2))  # one tone, for a hall behind many panes
 
     def __init__(self, seed, lit=.4, blinds=0.0):
         self.r, self.lit, self.blinds = random.Random(seed), lit, blinds
@@ -45,7 +47,7 @@ class Rooms:
         c = self.r.randrange(12) if col is None else col
         row = self.r.randrange(3)
         if col is None and self.blinds < 0:
-            c, row = self.r.choice(self.OPEN)
+            c, row = self.r.choice(self.OPEN if self.blinds > -2 else self.FOYER)
         elif col is None and self.blinds and self.r.random() < self.blinds:
             c, row = self.r.choice(self.PALE)
         row += 0 if self.r.random() < (self.lit if lit is None else lit) else 3

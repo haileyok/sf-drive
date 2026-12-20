@@ -12,7 +12,7 @@ for a in "$@"; do case $a in --sheet) SHEET=--sheet;; --rooms) ROOMS=1;; esac; d
 bad=()
 [ $ROOMS = 1 ] || [ ! -f "$SF/work/props/landmarks/rooms/hall.npy" ] && { $RUN "$BL" -b --factory-startup -P rooms.py || exit 1; }
 for t in textures castro_sheets coit_sheets grace_sheets; do $RUN "$SF/venv/bin/python" $t.py || exit 1; done
-for s in transamerica california_555 salesforce fremont_181 millennium california_101 sutro_tower city_hall castro_theatre ferry_building coit_tower grace_cathedral st_marys_cathedral; do
+for s in transamerica california_555 salesforce fremont_181 millennium california_101 sutro_tower city_hall castro_theatre ferry_building coit_tower grace_cathedral st_marys_cathedral palace_hotel flood_building opera_house davies_hall old_mint sfmoma hallidie_building emporium_dome; do
     echo "== $s"
     out=$($RUN "$BL" -b --factory-startup -P $s.py -- $SHEET 2>&1); echo "$out" | grep -E "^\[kit|Error|Traceback" | tail -n 8
     echo "$out" | grep -q "Traceback" && bad+=("$s")

@@ -24,7 +24,7 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 CLOTH = lambda: plain("lm_cloth", "#ffffff", .82, 0, double=True)
 LET = lambda: plain("davies_letters_glow", "#c79a45", .3, .85, "#ffcf86", 1.6)
 LAMP = lambda: plain("davies_lamp_glow", "#e8e0cc", .3, 0, "#ffd9a0", 6.0)
-HALL = Rooms(61, .97, -1)
+HALL = Rooms(61, .97, -2)
 Z1, Z2, Z3, Z4, Z5 = 3.0, 9.8, 11.9, 18.7, 24.3                 # foot of the lower glass, its head, foot and head of the upper glass, edge of the roof
 D1, D2 = -.62, -1.15                    # planes of the two glass walls
 PIT = 2.005
@@ -216,7 +216,7 @@ def roof(B, F=None):
     a = math.radians(-48)
     p = (C[0] + (R - 8) * math.cos(a), C[1] + (R - 8) * math.sin(a))
     with B.paint(raw("#d8d4c8"), 0):
-        B.cyl((*p, 29.5), (*p, 41.5), .12, .05, F or plain("lm_enamel", "#ffffff", .35, 0), 8 if f else 4)
+        B.cyl((*p, 29.5), (*p, 41.5), .12, .05, F or plain("lm_enamel", "#ffffff", .16, 0), 8 if f else 4)
     if f:
         from flood_building import flag_
         flag_(B, p, 38.6, 41.0)

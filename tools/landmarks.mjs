@@ -3,7 +3,7 @@
 //   node tools/landmarks.mjs --url http://127.0.0.1:5331/ --out <folder> [--extra "&noubo"] [--shots "name:query;..."]
 //     [--same "name:query"]        the same view once with the near and once with the middle form, and how far the two pictures are apart
 //     [--drive "name,name"]        drives toward each of them from 1100 m at 25 m/s: a frame in which none of its forms shows, and what a frame costs when a form arrives
-//     [--shade "name:query"]       what the middle form costs in the shadow maps: time on the card (or per frame, without a timer) with and without it, in turns
+//     [--shade "name:query;..."]   what the middle form costs in the shadow maps: time on the card for the four maps with and without it, in turns
 //     [--time "name:query;..."]    the same for the whole building: all its forms shown and hidden
 import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -51,16 +51,31 @@ try {
       const { scene } = __game, engine = scene.getEngine(), gl = engine._gl, ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
       const all = scene.meshes.filter((m) => m.name.startsWith(n + ".") && (kind === "time" ? m.isEnabled() : m.name.startsWith(n + ".mid") || m.name.startsWith(n + ".l0") && !m.layerMask)), t = { on: [], off: [] };
       const wait = [];
-      let sum = 0, got = 0, open = null, since = 0;
+      let open = null, since = 0;
       let b, e;
-      if (ext) {
+      const samples = [];
+      let map = null;
+      if (ext && kind === "shade") {  // a query round each of the four shadow maps, the four added up per frame
+        map = scene.lights.map((l) => l.getShadowGenerator?.()?.getShadowMap()).find(Boolean);
+        let frame = null;
+        const settle = () => {
+          while (wait.length && wait[0].q.length === 4 && wait[0].q.every((k) => gl.getQueryParameter(k, gl.QUERY_RESULT_AVAILABLE))) {
+            const f = wait.shift();
+            if (f.at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) samples.push(f.q.reduce((x, k) => x + gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6, 0));
+            f.q.forEach((k) => gl.deleteQuery(k));
+          }
+        };
+        b = map.onBeforeRenderObservable.add((layer) => { if (layer === 0) { settle(); frame = wait.length < 12 ? { q: [], at: since } : null; } if (!frame || open) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); });
+        e = map.onAfterRenderObservable.add(() => { if (!open) return; gl.endQuery(ext.TIME_ELAPSED_EXT); frame.q.push(open); open = null; if (frame.q.length === 4) wait.push(frame); });
+      } else if (ext) {
         b = engine.onBeginFrameObservable.add(() => { if (open || wait.length > 12) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); }, undefined, true);
         e = engine.onEndFrameObservable.add(() => {
           if (open) { gl.endQuery(ext.TIME_ELAPSED_EXT); wait.push([open, since]); open = null; }
-          while (wait.length && gl.getQueryParameter(wait[0][0], gl.QUERY_RESULT_AVAILABLE)) { const [k, at] = wait.shift(); if (at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) { sum += gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6; got++; } gl.deleteQuery(k); }
+          while (wait.length && gl.getQueryParameter(wait[0][0], gl.QUERY_RESULT_AVAILABLE)) { const [k, at] = wait.shift(); if (at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) samples.push(gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(k); }
         });
       }
-      const run = async (ms) => { since++; sum = got = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return ext && got ? sum / got : (performance.now() - t0) / k; };
+      const middle = (l) => l.sort((x, y) => x - y)[l.length >> 1];
+      const run = async (ms) => { since++; samples.length = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return samples.length ? middle(samples) : (performance.now() - t0) / k; };
       await run(1500);
       for (let i = 0; i < 14; i++) {
         const on = i % 2 === 0;
@@ -70,7 +85,7 @@ try {
       }
       for (const m of all) m.setEnabled(true);
       if (open) gl.endQuery(ext.TIME_ELAPSED_EXT);
-      engine.onBeginFrameObservable.remove(b ?? null); engine.onEndFrameObservable.remove(e ?? null);
+      (map?.onBeforeRenderObservable ?? engine.onBeginFrameObservable).remove(b ?? null); (map?.onAfterRenderObservable ?? engine.onEndFrameObservable).remove(e ?? null);
       const mean = (l) => l.reduce((x, y) => x + y) / l.length, d = t.on.map((v, i) => v - t.off[i]).sort((x, y) => x - y), mid = d.slice(2, -2);
       return { meshes: all.map((m) => m.name.replace(/_primitive\d+/, "")).filter((v, i, l) => l.indexOf(v) === i).join("+"), clock: ext ? "card" : "frame", on: mean(t.on), off: mean(t.off), difference: mean(mid), spread: Math.sqrt(mean(mid.map((v) => (v - mean(mid)) ** 2)) / mid.length) };
     }, [name, kind]);
