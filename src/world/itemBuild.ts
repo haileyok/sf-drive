@@ -1,5 +1,5 @@
 import type { MeshData } from "../core/sfm";
-import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
+import { fromPack, type ItemMesh, itemBytes, openPack, type Pack, parseItems } from "./itemFile";
 
 /*
  * Items, the part that runs in the worker (docs/ITEMS.md): reads where things stand and the forms they have, and copies all of one square of the map into a few
@@ -8,10 +8,11 @@ import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
 
 /**
  * Forms, and what a square of each holds: `large` the far form of large things (seen to 330 m), `small` the far form of the others, `coarse` and `fine` everything.
+ * `first` is what the first picture shows: the coarse form of what isn't too small in it (GLANCE), and further off the far one; it goes when `coarse` is there.
  * What stands above the roofs, cranes and frames of houses, has a list of its own (data/items/tall.json, x and z of the map): `tall` is their coarse form, `sky` their far one, seen from anywhere.
  */
-export type Form = "sky" | "tall" | "large" | "small" | "coarse" | "fine";
-export interface ItemRequest { type: "items"; url: string; lib: string; form: Form; /** which square of the tile, and how many metres it measures */ cell: [i: number, j: number, size: number]; /** a pack to look into first */ first?: string }
+export type Form = "sky" | "tall" | "large" | "small" | "coarse" | "fine" | "first";
+export interface ItemRequest { type: "items"; url: string; lib: string; form: Form; /** which square of the tile, and how many metres it measures */ cell: [i: number, j: number, size: number]; /** `first`: where the camera is, in metres of the tile, and a pack to look into before the others */ eye?: [x: number, z: number]; first?: string }
 
 /**
  * Bytes of a vertex. position 3 x int16, a share of `scale` around the middle of the mesh; 2 bytes: roughness (7 bits) and light (1), wear (6) and the upper half of
@@ -49,25 +50,18 @@ const library = new Map<string, ItemMesh[] | null>();
 const KEEP = 25e6, AT_ONCE = 6;
 let kept = 0;
 /** Small files come in packs, those together whose kinds stand in the same places (blender/items/bundle.py). What a pack doesn't have is a file of its own. */
-interface Pack { bytes: ArrayBuffer; from: number; files: Record<string, [at: number, size: number]> }
 const packs = new Map<string, Promise<Pack | null>>();
-async function openPack(url: string): Promise<Pack | null> {
-  const r = await fetch(url);
-  if (!r.ok || r.headers.get("content-type")?.includes("html")) return null;
-  const bytes = await r.arrayBuffer(), d = new DataView(bytes);
-  if (bytes.byteLength < 8 || d.getUint32(0, true) !== 0x31504653) return null;
-  const n = d.getUint32(4, true);
-  return { bytes, from: 8 + n, files: (JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, n))) as Pick<Pack, "files">).files };
+function pack(url: string): Promise<Pack | null> {
+  let p = packs.get(url);
+  if (!p) { p = openPack(url); packs.set(url, p); p.catch(() => packs.delete(url)); }
+  return p;
 }
 /** One file of the library, out of a pack or by itself; null if there is none. `first`: the pack made for the place where a visit starts */
 async function itemFile(lib: string, name: string, cat: Catalogue, first: string | undefined): Promise<ArrayBuffer | null> {
   const kind = cat[name.slice(0, -3)], own = name.endsWith(".l2") ? kind?.far && `${kind.far}.l2` : name.endsWith(".l1") ? kind?.near && `${kind.near}.l1` : "";
-  for (const pack of [first && `${first}.l1`, own]) {
-    if (!pack) continue;
-    let p = packs.get(pack);
-    if (!p) { p = openPack(`${lib}lib/${pack}.sfm`); packs.set(pack, p); p.catch(() => packs.delete(pack)); }
-    const got = await p, at = got?.files[name];
-    if (got && at) return got.bytes.slice(got.from + at[0], got.from + at[0] + at[1]);
+  for (const from of [first && `${first}.l1`, own]) {
+    const got = from ? fromPack(await pack(`${lib}lib/${from}.sfm`), name) : null;
+    if (got) return got.slice().buffer;
   }
   const r = await fetch(`${lib}lib/${name}.sfm`);
   return r.ok && !r.headers.get("content-type")?.includes("html") ? r.arrayBuffer() : null;
@@ -77,6 +71,8 @@ const LARGE = 0.95, FLAT = 0.03;
 const large = (s: number[]): boolean => Math.max(...s) >= LARGE && s[1] >= FLAT;
 /** How large a thing looks from the street: what lies flat on the ground (lids, paper) is seen at a low angle and is gone long before other things of its length. */
 const seen = ([w, h, d]: number[]): number => (h < FLAT ? 0.12 * Math.max(w, d) : Math.max(h, 0.35 * w, 0.35 * d));
+/** What looks smaller than this, in radians, isn't waited for before the first picture: some twenty pixels at 1440 lines. And how far off the coarse forms and what stands in shops end in it. */
+const GLANCE = 0.012, NEAR = 28;
 const json = async <T>(u: string): Promise<T | null> => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? ((await r.json()) as T) : null; };
 
 /** Files of the item library by name, a few at once. One that isn't there is null; one that failed on the way is asked for again next time. */
@@ -106,30 +102,40 @@ interface Thing { m: ItemMesh; r: Row; group: number; piece: number; tag: number
 const LEAN = 1 / 3;
 
 export async function buildItems(q: ItemRequest): Promise<MeshData[]> {
-  const p = await standing(q.url);
+  const start = q.form === "first" && q.first ? await pack(`${q.lib}lib/${q.first}.l1.sfm`) : null, chosen = fromPack(start, `rows/${q.url.replace(/^.*\//, "")}`);
+  const p = chosen ? (JSON.parse(new TextDecoder().decode(chosen)) as Placed) : await standing(q.url);
   if (!p) return [];
   const [ci, cj, size] = q.cell, rows = p.rows.filter((r) => Math.floor(r[2] / size) === ci && Math.floor(r[4] / size) === cj);
   if (!rows.length) return [];
   const cat = await (catalogue ??= json<Library>(`${q.lib}packs.json`).then(async (l) => l?.kinds ?? (await json<Catalogue>(`${q.lib}catalogue.json`)) ?? {}));
   const width = await (metres ??= json<{ layers: { metres: number }[] }>(`${q.lib}surf/layers.json`).then((s) => (s?.layers ?? []).map((l) => l.metres)));
-  const wanted: { r: Row; kind: string; name: string }[] = [];
+  // `file`: where the mesh is, one file for each fine look, otherwise one for all looks of a kind
+  const wanted: { r: Row; kind: string; name: string; file: string }[] = [], last = q.form === "coarse" || q.form === "tall" ? ".l1" : ".l2";
   for (const r of rows) {
     const kind = p.kinds[r[0]], c = cat[kind];
-    if (c && (q.form === "tall" || q.form === "sky")) { wanted.push({ r, kind, name: `${kind}.v${r[1] < c.looks ? r[1] : 0}` }); continue; }
+    const name = `${kind}.v${c && r[1] < c.looks ? r[1] : 0}`;
+    if (c && (q.form === "tall" || q.form === "sky")) { wanted.push({ r, kind, name, file: kind + last }); continue; }
+    if (c && q.form === "first") {
+      const d = Math.hypot(r[2] - q.eye![0], r[4] - q.eye![1]);
+      if (chosen || (seen(c.size) * r[6] >= Math.max(0.05, GLANCE * d) && (r[9] === undefined || d < NEAR))) wanted.push({ r, kind, name, file: start?.files[`${name}.l1`] ? `${name}.l1` : kind + (d < NEAR ? ".l1" : ".l2") });
+      continue;
+    }
     if (r[9] !== undefined && (q.form === "large" || q.form === "small")) continue; // beyond 27 m the panes are pictures
     if (!c || (q.form === "large" ? !large(c.size) : q.form === "small" ? large(c.size) || seen(c.size) < 0.14 : q.form === "coarse" && seen(c.size) < 0.05)) continue;
-    wanted.push({ r, kind, name: `${kind}.v${r[1] < c.looks ? r[1] : 0}` });
+    wanted.push({ r, kind, name, file: q.form === "fine" ? `${name}.l0` : kind + last });
   }
-  // the fine model of one look, or the others of a kind; a fine one that isn't there leaves the coarse one
-  const last = q.form === "coarse" || q.form === "fine" || q.form === "tall" ? ".l1" : ".l2", got = await read(q, new Set(wanted.map((w) => (q.form === "fine" ? `${w.name}.l0` : w.kind + last))), cat);
-  if (q.form === "fine") for (const [k, v] of await read(q, new Set(wanted.filter((w) => !got.get(`${w.name}.l0`)).map((w) => `${w.kind}.l1`)), cat)) got.set(k, v);
+  const got = await read(q, new Set(wanted.map((w) => w.file)), cat);
+  if (q.form === "fine") {                                                              // one that isn't there leaves the coarse one
+    for (const w of wanted) if (!got.get(w.file)) w.file = `${w.kind}.l1`;
+    for (const [k, v] of await read(q, new Set(wanted.filter((w) => !got.get(w.file)).map((w) => w.file)), cat)) got.set(k, v);
+  }
   // things that stand close together share a mesh: the smaller it is, the finer are its steps
-  const floor = q.form === "fine" ? 16 : q.form === "coarse" ? 32 : q.form === "large" || q.form === "small" ? 96 : 1000, low = wanted.reduce((a, w) => Math.min(a, w.r[3]), Infinity), sets = new Map<number, Thing[]>();
-  for (const { r, kind, name } of wanted) {
-    const fine = q.form === "fine" ? got.get(`${name}.l0`) : null, want = name + (fine ? ".l0" : last);
+  const whole = q.form === "coarse" || q.form === "first", floor = q.form === "fine" ? 16 : whole ? 32 : q.form === "large" || q.form === "small" ? 96 : 1000, low = wanted.reduce((a, w) => Math.min(a, w.r[3]), Infinity), sets = new Map<number, Thing[]>();
+  for (const { r, kind, name, file } of wanted) {
+    const want = name + file.slice(-3);
     const x = Math.min(3, Math.floor((r[2] / size - ci) * 4)), z = Math.min(3, Math.floor((r[4] / size - cj) * 4)), quarter = (x >> 1) + 2 * (z >> 1);
-    const group = (q.form === "coarse" ? quarter : 0) + 4 * Math.floor((r[3] - low) / floor), piece = q.form === "coarse" ? quarter * 16 + x + 4 * z : (z & 1 ? 3 - x : x) + 4 * z;
-    for (const m of fine ?? got.get(kind + last) ?? []) {
+    const group = (whole ? quarter : 0) + 4 * Math.floor((r[3] - low) / floor), piece = whole ? quarter * 16 + x + 4 * z : (z & 1 ? 3 - x : x) + 4 * z;
+    for (const m of got.get(file) ?? []) {
       if (m.name !== want) continue;
       const g = group * 2 + (m.material === "item_cut" ? 1 : 0);
       let s = sets.get(g);

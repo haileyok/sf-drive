@@ -224,10 +224,12 @@ neighbourhoods decide which coarse forms share a pack (bundle).
 label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
 
 The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
-- the labels with 1024 px (`1k/`) and the surfaces with 256 px (`surf/1k/`), 3 MB instead of 33; bundle.py makes them;
-- the coarse forms of what stands within 60 m (`RING`) and the fine ones around the camera; no far forms, those come when the picture is there. Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `start_0.l1.sfm`.
-Then come the far forms, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in squares of 256 px (`src/core/finer.ts`). Nothing may appear closer than 60 m
-after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
+- `first.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 2.3 MB instead of 33 (one by one they are in `1k/` and `surf/1k/`); bundle.py makes them;
+- the form `first` of the squares within 60 m (`RING`): things that take up more than .012 radians from where the camera is (`GLANCE`, some twenty pixels at 1440 lines), coarse up to 28 m, far beyond.
+  Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `start_0.l1.sfm`: the rows of the placement and the coarse forms of just the
+  looks that stand there. It is as old as the last run of bundle.py: whoever places the map anew runs that too (publish.sh does), or things stand in the old places for the first second.
+Then the coarse form takes its place in each square in one frame, then come the fine and far ones, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in
+squares of 256 px (`src/core/finer.ts`). Nothing larger than those twenty pixels may appear closer than 60 m after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
 
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
