@@ -1,5 +1,5 @@
 import { X0, Z1 } from "./extent";
-import { heightData } from "./squeezed";
+import { mapTable } from "./maps";
 
 export interface HeightMeta {
   nx: number; nz: number; x0: number; z0: number; step: number;
@@ -16,19 +16,9 @@ export class Heights {
 
   static async load(): Promise<Heights> {
     const meta = (await (await fetch("data/height.json")).json()) as HeightMeta;
-    const data = await heightData(meta.nx);
+    const ask = mapTable("surface"), { data } = await mapTable("heights");
     let surface: Uint8Array | null = null, w = 0, h = 0;
-    try {
-      const bmp = await createImageBitmap(await (await fetch("data/surface.png")).blob(), { colorSpaceConversion: "none" });
-      w = bmp.width; h = bmp.height;
-      const c = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
-      c.drawImage(bmp, 0, 0);
-      const px = c.getImageData(0, 0, w, h).data;
-      surface = new Uint8Array(w * h);
-      for (let i = 0; i < surface.length; i++) surface[i] = px[i * 4];
-    } catch (e) {
-      console.warn("no surface map", e);
-    }
+    try { ({ data: surface, w, h } = await ask); } catch (e) { console.warn("no surface map", e); }
     return new Heights(meta, data, surface, w, h);
   }
 

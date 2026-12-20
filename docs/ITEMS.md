@@ -101,14 +101,14 @@ its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
 for pickup), `alley`, `construction`, `street_work`, `tree_bed`, `bus_stop`, `encampment` (few, and with respect), `park`, `playground`, `yard`,
-`driveway`, `roof`, `fire_escape`, `balcony`, `window_sill`, `loading_dock`, `parking_lot`, `waterfront`, `market`, `office_lobby`, `car_interior`.
+`driveway`, `roof`, `fire_escape`, `balcony`, `petrol`, `art`, `window_sill`, `loading_dock`, `parking_lot`, `waterfront`, `market`, `office_lobby`, `car_interior`.
 On walls: `wall_door` (beside a door, 1.2 to 1.9 m), `wall_low` (0 to 1.2 m), `wall_high` (2.4 to 9 m). In the paving: `sidewalk_flat`.
 On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fascia` (over the door, `half` says how wide), `wall_shop`. Behind glass:
 `shop_window` (stands on the floor of the display, front to the street) and `cafe_inside`. In front yards: `front_yard` (in the soil), `yard_edge` (hedges and
 fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
 **Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
-`hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m.
-**Kinds that hang from a ceiling**: `pendant_lamps` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
+`hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m, `court_fence` 3 m, `speed_bump` 3 m.
+**Kinds that hang from a ceiling**: `pendant_lamps`, `paper_lanterns` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
 ### Who puts what where
 - `pipeline/items_fixtures.py` (`src/buildings/dev/fixtures.ts`): walls and roofs, on the houses as they are drawn. Kinds that came later draw from random numbers of their own at the
@@ -119,7 +119,12 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   without bays, on level ground.
 - Nothing stands in a doorway, on its steps or in front of a garage (`WORK/doors.json`). No kind twice within 30 m if the place has others, except what comes in numbers (`OFTEN`), and no
   look twice within 30 m if the kind has others.
-- `pipeline/items_windows.py`: shop windows and cafes (`WORK/shops.json`), switched off until the panes let things behind them through.
+- `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
+  supermarkets, petrol stations (under the roofs that are there), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+- `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
+- `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
+  at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
+  the game gives them the light of that room, by day and at night, and shows them only in the fine and coarse form, because beyond 27 m the panes are pictures.
 
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.

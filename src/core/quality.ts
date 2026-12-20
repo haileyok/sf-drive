@@ -27,6 +27,7 @@ const STEPS = [1, 1.15, 1.32, 1.52, 1.75];
 export class Pace {
   private level = 0;
   private readonly times: number[] = [];
+  private readonly works: number[] = [];
   private before = 0;
   private rest = 60;
   private worst = 9;
@@ -55,15 +56,21 @@ export class Pace {
     else this.first = this.fixed || full;
   }
 
-  /** `ms`: how long the last frame took; `calm`: nothing is being loaded, so the time says something. */
-  frame(ms: number, calm: boolean): void {
-    if (!this.on || !calm) { this.times.length = 0; return; }
+  /** `ms`: how long the last frame took; `work`: how much of it our own program; `calm`: nothing is being loaded, so the time says something. */
+  frame(ms: number, work: number, calm: boolean): void {
+    if (!this.on || !calm) { this.times.length = this.works.length = 0; return; }
     if (this.rest-- > 0) return;
     this.times.push(ms);
+    this.works.push(work);
     if (this.times.length < 50) return;
-    const m = this.times.sort((a, b) => a - b)[25];
-    this.times.length = 0;
+    const up = (a: number, b: number) => a - b, m = this.times.sort(up)[25], own = this.works.sort(up)[25];
+    this.times.length = this.works.length = 0;
     this.rest = 8;
+    if (m > 17 && own > m * 0.75) { // our own program fills the frame: fewer pixels wouldn't help, they'd only look worse
+      this.before = 0;
+      if (this.level > 0) { this.level--; this.rest = 120; this.apply(); }
+      return;
+    }
     if (this.before && m > this.before * 0.93) { // the processor is what's slow
       this.before = 0;
       this.level--;

@@ -321,6 +321,8 @@ export class Sky {
     }
   }
 
+  /** what the light from the sky was last worked out for: direction, night, fog, clouds */
+  private readonly known = [9, 9, 9, 9, 9, 9];
   private updateLight(): void {
     const { env } = this;
     // Street lights here are about a hundred times too bright next to the sun, or a day and a night wouldn't fit in one
@@ -347,6 +349,10 @@ export class Sky {
     m.setColor3("lightCol", this.lightColor).setColor3("lightTop", this.lightTop).setColor3("glow", this.glow).setColor3("nightSky", this.night);
     m.setVector4("cloud", this.cloudVec.set(this.clouds, this.cirrus, this.time, env.night));
     m.setFloat("withDisc", 1);
+    // the sun creeps: its light on the shady sides is worked out again when it has moved by a tenth of its width
+    const k = this.known, n = env.night, dx = dir.x - k[0], dy = dir.y - k[1], dz = dir.z - k[2];
+    if (dx * dx + dy * dy + dz * dz < 8e-7 && Math.abs(n - k[3]) < 0.004 && env.fog === k[4] && this.clouds === k[5]) return;
+    k[0] = dir.x; k[1] = dir.y; k[2] = dir.z; k[3] = n; k[4] = env.fog; k[5] = this.clouds;
     this.updateHarmonics(E);
   }
 

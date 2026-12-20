@@ -19,7 +19,7 @@ export interface Path {
   lane: Lane | null; turn: Turn | null;
 }
 export interface Lane { edge: GraphEdge; dir: number; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number }
-export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null }
+export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number> }
 
 const MPH = 0.447, OFF_ROAD = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
 const BUSY: Record<string, number> = { trunk: 3, primary: 2.6, secondary: 2, tertiary: 1.3, residential: 0.55, living_street: 0.15 };
@@ -66,6 +66,8 @@ function strip(e: GraphEdge, s0: number, s1: number, off: number): number[] {
 export class Network {
   readonly paths: Path[] = [];
   readonly lanes: Path[] = [];
+  /** all turns of a junction */
+  private readonly turns = new Map<number, Path[]>();
 
   constructor(g: Graph, approaches: Approach[]) {
     const node = new Map(g.nodes.map((n) => [n.id, n])), stops = new Map(approaches.map((a) => [`${a.edge}:${a.end}`, a]));
@@ -172,14 +174,16 @@ export class Network {
     const p = this.path(pts, speed, j);
     p.turn = { from, to, way, conflicts: null };
     from.lane!.turns.push(p);
+    const all = this.turns.get(j);
+    if (all) all.push(p); else this.turns.set(j, [p]);
   }
 
   /** Turns of the same junction whose cars would touch those of t. */
   conflicts(t: Path): Path[] {
     if (t.turn!.conflicts) return t.turn!.conflicts;
     const out: Path[] = [], a = t.pts;
-    for (const o of this.paths) {
-      if (o === t || !o.turn || o.junction !== t.junction || o.turn.from === t.turn!.from) continue;
+    for (const o of this.turns.get(t.junction) ?? []) {
+      if (o === t || !o.turn || o.turn.from === t.turn!.from) continue;
       let hit = o.turn.to === t.turn!.to;
       for (let i = 0; i < a.length && !hit; i += 2) for (let k = 0; k < o.pts.length; k += 2) if ((a[i] - o.pts[k]) ** 2 + (a[i + 1] - o.pts[k + 1]) ** 2 < 5.3) { hit = true; break; }
       if (hit) out.push(o);
