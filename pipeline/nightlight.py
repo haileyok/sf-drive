@@ -54,7 +54,7 @@ def shop_rows():
         w, e = np.hypot(x1 - x0, z1 - z0), light.mean()
         if e < .004 or w < .5:
             continue
-        # things in a shop are half as bright as a white wall, its lamps give as much again as falls out; the game itself adds what is right before the glass
+        # things in a shop are about half as bright as a white wall
         k, n = max(1, round(w / 1.5)), ((z1 - z0) / w, -(x1 - x0) / w)
         cd, lit = 100 * e * .5 * (hi - lo) * w / k, lit + 1
         for m in range(k):
