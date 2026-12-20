@@ -57,9 +57,9 @@ def heap(k, what, W, D, z, layers=1, more=.1, seg=6):
                 fruit(k, what, (i - (nx - 1) / 2) * min(r * 2.2, (W - .01) / nx) + k.u(-.004, .004), (j - (ny - 1) / 2) * min(r * 2.2, (D - .01) / ny) + k.u(-.004, .004), z + r * .9 + lay * r * 1.5, seg)
 
 
-def tag(k, i, x, y, z, w=.11, rx=-14):
+def tag(k, what, x, y, z, w=.11, rx=-14):
     with k.at(x, y, z, rx=rx, rz=k.u(-6, 6)):
-        k.decal(f"price_{i}", (0, 0, 0), (0, -1, 0), w=w, flat=True)
+        k.decal(f"tag_{what}", (0, 0, 0), (0, -1, 0), w=w, flat=True)
         k.tube([(0, .002, -.03), (0, .003, -.10)], .002, STEEL, 4, detail=True)
 
 
@@ -85,7 +85,7 @@ def fruit_stand(k):
                 k.box((s * (cw / 2 - .012), 0, .05), (.009, D, .11), slat, .001, grain=1), k.box((0, s * (D / 2 - .005), .045), (cw - .03, .008, .10), slat, .001, grain=0)
             k.box((0, 0, .002), (cw - .03, D - .01, .005), slat, 0, grain=0), k.box((0, 0, .03), (cw - .035, D - .02, .004), Mat("paper", k.pick("#5a4a8a #3a6a4a #8a8478"), .9, wear=0), 0)
             heap(k, w, cw - .045, D - .02, .03)
-            tag(k, (i * 3 + k.n) % 8, cw * k.u(-.12, .12), -D / 2 + .03, .19, .115)
+            tag(k, w, cw * k.u(-.12, .12), -D / 2 + .03, .19, .115)
     k.touch((0, -.42, .3), .4, .6)
 
 

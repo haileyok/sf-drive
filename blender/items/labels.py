@@ -839,6 +839,22 @@ def price(c, i):
     aged(c, .1, .08)
 
 
+FRUIT_TAGS = {"orange": ("navels", "2 lb / $5"), "avocado": ("avocados", "3 for $5"), "apple": ("fuji apples", "$2.49 / lb"), "mango": ("mangoes", "2 for $3"), "tomato": ("tomatoes", "$2.99 / lb"),
+              "potato": ("russets", "99¢ / lb"), "onion": ("yellow onion", "89¢ / lb"), "sweet_potato": ("garnet yams", "$1.79 / lb"), "peach": ("peaches", "$3.99 / lb"),
+              "green_apple": ("granny smith", "$2.29 / lb"), "red_onion": ("red onion", "$1.19 / lb")}
+
+
+def fruit_tag(c, i, a="", b=""):
+    c.rect(0, 0, c.w, c.h, ("#f3efe2", "#f6e34a", "#262a2d", "#f3efe2", "#f6e34a")[i % 5])
+    c.hand(65, 34, a, "CaveatBrush", 32, "#f0eee6" if i % 5 == 2 else "#1b1b1b", 1.5, fit=118)
+    c.hand(65, 70, b, "PermanentMarker", 24, "#c41e1a" if i % 5 != 2 else "#e6c35a", -1, fit=116, passes=2)
+    aged(c, .1, .08)
+
+
+for _i, (_k, _t) in enumerate(FRUIT_TAGS.items()):
+    label(f"tag_{_k}", 130, 95, 1.3)(lambda c, _, i=_i, t=_t: fruit_tag(c, i, *t))
+
+
 @label("stick", 76, 76, 2.8, 12, alpha=True)
 def stick(c, i):
     col = ["#e6432f", "#f4d13a", "#1a1a1d", "#2f8f7a", "#f2f0ea", "#ef8fb3", "#2a56c9", "#ef7a2c", "#f2f0ea", "#5b3a86", "#f2f0ea", "#1a1a1d"][i]

@@ -1,6 +1,7 @@
 /**
  * Physical sky model (after Hillaire 2020): Rayleigh, Mie and ozone with a multiple-scattering table.
- * The two tables are computed once on the CPU; the GPU uses them for the sky, the CPU for ambient light and sun colour.
+ * The two tables lie ready in atmosphere.bin (tools/atmosphere.mjs writes it from the code below, run that after a change here); the GPU uses them for the
+ * sky, the CPU for ambient light and sun colour.
  * Lengths are kilometres. Radiance is per unit of sun irradiance at the top of the atmosphere.
  */
 export const RB = 6360;
@@ -28,7 +29,15 @@ export class AtmosphereModel {
   readonly transmittance = new Float32Array(TW * TH * 4);
   readonly multi = new Float32Array(MW * MH * 4);
   /** Scales haze; 1 = a clear Californian day. */
-  constructor(readonly mie = 1) {
+  readonly mie: number;
+  /** `ready`: both tables, three numbers per cell, for the clear day. Without it they are worked out here, which takes seconds where the browser compiles nothing. */
+  constructor(mie = 1, ready: Float32Array | null = null) {
+    this.mie = mie;
+    if (ready?.length === (TW * TH + MW * MH) * 3 && mie === 1) {
+      let i = 0;
+      for (const t of [this.transmittance, this.multi]) for (let k = 0; k < t.length; k += 4, i += 3) { t[k] = ready[i]; t[k + 1] = ready[i + 1]; t[k + 2] = ready[i + 2]; t[k + 3] = 1; }
+      return;
+    }
     this.buildTransmittance();
     this.buildMulti();
   }

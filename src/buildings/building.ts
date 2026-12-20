@@ -29,6 +29,10 @@ export interface Ctx {
   use: number;
   /** next to the camera: joinery as geometry */
   fine?: boolean;
+  /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
+  low: number;
+  /** and how high they are more than a picture on the wall */
+  high: number;
   /** a kilometre and more away: outline, roof, and one sheet of windows per wall */
   far?: boolean;
 }
@@ -102,16 +106,17 @@ export function gridSpec(x: Ctx, len: number, fh: number, front: boolean): { spe
 
 /** Cell sizes must survive the trip through a byte, or the windows drift along a long wall. */
 function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0: number, fh: number, g: { spec: WinSpec; n: number }): void {
-  const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40;
+  // each wall begins to count its windows anew
+  const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40, seed = (g.spec.seed + Math.round(Math.abs(F.ox) * 13 + Math.abs(F.oz) * 29)) & 255;
   if (x.lod === 2) {
     // one sheet, its pattern pulled to the size of the wall
-    const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+    const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05), seed };
     if (!x.far && floor0 > y0) x.s.front(F, 0, len, y0, floor0);
     x.s.window(F, spec, 0, len, x.far ? y0 : Math.max(y0, floor0), y1, 0, 0, floor0, 1, 1, (cw * g.n) / len, ch / fh);
     return;
   }
   const pad = (len - cw * g.n) / 2;
-  const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+  const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05), seed };
   if (pad > 0.004) { x.s.front(F, 0, pad, y0, y1); x.s.front(F, len - pad, len, y0, y1); }
   // floors are drawn one by one because the rounded cell height would drift too
   const n = Math.max(1, Math.round((y1 - floor0) / fh));
@@ -207,7 +212,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
       for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
-      gridWall(x, { s, c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
+      gridWall(x, { s, c, hi: lod === 0, fine: x.fine, low: ground + x.low, high: ground + x.high, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
       continue;
     }
     let f0 = lv.floors[0];
@@ -249,7 +254,8 @@ function buildPart(x: Ctx, part: Part): void {
   }
 }
 
-export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false): void {
+/** `less`: how many times lower the storeys end that have relief, for those that would be too large otherwise. */
+export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false, less = 1): void {
   const lod = level === 3 ? 2 : level;
   const r = (k: number) => rnd(b.seed, k);
   s.seed = Math.floor(r(0) * 255);
@@ -266,6 +272,8 @@ export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false): v
     });
   }
   s.ground = g;
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, far: level === 3 };
+  let front = 0;
+  for (const p of b.parts) p.edges?.forEach((e, i) => { const j = ((i + 1) % (p.ring.length / 2)) * 2; if (e.k === "street" && (e.lo ?? 0) < g + 9) front += Math.hypot(p.ring[j] - p.ring[i * 2], p.ring[j + 1] - p.ring[i * 2 + 1]); });
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, low: Math.max(4.6, Math.min(16, 800 / front)) / less, high: Math.max(20, Math.min(45, 6000 / front)) / less, far: level === 3 };
   for (const p of b.parts) buildPart(x, p);
 }

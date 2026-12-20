@@ -19,7 +19,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
-import { meshopt } from "../core/meshopt";
+import { meshoptAside } from "../core/meshopt";
 import { texture } from "../core/net";
 import { toMesh } from "../core/meshes";
 import { TilePool } from "../world/tilePool";
@@ -151,9 +151,9 @@ async function turn(n: number): Promise<void> {
 }
 
 /** One file, unpacked by a worker (glb.ts). */
-async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, shades: ShadeWish[], put: (node: string, m: Mesh) => void): Promise<void> {
-  pool ??= new TilePool(2, true); // the cars are waited for before there is a first frame
-  const got = await pool.request({ type: "props", url: base + file, nodes: [...wanted], shades }, () => 0);
+async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, shades: ShadeWish[], put: (node: string, m: Mesh) => void, urgent = false): Promise<void> {
+  pool ??= new TilePool(3, true); // the cars are waited for before there is a first frame
+  const got = await pool.request({ type: "props", url: base + file, nodes: [...wanted], shades }, () => (urgent ? 0 : 1));
   if (!got) throw new Error(`${file} could not be read`);
   for (const d of got) {
     await turn(d.index.byteLength + (d.packed?.bytes.byteLength ?? 0));
@@ -173,7 +173,7 @@ async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: 
 async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, put: (node: string, m: Mesh) => void): Promise<void> {
   const r = await fetch(base + file);
   if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
-  (globalThis as { MeshoptDecoder?: unknown }).MeshoptDecoder ??= await meshopt();
+  (globalThis as { MeshoptDecoder?: unknown }).MeshoptDecoder ??= meshoptAside();
   // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
   const c = await LoadAssetContainerAsync(new Uint8Array(await r.arrayBuffer()), scene, { rootUrl: base, pluginExtension: ".glb", name: file, pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
   const taken = new Set<unknown>();
@@ -203,15 +203,16 @@ async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file:
 
 /**
  * `part`: "far" loads `glb`, "near" loads the LOD0 file of kinds that have one. LODs from the other file come back empty.
+ * `urgent`: before all others that wait.
  * `shades`: which meshes a kind needs that only throw its shadow; they come back in `shade`, in the same order, null where one can't be made.
  */
-export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far", shades: (name: string) => ShadeWish[] = () => []): Promise<Map<string, Prop>> {
+export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far", shades: (name: string) => ShadeWish[] = () => [], urgent = false): Promise<Map<string, Prop>> {
   const out = new Map<string, Prop>(), nodes = new Map<string, Mesh[]>(), files = new Map<string, string[]>();
   for (const n of names) { const f = part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb; (files.get(f) ?? files.set(f, []).get(f)!).push(n); }
   const put = (node: string, m: Mesh) => void (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
   await Promise.all([...files].map(([f, kinds]) => {
     const lods = kinds.flatMap((n) => manifest.kinds[n].lods), wanted = new Set(lods.map((l) => l.node));
-    return lods.every((l) => l.slots.every((s) => manifest.materials?.[s])) ? fromWorker(scene, base, manifest, f, wanted, kinds.flatMap(shades), put) : fromBabylon(scene, base, manifest, f, wanted, put);
+    return lods.every((l) => l.slots.every((s) => manifest.materials?.[s])) ? fromWorker(scene, base, manifest, f, wanted, kinds.flatMap(shades), put, urgent) : fromBabylon(scene, base, manifest, f, wanted, put);
   }));
   for (const n of names) {
     const entry = manifest.kinds[n], lods = entry.lods.map((l) => nodes.get(l.node) ?? []);
