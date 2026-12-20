@@ -516,10 +516,10 @@ void slabs(vec2 p, float code, inout vec3 c, inout vec2 n) {
 // Asphalt that no street crew looks after: cracks wander across it, most of them sealed with a black line some year, squares have been cut out and filled,
 // and the ways where cars turn in are rubbed dark. code: direction in radians + 4, 0 on the path of a park.
 void lotWear(vec2 p, float code) {
-  float w = max(length(dFdx(p)), length(dFdy(p))), n = noiseF(p * 5.3 + 0.3, 2.41), a = noiseF(p * 0.061 + 0.27, -4.04) + 0.10 * noiseF(p * 0.47 + 0.1, -1.09) + 0.012 * n, big = noiseF(p * 0.017 + 0.55, -5.88);
+  float w = max(length(dFdx(p)), length(dFdy(p))), n = noiseF(p * 5.3 + 0.3, 2.41), a = noiseF(p * 0.061 + 0.27, -4.04) + 0.045 * noiseF(p * 0.47 + 0.1, -1.09) + 0.007 * n, big = noiseF(p * 0.017 + 0.55, -5.88);
   // the line where a slow noise passes a value: how far away it is in pixels
-  float b = noiseF(p * 0.043 + 0.71, -4.54) + 0.10 * noiseF(p * 0.52 + 0.4, -0.94) + 0.012 * n;
-  float da = abs(a - 0.55) / max(length(vec2(dFdx(a), dFdy(a))), 1e-5) * w, db = abs(b - 0.53) / max(length(vec2(dFdx(b), dFdy(b))), 1e-5) * w;
+  float b = noiseF(p * 0.043 + 0.71, -4.54) + 0.045 * noiseF(p * 0.52 + 0.4, -0.94) + 0.007 * n;
+  float da = abs(a - 0.52) / max(length(vec2(dFdx(a), dFdy(a))), 1e-5) * w, db = abs(b - 0.50) / max(length(vec2(dFdx(b), dFdy(b))), 1e-5) * w;
   if (code > 3.5) {
     vec2 q = rot(p, 4.0 - code), g = q / vec2(5.3, 3.4), id = floor(g), f = (g - id) * vec2(5.3, 3.4); float h1 = hash2(id), h2 = hash2(id + 17.3), h3 = hash2(id + 41.9);
     if (h1 > 0.86) {
@@ -794,6 +794,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
     vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
+    // nobody paves a slope: what is too steep on a lot is dry grass
+    if (kind == 4) { float bank = smoothstep(0.93, 0.84, N.y + (m - 0.5) * 0.08); lawn = vec2(mix(0.22, lawn.x, max(lawn.y, 1.0 - bank)), max(lawn.y, bank)); }
     vec3 hill = vec3(0.0, 1.0, 0.5); vec2 lean = vec2(0.0);
     if (kind != 4) {
       float n = noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22;
