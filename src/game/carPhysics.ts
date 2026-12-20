@@ -9,6 +9,17 @@ export interface Ground {
   grip(x: number, z: number): number;
 }
 export interface Box { x: number; z: number; heading: number; length: number; width: number; v: number }
+
+/** Do two boxes seen from above touch? */
+export function touch(a: Omit<Box, "v">, b: Omit<Box, "v">): boolean {
+  const dx = b.x - a.x, dz = b.z - a.z;
+  if (Math.hypot(dx, dz) > (a.length + a.width + b.length + b.width) / 2) return false;
+  for (const [t, o] of [[a, b], [b, a]]) {
+    const s = Math.sin(t.heading), k = Math.cos(t.heading), c = Math.abs(Math.cos(o.heading - t.heading)), e = Math.abs(Math.sin(o.heading - t.heading));
+    if (Math.abs(dx * s + dz * k) > (t.length + o.length * c + o.width * e) / 2 || Math.abs(dx * k - dz * s) > (t.width + o.width * c + o.length * e) / 2) return false;
+  }
+  return true;
+}
 export interface Input { gas: number; brake: number; steer: number; hand: boolean }
 
 const M = 1450, IZ = 2150, IP = 2100, IR = 620, A = 1.36, B = 1.09, L = A + B, T = 0.77, H = 0.46, G = 9.81;

@@ -40,16 +40,21 @@ const table = (x: number, xs: readonly number[], ys: readonly number[]): number 
 const REVS = [800, 1500, 2500, 4000, 5600, 7300] as const, ON = [-3.5, 0.5, 3, 5, 6.5, 8] as const, OFF = [-3.5, -4, -3.5, -3, -2, -0.5] as const;
 const GRASS = 4, ROCK = 5, FAINT = 1e-4;
 
+interface Noise { name: string; gain: Knob | null; rate: Knob | null; now: number }
+/** noises that have to be there as soon as it rolls or slides */
+const SOON = ["roll", "air", "squeal_deep", "squeal_high"] as const;
+
 /** Everything that turns while somebody drives. It is put together piece by piece while nobody does, so that getting in costs no frame; its loops can run only once. */
 class Rig {
   readonly speed: Knob;
   pull!: Row; push!: Row; bayPull!: Row; bayPush!: Row; idle!: Knob;
-  readonly noises: { gain: Knob; rate: Knob; now: number }[] = [];
+  /** road, air, gears, squeal: long loops, each made once it is heard for the first time */
+  readonly noises: Noise[] = [];
   private readonly turn: ConstantSourceNode;
   private readonly all: AudioBufferSourceNode[] = []; private readonly nodes: AudioNode[] = [];
   private readonly todo: (() => void)[] = []; private done = 0;
 
-  constructor(private readonly desk: Desk, bank: Bank, exhaust: AudioNode, bay: AudioNode) {
+  constructor(private readonly desk: Desk, private readonly bank: Bank, exhaust: AudioNode, bay: AudioNode, private readonly chance: () => number) {
     const c = desk.ctx, todo = this.todo;
     this.turn = c.createConstantSource();
     this.turn.offset.value = 0;
@@ -70,20 +75,31 @@ class Rig {
     todo.push(engine(idle, exhaust, still), () => { this.idle = new Knob(still[0].gain, 0, 0.05); });
     row("ex_on_", exhaust, 0.6, (r) => { this.pull = r; }, idle); row("ex_off_", exhaust, 0.6, (r) => { this.push = r; }, idle);
     row("bay_on_", bay, 0.5, (r) => { this.bayPull = r; }); row("bay_off_", bay, 0.5, (r) => { this.bayPush = r; });
-    for (const name of ["roll", "roll_wet", "roll_soft", "air", "gears", "squeal_deep", "squeal_high", "slide_soft"]) todo.push(() => {
-      const g = c.createGain(), n = loop(c, bank.get(name), g);
-      g.gain.value = 0; g.connect(desk.coupe); this.all.push(n); this.nodes.push(g);
-      this.noises.push({ gain: new Knob(g.gain, 0, 0.06), rate: new Knob(n.playbackRate, 1, 0.08), now: 0 });
-    });
+    for (const name of ["roll", "roll_wet", "roll_soft", "air", "gears", "squeal_deep", "squeal_high", "slide_soft"]) this.noises.push({ name, gain: null, rate: null, now: 0 });
   }
 
   /** one more piece; true once there are none left */
   more(): boolean { if (this.done < this.todo.length) this.todo[this.done++](); return this.done === this.todo.length; }
 
-  start(chance: () => number): void {
+  /** a noise this loud and this fast; it is asked for even if it isn't awake yet */
+  noise(i: number, gain: number, rate: number, now: number): void {
+    const n = this.noises[i];
+    n.now = gain;
+    if (gain < FAINT) { n.gain?.to(0, now); return; }
+    if (!this.bank.has(n.name)) return;
+    if (!n.gain) {
+      const g = this.desk.ctx.createGain(), s = loop(this.desk.ctx, this.bank.get(n.name), g);
+      g.gain.value = 0; g.connect(this.desk.coupe); this.all.push(s); this.nodes.push(g);
+      n.gain = new Knob(g.gain, 0, 0.06); n.rate = new Knob(s.playbackRate, rate, 0.08);
+      s.start(now, s.loopStart + 0.7 * (s.loopEnd - s.loopStart) * this.chance());
+    }
+    n.gain.to(gain, now); n.rate!.to(rate, now);
+  }
+
+  start(): void {
     while (!this.more()) { /* somebody was quicker */ }
     const at = this.desk.ctx.currentTime + 0.02;
-    for (const n of this.all) n.start(at, n.loopStart + (n.playbackRate.value === 0 ? 0 : 0.7 * (n.loopEnd - n.loopStart) * chance()));
+    for (const n of this.all) n.start(at, n.loopStart);
     this.turn.start(at);
   }
 
@@ -140,7 +156,7 @@ export class Coupe {
       if (d.on) this.getIn(); else this.getOut(now);
     }
     if (!this.on) {
-      if ((this.rest -= dt) < 0) { if (!this.next) this.next = new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn); else this.next.more(); }
+      if ((this.rest -= dt) < 0) { if (!this.next) this.next = new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn, this.chance); else this.next.more(); }
       return;
     }
     this.since += dt;
@@ -195,8 +211,8 @@ export class Coupe {
     this.pan.to(bonnet ? 0 : 0.35 * side, now);
     // ---- road and air
     this.ground = this.surface(car.x, car.z);
-    const soft = this.ground === GRASS || this.ground === ROCK, roll = Math.min(1.9, (v / 18) ** (v < 18 ? 1.4 : 0.8)) * (car.air ? 0.05 : 1) * (bonnet ? 1 : near), w = ease(wet, 0.12, 0.6), N = rig.noises;
-    const set = (i: number, gain: number, rate: number) => { const n = N[i]; n.now = gain; n.gain.to(gain < FAINT ? 0 : gain, now); if (gain > FAINT) n.rate.to(rate, now); };
+    const soft = this.ground === GRASS || this.ground === ROCK, roll = Math.min(1.9, (v / 18) ** (v < 18 ? 1.4 : 0.8)) * (car.air ? 0.05 : 1) * (bonnet ? 1 : near), w = ease(wet, 0.12, 0.6), set = (i: number, gain: number, rate: number) => rig.noise(i, gain, rate, now);
+    for (const n of SOON) this.bank.has(n);
     set(0, soft ? 0 : db(-5) * roll * (1 - 0.5 * w), 0.78 + 0.22 * (v / 18));
     set(1, soft ? 0 : db(-2) * roll * w, 0.82 + 0.18 * (v / 14));
     set(2, soft ? db(-1) * Math.min(1.6, (v / 8) ** 1.1) * (car.air ? 0.05 : 1) : 0, 0.8 + 0.2 * (v / 8));
@@ -214,8 +230,8 @@ export class Coupe {
   private getIn(): void {
     if (this.live) this.live.stop(this.desk.ctx.currentTime);
     this.gears.reset(); this.since = -0.34; this.wheels.fill(0); this.squeals = this.pops = 0; this.thumped = this.clock + 0.4; this.handOn = true;
-    this.live = this.next ?? new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn); this.next = null;
-    this.live.start(this.chance);
+    this.live = this.next ?? new Rig(this.desk, this.bank, this.exhaustIn, this.bayIn, this.chance); this.next = null;
+    this.live.start();
     this.shots.play(this.bank.get("door_shut").buffer, 0.55, 1, -0.1, 0.02);
     this.starter = this.pipe.play(this.bank.get("start").buffer, db(-6), 1, 0, 0.34);
   }
@@ -225,7 +241,7 @@ export class Coupe {
     if (this.starter) this.fadeStarter(now);
     for (const r of [live.pull, live.push, live.bayPull, live.bayPush]) { r.level.fill(0); r.apply(now); }
     live.idle.to(0, now, 0.03);
-    for (const n of live.noises) n.gain.to(0, now, 0.03);
+    for (const n of live.noises) n.gain?.to(0, now, 0.03);
     this.pipe.play(this.bank.get("stop").buffer, db(-6));
     this.shots.play(this.bank.get("door_open").buffer, 0.5, 1, 0.1, 0.25); this.shots.play(this.bank.get("door_shut").buffer, 0.5, 0.98, 0.15, 1.35);
     live.stop(now + 0.5);

@@ -20,6 +20,6 @@ export const NIGHT = {
   streetLamp: 160, signal: 16, tail: 12, head: 14,
   /** a headlight seen head on: so many times brighter than from the side */
   beam: 14,
-  /** candela of a headlight, in units of this scale times a square metre */
-  headlight: 40,
+  /** candela of a car's two headlights together (32,000 with dipped beams), of its tail lamps and of its brake lamps, in units of this scale times a square metre */
+  headlight: 100, tailLight: 0.1, brakeLight: 1.2,
 };

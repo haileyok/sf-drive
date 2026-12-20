@@ -3,11 +3,13 @@ import { Sim, SIZE, type Look, type Person, type World } from "./sim";
 
 /** People come from here: ten times a second the page says how things stand and gets back what the card needs of everybody, see crowd.ts. */
 export interface Begin { walks: string; looks: Look[]; most: number }
-export interface Ask { world: World; first: boolean; data: Float32Array<ArrayBuffer>; road: Float32Array<ArrayBuffer> }
-export interface Answer { ready?: boolean; why?: string; data?: Float32Array<ArrayBuffer>; count?: number[]; road?: Float32Array<ArrayBuffer>; onRoad?: number; ms?: number }
+export interface Ask { world: World; first: boolean; data: Float32Array<ArrayBuffer>; road: Float32Array<ArrayBuffer>; treads: Float32Array<ArrayBuffer> }
+export interface Answer { ready?: boolean; why?: string; data?: Float32Array<ArrayBuffer>; count?: number[]; road?: Float32Array<ArrayBuffer>; onRoad?: number; treads?: Float32Array<ArrayBuffer>; treading?: number; ms?: number }
 
 /** Metres up to which each form is used; whoever is a little past a border keeps the form they have. */
 const ENDS = [9, 38, 120, 215], SLACK = 1.06;
+/** as far as somebody's steps are heard */
+const HEARD = 19;
 let sim: Sim | null = null;
 const forms = new WeakMap<Person, number>(), count = new Int32Array(ENDS.length);
 
@@ -23,7 +25,7 @@ onmessage = async (e: MessageEvent<Begin | Ask>) => {
     return;
   }
   if (!sim) return;
-  const t = performance.now(), { world: w, data, road } = m;
+  const t = performance.now(), { world: w, data, road, treads } = m;
   sim.step(w, m.first);
   const high = data.length / SIZE;
   const aside = Math.cos(Math.min(Math.PI, Math.acos(Math.min(1, w.wide)) + 0.3));
@@ -36,6 +38,6 @@ onmessage = async (e: MessageEvent<Begin | Ask>) => {
     forms.set(p, f);
     return f < ENDS.length && n++ < high ? f : -1;
   }, count);
-  const onRoad = sim.onRoad(road, w.x, w.z);
-  (postMessage as (m: Answer, t: Transferable[]) => void)({ data, count: [...count], road, onRoad, ms: performance.now() - t }, [data.buffer, road.buffer]);
+  const onRoad = sim.onRoad(road, w.x, w.z), treading = sim.treads(treads, w.x, w.y, w.z, HEARD);
+  (postMessage as (m: Answer, t: Transferable[]) => void)({ data, count: [...count], road, onRoad, treads, treading, ms: performance.now() - t }, [data.buffer, road.buffer, treads.buffer]);
 };
