@@ -11,7 +11,8 @@ import shapely
 import buildings_data
 import items_ground
 from common import OUT, WORK
-from streets_base import masks, rnd
+from items_rnd import rnd
+from streets_base import masks
 
 WILD = {"Twin Peaks", "Bernal Heights Park", "Corona Heights Park", "Glen Canyon Park", "Mount Davidson Park", "Golden Gate Park", "Buena Vista Park", "Mount Sutro Open Space Reserve", "John McLaren Park"}
 
@@ -78,7 +79,7 @@ def kerb(P, runs, Scene, right_of):
             if S.put("manhole_work", 0, -.10, look=rnd("hl", *cell)):
                 n += 1
                 for i in range(3):
-                    S.put("traffic_cone", -k * (2.2 + 1.1 * i), .75 - .55 * i, 6.28 * rnd("hc", *cell, i), look=.375)
+                    S.put("traffic_cone", -k * (2.2 + 1.1 * i), .75 - .55 * i, 6.28 * rnd("hc", *cell, i), look=1)
     return n
 
 

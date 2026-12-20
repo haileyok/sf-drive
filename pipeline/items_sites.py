@@ -21,7 +21,8 @@ import items_trades
 import items_wheels
 import items_hills
 from common import OUT, WORK
-from streets_base import base, masks, rnd, tree_of
+from items_rnd import rnd
+from streets_base import base, masks, tree_of
 from streets_base import ground as on_ground
 from streets_data import right_of
 
@@ -109,7 +110,7 @@ def free_kerb(P, clear, near):
 
 def cone_look(key, i):
     """The cones of one row are alike, one in eight has been run over (look 3)."""
-    return .875 if rnd("bent", *key, i) < .12 else .125 + .25 * int(3 * rnd("cone", *key))
+    return 3 if rnd("bent", *key, i) < .12 else int(3 * rnd("cone", *key))
 
 
 def street_works(P, runs):

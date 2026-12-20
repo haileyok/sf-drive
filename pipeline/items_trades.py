@@ -14,8 +14,8 @@ import items_ground
 import items_over
 from common import WORK, ll_to_xz
 from items_busy import at_wall, left, still, there_looks
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import rnd
 
 CHINATOWN, MISSION = (560, 1300, 990, 2170), (-900, -3200, 120, -1150)               # x0, z0, x1, z1
 # what stands in the parking lane while a house is worked on, with the room it takes; looks that go together

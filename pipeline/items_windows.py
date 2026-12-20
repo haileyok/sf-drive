@@ -11,7 +11,7 @@ import numpy as np
 import shapely
 
 from common import WORK
-from streets_base import rnd
+from items_rnd import rnd
 
 OPEN = os.environ.get("WINDOWS", "1") == "1"
 # shop kinds of src/buildings/layers.ts (SHOP_ROOMS): what stands on the floor behind the glass, and what on a plinth

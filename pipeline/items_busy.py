@@ -13,8 +13,9 @@ import items_corner
 import items_ground
 from common import OUT, WORK, ll_to_xz
 from items_wheels import rest
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import masks, rnd, tree_of
+from streets_base import masks, tree_of
 
 TACOS = {"Mission Street", "24th Street", "Valencia Street", "16th Street", "Geary Boulevard", "South Van Ness Avenue", "Folsom Street", "Harrison Street", "Bryant Street", "San Bruno Avenue", "Potrero Avenue", "11th Street", "Cesar Chavez Street"}
 TOWED = {"tow_compressor": (1.55, .78), "reel_trailer": (2.2, .80), "wood_chipper": (3.5, 1.10)}
@@ -69,9 +70,9 @@ def films(P, runs, Scene):
             n += S.put(kind, s * (u + w), -.25 - .2 * rnd("fv", *key, i), np.pi + .5 * (rnd("ft", *key, i) - .5), look=look(kind, m), jitter=.15)
             u += 2 * w + .5
         for i, e in enumerate((-L / 2 + .3, -L / 2 + .9, L / 2 - .3)):
-            S.put("traffic_cone", s * e, .2 + .3 * (i == 1), look=.375)
+            S.put("traffic_cone", s * e, .2 + .3 * (i == 1), look=1)
         for i in range(4):
-            S.put("traffic_cone", s * (-L / 2 + 3 + i * (L - 6) / 3), min(r["road"], 1.1) - .15, look=.375)
+            S.put("traffic_cone", s * (-L / 2 + 3 + i * (L - 6) / 3), min(r["road"], 1.1) - .15, look=1)
         v = -r["kerb"]
         n += S.put("cable_ramp", s * (L / 2 - 1.5), v - 1.75, np.pi / 2, look=look("cable_ramp", 0), jitter=.02)
         n += S.put("film_set", s * (-L / 2 + 5.0), v - .85, np.pi, look=look("film_set", 0))
@@ -91,7 +92,7 @@ def surveys(P, runs, Scene):
         if S.put("survey_tripod", -6 * k, v, np.pi / 2 * k, look=.17 if w else .83):
             n += 1
             n += S.put("survey_tripod", 6 * k, v, -np.pi / 2 * k, look=.5) if w else 0
-            S.put("traffic_cone", -7.3 * k, v + .1, look=.375)
+            S.put("traffic_cone", -7.3 * k, v + .1, look=1)
     return n
 
 
@@ -112,8 +113,8 @@ def towed(P, runs, Scene, trees):
         S = Scene(P, r["c"], r["out"], key, "street_work")
         k = np.sign(S.along @ r["go"]) or 1
         for i in range(3):
-            S.put("traffic_cone", -k * (a + 1.4 + 1.1 * i), .55 - .55 * i, look=.375)
-        S.put("traffic_cone", k * (a + .9), .3, look=.375)
+            S.put("traffic_cone", -k * (a + 1.4 + 1.1 * i), .55 - .55 * i, look=1)
+        S.put("traffic_cone", k * (a + .9), .3, look=1)
         if kind == "tow_compressor":
             S.put("jackhammer", -k * .9, -r["kerb"] - .55, look=rnd("jh", *key))
         elif kind == "reel_trailer" and rnd("mh", *key) < .6:
@@ -177,7 +178,7 @@ def tacos(P, runs, Scene):
         there.append(r["c"])
         n += 1
         for i, (u, v) in enumerate(((-2.4, .5), (2.4, .5), (-2.3, -.4), (2.3, -.4))):
-            S.put("traffic_cone", u, v, look=.375)
+            S.put("traffic_cone", u, v, look=1)
         for i in range(3):
             S.put("monobloc_chair" if rnd("tc", *key) < .5 else "folding_chair", (3.3 + .75 * i) * (1 if rnd("ts", *key) < .5 else -1), -r["kerb"] - .45, .4 * (rnd("tt", *key, i) - .5), look=rnd("tw", *key))
         S.put("bin_black", -2.7, -r["kerb"] - .5, np.pi)

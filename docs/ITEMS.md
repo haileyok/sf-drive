@@ -215,6 +215,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - Parklets: `parklets()` in items_sites.py puts them in free stretches of the parking lane before cafes, restaurants and bars. The deck is .33 m above the lowest point of the mesh and lies flush with the
   walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
 
+Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
+the kind had half chosen its look too (tall hedges stood in one look of six). In `put()` a look is a share of all looks (0..1) or a whole number: that look of the recipe or one made of it later.
+
 For trials: `ITEMS_OUT` = another library with its catalogue (build, check, bundle, items_place, items_fixtures, look), `FIXTURES` = another fixtures.json, `ITEMS_PLACED` = the placement whose
 neighbourhoods decide which coarse forms share a pack (bundle).
 
