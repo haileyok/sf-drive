@@ -6,10 +6,15 @@
  */
 export const RB = 6360;
 export const RT = 6460;
-const RAY = [5.802e-3, 13.558e-3, 33.1e-3];
+/**
+ * Rayleigh scattering and ozone for red, green and blue. These are no single wavelengths: with 680, 550 and 440 nm, as most games have it, the red
+ * escapes the ozone, which swallows orange, and every dusk turns magenta. They are fitted to the same model worked out with 48 wavelengths and the
+ * eye's own curves (tools/skyspectrum.py): sun, zenith, horizon and the light on the ground are within a tenth of a stop of it from noon to nightfall.
+ */
+const RAY = [7.101e-3, 14.26e-3, 32.35e-3];
 const MIE_S = 3.996e-3;
 const MIE_E = 4.44e-3;
-const OZO = [0.65e-3, 1.881e-3, 0.085e-3];
+const OZO = [2.512e-3, 1.749e-3, 0];
 export const MIE_G = 0.78;
 const HR = 8;
 const HM = 1.2;
@@ -204,9 +209,9 @@ vec3 multiScat(float h, float muS) {
 }
 void medium(float h, float mieK, out vec3 rayS, out float mieS, out vec3 ext) {
   float r = exp(-h / ${HR}.0), m = exp(-h / ${HM}) * mieK, o = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
-  rayS = vec3(5.802e-3, 13.558e-3, 33.1e-3) * r;
+  rayS = vec3(${RAY.join(", ")}) * r;
   mieS = ${MIE_S} * m;
-  ext = rayS + ${MIE_E} * m + vec3(0.65e-3, 1.881e-3, 0.085e-3) * o;
+  ext = rayS + ${MIE_E} * m + vec3(${OZO.map((v) => v.toFixed(6)).join(", ")}) * o;
 }
 vec3 skyScatter(vec3 dir, vec3 sun, float mieK) {
   float r = RB + 0.12, mu = max(dir.y, 0.002);
