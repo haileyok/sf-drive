@@ -18,6 +18,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
+import { texture } from "../core/net";
 import { StreetMirror } from "./streetMirror";
 
 // Files may be packed with meshopt (blender/props/glbpack.py). Babylon wants to fetch the unpacker from its own server; ours is part of the
@@ -88,7 +89,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
   m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   m.enableSpecularAntiAliasing = true;
   const tex = (url: string, srgb: boolean) => {
-    const t = new Texture(base + url, scene, { invertY: false });
+    const t = texture(base + url, scene, { invertY: false });
     t.gammaSpace = srgb;
     t.anisotropicFilteringLevel = 8;
     return t;
@@ -140,7 +141,9 @@ export async function loadProps(scene: Scene, base: string, manifest: Manifest, 
   const nodes = new Map<string, Mesh[]>();
   await Promise.all([...files].map(async (f) => {
     // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
-    const c = await LoadAssetContainerAsync(base + f, scene, { pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
+    const r = await fetch(base + f);
+    if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`);
+    const c = await LoadAssetContainerAsync(new Uint8Array(await r.arrayBuffer()), scene, { rootUrl: base, pluginExtension: ".glb", name: f, pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
     const wanted = new Set(names.flatMap((n) => manifest.kinds[n].lods.map((l) => l.node)));
     for (const m of c.meshes) {
       if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;

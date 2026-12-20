@@ -65,6 +65,14 @@ export class LoadingScreen {
     this.root.classList.add("gone"); // lets clicks and drags through at once
   }
 
+  /** Everything from the start: the page is about to load again. */
+  reopen(why: string): void {
+    this.step = why;
+    this.open = true;
+    this.root.classList.remove("gone");
+    this.draw();
+  }
+
   /** Nothing will come any more. */
   fail(what: string): void {
     this.step = "Stopped";
@@ -104,6 +112,14 @@ export class LoadingScreen {
       return;
     }
     // afterwards: a small bar while something nearby is missing, but not for every single piece
+    const bad = !this.quiet && troubles.length > 0;
+    this.chip.classList.toggle("bad", bad);
+    if (bad) {
+      this.chip.classList.add("on");
+      this.chipText.textContent = `${troubles.length === 1 ? "Something is" : `${troubles.length} things are`} missing. Loading the page again may help.\n${troubles.slice(0, 2).map((t) => t.slice(0, 220)).join("\n")}`;
+      this.chipFill.style.width = "100%";
+      return;
+    }
     if (this.quiet || !left) { this.busySince = 0; this.chip.classList.remove("on"); return; }
     if (!this.busySince) { this.busySince = now; this.chipWant = left; }
     this.chipWant = Math.max(this.chipWant, left);

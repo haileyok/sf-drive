@@ -6,6 +6,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { toMesh } from "../core/meshes";
+import { texture } from "../core/net";
 
 interface Site { x: number; y: number; z: number; heading: number; w: number; h: number; on: "roof" | "wall" | "pole"; lift: number; design: number; street: string }
 
@@ -130,7 +131,7 @@ export class Billboards {
     const m = new PBRMaterial(`billboard ${i}`, this.scene);
     this.waiting++;
     const done = () => { this.waiting--; };
-    const t = new Texture(`assets/billboards/bulletin_${i}.png`, this.scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, done, done);
+    const t = texture(`assets/billboards/bulletin_${i}.png`, this.scene, { onLoad: done, onError: done });
     t.anisotropicFilteringLevel = 16;
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
     m.albedoTexture = m.emissiveTexture = t;

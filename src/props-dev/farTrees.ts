@@ -21,6 +21,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { texture } from "../core/net";
 import { casterLayers } from "../core/shadowCull";
 import type { Manifest } from "./loader";
 import { FRAME_ORDER, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
@@ -250,7 +251,7 @@ export class FarTrees {
     const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cutoff: number; cell: number[]; tone?: number[] } | undefined;
     if (!d?.cell) { this.kinds.set(family, null); return null; }
     const tex = (url: string, srgb: boolean) => {
-      const t = new Texture(this.base + url, this.scene, { invertY: false });
+      const t = texture(this.base + url, this.scene, { invertY: false });
       t.gammaSpace = srgb;
       t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
       t.anisotropicFilteringLevel = 4;

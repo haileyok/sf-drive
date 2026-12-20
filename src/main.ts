@@ -19,6 +19,8 @@ import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
+import { back, startAgain, type Where } from "./core/again";
+import { steadyPage, texture } from "./core/net";
 import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { Pace, quality } from "./core/quality";
@@ -41,6 +43,7 @@ import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
 import { Billboards } from "./world/billboards";
+import { Landmarks } from "./world/landmarks";
 import { Grass } from "./world/grass";
 import { Items } from "./world/items";
 import { Traffic } from "./world/traffic/traffic";
@@ -61,12 +64,19 @@ declare global {
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
 
+steadyPage();
+
 /** `hud=0`: a picture is being taken. Then the screen stays until everything is there, and quality never changes by itself. */
 const picture = new URLSearchParams(location.search).get("hud") === "0";
 const screen = new LoadingScreen(picture);
 
+/** what is used here of Babylon's compiled programs */
+interface Fx { isReady(): boolean; getCompilationError(): string; allFallbacksProcessed(): boolean; defines?: string; name: unknown }
+
 async function start() {
-  canvas.addEventListener("webglcontextlost", () => screen.fail("The graphics card gave up, most likely because its memory is full. Add &tex=1024&shadow=2048 to the address and load again."));
+  let here: () => Where | null = () => null;
+  startAgain(canvas, () => here(), () => screen.reopen("The browser lost the graphics card. Starting again"),
+    () => screen.fail("The browser takes the graphics card away again and again. Close other heavy pages, or add &tex=1024&shadow=2048 to the address and load again."));
   if (!document.createElement("canvas").getContext("webgl2")) return screen.fail("This browser gives no access to the graphics card (WebGL 2). Turn on hardware acceleration in its settings, or try Chrome.");
   const engine = new Engine(canvas, false, { useNDCHalfZRange: true, stencil: false, powerPreference: "high-performance", audioEngine: false } as never, true);
   // Buffers of instances are rewritten every few metres, not every frame: they belong into the graphics card's own memory. As "dynamic" ones they
@@ -105,7 +115,7 @@ async function start() {
   shadows.depthClamp = true;
   // the box around everything that casts a shadow: known, so nobody has to measure two thousand meshes in every frame
   shadows.freezeShadowCastersBoundingInfo = true;
-  shadows.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(X0 - 500, -60, Z0 - 500), new Vector3(X1 + 500, 420, Z1 + 500));
+  shadows.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(X0 - 500, -60, Z0 - 500), new Vector3(X1 + 500, 560, Z1 + 500));
   shadows.filter = ShadowGenerator.FILTER_PCF;
   shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
   shadows.transparencyShadow = true;
@@ -124,11 +134,11 @@ async function start() {
     loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`), undefined, texels <= 1024),
   ]);
   env.skyMap = await track("streets", loadSkyMap(scene, heights));
-  const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
+  const aerial = texture("data/aerial.jpg", scene);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
 
-  const road = new Texture("data/roadmap.png", scene, true, false, Texture.BILINEAR_SAMPLINGMODE);
+  const road = texture("data/roadmap.png", scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
   road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
   road.gammaSpace = false;
 
@@ -152,12 +162,14 @@ async function start() {
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
   await props.init().catch((e) => console.warn("no props", e));
+  const marks = new Landmarks(scene, env, shadows);
+  void marks.init().catch((e) => console.error("no landmarks", e));
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), track("streets", roads.init()), track("streets", loadBackdrop(scene, water))]);
-  const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.warn("no lamp map"));
+  const lampMap = texture("data/lampmap.png", scene, { onLoad: () => { env.lampMap = lampMap; } });
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
@@ -181,8 +193,32 @@ async function start() {
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
   view(q);
+  const then = back();
+  if (then) {
+    camera.position.set(then.x, then.y, then.z);
+    camera.yaw = then.yaw; camera.pitch = then.pitch;
+    env.hours = then.hours; env.paused = then.paused;
+    if (then.drive !== drive.on) drive.toggle();
+  }
+  here = () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
   let frames = 0, settling = true, street = 0;
+  /** Can the ground be drawn? It needs two pictures of the whole map and the largest program of all. */
+  const floor = () => {
+    const m = scene.meshes.find((m) => m.material === ground && m.isEnabled() && m.subMeshes?.length);
+    return !!m && ground.isReadyForSubMesh(m, m.subMeshes[0], false);
+  };
+  /** A program the graphics card won't have leaves its things out without a word: say which. */
+  const refused = new Set<unknown>();
+  const listen = (fx: Fx[]) => {
+    for (const f of fx) {
+      if (refused.has(f) || !f.getCompilationError?.() || !f.allFallbacksProcessed()) continue;
+      refused.add(f);
+      const plugin = /#define (SF[A-Z]+) true|#define (SF[A-Z]+)$/m.exec(f.defines ?? "");
+      troubles.push(`The graphics card can't run a program (${plugin?.[1] ?? plugin?.[2] ?? String(f.name)}): ${f.getCompilationError().slice(0, 200)}`);
+    }
+  };
+  const effects = () => Object.values((engine as unknown as { _compiledEffects: Record<string, Fx> })._compiledEffects);
   const times: number[] = [];
   const there = () => world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled;
   /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
@@ -256,6 +292,7 @@ async function start() {
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
+    marks.update(camera.position.x, camera.position.y, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
@@ -263,14 +300,22 @@ async function start() {
     if (hidden()) { if (frames % 12 === 0) scene.isReady(); } // has the programs prepared meanwhile
     else scene.render();
     if (settling) {
-      const fx = Object.values((engine as unknown as { _compiledEffects: Record<string, { isReady(): boolean }> })._compiledEffects);
+      const fx = effects();
+      listen(fx);
       loading.shaders.want = fx.length;
       loading.shaders.have = fx.filter((f) => f.isReady()).length;
       if (!picture && screen.open && !street && (world.around && houses.around)) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
-      if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) screen.close();
+      if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) {
+        if (floor()) screen.close();
+        else {
+          screen.step = "Preparing the ground";
+          if (now - street > 120000) { troubles.push("The ground isn't ready after two minutes. Please load the page again."); screen.close(); }
+        }
+      }
     }
-    if (++frames % 20 === 0) {
+    if (++frames % 600 === 0) listen(effects());
+    if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
       const at = roads.nearest(camera.position.x, camera.position.z);
       $("place").textContent = at && at.dist < 25 ? at.edge.name : "";

@@ -1,7 +1,10 @@
 /** Fetches and prepares tile geometry off the main thread. */
 import { type MeshData, pack, parseSfm } from "../core/sfm";
+import { steady } from "../core/steady";
 import { splitPieces } from "../core/view";
 import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
+
+steady(6, (what) => console.error(what));
 
 const KIND: Record<string, number> = {
   asphalt: 0, sidewalk: 1, sidewalk_brick: 2, curb: 3, lot: 4, grass: 5, dirt: 6, rock: 7, path: 8, structure: 9, patch: 11, tar: 12, bed: 13,
@@ -198,7 +201,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
   if (q.type === "buildings") {
     const load = modules["../buildings/index.ts"];
     if (!load) return [];
-    buildings ??= load();
+    buildings ??= load().catch((e) => { buildings = null; throw e; });
     const { buildTile } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url));
     return d ? buildTile(d, q.lod, q.ask) : [];
   }

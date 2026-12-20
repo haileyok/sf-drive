@@ -1,16 +1,22 @@
-import { receive, type Stage, track } from "../core/progress";
+import { receive, type Stage, track, troubles } from "../core/progress";
 import type { MeshData } from "../core/sfm";
+import { waitFor } from "../core/steady";
 import type { TileRequest } from "./tile.worker";
 
+/** A worker and the number of what it is doing. */
+interface Hand { worker: Worker; job: number }
+interface Job { q: NewRequest; priority: () => number; done: (m: MeshData[] | null) => void; tries: number }
 type NewRequest = TileRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
 
 const STAGE: Record<TileRequest["type"], Stage> = { ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
 
 /** A few workers with a queue; the job with the lowest `priority()` goes first. */
 export class TilePool {
-  private readonly idle: Worker[] = [];
-  private readonly queue: { q: NewRequest; priority: () => number; done: (m: MeshData[] | null) => void }[] = [];
-  private readonly waiting = new Map<number, (m: MeshData[] | null) => void>();
+  private readonly idle: Hand[] = [];
+  /** jobs that are tried again in a moment */
+  private later = 0;
+  private readonly queue: Job[] = [];
+  private readonly waiting = new Map<number, Job>();
   private next = 1;
   /** back from the workers, not handed out yet */
   private readonly back: { done: (m: MeshData[] | null) => void; meshes: MeshData[] | null }[] = [];
@@ -31,33 +37,56 @@ export class TilePool {
 
   constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
     TilePool.all.push(this);
-    for (let i = 0; i < n; i++) {
-      const w = new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" });
-      w.onmessage = (e: MessageEvent<{ id: number; meshes?: MeshData[]; error?: string; bytes?: number }>) => {
-        const { id, meshes, error, bytes } = e.data;
-        if (bytes) receive(bytes);
+    for (let i = 0; i < n; i++) this.hire(0);
+  }
+
+  /** `tries`: how many workers in a row have failed to start. Their program comes over the network too. */
+  private hire(tries: number): void {
+    const w: Hand = { worker: new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" }), job: 0 };
+    let works = false;
+    w.worker.onmessage = (e: MessageEvent<{ id: number; meshes?: MeshData[]; error?: string; bytes?: number }>) => {
+      works = true;
+      const { id, meshes, error, bytes } = e.data, job = this.waiting.get(id);
+      if (bytes) receive(bytes);
+      this.waiting.delete(id);
+      w.job = 0;
+      this.idle.push(w);
+      if (error && job && job.tries < 3) {
+        // the downloads have been tried again already; this is for everything else
+        job.tries++;
+        console.warn(`once more: ${error}`);
+        this.later++;
+        setTimeout(() => { this.later--; this.queue.push(job); this.pump(); }, 1500 * job.tries);
+      } else {
         if (error) {
           this.errors.push(error);
+          troubles.push(error.split("\n")[0]);
           console.error(error);
         }
-        const done = this.waiting.get(id);
-        this.waiting.delete(id);
-        this.idle.push(w);
-        this.pump();
-        if (done) this.back.push({ done, meshes: meshes ?? null });
-      };
-      w.onerror = (e) => console.error("tile worker:", e.message);
-      this.idle.push(w);
-    }
+        if (job) this.back.push({ done: job.done, meshes: meshes ?? null });
+      }
+      this.pump();
+    };
+    w.worker.onerror = (e) => {
+      console.error("tile worker:", e.message ?? "didn't start");
+      if (works) return;
+      w.worker.terminate();
+      const at = this.idle.indexOf(w), job = this.waiting.get(w.job);
+      if (at >= 0) this.idle.splice(at, 1);
+      if (job) { this.waiting.delete(w.job); this.queue.push(job); }
+      if (tries < 8) setTimeout(() => { this.hire(tries + 1); this.pump(); }, waitFor(tries));
+      else troubles.push("A part of the program didn't come. Please load the page again.");
+    };
+    this.idle.push(w);
   }
 
   get pending(): number {
-    return this.queue.length + this.waiting.size + this.back.length;
+    return this.queue.length + this.waiting.size + this.back.length + this.later;
   }
 
   request(q: NewRequest, priority: () => number): Promise<MeshData[] | null> {
     return track(STAGE[q.type], new Promise((done) => {
-      this.queue.push({ q, priority, done });
+      this.queue.push({ q, priority, done, tries: 0 });
       this.pump();
     }));
   }
@@ -72,9 +101,11 @@ export class TilePool {
       const job = this.queue.splice(best, 1)[0];
       if (low === Infinity) { job.done(null); continue; } // no longer wanted
       const id = this.next++;
-      this.waiting.set(id, job.done);
+      this.waiting.set(id, job);
       // a worker resolves relative addresses against its own script, not the page
-      this.idle.pop()!.postMessage({ ...job.q, url: new URL(job.q.url, document.baseURI).href, id } as TileRequest);
+      const w = this.idle.pop()!;
+      w.job = id;
+      w.worker.postMessage({ ...job.q, url: new URL(job.q.url, document.baseURI).href, id } as TileRequest);
     }
   }
 }
