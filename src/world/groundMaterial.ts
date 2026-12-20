@@ -602,7 +602,7 @@ void chert(vec3 P, vec3 N, float k) {
   vec2 p = P.xz; vec3 w = pow(abs(N), vec3(5.0)); w /= w.x + w.y + w.z;
   vec3 q = P * 0.36; float warp = noiseF(p * 0.05, -4.32) * 0.5;
   Surf x = layer(8.0, vec2(q.z, q.y * 1.5 + warp), 0.0), y = layer(8.0, q.xz * 0.9, 0.0), z = layer(8.0, vec2(q.x, q.y * 1.5 + warp), 0.0);
-  vec3 c = pow(x.c * w.x + y.c * w.y + z.c * w.z, vec3(1.6)), tint = mix(vec3(0.112, 0.084, 0.064), vec3(0.168, 0.138, 0.108), noiseF(p * 0.13 + P.y * 0.07, -2.94));
+  vec3 c = min(pow(x.c * w.x + y.c * w.y + z.c * w.z, vec3(1.6)), vec3(1.15)), tint = mix(vec3(0.122, 0.084, 0.063), vec3(0.180, 0.138, 0.105), noiseF(p * 0.13 + P.y * 0.07, -2.94));
   float lichen = smoothstep(0.55, 0.75, noiseF(p * 0.5 + P.y * 0.2, -1.00)) * smoothstep(0.3, 0.9, N.y);
   vec3 n = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
   g_albedo = mix(g_albedo, mix(c * tint, c * vec3(0.21, 0.195, 0.145), lichen * 0.55), k); g_normal = mix(g_normal, n * 1.5, k);
