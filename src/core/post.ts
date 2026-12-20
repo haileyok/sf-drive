@@ -105,8 +105,8 @@ export class Post {
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
-      expose: make("expose", EXPOSE, ["rule", "ease"], ["cells", "last"]),
-      final: make("film", glsl.FINAL, ["size", "glare", "seed", "night"], ["sceneMap", "bloomMap", "exposureMap"]),
+      expose: make("expose", EXPOSE, ["rule", "ease", "cool"], ["cells", "last"]),
+      final: make("film", glsl.FINAL, ["size", "glare", "seed", "night", "even"], ["sceneMap", "bloomMap", "exposureMap", "cells"]),
     };
     this.cells = engine.createRenderTargetTexture({ width: METER_W, height: METER_H }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
     this.exposed = [0, 1].map(() => engine.createRenderTargetTexture({ width: 1, height: 1 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false })) as [RenderTargetWrapper, RenderTargetWrapper];
@@ -264,6 +264,7 @@ export class Post {
         });
         src = out;
       });
+      this.look(rt.bloom[3].texture);
       // add each blurred level to the next finer one, in place through blending
       for (let i = BLOOM_LEVELS - 1; i > 0; i--) {
         const from = rt.bloom[i], to = rt.bloom[i - 1];
@@ -276,15 +277,13 @@ export class Post {
         engine.setAlphaMode(Constants.ALPHA_DISABLE);
       }
     }
-    this.pass(fx.meter, this.cells, (e) => {
-      e._bindTexture("sceneMap", foggy ? rt.lit.texture : color);
-      e.setFloat2("cell", 1 / METER_W, 1 / METER_H);
-    });
+    if (!this.on.bloom) this.look(foggy ? rt.lit.texture : color);
     const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
     this.pass(fx.expose, now, (e) => {
       e._bindTexture("cells", this.cells.texture);
       e._bindTexture("last", last.texture);
-      e.setFloat4("rule", this.exposure, this.grey, 1.9 + 0.2 * (1 - this.env.night), 0.55);
+      e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + 2.3 * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
+      e.setFloat("cool", 0.6 * (1 - this.env.night));
       e.setFloat("ease", this.jump ? 1 : this.ease);
     });
     this.jump = false;
@@ -295,11 +294,21 @@ export class Post {
       e._bindTexture("bloomMap", rt.bloom[0].texture);
       e.setFloat4("size", picture.width, picture.height, 1 / picture.width, 1 / picture.height);
       e._bindTexture("exposureMap", now.texture);
+      e._bindTexture("cells", this.cells.texture);
+      e.setFloat("even", 0.32 - 0.16 * this.env.night);
       e.setFloat("glare", this.on.bloom ? 0.035 + 0.03 * this.env.night : 0);
       e.setFloat("seed", (this.frame % 61) * 0.618);
       e.setFloat("night", this.env.night);
     });
     this.frame++;
+  }
+
+  /** The light meter looks at the finished picture, already averaged over 16 pixels: single glints would make it flicker. */
+  private look(picture: InternalTexture | null): void {
+    this.pass(this.fx.meter, this.cells, (e) => {
+      e._bindTexture("sceneMap", picture);
+      e.setFloat2("cell", 1 / METER_W, 1 / METER_H);
+    });
   }
 
   update(dt: number): void {

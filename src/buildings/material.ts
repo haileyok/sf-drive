@@ -167,8 +167,10 @@ export class FacadePlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         float f_vis = skyVisibility(vPositionW, normalW) * f_ao;
         #ifdef REFLECTION
-        finalIrradiance *= f_vis;
+        finalIrradiance *= skyFactor(vPositionW, normalW, reflectionOut.environmentIrradiance) * f_ao;
         finalRadianceScaled *= mix(f_vis, 1.0, f_glass);
+        vec4 f_soft = fieldMirror(vPositionW, normalW, reflect(-viewDirectionW, normalW));
+        finalRadianceScaled = mix(finalRadianceScaled, f_soft.rgb * colorSpecularEnvironmentReflectance * vLightingIntensity.z * f_ao, f_soft.a * (1.0 - f_glass) * smoothstep(0.2, 0.55, roughness));
         #if defined(FAC_GLASS) && !defined(FAC_ROOM)
         if (f_glass > 0.02) {
           vec4 f_cy = mirrorCity(vPositionW, normalize(vNormalW), reflect(-viewDirectionW, normalW), reflectionOut.environmentIrradiance, distance(vEyePosition.xyz, vPositionW));

@@ -7,7 +7,9 @@ import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -31,6 +33,7 @@ import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
+import { SkyField } from "./core/skyField";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
@@ -121,6 +124,7 @@ async function start() {
 
   const env = new Env();
   env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
+  env.blackBlock = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false);
   const sky = new Sky(scene, env, await tables);
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
@@ -133,7 +137,12 @@ async function start() {
   const streets = new Promise<void>((r) => { open = () => { begun = true; r(); }; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
-  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => { sight.horizon = h; }));
+  let field: SkyField | null = null;
+  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => {
+    sight.horizon = h;
+    if (h.tops && !location.search.includes("field=0")) field = new SkyField(scene, env, sky, aerial, { meta: heights.meta, levels: h.tops });
+    h.tops = null;
+  }));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
@@ -316,7 +325,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -360,6 +369,8 @@ async function start() {
     env.update(dt);
     if (env.night > 0) lampMap();
     sky.update(dt);
+    env.eye.copyFrom(camera.position);
+    if (field) { field.update(camera.position.x, camera.position.z, settling ? 4 : 1); env.field = field.texture; }
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
