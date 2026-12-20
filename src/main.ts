@@ -350,7 +350,7 @@ async function start() {
   });
   let helped = true, reading = 0;
   const help = (on: boolean) => { helped = on; $("help").textContent = on ? HELP : "H help"; };
-  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound · H hides this";
+  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera, R back on the road) · [ ] time · P pause time · M sound · H hides this";
   help(true);
 
   /** what the people on foot have to know, asked for when they take a step */
