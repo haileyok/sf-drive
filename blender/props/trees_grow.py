@@ -23,6 +23,7 @@ class Crown:
 
     def __init__(self, sp, rng):
         self.sp, self.H, self.hb, self.R = sp, sp["H"], sp["hb"], sp["R"]
+        self.clear = clear(sp, np.random.default_rng(sp["seed"] + 77)) if sp.get("street") else (lambda p: np.full(np.shape(p)[:-1], float(sp["floor"]))) if sp.get("floor") else None
         self.prof = np.array(sp["prof"], float)
         self.a = [(m, a * rng.uniform(.5, 1.3), rng.uniform(0, 6.28), rng.uniform(-1.5, 1.5)) for m, a in zip((1, 2, 3, 5), sp.get("uneven", (.12, .10, .08, .05)))]
         self.lean = np.array([*sp.get("lean", (0, 0)), 0.0])
@@ -70,6 +71,8 @@ class Crown:
         d = np.minimum(d, np.minimum(self.H - p[:, 2], p[:, 2] - self.hb - self.low(az)))
         for n, o in self.cuts:
             d = np.minimum(d, o - p @ n)
+        if self.clear:
+            d = np.minimum(d, p[:, 2] - self.clear(p))
         return np.minimum(d, self.open(p))
 
     def open(self, p):
@@ -120,6 +123,74 @@ def attach(P, D, L, tgt, alpha, down=1.2, clear=0.0):
     c = (v * D).sum(1) / np.maximum(d, 1e-6)
     return int((d * (1 + .55 * np.clip(.55 - c, 0, 2)) + alpha * L + down * np.maximum(P[:, 2] - tgt[2], 0)
                 + (P[:, 2] < clear) * 11 * np.clip(.8 - (tgt[2] - P[:, 2]) / np.maximum(d, 1e-6), 0, 1)).argmin())
+
+
+def clear(sp, rng):
+    """A tree in a sidewalk is pruned from below: how high its leaves have to hang over each place, metres (the trunk stands at 0, 0; the kerb lies towards -y).
+    2.6 m where people walk, more for a tall tree and further out, for streets are steep; 4.3 m over the roadway, as far as the tree has that height to give."""
+    H = sp["H"]
+    a = min(2.6 + .11 * max(0, H - 5), .57 * H)
+    b = max(a, min(5.0, a + .47 * (H - a)))
+    wob = waves(rng, 8, .9, 2.4)
+    near, far = (.25, 1.0) if H > 7.5 else (.40, 1.4)
+
+    def f(p):
+        p = np.asarray(p, float)
+        q = p.reshape(-1, 3)
+        r = np.hypot(q[:, 0], q[:, 1])
+        z = a + .09 * np.clip(r - 1, 0, 3.5) + (b - a) * K.smooth(-q[:, 1], near, far)
+        return (z + .10 + .10 * wob(q * [1, 1, 0])).reshape(p.shape[:-1])
+    return f
+
+
+def prune(sk, f, reach, dead, clumps, keep):
+    """takes out every twig and branch that ends below f, or that hangs through it on its way. Limbs may cross the air over the roadway bare.
+    reach: how far leaves hang below their twig. Returns old number -> new number (-1: gone) and the wounds [(node, direction, tips lost)]"""
+    P, par, lvl = np.array(sk.P), np.array(sk.par), np.array(sk.lvl)
+    n = len(P)
+    low = f(P) - P[:, 2]                                               # so much too low
+    own = np.zeros(n)                                                  # length of the way since the limb
+    for i in range(1, n):
+        own[i] = 0 if lvl[i] < 2 else own[par[i]] + np.linalg.norm(P[i] - P[par[i]])
+    out = (lvl >= 2) & (low > 0) & (own > .30) | (lvl == 1) & (low > .5 + .5 * K.smooth(-P[:, 1], .3, 1.2)) & (np.hypot(P[:, 0], P[:, 1]) > 1.1)
+    for i in keep:
+        out[i] = False
+    for i in range(1, n):
+        out[i] |= out[par[i]]
+    lost = np.zeros(n)
+    tip = np.ones(n, bool)
+    tip[par[1:]] = False
+    bare = low > -reach                                                # no leaves grow here
+    for i in range(n - 1, 0, -1):                                      # what bears nothing any more goes too, back to the next living branch
+        alive = tip[i] and not bare[i] and not out[i]
+        tip[i] = alive or lost[i] < 0
+        if tip[i] and not out[i]:
+            lost[par[i]] = -1
+    out |= ~tip
+    out[0] = False
+    for i in keep:
+        while i > 0 and out[i]:
+            out[i] = False
+            i = par[i]
+    for i in range(1, n):                                              # the trunk stays
+        if lvl[i] == 0:
+            out[i] = False
+    gone = np.zeros(n)
+    for i in range(n - 1, 0, -1):
+        if out[i]:
+            gone[i] += 1
+            gone[par[i]] += gone[i]
+    new = np.where(out, -1, np.cumsum(~out) - 1)
+    wounds = [(int(new[par[i]]), unit(P[i] - P[par[i]]), gone[i]) for i in range(1, n) if out[i] and not out[par[i]]]
+    ok = np.nonzero(~out)[0]
+    for k in ("P", "par", "lvl", "limb", "D"):
+        v = getattr(sk, k)
+        setattr(sk, k, [v[i] for i in ok])
+    sk.par = [int(new[q]) if q >= 0 else -1 for q in sk.par]
+    sk.bare = bare[ok]
+    dead_ = {int(new[i]) for i in dead if new[i] >= 0}
+    clumps_ = [(c, a, [int(new[i]) for i in ids if new[i] >= 0]) for c, a, ids in clumps if new[ids[-1]] >= 0 or sum(new[i] >= 0 for i in ids) > .6 * len(ids)]
+    return new, wounds, dead_, clumps_ or clumps
 
 
 def skeleton(sp, rng):
@@ -266,6 +337,13 @@ def skeleton(sp, rng):
         d = unit(rng.normal(size=3) * [1, 1, .5] + sk.D[j] * .4)
         ids = grow(K.curve(sk.P[j], d, sk.P[j] + d * rng.uniform(.3, .9) + UP * .1, .1, rng, .08), j, 2, sk.limb[j])
         dead.update(ids)
+    f = cr.clear
+    if f:
+        new, wounds, dead, clumps = prune(sk, f, sp.get("hangs", .16), dead, clumps, tr)
+        tr, limbs = ([int(new[i]) for i in l if new[i] >= 0] for l in (tr, limbs))
+        gone = [(int(new[j]), d, rs) for j, d, rs in gone if new[j] >= 0]
+        wounds = sorted((w for w in wounds if sk.lvl[w[0]] < 2 and sk.P[w[0]][2] > 1.6 and w[2] > 12), key=lambda w: -w[2])
+        gone += [(j, unit(d + UP * .2), min(.040, .012 + .0011 * n ** .55 * 2)) for j, d, n in wounds[:3]]
     # sawn limbs
     stubs = []
     for h, a, rs, ln, new in sp.get("sawn", []):
@@ -281,6 +359,10 @@ def skeleton(sp, rng):
         stubs.append((ids, rs, d, rng.random() < .3))
     sk.freeze()
     K.finish(sk, sp.get("rtip", .0032), sp["r0"], sp.get("expo", 2.4), 2, taper=.86)
+    if sp.get("stem"):                                               # one stem to the top keeps most of its width past the first limbs
+        t = np.array(tr)
+        z = np.clip(sk.P[t][:, 2] / fork, 0, 1)
+        sk.r[t] = np.maximum(sk.r[t], sp["r0"] * sp["stem"] * (1 - .92 * z))
     for ids, rs, d, new in stubs:
         sk.r[ids] = rs * np.linspace(1.12, 1, len(ids))
     if sp.get("soft"):                                                # a trunk gets thinner on its way to the fork, not in one step at it
@@ -291,12 +373,35 @@ def skeleton(sp, rng):
                 continue
             L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(sk.P[c], axis=0), axis=1))])
             q = sk.r[c]
-            sk.r[c] = (np.where(L[:, None] >= L[None], np.exp(-((L[:, None] - L[None]) / (1.7 * q[None])) ** 2), 0) * q[None]).max(1)
+            on = L[:, None] - L[None]                                     # it keeps its width until the limb that takes it away has come out of it: no neck under the fork
+            sk.r[c] = (np.where(on >= 0, np.exp(-(np.maximum(on / q[None] - 1.3, 0) / 1.5) ** 2), 0) * q[None]).max(1)
     sk.dead = np.zeros(sk.n, bool)
     sk.dead[list(dead)] = True
     sk.core, sk.crown, sk.C, sk.A, sk.stubs = core, cr, C, A, stubs
     sk.clumps = clumps
+    sk.clear = f
     return sk
+
+
+def trim(m, f, up=0.0):
+    """leaves whose lowest corner hangs below f are taken off; those that lie less than `up` too low are lifted instead"""
+    if m is None or f is None or not len(m["idx"]):
+        return m
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    P, F, n = np.asarray(m["pos"], float), np.asarray(m["idx"]), len(m["pos"])
+    k, c = connected_components(coo_matrix((np.ones(len(F) * 2), (np.r_[F[:, 0], F[:, 1]], np.r_[F[:, 1], F[:, 2]])), (n, n)), False)
+    low = np.full(k, -9.0)
+    np.maximum.at(low, c, f(P) - P[:, 2])
+    m = dict(m)
+    if up:
+        P = P.copy()
+        P[:, 2] += np.where((low > 0) & (low < up), low, 0)[c]
+        m["pos"] = P.astype(np.asarray(m["pos"]).dtype)
+    on = (low <= up)[c]
+    new = np.cumsum(on) - 1
+    F = F[on[F[:, 0]]]
+    return {**{q: (v[on] if isinstance(v, np.ndarray) and len(v) == n and q != "idx" else v) for q, v in m.items()}, "idx": new[F].astype(np.asarray(m["idx"]).dtype)}
 
 
 # ------------------------------------------------------------------ wood
@@ -661,12 +766,12 @@ def ribbons(sk, sp, rng, ao):
     q, s = sp["run"], K.Soup()
     chains = [np.array(c) for c in sk.chains]
     main = [c for c in chains if sk.r[c].max() > .07]
-    bunch = 0
+    bunch, street = 0, getattr(sk, "clear", None) is not None            # over a sidewalk they end above people's heads
     for _ in range(sp["ribbons"]):
         bunch -= 1
         if bunch < 0:                                                 # a few at every place: they tear off side by side
             c = main[0] if rng.random() < .55 or len(main) == 1 else main[rng.integers(1, len(main))]
-            ok = np.nonzero((sk.P[c][:, 2] > 1.9) & (sk.r[c] > .05))[0]
+            ok = np.nonzero((sk.P[c][:, 2] > (3 if street else 1.9)) & (sk.r[c] > .05))[0]
             if not len(ok):
                 continue
             j = ok[0] if c is not main[0] and rng.random() < .6 else rng.choice(ok)            # many are caught in a fork
@@ -676,7 +781,7 @@ def ribbons(sk, sp, rng, ao):
         side = np.array([-out[1], out[0], 0])
         x = sk.P[node] + out * sk.r[node] * 1.02
         n = int(rng.integers(9, 15))
-        l = min(long * rng.uniform(.45, 1.1), x[2] - .7)
+        l = min(long * rng.uniform(.45, 1.1), x[2] - (2.5 if street else .7))
         w = rng.uniform(.006, .019)
         away, wave, tw, ph = rng.uniform(.01, .07), rng.uniform(-.22, .22), rng.uniform(-4.5, 4.5), rng.uniform(0, 6.28)
         trunk = sk.P[chains[0]]
@@ -813,8 +918,10 @@ def leaves(sk, sp, rng, sheet):
     live = ~sk.dead
     cc = sk.core
     # whorls at every twig end and at some of the nodes behind it
-    ends = np.nonzero(tip & live & (sk.lvl >= 2))[0]
-    side = np.nonzero(~tip & live & (sk.lvl == 3) & (rng.random(sk.n) < sp.get("side", .55)))[0]
+    airy = ~getattr(sk, "bare", np.zeros(sk.n, bool))                 # high enough for leaves
+    airy = np.append(airy, np.ones(sk.n - len(airy), bool))
+    ends = np.nonzero(tip & live & airy & (sk.lvl >= 2))[0]
+    side = np.nonzero(~tip & live & airy & (sk.lvl == 3) & (rng.random(sk.n) < sp.get("side", .55)))[0]
     w = np.concatenate([ends, side])
     is_end = np.arange(len(w)) < len(ends)
     out = unit(P[w] - cc)
@@ -828,7 +935,7 @@ def leaves(sk, sp, rng, sheet):
     base = P[w] + axis * rng.uniform(.0, .035, len(w))[:, None]
     base[s] += axis[s] * .03
     # leafy twigs a little further in: they give the mass its depth
-    t = np.nonzero(live & (sk.lvl >= 2) & ~tip)[0]
+    t = np.nonzero(live & airy & (sk.lvl >= 2) & ~tip)[0]
     n2 = min(sp.get("twigs", 2600), len(t) * 3)
     kids3 = np.array([sk.lvl[i] == 3 for i in t])
     pw = np.where(kids3, 1.0, .35)
@@ -1010,7 +1117,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
         c = rng.choice(cd, len(X["base"]))
         col = np.stack([sk.sway[X["node"]], 0 * X["node"], sk.phase[sk.limb[X["node"]]], lit(sh.open(X["base"]))], 1)
         blades(X["base"], X["D"], X["N"], c, rng.uniform(.7, 1.25, len(c)), cells, rng.uniform(.1, .4, len(c)), lambda V, n: n, col, s)
-    lod0["leaves"] = s.mesh()
+    lod0["leaves"] = trim(s.mesh(), sk.clear)
     # wood LOD0
     left = budget - len(lod0["leaves"]["idx"])
     tgt = min(sp.get("wood", 11000), int(left * .55))
@@ -1047,7 +1154,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
     sc = rng.uniform(.62, .9, n1) * size1
     col = np.stack([sk.sway[node[i]], 0 * op[i], sk.phase[sk.limb[node[i]]], lit(op[i])], 1)
     blades(base[i] + (rng.normal(0, .07, (n1, 3)) if again else 0) - unit(D) * (ht * sc * .72)[:, None], D, N, c, sc, cells, None, shell, col, s)
-    lod1["leaves"] = s.mesh()
+    lod1["leaves"] = trim(s.mesh(), sk.clear and (lambda p: sk.clear(p) - .08), .45)
     if sp.get("stakes"):
         g = sheet["grown"]
         st1["uv"] = np.stack([g[0] + (g[2] - g[0]) * (.2 + .6 * np.abs(st1["uv"][:, 0] * 2 - 1)), g[1] + (g[3] - g[1]) * np.clip(st1["pos"][:, 2] / 3 + .2, 0, 1)], 1)

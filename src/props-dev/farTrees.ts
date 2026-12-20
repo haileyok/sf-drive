@@ -30,7 +30,7 @@ import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } fr
 const LOOKS = 20;
 const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
-export const farLight = [2.2, 0.03, 1.35, 0.6];
+export const farLight = [1.8, 0.16, 0.86, 0.57];
 /** sky mirrored in the leaves, light that comes through them, how much single leaves differ in brightness, how much they fray the outline */
 export const farLeaves = [0.32, 0.85, 0.65, 0.25];
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
@@ -195,7 +195,8 @@ finalRadianceScaled *= shade * mix(0.3, farLeaves.x * farOpen * max(0.0, 1.0 + 1
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
-#endif`,
+#endif
+surfaceAlbedo *= shade;                                       // for the street lamps (haze.ts), as near by`,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 if (farTime.w > 0.5) finalColor.a = packMotion(vec2(0.0), finalColor.a, vec2(0.5, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + farTime.x) * 43758.5453)));`,
     };
