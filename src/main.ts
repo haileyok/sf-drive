@@ -145,7 +145,7 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
   screen.step = "Setting up the city";
-  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: null, rail }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows);
   const houses = new Houses(scene, world.pool, createFacadeMaterial(scene, env, sky), shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
   props.heights = heights;

@@ -25,6 +25,7 @@ import { Post } from "../../core/post";
 import { Sky } from "../../core/sky";
 import { loadArray, loadSkyMap } from "../../core/textures";
 import { createGroundMaterial, GROUND_LAYERS } from "../../world/groundMaterial";
+import { TilePool } from "../../world/tilePool";
 import { World } from "../../world/world";
 import { createFacadeMaterial } from "../material";
 import { Houses } from "../houses";
@@ -82,7 +83,7 @@ async function start() {
   const paint = { paint_white: paintM(0.62, 0.62, 0.6), paint_yellow: paintM(0.62, 0.4, 0.07), paint_red: paintM(0.29, 0.075, 0.06), paint_green: paintM(0.1, 0.3, 0.13), rail: paintM(0.3, 0.29, 0.27) };
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
-  const world = new World(scene, heights, { ground, water, wear: water, wires: null, facade: null, rail: paint.rail }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: water, wires: null, rail: paint.rail }, shadows);
   const houses = new Houses(scene, world.pool, facade, shadows);
   if (params.has("small")) { world.nearRadius = world.groundRadius = 25; world.midRadius = -1; world.wearRadius = -1; }
   const post = params.has("nopost") ? null : new Post(scene, camera, env, sky);
@@ -133,6 +134,7 @@ async function start() {
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
+    TilePool.hand(400, 60);
     if (times.length > 120) times.shift();
     last = now;
     camera.step(dt);

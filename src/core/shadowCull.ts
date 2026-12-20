@@ -2,14 +2,8 @@ import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cas
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import { pieces, view } from "./view";
 
-/** For casters that exist in several levels of detail: which one this is, and which ones are there. */
-export const casterLevel = new WeakMap<AbstractMesh, { level: number; has: boolean[] }>();
 /** For casters that only matter to some of the four maps. */
 export const casterLayers = new WeakMap<AbstractMesh, boolean[]>();
-/** The level each cascade would like: fine where the shadow falls at our feet, coarse for whole streets. */
-const WANT = [0, 1, 2, 2];
-/** Next to the camera only the finest and the coarsest are loaded, and the coarsest are merged for the two far maps: the second map takes the finest then. */
-const pick = (has: boolean[], want: number): number => (has[want] ? want : want === 1 && has[0] ? 0 : has[2] ? 2 : has[1] ? 1 : 0);
 
 /**
  * Babylon draws every caster into every cascade. This keeps, for each cascade, only the casters whose bounds touch
@@ -30,8 +24,6 @@ export function cullCascades(shadows: CascadedShadowGenerator): void {
       const o = list[i] as AbstractMesh;
       if (!o.isEnabled()) continue;
       if (casterLayers.get(o)?.[layer] === false) continue;
-      const lv = casterLevel.get(o);
-      if (lv && pick(lv.has, WANT[layer]) !== lv.level) continue;
       const p = pieces.get(o);
       if (p) {
         if (p.pick()) out.push(o);

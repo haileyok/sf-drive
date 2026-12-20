@@ -1,5 +1,4 @@
 import type { Material } from "@babylonjs/core/Materials/material";
-import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { toMesh } from "../core/meshes";
@@ -27,7 +26,6 @@ interface Block {
   /** parts the block will have when all is loaded */
   whole: number;
   mesh: Mesh | null;
-  caster: Mesh | null;
   /** new parts since the last build */
   stale: boolean;
   /** parts were switched on or off */
@@ -39,26 +37,19 @@ interface Block {
 
 /**
  * Far tiles drawn together, 4 x 4 of them in one mesh: a thousand meshes cost the processor more than their triangles cost the card. Which
- * tiles of a block show is a matter of its index list, so one of them can give way to its finer form at any time. A second mesh with the
- * positions of all of them casts the shadows.
+ * tiles of a block show is a matter of its index list, so one of them can give way to its finer form at any time.
  */
 export class Blocks {
   private readonly blocks = new Map<string, Block>();
   private frame = 0;
-  /** The casters have positions only, too little for the material of the others. */
-  private readonly dark: StandardMaterial;
 
   /** `tiles`: how many tiles a block at (bi, bj) has. */
-  constructor(private readonly scene: Scene, private readonly label: string, private readonly material: Material, private readonly tile: number, private readonly tiles: (bi: number, bj: number) => number,
-    private readonly onCaster: ((m: Mesh) => void) | null, private readonly onMesh: (m: Mesh) => void = () => {}) {
-    this.dark = new StandardMaterial(`${label} casters`, scene);
-    this.dark.backFaceCulling = material.backFaceCulling;
-  }
+  constructor(private readonly scene: Scene, private readonly label: string, private readonly material: Material, private readonly tile: number, private readonly tiles: (bi: number, bj: number) => number) {}
 
   private block(i: number, j: number, name: string): Block {
     const bi = Math.floor(i / SIDE), bj = Math.floor(j / SIDE), key = `${name} ${bi} ${bj}`;
     let b = this.blocks.get(key);
-    if (!b) this.blocks.set(key, (b = { key, name, x: bi * SIDE * this.tile, z: bj * SIDE * this.tile, parts: new Map(), whole: this.tiles(bi, bj), mesh: null, caster: null, stale: false, moved: false, done: false, since: 0 }));
+    if (!b) this.blocks.set(key, (b = { key, name, x: bi * SIDE * this.tile, z: bj * SIDE * this.tile, parts: new Map(), whole: this.tiles(bi, bj), mesh: null, stale: false, moved: false, done: false, since: 0 }));
     return b;
   }
 
@@ -115,25 +106,13 @@ export class Blocks {
     const index = new Uint32Array(m);
     let o = 0;
     for (const p of parts) for (let i = 0; i < p.index.length; i++) index[o++] = p.index[i] + p.at;
-    const place = (mesh: Mesh) => {
-      mesh.position.set(b.x, 0, b.z);
-      mesh.freezeWorldMatrix();
-      mesh.material = this.material;
-      return mesh;
-    };
     b.mesh?.dispose(false, false);
     // always 32 bits wide: the list grows and shrinks
-    b.mesh = place(toMesh(`${this.label} ${b.key}`, { name: b.name, material: b.name, vertexCount: n, index, attributes }, this.scene, {}, true));
+    b.mesh = toMesh(`${this.label} ${b.key}`, { name: b.name, material: b.name, vertexCount: n, index, attributes }, this.scene, {}, true);
+    b.mesh.position.set(b.x, 0, b.z);
+    b.mesh.freezeWorldMatrix();
+    b.mesh.material = this.material;
     b.mesh.receiveShadows = true;
-    this.onMesh(b.mesh);
-    if (this.onCaster) {
-      b.caster?.dispose(false, false);
-      b.caster = place(toMesh(`${this.label} caster ${b.key}`, { name: b.name, material: "shadow", vertexCount: n, index, attributes: { position: attributes.position } }, this.scene));
-      b.caster.material = this.dark;
-      b.caster.layerMask = 0;
-      inPieces(b.caster, this.table(parts));
-      this.onCaster(b.caster);
-    }
     if (b.done) for (const p of parts) p.data = null;
     this.select(b);
   }
