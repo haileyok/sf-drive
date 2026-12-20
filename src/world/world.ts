@@ -5,7 +5,9 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { I0, I1, inside, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
+import { enlist } from "../core/crew";
 import { toMesh } from "../core/meshes";
+import { GROUND } from "../props-dev/streetMirror";
 import { inPieces } from "../core/view";
 import type { MeshData } from "../core/sfm";
 import { Blocks } from "./blocks";
@@ -135,14 +137,15 @@ export class World {
     };
   }
 
-  private place(t: Tile, d: MeshData, material: Material | null): Mesh {
+  private place(t: Tile, d: MeshData, material: Material | null, shaded = true): Mesh {
     const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
     m.position.set(t.i * TILE, 0, t.j * TILE);
     m.freezeWorldMatrix();
     m.material = material;
-    m.receiveShadows = true;
+    m.receiveShadows = shaded;
     m.setEnabled(false);
     inPieces(m, d.pieces);
+    if (material && material !== this.mats.water) enlist(material === this.mats.ground ? "ground" : material.name, m, { mirror: material === this.mats.ground ? GROUND : 0 });
     return m;
   }
 
@@ -187,11 +190,7 @@ export class World {
         if (this.mats.wires && t.wires.state === "none")
           void this.load(t, t.wires, async () => {
             const d = await this.pool.request({ type: "sfm", url: `data/wires/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 60 : Infinity));
-            return (d ?? []).map((m) => {
-              const mesh = this.place(t, m, this.mats.wires);
-              mesh.receiveShadows = false;
-              return mesh;
-            });
+            return (d ?? []).map((m) => this.place(t, m, this.mats.wires, false));
           });
         if (t.wear.state === "none" && t.dist < this.wearRadius)
           void this.load(t, t.wear, async () => {
