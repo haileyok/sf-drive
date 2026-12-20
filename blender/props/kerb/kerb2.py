@@ -391,8 +391,11 @@ def bus_shelter(m, v):
             for z in (.70, 1.96):
                 for x in (x0 - .008, x1 + .008):
                     m.box("clip", "steel", (x, yb, z), (.020, .012, .028), .002)
-            for z in np.arange(1.02, 1.24, .05):  # etched bands
-                m.box("etch", "white", (c, yb - .0048, z), (w_ * .98, .0003, .012), .0001, (.75, .78, .78))
+            q = np.arange(x0 + .04, x1 - .03, .05)  # two rows of etched dots, so that nobody walks into the pane
+            for z, o in ((1.02, 0), (1.06, .025), (1.60, 0), (1.64, .025)):
+                V = np.concatenate([np.array([(x + o - .007, yb - .0048, z - .007), (x + o + .007, yb - .0048, z - .007), (x + o + .007, yb - .0048, z + .007), (x + o - .007, yb - .0048, z + .007)]) for x in q])
+                F = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * j for j in range(len(q))])
+                m.mesh("etch", None, V, F, np.tile([0, -1., 0], (len(V), 1)), col=(.42, .44, .44), sw="white")
         if i == 0:
             m.box("map", "grey", (c, yb - .022, 1.45), (.40, .012, .50), .004, grey)
             m.panel("map", "glassface", (c, yb - .0348, 1.45), .74, .94, "-y")

@@ -19,6 +19,9 @@ def look(base, about, seed, H, **t):
              masses=clip(base["masses"] * f ** 1.1, 9, 46), mass=tuple(m * f ** -.30 for m in base["mass"]), whorls=clip(base["whorls"] * f ** 1.7, 300, 3900), twigs=clip(base["twigs"] * f ** 1.5, 200, 2600),
              fill=clip(base.get("fill", 420) * f ** 1.9, 40, 1300), wood=clip(9000 * f, 4000, 9500), budget=clip(58000 * f ** 1.2, 20000, 59000), masses1=clip(2700 * f ** .9, 1100, 2900),
              limbs=base.get("limbs", 4))
+    if f > 1.3:                                                      # a very big crown would run out of triangles: longer sprays, they hang high up
+        g = min(1.6, (f / 1.3) ** .9)
+        d |= dict(leaf=base.get("leaf", 1.0) * g, size1=base.get("size1", .60) * g)
     for k, v in t.items():
         if k.startswith("x_"):
             k = k[2:]
@@ -93,9 +96,9 @@ SPECIES |= {
     "tree_ficus": dict(
         H=9.0,
         sheet=dict(source="oblong", pick=[1, 2, 3, 5], front="#34502a", contrast=.35, blotch=.10, back="#6f8650", vein="#7f9a55", young="#7f9a42", old="#a59a3c", cells=SMALL, seed=8, fruit="#8a6a3a", len=.078, wide=1.05, wave=.03, curl=.35, fold=16,
-                   alternate=True, stalk=.16, droop=.1, crowd=.13, fan=(8, 13), open=(66, 44, 6), twig=.30, shoots=(5, 8), loose=4, clump=62, rough=.55, shade=.74, shade_dist=.05, jitter=(.010, .06, .26), bark="#7c776c", green="#7d8a4a", mass=.42),
+                   alternate=True, loosen=1.8, stalk=.14, droop=.1, crowd=.11, fan=(8, 12), open=(66, 44, 6), twig=.30, shoots=(5, 8), loose=4, clump=62, rough=.55, shade=.74, shade_dist=.05, jitter=(.010, .06, .26), bark="#7c776c", green="#7d8a4a", mass=.42),
         bark=dict(src="fever_tree_bark", real=(1.36, 1.36), wide=1.3, high=1.36, size=(1024, 1024), color="#8b867c", tint=1.0, contrast=.9, sat=.35, bump=1.3),
-        R=4.1, hb=2.5, prof=[(0, .70), (.15, .94), (.40, 1.0), (.70, .85), (1, .42)], masses=44, mass=(.20, .31), mingap=.30, flat=.80, clumps=11, cflat=.70, hollow=.28, flecks=30, whorls=3900, twigs=2500, fill=1000, fillsize=.95, wood=9000, fang=(24, 50), forkzone=.32,
+        R=4.1, hb=2.5, prof=[(0, .70), (.15, .94), (.40, 1.0), (.70, .85), (1, .42)], masses=46, mass=(.25, .36), mingap=.25, flat=.80, clumps=11, cflat=.72, hollow=.24, flecks=34, whorls=3900, twigs=2500, fill=1100, fillsize=.95, wood=9000, fang=(24, 50), forkzone=.32,
         fork=2.1, r0=.235, limbs=6, lumps=(.075, .026), knots=4, roots=9, flare=.62, rootmax=.72, surface=.45, lwob=.05,
     ),
     # flowering cherry and pears: a vase of straight limbs from one graft, banded bark
@@ -119,10 +122,10 @@ SPECIES |= {
     # Chinese elm: long arching limbs, small leaves on hanging twigs, light comes through; mottled bark
     "tree_elm": dict(
         H=9.0,
-        sheet=dict(source="hornbeam", pick=[0, 1, 2, 3, 4, 5], front="#50703a", contrast=.55, blotch=.10, back="#87996a", vein="#94a566", young="#84a04a", old="#ac9440", cells=SMALL, seed=16, fruit="#9a8a55", len=.052, wide=1.0, wave=.04, curl=.35, fold=12,
-                   alternate=True, stalk=.08, crowd=.24, fan=(12, 18), open=(60, 48, 8), twig=.42, shoots=(5, 8), loose=6, clump=52, rough=.9, shade=.62, shade_dist=.045, jitter=(.012, .08, .25), bark="#75664f", green="#8a8a52", mass=.46),
+        sheet=dict(source="hornbeam", pick=[0, 1, 2, 3, 4, 5], front="#50703a", contrast=.55, blotch=.10, back="#87996a", vein="#94a566", young="#84a04a", old="#ac9440", cells=SMALL, seed=16, fruit="#9a8a55", len=.058, wide=1.0, wave=.04, curl=.35, fold=12,
+                   alternate=True, stalk=.08, crowd=.10, fan=(16, 24), open=(60, 48, 8), twig=.36, shoots=(6, 9), loose=4, clump=72, rough=.9, shade=.62, shade_dist=.045, jitter=(.012, .08, .25), bark="#75664f", green="#8a8a52", mass=.46),
         bark=dict(src="japanese_zelkova_bark", real=(1.0, 1.0), wide=.9, high=1.0, size=(1024, 1024), color="#8a7a68", tint=.7, contrast=1.05, sat=.9, bump=1.2),
-        R=4.1, hb=2.7, prof=[(0, .55), (.20, .86), (.52, 1.0), (.80, .88), (1, .50)], masses=30, mass=(.20, .34), mingap=.48, flat=.58, clumps=9, cflat=.52, flecks=34, whorls=3500, twigs=2100, fill=130, wood=9800, fang=(22, 40), forkzone=.25, rise=.75,
+        R=4.1, hb=2.7, prof=[(0, .55), (.20, .86), (.52, 1.0), (.80, .88), (1, .50)], masses=46, mass=(.24, .36), mingap=.30, flat=.66, clumps=11, cflat=.60, flecks=34, whorls=4000, twigs=2500, fill=700, wood=9000, fang=(22, 40), forkzone=.25, rise=.75,
         fork=2.2, r0=.165, limbs=4, lumps=(.04, .022), knots=4, roots=6, flare=.36, lwob=.05, trop=-.10, hang=.45, rtip=.0028,
     ),
     # Brisbane box: upright oval, big glossy leaves crowded at the shoot ends, smooth salmon bark
@@ -225,13 +228,13 @@ _l["looks"] = looks(_l, 1011, "broad", "oval", "veteran", "pyramid", "wires", "s
                     oval=dict(fork=3.2), tall=dict(fork=4.3), stems=dict(fork=.9, limbs=3), child=dict(h=.46), topped=dict(h=.68, fork=2.6, sawn=[(3.3, 30, .07, .10, False), (3.6, 150, .06, .08, False), (3.8, 260, .065, .10, False), (3.2, 310, .05, .07, False)]))
 _f = SPECIES["tree_ficus"]
 _f["looks"] = looks(_f, 2011, "broad", "veteran", "ball", "oval", "wires", "topped", "child", "twin", "umbrella", "notched", "wall", "tall", "sick", "gap", "lean", "box",
-                    oval=dict(fork=2.3, x_R=.62), child=dict(h=.55), notched=dict(notch=[(10, 6.0, 34, .25)]), broad=dict(sawn=[(1.6, 200, .06, .06, False)]), topped=dict(x_r0=1.3))
+                    oval=dict(fork=2.3, x_R=.62), child=dict(h=.55), notched=dict(notch=[(10, 6.0, 34, .25)]), broad=dict(masses=46, sawn=[(1.6, 200, .06, .06, False)]), topped=dict(x_r0=1.3))
 _c = SPECIES["tree_cherry"]
 _c["looks"] = looks(_c, 3011, "broad", "oval", "veteran", "child", "wires", "sick", "gap", "umbrella", "lean", "topped", "tall", "ball", "twin", "thinned",
-                    broad=dict(fork=1.6, masses=26), oval=dict(fork=1.8, x_R=.74), umbrella=dict(fork=1.35, x_R=1.2), tall=dict(fork=2.2, h=1.45), twin=dict(fork=.7), gap=dict(h=1.3), wires=dict(sawn=[(3.2, 60, .03, .05, True)]), thinned=dict(sawn=[(2.4, 70, .04, .05, True), (2.8, 200, .035, .06, True)]))
+                    broad=dict(fork=1.6, masses=26), oval=dict(fork=1.8, x_R=.74), umbrella=dict(fork=1.35, x_R=1.2), tall=dict(fork=2.5, h=1.72, x_R=.85), twin=dict(fork=.7), gap=dict(h=1.3), wires=dict(sawn=[(3.2, 60, .03, .05, True)]), thinned=dict(sawn=[(2.4, 70, .04, .05, True), (2.8, 200, .035, .06, True)]))
 _o = SPECIES["tree_olive"]
 _o["looks"] = looks(_o, 4011, "broad", "stems", "veteran", "twin", "ball", "topped", "umbrella", "child", "lean", "sick", "gap", "bush", "wires", "wall", "tall",
-                    topped=dict(fork=1.3, sawn=[(1.9, 30, .05, .10, False), (2.1, 150, .045, .08, False), (2.2, 260, .05, .10, False)]), tall=dict(fork=2.0, h=1.5), wires=dict(sawn=[(3.0, 60, .03, .05, True)]), gap=dict(sawn=[(2.4, 330, .07, .2, False)]), veteran=dict(sawn=[(1.1, 120, .07, .06, False), (1.9, 290, .05, .05, False)]))
+                    topped=dict(fork=1.3, sawn=[(1.9, 30, .05, .10, False), (2.1, 150, .045, .08, False), (2.2, 260, .05, .10, False)]), tall=dict(fork=2.3, h=1.78, x_R=.88), wires=dict(sawn=[(3.0, 60, .03, .05, True)]), gap=dict(sawn=[(2.4, 330, .07, .2, False)]), veteran=dict(sawn=[(1.1, 120, .07, .06, False), (1.9, 290, .05, .05, False)]))
 _e = SPECIES["tree_elm"]
 _e["looks"] = looks(_e, 5011, "broad", "umbrella", "oval", "veteran", "sick", "child", "twin", "wires", "tall", "lean", "gap", "stems", "notched", "wall", "thinned",
                     umbrella=dict(fork=1.9, h=.72), oval=dict(fork=2.6, x_R=.72), child=dict(h=.5), notched=dict(notch=[(10, 6.2, 34, .25)]), stems=dict(limbs=3), tall=dict(fork=3.2, h=1.5), wires=dict(sawn=[(4.6, 60, .035, .05, True)]))
@@ -265,20 +268,23 @@ _n["looks"] = looks(_n, 10011, "oval", "broad", "pyramid", "veteran", "sick", "c
                     oval=dict(fork=5.0, x_R=.9, x_r0=.85), broad=dict(yellow=.95), pyramid=dict(fork=5.6), veteran=dict(x_fork=.7), child=dict(fork=2.6), tall=dict(fork=6.8, h=1.45, x_R=.8, yellow=.5), twin=dict(yellow=.95), wires=dict(fork=2.8), notched=dict(notch=[(10, 6.0, 30, .25)], fork=3.0), topped=dict(fork=3.0))
 _q = SPECIES["tree_plum"]
 _q["looks"] = looks(_q, 11011, "broad", "oval", "veteran", "ball", "child", "wires", "sick", "gap", "umbrella", "lean", "topped", "tall", "twin", "thinned",
-                    broad=dict(fork=1.5), oval=dict(fork=1.75), umbrella=dict(fork=1.3), tall=dict(fork=2.0, h=1.4), twin=dict(fork=.7), gap=dict(h=1.3), topped=dict(fork=1.4))
+                    broad=dict(fork=1.5), oval=dict(fork=1.75), umbrella=dict(fork=1.3), tall=dict(fork=2.3, h=1.7, x_R=.85), twin=dict(fork=.7), gap=dict(h=1.3), topped=dict(fork=1.4))
 _PARK = dict(sawn=[], shoots=.05)                                    # nobody prunes for trucks in a park
+# (city trees of these three are 6 to 32 m tall: looks reach from .4 to 2 times the usual height)
 _x = SPECIES["tree_cypress"]
-_x["looks"] = looks(_x, 12011, "broad", "umbrella", "lean", "veteran", "pyramid", "tall", "gap", "twin", "sick", "stems", "oval", "child",
-                    broad=dict(x_R=1.1, sawn=[]), umbrella=dict(x_R=1.35, h=.80, flat=.36, fork=2.6), lean=dict(lean=(3.4, .5), trunk=(.42, .08), x_R=1.1, h=.78), veteran=dict(h=1.3, sawn=[(2.2, 120, .13, .15, False), (3.6, 290, .10, .12, False)]),
-                    pyramid=dict(h=.78, fork=7.0, limbs=12, forkzone=.75, x_R=.72, flat=.6), tall=dict(fork=6.0, h=1.5), gap=dict(h=1.2, sawn=[(3.9, 330, .16, .5, False)]), oval=dict(fork=5.0, h=.9), child=dict(h=.42, fork=2.0, hb=.8), stems=dict(limbs=5, h=.9))
+_x["looks"] = looks(_x, 12011, "broad", "umbrella", "lean", "veteran", "pyramid", "tall", "gap", "twin", "sick", "stems", "oval", "child", "bush", "thinned",
+                    broad=dict(h=1.2, x_R=1.05, sawn=[]), umbrella=dict(x_R=1.3, h=.95, flat=.36, fork=2.6), lean=dict(lean=(3.4, .5), trunk=(.42, .08), x_R=1.1, h=.85), veteran=dict(h=1.75, x_R=.95, x_r0=.85, sawn=[(2.2, 120, .13, .15, False), (3.6, 290, .10, .12, False)]),
+                    pyramid=dict(h=.72, fork=7.0, limbs=12, forkzone=.75, x_R=.72, flat=.6), tall=dict(fork=9.0, hb=7.0, h=2.05, x_R=.72, x_r0=.7), gap=dict(h=1.5, x_r0=.9, sawn=[(3.9, 330, .16, .5, False)]), twin=dict(h=1.35, x_R=.92, x_r0=.85, fork=1.4),
+                    sick=dict(h=1.3, x_r0=.85), oval=dict(fork=5.0, h=1.0, x_R=.8), child=dict(h=.42, fork=2.0, hb=.8), stems=dict(limbs=5, h=1.05), bush=dict(h=.56), thinned=dict(h=1.6, x_R=.9, x_r0=.8, fork=5.5, hb=6.5, flat=.36))
 _z = SPECIES["tree_pine"]
-_z["looks"] = looks(_z, 13011, "broad", "pyramid", "lean", "veteran", "tall", "gap", "sick", "child", "umbrella", "oval", "twin", "stems",
-                    broad=_PARK, pyramid=dict(h=.72, fork=8.2, limbs=14, forkzone=.8, x_R=.85), lean=dict(lean=(2.6, .4), trunk=(.24, .05), fork=6.0), veteran=dict(h=1.35, sawn=[(3.2, 120, .10, .12, False), (4.6, 290, .08, .10, False)], fork=8.0), tall=dict(h=1.5, fork=13.0, hb=8.5),
-                    gap=dict(h=1.2, fork=9.0, sawn=[(6.4, 330, .10, .5, False)]), child=dict(h=.36, fork=3.6, hb=.9, limbs=8, forkzone=.8), umbrella=dict(h=.8, fork=6.0, hb=6.0, x_R=1.3, flat=.45), oval=dict(fork=8.5, forkzone=.6), twin=dict(fork=2.2), stems=dict(h=.8, fork=2.0))
+_z["looks"] = looks(_z, 13011, "broad", "pyramid", "lean", "veteran", "tall", "gap", "sick", "child", "umbrella", "oval", "twin", "stems", "thinned",
+                    broad=_PARK, pyramid=dict(h=.66, fork=8.2, limbs=14, forkzone=.8, x_R=.85), lean=dict(lean=(2.6, .4), trunk=(.24, .05), fork=6.0), veteran=dict(h=1.55, x_R=.95, sawn=[(3.2, 120, .10, .12, False), (4.6, 290, .08, .10, False)], fork=9.0), tall=dict(h=2.0, fork=20.0, hb=13.0, limbs=12, x_R=.72, x_r0=.75),
+                    gap=dict(h=1.25, fork=9.0, sawn=[(6.4, 330, .10, .5, False)]), child=dict(h=.42, fork=3.9, hb=1.1, limbs=8, forkzone=.8), umbrella=dict(h=.85, fork=6.0, hb=6.0, x_R=1.3, flat=.45), oval=dict(fork=8.5, forkzone=.6), twin=dict(fork=2.2), stems=dict(h=.75, fork=2.0),
+                    thinned=dict(h=1.8, fork=17.0, hb=12.0, limbs=9, x_R=.85, x_r0=.8, flat=.45))
 _u = SPECIES["tree_eucalyptus"]
-_u["looks"] = looks(_u, 14011, "broad", "tall", "lean", "veteran", "gap", "sick", "child", "twin", "oval", "stems", "umbrella", "topped",
-                    broad=_PARK, tall=dict(h=1.45, fork=9.0, hb=10.0), lean=dict(lean=(2.4, .4), trunk=(.20, .05), h=.9), veteran=dict(h=1.3, sawn=[(3.6, 120, .13, .15, False), (6.0, 290, .10, .4, False)]), gap=dict(h=1.2, sawn=[(6.8, 330, .15, .6, False)]), child=dict(h=.42, fork=3.4, hb=2.4),
-                    twin=dict(fork=2.0), oval=dict(fork=7.5, x_R=.72), stems=dict(h=.8, fork=1.2), umbrella=dict(h=.8, fork=5.0, x_R=1.3), topped=dict(h=.62, fork=5.0, sawn=[(5.6, 30, .11, .2, False), (6.0, 150, .10, .2, False)]))
+_u["looks"] = looks(_u, 14011, "broad", "tall", "lean", "veteran", "gap", "sick", "child", "twin", "oval", "stems", "umbrella", "topped", "bush",
+                    broad=_PARK, tall=dict(h=1.75, fork=12.0, hb=14.0, x_r0=.8, x_R=.85), lean=dict(lean=(2.4, .4), trunk=(.20, .05), h=.9), veteran=dict(h=1.4, x_R=1.0, sawn=[(3.6, 120, .13, .15, False), (6.0, 290, .10, .4, False)]), gap=dict(h=1.25, sawn=[(6.8, 330, .15, .6, False)]), child=dict(h=.46, fork=3.4, hb=2.4),
+                    twin=dict(fork=2.0), oval=dict(fork=7.5, x_R=.72), stems=dict(h=.8, fork=1.2), umbrella=dict(h=.8, fork=5.0, x_R=1.3), topped=dict(h=.62, fork=5.0, sawn=[(5.6, 30, .11, .2, False), (6.0, 150, .10, .2, False)]), bush=dict(h=.55, hb=1.6, fork=1.2))
 _r = SPECIES["tree_redwood"]
 _cone = lambda about, H, **t: (about, H, t)
 _r["looks"] = [look(_r, about, 15011 + 12 * i, H, **{"fork": .93 * H, "hb": 2.2, **t}) for i, (about, H, t) in enumerate([

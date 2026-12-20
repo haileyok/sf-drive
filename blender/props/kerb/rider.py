@@ -1,4 +1,5 @@
 """People on bicycles for the traffic: python rider.py <folder> [v ...]  writes cyclist.v<n>.l<k>.npz and cyclist.v<n>.wheel.l<k>.npz
+python rider.py <folder> --export <public/assets/props>  puts them into the game: cyclist.v<n> with `wheels` (each hub twice, as cars have four) and `radius`, like car.v<n>
 Built in the bicycle's frame (front +x) and turned at the end (front -Y). The wheels are a kind of their own, so that they can turn; the legs rest on the pedals."""
 import json, sys
 from pathlib import Path
@@ -223,7 +224,30 @@ def turned(m, x0):
         m.out[i] = (*q[:2], v, q[3], n, *q[5:])
 
 
+def export(src, out):
+    import glb
+    from kerb_export import MATERIALS, part
+    kinds = {}
+    for i in range(len(LOOKS)):
+        n, J = f"cyclist.v{i}", json.loads((src / f"cyclist.v{i}.json").read_text())
+        body = [(f"{n}.l{k}", part(src / f"{n}.l{k}.npz")) for k in (0, 1, 2)]
+        wh = [(f"{n}.wheel.l{k}", part(src / f"{n}.wheel.l{k}.npz")) for k in (0, 1)]
+        size, gz = glb.write(out / f"{n}.glb", body + wh)
+        kinds[n] = glb.entry(f"{n}.glb", body, wheels=[[round(x, 4) for x in h] for h in J["hubs"]], radius=J["radius"])
+        e, R = kinds[n], J["radius"]  # the size with its wheels
+        for q, f in (("max", max), ("min", min)):
+            e[q][2] = round(f(e[q][2], f(h[2] for h in J["hubs"]) + (R if f is max else -R)), 4)
+        e["min"][1] = 0
+        e["size"] = [round(b - a, 3) for a, b in zip(e["min"], e["max"])]
+        kinds[n + ".wheel"] = glb.entry(f"{n}.glb", wh)
+        print(n, [l["tris"] for l in kinds[n]["lods"]], kinds[n]["size"], f"{size / 1e6:.2f} MB")
+    slots = {s for e in kinds.values() for l in e["lods"] for s in l["slots"]}
+    glb.publish(out, "cyclists", kinds, None, {m: MATERIALS[m] for m in slots})
+
+
 if __name__ == "__main__":
+    if "--export" in sys.argv:
+        sys.exit(export(Path(sys.argv[1]), Path(sys.argv[3])))
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     for i, k in enumerate(LOOKS):
         if len(sys.argv) > 2 and str(i) not in sys.argv[2:]:

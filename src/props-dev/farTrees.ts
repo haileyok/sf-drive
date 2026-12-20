@@ -1,0 +1,330 @@
+// Trees far away: one picture per tree, turned to the camera. Made by blender/props/trees_far.py, which says what the two textures hold.
+//
+// Eight views per look. A pixel looks up the nearest two of them (one or the other by dither), and follows the depth in the picture to where its
+// ray meets the crown, so that the views agree and going round a tree shows no steps. The sun's way through the crown is worked out for every pixel
+// from the crown's size, in place of the shadow that a near tree throws on itself. All looks of a kind are one draw.
+// Shadows of far trees come from one blob per tree, all kinds in one draw.
+import "@babylonjs/core/Meshes/thinInstanceMesh";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
+import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { CreateIcoSphere } from "@babylonjs/core/Meshes/Builders/icoSphereBuilder";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
+import type { Scene } from "@babylonjs/core/scene";
+import { casterLayers } from "../core/shadowCull";
+import type { Manifest } from "./loader";
+import { FRAME_ORDER, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
+
+const LOOKS = 20;
+/** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
+export const farLight = [2.2, 0.03, 1.35, 0.6];
+/** sky mirrored in the leaves, light that comes through them, how much single leaves differ in brightness, how much they fray the outline */
+export const farLeaves = [0.5, 0.85, 0.65, 0.25];
+/** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
+type Far = number[];
+
+class FarPlugin extends MaterialPluginBase {
+  constructor(material: PBRMaterial, private readonly map: Texture, private readonly looks: number[], private readonly cell: number[], private readonly tone: number[]) {
+    super(material, "TreeFar", 180, { TREE_FAR: false });
+    this.registerForExtraEvents = true;                        // or hardBindForSubMesh is never called
+    this._enable(true);
+  }
+  override getClassName() { return "FarPlugin"; }
+  override prepareDefines(d: MaterialDefines) { d.TREE_FAR = true; }
+  override getAttributes(a: string[]) { a.push("farLook"); }
+  override getSamplers(s: string[]) { s.push("farMap"); }
+  override getActiveTextures(t: BaseTexture[]) { t.push(this.map); }
+  override hasTexture(t: BaseTexture) { return t === this.map; }
+  override isReadyForSubMesh() { return this.map.isReady(); }
+  override getUniforms() {
+    const u = "uniform vec4 farData[FAR_ROWS]; uniform vec4 farCell; uniform vec4 farTime; uniform vec4 farLight; uniform vec4 farLeaves; uniform vec4 farTone; uniform vec4 treeWind;".replace("FAR_ROWS", String(LOOKS * 3));
+    return {
+      ubo: [{ name: "farData", size: 4, type: "vec4", arraySize: LOOKS * 3 }, { name: "farCell", size: 4, type: "vec4" }, { name: "farTime", size: 4, type: "vec4" }, { name: "farLight", size: 4, type: "vec4" }, { name: "farLeaves", size: 4, type: "vec4" }, { name: "farTone", size: 4, type: "vec4" }, { name: "treeWind", size: 4, type: "vec4" }],
+      vertex: u, fragment: u, externalUniforms: ["treeBand"],
+    };
+  }
+  override bindForSubMesh(u: UniformBuffer, scene: Scene, engine: AbstractEngine) {
+    u.updateArray("farData", this.looks);
+    u.updateFloat4("farCell", this.cell[0], this.cell[1], this.cell[2], this.cell[3]);
+    u.updateFloat4("farTime", FRAME_ORDER[scene.getFrameId() % 16], engine.getRenderWidth(true), engine.getRenderHeight(true), wind.motion ? 1 : 0);
+    u.updateFloat4("farTone", this.tone[0], this.tone[1], this.tone[2], 0);
+    u.updateFloat4("farLight", farLight[0], farLight[1], farLight[2], farLight[3]);
+    u.updateFloat4("farLeaves", farLeaves[0], farLeaves[1], farLeaves[2], farLeaves[3]);
+    u.updateFloat4("treeWind", wind.x, wind.z, 0, wind.time);
+    u.setTexture("farMap", this.map);
+  }
+  override hardBindForSubMesh(_u: UniformBuffer, _s: Scene, _e: AbstractEngine, sub: SubMesh) {
+    sub.effect?.setFloat4("treeBand", -2, -1, 1e8, 2e8); // the vertex shader knows the limit from the height
+  }
+  override getCustomCode(shader: string): Record<string, string> | null {
+    if (shader === "vertex") return {
+      CUSTOM_VERTEX_DEFINITIONS: `
+attribute float farLook;
+${TREE_GLSL.vertex}
+varying vec2 vFarPos;                                         // metres in the look's own size: to the right, up
+varying vec4 vFarTo;                                          // azimuth of the camera, slope up to it, row, scale
+varying float vFarSeed;
+varying vec2 vFarTurn;                                        // cosine and sine of the heading
+mat4 farM;`,
+      CUSTOM_VERTEX_UPDATE_POSITION: `
+#ifdef INSTANCES
+farM = mat4(world0, world1, world2, world3);
+#else
+farM = world;
+#endif
+{
+  int n = int(farLook + 0.5) * 3;
+  vec4 A = farData[n], B = farData[n + 1];                    // half, hw, z0, z1 | crown x y z, half axis across
+  float s = length(farM[0].xyz);
+  vec3 eye = vEyePosition.xyz - farM[3].xyz;
+  vec2 d = vec2(dot(eye, farM[0].xyz), dot(eye, farM[2].xyz)) / s;
+  float a = atan(-d.x, d.y), up = clamp(eye.y / max(length(d), 1.0), -0.8, 0.8);
+  vec2 h = vec2(positionUpdated.x * A.y, mix(A.z - abs(up) * A.y, A.w + abs(up) * A.y, positionUpdated.y)); // seen from above or below, front and back reach further
+  vFarPos = h;
+  vFarTo = vec4(a, up, farLook, s);
+  vFarTurn = farM[0].xz / s * vec2(1.0, -1.0);
+  float sway = 0.55 + 0.45 * sin(treeWind.w * 1.1 + dot(farM[3].xz, vec2(0.13, 0.17)));
+  float bend = clamp(h.y / A.w, 0.0, 1.0);                    // same breeze as near by
+  positionUpdated = vec3(-cos(a) * h.x, h.y, -sin(a) * h.x);
+  positionUpdated += vec3(dot(vec3(treeWind.x, 0.0, treeWind.y), farM[0].xyz), 0.0, dot(vec3(treeWind.x, 0.0, treeWind.y), farM[2].xyz)) / (s * s) * sway * bend * bend;
+  float f0 = farData[n + 2].y, f1 = farData[n + 2].z;         // the limit of LOD1
+  vTreeFade = vec2(clamp((length(eye) - f0) / (f1 - f0), 0.0, 1.0), 0.0);
+  vTreeTint = treeTint(farM);
+  vFarSeed = fract(dot(farM[3].xz, vec2(0.371, 0.713)));
+}`,
+    };
+    if (shader === "fragment") return {
+      CUSTOM_FRAGMENT_DEFINITIONS: `
+uniform sampler2D farMap;
+varying vec2 vFarPos; varying vec4 vFarTo; varying vec2 vFarTurn; varying float vFarSeed;
+#define treeFrame farTime.x
+${TREE_GLSL.fragment}
+#undef treeFrame
+${TREE_MOTION_GLSL}
+vec3 farN = vec3(0.0, 1.0, 0.0);                              // normal in the world
+float farOpen = 1.0, farSun = 1.0, farLeaf = 1.0, farGrain = 0.0;
+/** The pictures are too small for single leaves: leaves and twigs of 11 and 24 cm by chance, -1 to 1, gone where a pixel is larger than they are. */
+float leafGrain(vec2 p, float seed, float px) {
+  vec2 q = p + 0.035 * sin(p.yx * vec2(31.0, 27.0) + seed * 40.0);
+  vec2 a = floor(q * 9.0), b = floor(vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 4.2);
+  float h = fract(sin(dot(a, vec2(12.9898, 78.233)) + seed * 91.0) * 43758.5453), g = fract(sin(dot(b, vec2(39.346, 11.135)) + seed * 57.0) * 24634.6345);
+  return (h * 2.0 - 1.0) * 0.65 * smoothstep(0.16, 0.06, px) + (g * 2.0 - 1.0) * 0.55 * smoothstep(0.40, 0.14, px);
+}
+vec3 farAt = vec3(0.0), farThrough = vec3(1.0);`,
+      CUSTOM_FRAGMENT_MAIN_BEGIN: `
+int farI = int(vFarTo.z + 0.5) * 3;
+vec4 farA = farData[farI], farB = farData[farI + 1], farC = farData[farI + 2];
+vec2 farUV, farDx, farDy; vec4 farT;
+float farD, farK;
+{
+  float turn = vFarTo.x / 0.78539816 + 8.0, k = floor(turn), w = clamp((turn - k - 0.5) * 1.5 + 0.5, 0.0, 1.0);
+  if (fadeNoise(gl_FragCoord.xy + 47.0, farTime.x) < w) k += 1.0;
+  farK = k * 0.78539816;
+  float da = (turn - k) * 0.78539816, c = cos(da), s = sin(da), t = s / c;
+  vec2 per = vec2(1.0 / (16.0 * farA.x), -farCell.x / (2.0 * farA.x * farCell.w));      // texture units per metre
+  float top = farA.z + 2.0 * farA.x * farCell.y / farCell.x;                            // height of the cell's upper edge
+  float col = (mod(k, 8.0) + 0.5) / 8.0, row = farI > 0 ? float(farI / 3) * farCell.y / farCell.w : 0.0;
+  farDx = dFdx(vFarPos) * per; farDy = dFdy(vFarPos) * per;
+  treeDissolve();
+  farD = 0.0;
+  vec2 q = vFarPos;
+  for (int i = 0; i < 3; i++) {
+    q = vec2(vFarPos.x * c + (farD + vFarPos.x * s) * t, vFarPos.y + (farD + vFarPos.x * s) / c * vFarTo.y);
+    if (abs(q.x) >= farA.x * 0.99 || q.y >= top - 0.02 || q.y < farA.z) discard;
+    farUV = vec2(col + q.x * per.x, row + (q.y - top) * per.y);
+    if (i == 2) break;
+    farD = (textureGrad(farMap, farUV, farDx, farDy).a * 2.0 - 1.0) * farA.x;
+  }
+  farT = textureGrad(farMap, farUV, farDx, farDy);
+  farOpen = farT.b;
+  farGrain = leafGrain(q, vFarSeed + farK, length(fwidth(vFarPos)) * vFarTo.w * 0.7);
+  farD = (farT.a * 2.0 - 1.0) * farA.x;
+  float ck = cos(farK), sk = sin(farK);
+  vec3 R = vec3(-ck, 0.0, -sk), T = vec3(-sk, 0.0, ck);
+  vec2 n2 = farT.rg * 2.0 - 1.0;
+  vec3 nl = R * n2.x + vec3(0.0, n2.y, 0.0) + T * sqrt(max(0.02, 1.0 - dot(n2, n2)));
+  farN = normalize(vec3(nl.x * vFarTurn.x + nl.z * vFarTurn.y, nl.y, -nl.x * vFarTurn.y + nl.z * vFarTurn.x));
+  farAt = R * q.x + vec3(0.0, q.y, 0.0) + T * farD;            // the place in the tree
+  // how much crown the sun crosses on its way to this leaf
+  #ifdef LIGHT0
+  vec3 L = -normalize(light0.vLightData.xyz);
+  vec3 S = vec3(L.x * vFarTurn.x - L.z * vFarTurn.y, L.y, L.x * vFarTurn.y + L.z * vFarTurn.x);
+  vec3 r = vec3(farB.w, farC.x, farB.w), P = (farAt - farB.xyz) / r;
+  P *= min(1.0, 0.97 / max(length(P), 1e-3));
+  S /= r;
+  float a2 = dot(S, S), b = dot(P, S), way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
+  farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
+  #endif
+}`,
+      // Shadows of houses reach far trees, but a tree must not stand in the shade of its own blob: look from a point on the sunny side of it (sunShadow.ts).
+      "!lightMatrix0\\[index0\\], vPositionW, sf_normal": "lightMatrix0[index0], vPositionW - normalize(light0.vLightData.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(light0.vLightData.xyz)",
+      "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),ALPHATESTVALUE,0.3,farTime.x);",
+      CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
+farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
+surfaceAlbedo *= mix(vec3(1.0), vTreeTint * twigTint(farAt, vFarSeed) * crownTint(farOpen) * (1.0 + farGrain * farLeaves.z), farLeaf);
+farThrough = surfaceAlbedo;
+surfaceAlbedo *= mix(vec3(1.0), farTone.rgb, farLeaf);`,
+      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*farLeaf*farLeaves.y;",
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = farN;",
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+#ifdef SS_TRANSLUCENCY
+finalDiffuse += diffuseTransmissionBase * (farThrough - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
+#endif
+float shade = crownShade(farOpen);
+finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
+#ifdef REFLECTION
+finalIrradiance *= shade * farLight.w;
+finalRadianceScaled *= shade * mix(0.3, farLeaves.x * max(0.0, 1.0 + 1.6 * farGrain), farLeaf);
+#endif
+#ifdef SPECULARTERM
+finalSpecularScaled *= 0.2 * farSun;
+#endif`,
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
+if (farTime.w > 0.5) finalColor.a = packMotion(vec2(0.0), finalColor.a, vec2(0.5, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + farTime.x) * 43758.5453)));`,
+    };
+    return null;
+  }
+}
+
+interface List { mesh: Mesh; matrix: Float32Array; look: Float32Array | null; n: number; held: number }
+
+function put(l: List, m: ArrayLike<number>, look: number): void {
+  if (l.n * 16 >= l.matrix.length) {
+    const g = new Float32Array(l.matrix.length * 2);
+    g.set(l.matrix);
+    l.matrix = g;
+    if (l.look) { const h = new Float32Array(l.look.length * 2); h.set(l.look); l.look = h; }
+  }
+  l.matrix.set(m, l.n * 16);
+  if (l.look) l.look[l.n] = look;
+  l.n++;
+}
+
+export class FarTrees {
+  private readonly kinds = new Map<string, List | null>();
+  private readonly blobs: List;
+  private readonly blob = new Float32Array(16);
+
+  constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest, private readonly shadows: CascadedShadowGenerator | null) {
+    const mesh = CreateIcoSphere("far tree shadows", { radius: 0.92, subdivisions: 2, flat: false }, scene);
+    const mat = new StandardMaterial("far tree shadows", scene); // only for the shadow maps: draws nothing itself
+    mat.disableColorWrite = true;
+    mat.disableDepthWrite = true;
+    mat.disableLighting = true;
+    mesh.material = mat;
+    this.blobs = this.list(mesh, false);
+    mesh.alwaysSelectAsActiveMesh = false;
+    mesh.isInFrustum = () => false; // not in the picture
+    this.shadows?.addShadowCaster(mesh, false);
+    casterLayers.set(mesh, [false, false, true, true]); // far trees stand beyond 115 m; the finer maps end before that
+  }
+
+  private list(mesh: Mesh, look: boolean): List {
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.doNotSyncBoundingInfo = true;
+    mesh.setBoundingInfo(new BoundingInfo(new Vector3(-4000, -100, -4000), new Vector3(4000, 400, 4000)));
+    mesh.setEnabled(false);
+    return { mesh, matrix: new Float32Array(16 * 64), look: look ? new Float32Array(64) : null, n: 0, held: 0 };
+  }
+
+  /** Does this look have far pictures? Then its LOD1 ends at TREE_LODS.far(height). */
+  has(key: string): boolean {
+    return !!this.manifest().kinds[key]?.far;
+  }
+
+  private kind(key: string): List | null {
+    const family = this.manifest().kinds[key].family;
+    const have = this.kinds.get(family);
+    if (have !== undefined) return have;
+    const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cutoff: number; cell: number[]; tone?: number[] } | undefined;
+    if (!d?.cell) { this.kinds.set(family, null); return null; }
+    const tex = (url: string, srgb: boolean) => {
+      const t = new Texture(this.base + url, this.scene, { invertY: false });
+      t.gammaSpace = srgb;
+      t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+      t.anisotropicFilteringLevel = 4;
+      return t;
+    };
+    const m = new PBRMaterial(`impostor_${family}`, this.scene);
+    m.albedoTexture = tex(d.color, true);
+    m.albedoTexture.hasAlpha = true;
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+    m.alphaCutOff = d.cutoff;
+    m.metallic = 0;
+    m.roughness = 0.6;
+    m.backFaceCulling = false;
+    m.maxSimultaneousLights = 1; // the sun; street lamps are for what is near
+    const s = m.subSurface;
+    s.useGltfStyleTextures = true;
+    s.volumeIndexOfRefraction = 1;
+    s.minimumThickness = s.maximumThickness = 0;
+    s.useAlbedoToTintTranslucency = true;
+    s.isTranslucencyEnabled = true;
+    s.translucencyIntensity = 0.42;
+    s.tintColor.set(1.5, 1.6, 0.6);
+    const looks = new Array<number>(LOOKS * 12).fill(0);
+    for (const e of Object.values(this.manifest().kinds)) {
+      const f = e.far as Far | undefined;
+      if (e.family !== family || !f || f[0] >= LOOKS) continue;
+      const [a, b] = TREE_LODS.far(e.height as number);
+      looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
+    }
+    new FarPlugin(m, tex(d.normal, false), looks, d.cell, d.tone ?? [1, 1, 1]);
+    const mesh = new Mesh(`far ${family}`, this.scene);
+    const v = new VertexData();
+    v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];
+    v.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1];
+    v.uvs = [0, 0, 1, 0, 1, 1, 0, 1];
+    v.indices = [0, 1, 2, 0, 2, 3];
+    v.applyToMesh(mesh);
+    mesh.material = m;
+    mesh.receiveShadows = true;
+    const l = this.list(mesh, true);
+    this.kinds.set(family, l);
+    return l;
+  }
+
+  begin(): void {
+    for (const l of this.kinds.values()) if (l) l.n = 0;
+    this.blobs.n = 0;
+  }
+
+  /** `m` = the tree's matrix: upright, one scale */
+  put(key: string, m: Float32Array): void {
+    const l = this.kind(key);
+    if (!l) return;
+    const f = this.manifest().kinds[key].far as Far, [row, , , , , cx, cy, cz, rx, ry] = f, b = this.blob;
+    put(l, m, row);
+    for (let i = 0; i < 3; i++) { b[i] = m[i] * rx; b[4 + i] = m[4 + i] * ry; b[8 + i] = m[8 + i] * rx; b[12 + i] = m[12 + i] + m[i] * cx + m[4 + i] * cy + m[8 + i] * cz; }
+    b[15] = 1;
+    put(this.blobs, b, 0);
+  }
+
+  end(): void {
+    for (const l of [...this.kinds.values(), this.blobs]) {
+      if (!l) continue;
+      if (l.mesh.isEnabled(false) !== l.n > 0) l.mesh.setEnabled(l.n > 0);
+      if (!l.n) continue;
+      if (l.held !== l.matrix.length) {
+        l.mesh.thinInstanceSetBuffer("matrix", l.matrix, 16, false);
+        if (l.look) l.mesh.thinInstanceSetBuffer("farLook", l.look, 1, false);
+        l.held = l.matrix.length;
+      } else {
+        l.mesh.thinInstancePartialBufferUpdate("matrix", l.matrix.subarray(0, l.n * 16), 0);
+        if (l.look) l.mesh.thinInstancePartialBufferUpdate("farLook", l.look.subarray(0, l.n), 0);
+      }
+      l.mesh.thinInstanceCount = l.n;
+    }
+  }
+}

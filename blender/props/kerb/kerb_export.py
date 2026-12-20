@@ -10,7 +10,7 @@ import glb
 TEX = Path.home() / "scratch-ref/sf-drive/work/props/kerb/tex"
 T = lambda n: dict(color=f"tex/{n}_c.webp", normal=f"tex/{n}_n.webp", orm=f"tex/{n}_orm.webp")
 MATERIALS = {"kerb": T("kerb"), "steel_skin": T("steel_skin"), "steel_bits": T("steel_bits"), "lamp_glow": T("steel_bits"),
-             "kerb_glass": dict(color="#1a2223", alpha=.22, roughness=.04, mirror=True), "roof_red": dict(color="#8e1420", alpha=.72, roughness=.18, mirror=True), "kerb_ad": dict(color="tex/kerb_ad_c.webp", roughness=.22, emissive="#6a6a68", backlit=True), "flags": dict(color="tex/flags_c.webp", roughness=.85),
+             "kerb_glass": dict(color="#1a2223", alpha=.22, roughness=.04, mirror=True), "roof_red": dict(color="#8e1420", alpha=.72, roughness=.18, mirror=True), "kerb_ad": dict(color="tex/kerb_ad_c.webp", roughness=.22), "flags": dict(color="tex/flags_c.webp", roughness=.85),
              "kerb_lit": dict(color="tex/kerb_c.webp", roughness=.4, emissive="#8a8a86")}
 HEAVY = 40000
 

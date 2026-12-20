@@ -3,31 +3,38 @@ scans (trees_scan.py).
 
   blender -b -P blender/props/trees.py -- --kinds tree_pittosporum [--looks 0,2] [--sheets] [--no-impostor] [--keep-leaves] [--shots 5]
 
-Writes <kind>.v<n>.glb (LOD0 of one look), <kind>.far.glb (LOD1 and LOD2 of all looks), tex/<slot>_{c,n,orm}.webp, and the entries, `looks` and
-`materials` of the manifest. With --looks only those looks are grown and written to the scratch folder, for trying things out.
+In parts, so that growing (minutes, no graphics card) doesn't hold up others: --phase sheet (leaf atlas and bark), --phase grow [--looks 0,1,2,3]
+(skeletons and leaves, into `grown`), --phase render (impostors, files, sheet).
+
+Writes <kind>.v<n>.glb (LOD0 of one look), <kind>.far.glb (LOD1 of all looks), tex/<slot>_{c,n,orm}.webp and <kind>.json (its part of the manifest)
+to WORK/props/trees/stage; trees_publish.py brings them into the game. With --looks only those looks are grown, into the folder `try`.
 """
-import fcntl
 import json
 import math
-import os
+import pickle
 from pathlib import Path
 
 import bpy
 import numpy as np
 
 import kit
+import trees_far as FT
 import trees_grow as G
 import trees_kit as K
 import trees_leaves as L
 import trees_scan as S
+import trees_tone as TN
 from trees_looks_species import SPECIES
 
 
 def shared(kind, sp):
     """slot -> files and flags of the shared materials"""
     sheet = S.sheet(f"leaves_{kind}", sp["sheet"])
+    bark = S.bark(f"bark_{kind}", sp["bark"])
+    box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
+    sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, bark, sp["bark"]["wide"], sp["bark"]["high"])
     M = {f"leaves_{kind}": dict(files=sheet["files"], cutoff=sheet["cutoff"], twoSided=True, trans=sp.get("trans", dict(k=.42, tint=(1.0, 1.0, .5)))),
-         f"bark_{kind}": dict(files=S.bark(f"bark_{kind}", sp["bark"])),
+         f"bark_{kind}": dict(files=bark),
          "tree_bits": dict(files=S.bits(), cutoff=.42)}
     if any(l.get("stakes") for l in sp["looks"]):
         M["tree_stake"] = dict(files=S.stake())
@@ -120,27 +127,27 @@ def shape(prims):
     return b[1] / max(b[0], b[2])
 
 
-def publish(kind, entries, looks, M):
-    """entries, `looks` and `materials` in one step, under the lock of kit.manifest()"""
-    f = kit.OUT_PROPS / "manifest.json"
-    with open(f.with_name(".manifest.kit.lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        d = json.loads(f.read_text()) if f.exists() else {"kinds": {}}
-        d["kinds"] = {k: v for k, v in d["kinds"].items() if v.get("family") != kind}
-        d["kinds"].update({k: {"family": kind, **v} for k, v in entries.items()})
-        d["kinds"] = dict(sorted(d["kinds"].items()))
-        d.setdefault("looks", {})[kind] = looks
-        d.setdefault("materials", {}).update(M)
-        t = f.with_name(f".manifest.{os.getpid()}.tmp")
-        t.write_text(json.dumps(d, indent=1))
-        os.replace(t, f)
+def fragment(out, kind, entries, looks, M):
+    """what trees_publish.py puts into the manifest"""
+    (out / f"{kind}.json").write_text(json.dumps({"kinds": {k: {"family": kind, **v} for k, v in entries.items()}, "looks": {kind: looks}, "materials": M}, indent=1))
 
 
 def build(kind):
     import trees as T
     sp = SPECIES[kind]
-    kit.reset()
-    sheet, M = shared(kind, sp)
+    phase, store = kit.flag("phase"), T.TMP / "grown" / kind
+    if phase == "grow":
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+    else:
+        kit.reset()
+    if phase in (None, "sheet"):
+        sheet, M = shared(kind, sp)
+        store.mkdir(parents=True, exist_ok=True)
+        (store / "shared.pkl").write_bytes(pickle.dumps((sheet, M)))
+        if phase:
+            return kit.log(f"{kind}: sheet done")
+    else:
+        sheet, M = pickle.loads((store / "shared.pkl").read_bytes())
     tile = (sp["bark"]["wide"], sp["bark"]["high"])
     some = kit.flag("looks")
     ids = [int(x) for x in str(some).split(",")] if some else list(range(len(sp["looks"])))
@@ -149,17 +156,25 @@ def build(kind):
     looks = []
     for n in ids:
         lk = {**base, **sp["looks"][n]}
+        if phase == "render":
+            lk, l0, l1 = pickle.loads((store / f"v{n}.pkl").read_bytes())
+            looks.append((n, lk, l0, l1))
+            continue
         l0, l1, sk, info = G.tree(lk, lk["seed"], sheet, tile, lk.get("budget", 58000))
         l0, l1 = ({slot[k]: m for k, m in l.items() if m is not None} for l in (l0, l1))
         looks.append((n, lk, l0, l1))
         b = bounds(l0)
         kit.log(f"{kind}.v{n} ({lk.get('about', '')}): {K.tri_count(l0)} / {K.tri_count(l1)} tris, {b['size'][1]:.1f} m high, {b['size'][0]:.1f} x {b['size'][2]:.1f} m", info)
+        if phase:
+            (store / f"v{n}.pkl").write_bytes(pickle.dumps((lk, l0, l1)))
+    if phase == "grow":
+        return
     mats = cycles_mats(M)
     obs = [to_object(f"{kind}.v{n}.l0", l0, mats) for n, _, l0, _ in looks]
-    imp = None
-    if not kit.flag("no-impostor") and not some:
-        imp = T.impostors(kind, obs[:8], mats)
-    out = kit.OUT_PROPS if not some else T.TMP / "try"
+    far1 = None
+    if not kit.flag("no-impostor"):
+        far1, M[f"impostor_{kind}"] = FT.impostors(kind, [(o, l0, f"leaves_{kind}") for o, (_, _, l0, _) in zip(obs, looks)], mats)
+    out = T.TMP / ("try" if some else "stage")
     out.mkdir(exist_ok=True)
     (out / "tex").mkdir(exist_ok=True)
     ent, far, stub = {}, [], {}
@@ -167,44 +182,41 @@ def build(kind):
         key = f"{kind}.v{n}"
         near = f"{key}.glb"
         size = K.write_glb(out / near, [(f"{key}.l0", l0)], {s: {"pbrMetallicRoughness": {}} for s in l0}, {})
-        lods = [dict(node=f"{key}.l0", tris=K.tri_count(l0), slots=sorted(l0), to=45), dict(node=f"{key}.l1", tris=K.tri_count(l1), slots=sorted(l1), to=225)]
+        lods = [dict(node=f"{key}.l0", tris=K.tri_count(l0), slots=sorted(l0), to=45), dict(node=f"{key}.l1", tris=K.tri_count(l1), slots=sorted(l1), to=130)]
         far.append((f"{key}.l1", l1))
-        if imp:
-            j = i if i < 8 else min(range(8), key=lambda q: abs(math.log(shape(looks[q][2]) / shape(l0))))     # the most similar of the eight rows
-            c = dict(imp[j])
-            f = bounds(l0)["max"][1] / bounds(looks[j][2])["max"][1]                                           # at this tree's height
-            c.update(hw=c["hw"] * f, z1=c["z1"] * f, z0=c["z0"] * f)
-            l2 = {f"impostor_{kind}": T.impostor_mesh(c)}
-            far.append((f"{key}.l2", l2))
-            lods.append(dict(node=f"{key}.l2", tris=K.tri_count(l2), slots=sorted(l2), to=2000))
-        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], ref=sp["H"], about=lk.get("about", ""))
+        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], ref=sp["H"], about=lk.get("about", ""), **({"far": far1[i]} if far1 else {}))
         import gzip
         kit.log(f"{near}: {size / 1e6:.2f} MB, gzipped {len(gzip.compress((out / near).read_bytes(), 6)) / 1e6:.2f} MB")
-    if imp:
-        M[f"impostor_{kind}"] = dict(files={"c": str(L.DIR / f"impostor_{kind}_albedo.png"), "n": str(L.DIR / f"impostor_{kind}_normal.png")}, cutoff=.4, trans=dict(k=.3, tint=(1, 1, .5)))
-    used = {s for _, p in far for s in p} | {s for _, _, l0, _ in looks for s in l0}
+    used = {s for _, p in far for s in p} | {s for _, _, l0, _ in looks for s in l0} | ({f"impostor_{kind}"} if far1 else set())
     size = K.write_glb(out / f"{kind}.far.glb", far, {s: {"pbrMetallicRoughness": {}} for s in sorted({s for _, p in far for s in p})}, {})
     kit.log(f"{kind}.far.glb: {size / 1e6:.2f} MB")
-    J, tot = {}, 0
+    import PIL.Image as PI
+    J, tot, gpu = {}, 0, 0
     for s in sorted(used):
         d = M[s]
         e = {}
-        for m, k, q in (("c", "color", 88), ("n", "normal", 84), ("orm", "orm", 80)):
+        small = s not in ("tree_bits", "tree_stake") and not s.startswith("impostor")
+        for m, k, q in (("c", "color", 88), ("n", "normal", 88 if s.startswith("impostor") else 84), ("orm", "orm", 80)):
             if m in d["files"]:
-                b = T.webp(d["files"][m], q, (1024, 1024 if s.startswith("leaves") else 2048) if m == "orm" and s not in ("tree_bits", "tree_stake") else None)
+                w, h = PI.open(d["files"][m]).size
+                f = {"c": 1, "n": 2 if s.startswith("leaves") else 1, "orm": 4 if s.startswith("leaves") else 2}[m] if small else 1     # GPU memory: see docs/PROPS.md
+                b = T.webp(d["files"][m], q, (w // f, h // f) if f > 1 else None)
                 (out / "tex" / f"{s}_{m}.webp").write_bytes(b)
                 e[k] = f"tex/{s}_{m}.webp"
                 tot += len(b)
+                gpu += w // f * (h // f) * 4 * 4 / 3
         if "cutoff" in d:
             e["cutoff"] = d["cutoff"]
+        if "cell" in d:
+            e["cell"] = d["cell"]
         if d.get("twoSided"):
             e["twoSided"] = True
         if "trans" in d:
             e["translucency"] = d["trans"]
         J[s] = e
-    kit.log(f"textures {tot / 1e6:.2f} MB")
-    if not some:
-        publish(kind, ent, len(looks), J)
+    kit.log(f"textures {tot / 1e6:.2f} MB, on the GPU {gpu / 1e6:.0f} MB")
+    fragment(out, kind, ent, len(looks), J)
+    kit.log('tone', TN.apply(out, kind, next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")))
     if kit.flag("sheets"):
         pictures(kind, [(o, l) for o, (_, l, _, _) in zip(obs, looks)], mats)
 
