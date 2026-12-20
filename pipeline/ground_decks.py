@@ -80,7 +80,7 @@ def pieces(d, g):
     _, lab = connected_components(sparse.coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n)), directed=False)
     size = np.bincount(lab)
     L = np.full(m.shape, -1)
-    L[m] = np.where(size[lab] >= 60, lab, -1)
+    L[m] = np.where(size[lab] >= 24, lab, -1)               # a street between two freeways above it shows only in strips; what stays small goes in build()
     k, i = np.nonzero(L >= 0)
     y, lb = h[k, i], L[k, i]
     # cells of a deck that end below another one

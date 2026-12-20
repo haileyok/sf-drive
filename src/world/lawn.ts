@@ -25,7 +25,7 @@ vec2 lawnAt(vec2 p, bool lot, float m, float kerb) {
 }
 /** x: how bare the soil is, y: how dry the grass is. road: x = metres to the kerb, y = the blue of gRoad; soil: the mesh is soil; n: noise in 0..1. */
 vec2 bareAt(vec2 road, bool soil, float n) {
-  float t = mix(soil ? 1.0 : 0.0, road.y, smoothstep(-3.2, -4.6, road.x)), s = clamp((t - 0.25) / 0.75, 0.0, 1.0);
+  float t = mix(soil ? 1.0 : 0.0, road.y, smoothstep(-2.9, -3.5, road.x)), s = clamp((t - 0.25) / 0.75, 0.0, 1.0);
   if (s <= 0.0 || s >= 1.0) return vec2(s, smoothstep(0.0, 0.25, t));
   return vec2(smoothstep(0.40, 0.60, s + (n - 0.5) * 1.6 * min(1.0, 4.0 * s * (1.0 - s) + 0.15)), 1.0);
 }

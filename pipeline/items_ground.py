@@ -19,7 +19,7 @@ NAMES = ["paved", "road", "sidewalk", "median", "park", "soil", "water", "path",
 SOFT = {"park", "soil", "lawn", "bed", "median"}
 
 
-KIND = dict(lot=0, road=1, sidewalk=2, brick=2, tactile=2, curbtop=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7, parking=9)
+KIND = dict(lot=0, road=1, sidewalk=2, brick=2, tactile=2, curbtop=2, median=3, grass=4, dirt=5, rock=5, ivy=5, weeds=5, meadow=5, water=6, path=7, pitch=7, parking=9)
 
 
 @lru_cache(1)

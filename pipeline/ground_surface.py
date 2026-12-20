@@ -392,8 +392,9 @@ def cell(p):
     return np.clip(np.rint(p[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(p[..., 0] - X0).astype(int), 0, NX - 1)
 
 
-def lift(out, H, p, want, width, down=False):
-    """Gives a street with the middle line p (a point a metre) the heights `want` there; crown and crossfall stay. down: it may be lowered as well."""
+def lift(out, H, p, want, width, down=False, spare=None):
+    """Gives a street with the middle line p (a point a metre) the heights `want` there; crown and crossfall stay. down: it may be lowered as well.
+    spare: not these places."""
     import shapely
 
     d = np.gradient(p, axis=0)
@@ -401,7 +402,9 @@ def lift(out, H, p, want, width, down=False):
     b = shapely.LineString(p).buffer(width, cap_style="flat")
     x0, z0, x1, z1 = (int(v) for v in b.bounds)
     zz, xx = np.mgrid[z0:z1 + 2, x0:x1 + 2]
-    m = shapely.contains_xy(b, xx.ravel(), zz.ravel())
+    m = shapely.contains_xy(b if spare is None else b.difference(spare), xx.ravel(), zz.ravel())
+    if not m.any():
+        return
     g = np.column_stack([xx.ravel()[m], zz.ravel()[m]]).astype(float)
     k = np.argmin(((g[:, None] - p[None]) ** 2).sum(-1), 1)
     along, at = np.clip(k + ((g - p[k]) * d[k]).sum(1), 0, len(p) - 1), np.arange(len(p))
@@ -464,6 +467,21 @@ def meet_decks(H, back=12):
         for e in (0, -1):
             at.setdefault(tuple(c[e].round(1)), []).append((i, e))
 
+    lines = [shapely.LineString(c) for c, _ in ways]
+    tree = shapely.STRtree(lines)
+
+    def below(p, want, width):
+        """Streets that cross this one at least 2.5 m lower."""
+        l, got = shapely.LineString(p), []
+        for j in tree.query(l, predicate="dwithin", distance=width):
+            c = shapely.get_coordinates(shapely.segmentize(lines[j].intersection(l.buffer(width)), 1.0))
+            if len(c) < 2:
+                continue
+            u = unit(c[-1] - c[0]) @ unit(p[-1] - p[0])
+            if abs(u) < 0.8 and np.median(H[cell(c)]) < np.median(want) - 2.5:
+                got.append(lines[j].buffer(8.0))
+        return shapely.unary_union(got) if got else None
+
     def unit(v):
         return v / max(np.hypot(*v), 1e-6)
 
@@ -512,7 +530,8 @@ def meet_decks(H, back=12):
                 # and a little on below it, so that no gap is left between the street's mesh and the deck's
                 r2 = np.arange(k + 1, min(k + 3, len(p)))
                 r2 = r2[np.isfinite(dk[r2])]
-                lift(out, H, p[np.r_[r, r2]], np.r_[line, dk[r2] - 0.3], width)
+                r2, line = np.r_[r, r2], np.r_[line, dk[r2] - 0.3]
+                lift(out, H, p[r2], line, width, spare=below(p[r2], line, width))
                 n += 1
     print(f"streets lifted to their bridges: {n}, {int((out - H > 0.05).sum())} m2, at most {float((out - H).max()):.2f} m")
     return out

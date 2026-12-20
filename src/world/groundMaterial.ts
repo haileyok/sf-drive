@@ -596,6 +596,9 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     g_albedo = mix(c * tint, c * vec3(0.25, 0.23, 0.17), lichen * 0.55);
     g_normal = vec3(0.0, x.n.y, x.n.x) * w.x + vec3(y.n.x, 0.0, y.n.y) * w.y + vec3(z.n.x, z.n.y, 0.0) * w.z;
     g_normal *= 1.5; g_rough = 0.82; g_ao = 0.75;
+    // it comes out of the soil with a ragged edge
+    float out_ = road.x > -3.5 ? 1.0 : smoothstep(0.45, 0.60, road.z + (noiseF(p * 0.71 + 0.23, -0.49) * 0.6 + noiseF(p * 2.9, 1.54) * 0.4 - 0.5) * 0.9);
+    if (out_ < 1.0) { Surf a = layer(7.0, p * 0.34, 0.0); g_albedo = mix(a.c * vec3(0.25, 0.165, 0.11), g_albedo, out_); g_normal = mix(vec3(a.n.x, 0.0, a.n.y), g_normal, out_); }
   } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
     // the paths of a park: asphalt laid thin, old, never swept
     asphaltSurf(p, vec4(9.0, 9.0, 0.45 + 0.5 * noiseF(p * 0.013 + 0.8, -6.27), 0.0)); g_albedo *= vec3(1.06, 1.0, 0.93);
