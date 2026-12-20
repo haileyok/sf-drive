@@ -1,0 +1,116 @@
+/**
+ * node [--jitless] cost.js <public/data> <solid.raw> [cache dir] [x z yaw speed seconds]: what houses.ts costs the page's own thread, without a graphics card: a ride of so many seconds after
+ * three of standing still, at 60 pictures a second. --jitless: as in a browser that doesn't compile. solid.raw: data/solid.png as plain bytes. With a cache dir the houses are built once.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { deserialize, serialize } from "node:v8";
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera";
+import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import { Scene } from "@babylonjs/core/scene";
+import { lookAround } from "../../core/around";
+import type { HeightMeta } from "../../core/heights";
+import type { MeshData } from "../../core/sfm";
+import { Horizon, pieces, view } from "../../core/view";
+import type { TilePool } from "../../world/tilePool";
+import { type Ask, buildTile } from "../index";
+import type { FacadeMaterial } from "../material";
+import type { Lod } from "../types";
+
+const [data, solid, cache, X = "-1503", Z = "-240", YAW = "80", SPEED = "15", SECS = "10"] = process.argv.slice(2), G = globalThis as unknown as Record<string, unknown>;
+G.location = { search: process.env.QUERY ?? "" };
+/** what the workers have to say, handed out between pictures */
+const soon: (() => void)[] = [];
+G.Worker = class { onmessage?: (e: unknown) => void; postMessage(m: { id: number; lists: Uint32Array[]; by: number[] }) { soon.push(() => { m.lists.forEach((a, k) => { for (let i = 0; i < a.length; i++) a[i] += m.by[k]; }); this.onmessage?.({ data: m }); }); } };
+
+async function main(): Promise<void> {
+  const { Houses } = await import("../houses");
+  const engine = new NullEngine({ renderWidth: 2560, renderHeight: 1440, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 1 }), scene = new Scene(engine), camera = new TargetCamera("eye", Vector3.Zero(), scene);
+  // a card that only counts
+  const sent = { bytes: 0, calls: 0, made: 0, drawn: 0, runs: 0 };
+  const gl = new Proxy({} as Record<string, unknown>, { get: (o, k) => (o[k as string] ??= /^[A-Z_0-9]+$/.test(String(k)) ? 1 : k === "getExtension" ? () => ({ multiDrawElementsWEBGL: (_m: number, c: Int32Array, _a: number, _t: number, _o: Int32Array, _b: number, n: number) => { sent.runs += n; for (let i = 0; i < n; i++) sent.drawn += c[i] / 3; } })
+    : k === "bufferData" ? () => { sent.made++; } : k === "bufferSubData" ? (_t: number, _at: number, a: ArrayBufferView & { BYTES_PER_ELEMENT: number }, _o: number, n: number) => { sent.bytes += n * a.BYTES_PER_ELEMENT; sent.calls++; } : () => ({})) });
+  Object.assign(engine, { _gl: gl, applyStates() {}, _reportDrawCall() {} });
+
+  const meta = JSON.parse(readFileSync(`${data}/height.json`, "utf8")) as HeightMeta, raw = readFileSync(`${data}/height.bin`), T = new Uint16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer), ground = T.slice(), top = readFileSync(solid);
+  for (let i = 0; i < T.length; i++) T[i] = Math.max(0, Math.min(65535, T[i] - Math.round(0.4 / meta.scale) + (top[i] * 0.5) / meta.scale));
+  const guard: { onmessage?: (e: unknown) => void; postMessage(m: { x: number; y: number; z: number; lift: number; slope: Float32Array }): void } = { postMessage(m) { soon.push(() => { const known = lookAround(T, meta, m.x, m.y, m.z, m.lift, m.slope); this.onmessage?.({ data: { ...m, known, cost: 0 } }); }); } };
+  view.horizon = new (Horizon as unknown as new (w: unknown) => Horizon)(guard);
+  const high = (x: number, z: number) => meta.base + meta.scale * ground[Math.round((z - meta.z0) / meta.step) * meta.nx + Math.round((x - meta.x0) / meta.step)] + 1.7;
+
+  // tiles, two pictures after they were asked for
+  const queue: { q: { url: string; lod: Lod; ask: Ask }; far: () => number; done: (m: MeshData[] | null) => void }[] = [], files = new Map<string, unknown>();
+  const build = (url: string, lod: Lod, ask: Ask): MeshData[] => {
+    const key = `${cache}/${url.split("/").pop()!.slice(0, -5)}_${lod}_${ask.ids ? `${ask.ids[0]}_${ask.fine}` : "all"}.bin`;
+    if (cache && existsSync(key)) return deserialize(readFileSync(key)) as MeshData[];
+    if (!files.has(url)) { const f = `${data}/${url.slice(5)}`; files.set(url, existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : { buildings: [] }); }
+    const made = buildTile(files.get(url) as never, lod, ask);
+    if (cache) writeFileSync(key, serialize(made));
+    return made;
+  };
+  const pool = { request: (q: never, far: () => number) => new Promise<MeshData[] | null>((done) => { queue.push({ q, far, done }); }) } as unknown as TilePool;
+  const serve = (n: number) => {
+    queue.sort((a, b) => a.far() - b.far());
+    for (const { q, far, done } of queue.splice(0, n)) done(far() === Infinity ? null : q.ask.ids ? q.ask.ids.flatMap((id) => build(q.url, q.lod, { ...q.ask, ids: [id] })) : build(q.url, q.lod, q.ask));
+  };
+
+  const maps = [0, 1, 2, 3].map(() => new Matrix()), size = [19, 46, 175, 1400], sun = new Vector3(-0.62, -0.42, 0.35).normalize();
+  const shadows = { getLight: () => ({ getShadowDirection: () => sun }), getCascadeTransformMatrix: (i: number) => maps[i], addShadowCaster() {} } as unknown as CascadedShadowGenerator;
+  const material = Object.assign(new StandardMaterial("facade", scene), { panes: new StandardMaterial("panes", scene) }) as unknown as FacadeMaterial;
+  const houses = new Houses(scene, pool, material, shadows), meshes = scene.meshes.filter((m) => pieces.has(m)) as (typeof scene.meshes)[number][];
+  // nothing is compiled here
+  for (const m of meshes) m.isReady = () => true;
+
+  let yaw = (Number(YAW) * Math.PI) / 180, turn = 0;
+  const step = 1 / 60, speed = Number(SPEED);
+  let x = Number(X), z = Number(Z), frame = 0, clock = 0;
+  const now = performance.now.bind(performance);
+  const one = (v: number) => {
+    yaw += turn * step;
+    x += Math.sin(yaw) * v * step; z += Math.cos(yaw) * v * step;
+    view.speed = v;
+    camera.position.set(x, high(x, z), z); camera.rotation.set(0, yaw, 0);
+    scene.activeCamera = camera; scene.setTransformMatrix(camera.getViewMatrix(true), camera.getProjectionMatrix());
+    for (let i = 0; i < 4; i++) {
+      const s = size[i], texel = (2 * s) / 2048, V = Matrix.LookAtLH(Vector3.Zero(), sun, Vector3.Up()), f = i ? s * 0.6 : 0, c = Vector3.TransformCoordinates(new Vector3(x + Math.sin(yaw) * f, camera.position.y, z + Math.cos(yaw) * f), V);
+      const W = Matrix.OrthoOffCenterLH(-s, s, -s, s, -2000, 2000);
+      V.addAtIndex(12, -Math.round(c.x / texel) * texel); V.addAtIndex(13, -Math.round(c.y / texel) * texel);
+      if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) V.multiplyToRef(W, maps[i]);
+    }
+    sent.bytes = sent.calls = 0;
+    // the clock of the game: pictures come at 60 a second however long this takes
+    clock += 1000 / 60; const fake = clock; performance.now = () => fake;
+    const t0 = now(); houses.update(x, camera.position.y, z); const t1 = now();
+    let lists = 0;
+    const pass = (n: number) => { const a = now(); for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; };
+    view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
+    for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); pass(i + 1); }
+    performance.now = now;
+    frame++;
+    for (const f of soon.splice(0)) f();
+    return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, drawn, runs };
+  };
+  const t0 = now();
+  let n = 0;
+  for (; n < 4000 && !(houses.settled && !queue.length && n > 30); n++) { one(0); serve(99); await Promise.resolve(); await new Promise((r) => setImmediate(r)); }
+  console.log(`settled after ${n} pictures, ${((now() - t0) / 1000).toFixed(1)} s; buffers made ${sent.made}, ${JSON.stringify(houses.stats)}, houses [fine, own] ${houses.count}`);
+  sent.made = 0;
+  const say = (name: string, L: ReturnType<typeof one>[]) => {
+    const of = (f: (r: (typeof L)[number]) => number) => { const a = L.map(f).sort((p, q) => p - q); return `${(a.reduce((p, q) => p + q, 0) / a.length).toFixed(2)} avg, ${a[a.length >> 1].toFixed(2)} median, ${a[Math.floor(a.length * 0.95)].toFixed(2)} 95 %, ${a[a.length - 1].toFixed(2)} most`; };
+    console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
+  };
+  const some = async (name: string, v: number, s: number) => {
+    const L: ReturnType<typeof one>[] = [];
+    for (let i = 0; i < s * 60; i++) { L.push(one(v)); serve(1); await new Promise((r) => setImmediate(r)); }
+    say(name, L);
+    if (process.env.EACH) console.log(L.map((r) => `${r.update.toFixed(1)}+${r.lists.toFixed(1)}/${(r.bytes / 1e6).toFixed(1)}`).join(" "));
+  };
+  await some("standing", 0, 3);
+  await some(`${speed} m/s`, speed, Number(SECS));
+  await some("standing again", 0, 3);
+  turn = 2;
+  await some("looking around, 115 degrees a second", 0, 4);
+}
+void main();

@@ -399,7 +399,7 @@ export class Sink {
   tri(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, ao = 1) {
     const B = this.solid, m = B.m;
     this.quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x2, y2, z2, ao);
-    if (B.m > m) B.m -= 3;
+    if (B.m > m) { B.m -= 3; B.n--; }
   }
 
   /** Horizontal polygon given by triangles over points (x, z), facing up or down. */
@@ -725,6 +725,23 @@ export class Sink {
       this.quad(X(a, e0), v0, Z(a, e0), X(a, e1), v1, Z(a, e1), X(b, e1), v1, Z(b, e1), X(b, e0), v0, Z(b, e0));
     }
     this.sort = was;
+  }
+
+  /** A bracket under a cornice as it looks from the other side of the street, for the picture and the sun alike. `P`: its outline from the foot to the top, pairs of depth and height above y0. */
+  bracket(F: Frame, a: number, b: number, y0: number, h: number, P: readonly number[]) {
+    const B = this.solid, n = P.length / 2;
+    for (let i = 0; i + 3 < P.length; i += 2) {
+      const [e0, v0, e1, v1] = [P[i], y0 + P[i + 1], P[i + 2], y0 + P[i + 3]];
+      this.only(CAST, () => this.quad(F.x(a, e0), v0, F.z(a, e0), F.x(a, e1), v1, F.z(a, e1), F.x(b, e1), v1, F.z(b, e1), F.x(b, e0), v0, F.z(b, e0), i ? 0.9 : 0.6));
+    }
+    for (const [u, dir] of [[a, -1], [b, 1]] as const) {
+      B.room(n + 2, n * 3);
+      B.sort(this.sort < 0 ? CAST : this.sort);
+      const c = B.n, nx = F.tx * dir, nz = F.tz * dir, p = (w: number, v: number) => this.put(B, F.x(u, w), y0 + v, F.z(u, w), nx, 0, nz, w * -dir, y0 + v, 0.8);
+      p(0, h); p(0, 0);
+      for (let i = 0; i < P.length; i += 2) p(P[i], P[i + 1]);
+      for (let k = 1; k <= n; k++) { B.idx[B.m++] = c; B.idx[B.m++] = c + k + (dir > 0 ? 1 : 0); B.idx[B.m++] = c + k + (dir > 0 ? 0 : 1); }
+    }
   }
 
   /** Puts the pieces of each wall together, as few large rectangles as will do. */

@@ -147,7 +147,7 @@ export function windowF(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinS
         s.use(wall);
         s.frontSlant(F, uc + r * ca, uc + r * cb, vs + r * sa, v1, vs + r * sb, v1, w, 0.92);
         s.use(inner);
-        s.quad(...Q(ca, sa, r, w), ...Q(ca, sa, r, back), ...Q(cb, sb, r, back), ...Q(cb, sb, r, w), 0.85, 0.55);
+        s.quad(...Q(ca, sa, r, back), ...Q(ca, sa, r, w), ...Q(cb, sb, r, w), ...Q(cb, sb, r, back), 0.55, 0.85);
         s.use(sm);
         s.quad(...Q(ca, sa, r - f, up), ...Q(ca, sa, r, up), ...Q(cb, sb, r, up), ...Q(cb, sb, r - f, up), 0.85);
         s.quad(...Q(ca, sa, r - f, back), ...Q(ca, sa, r - f, up), ...Q(cb, sb, r - f, up), ...Q(cb, sb, r - f, back), 0.7);
@@ -277,7 +277,7 @@ function leaf(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number,
       for (let i = 0; r && i < n; i++) {
         const A = Math.PI * (1 - i / n), B = Math.PI * (1 - (i + 1) / n), ua = uc + r * Math.cos(A), ub = uc + r * Math.cos(B), va = vs + r * Math.sin(A), vb = vs + r * Math.sin(B);
         s.frontSlant(F, ua, ub, va, y1, vb, y1, w, ao);
-        s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, gd), va, F.z(ua, gd), F.x(ub, gd), vb, F.z(ub, gd), F.x(ub, w), vb, F.z(ub, w), 0.8, 0.6);
+        s.quad(F.x(ua, gd), va, F.z(ua, gd), F.x(ua, w), va, F.z(ua, w), F.x(ub, w), vb, F.z(ub, w), F.x(ub, gd), vb, F.z(ub, gd), 0.6, 0.8);
       }
       if (!r) ring(s, F, x0 - 0.016, x1 + 0.016, y0 - 0.016, y1 + 0.016, w, [0, 0, 0, 0.006, 0.008, 0.01, 0.016, 0.004, 0.016, 0], false, ao);
     }

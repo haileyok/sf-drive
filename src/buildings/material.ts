@@ -14,6 +14,7 @@ import type { Sky } from "../core/sky";
 import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { LAYERS, ROOMS } from "./layers";
+import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
 import { loadSkyline } from "./skyline";
 
@@ -126,7 +127,13 @@ export class FacadePlugin extends MaterialPluginBase {
   override getCustomCode(type: string): Record<string, string> {
     if (type === "vertex")
       return {
+        "!attribute vec3 position;": "attribute vec4 position;",
+        "!attribute vec3 normal;": "attribute vec4 normal;",
+        "!vec3 positionUpdated=position;": "vec3 positionUpdated=housePlace(position,normal.w),f_at=positionUpdated;",
+        "!vec3 normalUpdated=normal;": "vec3 normalUpdated=normal.xyz;",
         CUSTOM_VERTEX_DEFINITIONS: /* glsl */ `
+          ${PLACE_GLSL}
+          ${PLACE_UV_GLSL}
           attribute vec2 fuv; attribute vec4 ftint; attribute vec4 fdat;
           varying vec2 vFuv; varying vec4 vFtint; varying vec2 vFdat; flat varying vec3 vFid;
           #ifdef FAC_GLASS
@@ -134,11 +141,11 @@ export class FacadePlugin extends MaterialPluginBase {
           flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2; flat varying vec2 vFhome;
           #endif`,
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
-          vFuv = fuv; vFtint = ftint; vFdat = fdat.zw; vFid = floor(fdat.xyw * 255.0 + 0.5);
+          vFtint = ftint; vFdat = fdat.zw; vFid = floor(fdat.xyw * 255.0 + 0.5); vFuv = houseUv(fuv, position.w, int(vFid.x));
           #ifdef FAC_GLASS
           vFtrim = vec4(ftrim.rgb, floor(ftrim.a * 255.0 + 0.5)); vFwin = floor(fwin * 255.0 + 0.5); vFwin2 = floor(fwin2 * 255.0 + 0.5);
           // paint makes the house, the level of the floor the household
-          vFhome = vec2(fract(dot(ftint.rgb, vec3(12.9898, 78.233, 37.719)) * 7.13 + dot(ftrim.rgba, vec4(3.71, 9.17, 5.33, 41.7))), floor((position.y - fuv.y) * 2.0 + 0.63));
+          vFhome = vec2(fract(dot(ftint.rgb, vec3(12.9898, 78.233, 37.719)) * 7.13 + dot(ftrim.rgba, vec4(3.71, 9.17, 5.33, 41.7))), floor((f_at.y - vFuv.y) * 2.0 + 0.63));
           #endif`,
       };
     return {

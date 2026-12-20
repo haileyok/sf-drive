@@ -3,7 +3,7 @@ import type { Ctx } from "./building";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
 import { GOLD, pick } from "./palette";
-import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
+import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, lookAt, panel, pediment, q, rail, railAlong, shopFront, steps, strip, upright, windowIn, world } from "./parts";
 import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
 import type { RoofShape } from "./roof";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type WinSpec } from "./sink";
@@ -84,12 +84,15 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
   });
   for (const f of fronts) {
     done.add(f.w);
+    k.low = f.gmax + x.low;
+    k.high = f.gmax + x.high;
     if (st === "church") church(x, k, f, part, shape);
     else if (res) residential(x, k, f, floors, n, shape.pitched ? part.y1 : top);
     else commercial(x, k, f, floors, n, top);
     if (shape.pitched && st !== "church") gable(x, k, f, part, shape);
   }
-  if (n >= 0 && !(shape.pitched && st === "church")) crown(x, k, walls, fronts, floors[n], shape.pitched ? part.y1 : top, part.y1, shape.pitched);
+  k.low = Math.max(...fronts.map((f) => f.gmax), x.lv.g) + x.low;
+  if (n >= 0 && !(shape.pitched && st === "church")) crown(x, lookAt(k, floors[Math.max(0, n)]), walls, fronts, floors[n], shape.pitched ? part.y1 : top, part.y1, shape.pitched);
   return done;
 }
 
@@ -358,7 +361,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           s.use(c.accent);
           s.box(F, u0, u1, v0 - 0.16, v0 - 0.02, 0, d, ALL, 0.9);
           railAlong(k, F, u0, u1, d - 0.04, v0, c.accent, 1.05, 0.11, 0.014);
-          if (k.hi) for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); for (let m = 1; m < 9; m++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * m) / 9 - 0.007, (d * m) / 9 + 0.007, SIDES | F_BACK); }
+          if (k.hi) for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); for (let m = 1; m < 9; m++) upright(lookAt(k, v0), F, u, (d * m) / 9, v0, v0 + 1.05, 0.007); }
         });
     }
   }
@@ -400,7 +403,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
 function flatBelt(x: Ctx, k: Look, f: Front, bays: Bay[], y: number, len: number): void {
   x.s.use(x.c.trim);
   let at = 0;
-  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, beltOf(k), true, 0.95); at = b.u1; }
+  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, beltOf(lookAt(k, y)), true, 0.95); at = b.u1; }
 }
 
 function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n: number, top: number, from: number, z: ResLook, wall: Mat): void {
@@ -436,7 +439,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
         }
       }
     }
-    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? waterOf(k) : beltOf(k), true, 0.95); }
+    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? waterOf(lookAt(k, v0)) : beltOf(lookAt(k, v0)), true, 0.95); }
   }
   if (k.hi && (vic || st === "edwardian")) {
     // slim posts on the edges of the bay
@@ -806,7 +809,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
     const h = q(Math.min(z.h, fh - 0.6)), sill = q(Math.min(z.sill, fh - h - 0.25)), ch = Math.min(6.35, Math.floor(fh * 40) / 40);
     // big arches or a taller piano nobile would go here; the last storey of old blocks is often arched
     const arch = z.arch && i === n - 1;
-    const relief = k.hi && v0 < x.lv.g + 60;
+    const relief = k.hi && v0 < Math.min(x.lv.g + 60, k.high ?? 1e9);
     const sp: WinSpec = { kind: z.kind | (arch ? 16 : 0), use: street && i === 0 && st !== "tower_glass" ? k.use : k.use, cw, ch, ww: w, wh: h, sill, casing: 0, reveal: relief ? 0 : z.rev, seed: (Math.floor(r(500 + key) * 255) + i * 37) & 255, trim: c.trimRgb, sash: c.sash };
     s.use(c.body);
     if (k.hi && pad > 0.003) { s.front(F, 0, pad, v0, v1); s.front(F, len - pad, len, v0, v1); }
@@ -832,7 +835,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
       const u0 = pad + j * cw + (cw - w) / 2, u1 = u0 + w;
       s.use(c.body);
       s.front(F, at, u0, v0 + sill, v0 + sill + h);
-      windowIn(k.fine && v0 > x.lv.g + 16 ? { ...k, fine: false } : k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
+      windowIn(k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
       at = u1;
     }
     s.use(c.body);

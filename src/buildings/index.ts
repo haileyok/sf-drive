@@ -1,16 +1,17 @@
 /** Building geometry from descriptions. Pure TypeScript: runs in the tile worker and in Node. */
 import type { MeshData } from "../core/sfm";
 import { buildBuilding } from "./building";
+import { packHouses } from "./pack";
 import { paintStreet } from "./palette";
 import { Sink } from "./sink";
-import { type Building, type Lod, ROW, type TileJson } from "./types";
+import { BLOCK, type Building, type Lod, ROW, type TileJson } from "./types";
 
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
 
-const put = (s: Sink, b: Building, lod: Lod, fine = false) => {
+const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1) => {
   if (b.landmark) return;
   try {
-    buildBuilding(s, b, lod, fine);
+    buildBuilding(s, b, lod, fine, less);
   } catch (e) {
     console.warn("building", b.id, e);
   }
@@ -18,13 +19,13 @@ const put = (s: Sink, b: Building, lod: Lod, fine = false) => {
 
 /** What `buildTile` is asked for besides a whole tile. */
 export interface Ask {
-  /** adds the mesh `table`: ROW numbers per building, see below */
+  /** adds the meshes `table` and `blocks`: ROW numbers per building and BLOCK numbers per eight neighbours, see below */
   rows?: boolean;
   /** only these buildings (places in the file), two meshes each, named after the place */
   ids?: number[];
   /** those with their joinery as geometry (relief.ts) */
   fine?: boolean;
-  /** where the tile lies: the meshes are in the city's coordinates then */
+  /** where the tile lies: the meshes are in the city's coordinates then, and packed (pack.ts) */
   at?: [number, number];
 }
 
@@ -34,34 +35,85 @@ export interface Ask {
  *
  * A row of the table: place in the file, box around the street fronts (x0, y0, z0, x1, y1, z1; empty without any), box around all of it,
  * and where its triangles lie in the index of the two meshes (start and count each), then in that of the first mesh those that throw its shadow (sink.ts).
+ * Neighbours follow each other in the table and in the meshes, so that a block of them is one piece of each.
  */
 export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
   if (ask.ids)
     for (const i of ask.ids) {
-      const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
-      if (list[i]) put(s, list[i], lod, ask.fine);
-      for (const m of s.finish()) out.push({ ...m, name: `${m.name} ${i}` });
+      // a whole block of flats gets less where nobody comes near, or stays at the level before this one
+      for (let less = 1; less < 9; less *= 2) {
+        const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
+        if (list[i]) put(s, list[i], lod, ask.fine, less);
+        const made = s.finish();
+        if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > MOST) continue;
+        for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
+        break;
+      }
     }
   else {
     const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
     const rows: number[] = [];
-    list.forEach((b, i) => {
-      const n0 = s.solid.n, w0 = s.glass.n;
+    for (const i of ask.rows ? neighbours(list) : list.keys()) {
+      const b = list[i], n0 = s.solid.n, w0 = s.glass.n;
       put(s, b, lod);
       s.end();
       if (ask.rows) rows.push(i, ...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n]), 0, 0, 0, 0, 0, 0);
-    });
+    }
     const made = s.finish();
     out.push(...made);
     for (const m of made) for (let i = 0; i < m.rows.length / 4 && ask.rows; i++) {
       const [at, n, sun, shade] = m.rows.slice(i * 4, i * 4 + 4), o = i * ROW + 13;
       if (m.name === "facade") { rows[o] = at; rows[o + 1] = n; rows[o + 4] = sun; rows[o + 5] = shade; } else { rows[o + 2] = at; rows[o + 3] = n; }
     }
-    if (ask.rows) out.push({ name: "table", material: "", vertexCount: rows.length / ROW, index: new Uint32Array(0), attributes: { table: { data: new Float32Array(rows), size: ROW, normalized: false } } });
+    if (ask.rows) {
+      // the city's coordinates, or the tile's; what has no box has no triangles either
+      const [ax, az] = ask.at ?? [0, 0], all: number[] = [];
+      for (let o = 0; o < rows.length; o += ROW) if (rows[o + 10] > rows[o + 7]) for (let k = 0; k < ROW; k++) all.push(rows[o + k] + (k === 1 || k === 4 || k === 7 || k === 10 ? ax : k === 3 || k === 6 || k === 9 || k === 12 ? az : 0));
+      out.push(numbers("table", ROW, all));
+      out.push(numbers("blocks", BLOCK, blocks(all)));
+    }
   }
-  if (ask.at) for (const m of out) { const p = m.attributes.position?.data; if (p) for (let i = 0; i < p.length; i += 3) { p[i] += ask.at[0]; p[i + 2] += ask.at[1]; } }
+  if (!ask.at) return out;
+  for (const m of out) { const p = m.attributes.position?.data; if (p) for (let i = 0; i < p.length; i += 3) { p[i] += ask.at[0]; p[i + 2] += ask.at[1]; } }
+  return out.map((m) => (m.attributes.position ? packHouses(m, lod > 0) : m));
+}
+
+/** Vertices of a single house next to the camera, at the most. */
+const MOST = 250e3;
+
+const numbers = (name: string, size: number, a: number[]): MeshData => ({ name, material: "", vertexCount: a.length / size, index: new Uint32Array(0), attributes: { [name]: { data: new Float32Array(a), size, normalized: false } } });
+
+/** The houses' places in the list, along a curve that fills the tile. */
+function neighbours(list: Building[]): number[] {
+  const at = list.map((b) => {
+    const r = b.parts[0]?.ring ?? [0, 0], n = r.length / 2;
+    let x = 0, y = 0, d = 0;
+    for (let i = 0; i < n; i++) { x += r[i * 2] / n; y += r[i * 2 + 1] / n; }
+    x = Math.max(0, Math.min(31, Math.floor(x / 8))); y = Math.max(0, Math.min(31, Math.floor(y / 8)));
+    // Hilbert's
+    for (let s = 16; s > 0; s >>= 1) { const u = x & s ? 1 : 0, v = y & s ? 1 : 0; d += s * s * ((3 * u) ^ v); if (!v) { if (u) { x = 31 - x; y = 31 - y; } const t = x; x = y; y = t; } }
+    return d;
+  });
+  return [...list.keys()].sort((a, b) => at[a] - at[b] || a - b);
+}
+
+/** Up to eight houses that follow each other in the table, no farther apart than 60 m. */
+function blocks(T: number[]): number[] {
+  const out: number[] = [];
+  let o = -1;
+  for (let r = 0; r < T.length; r += ROW) {
+    const box = o < 0 ? [] : [0, 1, 2, 3, 4, 5].map((k) => (k < 3 ? Math.min(out[o + k], T[r + 7 + k]) : Math.max(out[o + k], T[r + 7 + k])));
+    if (o < 0 || out[o + 13] >= 8 || box[3] - box[0] > 60 || box[5] - box[2] > 60) {
+      o = out.length;
+      out.push(...T.slice(r + 7, r + 13), T[r + 13], T[r + 14], T[r + 15], T[r + 16], T[r + 17], T[r + 18], r / ROW, 1);
+      continue;
+    }
+    for (let k = 0; k < 6; k++) out[o + k] = box[k];
+    for (const k of [0, 2, 4]) out[o + 7 + k] = T[r + 13 + k] + T[r + 14 + k] - out[o + 6 + k];
+    out[o + 13]++;
+  }
   return out;
 }
 
