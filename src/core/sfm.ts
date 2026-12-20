@@ -1,6 +1,6 @@
 /** Reader for the SFM1 mesh container (docs/ARCHITECTURE.md). No Babylon imports: also used in workers and Node. */
 
-export type TypedAttr = Float32Array | Int8Array | Uint8Array;
+export type TypedAttr = Float32Array | Int8Array | Uint8Array | Int16Array | Uint16Array;
 
 export interface MeshData {
   name: string;

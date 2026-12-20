@@ -8,7 +8,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
 
 const FRAG = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D colour; uniform sampler2D other; uniform ivec2 at; uniform bool two;
+uniform sampler2D colour; uniform sampler2D other; uniform ivec3 at; uniform bool two;
 layout(location = 0) out uvec4 block;
 const float W16[16] = float[16](0.0, 4.0, 9.0, 13.0, 17.0, 21.0, 26.0, 30.0, 34.0, 38.0, 43.0, 47.0, 51.0, 55.0, 60.0, 64.0);
 const float W4[4] = float[4](0.0, 21.0, 43.0, 64.0);
@@ -52,7 +52,7 @@ float line(bool fine) {
   return best;
 }
 void main() {
-  ivec2 b = ivec2(gl_FragCoord.xy) * 4, last = ivec2(at.y - 1); vec4 P[16];
+  ivec2 b = ivec2(gl_FragCoord.xy) * 4, last = at.yz - 1; vec4 P[16];
   for (int i = 0; i < 16; i++) {
     ivec2 q = min(b + ivec2(i & 3, i >> 2), last);
     vec4 c = texelFetch(colour, q, at.x); if (two) c.a = texelFetch(other, q, at.x).r;
@@ -241,7 +241,7 @@ export class Packer {
     for (let l = 0; size >> l; l++) {
       const s = size >> l, b = Math.max(1, s >> 2);
       gl.viewport(0, 0, b, b);
-      gl.uniform2i(this.at, l, s);
+      gl.uniform3i(this.at, l, s, s);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.buf);
       gl.readPixels(0, 0, b, b, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
@@ -253,6 +253,55 @@ export class Packer {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+  }
+
+  /**
+   * A picture that is on the card already, with its smaller copies, as a packed one; sides that four divides. The caller deletes the old one.
+   * Leaves GL's state in disorder, like `put`.
+   */
+  flat(from: WebGLTexture, w: number, h: number): WebGLTexture {
+    const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null, T = gl.TEXTURE_2D, bw = w >> 2, bh = h >> 2;
+    const out = gl.createTexture()!, to = gl.createTexture()!, buf = gl.createBuffer()!;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(T, from);
+    const looks = [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER, gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].map((k) => [k, gl.getTexParameter(T, k) as number]);
+    const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
+    gl.bindTexture(T, out);
+    gl.texStorage2D(T, levels, this.format, w, h);
+    for (const [k, v] of looks) gl.texParameteri(T, k, v);
+    gl.bindTexture(T, to);
+    gl.texStorage2D(T, 1, gl.RGBA32UI, bw, bh);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, bw * bh * 16, gl.STREAM_COPY);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    for (const s of [gl.DEPTH_TEST, gl.BLEND, gl.CULL_FACE, gl.SCISSOR_TEST, gl.STENCIL_TEST, gl.POLYGON_OFFSET_FILL]) gl.disable(s);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(this.vao);
+    gl.useProgram(this.pack);
+    gl.uniform1i(this.two, 0);
+    gl.bindSampler(0, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, to, 0);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    for (let l = 0; l < levels; l++) {
+      const sw = Math.max(1, w >> l), sh = Math.max(1, h >> l), x = (sw + 3) >> 2, y = (sh + 3) >> 2;
+      gl.bindTexture(T, from);
+      gl.viewport(0, 0, x, y);
+      gl.uniform3i(this.at, l, sw, sh);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
+      gl.readPixels(0, 0, x, y, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buf);
+      gl.bindTexture(T, out);
+      gl.compressedTexSubImage2D(T, l, 0, 0, sw, sh, this.format, x * y * 16, 0);
+      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    }
+    gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+    gl.deleteTexture(to); gl.deleteBuffer(buf);
+    return out;
   }
 
   /** Packs a small picture into the second of two layers and looks at what the card makes of it: the mean difference, 0 .. 255. */

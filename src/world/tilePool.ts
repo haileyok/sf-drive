@@ -8,7 +8,8 @@ interface Hand { worker: Worker; job: number }
 interface Job { q: NewRequest; priority: () => number; done: (m: MeshData[] | null) => void; tries: number }
 type NewRequest = TileRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
 
-const STAGE: Record<TileRequest["type"], Stage> = { ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
+/** Props count their files themselves. */
+const STAGE: Record<TileRequest["type"], Stage | null> = { props: null, ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
 
 /** A few workers with a queue; the job with the lowest `priority()` goes first. */
 export class TilePool {
@@ -85,10 +86,11 @@ export class TilePool {
   }
 
   request(q: NewRequest, priority: () => number): Promise<MeshData[] | null> {
-    return track(STAGE[q.type], new Promise((done) => {
+    const stage = STAGE[q.type], job = new Promise<MeshData[] | null>((done) => {
       this.queue.push({ q, priority, done, tries: 0 });
       this.pump();
-    }));
+    });
+    return stage ? track(stage, job) : job;
   }
 
   private pump(): void {

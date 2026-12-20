@@ -1,5 +1,6 @@
 /** Fetches and prepares tile geometry off the main thread. */
 import { type MeshData, pack, parseSfm } from "../core/sfm";
+import { readGlb, type ShadeWish } from "../props-dev/glb";
 import { steady } from "../core/steady";
 import { splitPieces } from "../core/view";
 import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
@@ -45,6 +46,8 @@ const own = (m: MeshData): MeshData => ({ ...m, index: m.index.slice(), attribut
 export type TileRequest =
   | { id: number; type: "ground"; url: string }
   | { id: number; type: "sfm"; url: string }
+  /** models of cars, trees and street furniture (props-dev/glb.ts) */
+  | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
   /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each; `lod` of the rest: 1 the coarse form, 3 the far form of what is
    *  large enough to be seen, 2 the far form of large things only */
@@ -231,9 +234,10 @@ async function run(q: TileRequest): Promise<MeshData[]> {
     return d ? buildTile(d, q.lod, q.ask) : [];
   }
   const r = await fetch(q.url);
-  if (r.status === 404) return []; // no such tile
+  if (r.status === 404 && q.type !== "props") return []; // no such tile
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const buf = await r.arrayBuffer();
+  if (q.type === "props") return readGlb(buf, new Set(q.nodes), q.shades);
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
   return q.type === "ground" ? mergeGround(meshes) : meshes.map(own);
