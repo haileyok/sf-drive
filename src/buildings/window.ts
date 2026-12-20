@@ -19,11 +19,12 @@ const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({
 /** A picture of a room, with its colours as strong as sat says. */
 vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
 #ifdef FAC_ROOM
+uniform highp sampler2DArray fFar;
 /** How far from the window the first thing is that the picture of a room shows at c (-1..1), and how thick it is, both 0..1 of the depth of the room. */
-vec2 roomFar(vec2 c, float at, float lod) {
-  // one texel, not the mean of four: between a lamp and the wall behind it there is nothing
-  int l = int(lod); ivec2 n = textureSize(fRooms, l).xy; vec2 v = texelFetch(fRooms, ivec3(clamp(ivec2((c * 0.5 + 0.5) * vec2(n)), ivec2(0), n - 1), int(at)), l).gb;
-  return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - v.x * v.x, v.y * (0.5 / 6.0));
+vec2 roomFar(vec2 c, float at) {
+  // one texel, not the mean of four: between a lamp and the wall behind it there is nothing. 11 bits for the distance to the wall, 5 for how thick (pack_rooms.py)
+  ivec2 n = textureSize(fFar, 0).xy; uvec2 v = uvec2(texelFetch(fFar, ivec3(clamp(ivec2((c * 0.5 + 0.5) * vec2(n)), ivec2(0), n - 1), int(at)), 0).rg * 255.0 + 0.5);
+  float t = float(v.y & 31u) / 31.0; return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - float((v.x << 3u) | (v.y >> 5u)) / 2047.0, t * t * (0.5 / 6.0));
 }
 #endif
 float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
@@ -469,22 +470,23 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       if (shop && fDeep > 0.5) {
         // what stands in the room has a place there: the ray goes along the picture until it is behind something, no further than that is thick; who looks past the
         // things sees the room as it is without them
-        base = base > ${f(MORE_SHOPS - 0.5)} ? 15.0 + (base - ${f(MORE_SHOPS)}) * 2.5 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 2.5; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
-        float deepAt = base + 4.0; vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
-        float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, dl = max(lod - 1.0, 0.0), was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1, at5;
+        base = base > ${f(MORE_SHOPS - 0.5)} ? 12.0 + (base - ${f(MORE_SHOPS)}) * 2.0 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 2.0; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
+        float deepAt = floor(base * 0.25 + 0.5); vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
+        float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1, at5;
         float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 5.0), 3.0, 40.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
         for (float i = 0.0; i < n5; i++) {
-          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far; at5 = roomFar(mix(c0, c5, t5), deepAt, dl); far = mix(w0, w1, a5) - 1.0 - at5.x;
+          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far; at5 = roomFar(mix(c0, c5, t5), deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
           if (far < 0.003) { past = false; was = t5; continue; }
           if (!past) {
             float lo = was, hi = t5;
-            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl).x; if (far < 0.003) lo = t5; else hi = t5; }
-            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); at5 = roomFar(mix(c0, c5, t5), deepAt, dl); far = mix(w0, w1, a5) - 1.0 - at5.x;
+            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt).x; if (far < 0.003) lo = t5; else hi = t5; }
+            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); at5 = roomFar(mix(c0, c5, t5), deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
           }
           if (far < max(at5.y, 0.006)) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
           past = true;
         }
-        if (!thing && w1 - 1.0 - roomFar(c5, deepAt, dl).x > 0.03) base += 2.0;
+        // a thing stands before the wall here, or its rim colours it
+        vec2 q5 = roomFar(c5, deepAt); if (!thing && (w1 - 1.0 - q5.x > 0.03 || q5.y > 0.08)) base += 2.0;
       }
       #endif
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
