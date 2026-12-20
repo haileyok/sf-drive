@@ -220,6 +220,7 @@ export class Traffic {
       this.lx = x; this.lz = z;
       const raced = view.speed > 1;                                        // there are cars already, and nobody jumped
       if (!raced || sim.cars.length < this.want() * 0.5) sim.populate(x, z, this.want(), sees, true);
+      for (const w of sim.walkers) sim.clear(w.x, w.z, 7);                 // nobody starts on top of somebody
       if (!raced) for (let i = 0; i < 150; i++) sim.step(1 / 15);
     }
     if (view.speed < 60) { this.lx = x; this.lz = z; }
