@@ -272,8 +272,15 @@ leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigT
 **Far form** (`src/props-dev/farTrees.ts`): one upright quad per tree, all trees of a kind in one draw. The atlas has one row per look and a column per 45 degrees. Colour picture: albedo, alpha.
 Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views, by chance in proportion to the angle, and moves it by its depth, so the
 tree turns without a jump. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
-All far trees share one mesh of ellipsoids for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
-`farLight` and `farLeaves` were set by eye and by the mean colour of crowns against LOD1 at 11, 16 and 18 h (`lod.mjs` can force a form).
+The sun's way through the crown is worked out from the crown's ellipsoid; `farLight` and `farLeaves` hold the measured strengths. Compare both forms at one place and sun before changing them: means of a crown's upper and lower half within 20 %.
+All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
+
+**Shadows of near trees** come from `treeShadow(lod1)`: one mesh per look of 1,400 leaf cards and 420 triangles of wood, picked from LOD1, for all shadow maps. Where a texel of the map
+is larger than a leaf the light fades with the depth behind the first leaf instead of ending there, or crowns with the sun in one's back turn black.
+
+**Leaves aren't blue:** much of what reaches a leaf comes from its neighbours, so the sky's light is mixed with light of the leaf's own colour (`leafSky`), near and far.
+
+**One alpha cut:** Babylon writes `alphaCutOff` into the shader, so every tree material gets `ONE_CUT` and carries its own in `treeTone.w` or `farTone.w`. Otherwise each species needs programs of its own, and the picture stands still when the first one comes into view.
 
 **Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 48 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. Neighbouring forms overlap in a band where one dissolves into the other,
 each pixel by a threshold that runs through all its values in 16 frames, the length of the averaging, so a still picture stands still. A tree inside a band is drawn in both forms.
@@ -281,7 +288,7 @@ Kinds without `far` in the manifest switch hard, as before.
 
 **Shadows, for every kind of prop** (`Props.fill` in `src/world/props.ts`): instances of a mesh are sorted, first those in the picture, then those that only the finest shadow map needs, then those for the coarser
 maps; the count is set before each pass. Things beside or behind the camera are in the shadow maps alone. LOD0 throws its own shadow only into the finest map; there and beyond LOD1 stands in for cars (`Kind.fine`),
-which have up to 90 k triangles near by. LOD2 throws none.
+which have up to 90 k triangles near by. With four forms (cars) meshes of their own throw it: the middle form, 1 cm smaller, and the far form, 3 cm smaller (`shade.ts`).
 
 ## Parked cars
 
@@ -308,6 +315,23 @@ company vans (`cars/looks.py`; `COMPANY` says which looks belong to a company, `
 
 `scooter`: parked motorcycle or scooter at right angles to the curb in motorcycle bays, 1.9 x 0.75 x 1.15; `v0` scooter, `v1` motorcycle (roadster, sport, cruiser, under a cover); column `color` as above.
 
+### The four forms
+
+| Node | Shown (parked / driving) | Triangles | Materials, parked | Has |
+| --- | --- | --- | --- | --- |
+| `.l0` | to 27 / 24 m | 60 to 107 k | `paint`, `car_parts`, `car_panes` | everything, seats and dashboard too; a file of its own (`near`) |
+| `.l1` | to 45 m | 6 to 22 k | the same three | simplified, plain interior, wheels as separate kinds when driving |
+| `.l2` | to 120 m | 2.6 to 4.1 k (bus 6.3 k) | `paint`, `car_parts` | the middle form: opaque glossy panes, painted spokes, wheels part of the body, closed underneath |
+| `.l3` | beyond | 0.8 to 2.5 k (bus 4.7 k) | the same two | the outline |
+
+The distances are in `src/world/props.ts` and `traffic.ts`. Driving bodies keep their lamp slots besides: all six near by, `head` and `tail` in `.l2` and `.l3`.
+
+- **`car_panes`** is all glass and every clear lamp cover: one blended material, white, smooth as a mirror. Colour and opacity are in the vertex colours (`PANES` in `export.py`: clear, dark, red, tinted), so the
+  window, the tinted rear pane and the lamp cover are one draw.
+- The middle form also throws the near shadows: keep its outline inside that of `.l0` (within 1 cm; only the wheel arches differ more) and leave no gap one can look through. Behind panel gaps and arches it has a dark backing.
+- The dark lining behind the skin of `.l1` and `.l2` sits 12 mm further in than that of `.l0`, because the simplified skin moves; a recess deeper than that (a roll door) needs `back_in` in the body's data.
+- `build.py --mid` builds `.l1` and `.l2` only, a third of the time.
+
 ### In the traffic
 
 `car.v<n>` in the manifest, drawn by `src/world/traffic/traffic.ts`: 0 to 10 the bodies above, 11 the rear-engine sports coupe (the player's car), 12 to 14 cabs, 15 to 18 company vans, 19 the bus, 20 and 21 walk-in
@@ -315,9 +339,9 @@ vans, 22 a plain coupe.
 
 - Origin on the ground between the axles, front = +z, the driver is part of the body. `size[2]` is the length.
 - `wheels: [[x, y, z] x 4]` (front left, front right, rear left, rear right) and `radius`. The wheel is a kind of its own, `car.v<n>.wheel`: hub at the origin, axle along x, outer face +x.
-- Lamps have slots of their own: `head`, `tail`, `brake`, `blink_l`, `blink_r`, `reverse`; LOD2 keeps `head` and `tail`, or the streets would be dark at night.
+- Lamps have slots of their own: `head`, `tail`, `brake`, `blink_l`, `blink_r`, `reverse`; the two far forms keep `head` and `tail`, or the streets would be dark at night.
 - `share` (optional): how often it drives by, unless the table in `traffic.ts` names it.
-- **Two files:** `glb` has LOD1 and LOD2 (0.1 to 0.3 MB), `near` has LOD0 (0.7 to 1.4 MB) and is fetched when one of these cars is close. Until the far file is here, another body of the same
+- **Two files:** `glb` has the three forms from LOD1 on (in a bundle, see below), `near` has LOD0 (0.7 to 1.4 MB) and is fetched when one of these cars is close. Until the far file is here, another body of the same
   group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
 
 The player's car (`cars/sport_body.py`, `cars/sport.py`) has parts that no other body has: round lamps set into the fenders, a light bar from side to side, calipers fixed to the body behind
