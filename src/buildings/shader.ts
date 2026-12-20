@@ -57,15 +57,15 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   float bake = max(dot(f_wallN, vec3(-0.48, 0.24, -0.84)), 0.0) * (0.4 + wear) * (wood || plaster ? 1.0 : 0.2);
   c = mix(c, (c * 0.45 + dot(c, vec3(0.25, 0.6, 0.15)) * 0.62) * vec3(1.03, 1.01, 0.96), 0.30 * bake * (0.6 + 0.8 * blotch));
   if (plaster && dist < 120.0) {
-    // painted-out scrawls near the ground and mended spots higher up: rectangles with ragged edges in nearly the same colour
+    // painted-out scrawls near the ground, mended spots higher up, stretches that were painted anew: rectangles with ragged edges in nearly the same colour
     float rag = (fnoise(uvm * 0.9) - 0.5) * 0.10, e = 0.012 + dist * 0.0006;
-    for (int i = 0; i < 2; i++) {
-      vec2 cs = i == 0 ? vec2(3.1, 400.0) : vec2(4.3, 5.1), q = vec2(uvm.x, i == 0 ? hag : uvm.y) / cs, id = floor(q); q = (q - id) * cs;
+    for (int i = 0; i < 3; i++) {
+      vec2 cs = i == 0 ? vec2(3.1, 400.0) : i == 1 ? vec2(4.3, 5.1) : vec2(10.7, 7.3), q = vec2(uvm.x + (i == 2 ? sd * 1.7 : 0.0), i == 0 ? hag : uvm.y) / cs, id = floor(q); q = (q - id) * cs;
       vec4 h = vec4(fh2(id + sd), fh2(id.yx + sd * 1.3 + 5.0), fh2(id + sd * 0.7 + 11.0), fh2(id.yx + sd * 0.3 + 17.0));
-      if (h.x > (i == 0 ? 0.62 : 0.86) - 0.2 * wear) {
-        vec2 lo = i == 0 ? vec2(0.2 + 0.7 * h.y, 0.4 + 0.7 * h.z) : vec2(0.4, 0.5) + h.yz * 1.6, hi = lo + (i == 0 ? vec2(0.7 + 1.3 * h.w, 0.35 + 0.9 * h.y) : vec2(0.35 + 1.4 * h.w, 0.3 + 1.0 * h.z));
+      if (h.x > (i == 0 ? 0.62 : i == 1 ? 0.86 : 0.74) - 0.2 * wear) {
+        vec2 lo = i == 0 ? vec2(0.2 + 0.7 * h.y, 0.4 + 0.7 * h.z) : i == 1 ? vec2(0.4, 0.5) + h.yz * 1.6 : vec2(0.3, 0.3) + h.yz * vec2(4.0, 2.6), hi = lo + (i == 0 ? vec2(0.7 + 1.3 * h.w, 0.35 + 0.9 * h.y) : i == 1 ? vec2(0.35 + 1.4 * h.w, 0.3 + 1.0 * h.z) : vec2(1.6 + 4.4 * h.w, 1.1 + 3.0 * h.y));
         vec2 m = smoothstep(lo - e, lo + e, q + rag) * (1.0 - smoothstep(hi - e, hi + e, q - rag));
-        c *= mix(vec3(1.0), i == 0 ? mix(vec3(0.84, 0.85, 0.87), vec3(1.12, 1.10, 1.06), h.w) : vec3(1.05, 1.05, 1.04), m.x * m.y * (0.75 + 0.4 * fine2));
+        c *= mix(vec3(1.0), i == 0 ? mix(vec3(0.84, 0.85, 0.87), vec3(1.12, 1.10, 1.06), h.w) : i == 1 ? vec3(1.05, 1.05, 1.04) : mix(vec3(0.90, 0.895, 0.88), vec3(1.07, 1.07, 1.08), step(0.45, h.z)), m.x * m.y * (0.75 + 0.4 * fine2));
       }
     }
     if (l != ${L.concrete} && dist < 35.0) {
