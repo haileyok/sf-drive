@@ -29,7 +29,8 @@ CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
-ALONE = {"street_piano": 900}      # metres to the next one of its kind
+ALONE = {"street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
+         "tree_swing": 110, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
@@ -37,6 +38,7 @@ LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on th
 FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), "tree_redwood": ("cypress_litter", 5), "tree_eucalyptus": ("gum_litter", 5), "tree_ginkgo": ("ginkgo_litter", 2), "tree_plane": ("plane_litter", 0),
         "tree_magnolia": ("magnolia_litter", 1), "tree_ficus": ("ficus_litter", 4), "tree_cherry": ("cherry_litter", 3), "tree_plum": ("plum_litter", 7), "tree_olive": ("olive_litter", 4), "tree_elm": ("elm_litter", 6),
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
+BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
 
 
@@ -117,7 +119,6 @@ class Place:
         if kind in ALONE:
             if any(np.hypot(p[0] - q[0], p[1] - q[1]) < ALONE[kind] for q in self.lone.setdefault(kind, [])):
                 return False
-            self.lone[kind].append(p)
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
@@ -130,6 +131,8 @@ class Place:
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
             return False
+        if kind in ALONE:
+            self.lone[kind].append(p)
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
         if kind not in t[0]:
             t[0].append(kind)
@@ -386,7 +389,7 @@ def yards(P, near=None):
         looks = {k: rnd("yl", s, k) for k in {*low, *mid, *tall}}
         hedge = None if wild or kind > .3 or D < 1.6 or L < 4 else "hedge_low" if rnd("hk", s) < .55 else "hedge_mid" if rnd("hk", s) < .85 else "hedge_tall"
         fence = "picket_fence" if not wild and not hedge and .3 < kind < .44 and D > 1.1 and L > 4.5 else None
-        extra = [k for k in ("birdbath stone_lantern garden_fountain flamingo bird_feeder stepping_stones garden_gnome solar_light lawn_sign pinwheel".split()) if k in CAT]
+        extra = [k for k in ("birdbath stone_lantern garden_fountain flamingo bird_feeder stepping_stones garden_gnome solar_light lawn_sign pinwheel yard_art odd_planter yard_art".split()) if k in CAT]
         extra = extra[int(rnd("ex", s) * len(extra))] if rnd("exc", s) < .24 and D > 1.3 and not wild else None
         full = .8 + .5 * rnd("yf", s)                                                 # how close together
         true = lambda p, y: abs(float(on_ground([p])[0]) - y) < .09 and items_ground.name(p) in items_ground.SOFT  # noqa: E731     the yard is there as it was planned
@@ -619,6 +622,14 @@ def run(near=None, to=None):
                 x = np.array([np.cos(h), -np.sin(h)])
                 q = p + (.9 + 1.5 * rnd("fd", *key, m)) * np.array([np.sin(h), np.cos(h)]) + x * .8 * (rnd("fx", *key, m) - .5)
                 if all(P.free(q + x * e, .25) for e in (-1, -.35, .35, 1)) and P.put("palm_frond", q, None, h, (*key, "frond", m), "litter", w, .002):
+                    break
+        if kind in BOUGHS and "tree_swing" in CAT and rnd("swing", *key) < .013:           # someone has thrown a rope over a branch
+            for m in range(8):
+                h = 6.28 * rnd("sh", *key, m)
+                q = p + 1.25 * np.array([np.sin(h), np.cos(h)])
+                if items_ground.name(q) not in ("road", "water", "house") and P.free(q, .75):
+                    if P.put("tree_swing", q, None, h + 1.57, (*key, "swing"), "tree_bed"):
+                        P.block(q, .8)
                     break
         if rnd("bed", *key) < .22:
             h = 6.28 * rnd("bh", *key)

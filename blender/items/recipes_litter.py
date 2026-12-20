@@ -17,6 +17,12 @@ SPOON = lambda t: np.sin(math.pi * np.clip(t, 0, 1) ** 1.35) ** .7  # noqa: E731
 LANCE = lambda t: np.sin(math.pi * np.clip(t, 0, 1) ** .7) ** 1.15  # noqa: E731
 
 
+def dull(c, q=.76):
+    """what lies in the street has lost some of its colour"""
+    y = c @ np.array([.21, .72, .07])
+    return y[:, None] + (c - y[:, None]) * q
+
+
 def scatter(g, n, R, flat=1.0, ring=False, heap=0.0):
     """n places in a round patch, denser in the middle; ring: swept outwards, heap: share of them in one small heap"""
     a, q = g.uniform(0, TAU, n), R * np.sqrt(g.uniform(.25 if ring else 0, 1, n)) * g.uniform(.6, 1.15, n)
@@ -36,7 +42,7 @@ def leaves(k, P, L, w, tints, shape=OVAL, bend=0.0, curl=.2, fold=.15, tilt=9.0,
     bd, wd, col = bend * g.uniform(.4, 1.3, n) * np.where(g.random(n) < .5, 1, -1), w * g.uniform(.8, 1.2, n), np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)]
     if back is not None:
         col = np.where((g.random(n) < .5)[:, None], col, lin(back))
-    col = col * g.uniform(.72, 1.25, (n, 1)) * g.uniform(.94, 1.06, (n, 3))
+    col = dull(col) * g.uniform(.72, 1.25, (n, 1)) * g.uniform(.94, 1.06, (n, 3))
     ds, up = np.hypot(*(P - P.mean(0)).T), g.uniform(0, .004, n)
     up = up + heap * np.exp(-(ds / max(ds.max() * .35, 1e-6)) ** 2) * g.uniform(0, 1, n)
     grow = 1.0
@@ -68,7 +74,7 @@ def lobed(k, P, L, tints, seed=1, outline=None, mat=LEAF, curl=.25, share=.4, z=
     if k.lod:
         O = O[::2]
     m, n = len(O), len(P)
-    ln, yaw, col = L * g.uniform(*size, n), g.uniform(0, TAU, n), np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.7, 1.25, (n, 1))
+    ln, yaw, col = L * g.uniform(*size, n), g.uniform(0, TAU, n), dull(np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)], .8) * g.uniform(.7, 1.25, (n, 1))
     cu, ph, up = curl * g.uniform(.1, 1.2, n), g.uniform(0, TAU, n), g.uniform(0, .005, n)
     ds = np.hypot(*(P - P.mean(0)).T)
     up = up + heap * np.exp(-(ds / max(ds.max() * .35, 1e-6)) ** 2) * g.uniform(0, 1, n)
@@ -256,7 +262,7 @@ def plane_litter(k):
     """big dry leaves like a maple's, and the balls of the plane tree"""
     g = np.random.default_rng((k.seed, 1))
     n, R = k.each([(24, .5), (38, .65), (15, .4), (30, .85), (44, .5), (20, .6)])
-    lobed(k, scatter(g, n, R, k.each([.8, .7, 1, .8, 1, .5]), heap=k.each([0, .2, 0, 0, .5, 0])), .15, k.each([("#a5753f", "#8a5c30", "#b98a4a"), ("#8a5c30", "#744a28", "#a5753f", "#b5973f"), ("#b5973f", "#8f9a42", "#c49a45"), ("#9a6a38", "#80552f"), ("#8f6233", "#a87a45", "#6e4626"),
+    lobed(k, scatter(g, n, R, k.each([.8, .7, 1, .8, 1, .5]), heap=k.each([0, .2, 0, 0, .5, 0])), .118, k.each([("#a5753f", "#8a5c30", "#b98a4a"), ("#8a5c30", "#744a28", "#a5753f", "#b5973f"), ("#b5973f", "#8f9a42", "#c49a45"), ("#9a6a38", "#80552f"), ("#8f6233", "#a87a45", "#6e4626"),
           ("#c0a045", "#a58a3a", "#8a6a34")]), outline=PLANE, mat=DRY, curl=.55, heap=.05, stalk=.45, share=.55)
     beads(k, scatter(g, k.each([3, 5, 2, 4, 6, 2]), R), .014, ["#7d6440", "#927a52"], squash=1.0, mat=Mat("straw", "#ffffff", .95, wear=0, dirt=.2))
     twigs(k, 3, R, "#6a5a44", 4)

@@ -19,7 +19,7 @@ WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
              "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
 WHOLE = {"parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland", "food_truck", "semi_trailer"}      # a scene each, and only a few dozen of them in the city
-OWN_ORIGIN = {"dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
+OWN_ORIGIN = {"dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland", "buoy", "wire_shoes"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
 PAINTED = {"yard_games"}      # flat work on the ground: nothing to leave out of it, and there are few
 HANGS = {"pendant_lamps", "paper_lanterns", "canopy_light", "street_garland"}      # the origin is the ceiling
 bad = []
@@ -92,7 +92,7 @@ def main():
             if k.startswith("rail_"):          # over the rail of a fire escape, the origin is its top
                 need(-1.05 < a[1] < -.05 and -.05 < b[1] < .75 and -.4 < a[2] and b[2] < .4, k, n, "does not hang on its rail", a.round(2), b.round(2))
                 continue
-            need(tall or k == "pile_cluster" or (-.01 < b[1] < .01 if k in HANGS else -.04 < a[1] < .005), k, n, f"stands at y = {a[1]:.3f}")
+            need(tall or k in ("pile_cluster", "buoy", "wire_shoes", "tree_swing") or (-.01 < b[1] < .01 if k in HANGS else -.04 < a[1] < .005), k, n, f"stands at y = {a[1]:.3f}")
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(k in OWN_ORIGIN or tall or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")

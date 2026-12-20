@@ -683,6 +683,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["addresses"] = items_poi.run(P, fronts, near)
     done["wild"] = items_wild.run(P, near, fronts, polys, rooms)
     done["over"] = items_over.garlands(P, near, fronts, trees)
+    done["shoes"] = items_over.shoes(P, near)
     done["water"] = items_over.water(P, near)
     done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))
 

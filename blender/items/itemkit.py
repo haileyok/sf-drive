@@ -76,14 +76,15 @@ AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_ve
                  "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3}
 
 
-def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False, grown=False):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
-    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2
+    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2;
+    grown: the recipe itself makes the leaves of the coarse and the far form (lod 1 and 2), only what is solid gets simplified
     plain: the recipe is a function of (look, form) and gives the finished arrays itself; fits: {look: kinds of shops (WORK/shops.json, second column) it says something true about}, looks not named
     suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, base=looks, looks=looks + abs(AGAIN.get(name, 0)), places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own)
+        KINDS[name] = dict(fn=fn, base=looks, looks=looks + abs(AGAIN.get(name, 0)), places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own, grown=grown)
         return fn
     return reg
 
@@ -1002,7 +1003,7 @@ class Look:
         touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
         total = sum(len(p["T"]) for p in parts)
         if form:
-            parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form)
+            parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
         elif total > budget:
             _thin(parts, budget / total)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
@@ -1510,7 +1511,7 @@ def _leaves(cards, room, rng, form, lo, hi):
     return res
 
 
-def _crush(parts, want, small, rng, ground, wall, form):
+def _crush(parts, want, small, rng, ground, wall, form, grown=False):
     """the coarse and the far form, about `want` triangles for the whole thing. Leaves: `_leaves`. Of what is solid, faces that nobody can see go first;
     then every piece is made simpler by itself, the more the smaller it is; pieces that come in rows (louvres, slats) become fewer and thicker; what is
     small goes. small: pieces below this size in metres are left out."""
@@ -1528,8 +1529,8 @@ def _crush(parts, want, small, rng, ground, wall, form):
         a, b = sum(size(p).sum() / 4 for p in cards), sum(size(p).sum() / 2 for p in solid)
         share = 1 if not solid else min(.85, max(.3, a / (a + b)))
         A = np.concatenate([p["V"] for p in cards])
-        res = _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
-        want = max(want * .2, want - sum(len(p["T"]) for p in res))
+        res = cards if grown else _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
+        want = max(want * (.2 if not grown else .3), want - sum(len(p["T"]) for p in res))
     if not solid:
         return res
     # ---- the pieces
@@ -1629,7 +1630,7 @@ def build(name, n, lod, cache):
     if KINDS[name]["plain"]:
         return KINDS[name]["fn"](n, lod)
     d = KINDS[name]
-    k = Look(name, n, lod if d["own"] == 2 else min(lod, 1), cache)
+    k = Look(name, n, lod if d["own"] == 2 or d["grown"] else min(lod, 1), cache)
     if n >= d["base"]:
         k.n = n % d["base"]
         if AGAIN[name] > 0:
@@ -1639,11 +1640,11 @@ def build(name, n, lod, cache):
             k.paint = _repaint(k.seed, name in FREE, d["group"] == "plants")
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
-    k.flat = "sidewalk_flat" in d["places"]
+    k.flat, k.grown = "sidewalk_flat" in d["places"], d["grown"]
     d["fn"](k)
     if lod == 0:
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
-    elif cache["leaves"]:       # the coarse forms of a plant are made of the leaves of the fine one
+    elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
     out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)

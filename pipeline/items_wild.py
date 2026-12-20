@@ -165,7 +165,7 @@ def trails(S, W, wild):
 def lodged(p, r):
     """Height for a rock on a slope: its lower side sits in the soil, the upper one is buried. None: too steep, or a wall."""
     h = on_ground([np.asarray(p, float) + r * np.array(d) for d in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))])
-    return float(h.min()) - .06 if np.isfinite(h).all() and h.max() - h.min() < 1.9 * r else None
+    return float(h.min()) - .06 - .2 * float(h.max() - h.min()) if np.isfinite(h).all() and h.max() - h.min() < 1.9 * r else None
 
 
 HILLS = {"Corona Heights Park", "Kite Hill Open Space", "Starr King Open Space", "Tank Hill", "Billy Goat Hill", "Bernal Heights Park"}      # bare hills that the map calls nothing but a park
@@ -287,6 +287,8 @@ def schools(S, areas, houses):
                     p = c + ax * (rnd("x", *key, m, q) - .5) * 2 * L + side_of(ax) * (rnd("z", *key, m, q) - .5) * 2 * W
                     if inner.contains(shapely.Point(p)) and S.put("skate_ramp", p, np.arctan2(*ax) + int(4 * rnd("t", *key, m)) * np.pi / 2, (*key, m), "school", int(7 * rnd("l", *key)) + m, r=1.9, ground=OPEN):
                         break
+    f = WORK / "lots.json"
+    cars = shapely.union_all([shapely.Point(b[:2]).buffer(4.2) for l in (json.loads(f.read_text()) if f.exists() else ()) for b in l["bays"]])
     for q in buildings_data.osm()["pois"]:
         t, g = q["tags"], q["geom"]
         if t.get("amenity") != "school" or g.is_empty or g.area < 900:
@@ -296,6 +298,7 @@ def schools(S, areas, houses):
             continue
         key = ("school", round(c[0]), round(c[1]))
         yard = g.difference(shapely.union_all([h.buffer(1.2) for h in houses(g)])) if len(houses(g)) else g
+        yard = yard.difference(cars) if not yard.is_empty else yard                      # nobody has lunch between the cars
         x0, z0, x1, z1 = yard.bounds if not yard.is_empty else (0, 0, 0, 0)
         shapely.prepare(yard)
         many, first = 1 + int(3.6 * rnd("n", *key)) if g.area > 2500 else 1, int(8 * rnd("f", *key))

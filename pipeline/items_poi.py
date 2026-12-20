@@ -182,10 +182,45 @@ def run(P, fronts, near):
                 if rnd("is", *key) < chance:
                     for m in range(1 + int(rnd("many", *key) * many)):
                         kerb(p, "feather_flag", (*key, m), back=.8, look=((5 if kind == "car_repair" and rnd("t", *key) < .4 else look) + .5) / looks, turn=0 if rnd("turn", *key) < .5 else np.pi, r=.7)
+        for kind in ("car", "car_wash", "tyres", "furniture", "bed"):                  # somebody of cloth waves at the cars
+            for p, t in by.get(kind, []):
+                key = ("poi", "tube", kind, round(p[0]), round(p[1]))
+                if "tube_man" in P.cat and rnd("is", *key) < .4:
+                    kerb(p, "tube_man", key, back=1.3, turn=0, r=1.0)
         for i, l in ((f[0]["id"], f) for f in fronts):
             b = l[0]
             if b["use"] in ("apartments", "mixed") and b.get("year", 0) >= 2012 and b.get("stories", 0) >= 4 and l[5] > 12 and l[8] > 3 and rnd("lease", i) < .2:
                 kerb(l[2] + l[3] * l[5] * (.2 + .6 * rnd("lw", i)), "feather_flag", ("lease", i), back=l[8] - .5, look=3.5 / looks, r=.6)
+
+    # before shops, one here and there: rides for children, machines with plush animals or money, a fridge for everybody; bicycles with thermal boxes, pedicabs, a stand to have shoes shined
+    def wall(p, what, key, away=14, back=.06):
+        """at the front that is nearest to p, beside the door"""
+        hit = F.at(p, away, lambda f: f[8] > 2.6) if what in P.cat else None
+        if not hit:
+            return False
+        (b, _, a, u, out, L, _, _, d, _), s = hit
+        w, l = size(what)[2] / 2, size(what)[0] / 2
+        if d < w * 2 + 1.7:
+            return False
+        for e in (1.5, -1.5, 2.4, -2.4, 3.4, -3.4, 4.6, -4.6):
+            q = a + u * (s + e) + out * (back + w)
+            if l < s + e < L - l and all(P.free(q + u * l * t, max(.25, w)) for t in (-.7, 0, .7)) and put(what, q, None, np.arctan2(*out), (*key, e), "at a shop"):
+                P.block(q, max(l, w) + .1)
+                return True
+        return False
+
+    for kind, l in {"convenience": (("kiddie_ride", .10), ("atm", .16), ("claw_machine", .05)), "supermarket": (("kiddie_ride", .35), ("claw_machine", .12), ("atm", .15)), "laundry": (("kiddie_ride", .08), ("claw_machine", .07)), "bar": (("atm", .05),),
+                    "toys": (("kiddie_ride", .5),), "greengrocer": (("community_fridge", .2), ("kiddie_ride", .15)), "community_centre": (("community_fridge", .5),), "social_facility": (("community_fridge", .15),), "bank": (("shoeshine_stand", .10),)}.items():
+        for p, t in by.get(kind, []):
+            for m, (what, chance) in enumerate(l):
+                key = ("poi", what, round(p[0]), round(p[1]))
+                if rnd("is", *key) < chance and wall(p, what, key):
+                    break
+    for kind, what, chance in (("restaurant", "delivery_bike", .07), ("fast_food", "delivery_bike", .16), ("attraction", "pedicab", .3), ("hotel", "pedicab", .06), ("museum", "pedicab", .2), ("attraction", "busker_kit", .5)):
+        for p, t in by.get(kind, []):
+            key = ("poi", what, round(p[0]), round(p[1]))
+            if what in P.cat and rnd("is", *key) < chance:
+                kerb(p, what, key, back=1.0 if what == "pedicab" else .9 if what == "busker_kit" else .6, turn=np.pi if what == "busker_kit" else 0 if rnd("turn", *key) < .5 else np.pi, away=30, r=.95 if what == "busker_kit" else .45)
 
     # before homes: what children draw, sell and sell off
     for f in fronts:
@@ -223,7 +258,8 @@ def run(P, fronts, near):
             for q, s in enumerate((-1, 1)):
                 if rnd("bike", *key, q) < busy * (.62 if q else 1):
                     c = p + side * s * .20 + along * (rnd("al", *key, q) - .5) * .3
-                    put("bicycle", c, None, r[3] + (np.pi if rnd("way", *key, q) < .5 else 0) + (rnd("tw", *key, q) - .5) * .10, (*key, q), "locked bikes")
+                    left = "bike_remains" in P.cat and rnd("left", *key, q) < .08             # locked long ago; what could be taken off is gone
+                    put("bike_remains" if left else "bicycle", c, None, r[3] + (np.pi if rnd("way", *key, q) < .5 else 0) + (rnd("tw", *key, q) - .5) * .10, (*key, q), "locked bikes")
         for k in ("bus_shelter", "bus_stop_pole"):      # who waits leaves something behind
             for r in D.get(k, ()):
                 p = np.array([r[0] + i * 256, r[2] + j * 256])
@@ -253,6 +289,11 @@ def run(P, fronts, near):
             for r in D.get(k, ()):
                 p = np.array([r[0] + i * 256, r[2] + j * 256])
                 key = ("post", round(p[0], 1), round(p[1], 1))
+                if k == "sign_post" and rnd("white", *key) < .012 and "ghost_bike" in P.cat:      # somebody died here on a bicycle
+                    hit = F.at(p, 12, lambda f: f[8] > 2.7)
+                    if hit:
+                        out, u = hit[0][4], hit[0][3]
+                        put("ghost_bike", p - out * .26, None, float(np.arctan2(-u[1], u[0])), (*key, "white"), "locked bikes")
                 if rnd("is", *key) > .05 or rnd("shops", *key) > .15 + .25 * len(shops.query(shapely.Point(p).buffer(30))):
                     continue
                 hit = F.at(p, 9, lambda f: f[8] > 2.7)
@@ -260,5 +301,5 @@ def run(P, fronts, near):
                     (_, _, a, u, out, _, _, _, d, _), _ = hit
                     c = p - out * .26 + u * (rnd("al", *key) - .5) * .5
                     if P.free(c - out * .3 + u * .7, .2) and P.free(c - out * .3 - u * .7, .2):
-                        put("bicycle", c, None, float(np.arctan2(-u[1], u[0])) + (np.pi if rnd("way", *key) < .5 else 0), key, "locked bikes")
+                        put("bike_remains" if "bike_remains" in P.cat and rnd("left", *key) < .1 else "bicycle", c, None, float(np.arctan2(-u[1], u[0])) + (np.pi if rnd("way", *key) < .5 else 0), key, "locked bikes")
     return n
