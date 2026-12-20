@@ -43,6 +43,14 @@ def write(path, meshes: list[dict]):
 
     lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
     for m in meshes:
+        if "vertices" in m:                                     # made by sfm_small
+            head.append({"name": m["name"], "material": m["material"], "vertices": m["vertices"], "indices": m["indices"]})
+            if "blocks" in m:
+                head[-1]["blocks"] = m["blocks"] | {"data": {k: put(b) for k, b in m["data"].items()}}
+            else:
+                head[-1] |= {"attributes": {k: d | {"offset": put(b)} for k, (d, b) in m["attributes"].items()}, "index": m["index"][0] | {"offset": put(m["index"][1])}}
+            lo, hi = np.minimum(lo, m["box"][0]), np.maximum(hi, m["box"][1])
+            continue
         pos = np.asarray(m["position"], np.float32)
         idx = np.asarray(m["index"], np.uint32).reshape(-1)
         if not len(idx):
@@ -75,6 +83,11 @@ def read(path) -> list[dict]:
     dt = {"f32": np.float32, "i8n": np.int8, "u8n": np.uint8, "u32": np.uint32}
     out = []
     for m in js["meshes"]:
+        if "blocks" in m or m["index"]["type"] != "u32":
+            import sfm_small
+            assert "blocks" not in m, f"{path}: outlines of houses, not a mesh"
+            out.append(sfm_small.unfold(m, raw, base))
+            continue
         r = {"name": m["name"], "material": m["material"]}
         for k, a in m["attributes"].items():
             r[k] = np.frombuffer(raw, dt[a["type"]], m["vertices"] * a["size"], base + a["offset"]).reshape(-1, a["size"])

@@ -1,4 +1,4 @@
-"""Hills, bay and ocean out to 20 km around the core: public/data/backdrop.sfm and backdrop.jpg.
+"""Hills, bay and ocean out to 20 km around the core: public/data/far_land.sfm and backdrop.jpg.
 
   python ground_backdrop.py        # after ground_aerial.py has fetched the pictures
 
@@ -21,6 +21,7 @@ import sfm
 from common import CORE, E0, N0, OUT, RAW, WORK
 from ground_aerial import BACK_C, BACK_HALF, BCH, BPX, RING_HALF, back_jobs, mosaic, ring_jobs
 from ground_io import put
+from sfm_small import small
 
 PX, INNER = 4096, 2816
 OUTER = (PX - INNER) // 2
@@ -133,13 +134,6 @@ def drop(p):
     return d * d / (2 * R_EFF)
 
 
-def uv(p):
-    q = p - BACK_C                                               # x east, z north
-    a = np.abs(q)
-    t = np.where(a <= RING_HALF, a / RING_HALF * INNER / 2, INNER / 2 + (a - RING_HALF) / (BACK_HALF - RING_HALF) * OUTER) * np.sign(q)
-    return np.column_stack([0.5 + t[:, 0] / PX, 0.5 + t[:, 1] / PX])
-
-
 def texture():
     ring, back = mosaic(ring_jobs(), BCH, BPX), mosaic(back_jobs(), BCH, BPX)
     out = np.zeros((PX, PX, 3), np.uint8)
@@ -246,13 +240,14 @@ def main():
             if w:
                 m["normal"] = np.tile([0.0, 1, 0], (len(u), 1))
             else:
-                m["normal"], m["uv"] = n[u], uv(V[u])
+                m["normal"] = n[u]
             meshes.append(m)
-    f = OUT / "backdrop.sfm"
-    sfm.write(f.with_suffix(".part"), meshes)
+    f = OUT / "far_land.sfm"
+    knee = {"uv": {"type": "stretch", "size": 2, "middle": [float(c) for c in BACK_C], "near": RING_HALF, "far": BACK_HALF, "share": INNER / PX}}
+    sfm.write(f.with_suffix(".part"), [small(m, 0.2, {} if m["material"] == "water" else knee) for m in meshes])
     f.with_suffix(".part").replace(f)
     k = {a: sum(len(m["index"]) for m in meshes if m["name"].startswith(a)) for a in ("terrain", "sea")}
-    print(f"backdrop.sfm {f.stat().st_size / 1e6:.1f} MB, {k} triangles in {len(meshes)} meshes, land {(ar[ar > 1e-6][~wet].sum() / 2) / 1e6:.0f} km2")
+    print(f"far_land.sfm {f.stat().st_size / 1e6:.1f} MB, {k} triangles in {len(meshes)} meshes, land {(ar[ar > 1e-6][~wet].sum() / 2) / 1e6:.0f} km2")
     im = texture()
     put(OUT / "backdrop.jpg", im, quality=86, subsampling=2, progressive=True)
     print(f"backdrop.jpg {(OUT / 'backdrop.jpg').stat().st_size / 1e6:.1f} MB")

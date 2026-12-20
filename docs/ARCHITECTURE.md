@@ -55,6 +55,12 @@ Little endian: `"SFM1"`, `uint32 jsonLength`, JSON (space-padded to a multiple o
 Offsets are relative to the first byte after the JSON and are multiples of 4. Attributes are optional except
 `position`. Writer: `pipeline/sfm.py`. Reader: `src/core/sfm.ts`. The dev server sends gzip.
 
+Large files that are read in a worker have a small form (`pipeline/sfm_small.py`, `src/core/sfmSmall.ts`; `sfm.read` in Python unfolds it as well):
+corners in the order of their first use, only differences are written, folded (zigzag) and with the low bytes before the high ones. It packs to a
+quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from`, `up` normals that never point down (x and z, y follows), `stretch`
+the backdrop's UVs, worked out from x and z; index `z16` = distance behind the highest corner so far. A mesh with `blocks` instead of attributes holds
+outlines of houses with foot and top, from which the reader builds walls and roofs.
+
 ## Outputs
 
 ### GROUND
@@ -111,8 +117,9 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
   outline comes from the last run's `WORK/ground_decks.pkl`.
-- `public/data/backdrop.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
-  world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
+- `public/data/far_land.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+  world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the middle of the texture has more pixels, the file says how it is stretched) and `water`,
+  in the small form. The game joins the cells to one mesh per material and draws the pieces it sees (`src/world/backdrop.ts`).
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
   centre. Simple blocks for the city buildings outside the core come from BUILDINGS.
 
@@ -162,7 +169,7 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
 and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
-`public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
+`public/data/far_city.sfm`: plain blocks for everything in the 2.6 km ring outside the core, as outlines (`blocks` of the small form), one mesh with a piece per km².
 
 ### FACADES
 `src/buildings/index.ts` exports `buildTile(json, lod, ask?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker

@@ -1,8 +1,8 @@
-"""Plain blocks for the 2.6 km ring outside the core: public/data/buildings_far.sfm.
+"""Plain blocks for the 2.6 km ring outside the core: public/data/far_city.sfm.
 
 Heights are of 2023 (lidar levels 0..6, about one point per square metre); outlines from the city, plus OSM where the city has none.
 Near the core every building is a block of its own; farther out neighbours of about the same height are joined.
-One mesh per 1 km cell, material `far_building`, vertex colours linear: walls and roofs in muted colours.
+Written as outlines, foot and top (sfm_small.blocks), square by square of 1 km; material `far_building`, linear colours, muted, for walls and roofs.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ import buildings_data as D
 import lidar_fetch as LF
 import sfm
 from common import CORE, E0, N0, OUT, RAW, WORK
+from sfm_small import blocks
 
 M = 2600.0
 BOX = (CORE[0] - M, CORE[1] - M, CORE[2] + M, CORE[3] + M)
@@ -27,6 +28,10 @@ CELL = 1024.0
 WALLS = np.array([[226, 220, 208], [214, 205, 190], [200, 194, 186], [232, 228, 220], [205, 196, 172], [190, 198, 202], [214, 196, 184],
                   [184, 186, 176], [196, 178, 160], [222, 214, 190], [176, 170, 164], [208, 210, 208]]) * 0.92
 ROOFS = np.array([[150, 148, 143], [128, 125, 120], [170, 167, 160], [112, 108, 104], [140, 128, 116], [186, 184, 178]]) * 0.92
+
+
+def linear(c):
+    return np.rint((np.clip(c, 0, 255) / 255) ** 2.2 * 0.85 * 255).astype(int)
 
 
 def _points(key):
@@ -84,7 +89,8 @@ def main():
     city = [f for f in D.footprints() if box.contains(f["poly"].centroid) and not core.contains(f["poly"].centroid)]
     P = np.array([f["poly"] for f in city])
     osm = [b for b in D.osm()["buildings"] if b["poly"].area > 60 and box.contains(b["poly"].centroid) and not core.contains(b["poly"].centroid)
-           and b["tags"]["building"] not in ("roof", "bridge", "construction", "ship")]
+           and b["tags"]["building"] not in ("roof", "bridge", "construction", "ship")
+           and "bridge:support" not in b["tags"]]                    # towers and anchorage of the Bay Bridge: ground_bridge.py
     Q = np.array([b["poly"] for b in osm])
     i, j = shapely.STRtree(P).query(Q, predicate="intersects")
     cov = np.bincount(i, shapely.area(shapely.intersection(Q[i], P[j])), minlength=len(Q)) / shapely.area(Q)
@@ -123,7 +129,7 @@ def main():
     tops = np.array([r[1] for r in recs])
     tree = shapely.STRtree(polys)
     rng = np.random.default_rng(7)
-    meshes = {}
+    cells = {}
     for n, (p, t, b, k) in enumerate(recs):
         for q in shapely.get_parts(p):
             if q.geom_type != "Polygon" or q.area < 20:
@@ -133,8 +139,8 @@ def main():
             if t - b > 35:
                 wall = np.array([[150, 160, 168], [176, 172, 164], [198, 194, 186]])[rng.integers(3)] * rng.uniform(0.85, 1.05)
             roof = ROOFS[rng.integers(len(ROOFS))]
-            m = meshes.setdefault((int(q.centroid.x // CELL), int(q.centroid.y // CELL)), {"p": [], "n": [], "c": [], "i": [], "o": 0})
             rings = [np.asarray(r.coords)[:-1] for r in (q.exterior, *q.interiors)]
+            foot = []
             for r in rings:
                 a, e = r, np.roll(r, -1, 0)
                 d = e - a
@@ -145,34 +151,21 @@ def main():
                 lo = np.full(len(a), b - 6.0)
                 s = y != n
                 np.maximum.at(lo, x[s], tops[y[s]])
-                for w in np.flatnonzero((ln > 0.4) & (lo < t - 0.4)):
-                    o = m["o"]
-                    m["p"] += [(a[w, 0], lo[w], a[w, 1]), (e[w, 0], lo[w], e[w, 1]), (e[w, 0], t, e[w, 1]), (a[w, 0], t, a[w, 1])]
-                    m["n"] += [(nm[w, 0], 0, nm[w, 1])] * 4
-                    m["c"] += [wall] * 4
-                    # counter-clockwise from outside, see the contract
-                    m["i"] += [o, o + 1, o + 2, o, o + 2, o + 3]
-                    m["o"] += 4
+                foot.append(np.where((ln > 0.4) & (lo < t - 0.4), lo, np.nan))
             pts = np.concatenate(rings)
             tri = earcut.triangulate_float64(pts, np.cumsum([len(r) for r in rings]).astype(np.uint32)).reshape(-1, 3)
             A, B, C = pts[tri[:, 0]], pts[tri[:, 1]], pts[tri[:, 2]]
             cr = (B[:, 0] - A[:, 0]) * (C[:, 1] - A[:, 1]) - (B[:, 1] - A[:, 1]) * (C[:, 0] - A[:, 0])
             tri[cr < 0] = tri[cr < 0][:, ::-1]
-            o = m["o"]
-            m["p"] += [(x, t, z) for x, z in pts]
-            m["n"] += [(0, 1, 0)] * len(pts)
-            m["c"] += [roof] * len(pts)
-            m["i"] += (tri + o).ravel().tolist()
-            m["o"] += len(pts)
-    out = []
-    for (i, j), m in sorted(meshes.items()):
-        out.append({"name": f"far_{i}_{j}", "material": "far_building", "position": np.array(m["p"]), "normal": np.array(m["n"], float),
-                    "color": (np.array(m["c"]).clip(0, 255) / 255) ** 2.2 * 0.85, "index": np.array(m["i"])})
-    tmp = OUT / "buildings_far.tmp"
-    sfm.write(tmp, out)
-    tmp.rename(OUT / "buildings_far.sfm")
-    print(f"buildings_far.sfm: {len(recs)} blocks, {sum(len(m['index']) for m in out) // 3} triangles, {len(out)} meshes, "
-          f"{(OUT / 'buildings_far.sfm').stat().st_size / 1e6:.1f} MB", flush=True)
+            cells.setdefault((int(q.centroid.x // CELL), int(q.centroid.y // CELL)), []).append(
+                (rings, np.concatenate(foot), t, tri, linear(wall), linear(roof), (int(q.centroid.x // 60), q.centroid.y)))
+    # neighbours one after the other
+    rows = [[c[:6] for c in sorted(cells[k], key=lambda c: (c[6][0], c[6][1] * (1 if c[6][0] % 2 else -1)))] for k in sorted(cells)]
+    m = blocks("far", "far_building", rows)
+    tmp = OUT / "far_city.tmp"
+    sfm.write(tmp, [m])
+    tmp.rename(OUT / "far_city.sfm")
+    print(f"far_city.sfm: {len(recs)} blocks, {m['indices'] // 3} triangles in {len(rows)} squares, {(OUT / 'far_city.sfm').stat().st_size / 1e6:.1f} MB", flush=True)
 
 
 if __name__ == "__main__":
