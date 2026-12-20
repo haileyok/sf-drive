@@ -9,10 +9,12 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
 import glbpack
+import trees_outer
 
 LIVE = Path(__file__).resolve().parents[2] / "public/assets/props"
 STAGE = Path(os.environ.get("SF_SCRATCH", Path.home() / "scratch-ref/sf-drive")) / "work/props/trees/stage"
@@ -22,7 +24,10 @@ def put(src, dst):
     dst.parent.mkdir(parents=True, exist_ok=True)
     t = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
     if src.suffix == ".glb":
-        t.write_bytes(glbpack.pack(src.read_bytes()))
+        data = src.read_bytes()
+        if re.search(r"\.v\d+\.glb$", src.name) and not src.name.startswith("treefoot"):  # LOD0 of one look
+            data = trees_outer.split(data)
+        t.write_bytes(glbpack.pack(data))
     else:
         shutil.copyfile(src, t)
     os.replace(t, dst)                                               # nobody reads half a file; a link in a test folder is replaced, not followed
