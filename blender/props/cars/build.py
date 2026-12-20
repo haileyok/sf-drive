@@ -857,7 +857,7 @@ class Car(Model):
     def driver(self):
         """somebody at the wheel: seen through glass, mostly as a dark shape"""
         s, c, r = self.s, self.s["cabin"], np.random.default_rng(self.look.get("seed", 0) + 1)
-        P0 = np.array(self.seats[0], float) + [0, .10, .27]  # hips, on the left seat
+        P0 = np.array(self.seats[0], float) + [0, .10, c.get("hips", .27)]  # hips, on the left seat
         lean = np.array([0, np.sin(np.radians(15)), np.cos(np.radians(15))])
         W, till = np.array(c["wheel"], float), np.radians(c.get("tilt", 24))
         room = 0  # the head stays clear of the roof lining
@@ -890,10 +890,11 @@ class Car(Model):
             return d
 
         def skin_(P):
-            d = smin(ell(P, head, np.array([.076, .094, .112]) * k), cap(P, neck - lean * .03, head - [0, -.02, .05], .055 * k, .052 * k), .03)
+            d = smin(ell(P, head + np.array([0, .010, .012]) * k, np.array([.073, .094, .100]) * k), ell(P, head + np.array([0, -.032, -.052]) * k, np.array([.054, .058, .058]) * k), .05)
+            d = smin(d, cap(P, neck - lean * .03, head + np.array([0, .034, -.05]) * k, .052 * k, .046 * k), .022)
             d = smin(d, ell(P, head + np.array([0, -.090, -.016]) * k, np.array([.015, .018, .024]) * k), .02)
             for _, el, hand in arms:
-                d = np.minimum(d, ell(P, hand + [0, -.012, 0], np.array([.040, .048, .042])))
+                d = np.minimum(d, ell(P, hand + [0, -.006, .004], np.array([.030, .040, .046])))
             return d
         hair_ = r.integers(4)
 
@@ -911,8 +912,33 @@ class Car(Model):
         tone = pick([(.52, .33, .24), (.42, .25, .17), (.30, .17, .105), (.16, .085, .05), (.09, .048, .03), (.48, .30, .20)])
         dark = pick([(.012, .010, .009), (.03, .018, .011), (.10, .065, .035), (.16, .15, .14)]) if hair_ < 3 else pick([(.02, .025, .04), (.02, .02, .02), (.12, .02, .02)])
         lo, hi = P0 - [.36, .75, .22], P0 + [.36, .42, 1.0]
-        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .012, .0018), (hair, dark, .012, .0022)):
+        def face():
+            """eyes, brows and mouth, laid on the skin"""
+            def on(x, z):
+                a, b = np.full(len(x), head[1] - .16), np.full(len(x), head[1])
+                for _ in range(18):
+                    m = (a + b) / 2
+                    out = skin_(np.stack([x, m, z], 1)) > 0
+                    a, b = np.where(out, m, a), np.where(out, b, m)
+                return a
+            t = np.linspace(0, 2 * np.pi, 13)[:-1]
+            lid = tone * .55
+            for x0, z0, a, b, tilt, col, up in ((.0300, .011, .0165, .0074, 0, lid, .0006), (.0300, .0100, .0130, .0046, 0, (.50, .47, .44), .0010), (.0295, .0104, .0056, .0050, 0, (.014, .011, .010), .0014),
+                                               (.0310, .0290, .0190, .0038, -.10, dark * .7 + tone * .25, .0012), (0, -.0530, .0230, .0058, 0, tone * [.78, .42, .40], .0010), (0, -.0530, .0215, .0010, 0, tone * .25, .0016)):
+                for sg in (1, -1) if x0 else (1,):
+                    x, z = a * np.cos(t), b * np.sin(t)
+                    x, z = head[0] + sg * (x0 + x) * k, head[2] + (z0 + z + tilt * x) * k
+                    v = np.stack([x, on(x, z) - up, z], 1)
+                    c_ = v.mean(0)
+                    c_[1] = on(c_[:1], c_[2:])[0] - up
+                    V, F = np.concatenate([[c_], v]), np.array([[0, i, i % 12 + 1] for i in range(1, 13)])
+                    if np.cross(V[F[0, 1]] - V[0], V[F[0, 2]] - V[0])[1] > 0:
+                        F = F[:, ::-1]
+                    self.sw("face", "white", V, F, np.tile([sg * x0 * 6, -1, .1], (13, 1)) / np.hypot(1, x0 * 6), col=np.tile(np.asarray(col) / .69, (13, 1)))
+        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .0090, .0011), (hair, dark, .012, .0022)):
             v, f, n = iso(fn, lo, hi, h, e_, nw=.03)
+            if fn is skin_:
+                face()
             self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
 
     def far(self, level):

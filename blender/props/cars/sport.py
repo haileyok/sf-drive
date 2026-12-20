@@ -119,7 +119,7 @@ class Sport(build.Car):
             self.sw("seat", "white", v + self.seats[-1], f, n, col=np.where(mid, hide * .82, hide) * np.clip(.45 + v[:, 2:3] * .9, .3, 1))
             for q in (1, -1):  # belts in their guides
                 p = np.array([[q * .085, .30, .66], [q * .080, .245, .52], [q * .075, .175, .28]]) + self.seats[-1]
-            b = np.array([[(.78 if sx > 0 else -.78), 2.72, .93], [sx * 1.02 + (.17 if sx > 0 else -.17), y + .44, .78], [sx + (.10 if sx > 0 else -.10), y + .30, .55], [sx - (.16 if sx > 0 else -.16), y + .10, .34]])
+            b = np.array([[(.735 if sx > 0 else -.735), 2.74, .91], [sx * 1.02 + (.17 if sx > 0 else -.17), y + .44, .78], [sx + (.10 if sx > 0 else -.10), y + .30, .55], [sx - (.16 if sx > 0 else -.16), y + .10, .34]])
             v_, f_ = sweep(b, [(-.022, -.0012), (.022, -.0012), (.022, .0012), (-.022, .0012)], up=(0, -1, .5))
             self.sw("belt", "black", v_, f_)
         for (y, z, w, bh, _) in c["rows"]:
@@ -130,7 +130,7 @@ class Sport(build.Car):
 
         def dash(P):
             X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
-            up = rbox(rot(P, "x", 7, (0, dy, dz)), (0, dy - .20, dz - .055), (dx, .24, .060), .035)
+            up = rbox(rot(P, "x", 7, (0, dy, dz)), (0, dy - .185, dz - .055), (dx - .040, .225, .060), .035)
             lo = rbox(rot(P, "x", -22, (0, dy, dz - .1)), (0, dy - .05, dz - .185), (dx, .055, .105), .035)
             hood = rbox(P, (c["wheel"][0], dy - .035, dz + .028), (.185, .095, .040), .034)
             con = rbox(rot(P, "x", -16, (0, dy + .06, dz - .16)), (0, dy + .10, dz - .22), (.115, .10, .16), .03)
@@ -140,7 +140,7 @@ class Sport(build.Car):
             f = smin(smin(smin(smin(up, lo, .012), hood, .03), con, .035), tun, .03)
             dials = np.maximum(((X - c["wheel"][0]) / .155) ** 2 + ((Z - dz - .026) / .036) ** 2 - 1, 0) * .03 + np.maximum(dy + .025 - Y, 0)
             return np.minimum(smax(smax(f, -strip, .003), -(dials - .001), .004), arm)
-        v, f, n = iso(dash, (-dx - .02, dy - .48, .24), (dx + .02, dy + 1.05, dz + .1), .0135, .0045, nw=.05)
+        v, f, n = iso(dash, (-dx - .02, dy - .48, .24), (dx + .02, dy + 1.05, dz + .1), .0125, .0026, nw=.05)
         up = v[:, 2] > dz - .112
         self.sw("dash", "white", v, f, n, col=np.where((v[:, 2] < .42)[:, None], dark * .7, np.where(up[:, None], dark, dark * 1.15)))
         flatq = lambda pts, sw, col=None, tag="dash", uv=None: self.card(tag, pts, sw, col, uv)
