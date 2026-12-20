@@ -751,7 +751,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     T = T / max(length(T), 1e-9); B = B / max(length(B), 1e-9);
     g_normal = T * g_normal.x + B * g_normal.y;
   }
-  float edge = vKind - float(kind);                                  // the tile worker adds 0.4 x "how near a lawn is" to the kind; on grass 0.4: nobody tends it
+  // the tile worker adds 0.4 x "how near a lawn is" to the kind, on grass 0.4 where nobody tends it
+  float edge = vKind - float(kind);
   if (edge > 0.004 && kind != 5) { spill(p, min(edge * 2.5, 1.0)); leaves = max(leaves, 0.55 * edge * 2.5); }
   if (cityWet.x > 0.0 && g_glow == 0.0) { if (g_lawn > 0.5) { g_soak = 0.80; g_film = 0.60; } else if (kind == 6) { g_soak = 0.48; g_film = 0.74; } wetSurf(p, N, kind, road.x); }
   litter(p, leaves);
