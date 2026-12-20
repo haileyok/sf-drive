@@ -1,7 +1,8 @@
 """The item library as the game reads it: small files, one per look for the fine models and one per kind for the coarse ones (docs/ITEMS.md).
 
   lib/<kind>.v<n>.l0.sfm      one look, fine: only for cells that the camera stands in or next to
-  lib/<kind>.l1.sfm           all looks, coarse
+  lib/<kind>.l1.sfm           all looks, coarse: 14 to about 45 m away
+  lib/<kind>.l2.sfm           all looks, far: a few dozen triangles
 
   venv/bin/python blender/items/itemlib.py [--live]      split the packs of the staging folder (or of the game) into these files, and compare them
 Little endian: "SFI1", uint32 jsonLength, JSON padded to 4 bytes {"step": metres, "meshes": [{name, material, v, i, min: [x,y,z], pal: [[layer, metal,
@@ -27,7 +28,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "pipeline"))
 import sfm  # noqa: E402
 
-STEP = (1e-4, 2e-4)     # metres per step, fine and coarse; prints lie 0.4 mm in front of what they are on
+STEP = (1e-4, 2e-4, 1e-3)     # metres per step, fine, coarse and far; prints lie 0.4 mm in front of what they are on
 
 
 def _wide(a):
@@ -131,11 +132,11 @@ def split(lib, meshes):
     files = {}
     for m in meshes:
         kind, look, lod = m["name"].rsplit(".", 2)
-        files.setdefault(f"{kind}.{look}.l0.sfm" if lod == "l0" else f"{kind}.l1.sfm", []).append(m)
-    for f in lib.glob("*.l[01].sfm"):
+        files.setdefault(f"{kind}.{look}.l0.sfm" if lod == "l0" else f"{kind}.{lod}.sfm", []).append(m)
+    for f in lib.glob("*.l[012].sfm"):
         if f.name not in files:
             f.unlink()
-    return sum(write(lib / f, ms, 0 if f.endswith(".l0.sfm") else 1) for f, ms in files.items()), len(files)
+    return sum(write(lib / f, ms, int(f[-5])) for f, ms in files.items()), len(files)
 
 
 def compare(lib, meshes):
@@ -143,7 +144,7 @@ def compare(lib, meshes):
     bad, held = [], {}
     for m in meshes:
         kind, look, lod = m["name"].rsplit(".", 2)
-        f = lib / (f"{kind}.{look}.l0.sfm" if lod == "l0" else f"{kind}.l1.sfm")
+        f = lib / (f"{kind}.{look}.l0.sfm" if lod == "l0" else f"{kind}.{lod}.sfm")
         if f not in held:
             held.clear()
             held[f] = {(q["name"], q["material"]): q for q in read(f)}
@@ -153,11 +154,11 @@ def compare(lib, meshes):
             continue
         a, b = m["index"].reshape(-1), q["index"].reshape(-1)
         if len(a) != len(b):        # triangles that have shrunk to a line
-            if len(b) < len(a) * .97:
+            if len(b) < len(a) * (.97 if lod != "l2" else .85):
                 bad.append(f"{m['name']} {m['material']}: {len(a) // 3} triangles have become {len(b) // 3}")
             continue
         far = {k: np.abs(m[k][a].astype(float) - q[k][b]).max() for k in ("position", "normal", "uv", "itint", "isurf")}
-        lim = {"position": 1.1e-4 if lod == "l0" else 2.2e-4, "normal": 0, "uv": 2e-4, "itint": 2.6, "isurf": 3}
+        lim = {"position": STEP[int(lod[1])] * 1.1, "normal": 0, "uv": 2e-4, "itint": 2.6, "isurf": 3}
         lim["position"] = max(lim["position"], np.ptp(m["position"], axis=0).max() / 60000)
         bad += [f"{m['name']} {m['material']}: {k} is off by {far[k]:.3g}" for k in far if far[k] > lim[k]]
     return bad

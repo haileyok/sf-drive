@@ -205,7 +205,7 @@ def frieze(m, seed):
 
 def lamp_path_of_gold(m, v):
     k = m.k
-    c = np.array(k.get("paint", (.150, .098, .044)))
+    c = np.array(k.get("paint", (.112, .080, .043)))
     d = c * .72
     column(m, "base", [(0, .43), (.10, .43), (.115, .41), (.16, .40), (.20, .375), (.30, .365), (.34, .385), (.40, .385), (.43, .350), (.52, .330)], 0, col=d, deg=48)
     fr = frieze(m, 5 + m.k["seed"] % 3)
@@ -523,7 +523,7 @@ MAKE2 = {"lamp_acorn": lamp_acorn, "lamp_golden_triangle": lamp_golden_triangle,
 LOOKS2 = {
     ("lamp_acorn", 0): [dict(), dict(paint=(.018, .020, .022), paper=2), dict(paint=(.020, .050, .034), knock=(.7, .3), paper=1)], ("lamp_acorn", 1): [dict(), dict(paint=(.018, .020, .022), paper=1)], ("lamp_acorn", 2): [dict(skin="galv0"), dict(skin="galv1", paper=3)],
     ("lamp_golden_triangle", 0): [dict(), dict(paint=(.040, .062, .050), hi=(1.3, 1.2, 1.0), paper=1)],
-    ("lamp_path_of_gold", 0): [dict(), dict(paint=(.130, .092, .048), paper=4)],
+    ("lamp_path_of_gold", 0): [dict(), dict(paint=(.098, .074, .045), paper=4)],
     ("lamp_dragon", 0): [dict()],
     ("bus_shelter", 0): [dict(lean=0), dict(ad=2, lean=0)], ("bus_shelter", 1): [dict(lean=0)], ("bus_shelter", 2): [dict(lean=0)],
     ("bikeshare", 0): [dict(), dict(bike=dict(crank=1.2, col=(.05, .15, .40)))], ("bikeshare", 1): [dict()], ("bikeshare", 2): [dict()],

@@ -23,12 +23,13 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 - `labels.webp`, `labels_1.webp` ... (at most 4, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
   `labels.json` says where each one is; only the builder needs it.
 - **What the game reads: many small files**, written by `build.py` with `blender/items/itemlib.py` (the format is described there), read by
-  `src/world/itemFile.ts`: `lib/<kind>.v<n>.l0.sfm`, one look, fine (about 90 kB, 35 kB sent), and `lib/<kind>.l1.sfm`, all looks of a kind, coarse.
+  `src/world/itemFile.ts`: `lib/<kind>.v<n>.l0.sfm`, one look, fine (about 90 kB, 35 kB sent), `lib/<kind>.l1.sfm`, all looks of a kind, coarse, and
+  `lib/<kind>.l2.sfm`, the same for far away.
   Only cells the camera stands in or next to ask for `.l0`; if one is missing the coarse one is drawn. They hold the same meshes as the packs below in 16-bit
-  steps (0.1 mm fine, 0.2 mm coarse), 7-bit tints and 6-bit occlusion and wear, each value as the difference to the one before, which halves what gzip
+  steps (0.1 mm fine, 0.2 mm coarse, 1 mm far), 7-bit tints and 6-bit occlusion and wear, each value as the difference to the one before, which halves what gzip
   leaves. `check.py` compares every file with its pack. Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
   lies on another print on top of it).
-- `lib/<pack>.sfm`, one per recipes file, only for the tools: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
+- `lib/<pack>.sfm`, one per recipes file, only for the tools, not published: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
   Things that shine at night have a third one, `glow` (lamp glass, bulbs, lit faces): by day it is drawn exactly like `item`, at night its colour is
   added as light. Many looks have only one of them. Origin on the ground in the middle, +z front, winding as in the ground files.
@@ -43,7 +44,18 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   `mount` metres above the pavement. Such kinds are not centred and `back` is always true. A mount with low = high reaches the pavement: keep that height.
 - Kinds of the place `sidewalk_flat` lie in the paving: under 12 mm thick, painted ones are a single sheet 2.5 mm above it.
 
-LOD0 200 to 6000 triangles by size (8000 for a few big or leafy ones), LOD1 about a fifth, and nothing beyond 90 m for things under half a metre.
+### Three forms
+| form | from the camera | a metre in pixels at 1440 lines | triangles |
+|---|---|---|---|
+| fine `l0` | 16 m parts within 14 m | more than 60 | by the recipe, 200 to 6000; plants of the front yards at most 1500, because they stand in hundreds (`budget=`) |
+| coarse `l1` | 64 m cells within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
+| far `l2` | cells to 95 m; beyond, to 330 m, only things over 0.95 m | 30 to 4 | 76 a metre, 28 to 280 |
+
+What would be under 3 pixels isn't drawn (`seen()` in `tile.worker.ts`; what lies flat counts for an eighth of its length). `itemkit._crush` makes `l1` and `l2` out of the
+recipe: of the leaves a part goes and the others grow by what is lost, faces that nobody can see go, pieces that come in rows (louvres, pickets) get fewer and thicker,
+all small pieces of a kind go together, and what is still too heavy (crates of wire) melts. `build.py` prints a line `THIN` for plants that lose too many leaves. Look at the
+forms with `look.py close out.png kind:look:azimuth:form`.
+`items_place.py` lets no part of 16 m hold more than 250 000 triangles of fine models: plants go first, here and there.
 
 ### Shading
 The Cycles pictures (`blender/items/look.py`) are made from the exported files with exactly this; the game has to match it.

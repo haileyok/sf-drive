@@ -34,7 +34,7 @@ def main():
     need(lab["sheets"] <= 4, "more than 4 label sheets")
     for n in range(len(layers)):
         need(all((A / f"surf/{n}_{k}.webp").exists() for k in "cdh"), "surface files missing for", layers[n]["name"])
-    seen, tris, vol = {}, [0, 0], 0
+    seen, tris, vol = {}, [0, 0, 0], 0
     for pk in sorted({c["pack"] for c in cat.values()}):
         f = A / f"lib/{pk}.sfm"
         vol += f.stat().st_size
@@ -65,9 +65,9 @@ def main():
     for k, c in cat.items():
         lo, hi = np.full(3, 9e9), np.full(3, -9e9)
         for n in range(c["looks"]):
-            t = [0, 0]
+            t = [0, 0, 0]
             a, b = np.full(3, 9e9), np.full(3, -9e9)
-            for lod in (0, 1):
+            for lod in (0, 1, 2):
                 g = [seen[x] for x in ((f"{k}.v{n}.l{lod}", m) for m in ("item", "item_cut", "glow")) if x in seen]
                 need(g, k, "look", n, "lod", lod, "missing")
                 t[lod] = sum(x[0] for x in g)
@@ -75,7 +75,8 @@ def main():
                     a, b = np.min([x[1] for x in g], 0), np.max([x[2] for x in g], 0)
             lo, hi = np.minimum(lo, a), np.maximum(hi, b)
             need((60 if "mount" in c or "sidewalk_flat" in c["places"] else 150) <= t[0] <= 8050, k, n, "LOD0 has", t[0], "triangles")
-            need(t[1] <= max(320, t[0] * .36), k, n, "LOD1 has", t[1], "of", t[0], "triangles")
+            need(t[1] <= max(260, min(1700, t[0] * .36)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need(t[2] <= max(60, min(460, t[0] * .15)) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need(-.2 < a[2] <= .03, k, n, f"is {a[2]:.3f} m away from its wall")
                 continue
@@ -86,11 +87,11 @@ def main():
         need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
         need(c["places"] and set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
-    want = {f"{k}.l1.sfm" for k in cat} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
-    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[01].sfm")}
+    want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
+    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm")}
     need(want == set(have), "small files missing or left over:", sorted(want ^ set(have))[:8])
     looks = sum(c["looks"] for c in cat.values())
-    print(f"{len(cat)} kinds, {looks} looks, LOD0 {tris[0] / looks:.0f} and LOD1 {tris[1] / looks:.0f} triangles on average, lib {sum(have.values()) / 1e6:.1f} MB in {len(have)} files (packs {vol / 1e6:.1f} MB)")
+    print(f"{len(cat)} kinds, {looks} looks, triangles on average {tris[0] / looks:.0f} fine, {tris[1] / looks:.0f} coarse, {tris[2] / looks:.0f} far, lib {sum(have.values()) / 1e6:.1f} MB in {len(have)} files (packs {vol / 1e6:.1f} MB)")
     print("\n".join(bad[:60]) or "all good")
     sys.exit(bool(bad))
 

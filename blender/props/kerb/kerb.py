@@ -459,13 +459,13 @@ def paystation(m, v):
         if m.lod == 0:
             m.box("lock", "chrome", (w * .6, -d - .003, .70), (.012, .004, .012), .001)
             m.box("door", "dark", (0, -d - .0004, .55), (.120, .0008, .16), .0001)
-            m.box("door", "grey", (0, -d - .0012, .55), (.117, .0012, .157), .0005)
+            m.box("door", "white", (0, -d - .0012, .55), (.117, .0012, .157), .0005, col=col * .95)
     m.tube("mast", [(0, -.02, h - .03), (0, -.02, h + .16)], .021, (12, 7, 4), None, None, "zinc")
     t = np.radians(28)
     c = np.array([0, -.02, h + .185])
     R = lambda q: np.stack([q[:, 0], q[:, 1] * np.cos(t) + q[:, 2] * np.sin(t), -q[:, 1] * np.sin(t) + q[:, 2] * np.cos(t)], 1)
     k0 = len(m.out)
-    m.box("solar", "grey", (0, 0, 0), (.150, .150, .011), .002)
+    m.box("solar", "grey", (0, 0, 0), (.150, .150, .011), .002, col=(.45, .45, .46))
     m.panel("solar", "solar", (0, 0, .0115), .29, .29, "+z")
     for i in range(k0, len(m.out)):
         q = m.out[i]

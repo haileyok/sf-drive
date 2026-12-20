@@ -4,9 +4,8 @@
  * wall stand out, is it glass. A thing goes only where all the cells behind it are one flat piece of wall. Roofs the same, from above.
  * Rows by tile: [kind, look, x, y, z, heading, scale], as in public/data/items.
  */
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { type MeshData, parseSfm } from "../../core/sfm";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import type { MeshData } from "../../core/sfm";
 import { buildBuilding } from "../building";
 import { type Opening, probe } from "../facade";
 import { type Wall, groundAt, outline, wallLength } from "../outline";
@@ -15,26 +14,12 @@ import { type ShopSpot, shopProbe } from "../parts";
 import { Frame, Sink } from "../sink";
 import type { Building, TileJson } from "../types";
 
-interface Kind { min: number[]; max: number[]; looks: number; places: Record<string, number>; mount?: [number, number]; scale: [number, number] }
+interface Kind { min: number[]; max: number[]; looks: number; places: Record<string, number>; mount?: [number, number]; scale: [number, number];
+  /** half the width of each look about its origin: things over shop doors come in many widths and have to fit */
+  half?: number[] }
 type Row = [string, number, number, number, number, number, number];
 const [dir, catPath, out, shard, shards] = process.argv.slice(2);
 const CAT = JSON.parse(readFileSync(catPath, "utf8")) as Record<string, Kind>;
-/** Half the width of each look of the things over shop doors: they come in many widths and have to fit. */
-const HALF: Record<string, number[]> = {};
-{
-  const f = join(dirname(catPath), "lib/sign.sfm");
-  if (existsSync(f)) {
-    const b = readFileSync(f);
-    for (const m of parseSfm(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer).meshes) {
-      const q = /^(.+)\.v(\d+)\.l0$/.exec(m.name), P = m.attributes.position.data;
-      if (!q) continue;
-      let w = 0;
-      for (let i = 0; i < P.length; i += 3) w = Math.max(w, Math.abs(P[i]));
-      const h = (HALF[q[1]] ??= []);
-      h[Number(q[2])] = Math.max(h[Number(q[2])] ?? 0, w);
-    }
-  }
-}
 const CELL = 0.05, RCELL = 0.15, r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Heights of a surface seen along its normal. */
@@ -187,11 +172,11 @@ function building(b: Building, rows: Row[]): void {
       const at = (u: number) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return x * F.tx + z * F.tz; };
       const a = Math.min(at(o.u0), at(o.u1)), e = Math.max(at(o.u0), at(o.u1)), out = (o.F.x(o.u0, 0) - F.ox) * F.nx + (o.F.z(o.u0, 0) - F.oz) * F.nz, wide = e - a;
       if (a < -0.3 || e > len + 0.3 || Math.abs(out) > 1.4 || wide < 1.4) continue;
-      const kinds = ["awning_slope", "awning_slope", "awning_slope", "awning_dome", "steel_canopy"].filter((k) => has(k) && HALF[k]);
+      const kinds = ["awning_slope", "awning_slope", "awning_slope", "awning_dome", "steel_canopy"].filter((k) => has(k) && CAT[k].half);
       if (o.awning && kinds.length && o.head - o.ground > 2.95) {
         const k = kinds[Math.floor(r() * kinds.length)], n = Math.max(1, Math.ceil((wide - 0.35) / 4.02)), room = wide / n;
         // the widest look that fits, now and then one a size smaller
-        const fits = HALF[k].map((h, i) => [h * 2, i]).filter(([w]) => w < room + 0.12).sort((p, q) => q[0] - p[0]), q = fits[Math.min(fits.length - 1, r() < 0.3 ? 1 : 0)];
+        const fits = CAT[k].half!.map((h, i) => [h * 2, i]).filter(([w]) => w < room + 0.12).sort((p, q) => q[0] - p[0]), q = fits[Math.min(fits.length - 1, r() < 0.3 ? 1 : 0)];
         if (q && q[0] > room * 0.45) for (let i = 0; i < n; i++) put(k, F, a + room * (i + 0.5), o.head + 0.02, out + 0.01, (q[1] + 0.5) / CAT[k].looks);
       }
       const hang = (k: string): boolean => {
