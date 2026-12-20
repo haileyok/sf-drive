@@ -46,7 +46,7 @@ const READ: Record<Part, string> = {
     figAlb = figLin(texture2D(figC, vFigUv).rgb);
     figRough = clamp(fig_m.r, 0.2, 1.0); figAo = vFig.x * mix(0.55, 1.0, fig_n.b);
     float fig_mm = max(fig_m.g * 40.0, 3.2), fig_wet = fig_m.b;
-    if (vFig.y > 0.01) { figAlb = mix(figAlb, figHair.rgb * 0.5, vFig.y); figRough = mix(figRough, 0.7, vFig.y); fig_mm = mix(fig_mm, 40.0, vFig.y); figAo *= mix(1.0, 0.8, vFig.y); }`,
+    if (vFig.y > 0.01) { figRough = mix(figRough, 0.6, vFig.y); fig_mm = mix(fig_mm, 40.0, vFig.y); figAo *= mix(1.0, 0.85, vFig.y); }          // the scalp: its hairs are in the picture`,
   eyes: /* glsl */ `
     // the picture lies on a flat iris behind the clear dome: bend the look at the surface, go down to it
     vec2 fig_q = vFigUv - 0.5; float fig_r = length(fig_q);
@@ -66,11 +66,12 @@ const READ: Record<Part, string> = {
     if (vFig.z < 0.02) fig_cover = 1.0;                       // lashes are cut out as ribbons already
     float fig_w = max(fwidth(fig_cover), 0.08);
     if ((fig_cover - 0.38) / fig_w + 0.5 <= figNoise(gl_FragCoord.xy, figShare.x)) discard;
-    float fig_shade = 0.55 + 0.90 * fig_a.r, fig_tint = (vFig.z - 0.5) * 5.0;
+    float fig_shade = 0.20 + 1.55 * fig_a.r, fig_tint = (vFig.z - 0.5) * 5.0;
     figAo = vFig.x;
     // locks of their own: darker ones redder, lighter ones towards gold, tips paler; brows and lashes are marked by the lowest numbers
     float fig_dark = smoothstep(0.10, 0.0, vFig.z), fig_t0 = clamp(fig_tint, -1.8, 2.2) * (1.0 - step(vFig.z, 0.1));
-    figAlb = figHair.rgb * fig_shade * (0.62 + 0.38 * fig_a.g) * mix(0.80, 1.0, smoothstep(0.0, 0.35, vFig.y));
+    figAlb = figHair.rgb * fig_shade * (0.42 + 0.62 * fig_a.g) * mix(0.80, 1.0, smoothstep(0.0, 0.35, vFig.y));
+    figAlb = mix(figAlb, vec3(dot(figAlb, vec3(0.35, 0.5, 0.15))) * vec3(1.55, 0.86, 0.42), 0.30 * fig_a.r);      // no two hairs of one colour
     figAlb *= fig_t0 < 0.0 ? mix(vec3(1.0), vec3(0.62, 0.52, 0.48), -fig_t0 / 1.8) : mix(vec3(1.0), vec3(1.38, 1.62, 1.85), fig_t0 / 2.2);
     figAlb *= mix(vec3(1.0), vec3(1.10, 1.20, 1.30), smoothstep(0.4, 1.0, vFig.y)) * mix(1.0, 0.13, fig_dark);
     figRough = 0.42;`,
@@ -107,13 +108,13 @@ const SUN: Record<Part, [string, string]> = {
   skin: [/* glsl */ `
       vec3 L = preInfo.L; float bl = dot(normalW, L), gl = dot(figGeo, L);
       // light spreads below the skin, red the furthest: it softens small bumps and goes round past the edge of the shade
-      vec3 soft = mix(vec3(gl), vec3(bl), vec3(0.45, 0.80, 0.95)), w = vec3(0.17, 0.055, 0.03) * mix(0.75, 1.6, exp(-fig_mm / 12.0));
+      vec3 soft = mix(vec3(gl), vec3(bl), vec3(0.45, 0.80, 0.95)), w = vec3(0.13, 0.055, 0.035) * mix(0.75, 1.5, exp(-fig_mm / 12.0));
       vec3 d = clamp((soft + w) / (1.0 + w), 0.0, 1.0); d *= mix(vec3(1.0), d, w * 1.4) / (1.0 + w * 0.6);
       vec3 sh = mix(vec3(shadow), sqrt(vec3(shadow)), vec3(0.30, 0.08, 0.03));
-      vec3 lit = d * sh;
+      vec3 lit = d * sh * mix(0.45, 1.0, smoothstep(-0.05, 0.32, gl));          // where the sun only grazes, small bumps shade each other
       // through the ears, the nostrils, between the fingers
       vec3 thru = exp(-fig_mm * vec3(0.24, 1.05, 1.7)) * clamp(0.35 - gl, 0.0, 1.0) * (0.4 + 0.6 * pow(clamp(dot(-viewDirectionW, L) * 0.5 + 0.5, 0.0, 1.0), 2.0));
-      lit += thru * shadow * vec3(1.5, 0.62, 0.42);
+      lit += thru * shadow * vec3(1.05, 0.55, 0.38);
       diffuseBase += lit * diffuse0.rgb * 0.3183;`, /* glsl */ `
       float nl = clamp(dot(normalW, preInfo.L), 0.0, 1.0), nh = clamp(dot(normalW, preInfo.H), 0.0, 1.0), nv = max(NdotV, 0.02);
       float F = 0.028 + 0.972 * pow(1.0 - clamp(dot(viewDirectionW, preInfo.H), 0.0, 1.0), 5.0), wetR = mix(figRough * 0.55, 0.16, fig_wet);
@@ -140,10 +141,10 @@ const SUN: Record<Part, [string, string]> = {
       float a = dot(normalize(fig_t + figGeo * (-0.10 + jit)), H), b = dot(normalize(fig_t + figGeo * (0.14 + jit)), H);
       float s1 = pow(max(0.0, 1.0 - a * a), 90.0), s2 = pow(max(0.0, 1.0 - b * b), 18.0);
       vec3 tone = sqrt(max(figAlb, vec3(0.0)));
-      specularBase += diffuse0.rgb * open * (vec3(0.022, 0.020, 0.018) * s1 + tone * figAlb * 0.60 * s2);
+      specularBase += diffuse0.rgb * open * (0.35 + 1.1 * fig_a.r) * (0.5 + 0.5 * fig_a.g) * (vec3(0.026, 0.024, 0.021) * s1 + tone * 0.085 * s2);
       // against the light the hair glows
       float back = pow(clamp(dot(-viewDirectionW, L), 0.0, 1.0), 5.0);
-      specularBase += diffuse0.rgb * shadow * back * tone * figAlb * 0.9 * (0.3 + 0.7 * figAo);`],
+      specularBase += diffuse0.rgb * shadow * back * tone * figAlb * 0.8 * (0.3 + 0.7 * figAo);`],
   cloth: [/* glsl */ `
       float bl = dot(normalW, preInfo.L), nl = clamp(bl, 0.0, 1.0);
       float fuzz = pow(1.0 - clamp(NdotV, 0.0, 1.0), 4.0) * 0.35;
@@ -155,7 +156,7 @@ const SUN: Record<Part, [string, string]> = {
 
 /** light of the sky, held back where hair, lids and folds cover it */
 const SKY: Record<Part, string> = {
-  skin: `finalIrradiance *= pow(vec3(clamp(figAo, 0.0, 1.0)), vec3(0.80, 1.0, 1.08)); finalRadianceScaled *= figAo * figAo;`,
+  skin: `finalIrradiance *= pow(vec3(clamp(figAo, 0.0, 1.0)), vec3(1.0, 1.0, 1.02)) * vec3(1.0, 1.0, 0.89); finalRadianceScaled *= figAo * figAo;`,
   eyes: `finalIrradiance *= mix(0.12, 1.0, figAo) * vec3(1.0, 0.96, 0.93); finalRadianceScaled *= smoothstep(0.05, 0.75, figAo);`,
   tear: ``,
   hair: `finalIrradiance *= mix(0.30, 1.0, figAo) * 1.15; finalRadianceScaled *= figAo * figAo * (0.35 + 0.65 * fig_a.r) * mix(vec3(1.0), sqrt(max(figHair.rgb, 0.0)) * 1.6, 0.6);`,
@@ -192,7 +193,9 @@ export class FigurePlugin extends MaterialPluginBase {
       return {
         CUSTOM_VERTEX_DEFINITIONS: `attribute vec4 fig; attribute vec4 figT; attribute vec2 figUv; ${blink ? "attribute vec3 figBlink;" : ""} ${p === "skin" ? "attribute vec3 figSmile;" : ""} varying vec4 vFig; varying vec4 vFigT; varying vec2 vFigUv;`,
         CUSTOM_VERTEX_UPDATE_POSITION: `${blink ? "positionUpdated += figBlink * figShare.y;" : ""} ${p === "skin" ? "positionUpdated += figSmile * figShare.z;" : ""}`,
-        CUSTOM_VERTEX_MAIN_END: `vFig = fig; vFigUv = figUv; vFigT = vec4(normalize(mat3(finalWorld) * figT.xyz), figT.w);`,
+        // her shape in the shadow maps is a coarser one: a point asks for its shade a little outside the skin, or the difference draws lines on the face
+CUSTOM_VERTEX_UPDATE_WORLDPOS: p === "skin" ? "worldPos.xyz += normalize(mat3(finalWorld) * normal) * 0.010;\n#ifdef LIGHT0\nworldPos.xyz -= normalize(light0.vLightData.xyz) * 0.028;\n#endif" : "",
+        CUSTOM_VERTEX_MAIN_END: `vFig = fig; vFigUv = figUv; vFigT = vec4(normalize(mat3(finalWorld) * figT.xyz), figT.w); ${p === "skin" ? "gl_Position = viewProjection * vec4(vPositionW, 1.0);" : ""}`,
       };
     }
     const samplers = MAPS[p].map((n) => (n === "figW" ? `uniform highp sampler2DArray ${n};` : `uniform sampler2D ${n};`)).join(" ");
