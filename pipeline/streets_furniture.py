@@ -6,7 +6,6 @@ from collections import defaultdict
 
 import numpy as np
 
-from heightfield import H
 from streets_base import Props, base, ground, in_core, layer, log, masks, on_sidewalk, rnd, signs, to_road, tree_of, xz
 from streets_data import norm_name, osm, right_of
 from streets_signs import nearest_edge
@@ -89,7 +88,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
         col = (t.get("colour") or "").lower()
         hi = "red" in col or "blue" in col or "black" in col or "AWSS" in str(t)
         have.append(q)
-        y = float(H.sample(*q))
+        y = float(ground([q])[0])
         zone = 0 if y < 42 else 1 if y < 92 else 2
         if "red" in col:
             zone = 1
@@ -118,7 +117,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
             q = room.slide(a.pos(2.5 + 3 * rnd(a.id), a.half[1] + 0.5), 0.35, 0.6, m)
             if q is None or min((np.hypot(p[0] - q[0], p[1] - q[1]) for p in have), default=99) < 25:
                 continue
-            y = float(H.sample(*q))
+            y = float(ground([q])[0])
             hi = n_near >= 1 or rnd("hi", a.id) < 0.22
             add("hydrant_awss" if hi else "hydrant", q, float(to_road([q])[0]), variant=(0 if y < 42 else 1 if y < 92 else 2) if hi else 0)
             have.append(q)
@@ -287,7 +286,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
                 continue
             gx, gz = m.grad(*c)
             q = c - np.array([gx, gz]) * (s - 1.0)
-            P.add("parklet", q[0], float(H.sample(*q)), q[1], float(np.arctan2(gx, gz)), 1, 0)
+            P.add("parklet", q[0], float(ground([q])[0]), q[1], float(np.arctan2(gx, gz)), 1, 0)
             nopark.append((*q, 4.2))
             stat["parklet"] += 1
 
@@ -330,7 +329,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
             for s in np.arange(a, b, 6.0 if side in e.parking else 4.0):
                 q = e.at(np.array([s]), np.array([inner]))[0]
                 if in_core([q])[0] and m.curb(*q) > 0.8:
-                    P.add("delineator", q[0], float(H.sample(*q)), q[1], 0, 1, 0)
+                    P.add("delineator", q[0], float(ground([q])[0]), q[1], 0, 1, 0)
                     stat["delineator"] += 1
     log("furniture", dict(stat))
     return P, room, nopark

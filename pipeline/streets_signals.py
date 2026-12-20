@@ -13,7 +13,7 @@ from functools import cache
 import numpy as np
 
 from common import CORE, OUT
-from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, on_sidewalk, real_poles, rnd, signs, to_road, tree_of, xz)
+from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, on_sidewalk, real_poles, rnd, signs, to_road, tree_of, xz)
 from streets_data import norm_name, osm, right_of, unit
 
 YELLOW, ALLRED = 3.5, 1.0
@@ -390,19 +390,6 @@ def _offsets(sites):
 
 
 # ------------------------------------------------------------------ poles and heads
-
-def nearest_walk(want, reach):
-    """Nearest point about 0.8 m behind a curb and outside buildings."""
-    m = masks()
-    r, a = np.meshgrid(np.arange(0.5, reach, 0.5), np.linspace(0, 2 * np.pi, 32, endpoint=False))
-    q = np.asarray(want) + np.c_[(r * np.sin(a)).ravel(), (r * np.cos(a)).ravel()]
-    sd = m.curb(q[:, 0], q[:, 1])
-    ok = (sd < -0.55) & (sd > -1.3) & (m.bdist(q[:, 0], q[:, 1]) > 0.35)
-    if not ok.any():
-        return None
-    q = q[ok]
-    return q[np.hypot(*(q - want).T).argmin()]
-
 
 class Poles:
     """Poles of one junction. Real ones (named by the sign inventory) attract the computed positions."""

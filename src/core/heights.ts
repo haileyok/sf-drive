@@ -4,6 +4,9 @@ export interface HeightMeta {
   base: number; scale: number;
 }
 
+/** Classes of the ground that lie a kerb's height above the road. */
+const RAISED = [true, false, true, true, true, true, false, true, true];
+
 /** The surface that wheels and feet stand on: road level; add the kerb where `surfaceAt` says sidewalk. */
 export class Heights {
   constructor(readonly meta: HeightMeta, readonly data: Uint16Array, readonly surface: Uint8Array | null, readonly sw: number, readonly sh: number) {}
@@ -43,7 +46,7 @@ export class Heights {
   /** Height of what one stands on, kerb included. */
   walkAt(x: number, z: number): number {
     const s = this.surfaceAt(x, z);
-    return this.at(x, z) + (s === 2 || s === 3 || s === 0 || s === 7 ? 0.15 : 0);
+    return this.at(x, z) + (RAISED[s] ? 0.15 : 0);
   }
 
   normalTo(x: number, z: number, out: { x: number; y: number; z: number }, e = 1.5): void {

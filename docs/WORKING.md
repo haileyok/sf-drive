@@ -1,0 +1,27 @@
+# Working on sf-drive
+
+The aim, in the words of the person it is for: the most hyper-realistic San Francisco possible, GTA 6 graphics or better. `REALISM.md` is the
+standard. One hero block comes first (Hayes at Steiner, Alamo Square), then the city from Corona Heights to downtown. Everything is judged from
+eye height, 1 to 15 m away, against what a photo of the real thing looks like. Be harsh and name faults; a flat or toy-like picture is not done.
+
+## Where things are
+- Work in `~/worktrees/sf-drive/map`, branch `hailey/map`. The checkout is shared by everybody at once.
+- `~/scratch-ref/sf-drive`: `raw/` downloads (scans in `raw/ph`), `work/` (= WORK in the pipeline), `venv/bin/python`, `tools/blender-5.3.1-linux-x64/blender`.
+- `public/data`, `public/assets` and `shots/` are not in git. Read `ARCHITECTURE.md` for formats, axes and light units before touching data.
+- The page: http://127.0.0.1:5180/?t=16.5&x=-1525&z=-318&yaw=70&pitch=14&h=1.7&hud=0 (t = hour, h = eye height, negative pitch looks up). More hero
+  views: `t=16&x=-1503&z=-240&yaw=80`, `t=17.5&x=-1498&z=-300&yaw=20`, `t=17.5&x=-1624&z=-329&yaw=81&pitch=-4`, night `t=21.5&x=-1503&z=-240&yaw=60`.
+  Pictures: `tools/gpu.sh node tools/shot.mjs --url http://127.0.0.1:5180/ --size 1600x900 --out shots/a.png --shots "name:query;..."`.
+  Don't restart the server on 5180; start your own on another port if you need one and stop only what you started.
+
+## Rules
+- **GPU**: every browser and every Blender run goes through `tools/gpu.sh`, one job at a time for everybody, at normal priority. Several at once cost a
+  reboot. Keep jobs short (under 2 minutes where possible) and put several pictures into one job.
+- **CPU**: everything else with `taskset -c 0-11,24-35 nice -n 19`. The other cores belong to benchmarks. Jobs over an hour need `setsid nohup`.
+- **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
+- **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
+  `src/` breaks the page for everybody.
+- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- **Downloads**: free licences only (CC0, CC BY, public domain), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
+  no name, address or project detail (User-Agent `asset-fetch/1.0`).
+- Everything printed (signs, posters, packaging, plates) uses invented companies.
+- Say what was checked and how, and what was not. A tidy report of an unlooked-at thing is worth nothing.

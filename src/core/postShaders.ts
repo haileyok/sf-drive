@@ -1,3 +1,5 @@
+import { TREE_MOTION_GLSL } from "../props-dev/trees";
+
 /** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
 
 const VIEW = /* glsl */ `
@@ -106,21 +108,23 @@ export const APPLY = /* glsl */ `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D sceneMap; uniform sampler2D aoMap;
+${TREE_MOTION_GLSL}
 void main() {
-  vec4 c = texture2D(sceneMap, vUV); vec3 a = texture2D(aoMap, vUV).rgb;
-  float amb = clamp(c.a, 0.0, 1.0);
+  vec4 c = texelFetch(sceneMap, ivec2(gl_FragCoord.xy), 0); vec3 a = texture2D(aoMap, vUV).rgb;
+  float amb = unpackMotion(c.a).z;
   // light that bounces between nearby surfaces keeps corners of bright walls from going black
   vec3 hue = clamp(c.rgb / max(max(c.r, max(c.g, c.b)), 1e-4), 0.0, 1.0) * 0.55;
   vec3 ao = max(vec3(a.r), ((a.r * (2.0404 * hue - 0.3324) + (-4.7951 * hue + 0.6417)) * a.r + (2.7552 * hue + 0.6903)) * a.r);
   float direct = a.b > 50000.0 ? 0.0 : 1.0 - amb;
   vec3 k = 1.0 - amb * (1.0 - clamp(ao, 0.0, 1.0)) - direct * (1.0 - a.g) * 0.85;
-  gl_FragColor = vec4(min(max(c.rgb, 0.0) * k, vec3(500.0)), 1.0);
+  gl_FragColor = vec4(min(max(c.rgb, 0.0) * k, vec3(500.0)), c.a); // moving trees: on to the averaging
 }`;
 
 export const TAA = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
 uniform vec3 moved; uniform float blend;
+${TREE_MOTION_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
@@ -140,11 +144,11 @@ vec3 bicubic(vec2 uv) {
 void main() {
   vec2 off = jitter * 0.5 * size.xy; // this frame's samples sit here, in pixels
   vec3 m1 = vec3(0.0), m2 = vec3(0.0), sum = vec3(0.0), lo = vec3(1e9), hi = vec3(-1e9);
-  float ws = 0.0, near = 0.0;
+  float ws = 0.0, near = 0.0; ivec2 at = ivec2(0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     vec2 o = vec2(float(i), float(j)), uv = vUV + o * size.zw;
     vec3 c = toY(squash(texture2D(sceneMap, uv).rgb));
-    near = max(near, texture2D(depthMap, uv).r);
+    float dep = texture2D(depthMap, uv).r; if (dep > near) { near = dep; at = ivec2(i, j); }
     m1 += c; m2 += c * c; lo = min(lo, c); hi = max(hi, c);
     vec2 q = o - off; float w = exp(-2.3 * dot(q, q));
     sum += c * w; ws += w;
@@ -157,6 +161,7 @@ void main() {
   vec3 ray = far.xyz / far.w;
   vec4 old = near <= 1e-6 ? prevRotProj * vec4(ray * 50000.0, 1.0) : prevRotProj * vec4(ray * toZ(near) + moved, 1.0);
   vec2 was = old.xy / old.w * 0.5 + 0.5;
+  was -= unpackMotion(texelFetch(sceneMap, ivec2(gl_FragCoord.xy) + at, 0).a).xy * size.zw; // leaves in the wind
   float a = blend;
   if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
   vec3 h = toY(squash(bicubic(was)));

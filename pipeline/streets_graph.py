@@ -150,8 +150,8 @@ def _merge_plain(node, edges):
         inc[e.a].append(e)
         inc[e.b].append(e)
     alive = {e.id: e for e in edges}
-    for n, es in list(inc.items()):
-        es = [e for e in es if e.id in alive]
+    for n in list(inc):
+        es = inc[n]                  # as it is now: earlier joins replace edges in these lists
         if len(es) != 2 or es[0] is es[1]:
             continue
         e, f = es
@@ -167,9 +167,9 @@ def _merge_plain(node, edges):
             continue
         e.p, e.a, e.b, e.line = p, a, b, Line(p)
         del alive[f.id]
-        inc[b if b != e.a else a] = [e if x is f else x for x in inc[b if b != e.a else a]]
-        inc[a] = [e if x is f else x for x in inc[a]]
-        inc[b] = [e if x is f else x for x in inc[b]]
+        inc[n] = []
+        for k in (a, b):
+            inc[k] = [e if x is f else x for x in inc[k]]
     out = list(alive.values())
     for i, e in enumerate(out):
         e.id = i
@@ -546,7 +546,8 @@ def _approaches(g: Graph, m):
             internal = g.cluster[e.a] == g.cluster[e.b] and getattr(e, "internal", False)
             if internal:
                 continue
-            real = len([1 for f, _ in g.inc[n] if f.cls != "service"]) >= 3 or len(g.clusters[cl]["nodes"]) > 1
+            streets = len([1 for f, _ in g.inc[n] if f.cls != "service"])
+            real = streets >= 3 or len(g.clusters[cl]["nodes"]) > 1 or e.cls == "service" and bool(e.name) and streets >= 2
             if not real:
                 continue
             xs = sorted((((s if end == 0 else L - s), c) for s, c in by_edge[e.id]), key=lambda v: v[0])

@@ -30,6 +30,7 @@ import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
 import { Billboards } from "./world/billboards";
+import { Grass } from "./world/grass";
 import { Items } from "./world/items";
 import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
@@ -118,7 +119,8 @@ async function start() {
   await props.init().catch((e) => console.warn("no props", e));
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
-  const items = new Items(scene, shadows);
+  const items = new Items(scene, env, shadows);
+  const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), roads.init(), loadBackdrop(scene, water)]);
   const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.warn("no lamp map"));
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -148,7 +150,7 @@ async function start() {
     let ok = 0;
     while (ok < 12) {
       await frame();
-      ok = world.settled && props.settled && boards.settled && items.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
+      ok = world.settled && props.settled && boards.settled && items.settled && grass.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
     }
     // let the light meter see the finished picture, then jump to its exposure
     const seen = post.meter.readings;
@@ -170,7 +172,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -198,6 +200,7 @@ async function start() {
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
+    grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     scene.render();
     if (++frames % 20 === 0) {

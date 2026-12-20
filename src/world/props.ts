@@ -8,6 +8,7 @@ import type { Env } from "../core/env";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { setupTree, wind } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
+import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 
 const TILE = 256;
@@ -32,6 +33,7 @@ interface Bucket {
   matrix: Float32Array;
   color: Float32Array | null;
   glow: Float32Array | null;
+  sign: Float32Array | null;
   n: number;
 }
 interface Kind {
@@ -51,6 +53,7 @@ interface Placed {
   x: number; y: number; z: number;
   tint: number;
   glow: Float32Array | null; // one value per emissive slot, owned by whoever drives it
+  text?: [string, number, boolean]; // street name, block, large
 }
 
 /** Emissive slots and the light they give when fully on (linear, scene units). */
@@ -70,10 +73,13 @@ export class Props {
   private lyaw = 9;
   private dirty = true;
   private loads = 0;
+  private readonly names: BladeText;
   radius = 700;
   count = 0;
 
-  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
+    this.names = new BladeText(scene);
+  }
 
   async init(): Promise<void> {
     this.manifest = await loadManifest("assets/props/");
@@ -151,7 +157,7 @@ export class Props {
   }
 
   private prepare(key: string, prop: Prop): Kind {
-    const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/\.v\d+$/, "")))!;
+    const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
     return { key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), close: prop.entry.near ? "no" : "yes", used: 0 };
   }
 
@@ -165,6 +171,8 @@ export class Props {
           mat.emissiveTexture = null;
           new InstanceGlowPlugin(mat, SLOTS[slot]);
         }
+        const face = slot === "blade_face" || slot === "blade_text";
+        if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
         if (mat) {
           mat.maxSimultaneousLights = 4;
           mat.zOffset = 0;
@@ -179,7 +187,7 @@ export class Props {
           // LOD0 stands within 45 m, so the farthest map doesn't need it; LOD1 stands beyond, so the nearest doesn't
           casterLayers.set(mesh, l === 0 ? [true, true, true, false] : [false, true, true, true]);
         }
-        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, n: 0 };
+        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, sign: face ? new Float32Array(16 * 4) : null, n: 0 };
     });
   }
 
@@ -223,10 +231,18 @@ export class Props {
         for (const [kind, list] of Object.entries(rows))
           for (const q of list) {
             const n = q as number[];
-            const key = this.look(kind, n[0] + i * TILE, n[2] + j * TILE, out) ?? this.resolve(kind, n[5] ?? 0);
+            const wx = n[0] + i * TILE, wz = n[2] + j * TILE;
+            // looks of one variant (a car body, a post) go before looks of the whole kind
+            const key = this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
             const car = kind === "parked_car" || kind === "scooter";
-            out.push(this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? n[6] : -1, kind.startsWith("lamp_") ? this.lampGlow : null));
+            const p = this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? n[6] : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
+            if (kind === "street_blade") {
+              p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
+              const long = BladeText.length(p.text[0], p.text[2]);
+              for (let a = 0; a < 3; a++) p.m[a] *= long; // the model is 1 m long
+            }
+            out.push(p);
           }
       }
     } catch (e) {
@@ -246,7 +262,7 @@ export class Props {
 
   update(x: number, y: number, z: number, yaw: number, fov: number): void {
     // the usual breeze from the ocean, west to east
-    wind.x = 0.09; wind.z = 0.03; wind.flutter = 0.022; wind.time = performance.now() / 1000;
+    wind.x = 0.09; wind.z = 0.03; wind.flutter = 0.022; wind.time = performance.now() / 1000; wind.motion = true;
     const lamp = Math.round(Math.min(1, Math.max(0, (this.env.night - 0.25) * 4)) * 20) / 20;
     if (lamp !== this.lampGlow[0]) {
       this.lampGlow[0] = lamp;
@@ -303,6 +319,7 @@ export class Props {
           b.color[b.n * 4 + 3] = 1;
         }
         if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : 0;
+        if (b.sign && p.text) this.names.rect(p.text[0], p.text[1], p.text[2], b.sign, b.n * 4);
         b.n++;
       }
       n++;
@@ -322,15 +339,18 @@ export class Props {
               b.mesh.thinInstanceSetBuffer("matrix", b.matrix, 16, false);
               if (b.color) b.mesh.thinInstanceSetBuffer("color", b.color, 4, false);
               if (b.glow) b.mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
+              if (b.sign) b.mesh.thinInstanceSetBuffer("sign", b.sign, 4, false);
               (b.mesh as unknown as { __cap?: number }).__cap = b.matrix.length;
             } else {
               b.mesh.thinInstancePartialBufferUpdate("matrix", b.matrix.subarray(0, b.n * 16), 0);
               if (b.color) b.mesh.thinInstancePartialBufferUpdate("color", b.color.subarray(0, b.n * 4), 0);
               if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
+              if (b.sign) b.mesh.thinInstancePartialBufferUpdate("sign", b.sign.subarray(0, b.n * 4), 0);
             }
             b.mesh.thinInstanceCount = b.n;
             if (!b.mesh.isEnabled(false)) b.mesh.setEnabled(true);
           }
+    this.names.flush();
     this.count = n;
   }
 
@@ -343,6 +363,7 @@ export class Props {
     b.matrix = up(b.matrix);
     if (b.color) b.color = up(b.color);
     if (b.glow) b.glow = up(b.glow);
+    if (b.sign) b.sign = up(b.sign);
   }
 }
 

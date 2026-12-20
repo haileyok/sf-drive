@@ -21,6 +21,8 @@ interface Tile {
   cx: number; cz: number;
   dist: number;
   near: Level;
+  /** the same streets with a tenth of the triangles (`{id}_far.sfm`) */
+  mid: Level;
   marks: Level;
   /** cracks, patches, lane tracks and tree beds */
   wear: Level;
@@ -44,6 +46,9 @@ export interface WorldMaterials {
 export class World {
   readonly tiles: Tile[] = [];
   readonly pool = new TilePool();
+  nearRadius = 280;
+  midRadius = 1500;
+  /** paint and wires */
   groundRadius = 620;
   wearRadius = 340;
   lod0Radius = 230;
@@ -60,7 +65,7 @@ export class World {
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
-          near: none(), marks: none(), wear: none(), wires: none(), far: null, lod: [none(), none(), none()], shown: "",
+          near: none(), mid: none(), marks: none(), wear: none(), wires: none(), far: null, lod: [none(), none(), none()], shown: "",
         };
         t.far = this.makeFar(t);
         this.tiles.push(t);
@@ -169,12 +174,17 @@ export class World {
     for (const t of this.tiles) {
       const dx = Math.max(0, Math.abs(x - t.cx) - TILE / 2), dz = Math.max(0, Math.abs(z - t.cz) - TILE / 2);
       t.dist = Math.hypot(dx, dz, up);
+      const ground = (l: Level, name: string, r: number) =>
+        this.load(t, l, async () => {
+          const d = await this.pool.request({ type: "ground", url: `data/ground/${name}.sfm` }, () => (t.dist < r ? t.dist : Infinity));
+          return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, false));
+        });
+      const full = t.mid.state === "ready" && !t.mid.meshes.length ? this.groundRadius : this.nearRadius; // no coarse file yet: the fine one further out
+      if (t.dist < full && t.near.state === "none") void ground(t.near, t.id, full);
+      if (t.dist > full + 120 && t.near.state === "ready") this.drop(t.near);
+      if (t.dist < this.midRadius && t.mid.state === "none") void ground(t.mid, `${t.id}_far`, this.midRadius);
+      if (t.dist > this.midRadius + 300 && t.mid.state === "ready") this.drop(t.mid);
       if (t.dist < this.groundRadius) {
-        if (t.near.state === "none")
-          void this.load(t, t.near, async () => {
-            const d = await this.pool.request({ type: "ground", url: `data/ground/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, false));
-          });
         if (t.marks.state === "none")
           void this.load(t, t.marks, async () => {
             const d = await this.pool.request({ type: "ground", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
@@ -196,7 +206,6 @@ export class World {
           });
         if (t.wear.state === "ready" && t.dist > this.wearRadius + 120) this.drop(t.wear);
       } else if (t.dist > this.groundRadius + 200) {
-        if (t.near.state === "ready") this.drop(t.near);
         if (t.marks.state === "ready") this.drop(t.marks);
         if (t.wear.state === "ready") this.drop(t.wear);
         if (t.wires.state === "ready") this.drop(t.wires);
@@ -221,12 +230,13 @@ export class World {
   }
 
   private refresh(t: Tile): void {
-    const near = t.near.state === "ready" && t.near.meshes.length > 0;
+    const near = t.near.state === "ready" && t.near.meshes.length > 0, mid = t.mid.state === "ready" && t.mid.meshes.length > 0, any = near || mid;
     for (const m of t.near.meshes) m.setEnabled(near);
-    for (const m of t.marks.meshes) m.setEnabled(near);
+    for (const m of t.mid.meshes) m.setEnabled(mid && !near);
+    for (const m of t.marks.meshes) m.setEnabled(any);
     for (const m of t.wear.meshes) m.setEnabled(near);
-    for (const m of t.wires.meshes) m.setEnabled(near);
-    t.far?.setEnabled(!near);
+    for (const m of t.wires.meshes) m.setEnabled(any);
+    t.far?.setEnabled(!any);
     const want = this.wantLod(t);
     const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
     const state = `${show} ${t.lod.map((q) => (q.state === "ready" ? q.meshes.length : -1))}`;
@@ -245,7 +255,7 @@ export class World {
 
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.groundRadius || t.near.state === "ready")
+    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
       && this.tiles.every((t) => t.dist >= this.wearRadius || t.wear.state === "ready");
   }
 

@@ -10,6 +10,7 @@ import numpy as np
 
 import streets_paint
 from common import CORE, TILE, tile_id
+from ground_height import ground_y, road_y
 from heightfield import H
 from streets_cross import Aerial
 from streets_cross import build as crosswalks
@@ -77,6 +78,19 @@ def on_sidewalk(p, d=0.6, reach=6.0):
     return p, ok
 
 
+def nearest_walk(want, reach):
+    """Nearest point about 0.8 m behind a curb and outside buildings."""
+    m = masks()
+    r, a = np.meshgrid(np.arange(0.5, reach, 0.5), np.linspace(0, 2 * np.pi, 32, endpoint=False))
+    q = np.asarray(want) + np.c_[(r * np.sin(a)).ravel(), (r * np.cos(a)).ravel()]
+    sd = m.curb(q[:, 0], q[:, 1])
+    ok = (sd < -0.55) & (sd > -1.3) & (m.bdist(q[:, 0], q[:, 1]) > 0.35)
+    if not ok.any():
+        return None
+    q = q[ok]
+    return q[np.hypot(*(q - want).T).argmin()]
+
+
 def to_road(p):
     """Heading from points towards the nearest road (0 = north, clockwise)."""
     m = masks()
@@ -88,8 +102,10 @@ def to_road(p):
 def ground(p, walk=True):
     """Height of the surface: on the sidewalk or the road."""
     p = np.asarray(p, float).reshape(-1, 2)
-    y = H.sample(p[:, 0], p[:, 1])
-    return y + np.where(masks().curb(p[:, 0], p[:, 1]) < 0, CURB_H, 0.0) if walk else y
+    h = H.sample(p[:, 0], p[:, 1])
+    y = (ground_y if walk else road_y)(p[:, 0], p[:, 1])         # the meshes the game draws
+    ok = np.isfinite(y) & (np.abs(y - h) < 1.5)                  # not the deck of a bridge above or below
+    return np.where(ok, y, h + np.where(masks().curb(p[:, 0], p[:, 1]) < 0, CURB_H, 0.0) if walk else h)
 
 
 def in_core(p, pad=0.0):

@@ -7,20 +7,22 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { toMesh } from "../core/meshes";
+import type { Env } from "../core/env";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
 import { TilePool } from "./tilePool";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker copies all that lie in a 64 m cell into one mesh per material, so
- * a cell costs two draw calls however many kinds there are. Near cells are fine, further ones coarse, far ones empty.
+ * a cell costs two or three draw calls however many kinds there are. Near cells are fine, further ones coarse, and in far ones only what is
+ * large (tanks, fans, sheds, bins) is left.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(v));
 const vec = (n: number, a: number[]) => `vec${n}(${a.map(f).join(",")})`;
 
-function shader(layers: Layer[], grime: number, cut: boolean): Record<"vertex" | "fragment", Record<string, string>> {
+function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Record<"vertex" | "fragment", Record<string, string>> {
   const N = layers.length, list = (n: number, get: (l: Layer) => number[]) => `vec${n}[${N}](${layers.map((l) => vec(n, get(l))).join(",")})`;
   const all = (n: number, get: (l: Layer) => number) => `float[${n}](${layers.map((l) => f(get(l))).join(",")})`;
   return {
@@ -78,7 +80,8 @@ function shader(layers: Layer[], grime: number, cut: boolean): Record<"vertex" |
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
-        #endif`,
+        #endif
+        ${glow ? "finalEmissive += vItint.rgb * iGlow;" : ""}`,
     },
   };
 }
@@ -88,7 +91,7 @@ class Defines {
 }
 
 class ItemPlugin extends MaterialPluginBase {
-  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>) {
+  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>, private readonly env: Env | null) {
     super(m, "SfItem", 200, new Defines() as unknown as Record<string, boolean>, false); // it asks for the code at once, so not before the fields are set
     this._pluginManager._addPlugin(this);
     this._enable(true);
@@ -108,8 +111,12 @@ class ItemPlugin extends MaterialPluginBase {
   override getAttributes(a: string[]) {
     a.push("itint", "isurf", "iuv");
   }
+  override getUniforms() {
+    return this.env ? { ubo: [{ name: "iGlow", size: 1, type: "float" }], fragment: "uniform float iGlow;" } : {};
+  }
   override bindForSubMesh(u: UniformBuffer) {
     for (const [k, t] of Object.entries(this.tex)) u.setTexture(k, t);
+    if (this.env) u.updateFloat("iGlow", GLOW * this.env.night);
   }
   override getCustomCode(type: string): Record<string, string> {
     return this.code[type as "vertex" | "fragment"] ?? {};
@@ -117,20 +124,23 @@ class ItemPlugin extends MaterialPluginBase {
 }
 
 const TILE = 256, CELL = 64, PER = TILE / CELL;
-/** Distances to a cell's edge within which it is fine, coarse, and beyond which it is dropped. */
-const FINE = 14, COARSE = 95;
+/** Distances to a cell's edge within which it is fine, coarse, holds only its large things, and beyond which it is dropped. */
+const FINE = 14, COARSE = 95, LARGE = 330;
+/** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
+const GLOW = 1.1;
 
-interface Cell { tile: string; ci: number; cj: number; x: number; z: number; lod: -1 | 0 | 1; want: -1 | 0 | 1; busy: boolean; meshes: Mesh[] }
+interface Cell { tile: string; ci: number; cj: number; x: number; z: number; lod: -1 | 0 | 1 | 2; want: 0 | 1 | 2; busy: boolean; meshes: Mesh[] }
 
 export class Items {
   private readonly pool = new TilePool(1);
   private readonly cells = new Map<number, Cell>();
   private solid: PBRMaterial | null = null;
   private cut: PBRMaterial | null = null;
+  private glow: PBRMaterial | null = null;
   private lx = 1e9;
   private lz = 1e9;
 
-  constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator | null) {}
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
@@ -145,14 +155,15 @@ export class Items {
       loadArray(this.scene, "item labels", texels * 2, there),
     ]);
     iLabel.wrapU = iLabel.wrapV = 0;
-    const make = (cut: boolean) => {
-      const m = new PBRMaterial(cut ? "item_cut" : "item", this.scene);
+    const make = (name: "item" | "item_cut" | "glow") => {
+      const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
       m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
-      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut));
+      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, name === "glow"), name === "glow" ? this.env : null);
       return m;
     };
-    this.solid = make(false);
-    this.cut = make(true);
+    this.solid = make("item");
+    this.cut = make("item_cut");
+    this.glow = make("glow");
   }
 
   get settled(): boolean {
@@ -162,17 +173,17 @@ export class Items {
   update(x: number, y: number, z: number, ground: number): void {
     if (!this.solid || (Math.hypot(x - this.lx, z - this.lz) < 3 && y - ground < 40)) return;
     this.lx = x; this.lz = z;
-    const seen = new Set<number>(), r = Math.ceil(COARSE / CELL) + 1, i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL), up = Math.max(0, y - ground - 10);
+    const seen = new Set<number>(), r = Math.ceil(LARGE / CELL) + 1, i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL), up = Math.max(0, y - ground - 10);
     for (let j = j0 - r; j <= j0 + r; j++)
       for (let i = i0 - r; i <= i0 + r; i++) {
         const dx = Math.max(0, i * CELL - x, x - (i + 1) * CELL), dz = Math.max(0, j * CELL - z, z - (j + 1) * CELL), d = Math.hypot(dx, dz, up);
-        if (d > COARSE + 30) continue;
+        if (d > LARGE + 30) continue;
         const key = (i + 4096) * 8192 + j + 4096, ti = Math.floor(i / PER), tj = Math.floor(j / PER);
         let c = this.cells.get(key);
-        if (!c) { if (d > COARSE) continue; this.cells.set(key, (c = { tile: `${ti}_${tj}`, ci: i - ti * PER, cj: j - tj * PER, x: ti * TILE, z: tj * TILE, lod: -1, want: -1, busy: false, meshes: [] })); }
+        if (!c) { if (d > LARGE) continue; this.cells.set(key, (c = { tile: `${ti}_${tj}`, ci: i - ti * PER, cj: j - tj * PER, x: ti * TILE, z: tj * TILE, lod: -1, want: 2, busy: false, meshes: [] })); }
         seen.add(key);
         // a cell keeps its level a little longer than it takes to get it, so that nothing flips back and forth
-        c.want = d < FINE || (c.lod === 0 && d < FINE + 8) ? 0 : 1;
+        c.want = d < FINE || (c.lod === 0 && d < FINE + 8) ? 0 : d < COARSE || (c.lod === 1 && d < COARSE + 25) ? 1 : 2;
         if (c.want !== c.lod && !c.busy) void this.load(c, d);
       }
     for (const [k, c] of this.cells) if (!seen.has(k) && !c.busy) { this.drop(c); this.cells.delete(k); }
@@ -185,7 +196,7 @@ export class Items {
 
   private async load(c: Cell, d: number): Promise<void> {
     c.busy = true;
-    const lod = c.want as 0 | 1;
+    const lod = c.want;
     const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod }, () => d);
     c.busy = false;
     this.drop(c);
@@ -194,9 +205,9 @@ export class Items {
       const m = toMesh(`${g.material} ${c.tile} ${c.ci} ${c.cj}`, g, this.scene);
       m.position.set(c.x, 0, c.z);
       m.freezeWorldMatrix();
-      m.material = g.material === "item" ? this.solid : this.cut;
+      m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
       m.receiveShadows = true;
-      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [true, lod === 0, false, false]); }
+      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [lod < 2, lod === 0, false, false]); }
       c.meshes.push(m);
     }
   }

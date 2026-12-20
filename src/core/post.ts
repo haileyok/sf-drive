@@ -225,8 +225,8 @@ export class Post {
     let target = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 0.6 * this.env.night) * Math.pow(2, this.bias);
     // ... and to what's in front of them: open up in a shaded street, close down facing a sunlit wall
     if (this.meter.value !== null) {
-      const local = Math.pow((lum * 0.17) / Math.max(this.meter.value, 1e-5), 0.55);
-      target *= Math.min(1.35 + 0.6 * (1 - this.env.night), Math.max(0.55, local));
+      const local = Math.pow((lum * 0.17) / Math.max(this.meter.value, 1e-5), 0.6);
+      target *= Math.min(1.9 + 0.2 * (1 - this.env.night), Math.max(0.55, local));
     }
     this.exposure += (target - this.exposure) * (dt > 0 ? 1 - Math.exp(-dt * 1.2) : 1);
   }

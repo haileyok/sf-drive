@@ -1,7 +1,7 @@
 """Paint on the road as thin meshes: lane lines, stop lines, crosswalks, arrows, legends, transit and bike lanes, rails.
 
 Triangles are counter-clockwise seen from above (x right, z up). Everything is cut into pieces of about 1 m and laid on the road
-surface, 1 to 3 cm above it. Red and green areas are painted only where the aerial image shows the colour.
+surface itself (drape.py), a few mm above it. Red and green areas are painted only where the aerial image shows the colour.
 """
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from collections import defaultdict
 import mapbox_earcut as earcut
 import numpy as np
 
-from common import OUT, TILE, tile_id, tiles
-from heightfield import H
+from common import OUT, tile_id, tiles
+from drape import drape
 from sfm import write as write_sfm
 from streets_base import base, in_core, layer, log, masks, on_sidewalk, rnd, tree_of, xz
 from streets_data import Line, norm_name, osm, right_of, unit
 
-# GROUND's asphalt mesh follows the height grid within 1 cm and the paint within 5 mm, so these stay above it
-LIFT = {"paint_red": .017, "paint_green": .017, "paint_white": .024, "paint_yellow": .024, "rail": .029}
+# the paint is cut along the road's own triangles, so a hair is enough
+LIFT = {"paint_red": .003, "paint_green": .003, "paint_white": .005, "paint_yellow": .005, "rail": .006}
 STEP, TOL = 1.0, .005
 
 
@@ -34,7 +34,8 @@ class Paint:
         if len(left) < 2:
             return
         if len(left) > 2:
-            k = _thin(np.c_[left, H.sample(*left.T), right, H.sample(*right.T)])
+            o = np.zeros(len(left))
+            k = _thin(np.c_[left, o, right, o])
             left, right = left[k], right[k]
         a, b, c, d = left[:-1], left[1:], right[1:], right[:-1]
         if keep_road:
@@ -57,7 +58,7 @@ class Paint:
         else:
             on, gap = dash
             k = s0
-            while k < s1 - 0.4:
+            while k < s1 - 0.8:
                 t = min(k + on, s1)
                 s = np.linspace(k, t, max(2, int(np.ceil((t - k) / STEP)) + 1))
                 self.strip(mat, e.at(s, off - w / 2), e.at(s, off + w / 2), keep_road)
@@ -90,33 +91,14 @@ class Paint:
     def write(self):
         d = OUT / "markings"
         d.mkdir(parents=True, exist_ok=True)
-        per = defaultdict(dict)
-        for mat, parts in self.tri.items():
-            T = np.concatenate(parts)
-            area = (T[:, 1, 0] - T[:, 0, 0]) * (T[:, 2, 1] - T[:, 0, 1]) - (T[:, 1, 1] - T[:, 0, 1]) * (T[:, 2, 0] - T[:, 0, 0])
-            T = T[np.abs(area) > 1e-6]
-            area = area[np.abs(area) > 1e-6]
-            T[area < 0] = T[area < 0][:, ::-1]                        # counter-clockwise from above
-            c = T.mean(1)
-            ij = np.floor(c / TILE).astype(int)
-            key = ij[:, 0] * 1000 + ij[:, 1]
-            o = np.argsort(key, kind="stable")
-            T, key = T[o], key[o]
-            for k, a, b in _groups(key):
-                per[k][mat] = T[a:b]
+        per = defaultdict(list)
+        for mat, parts in sorted(self.tri.items()):
+            for ij, (pos, nrm, idx) in drape(np.concatenate(parts), LIFT[mat]):
+                per[ij].append({"name": mat, "material": mat, "position": pos, "normal": nrm, "index": idx})
         n = size = tris = 0
         for i, j in tiles():
-            ms = []
-            for mat, T in sorted(per.get(i * 1000 + j, {}).items()):
-                v, idx = np.unique(np.round(T.reshape(-1, 2), 3), axis=0, return_inverse=True)
-                x, z = v[:, 0], v[:, 1]
-                y = H.sample(x, z) + LIFT[mat]
-                gx = (H.sample(x + .7, z) - H.sample(x - .7, z)) / 1.4
-                gz = (H.sample(x, z + .7) - H.sample(x, z - .7)) / 1.4
-                nrm = unit(np.c_[-gx, np.ones(len(x)), -gz])
-                ms.append({"name": mat, "material": mat, "position": np.c_[x - i * TILE, y, z - j * TILE], "normal": nrm,
-                           "index": idx.reshape(-1, 3)})
-                tris += len(T)
+            ms = per.get((i, j), [])
+            tris += sum(len(m["index"]) for m in ms)
             f = d / f"{tile_id(i, j)}.sfm"
             write_sfm(f, ms)
             size += f.stat().st_size
@@ -140,16 +122,6 @@ def _thin(v):
             todo += [(i, m), (m, j)]
     return np.array(sorted(out))
 
-
-def _groups(key):
-    if not len(key):
-        return
-    cut = np.r_[0, np.where(np.diff(key))[0] + 1, len(key)]
-    for a, b in zip(cut[:-1], cut[1:]):
-        yield int(key[a]), a, b
-
-
-# ------------------------------------------------------------------ letters and symbols, in a box 1 wide and 1 high
 
 def _bar(x0, y0, x1, y1):
     return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
@@ -221,7 +193,9 @@ def arrow(turn: str):
             out += _curve([(0, y0), (0, y0 + .4), *bend, (k * .75, y0 + 1.3)], .16)
             y = y0 + 1.3
             out.append([(k * .70, y - .30), (k * 1.32, y), (k * .70, y + .30)])
-    return out
+    x = [p[0] for ring in out for p in ring]
+    mid = (min(x) + max(x)) / 2 if x else 0
+    return [[(a - mid, b) for a, b in ring] for ring in out]
 
 
 def bicycle():
@@ -263,7 +237,7 @@ def lanes(P: Paint, g, ctl, stat):
             for p, q in ln.green:
                 P.line("paint_green", e, max(p, a), min(q, b), ln.offset, ln.width - .15)
                 stat["m of green bike lane"] += int(q - p)
-        if e.marked:
+        if e.marked and not (b - a < 9 and _in_junction(g, e)):
             _lines(P, e, a, b, ends, stat)
         # ---- meters: a T where two stalls meet
         for ln in e.lanes:
@@ -296,6 +270,12 @@ def lanes(P: Paint, g, ctl, stat):
                     d = go * np.cos(ang) + r * np.sin(ang)
                     c = e.at(np.array([k]), np.array([ln.offset]))[0]
                     P.quad("paint_white", c, right_of(d), d, .1, w * .9 / np.sin(ang))
+
+
+def _in_junction(g, e):
+    """A short link between two corners of one large junction has no lines of its own."""
+    near = [a for n in (e.a, e.b) for a, _ in g.inc[n] if a is not e and a.cls != "service" and a.name != e.name]
+    return len(near) >= 1
 
 
 def _runs(ok):

@@ -237,8 +237,50 @@ def apply(g, im) -> dict:
         if not e.marked and not e.oneway and not getattr(e, "single", False) and r["yellow"] > .85 and e.width > 7:
             e.marked = True
             n["blocks with a centre line that no tag had"] += 1
+    n["blocks whose centre line now meets the next one"] = _chain(g)
     log("lanes moved onto the paint, metres at 50/75/90/98%:", np.percentile(moved, [50, 75, 90, 98]).round(2), n)
     return F
+
+
+def _centre(e):
+    """Index and offset of the boundary between the two directions, or None."""
+    ls = e.lanes
+    k = [i for i in range(1, len(ls)) if ls[i - 1].dir != ls[i].dir and {ls[i - 1].kind, ls[i].kind} <= {"drive", "bus"}]
+    return (k[0], ls[k[0]].offset - ls[k[0]].width / 2) if len(k) == 1 else None
+
+
+def _chain(g):
+    """Where a block is split in the middle, the piece whose centre line is hard to see takes the offset of its neighbour."""
+    n = 0
+    for _ in range(3):
+        for node, es in g.inc.items():
+            es = [(e, k) for e, k in es if e.cls != "service"]
+            if len(es) != 2 or es[0][0] is es[1][0] or es[0][0].name != es[1][0].name:
+                continue
+            (e, ke), (f, kf) = es
+            if e.oneway or f.oneway or not (e.marked and f.marked and e.seen and f.seen):
+                continue
+            a, b = e.seen["yellow"], f.seen["yellow"]
+            if min(a, b) > .45 or max(a, b) < .2:
+                continue
+            if a > b:
+                (e, ke), (f, kf) = (f, kf), (e, ke)           # e is the one to move
+            ce, cf = _centre(e), _centre(f)
+            if ce is None or cf is None:
+                continue
+            want = cf[1] if ke != kf else -cf[1]               # pieces drawn towards each other have opposite sides
+            if not .12 < abs(want - ce[1]) < 2.6:
+                continue
+            i, ls = ce[0], e.lanes
+            x = np.array([ls[0].offset - ls[0].width / 2] + [ln.offset + ln.width / 2 for ln in ls])
+            y = np.interp(x, [x[0], x[i], x[-1]], [x[0], want, x[-1]])
+            w = np.diff(y)
+            if any(v < (2.3 if ln.kind in ("drive", "bus") else 1.3) for v, ln in zip(w, ls)):
+                continue
+            for j, ln in enumerate(ls):
+                ln.offset, ln.width = float((y[j] + y[j + 1]) / 2), float(w[j])
+            n += 1
+    return n
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ if [ -z "$GPU_JOB" ]; then
     esac
   done
   [ "$(nice)" -le 5 ] || echo "gpu.sh: started with nice $(nice); start it without, or it can hold up the driver for everybody" >&2
-  exec env GPU_JOB=1 flock -w "${GPU_WAIT:-3600}" "$LOCK" "$0" "$@"
+  exec env GPU_JOB=1 flock -o -w "${GPU_WAIT:-3600}" "$LOCK" "$0" "$@"        # -o: only flock itself holds the lock, not what outlives the job
 fi
 # the driver has to answer quickly before anything new is started
 for try in 1 2 3 4 5 6; do
@@ -28,12 +28,19 @@ done
 [ "$free" -gt 6000 ] || { echo "gpu.sh: only $free MiB of GPU memory free, not starting" >&2; exit 75; }
 t0=$(date +%s)
 echo "$(date '+%F %T') start $$ $(echo "$*" | cut -c1-160)" >>"$LOG"
+use=$(mktemp)
+nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 >"$use" 2>/dev/null &
+watch=$!
+trap 'kill $watch 2>/dev/null' EXIT
+trap 'exit 143' TERM INT HUP
 timeout --kill-after=20 "${GPU_TIMEOUT:-900}" taskset -c 0-11,24-35 "$@"
 code=$?
+kill $watch 2>/dev/null
+peak=$(sort -n "$use" | tail -1); [ -z "$GPU_TRACE" ] || cp "$use" "$GPU_TRACE"; rm -f "$use"
 # a timeout can leave a browser behind; it belongs to this job, so it goes with it
 pkill -KILL -s $$ -f "ms-playwright.*--type=gpu-process" 2>/dev/null
 sleep 1
 bad=$(journalctl -k --since "@$t0" 2>/dev/null | grep -c "NVRM\|Xid\|blocked for more than")
-echo "$(date '+%F %T') end   $$ exit $code after $(($(date +%s) - t0)) s, driver messages $bad" >>"$LOG"
+echo "$(date '+%F %T') end   $$ exit $code after $(($(date +%s) - t0)) s, driver messages $bad, peak $peak MiB" >>"$LOG"
 [ "$bad" = 0 ] || echo "gpu.sh: $bad driver messages in the kernel log during this job, see $LOG" >&2
 exit $code

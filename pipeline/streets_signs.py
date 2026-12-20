@@ -7,7 +7,7 @@ from functools import cache
 
 import numpy as np
 
-from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, on_sidewalk, rnd, signs, to_road, tree_of, xz)
+from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, on_sidewalk, rnd, signs, to_road, tree_of, xz)
 from streets_data import norm_name, right_of
 
 COMPASS = {"NB": 0, "EB": 90, "SB": 180, "WB": 270}
@@ -15,9 +15,83 @@ SIDE = {"N": (0, 1), "S": (0, -1), "E": (1, 0), "W": (-1, 0)}
 ORD = {"NE": (1, 1), "NW": (-1, 1), "SE": (1, -1), "SW": (-1, -1)}
 
 
+def _stand(rec, a, q0):
+    """Settle the sign at q0 on the sidewalk, facing the traffic of approach a."""
+    w, ok = on_sidewalk([q0], 0.6, 7.0)
+    if not ok[0]:
+        near = nearest_walk(q0, 8.0)
+        w, ok = ([near], [True]) if near is not None else (w, ok)
+    rec["p"], rec["ok"], rec["face"] = (w[0] if ok[0] else q0), bool(ok[0]), a.heading + np.pi
+
+
+def _loose(rec, inv, it, used):
+    """A row for a leg that OSM closed to cars, or at a bend or a driveway, where the graph has no approach: on the right-hand
+    corner before the junction, for traffic that runs in the row's direction along the local street grid."""
+    p, want = rec["node"], rec["row"].get("st_facing")
+    e = nearest_edge(p, None, 30)
+    deg = np.radians(COMPASS.get(want, 0) - 11)
+    if e is not None:
+        s = float(np.clip(e.line.project(p)[0][0], 0, e.line.len))
+        t = e.line.tan(s, 5)
+        h = np.arctan2(t[0], t[1]) + np.arange(4) * np.pi / 2
+        c = np.radians(COMPASS.get(want, 0) - 22)
+        deg = h[np.abs((h - c + np.pi) % (2 * np.pi) - np.pi).argmin()]
+    v = np.array([np.sin(deg), np.cos(deg)])
+    q = p - v * 8 + right_of(v) * 6.5
+    near = [i for i in it.query_ball_point(q, 14) if i not in used and inv[i]["dir"] == want and -4 < inv[i]["sd"] < 1.6]
+    if near:
+        i = min(near, key=lambda i: np.hypot(*(inv[i]["p"] - q)))
+        used.add(i)
+        q, rec["kind"], rec["post"] = inv[i]["p"], "inventory", inv[i].get("sign_support") or rec["post"]
+    w = nearest_walk(q, 10.0)
+    rec["p"], rec["ok"], rec["face"] = (q if w is None else w), w is not None, float(deg) + np.pi
+
+
+def _assign(rows, q, cand, ends, inv, it):
+    """City rows -> approaches, junction by junction. A row names a street and a direction of travel, and the two contradict each
+    other at times (BROADWAY, NB). The sign inventory then settles it, and two rows never share an approach while one is free."""
+    from scipy.optimize import linear_sum_assignment
+    tr = tree_of(ends)
+    seen = defaultdict(set)
+    for i, a in enumerate(cand):
+        seen[i] = {inv[k]["dir"] for k in it.query_ball_point(ends[i], 26)}
+    by = defaultdict(list)
+    for k, p in enumerate(q):
+        by[tuple(p.round(1))].append(k)
+    out = {}
+    for ks in by.values():
+        p = q[ks[0]]
+        ids = tr.query_ball_point(p, 34)
+        if not ids:
+            continue
+        C = np.full((len(ks), 2 * len(ids)), 1e3)
+        for r, k in enumerate(ks):
+            want, name = rows[k].get("st_facing"), norm_name(rows[k].get("street"))
+            for c, i in enumerate(ids):
+                a = cand[i]
+                off = abs((np.degrees(a.heading) + 22 - COMPASS[want] + 180) % 360 - 180) if want in COMPASS else 60
+                nm = norm_name(a.edge.name) == name
+                if off > (100 if nm else 46):
+                    continue
+                cost = np.hypot(*(ends[i] - p)) + (0 if nm else 14) + off * .22 + (8 if a.edge.cls == "service" and not nm else 0)
+                cost -= 16 if want in seen[i] and off < 50 else 0
+                cost += 0 if a.inbound else 8 if nm else 30          # OSM says one-way the other way: the sign may stand there all the same
+                C[r, c] = cost
+                C[r, c + len(ids)] = cost + 40          # a second sign on the same approach
+        for r, c in zip(*linear_sum_assignment(C)):
+            if C[r, c] < 100:
+                out[ks[r]] = ids[c % len(ids)]
+    return out
+
+
 @cache
 def stops() -> list[dict]:
-    """City stop signs matched to approaches: {row, a: approach or None, p, face, post: support}."""
+    """Every stop sign: {row, a: approach or None, p, face, post: support, source}.
+
+    source 'city': a row of the city's stop sign layer, matched to an approach. 'inventory': a live STOP plate of the sign
+    inventory that the layer lacks. 'second plate': the inventory has another one for the same traffic, often on the left side.
+    """
+    from streets_signals import signal_sites
     g, _ = base()
     rows = [r for r in layer("stop_signs") if r["g"] is not None]
     q = xz(rows)
@@ -25,49 +99,71 @@ def stops() -> list[dict]:
     q = xz(rows)
     cand = [a for a in g.approaches if a.edge.level == 0]
     ends = np.array([g.node[a.edge.b if a.end else a.edge.a] for a in cand])
-    tr = tree_of(ends)
     inv = [r for r in signs() if r["code"] == "R1-1"]
     it = tree_of([r["p"] for r in inv])
     aw = tree_of([r["p"] for r in signs() if r["code"] == "R1-3P"])
-    out, taken = [], defaultdict(int)
-    for r, p in zip(rows, q):
-        want, name = r.get("st_facing"), norm_name(r.get("street"))
+    own = _assign(rows, q, cand, ends, inv, it)
+    out, taken, used = [], defaultdict(int), set()
+
+    def put(rec, a, p):
+        k = taken[id(a)]
+        taken[id(a)] += 1
+        lf, rt = a.half
+        q0 = a.pos(-0.6, rt + 0.6) if k == 0 else a.pos(-0.6, -(lf + 0.6))
+        c = compass(a.heading)
+        near = [i for i in it.query_ball_point(a.pos(0), 26) if i not in used and inv[i]["dir"] in (c, rec["row"].get("st_facing"))]
+        if near:
+            i = min(near, key=lambda i: np.hypot(*(inv[i]["p"] - q0)))
+            used.add(i)
+            s = inv[i]
+            rec["post"] = s.get("sign_support") or rec["post"]
+            # the inventory's own place, where it lies on the curb close to the stop line
+            d = s["p"] - a.pos(0)
+            if -4 < s["sd"] < 1.6 and abs(d @ a.dir) < 5 and (d @ a.right > 0) == (k == 0):
+                q0, rec["kind"] = s["p"], "inventory"
+        _stand(rec, a, q0)
+        rec.update(a=a, second=k, allway=bool(aw.query_ball_point(p, 16)))
+
+    for k, (r, p) in enumerate(zip(rows, q)):
+        rec = {"row": r, "node": p, "a": None, "kind": "computed", "post": "2IN IRON POST", "source": "city"}
+        if k in own:
+            put(rec, cand[own[k]], p)
+        else:
+            _loose(rec, inv, it, used)
+            rec["allway"] = False
+        out.append(rec)
+    # plates of the inventory that no row explains
+    lit = {id(a) for s in signal_sites() for a in s["aps"]}
+    pos = tree_of([a.pos(0) for a in cand])
+    first = {id(s["a"]): s for s in out if s["a"] is not None}
+    for i, s in enumerate(inv):
+        if i in used or s["dir"] not in COMPASS or not in_core([s["p"]], 30)[0]:
+            continue
         best = None
-        for i in tr.query_ball_point(p, 34):
-            a = cand[i]
-            if not a.inbound:
+        for j in pos.query_ball_point(s["p"], 22):
+            a = cand[j]
+            off = abs((np.degrees(a.heading) + 22 - COMPASS[s["dir"]] + 180) % 360 - 180)
+            if not a.inbound or off > 50:
                 continue
-            d = np.hypot(*(ends[i] - p))
-            nm = norm_name(a.edge.name) == name
-            off = abs((np.degrees(a.heading) + 22 - COMPASS[want] + 180) % 360 - 180) if want in COMPASS else 60
-            if off > 75 and not (nm and off < 100):
-                continue
-            cost = d + (0 if nm else 25) + off * 0.22 + (8 if a.edge.cls == "service" and not nm else 0)
+            d = s["p"] - a.pos(0)
+            cost = abs(d @ a.dir) + max(abs(d @ a.right) - a.edge.width / 2, 0) + off * .1
             if best is None or cost < best[0]:
-                best = (cost, a, nm)
-        rec = {"row": r, "node": p, "a": None, "kind": "computed", "post": "2IN IRON POST"}
-        if best is not None and best[0] < 60:
-            a = best[1]
-            rec["a"], rec["named"] = a, best[2]
-            k = taken[id(a)]
+                best = (cost, a)
+        if best is None or best[0] > 16 or id(best[1]) in lit:
+            continue
+        a = best[1]
+        rec = {"row": s, "node": ends[cand.index(a)], "a": None, "kind": "inventory", "post": s.get("sign_support") or "2IN IRON POST"}
+        if id(a) in first:
+            if not -4 < s["sd"] < 1.6 or np.hypot(*(first[id(a)]["p"] - s["p"])) < 3 or taken[id(a)] > 1:
+                continue
             taken[id(a)] += 1
-            rec["second"] = k
-            lf, rt = a.half
-            ahead = -0.6
-            q0 = a.pos(ahead, rt + 0.6) if k == 0 else a.pos(ahead, -(lf + 0.6))
-            near = [inv[i] for i in it.query_ball_point(p, 26) if inv[i]["dir"] == want]
-            if near:
-                s = min(near, key=lambda s: np.hypot(*(s["p"] - q0)))
-                rec["post"] = s.get("sign_support") or rec["post"]
-                # the inventory's own place, where it lies on the curb close to the stop line
-                d = s["p"] - a.pos(0)
-                if -4 < s["sd"] < 1.6 and abs(d @ a.dir) < 5 and d @ a.right > 0 and k == 0:
-                    q0, rec["kind"] = s["p"], "inventory"
-            w, ok = on_sidewalk([q0], 0.6, 7.0)
-            rec["p"] = w[0] if ok[0] else q0
-            rec["ok"] = bool(ok[0])
-            rec["face"] = a.heading + np.pi
-            rec["allway"] = bool(aw.query_ball_point(p, 16))
+            _stand(rec, a, s["p"])
+            rec.update(a=a, second=1, allway=first[id(a)]["allway"], source="second plate")
+        else:
+            rec["source"] = "inventory"
+            rec["row"] = {**s, "st_facing": s["dir"]}
+            put(rec, a, s["p"])
+            first[id(a)] = rec
         out.append(rec)
     # all-way without a plaque in the inventory: when every approach of the junction has a sign
     by = defaultdict(set)
@@ -238,11 +334,6 @@ def run(poles: np.ndarray, sig_poles: list) -> tuple[Props, dict, dict]:
     for s in stops():
         if s["a"] is None:
             stat["stop signs without an approach"] += 1
-            q, ok = on_sidewalk([s["node"] + np.array(ORD.get(s["row"].get("direction"), (1, 1))) * 5], 0.6, 9)
-            if not in_core([q[0]])[0]:
-                continue
-            s["p"], s["ok"], s["allway"] = q[0], bool(ok[0]), False
-            s["face"] = np.radians(COMPASS.get(s["row"].get("st_facing"), 0) - 9) + np.pi
         p, h = s["p"], s["face"]
         if not in_core([p])[0]:
             continue

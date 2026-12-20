@@ -10,13 +10,22 @@ import type { MeshData } from "./sfm";
 export function toMesh(name: string, d: MeshData, scene: Scene, rename: Record<string, string> = {}): Mesh {
   const mesh = new Mesh(name, scene);
   const engine = scene.getEngine();
-  for (const [key, a] of Object.entries(d.attributes)) {
+  // Everything of a mesh lies in one buffer, one attribute after the other: thousands of small buffers of their own made the driver
+  // run out of room when jumping across town.
+  const order = Object.entries(d.attributes).sort(([a], [b]) => Number(b === "position") - Number(a === "position"));
+  const at: number[] = [];
+  let bytes = 0;
+  for (const [, a] of order) { at.push(bytes); bytes = (bytes + a.data.byteLength + 3) & ~3; }
+  const all = new Uint8Array(bytes);
+  order.forEach(([, a], i) => all.set(new Uint8Array(a.data.buffer, a.data.byteOffset, a.data.byteLength), at[i]));
+  const buf = new Buffer(engine, all, false, 0, false, false, true);
+  order.forEach(([key, a], i) => {
     const type = a.data instanceof Float32Array ? Constants.FLOAT : a.data instanceof Int8Array ? Constants.BYTE : Constants.UNSIGNED_BYTE;
-    const buf = new Buffer(engine, a.data, false, a.size * a.data.BYTES_PER_ELEMENT, false, false, true);
     // a normal is three numbers; the fourth byte only keeps the stride a multiple of four
     const size = key === "normal" ? 3 : a.size;
-    mesh.setVerticesBuffer(new VertexBuffer(engine, buf, rename[key] ?? key, false, false, a.size * a.data.BYTES_PER_ELEMENT, false, 0, size, type, a.normalized, true, 1, true));
-  }
+    mesh.setVerticesBuffer(new VertexBuffer(engine, buf, rename[key] ?? key, false, false, a.size * a.data.BYTES_PER_ELEMENT, false, at[i], size, type, a.normalized, true, 1, i === 0), true, d.vertexCount);
+  });
+  (buf as unknown as { _data: null })._data = null;                    // the graphics card has it now
   mesh.setIndices(d.vertexCount < 65536 ? new Uint16Array(d.index) : d.index, d.vertexCount);
   const p = d.attributes.position.data;
   const lo = new Vector3(Infinity, Infinity, Infinity), hi = new Vector3(-Infinity, -Infinity, -Infinity);
