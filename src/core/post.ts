@@ -46,8 +46,6 @@ export class Post {
   readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
   readonly fog: Fog;
   readonly movers: Movers;
-  /** seconds the crowd (world/people) has walked since the last picture */
-  crowd = 0;
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
   private readonly quad: EffectRenderer;
@@ -101,7 +99,7 @@ export class Post {
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full", "crowd"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
@@ -237,13 +235,13 @@ export class Post {
         e._bindTexture("sceneMap", rt.lit.texture);
         e._bindTexture("depthMap", depth);
         e._bindTexture("historyMap", old.texture);
+        e._bindTexture("rawMap", color);
         e.setTexture("moverMap", this.movers.texture);
         e.setMatrix("invRotProj", this.invRotProj);
         e.setMatrix("prevRotProj", this.prevRotProj);
         e.setFloat3("moved", this.eye.x - this.prevEye.x, this.eye.y - this.prevEye.y, this.eye.z - this.prevEye.z);
         e.setFloat("blend", this.history ? 0.06 : 1);
         e.setFloat("settle", this.fresh);
-        e.setFloat("crowd", this.crowd);
         e.setFloat4("full", this.W, this.H, 1 / this.W, 1 / this.H);
       });
       this.carried?.dispose();

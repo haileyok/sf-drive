@@ -49,6 +49,7 @@ import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
+import { Sound } from "./sound/sound";
 import { Billboards } from "./world/billboards";
 import { Landmarks } from "./world/landmarks";
 import { Grass } from "./world/grass";
@@ -203,9 +204,9 @@ async function start() {
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
   part(rest, "items", streets.then(() => items.init(texels)));
+  /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
+  const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise<unknown>((r) => requestAnimationFrame(r)); };
   if (texels > soon) {
-    /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
-    const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
     part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
   }
   /** where the street lights shine from afar: six megabytes nobody needs by day */
@@ -227,7 +228,8 @@ async function start() {
   if (player) part(rest, "player", streets.then(() => player.load()));
   // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
   const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
-  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => streets).then(() => crowd.load(who || undefined)));
+  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => streets).then(() => crowd.load(turn, who || undefined)));
+  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -325,7 +327,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, get field() { return field; } };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -333,7 +335,7 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound";
 
   /** what the people on foot have to know, asked for when they take a step */
   const scenery = (): Scenery => ({
@@ -378,10 +380,11 @@ async function start() {
     houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
-    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
+    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
-    if (crowd) { crowd.update(dt, scenery); post.crowd = crowd.moved; }
+    crowd?.update(dt, scenery);
+    sound?.frame(dt, !screen.open);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);

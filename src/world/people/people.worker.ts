@@ -26,11 +26,13 @@ onmessage = async (e: MessageEvent<Begin | Ask>) => {
   const t = performance.now(), { world: w, data, road } = m;
   sim.step(w, m.first);
   const high = data.length / SIZE;
+  const aside = Math.cos(Math.min(Math.PI, Math.acos(Math.min(1, w.wide)) + 0.3));
   let n = 0;
   sim.write(data, ENDS.length, (p) => {
     const d = Math.hypot(p.x - w.x, p.y + 0.9 - w.y, p.z - w.z), had = forms.get(p) ?? 9;
     let f = 0;
     while (f < ENDS.length && d > ENDS[f] * (had <= f ? SLACK : 1)) f++;
+    if (f < 2 && d > 3 && Math.abs(w.y - p.y) < 4 && (p.x - w.x) * w.dx + (p.z - w.z) * w.dz < aside * Math.hypot(p.x - w.x, p.z - w.z)) f = 2;          // out of the picture: only the shadow counts
     forms.set(p, f);
     return f < ENDS.length && n++ < high ? f : -1;
   }, count);

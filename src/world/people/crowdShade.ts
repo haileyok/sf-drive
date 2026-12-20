@@ -7,7 +7,6 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Scene } from "@babylonjs/core/scene";
 import { CROWD_GLSL } from "../../core/movers";
-import { STEP } from "./sim";
 
 /** width of the textures that hold corners and triangles */
 export const WIDE = 2048;
@@ -16,12 +15,13 @@ export const LOOK_WIDE = 64, PALETTES = 8;
 
 /**
  * A corner of a person, worked out from textures alone: which person by `gl_InstanceID`, which corner by `gl_VertexID`. Nothing about a person ever passes
- * through the page's own thread. `cwDraw`: first person, form, how far between the last step and this one (0..1), triangles of the largest of this form.
+ * through the page's own thread. `cwDraw`: first person, form, how far between the last step and this one (0..1), how much of a step
+ * the last picture lies back.
  */
 export const CROWD_VERTEX = /* glsl */ `
 uniform highp usampler2D cwCorners; uniform highp usampler2D cwTris; uniform highp sampler2D cwMoves; uniform highp sampler2D cwWho; uniform highp sampler2D cwLooks;
 uniform highp vec4 cwDraw;
-vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; float cwCode = 0.0; vec3 cwTint = vec3(0.5); bool cwDead = true;
+vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); bool cwDead = true;
 vec4 cwR0 = vec4(0.0); vec4 cwR1 = vec4(0.0); vec4 cwR2 = vec4(0.0);
 void cwBones(float row, uint bones, vec3 w, float k) {
   for (int i = 0; i < 3; i++) {
@@ -39,8 +39,23 @@ void cwClip(float code, float moment, uint bones, vec3 w, float k, bool fine) {
   float a = floor(moment), f = moment - a;
   cwBones(first + mod(a, many), bones, w, k * (1.0 - f)); cwBones(first + mod(a + 1.0, many), bones, w, k * f);
 }
-/** see: world -> picture; reach: how much of the picture's half width a metre takes at a distance of one (or anywhere, in a map of the sun) */
-void cwCorner(mat4 see, vec2 reach) {
+/** where a corner is at the time t between the last step (0) and this one (1), and before; m: its direction, turned along */
+vec3 cwPose(float t, vec4 a, vec4 b, vec4 k, vec4 g, vec4 look4, uint bones, vec3 ws, bool fine, vec3 r, inout vec3 m) {
+  vec4 p = mix(a, b, t);
+  float walk = clamp(mix(g.x, g.y, t), 0.0, 1.0);
+  cwR0 = cwR1 = cwR2 = vec4(0.0);
+  cwClip(look4.x, mix(k.x, k.y, t), bones, ws, walk, fine); cwClip(look4.y, mix(k.z, k.w, t), bones, ws, 1.0 - walk, fine);
+  vec4 r4 = vec4(r, 1.0);
+  vec3 s = vec3(dot(cwR0, r4), dot(cwR1, r4), dot(cwR2, r4));
+  m = vec3(dot(cwR0.xyz, m), dot(cwR1.xyz, m), dot(cwR2.xyz, m));
+  s.y += g.z * s.z * clamp(1.1 - s.y, 0.0, 1.0);                                 // uphill the foot in front stands higher
+  s *= g.w / 1.72;
+  float sn = sin(p.w), cs = cos(p.w);
+  m = vec3(m.x * cs + m.z * sn, m.y, m.z * cs - m.x * sn);
+  return p.xyz + vec3(s.x * cs + s.z * sn, s.y, s.z * cs - s.x * sn);
+}
+/** see: world -> picture; reach: how much of the picture's half width a metre takes at a distance of one (or anywhere, in a map of the sun); old: where it was in the last picture too */
+void cwCorner(mat4 see, vec2 reach, bool old) {
   int who = int(cwDraw.x + 0.5) + gl_InstanceID, form = int(cwDraw.y + 0.5), v = gl_VertexID;
   vec4 look4 = texelFetch(cwWho, ivec2(4, who), 0);
   cwLook = look4.z;
@@ -62,41 +77,34 @@ void cwCorner(mat4 see, vec2 reach) {
   cwPart = float((q.w >> 15u) & 15u);
   vec2 w = vec2((q.w >> 19u) & 127u, q.w >> 26u) / 127.0;
   vec4 k = texelFetch(cwWho, ivec2(2, who), 0), g = texelFetch(cwWho, ivec2(3, who), 0);
-  float walk = mix(g.x, g.y, t);
-  vec3 ws = vec3(1.0 - w.x - w.y, w);
+  vec3 ws = vec3(1.0 - w.x - w.y, w), n0 = m;
   bool fine = form < 3;
   if (!fine) ws = vec3(1.0, 0.0, 0.0);
-  cwClip(look4.x, mix(k.x, k.y, t), q.w, ws, walk, fine); cwClip(look4.y, mix(k.z, k.w, t), q.w, ws, 1.0 - walk, fine);
-  vec4 r4 = vec4(r, 1.0);
-  vec3 s = vec3(dot(cwR0, r4), dot(cwR1, r4), dot(cwR2, r4));
-  m = vec3(dot(cwR0.xyz, m), dot(cwR1.xyz, m), dot(cwR2.xyz, m));
-  s.y += g.z * s.z * clamp(1.1 - s.y, 0.0, 1.0);                                 // uphill the foot in front stands higher
-  s *= g.w / 1.72;
-  float sn = sin(p.w), cs = cos(p.w);
-  cwP = p.xyz + vec3(s.x * cs + s.z * sn, s.y, s.z * cs - s.x * sn);
-  cwN = normalize(vec3(m.x * cs + m.z * sn, m.y, m.z * cs - m.x * sn));
+  cwP = cwPose(t, a, b, k, g, look4, q.w, ws, fine, r, m);
+  cwN = normalize(m);
+  cwWas = old ? cwPose(t - cwDraw.w, a, b, k, g, look4, q.w, ws, fine, r, n0) : cwP;
   int pal = int(cwPart);
   if (pal < 6) { int pick = int(floor(look4.w / exp2(3.0 * float(pal)))) & 7; cwTint = texelFetch(cwLooks, ivec2(${PALETTES} + pal * 8 + pick, int(cwLook)), 0).rgb; }
-  vec2 go = (b.xz - a.xz) * ${(1 / STEP).toFixed(1)};
-  float fast = min(27.0, floor(length(go) / 0.16 + 0.5));
-  cwCode = mod(floor(atan(go.x, go.y + 1e-6) * ${(64 / (2 * Math.PI)).toFixed(6)} + 64.5), 64.0) * 28.0 + fast;
 }`;
 
 const VERTEX = {
   CUSTOM_VERTEX_DEFINITIONS: `${CROWD_VERTEX}
-uniform highp vec4 cwSun; varying vec2 vCwUv; flat varying vec4 vCwTint; flat varying vec3 vCwOf;`,
-  CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w)); positionUpdated = cwP;",
+uniform highp vec4 cwSun; varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;`,
+  CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w), true); positionUpdated = cwP;",
   CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
   // in the shadow maps they are coarser: a point asks for its shade a little outside, or the difference draws lines on it
   CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.012 - cwSun.xyz * mix(0.24, 0.03, smoothstep(0.12, 0.40, -dot(cwN, cwSun.xyz)));",
-  CUSTOM_VERTEX_MAIN_END: "vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec3(cwLook, cwCode, cwDraw.y); gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(cwP, 1.0);",
+  CUSTOM_VERTEX_MAIN_END: /* glsl */ `
+    vec4 cw_a = viewProjection * vec4(cwP, 1.0), cw_b = viewProjection * vec4(cwWas, 1.0);
+    vCwGo = min(cw_a.w, cw_b.w) > 0.1 ? (cw_a.xy / cw_a.w - cw_b.xy / cw_b.w) * vec2(960.0, 540.0) : vec2(0.0);
+    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec2(cwLook, cwDraw.y); gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
 };
 
 const FRAGMENT = {
   CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
 precision highp sampler2DArray;
 uniform sampler2DArray cwColour; uniform sampler2DArray cwBump;
-varying vec2 vCwUv; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
+varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;
 ${CROWD_GLSL}
 vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0;`,
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
@@ -105,7 +113,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0
     cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     cwNor = normalize(vNormalW);
-    if (vCwOf.z < 1.5) {
+    if (vCwOf.y < 1.5) {
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
       vec3 cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d), cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
@@ -129,7 +137,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0
 #ifdef REFLECTION
     finalIrradiance *= cwAo; finalRadianceScaled *= cwAo * cwAo;
 #endif`,
-  CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor.a = packCrowd(vCwOf.y, finalColor.a, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
+  CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };
 
 export type CrowdMaps = Record<"cwCorners" | "cwTris" | "cwMoves" | "cwWho" | "cwLooks", BaseTexture>;
@@ -160,7 +168,7 @@ export const CROWD_SHADE = {
 ${CROWD_VERTEX}
 uniform mat4 see; uniform vec4 reach;
 void main(void) {
-  cwCorner(see, reach.xy);
+  cwCorner(see, reach.xy, false);
   vec4 p = see * vec4(cwP, 1.0);
   gl_Position = cwDead ? vec4(2.0, 2.0, 0.5, 1.0) : vec4(p.xy, clamp(p.z, 0.0, 1.0), 1.0);
 }`,

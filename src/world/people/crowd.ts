@@ -11,7 +11,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { track } from "../../core/progress";
 import { casterLayers } from "../../core/shadowCull";
-import { layers } from "../../core/textures";
+import { fillArray, layers, LayerTexture } from "../../core/textures";
 import { byChoice, view } from "../../core/view";
 import { CROWD_SHADE, CrowdPlugin, LOOK_WIDE, PALETTES, WIDE, type CrowdMaps } from "./crowdShade";
 import type { Answer, Ask, Begin } from "./people.worker";
@@ -24,9 +24,14 @@ const SHADE_FORM = 2, SHADE_MAPS = 3;
 const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number }
-interface LookFile { name: string; body: number; pictures: Record<"colour" | "tint" | "bump" | "hollow", string>; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: (Range | null)[] }
+type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;
+/** the finest form lies in a file of its own and has pictures of its own */
+interface Fine extends Range { file: string; pictures?: Pictures }
+interface LookFile { name: string; body: number; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
 interface PeopleFile { files: { crowd: string; moves: string }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
 type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(): void };
+
+const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; };
 
 /** How things stand for the people at a step: what `Crowd.update` asks for. */
 export interface Scenery {
@@ -46,6 +51,8 @@ export class Crowd {
   private who: RawTexture | null = null;
   private shade: Effect | null = null;
   private shape: { cwColour: Texture; cwBump: Texture } | null = null;
+  /** the same four for the finest form, once they have come */
+  private fine: Record<"cwCorners" | "cwTris" | "cwColour" | "cwBump", Texture> | null = null;
   /** triangles of the largest of each form */
   private most = [0, 0, 0, 0];
   private count = [0, 0, 0, 0];
@@ -73,12 +80,12 @@ export class Crowd {
   get people(): number { return this.count.reduce((a, b) => a + b, 0); }
   get settled(): boolean { return this.failed || !this.maps || (this.people > 0 || !this.first) && !!this.shape?.cwColour.isReady() && !!this.shape.cwBump.isReady(); }
 
-  async load(dir = "assets/people/", walks = "data/walks.bin"): Promise<void> {
-    try { await this.fetch(dir, walks); } catch (e) { this.failed = true; this.worker?.terminate(); this.worker = null; throw e; }
+  /** `turn`: when the next large picture may go to the card */
+  async load(turn: () => Promise<void>, dir = "assets/people/", walks = "data/walks.bin"): Promise<void> {
+    try { await this.fetch(dir, walks, turn); } catch (e) { this.failed = true; this.worker?.terminate(); this.worker = null; throw e; }
   }
 
-  private async fetch(dir: string, walks: string): Promise<void> {
-    const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; };
+  private async fetch(dir: string, walks: string, turn: () => Promise<void>): Promise<void> {
     const file = await track("props", get(dir + "people.json").then((r) => r.json() as Promise<PeopleFile>)), { looks, clips, moments } = file;
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
@@ -95,11 +102,7 @@ export class Crowd {
     const [crowd, moves] = await Promise.all([track("props", get(dir + file.files.crowd).then((r) => r.arrayBuffer())), track("props", get(dir + file.files.moves).then((r) => r.arrayBuffer()))]);
     await track("props", begun);
 
-    const raw = (name: string, data: ArrayBufferView, w: number, h: number, format: number, type: number) => {
-      const t = new RawTexture(data, w, h, format, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, type);
-      t.name = name; t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
-      return t;
-    };
+    const raw = this.raw;
     const [nc, nt] = new Uint32Array(crowd, 0, 2), C = Constants, hc = Math.ceil(nc / WIDE), ht = Math.ceil((nt * 3) / WIDE);
     const corners = new Uint32Array(hc * WIDE * 4), tris = new Uint16Array(ht * WIDE);
     corners.set(new Uint32Array(crowd, 8, nc * 4)); tris.set(new Uint16Array(crowd, 8 + nc * 16, nt * 3));
@@ -107,7 +110,7 @@ export class Crowd {
     looks.forEach((l, i) => {
       const o = i * LOOK_WIDE * 4;
       // no fine form yet: the next one does
-      l.forms.forEach((f, k) => { const g = k === 0 ? l.forms[1] : f; if (g) { table.set([g.corner, g.tri * 3, g.tris * 3], o + k * 4); this.most[k] = Math.max(this.most[k], g.tris); } });
+      l.forms.forEach((f, k) => { const g: Range | null = k === 0 ? l.forms[1] : f; if (g) { table.set([g.corner, g.tri * 3, g.tris * 3], o + k * 4); this.most[k] = Math.max(this.most[k], g.tris); } });
       PARTS.forEach((p, k) => (l.tint[p]?.length ? l.tint[p] : [[0.5, 0.5, 0.5]]).slice(0, 8).forEach((c, j) => table.set(c, o + (PALETTES + k * 8 + j) * 4)));
     });
     this.who = raw("crowd people", new Float32Array(5 * ROOM * 4), 5, ROOM, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT);
@@ -126,15 +129,50 @@ export class Crowd {
     this.shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow") };
     this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4) };
     this.shade = this.engine.createEffect({ vertexSource: CROWD_SHADE.vertexSource, fragmentSource: CROWD_SHADE.fragmentSource }, [], ["see", "reach", "cwDraw"], Object.keys(this.maps), "") as Effect;
-    this.mesh();
+    this.mesh(Math.max(...this.most, ...looks.map((l) => l.forms[0]?.tris ?? 0)));
+    this.finer(dir, looks, crowd, table, turn).catch((e) => console.error("people stay coarse:", e));
   }
 
-  private mesh(): void {
+  private readonly raw = (name: string, data: ArrayBufferView, w: number, h: number, format: number, type: number): RawTexture => {
+    const t = new RawTexture(data, w, h, format, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, type);
+    t.name = name; t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+    return t;
+  };
+
+  /** The finest form of everybody, with pictures of its own, for whoever is a few metres away: it comes when the streets can be seen, a picture at a time. Until then the next one stands in. */
+  private async finer(dir: string, looks: LookFile[], crowd: ArrayBuffer, table: Float32Array, turn: () => Promise<void>): Promise<void> {
+    if (!looks.some((l) => l.forms[0])) return;
+    const from: [ArrayBuffer, Range][] = [], C = Constants;
+    for (const { forms: [f, g] } of looks) { await turn(); from.push(f ? [await (await get(dir + f.file)).arrayBuffer(), f] : [crowd, g]); }
+    const nc = from.reduce((n, [, r]) => n + r.corners, 0), nt = from.reduce((n, [, r]) => n + r.tris * 3, 0), hc = Math.ceil(nc / WIDE), ht = Math.ceil(nt / WIDE);
+    const corners = new Uint32Array(hc * WIDE * 4), tris = new Uint16Array(ht * WIDE);
+    let c = 0, t = 0;
+    from.forEach(([d, r], i) => {
+      const all = new Uint32Array(d, 0, 1)[0];
+      corners.set(new Uint32Array(d, 8 + r.corner * 16, r.corners * 4), c * 4); tris.set(new Uint16Array(d, 8 + all * 16 + r.tri * 6, r.tris * 3), t);
+      table.set([c, t, r.tris * 3], i * LOOK_WIDE * 4);
+      c += r.corners; t += r.tris * 3;
+    });
+    const set = async (name: string, a: "colour" | "bump", b: "tint" | "hollow") => {
+      const p = new LayerTexture(this.scene, name), of = (l: LookFile) => l.forms[0]?.pictures ?? l.pictures;
+      p.wrapU = p.wrapV = Texture.CLAMP_ADDRESSMODE; p.anisotropicFilteringLevel = 8;
+      await fillArray(p, 1024, looks.map((l) => dir + of(l)[a]), { alpha: looks.map((l) => dir + of(l)[b]) }, turn);
+      return p as unknown as Texture;
+    };
+    const cwColour = await set("crowd colour near", "colour", "tint"), cwBump = await set("crowd bump near", "bump", "hollow");
+    await turn();
+    this.fine = { cwCorners: this.raw("crowd corners near", corners, WIDE, hc, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), cwTris: this.raw("crowd triangles near", tris, WIDE, ht, C.TEXTUREFORMAT_RED_INTEGER, C.TEXTURETYPE_UNSIGNED_SHORT), cwColour, cwBump };
+    (this.maps!.cwLooks as RawTexture).update(table);
+    this.most[0] = Math.max(...from.map(([, r]) => r.tris));
+  }
+
+  /** `tris`: triangles of the largest form there will ever be */
+  private mesh(tris: number): void {
     const { scene, engine } = this, m = new PBRMaterial("crowd", scene);
     m.metallic = 0; m.roughness = 0.8;
     new CrowdPlugin(m, this.maps!, this.shape!);
     // the shader takes its corners from textures, but Babylon wants a place and a direction for each: zeros
-    const mesh = new Mesh("crowd", scene), n = Math.max(...this.most) * 3, zeros = new VertexBuffer(engine, new Int8Array(n * 4), VertexBuffer.PositionKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true });
+    const mesh = new Mesh("crowd", scene), n = tris * 3, zeros = new VertexBuffer(engine, new Int8Array(n * 4), VertexBuffer.PositionKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true });
     mesh.setVerticesBuffer(zeros, false, n);
     mesh.setVerticesBuffer(new VertexBuffer(engine, zeros.getWrapperBuffer(), VertexBuffer.NormalKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true }), false);
     mesh.isUnIndexed = true; mesh.material = m; mesh.alwaysSelectAsActiveMesh = true; mesh.doNotSyncBoundingInfo = true; mesh.isPickable = false; mesh.receiveShadows = true;
@@ -152,9 +190,12 @@ export class Crowd {
     const e = this.engine, gl = e._gl, fx = e._currentEffect, t = this.t / STEP;
     e.applyStates();
     e._reportDrawCall();
+    const near = this.count[0] ? this.fine : null;
+    if (near) for (const [k, x] of Object.entries(near)) fx.setTexture(k, x);
     for (let i = 0, from = 0; i < 4; from += this.count[i++]) if (this.count[i]) {
-      fx.setFloat4("cwDraw", from, i, t, 0);
+      fx.setFloat4("cwDraw", from, i, t, this.moved / STEP);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.most[i] * 3, this.count[i]);
+      if (near && i === 0) for (const [k, x] of Object.entries({ ...this.shape!, cwCorners: this.maps!.cwCorners, cwTris: this.maps!.cwTris })) fx.setTexture(k, x);
     }
   }
 

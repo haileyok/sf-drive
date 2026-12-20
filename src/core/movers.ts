@@ -22,12 +22,26 @@ export const MOVER_GLSL = /* glsl */ `
 float packMover(float id, float amb, float noise) { return unpackHalf2x16(0x4000u + uint(id + 0.5) * 8u + uint(clamp(amb, 0.0, 1.0) * 7.0 + noise)).x; }
 int moverId(float a) { return a < 1.75 ? 0 : int(((packHalf2x16(vec2(a, 0.0)) & 0xffffu) - 0x4000u) >> 3u); }
 float moverAmbient(float a) { uint b = packHalf2x16(vec2(a, 0.0)) & 0xffffu; return b >= 0x6000u ? float(b & 3u) / 3.0 : float(b & 7u) / 7.0; }
-/** a mover from 1024 on is somebody in the crowd: metres a second to the east and north */
-vec2 crowdSpeed(float a) { int n = int(((packHalf2x16(vec2(a, 0.0)) & 0xffffu) - 0x6000u) >> 2u); float h = float(n / 28) * 0.0981748; return vec2(sin(h), cos(h)) * float(n % 28) * 0.16; }`;
+/** a mover from 1024 on is somebody in the crowd: how far this point of them went over the picture since the last one, as shares of its width and height */
+vec2 crowdMotion(vec4 c) {
+  int n = int(((packHalf2x16(vec2(c.a, 0.0)) & 0xffffu) - 0x6000u) >> 2u); uint r = packHalf2x16(vec2(c.r, 0.0)), g = packHalf2x16(vec2(c.g, 0.0)), b = packHalf2x16(vec2(c.b, 0.0));
+  vec2 k = vec2(float(n % 41), float(n / 41)) - 20.0, part = vec2(float((r & 7u) * 2u + (g & 1u)), float((b & 7u) * 2u + ((g >> 1u) & 1u))) / 16.0 + 0.03125;
+  return sign(k) * 0.6 * (exp(0.2 * (abs(k) - 1.0 + part)) - 1.0) / vec2(1920.0, 1080.0);
+}`;
 
-/** The people of the crowd (world/people) have no numbers: their alpha says how they move. `code`: 64 directions * 28 + steps of 0.16 m/s. */
+/**
+ * The people of the crowd (world/people) have no numbers: their alpha says how far each point of them went over the picture, arms and legs for themselves.
+ * `go` in 1920ths and 1080ths of it, 41 x 41 steps that grow with the way. A step alone is a fifth of the way, which frays the edges of whoever walks
+ * past close by: the last bits of red, green and blue, less than one can see, say where between two steps it lies, in sixteenths. Glass in front wipes them out.
+ */
 export const CROWD_GLSL = /* glsl */ `
-float packCrowd(float code, float amb, float noise) { return unpackHalf2x16(0x6000u + uint(code + 0.5) * 4u + uint(clamp(amb, 0.0, 1.0) * 3.0 + noise)).x; }`;
+vec2 crowdStep(float go) { float k = min(5.0 * log(1.0 + abs(go) / 0.6), 19.99); return abs(go) < 0.01 ? vec2(0.0) : vec2(sign(go) * (floor(k) + 1.0), floor(fract(k) * 16.0)); }
+vec4 packCrowd(vec2 go, vec4 c, float noise) {
+  vec2 x = crowdStep(go.x), y = crowdStep(go.y); uint i = uint(x.y), j = uint(y.y); vec3 rgb = clamp(c.rgb, 0.0, 6e4);
+  uint r = (packHalf2x16(vec2(rgb.r, 0.0)) & 0xfff8u) | (i >> 1u), g = (packHalf2x16(vec2(rgb.g, 0.0)) & 0xfff8u) | (i & 1u) | ((j & 1u) << 1u), b = (packHalf2x16(vec2(rgb.b, 0.0)) & 0xfff8u) | (j >> 1u);
+  return vec4(unpackHalf2x16(r).x, unpackHalf2x16(g).x, unpackHalf2x16(b).x,
+    unpackHalf2x16(0x6000u + uint(x.x + 20.0 + 41.0 * (y.x + 20.0) + 0.5) * 4u + uint(clamp(c.a, 0.0, 1.0) * 3.0 + noise)).x);
+}`;
 
 /** Ground after dark or in the wet: share of ambient light and roughness in one 16-bit float from 1 to 1.75 (768 steps). */
 export const GROUND_GLSL = /* glsl */ `
