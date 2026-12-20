@@ -457,7 +457,7 @@ export function railF(k: Look, F: Frame, u: number, w0: number, y0: number, w1: 
 }
 
 /** Solid balustrade beside a flight: wall with a cap that follows the steps. */
-export function cheek(k: Look, F: Frame, u0: number, u1: number, w0: number, y0: number, w1: number, y1: number, b: number, h: number, wall: Mat, cap: Mat): void {
+export function cheek(k: Look, F: Frame, u0: number, u1: number, w0: number, y0: number, w1: number, y1: number, b: number, h: number, wall: Mat, cap: Mat, out: -1 | 1): void {
   const { s } = k, Q = (u: number, w: number, v: number): [number, number, number] => [F.x(u, w), v, F.z(u, w)];
   s.use(wall);
   s.quad(...Q(u0, w1, b), ...Q(u0, w1, y1 + h), ...Q(u0, w0, y0 + h), ...Q(u0, w0, b), 0.9);
@@ -466,6 +466,16 @@ export function cheek(k: Look, F: Frame, u0: number, u1: number, w0: number, y0:
   s.use(cap);
   const c = (u0 + u1) / 2, a = (u1 - u0) / 2 + 0.028;
   s.pull(F.x(c, w0 + 0.03), y0 + h - ((y1 - y0) / Math.max(1e-3, w0 - w1)) * 0.03, F.z(c, w0 + 0.03), F.x(c, w1), y1 + h, F.z(c, w1), F.tx, F.tz, [-a, 0, a, 0, a, 0.035, a - 0.014, 0.05, -a + 0.014, 0.05, -a, 0.035], false, false, true);
+  const long = w0 - w1;
+  if (!k.fine || long < 0.9) return;
+  // outside: a band along the steps, and on plaster a panel framed by a moulding between it and the cap
+  const u = out < 0 ? u0 : u1, ox = F.tx * out, oz = F.tz * out, rise = (y1 - y0) / long, at = (w: number) => y0 + (w0 - w) * rise;
+  const line = (wa: number, wb: number, v: number, P: Prof, caps = false) => s.pull(F.x(u, wa), at(wa) + v, F.z(u, wa), F.x(u, wb), at(wb) + v, F.z(u, wb), ox, oz, P, false, false, caps);
+  line(w0, w1, -0.09, [-0.004, 0, 0.024, 0, 0.024, 0.05, 0.012, 0.066, -0.004, 0.07], true);
+  if (wall.layer !== L.stucco || h < 0.5) return;
+  const m = 0.15, P: Prof = [-0.004, 0, 0.012, 0, 0.02, 0.01, 0.02, 0.026, 0.008, 0.036, -0.004, 0.036], lo = 0.1, hi = h - 0.13, wa = w0 - m, wb = w1 + m;
+  line(wa, wb, lo, P); line(wa, wb, hi - 0.036, P);
+  for (const w of [wa, wb]) s.pull(F.x(u, w), at(w) + lo, F.z(u, w), F.x(u, w), at(w) + hi, F.z(u, w), ox, oz, [-0.004, -0.018, 0.012, -0.018, 0.02, -0.008, 0.02, 0.008, 0.012, 0.018, -0.004, 0.018], false, false, false);
 }
 
 /** Flight with nosings. wood: boards on closed strings; else cast steps with a rounded edge. */
@@ -610,7 +620,7 @@ export function surfaceWindow(k: Look, F: Frame, u0: number, u1: number, v0: num
 const TILE_Q: Prof = [0, 0, 0.0025, 0.004];
 /** Glazed shop front as in parts.ts, with frames, stall riser, recessed door and sign board made of their pieces. Awnings and hanging signs are items. */
 export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
-  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, inside } = shopPlan(k, o);
+  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, entry, inside } = shopPlan(k, o);
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, D = 1.0;
   s.use(bulk);
@@ -691,7 +701,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     for (const y of [0.85, 1.2]) s.bar(F.x(hx, g), v + y, F.z(hx, g), F.x(hx, g + 0.075), v + y, F.z(hx, g + 0.075), 0.014);
     s.use(fm);
     s.cap(world(F, [la, -rev, a, back, b, back, lb, -rev]), [0, 1, 2, 0, 2, 3], head, false, 0.4);
-    s.use({ layer: L.granite, r: 150, g: 146, b: 140, wear: 0.5 });
+    s.use(entry);
     s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.01, true, 0.8);
     ramp(s, F, Math.min(la, a), Math.max(lb, b), back, -rev, v, floor + 0.01, 0.7);
   } else glass(o.u0, o.u1);
