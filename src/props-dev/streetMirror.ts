@@ -15,10 +15,13 @@ import type { Scene } from "@babylonjs/core/scene";
 import { pieces, view } from "../core/view";
 
 const SIZE = 512;
-/** Too small to see in a car door, or see-through. The dome is called "sky". */
-const SKIP = /^(wire|grass|roadwear|road_wear|shade)/i;
-/** Smaller than this share of a cube face: left out. */
-const SMALL = 0.03;
+/**
+ * What a car door shows: sky, ground, houses and trees. Poles, signs and all the small things of a street are lost in it, and there are hundreds of them:
+ * with them each face of this cube was a larger picture than the one on the screen. The number: smaller than this share of a face is left out.
+ */
+const KEEP: [RegExp, number][] = [[/^(sky|houses)/, 0.03], [/^(ground|hill|far ground)/, 0.25], [/^backdrop/, 0.03], [/^far city/, 0.1], [/^far (tree|palm)/, 0], [/^(tree|palm)_/, 0]];
+/** Trees with leaves of their own up to here, metres; behind that the flat ones. */
+const TREES = 42;
 const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
 
 interface Rtt {
@@ -75,14 +78,25 @@ export class StreetMirror {
   }
 
   private readonly shown: AbstractMesh[] = [];
-  /** the material each mesh had when it was last asked for, and whether that belongs into the mirror */
-  private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; yes: boolean }>();
-  private fit(m: AbstractMesh): boolean {
-    const mat = m.material as PBRMaterial | null, f = this.fits.get(m);
-    if (f && f.mat === mat) return f.yes;
-    const yes = !!mat && mat.reflectionTexture !== this.probe.cubeTexture /* copies of the materials too */ && (m.name === "sky" || !(SKIP.test(mat.name) || SKIP.test(m.name)));
-    this.fits.set(m, { mat, yes });
-    return yes;
+  /** the material each mesh had when it was last asked for, and how large it must look to be in the mirror; 9: never */
+  private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; small: number; near: boolean; asked: number }>();
+  private fit(m: AbstractMesh): number {
+    const mat = m.material as PBRMaterial | null;
+    let f = this.fits.get(m);
+    if (!f || f.mat !== mat) {
+      const small = !mat || mat.reflectionTexture === this.probe.cubeTexture /* copies of the materials too */ ? 9 : (KEEP.find(([k]) => k.test(m.name))?.[1] ?? 9);
+      this.fits.set(m, (f = { mat, small, near: true, asked: -1e9 }));
+    }
+    if (f.small === 0 && !m.name.startsWith("far")) {                     // a batch of trees all over the place: is one of them near?
+      if (this.tick - f.asked > 30) {
+        f.asked = this.tick - (m.uniqueId % 8);
+        const M = (m as unknown as { _thinInstanceDataStorage: { matrixData: Float32Array | null } })._thinInstanceDataStorage?.matrixData, P = this.probe.position;
+        f.near = false;
+        if (M) for (let i = 0, n = (m as Mesh).thinInstanceCount; i < n && !f.near; i++) f.near = (M[i * 16 + 12] - P.x) ** 2 + (M[i * 16 + 14] - P.z) ** 2 < TREES * TREES;
+      }
+      if (!f.near) return 9;
+    }
+    return f.small;
   }
   private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
     const out = this.shown, P = this.probe.position, a = AXES[this.face];
@@ -90,13 +104,14 @@ export class StreetMirror {
     view.reflect(P.x, P.y, P.z);
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
-      if (!this.fit(m)) continue;
+      const small = this.fit(m);
+      if (small > 1) continue;
       if (m.name !== "sky") {
         if (!m.alwaysSelectAsActiveMesh) {
           // a ball against the pyramid of this face
           const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld, r = s.radiusWorld;
           const x = c.x - P.x, y = c.y - P.y, z = c.z - P.z, d = Math.sqrt(x * x + y * y + z * z);
-          if (r < d * SMALL) continue;
+          if (r < d * small) continue;
           const along = x * a.x + y * a.y + z * a.z;
           if (d > r && along < -r) continue;
           const u = Math.sqrt(Math.max(0, d * d - along * along)); // off the axis; the corners of the face stand at sqrt(2)
