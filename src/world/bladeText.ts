@@ -70,16 +70,17 @@ export class BladeText {
     out[o + 2] = (W - 2) / (W * COLS); out[o + 3] = (H - 2) / (H * ROWS);
   }
 
-  /** Sends new signs to the GPU, once for all that were asked for. */
-  flush(): void {
-    let left = this.fresh.size;
+  /** Sends new signs to the GPU, at most so many. */
+  flush(most = 64): void {
+    let left = Math.min(most, this.fresh.size);
     const t = this.texture.getInternalTexture(), engine = this.texture.getScene()!.getEngine() as unknown as { updateTextureData(...a: unknown[]): void };
     if (!left || !t) return;
     for (const [at, key] of this.fresh) {
+      this.fresh.delete(at);
       this.draw(key);
       engine.updateTextureData(t, new Uint8Array(this.pen.getImageData(0, 0, W, H).data.buffer), (at % COLS) * W, Math.floor(at / COLS) * H, W, H, 0, 0, --left === 0);
+      if (!left) break;
     }
-    this.fresh.clear();
   }
 
   private draw(key: string): void {
