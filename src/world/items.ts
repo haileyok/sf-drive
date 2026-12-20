@@ -393,7 +393,7 @@ export class Items {
     const ask = (i: number, j: number, far = Infinity): void => {
       const d = this.away(size, i, j, x, z, up), k = key(i, j);
       // whatever shows in the first form also gets its coarse one, or it would lose something in the next moment
-      if (d > Math.min(form === "coarse" && this.squares.first.has(k) ? RING : reach, far) || all.has(k)) return;
+      if (d > Math.min(form === "coarse" && !this.early && this.squares.first.has(k) ? RING : reach, far) || all.has(k)) return;
       const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
       all.set(k, q);
       void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size], ...(form === "first" ? { eye: [x - ti * TILE, z - tj * TILE], first } : {}) }, () => (q.gone ? Infinity : q.d)).then((got) => {
