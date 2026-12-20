@@ -744,23 +744,31 @@ def outlines():
 
 def shut(h):
     """The survey looks into the wells: the street goes on above them as if they weren't there."""
-    from scipy.ndimage import gaussian_filter
+    from scipy.ndimage import binary_dilation, gaussian_filter, label
 
     from heightfield import X0, Z0
 
-    for name, _, u in outlines():
-        a = u.buffer(3.0)
-        i0, k0, i1, k1 = (int(np.floor(v - o)) for v, o in zip(a.bounds, (X0 - 12, Z0 - 12, X0 - 12, Z0 - 12)))
-        i0, k0 = i0 - 24, k0 - 24
-        zz, xx = np.mgrid[k0:k1 + 2, i0:i1 + 2]
-        m = shapely.contains_xy(a, xx.ravel() + X0, zz.ravel() + Z0).reshape(zz.shape)
-        c = np.array(h[k0:k1 + 2, i0:i1 + 2], float)
-        c[m] = np.median(c[~m & shapely.contains_xy(u.buffer(8), xx.ravel() + X0, zz.ravel() + Z0).reshape(zz.shape)])
+    def fill(c, m, ring):
+        c = c.copy()
+        c[m] = np.median(c[ring & ~m])
         for s in (6.0, 3.0, 1.5, 1.0):
             for _ in range(160):
                 c[m] = gaussian_filter(c, s, mode="nearest")[m]
-        print(f"  closed: {name}, {m.sum()} m2, up to {(c - h[k0:k1 + 2, i0:i1 + 2])[m].max():.1f} m")
-        h[k0:k1 + 2, i0:i1 + 2][m] = c[m]
+        return c
+
+    for name, _, u in outlines():
+        i0, k0, i1, k1 = (int(np.floor(v - o)) for v, o in zip(u.buffer(14).bounds, (X0, Z0, X0, Z0)))
+        i0, k0 = i0 - 14, k0 - 14
+        zz, xx = np.mgrid[k0:k1 + 15, i0:i1 + 15]
+        near = lambda r: shapely.contains_xy(u.buffer(r), xx.ravel() + X0, zz.ravel() + Z0).reshape(zz.shape)
+        c = np.array(h[k0:k1 + 15, i0:i1 + 15], float)
+        # the hole of the survey may be wider than the plan: what is far lower than the ground 12 m away and hangs together with it
+        low = near(12) & (fill(c, near(12), near(17)) - c > 0.7) | near(3)
+        lab, _ = label(low)
+        m = binary_dilation(np.isin(lab, np.unique(lab[near(3)])) & low) | near(3)
+        o = fill(c, m, near(17))
+        print(f"  closed: {name}, {m.sum()} m2, {m.sum() - near(3).sum()} of them outside the plan, up to {(o - c)[m].max():.1f} m")
+        h[k0:k1 + 15, i0:i1 + 15][m] = o[m]
     return h
 
 
@@ -784,7 +792,7 @@ def main():
     low, up = Ground("lower"), Ground("upper")
     for z in gl.ZONES:
         portals += [l for l in gl.walls(z, "p") if tunnel(bag, l, low, up, 2 if z in ("broadway", "geary_w", "geary_e") else 1)]
-    tunnel(bag, LineString([(406.0, 2114.6), (408.9, 2094.3)]), g, g, 2, over=6.6)         # Broadway's other end, under a house
+    tunnel(bag, LineString([(406.49, 2114.58), (409.9, 2094.38)]), g, g, 2, over=6.6)      # Broadway's other end, in front of the house on top of it
     M = bag.meshes(lambda n: "path" if n == "path" else "structure")
     rails = {ij: [m for m in l if m["name"] == "rail"] for ij, l in M.items()}
     M = {ij: [m for m in l if m["name"] != "rail"] for ij, l in M.items()}
