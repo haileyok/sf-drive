@@ -2,7 +2,7 @@
 import { ARCHED, L, SASH, SHOP_ROOMS } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
-import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
 
 export interface Look {
   s: Sink;
@@ -11,6 +11,10 @@ export interface Look {
   hi: boolean;
   /** joinery as geometry (relief.ts), for the fronts next to the camera */
   fine?: boolean;
+  /** windows from this height on have none */
+  low?: number;
+  /** and from this one on they are flat */
+  high?: number;
   seed: number;
   use: number;
 }
@@ -50,6 +54,7 @@ const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT;
  */
 export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, ops: Op[], wall: Mat, w = 0, ao0 = 1, ao1 = 1): void {
   const { s } = k;
+  if (k.hi && v0 > (k.high ?? 1e9)) k = { ...k, hi: false };
   // at: how far the wall is drawn; seg: where the cell of the next window starts
   let at = u0, seg = u0;
   for (let i = 0; i < ops.length; i++) {
@@ -107,7 +112,7 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
 export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinSpec, ou: number, ov: number): void {
   const { s, c } = k;
   const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0, t = o.trim === "flat" ? 0.02 : 0.035, out = wood && o.trim !== "stone" ? w + t : w;
-  if (k.fine) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
+  if (k.fine && v0 < (k.low ?? 1e9)) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
   s.use(wall);
   const inner = wood ? c.trim : wall;
   s.only(SEEN, () => {
@@ -124,7 +129,7 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
         s.use(wall);
         s.frontSlant(F, ua, ub, va, v1, vb, v1, w, 0.92);
         s.use(inner);
-        s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ub, w - rev), vb, F.z(ub, w - rev), F.x(ub, w), vb, F.z(ub, w), 0.85, 0.55);
+        s.quad(F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ua, w), va, F.z(ua, w), F.x(ub, w), vb, F.z(ub, w), F.x(ub, w - rev), vb, F.z(ub, w - rev), 0.55, 0.85);
         if (o.trim !== "none") {
           // archivolt
           s.use(c.trim);
@@ -298,8 +303,21 @@ export function rail(k: Look, F: Frame, u: number, w0: number, y0: number, w1: n
 }
 
 /** Level railing parallel to the wall. */
-export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
+/** The look for what stands at height y: joinery only where somebody may come near. */
+export const lookAt = (k: Look, y: number): Look => (k.fine && y >= (k.low ?? 1e9) ? { ...k, fine: false } : k);
+
+/** Bar of a railing, 2e thick. Far from the eye two of its sides will do, set like a V so that it shows from everywhere; high up one. */
+export function upright(k: Look, F: Frame, u: number, w: number, y0: number, y1: number, e: number): void {
   const { s } = k;
+  if (k.fine) { s.box(F, u - e, u + e, y0, y1, w - e, w + e, SIDES | F_BACK); return; }
+  if (y0 > (k.high ?? 1e9)) { s.only(SEEN, () => s.front(F, u - e, u + e, y0, y1, w)); return; }
+  const Q = (a: number, b: number, v: number): [number, number, number] => [F.x(a, b), v, F.z(a, b)], d = e * 1.2;
+  s.quad(...Q(u - d, w - d, y0), ...Q(u - d, w - d, y1), ...Q(u, w + d, y1), ...Q(u, w + d, y0));
+  s.quad(...Q(u, w + d, y0), ...Q(u, w + d, y1), ...Q(u + d, w - d, y1), ...Q(u + d, w - d, y0));
+}
+
+export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
+  const { s } = (k = lookAt(k, y));
   s.use(m);
   if (k.fine) { railF(k, new Frame(F.x(u0, w), F.z(u0, w), F.nx, F.nz, 1), 0, 0, y, u0 - u1, y, h < 0.7 ? "turned" : "iron", m, h, [false, false], h > 0.7); return; }
   // from afar two flat strips are enough
@@ -307,16 +325,16 @@ export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, 
   s.bar(F.x(u0, w), y + h, F.z(u0, w), F.x(u1, w), y + h, F.z(u1, w), t * 2.4);
   s.bar(F.x(u0, w), y + 0.08, F.z(u0, w), F.x(u1, w), y + 0.08, F.z(u1, w), t * 1.8);
   const n = Math.max(1, Math.round((u1 - u0) / gap));
-  for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; s.box(F, u - t / 2, u + t / 2, y, y + h, w - t / 2, w + t / 2, F_FRONT | F_LEFT | F_RIGHT | 32); }
+  for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; upright(k, F, u, w, y, y + h, t / 2); }
 }
 
 export const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
 
 /** Balconies with ladders over the floors of an old apartment house. */
-export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
-  const { s } = k, d = 1.0;
+export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
+  const { s } = look, d = 1.0;
   for (let i = first; i <= last; i++) {
-    const y = floors[i] - 0.05;
+    const y = floors[i] - 0.05, k = lookAt(look, y);
     s.use(color);
     if (k.fine) {
       // a grating of flat bars on bearers, held by struts
@@ -328,7 +346,7 @@ export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: nu
     railAlong(k, F, u0, u1, d - 0.03, y, color, 0.9, 0.16, 0.018);
     for (const u of [u0 + 0.02, u1 - 0.02]) {
       if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
-      if (k.hi) for (let j = 1; j < 6; j++) { const w = (j / 6) * d; s.box(F, u - 0.008, u + 0.008, y, y + 0.9, w - 0.008, w + 0.008, SIDES | 32); }
+      if (k.hi) for (let j = 1; j < 6; j++) upright(k, F, u, (j / 6) * d, y, y + 0.9, 0.008);
       if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
     }
     if (i < last) {

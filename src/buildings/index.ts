@@ -8,10 +8,10 @@ import { BLOCK, type Building, type Lod, ROW, type TileJson } from "./types";
 
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
 
-const put = (s: Sink, b: Building, lod: Lod, fine = false) => {
+const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1) => {
   if (b.landmark) return;
   try {
-    buildBuilding(s, b, lod, fine);
+    buildBuilding(s, b, lod, fine, less);
   } catch (e) {
     console.warn("building", b.id, e);
   }
@@ -42,11 +42,15 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   paintStreet(list);
   if (ask.ids)
     for (const i of ask.ids) {
-      const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
-      if (list[i]) put(s, list[i], lod, ask.fine);
-      const made = s.finish();
-      // a whole block of flats with its joinery doesn't fit in: it stays at level 0
-      if (!ask.at || made.reduce((a, m) => a + m.vertexCount, 0) < MOST) for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
+      // a whole block of flats gets less where nobody comes near, or stays at the level before this one
+      for (let less = 1; less < 9; less *= 2) {
+        const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
+        if (list[i]) put(s, list[i], lod, ask.fine, less);
+        const made = s.finish();
+        if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > MOST) continue;
+        for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
+        break;
+      }
     }
   else {
     const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
@@ -77,7 +81,7 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
 }
 
 /** Vertices of a single house next to the camera, at the most. */
-const MOST = 300e3;
+const MOST = 250e3;
 
 const numbers = (name: string, size: number, a: number[]): MeshData => ({ name, material: "", vertexCount: a.length / size, index: new Uint32Array(0), attributes: { [name]: { data: new Float32Array(a), size, normalized: false } } });
 

@@ -44,7 +44,7 @@ const GLASS: Attribute[] = [["ftrim", Constants.UNSIGNED_BYTE, 4, 4, true], ["fw
  * Vertices in one buffer: next to the camera, then levels 1 to 3; walls, glass and panes. A new buffer would hold up the picture, so these are all there are, with
  * room for the fullest parts of the city (dev/room.ts); if one is full nevertheless, the houses farthest away go back to a plainer form.
  */
-const ROOM = [[1100e3, 140e3, 12e3], [1900e3, 340e3], [1300e3, 320e3], [1200e3, 640e3]];
+const ROOM = [[1500e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [1200e3, 640e3]];
 /** Indices for each vertex. */
 const PER = [1.75, 1.95, 1.6, 1.6];
 
@@ -61,7 +61,17 @@ class Gaps {
   constructor(private readonly size: number) { this.list = [[0, size]]; }
   /** share that is taken */
   get used(): number { return 1 - this.list.reduce((a, g) => a + g[1] - g[0], 0) / this.size; }
+  /** The large ones lie at the other end, or the small ones would leave no room between them that is large enough. */
   take(n: number): number {
+    if (n > this.size * 0.04) {
+      for (let i = this.list.length - 1; i >= 0; i--) {
+        const g = this.list[i];
+        if (g[1] - g[0] < n) continue;
+        if ((g[1] -= n) === g[0]) this.list.splice(i, 1);
+        return g[1];
+      }
+      return -1;
+    }
     for (let i = 0; i < this.list.length; i++) {
       const g = this.list[i];
       if (g[1] - g[0] < n) continue;
@@ -414,7 +424,7 @@ export class Houses {
     this.at.set(x, y, z);
     this.way += step;
     // elsewhere there may be room again
-    if (step) for (let g = 0; g < 3; g++) if (F[g] < 1) F[g] = leap ? 1 : Math.min(1, F[g] + step / 1500);
+    if (step) for (let g = 0; g < 3; g++) if (F[g] < 1) F[g] = leap ? 1 : Math.min(1, F[g] + step / 700);
     if (leap || this.way - this.measured > 3) this.measure(leap);
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);
     if (leap || fast !== this.fast) { this.fast = fast; this.again(); }
