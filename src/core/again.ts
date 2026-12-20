@@ -3,7 +3,7 @@
  * its own things anew, but whatever was uploaded by hand is gone for good, first of all the ground's pictures: a black floor. So the page starts
  * again by itself, at the same place and the same time of day.
  */
-export interface Where { x: number; y: number; z: number; yaw: number; pitch: number; hours: number; paused: boolean; drive: boolean }
+export interface Where { x: number; y: number; z: number; yaw: number; pitch: number; hours: number; paused: boolean; drive: boolean; walk?: boolean }
 interface Note { where: Where | null; times: number[] }
 const KEY = "sf-again";
 

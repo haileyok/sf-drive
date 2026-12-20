@@ -212,8 +212,8 @@ async function start() {
   if (!picture) post.warm = 5;
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
   const drive = new Drive(camera, heights, traffic, props);
-  // the player on foot: with girl=1 in the address
-  const player = !/[?&]girl\b/.test(location.search) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
+  // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
+  const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
   if (player) part(rest, "player", streets.then(() => player.load()));
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
@@ -225,6 +225,8 @@ async function start() {
   void Promise.all(rest).then(() => { all = true; });
 
   const q = new URLSearchParams(location.search);
+  // nothing said about where: she stands on Alamo Square late in the afternoon, before the Painted Ladies
+  if (player && !["x", "z", "drive", "her", "walk"].some((k) => q.has(k))) { q.set("x", "-1560"); q.set("z", "-250"); q.set("yaw", "80"); q.set("walk", ""); }
   const view = (p: URLSearchParams) => {
     const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
     const x = n("x", -1990), z = n("z", -1450);
@@ -251,9 +253,11 @@ async function start() {
     camera.position.set(then.x, then.y, then.z);
     camera.yaw = then.yaw; camera.pitch = then.pitch;
     env.hours = then.hours; env.paused = then.paused;
+    if (then.walk) player?.stand(then.x + Math.sin(then.yaw) * 2.6, then.z + Math.cos(then.yaw) * 2.6, then.yaw);
+    player?.toggle(!!then.walk);
     drives(then.drive);
   }
-  here = () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
+  here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
   let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0;
   const made = new WeakSet<object>();
@@ -316,7 +320,7 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
   let last = performance.now(), work = 0;
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
