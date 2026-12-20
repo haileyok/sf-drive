@@ -359,8 +359,8 @@ class Car(Model):
         else:
             self.sw(tag, sw, V, F, n, mat=mat, mirror=True, col=col)
 
-    def box_in(self, raw, d, depth, tag, swall, sback):
-        """side walls and back of a lamp or grille opening"""
+    def box_in(self, raw, d, depth, tag, swall, sback, collar=0):
+        """side walls and back of a lamp or grille opening; collar: so far it reaches out behind the edge of the panels around it"""
         v, f, n = simplify(raw.v, raw.f, raw.n, .0008)
         e = panels.boundary(f)
         e = e[~((np.abs(v[e[:, 0], 0]) < 1e-6) & (np.abs(v[e[:, 1], 0]) < 1e-6))]
@@ -377,6 +377,14 @@ class Car(Model):
         if (nn[:k] * inn).sum() > 0:
             F = F[:, ::-1]
         self.sw(tag, swall, V, F, mirror=True)
+        if collar:
+            N_, o = n[e].mean(1), inn / np.maximum(np.linalg.norm(inn, axis=1, keepdims=True), 1e-9)
+            C = np.concatenate([a, b_, b_ + o * collar - N_ * .005, a + o * collar - N_ * .005])
+            G = np.concatenate([np.stack([i, i + k, i + 2 * k], 1), np.stack([i, i + 2 * k, i + 3 * k], 1)])
+            P = C[G]
+            w = (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * np.concatenate([N_, N_])).sum(1) < 0
+            G[w] = G[w][:, ::-1]
+            self.sw(tag, swall, C, G, mirror=True)
         self.sw(tag, sback, v + d * depth, f, n, mirror=True, col=np.full((len(v), 3), .5))
 
     def at(self, raw, view, u, z):
@@ -941,21 +949,35 @@ class Car(Model):
                 face()
             self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
 
-    def far(self, level):
-        """level 1: about 8 k triangles, no edges or lamp insides; level 2: about 1 k, two materials"""
+    def far(self, level, mid=False):
+        """level 1: about 8 k triangles, no edges or lamp insides; level 2: about 1 k, two materials.
+        mid: between the two, made like level 1 but for 45 m and more: 3 to 4 k triangles, two materials, the panes dark and closed, so nothing inside"""
         s, b, k = self.s, self.b, self.look
         near, self.out = self.out, []
         m = np.array([-1, 1, 1])
         if level == 1:
             for (pn, fin), p, q in [(k, p, np.ones(3)) for k, p in self.raw.items()] + [(k, p, m) for k, p in self.right.items()]:
-                v, f, n = simplify(*(self.seam(p.v, p.f, p.n) if fin == "paint" else (p.v, p.f, p.n)), *((.004, 0, 1) if fin == "paint" else (.003, 0, .05)))
+                if mid and pn == "bed":  # the ribs of the floor hold on to every triangle: a plain open box
+                    (x, y0, z0), (x1, y1, z1) = p.v.min(0), p.v.max(0)
+                    c = lambda x, y, z: (x, y, z)
+                    quads = [((c(0, y0, z0), c(x1, y0, z0), c(x1, y1, z0), c(0, y1, z0)), (0, 0, 1)), ((c(x1, y0, z0), c(x1, y0, z1), c(x1, y1, z1), c(x1, y1, z0)), (-1, 0, 0)),
+                             ((c(0, y0, z0), c(0, y0, z1), c(x1, y0, z1), c(x1, y0, z0)), (0, 1, 0)), ((c(0, y1, z0), c(x1, y1, z0), c(x1, y1, z1), c(0, y1, z1)), (0, -1, 0))]
+                    v, n = np.array([a for a, _ in quads], float).reshape(-1, 3), np.repeat(np.array([b_ for _, b_ in quads], float), 4, 0)
+                    f = np.concatenate([[[4 * a, 4 * a + 1, 4 * a + 2], [4 * a, 4 * a + 2, 4 * a + 3]] for a in range(4)])
+                    turn = (np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) * n[f[:, 0]]).sum(1) < 0
+                    f[turn] = f[turn][:, ::-1]
+                    self.sw(pn, "black", v * q, f if q[0] > 0 else f[:, ::-1], n * q)
+                    continue
+                v, f, n = simplify(*(self.seam(p.v, p.f, p.n) if fin == "paint" else (p.v, p.f, p.n)), *(((.007, 0, .30) if fin == "paint" else (.010, 0, .03)) if mid else (.004, 0, 1) if fin == "paint" else (.003, 0, .05)))
+                if mid and not len(f):
+                    continue
                 p0 = v - n * min(skin.DEPTH.get(fin, 0), .003)
                 F, N = (f if q[0] > 0 else f[:, ::-1]), n * q
                 P = p0 * q
                 if fin == "paint":
                     self.add(pn, PAINT, P, F, N, np.stack([P[:, 1] / 4 + .1, np.minimum(P[:, 2] / 1.6, .985)], 1), self.paint_col(P, N))
                 elif fin == "glass":
-                    self.add(pn, self.pane(pn), P, F, N, np.zeros((len(P), 2)) + .5)
+                    self.sw(pn, "gloss", P, F, N) if mid else self.add(pn, self.pane(pn), P, F, N, np.zeros((len(P), 2)) + .5)
                 elif fin == "cover_red":
                     if q[0] > 0:
                         a = np.array(s["lamps"]["rear_dir"], float) / np.linalg.norm(s["lamps"]["rear_dir"])
@@ -968,14 +990,14 @@ class Car(Model):
                             core, bl = red.intersection(P_.buffer(-.028)), self.blinker(red.intersection(P_.buffer(-.028)))
                             lens = [(red.difference(core), "redlens", "tail", None), (core.difference(bl), "redlens", "brake", None), (bl, "redlens", "blink", None)]
                         for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
-                            self.layer(p, view, poly, 0, a, pn, sw=name_, mat=mat_, err=.004, r=0, col=col_, fine=0)
+                            self.layer(p, view, poly, 0, a, pn, sw=name_, mat=mat_, err=.012 if mid else .004, r=0, col=col_, fine=0)
                 elif fin == "cover":
                     self.sw(pn, "gloss", P - N * .012, F, N)
                 else:
                     self.sw(pn, {"gloss": "gloss", "frit": "gloss", "chrome": "chrome"}.get(fin, "black"), P, F, N, col=(.9, .9, .9) if fin == "chrome" else None)
             for nm in s["grilles"]:
                 p = self.holes[nm]
-                v, f, n = simplify(p.v, p.f, p.n, .006)
+                v, f, n = simplify(p.v, p.f, p.n, .02 if mid else .006)
                 self.sw(nm, "dark", v - n * .03, f, n, mirror=True)
             raw, reg = self.raw["lamp_f", "cover"], self.regs["lamp_f"]
             d = np.array(s["lamps"]["front_dir"], float)
@@ -985,10 +1007,10 @@ class Car(Model):
                 if lens == "amber":
                     self.turned(*lathe([(r, 0), (0, .004)], 8), c_, -d, "headlamp", "amber", None, None, self.lamp["blink"])
                     continue
-                self.turned(*lathe([(r, 0), (r * .5, -.004)], 10), c_, -d, "headlamp", "chrome", None, None, PARTS)
-                self.turned(*lathe([(r * .55, 0), (0, .004)], 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, self.lamp["head"])
+                self.turned(*lathe([(r, 0), (r * .5, -.004)], 6 if mid else 10), c_, -d, "headlamp", "chrome", None, None, PARTS)
+                self.turned(*lathe([(r * .55, 0), (0, .004)], 5 if mid else 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, self.lamp["head"])
             if s["lamps"]["drl"]:
-                self.layer(raw, reg["view"], LineString(s["lamps"]["drl"]).buffer(.006), .004, d, "drl", "bulb", mat=self.lamp["head"], err=.004, r=0, col=(.30, .31, .33))
+                self.layer(raw, reg["view"], LineString(s["lamps"]["drl"]).buffer(.006), .004, d, "drl", "bulb", mat=self.lamp["head"], err=.012 if mid else .004, r=0, col=(.30, .31, .33))
         else:
             v, f = surf.mesh(b, .05)
             g = np.full(len(v), 9.0)
@@ -1020,18 +1042,25 @@ class Car(Model):
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
         err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
-        err.update(s.get("keep", {}).get(level, {}))
+        if mid:
+            err = dict(liner=.035, well=.03, grille=.015, vent=.02, mirror=.012, mirrorfoot=.02, under=0, plate=0, roof_light=.012, unit=.02, unit_grille=0, strips=0, arm=.006, rack=.02, louvre=.03, rails=.015, bars=.015, box=.02, ladder=.02, shade=0)
+        err.update(s.get("keep", {}).get("mid" if mid else level, {}))
         for tag, mat, v, f, n, uv, c in near:
             t0 = tag.split(".")[0]
             if t0 not in err:
                 continue
+            if mid and t0 == "shade":  # onto the closed pane
+                v = v + np.array([0, -.55, .83]) * .070
+            if t0 == "liner":  # the dark behind the gaps: further in than anything this coarse can stray, or it shows in every recess
+                v = v - n * .012
+                v[:, 1] = np.minimum(v[:, 1], s["l"] - s.get("back_in", 0))
             if err[t0] > 0:
                 q = np.concatenate([uv, c], 1)
                 _, i, inv = np.unique(np.round(v, 5), axis=0, return_index=True, return_inverse=True)
                 F = inv.ravel()[f]
                 F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
                 V, F, N, Q = v[i], F, n[i], q[i]
-                if len(F) > 40:
+                if len(F) > (12 if mid else 40):
                     idx = np.concatenate([N, Q], 1)
                     V, F, idx = self.thin(V, F, idx, err[t0])
                     N, Q = idx[:, :3], idx[:, 3:]
@@ -1040,10 +1069,12 @@ class Car(Model):
                 self.add(tag, mat, V, F, N, Q[:, :2], Q[:, 2:])
             else:
                 self.add(tag, mat, v, f, n, uv, c)
-        if self.drive and level == 1:
+        if self.drive and level == 1 and not mid:
             body, self.out = self.out, []
             self.far_wheels(level, [(-1, np.zeros(3))])
             self.wheel_far, self.out = self.out, body
+        elif mid:
+            self.mid_wheels()
         else:
             self.far_wheels(level)
         out, self.out = self.out, near
@@ -1059,6 +1090,35 @@ class Car(Model):
         _u, _f = panels._u, panels._f
         k = panels._simp(dst.ctypes.data_as(_u), idx.ctypes.data_as(_u), len(idx), P.ctypes.data_as(_f), len(P), 12, N.ctypes.data_as(_f), 12, w.ctypes.data_as(_f), 3, None, 0, err / ext, 8, None)
         return compact(v, dst[:k].reshape(-1, 3).astype(np.int64), a) if k else (v[:0], f[:0], a[:0])
+
+    def mid_wheels(self):
+        """a tyre with 14 corners and a flat face: spokes and the dark between them as wide as they are on the real rim"""
+        s, k = self.s, self.look
+        R, w, r0, d = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2), parts.RIMS[k.get("rim", "split5")]
+        tv, tf, tn = weld(*soft(*lathe([(r0 - .012, w / 2 - .010), (R - .024, w / 2), (R - .004, w / 2 - .028), (R - .004, -w / 2)], 14), 50))
+        P = tv[tf]
+        if (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * (P.mean(1) * [0, 1, 1])).sum() < 0:
+            tf, tn = tf[:, ::-1], -tn
+        n = {14: 7, 15: 5, 12: 6}.get(d["n"], d["n"])
+        open_ = .22 if "disc" in d else 1 - np.clip(d["n"] * (2 if d["pair"][1] else 1) * 2 * (d["w"][0] + d["w"][1]) / 2 / (2 * np.pi * r0 * .6), .25, .8)  # share of the face one looks through
+        x, faces = w / 2 - .020, {True: [], False: []}
+        pt = lambda r, a, dx=0: (x - dx, r * np.cos(a), r * np.sin(a))
+        for i in range(n):
+            a0, a1, a2 = (2 * np.pi * (i + t) / n for t in (0, 1 - open_, 1))
+            for solid, a, b in ((True, a0, a1), (False, a1, a2)):
+                faces[solid].append((pt(0, 0, .012), pt(r0 * .86, a), pt(r0 * .86, b)))
+                faces[True].append((pt(r0 * .86, a), pt(r0, a), pt(r0, b))); faces[True].append((pt(r0 * .86, a), pt(r0, b), pt(r0 * .86, b)))
+        X = lambda y: float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+        for y in (s["axle_f"], s["axle_r"]):
+            for sg in (1, -1):
+                q, C = np.array([sg, 1, 1]), np.array([sg * X(y), y, R - .012])
+                fl = lambda f: f if sg > 0 else f[:, ::-1]
+                self.sw("tyre", "rubber", np.maximum(tv * q + C, [-9, -9, 0]), fl(tf), tn * q)
+                for solid, t in faces.items():
+                    v = np.array(t).reshape(-1, 3)
+                    f = np.arange(len(v)).reshape(-1, 3)
+                    f = f if np.cross(v[1] - v[0], v[2] - v[0])[0] > 0 else f[:, ::-1]
+                    self.sw("rim", k.get("rim_finish", "silverpaint") if solid else "dark", v * q + C, fl(f), (np.array([1, 0, 0]) + .45 * v * [0, 1, 1] / np.maximum(np.hypot(v[:, 1:2], v[:, 2:]), .01)) / np.hypot(1, .45) * q, col=(.80,) * 3 if solid else None)
 
     def far_wheels(self, level, places=None):
         s, k = self.s, self.look
@@ -1089,7 +1149,7 @@ class Car(Model):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
+    ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true"); ap.add_argument("--mid", action="store_true", help="only LOD1 and the middle form, <out>.l1.npz and <out>.m.npz")
     a = ap.parse_args()
     import bus, livery, sport, step as walk_in
     kind = {"bus": bus.Bus, "step": walk_in.Step, "sport": sport.Sport}.get(a.body, Car)
@@ -1097,15 +1157,17 @@ if __name__ == "__main__":
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)
     near, lods = c.out, {}
-    for lv in (0, 1, 2):
-        c.out = c.far(lv) if lv else list(near)
+    for lv in (1, "mid") if a.mid else (0, 1, "mid", 2):
+        c.out = c.far(1, mid=True) if lv == "mid" else c.far(lv) if lv else list(near)
         livery.stick(c, lv)
         if a.drive:
             c.sides()
         c.painted()
-        i2 = lods[lv] = c.save(f"{stem}{f'.l{lv}' if lv else ''}.npz")
+        i2 = lods[lv] = c.save(f"{stem}{'.m' if lv == 'mid' else f'.l{lv}' if lv else ''}.npz")
         print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
         c.out = near
+    if a.mid:
+        raise SystemExit
     if a.drive:
         for w, end in ((c.wheel, "wheel"), (c.wheel_far, "wheel.l1")):
             c.out = w

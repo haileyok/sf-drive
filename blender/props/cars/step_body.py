@@ -49,7 +49,7 @@ STEP = dict(
     front_plan=(.17, 3.4), corner_f=.12,
     rear=[(L - .03, .28), (L, .45), (L, .7), (L, 1.2), (L, 2.2), (L - .01, 3.2)], rear_plan=(.012, 4), corner_r=.05,
     belt=[(0, .50), (L, .50)], roof=[(.45, .3), (.9, 1.2), (1.6, 1.4), (L, 1.4)], header=1.4, glass_plan=(0, 0), roof_crown=.02, cant_r=.1, lean=0., lean2=0., cabin_plan=[(0, .75), (L, .75)], cab_rear=[(5.5, 0), (5.5, 4)],
-    lines=[], join=.004, floor=FLOOR, tub=(1.0, 2.36), caps=dict(shell=5200),
+    lines=[], join=.004, back_in=.10, floor=FLOOR, tub=(1.0, 2.36), caps=dict(shell=5200),
     emboss=[dict(view="front", y=(6, 9), poly=box(-ROLL[0] - .012, ROLL[1] - .02, ROLL[0] + .012, ROLL[2] + .012, .02), amp=-.050, soft=.012),
             dict(view="front", y=(-1, .5), poly=box(-1.4, -.2, 1.4, .585, .01), amp=.055, soft=.02)],
     lamps=dict(front_dir=(0, 1, 0), front_depth=.075, rear_dir=(0, -1, 0), reverse_z=.83, tail_ring=.026, bezel2="bucket", bowls=[(.715, .805, .100, .075, None), (.905, .805, .052, .045, "amber")], drl=[]),
