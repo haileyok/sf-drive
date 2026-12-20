@@ -60,7 +60,8 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 ### GROUND
 - **Heights for anything that lies or stands on the ground: `from ground_height import road_y, walk_y, ground_y`**
   (`pipeline/ground_height.py`; world x, z, arrays or numbers, NaN where there is no such surface, `normal=True` for normals too).
-  They read the triangles of `public/data/ground/*.sfm`, so they are exact; run them after `ground_mesh.py`.
+  They read the triangles of `public/data/ground/*.sfm`, so they are exact; run them after `ground_mesh.py`. `deck_y` is for the freeways.
+- `pipeline/ground.py` runs all steps in order; its head says what each one reads and writes.
 - `WORK/ground_h_final.npy`: 1 m grid, same shape as `ground_h.npy`, for uses that need no more than 3 cm on the street:
   roads with crown and gutters, the paving's level less `CURB_H = 0.15`, lots at their own level behind retaining walls.
 - Cross-section (`pipeline/ground_profile.py`, a function of the plan): crown after the lidar, 1.5 to 5.5 % of the half width, none in
@@ -80,6 +81,15 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   `structure` (along, up; on a wall's level top across, along, so u stays below 0.5).
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
+- `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
+  are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
+- Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
+  the paving and 5 cm back from it; where it goes back there is a strip of `dirt`.
+- Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
+  behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. Doors, steps and garages of `WORK/lotline.json` get a walk with
+  steps, a gap for the house's own flight, or a drive. `WORK/ground_yards.pkl`: every face with polygon, kind and height function.
+- Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
+  from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing.
 - `public/data/backdrop.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's

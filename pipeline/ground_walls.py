@@ -121,7 +121,8 @@ def level_top(s, y):
     return [(s[0], s[-1], v)]
 
 
-def build(street, upper):
+def build(street, upper, yards=()):
+    """yards: polygons that ground_yards.py looks after."""
     h = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     soft = gaussian_filter(np.array(h, np.float32), 0.7) - CURB_H
     bg, bx, bz = building_grid()
@@ -133,6 +134,7 @@ def build(street, upper):
     cls = np.load(WORK / "ground_class0.npy", mmap_mode="r")
     away = shapely.unary_union([gl.zone_poly(n) for n in gl.ZONES]).buffer(16)
     shapely.prepare(away)
+    front = shapely.STRtree(list(yards)) if len(yards) else None
     par = [g for g, _ in parcels()]
     pst = shapely.STRtree(par)
     probe = np.arange(0.25, 4.3, 0.25)
@@ -157,6 +159,8 @@ def build(street, upper):
         slope = np.clip(slope, -0.45, 0.45) if not wild else slope
         back = y1 - near * slope * (1.0 if wild else 0.5) + CURB_H
         open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - foot) < 9)
+        if front is not None:
+            open_[front.query(shapely.points(p + n * 0.15), predicate="intersects")[0]] = False
         lim = NATURAL if wild else UP
         for a, b in intervals(open_):
             if b - a < 4:

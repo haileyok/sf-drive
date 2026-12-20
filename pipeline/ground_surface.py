@@ -420,10 +420,24 @@ def finish(H):
 def walls():
     import ground_crown
     import ground_walls
+    import ground_yards
 
     street, upper = np.load(WORK / "ground_h_street.npy"), np.load(WORK / "ground_h_upper.npy")
-    lot, behind, runs = ground_walls.build(street, upper)
+    Y = ground_yards.levels(street)
+    lot, behind, runs = ground_walls.build(street, upper, [f["poly"] for f in Y["faces"]])
+    runs += ground_yards.walls(Y, street)
     put(WORK / "ground_walls.pkl", runs)
+    # the yards' levels for everyone who reads the grids
+    ids = rasterize([f["poly"] for f in Y["faces"]], np.int32, np.arange(len(Y["faces"])) + 1)
+    k, i = np.nonzero(ids)
+    q, c = np.column_stack([i + X0, k + Z0]).astype(float), ids[k, i] - 1
+    o = np.argsort(c, kind="stable")
+    for m in np.split(o, np.nonzero(np.diff(c[o]))[0] + 1) if len(o) else []:
+        f = Y["faces"][c[m[0]]]
+        lot[k[m], i[m]] = ground_yards.height(f, Y["yards"][f["yard"]], q[m])[0] - CURB_H
+    # but a grid cell half on a yard's wall must not lift the sidewalk
+    c0 = np.load(WORK / "ground_class0.npy")
+    behind[k, i] = np.minimum(9.0, distance_transform_edt((c0 == 0) | (c0 > 3))[k, i] - 0.5)
     put(WORK / "ground_h_lot.npy", lot)
     # roads with their crown
     ground_crown.build()

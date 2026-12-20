@@ -24,6 +24,7 @@ import shapely
 from PIL import Image
 from shapely.geometry import LineString, Polygon, box
 
+import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
 import ground_ramps
@@ -194,6 +195,28 @@ def less(a, b):
         return shapely.difference(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
 
 
+def lawn(got, rest, out, lines):
+    """Turf and bare strips for the grass areas `got` inside of `rest`. The turf may lap over the paths that `out` holds already."""
+    ps = [p for p in parts(got) if p.area > 0.5]
+    if not ps:
+        return [], shapely.Polygon()
+    old = shapely.unary_union(ps)
+    paths = [i for i, q in enumerate(out) if q[1] == "path"]
+    room = shapely.unary_union([rest] + [out[i][0] for i in paths]) if paths else rest
+    t = both(shapely.unary_union([ground_lawn.turf(p) for p in ps]), room)
+    t = shapely.unary_union([p for p in parts(t) if p.area > 0.3])
+    bare = [p for p in parts(less(old, t)) if p.area > 0.004]
+    for i in paths:
+        if out[i][0].intersects(t):
+            q = sorted(parts(less(out[i][0], t)), key=lambda a: -a.area)
+            out[i] = (q[0] if q else shapely.Polygon(), *out[i][1:])
+            out += [(a, "path", -1) for a in q[1:] if a.area > 0.004]
+    rim = t.buffer(-ground_lawn.RIM, join_style="mitre", mitre_limit=2).boundary
+    if not rim.is_empty:
+        lines.append(rim)
+    return [(p, "grass", -1) for p in parts(t)] + [(p, "dirt", -1) for p in bare], shapely.unary_union([t, old])
+
+
 def _block(k):
     """Split block k. Returns [(polygon, class, side)], sides (local list)."""
     B, kind, kerb = _g["blocks"][k]
@@ -239,7 +262,10 @@ def _block(k):
         rest = less(rest, plates)
     if kind == "island":
         g = _g["green"](B)
-        out += [(p, g or "median", -2) for p in parts(rest)]
+        if g == "grass":
+            out += lawn(rest, rest, out, lines)[0]
+        else:
+            out += [(p, g or "median", -2) for p in parts(rest)]
     else:
         for c in PRIO:
             st, geo = _g["ov"][c]
@@ -251,6 +277,11 @@ def _block(k):
                 # the strip in front of a park is still a sidewalk where the curb is the park's edge
                 u = u.difference(B.exterior.buffer(_g["park_walk"], quad_segs=2))
             got = both(clean(both(rest, u), 0.1), rest)
+            if c == "grass":
+                new, all_ = lawn(got, rest, out, lines)
+                out += new
+                rest = less(rest, all_)
+                continue
             out += [(p, c, -1) for p in parts(got) if p.area > 0.5]
             rest = less(rest, shapely.unary_union([p for p in parts(got) if p.area > 0.5]))
         st, geo = _g["par"]
@@ -260,7 +291,32 @@ def _block(k):
             lp = [both(Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > 12]), rest) for p in parts(lots) if p.area > 6]
             lots = shapely.unary_union(lp) if lp else None
         if lots is not None and not lots.is_empty:
+            st, geo, name = _g["yards"]
+            whole = lots
+            mine_ = st.query(lots, predicate="intersects") if len(geo) else []
+            for i in mine_:
+                q = both(geo[i], lots)
+                out += [(p, name[i], -10 - int(i)) for p in parts(q) if p.area > 0.01]
+                lots = less(lots, geo[i])
+            if len(mine_):
+                # narrow channels between the yards go to the nearest of their faces
+                wide = both(lots.buffer(-0.15, join_style="mitre").buffer(0.16, join_style="mitre"), lots)
+                thin = less(lots, wide)
+                lots = wide
+                near = shapely.STRtree(geo[mine_])
+                for r in (0.1, 0.2, 0.35):
+                    took = []
+                    for p in parts(thin):
+                        for i in mine_[near.query(p, predicate="dwithin", distance=r)]:
+                            q = both(geo[i].buffer(r, join_style="mitre", mitre_limit=2), p)
+                            out += [(a, name[i], -10 - int(i)) for a in parts(q) if a.area > 1e-4]
+                            took.append(q)
+                            p = less(p, q)
+                    if took:
+                        thin = less(thin, shapely.unary_union(took))
+                out += [(p, "lot", -1) for p in parts(thin)]
             out += [(p, "lot", -1) for p in parts(lots)]
+            lots = whole
             rest = less(rest, lots)
         # what is left between kerb and parcels: sidewalk, cut at the block's corners
         cuts = []
@@ -285,6 +341,8 @@ def _block(k):
     ends = [LineString([o, o + d * 400]) for o, d in flat]
     res = []
     for p, c, sd in out:
+        if p.is_empty:
+            continue
         if sd == -2 and flat:
             q = p.representative_point()
             r = shapely.shortest_line(q, B.boundary)
@@ -399,6 +457,10 @@ def build():
     _g["par"] = (shapely.STRtree(par), par)
     _g["park_walk"] = 2.4
     _g["green"] = green_test()
+    f = WORK / "ground_yards_plan.pkl"
+    ya = pickle.load(open(f, "rb"))["faces"] if f.exists() else []
+    geo = shapely.set_precision(np.array([y["poly"] for y in ya], dtype=object), G)
+    _g["yards"] = (shapely.STRtree(geo), geo, [y["name"] for y in ya])
     mk = shapely.unary_union([g for g, t in centerlines() if (t["streetname"] or "").strip() == "MARKET ST"])
     # red brick: Steuart Street to Octavia Boulevard
     _g["brick"] = mk.intersection(box(-560, -760, 2400, 2400)).buffer(18.9).union(Polygon([(640, 640), (640, 702), (742, 716), (742, 660)]))
@@ -410,7 +472,7 @@ def build():
         extra += parts(shapely.from_wkb(np.array(ln, dtype=object)), "LineString") if ln else []
         off = len(sides)
         sides += sd
-        items += [(shapely.from_wkb(w), c, s + off if s >= 0 else -1, k) for w, c, s in ps]
+        items += [(shapely.from_wkb(w), c, s + off if s >= 0 else -1, k if s > -10 else s) for w, c, s in ps]
     print(f"{len(bl)} blocks, {len(items)} pieces, {len(sides)} kerb sides")
     # one arrangement for all, with the tile grid in it
     grid = [LineString([(i * TILE, CORE[1] - 20), (i * TILE, CORE[3] + 20)]) for i in range(I0, I1 + 1)] + \
@@ -488,7 +550,13 @@ def directed(faces):
 def slivers(out, owned):
     """Faces a millimetre or two wide that nobody owns (two lines that should be one) get the class of their longest neighbour."""
     F = np.array([f[2] for f in out], dtype=object)
-    todo = ~owned & (2 * shapely.area(F) / shapely.length(F) < 0.012)
+    w = 2 * shapely.area(F) / shapely.length(F)
+    todo = ~owned & (w < 0.012)
+    # what is left of a lot beside its front yard
+    yard = np.array([f[5] <= -10 for f in out])
+    q = np.nonzero(np.array([f[3] == "lot" for f in out]) & ~yard & (w < 0.05))[0]
+    if yard.any() and len(q):
+        todo[q[np.unique(shapely.STRtree(F[yard]).query(F[q], predicate="dwithin", distance=0.005)[0])]] = True
     n = int(todo.sum())
     v = lambda q: np.ascontiguousarray(q).view([("", np.int64)] * 4).ravel()
     near = np.nonzero(todo)[0]

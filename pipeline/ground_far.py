@@ -21,7 +21,8 @@ import ground_levels as gl
 import ground_mesh as gm
 import ground_profile as gp
 import sfm
-from common import OUT, TILE, WORK, tile_id
+from common import TILE, WORK, tile_id
+from ground_io import tile_file
 from ground_mesh import CURB_H, LOT, MAT, PAVE, ROAD, SEA, _g
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
@@ -135,7 +136,7 @@ def tile(ij):
             if a in ms[0]:
                 o[a] = np.concatenate([m[a] for m in ms])
         meshes.append(o)
-    path = OUT / "ground" / f"{tile_id(i, j)}_far.sfm"
+    path = tile_file(f"{tile_id(i, j)}_far.sfm")
     tmp = path.with_suffix(".tmp")
     sfm.write(tmp, meshes)
     tmp.replace(path)

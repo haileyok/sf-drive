@@ -6,7 +6,8 @@
 
   road_y    asphalt: crown and gutters included
   walk_y    paving: sidewalks, medians, kerbs, ramps, dome plates
-  ground_y  whatever lies on top, lots and grass included
+  ground_y  whatever lies on top, lots and grass included, freeway decks not
+  deck_y    freeway decks and footbridges (the top one where two run above each other)
 
 Works on world x and z. Reads public/data/ground/{tile}.sfm on demand, so run it after ground_mesh.py.
 """
@@ -17,7 +18,8 @@ from functools import lru_cache
 import numpy as np
 
 import sfm
-from common import OUT, TILE, tile_id
+from common import TILE, tile_id
+from ground_io import tile_file
 
 ROAD = ("road",)
 WALK = ("sidewalk", "brick", "median", "curb", "ramp", "tactile")
@@ -30,7 +32,7 @@ class _Tile:
     """Triangles of one tile, sorted into cells of 2 m."""
 
     def __init__(self, i, j, names):
-        f = OUT / "ground" / f"{tile_id(i, j)}.sfm"
+        f = tile_file(f"{tile_id(i, j)}.sfm")
         T = [np.asarray(m["position"], float)[np.asarray(m["index"]).reshape(-1, 3)] for m in (sfm.read(f) if f.exists() else []) if m["name"] in names]
         self.t = t = np.concatenate(T) if T else np.zeros((0, 3, 3))
         a, b, c = t[:, 0], t[:, 1], t[:, 2]
@@ -105,3 +107,7 @@ def walk_y(x, z, normal=False):
 
 def ground_y(x, z, normal=False):
     return _sample(x, z, ROAD + WALK + LAND, normal)
+
+
+def deck_y(x, z, normal=False):
+    return _sample(x, z, ("deck",), normal)

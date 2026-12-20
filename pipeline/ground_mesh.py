@@ -18,10 +18,13 @@ import numpy as np
 import shapely
 import triangle as trilib
 
+import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
+import ground_yards
 import sfm
-from common import OUT, TILE, WORK, tile_id
+from common import TILE, WORK, tile_id
+from ground_io import tile_file
 from ground_surface import CURB_H
 from heightfield import NX, NZ, X0, Z0
 
@@ -30,7 +33,7 @@ MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_
            lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", water="water")
 LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
-ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind
+ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
            path=0.03, pitch=0.03, water=9.0)
@@ -57,6 +60,7 @@ def _init():
     _g["tiles"], _g["decks"] = t, d
     import ground_walls
     _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
+    _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
 
@@ -178,7 +182,7 @@ def tile(ij):
     if (i, j) in _g["walls"]:
         meshes.append(_g["walls"][i, j])
     meshes += _g["extra"].get((i, j), [])
-    path = OUT / "ground" / f"{tile_id(i, j)}.sfm"
+    path = tile_file(f"{tile_id(i, j)}.sfm")
     tmp = path.with_suffix(".tmp")
     sfm.write(tmp, meshes)
     tmp.replace(path)
@@ -210,8 +214,9 @@ def layer(i, j, F, levs, quad):
     segs, own = segs[ok], own[ok]
     ue, inv = np.unique(segs, axis=0, return_inverse=True)
     inv = inv.ravel()
+    yard = np.where(block <= -10, -10 - block, -1)          # these are planes and need no more points
     tol = np.full(len(ue), 9.0)
-    np.minimum.at(tol, inv, np.array([TOL[c] for c in names])[own])
+    np.minimum.at(tol, inv, np.where(yard >= 0, 9.0, [TOL[c] for c in names])[own])
     ml = np.full(len(ue), 9.0)
     np.minimum.at(ml, inv, np.array([0.6 if c == "rock" else 1.0 for c in names])[own])
     kind = np.ones(len(ue), int)
@@ -227,7 +232,7 @@ def layer(i, j, F, levs, quad):
     V = key / 10000.0
     E = np.column_stack([vinv[:len(A)], vinv[len(A):]])
     # interior points, not too close to an edge
-    q, qs = interior(i, j, names, polys, quad)
+    q, qs = interior(i, j, ["water" if y >= 0 else c for c, y in zip(names, yard)], polys, quad)
     if len(q):
         st = shapely.STRtree(shapely.linestrings(np.stack([V[E[:, 0]], V[E[:, 1]]], 1)))
         idx, d = st.query_nearest(shapely.points(q), return_distance=True, all_matches=False)
@@ -251,17 +256,24 @@ def layer(i, j, F, levs, quad):
     # every group has heights of its own; where two agree they are welded, elsewhere a wall joins them
     nw = len(W)
     grp = 3 * (0 if deck else level[fid]) + knd[fid]
-    used = np.zeros((6, nw), bool)
+    yids, y = np.unique(yard[fid], return_inverse=True)
+    grp = np.where(yard[fid] >= 0, 6 + y, grp)
+    ng = 6 + len(yids)
+    used = np.zeros((ng, nw), bool)
     for q in np.unique(grp):
         used[q, T[grp == q].ravel()] = True
-    H, G, share = np.zeros((6, nw)), np.zeros((6, nw, 2)), np.zeros(nw)
+    H, G, share = np.zeros((ng, nw)), np.zeros((ng, nw, 2)), np.zeros(nw)
     for q in np.unique(grp):
         u = np.nonzero(used[q])[0]
+        if q >= 6:
+            f = _g["yards"]["faces"][yids[q - 6]]
+            H[q, u], G[q, u] = ground_yards.height(f, _g["yards"]["yards"][f["yard"]], W[u])
+            continue
         lv, k = q // 3, q % 3
         lev = levs[0] if lv == 0 else levs[2]
         if k == ROAD:
             H[q, u], G[q, u] = road(W[u], lev, kerbs[lv])
-            s = used[q + PAVE, u] | used[q + LOT, u]
+            s = used[q + PAVE, u] | used[q + LOT, u] | used[6:, u].any(0)
             H[q, u[s]] = height(W[u[s]], lev)
         elif k == PAVE:
             H[q, u], G[q, u], share[u], _ = paved(W[u], lev, kerbs[lv])
@@ -276,6 +288,14 @@ def layer(i, j, F, levs, quad):
         dy = CURB_H if lo % 3 == ROAD and hi % 3 == LOT else 0.0
         m = used[hi] & used[lo] & (np.abs(H[hi] - H[lo] - dy) < gap)
         H[hi, m], G[hi, m] = H[lo, m] + dy, G[lo, m]
+    # turf stands above everything else, from its rim on
+    lean = lawns(W, T, cls, grp, H) if (cls == "grass").any() else np.zeros((nw, 2))
+    for q in range(6, ng):                    # yards that run flush with the sidewalk
+        for lo in (PAVE, *range(6, q)):
+            m = used[q] & used[lo]
+            if m.any():
+                m &= np.abs(H[q] - H[lo]) < 0.06
+                H[q, m] = H[lo, m]
     meshes = []
     steps(meshes, W, T, grp, cls, H, org)
     code = np.full(len(T), -1)
@@ -294,7 +314,7 @@ def layer(i, j, F, levs, quad):
         c = [t.ravel(), np.repeat(grp[s], 3), np.repeat(code[s], 3)] + ([np.repeat(attr[s], 3)] if attr is not None else [])
         k, ix = np.unique(np.column_stack(c), axis=0, return_inverse=True)
         v, gr, cd = k[:, 0], k[:, 1], k[:, 2]
-        g = G[gr, v] + share[v][:, None] * _g["ramps"].grad(cd)
+        g = G[gr, v] + share[v][:, None] * _g["ramps"].grad(cd) + (lean[v] if name == "grass" else 0)
         m = dict(name=name, material=mat or MAT[name], index=ix.reshape(-1, 3), normal=normals(g),
                  position=np.column_stack([W[v, 0] - org[0], H[gr, v], W[v, 1] - org[1]]))
         if uv is not None:
@@ -367,6 +387,29 @@ def layer(i, j, F, levs, quad):
     return meshes, lost, extra
 
 
+def lawns(W, T, cls, grp, H):
+    """Lift the turf in H. Returns the slope of its lip at the outline (n, 2)."""
+    nw = len(W)
+    t = T[cls == "grass"]
+    e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    rest = T[cls != "grass"]
+    r = np.concatenate([rest[:, [1, 0]], rest[:, [2, 1]], rest[:, [0, 2]]])
+    e = e[np.isin(e[:, 0] * nw + e[:, 1], r[:, 0] * nw + r[:, 1])]            # turf on its left, something else on its right
+    d = W[e[:, 1]] - W[e[:, 0]]
+    n = np.column_stack([d[:, 1], -d[:, 0]]) / np.maximum(np.hypot(*d.T), 1e-9)[:, None]
+    lean = np.zeros((nw, 2))
+    for k in (0, 1):
+        np.add.at(lean, e[:, k], n)
+    lean /= np.maximum(np.hypot(*lean.T), 1e-9)[:, None]
+    on = np.zeros(nw, bool)
+    on[e.ravel()] = True
+    u = np.unique(t)
+    u = u[~on[u]]
+    for q in np.unique(grp[cls == "grass"]):
+        H[q, u] += ground_lawn.lift(W[u])
+    return -0.7 * lean
+
+
 def steps(meshes, W, T, grp, cls, H, org):
     """Vertical faces where two groups meet at different heights, and down into the water."""
     nw = len(W)
@@ -398,11 +441,11 @@ def steps(meshes, W, T, grp, cls, H, org):
     s = hit & ~wet[t0] & ~wet[t1] & (grp[t0] != grp[t1])
     a, b, g, h = e[s, 0], e[s, 1], grp[t0[s]], grp[t1[s]]
     ya, yb, za, zb = H[g, a], H[g, b], H[h, a], H[h, b]
-    m = (np.maximum(ya - za, yb - zb) > 0.02) & (ya - za + yb - zb > 0)
+    m = (np.maximum(ya - za, yb - zb) > np.where((g >= 6) | (h >= 6), 0.003, 0.02)) & ((ya - za + yb - zb > 0) | (g >= 6) | (h >= 6))
     if m.any():
         a, b, za, zb = a[m], b[m], za[m], zb[m]
         ya, yb = np.maximum(ya[m], za), np.maximum(yb[m], zb)
-        low = (h[m] % 3 == ROAD) & (np.maximum(ya - za, yb - zb) < 0.25)          # a lot right at the street
+        low = (h[m] < 6) & (h[m] % 3 == ROAD) & (np.maximum(ya - za, yb - zb) < 0.25)          # a lot right at the street
         for q, name, mat in ((low, "kerb", "curb"), (~low, "retaining", "structure")):
             if q.any():
                 quads(name, mat, a[q], b[q], za[q], zb[q], ya[q], yb[q])
@@ -430,7 +473,7 @@ def main(only=None):
     from common import tiles
 
     jobs = [t for t in tiles() if not only or tile_id(*t) in only]
-    (OUT / "ground").mkdir(parents=True, exist_ok=True)
+    tile_file("").mkdir(parents=True, exist_ok=True)
     with Pool(min(PROCS, len(jobs)), _init) as pool:
         res = [r for r in pool.imap_unordered(tile, jobs, chunksize=2) if r]
     n = np.array([r[1] for r in res])
