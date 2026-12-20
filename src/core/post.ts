@@ -14,6 +14,7 @@ import type { Sky } from "./sky";
 import { view as sight } from "./view";
 import { keepAlphaUnderGlass, Movers } from "./movers";
 import * as glsl from "./postShaders";
+import { Fog } from "./fog";
 
 const HALF = Constants.TEXTURETYPE_HALF_FLOAT, RGBA = Constants.TEXTUREFORMAT_RGBA;
 const LINEAR = Constants.TEXTURE_BILINEAR_SAMPLINGMODE, NEAREST = Constants.TEXTURE_NEAREST_SAMPLINGMODE;
@@ -42,7 +43,8 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
-  readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true };
+  readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
+  readonly fog: Fog;
   readonly movers: Movers;
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
@@ -76,12 +78,14 @@ export class Post {
   private readonly sunView = new Vector3();
   private readonly upView = new Vector3();
   private readonly clean = new Matrix();
+  private readonly axes = { right: new Vector3(), up: new Vector3(), ahead: new Vector3(), at: this.eye };
 
   constructor(private readonly scene: Scene, private readonly camera: Camera, private readonly env: Env, private readonly sky: Sky) {
     const engine = (this.engine = scene.getEngine() as Engine);
     scene.imageProcessingConfiguration.applyByPostProcess = true; // materials write linear light, unclipped
     this.quad = new EffectRenderer(engine);
     this.movers = new Movers(scene);
+    this.fog = new Fog(engine, env, sky);
     keepAlphaUnderGlass(engine);
     this.target = new RenderTargetTexture("scene", { width: engine.getRenderWidth(true), height: engine.getRenderHeight(true) }, scene, {
       generateMipMaps: false, type: HALF, format: RGBA, samplingMode: LINEAR, generateDepthBuffer: false, samples: 1,
@@ -94,7 +98,7 @@ export class Post {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
-      light: make("aoApply", glsl.APPLY, [...view, "sheen"], ["sceneMap", "aoMap", "sheenMap"]),
+      light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
       taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
@@ -117,7 +121,7 @@ export class Post {
   }
 
   get ready(): boolean {
-    return Object.values(this.fx).every((f) => f.effect.isReady()) && this.frame > this.warm;
+    return Object.values(this.fx).every((f) => f.effect.isReady()) && this.fog.ready && this.frame > this.warm;
   }
 
   /** How much of the picture's width and height the scene is drawn with; the averaging of frames makes up for the rest. */
@@ -142,6 +146,7 @@ export class Post {
     }
     const make = (width: number, height: number, type = HALF, samplingMode = LINEAR) =>
       e.createRenderTargetTexture({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) }, { type, format: RGBA, samplingMode, generateDepthBuffer: false, generateMipMaps: false });
+    this.fog.resize(w, h);
     this.rt = {
       ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), sheen: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
       bloom: grown ? Array.from({ length: BLOOM_LEVELS }, (_, i) => make(W / 2 ** (i + 1), H / 2 ** (i + 1))) : this.rt.bloom,
@@ -171,7 +176,7 @@ export class Post {
   private render(): void {
     const { fx, rt, engine } = this;
     const color = this.target.getInternalTexture(), depth = this.target.renderTarget?.depthStencilTexture as InternalTexture | undefined;
-    if (!color || !depth || !Object.values(fx).every((f) => f.effect.isReady())) return;
+    if (!color || !depth || !Object.values(fx).every((f) => f.effect.isReady()) || !this.fog.ready) return;
     const P = this.clean.m;
     // camera without its position: distances stay small and exact far from the origin
     const V = this.camera.getViewMatrix().clone();
@@ -207,8 +212,15 @@ export class Post {
       e.setFloat4("sheen", shine, seed, 0, 0);
       e.setFloat3("up", U.x, U.y, U.z);
     });
+    // the camera's axes in the world: the rows of its turning
+    const m = V.m, axes = this.axes;
+    axes.right.copyFromFloats(m[0], m[4], m[8]); axes.up.copyFromFloats(m[1], m[5], m[9]); axes.ahead.copyFromFloats(m[2], m[6], m[10]);
+    const foggy = this.on.fog && this.fog.on;
+    if (foggy) this.fog.render((f, out, bind) => this.pass(f, out, bind), view, axes, rt.ao2.texture!, seed);
     this.pass(fx.light, rt.lit, (e) => {
       view(e);
+      this.fog.bind(e, axes);
+      if (!foggy) e.setFloat4("fogUse", 0, 0, 0, 1);
       e._bindTexture("sceneMap", color);
       e._bindTexture("aoMap", rt.ao2.texture);
       e._bindTexture("sheenMap", rt.sheen.texture);
@@ -262,7 +274,7 @@ export class Post {
       }
     }
     this.pass(fx.meter, this.cells, (e) => {
-      e._bindTexture("sceneMap", color);
+      e._bindTexture("sceneMap", foggy ? rt.lit.texture : color);
       e.setFloat2("cell", 1 / METER_W, 1 / METER_H);
     });
     const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
@@ -288,6 +300,7 @@ export class Post {
   }
 
   update(dt: number): void {
+    this.fog.update(dt);
     // light on a level grey surface: sun plus sky, plus what street lights add at night
     const L = this.sky.lightColor, s = Math.max(0, this.sky.lightDir.y) / Math.PI;
     const lum = (0.25 * L.r + 0.6 * L.g + 0.15 * L.b) * s + this.sky.ambientLuminance + 0.011 * this.env.night;
