@@ -1,22 +1,30 @@
+import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { Geometry } from "@babylonjs/core/Meshes/geometry";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
-import { toMesh } from "../core/meshes";
 import type { Env } from "../core/env";
+import type { MeshData } from "../core/sfm";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
-import { inPieces, view } from "../core/view";
+import { byChoice, type Choosy, drawPieces, view } from "../core/view";
+import { type Form, PIECE, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
 
 /**
- * Items: the thousands of small things of docs/ITEMS.md. A worker copies all that lie in a 64 m cell into one mesh per material, so
- * a cell costs two or three draw calls however many kinds there are. Near cells are fine, further ones coarse, and in far ones only what is
- * large (tanks, fans, sheds, bins) is left.
+ * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
+ * few draw calls however many kinds there are. There are four forms, each with squares of its own, which come and go by themselves and are never built again:
+ * large things in their far form (128 m, to 330 m away), small things in theirs (64 m, to 95 m), everything coarse (64 m, to 45 m), everything fine (16 m, to 14 m).
+ * What is drawn is a matter of lists: where the coarse form is there, the far ones are left out, and where a fine part is there, that part of the coarse form.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
@@ -29,16 +37,18 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
   return {
     vertex: {
       CUSTOM_VERTEX_DEFINITIONS: /* glsl */ `
-        attribute vec4 itint; attribute vec4 isurf; attribute vec2 iuv;
+        attribute vec4 itint; attribute vec4 isurf; attribute vec4 ilayer; attribute vec2 iuv;                    // packed, see itemBuild.ts
         varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt;
         const float I_METRES[${N}] = ${all(N, (l) => l.metres)};
         const vec4 I_UNDER[${N}] = ${list(4, (l) => [...l.under, l.underMetal])};
         const vec4 I_DIRT[${N}] = ${list(4, (l) => [...l.dirt, l.underRough])};`,
       CUSTOM_VERTEX_MAIN_END: /* glsl */ `
-        int i_l = int(isurf.x * 255.0 + 0.5);                                 // v is up in the models and down in the pictures
-        vItint = vec4(pow(itint.rgb, vec3(2.2)), itint.a); vIsurf = vec4(float(i_l), isurf.yzw);
-        if (i_l < ${N}) { vIuv = vec4(iuv.x / I_METRES[i_l], -iuv.y / I_METRES[i_l], iuv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
-        else { vIuv = vec4(iuv.x, 1.0 - iuv.y, iuv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
+        int i_a = int(isurf.z * 255.0 + 0.5), i_b = int(isurf.w * 255.0 + 0.5), i_c = int(ilayer.w * 255.0 + 0.5), i_l = i_c >> 2;
+        vItint = vec4(pow(itint.rgb, vec3(2.2)), itint.a);                        // a quarter above its number: a surface that shines at night
+        vIsurf = vec4(float(i_l) + 0.25 * float(i_a & 1), float(((i_b & 3) << 2) | (i_c & 3)) / 15.0, float(i_a >> 1) / 127.0, float(i_b & 252) / 255.0);
+        vec2 i_uv = i_l < 32 ? iuv * ${f(REACH)} : iuv;                                // v is up in the models and down in the pictures
+        if (i_l < ${N}) { vIuv = vec4(i_uv.x / I_METRES[i_l], -i_uv.y / I_METRES[i_l], i_uv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
+        else { vIuv = vec4(i_uv.x, 1.0 - i_uv.y, i_uv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
     },
     fragment: {
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
@@ -48,9 +58,9 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal;
         void itemSurf(vec3 P, vec3 N, vec3 eye) {
           float l = floor(vIsurf.x + 0.5);
-          bool label = l > ${f(N - 0.5)};
+          bool label = l > 31.5;
           vec2 uv = vIuv.xy; vec3 c; vec3 d = vec3(0.5); float h = 0.5;
-          vec4 lab = texture2D(iLabel, vec3(uv, 255.0 - l), -0.5), sur = texture2D(iColor, vec3(uv, l), -0.5);
+          vec4 lab = texture2D(iLabel, vec3(uv, l - 32.0), -0.5), sur = texture2D(iColor, vec3(uv, l), -0.5);
           vec3 det = texture2D(iDetail, vec3(uv, l), -0.4).rgb;
           if (label) { c = pow(lab.rgb, vec3(2.2)); if (lab.a < 0.5 && ${cut}) discard; }
           else { c = pow(sur.rgb, vec3(2.2)) / 0.3; d = det; h = sur.a; }
@@ -82,7 +92,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         #ifdef REFLECTION
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
-        ${glow ? "finalEmissive += vItint.rgb * iGlow;" : ""}`,
+        ${glow ? "finalEmissive += vItint.rgb * iGlow * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));" : ""}`,
     },
   };
 }
@@ -114,7 +124,7 @@ class ItemPlugin extends MaterialPluginBase {
     s.push("iColor", "iDetail", "iLabel");
   }
   override getAttributes(a: string[]) {
-    a.push("itint", "isurf", "iuv");
+    a.push("itint", "isurf", "ilayer", "iuv");
   }
   override getUniforms() {
     return this.env ? { ubo: [{ name: "iGlow", size: 1, type: "float" }], fragment: "uniform float iGlow;" } : {};
@@ -128,23 +138,73 @@ class ItemPlugin extends MaterialPluginBase {
   }
 }
 
-const TILE = 256, CELL = 64, PER = TILE / CELL;
-/** Distances to a cell's edge within which it is fine, coarse, holds only its large things, and beyond which it is dropped. */
-const FINE = 14, COARSE = 45, FAR = 95, LARGE = 330;
+const TILE = 256;
+/** Metres of a square's side, and how near it must be to be asked for and to be kept. */
+const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
+  fine: { size: 16, reach: 14, keep: 20 }, coarse: { size: 64, reach: 45, keep: 60 }, small: { size: 64, reach: 95, keep: 120 }, large: { size: 128, reach: 330, keep: 360 },
+};
+/** Whoever is faster than this, in metres per second, gets no new fine parts. */
+const CALM = 12;
+/** Bytes for the graphics card in one frame. */
+const PER_FRAME = 1e6;
 /** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
 const GLOW = 1.1;
 
-/** `lod`: 1 or 2, plus 4 for each of the 16 parts that is fine, one bit each */
-interface Cell { tile: string; ci: number; cj: number; x: number; z: number; lod: number; want: number; d: number; busy: boolean; meshes: Mesh[] }
+/** All of one form in one square of the map. */
+interface Square { form: Form; i: number; j: number; d: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
+/** 64 m of the map: which forms show, and the parts of 16 m, one bit each, that show fine */
+interface Cell { d: number; shows: "large" | "small" | "coarse"; fine: number }
+
+const key = (i: number, j: number): number => (i + 4096) * 8192 + j + 4096;
+
+/** What a pass sees of a mesh: the pieces of its table that are inside the picture and whose form is the one that shows there. */
+class Shown implements Choosy {
+  private readonly choice = [0, 1].map(() => ({ start: new Int32Array(0), count: new Int32Array(0), n: 0, all: 0 }));
+  private readonly n: number;
+
+  constructor(private readonly table: Float32Array, private readonly x: number, private readonly z: number, private readonly shows: (tag: number) => boolean) {
+    this.n = table.length / PIECE;
+    for (const c of this.choice) { c.start = new Int32Array(this.n); c.count = new Int32Array(this.n); }
+  }
+
+  pick(): boolean {
+    const c = this.choice[view.pass === "picture" ? 0 : 1], T = this.table, { x, z } = this;
+    c.n = c.all = 0;
+    let end = -1;
+    for (let k = 0, o = 0; k < this.n; k++, o += PIECE) {
+      if (!this.shows(T[o + 8]) || !view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z)) continue;
+      if (T[o] === end) c.count[c.n - 1] += T[o + 1];
+      else { c.start[c.n] = T[o]; c.count[c.n++] = T[o + 1]; }
+      end = T[o] + T[o + 1];
+      c.all += T[o + 1];
+    }
+    return c.n > 0;
+  }
+
+  get drawn(): number { return this.choice[0].all / 3; }
+
+  draw(engine: AbstractEngine): void {
+    const c = this.choice[view.pass === "picture" ? 0 : 1];
+    drawPieces(engine, c.start, c.count, c.n);
+  }
+}
 
 export class Items {
   private readonly pool = new TilePool(1);
+  private readonly squares: Record<Form, Map<number, Square>> = { fine: new Map(), coarse: new Map(), small: new Map(), large: new Map() };
   private readonly cells = new Map<number, Cell>();
+  /** built, but not on the graphics card yet */
+  private readonly queue: { q: Square; data: MeshData }[] = [];
   private solid: PBRMaterial | null = null;
   private cut: PBRMaterial | null = null;
-  private glow: PBRMaterial | null = null;
-  private lx = 1e9;
-  private lz = 1e9;
+  private x = 1e9;
+  private y = 0;
+  private z = 1e9;
+  private fast = false;
+  /** everything is new, at the start and after a jump across town: no limit to what a frame may bring */
+  private rush = true;
+  /** something has arrived, or something may have to be asked for once more */
+  private stir = false;
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
@@ -161,70 +221,138 @@ export class Items {
       loadArray(this.scene, "item labels", texels * 2, there),
     ]);
     iLabel.wrapU = iLabel.wrapV = 0;
-    const make = (name: "item" | "item_cut" | "glow") => {
+    const make = (name: "item" | "item_cut") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
       m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
-      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, name === "glow"), name === "glow" ? this.env : null, cut);
+      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, !cut), cut ? null : this.env, cut);
       return m;
     };
     this.solid = make("item");
     this.cut = make("item_cut");
-    this.glow = make("glow");
   }
 
   get settled(): boolean {
-    return this.pool.pending === 0;
+    return this.pool.pending === 0 && !this.queue.length;
+  }
+
+  /** The coarse and fine forms around the camera are there. */
+  private get near(): boolean {
+    for (const form of ["coarse", "fine"] as const) for (const q of this.squares[form].values()) if (q.state !== "there") return false;
+    return true;
   }
 
   update(x: number, y: number, z: number, ground: number): void {
-    if (!this.solid || (Math.hypot(x - this.lx, z - this.lz) < 3 && y - ground < 40)) return;
-    this.lx = x; this.lz = z;
-    const seen = new Set<number>(), r = Math.ceil(LARGE / CELL) + 1, i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL), up = Math.max(0, y - ground - 10);
+    if (!this.solid) return;
+    const moved = Math.hypot(x - this.x, z - this.z), fast = view.speed > CALM;
+    if (moved > 60) this.rush = true;
+    this.upload();
+    // what comes last lies far away: whoever drives off already gets it in small pieces
+    if (this.rush && !this.stir && moved < 3 && (this.settled || (view.speed > 1 && this.near))) this.rush = false;
+    if (moved < 3 && !this.stir && fast === this.fast && (y - ground < 40 || Math.abs(y - this.y) < 3)) return;
+    this.x = x; this.y = y; this.z = z; this.fast = fast; this.stir = false;
+    const up = Math.max(0, y - ground - 10);
+    for (const form of ["coarse", "fine", "small", "large"] as const) this.look(form, x, z, up);
+    this.show(x, z, up);
+  }
+
+  private away(size: number, i: number, j: number, x: number, z: number, up: number): number {
+    return Math.hypot(Math.max(0, i * size - x, x - (i + 1) * size), Math.max(0, j * size - z, z - (j + 1) * size), up);
+  }
+
+  /** Asks for the squares of a form that have come into reach, and lets go of those that have left it. */
+  private look(form: Form, x: number, z: number, up: number): void {
+    const { size, reach, keep } = FORMS[form], all = this.squares[form], per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    for (const [k, q] of all) if ((q.d = this.away(size, q.i, q.j, x, z, up)) > keep) { this.drop(q); all.delete(k); }
+    if (form === "fine" && this.fast) return;
     for (let j = j0 - r; j <= j0 + r; j++)
       for (let i = i0 - r; i <= i0 + r; i++) {
-        const dx = Math.max(0, i * CELL - x, x - (i + 1) * CELL), dz = Math.max(0, j * CELL - z, z - (j + 1) * CELL), d = Math.hypot(dx, dz, up);
-        if (d > LARGE + 30) continue;
-        const key = (i + 4096) * 8192 + j + 4096, ti = Math.floor(i / PER), tj = Math.floor(j / PER);
-        let c = this.cells.get(key);
-        if (!c) { if (d > LARGE) continue; this.cells.set(key, (c = { tile: `${ti}_${tj}`, ci: i - ti * PER, cj: j - tj * PER, x: ti * TILE, z: tj * TILE, lod: -1, want: 2, d, busy: false, meshes: [] })); }
-        seen.add(key);
-        // a cell keeps its level a little longer than it takes to get it, so that nothing flips back and forth
-        const have = c.lod < 0 ? 0 : c.lod >> 2;
-        let fine = view.speed > 16 ? have : 0;
-        if (d < FINE + 6 && view.speed <= 16)
-          for (let b = 0; b < 16; b++) {
-            const s = CELL / 4, px = i * CELL + (b % 4) * s, pz = j * CELL + (b >> 2) * s;
-            if (Math.hypot(Math.max(0, px - x, x - px - s), Math.max(0, pz - z, z - pz - s), up) < FINE + ((have >> b) & 1 ? 6 : 0)) fine |= 1 << b;
-          }
-        c.d = d;
-        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 15) ? 1 : d < FAR || ((c.lod & 3) === 3 && d < FAR + 25) ? 3 : 2) + fine * 4;
-        if (c.want !== c.lod && !c.busy) void this.load(c);
+        const d = this.away(size, i, j, x, z, up), k = key(i, j);
+        if (d > reach || all.has(k)) continue;
+        const q: Square = { form, i, j, d, meshes: [], state: "asked", left: 0, gone: false }, ti = Math.floor(i / per), tj = Math.floor(j / per);
+        all.set(k, q);
+        void this.pool.request({ type: "items", url: `data/items/${ti}_${tj}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size] }, () => (q.gone ? Infinity : q.d)).then((got) => {
+          if (q.gone) return;
+          q.left = got?.length ?? 0;
+          q.state = q.left ? "coming" : "there";
+          for (const data of got ?? []) this.queue.push({ q, data });
+          this.stir ||= !q.left;
+        });
       }
-    for (const [k, c] of this.cells) if (!seen.has(k) && !c.busy) { this.drop(c); this.cells.delete(k); }
   }
 
-  private drop(c: Cell): void {
-    for (const m of c.meshes) { this.shadows?.removeShadowCaster(m); m.dispose(false, false); }
-    c.meshes = [];
+  private drop(q: Square): void {
+    q.gone = true;
+    if (q.state === "coming") for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].q === q) this.queue.splice(i, 1);
+    for (const m of q.meshes) { this.shadows?.removeShadowCaster(m); m.dispose(false, false); }
+    q.meshes = [];
   }
 
-  private async load(c: Cell): Promise<void> {
-    c.busy = true;
-    const lod = c.want;
-    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2 | 3, fine: lod >> 2 }, () => c.d);
-    c.busy = false;
-    this.drop(c);
-    c.lod = lod;
-    for (const g of got ?? []) {
-      const m = toMesh(`${g.material} ${c.tile} ${c.ci} ${c.cj}`, g, this.scene);
-      m.position.set(c.x, 0, c.z);
-      m.freezeWorldMatrix();
-      inPieces(m, g.pieces);
-      m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
-      m.receiveShadows = true;
-      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) !== 2, lod > 3, false, false]); }
-      c.meshes.push(m);
+  private there(form: Form, i: number, j: number): boolean {
+    return this.squares[form].get(key(i, j))?.state === "there";
+  }
+
+  /** Which form shows in each cell. A finer one takes over in the frame in which all of it is there. */
+  private show(x: number, z: number, up: number): void {
+    const size = 64, { reach, keep } = FORMS.large, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) if (!this.cells.has(key(i, j)) && this.away(size, i, j, x, z, up) <= reach) this.cells.set(key(i, j), { d: 0, shows: "large", fine: 0 });
+    for (const [k, c] of this.cells) {
+      const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
+      c.d = this.away(size, i, j, x, z, up);
+      if (c.d > keep) { this.cells.delete(k); continue; }
+      c.shows = this.there("coarse", i, j) ? "coarse" : this.there("small", i, j) ? "small" : "large";
+      c.fine = 0;
+      if (c.shows === "coarse" && c.d <= FORMS.fine.keep) for (let b = 0; b < 16; b++) if (this.there("fine", i * 4 + (b & 3), j * 4 + (b >> 2))) c.fine |= 1 << b;
     }
-    if (c.want !== c.lod) void this.load(c); // moved on in the meantime
+  }
+
+  /** Hands what the worker has built to the graphics card, the nearest first, not more than a megabyte in a frame. */
+  private upload(): void {
+    if (!this.queue.length) return;
+    const most = this.rush ? 64e6 : PER_FRAME, size = (d: MeshData) => d.packed!.bytes.byteLength + d.index.byteLength;
+    if (this.queue.length > 1) this.queue.sort((a, b) => a.q.d - b.q.d);
+    let sent = 0;
+    while (this.queue.length && (!sent || sent + size(this.queue[0].data) <= most)) {
+      const { q, data } = this.queue.shift()!;
+      sent += size(data);
+      q.meshes.push(this.mesh(q, data));
+      if (--q.left) continue;
+      q.state = "there";
+      this.stir = true;
+    }
+  }
+
+  private mesh(q: Square, d: MeshData): Mesh {
+    const { bytes, box } = d.packed!, m = new Mesh(`items ${q.form} ${q.i} ${q.j}`, this.scene), engine = this.scene.getEngine(), scale = box[9], side = FORMS[q.form].size, per = TILE / side;
+    const x = Math.floor(q.i / per) * TILE, z = Math.floor(q.j / per) * TILE, at = (o: number) => new Vector3((box[o] - box[6]) / scale, (box[o + 1] - box[7]) / scale, (box[o + 2] - box[8]) / scale);
+    const bounds = new BoundingInfo(at(0), at(3)), g = Geometry.CreateGeometryForMesh(m);
+    // known beforehand, or Babylon reads all positions once more
+    g.useBoundingInfoFromGeometry = true;
+    (g as unknown as { _boundingInfo: BoundingInfo })._boundingInfo = bounds;
+    const buf = new Buffer(engine, bytes, false, 0, false, false, true), { SHORT, BYTE, UNSIGNED_BYTE, UNSIGNED_SHORT } = Constants;
+    const put = (name: string, type: number, offset: number, size: number, first = false) => m.setVerticesBuffer(new VertexBuffer(engine, buf, name, false, false, STRIDE, false, offset, size, type, true, true, 1, first), true, d.vertexCount);
+    put("position", SHORT, 0, 3, true); put("isurf", UNSIGNED_BYTE, 4, 4); put("normal", BYTE, 8, 3); put("ilayer", UNSIGNED_BYTE, 8, 4); put("iuv", UNSIGNED_SHORT, 12, 2); put("itint", UNSIGNED_BYTE, 16, 4);
+    (buf as unknown as { _data: null })._data = null;                    // the graphics card has it now
+    m.setIndices(d.index, d.vertexCount);
+    m.setBoundingInfo(bounds);
+    m.isPickable = false;
+    m.doNotSyncBoundingInfo = false;
+    m.position.set(x + box[6], box[7], z + box[8]);
+    m.scaling.setAll(scale);
+    m.freezeWorldMatrix();
+    m.material = d.material === "item" ? this.solid : this.cut;
+    m.receiveShadows = true;
+    const near = q.form === "fine" || q.form === "coarse";
+    if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [true, near, false, false]); }
+    // the cells of this mesh; they come and go, so they are looked up
+    const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
+    const shows: Record<Form, (tag: number) => boolean> = {
+      fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
+      coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
+      small: () => cells.get(own)?.shows === "small",
+      // beyond the reach of small things there is nothing that casts a shadow either
+      large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
+    };
+    byChoice(m, new Shown(d.pieces!, x, z, shows[q.form]));
+    return m;
   }
 }

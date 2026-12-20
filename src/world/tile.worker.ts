@@ -3,7 +3,7 @@ import { type MeshData, pack, parseSfm } from "../core/sfm";
 import { readGlb, type ShadeWish } from "../props-dev/glb";
 import { steady } from "../core/steady";
 import { splitPieces } from "../core/view";
-import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
+import { buildItems, type ItemRequest } from "./itemBuild";
 
 steady(6, (what) => console.error(what));
 
@@ -49,54 +49,12 @@ export type TileRequest =
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
-  /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each; `lod` of the rest: 1 the coarse form, 3 the far form of what is
-   *  large enough to be seen, 2 the far form of large things only */
-  | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2 | 3; fine: number }
+  | ({ id: number } & ItemRequest)
   | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean };
 
 type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
 let buildings: Promise<Build> | null = null;
-
-// ---- items (docs/ITEMS.md) ----
-type Row = [kind: number, look: number, x: number, y: number, z: number, heading: number, scale: number, slopeX?: number, slopeZ?: number];
-interface Placed { kinds: string[]; rows: Row[] }
-const placed = new Map<string, Promise<Placed | null>>();
-/** `near`: the pack that holds the coarse form, none for rare kinds */
-type Catalogue = Record<string, { looks: number; size: number[]; near?: string }>;
-let catalogue: Promise<Catalogue> | null = null;
-/** Files of the item library that have been read, the one used last at the end. Every worker keeps its own; all of them together stay below 150 MB. */
-const library = new Map<string, ItemMesh[] | null>();
-const KEEP = 25e6, AT_ONCE = 6;
-let kept = 0;
-/** Coarse and far forms come in a few packs (blender/items/bundle.py), some 20 MB for all of them. What a pack doesn't have is a file of its own. */
-interface Pack { bytes: ArrayBuffer; from: number; files: Record<string, [at: number, size: number]> }
-const packs = new Map<string, Promise<Pack | null>>();
-async function openPack(url: string): Promise<Pack | null> {
-  const r = await fetch(url);
-  if (!r.ok || r.headers.get("content-type")?.includes("html")) return null;
-  const bytes = await r.arrayBuffer(), d = new DataView(bytes);
-  if (bytes.byteLength < 8 || d.getUint32(0, true) !== 0x31504653) return null;
-  const n = d.getUint32(4, true);
-  return { bytes, from: 8 + n, files: (JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, n))) as Pick<Pack, "files">).files };
-}
-/** One file of the library, out of its pack or by itself; null if there is none. */
-async function itemFile(lib: string, name: string, cat: Catalogue): Promise<ArrayBuffer | null> {
-  const pack = name.endsWith(".l2") ? "far.l2" : name.endsWith(".l1") && cat[name.slice(0, -3)]?.near ? `${cat[name.slice(0, -3)].near}.l1` : "";
-  if (pack) {
-    let p = packs.get(pack);
-    if (!p) { p = openPack(`${lib}lib/${pack}.sfm`); packs.set(pack, p); p.catch(() => packs.delete(pack)); }
-    const got = await p, at = got?.files[name];
-    if (got && at) return got.bytes.slice(got.from + at[0], got.from + at[0] + at[1]);
-  }
-  const r = await fetch(`${lib}lib/${name}.sfm`);
-  return r.ok && !r.headers.get("content-type")?.includes("html") ? r.arrayBuffer() : null;
-}
-/** Beyond the reach of small things only what is larger than this is still drawn, in metres. */
-const LARGE = 0.95, FLAT = 0.03;
-/** How large a thing looks from the street: what lies flat on the ground (lids, paper) is seen at a low angle and is gone long before other things of its length. */
-const seen = ([w, h, d]: number[]): number => (h < FLAT ? 0.12 * Math.max(w, d) : Math.max(h, 0.35 * w, 0.35 * d));
-const json = async <T>(u: string): Promise<T | null> => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? ((await r.json()) as T) : null; };
 
 /** The newest `n` stay. */
 function remember<K, V>(m: Map<K, V>, k: K, n: number, make: () => V): V {
@@ -212,81 +170,8 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
   return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
 }
 
-/** Files of the item library by name, a few at once. One that isn't there is null; one that failed on the way is asked for again next time. */
-async function read(lib: string, names: Set<string>, cat: Catalogue): Promise<Map<string, ItemMesh[] | null>> {
-  const out = new Map<string, ItemMesh[] | null>(), todo = [...names].filter((n) => n), size = (l: ItemMesh[] | null): number => (l ?? []).reduce((a, m) => a + itemBytes(m), 0);
-  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    for (let name = todo.pop(); name !== undefined; name = todo.pop()) {
-      let l = library.get(name);
-      if (l === undefined) {
-        try {
-          const b = await itemFile(lib, name, cat);
-          l = b && parseItems(b);
-        } catch (e) { console.error(`item ${name}:`, e); continue; }
-        kept += size(l);
-      }
-      library.delete(name); library.set(name, l);
-      out.set(name, l);
-    }
-  }));
-  for (const [k, l] of library) { if (kept <= KEEP) break; library.delete(k); kept -= size(l); }
-  return out;
-}
-
-async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
-  const p = await remember(placed, q.url, 12, () => json<Placed>(q.url));
-  if (!p) return [];
-  const [ci, cj, size] = q.cell, rows = p.rows.filter((r) => Math.floor(r[2] / size) === ci && Math.floor(r[4] / size) === cj);
-  if (!rows.length) return [];
-  const cat = await (catalogue ??= json<Catalogue>(`${q.lib}catalogue.json`).then((c) => c ?? {}));
-  const wanted: { r: Row; name: string; fine: string; coarse: string }[] = [];
-  for (const r of rows) {
-    const kind = p.kinds[r[0]], c = cat[kind];
-    if (!c) continue;
-    const name = `${kind}.v${r[1] < c.looks ? r[1] : 0}`;
-    const part = Math.min(3, Math.floor((r[2] / size - ci) * 4)) + 4 * Math.min(3, Math.floor((r[4] / size - cj) * 4));
-    wanted.push({ r, name, fine: (q.fine >> part) & 1 ? `${name}.l0` : "", coarse: `${kind}.l${q.lod === 1 ? 1 : 2}` });
-    if (!wanted[wanted.length - 1].fine && (q.lod === 2 ? Math.max(...c.size) < LARGE || c.size[1] < FLAT : seen(c.size) < (q.lod === 3 ? 0.14 : 0.05))) wanted.pop();
-  }
-  // the fine model of one look, or the coarse ones of a kind; a fine one that isn't there leaves the coarse one
-  const got = await read(q.lib, new Set(wanted.map((w) => w.fine || w.coarse)), cat);
-  if (q.fine) for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => w.fine && !got.get(w.fine)).map((w) => w.coarse)), cat)) got.set(k, v);
-  const parts: { m: ItemMesh; r: Row }[] = [];
-  for (const { r, name, fine, coarse } of wanted) {
-    const f = fine ? got.get(fine) : null, want = f ? `${name}.l0` : name + coarse.slice(-3);
-    for (const m of f ?? got.get(coarse) ?? []) if (m.name === want) parts.push({ m, r });
-  }
-  const out: MeshData[] = [];
-  for (const material of ["item", "item_cut", "glow"]) {
-    const mine = parts.filter((e) => e.m.material === material);
-    const nv = mine.reduce((a, e) => a + e.m.vertexCount, 0), ni = mine.reduce((a, e) => a + e.m.index.length, 0);
-    if (!ni) continue;
-    const position = new Float32Array(nv * 3), normal = new Int8Array(nv * 4), iuv = new Float32Array(nv * 2), itint = new Uint8Array(nv * 4), isurf = new Uint8Array(nv * 4), index = new Uint32Array(ni);
-    let v = 0, i = 0;
-    for (const { m, r } of mine) {
-      const s = Math.sin(r[5]), c = Math.cos(r[5]), k = r[6], P = m.position, N = m.normal, h = m.step, [x0, y0, z0] = m.min;
-      for (let a = 0; a < m.vertexCount; a++) {
-        const x = P[a * 3] * h + x0, y = P[a * 3 + 1] * h + y0, z = P[a * 3 + 2] * h + z0, o = v + a, nx = N[a * 3], nz = N[a * 3 + 2];
-        const dx = (x * c + z * s) * k, dz = (z * c - x * s) * k, e = m.palette[m.surf[a * 2]];
-        position[o * 3] = r[2] + dx; position[o * 3 + 1] = r[3] + y * k + dx * (r[7] ?? 0) + dz * (r[8] ?? 0); position[o * 3 + 2] = r[4] + dz;
-        normal[o * 4] = Math.round(nx * c + nz * s); normal[o * 4 + 1] = N[a * 3 + 1]; normal[o * 4 + 2] = Math.round(nz * c - nx * s);
-        iuv[o * 2] = m.uv[a * 2] * e[5] + e[3]; iuv[o * 2 + 1] = m.uv[a * 2 + 1] * e[6] + e[4];
-        isurf[o * 4] = e[0]; isurf[o * 4 + 1] = e[1]; isurf[o * 4 + 2] = e[2]; isurf[o * 4 + 3] = m.surf[a * 2 + 1];
-      }
-      itint.set(m.itint, v * 4);
-      for (let a = 0; a < m.index.length; a++) index[i + a] = m.index[a] + v;
-      v += m.vertexCount; i += m.index.length;
-    }
-    out.push({ name: material, material, vertexCount: nv, index, attributes: {
-      position: { data: position, size: 3, normalized: false }, normal: { data: normal, size: 4, normalized: true }, iuv: { data: iuv, size: 2, normalized: false },
-      itint: { data: itint, size: 4, normalized: true }, isurf: { data: isurf, size: 4, normalized: true },
-    } });
-  }
-  return out;
-}
-
 async function run(q: TileRequest): Promise<MeshData[]> {
-  if (q.type === "items") return items(q);
+  if (q.type === "items") return buildItems(q);
   if (q.type === "grass") return grass(q);
   if (q.type === "buildings") {
     const load = modules["../buildings/index.ts"];
@@ -320,10 +205,9 @@ scope.onmessage = async (e) => {
   try {
     let meshes = await run(q);
     // in squares: only those that are seen get drawn
-    if (q.type === "items") meshes = meshes.map((m) => splitPieces(m, 16));
-    else if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
-    // houses.ts keeps its own lists
-    if (q.type !== "grass" && q.type !== "buildings") meshes = meshes.map(pack);
+    if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
+    // houses.ts keeps its own lists, and items are packed already
+    if (q.type === "ground" || q.type === "sfm") meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();
     for (const m of meshes) {
       list.add(m.index.buffer);
