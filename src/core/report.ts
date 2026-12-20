@@ -10,6 +10,13 @@ interface Failure { log: string; near: string; flags: string }
 
 const failures: Failure[] = [];
 const page = Math.random().toString(36).slice(2, 10);
+/** Milliseconds for two million simple sums, the third time round: about 2 where the browser compiles what runs often, 20 and more where it doesn't (its just-in-time compiler switched off). */
+function sums(): number {
+  let t = 0, x = 0;
+  for (let k = 0; k < 3; k++) { const a = performance.now(); for (let i = 0; i < 2e6; i++) x = (x + i * 7) | 0; t = performance.now() - a; }
+  return x === 1 ? 0 : +t.toFixed(1);
+}
+
 let head: Record<string, unknown> | null = null, left = 60, wait = 0;
 
 function send(what: string, more: Record<string, unknown>): void {
@@ -33,7 +40,7 @@ const limits = (gl: WebGL2RenderingContext) => Object.fromEntries((["MAX_TEXTURE
 
 export function watchPrograms(engine: Engine, card: string): void {
   const gl = engine._gl as WebGL2RenderingContext, shader = gl.getShaderInfoLog.bind(gl), program = gl.getProgramInfoLog.bind(gl);
-  head = { card, browser: navigator.userAgent, cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, page: [innerWidth, innerHeight], ubo: engine.supportsUniformBuffers };
+  head = { card, browser: navigator.userAgent, cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, page: [innerWidth, innerHeight], ubo: engine.supportsUniformBuffers, wasm: typeof WebAssembly === "object", sums: sums() };
   gl.getShaderInfoLog = (s) => { const log = shader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) note(gl, log, gl.getShaderSource(s)); return log; };
   gl.getProgramInfoLog = (p) => { const log = program(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && (gl.getAttachedShaders(p) ?? []).every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))) note(gl, log, null); return log; };
 }
