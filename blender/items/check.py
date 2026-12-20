@@ -15,7 +15,7 @@ import sfm  # noqa: E402
 A = REPO / "public/assets/items"
 WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 2), "itint": (np.uint8, 4), "isurf": (np.uint8, 4)}
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
-             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior".split())
+             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high sidewalk_flat".split())
 bad = []
 
 
@@ -41,7 +41,7 @@ def main():
             kind, look, lod = nm.rsplit(".", 2)
             need((nm, mt) not in seen, "twice:", nm, mt)
             need(kind in cat, "not in the catalogue:", nm)
-            need(mt in ("item", "item_cut"), nm, "material", mt)
+            need(mt in ("item", "item_cut", "glow"), nm, "material", mt)
             for k, (t, s) in WANT.items():
                 need(k in m and m[k].dtype == t and m[k].shape[1] == s, nm, "attribute", k)
             p, i, q = m["position"], m["index"], m["isurf"]
@@ -54,7 +54,7 @@ def main():
             need((np.abs(np.linalg.norm(n, axis=1) - 1) < .05).all(), nm, "normals not of length 1")
             c = np.cross(p[i[:, 1]] - p[i[:, 0]], p[i[:, 2]] - p[i[:, 0]])
             d = (c * n[i].mean(1)).sum(1)
-            if mt == "item":  # winding as in the ground files: the cross product points inwards
+            if mt != "item_cut":  # winding as in the ground files: the cross product points inwards
                 w = np.linalg.norm(c, axis=1)
                 need((w * (d > 0)).sum() < .02 * w.sum(), nm, f"{(w * (d > 0)).sum() / w.sum():.0%} of the surface is wound the wrong way")
             seen[nm, mt] = (len(i), p.min(0), p.max(0))
@@ -65,16 +65,20 @@ def main():
             t = [0, 0]
             a, b = np.full(3, 9e9), np.full(3, -9e9)
             for lod in (0, 1):
-                g = [seen[x] for x in ((f"{k}.v{n}.l{lod}", "item"), (f"{k}.v{n}.l{lod}", "item_cut")) if x in seen]
+                g = [seen[x] for x in ((f"{k}.v{n}.l{lod}", m) for m in ("item", "item_cut", "glow")) if x in seen]
                 need(g, k, "look", n, "lod", lod, "missing")
                 t[lod] = sum(x[0] for x in g)
                 if lod == 0 and g:
                     a, b = np.min([x[1] for x in g], 0), np.max([x[2] for x in g], 0)
             lo, hi = np.minimum(lo, a), np.maximum(hi, b)
-            need(150 <= t[0] <= 7050, k, n, "LOD0 has", t[0], "triangles")
+            need((60 if "mount" in c or "sidewalk_flat" in c["places"] else 150) <= t[0] <= 8050, k, n, "LOD0 has", t[0], "triangles")
             need(t[1] <= max(320, t[0] * .36), k, n, "LOD1 has", t[1], "of", t[0], "triangles")
-            if not c.get("mounted"):
-                need(-.04 < a[1] < .005, k, n, f"stands at y = {a[1]:.3f}")
+            if "mount" in c:
+                need(-.2 < a[2] <= .03, k, n, f"is {a[2]:.3f} m away from its wall")
+                continue
+            need(-.04 < a[1] < .005, k, n, f"stands at y = {a[1]:.3f}")
+            if "sidewalk_flat" in c["places"]:
+                need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
         need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
         need(c["places"] and set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)

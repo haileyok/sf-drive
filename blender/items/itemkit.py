@@ -45,10 +45,11 @@ KINDS = {}
 TAU = 2 * math.pi
 
 
-def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000):
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, mount=None):
+    """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back, far=far, scale=scale, budget=budget)
+        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, mount=mount)
         return fn
     return reg
 
@@ -97,15 +98,15 @@ def vnoise3(P, size, seed=0, octaves=2):
 
 class Mat:
     """What a part is made of. tint = its average colour (sRGB hex or linear); wear, dirt 0..1; var = colour variation over the part;
-    label = name on the label sheet (uv 0..1 over it); cut = drawn two-sided with alpha test (single sheets)."""
+    label = name on the label sheet (uv 0..1 over it); glow = lit at night (a mesh of its own); cut = drawn two-sided with alpha test (single sheets)."""
 
-    def __init__(s, layer="plastic", tint=None, rough=None, metal=None, wear=.25, dirt=.3, var=.05, cut=None, scale=1.0, label=None, fade=0.0, dust=.25):
+    def __init__(s, layer="plastic", tint=None, rough=None, metal=None, wear=.25, dirt=.3, var=.05, cut=None, scale=1.0, label=None, fade=0.0, dust=.25, glow=False):
         s.layer, s.tint = layer, lin(tint if tint is not None else "#ffffff" if label else "#808080")
         s.label = label
         info = SURF["layers"][LAYER[layer]] if not label else None
         s.rough = rough if rough is not None else (info["rough"] if info else .6)
         s.metal = metal if metal is not None else (1.0 if layer in METALS else .55 if layer == "rust" else 0.0)
-        s.wear, s.dirt, s.var, s.scale, s.fade, s.dust = wear, dirt, var, scale, fade, dust
+        s.wear, s.dirt, s.var, s.scale, s.fade, s.dust, s.glow = wear, dirt, var, scale, fade, dust, glow
         s.cut = cut if cut is not None else (layer in SHEETS or bool(label and LABELS.get(label, {}).get("alpha")))
 
     def but(s, **kw):
@@ -200,7 +201,7 @@ class Look:
         s.ops, s.parts, s.touches, s.serial = [], [], [], 0
         s.cache = cache if cache is not None else {}
         s.centre = True
-        s.ground = True
+        s.ground, s.wall, s.flat = True, False, False  # flat: lies in the paving, keeps its height above it
 
     # -------------- random picks
     def pick(s, seq, p=None):
@@ -252,6 +253,29 @@ class Look:
         """hands, feet and rubbing wear the surface around p (or soil it)"""
         s.touches.append((s.place([p])[0], r, amount, dirt))
 
+    def letters(s, text, font, size, depth, mat, x=0, y=0, z=0, bev=0.0, width=None, detail=False, **kw):
+        """raised lettering in the x-y plane, readable from +z, centred on x, y; size = height of a capital, width = squeeze it to this"""
+        key = (text, font, s.lod)
+        if key not in s.cache:
+            c = bpy.data.curves.new("t", "FONT")
+            f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
+            c.font = bpy.data.fonts.load(str(f), check_existing=True)
+            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 3, .5, "BOTH"
+            o = bpy.data.objects.new("t", c)
+            bpy.context.scene.collection.objects.link(o)
+            me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+            V = np.empty(len(me.vertices) * 3, np.float32)
+            me.vertices.foreach_get("co", V)
+            s.cache[key] = V.reshape(-1, 3).astype(float), [list(p.vertices) for p in me.polygons]
+            bpy.data.objects.remove(o)
+        V, F = s.cache[key]
+        lo, hi = V.min(0), V.max(0)
+        k = size / (hi[1] - lo[1])
+        q = min(1.0, width / ((hi[0] - lo[0]) * k)) if width else 1.0
+        W = (V - (lo + hi) / 2) * [k * q, k, depth] + [x, y, z + depth / 2]
+        V2, F2 = _weld(W, F, 1e-6)
+        s.add(V2, F2, mat, detail=detail, sharp=35, **kw)
+
     # -------------- the one way in
     def add(s, V, F, mat, uv=None, sharp=42.0, detail=False, grain=None, rot=0.0, solid=True, tint=None):
         """V points, F faces (lists of indices or an (n, 3|4) array), uv per corner in metres (flat list in the order of the faces)"""
@@ -277,6 +301,8 @@ class Look:
         elif mat.label:
             a = label_uv(mat.label)
             uv = np.array(a[:2]) + uv * (np.array(a[2:]) - np.array(a[:2]))
+        if callable(tint):  # a colour (linear) for every point, from its place in the part's own frame
+            tint = np.asarray(tint(V), float)
         V = s.place(V)
         T, Tl = _triangulate(V, L, st, tot)
         if solid and not mat.cut:
@@ -309,6 +335,7 @@ class Look:
     def box(s, c, size, mat, bev=.002, div=None, inset=None, grain=None, taper=1.0, detail=False, rot=0.0, **kw):
         """bevelled box; div = cells per axis (for bending and stains), inset = distance of an extra line along every edge, where wear ends"""
         h = np.asarray(size, float) / 2
+        h = h + np.random.default_rng((s.seed, s.serial, 7)).uniform(-1, 1, 3) * np.minimum(.0002, h * .04)  # so that two boxes never share a face
         b = min(bev, *(h * .9)) if s.lod == 0 else 0.0
         div = div or (1, 1, 1)
         if s.lod:
@@ -847,7 +874,7 @@ class Look:
         parts = s.parts
         lo = np.min([p["V"][p["T"]].min((0, 1)) for p in parts], 0)
         hi = np.max([p["V"][p["T"]].max((0, 1)) for p in parts], 0)
-        shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2] if s.ground else 0.0]) if s.centre else np.zeros(3)
+        shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2] if s.ground and not s.flat else 0.0]) if s.centre else np.zeros(3)
         if s.centre is not True and s.centre:
             shift[:2] = -np.asarray(s.centre)[:2]
         for p in parts:
@@ -857,7 +884,7 @@ class Look:
         total = sum(len(p["T"]) for p in parts)
         if total > limit:
             _thin(parts, limit / total, 24 if s.lod else 60)
-        occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground)
+        occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
         out = {}
         for p, ao in zip(parts, occ):
             m, V, T = p["mat"], p["V"], p["T"]
@@ -870,7 +897,7 @@ class Look:
             vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
             sd = p["seed"] % 100003
             big, small = vnoise(V, .18, sd, 3), vnoise(V, .05, sd + 5, 2)
-            z = np.maximum(V[:, 2], 0) if s.ground else np.full(len(V), 1.0)
+            z = np.maximum(V[:, 2], 0) if s.ground and not s.flat else np.full(len(V), 1.0 if s.wall else .06)
             dirt = m.dirt * (.75 * np.exp(-z / .05) + .55 * (1 - ao) ** 1.5 + m.dust * np.clip(vn[:, 2], 0, 1) + .12) * (.45 + 1.1 * big)
             wear = m.wear * edge * np.clip(small * 1.9 - .35, 0, 1.2)
             if m.layer in SAME_INSIDE and not m.label:
@@ -893,10 +920,11 @@ class Look:
             a = np.column_stack([enc(col), ao])
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
             q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), m.metal), np.full(len(V), m.rough), (128 + sgn) / 255])
-            o = out.setdefault("item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
+            o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
             i = T.reshape(-1)
             o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
             n = nr.reshape(-1, 3)
+            n = np.where(np.linalg.norm(n, axis=1, keepdims=True) < .5, vn[i] + (np.linalg.norm(vn[i], axis=1, keepdims=True) < .5) * np.array([0, 0, 1.0]), n)
             o["normal"].append(np.column_stack([-n[:, 0], n[:, 2], -n[:, 1]]))
             o["uv"].append(p["uv"].reshape(-1, 2))
             o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[i])
@@ -1021,7 +1049,7 @@ def _edges(V, T):
     return v
 
 
-def _occlusion(parts, rays, seed, ground):
+def _occlusion(parts, rays, seed, ground, wall=False):
     V, T, o = [], [], 0
     for p in parts:
         V.append(p["V"])
@@ -1033,6 +1061,10 @@ def _occlusion(parts, rays, seed, ground):
     if ground:
         n = len(P)
         P += [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]
+        F += [(n, n + 1, n + 2, n + 3)]
+    if wall:
+        n = len(P)
+        P += [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])]
         F += [(n, n + 1, n + 2, n + 3)]
     tree = BVHTree.FromPolygons(P, F)
     nf = len(B)
@@ -1137,6 +1169,9 @@ def _thin(parts, ratio, small=60):
 def build(name, n, lod, cache):
     k = Look(name, n, lod, cache)
     d = KINDS[name]
+    if d["mount"]:
+        k.ground, k.wall, k.centre = False, True, (0, 0)
+    k.flat = "sidewalk_flat" in d["places"]
     d["fn"](k)
     out = k.finish(d["budget"] if lod == 0 else max(150, cache["tris"] * .24))
     if lod == 0:

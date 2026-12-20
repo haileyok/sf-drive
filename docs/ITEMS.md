@@ -22,18 +22,22 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   `underRough` (what shows where it is worn through), `dirt` (linear colour of what settles on it), `trans` (share of light let through; leaves).
 - `labels.webp`, `labels_1.webp` ... (at most 4, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
   `labels.json` says where each one is; only the builder needs it.
-- `lib/<pack>.sfm`: named `<kind>.v<n>.l<k>`. Each look and LOD is up to two meshes of the same name: material `item` (closed and solid, opaque,
+- `lib/<pack>.sfm`: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
-  Many looks have only one of the two. Origin on the ground in the middle, +z front, winding as in the ground files.
+  Things that shine at night have a third one, `glow` (lamp glass, bulbs, lit faces): by day it is drawn exactly like `item`, at night its colour is
+  added as light. Many looks have only one of them. Origin on the ground in the middle, +z front, winding as in the ground files.
   Attributes: `position` f32x3; `normal` i8n x4; `uv` f32x2 (metres on a surface; 0..1 on label sheets and on the layers `leaf`, `blade`, `rug`,
   whose `metres` is 1); `itint` u8n x4 (sRGB colour, a = ambient occlusion); `isurf` u8n x4 (layer, or 255 - n for label sheet n; metalness;
   roughness; condition). All three corners of a triangle have the same layer.
 - `isurf.a` is signed: 128 = clean, above = dirt lying on top, below = worn through to what is underneath.
 - `catalogue.json`: `{ "<kind>": { "pack", "looks", "size": [x,y,z], "min", "max", "lods": [average tris...], "places": {"<place>": weight},
-  "group": "<family>", "stack": bool, "lit": bool, "back": bool, "scale": [from, to] } }`. `back`: it leans on or hangs against a wall, so items_place puts
+  "group": "<family>", "stack": bool, "lit": bool, "back": bool, "scale": [from, to], "mount": [low, high]? } }`. `back`: it leans on or hangs against a wall, so items_place puts
   the plane z = `min[2]` on the wall. `min`, `max` and `size` cover all looks; every look is centred by itself.
+  `mount`: it is FIXED to a wall. The origin is the point on the wall surface (z = 0 is the wall, +z points to the street), not on the ground, and stands
+  `mount` metres above the pavement. Such kinds are not centred and `back` is always true. A mount with low = high reaches the pavement: keep that height.
+- Kinds of the place `sidewalk_flat` lie in the paving: under 12 mm thick, painted ones are a single sheet 2.5 mm above it.
 
-LOD0 200 to 6000 triangles by size, LOD1 about a fifth, and nothing beyond 90 m for things under half a metre.
+LOD0 200 to 6000 triangles by size (8000 for a few big or leafy ones), LOD1 about a fifth, and nothing beyond 90 m for things under half a metre.
 
 ### Shading
 The Cycles pictures (`blender/items/look.py`) are made from the exported files with exactly this; the game has to match it.
@@ -57,7 +61,7 @@ kinds there are.
 venv/bin/python -I blender/items/surfaces.py      venv/bin/python -I blender/items/labels.py        shared surfaces, label sheets
 venv/bin/python blender/items/build.py [kind ...]                                                   recipes -> lib and catalogue, CPU only
 venv/bin/python blender/items/check.py                                                              reads everything back
-tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- sheet out.png [kind ...]      pictures; also close, looks
+tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- sheet out.png [kind ...]      pictures; also wallsheet, close, looks
 ```
 Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `itemkit.py`; shared pieces: `itemparts.py`. Moving a label on its sheet
 changes uvs, so rebuild all kinds after labels.py.
@@ -66,6 +70,7 @@ changes uvs, so rebuild all kinds after labels.py.
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
 for pickup), `alley`, `construction`, `street_work`, `tree_bed`, `bus_stop`, `encampment` (few, and with respect), `park`, `playground`, `yard`,
 `driveway`, `roof`, `fire_escape`, `balcony`, `window_sill`, `loading_dock`, `parking_lot`, `waterfront`, `market`, `office_lobby`, `car_interior`.
+On walls: `wall_door` (beside a door, 1.2 to 1.9 m), `wall_low` (0 to 1.2 m), `wall_high` (2.4 to 9 m). In the paving: `sidewalk_flat`.
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
 

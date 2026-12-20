@@ -804,7 +804,7 @@ def flyer(c, i):
 
 @label("crate", 250, 110, 1.6, 4)
 def crate(c, i):
-    n, sub, bg, fg, a = [("SUNNY KNOLL", "NAVEL ORANGES", "#16407a", "#f7a823", "#f07a1a"), ("Rio Verde", "AVOCADOS · HASS 48", "#e9e0c4", "#2f5a2a", "#4e7a3a"), ("BLUE HERON", "PEARS · BARTLETT", "#c8342a", "#f6ecd2", "#c9d15a"),
+    n, sub, bg, fg, a = [("SUNNY KNOLL", "NAVEL ORANGES", "#16407a", "#f7a823", "#f07a1a"), ("Rio Verde", "AVOCADOS · HASS 48", "#e9e0c4", "#2f5a2a", "#4e7a3a"), ("BLUE HERON", "APPLES · GALA 80", "#23503f", "#f6ecd2", "#c8342a"),
                          ("Delta Belle", "TOMATOES · VINE RIPE", "#f1c53a", "#a8231a", "#c8342a")][i]
     c.rect(0, 0, c.w, c.h, bg)
     c.rect(4, 4, 242, 102, None, fg, 1.6)
@@ -856,7 +856,7 @@ def stick(c, i):
 
 @label("ink_stencil", 260, 70, 1.6, 3, alpha=True)
 def ink_stencil(c, i):
-    c.text(130, 35, ("DPW YARD 4", "R. MASON CONST.", "PROP. OF BLOCK 12")[i], "AlfaSlabOne" if i == 1 else "Anton", 44, (24, 24, 26, 255), "mm", 250)
+    c.text(130, 35, ("CITY YARD 4", "R. MASON CONST.", "PROP. OF BLOCK 12")[i], "AlfaSlabOne" if i == 1 else "Anton", 44, (24, 24, 26, 255), "mm", 250)
     for x in range(14, 260, 23):
         c.d.rectangle(c.p(x, 0, x + 1.3, 70), (0, 0, 0, 0))
     eaten(c, .33, 40, .14)
@@ -907,6 +907,25 @@ def leaf(c, i):
         full = Image.new("RGBA", (c.im.width, round(60 * 2.4 * SS)), (0, 0, 0, 0))
         full.paste(c.im, (0, (full.height - c.im.height) // 2))
         c.im = full
+
+
+@label("mirror", 300, 450, 1.5, 3)
+def mirror(c, i):
+    """silvered glass (metal 1, rough 0): bright where the silver is whole, brown and black where damp crept in from the rim"""
+    h, w = c.im.size[::-1]
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32) / c.k
+    e = np.minimum(np.minimum(x, c.w - x), np.minimum(y, c.h - y)) if i < 2 else 150 * (1 - np.hypot((x - c.w / 2) / (c.w / 2), (y - c.h / 2) / (c.h / 2)))
+    n, f, g = noise((h, w), 301 + i, 7), noise((h, w), 311 + i, 45), noise((h, w), 321 + i, 130)
+    low = np.clip(y / c.h, 0, 1) ** 2  # it stood in the wet
+    d = np.clip((n * .55 + f * .45) * 1.25 - .32 - e / (9 + 26 * low + 10 * n), 0, 1)
+    spots = np.clip((f * .5 + g * .5 - .80 + .13 * np.exp(-e / 40)) * 14, 0, 1)
+    k = np.clip(np.maximum(d * 4, spots), 0, 1)[..., None]
+    rim = np.exp(-((k - .5) / .3) ** 2)
+    rgb = np.array([.86, .88, .875]) * (1 - k) + np.array([.055, .045, .04]) * (1 + 1.2 * g[..., None]) * k
+    rgb = rgb * (1 - .45 * rim * np.array([.35, .6, 1.0]))
+    rgb = rgb * (1 - .10 * np.clip(noise((h, w), 331 + i, 3) * 2 - 1.1, 0, 1))[..., None]  # a wipe with a dirty cloth
+    c.im = Image.fromarray((np.clip(np.dstack([rgb, np.ones((h, w))]), 0, 1) * 255).astype(np.uint8), "RGBA")
+    c.d = ImageDraw.Draw(c.im)
 
 
 @label("rip", 180, 130, 2.0, 3, alpha=True)
@@ -1215,6 +1234,476 @@ def main():
         Image.fromarray(a, "RGBA").resize((2048, 2048), Image.LANCZOS).save(Path.home() / f"scratch-ref/sf-drive/work/items/labels_{s}.png")
     (OUT / "labels.json").write_text(json.dumps({"size": SIZE, "sheets": ns, "labels": info}, indent=0))
     print(len(info), "labels on", ns, "sheets, last row", top, "used", round(sum(a.shape[0] * a.shape[1] for a, _ in art.values()) / SIZE ** 2, 2))
+
+
+# ------------------------------------------------------------------ twigs from scanned leaves (ambientCG LeafSet..., CC0)
+PIECES = {}
+
+
+def pieces(n):
+    """the single leaves of a scanned sheet, in reading order"""
+    if n not in PIECES:
+        d = RAW / f"items/acg/LeafSet{n:03d}"
+        a, m = Image.open(next(d.glob("*_Color.png"))).convert("RGB"), Image.open(next(d.glob("*_Opacity.png"))).convert("L")
+        a.putalpha(m)
+        s = ndimage.binary_dilation(np.asarray(m.resize((512, 512))) > 90, iterations=2)
+        l, _ = ndimage.label(s)
+        o = [(y.start, x.start, y.stop, x.stop) for i, (y, x) in enumerate(ndimage.find_objects(l)) if (l[y, x] == i + 1).sum() > 500]
+        h = np.median([b[2] - b[0] for b in o])
+        o.sort(key=lambda b: (round((b[0] + b[2]) / 2 / (h * .9)), b[1]))
+        fx, fy = a.width / 512, a.height / 512
+        PIECES[n] = []
+        for b in o:
+            p = a.crop([int(v * f) for v, f in zip((b[1], b[0], b[3], b[2]), (fx, fy, fx, fy))])
+            PIECES[n].append(p.crop(p.getchannel("A").point(lambda v: 255 * (v > 60)).getbbox()))
+    return PIECES[n]
+
+
+def toned(p, k, tone=(1, 1, 1), grey=0.0):
+    a = np.asarray(p, np.float32).copy()
+    g = a[..., :3].mean(-1, keepdims=True)
+    a[..., :3] = np.clip((a[..., :3] * (1 - grey) + g * grey) * k * np.array(tone), 0, 255)
+    return Image.fromarray(a.astype(np.uint8), "RGBA")
+
+
+def whole(c, p, turn=0):
+    """one scanned piece fills the label"""
+    if turn:
+        p = p.rotate(turn, Image.BICUBIC, expand=True)
+    c.im = p.resize(c.im.size, Image.LANCZOS)
+
+
+def leafed(c, p, x, y, length, ang, k=1.0, tone=(1, 1, 1), grey=0.0, wide=1.0):
+    """lay an upright leaf (stalk at the bottom) with its stalk at x, y mm, pointing ang degrees clockwise from up, with a soft shadow below it"""
+    h = max(2, round(length * c.k))
+    q = toned(p.resize((max(2, round(p.width / p.height * h * wide)), h), Image.LANCZOS), k, tone, grey)
+    f = Image.new("RGBA", (2 * h + 2, 2 * h + 2), (0, 0, 0, 0))
+    f.paste(q, (h - q.width // 2, 1), q)
+    f = f.rotate(-ang, Image.BICUBIC)
+    sh = np.zeros((f.height, f.width, 4), np.uint8)
+    sh[..., 3] = ndimage.gaussian_filter(np.asarray(f.getchannel("A"), np.float32), c.k * .8) * .55
+    base = np.asarray(c.im.getchannel("A")).copy()
+    o = (round(x * c.k) - h - 1, round(y * c.k) - h - 1)
+    lay = Image.new("RGBA", c.im.size, (0, 0, 0, 0))
+    lay.paste(Image.fromarray(sh, "RGBA"), (o[0] + int(c.k * .8), o[1] + int(c.k * 1.2)))
+    s = np.asarray(lay).copy()
+    s[..., 3] = np.minimum(s[..., 3], base)  # shadows fall on leaves, not on air
+    c.im.alpha_composite(Image.fromarray(s, "RGBA"))
+    lay = Image.new("RGBA", c.im.size, (0, 0, 0, 0))
+    lay.paste(f, o)
+    c.im.alpha_composite(lay)
+    c.d = ImageDraw.Draw(c.im)
+
+
+def stalk(c, pts, w0, w1, col):
+    P = np.array(pts, float)
+    n = len(P)
+    for i in range(n - 1):
+        w = w0 + (w1 - w0) * i / max(1, n - 2)
+        c.d.line(c.p(*P[i], *P[i + 1]), fill=col, width=max(1, round(w * c.k)), joint="curve")
+
+
+@label("twig_box", 32, 66, 3, 4, alpha=True)
+def twig_box(c, i):
+    whole(c, toned(pieces(2)[(1, 2, 4, 5)[i]], .92))
+
+
+@label("twig_fir", 60, 130, 2.2, 3, alpha=True)
+def twig_fir(c, i):
+    whole(c, pieces(19)[i], -90)
+
+
+@label("ivyleaf", 60, 58, 2.4, 4, alpha=True)
+def ivyleaf(c, i):
+    whole(c, pieces(17)[(0, 2, 3, 5)[i]])
+
+
+@label("heart", 62, 100, 2.2, 3, alpha=True)
+def heart(c, i):
+    whole(c, pieces(23)[(1, 2, 4)[i]], 90)
+
+
+@label("laurel", 44, 100, 2.3, 3, alpha=True)
+def laurel(c, i):
+    whole(c, pieces(22)[(1, 2, 4)[i]])
+
+
+@label("willow", 20, 80, 2.4, 2, alpha=True)
+def willow(c, i):
+    whole(c, pieces(13)[(1, 3)[i]], 180)
+
+
+@label("serrate", 52, 100, 2.0, 2, alpha=True)
+def serrate(c, i):
+    whole(c, pieces(14)[(0, 4)[i]])
+
+
+@label("litter", 90, 40, 2.3, 4, alpha=True)
+def litter(c, i):
+    whole(c, toned(pieces(8)[(0, 2, 4, 5)[i]], .85))
+
+
+@label("twig_citrus", 150, 180, 1.9, 2, alpha=True)
+def twig_citrus(c, i):
+    r = c.r
+    x = lambda t: 75 + 16 * math.sin(t * 2.4 + i) * t
+    y = lambda t: 178 - 118 * t
+    stalk(c, [(x(t), y(t)) for t in np.linspace(0, 1, 12)], 3.2, 1.4, "#6f7a3c")
+    P = pieces(22)
+    n = 11
+    for j in range(n):
+        t = .08 + .9 * j / (n - 1)
+        a = (62 - 40 * t) * (1 if j % 2 else -1) + r.uniform(-14, 14) if j < n - 1 else r.uniform(-12, 12)
+        leafed(c, P[(1, 2, 4)[j % 3]], x(t), y(t), r.uniform(56, 72) * (1 - .2 * t), a, .72 + .34 * t, (.9, 1.0, .75), wide=1.12)
+
+
+@label("twig_olive", 90, 190, 1.9, 2, alpha=True)
+def twig_olive(c, i):
+    r = c.r
+    x = lambda t: 45 + (12 if i else -10) * math.sin(t * 3)
+    y = lambda t: 188 - 160 * t
+    stalk(c, [(x(t), y(t)) for t in np.linspace(0, 1, 12)], 2.2, .8, "#8a8672")
+    P = pieces(13)
+    for j in range(24):
+        t = .06 + .92 * (j // 2) / 11
+        a = (58 - 34 * t) * (1 if j % 2 else -1) + r.uniform(-12, 12)
+        leafed(c, P[(1, 3, 4)[j % 3]].rotate(180), x(t), y(t), r.uniform(33, 46) * (1 - .25 * t), a, r.uniform(.95, 1.35), (.95, 1.0, 1.25), .62, wide=.95)
+
+
+@label("twig_bamboo", 170, 190, 1.8, 2, alpha=True)
+def twig_bamboo(c, i):
+    r = c.r
+    P = pieces(13)
+    for s in range(3):  # three side twigs, each ends in a fan of drooping leaves
+        a0 = (-38, 4, 42)[s] + r.uniform(-6, 6)
+        L = (105, 125, 100)[s]
+        e = (85 + math.sin(math.radians(a0)) * L * .6, 186 - math.cos(math.radians(a0)) * L * .9)
+        stalk(c, [(85, 188), ((85 + e[0]) / 2 + 3, (188 + e[1]) / 2), e], 1.8, .8, "#93934a")
+        for j in range(7):
+            t = .35 + .65 * j / 6
+            q = (85 + (e[0] - 85) * t, 188 + (e[1] - 188) * t)
+            b = a0 + (1 if j % 2 else -1) * r.uniform(28, 78) * (1.15 - .5 * t) if j < 6 else a0 + r.uniform(-15, 15)
+            leafed(c, P[(1, 3, 1)[j % 3]].rotate(180), *q, r.uniform(52, 74), b, r.uniform(.8, 1.15), (1.0, 1.02, .8), .1, wide=.8)
+
+
+@label("fern", 130, 340, 1.6, 2, alpha=True)
+def fern(c, i):
+    r = c.r
+    P = pieces(13)
+    x = lambda t: 65 + 7 * math.sin(t * 2.5 + i * 2)
+    y = lambda t: 336 - 322 * t
+    n = 30
+    for j in range(n):
+        t = .1 + .88 * j / (n - 1)
+        L = 60 * math.sin(math.pi * min(1, (t * .93 + .07)) ** .72) ** .8 + 3
+        for s in (-1, 1):
+            leafed(c, P[(1, 3)[j % 2]].rotate(180), x(t), y(t), L * r.uniform(.92, 1.06), s * (74 - 26 * t) + r.uniform(-5, 5), r.uniform(.78, 1.05), (.85, 1.02, .7), .05, wide=.78 if L > 20 else 1.1)
+    stalk(c, [(x(t), y(t)) for t in np.linspace(0, .97, 16)], 2.2, .7, "#7d8a45")
+
+
+@label("lavender", 24, 150, 3, 2, alpha=True)
+def lavender(c, i):
+    r = c.r
+    stalk(c, [(12, 150), (12 + r.uniform(-1, 1), 90), (12, 30)], 1.1, .8, "#8c9c78")
+    for w in range(11 if i == 0 else 8):
+        y = (62 if w else 80) - 5.2 * w
+        n = 9 if w else 6
+        for j in range(n):
+            a = (j + .5) / n * 2 - 1 + r.uniform(-.08, .08)
+            x, k = 12 + a * 6.2 * (1 - .05 * w), .62 + .38 * (1 - abs(a)) + r.uniform(-.1, .1)
+            c.oval(x, y + r.uniform(-1, 1), 1.9, 2.9, tuple(int(v * k) for v in (104, 86, 158)))
+            if r.random() < .5:
+                c.oval(x + r.uniform(-1, 1), y - 1.6 + r.uniform(-1, 1), 1.5, 1.5, tuple(int(v * k) for v in (172, 146, 220)))
+
+
+# ------------------------------------------------------------------ bins
+BINS = [("LANDFILL", "#2b2c2e", ["wrappers + film", "broken toys", "diapers", "pet waste", "sad bagels"]), ("RECYCLING", "#1f5fa8", ["bottles + cans", "paper", "clean cardboard", "jars", "NO bags"]),
+        ("COMPOST", "#2f7a3a", ["food scraps", "soiled paper", "plants", "coffee filters", "NO glass"])]
+
+
+@label("cart", 300, 170, 1.7, 3)
+def cart(c, i):
+    """the lid's sticker: what goes in"""
+    n, col, t = BINS[i]
+    c.rect(0, 0, c.w, c.h, "#f0efe9")
+    c.rect(0, 0, c.w, 40, col)
+    c.text(12, 21, n, "ArchivoBlack", 27, "#f7f6f0", "lm")
+    c.text(288, 21, "bayhaul.example", "BarlowCondensed-Medium", 11, "#f7f6f0", "rm")
+    for j, w in enumerate(t):
+        x = 12 + j * 56.5
+        c.rect(x, 50, 50, 62, "#ffffff", col, 1.1, 4)
+        if i == 1 and j < 2 or i == 0 and j == 4:
+            c.rect(x + 18, 66, 14, 38, col, r=4), c.rect(x + 21.5, 56, 7, 12, col, r=2)
+        elif j == 1:
+            c.oval(x + 25, 84, 16, 16, col), c.oval(x + 25, 84, 7, 7, "#fff")
+        elif j == 2:
+            c.rect(x + 9, 66, 32, 34, col, r=2), c.line([(x + 9, 76), (x + 41, 76)], "#fff", 1.5)
+        elif j == 3:
+            c.poly([(x + 25, 56), (x + 42, 100), (x + 8, 100)], col)
+        else:
+            c.oval(x + 25, 80, 17, 12, col), c.rect(x + 23, 88, 4, 18, col)
+        c.text(x + 25, 121, w, "BarlowCondensed-Bold", 9.4, "#1b1b1b", "mm", 53)
+        if w.startswith("NO"):
+            c.line([(x + 6, 106), (x + 44, 56)], "#c8281e", 3)
+    c.text(12, 145, "SET OUT AFTER 6 PM · WHEELS TO THE KERB · LID CLOSED, PLEASE", "BarlowCondensed-Bold", 11, col, "lm")
+    c.text(12, 159, "Questions? 555-0148. Raccoons need not apply.", "BarlowCondensed-Medium", 9, "#444", "lm")
+    aged(c, .2, .4)
+
+
+@label("cartstamp", 260, 120, 1.5, 3, alpha=True)
+def cartstamp(c, i):
+    """hot stamped in white on the front"""
+    c.text(130, 32, BINS[i][0], "ArchivoBlack", 34, "#e9e8e2", "mm", 250)
+    c.text(130, 70, "BAYHAUL", "Righteous", 38, "#e9e8e2", "mm", 220)
+    c.text(130, 102, f"NO. {48211 + i * 9377}  ·  64 GAL", "ShareTechMono", 15, "#e9e8e2", "mm")
+    eaten(c, .3, 60)
+
+
+@label("addr", 200, 80, 1.3, 6, alpha=True)
+def addr(c, i):
+    """painted or written on a bin by its owner"""
+    t = ("1138", "742 B", "55", "1907 #3", "2216", "830")[i]
+    c.hand(100, 42, t, ("PermanentMarker", "CaveatBrush", "SedgwickAveDisplay", "PermanentMarker", "RockSalt", "CaveatBrush")[i], (64, 62, 72, 50, 44, 66)[i], "#ecebe4", c.r.uniform(-5, 5), fit=190, passes=2)
+    eaten(c, .26, 50)
+
+
+# ------------------------------------------------------------------ on walls
+@label("names", 60, 110, 3.2, 4)
+def names(c, i):
+    c.rect(0, 0, c.w, c.h, ("#e9e4d6", "#1d1e20", "#f2f0ea", "#c9c2b0")[i])
+    r = c.r
+    for j in range(5):
+        y = 4 + j * 21
+        c.rect(3, y, 54, 18, ("#fbfaf4", "#2b2d30", "#ffffff", "#f3efdf")[i], "#8a8578", .4, 1)
+        s = NAMES[(i * 3 + j) % len(NAMES)].replace("Dr. ", "")
+        if i == 1:
+            c.text(6, y + 9, f"{j + 1:02d}  {s.upper()}", "ShareTechMono", 5.4, "#dfe6ea", "lm", 48)
+        elif j % 2 == 0:
+            c.hand(30, y + 9, s, "Kalam-Bold", 8.5, "#1c2f8a", r.uniform(-2, 2), fit=50)
+        else:
+            c.text(30, y + 9, s, "CourierPrime-Bold", 6.4, "#26241f", "mm", 50)
+    aged(c, .2, .15)
+
+
+@label("wsign", 300, 220, 1.7, 8)
+def wsign(c, i):
+    """enamelled and screen-printed metal signs"""
+    bg, fg = [("#f3f2ec", "#c4201a"), ("#f3f2ec", "#c4201a"), ("#c4201a", "#f7f5ee"), ("#f3c81f", "#141414"), ("#f3f2ec", "#1b4d8a"), ("#f3f2ec", "#1f6a3a"), ("#1b1c1e", "#f0eee6"), ("#f3f2ec", "#141414")][i]
+    c.rect(0, 0, c.w, c.h, bg)
+    c.rect(6, 6, 288, 208, None, fg, 2.4, 9)
+    t = [[("NO PARKING", 52), ("DRIVEWAY IN USE", 26), ("24 HOURS · YES, NOW TOO", 15)], [("TOW-AWAY", 54), ("NO STOPPING ANY TIME", 24), ("555-0133 · CASH ONLY", 16)], [("DO NOT", 50), ("BLOCK GARAGE", 40), ("not even for a minute", 20)],
+         [("CAUTION", 54), ("LOW PIPE", 40), ("ask Dennis", 18)], [("SMILE", 60), ("CAMERAS ON SITE", 28), ("(they are lonely)", 18)], [("PLEASE", 34), ("CLEAN UP AFTER", 32), ("YOUR DOG", 50)],
+         [("DELIVERIES", 44), ("RING TWICE, WAIT ONCE", 22), ("REAR ENTRANCE", 24)], [("NO SOLICITING", 36), ("NO FLYERS", 36), ("menus negotiable", 20)]][i]
+    f = ("Anton", "BebasNeue", "AlfaSlabOne", "ArchivoBlack", "Staatliches", "Oswald", "BarlowCondensed-Bold", "Anton")[i]
+    y = 0
+    H = sum(s for _, s in t) * 1.25
+    y = 110 - H / 2
+    for w, s in t:
+        y += s * .62
+        c.text(150, y, w, f if s > 21 else "BarlowCondensed-Bold", s, fg, "mm", 264)
+        y += s * .63
+    for x in (14, 286):
+        c.oval(x, 110, 2.6, 2.6, "#77746c")
+    aged(c, .22, .35)
+
+
+@label("alarm", 220, 190, 1.7, 3)
+def alarm(c, i):
+    n, s, bg, fg = [("HEDGEHOG", "ALARM CO.", "#e9e7df", "#1f4f9a"), ("NIGHTJAR", "SECURITY", "#1c4e8c", "#f5d33a"), ("SENTINEL & DAUGHTER", "SINCE 1961", "#a8231f", "#f3ead2")][i]
+    c.rect(0, 0, c.w, c.h, bg)
+    if i == 0:
+        c.oval(110, 66, 40, 28, fg)
+        for q in range(9):
+            a = math.pi * (1.05 + q * .11)
+            c.poly([(110 + 36 * math.cos(a - .08), 66 + 24 * math.sin(a - .08)), (110 + 56 * math.cos(a), 66 + 42 * math.sin(a)), (110 + 36 * math.cos(a + .08), 66 + 24 * math.sin(a + .08))], fg)
+        c.oval(82, 66, 3.5, 3.5, bg)
+    elif i == 1:
+        c.poly([(110, 18), (160, 36), (150, 90), (110, 112), (70, 90), (60, 36)], fg)
+        c.text(110, 62, "N", "AbrilFatface", 62, bg, "mm")
+    else:
+        c.oval(110, 62, 42, 42, None, fg, 4)
+        c.text(110, 62, "S&D", "DMSerifDisplay", 32, fg, "mm")
+    c.text(110, 134, n, ("ArchivoBlack", "Righteous", "Oswald")[i], 26, fg, "mm", 204)
+    c.text(110, 164, s, "BarlowCondensed-Bold", 18, fg, "mm")
+    aged(c, .28, .3, 0, .4)
+
+
+@label("dial", 90, 90, 3, 3)
+def dial(c, i):
+    """meter faces"""
+    c.rect(0, 0, c.w, c.h, ("#e4e3dc", "#d8d9d6", "#efece2")[i])
+    if i == 0:  # a digital one
+        c.rect(18, 20, 54, 22, "#9aa38c", "#33352f", .8, 1)
+        c.text(45, 31.5, "048213", "ShareTechMono", 17, "#20241c", "mm")
+    else:  # four clock dials
+        for q in range(4 if i == 1 else 5):
+            x = 45 + (q - (1.5 if i == 1 else 2)) * (18 if i == 1 else 15)
+            c.oval(x, 32, 7.6, 7.6, "#fbfaf5", "#33352f", .5)
+            for a in range(10):
+                t = a / 10 * 6.283
+                c.line([(x + 6 * math.sin(t), 32 - 6 * math.cos(t)), (x + 7.4 * math.sin(t), 32 - 7.4 * math.cos(t))], "#222", .4)
+            t = c.r.uniform(0, 6.28)
+            c.line([(x, 32), (x + 5.4 * math.sin(t), 32 - 5.4 * math.cos(t))], "#111", .8)
+    c.text(45, 50, "KILOWATT HOURS" if i < 2 else "CUBIC FEET", "BarlowCondensed-Bold", 5.6, "#222", "mm")
+    c.text(45, 58, ("TIDEWATER GAS & POWER", "TIDEWATER GAS & POWER", "HALYARD METER WORKS")[i], "BarlowCondensed-Medium", 4.6, "#222", "mm")
+    c.bars(22, 64, 46, 9, "#1a1a1a", 60)
+    c.text(45, 78, f"CL200 240V 3W  {c.r.integers(1e8, 9e8)}", "IBMPlexMono-Medium", 3.4, "#222", "mm")
+    aged(c, .12, .08)
+
+
+@label("fdc", 200, 200, 1.6, 3)
+def fdc(c, i):
+    c.rect(0, 0, c.w, c.h, ("#b3231d", "#b08a4a", "#b3231d")[i])
+    fg = ("#f4f1e8", "#2a1d0e", "#f4f1e8")[i]
+    c.oval(100, 100, 93, 93, None, fg, 3)
+    for j, (w, s) in enumerate([(("AUTO", 34), ("SPRINKLER", 28), ("DEPT. CONN.", 16)), (("STAND", 36), ("PIPE", 36), ("FLOORS 1-4", 14)), (("FIRE", 40), ("ALARM", 34), ("WHEN BELL RINGS CALL 911", 11))][i]):
+        c.text(100, (58, 100, 138)[j], w, "Oswald" if i != 1 else "Rye", s, fg, "mm", 160)
+    aged(c, .3, .4)
+
+
+@label("maker", 160, 60, 2, 6)
+def maker(c, i):
+    """rating plates and makers' badges"""
+    n, bg, fg = [("NORTHWIND", "#c9cbca", "#1c4f7a"), ("Polarbear", "#e9e7e0", "#b3231d"), ("GULLWING HVAC", "#1f2a36", "#e9e7e0"), ("ACME-ISH AIR", "#c9cbca", "#1b1b1b"), ("Saturnine", "#b9bcbb", "#22384f"), ("HALYARD", "#2a2b2d", "#d6b25a")][i]
+    c.rect(0, 0, c.w, c.h, bg)
+    c.text(8, 18, n, ("ArchivoBlack", "Lobster", "Oswald", "Staatliches", "Righteous", "Limelight")[i], 22, fg, "lm", 144)
+    c.line([(8, 33), (152, 33)], fg, .8)
+    c.paras(8, 38, 100, 4, 1.8, 4.2, fg)
+    c.bars(116, 38, 36, 14, fg, 40)
+    aged(c, .2, .3)
+
+
+@label("flag", 900, 580, .62, 5)
+def flag(c, i):
+    if i == 0:  # pride
+        for j, k in enumerate(("#d3222a", "#ee7a1c", "#f4d21f", "#1f8a3c", "#224fa6", "#6e2a86")):
+            c.rect(0, j * 580 / 6, 900, 580 / 6 + 1, k)
+    elif i == 1:  # the neighbourhood team
+        c.rect(0, 0, 900, 580, "#e8641b")
+        c.text(450, 210, "GO", "Shrikhand", 170, "#f6efe0", "mm")
+        c.text(450, 400, "FOGHORNS", "ArchivoBlack", 130, "#1a1a1c", "mm", 820)
+    elif i == 2:  # nautical
+        c.rect(0, 0, 900, 580, "#f1eee4")
+        for x, y in ((0, 0), (450, 290)):
+            c.rect(x, y, 450, 290, "#1f4f8f")
+    elif i == 3:  # open
+        c.rect(0, 0, 900, 580, "#1f5fa8")
+        c.rect(0, 0, 900, 90, "#d3222a"), c.rect(0, 490, 900, 90, "#d3222a")
+        c.text(450, 290, "OPEN", "AlfaSlabOne", 270, "#f6f3ea", "mm", 800)
+    else:  # poppies
+        c.rect(0, 0, 900, 580, "#dfe6d8")
+        for q in range(7):
+            x, y = 120 + q * 112, 190 + (q % 3) * 90
+            c.line([(x, y), (x + 14, 580)], "#4e7a3a", 10)
+            for a in range(4):
+                c.oval(x + 34 * math.cos(a * 1.57 + .7), y + 30 * math.sin(a * 1.57 + .7), 44, 40, "#ee7d1a")
+            c.oval(x, y, 14, 14, "#7a3a10")
+    aged(c, .15, .05, 3)
+
+
+@label("plaque", 300, 220, 1.7, 2)
+def plaque(c, i):
+    """cast bronze: raised letters rubbed bright on a dark ground"""
+    c.rect(0, 0, c.w, c.h, "#4a3a26")
+    c.rect(7, 7, 286, 206, None, "#b08d55", 3, 3)
+    t = [("THE FENNEL HOUSE", 25), ("BUILT 1894", 20), ("Survived the fire of 1906", 14), ("and three remodels", 14), ("MISSION HERITAGE SOCIETY", 11)] if i == 0 else [("ON THIS SITE", 21), ("IN 1897", 26), ("NOTHING HAPPENED", 27), ("but the fog was", 15), ("exceptional", 15)]
+    for j, (w, s) in enumerate(t):
+        c.text(150, 42 + j * 35, w, "DMSerifDisplay" if s > 15 else "PlayfairDisplay", s, "#c9a468", "mm", 268)
+    aged(c, .35, .3)
+
+
+@label("solar", 990, 1650, .62)
+def solar(c, i):
+    """half-cut cells in glass, busbars, white seams"""
+    c.rect(0, 0, c.w, c.h, "#0e1420")
+    r = c.r
+    for a in range(6):
+        for b in range(20):
+            x, y = 14 + a * 161.5, 16 + b * 80 + (14 if b > 9 else 0)
+            k = r.uniform(.85, 1.15)
+            c.rect(x, y, 157, 76, tuple(int(v * k) for v in (17, 27, 50)))
+            for q in (.2, .4, .6, .8):
+                c.line([(x + 157 * q, y), (x + 157 * q, y + 76)], "#5f6a78", 1.0)
+    aged(c, .1, .02)
+
+
+@label("receipt", 72, 150, 2.3, 2)
+def receipt(c, i):
+    c.rect(0, 0, c.w, c.h, "#f6f5f0")
+    c.text(36, 12, ("SPROUT & SONS", "FENNEL ST MARKET")[i], "BarlowCondensed-Bold", 9.5, "#222", "mm", 64)
+    c.text(36, 20, "555-0172 · est. a while ago", "BarlowCondensed-Medium", 4.6, "#222", "mm")
+    t = [("SOURDOUGH", 7.5), ("LEEKS 3", 4.2), ("OAT MILK", 5.99), ("LEMONS 6", 3), ("KALE (SORRY)", 3.49), ("RED WINE", 13), ("CHOCOLATE", 4.5)] if i == 0 else [("TOMATOES", 6.1), ("BASIL", 2.99), ("SPAGHETTI", 2.49), ("PARMESAN", 11.8), ("GARLIC", 1), ("ICE CREAM", 7.99)]
+    for j, (a, b) in enumerate(t):
+        c.text(6, 31 + j * 8, a, "IBMPlexMono-Medium", 5.2, "#333", "lm"), c.text(66, 31 + j * 8, f"{b:.2f}", "IBMPlexMono-Medium", 5.2, "#333", "rm")
+    y = 34 + len(t) * 8
+    c.line([(6, y), (66, y)], "#333", .4)
+    c.text(6, y + 7, "TOTAL", "IBMPlexMono-Medium", 7, "#222", "lm"), c.text(66, y + 7, f"{sum(b for _, b in t):.2f}", "IBMPlexMono-Medium", 7, "#222", "rm")
+    c.text(36, y + 18, "THANK YOU, COME BACK", "IBMPlexMono-Medium", 4.4, "#333", "mm")
+    c.bars(14, y + 24, 44, 14, "#222", 60)
+    aged(c, .06, .04, 2)
+
+
+@label("menu", 210, 300, 1.9, 3)
+def menu(c, i):
+    n, sub, f, bg, fg = [("Fig & Anchor", "SUPPER · WED-SUN", "PlayfairDisplay", "#f4efe2", "#2a241d"), ("NOODLE DEPT.", "hand pulled, lightly judged", "Righteous", "#fbf7ec", "#a8281e"), ("Osteria Pigeon", "cucina, more or less", "Lobster", "#f6f2e8", "#23443a")][i]
+    c.rect(0, 0, c.w, c.h, bg)
+    c.rect(8, 8, 194, 284, None, fg, .8)
+    c.text(105, 34, n, f, 24, fg, "mm", 176)
+    c.text(105, 52, sub, "BarlowCondensed-Medium", 8, fg, "mm")
+    t = [[("Burnt leeks, romesco", 14), ("Dungeness on toast", 21), ("Chicories, anchovy, egg", 16), ("Half a chicken, all the lemon", 29), ("Halibut, brown butter", 34), ("Beans that took two days", 18), ("Olive oil cake", 11)],
+         [("Cumin lamb biang", 17), ("Dan dan, very", 15), ("Tomato egg", 13), ("Cold sesame", 12), ("Smashed cucumber", 8), ("Chili wontons", 12), ("Extra noodle", 3)],
+         [("Focaccia", 6), ("Cacio e pepe", 19), ("Ragu della nonna (not ours)", 23), ("Rapini", 11), ("Branzino", 32), ("Tiramisu", 12), ("Amaro, any", 10)]][i]
+    for j, (a, b) in enumerate(t):
+        y = 76 + j * 27
+        c.text(20, y, a, "PlayfairDisplay" if i != 1 else "Oswald", 10.5, fg, "lm", 150)
+        c.text(190, y, str(b), "PlayfairDisplay" if i != 1 else "Oswald", 10.5, fg, "rm")
+        c.text(20, y + 10, "with " + ("herbs", "vinegar", "breadcrumbs", "salt, mostly", "a small salad", "chili crisp", "whatever is ripe")[(j + i * 2) % 7], "BarlowCondensed-Medium", 6.4, "#6a6258", "lm")
+    c.text(105, 272, "a 5% fee keeps the lights on", "BarlowCondensed-Medium", 6, "#6a6258", "mm")
+    aged(c, .1, .05)
+
+
+# ------------------------------------------------------------------ on the pavement
+@label("spray", 620, 420, .8, 5, alpha=True)
+def spray(c, i):
+    """marks of the utility locators"""
+    col, t = [("#1c62c4", "W"), ("#cf2a24", "E"), ("#e46a17", "COMM"), ("#e2b714", "GAS"), ("#e9e7df", "OK")][i]
+    r = c.r
+    im = Image.new("L", c.im.size, 0)
+    d, k = ImageDraw.Draw(im), c.k
+
+    def ln(P, w=15):
+        P = [(x * k + r.normal(0, 1.5 * k), y * k + r.normal(0, 1.5 * k)) for x, y in P]
+        d.line(P, 255, int(w * k), joint="curve")
+        for p in (P[0], P[-1]):
+            d.ellipse((p[0] - w * k / 2, p[1] - w * k / 2, p[0] + w * k / 2, p[1] + w * k / 2), fill=255)
+    if i == 4:
+        ln([(120, 330), (300, 330), (300, 130), (120, 130), (120, 330)]), ln([(120, 330), (300, 130)])
+    else:
+        ln([(30, 330 - i * 8), (590, 320)])
+        ln([(530, 285), (592, 320), (530, 358)]) if i % 2 == 0 else (ln([(30, 290), (30, 372)]), ln([(590, 282), (590, 364)]))
+    f = font("PermanentMarker", 170 * k)
+    b = d.textbbox((0, 0), t, font=f)
+    z = min(1, 420 * k / (b[2] - b[0]))
+    f = font("PermanentMarker", 170 * k * z)
+    d.text(((420 if i == 4 else 300) * k, 160 * k), t, 255, font=f, anchor="mm")
+    m = ndimage.gaussian_filter(np.asarray(im, np.float32) / 255, 3.2 * k)
+    h, w = m.shape
+    n = noise((h, w), 700 + i, 150) * .6 + noise((h, w), 720 + i, 30) * .4
+    a = np.clip((m * 1.5 - .3 - n * .75) * 6, 0, 1)
+    rgb = np.array(Image.new("RGB", (1, 1), col).getpixel((0, 0)), np.float32) * (.85 + .3 * n[..., None])
+    c.im = Image.fromarray(np.clip(np.dstack([rgb, a * 255]), 0, 255).astype(np.uint8), "RGBA")
+
+
+@label("cstamp", 420, 150, 1.4, 3, alpha=True)
+def cstamp(c, i):
+    """a paving contractor's stamp: grooves full of dirt"""
+    a, b = [("L. VANZETTI & SONS", "1926"), ("BAY PAVING CO.", "MAKERS · 1938"), ("FOLEY BROS", "CEMENT WORK 1911")][i]
+    k = (58, 52, 45, 255)
+    if i != 1:
+        c.oval(210, 75, 200, 68, None, k, 4) if i == 0 else c.rect(8, 8, 404, 134, None, k, 4)
+    c.text(210, 56, a, ("Oswald", "BarlowCondensed-Bold", "Rye")[i], 38, k, "mm", 330)
+    c.text(210, 104, b, "BarlowCondensed-Bold", 28, k, "mm", 300)
+    eaten(c, .32, 50)
 
 
 if __name__ == "__main__":

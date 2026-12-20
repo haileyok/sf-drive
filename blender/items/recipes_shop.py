@@ -359,7 +359,7 @@ def flower_buckets(k):
         k.decal(f"price_{k.each([2, 6, 7, 0])}", (0, 0, 0), (0, -1, 0), w=.12, flat=True, curl=.004)
 
 
-@kind("produce_crate", 4, {"sidewalk_shop": 3, "grocery": 8, "market": 6, "alley": 2}, "food")
+@kind("produce_crate", 4, {"sidewalk_shop": 3, "grocery": 8, "market": 6, "alley": 2}, "food", budget=7500)
 def produce_crate(k):
     W, D, H = .5, .34, .17
     if k.n != 3:
@@ -374,11 +374,11 @@ def produce_crate(k):
             k.box((s * (W / 2 - .006), 0, H / 2), (.009, D - .024, H), w, .0015, grain=1)
         for i in range(5):
             k.box((0, (i - 2) * .064, .006), (W - .02, .054, .005), w, 0, grain=0)
-        k.decal(f"crate_{k.n}", (0, -D / 2 - .003, .125), (0, -1, 0), w=.14, h=.062, rough=.8)
+        k.decal(f"crate_{k.each([0, 2, 1])}", (-W * .2, -D / 2 - .003, .125), (0, -1, 0), w=.14, h=.062, rough=.8)
         for x in (-W / 2 + .02, W / 2 - .02):
             for z in (.03, .06, .11, .14):
                 screw(k, (x, -D / 2 - .0025, z), (0, -1, 0), .0025)
-        col, r, sq, rough = k.each([("#e07a14", .037, .95, .45), ("#b3202a", .038, .92, .22), ("#3f4a22", .034, 1.35, .6)])
+        col, r, sq, rough = k.each([("#e07a14", .037, .95, .45), ("#a3161c", .038, .92, .36), ("#3f4a22", .034, 1.35, .6)])
         zs = .055 if k.n != 1 else .06
         rng = k.r
         n = 0
@@ -399,9 +399,22 @@ def produce_crate(k):
                         t = np.linspace(-math.pi / 2, math.pi / 2, 8)
                         p = [(q * math.cos(a) * (1 - (.1 * math.sin(a) if k.n != 0 else 0)), q * sq * math.sin(a) * (1 - .16 * math.exp(-((a - math.pi / 2) / .3) ** 2) - .06 * math.exp(-((a + math.pi / 2) / .25) ** 2))) for a in t]
                         p[0], p[-1] = (0, p[0][1]), (0, p[-1][1])
-                        k.lathe(p, Mat("ceramic", c, rough, wear=0, dirt=.05, var=.12, dust=0), 11, least=6, sharp=90)
+                        blush, sd = k.u(0, TAU), int(rng.integers(9999))
+
+                        def skin(P, c=c, a0=blush, sd=sd, q=q):
+                            a, z = np.arctan2(P[:, 1], P[:, 0]), P[:, 2] / (q * sq)
+                            if k.n == 1:  # the side that hung in the shade stayed yellow, and round the stalk
+                                f = np.clip(.62 * np.cos(a - a0) + .5 * z ** 6 * (z > 0) - .1 + .9 * (vnoise(np.column_stack([np.cos(a), np.sin(a), z * .15]), .22, sd, 2) - .5), 0, 1)
+                                return c * (1 - f[:, None]) + np.array([.50, .32, .06]) * f[:, None]
+                            f = np.clip((z - .75) / .25, 0, 1) if k.n == 0 else .8 * vnoise(P, .012, sd, 1)
+                            return c * (1 + .25 * (vnoise(P, .02, sd, 2) - .5))[:, None] * (1 - .35 * f[:, None])
+                        k.lathe(p, Mat("ceramic", c, rough, wear=0, dirt=.05, var=.12, dust=0), 11, least=6, sharp=90, tint=skin)
+                        if k.n == 1 and lay:
+                            k.tube([(0, 0, q * sq * .72), (.002, .001, q * sq * 1.02), (.006, .002, q * sq * 1.22)], [.0014, .0012, .0018], Mat("wood", "#4a3420", .9), 4, detail=True)
+                        elif k.n == 0 and lay:
+                            k.tube([(0, 0, q * sq * .78), (0, 0, q * sq * .9)], .003, Mat("wood", "#5a6a30", .9), 5, detail=True)
                     n += 1
-        with k.at(W * .22, -D / 2 - .004, .19, rx=-6):
+        with k.at(W * .27, -D / 2 - .004, .19, rx=-6):
             k.decal(f"price_{k.each([1, 5, 3])}", (0, 0, 0), (0, -1, 0), w=.12, flat=True)
     else:  # waxed box, empty but for leaves
         m = Mat("cardboard", "#c2b394", .6, wear=.5, dirt=.5)
@@ -454,11 +467,11 @@ def hand_truck(k):
 
 @kind("sandbag", 3, {"construction": 4, "street_work": 6, "sidewalk_shop": 1}, "roadwork", stack=False)
 def sandbag(k):
-    m = Mat("canvas", k.each(["#b9a684", "#c8701f", "#8f8a78"]), .95, wear=.3, dirt=.9, var=.12, scale=1.5)
+    m = Mat("canvas", k.each(["#b9a684", "#c8701f", "#8f8a78"]), .92, wear=0, dirt=.8, var=.2, scale=1.3)
 
     def sack(x, y, z, rz, sd, l=.52, w=.3, h=.13):
         with k.at(x, y, z, rz=rz):
-            with k.warp(lambda P: P + vnoise3(P, .11, sd, 3) * [.03, .03, .045] * np.clip(P[:, 2:3] / .05, 0, 1)):
+            with k.warp(lambda P: P + (vnoise3(P, .11, sd, 3) * [.03, .03, .04] - np.array([0, 0, .016]) * ((1 - np.abs(vnoise(P * [.5, 1, 1] + 4, .06, sd + 3, 2) * 2 - 1)) ** 5)[:, None]) * np.clip(P[:, 2:3] / .05, 0, 1)):
                 def f(P):
                     q = np.abs(P[:, 0]) / l * 2
                     Q = P.copy()
@@ -468,7 +481,7 @@ def sandbag(k):
                     Q[:, 2] *= 1 + .3 * g * np.sin(P[:, 1] / w * 34 + sd) * (P[:, 2] > h * .5)
                     return Q
                 with k.warp(f):
-                    k.pillow((0, 0, h / 2), (l, w, h), m, h * .47, (14, 14, 1), puff=.012)
+                    k.pillow((0, 0, h / 2), (l, w, h), m, h * .47, (22, 16, 1), puff=.012)
                 # the tied end
                 k.grid(lambda u, v: (l / 2 - .025 + v * .085, (u - .5) * (.16 + .1 * v) * (1 - .5 * np.sin(v * 3)), .05 + .03 * np.sin(u * 9 + sd) * v - .02 * v), 10, 4, m, thick=.005)
                 k.tube([(l / 2 - .0, .05 * math.cos(a), .052 + .03 * math.sin(a)) for a in np.linspace(0, TAU, 10)], .004, Mat("canvas", "#d9d3c2"), 5, detail=True)
@@ -849,7 +862,7 @@ def grocery_bag(k):
                     k.box((0, s * (d / 2 - .002), h - .035), (.15, .002, .045), m, 0, detail=True)
                 k.box((0, 0, .002), (w, d, .003), m, 0)
             if j == 0:
-                k.decal(f"slip_{k.n % 3}", (.05, -d / 2 - .02, h - .06), (0, -1, 0), w=.07, h=.11, rot=k.u(-8, 8), reach=.06, rough=.9)
+                k.decal(f"receipt_{k.n % 2}", (.05, -d / 2 - .02, h - .06), (0, -1, 0), w=.066, h=.125, rot=k.u(-8, 8), reach=.06, rough=.9)
             top = h - .06
             if (k.n + j) % 2 == 0:  # bread and leaves
                 P = spline([(-.05, .02, .12), (-.07, .015, h), (-.1, .01, h + .17)], 4)

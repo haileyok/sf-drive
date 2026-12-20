@@ -219,6 +219,53 @@ def card(k, label, p, n, w, up=(0, 0, 1), cup=.2, tint="#ffffff", stalk=False, n
     k.grid(fn, n_, n_, Mat(label=label, rough=rough, wear=0, dirt=.05, var=.06, dust=0, cut=True), tint=tint)
 
 
+def sprig(k, label, p, d, L, up=None, droop=.2, fold=.2, tint="#ffffff", nv=3, rough=.55, wide=1.0):
+    """a scanned twig or leaf: from its stalk at p along d, L long, hanging a little; the face looks towards `up`"""
+    d = np.asarray(d, float) / np.linalg.norm(d)
+    n = np.asarray((0, 0, 1) if up is None else up, float)
+    s = np.cross(d, n)
+    if np.linalg.norm(s) < .15:
+        s = np.cross(d, (.6, .8, .1))
+    s /= np.linalg.norm(s)
+    n = np.cross(s, d)
+    m = LABELS[label]["m"]
+    w = L * m[0] / m[1] * wide
+    p = np.asarray(p, float)
+
+    def fn(u, v):
+        return p + (v * L)[:, None] * d + ((u - .5) * w)[:, None] * s + (np.abs(u - .5) * w * fold)[:, None] * n - np.outer(droop * L * v ** 2, (0, 0, 1))
+    k.grid(fn, 2, nv, Mat(label=label, rough=rough, wear=0, dirt=.05, var=.05, dust=0, cut=True), tint=lin(tint))
+
+
+def bush(k, c, r, labels, n, L, shape=(1, 1, 1), tint="#ffffff", low=-.35, start=.55, droop=.2, lift=.35, core="#1b2412", spread=.35, shade=.5, rough=.55, wide=1.0, nv=3):
+    """twigs that point outwards from the skin of an ellipsoid with half axes r * shape; low = where it ends below (-1 = a whole ball)"""
+    c, sh, t0 = np.asarray(c, float), np.asarray(shape, float) * r, lin(tint)
+    if core:
+        sd = int(k.r.integers(9999))
+        k.grid(lambda u, v: c + (np.column_stack([np.cos(u * TAU) * np.sin(v * math.pi), np.sin(u * TAU) * np.sin(v * math.pi), np.cos(v * math.pi)]) * np.array([1, 1, 1 if low < -.9 else .8]) * sh * start * (.86 if start > .7 else 1.0))
+               * (.85 + .4 * vnoise(np.column_stack([np.cos(u * TAU), np.sin(u * TAU), v * 3]), .4, sd))[:, None], 12, 7, Mat("soil", core, dirt=0, wear=0, cut=False), solid=True, closed_u=True)
+    n, L = (n, L) if k.lod == 0 else (max(6, int(n * (.26 if nv > 1 else .11))), L * (1.55 if nv > 1 else 2.1))
+    for i in range(n):
+        z = 1 - (1 - low) * (i + .5) / n
+        a = i * 2.39996 + k.u(-.4, .4)
+        q = math.sqrt(max(0, 1 - z * z))
+        d = np.array([math.cos(a) * q, math.sin(a) * q, z])
+        e = d + [0, 0, lift] + k.r.normal(0, spread, 3)
+        f = k.u(start, .95)
+        lab = labels[int(k.r.integers(len(labels)))] if not isinstance(labels, str) else labels
+        sprig(k, lab, c + d * sh * f - e / np.linalg.norm(e) * L * .25, e, L * k.u(.75, 1.15), d + [0, 0, .4] + k.r.normal(0, .4, 3), droop, .2,
+              np.clip(t0 * k.u(.62, 1.2) * (shade + (1 - shade) * (.35 + .65 * f) * (.75 + .3 * z)), 0, 1.2), rough=rough, wide=wide, nv=nv)
+
+
+def rosette(k, c, r, tint, n=18, w=.42, tip=None, flat=66):
+    m = Mat("blade", tint, .55, wear=.1, dirt=.1, var=.12, dust=.15)
+    n, w = (n, w) if k.lod == 0 else (n // 2, w * 1.4)
+    for j in range(n):
+        q = (j + 1) / n
+        t = None if tip is None else (lambda u, v, a=lin(tint), b=lin(tip): a * (1 - np.clip(v * 1.8 - .9, 0, 1))[:, None] + b * np.clip(v * 1.8 - .9, 0, 1)[:, None])
+        blade(k, (c[0], c[1], c[2] + (1 - q) * r * .5), j * 137.5, 12 + flat * q, r * (.35 + .65 * q), r * w, m, 0, -.18, .1, 3, (.55, .62), tint=t)
+
+
 def flower_ball(k, c, r, tint, n=18, kind=0):
     """a round head of many small flowers"""
     n = n if k.lod == 0 else max(4, n // 4)
@@ -344,8 +391,9 @@ def note(k, i, p, n, w=.15, rot=0.0, up=(0, 0, 1), taped=True):
         k.decal("tape_clear", q, n, up, w=w * .7, h=.024, rot=rot + k.u(-6, 6), off=.0015, rough=.3)
 
 
-def bag(k, c, r, h, m, seed=0, folds=11, neck=.026, lean=(0, 0), n=(48, 26), full=1.0, tuft=.09, tie=None):
-    """a full rubbish bag, tied at the top: bulges of what is inside, creases that run together at the neck"""
+def bag(k, c, r, h, m, seed=0, folds=11, neck=.026, lean=(0, 0), n=(48, 26), full=1.0, tuft=.09, tie=None, thin=False):
+    """a full rubbish bag, tied at the top: bulges of what is inside, creases that run together at the neck. thin: what lies against the film
+    shows through"""
     rng = np.random.default_rng(seed)
     ph = np.sort(rng.uniform(0, 1, folds))
     V, R, Z = (np.array(a) for a in zip((0, 0, 0), (.1, .5, .0), (.2, .82, .012), (.28, .97, .09), (.42, 1.0, .3), (.58, .9, .55), (.72, .68, .75), (.84, .4, .89), (.93, .17, .97), (1, .0, 1.0)))
@@ -365,7 +413,14 @@ def bag(k, c, r, h, m, seed=0, folds=11, neck=.026, lean=(0, 0), n=(48, 26), ful
         z = z + (vnoise(d + 2, .6, seed + 3, 2) - .5) * h * .22 * np.sin(np.clip(v, .16, 1) * math.pi) * k0
         z = np.where(v < .17, np.minimum(z, .004), np.maximum(z, .002))
         return np.asarray(c) + np.column_stack([q * np.cos(a) + lean[0] * v ** 2 * h, q * np.sin(a) + lean[1] * v ** 2 * h, z])
-    k.grid(fn, *n, m, closed_u=True, solid=True, sharp=70)
+    def inside(u, v):
+        a = u * TAU
+        d = np.column_stack([np.cos(a), np.sin(a), v * 2.2])
+        near = np.clip((vnoise(d + 21, .55, seed + 11, 2) - .47) * 5, 0, 1) * np.clip((.8 - v) / .3, 0, 1)
+        hue = vnoise(d + 33, .75, seed + 12, 1)[:, None]
+        what = np.where(hue > .62, [.50, .27, .13], np.where(hue < .36, [.23, .30, .22], [.42, .40, .38]))
+        return m.tint * (1 - .52 * near[:, None] * (1 - what)) * (1 - .10 * np.clip(.35 - v, 0, 1) / .35)[:, None]
+    k.grid(fn, *n, m, closed_u=True, solid=True, sharp=70, **(dict(tint=inside) if thin else {}))
     top = np.asarray(c) + [lean[0] * h, lean[1] * h, h]
 
     def ears(u, v):  # the ruffle above the knot

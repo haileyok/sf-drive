@@ -1,0 +1,705 @@
+# The next kinds: 560 asked for, 664 listed
+
+Built already: 63 kinds, see `public/assets/items/catalogue.json`. This is the order of work after them, grouped by the place where a kind is most at
+home (most of them go to several). One line each: `name` looks - what it is and how the looks differ in SHAPE, not only in colour. (cloth) needs a cloth
+simulation, (wall) hangs on or leans against a wall, (lit) glows at night. Street furniture that the city owns, billboards and vehicles are not items.
+
+## Stoop and front door
+- `sneakers` 4 - a pair side by side, one on its side, laces out, muddy trail shoes
+- `shoe_rack` 3 - two-tier wire rack, slatted wood, overloaded and leaning
+- `boot_tray` 3 - rubber tray with clogs, with wet boots, empty with grit
+- `umbrella_stand` 3 - tall ceramic, wire basket, old milk can with two umbrellas
+- `door_wreath` 4 (wall) - eucalyptus ring, dried flowers, pine with bow, half-bald one
+- `welcome_sign` 3 - tall leaning board, slate on a stand, painted stone
+- `house_key_rock` 2 - fake stone turned over, real stones around it
+- `package_locker` 3 - steel parcel box, bench with a lid, chest with a combination lock
+- `milk_can` 2 - galvanised churn with dry grasses, painted one with a dent
+- `lantern` 4 (lit) - storm lantern, square metal, paper bag light, glass jar with a candle
+- `stair_planter` 4 - narrow box per step, three pots in a row, trough with ivy, empty with a crack
+- `fern_pot` 3 - Boston fern spilling over, upright, brown at one side
+- `jade_plant` 3 - tree-like in a glazed pot, sprawling, small in a tin
+- `monstera_pot` 2 - big split leaves, one leaf torn
+- `lemon_tree_pot` 3 - round head with fruit, leggy, on a wheeled base
+- `bougainvillea_pot` 2 - on a trellis, hanging down the steps
+- `lavender_pot` 3 - in flower, cut back, half dead
+- `rosemary_pot` 2 - upright, trailing over the rim
+- `boxwood_ball` 3 - clipped ball, spiral, cone grown out of shape
+- `cactus_group` 4 - barrel, columns, paddles, tray of small ones
+- `bamboo_pot` 2 - clump in a square planter, thin and yellow
+- `hydrangea_pot` 3 - blue, pink, dried heads
+- `kids_scooter` 4 - three-wheeler, two-wheeler folded, lying on its side, with a basket
+- `balance_board` 2 - wood on a cork roller, kicked away
+- `stroller` 4 - umbrella type, big wheels, double, folded against the wall
+- `child_car_seat` 3 - infant shell, tall one with straps, upside down
+- `baby_gate` 2 - wood lattice, white bars
+- `tricycle` 3 - steel with streamers, plastic low rider, missing a pedal
+- `toy_truck` 4 - tipper, digger, fire engine without ladder, faded one
+- `sidewalk_chalk` 3 - bucket with sticks, loose stumps, box trodden flat
+- `rubber_ball` 4 - basketball, football, kickball gone soft, tennis balls
+- `jump_rope` 3 - tangled, coiled, beaded
+- `bike_helmet` 4 - city, child's with ears, racing, cracked
+- `cat_house` 2 - shingled box, plastic igloo
+- `cat_bowls` 3 - pair on a mat, tin with a fork, tipped water
+- `dog_leash` 3 - on a hook, coiled, retractable
+- `litter_box` 2 - hooded, open with a scoop
+- `aquarium` 3 - empty tank, with gravel and a castle, cracked
+- `moving_blankets` 3 (cloth) - folded stack, thrown over the rail, on the steps
+- `keypad_box` 2 (wall) - lockbox on a rail, two of them on a pipe
+- `newspaper_tube` 2 - plastic tube on a post, bent
+- `delivery_note` 3 (wall) - door hanger, sticky slip, bundle on the knob
+
+## Walls, doors and facades (all mounted)
+- `letter_slot_box` 4 - single steel box, row of six, brass slot with hood, door hanging open
+- `house_numbers` 4 - cast digits, tiles, brushed steel, hand painted
+- `doorbell_panel` 4 - single button, camera bell (lit), eight-button panel, taped over with a note
+- `wall_lamp` 4 (lit) - carriage lamp, bulkhead, up-down cylinder, bare bulb in a cage
+- `gas_meters` 3 - one, four on a manifold, behind a mesh door
+- `electric_meter` 4 - round glass, smart meter, bank of six, with a conduit elbow
+- `vent_hood` 4 - louvred square, dryer flap with lint, mushroom, long restaurant hood
+- `window_ac` 4 - propped on a bracket, with plywood infill, dripping, with a cage
+- `mini_split` 3 - outdoor unit on brackets, stacked pair, with line cover
+- `satellite_dish` 3 - offset dish, two on one mast, rusty without its head
+- `cable_box` 4 - small grey box, open with wires, splitter cluster, old round one
+- `cable_coil` 3 - loop hung on a hook, zip-tied bundle, cut end
+- `downpipe_shoe` 3 - cast iron elbow, crushed tin, with a splash block
+- `flag_house` 4 (cloth) - rainbow, city-style stripes, garden flag, faded one round its pole
+- `wind_chime` 4 - tubes, bamboo, shells, bells
+- `hanging_basket` 4 - moss-lined with flowers, fern, dead one, macrame
+- `wall_planter` 3 - half pot, pocket felt, gutter pieces
+- `ladder_on_wall` 2 - extension ladder on hooks, wooden one chained
+- `hose_reel_wall` 3 - hanger with hose, reel in a box, rusty hook with a coil
+- `security_camera` 4 - dome, bullet, on an arm, dummy with loose wire
+- `alarm_box` 3 - hexagon, square with strobe, faded
+- `mail_slot_basket` 2 - wire basket below the slot, overflowing with paper
+- `door_grille` 3 - folding gate open, scissor gate closed, bent bar
+- `roll_shutter` 3 - half down, closed and tagged, box open
+- `awning_crank` 2 - hook and rod on a clip, folded away
+- `fire_sprinkler_inlet` 3 - twin brass, single with a chain cap, painted over
+- `standpipe` 2 - red outlet with a wheel, in a recessed box
+- `hose_bib` 3 - brass tap, with a splitter, wrapped in foam
+- `exterior_socket` 3 - bubble cover, open flap with a cord, broken plate
+- `poster_layers` 4 - fresh row, torn to strips, rain-wrinkled, over older paper
+- `lost_cat_poster` 3 - taped, on a staple gun pole, with tear-off tabs
+- `permit_notice` 3 - city notice in a sleeve, orange building permit, planning board
+- `for_rent_sign` 4 - on a stake, in a window, hanging from an arm, banner
+- `blade_sign` 4 - round wood, metal bracket, light box (lit), old neon frame (lit)
+- `open_sign` 4 (lit) - neon tube, flip card, LED board, wooden tag
+- `menu_case` 3 (lit) - glass box, clipboard, chalk tablet
+- `bike_on_hook` 2 - hung by a wheel, by the frame
+- `rope_light` 2 (lit) - along a rail, wound round a post
+- `string_bulbs` 4 (lit) - straight span, sagging swags, some bulbs out, coiled on a hook
+- `plaque` 4 - brass, blue enamel, stone, with a photo
+- `mosaic_tile` 3 - space figure, number tiles, broken cups
+- `boot_scraper` 2 - cast iron in the step, brush type
+- `prayer_flags` 2 (cloth) - fresh row, sun-bleached and torn
+
+## Windows, balconies and fire escapes
+- `window_box` 4 - red geraniums, herbs, succulents, dead soil with a spoon
+- `sill_bottles` 3 - coloured glass row, one big jug, with roots
+- `sill_cat_figure` 3 - ceramic cat, waving cat, wooden bird
+- `venetian_blind` 4 - half down, slats bent, tangled, sun-yellowed
+- `curtain_pair` 4 (cloth) - drawn, half open, lace, bed sheet with clips
+- `paper_shade` 2 - pleated, torn at the bottom
+- `window_fan` 3 - box fan, twin fan, taped in place
+- `laundry_line` 4 (cloth) - shirts, sheets, socks and towels, one shirt left
+- `drying_rack` 3 (cloth) - folding rack full, empty and tipped, wall rack
+- `balcony_chair` 3 - bistro, folding canvas, egg chair
+- `balcony_table` 2 - rail table, small round with ashtray
+- `kettle_grill` 3 - with lid, open with grate, rusty with cover (cloth)
+- `propane_tank` 3 - with collar, two stacked, hose attached
+- `rolled_bamboo` 2 - screen rolled up, tied to the rail
+- `bird_feeder` 4 - tube, house, hummingbird glass, empty with a squirrel gap
+- `bird_spikes` 2 - straight strip, bent with straw caught in it
+- `plastic_owl` 2 - upright on the rail, fallen over
+- `surfboard` 4 - shortboard, longboard, in a sock, snapped in two
+- `wetsuit` 2 (cloth) - on a hanger, over the rail
+- `yoga_mat` 3 - rolled, half open, over the rail
+- `string_planter` 3 - trailing ivy in a hanger, spider plant, empty hanger
+- `tomato_plant` 3 - in a cage with fruit, staked, dried up
+- `herb_tray` 3 - tins in a row, seedling tray, wooden caddy
+- `fire_escape_junk` 4 - crate, broken chair, plant pots, coffee tin with ends
+- `solar_panel_balcony` 2 - clipped to the rail, on a stand
+- `ashtray` 4 - glass, tin, clay pot of sand, overflowing
+- `candle_jars` 3 - three stumps, saint candle, burnt out
+- `antenna_window` 2 - flat antenna taped up, rabbit ears
+- `sticker_window` 4 - college, band, rooftop alarm, robot vote
+- `rug_over_rail` 3 (cloth) - flat weave, shaggy, bath mat
+
+## Sidewalk at home, front gardens and tree beds
+- `little_library` 4 - gabled box on a post, old cabinet, glass door open, empty with a note
+- `bench_home` 4 - plank on blocks, church pew, slatted, made from a bed frame
+- `tree_guard` 4 - bent hoops, square rail, pipe frame, broken corner
+- `tree_grate_cover` 2 - rubber chips edge, bricks lifted by roots
+- `tree_stake_pair` 3 - two poles and straps, one snapped, rope tied
+- `watering_bag` 2 - green tree bag full, empty and slumped
+- `dog_waste_sign` 3 - stake, tile, home-made with a drawing
+- `poop_bag` 3 - tied small bag, row of three, on a branch
+- `succulent_bed` 4 - rosettes, agave group, blue chalk sticks, ice plant mat
+- `poppy_clump` 3 - in flower, seed heads, flattened
+- `nasturtium_patch` 3 - trailing, small, climbing a wire
+- `fern_clump` 2 - sword fern, bracken
+- `flax_clump` 3 - green, bronze, cut back hard
+- `grass_tuft` 4 - blue fescue, feather grass, weed grass in a joint, dry
+- `weeds_joint` 4 - dandelion, plantain, spurge, row along a wall
+- `calla_lilies` 2 - in flower, leaves only
+- `aloe_clump` 3 - with flower spikes, big single, small group
+- `rose_bush` 3 - in flower, bare, with hips
+- `lavender_row` 2 - round cushions, straggly
+- `mulch_pile` 3 - heap with a shovel, spread, bag split open
+- `compost_bin` 3 - tumbler, black cone, slatted box
+- `garden_tools` 4 - fork and spade leaning, hand set in a trug, rake head up, gloves on a handle
+- `wheelbarrow` 4 - with soil, upright on a wall, flat tyre, two-wheeled
+- `stepping_stones` 3 - round, slate, with leaf prints
+- `bird_bath` 3 - concrete, glazed dish, tilted and dry
+- `sundial` 2 - brass on a pillar, broken gnomon
+- `gazing_ball` 2 - blue mirror ball, on a stand
+- `flamingo` 3 - pair, faded single, only the legs
+- `stone_lantern` 2 - squat, tall
+- `buddha_figure` 2 - seated, head only
+- `frog_statue` 3 - green, on a lily leaf, stone
+- `ceramic_mushrooms` 3 - three, big one, broken cap
+- `obelisk_trellis` 3 - wire, wood, with a dead vine
+- `picket_gate` 3 - closed, hanging from one hinge, iron
+- `raised_bed` 3 - lettuce, bare soil, collapsed board
+- `irrigation_line` 3 - drip hose with pegs, valve box open, chewed end
+- `sprinkler` 3 - ring, impulse on a spike, oscillating
+- `hose_timer` 2 - on the tap, lying
+- `yard_sale_signs` 4 - on a stake, on a box, arrow on a pole, balloon tied
+- `yard_sale_table` 4 - glasses, books, toys, lamps and a price list
+- `clothes_rack_sale` 3 (cloth) - full rail, half empty, coats
+- `campaign_sign` 4 - wire frame, bent, window card, stack for collection
+- `memory_shrine` 3 (lit) - candles and flowers, photo in a frame, painted bicycle
+- `painted_rock` 4 - ladybird, kind words, eyes, fish
+- `rain_chain` 2 - cups, plain links
+- `rain_barrel` 3 - wood look, plastic blue, with a diverter
+
+## Driveway, garage and yard
+- `cooler_box` 4 - hard with wheels, foam, soft, old steel
+- `tool_box` 4 - cantilever open, plastic, rolling chest, metal with a dent
+- `power_drill` 3 - with a charger, bit in the chuck, in an open case
+- `extension_cord` 4 - coiled orange, tangled, on a reel, running across
+- `sawhorse` 4 - folding steel, wood pair, with a door on top, plastic
+- `workbench` 3 - folding, plank on trestles, vice on it
+- `car_jack` 3 - trolley, scissor, stands pair
+- `car_tyre` 4 - lying, stack, with rim, planted
+- `wheel_rim` 3 - alloy, steel, hubcap alone
+- `oil_drain_pan` 3 - with a jug, tipped, rags around it
+- `motor_oil_bottles` 3 - two, box, one on its side
+- `jerry_can` 3 - red plastic, steel, squashed
+- `traffic_mirror_old` 2 - broken wing mirror, mirror glass only
+- `bike_adult` 4 - steel road bike, city bike with rack, cargo box bike, upside down for repair
+- `bike_wheel` 3 - alone, bent, with a tyre off
+- `bike_lock_left` 4 - cut lock on a rail, chain on a post, D-lock, front wheel still locked
+- `bike_pump` 2 - floor pump, lying with hose out
+- `bike_trailer` 2 - child trailer, flat bed
+- `scooter_electric` 4 - parked, fallen, folded, without a wheel
+- `roof_box` 2 - closed on the ground, open
+- `kayak` 3 - single with paddle, tandem, half painted
+- `paddle_board` 2 - flat, against the wall
+- `ski_bundle` 2 - skis and poles, snowboard
+- `golf_bag` 2 - with clubs, empty
+- `tennis_rackets` 2 - with balls, broken strings
+- `basketball_hoop` 3 - portable, tipped base, without a net
+- `hockey_net` 2 - small goal, bent
+- `trampoline_small` 2 - upright, folded
+- `sandbox_toys` 4 - bucket and moulds, digger, sieve, turtle lid
+- `inflatable_pool` 3 (cloth) - ring full, half flat, folded
+- `play_kitchen` 3 - wood, plastic with missing door, sink unit
+- `ride_on_car` 3 - pedal car, plastic coupe, electric jeep
+- `leaf_blower` 2 - hand-held, back pack
+- `lawn_mower` 3 - push reel, electric, petrol under a cover
+- `snow_globe_boxes` 2 - ornament boxes stacked, one open
+- `storage_tubs` 4 - clear with clothes, three stacked, lid off, cracked
+- `file_boxes` 3 - bankers boxes, one burst, stack with dates
+- `filing_cabinet` 3 - two drawers, four with one open, lying down
+- `water_heater` 2 - old tank with dents, on a hand truck
+- `radiator` 2 - cast iron, oil-filled electric
+- `space_heater` 3 - fan, bar, tower
+- `box_fan` 2 - standing, without grille
+- `paint_roller_set` 2 - tray stack, poles and covers
+- `caulk_guns` 2 - gun with a tube, used tubes
+- `lumber_stack` 4 - studs, offcuts, plywood sheets against the wall (wall), mouldings
+- `tarp` 4 (cloth) - blue over a heap, folded, spread with bricks, torn
+- `rope_coil` 3 - manila, blue poly, tangled
+- `bungee_cords` 2 - bundle, hooked on a rail
+
+## On the kerb, moving day and bulk
+- `sofa` 4 - three-seater, two-seater without cushions, upended, sleeper with frame out
+- `loveseat` 2 - rattan, velvet with a tear
+- `ottoman` 3 - round, storage cube open, footstool
+- `coffee_table` 4 - glass top, nest of two, wood with a broken leg, trunk
+- `dining_table` 3 - on its side, legs off and taped, drop leaf
+- `desk` 4 - pressboard, steel, standing desk frame, with a drawer missing
+- `dresser` 4 - three drawers, tall, drawers stacked beside it, back off
+- `wardrobe` 3 - doors open, panels tied together, rail only
+- `bed_frame` 4 - headboard and rails (wall), slats bundle, metal frame folded, bunk ladder
+- `box_spring` 2 (wall) - fabric torn, split in two
+- `crib` 3 - assembled, sides stacked, with a mattress
+- `high_chair` 3 - wood, plastic tray, folded
+- `bean_bag` 2 (cloth) - full, leaking beads
+- `futon_mat` 2 - rolled, slumped over a frame
+- `pillow_heap` 3 (cloth) - two, sofa cushions, in a clear bag
+- `duvet_heap` 3 (cloth) - bundle, half in a bag, dragged
+- `clothes_heap` 4 (cloth) - spill from a bag, jeans and shirts, on hangers, single jacket
+- `shoes_heap` 3 - six pairs, heels, box of boots
+- `hangers` 3 - wire tangle, wood bundle, plastic
+- `ironing_board` 3 - open, folded (wall), cover burnt
+- `vacuum_cleaner` 4 - upright, canister, robot, hose alone
+- `microwave` 3 - white, steel with a door open, no plate
+- `toaster_oven` 2 - closed, tray out
+- `coffee_maker` 3 - drip, pod type, without jug
+- `blender_kitchen` 2 - with jug, base only
+- `rice_cooker` 2 - round, lid open
+- `pots_pans` 4 - stack, wok, lid pile, one with a burnt base
+- `dishes_box` 3 - plates in paper, glasses with dividers, cutlery tray
+- `fridge_small` 3 - closed, door off, stickers all over
+- `washer` 2 - front loader, top loader with lid up
+- `stove` 2 - four burners, oven door open
+- `dishwasher` 2 - rack out, panel off
+- `sink_old` 3 - porcelain with taps, steel double, pedestal lying
+- `bathtub` 2 - claw foot, plastic shell upside down
+- `door_old` 4 (wall) - panelled, glazed, flush with a hole, with its frame
+- `window_frame` 3 (wall) - sash, aluminium, with broken glass
+- `carpet_strips` 3 - rolls with tape, underlay, folded heap
+- `desktop_pc` 3 - tower with side off, all in one, cube
+- `monitor` 3 - flat, tube type, screen cracked
+- `keyboard_mouse` 3 - beige, black with missing keys, cable wrapped
+- `printer` 3 - inkjet, laser, tray broken
+- `speakers` 3 - bookshelf pair, floor stander, cone torn
+- `record_player` 3 - lid up, with amplifier, suitcase type
+- `piano_upright` 2 - closed, keys showing and front off
+- `guitar_case` 3 - hard case, soft bag, guitar with a hole
+- `exercise_bike` 3 - upright, folded, with a towel
+- `treadmill` 2 - folded, flat
+- `dumbbells` 3 - pair, small rack, kettlebell
+- `plastic_drawers` 3 - three-tier, wheels gone, papers in it
+- `picture_stack` 4 (wall) - frames leaning, canvas prints, poster tube, map
+- `globe` 2 - on a stand, off its axis
+- `artificial_tree` 3 - in a box, half assembled, bent
+- `lamp_table` 4 - ceramic base, no shade, desk arm, lava lamp
+- `lampshades` 3 - drum, cone, stack
+- `rug_small` 3 (cloth) - folded, thrown over a chair, bath set
+- `shower_curtain_rod` 2 - with rings, bent
+
+## Cafes and restaurants
+- `patio_umbrella` 4 - open square, half closed, tied, market style with base
+- `patio_heater` 3 (lit) - mushroom, pyramid flame, tilted head
+- `planter_barrier` 4 - box with hedge, steel trough, rope posts, plexiglass panel
+- `host_stand` 3 - lectern with menus, tablet stand, chalk front
+- `menu_stand` 3 - A4 frame on a pole, small tent card, QR block
+- `high_top_table` 2 - round, barrel with a top
+- `bar_stool` 4 - wood, wire, upholstered, backless steel
+- `bench_table` 3 - picnic, long communal, folding beer set
+- `dining_shed_table` 3 (lit) - laid for two, after the meal, with a lamp
+- `plate_leftovers` 4 - pasta, toast crusts, noodles bowl, clean stack
+- `cutlery_caddy` 2 - tin with napkins, wooden box
+- `condiments` 4 - ketchup and mustard, hot sauce row, sugar jar, soy set
+- `water_carafe` 3 - with glasses, bottle with cap, plastic jug
+- `wine_glasses` 3 - two half full, stack, one broken
+- `beer_glasses` 3 - pint, two empty with foam, tray
+- `coffee_set` 4 - espresso with spoon, latte bowl, teapot, tray with two
+- `pastry_plate` 3 - croissant, half muffin, crumbs
+- `cake_dome` 2 - with cake, with cookies
+- `napkin_holder` 3 - steel, wood, blown open
+- `tip_jar` 3 - glass with a label, cup, bucket
+- `takeout_bag` 4 - brown twist handles, plastic smile, stapled receipt, leaking
+- `takeout_boxes` 4 - folded noodle box, clamshell, foil tray, stack
+- `chopsticks` 2 - paper sleeve, used pair
+- `boba_cup` 3 - full with pearls, empty, lid dome
+- `juice_cup` 3 - clear with straw, smoothie, squashed
+- `ice_bucket` 2 - with a bottle, on a stand
+- `dog_bowl_cafe` 2 - tin with a label, bowl on a hook rail
+- `baby_seat_stack` 2 - wood high chairs nested, plastic boosters
+- `chair_stack` 3 - five bistro chairs, stools, chained together
+- `table_stack` 2 - tops down, folded row
+- `rope_stanchion` 3 - pair with rope, belt type, tipped
+- `sidewalk_heater_cable` 2 - under a cable ramp, taped down
+- `outdoor_rug` 2 - striped flat, corner folded
+- `aquarium_crab` 2 (lit) - tank with crabs, crate with ice
+- `oyster_tray` 2 - shells on ice, empty shells
+- `keg` 3 - steel full size, slim, with a tap head
+- `co2_bottle` 2 - chained, with a gauge
+- `mop_bucket` 3 - yellow with wringer, mop in it, grey water
+- `floor_sign_wet` 3 - yellow A shape, cone type, fallen
+- `kitchen_mats` 2 - hung over a rail, rolled
+- `delivery_bag` 4 - square insulated, back pack, two stacked, open flap
+- `bread_crates` 3 - tray stack with loaves, empty, wheels under it
+
+## Shop fronts, groceries and markets
+- `fruit_stand` 4 - stepped with oranges, flat with greens, melons, half sold
+- `bananas` 3 - bunch on a hook, crate, single peel
+- `melons` 3 - watermelon pile, cut half with film, cantaloupes
+- `greens_crate` 4 - lettuces, bok choy, herbs in water, radishes
+- `potato_sacks` 3 - open sack, stack, spilled
+- `citrus_net` 2 - bag of lemons, clementine box
+- `berries_flats` 3 - strawberries, blueberries, empty punnets
+- `mushroom_box` 2 - paper bags, wooden tray
+- `chilli_strings` 2 (wall) - red ristra, garlic braid
+- `dried_goods_bins` 4 - beans with scoop, nuts, rice bags, tea tins
+- `fish_on_ice` 4 - whole fish, squid, shrimp, crab row
+- `roast_ducks` 2 (lit) - hooks in a window, half sold
+- `egg_flats` 2 - stack, open tray
+- `scale_hanging` 3 - dial, digital, tin pan
+- `shopping_basket` 3 - plastic, wire, stack by the door
+- `shopping_cart` 4 - straight, on its side, folding granny cart, missing a wheel
+- `gumball_machine` 3 - single, triple, empty globe
+- `kids_ride` 2 (lit) - horse, rocket
+- `newspaper_stand` 4 - wire rack, plastic box, row of three, door off
+- `magazine_rack` 2 - spinning, wall rack
+- `postcard_rack` 3 - full, half empty, tipped
+- `souvenir_shirts` 2 (cloth) - rail, folded stacks with sizes
+- `sunglasses_rack` 2 - spinner with mirror, board
+- `hat_stand` 3 - caps, straw, beanies
+- `mannequin` 4 - full with coat, torso, legs, undressed and headless
+- `book_cart` 4 - two-sided trolley, dollar boxes, crate row, under plastic
+- `record_bins` 3 - two crates, on legs, under the window
+- `plant_table` 4 - succulents, seedlings, orchids, hanging pots
+- `bouquet_paper` 4 - roses in kraft paper, dropped, sunflowers, tied with string
+- `cut_eucalyptus` 2 - bucket, laid in a crate
+- `christmas_lot_tree` 3 - netted, open, on a stand
+- `awning_pole_weight` 3 - concrete bucket, sandbag saddle, water jug
+- `market_tent` 4 - open, side wall, folded in its bag, collapsed
+- `market_table` 4 - cloth covered, honey jars, bread, jewellery
+- `crate_stack_wood` 3 - nested, staggered, one broken
+- `box_flat_stack` 3 - tied bundle, loose against the wall (wall), in a trolley
+- `card_reader` 2 (lit) - on a stand, on a box
+- `price_board` 4 - fuel type digits, chalk slate, letter board, LED (lit)
+- `sale_banner` 3 (cloth) - feather flag, stretched, hanging by one eye
+- `inflatable_tube_man` 2 (cloth) - up, collapsed over its fan
+- `balloon_bunch` 4 - tied to a sign, half flat, foil number, single on a string
+- `barber_pole` 3 (lit) - turning type, painted wood, glass broken
+- `pharmacy_scale` 1 - old penny scale
+- `atm_stand` 3 (lit) - free standing, hole in the wall, screen dead
+- `lottery_board` 2 (lit) - window sign, pencil stand
+- `coin_laundry_cart` 3 - wire on wheels, with a rail, full of towels (cloth)
+- `dry_clean_rail` 2 (cloth) - bagged shirts, wedding dress
+- `shop_vac` 2 - with hose, on its side
+- `window_washer_kit` 3 - bucket with squeegee, pole, belt on a ledge
+- `ladder_a_tall` 2 - orange, with a sign bulb on top
+- `security_stool` 2 - folding with a jacket, bar stool with a radio
+- `parcel_cage` 2 - roll cage full, empty
+- `ice_freezer` 3 (lit) - chest with bags, upright, sticker covered
+- `vending_machine` 4 (lit) - drinks, snacks, photo booth strip, robot arm coffee
+- `water_jugs` 4 - five gallon, rack, crates of bottles, one leaking
+- `propane_cage` 2 - full, half empty with a lock
+- `air_pump_station` 2 - with hose, out of order bag
+- `key_machine_sign` 1 - giant key on a bracket
+
+## Small litter
+- `paper_bag_crushed` 4 - lunch bag, fast food, wet and flat, with a foot print
+- `plastic_bag_blown` 4 (cloth) - lying, in a hedge, on a fence, half full of air
+- `napkins` 3 - three, wet lump, trodden
+- `straws` 3 - paper, plastic bent, with a wrapper
+- `lids` 3 - cup lids, bottle caps, jar lid
+- `receipts` 3 - long curl, crumpled, three
+- `gum_spots` 4 - scatter, dense by a door, one fresh, old and black
+- `plastic_bottle` 4 - upright, squashed, label off, cap missing with water
+- `glass_shards` 3 - car window cubes, bottle ring, swept heap
+- `chip_bag` 4 - flat, puffed, folded, inside out
+- `candy_wrappers` 3 - bars, sweets, foil
+- `banana_peel` 3 - fresh, black, half eaten
+- `orange_peel` 2 - spiral, pieces
+- `chicken_bones` 2 - in a box, on the ground
+- `french_fries` 2 - carton spilled, trodden
+- `pizza_slice` 2 - face up, face down
+- `ice_cream_drop` 3 - cone upside down, melted, stick
+- `burrito_foil` 2 - half, foil ball
+- `face_mask` 3 (cloth) - blue flat, on a strap, trodden
+- `single_glove` 4 - wool, work, latex, on a railing point
+- `lost_sock` 3 - child's, black, wet
+- `hair_tie` 2 - scrunchie, elastics
+- `keys_lost` 2 - ring on a ledge, single
+- `playing_cards` 2 - three, scattered deck
+- `coins` 2 - pennies, tokens
+- `batteries` 2 - four, corroded
+- `lighter` 3 - two colours, broken, matches
+- `vape` 2 - stick, box
+- `zip_ties` 2 - cut ones, bundle
+- `packing_peanuts` 2 - trail, bag burst
+- `bubble_wrap` 2 - sheet, roll end
+- `twist_of_tape` 2 - brown ball, blue painter's tape
+- `rubber_bands` 2 - post bands, one big
+- `transit_ticket` 3 - paper transfer, card, strip
+- `parking_ticket` 3 - envelope on the ground, wet, torn
+- `earbud` 2 - one bud, tangled wire
+- `phone_broken` 2 - face up, face down
+- `pencil_stub` 2 - pencils, crayon
+- `feathers` 3 - pigeon, gull, tuft
+- `bird_droppings` 3 - ledge row, one splash, under a wire
+- `popped_balloon` 2 - rubber bits, foil
+- `confetti` 2 - paper dots, streamers
+
+## Alleys and back doors
+- `dumpster` 4 - closed, lid up and full, slanted front, small on wheels
+- `grease_bin` 3 - barrel, square tank, stain around it
+- `cart_bins` 4 - row of three, one fallen, lid open, locked with a bar
+- `cardboard_bale` 3 - strapped, burst, wet
+- `oil_tins` 3 - square tins, stack, bent
+- `onion_sacks` 2 - red net, stack
+- `produce_waxed_boxes` 3 - nested, flattened, with leaves
+- `stock_pot` 2 - big pot soaking, dented
+- `broken_pallet_boards` 3 - heap, leaning (wall), with nails
+- `rat_box` 3 - black station, by a pipe, lid off
+- `mattress_folded` 1 - tied with a cord
+- `shopping_trolley_load` 3 - cans in bags, blankets, bottles sorted
+- `tent_small` 4 (cloth) - dome closed, open flap, collapsed, with a tarp
+- `sleeping_bag` 3 (cloth) - rolled, spread, over cardboard
+- `backpack` 4 - upright, open, hiking, one strap
+- `duffel_bag` 3 - full, empty, zip open
+- `crutches` 2 - pair leaning (wall), one lying
+- `wheelchair` 3 - folded, open, no foot rests
+- `plywood_boarding` 3 (wall) - painted mural piece, tagged, screwed over a window
+- `spray_cans` 3 - row, one crushed, caps
+- `fire_barrel` 2 (lit) - rusty with holes, cold with ash
+- `pipe_offcuts` 3 - copper, black iron, plastic
+- `conduit_bundle` 2 - strapped, loose
+- `scaffold_planks` 2 - stack, leaning (wall)
+- `sink_grease_trap` 1 - open lid with a hose
+
+## Building sites and street works
+- `drum_barrel` 3 (lit) - orange drum with rubber base, lamp on top, squashed
+- `delineator_post` 4 - looper cone, flexible post, broken base, stack
+- `water_barrier` 3 - white, orange, leaking and leaning
+- `concrete_barrier` 3 - straight, tagged, end piece
+- `fence_panel` 4 - with feet, screened (cloth), fallen, gate with a chain
+- `caution_tape` 4 (cloth) - between cones, on a tree, torn end, ball
+- `steel_plate` 3 - road plate with ramps, stack, lifting eye
+- `portable_toilet` 3 - closed, door open, with a basin
+- `arrow_board` 2 (lit) - on a trailer, small
+- `message_sign` 2 (lit) - robot detour text, blank
+- `no_parking_sign_paper` 3 - on a pole, on a cone, torn
+- `cable_drum` 3 - wood full, empty, small plastic
+- `conduit_rolls` 2 - orange coil, black
+- `pvc_pipes` 3 - bundle, elbows box, one long
+- `clay_pipes` 2 - stack, broken
+- `rebar_bundle` 3 - straight, bent stirrups, mesh sheets
+- `gravel_heap` 3 - grey, sand, asphalt millings
+- `sand_bag_bulk` 3 - big bag full, half, empty (cloth)
+- `cement_bags` 3 - pallet with film, three, burst
+- `mortar_tub` 3 - with trowel, hardened, stacked
+- `cement_mixer` 2 - drum type, stand mixer
+- `wheeled_bin_rubble` 2 - full of plaster, empty
+- `rubble_heap` 4 - brick, concrete with bars, plaster, wood
+- `skip` 3 - full, empty, covered (cloth)
+- `tile_stack` 3 - boxes, loose, broken
+- `drywall_stack` 3 (wall) - sheets, offcuts, wet edge
+- `insulation_roll` 3 - pink rolls, batts in a bag, scraps
+- `roof_shingles` 2 - bundle, old ones heap
+- `window_crate` 2 (wall) - glass on an A frame, new windows with stickers
+- `scaffold_base` 3 - feet and jacks, couplers in a bucket, tube bundle
+- `ladder_extension` 2 (wall) - aluminium, fibreglass
+- `generator` 3 - open frame, quiet box, on wheels
+- `compressor` 2 - pancake, wheeled
+- `jackhammer` 2 - upright, with hose
+- `plate_compactor` 2 - yellow, with tank
+- `concrete_saw` 2 - walk-behind, hand held
+- `shovels_picks` 4 - leaning group, one in a heap, broom among them, broken handle
+- `work_gloves` 3 - pair, single, on a fence
+- `hard_hat` 4 - white, yellow with stickers, on a post, cracked
+- `safety_vest` 2 (cloth) - on a fence, folded
+- `ear_defenders` 2 - on a hook, on the ground
+- `work_light` 3 (lit) - tripod, balloon, clamp lamp
+- `extension_box` 2 - spider box, reel
+- `marking_paint_cans` 3 - pink, blue, empty heap
+- `survey_stake` 3 - with ribbon, nail with a tag, tripod
+- `manhole_guard` 2 - rail square, with a tent (cloth)
+- `trench_box` 1 - steel plates with spreaders
+- `air_hose` 2 - yellow coil, across the street
+- `lunch_cooler` 2 - on a tailgate board, with a thermos
+- `gas_cylinders` 3 - oxygen pair on a cart, single, cap off
+
+## Parks, schools and playgrounds
+- `picnic_blanket` 4 (cloth) - laid out, with a basket, folded, left behind
+- `picnic_basket` 3 - closed, open, wire
+- `camp_chair` 4 - open, in its bag, tipped, low beach one
+- `boombox` 3 - old style, small speaker, with a phone
+- `frisbee` 3 - on grass, on a roof edge, cracked
+- `kite` 3 (cloth) - lying with string, in a tree, delta
+- `bocce_set` 2 - balls, case
+- `chess_board` 3 - mid game, box, table type
+- `dog_toys` 4 - ball thrower, rope, frisbee chewed, tennis ball
+- `dog_waste_station` 2 - bags and bin, empty
+- `hammock` 2 (cloth) - between trees, bundled
+- `portable_grill` 3 - kettle, foil tray, table grill
+- `charcoal_bag` 2 - open, empty
+- `birthday_table` 3 - cake and hats, after the party, gifts
+- `pinata` 3 - donkey, star, broken
+- `paper_lanterns` 2 (lit) - row, single torn
+- `soccer_goal` 3 - pop-up, full size, folded
+- `training_cones` 3 - discs stack, row, ladder
+- `baseball_gear` 3 - bat and glove, base, ball bucket
+- `skate_ramp` 3 - kicker, rail, plywood box
+- `roller_skates` 3 - pair, in-line, one
+- `yoga_blocks` 2 - with a strap, stack
+- `slackline` 2 - between trees, rolled
+- `lunch_box` 3 - tin, soft, open with crusts
+- `school_bag` 3 - leaning, open with papers, on a fence hook
+- `lost_jumper` 3 (cloth) - on a fence, on grass, on a bench
+- `juice_pouch` 2 - flat, with straw
+- `bubble_wand` 2 - bottle and wand, big one
+- `sand_castle` 3 - with moat, trodden, bucket shapes
+- `toy_dinosaur` 3 - long neck, horned, half buried
+- `doll` 3 - sitting, face down, no arm
+- `teddy_bear` 4 - sitting, wet, on a railing, one eye
+- `building_bricks_toy` 2 - scatter, car
+- `kick_ball_deflated` 1 - red, folded in
+- `garden_trowel_kids` 2 - set, in soil
+- `community_board` 3 - glass case, cork with notices, on posts
+- `compost_heap` 2 - leaves, kitchen scraps
+- `beehive` 2 - two boxes, painted
+- `greenhouse_small` 2 (cloth) - film tunnel, cold frame
+- `scarecrow` 2 (cloth) - with a hat, robot costume
+- `bird_box` 3 - pitched, with a camera, moss on it
+- `drum_kit_busker` 3 - buckets, cajon, amp
+- `book_on_bench` 2 - open face down, stack
+
+## Bus stops and stations
+- `route_map_case` 2 - glazed, cracked
+- `transfer_litter` 2 - drift against the shelter, stuck and wet
+- `forgotten_umbrella` 1 - hooked on a bench end
+- `forgotten_bag` 3 - tote, shopping, laptop sleeve
+- `luggage_group` 3 - two cases and a bag, trunk, ski bag
+- `newspaper_on_seat` 2 - folded, spread
+- `bike_locker_note` 1 - taped card with a number
+- `skate_leaning` 2 (wall) - longboard, penny board
+- `crossing_guard_kit` 2 - stop paddle and stool, vest over a cone
+- `transit_ambassador_stand` 1 - pop-up banner and leaflets
+- `lost_property_pole` 3 - scarf tied, hat on top, glove
+- `seat_cushion` 2 - foam pad, cardboard
+
+## Waterfront, piers and beach
+- `rope_bollard` 3 - rope turned round it, slack loops, frayed
+- `mooring_rope` 4 - coil flat, heap, wet with weed, long run
+- `crab_pots` 4 - round stack, square, with buoys, broken
+- `fishing_net` 3 (cloth) - heap with floats, hung, folded
+- `buoys` 4 - string of balls, bullet pair, big round, painted
+- `fish_boxes` 3 - blue plastic, foam, with ice
+- `bait_cooler` 2 - with knife board, bucket with fish
+- `fishing_rods` 3 - leaning on the rail, in holders, with a chair
+- `tackle_box` 2 - open trays, closed
+- `life_ring` 3 - on a post, in a cabinet, faded
+- `anchor` 3 - fluke, old iron painted, folding
+- `chain_heap` 2 - rusty big links, galvanised
+- `oars` 2 (wall) - pair, broken one
+- `dinghy` 3 - inflatable, wood upside down, on a trolley
+- `outboard_motor` 2 - on a stand, tilted
+- `sail_bag` 2 (cloth) - full, spilling
+- `sailing_blocks` 2 - block and line, winch
+- `fenders` 3 - white pair, black, tyre on a chain
+- `piling_top` 3 - bare, copper cap, with grass on it
+- `driftwood` 4 - log, root, plank, tangle
+- `kelp` 4 - bulb and strap, heap, dry, with sand
+- `shells` 3 - sand dollars, mussels, crab shell
+- `beach_towel` 3 (cloth) - flat, over a bag, rolled
+- `beach_umbrella` 3 (cloth) - open, blown over, tied
+- `beach_bag` 3 - straw, mesh with toys, tote
+- `flip_flops` 3 - pair, one, buried
+- `sand_pail` 3 - bucket, spade, sieve
+- `bonfire_ring` 3 (lit) - burning, cold ash, bottles around it
+- `firewood` 3 - bundle, stack, split
+- `beach_cart` 2 - folding wagon, wide wheels
+- `surf_wax` 1 - bar and comb on a wall
+- `binocular_viewer` 2 - coin type, turned away
+- `tour_sign_board` 3 - boat times, bike hire, on an easel
+- `seagull_figure` 2 - carved, on a post
+- `ice_chest_dock` 2 - big white, lid up
+- `pallet_jack` 2 - lowered, handle down
+- `cargo_strap` 3 - rolled, spread, ratchet
+- `ship_container_lock` 2 - twist locks in a bucket, one loose
+
+## Rooftops
+- `roof_vent_turbine` 3 - spinning, dented, painted
+- `roof_pipe_vent` 4 - straight, gooseneck, with a cap, row
+- `skylight` 4 (lit) - dome, ridge, open flap, painted over
+- `roof_hatch` 2 - closed, propped open
+- `hvac_unit` 4 - big box, small, with ducts, rusty panel off
+- `exhaust_fan` 3 - mushroom, square, with grease tray
+- `water_tank` 3 - wood barrel, steel, small plastic
+- `roof_deck_set` 3 - two chairs and a crate, table, string bulbs (lit)
+- `roof_antenna` 4 - yagi, whip mast, panel, bent
+- `cell_panel` 3 - sector trio, on a frame, painted to match
+- `roof_access_ladder` 2 - caged, plain
+- `chimney_pots` 4 - clay pair, cowl, brick stack, capped
+- `solar_array` 3 - flat tilt, on rails, one missing
+- `roof_garden_beds` 3 - tubs, felt bags, plastic crates
+- `tar_buckets` 3 - with mop, stack, spill
+- `roof_gravel_bags` 2 - full, split
+- `pigeon_coop` 2 - wire front, old one
+- `flag_pole_roof` 2 - with flag (cloth), bare
+- `drain_strainer` 2 - domed, with leaves
+- `roof_ball` 3 - tennis balls, frisbee, shoe
+- `cable_tray` 2 - straight, corner
+- `satellite_farm` 2 - three dishes, on a sled
+- `parapet_planter` 2 - trough, pots tied on
+- `roof_cooler` 1 (lit) - old swamp cooler
+
+## Offices, plazas and loading docks
+- `ash_urn` 3 - steel bin with sand, concrete, tipped
+- `lobby_plant` 3 - fig, palm, plastic one with dust
+- `visitor_badge` 2 - lanyard, sticker on a rail
+- `trolley_mail` 2 - tubs, sacks
+- `flat_cart` 3 - platform with boxes, folded, with a rug
+- `server_box` 3 - rack crate, opened with foam, bubble-wrapped rack
+- `gpu_box` 2 - glossy box on a doorstep, stack behind a window
+- `office_boxes` 3 - leaving box with a plant, banker's box, monitors taped
+- `podium_mic` 2 - lectern with microphones, folded banner
+- `banner_stand` 4 - straight, blown over, bag, robot launch
+- `folding_table` 3 - with cloth, bare, folded (wall)
+- `chair_trolley` 1 - twenty folding chairs
+- `film_light` 3 (lit) - on a stand with sandbag, softbox, cable run
+- `camera_case` 3 - hard cases, open foam, stack with stickers
+- `dolly_track` 1 - rails with wedges
+- `stage_box` 2 - road case, ramp
+- `dock_bumper` 2 - rubber blocks, torn
+- `strapping_waste` 2 - blue band tangle, corner boards
+- `shrink_wrap` 2 - ball, half a roll
+- `drum_steel` 3 - blue, rusty, on a pallet
+- `ibc_tank` 2 - caged cube full, empty and tagged
+- `window_cradle` 1 - cleaning platform on the pavement
+- `plaza_chairs_mesh` 3 - green steel, stacked, one tipped
+- `umbrella_base` 2 - concrete ring, steel plate
+- `food_truck_kit` 4 - trash station, menu easel, condiment shelf, generator behind
+
+## Seasons and celebrations
+- `carved_pumpkins_row` 3 (lit) - three on steps, collapsed, painted
+- `skeleton` 4 - sitting on a chair, climbing, dog, hand from the soil
+- `witch_hat` 2 - on a post, hanging (lit)
+- `cobweb_deco` 3 (cloth) - over a hedge, across a rail, with a spider
+- `gravestones_foam` 3 - row, fallen, robot epitaph
+- `inflatable_ghost` 2 (cloth, lit) - standing, collapsed by day
+- `corn_stalks` 2 - bundle on a post, dried
+- `gourds` 3 - warty, bottle shaped, basket
+- `christmas_tree` 4 (lit) - in a window, on the kerb with needles, in a bag, with tinsel
+- `gift_wrap` 3 - paper heap, boxes, ribbon
+- `fairy_lights` 3 (lit) - rail, tangled, icicles
+- `reindeer_wire` 2 (lit) - standing, fallen
+- `nutcracker` 2 - pair, single
+- `menorah_window` 2 (lit) - electric, brass
+- `red_lanterns` 3 (lit) - pair by a door, row over an alley, faded
+- `firecracker_paper` 2 - red drift, unburst string
+- `kumquat_pot` 1 - with red envelopes
+- `lion_head` 1 - parade head resting on a crate
+- `marigold_garland` 2 - over a door, altar
+- `papel_picado` 2 (cloth) - row, torn
+- `easter_basket` 2 - eggs, plastic grass spill
+- `pride_fans` 2 - fan and beads on a wall, streamers
+- `graduation_balloons` 2 - gate arch, two left
+- `wedding_cans` 2 - tins on strings, chalk board
+- `new_year_glasses` 1 - glitter glasses and a horn in the gutter
+
+## Only here: robots, start-ups and the city of the near future
+- `robot_courier` 4 (lit) - six-wheeled box, upright, stuck at a kerb, lid open
+- `robot_dog` 3 - standing, folded, with a leash
+- `robot_barista_arm` 2 (lit) - behind glass, out of order
+- `drone` 4 - on a landing pad, in a tree, broken, with a parcel
+- `drone_pad` 2 (lit) - doorstep mat with a target, roof pad
+- `lidar_unit` 2 - spinning puck on a tripod, in a box
+- `sensor_box` 3 - on a pole strap, on a sill, with a QR card
+- `charging_station` 4 (lit) - wall unit, post, cable on the ground, for scooters
+- `battery_swap_box` 2 (lit) - cabinet, one bay open
+- `ai_companion_ad_card` 3 - stack of cards, on the ground, under a wiper
+- `swag_box` 4 - shirts, water bottles, stickers, foam robot
+- `hackathon_leftovers` 3 - energy cans, pizza and badges, sleeping bag
+- `smart_glasses` 1 - dropped, one arm bent
+- `holo_display_box` 2 (lit) - shop window cube, dark
+- `vertical_farm_tray` 2 (lit) - herbs under pink light, on a cart

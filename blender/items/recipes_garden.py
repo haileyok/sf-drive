@@ -2,11 +2,11 @@
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise, vnoise3
+from itemkit import LABELS, TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise, vnoise3
 from itemparts import blade, leaf, lump, soil, wheel
 
 
-@kind("bed_sign", 4, {"tree_bed": 6, "yard": 2}, "signs")
+@kind("bed_sign", 4, {"tree_bed": 6, "yard": 2}, "sign")
 def bed_sign(k):
     st = [Mat("wood", "#a5834f", .8, wear=.5, dirt=.7), Mat("steel", "#8f9190", .5, wear=.5, dirt=.6), Mat("wood_grey", "#8a7d6a", .9, wear=.5, dirt=.7), Mat("wood", "#b3925f", .8, wear=.5, dirt=.7)][k.n]
     H = k.each([.34, .42, .3, .36])
@@ -23,7 +23,7 @@ def bed_sign(k):
     k.lathe([(.07, 0), (.045, .012), (0, .02)], Mat("soil", "#3f2f22", dirt=0), 14, detail=True)
 
 
-@kind("garden_gnome", 3, {"tree_bed": 2, "yard": 3, "stoop": 2, "window_sill": 1}, "ornaments")
+@kind("garden_gnome", 3, {"tree_bed": 2, "yard": 3, "stoop": 2, "window_sill": 1}, "ornament")
 def garden_gnome(k):
     hat, coat = k.each([("#a8281f", "#2f5a8a"), ("#3f7a3f", "#8a3f2a"), ("#8f8c84", "#8f8c84")])
     grey = k.n == 2
@@ -118,7 +118,7 @@ def river_stones(k):
             k.grid(stone, 14, 9, Mat("concrete", k.pick(cols), .6 if k.n != 1 else .75, wear=0, dirt=.6, var=.15, scale=.4), closed_u=True, solid=True, sharp=90)
 
 
-@kind("pinwheel", 3, {"tree_bed": 3, "window_sill": 1, "yard": 2}, "ornaments")
+@kind("pinwheel", 3, {"tree_bed": 3, "window_sill": 1, "yard": 2}, "ornament")
 def pinwheel(k):
     H = k.each([.52, .44, .6])
     cols = k.each([("#c8372c", "#e2b22c", "#2f6fb0", "#3f8a52"), ("#8f9fc0", "#c0c8d8", "#8f9fc0", "#c0c8d8"), ("#d9628f", "#e9e4da", "#d9628f", "#e9e4da")])
@@ -163,16 +163,19 @@ def solar_light(k):
 @kind("leaf_litter", 4, {"tree_bed": 8, "sidewalk_home": 5, "stoop": 2, "driveway": 2, "park": 3, "alley": 1}, "nature", far=False)
 def leaf_litter(k):
     n, R = k.each([(44, .32), (64, .42), (28, .24), (54, .36)])
-    pick = k.each([[0, 1, 2, 3], [4, 5, 6], [7, 8, 9], list(range(10))])
+    pick = k.each([("litter_0", "leaf_7", "leaf_8"), ("litter_1", "litter_2", "leaf_6"), ("leaf_9", "willow_1", "litter_3"), ("leaf_0", "litter_2", "willow_0")])
     for i in range(n):
         a, q = k.u(0, TAU), R * math.sqrt(k.u(0, 1)) * (1 if k.n != 3 else k.u(.3, 1.2))
         x, y = q * math.cos(a), q * math.sin(a) * (.45 if k.n == 1 else .8)
-        w = k.u(.05, .095)
-        m = Mat(label=f"leaf_{pick[i % len(pick)]}", rough=.75, wear=0, dirt=.2, cut=True, var=.12)
-        c, h = k.u(-.1, .9) * w * .2, w * .66
+        nm = pick[i % len(pick)]
+        w = k.u(.05, .078)
+        m = Mat(label=nm, rough=.75, wear=0, dirt=.2, cut=True, var=.12)
+        c, h = k.u(-.1, .9) * w * .2, w * (LABELS[nm]["m"][1] / LABELS[nm]["m"][0])
         t = k.u(-.4, .4)
         if k.lod and i % 3 == 0:
             continue
+        if h > w:  # upright on the sheet
+            w, h = w * w / h, w
         with k.at(x, y, .0012 + .0003 * i, rx=k.u(-5, 5), ry=k.u(-5, 5), rz=k.u(0, 360)):
             k.grid(lambda u, v: ((u - .5) * w, (v - .5) * h, c * (2 * u - 1) ** 2 + .3 * c * (2 * v - 1) ** 2 + t * .02 * (u - .5) * (v - .5) + .003), 4, 2, m)
     tw = Mat("straw", "#6a5236", .9, wear=0, dirt=.3)

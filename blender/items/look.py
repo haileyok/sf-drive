@@ -1,6 +1,7 @@
 """Pictures of the finished items, made from the exported files with the shading the game uses (see `material`).
 
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- sheet  out.png [kind ...]          all looks at true scale on concrete
+  tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- wallsheet out.png [kind ...]      what is fixed to walls, on a wall
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- close  out.png kind[:look[:az]] ...  each one from about 1 m away
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- looks  out.png kind ...            every look of a few kinds, large
 Options: --cpu   --lod 1   --spp 96   --size 2400x1350   --hdri <name>   --wall (a stucco wall behind)
@@ -291,7 +292,7 @@ def ground(w=60, slab=1.5):
 def wall(y):
     m = flat_mat("plastered_wall_04", 3.2, (1.0, .93, .8))
     me = bpy.data.meshes.new("wall")
-    me.from_pydata([(-30, y, 0), (30, y, 0), (30, y, 3), (-30, y, 3)], [], [(0, 1, 2, 3)])
+    me.from_pydata([(-30, y, 0), (30, y, 0), (30, y, 12), (-30, y, 12)], [], [(0, 1, 2, 3)])
     me.materials.append(m)
     o = bpy.data.objects.new("wall", me)
     bpy.context.scene.collection.objects.link(o)
@@ -335,6 +336,119 @@ def project(p):
     return v.x * s.render.resolution_x, (1 - v.y) * s.render.resolution_y
 
 
+def bounds(o):
+    P = np.array([v for v in o.bound_box])
+    M = np.array(o.matrix_world)
+    P = P @ M[:3, :3].T + M[:3, 3]
+    return P.min(0), P.max(0)
+
+
+def fit(objs, pos, target, size, pad=1.03, low=.0):
+    """aim, then cut the picture to what is there -> the picture keeps its width, its height follows"""
+    s = bpy.context.scene
+    c = camera(pos, target, 40)
+    c.data.sensor_fit = "HORIZONTAL"
+    s.render.resolution_x, s.render.resolution_y = size
+    bpy.context.view_layer.update()
+    P = []
+    for o in objs:
+        lo, hi = bounds(o)
+        P += [project((x, y, z)) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    P = np.array(P)
+    lo, hi = P.min(0), P.max(0) + [0, low * size[0]]
+    m, w = (lo + hi) / 2, (hi - lo) * pad
+    k = w[0] / size[0]
+    c.data.angle = 2 * math.atan(math.tan(math.radians(20)) * k)
+    c.data.shift_x, c.data.shift_y = (m[0] / size[0] - .5) / k, -(m[1] - size[1] / 2) / size[0] / k
+    s.render.resolution_y = int(size[0] * w[1] / w[0])
+    bpy.context.view_layer.update()
+
+
+def sheet(kinds, lod, size, out):
+    """rows from tall at the back to small in front, on concrete at true scale"""
+    hgt = {k: CAT[k]["size"][1] for k in kinds}
+    order = sorted(kinds, key=lambda k: -hgt[k])
+    widths = {k: CAT[k]["looks"] * (max(CAT[k]["size"][0], CAT[k]["size"][2] * .5) + .16) + .3 for k in kinds}
+    best = None
+    for rows in range(1, 30):
+        target, cur, table = sum(widths.values()) / rows, 0, [[]]
+        for k in order:
+            if cur + widths[k] / 2 > target and len(table) < rows:
+                table.append([])
+                cur = 0
+            table[-1].append(k)
+            cur += widths[k]
+        wide = max(sum(widths[k] for k in r) for r in table)
+        deep = sum(max(CAT[k]["size"][2] for k in r) + max(.3, hgt[r[0]] * .95) for r in table)
+        q = abs(math.log(wide / (deep * .62) / (size[0] / size[1])))
+        if best is None or q < best[0]:
+            best = q, table, wide
+    _, table, wide = best
+    y, words, objs = 0.0, [], []
+    for r in table:
+        dp = max(CAT[k]["size"][2] for k in r)
+        y -= dp / 2 + max(.3, hgt[r[0]] * .95)  # the row in front does not hide the one behind
+        stretch, x = wide / sum(widths[k] for k in r), -wide / 2
+        for k in r:
+            w, n = widths[k] * stretch, CAT[k]["looks"]
+            for i in range(n):
+                objs.append(put(k, i, x + (w - .3) / n * (i + .5), y, 0, lod))
+            words.append(((x + w / 2 - .15, y - CAT[k]["size"][2] / 2 - .04, 0), k))
+            x += w
+        y -= dp / 2
+    el, d = math.radians(38), wide * 1.6
+    fit(objs, (0, y / 2 - d * math.cos(el), d * math.sin(el)), (0, y / 2, .1), size, low=.008)
+    render(out)
+    caption(out, [(project(p), t) for p, t in words])
+
+
+def wallsheet(kinds, lod, size, out):
+    """everything that is fixed to walls, on one tall stucco wall"""
+    todo = []
+    for k in kinds:
+        g = []
+        for i in range(CAT[k]["looks"]):
+            v = np.empty(len(item(k, i, lod).vertices) * 3, np.float32)
+            item(k, i, lod).vertices.foreach_get("co", v)
+            v = v.reshape(-1, 3)
+            g.append((i, v.min(0), v.max(0)))
+        todo.append((k, g, max(b[2] - a[2] for _, a, b in g), sum(b[0] - a[0] + .12 for _, a, b in g) + .2))
+    todo.sort(key=lambda t: -t[2])
+    area = sum(t[3] * (t[2] + .3) for t in todo)
+    wide = math.sqrt(area * 1.25 * size[0] / size[1])
+    rows, cur = [[]], 0
+    for t in todo:
+        if cur + t[3] * .6 > wide:
+            rows.append([])
+            cur = 0
+        rows[-1].append(t)
+        cur += t[3]
+    z, words, objs = .2, [], []
+    for r in rows[::-1]:
+        h, w = max(t[2] for t in r), sum(t[3] for t in r)
+        x, gap = -wide / 2, max(0, (wide - w) / len(r))
+        for k, g, hh, ww in r:
+            x0 = x
+            for i, lo, hi in g:
+                o = put(k, i, x - lo[0], 0, 0, lod)
+                o.location.z = z + (h - (hi[2] - lo[2])) / 2 - lo[2]
+                objs.append(o)
+                x += hi[0] - lo[0] + .12
+            words.append((((x0 + x) / 2 - .06, 0, z - .03), k))
+            x += .2 + gap
+        z += h + .3
+    m = flat_mat("plastered_wall_04", 3.2, (1.0, .95, .86))
+    me = bpy.data.meshes.new("w")
+    me.from_pydata([(-40, 0, -3), (40, 0, -3), (40, 0, 40), (-40, 0, 40)], [], [(0, 1, 2, 3)])
+    me.materials.append(m)
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("w", me))
+    bpy.context.view_layer.update()
+    d = wide * 1.5
+    fit(objs, (-d * .16, -d, z * .62), (0, 0, z / 2), size, low=.008)
+    render(out)
+    caption(out, [(project(p), t) for p, t in words])
+
+
 def main():
     mode, out, names = ARG[0], Path(ARG[1]), ARG[2:]
     lod, spp = int(OPT.get("lod", 0)), int(OPT.get("spp", 96))
@@ -343,47 +457,10 @@ def main():
     ground()
     out.parent.mkdir(parents=True, exist_ok=True)
     if mode == "sheet":
-        kinds = names or list(CAT)
-        # rows from tall at the back to small in front, filled to an equal width
-        todo = [(k, n) for k in kinds for n in range(CAT[k]["looks"])]
-        hgt = {k: CAT[k]["size"][1] for k in kinds}
-        order = sorted(kinds, key=lambda k: -hgt[k])
-        gap = .22
-        widths = {k: CAT[k]["looks"] * (max(CAT[k]["size"][0], CAT[k]["size"][2] * .5) + gap) + .35 for k in kinds}
-        rows = max(1, round(math.sqrt(sum(widths.values()) / 3.2)))
-        target, cur, table = sum(widths.values()) / rows, 0, [[]]
-        for k in order:
-            if cur + widths[k] / 2 > target and len(table) < rows:
-                table.append([])
-                cur = 0
-            table[-1].append(k)
-            cur += widths[k]
-        y, words, depth = 0.0, [], []
-        wide = max(sum(widths[k] for k in r) for r in table)
-        for r in table:
-            dp = max(CAT[k]["size"][2] for k in r)
-            y -= dp / 2
-            stretch = wide / sum(widths[k] for k in r)
-            x = -wide / 2
-            for k in r:
-                w = widths[k] * stretch
-                n = CAT[k]["looks"]
-                step = (w - .3) / n
-                for i in range(n):
-                    put(k, i, x + step * (i + .5), y, 0, lod)
-                words.append(((x + w / 2 - .15, y - CAT[k]["size"][2] / 2 - .04, 0), k))
-                x += w
-            depth.append(y)
-            y -= dp / 2 + max(.35, hgt[r[-1]] * .3)
-        mid = y / 2
-        el, fov = math.radians(33), float(OPT.get("fov", 30))
-        half = wide / 2 * 1.04
-        dist = max(half / math.tan(math.radians(fov / 2)), (abs(y) / 2 * math.sin(el) + 1.0) / math.tan(math.radians(fov / 2)) * size[0] / size[1])
-        dist += abs(y) / 2 * math.cos(el)
-        camera((0, mid - dist * math.cos(el), dist * math.sin(el)), (0, mid + .1, .1), fov)
-        render(out)
-        bpy.context.view_layer.update()
-        caption(out, [(project(p), t) for p, t in words])
+        kinds = names or [k for k in CAT if "mount" not in CAT[k]]
+        sheet(kinds, lod, size, out)
+    elif mode == "wallsheet":
+        wallsheet(names or [k for k in CAT if "mount" in CAT[k]], lod, size, out)
     else:
         jobs = []
         for a in names:
@@ -398,7 +475,11 @@ def main():
             sz = Vector(o.dimensions) if o.dimensions.length else Vector((1, 1, 1))
             bpy.context.view_layer.update()
             sz = Vector(o.dimensions)
-            w = wall(CAT[k]["size"][2] / 2 + .005) if WALL or CAT[k]["back"] else None
+            hung = "mount" in CAT[k]
+            if hung:
+                o.location.z = sum(CAT[k]["mount"]) / 2
+                bpy.context.view_layer.update()
+            w = wall(.0 if hung else CAT[k]["size"][2] / 2 + .005) if WALL or CAT[k]["back"] else None
             r = sz.length / 2
             fov = float(OPT.get("fov", 42))
             dist = max(1.0 if mode == "close" else .5, r / math.sin(math.radians(fov / 2)) * .92)
@@ -406,6 +487,9 @@ def main():
             el = 26 if sz.z < 1 else 14
             a, e = math.radians(az), math.radians(el)
             t = Vector((0, 0, sz.z * .48))
+            if hung:
+                lo, hi = bounds(o)
+                t, e = Vector((lo + hi) / 2), math.radians(4 if CAT[k]["mount"][0] < 2.5 else -16)
             camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)

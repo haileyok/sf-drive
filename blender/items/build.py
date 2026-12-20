@@ -77,7 +77,7 @@ def pack(names):
         lo, hi, lods = np.full(3, 9e9), np.full(3, -9e9), [[], []]
         for i in meta["info"]:
             lods[i["lod"]].append(i["tris"])
-            for m in ("item", "item_cut"):
+            for m in ("item", "item_cut", "glow"):
                 key = f"{i['look']}.{i['lod']}.{m}."
                 if key + "position" not in z:
                     continue
@@ -88,7 +88,7 @@ def pack(names):
                 packs.setdefault(pk, []).append({"name": f"{name}.v{i['look']}.l{i['lod']}", "material": m, **a})
         r = lambda v: [round(float(x), 3) for x in v]
         cat[name] = {"pack": pk, "looks": meta["looks"], "size": r(hi - lo), "min": r(lo), "max": r(hi), "lods": [round(sum(l) / len(l)) for l in lods],
-                     "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"], "back": meta["back"], "scale": meta["scale"]}
+                     "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"] or any(k.split(".")[2] == "glow" for k in z.files if k != "meta"), "back": meta["back"], "scale": meta["scale"]} | ({"mount": meta["mount"]} if meta.get("mount") else {})
     for pk, meshes in packs.items():
         sfm.write(OUT / f"lib/{pk}.sfm", meshes)
         print(f"lib/{pk}.sfm", len(meshes), "meshes", round((OUT / f"lib/{pk}.sfm").stat().st_size / 1e6, 1), "MB")

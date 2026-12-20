@@ -156,7 +156,7 @@ def rolled_rug(k):
 @kind("trash_bags", 4, {"kerb_bulk": 6, "alley": 5, "sidewalk_shop": 2, "sidewalk_home": 2, "restaurant": 3}, "rubbish")
 def trash_bags(k):
     b = Mat("film", "#121214", .3, wear=0, dirt=.3, var=.03)
-    w = Mat("film", "#d9d9d4", .4, wear=0, dirt=.35, var=.03)
+    w = Mat("film", "#dcdcd8", .27, wear=0, dirt=.3, var=.03)
     g = Mat("film", "#2a5f8e", .35, wear=0, dirt=.3)
     red = Mat("plastic", "#a8261c", .4)
     s = k.seed % 9000
@@ -165,9 +165,9 @@ def trash_bags(k):
     elif k.n == 1:
         bag(k, (-.27, .05, 0), .28, .46, b, s, lean=(-.08, 0), n=(40, 22))
         bag(k, (.27, .02, 0), .25, .5, b, s + 1, lean=(.1, .02), n=(40, 22))
-        bag(k, (.02, -.3, 0), .2, .3, w, s + 2, lean=(.1, -.1), n=(36, 20), tie=red, folds=9)
+        bag(k, (.02, -.3, 0), .2, .3, w, s + 2, lean=(.1, -.1), n=(36, 20), tie=red, folds=9, thin=True)
     elif k.n == 2:
-        bag(k, (0, 0, 0), .2, .36, w, s, lean=(.12, -.05), n=(44, 24), tie=red, folds=9)
+        bag(k, (0, 0, 0), .2, .36, w, s, lean=(.12, -.05), n=(44, 24), tie=red, folds=9, thin=True)
         with k.at(.27, -.12, .0405, rx=-93.8, rz=50):
             paper_cup(k, "cup_1", lid=False)
     else:
@@ -553,9 +553,9 @@ def suitcase(k):
     k.touch((0, 0, 0), .3, .4)
 
 
-@kind("armchair", 4, {"kerb_bulk": 5, "alley": 2, "sidewalk_home": 1}, "furniture")
+@kind("armchair", 4, {"kerb_bulk": 5, "alley": 2, "sidewalk_home": 1}, "furniture", budget=8000)
 def armchair(k):
-    m = [Mat("fleece", "#6f7a5f", .95, wear=0, dirt=.5, var=.08), Mat("leather", "#6a4530", .42, wear=.9, dirt=.35, var=.08), Mat("canvas", "#8a8f96", .95, wear=.2, dirt=.6, var=.08, scale=.8), Mat("fleece", "#8c4a3f", .95, wear=0, dirt=.5, var=.08)][k.n]
+    m = [Mat("canvas", "#66704f", .95, wear=0, dirt=.5, var=.1, scale=1.6), Mat("leather", "#6a4530", .42, wear=.9, dirt=.35, var=.08), Mat("canvas", "#8a8f96", .95, wear=.2, dirt=.6, var=.08, scale=.8), Mat("fleece", "#7d3a30", .95, wear=0, dirt=.5, var=.12, scale=.6)][k.n]
     W, D = k.each([(.88, .84), (.84, .86), (.78, .78), (.92, .88)])
     aw, ah, bh, bt = k.each([(.17, .58, .92, .2), (.2, .56, .86, .22), (.09, .62, .84, .15), (.2, .6, 1.02, .2)])
     sd = k.seed % 999
@@ -564,26 +564,44 @@ def armchair(k):
     def tired(P):
         Q = P + vnoise3(P, .22, sd, 2) * .022 * np.clip(P[:, 2:3] / .2, 0, 1)
         Q[:, 2] -= .03 * np.clip(P[:, 2] / .5, 0, 1) * np.clip(P[:, 0] / W + .5, 0, 1)
+        # slack cloth: creases that run across, deepest where people sit and lean
+        r = 1 - np.abs(vnoise(P * [.55, 1, 1] + 3, .085, sd + 5, 1) * 2 - 1)
+        w = np.exp(-((P[:, 0] / (W * .5)) ** 2)) * np.clip((P[:, 2] - .3) / .1, 0, 1)
+        Q -= (r ** 4 * (.004 + .007 * w))[:, None] * np.array([0, -1, .7])
         return Q
+
+    knots = [((i - 1) * .15 + (.075 if j % 2 else 0) - .0375, .3 + j * .13) for i in range(3) for j in range(3)] if k.n in (0, 3) else []
+
+    def tufts(P):  # the cloth is pulled in at every button and folds between them
+        Q, f = P.copy(), P[:, 1] < 0
+        for x, z in knots:
+            d = np.hypot(P[:, 0] - x, P[:, 2] - z)
+            Q[:, 1] += f * (.024 * np.exp(-(d / .035) ** 2) + .006 * np.exp(-(d / .075) ** 2))
+        return Q
+    piping = m.but(tint=m.tint * .72, wear=.1, var=.02)
     with k.warp(tired):
         k.box((0, 0, .19), (W - .04, D - .06, .2), m, .02, (4, 4, 2))
         for s in (-1, 1):
-            k.pillow((s * (W - aw) / 2, -.02, .1 + (ah - .1) / 2), (aw, D - .06, ah - .1), m, min(.07, aw * .45), (2, 6, 4), puff=.012)
+            k.pillow((s * (W - aw) / 2, -.02, .1 + (ah - .1) / 2), (aw, D - .06, ah - .1), m, min(.07, aw * .45), (2, 8, 5), puff=.012)
             if k.n in (0, 3):  # rolled arm fronts
                 with k.at(s * (W - aw) / 2, -D / 2 + .012, ah - .085, rx=90):
-                    k.lathe(fillet([(0, .012), (.085, .01), (.098, 0), (.098, -.1), (.096, -D * .7), (0, -D * .7)], .008), m, 20)
+                    k.lathe(fillet([(0, .012), (.085, .01), (.098, 0), (.098, -.1), (.096, -D * .7), (0, -D * .7)], .008), m, 22)
+                    q = circle(.099, k.seg(22), .006)
+                    k.tube(q, .0045, piping, 5, closed=True, up=(0, 0, 1), detail=True, simplify=False)
+                    for a in np.linspace(0, TAU, 14, endpoint=False) + .2:  # gathered towards the middle
+                        c, e = math.cos(a), math.sin(a)
+                        k.tube([(c * .05, e * .05, .0085), (c * .075, e * .075, .0118), (c * .094, e * .094, .0075)], [.0012, .0028, .0036], m, 3, flat=.6, detail=True)
         with k.at(0, D / 2 - bt / 2 - .02, .1, rx=-8):
-            k.pillow((0, 0, (bh - .1) / 2), (W - 2 * aw * .6, bt, bh - .1), m, .07, (8, 2, 7), puff=.02)
-            if k.n in (0, 3):  # buttons
-                for i in range(3):
-                    for j in range(2):
-                        with k.at((i - 1) * .15, -bt / 2 - .016, .42 + j * .18, rx=90):
-                            k.lathe(fillet([(.014, 0), (.011, .006), (0, .008)], .002), m.but(tint=m.tint * .8), 10, detail=True)
+            with k.warp(tufts):
+                k.pillow((0, 0, (bh - .1) / 2), (W - 2 * aw * .6, bt, bh - .1), m, .07, (18, 1, 18) if knots else (9, 2, 8), puff=.02)
+            for x, z in knots:
+                with k.at(x, -bt / 2 + .0095 - .02 * math.sqrt(max(0, (1 - (x / (W / 2 - aw * .6)) ** 2) * (1 - (z / (bh - .1) * 2 - 1) ** 2))), z, rx=90):
+                    k.lathe(fillet([(.014, -.004), (.0125, .005), (0, .0075)], .003), m.but(tint=m.tint * .7), 10, detail=True)
         with k.at(k.each([.0, .02, -.03, 0]), -.06 - k.each([0, .06, 0, .02]), .36, ry=k.each([2, -4, 5, 0]), rz=k.u(-4, 4)):
-            k.pillow((0, 0, 0), (W - 2 * aw - .01, D - bt - .03, .15), m, .05, (8, 8, 2), puff=.025)
+            k.pillow((0, 0, 0), (W - 2 * aw - .01, D - bt - .03, .15), m, .05, (12, 11, 1), puff=.025)
             e = rrect(W - 2 * aw - .012, D - bt - .034, .05, 3)
             for z in (-.055, .055):
-                k.tube(np.column_stack([e, np.full(len(e), z)]), .005, m.but(tint=m.tint * .85, wear=.15), 5, closed=True, up=(0, 0, 1), detail=True, simplify=False)
+                k.tube(np.column_stack([e, np.full(len(e), z)]), .005, piping, 5, closed=True, up=(0, 0, 1), detail=True, simplify=False)
     ft = Mat("wood_finish", "#3f2817", .4, wear=.7, dirt=.4)
     for x in (-1, 1):
         for y in (-1, 1):
@@ -658,12 +676,14 @@ def wood_chair(k):
 def wall_mirror(k):
     W, H = k.each([(.6, .9), (.4, 1.3), (.7, .7)])
     f = [Mat("paint", "#a5803a", .35, .8, wear=.7, dirt=.4), Mat("wood_paint", "#e0dbcf", .5, wear=.9, dirt=.4), Mat("wood_finish", "#4a2f1d", .4, wear=.6)][k.n]
-    gl = Mat("ceramic", "#d6dadb", .02, 1.0, wear=0, dirt=.03, dust=.02, var=0)
+    gl = Mat(label=f"mirror_{k.n}", rough=.02, metal=1.0, wear=0, dirt=.05, dust=.1, var=0)  # printed sheets have no relief: the reflection stays straight
     with k.at(0, 0, .004, rx=-k.u(8, 13), rz=0):
         if k.n == 2:
             with k.at(0, 0, W / 2, rx=90):
                 k.lathe(fillet([(.29, -.012), (.35, -.012), (.35, .008), (.33, .016), (.3, .01), (.29, .004)], .004), f, 44, least=18)
-                k.lathe([(.292, .003), (0, .003)], gl, 44, least=18)
+                q = circle(.292, k.seg(44, 18), .003)
+                k.add(q, [list(range(len(q)))], gl, q[:, :2] / .584 + .5, solid=False)
+                k.lathe([(.33, -.012), (0, -.012)], CHIP, 24)
         else:
             b = k.each([.065, .035, 0])
             t = .022
@@ -673,7 +693,7 @@ def wall_mirror(k):
                     for q in (.012, b - .012):
                         k.box((s * (W / 2 - q), -t / 2, H / 2), (.008, .006, H - 2 * q), f, .002, grain=2, detail=True)
                         k.box((0, -t / 2, H / 2 + s * (H / 2 - q)), (W - 2 * q, .006, .008), f, .002, grain=0, detail=True)
-            k.box((0, .004, H / 2), (W - b * 1.6, .006, H - b * 1.6), gl, 0)
+            k.decal(f"mirror_{k.n}", (0, .001, H / 2), (0, -1, 0), w=W - b * 1.8, h=H - b * 1.8, mat=gl, flat=True)
             k.box((0, .012, H / 2), (W - .02, .004, H - .02), CHIP, 0)
     if k.n == 1:
         note(k, 4, (0, 0, H * .7), (0, -1, .15), w=.13, rot=6)

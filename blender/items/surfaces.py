@@ -121,10 +121,10 @@ def fn_galv():
     i = t.query(w.reshape(-1, 2), 1)[1]
     lev = r.normal(0, 1, 900)[i].reshape(S, S)
     ang = r.uniform(0, 6.28, 900)[i].reshape(S, S)
-    n = np.dstack([np.cos(ang), np.sin(ang), np.full_like(ang, 28)]).astype(np.float32)
+    n = np.dstack([np.cos(ang), np.sin(ang), np.full_like(ang, 44)]).astype(np.float32)
     n /= np.linalg.norm(n, axis=2, keepdims=True)
-    v = .34 + .035 * lev + .02 * noise(43, 1, 20) * .4 + .02 * noise(44, 1.6, 1)
-    return np.dstack([v, v, v * 1.02]), n, .45 + .06 * lev + .05 * noise(45, 1.2), .5 + .1 * lev
+    v = .33 + .022 * lev + .02 * noise(43, 1, 20) * .4 + .02 * noise(44, 1.6, 1)
+    return np.dstack([v, v, v * 1.02]), n, .48 + .035 * lev + .05 * noise(45, 1.2), .5 + .1 * lev
 
 
 def fn_film():
