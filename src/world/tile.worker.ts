@@ -52,7 +52,7 @@ export type TileRequest =
   /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each; `lod` of the rest: 1 the coarse form, 3 the far form of what is
    *  large enough to be seen, 2 the far form of large things only */
   | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2 | 3; fine: number }
-  | { id: number; type: "grass"; url: string; cell: [number, number, number]; tile: [number, number]; density: number };
+  | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean };
 
 type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
@@ -117,16 +117,56 @@ async function plan(url: string): Promise<unknown> {
   } catch (e) { houses.delete(url); throw e; }
 }
 
-// ---- grass: tufts on a jittered grid over the lawns (grass.ts) ----
+// ---- tufts on a jittered grid over the lawns (grass.ts) and the beds of ivy (ivy.ts), and a row of them along their edges ----
 interface Lawn { p: Float32Array; index: Uint32Array; lot: boolean }
-const lawns = new Map<string, Promise<Lawn[]>>();
+/** `rim`: x, y, z of both ends and the way out (x, z), eight numbers for each piece of an edge */
+interface Plants { lawn: Lawn[]; ivy: Lawn[]; rim: { lawn: Float32Array; ivy: Float32Array } }
+const plants = new Map<string, Promise<Plants>>();
+const RIM_PER_M = { lawn: 11, ivy: 7 };
+
+function plantsOf(meshes: MeshData[]): Plants {
+  const at = (m: MeshData) => (m.attributes.position.data as Float32Array).slice();
+  const lawn = meshes.filter((m) => m.material === "grass" || (m.material === "lot" && m.name === "lot")).map((m) => ({ p: at(m), index: m.index.slice(), lot: m.material === "lot" }));
+  const ivy: Lawn[] = [], edge: number[] = [], brim: number[] = [];
+  const out = (to: number[], p: Float32Array, a: number, b: number, c: number) => {           // a -> b is on the edge, c lies on the other side of it from `out`
+    const dx = p[b * 3] - p[a * 3], dz = p[b * 3 + 2] - p[a * 3 + 2], l = Math.hypot(dx, dz);
+    if (l < 0.01) return;
+    const s = dz * (p[c * 3] - p[a * 3]) - dx * (p[c * 3 + 2] - p[a * 3 + 2]) > 0 ? -1 : 1;
+    to.push(p[a * 3], p[a * 3 + 1], p[a * 3 + 2], p[b * 3], p[b * 3 + 1], p[b * 3 + 2], (s * dz) / l, (-s * dx) / l);
+  };
+  for (const m of meshes) {
+    const e = m.attributes.edge?.data, I = m.index;                                            // paving beside a lawn: 1 at the lawn, 0 a hand away from it
+    if (e) {
+      const p = m.attributes.position.data as Float32Array, top = e instanceof Uint8Array ? 250 : 0.98;
+      for (let t = 0; t < I.length; t += 3)
+        for (let k = 0; k < 3; k++) {
+          const a = I[t + k], b = I[t + ((k + 1) % 3)], c = I[t + ((k + 2) % 3)];
+          if (e[a] >= top && e[b] >= top && e[c] < top) { const n = edge.length; out(edge, p, a, b, c); if (edge.length > n) { edge[n + 6] *= -1; edge[n + 7] *= -1; } }
+        }
+    }
+    const uv = m.attributes.uv?.data;
+    if (m.name !== "yard" || !uv) continue;
+    const p = at(m), mine: number[] = [], sides = new Map<string, [number, number, number]>();
+    const id = (v: number) => `${Math.round(p[v * 3] * 500)} ${Math.round(p[v * 3 + 2] * 500)}`;
+    for (let t = 0; t < I.length; t += 3) {
+      if (Math.abs(uv[I[t] * 2] - 3) > 0.1) continue;
+      mine.push(I[t], I[t + 1], I[t + 2]);
+      for (let k = 0; k < 3; k++) {                                                            // an edge that only one triangle has is the bed's own
+        const a = I[t + k], b = I[t + ((k + 1) % 3)], c = I[t + ((k + 2) % 3)], A = id(a), B = id(b), key = A < B ? `${A} ${B}` : `${B} ${A}`;
+        if (sides.has(key)) sides.delete(key); else sides.set(key, [a, b, c]);
+      }
+    }
+    if (mine.length) ivy.push({ p, index: new Uint32Array(mine), lot: false });
+    for (const [a, b, c] of sides.values()) out(brim, p, a, b, c);
+  }
+  return { lawn, ivy, rim: { lawn: new Float32Array(edge), ivy: new Float32Array(brim) } };
+}
 
 async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
-  const L = await remember(lawns, q.url, 6, async () => {
+  const all = await remember(plants, q.url, 6, async () => {
     const r = await fetch(q.url);
-    if (!r.ok || r.headers.get("content-type")?.includes("html")) return [];
-    return parseSfm(await r.arrayBuffer()).meshes.filter((m) => m.material === "grass" || m.material === "lot").map((m) => ({ p: (m.attributes.position.data as Float32Array).slice(), index: m.index.slice(), lot: m.material === "lot" }));
-  });
+    return plantsOf(!r.ok || r.headers.get("content-type")?.includes("html") ? [] : parseSfm(await r.arrayBuffer()).meshes);
+  }), L = all[q.plant], rim = all.rim[q.plant], per = RIM_PER_M[q.plant];
   const [ci, cj, size] = q.cell, x0 = ci * size, z0 = cj * size, n = Math.round(size * Math.sqrt(q.density)), step = size / n, out: number[] = [], taken = new Uint8Array(n * n);
   const h = (a: number, b: number, c: number) => { let v = Math.imul(a + 7919 * ci + q.tile[0], 374761393) ^ Math.imul(b + 104729 * cj + q.tile[1], 668265263) ^ Math.imul(c, 2147483647); v = Math.imul(v ^ (v >>> 13), 1274126177); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; };
   for (const { p, index, lot } of L)
@@ -147,7 +187,29 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
           out.push(x + x0 + q.tile[0], ya + sx * (x - ax) + sz * (z - az), z + z0 + q.tile[1], sx, sz, h(i, j, 3) * 0.999 + (lot ? 2 : 0));
         }
     }
-  return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: new Float32Array(out), size: 6, normalized: false } } }] as unknown as MeshData[];
+  // along the edges: 4 + number, and instead of the slope the way out
+  for (let e = 0; e < rim.length; e += 8) {
+    const x1 = rim[e], y1 = rim[e + 1], z1 = rim[e + 2], dx = rim[e + 3] - x1, dy = rim[e + 4] - y1, dz = rim[e + 5] - z1;
+    if (Math.max(x1, x1 + dx) < x0 || Math.min(x1, x1 + dx) > x0 + size || Math.max(z1, z1 + dz) < z0 || Math.min(z1, z1 + dz) > z0 + size) continue;
+    const s = Math.round(x1 * 100), w = Math.round(z1 * 100), many = Math.hypot(dx, dz) * per;
+    for (let k = 0; k < many; k++) {
+      const t = (k + h(s, w, k * 3 + 5)) / many, x = x1 + dx * t, z = z1 + dz * t;
+      if (t > 1 || x < x0 || z < z0 || x >= x0 + size || z >= z0 + size) continue;
+      out.push(x + q.tile[0], y1 + dy * t, z + q.tile[1], rim[e + 6], rim[e + 7], h(s, w, k * 3 + 6) * 0.999 + 4);
+    }
+  }
+  // by plots, and in each by their number, which decides how far off a tuft is still drawn; as x, y, z, number, slope x, slope z
+  const P = q.plots, many = out.length / 6, plot = (o: number) => (q.split && out[o + 5] >= 4 ? P * P : 0) + Math.min(P - 1, Math.floor(((out[o + 2] - q.tile[1] - z0) / size) * P)) * P + Math.min(P - 1, Math.floor(((out[o] - q.tile[0] - x0) / size) * P));
+  const keys = Float64Array.from({ length: many }, (_, k) => plot(k * 6) * 2 + (out[k * 6 + 5] % 2)), rows = Array.from({ length: many }, (_, k) => k).sort((a, b) => keys[a] - keys[b]);
+  const sorted = new Float32Array(out.length), table = new Float32Array(P * P * (q.split ? 8 : 4));            // for each plot (those of the edges after all others): first tuft, how many, lowest and highest
+  for (let k = 0; k < table.length / 4; k++) { table[k * 4 + 2] = Infinity; table[k * 4 + 3] = -Infinity; }
+  for (const [k, r] of rows.entries()) {
+    const o = r * 6, t = plot(o) * 4, y = out[o + 1];
+    sorted.set([out[o], y, out[o + 2], out[o + 5], out[o + 3], out[o + 4]], k * 6);
+    if (!table[t + 1]++) table[t] = k;
+    table[t + 2] = Math.min(table[t + 2], y); table[t + 3] = Math.max(table[t + 3], y);
+  }
+  return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: sorted, size: 6, normalized: false }, plot: { data: table, size: 4, normalized: false } } }] as unknown as MeshData[];
 }
 
 /** Files of the item library by name, a few at once. One that isn't there is null; one that failed on the way is asked for again next time. */

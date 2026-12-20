@@ -563,6 +563,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
         g1 = mixS(g1, layer(5.0, p * 0.45, 0.0), g_near);
         if (k < 0.99) dry = mixS(dry, layer(6.0, p * 0.3, 0.0), g_near);
       }
+      // the scan is of a meadow, its leaves from yellow to blue: a mown lawn is of one kind of green
+      g1.c = mix(vec3(dot(g1.c, vec3(0.25, 0.60, 0.15))), g1.c, 0.38);
       vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(p, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * LAWN_DRY * 1.15;
       vec2 n = kind == 5 ? mix(dry.n, g1.n, k) : g1.n;
       g_albedo = mix(brown, lush, k); g_normal = vec3(n.x, 0.0, n.y); g_ao = kind == 5 ? 0.6 + 0.4 * g1.h : 1.0;
