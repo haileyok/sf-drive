@@ -205,3 +205,48 @@ def place(blocks):
     ramps += drives(lines, who, blocks, ramps)
     put(WORK / "ground_ramps.pkl", dict(ramps=ramps))
     return ramps
+
+
+_ramps = None
+
+
+def clear(P, r=0.25):
+    """Places for poles, boxes and signs: what would stand on a kerb ramp moves along the kerb to its nearer side. r = half the foot's width.
+    Garages' lowered kerbs don't count. Needs WORK/ground_ramps.pkl, so the ground comes before what is placed; without it nothing moves."""
+    global _ramps
+    P = np.atleast_2d(np.asarray(P, float)).copy()
+    if _ramps is None:
+        f = WORK / "ground_ramps.pkl"
+        R = [q for q in pickle.load(open(f, "rb"))["ramps"] if not q.get("drive")] if f.exists() else []
+        _ramps = (cKDTree([q["p"] for q in R]) if R else None, R)
+    tree, R = _ramps
+    if tree is None or not len(P):
+        return P
+    for i, near in enumerate(tree.query_ball_point(P, 3.2)):
+        if not near:
+            continue
+        def on(c, R=R, near=near):
+            for k in near:
+                q = R[k]
+                d, t = c - q["p"], np.array([-q["n"][1], q["n"][0]])
+                if -0.3 < d @ q["n"] < q["L"] + r and abs(d @ t) < q["w"] / 2 + r:
+                    return q, t, float(d @ t)
+        hit = on(P[i])
+        if not hit:
+            continue
+        q, t, b = hit
+        best = None
+        for sg in (1, -1):                                                 # to either side, over the next ramp as well if there is one
+            c = P[i] + t * (sg * (q["w"] / 2 + r + 0.02) - b)
+            h = on(c)
+            if h and h[0] is not q:
+                m, u, a = h
+                s2 = np.sign(u @ t) * sg
+                c = c + u * (s2 * (m["w"] / 2 + r + 0.02) - a)
+                h = on(c)
+            far = np.hypot(*(c - P[i]))
+            if not h and far < 3.0 and (best is None or far < best[0]):
+                best = (far, c)
+        if best:
+            P[i] = best[1]
+    return P
