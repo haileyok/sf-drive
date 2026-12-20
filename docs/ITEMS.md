@@ -27,7 +27,7 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   `lib/<kind>.l2.sfm`, the same for far away.
   Only cells the camera stands in or next to ask for `.l0`; if one is missing the coarse one is drawn. They hold the same meshes as the packs below in 16-bit
   steps (0.1 mm fine, 0.2 mm coarse, 1 mm far), 7-bit tints and 6-bit occlusion and wear, each value as the difference to the one before, which halves what gzip
-  leaves. `check.py` compares every file with its pack. Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
+  leaves. `check.py` compares every file with its pack, and refuses a coarse form that has fallen apart (under 12 triangles). Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
   lies on another print on top of it).
 - `lib/<pack>.sfm`, one per recipes file, only for the tools, not published: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
@@ -102,6 +102,8 @@ Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `ite
 sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. There are five sheets, the fifth is for plants. Labels of plants are in
 `labels_plants.py` and `labels_twigs.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
 its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one, let light through and don't shine (items.ts, `i_leaf`).
+Scanned leaves are photographed with light behind them and look lime green in the open: `LIVING` in labels.py takes them down to what leaves look like from the lit side. Sheets of a far form (`far_...`) let only a quarter
+of that light through, because the light in the photograph is already on them. Flat pictures (`cut=True`) throw the shadow of the whole sheet, so nothing that lies on the ground may be one: `decal` makes spills from solid faces (`_blot`).
 **Shrubs** are heaps of lobes (`heap`, `body`, `twigs` in recipes_scrub.py; `mound` in recipes_flora.py): a solid inside with the picture `scrub_mass_<n>` and on it hundreds of twigs, each modelled leaf by leaf and photographed
 (`twigs.py`, headless Blender on the CPU). `grown=True`: the recipe makes the leaves of the coarse form itself.
 **Far form of plants**: `farpics.py` photographs each look from the front, the side and above, from its finished fine form; `farform.py` hangs the photographs on eight sheets that stand in one another (16 triangles). So a
@@ -150,6 +152,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - `pipeline/items_wild.py`, called by items_place.py: what grows on untended ground (ground_wild.py). The bushes of the hills stand where the lidar has something between .5 and 3.9 m, in that height, and besides at
   the feet of trees, in hollows and between others; `LIKES` says which kind likes sun, hollows, trees, the edge of streets or windy tops, and each has patches where it rules. Fences (one cell wide) and trails stay
   clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
+  Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
 - `pipeline/items_hills.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
   west, serpentine on Potrero Hill, sandstone in the north; `lodged()` sets it into a slope), trunks and stumps under old trees, beds in rows in allotments and community gardens, games painted in schoolyards, lunch tables, ramps of the
   skate parks, signs of the Slow Streets (`SLOW`) and speed panels near schools, sacks, red altars, lions and urns in Chinatown, dogs tied to meters before cafes, and along the quays piles, birds on piles and bollards, fishing rods and
