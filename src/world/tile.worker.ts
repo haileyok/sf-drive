@@ -68,30 +68,33 @@ function mergeGround(meshes: MeshData[]): MeshData[] {
 
 const own = (m: MeshData): MeshData => ({ ...m, index: m.index.slice(), attributes: Object.fromEntries(Object.entries(m.attributes).map(([k, a]) => [k, { ...a, data: a.data.slice() }])) });
 
-/** One mesh for each material, with the box of each of the old ones: every mesh costs the page time in every picture. */
+/** One mesh for each material, with the pieces of the old ones, or the box of one that has none: every mesh costs the page time in every picture. */
 function join(meshes: MeshData[]): MeshData[] {
   const by = new Map<string, MeshData[]>();
   for (const m of meshes) if (m.index.length) by.set(m.material, [...(by.get(m.material) ?? []), m]);
   return [...by].map(([material, list]) => {
-    const vertexCount = list.reduce((n, m) => n + m.vertexCount, 0), index = new Uint32Array(list.reduce((n, m) => n + m.index.length, 0)), pieces = new Float32Array(list.length * 8);
+    const vertexCount = list.reduce((n, m) => n + m.vertexCount, 0), index = new Uint32Array(list.reduce((n, m) => n + m.index.length, 0)), rows: number[] = [];
     const attributes = Object.fromEntries(Object.entries(list[0].attributes).map(([k, a]) => [k, { ...a, data: new (a.data.constructor as new (n: number) => typeof a.data)(vertexCount * a.size) }]));
     let v = 0, i = 0;
-    list.forEach((m, k) => {
+    for (const m of list) {
       for (const key in attributes) attributes[key].data.set(m.attributes[key].data, v * attributes[key].size);
       for (let t = 0; t < m.index.length; t++) index[i + t] = m.index[t] + v;
-      const p = m.attributes.position.data, o = k * 8;
-      pieces.set([i, m.index.length, Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], o);
-      for (let t = 0; t < p.length; t++) { const c = t % 3; if (p[t] < pieces[o + 2 + c]) pieces[o + 2 + c] = p[t]; if (p[t] > pieces[o + 5 + c]) pieces[o + 5 + c] = p[t]; }
+      const p = m.attributes.position.data, o = rows.length;
+      if (m.pieces) for (let t = 0; t < m.pieces.length; t++) rows.push(m.pieces[t] + (t % 8 ? 0 : i));
+      else {
+        rows.push(i, m.index.length, Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity);
+        for (let t = 0; t < p.length; t++) { const c = t % 3; if (p[t] < rows[o + 2 + c]) rows[o + 2 + c] = p[t]; if (p[t] > rows[o + 5 + c]) rows[o + 5 + c] = p[t]; }
+      }
       v += m.vertexCount; i += m.index.length;
-    });
-    return { name: material, material, vertexCount, index, attributes, pieces };
+    }
+    return { name: material, material, vertexCount, index, attributes, pieces: new Float32Array(rows) };
   });
 }
 
 export type TileRequest =
   | { id: number; type: "ground"; url: string }
-  /** `join`: one mesh for each material, the meshes of the file as its pieces */
-  | { id: number; type: "sfm"; url: string; join?: boolean }
+  /** `join`: one mesh for each material, in pieces of so many metres; 0: the meshes of the file are its pieces */
+  | { id: number; type: "sfm"; url: string; join?: number }
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
@@ -240,7 +243,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
   if (q.type === "props") return readGlb(buf, new Set(q.nodes), q.shades);
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
-  return q.type === "ground" ? [...mergeGround(meshes), ...casters(meshes, q.url.endsWith("_far.sfm"))] : q.join ? join(meshes) : meshes.map(own);
+  return q.type === "ground" ? [...mergeGround(meshes), ...casters(meshes, q.url.endsWith("_far.sfm"))] : q.join === undefined ? meshes.map(own) : join(meshes).map((m) => (q.join ? splitPieces(m, q.join) : m));
 }
 
 // the DOM typings describe a window; a worker's postMessage takes (message, options)

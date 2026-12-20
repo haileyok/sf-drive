@@ -13,7 +13,7 @@ import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
 import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
-import { LAYERS, ROOMS } from "./layers";
+import { LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
 import { loadSkyline } from "./skyline";
@@ -101,6 +101,7 @@ export class FacadePlugin extends MaterialPluginBase {
         { name: "fSunCol", size: 4, type: "vec4" },
         { name: "fFade", size: 1, type: "float" },
       ],
+      vertex: "uniform vec4 fClock;",
       fragment: `${CITY_LIGHT_UNIFORMS.fragment} uniform vec4 fClock; uniform vec4 fSunDir; uniform vec4 fSunCol; uniform float fFade;`,
     };
   }
@@ -138,6 +139,11 @@ export class FacadePlugin extends MaterialPluginBase {
           varying vec2 vFuv; varying vec4 vFtint; varying vec2 vFdat; flat varying vec3 vFid;
           #ifdef FAC_GLASS
           attribute vec4 ftrim; attribute vec4 fwin; attribute vec4 fwin2;
+          #ifdef FAC_ROOM
+          const bool F_HIDE = true;
+          #else
+          const bool F_HIDE = false;
+          #endif
           flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2; flat varying vec2 vFhome;
           #endif`,
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
@@ -146,6 +152,10 @@ export class FacadePlugin extends MaterialPluginBase {
           vFtrim = vec4(ftrim.rgb, floor(ftrim.a * 255.0 + 0.5)); vFwin = floor(fwin * 255.0 + 0.5); vFwin2 = floor(fwin2 * 255.0 + 0.5);
           // paint makes the house, the level of the floor the household
           vFhome = vec2(fract(dot(ftint.rgb, vec3(12.9898, 78.233, 37.719)) * 7.13 + dot(ftrim.rgba, vec4(3.71, 9.17, 5.33, 41.7))), floor((f_at.y - vFuv.y) * 2.0 + 0.63));
+          #if defined(FAC_ROOM) || defined(FAC_PANE)
+          // light on the pavement is no room, and by day there is none
+          if (vFwin2.w > ${USE.spill - 0.5} && (F_HIDE || fClock.y <= 0.0)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          #endif
           #endif`,
       };
     return {
@@ -156,6 +166,9 @@ export class FacadePlugin extends MaterialPluginBase {
         // another pattern in every frame: the averaging of frames makes a dissolve of it
         float f_n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 37.0);
         if (fFade >= 0.0 ? f_n >= fFade : f_n < 1.0 + fFade) discard;
+        #endif
+        #ifdef FAC_PANE
+        if (vFwin2.w > ${USE.spill - 0.5}) { gl_FragColor = vec4(spilled() * fFade, 0.0); return; }
         #endif
         facadeSurface(vPositionW, normalize(vNormalW), normalize(vEyePosition.xyz - vPositionW), distance(vEyePosition.xyz, vPositionW));`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = f_alb;",

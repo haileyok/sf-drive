@@ -1,4 +1,5 @@
-import { HOME_ROOMS, LAYERS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, USE } from "./layers";
+import { BOARD, HOME_ROOMS, LAYERS, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map((c) => `vec3(${c.map((v) => f((v / 255) ** 2.2)).join(",")})`).join(",")})`;
@@ -12,6 +13,8 @@ export const WINDOW_GLSL = /* glsl */ `
 const vec4 F_SA[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(0, 4).map(f).join(",")})`).join(",")});
 const vec4 F_SB[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(4, 8).map(f).join(",")})`).join(",")});
 const vec3 F_SASH[${SASH_COLORS.length}] = ${v3arr(SASH_COLORS)};
+/** Which of the later rooms a shop of a kind has, by its look (LOOKS), -1: the usual one of its kind. */
+const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({ length: SHOP_KINDS * 4 }, (_, i) => f(i % 4 ? (LOOKS[i >> 2]?.[(i % 4) - 1] ?? -1) : -1)).join(",")});
 
 /** A picture of a room, with its colours as strong as sat says. */
 vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
@@ -43,11 +46,11 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     bool up = H.z > 0.12 && ((t > 16.9 + 2.4 * H.x + h.y * 0.8 && t < bed) || (t > 29.7 + 2.3 * H.x && t < 31.9 + h.y));
     bool on = up ? h.x < (t > 29.0 ? 0.42 : use == ${USE.hotel} ? 0.55 : 0.72) : h.x > 0.976 && t > 18.0 && t < 31.0;
     if (!on) return;
-    float level = 0.30 * exp2(-4.3 * pow(h.z, 0.85)) * scale, s = up ? h.w : 0.95;
+    float level = ${f(0.30 * NIGHT.home)} * exp2(-4.3 * pow(h.z, 0.85)) * scale, s = up ? h.w : 0.95;
     bool kitchen = room == 3.0 || room == 9.0 || room == 11.0;
     if (fract(h.w * 13.7) < (kitchen ? 0.65 : 0.10)) warm = mix(vec3(1.0, 0.80, 0.58), vec3(0.95, 0.97, 1.0), step(0.93, h.y));
     float shot = floor(fClock.w / (1.3 + 2.6 * h.y) + h.z * 40.0), a = fh1(shot * 0.137 + h.x), b = fh1(shot * 0.311 + h.y);
-    vec3 tv = mix(vec3(0.30, 0.48, 1.0), vec3(0.62, 0.66, 0.85), b * b) * (0.25 + 0.9 * a * a + 0.08 * sin(fClock.w * 9.0 + a * 40.0)) * 0.055 * scale;
+    vec3 tv = mix(vec3(0.50, 0.63, 0.92), vec3(0.76, 0.78, 0.84), b * b) * (0.25 + 0.9 * a * a + 0.08 * sin(fClock.w * 9.0 + a * 40.0)) * 0.020 * scale;
     if (kitchen) { c1 = warm * max(level, 0.05 * scale); if (s > 0.6) { g2 = 2; c2 = warm * 0.03 * scale; } }
     else if (s < 0.30) c1 = warm * level;
     else if (s < 0.60) { g1 = 2; c1 = warm * level * 0.9; }
@@ -60,18 +63,40 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
   if (use == ${USE.office}) {
     // whole floors stay lit for the cleaners; single rooms for whoever works late
     float busy = t < 18.0 ? 0.92 : t < 23.0 ? mix(0.78, 0.14, (t - 18.0) / 5.0) : t < 30.0 ? 0.08 : t < 32.5 ? mix(0.1, 0.85, (t - 30.0) / 2.5) : 0.92;
-    c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * 0.30 * exp2(-1.6 * h.z) * scale;
+    c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * ${f(0.30 * NIGHT.office)} * exp2(-1.6 * h.z) * scale;
   } else if (use == ${USE.shop}) {
     // bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine; then a light at the back in some
     int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
     float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : 0.05 * step(0.4, H.z);
     if (k == 10) open = 0.02 * step(0.7, H.z);
-    c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.70, 0.42), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
-      * open * (dim ? 0.10 : cool ? 0.30 : 0.22) * exp2(-fract(H.z * 7.0)) * fClock.z * mix(0.3, 1.0, fClock.y);
+    c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.63, 0.34), vec3(1.0, 0.74, 0.48), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
+      * open * (dim ? 0.06 : cool ? 0.12 : 0.13) * exp2(-1.3 * fract(H.z * 7.0)) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
   else if (use == ${USE.service}) c1 = warm * step(17.5, t) * step(t, 23.0 + 1.5 * h.y) * step(h.x, 0.13) * 0.14 * exp2(-3.0 * h.z) * scale;
   else c1 = vec3(1.0, 0.74, 0.48) * step(17.0, t) * step(t, 31.0 + h.x) * step(H.z, 0.9) * 0.16 * exp2(-1.8 * H.w) * scale;
 }
+
+#ifdef FAC_PANE
+/** Light that shops throw on what is before them (SPILL, Sink.spill), to be added to the picture. */
+vec3 spilled() {
+  int kind = int(vFid.x); vec3 alb = flin(vFtint.rgb);
+  if (kind == ${SPILL.board}) {
+    // around a board: letters shine sideways, too
+    int mark = int(vFdat.x * 255.0 + 0.5); bool box = (mark >> 5) == ${BOARD.box}; vec2 half_ = vFwin.xy * vec2(0.05, 0.0125), d = max(abs(vFuv) - half_, 0.0);
+    // the letters stand in the middle of their board
+    float edge = smoothstep(0.55, 0.12, length(d)), r = length(max(abs(vFuv) - half_ * (box ? vec2(1.0) : vec2(0.62, 0.3)), 0.0));
+    return alb * boardLight(mark, vFid.y) * edge * edge * (box ? 0.20 * exp(-r * 6.0) + 0.05 : 0.42 * exp(-r * 3.4));
+  }
+  vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
+  roomLamps(${USE.shop}, hf.wxyz, hf, min(floor(vFid.y / 23.0), ${f(SHOP_KINDS - 1)}), g1, c1, g2, c2);
+  if (kind == ${SPILL.near}) return alb * c1 * 0.20 * vFtint.a;
+  // what a spot on the ground sees of the glass: a rectangle upright on the same plane, less the part below the riser
+  float w = vFwin.x * 0.05, y = max(vFuv.y, 0.04), x0 = -w - vFuv.x, x1 = w - vFuv.x, lo = length(vec2(vFwin.y * 0.025, y)), hi = length(vec2(vFwin.z * 0.025, y));
+  float F = (y / lo * (atan(x1 / lo) - atan(x0 / lo)) - y / hi * (atan(x1 / hi) - atan(x0 / hi))) * 0.159155;
+  float grain = texture(fNoise, vFuv * vec2(0.9, 0.9)).b * 0.5 + fnoise(vFuv * 0.23 + vFid.y) * 0.9;
+  return alb * c1 * max(F, 0.0) * 0.36 * (0.35 + grain) * smoothstep(4.4, 1.6, vFuv.y) * smoothstep(w + 1.6, w - 0.4, abs(vFuv.x));
+}
+#endif
 
 // ------------------------------------------------------------------------------------------------ curtains and blinds
 
@@ -170,11 +195,17 @@ void covering(int type, vec2 q, vec2 op, vec4 r, vec2 s, vec3 L, float px, out f
     float tape = (1.0 - smoothstep(0.024, 0.024 + px, abs(fract(q.y / 0.74 + k) - 0.5) * 0.74)) * (1.0 - smoothstep(0.05, 0.05 + px, u)); c = mix(c, vec3(0.44, 0.36, 0.22), tape * 0.8);
     sun = clamp(0.75 + 0.6 * (wr - 0.5) + 0.3 * crease, 0.0, 1.5); tr = 0.16;
   } else if (type == 10) {
-    // or whitened with a rag, in round strokes, so that nobody looks in
-    float th = fnoise(q * vec2(0.17, 0.13) + r.zw * 5.0), an = 9.0 * fnoise(q * 0.075 + r.xy * 3.0) + 2.0 * fnoise(q * 0.19 + r.yz), cs = cos(an), sn = sin(an); vec2 v = vec2(cs * q.x + sn * q.y, cs * q.y - sn * q.x);
-    float arc = 0.62 * fnoise(v * vec2(0.13, 1.7) + r.x) + 0.38 * fnoise(v * vec2(0.4, 5.3) + r.y);
-    a = clamp(0.70 + 0.5 * (th - 0.5) + 1.1 * (arc - 0.5) * fine, 0.0, 0.95) * smoothstep(-0.02, 0.05, min(q.x, W - q.x) - 0.04 * arc) * smoothstep(-0.02, 0.06, q.y - 0.05 * th) * smoothstep(0.0, 0.10, H - q.y - 0.10 * arc);
-    c = vec3(0.60, 0.60, 0.58) * (0.80 + 0.28 * arc); tr = 0.5;
+    // or whitened with a rag so that nobody looks in: short strokes one over the other, each its own way
+    float arc = 0.0, th = fnoise(q * vec2(0.17, 0.13) + r.zw * 5.0);
+    for (int i = 0; i < 8; i++) {
+      vec2 g = q * (i < 4 ? 1.5 : 2.3) + r.xy * 7.0 + (i < 4 ? 0.0 : 3.7), b = floor(g - 0.5) + vec2(i & 1, (i >> 1) & 1); float h1 = fh2(b + 0.3), h2 = fh2(b.yx + 7.1), an = (h1 - 0.5) * 2.6, cs = cos(an), sn = sin(an);
+      vec2 d = g - b - 0.25 - 0.5 * vec2(h2, fract(h1 * 9.3)), v = vec2(cs * d.x + sn * d.y, cs * d.y - sn * d.x); v.y += (h2 - 0.5) * 0.7 * v.x * v.x;
+      float hair = mix(0.5, 0.55 * fnoise(vec2(v.x * 0.25, v.y * 5.0) + h1 * 9.0) + 0.45 * fnoise(vec2(v.x * 0.5, v.y * 15.0) + h2 * 9.0), fine);
+      arc += smoothstep(1.0, 0.35, abs(v.x) + 0.3 * hair) * smoothstep(0.52, 0.18, abs(v.y) + 0.1 * hair) * (0.1 + 0.9 * hair) * 0.42;
+    }
+    arc = min(arc, 1.1);
+    a = clamp(0.74 + 0.30 * (th - 0.5) + 0.26 * arc, 0.0, 0.97) * smoothstep(-0.02, 0.05, min(q.x, W - q.x) - 0.05 * arc) * smoothstep(-0.02, 0.06, q.y - 0.05 * th) * smoothstep(0.0, 0.10, H - q.y - 0.12 * arc);
+    c = vec3(0.60, 0.60, 0.58) * (0.82 + 0.24 * arc); tr = 0.5;
   }
 }
 
@@ -202,7 +233,7 @@ vec3 houseAcross(float x, float y, float top, float side, float soft, vec3 amb, 
   float hw = fh2(vec2(lot * 5.0 + floor(c * 1.3) + side, fl)), glass = win * (1.0 - 0.8 * bar);
   wall = mix(wall, (hw < 0.35 ? vec3(0.40, 0.39, 0.36) * (amb * 0.4 + fSunCol.rgb * sun * 0.8) : amb * 0.07) + amb * 0.05, glass);
   float t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x, lit = glass * step(fract(hw * 7.7), t < 22.0 ? 0.42 : t < 24.0 ? 0.25 : 0.06) * fClock.y;
-  return wall + vec3(1.0, 0.62, 0.32) * lit * 0.05 * fClock.z * (0.3 + 1.4 * fh1(hw * 3.3));
+  return wall + vec3(1.0, 0.62, 0.32) * lit * ${f(0.05 * NIGHT.home)} * fClock.z * (0.3 + 1.4 * fh1(hw * 3.3));
 }
 
 /** Sun on the street at G: 0 where a house stands in the way, less under a crown. */
@@ -236,10 +267,12 @@ vec4 parkedCar(float a, float y, float row, float soft, vec3 amb, vec3 sun) {
   float nose = half_ - 0.22 * pow(clamp(abs(y - 0.55) / 0.36, 0.0, 1.0), 3.0), body = faa(u, -nose, nose, soft) * faa(y, 0.24, belt - 0.05 * smoothstep(0.4, 1.0, u / half_), soft);
   float cabin = faa(u, cab.x, cab.y, soft) * faa(y, belt - 0.05, top, soft), glass = faa(u, cab.x + 0.16, cab.y - 0.16, soft) * faa(y, belt + 0.03, top - 0.1, soft) * (1.0 - 0.9 * faa(u, -0.42, -0.32, soft));
   vec2 q = vec2(abs(u) - half_ * 0.62, y - 0.32); float wh = length(q), wheel = 1.0 - smoothstep(0.33 - soft, 0.33 + soft, wh), rim = 1.0 - smoothstep(0.21 - soft, 0.21 + soft, wh);
-  float c = fh1(h * 7.9); vec3 paint = c < 0.24 ? vec3(0.62, 0.62, 0.60) : c < 0.44 ? vec3(0.018) : c < 0.60 ? vec3(0.30, 0.31, 0.32) : c < 0.72 ? vec3(0.09, 0.095, 0.10) : c < 0.82 ? vec3(0.03, 0.06, 0.14) : c < 0.90 ? vec3(0.28, 0.025, 0.02) : c < 0.95 ? vec3(0.05, 0.09, 0.07) : vec3(0.34, 0.27, 0.17);
+  float c = fh1(h * 7.9); vec3 paint = c < 0.22 ? vec3(0.46, 0.46, 0.45) : c < 0.42 ? vec3(0.012) : c < 0.56 ? vec3(0.19, 0.20, 0.21) : c < 0.72 ? vec3(0.055, 0.058, 0.062) : c < 0.82 ? vec3(0.018, 0.045, 0.13) : c < 0.90 ? vec3(0.23, 0.014, 0.012) : c < 0.95 ? vec3(0.02, 0.06, 0.045) : vec3(0.22, 0.16, 0.09);
   // the shoulder shows the sky, the sills the street
-  vec3 col = paint * (amb * (0.35 + 0.35 * smoothstep(0.3, 0.9, y)) + sun) + amb * mix(0.012, 0.10, smoothstep(0.62, 0.86, y));
-  col = mix(col, amb * (0.07 + 0.16 * r), glass); col = mix(col, vec3(0.012) * amb, wheel); col = mix(col, vec3(0.28) * (amb * 0.4 + sun), rim * wheel);
+  float seam = 1.0 - 0.55 * smoothstep(0.022 + soft, 0.004, min(abs(u - half_ * 0.36), abs(u + 0.37))) * step(y, belt), wide = 0.60 + 0.40 * smoothstep(0.30, 0.66, y) - 0.22 * smoothstep(0.07, 0.0, abs(y - 0.60));
+  vec3 col = paint * (amb * (0.22 + 0.35 * smoothstep(0.3, 0.9, y)) + sun * 0.8 * wide) * seam + amb * mix(0.008, 0.07, smoothstep(0.62, 0.86, y));
+  // glass is dark, with a pale streak of sky along its upper edge
+  col = mix(col, amb * (0.018 + 0.07 * r * r) + sun * 0.012, glass); col = mix(col, vec3(0.010) * amb, wheel); col = mix(col, vec3(0.16) * (amb * 0.4 + sun * 0.7), rim * wheel * (0.55 + 0.45 * step(0.5, fract(atan(q.y, q.x) * 0.7958))));
   float under = faa(u, -half_ * 0.95, half_ * 0.95, 0.1 + soft) * (1.0 - smoothstep(0.24 - soft, 0.24 + soft, y)) * (1.0 - wheel);
   return vec4(mix(col, amb * 0.008, under), max(max(max(body, cabin), wheel), under));
 }
@@ -289,7 +322,7 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
       if (tc > end + 0.5 || tc > 90.0 || min(y, y2) > 1.9 || max(y, y2) < 0.0) continue;
       vec2 at = P.xz + d * tc; vec4 gc = textureLod(fSky, cityUv(at), 0.0); if (gc.r - gc.a > 1.5) continue;
       y += g1.a - gc.a; y2 += g1.a - gc.a;
-      float row = float(j) + floor(dot(P.xz, N.xz) / 25.0) * 2.0, soft = 0.012 + tc * blurK, lit = sunOnStreet(vec3(at.x, gc.a + 0.8, at.y));
+      float row = float(j) + floor(dot(P.xz, N.xz) / 25.0) * 2.0, soft = 0.028 + tc * blurK * 1.5, lit = sunOnStreet(vec3(at.x, gc.a + 0.8, at.y));
       vec3 lamp = fClock.y > 0.02 ? lampLight(vec3(at.x, gc.a + 0.8, at.y), vec3(0.0, 1.0, 0.0)) * 0.6 : vec3(0.0);
       vec4 car = parkedCar(a0 + a1 * tc, y, row, soft, amb, fSunCol.rgb * max(dot(-N, fSunDir.xyz), 0.0) * lit + lamp);
       if (car.a < 0.98 && m < 0.0) { vec4 lid = parkedCar(a0 + a1 * tb, y2, row, soft, amb * 1.6, fSunCol.rgb * max(fSunDir.y, 0.0) * lit + lamp); lid.a *= smoothstep(0.62, 0.74, y); car = vec4(mix(lid.rgb, car.rgb, car.a), max(car.a, lid.a)); }
@@ -421,6 +454,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       if (use == ${USE.service}) room = 10.0;
       if (shop) room = min(floor(sd / 23.0), ${f(SHOP_KINDS - 1)});
       float base = home || use == ${USE.service} ? room * 5.0 : shop ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
+      if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0)), sat = home ? 0.45 + 0.4 * hf.y : 1.0;
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
       float hue = shopW > 0.0 ? hf.w : h.w; vec3 wall_ = mix(vec3(1.0), vec3(0.78 + 0.34 * hue, 0.96, 1.16 - 0.34 * hue), 0.6);   // the paint of this room
@@ -459,8 +493,10 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       }
       if (dot(c1 + cb, vec3(1.0)) > 0.0) {
         vec3 y1 = c1 * 4.0 * wall_, y2 = cb * 4.0 * wall_;
+        // a screen stands low and to one side of the room: a curtain before it is bright down there and fades upwards
+        float side_ = qc.x / op.x - 0.25 - 0.5 * hr.y, flick = 1.9 * exp(-1.9 * max(qc.y / op.y - 0.12, 0.0) - 1.4 * side_ * side_);
         if (ca < 0.98) { in_ += froom(vec3(ruv, base + float(g1)), lod, sat) * y1; if (gb > 0) in_ += froom(vec3(ruv, base + float(gb)), lod, sat) * y2; }
-        if (ca > 0.02 || home) { blur = froom(vec3(buv, base + float(g1)), 5.2, sat) * y1; if (gb > 0) blur += froom(vec3(buv, base + float(gb)), 5.2, sat) * y2; }
+        if (ca > 0.02 || home) { blur = froom(vec3(buv, base + float(g1)), 5.2, sat) * y1; if (g1 == 3) blur *= flick; if (gb > 0) blur += froom(vec3(buv, base + float(gb)), 5.2, sat) * y2 * (gb == 3 ? flick : 1.0); }
       }
       in_ = mix(in_, cc * blur * ctr * 2.2, ca); sunIn *= 1.0 - ca;
       ga = cc * ca * 0.80; ws = mix(1.0, csun, ca);
@@ -506,7 +542,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       #ifdef FAC_ROOM
       wc = ga * shy * shx; wr = 1.0; wg = 0.0;
       #endif
-      wf = off || curtain ? 2.0 + 4.5 * step(0.45, fh1(sd * 0.71)) * fh1(sd * 1.37) : old > 0.5 ? 2.6 : 3.6;   // one pane, or two
+      wf = off || curtain ? 2.0 + 4.5 * step(0.45, fh1(sd * 0.71)) * fh1(sd * 1.37) : shop ? 2.0 : old > 0.5 ? 2.6 : 3.6;   // one pane, or two
       wc = mix(wc, vec3(0.05, 0.052, 0.055), 0.4 * screen); we *= 1.0 - 0.45 * screen; sunIn *= 1.0 - 0.45 * screen; wg *= 1.0 - 0.6 * screen;
       if (curtain) { vec3 gt = mix(vec3(0.62, 0.8, 0.86), vec3(0.8, 0.84, 0.8), fh1(sd * 2.17)); we *= gt * 0.8; wc *= gt; sunIn *= gt * 0.7; }
       // direct sun on what hangs there: past the reveal and between the bars

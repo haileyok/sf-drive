@@ -49,7 +49,7 @@ export class StreetLights {
 
   update(x: number, z: number): void {
     const on = this.env.night > 0.25 && this.lamps.length > 0;
-    this.container.setEnabled(on);
+    if (this.container.isEnabled(false) !== on) this.container.setEnabled(on);
     if (!on || Math.hypot(x - this.lx, z - this.lz) < 6) return;
     this.lx = x;
     this.lz = z;

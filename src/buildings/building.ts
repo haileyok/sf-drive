@@ -3,7 +3,7 @@ import { SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
-import { buildFronts, gridWall } from "./facade";
+import { buildFronts, gridWall, inShop, shutIn } from "./facade";
 import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, Frame, SEEN, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
@@ -153,6 +153,12 @@ function parapets(b: Building, part: Part, r: (k: number) => number): [number, n
 /** Hangs in the air: a canopy, or a building over a street. `y0` is the base of the building for all other parts. */
 const raised = (b: Building, p: Part) => p.y0 > b.base + 0.5;
 
+/** A wall around a shut-in yard so near behind a shop front that it would stand in the picture of the shop's room: it begins above the shop, at the first floor. */
+function behindShop(b: Building, w: Wall, floor: number, top: number): number {
+  const near = inShop(b, (w.x0 + w.x1) / 2, (w.z0 + w.z1) / 2) || inShop(b, w.x0, w.z0) || inShop(b, w.x1, w.z1), F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+  return near && floor < top - 1 && shutIn(b, F, F.len / 2) ? floor : -Infinity;
+}
+
 const inRing = (r: number[], x: number, z: number): boolean => {
   let c = false;
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > z !== r[j + 1] > z && x < r[i] + ((z - r[i + 1]) / (r[j + 1] - r[i + 1])) * (r[j] - r[i])) c = !c;
@@ -200,7 +206,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (done?.has(w)) continue;
     const len = wallLength(w);
     if (len < 0.05 || w.lo >= part.y1) continue;
-    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5);
+    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5, !x.far && !up ? behindShop(b, w, lv.floors[0], part.y1) : -Infinity);
     const over = w.k === "street" ? pf : ps, top = part.y1 + over;
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
     s.use(c.body);

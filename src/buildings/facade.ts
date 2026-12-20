@@ -976,9 +976,28 @@ function besideWing(b: Ctx["b"], F: Frame, p: number, e: number): [number, numbe
   return to - from < 1.6 || to - from > e - p - 0.4 ? [p, e] : [from, to];
 }
 
+/** Does this place lie in the room behind a shop front of the house? */
+export const inShop = (b: Ctx["b"], x: number, z: number): boolean => b.parts.some((p) => p.y0 <= b.base + 0.5 && p.edges?.some((e, i) => {
+  if (e.k !== "street" || !e.shop) return false;
+  const r = p.ring, j = ((i + 1) * 2) % r.length, G = Frame.between(r[i * 2], r[i * 2 + 1], r[j], r[j + 1]), u = (x - G.ox) * G.tx + (z - G.oz) * G.tz, d = -((x - G.ox) * G.nx + (z - G.oz) * G.nz);
+  return u > 0.2 && u < G.len - 0.2 && d > 0.3 && d < 6.2;
+}));
+
+/** Is the ground before this wall a yard shut in by the house itself? Whichever way one looks from it (at u), there is the house again. */
+export function shutIn(b: Ctx["b"], F: Frame, u: number): boolean {
+  const x = F.x(u, 0), z = F.z(u, 0);
+  for (let k = 0; k < 8; k++) {
+    const a = ((k + 0.5) / 8 - 0.5) * Math.PI * 0.94, dx = F.nx * Math.cos(a) + F.tx * Math.sin(a), dz = F.nz * Math.cos(a) + F.tz * Math.sin(a);
+    let hit = false;
+    for (let t = 0.4; t < 14 && !hit; t += 0.4) hit = b.parts.some((p) => p.y0 <= b.base + 0.5 && inside(p.ring, x + dx * t, z + dz * t) && !p.holes?.some((h) => inside(h, x + dx * t, z + dz * t)));
+    if (!hit) return false;
+  }
+  return true;
+}
+
 /**
  * Does another street front of the house stand in front of this piece of wall, so near that its shop reaches back to here? 1: yes, with open ground between them.
- * 2: yes, and between them is the inside of the house: the room of that shop goes on through here, and there is no wall.
+ * 2: yes, and between them is the inside of the house or a yard that nobody can look into: the room of that shop goes on through here, and there is no wall.
  */
 function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
   let found: 0 | 1 | 2 = 0;
@@ -994,7 +1013,7 @@ function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
       const lo = Math.max(a, u0), hi = Math.min(c, u1);
       if (hi - lo < 0.4) continue;
       const x = F.x((lo + hi) / 2, w / 2), z = F.z((lo + hi) / 2, w / 2);
-      if (!b.parts.some((q) => q.y0 <= b.base + 0.5 && inside(q.ring, x, z))) return 1;
+      if (!b.parts.some((q) => q.y0 <= b.base + 0.5 && inside(q.ring, x, z)) && !shutIn(b, F, (lo + hi) / 2)) return 1;
       found = 2;
     }
   }
@@ -1013,6 +1032,8 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
   const bw = st === "tower_glass" ? 6 : st === "tower_stone" ? 5.2 : st === "office_mid" ? 6.4 : st === "civic" ? 3.8 : st === "warehouse" ? 4.8 : 4.8;
   const nb = Math.max(1, Math.round(len / bw)), cw = len / nb, pw = Math.min(cw * 0.3, st === "storefront" ? 0.45 : st === "tower_glass" ? 0.5 : 0.8), baseM = c.base, topV = f0 - (st === "storefront" || st === "warehouse" ? 0.2 : 0.4);
   const ops: Op[] = [];
+  // a wall to a shut-in yard, behind a shop: only that shop shows it, right in its room
+  const lost = (u: number) => inShop(b, F.x(u, 0), F.z(u, 0)) && shutIn(b, F, u);
   const lobby = f.main && len > 9 && st !== "storefront" ? Math.floor(nb / 2) : -1;
   for (let i = 0; i < nb; i++) {
     const u0 = i * cw + pw / 2, u1 = (i + 1) * cw - pw / 2, g0 = f.gnd(u0), g1 = f.gnd(u1), g = Math.max(g0, g1), h = topV - g;
@@ -1033,7 +1054,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, uc - rw / 2, uc + rw / 2, -0.35, 0, g, true, 0.7);
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
-      const inner = within(b, F, u0, u1);
+      const inner = lost(u0) || lost(u1) ? 2 : within(b, F, u0, u1);
       if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
       if (!inner) shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
     } else {
@@ -1041,6 +1062,9 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       if (v1 - v0 > 0.6) ops.push({ u0: uc - ww / 2, u1: uc + ww / 2, v0, v1, kind: st === "warehouse" ? SASH.industrial : SASH.casement, trim: st === "civic" ? "stone" : "none", rev: 0.28, key: f.key + 40 + i, arch: st === "civic" && r(28) < 0.6 && v1 - v0 > ww });
     }
   }
+  // no piers inside a shop either
+  const pier = (i: number) => [clamp(i * cw - pw / 2, 0, len), clamp(i * cw + pw / 2, 0, len)], gone = Array.from({ length: nb + 1 }, (_, i) => { const [u0, u1] = pier(i); return u1 - u0 > 0.05 && (lost((u0 + u1) / 2) || within(b, F, u0 - 0.01, Math.max(u1, u0 + 0.42)) === 2 && within(b, F, Math.min(u0, u1 - 0.42), u1 + 0.01) === 2); });
+  gone.forEach((q, i) => { if (q) { const [u0, u1] = pier(i); ops.push({ u0, u1, v0: Math.min(f.gnd(u0), f.gnd(u1)) - 0.5, v1: topV, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); } });
   ops.sort((p, o) => p.u0 - o.u0);
   strip(k, F, 0, len, f.bottom, f0, ops, baseM, 0, 0.8, 1);
   if (!k.hi) return;
@@ -1048,7 +1072,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
   if (st !== "tower_glass" && st !== "warehouse") s.sweep(world(F, [0, 0, len, 0]), false, f0 - 0.3, scaleP(beltOf(k), 1.2, 1.5), true);
   // plinths
   s.use(baseM);
-  for (let i = 0; i <= nb; i++) { const u0 = clamp(i * cw - pw / 2, 0, len), u1 = clamp(i * cw + pw / 2, 0, len), g = Math.min(f.gnd(u0), f.gnd(u1)); s.box(F, u0, u1, g - 0.5, Math.max(f.gnd(u0), f.gnd(u1)) + 0.55, 0, 0.05, SIDES | F_TOP); }
+  for (let i = 0; i <= nb; i++) { if (gone[i]) continue; const [u0, u1] = pier(i), g = Math.min(f.gnd(u0), f.gnd(u1)); s.box(F, u0, u1, g - 0.5, Math.max(f.gnd(u0), f.gnd(u1)) + 0.55, 0, 0.05, SIDES | F_TOP); }
 }
 
 /** Main door of an office, hotel or public building: glass and bronze in a deep opening. */
