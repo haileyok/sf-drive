@@ -13,12 +13,11 @@ from streets_base import ground, log, rnd
 
 # kind: share, for each sort of ground
 TUFTS = {
-    1: (("grass_clump", .74), ("dock_weeds", .11), ("sourgrass", .04), ("dandelions", .11)),
-    2: (("grass_clump", .72), ("dock_weeds", .14), ("sourgrass", .06), ("flower_spikes", .08)),
+    1: (("bunch_grass", .74), ("dock_weeds", .11), ("sourgrass", .04), ("dandelions", .11)),
+    2: (("bunch_grass", .72), ("dock_weeds", .14), ("sourgrass", .05), ("dandelions", .09)),
     3: (("fern_clump", .34), ("ground_cover", .24), ("periwinkle_patch", .20), ("sourgrass", .14), ("calla_lily", .08)),
 }
 ROOM = {1: 15.0, 2: 13.0, 3: 15.0}      # square metres for each
-ESCAPED = 9.0                            # what has come out of the gardens (pride of Madeira, looks 0, 4, 5 and 9 of flower_spikes) stays so near to them
 EDGE = 24.0                              # so far into a wood; nobody sees the ferns behind
 LOW, HIGH = .48, 3.9                     # what the lidar has between these is a bush
 # how much each kind likes it at all, slopes to the south, hollows, the feet of trees, the edge of streets and gardens, windy tops
@@ -150,13 +149,7 @@ def place(P, cat, near=None):
                 u -= s
                 if u <= 0:
                     break
-            look = None
-            if kind == "flower_spikes":
-                if in_[int(z - z0), int(x - x0)] > ESCAPED:
-                    kind = "grass_clump"
-                else:
-                    look = ((0, 4, 5, 9)[int(4 * rnd("wl", *key))] + .5) / cat[kind]["looks"]
-            if kind in cat and P.free((x, z), .3) and P.put(kind, np.array([x, z]), yy - .03, 6.28 * rnd("wh", *key), key, "wild", look, size=round(.75 + .6 * rnd("ws", *key), 3)):
+            if kind in cat and P.free((x, z), .3) and P.put(kind, np.array([x, z]), yy - .03, 6.28 * rnd("wh", *key), key, "wild", None, size=round(.75 + .6 * rnd("ws", *key), 3)):
                 P.block((x, z), .3 * cat[kind]["size"][0])
                 n[kind] = n.get(kind, 0) + 1
     log("plants on untended ground", n)

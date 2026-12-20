@@ -111,7 +111,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         uniform sampler2DArray iColor; uniform sampler2DArray iDetail; uniform sampler2DArray iLabel;
         varying vec4 vItint; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
         ${cut ? "\n#ifndef SHADOWS\nvarying vec4 vIsurf;\n#endif\n" : "varying vec4 vIsurf;"}
-        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal; float i_wet = 0.0; float i_leaf = 0.0; vec3 i_through = vec3(1.0);
+        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal; float i_wet = 0.0; float i_leaf = 0.0; float i_let = 0.0; vec3 i_through = vec3(1.0);
         ${cut ? LEAF_LIGHT : ""}
         void itemSurf(vec3 P, vec3 N, vec3 eye) {
           float l = floor(vIsurf.x + 0.5);
@@ -121,7 +121,8 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           vec3 det = texture2D(iDetail, vec3(uv, l), -0.4).rgb;
           if (label) {
             c = pow(lab.rgb, vec3(2.2));
-            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.11 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py
+            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.16 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py; a sheet with the picture of a whole bush lets little light through
+            i_let = vIsurf.y > 0.11 ? 0.25 * i_leaf : i_leaf;
             if (leafCut(lab.a, ${f(ONE_CUT)}, max(fwidth(lab.a), 0.03), iHour.w) < 0.5) discard;` : ""}
           }
           else { c = pow(sur.rgb, vec3(2.2)) / 0.3; d = det; h = sur.a; }
@@ -156,8 +157,8 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       ...(cut ? {
         // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
         "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
-        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.11 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
-        "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_leaf;",
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
+        "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_let;",
       } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         ${cut ? `
@@ -168,10 +169,10 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           float open = vItint.a;
           finalDiffuse *= mix(0.55, 1.0, open);
           #ifdef REFLECTION
-          finalIrradiance = leafSky(finalIrradiance, surfaceAlbedo, open) * mix(0.55, 1.0, open); finalRadianceScaled *= 0.35 * open;
+          finalIrradiance = leafSky(finalIrradiance, surfaceAlbedo, open) * mix(0.55, 1.0, open); finalRadianceScaled *= 0.2 * open;
           #endif
           #ifdef SPECULARTERM
-          finalSpecularScaled *= 0.2 * mix(0.4, 1.0, open);
+          finalSpecularScaled *= 0.08 * mix(0.4, 1.0, open);                  // the normals are those of the whole bush: seen flat they would all shine at once
           #endif
         }` : ""}
         #ifdef REFLECTION

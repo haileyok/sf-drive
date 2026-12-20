@@ -5,6 +5,8 @@ import math
 import numpy as np
 from itemkit import TAU, Mat, circle, kind, lin, rrect, spline, vnoise
 from itemparts import crumple, lump
+from recipes_home import _boot
+from recipes_life import shoe
 
 LEAF = Mat("leaf", "#ffffff", .62, wear=0, dirt=.18, var=.06, dust=.15, cut=True)
 DRY = LEAF.but(rough=.8, dirt=.3)
@@ -739,7 +741,7 @@ def lost_glove(k):
 def hubcap(k):
     """a wheel cover that has come off: on its face, or leaned on the kerb behind it (y > 0)"""
     n, r = k.each([7, 5, 10, 6, 9]), .195
-    m = Mat("paint", k.each(["#a9acae", "#8f9396", "#b8babc", "#26282b", "#a9acae"]), .35, .5, wear=.5, dirt=.5)
+    m = Mat("plastic", k.each(["#a4a9ad", "#868b8f", "#b2b6b9", "#26282b", "#a0a6ab"]), .32, .55, wear=.35, dirt=.22, dust=.3)
     lean = k.n % 2 == 0
     with k.at(0, .10 if lean else 0, r * .93 if lean else .004, rx=-72 if lean else 0, rz=0 if lean else k.u(0, 360)):
         k.lathe([(r * .97, 0), (r, .006), (r, .018), (r * .96, .022), (r * .90, .018)], m, 40, least=14)
@@ -750,7 +752,7 @@ def hubcap(k):
                 k.prism(q, .012, .020, m, .002)
         k.lathe([(0, .030), (.030, .029), (.044, .022), (.046, .010), (0, .010)], m, 20, least=8)
         k.lathe([(0, .0315), (.018, .031), (.019, .029)], Mat("paint", k.each(["#2f5f9a", "#26282b", "#a8322c", "#c9cbcc", "#26282b"]), .3), 14, detail=True)
-    k.touch((0, 0, .02), .2, .6, dirt=True)
+    k.touch((0, 0, .02), .2, .3, dirt=True)
 
 
 @drop("lamp_shards", 5, {"parking_lot": 1}, budget=2200, coarse=140)
@@ -825,8 +827,13 @@ def broken_pot(k):
     for i in range(k.each([5, 7, 6, 4, 8])):                                               # shards: pieces of the wall lying on their backs
         a, w, h, sd = math.radians(a0 + g.normal(0, 55)), g.uniform(.4, 1.0), g.uniform(.05, .11), i
         d = R + g.uniform(.03, .20)
+        c4 = np.array([(-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5)]) * (1 + g.uniform(-.55, .25, (4, 2)))      # four broken corners, straight edges between them
         with k.at(d * math.cos(a), d * math.sin(a), 0, rz=g.uniform(0, 360)):
-            k.grid(lambda u, v: (R * np.sin((u - .5) * w) * (.8 + .3 * np.abs(np.sin(v * 5 + sd))), (v - .5) * h * (.7 + .5 * np.abs(np.sin(u * 4 + sd))), .003 + R * (np.cos((u - .5) * w) - math.cos(.5 * w)) * (1 if i % 2 else -1) + (0 if i % 2 else R * (1 - math.cos(.5 * w)))), 5, 3, m, thick=.008, sharp=30)
+            def piece(u, v, c4=c4, w=w, h=h, up=i % 3 > 0):
+                q = [(1 - u) * (1 - v) * c4[0][o] + u * (1 - v) * c4[1][o] + u * v * c4[2][o] + (1 - u) * v * c4[3][o] for o in (0, 1)]
+                b = R * (np.cos(q[0] * w) - math.cos(.6 * w))
+                return R * np.sin(q[0] * w), q[1] * h, .005 + (b if up else R * (1 - math.cos(.6 * w)) - b)
+            k.grid(piece, 5, 3, m, thick=.008, sharp=30)
     p = np.array([math.cos(math.radians(a0)), math.sin(math.radians(a0))]) * R * .9
     k.grid(lambda u, v: (p[0] + v * R * 1.35 * np.cos(u * TAU) * (1 + .25 * np.sin(u * 17)), p[1] + v * R * 1.2 * np.sin(u * TAU) * (1 + .2 * np.sin(u * 13)), .001 + .045 * (1 - v) ** 1.2 * (1 + .4 * np.sin(u * 30 + v * 9))), 22, 5, Mat("soil", "#3a2e24", .95, wear=0, dirt=.1, cut=False), closed_u=True, sharp=40)
     if k.n != 3:
@@ -888,29 +895,13 @@ def dog_bag(k):
 def lost_shoe(k):
     """one shoe on its side or upright: canvas, trainer, a child's rubber boot"""
     c, sole = k.each([("#26282b", "#e4e0d4"), ("#e4e2da", "#d8d4c8"), ("#d8a52a", "#d8a52a"), ("#a8322c", "#e4e0d4"), ("#4a5a6a", "#26282b")])
-    s = .72 if k.n == 2 else 1.0
-    boot = k.n == 2
-    m = Mat("rubber", c, .35, wear=.2, dirt=.35) if boot else Mat("canvas", c, .9, wear=.4, dirt=.5, scale=.5)
-    T = np.linspace(0, 1, 13)
-    wid = lambda t: np.interp(t, [0, .08, .3, .55, .8, .95, 1], [.020, .031, .032, .035, .046, .036, .015])  # noqa: E731
-    lie = k.n in (0, 3)
-    with k.at(0, 0, .046 if lie else 0, ry=82 if lie else 0, rz=k.u(0, 360), s_=(s, s, s)):
-        ring = lambda q, z: np.column_stack([np.r_[wid(T) * q, -wid(T[::-1]) * q], (np.r_[T, T[::-1]] - .5) * .275 * (.96 + .04 * q), np.full(26, z)])  # noqa: E731
-        k.loft([ring(1.0, 0), ring(1.05, .010), ring(1.03, .026)], Mat("rubber", sole, .7, wear=.4, dirt=.6), sharp=40)
-        top = lambda t: np.interp(t, [0, .1, .35, .5, .75, 1], [.095, .098, .082, .066, .046, .030]) if not boot else np.interp(t, [0, .1, .42, .5, .75, 1], [.22, .225, .22, .080, .058, .036])  # noqa: E731
-
-        def upper(u, v):
-            a = u * TAU
-            t = .5 - .5 * np.cos(a)
-            x = wid(t) * np.where(a < math.pi, 1, -1) * (1 - .55 * v ** 2)
-            hole = np.clip(t, 0, .42) if boot else np.clip(t, 0, .50)
-            return x * np.where(t > .42, 1 - v * .4, 1), ((t * (1 - v) + (hole * 1.0) * v) - .5) * .27, .024 + v * (top(t * (1 - v) + hole * v) - .024)
-        k.grid(upper, 34, 9, m, closed_u=True, thick=.0028, sharp=60)
-        if not boot and not k.lod:
-            for i in range(5):
-                y, z = -.01 + .018 * i, .090 - .0105 * i
-                k.tube([(-.017, y, z - .004), (0, y + .004, z + .004), (.017, y, z - .004)], .0026, Mat("canvas", "#e8e4d8", .9, wear=0, dirt=.4), 4, flat=.5)
-            k.tube(spline([(0, -.012, .098), (.03, -.02, .105), (.05, .0, .07), (.055, .03, .03)], 4), .0018, Mat("canvas", "#e8e4d8", .9, wear=0, dirt=.4), 4)
+    if k.n != 2:
+        with k.at(0, 0, .040 if k.n in (0, 3) else 0, rx=80 if k.n in (0, 3) else 0, rz=k.u(0, 360)):
+            shoe(k, c, sole, cap=k.n != 4)
+            k.lod or k.tube(spline([(.0, .02, .084), (-.012, .045, .070), (.02, .064, .030), (.05, .072, .008 if k.n not in (0, 3) else .03)], 4), .0018, Mat("canvas", "#e8e4d8", .9, wear=0, dirt=.4), 4)
+        return
+    with k.at(0, 0, .040, ry=84, rz=k.u(0, 360)):                                          # fallen on its side
+        _boot(k, Mat("rubber", c, .35, wear=.3, dirt=.4), Mat("rubber", "#8a4a2a", .7, wear=.3, dirt=.6), .175, .185, 3)
 
 
 @drop("lost_toy", 7, {"sidewalk_home": .4, "park": 1, "playground": 4, "stoop": .8, "yard": 2, "bus_stop": .3}, budget=3000, coarse=420)

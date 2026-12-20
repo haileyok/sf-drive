@@ -616,7 +616,7 @@ def column_cactus(k):
             v = np.where(v < .62, v / .62 * top, top + (1 - top) * np.sin(e))
             q = r * np.maximum(np.cos(e), .02) * (.84 + .16 * np.abs(np.cos(a * ribs / 2)))
             return along(P, v) + along(S, v) * (np.cos(a) * q)[:, None] + along(N, v) * (np.sin(a) * q)[:, None]
-        k.grid(fn, ribs * (4 if k.lod < 2 else 2), len(P) + 5 if k.lod < 2 else 5, m, closed_u=True, sharp=50, tint=lambda u, v: t0[None] * (.62 + .5 * np.abs(np.cos(u * TAU * ribs / 2)))[:, None])
+        k.grid(fn, ribs * (2 if k.lod else 4), (len(P) + 5, 5 if k.n == 3 else min(len(P) + 5, 11), 5)[k.lod], m, closed_u=True, sharp=50, tint=lambda u, v: t0[None] * (.62 + .5 * np.abs(np.cos(u * TAU * ribs / 2)))[:, None])
         sd = next(serial)
         if not k.lod:
             v, a = g.uniform(.02, .95, spines), g.integers(0, ribs, spines) / ribs
@@ -642,7 +642,7 @@ def column_cactus(k):
         for i in range(9):
             a, q, h = i * 2.39996, .24 * math.sqrt(i / 9), g.uniform(.25, .7)
             x, y = q * math.cos(a), q * math.sin(a)
-            col(np.column_stack([np.linspace(x, x * 1.5, 6), np.linspace(y, y * 1.5, 6), np.linspace(0, h, 6)]), .038, 8, 50)
+            col(np.column_stack([np.linspace(x, x * 1.5, 6), np.linspace(y, y * 1.5, 6), np.linspace(0, h, 6)]), .038, 8, 40)
 
 
 @kind("yucca", 4, YARDS | {"tree_bed": 1}, "greens", scale=(.85, 1.2), budget=8000, grown=True)
@@ -677,11 +677,11 @@ def aeonium(k):
         N = unit(np.array([t[0], t[1], .55]))
         double(k, t, N, r, (c[i % len(c)],) if k.n == 4 else c, ((1, 12, 80), (.80, 10, 58), (.55, 7, 32)), w=.30, seed=20 + i, tip=tip)
         if k.n == 3 and i % 3 == 0:
-            m = 60
+            m = 40
             z, b = np.linspace(0, 1, m), np.arange(m) * 2.39996
             o = np.column_stack([np.cos(b), np.sin(b), 0 * b])
             k.tube([t, t + [0, 0, .22]], .006, GREEN, 5)
-            blooms(k, t + [0, 0, .05] + [0, 0, .19] * z[:, None] + o * (.065 * (1.05 - z))[:, None], o + [0, 0, .5], .012, 5, ("#f0c828", "#e8b81c"), cup=.2, wide=.9, seed=60 + i, share=.3)
+            blooms(k, t + [0, 0, .05] + [0, 0, .19] * z[:, None] + o * (.065 * (1.05 - z))[:, None], o + [0, 0, .5], .014, 5, ("#f0c828", "#e8b81c"), cup=.2, wide=1.05, seed=60 + i, share=.3)
 
 
 @kind("ice_plant", 4, YARD | {"tree_bed": 3, "park": 1}, "flowers", scale=(.8, 1.3), budget=7000, grown=True)
@@ -725,7 +725,7 @@ def euphorbia(k):
         T = o * q + [0, 0, H * g.uniform(.75, 1.05)]
         S = np.array([o * q * .35, T * [.8, .8, .5], T])
         k.tube(S, .0042, GREEN if k.n != 2 else GREEN.but(tint=lin("#7a4038")), 5)
-        m = 58 if n < 14 else 48
+        m = 58 if n < 14 else 45
         t, b = np.linspace(.10, 1, m), np.arange(m) * 2.39996
         fol(k, along(S, t), np.column_stack([np.cos(b), np.sin(b), 0 * b + .25]), .095, .15, pal, shape=SPOON, curl=.45, nt=2, light=.4 + .65 * t, seed=20 + i, share=.4)
         if k.n != 3:

@@ -860,6 +860,8 @@ class Look:
             C = np.concatenate([uvs[f] for f in faces])
             pts, faces = _weld(pts, faces, 2e-5)
             s.add(pts, faces, m, C if label else C * [w, h], sharp=70, detail=detail, solid=False)
+        elif label and label.startswith("splat_") and not (nu > 1 or curl):
+            s._blot(O, X, Y, Z, w, h, int(label[6:]), Mat("ceramic", tint, rough, wear=0, dirt=dirt), detail)
         else:
             u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
             u, v = u.ravel(), v.ravel()
@@ -872,6 +874,22 @@ class Look:
         s.ops = ops
         if s.parts:
             s.parts[-1]["thin"] = True
+
+    def _blot(s, O, X, Y, Z, w, h, n, mat, detail):
+        """something spilt on the ground, as a skin of its own: a sheet with a picture on it throws the shadow of the whole sheet"""
+        g, big = np.random.default_rng((n, 7)), w > .14
+        drops = [(0.0, 0.0, 1.0)] + [(1.02 * math.cos(a) * q, 1.02 * math.sin(a) * q, r) for a, q, r in zip(g.uniform(0, TAU, 5), g.uniform(.82, .98, 5), g.uniform(.05, .14, 5))][:5 if big and not s.lod else 0]
+        for j, (cx, cy, r) in enumerate(drops):
+            m = (32 if big else 12) // (2 if s.lod else 1) if j == 0 else 7
+            a = np.linspace(0, TAU, m, endpoint=False)
+            q = r * (.62 + .13 * np.sin(2 * a + g.uniform(0, 6)) + .10 * np.sin(3 * a + g.uniform(0, 6)) + .07 * np.sin(5 * a + g.uniform(0, 6)) * (m > 14)) if j == 0 else np.full(m, r)
+            x, y = np.r_[q, q * .82, 0] * np.r_[np.cos(a), np.cos(a), 0] + cx, np.r_[q, q * .82, 0] * np.r_[np.sin(a), np.sin(a), 0] + cy
+            z = np.r_[np.full(m, .0004), np.full(m, .0022), .0024] + (.002 if s.lod else 0)
+            i = np.arange(m)
+            k = (i + 1) % m
+            F = [[b, c, c + m, b + m] for b, c in zip(i, k)] + [[b + m, c + m, 2 * m] for b, c in zip(i, k)]
+            uv = np.column_stack([x * w / 2, y * h / 2])
+            s.add(O + (x * w / 2)[:, None] * X + (y * h / 2)[:, None] * Y + z[:, None] * Z, F, mat, np.concatenate([uv[f] for f in F]), sharp=85, detail=detail, solid=False)
 
     def tape(s, path, normals, width, mat, off=.0006, detail=False, uv01=False, conform=True):
         """a strip along a path of points with the surface normal at each; conform lifts it onto what is below, bridging gaps"""
@@ -1047,7 +1065,7 @@ class Look:
                 col = col * (1 - f) + (g * .5 + col * .5 + .06) * 1.15 * f
             a = np.column_stack([enc(col), ao])
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
-            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), 1 / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
+            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), (2 if m.label.startswith("far_") else 1) / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
                                   np.full(len(V), m.rough), (128 + sgn) / 255])
             o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
             i = T.reshape(-1)

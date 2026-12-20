@@ -5,6 +5,7 @@ import math
 import numpy as np
 from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise
 from itemparts import blade, bush, flower_ball, rosette, soil, wheel
+from recipes_bulk import _shoe
 from recipes_goods import words
 from recipes_home import _boot
 from recipes_plants import _planting
@@ -180,7 +181,13 @@ def atm(k):
         k.prism([(-.84, -.24), (-.84, .20), (-1.42, .20), (-1.42, .02), (-1.02, -.16), (-.98, -.24)], -W / 2, W / 2, m, .008)
     a = math.atan2(.40, .18)
     with k.at(0, -.074, 1.222, rx=math.degrees(a)):
-        k.box((0, .06, .004), (.24, .18, .012), BLACK, .004), k.box((0, .06, .0112), (.215, .155, .001), Mat("ceramic", k.each(["#2a5a8a", "#e4e8ea", "#1f4a7a", "#2a7a6a", "#24508a"]), .1, wear=0, dirt=.15), 0)
+        k.box((0, .06, .004), (.24, .18, .012), BLACK, .004), k.box((0, .06, .0112), (.215, .155, .001), Mat("ceramic", k.each(["#1f4a7a", "#c4ccd0", "#173a62", "#1f5f52", "#1c4274"]), .1, wear=0, dirt=.15, glow=True), 0)
+        ink = Mat("paint", "#1c2a3a" if k.n == 1 else "#f0f4f6", .3, wear=0, dirt=0, glow=True)
+        with k.at(0, .06, .0118):
+            for j, (l, h) in enumerate((("WELCOME", .021), ("insert card", .015), ("English     Español     中文", .009))):
+                with k.at(0, .042 - .036 * j, 0):
+                    k.letters(l if j < 2 else "English     Espanol", "Inter", h, .0004, ink, width=.18, detail=True)
+        k.box((-.122, -.10, .006), (.034, .070, .012), Mat("plastic", "#2f3338", .3), .003), k.box((-.122, -.082, .013), (.024, .003, .003), Mat("plastic", "#5ad07a", .3, glow=True), 0, detail=True)                        # where the card goes in
         for i in range(12):
             k.box((-.055 + .030 * (i % 4), -.085 - .026 * (i // 4), .006), (.022, .018, .010), CHROME, .002, detail=True)
         k.box((.13, -.10, .006), (.045, .07, .012), Mat("plastic", "#3f7a4a", .3), .003), k.box((.13, -.10, .013), (.036, .004, .002), BLACK, 0, detail=True)
@@ -204,7 +211,17 @@ def claw_machine(k):
     words(k, t, "Bungee", .12, "#fff3c4", 0, -D / 2 - .003, 1.83, W * .82, glow=True)
     k.box((0, -D / 2 - .05, .84), (W * .9, .16, .05), BLACK, .012), k.tube([(-.12, -D / 2 - .06, .86), (-.12, -D / 2 - .06, .96)], .008, CHROME, 7), ball(k, (-.12, -D / 2 - .06, .98), .022, Mat("plastic", "#c8262a", .25), nu=12, nv=8)
     k.lathe([(0, 0), (.026, 0), (.026, .014), (.02, .02), (0, .021)], Mat("plastic", "#e8c43a", .25, glow=True), 14, c=(.10, -D / 2 - .06, .865))
-    k.box((.22, -D / 2 - .004, .36), (.26, .012, .30), BLACK, .006), k.box((-.22, -D / 2 - .004, .55), (.16, .012, .20), CHROME, .004)
+    k.box((.20, -D / 2 - .008, .36), (.32, .020, .36), CHROME, .006), k.box((.20, -D / 2 - .016, .36), (.27, .010, .30), BLACK, .004), k.box((.20, -D / 2 - .024, .385), (.255, .008, .235), Mat("plastic", "#33363a", .2, wear=.5, dirt=.2), .010)
+    words(k, "PRIZE", "Bungee", .040, "#f3f0e6", .20, -D / 2 - .0285, .385, .2)
+    k.box((-.22, -D / 2 - .006, .50), (.24, .014, .34), Mat("steel", "#8f9396", .35, wear=.5, dirt=.3), .005)                                # where the coins go
+    for z, q in ((.60, "#e8c43a"), (.53, "#c8262a")):
+        k.box((-.26, -D / 2 - .016, z), (.075, .012, .055), BLACK, .003), k.box((-.26, -D / 2 - .023, z), (.006, .004, .034), CHROME, 0, detail=True), k.box((-.17, -D / 2 - .015, z), (.075, .006, .040), Mat("plastic", q, .3, glow=True), .002, detail=True)
+    k.box((-.22, -D / 2 - .016, .41), (.09, .010, .07), BLACK, .004), k.lathe([(0, 0), (.011, 0), (.011, .006), (0, .008)], CHROME, 10, c=(-.13, -D / 2 - .013, .41), detail=True)
+    k.box((0, 0, .025), (W - .08, D - .08, .05), BLACK, 0), k.box((0, -D / 2 - .001, .10), (W * .98, .008, .10), Mat("steel", "#7a7d80", .45, wear=.6, dirt=.6), .002)                              # kicked for years
+    for s in (-1, 1):                                                                      # strips of light up the front corners
+        k.box((s * (W / 2 - .02), -D / 2 - .003, 1.25), (.014, .006, .86), Mat("plastic", "#fff0c8", .3, wear=0, glow=True), 0)
+    for i in range(3):
+        k.decal(f"stick_{(k.n * 3 + i) % 8}", (-.30 + .26 * i, -D / 2 - .001, .70 + .02 * (i % 2)), (0, -1, 0), w=.075, rot=k.u(-14, 14), detail=True)
     g = np.random.default_rng((k.seed, 4))                                                 # plush, heaped up towards the back
     cols = ["#d8a07a", "#e8d8c0", "#7fb0d8", "#e88aa8", "#8a5a3a", "#9ad0a0", "#f0d04a", "#b08ad0", "#e4e4e0"]
     heap = lambda x, y: .85 + .20 * (y + .35) + .03 * np.sin(x * 19 + k.n) * np.sin(y * 23)  # noqa: E731
@@ -214,7 +231,7 @@ def claw_machine(k):
     I = np.arange(nu * nv).reshape(nv, nu)
     F = np.concatenate([np.stack([I[:-1, :-1], I[:-1, 1:], I[1:, 1:]], -1).reshape(-1, 3), np.stack([I[:-1, :-1], I[1:, 1:], I[1:, :-1]], -1).reshape(-1, 3)])
     k.add(np.column_stack([U.ravel(), V.ravel(), Z.ravel()]), F, Mat("fleece", "#ffffff", .95, wear=0, dirt=.1), tint=np.array([lin(cols[j]) * .7 for j in g.integers(0, len(cols), nu * nv)]))   # the ones below
-    for i in range(28 if not k.lod else 9):
+    for i in range(26 if not k.lod else 9):
         x, y = g.uniform(-.32, .32), g.uniform(-.30, .28)
         z, r = float(heap(x, y)) - .012, g.uniform(.050, .078) * (1.35 if k.lod else 1)
         f = Mat("fleece", cols[int(g.integers(len(cols)))], .95, wear=0, dirt=.05, scale=.3)
@@ -255,9 +272,10 @@ def community_fridge(k):
             x, y = .13 + .09 * i, k.u(-.10, .08)
             q = i + int(z * 7) + k.n
             if q % 3 == 0:
-                k.lathe([(0, z + .011), (.036, z + .011), (.036, z + .115), (0, z + .115)], Mat("paint", ["#c8322c", "#3f7a4a", "#e0a92c", "#2f5f9a"][q % 4], .3, .3, wear=.1), 14, c=(x, y, 0))
+                k.lathe([(0, z + .011), (.037, z + .011), (.037, z + .015), (.0355, z + .018), (.0355, z + .108), (.037, z + .111), (.037, z + .115), (.034, z + .115), (.034, z + .112), (0, z + .112)], CHROME, 14, c=(x, y, 0))
+                k.wrap(f"can_{q % 8}" if q % 2 else f"jar_{q % 8}", .0359, z + .019, z + .107, 10, 190, 350, c=(x, y), rough=.5)
             elif q % 3 == 1:
-                k.box((x, y, z + .095), (.075, .05, .165), Mat("cardboard", ["#d8a53a", "#c8602c", "#5a8ab0"][q % 3 + (q % 2)], .6, wear=.1), .002)
+                k.box((x, y, z + .095), (.075, .05, .165), Mat("cardboard", ["#d8a53a", "#c8602c", "#5a8ab0"][q % 3 + (q % 2)], .6, wear=.1), .002), k.decal(f"pack_{q % 5}", (x, y - .0252, z + .095), (0, -1, 0), w=.072, h=.158, rough=.5, reach=.006)
             else:
                 k.pillow((x, y, z + .06), (.085, .07, .10), Mat("film", ["#e8e0d0", "#d8b07a", "#c84a3a"][i % 3], .35, wear=0), .02, (4, 4, 4), puff=.005)
     k.touch((0, -.3, .2), .8, .6, dirt=True)
@@ -498,24 +516,10 @@ def buoy(k):
             k.grid(lambda u, v: (.35 * u, .03 * np.sin(u * 7), 1.62 + .24 * v - .03 * u), 8, 4, Mat("canvas", "#26282b", .8), thick=.002)
 
 
-def shoe(k, c, sole, lace="#e8e4d8"):
+def shoe(k, c, sole, lace="#e8e4d8", cap=True):
     """a sneaker, toe to +x, sole at z = 0"""
-    m, s = Mat("canvas", c, .9, wear=.4, dirt=.5, scale=.5), Mat("rubber", sole, .7, wear=.3, dirt=.5)
-    T = np.linspace(0, 1, 12)
-    w = lambda t: np.interp(t, [0, .08, .3, .55, .8, .95, 1], [.022, .031, .032, .035, .044, .034, .016])  # noqa: E731
-    ring = lambda q, z: np.column_stack([(np.r_[T, T[::-1]] - .5) * .275, np.r_[w(T) * q, -w(T[::-1]) * q], np.full(24, z)])  # noqa: E731
-    k.loft([ring(1, 0), ring(1.05, .012), ring(1.02, .028)], s, sharp=40)
-    top = lambda t: np.interp(t, [0, .1, .35, .5, .75, 1], [.105, .108, .088, .068, .048, .032])  # noqa: E731
-
-    def up(u, v):
-        t = .5 - .5 * np.cos(u * TAU)
-        y = w(t) * np.where(u < .5, 1, -1) * (1 - .55 * v ** 2)
-        hole = np.clip(t, 0, .45)
-        q = t * (1 - v) + hole * v
-        return (q - .5) * .27, -y * np.where(t > .42, 1 - v * .4, 1), .026 + v * (top(q) - .026)
-    k.grid(up, 28, 7, m, closed_u=True, thick=.0028, sharp=60)
-    for i in range(4):
-        k.tube([(.0 + .02 * i, -.018, .085 - .011 * i), (.004 + .02 * i, 0, .094 - .011 * i), (.0 + .02 * i, .018, .085 - .011 * i)], .0026, Mat("canvas", lace, .9, wear=0), 4, detail=True)
+    with k.at(rz=90):
+        _shoe(k, Mat("canvas", c, .9, wear=.5, dirt=.6, scale=.5), k.n, sole=sole, lace=lace, cap=sole if cap else None)
 
 
 @kind("wire_shoes", 6, {}, "sky", scale=(1, 1), budget=4500, coarse=600)
@@ -570,9 +574,12 @@ def tube_man(k):
     m = Mat("canvas", c, .6, wear=0, dirt=.3, fade=.2)
     k.lathe([(.20, 0), (.27, .0), (.28, .04), (.28, .34), (.26, .38), (.21, .38)], Mat("paint", "#2a2c2e", .4, wear=.5, dirt=.5), 26), k.lathe([(0, .30), (.21, .30)], Mat("steel", "#6a6c6e", .5), 18)
     B = spline(np.array(k.each([[(0, 0, .36), (.05, .05, 1.2), (.35, .1, 2.0), (.30, .0, 2.8), (-.15, -.05, 3.4), (-.60, -.1, 3.55)], [(0, 0, .36), (-.08, 0, 1.3), (-.02, .1, 2.2), (.25, .1, 3.1), (.18, .0, 3.9), (.05, 0, 4.4)],
-                                [(0, 0, .36), (.10, 0, 1.1), (-.20, .05, 1.9), (.10, .1, 2.6), (.50, .1, 3.0), (.95, .05, 2.8)], [(0, 0, .36), (.0, .1, 1.3), (.25, .1, 2.1), (.10, 0, 3.0), (-.30, 0, 3.6), (-.45, 0, 4.1)]])), 6)
-    r = np.interp(np.linspace(0, 1, len(B)), [0, .05, .55, .62, .70, .95, 1], [.20, .25, .26, .24, .20, .21, .19]) * (1 + .06 * np.sin(np.arange(len(B)) * 2.1))
-    k.tube(B, r, m, 16, up=(0, 1, 0), simplify=False)
+                                [(0, 0, .36), (.10, 0, 1.1), (-.20, .05, 1.9), (.10, .1, 2.6), (.50, .1, 3.0), (.95, .05, 2.8)], [(0, 0, .36), (.0, .1, 1.3), (.25, .1, 2.1), (.10, 0, 3.0), (-.30, 0, 3.6), (-.45, 0, 4.1)]])), 6 if k.lod else 13)
+    L = np.linspace(0, 1, len(B))
+    bent = np.r_[0, np.linalg.norm(np.diff(B, 2, axis=0), axis=1), 0]
+    bent = np.convolve(bent / (bent.max() + 1e-9), np.ones(5) / 5, "same")                   # it creases where it bends
+    r = np.interp(L, [0, .05, .55, .62, .70, .95, 1], [.20, .25, .26, .24, .20, .21, .19]) * (1 + .018 * np.sin(L * 23) - (.03 + .10 * bent) * (np.arange(len(B)) % 2))
+    k.tube(B, r, m, 18 if not k.lod else 10, up=(0, 1, 0), simplify=False, sharp=50)
     i = int(len(B) * .62)
     for s in (-1, 1):
         a = B[i]
@@ -785,8 +792,9 @@ def yard_art(k):
                 k.tube([(s * .03, 0, .01), (s * .03 - .10 * math.cos(math.radians(a)), .10 * math.sin(math.radians(a)), .006)], .005, m, 5)
         k.loft([np.column_stack([np.full(12, x), .07 * w * np.cos(t), z + .10 * w * np.sin(t)]) for t in [np.linspace(0, TAU, 12, endpoint=False)] for x, w, z in ((-.20, .3, .86), (-.10, .9, .82), (.05, 1.0, .78), (.20, .7, .73), (.36, .15, .66))], m, sharp=30)
         for i in range(6):
-            k.grid(lambda u, v, i=i: (.02 + .05 * i + .20 * v, (.075 + .012 * i) * (1 if i % 2 else -1) + .01 * v, .82 - .02 * i - .10 * v + .05 * (u - .5)), 2, 4, m.but(tint="#6a4a38"), thick=.002)
-        k.tube(spline([(-.18, 0, .87), (-.30, 0, 1.00), (-.20, 0, 1.14), (-.26, 0, 1.30), (-.34, 0, 1.33)], 5), np.linspace(.034, .024, 21), m, 9), k.tube([(-.33, 0, 1.335), (-.42, 0, 1.325), (-.58, 0, 1.28)], [.030, .016, .003], m, 8), k.tube([(-.30, 0, 1.36), (-.18, 0, 1.40), (-.08, 0, 1.38)], [.012, .006, .002], m, 5)
+            s, j = 1 if i % 2 else -1, i // 2                                              # three feathers a side, long and pointed, one over the other
+            k.grid(lambda u, v, s=s, j=j: (-.06 + .07 * j + (.34 - .05 * j) * v, s * (.070 + .008 * j + .012 * np.sin(v * 3)), .84 - .018 * j - .13 * v + (.085 - .012 * j) * (u - .5) * np.clip(1.15 - v ** 3, .12, 1)), 2, 6, m.but(tint=["#7a4c34", "#6a4a38", "#8a5a3c"][j]), thick=.002)
+        k.tube(spline([(-.18, 0, .87), (-.30, 0, 1.00), (-.20, 0, 1.14), (-.26, 0, 1.30), (-.34, 0, 1.33)], 5), np.linspace(.034, .024, 21), m, 9), k.tube([(-.33, 0, 1.335), (-.42, 0, 1.325), (-.58, 0, 1.28)], [.030, .016, .003], m, 8), k.tube([(-.345, 0, 1.345), (-.27, 0, 1.352), (-.17, 0, 1.335), (-.10, 0, 1.30)], [.014, .010, .006, .002], m, 6)
     elif n == 5:                                                                           # sunflowers with hub caps for faces
         for i, (x, y, z, r) in enumerate(((0, 0, 1.55, .20), (-.38, .08, 1.15, .16), (.34, .05, .95, .15))):
             k.tube([(x * .5, y, 0), (x * .8, y, z * .5), (x, y, z)], .012, Mat("paint", "#3f7a4a", .5, wear=.5), 7)
