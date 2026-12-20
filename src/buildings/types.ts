@@ -57,6 +57,8 @@ export interface Building {
   steps?: number[][];
   /** Garage doors to leave out, because no drive could reach them: x, z on the wall. */
   shut?: number[][];
+  /** Boards or shingles outside, whatever the style says (houseboats). */
+  wood?: 1;
   landmark?: string;
 }
 

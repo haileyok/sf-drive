@@ -175,6 +175,7 @@ export function scheme(b: Building): Scheme {
     trio = pick(q(8) < 0.5 ? STUCCO : VICTORIAN, q(4));
     body = body2 = mat(q(5) < 0.4 ? L.stucco : q(5) < 0.75 ? L.lap : L.corr, trio[0], wear + 0.1);
   }
+  if (b.wood) body = body2 = mat(q(5) < 0.45 ? L.lap : q(5) < 0.7 ? L.drop : L.shake, trio[0], wear + 0.15);
   const col = b.color;
   if (col && col.length >= 3) {
     const f = col[0] > 1 || col[1] > 1 || col[2] > 1 ? 1 : 255;
