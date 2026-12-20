@@ -172,8 +172,8 @@ class Bus(build.Car):
         self.sw("led", "amber", P + n * (.0016, .004, .02)[lv], F, n, mat="sign_led", col=(dim,) * 3)
         self.out = keep
 
-    def far(self, level):
-        return super().far(level) + self.signs[level]
+    def far(self, level, mid=False):
+        return super().far(level, mid) + self.signs[level]
 
     def bits(self):
         for y_, z_, tilt, sg in self.s["plates"]:

@@ -47,6 +47,28 @@ def fewer(v, f, n, q, err, nw=.05, uw=.4):
     return v, f, n, q
 
 
+def drum(v, f, n, q, m=12):
+    """a wheel from far away: tread and a flat face, each in one colour of the picture"""
+    lo, hi = v.min(0), v.max(0)
+    c, R, out = (lo + hi) / 2, (hi[2] - lo[2]) / 2, 1 if lo[0] + hi[0] > 0 else -1
+    r = np.hypot(v[:, 1] - c[1], v[:, 2] - c[2])
+    face = v[:, 0] * out > (c[0] * out)
+    rubber, rim = (np.median(q[ok], 0) for ok in (r > .93 * R, face & (r > .35 * R) & (r < .6 * R)))
+    a = np.linspace(0, 2 * np.pi, m + 1)[:-1]
+    ring = lambda x, k: np.stack([np.full(m, x), c[1] + k * np.cos(a), c[2] + k * np.sin(a)], 1)
+    x0, x1 = (lo[0], hi[0] - .05) if out > 0 else (hi[0], lo[0] + .05)  # under the cloth
+    V = np.concatenate([ring(x0, R), ring(x1, R), ring(x1, R), ring(x1, R * .64), ring(x1 - out * .01, R * .64), [[x1 - out * .02, c[1], c[2]]]])
+    i, j = np.arange(m), (np.arange(m) + 1) % m
+    band = lambda u, w: np.concatenate([np.stack([u + i, u + j, w + j], 1), np.stack([u + i, w + j, w + i], 1)])
+    F = np.concatenate([band(0, m), band(2 * m, 3 * m), np.stack([4 * m + i, 4 * m + j, np.full(m, 5 * m)], 1)])
+    rad = (ring(0, 1) - c) * [0, 1, 1]
+    N = np.concatenate([rad, rad, *[np.tile([out, 0, 0.], (m, 1))] * 3, [[out, 0, 0.]]])
+    t = V[F]
+    bad = (np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) * N[F[:, 0]]).sum(1) < 0
+    F[bad] = F[bad][:, ::-1]
+    return V, F, N, np.concatenate([np.tile(rubber, (4 * m, 1)), np.tile(rim, (m + 1, 1))])
+
+
 def textures(src, out, cloth):
     """the cloth as a neutral one that takes a colour, with the stains of the scan; the wheels as they are"""
     P = lambda k: Image.open(src / f"textures/covered_car_{k}_2k.jpg").convert("RGB")
@@ -76,7 +98,7 @@ if __name__ == "__main__":
     print("cloth", len(cloth[1]), "triangles", lo.round(3), hi.round(3))
     for name, (length, tint) in LOOKS.items():
         k = length / (hi[1] - lo[1])
-        for lod in (0, 1, 2):
+        for lod, (e, err, w) in enumerate((("", 0, None), (".l1", .010, (.05, .4)), (".m", .018, (.02, .4)), (".l2", .045, (.02, .4)))):
             parts = [cloth] + [w for w in wheels]
             ref = np.concatenate([p[0] for p in parts[:1]])
             y0, x0 = ref[:, 1].min(), (ref[:, 0].min() + ref[:, 0].max()) / 2
@@ -84,12 +106,14 @@ if __name__ == "__main__":
             for i, (v, f, n, q) in enumerate(parts):
                 v = (v - [x0, y0, 0]) * [1, k, 1]
                 n = n / [1, k, 1]; n /= np.linalg.norm(n, axis=1, keepdims=True)
-                if lod:
-                    v, f, n, q = fewer(v, f, n, q, (0, .010, .05)[lod] * (1 if i == 0 else .6), *((.05, .4) if lod == 1 else (.02, .08)))
+                if i and e == ".l2":
+                    v, f, n, q = drum(v, f, n, q)
+                elif lod:
+                    v, f, n, q = fewer(v, f, n, q, err * (1 if i == 0 else 1.6 if e == ".m" else .6), *w)
                 made.append((v, f, n, q))
             v, f, n, q = join(made)
             c = np.ones((len(v), 3)) * tint
             c[len(made[0][0]):] = 1
-            np.savez(out / f"{name}{f'.l{lod}' if lod else ''}.npz", **{f"car_cover|{a}": b for a, b in zip("vfnqc", (v.astype(np.float32), f, n.astype(np.float32), q.astype(np.float32), c.astype(np.float32)))})
+            np.savez(out / f"{name}{e}.npz", **{f"car_cover|{a}": b for a, b in zip("vfnqc", (v.astype(np.float32), f, n.astype(np.float32), q.astype(np.float32), c.astype(np.float32)))})
+            print(name, e, len(f))
         (out / f"{name}.json").write_text(json.dumps(dict(body=name[:-1], length=length, look=dict(dirt=0, cover=name))))
-        print(name, len(f))
