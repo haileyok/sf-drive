@@ -203,9 +203,12 @@ def build(street, upper, yards=(), others=()):
     P, own = np.concatenate([r["p"] for r in runs] + [r["fp"] for r in others]), np.repeat(np.arange(len(runs) + len(others)), [len(r["p"]) for r in runs] + [len(r["fp"]) for r in others])
     tree, few = cKDTree(P), []
     for k, r in enumerate(runs):
-        if (len(r["p"]) - 1) * STEP < LONE[r["wild"]] and not any(own[q] != k for e in (0, -1) for q in tree.query_ball_point(r["p"][e], 0.75)):
+        size = np.hypot(*np.ptp(r["p"], axis=0))
+        if r["wild"] and size < 0.66 * (len(r["p"]) - 1) * STEP and size < 8:                 # folded onto itself: the tip of a road, not a wall
             few.append(k)
-    print(f"walls: {len(few)} lone stubs left out")
+        elif (len(r["p"]) - 1) * STEP < LONE[r["wild"]] and not any(own[q] != k for e in (0, -1) for q in tree.query_ball_point(r["p"][e], 0.75)):
+            few.append(k)
+    print(f"walls: {len(few)} lone stubs and knots left out")
     few = set(few)
     runs = [r for k, r in enumerate(runs) if k not in few]
     # one piece per parcel, so that each owner's wall has its own height
