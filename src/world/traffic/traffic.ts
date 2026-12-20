@@ -5,6 +5,7 @@ import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/c
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../../core/env";
@@ -27,6 +28,9 @@ const PAINT: [number, number][] = [
   [0x35443a, 2], [0x5d6b52, 1], [0x8a7d66, 2], [0xc9c0ad, 2], [0x7f3a1d, 1], [0xd9a520, 0.5], [0x71858f, 2],
 ];
 const SUM = PAINT.reduce((a, b) => a + b[1], 0);
+/** A paint as linear colour. */
+const linear = (c: number): Float32Array => Float32Array.of(((c >> 16) / 255) ** 2.2, (((c >> 8) & 255) / 255) ** 2.2, ((c & 255) / 255) ** 2.2, 1);
+const COLOUR = PAINT.map(([c]) => linear(c)), BARE = Float32Array.of(0, 0, 0, 1);
 /** Share of the busiest hour, by hour of the day. */
 const HOURS = [0.18, 0.1, 0.07, 0.06, 0.09, 0.2, 0.45, 0.8, 1, 0.92, 0.82, 0.84, 0.88, 0.88, 0.9, 0.95, 1, 1, 0.98, 0.85, 0.7, 0.58, 0.45, 0.3];
 /** Slot of a lamp -> what makes it shine. */
@@ -39,19 +43,23 @@ const CLOSE = 20;
 const MIDDLE = 45, MIDDLE_BUS = 90, LAST = 120, LAST_OF_THREE = 95;
 
 interface Batch { mesh: Mesh; lamp: Lamp | null; m: Float32Array; paint: Float32Array | null; glow: Float32Array | null; id: Float32Array; n: number }
+/** Meshes that are always drawn together, at the same places. */
+type Group = Batch[];
 /** `far`, `close`: the file with LOD1 and coarser, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
-interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Batch, Batch] | null; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
+interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Group, Group] | null; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
 type Fetched = "no" | "loading" | "yes";
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
-interface Ride { id: number; pitch: number; roll: number; y: number; spin: number; v: number; m: Float32Array; seen: number }
+interface Ride {
+  id: number; pitch: number; roll: number; y: number; spin: number; v: number; m: Float32Array; seen: number; colour: Float32Array;
+  /** the frame in which it was last put on the road; the one in which somebody last asked whether houses hide it, and the answer */
+  posed: number; asked: number; hidden: boolean;
+}
 
 /** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place. */
 export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean }
 
 /** Rarer than ordinary cars: a sports car (the one the player has more than others), cabs, the vans of companies, a bus. */
 const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v11": 0.08, "car.v20": 0.15, "car.v21": 0.15, "car.v22": 0.3, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
-
-const all = (b: Body): Batch[][] => [...b.lods, ...(b.wheels ?? []), ...(b.shade ? [b.shade] : [])];
 
 /** Cars that drive: the simulation (sim.ts) around the viewer, and its picture. */
 export class Traffic {
@@ -131,15 +139,15 @@ export class Traffic {
 
   private shade(b: Body, made: (Mesh | null)[]): void {
     if (made.length !== 2 || !made[0] || !made[1]) return;
-    b.shade = (made as Mesh[]).map((mesh, i): Batch => {
+    b.shade = (made as Mesh[]).map((mesh, i): Group => {
       const m = new Float32Array(MOST * 16);
       mesh.thinInstanceSetBuffer("matrix", m, 16, false);
       mesh.thinInstanceCount = 0;
       (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty();
       this.shadows!.addShadowCaster(mesh, false);
       casterLayers.set(mesh, i ? [false, false, true, false] : [true, true, false, false]);
-      return { mesh, lamp: null, m, paint: null, glow: null, id: new Float32Array(MOST), n: 0 };
-    }) as [Batch, Batch];
+      return [{ mesh, lamp: null, m, paint: null, glow: null, id: new Float32Array(MOST), n: 0 }];
+    }) as [Group, Group];
   }
 
   /** The close-up models of cars nobody has been near for a while go. */
@@ -165,6 +173,7 @@ export class Traffic {
   }
 
   private batches(meshes: Mesh[]): Batch[] {
+    const info = new BoundingInfo(new Vector3(-1, -1, -1), new Vector3(1, 1, 1));
     return meshes.map((mesh) => {
       const mat = mesh.material as PBRMaterial, slot = mat.name.replace(/\.\d+$/, ""), lamp = LAMP[slot] ?? null;
       if (lamp && !mat.pluginManager?.getPlugin("InstanceGlow")) {
@@ -178,11 +187,14 @@ export class Traffic {
       mesh.receiveShadows = true;
       mesh.alwaysSelectAsActiveMesh = true;
       mesh.doNotSyncBoundingInfo = true;
+      mesh.setBoundingInfo(info);                                         // one for all of them
+      mesh.setEnabled(false);
       const b: Batch = { mesh, lamp, m: new Float32Array(MOST * 16), paint: slot === "paint" ? new Float32Array(MOST * 4) : null, glow: lamp ? new Float32Array(MOST) : null, id: new Float32Array(MOST), n: 0 };
       mesh.thinInstanceSetBuffer("matrix", b.m, 16, false);
       if (b.paint) mesh.thinInstanceSetBuffer("color", b.paint, 4, false);
       if (b.glow) mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
       mesh.thinInstanceSetBuffer("mover", b.id, 1, false);
+      this.moves.add(b);
       mesh.thinInstanceCount = 0;
       // The picture may have asked for its shader before it had a paint of its own per car; without this they'd all stay white.
       (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty();
@@ -201,67 +213,82 @@ export class Traffic {
     if (!sim || !this.on) return;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * aspect) + 0.08));
     const sees = (px: number, pz: number) => { const dx = px - x, dz = pz - z, d = Math.hypot(dx, dz) || 1; return (dx * fx + dz * fz) / d > cut; };
-    if (Math.hypot(x - this.lx, z - this.lz) > 250) {                      // arrived somewhere else: fill the streets at once, let queues form
+    if (Math.hypot(x - this.lx, z - this.lz) > 250 && view.speed < 60) {    // arrived somewhere else: fill the streets at once, let queues form
+      this.lx = x; this.lz = z;
       sim.populate(x, z, this.want(), sees, true);
-      for (let i = 0; i < 240; i++) sim.step(1 / 24);
+      for (let i = 0; i < 150; i++) sim.step(1 / 15);
     }
-    this.lx = x; this.lz = z;
-    sim.populate(x, z, this.want(), sees);
-    for (let left = Math.min(dt, 0.1); left > 1e-4; left -= 1 / 30) sim.step(Math.min(left, 1 / 30));
+    if (view.speed < 60) { this.lx = x; this.lz = z; }
+    if (this.frame % 5 === 0) sim.populate(x, z, this.want(), sees);
+    sim.step(Math.min(dt, 0.1));
     this.draw(dt, x, z, fx, fz, cut);
     this.cost = performance.now() - t0;
   }
 
   private draw(dt: number, x: number, z: number, fx: number, fz: number, cut: number): void {
-    this.frame++;
-    for (const b of this.bodies) for (const l of all(b)) for (const k of l) k.n = 0;
-    const now = performance.now();
-    if (this.frame % 120 === 0) this.leave(now);
-    const horizon = view.off ? null : view.horizon, night = this.env.night, near: [number, Car | null, Float32Array, Body][] = [];
+    const frame = ++this.frame, before = this.used, used = this.used = this.spare, now = performance.now();
+    this.spare = before;
+    for (const l of before) for (const k of l) k.n = 0;
+    used.length = 0;
+    if (frame % 120 === 0) this.leave(now);
+    const sim = this.sim!, horizon = view.off ? null : view.horizon, night = this.env.night, near: [number, Car | null, Float32Array, Body][] = [], { lit } = this, dark = night > 0.25;
     this.drawn = 0;
-    for (const c of this.sim!.cars) {
+    for (const c of sim.cars) {
+      const dx = c.x - x, dz = c.z - z, d = Math.sqrt(dx * dx + dz * dz), body = this.bodies[c.body], ahead = d <= 45 || (dx * fx + dz * fz) / d >= cut;
       let r = this.rides.get(c);
-      const born = !r;
-      if (!r) this.rides.set(c, (r = { id: this.movers.take(), pitch: 0, roll: 0, y: 0, spin: 0, v: c.v, m: new Float32Array(16), seen: 0 }));
-      r.seen = this.frame;
+      if (!r) this.rides.set(c, (r = { id: 0, pitch: 0, roll: 0, y: this.heights.at(c.x, c.z), spin: 0, v: c.v, m: new Float32Array(16), seen: 0, colour: this.paint(c.tint), posed: -9, asked: -9, hidden: false }));
+      r.seen = frame;
+      if (!ahead) { c.shown = false; continue; }
+      let hidden = false;                                                 // behind houses or a hill
+      if (d > 25 && horizon) {
+        if (!r.hidden || frame - r.asked > 3) { r.hidden = horizon.hides(c.x - 2.5, r.y, c.z - 2.5, c.x + 2.5, r.y + (body.group === "car" ? 1.8 : 3.5), c.z + 2.5, 3); r.asked = frame; }
+        hidden = r.hidden;
+      }
+      if (hidden && !(dark && d < 170)) { c.shown = false; continue; }    // its lamps may shine past the corner
+      if (!c.shown) { c.shown = true; sim.place(c); }
+      // whoever comes back into sight has a new number: how it moved since the last time is of no use to the averaging of frames
+      const born = r.posed < frame - 1;
+      if (born) { if (r.id) this.movers.free(r.id); r.id = this.movers.take(); }
+      r.posed = frame;
       this.pose(c, r, born ? 1 : dt, born);
       this.movers.set(r.id, r.m);
-      const dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz), body = this.bodies[c.body];
-      if (night > 0.25 && d < 170) near.push([d, c, r.m, body]);
-      if (d > 45 && (dx * fx + dz * fz) / d < cut) continue;
-      if (d > 25 && horizon?.hides(c.x - 2.5, r.y, c.z - 2.5, c.x + 2.5, r.y + (body.group === "car" ? 1.8 : 3.5), c.z + 2.5, 3)) continue; // behind houses or a hill
-      const [as, fine] = this.form(body, d, now), lod = Math.min(as.lods.length - 1, fine), blink = c.blink && Math.sin((this.sim!.time + c.id * 0.37) * 8.4) > 0 ? 1 : 0;
-      const lit = { head: night > 0.05 ? 1.6 * night : 0, tail: 0.10 * Math.min(1, night * 3) + (c.brake ? 0.55 : 0), brake: c.brake ? 0.9 : 0, left: c.blink < 0 ? blink : 0, right: c.blink > 0 ? blink : 0, reverse: 0 };
-      const paint = this.paint(c.tint);
-      if (as.shade && d < 240) this.put(as.shade[d < 60 ? 0 : 1], r.m, 0, r.id, 0);
-      if (as.shade && d < 60) this.put(as.shade[1], r.m, 0, r.id, 0);
-      for (const b of as.lods[lod]) this.put(b, r.m, paint, r.id, b.lamp ? lit[b.lamp] : 0);
-      if (as.wheels && lod < as.wheels.length) as.hubs.forEach((h, i) => { this.wheel(r!.m, r!.spin, h, i < 2 ? c.steer : 0, 0); for (const b of as.wheels![lod]) this.put(b, this.w, paint, r!.id, 0); });
+      if (dark && d < 170) near.push([d, c, r.m, body]);
+      if (hidden) continue;
+      const [as, fine] = this.form(body, d, now), lod = Math.min(as.lods.length - 1, fine), blink = c.blink && Math.sin((sim.time + c.id * 0.37) * 8.4) > 0 ? 1 : 0;
+      lit.head = night > 0.05 ? 1.6 * night : 0; lit.tail = 0.10 * Math.min(1, night * 3) + (c.brake ? 0.55 : 0); lit.brake = c.brake ? 0.9 : 0; lit.left = c.blink < 0 ? blink : 0; lit.right = c.blink > 0 ? blink : 0; lit.reverse = 0;
+      if (as.shade && d < 240) this.put(as.shade[d < 60 ? 0 : 1], r.m, BARE, r.id);
+      if (as.shade && d < 60) this.put(as.shade[1], r.m, BARE, r.id);
+      this.put(as.lods[lod], r.m, r.colour, r.id);
+      if (as.wheels && lod < as.wheels.length) for (let i = 0; i < as.hubs.length; i++) { this.wheel(r.m, r.spin, as.hubs[i], i < 2 ? c.steer : 0, 0); this.put(as.wheels[lod], this.w, r.colour, r.id); }
       this.drawn++;
     }
     const g = this.guest;
     if (g) {
       this.guestId ||= this.movers.take();
       this.movers.set(this.guestId, g.m);
-      const [body, fine] = this.form(this.bodies[g.body], 0, now), lod = Math.min(body.lods.length - 1, fine), lit = { head: night > 0.05 ? 1.6 * night : 0, tail: 0.10 * Math.min(1, night * 3) + (g.brake ? 0.55 : 0), brake: g.brake ? 0.9 : 0, left: 0, right: 0, reverse: g.reverse ? 0.7 : 0 };
-      for (const b of body.lods[lod]) this.put(b, g.m, g.paint, this.guestId, b.lamp ? lit[b.lamp] : 0);
-      for (const b of body.shade ?? []) this.put(b, g.m, 0, this.guestId, 0);
-      if (body.wheels && lod < body.wheels.length) body.hubs.forEach((h, i) => { this.wheel(g.m, g.spin[i >> 1], h, i < 2 ? g.steer : 0, g.lift[i]); for (const b of body.wheels![lod]) this.put(b, this.w, g.paint, this.guestId, 0); });
-      if (night > 0.25) near.push([-1, null, g.m, body]);
+      const [body, fine] = this.form(this.bodies[g.body], 0, now), lod = Math.min(body.lods.length - 1, fine), colour = this.colours.get(g.paint) ?? linear(g.paint);
+      this.colours.set(g.paint, colour);
+      lit.head = night > 0.05 ? 1.6 * night : 0; lit.tail = 0.10 * Math.min(1, night * 3) + (g.brake ? 0.55 : 0); lit.brake = g.brake ? 0.9 : 0; lit.left = lit.right = 0; lit.reverse = g.reverse ? 1 : 0;
+      this.put(body.lods[lod], g.m, colour, this.guestId);
+      for (const l of body.shade ?? []) this.put(l, g.m, BARE, this.guestId);
+      if (body.wheels && lod < body.wheels.length) for (let i = 0; i < body.hubs.length; i++) { this.wheel(g.m, g.spin[i >> 1], body.hubs[i], i < 2 ? g.steer : 0, g.lift[i]); this.put(body.wheels[lod], this.w, colour, this.guestId); }
+      if (dark) near.push([-1, null, g.m, body]);
     } else if (this.guestId) { this.movers.free(this.guestId); this.guestId = 0; }
-    for (const [c, r] of this.rides) if (r.seen !== this.frame) { this.movers.free(r.id); this.rides.delete(c); }
-    for (const body of this.bodies)
-      for (const l of all(body))
-        for (const b of l) {
-          b.mesh.setEnabled(b.n > 0);
-          b.mesh.thinInstanceCount = b.n;
-          if (!b.n) continue;
-          this.bounds(b, 1 + body.length * 0.6);
-          b.mesh.thinInstancePartialBufferUpdate("matrix", b.m.subarray(0, b.n * 16), 0);
-          if (b.paint) b.mesh.thinInstancePartialBufferUpdate("color", b.paint.subarray(0, b.n * 4), 0);
-          if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
-          if (l !== body.shade) b.mesh.thinInstancePartialBufferUpdate("mover", b.id.subarray(0, b.n), 0);
-        }
+    if (frame % 30 === 0) for (const [c, r] of this.rides) if (r.seen !== frame) { this.movers.free(r.id); this.rides.delete(c); }
+    for (const l of before) if (!l[0].n) for (const b of l) { b.mesh.setEnabled(false); b.mesh.thinInstanceCount = 0; }
+    for (const l of used) {
+      const n = l[0].n;
+      this.bounds(l[0]);
+      for (const b of l) {
+        const { mesh } = b;
+        if (!mesh.isEnabled(false)) mesh.setEnabled(true);
+        if (mesh.thinInstanceCount !== n) mesh.thinInstanceCount = n;
+        mesh.thinInstancePartialBufferUpdate("matrix", b.m.subarray(0, n * 16), 0);
+        if (b.paint) mesh.thinInstancePartialBufferUpdate("color", b.paint.subarray(0, n * 4), 0);
+        if (b.glow) mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, n), 0);
+        if (this.moves.has(b)) mesh.thinInstancePartialBufferUpdate("mover", b.id.subarray(0, n), 0);
+      }
+    }
     near.sort((a, b) => a[0] - b[0]);
     this.beams.forEach((l, i) => {
       const n = near[i];
@@ -273,34 +300,52 @@ export class Traffic {
     });
   }
 
+  /** The groups that are drawn in this frame, and an empty list for the next one. */
+  private used: Group[] = [];
+  private spare: Group[] = [];
+  /** the batches that have a number per instance (the shadows have none) */
+  private readonly moves = new WeakSet<Batch>();
+  private readonly lit: Record<Lamp, number> = { head: 0, tail: 0, brake: 0, left: 0, right: 0, reverse: 0 };
+  private readonly colours = new Map<number, Float32Array>();
+
   /** Where the instances stand. Without it they'd all count as standing at the middle of the map, and no shadow map would ask for them. */
-  private bounds(b: Batch, r: number): void {
-    const lo = this.lo.setAll(1e9), hi = this.hi.setAll(-1e9);
-    for (let i = 0; i < b.n; i++) {
-      const o = i * 16 + 12, x = b.m[o], y = b.m[o + 1], z = b.m[o + 2];
-      lo.minimizeInPlaceFromFloats(x - r, y - 1, z - r);
-      hi.maximizeInPlaceFromFloats(x + r, y + 4, z + r);
+  private bounds(b: Batch): void {
+    let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    const { m, n } = b;
+    for (let i = 0, o = 12; i < n; i++, o += 16) {
+      const x = m[o], y = m[o + 1], z = m[o + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
     }
-    b.mesh.getBoundingInfo().reConstruct(lo, hi);
+    const r = 8;                                                          // half a bus and its mirrors
+    this.lo.set(x0 - r, y0 - 1, z0 - r);
+    this.hi.set(x1 + r, y1 + 4, z1 + r);
+    b.mesh.getBoundingInfo().reConstruct(this.lo, this.hi);
   }
   private readonly lo = new Vector3();
   private readonly hi = new Vector3();
 
-  private paint(tint: number): number {
+  private paint(tint: number): Float32Array {
     let k = (tint / 16777216) * SUM, i = 0;
     while (i < PAINT.length - 1 && (k -= PAINT[i][1]) > 0) i++;
-    return PAINT[i][0];
+    return COLOUR[i];
   }
 
-  private put(b: Batch, m: Float32Array, paint: number, id: number, glow: number): void {
-    if (b.n >= MOST) return;
-    b.m.set(m, b.n * 16);
-    if (b.paint) {
-      const o = b.n * 4;
-      b.paint[o] = Math.pow((paint >> 16) / 255, 2.2); b.paint[o + 1] = Math.pow(((paint >> 8) & 255) / 255, 2.2); b.paint[o + 2] = Math.pow((paint & 255) / 255, 2.2); b.paint[o + 3] = 1;
+  /** One more of these, at `m`. The lamps shine as `lit` says. */
+  private put(l: Group, m: Float32Array, colour: Float32Array, id: number): void {
+    if (!l.length) return;
+    const n = l[0].n;
+    if (n >= MOST) return;
+    if (!n) this.used.push(l);
+    for (let i = 0; i < l.length; i++) {
+      const b = l[i];
+      b.m.set(m, n * 16);
+      if (b.paint) b.paint.set(colour, n * 4);
+      if (b.glow) b.glow[n] = this.lit[b.lamp!];
+      b.id[n] = id;
+      b.n = n + 1;
     }
-    if (b.glow) b.glow[b.n] = glow;
-    b.id[b.n++] = id;
   }
 
   /** Stands on its four wheels; springs even out the road, the nose dips when braking, the body leans out of a bend. */
@@ -326,11 +371,14 @@ export class Traffic {
   private wheel(M: Float32Array, spin: number, hub: number[], steer: number, lift: number): void {
     const s = spin, cs = Math.cos(s), ss = Math.sin(s), ct = Math.cos(steer), st = Math.sin(steer), w = this.w, flip = hub[0] < 0 ? -1 : 1;
     // rows of (spin about x) times (turn about y); the left wheels show their outside to the left
-    const R = [ct * flip, 0, -st * flip, ss * st, cs, ss * ct, cs * st * flip, -ss * flip, cs * ct * flip];
-    for (let i = 0; i < 3; i++) {
-      for (let j = 0; j < 3; j++) w[i * 4 + j] = R[i * 3] * M[j] + R[i * 3 + 1] * M[4 + j] + R[i * 3 + 2] * M[8 + j];
-      w[i * 4 + 3] = 0;
+    const a = ct * flip, c = -st * flip, d = ss * st, f = ss * ct, g = cs * st * flip, h = -ss * flip, k = cs * ct * flip;
+    for (let j = 0; j < 3; j++) {
+      const x = M[j], y = M[4 + j], z = M[8 + j];
+      w[j] = a * x + c * z;
+      w[4 + j] = d * x + cs * y + f * z;
+      w[8 + j] = g * x + h * y + k * z;
     }
+    w[3] = w[7] = w[11] = 0;
     for (let j = 0; j < 3; j++) w[12 + j] = hub[0] * M[j] + (hub[1] + lift) * M[4 + j] + hub[2] * M[8 + j] + M[12 + j];
     w[15] = 1;
   }

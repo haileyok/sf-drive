@@ -31,7 +31,7 @@ import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
-import { readyOnce, sameShader } from "./core/readyOnce";
+import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
@@ -104,7 +104,7 @@ async function start() {
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
 
-  const heights = await track("streets", Heights.load());
+  const heights = await track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
   sight.horizon = await track("streets", Horizon.load(heights));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
@@ -131,7 +131,7 @@ async function start() {
   bindCascadesOnce(scene, shadows);
   sortDraws(scene);
   onlyShown(scene);
-  if (!location.search.includes("noready")) readyOnce();
+  if (!location.search.includes("noready")) { readyOnce(); shadowsReadyOnce(shadows); }
   sameShader(engine);
 
   screen.step = "Unpacking textures";
@@ -140,7 +140,7 @@ async function start() {
     loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`), texels <= 1024),
     loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`), undefined, texels <= 1024),
   ]);
-  env.skyMap = await track("streets", loadSkyMap(scene, heights));
+  env.skyMap = await skyMap;
   const aerial = texture("data/aerial.jpg", scene);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
@@ -279,7 +279,7 @@ async function start() {
     times.push(now - last);
     if (times.length > 120) times.shift();
     // before anything is drawn: a canvas that changes its size is empty until the next picture
-    pace.frame(now - last, !settling);
+    pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
     if (!drive.on) camera.step(dt);

@@ -1069,7 +1069,13 @@ def menu_board(k):
 
 @kind("pendant_lamps", 5, CAFE | {"shop_window": 2}, "lamp", scale=(1, 1), lit=True, budget=5000)
 def pendant_lamps(k):
-    """three or four lamps on a ceiling rail; origin on the floor, the rail at 3 m"""
+    """three or four lamps on a ceiling rail; origin on the ceiling, everything hangs below it"""
+    k.ground, k.centre = False, (0, 0)
+    with k.at(z=-3.0):
+        _pendants(k)
+
+
+def _pendants(k):
     H = 3.0
     n = k.each([3, 4, 3, 3, 1])
     k.box((0, 0, H - .015), (1.5 if n > 1 else .2, .05, .03), BLACK, .003)

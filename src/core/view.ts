@@ -4,6 +4,7 @@ import type { Matrix } from "@babylonjs/core/Maths/math.vector";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { MeshData } from "./sfm";
 import type { Heights } from "./heights";
+import { AROUND, STEPS, before } from "./around";
 
 /*
  * What can be seen, by the camera or by the light, piece by piece.
@@ -13,83 +14,83 @@ import type { Heights } from "./heights";
  * all of them with one call (WEBGL_multi_draw).
  */
 
-/** Directions around the eye, and samples along each: every 2 m at first, then farther and farther apart. */
-const AROUND = 768, FINE = 50, GROW = Math.log(1.025), FAR = 5200, STEPS = FINE + Math.ceil(Math.log(FAR / 102) / GROW);
-const DIST = Float32Array.from({ length: STEPS }, (_, s) => (s < FINE ? 4 + 2 * s : 102 * Math.exp((s - FINE + 1) * GROW)));
-/** The last sample that is nearer than `d`. */
-const before = (d: number): number => (d < 102 ? Math.floor((d - 4) / 2) : Math.min(STEPS - 1, FINE - 1 + Math.floor(Math.log(d / 102) / GROW)));
-
 /**
  * How high houses and hills stand in every direction, up to every distance. Something behind them that doesn't reach above them is hidden.
  * Whatever is left out here (a wall between two samples, a roof above its eaves) only means that more gets drawn than needed.
+ * A worker looks around (horizon.worker.ts); until it answers the last look counts, with as much slack as the eye has moved since.
  */
 export class Horizon {
-  private readonly slope = new Float32Array(AROUND * STEPS);
+  private slope = new Float32Array(AROUND * STEPS);
+  /** what the worker writes the next look into; null while it does */
+  private spare: Float32Array<ArrayBuffer> | null = new Float32Array(AROUND * STEPS);
+  /** where the last look was from, and how far above the eye's place */
   private x = NaN;
   private y = 0;
   private z = 0;
-  /** false: the eye is inside a house, or there's no raster */
-  private known = false;
-  /** milliseconds the last look around took */
+  private lift = 0;
+  /** where the worker was last asked to look from */
+  private readonly asked = { x: NaN, y: 0, z: 0 };
+  /** metres between the eye and the last look */
+  private off = 0;
+  /** false: there's no look yet, or the eye was inside a house then */
+  private seen = false;
+  /** false: nobody can say what's hidden, and `hides` answers no to everything. Such an answer mustn't be kept */
+  known = false;
+  /** goes up by one with every look, and whenever `known` changes */
+  round = 0;
+  /** milliseconds the last look around took the worker */
   cost = 0;
 
-  private constructor(private readonly heights: Heights, private readonly top: Uint16Array | null) {}
+  private constructor(private readonly worker: Worker | null) {
+    if (worker) worker.onmessage = (e: MessageEvent<{ x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer>; known: boolean; cost: number }>) => {
+      const m = e.data;
+      this.spare = this.slope as Float32Array<ArrayBuffer>;
+      this.slope = m.slope;
+      this.x = m.x; this.y = m.y; this.z = m.z; this.lift = m.lift;
+      this.seen = m.known;
+      this.cost = m.cost;
+      this.round++;
+    };
+  }
 
   static async load(heights: Heights): Promise<Horizon> {
-    const { nx, nz, scale } = heights.meta;
     try {
-      const r = await fetch("data/solid.png");
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
-      if (bmp.width !== nx || bmp.height !== nz) throw new Error(`${bmp.width} x ${bmp.height}`);
-      const c = new OffscreenCanvas(nx, nz).getContext("2d", { willReadFrequently: true })!;
-      c.drawImage(bmp, 0, 0);
-      const px = c.getImageData(0, 0, nx, nz).data, top = new Uint16Array(nx * nz), low = Math.round(0.4 / scale), per = 0.5 / scale;
-      for (let i = 0; i < top.length; i++) top[i] = Math.min(65535, Math.max(0, heights.data[i] - low + px[i * 4] * per));
-      return new Horizon(heights, top);
+      const worker = new Worker(new URL("./horizon.worker.ts", import.meta.url), { type: "module" }), ground = heights.data.slice();
+      const got = new Promise<{ ready: boolean; why?: string }>((done, fail) => { worker.onmessage = (e: MessageEvent<{ ready: boolean; why?: string }>) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
+      worker.postMessage({ meta: heights.meta, ground, url: new URL("data/solid.png", location.href).href }, [ground.buffer]);
+      const { ready, why } = await got;
+      if (!ready) { worker.terminate(); throw new Error(why); }
+      return new Horizon(worker);
     } catch (e) {
       console.warn("nothing hides anything: no solid.png,", e);
-      return new Horizon(heights, null);
+      return new Horizon(null);
     }
   }
 
   /** Looks around again when the eye has moved. */
   update(x: number, y: number, z: number): void {
-    if (!this.top || (Math.abs(x - this.x) < 0.25 && Math.abs(z - this.z) < 0.25 && Math.abs(y - this.y) < 0.15)) return;
-    const t0 = performance.now(), { nx, nz, x0, z0, step, base, scale } = this.heights.meta, T = this.top, S = this.slope;
-    this.x = x; this.y = y; this.z = z;
-    const at = (px: number, pz: number): number => {
-      const i = Math.round((px - x0) / step), k = Math.round((pz - z0) / step);
-      return i < 0 || k < 0 || i >= nx || k >= nz ? -1e4 : base + scale * T[k * nx + i];
-    };
-    this.known = at(x, z) < y;
-    if (!this.known) return;
-    // half a metre up: what's hidden from there is hidden from here, also after the next few steps
-    const eye = (y + 0.3 - base) / scale, k = scale, fx = (x - x0) / step + 0.5, fz = (z - z0) / step + 0.5;
-    for (let a = 0, o = 0; a < AROUND; a++) {
-      const w = (a / AROUND) * 2 * Math.PI, dx = Math.sin(w) / step, dz = Math.cos(w) / step;
-      let m = -1e3;
-      for (let s = 0; s < STEPS; s++, o++) {
-        const d = DIST[s], i = (fx + dx * d) | 0, j = (fz + dz * d) | 0;
-        if (i >= 0 && j >= 0 && i < nx && j < nz && fx + dx * d > 0 && fz + dz * d > 0) {
-          const v = ((T[j * nx + i] - eye) * k) / d;
-          if (v > m) m = v;
-        }
-        S[o] = m;
-      }
-    }
-    this.cost = performance.now() - t0;
+    const { asked } = this, loose = Math.min(1.2, 0.25 + Math.max(0, view.speed - 3) * 0.06);
+    this.off = Math.hypot(x - this.x, z - this.z);
+    // hidden from a place above is hidden from here too; what is hidden from far away may not be
+    const known = this.seen && this.off < Math.max(8, view.speed * 0.15) && y < this.y + this.lift + 0.05;
+    if (known !== this.known) { this.known = known; this.round++; }
+    if (!this.worker || !this.spare || (Math.abs(x - asked.x) < loose && Math.abs(z - asked.z) < loose && Math.abs(y - asked.y) < 0.15)) return;
+    asked.x = x; asked.y = y; asked.z = z;
+    const slope = this.spare;
+    this.spare = null;
+    // higher for whoever moves: the way may go up until the next answer
+    this.worker.postMessage({ x, y, z, lift: 0.3 + Math.min(1, view.speed * 0.04), slope }, [slope.buffer]);
   }
 
   /** Is all of this box behind houses or hills? `slack`: metres it may be off, or the eye may move before the next question. */
   hides(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, slack = 0.5): boolean {
     if (!this.known) return false;
     const dx = (x0 + x1) / 2 - this.x, dz = (z0 + z1) / 2 - this.z, d = Math.sqrt(dx * dx + dz * dz);
-    const r = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 2 + slack, near = d - r;
+    const r = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 2 + slack + (this.off > 0.25 ? this.off - 0.25 : 0), near = d - r;
     if (near < 14) return false;
-    const up = y1 + 0.2 - this.y, t = up / (up > 0 ? near : d + r) + 0.004, s = before(near);
+    const up = y1 + 0.2 - this.y, t = up / (up > 0 ? near : d + r) + 0.004, s = before(near), S = this.slope;
     const mid = (Math.atan2(dx, dz) / (2 * Math.PI)) * AROUND, half = (Math.asin(Math.min(1, r / d)) / (2 * Math.PI)) * AROUND;
-    for (let a = Math.floor(mid - half), e = Math.ceil(mid + half); a <= e; a++) if (this.slope[((a + AROUND) % AROUND) * STEPS + s] <= t) return false;
+    for (let a = Math.floor(mid - half), e = Math.ceil(mid + half); a <= e; a++) if (S[((a + AROUND) % AROUND) * STEPS + s] <= t) return false;
     return true;
   }
 }
@@ -102,8 +103,12 @@ class View {
   /** goes up by one with every pass */
   turn = 0;
   horizon: Horizon | null = null;
-  /** five planes (a, b, c, d): left, right, bottom, top, near */
+  /** the planes (a, b, c, d) that bound what this pass sees; the picture: left, right, bottom, top, near; one of the sun's maps: its four sides */
   private readonly P = new Float64Array(20);
+  private planes = 0;
+  /** what `cut` found: the planes that go through the box, in the mesh's own frame, and which corner of a box to ask for each (places in its row of the table) */
+  readonly Q = new Float64Array(20);
+  readonly K = new Int32Array(20);
   private readonly L = new Float64Array(8);
   private texels = 0;
   private mx = 0;
@@ -125,6 +130,7 @@ class View {
       const x = m[i * 4], y = m[i * 4 + 1], w = m[i * 4 + 3];
       P[i] = w + x; P[4 + i] = w - x; P[8 + i] = w + y; P[12 + i] = w - y; P[16 + i] = w;
     }
+    this.planes = 20;
     this.horizon?.update(e.x, e.y, e.z);
   }
 
@@ -139,6 +145,9 @@ class View {
     this.begin("shadow", map);
     const L = this.L;
     L[0] = m[0]; L[1] = m[4]; L[2] = m[8]; L[3] = m[12]; L[4] = m[1]; L[5] = m[5]; L[6] = m[9]; L[7] = m[13];
+    const P = this.P;
+    for (let i = 0; i < 4; i++) { const w = i === 3 ? 1 : 0; P[i] = w + L[i]; P[4 + i] = w - L[i]; P[8 + i] = w + L[4 + i]; P[12 + i] = w - L[4 + i]; }
+    this.planes = 16;
     this.texels = size;
   }
 
@@ -146,6 +155,24 @@ class View {
   reflect(x: number, y: number, z: number): void {
     this.begin("mirror");
     this.mx = x; this.my = y; this.mz = z;
+  }
+
+  /**
+   * Compares the box of a whole mesh that stands at (x, y, z) with this pass's planes. -1: it lies outside; otherwise four times the number of planes
+   * that go through it. Only those are asked for its pieces.
+   */
+  cut(B: Float32Array, x: number, y: number, z: number): number {
+    const { P, Q, K, planes } = this;
+    let n = 0;
+    for (let i = 0; i < planes; i += 4) {
+      const a = P[i], b = P[i + 1], c = P[i + 2], d = P[i + 3] + a * x + b * y + c * z, kx = a > 0 ? 3 : 0, ky = b > 0 ? 4 : 1, kz = c > 0 ? 5 : 2;
+      if (a * B[kx] + b * B[ky] + c * B[kz] + d < 0) return -1;
+      if (a * B[3 - kx] + b * B[5 - ky] + c * B[7 - kz] + d >= 0) continue;                 // all of it on the right side
+      Q[n] = a; Q[n + 1] = b; Q[n + 2] = c; Q[n + 3] = d;
+      K[n] = 2 + kx; K[n + 1] = 2 + ky; K[n + 2] = 2 + kz;
+      n += 4;
+    }
+    return n;
   }
 
   /** Can this pass see anything of this box? */
@@ -203,26 +230,49 @@ export interface Choosy {
 export class Pieces implements Choosy {
   readonly n: number;
   private readonly choice = [0, 1].map(() => ({ start: new Int32Array(0), count: new Int32Array(0), n: 0, triangles: 0 }));
+  /** around all pieces */
+  private readonly box = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  /** which of the horizon's rounds each piece was last asked about, and whether it was hidden then */
+  private readonly round: Uint32Array;
+  private readonly hidden: Uint8Array;
 
   /** `table`: first index, count, and the box in the mesh's own frame, eight numbers each (`splitPieces`). `x`, `y`, `z`: where the mesh stands. */
   constructor(private readonly table: Float32Array, private readonly x: number, private readonly y: number, private readonly z: number) {
     this.n = table.length / 8;
+    this.round = new Uint32Array(this.n);
+    this.hidden = new Uint8Array(this.n);
     for (const c of this.choice) { c.start = new Int32Array(this.n); c.count = new Int32Array(this.n); }
+    const B = this.box;
+    for (let o = 0; o < table.length; o += 8) for (let k = 0; k < 3; k++) { B[k] = Math.min(B[k], table[o + 2 + k]); B[3 + k] = Math.max(B[3 + k], table[o + 5 + k]); }
   }
 
   pick(): boolean {
-    const c = this.choice[view.pass === "picture" ? 0 : 1], T = this.table, { x, y, z } = this;
+    const picture = view.pass === "picture", c = this.choice[picture ? 0 : 1], T = this.table, { x, y, z, n, round, hidden } = this, all = view.off, mirror = view.pass === "mirror";
     c.n = 0;
     c.triangles = 0;
-    let end = -1;
-    for (let i = 0, o = 0; i < this.n; i++, o += 8) {
-      if (!view.sees(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z)) continue;
-      if (T[o] === end) c.count[c.n - 1] += T[o + 1];
-      else { c.start[c.n] = T[o]; c.count[c.n++] = T[o + 1]; }
-      end = T[o] + T[o + 1];
-      c.triangles += T[o + 1] / 3;
+    const m = all || mirror ? 0 : view.cut(this.box, x, y, z);
+    if (m < 0) return false;
+    const { Q, K } = view, horizon = picture && !all && view.horizon?.known ? view.horizon : null, now = horizon ? horizon.round + 1 : 0, starts = c.start, counts = c.count;
+    let end = -1, runs = 0, sum = 0;
+    pieces: for (let i = 0, o = 0; i < n; i++, o += 8) {
+      for (let k = 0; k < m; k += 4) if (Q[k] * T[o + K[k]] + Q[k + 1] * T[o + K[k + 1]] + Q[k + 2] * T[o + K[k + 2]] + Q[k + 3] < 0) continue pieces;
+      if (horizon) {
+        // what was in sight may stay so for two more looks around: that only draws too much
+        if (round[i] !== now && (hidden[i] || !round[i] || now - round[i] > 2)) {
+          round[i] = now;
+          hidden[i] = horizon.hides(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z) ? 1 : 0;
+        }
+        if (hidden[i]) continue;
+      } else if (mirror && !view.sees(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z)) continue;
+      const first = T[o], len = T[o + 1];
+      if (first === end) counts[runs - 1] += len;
+      else { starts[runs] = first; counts[runs++] = len; }
+      end = first + len;
+      sum += len;
     }
-    return c.n > 0;
+    c.n = runs;
+    c.triangles = sum / 3;
+    return runs > 0;
   }
 
   get drawn(): number { return this.choice[0].triangles; }

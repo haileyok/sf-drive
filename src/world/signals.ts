@@ -10,11 +10,16 @@ interface Head {
 }
 
 export type Light = "red" | "yellow" | "green";
+interface Group { id: string; plan: Plan; phases: number[]; glow: Float32Array; ped: boolean }
+/** Seconds of the green in which the hand flashes. */
+const CLEAR = 11;
 
 /** Runs every traffic light in the city from fixed plans, so that any car or person can ask for a colour at any time. */
 export class Signals {
-  private groups = new Map<string, { plan: Plan; phases: number[]; glow: Float32Array; ped: boolean }>();
-  private last = "";
+  private groups = new Map<string, Group>();
+  /** the plans with the heads that follow them, and what all of those showed last */
+  private readonly plans: { plan: Plan; groups: Group[]; shows: number }[] = [];
+  private last = -1;
   /** Wall-clock seconds of the plans; runs on while the day is paused. */
   time = 0;
   ready = false;
@@ -26,14 +31,17 @@ export class Signals {
     const r = await fetch("data/signals.json");
     if (!r.ok || !r.headers.get("content-type")?.includes("json")) return;
     const d = (await r.json()) as { intersections?: Plan[]; plans?: Plan[]; heads: Head[] };
-    for (const p of d.intersections ?? d.plans ?? [])
+    for (const p of d.intersections ?? d.plans ?? []) {
+      const all = { plan: p, groups: [] as Group[], shows: -1 };
       p.phases.forEach((ph, i) => {
         for (const a of ph.approaches) {
-          const g = this.groups.get(String(a));
+          const id = String(a), g = this.groups.get(id);
           if (g) g.phases.push(i);
-          else this.groups.set(String(a), { plan: p, phases: [i], glow: new Float32Array(3), ped: false });
+          else { const n: Group = { id, plan: p, phases: [i], glow: new Float32Array(3), ped: false }; this.groups.set(id, n); all.groups.push(n); }
         }
       });
+      this.plans.push(all);
+    }
     let lost = 0;
     for (const h of d.heads) {
       const g = this.groups.get(String(h.group));
@@ -69,20 +77,30 @@ export class Signals {
     if (!this.ready) return;
     this.time += dt;
     // four looks a second are plenty, and flashing hands need them
-    const tick = String(Math.floor(this.time * 4));
+    const tick = Math.floor(this.time * 4);
     if (tick === this.last) return;
     this.last = tick;
     const blink = Math.floor(this.time * 2) % 2;
     let changed = false;
-    for (const [id, g] of this.groups) {
-      const s = this.state(id);
-      let a: [number, number, number];
-      if (g.ped) {
+    for (const all of this.plans) {
+      const { plan } = all;
+      let t = (((this.time + plan.offset) % plan.cycle) + plan.cycle) % plan.cycle, shows = 0;
+      for (const p of plan.phases) {
+        if (t < p.green) { shows += t >= p.green - CLEAR ? 1 + blink : 0; break; }                // what the hands show changes in the middle of the green
+        if (t < p.green + p.yellow) { shows += 3; break; }
+        if (t < p.green + p.yellow + p.allred) { shows += 4; break; }
+        t -= p.green + p.yellow + p.allred;
+        shows += 8;
+      }
+      if (shows === all.shows) continue;
+      all.shows = shows;
+      for (const g of all.groups) {
+        const s = this.state(g.id), G = g.glow;
         // walk for the first part of the green, then a flashing hand with a countdown
-        const clear = 11;
-        a = s.light !== "green" ? [1, 0, 0] : s.left > clear ? [0, 1, 0] : [blink, 0, 1];
-      } else a = [s.light === "red" ? 1 : 0, s.light === "yellow" ? 1 : 0, s.light === "green" ? 1 : 0];
-      for (let i = 0; i < 3; i++) if (g.glow[i] !== a[i]) { g.glow[i] = a[i]; changed = true; }
+        const r = g.ped ? (s.light !== "green" ? 1 : s.left > CLEAR ? 0 : blink) : s.light === "red" ? 1 : 0, y = g.ped ? (s.light === "green" && s.left > CLEAR ? 1 : 0) : s.light === "yellow" ? 1 : 0;
+        const e = g.ped ? (s.light === "green" && s.left <= CLEAR ? 1 : 0) : s.light === "green" ? 1 : 0;
+        if (G[0] !== r || G[1] !== y || G[2] !== e) { G[0] = r; G[1] = y; G[2] = e; changed = true; }
+      }
     }
     if (changed) this.props.touch();
   }

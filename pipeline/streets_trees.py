@@ -6,7 +6,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from common import CORE, WORK
+from common import CORE, OUT, WORK
 from heightfield import H, X0, Z0
 from streets_base import Props, ground, in_core, layer, log, masks, on_sidewalk, rnd, tree_of, xz
 from streets_data import osm
@@ -162,6 +162,13 @@ def run(solid: list) -> Props:
     return P
 
 
+def at_sea(q):
+    """Is there water at these places? (public/data/surface.png, class 6, one pixel per metre, north on top)"""
+    from PIL import Image
+    s = np.asarray(Image.open(OUT / "surface.png")) == 6
+    return s[(CORE[3] - q[:, 1]).astype(int).clip(0, s.shape[0] - 1), (q[:, 0] - CORE[0]).astype(int).clip(0, s.shape[1] - 1)]
+
+
 def _parks(P, can, stat, have):
     """Park and backyard trees that no list has: crowns seen by the lidar (local maxima of the canopy)."""
     f = WORK / "canopy.npy"
@@ -180,6 +187,7 @@ def _parks(P, can, stat, have):
     pk = np.concatenate(out)
     m = masks()
     pk = pk[in_core(pk[:, :2])]
+    pk = pk[~at_sea(pk)]                                # piles, moored ferries and their floats
     sd = m.curb(pk[:, 0], pk[:, 1])
     pk = pk[(sd < -1.0) & (m.bdist(pk[:, 0], pk[:, 1]) > 1.0)]
     # crowns that belong to a listed tree

@@ -116,6 +116,10 @@ void litter(vec2 p, float much) {
   vec2 n = unrot(d.xy * 2.0 - 1.0, 0.6) * near; g_normal = mix(g_normal, vec3(n.x, 0.0, n.y) * 0.8, k);
 }
 
+// what stands for the road's data (roadAt) on asphalt that no street has: old, never swept. w below zero: paint is older there as well
+const vec3 LOT_TINT = vec3(0.96, 0.93, 0.88);
+vec4 lotRoad(vec2 p) { return vec4(9.0, 9.0, 0.36 + 0.5 * noiseF(p * 0.013 + 0.8, -6.27), -1.0); }
+
 void asphaltSurf(vec2 p, vec4 road) {
   float big = noiseF(p * 0.0137, -6.19), mid = noiseF(p * 0.071 + 0.37, -3.82), fine = noiseF(p * 0.43 + 0.11, -1.22);
   float age = clamp(road.z * 0.85 + 0.08 + (mid - 0.5) * 0.30 + (big - 0.5) * 0.3, 0.0, 1.0);
@@ -214,7 +218,7 @@ void paintSurf(int kind, vec2 p, vec4 road, float dist) {
   float big = noiseF(p * 0.0061 + 0.13, -7.36), mid = noiseF(p * 0.083 + 0.51, -3.59), fine = noiseF(p * 0.61 + 0.27, -0.71);
   bool lane = kind > 15;
   // 0 fresh .. 1 nearly gone
-  float gone = clamp(0.10 + 0.95 * smoothstep(0.30, 0.80, big) + (mid - 0.5) * 0.75 + (fine - 0.5) * 0.35 + (lane ? 0.12 : 0.0) + 0.12 * road.z, 0.03, 0.86);
+  float gone = clamp(0.10 + 0.95 * smoothstep(0.30, 0.80, big) + (mid - 0.5) * 0.75 + (fine - 0.5) * 0.35 + (lane ? 0.12 : 0.0) + 0.12 * road.z + (road.w < 0.0 ? 0.10 : 0.0), 0.03, 0.86);
   float left = 1.0 - gone * 0.55;                                            // far away the pattern is smaller than a pixel: how much is left on average
   if (px < 0.16) {
     h1 = texture2D(gColor, vec3(p / 4.04, 0.0), -0.6).a; h2 = texture2D(gColor, vec3(rot(p, 0.5) / 3.0, 1.0), -0.6).a; grit = noiseF(p * 3.1, 1.63);
@@ -525,6 +529,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   else if (kind == 13) bedSurf(vGuv, p, dist);
   else if (kind == 18) { tactileSurf(vGuv, p); uvFrame = true; }
   else if (kind == 19) { rampSurf(p, road); leaves = walkLeaves(p, road); }
+  else if (kind > 13 && vGuv.x > 0.5) { paintSurf(kind, p, lotRoad(p), dist); g_albedo *= LOT_TINT; }             // the bays of a car park
   else if (kind > 13) { paintSurf(kind, p, road, dist); leaves = gutterLeaves(p, road) * 0.8; }
   else if (kind == 1) { sidewalkSurf(vGuv, p, dist, road); uvFrame = true; leaves = walkLeaves(p, road); }
   else if (kind == 2) { brickSurf(vGuv, p); uvFrame = true; leaves = walkLeaves(p, road) * 0.8; }
@@ -601,7 +606,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     if (out_ < 1.0) { Surf a = layer(7.0, p * 0.34, 0.0); g_albedo = mix(a.c * vec3(0.25, 0.165, 0.11), g_albedo, out_); g_normal = mix(vec3(a.n.x, 0.0, a.n.y), g_normal, out_); }
   } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
     // the paths of a park: asphalt laid thin, old, never swept
-    asphaltSurf(p, vec4(9.0, 9.0, 0.45 + 0.5 * noiseF(p * 0.013 + 0.8, -6.27), 0.0)); g_albedo *= vec3(1.06, 1.0, 0.93);
+    asphaltSurf(p, lotRoad(p)); g_albedo *= LOT_TINT;
     leaves = clamp(0.12 + 0.5 * smoothstep(0.42, 0.72, noiseF(p * 0.09 + 0.3, -3.47)), 0.0, 0.6);
   } else if (kind == 8 && vGuv.x > 1.5) {
     yardSurf(p, N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);

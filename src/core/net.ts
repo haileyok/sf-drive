@@ -25,7 +25,7 @@ const unpacked = new Map<string, ImageBitmap>();
 const waiting: Texture[] = [];
 function pack(t: Texture): void {
   if (location.search.includes("nopack") || t.name.includes("lampmap") || waiting.push(t) > 1) return;
-  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
+  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
   const seen = scene.onBeforeRenderObservable.add(() => {
     if (view.speed > 3) return;
     const it = waiting.shift()?.getInternalTexture() as (InternalTexture & { packed?: boolean }) | null | undefined;
@@ -39,6 +39,7 @@ function pack(t: Texture): void {
     it.packed = true;
     it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
     engine.wipeCaches(true);
+    engine.updateTextureSamplingMode(it.samplingMode, it);
   });
 }
 
@@ -65,8 +66,8 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
     const b = await picture(urls);
     large = b.size > LARGE;
     const at = URL.createObjectURL(b);
-    // a picture unpacked like this can't be turned upside down on its way to the card
-    const bits = rest.invertY === false ? await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none" }).catch(() => null) : null;
+    // WebGL doesn't turn a bitmap upside down on its way to the card as it does with an `<img>`, so that is done here. The largest (maps of the whole city) stay as they are.
+    const bits = large ? null : await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: rest.invertY === false ? "none" : "flipY" }).catch(() => null);
     if (bits) unpacked.set(at, bits);
     return at;
   })();

@@ -38,7 +38,13 @@ vec3 unpackMotion(float a) {                                   // (pixels x, pix
 }`;
 
 /** Limits in metres: LOD0 gives way to LOD1, LOD1 to the pictures. `slack` = how far the camera may move before the lists are filled again. */
-export const TREE_LODS = { near: [38, 48] as const, far: (height: number): readonly [number, number] => { const f = Math.max(115, height * 12); return [f, f * 1.14]; }, slack: 5 };
+export const TREE_LODS = { near: [38, 48] as readonly [number, number], far: (height: number): readonly [number, number] => { const f = Math.max(115, height * 12) * share; return [f, f * 1.14]; }, slack: 5 };
+let share = 1;
+/** Fewer pixels show less of a tree: all limits come nearer by this factor (the root of the picture's pixels to 6 million; not under 0.6). Call it before the first tree is there. */
+export function treeDetail(k: number): void {
+  share = Math.min(1, Math.max(0.6, k));
+  TREE_LODS.near = [38 * share, 48 * share];
+}
 
 /** 0..15, each step far from the ones before it */
 export const FRAME_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
@@ -80,6 +86,11 @@ varying vec3 vTreeTint;
 float fadeNoise(vec2 p, float n) { return fract(52.9829189 * fract(dot(floor(p), vec2(0.06711056, 0.00583715))) + (n + 0.5) / 16.0); }
 float crownShade(float open) { return open * mix(0.55, 1.0, open); }                                       // sky light inside a crown
 vec3 crownTint(float open) { return mix(vec3(0.70, 0.80, 0.86), vec3(1.0), smoothstep(0.15, 0.75, open)); } // old, dark leaves inside, young ones outside
+/** Leaves hide the sky from each other: much of what reaches a leaf comes from its neighbours and the ground, not blue any more. */
+vec3 leafSky(vec3 lit, vec3 albedo, float open) {
+  const vec3 Y = vec3(0.2126, 0.7152, 0.0722);
+  return mix(lit, dot(lit, Y) * albedo / max(dot(albedo, Y), 1e-4), mix(0.95, 0.72, open));
+}
 /** An edge cut out by alpha, one pixel wide and thrown by chance: the averaging of frames makes it smooth. */
 float leafCut(float a, float cut, float wide, float frame) { return (a - cut) / wide + 0.5 > fadeNoise(gl_FragCoord.xy + 31.0, frame) ? 1.0 : 0.0; }
 void treeDissolve() {
@@ -89,9 +100,15 @@ void treeDissolve() {
 }`,
 };
 
+/** The value that Babylon writes into the shader is the same for all, or each species would need programs of its own; the real one goes with the material. */
+export const ONE_CUT = 0.42;
+
 export class TreePlugin extends MaterialPluginBase {
+  private readonly cut: number;
   constructor(material: PBRMaterial, private readonly impostor: boolean, private readonly tone: readonly number[] = [1, 1, 1]) {
     super(material, "Tree", 180, { TREE: false, TREE_IMPOSTOR: false });
+    this.cut = material.alphaCutOff;
+    material.alphaCutOff = ONE_CUT;
     this.registerForExtraEvents = true;                        // or hardBindForSubMesh is never called
     this._enable(true);
   }
@@ -110,7 +127,7 @@ export class TreePlugin extends MaterialPluginBase {
     if (scene.getFrameId() !== frame) { frame = scene.getFrameId(); before = now || wind.time; now = wind.time; }
     u.updateFloat4("treeWind", wind.x, wind.z, wind.flutter, now);
     u.updateFloat4("treePrev", before, engine.getRenderWidth(true), engine.getRenderHeight(true), wind.motion ? 1 : 0);
-    u.updateFloat4("treeTone", this.tone[0], this.tone[1], this.tone[2], 0);
+    u.updateFloat4("treeTone", this.tone[0], this.tone[1], this.tone[2], this.cut);
     u.updateFloat("treeFrame", FRAME_ORDER[scene.getFrameId() % 16]);
   }
   override hardBindForSubMesh(_u: UniformBuffer, _s: Scene, _e: AbstractEngine, sub: SubMesh) {
@@ -183,7 +200,11 @@ positionUpdated += treeOffset(treeM, color, position, treeWind.w);
 #endif`,
     };
     if (shader === "fragment") return {
-      CUSTOM_FRAGMENT_DEFINITIONS: "vec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\nvarying float vTreeCard;\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
+      // Far away one texel of a shadow map holds many leaves, and each leaf a hand behind the next would lie in full shade: whole crowns turn black
+      // with the sun in one's back. There the light fades with the way through the crown instead; near by the single leaf throws its shadow.
+      "!float sunShadow\\(float layer": "varying float vTreeCard;\nfloat sunShadow(float layer",
+      "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vTreeCard > 0.5 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
+      CUSTOM_FRAGMENT_DEFINITIONS: "vec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 if (treePrev.w > 0.5) {
   // rounding: the same for all pixels of a frame (each one for itself would fray the edges), for the light share one by one
@@ -195,7 +216,7 @@ if (treePrev.w > 0.5) {
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": `
 #ifdef ALPHATEST
 vec4 albedoTexture=texture2D(albedoSampler,vAlbedoUV+uvOffset,-1.0);
-albedoTexture.a = leafCut(albedoTexture.a, ALPHATESTVALUE, max(fwidth(albedoTexture.a), 0.03), treeFrame);
+albedoTexture.a = leafCut(albedoTexture.a, treeTone.w, max(fwidth(albedoTexture.a), 0.03), treeFrame);
 #else
 vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
 #endif`,
@@ -221,10 +242,10 @@ finalDiffuse += diffuseTransmissionBase * (treeThrough - 1.0) * vLightingIntensi
 #ifndef TREE_IMPOSTOR
 {
   float open = vCrownOpen, shade = crownShade(open);
-  finalDiffuse *= mix(0.4, 1.0, open);
+  finalDiffuse *= mix(0.55, 1.0, open);
   #ifdef REFLECTION
-  finalIrradiance *= shade;
-  finalRadianceScaled *= shade * mix(1.0, 0.6, vTreeCard);    // leaves stand every way, a crown is no mirror of the sky
+  finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, open), vTreeCard) * shade;
+  finalRadianceScaled *= shade * mix(1.0, 0.35 * open, vTreeCard); // leaves stand every way and mirror each other more than the sky
   #endif
   #ifdef SPECULARTERM
   finalSpecularScaled *= mix(0.4, 1.0, open);

@@ -218,7 +218,7 @@ SPECIES |= {
         H=20.0, trans=dict(k=.18, tint=(1.0, 1.0, .5)),
         sheet=dict(source="comb", front="#43603a", contrast=.7, blotch=0, back="#6b8060", vein="#6f8650", young="#7d9a52", old="#94663a", cells=CELLS, seed=36, fruit="#6b5a48", len=.135, wide=1.0, wave=0, curl=.35, fold=6, nstr=.8,
                    alternate=True, stalk=.02, crowd=.20, fan=(6, 10), open=(56, 46, 6), twig=.46, shoots=(4, 6), loose=4, clump=46, ball=.012, rough=1.0, shade=.70, shade_dist=.05, jitter=(.010, .08, .26), bark="#7a5a44", green="#7a7a48", mass=.50, cutoff=.36),
-        bark=dict(src="metasequoia_bark", real=(1.0, 1.0), wide=1.0, high=1.0, size=(1024, 1024), color="#7d5442", tint=1.0, contrast=1.0, sat=.85, bump=1.5),
+        bark=dict(src="metasequoia_bark", real=(1.0, 1.0), wide=1.0, high=1.0, size=(1024, 1024), color="#6b5446", tint=1.0, contrast=1.0, sat=.55, bump=1.5),
         R=3.1, hb=2.4, prof=[(0, .92), (.10, 1.0), (.45, .70), (.80, .32), (1, .05)], masses=74, massmax=92, mass=(.20, .42), mingap=.20, flat=.46, clumps=8, cflat=.46, hollow=.22, flecks=28, whorls=3800, twigs=1900, fill=800, level=-.12, fillsize=1.0, wood=8500, fang=(62, 88), forkzone=.90, rise=.05,
         fork=18.6, r0=.38, limbs=64, lumps=(.05, .02), knots=0, roots=9, flare=.55, rootmax=1.0, lwob=.03, twob=.004, hang=.35, trop=-.12, deadwood=12, lowest=-1, masses1=2900, size1=.80,
     ),

@@ -35,3 +35,20 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
   no name, address or project detail (User-Agent `asset-fetch/1.0`).
 - Everything printed (signs, posters, packaging, plates) uses invented companies.
 - Say what was checked and how, and what was not. A tidy report of an unlooked-at thing is worth nothing.
+
+## Script time
+
+Some players' browsers run without a just-in-time compiler and without WebAssembly (a security setting). Everything we write runs
+about ten times slower there, and then our own program limits the frames, not the card. So:
+
+- What runs in every frame must not grow with the number of things in the city. Look things up by square, keep answers until something has moved, spread the rest.
+- Per frame, below 1 ms for each part of the city in that mode. Anything longer (unpacking, sorting, building lists of thousands) belongs into a worker.
+- Nothing may need WebAssembly; `typeof WebAssembly` can be `undefined`.
+- No program is made while moving: whatever a drive may need is prepared while loading.
+- Don't ask the card anything in a frame (`getTexParameter`, `getProgramParameter`, `readPixels` into memory): it waits for all it has yet to do.
+
+Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify false`):
+
+    node tools/jitless.mjs <worktree> <out.png> <url>     own work per frame standing, moving and racing; programs made meanwhile; profiles next to the picture
+    node tools/under.mjs <out_moving.cpuprofile> <function>     what runs below one function, ms per frame
+    node tools/loadprof.mjs <worktree> <out> <url>     what the page's own thread does until the city is there
