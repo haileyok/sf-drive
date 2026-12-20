@@ -343,8 +343,13 @@ async function start() {
     if (e.code === "KeyP") env.paused = !env.paused;
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
+    if (e.code === "KeyH" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { clearTimeout(reading); help(!helped); }
+    else if (/^(Key[WASD]|Arrow)/.test(e.code)) reading ||= window.setTimeout(() => help(false), 25000);   // whoever moves has read it soon
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound";
+  let helped = true, reading = 0;
+  const help = (on: boolean) => { helped = on; $("help").textContent = on ? HELP : "H help"; };
+  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound · H hides this";
+  help(true);
 
   /** what the people on foot have to know, asked for when they take a step */
   const scenery = (): Scenery => ({
