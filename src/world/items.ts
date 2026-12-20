@@ -300,18 +300,19 @@ export class Items {
   /** what the large pictures cost */
   readonly finer = cost;
   /** packs that hold what is needed where a visit starts */
-  private starts: Library["start"] = [];
+  private starts: NonNullable<Library["first"]>["starts"] = [];
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
-    const [surf, lib, tall, pics] = await Promise.all([json(`${dir}surf/layers.json`) as Promise<{ grime: number; layers: Layer[] } | null>, json(`${dir}packs.json`) as Promise<Library | null>,
-      json("data/items/tall.json") as Promise<{ squares: [number, number, number][] } | null>, PICTURE ? null : openPack(`${dir}first.sfm`).catch(() => null)]);
+    const packs = json(`${dir}packs.json`) as Promise<Library | null>;
+    const [surf, lib, tall, pics] = await Promise.all([json(`${dir}surf/layers.json`) as Promise<{ grime: number; layers: Layer[] } | null>, packs, json("data/items/tall.json") as Promise<{ squares: [number, number, number][] } | null>,
+      PICTURE ? null : packs.then((l) => (l?.first ? openPack(dir + l.first.pictures) : null)).catch(() => null)]);
     const sheets = lib?.sheets ?? ((await json(`${dir}labels.json`)) as { sheets: number } | null)?.sheets;
     if (!surf || !sheets) return;
     this.high = tall?.squares ?? [];
-    this.starts = lib?.start ?? [];
+    this.starts = lib?.first?.starts ?? [];
     const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2), c = n.map((i) => `${dir}surf/${i}_c.webp`), d = n.map((i) => `${dir}surf/${i}_d.webp`), h = n.map((i) => `${dir}surf/${i}_h.webp`);
     const labels = Array.from({ length: sheets }, (_, i) => `${dir}labels${i ? `_${i}` : ""}.webp`), light = !PICTURE && !!lib, small = light ? 256 : size, print = light ? 1024 : texels * 2;
     // the small pictures lie in one file; without it they come one by one

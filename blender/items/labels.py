@@ -1725,16 +1725,49 @@ def spray(c, i):
     c.im = Image.fromarray(np.clip(np.dstack([rgb, a * 255]), 0, 255).astype(np.uint8), "RGBA")
 
 
-@label("cstamp", 420, 150, 1.4, 3, alpha=True)
+@label("cstamp", 420, 150, 1.4, 14, alpha=True)
 def cstamp(c, i):
-    """a paving contractor's stamp: grooves full of dirt"""
-    a, b = [("L. VANZETTI & SONS", "1926"), ("BAY PAVING CO.", "MAKERS · 1938"), ("FOLEY BROS", "CEMENT WORK 1911")][i]
+    """a paving contractor's stamp, or what a finger, a paw or a leaf left in wet cement: grooves full of dirt"""
     k = (58, 52, 45, 255)
-    if i != 1:
-        c.oval(210, 75, 200, 68, None, k, 4) if i == 0 else c.rect(8, 8, 404, 134, None, k, 4)
-    c.text(210, 56, a, ("Oswald", "BarlowCondensed-Bold", "Rye")[i], 38, k, "mm", 330)
-    c.text(210, 104, b, "BarlowCondensed-Bold", 28, k, "mm", 300)
-    eaten(c, .32, 50)
+    if i < 9:
+        a, b = [("L. VANZETTI & SONS", "1926"), ("BAY PAVING CO.", "MAKERS · 1938"), ("FOLEY BROS", "CEMENT WORK 1911"), ("T. OKSANEN", "CONTRACTOR · S.F."), ("MARDIKIAN CONCRETE", "LIC. 118-C  1964"), ("P. DELUCCHI CO.", "ARTIFICIAL STONE 1907"),
+                ("GOLDEN HILL PAVING", "1949"), ("H. LINDQVIST & CO.", "SIDEWALKS  1931"), ("CASTELLAN BROS INC", "2014")][i]
+        if i in (0, 5):
+            c.oval(210, 75, 200, 68, None, k, 4)
+        elif i in (2, 6):
+            c.rect(8, 8, 404, 134, None, k, 4)
+        elif i == 3:
+            c.line([(20, 75), (70, 12), (350, 12), (400, 75), (350, 138), (70, 138), (20, 75)], k, 4)
+        elif i == 7:
+            c.oval(210, 75, 200, 68, None, k, 3.5), c.oval(210, 75, 186, 56, None, k, 2)
+        c.text(210, 56, a, ("Oswald", "BarlowCondensed-Bold", "Rye", "Oswald", "BarlowCondensed-Bold", "Rye", "Oswald", "BarlowCondensed-Bold", "BarlowCondensed-Bold")[i], 38, k, "mm", 330 if i != 7 else 300)
+        c.text(210, 104, b, "BarlowCondensed-Bold", 28, k, "mm", 300 if i != 7 else 250)
+        return eaten(c, .32, 50)
+    r = c.r
+    if i == 9:
+        c.text(140, 76, "TITO", "GochiHand", 84, k, "mm", 200), c.text(330, 76, "LUZ", "GochiHand", 84, k, "mm", 130), c.line([(232, 76), (262, 76)], k, 8), c.line([(247, 61), (247, 91)], k, 8)
+    elif i == 10:                                                                 # a dog went across
+        for n in range(4):
+            x, y = 52 + n * 104 + r.uniform(-6, 6), (48, 100)[n % 2] + r.uniform(-5, 5)
+            c.oval(x, y, 13, 11, k)
+            for q in range(4):
+                c.oval(x + 19 - abs(q - 1.5) * 7, y + (q - 1.5) * 10.5, 7, 4.6, k)
+    elif i == 11:
+        c.text(210, 76, "ROSA 9/88", "GochiHand", 92, k, "mm", 380)
+    elif i == 12:                                                                 # leaves of a plane tree that fell on it
+        for x, y, s, w in ((120, 76, 60, .3), (300, 80, 46, 2.1)):
+            P = []
+            for q in range(40):
+                f = q / 40 * 2 * math.pi
+                R = s * (.45 + .5 * abs(math.cos(f * 2.5)) ** 1.5) * (.35 if abs(f - math.pi) < .2 else 1)
+                P.append((x + R * math.cos(f + w), y + R * math.sin(f + w)))
+            c.poly(P, (58, 52, 45, 150)), c.line([(x, y), (x - s * 1.15 * math.cos(w), y - s * 1.15 * math.sin(w))], k, 3.5)
+            for f in (-1.25, -.62, 0, .62, 1.25):
+                c.line([(x, y), (x + s * .85 * math.cos(f + w), y + s * .85 * math.sin(f + w))], k, 2.2)
+    else:                                                                         # a heart
+        P = [(210 + 78 * math.sin(f) ** 3, 72 - 4.4 * (13 * math.cos(f) - 5 * math.cos(2 * f) - 2 * math.cos(3 * f) - math.cos(4 * f))) for f in np.linspace(0, 2 * math.pi, 60)]
+        c.line(P, k, 8), c.text(210, 66, "M+J", "GochiHand", 46, k, "mm", 105)
+    eaten(c, .24, 40)
 
 
 # ------------------------------------------------------------------ wire nets

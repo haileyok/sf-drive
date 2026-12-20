@@ -51,10 +51,11 @@ TAU = 2 * math.pi
 # With a minus sign: kinds that must keep their size, because they are set end to end or stand in a box.
 AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_patch": 6, "ground_cover": 8, "agave": 4, "lavender_bush": 4, "flower_spikes": 5, "rose_bush": 5, "fern_clump": 5, "elephant_ear": 3,
          "calathea_clump": 3, "hydrangea": 4, "canna": 3, "cordyline": 3, "calla_lily": 4, "shrub_round": 6, "grass_clump": 5, "agapanthus": 5, "flax": 3, "dandelions": 4, "dock_weeds": 5, "sourgrass": 4, "trash_bags": 4,
-         "hedge_low": -4, "hedge_mid": -4, "hedge_tall": -3, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
+         "hedge_low": -8, "hedge_mid": -8, "hedge_tall": -6, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
          "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4,
          "horsetail": 5, "euphorbia": 5, "aeonium": 5, "blue_fescue": 5, "artichoke": 4, "ice_plant": 5, "poppies": 4, "dahlias": 4, "nasturtium": 4, "protea": 4, "yucca": 4, "sunflowers": 4, "column_cactus": 4,
-         "mexican_sage": 4}
+         "mexican_sage": 4,
+         "coyote_low": 7, "coyote_brush": 6, "coyote_tall": 5, "sagebrush": 5, "toyon": 5, "coffeeberry": 5, "french_broom": 4, "bush_lupine": 5, "poison_oak": 6, "blackberry": 5, "bunch_grass": 7, "dead_brush": 3}
 # Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
 FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
         "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
@@ -78,7 +79,7 @@ AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_ve
                  "pine_litter": 4, "cypress_litter": 4, "gum_litter": 4, "ginkgo_litter": 3, "plane_litter": 4, "magnolia_litter": 4, "ficus_litter": 5, "cherry_litter": 5, "plum_litter": 4, "olive_litter": 5,
                  "elm_litter": 5, "brisbane_litter": 5, "pohutukawa_litter": 4, "pittosporum_litter": 6, "palm_boots": 3, "gutter_leaves": 8, "cigarette_ends": 4, "soda_cans": 4, "flyers": 3, "bottles": 3, "crisp_bags": 4, "napkins": 3, "plastic_bag": 4, "receipts": 3,
                  "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3,
-                 "tree_guard": -4, "tree_bag": -3, "yard_waste": 3, "leaf_pile": 4, "gardener_kit": -2, "tyre_rack": -2, "can_cart": 3, "roll_cage": -6, "moving_pads": -4, "reel_trailer": -2, "wood_chipper": -2, "grease_bin": -3,
+                 "traffic_cone": -5, "patio_heater": -3, "tree_guard": -4, "tree_bag": -3, "yard_waste": 3, "leaf_pile": 4, "gardener_kit": -2, "tyre_rack": -2, "can_cart": 3, "roll_cage": -6, "moving_pads": -4, "reel_trailer": -2, "wood_chipper": -2, "grease_bin": -3,
                  "sweeper_cart": -2, "mail_cart": -2, "volleyball_net": -2, "gutter_ramp": -4, "small_birds": 5, "parrots": 2, "coyote": 2}
 
 

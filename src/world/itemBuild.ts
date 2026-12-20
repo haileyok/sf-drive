@@ -41,7 +41,7 @@ function standing(url: string): Promise<Placed | null> {
 /** `near` and `far`: the packs that hold the coarse and the far form, none for large files and rare kinds */
 export type Catalogue = Record<string, { looks: number; size: number[]; /** wild and round: on a slope only its foot follows the ground */ bush?: number; near?: string; far?: string }>;
 /** What blender/items/bundle.py says about the library. */
-export interface Library { sheets: number; start: { x: number; z: number; pack: string }[]; kinds: Catalogue }
+export interface Library { sheets: number; first?: { pictures: string; starts: { x: number; z: number; pack: string }[] }; kinds: Catalogue }
 let catalogue: Promise<Catalogue> | null = null;
 /** metres that one picture of a surface covers */
 let metres: Promise<number[]> | null = null;

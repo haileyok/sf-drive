@@ -1,18 +1,22 @@
 """Puts the coarse and far forms of the item library into packs, so that a place asks for some tens of files instead of hundreds and gets little that it has no use for.
 
   venv/bin/python blender/items/bundle.py [--dry]     after build.py and a run of pipeline/items_place.py; publish.sh runs it
+  venv/bin/python blender/items/bundle.py --first     only what the first picture needs, for a library that is live already: two new files, then their names in packs.json. ITEMS_OUT=public/assets/items
 lib/near_<n>.l1.sfm  coarse forms of kinds that stand in the same places
 lib/far_<n>.l2.sfm   far forms of such kinds
-lib/start_<n>.l1.sfm what the first picture shows where a visit starts when the address says nothing about where (src/main.ts): the coarse forms of the looks that stand there and the rows
+lib/first_<n>.<hash>.l1.sfm what the first picture shows where a visit starts when the address says nothing about where (src/main.ts): the coarse forms of the looks that stand there and the rows
                      of the placement themselves ("<kind>.v<n>.l1", "rows/<tile>.json"), so that nothing else is asked for before the picture is there
-first.sfm            the pictures of the first moment in one file: all of 1k/ and surf/1k/, by their names without the 1k ("labels_1.webp", "surf/0_c.webp")
-packs.json           what the game reads: {"sheets": how many labels*.webp there are, "start": [{"x", "z", "pack": "start_0"}], "kinds": {kind: looks, size, near, far of the catalogue}}
-1k/, surf/1k/        the same pictures one by one, labels with 1024 pixels a side and surfaces with 256; the large ones follow
+first.<hash>.sfm     the pictures of the first moment in one file, the labels with 1024 pixels a side, the surfaces with 256 ("labels_1.webp", "surf/0_c.webp")
+packs.json           what the game reads: {"sheets": how many labels*.webp there are, "first": {"pictures": "first.<hash>.sfm", "starts": [{"x", "z", "pack": "first_0.<hash>"}]}, "kinds": {kind: looks, size, near, far of the catalogue}}
+1k/, surf/1k/        the same pictures one by one, for a page that finds no "first"; the large ones follow
+The hash is that of what is inside: a page that reads packs.json gets the files that belong to it, or, if whoever wrote packs.json made none, loads everything one by one as before.
 A large file stays by itself, as does one of a kind that nobody has placed; catalogue.json says where a form is: "near": "near_2", "far": "far_7". What a pack doesn't hold is
 read as a single file, so packs and catalogue needn't be of the same day.
 Little endian: "SFP1", uint32 jsonLength, JSON {"files": {"<kind>.l1": [offset, bytes]}} padded to 4 bytes, then the files as they are (itemlib.py), offsets from there.
 """
 import collections
+import hashlib
+import io
 import json
 import math
 import os
@@ -34,8 +38,8 @@ STARTS = [(-1560, -250)]                                        # before the Pai
 RING, SLACK, GLANCE = 60, 8, .012                               # as in src/world/items.ts and itemBuild.ts: metres around the camera, how far it may be from STARTS, radians
 
 
-def write(path, files):
-    """`files`: {name: bytes}"""
+def write(path, files, end=".sfm", mark=False):
+    """`files`: {name: bytes}. `mark`: with a hash of the contents in its name, which is returned"""
     js, at, body = {}, 0, []
     for f, b in sorted(files.items()):
         js[f] = [at, len(b)]
@@ -43,9 +47,12 @@ def write(path, files):
         at += len(b)
     head = json.dumps({"files": js}, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
+    all_ = b"SFP1" + struct.pack("<I", len(head)) + head + b"".join(body)
+    path += f".{hashlib.sha256(all_).hexdigest()[:8]}" if mark else ""
     t = OUT / f"{path}.new"
-    t.write_bytes(b"SFP1" + struct.pack("<I", len(head)) + head + b"".join(body))
-    t.replace(OUT / f"{path}.sfm")
+    t.write_bytes(all_)
+    t.replace(OUT / f"{path}{end}")
+    return path
 
 
 def lib(names):
@@ -80,16 +87,39 @@ def seen(s):
 
 
 def small(folder, files, size):
-    """copies for the first picture, in a folder 1k beside them (src/core/textures.ts knows it by that name); they are looked at for some seconds"""
+    """copies for the first picture, in a folder 1k beside them (src/core/textures.ts knows it by that name)"""
     out, n = folder / "1k", 0
     out.mkdir(exist_ok=True)
     for f in files:
         t = out / f.name
-        if not t.exists() or t.stat().st_mtime < max(f.stat().st_mtime, Path(__file__).stat().st_mtime):
-            Image.open(f).resize((size, size), Image.LANCZOS).save(t.with_suffix(".tmp"), "WEBP", quality=75, alpha_quality=60, method=5, exact=True)
+        if not t.exists() or t.stat().st_mtime < f.stat().st_mtime:
+            Image.open(f).resize((size, size), Image.LANCZOS).save(t.with_suffix(".tmp"), "WEBP", quality=85, method=5, exact=True)
             t.with_suffix(".tmp").replace(t)
         n += t.stat().st_size
     print(f"{out}: {len(files)} pictures, {n / 1e6:.1f} MB instead of {sum(f.stat().st_size for f in files) / 1e6:.1f}")
+
+
+def first(tiles, cat):
+    """The files for the first picture and what packs.json says about them. The pictures are looked at for some seconds only, so they are packed harder than those in 1k/."""
+    pics = {}
+    for files, size in ((sorted(OUT.glob("labels*.webp")), 1024), (sorted((OUT / "surf").glob("*_[cdh].webp")), 256)):
+        for f in files:
+            b = io.BytesIO()
+            Image.open(f).resize((size, size), Image.LANCZOS).save(b, "WEBP", quality=75, alpha_quality=60, method=5, exact=True)
+            pics[str(f.relative_to(OUT))] = b.getvalue()
+    js = {"pictures": write("first", pics, mark=True) + ".sfm", "starts": []}
+    print("first:", len(pics), "pictures", round(sum(map(len, pics.values())) / 1e3), "kB")
+    for n, (x, z) in enumerate(STARTS):
+        l = start(x, z, tiles, cat)
+        js["starts"].append({"x": x, "z": z, "pack": write(f"lib/first_{n}", l, ".l1.sfm", True)[4:]})
+        print("   at", (x, z), len(l), "files", round(sum(len(zlib.compress(b, 6)) for b in l.values()) / 1e3), "kB")
+    return js
+
+
+def put(name, js):
+    t = OUT / f".{name}.tmp"
+    t.write_text(json.dumps(js, separators=(",", ":")))
+    os.replace(t, OUT / f"{name}.json")
 
 
 def placed():
@@ -172,11 +202,11 @@ if __name__ == "__main__":
     cat = json.loads((OUT / "catalogue.json").read_text())
     kinds = sorted(cat)
     tiles = placed()
+    if "--first" in sys.argv:
+        put("packs", json.loads((OUT / "packs.json").read_text()) | {"first": first(tiles, cat)})
+        sys.exit()
     M = met(tiles, cat, {k: i for i, k in enumerate(kinds)})
     near, far = split("l1", M[0], M[0], kinds), split("l2", M[1], np.concatenate([M[1], M[2]]), kinds)
-    first = [start(x, z, tiles, cat) for x, z in STARTS]
-    for a, l in zip(STARTS, first):
-        print("start", a, len(l), "files", round(sum(len(zlib.compress(b, 6)) for b in l.values()) / 1e3), "kB")
     if "--dry" in sys.argv:
         sys.exit()
     for packs, form, key in ((near, "l1", "near"), (far, "l2", "far")):
@@ -190,14 +220,11 @@ if __name__ == "__main__":
         for f in (OUT / "lib").glob(f"{key}*.{form}.sfm"):
             if f.name.split(".")[0] not in packs and f.name.split(".")[0] not in cat:
                 f.unlink()
-    labels, surf = sorted(OUT.glob("labels*.webp")), sorted((OUT / "surf").glob("*_[cdh].webp"))
-    small(OUT, labels, 1024)
-    small(OUT / "surf", surf, 256)
-    write("first", {str(f.relative_to(OUT)): (f.parent / "1k" / f.name).read_bytes() for f in labels + surf})
-    for n, l in enumerate(first):
-        write(f"lib/start_{n}.l1", l)
-    for name, js in (("packs", {"sheets": json.loads((OUT / "labels.json").read_text())["sheets"], "start": [{"x": x, "z": z, "pack": f"start_{n}"} for n, (x, z) in enumerate(STARTS)],
-                                "kinds": {k: {a: e[a] for a in ("looks", "size", "near", "far") if a in e} | ({"bush": 1} if e["group"] == "scrub" and e["size"][1] > .4 else {}) for k, e in cat.items()}}), ("catalogue", cat)):
-        t = OUT / f".{name}.tmp"
-        t.write_text(json.dumps(js, separators=(",", ":")))
-        os.replace(t, OUT / f"{name}.json")
+    small(OUT, sorted(OUT.glob("labels*.webp")), 1024)
+    small(OUT / "surf", sorted((OUT / "surf").glob("*_[cdh].webp")), 256)
+    for f in [*OUT.glob("first.*.sfm"), *(OUT / "lib").glob("first_*.l1.sfm"), *(OUT / "lib").glob("start_*.l1.sfm")]:        # of an earlier run, in the staging folder
+        f.unlink()
+    # "start": what pages before 2026-12-21 look for
+    put("packs", {"sheets": json.loads((OUT / "labels.json").read_text())["sheets"], "start": [], "first": first(tiles, cat),
+                  "kinds": {k: {a: e[a] for a in ("looks", "size", "near", "far") if a in e} | ({"bush": 1} if e["group"] == "scrub" and e["size"][1] > .4 else {}) for k, e in cat.items()}})
+    put("catalogue", cat)

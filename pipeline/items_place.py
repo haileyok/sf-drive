@@ -429,10 +429,13 @@ def yards(P, near=None):
             slope = lambda u, d, c=c: t * (c[1] + c[3] * d) + n * (c[2] + c[3] * u)  # noqa: E731
             shapely.prepare(room)
             if hedge and q["k"] == 0:
+                # one sort along a yard, but no two metres of it in a row alike: further looks are the same plant grown another way
+                every, base = CAT[hedge]["looks"], CAT[hedge].get("base", CAT[hedge]["looks"])
+                sort, turn = int(rnd("hl", s) * base), int(rnd("hn", s) * 97)
                 for m in range(int(L)):
                     p = o + t * (m + .5 + (L - int(L)) / 2) + n * .42
                     if room.buffer(.1).contains(shapely.Point(p)) and P.free(p, .2) and true(p, up(m + .5 + (L - int(L)) / 2, .42)):
-                        P.put(hedge, p, up(m + .5 + (L - int(L)) / 2, .42) - .02, np.arctan2(*-n) + (rnd("ht", s, m) - .5) * .08, (s, "h", m), "yard_edge", looks.get(hedge, rnd("hl", s)), slope=slope(m + .5, .42))
+                        P.put(hedge, p, up(m + .5 + (L - int(L)) / 2, .42) - .02, np.arctan2(*-n) + (rnd("ht", s, m) - .5) * .08, (s, "h", m), "yard_edge", (sort + base * ((m + turn) % (every // base)) + .5) / every, slope=slope(m + .5, .42))
                         P.block(p, .42)
             if fence and q["k"] == 0:
                 hold = q["poly"].buffer(.12)
