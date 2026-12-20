@@ -112,7 +112,8 @@ export class World {
   }
 
   private place(m: Mesh, t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
-    this.stand(m, t, d, material, shaded);
+    // ponds without shadows, as the bay: another program for them would be made on the way
+    this.stand(m, t, d, material, shaded && material !== this.mats.water);
     if (material && material !== this.mats.water) enlist(material === this.mats.ground ? "ground" : material.name, m, { mirror: material === this.mats.ground ? GROUND : 0 });
     return m;
   }

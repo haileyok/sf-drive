@@ -1,4 +1,5 @@
 import type { MeshData } from "../core/sfm";
+import { USE } from "./layers";
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
 export class Frame {
@@ -197,6 +198,8 @@ export class Sink {
   seed = 0;
   /** Ground elevation at the building, for dirt near the pavement and light from the street. */
   ground = 0;
+  /** Written where the height above the ground would be, or -1: what a board or a lens shines like (BOARD). */
+  mark = -1;
   /** Sort of what is made next, -1: by its size. */
   private sort = -1;
   /** Moves the texture along the wall so that houses don't share the same pattern. */
@@ -251,7 +254,7 @@ export class Sink {
     nor[i4] = nx * 127; nor[i4 + 1] = ny * 127; nor[i4 + 2] = nz * 127;
     uv[i2] = u; uv[i2 + 1] = v;
     tint[i4] = this.r; tint[i4 + 1] = this.g; tint[i4 + 2] = this.b; tint[i4 + 3] = byte(ao * 255);
-    dat[i4] = this.layer; dat[i4 + 1] = this.seed; dat[i4 + 2] = byte((y - this.ground) * 10); dat[i4 + 3] = byte(this.wear * 255);
+    dat[i4] = this.layer; dat[i4 + 1] = this.seed; dat[i4 + 2] = this.mark < 0 ? byte((y - this.ground) * 10) : this.mark; dat[i4 + 3] = byte(this.wear * 255);
   }
 
   /** Four corners given clockwise as seen from outside (lower left first), written counter-clockwise: Babylon's front face here. */
@@ -696,6 +699,26 @@ export class Sink {
       B.trim![i] = s.trim[0]; B.trim![i + 1] = s.trim[1]; B.trim![i + 2] = s.trim[2]; B.trim![i + 3] = own ? byte(s.deep! * 50) : s.sash;
       B.win![i] = byte(s.cw * 20); B.win![i + 1] = byte(s.ch * 40); B.win![i + 2] = byte(s.ww * 40); B.win![i + 3] = byte(s.wh * 40);
       B.win2![i] = byte(s.sill * 40); B.win2![i + 1] = byte(s.casing * 200); B.win2![i + 2] = byte(s.reveal * 200); B.win2![i + 3] = s.use;
+    }
+    this.two(B, a);
+  }
+
+  /**
+   * Light from a shop on what is before it, added to the picture where somebody may come near. `p`: four corners clockwise as seen from outside; `uv`: where they lie,
+   * in metres from the middle of the shop or board; `seed`, `mark`: whose light; `size`: width and lower and upper edge of what shines; `strength`: SPILL.near alone.
+   * What it falls on has the colour now in use.
+   */
+  spill(kind: number, p: readonly number[], uv: readonly number[], seed: number, mark: number, size: readonly number[], strength = 1) {
+    if (this.grain > 1) return;
+    const B = (this.panes ??= new Buf(256, true)), a = B.n;
+    B.room(4, 6);
+    B.sort(SEEN);
+    for (let k = 0; k < 4; k++) {
+      this.put(B, p[k * 3], p[k * 3 + 1], p[k * 3 + 2], 0, 1, 0, uv[k * 2], uv[k * 2 + 1], strength);
+      const i = (a + k) * 4;
+      B.dat[i] = kind; B.dat[i + 1] = seed; B.dat[i + 2] = mark; B.dat[i + 3] = 0;
+      B.win![i] = byte(size[0] * 10); B.win![i + 1] = byte(size[1] * 40); B.win![i + 2] = byte(size[2] * 40);
+      B.win2![i + 3] = USE.spill;
     }
     this.two(B, a);
   }

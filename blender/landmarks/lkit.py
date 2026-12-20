@@ -865,8 +865,9 @@ def pictures(ob, out, views, size=(700, 700), cols=3, night=(), samples=48, sun=
 
 # ------------------------------------------------------------------ the usual end of a script
 
-def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False):
-    """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake"""
+def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350):
+    """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake
+    bake=False: LOD1 has no textures of its own, only slot materials. to: distance where LOD1 takes over"""
     name = site.name
     B = LM(f"{name}.l0")
     build(B)
@@ -883,12 +884,15 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
         far(F)
         l1 = F.finish(sharp=25)
         log(f"{l1.name}: {tris(l1)} tris")
-        bake_far(l0, l1, name, far_size, extrude, reach, keep_uv=far_keep_uv)
+        if bake:
+            bake_far(l0, l1, name, far_size, extrude, reach, keep_uv=far_keep_uv)
+        elif ao:
+            vertex_ao(l1, ao, ao_k)
         f = OUT_LANDMARKS / f"{name}.glb"
         write_glb(f, [l0, l1])
         e = entry(f.name, [l0, l1], x=round(site.x, 2), z=round(site.z, 2), heading=round(site.h, 4), base_y=round(site.y, 2), placed_from=site.source,
                   footprint=[round(float(v), 2) for p in (footprint or []) for v in site.to_world(*p)], **(extra or {}))
-        e["lods"][0]["to"] = 350
+        e["lods"][0]["to"] = to
         if notes:
             e["notes"] = notes
         import fcntl

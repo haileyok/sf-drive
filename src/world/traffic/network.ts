@@ -18,11 +18,14 @@ export interface Path {
   junction: number;                                // lanes: the one they run into; turns: the one they cross
   lane: Lane | null; turn: Turn | null;
 }
-export interface Lane { edge: GraphEdge; dir: number; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number }
+export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number }
 export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number> }
 
 const MPH = 0.447, OFF_ROAD = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
 const BUSY: Record<string, number> = { trunk: 3, primary: 2.6, secondary: 2, tertiary: 1.3, residential: 0.55, living_street: 0.15 };
+
+/** Name of the way from one lane to another, the same after every load. */
+export const turnKey = (from: Path, to: Path): string => `${from.lane!.name}>${to.lane!.name}`;
 
 function measure(pts: Float64Array): Float64Array {
   const cum = new Float64Array(pts.length / 2);
@@ -69,7 +72,11 @@ export class Network {
   /** all turns of a junction */
   private readonly turns = new Map<number, Path[]>();
 
-  constructor(g: Graph, approaches: Approach[]) {
+  private readonly laid: Record<string, number[] | null>;
+
+  /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go */
+  constructor(g: Graph, approaches: Approach[], laid: Record<string, number[] | null> = {}) {
+    this.laid = laid;
     const node = new Map(g.nodes.map((n) => [n.id, n])), stops = new Map(approaches.map((a) => [`${a.edge}:${a.end}`, a]));
     const ins = new Map<number, Path[]>(), outs = new Map<number, Path[]>();
     const add = (m: Map<number, Path[]>, k: number, p: Path) => { const l = m.get(k); if (l) l.push(p); else m.set(k, [p]); };
@@ -88,8 +95,10 @@ export class Network {
       let [t0, t1] = e.trim;
       if (whole - t0 - t1 < 2) { const k = Math.max(0, whole - 2) / Math.max(0.01, t0 + t1); t0 *= k; t1 *= k; }
       if (whole < 2.5) continue;
+      let nth = 0;
       for (const l of e.lanes) {
         if (l.kind !== "drive") continue;
+        const name = `${e.id}:${l.dir}:${nth++}`;
         const flat = strip(e, t0, whole - t1, l.offset);
         if (l.dir < 0) { const r: number[] = []; for (let i = flat.length - 2; i >= 0; i -= 2) r.push(flat[i], flat[i + 1]); flat.splice(0, flat.length, ...r); }
         if (flat.length < 4) continue;
@@ -97,7 +106,7 @@ export class Network {
         // the stop line: known for signals, a crosswalk's width before the corner for stop signs
         const line = ap ? (end ? ap.stop - t0 : whole - t1 - ap.stop) : len - 1.2;
         const p = this.path(pts, e.speed * MPH, end ? jb : ja);
-        p.lane = { edge: e, dir: l.dir, turns: [], ctl: c?.type ?? "none", group: c?.group ?? ap?.group ?? null, left: ap?.left ?? null, stop: Math.min(len, Math.max(1, line)), busy: BUSY[e.cls] ?? 0.4 };
+        p.lane = { edge: e, dir: l.dir, name, turns: [], ctl: c?.type ?? "none", group: c?.group ?? ap?.group ?? null, left: ap?.left ?? null, stop: Math.min(len, Math.max(1, line)), busy: BUSY[e.cls] ?? 0.4 };
         if (p.lane.ctl === "signal" && !p.lane.group) p.lane.ctl = "none";
         this.lanes.push(p);
         add(ins, p.junction, p);
@@ -159,16 +168,18 @@ export class Network {
 
   private turn(j: number, from: Path, to: Path, way: Way): void {
     if (from.lane!.turns.some((t) => t.turn!.to === to)) return;
+    const laid = this.laid[turnKey(from, to)];
+    if (laid === null) return;
     const u = { x: 0, z: 0, dx: 0, dz: 0 }, v = { ...u };
     at(from, from.len, u); at(to, 0, v);
-    const d = Math.hypot(v.x - u.x, v.z - u.z), n = Math.max(2, Math.ceil(d / 1.2) + 2), pts = new Float64Array(n * 2);
+    const d = Math.hypot(v.x - u.x, v.z - u.z), n = Math.max(2, Math.ceil(d / 1.2) + 2), pts = laid ? Float64Array.from(laid) : new Float64Array(n * 2);
     const k = way === "back" ? Math.max(5, d * 1.4) : d * (way === "straight" ? 0.4 : 0.55) * 1.0;
-    for (let i = 0; i < n; i++) {
+    if (!laid) for (let i = 0; i < n; i++) {
       const t = i / (n - 1), s = 1 - t, a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, e = t * t * t;
       pts[i * 2] = a * u.x + b * (u.x + u.dx * k) + c * (v.x - v.dx * k) + e * v.x;
       pts[i * 2 + 1] = a * u.z + b * (u.z + u.dz * k) + c * (v.z - v.dz * k) + e * v.z;
     }
-    if (d < 0.4) { pts.set([u.x, u.z]); for (let i = 1; i < n; i++) { pts[i * 2] = u.x + u.dx * 0.02 * i; pts[i * 2 + 1] = u.z + u.dz * 0.02 * i; } }   // a street that only goes on
+    if (!laid && d < 0.4) { pts.set([u.x, u.z]); for (let i = 1; i < n; i++) { pts[i * 2] = u.x + u.dx * 0.02 * i; pts[i * 2 + 1] = u.z + u.dz * 0.02 * i; } }   // a street that only goes on
     const angle = Math.abs(Math.atan2(u.dx * v.dz - u.dz * v.dx, u.dx * v.dx + u.dz * v.dz)), radius = d / Math.max(0.05, 2 * Math.sin(Math.min(angle, Math.PI) / 2));
     const speed = way === "straight" ? Math.min(from.speed, to.speed) : Math.min(from.speed, Math.max(3.2, Math.sqrt(2.3 * radius)));
     const p = this.path(pts, speed, j);

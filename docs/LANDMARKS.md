@@ -21,12 +21,13 @@ Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below t
 | millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 195.6 | 19946 / 128 | built, seen in Cycles; night windows changed in the script, not built |
 | 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188 | 40399 / 703 | built, seen in Cycles; terrace fix in the script, not built |
 | ferry_building | ferry_building.py | 1975.50 | 1924.50 | 233.4 | 3.00 | The Embarcadero | 73.6 | - | script only, **never run to the end** |
+| sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0 | 254.90 | none (three legs) | 297.8 | 44068 / 4383 | built, seen in Cycles |
 
 Position, heading and size come from the USGS lidar of 2023 (each script says what was fitted). Heights are above `base_y`, without lamps.
 
 ## LODs, textures, materials
 
-- `<name>.l0` near, `<name>.l1` from `lods[0].to` = 350 m on: a plain hull with textures baked from l0.
+- `<name>.l0` near, `<name>.l1` from `lods[0].to` = 350 m on: a plain hull with textures baked from l0. Sutro Tower: from 900 m on, no baked textures.
 - The GLBs do not contain textures. They refer to `tex/*.webp` next to them, so load them by URL (not from a blob) and keep the folder together.
   Materials called `lm_*` and `aviation_glow` are the same in every GLB: share one instance per name.
 - `COLOR_0` tints the neutral sheets and holds baked occlusion; without it everything is light grey.

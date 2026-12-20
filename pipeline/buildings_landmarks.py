@@ -18,7 +18,7 @@ from shapely.geometry.polygon import orient
 
 from buildings_align import H5, W5
 from buildings_outline import axis_of
-from common import OUT, WORK, ll_to_xz
+from common import CORE, OUT, WORK, ll_to_xz
 from heightfield import H, X0, Z0
 
 # name, title, OSM name pattern, a point (lon, lat) near it, rough heading of the front in degrees, what the front is
@@ -141,14 +141,14 @@ def dome(recs):
 
 
 def coit_sutro():
-    """Both stand outside the map; heights from the lidar where it reaches, else from public record."""
+    """Towers that are no buildings; heights from the lidar where it reaches, else from public record."""
     out = []
     for name, title, ll, rough, w, d, height, front in [
         ("coit_tower", "Coit Tower", (-122.405833, 37.802430), 180, 17.0, 17.0, 64.0, "south steps"),
         ("sutro_tower", "Sutro Tower", (-122.452870, 37.755240), 0, 45.7, 45.7, 297.8, "none")]:
         x, z = (float(v) for v in ll_to_xz(*ll))
         r = {"name": name, "title": title, "x": round(x, 2), "z": round(z, 2), "heading": round(np.radians(rough), 4), "width": w, "depth": d,
-             "height": height, "front": front, "outside_core": True, "replaces": []}
+             "height": height, "front": front, "outside_core": not (CORE[0] < x < CORE[2] and CORE[1] < z < CORE[3]), "replaces": []}
         import lidar_dsm as LD
         import lidar_fetch as LF
         from pyproj import Transformer
@@ -220,7 +220,13 @@ def build(recs):
             out.append({"name": "emporium_dome", "title": "Emporium dome (shopping centre roof)", "x": round(cx, 1), "z": round(cz, 1), "base": round(rim, 2),
                         "heading": round((head + 1.5 * np.pi) % (2 * np.pi), 4), "width": 31.0, "depth": 31.0, "height": round(peak - rim, 1),
                         "front": "Market Street", "on_roof": True, "ground_front": round(float(H.sample(cx, cz)), 2), "replaces": []})
-    out += coit_sutro()
+    for r in coit_sutro():
+        k = next((int(k) for k in tree.query(shapely.Point(r["x"], r["z"]).buffer(30), predicate="intersects")
+                  if recs[k]["tags"].get("name", "") == r["title"]), None)
+        if k is not None:
+            marks[k] = r["name"]
+            r["replaces"] = [recs[k]["id"]]
+        out.append(r)
     tmp = OUT / "landmarks.json.tmp"
     tmp.write_text(json.dumps({"landmarks": out}, separators=(",", ":"), allow_nan=False))
     tmp.rename(OUT / "landmarks.json")

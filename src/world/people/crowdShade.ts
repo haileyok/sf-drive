@@ -1,0 +1,176 @@
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
+import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
+import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
+import type { Scene } from "@babylonjs/core/scene";
+import { CROWD_GLSL } from "../../core/movers";
+
+/** width of the textures that hold corners and triangles */
+export const WIDE = 2048;
+/** places in a look's row: three numbers for each of its four forms, then six palettes of eight colours */
+export const LOOK_WIDE = 64, PALETTES = 8;
+
+/**
+ * A corner of a person, worked out from textures alone: which person by `gl_InstanceID`, which corner by `gl_VertexID`. Nothing about a person ever passes
+ * through the page's own thread. `cwDraw`: first person, form, how far between the last step and this one (0..1), how much of a step
+ * the last picture lies back.
+ */
+export const CROWD_VERTEX = /* glsl */ `
+uniform highp usampler2D cwCorners; uniform highp usampler2D cwTris; uniform highp sampler2D cwMoves; uniform highp sampler2D cwWho; uniform highp sampler2D cwLooks;
+uniform highp vec4 cwDraw;
+vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); bool cwDead = true;
+vec4 cwR0 = vec4(0.0); vec4 cwR1 = vec4(0.0); vec4 cwR2 = vec4(0.0);
+void cwBones(float row, uint bones, vec3 w, float k) {
+  for (int i = 0; i < 3; i++) {
+    float q = w[i] * k;
+    if (q < 0.004) continue;
+    int x = int((bones >> (5u * uint(i))) & 31u) * 3, y = int(row);
+    cwR0 += texelFetch(cwMoves, ivec2(x, y), 0) * q; cwR1 += texelFetch(cwMoves, ivec2(x + 1, y), 0) * q; cwR2 += texelFetch(cwMoves, ivec2(x + 2, y), 0) * q;
+  }
+}
+/** code: first row of the clip * 256 + its moments */
+void cwClip(float code, float moment, uint bones, vec3 w, float k, bool fine) {
+  if (k < 0.01) return;
+  float first = floor(code / 256.0), many = code - first * 256.0;
+  if (!fine) { cwBones(first + mod(floor(moment + 0.5), many), bones, w, k); return; }
+  float a = floor(moment), f = moment - a;
+  cwBones(first + mod(a, many), bones, w, k * (1.0 - f)); cwBones(first + mod(a + 1.0, many), bones, w, k * f);
+}
+/** where a corner is at the time t between the last step (0) and this one (1), and before; m: its direction, turned along */
+vec3 cwPose(float t, vec4 a, vec4 b, vec4 k, vec4 g, vec4 look4, uint bones, vec3 ws, bool fine, vec3 r, inout vec3 m) {
+  vec4 p = mix(a, b, t);
+  float walk = clamp(mix(g.x, g.y, t), 0.0, 1.0);
+  cwR0 = cwR1 = cwR2 = vec4(0.0);
+  cwClip(look4.x, mix(k.x, k.y, t), bones, ws, walk, fine); cwClip(look4.y, mix(k.z, k.w, t), bones, ws, 1.0 - walk, fine);
+  vec4 r4 = vec4(r, 1.0);
+  vec3 s = vec3(dot(cwR0, r4), dot(cwR1, r4), dot(cwR2, r4));
+  m = vec3(dot(cwR0.xyz, m), dot(cwR1.xyz, m), dot(cwR2.xyz, m));
+  s.y += g.z * s.z * clamp(1.1 - s.y, 0.0, 1.0);                                 // uphill the foot in front stands higher
+  s *= g.w / 1.72;
+  float sn = sin(p.w), cs = cos(p.w);
+  m = vec3(m.x * cs + m.z * sn, m.y, m.z * cs - m.x * sn);
+  return p.xyz + vec3(s.x * cs + s.z * sn, s.y, s.z * cs - s.x * sn);
+}
+/** see: world -> picture; reach: how much of the picture's half width a metre takes at a distance of one (or anywhere, in a map of the sun); old: where it was in the last picture too */
+void cwCorner(mat4 see, vec2 reach, bool old) {
+  int who = int(cwDraw.x + 0.5) + gl_InstanceID, form = int(cwDraw.y + 0.5), v = gl_VertexID;
+  vec4 look4 = texelFetch(cwWho, ivec2(4, who), 0);
+  cwLook = look4.z;
+  vec3 f = texelFetch(cwLooks, ivec2(form, int(cwLook)), 0).xyz;                 // first corner, first number of the triangle list, how many numbers
+  if (float(v) >= f.z) return;
+  float t = cwDraw.z;
+  vec4 a = texelFetch(cwWho, ivec2(0, who), 0), b = texelFetch(cwWho, ivec2(1, who), 0), p = mix(a, b, t);
+  vec4 mid = see * vec4(p.x, p.y + 0.9, p.z, 1.0);
+  if (any(greaterThan(abs(mid.xy), vec2(mid.w) + reach * 1.5)) || mid.w < -1.5) return;                                   // not in the picture
+  cwDead = false;
+  int n = int(f.y) + v;
+  int c = int(f.x) + int(texelFetch(cwTris, ivec2(n & ${WIDE - 1}, n >> 11), 0).x);
+  uvec4 q = texelFetch(cwCorners, ivec2(c & ${WIDE - 1}, c >> 11), 0);
+  vec3 r = vec3(q.x & 0xffffu, q.x >> 16u, q.y & 0xffffu) * (2.2 / 65535.0) - vec3(1.1, 0.1, 1.1);
+  vec2 e = vec2((q.y >> 16u) & 0xffu, q.y >> 24u) * (2.0 / 255.0) - 1.0;
+  vec3 m = vec3(e.x, 1.0 - abs(e.x) - abs(e.y), e.y);
+  if (m.y < 0.0) m.xz = (1.0 - abs(m.zx)) * vec2(m.x < 0.0 ? -1.0 : 1.0, m.z < 0.0 ? -1.0 : 1.0);
+  cwUV = vec2(q.z & 0xffffu, q.z >> 16u) / 65535.0;
+  cwPart = float((q.w >> 15u) & 15u);
+  vec2 w = vec2((q.w >> 19u) & 127u, q.w >> 26u) / 127.0;
+  vec4 k = texelFetch(cwWho, ivec2(2, who), 0), g = texelFetch(cwWho, ivec2(3, who), 0);
+  vec3 ws = vec3(1.0 - w.x - w.y, w), n0 = m;
+  bool fine = form < 3;
+  if (!fine) ws = vec3(1.0, 0.0, 0.0);
+  cwP = cwPose(t, a, b, k, g, look4, q.w, ws, fine, r, m);
+  cwN = normalize(m);
+  cwWas = old ? cwPose(t - cwDraw.w, a, b, k, g, look4, q.w, ws, fine, r, n0) : cwP;
+  int pal = int(cwPart);
+  if (pal < 6) { int pick = int(floor(look4.w / exp2(3.0 * float(pal)))) & 7; cwTint = texelFetch(cwLooks, ivec2(${PALETTES} + pal * 8 + pick, int(cwLook)), 0).rgb; }
+}`;
+
+const VERTEX = {
+  CUSTOM_VERTEX_DEFINITIONS: `${CROWD_VERTEX}
+varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;`,
+  CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w), true); positionUpdated = cwP;",
+  CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
+  // in the shadow maps they are coarser: a point asks for its shade a little outside, or the difference draws lines on it
+  CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.012 - cwSun.xyz * mix(0.24, 0.03, smoothstep(0.12, 0.40, -dot(cwN, cwSun.xyz)));",
+  CUSTOM_VERTEX_MAIN_END: /* glsl */ `
+    vec4 cw_a = viewProjection * vec4(cwP, 1.0), cw_b = viewProjection * vec4(cwWas, 1.0);
+    vCwGo = min(cw_a.w, cw_b.w) > 0.1 ? (cw_a.xy / cw_a.w - cw_b.xy / cw_b.w) * vec2(960.0, 540.0) : vec2(0.0);
+    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec2(cwLook, cwDraw.y); gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
+};
+
+const FRAGMENT = {
+  CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
+precision highp sampler2DArray;
+uniform sampler2DArray cwColour; uniform sampler2DArray cwBump;
+varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;
+${CROWD_GLSL}
+vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0;`,
+  CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
+    vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
+    cwKind = vCwTint.a;
+    cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cw_c.a * step(cwKind, 5.5));
+    cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
+    cwNor = normalize(vNormalW);
+    if (vCwOf.y < 1.5) {
+      vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
+      float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
+      vec3 cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d), cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
+      vec2 cw_n = cw_b.xy * 2.0 - 1.0;
+      cwNor = normalize(cwNor + cw_t / max(length(cw_t), 1e-9) * cw_n.x - cw_s / max(length(cw_s), 1e-9) * cw_n.y);
+    }`,
+  CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = cwAlb;",
+  CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(cwKind > 7.5 ? 0.6 : 0.0, cwRough);",
+  CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = cwNor;",
+  // the sun is always the first light. Below the skin it spreads, red the furthest; cloth has a fuzz that catches it at the edge
+  "!diffuseBase\\+=info\\.diffuse\\*shadow;": /* glsl */ `
+    if (cwLight == 0) {
+      float bl = dot(normalW, preInfo.L);
+      vec3 w = cwKind < 0.5 ? vec3(0.22, 0.09, 0.06) : cwKind < 1.5 ? vec3(0.25) : vec3(0.0), d = clamp((bl + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0);
+      if (cwKind > 1.5 && cwKind < 4.5) d += pow(1.0 - clamp(NdotV, 0.0, 1.0), 4.0) * 0.3 * clamp((bl + 0.3) / 1.3, 0.0, 1.0);
+      diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * diffuse0.rgb * 0.3183;
+    } else diffuseBase += info.diffuse * shadow * cwAo * cwAo;
+    cwLight++;`,
+  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * mix(0.35, 1.0, cwAo);",
+  CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
+#ifdef REFLECTION
+    finalIrradiance *= cwAo; finalRadianceScaled *= cwAo * cwAo;
+#endif`,
+  CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
+};
+
+export type CrowdMaps = Record<"cwCorners" | "cwTris" | "cwMoves" | "cwWho" | "cwLooks", BaseTexture>;
+
+export class CrowdPlugin extends MaterialPluginBase {
+  constructor(m: PBRMaterial, private readonly shape: CrowdMaps, private readonly look: { cwColour: BaseTexture; cwBump: BaseTexture }) {
+    super(m, "Crowd", 190, { SFCROWD: false }, false);
+    this._pluginManager._addPlugin(this);
+    this._enable(true);
+  }
+  override getClassName() { return "CrowdPlugin"; }
+  override prepareDefines(d: MaterialDefines) { (d as unknown as { SFCROWD: boolean }).SFCROWD = true; }
+  override isReadyForSubMesh() { return this.look.cwColour.isReady() && this.look.cwBump.isReady(); }
+  override getSamplers(s: string[]) { s.push(...Object.keys(this.shape), ...Object.keys(this.look)); }
+  override getUniforms() { return { ubo: [{ name: "cwSun", size: 4, type: "vec4" }], vertex: "uniform highp vec4 cwSun;", externalUniforms: ["cwDraw"] }; }
+  override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
+    const d = (scene.lights[0] as DirectionalLight).direction, n = Math.hypot(d.x, d.y, d.z) || 1, P = scene.getProjectionMatrix().m;
+    u.updateFloat4("cwSun", d.x / n, d.y / n, d.z / n, Math.max(P[0], P[5]));
+    for (const [k, t] of Object.entries(this.shape)) u.setTexture(k, t);
+    for (const [k, t] of Object.entries(this.look)) u.setTexture(k, t);
+  }
+  override getCustomCode(type: string): Record<string, string> { return type === "vertex" ? VERTEX : FRAGMENT; }
+}
+
+/** The same people in one of the sun's maps, in their coarse form and without anything that only shows by its colour. */
+export const CROWD_SHADE = {
+  vertexSource: `precision highp float; precision highp int;
+${CROWD_VERTEX}
+uniform mat4 see; uniform vec4 reach;
+void main(void) {
+  cwCorner(see, reach.xy, false);
+  vec4 p = see * vec4(cwP, 1.0);
+  gl_Position = cwDead ? vec4(2.0, 2.0, 0.5, 1.0) : vec4(p.xy, clamp(p.z, 0.0, 1.0), 1.0);
+}`,
+  fragmentSource: "precision highp float; void main(void) { gl_FragColor = vec4(1.0); }",
+};

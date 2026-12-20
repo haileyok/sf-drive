@@ -46,6 +46,9 @@ const RANGE: [RegExp, number, number][] = [
   [/./, 170, 18],
 ];
 
+/** What stands in the street but isn't missed for a second: its files, some nine megabytes, are fetched after the first picture (blender/props/bundle.py keeps them apart). */
+const LATE = /^(delineator|paystation|news_rack|bollard|lamp_(acorn|dragon|golden_triangle|path_of_gold)|bus_shelter|ad_column|street_toilet|flagpole|parklet|scooter|cyclist|cable_)/;
+
 /** From here on all looks of a car or a pole share the form of the first: paint and place tell them apart, and every look less is a handful of draws less. */
 const SHARED = 70;
 const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
@@ -494,8 +497,15 @@ export class Props {
     return { key, sort: this.sort(key), m, x, y, z, s, sy: s, tint, r: Math.pow(((c >> 16) & 255) / 255, 2.2), g: Math.pow(((c >> 8) & 255) / 255, 2.2), b: Math.pow((c & 255) / 255, 2.2), glow, far: this.far.thing(key, m) };
   }
 
+  private early = true;
+  /** The first picture is there: now for the rest. */
+  later(): void {
+    this.early = false;
+    this.dirty = true;
+  }
+
   private ensure(s: Sort): void {
-    if (s.state !== "open") return;
+    if (s.state !== "open" || (this.early && LATE.test(s.key))) return;
     // everything in the same file comes along, so that it's fetched once
     const glb = s.entry.glb;
     const all = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb).map((n) => this.sort(n));

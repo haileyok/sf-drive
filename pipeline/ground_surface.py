@@ -29,7 +29,7 @@ from multiprocessing import Pool
 
 import numpy as np
 from scipy.ndimage import (binary_dilation, binary_erosion, correlate1d, distance_transform_edt, gaussian_filter, label,
-                           median_filter)
+                           maximum_filter, median_filter)
 from scipy.spatial import cKDTree
 
 import ground_profile as gp
@@ -197,7 +197,8 @@ def smooth(h, cls, valid=None):
     road, walk, isl, water, rough = (cls == c for c in (1, 2, 3, 6, 5))
     street = walk | isl
     ok_ = np.ones(h.shape) if valid is None else valid.astype(float)
-    out = np.where(rough, h, soft_ground(h, valid)) - CURB_H
+    low = soft_ground(h, valid) - CURB_H
+    out = np.where(rough, h - CURB_H, low)
     # paving after the lidar
     if street.any():
         # the kerb itself and building fronts blur into the first cells, so give them less weight
@@ -221,6 +222,9 @@ def smooth(h, cls, valid=None):
         S = np.where(have, S * (1 - t) + (ext + np.where(isl, 0, CROSS) * np.minimum(d, 6)) * t, 0)
         x = np.clip((d - WIDE[0]) / (WIDE[1] - WIDE[0]), 0, 1)
         b = x * x * (3 - 2 * x)
+        # paving that leaves the street, up a flight of stairs for instance, does so sooner where the plane is far off
+        x, y = np.clip((d - 3.8) / 1.7, 0, 1), np.clip((np.abs(S - out) - 0.8) / 0.8, 0, 1)
+        b = np.where(have & street, np.maximum(b, x * x * (3 - 2 * x) * y), b)
         paved = np.where(street & have, S * (1 - b) + out * b, base)
         # carry the paving's level into the lots and fade into the lot's own height
         hard = road | street
@@ -229,7 +233,12 @@ def smooth(h, cls, valid=None):
         wide = distance_transform_edt(~(street & (b > 0))) <= 3.0         # beside a wide plaza its own edge is the better guess
         edge = np.where(wide & ~hard, fill_nearest(paved, hard)[0], edge)
         t = np.exp(-(np.maximum(dl - 1.6, 0) / 2.0) ** 2)
-        out = np.where(hard, paved, out * (1 - t) + edge * t)
+        shelf = out * (1 - t) + edge * t
+        # on a slope that would be a shelf, or a ditch, beside the street: there the terrain keeps its shape and only what it misses the
+        # paving by at the edge fades out. The nearer of the two to the survey wins.
+        slope = out + fill_nearest(paved - low, hard)[0] * t
+        w = np.clip((np.abs(shelf - out) - np.abs(slope - out)) / 0.4, 0, 1)
+        out = np.where(hard, paved, shelf + (slope - shelf) * w * w * (3 - 2 * w))
     if isl.any():
         out = out + back_to_lidar(h - CURB_H, out, isl & (ok_ > 0), 0.4)
     if valid is not None:
@@ -285,6 +294,11 @@ def levels(H):
                 g = gl.zone_poly(n) if g is None else gl.deck_poly(n) if g == "deck" else g
                 m = inside(g.intersection(gl.zone_poly(n)))
                 cl[m] = np.where((cl[m] == 6) | (kind == "water"), 6, 1 if kind == "road" else 2)
+        for n in names:
+            if n in gl.VOID:
+                bad |= inside(gl.VOID[n])
+            if n in gl.BLUR:
+                below |= inside(gl.BLUR[n])
         for n, d in decks:
             bad |= inside(gl.deck_poly(n).intersection(shapely.unary_union([w.buffer(gl.SMEAR) for w in gl.walls(d["zone"])])))
         L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad)
@@ -342,6 +356,183 @@ def with_piers():
     return h
 
 
+def fill_shafts(h, cls):
+    """Stairs down to the trains, lifts and open vaults: the survey looks into them. The paving goes on above; whoever wants the opening cuts it."""
+    from scipy.ndimage import grey_closing, label, maximum
+
+    import ground_levels as gl
+
+    up = grey_closing(h, (13, 13)) - h
+    lab, n = label((up > 0.4) & (cls >= 1) & (cls <= 2) & (rasterize([gl.zones_union().buffer(14)]) == 0), np.ones((3, 3)))
+    ok = np.r_[False, (maximum(up, lab, np.arange(1, n + 1)) > 2.2) & (np.bincount(lab.ravel(), minlength=n + 1)[1:] < 260)]
+    print(f"shafts closed: {ok.sum()}")
+    return np.where(ok[lab], h + up, h).astype(np.float32)
+
+
+DRIVEN = ("primary", "secondary", "tertiary", "unclassified", "residential", "primary_link", "secondary_link", "tertiary_link", "motorway_link")
+
+
+def cell(p):
+    return np.clip(np.rint(p[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(p[..., 0] - X0).astype(int), 0, NX - 1)
+
+
+def lift(out, H, p, want, width, down=False, spare=None):
+    """Gives a street with the middle line p (a point a metre) the heights `want` there; crown and crossfall stay. down: it may be lowered as well.
+    spare: not these places."""
+    import shapely
+
+    d = np.gradient(p, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    b = shapely.LineString(p).buffer(width, cap_style="flat")
+    x0, z0, x1, z1 = (int(v) for v in b.bounds)
+    zz, xx = np.mgrid[z0:z1 + 2, x0:x1 + 2]
+    m = shapely.contains_xy(b if spare is None else b.difference(spare), xx.ravel(), zz.ravel())
+    if not m.any():
+        return
+    g = np.column_stack([xx.ravel()[m], zz.ravel()[m]]).astype(float)
+    k = np.argmin(((g[:, None] - p[None]) ** 2).sum(-1), 1)
+    along, at = np.clip(k + ((g - p[k]) * d[k]).sum(1), 0, len(p) - 1), np.arange(len(p))
+    w = cell(g)
+    was, new = np.interp(along, at, H[cell(p)]), np.interp(along, at, want)
+    raw = H[w] - was
+    side = raw * (1 if down else np.clip((len(p) - 1 - along) / 4, 0, 1))       # close to the bridge the ground says nothing about the street
+    y = np.where(np.abs(raw) < 1.5, new + np.clip(side, -0.35, 0.35) + (side - np.clip(side, -0.35, 0.35)) * (np.abs(new - was) < 0.02), H[w])
+    y = H[w] + (y - H[w]) * np.clip((width + 0.5 - np.hypot(*(g - p[k]).T)) / 2, 0, 1)
+    out[w] = np.where(np.abs(new - was) < 0.02, out[w], y if down else np.maximum(out[w], y))
+
+
+def ease(H):
+    """No street climbs a step: where the middle of one rises more than half a metre in a metre, it gets a ramp between the two levels.
+    Not beside bridges, nor where the step is higher than a ramp could take: there the line on the map runs over a wall."""
+    import shapely
+
+    import ground_levels as gl
+    from ground_osm import load
+
+    deck, cls = np.load(WORK / "deck.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy")
+    zones = gl.zones_union().buffer(6)
+    shapely.prepare(zones)
+    out, n = H.copy(), 0
+    for g, t in load()[0]:
+        if t.get("highway") not in DRIVEN + ("service", "living_street") or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or g.length < 6:
+            continue
+        p = shapely.get_coordinates(shapely.line_interpolate_point(g, np.arange(0, g.length)))
+        h = H[cell(p)]
+        s = np.abs(np.diff(h))
+        if s.max() < 0.5 or shapely.intersects_xy(zones, p).any() or np.isfinite(np.asarray(deck)[cell(p)]).any():
+            continue
+        lim = float(np.clip(np.percentile(s, 80) + 0.05, 0.25, 0.36))
+        a = lim * np.abs(np.subtract.outer(np.arange(len(p)), np.arange(len(p))))
+        new = ((h + a).min(1) + (h - a).max(1)) / 2
+        on = np.r_[0, np.abs(new - h) > 0.02, 0]
+        for i, j in zip(np.flatnonzero(np.diff(on) > 0), np.flatnonzero(np.diff(on) < 0)):
+            i, j = max(i - 1, 0), min(j + 1, len(p))
+            if j - i > 2 and (cls[cell(p[i:j])] == 1).mean() > 0.6 and np.abs(np.diff(h[i:j])).max() > 0.5 and np.abs(new - h)[i:j].max() < 0.9:
+                lift(out, H, p[i:j], new[i:j], 3.5 if t["highway"] == "service" else 7.5, True)
+                n += 1
+    print(f"steps in streets: {n}, {int((np.abs(out - H) > 0.05).sum())} m2 changed, at most {float(np.abs(out - H).max()):.2f} m")
+    return out
+
+
+def meet_decks(H, back=12):
+    """The fit pulls a street down just before its bridge, because the ground below the bridge is so near: from `back` m before the deck on, the
+    street goes straight to where the deck begins. Where a bridge is hidden by a freeway above it, the street behind is raised to its end."""
+    import shapely
+
+    import ground_levels as gl
+    import ground_under
+    from ground_osm import load
+
+    deck = np.load(WORK / "deck.npy", mmap_mode="r")
+    zones = gl.zones_union().buffer(6)
+    shapely.prepare(zones)
+    ways = [(np.asarray(g.coords)[:, :2], t) for g, t in load()[0] if t.get("highway") in DRIVEN]
+    at = {}
+    for i, (c, _) in enumerate(ways):
+        for e in (0, -1):
+            at.setdefault(tuple(c[e].round(1)), []).append((i, e))
+
+    lines = [shapely.LineString(c) for c, _ in ways]
+    tree = shapely.STRtree(lines)
+
+    def below(p, want, width):
+        """Streets that cross this one at least 2.5 m lower."""
+        l, got = shapely.LineString(p), []
+        for j in tree.query(l, predicate="dwithin", distance=width):
+            if ways[j][1].get("bridge", "no") != "no":
+                continue
+            c = shapely.get_coordinates(shapely.segmentize(lines[j].intersection(l.buffer(width)), 1.0))
+            if len(c) < 2:
+                continue
+            u = unit(c[-1] - c[0]) @ unit(p[-1] - p[0])
+            if abs(u) < 0.8 and np.median(H[cell(c)]) < np.median(want) - 2.5:
+                got.append(lines[j].buffer(8.0))
+        return shapely.unary_union(got) if got else None
+
+    def unit(v):
+        return v / max(np.hypot(*v), 1e-6)
+
+    def onward(i, e, far=30.0):
+        """The points of the street that goes on most nearly straight from end e of way i."""
+        c = ways[i][0] if e else ways[i][0][::-1]
+        line, u, k = [c[-1]], unit(c[-1] - c[-2]), i
+        while len(line) < 2 or shapely.LineString(line).length < far:
+            best = None
+            for j, f in at.get(tuple(np.round(line[-1], 1)), ()):
+                b = ways[j][0] if f == 0 else ways[j][0][::-1]
+                v = unit(b[1] - b[0]) @ u
+                if j != k and v > 0.8 and (best is None or v > best[0]):
+                    best = v, b, j
+            if best is None or len(line) > 60:
+                break
+            line += list(best[1][1:])
+            u, k = unit(line[-1] - line[-2]), best[2]
+        return line[1:]
+
+    out, n = H.copy(), 0
+    hidden = ground_under.bridges(deck, H)
+    put(WORK / "ground_under.pkl", hidden)
+    for b in hidden:
+        k = max(b["last"] - 2, 0)
+        q, want, width = b["p"][k:][::-1], b["y"][k:][::-1].copy(), float(b["w"].max()) + 1
+        want[-2:] -= 0.3
+        lift(out, H, q, want, width, spare=below(q, want, width))
+        print(f"{b['name']}: {b['last']} m of bridge below another one, the street behind it raised by at most {float((want - H[cell(q)])[:-2].max(initial=0)):.1f} m")
+    H = out.copy()
+    for i, (c, t) in enumerate(ways):
+        q = shapely.get_coordinates(shapely.segmentize(shapely.LineString(c), 2.0))
+        if not np.isfinite(np.asarray(deck)[cell(q)]).any():
+            continue
+        full = np.array(onward(i, 0)[::-1] + list(c) + onward(i, -1))
+        width = max(1.8 * float(str(t.get("lanes", "2")).split(";")[0]), 3.6) + 3.5
+        for path in (full, full[::-1]):                                          # towards the bridge each time
+            l = shapely.LineString(path)
+            p = shapely.get_coordinates(shapely.line_interpolate_point(l, np.arange(0, l.length)))
+            if len(p) < back + 4:
+                continue
+            d = np.gradient(p, axis=0)
+            d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+            q = p[:, None] + np.column_stack([d[:, 1], -d[:, 0]])[:, None] * np.arange(-2, 3)[None, :, None]
+            dk, hh = np.asarray(deck)[cell(q)], H[cell(p)]
+            some = np.isfinite(dk).sum(1) > 2
+            dk = np.where(some, np.nanmedian(np.where(some[:, None], dk, 0), 1), np.nan)
+            on = some & (dk - hh > 0.12)
+            for k in np.flatnonzero(on[back:] & ~on[back - 1:-1]) + back:           # the first metre of a deck
+                r = np.arange(k - back, k + 1)
+                y1, y0 = hh[r[0]], dk[k:k + 2][np.isfinite(dk[k:k + 2])].min()
+                line = y1 + (y0 - y1) * np.arange(back + 1) / back
+                if on[r[:-1]].any() or abs(y1 - y0) > 2.5 or (line - hh[r])[:-1].max() < 0.08 or shapely.intersects_xy(zones, p[r]).any():
+                    continue
+                # and a little on below it, so that no gap is left between the street's mesh and the deck's
+                r2 = np.arange(k + 1, min(k + 3, len(p)))
+                r2 = r2[np.isfinite(dk[r2])]
+                r2, line = np.r_[r, r2], np.r_[line, dk[r2] - 0.3]
+                lift(out, H, p[r2], line, width, spare=below(p[r2], line, width))
+                n += 1
+    print(f"streets lifted to their bridges: {n}, {int((out - H > 0.05).sum())} m2, at most {float((out - H).max()):.2f} m")
+    return out
+
+
 def class0():
     """Coarse classes for the smoothing: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
     import shapely
@@ -366,12 +557,22 @@ def class0():
     r = rasterize([f[2] for f in S["faces"]], np.uint8, [10 + code.get(f[3], 0) for f in S["faces"]])
     r[rasterize([gl.zones_union().buffer(4)]) > 0] = 0
     r = np.where(r == 0, 255, r - 10)
-    # a green island is still an island
-    r = np.where((r == 0) & (cls == 3), 3, np.where((r == 2) & (cls == 3), 3, r))
+    # a green island is still an island, unless it is a hillside between two streets, or as large as a block
+    wild, isle = (np.load(WORK / "wild.npy") > 0) & (bld == 0), (r == 0) & (cls == 3)
+    g = np.gradient(gaussian_filter(np.load(WORK / "ground_h.npy"), 2.0))
+    hill = isle & (wild | (np.hypot(*g) > 0.35))
+    hill &= distance_transform_edt(distance_transform_edt(hill) <= 2.5) <= 4
+    hill |= isle & (distance_transform_edt(distance_transform_edt(cls == 3) <= 8) <= 10)
+    r = np.where((r == 0) & (cls == 3) & ~hill, 3, np.where((r == 2) & (cls == 3), 3, r))
     cls = np.where(r == 255, cls, r).astype(np.uint8)
-    ys, xs = np.mgrid[0:NZ, 0:NX]
-    ch = (np.hypot(xs + X0 + 2010, ys + Z0 + 1470) < 170) & (cls == 0) & (bld == 0)
-    cls[ch] = 5
+    # hills that nobody has graded keep every bump
+    cls[wild & (cls == 0)] = 5
+    # a stray cell of paving in there is a sliver of the partition; smoothed as paving it stands out as a lump
+    lab, n = label((cls >= 1) & (cls <= 3), np.ones((3, 3)))
+    small = np.bincount(lab.ravel(), minlength=n + 1) <= 12
+    small[0] = False
+    crumb = small[lab]
+    cls[crumb & (maximum_filter(np.where(crumb, 0, cls), 3 + 2 * 3) == 5)] = 5
     # outside the curb data's domain: whatever is not a parcel is street
     x0, z0, x1, z1 = shapely.unary_union([shapely.box(*f.bounds) for f in faces]).bounds
     out = np.ones((NZ, NX), bool)
@@ -398,14 +599,17 @@ def write_height_bin(H):
 
 
 def main():
-    put(WORK / "ground_h_in.npy", with_piers())
-    cls = class0()
+    import ground_wells
+
+    h, cls = with_piers(), class0()
     put(WORK / "ground_class0.npy", cls)
+    put(WORK / "ground_h_in.npy", fill_shafts(ground_wells.shut(np.array(h)), cls))
     H = np.empty((NZ, NX), np.float32)
     jobs = [(k, i) for k in range(0, NZ, CH) for i in range(0, NX, CH)]
     with Pool(PROCS, _init) as p:
         for k0, i0, v in p.imap_unordered(_chunk, jobs):
             H[k0:k0 + v.shape[0], i0:i0 + v.shape[1]] = v
+    H = ease(meet_decks(H))
     put(WORK / "ground_h_base.npy", H)
     finish(H)
 
@@ -413,8 +617,32 @@ def main():
 def finish(H):
     for k, a in levels(H).items():
         assert np.isfinite(a).all()
-        put(WORK / f"ground_h_{'street' if k == 'final' else k}.npy", a)
+        put(WORK / f"ground_h_{'land' if k == 'final' else k}.npy", a)
     walls()
+
+
+def level_rim(H, cls):
+    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
+    beside a bank it would go up and down with it."""
+    hard = (cls >= 1) & (cls <= 3)
+    d, near = distance_transform_edt(~hard, return_indices=True)
+    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
+    ok = (k >= 3) & (i >= 3) & (k < NZ - 3) & (i < NX - 3)
+    k, i = k[ok], i[ok]
+    h0 = H[near[0][k, i], near[1][k, i]].astype(float)
+    S, R = np.zeros((len(k), 3, 3)), np.zeros((len(k), 3))
+    for a in range(-3, 4):
+        for b in range(-3, 4):
+            y = H[k + a, i + b] - h0
+            w = np.exp(-(a * a + b * b) / 4.5) * hard[k + a, i + b] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
+            v = np.array([1.0, a, b])
+            S += w[:, None, None] * np.outer(v, v)
+            R += (w * y)[:, None] * v
+    S[:, 1, 1] += 0.1 * S[:, 0, 0]
+    S[:, 2, 2] += 0.1 * S[:, 0, 0]
+    out = H.copy()
+    out[k, i] = h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
+    return out
 
 
 def walls():
@@ -422,10 +650,13 @@ def walls():
     import ground_walls
     import ground_yards
 
-    street, upper = np.load(WORK / "ground_h_street.npy"), np.load(WORK / "ground_h_upper.npy")
+    land, upper = np.load(WORK / "ground_h_land.npy"), np.load(WORK / "ground_h_upper.npy")
+    street = level_rim(land, np.load(WORK / "ground_class0.npy"))
+    put(WORK / "ground_h_street.npy", street)
     Y = ground_yards.levels(street)
-    lot, behind, runs = ground_walls.build(street, upper, [f["poly"] for f in Y["faces"]])
-    runs += ground_yards.walls(Y, street)
+    beds = ground_yards.walls(Y, street)
+    lot, behind, runs = ground_walls.build(land, upper, [f["poly"] for f in Y["faces"]], beds, street)
+    runs += beds
     put(WORK / "ground_walls.pkl", runs)
     # the yards' levels for everyone who reads the grids
     ids = rasterize([f["poly"] for f in Y["faces"]], np.int32, np.arange(len(Y["faces"])) + 1)
