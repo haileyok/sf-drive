@@ -1,7 +1,10 @@
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer";
+import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Buffer } from "@babylonjs/core/Buffers/buffer";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
@@ -68,6 +71,8 @@ const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|
 /** From where on LOD2 and LOD3 stand in, as multiples of `near`. Cars have a middle form (LOD2 of four) of some 3,000 triangles from 45 m on; at 90 m a car is 60 pixels long. */
 const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [2.8, 7.4] : [5.75, Infinity]);
 /** Shadows of cars come from meshes of their own (shade.ts): the finer one within so many metres, for the two sharpest maps, the coarse one for the third. */
+/** candela of the lamps of one end of a cable car, on the scale of accents.ts: about 100 lux on the benches */
+const CABIN = 1.2;
 const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
 const TREE_SHADE = 180;
@@ -264,6 +269,30 @@ export class Props {
     this.names = new BladeText(scene);
     this.far = new FarTrees(scene, "assets/props/", () => this.manifest, shadows);
     this.gangs = new Gangs(scene, shadows);
+  }
+
+  /** Four lamps in the grid of the street lamps, for the two cable cars that stand nearest at night: their globes light benches, floor and running boards. */
+  lights(grid: ClusteredLightContainer): void {
+    for (let i = 0; i < 4; i++) {
+      const l = new PointLight(`cabin${i}`, new Vector3(0, -1000, 0), this.scene, true);
+      l.diffuse = l.specular = new Color3(1, 0.82, 0.58);
+      l.range = 7;
+      l.intensity = 0;
+      l.isEnabled = () => l.intensity > 0; // see byIntensity in streetLights.ts
+      this.cabins.push(l);
+      grid.addLight(l);
+    }
+  }
+  private readonly cabins: PointLight[] = [];
+  private readonly cable = new Map<string, Placed>();
+  private light(): void {
+    if (!this.cable.size) return;
+    const on = this.lampGlow[0], near = on ? [...this.cable.values()].map((p) => ({ p, d: Math.hypot(p.x - this.lx, p.z - this.lz) })).filter((q) => q.d < 160).sort((a, b) => a.d - b.d) : [];
+    this.cabins.forEach((l, i) => {
+      const m = near[i >> 1]?.p.m, o = i & 1 ? 1.9 : -1.9;
+      l.intensity = m ? CABIN * on : 0;
+      if (m) l.position.set(m[4] * 2.15 + m[8] * o + m[12], m[5] * 2.15 + m[9] * o + m[13], m[6] * 2.15 + m[10] * o + m[14]);
+    });
   }
 
   async init(): Promise<void> {
@@ -798,6 +827,7 @@ export class Props {
               p.s *= long;
             }
             out.add(p);
+            if (kind === "cable_car") this.cable.set(`${Math.round(wx)},${Math.round(wz)}`, p);
             const foot = tall ? this.foot(key, p, out) : null;
             if (foot) out.add(foot);
           }
@@ -1034,6 +1064,7 @@ export class Props {
     this.far.end();
     this.lamps = false;
     this.lit = [];
+    this.light();
     this.gangs.clear();
     for (let i = 0; i < live.length; i++) this.finish(live[i]);
     this.gangs.sort();
@@ -1266,6 +1297,7 @@ export class Props {
   }
   private shine(): void {
     this.lamps = false;
+    this.light();
     for (const f of this.lit) this.glow(f);
   }
 

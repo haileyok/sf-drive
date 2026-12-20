@@ -193,6 +193,7 @@ async function start() {
   props.heights = heights;
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
+  props.lights(lamps.container);
   /** props know what there is; before that nothing may be asked of them */
   let stocked = false;
   const poles = props.init().then(() => { stocked = true; return signals.init(); });
