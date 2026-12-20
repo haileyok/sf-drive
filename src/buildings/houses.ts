@@ -255,6 +255,8 @@ interface Street {
   hidden: Uint8Array;
   /** by form and house */
   body: (Body | null)[][];
+  /** some of its houses have triangles of their own */
+  held: boolean;
   /** by block: nothing of it can be seen, its shadow falls on nothing that can be seen, one of its houses isn't TILED or is changing */
   hid: Uint8Array;
   dark: Uint8Array;
@@ -340,6 +342,8 @@ export class Houses {
   /** somebody has looked around from about here; until when that is waited for after a jump */
   private known = false;
   private patience = 0;
+  /** there are questions left that are due */
+  private asking = false;
   /** tiles whose houses are still to be asked about one by one */
   private readonly rest: number[] = [];
   /** something has come or gone: whoever isn't as he should be looks again */
@@ -466,7 +470,7 @@ export class Houses {
         this.setFade();
       }
     }
-    if (this.known || now >= this.patience) this.calm = !this.wrong && !this.swap.length && !this.jobs.length && !this.waiting && this.sure.size === this.changers.length;
+    if (this.known || now >= this.patience) this.calm = !this.wrong && !this.swap.length && !this.jobs.length && !this.waiting && !this.asking && this.sure.size === this.changers.length;
     // what comes last lies far away: whoever drives off already gets it in small pieces
     if (this.rush && (this.calm || (view.speed > 1 && this.around))) this.rush = false;
   }
@@ -508,7 +512,8 @@ export class Houses {
         }
       }
       for (const l of [1, 2]) if (l !== t.now && l !== t.next && l !== want && t.state[l] === "there" && d > (l === 1 ? one : two) * KEEP[l]) this.drop(k, l);
-      if (t.now === 1 && t.next < 0 && t.street && d < own) ok = this.near(k, t.street, change, jump, still) && ok;
+      if (t.now === 1 && t.next < 0 && t.street && (d < own || t.street.held)) ok = this.near(k, t.street, change, jump, still) && ok;
+      else if (t.now !== 1 && t.next !== 1 && t.street?.held) this.empty(t.street);
     }
     if (ok !== t.ok) { this.wrong += ok ? -1 : 1; t.ok = ok; }
     let room = Infinity;
@@ -523,7 +528,7 @@ export class Houses {
     // whoever races past doesn't see any joinery
     const own2 = sq(this.fast ? Math.min(far, RACE) : far), held2 = sq(far * 1.12), gone2 = sq(far * KEEP[0]), fine2 = this.fast || this.fits[0] < 0.3 ? 0 : sq(R.fine), fineHeld2 = sq(R.fine * 1.4), fineGone2 = sq(R.fine * 1.7), close2 = Math.max(0, R.fine) * 4 * R.fine;
     const own: [number, number][] = [], fine: [number, number][] = [];
-    let calm = true;
+    let calm = true, held = false;
     for (let h = 0, o = 0; h < S.n; h++, o += ROW) {
       const f = now[h];
       // nobody sees the houses behind those along the street
@@ -541,13 +546,21 @@ export class Houses {
           if (e > fineGone2 && body[FINE][h] && now[h] !== FINE) { this.free(body[FINE][h]); body[FINE][h] = null; }
         }
       }
+      held ||= !!(body[OWN][h] || body[FINE][h]);
       // whoever has nothing better to wait for is as he should be
       if (now[h] !== want && !(asked[h] & (1 << want) && asked[h] & 8)) calm = false;
     }
+    S.held = held;
     if (jump) this.special(t);
     if (own.length && this.busy < 4) this.askHouses(k, S, own, OWN, 10);
     if (fine.length && this.busy < 5) this.askHouses(k, S, fine, FINE, 3);
     return calm;
+  }
+
+  /** Nobody shows these houses one by one any more. */
+  private empty(S: Street): void {
+    for (const f of S.body) for (let h = 0; h < f.length; h++) { this.free(f[h]); f[h] = null; }
+    S.held = false;
   }
 
   /** Which blocks have houses that aren't drawn as part of the tile. */
@@ -601,7 +614,7 @@ export class Houses {
         // nothing came for a house that is there: don't ask again, and don't wait for it either
         if (!mine?.length || !there()) { if (d && !mine?.length) S.asked[h] |= 8; else S.asked[h] &= ~bit; continue; }
         const dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
-        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; if (there()) S.body[form][h] = b; else this.free(b); });
+        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; if (there()) { S.body[form][h] = b; S.held = true; } else this.free(b); });
       }
     });
   }
@@ -610,7 +623,7 @@ export class Houses {
     if (!T?.length || !B) return null;
     const n = T.length / ROW, m = B.length / BLOCK, veil = view.horizon && !view.off && !this.thick ? 1 : 0;
     // until somebody has looked, nothing can be seen of them one by one, but all together
-    return { T, B, n, now: new Uint8Array(n), next: new Uint8Array(n).fill(NONE), asked: new Uint8Array(n), hidden: new Uint8Array(n).fill(veil), body: [[], Array<Body | null>(n).fill(null), Array<Body | null>(n).fill(null)], hid: new Uint8Array(m), dark: new Uint8Array(m), own: new Uint8Array(m) };
+    return { T, B, n, now: new Uint8Array(n), next: new Uint8Array(n).fill(NONE), asked: new Uint8Array(n), hidden: new Uint8Array(n).fill(veil), body: [[], Array<Body | null>(n).fill(null), Array<Body | null>(n).fill(null)], held: false, hid: new Uint8Array(m), dark: new Uint8Array(m), own: new Uint8Array(m) };
   }
 
   /** The box around a tile, with room for what the finer levels add. */
@@ -774,6 +787,7 @@ export class Houses {
    */
   private shade(): void {
     const H = view.horizon, B = this.box;
+    this.asking = false;
     if (!H || view.off || this.thick) return;
     if (this.frame % 16 === 1 && this.shadows) {
       const sun = this.shadows.getLight().getShadowDirection(), down = Math.max(0.04, -sun.y), fx = sun.x / down, fz = sun.z / down;
@@ -785,6 +799,7 @@ export class Houses {
     this.known = known;
     let left = this.rush ? Infinity : QUESTIONS;
     while (left > 0 && this.rest.length) left -= this.single(this.rest.pop()!);
+    this.asking = this.rest.length > 0 || this.way >= this.firstAsk;
     if (this.way < this.firstAsk) return;
     for (const k of this.order) {
       if (this.way < this.ask_[k]) continue;
