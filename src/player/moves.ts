@@ -84,15 +84,15 @@ export function fingers(rig: Rig, closed: number): void {
   for (const [s, k] of [["L", 1], ["R", -1]] as const) {
     const m = unit(minus(at("middle2" + s), at("middle1" + s))), across = minus(at("index1" + s), at("pinky1" + s));
     let palm = unit(over(across, m)); if (palm[0] * k < 0) palm = palm.map((v) => -v);
-    const each: [string, number, number, number][] = [["index", 14, 24, -2], ["middle", 21, 31, 0], ["ring", 26, 34, 2], ["pinky", 30, 34, 4]];
+    const each: [string, number, number, number][] = [["index", 22, 34, 3], ["middle", 30, 42, 0], ["ring", 36, 46, -3], ["pinky", 40, 46, -7]];
     for (const [f, a, b, spread] of each) {
       const d = unit(minus(at(f + "2" + s), at(f + "1" + s))), flat = unit(d.map((v, i) => v - palm[i] * dot(d, palm))), side = Math.asin(Math.max(-1, Math.min(1, dot(over(flat, m), palm)))) * 57.3, bend = unit(over(m, palm));
       const next = times(about(bend, a + 34 * c), about(palm, side * 0.9 + spread * k));
-      set(f + "1" + s, next); set(f + "2" + s, about(unit(over(d, palm)), b + 40 * c));
+      set(f + "1" + s, next); set(f + "2" + s, about(unit(over(d, palm)), b + 34 * c));
     }
     // the thumb lies along the first finger
     const t = unit(minus(at("thumb2" + s), at("thumb1" + s))), to = unit([0, 1, 2].map((i) => m[i] + palm[i] * (0.25 + 0.25 * c) + unit(across)[i] * 0.32)), ax = over(t, to), far = Math.asin(Math.min(1, Math.hypot(...ax))) * 57.3;
-    set("thumb1" + s, about(unit(ax), far * 0.62)); set("thumb2" + s, about(unit(over(t, palm)), 12 + 22 * c));
+    set("thumb1" + s, about(unit(ax), far * 0.85)); set("thumb2" + s, about(unit(over(t, palm)), 12 + 22 * c));
   }
   rig.grip();
 }

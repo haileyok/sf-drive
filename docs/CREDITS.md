@@ -27,6 +27,7 @@
 | Packing and thinning of the meshes: meshoptimizer by Arseny Kapoulkine | github.com/zeux/meshoptimizer | MIT |
 | The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
 | The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
+| The girl's walking and running: clips 39_01, 39_12, 35_17, 35_19 and 16_46 of the CMU Graphics Lab Motion Capture Database in the BVH conversion by B. Hahne, cut to single cycles and laid on our skeleton. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
 
 ## Notices
 
