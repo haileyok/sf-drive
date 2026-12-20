@@ -321,7 +321,7 @@ vans, 22 a plain coupe.
   group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
 
 The player's car (`cars/sport_body.py`, `cars/sport.py`) has parts that no other body has: round lamps set into the fenders, a light bar from side to side, calipers fixed to the body behind
-the spokes, the lid between raised fenders. Its paint comes from `src/core/drive.ts`.
+the spokes, the lid between raised fenders. Its paint comes from `src/game/drive.ts`.
 
 `cyclist.v<n>` has the same format with two wheels.
 
