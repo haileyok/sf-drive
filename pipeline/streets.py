@@ -51,6 +51,28 @@ def write_graph():
     log("roadgraph.json", len(nodes), "nodes", len(edges), "edges", (OUT / "roadgraph.json").stat().st_size // 1024, "KB")
 
 
+# of two at one place the later one goes: sources overlap, and streets that meet both ask for the same thing (metres)
+ALONE = {"fire_alarm_box": .9, "hydrant": .9, "hydrant_awss": .9, "mailbox": .5, "meter": .4, "paystation": .9, "bollard": .5, "bus_stop_pole": .9, "signal_cabinet": .9, "utility_pole": .9,
+         "muni_pole": .9, **{f"lamp_{k}": .9 for k in ("acorn", "cobra", "dragon", "golden_triangle", "path_of_gold", "wood_arm")}}
+
+
+def singles(rows):
+    """Rows of one tile or of all, by kind, without the second of two at one place. Returns how many went."""
+    from scipy.spatial import cKDTree
+    gone = 0
+    for k, far in ALONE.items():
+        a = rows.get(k)
+        if not a or len(a) < 2:
+            continue
+        out = set()
+        for i, j in sorted(cKDTree([(r[0], r[2]) for r in a]).query_pairs(far)):
+            if i not in out:
+                out.add(j)
+        rows[k] = [r for n, r in enumerate(a) if n not in out]
+        gone += len(out)
+    return gone
+
+
 def props(sig):
     """Signs, lamps, furniture, trees, cars, in the order of who may push whom."""
     import streets_cable
@@ -78,6 +100,7 @@ def props(sig):
     P.merge(trees)
     P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
     P.merge(streets_cable.run())
+    log("two at one place", singles(P.rows))
     d = OUT / "props"
     d.mkdir(parents=True, exist_ok=True)
     T = P.tiles()
