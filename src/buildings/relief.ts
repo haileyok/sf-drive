@@ -657,7 +657,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
       else if (sort === 2) { const m = Math.max(2, Math.round((b - a) / 0.09)), cw = (b - a) / m; for (let i = 0; i < m; i++) s.bevel(F, a + i * cw + 0.001, a + (i + 1) * cw - 0.001, floor + 0.08, top - 0.03, d, d + 0.01, 0.005, SIDES, 0.88); }
     }
     s.use(fm);
-    s.bevel(F, a, b, top - 0.045, top + 0.02, -rev, -rev + 0.12, 0.008, F_FRONT | F_TOP | F_BOTTOM, 0.95);
+    s.bevel(F, a, b, top - 0.045, top + 0.02, -rev, -rev + 0.12, 0.008, ALL, 0.95);
     s.bevel(F, a, b, floor, floor + 0.05, -rev, -rev + 0.05, 0.005, F_FRONT | F_TOP, 0.7);
   };
   if (dc > 0) {
@@ -667,12 +667,12 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     glass(lb, o.u1);
     // where the riser turns into the recess
     s.use(sort === 0 ? fm : bulk);
-    for (const [p, e] of [[la - 0.03, la + 0.014], [lb - 0.014, lb + 0.03]]) s.bevel(F, p, e, floor, floor + bh - 0.04, -rev - 0.03, -rev + 0.044, 0.004, SIDES, 0.85);
+    for (const [p, e] of [[la - 0.03, la + 0.014], [lb - 0.014, lb + 0.03]]) s.bevel(F, p, e, floor, floor + bh + 0.004, -rev - 0.03, -rev + 0.044, 0.004, SIDES, 0.85);
     // splayed sides: glass over the same riser
     for (const [G, ou] of [[F.sub(la, -rev + 0.02, a, back), la], [F.sub(b, back, lb, -rev + 0.02), lb]] as const) {
       pane(G, 0, G.len, floor + bh, head, 0, G.len / 2, G.len, ou === la ? (la + a) / 2 : (lb + b) / 2, rev + (D - 0.02) / 2, ou === la ? Math.atan2(D + 0.02, a - la) : -Math.atan2(D + 0.02, lb - b));
       s.use(bulk); s.front(G, 0, G.len, floor, floor + bh, 0.01, 0.6, 0.8);
-      s.use(fm); s.bevel(G, 0, G.len, floor + bh - 0.045, floor + bh + 0.02, 0, 0.04, 0.006, F_FRONT | F_TOP | F_BOTTOM, 0.85);
+      s.use(fm); s.bevel(G, 0, G.len, floor + bh - 0.045, floor + bh + 0.02, 0, 0.04, 0.006, ALL, 0.85);
       s.bevel(G, 0, 0.05, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, G.len - 0.05, G.len, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, 0, G.len, head - 0.05, head, 0, 0.04, 0.005, F_FRONT | F_BOTTOM, 0.7);
     }
     // door: a glass leaf in its frame with a pull and a transom above
@@ -684,7 +684,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.use(fm);
     s.bevel(F, u0, u0 + st, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8); s.bevel(F, u1 - st, u1, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8);
     s.bevel(F, u0 + st, u1 - st, v, v + (alu ? 0.12 : 0.28), back, g + 0.03, 0.005, F_FRONT | F_TOP, 0.75); s.bevel(F, u0 + st, u1 - st, v + dh - st, v + dh, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.75);
-    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw, dc, -g); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); }
+    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw, dc, -g); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); s.bevel(F, u0, u1, head - 0.052, head, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.6); }
     s.use(r(11) < 0.5 ? STEEL : BRASS);
     const hx = r(12) < 0.5 ? u0 + st + 0.06 : u1 - st - 0.06;
     s.shaft(F.x(hx, g + 0.075), F.z(hx, g + 0.075), 0.012, 0.012, v + 0.8, v + 1.25, 10, true);
@@ -693,7 +693,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.cap(world(F, [la, -rev, a, back, b, back, lb, -rev]), [0, 1, 2, 0, 2, 3], head, false, 0.4);
     s.use({ layer: L.granite, r: 150, g: 146, b: 140, wear: 0.5 });
     s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.01, true, 0.8);
-    ramp(s, F, la, lb, back, -rev, v, floor + 0.01, 0.7);
+    ramp(s, F, Math.min(la, a), Math.max(lb, b), back, -rev, v, floor + 0.01, 0.7);
   } else glass(o.u0, o.u1);
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
