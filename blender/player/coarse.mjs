@@ -9,7 +9,9 @@ const WANT = { skin: [11000, 2000], eyes: [900, 0], tear: [0, 0], hair: [10500, 
 for (const [key, m] of Object.entries(head.meshes)) {
   const c = m.corners, p = read(Float32Array, m.p, c * 3), nn = read(Int16Array, m.n, c * 4), uv = read(Uint16Array, m.uv, c * 2), k = read(Uint8Array, m.k, c * 4), b = read(Uint8Array, m.b, c * 4), w = read(Uint8Array, m.w, c * 4), idx = Uint32Array.from(read(c > 65535 ? Uint32Array : Uint16Array, m.i, m.triangles * 3));
   const A = new Float32Array(c * 7); for (let i = 0; i < c; i++) { for (let j = 0; j < 3; j++) A[i * 7 + j] = nn[i * 4 + j] / 32767; A[i * 7 + 3] = uv[i * 2] / 65535; A[i * 7 + 4] = uv[i * 2 + 1] / 65535; A[i * 7 + 5] = k[i * 4] / 255; A[i * 7 + 6] = k[i * 4 + 3] / 255; }
-  const fewer = (want, weights, flags = []) => (want ? M.simplifyWithAttributes(idx, p, 3, A, 7, weights, null, want * 3, 1, flags) : [new Uint32Array(0), 0]);
+  // coarse skin would come through the collar: the neck ends higher there
+  const bare = key !== "skin" ? idx : idx.filter((_, i) => { const t = i - (i % 3), y = (q) => p[idx[t + q] * 3 + 1], z = (q) => p[idx[t + q] * 3 + 2], mid = (y(0) + y(1) + y(2)) / 3; return mid < 1.2 || mid > ((z(0) + z(1) + z(2)) / 3 < -0.01 ? 1.455 : 1.385); });
+  const fewer = (want, weights, flags = []) => (want ? M.simplifyWithAttributes(want < 5000 ? bare : idx, p, 3, A, 7, weights, null, want * 3, 1, flags) : [new Uint32Array(0), 0]);
   // the hairs are many small bands: of some of them nothing is left, the others stay as they are
   const hair = key === "hair", bands = hair ? parts(idx, c) : null, some = (want) => {
     const keep = bands.map((t, i) => ({ t, i, r: ((i * 2654435761) >>> 0) / 4294967296 })), out = []; let left = want;

@@ -78,13 +78,14 @@ const walker = new Walker(her.rig, await Moves.load("/assets/player/moves.bin"),
 her.looks.lamp = under.lamp;
 w.__game = { scene, engine, env, sky, camera, post, shadows, her, sun, walker, tail, hem };
 const treads: ReturnType<typeof CreateBox>[] = [];
-/** go=w3,j2,s1,l1 …: walk 3 s, jog 2 s, run, stand s, turn to the left l or right r while walking; the last moment is shown */
+/** go=w3,j2,s1,l1 …: walk 3 s, jog 2 s, run, stand s, turn to the left l or right r while walking, h3 = a push of 3 m/s to the right; the last moment is shown */
 const play = (script: string) => {
   walker.reset(0, 0, 0); tail.reset(); hem.reset();
   let way = 0;
   const T = 1 / 60;
   for (const part of script.split(",")) {
     const n = Math.round(Number(part.slice(1)) / T), k = part[0], pace = k === "j" ? JOG : k === "n" ? RUN : WALK;
+    if (k === "h") { walker.shove(Number(part.slice(1)), 0.6); continue; }
     if (k === "a") { way += (Number(part.slice(1)) * Math.PI) / 180; continue; }
     for (let i = 0; i < n; i++) {
       if (k === "l") way -= T * 1.2; if (k === "r") way += T * 1.2;
