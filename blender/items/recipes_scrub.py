@@ -88,8 +88,9 @@ def body(k, lobes, mass, share, tint, foot=-.05):
             k.grid(fn, nu, nv, m, closed_u=True, sharp=85, uvfn=lambda u, v, su=su, sv=sv: (tri(u * su), tri(v * sv)), tint=lambda u, v: t[None] * (lo + (1 - lo) * (.5 + .5 * np.cos(v * math.pi)) - lo * .55 * np.clip(v * 2 - 1, 0, 1))[:, None])
 
 
-def twigs(k, lobes, labels, n, size, up=.7, out=.55, tint="#ffffff", lift=.35, spread=.28, low=-.92, deep=.35, seed=5, hang=False, keep=.40, droop=.12, reach=.40, glow=.25):
-    """n twigs over the lobes. size: their length as a factor on the picture's own; up, out: which way they grow; reach: how much of a twig stands out of the body"""
+def twigs(k, lobes, labels, n, size, up=.7, out=.55, tint="#ffffff", lift=.35, spread=.28, low=-.92, deep=.35, seed=5, hang=False, keep=.40, droop=.12, reach=.40, glow=.25, bend=True, grow=1.42):
+    """n twigs over the lobes. size: their length as a factor on the picture's own; up, out: which way they grow; reach: how much of a twig stands out of the body;
+    keep, grow: how many of them the coarse form has, and how much longer"""
     g = np.random.default_rng((k.seed, seed))
     A = np.array([r[0] * r[1] + (r[0] + r[1]) * r[2] for _, r in lobes])
     P, D, W = [], [], []
@@ -110,7 +111,7 @@ def twigs(k, lobes, labels, n, size, up=.7, out=.55, tint="#ffffff", lift=.35, s
     q = np.flatnonzero((P[:, 2] > .02) & (inside == 0) | (W < .84) & (inside < 2) & (P[:, 2] > .02))
     q = g.permutation(q)[:n]
     P, D, W = P[q], D[q], W[q]
-    n, bends = len(P), (W > .85) & (D[:, 2] > .15) & (k.lod == 0)
+    n, bends = len(P), (W > .85) & (D[:, 2] > .15) & (k.lod == 0) & bend
     H = max(c[2] + r[2] for c, r in lobes)
     E = unit(D * out + [0, 0, up] + g.normal(0, spread, (n, 3)))
     E = unit(E + [0, 0, 1] * np.clip(1 - P[:, 2:] / .35, 0, 1) * (0 if hang else .45))                          # what starts near the ground grows up
@@ -121,7 +122,7 @@ def twigs(k, lobes, labels, n, size, up=.7, out=.55, tint="#ffffff", lift=.35, s
     if k.lod:
         m = max(6, round(n * keep))
         P, D, E, N, lab, L, T, bends = (a[:m] for a in (P, D, E, N, lab, L, T, bends))
-        L = L * 1.42
+        L = L * grow
     C, R = np.array([c for c, _ in lobes]), np.array([r for _, r in lobes])
 
     def around(V):                                                                         # light as on the lobe that is nearest
@@ -158,7 +159,7 @@ def coyote_low(k):
     W, D, H, n = k.each([(1.0, .9, .52, 3), (1.4, 1.1, .48, 5), (.8, .75, .60, 3), (1.7, 1.3, .55, 6), (1.2, 1.2, .42, 4)])
     L = heap(k, W, D, H, n, .75)
     body(k, L, 0, .72, k.each(["#c4c4bc", "#bcc0b4", "#c8c4b8", "#b8bcb0", "#c0c0b8"]))
-    twigs(k, L, COYOTE, int(270 + 200 * W * D), .62, up=.55, out=.7, tint=k.each(["#dedfd2", "#ced6c8", "#e6e0cc", "#ccd2c4", "#d6d8ca"]), reach=.45)
+    twigs(k, L, COYOTE, int(364 + 267 * W * D), .485, up=.55, out=.7, tint=k.each(["#dedfd2", "#ced6c8", "#e6e0cc", "#ccd2c4", "#d6d8ca"]), reach=.45, bend=False, keep=.29, grow=1.83)
 
 
 @kind("coyote_brush", 6, HILL, "scrub", scale=(.8, 1.25), budget=8000, grown=True)
@@ -168,7 +169,7 @@ def coyote_brush(k):
     L = heap(k, W, D, H, n)
     body(k, L, 0, .74, k.each(["#c4c4bc", "#bcc0b4", "#c8c4b8", "#b8bcb0", "#b4aa98", "#ccccc0"]))
     stems(k, L, .018, 6)
-    twigs(k, L, COYOTE, int(480 + 215 * W * D), .82, tint=k.each(["#dcdccf", "#ccd4c6", "#e4decb", "#c6d0c0", "#dacfb4", "#eae8da"]))
+    twigs(k, L, COYOTE, int(658 + 292 * W * D), .645, tint=k.each(["#dcdccf", "#ccd4c6", "#e4decb", "#c6d0c0", "#dacfb4", "#eae8da"]), bend=False, keep=.285, grow=1.82)
     if k.n == 4:
         twigs(k, L, ["twig_deadtwig_0", "twig_deadtwig_1"], 60, .8, tint="#f0e8dc", seed=17, reach=.55)
 
@@ -180,7 +181,7 @@ def coyote_tall(k):
     L = heap(k, W, D, H, n)
     body(k, L, 0, .78, k.each(["#bcbcb4", "#b4b8ac", "#c0bcb0", "#b0b4a8", "#b8b8b0"]))
     stems(k, L, .034, 9)
-    twigs(k, L, COYOTE, min(1650, int(690 + 190 * W * D)), 1.08, tint=k.each(["#d4d6c8", "#c6d0c0", "#dcd6c2", "#c2ccbc", "#d0d0c2"]), deep=.28)
+    twigs(k, L, COYOTE, min(2300, int(1000 + 270 * W * D)), .86, tint=k.each(["#d4d6c8", "#c6d0c0", "#dcd6c2", "#c2ccbc", "#d0d0c2"]), deep=.28, bend=False, keep=.28, grow=1.78)
 
 
 @kind("sagebrush", 4, HILL, "scrub", scale=(.8, 1.25), budget=8000, grown=True)
