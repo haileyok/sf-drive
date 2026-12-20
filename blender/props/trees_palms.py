@@ -183,13 +183,6 @@ def rachis(tw, w, h, sp, rng, c):
 
 
 PARTS = {"feather": feather_leaf, "fan": fan_leaf, "pad": pad, "fruit": fruit, "rachis": rachis}
-# 2K atlas. Feather: four long fronds; fan: four blades and two dead ones, folded. `wood` = the strip of bark for LOD1 (trees_far.bark_strip)
-FEATHER = [dict(type="feather", box=(0, 0, 430, 2048)), dict(type="feather", box=(430, 0, 430, 2048), gaps=12), dict(type="feather", box=(860, 0, 430, 2048), gaps=3),
-           dict(type="feather", tag="dead", box=(1290, 0, 430, 2048), gaps=16), dict(type="fruit", box=(1720, 0, 328, 800)), dict(type="pad", box=(1720, 800, 328, 420)),
-           dict(type="rachis", box=(1720, 1240, 96, 800)), dict(type="wood", box=(1900, 1240, 128, 800))]
-FAN = [dict(type="fan", box=(0, 0, 680, 680)), dict(type="fan", box=(680, 0, 680, 680)), dict(type="fan", box=(0, 680, 680, 680)), dict(type="fan", tag="old", box=(680, 680, 680, 680)),
-       dict(type="fan", tag="dead", box=(1360, 0, 344, 860)), dict(type="fan", tag="dead", box=(1704, 0, 344, 860)), dict(type="fruit", box=(1360, 860, 344, 860)), dict(type="pad", box=(1704, 860, 328, 420)),
-       dict(type="rachis", box=(0, 1376, 96, 660)), dict(type="wood", box=(1900, 1300, 128, 740))]
 
 
 def sheet(name, sp):

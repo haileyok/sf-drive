@@ -1,6 +1,4 @@
 """Species of the many-looks generator (trees_looks.py). Lengths in metres; `sheet` = the leaf atlas, `looks` = what makes one tree differ from the next."""
-import trees_palms as P
-
 
 # 2K atlas: 12 thirds of whorls, 4 leafy twigs, 2 dead twigs, 4 clumps for LOD1
 CELLS = [dict(type="fan", box=(x * 512, y * 340, 512, 340), **k) for (x, y), k in zip(
@@ -297,6 +295,14 @@ _r["looks"] = [look(_r, about, 15011 + 12 * i, H, **{"fork": .93 * H, "hb": 2.2,
     _cone("thin crown, dry top", 23.0, x_whorls=.5, x_twigs=.5, x_fill=.3, deadmass=.12, deadwood=24), _cone("wide, limbs that sag", 18.0, x_R=1.28, trop=-.25, hang=.55, fang=(75, 100)),
     _cone("two tops", 22.0, fork=9.0, limbs=26, forkzone=.75), _cone("one side bare", 21.0, cuts=[(0, 1, 0, .9)]), _cone("small, dense", 8.0, x_R=1.1, hb=.5, x_fill=1.6)])]
 
+# Palms: 2K atlas. Feather: four long fronds; fan: four blades and two dead ones, folded. `wood` = the strip of bark for LOD1 (trees_far.bark_strip)
+FEATHER = [dict(type="feather", box=(0, 0, 430, 2048)), dict(type="feather", box=(430, 0, 430, 2048), gaps=12), dict(type="feather", box=(860, 0, 430, 2048), gaps=3),
+           dict(type="feather", tag="dead", box=(1290, 0, 430, 2048), gaps=16), dict(type="fruit", box=(1720, 0, 328, 800)), dict(type="pad", box=(1720, 800, 328, 420)),
+           dict(type="rachis", box=(1720, 1240, 96, 800)), dict(type="wood", box=(1900, 1240, 128, 800))]
+FAN = [dict(type="fan", box=(0, 0, 680, 680)), dict(type="fan", box=(680, 0, 680, 680)), dict(type="fan", box=(0, 680, 680, 680)), dict(type="fan", tag="old", box=(680, 680, 680, 680)),
+       dict(type="fan", tag="dead", box=(1360, 0, 344, 860)), dict(type="fan", tag="dead", box=(1704, 0, 344, 860)), dict(type="fruit", box=(1360, 860, 344, 860)), dict(type="pad", box=(1704, 860, 328, 420)),
+       dict(type="rachis", box=(0, 1376, 96, 660)), dict(type="wood", box=(1900, 1300, 128, 740))]
+
 # Palms (trees_palms.py). `H` of the first look is the reference height of pipeline/streets_trees.py; one look per height, the game picks the nearest.
 # r = radius at half height, flen = length of a frond or of a blade, elev/bend = how high the leaves leave and how far they sink, from the youngest to the oldest
 _strip = lambda front, back, vein, w, **t: dict(w=w, a=.22, b=.45, front=front, back=back, vein=vein, midk=.35, seck=0, fold=22, curl=.10, petiole=0, tipbrown=.6, **t)
@@ -311,17 +317,17 @@ SPECIES |= {
     "palm_canary": dict(
         palm="feather", H=11, trans=dict(k=.26, tint=(1.0, 1.0, .5)),
         bark=dict(make="diamonds", wide=1.24, high=1.2, scars=(6, 14), size=(1024, 1024), colors=("#8b7c6a", "#33291f", "#a89a86")),
-        sheet=dict(w=.92, h=4.2, seed=2, len=.52, pairs=150, rr=.030, bare=.09, thorns=16, spread=(.010, .10, .16), shade=.6, rough=.48, leaf=_strip("#55703a", "#6d8450", "#8a9a5c", .046), dead=_strip("#8f744c", "#a08860", "#7d6645", .040), cells=P.FEATHER)),
+        sheet=dict(w=.92, h=4.2, seed=2, boot="#756250", boot2="#8c7a62", fruit="#a8702c", date="#8a5a26", len=.52, pairs=150, rr=.030, bare=.09, thorns=16, spread=(.010, .10, .16), shade=.6, rough=.48, leaf=_strip("#55703a", "#6d8450", "#8a9a5c", .046), dead=_strip("#8f744c", "#a08860", "#7d6645", .040), cells=FEATHER)),
     # Mexican fan palm, with some of its fat Californian cousin: tall thin trunk, small head, often a skirt of dead leaves
     "palm_fan": dict(
         palm="fan", H=14, trans=dict(k=.30, tint=(1.0, 1.0, .5)),
         bark=dict(src="palm_bark", real=(1.86, 1.86), wide=1.1, high=1.86, size=(1024, 1536), x0=.0, color="#84786a", tint=.9, contrast=1.25, sat=.6, bump=1.2),
-        sheet=dict(w=1.6, h=1.0, seed=4, len=.92, segs=54, rr=.02, spread=(.012, .10, .16), shade=.5, shade_dist=.05, rough=.5, leaf=_strip("#6a8c48", "#7f9a5c", "#a3b274", .05), old=_strip("#9a9a4c", "#a6a35e", "#b3ab70", .05), dead=_strip("#9a8157", "#a89066", "#86704c", .05), cells=P.FAN)),
+        sheet=dict(w=1.6, h=1.0, seed=4, boot="#7a6650", boot2="#8f7d64", fruit="#a3905e", date="#5a452c", len=.92, segs=54, rr=.02, spread=(.012, .10, .16), shade=.5, shade_dist=.05, rough=.5, leaf=_strip("#6a8c48", "#7f9a5c", "#a3b274", .05), old=_strip("#9a9a4c", "#a6a35e", "#b3ab70", .05), dead=_strip("#9a8157", "#a89066", "#86704c", .05), cells=FAN)),
     # Queen palm: smooth grey trunk with rings, long limp fronds that look combed by the wind
     "palm_queen": dict(
         palm="feather", H=9, trans=dict(k=.32, tint=(1.0, 1.0, .5)),
         bark=dict(src="palm_tree_bark", real=(1.3, 1.3), wide=1.0, high=1.15, size=(1024, 1024), color="#938b7e", tint=.7, contrast=1.05, sat=.8, bump=1.2),
-        sheet=dict(w=1.0, h=3.4, seed=6, len=.58, pairs=120, rr=.022, bare=.16, ajit=13, fan=(74, 58, 26), lprof=(.45, .75, .95, 1, .82, .55, .40), spread=(.012, .12, .16), shade=.55, rough=.45, leaf=_strip("#4f7436", "#688850", "#8fa062", .034), dead=_strip("#927a50", "#a38c62", "#806a48", .030), cells=P.FEATHER)),
+        sheet=dict(w=1.0, h=3.4, seed=6, boot="#7a6a50", boot2="#93836a", fruit="#ab8440", date="#b0702c", len=.58, pairs=120, rr=.022, bare=.16, ajit=13, fan=(74, 58, 26), lprof=(.45, .75, .95, 1, .82, .55, .40), spread=(.012, .12, .16), shade=.55, rough=.45, leaf=_strip("#4f7436", "#688850", "#8fa062", .034), dead=_strip("#927a50", "#a38c62", "#806a48", .030), cells=FEATHER)),
 }
 _c = dict(palm="feather", r=.36, flen=4.2, fronds=96, seg=13, wings=((12, 1.0), (46, .9)), droop=.16, foot=1.35, neck=1.0, crownr=1.42, shaft=2.4, stubs=140, stubz=2.1, stubw=.095, stubl=1.0, bump=.022, ring=.14, sides=24, fruit=5, spreadz=.75, ext=.42,
           elev=([0, .15, .45, .8, 1], [84, 68, 42, 10, -16]), bend=([0, .15, .5, 1], [18, 46, 66, 58]), lean=(.12, .05))
