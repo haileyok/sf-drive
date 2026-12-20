@@ -45,6 +45,17 @@ export function watchPrograms(engine: Engine, card: string): void {
   gl.getProgramInfoLog = (p) => { const log = program(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && (gl.getAttachedShaders(p) ?? []).every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))) note(gl, log, null); return log; };
 }
 
+const counts = new Map<string, number>();
+let told = 0;
+/** Something is missing in the picture: whoever looks at the page is told once, the server how often. */
+export function trouble(what: string): void {
+  const n = (counts.get(what) ?? 0) + 1;
+  counts.set(what, n);
+  if (n === 1) { troubles.push(what); console.error(what); }
+  clearTimeout(told);
+  told = window.setTimeout(() => send("trouble", { list: Object.fromEntries(counts) }), 3000);
+}
+
 /** `what`: "street" when the loading screen goes away, "all" when nothing is on its way any more. Seconds since the page was opened, megabytes that came. */
 export function loaded(what: "street" | "all", mb: number): void {
   const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;

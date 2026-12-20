@@ -1,6 +1,6 @@
 /**
  * node room.js <dir with building tiles> [share | city]: how full the buffers of houses.ts get. Builds the whole city in every form, then stands on every 64 m of it and adds up what
- * lies within the reach of each. `city`: only whether the whole city fits in from afar, in a few seconds; it has to, or houses are missing (exit code 1). `share`: how many of the houses next to the camera can be seen from the street at all, as counted in the game.
+ * lies within the reach of each. `city`: only whether the whole city fits in from afar, in a few seconds; it has to, or houses are missing (exit code 1 above 80 %). `share`: how many of the houses next to the camera can be seen from the street at all, as counted in the game.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { TILE, X0, X1, Z0, Z1 } from "../../core/extent";
@@ -31,10 +31,10 @@ for (const f of readdirSync(dir).filter((n) => /^-?\d+_-?\d+\.json$/.test(n))) {
 const whole = none(); let short = false;
 for (const t of tiles) add(whole, t.by[3]);
 for (const [i, name] of ["walls", "glass"].entries()) for (const [o, what] of ["vertices", "indices"].entries()) {
-  const n = whole[i * 2 + o], room = ROOM[3][i] * (o ? PER[3] : 1); short ||= n > room * 0.97;
+  const n = whole[i * 2 + o], room = ROOM[3][i] * (o ? PER[3] : 1); short ||= n > room * 0.8;
   console.log(`the whole city from afar, ${name}, ${what}: ${(n / 1e3).toFixed(0)} of ${(room / 1e3).toFixed(0)} thousand, ${((100 * n) / room).toFixed(0)} %`);
 }
-if (short) console.log("NOT ENOUGH: more in ROOM (space.ts), or the houses that come last are missing");
+if (short) console.log("TOO FULL: more in ROOM (space.ts), above 100 % the houses that come last are missing");
 if (short || city) process.exit(short ? 1 : 0);
 const away = (b: number[], x: number, z: number) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
 const most = [0, 1, 2, 3].map(() => Array.from({ length: 6 }, () => [0, 0, 0])), k = (n: number) => (n / 1e3).toFixed(0).padStart(6);

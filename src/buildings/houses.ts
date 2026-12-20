@@ -14,6 +14,7 @@ import "@babylonjs/core/Shaders/shadowMap.vertex";
 import { I0, I1, J0, J1, TILE, X0, X1, Z0, Z1 } from "../core/extent";
 import type { MeshData } from "../core/sfm";
 import type { HouseMesh } from "./sink";
+import { trouble } from "../core/report";
 import { byChoice, view } from "../core/view";
 import type { TilePool } from "../world/tilePool";
 import { type FacadeMaterial, nearFade, roomSeen } from "./material";
@@ -394,9 +395,9 @@ export class Houses {
     this.due = new Float64Array(n);
     this.ask_ = new Float64Array(n);
     this.order = this.tiles.map((_, k) => k);
-    // ?room=0.4: smaller buffers, to see what happens when they are full
-    const space = Math.min(1, 0.25 + 0.75 * detail) * Number(new URLSearchParams(location.search).get("room") ?? 1);
-    this.pages = ROOM.map((kinds, group) => kinds.map((n, kind) => this.page(group, kind, n * (group < 3 ? space : 1))));
+    // ?room=0.4, ?roomfar=0.4: smaller buffers, to see what happens when they are full
+    const asked = new URLSearchParams(location.search), space = Math.min(1, 0.25 + 0.75 * detail) * Number(asked.get("room") ?? 1), afar = Number(asked.get("roomfar") ?? 1);
+    this.pages = ROOM.map((kinds, group) => kinds.map((n, kind) => this.page(group, kind, n * (group < 3 ? space : afar))));
     this.flat = this.pages.flat();
     this.changers = this.flat.flatMap((p) => p.meshes.slice(1));
   }
@@ -670,7 +671,7 @@ export class Houses {
   /** There was no room: the farthest of this group shall go. False if that is this one. */
   private full(j: Job): boolean {
     const g = j.group, now = this.last, { x, y, z } = this.at, reach = [this.reach.own, this.reach.one, this.reach.two][g], d = j.dist();
-    if (g > 2) { console.warn("houses: no room for the whole city"); return false; }
+    if (g > 2) { trouble("The graphics card has no room left for some houses that are far away."); return false; }
     // what went last takes a moment to dissolve
     if (now - this.cut < 500) return true;
     let far = 0;
