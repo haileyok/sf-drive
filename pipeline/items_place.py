@@ -16,6 +16,7 @@ import numpy as np
 import shapely
 
 import items_ground
+import items_over
 import items_sites
 import items_windows
 from common import CORE, OUT, WORK
@@ -33,7 +34,7 @@ class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
-        self.by = {}
+        self.by, self.tall = {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
                 if c.get("mount") and not p.startswith("wall"):      # it hangs on a wall whatever the place: items_fixtures.py
@@ -204,7 +205,8 @@ class Place:
             t = d / f"{i}_{j}.new"
             t.write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":")))
             t.replace(d / f"{i}_{j}.json")
-        for f in d.glob("*.json"):
+        items_over.write(self, d)
+        for f in d.glob("*_*.json"):
             if tuple(map(int, f.stem.split("_"))) not in self.tiles:
                 f.unlink()
 
@@ -470,7 +472,7 @@ def run(near=None, to=None):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             back += rears(b, o)
-    log("around the houses", items_sites.run(P, near, front, polys, back, rooms))
+    log("around the houses", items_sites.run(P, near, front, polys, back, rooms, trees))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue

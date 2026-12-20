@@ -488,6 +488,10 @@ def main():
             if hung:
                 o.location.z = sum(CAT[k]["mount"]) / 2
                 bpy.context.view_layer.update()
+            elif bounds(o)[1][2] < .1 and bounds(o)[0][2] < -.2:      # it hangs, its origin is what it hangs from
+                hung = True
+                o.location.z = 4.0
+                bpy.context.view_layer.update()
             w = wall(.0 if hung else CAT[k]["size"][2] / 2 + .005) if WALL or CAT[k]["back"] else None
             r = sz.length / 2
             fov = float(OPT.get("fov", 42))
@@ -498,7 +502,7 @@ def main():
             t = Vector((0, 0, sz.z * .48))
             if hung:
                 lo, hi = bounds(o)
-                t, e = Vector((lo + hi) / 2), math.radians(4 if CAT[k]["mount"][0] < 2.5 else -16)
+                t, e = Vector((lo + hi) / 2), math.radians(4 if CAT[k].get("mount", [3])[0] < 2.5 else -16)
             camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)

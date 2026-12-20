@@ -48,7 +48,7 @@ TAU = 2 * math.pi
 
 def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
-    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things)
+    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2
     plain: the recipe is a function of (look, form) and gives the finished arrays itself; fits: {look: kinds of shops (WORK/shops.json, second column) it says something true about}, looks not named
     suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
@@ -310,7 +310,8 @@ class Look:
             if rot:
                 c, q = math.cos(math.radians(rot)), math.sin(math.radians(rot))
                 uv = uv @ np.array([[c, q], [-q, c]])
-            uv = uv / mat.scale + rng.uniform(0, 5, 2)
+            uv = uv / mat.scale
+            uv = uv * min(1.0, 11 / max(float(np.ptp(uv, 0).max()), 1e-9)) + rng.uniform(0, 5, 2)      # a vertex on the card can say up to 16 m (REACH in itemBuild.ts)
         elif mat.label:
             a = label_uv(mat.label)
             uv = np.array(a[:2]) + uv * (np.array(a[2:]) - np.array(a[:2]))
@@ -1533,8 +1534,8 @@ def _crush(parts, want, small, rng, ground, wall, form):
 def build(name, n, lod, cache):
     if KINDS[name]["plain"]:
         return KINDS[name]["fn"](n, lod)
-    k = Look(name, n, min(lod, 1), cache)
     d = KINDS[name]
+    k = Look(name, n, lod if d["own"] == 2 else min(lod, 1), cache)
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
     k.flat = "sidewalk_flat" in d["places"]
@@ -1543,8 +1544,8 @@ def build(name, n, lod, cache):
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
     elif cache["leaves"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
-    own = lod == 1 and d["own"]       # simplifying would take the painting off
-    out = k.finish(d["budget"] if lod == 0 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)
+    own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
+    out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)
     if lod == 0:
         cache["tris"] = sum(len(a["index"]) for _, a in out)
         cache["size"] = max(np.max([a["position"].max(0) for _, a in out], 0) - np.min([a["position"].min(0) for _, a in out], 0))

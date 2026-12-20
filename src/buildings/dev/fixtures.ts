@@ -91,6 +91,8 @@ class Face {
   }
 }
 
+/** Width and height of the openings that the looks of window_bars are made for (BARS in blender/items/recipes_vend.py). */
+const BARS = [[0.92, 1.72], [1.12, 1.68], [1.92, 1.66], [0.92, 0.92]];
 const BIG = ["mural_wide", "mural_tall", "mural_small"], TAGS = ["tag_marker", "tag_marker", "tag_marker", "tag_marker", "stencil", "buff_patch", "tag_spray", "buff_patch", "tag_spray", "tag_spray"];
 /** The looks of a thing that suit a shop. */
 const suits = (k: string, o: ShopSpot) => Array.from({ length: CAT[k].looks }, (_, i) => i).filter((i) => { const f = CAT[k].fits?.[i]; return !f || (f.for.includes(o.kind) && !(f.own && o.sign)); });
@@ -109,9 +111,9 @@ function building(b: Building, rows: Row[], tile: string): void {
   const mesh = s.finish();
   let key = 5000, sides = 0;
   const r = () => rnd(b.seed, key++), home = HOME.has(b.use), shop = SHOP.has(b.use);
-  const put = (k: string, F: Frame, u: number, y: number, w: number, look = r(), turn = 0): void => {
+  const put = (k: string, F: Frame, u: number, y: number, w: number, look = r(), turn = 0, size = 1): void => {
     const c = CAT[k];
-    rows.push([k, Math.min(c.looks - 1, Math.floor(look * c.looks)), r3(F.x(u, w)), r3(y), r3(F.z(u, w)), r3(Math.atan2(F.nx, F.nz) + turn), 1]);
+    rows.push([k, Math.min(c.looks - 1, Math.floor(look * c.looks)), r3(F.x(u, w)), r3(y), r3(F.z(u, w)), r3(Math.atan2(F.nx, F.nz) + turn), r3(size)]);
     count[k] = (count[k] ?? 0) + 1;
   };
   const each = (m: MeshData, f: (a: number[], b: number[], c: number[]) => void, to: (x: number, y: number, z: number) => number[]) => {
@@ -266,6 +268,22 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     any("poster_layers", home ? 0.004 : shop ? 0.05 : 0.09);
     if (home) { any("wind_chime", 0.02); any("trellis", 0.025); any("vine_fence", 0.02); }
+    if (home && has("window_bars") && r() < 0.05 + 0.24 * Math.min(1, grit(w))) {
+      const style = Math.floor(r() * 3), open: { u0: number; u1: number; v0: number; v1: number }[] = [];
+      for (const q of face.windows()) {                                     // the two sashes of a window are one opening
+        const o = open.find((p) => Math.abs(p.u0 - q.u0) < 0.08 && Math.abs(p.u1 - q.u1) < 0.08 && Math.max(p.v0, q.v0) - Math.min(p.v1, q.v1) < 0.22);
+        if (o) { o.v0 = Math.min(o.v0, q.v0); o.v1 = Math.max(o.v1, q.v1); } else open.push({ ...q });
+      }
+      for (const q of open) {
+        const uc = (q.u0 + q.u1) / 2, y = q.v0 - groundAt(w, uc, len), wide = q.u1 - q.u0, high = q.v1 - q.v0;
+        if (y < 0.25 || y > 2.1) continue;
+        const fits = BARS.map(([W, H], i) => ({ i, k: Math.max(wide / W, high / H), off: Math.abs(Math.log(wide / W / (high / H))) })).filter((f) => f.off < 0.2 && f.k > 0.84 && f.k < 1.16).sort((a, b) => a.off - b.off)[0];
+        if (!fits) continue;
+        let at = -1e9;                                                      // the wall and the frame round the opening
+        for (let i = Math.max(0, Math.floor((q.u0 - 0.1) / CELL)); i <= Math.min(face.nu - 1, (q.u1 + 0.1) / CELL); i++) for (let j = Math.max(0, Math.floor((q.v0 + 0.05 - face.v0) / CELL)); j <= Math.min(face.nv - 1, (q.v1 - 0.05 - face.v0) / CELL); j++) at = Math.max(at, face.h[j * face.nu + i]);
+        if (at > -0.6 && at < 1.4) put("window_bars", F, uc, (q.v0 + q.v1) / 2 - (BARS[fits.i][1] * fits.k) / 2, at - 0.03, (style * 4 + fits.i + 0.5) / CAT.window_bars.looks, 0, fits.k);
+      }
+    }
     // paint: tags on whatever is bare, bigger things on garage doors
     const g = grit(w), P = painter(F, face);
     if (r() < g * (home ? 0.1 : 0.7)) {
