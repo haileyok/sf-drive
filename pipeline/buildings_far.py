@@ -7,6 +7,7 @@ Written as outlines, foot and top (sfm_small.blocks), square by square of 1 km; 
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
 
 import mapbox_earcut as earcut
 import numpy as np
@@ -70,7 +71,7 @@ def heights(polys):
     nx, nz = int(BOX[2] - BOX[0]), int(BOX[3] - BOX[1])
     lab = rf.rasterize([(p, i + 1) for i, p in enumerate(polys)], out_shape=(nz, nx), transform=Affine(1, 0, BOX[0], 0, 1, BOX[1]), dtype="int32")
     ids, ys = [], []
-    with ProcessPoolExecutor(16) as ex:
+    with ProcessPoolExecutor(16, get_context("spawn")) as ex:           # a fork after the threads above can hang
         for x, z, y in ex.map(_points, keys, chunksize=8):
             i = lab[(z - BOX[1]).astype(int).clip(0, nz - 1), (x - BOX[0]).astype(int).clip(0, nx - 1)]
             ids.append(i[i > 0] - 1)

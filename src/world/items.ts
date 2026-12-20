@@ -17,6 +17,7 @@ import type { MeshData } from "../core/sfm";
 import { SHOP_DAY } from "../buildings/shopLight";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
+import { enlist } from "../core/crew";
 import { byChoice, type Choosy, drawPieces, view } from "../core/view";
 import { type Form, PIECE, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
@@ -310,7 +311,7 @@ export class Items {
   private drop(q: Square): void {
     q.gone = true;
     if (q.state === "coming") for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].q === q) this.queue.splice(i, 1);
-    for (const m of q.meshes) { this.shadows?.removeShadowCaster(m); m.dispose(false, false); }
+    for (const m of q.meshes) m.dispose(false, false);
     q.meshes = [];
   }
 
@@ -369,7 +370,7 @@ export class Items {
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
     const near = q.form === "fine" || q.form === "coarse";
-    if (this.shadows && q.form !== "sky") { this.shadows.addShadowCaster(m, false); casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
+    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
@@ -382,6 +383,7 @@ export class Items {
       large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
     };
     byChoice(m, new Shown(d.pieces!, x, z, shows[q.form]));
+    enlist("items", m, { shadows: q.form === "sky" ? null : this.shadows });
     return m;
   }
 }

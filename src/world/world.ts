@@ -5,10 +5,12 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { I0, I1, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
+import { enlist } from "../core/crew";
 import { mapTable } from "../core/maps";
 import { toMesh } from "../core/meshes";
 import { byChoice, drawPieces, inPieces, view } from "../core/view";
 import type { MeshData } from "../core/sfm";
+import { GROUND } from "../props-dev/streetMirror";
 import { FarLand } from "./farLand";
 import { TilePool } from "./tilePool";
 
@@ -73,24 +75,30 @@ export class World {
     }).catch((e) => { this.farGround.settled = true; console.error("no coarse ground:", e); });
   }
 
-  private place(t: Tile, d: MeshData, material: Material | null): Mesh {
+  /** A mesh of this tile at its place. */
+  private stand(t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
     const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
     m.position.set(t.i * TILE, 0, t.j * TILE);
     m.freezeWorldMatrix();
     m.material = material;
-    m.receiveShadows = true;
+    m.receiveShadows = shaded;
     m.setEnabled(false);
     inPieces(m, d.pieces);
     return m;
   }
 
+  private place(t: Tile, d: MeshData, material: Material | null, shaded = true): Mesh {
+    const m = this.stand(t, d, material, shaded);
+    if (material && material !== this.mats.water) enlist(material === this.mats.ground ? "ground" : material.name, m, { mirror: material === this.mats.ground ? GROUND : 0 });
+    return m;
+  }
+
   /** Freeways, walls and kerbs once more, for the sun's maps alone. `pieces`: the freeways, freeways and walls, then the kerbs in squares; the first map covers some 20 m. */
   private cast(t: Tile, d: MeshData): Mesh {
-    const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE, m = this.place(t, { ...d, pieces: undefined }, this.hillMaterial);
+    const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE, m = this.stand(t, { ...d, pieces: undefined }, this.hillMaterial, false);
     const start = new Int32Array(rows), count = new Int32Array(rows), NEAR = 30;
     let n = 0;
     const seen = (o: number) => T[o + 1] > 0 && view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z);
-    m.receiveShadows = false;
     byChoice(m, {
       pick: () => {
         n = 0;
@@ -106,7 +114,7 @@ export class World {
       draw: (e) => drawPieces(e, start, count, n),
       drawn: 0,
     });
-    this.onlyCast(m);
+    enlist("tile casters", m, { shadows: this.shadows });
     return m;
   }
 
@@ -117,10 +125,7 @@ export class World {
   }
 
   private drop(l: Level): void {
-    for (const m of l.meshes) {
-      if (m.material === this.hillMaterial) this.shadows?.removeShadowCaster(m);
-      m.dispose(false, false);
-    }
+    for (const m of l.meshes) m.dispose(false, false);
     l.meshes = [];
     l.state = "none";
   }
@@ -160,11 +165,7 @@ export class World {
         if (this.mats.wires && t.wires.state === "none")
           void this.load(t, t.wires, async () => {
             const d = await this.pool.request({ type: "sfm", url: `data/wires/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 60 : Infinity));
-            return (d ?? []).map((m) => {
-              const mesh = this.place(t, m, this.mats.wires);
-              mesh.receiveShadows = false;
-              return mesh;
-            });
+            return (d ?? []).map((m) => this.place(t, m, this.mats.wires, false));
           });
         if (t.wear.state === "none" && t.dist < this.wearRadius)
           void this.load(t, t.wear, async () => {

@@ -18,11 +18,11 @@ Front faces: Babylon's default left-handed convention: **counter-clockwise as se
 seen from above with x right and z up; `CreateGround` does the same). Verified by rendering one triangle of each
 winding with back-face culling on. Check with back-face culling **on**.
 
-Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
-i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
+Core: x in [-3584, 2304], z in [-3328, 2560] (`pipeline/common.py` and `src/core/extent.ts`, the only two places that say so). Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
+i in -14..8, j in -13..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
 Tile geometry is stored in **tile-local** coordinates for x and z (subtract i*256, j*256); y stays absolute.
 
-Handy places (x, z), measured: Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
+Handy places (x, z), measured: Twin Peaks (-2747,-2784) and (-2772,-2975); Sutro Tower (-3224,-2577); Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
 Painted Ladies (-1469,-234); City Hall (-282,108); Van Ness & Market (-281,-350); Union Square (745,1075); Fourth & Market (894,834);
 Transamerica Pyramid (1157,1884); Salesforce Tower (1677,1285); Ferry Building (1976,1924).
 
@@ -94,15 +94,21 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
-- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
+- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt
+  (more than 1.5 m off the road: how bare the ground is, 0 paving and lawns, 0.25 grass nobody waters, 1 soil; `src/world/lawn.ts` mixes by it),
   alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
 - Car parks: `roadwear.py --bays` puts lines, numbers, arrows and oil for the bays in `WORK/lots.json` (`items_place.py`) into the wear tiles, meshes `bays` with
   u = 1; run it again when that file changes. Every connected piece of park path has one surface (`trails` in `ground_mesh.py`, `WORK/ground_trails.pkl`).
 - Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
-- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
-  roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
+- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 5120 px (GPU memory), for tinting grass, lots and
+  roofs. `WORK/aerial_big.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
   are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
+- Untended ground (`pipeline/ground_wild.py`, `WORK/wild.npy`): hills, woods and unpaved slopes of big lots, sorted by lidar and aerial colour into dry
+  grass and scrub (mesh `meadow`, material `grass`, no lawn's edge), bare soil (`dirt`), `rock`, and the floor of the woods (`yard`, ivy or weeds).
+  `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
+- `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
+  pools and reservoirs (mesh `pond`, material `water`, at its own level).
 - What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
   in one mesh, `src/core/land.ts`, the lowest ground within 16 m), and of each tile the freeways (all four maps), the walls (the two finest) and the kerbs
   within 30 m (the finest). The ground itself casts nothing.
@@ -122,7 +128,7 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
   outline comes from the last run's `WORK/ground_decks.pkl`.
-- `public/data/far_land.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+- `public/data/far_land.sfm` + `backdrop.jpg` (4608 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the middle of the texture has more pixels, the file says how it is stretched) and `water`,
   in the small form. The game joins the cells to one mesh per material and draws the pieces it sees (`src/world/backdrop.ts`).
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's

@@ -18,6 +18,7 @@ import shapely
 import items_ground
 import items_over
 import items_sites
+import items_wild
 import items_windows
 from common import CORE, OUT, WORK
 from streets_base import ground as on_ground
@@ -532,6 +533,7 @@ def run(near=None, to=None):
                 p = s((m + rnd("gx", *key, m)) * 5 / L) + n * (d + (-.22 if rnd("gs", *key, m) < .6 else .30))
                 P.put("car_glass", p, None, np.arctan2(*n), (*key, "glass", m), "litter")
     yards(P, near)
+    items_wild.place(P, CAT, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
     for p, y, h in lamps:
         area = (int(p[0] // 340), int(p[1] // 340))

@@ -5,6 +5,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
+import { enlist } from "../core/crew";
 import { toMesh } from "../core/meshes";
 import { texture } from "../core/net";
 
@@ -116,7 +117,7 @@ export class Billboards {
       m.freezeWorldMatrix();
       m.material = this.steel;
       m.receiveShadows = true;
-      this.shadows?.addShadowCaster(m, false);
+      enlist("billboard frames", m, { shadows: this.shadows });
       this.faces.push(null);
     }
   }

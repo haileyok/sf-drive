@@ -158,7 +158,7 @@ def courts(P, near):
     here = lambda g: not near or np.hypot(*(np.array(g.representative_point().coords[0]) - near[:2])) < near[2] + 60  # noqa: E731
     fields = [(g, t) for g, t in areas if t.get("leisure") == "pitch" and here(g) and t.get("indoor") != "yes" and int(t.get("layer", 0) or 0) == 0 and not t.get("building")]
     for g, t in fields:
-        got = [items_ground.name(p) for p in np.array(g.buffer(-1).exterior.coords)[::3]] if g.area > 30 else ["house"]
+        got = [items_ground.name(p) for p in shapely.get_coordinates(g.buffer(-1))[::3]] if g.area > 30 else ["house"]
         if sum(x not in OPEN for x in got) > .15 * len(got):                             # on a roof, or the houses are where the field was
             continue
         k, area = pitch(P, g, t.get("sport", ""), ("pitch", t["osm"]))
