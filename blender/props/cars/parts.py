@@ -154,6 +154,7 @@ RIMS = {  # n spokes; pairs = tangential half spread at hub and rim; w = half wi
     "cover": dict(n=8, disc="cover", pair=(0, 0), w=(0, 0), dish=.004, k=.01),  # plastic trim of a steel wheel
     "cover2": dict(n=15, disc="cover", pair=(0, 0), w=(0, 0), dish=.010, k=.01, slot=(.70, .125, .010)),
     "steel": dict(n=12, disc="steel", pair=(0, 0), w=(0, 0), dish=.030, k=.01),
+    "fan": dict(n=10, pair=(.0030, .0175), w=(.0058, .0050), dish=.024, k=.007),
     "turbine": dict(n=9, pair=(0, 0), w=(.012, .016), dish=.010, k=.010, twist=.035),
 }
 

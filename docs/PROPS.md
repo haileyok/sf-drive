@@ -172,7 +172,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 | `ad_column` | JCDecaux advertising column, 1.3 m diameter, 5.0 m, dark green, domed crown. |
 | `street_toilet` | JCDecaux public toilet, green oval kiosk, 3.6 x 2.3 x 3.2 m. Door = front. |
 | `subway_entrance` | BART and Muni entrance on Market: 1.1 m granite and steel parapet round an opening 3.0 wide x 9 long (z), stairs that go down towards -z, dark at the bottom, a blue pole sign. The person walking in faces -z. |
-| `parklet` | Wooden parklet in a parking lane, 6.0 long (x) x 1.8 deep x 1.1 m high: deck level with the curb, planters at the ends, benches; open side faces the sidewalk (-z). |
+| `parklet` | Parklet in a parking lane, 6.0 long (x) x 1.8 deep: deck level with the curb, open side to the sidewalk (-z). Six looks: boards and a long bench, painted plywood under a clear roof with strings of bulbs, steel troughs and umbrellas. |
 | `tree_grate` | *Not placed yet.* |
 | `cone` | Traffic cone, 0.7 m. Few. |
 
@@ -298,9 +298,45 @@ car. `color` is an integer `0xRRGGBB` for the paint (material `paint`). `pitch` 
 | 7 | Delivery or trades van, high roof (mostly white) | 5.95 x 2.05 x 2.55 |
 | 8 | City car | 3.65 x 1.65 x 1.50 |
 | 9 | Older boxy sedan or wagon | 4.70 x 1.72 x 1.42 |
+| 10 | Minivan | 5.10 x 1.98 x 1.75 |
 
-No brand marks. `scooter`: parked motorcycle or scooter at right angles to the curb in motorcycle bays, 1.9 x 0.75 x 1.15; `v0` scooter,
-`v1` motorcycle; column `color` as above.
+No brand marks; every company, plate and notice is made up. Beyond the bodies the *looks* make the variety: wheels, trim, racks, dents, stickers, sun shades, cloth covers, cabs and
+company vans (`cars/looks.py`; `COMPANY` says which looks belong to a company, `PLAIN` which look stands for the body in the distance).
+
+`scooter`: parked motorcycle or scooter at right angles to the curb in motorcycle bays, 1.9 x 0.75 x 1.15; `v0` scooter, `v1` motorcycle (roadster, sport, cruiser, under a cover); column `color` as above.
+
+### In the traffic
+
+`car.v<n>` in the manifest, drawn by `src/world/traffic/traffic.ts`: 0 to 10 the bodies above, 11 the coupe (the player's car), 12 to 14 cabs, 15 to 18 company vans, 19 the bus, 20 and 21 walk-in vans.
+
+- Origin on the ground between the axles, front = +z, the driver is part of the body. `size[2]` is the length.
+- `wheels: [[x, y, z] x 4]` (front left, front right, rear left, rear right) and `radius`. The wheel is a kind of its own, `car.v<n>.wheel`: hub at the origin, axle along x, outer face +x.
+- Lamps have slots of their own: `head`, `tail`, `brake`, `blink_l`, `blink_r`, `reverse`; LOD2 keeps `head` and `tail`, or the streets would be dark at night.
+- `share` (optional): how often it drives by, unless the table in `traffic.ts` names it.
+- **Two files:** `glb` has LOD1 and LOD2 (0.1 to 0.3 MB), `near` has LOD0 (0.7 to 1.4 MB) and is fetched when one of these cars is close. Until the far file is here, another body of the same
+  group (car, van, bus) drives in its place.
+
+`cyclist.v<n>` has the same format with two wheels.
+
+## How the props get into the game
+
+| Folder in `blender/props` | Builds |
+| --- | --- |
+| `cars/` | all vehicles: `build.py <body> <out.npz> --look '{...}' [--drive]`, then `export.py`. Bodies are drawn as curves (`bodies.py`, `fleet.py`, `bus_body.py`, `step_body.py`), lettering is cut from vinyl (`livery.py`), covers are cloth (`cover.py`) |
+| `poles/` | utility poles and everything of galvanised steel (lamps, signal posts and heads), street blades, stop signs |
+| `kerb/` | what stands along the kerb: `kerb.py` (small things), `kerb2.py` (ornamental lamps, shelters, columns, flags), `kerb3.py` (parklets), `moto.py`, `rider.py`; `kerb_export.py` |
+
+None of this needs the graphics card: numpy surfaces, `look.py` for a preview on the processor, `glb.py` for the files (quantised, packed with meshoptimizer; `glbpack.py` packs a finished GLB of anybody else).
+
+1. Build into a private folder (`public/assets/_props_cars`) and start the game with `PROPS=public/assets/_props_cars`, or `OVERLAY=...` for single kinds (`game.config.ts`).
+2. Look at it in the game, near, far, by day and by night.
+3. `python publish.py <private folder> <kind prefix> ...` copies the files first and merges the entries into the shared manifest last.
+
+**Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
+drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
+
+**No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
+rough pixel where a file has none. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
 ## Wires (bonus)
 

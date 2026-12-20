@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 import triangle as trilib
 from scipy import sparse
-from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter, gaussian_filter1d, label, map_coordinates, minimum_filter1d
+from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filter, gaussian_filter1d, label, map_coordinates, maximum_filter, minimum_filter, minimum_filter1d
 from scipy.sparse.csgraph import connected_components
 from shapely.geometry import LineString, Point, Polygon
 
@@ -61,6 +61,12 @@ def pieces(d, g):
     _, idx = distance_transform_edt(~np.isfinite(d), return_indices=True)
     h = np.where(m, d[tuple(idx)], np.nan)
     m &= h - g > 0.12
+    # two roadways side by side, one higher than the other: they stay apart up to where they meet
+    lo, hi = minimum_filter(np.where(m, h, 1e9), 3), maximum_filter(np.where(m, h, -1e9), 3)
+    step = m & (hi - lo > 1.5 * JUMP)
+    sl, ns = label(step, np.ones((3, 3)))
+    step &= (np.bincount(sl.ravel()) >= 10)[sl]
+    m &= ~step
     n = int(m.sum())
     ids = np.full(m.shape, -1)
     ids[m] = np.arange(n)
@@ -79,8 +85,8 @@ def pieces(d, g):
     # cells of a deck that end below another one
     up = np.full(m.shape, -1)
     top = np.where(L >= 0, h, -1e9)
-    for dk in range(-2, 3):
-        for di in range(-2, 3):
+    for dk in range(-3, 4):
+        for di in range(-3, 4):
             a = np.roll(top, (dk, di), (0, 1))
             b = np.roll(L, (dk, di), (0, 1))
             q = (L >= 0) & (a > np.nan_to_num(h) + 2.5)
@@ -166,6 +172,7 @@ class Piece:
         have = m > 0.02
         d, idx = distance_transform_edt(~have, return_indices=True)
         v = np.where(have, v, v[tuple(idx)])
+        v = self.beside(v, np.where(ok, hh, np.nan), have, mk & ~have)
         if (mk & ~have).any():
             # below another deck: a smooth surface from one side to the other
             w = v.copy()
@@ -184,6 +191,26 @@ class Piece:
                                                                          if Polygon(q).area > 4 and not Polygon(q).buffer(-0.9).is_empty]).buffer(0)
                                  for p in parts(g)]).simplify(0.025)
         self.poly = max(parts(g), key=lambda p: p.area) if parts(g) else shapely.Polygon()
+
+    @staticmethod
+    def beside(v, h, have, below):
+        """The fit mixes a deck with the higher one next to it; along such an edge each one is smoothed by itself."""
+        k = np.isfinite(h)
+        n = distance_transform_edt(~k, return_indices=True)[1]
+        f = np.where(k, h, h[tuple(n)])                                                 # beyond the edge the height of the nearest side goes on
+        jump = maximum_filter(f, 3) - minimum_filter(f, 3) > 1.5 * JUMP
+        if not jump.any():
+            return v
+        a, b = (np.abs(np.diff(f, axis=x)) < JUMP for x in (0, 1))                       # what is joined
+        w = f.copy()
+        for _ in range(16):
+            dz, dx = np.diff(w, axis=0) * a * 0.2, np.diff(w, axis=1) * b * 0.2
+            w[:-1] += dz
+            w[1:] -= dz
+            w[:, :-1] += dx
+            w[:, 1:] -= dx
+        t = np.clip((distance_transform_edt(~jump) - 9) / 6, 0, 1)
+        return np.where(below, v, np.where(have, v * t + w * (1 - t), np.where(t < 1, w, v)))
 
     def y(self, p):
         q = (np.asarray(p, float) - self.org)[..., ::-1]

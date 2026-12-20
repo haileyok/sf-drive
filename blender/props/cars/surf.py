@@ -68,6 +68,7 @@ class Body:
         from outline import Field
         if "cab_rear" in s:
             self.cr = crv([(z, y) for y, z in s["cab_rear"]])
+        self.backs = [([crv([(q[0], q[i]) for q in b["path"]]) for i in (1, 2, 3)], b) for b in g("backs", [])]
         self.emb = [(e, Field(np.asarray(e["poly"], float), pad=max(.12, e.get("soft", .02) * 1.5))) for e in g("emboss", []) if e.get("side", side) == side]
 
     def side(self, Y, Z):
@@ -121,6 +122,14 @@ class Body:
         from outline import flat
         X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
         lo = self.lower(X, Y, Z)
+        for (cx, cz, cr), b in self.backs:  # round fenders laid on the body, cut off by the face of a lamp
+            d = np.hypot(X - cx(Y), Z - cz(Y)) - cr(Y)
+            if "face" in b:
+                o, n, k = b["face"]
+                q = P - o
+                h = q @ n
+                d = smax(d, h + k * ((q * q).sum(-1) - h * h), b["corner"])
+            lo = smin(lo, d, b["blend"])
         for e, F in self.emb:  # raised (amp > 0) or sunk areas with soft edges, drawn as outlines
             y0, y1 = e.get("y", (-9, 9))
             m = (Y > y0) & (Y < y1)
