@@ -15,10 +15,10 @@ import { fillArray, layers, LayerTexture } from "../../core/textures";
 import { byChoice, view } from "../../core/view";
 import { CROWD_SHADE, CrowdPlugin, LOOK_WIDE, PALETTES, WIDE, type CrowdMaps } from "./crowdShade";
 import type { Answer, Ask, Begin } from "./people.worker";
-import { SIZE, STEP, type Look, type World } from "./sim";
+import { SIZE, STEP, TREAD, type Look, type World } from "./sim";
 
 /** Rows of the table on the card: people at most. */
-const ROOM = 384, MOST = 260;
+const ROOM = 384, MOST = 260, TREADS = 3;
 /** Everybody within the first three rings casts a shadow, all in this form, into the three nearer maps of the sun. */
 const SHADE_FORM = 2, SHADE_MAPS = 3;
 const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const;
@@ -27,7 +27,7 @@ interface Range { corner: number; corners: number; tri: number; tris: number }
 type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** the finest form lies in a file of its own and has pictures of its own */
 interface Fine extends Range { file: string; pictures?: Pictures }
-interface LookFile { name: string; body: number; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
+interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[] }; forms: [Fine | null, Range, Range, Range] }
 interface PeopleFile { files: { crowd: string; moves: string }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
 type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(): void };
 
@@ -57,7 +57,7 @@ export class Crowd {
   private most = [0, 0, 0, 0];
   private count = [0, 0, 0, 0];
   private next: Answer | null = null;
-  private spare: { data: Float32Array<ArrayBuffer>; road: Float32Array<ArrayBuffer> } | null = null;
+  private spare: { data: Float32Array<ArrayBuffer>; road: Float32Array<ArrayBuffer>; treads: Float32Array<ArrayBuffer> } | null = null;
   private asked = false;
   private first = true;
   /** seconds since the last step was taken over */
@@ -72,11 +72,18 @@ export class Crowd {
   cost = 0;
   /** those on the road or about to step on it: the cars look out for them */
   readonly road: { x: number; z: number; vx: number; vz: number }[] = [];
+  /** for the ear: the feet nearest to the eye that come down within the step under way (Sim.treads), how many, the number of the step, and each look's kind of shoe */
+  readonly treads = new Float32Array(TREADS * TREAD);
+  treading = 0;
+  trod = 0;
+  shoes: (string | undefined)[] = [];
 
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator) {
     this.engine = scene.getEngine() as unknown as Engine;
   }
 
+  /** seconds since the step under way began */
+  get since(): number { return this.t; }
   get people(): number { return this.count.reduce((a, b) => a + b, 0); }
   get settled(): boolean { return this.failed || !this.maps || (this.people > 0 || !this.first) && !!this.shape?.cwColour.isReady() && !!this.shape.cwBump.isReady(); }
 
@@ -87,6 +94,7 @@ export class Crowd {
 
   private async fetch(dir: string, walks: string, turn: () => Promise<void>): Promise<void> {
     const file = await track("props", get(dir + "people.json").then((r) => r.json() as Promise<PeopleFile>)), { looks, clips, moments } = file;
+    this.shoes = looks.map((l) => l.shoes);
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
       const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds }; };
@@ -127,7 +135,7 @@ export class Crowd {
       return t as unknown as Texture;
     };
     this.shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow") };
-    this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4) };
+    this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4), treads: new Float32Array(TREADS * TREAD) };
     this.shade = this.engine.createEffect({ vertexSource: CROWD_SHADE.vertexSource, fragmentSource: CROWD_SHADE.fragmentSource }, [], ["see", "reach", "cwDraw"], Object.keys(this.maps), "") as Effect;
     this.mesh(Math.max(...this.most, ...looks.map((l) => l.forms[0]?.tris ?? 0)));
     this.finer(dir, looks, crowd, table, turn).catch((e) => console.error("people stay coarse:", e));
@@ -221,12 +229,13 @@ export class Crowd {
     this.t += dt;
     let whole = 0;
     if (this.next && (this.t >= STEP || this.first)) {
-      const { data, count, road, onRoad } = this.next;
+      const { data, count, road, onRoad, treads, treading } = this.next;
       this.who!.update(data!);
       this.count = count!;
       for (let i = 0; i < onRoad!; i++) { const r = (this.road[i] ??= { x: 0, z: 0, vx: 0, vz: 0 }); r.x = road![i * 4]; r.z = road![i * 4 + 1]; r.vx = road![i * 4 + 2]; r.vz = road![i * 4 + 3]; }
       this.road.length = onRoad!;
-      this.spare = { data: data!, road: road! }; this.next = null;
+      this.treads.set(treads!); this.treading = treading!; this.trod++;
+      this.spare = { data: data!, road: road!, treads: treads! }; this.next = null;
       whole = this.first ? 0 : STEP;
       this.t = this.first ? 0 : Math.min(this.t - STEP, STEP);
       this.first = false;
@@ -237,13 +246,13 @@ export class Crowd {
   }
 
   private ask(s: Scenery): void {
-    const cars: number[] = [], { data, road } = this.spare!, p = s.eye;
+    const cars: number[] = [], { data, road, treads } = this.spare!, p = s.eye;
     // the eye has jumped: everybody is somewhere else
     const first = !(Math.hypot(p.x - this.x, p.z - this.z) < 60);
     this.x = p.x; this.z = p.z;
     s.cars((x, z, h, v, half) => { if (Math.abs(x - p.x) < 150 && Math.abs(z - p.z) < 150) cars.push(x, z, Math.sin(h) * v, Math.cos(h) * v, half); });
     const world: World = { hour: s.hour, lights: s.lights, x: p.x, y: p.y, z: p.z, dx: Math.sin(s.yaw), dz: Math.cos(s.yaw), wide: Math.cos(Math.min(1.5, s.half + 0.12)), cars: { n: cars.length / 5, data: new Float32Array(cars) }, other: s.other };
     this.spare = null; this.asked = true;
-    this.worker!.postMessage({ world, first, data, road } satisfies Ask, [data.buffer, road.buffer]);
+    this.worker!.postMessage({ world, first, data, road, treads } satisfies Ask, [data.buffer, road.buffer, treads.buffer]);
   }
 }

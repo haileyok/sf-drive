@@ -112,7 +112,7 @@ void main() {
  */
 export const SHEEN = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap;
-uniform vec4 sheen;  // strength (0: off), number of the frame
+uniform vec4 sheen;  // strength (0: off), number of the frame, how much lighter the picture is shown than the scene is
 uniform vec3 up;     // the world's up as the camera sees it
 ${GROUND_GLSL}
 float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -154,7 +154,9 @@ vec3 mirrored(float rough) {
       }
       vec2 rim = min(uv, 1.0 - uv);
       vec3 c = max(texelFetch(sceneMap, ivec2(uv * size.xy), 0).rgb, 0.0);
-      return c * min(1.0, 3.0 / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
+      // few rays of rough ground find a lamp: each may bring a few times what the picture can show, or it sparkles
+      float most = mix(3.0, min(3.0, 2.5 / max(sheen.z, 1e-3)), smoothstep(0.12, 0.35, rough));
+      return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
     }
     was = s; s *= 1.42;
   }

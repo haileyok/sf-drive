@@ -41,7 +41,7 @@ export class Shots {
 }
 
 export class Desk {
-  readonly coupe: GainNode; readonly feet: GainNode; readonly cars: GainNode; readonly town: GainNode;
+  readonly coupe: GainNode; readonly feet: GainNode; /** the steps of others */ readonly others: GainNode; readonly cars: GainNode; readonly town: GainNode;
   /** what goes in here comes back from the walls (room.ts) */
   readonly room: GainNode;
   private readonly master: GainNode;
@@ -62,7 +62,7 @@ export class Desk {
     this.master.connect(glue).connect(g(db(-5.2))).connect(stop).connect(g(db(-2.6))).connect(round).connect(ctx.destination);
     this.out = round;
     this.room = g(1);
-    this.coupe = g(1, this.master); this.feet = g(1, this.master); this.cars = g(1, this.master); this.town = g(1, this.master);
+    this.coupe = g(1, this.master); this.feet = g(1, this.master); this.others = g(1, this.master); this.cars = g(1, this.master); this.town = g(1, this.master);
   }
 
   /** what came back from the walls joins the mix here */

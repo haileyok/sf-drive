@@ -21,18 +21,20 @@ try {
     m.desk.out.connect(a);
     s.frame = (dt, there) => { const t = performance.now(); frame(dt, there); const d = performance.now() - t; W.n++; W.ms += d; if (d > W.most) W.most = d; if (d > 1) W.over++; };
     const step = m.feet.piece.bind(m.feet); m.feet.piece = (name, gain, ...r) => { if (name !== "cloth") W.steps.push(`${s.ctx.currentTime.toFixed(2)} ${name} ${gain.toFixed(2)}`); step(name, gain, ...r); };
-    W.cars = 0; W.came = ""; setInterval(() => { W.cars = Math.max(W.cars, m.cars?.count ?? 0); const l = m.town?.last; if (l) { W.came += l + " "; m.town.last = ""; } }, 200);
+    W.cars = 0; W.came = ""; W.others = {}; W.far = 0;
+    const pass = m.others?.pieces, play = pass?.play.bind(pass); if (pass) pass.play = (shots, name, gain, rate, pan, wait) => { W.others[name] = (W.others[name] ?? 0) + 1; W.wait = Math.max(W.wait ?? 0, wait); play(shots, name, gain, rate, pan, wait); };
+    setInterval(() => { W.cars = Math.max(W.cars, m.cars?.count ?? 0); for (const w of [m.town, m.cars]) if (w?.last) { W.came += w.last + ", "; w.last = ""; } }, 200);
     setInterval(() => { a.getFloatTimeDomainData(x); let q = 0, k = 0; for (const v of x) { q += v * v; k = Math.max(k, Math.abs(v)); } W.loud.push(`${(10 * Math.log10(q / x.length + 1e-12)).toFixed(0)}/${(20 * Math.log10(k + 1e-9)).toFixed(0)}`); }, 1000);
   });
   const part = async (name, keys, ms) => {
-    await p.evaluate(() => { const W = window.__s; W.n = W.ms = W.most = W.over = 0; W.steps = []; W.loud = []; W.cars = 0; W.came = ""; });
+    await p.evaluate(() => { const W = window.__s; W.n = W.ms = W.most = W.over = 0; W.steps = []; W.loud = []; W.cars = 0; W.came = ""; W.others = {}; });
     for (const k of keys) await p.keyboard.down(k); await wait(ms); for (const k of keys) await p.keyboard.up(k);
-    const r = await p.evaluate(() => ({ ...window.__s, gear: window.__game.sound.gear, v: window.__game.drive.car.speed }));
-    console.log(`${name}: ${r.n} frames, ${(r.ms / r.n).toFixed(3)} ms a frame, worst ${r.most.toFixed(1)}, over 1 ms ${r.over}; rms/peak each second ${r.loud.join(" ")}; cars heard at once ${r.cars}; came ${r.came || "nothing"}${r.gear ? `; gear ${r.gear}, ${(r.v * 3.6).toFixed(0)} km/h` : ""}${r.steps.length ? `\n   ${r.steps.length} steps: ${r.steps.slice(0, 14).join(", ")}` : ""}`);
+    const r = await p.evaluate(() => ({ ...window.__s, people: window.__game.crowd?.people ?? 0, gear: window.__game.sound.gear, v: window.__game.drive.car.speed }));
+    console.log(`${name}: ${r.n} frames, ${(r.ms / r.n).toFixed(3)} ms a frame, worst ${r.most.toFixed(1)}, over 1 ms ${r.over}; rms/peak each second ${r.loud.join(" ")}; cars heard at once ${r.cars}; steps of others ${Object.entries(r.others).map((e) => e.join(" ")).join(", ") || "none"} of ${r.people} people; came ${r.came || "nothing"}${r.gear ? `; gear ${r.gear}, ${(r.v * 3.6).toFixed(0)} km/h` : ""}${r.steps.length ? `\n   ${r.steps.length} steps: ${r.steps.slice(0, 14).join(", ")}` : ""}`);
   };
   await part("standing", [], 3000); await part("walking", ["KeyW"], 5000); await part("running", ["ShiftLeft", "KeyW"], 5000);
   await p.keyboard.press("KeyF"); await part("getting in", [], 4000); await part("driving", ["KeyW"], 7000); await part("rolling", [], 3000); await part("braking", ["KeyS"], 2000);
   await p.keyboard.press("KeyM"); await wait(700); console.log("M:", await state()); await p.keyboard.press("KeyM"); await wait(500); console.log("M again:", await state());
-  console.log("here:", await p.evaluate(() => { const t = window.__game.sound.mix.town; return t?.map ? Object.entries({ close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9 }).map(([k, i]) => `${k} ${t.here[i].toFixed(2)}`).join(", ") : ""; }), "samples", await p.evaluate(() => { let n = 0; for (const s of window.__game.sound.mix.bank.all.values()) n += s.buffer.length * s.buffer.numberOfChannels; return `${(n * 4 / 1e6).toFixed(0)} MB unpacked`; }));
+  console.log("here:", await p.evaluate(() => { const t = window.__game.sound.mix.town; return t?.map ? Object.entries({ close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9, peak: 10 }).map(([k, i]) => `${k} ${t.here[i].toFixed(2)}`).join(", ") : ""; }), `${await p.evaluate(() => window.__game.sound.mix.bank.unpacked.toFixed(0))} MB unpacked`);
   console.log("remembered:", await p.evaluate(() => localStorage.getItem("sf.muted")));
 } finally { await b.close(); }

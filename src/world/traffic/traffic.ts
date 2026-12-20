@@ -39,7 +39,7 @@ const HOURS = [0.18, 0.1, 0.07, 0.06, 0.09, 0.2, 0.45, 0.8, 1, 0.92, 0.82, 0.84,
 /** Slot of a lamp -> what makes it shine. */
 type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };
-const MOST = 220, BEAMS = 20;
+const MOST = 220, BEAMS = 20, REDS = 8;
 /** Up to here a car is drawn with its close-up model, metres. */
 const CLOSE = 20;
 /** From where on the forms after LOD1 stand in: the middle one of four (3,000 triangles, dark panes, wheels as part of the body; later for a bus with its large panes), the last one. */
@@ -83,6 +83,7 @@ export class Traffic {
   private readonly rides = new Map<Car, Ride>();
   private readonly gangs: Gangs;
   private readonly beams: SpotLight[] = [];
+  private readonly reds: SpotLight[] = [];
   private frame = 0;
   private lx = 1e9;
   private lz = 1e9;
@@ -99,6 +100,16 @@ export class Traffic {
       l.intensity = 0;
       byIntensity(l);
       this.beams.push(l);
+      lights.addLight(l);
+    }
+    // what tail and brake lamps throw on the road and on the next car: found among the reflections it would sparkle
+    for (let i = 0; i < REDS; i++) {
+      const l = new SpotLight(`red${i}`, new Vector3(0, -1000, 0), new Vector3(0, 0, 1), 2.85, 1, scene, true);
+      l.diffuse = l.specular = new Color3(1, 0.035, 0.02);
+      l.range = 12;
+      l.intensity = 0;
+      byIntensity(l);
+      this.reds.push(l);
       lights.addLight(l);
     }
   }
@@ -318,6 +329,14 @@ export class Traffic {
       l.position.set(m[12] + m[8] * f + m[4] * 0.68, m[13] + m[9] * f + m[5] * 0.68, m[14] + m[10] * f + m[6] * 0.68);
       l.direction.set(m[8] - m[4] * 0.085, m[9] - m[5] * 0.085, m[10] - m[6] * 0.085);
       l.intensity = NIGHT.headlight * night;
+    });
+    this.reds.forEach((l, i) => {
+      const n = near[i];
+      if (!n) { l.intensity = 0; l.position.y = -1000; return; }
+      const m = n[2], b = -n[3].length / 2 - 0.25, brake = n[1] ? n[1].brake : g?.brake;
+      l.position.set(m[12] + m[8] * b + m[4] * 0.74, m[13] + m[9] * b + m[5] * 0.74, m[14] + m[10] * b + m[6] * 0.74);
+      l.direction.set(-m[8] - m[4] * 0.8, -m[9] - m[5] * 0.8, -m[10] - m[6] * 0.8);       // from the bumper on; the bumper itself stays out of it
+      l.intensity = (brake ? NIGHT.brakeLight : NIGHT.tailLight) * night;
     });
   }
 
