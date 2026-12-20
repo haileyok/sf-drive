@@ -27,12 +27,52 @@ def groups(family, kinds):
     return {f"{family}.far": list(kinds)}
 
 
-def merge(datas):
-    """packed GLBs -> one with all their nodes; materials of one name become one"""
+def only(G, B, names):
+    """a packed GLB with these nodes alone: a bundle still holds the old forms of what was published again"""
+    nodes = [i for i in G["scenes"][G.get("scene", 0)]["nodes"] if G["nodes"][i].get("name") in names]
+    if len(nodes) == len(G["nodes"]):
+        return G, B
+    if any("children" in G["nodes"][i] for i in nodes):
+        raise ValueError("nodes with children aren't taken apart")
+    G["nodes"] = [G["nodes"][i] for i in nodes]
+    G["scenes"][G.get("scene", 0)]["nodes"] = list(range(len(nodes)))
+    new = lambda used: {i: k for k, i in enumerate(sorted(used))}
+    meshes = new({n["mesh"] for n in G["nodes"]})
+    G["meshes"] = [G["meshes"][i] for i in meshes]
+    prims = [q for m in G["meshes"] for q in m["primitives"]]
+    accs = new({i for q in prims for i in (q["indices"], *q["attributes"].values())})
+    views = new({G["accessors"][i]["bufferView"] for i in accs})
+    for n in G["nodes"]:
+        n["mesh"] = meshes[n["mesh"]]
+    for q in prims:
+        q["indices"], q["attributes"] = accs[q["indices"]], {k: accs[i] for k, i in q["attributes"].items()}
+    G["accessors"] = [dict(G["accessors"][i], bufferView=views[G["accessors"][i]["bufferView"]]) for i in accs]
+    out, room, kept = bytearray(), 0, []
+    for i in views:
+        v = G["bufferViews"][i]
+        e = v["extensions"][EXT]
+        while len(out) % 4:
+            out.append(0)
+        room = -(-room // 4) * 4
+        a = e.get("byteOffset", 0)
+        data = B[a:a + e["byteLength"]]
+        e["byteOffset"], v["byteOffset"] = len(out), room
+        out.extend(data)
+        room += v["byteLength"]
+        kept.append(v)
+    G["bufferViews"] = kept
+    while len(out) % 4:
+        out.append(0)
+    G["buffers"][0]["byteLength"], G["buffers"][1]["byteLength"] = len(out), room
+    return G, bytes(out)
+
+
+def merge(datas, names):
+    """packed GLBs -> one with the nodes of these names (one set for each file); materials of one name become one"""
     J = dict(asset=dict(version="2.0", generator="sf-drive props"), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], accessors=[], bufferViews=[])
     out, room, mats, used = bytearray(), 0, {}, {}
-    for data in datas:
-        G, B = glbpack.split(glbpack.pack(data))
+    for data, own in zip(datas, names):
+        G, B = only(*glbpack.split(glbpack.pack(data)), own)
         if G.get("images") or G.get("skins") or G.get("animations"):
             raise ValueError("pictures, skins and animations aren't joined")
         while len(out) % 4:
@@ -98,8 +138,11 @@ if __name__ == "__main__":
                     continue
                 shared = {k for k, v in d["kinds"].items() if v["glb"] in files} - set(ks)
                 nodes = {l["node"] for k in ks for l in kinds[k]["lods"]}
-                data = merge([(folder / g).read_bytes() for g in files])
-                have = {n["name"] for n in glbpack.split(data)[0]["nodes"] if "name" in n}
+                data = merge([(folder / g).read_bytes() for g in files], [{l["node"] for k in ks if kinds[k]["glb"] == g for l in kinds[k]["lods"]} for g in files])
+                have = [n["name"] for n in glbpack.split(data)[0]["nodes"] if "name" in n]
+                if len(have) != len(set(have)):
+                    sys.exit(f"{name}: not joined, a form is in it twice")
+                have = set(have)
                 lost = {l["node"] for k in ks for l in kinds[k]["lods"][1 if kinds[k].get("near") else 0:]} - have
                 if lost or shared:
                     sys.exit(f"{name}: not joined, missing {sorted(lost)[:4]}, also used by {sorted(shared)[:4]}")
