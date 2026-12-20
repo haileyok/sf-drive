@@ -117,7 +117,7 @@ def between(a, b):
 
 class Person:
     """a body in the resting pose of the crowd: arms hanging close to the body, fingers in a relaxed curve. v: all corners of the base mesh (helpers too), W: weights, J: joints"""
-    def __init__(s, more=(), arm=9., fore=14., curl=1., stance=.105, **k):
+    def __init__(s, more=(), arm=11., fore=15., curl=1., stance=.105, **k):
         v = shape(more, **k); body = np.unique(base()["f"][base()["g"] == "body"]); p = page(v); p[:, 1] -= p[body, 1].min(); high = p[body, 1].max(); s.scale = TALL / high; p *= s.scale; s.J0 = joints(p); s.v0 = p; s.W = weights(); J = s.J0; T = {}
         for S, d in (("L", -1), ("R", 1)):
             u = J["farm" + S] - J["uarm" + S]; f = J["hand" + S] - J["farm" + S]; a, e = np.radians(arm), np.radians(fore); du = np.array([d * np.sin(a), -np.cos(a), -.03]); R1 = between(u, du); df = np.array([d * np.sin(a * .55), -np.cos(e), np.sin(e)]); R2 = between(R1 @ f, df) @ R1
@@ -127,9 +127,14 @@ class Person:
             Rh = R2; side = norm(np.cross(J[f"finger2-1.{S}"] - J["hand" + S], J[f"finger5-1.{S}"] - J["hand" + S])); side *= np.sign((R2 @ side)[0]) * d; want = norm(np.array([d * 1., .0, .38])); ax = norm(R2 @ f); a0, a1 = R2 @ side, want; a0 = norm(a0 - ax * (a0 @ ax)); a1 = norm(a1 - ax * (a1 @ ax)); tw = np.degrees(np.arctan2(np.cross(a0, a1) @ ax, a0 @ a1)); s.twist = tw
             Rh = turn(ax, tw) @ R2; Rh = between(Rh @ h, norm(ax * 1.0 + np.array([0, -.35, .06]))) @ Rh; T["hand" + S] = Rh
             ac = -norm(np.cross(Rh @ h, Rh @ side))                                    # the axis round which the fingers close
+            idx = norm(Rh @ (J[f"finger2-2.{S}"] - J[f"finger2-1.{S}"]))
             for q in range(1, 6):
                 R = Rh
-                for b in range(1, 4): bend = curl * ((10, 14, 12)[b - 1] if q == 1 else (16 + 3 * q, 24 + 2 * q, 14)[b - 1]); R = turn(ac if q > 1 else norm(ac * .6 + ax * .5 * d * 0), bend * 1.0) @ R; T[f"finger{q}-{b}.{S}"] = R
+                if q == 1:                                                         # a hanging hand has its thumb beside the first finger, not away from it
+                    th = norm(Rh @ (J[f"finger1-3.{S}"] - J[f"finger1-1.{S}"])); a = np.degrees(np.arccos(np.clip(th @ idx, -1, 1))); R = turn(np.cross(th, idx), max(a - 24, 0) * .8) @ Rh; T[f"finger1-1.{S}"] = R
+                elif q != 3:                                                       # nor are its fingers spread
+                    sn = norm(Rh @ side); flat = lambda c: norm(c - sn * (c @ sn)); d0, d3 = (flat(Rh @ (J[f"finger{x}-2.{S}"] - J[f"finger{x}-1.{S}"])) for x in (q, 3)); R = turn(sn, np.degrees(np.arctan2(np.cross(d0, d3) @ sn, d0 @ d3)) * (.80 if q < 5 else .70)) @ Rh
+                for b in range(1, 4): bend = curl * ((0, 12, 14)[b - 1] if q == 1 else (9 + 4 * q, 16 + 4 * q, 12)[b - 1]); R = turn(ac if q > 1 else norm(ac * .6 + ax * .5 * d * 0), bend * 1.0) @ R; T[f"finger{q}-{b}.{S}"] = R
             s.close = ac; l = J["foot" + S] - J["thigh" + S]; goal = np.array([d * stance - J["thigh" + S][0], 0, l[2]]); goal[1] = -np.sqrt(l @ l - goal @ goal); T["thigh" + S] = T["shin" + S] = between(l, goal); out = J["toe" + S] - J["foot" + S]; yaw = np.degrees(np.arctan2(out[0] * d, out[2])); T["foot" + S] = T["toe" + S] = turn([0, 1, 0], d * (7 - yaw))
         par = dict(PARENT)
         for S in "LR":

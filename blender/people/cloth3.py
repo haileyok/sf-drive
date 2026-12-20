@@ -47,11 +47,31 @@ def run(g, body, steps, bend, pin=None, **k):
     to = lambda q: q @ ZUP.T; wrap = lambda b: Dressed([(to(p), to(n)) for p, n in b]); B = (lambda s: wrap(body(s))) if callable(body) else wrap(body); g.x, g.v = to(g.x), to(g.v); solve_run(g, B, steps, bend, pin=pin, calm=True, **(dict(rounds=3) | k)); g.x, g.v = g.x @ ZUP, g.v @ ZUP
 
 
+def thicker(w, v, lay, slope=.45, reach=.075):
+    """how far the clothes worn below stand off every corner of the body, never steeper than slope: a waistband has no edge for what is worn over it. v: body in the pose, lay: (points, normals)"""
+    n = normals(v, w.f); o = np.zeros(len(v)); u = np.unique(w.f)
+    for q, m in lay:
+        d, i = cKDTree(q).query(v[u], 24, workers=8, distance_upper_bound=reach); ok = np.isfinite(d); i = np.where(ok, i, 0); r = q[i] - v[u][:, None]; g = (r * n[u][:, None]).sum(-1); ok &= (np.maximum(d, 0) ** 2 - g * g < .017 ** 2) & ((m[i] * n[u][:, None]).sum(-1) > .25) & (g > 0); o[u] = np.maximum(o[u], np.where(ok, g, 0).max(1))
+    e = np.unique(np.sort(np.vstack([w.f[:, [0, 1]], w.f[:, [1, 2]], w.f[:, [2, 0]]]), 1), axis=0); l = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1) * slope
+    for _ in range(14): a, b = o[e[:, 0]] - l, o[e[:, 1]] - l; np.maximum.at(o, e[:, 1], a); np.maximum.at(o, e[:, 0], b)
+    k = np.zeros(len(v)); np.add.at(k, e.ravel(), 1); low = o.copy()
+    for _ in range(4): s = np.zeros(len(v)); np.add.at(s, e[:, 0], o[e[:, 1]]); np.add.at(s, e[:, 1], o[e[:, 0]]); o = np.maximum(.5 * o + .5 * s / np.maximum(k, 1), low - .0015)
+    return o
+
+
+def place(v, src):
+    """corners, middles of edges, middles of triangles: src says of which corners"""
+    two = src[:, 0] == src[:, 2]; return np.where(two[:, None], (v[src[:, 0]] + v[src[:, 1]]) / 2, v[src].mean(1))
+
+
 class Moving:
     """the body between the pose of its mesh (0) and the resting pose of the crowd (1), with some bending on the way"""
-    def __init__(s, w, hide=None):
+    def __init__(s, w, hide=None, inner=()):
         from mh import FING, BONES
-        s.w = w; P = w.P; s.keep = np.ones(len(w.p), bool) if hide is None else ~hide; s.p0, s.n0 = w.p[s.keep], w.n[s.keep]; s.p1 = w.pr[s.keep]; from mh import normals as N; f = w.f; nr = N(P.v, f); src = w.src[s.keep]; s.n1 = norm(nr[src].sum(1)); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J
+        s.w = w; P = w.P; s.keep = np.ones(len(w.p), bool) if hide is None else ~hide; src = w.src[s.keep]; f = w.f; s.more = 0
+        if inner: o0, o1 = (thicker(w, v, [(q[a], q[b]) for q in inner]) for v, a, b in ((P.v0, 'x0', 'n0'), (P.v, 'x1', 'n1'))); s.more = (o1 - o0)[src].mean(1)[:, None]
+        else: o0 = o1 = np.zeros(len(P.v))
+        put = lambda v, o: v + normals(v, f) * o[:, None]; v0, v1 = put(P.v0, o0), put(P.v, o1); s.p0, s.p1 = place(v0, src), place(v1, src); s.n0, s.n1 = norm(normals(v0, f)[src].sum(1)), norm(normals(v1, f)[src].sum(1)); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J
         # turns of the bones that carry one pose into the other, for the way between
         s.M = []
         for i, b in enumerate(BONES):
@@ -71,5 +91,5 @@ class Moving:
                 if b not in PARENT: o = j * (1 - t) + s.J1[b] * t
                 else: Rp, op = G[PARENT[b]]; o = op + Rp @ (j - s.J0[PARENT[b]])
                 G[b] = (R, o)
-            M = np.stack([np.c_[G[b][0], G[b][1] - G[b][0] @ s.J0[b]] for b in s.names]); T = np.tensordot(s.W, M, 1); p = np.einsum("nij,nj->ni", T[:, :, :3], s.p0) + T[:, :, 3]; n = norm(np.einsum("nij,nj->ni", T[:, :, :3], s.n0))
+            M = np.stack([np.c_[G[b][0], G[b][1] - G[b][0] @ s.J0[b]] for b in s.names]); T = np.tensordot(s.W, M, 1); p = np.einsum("nij,nj->ni", T[:, :, :3], s.p0 + s.n0 * s.more * t) + T[:, :, 3]; n = norm(np.einsum("nij,nj->ni", T[:, :, :3], s.n0))
         return [(p, n)] + list(more)

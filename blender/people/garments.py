@@ -28,12 +28,13 @@ def finish(g, A, W, S, kind, part, **more): return dict(x=g.x, n=normals(g.x, g.
 
 def settle(w, g, A, bend, weight, inner=(), thick=.003, give=0, fine=1, down=70, still=50, mu=.35, pin=None, quiet=False, hide=None, **k):
     """arms go from the pose of the form into the resting pose, a few movements crease the cloth, then it hangs still. What is worn below (inner) has both shapes too and moves with the body"""
-    m = Moving(w, hide); t0 = time.time(); lay = [(q["x0"], q["n0"]) for q in inner]; lay1 = [(q["x1"], q["n1"]) for q in inner]; kw = dict(weight=weight, thick=thick, mu=mu, own=True, **k); pn = lambda: None if pin is None else pin(g)
+    m = Moving(w, (w.hand["L"] + w.hand["R"] > .35) if hide is None else hide, inner); all_ = Moving(w, None, inner); t0 = time.time();     # hands would catch the cloth on their way down
+    lay = [(q["x0"], q["n0"]) for q in inner]; lay1 = [(q["x1"], q["n1"]) for q in inner]; kw = dict(weight=weight, thick=thick, mu=mu, own=True, **k); pn = lambda: None if pin is None else pin(g)
     run(g, m.at(0, lay), 30, bend, sub=14, pin=pn(), **kw); S = dict(x0=g.x.copy(), n0=normals(g.x, g.f))
     def way(s):
         t = smooth(0, 1, (s + 1) / down); return m.at(t, [(a * (1 - t) + b * t, na) for (a, na), (b, nb) in zip(lay, lay1)])
-    run(g, way, down, bend, sub=18, give=give, rate=.08, pin=pn(), **kw); run(g, m.at(1, lay1), still, bend, sub=18, give=give, rate=.05, damp=.86, pin=pn(), **kw); S |= dict(x1=g.x.copy(), n1=normals(g.x, g.f))
-    for i in range(fine): g.keep = .7; A = g.finer(A); run(g, m.at(1, [(q["x"], q["n"]) for q in inner]), 34, bend, sub=40, give=give * 1.5, damp=.84, pin=pn(), **kw)
+    run(g, way, down, bend, sub=18, give=give, rate=.08, pin=pn(), **kw); run(g, m.at(1, lay1), still, bend, sub=18, give=give, rate=.05, damp=.86, pin=pn(), **kw); run(g, all_.at(1, lay1), 16, bend, sub=18, damp=.8, pin=pn(), **kw); S |= dict(x1=g.x.copy(), n1=normals(g.x, g.f))
+    for i in range(fine): g.keep = .7; A = g.finer(A); run(g, all_.at(1, [(q["x"], q["n"]) for q in inner]), 34, bend, sub=40, give=give * 1.5, damp=.84, pin=pn(), **kw)
     if not quiet: print("      %d corners, %.0f s" % (len(g.x), time.time() - t0), flush=True)
     return A, S
 
@@ -96,7 +97,7 @@ def trousers(w, waist=1.02, hem=.055, seat=.006, thigh=.008, knee=.012, calf=.01
 
 if __name__ == "__main__":
     import sys, quick
-    out = "/home/penguin/scratch-ref/sf-drive/work/people/look/"; from types_ import TYPES
+    out = "/home/penguin/scratch-ref/sf-drive/work/people/look/"; from looks import TYPES
     ps = []; T = TYPES[int(sys.argv[1]) if len(sys.argv) > 1 else 0]; w = Wearer(Person(**T["body"])); print(T["name"]); j = trousers(w); sh = lambda n, c: (n["x"], n["f"], c)
     for i, k in enumerate((dict(waist=.03, chest=.018, hip=.022, drape=.15, bend=7e-6, long=1.05, sleeve=.62, upper=.022, elbow=.03, hem=.84), dict(waist=.04, chest=.024, hip=.026, drape=.1, bend=3e-5, long=1.10, sleeve=2.03, upper=.02, elbow=.022, cuff=.012, cuffed=.25, band=.12, hem=.84, thick=.004, weight=.35, give=8), dict(waist=.05, chest=.035, hip=.045, drape=.05, bend=1.2e-4, long=1.03, sleeve=2.02, upper=.026, elbow=.026, cuff=.024, hem=.55, thick=.006, weight=.6, give=18, front=.05, neck=(.02, -.09), wide=.088))):
         t = top(w, inner=[j], **k); parts = [(w.P.v, w.f, (.55, .38, .30)), sh(j, (.10, .14, .22)), sh(t, ((.55, .55, .53), (.30, .10, .09), (.16, .14, .12))[i])]

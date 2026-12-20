@@ -5,7 +5,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../player"))
 from bvh import Bvh, qmul, qinv, rot, axis
 from mh import BONES, BI, PARENT, Person, turn, between, norm
-from types_ import TYPES
+from looks import TYPES
 
 RAW = os.path.expanduser("~/scratch-ref/sf-drive/raw/player/")
 CMU = dict(hips="Hips", spine="LowerBack", chest="Spine1", neck="Neck1", head="Head", clavL="LeftShoulder", uarmL="LeftArm", farmL="LeftForeArm", handL="LeftHand", thighL="LeftUpLeg", shinL="LeftLeg", footL="LeftFoot", toeL="LeftToeBase", clavR="RightShoulder", uarmR="RightArm", farmR="RightForeArm", handR="RightHand", thighR="RightUpLeg", shinR="RightLeg", footR="RightFoot", toeR="RightToeBase")
