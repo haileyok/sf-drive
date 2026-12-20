@@ -11,11 +11,8 @@ export function inTurns<T>(steps: Generator<void, T>): Promise<T> {
   return new Promise<T>((done, fail) => { jobs.push({ steps, done: done as Job["done"], fail }); });
 }
 
-/** One step of work that has a picture of its own; at once where no pictures are drawn yet, or whoever waits for it before the first one would wait for ever. */
-export function inTurn(work: () => void): void {
-  if (performance.now() - asked > 500) work();
-  else void inTurns((function* () { work(); })());
-}
+/** Whether pictures are drawn already: whoever is waited for before the first one must not wait for a turn. */
+export const turning = (): boolean => performance.now() - asked < 500;
 
 /** Once per picture. Returns false when nothing is left to do. */
 export function takeTurns(ms: number): boolean {

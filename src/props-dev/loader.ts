@@ -131,6 +131,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
     m.alphaCutOff = d.cutoff;
   }
   if (d.mirror) StreetMirror.for(scene).use(m);
+  if (d.mirror && d.alpha !== undefined) m.indexOfRefraction = 1.79; // a sheet of glass throws light back twice, in front and behind: 8 %, not 4
   m.backFaceCulling = !d.twoSided;
   m.twoSidedLighting = !!d.twoSided;
   // same as Babylon's glTF loader in a left-handed scene
