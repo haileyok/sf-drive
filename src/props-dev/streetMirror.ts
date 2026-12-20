@@ -16,7 +16,7 @@ import { pieces, view } from "../core/view";
 
 const SIZE = 512;
 /** Too small to see in a car door, or see-through. The dome is called "sky". */
-const SKIP = /^(wire|grass|roadwear|road_wear)/i;
+const SKIP = /^(wire|grass|roadwear|road_wear|shade)/i;
 /** Smaller than this share of a cube face: left out. */
 const SMALL = 0.02;
 const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];

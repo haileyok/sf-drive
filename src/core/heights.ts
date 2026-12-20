@@ -1,4 +1,5 @@
 import { X0, Z1 } from "./extent";
+import { heightData } from "./squeezed";
 
 export interface HeightMeta {
   nx: number; nz: number; x0: number; z0: number; step: number;
@@ -15,7 +16,7 @@ export class Heights {
 
   static async load(): Promise<Heights> {
     const meta = (await (await fetch("data/height.json")).json()) as HeightMeta;
-    const data = new Uint16Array(await (await fetch("data/height.bin")).arrayBuffer());
+    const data = await heightData(meta.nx);
     let surface: Uint8Array | null = null, w = 0, h = 0;
     try {
       const bmp = await createImageBitmap(await (await fetch("data/surface.png")).blob(), { colorSpaceConversion: "none" });

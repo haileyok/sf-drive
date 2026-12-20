@@ -143,7 +143,7 @@ async function start() {
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
 
-  const road = texture("data/roadmap.png", scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
+  const road = texture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
   road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
   road.gammaSpace = false;
 
@@ -174,7 +174,7 @@ async function start() {
   const items = new Items(scene, env, shadows);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), track("streets", roads.init()), track("streets", loadBackdrop(scene, water))]);
-  const lampMap = texture("data/lampmap.png", scene, { onLoad: () => { env.lampMap = lampMap; } });
+  const lampMap = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => { env.lampMap = lampMap; } });
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
