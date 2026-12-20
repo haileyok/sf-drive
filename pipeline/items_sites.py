@@ -15,7 +15,7 @@ import items_ground
 import items_over
 import items_poi
 import items_wheels
-import items_wild
+import items_hills
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
 from streets_base import ground as on_ground
@@ -530,7 +530,7 @@ def quays(P, near):
     shapely.prepare(sea)
     if "dock_bollard" not in P.cat:
         return 0
-    birds = items_wild.Set(P, near)
+    birds = items_hills.Set(P, near)
     lines = [q for g in shapely.get_parts(sea) for q in (g.exterior, *g.interiors) if q.length > 40]
     for i, line in enumerate(lines):
         for m in range(int(line.length / 13)):
@@ -551,7 +551,7 @@ def quays(P, near):
                 look = rnd("pier", pier)
                 if S.put("dock_bollard", 0, 0, look=look, jitter=.03):
                     n += 1
-                    items_wild.perch(birds, S.at(0, 0), float(on_ground([S.at(0, 0)])[0]), int(look * P.cat["dock_bollard"]["looks"]), key)
+                    items_hills.perch(birds, S.at(0, 0), float(on_ground([S.at(0, 0)])[0]), int(look * P.cat["dock_bollard"]["looks"]), key)
             elif w < .72:
                 n += S.put("life_ring", 0, -.2, np.pi, look=rnd("ring", pier))
             if rnd("f", *key) < .11:
@@ -681,7 +681,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["vendors"] = vendors(P, fronts)
     done["quays"] = quays(P, near)
     done["addresses"] = items_poi.run(P, fronts, near)
-    done["wild"] = items_wild.run(P, near, fronts, polys, rooms)
+    done["wild"] = items_hills.run(P, near, fronts, polys, rooms)
     done["over"] = items_over.garlands(P, near, fronts, trees)
     done["shoes"] = items_over.shoes(P, near)
     done["water"] = items_over.water(P, near)
