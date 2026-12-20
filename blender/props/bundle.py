@@ -2,7 +2,7 @@
 Every kind keeps its far form in a file of its own when it is published; a page then asks for dozens of small files at once, which a slow line or a tunnel
 with a limit doesn't like. This joins them, a few files for each family, and points the manifest there. Close-up files stay as they are: they are fetched one by
 one. Publishing a kind again takes it out of its bundle; run this again afterwards. Old files that nothing names any more are listed, not deleted (--clean does)."""
-import fcntl, json, os, re, sys
+import fcntl, hashlib, json, os, re, sys
 from pathlib import Path
 import glbpack
 
@@ -115,6 +115,21 @@ def merge(datas, names):
     return glbpack.join(J, out)
 
 
+def halves(folder, kinds):
+    """Parked cars once more in two files: LOD2 and LOD3 (`light`), which a street needs before anything is drawn, and LOD1 (`mid`, from 16 to 45 m, 70 % of the
+    bytes), which may come later. `glb` still has all three, for pages that don't know this."""
+    ks = [k for k, v in kinds.items() if len(v["lods"]) == 4 and v.get("near")]
+    files = sorted({kinds[k]["glb"] for k in ks})
+    packs = [(folder / f).read_bytes() for f in files]
+    for key, lods in (("mid", slice(1, 2)), ("light", slice(2, 4))):
+        want = [{l["node"] for k in ks if kinds[k]["glb"] == f for l in kinds[k]["lods"][lods]} for f in files]
+        data = merge(packs, want)
+        lost = set().union(*want) - {n["name"] for n in glbpack.split(data)[0]["nodes"]}
+        if lost:
+            sys.exit(f"cars.{key}: not split, missing {sorted(lost)[:4]}")
+        yield key, ks, data
+
+
 def put(path, data):
     if path.exists() and path.read_bytes() == data:
         return
@@ -130,7 +145,7 @@ if __name__ == "__main__":
     with open(f.with_name(".manifest.kit.lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         d = json.loads(f.read_text())
-        before = {g for v in d["kinds"].values() for g in (v["glb"], v.get("near")) if g}
+        before = {g for v in d["kinds"].values() for g in (v["glb"], v.get("light"), v.get("mid"), v.get("near")) if g}
         shrunk = []  # bundles that others still read until the new manifest is there: written after it
         for fam in want:
             kinds = {k: v for k, v in d["kinds"].items() if v["family"] == fam}
@@ -155,6 +170,13 @@ if __name__ == "__main__":
                 for k in ks:
                     d["kinds"][k]["glb"] = f"{name}.glb"
                 print(f"{name}: {len(files)} files, {sum((folder / g).stat().st_size for g in files if g != name + '.glb') / 1e6:.2f} MB -> {len(data) / 1e6:.2f} MB, {len(nodes)} forms")
+        if "cars" in want:
+            for key, ks, data in halves(folder, {k: v for k, v in d["kinds"].items() if v["family"] == "cars"}):
+                file = f"cars.{key}.{hashlib.sha256(data).hexdigest()[:8]}.glb"
+                put(folder / file, data)
+                for k in ks:
+                    d["kinds"][k][key] = file
+                print(f"{file}: {len(data) / 1e6:.2f} MB, {len(ks)} kinds")
         t = f.with_name(f".manifest.{os.getpid()}.tmp")
         t.write_text(json.dumps(d, indent=1))
         still = {n: {l["node"] for v in d["kinds"].values() if v["glb"] == f"{n}.glb" for l in v["lods"][1 if v.get("near") else 0:]} for n, _ in shrunk}
@@ -164,7 +186,7 @@ if __name__ == "__main__":
         os.replace(t, f)
         for name, data in shrunk:
             put(folder / f"{name}.glb", data)
-        after = {g for v in d["kinds"].values() for g in (v["glb"], v.get("near")) if g}
+        after = {g for v in d["kinds"].values() for g in (v["glb"], v.get("light"), v.get("mid"), v.get("near")) if g}
         idle = sorted(g for g in before - after if (folder / g).exists())
         print("no longer named:", len(idle), " ".join(idle))
         if "--clean" in sys.argv:
