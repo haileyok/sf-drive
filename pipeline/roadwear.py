@@ -37,6 +37,7 @@ import ground_plazas
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id, tiles
 from drape import drape
+from heightfield import H
 from streets_base import base, layer, log, masks, rnd, xz
 from streets_cross import Aerial
 from streets_data import right_of, unit
@@ -68,9 +69,11 @@ def _faces(i, j):
 
 
 def surface(p, walk: bool):
-    """Heights and normals of the road (or sidewalk) mesh at points; NaN where there is none."""
+    """Heights and normals of the road (or sidewalk) mesh at points; NaN where there is none. Where one lies above another it is the one that the
+    streets of the map run on, as in drape.py: everything here belongs to them, nothing to a bridge."""
     p = np.asarray(p, float).reshape(-1, 2)
-    y, n = np.full(len(p), np.nan), np.zeros((len(p), 3))
+    y, n, off = np.full(len(p), np.nan), np.zeros((len(p), 3)), np.full(len(p), np.inf)
+    level = H.sample(p[:, 0], p[:, 1])
     ij = np.floor(p / TILE).astype(int)
     for i, j in np.unique(ij, axis=0):
         q = _faces(int(i), int(j))
@@ -86,9 +89,20 @@ def surface(p, walk: bool):
         nn *= np.where(nn[:, 1] < 0, -1, 1)[:, None]
         good = nn[:, 1] > 1e-7
         a, t, nn = a[good], t[good], nn[good]
-        y[a] = t[:, 0, 1] - ((p[a, 0] - t[:, 0, 0]) * nn[:, 0] + (p[a, 1] - t[:, 0, 2]) * nn[:, 2]) / nn[:, 1]
-        n[a] = unit(nn)
+        # inside its corners' heights: the plane of a sliver on edge says anything
+        h = np.clip(t[:, 0, 1] - ((p[a, 0] - t[:, 0, 0]) * nn[:, 0] + (p[a, 1] - t[:, 0, 2]) * nn[:, 2]) / nn[:, 1], t[:, :, 1].min(1), t[:, :, 1].max(1))
+        d = np.abs(h - level[a])
+        o = np.argsort(-d, kind="stable")                            # the nearest one is written last
+        a, h, nn, d = a[o], h[o], nn[o], d[o]
+        y[a], n[a], off[a] = h, unit(nn), d
+    y[off > 4] = np.nan
     return y, n
+
+
+def even(q):
+    """Which triangles (n, 3, 3) lie like a street: none climbs by half of its length. The others hang between two levels."""
+    d = q[:, [1, 2, 0]] - q
+    return np.ptp(q[:, :, 1], axis=1) < .06 + .5 * np.hypot(d[:, :, 0], d[:, :, 2]).max(1)
 
 
 # ---------------------------------------------------------------- age
@@ -249,6 +263,10 @@ class Sheet:
             y, nrm = surface(p, False)
             ok = ~np.isnan(y) & (m.curb(p[:, 0], p[:, 1]) > (.02 if mat != "wear" else -.2))
             idx = idx[ok[idx].all(1)]
+            on = even(np.c_[p[:, 0], y, p[:, 1]][idx])
+            if not on.all():
+                log(mat, int((~on).sum()), "triangles between two levels left out")
+            idx = idx[on]
             t = p[idx]
             flip = cross2(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) < 0
             idx[flip] = idx[flip][:, ::-1]                           # counter-clockwise from above
@@ -634,6 +652,7 @@ def beds():
         q = c[at, None] + u[at, None] * b_[..., None] + t[at, None] * a_[..., None]
         yy = surface(q.reshape(-1, 2), True)[0].reshape(len(at), -1)
         ok = ~np.isnan(yy).any(1)
+        ok[ok] = np.ptp(yy[ok], axis=1) < .06 + .5 * 2 * along[at[ok]] * shrink       # nor over a wall or steps
         p[at[ok]], y[at[ok]] = q[ok], yy[ok]
         keep[at[ok]] = True
     log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
@@ -733,9 +752,11 @@ def bays():
     out = defaultdict(list)
     for mat, t in T.items():
         for ij, (pos, nrm, idx) in drape(np.array(t), .005, lots=True):
+            idx = idx[even(pos[idx])]
             out[ij].append({"name": "bays", "material": mat, "position": pos, "normal": nrm, "uv": np.tile([1.0, 0.0], (len(pos), 1)), "index": idx})
     tree, own = cKDTree(np.concatenate(seen)), np.concatenate(own)
     for (i, j), (pos, nrm, idx) in drape(np.array(wear), LIFT["wear"], lots=True):
+        idx = idx[even(pos[idx])]
         p = pos[:, [0, 2]] + [i * TILE, j * TILE]
         k = tree.query(pos[idx].mean(1)[:, [0, 2]] + [i * TILE, j * TILE])[1]         # each triangle belongs to one bay
         at = np.zeros(len(pos), int)
