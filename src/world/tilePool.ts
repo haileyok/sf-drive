@@ -1,6 +1,7 @@
 import { receive, type Stage, track, troubles } from "../core/progress";
 import type { MeshData } from "../core/sfm";
 import { waitFor } from "../core/steady";
+import { takeTurns } from "../core/turns";
 import type { TileRequest } from "./tile.worker";
 
 /** A worker and the number of what it is doing. */
@@ -26,11 +27,15 @@ export class TilePool {
   /** Megabytes per frame, as `hand` was last told: many while the loading screen is there. */
   static room = 400;
 
-  /** Once per frame: hands out what has arrived, but not more than `mb` megabytes, or `ms` milliseconds of work, so that no frame stands out. */
+  /**
+   * Once per frame: hands out what has arrived, but not more than `mb` megabytes, or `ms` milliseconds of work, so that no frame stands out. What was
+   * handed out before and goes to the card in steps (`inTurns`) comes first.
+   */
   static hand(mb: number, ms: number): void {
     TilePool.room = mb;
     const t0 = performance.now();
     let bytes = 0;
+    if (takeTurns(ms)) return;
     for (const p of TilePool.all)
       while (p.back.length && bytes < mb * 1e6 && performance.now() - t0 < ms) {
         const { done, meshes } = p.back.shift()!;

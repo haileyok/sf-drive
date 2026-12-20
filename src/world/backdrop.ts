@@ -13,12 +13,12 @@ import { TilePool } from "./tilePool";
 
 /** Everything beyond the playable core: hills, bay, plain blocks for the rest of the city, and the bridge. One mesh each for land, water and blocks. */
 export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky: Sky): Promise<void> {
-  const pool = new TilePool(1, true), sfm = (url: string) => pool.request({ type: "sfm", url, join: true }, () => 0).then((m) => m ?? []);
+  const pool = new TilePool(1, true), sfm = (url: string, join: number) => pool.request({ type: "sfm", url, join }, () => 0).then((m) => m ?? []);
   const land = new PBRMaterial("backdrop", scene);
   land.metallic = 0;
   land.roughness = 0.95;
   land.specularIntensity = 0.4;
-  const [terrain, city, bridge] = await Promise.all([sfm("data/far_land.sfm"), sfm("data/far_city.sfm"), sfm("data/bridge.sfm")]);
+  const [terrain, city, bridge] = await Promise.all([sfm("data/far_land.sfm", 1000), sfm("data/far_city.sfm", 500), sfm("data/bridge.sfm", 0)]);
   pool.close();
   if (terrain.length) {
     const t = texture("data/backdrop.jpg", scene);
