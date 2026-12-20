@@ -1,0 +1,1144 @@
+"""The builder for items: parts, bends, wear and output (Blender 5.3, headless, CPU only). Recipes live in recipes_*.py.
+
+Modelling frame: metres, Z up, the FRONT faces -Y, the ground is z = 0. `finish` centres a look on the origin and turns it into the
+game's frame (x, y, z) = (-x, z, -y). A recipe is a function of one Look `k`; the same seed builds LOD0 and LOD1, so a recipe draws
+its random numbers from `k.r` and never asks for the LOD unless it wants to leave something out.
+
+    @kind("bucket", looks=3, places={"driveway": 2, "yard": 1}, group="cleaning")
+    def bucket(k):
+        m = Mat("plastic", k.pick("#d8662a #f1efe8 #2f5f9a"), wear=.4)
+        k.lathe(fillet([(0, 0), (.13, 0), (.15, .36), (.146, .36), (.126, .004), (0, .004)], .004), m)
+
+Parts     box, lathe, tube, prism, loft, grid (sheet, or shell with a thickness), pillow, decal, wrap, tape, scatter, cloth
+Bends     with k.at(x, y, z, rx, ry, rz): ...      with k.warp(lambda P: ...): ...
+Wear      each vertex gets occlusion, dirt (hollows, the first centimetres above the ground, tops) and wear (outer edges, k.touch)
+"""
+import json
+import math
+import sys
+import zlib
+from contextlib import contextmanager
+from pathlib import Path
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.geometry import tessellate_polygon
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+SCRATCH = Path.home() / "scratch-ref/sf-drive"
+WORK = SCRATCH / "work/items"
+OUT = REPO / "public/assets/items"
+sys.path.append(str(SCRATCH / "tools/bpy-site"))
+
+SURF = json.loads((OUT / "surf/layers.json").read_text())
+LAYER = {l["name"]: i for i, l in enumerate(SURF["layers"])}
+_lj = OUT / "labels.json"
+LABELS = json.loads(_lj.read_text())["labels"] if _lj.exists() else {}
+METALS = {"steel", "galv"}
+SHEETS = {"leaf", "blade"}
+SAME_INSIDE = {"plastic", "plastic_grain", "film", "rubber", "canvas", "fleece", "leather"}  # no coat: dark ones wear to dark
+KINDS = {}
+TAU = 2 * math.pi
+
+
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000):
+    def reg(fn):
+        assert name not in KINDS, name
+        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back, far=far, scale=scale, budget=budget)
+        return fn
+    return reg
+
+
+# ------------------------------------------------------------------ colour and noise
+def lin(c):
+    """'#rrggbb' (sRGB) or a linear triple -> linear triple"""
+    if isinstance(c, str):
+        c = c.lstrip("#")
+        c = [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        return np.array([x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in c])
+    return np.asarray(c, float)
+
+
+def enc(c):
+    c = np.clip(c, 0, 1)
+    return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
+def _hash(i, seed):
+    h = (i[..., 0] * 73856093 ^ i[..., 1] * 19349663 ^ i[..., 2] * 83492791 ^ (seed * 2654435761 % 2 ** 31)).astype(np.int64)
+    h = (h ^ (h >> 13)) * 1274126177 % 2 ** 32
+    return ((h ^ (h >> 16)) % 65536) / 65535.0
+
+
+def vnoise(P, size, seed=0, octaves=2):
+    """smooth noise at points, 0..1, features of about `size` metres"""
+    P = np.asarray(P, float) / size
+    out, amp, tot = 0, 1.0, 0
+    for o in range(octaves):
+        Q = P * 2 ** o + 31.7 * o
+        i = np.floor(Q).astype(np.int64)
+        f = Q - i
+        f = f * f * (3 - 2 * f)
+        v = 0
+        for c in range(8):
+            d = np.array([c & 1, c >> 1 & 1, c >> 2])
+            v = v + _hash(i + d, seed + o * 101) * np.prod(np.where(d, f, 1 - f), -1)
+        out, tot, amp = out + v * amp, tot + amp, amp * .5
+    return out / tot
+
+
+def vnoise3(P, size, seed=0, octaves=2):
+    return np.stack([vnoise(P, size, seed + 7 * i, octaves) * 2 - 1 for i in range(3)], -1)
+
+
+class Mat:
+    """What a part is made of. tint = its average colour (sRGB hex or linear); wear, dirt 0..1; var = colour variation over the part;
+    label = name on the label sheet (uv 0..1 over it); cut = drawn two-sided with alpha test (single sheets)."""
+
+    def __init__(s, layer="plastic", tint=None, rough=None, metal=None, wear=.25, dirt=.3, var=.05, cut=None, scale=1.0, label=None, fade=0.0, dust=.25):
+        s.layer, s.tint = layer, lin(tint if tint is not None else "#ffffff" if label else "#808080")
+        s.label = label
+        info = SURF["layers"][LAYER[layer]] if not label else None
+        s.rough = rough if rough is not None else (info["rough"] if info else .6)
+        s.metal = metal if metal is not None else (1.0 if layer in METALS else .55 if layer == "rust" else 0.0)
+        s.wear, s.dirt, s.var, s.scale, s.fade, s.dust = wear, dirt, var, scale, fade, dust
+        s.cut = cut if cut is not None else (layer in SHEETS or bool(label and LABELS.get(label, {}).get("alpha")))
+
+    def but(s, **kw):
+        m = Mat.__new__(Mat)
+        m.__dict__.update(s.__dict__)
+        for a, v in kw.items():
+            setattr(m, a, lin(v) if a == "tint" else v)
+        if "layer" in kw and "rough" not in kw:
+            m.rough = SURF["layers"][LAYER[kw["layer"]]]["rough"]
+        return m
+
+
+def label_uv(name):
+    """[u0, v0, u1, v1] on its sheet, v up"""
+    return LABELS[name]["uv"]
+
+
+# ------------------------------------------------------------------ small geometry helpers (points as arrays)
+def fillet(pts, r, n=2, closed=False):
+    """round the corners of a polyline (any dimension) with radius r (a number or one per point)"""
+    P = [np.asarray(p, float) for p in pts]
+    R = r if hasattr(r, "__len__") else [r] * len(P)
+    out = []
+    for i, p in enumerate(P):
+        if not closed and i in (0, len(P) - 1):
+            out.append(p)
+            continue
+        a, b = P[i - 1] - p, P[(i + 1) % len(P)] - p
+        la, lb = np.linalg.norm(a), np.linalg.norm(b)
+        if la < 1e-9 or lb < 1e-9:
+            continue
+        a, b = a / la, b / lb
+        c = float(np.clip(a @ b, -1, 1))
+        if c < -.996 or R[i] <= 0:
+            out.append(p)
+            continue
+        half = math.acos(c) / 2
+        d = min(R[i] / math.tan(half), la * .49, lb * .49)
+        rr = d * math.tan(half)
+        m = (a + b) / np.linalg.norm(a + b)
+        ctr = p + m * (rr / math.sin(half))
+        s0, s1 = p + a * d - ctr, p + b * d - ctr
+        for t in np.linspace(0, 1, n + 1):
+            v = s0 * (1 - t) + s1 * t
+            out.append(ctr + v / np.linalg.norm(v) * rr)
+    return np.array(out)
+
+
+def spline(pts, n=8, closed=False):
+    """Catmull-Rom through points, n steps per span"""
+    P = np.asarray(pts, float)
+    m = len(P)
+    out = []
+    for i in range(m if closed else m - 1):
+        a, b, c, d = (P[(i + j) % m] if closed else P[min(max(i + j, 0), m - 1)] for j in (-1, 0, 1, 2))
+        for t in np.arange(n) / n:
+            out.append(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
+    if not closed:
+        out.append(P[-1])
+    return np.array(out)
+
+
+def rrect(w, h, r, n=3, cx=0, cy=0):
+    """rounded rectangle, counter-clockwise from above; n = 0 leaves the corners sharp"""
+    if not n:
+        return np.array([(cx + x * w / 2, cy + y * h / 2) for x, y in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
+    return np.array([(cx + sx * (w / 2 - r) + r * math.cos(math.radians(a + 90 * i / n)), cy + sy * (h / 2 - r) + r * math.sin(math.radians(a + 90 * i / n)))
+                     for sx, sy, a in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)) for i in range(n + 1)])
+
+
+def circle(r, n, z=0.0, cx=0, cy=0, ry=None, a0=0.0):
+    t = np.arange(n) / n * TAU + a0
+    return np.stack([cx + r * np.cos(t), cy + (ry or r) * np.sin(t), np.full(n, z)], -1)
+
+
+def mat4(x=0, y=0, z=0, rx=0, ry=0, rz=0, s=1.0):
+    e = Matrix.Translation((x, y, z)) @ Matrix.Rotation(math.radians(rz), 4, "Z") @ Matrix.Rotation(math.radians(ry), 4, "Y") @ Matrix.Rotation(math.radians(rx), 4, "X")
+    e = e @ Matrix.Diagonal((*(s if hasattr(s, "__len__") else (s,) * 3), 1))
+    return np.array(e)
+
+
+def face_normals(V, T):
+    return np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
+
+
+# ------------------------------------------------------------------ one look of one kind
+class Look:
+    def __init__(s, name, n, lod=0, cache=None):
+        s.name, s.n, s.lod = name, n, lod
+        s.seed = zlib.crc32(f"{name}.{n}".encode()) % 2 ** 31
+        s.r = np.random.default_rng(s.seed)
+        s.ops, s.parts, s.touches, s.serial = [], [], [], 0
+        s.cache = cache if cache is not None else {}
+        s.centre = True
+        s.ground = True
+
+    # -------------- random picks
+    def pick(s, seq, p=None):
+        seq = seq.split() if isinstance(seq, str) else list(seq)
+        return seq[int(s.r.choice(len(seq), p=None if p is None else np.asarray(p) / sum(p)))]
+
+    def each(s, seq):
+        """look n takes entry n, so that the looks of a kind differ for certain"""
+        seq = seq.split() if isinstance(seq, str) else list(seq)
+        return seq[s.n % len(seq)]
+
+    def u(s, a, b):
+        return float(s.r.uniform(a, b))
+
+    def chance(s, p):
+        return bool(s.r.random() < p)
+
+    def seg(s, n, least=5):
+        """segments for a round thing: n near, about half far away"""
+        return n if s.lod == 0 else max(least, int(n * .5))
+
+    # -------------- transforms
+    @contextmanager
+    def at(s, x=0, y=0, z=0, rx=0, ry=0, rz=0, s_=1.0):
+        s.ops.append(mat4(x, y, z, rx, ry, rz, s_))
+        yield s
+        s.ops.pop()
+
+    @contextmanager
+    def frame(s, m):
+        """a 4x4 matrix instead of angles"""
+        s.ops.append(np.asarray(m, float))
+        yield s
+        s.ops.pop()
+
+    @contextmanager
+    def warp(s, fn):
+        s.ops.append(fn)
+        yield s
+        s.ops.pop()
+
+    def place(s, V):
+        V = np.asarray(V, float).reshape(-1, 3)
+        for op in reversed(s.ops):
+            V = op(V) if callable(op) else V @ op[:3, :3].T + op[:3, 3]
+        return V
+
+    def touch(s, p, r, amount=.8, dirt=False):
+        """hands, feet and rubbing wear the surface around p (or soil it)"""
+        s.touches.append((s.place([p])[0], r, amount, dirt))
+
+    # -------------- the one way in
+    def add(s, V, F, mat, uv=None, sharp=42.0, detail=False, grain=None, rot=0.0, solid=True, tint=None):
+        """V points, F faces (lists of indices or an (n, 3|4) array), uv per corner in metres (flat list in the order of the faces)"""
+        s.serial += 1
+        if detail and s.lod:
+            return
+        rng = np.random.default_rng((s.seed, s.serial))
+        V = np.asarray(V, float).reshape(-1, 3)
+        tot = np.array([len(f) for f in F]) if not isinstance(F, np.ndarray) else np.full(len(F), F.shape[1])
+        L = np.concatenate([np.asarray(f, int) for f in F]) if not isinstance(F, np.ndarray) else F.reshape(-1).astype(int)
+        st = np.concatenate([[0], np.cumsum(tot)[:-1]])
+        if uv is None:
+            uv = s._boxuv(V, L, st, tot, grain)
+            free = True
+        else:
+            uv = np.asarray(uv, float).reshape(-1, 2)
+            free = not mat.label and mat.layer not in ("leaf", "blade", "rug")
+        if free:
+            if rot:
+                c, q = math.cos(math.radians(rot)), math.sin(math.radians(rot))
+                uv = uv @ np.array([[c, q], [-q, c]])
+            uv = uv / mat.scale + rng.uniform(0, 5, 2)
+        elif mat.label:
+            a = label_uv(mat.label)
+            uv = np.array(a[:2]) + uv * (np.array(a[2:]) - np.array(a[:2]))
+        V = s.place(V)
+        T, Tl = _triangulate(V, L, st, tot)
+        if solid and not mat.cut:
+            vol = np.einsum("ij,ij->i", V[T[:, 0]] - V.mean(0), face_normals(V, T)).sum()
+            if vol < 0:
+                T, Tl = T[:, ::-1], Tl[:, ::-1]
+        s.parts.append(dict(V=V, T=T, uv=uv[Tl], mat=mat, sharp=sharp, seed=int(rng.integers(1 << 30)), tint=tint,
+                            jit=rng.normal(0, 1, 3)))
+
+    def _boxuv(s, V, L, st, tot, grain):
+        """project every face along its main axis; `grain` (0, 1, 2) = the axis that becomes v"""
+        ext = np.ptp(V, 0) if len(V) else np.ones(3)
+        g = int(np.argmax(ext)) if grain is None else grain
+        order = [g] + [a for a in np.argsort(-ext) if a != g]
+        uv = np.zeros((len(L), 2))
+        A = V[L]
+        nx = np.zeros((len(st), 3))
+        rep = np.repeat(np.arange(len(st)), tot)
+        i = np.arange(len(L))
+        nxt = np.where(i + 1 - st[rep] < tot[rep], i + 1, st[rep])
+        np.add.at(nx, rep, np.cross(A, A[nxt]))
+        dom = np.argmax(np.abs(nx) + 1e-12 * np.arange(3), 1)[rep]
+        for d in range(3):
+            m = dom == d
+            ax = [a for a in order if a != d]
+            uv[m, 1], uv[m, 0] = A[m, ax[0]], A[m, ax[1]]
+        return uv
+
+    # -------------- parts
+    def box(s, c, size, mat, bev=.002, div=None, inset=None, grain=None, taper=1.0, detail=False, rot=0.0, **kw):
+        """bevelled box; div = cells per axis (for bending and stains), inset = distance of an extra line along every edge, where wear ends"""
+        h = np.asarray(size, float) / 2
+        b = min(bev, *(h * .9)) if s.lod == 0 else 0.0
+        div = div or (1, 1, 1)
+        if s.lod:
+            div = [max(1, int(d * .5)) for d in div]
+            inset = None
+        if inset is None and s.lod == 0 and mat.wear > .15 and max(h) > .1:
+            inset = min(.02, float(np.median(h)) * .4)
+        lines = []
+        for a in range(3):
+            e = h[a] - b
+            l = np.linspace(-e, e, div[a] + 1)
+            if inset and h[a] > inset * 2.2:
+                l = np.unique(np.round(np.concatenate([l, [-e + inset, e - inset]]), 5))
+                if len(l) > 3:  # drop lines that nearly touch
+                    keep = [0]
+                    for i in range(1, len(l)):
+                        if l[i] - l[keep[-1]] > inset * .45 or i == len(l) - 1:
+                            keep.append(i)
+                    l = l[keep]
+            lines.append(l)
+        V, F, base = [], [], {}
+        for a in range(3):
+            p, q = (a + 1) % 3, (a + 2) % 3
+            for sg in (-1, 1):
+                base[a, sg] = sum(map(len, V))
+                U, W = np.meshgrid(lines[p], lines[q], indexing="ij")
+                X = np.zeros((U.size, 3))
+                X[:, p], X[:, q], X[:, a] = U.ravel(), W.ravel(), sg * h[a]
+                V.append(X)
+                m, n = len(lines[p]), len(lines[q])
+                i, j = np.meshgrid(np.arange(m - 1), np.arange(n - 1), indexing="ij")
+                k = base[a, sg] + (i * n + j).ravel()
+                F.append(np.stack([k, k + n, k + n + 1, k + 1], -1))
+        V = np.concatenate(V)
+        F = [list(f) for f in np.concatenate(F)]
+
+        def row(a, sg, along, side_axis, side):
+            """vertex ids of face (a, sg) along axis `along` at the end `side` of `side_axis`"""
+            p, q = (a + 1) % 3, (a + 2) % 3
+            m, n = len(lines[p]), len(lines[q])
+            e = -1 if side > 0 else 0
+            g = base[a, sg] + np.arange(m * n).reshape(m, n)
+            return g[:, e] if along == p else g[e, :]
+        if b > 0:
+            for along in range(3):
+                p, q = (along + 1) % 3, (along + 2) % 3
+                for sp in (-1, 1):
+                    for sq in (-1, 1):
+                        A, B = row(p, sp, along, q, sq), row(q, sq, along, p, sp)
+                        F += [[A[i], A[i + 1], B[i + 1], B[i]] for i in range(len(A) - 1)]
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    for sz in (-1, 1):
+                        F.append([row(0, sx, 1, 2, sz)[-1 if sy > 0 else 0], row(1, sy, 2, 0, sx)[-1 if sz > 0 else 0], row(2, sz, 0, 1, sy)[-1 if sx > 0 else 0]])
+        ctr = np.array([V[f].mean(0) for f in F])
+        nn = np.array([np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]]) for f in F])
+        F = [f[::-1] if d < 0 else f for f, d in zip(F, (ctr * nn).sum(1))]
+        if b <= 0:
+            V, F = _weld(V, F)
+        if taper != 1.0:
+            t = np.asarray(taper if hasattr(taper, "__len__") else (taper, taper))
+            V[:, :2] *= 1 + (V[:, 2:3] / (2 * h[2]) + .5) * (t - 1)
+        s.add(V + np.asarray(c, float), F, mat, grain=grain, detail=detail, rot=rot, **kw)
+
+    def lathe(s, prof, mat, seg=20, c=(0, 0, 0), uv01=False, sy=1.0, a0=0.0, a1=360.0, detail=False, sharp=42.0, least=6, **kw):
+        """profile [(r, z)] round the z axis; go up on the outside and come back on the inside for open vessels. r = 0 closes it."""
+        P = np.asarray(prof, float)
+        if s.lod and len(P) > 9:  # thin out rounded corners far away
+            keep = [0]
+            for i in range(1, len(P) - 1):
+                if np.linalg.norm(P[i] - P[keep[-1]]) > np.ptp(P, 0).max() * .06:
+                    keep.append(i)
+            P = P[keep + [len(P) - 1]]
+        elif not s.lod and not detail and seg >= 20:  # rings on long sides, so that dirt fades out instead of running to the next corner
+            Q = [P[:1]]
+            for a, b in zip(P[:-1], P[1:]):
+                m = int(min(6, np.linalg.norm(b - a) / .055)) if min(a[0], b[0]) > 1e-6 else 0
+                Q.append(a + (b - a) * (np.arange(1, m + 2) / (m + 1))[:, None])
+            P = np.concatenate(Q)
+        seg = s.seg(seg, least)
+        full = abs(a1 - a0) >= 359.9
+        m, cols = len(P), seg if full else seg + 1
+        t = np.radians(a0 + (a1 - a0) * np.arange(cols) / seg)
+        V = np.stack([P[:, 0] * np.cos(t)[:, None] + c[0], P[:, 0] * np.sin(t)[:, None] * sy + c[1], np.broadcast_to(P[:, 1] + c[2], (cols, m))], -1).reshape(-1, 3)
+        L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        W = P[:, 0].max() * math.radians(a1 - a0)
+        F, U = [], []
+        for j in range(seg):
+            j1 = (j + 1) % cols
+            for i in range(m - 1):
+                q = [(j, i, j), (j1, i, j + 1), (j1, i + 1, j + 1), (j, i + 1, j)]
+                if P[i, 0] < 1e-7:
+                    q = [q[0], q[2], q[3]]
+                elif P[i + 1, 0] < 1e-7:
+                    q = q[:3]
+                F.append([a * m + b for a, b, _ in q])
+                U += [(ju / seg, L[b] / L[-1]) if uv01 else (W * ju / seg, L[b]) for _, b, ju in q]
+        V, F2 = _weld(V, F, 1e-7)
+        s.add(V, F2, mat, U, sharp=sharp, detail=detail, solid=full, **kw)
+
+    def tube(s, path, r, mat, seg=8, caps=True, detail=False, flat=1.0, closed=False, up=None, sharp=50.0, least=4, simplify=True, **kw):
+        """round bar or pipe along a path; r = radius or one per point; flat < 1 squeezes it"""
+        P = np.asarray(path, float)
+        R = np.broadcast_to(np.asarray(r, float), (len(P),)).copy()
+        if s.lod and len(P) > 4 and simplify:  # keep the bends
+            k = _rdp(P, max(.004, R.max() * .6), closed)
+            P, R = P[k], R[k]
+        seg = s.seg(seg, least)
+        n = len(P)
+        T = np.roll(P, -1, 0) - np.roll(P, 1, 0) if closed else np.concatenate([[P[1] - P[0]], P[2:] - P[:-2], [P[-1] - P[-2]]])
+        T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-9)
+        ref = np.array(up if up is not None else ((0, 0, 1) if abs(T[0][2]) < .9 else (0, 1, 0)), float)
+        N = ref - T[0] * (ref @ T[0])
+        N /= np.linalg.norm(N)
+        a = np.arange(seg) / seg * TAU
+        V, L = [], [0.0]
+        for i in range(n):
+            if i:
+                L.append(L[-1] + np.linalg.norm(P[i] - P[i - 1]))
+                N = N - T[i] * (N @ T[i])
+                N /= max(np.linalg.norm(N), 1e-9)
+            B = np.cross(T[i], N)
+            V.append(P[i] + (np.cos(a)[:, None] * N * flat + np.sin(a)[:, None] * B) * R[i])
+        V = np.concatenate(V)
+        F, U = [], []
+        W = TAU * R.max()
+        for i in range(n if closed else n - 1):
+            i1 = (i + 1) % n
+            l1 = L[i] + np.linalg.norm(P[i1] - P[i])
+            for j in range(seg):
+                j1 = (j + 1) % seg
+                F.append([i * seg + j, i * seg + j1, i1 * seg + j1, i1 * seg + j])
+                U += [(W * j / seg, L[i]), (W * (j + 1) / seg, L[i]), (W * (j + 1) / seg, l1), (W * j / seg, l1)]
+        if caps and not closed:
+            for ring, rr in ((list(range(seg))[::-1], R[0]), (list(range((n - 1) * seg, n * seg)), R[-1])):
+                if rr > 1e-5:
+                    F.append(ring)
+                    U += [(R.max() * math.cos(q), R.max() * math.sin(q)) for q in a]
+        s.add(V, F, mat, U, sharp=sharp, detail=detail, **kw)
+
+    def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, **kw):
+        """outline (x, y) with holes, extruded along z with bevelled rims; use k.at to turn it"""
+        from mapbox_earcut import triangulate_float64
+        rings = [np.asarray(pts, float)[:, :2]] + [np.asarray(h, float)[:, :2] for h in holes]
+        area = lambda p: .5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
+        rings = [p if (area(p) > 0) == (i == 0) else p[::-1] for i, p in enumerate(rings)]
+        b = 0 if s.lod else min(bev, (z1 - z0) * .45)
+        V, F = [], []
+        n = sum(map(len, rings))
+        levels = [(z0, b), (z0 + b, 0), (z1 - b, 0), (z1, b)] if b else [(z0, 0), (z1, 0)]
+        ins = []
+        for p in rings:
+            d = np.roll(p, -1, 0) - p
+            d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+            nr = np.stack([-d[:, 1], d[:, 0]], -1)  # inward
+            m = nr + np.roll(nr, 1, 0)
+            m /= np.maximum((m * nr).sum(1, keepdims=True), .5)
+            ins.append(m)
+        for z, o in levels:
+            for p, m in zip(rings, ins):
+                q = p + m * o
+                V.append(np.column_stack([q, np.full(len(q), z)]))
+        V = np.concatenate(V)
+        for l in range(len(levels) - 1):
+            at = 0
+            for p in rings:
+                m = len(p)
+                F += [[l * n + at + i, l * n + at + (i + 1) % m, (l + 1) * n + at + (i + 1) % m, (l + 1) * n + at + i] for i in range(m)]
+                at += m
+        ends = np.cumsum([len(p) for p in rings]).astype(np.uint32)
+        tri = triangulate_float64(V[:n, :2].copy(), ends).reshape(-1, 3).astype(int)
+        if len(tri):
+            a = V[tri[:, 1], :2] - V[tri[:, 0], :2]
+            c = V[tri[:, 2], :2] - V[tri[:, 0], :2]
+            ccw = a[:, 0] * c[:, 1] - a[:, 1] * c[:, 0] > 0
+            tri = np.where(ccw[:, None], tri, tri[:, ::-1])
+            F += [list(t[::-1]) for t in tri] + [list(t + (len(levels) - 1) * n) for t in tri]
+        s.add(V, F, mat, grain=grain, detail=detail, sharp=sharp, **kw)
+
+    def loft(s, rings, mat, caps=(True, True), uv01=False, detail=False, sharp=60.0, **kw):
+        """skin over closed rings with the same number of points"""
+        R = np.asarray(rings, float)
+        if s.lod:
+            if R.shape[1] >= 10:
+                R = R[:, ::2]
+            if R.shape[0] >= 6:
+                R = np.concatenate([R[:-1:2], R[-1:]])
+        m, n = R.shape[:2]
+        V = R.reshape(-1, 3)
+        lv = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(R, axis=0), axis=2).mean(1))])
+        w = np.linalg.norm(R - np.roll(R, -1, 1), axis=2)
+        lu = np.concatenate([[0], np.cumsum(w[np.argmax(w.sum(1))])])
+        F, U = [], []
+        for i in range(m - 1):
+            for j in range(n):
+                F.append([i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j])
+                q = [(lu[j], lv[i]), (lu[j + 1], lv[i]), (lu[j + 1], lv[i + 1]), (lu[j], lv[i + 1])]
+                U += [(a / lu[-1], b / lv[-1]) for a, b in q] if uv01 else q
+        for on, ring, k in ((caps[0], list(range(n))[::-1], 0), (caps[1], list(range((m - 1) * n, m * n)), m - 1)):
+            if on:
+                F.append(ring)
+                e = R[k] - R[k].mean(0)
+                ax = np.argsort(-np.ptp(e, 0))[:2]
+                U += [tuple(V[i][ax]) for i in ring]
+        s.add(V, F, mat, U, sharp=sharp, detail=detail, **kw)
+
+    def grid(s, fn, nu, nv, mat, thick=0.0, uv01=None, detail=False, sharp=60.0, uvfn=None, closed_u=False, keep=None, solid=False, **kw):
+        """surface fn(u, v) -> points, u and v arrays in 0..1. thick > 0 makes a closed shell, otherwise it is a sheet.
+        keep(u, v) -> bool leaves cells out (holes, torn edges)."""
+        if s.lod:
+            nu, nv = max(2, int(nu * .5)), max(2, int(nv * .5))
+        u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
+        P = np.asarray(fn(u.ravel(), v.ravel()), float)
+        P = P if P.shape[-1] == 3 and P.ndim == 2 else np.stack(np.broadcast_arrays(*P), -1)
+        if callable(kw.get("tint")):  # a colour for every point, from (u, v)
+            t = np.asarray(kw["tint"](u.ravel(), v.ravel()), float)
+            kw["tint"] = np.concatenate([t, t]) if thick > 0 else t
+        G = P.reshape(nv + 1, nu + 1, 3)
+        uv01 = bool(mat.label or mat.layer in ("leaf", "blade", "rug")) if uv01 is None else uv01
+        if uvfn:
+            C = np.stack(uvfn(u, v), -1)
+        elif uv01:
+            C = np.stack([u, v], -1)
+        else:
+            lu = np.linalg.norm(np.diff(G, axis=1), axis=2)
+            lv = np.linalg.norm(np.diff(G, axis=0), axis=2)
+            C = np.stack([np.pad(np.cumsum(lu, 1), ((0, 0), (1, 0))) if not closed_u else u * lu.sum(1).max(),
+                          np.pad(np.cumsum(lv, 0), ((1, 0), (0, 0)))], -1)
+            C[..., 0] -= C[:, nu // 2, :1]
+        i, j = np.meshgrid(np.arange(nv), np.arange(nu), indexing="ij")
+        a = (i * (nu + 1) + j).ravel()
+        F = np.stack([a, a + 1, a + nu + 2, a + nu + 1], -1)
+        if keep is not None:
+            F = F[keep(((j + .5) / nu).ravel(), ((i + .5) / nv).ravel())]
+        C = C.reshape(-1, 2)
+        if closed_u:
+            W = np.arange(len(P)).reshape(nv + 1, nu + 1)
+            W[:, -1] = W[:, 0]
+            wrap = W.ravel()
+        else:
+            wrap = np.arange(len(P))
+        if thick <= 0:
+            s.add(P, wrap[F], mat, C[F].reshape(-1, 2), sharp=min(180.0, sharp if solid else 180.0), detail=detail, solid=solid, **kw)
+            return
+        nn = np.zeros_like(P)
+        for t in (F[:, [0, 1, 2]], F[:, [0, 2, 3]]):
+            q = face_normals(P, t)
+            for c in range(3):
+                np.add.at(nn, wrap[t[:, c]], q)
+        nn = nn[wrap]
+        nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
+        n = len(P)
+        V = np.concatenate([P + nn * thick / 2, P - nn * thick / 2])
+        F1 = wrap[F]
+        e = np.concatenate([F1[:, [k, (k + 1) % 4]] for k in range(4)])
+        ec = np.concatenate([F[:, [k, (k + 1) % 4]] for k in range(4)])
+        ky = np.sort(e, 1)
+        _, inv, cnt = np.unique(ky, axis=0, return_inverse=True, return_counts=True)
+        rim = cnt[inv.ravel()] == 1
+        er, ec = e[rim], ec[rim]
+        side = np.stack([er[:, 1], er[:, 0], er[:, 0] + n, er[:, 1] + n], -1)
+        cu = C[ec]
+        su = np.stack([cu[:, 1], cu[:, 0], cu[:, 0] + thick, cu[:, 1] + thick], 1)
+        s.add(V, np.concatenate([F1, F1[:, ::-1] + n, side]), mat, np.concatenate([C[F].reshape(-1, 2), C[F[:, ::-1]].reshape(-1, 2), su.reshape(-1, 2)]),
+              sharp=min(sharp, 60.0), detail=detail, solid=False, **kw)
+
+    def pillow(s, c, size, mat, r=.06, n=(8, 6, 3), puff=.0, noise=0.0, **kw):
+        """stuffed box: rounded edges, faces puffed outward; cushions, mattresses, sacks"""
+        h = np.asarray(size, float) / 2
+        r = min(r, *(h * .98))
+        if s.lod:
+            n = [max(2, int(a * .5)) for a in n]
+        rows = 2 if s.lod == 0 else 1
+        lines = []
+        for a in range(3):
+            q = np.sin(np.linspace(0, 1, rows + 1)[1:] * math.pi / 2)
+            m = np.linspace(-(h[a] - r), h[a] - r, n[a] + 1) if h[a] > r * 1.02 else np.array([0.0])
+            lines.append(np.concatenate([-(h[a] - r) - q[::-1] * r, m, h[a] - r + q * r]))
+        V, F = [], []
+        at = 0
+        for a in range(3):
+            p, q = (a + 1) % 3, (a + 2) % 3
+            for sg in (-1, 1):
+                U, W = np.meshgrid(lines[p], lines[q], indexing="ij")
+                X = np.zeros((U.size, 3))
+                X[:, p], X[:, q], X[:, a] = U.ravel(), W.ravel(), sg * h[a]
+                m, w = U.shape
+                i, j = np.meshgrid(np.arange(m - 1), np.arange(w - 1), indexing="ij")
+                k = at + (i * w + j).ravel()
+                f = np.stack([k, k + w, k + w + 1, k + 1], -1)
+                F.append(f if sg > 0 else f[:, ::-1])
+                V.append(X)
+                at += len(X)
+        V, F = np.concatenate(V), np.concatenate(F)
+        V, F = _weld(V, [list(f) for f in F], 1e-6)
+        I = np.clip(V, -(h - r), h - r)
+        d = V - I
+        V = I + d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9) * r
+        flat = np.linalg.norm(d, axis=1) < 1e-9
+        V[flat] = I[flat]
+        if puff:
+            t = int(np.argmin(h))
+            k = np.prod(np.delete(np.clip(1 - (V / h) ** 2, 0, 1), t, 1), 1)
+            V[:, t] += np.sign(V[:, t]) * puff * np.sqrt(k) * (np.abs(V[:, t]) > h[t] * .5)
+        if noise:
+            V = V + vnoise3(V, max(.05, h.max() * .5), s.seed % 9973, 2) * noise
+        s.add(V + np.asarray(c, float), F, mat, sharp=75.0, **kw)
+
+    def beam(s, a, b, w, t, mat, up=(0, 0, 1), bev=.002, **kw):
+        """a bar from a to b, w wide across `up` and t thick along it"""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        l = np.linalg.norm(b - a)
+        z = (b - a) / l
+        y = np.asarray(up, float)
+        if abs(y @ z) > .98 * np.linalg.norm(y):
+            y = np.array([0, 1.0, 0])
+        y = y - z * (y @ z)
+        y /= np.linalg.norm(y)
+        m = np.eye(4)
+        m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = np.cross(y, z), y, z, (a + b) / 2
+        with s.frame(m):
+            s.box((0, 0, 0), (w, t, l), mat, bev, grain=2, **kw)
+
+    # -------------- printed things
+    def solids(s):
+        """everything closed that is built so far: points, normals, triangles"""
+        V, N, T, o = [], [], [], 0
+        for p in s.parts:
+            if p["mat"].cut or p.get("thin"):
+                continue
+            v = np.zeros_like(p["V"])
+            f = face_normals(p["V"], p["T"])
+            for c in range(3):
+                np.add.at(v, p["T"][:, c], f)
+            V.append(p["V"]), N.append(v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)), T.append(p["T"] + o)
+            o += len(p["V"])
+        return (np.concatenate(V), np.concatenate(N), np.concatenate(T)) if V else (np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3), int))
+
+    def decal(s, label, p, n, up=(0, 0, 1), w=None, h=None, rot=0.0, nu=1, nv=1, off=.0004, reach=.05, mat=None, detail=False, tint="#ffffff", rough=.6, wear=.12, dirt=.3,
+              layer=None, curl=0.0, flat=False):
+        """lay a printed thing (or, with `layer`, a patch of a surface) onto what is already built: it takes over the triangles below it, cut to
+        its outline. p, n, up in the current frame. Where nothing is below (or flat=True) it is a sheet of nu x nv cells; curl lifts its ends."""
+        info = LABELS.get(label, {}) if label else {}
+        w = w or info["m"][0]
+        h = h or w * (info["m"][1] / info["m"][0] if info else 1)
+        m = mat or (Mat(label=label, tint=tint, rough=rough, wear=wear, dirt=dirt, var=.02) if label else Mat(layer, tint, rough, wear=wear, dirt=dirt))
+        n = np.asarray(n, float) / np.linalg.norm(n)
+        up = np.asarray(up, float)
+        if abs(up @ n) > .95 * np.linalg.norm(up):
+            up = np.array([0, 1.0, 0])
+        up = up - n * (up @ n)
+        up /= np.linalg.norm(up)
+        a = math.radians(rot)
+        side = np.cross(up, n)
+        up, side = up * math.cos(a) - side * math.sin(a), side * math.cos(a) + up * math.sin(a)
+        if s.lod:
+            nu, nv, off = max(1, nu // 2), max(1, nv // 2), max(off * 6, .003)
+        P = np.asarray(p, float)
+        e = 1e-3
+        O, X, Y, Z = s.place(np.stack([P, P + side * e, P + up * e, P + n * e]))
+        X, Y, Z = ((q - O) / np.linalg.norm(q - O) for q in (X, Y, Z))
+        ops, s.ops = s.ops, []
+        V, N, T = s.solids() if not flat else (np.zeros((0, 3)),) * 3
+        pts, uvs, faces = [], [], []
+        if len(T):
+            L = np.stack([(V - O) @ X / w + .5, (V - O) @ Y / h + .5, (V - O) @ Z], -1)
+            q = L[T]
+            fn = face_normals(V, T)
+            fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-15)
+            c = np.nonzero((fn @ Z > .2) & (q[..., 0].max(1) > 0) & (q[..., 0].min(1) < 1) & (q[..., 1].max(1) > 0) & (q[..., 1].min(1) < 1) & (np.abs(q[..., 2]).min(1) < reach))[0]
+            tree = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(int(i) for i in t) for t in T]) if len(c) else None
+            for t in c:
+                poly = [(L[i], V[i] + N[i] * 0, N[i]) for i in T[t]]
+                poly = [np.concatenate([l, v, nn]) for l, v, nn in poly]
+                for ax, lim, sg in ((0, 0, 1), (0, 1, -1), (1, 0, 1), (1, 1, -1)):
+                    out = []
+                    for i in range(len(poly)):
+                        A, B = poly[i], poly[(i + 1) % len(poly)]
+                        da, db = (A[ax] - lim) * sg, (B[ax] - lim) * sg
+                        if da >= 0:
+                            out.append(A)
+                        if da * db < 0:
+                            out.append(A + (B - A) * (da / (da - db)))
+                    poly = out
+                    if not poly:
+                        break
+                if len(poly) < 3:
+                    continue
+                poly = np.array(poly)
+                mid = poly[:, 3:6].mean(0)
+                if tree.ray_cast(Vector(mid + Z * 2e-3), Vector(Z), reach)[0] is not None:
+                    continue
+                k = len(pts)
+                nn = poly[:, 6:9] / np.linalg.norm(poly[:, 6:9], axis=1, keepdims=True)
+                nn = nn * .5 + Z * .5
+                pts += list(poly[:, 3:6] + nn / np.linalg.norm(nn, axis=1, keepdims=True) * off)
+                uvs += [poly[i, :2] for i in range(len(poly))]
+                faces.append(list(range(k, k + len(poly))))
+        if faces:
+            pts, uvs = np.array(pts), np.clip(np.array(uvs), 0, 1)
+            C = np.concatenate([uvs[f] for f in faces])
+            pts, faces = _weld(pts, faces, 2e-5)
+            s.add(pts, faces, m, C if label else C * [w, h], sharp=70, detail=detail, solid=False)
+        else:
+            u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
+            u, v = u.ravel(), v.ravel()
+            W = O + ((u - .5) * w)[:, None] * X + ((v - .5) * h)[:, None] * Y + (off + curl * (np.abs(u - .5) * 2) ** 2 + curl * .5 * (np.abs(v - .5) * 2) ** 2)[:, None] * Z
+            i, j = np.meshgrid(np.arange(nv), np.arange(nu), indexing="ij")
+            k = (i * (nu + 1) + j).ravel()
+            F = np.stack([k, k + 1, k + nu + 2, k + nu + 1], -1)
+            C = np.stack([u, v], -1) * (1 if label else [w, h])
+            s.add(W, F, m, C[F].reshape(-1, 2), sharp=70, detail=detail, solid=False)
+        s.ops = ops
+        if s.parts:
+            s.parts[-1]["thin"] = True
+
+    def tape(s, path, normals, width, mat, off=.0006, detail=False, uv01=False, conform=True):
+        """a strip along a path of points with the surface normal at each; conform lifts it onto what is below, bridging gaps"""
+        P, N = s.place(path), np.asarray(normals, float)
+        N = s.place(np.asarray(path, float) + N * 1e-3) - P
+        N /= np.linalg.norm(N, axis=1, keepdims=True)
+        T = np.gradient(P, axis=0)
+        B = np.cross(N, T)
+        B /= np.linalg.norm(B, axis=1, keepdims=True)
+        o = off * (4 if s.lod else 1)
+        ops, s.ops = s.ops, []
+        if conform:
+            V, _, F = s.solids()
+            if len(F):
+                tree = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(int(i) for i in t) for t in F])
+                for i in range(len(P)):
+                    z = [h[3] for h in (tree.ray_cast(Vector(P[i] + N[i] * .04 + B[i] * width * q), Vector(-N[i]), .07) for q in (-.48, 0, .48)) if h[0] is not None]
+                    if z:
+                        P[i] = P[i] + N[i] * (.04 - min(z))
+        V = np.concatenate([P + N * o - B * width / 2, P + N * o + B * width / 2])
+        n = len(P)
+        L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        F = np.array([[i, i + n, i + n + 1, i + 1] for i in range(n - 1)])
+        l = L / L[-1] if uv01 else L
+        C = np.concatenate([np.column_stack([l, np.zeros(n)]), np.column_stack([l, np.full(n, 1.0 if uv01 else width)])])
+        i = n // 2 - 1
+        if (face_normals(V, F[i:i + 1, :3])[0] @ N[i]) < 0:
+            F = F[:, ::-1]
+        s.add(V, F, mat, C[F].reshape(-1, 2), solid=False, detail=detail, sharp=70)
+        s.parts and s.parts[-1].update(thin=True)
+        s.ops = ops
+
+    def wrap(s, label, r, z0, z1, seg=20, a0=0.0, a1=360.0, c=(0, 0), off=.0004, r1=None, rough=.45, tint="#ffffff", wear=.25, dirt=.3, metal=0, mat=None, **kw):
+        """a label round a can, cup or bottle, readable from outside"""
+        m = mat or Mat(label=label, rough=rough, tint=tint, wear=wear, dirt=dirt, metal=metal)
+        r1 = r if r1 is None else r1
+        o = off * (3 if s.lod else 1)
+        seg = s.seg(seg, 6)
+        t = np.radians(np.linspace(a0, a1, seg + 1))
+        V = np.concatenate([np.column_stack([c[0] + (q + o) * np.cos(t), c[1] + (q + o) * np.sin(t), np.full(seg + 1, z)]) for q, z in ((r, z0), (r1, z1))])
+        F = np.array([[i, i + 1, i + seg + 2, i + seg + 1] for i in range(seg)])
+        C = np.concatenate([np.column_stack([np.linspace(0, 1, seg + 1), np.full(seg + 1, v)]) for v in (0, 1)])
+        s.add(V, F, m, C[F].reshape(-1, 2), solid=False, sharp=60, **kw)
+        if s.parts:
+            s.parts[-1]["thin"] = True
+
+    # -------------- soft things
+    def cloth(s, key, V, F, pin=(), collide=(), frames=60, mass=.3, tension=15.0, bend=.5, pressure=0.0, thickness=.004, ground=True, self_collide=True,
+              shrink=0.0, gravity=1.0, volume=None, damping=5.0):
+        """let a sheet or a bag fall: returns the points at rest. `collide` = [(V, F)], in the frame the recipe works in. Cached for the LODs."""
+        if key in s.cache:
+            return s.cache[key]
+        sc = bpy.context.scene
+        sc.gravity = (0, 0, -9.81 * gravity)
+        made = []
+
+        def obj(name, V, F):
+            me = bpy.data.meshes.new(name)
+            me.from_pydata([tuple(map(float, v)) for v in V], [], [tuple(int(i) for i in f) for f in F])
+            me.update()
+            o = bpy.data.objects.new(name, me)
+            sc.collection.objects.link(o)
+            made.append(o)
+            return o
+        for i, (cv, cf) in enumerate(collide):
+            c = obj(f"c{i}", cv, cf)
+            c.modifiers.new("col", "COLLISION")
+            c.collision.thickness_outer = .004
+            c.collision.cloth_friction = 12
+        if ground:
+            g = obj("g", [(-4, -4, 0), (4, -4, 0), (4, 4, 0), (-4, 4, 0)], [(0, 1, 2, 3)])
+            g.modifiers.new("col", "COLLISION")
+            g.collision.thickness_outer = .003
+            g.collision.cloth_friction = 25
+        o = obj("cloth", V, F)
+        md = o.modifiers.new("cloth", "CLOTH")
+        st = md.settings
+        st.quality, st.mass = 6, mass
+        st.tension_stiffness = st.compression_stiffness = tension
+        st.shear_stiffness, st.bending_stiffness = tension * .5, bend
+        st.tension_damping = st.compression_damping = st.shear_damping = damping
+        st.air_damping = 2
+        st.shrink_min = shrink
+        if pressure:
+            st.use_pressure, st.uniform_pressure_force = True, pressure
+            if volume:
+                st.use_pressure_volume, st.target_volume = True, volume
+        if len(pin):
+            vg = o.vertex_groups.new(name="pin")
+            vg.add([int(i) for i in pin], 1.0, "REPLACE")
+            st.vertex_group_mass = "pin"
+        md.collision_settings.distance_min = thickness
+        md.collision_settings.use_self_collision = self_collide
+        md.collision_settings.self_distance_min = thickness
+        md.point_cache.frame_start, md.point_cache.frame_end = 1, frames + 2
+        for f in range(1, frames + 1):
+            sc.frame_set(f)
+        me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        P = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", P)
+        for q in made:
+            d = q.data
+            bpy.data.objects.remove(q)
+            bpy.data.meshes.remove(d)
+        sc.frame_set(1)
+        s.cache[key] = P.reshape(-1, 3).astype(float)
+        return s.cache[key]
+
+    def soft(s, V, F, mat, uv=None, target=None, thick=0.0, **kw):
+        """add a simulated mesh, thinned out to `target` triangles (a fifth of that far away)"""
+        F = np.asarray(F)
+        n = len(F) * (F.shape[1] - 2)
+        want = (target or n) * (.2 if s.lod else 1)
+        if want < n * .95:
+            V, F, uv = _decimate(V, F, uv, want / n)
+        s.add(V, F, mat, uv, sharp=180 if mat.cut else 80, solid=not mat.cut, **kw)
+
+    # ------------------------------------------------------------------ everything together
+    def finish(s, budget=6000):
+        """-> [(material, arrays)]: position, normal, uv, itint, isurf, index in the game's frame"""
+        parts = s.parts
+        lo = np.min([p["V"][p["T"]].min((0, 1)) for p in parts], 0)
+        hi = np.max([p["V"][p["T"]].max((0, 1)) for p in parts], 0)
+        shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2] if s.ground else 0.0]) if s.centre else np.zeros(3)
+        if s.centre is not True and s.centre:
+            shift[:2] = -np.asarray(s.centre)[:2]
+        for p in parts:
+            p["V"] = p["V"] + shift
+        touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
+        limit = budget
+        total = sum(len(p["T"]) for p in parts)
+        if total > limit:
+            _thin(parts, limit / total, 24 if s.lod else 60)
+        occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground)
+        out = {}
+        for p, ao in zip(parts, occ):
+            m, V, T = p["mat"], p["V"], p["T"]
+            nr = _smooth(V, T, p["sharp"])
+            edge = _edges(V, T)
+            vn = np.zeros_like(V)
+            fn = face_normals(V, T)
+            for c in range(3):
+                np.add.at(vn, T[:, c], fn)
+            vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+            sd = p["seed"] % 100003
+            big, small = vnoise(V, .18, sd, 3), vnoise(V, .05, sd + 5, 2)
+            z = np.maximum(V[:, 2], 0) if s.ground else np.full(len(V), 1.0)
+            dirt = m.dirt * (.75 * np.exp(-z / .05) + .55 * (1 - ao) ** 1.5 + m.dust * np.clip(vn[:, 2], 0, 1) + .12) * (.45 + 1.1 * big)
+            wear = m.wear * edge * np.clip(small * 1.9 - .35, 0, 1.2)
+            if m.layer in SAME_INSIDE and not m.label:
+                wear = wear * np.clip(m.tint @ (.2126, .7152, .0722) / .18, .1, 1)
+            for c, r, a, soil in touches:
+                q = np.clip(1.3 * (1 - np.linalg.norm(V - c, axis=1) / r), 0, 1) * a * (.5 + small)
+                if soil:
+                    dirt = dirt + q
+                else:
+                    wear = wear + q * m.wear
+            dirt, wear = np.clip(dirt, 0, 1), np.clip(wear, 0, 1)
+            sgn = np.where(wear > .08, -wear * 128, dirt * 127)
+            tint = m.tint if p["tint"] is None else lin(p["tint"])
+            tint = tint * (1 + m.var * .8 * p["jit"][0]) * (1 + m.var * .35 * p["jit"])
+            col = tint * (1 + m.var * 2.2 * (big - .5))[:, None]
+            if m.fade:
+                f = (m.fade * np.clip(.4 + .6 * vn[:, 2], 0, 1) * (.6 + .8 * big))[:, None]
+                g = col.mean(1, keepdims=True)
+                col = col * (1 - f) + (g * .5 + col * .5 + .06) * 1.15 * f
+            a = np.column_stack([enc(col), ao])
+            layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
+            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), m.metal), np.full(len(V), m.rough), (128 + sgn) / 255])
+            o = out.setdefault("item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
+            i = T.reshape(-1)
+            o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
+            n = nr.reshape(-1, 3)
+            o["normal"].append(np.column_stack([-n[:, 0], n[:, 2], -n[:, 1]]))
+            o["uv"].append(p["uv"].reshape(-1, 2))
+            o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[i])
+            o["isurf"].append(np.rint(np.clip(q, 0, 1) * 255).astype(np.uint8)[i])
+        res = []
+        for name in sorted(out):
+            a = {k: np.concatenate(v) for k, v in out[name].items()}
+            a["normal"] = np.clip(np.rint(a["normal"] * 127), -127, 127).astype(np.int8)
+            key = np.concatenate([np.rint(a["position"] * 2e4).astype(np.int64), a["normal"], np.rint(a["uv"] * 2e4).astype(np.int64), a["itint"], a["isurf"]], 1)
+            _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+            order = np.argsort(first)
+            rank = np.empty(len(order), int)
+            rank[order] = np.arange(len(order))
+            idx = rank[inv.ravel()].reshape(-1, 3)
+            idx = idx[(idx[:, 0] != idx[:, 1]) & (idx[:, 1] != idx[:, 2]) & (idx[:, 0] != idx[:, 2])]
+            f = first[order]
+            res.append((name, {"position": a["position"][f].astype(np.float32), "normal": a["normal"][f], "uv": a["uv"][f].astype(np.float32),
+                               "itint": a["itint"][f], "isurf": a["isurf"][f], "index": idx.astype(np.uint32)}))
+        return res
+
+
+# ------------------------------------------------------------------ mesh work
+def _triangulate(V, L, st, tot):
+    """-> triangles as vertex ids, and as positions in L (for the uvs)"""
+    out = []
+    q = st[tot == 3]
+    if len(q):
+        out.append(np.stack([q, q + 1, q + 2], -1))
+    q = st[tot == 4]
+    if len(q):
+        A = [V[L[q + i]] for i in range(4)]
+        d = np.linalg.norm(A[0] - A[2], axis=1) <= np.linalg.norm(A[1] - A[3], axis=1) + 1e-9
+        a, b = q[d], q[~d]
+        out += [np.stack([a, a + 1, a + 2], -1), np.stack([a, a + 2, a + 3], -1), np.stack([b, b + 1, b + 3], -1), np.stack([b + 1, b + 2, b + 3], -1)]
+    for i in np.nonzero(tot > 4)[0]:
+        ring = [Vector(V[L[st[i] + j]]) for j in range(tot[i])]
+        n = sum((ring[j].cross(ring[(j + 1) % len(ring)]) for j in range(len(ring))), Vector())
+        t = np.array(tessellate_polygon([ring]), int).reshape(-1, 3)
+        if len(t):
+            fn = face_normals(np.array(ring), t) @ np.array(n)
+            t = np.where((fn >= 0)[:, None], t, t[:, ::-1])
+            out.append(st[i] + t)
+    Tl = np.concatenate(out)
+    T = L[Tl]
+    ok = np.linalg.norm(face_normals(V, T), axis=1) > 1e-12
+    return T[ok], Tl[ok]
+
+
+def _weld(V, F, eps=1e-6):
+    _, first, inv = np.unique(np.rint(V / max(eps, 1e-6)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel()
+    return V[first].copy(), [list(inv[np.asarray(f, int)]) for f in F]
+
+
+def _rdp(P, eps, closed):
+    """indices that keep a path within eps"""
+    if closed:
+        return np.unique(np.linspace(0, len(P) - 1, max(6, len(P) // 2)).astype(int))
+    keep = {0, len(P) - 1}
+    todo = [(0, len(P) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d = P[b] - P[a]
+        l = np.linalg.norm(d)
+        q = P[a + 1:b] - P[a]
+        e = np.linalg.norm(np.cross(q, d / l), axis=1) if l > 1e-9 else np.linalg.norm(q, axis=1)
+        i = int(np.argmax(e))
+        if e[i] > eps:
+            keep.add(a + 1 + i)
+            todo += [(a, a + 1 + i), (a + 1 + i, b)]
+    return np.array(sorted(keep))
+
+
+def _smooth(V, T, sharp):
+    """corner normals: faces round a vertex within `sharp` degrees, weighted by area, so that flat sides stay flat beside a bevel"""
+    fn = face_normals(V, T)
+    area = np.linalg.norm(fn, axis=1)
+    fu = fn / np.maximum(area[:, None], 1e-15)
+    corner = T.reshape(-1)
+    face = np.repeat(np.arange(len(T)), 3)
+    o = np.argsort(corner, kind="stable")
+    cv, cf = corner[o], face[o]
+    start = np.searchsorted(cv, np.arange(len(V)))
+    cnt = np.bincount(cv, minlength=len(V))
+    rep = cnt[cv]
+    i = np.repeat(np.arange(len(cv)), rep)
+    j = start[cv[i]] + (np.arange(len(i)) - np.repeat(np.cumsum(rep) - rep, rep))
+    ok = (fu[cf[i]] * fu[cf[j]]).sum(1) >= math.cos(math.radians(min(sharp, 179.9))) - 1e-6
+    acc = np.zeros((len(cv), 3))
+    for c in range(3):
+        acc[:, c] = np.bincount(i[ok], fn[cf[j[ok]], c], len(cv))
+    acc /= np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-15)
+    out = np.empty_like(acc)
+    out[o] = acc
+    return out.reshape(-1, 3, 3)
+
+
+def _edges(V, T):
+    """0..1 per vertex: how much of an outer edge it lies on (radius under about 1 cm)"""
+    fn = face_normals(V, T)
+    area = np.linalg.norm(fn, axis=1)
+    fu = fn / np.maximum(area[:, None], 1e-15)
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    f = np.tile(np.arange(len(T)), 3)
+    es = np.sort(e, 1)
+    key = es[:, 0].astype(np.int64) * len(V) + es[:, 1]
+    o = np.argsort(key, kind="stable")
+    key, f, es = key[o], f[o], es[o]
+    two = np.nonzero((key[:-1] == key[1:]))[0]
+    a, b, ed = f[two], f[two + 1], es[two]
+    ln = np.maximum(np.linalg.norm(V[ed[:, 0]] - V[ed[:, 1]], axis=1), 1e-9)
+    c = np.clip((fu[a] * fu[b]).sum(1), -1, 1)
+    ang = np.arccos(c)
+    convex = ((V[T[b]].mean(1) - V[T[a]].mean(1)) * fu[a]).sum(1) < 0
+    width = np.minimum(area[a], area[b]) / ln
+    k = np.where(convex, np.where(ang > 1.0, 1.0, np.clip((ang / np.maximum(width, 1e-5) - 30) / 90, 0, 1) * np.clip(ang / .35, 0, 1)), 0)
+    v = np.zeros(len(V))
+    np.maximum.at(v, ed[:, 0], k)
+    np.maximum.at(v, ed[:, 1], k)
+    return v
+
+
+def _occlusion(parts, rays, seed, ground):
+    V, T, o = [], [], 0
+    for p in parts:
+        V.append(p["V"])
+        T.append(p["T"] + o)
+        o += len(p["V"])
+    A, B = np.concatenate(V), np.concatenate(T)
+    lo, hi = A.min(0) - 3, A.max(0) + 3
+    P, F = [tuple(v) for v in A], [tuple(int(i) for i in t) for t in B]
+    if ground:
+        n = len(P)
+        P += [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]
+        F += [(n, n + 1, n + 2, n + 3)]
+    tree = BVHTree.FromPolygons(P, F)
+    nf = len(B)
+    r = np.random.default_rng(seed)
+    k = np.arange(rays) + .5
+    ph = k * 2.399963
+    ct = np.sqrt(1 - k / rays)
+    hemi = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
+    out = []
+    cast = tree.ray_cast
+    for p in parts:
+        W, t = p["V"], p["T"]
+        vn = np.zeros_like(W)
+        fn = face_normals(W, t)
+        for c in range(3):
+            np.add.at(vn, t[:, c], fn)
+        vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+        if p["mat"].cut:
+            vn = np.where(vn[:, 2:3] < 0, -vn, vn)
+        ref = np.where(np.abs(vn[:, 2:3]) < .9, np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))
+        x = np.cross(ref, vn)
+        x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+        y = np.cross(vn, x)
+        a = np.full(len(W), np.nan)
+        turn = r.uniform(0, TAU, len(W))
+        for i in range(len(W)):
+            c, q = math.cos(turn[i]), math.sin(turn[i])
+            D = (hemi[:, :1] * c - hemi[:, 1:2] * q) * x[i] + (hemi[:, :1] * q + hemi[:, 1:2] * c) * y[i] + hemi[:, 2:] * vn[i]
+            org = Vector(W[i] + vn[i] * .0025)
+            s, bad = 0.0, 0
+            for d in D:
+                hit = cast(org, Vector(d), 1.2)
+                if hit[0] is None:
+                    s += 1
+                elif hit[2] < nf and hit[1].dot(Vector(d)) > 0 and not p["mat"].cut:
+                    bad += 1  # the back of a face: this point is buried in another part
+                else:
+                    s += min(1.0, (hit[3] / 1.2) ** .8)
+            if bad < rays * .4:
+                a[i] = s / max(1, rays - bad)
+        if np.isnan(a).any():  # buried points take the value of their neighbours, so that no dark smear runs out of a joint
+            e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+            e = np.concatenate([e, e[:, ::-1]])
+            for _ in range(4):
+                m = np.isnan(a)
+                if not m.any():
+                    break
+                g = ~np.isnan(a[e[:, 1]]) & m[e[:, 0]]
+                sm, ct_ = np.bincount(e[g, 0], a[e[g, 1]], len(a)), np.bincount(e[g, 0], minlength=len(a))
+                a = np.where(m & (ct_ > 0), sm / np.maximum(ct_, 1) * .8, a)
+            a = np.nan_to_num(a, nan=.4)
+        out.append(np.clip(a, .06, 1))
+    return out
+
+
+def _decimate(V, F, uv, ratio):
+    me = bpy.data.meshes.new("d")
+    me.from_pydata([tuple(map(float, v)) for v in V], [], [tuple(int(i) for i in f) for f in F])
+    if uv is not None:
+        l = me.uv_layers.new(name="u")
+        l.data.foreach_set("uv", np.asarray(uv, np.float32).ravel())
+    o = bpy.data.objects.new("d", me)
+    bpy.context.scene.collection.objects.link(o)
+    md = o.modifiers.new("d", "DECIMATE")
+    md.ratio = ratio
+    md.use_collapse_triangulate = True
+    e = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+    P = np.empty(len(e.vertices) * 3, np.float32)
+    e.vertices.foreach_get("co", P)
+    e.calc_loop_triangles()
+    T = np.empty(len(e.loop_triangles) * 3, np.int32)
+    e.loop_triangles.foreach_get("vertices", T)
+    Tl = np.empty(len(e.loop_triangles) * 3, np.int32)
+    e.loop_triangles.foreach_get("loops", Tl)
+    C = None
+    if uv is not None:
+        q = np.empty(len(e.loops) * 2, np.float32)
+        e.uv_layers[0].data.foreach_get("uv", q)
+        C = q.reshape(-1, 2)[Tl]
+    o.to_mesh_clear()
+    bpy.data.objects.remove(o)
+    bpy.data.meshes.remove(me)
+    return P.reshape(-1, 3).astype(float), T.reshape(-1, 3), C
+
+
+def _thin(parts, ratio, small=60):
+    """over budget: collapse the parts with many triangles, leave the small ones alone"""
+    n = np.array([len(p["T"]) for p in parts])
+    want = n.sum() * ratio
+    big = (n > small) & np.array([p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str) for p in parts])
+    left = max(want - n[~big].sum(), n[big].sum() * .1)
+    r = left / max(1, n[big].sum())
+    if r >= 1:
+        return
+    for p, b in zip(parts, big):
+        if b:
+            V, T, C = _decimate(p["V"], p["T"], p["uv"].reshape(-1, 2), r)
+            if len(T) >= 4:
+                p["V"], p["T"], p["uv"] = V, T, C.reshape(-1, 3, 2)
+
+
+def build(name, n, lod, cache):
+    k = Look(name, n, lod, cache)
+    d = KINDS[name]
+    d["fn"](k)
+    out = k.finish(d["budget"] if lod == 0 else max(150, cache["tris"] * .24))
+    if lod == 0:
+        cache["tris"] = sum(len(a["index"]) for _, a in out)
+    return out
