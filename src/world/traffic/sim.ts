@@ -19,6 +19,8 @@ export interface Car {
   /** somebody sees it, so its place has to be right in every frame and not only when it thinks; set by whoever draws */
   shown: boolean;
 }
+/** Somebody on foot: where, and how fast they walk, m/s. */
+export interface Walker { x: number; z: number; vx: number; vz: number }
 export interface Lights { state(group: string): { light: Light; left: number } }
 
 /** Every car looks around so often, seconds: half of them each time. In between they roll on. */
@@ -46,6 +48,8 @@ export class Sim {
   private readonly after = new Int16Array(1024);
   /** The car somebody drives: the others see it and stop for it. */
   player: { id: -1; path: null; x: number; z: number; heading: number; length: number; v: number } | null = null;
+  /** People near a road, or on it: cars stop for whoever is in their way or about to walk into it. */
+  readonly walkers: Walker[] = [];
 
   constructor(readonly net: Network, private readonly lights: Lights, private readonly bodies: Body[]) {
     const p = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -238,6 +242,7 @@ export class Sim {
     // lanes that run into each other or lie too close: whoever is ahead on the own way is followed, whatever lane it is on
     this.gap = gap; this.lead = lead;
     if (this.player) this.beside(c, this.player);
+    for (const w of this.walkers) this.yieldTo(c, w);
     const { cars, first, after } = this, i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o = cars[n]; if (o.path !== p) this.beside(c, o); }
     gap = this.gap; lead = this.lead;
@@ -263,6 +268,38 @@ export class Sim {
     const g = u - c.s - c.length / 2 - (mine ? 2 : 0.4);
     if (g < this.gap && g > -1.5) { this.gap = Math.max(0.3, g); this.lead = Math.max(0, o.v * with_); }
   }
+
+  /** Car `c` stops for somebody on foot who stands in its way, or will be there by the time it comes. */
+  private yieldTo(c: Car, w: Walker): void {
+    const dx = w.x - c.x, dz = w.z - c.z, d2 = dx * dx + dz * dz;
+    if (d2 > 2500 || dx * c.hx + dz * c.hz < 0) return;
+    const { path: p, q } = this.follow(c, w.x, w.z);
+    if (!p) return;
+    const g = this.u - c.s - c.length / 2 - 0.5;                          // from its bumper to the shoes
+    if (g < -0.8 || g > 45) return;
+    const off = (w.x - q.x) * q.dz - (w.z - q.z) * q.dx, across = w.vx * q.dz - w.vz * q.dx, then = off + across * Math.min(2.2, g / Math.max(2.5, c.v) + 0.6);
+    // half a car and an elbow; whoever has just passed is no longer waited for
+    if (Math.abs(off) > 1.55 && Math.abs(then) > 1.7 && off * then > 0) return;
+    if (Math.abs(off) > 1.25 && off * across > 0.3) return;
+    if (g < this.gap) { this.gap = Math.max(0.2, g); this.lead = 0; }
+  }
+
+  private u = 0;
+  /** The point on the car's way (this lane or turn and the one after it) next to a spot: `u` metres from the start of its path. */
+  private follow(c: Car, x: number, z: number): { path: Path | null; q: { x: number; z: number; dx: number; dz: number } } {
+    const p = c.path, n = p.turn ? p.turn.to : c.next, o = this.found;
+    let u = c.s + Math.hypot(x - c.x, z - c.z) * 0.8;
+    o.path = null;
+    for (let i = 0; i < 4; i++) {
+      if (u > p.len && !n) return o;
+      if (u <= p.len) at(p, Math.max(0, u), o.q); else at(n!, Math.min(n!.len, u - p.len), o.q);
+      u += (x - o.q.x) * o.q.dx + (z - o.q.z) * o.q.dz;
+    }
+    this.u = u;
+    o.path = p;
+    return o;
+  }
+  private readonly found: { path: Path | null; q: { x: number; z: number; dx: number; dz: number } } = { path: null, q: { x: 0, z: 0, dx: 0, dz: 0 } };
 
   /** Free way past the junction that the car is about to cross. */
   private beyond(c: Car, rest: number): [number, number] {

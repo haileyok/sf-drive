@@ -93,7 +93,7 @@ export class HazePlugin extends MaterialPluginBase {
               #endif
             }
             #endif
-            finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW);`,
+            finalDiffuse += surfaceAlbedo * (hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW)); // what has a mirror of its own is a car`,
         }
       : {};
     return {
