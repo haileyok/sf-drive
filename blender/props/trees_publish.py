@@ -25,8 +25,11 @@ def put(src, dst):
     t = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
     if src.suffix == ".glb":
         data = src.read_bytes()
-        if re.search(r"\.v\d+\.glb$", src.name) and not src.name.startswith("treefoot"):  # LOD0 of one look
-            data = trees_outer.split(data)
+        if not src.name.startswith("treefoot"):
+            if src.name.endswith(".far.glb"):                        # LOD1 of all looks
+                data = trees_outer.finish(data, lambda look: trees_outer.split((src.parent / f"{look}.glb").read_bytes()))
+            elif re.search(r"\.v\d+\.glb$", src.name):               # LOD0 of one look
+                data = trees_outer.split(data)
         t.write_bytes(glbpack.pack(data))
     else:
         shutil.copyfile(src, t)
