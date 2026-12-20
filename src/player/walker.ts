@@ -105,11 +105,22 @@ export class Walker {
     this.time += dt;
     // ---- her way
     const wish = Math.min(1, Math.hypot(wx, wz)), before = this.speed;
-    let off = 0;
-    if (wish > 0.05) off = near(Math.atan2(wx, wz) - this.yaw);
+    let off = 0, way = 1;
+    if (wish > 0.05) {
+      let to = Math.atan2(wx, wz);
+      if (this.block) {
+        // a hand's breadth ahead: a wall aslant turns her along it, one straight ahead stops her
+        const x = this.x, z = this.z, e = 0.05;
+        this.x = x + (wx / wish) * e; this.z = z + (wz / wish) * e; this.block(this, x, z);
+        const mx = (this.x - x) / e, mz = (this.z - z) / e, m = Math.hypot(mx, mz);
+        this.x = x; this.z = z;
+        if (m < 0.97) { if (m > 0.24 && mx * wx + mz * wz > 0) { to = Math.atan2(mx, mz); way = Math.min(1, 0.45 + m * 0.6); } else way = 0; }
+      }
+      off = near(to - this.yaw);
+    }
     const steep = this.grade, tired = 1 - 0.9 * Math.max(0, steep) - 0.45 * Math.max(0, -steep);
     // she turns before she walks: the more she has to turn the slower she goes on
-    const target = wish > 0.05 ? wish * pace * clamp(tired, 0.55, 1) * clamp(1.25 - Math.abs(off) * 0.62, this.speed > 1.7 ? 0.45 : 0, 1) : 0;
+    const target = wish > 0.05 ? wish * pace * clamp(tired, 0.55, 1) * clamp(1.25 - Math.abs(off) * 0.62, this.speed > 1.7 ? 0.45 : 0, 1) * way : 0;
     const rate = target > this.speed ? (this.speed < 1.4 ? 2.6 : 3.4) : this.speed > 2 ? 5.5 : 3.6;
     this.speed += clamp(target - this.speed, -rate * dt, rate * dt);
     if (this.speed < 0.02 && target === 0) this.speed = 0;

@@ -15,6 +15,7 @@ import { Moves } from "./moves";
 import { Seat } from "./seat";
 import { Hem, Tail } from "./strands";
 import { JOG, RUN, WALK, Walker, type Ground } from "./walker";
+import { Walls } from "./walls";
 
 const BUILDING = 8, WATER = 6, WIDE = 0.27;
 const turned = (a: number) => { a %= 6.283185307; return a > Math.PI ? a - 6.283185307 : a < -Math.PI ? a + 6.283185307 : a; };
@@ -34,6 +35,8 @@ export class Player {
   private hem: Hem | null = null;
   private seat: Seat | null = null;
   private lampShade: LampShade | null = null;
+  /** she can't be drawn here: the city goes on without her, and G walks the camera as before */
+  private lost = false;
   private wished = false;
   private stands = false;
   private inCar = false;
@@ -41,22 +44,48 @@ export class Player {
   private readonly close: { x: number; z: number; hx: number; hz: number; a: number; b: number }[] = [];
   private sx = 1e9; private sz = 1e9; private look = 0;
   private back = 0; private side = 0.34; private ty = NaN; private tx = 0; private tz = 0; private lastYaw = 0; private lastPitch = 0; private idle = 0; private ran = 0; private far = 3.3;
+  private readonly walls: Walls;
   private readonly dark: HTMLElement;
   private at: { x: number; z: number; yaw: number } | null = null;
+  private readonly spot = { x: 0, z: 0 };
 
   constructor(private readonly scene: Scene, private readonly camera: FlyCamera, private readonly heights: Heights, private readonly props: Props, private readonly traffic: Traffic, private readonly drive: Drive, private readonly movers: Movers, private readonly shadows: CascadedShadowGenerator, private readonly env: Env, private readonly lamps: StreetLights) {
+    this.walls = new Walls((x, z) => heights.walkAt(x, z));
     this.dark = document.createElement("div");
     this.dark.style.cssText = "position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .22s;z-index:3";
     document.body.append(this.dark);
-    addEventListener("keydown", (e) => { if (e.code === "KeyG" && !e.repeat && !drive.on) this.toggle(); });
+    addEventListener("keydown", (e) => { if (e.code === "KeyG" && !e.repeat && !drive.on) { if (this.lost) camera.walking = !camera.walking; else this.toggle(); } });
     drive.enter = (go) => this.fade(go);
   }
 
   async load(): Promise<void> {
+    try { await this.come(); } catch (e) { this.leave(e); return; }
+    const watch = setInterval(() => {
+      const why = this.figure!.trouble;
+      if (why) this.leave(new Error(why));
+      if (why || this.figure!.ready) clearInterval(watch);
+    }, 250);
+  }
+
+  /** without her */
+  private leave(e: unknown): void {
+    console.warn("no girl:", e);
+    this.lampShade?.dispose(); this.figure?.dispose();
+    this.camera.walking = this.on || (this.wished && !this.drive.on);
+    this.figure = this.walker = this.lampShade = this.person = null;
+    this.on = this.stands = this.wished = this.inCar = false; this.lost = true;
+    if (this.traffic.guest) this.traffic.guest.driven = false;
+  }
+
+  private async come(): Promise<void> {
     const [figure, moves] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin")]);
+    this.figure = figure;
     figure.casts(this.shadows);
-    const h = this.heights, slope = { x: 0, y: 1, z: 0 };
-    const ground: Ground = { level: (x, z) => h.walkAt(x, z), slope: (x, z, out) => { h.normalTo(x, z, slope, 0.6); out[0] = -slope.x / slope.y; out[1] = -slope.z / slope.y; } };
+    const h = this.heights, walls = this.walls, slope = { x: 0, y: 1, z: 0 };
+    const ground: Ground = {
+      level: (x, z) => walls.step(x, z, h.walkAt(x, z)),
+      slope: (x, z, out) => { if (walls.onSteps(x, z)) { out[0] = out[1] = 0; return; } h.normalTo(x, z, slope, 0.6); out[0] = -slope.x / slope.y; out[1] = -slope.z / slope.y; },
+    };
     this.walker = new Walker(figure.rig, moves, ground);
     this.walker.block = (w, x, z) => this.keepOut(w, x, z);
     this.tail = new Tail(figure.rig, ["tail2", "tail3", "tail4"], [0, 1.3, -0.105], [0.42, 0.2, 0.12]);
@@ -65,7 +94,6 @@ export class Player {
     this.lampShade = new LampShade(this.scene, figure.rig, this.env, this.lamps, ground.level);
     figure.looks.lamp = this.lampShade.lamp;
     await this.lampShade.ready();
-    this.figure = figure;
     // drawn once far below, so that nothing has to be prepared when she is wanted
     figure.put(this.camera.position.x, -500, this.camera.position.z, 0);
     figure.finish();
@@ -159,6 +187,7 @@ export class Player {
   /** what stands around her, looked up again now and then */
   private around(dt: number): void {
     const w = this.walker!;
+    this.walls.around(w.x, w.z);
     if (Math.hypot(w.x - this.sx, w.z - this.sz) > 7) { this.sx = w.x; this.sz = w.z; this.props.solids(w.x, w.z, 14, this.solid); this.look = 0; }
     this.look -= dt;
     if (this.look > 0) return;
@@ -175,26 +204,30 @@ export class Player {
 
   /** Houses, water, cars and poles: she is pushed out sideways and so slides along. */
   private keepOut(w: Walker, fromX: number, fromZ: number): void {
-    const { heights, close } = this;
-    let x = w.x, z = w.z;
-    for (let round = 0; round < 2; round++) {
+    const { heights, close, walls } = this, p = this.spot;
+    p.x = w.x; p.z = w.z;
+    for (let round = 0; round < 3; round++) {
       for (const o of close) {
-        const dx = x - o.x, dz = z - o.z, f = dx * o.hx + dz * o.hz, r = dx * o.hz - dz * o.hx, qf = Math.max(-o.a, Math.min(o.a, f)), qr = Math.max(-o.b, Math.min(o.b, r));
+        const dx = p.x - o.x, dz = p.z - o.z, f = dx * o.hx + dz * o.hz, r = dx * o.hz - dz * o.hx, qf = Math.max(-o.a, Math.min(o.a, f)), qr = Math.max(-o.b, Math.min(o.b, r));
         let ef = f - qf, er = r - qr; const d = ef * ef + er * er;
         if (d >= WIDE * WIDE) continue;
         if (d > 1e-6) { const k = WIDE / Math.sqrt(d) - 1; ef *= k; er *= k; }
         else { const a = o.a - Math.abs(f), b = o.b - Math.abs(r); if (a < b) { ef = Math.sign(f || 1) * (a + WIDE); er = 0; } else { er = Math.sign(r || 1) * (b + WIDE); ef = 0; } }
-        x += ef * o.hx + er * o.hz; z += ef * o.hz - er * o.hx;
+        p.x += ef * o.hx + er * o.hz; p.z += ef * o.hz - er * o.hx;
       }
-      for (let i = Math.floor(x - WIDE); i <= Math.floor(x + WIDE); i++) for (let k = Math.floor(z - WIDE); k <= Math.floor(z + WIDE); k++) {
-        const s = heights.surfaceAt(i + 0.5, k + 0.5);
-        if (s !== BUILDING && s !== WATER) continue;
-        const dx = x - Math.max(i, Math.min(i + 1, x)), dz = z - Math.max(k, Math.min(k + 1, z)), d = dx * dx + dz * dz;
-        if (d >= WIDE * WIDE) continue;
-        if (d > 1e-6) { const q = WIDE / Math.sqrt(d) - 1; x += dx * q; z += dz * q; } else { x = fromX; z = fromZ; }
-      }
+      walls.push(p, WIDE + 0.06);
     }
-    w.x = x; w.z = z;
+    // where no wall is known the map of the ground has the last word; the edge between its squares is smoothed, or she would hang on their corners
+    const s = (x: number, z: number) => { const c = heights.surfaceAt(x, z); return c === WATER || (c === BUILDING && !walls.ready) ? 1 : 0; };
+    const f = (x: number, z: number) => { const i = Math.floor(x - 0.5) + 0.5, k = Math.floor(z - 0.5) + 0.5, u = x - i, v = z - k; return (s(i, k) * (1 - u) + s(i + 1, k) * u) * (1 - v) + (s(i, k + 1) * (1 - u) + s(i + 1, k + 1) * u) * v; };
+    const c = heights.surfaceAt(p.x, p.z);
+    if ((c === WATER || !walls.ready || c === 0) && f(p.x, p.z) > 0.25) {
+      const gx = f(p.x + 0.4, p.z) - f(p.x - 0.4, p.z), gz = f(p.x, p.z + 0.4) - f(p.x, p.z - 0.4), l = Math.hypot(gx, gz);
+      if (l > 0.05) { const k = Math.min(0.1, (f(p.x, p.z) - 0.25) * 0.8) / l; p.x -= gx * k; p.z -= gz * k; } else { p.x = fromX; p.z = fromZ; }
+    }
+    // pressed into a corner: she stays
+    if (Math.hypot(p.x - fromX, p.z - fromZ) > 0.35) { p.x = fromX; p.z = fromZ; }
+    w.x = p.x; w.z = p.z;
   }
 
   /** Over the right shoulder; never in a house, never below the ground; close to a wall it goes up and she isn't drawn when it would be inside her. */
@@ -209,17 +242,13 @@ export class Player {
     const near = 1 - Math.exp(-dt * 16);
     this.tx += (w.x - this.tx) * near; this.tz += (w.z - this.tz) * near; this.ty += (y - this.ty) * (1 - Math.exp(-dt * 9));
     this.far += ((w.speed > 2 ? 3.9 : 3.35) - this.far) * (1 - Math.exp(-dt * 2));
-    const free = (x: number, z: number) => { const s = heights.surfaceAt(x, z); return s !== BUILDING; };
-    // room to the side first, then backwards
-    let side = 0.36;
-    while (side > 0 && !free(this.tx + cy * (side + 0.35), this.tz - sy * (side + 0.35))) side -= 0.12;
-    this.side += (Math.max(0, side) - this.side) * (1 - Math.exp(-dt * 7));
-    const ox = this.tx + cy * this.side, oz = this.tz - sy * this.side;
-    let room = this.far;
-    for (let d = 0.4; d < this.far + 0.35; d += 0.22) if (!free(ox - sy * cp * d, oz - cy * cp * d)) { room = Math.max(0.35, d - 0.4); break; }
+    // room to the side first, then backwards; close to a wall she stands further to the side of the picture
+    const W = this.walls, want = 0.36 + 0.24 * Math.max(0, 1 - this.back / 1.7), side = Math.max(0, W.free(this.tx, this.tz, cy, -sy, want + 0.3) - 0.3);
+    this.side += (side - this.side) * (1 - Math.exp(-dt * (side < this.side ? 20 : 7)));
+    const ox = this.tx + cy * this.side, oz = this.tz - sy * this.side, room = Math.max(0.3, Math.min(this.far, W.free(ox, oz, -sy, -cy, this.far * cp + 0.3) / Math.max(cp, 0.2) - 0.28));
     if (this.back === 0) this.back = room;
-    this.back += (room - this.back) * (1 - Math.exp(-dt * (room < this.back ? 22 : 3.2)));
-    const px = ox - sy * cp * this.back, pz = oz - cy * cp * this.back, low = heights.walkAt(px, pz) + 0.28, py = Math.max(low, this.ty + sp * this.back + Math.max(0, 1.5 - this.back) * 0.22);
+    this.back += (room - this.back) * (1 - Math.exp(-dt * (room < this.back ? 30 : 3.2)));
+    const px = ox - sy * cp * this.back, pz = oz - cy * cp * this.back, low = this.walls.step(px, pz, heights.walkAt(px, pz)) + 0.28, py = Math.max(low, this.ty + sp * this.back + Math.max(0, 1.5 - this.back) * 0.22);
     c.position.set(px, py, pz);
     c.fov = 0.87;
     c.rotation.set(c.pitch, c.yaw, 0);

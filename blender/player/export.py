@@ -21,19 +21,23 @@ def tidy(C):
     legs = (part == 0) | ((part == 20) & (C["kind"] == 1)); keep[(p == 0) & (v[f][:, :, 2].min(1) > .905)] = False; v[legs] -= n[legs] * (.015 * st(.790, .860, v[legs][:, 2]))[:, None]
     tee = np.isin(part, (1, 11)); coat = part == 2; t = cKDTree(v[coat]); d, i = t.query(v[tee]); w = v[coat][i] - v[tee]; out = n[tee] * np.where(part[tee] == 11, -1, 1)[:, None]; cover = ((d < .07) & ((w * out).sum(1) > .2 * d)).astype(float); q = cKDTree(v[tee]).query(v[tee], 24)[1]
     for _ in range(4): cover = cover[q].mean(1)
-    z = v[tee][:, 2]; v[tee] += out * (.010 * st(.905, .865, z) - .011 * st(.35, .8, cover) * st(.88, .93, z) * st(1.30, 1.22, z))[:, None]
+    z = v[tee][:, 2]; away = v[tee] * [1 / .17 ** 2, 1 / .115 ** 2, 0]; away /= np.linalg.norm(away, axis=1)[:, None]; v[tee] += away * ((.010 + .007 * st(0, -.08, v[tee][:, 1])) * st(.905, .865, z))[:, None] - out * (.011 * st(.35, .8, cover) * st(.88, .93, z) * st(1.30, 1.22, z))[:, None]          # the hem stands off the trousers, straight out
     f = f[keep]; used = np.unique(f); mp = np.full(len(v), -1); mp[used] = np.arange(len(used)); print("tidied: %d triangles gone, shirt under the jacket %d of %d corners" % ((~keep).sum(), (cover > .5).sum(), tee.sum()))
     o = {k: a[used] for k, a in C.items() if len(a) == len(v)}; o["v"] = v[used]; o["f"] = mp[f]; return o
 
 
 def swing(C, names, J):
     """weights of the clothes: the hem hangs on bones of its own, the cuffs go halfway with the hand"""
-    v, kind = C["v"], C["kind"]; W = np.hstack([C["W"], np.zeros((len(v), len(names) - C["W"].shape[1]))]); I = names.index; W /= W.sum(1, keepdims=True); trunk = [I(b) for b in ("hips", "spine1", "spine2", "chest", "thighL", "thighR")]
+    C["v"] = v = C["v"].astype(float); kind = C["kind"]; W = np.hstack([C["W"], np.zeros((len(v), len(names) - C["W"].shape[1]))]); I = names.index; W /= W.sum(1, keepdims=True); trunk = [I(b) for b in ("hips", "spine1", "spine2", "chest", "thighL", "thighR")]
     st = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-    much = np.where((kind == 0) | (kind == 4), .85 * st(1.20, .95, v[:, 2]), np.where((kind == 2) & (v[:, 2] > .7), .4 * st(1.10, .86, v[:, 2]), 0)) * W[:, trunk].sum(1) ** 2
+    much = np.where((kind == 0) | (kind == 4), .85 * st(1.20, .95, v[:, 2]), 0) * W[:, trunk].sum(1) ** 2
+    # the shirt has no hem bones: hips, spine and both thighs already fill the four places a corner has
     front = st(.03, -.06, v[:, 1]); left = st(-.03, .03, v[:, 0]); share = np.stack([front * left, front * (1 - left), 1 - front], 1); W *= (1 - much)[:, None]; W[:, [I("hemL"), I("hemR"), I("hemB")]] += much[:, None] * share
     for s in "LR":
-        arm = J[I("hand" + s)] - J[I("farm" + s)]; l = np.linalg.norm(arm); d = (v - J[I("hand" + s)]) @ (arm / l); m = (np.isin(kind, (0, 4))) & (W[:, [I("farm" + s), I("ftw" + s), I("hand" + s)]].sum(1) > .6); g = .62 * st(-.055, .0, d) * m; W *= (1 - g)[:, None]; W[:, I("hand" + s)] += g
+        arm = J[I("hand" + s)] - J[I("farm" + s)]; l = np.linalg.norm(arm); d = (v - J[I("hand" + s)]) @ (arm / l); m = (np.isin(kind, (0, 4))) & (W[:, [I("farm" + s), I("ftw" + s), I("hand" + s)]].sum(1) > .6)
+        short = max(0, d[m].max() - .036); up = short * st(-.21, .0, d) * m; v -= up[:, None] * (arm / l); d = d - up          # sleeves end at the root of the thumb, or the hand cuts through them
+        cut = m & (d > -.06); c = J[I("hand" + s)] + d[:, None] * (arm / l); q = v - c; v[cut] = (c + q * 1.07)[cut]                                                  # and are a little wide there
+        g = .62 * st(-.055, .0, d) * m; W *= (1 - g)[:, None]; W[:, I("hand" + s)] += g
         print("cuff", s, "%d corners go with the hand" % (g > .1).sum(), "end at %.3f" % d[m].max())
     return W
 
@@ -70,7 +74,9 @@ def main(name, to):
     nh = T.normals(v, F[:14034]); key = np.c_[tr.ravel(), np.round(uv.reshape(-1, 2) * 8192)]; un, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); idx = tr.ravel()[first]; vv, uu, nn, ff = v[idx], uv.reshape(-1, 2)[first], nh[idx], inv.reshape(-1, 3); th = np.load(f"{WORK}/{name}_thick.npz"); ao = np.r_[th["ao"], np.ones(max(0, len(v) - len(th["ao"])))][idx]
     under = T.smooth(8, 22, behind[idx]) * (idx < 11144)                  # the scalp takes the colour of the hair: whatever shows between the locks
     parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[ao, under, np.zeros(len(vv)), np.ones(len(vv))], hb[idx], ff, H["m_blink"][idx], H["m_smile"][idx]))
-    bv, bn = B["v1"].astype(float), T.normals(B["v1"].astype(float), B["f1"]); bt, a, b = T.tri(B["f1"]); u = B["u1"][a, b]; tl = np.floor(u.mean(1)); hand = (tl[:, 0] == 2) & ((tl[:, 1] == 0) | (tl[:, 1] == 2)); wr = {s: names.index("hand" + s) for s in "LR"}; far = np.min([((bv - J[wr[s]]) @ norm(J[names.index("farm" + s)] - J[wr[s]])) + 9 * (bv[:, 0] * k_ < 0) for s, k_ in (("L", 1), ("R", -1))], 0); keep = hand & (far[bt].mean(1) < .050); bt, u = bt[keep], u[keep] - tl[keep][:, None]; uv = atlas(np.clip(u, 0, 1), 2, 0, 1, 1); key = np.c_[bt.ravel(), np.round(uv.reshape(-1, 2) * 8192)]; un, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); idx = bt.ravel()[first]; ff = inv.ravel().reshape(-1, 3); vv, uu, nn = bv[idx], uv.reshape(-1, 2)[first], bn[idx]; parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[np.full(len(vv), .8), np.zeros((len(vv), 2)), np.ones(len(vv))], sk.W[idx].astype(float), ff, np.zeros_like(vv), np.zeros_like(vv)))
+    bv, bn = B["v1"].astype(float), T.normals(B["v1"].astype(float), B["f1"]); bt, a, b = T.tri(B["f1"]); u = B["u1"][a, b]; tl = np.floor(u.mean(1)); hand = (tl[:, 0] == 2) & ((tl[:, 1] == 0) | (tl[:, 1] == 2)); wr = {s: names.index("hand" + s) for s in "LR"}; far = np.min([((bv - J[wr[s]]) @ norm(J[names.index("farm" + s)] - J[wr[s]])) + 9 * (bv[:, 0] * k_ < 0) for s, k_ in (("L", 1), ("R", -1))], 0); keep = hand & (far[bt].mean(1) < .050); bt, u = bt[keep], u[keep] - tl[keep][:, None]; uv = atlas(np.clip(u, 0, 1), 2, 0, 1, 1); key = np.c_[bt.ravel(), np.round(uv.reshape(-1, 2) * 8192)]; un, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); bv = bv.copy(); t_ = T.smooth(-.034, .0, far)
+    for s_ in 'LR': h_, x_ = J[wr[s_]], norm(J[names.index('farm' + s_)] - J[wr[s_]]); on_ = bv[:, 0] * (1 if s_ == 'L' else -1) > 0; q_ = bv - h_; al = (q_ @ x_)[:, None] * x_; bv[on_] = (h_ + al + (q_ - al) * (1 - .20 * t_)[:, None])[on_]      # the wrist gives way inside the sleeve
+    idx = bt.ravel()[first]; ff = inv.ravel().reshape(-1, 3); vv, uu, nn = bv[idx], uv.reshape(-1, 2)[first], bn[idx]; parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[np.full(len(vv), .8), np.zeros((len(vv), 2)), np.ones(len(vv))], sk.W[idx].astype(float), ff, np.zeros_like(vv), np.zeros_like(vv)))
     at = 0; cat = [[] for _ in range(9)]
     for p in parts: [cat[i].append(x + (at if i == 6 else 0)) for i, x in enumerate(p)]; at += len(p[0])
     c = [np.concatenate(x) for x in cat]; mesh("skin", c[0], c[1], c[2], c[3], c[4], c[5], c[6], blink=c[7], smile=c[8])

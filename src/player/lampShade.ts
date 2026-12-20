@@ -103,6 +103,8 @@ export class LampShade {
     this.drawn = true;
   }
 
+  dispose(): void { for (const s of this.strips) s.mesh.dispose(false, true); this.strips.length = 0; }
+
   /** prepares the program */
   async ready(): Promise<void> { await Promise.all(this.strips.map((s) => s.material.forceCompilationAsync(s.mesh))); }
 }

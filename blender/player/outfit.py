@@ -190,7 +190,7 @@ def main(name, S):
     for (g, pn), p in panels.items():
         if g in ("shoe", "metal"): continue
         cl, tn, bn = colour(p, g, girl[g]), None, None; k = p.k / 1e3; hx, hy = np.gradient(p.h, axis=1) * k, np.gradient(p.h, axis=0) * k; nx, ny = p.nx - np.clip(hx, -1.2, 1.2), p.ny - np.clip(hy, -1.2, 1.2); l = np.sqrt(nx * nx + ny * ny + 1); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); fd = getattr(p, 'fold', None); cav = np.clip(1 + (p.h - gaussian_filter(p.h, 3 * k)) * .35, .45, 1.1) * (1 if fd is None else np.clip(1 + (fd - gaussian_filter(fd, 9 * k)) * .16, .62, 1.))
-        w = p.m2; C[a, b][w] = cl[w]; N[a, b][w] = np.stack([nx / l, ny / l, np.zeros_like(nx)], -1)[w]; AO[a, b][w] = (np.clip(p.ao, 0, 1) * np.minimum(cav, 1))[w]; M[a, b] |= w
+        w = p.m2; C[a, b][w] = cl[w]; N[a, b][w] = np.stack([nx / l, ny / l, np.zeros_like(nx)], -1)[w]; AO[a, b][w] = (np.clip(p.ao, .62 if (g, pn[0]) == ('jacket', 'C') else .20, 1) * np.minimum(cav, 1))[w]; M[a, b] |= w
     p = sp_; cl, nx, ny, ao = shoe_paint(p, shoe, su, sky); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); C[a, b], N[a, b, 0], N[a, b, 1], AO[a, b], M[a, b] = cl, nx, ny, ao, True
     p = metal; a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.hypot(p.X - .01, p.Y - .01) * 1e3; C[a, b] = (np.array([.42, .25, .13]) * (.65 + .35 * smooth(9, 5, r) + .25 * (np.abs(r - 6.2) < .5))[..., None]); M[a, b] = True
     for p, cl, per in ((sock, (.50, .48, .43), 3.0), (band, (.012, .012, .014), 1.1)): a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.sin(p.X * 1e3 * 2 * np.pi / per); C[a, b] = np.array(cl, np.float32) * (1 + .12 * r)[..., None]; N[a, b, 0] = -.35 * np.cos(p.X * 1e3 * 2 * np.pi / per); AO[a, b] = .8; M[a, b] = True
