@@ -19,7 +19,9 @@ import shapely
 
 import buildings_attrs as A
 import buildings_data as D
+import buildings_doors as DO
 import buildings_edges as E
+import buildings_ground as GR
 import buildings_landmarks as LM
 import buildings_shapes as S
 from common import CORE, OUT, TILE, WORK, tile_id, tile_of, tiles
@@ -210,6 +212,8 @@ def emit(recs, marks):
         if e["k"] == "street":
             if lo is None:
                 o |= {"w": round(float(e["w"]), 2), "wa": round(float(e["wa"]), 2), "wb": round(float(e["wb"]), 2)}
+                if e.get("gp"):
+                    o["gp"] = [round(v, 2) + 0.0 for q in e["gp"] for v in q]
             o["d"] = round(float(e["d"]), 1)
         elif e["k"] != "party" and lo is None and e["w"] > base + 0.4:
             o["w"] = round(float(e["w"]), 1)
@@ -302,6 +306,7 @@ def main():
     with ProcessPoolExecutor(20, get_context("fork")) as ex:
         for k, (e, fr) in ex.map(_edges, range(len(recs)), chunksize=64):
             recs[k]["edges"] = e
+    GR.settle(recs, log)
     log("attributes ...")
     attributes(recs)
     roof_colours(recs)
@@ -310,6 +315,8 @@ def main():
     with open(WORK / "bld_final.pkl", "wb") as h:
         pickle.dump(recs, h, 5)
     canopy(recs)
+    log("doors and steps ...")
+    DO.main()
     if "--no-far" not in sys.argv:
         import buildings_far
 

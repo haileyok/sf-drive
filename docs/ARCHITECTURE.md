@@ -101,15 +101,18 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 `public/data/buildings/{id}.json`: `{ "buildings": [B, ...] }`; a building is in the tile of its centroid. Tile-local x/z.
 ```
 B = { id, use, style, year, stories, units, seed, name?,
-      base,               // ground elevation where the walls start (lowest point along the footprint)
+      base,               // lowest drawn ground along the walls; walls are drawn down to 0.5 m below it
       parts: [ { ring:[x0,z0,x1,z1,...], holes?:[...], y0, y1,            // absolute elevations; ring counter-clockwise from above
                  edges:[{k:"street|side|party|rear", w:<front ground height>, d:<distance to the curb>}...],
                  roof:{type:"flat|gable|hip|shed|dome|pyramid", ridge?, axis?, parapet?} } ],
-      color?, roofColor:[r,g,b], landmark?: "<glb name>" }  // landmark set: skip generation, a model replaces it
+      color?, roofColor:[r,g,b], landmark?: "<glb name>",   // landmark set: skip generation, a model replaces it
+      steps?: [[x, z, out, foot, bottom, porch], ...] }  // flights in front of doors, fitted to the drawn ground: x, z on the wall, reach in front
+                          // of it, level of the foot, lowest point of the sides
 ```
 Edge details: `w` is the ground height next to the middle of the wall; `street` edges also have `wa` and `wb`, the ground heights at
 the start and the end of the edge (sidewalks slope), `d`, the distance to the curb, and `shop:1` where the ground floor is a shop front.
-These heights are the ground surface without the 0.15 m curb: add `CURB_H` where a sidewalk touches the wall. `party` walls touch a neighbour and have no windows.
+These heights are the drawn pavement or yard right in front of the wall (`ground_height.py`), kerb height included: add nothing. Where the ground between the ends is not
+straight within 2 cm, `gp` lists the points in between: `[u, y, u, y, ...]`, u in metres from the start of the edge. `party` walls touch a neighbour and have no windows.
 `use` is one of: `house`, `flats`, `apartments`, `mixed` (homes over shops), `hotel`, `retail`, `office`, `industrial`, `parking`,
 `civic`, `school`, `hospital`, `church`, `shed`. `stories` counts the floors above the front sidewalk, with a garage or raised basement as one.
 A missing `w` means about the height of `base`. An edge may have `lo`: the wall is hidden below that elevation by a neighbour or by a lower part of the same building, so start it there
@@ -122,6 +125,8 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `style` is one of: `victorian`, `edwardian`, `marina`, `midcentury`, `modern_res`, `apartment_old` (brick or stucco,
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
+`WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them.
+The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
 `public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
 
 ### FACADES

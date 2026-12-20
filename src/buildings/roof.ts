@@ -107,12 +107,12 @@ function clip(poly: number[], by: number[]): number[] {
   return p;
 }
 
-export function flatRoof(s: Sink, ring: number[], holes: number[][] | undefined, y: number, m: Mat): void {
+export function flatRoof(s: Sink, ring: number[], holes: number[][] | undefined, y: number, m: Mat, top = true): void {
   s.use(m);
   const pts = holes?.length ? ring.concat(...holes) : ring, at: number[] = [];
   let n = ring.length / 2;
   for (const h of holes ?? []) { at.push(n); n += h.length / 2; }
-  s.cap(pts, earcut(pts, at.length ? at : undefined), y, true, 1);
+  s.cap(pts, earcut(pts, at.length ? at : undefined), y, top, top ? 1 : 0.6);
 }
 
 /** Pitched roof over a ring that may already include the overhang. */

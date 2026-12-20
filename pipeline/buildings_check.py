@@ -14,7 +14,9 @@ import shapely
 from shapely.geometry import Polygon
 
 import buildings_data as D
+from buildings_doors import openings
 from common import OUT, TILE, WORK, tiles
+from ground_height import ground_y
 from heightfield import H
 
 
@@ -34,10 +36,50 @@ def doubled(P0, P1, y0, y1):
     return i[m], j[m], (run * (np.minimum(y1[i], y1[j]) - np.maximum(y0[i], y0[j])))[m]
 
 
+def steps_on_ground(o):
+    """How well the outside steps stand: metres of air under their sides and front, and height of the lowest tread's foot above the ground in front of it."""
+    m = (o["kind"] == "stairs") & (o["out"] > 0.02)
+    o = {k: v[m] for k, v in o.items()}
+    n, t = np.linspace(0, 1, 25), np.linspace(-0.5, 0.5, 9)
+    px = lambda u, w: (o["x"][:, None] + o["nx"][:, None] * w - o["nz"][:, None] * u, o["z"][:, None] + o["nz"][:, None] * w + o["nx"][:, None] * u)  # noqa: E731
+    hw, out = o["w"][:, None] / 2 + 0.03, o["out"][:, None]
+    with np.errstate(all="ignore"):
+        side = np.nanmax([o["bottom"][:, None] - ground_y(*px(s * hw, 0.04 + (out - 0.04) * n)) for s in (-1, 1)], (0, 2))
+        y = ground_y(*px(o["w"][:, None] * t, out + 0.03))
+        front, foot = np.nanmax(o["bottom"][:, None] - y, 1), o["foot"] - np.nanmax(y, 1)
+    return np.fmax(side, front), foot, o
+
+
+def walls_on_ground(tiles):
+    """Lowest ground along every wall that reaches it, minus the bottom of the wall (facade code: 0.5 m below y0)."""
+    A, B, bot, ids = [], [], [], []
+    for (i, j), bs in tiles.items():
+        for b in bs:
+            for p in b["parts"]:
+                if p["y0"] > b["base"] + 0.5:
+                    continue
+                q = np.array(p["ring"]).reshape(-1, 2) + [i * TILE, j * TILE]
+                k = [n for n, e in enumerate(p["edges"]) if "lo" not in e]
+                A.append(q[k])
+                B.append(np.roll(q, -1, 0)[k])
+                bot += [p["y0"] - 0.5] * len(k)
+                ids += [b["id"]] * len(k)
+    A, B, bot = np.concatenate(A), np.concatenate(B), np.array(bot)
+    d = B - A
+    ln = np.maximum(np.hypot(*d.T), 1e-6)
+    low = np.full(len(A), np.inf)
+    for t in np.linspace(0.02, 0.98, 21):
+        for w in (0.06, 0.3):
+            q = A + d * t + np.column_stack([d[:, 1], -d[:, 0]]) / ln[:, None] * w
+            low = np.fmin(low, ground_y(*q.T))
+    return low - bot, A, ids
+
+
 def main():
     bad = {k: [] for k in ("ring invalid", "ring clockwise", "edges != corners", "y1 <= y0", "ridge below eaves", "hole edges", "no parts", "not finite")}
     P, own, B, top, y0s = [], [], [], [], []
     W = [[], [], [], [], []]
+    by = {}
     size = gz = 0
     big = []
     for i, j in tiles():
@@ -75,6 +117,7 @@ def main():
                 top.append(p["roof"].get("ridge", p["y1"]))
                 y0s.append(p["y0"])
             B.append(b)
+            by.setdefault((i, j), []).append(b)
     P, own, top = np.array(P), np.array(own), np.array(top)
     print(f"{len(B)} buildings, {len(P)} parts, {size / 1e6:.1f} MB ({gz / 1e6:.1f} MB gzip), largest tiles {sorted(big)[-3:]}")
     for k, v in bad.items():
@@ -102,6 +145,16 @@ def main():
         low = on * (np.array(y0s) < H.sample(shapely.get_x(shapely.centroid(P)), shapely.get_y(shapely.centroid(P))) + 3)
         w = np.argsort(-low)[:8]
         print(f"parts standing on the road: {(low > 2).sum()} with more than 2 m2, {low.sum():.0f} m2;", [(B[own[k]]["id"], round(float(low[k])), [round(v) for v in P[k].centroid.coords[0]]) for k in w if low[k] > 2])
+    # on the ground
+    d, a, ids = walls_on_ground(by)
+    f = np.isfinite(d)
+    print(f"walls that reach the ground: {f.sum()}, less than 0.4 m below it: {(d[f] < 0.4).sum()}, hanging: {(d[f] < 0).sum()}")
+    for k in np.argsort(np.where(f, d, 9))[:4]:
+        print("   ", ids[k], round(float(d[k]), 2), a[k].round().tolist())
+    gap, foot, o = steps_on_ground(openings(False))
+    print(f"flights outside the wall: {len(gap)}; more than 5 cm of air under them: {(gap > 0.05).sum()}; foot more than 5 cm above the ground: {(foot > 0.05).sum()}, more than 20 cm: {(foot > 0.2).sum()}")
+    for k in np.argsort(-np.nan_to_num(np.maximum(gap, foot), nan=-9))[:6]:
+        print("   ", o["id"][k], round(float(gap[k]), 2), round(float(foot[k]), 2), round(float(o["x"][k])), round(float(o["z"][k])))
     # heights
     c = shapely.centroid(P)
     tall = D.tall()

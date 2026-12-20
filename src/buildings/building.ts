@@ -3,8 +3,8 @@ import { SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
-import { CURB, buildFronts, gridWall } from "./facade";
-import { F_BACK, F_TOP, Frame, type Sink, type WinSpec } from "./sink";
+import { buildFronts, gridWall } from "./facade";
+import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
 /** Heights of the floors, common to all walls of a building. */
@@ -130,13 +130,49 @@ function parapets(b: Building, part: Part, r: (k: number) => number): [number, n
   }
 }
 
+/** Hangs in the air: a canopy, or a building over a street. `y0` is the base of the building for all other parts. */
+const raised = (b: Building, p: Part) => p.y0 > b.base + 0.5;
+
+const inRing = (r: number[], x: number, z: number): boolean => {
+  let c = false;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > z !== r[j + 1] > z && x < r[i] + ((z - r[i + 1]) / (r[j + 1] - r[i + 1])) * (r[j] - r[i])) c = !c;
+  return c;
+};
+
+/** Roof on posts: filling stations, bus stops, market halls. */
+function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
+  const { s, b, c, lod, r } = x, h = part.y0 - b.base;
+  s.use(c.trim);
+  for (const w of walls) if (w.lo < part.y1) s.front(Frame.between(w.x0, w.z0, w.x1, w.z1), 0, wallLength(w), Math.max(part.y0, w.lo), part.y1, 0, 0.95, 1);
+  flatRoof(s, ring, part.holes, part.y1, c.roof);
+  flatRoof(s, ring, part.holes, part.y0, c.trim, false);
+  if (lod === 2) return;
+  // posts on a grid along the longest side, set in from the edge
+  const l = walls.reduce((a, w) => (wallLength(w) > wallLength(a) ? w : a)), F = Frame.between(l.x0, l.z0, l.x1, l.z1);
+  let u0 = Infinity, u1 = -Infinity, d1 = -Infinity;
+  for (let i = 0; i < ring.length; i += 2) {
+    const px = ring[i] - F.ox, pz = ring[i + 1] - F.oz, u = px * F.tx + pz * F.tz, d = -(px * F.nx + pz * F.nz);
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); d1 = Math.max(d1, d);
+  }
+  const lu = u1 - u0, small = Math.min(lu, d1) < 7, e = Math.min(1.8, lu * 0.18, d1 * 0.22), nu = Math.max(1, Math.round((lu - 2 * e) / 8)), nd = small && d1 < 7 ? 0 : Math.max(1, Math.round((d1 - 2 * e) / 8));
+  const m = h > 6 ? 0.28 : h > 3.4 ? 0.2 : 0.07;
+  s.use(r(21) < 0.5 ? c.trim : { ...c.trim, r: 176, g: 178, b: 178, wear: 0.3 });
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) {
+    const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2, X = F.x(u, -d), Z = F.z(u, -d);
+    if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) continue;
+    const G = new Frame(X, Z, F.tx, F.tz, 1);
+    s.box(G, -m, m, b.base - 0.6, part.y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
+  }
+}
+
 function buildPart(x: Ctx, part: Part): void {
   const { s, b, c, lod, lv, r } = x;
   const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury" || b.style === "modern_res" || b.style === "apartment_old";
   let walls = outline(part, lod < 2 && res);
   if (walls.length < 3) return;
   if (lod === 2) walls = simplify(walls, 0.8);
-  const ring = ringOf(walls), shape = shapeOf(part, ring);
+  const ring = ringOf(walls), shape = shapeOf(part, ring), up = raised(b, part);
+  if (up && b.parts.every((p) => raised(b, p))) { canopy(x, part, walls, ring); return; }
   const [pf, ps] = shape.pitched ? [0, 0] : parapets(b, part, r);
   const done = lod < 2 ? buildFronts(x, part, walls, shape, STOREY[b.style]?.[2] ?? 0.7, pf) : null;
   const tower = b.style === "tower_glass" || b.style === "tower_stone" || b.style === "office_mid" || b.style === "civic";
@@ -144,12 +180,12 @@ function buildPart(x: Ctx, part: Part): void {
     if (done?.has(w)) continue;
     const len = wallLength(w);
     if (len < 0.05 || w.lo >= part.y1) continue;
-    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, part.y0 > lv.g + 2.5 ? part.y0 : Math.min(part.y0, ground) - 0.5);
-    const up = w.k === "street" ? pf : ps, top = part.y1 + up;
+    const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5);
+    const over = w.k === "street" ? pf : ps, top = part.y1 + over;
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
     s.use(c.body);
-    if (!shape.pitched && lod < 2 && up > 0.05) s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_TOP | F_BACK, 0.9);
-    if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, up, shape); continue; }
+    if (!shape.pitched && lod < 2 && over > 0.05) s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_TOP | F_BACK, 0.9);
+    if (w.k === "party" || len < 1.8 || b.style === "shed" || b.style === "church") { plainWall(x, w, bottom, over, shape); continue; }
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
       for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
@@ -160,7 +196,7 @@ function buildPart(x: Ctx, part: Part): void {
     while (f0 < Math.max(bottom, ground - 0.5)) f0 += lv.fh;
     while (f0 - lv.fh > ground + 0.9 && f0 - lv.fh > bottom) f0 -= lv.fh;
     const n = Math.round((part.y1 - f0) / lv.fh);
-    if (n < 1) { plainWall(x, w, bottom, up, shape); continue; }
+    if (n < 1) { plainWall(x, w, bottom, over, shape); continue; }
     const end = Math.min(part.y1, f0 + n * lv.fh);
     wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street"));
     if (shape.pitched) plainWall(x, w, end, 0, shape); else s.front(F, 0, len, end, top);
@@ -184,6 +220,7 @@ function buildPart(x: Ctx, part: Part): void {
   if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : w.k === "street" ? 0.42 : 0.3)), shape, roofMat(b, true), c.trim, 0.16, lod === 0);
   else {
     flatRoof(s, ring, part.holes, part.y1, c.roof);
+    if (up) flatRoof(s, ring, part.holes, part.y0, c.body, false);
     if (part.roof?.type === "dome" && part.roof.ridge! > part.y1 + 0.5) domeRoof(s, ring, part.y1, part.roof.ridge!, roofMat(b, true));
     else if (lod < 2 && !part.holes?.length) {
       let a = 0;
@@ -205,7 +242,7 @@ export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
     p.edges?.forEach((e, i) => {
       if (e.k !== "street" || e.w === undefined) return;
       const j = (i + 1) % n, l = Math.hypot(p.ring[j * 2] - p.ring[i * 2], p.ring[j * 2 + 1] - p.ring[i * 2 + 1]) / (1 + (e.d ?? 20) / 12);
-      if (l > best) { best = l; g = e.w + CURB; }
+      if (l > best) { best = l; g = e.w; }
     });
   }
   s.ground = g;

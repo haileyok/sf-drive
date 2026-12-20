@@ -1,6 +1,7 @@
 """Where stairs, doors and garages meet the street, from the same code that draws them.
 
-  python buildings_doors.py          # after buildings.py; needs node and node_modules
+  python buildings_doors.py          # last step of buildings.py; needs node, node_modules and the ground tiles. Fits the steps to the ground first
+  python buildings_doors.py --plan   # before the yards exist: as if every yard were level at today's height at the facade
 
 WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, foot, d}]  world metres. x, z: middle of the opening on the facade;
                      nx, nz: towards the street; w: clear width; out: how far the steps reach out of the facade; y: door sill or garage floor;
@@ -17,21 +18,20 @@ import sys
 import numpy as np
 
 from common import OUT, REPO, WORK
+from buildings_ground import KERB, RUN, solve_steps, write_steps
 from ground_height import ground_y, walk_y
 
-RUN = 1.52     # metres out per metre up, as in facade.ts
-KERB = 2.7     # what the steps leave free in front of the kerb
-COLS = ("id", "kind", "x", "z", "nx", "nz", "w", "y", "out", "foot", "bottom", "kerb")
+COLS = ("id", "kind", "x", "z", "nx", "nz", "w", "y", "out", "foot", "bottom", "kerb", "steps", "porch", "tile")
 
 
-def openings(tiles=OUT / "buildings", name="doors", root=REPO):
-    """Rows of src/buildings/dev/doors.ts as a dict of arrays."""
+def openings(raw, tiles=OUT / "buildings", name="doors", root=REPO):
+    """Rows of src/buildings/dev/doors.ts as a dict of arrays. raw: before the steps are fitted to the ground."""
     b = root / "node_modules" / f".sf-{name}"   # in node_modules, so that the bundle finds its packages
     env = dict(os.environ, NODE_ENV="production")
     subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", "src/buildings/dev/doors.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
                    cwd=root, check=True, env=env)
     out = WORK / f"{name}.json"
-    subprocess.run(["node", str(b / "doors.js"), str(tiles), str(out)], cwd=root, check=True)
+    subprocess.run(["node", str(b / "doors.js"), str(tiles), str(out), *(["raw"] if raw else [])], cwd=root, check=True)
     rows = json.loads(out.read_text())
     return {c: np.array(v) for c, v in zip(COLS, zip(*rows))}
 
@@ -60,9 +60,14 @@ def level_yards(o):
 
 
 def main():
-    o = openings()
+    o = openings(True)
+    if "--plan" in sys.argv:
+        out, foot = level_yards(o)
+    else:
+        write_steps(o, *solve_steps(o))
+        o = openings(False)
+        out, foot = o["out"], o["foot"]
     d, _ = to_walk(o)
-    out, foot = level_yards(o) if "--plan" in sys.argv else (o["out"], o["foot"])
     r = lambda v, n=2: None if not np.isfinite(v) else round(float(v), n) + 0.0  # noqa: E731
     rec = [{"id": str(o["id"][k]), "kind": str(o["kind"][k]), "x": r(o["x"][k]), "z": r(o["z"][k]), "nx": r(o["nx"][k], 4), "nz": r(o["nz"][k], 4),
             "w": r(o["w"][k]), "out": r(out[k]), "y": r(o["y"][k]), "foot": r(foot[k]), "d": r(d[k])} for k in range(len(o["x"]))]

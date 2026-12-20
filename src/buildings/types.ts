@@ -1,10 +1,12 @@
 /** Building description as written by the BUILDINGS pipeline (docs/ARCHITECTURE.md). Tile-local x/z, absolute y. */
 export interface Edge {
   k: "street" | "side" | "party" | "rear";
-  /** Ground height in front of the middle of the wall, and at both ends. Missing where the wall stands on something else. */
+  /** Height of the pavement or yard, as drawn, in front of the middle of the wall and at both ends. Missing where the wall stands on something else. */
   w?: number;
   wa?: number;
   wb?: number;
+  /** The same between the ends where it is not straight: u, y, u, y, ... with u in metres from the start of the edge. */
+  gp?: number[];
   /** Distance to the curb. */
   d?: number;
   /** Has a shop on the ground floor. */
@@ -49,6 +51,8 @@ export interface Building {
   parts: Part[];
   color?: number[];
   roofColor?: number[];
+  /** Flights of steps in front of doors, solved on the drawn ground: x, z on the wall, reach, level of the foot, lowest point of the sides, porch. */
+  steps?: number[][];
   landmark?: string;
 }
 

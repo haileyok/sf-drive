@@ -250,8 +250,8 @@ export function garageDoor(k: Look, F: Frame, u0: number, u1: number, v0: number
   s.box(F, u0, u1, v1, v1 + 0.1, 0, 0.025, F_FRONT | F_BOTTOM);
 }
 
-/** Straight flight from depth w0 (bottom, outside) to w1 (top), between two elevations. Solid underneath. */
-export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: Mat, sides = true): void {
+/** Straight flight from depth w0 (bottom, outside) to w1 (top), between two elevations. Solid underneath; its sides go down to `b` (null: no sides). */
+export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: Mat, b: number | null): void {
   const { s } = k, n = Math.max(1, Math.round((y1 - y0) / 0.178)), rise = (y1 - y0) / n, run = (w0 - w1) / n;
   s.use(m);
   if (!k.hi) {
@@ -262,9 +262,8 @@ export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1:
       s.front(F, u0, u1, v - rise, v, a, 0.75, 0.95);
       s.flat(F, u0, u1, a - run, a, v, true, 0.95);
     }
-  if (!sides) return;
+  if (b === null) return;
   // stringers down into the ground
-  const b = y0 - 1.2;
   s.quad(F.x(u0, w1), b, F.z(u0, w1), F.x(u0, w1), y1, F.z(u0, w1), F.x(u0, w0), y0 + rise, F.z(u0, w0), F.x(u0, w0), b, F.z(u0, w0), 0.85);
   s.quad(F.x(u1, w0), b, F.z(u1, w0), F.x(u1, w0), y0 + rise, F.z(u1, w0), F.x(u1, w1), y1, F.z(u1, w1), F.x(u1, w1), b, F.z(u1, w1), 0.85);
 }
