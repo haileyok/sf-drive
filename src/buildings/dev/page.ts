@@ -1,5 +1,6 @@
 /**
  * Test page for the buildings: the real sky, ground and streaming, no traffic, props or people.
+ * small: only what is next to the camera, for software rendering; near=<metres> how far fronts have their joinery (0: none).
  * facades.html?x=&z=&h=1.7&yaw=&pitch=&fov=&t=<hour>&lod=<force 0|1|2>&glow=&debug=n|a|r&noshadow&nopost&bench
  */
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
@@ -26,6 +27,7 @@ import { loadArray, loadSkyMap } from "../../core/textures";
 import { createGroundMaterial, GROUND_LAYERS } from "../../world/groundMaterial";
 import { World } from "../../world/world";
 import { createFacadeMaterial } from "../material";
+import { NearFronts } from "../near";
 
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 const params = new URLSearchParams(location.search);
@@ -77,7 +79,14 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
   const world = new World(scene, heights, { ground, water, wear: water, wires: null, facade, rail: paint.rail }, shadows);
+  const near = new NearFronts(scene, world, shadows);
+  if (params.has("small")) { world.nearRadius = world.groundRadius = 25; world.midRadius = -1; world.wearRadius = -1; }
   const post = params.has("nopost") ? null : new Post(scene, camera, env, sky);
+  if (!post) {
+    // without the light meter: a fixed exposure and a film curve
+    const c = scene.imageProcessingConfiguration;
+    c.toneMappingEnabled = true; c.toneMappingType = 1; c.exposure = Number(params.get("ev") ?? 0.35); c.contrast = 1.1;
+  }
   const probe = new EngineInstrumentation(engine);
   probe.captureGPUFrameTime = params.has("bench");
 
@@ -96,13 +105,17 @@ async function start() {
     const lod = p.get("lod");
     world.lod0Radius = lod === null ? 230 : lod === "0" ? 700 : -1;
     world.lod1Radius = lod === null ? 1100 : lod === "1" ? 1500 : lod === "2" ? -1 : 1100;
+    if (params.has("small")) { world.lod0Radius = 25; world.lod1Radius = 150; }
+    if (!post) scene.imageProcessingConfiguration.exposure = n("ev", 0.35);
+    near.radius = n("near", 27);
+    near.keep = near.radius && near.radius + 11;
   };
   view(params);
   const settle = async () => {
     window.__ready = false;
     for (let ok = 0; ok < 12; ) {
       await new Promise((r) => requestAnimationFrame(r));
-      ok = world.settled && sky.ready && facade.facade.loaded && scene.isReady() ? ok + 1 : 0;
+      ok = world.settled && near.settled && sky.ready && facade.facade.loaded && scene.isReady() ? ok + 1 : 0;
     }
     window.__ready = true;
   };
@@ -112,7 +125,7 @@ async function start() {
     env.update(0); sky.update(0); post?.update(0);
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, facade };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, facade, near };
   const times: number[] = [];
   let last = performance.now(), frames = 0;
   engine.runRenderLoop(() => {
@@ -127,13 +140,14 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
+    near.update(camera.position.x, camera.position.y, camera.position.z);
     post?.update(dt);
     scene.render();
     if (++frames % 10 === 0) {
       const s = [...times].sort((a, b) => a - b);
       window.__stats = {
         ms: +(s[s.length >> 1] ?? 0).toFixed(1), gpu: probe.captureGPUFrameTime ? +(probe.gpuFrameTimeCounter.lastSecAverage / 1e6).toFixed(2) : undefined,
-        draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, tris: Math.round(scene.getActiveIndices() / 3), exposure: post && +post.exposure.toFixed(3), errors: world.pool.errors.length,
+        draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, tris: Math.round(scene.getActiveIndices() / 3), exposure: post && +post.exposure.toFixed(3), errors: world.pool.errors.length, near: near.count,
       };
     }
   });

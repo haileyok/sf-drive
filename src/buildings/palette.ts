@@ -71,7 +71,7 @@ export function roofMat(b: Building, pitched: boolean): Mat {
 }
 
 export function scheme(b: Building): Scheme {
-  const s = b.seed, q = (k: number) => rnd(s, k);
+  const s = b.seed, q = (k: number) => rnd(s, k === 4 || k === 9 ? k + 1000 * (b.alt ?? 0) : k);
   const st: Style = b.style;
   const wear = 0.15 + 0.6 * q(1) * q(2) + (b.year && b.year < 1950 ? 0.08 : 0);
   let trio: RGB[], body: Mat, body2: Mat, sash = q(3) < 0.62 ? 0 : q(3) < 0.8 ? 1 : 2, base: Mat | null = null, trimLayer: number = L.trim;
@@ -163,8 +163,48 @@ export function scheme(b: Building): Scheme {
     const natural = body.layer === L.brickred || body.layer === L.brickdark || body.layer === L.brickbuff;
     if (!natural) { const same = body2 === body; body = { ...body, r: c[0], g: c[1], b: c[2] }; if (same) body2 = body; }
   }
+  if (st === "apartment_old" && q(15) < 0.8) {
+    // the street floor in blocks, or in a tone that hides what the street does to it
+    const c: RGB = body.layer === L.stucco ? [body.r, body.g, body.b] : trio[1];
+    base = q(15) < 0.42 ? mat(L.ashlar, mul(c, 0.8 + 0.18 * q(16)), wear + 0.1) : mat(L.stucco, mul(c, 0.62 + 0.28 * q(16)), wear + 0.1);
+  } else if ((st === "victorian" || st === "edwardian") && q(15) < 0.3) base = { ...body, ...(() => { const c = mul(q(15) < 0.12 ? trio[2] : [body.r, body.g, body.b], 0.72 + 0.2 * q(16)); return { r: c[0], g: c[1], b: c[2] }; })(), wear: wear + 0.08 };
   return {
     body, body2, trim: mat(trimLayer, trio[1], wear * 0.6), accent: mat(L.trim, trio[2], wear * 0.6), base: base ?? body, roof,
     trimRgb: trio[1], accentRgb: trio[2], door: q(13) < 0.35 ? trio[2] : pick(DOORS, q(14)), sash,
   };
+}
+
+/** How different two walls look: distance in a rough opponent space, 0..100 and more. */
+function apart(a: Mat, b: Mat): number {
+  const lab = (m: Mat): RGB => { const r = m.r / 255, g = m.g / 255, l = m.b / 255; return [100 * (0.3 * r + 0.59 * g + 0.11 * l), 110 * (r - g), 65 * (0.5 * (r + g) - l)]; };
+  const p = lab(a), q = lab(b);
+  return Math.hypot(p[0] - q[0], (p[1] - q[1]) * 1.6, (p[2] - q[2]) * 1.2) + (a.layer === b.layer ? 0 : 5);
+}
+
+/** Gives every building of a tile paint that its neighbours don't have. Always the same for the same file. */
+export function paintStreet(list: Building[]): void {
+  const box = list.map((b) => {
+    const o = [Infinity, Infinity, -Infinity, -Infinity], r = b.parts[0]?.ring ?? [];
+    for (let i = 0; i < r.length; i += 2) { o[0] = Math.min(o[0], r[i]); o[1] = Math.min(o[1], r[i + 1]); o[2] = Math.max(o[2], r[i]); o[3] = Math.max(o[3], r[i + 1]); }
+    return o;
+  });
+  const done: { i: number; body: Mat }[] = [];
+  const set = (i: number, tries: number) => {
+    const b = list[i], o = box[i], near = done.flatMap((d) => {
+      const e = box[d.i], g = Math.hypot(Math.max(o[0] - e[2], e[0] - o[2], 0), Math.max(o[1] - e[3], e[1] - o[3], 0));
+      return g < 14 ? [{ body: d.body, k: g < 2.5 ? 1 : 1.8 }] : [];
+    });
+    let best = -1, alt = 0, body: Mat | null = null;
+    for (let a = 0; a < tries; a++) {
+      b.alt = a;
+      const m = scheme(b).body, far = Math.min(22, ...near.map((n) => apart(m, n.body) * n.k));
+      if (far > best) { best = far; alt = a; body = m; }
+      if (far >= 22) break;
+    }
+    b.alt = alt;
+    if (body) done.push({ i, body });
+  };
+  // painted as in the photograph: those stay
+  list.forEach((b, i) => { if (!b.landmark && b.color) set(i, 1); });
+  list.forEach((b, i) => { if (!b.landmark && !b.color) set(i, 12); });
 }

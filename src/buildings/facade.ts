@@ -2,8 +2,9 @@
 import type { Ctx } from "./building";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
-import { GOLD } from "./palette";
-import { type Bay, BELT, type Look, type Op, type Trim, WATER, bayPlan, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
+import { GOLD, pick } from "./palette";
+import { type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
+import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
 import type { RoofShape } from "./roof";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type WinSpec } from "./sink";
 import type { Part, Style } from "./types";
@@ -63,7 +64,7 @@ function floorsOf(x: Ctx, part: Part, cap: number): number[] {
 /** Draws all walls towards the street. Returns the walls it has dealt with. */
 export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape, cap: number, ph: number): Set<Wall> {
   const { s, b, c, lod } = x, done = new Set<Wall>();
-  const k: Look = { s, c, hi: lod === 0, seed: b.seed, use: x.use };
+  const k: Look = { s, c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use };
   const st = b.style, res = !!RES[st], floors = floorsOf(x, part, cap), n = floors.length - 1;
   const top = part.y1 + ph;
   // the main front has the door: the one nearest a normal lot width, next to the street
@@ -200,7 +201,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   const f0 = floors[0], fhOf = (i: number) => (i < n ? floors[i + 1] - floors[i] : Math.max(2.3, top - floors[i] - 0.4)), bays = f.bays;
   const win = (u0: number, u1: number, v: number, i: number, h = z.h, sill = z.sill, kind = z.kind, hood = z.hood): Op => {
     const fh = i < n ? fhOf(i) : 3, hh = Math.min(h, fh - 0.55), ss = Math.min(sill, fh - hh - 0.35);
-    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
+    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), room: f.key * 7 + i * 41 + Math.floor(u0 / 3.4) * 5 + 20000, arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
   };
   const baseH = (u: number) => f0 - f.gnd(u);
   // room for the door next to the bays
@@ -227,7 +228,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   };
   const units = f.main && f.grounded ? (z.unit ? Math.max(1, Math.round(len / z.unit)) : 1) : 0;
   const entries: Entry[] = [], garages: { u0: number; u1: number; v0: number; v1: number; kind: number }[] = [];
-  const shops = f.grounded && w.shop && baseH(len / 2) > 2.7;
+  const shops = f.grounded && w.shop && f0 - f.gmin > 2.75;
   const free = (a: number, e: number): [number, number] => {
     // widest stretch without a bay between a and e
     let bu = a, be = a, at = a;
@@ -272,6 +273,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   }
   // a bay that would hang over the roadway side of the pavement at head height is fine; lower ones need a yard
   if (!f.grounded || f0 - f.gmin < 1.8) bayFrom = bayFrom < 0 || w.d > 1.2 ? -1 : 0;
+  if (shops) bayFrom = 0;
   // ---- base storey
   const wall = c.body, baseM = c.base;
   if (f.grounded) {
@@ -372,7 +374,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       const pts = bayFrom < 0 ? bays : [];
       for (const e of [...cuts, { u0: len, u1: len } as Entry]) {
         const seg = [from, 0, ...pts.filter((y) => y.u0 >= from && y.u1 <= e.u0).flatMap(bayPlan), e.u0, 0];
-        if (e.u0 - from > 0.2) s.sweep(world(F, seg), false, f0 - 0.12, WATER, true, 0.95);
+        if (e.u0 - from > 0.2) s.sweep(world(F, seg), false, f0 - 0.12, waterOf(k), true, 0.95);
         from = e.u1;
       }
     }
@@ -382,7 +384,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   if (k.hi && (st === "victorian" || st === "edwardian" || st === "midcentury")) {
     s.use(c.trim);
     if (st !== "midcentury") for (const u of [0, len - 0.13]) s.box(F, u, u + 0.13, Math.max(f0, f.bottom), top - 0.5, 0, 0.03, SIDES, 0.95);
-    if (r(51) < 0.7 && f.grounded) { const u = r(52) < 0.5 ? 0.24 : len - 0.24; s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.4, 6); }
+    if (r(51) < 0.7 && f.grounded) { const u = r(52) < 0.5 ? 0.24 : len - 0.24; if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.4, r(77) < 0.6 ? wall : c.trim); else s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.4, 6); }
   }
   // ---- fire escape
   if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8) {
@@ -396,10 +398,9 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
 }
 
 function flatBelt(x: Ctx, k: Look, f: Front, bays: Bay[], y: number, len: number): void {
-  void k;
   x.s.use(x.c.trim);
   let at = 0;
-  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, BELT, true, 0.95); at = b.u1; }
+  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, beltOf(k), true, 0.95); at = b.u1; }
 }
 
 function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n: number, top: number, from: number, z: ResLook, wall: Mat): void {
@@ -417,7 +418,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
     for (let j = 0; j < 3; j++) {
       const Q = P[j], ops: Op[] = [], wide = j === 1;
       const hh = Math.min(z.h + (wide && z.bk === SASH.picture ? 0.15 : 0), fh - 0.55), ss = Math.min(z.sill, fh - hh - 0.35);
-      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
+      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, room: f.key * 5 + bi * 97 + i * 31 + 40000, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
       const m = z.trim === "none" ? 0.12 : 0.24;
       if (wide) {
         const cnt = z.bk === SASH.hung ? (Q.len > 1.95 ? 2 : 1) : 1, cw = Q.len / cnt, ww = Math.min(z.bk === SASH.hung ? (cnt > 1 ? 0.86 : 1.15) : 4, cw - m * 2 * 0.85);
@@ -429,17 +430,17 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
         // panels under the windows with carved ornament
         const h = ss - 0.32;
         if (h > 0.2) {
-          for (const o of ops) panel(s, (s.use(c.trim), Q), o.u0 - 0.05, o.u1 + 0.05, v0 + 0.14, v0 + 0.14 + h, 0);
+          for (const o of ops) { s.use(c.trim); if (k.fine) ring(s, Q, o.u0 - 0.05, o.u1 + 0.05, v0 + 0.14, v0 + 0.14 + h, 0, FRAME, false); else panel(s, Q, o.u0 - 0.05, o.u1 + 0.05, v0 + 0.14, v0 + 0.14 + h, 0); }
           if (r(59) < 0.5) { s.layer = L.ornament; const col = gild ? GOLD : c.accentRgb; s.r = col[0]; s.g = col[1]; s.b = col[2]; const t = Math.floor(r(60) * 4); for (const o of ops) s.decal(Q, o.u0, o.u1, v0 + 0.17, v0 + 0.11 + h, 0.012, 0.05, 1 - (t + 1) / 4 + 0.01, 0.05 + (o.u1 - o.u0) / 1.6, 1 - t / 4 - 0.01); }
         }
       }
     }
-    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? WATER : BELT, true, 0.95); }
+    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? waterOf(k) : beltOf(k), true, 0.95); }
   }
   if (k.hi && (vic || st === "edwardian")) {
     // slim posts on the edges of the bay
     s.use(c.trim);
-    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
+    for (let j = 1; j < 3; j++) { const px = pl[j * 2], pw = pl[j * 2 + 1]; if (k.fine) colonetteF(k, F.x(px, pw), F.z(px, pw), from < 0 ? f.gmin : floors[0], top - 0.45, floors.slice(0, n)); else s.shaft(F.x(px, pw), F.z(px, pw), 0.06, 0.06, from < 0 ? f.gmin : floors[0], top - 0.45, 6, false, 0.95); }
   }
   if (from >= 0 && start > f.gmin + 0.5) {
     // underside, with a moulding that leads back to the wall
@@ -453,9 +454,14 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
   s.cap([path[0], path[1], path[2], path[3], path[4], path[5], path[6], path[7]], [0, 1, 2, 0, 2, 3], top - 0.02, true, 0.9);
 }
 
+const res = (st: Style) => !!RES[st];
+const deckMat = (r: number, g: number, b: number): Mat => ({ layer: L.trim, r, g, b, wear: 0.5 });
+/** Paint for wooden steps and porches. */
+const DECK = [deckMat(112, 108, 102), deckMat(92, 62, 48), deckMat(74, 78, 82), deckMat(136, 126, 110), deckMat(88, 40, 34), deckMat(60, 70, 62)];
+
 function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void {
   if (e.head < e.y + 1.8) e.head = e.y + 1.8;
-  const { s, c, r } = x, { F } = f, D = e.inn + e.land, vic = st === "victorian";
+  const { s, b, c, r } = x, { F } = f, D = e.inn + e.land, vic = st === "victorian";
   const stone: Mat = vic && r(70) < 0.65 ? { ...c.trim, r: 168, g: 160, b: 148, wear: 0.6 } : { layer: L.concrete, r: 176, g: 170, b: 160, wear: 0.4 };
   const paint = st === "edwardian" && r(71) < 0.5 ? c.trim : wall, y0 = Math.min(e.g, f.gnd(e.u0), f.gnd(e.u1), e.bottom + 0.1) - 0.5;
   // ---- the recess
@@ -463,42 +469,74 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
   if (e.inn > 0.12) { s.cross(F, e.u0, y0, e.head, -D, 0, 1, 0.45, 0.85); s.cross(F, e.u1, y0, e.head, -D, 0, -1, 0.45, 0.85); }
   else { s.cross(F, e.u0, e.y, e.head, -D, 0, 1, 0.45, 0.85); s.cross(F, e.u1, e.y, e.head, -D, 0, -1, 0.45, 0.85); }
   s.flat(F, e.u0, e.u1, -D, 0, e.head, false, 0.4);
+  if (k.fine && res(st)) {
+    lining(k, F.sub(e.u0, 0, e.u0, -D), e.inn + 0.04, D, e.y, e.head, c.trim, paint);
+    lining(k, F.sub(e.u1, -D, e.u1, 0), 0, D - e.inn - 0.04, e.y, e.head, c.trim, paint);
+  }
   // ---- back wall with the doors
   const wide = e.u1 - e.u0, dw = e.doors > 1 ? 0.88 : Math.min(1.0, wide - 0.2), dh = Math.min(2.2, e.head - e.y - 0.1), kind = Math.floor(r(72) * (st === "midcentury" || st === "modern_res" ? 8 : 6)), vm = e.y + dh;
   const span = e.doors * dw + (e.doors - 1) * 0.12, a = (e.u0 + e.u1) / 2 - span / 2;
   s.use(c.trim);
   s.front(F, e.u0, e.u1, e.y, e.head, -D, 0.6, 0.4);
+  const room = a - e.u0;
+  if (k.fine && room > 0.3) for (const u of [e.u0 + 0.05, e.u1 - room + 0.09]) sidelight(k, F, u, u + room - 0.14, e.y, vm, -D);
   for (let i = 0; i < e.doors; i++) {
     const uc = a + dw / 2 + i * (dw + 0.12);
-    door(s, F, uc, e.y + 0.01, -D + 0.03, kind, c.door, dw, dh, 0.75);
+    door(k, F, uc, e.y + 0.01, -D + 0.03, kind, c.door, dw, dh, 0.75);
     if (e.head - vm > 0.42) {
       // transom: the hall light shows through it
       const sp: WinSpec = { kind: SASH.fixed, use: USE.lobby, cw: 3, ch: 3.2, ww: q(dw - 0.08), wh: q(Math.min(0.7, e.head - vm - 0.12)), sill: 2.3, casing: 0, reveal: 0, seed: Math.floor(r(73) * 255), trim: c.trimRgb, sash: c.sash };
-      s.window(F, sp, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.06, vm + 0.06 + sp.wh, -D + 0.035, uc - 1.5, vm + 0.06 - 2.3, 0.7, 0.6);
+      if (k.fine) transomF(k, F, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.075, vm + 0.06 + sp.wh, -D, sp, r(79));
+      else s.window(F, sp, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.06, vm + 0.06 + sp.wh, -D + 0.035, uc - 1.5, vm + 0.06 - 2.3, 0.7, 0.6);
     }
   }
   // ---- stairs
   const u0 = e.u0, u1 = e.u1, R = e.out + e.inn, rise = e.y - e.g, ow = e.porch ? 1.05 : 0;
-  s.use(stone);
+  const guard = stoopKind(b.seed, vic), wood = (guard === "turned" || guard === "square") && r(78) < 0.8, deck: Mat = { ...pick(DECK, r(76)), wear: 0.5 };
+  const tread = wood ? deck : stone, riser = wood ? c.trim : stone, side = wood || guard === "wall" ? wall : stone;
+  s.use(tread);
   s.flat(F, u0, u1, -D, -e.inn + 0.001, e.y, true, 0.7);
+  const flight = (w0: number, w1: number, low: number | null) => {
+    if (k.fine) stepsF(k, F, u0, u1, e.g, e.y, w0, w1, tread, riser, side, low, wood);
+    else steps(k, F, u0, u1, e.g, e.y, w0, w1, tread, low, side);
+  };
   if (e.porch) {
-    s.box(F, u0 - 0.12, u1 + 0.12, y0 - 0.5, e.y, 0, ow, ALL, 0.9);
-    steps(k, F, u0, u1, e.g, e.y, ow + e.out, ow, stone, e.bottom);
-    s.front(F, u0, u1, e.bottom, e.g, ow + e.out, 0.7, 0.8);
+    s.use(side); s.box(F, u0 - 0.12, u1 + 0.12, y0 - 0.5, e.y - 0.05, 0, ow, SIDES, 0.9);
+    s.use(tread); s.box(F, u0 - 0.15, u1 + 0.15, e.y - 0.05, e.y, 0, ow + 0.03, ALL, 0.95);
+    flight(ow + e.out, ow, e.bottom);
+    s.use(riser); s.front(F, u0, u1, e.bottom, e.g, ow + e.out, 0.7, 0.8);
   } else if (rise > 0.03) {
-    steps(k, F, u0, u1, e.g, e.y, e.out, -e.inn, stone, e.out > 0.02 ? e.bottom : null);
-    s.front(F, u0, u1, Math.min(y0, e.bottom), e.g, e.out, 0.7, 0.8);
+    flight(e.out, -e.inn, e.out > 0.02 ? e.bottom : null);
+    s.use(riser); s.front(F, u0, u1, Math.min(y0, e.bottom), e.g, e.out, 0.7, 0.8);
   }
   if (rise > 0.6 && e.out > 0.5) {
-    const iron: Mat = vic ? c.trim : { layer: L.trim, r: 34, g: 34, b: 36, wear: 0.3 }, yw = e.g + (rise * e.out) / R;
-    for (const u of [u0 - 0.03, u1 + 0.03]) {
-      if (e.porch) { rail(k, F, u, ow + e.out, e.g, ow, e.y, iron, 0.9, vic ? 0.19 : 0.14, vic ? 0.045 : 0.018); rail(k, F, u, ow, e.y, 0, e.y, iron, 0.9, 0.19, 0.045); }
-      else rail(k, F, u, e.out, e.g, 0.02, yw, iron, 0.9, vic ? 0.19 : 0.14, vic ? 0.045 : 0.018);
+    // the line over the edges of the steps lies one riser above the one from foot to sill
+    const n = Math.max(1, Math.round(rise / 0.178)), one = rise / n, end = e.porch ? ow : 0.02, foot = ow + e.out, yf = e.g + one, yt = e.porch ? e.y : Math.min(e.y, e.g + (rise * (e.out - end)) / R + one);
+    const m: Mat = guard === "iron" ? { layer: L.trim, r: 30, g: 30, b: 32, wear: 0.3 } : c.trim;
+    for (const e2 of [0, 1]) {
+      if (guard === "wall") {
+        const a0 = e2 ? u1 : u0 - 0.17, a1 = a0 + 0.17;
+        cheek(k, F, a0, a1, foot, yf, end, yt, e.bottom, 0.6, wall, c.trim);
+        if (k.hi) { s.use(wall); s.box(F, a0 - 0.05, a1 + 0.05, e.bottom, yf + 0.66, foot - 0.02, foot + 0.25, SIDES, 0.92); s.use(c.trim); s.box(F, a0 - 0.085, a1 + 0.085, yf + 0.66, yf + 0.73, foot - 0.05, foot + 0.285, ALL | F_BACK); if (k.fine) finial(k, F.x((a0 + a1) / 2, foot + 0.115), F.z((a0 + a1) / 2, foot + 0.115), yf + 0.73, r(83)); }
+        if (e.porch) cheek(k, F, a0, a1, ow, e.y, 0, e.y, e.y - 0.05, 0.72, wall, c.trim);
+        continue;
+      }
+      const u = e2 ? u1 - 0.07 : u0 + 0.07;
+      if (k.fine) {
+        railF(k, F, u, foot, yf, end, yt, guard, m, 0.86, [false, false]);
+        newel(k, F.x(u, foot + 0.05), F.z(u, foot + 0.05), F, e.g - 0.05, yf + 0.98, guard, m);
+        if (e.porch) { railF(k, F, u, ow, e.y, 0.05, e.y, guard, m, 0.86, [false, false]); newel(k, F.x(u, ow - 0.03), F.z(u, ow - 0.03), F, e.y - 0.02, e.y + 0.98, guard, m); }
+      } else {
+        const [gap, t] = guard === "iron" ? [0.14, 0.018] : [0.19, 0.045];
+        rail(k, F, u, foot, yf, end, yt, m, 0.86, gap, t);
+        if (e.porch) rail(k, F, u, ow, e.y, 0, e.y, m, 0.86, gap, t);
+      }
     }
   }
   if (!k.hi && !e.porch) return;
   // ---- frame around it
   const hd = e.head, col = (u: number, w: number, r0: number, a0: number, a1: number) => {
+    if (k.fine) { columnF(k, F, u, w, r0, a0, a1); return; }
     s.use(c.trim);
     const n = k.hi ? 10 : 5;
     s.shaft(F.x(u, w), F.z(u, w), r0, r0 * 0.84, a0 + 0.22, a1 - 0.2, n);
@@ -510,8 +548,10 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     s.use(c.trim);
     s.box(F, u0 - 0.16, u1 + 0.16, hd, hd + 0.3, 0, ow, ALL, 0.9);
     const path = [u0 - 0.16, 0, u0 - 0.16, ow, u1 + 0.16, ow, u1 + 0.16, 0];
-    s.sweep(world(F, path), false, hd + 0.3, [0, 0, 0.05, 0.02, 0.07, 0.07, 0.17, 0.1, 0.19, 0.17, 0, 0.19], true);
-    if (r(74) < 0.55) pediment(s, F, u0 - 0.33, u1 + 0.33, hd + 0.48, 0.5, 0, ow + 0.12);
+    s.sweep(world(F, path), false, hd + 0.3, k.fine ? crownF(0.19, 0.19, 0) : [0, 0, 0.05, 0.02, 0.07, 0.07, 0.17, 0.1, 0.19, 0.17, 0, 0.19], true);
+    if (k.fine) { friezeF(k, world(F, path), hd + 0.05, hd + 0.25, 0.5, 0.08, c.accent); bracketsF(k, world(F, path), hd + 0.3, 0.26, 0.15, 0.07, 0.5, Math.floor(r(97) * 3), c.accent); }
+    if (r(74) < 0.55 && k.fine) pedimentF(k, F, u0 - 0.33, u1 + 0.33, hd + 0.48, 0.5, 0, ow + 0.12, c.body2);
+    else if (r(74) < 0.55) pediment(s, F, u0 - 0.33, u1 + 0.33, hd + 0.48, 0.5, 0, ow + 0.12);
     else { s.use(c.roof); s.flat(F, u0 - 0.16, u1 + 0.16, 0, ow, hd + 0.49, true); railAlong(k, F, u0 - 0.1, u1 + 0.1, ow - 0.05, hd + 0.49, c.trim, 0.55, 0.15, 0.04); }
     return;
   }
@@ -519,12 +559,37 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
   s.use(c.trim);
   const pw = 0.17, t = 0.06;
   if (st === "victorian" || st === "edwardian" || st === "apartment_old") {
-    for (const u of [u0 - pw, u1]) { const y1 = jamb(u); s.box(F, u, u + pw, y1, hd + 0.02, 0, t, SIDES); s.box(F, u - 0.02, u + pw + 0.02, y1, y1 + 0.24, 0, t + 0.03, ALL); s.box(F, u - 0.025, u + pw + 0.025, hd - 0.16, hd, 0, t + 0.035, ALL); }
-    s.box(F, u0 - pw - 0.02, u1 + pw + 0.02, hd, hd + 0.26, 0, t + 0.02, SIDES);
-    s.sweep(world(F, [u0 - pw - 0.02, 0, u0 - pw - 0.02, t + 0.02, u1 + pw + 0.02, t + 0.02, u1 + pw + 0.02, 0]), false, hd + 0.26, [0, 0, 0.04, 0.02, 0.06, 0.06, 0.16, 0.09, 0.18, 0.15, 0, 0.17], true);
-    if (vic) {
-      if (r(74) < 0.5) pediment(s, F, u0 - pw - 0.12, u1 + pw + 0.12, hd + 0.42, 0.42, 0, 0.24);
-      brackets(s, world(F, [u0 - pw, t + 0.02, u1 + pw, t + 0.02]), hd + 0.27, 0.22, 0.13, 0.08, 1.4);
+    const U0 = u0 - pw - 0.02, U1 = u1 + pw + 0.02;
+    for (const u of [u0 - pw, u1]) {
+      const y1 = jamb(u);
+      if (!k.fine) { s.box(F, u, u + pw, y1, hd + 0.02, 0, t, SIDES); s.box(F, u - 0.02, u + pw + 0.02, y1, y1 + 0.24, 0, t + 0.03, ALL); s.box(F, u - 0.025, u + pw + 0.025, hd - 0.16, hd, 0, t + 0.035, ALL); continue; }
+      s.bevel(F, u, u + pw, y1, hd + 0.02, 0, t, 0.004, SIDES, 0.95);
+      s.bevel(F, u - 0.02, u + pw + 0.02, y1, y1 + 0.22, 0, t + 0.03, 0.005, ALL, 0.92);
+      s.sweep(world(F, [u - 0.02, 0, u - 0.02, t + 0.03, u + pw + 0.02, t + 0.03, u + pw + 0.02, 0]), false, y1 + 0.22, [0, 0, -0.008, 0.02, -0.03, 0.035], false);
+      // sunk field with a bead, capital of two rings and a square top
+      const yb = Math.max(y1 + 0.3, e.y + 0.1);
+      if (hd - 0.24 - yb > 0.5) ring(s, F, u + 0.03, u + pw - 0.03, yb, hd - 0.26, t, [0, 0, 0, 0.006, 0.006, 0.01, 0.012, 0.004, 0.012, -0.006], true, 0.92);
+      crownOver(s, F, u, u + pw, hd - 0.16, 0, t, 0.045, 0.13);
+      s.bevel(F, u - 0.045, u + pw + 0.045, hd - 0.036, hd + 0.004, 0, t + 0.048, 0.004, ALL);
+      s.bevel(F, u - 0.006, u + pw + 0.006, hd - 0.225, hd - 0.205, 0, t + 0.012, 0.005, ALL);
+    }
+    s.box(F, U0, U1, hd, hd + 0.26, 0, t + 0.02, SIDES);
+    if (k.fine) {
+      const G = F.sub(U0, t + 0.02, U1, t + 0.02);
+      s.bevel(F, U0 - 0.012, U1 + 0.012, hd + 0.02, hd + 0.045, 0, t + 0.034, 0.005, ALL);
+      s.use(c.accent); ring(s, G, pw + 0.05, G.len - pw - 0.05, hd + 0.075, hd + 0.225, 0, FRAME, true, 0.9);
+      s.use(c.trim);
+      crownOver(s, F, U0, U1, hd + 0.26, 0, t + 0.02, 0.18, 0.17);
+      if (vic) {
+        if (r(74) < 0.5) pedimentF(k, F, U0 - 0.17, U1 + 0.17, hd + 0.43, 0.42, 0, 0.27, r(98) < 0.5 ? c.accent : c.body2);
+        bracketsF(k, world(F, [u0 - pw, t + 0.02, u1 + pw, t + 0.02]), hd + 0.3, 0.3, 0.13, 0.08, 1.4, Math.floor(r(97) * 3), c.accent);
+      }
+    } else {
+      s.sweep(world(F, [U0, 0, U0, t + 0.02, U1, t + 0.02, U1, 0]), false, hd + 0.26, [0, 0, 0.04, 0.02, 0.06, 0.06, 0.16, 0.09, 0.18, 0.15, 0, 0.17], true);
+      if (vic) {
+        if (r(74) < 0.5) pediment(s, F, u0 - pw - 0.12, u1 + pw + 0.12, hd + 0.42, 0.42, 0, 0.24);
+        brackets(s, world(F, [u0 - pw, t + 0.02, u1 + pw, t + 0.02]), hd + 0.27, 0.22, 0.13, 0.08, 1.4);
+      }
     }
   } else if (st === "marina" && r(75) < 0.5) {
     s.layer = L.clay; s.r = 255; s.g = 246; s.b = 236;
@@ -547,16 +612,19 @@ function gable(x: Ctx, k: Look, f: Front, part: Part, shape: RoofShape): void {
   const h = peak - part.y1;
   if (h < 1.5 || us.length < 3) return;
   const ww = clamp(h * 0.45, 0.7, 1.5), wh = clamp(h * 0.42, 0.7, 1.5), v0 = part.y1 + h * 0.16, sp: WinSpec = { kind: ww > 1.1 ? SASH.hung2 : SASH.hung, use: k.use, cw: q(ww + 1, 0.05), ch: q(wh + 1), ww: q(ww), wh: q(wh), sill: 0.5, casing: k.hi ? 0 : 0.13, reveal: 0, seed: Math.floor(r(80) * 255), trim: c.trimRgb, sash: c.sash };
+  if (k.fine) surfaceWindow(k, F, pu - ww / 2, pu + ww / 2, v0, v0 + wh, sp, vic);
   const m = k.hi ? 0 : 0.2;
   // stands a little proud of the shingles, so nothing has to be cut out
-  s.window(F, sp, pu - ww / 2 - m, pu + ww / 2 + m, v0 - m, v0 + wh + m, 0.015, pu - sp.cw / 2, v0 - 0.5);
+  if (!k.fine) s.window(F, sp, pu - ww / 2 - m, pu + ww / 2 + m, v0 - m, v0 + wh + m, 0.015, pu - sp.cw / 2, v0 - 0.5);
   if (!k.hi) return;
   s.use(c.trim);
-  s.box(F, pu - ww / 2 - 0.12, pu - ww / 2, v0, v0 + wh, 0, 0.07, ALL);
-  s.box(F, pu + ww / 2, pu + ww / 2 + 0.12, v0, v0 + wh, 0, 0.07, ALL);
-  s.box(F, pu - ww / 2 - 0.16, pu + ww / 2 + 0.16, v0 - 0.1, v0, 0, 0.11, ALL);
-  s.box(F, pu - ww / 2 - 0.16, pu + ww / 2 + 0.16, v0 + wh, v0 + wh + 0.16, 0, 0.09, ALL);
-  if (vic) pediment(s, F, pu - ww / 2 - 0.2, pu + ww / 2 + 0.2, v0 + wh + 0.16, 0.24, 0, 0.13);
+  if (!k.fine) {
+    s.box(F, pu - ww / 2 - 0.12, pu - ww / 2, v0, v0 + wh, 0, 0.07, ALL);
+    s.box(F, pu + ww / 2, pu + ww / 2 + 0.12, v0, v0 + wh, 0, 0.07, ALL);
+    s.box(F, pu - ww / 2 - 0.16, pu + ww / 2 + 0.16, v0 - 0.1, v0, 0, 0.11, ALL);
+    s.box(F, pu - ww / 2 - 0.16, pu + ww / 2 + 0.16, v0 + wh, v0 + wh + 0.16, 0, 0.09, ALL);
+  }
+  if (vic && !k.fine) pediment(s, F, pu - ww / 2 - 0.2, pu + ww / 2 + 0.2, v0 + wh + 0.16, 0.24, 0, 0.13);
   if (vic && h > 2.4 && r(81) < 0.6) { s.layer = L.ornament; s.r = c.accentRgb[0]; s.g = c.accentRgb[1]; s.b = c.accentRgb[2]; const e = Math.min(0.8, (peak - v0 - wh) * 0.4), v = v0 + wh + 0.5; if (v + e * 0.5 < peak - e * 0.5) s.decal(F, pu - e, pu + e, v, v + e * 0.5, 0.02, 0.0, 0.01, 1.0, 0.24); }
 }
 
@@ -620,6 +688,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
     s.use(c.trim);
     const crownP = (p: readonly number[], a: number, h: number) => {
       const full = scaleP(p, a, h);
+      if (k.fine) return crownF(full[full.length - 4], full[full.length - 1], full[full.length - 2]);
       if (hi) return full;
       const m = full.length;
       return [0, 0, full[m - 4], full[5], full[m - 4], full[m - 3], full[m - 2], full[m - 1]];
@@ -628,12 +697,14 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
       const kH = clamp(zone / 1.5, 0.7, 1.15), ch = 0.4 * kH, yc = top - ch, fr = clamp(zone * 0.42, 0.3, 0.75), yf = yc - fr;
       s.sweep(path, cl, yc, crownP(CROWN_V, 0.9 + 0.25 * r(85), kH), true);
       if (hi) {
-        s.sweep(path, cl, yf - 0.1, BELT, true);
+        s.sweep(path, cl, yf - 0.1, beltOf(k), true);
         const two = r(92) < 0.5, gild = r(57) < 0.12 ? GOLD : !two && r(86) < 0.6 ? c.accentRgb : c.trimRgb, t = Math.floor(r(87) * 4);
         if (two) { s.use(c.accent); s.sweep(path, cl, yf + 0.03, [0.006, 0, 0.006, fr - 0.04], false, 0.9); }
         if (r(88) < 0.7) { s.layer = L.ornament; s.r = gild[0]; s.g = gild[1]; s.b = gild[2]; s.sweep(path, cl, yf + 0.06, [0.012, 0, 0.012, fr - 0.1], false, 0.85, { t0: 1 - (t + 1) / 4 + 0.012, t1: 1 - t / 4 - 0.012, per: ((fr - 0.1) / 0.4) * 1.6 }); }
         s.use(r(91) < 0.4 ? c.accent : c.trim);
-        brackets(s, segs, yc + 0.1 * kH, Math.min(0.62, fr * 0.95), 0.36, 0.1, r(89) < 0.5 ? 0.62 : 0.95);
+        const bg = r(89) < 0.5 ? 0.62 : 0.95;
+        if (k.fine) { bracketsF(k, segs, yc + 0.1 * kH, Math.min(0.62, fr * 0.95), 0.36, 0.1, bg, Math.floor(r(97) * 3), c.accent, bg > 0.8 && r(99) < 0.5); if (r(88) >= 0.7) friezeF(k, segs, yf + 0.08, yc - 0.06, bg, 0.1, two ? c.trim : c.accent); }
+        else brackets(s, segs, yc + 0.1 * kH, Math.min(0.62, fr * 0.95), 0.36, 0.1, bg);
         s.use(c.trim);
         if (r(90) < 0.7) dentils(s, segs, yc - 0.12, 0.1, 0, 0.07, 0.15);
       }
@@ -642,9 +713,9 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
       if (r(84) < 0.12) { s.sweep(path, cl, top - 0.1, [0, 0, 0.06, 0, 0.06, 0.1, -0.3, 0.12], true); continue; }
       s.sweep(path, cl, yc, crownP(CROWN_E, big, big), true);
       if (hi) {
-        s.sweep(path, cl, yc - fr - 0.08, BELT, true);
+        s.sweep(path, cl, yc - fr - 0.08, beltOf(k), true);
         dentils(s, segs, yc - 0.14, 0.12, 0, 0.09, 0.2);
-        brackets(s, segs, yc + 0.1 * big, 0.17, 0.46 * big, 0.12, 0.42);
+        if (k.fine) bracketsF(k, segs, yc + 0.1 * big, 0.17, 0.46 * big, 0.12, 0.42, Math.floor(r(97) * 3), c.trim); else brackets(s, segs, yc + 0.1 * big, 0.17, 0.46 * big, 0.12, 0.42);
         if (r(88) < 0.35) { s.layer = L.ornament; s.r = c.trimRgb[0]; s.g = c.trimRgb[1]; s.b = c.trimRgb[2]; const t = Math.floor(r(87) * 4); s.sweep(path, cl, yc - fr + 0.05, [0.012, 0, 0.012, fr - 0.24], false, 0.85, { t0: 1 - (t + 1) / 4 + 0.012, t1: 1 - t / 4 - 0.012, per: ((fr - 0.24) / 0.4) * 1.6 }); }
       }
     } else if (st === "marina") {
@@ -655,7 +726,7 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
         s.sweep(path, cl, top - 0.3, [p - 0.03, 0.02, p, 0.02, p, 0.07, -0.28, 0.36], false);
         s.use(c.trim);
         if (hi && r(86) < 0.6) dentils(s, segs, top - 0.44, 0.14, 0, 0.13, 0.42);
-      } else { s.sweep(path, cl, top - 0.12, [0, 0, 0.07, 0.02, 0.07, 0.1, -0.28, 0.12], true); if (hi) s.sweep(path, cl, top - 0.62, BELT, true); }
+      } else { s.sweep(path, cl, top - 0.12, [0, 0, 0.07, 0.02, 0.07, 0.1, -0.28, 0.12], true); if (hi) s.sweep(path, cl, top - 0.62, beltOf(k), true); }
     } else if (st === "midcentury") {
       const p = r(84) < 0.5 ? 0.42 : 0.1;
       s.sweep(path, cl, top - 0.2, [0, 0, p, 0, p, 0.2, -0.28, 0.21], true);
@@ -668,10 +739,10 @@ function crown(x: Ctx, k: Look, walls: Wall[], fronts: Front[], y0: number, top:
       const big = clamp(zone / 1.9, 0.75, 1.5) * (st === "commercial_old" ? 1 : 0.95), yc = top - 0.68 * big - (st === "civic" ? 0.5 : 0);
       s.sweep(path, cl, yc, crownP(CROWN_C, big, big), true);
       if (hi) {
-        brackets(s, segs, yc + 0.16 * big, 0.26 * big, 0.55 * big, 0.17, 0.62);
+        if (k.fine) bracketsF(k, segs, yc + 0.16 * big, 0.26 * big, 0.55 * big, 0.17, 0.62, Math.floor(r(97) * 3), c.trim); else brackets(s, segs, yc + 0.16 * big, 0.26 * big, 0.55 * big, 0.17, 0.62);
         dentils(s, segs, yc - 0.2, 0.17, 0, 0.1, 0.28);
-        s.sweep(path, cl, yc - 0.32, BELT, true);
-        s.sweep(path, cl, y0 - 0.1, BELT, true);
+        s.sweep(path, cl, yc - 0.32, beltOf(k), true);
+        s.sweep(path, cl, y0 - 0.1, beltOf(k), true);
       }
       if (st === "civic") {
         // balustrade
@@ -758,7 +829,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
       const u0 = pad + j * cw + (cw - w) / 2, u1 = u0 + w;
       s.use(c.body);
       s.front(F, at, u0, v0 + sill, v0 + sill + h);
-      windowIn(k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
+      windowIn(k.fine && v0 > x.lv.g + 16 ? { ...k, fine: false } : k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
       at = u1;
     }
     s.use(c.body);
@@ -821,7 +892,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
   strip(k, F, 0, len, f.bottom, f0, ops, baseM, 0, 0.8, 1);
   if (!k.hi) return;
   s.use(st === "tower_glass" || st === "office_mid" ? c.body : c.trim);
-  if (st !== "tower_glass" && st !== "warehouse") s.sweep(world(F, [0, 0, len, 0]), false, f0 - 0.3, scaleP(BELT, 1.2, 1.5), true);
+  if (st !== "tower_glass" && st !== "warehouse") s.sweep(world(F, [0, 0, len, 0]), false, f0 - 0.3, scaleP(beltOf(k), 1.2, 1.5), true);
   // plinths
   s.use(baseM);
   for (let i = 0; i <= nb; i++) { const u0 = clamp(i * cw - pw / 2, 0, len), u1 = clamp(i * cw + pw / 2, 0, len), g = Math.min(f.gnd(u0), f.gnd(u1)); s.box(F, u0, u1, g - 0.5, Math.max(f.gnd(u0), f.gnd(u1)) + 0.55, 0, 0.05, SIDES | F_TOP); }
@@ -894,7 +965,7 @@ function portal(x: Ctx, k: Look, f: Front, uc: number, g: number): void {
   s.front(F, uc - 1.1, uc + 1.1, g, g + 3.5, -D, 0.7, 0.5);
   s.layer = L.concrete; s.r = 170; s.g = 166; s.b = 158;
   s.box(F, uc - 1.1, uc + 1.1, f.bottom, g + 0.05, -D, 0.02, F_FRONT | F_TOP);
-  for (const e of [-0.52, 0.52]) door(s, F, uc + e, g + 0.06, -D + 0.03, 1, [92, 56, 34], 1.0, 2.7, 0.8);
+  for (const e of [-0.52, 0.52]) door(k, F, uc + e, g + 0.06, -D + 0.03, 1, [92, 56, 34], 1.0, 2.7, 0.8);
   if (!k.hi) return;
   s.use(c.trim);
   for (const u of [uc - 1.4, uc + 1.1]) s.box(F, u, u + 0.3, f.bottom, g + 3.6, 0, 0.14, SIDES);

@@ -1,6 +1,9 @@
-"""Rooms behind the windows: 16 interiors rendered for pre-projected interior mapping.
+"""Rooms behind the windows: 20 interiors rendered for pre-projected interior mapping, one picture per group of lights.
 
   blender -b -P blender/facades/rooms.py -- <outdir> [index ...]     then   python blender/facades/pack_rooms.py <outdir>
+
+Groups: day (a window of radiance 1), ceil (what hangs from the ceiling), lamp (table and floor lamps), tv (a screen), hall (light through
+an open door). Light adds up, so the shader mixes them per room and hour. Offices, shops and the lobby have day and ceil only.
 
 A room is a box W x H x D (x right, z up, y away from the window). The camera stands D in front of the window opening
 and frames it exactly, so a point (x, y, z) with x, z in -1..1 and depth d in 0..1 lands at (x, z) / (1 + d).
@@ -17,6 +20,13 @@ argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 ONLY = [int(a) for a in argv[1:]]
 RES = 512
+HOME = ("day", "ceil", "lamp", "tv", "hall")
+
+
+def mute(c, k=0.5):
+    """Things people own are duller than random numbers."""
+    g = sum(c) / 3
+    return [g + (v - g) * k for v in c]
 
 
 class Room:
@@ -25,6 +35,8 @@ class Room:
         self.i, self.W, self.H, self.D = i, W, H, D
         self.r = random.Random(100 + i)
         self.mats = {}
+        self.home = i < 8 or i > 15
+        self.grp, self.emit, self.lit = "ceil", [], []
         t = 0.05
         self.box(-W / 2, W / 2, 0, D, -t, 0, floor, 0.45, wood=floor[0] > floor[2] * 1.6)
         self.box(-W / 2, W / 2, 0, D, H, H + t, ceil)
@@ -33,7 +45,7 @@ class Room:
         self.box(-W / 2 - t, W / 2 + t, D, D + t, -t, H + t, wall)
 
     def mat(self, c, rough=0.7, emit=0.0, wood=False, metal=0.0):
-        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal)
+        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal, self.grp if emit else "")
         if k in self.mats:
             return self.mats[k]
         m = bpy.data.materials.new("m")
@@ -46,6 +58,7 @@ class Room:
         if emit:
             b.inputs["Emission Color"].default_value = (*c, 1)
             b.inputs["Emission Strength"].default_value = emit
+            self.emit.append((b.inputs["Emission Strength"], emit, self.grp))
         if wood:
             tc = nt.nodes.new("ShaderNodeTexCoord"); mp = nt.nodes.new("ShaderNodeMapping"); br = nt.nodes.new("ShaderNodeTexBrick")
             mp.inputs["Rotation"].default_value = (0, 0, math.pi / 2)
@@ -89,25 +102,50 @@ class Room:
     def light(self, x, y, z, power, size=0.25, c=(1, 1, 1)):
         l = bpy.data.lights.new("l", "POINT"); l.energy = power; l.shadow_soft_size = size; l.color = c
         o = bpy.data.objects.new("l", l); o.location = (x, y, z); bpy.context.scene.collection.objects.link(o)
+        self.lit.append((l, power, self.grp))
+
+    def sheet(self, v, e, grp, seen=False):
+        """A glowing rectangle: the window, a screen, an open door."""
+        was, self.grp = self.grp, grp
+        o = self.add(v, [(0, 1, 2, 3)], self.mat((0.05, 0.045, 0.04), 0.9)); m = o.data.materials[0].copy(); o.data.materials[0] = m
+        b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Emission Color"].default_value = (1, 1, 1, 1); b.inputs["Emission Strength"].default_value = e
+        self.emit.append((b.inputs["Emission Strength"], e, grp)); o.visible_camera = seen; self.grp = was
+
+    def hall(self, side, a, e=1.6):
+        """An open door in a side wall with a lit corridor behind it."""
+        X = side * (self.W / 2 - 0.004); q = lambda d: (min(X, X - side * d), max(X, X - side * d))
+        self.sheet([(X, a - 0.41, 0.01), (X, a + 0.41, 0.01), (X, a + 0.41, 2.05), (X, a - 0.41, 2.05)], e, "hall", True)
+        for u0, u1, z0, z1 in ((-0.5, -0.41, 0, 2.14), (0.41, 0.5, 0, 2.14), (-0.5, 0.5, 2.05, 2.14)): self.box(*q(0.03), a + u0, a + u1, z0, z1, (0.78, 0.77, 0.73))
+        self.box(min(X, X - side * 0.78), max(X, X - side * 0.78), a + 0.42, a + 0.46, 0.01, 2.04, (0.76, 0.75, 0.71))
+
+    def tv(self, x=0.4, e=2.0):
+        """A set that stands beside the window and faces the room: only its light is seen."""
+        self.sheet([(x - 0.6, 0.1, 0.55), (x + 0.6, 0.1, 0.55), (x + 0.6, 0.1, 1.25), (x - 0.6, 0.1, 1.25)], e, "tv")
 
     def panel(self, x0, x1, y0, y1, z, e):
         self.box(x0, x1, y0, y1, z - 0.02, z, (1, 1, 1), 0.5, e)
 
+    def bar3(self, a, b, t, c):
+        d = np.subtract(b, a); u = np.cross(d, (1, 0, 0)); u = u / np.linalg.norm(u) * t / 2; v = np.cross(d, u); v = v / np.linalg.norm(v) * t / 2
+        p = [tuple(np.add(q, np.add(np.multiply(u, i), np.multiply(v, j)))) for q in (a, b) for i, j in ((1, 1), (1, -1), (-1, -1), (-1, 1))]
+        self.add(p, [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (0, 3, 2, 1), (4, 5, 6, 7)], self.mat(c, 0.4))
+
     # furniture
     def lamp(self, x, y, h=1.55, floor=True, base=0.0, p=38):
+        was, self.grp = self.grp, "lamp"
         if floor:
             self.cyl(x, y, 0, 0.03, 0.14, (0.05, 0.05, 0.05)); self.cyl(x, y, 0.03, h - 0.1, 0.012, (0.1, 0.09, 0.07), metal=0.8)
         else:
             self.cyl(x, y, base, base + 0.26, 0.07, (0.3, 0.35, 0.36), 0.04); h = base + 0.42
         self.cyl(x, y, h - 0.14, h + 0.12, 0.19, (0.95, 0.88, 0.76), 0.13, emit=2.4)
-        self.light(x, y, h + 0.22, p * 0.6, 0.1); self.light(x, y, h - 0.24, p * 0.5, 0.1)
+        self.light(x, y, h + 0.22, p * 0.6, 0.1); self.light(x, y, h - 0.24, p * 0.5, 0.1); self.grp = was
 
     def pendant(self, x, y, z, r=0.2, p=60, c=(0.95, 0.92, 0.86), e=3):
         self.cyl(x, y, z + 0.1, self.H, 0.006, (0.05, 0.05, 0.05)); self.ball(x, y, z, r, c, e, 0.8); self.light(x, y, z - r - 0.08, p, 0.15)
 
     def frame(self, x, z, w, h, side=None, y=None):
         r = self.r
-        cols = [[r.uniform(0.05, 0.8) for _ in range(3)] for _ in range(3)]
+        cols = [mute([r.uniform(0.05, 0.75) for _ in range(3)], 0.4) for _ in range(3)]
         def put(a0, a1, z0, z1, c, d):
             if side is None: self.box(a0, a1, self.D - d, self.D, z0, z1, c)
             else:
@@ -147,7 +185,7 @@ class Room:
             x = x0 + 0.03; z = z0 + rh * k + 0.012
             while x < x1 - 0.05:
                 if goods:
-                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = [r.uniform(0.03, 0.85) for _ in range(3)]
+                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = mute([r.uniform(0.03, 0.8) for _ in range(3)], 0.55)
                     for _ in range(n):
                         if x < x1 - w: b(x, x + w * 0.9, 0.05, depth - 0.02, z, z + h, col)
                         x += w
@@ -163,7 +201,7 @@ class Room:
         for s in (-1, 1): self.box(x + s * w / 2 - 0.1, x + s * w / 2 + 0.1, y0, y1, 0.1, 0.62, c, 0.9, bevel=0.05)
         for k in range(3):
             px = x + (k - 1) * w * 0.27 + self.r.uniform(-0.05, 0.05)
-            self.box(px - 0.2, px + 0.2, y1 - 0.40 if face < 0 else y0 + 0.24, y1 - 0.24 if face < 0 else y0 + 0.4, 0.44, 0.8, [self.r.uniform(0.1, 0.8) for _ in range(3)], 0.9, bevel=0.05)
+            self.box(px - 0.2, px + 0.2, y1 - 0.40 if face < 0 else y0 + 0.24, y1 - 0.24 if face < 0 else y0 + 0.4, 0.44, 0.8, mute([self.r.uniform(0.1, 0.75) for _ in range(3)]), 0.9, bevel=0.05)
 
     def table(self, x, y, w, d, h, c, t=0.04):
         self.box(x - w / 2, x + w / 2, y - d / 2, y + d / 2, h - t, h, c, 0.4)
@@ -177,12 +215,13 @@ class Room:
             for sy in (-1, 1): self.box(x + sx * 0.19 - 0.015, x + sx * 0.19 + 0.015, y + sy * 0.19 - 0.015, y + sy * 0.19 + 0.015, 0, h, c)
 
     def desk(self, x, y, w=1.5):
+        was, self.grp = self.grp, "tv" if self.home else self.grp
         self.table(x, y, w, 0.75, 0.74, (0.6, 0.58, 0.55), 0.03)
         for k in (-0.3, 0.3):
             self.box(x + k * w - 0.28, x + k * w + 0.28, y - 0.02, y + 0.01, 0.9, 1.25, (0.02, 0.02, 0.025), 0.3)
             self.box(x + k * w - 0.26, x + k * w + 0.26, y - 0.03, y - 0.021, 0.92, 1.23, (0.35, 0.5, 0.75), 0.3, 0.7)
             self.box(x + k * w - 0.03, x + k * w + 0.03, y, y + 0.03, 0.74, 0.95, (0.05, 0.05, 0.05))
-        self.box(x - 0.24, x + 0.24, y - 0.75, y - 0.68, 0.5, 1.05, (0.04, 0.04, 0.045), 0.8, bevel=0.03); self.box(x - 0.24, x + 0.24, y - 0.72, y - 0.28, 0.42, 0.5, (0.04, 0.04, 0.045), 0.8); self.cyl(x, y - 0.5, 0.05, 0.42, 0.03, (0.1, 0.1, 0.1))
+        self.box(x - 0.24, x + 0.24, y - 0.75, y - 0.68, 0.5, 1.05, (0.04, 0.04, 0.045), 0.8, bevel=0.03); self.box(x - 0.24, x + 0.24, y - 0.72, y - 0.28, 0.42, 0.5, (0.04, 0.04, 0.045), 0.8); self.cyl(x, y - 0.5, 0.05, 0.42, 0.03, (0.1, 0.1, 0.1)); self.grp = was
 
     def ceiling_grid(self, e, n=(2, 3)):
         W, D, H = self.W, self.D, self.H
@@ -198,6 +237,10 @@ class Room:
         self.box(-W / 2, W / 2, D - 0.02, D, 0, 0.14, c); self.box(-W / 2, -W / 2 + 0.02, 0, D, 0, 0.14, c); self.box(W / 2 - 0.02, W / 2, 0, D, 0, 0.14, c)
         self.box(-W / 2, W / 2, D - 0.05, D, H - 0.09, H, c); self.box(-W / 2, -W / 2 + 0.05, 0, D, H - 0.09, H, c); self.box(W / 2 - 0.05, W / 2, 0, D, H - 0.09, H, c)
 
+    def rose(self, x, y, r=0.38):
+        """Plaster rose round the ceiling light."""
+        for k, (q, d) in enumerate(((r, 0.02), (r * 0.78, 0.035), (r * 0.4, 0.05))): self.cyl(x, y, self.H - d, self.H, q, (0.8, 0.79, 0.77), q * 1.05, n=40)
+
     def door(self, x, side=None, a=0, c=(0.75, 0.74, 0.7), h=2.1):
         if side is None:
             self.box(x - 0.5, x + 0.5, self.D - 0.03, self.D, 0, h + 0.08, c); self.box(x - 0.41, x + 0.41, self.D - 0.035, self.D, 0.01, h, [v * 0.85 for v in c])
@@ -212,17 +255,23 @@ class Room:
         co.location = (0, -self.D, self.H / 2); co.rotation_euler = (math.pi / 2, 0, 0)
         cam.sensor_fit = "HORIZONTAL"; cam.angle = 2 * math.atan(self.W / 2 / self.D)
         sc.render.resolution_x = RES * 2; sc.render.resolution_y = max(4, round(RES * 2 * self.H / self.W)); sc.render.resolution_percentage = 100
-        w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[1].default_value = 0.01
+        w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[1].default_value = 0
+        ww, z0, z1 = (min(1.5, self.W * 0.42), 0.7, self.H - 0.35) if self.home else (self.W * 0.9, 0.7 if self.i < 12 else 0.4, self.H - 0.3)
+        self.sheet([(-ww / 2, 0.02, z0), (ww / 2, 0.02, z0), (ww / 2, 0.02, z1), (-ww / 2, 0.02, z1)], 1.0, "day")
         sc.render.engine = "CYCLES"
         p = bpy.context.preferences.addons["cycles"].preferences; p.compute_device_type = "OPTIX"; p.get_devices()
         for d in p.devices: d.use = d.type == "OPTIX"
-        sc.cycles.device = "GPU"; sc.cycles.samples = 512; sc.cycles.use_denoising = True; sc.cycles.denoiser = "OPENIMAGEDENOISE"; sc.cycles.max_bounces = 8
+        sc.cycles.device = "GPU"; sc.cycles.samples = 384; sc.cycles.use_denoising = True; sc.cycles.denoiser = "OPENIMAGEDENOISE"; sc.cycles.max_bounces = 8
+        sc.render.use_persistent_data = True
         sc.view_settings.view_transform = "Raw"
         sc.render.image_settings.file_format = "OPEN_EXR"; sc.render.image_settings.color_depth = "32"
-        sc.render.filepath = f"{OUT}/room_{self.i:02d}.exr"
-        bpy.ops.render.render(write_still=True)
-        im = bpy.data.images.load(sc.render.filepath); a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
-        np.save(f"{OUT}/room_{self.i:02d}.npy", a.reshape(im.size[1], im.size[0], im.channels)[..., :3])
+        for g in HOME if self.home else HOME[:2]:
+            for s, e, q in self.emit: s.default_value = e if q == g else 0
+            for l, e, q in self.lit: l.energy = e if q == g else 0
+            sc.render.filepath = f"{OUT}/room_{self.i:02d}_{g}.exr"
+            bpy.ops.render.render(write_still=True)
+            im = bpy.data.images.load(sc.render.filepath); a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
+            np.save(f"{OUT}/room_{self.i:02d}_{g}.npy", a.reshape(im.size[1], im.size[0], im.channels)[..., :3]); bpy.data.images.remove(im)
 
 
 OAK, WALNUT, PINE = (0.36, 0.2, 0.09), (0.16, 0.08, 0.04), (0.5, 0.32, 0.16)
@@ -231,13 +280,13 @@ OAK, WALNUT, PINE = (0.36, 0.2, 0.09), (0.16, 0.08, 0.04), (0.5, 0.32, 0.16)
 def r0():
     r = Room(0, 3.6, 2.8, 4.2, (0.62, 0.58, 0.5), OAK); r.skirting()
     r.box(-1.3, 1.3, 1.3, 3.2, 0, 0.012, (0.35, 0.12, 0.1), 0.95); r.sofa(-0.1, 3.15, 2.1, (0.12, 0.17, 0.24)); r.table(0, 2.1, 1.0, 0.55, 0.4, WALNUT)
-    r.lamp(1.45, 3.75, p=60); r.plant(-1.5, 3.8, 1.7); r.frame(-0.45, 1.65, 0.8, 0.6); r.frame(0.45, 1.7, 0.6, 0.8); r.shelf(0, 0, 0, 1.9, 5, side=-1, a0=1.0, a1=2.6); r.light(0, 2, 2.6, 25, 0.3); return r
+    r.lamp(1.45, 3.75, p=60); r.plant(-1.5, 3.8, 1.7); r.frame(-0.45, 1.65, 0.8, 0.6); r.frame(0.45, 1.7, 0.6, 0.8); r.shelf(0, 0, 0, 1.9, 5, side=-1, a0=1.0, a1=2.6); r.rose(0, 2.1); r.pendant(0, 2.1, 2.3, 0.18, 60); r.hall(1, 2.0); r.tv(-0.5); return r
 
 
 def r1():
     r = Room(1, 3.6, 2.9, 4.2, (0.28, 0.36, 0.34), WALNUT); r.skirting()
     r.shelf(-1.78, 1.78, 0, 2.6, 7); r.sofa(-0.9, 2.0, 0.95, (0.45, 0.2, 0.07), d=0.85); r.sofa(0.95, 2.2, 0.95, (0.5, 0.45, 0.35), d=0.85)
-    r.pendant(0, 2.4, 2.05, 0.24, 70); r.table(0, 1.6, 0.6, 0.6, 0.42, OAK); r.lamp(-1.5, 3.2, p=30); r.frame(1.6, 1.6, 0.7, 0.9, side=1); return r
+    r.rose(0, 2.4); r.pendant(0, 2.4, 2.05, 0.24, 70); r.table(0, 1.6, 0.6, 0.6, 0.42, OAK); r.lamp(-1.5, 3.2, p=30); r.frame(1.6, 1.6, 0.7, 0.9, side=1); r.hall(-1, 1.4); r.tv(); return r
 
 
 def r2():
@@ -245,7 +294,7 @@ def r2():
     r.box(-0.85, 0.85, 1.9, 3.9, 0.12, 0.5, (0.75, 0.73, 0.7), 0.95, bevel=0.08); r.box(-0.88, 0.88, 1.85, 3.1, 0.2, 0.56, (0.2, 0.28, 0.4), 0.95, bevel=0.08)
     r.box(-0.95, 0.95, 3.9, 4.0, 0, 1.25, (0.3, 0.27, 0.24), 0.9, bevel=0.04)
     for s in (-1, 1): r.box(s * 0.42 - 0.33, s * 0.42 + 0.33, 3.45, 3.85, 0.5, 0.68, (0.85, 0.84, 0.82), 0.95, bevel=0.07); r.box(s * 1.35 - 0.24, s * 1.35 + 0.24, 3.55, 3.98, 0, 0.55, WALNUT); r.lamp(s * 1.35, 3.76, floor=False, base=0.55, p=34)
-    r.frame(0, 1.85, 1.2, 0.7); r.box(-1.8, -1.2, 0.8, 2.6, 0, 2.3, (0.72, 0.7, 0.66)); return r
+    r.frame(0, 1.85, 1.2, 0.7); r.box(-1.8, -1.2, 0.8, 2.6, 0, 2.3, (0.72, 0.7, 0.66)); r.pendant(0, 2.0, 2.5, 0.19, 55); r.hall(1, 2.3); r.tv(0); return r
 
 
 def r3():
@@ -257,33 +306,33 @@ def r3():
     r.box(-1.8, 1.0, 3.57, 3.6, 0.92, 1.45, (0.75, 0.78, 0.76), 0.15); r.table(0, 1.6, 1.6, 0.8, 0.9, OAK)
     for x in (-0.45, 0.45): r.pendant(x, 1.6, 1.85, 0.13, 32)
     for k in range(6): r.cyl(-1.5 + 0.4 * k, 3.35, 0.92, 0.92 + r.r.uniform(0.12, 0.3), 0.05, [r.r.uniform(0.1, 0.8) for _ in range(3)])
-    r.panel(-0.6, 0.6, 2.2, 2.5, 2.7, 5); return r
+    r.panel(-0.6, 0.6, 2.2, 2.5, 2.7, 5); r.hall(-1, 1.5); r.tv(-0.6, 1.2); return r
 
 
 def r4():
     r = Room(4, 3.6, 2.9, 4.0, (0.5, 0.2, 0.15), OAK); r.skirting()
     r.table(0, 2.2, 1.9, 0.95, 0.75, WALNUT)
     for x in (-0.6, 0, 0.6): r.chair(x, 2.95, (0.1, 0.06, 0.04), 1); r.chair(x, 1.45, (0.1, 0.06, 0.04), -1)
-    r.pendant(0, 2.2, 1.85, 0.27, 85); r.box(-1.1, 1.1, 3.6, 4.0, 0, 0.85, WALNUT, 0.35); r.frame(0, 1.75, 1.5, 0.95)
-    r.plant(1.55, 3.5, 1.6); r.cyl(-0.8, 3.8, 0.85, 1.2, 0.09, (0.1, 0.25, 0.4)); r.lamp(0.85, 3.8, floor=False, base=0.85, p=18); return r
+    r.rose(0, 2.2); r.pendant(0, 2.2, 1.85, 0.27, 85); r.box(-1.1, 1.1, 3.6, 4.0, 0, 0.85, WALNUT, 0.35); r.frame(0, 1.75, 1.5, 0.95)
+    r.plant(1.55, 3.5, 1.6); r.cyl(-0.8, 3.8, 0.85, 1.2, 0.09, (0.1, 0.25, 0.4)); r.lamp(0.85, 3.8, floor=False, base=0.85, p=18); r.hall(-1, 2.2); r.tv(0.5); return r
 
 
 def r5():
     r = Room(5, 3.4, 2.7, 3.8, (0.72, 0.7, 0.66), PINE); r.skirting()
-    r.desk(-0.2, 3.2, 1.7); r.shelf(-1.7, 1.7, 1.55, 2.4, 2, 0.28); r.shelf(0, 0, 0, 2.2, 6, side=1, a0=1.2, a1=3.0); r.lamp(-1.4, 3.4, p=45); r.panel(-0.2, 0.2, 1.6, 2.0, 2.7, 6); r.plant(-1.4, 1.6, 1.1); return r
+    r.desk(-0.2, 3.2, 1.7); r.shelf(-1.7, 1.7, 1.55, 2.4, 2, 0.28); r.shelf(0, 0, 0, 2.2, 6, side=1, a0=1.2, a1=3.0); r.lamp(-1.4, 3.4, p=45); r.panel(-0.2, 0.2, 1.6, 2.0, 2.7, 6); r.plant(-1.4, 1.6, 1.1); r.hall(-1, 2.5); return r
 
 
 def r6():
     r = Room(6, 3.8, 2.7, 4.4, (0.42, 0.42, 0.44), WALNUT); r.skirting()
-    r.box(-0.75, 0.75, 4.34, 4.38, 1.0, 1.85, (0.02, 0.02, 0.02), 0.2); r.box(-0.72, 0.72, 4.33, 4.34, 1.03, 1.82, (0.25, 0.45, 0.8), 0.2, 2.2); r.box(-1.1, 1.1, 3.95, 4.4, 0.1, 0.55, OAK)
-    r.sofa(0, 1.2, 2.2, (0.3, 0.28, 0.26), face=1); r.light(0, 3.9, 1.4, 14, 0.5, (0.5, 0.7, 1)); r.lamp(1.6, 3.9, p=22); r.plant(-1.6, 3.9, 1.3); r.table(0, 2.9, 1.1, 0.6, 0.4, OAK); return r
+    r.box(-0.75, 0.75, 4.34, 4.38, 1.0, 1.85, (0.02, 0.02, 0.02), 0.2); r.sheet([(-0.72, 4.33, 1.03), (0.72, 4.33, 1.03), (0.72, 4.33, 1.82), (-0.72, 4.33, 1.82)], 2.2, "tv", True); r.box(-1.1, 1.1, 3.95, 4.4, 0.1, 0.55, OAK)
+    r.sofa(0, 1.2, 2.2, (0.3, 0.28, 0.26), face=1); r.pendant(0, 2.2, 2.35, 0.17, 45); r.lamp(1.6, 3.9, p=22); r.plant(-1.6, 3.9, 1.3); r.table(0, 2.9, 1.1, 0.6, 0.4, OAK); r.hall(1, 2.4); return r
 
 
 def r7():
     r = Room(7, 3.0, 2.9, 4.6, (0.66, 0.6, 0.46), OAK); r.skirting(); r.door(0.75); r.door(0, side=-1, a=2.6)
     for k in range(9): r.box(-1.5, -0.45, 3.0 + k * 0.17, 4.6, 0, 0.18 * (k + 1), (0.45, 0.3, 0.17))
     for k in range(9): r.cyl(-0.47, 3.05 + k * 0.17, 0.18 * (k + 1), 0.18 * (k + 1) + 0.85, 0.018, (0.8, 0.79, 0.76))
-    r.pendant(0.3, 2.2, 2.3, 0.18, 70); r.box(1.1, 1.5, 1.6, 2.5, 0, 0.85, WALNUT); r.frame(2.05, 1.6, 0.6, 0.8, side=1); r.lamp(1.3, 1.9, floor=False, base=0.85, p=16); return r
+    r.pendant(0.3, 2.2, 2.3, 0.18, 70); r.box(1.1, 1.5, 1.6, 2.5, 0, 0.85, WALNUT); r.frame(2.05, 1.6, 0.6, 0.8, side=1); r.lamp(1.3, 1.9, floor=False, base=0.85, p=16); r.hall(1, 3.6); r.tv(0.3, 1.2); return r
 
 
 def office(i, wall, n):
@@ -323,7 +372,7 @@ def r12():
         for k in range(4):
             z = 0.1 + 0.36 * k; r.box(x0, x0 + 0.5, 2.6, 5.2, z - 0.02, z, (0.7, 0.7, 0.7)); y = 2.6
             while y < 5.1:
-                w = r.r.uniform(0.12, 0.3); r.box(x0 + 0.03, x0 + 0.47, y, y + w * 0.92, z, z + r.r.uniform(0.18, 0.3), [r.r.uniform(0.04, 0.85) for _ in range(3)]); y += w
+                w = r.r.uniform(0.12, 0.3); r.box(x0 + 0.03, x0 + 0.47, y, y + w * 0.92, z, z + r.r.uniform(0.18, 0.3), mute([r.r.uniform(0.04, 0.8) for _ in range(3)], 0.55)); y += w
     r.box(1.3, 2.7, 1.2, 1.8, 0, 1.05, (0.35, 0.22, 0.14))
     for y in (1.2, 3.2, 5.2):
         for x in (-1.6, 0, 1.6): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.4, 16)
@@ -367,10 +416,46 @@ def r15():
     r.box(-2.8, 2.8, 6.9, 7, 0, 3.8, (0.4, 0.34, 0.27), 0.15)
     for x in (-1.5, 0.2): r.box(x - 0.55, x + 0.55, 6.86, 6.9, 0, 2.3, (0.55, 0.5, 0.42), 0.25, metal=1); r.box(x - 0.005, x + 0.005, 6.85, 6.86, 0, 2.3, (0.05, 0.05, 0.05))
     r.box(1.2, 2.6, 3.6, 4.4, 0, 1.1, WALNUT, 0.3); r.box(1.1, 2.7, 3.5, 4.5, 1.1, 1.15, (0.6, 0.58, 0.55), 0.1); r.plant(-2.4, 5.9, 2.0); r.plant(-2.4, 1.4, 1.8); r.sofa(-1.7, 3.2, 1.6, (0.25, 0.2, 0.16)); r.frame(3.6, 2.0, 1.8, 1.2, side=-1)
-    r.lamp(1.4, 3.8, floor=False, base=1.15, p=18)
+    r.lamp(1.4, 3.8, floor=False, base=1.15, p=18); r.emit = [(a, b, "ceil") for a, b, _ in r.emit]; r.lit = [(a, b, "ceil") for a, b, _ in r.lit]
     for y in (1.4, 3.5, 5.6): r.panel(-0.9, 0.9, y - 0.5, y + 0.5, 3.8, 6)
     return r
 
 
-for i in ONLY or range(16):
+def r16():  # a child's room
+    r = Room(16, 3.4, 2.7, 3.8, (0.58, 0.66, 0.7), PINE); r.skirting()
+    r.box(-1.65, -0.7, 1.7, 3.75, 0.0, 0.32, (0.8, 0.79, 0.76)); r.box(-1.62, -0.72, 1.72, 3.72, 0.3, 0.52, (0.75, 0.55, 0.3), 0.95, bevel=0.06); r.box(-1.65, -0.7, 1.7, 3.75, 1.45, 1.6, (0.8, 0.79, 0.76)); r.box(-1.62, -0.72, 1.72, 3.72, 1.58, 1.75, (0.3, 0.45, 0.55), 0.95, bevel=0.05)
+    for x, y in ((-1.65, 1.7), (-0.74, 1.7), (-0.74, 3.7)): r.box(x, x + 0.05, y, y + 0.05, 0, 2.0, (0.8, 0.79, 0.76))
+    r.shelf(0, 1.6, 0, 1.2, 3, 0.35, goods=True, c=(0.8, 0.79, 0.76)); r.pendant(0.3, 2.0, 2.2, 0.21, 55, (0.95, 0.8, 0.55)); r.lamp(1.2, 3.62, floor=False, base=1.2, p=20); r.frame(0.7, 1.95, 0.5, 0.6)
+    for k in range(9): x = -1.5 + k * 0.38; r.add([(x, 3.74, 2.3 - 0.06 * math.sin(k * 0.37)), (x + 0.2, 3.74, 2.3 - 0.06 * math.sin(k * 0.37 + 0.2)), (x + 0.1, 3.74, 2.08)], [(0, 1, 2)], r.mat(mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.7)))
+    r.box(-0.4, 1.1, 1.2, 2.8, 0, 0.012, (0.5, 0.42, 0.3), 0.95); r.hall(1, 2.0); r.tv(0.7, 0.8); return r
+
+
+def r17():  # a bathroom
+    r = Room(17, 2.6, 2.7, 3.2, (0.72, 0.74, 0.73), (0.5, 0.5, 0.48))
+    for k in range(9): r.box(-1.3, 1.3, 3.185, 3.2, 0.15 * k + 0.005, 0.15 * k + 0.145, (0.78, 0.8, 0.79), 0.12)
+    r.box(-1.25, -0.5, 1.4, 3.1, 0.05, 0.58, (0.85, 0.85, 0.84), 0.15, bevel=0.08); r.box(0.15, 1.1, 2.75, 3.18, 0, 0.82, (0.35, 0.42, 0.42)); r.box(0.12, 1.13, 2.72, 3.18, 0.82, 0.86, (0.8, 0.79, 0.77), 0.2)
+    r.box(0.3, 0.95, 3.16, 3.19, 1.1, 1.95, (0.6, 0.62, 0.63), 0.03, metal=1); r.box(0.4, 0.85, 3.05, 3.18, 2.0, 2.08, (1, 1, 1), 0.5, 6); r.light(0.62, 2.95, 1.98, 22, 0.15); r.pendant(-0.2, 1.7, 2.5, 0.15, 40)
+    r.box(-1.28, -1.2, 1.4, 1.46, 0.6, 2.05, (0.7, 0.7, 0.7), 0.2, metal=1); r.add([(-0.5 + 0.03 * math.sin(k * 1.7), 1.42 + k * 0.05, z) for k in range(14) for z in (0.45, 2.0)], [(2 * k, 2 * k + 2, 2 * k + 3, 2 * k + 1) for k in range(13)], r.mat((0.7, 0.7, 0.66), 0.9), True)
+    r.grp = "lamp"; r.light(0.6, 2.6, 1.2, 9, 0.1); r.grp = "ceil"; r.plant(1.05, 1.3, 0.9); r.hall(1, 1.9); r.tv(0, 0.5); return r
+
+
+def r18():  # being painted: dust sheets, a ladder, a bare bulb
+    r = Room(18, 3.6, 2.9, 4.2, (0.7, 0.69, 0.66), OAK); r.skirting()
+    r.box(-1.7, 1.2, 0.8, 3.6, 0, 0.012, (0.66, 0.64, 0.58), 0.95); r.box(-0.8, 0.9, 2.7, 3.7, 0.02, 0.75, (0.7, 0.69, 0.65), 0.95, bevel=0.12)
+    for s in (-1, 1): r.bar3((s * 0.22 - 1.2, 2.2, 0), (s * 0.15 - 1.2, 2.55, 1.8), 0.03, (0.6, 0.62, 0.64)); r.bar3((s * 0.22 - 1.2, 3.0, 0), (s * 0.15 - 1.2, 2.6, 1.8), 0.025, (0.6, 0.62, 0.64))
+    for k in range(6): r.box(-1.2 - 0.2, -1.2 + 0.2, 2.2 + 0.055 * k, 2.28 + 0.055 * k, 0.28 * (k + 1), 0.28 * (k + 1) + 0.02, (0.6, 0.62, 0.64))
+    r.box(-1.8, 0.2, 4.185, 4.2, 0.14, 2.8, (0.45, 0.52, 0.5)); r.cyl(0.9, 1.9, 0.01, 0.2, 0.09, (0.75, 0.75, 0.73)); r.cyl(1.2, 2.1, 0.01, 0.2, 0.09, (0.45, 0.52, 0.5))
+    r.pendant(0, 2.1, 2.45, 0.05, 80, (1, 1, 1), 40); r.lamp(1.3, 3.4, h=1.2, p=40); r.hall(1, 2.3); r.tv(0, 0.8); return r
+
+
+def r19():  # one room with a kitchen along the wall, plants, a bicycle's worth of clutter
+    r = Room(19, 4.2, 3.0, 5.0, (0.76, 0.75, 0.72), (0.42, 0.33, 0.23)); c = (0.18, 0.24, 0.22)
+    r.box(-2.1, -1.5, 2.2, 4.8, 0, 0.88, c); r.box(-2.1, -1.46, 2.2, 4.8, 0.88, 0.92, (0.7, 0.69, 0.66), 0.2); r.box(-2.1, -1.75, 2.2, 3.9, 1.5, 2.2, c); r.box(-2.1, -1.45, 4.3, 4.95, 0, 1.9, (0.6, 0.6, 0.62), 0.25, metal=0.9)
+    r.sofa(0.8, 3.6, 2.0, (0.32, 0.3, 0.27)); r.table(0.7, 2.5, 1.0, 0.6, 0.38, OAK); r.box(-0.3, 1.9, 2.0, 4.0, 0, 0.012, (0.55, 0.5, 0.42), 0.95); r.frame(0.8, 1.75, 1.3, 0.9); r.frame(-0.4, 1.8, 0.5, 0.7); r.plant(1.75, 1.4, 1.9); r.plant(-0.9, 4.6, 1.5); r.plant(1.85, 4.6, 1.3)
+    r.box(-2.05, 2.05, 2.6, 2.75, 2.8, 3.0, (0.3, 0.2, 0.12))
+    for x in (-1.2, 0, 1.2): r.pendant(x, 2.68, 2.35, 0.11, 30)
+    r.lamp(1.85, 3.9, p=55); r.lamp(-1.75, 2.5, floor=False, base=0.92, p=18); r.hall(-1, 1.3); r.tv(0.8); return r
+
+
+for i in ONLY or range(20):
     globals()[f"r{i}"]().render()

@@ -41,12 +41,12 @@ const own = (m: MeshData): MeshData => ({ ...m, index: m.index.slice(), attribut
 export type TileRequest =
   | { id: number; type: "ground"; url: string }
   | { id: number; type: "sfm"; url: string }
-  | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 }
+  | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2; near?: "table" | number[] }
   /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each */
   | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2; fine: number }
   | { id: number; type: "grass"; url: string; cell: [number, number, number]; tile: [number, number]; density: number };
 
-type Build = { buildTile(json: unknown, lod: 0 | 1 | 2): MeshData[] };
+type Build = { buildTile(json: unknown, lod: 0 | 1 | 2, near?: "table" | number[]): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
 let buildings: Promise<Build> | null = null;
 
@@ -187,7 +187,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
     if (!load) return [];
     buildings ??= load();
     const { buildTile } = await buildings;
-    return buildTile(await r.json(), q.lod);
+    return buildTile(await r.json(), q.lod, q.near);
   }
   const buf = await r.arrayBuffer();
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);

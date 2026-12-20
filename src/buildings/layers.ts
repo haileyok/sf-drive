@@ -33,7 +33,10 @@ export const LAYERS = [
 export type LayerName = (typeof LAYERS)[number]["name"];
 export const L = Object.fromEntries(LAYERS.map((l, i) => [l.name, i])) as Record<LayerName, number>;
 
-export const ROOMS = 16;
+/** Homes (each with five groups of light: day, ceiling, lamps, television, hall), then 8 other rooms (day, ceiling), then 4 sheets of things for the sill. */
+export const HOME_ROOMS = 12;
+export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
+export const ROOMS = SILL_LAYER + 4;
 
 /** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
 export const SASH = {
@@ -62,6 +65,10 @@ export const SASH_TABLE: readonly (readonly number[])[] = [
 export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6 } as const;
 /** Set on top of the sash type when the head of the opening is a semicircle. */
 export const ARCHED = 16;
+/** Set when the sashes are geometry (relief.ts): the shader draws only the pane and what is behind it. */
+export const BARE = 64;
+/** Not a texture: bare metal in the given colour, `wear` is its roughness. */
+export const METAL = 100;
 /** Sash paint, index stored with the trim colour. */
 export const SASH_COLORS: readonly (readonly [number, number, number])[] = [
   [236, 233, 224], [214, 206, 188], [40, 42, 44], [86, 60, 42], [58, 74, 66], [150, 152, 152], [96, 78, 56], [120, 40, 34], [34, 48, 66], [180, 160, 116],

@@ -55,6 +55,7 @@ export interface WinSpec {
 export const F_FRONT = 1, F_TOP = 2, F_BOTTOM = 4, F_LEFT = 8, F_RIGHT = 16, F_BACK = 32;
 
 class Buf {
+  /** vertices and indices so far */
   n = 0;
   m = 0;
   cap: number;
@@ -162,6 +163,23 @@ export class Sink {
     this.put(B, x1, v1, z1, nx, 0, nz, u1 + s, v1, ao1);
     this.put(B, x1, v0, z1, nx, 0, nz, u1 + s, v0, ao0);
     this.two(B, a);
+  }
+
+  /** Strip of wall whose upper edge is dirty or shaded by `ao` at the places `us`; the lower edge is clean. */
+  stain(F: Frame, us: number[], ao: number[], v0: number, v1: number, w: number, ao0: number) {
+    const n = us.length;
+    if (n < 2 || v1 - v0 < 1e-3) return;
+    const B = this.solid, nx = F.nx, nz = F.nz, s = this.shift;
+    B.room(4 * (n - 1), 6 * (n - 1));
+    for (let i = 0; i + 1 < n; i++) {
+      if (us[i + 1] - us[i] < 1e-3) continue;
+      const a = B.n, x0 = F.x(us[i], w), z0 = F.z(us[i], w), x1 = F.x(us[i + 1], w), z1 = F.z(us[i + 1], w);
+      this.put(B, x0, v0, z0, nx, 0, nz, us[i] + s, v0, ao0);
+      this.put(B, x0, v1, z0, nx, 0, nz, us[i] + s, v1, ao[i]);
+      this.put(B, x1, v1, z1, nx, 0, nz, us[i + 1] + s, v1, ao[i + 1]);
+      this.put(B, x1, v0, z1, nx, 0, nz, us[i + 1] + s, v0, ao0);
+      this.two(B, a);
+    }
   }
 
   /** Same, with a slanted lower or upper edge. */
@@ -292,6 +310,14 @@ export class Sink {
       }
     }
     const B = this.solid;
+    // normals of the profile in its own plane; a gentle bend is round, a sharp one keeps its edge
+    const no: number[] = [], ny: number[] = [];
+    for (let k = 0; k < np - 1; k++) { const dd = profile[k * 2 + 2] - profile[k * 2], dh = profile[k * 2 + 3] - profile[k * 2 + 1], pl = Math.hypot(dd, dh) || 1; no.push(dh / pl); ny.push(-dd / pl); }
+    const soft = (k: number, j: number): [number, number] => {
+      if (j < 0 || j > np - 2 || no[k] * no[j] + ny[k] * ny[j] < 0.72) return [no[k], ny[k]];
+      const a = no[k] + no[j], b = ny[k] + ny[j], l = Math.hypot(a, b) || 1;
+      return [a / l, b / l];
+    };
     let along = this.shift;
     for (let s = 0; s < segs; s++) {
       const i = s, j = (s + 1) % n;
@@ -304,17 +330,17 @@ export class Sink {
         const d0 = profile[k * 2], h0 = profile[k * 2 + 1], d1 = profile[k * 2 + 2], h1 = profile[k * 2 + 3];
         const pl = Math.hypot(d1 - d0, h1 - h0);
         if (pl < 1e-5) continue;
-        const no = (h1 - h0) / pl, ny = -(d1 - d0) / pl;
+        const [oa, ya] = soft(k, k - 1), [ob, yb] = soft(k, k + 1);
         B.room(4, 6);
         const a = B.n;
-        const e = (ex: number, ez: number, m: number, d: number, h: number, u: number, vv: number, o: number) => {
+        const e = (ex: number, ez: number, m: number, d: number, h: number, u: number, vv: number, o: number, no: number, ny: number) => {
           const px = ex + mx[m] * d, pz = ez + mz[m] * d;
           const uu = along + u + (px - ex) * tx + (pz - ez) * tz;
           if (atlas) this.put(B, px, y + h, pz, nx * no, ny, nz * no, uu / atlas.per, atlas.t0 + (atlas.t1 - atlas.t0) * ((h - profile[1]) / (profile[np * 2 - 1] - profile[1])), o);
           else this.put(B, px, y + h, pz, nx * no, ny, nz * no, uu, vv, o);
         };
-        const o = ny < -0.5 ? ao * 0.7 : ao;
-        e(x0, z0, i, d0, h0, 0, v, o * (d0 < d1 ? 0.85 : 1)); e(x0, z0, i, d1, h1, 0, v + pl, o); e(x1, z1, j, d1, h1, l, v + pl, o); e(x1, z1, j, d0, h0, l, v, o * (d0 < d1 ? 0.85 : 1));
+        const o = ny[k] < -0.5 ? ao * 0.7 : ao, o0 = o * (d0 < d1 ? 0.85 : 1);
+        e(x0, z0, i, d0, h0, 0, v, o0, oa, ya); e(x0, z0, i, d1, h1, 0, v + pl, o, ob, yb); e(x1, z1, j, d1, h1, l, v + pl, o, ob, yb); e(x1, z1, j, d0, h0, l, v, o0, oa, ya);
         this.two(B, a);
         v += pl;
       }
@@ -353,6 +379,82 @@ export class Sink {
       const c0 = B.n;
       for (let k = 0; k < n; k++) { const t = (k / n) * Math.PI * 2; this.put(B, x + Math.cos(t) * r1, y1, z + Math.sin(t) * r1, 0, 1, 0, Math.cos(t) * r1, Math.sin(t) * r1, ao); }
       for (let k = 1; k < n - 1; k++) { const I = B.idx; I[B.m++] = c0; I[B.m++] = c0 + k; I[B.m++] = c0 + k + 1; }
+    }
+  }
+
+  /** Turned post: profile of (radius, height) pairs from bottom to top, n sides. */
+  lathe(x: number, z: number, y: number, profile: readonly number[], n: number, ao = 1) {
+    const B = this.solid, np = profile.length / 2;
+    B.room(np * 2 * (n + 1), (np - 1) * n * 6);
+    const nr: number[] = [], ny: number[] = [];
+    for (let k = 0; k < np - 1; k++) { const dr = profile[k * 2 + 2] - profile[k * 2], dh = profile[k * 2 + 3] - profile[k * 2 + 1], l = Math.hypot(dr, dh) || 1; nr.push(dh / l); ny.push(-dr / l); }
+    const soft = (k: number, j: number): [number, number] => {
+      if (j < 0 || j > np - 2 || nr[k] * nr[j] + ny[k] * ny[j] < 0.5) return [nr[k], ny[k]];
+      const a = nr[k] + nr[j], b = ny[k] + ny[j], l = Math.hypot(a, b) || 1;
+      return [a / l, b / l];
+    };
+    for (let k = 0; k < np - 1; k++) {
+      const r0 = profile[k * 2], h0 = profile[k * 2 + 1], r1 = profile[k * 2 + 2], h1 = profile[k * 2 + 3];
+      if (Math.hypot(r1 - r0, h1 - h0) < 1e-5) continue;
+      const [a0, b0] = soft(k, k - 1), [a1, b1] = soft(k, k + 1), a = B.n, o = ny[k] < -0.5 ? ao * 0.75 : ao;
+      for (let i = 0; i <= n; i++) {
+        const t = (i / n) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), u = t * Math.max(r0, r1);
+        this.put(B, x + c * r0, y + h0, z + s * r0, c * a0, b0, s * a0, u, y + h0, r0 < r1 ? o * 0.85 : o);
+        this.put(B, x + c * r1, y + h1, z + s * r1, c * a1, b1, s * a1, u, y + h1, o);
+      }
+      const I = B.idx;
+      for (let i = 0; i < n; i++) { const q = a + i * 2; I[B.m++] = q; I[B.m++] = q + 3; I[B.m++] = q + 1; I[B.m++] = q; I[B.m++] = q + 2; I[B.m++] = q + 3; }
+    }
+  }
+
+  /** Box on the wall whose front edges are taken off by b: they catch the light. */
+  bevel(F: Frame, u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, b = 0.004, faces = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, ao = 1) {
+    if (u1 - u0 < 2.2 * b || v1 - v0 < 2.2 * b || w1 - w0 < 1.2 * b) { this.box(F, u0, u1, v0, v1, w0, w1, faces, ao); return; }
+    const L = faces & F_LEFT ? b : 0, R = faces & F_RIGHT ? b : 0, T = faces & F_TOP ? b : 0, D = faces & F_BOTTOM ? b : 0, w = w1 - b;
+    this.front(F, u0 + L, u1 - R, v0 + D, v1 - T, w1, ao, ao);
+    const X = (u: number, d: number) => F.x(u, d), Z = (u: number, d: number) => F.z(u, d);
+    if (T) { this.quad(X(u0 + L, w1), v1 - T, Z(u0 + L, w1), X(u0, w), v1, Z(u0, w), X(u1, w), v1, Z(u1, w), X(u1 - R, w1), v1 - T, Z(u1 - R, w1), ao); this.flat(F, u0, u1, w0, w, v1, true, ao); }
+    if (D) { this.quad(X(u0, w), v0, Z(u0, w), X(u0 + L, w1), v0 + D, Z(u0 + L, w1), X(u1 - R, w1), v0 + D, Z(u1 - R, w1), X(u1, w), v0, Z(u1, w), ao * 0.8); this.flat(F, u0, u1, w0, w, v0, false, ao * 0.7); }
+    if (L) { this.quad(X(u0, w), v0, Z(u0, w), X(u0, w), v1, Z(u0, w), X(u0 + L, w1), v1 - T, Z(u0 + L, w1), X(u0 + L, w1), v0 + D, Z(u0 + L, w1), ao); this.cross(F, u0, v0, v1, w0, w, -1, ao * 0.75, ao); }
+    if (R) { this.quad(X(u1 - R, w1), v0 + D, Z(u1 - R, w1), X(u1 - R, w1), v1 - T, Z(u1 - R, w1), X(u1, w), v1, Z(u1, w), X(u1, w), v0, Z(u1, w), ao); this.cross(F, u1, v0, v1, w0, w, 1, ao * 0.75, ao); }
+  }
+
+  /**
+   * A profile pulled along a straight line in space: handrails, bargeboards, pipes. (sx, sz): horizontal unit vector to the profile's right when looking
+   * from the first point to the second; profile: closed loop of (right, up) pairs, counter-clockwise as seen by that look, square to the line when `square`.
+   */
+  pull(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, sx: number, sz: number, profile: readonly number[], round = false, square = false, caps = true, ao = 1) {
+    const B = this.solid, n = profile.length / 2, dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, l = Math.hypot(dx, dy, dz), h = Math.hypot(dx, dz);
+    if (l < 1e-4) return;
+    // what "up" means for the profile: straight up, or square to the line
+    let ux = 0, uy = 1, uz = 0;
+    if (square || h < 1e-3) { ux = (sz * dy) / l; uy = (sx * dz - sz * dx) / l; uz = (-sx * dy) / l; if (uy < 0 || (h < 1e-3 && dy < 0)) { ux = -ux; uy = -uy; uz = -uz; } }
+    const P = (i: number, e: number): [number, number, number] => { const a = profile[(i % n) * 2], b = profile[(i % n) * 2 + 1]; return [(e ? x1 : x0) + sx * a + ux * b, (e ? y1 : y0) + uy * b, (e ? z1 : z0) + sz * a + uz * b]; };
+    const nx: number[] = [], nr: number[] = [];
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n, a = profile[j * 2] - profile[i * 2], b = profile[j * 2 + 1] - profile[i * 2 + 1], m = Math.hypot(a, b) || 1; nx.push(b / m); nr.push(-a / m); }
+    // square to the line, for the light
+    const vx = (sz * dy) / l, vy = (sx * dz - sz * dx) / l, vz = (-sx * dy) / l, vs = vy < 0 ? -1 : 1;
+    let along = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, p = (i + n - 1) % n, m = Math.hypot(profile[j * 2] - profile[i * 2], profile[j * 2 + 1] - profile[i * 2 + 1]);
+      if (m < 1e-5) continue;
+      const mix = (a: number, b: number): [number, number] => { if (!round || nx[a] * nx[b] + nr[a] * nr[b] < 0.3) return [nx[a], nr[a]]; const q = nx[a] + nx[b], r = nr[a] + nr[b], k = Math.hypot(q, r) || 1; return [q / k, r / k]; };
+      const n0 = mix(i, p), n1 = mix(i, j), a = B.n, A = P(i, 0), C = P(i, 1), D = P(j, 1), E = P(j, 0);
+      B.room(4, 6);
+      const e = (q: [number, number, number], k: [number, number], u: number, v: number) => this.put(B, q[0], q[1], q[2], sx * k[0] + vx * vs * k[1], vy * vs * k[1], sz * k[0] + vz * vs * k[1], u, v, k[1] < -0.5 ? ao * 0.75 : ao);
+      e(A, n0, 0, along); e(E, n1, 0, along + m); e(D, n1, l, along + m); e(C, n0, l, along);
+      along += m;
+      // which way round depends on how the caller's vectors lie: ask the triangle
+      const ex = E[0] - A[0], ey = E[1] - A[1], ez = E[2] - A[2], fx = D[0] - A[0], fy = D[1] - A[1], fz = D[2] - A[2];
+      const cx = ey * fz - ez * fy, cy = ez * fx - ex * fz, cz = ex * fy - ey * fx, o = cx * B.nor[a * 4] + cy * B.nor[a * 4 + 1] + cz * B.nor[a * 4 + 2], I = B.idx;
+      if (o > 0) { I[B.m++] = a; I[B.m++] = a + 2; I[B.m++] = a + 1; I[B.m++] = a; I[B.m++] = a + 3; I[B.m++] = a + 2; }
+      else { I[B.m++] = a; I[B.m++] = a + 1; I[B.m++] = a + 2; I[B.m++] = a; I[B.m++] = a + 2; I[B.m++] = a + 3; }
+    }
+    if (!caps) return;
+    for (const e of [0, 1]) for (let i = 1; i + 1 < n; i++) {
+      const A = P(0, e), C = P(i, e), D = P(i + 1, e), s = e ? 1 : -1;
+      const c = ((C[1] - A[1]) * (D[2] - A[2]) - (C[2] - A[2]) * (D[1] - A[1])) * dx + ((C[2] - A[2]) * (D[0] - A[0]) - (C[0] - A[0]) * (D[2] - A[2])) * dy + ((C[0] - A[0]) * (D[1] - A[1]) - (C[1] - A[1]) * (D[0] - A[0])) * dz;
+      if (c * s > 0) this.tri(...A, ...C, ...D, ao); else this.tri(...A, ...D, ...C, ao);
     }
   }
 
