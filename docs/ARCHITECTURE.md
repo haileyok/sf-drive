@@ -127,6 +127,9 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   in the small form. The game joins the cells to one mesh per material and draws the pieces it sees (`src/world/backdrop.ts`).
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
   centre. Simple blocks for the city buildings outside the core come from BUILDINGS.
+- `public/data/bridge.sfm` (`pipeline/ground_bridge.py`): the Bay Bridge from the edge of the core over Yerba Buena Island to Oakland, joined to the core's own deck.
+  Materials `bridge` (from everywhere), `bridge_fine` (within 900 m), `bridge_rope` (cables and hangers: `dir` along them, `uv` side and radius) and
+  `bridge_lamp` (`lamp` radius and kind: 0 along the cables, 1 over the roadway, 2 red). Drawn by `src/world/bridge.ts`.
 
 ### STREETS
 - `public/data/markings/{id}.sfm`: paint as geometry 1-2 cm above the road, materials `paint_white`,

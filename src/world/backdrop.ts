@@ -3,19 +3,22 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
+import type { Env } from "../core/env";
 import { toMesh } from "../core/meshes";
 import { texture } from "../core/net";
+import type { Sky } from "../core/sky";
 import { inPieces } from "../core/view";
+import { makeBridge } from "./bridge";
 import { TilePool } from "./tilePool";
 
-/** Everything beyond the playable core: hills, bay, and plain blocks for the rest of the city. One mesh each. */
-export async function loadBackdrop(scene: Scene, water: Material): Promise<void> {
+/** Everything beyond the playable core: hills, bay, plain blocks for the rest of the city, and the bridge. One mesh each for land, water and blocks. */
+export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky: Sky): Promise<void> {
   const pool = new TilePool(1, true), sfm = (url: string) => pool.request({ type: "sfm", url, join: true }, () => 0).then((m) => m ?? []);
   const land = new PBRMaterial("backdrop", scene);
   land.metallic = 0;
   land.roughness = 0.95;
   land.specularIntensity = 0.4;
-  const [terrain, city] = await Promise.all([sfm("data/far_land.sfm"), sfm("data/far_city.sfm")]);
+  const [terrain, city, bridge] = await Promise.all([sfm("data/far_land.sfm"), sfm("data/far_city.sfm"), sfm("data/bridge.sfm")]);
   pool.close();
   if (terrain.length) {
     const t = texture("data/backdrop.jpg", scene);
@@ -34,4 +37,5 @@ export async function loadBackdrop(scene: Scene, water: Material): Promise<void>
     inPieces(m, d.pieces);
     m.freezeWorldMatrix();
   }
+  makeBridge(scene, env, sky, bridge);
 }

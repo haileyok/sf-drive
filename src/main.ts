@@ -189,7 +189,7 @@ async function start() {
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   part(first, "street lights", lamps.init());
   part(first, "street names", track("streets", roads.init()));
-  part(first, "hills and bay", track("streets", loadBackdrop(scene, water)));
+  part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
   part(rest, "items", streets.then(() => items.init(texels)));
   if (texels > soon) {
