@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from numba import njit
 from PIL import Image
-from scipy.ndimage import binary_closing, gaussian_filter, maximum_filter
+from scipy.ndimage import binary_closing, binary_dilation, distance_transform_edt, gaussian_filter, label, maximum_filter
 
 W = Path.home() / "scratch-ref/sf-drive/work/items"
 LIB = Path(os.environ.get("ITEMS_OUT", Path(__file__).resolve().parents[2] / "public/assets/items"))
@@ -52,6 +52,10 @@ def draw(X, Y, Z, col, uv, I, tex, cut, zb, img):
 
 SHEETS, PLAIN = {}, {}
 FLAT = ("crack_weeds", "wisteria_wall", "trumpet_vine")          # on walls and in joints: no photographs
+
+
+STIFF = set("""horsetail bamboo_clump yucca flax pampas_grass agave strelitzia banana_plant elephant_ear canna column_cactus prickly_pear cordyline tree_fern fern_clump agapanthus echium calla_lily sunflowers
+    artichoke bunch_grass grass_clump blue_fescue dahlias angel_trumpet pompon_tree lemon_tree japanese_maple aeonium euphorbia protea flower_spikes calathea_clump mexican_sage succulent_bed""".split())      # stalks, blades and crowns: their outline is right as it is
 
 
 def sheet(i):
@@ -96,10 +100,26 @@ def one(kind):
             a = zb > -1e8
             far = np.where(a, zb, zb[a].min())
             top = gaussian_filter(maximum_filter(far, int(.16 * k)), .07 * k)                         # what lies deep between its neighbours is dark
-            im *= (.38 + .62 * np.exp(-np.maximum(0, top - far - .05) / .16))[..., None]
+            wide = gaussian_filter(maximum_filter(far[::SS, ::SS], int(.55 * PPM)), .24 * PPM).repeat(SS, 0).repeat(SS, 1)      # and what lies between two boughs: that is what one still sees from 200 m
+            im *= ((.38 + .62 * np.exp(-np.maximum(0, top - far - .05) / .16)) * (.45 + .55 * np.exp(-np.maximum(0, wide - far - .10) / .30)))[..., None]
+            full = a
+            if kind not in STIFF and hi[2] > .5 and min(w, h) > .5 * PPM:                                                    # boughs stand out of the outline by a hand or two
+                g = np.random.default_rng((len(kind), look, n))
+                nz = [gaussian_filter(g.normal(0, 1, (h, w)), s_ * PPM) for s_ in (.055, .13)]
+                nz = sum(u / u.std() for u in nz) / 1.4
+                bite = np.clip(.15 + .6 * nz, 0, 1.7) * min(.085, .03 * hi[2] + .025) * PPM * SS
+                if n < 2:
+                    bite *= np.clip(np.arange(h, 0, -1) / h * 6 - .6, 0, 1)[:, None]                  # not where it stands
+                b = a & (distance_transform_edt(np.pad(a, 1))[1:-1, 1:-1] > bite.repeat(SS, 0).repeat(SS, 1))
+                lump, _ = label(b[::SS, ::SS])
+                size = np.bincount(lump.ravel())
+                size[0] = 0
+                if b.sum() > .7 * a.sum() and size.max() > .85 * size.sum():                         # nothing hangs in the air, and what is airy already stays as it is
+                    a = b & binary_dilation(lump == size.argmax(), iterations=2).repeat(SS, 0).repeat(SS, 1)
             q = np.dstack([im * a[..., None], a]).reshape(h, SS, w, SS, 4).mean((1, 3))
             rgb = LIGHT * np.where(q[..., 3:] > .02, q[..., :3] / np.maximum(q[..., 3:], .02), im[a].mean(0))
             Image.fromarray((np.clip(np.dstack([rgb ** (1 / 2.2), q[..., 3]]), 0, 1) * 255 + .5).astype(np.uint8), "RGBA").save(OUT / f"{kind}_{look}_{n}.png")
+            a = full
             thick.append(a[a.shape[0] // 4: a.shape[0] * 3 // 4].sum() / max(1, binary_closing(np.pad(a, 40), iterations=30)[40:-40, 40:-40][a.shape[0] // 4: a.shape[0] * 3 // 4].sum()))
             if n < 2:                                                                                        # a crown on a stem
                 w_ = lambda q: np.ptp(np.flatnonzero(q.any(0))) if q.any() else 0  # noqa: E731

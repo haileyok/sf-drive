@@ -548,13 +548,20 @@ def bamboo_clump(k):
 
 @kind("horsetail", 3, YARDS | {"tree_bed": 1.5}, "greens", scale=(.9, 1.15), budget=5500, grown=True)
 def horsetail(k):
-    """straight green rods, close together, as architects plant them"""
-    n, H, a, b = k.each([(250, .85, .5, .13), (210, 1.05, .30, .22), (290, .7, .7, .12)])
+    """straight green rods, close together, as architects plant them: cards with a dozen rods each, turned every way"""
+    n, H, a, b = k.each([(70, .92, .5, .13), (62, 1.12, .30, .22), (84, .78, .7, .12)])
     g = np.random.default_rng((k.seed, 1))
-    w = (.0042, .009, .018)[k.lod]
-    for i in range((n, n // 3, n // 8)[k.lod]):
-        x, y, h, (p, q) = g.uniform(-a, a) * .9, g.uniform(-b, b), H * g.uniform(.6, 1.05), g.normal(0, .035, 2)
-        k.grid(lambda u, v, x=x, y=y, h=h, p=p, q=q: (x + p * v + w * np.cos(u * TAU), y + q * v + w * np.sin(u * TAU), v * h), 3, 4 if not k.lod else 1, Mat("straw", "#ffffff", .5, wear=0, dirt=.05), closed_u=True, tint=lambda u, v: lin("#5f8a4a")[None] * (.55 + .5 * v)[:, None])
+    with k.rounded(lambda V: np.column_stack([V[:, 0] / a * .5, V[:, 1] / b * .5, .25 + V[:, 2] / H * .7]), .8):
+        for i in range((n, n // 2, n // 6)[k.lod]):
+            x, y, h, t = g.uniform(-a, a) * .92, g.uniform(-b, b) * .9, H * g.uniform(.74, 1.06), g.uniform(0, math.pi)
+            w, c = .065 * (1, 1.3, 2.2)[k.lod], np.array([math.cos(t), math.sin(t), 0])
+            p, l = np.array([x, y, -.01]), np.append(g.normal(0, .03, 2), 1) * h
+            f, m = np.array([-c[1], c[0], 0]) * g.normal(0, .03), (3, 2, 2)[k.lod]           # each a little bent and hollow, so that no card is seen as a board
+            V = np.array([p + c * w * u * (1 + .1 * v) + l * v + f * (v * v + .5 * u * u) for v in np.linspace(0, 1, m) for u in (-1, 0, 1)[::1 if k.lod == 0 else 2]])
+            q = 3 if k.lod == 0 else 2
+            F = np.array([[i_ + j * q, i_ + 1 + j * q, i_ + 1 + (j + 1) * q, i_ + (j + 1) * q] for j in range(m - 1) for i_ in range(q - 1)])
+            uv = np.array([(u, v) for v in np.linspace(0, 1, m) for u in np.linspace(0, 1, q)])[F.reshape(-1)]
+            k.add(V, F, Mat(label=f"twig_horsetail_{i % 2}", rough=.6, wear=0, dirt=0, cut=True, var=.10), uv, tint=lin("#ffffff") * g.uniform(.78, 1.12), sharp=180, solid=False)
 
 
 @kind("prickly_pear", 4, YARDS | {"front_yard": 2}, "greens", scale=(.8, 1.25), budget=8000, grown=True)
