@@ -27,6 +27,8 @@ export interface Ctx {
   r: (k: number) => number;
   /** who lives or works behind the windows */
   use: number;
+  /** shops of the house so far, by the wall they are in */
+  shops?: { F: Frame; u0: number; u1: number; key: number }[];
   /** next to the camera: joinery as geometry */
   fine?: boolean;
   /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */

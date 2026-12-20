@@ -375,6 +375,8 @@ export interface Shop {
   top: number;
   key: number;
   sign: boolean;
+  /** the shop has its door round the corner */
+  side?: boolean;
 }
 
 export const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
@@ -392,7 +394,7 @@ const TILES: Mat = { layer: L.brickpaint, r: 142, g: 82, b: 62, wear: 0.4 };
 /** What both forms of a shop front share: name, room, frame, door and floor. On a slope the door is at the upper end, level with the pavement. */
 export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
-  const dc = w > 3.2 ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
+  const dc = w > 3.2 && !o.side ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
   // neighbours never have the same name
   const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name], looks = LOOK_OF[kind], what = looks ? Number(looks[name - SHOP_ROOMS.indexOf(kind)]) : 0;
   const rest = !looks ? Math.floor(r(41) * 22.99) : what ? 3 + what * 5 + Math.floor(r(41) * 4.99) : Math.floor(r(41) * 7.99);
@@ -443,7 +445,7 @@ export function shopSpill(k: Look, F: Frame, o: Shop, p: ReturnType<typeof shopP
  */
 export function signText(k: Look, F: Frame, name: number, u0: number, u1: number, v0: number, v1: number, w: number, mark = 0): void {
   const tw = Math.min(u1 - u0 - 0.16, (v1 - v0) * 0.85 * 8), a = (u1 - u0) / tw / 2, b = ((v1 - v0) / tw) * 4;
-  k.s.layer = L.signs;
+  k.s.layer = L.names0;
   k.s.wear = (name + 0.02) / 255;
   k.s.mark = mark;
   k.s.decal(F, u0, u1, v0, v1, w, 0.5 - a, 0.5 - b, 0.5 + a, 0.5 + b);

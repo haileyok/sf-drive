@@ -730,7 +730,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
         boss(s, F, u, y, 0, [0.04, 0, 0.04, 0.01, 0.015, 0.016], 10);
         for (let q0 = 0; q0 + 1 < pt.length; q0++) s.bar(F.x(u, pt[q0][0]), y + pt[q0][1], F.z(u, pt[q0][0]), F.x(u, pt[q0 + 1][0]), y + pt[q0 + 1][1], F.z(u, pt[q0 + 1][0]), 0.018);
         s.lathe(F.x(u, 0.35), F.z(u, 0.35), y - 0.12, [0.105, 0, 0.11, 0.004, 0.092, 0.05, 0.046, 0.09, 0.028, 0.1, 0.028, 0.15, 0, 0.152], 14);
-        s.use({ layer: L.signs, r: 235, g: 230, b: 220, wear: 0 }); s.mark = mark + (BOARD.lens - BOARD.lamps) * 32;
+        s.use({ layer: L.names0, r: 235, g: 230, b: 220, wear: 0 }); s.mark = mark + (BOARD.lens - BOARD.lamps) * 32;
         s.flat(F, u - 0.068, u + 0.068, 0.282, 0.418, y - 0.105, false); s.mark = -1;
       }
     }

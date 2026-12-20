@@ -670,12 +670,11 @@ SIGNS = [
 
 
 def l_signs():
-    """96 names in three sheets of 2 x 16, one per colour channel, each name 512 x 64 px. White letters on black; the shader colours them."""
+    """96 names in three sheets of 2 x 16 (names0 to names2), each name 512 x 64 px. White letters on black; the shader colours them."""
     names = [s for g in SIGNS for s in g.split("|")]
     assert len(names) == 96, len(names)
     pick = sorted(glob.glob(FONTS + "*.ttf"))
     print("sign fonts:", [os.path.basename(p) for p in pick][:20], "names per room:", [g.count("|") + 1 for g in SIGNS])
-    sheets = []
     for c in range(3):
         im = Image.new("L", (N * 2, N * 2), 0)
         d = ImageDraw.Draw(im)
@@ -697,11 +696,9 @@ def l_signs():
             m = Image.new("L", (1024, 128), 0); ImageDraw.Draw(m).text((512 - (b[0] + b[2]) / 2, 64 - (b[1] + b[3]) / 2), s, fill=255, font=ft)
             e = ndi.distance_transform_edt(np.asarray(m) > 127); t = 2 * np.percentile(e[(e > 0) & (e == ndi.maximum_filter(e, 5))], 60)
             d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft, stroke_width=max(0, min(2, int(np.ceil((8 - t) / 2)))), stroke_fill=255)
-        sheets.append(np.asarray(im.resize((N, N), Image.LANCZOS), np.float32) / 255)
-    # without losses: the channels must not run into each other
-    Image.fromarray((np.stack(sheets, -1)[::-1] * 255 + 0.5).astype(np.uint8)).save(os.path.join(OUT, "a_signs.webp"), lossless=True, exact=True)
-    n = np.zeros((N, N, 3), np.uint8); n[..., :2] = 128; n[..., 2] = 102
-    Image.fromarray(n).save(os.path.join(OUT, "n_signs.webp"), lossless=True)
+        flat = np.zeros((N, N, 3), np.uint8); flat[..., :2] = 128; flat[..., 2] = 102
+        Image.fromarray((np.asarray(im.resize((N, N), Image.LANCZOS))[::-1])).convert("RGB").save(os.path.join(OUT, f"a_names{c}.webp"), lossless=True, exact=True)
+        Image.fromarray(flat).save(os.path.join(OUT, f"n_names{c}.webp"), lossless=True)
 
 
 LAYERS = dict(lap=l_lap, drop=l_drop, stucco=l_stucco, trim=l_trim, brickred=l_brick_red, brickdark=l_brick_dark, brickbuff=l_brick_buff,

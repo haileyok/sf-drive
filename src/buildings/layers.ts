@@ -27,7 +27,10 @@ export const LAYERS = [
   { name: "doors", size: 0, gain: 2 },
   { name: "garage", size: 0, gain: 2 },
   { name: "ornament", size: 0, gain: 2 },
-  { name: "signs", size: 0, gain: 1 },
+  // the names on the sign boards, 32 each: grey, as one block of a packed texture can't hold three pictures that have nothing to do with each other
+  { name: "names0", size: 0, gain: 1 },
+  { name: "names1", size: 0, gain: 1 },
+  { name: "names2", size: 0, gain: 1 },
 ] as const;
 
 export type LayerName = (typeof LAYERS)[number]["name"];

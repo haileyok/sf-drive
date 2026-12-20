@@ -45,8 +45,8 @@ vec3 boardLight(int mark, float seed) {
   if (kind == ${BOARD.neon} && fh1(h + 0.5) > 0.93) e *= 0.55 + 0.45 * step(0.12, fh1(floor(fClock.w * 11.0) * 0.17 + h));
   return F_TONES[(mark >> 2) & 7] * e * ${f(NIGHT.sign)} * fClock.z * max(fClock.y, kind == ${BOARD.neon} ? 0.10 : 0.0);
 }
-/** How much ink there is at a place on the sheets of names: three sheets, one in each channel. */
-float inked(vec3 c, float name) { c = flin(c); return name < 31.5 ? c.r : name < 63.5 ? c.g : c.b; }
+/** How much ink there is at a place on a sheet of names. */
+float inked(vec3 c) { return pow(c.g, 2.2); }
 /** A board with a name on it: painted, or letters that shine; or the lens of a lamp above it. */
 void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   float name = floor(vFdat.y * 255.0 + 0.5), i = mod(name, 32.0); int mark = int(vFdat.x * 255.0 + 0.5), kind = mark >> 5;
@@ -54,8 +54,8 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   f_nrm = N; f_rough = 0.42; f_ao = vFtint.a; f_sun = mix(1.0, f_ao, 0.4); f_alb = tint;
   if (kind == ${BOARD.lens}) { f_emit = on * 16.0; return; }
   vec2 cell = vec2(mod(i, 2.0), 15.0 - floor(i * 0.5)), e = abs(uvm - 0.5), fw = fwidth(uvm) * vec2(512.0, 64.0); float in_ = step(max(e.x, e.y), 0.5), lod = log2(max(max(fw.x, fw.y) * 0.8, 1.0));
-  vec3 at = vec3((clamp(uvm, 0.004, 0.996) + cell) / vec2(2.0, 16.0), ${f(L.signs)});
-  float raw = inked(texture(fAlb, at).rgb, name) * in_, m = smoothstep(0.08, 0.55, raw * (1.0 + 0.4 * min(lod, 3.0))), lum = dot(tint, vec3(0.2126, 0.7152, 0.0722)), k5 = float(mark & 31) * 0.31 + vFid.y;
+  vec3 at = vec3((clamp(uvm, 0.004, 0.996) + cell) / vec2(2.0, 16.0), ${f(L.names0)} + floor(name / 32.0));
+  float raw = inked(texture(fAlb, at).rgb) * in_, m = smoothstep(0.08, 0.55, raw * (1.0 + 0.4 * min(lod, 3.0))), lum = dot(tint, vec3(0.2126, 0.7152, 0.0722)), k5 = float(mark & 31) * 0.31 + vFid.y;
   vec3 tone = F_TONES[(mark >> 2) & 7];
   if (kind <= ${BOARD.box}) {
     // letters on a painted board or on a glowing one
@@ -70,12 +70,12 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   // what the letters throw on the board: the same picture, blurred; the next names begin right beside it, half a texel away from the rim they are not in it yet
   float l1 = min(max(lod, 2.4), 5.0), l2 = min(max(lod, 4.0), 5.0), away = smoothstep(0.50, 0.45, e.x) * exp(-max(e.y - 0.43, 0.0) * 8.0);
   vec2 r1 = exp2(ceil(l1) - 1.0) / vec2(512.0, 64.0), r2 = exp2(ceil(l2) - 1.0) / vec2(512.0, 64.0);
-  float near = inked(textureLod(fAlb, vec3((clamp(uvm, r1, 1.0 - r1) + cell) / vec2(2.0, 16.0), at.z), l1).rgb, name) * away, wide = inked(textureLod(fAlb, vec3((clamp(uvm, r2, 1.0 - r2) + cell) / vec2(2.0, 16.0), at.z), l2).rgb, name) * away;
+  float near = inked(textureLod(fAlb, vec3((clamp(uvm, r1, 1.0 - r1) + cell) / vec2(2.0, 16.0), at.z), l1).rgb) * away, wide = inked(textureLod(fAlb, vec3((clamp(uvm, r2, 1.0 - r2) + cell) / vec2(2.0, 16.0), at.z), l2).rgb) * away;
   if (kind == ${BOARD.letters}) { f_alb = mix(tint, mix(vec3(0.7), tone, 0.6), m); f_emit = on * (m * 2.6 + (near * 0.5 + wide * 0.6) * (0.05 + tint)); }
   else if (kind == ${BOARD.halo}) { f_alb = mix(tint, vec3(0.30, 0.29, 0.27), m); f_rough = mix(0.5, 0.3, m); f_emit = on * (1.0 - m) * (near * 1.6 + wide * 1.2) * (0.08 + tint) * 2.0; }
   else {
     // tubes along the edges of the letters; from where those are too fine for the screen, one as wide as the letter
-    float soft = inked(textureLod(fAlb, at, max(lod, 0.7)).rgb, name) * in_, hollow = 1.0 - smoothstep(-1.3, -0.5, log2(max(fw.x, fw.y))), tube = smoothstep(mix(0.22, 0.10, hollow), mix(0.62, 0.32, hollow), soft) * (1.0 - smoothstep(0.50, 0.86, soft) * hollow);
+    float soft = inked(textureLod(fAlb, at, max(lod, 0.7)).rgb) * in_, hollow = 1.0 - smoothstep(-1.3, -0.5, log2(max(fw.x, fw.y))), tube = smoothstep(mix(0.22, 0.10, hollow), mix(0.62, 0.32, hollow), soft) * (1.0 - smoothstep(0.50, 0.86, soft) * hollow);
     f_alb = mix(tint, mix(vec3(0.62), tone, 0.45), tube * 0.8);
     f_emit = mix(on, vec3(dot(on, vec3(0.5))), 0.30) * tube * mix(4.2, 7.0, hollow) + on * (near * 0.9 + wide * 0.9) * (0.06 + tint);
   }
@@ -154,7 +154,7 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   windowSurface(P, N, V, T, B, dist);
   #else
   vec2 n; int l = int(vFid.x);
-  if (l == ${L.signs}) { boardSurf(vFuv, N, T, B); return; }
+  if (l == ${L.names0}) { boardSurf(vFuv, N, T, B); return; }
   if (l >= ${METAL}) {
     // handles, hinges, tubes: bare metal, a little dull where hands don't reach
     float s = fnoise(vFuv * 3.0);

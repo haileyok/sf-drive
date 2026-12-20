@@ -98,7 +98,8 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
       f.keep[e] = Math.max(f.keep[e], Math.min(3, t * cos + 1.16 * sin + 0.22));
     }
   }
-  for (const f of fronts) {
+  // the main front first: a corner shop has its door there
+  for (const f of [...fronts].sort((p, o) => Number(o.main) - Number(p.main))) {
     done.add(f.w);
     k.low = f.gmax + x.low;
     k.high = f.gmax + x.high;
@@ -346,7 +347,9 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           const inner = within(b, F, u0, u1);
           // no piers either: they would stand in the room
           if (inner) { if (inner > 1) ops.push({ u0: u0 - (j ? 0.2 : 0), u1: u1 + (j < m - 1 ? 0.2 : 0), v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
-          shopFront(k, F, { u0, u1, g0, g1, top: t, key: f.key + i * 13 + j, sign: true }, baseM, c.accent);
+          const side = corner(x, F, u0, u1), key = side ?? f.key + i * 13 + j;
+          (x.shops ??= []).push({ F, u0, u1, key });
+          shopFront(k, F, { u0, u1, g0, g1, top: t, key, sign: true, side: side !== null }, baseM, c.accent);
           ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         }
       });
@@ -983,6 +986,22 @@ export const inShop = (b: Ctx["b"], x: number, z: number): boolean => b.parts.so
   return u > 0.2 && u < G.len - 0.2 && d > 0.3 && d < 6.2;
 }));
 
+/**
+ * The shop of another front in whose room these panes would stand, round the corner: it has windows to both streets, one name and one door. Its key, null where there is none.
+ * Else one would look through a door into the recess of the next and from there into a room that can't be there.
+ */
+function corner(x: Ctx, F: Frame, u0: number, u1: number): number | null {
+  for (const o of x.shops ?? []) {
+    const G = o.F;
+    if (G === F || Math.abs(F.tx * G.tx + F.tz * G.tz) > 0.8) continue;
+    for (const u of [u0 + 0.4, u1 - 0.4]) {
+      const px = F.x(u, 0) - G.ox, pz = F.z(u, 0) - G.oz, a = px * G.tx + pz * G.tz, d = -(px * G.nx + pz * G.nz);
+      if (d > -0.2 && d < 5.6 && a > o.u0 - 1.4 && a < o.u1 + 1.4) return o.key;
+    }
+  }
+  return null;
+}
+
 /** Is the ground before this wall a yard shut in by the house itself? Whichever way one looks from it (at u), there is the house again. */
 export function shutIn(b: Ctx["b"], F: Frame, u: number): boolean {
   const x = F.x(u, 0), z = F.z(u, 0);
@@ -1056,7 +1075,12 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
       const inner = lost(u0) || lost(u1) ? 2 : within(b, F, u0, u1);
       if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
-      if (!inner) shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
+      if (!inner) {
+        // two bays may be one shop; so are two fronts at a corner
+        const one = st === "storefront" || r(27) < 0.4, o = i ^ 1, side = corner(x, F, u0, u1), key = side ?? (one || o >= nb ? null : corner(x, F, o * cw + pw / 2, (o + 1) * cw - pw / 2)) ?? f.key + (one ? i : i >> 1);
+        (x.shops ??= []).push({ F, u0, u1, key });
+        shopFront(k, F, { u0, u1, g0, g1, top: topV, key, sign: retail, side: side !== null }, baseM, st === "storefront" ? c.accent : baseM);
+      }
     } else {
       const ww = Math.min(u1 - u0 - 0.3, st === "warehouse" ? 3.4 : st === "civic" ? 1.6 : 2.4), uc = (u0 + u1) / 2, v0 = g + 1.15, v1 = Math.min(topV - 0.2, v0 + 2.8);
       if (v1 - v0 > 0.6) ops.push({ u0: uc - ww / 2, u1: uc + ww / 2, v0, v1, kind: st === "warehouse" ? SASH.industrial : SASH.casement, trim: st === "civic" ? "stone" : "none", rev: 0.28, key: f.key + 40 + i, arch: st === "civic" && r(28) < 0.6 && v1 - v0 > ww });

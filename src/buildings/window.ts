@@ -1,4 +1,4 @@
-import { BOARD, HOME_ROOMS, LAYERS, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { BOARD, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
 import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
@@ -524,7 +524,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         float on = bcov(b2.x, 0.0, 1.0, px / bw) * bcov(b2.y, 0.0, 1.0, px / (bw * 0.62)) * step(0.8, op.x);
         if (on > 0.0) {
           vec2 lt = (clamp(vec2(0.5 + (b2.x - 0.5) * 0.76, (b2.y - 0.45) / 0.42), 0.004, 0.996) + vec2(1.0, 0.0)) / vec2(2.0, 16.0); // the 96th name of the sheet: for lease
-          float ink = smoothstep(0.15, 0.55, textureLod(fAlb, vec3(lt, ${f(LAYERS.length - 1)}), clamp(log2(px / bw * 380.0), 0.0, 5.0)).b) * step(0.45, b2.y) * step(b2.y, 0.87), rows = step(0.10, b2.y) * step(b2.y, 0.34) * step(0.16, b2.x) * step(b2.x, 0.84) * step(0.45, fract(b2.y * 12.5)) * step(0.25, fnoise(vec2(b2.x * 1.7, floor(b2.y * 12.5)) + sd));
+          float ink = smoothstep(0.15, 0.55, textureLod(fAlb, vec3(lt, ${f(L.names2)}), clamp(log2(px / bw * 380.0), 0.0, 5.0)).g) * step(0.45, b2.y) * step(b2.y, 0.87), rows = step(0.10, b2.y) * step(b2.y, 0.34) * step(0.16, b2.x) * step(b2.x, 0.84) * step(0.45, fract(b2.y * 12.5)) * step(0.25, fnoise(vec2(b2.x * 1.7, floor(b2.y * 12.5)) + sd));
           vec3 pb = hf.x < 0.5 ? vec3(0.42, 0.035, 0.03) : vec3(0.66, 0.65, 0.62), pi = hf.x < 0.5 ? vec3(0.72, 0.71, 0.68) : vec3(0.36, 0.03, 0.03); pb = mix(pb, pi, max(ink, rows * 0.8));
           ga = mix(ga, pb, on); in_ = mix(in_, pb * blur * 0.2, on); sunIn *= 1.0 - on; ca = max(ca, on); ws = mix(ws, 1.0, on);
         }
