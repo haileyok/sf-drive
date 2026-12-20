@@ -25,7 +25,7 @@ from common import OUT, TILE, WORK, tile_id
 from ground_mesh import CURB_H, LOT, MAT, PAVE, ROAD, SEA, _g
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
-SKIRT = 0.4
+SKIRT = 1.0
 SAME = dict(curbtop="sidewalk", tactile="sidewalk", ramp="sidewalk", median="sidewalk")
 KIND = {c: ROAD if c in ("road", "water") else PAVE if c in ("sidewalk", "brick") else LOT for c in MAT}
 SMALL = dict(road=25.0, water=25.0, lot=12.0)       # square metres; smaller pieces join what surrounds them
