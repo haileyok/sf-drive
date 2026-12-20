@@ -610,9 +610,9 @@ def market_tent(k):
                 a, b = L + .02, D + .02
                 x_ = np.where(s < a, -a / 2 + s, np.where(s < a + b, a / 2, np.where(s < 2 * a + b, a / 2 - (s - a - b), -a / 2)))
                 y_ = np.where(s < a, -b / 2, np.where(s < a + b, -b / 2 + (s - a), np.where(s < 2 * a + b, b / 2, b / 2 - (s - 2 * a - b))))
-                w = 1 + v * (.03 + .02 * np.sin(s * 23) + .012 * np.sin(s * 57 + 1))
+                w = 1 + v ** 1.3 * (.035 + .022 * np.sin(s * 19 + 1.5 * np.sin(s * 2.3)) + .008 * np.sin(s * 37 + 1))      # folds, each at least four cells wide
                 return np.column_stack([x_ * (1 + (w - 1) / a), y_ * (1 + (w - 1) / b * 1.2), top + .02 - v * (top - .06)])
-            k.grid(skirt, 60, 3, cm, closed_u=True)
+            k.grid(skirt, 160 if not k.lod else 60, 3, cm, closed_u=True, sharp=80)
         return top + .021
 
     def crate(x, y, z, w, d, h, rx=0, tint="#a8875a"):

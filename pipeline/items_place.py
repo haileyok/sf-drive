@@ -17,6 +17,7 @@ import shapely
 
 import items_ground
 import items_sites
+import items_windows
 from common import CORE, OUT, WORK
 from streets_base import ground as on_ground
 from streets_base import log, rnd
@@ -25,6 +26,8 @@ CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items
 CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
+
+LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
 class Place:
     def __init__(self):
@@ -93,17 +96,17 @@ class Place:
             return False
         return g not in items_ground.SOFT if kind in items_ground.HARD else g in items_ground.SOFT or place in ("tree_bed", "litter") if kind in items_ground.GREEN else True
 
-    def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None):
-        """y None: it stands on the ground (False if it can't there), up: so much above it."""
+    def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):
+        """y None: it stands on the ground (False if it can't there), up: so much above it. shop: it stands in a shop with this light."""
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
-        k = lo + (hi - lo) * rnd("size", *key)
+        k = size or lo + (hi - lo) * rnd("size", *key)
         if y is None:
             at = self.stand(kind, p, heading, k)
             if at is None or not self.belongs(kind, p, place):
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
                 return False
-            y, slope = at[0] + up, at[1:]
+            y, slope = at[0] + up + (LIFT.get(kind, 0) if items_ground.name(p) in items_ground.SOFT else 0), at[1:]
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
         if kind not in t[0]:
             t[0].append(kind)
@@ -116,6 +119,8 @@ class Place:
                      round(float(heading), 3), round(k, 3)])
         if slope is not None and max(abs(slope[0]), abs(slope[1])) > .004:
             t[1][-1] += [round(float(slope[0]), 3), round(float(slope[1]), 3)]
+        if shop is not None:
+            t[1][-1] += [0] * (9 - len(t[1][-1])) + [int(shop)]
         self.n[place] = self.n.get(place, 0) + 1
         return True
 
@@ -515,6 +520,9 @@ def run(near=None, to=None):
                 p = s((m + rnd("lx", *key, m)) * 5 / L) + n * out
                 if k and P.free(p, .1, True):
                     P.put(k, p, None, 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter")
+            if rnd("glass", *key, m) < .012 and "car_glass" in CAT:                    # a car stood here with a bag on its seat
+                p = s((m + rnd("gx", *key, m)) * 5 / L) + n * (d + (-.22 if rnd("gs", *key, m) < .6 else .30))
+                P.put("car_glass", p, None, np.arctan2(*n), (*key, "glass", m), "litter")
     yards(P, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
     for p, y, h in lamps:
@@ -553,6 +561,7 @@ def run(near=None, to=None):
                 t[0].append(r[0])
             t[1].append([at[r[0]], min(r[1], CAT[r[0]]["looks"] - 1), *r[2:]])
         P.n["fixtures"] = P.n.get("fixtures", 0) + len(rows)
+    log("behind the panes", items_windows.run(P, near))
     gone = P.thin()
     P.write(to)
     log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))

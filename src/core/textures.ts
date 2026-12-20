@@ -1,13 +1,10 @@
-import { skyData } from "./squeezed";
+import { mapTable } from "./maps";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
-import { ToHalfFloat } from "@babylonjs/core/Misc/textureTools";
 import type { Scene } from "@babylonjs/core/scene";
-import { X0, X1, Z0, Z1 } from "./extent";
-import type { Heights } from "./heights";
 import { Packer } from "./bc7";
 import { loading } from "./progress";
 
@@ -114,18 +111,10 @@ export async function loadArray(scene: Scene, name: string, size: number, rgb: s
 }
 
 /** Sky visibility, roof height around and ground elevation in one half-float texture (see Env.skyMap). */
-export async function loadSkyMap(scene: Scene, heights: Heights, w = (X1 - X0) / 2, h = (Z1 - Z0) / 2): Promise<RawTexture | null> {
-  const b = await skyData(w);
-  if (b?.length !== w * h * 2) return null;
-  const vis = new Uint16Array(256), up = new Uint16Array(256);
-  for (let i = 0; i < 256; i++) { vis[i] = ToHalfFloat(i / 255); up[i] = ToHalfFloat(i); }
-  const out = new Uint16Array(w * h * 4);
-  for (let k = 0, o = 0; k < h; k++)
-    for (let i = 0; i < w; i++, o++) {
-      out[o * 4] = vis[b[o * 2]];
-      out[o * 4 + 1] = up[b[o * 2 + 1]];
-      out[o * 4 + 2] = ToHalfFloat(heights.at(X0 + (i + 0.5) * 2, Z0 + (k + 0.5) * 2));
-    }
+export async function loadSkyMap(scene: Scene): Promise<RawTexture | null> {
+  const got = await mapTable("sky");
+  if (!got) return null;
+  const { data: out, w, h } = got;
   const t = RawTexture.CreateRGBATexture(out, w, h, scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
   t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   return t;

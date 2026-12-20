@@ -25,7 +25,7 @@ const unpacked = new Map<string, ImageBitmap>();
 const waiting: Texture[] = [];
 function pack(t: Texture): void {
   if (location.search.includes("nopack") || t.name.includes("lampmap") || waiting.push(t) > 1) return;
-  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
+  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
   const seen = scene.onBeforeRenderObservable.add(() => {
     if (view.speed > 3) return;
     const it = waiting.shift()?.getInternalTexture() as (InternalTexture & { packed?: boolean }) | null | undefined;
@@ -39,6 +39,7 @@ function pack(t: Texture): void {
     it.packed = true;
     it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
     engine.wipeCaches(true);
+    engine.updateTextureSamplingMode(it.samplingMode, it);
   });
 }
 

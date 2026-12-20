@@ -436,7 +436,7 @@ def parcel_locker(k):
 def donation_bin(k):
     """clothes banks with a pull-down hopper"""
     c, name, sub = k.each([("#c23a2e", "GOOD COAT", "clothes · shoes · bags"), ("#2f6f8a", "SECOND SLEEVE", "wear it, share it"), ("#d9a62e", "SOCK UNION", "single socks welcome")])
-    m = Mat("paint", c, .45, .1, wear=.7, dirt=.8, fade=.3)
+    m = Mat("paint", c, .45, .1, wear=.34, dirt=.6, fade=.3)
     W, D, H = 1.15, 1.05, 1.85
     out = [(-D / 2, 0), (D / 2, 0), (D / 2, H), (-D / 2 + .22, H), (-D / 2, H - .42)]
     with k.frame([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]]):

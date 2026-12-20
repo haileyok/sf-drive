@@ -46,14 +46,14 @@ KINDS, USED = {}, {}
 TAU = 2 * math.pi
 
 
-def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None):
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
-    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds
+    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things)
     plain: the recipe is a function of (look, form) and gives the finished arrays itself; fits: {look: kinds of shops (WORK/shops.json, second column) it says something true about}, looks not named
     suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits)
+        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own)
         return fn
     return reg
 
@@ -1543,7 +1543,8 @@ def build(name, n, lod, cache):
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
     elif cache["leaves"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
-    out = k.finish(d["budget"] if lod == 0 else min(budget(cache, lod), d["coarse"]), lod)
+    own = lod == 1 and d["own"]       # simplifying would take the painting off
+    out = k.finish(d["budget"] if lod == 0 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)
     if lod == 0:
         cache["tris"] = sum(len(a["index"]) for _, a in out)
         cache["size"] = max(np.max([a["position"].max(0) for _, a in out], 0) - np.min([a["position"].min(0) for _, a in out], 0))

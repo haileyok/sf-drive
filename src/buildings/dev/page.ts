@@ -72,7 +72,7 @@ async function start() {
     loadArray(scene, "ground colour", 1024, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
     loadArray(scene, "ground detail", 1024, L.map((n) => `${dir}${n}_d.webp`)),
   ]);
-  env.skyMap = await loadSkyMap(scene, heights);
+  env.skyMap = await loadSkyMap(scene);
   const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.log("no lamp map"));

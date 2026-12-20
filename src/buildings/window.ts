@@ -274,6 +274,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
     if (c.y > 0.0) { float a = length(c); open *= clamp((r - a) / fw.x + 0.5, 0.0, 1.0); trim *= clamp((r + cas - a) / fw.x + 0.5, 0.0, 1.0); }
   }
   if (sparse && h.x < 0.22) { open = 0.0; trim = 0.0; }
+  if (shop && bare) open = trim = 1.0;   // glass to its edges, also below the riser of the windows beside it: a door
 
   // wall around the window
   vec3 c = vec3(0.0); vec2 n = vec2(0.0); float r = 0.8, ao = vFtint.a, glass = 0.0; vec3 emit = vec3(0.0), nw = N; float f0 = 1.0;

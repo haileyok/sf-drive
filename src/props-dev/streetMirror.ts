@@ -18,7 +18,7 @@ const SIZE = 512;
 /** Too small to see in a car door, or see-through. The dome is called "sky". */
 const SKIP = /^(wire|grass|roadwear|road_wear|shade)/i;
 /** Smaller than this share of a cube face: left out. */
-const SMALL = 0.02;
+const SMALL = 0.03;
 const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
 
 interface Rtt {
@@ -75,16 +75,23 @@ export class StreetMirror {
   }
 
   private readonly shown: AbstractMesh[] = [];
+  /** the material each mesh had when it was last asked for, and whether that belongs into the mirror */
+  private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; yes: boolean }>();
+  private fit(m: AbstractMesh): boolean {
+    const mat = m.material as PBRMaterial | null, f = this.fits.get(m);
+    if (f && f.mat === mat) return f.yes;
+    const yes = !!mat && mat.reflectionTexture !== this.probe.cubeTexture /* copies of the materials too */ && (m.name === "sky" || !(SKIP.test(mat.name) || SKIP.test(m.name)));
+    this.fits.set(m, { mat, yes });
+    return yes;
+  }
   private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
     const out = this.shown, P = this.probe.position, a = AXES[this.face];
     out.length = 0;
     view.reflect(P.x, P.y, P.z);
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
-      const mat = m.material as PBRMaterial | null;
-      if (!mat || mat.reflectionTexture === this.probe.cubeTexture) continue; // copies of the materials too
+      if (!this.fit(m)) continue;
       if (m.name !== "sky") {
-        if (SKIP.test(mat.name) || SKIP.test(m.name)) continue;
         if (!m.alwaysSelectAsActiveMesh) {
           // a ball against the pyramid of this face
           const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld, r = s.radiusWorld;
@@ -131,7 +138,8 @@ export class StreetMirror {
     const env = scene.environmentTexture as BaseTexture & { _texture: { _sphericalPolynomial?: unknown } | null };
     const tex = (this.probe.cubeTexture as unknown as Rtt)._texture;
     if (tex && env?._texture) tex._sphericalPolynomial = env._texture._sphericalPolynomial; // soft light stays the sky's; the city dims it
-    if (this.first <= 0 && this.tick % (far ? 2 : 5)) return;
+    // one of the dearest pictures of a frame; who races past sees no more than streaks in it
+    if (this.first <= 0 && this.tick % (far ? (view.speed < 6 ? 2 : view.speed < 25 ? 3 : 5) : 6)) return;
     at.copyFrom(want);
     this.probe.position.copyFrom(want);
     this.face = (this.face + 1) % 6;
