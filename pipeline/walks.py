@@ -5,7 +5,7 @@
 Along every kerb runs a line inside the paving, one metre after the other in the middle of what is free: not in houses, stairs, tree beds, poles, bins,
 tables. Beside it, `lo` and `hi`: how far a person may step to the left and to the right of it there. Lines are cut where crossings begin; crossings are
 the painted ones of WORK/streets/crosswalks.pkl (with the pedestrian light that belongs to them) and, where nothing is painted, those between two ramps
-that face each other. `shops` and `desks` say how many people an hour like noon brings here; on crossings they are the distances
+that face each other. In parks the paths of the map come to it (steps left out), joined to the kerbs' lines where they reach the street. `shops` and `desks` say how many people an hour like noon brings here; on crossings they are the distances
 from the two ends to the kerbs, in tenths of a metre. Read by src/world/people/net.ts. Run it after ground, props,
 items and buildings.
 """
@@ -100,16 +100,20 @@ def ground():
     keep = os.environ.get("WALKS_CACHE")                         # for trials: the slow part of it
     if keep and os.path.exists(keep):
         c = np.load(keep)
-        return c == 1, c == 2, s
+        return (c == 1) | (c == 4), c == 2, s, (c == 3) | (c == 4)
     m = np.zeros((NZ, NX), np.uint8)
     for kinds, v in ((("road",), 2), (("sidewalk", "brick", "tactile", "curbtop", "path"), 1)):
         rasterize([(f[2], v) for f in s["faces"] if f[3] in kinds], out=m, transform=AT)
     walk = binary_erosion(m == 1, np.ones((3, 3), bool))
+    t = np.zeros_like(m)
+    rasterize([(f[2], 1) for f in s["faces"] if f[3] in ("path", "dirt", "sidewalk", "brick")], out=t, transform=AT)
     b = np.zeros_like(m)
     rasterize([(g, 1) for g in obstacles()], out=b, transform=AT)
+    walk &= b == 0
+    trail = (t == 1) & (b == 0)
     if keep:
-        np.save(keep, np.where(walk & (b == 0), 1, np.where(m == 2, 2, 0)).astype(np.uint8))
-    return walk & (b == 0), m == 2, s
+        np.save(keep, np.where(walk, 1 + 3 * trail, np.where(m == 2, 2, 3 * trail)).astype(np.uint8))
+    return walk, m == 2, s, trail
 
 
 def look(m, x, z):
@@ -273,6 +277,40 @@ def straight_on(lines, X, free, road):
     return out
 
 
+def park_paths(trail, pts):
+    """The paths through the parks, cut where they meet: [points at 1 m, room to the right, room to the left, whether each end is a meeting of paths]"""
+    from ground_classes import load_osm
+
+    W = []
+    for g, t in load_osm()[0]:
+        if t.get("highway") not in ("footway", "path", "pedestrian", "cycleway") or t.get("footway") in ("sidewalk", "crossing", "traffic_island", "access_aisle") or t.get("bridge", "no") != "no" \
+                or t.get("tunnel", "no") != "no" or t.get("covered", "no") != "no" or t.get("indoor") or t.get("layer", "0") != "0" or t.get("access") in ("private", "no"):
+            continue
+        W.append(g)
+    T, out = cKDTree(pts), []
+    for g in shapely.get_parts(shapely.line_merge(shapely.unary_union(W))):
+        n = max(2, int(round(g.length)) + 1)
+        P = shapely.get_coordinates(shapely.line_interpolate_point(g, np.linspace(0, g.length, n)))
+        ok = look(trail, *P.T) & (T.query(P)[0] > 2.2)           # beside the kerb there is a line already
+        i = np.flatnonzero(ok)
+        if len(i) < 8:
+            continue
+        for q in np.split(i, np.flatnonzero(np.diff(i) > 3) + 1):
+            if len(q) < 8:
+                continue
+            Q = P[q[0]:q[-1] + 1]
+            d = np.gradient(Q, axis=0)
+            d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+            L, w = np.column_stack([-d[:, 1], d[:, 0]]), []
+            for side in (-1, 1):
+                k = np.arange(1, 9) * STEP
+                F = look(trail, Q[:, :1] + side * L[:, :1] * k, Q[:, 1:] + side * L[:, 1:] * k)
+                w.append(np.clip(np.cumprod(F, 1).sum(1) * STEP - .15, 0, None))
+            out.append((Q, w[0], w[1], q[0] == 0, q[-1] == n - 1))
+    print(f"parks: {len(out)} paths, {sum(len(o[0]) for o in out) / 1000:.0f} km")
+    return out
+
+
 def crowds():
     """People drawn by shops and by offices, on a grid of 16 m, 0..1."""
     from shapely.geometry import Polygon
@@ -326,7 +364,7 @@ def thin(P, lo, hi, y):
 def main():
     from ground_height import ground_y, road_y, walk_y
 
-    free, road, surf = ground()
+    free, road, surf, trail = ground()
     g = json.loads((OUT / "roadgraph.json").read_text())
     deg = Counter(k for e in g["edges"] if e["level"] == 0 for k in (e["a"], e["b"]))
     nodes = np.array([(q["x"], q["z"]) for q in g["nodes"] if deg[q["id"]] > 2])
@@ -430,11 +468,34 @@ def main():
                 for j in near:
                     if E[loose[j][0]][loose[j][1]] is None:
                         E[loose[j][0]][loose[j][1]] = k
+    # the paths of the parks: they meet each other where they cross on the map, and the kerbs' lines where they come out
+    parks = []
+    for P, lo, hi, a, b in park_paths(trail, pts):
+        ends = []
+        for i, inside, meets in ((0, 1, a), (len(P) - 1, -2, b)):
+            d, m = T.query(P[i], 1)
+            s = P[i] + (pts[m] - P[i]) * np.linspace(0, 1, 12)[:, None]
+            if d < 9 and (look(trail, *s.T) | look(free, *s.T)).mean() > .8:
+                k, m = int(own[m]), int(idx[m])
+                n = len(lines[k][0])
+                m = next((z for z in cuts[k] if abs(z - m) < 3), 0 if m < 3 else n - 1 if m > n - 4 else m)
+                if m == n - 1 and np.hypot(*(lines[k][0][0] - lines[k][0][-1])) < .01:
+                    m = 0
+                cuts[k].add(int(m))
+                ends.append((node(lines[k][0][m], (k, int(m))), lines[k][0][m]))
+            else:
+                ends.append((node(P[i], ("park", *np.round(P[i], 1).tolist()) if meets else None), None))
+        (na, A), (nb, B) = ends
+        if A is not None:
+            P, lo, hi = np.vstack([A, P]), np.r_[lo[0] * .5, lo], np.r_[hi[0] * .5, hi]
+        if B is not None:
+            P, lo, hi = np.vstack([P, B]), np.r_[lo, lo[-1] * .5], np.r_[hi, hi[-1] * .5]
+        parks.append((P, lo, hi, na, nb))
     S, D = crowds()
     groups, edges, B, first = [], [], [], 0
     index = {}
 
-    def put(a, b, P, lo, hi, y, kind, light, tilt, kerbs=None):
+    def put(a, b, P, lo, hi, y, kind, light, tilt, kerbs=None, least=0):
         nonlocal first
         k = thin(P, lo, hi, y)
         o = P[0]
@@ -442,6 +503,7 @@ def main():
         r, c = np.clip(int((m[1] - CORE[1]) / 16), 0, S.shape[0] - 1), np.clip(int((m[0] - CORE[0]) / 16), 0, S.shape[1] - 1)
         g = -1 if light is None else index.setdefault(light, len(index))
         u, v = (int(S[r, c] * 255), int(D[r, c] * 255)) if kerbs is None else (min(255, int(q * 10)) for q in kerbs)
+        u = max(u, least)
         edges.append((a, b, first, len(k), kind, u, g, v, 0, o[0], o[1], y[0]))
         q = np.zeros(len(k), PT)
         q["x"], q["z"] = np.round((P[k] - o) * 100).T
@@ -474,6 +536,19 @@ def main():
             na, nb = node(P[a], (i, a)), node(P[b], (i, 0) if ring and b == n - 1 else (i, b))
             s = slice(a, b + 1)
             put(na, nb, P[s], lo[s], hi[s], y[s], 0, None, tilt[s])
+    for P, lo, hi, a, b in parks:
+        y = walk_y(*P.T)
+        y = np.where(np.isnan(y), ground_y(*P.T), y)
+        ok = ~np.isnan(y)
+        if ok.sum() < 4:
+            continue
+        y = np.interp(np.arange(len(y)), np.flatnonzero(ok), y[ok])
+        m = max(1, int(np.ceil(len(P) / 150)))
+        c = [int((len(P) - 1) * q / m) for q in range(m + 1)]
+        via = [a, *(node(P[i]) for i in c[1:-1]), b]
+        for q in range(m):
+            s = slice(c[q], c[q + 1] + 1)
+            put(via[q], via[q + 1], P[s], lo[s], hi[s], y[s], 0, None, np.zeros(c[q + 1] + 1 - c[q]), least=60)
     for a, b, AB, w, light, kind in E:
         P = np.vstack([N[a], AB, N[b]])
         l = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]
@@ -538,7 +613,8 @@ def check(out, x, z, r):
     o += ed.nbytes
     st = np.frombuffer(b, ST, h["stops"], o)
     pt = np.frombuffer(b, PT, h["points"], o + st.nbytes)
-    free, road, _ = ground()
+    free, road, _, trail = ground()
+    free |= trail
     S = 1600
     c0, r0, m = int((x - r - CORE[0]) / CELL), int((z - r - CORE[1]) / CELL), int(2 * r / CELL)
     a = np.where(free, 235, np.where(road, 120, 60)).astype(np.uint8)[r0:r0 + m, c0:c0 + m][::-1]

@@ -18,10 +18,11 @@ import type { MeshData } from "../core/sfm";
 import { SHOP_DAY } from "../buildings/shopLight";
 import { FRAME_ORDER, ONE_CUT } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
+import { cost, refine } from "../core/finer";
 import { loadArray } from "../core/textures";
 import { enlist } from "../core/crew";
 import { byChoice, type Choosy, drawPieces, view } from "../core/view";
-import { type Form, PIECE, REACH, STRIDE } from "./itemBuild";
+import { type Form, type Library, PIECE, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
 import { NIGHT } from "../core/accents";
 
@@ -31,6 +32,7 @@ import { NIGHT } from "../core/accents";
  * large things in their far form (128 m, to 330 m away), small things in theirs (64 m, to 95 m), everything coarse (64 m, to 45 m), everything fine (16 m, to 14 m).
  * What stands above the roofs or lies on the bay (cranes, frames of houses, ships) has a list of its own: coarse in squares of 256 m to 600 m away, beyond that far.
  * What is drawn is a matter of lists: where the coarse form is there, the far ones are left out, and where a fine part is there, that part of the coarse form.
+ * While the loading screen is there only what stands within RING comes, with small pictures; the rest and the large pictures (core/finer.ts) follow when it is gone.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
@@ -121,9 +123,15 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           vec3 det = texture2D(iDetail, vec3(uv, l), -0.4).rgb;
           if (label) {
             c = pow(lab.rgb, vec3(2.2));
-            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.16 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py, and a sheet with the picture of a whole bush lets little light through
-            i_let = vIsurf.y > 0.11 ? 0.25 * i_leaf : i_leaf;
-            if (leafCut(lab.a, ${f(ONE_CUT)}, max(fwidth(lab.a), 0.03), iHour.w) < 0.5) discard;` : ""}
+            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.16 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py, and a sheet with the picture of a whole bush lets next to none through
+            float i_far = length(eye - P);                                               // the shadow that a bush throws on its own far side ends some way off, and its light through the leaves with it
+            i_let = i_leaf * (vIsurf.y > 0.11 ? 0.04 : mix(1.0, 0.04, smoothstep(12.0, 45.0, i_far)));
+            float i_a = lab.a, i_w = max(fwidth(lab.a), 0.03);
+            if (vIsurf.y > 0.11 && i_leaf > 0.5) {                                       // eight sheets stand for the bush, an eighth of a turn apart: one that is seen from its side would be drawn out into stripes
+              vec3 S = cross(dFdx(P), dFdy(P));
+              i_a *= smoothstep(0.40, 0.62, abs(dot(S, eye - P)) / max(length(S) * length(eye - P), 1e-9));
+            }
+            if (leafCut(i_a, ${f(ONE_CUT)}, i_w, iHour.w) < 0.5) discard;` : ""}
           }
           else { c = pow(sur.rgb, vec3(2.2)) / 0.3; d = det; h = sur.a; }
           float g = texture2D(iColor, vec3(vIuv.zw, ${f(grime)}), -0.3).a;
@@ -139,7 +147,16 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           ${cut ? `
           vec3 F = cross(dx, dy); if (dot(F, eye - P) < 0.0) F = -F;
           if (dot(F, N) < 0.0 && i_leaf < 0.5) N = -N;                                 // the normals of a round bush point out of it on both sides of a twig
-          i_through = col;` : ""}
+          i_through = col;
+          if (i_leaf > 0.5 && vIsurf.y > 0.11) {                                         // the corners' normals lie in the sheet: between them they say how far from the bush's middle this is, and it is round towards the eye
+            vec3 V = normalize(eye - P), L = vNormalW * 1.3; L -= V * dot(L, V);
+            N = L + V * sqrt(1.0 - min(dot(L, L), 0.95));
+            float st = max(1.0, 0.11 / max(length(dx), length(dy)));                     // and what is lighter in the picture stands out
+            vec2 e = vec2(dot(texture2D(iLabel, vec3(uv + ux * st, l - 32.0), -0.5).rgb, vec3(0.33)), dot(texture2D(iLabel, vec3(uv + uy * st, l - 32.0), -0.5).rgb, vec3(0.33))) - dot(lab.rgb, vec3(0.33));
+            N = normalize(N - ${f(RELIEF)} * (dx / max(length(dx), 1e-9) * e.x + dy / max(length(dy), 1e-9) * e.y));
+            i_albedo *= ${f(FAR_TINT)};
+          }
+          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, 0.45 * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -157,7 +174,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       ...(cut ? {
         // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
         "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
-        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;`,
         "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_let;",
       } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
@@ -179,7 +196,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
         finalEmissive += i_albedo * vIshop.rgb;
-        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.1, ${f(GLOW)}, iHour.y) : iHour.y * ${f(GLOW)}) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
+        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.0, ${f(GLOW_IN)}, iHour.y) : iHour.y * ${f(GLOW * 1.2)}) * (0.45 + 0.55 * abs(dot(normalW, viewDirectionW))) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
       // a wet lid lies in the wet road: it mirrors the same lamps (postShaders.ts)
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: cut ? "" : "if (i_wet > 0.2) finalColor.a = packGround(finalColor.a, i_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
     },
@@ -235,10 +252,20 @@ const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
 };
 /** Whoever is faster than this, in metres per second, gets no new fine parts. */
 const CALM = 12;
+/** Metres around the camera in which nothing may appear after the loading screen has gone. */
+const RING = 64;
+/** Pictures with `hud=0` are taken when everything is there: they have no first moment. */
+const PICTURE = typeof location !== "undefined" && /[?&]hud=0/.test(location.search);
 /** Bytes for the graphics card in one frame. */
 const PER_FRAME = 1e6;
+/** How far what is lighter in the picture of a bush stands out of it. */
+const RELIEF = 4;
+/** What brings the picture of a bush from afar to the colour that its twigs have from nearer by. */
+const FAR_TINT = 1;
 /** Radiance of a lit porch lamp at night. */
 const GLOW = NIGHT.item;
+/** And of a lamp in a shop: about 3.5 times the mean brightness of the room, so that it keeps its tone. Both are darker towards their rim, or a globe would look like a disc. */
+const GLOW_IN = 2.4;
 
 /** All of one form in one square of the map. */
 interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
@@ -297,20 +324,31 @@ export class Items {
   private rush = true;
   /** something has arrived, or something may have to be asked for once more */
   private stir = false;
+  /** the loading screen is there still */
+  private early = !PICTURE;
+  /** what the large pictures cost */
+  readonly finer = cost;
+  /** packs that hold what is needed where a visit starts */
+  private starts: Library["start"] = [];
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
-    const surf = (await json(`${dir}surf/layers.json`)) as { grime: number; layers: Layer[] } | null, sheets = (await json(`${dir}labels.json`)) as { sheets: number } | null;
+    const [surf, lib, tall] = await Promise.all([json(`${dir}surf/layers.json`), json(`${dir}packs.json`), json("data/items/tall.json")]) as [{ grime: number; layers: Layer[] } | null, Library | null, { squares: [number, number, number][] } | null];
+    const sheets = lib?.sheets ?? ((await json(`${dir}labels.json`)) as { sheets: number } | null)?.sheets;
     if (!surf || !sheets) return;
-    this.high = ((await json("data/items/tall.json")) as { squares: [number, number, number][] } | null)?.squares ?? [];
-    const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2);
+    this.high = tall?.squares ?? [];
+    this.starts = lib?.start ?? [];
+    const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2), c = n.map((i) => `${dir}surf/${i}_c.webp`), d = n.map((i) => `${dir}surf/${i}_d.webp`), h = n.map((i) => `${dir}surf/${i}_h.webp`);
+    const labels = Array.from({ length: sheets }, (_, i) => `${dir}labels${i ? `_${i}` : ""}.webp`), light = !PICTURE && !!lib, small = light ? 256 : size, print = light ? 1024 : texels * 2;
     const [iColor, iDetail, iLabel] = await Promise.all([
-      loadArray(this.scene, "item colour", size, n.map((i) => `${dir}surf/${i}_c.webp`), n.map((i) => `${dir}surf/${i}_h.webp`)),
-      loadArray(this.scene, "item detail", size, n.map((i) => `${dir}surf/${i}_d.webp`)),
-      loadArray(this.scene, "item labels", texels * 2, Array.from({ length: sheets.sheets }, (_, i) => `${dir}labels${i ? `_${i}` : ""}.webp`)),
+      loadArray(this.scene, "item colour", small, c, h, light), loadArray(this.scene, "item detail", small, d, undefined, light), loadArray(this.scene, "item labels", print, labels, undefined, light),
     ]);
+    void this.later(async (turn) => {
+      if (print < texels * 2) await refine(iLabel, texels * 2, labels, undefined, turn);
+      if (small < size) { await refine(iColor, size, c, h, turn); await refine(iDetail, size, d, undefined, turn); }
+    });
     iLabel.wrapU = iLabel.wrapV = 0;
     const make = (name: "item" | "item_cut") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
@@ -327,6 +365,22 @@ export class Items {
     return this.pool.pending === 0 && !this.queue.length;
   }
 
+  /** All that stands near enough to be seen appearing is there: the loading screen may go. */
+  get around(): boolean {
+    return this.solid !== null && this.x < 1e9 && !this.stir && this.settled;
+  }
+
+  /** What can wait until the first picture is there: small steps in what a frame leaves over, at most four in one, and one while somebody drives. */
+  private async later(work: (turn: () => Promise<void>) => Promise<void>): Promise<void> {
+    while (this.early) await new Promise((go) => setTimeout(go, 500));
+    let left: IdleDeadline | null = null, had = 0;
+    await work(async () => {
+      if (left && ++had < 4 && view.speed <= 3 && left.timeRemaining() > 3) return;
+      left = await new Promise<IdleDeadline | null>((go) => (typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 120 }) : requestAnimationFrame(() => go(null))));
+      had = 0;
+    }).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
+  }
+
   /** The coarse and fine forms around the camera are there. */
   private get near(): boolean {
     for (const form of ["coarse", "fine"] as const) for (const q of this.squares[form].values()) if (q.state !== "there") return false;
@@ -336,6 +390,7 @@ export class Items {
   update(x: number, y: number, z: number, ground: number): void {
     if (!this.solid) return;
     const moved = Math.hypot(x - this.x, z - this.z), fast = view.speed > CALM;
+    if (this.early && window.__street !== undefined) { this.early = false; this.stir = true; this.rush = false; }
     if (moved > 60) this.rush = true;
     this.upload();
     // what comes last lies far away: whoever drives off already gets it in small pieces
@@ -353,15 +408,16 @@ export class Items {
 
   /** Asks for the squares of a form that have come into reach, and lets go of those that have left it. */
   private look(form: Form, x: number, z: number, up: number): void {
-    const { size, reach, keep } = FORMS[form], all = this.squares[form], high = form === "tall" || form === "sky", per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    const { size, reach: most, keep } = FORMS[form], reach = this.early ? Math.min(most, RING) : most, all = this.squares[form], high = form === "tall" || form === "sky", per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
     for (const [k, q] of all) if ((q.d = this.away(size, q.i, q.j, x, z, up)) > keep) { this.drop(q); all.delete(k); }
     if (form === "fine" && this.fast) return;
+    const first = this.early ? this.starts.find((s) => Math.hypot(s.x - x, s.z - z) < 8)?.pack : undefined;
     const ask = (i: number, j: number, far = Infinity): void => {
       const d = this.away(size, i, j, x, z, up), k = key(i, j);
       if (d > Math.min(reach, far) || all.has(k)) return;
       const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
       all.set(k, q);
-      void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size] }, () => (q.gone ? Infinity : q.d)).then((got) => {
+      void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size], first }, () => (q.gone ? Infinity : q.d)).then((got) => {
         if (q.gone) return;
         q.left = got?.length ?? 0;
         q.state = q.left ? "coming" : "there";

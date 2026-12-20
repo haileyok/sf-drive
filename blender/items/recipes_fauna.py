@@ -137,7 +137,19 @@ DOGS = [dict(n="retriever", H=.56, c=("#c08a4e", "#e2bd84", "#8f5f30"), pose="si
 @kind("dog", len(DOGS), {}, "animals", scale=(.94, 1.06), budget=7800, coarse=760)
 def dog(k):
     """dogs on a lead that ends in a loop 0.62 m to their left, 0.4 m up: the post they are tied to stands there. They sit, stand or lie; no two of a breed"""
-    d = DOGS[k.n]
+    _dog(k, DOGS[k.n])
+
+
+COYOTES = [dict(c=("#8a7458", "#c9b492", "#4a4038"), pose="stand"), dict(c=("#94785a", "#cdb48c", "#51443a"), pose="sit"), dict(c=("#7f7362", "#bfb096", "#3f3a35"), pose="stand"), dict(c=("#9a7a54", "#d2b88e", "#55463a"), pose="lie")]
+
+
+@kind("coyote", len(COYOTES), {}, "animals", scale=(.94, 1.06), budget=7800, coarse=760)
+def coyote(k):
+    """the wild ones of the hills and the large parks: lean, grey and sand, black along the back, brush hanging"""
+    _dog(k, {**COYOTES[k.n], **dict(n="coyote", H=.55, ear="up", snout=1.32, fat=.84, tuft=.013, saddle=1, long=1.06)})
+
+
+def _dog(k, d):
     H, fat, L, sh, sn = d["H"], d["fat"], d.get("long", 1.0), d.get("short", 1.0), d["snout"]
     pose = d["pose"]
     base, pale, dark = [lin(c) for c in d["c"]]
@@ -155,7 +167,7 @@ def dog(k):
             add((a, .66 + up, s * .10), (a - .06, .45 + up * .6, s * .115), .085, .058), add((a - .06, .45 + up * .6, s * .115), (a + f, .13, s * .11), .056, .038), add((a + f, .13, s * .11), (a + .05 + f, .038, s * .11), .036, .042)
             g = k.u(-.05, .05)
             add((b, .70 + up, s * .10), (b + .10 + g, .45 + up * .7, s * .125), .125 * fat ** .5, .075), add((b + .10 + g, .45 + up * .7, s * .125), (b - .10 + g, .25 + up * .25, s * .12), .068, .038), add((b - .10 + g, .25 + up * .25, s * .12), (b - .05 + g, .055, s * .12), .036, .032), add((b - .05 + g, .05, s * .12), (b + .02 + g, .038, s * .12), .036, .042)
-        tail = [(b - .13, .84 + up), (b - .30, .90 + up), (b - .40, 1.04 + up)] if d["ear"] != "tip" else [(b - .12, .82 + up), (b - .24, .62 + up), (b - .26, .42 + up)]
+        tail = [(b - .13, .80), (b - .26, .58), (b - .30, .34)] if d["n"] == "coyote" else [(b - .13, .84 + up), (b - .30, .90 + up), (b - .40, 1.04 + up)] if d["ear"] != "tip" else [(b - .12, .82 + up), (b - .24, .62 + up), (b - .26, .42 + up)]
     elif pose == "sit":
         add((-.24, .21), (-.12, .42), .20 * fat, .175 * fat, (0, 1.05)), add((-.12, .42), (.10, .68), .165 * fat, .165 * fat, (0, 1.1))
         neck, head = (.17, .86), (.27, 1.12)
@@ -173,7 +185,7 @@ def dog(k):
     nk = .115 * fat ** .6
     add(neck, head, nk * 1.12, nk * .92), add((neck[0] - .12, neck[1] - .16), neck, nk * 1.35, nk * 1.12)
     for a, b, r, s in zip(tail, tail[1:], (.045, .036), (.036, .020)):
-        add(a, b, r * (1.5 if d["tuft"] > .012 else .8), s * (1.5 if d["tuft"] > .012 else .7))
+        add(a, b, r * (2.1 if d["n"] == "coyote" else 1.5 if d["tuft"] > .012 else .8), s * (2.3 if d["n"] == "coyote" else 1.5 if d["tuft"] > .012 else .7))
     # the head looks to one side
     big = 1.28 if H < .34 else 1.0
     c, sn_ = math.cos(turn), math.sin(turn)
@@ -246,6 +258,8 @@ def dog(k):
         r = .0165 * H * big + .001
         ball(k, skin(at(.03, .030, s * .030), (at(1, .12, s * .62) - at(0, 0, 0)), r), r, EYE, 9)
     ball(k, skin(at(tip - .06, -.012, 0), at(1, .1, 0) - at(0, 0, 0), .023 * H * big), .023 * H * big, NOSE, 10, sz=.8)
+    if "leash" not in d:
+        return
     # collar and lead
     nn, hh = P3(*neck) * H, hc
     ax = (hh - nn) / np.linalg.norm(hh - nn)

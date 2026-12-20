@@ -89,7 +89,7 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
 
 const VERTEX = {
   CUSTOM_VERTEX_DEFINITIONS: `${CROWD_VERTEX}
-uniform highp vec4 cwSun; varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;`,
+varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;`,
   CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w), true); positionUpdated = cwP;",
   CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
   // in the shadow maps they are coarser: a point asks for its shade a little outside, or the difference draws lines on it
@@ -152,7 +152,7 @@ export class CrowdPlugin extends MaterialPluginBase {
   override prepareDefines(d: MaterialDefines) { (d as unknown as { SFCROWD: boolean }).SFCROWD = true; }
   override isReadyForSubMesh() { return this.look.cwColour.isReady() && this.look.cwBump.isReady(); }
   override getSamplers(s: string[]) { s.push(...Object.keys(this.shape), ...Object.keys(this.look)); }
-  override getUniforms() { return { ubo: [{ name: "cwSun", size: 4, type: "vec4" }], externalUniforms: ["cwDraw"] }; }
+  override getUniforms() { return { ubo: [{ name: "cwSun", size: 4, type: "vec4" }], vertex: "uniform highp vec4 cwSun;", externalUniforms: ["cwDraw"] }; }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
     const d = (scene.lights[0] as DirectionalLight).direction, n = Math.hypot(d.x, d.y, d.z) || 1, P = scene.getProjectionMatrix().m;
     u.updateFloat4("cwSun", d.x / n, d.y / n, d.z / n, Math.max(P[0], P[5]));
