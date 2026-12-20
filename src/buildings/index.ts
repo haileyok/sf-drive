@@ -30,29 +30,35 @@ export interface Ask {
 
 /**
  * Meshes of one tile, in tile-local coordinates: `facade` (walls, trim, roofs) and `facade_glass` (everything with windows).
- * Both use the one material from `createFacadeMaterial`.
+ * Both use the one material from `createFacadeMaterial`. Single houses with joinery have a third, `facade_panes`: the glass of their shops (houses.ts).
  *
  * A row of the table: place in the file, box around the street fronts (x0, y0, z0, x1, y1, z1; empty without any), box around all of it,
- * and where its triangles lie in the index of the two meshes (start and count each).
+ * and where its triangles lie in the index of the two meshes (start and count each), then in that of the first mesh those that throw its shadow (sink.ts).
  */
 export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
   if (ask.ids)
     for (const i of ask.ids) {
-      const s = new Sink(ask.fine ? 40000 : 9000);
+      const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
       if (list[i]) put(s, list[i], lod, ask.fine);
       for (const m of s.finish()) out.push({ ...m, name: `${m.name} ${i}` });
     }
   else {
-    const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200);
+    const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
     const rows: number[] = [];
     list.forEach((b, i) => {
-      const m0 = s.solid.m, g0 = s.glass.m, n0 = s.solid.n, w0 = s.glass.n;
+      const n0 = s.solid.n, w0 = s.glass.n;
       put(s, b, lod);
-      if (ask.rows) rows.push(i, ...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n]), m0, s.solid.m - m0, g0, s.glass.m - g0);
+      s.end();
+      if (ask.rows) rows.push(i, ...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n]), 0, 0, 0, 0, 0, 0);
     });
-    out.push(...s.finish());
+    const made = s.finish();
+    out.push(...made);
+    for (const m of made) for (let i = 0; i < m.rows.length / 4 && ask.rows; i++) {
+      const [at, n, sun, shade] = m.rows.slice(i * 4, i * 4 + 4), o = i * ROW + 13;
+      if (m.name === "facade") { rows[o] = at; rows[o + 1] = n; rows[o + 4] = sun; rows[o + 5] = shade; } else { rows[o + 2] = at; rows[o + 3] = n; }
+    }
     if (ask.rows) out.push({ name: "table", material: "", vertexCount: rows.length / ROW, index: new Uint32Array(0), attributes: { table: { data: new Float32Array(rows), size: ROW, normalized: false } } });
   }
   if (ask.at) for (const m of out) { const p = m.attributes.position?.data; if (p) for (let i = 0; i < p.length; i += 3) { p[i] += ask.at[0]; p[i + 2] += ask.at[1]; } }

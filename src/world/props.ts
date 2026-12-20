@@ -13,8 +13,8 @@ import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
 import { view } from "../core/view";
 import { FarTrees } from "../props-dev/farTrees";
-import { shadeMesh } from "../props-dev/shade";
-import { setBand, setupTree, treeShadow, TREE_LODS, wind } from "../props-dev/trees";
+import type { ShadeWish } from "../props-dev/glb";
+import { setBand, setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
@@ -28,7 +28,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^tree_|^palm_/, 1400, 45],
   [/^lamp_|^signal_(mast|pole|post)|^utility_pole|^muni_pole/, 700, 45],
   [/^signal_head/, 500, 40],
-  [/^parked_car/, 420, 27],
+  [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
   [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
@@ -40,9 +40,9 @@ const SHARED = 70;
 const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
 
 /** From where on LOD2 and LOD3 stand in, as multiples of `near`. Cars have a middle form (LOD2 of four) of some 3,000 triangles from 45 m on; at 90 m a car is 60 pixels long. */
-const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [1.65, 4.4] : [3.4, Infinity]);
+const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [2.8, 7.4] : [5.75, Infinity]);
 /** Shadows of cars come from meshes of their own (shade.ts): the finer one within so many metres, for the two sharpest maps, the coarse one for the third. */
-const SHADE = 60, SHADE_FAR = 240;
+const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
 const TREE_SHADE = 180;
 
@@ -246,7 +246,7 @@ export class Props {
     const names = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb);
     for (const n of names) this.kinds.set(n, "loading");
     this.loads++;
-    track("props", loadProps(this.scene, "assets/props/", this.manifest, names))
+    track("props", loadProps(this.scene, "assets/props/", this.manifest, names, "far", (n) => this.shades(n)))
       .then((map) => {
         for (const [n, prop] of map) this.kinds.set(n, this.prepare(n, prop));
       })
@@ -261,17 +261,23 @@ export class Props {
     return null;
   }
 
+  /** The meshes a kind needs for its shadow alone. Cars: a finer and a coarse one, for all looks of a body together; trees: a light one. */
+  private shades(key: string): ShadeWish[] {
+    const e = this.manifest.kinds[key], top = e.lods.length - 1, whole = (l: number, shrink: number): ShadeWish => ({ name: `shade ${key}.l${l}`, parts: [{ node: e.lods[l].node }], shrink });
+    if (!this.shadows) return [];
+    if (CARS.test(key)) return top > 1 && this.common(key) === key ? [whole(top - 1, top > 2 ? 0.01 : 0), whole(top, 0.03)] : [];
+    return e.far && e.near ? [{ name: `shade ${key}`, tree: e.lods[1].node }] : [];
+  }
+
   private prepare(key: string, prop: Prop): Kind {
     const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
-    const car = !!this.shadows && /^parked_car/.test(key) && prop.lods.length > 2, tree = this.shadows && prop.entry.far && prop.entry.near ? treeShadow(prop.lods[1]) : null;
-    if (car || tree) this.own.add(key); // before its other forms are made: those then throw none
+    const wishes = this.shades(key), shade = prop.shade.filter((m) => !!m);
+    if (wishes.length ? shade.length === wishes.length : !!this.shadows && CARS.test(key) && prop.lods.length > 2) this.own.add(key); // before its other forms are made: those then throw none
     const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1);
     const k: Kind = {
       key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), shade: [], coarse: near * coarse, rough: near * rough,
       close: prop.entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
-    const joined = (l: number, shrink: number) => shadeMesh(this.scene, `shade ${key}.l${l}`, prop.lods[l].map((mesh) => ({ mesh })), shrink);
-    for (const mesh of tree ? [tree] : car && this.common(key) === key ? [joined(top - 1, top > 2 ? 0.01 : 0), joined(top, 0.03)] : []) {
-      mesh.isInFrustum = () => false; // never in the picture
+    for (const mesh of shade) {
       this.shadows!.addShadowCaster(mesh, false);
       k.shade.push({ mesh, slot: "shade", matrix: new Float32Array(16 * 16), color: null, glow: null, sign: null, n: 0, seen: 0, fine: 0 });
     }
@@ -371,7 +377,7 @@ export class Props {
             const n = q as number[];
             const wx = n[0] + i * TILE, wz = n[2] + j * TILE;
             // looks of one variant (a car body, a post) go before looks of the whole kind
-            const tree = kind.startsWith("tree_") ? this.tree(kind, wx, wz, n[4], out) : null;
+            const tree = /^(tree|palm)_/.test(kind) ? this.tree(kind, wx, wz, n[4], out) : null;
             const key = tree?.key ?? this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
             const car = kind === "parked_car" || kind === "scooter";
@@ -384,7 +390,7 @@ export class Props {
               for (let a = 0; a < 3; a++) p.m[a] *= long; // the model is 1 m long
             }
             out.push(p);
-            const foot = kind.startsWith("tree_") ? this.foot(key, p, out) : null;
+            const foot = /^(tree|palm)_/.test(kind) ? this.foot(key, p, out) : null;
             if (foot) out.push(foot);
           }
       }
@@ -491,7 +497,7 @@ export class Props {
       }
       const form = (l: number) => (seen ? this.add(k.lods[l], p) : !own && l < 2 && (l === 1 || k.fine === 0 || top === 0) && void aside.push([k.lods[l], p]));
       let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
-      if (k.prop.entry.near && d < k.near * 1.6) {
+      if (k.prop.entry.near && d < k.near * (k.fine ? 1.9 : 1.6)) {
         k.used = now;
         if (k.close === "no" && view.speed < 20) this.approach(k);
         if (l === 0 && k.close !== "yes") l = 1;

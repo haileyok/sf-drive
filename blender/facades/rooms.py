@@ -365,15 +365,81 @@ def r11():
     r.box(1.5, 2.05, 5.2, 6.6, 0, 1.3, (0.55, 0.56, 0.58), 0.5); return r
 
 
-def r12():
-    r = Room(12, 5.6, 3.4, 6.5, (0.72, 0.72, 0.68), (0.5, 0.49, 0.46))
-    r.shelf(-2.78, 2.78, 0, 2.5, 6, 0.45, goods=True, c=(0.7, 0.7, 0.7)); r.shelf(0, 0, 0, 2.3, 5, 0.45, side=-1, a0=1.5, a1=6, goods=True, c=(0.7, 0.7, 0.7)); r.shelf(0, 0, 0, 2.3, 5, 0.45, side=1, a0=2.5, a1=6, goods=True, c=(0.7, 0.7, 0.7))
-    for x0 in (-0.9, 0.55):
-        for k in range(4):
-            z = 0.1 + 0.36 * k; r.box(x0, x0 + 0.5, 2.6, 5.2, z - 0.02, z, (0.7, 0.7, 0.7)); y = 2.6
-            while y < 5.1:
-                w = r.r.uniform(0.12, 0.3); r.box(x0 + 0.03, x0 + 0.47, y, y + w * 0.92, z, z + r.r.uniform(0.18, 0.3), mute([r.r.uniform(0.04, 0.8) for _ in range(3)], 0.55)); y += w
-    r.box(1.3, 2.7, 1.2, 1.8, 0, 1.05, (0.35, 0.22, 0.14))
+def wares(r, x0, x1, z0, z1, rows, depth=0.45, side=None, a0=0, a1=0, c=(0.62, 0.62, 0.6)):
+    """Shelves of a shop that sells hardware, paint, lamps, toys: every compartment holds a stock of one thing, tins, bottles, cartons, jars or bins."""
+    q = r.r
+    def at(u, d):
+        if side is None: return u, r.D - d
+        return side * (r.W / 2 - d), u
+    def b(u0, u1, d0, d1, zz0, zz1, col, **k):
+        (xa, ya), (xb, yb) = at(u0, d0), at(u1, d1); r.box(min(xa, xb), max(xa, xb), min(ya, yb), max(ya, yb), zz0, zz1, col, **k)
+    def cy(u, d, zz0, zz1, rad, col, r1=None, **k): r.cyl(*at(u, d), zz0, zz1, rad, col, r1, n=16, **k)
+    if side is not None: x0, x1 = a0, a1
+    n = max(1, round((x1 - x0) / 0.9)); w = (x1 - x0) / n; rh = (z1 - z0) / rows
+    for k in range(rows + 1): b(x0, x1, 0, depth, z0 + rh * k - 0.014, z0 + rh * k + 0.014, c)
+    for k in range(n + 1): b(x0 + w * k - 0.012, x0 + w * k + 0.012, 0, depth, z0, z1, c)
+    b(x0, x1, 0, 0.012, z0, z1, (0.5, 0.5, 0.48))
+    paint = [(0.62, 0.06, 0.05), (0.05, 0.16, 0.42), (0.75, 0.52, 0.05), (0.78, 0.77, 0.73), (0.06, 0.3, 0.16), (0.1, 0.1, 0.11), (0.72, 0.25, 0.06), (0.35, 0.5, 0.58)]
+    for i in range(n):
+        for k in range(rows):
+            u, e, z, kind = x0 + w * i + 0.05, x0 + w * (i + 1) - 0.05, z0 + rh * k + 0.014, q.choice(("tins", "tins", "cartons", "cartons", "bottles", "jars", "bins", "bulky"))
+            col, col2 = mute(list(q.choice(paint)), 0.8), mute(list(q.choice(paint)), 0.8)
+            # a price rail, and labels on it
+            b(u - 0.03, e + 0.03, depth, depth + 0.006, z - 0.03, z + 0.012, (0.7, 0.69, 0.62))
+            if kind == "tins":
+                rad = q.choice((0.055, 0.085)); h = min(rad * 2.1, rh - 0.05); m = 2 if h * 2 < rh - 0.06 else 1
+                while u + rad * 2 < e:
+                    for t in range(m if q.random() < 0.85 else 1):
+                        cy(u + rad, depth - rad - 0.03, z + h * t, z + h * (t + 1) - 0.004, rad, (0.6, 0.6, 0.6), metal=0.6, rough=0.35)
+                        cy(u + rad, depth - rad - 0.03, z + h * t + 0.015, z + h * (t + 1) - 0.02, rad + 0.002, col if q.random() < 0.8 else col2)
+                    u += rad * 2 + 0.012
+            elif kind == "cartons":
+                bw = q.uniform(0.13, 0.26); h = q.uniform(0.09, 0.2); m = max(1, int((rh - 0.05) / h))
+                while u + bw < e:
+                    for t in range(q.randint(1, m)):
+                        b(u, u + bw - 0.006, 0.05, depth - q.uniform(0.02, 0.06), z + h * t, z + h * (t + 1) - 0.004, col); b(u + bw * 0.2, u + bw * 0.75, depth - 0.02, depth - 0.018, z + h * (t + 0.25), z + h * (t + 0.7), col2)
+                    u += bw
+            elif kind == "bottles":
+                h = min(rh - 0.06, q.uniform(0.2, 0.3))
+                while u + 0.08 < e: cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
+            elif kind == "jars":
+                while u + 0.12 < e:
+                    h = min(rh - 0.05, 0.17); cy(u + 0.055, depth - 0.08, z, z + h, 0.05, mute([q.uniform(0.05, 0.6) for _ in range(3)], 0.8), rough=0.15); cy(u + 0.055, depth - 0.08, z + h, z + h + 0.02, 0.052, (0.55, 0.5, 0.4), metal=0.7); u += 0.125
+            elif kind == "bins":
+                while u + 0.24 < e: b(u, u + 0.225, 0.08, depth - 0.02, z, z + 0.13, col); b(u + 0.02, u + 0.205, 0.1, depth - 0.05, z + 0.125, z + 0.16, (0.4, 0.38, 0.34)); u += 0.24
+            else:
+                while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); u += bw + q.uniform(0.02, 0.15)
+
+
+def r12():  # hardware, paint, lamps, toys: a bit of everything
+    r = Room(12, 5.6, 3.4, 6.5, (0.72, 0.72, 0.68), (0.5, 0.49, 0.46)); q = r.r
+    wares(r, -2.78, 2.78, 0.08, 2.45, 5); wares(r, 0, 0, 0.08, 2.3, 5, side=1, a0=2.6, a1=6)
+    # tools on a perforated board
+    r.box(-2.8, -2.77, 1.4, 5.9, 0.75, 2.6, (0.6, 0.5, 0.36)); wares(r, 0, 0, 0.08, 0.72, 1, side=-1, a0=1.4, a1=5.9)
+    y = 1.55
+    while y < 5.8:
+        z, w, c = 2.45, q.uniform(0.05, 0.16), mute(list(q.choice(((0.6, 0.05, 0.04), (0.08, 0.08, 0.09), (0.75, 0.45, 0.04), (0.5, 0.33, 0.18), (0.55, 0.56, 0.58)))), 0.9)
+        while z > 1.0:
+            h = q.uniform(0.18, 0.42)
+            if z - h < 0.85: break
+            r.box(-2.76, -2.73, y, y + 0.028, z - h, z, c, 0.4); r.box(-2.76, -2.72, y - w * 0.3, y + w * 0.7, z - q.uniform(0.05, 0.1), z, (0.5, 0.51, 0.53), 0.3, metal=0.7); z -= h + 0.06
+        y += w + 0.06
+    # two low islands with things in stacks, and buckets on top
+    for x0 in (-1.35, 0.45):
+        r.box(x0, x0 + 0.7, 2.9, 5.0, 0.08, 0.12, (0.62, 0.62, 0.6)); r.box(x0, x0 + 0.7, 2.9, 5.0, 0.6, 0.64, (0.62, 0.62, 0.6)); r.box(x0 + 0.33, x0 + 0.37, 2.9, 5.0, 0.12, 0.64, (0.62, 0.62, 0.6))
+        y = 2.95
+        while y < 4.8:
+            c = mute([q.uniform(0.04, 0.7) for _ in range(3)], 0.7); w = q.uniform(0.18, 0.34)
+            for t in range(q.randint(1, 3)): r.box(x0 + 0.03, x0 + 0.3, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c); r.box(x0 + 0.4, x0 + 0.67, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c)
+            if q.random() < 0.6: r.cyl(x0 + 0.35, y + w / 2, 0.64, 0.64 + q.uniform(0.2, 0.34), 0.11, mute([q.uniform(0.05, 0.7) for _ in range(3)], 0.8), 0.14)
+            else: r.box(x0 + 0.12, x0 + 0.58, y, y + w - 0.03, 0.64, 0.64 + q.uniform(0.1, 0.35), mute([q.uniform(0.05, 0.7) for _ in range(3)], 0.7))
+            y += w
+    # the counter with its till, brooms in a barrel
+    r.box(1.35, 2.7, 1.3, 1.8, 0, 0.94, (0.4, 0.27, 0.17), wood=True); r.box(1.3, 2.75, 1.25, 1.85, 0.94, 0.98, (0.2, 0.13, 0.08), 0.35)
+    r.box(1.9, 2.25, 1.45, 1.7, 0.98, 1.1, (0.08, 0.08, 0.09)); r.box(1.93, 2.22, 1.5, 1.53, 1.12, 1.33, (0.05, 0.05, 0.06)); r.box(1.42, 1.62, 1.4, 1.6, 0.98, 1.2, (0.55, 0.1, 0.07))
+    r.cyl(-2.35, 1.0, 0, 0.55, 0.2, (0.35, 0.24, 0.15), 0.24)
+    for k in range(6):
+        a = k * 1.05; r.bar3((-2.35 + 0.08 * math.cos(a), 1.0 + 0.08 * math.sin(a), 0.1), (-2.35 + 0.2 * math.cos(a), 1.0 + 0.2 * math.sin(a), 1.45), 0.026, (0.55, 0.42, 0.26))
     for y in (1.2, 3.2, 5.2):
         for x in (-1.6, 0, 1.6): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.4, 16)
     return r

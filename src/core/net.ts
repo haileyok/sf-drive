@@ -1,9 +1,12 @@
 import { FileToolsOptions } from "@babylonjs/core/Misc/fileTools";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture";
 import type { ITextureCreationOptions } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
 import { steady, waitFor } from "./steady";
 import { troubles } from "./progress";
+import { Packer } from "./bc7";
+import { view } from "./view";
 
 /** Downloads of the page itself. The workers have their own share (tile.worker.ts). */
 export function steadyPage(): void {
@@ -15,6 +18,29 @@ export function steadyPage(): void {
 /** Pictures that have come, by address: materials that share one share its copy on the graphics card too, which Babylon finds by the local address. */
 const pictures = new Map<string, Promise<string>>();
 const LARGE = 4e6;
+/** The same pictures, unpacked beside the page's own work: an `<img>` is unpacked at the moment it goes to the graphics card, and stops the frame for that. Each is used once. */
+const unpacked = new Map<string, ImageBitmap>();
+
+/** Pictures on the card that wait to be packed (bc7.ts), which leaves a quarter of their size: one in a frame, and none while moving, because it takes a few milliseconds. */
+const waiting: Texture[] = [];
+function pack(t: Texture): void {
+  if (location.search.includes("nopack") || t.name.includes("lampmap") || waiting.push(t) > 1) return;
+  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
+  const seen = scene.onBeforeRenderObservable.add(() => {
+    if (view.speed > 3) return;
+    const it = waiting.shift()?.getInternalTexture() as (InternalTexture & { packed?: boolean }) | null | undefined;
+    if (!waiting.length) scene.onBeforeRenderObservable.remove(seen);
+    if (!it || it.packed || !it.isReady || !it.generateMipMaps || it._useSRGBBuffer || it.width % 4 || it.height % 4 || it.width * it.height < 65536) return;
+    const p = Packer.get(engine._gl), hold = it._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
+    if (!p) return;
+    const old = hold.underlyingResource;
+    hold.set(p.flat(old, it.width, it.height));
+    engine._gl.deleteTexture(old);
+    it.packed = true;
+    it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
+    engine.wipeCaches(true);
+  });
+}
 
 async function picture(urls: string[]): Promise<Blob> {
   let why = "";
@@ -38,12 +64,22 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
   const local = pictures.get(url) ?? (async () => {
     const b = await picture(urls);
     large = b.size > LARGE;
-    return URL.createObjectURL(b);
+    const at = URL.createObjectURL(b);
+    // a picture unpacked like this can't be turned upside down on its way to the card
+    const bits = rest.invertY === false ? await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none" }).catch(() => null) : null;
+    if (bits) unpacked.set(at, bits);
+    return at;
   })();
   pictures.set(url, local);
-  local.then((at) => t.updateURL(at, null, () => {
-    if (large) { pictures.delete(url); URL.revokeObjectURL(at); } // the large ones are used once
-    onLoad?.();
-  })).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
+  local.then((at) => {
+    const bits = unpacked.get(at) ?? null;
+    unpacked.delete(at);
+    t.updateURL(at, bits, () => {
+      bits?.close();
+      if (large) { pictures.delete(url); URL.revokeObjectURL(at); } // the large ones are used once
+      pack(t);
+      onLoad?.();
+    });
+  }).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
   return t;
 }

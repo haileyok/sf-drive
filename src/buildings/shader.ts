@@ -12,6 +12,9 @@ varying vec2 vFuv; varying vec4 vFtint; varying vec2 vFdat; flat varying vec3 vF
 #ifdef FAC_GLASS
 flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2; flat varying vec2 vFhome;
 uniform highp sampler2D fSky; vec3 f_sunIn;
+#ifdef FAC_ROOM
+vec3 f_hit;
+#endif
 #endif
 vec3 f_alb, f_nrm, f_emit, f_wallN; float f_rough, f_ao, f_sun, f_f0, f_glass, f_metal;
 #ifdef FAC_GLASS
@@ -30,13 +33,14 @@ vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 
 /** Wall layer with tint and weathering. n: tangent-space normal xy. */
 void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out vec2 n, out float r) {
-  vec2 uv = uvm * F_SCALE[l];
+  vec2 uv = uvm * F_SCALE[l]; float name = 0.0;
+  if (l == ${L.signs}) { name = floor(vFdat.y * 255.0 + 0.5); float i = mod(name, 32.0); uv = (clamp(uvm, 0.004, 0.996) + vec2(mod(i, 2.0), 15.0 - floor(i * 0.5))) / vec2(2.0, 16.0); }
   c = flin(texture(fAlb, vec3(uv, float(l))).rgb) * F_GAIN[l];
   vec3 d = texture(fNrm, vec3(uv, float(l))).xyz;
   n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)) * (l == ${L.stucco} ? 0.55 : 1.0); r = d.z;
   if (l == ${L.signs}) {
     // letters on a painted board; three sheets of names, one in each channel
-    float sheet = floor(uvm.x * 0.5), m = smoothstep(0.08, 0.55, sheet < 0.5 ? c.r : sheet < 1.5 ? c.g : c.b); tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
+    vec2 e = abs(uvm - 0.5); float m = smoothstep(0.08, 0.55, name < 31.5 ? c.r : name < 63.5 ? c.g : c.b) * step(max(e.x, e.y), 0.5); tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
     c = mix(tint, ink, m); r = 0.42;
     return;
   }
@@ -95,6 +99,9 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   f_wallN = N; f_emit = vec3(0.0); f_glass = 0.0; f_f0 = 1.0; f_sun = 1.0; f_metal = 0.0;
   #ifdef FAC_GLASS
   f_sunIn = vec3(0.0);
+  #ifdef FAC_ROOM
+  f_hit = P;
+  #endif
   windowSurface(P, N, V, T, B, dist);
   #else
   vec2 n; int l = int(vFid.x);
@@ -109,7 +116,8 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   if (l == ${L.signs} && fClock.y > 0.0) {
     // two boards of three have lamps, until the shop closes or a little longer
     float h = vFid.y * 0.173, t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x;
-    if (fh1(h) < 0.66 && t < 20.7 + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) f_emit = f_alb * mix(vec3(1.0, 0.72, 0.45), vec3(0.95, 0.97, 1.0), step(0.6, fh1(h + 0.53))) * (0.06 + 0.16 * fh1(h + 0.13)) * fClock.y * fClock.z;
+    if (fh1(h) < 0.66 && t < 20.7 + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) f_emit = f_alb * mix(vec3(1.0, 0.72, 0.45), vec3(0.95, 0.97, 1.0), step(0.6, fh1(h + 0.53))) * (0.06 + 0.16 * fh1(h + 0.13)) * fClock.y * fClock.z
+      * (0.35 + 1.3 * smoothstep(-0.4, 1.3, vFuv.y));   // the lamps stand above it
   }
   #endif
   f_alb = clamp(f_alb, 0.0, 0.92);

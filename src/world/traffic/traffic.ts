@@ -14,7 +14,7 @@ import { track } from "../../core/progress";
 import { view } from "../../core/view";
 import { casterLayers } from "../../core/shadowCull";
 import { type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
-import { shadeMesh } from "../../props-dev/shade";
+import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
 import type { Signals } from "../signals";
@@ -34,7 +34,7 @@ type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };
 const MOST = 220, BEAMS = 20;
 /** Up to here a car is drawn with its close-up model, metres. */
-const CLOSE = 24;
+const CLOSE = 20;
 /** From where on the forms after LOD1 stand in: the middle one of four (3,000 triangles, dark panes, wheels as part of the body; later for a bus with its large panes), the last one. */
 const MIDDLE = 45, MIDDLE_BUS = 90, LAST = 120, LAST_OF_THREE = 95;
 
@@ -111,22 +111,28 @@ export class Traffic {
     for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
     const names = all.flatMap((b) => (b.wheels ? [b.key, `${b.key}.wheel`] : [b.key]));
     try {
-      const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part));
+      const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part, part === "far" ? (n) => this.shades(n) : undefined));
       const take = (to: Batch[][], key: string) => got.get(key)!.lods.forEach((l, i) => { if (l.length) to[i] = this.batches(l); });
       for (const b of all) {
         take(b.lods, b.key);
         if (b.wheels) take(b.wheels, `${b.key}.wheel`);
-        if (part === "far") { b.far = "yes"; this.shade(b); } else b.close = "yes";
+        if (part === "far") { b.far = "yes"; this.shade(b, got.get(b.key)!.shade); } else b.close = "yes";
       }
     } catch (e) { console.error(`traffic ${names.join(" ")} (${part}):`, e); } // stays "loading": not asked for again
   }
 
-  /** Two meshes for the shadow of a body with its wheels: the finer one for the two sharpest maps, the coarse one for the third (shade.ts). */
-  private shade(b: Body): void {
-    if (!this.shadows || b.shade || b.lods.length < 3) return;
-    const top = b.lods.length - 1, parts = (l: number) => b.lods[l].map(({ mesh }) => ({ mesh })), wheels = (top > 2 ? [] : b.wheels?.[1] ?? []).flatMap(({ mesh }) => b.hubs.map((at) => ({ mesh, at })));
-    b.shade = [[...parts(top - 1), ...wheels], parts(top)].map((p, i): Batch => {
-      const mesh = shadeMesh(this.scene, `shade ${b.key}.l${top - 1 + i}`, p, i ? 0.03 : top > 2 ? 0.01 : 0), m = new Float32Array(MOST * 16);
+  /** Two meshes for the shadow of a body with its wheels: the finer one for the two sharpest maps, the coarse one for the third (shadeForms.ts). */
+  private shades(key: string): ShadeWish[] {
+    const b = this.bodies.find((o) => o.key === key), { kinds } = this.manifest, lods = kinds[key].lods, top = lods.length - 1;
+    if (!this.shadows || !b || b.shade || top < 2) return [];
+    const wheels = top > 2 || !b.wheels ? [] : b.hubs.map((at) => ({ node: kinds[`${key}.wheel`].lods[1].node, at }));
+    return [{ name: `shade ${key}.l${top - 1}`, parts: [{ node: lods[top - 1].node }, ...wheels], shrink: top > 2 ? 0.01 : 0 }, { name: `shade ${key}.l${top}`, parts: [{ node: lods[top].node }], shrink: 0.03 }];
+  }
+
+  private shade(b: Body, made: (Mesh | null)[]): void {
+    if (made.length !== 2 || !made[0] || !made[1]) return;
+    b.shade = (made as Mesh[]).map((mesh, i): Batch => {
+      const m = new Float32Array(MOST * 16);
       mesh.thinInstanceSetBuffer("matrix", m, 16, false);
       mesh.thinInstanceCount = 0;
       (mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty();

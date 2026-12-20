@@ -68,4 +68,4 @@ export interface TileJson {
 export type Lod = 0 | 1 | 2 | 3;
 
 /** Numbers per building in the table of `buildTile`. */
-export const ROW = 17;
+export const ROW = 19;

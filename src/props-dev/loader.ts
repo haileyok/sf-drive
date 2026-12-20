@@ -7,11 +7,13 @@
 // Thin instances need geometry without it, so every primitive's world matrix is baked into its vertices, which also
 // turns the winding round; after that the mesh is in the game's frame (y up, +z front, metres) and an instance matrix is
 // simply Matrix.Compose(scale, RotationYawPitchRoll(heading, pitch, roll), position).
+// Files whose materials are all in the manifest are read by a worker that does the same (glb.ts); the rest go through Babylon's loader.
 import "@babylonjs/loaders/glTF/2.0";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { MeshoptCompression } from "@babylonjs/core/Meshes/Compression/meshoptCompression";
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Material } from "@babylonjs/core/Materials/material";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -19,7 +21,12 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
+import { toMesh } from "../core/meshes";
+import { TilePool } from "../world/tilePool";
+import type { ShadeWish } from "./glb";
+import { shadeMesh, shadeOnly } from "./shade";
 import { StreetMirror } from "./streetMirror";
+import { treeShadow } from "./trees";
 
 // Files may be packed with meshopt (blender/props/glbpack.py). Babylon wants to fetch the unpacker from its own server; ours is part of the
 // bundle, so it finds the global it looks for and the script it loads for it is an empty one.
@@ -53,8 +60,8 @@ export interface Manifest {
   /** materials shared by all files, by slot name */
   materials?: Record<string, SharedMaterial>;
 }
-/** meshes[lod] = one Mesh per material, transform-free, disabled until it gets thin instances */
-export interface Prop { entry: ManifestEntry; lods: Mesh[][] }
+/** meshes[lod] = one Mesh per material, transform-free, disabled until it gets thin instances. `shade`: those asked for that only throw a shadow. */
+export interface Prop { entry: ManifestEntry; lods: Mesh[][]; shade: (Mesh | null)[] }
 
 export async function loadManifest(base: string): Promise<Manifest> {
   return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
@@ -134,43 +141,88 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
   return m;
 }
 
-/** `part`: "far" loads `glb`, "near" loads the LOD0 file of kinds that have one. LODs from the other file come back empty. */
-export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far"): Promise<Map<string, Prop>> {
-  const out = new Map<string, Prop>();
-  const files = new Set(names.map((n) => (part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb)));
-  const nodes = new Map<string, Mesh[]>();
-  await Promise.all([...files].map(async (f) => {
-    // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
-    const r = await fetch(base + f);
-    if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`);
-    const c = await LoadAssetContainerAsync(new Uint8Array(await r.arrayBuffer()), scene, { rootUrl: base, pluginExtension: ".glb", name: f, pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
-    const wanted = new Set(names.flatMap((n) => manifest.kinds[n].lods.map((l) => l.node)));
-    for (const m of c.meshes) {
-      if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
-      const node = m.name.replace(/_primitive\d+$/, "");
-      if (!wanted.has(node)) continue;
-      const w = m.computeWorldMatrix(true).clone();
-      m.parent = null;
-      m.rotationQuaternion = null;
-      m.position.setAll(0); m.rotation.setAll(0); m.scaling.setAll(1);
-      // Work on copies: meshes with equal data can share one buffer in the GLB, and baking in place would turn it twice.
-      const vd = VertexData.ExtractFromMesh(m, true, true);
-      vd.transform(w);
-      vd.applyToMesh(m, false);
-      m.computeWorldMatrix(true);
-      const own = m.material;
-      const one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
-      if (one) m.material = one;
-      if (one?.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
-      m.setEnabled(false); // enable it with its first thin instance, or it draws once at the origin
-      (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
+let pool: TilePool | null = null;
+let sent = 0, frame: Promise<void> | null = null;
+/** Before a mesh of `n` bytes goes to the graphics card: all files together get a megabyte or so per frame, more while the loading screen is there. */
+async function turn(n: number): Promise<void> {
+  const next = () => (frame ??= new Promise((r) => requestAnimationFrame(() => { sent = 0; frame = null; r(); })));
+  while (sent && sent + n > Math.min(TilePool.room, 50) * 0.24e6 && !document.hidden) await next();
+  sent += n;
+  void next();
+}
+
+/** One file, unpacked by a worker (glb.ts). */
+async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, shades: ShadeWish[], put: (node: string, m: Mesh) => void): Promise<void> {
+  pool ??= new TilePool(2, true); // the cars are waited for before there is a first frame
+  const got = await pool.request({ type: "props", url: base + file, nodes: [...wanted], shades }, () => 0);
+  if (!got) throw new Error(`${file} could not be read`);
+  for (const d of got) {
+    await turn(d.index.byteLength + (d.packed?.bytes.byteLength ?? 0));
+    const m = toMesh(d.name, d, scene);
+    if (d.material !== "shade") {
+      const mat = (m.material = sharedMaterial(scene, base, manifest, d.material)!);
+      m.sideOrientation = Material.ClockWiseSideOrientation;      // as Babylon's loader says for a left-handed scene
+      m.hasVertexAlpha = d.attributes.color?.size === 4;
+      if (mat.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
     }
-    c.addAllToScene();
-    for (const m of [...c.meshes]) if (![...nodes.values()].some((l) => l.includes(m as Mesh))) m.dispose(false, false);
+    m.setEnabled(false); // enable it with its first thin instance, or it draws once at the origin
+    put(d.name.replace(/_primitive\d+$/, ""), m);
+  }
+}
+
+/** One file through Babylon's own loader: those with materials of their own. */
+async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, put: (node: string, m: Mesh) => void): Promise<void> {
+  const r = await fetch(base + file);
+  if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+  // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
+  const c = await LoadAssetContainerAsync(new Uint8Array(await r.arrayBuffer()), scene, { rootUrl: base, pluginExtension: ".glb", name: file, pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
+  const taken = new Set<unknown>();
+  for (const m of c.meshes) {
+    if (!(m instanceof Mesh) || m.getTotalVertices() === 0) continue;
+    const node = m.name.replace(/_primitive\d+$/, "");
+    if (!wanted.has(node)) continue;
+    const w = m.computeWorldMatrix(true).clone();
+    m.parent = null;
+    m.rotationQuaternion = null;
+    m.position.setAll(0); m.rotation.setAll(0); m.scaling.setAll(1);
+    // Work on copies: meshes with equal data can share one buffer in the GLB, and baking in place would turn it twice.
+    const vd = VertexData.ExtractFromMesh(m, true, true);
+    vd.transform(w);
+    vd.applyToMesh(m, false);
+    m.computeWorldMatrix(true);
+    const own = m.material, one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
+    if (one) m.material = one;
+    if (one?.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
+    m.setEnabled(false);
+    taken.add(m);
+    put(node, m);
+  }
+  c.addAllToScene();
+  for (const m of [...c.meshes]) if (!taken.has(m)) m.dispose(false, false);
+}
+
+/**
+ * `part`: "far" loads `glb`, "near" loads the LOD0 file of kinds that have one. LODs from the other file come back empty.
+ * `shades`: which meshes a kind needs that only throw its shadow; they come back in `shade`, in the same order, null where one can't be made.
+ */
+export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far", shades: (name: string) => ShadeWish[] = () => []): Promise<Map<string, Prop>> {
+  const out = new Map<string, Prop>(), nodes = new Map<string, Mesh[]>(), files = new Map<string, string[]>();
+  for (const n of names) { const f = part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb; (files.get(f) ?? files.set(f, []).get(f)!).push(n); }
+  const put = (node: string, m: Mesh) => void (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
+  await Promise.all([...files].map(([f, kinds]) => {
+    const lods = kinds.flatMap((n) => manifest.kinds[n].lods), wanted = new Set(lods.map((l) => l.node));
+    return lods.every((l) => l.slots.every((s) => manifest.materials?.[s])) ? fromWorker(scene, base, manifest, f, wanted, kinds.flatMap(shades), put) : fromBabylon(scene, base, manifest, f, wanted, put);
   }));
   for (const n of names) {
-    const entry = manifest.kinds[n];
-    out.set(n, { entry, lods: entry.lods.map((l) => nodes.get(l.node) ?? []) });
+    const entry = manifest.kinds[n], lods = entry.lods.map((l) => nodes.get(l.node) ?? []);
+    const shade = shades(n).map((w) => {
+      const made = nodes.get(w.name)?.[0];
+      if (made) return shadeOnly(scene, made, "tree" in w ? (nodes.get(w.tree)?.[0]?.material ?? null) : null);
+      if ("tree" in w) return treeShadow(nodes.get(w.tree) ?? []); // the file came through Babylon's loader
+      const parts = w.parts.flatMap(({ node, at }) => (nodes.get(node) ?? []).map((mesh) => ({ mesh, at })));
+      return parts.length ? shadeMesh(scene, w.name, parts, w.shrink) : null;
+    });
+    out.set(n, { entry, lods, shade });
   }
   return out;
 }

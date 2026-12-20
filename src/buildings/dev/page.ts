@@ -37,6 +37,7 @@ const params = new URLSearchParams(location.search);
 
 async function start() {
   const engine = new Engine(canvas, false, { useNDCHalfZRange: true, stencil: false, powerPreference: "high-performance", audioEngine: false } as never, true);
+  if (/[?&]noubo\b/.test(location.search)) engine.disableUniformBuffers = true;                // as on a Mac
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
@@ -108,7 +109,7 @@ async function start() {
     env.paused = !p.has("run");
     facade.facade.glow = n("glow", 1);
     const lod = p.get("lod");
-    Object.assign(houses.reach, params.has("small") ? { own: 25, one: 150, two: 300 } : { own: 120, one: 500, two: 1400 }, lod === "0" ? { own: 480 } : lod === "1" ? { own: -1, one: 1400 } : lod === "2" ? { own: -1, one: -1 } : lod === "3" ? { own: -1, one: -1, two: -1 } : {});
+    Object.assign(houses.reach, params.has("small") ? { own: 40, one: 150, two: 300 } : { own: 120, one: 500, two: 1400 }, lod === "0" ? { own: 480 } : lod === "1" ? { own: -1, one: 1400 } : lod === "2" ? { own: -1, one: -1 } : lod === "3" ? { own: -1, one: -1, two: -1 } : {});
     if (params.has("small")) houses.limit = 600;
     if (!post) scene.imageProcessingConfiguration.exposure = n("ev", 0.35);
     houses.reach.fine = n("near", 27) || -1;

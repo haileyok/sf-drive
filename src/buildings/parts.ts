@@ -2,7 +2,7 @@
 import { ARCHED, L, SASH, SHOP_ROOMS } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
-import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
+import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
 
 export interface Look {
   s: Sink;
@@ -38,6 +38,8 @@ export interface Op {
 }
 
 export const q = (v: number, step = 0.025) => Math.round(v / step) * step;
+/** Behind the glass, this deep, a plate keeps the sun from shining through the house. */
+export const BEHIND = 0.07;
 const CAS: Record<Trim, number> = { vic: 0.13, edw: 0.11, flat: 0.09, stone: 0, none: 0 };
 const SIDES = F_FRONT | F_LEFT | F_RIGHT;
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT;
@@ -61,6 +63,7 @@ export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1:
       continue;
     }
     const n = ops[i + 1], c = (o.u0 + o.u1) / 2, end = n ? (n.hole ? n.u0 : (o.u1 + n.u0) / 2) : u1, sp = spec(k, o, Math.max(c - seg, end - c), v0, v1);
+    const from = seg;
     seg = end;
     const ou = c - sp.cw / 2, ov = o.v0 - sp.sill;
     if (!k.hi) {
@@ -84,6 +87,7 @@ export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1:
     const c0 = Math.max(L + 0.01, o.u0 - m), c1 = Math.min(R - 0.01, o.u1 + m), w1 = Math.min(0.2, (o.u1 - o.u0) * 0.3);
     s.stain(F, [L, c0, o.u0 + w1, o.u1 - w1, c1, R], [1, d, 0.68, 0.7, d + 0.08, 1], low, o.v0, w, low > v0 ? 1 : ao0);
     s.front(F, o.u0, o.u1, o.v1, v1, w, 0.92, ao1);
+    s.plate(F, from - (F.bay && from < 0.01 ? 0.07 : 0), end + (F.bay && end > F.len - 0.01 ? 0.07 : 0), v0, v1, w - o.rev - BEHIND);
     windowIn(k, F, o, wall, w, sp, ou, ov);
     at = R;
   }
@@ -106,33 +110,35 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
   if (k.fine) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
   s.use(wall);
   const inner = wood ? c.trim : wall;
-  s.window(F, sp, u0, u1, v0, v1, w - rev, ou, ov, 0.95, 0.75);
-  s.use(inner);
-  let vs = v1;
-  if (o.arch) {
-    // spandrels over the arch, and its curved soffit
-    const r = (u1 - u0) / 2, uc = (u0 + u1) / 2, n = 8;
-    vs = v1 - r;
-    for (let i = 0; i < n; i++) {
-      const a = Math.PI * (1 - i / n), b = Math.PI * (1 - (i + 1) / n);
-      const ua = uc + r * Math.cos(a), va = vs + r * Math.sin(a), ub = uc + r * Math.cos(b), vb = vs + r * Math.sin(b);
-      s.use(wall);
-      s.frontSlant(F, ua, ub, va, v1, vb, v1, w, 0.92);
-      s.use(inner);
-      s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ub, w - rev), vb, F.z(ub, w - rev), F.x(ub, w), vb, F.z(ub, w), 0.85, 0.55);
-      if (o.trim !== "none") {
-        // archivolt
-        s.use(c.trim);
-        const R = r + 0.14, pu = (t: number, q0: number) => uc + q0 * Math.cos(t), pv = (t: number, q0: number) => vs + q0 * Math.sin(t), t = w + 0.05;
-        s.quad(F.x(pu(a, r), t), pv(a, r), F.z(pu(a, r), t), F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t), F.x(pu(b, r), t), pv(b, r), F.z(pu(b, r), t));
-        s.quad(F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(a, R), w), pv(a, R), F.z(pu(a, R), w), F.x(pu(b, R), w), pv(b, R), F.z(pu(b, R), w), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t));
+  s.only(SEEN, () => {
+    s.window(F, sp, u0, u1, v0, v1, w - rev, ou, ov, 0.95, 0.75);
+    s.use(inner);
+    let vs = v1;
+    if (o.arch) {
+      // spandrels over the arch, and its curved soffit
+      const r = (u1 - u0) / 2, uc = (u0 + u1) / 2, n = 8;
+      vs = v1 - r;
+      for (let i = 0; i < n; i++) {
+        const a = Math.PI * (1 - i / n), b = Math.PI * (1 - (i + 1) / n);
+        const ua = uc + r * Math.cos(a), va = vs + r * Math.sin(a), ub = uc + r * Math.cos(b), vb = vs + r * Math.sin(b);
+        s.use(wall);
+        s.frontSlant(F, ua, ub, va, v1, vb, v1, w, 0.92);
+        s.use(inner);
+        s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ub, w - rev), vb, F.z(ub, w - rev), F.x(ub, w), vb, F.z(ub, w), 0.85, 0.55);
+        if (o.trim !== "none") {
+          // archivolt
+          s.use(c.trim);
+          const R = r + 0.14, pu = (t: number, q0: number) => uc + q0 * Math.cos(t), pv = (t: number, q0: number) => vs + q0 * Math.sin(t), t = w + 0.05;
+          s.quad(F.x(pu(a, r), t), pv(a, r), F.z(pu(a, r), t), F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t), F.x(pu(b, r), t), pv(b, r), F.z(pu(b, r), t));
+          s.quad(F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(a, R), w), pv(a, R), F.z(pu(a, R), w), F.x(pu(b, R), w), pv(b, R), F.z(pu(b, R), w), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t));
+        }
       }
-    }
-  } else s.flat(F, u0, u1, w - rev, w, v1, false, 0.55);
-  s.use(inner);
-  s.cross(F, u0, v0, vs, w - rev, w, 1, 0.65, 0.95);
-  s.cross(F, u1, v0, vs, w - rev, w, -1, 0.65, 0.95);
-  s.flat(F, u0, u1, w - rev, w, v0, true, 0.9);
+    } else s.flat(F, u0, u1, w - rev, w, v1, false, 0.55);
+    s.use(inner);
+    s.cross(F, u0, v0, vs, w - rev, w, 1, 0.65, 0.95);
+    s.cross(F, u1, v0, vs, w - rev, w, -1, 0.65, 0.95);
+    s.flat(F, u0, u1, w - rev, w, v0, true, 0.9);
+  });
   if (o.trim === "none") return;
   s.use(c.trim);
   if (o.trim === "stone") {
@@ -212,32 +218,33 @@ export const world = (F: Frame, plan: number[]): number[] => {
 
 /** Brackets under a cornice along a path of (x, z) points. */
 export function brackets(s: Sink, path: number[], y: number, h: number, d: number, width: number, gap: number): void {
-  const prof = [0, -h, d * 0.28, -h, d * 0.34, -h * 0.72, d * 0.62, -h * 0.42, d, -h * 0.16, d, 0];
+  const P = [0, -h, d * 0.3, -h * 0.95, d * 0.62, -h * 0.42, d, -h * 0.16, d, 0];
   for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     if (F.len < width * 2.2) continue;
     const n = Math.max(1, Math.round((F.len - width * 1.6) / gap));
     for (let j = 0; j <= n; j++) {
       const u = width * 0.8 + ((F.len - width * 1.6) * j) / n, a = u - width / 2, b = u + width / 2;
-      for (let p = 0; p + 3 < prof.length; p += 2) {
-        const w0 = prof[p], v0 = y + prof[p + 1], w1 = prof[p + 2], v1 = y + prof[p + 3];
-        s.quad(F.x(a, w0), v0, F.z(a, w0), F.x(a, w1), v1, F.z(a, w1), F.x(b, w1), v1, F.z(b, w1), F.x(b, w0), v0, F.z(b, w0), p === 0 ? 0.6 : 0.9);
-      }
-      for (let p = 2; p + 3 < prof.length; p += 2) {
-        const w0 = prof[p], v0 = y + prof[p + 1], w1 = prof[p + 2], v1 = y + prof[p + 3];
-        s.quad(F.x(a, 0), v0, F.z(a, 0), F.x(a, 0), v1, F.z(a, 0), F.x(a, w1), v1, F.z(a, w1), F.x(a, w0), v0, F.z(a, w0), 0.8);
-        s.quad(F.x(b, w0), v0, F.z(b, w0), F.x(b, w1), v1, F.z(b, w1), F.x(b, 0), v1, F.z(b, 0), F.x(b, 0), v0, F.z(b, 0), 0.8);
-      }
+      s.wedge(F, a, b, y - h, y, d);
+      s.only(SEEN, () => {
+        for (let p = 0; p + 3 < P.length; p += 2) s.quad(F.x(a, P[p]), y + P[p + 1], F.z(a, P[p]), F.x(a, P[p + 2]), y + P[p + 3], F.z(a, P[p + 2]), F.x(b, P[p + 2]), y + P[p + 3], F.z(b, P[p + 2]), F.x(b, P[p]), y + P[p + 1], F.z(b, P[p]), p === 0 ? 0.6 : 0.9);
+        // each cheek in two pieces that meet under the cornice at the wall
+        for (const k of [0, 4]) for (const [e, dir] of [[a, -1], [b, 1]] as const) {
+          const q = [[0, 0], [P[k], P[k + 1]], [P[k + 2], P[k + 3]], [P[k + 4], P[k + 5]]].map(([w, v]) => [F.x(e, w), y + v, F.z(e, w)]), [c0, c1, c2, c3] = dir > 0 ? q : [q[0], q[3], q[2], q[1]];
+          s.quad(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2], c3[0], c3[1], c3[2], 0.8);
+        }
+      });
     }
   }
 }
 
-export function dentils(s: Sink, path: number[], y: number, h: number, d0: number, d1: number, gap: number): void {
-  for (let i = 0; i + 3 < path.length; i += 2) {
+/** Rows of teeth; from afar without their sides. */
+export function dentils(s: Sink, path: number[], y: number, h: number, d0: number, d1: number, gap: number, fine = true): void {
+  s.only(NEAR, () => { for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     const n = Math.floor(F.len / gap);
-    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT, 0.85); }
-  }
+    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, fine ? F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT : F_FRONT | F_BOTTOM, 0.85); }
+  } });
 }
 
 const DOOR_W = 0.95, DOOR_H = 2.2;
@@ -313,7 +320,7 @@ export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, 
   for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; s.box(F, u - t / 2, u + t / 2, y, y + h, w - t / 2, w + t / 2, F_FRONT | F_LEFT | F_RIGHT | 32); }
 }
 
-const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
+export const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
 
 /** Balconies with ladders over the floors of an old apartment house. */
 export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
@@ -384,11 +391,15 @@ export function ramp(s: Sink, F: Frame, u0: number, u1: number, w0: number, w1: 
   s.quad(F.x(u0, w1), v1, F.z(u0, w1), F.x(u0, w0), v0, F.z(u0, w0), F.x(u1, w0), v0, F.z(u1, w0), F.x(u1, w1), v1, F.z(u1, w1), ao);
 }
 
-/** The lettering: three sheets of 2 x 16 names in the colour channels of one layer, told apart by whole steps in u. */
-export function signText(k: Look, F: Frame, name: number, uc: number, vm: number, tw: number, w: number): void {
-  const i = name % 32, c = Math.floor(name / 32) * 2 + (i & 1) * 0.5, cy = i >> 1;
+/**
+ * The painted face of a sign board between u0 and u1 with a name in its middle. The layer holds 2 x 16 names in each of its colour channels; which one it is
+ * stands where other walls have their wear. Texture coordinates: 0 to 1 over the letters, beyond that bare board.
+ */
+export function signText(k: Look, F: Frame, name: number, u0: number, u1: number, v0: number, v1: number, w: number): void {
+  const tw = Math.min(u1 - u0 - 0.16, (v1 - v0) * 0.85 * 8), a = (u1 - u0) / tw / 2, b = ((v1 - v0) / tw) * 4;
   k.s.layer = L.signs;
-  k.s.decal(F, uc - tw / 2, uc + tw / 2, vm - tw / 16, vm + tw / 16, w, c + 0.002, 1 - (cy + 1) / 16 + 0.002, c + 0.498, 1 - cy / 16 - 0.002);
+  k.s.wear = (name + 0.02) / 255;
+  k.s.decal(F, u0, u1, v0, v1, w, 0.5 - a, 0.5 - b, 0.5 + a, 0.5 + b);
 }
 
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
@@ -439,7 +450,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
     s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.1;
     s.box(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, ALL);
-    signText(k, F, name, uc, (v0 + v1) / 2, Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), 0.094);
+    signText(k, F, name, uc - sw / 2, uc + sw / 2, v0, v1, 0.094);
   }
   if (awning && !k.hi) {                                   // near by it is one of the items
     const col = AWNINGS[Math.floor(r(8) * AWNINGS.length)], y1 = head + 0.02, y0 = Math.max(floor + 2.35, y1 - 0.85), p = 1.15, a = o.u0 + 0.05, b = o.u1 - 0.05;

@@ -8,7 +8,8 @@ interface Hand { worker: Worker; job: number }
 interface Job { q: NewRequest; priority: () => number; done: (m: MeshData[] | null) => void; tries: number }
 type NewRequest = TileRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
 
-const STAGE: Record<TileRequest["type"], Stage> = { ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
+/** Props count their files themselves. */
+const STAGE: Record<TileRequest["type"], Stage | null> = { props: null, ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
 
 /** A few workers with a queue; the job with the lowest `priority()` goes first. */
 export class TilePool {
@@ -22,8 +23,12 @@ export class TilePool {
   private readonly back: { done: (m: MeshData[] | null) => void; meshes: MeshData[] | null }[] = [];
   private static readonly all: TilePool[] = [];
 
+  /** Megabytes per frame, as `hand` was last told: many while the loading screen is there. */
+  static room = 400;
+
   /** Once per frame: hands out what has arrived, but not more than `mb` megabytes, or `ms` milliseconds of work, so that no frame stands out. */
   static hand(mb: number, ms: number): void {
+    TilePool.room = mb;
     const t0 = performance.now();
     let bytes = 0;
     for (const p of TilePool.all)
@@ -35,7 +40,8 @@ export class TilePool {
   }
   readonly errors: string[] = [];
 
-  constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
+  /** `atOnce`: what is done isn't kept for `hand`, for things that are waited for before there are frames; the caller sees to it that no frame gets too much */
+  constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2)), private readonly atOnce = false) {
     TilePool.all.push(this);
     for (let i = 0; i < n; i++) this.hire(0);
   }
@@ -63,7 +69,8 @@ export class TilePool {
           troubles.push(error.split("\n")[0]);
           console.error(error);
         }
-        if (job) this.back.push({ done: job.done, meshes: meshes ?? null });
+        if (job && this.atOnce) job.done(meshes ?? null);
+        else if (job) this.back.push({ done: job.done, meshes: meshes ?? null });
       }
       this.pump();
     };
@@ -85,10 +92,11 @@ export class TilePool {
   }
 
   request(q: NewRequest, priority: () => number): Promise<MeshData[] | null> {
-    return track(STAGE[q.type], new Promise((done) => {
+    const stage = STAGE[q.type], job = new Promise<MeshData[] | null>((done) => {
       this.queue.push({ q, priority, done, tries: 0 });
       this.pump();
-    }));
+    });
+    return stage ? track(stage, job) : job;
   }
 
   private pump(): void {

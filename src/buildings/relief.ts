@@ -6,7 +6,7 @@
 import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE } from "./layers";
 import { AWNINGS, type Look, type Op, SIGNS, type Shop, q, ramp, shopPlan, signText, world } from "./parts";
 import { rnd } from "./palette";
-import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 type Prof = readonly number[];
@@ -27,13 +27,13 @@ export function ring(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1: 
   const n = p.length / 2;
   if (u1 - u0 < 2.2 * p[p.length - 2] || v1 - v0 < 2.2 * p[p.length - 2]) { if (fill) s.front(F, u0, u1, v0, v1, w + p[1], ao, ao); return; }
   const Q = (u: number, v: number, d: number): [number, number, number] => [F.x(u, w + d), v, F.z(u, w + d)];
-  for (let i = 0; i + 1 < n; i++) {
+  s.only(SEEN, () => { for (let i = 0; i + 1 < n; i++) {
     const a = p[i * 2], d = p[i * 2 + 1], b = p[i * 2 + 2], e = p[i * 2 + 3], o = e < d ? ao * 0.82 : ao;
     s.quad(...Q(u0 + a, v0 + a, d), ...Q(u0 + b, v0 + b, e), ...Q(u1 - b, v0 + b, e), ...Q(u1 - a, v0 + a, d), o);
     s.quad(...Q(u0 + b, v1 - b, e), ...Q(u0 + a, v1 - a, d), ...Q(u1 - a, v1 - a, d), ...Q(u1 - b, v1 - b, e), o);
     s.quad(...Q(u0 + a, v0 + a, d), ...Q(u0 + a, v1 - a, d), ...Q(u0 + b, v1 - b, e), ...Q(u0 + b, v0 + b, e), o);
     s.quad(...Q(u1 - b, v0 + b, e), ...Q(u1 - b, v1 - b, e), ...Q(u1 - a, v1 - a, d), ...Q(u1 - a, v0 + a, d), o);
-  }
+  } });
   const m = p[n * 2 - 2];
   if (fill) s.front(F, u0 + m, u1 - m, v0 + m, v1 - m, w + p[n * 2 - 1], ao, ao);
 }
@@ -44,12 +44,12 @@ export const FRAME: Prof = [0, 0, 0, 0.012, 0.006, 0.02, 0.018, 0.022, 0.026, 0.
 
 /** Turned on an axis that points out of the wall: knobs, rosettes. Profile of (radius, height), from the wall outwards. */
 export function boss(s: Sink, F: Frame, u: number, v: number, w: number, p: Prof, n: number, ao = 1): void {
-  for (let i = 0; i + 3 < p.length; i += 2)
+  s.only(SEEN, () => { for (let i = 0; i + 3 < p.length; i += 2)
     for (let j = 0; j < n; j++) {
       const a = (j / n) * Math.PI * 2, b = ((j + 1) / n) * Math.PI * 2;
       const Q = (t: number, r: number, d: number): [number, number, number] => [F.x(u + Math.cos(t) * r, w + d), v + Math.sin(t) * r, F.z(u + Math.cos(t) * r, w + d)];
       s.quad(...Q(b, p[i], p[i + 1]), ...Q(a, p[i], p[i + 1]), ...Q(a, p[i + 2], p[i + 3]), ...Q(b, p[i + 2], p[i + 3]), ao);
-    }
+    } });
 }
 const KNOB: Prof = [0.032, 0, 0.032, 0.006, 0.012, 0.01, 0.011, 0.03, 0.024, 0.036, 0.03, 0.048, 0.027, 0.06, 0.014, 0.067, 0, 0.068];
 const ROSETTE: Prof = [0.05, 0, 0.05, 0.012, 0.04, 0.018, 0.032, 0.01, 0.024, 0.01, 0.018, 0.018, 0.008, 0.024, 0, 0.025];
@@ -77,12 +77,13 @@ export function crownOver(s: Sink, F: Frame, a: number, b: number, v: number, w:
 function console_(s: Sink, F: Frame, u: number, v: number, wd: number, h: number, w: number, d: number): void {
   const P: Prof = [0, -h, d * 0.16, -h * 0.97, d * 0.24, -h * 0.85, d * 0.2, -h * 0.68, d * 0.3, -h * 0.5, d * 0.62, -h * 0.34, d * 0.9, -h * 0.26, d, -h * 0.12, d, 0];
   const a = u - wd / 2, b = u + wd / 2;
-  for (let i = 0; i + 3 < P.length; i += 2) {
+  s.wedge(F, a, b, v - h, v, d, d < 0.08 ? SHADE_NEAR : SHADE, w);
+  s.only(SEEN, () => { for (let i = 0; i + 3 < P.length; i += 2) {
     const d0 = w + P[i], v0 = v + P[i + 1], d1 = w + P[i + 2], v1 = v + P[i + 3];
     s.quad(F.x(a, d0), v0, F.z(a, d0), F.x(a, d1), v1, F.z(a, d1), F.x(b, d1), v1, F.z(b, d1), F.x(b, d0), v0, F.z(b, d0), i === 0 ? 0.55 : 0.92);
     s.quad(F.x(a, w), v0, F.z(a, w), F.x(a, w), v1, F.z(a, w), F.x(a, d1), v1, F.z(a, d1), F.x(a, d0), v0, F.z(a, d0), 0.8);
     s.quad(F.x(b, d0), v0, F.z(b, d0), F.x(b, d1), v1, F.z(b, d1), F.x(b, w), v1, F.z(b, w), F.x(b, w), v0, F.z(b, w), 0.8);
-  }
+  } });
 }
 
 /** Triangular pediment with a raking crown and a panelled field. */
@@ -116,58 +117,60 @@ export function windowF(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinS
   const hung = o.kind === SASH.hung || o.kind === SASH.hung2 || o.kind === SASH.hungMulti, sm = sashMat(k), H = v1 - v0, r = o.arch ? (u1 - u0) / 2 : 0, vs = v1 - r;
   const g = w - rev, up = g, lowF = hung ? g - 0.036 : g, split = v0 + T[4] * H, f = Math.min(T[5], (u1 - u0) * 0.09), mw = T[6];
   const bare: WinSpec = { ...sp, kind: sp.kind | BARE };
-  // ---- glass, one pane per sash
-  const two = T[4] > 0 && T[4] < 1, deep = lowF - 0.016;
-  if (two) { s.window(F, bare, u0, u1, v0, split, deep, ou, ov, 0.95, 0.85); s.window(F, bare, u0, u1, split, v1, up - 0.016, ou, ov, 0.9, 0.7); }
-  else s.window(F, bare, u0, u1, v0, v1, up - 0.016, ou, ov, 0.95, 0.7);
-  // ---- sashes
-  if (o.kind !== SASH.curtain) {
-    s.use(sm);
-    if (two) {
-      const mr = hung ? 0.034 : f * 0.8;
-      sash(s, F, u0, u1, v0, split + mr / 2, lowF, deep, f, hung ? 0.085 : f, mr, T[2], T[3], mw, 0.88);
-      sash(s, F, u0, u1, split - mr / 2, v1, up, up - 0.016, f, mr, f, T[0], T[1], mw, 0.92);
-      if (hung) {
-        // the lock on the meeting rail, and lifts
-        s.use(BRASS); const um = (u0 + u1) / 2;
-        s.box(F, um - 0.025, um + 0.025, split + mr / 2, split + mr / 2 + 0.012, lowF - 0.01, up + 0.004, ALL);
-      }
-    } else sash(s, F, u0, u1, v0, v1, up, up - 0.016, f, f, f, T[4] === 0 ? T[0] : T[2], T[4] === 0 ? T[1] : T[3], mw, 0.92);
-  }
-  // ---- reveals; a stop holds the sash
-  s.use(inner);
-  const back = hung ? deep : up - 0.016;
-  if (o.arch) {
-    const uc = (u0 + u1) / 2, n = 12;
-    for (let i = 0; i < n; i++) {
-      const a = Math.PI * (1 - i / n), b = Math.PI * (1 - (i + 1) / n), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
-      const Q = (e: number, h: number, R: number, d: number): [number, number, number] => [F.x(uc + R * e, d), vs + R * h, F.z(uc + R * e, d)];
-      s.use(wall);
-      s.frontSlant(F, uc + r * ca, uc + r * cb, vs + r * sa, v1, vs + r * sb, v1, w, 0.92);
-      s.use(inner);
-      s.quad(...Q(ca, sa, r, w), ...Q(ca, sa, r, back), ...Q(cb, sb, r, back), ...Q(cb, sb, r, w), 0.85, 0.55);
+  const two = T[4] > 0 && T[4] < 1, deep = lowF - 0.016, back = hung ? deep : up - 0.016;
+  // For the sun there's a plate behind it all (strip), and the edge of the wall.
+  s.only(SEEN, () => {
+    // ---- glass, one pane per sash
+    if (two) { s.window(F, bare, u0, u1, v0, split, deep, ou, ov, 0.95, 0.85); s.window(F, bare, u0, u1, split, v1, up - 0.016, ou, ov, 0.9, 0.7); }
+    else s.window(F, bare, u0, u1, v0, v1, up - 0.016, ou, ov, 0.95, 0.7);
+    // ---- sashes
+    if (o.kind !== SASH.curtain) {
       s.use(sm);
-      s.quad(...Q(ca, sa, r - f, up), ...Q(ca, sa, r, up), ...Q(cb, sb, r, up), ...Q(cb, sb, r - f, up), 0.85);
-      s.quad(...Q(ca, sa, r - f, back), ...Q(ca, sa, r - f, up), ...Q(cb, sb, r - f, up), ...Q(cb, sb, r - f, back), 0.7);
-      if (o.trim !== "none") {
-        s.use(c.trim);
-        const rims: [number, number][] = [[r, 0.03], [r + m * 0.2, 0.034], [r + m * 0.75, 0.034], [r + m * 0.8, 0.055], [r + m, 0.055], [r + m, 0]];
-        for (let j = 0; j + 1 < rims.length; j++) s.quad(...Q(ca, sa, rims[j][0], w + rims[j][1]), ...Q(ca, sa, rims[j + 1][0], w + rims[j + 1][1]), ...Q(cb, sb, rims[j + 1][0], w + rims[j + 1][1]), ...Q(cb, sb, rims[j][0], w + rims[j][1]), 0.95);
-      }
+      if (two) {
+        const mr = hung ? 0.034 : f * 0.8;
+        sash(s, F, u0, u1, v0, split + mr / 2, lowF, deep, f, hung ? 0.085 : f, mr, T[2], T[3], mw, 0.88);
+        sash(s, F, u0, u1, split - mr / 2, v1, up, up - 0.016, f, mr, f, T[0], T[1], mw, 0.92);
+        if (hung) {
+          // the lock on the meeting rail, and lifts
+          s.use(BRASS); const um = (u0 + u1) / 2;
+          s.box(F, um - 0.025, um + 0.025, split + mr / 2, split + mr / 2 + 0.012, lowF - 0.01, up + 0.004, ALL);
+        }
+      } else sash(s, F, u0, u1, v0, v1, up, up - 0.016, f, f, f, T[4] === 0 ? T[0] : T[2], T[4] === 0 ? T[1] : T[3], mw, 0.92);
     }
-    if (o.trim === "vic") { s.use(c.accent); s.bevel(F, uc - 0.05, uc + 0.05, v1 - 0.02, v1 + m + 0.07, w, w + 0.09, 0.01, ALL); }
-  } else s.flat(F, u0, u1, back, w, v1, false, 0.5);
-  s.use(inner);
-  s.cross(F, u0, v0, vs, back, w, 1, 0.55, 0.95);
-  s.cross(F, u1, v0, vs, back, w, -1, 0.55, 0.95);
-  if (hung) { s.bevel(F, u0, u0 + 0.014, v0, vs, back, g + 0.014, 0.003, F_FRONT | F_RIGHT, 0.8); s.bevel(F, u1 - 0.014, u1, v0, vs, back, g + 0.014, 0.003, F_FRONT | F_LEFT, 0.8); if (!o.arch) s.bevel(F, u0, u1, v1 - 0.014, v1, back, g + 0.014, 0.003, F_FRONT | F_BOTTOM, 0.7); }
+    // ---- reveals; a stop holds the sash
+    s.use(inner);
+    if (o.arch) {
+      const uc = (u0 + u1) / 2, n = 12;
+      for (let i = 0; i < n; i++) {
+        const a = Math.PI * (1 - i / n), b = Math.PI * (1 - (i + 1) / n), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+        const Q = (e: number, h: number, R: number, d: number): [number, number, number] => [F.x(uc + R * e, d), vs + R * h, F.z(uc + R * e, d)];
+        s.use(wall);
+        s.frontSlant(F, uc + r * ca, uc + r * cb, vs + r * sa, v1, vs + r * sb, v1, w, 0.92);
+        s.use(inner);
+        s.quad(...Q(ca, sa, r, w), ...Q(ca, sa, r, back), ...Q(cb, sb, r, back), ...Q(cb, sb, r, w), 0.85, 0.55);
+        s.use(sm);
+        s.quad(...Q(ca, sa, r - f, up), ...Q(ca, sa, r, up), ...Q(cb, sb, r, up), ...Q(cb, sb, r - f, up), 0.85);
+        s.quad(...Q(ca, sa, r - f, back), ...Q(ca, sa, r - f, up), ...Q(cb, sb, r - f, up), ...Q(cb, sb, r - f, back), 0.7);
+        if (o.trim !== "none") {
+          s.use(c.trim);
+          const rims: [number, number][] = [[r, 0.03], [r + m * 0.2, 0.034], [r + m * 0.75, 0.034], [r + m * 0.8, 0.055], [r + m, 0.055], [r + m, 0]];
+          for (let j = 0; j + 1 < rims.length; j++) s.quad(...Q(ca, sa, rims[j][0], w + rims[j][1]), ...Q(ca, sa, rims[j + 1][0], w + rims[j + 1][1]), ...Q(cb, sb, rims[j + 1][0], w + rims[j + 1][1]), ...Q(cb, sb, rims[j][0], w + rims[j][1]), 0.95);
+        }
+      }
+      if (o.trim === "vic") { s.use(c.accent); s.bevel(F, uc - 0.05, uc + 0.05, v1 - 0.02, v1 + m + 0.07, w, w + 0.09, 0.01, ALL); }
+    } else s.flat(F, u0, u1, back, w, v1, false, 0.5);
+    s.use(inner);
+    s.cross(F, u0, v0, vs, back, w, 1, 0.55, 0.95);
+    s.cross(F, u1, v0, vs, back, w, -1, 0.55, 0.95);
+    if (hung) { s.bevel(F, u0, u0 + 0.014, v0, vs, back, g + 0.014, 0.003, F_FRONT | F_RIGHT, 0.8); s.bevel(F, u1 - 0.014, u1, v0, vs, back, g + 0.014, 0.003, F_FRONT | F_LEFT, 0.8); if (!o.arch) s.bevel(F, u0, u1, v1 - 0.014, v1, back, g + 0.014, 0.003, F_FRONT | F_BOTTOM, 0.7); }
+  });
   // the sill slopes out, so that the rain runs off
   const horn = wood ? m + 0.03 : o.trim === "stone" ? 0.1 : 0.0, out = o.trim === "none" ? 0.012 : 0.085, th = wood ? 0.045 : 0.1;
   const slope = (a: number, b: number, d0: number, d1: number, y0: number, y1: number, e: number) => s.quad(F.x(a, d1), y1, F.z(a, d1), F.x(a, d0), y0, F.z(a, d0), F.x(b, d0), y0, F.z(b, d0), F.x(b, d1), y1, F.z(b, d1), 1, e);
-  slope(u0, u1, back, w, v0 + 0.004, v0 - 0.012, 0.7);
+  s.only(SEEN, () => slope(u0, u1, back, w, v0 + 0.004, v0 - 0.012, 0.7));
   if (o.trim === "none") { s.bevel(F, u0, u1, v0 - 0.045, v0 - 0.012, w, w + out, 0.004, ALL, 0.95); return; }
   s.use(c.trim);
-  slope(u0 - horn, u1 + horn, w, w + out - 0.006, v0 - 0.012, v0 - 0.026, 1);
+  s.only(SEEN, () => slope(u0 - horn, u1 + horn, w, w + out - 0.006, v0 - 0.012, v0 - 0.026, 1));
   s.bevel(F, u0 - horn, u1 + horn, v0 - 0.026 - th, v0 - 0.024, w, w + out, 0.006, F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT, 0.97);
   if (o.trim === "stone") {
     if (!o.arch) {
@@ -538,6 +541,8 @@ export function bracketsF(k: Look, path: number[], y: number, h: number, d: numb
     for (const u of us) {
       const a = u - width / 2, b = u + width / 2;
       s.use(c.trim);
+      s.wedge(F, a, b, y - h, y, d);
+      s.only(SEEN, () => {
       for (let p = 0; p + 3 < P.length; p += 2) {
         const d0 = P[p] * d, v0 = y + P[p + 1] * h, d1 = P[p + 2] * d, v1 = y + P[p + 3] * h, o = p === 0 ? 0.6 : 0.92;
         s.quad(F.x(a, d0), v0, F.z(a, d0), F.x(a, d1), v1, F.z(a, d1), F.x(b, d1), v1, F.z(b, d1), F.x(b, d0), v0, F.z(b, d0), o);
@@ -553,6 +558,7 @@ export function bracketsF(k: Look, path: number[], y: number, h: number, d: numb
         s.lathe(F.x(u, d * 0.13), F.z(u, d * 0.13), y - h - 0.075, [0, 0, 0.016, 0.01, 0.024, 0.03, 0.014, 0.048, 0.022, 0.056, 0.022, 0.075], 8, 0.9);
         s.bevel(F, a - 0.012, b + 0.012, y - 0.03, y, 0, d + 0.012, 0.004, ALL & ~F_TOP, 0.85);
       }
+      });
     }
   }
 }
@@ -616,9 +622,9 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
   const sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
-  const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou) => {
+  const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou, deep = 0.14, turn = 0) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
-    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(at), trim: frame, sash: sash_ };
+    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(at), trim: frame, sash: sash_, turn, deep };
     s.window(G, sp, a, b, v0, v1, d, ou - sp.cw / 2, floor, 0.95, 0.75);
   };
   const glass = (a: number, b: number) => {
@@ -659,9 +665,12 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     const la = Math.max(o.u0 + 0.5, a - sp), lb = Math.min(o.u1 - 0.5, b + sp);
     glass(o.u0, la);
     glass(lb, o.u1);
+    // where the riser turns into the recess
+    s.use(sort === 0 ? fm : bulk);
+    for (const [p, e] of [[la - 0.03, la + 0.014], [lb - 0.014, lb + 0.03]]) s.bevel(F, p, e, floor, floor + bh - 0.04, -rev - 0.03, -rev + 0.044, 0.004, SIDES, 0.85);
     // splayed sides: glass over the same riser
     for (const [G, ou] of [[F.sub(la, -rev + 0.02, a, back), la], [F.sub(b, back, lb, -rev + 0.02), lb]] as const) {
-      pane(G, 0, G.len, floor + bh, head, 0, G.len / 2, G.len, ou === la ? (la + a) / 2 : (lb + b) / 2);
+      pane(G, 0, G.len, floor + bh, head, 0, G.len / 2, G.len, ou === la ? (la + a) / 2 : (lb + b) / 2, rev + (D - 0.02) / 2, ou === la ? Math.atan2(D + 0.02, a - la) : -Math.atan2(D + 0.02, lb - b));
       s.use(bulk); s.front(G, 0, G.len, floor, floor + bh, 0.01, 0.6, 0.8);
       s.use(fm); s.bevel(G, 0, G.len, floor + bh - 0.045, floor + bh + 0.02, 0, 0.04, 0.006, F_FRONT | F_TOP | F_BOTTOM, 0.85);
       s.bevel(G, 0, 0.05, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, G.len - 0.05, G.len, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, 0, G.len, head - 0.05, head, 0, 0.04, 0.005, F_FRONT | F_BOTTOM, 0.7);
@@ -669,12 +678,13 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     // door: a glass leaf in its frame with a pull and a transom above
     const u0 = dc - dw / 2, u1 = dc + dw / 2, dh = 2.15, g = back + 0.03, st = alu ? 0.055 : 0.1;
     s.use(fm);
-    s.front(F, a, b, v, head, back, 0.55, 0.45);
-    pane(F, u0 + st, u1 - st, v + (alu ? 0.12 : 0.28), v + dh - st, g, dc, dw);
+    s.front(F, a, u0, v, head, back, 0.55, 0.45); s.front(F, u1, b, v, head, back, 0.55, 0.45);
+    if (head - v - dh <= 0.3) s.front(F, u0, u1, v + dh, head, back, 0.55, 0.45);
+    pane(F, u0 + st, u1 - st, v + (alu ? 0.12 : 0.28), v + dh - st, g, dc, dw, dc, -g);
     s.use(fm);
     s.bevel(F, u0, u0 + st, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8); s.bevel(F, u1 - st, u1, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8);
     s.bevel(F, u0 + st, u1 - st, v, v + (alu ? 0.12 : 0.28), back, g + 0.03, 0.005, F_FRONT | F_TOP, 0.75); s.bevel(F, u0 + st, u1 - st, v + dh - st, v + dh, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.75);
-    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); }
+    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw, dc, -g); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); }
     s.use(r(11) < 0.5 ? STEEL : BRASS);
     const hx = r(12) < 0.5 ? u0 + st + 0.06 : u1 - st - 0.06;
     s.shaft(F.x(hx, g + 0.075), F.z(hx, g + 0.075), 0.012, 0.012, v + 0.8, v + 1.25, 10, true);
@@ -689,7 +699,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
     s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });
     s.bevel(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, 0.006, ALL);
-    signText(k, F, name, uc, (v0 + v1) / 2, Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), 0.092);
+    signText(k, F, name, uc - sw / 2 + 0.006, uc + sw / 2 - 0.006, v0 + 0.006, v1 - 0.006, 0.0905);
     if (r(13) < 0.6) { s.use(r(14) < 0.4 ? { layer: L.trim, r: 196, g: 152, b: 62, wear: 0.1 } : fm); ring(s, F, uc - sw / 2, uc + sw / 2, v0, v1, 0.09, [0, 0, 0, 0.014, 0.01, 0.022, 0.03, 0.012, 0.036, 0], false); }
     if (r(15) < 0.55) {
       // goosenecks
@@ -711,6 +721,17 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
 export function stoopKind(seed: number, vic: boolean): RailKind {
   const a = rnd(seed, 1401);
   return vic ? (a < 0.38 ? "turned" : a < 0.5 ? "square" : a < 0.74 ? "wall" : "iron") : a < 0.12 ? "square" : a < 0.55 ? "wall" : "iron";
+}
+
+/** What a recess looks like from inside the house: plastered walls and a ceiling around it, for whoever looks through the windows of a shop. */
+export function shell(k: Look, F: Frame, u0: number, u1: number, D: number, v0: number, v1: number): void {
+  const { s } = k, a = u0 - 0.1, b = u1 + 0.1, w = -D - 0.12, top = v1 + 0.1;
+  s.use({ layer: L.stucco, r: 214, g: 208, b: 196, wear: 0.05 });
+  s.cross(F, a, v0, top, w, -0.05, -1, 0.35, 0.5);
+  s.cross(F, b, v0, top, w, -0.05, 1, 0.35, 0.5);
+  const G = F.sub(b, w, a, w);
+  s.front(G, 0, G.len, v0, top, 0, 0.35, 0.5);
+  s.flat(F, a, b, w, -0.05, top, true, 0.5);
 }
 
 /** Panelled lining of a recess between u0 and u1 of a frame: dado, rail, tall panels. */

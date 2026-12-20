@@ -1,5 +1,6 @@
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -21,6 +22,9 @@ const DIR = "assets/facades/";
 /** Meshes that are coming or going (houses.ts): 0 to 1 is the share of the pixels a new one gets already, -1 to 0 the same less one for the old one. */
 export const nearFade = new WeakMap<AbstractMesh, number>();
 
+/** Meshes with the panes of shops that show the room behind them, at the depth where it is. */
+export const roomSeen = new WeakSet<AbstractMesh>();
+
 /** The facades' texture arrays (core/textures.ts); `left`: how many layers are still to come. */
 class LayerArray extends LayerTexture {
   left: number;
@@ -37,12 +41,14 @@ class Defines {
   SFFACADE = false;
   FAC_GLASS = false;
   FAC_FADE = false;
+  FAC_ROOM = false;
+  FAC_PANE = false;
 }
 
 export class FacadePlugin extends MaterialPluginBase {
-  readonly albedo: LayerArray;
-  readonly detail: LayerArray;
-  readonly rooms: LayerArray;
+  readonly albedo!: LayerArray;
+  readonly detail!: LayerArray;
+  readonly rooms!: LayerArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
   private skylineLeft = true;
@@ -50,8 +56,9 @@ export class FacadePlugin extends MaterialPluginBase {
   glow = 1;
   private readonly t0 = performance.now();
 
-  constructor(m: PBRMaterial, scene: Scene, private readonly env: Env, private readonly sky: Sky) {
+  constructor(m: PBRMaterial, scene: Scene, private readonly env: Env, private readonly sky: Sky, private readonly walls: FacadePlugin | null = null) {
     super(m, "SfFacade", 200, new Defines() as unknown as Record<string, boolean>);
+    if (walls) { this._enable(true); return; }
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
@@ -60,6 +67,7 @@ export class FacadePlugin extends MaterialPluginBase {
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
+    if (this.walls) return this.walls.loaded;
     return this.albedo.left + this.detail.left + this.rooms.left === 0 && !this.skylineLeft;
   }
   override getClassName() {
@@ -69,7 +77,9 @@ export class FacadePlugin extends MaterialPluginBase {
     const f = d as unknown as Defines;
     f.SFFACADE = true;
     f.FAC_GLASS = mesh.isVerticesDataPresent("fwin");
-    f.FAC_FADE = nearFade.has(mesh);
+    f.FAC_FADE = nearFade.has(mesh) && !this.walls;
+    f.FAC_ROOM = roomSeen.has(mesh);
+    f.FAC_PANE = !!this.walls;
   }
   override isReadyForSubMesh() {
     return this.loaded && this.sky.noise.isReady();
@@ -94,19 +104,20 @@ export class FacadePlugin extends MaterialPluginBase {
     };
   }
   override bindForSubMesh(u: UniformBuffer, _scene: Scene, _engine: AbstractEngine, sub: SubMesh) {
-    const { env, sky } = this, d = sky.lightDir, c = sky.lightColor;
-    u.updateFloat4("fClock", env.hours, env.night, this.glow, (performance.now() - this.t0) / 1000);
+    const { env, sky } = this, d = sky.lightDir, c = sky.lightColor, own = this.walls ?? this, fade = nearFade.get(sub.getMesh()) ?? 1;
+    u.updateFloat4("fClock", env.hours, env.night, own.glow, (performance.now() - own.t0) / 1000);
     u.updateFloat4("fSunDir", d.x, d.y, d.z, sky.ambientLuminance);
-    u.updateFloat4("fSunCol", c.r / Math.PI, c.g / Math.PI, c.b / Math.PI, this.skyline ? 1 : 0);
-    u.updateFloat("fFade", nearFade.get(sub.getMesh()) ?? 1);
-    u.setTexture("fAlb", this.albedo);
-    u.setTexture("fNrm", this.detail);
-    u.setTexture("fRooms", this.rooms);
+    u.updateFloat4("fSunCol", c.r / Math.PI, c.g / Math.PI, c.b / Math.PI, own.skyline ? 1 : 0);
+    u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
+    u.setTexture("fAlb", own.albedo);
+    u.setTexture("fNrm", own.detail);
+    u.setTexture("fRooms", own.rooms);
     u.setTexture("fNoise", sky.noise);
-    if (sub.getMesh().isVerticesDataPresent("fwin")) u.setTexture("fSky", this.skyline ?? env.blackTexture);
+    if (sub.getMesh().isVerticesDataPresent("fwin")) u.setTexture("fSky", own.skyline ?? env.blackTexture);
     bindCityLight(u, env);
   }
   override dispose() {
+    if (this.walls) return;
     this.albedo.dispose();
     this.detail.dispose();
     this.rooms.dispose();
@@ -131,7 +142,8 @@ export class FacadePlugin extends MaterialPluginBase {
           #endif`,
       };
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `${CITY_LIGHT_GLSL}\n${FACADE_GLSL}`,
+      // without uniform buffers (Chrome on a Mac) Babylon gives this matrix to the vertices alone
+      CUSTOM_FRAGMENT_DEFINITIONS: `${this._material.getScene().getEngine().supportsUniformBuffers ? "" : "#ifdef FAC_ROOM\nuniform mat4 viewProjection;\n#endif"}\n${CITY_LIGHT_GLSL}\n${FACADE_GLSL}`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
         #ifdef FAC_FADE
         // another pattern in every frame: the averaging of frames makes a dissolve of it
@@ -150,11 +162,13 @@ export class FacadePlugin extends MaterialPluginBase {
         #ifdef REFLECTION
         finalIrradiance *= f_vis;
         finalRadianceScaled *= mix(f_vis, 1.0, f_glass);
-        #ifdef FAC_GLASS
+        #if defined(FAC_GLASS) && !defined(FAC_ROOM)
         if (f_glass > 0.02) {
           vec4 f_cy = mirrorCity(vPositionW, normalize(vNormalW), reflect(-viewDirectionW, normalW), reflectionOut.environmentIrradiance, distance(vEyePosition.xyz, vPositionW));
           finalRadianceScaled = mix(finalRadianceScaled, finalRadianceScaled * f_cy.a + f_cy.rgb * colorSpecularEnvironmentReflectance, f_glass);
         }
+        #endif
+        #ifdef FAC_GLASS
         // sun that falls into the room, where no tree or house keeps it from the window
         f_emit += f_sunIn * clamp(aggShadow * numLights - (numLights - 1.0), 0.0, 1.0);
         f_emit *= 1.0 - clamp(colorSpecularEnvironmentReflectance.g, 0.0, 0.95) * f_glass;
@@ -166,16 +180,34 @@ export class FacadePlugin extends MaterialPluginBase {
         #endif
         finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * mix(1.0, f_ao, 0.6);
         finalEmissive += f_emit;`,
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: /* glsl */ `
+        #ifdef FAC_PANE
+        // over the room: what the glass mirrors and its dirt are added, their share of the room behind is taken away
+        finalColor = vec4(finalColor.rgb, clamp(colorSpecularEnvironmentReflectance.g + f_alb.g * 4.0, 0.0, 1.0)) * fFade;
+        #endif
+        #ifdef FAC_ROOM
+        finalColor.a = 0.7;
+        #endif`,
+      CUSTOM_FRAGMENT_MAIN_END: /* glsl */ `
+        #ifdef FAC_ROOM
+        // things in the shop stand between the glass and this
+        vec4 f_clip = viewProjection * vec4(f_hit, 1.0);
+        gl_FragDepth = ${this._material.getScene().getEngine().isNDCHalfZRange ? "f_clip.z / f_clip.w" : "f_clip.z / f_clip.w * 0.5 + 0.5"};
+        #endif`,
     };
   }
 }
 
-/** One material for every building mesh; meshes with a \`fwin\` attribute get the window shader. */
-export function createFacadeMaterial(scene: Scene, env: Env, sky: Sky): PBRMaterial & { facade: FacadePlugin } {
-  const m = new PBRMaterial("facade", scene) as PBRMaterial & { facade: FacadePlugin };
-  m.metallic = 0;
-  m.roughness = 1;
-  m.maxSimultaneousLights = 4;
+export type FacadeMaterial = PBRMaterial & { facade: FacadePlugin; panes: PBRMaterial };
+
+/** `panes` is glass alone, to lay over what is behind it. One material for every building mesh; meshes with a \`fwin\` attribute get the window shader. */
+export function createFacadeMaterial(scene: Scene, env: Env, sky: Sky): FacadeMaterial {
+  const make = (name: string) => { const m = new PBRMaterial(name, scene); m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; return m; };
+  const m = make("facade") as FacadeMaterial, p = (m.panes = make("facade panes"));
   m.facade = new FacadePlugin(m, scene, env, sky);
+  p.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  p.alphaMode = Constants.ALPHA_PREMULTIPLIED_PORTERDUFF;
+  p.useRadianceOverAlpha = p.useSpecularOverAlpha = false;
+  new FacadePlugin(p, scene, env, sky, m.facade);
   return m;
 }
