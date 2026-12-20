@@ -17,6 +17,7 @@ import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
 import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
+import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
@@ -211,6 +212,9 @@ async function start() {
   if (!picture) post.warm = 5;
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
   const drive = new Drive(camera, heights, traffic, props);
+  // the player on foot: with girl=1 in the address
+  const player = !/[?&]girl\b/.test(location.search) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
+  if (player) part(rest, "player", streets.then(() => player.load()));
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -234,6 +238,10 @@ async function start() {
     if (p.has("marine")) { env.tide = false; env.marine = n("marine", 0); }
     if (p.has("wet")) { env.weather = false; env.wetness = n("wet", 0); }
     env.paused = p.has("t") || p.has("pause");
+    // walk: with the player, seen from behind; her=x,z,degrees: she stands there
+    if (player && p.has("her")) { const [a, b, d] = p.get("her")!.split(",").map(Number); player.stand(a, b, ((d || 0) * Math.PI) / 180); }
+    else if (p.has("walk")) player?.stand(x, z, camera.yaw);
+    player?.toggle(p.has("walk"));
     if (p.has("drive")) drives(true);
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
@@ -300,10 +308,10 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player };
 
   addEventListener("keydown", (e) => {
-    if (e.code === "KeyG") camera.walking = !camera.walking;
+    if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
     if (e.code === "KeyP") env.paused = !env.paused;
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
@@ -320,15 +328,17 @@ async function start() {
     pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
-    if (!drive.on) camera.step(dt);
+    if (!drive.on && !player?.on) camera.step(dt);
     drive.step(dt);
+    player?.step(dt);
     const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
     sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
     // whoever walks or stands on the road is somebody the cars stop for; a camera that flies over it isn't
     const people = traffic.sim?.walkers;
     if (people) {
       people.length = 0;
-      if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
+      if (player?.person) people.push(player.person);
+      else if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
     }
     was.copyFrom(p);
     TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);

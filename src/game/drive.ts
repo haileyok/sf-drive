@@ -12,6 +12,8 @@ export class Drive {
   on = false;
   /** 0 = behind the car, near; 1 = behind, far; 2 = on the bonnet */
   view = 0;
+  /** what happens before one gets in or out: is given the getting in or out itself */
+  enter: ((go: () => void) => void) | null = null;
   private readonly guest: Guest;
   private readonly solid: Box[] = [];
   private sx = 1e9; private sz = 1e9;
@@ -30,7 +32,7 @@ export class Drive {
     this.guest = { body: 0, paint: 0x6e0d10, m: new Float32Array(16), spin: this.car.spin, steer: 0, lift: this.car.wheels, brake: false, reverse: false };
     addEventListener("keydown", (e) => {
       if (e.repeat) return;
-      if (e.code === "KeyF") this.toggle();
+      if (e.code === "KeyF") { if (this.enter) this.enter(() => this.toggle()); else this.toggle(); }
       if (e.code === "KeyC" && this.on) this.view = (this.view + 1) % 3;
       if (this.on && (e.code === "Space" || e.code.startsWith("Arrow"))) e.preventDefault();
     });
