@@ -344,7 +344,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           const u0 = p + j * sw + (j ? 0.2 : 0), u1 = p + (j + 1) * sw - (j < m - 1 ? 0.2 : 0), g0 = f.gnd(u0), g1 = f.gnd(u1), t = f0 - 0.25;
           if (t - Math.max(g0, g1) < 2.5) continue;
           const inner = within(b, F, u0, u1);
-          if (inner) { if (inner > 1) ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
+          // no piers either: they would stand in the room
+          if (inner) { if (inner > 1) ops.push({ u0: u0 - (j ? 0.2 : 0), u1: u1 + (j < m - 1 ? 0.2 : 0), v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
           shopFront(k, F, { u0, u1, g0, g1, top: t, key: f.key + i * 13 + j, sign: true }, baseM, c.accent);
           ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         }
