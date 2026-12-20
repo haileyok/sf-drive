@@ -1,0 +1,796 @@
+"""Puts one car together: skin, lamps, wheels, cabin, small parts. Runs in the pipeline's Python and writes <out>.npz for car_blend.py.
+python build.py <body> <out.npz> [--seed n] [--rim name] [--color hex]"""
+import argparse, json, sys, zlib
+from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import numpy as np
+from shapely.geometry import LineString, Polygon, Point
+import bodies, outline, panels, parts, skin, surf, tex
+from outline import flat, sd
+from panels import Piece, compact, rolled, simplify
+from parts import iso, lathe, move, quad, rbox, rot, soft, sweep, weld
+from surf import smax, smin, step, split
+from model import Model
+
+PAINT, PARTS, GLASS, CLEAR, RED, HEAD, TAIL = "paint", "parts", "car_glass", "lamp_clear", "lamp_red", "head_light", "tail_light"
+
+
+class Car(Model):
+    tex = tex
+
+    def __init__(self, name, look):
+        self.name, self.look, self.s = name, look, bodies.BODIES[name]
+        self.rng = np.random.default_rng(look.get("seed", 0))
+        self.out = []
+
+    # ---- skin ---------------------------------------------------------------------------------------------------
+    def skin(self, h=.010, err=.0006):
+        name = self.name
+        self.b, self.regs, L, self.holes = skin.skin(name, h, side="L")
+        _, _, R, _ = skin.skin(name, h, side="R")
+        m = np.array([-1, 1, 1])
+        self.raw = {(p.name, p.fin): p for p in L}
+        Rd = {(p.name, p.fin): p for p in R}
+        jobs = []
+        for k, p in self.raw.items():
+            q = Rd.get(k)
+            mid = np.abs(p.v[:, 0]) < 1e-6
+            if mid.any() and q is not None:  # one piece across the middle
+                v = np.concatenate([p.v, q.v * m])
+                f = np.concatenate([p.f, q.f[:, ::-1] + len(p.v)])
+                n = np.concatenate([p.n, q.n * m])
+                _, i, inv = np.unique(np.round(v, 5), axis=0, return_index=True, return_inverse=True)
+                jobs.append((k, "M", v[i], inv.ravel()[f], n[i]))
+            else:
+                jobs.append((k, "L", p.v, p.f, p.n))
+                if q is not None:
+                    jobs.append((k, "R", q.v * m, q.f[:, ::-1], q.n * m))
+        hang = {}
+        for (pn, fin), side, v, f, n in jobs:
+            if fin in ("cover", "cover_red"):
+                e = .0006
+            v, f, n = simplify(v, f, n, *((err, 0, .05) if fin == "paint" else (.0008, 0, .015) if fin == "trim" else (.0007, 0, .03)))
+            if pn in ("door_f", "door_r", "hood", "tailgate", "fender", "bumper_f", "bumper_r", "flap", "lamp_f", "lamp_r"):  # panels never sit quite right
+                if (pn, side) not in hang:
+                    a = self.rng.normal(0, 1, 6) * np.array([.05, .05, .05, .0005, .0005, .0005]) * self.look.get("fit", 1)
+                    hang[pn, side] = (a, v.mean(0))
+                a, c = hang[pn, side]
+                for i, ax in enumerate("xyz"):
+                    v = rot(v, ax, a[i], c)
+                    n = rot(n, ax, a[i])
+                v = v + a[3:]
+            self.finish(f"{pn}.{side}", fin, v, f, n)
+
+    def paint_col(self, v, n):
+        """darker and browner low down and behind the wheels"""
+        s = self.s
+        z = v[:, 2]
+        low = np.clip(1 - (z - .16) / .38, 0, 1) ** 1.6
+        for y in (s["axle_f"], s["axle_r"]):
+            d = np.hypot(v[:, 1] - y, z - s["wheel_r"])
+            low = np.maximum(low, .8 * np.clip(1 - (d - s["arch_r"]) / .16, 0, 1) ** 2)
+        k = (low * self.look.get("dirt", .5))[:, None]
+        return 1 - k * np.array([.34, .42, .52])
+
+    def finish(self, tag, fin, v, f, n):
+        d = skin.DEPTH.get(fin, 0)
+        p0 = v - n * d
+        p0, f, n = panels.flat_odd(p0, f, n) if fin == "paint" and False else (p0, f, n)
+        if fin == "glass":
+            self.add(tag, GLASS, p0, f, n, np.zeros((len(v), 2)) + .5)
+        elif fin == "cover":
+            self.add(tag, CLEAR, p0, f, n, np.zeros((len(v), 2)) + .5)
+        elif fin == "cover_red":
+            self.add(tag, RED, p0, f, n, np.zeros((len(v), 2)) + .5)
+        else:
+            depth = {"gloss": .030, "frit": .008}.get(fin, .014)
+            (v, f, n), fl = rolled(p0, f, n, .0015, depth, steps=1, apart=True)
+            v, f, n = panels.flat_odd(v, f, n)
+            if fl is not None:  # nothing gets lit down there
+                self.sw(tag, "headliner" if False else "dark", *fl)
+            if fin == "paint":
+                self.add(tag, PAINT, v, f, n, np.stack([v[:, 1] / 4 + .1, v[:, 2] / 1.6], 1), self.paint_col(v, n))
+            elif fin == "trim":
+                self.tiled(tag, "grain", .16, v, f, n)
+            else:
+                self.sw(tag, "gloss", v, f, n)
+
+    # ---- what shows through the gaps and windows ------------------------------------------------------------------
+    def inner(self):
+        s, b = self.s, self.b
+        v, f = surf.mesh(b, .03)
+        g = np.full(len(v), 9.0)
+        win = np.full(len(v), 9.0)
+        for k, r in self.regs.items():
+            if r.get("hole") or k.startswith("lamp"):
+                g = np.minimum(g, panels.region(r, v) - .004)
+            if r.get("fin") == "glass":
+                win = np.minimum(win, panels.region(r, v) - .006)
+        g = np.minimum(g, win)
+        z = v[:, 2] - (b.bottom(v[:, 1]) + .035)
+        V, F, G, A, _ = split(v, f, g, [z])
+        ok = G[F].mean(1) > 0
+        V, F, z = compact(V, F[ok], A[0])
+        n = b.normal(V)
+        F = F[z[F].mean(1) > 0]
+        V1, F1, N1 = simplify(V, F, n, .004, nw=.03)
+        V1 = V1 - N1 * .020
+        for _ in range(6):  # nowhere closer than 8 mm to the outside
+            q = V1[F1].mean(1)
+            out = np.maximum(b.f(q * [1, 1, 1]), b.f(V1[F1]).max(1)) + .009
+            push = np.zeros(len(V1))
+            np.maximum.at(push, F1.ravel(), np.repeat(np.maximum(out, 0), 3))
+            V1 = V1 - N1 * push[:, None]
+        self.sw("liner", "dark", V1, F1, N1, mirror=True)
+        # roof lining and pillars
+        zb = V[:, 2] - (b.belt(V[:, 1]) - .02)
+        V2, F2, G, A, _ = split(V, F, zb, [n])
+        ok = (G[F2].mean(1) > 0) & (V2[F2].mean(1)[:, 1] > 1.2)
+        V2, F2, n2 = compact(V2, F2[ok], A[0])
+        n2 /= np.linalg.norm(n2, axis=1, keepdims=True)
+        V2, F2, n2 = simplify(V2, F2, n2, .003, nw=.03)
+        self.sw("lining", "headliner", V2 - n2 * .036, F2[:, ::-1], -n2, mirror=True)
+        # door cards and floor
+        y0, y1 = s.get("tub", (s["axle_f"] + .42, s["axle_r"] + .35))
+
+        def tub(P):
+            X, Y, Z = np.abs(P[..., 0]), P[..., 1], P[..., 2]
+            a = X - (np.minimum(b.side(Y, np.minimum(Z, .9)), b.gp(Y)) - .075)
+            return smax(smax(a, np.maximum(y0 - Y, Y - y1), .1), s.get("floor", .27) - Z, .08)
+        vv, ff, nn = iso(tub, (-1, y0, .2), (1, y1, 1.3), .05, .010, it=2)
+        top = vv[:, 2] - (b.belt(vv[:, 1]) - .015)
+        vv, ff, G, A, _ = split(vv, ff, -top, [nn])
+        ff = ff[G[ff].mean(1) > 0]
+        vv, ff, nn = compact(vv, ff, A[0])
+        ao = lambda P: np.repeat(np.clip(.25 + (P[:, 2:3] - .25) * 1.1, .2, 1), 3, 1)
+        self.tiled("tub", "carpet", .8, vv, ff[:, ::-1], -nn, col=ao)
+
+    def underside(self):
+        s, b = self.s, self.b
+        rows = []
+        y = np.linspace(.25, s["l"] - .28, 24)
+        for yy in y:
+            w = min(self.b.wp(yy) - .09, .80)
+            if abs(yy - s["axle_f"]) < s["arch_r"] + .04 or abs(yy - s["axle_r"]) < s["arch_r"] + .04:
+                w = s["w"] - .36
+            z = float(self.b.bottom(yy)) + .02
+            rows.append([(w, yy, z), (0, yy, z + .01), (-w, yy, z)])
+        v, f = quad(np.array(rows))
+        self.sw("under", "undercoat", v, f[:, ::-1])
+        r = s["arch_r"] + .012
+        for ax in (s["axle_f"], s["axle_r"]):  # wheel wells
+            xo = float(self.b.side(np.array(ax), np.array(.28))) - .022
+            xi = s["w"] - .37
+            a0, a1 = -4, 184
+            v, f = lathe([(r, xo), (r, xi), (.05, xi)], 20, a0=a0, a1=a1)
+            v = move(v, (0, ax, s["wheel_r"]))
+            rim_ = np.abs(v[:, 0] - xo) < 1e-6  # the outer edge meets the skin all the way round
+            v[rim_, 0] = b.side(v[rim_, 1], np.maximum(v[rim_, 2], .2)) - .006
+            V, F, N = weld(*soft(v, f))
+            c = (V[F].mean(1) - np.array([0, ax, s["wheel_r"]])) * [0, 1, 1]
+            if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]) * c).sum() > 0:  # seen from the wheel
+                F, N = F[:, ::-1], -N
+            col = np.repeat(np.clip(.35 + (V[:, :1] - xi) * 1.6, .25, 1), 3, 1)
+            self.sw("well", "undercoat", V, F, N, mirror=True, col=col)
+
+    # ---- wheels ---------------------------------------------------------------------------------------------------
+    def wheels(self):
+        s, k = self.s, self.look
+        R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
+        zc = R - .012
+        seg = 48
+        tv, tf, tn, ang, prof, m = parts.tyre(R, r0, w, seg)
+        # uv: the outline between bead and shoulder is wall, the rest tread
+        rad, x = prof[:, 0], prof[:, 1]
+        cut = R - .010
+        c = tv[tf].mean(1)
+        fr = np.hypot(c[:, 1], c[:, 2])
+        P, N = tv[tf].reshape(-1, 3), tn[tf].reshape(-1, 3)
+        a = (np.arctan2(P[:, 2], P[:, 1]) / (2 * np.pi)) % 1
+        ac = np.repeat((np.arctan2(c[:, 2], c[:, 1]) / (2 * np.pi)) % 1, 3)
+        a = np.where(a - ac > .5, a - 1, np.where(ac - a > .5, a + 1, a))
+        wall = np.repeat(fr < cut - .004, 3)
+        r = np.hypot(P[:, 1], P[:, 2])
+        side = np.sign(np.repeat(c[:, 0], 3))
+        u = a * 2
+        uw = np.clip(u - np.floor(np.repeat(ac.reshape(-1, 3)[:, 0], 3) * 2), 0, 1)
+        uw = np.where(side > 0, 1 - uw, uw)
+        q1 = tex.uv("wall", uw, (r - r0) / (R - r0))
+        ut = np.clip(a * 8 - np.floor(np.repeat(ac.reshape(-1, 3)[:, 0], 3) * 8), 0, 1)
+        q2 = tex.uv("tread", ut, P[:, 0] / w * .96 + .5)
+        q = np.where(wall[:, None], q1, q2)
+        TV, TF, TN, TQ = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
+        TN /= np.linalg.norm(TN, axis=1, keepdims=True)
+        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01)
+        rimsw = k.get("rim_finish", "silverpaint")
+        # barrel, seen between the spokes
+        xo = w / 2 - .012
+        bv, bf = lathe([(r0 + .002, xo - .002), (r0 - .004, xo), (r0 - .010, xo - .004), (r0 - .014, xo - .03), (r0 - .026, xo - .06), (r0 - .028, -xo + .02), (r0 - .006, -xo)], 28)
+        o = w / 2 - .009
+        lv_, lf_ = lathe([(r0 - .016, o - .040), (r0 - .0135, o - .016), (r0 - .012, o - .004), (r0 - .009, o), (r0 - .003, o - .001), (r0 + .001, o - .006)], 40)
+        dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (.134, .004), (.135, -.016), (.080, -.016)], 28)
+        cv, cf, cn = iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
+        cap = lathe([(0, .0035), (.020, .003), (.028, .001), (.030, -.004)], 24)
+        xc = w / 2 - .005 - .004 - .012 - parts.RIMS[k.get("rim", "split5")]["dish"]
+        lug = [lathe([(0, .012), (.0065, .012), (.0085, .008), (.0085, -.004)], 6)]
+        for iy, y in enumerate((s["axle_f"], s["axle_r"])):
+            for sd_ in (1, -1):
+                spin = self.rng.uniform(0, 360)
+                steer = k.get("steer", 0) if iy == 0 else 0
+                cam = -.6
+                X = float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+
+                def put(v, turn=True, sq=False):
+                    v = v.copy()
+                    if turn:
+                        v = rot(v, "x", spin)
+                    if sd_ < 0:
+                        v = rot(v, "z", 180)
+                    v = rot(v, "y", cam * sd_)
+                    if sq:
+                        v = parts.squash(v, zc)
+                    v = rot(v, "z", steer)
+                    return v
+
+                def nor(n, turn=True):
+                    if turn:
+                        n = rot(n, "x", spin)
+                    if sd_ < 0:
+                        n = rot(n, "z", 180)
+                    return rot(rot(n, "y", cam * sd_), "z", steer)
+                C = np.array([sd_ * X, y, zc])
+                self.add("tyre", PARTS, put(TV, sq=True) + C, TF, nor(TN), TQ)
+                depth = np.clip((rv[:, 0] - (w / 2 - .075)) / .055, 0, 1)[:, None]
+                self.sw("rim", rimsw, put(rv) + C, rf, nor(rn), col=(.35 + .65 * depth) * np.ones(3))
+                V, F, N = weld(*soft(bv, bf))
+                if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]) * (V[F].mean(1) * [0, 1, 1])).sum() > 0:
+                    F, N = F[:, ::-1], -N
+                V, F, N = weld(*soft(lv_, lf_, 50))
+                if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
+                    F, N = F[:, ::-1], -N
+                self.sw("lip", rimsw, put(V) + C, F, nor(N))
+                V, F, N = weld(*soft(bv, bf))
+                if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]) * (V[F].mean(1) * [0, 1, 1])).sum() > 0:
+                    F, N = F[:, ::-1], -N
+                self.sw("barrel", "steel" if rimsw != "blackrim" else "black", put(V) + C, F, nor(N), col=(.25 + .5 * np.clip((V[:, :1] + .06) / .14, 0, 1)) * np.ones(3))
+                V, F, N = weld(*soft(dv, df))
+                if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0] * np.sign(N[F].mean(1)[:, 0])).sum() < 0:
+                    F, N = F[:, ::-1], N
+                self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
+                self.sw("caliper", "iron", put(cv, False) + C, cf, nor(cn, False))
+                V, F, N = weld(*soft(move(cap[0], (xc + .003, 0, 0)), cap[1]))
+                if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
+                    F, N = F[:, ::-1], -N
+                self.sw("lug", k.get("cap", "gunmetal"), put(V) + C, F, nor(N))
+                for j in range(5):
+                    a_ = j * 72.
+                    lv, lf = lug[0]
+                    lv = rot(move(lv, (w / 2 - .064, .052, 0)), "x", a_)
+                    V, F, N = weld(*soft(lv, lf))
+                    if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
+                        F, N = F[:, ::-1], -N
+                    self.sw("lug", "chrome", put(V) + C, F, nor(N))
+
+    # ---- lamps ----------------------------------------------------------------------------------------------------
+    def layer(self, raw, view, poly, off, d, tag, sw=None, area=None, size=.1, mat=PARTS, err=.0006, r=.001, depth=.006, col=None, fine=0):
+        """copy of the part of a skin piece inside a flat outline, pushed inward along d"""
+        polys = list(getattr(poly, "geoms", [poly]))
+        raw = Piece(raw.name, raw.fin, *panels.refine(raw.v, raw.f, raw.n, 1 if fine == 0 else fine))
+        g = np.full(len(raw.v), 9.0)
+        q = flat(view, raw.v)
+        for p in polys:
+            a = sd(q, np.array(p.exterior.coords)[:-1])
+            for i in p.interiors:
+                a = np.maximum(a, -sd(q, np.array(i.coords)[:-1]))
+            g = np.minimum(g, a)
+        V, F, G, A, _ = split(raw.v, raw.f, g, [raw.n])
+        F = F[G[F].mean(1) < 0]
+        if len(F) < 2:
+            return
+        V, F, n = compact(V, F, A[0])
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        V, F, n = simplify(V, F, n, err)
+        V = V + np.asarray(d) * off
+        if r > 0:
+            V, F, n = rolled(V, F, n, r, depth, 1)
+        if area:
+            self.tiled(tag, area, size, V, F, n, mat=mat, mirror=True, col=col)
+        else:
+            self.sw(tag, sw, V, F, n, mat=mat, mirror=True, col=col)
+
+    def box_in(self, raw, d, depth, tag, swall, sback):
+        """side walls and back of a lamp or grille opening"""
+        v, f, n = simplify(raw.v, raw.f, raw.n, .0008)
+        e = panels.boundary(f)
+        e = e[~((np.abs(v[e[:, 0], 0]) < 1e-6) & (np.abs(v[e[:, 1], 0]) < 1e-6))]
+        d = np.asarray(d, float)
+        a, b_ = v[e[:, 0]] - n[e[:, 0]] * .002, v[e[:, 1]] - n[e[:, 1]] * .002
+        k = len(e)
+        V = np.concatenate([a, b_, b_ + d * depth, a + d * depth])
+        i = np.arange(k)
+        F = np.concatenate([np.stack([i, i + k, i + 2 * k], 1), np.stack([i, i + 2 * k, i + 3 * k], 1)])
+        # walls look into the opening
+        P = V[F]
+        nn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        inn = np.cross(b_ - a, n[e].mean(1))  # points out of the opening
+        if (nn[:k] * inn).sum() > 0:
+            F = F[:, ::-1]
+        self.sw(tag, swall, V, F, mirror=True, col=np.concatenate([np.ones((2 * k, 3)), np.full((2 * k, 3), .45)])[:len(V)] if False else None)
+        self.sw(tag, sback, v + d * depth, f, n, mirror=True, col=np.full((len(v), 3), .5))
+
+    def at(self, raw, view, u, z):
+        q = flat(view, raw.v)
+        i = np.argmin(np.hypot(q[:, 0] - u, q[:, 1] - z))
+        return raw.v[i]
+
+    def bowl(self, c, r, depth, tag, mat=PARTS, axis=(0, -1, 0), lens=None, area="facet"):
+        """reflector with its lens or bulb, opening towards `axis`"""
+        t = np.linspace(0, 1, 5)
+        prof = np.stack([r * t[::-1], -depth * (1 - t[::-1] ** 2)], 1)
+        amber = lens == "amber"
+        if amber:
+            lens = None
+        prof = np.concatenate([[(r + .006, -.006), (r + .005, .003), (r + .001, .003)], prof])
+        v, f = lathe(prof, 20)
+        uvw = np.stack([np.arctan2(v[:, 2], v[:, 1]) / (2 * np.pi) + .5, np.hypot(v[:, 1], v[:, 2]) / r], 1)
+        self.turned(v, f, c, axis, tag, None, area, uvw, mat, col=(.9, .38, .06) if amber else None)
+        if lens:
+            a = np.linspace(0, np.pi / 2, 5)
+            v, f = lathe(np.stack([lens * np.cos(a), lens * .45 * np.sin(a) - depth * .35], 1), 18)
+            self.turned(v, f, c, axis, tag, "bulb", None, None, HEAD)
+            v, f = lathe([(lens + .010, -depth * .35 - .004), (lens + .008, -depth * .35 + .004), (lens, -depth * .35 + .004), (lens, -depth * .35 - .01)], 18)
+            self.turned(v, f, c, axis, tag, "chrome", None, None, PARTS, both=True)
+        else:
+            v, f = lathe([(0, -.012), (.007, -.014), (.008, -.022), (.008, -depth)], 8)
+            self.turned(v, f, c, axis, tag, "amber" if amber else "bulb", None, None, PARTS if amber else HEAD)
+
+    def lamps(self):
+        L = self.s["lamps"]
+        # head lamp
+        raw, reg = self.raw["lamp_f", "cover"], self.regs["lamp_f"]
+        P = Polygon(reg["poly"])
+        d = np.array(L["front_dir"], float)
+        d /= np.linalg.norm(d)
+        self.box_in(raw, d, L["front_depth"], "headbox", "bucket", "black")
+        holes = [Point(u, z).buffer(r) for u, z, r, *_ in L["bowls"]]
+        drl = LineString(L["drl"]).buffer(.0050)
+        edge_ = P.buffer(-.007).difference(P.buffer(-.020)).difference(drl.buffer(.004))
+        self.layer(raw, reg["view"], edge_, .016, d, "bezel", L.get("bezel", "gunmetal"))
+        core = P.buffer(-.020).difference(drl.buffer(.004))
+        for h in holes:
+            core = core.difference(h)
+        self.layer(raw, reg["view"], core, .034, d, "bezel", L.get("bezel2", "bucket"), err=.0012, col=(.42, .42, .43))
+        self.layer(raw, reg["view"], drl, .014, d, "drl", "bulb", mat=HEAD, err=.0009, fine=2)
+        for (u, z, r, dep, lens) in L["bowls"]:
+            c = self.at(raw, reg["view"], u, z) + d * (.040 + (.10 * r if lens != "amber" else .004))
+            self.bowl(c, r, dep, "headlamp", lens=lens, axis=-d)
+        # tail lamp
+        raw, reg = self.raw["lamp_r", "cover_red"], self.regs["lamp_r"]
+        P = Polygon(reg["poly"])
+        d = np.array(L["rear_dir"], float)
+        d /= np.linalg.norm(d)
+        self.box_in(raw, d, .045, "tailbox", "red", "red")
+        ring = P.buffer(-.010).difference(P.buffer(-L.get("tail_ring", .030)))
+        self.layer(raw, reg["view"], ring, .012, d, "tail", area="ridge", size=.12, mat=TAIL, err=.0015)
+        core = P.buffer(-L.get("tail_ring", .030) - .006)
+        if not core.is_empty:
+            cut = Polygon([(-9, -9), (9, -9), (9, L["reverse_z"]), (-9, L["reverse_z"])])
+            self.layer(raw, reg["view"], core.difference(cut.buffer(.004)), .022, d, "tailcore", area="ridge", size=.12, err=.0015)
+            self.layer(raw, reg["view"], core.intersection(cut), .020, d, "reverse", area="facet", size=.09)
+
+    # ---- openings at the front --------------------------------------------------------------------------------------
+    def grilles(self):
+        for k, g in self.s["grilles"].items():
+            raw = self.holes[k]
+            d = np.array(g.get("dir", (0, 1, 0)), float)
+            d /= np.linalg.norm(d)
+            r = self.regs[k]
+            P = Polygon(r["poly"])
+            self.box_in(raw, d, g["depth"], k, "black", "dark")
+            back = raw
+            self.layer(back, r["view"], P.buffer(.01), g["depth"] - .004, d, k, area=g["back"], size=g.get("size", .15), r=0)
+            for z, h in g.get("slats", []):
+                self.layer(raw, r["view"], P.buffer(-.001).intersection(Polygon([(-2, z - h), (2, z - h), (2, z + h), (-2, z + h)])), g.get("slat_in", .016), d, k, sw=g.get("slat", "black"), r=.0025, depth=.022, fine=2, err=.0009)
+            if "lamp" in g:
+                u, z, rr = g["lamp"]
+                c = self.at(raw, r["view"], u, z) + d * (g["depth"] * .55)
+                self.bowl(c, rr, .03, "fog", lens=None)
+                v, f = lathe([(rr, .0), (rr * .8, .006), (0, .011)], 18)
+                self.turned(v, f, c, (0, -1, 0), "fog", "bulb", None, None, CLEAR)
+
+    # ---- cabin ------------------------------------------------------------------------------------------------------
+    def cabin(self):
+        s, c = self.s, self.s["cabin"]
+        cloth = self.look.get("cloth", "cloth")
+
+        def seat(P, w, back_h, lean, head=True):
+            X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
+            cu = rbox(rot(P, "x", -7, (0, 0, .12)), (0, -.02, .10), (w, .265, .085), .06) + .012 * np.exp(-(X / (w * .55)) ** 2)
+            bol = np.minimum(rbox(rot(P, "x", -7, (0, 0, .12)), (w - .045, -.03, .135), (.05, .22, .075), .04), rbox(rot(P, "x", -7, (0, 0, .12)), (-w + .045, -.03, .135), (.05, .22, .075), .04))
+            Q = rot(P, "x", lean, (0, .22, .12))
+            bk = rbox(Q, (0, .25, .12 + back_h / 2), (w * (1 - .16 * np.clip((Q[..., 2] - .3) / .4, 0, 1)), .065, back_h / 2 + .03), .055) if False else rbox(Q, (0, .25, .12 + back_h / 2), (w - .03, .065, back_h / 2 + .03), .055)
+            bb = np.minimum(rbox(Q, (w - .055, .205, .12 + back_h * .42), (.045, .065, back_h * .36), .035), rbox(Q, (-w + .055, .205, .12 + back_h * .42), (.045, .065, back_h * .36), .035))
+            f = smin(smin(cu, bol, .04), smin(bk, bb, .04), .03)
+            if head:
+                f = np.minimum(f, rbox(Q, (0, .245, .12 + back_h + .125), (.125, .045, .075), .04))
+                f = np.minimum(f, np.minimum(rbox(Q, (.05, .25, .12 + back_h + .05), (.008, .008, .05), .006), rbox(Q, (-.05, .25, .12 + back_h + .05), (.008, .008, .05), .006)))
+            return f
+        ao = lambda P: np.repeat(np.clip(.35 + (P[:, 2:3] - .4) * 1.1, .3, 1), 3, 1)
+        x, y, z = c["front"]
+        v, f, n = iso(lambda P: seat(P, .255, .56, -20), (-.3, -.33, -.02), (.3, .62, .92), .016, .003, nw=.04)
+        for sx in (x, -x):
+            self.tiled("seat", cloth, .32, v + [sx, y + self.rng.uniform(-.06, .05), z], f, n, col=ao)
+        for (y, z, w, bh, heads) in c.get("rows", []):
+            v, f, n = iso(lambda P: seat(P, w, bh, -18, False), (-w - .03, -.33, -.02), (w + .03, .62, .85), .022, .0045, nw=.04)
+            self.tiled("bench", cloth, .32, v + [0, y, z], f, n, col=ao)
+            hv, hf, hn = iso(lambda P: rbox(P, (0, 0, 0), (.115, .045, .07), .04), (-.12, -.05, -.08), (.12, .05, .08), .014, .003)
+            a = np.radians(18)
+            for hx in heads:
+                p = np.array([hx, y + .25 + np.sin(a) * (bh + .09), z + .12 + np.cos(a) * (bh + .09)])
+                self.tiled("bench", cloth, .32, rot(hv, "x", 18) + p, hf, rot(hn, "x", 18), col=ao)
+        # dashboard
+        dx, dy, dz = c["dash"]
+
+        def dash(P):
+            X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
+            a = rbox(rot(P, "x", 10, (0, dy, dz)), (0, dy - .17, dz - .12), (dx, .22, .13), .06)
+            hood = rbox(P, (.37, dy - .03, dz + .02), (.19, .10, .055), .04)
+            mid = rbox(rot(P, "x", -18, (0, dy + .05, dz - .15)), (0, dy + .02, dz - .24), (.14, .06, .24), .03)
+            con = rbox(P, (0, dy + .45, .42), (.10, .45, .11), .04)
+            vent = np.minimum.reduce([rbox(P, (vx, dy + .055, dz - .045), (.055, .03, .028), .008) for vx in (-.62, -.19, .19 - .02, .62)])
+            return smax(smin(smin(smin(a, hood, .03), mid, .04), con, .03), -vent, .006)
+        v, f, n = iso(dash, (-dx - .02, dy - .45, .28), (dx + .02, dy + .95, dz + .1), .016, .006, nw=.04)
+        self.tiled("dash", "grain", .16, v, f, n, col=ao)
+        # screens
+        sc = np.array([[(-.09, 0, -.045), (-.09, 0, .045)], [(.09, 0, -.045), (.09, 0, .045)]], float)
+        v, f = quad(sc)
+        v = rot(v, "x", -14) + [0, dy + .095, dz - .06]
+        self.add("dash", PARTS, v, f if (np.cross(v[f[0, 1]] - v[f[0, 0]], v[f[0, 2]] - v[f[0, 0]])[1] > 0) else f[:, ::-1], np.tile([0, .97, .24], (4, 1)), tex.uv("dash", np.array([1, 1, 0, 0]), np.array([0, 1, 0, 1])))
+        # steering wheel
+        a = np.linspace(0, 2 * np.pi, 29)
+        ring = np.stack([.182 * np.cos(a), 0 * a, .182 * np.sin(a)], 1)
+        se = np.linspace(0, 2 * np.pi, 8)[:-1]
+        v1, f1 = sweep(ring, np.stack([.0145 * np.cos(se), .0145 * np.sin(se)], 1), up=(0, 1, 0), caps=False)
+
+        def hub(P):
+            X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
+            h_ = rbox(P, (0, .0, -.005), (.075, .028, .06), .025)
+            sp = np.minimum(rbox(P, (.12, -.006, 0), (.065, .010, .017), .008), rbox(P, (-.12, -.006, 0), (.065, .010, .017), .008))
+            lo = rbox(P, (0, -.006, -.12), (.022, .010, .06), .008)
+            col_ = np.maximum(np.hypot(X, Z + .01) - .035, np.maximum(Y + .0, -Y - .28))
+            return smin(smin(smin(h_, sp, .02), lo, .02), col_, .01)
+        v2, f2, n2 = iso(hub, (-.2, -.3, -.2), (.2, .05, .1), .009, .002)
+        wx, wy, wz = c["wheel"]
+        till = c.get("tilt", 24)
+        V, F, N = weld(*soft(v1, f1, 60))
+        if ((V - ring[[int(round((np.arctan2(p[2], p[0]) % (2 * np.pi)) / (2 * np.pi) * 28)) for p in V]]) * N).sum() < 0:
+            F, N = F[:, ::-1], -N
+        for V_, F_, N_ in ((V, F, N), (v2, f2, n2)):
+            self.sw("wheel", "black", rot(V_, "x", till) + [wx, wy, wz], F_, rot(N_, "x", till))
+        # parcel shelf, inside mirror
+        if "shelf" in c:
+            y0, y1, z0, w0, w1 = c["shelf"]
+            v, f = quad(np.array([[(-w0, y0, z0), (w0, y0, z0)], [(-w1, y1, z0 + .02), (w1, y1, z0 + .02)]]))
+            f = f if np.cross(v[f[0, 1]] - v[f[0, 0]], v[f[0, 2]] - v[f[0, 0]])[2] > 0 else f[:, ::-1]
+            self.tiled("shelf", "carpet", .4, v, f, np.tile([0, 0, 1.], (4, 1)))
+            self.tiled("shelf", "carpet", .4, v - [0, 0, .015], f[:, ::-1], np.tile([0, 0, -1.], (4, 1)))
+        mx, my, mz = c["mirror"]
+        v, f, n = iso(lambda P: rbox(P, (0, 0, 0), (.115, .016, .034), .014), (-.12, -.02, -.04), (.12, .02, .04), .008, .0008)
+        self.sw("inmirror", "black", rot(v, "z", -14) + [mx, my, mz], f, rot(n, "z", -14))
+
+    # ---- outside bits -------------------------------------------------------------------------------------------------
+    def on(self, x, y, z, lock):
+        """nearest skin point keeping the locked axes"""
+        P = np.stack(np.broadcast_arrays(*(np.asarray(q, float) for q in (x, y, z))), -1)
+        A = P * [1, 1, 1]
+        sg = np.where(A[:, 0] < 0, -1, 1)
+        A[:, 0] = np.abs(A[:, 0])
+        A = self.b.project(A, 12, np.tile(np.array(lock, bool), (len(P), 1)))
+        n = self.b.normal(A)
+        A[:, 0] *= sg
+        n[:, 0] *= sg
+        return A, n
+
+    def bits(self):
+        s, b, k = self.s, self.b, self.look
+        el = lambda a, c, m=12: np.stack([a * np.cos(t := np.linspace(0, 2 * np.pi, m + 1)[:-1]), c * np.sin(t)], 1)
+        # handles
+        for (y0, y1, z0, z1) in s["handles"]:
+            t = np.linspace(0, 1, 11)
+            y, z = y0 + (y1 - y0) * t, z0 + (z1 - z0) * t
+            P, n = self.on(np.full(11, s["w"]), y, z, (0, 1, 1))
+            up = s.get("handle_out", .024)
+            base = np.interp(t, [0, 1], [P[0, 0], P[-1, 0]])
+            h_ = up * np.clip(np.sin(np.pi * np.clip(t, 0, 1)) * 2.6, 0, 1) ** .7
+            path = np.stack([np.maximum(base, P[:, 0]) + h_ - .010, y, z], 1)
+            v, f = sweep(path, el(.0165, .0080, 9), up=(1, 0, 0), scale=np.clip(.55 + np.sin(np.pi * t) * 1.4, 0, 1))
+            V, F, N = weld(*soft(v, f, 50))
+            if s.get("handle", "paint") == "paint":
+                self.add("handle", PAINT, V, F, N, np.zeros((len(V), 2)) + [.3, .8])
+                m = np.array([-1, 1, 1])
+                self.add("handle", PAINT, V * m, F[:, ::-1], N * m, np.zeros((len(V), 2)) + [.3, .8])
+            else:
+                self.sw("handle", s["handle"], V, F, N, mirror=True)
+        # door mirrors
+        m = s["mirror"]
+        c = np.array(m["at"], float)
+        hx, hy, hz = m["size"]
+
+        def shell(P):
+            Q = P - c
+            X, Y, Z = Q[..., 0], Q[..., 1], Q[..., 2]
+            Y = Y + .16 * X + .9 * (X / hx) ** 2 * .012
+            e = ((np.abs(X / hx)) ** 2.6 + np.abs((Y - hy * .3) / (hy * 1.3)) ** 2.4 + (np.abs((Z - .010 * X / hx) / hz)) ** 2.6) ** (1 / 2.5) - 1
+            f_ = e * min(hx, hy, hz) * .9
+            return smax(f_, Y - hy * .42, .008)
+        lo, hi = c - [hx + .03, hy * 2 + .03, hz + .03], c + [hx + .03, hy + .06, hz + .03]
+        v, f, n = iso(shell, lo, hi, .008, .0010, nw=.03)
+        low = v[:, 2] - (c[2] - hz * .42)
+        V, F, G, A, _ = split(v, f, low, [n])
+        for ok, mat in ((G[F].mean(1) > 0, PAINT), (G[F].mean(1) <= 0, PARTS)):
+            V_, F_, N_ = compact(V, F[ok], A[0])
+            N_ = N_ / np.linalg.norm(N_, axis=1, keepdims=True)
+            if mat == PAINT:
+                for q in (np.array([1, 1, 1]), np.array([-1, 1, 1])):
+                    self.add("mirror", PAINT, V_ * q, F_ if q[0] > 0 else F_[:, ::-1], N_ * q, np.zeros((len(V_), 2)) + [.3, .8])
+            else:
+                self.sw("mirror", "gloss", V_, F_, N_, mirror=True)
+        # glass in the mirror
+        oval = outline.rnd([(-hx * .82, -hz * .74, .03), (hx * .78, -hz * .70, .03), (hx * .80, hz * .72, .03), (-hx * .82, hz * .70, .03)])
+        gv = np.stack([oval[:, 0], -.16 * oval[:, 0] + hy * .42 + .0012, oval[:, 1]], 1) + c
+        gv = np.concatenate([[c + [0, hy * .42 + .0012, 0]], gv])
+        j = np.arange(1, len(gv))
+        gf = np.stack([np.zeros_like(j), j, np.roll(j, -1)], 1)
+        if np.cross(gv[gf[0, 1]] - gv[0], gv[gf[0, 2]] - gv[0])[1] < 0:
+            gf = gf[:, ::-1]
+        gn = np.tile(np.array([.16, 1, 0]) / np.hypot(.16, 1), (len(gv), 1))
+        self.sw("mirrorglass", "mirror", gv, gf, gn, mirror=True)
+        foot = np.array(m["foot"], float)
+        t = np.linspace(0, 1, 7)[:, None]
+        path = foot * (1 - t) + (c + [-hx * .55, -.01, -hz * .55]) * t + np.array([0, 0, -.012]) * np.sin(np.pi * t)
+        v, f = sweep(path, el(.034, .013), up=(0, 0, 1))
+        self.sw("mirrorfoot", "gloss", v, f, mirror=True, deg=50)
+        # wipers lying at the foot of the windscreen
+        for (px, py, x0, x1, dy0, dy1) in s["wipers"]:
+            nseg = 13
+            x = np.linspace(x0, x1, nseg)
+            y = np.array([self.ws_foot(a) for a in x]) + np.linspace(dy0, dy1, nseg)
+            P, n = self.on(x, y, 1.05 + (y - 1.1) * .5, (1, 1, 0))
+            v, f = sweep(P + n * .010, [(-.003, -.008), (.003, -.008), (.0075, .001), (.0075, .005), (-.0075, .005), (-.0075, .001)], up=(0, -.45, .9), scale=np.concatenate([[.6], np.ones(nseg - 2), [.6]]))
+            self.sw("wiper", "black", v, f)
+            mid = nseg // 2
+            piv, pn = self.on([px], [py], [1.02], (1, 1, 0))
+            a, z_ = piv[0] + [0, 0, .012], P[mid] + n[mid] * .022
+            t = np.linspace(0, 1, 6)[:, None]
+            v, f = sweep(a * (1 - t) + z_ * t + np.array([0, 0, .010]) * np.sin(np.pi * t), [(-.007, -.003), (.007, -.003), (.007, .003), (-.007, .003)], up=(0, -.45, .9), scale=np.linspace(1.35, .7, 6))
+            self.sw("wiper", "black", v, f)
+            v, f = lathe([(0, .012), (.010, .011), (.013, .004), (.014, -.02)], 12)
+            V = np.stack([v[:, 1], v[:, 2], v[:, 0]], 1) + piv[0]
+            self.sw("wiper", "black", V, f if self.outward(V, f, piv[0] - [0, 0, .01]) else f[:, ::-1])
+        # fin aerial
+        if s.get("aerial"):
+            y, h_ = s["aerial"]
+            P, n = self.on([0], [y], [s["h"]], (1, 1, 0))
+
+            def fin(Q):
+                Q = Q - P[0]
+                X, Y, Z = Q[..., 0], Q[..., 1], Q[..., 2]
+                r = np.clip((Y + .085) / .15, 0, 1)
+                top = h_ * r ** 1.4
+                return smax(smax(np.abs(X) - (.018 * np.sqrt(np.clip(1 - Z / (h_ * 1.02), 0, 1)) + .002), (Z - top) * .7, .006), smax(Y - .065 - Z * .25, -Z - .03, .01), .006)
+            v, f, n = iso(fin, P[0] - [.03, .1, .03], P[0] + [.03, .1, h_ + .01], .005, .0010)
+            self.add("aerial", PAINT, v, f, n, np.zeros((len(v), 2)) + [.3, .8])
+        # plates
+        for y_, z_, tilt, sg in s["plates"]:
+            self.plate(y_, z_, tilt, sg, k.get("plate", "0HYS094"))
+        if s.get("pipe"):
+            x, y, z, r = s["pipe"]
+            v, f = lathe([(r, 0), (r, .16), (r - .002, .163), (r - .004, .16), (r - .004, .02), (0, .02)], 20)
+            V = np.stack([v[:, 1] * 0 + x + v[:, 0] * 0, y + v[:, 0], z + 0 * v[:, 0]], 1) + np.stack([v[:, 1], 0 * v[:, 0], v[:, 2]], 1)
+            V_, F_, N_ = weld(*soft(V, f))
+            c_ = np.array([x, 0, z])
+            out = ((V_[F_].mean(1) - c_) * [1, 0, 1] * np.cross(V_[F_[:, 1]] - V_[F_[:, 0]], V_[F_[:, 2]] - V_[F_[:, 0]])).sum(1)
+            if out[np.abs(out).argmax()] < 0:
+                F_, N_ = F_[:, ::-1], -N_
+            self.sw("pipe", "steel", V_, F_, N_)
+
+    def outward(self, v, f, c):
+        P = v[f]
+        return (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * (P.mean(1) - c)).sum() > 0
+
+    def ws_foot(self, x):
+        p = np.array(self.regs["windscreen"]["poly"])
+        p = p[(p[:, 0] >= -.01) & (p[:, 1] < p[:, 1].mean())]
+        o = np.argsort(p[:, 0])
+        return float(np.interp(abs(x), p[o, 0], p[o, 1]))
+
+    def plate(self, y, z, tilt, sg, text):
+        """american plate, 305 x 152 mm, facing the front (sg -1) or the back (sg 1)"""
+        W, H = .305, .152
+        rows = [("plate_bot", 0, .034), ("chars", .034, .118), ("plate_top", .118, H)]
+        c = np.array([0, y, z])
+        V, F, N, Q = [], [], [], []
+
+        def put(x0, x1, z0, z1, q):
+            k = len(V) * 4
+            P = np.array([(x0, 0, z0), (x1, 0, z0), (x1, 0, z1), (x0, 0, z1)], float) - [0, 0, H / 2]
+            P[:, 0] *= -sg  # reads left to right for somebody looking at it
+            P[:, 1] += sg * .0025
+            V.append(rot(P, "x", tilt * sg) + c)
+            F.append(np.array([[0, 1, 2], [0, 2, 3]]) + k)
+            N.append(np.tile(rot(np.array([[0, sg, 0.]]), "x", tilt * sg), (4, 1)))
+            Q.append(q)
+        full = np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float)
+        for nm, a, b_ in rows:
+            if nm != "chars":
+                put(-W / 2, W / 2, a, b_, tex.uv(nm, full[:, 0], full[:, 1]))
+        cw = .0375
+        x = -cw * len(text) / 2
+        put(-W / 2, x, .034, .118, tex.uv("plate_edge", full[:, 0] * .1, full[:, 1]))
+        put(-x, W / 2, .034, .118, tex.uv("plate_edge", full[:, 0] * .1, full[:, 1]))
+        ax, ay, aw, ah = tex.AREA["chars"]
+        for ch in text:
+            i = tex.CHARS.index(ch)
+            u0, v0 = (i % 12) / 12, 1 - (i // 12 + 1) / 3
+            put(x, x + cw, .034, .118, tex.uv("chars", u0 + full[:, 0] / 12, v0 + full[:, 1] / 3))
+            x += cw
+        V, F, N, Q = map(np.concatenate, (V, F, N, Q))
+        P = V[F]
+        if (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * N[F[:, 0]]).sum() < 0:
+            F = F[:, ::-1]
+        self.add("plate", PARTS, V, F, N, Q)
+        v, f, n = iso(lambda P: rbox(P, (0, 0, 0), (W / 2 + .006, .0045, H / 2 + .006), .003), (-W / 2 - .01, -.01, -H / 2 - .01), (W / 2 + .01, .01, H / 2 + .01), .003, .0008) if False else self.slab(W / 2 + .006, .004, H / 2 + .006)
+        self.sw("plateframe", self.look.get("frame", "black"), rot(v, "x", tilt * sg) + c - [0, sg * .0022, 0], f, rot(n, "x", tilt * sg))
+
+    def slab(self, a, b, c):
+        s = np.array([[(x, y, z) for y, z in ((-b, -c), (b, -c), (b, c), (-b, c), (-b, -c))] for x in (-a, a)], float)
+        v, f = quad(s)
+        caps = np.array([(-a, -b, -c), (-a, b, -c), (-a, b, c), (-a, -b, c), (a, -b, -c), (a, b, -c), (a, b, c), (a, -b, c)], float)
+        k = len(v)
+        f = np.concatenate([f, np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6]]) + k])
+        v = np.concatenate([v, caps])
+        P = v[f]
+        o = (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * P.mean(1)).sum(1) < 0
+        f[o] = f[o][:, ::-1]
+        return weld(*soft(v, f))
+
+    def build(self, h=.010):
+        self.skin(h)
+        for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits"):
+            getattr(self, step_)()
+        return self
+
+    def far(self, level):
+        """level 1: about 8 k triangles, no edges or lamp insides; level 2: about 1 k, two materials"""
+        s, b, k = self.s, self.b, self.look
+        near, self.out = self.out, []
+        m = np.array([-1, 1, 1])
+        if level == 1:
+            for (pn, fin), p in self.raw.items():
+                if pn == "flap":
+                    continue
+                v, f, n = simplify(p.v, p.f, p.n, .004 if fin == "paint" else .003, nw=.02)
+                p0 = v - n * min(skin.DEPTH.get(fin, 0), .003)
+                for q in (np.ones(3), m):
+                    F, N = (f if q[0] > 0 else f[:, ::-1]), n * q
+                    P = p0 * q
+                    if fin == "paint":
+                        self.add(pn, PAINT, P, F, N, np.stack([P[:, 1] / 4 + .1, P[:, 2] / 1.6], 1), self.paint_col(P, N))
+                    elif fin == "glass":
+                        self.add(pn, GLASS, P, F, N, np.zeros((len(P), 2)) + .5)
+                    elif fin == "cover_red":
+                        self.add(pn, TAIL, P, F, N, tex.uv("ridge", np.full(len(P), .5), P[:, 2] * 0 + .5))
+                    elif fin == "cover":
+                        self.sw(pn, "gloss", P - N * .012, F, N)
+                    else:
+                        self.sw(pn, "gloss" if fin in ("gloss", "frit") else "black", P, F, N)
+            for nm in s["grilles"]:
+                p = self.holes[nm]
+                v, f, n = simplify(p.v, p.f, p.n, .006)
+                self.sw(nm, "dark", v - n * .03, f, n, mirror=True)
+            raw, reg = self.raw["lamp_f", "cover"], self.regs["lamp_f"]
+            d = np.array(s["lamps"]["front_dir"], float)
+            d /= np.linalg.norm(d)
+            for u, z, r, dep, lens in s["lamps"]["bowls"]:
+                v, f = lathe([(r, 0), (r * .5, .004), (0, .005)], 10)
+                self.turned(v, f, self.at(raw, reg["view"], u, z) + d * .006, -d, "headlamp", "amber" if lens == "amber" else "bulb", None, None, PARTS if lens == "amber" else HEAD)
+        else:
+            v, f = surf.mesh(b, .05)
+            g = np.full(len(v), 9.0)
+            for nm, r in self.regs.items():
+                if r.get("fin") in ("glass", "gloss", "cover", "cover_red", "frit") or nm in ("grille", "intake", "lip", "black_r"):
+                    g = np.minimum(g, panels.region(r, v))
+            arch = np.minimum(panels.region(self.regs["arch_f"], v), panels.region(self.regs["arch_r"], v))
+            v, f, G, A, _ = split(v, f, arch, [g])
+            f = f[G[f].mean(1) > 0]
+            v, f, G, _, _ = split(v, f, A[0])
+            for ok, mat in ((G[f].mean(1) > 0, PAINT), (G[f].mean(1) <= 0, PARTS)):
+                V, F = compact(v, f[ok])
+                V, F, N = simplify(V, F, b.normal(V), .02, 240 if mat == PAINT else 110, nw=.05)
+                for q in (np.ones(3), m):
+                    P, F_, N_ = V * q, F if q[0] > 0 else F[:, ::-1], N * q
+                    if mat == PAINT:
+                        self.add("skin", PAINT, P, F_, N_, np.stack([P[:, 1] / 4 + .1, P[:, 2] / 1.6], 1), self.paint_col(P, N_))
+                    else:
+                        c = P[F_].mean(1)
+                        red = panels.region(self.regs["lamp_r"], np.abs(c) * [1, 0, 0] + c * [0, 1, 1]) < 0
+                        self.sw("dark", "gloss", P, F_[~red], N_)
+                        self.sw("dark", "red", P, F_[red], N_)
+        # what is taken over from the near model, thinned out
+        err = {1: dict(seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003), 2: dict(under=0)}[level]
+        for tag, mat, v, f, n, uv, c in near:
+            t0 = tag.split(".")[0]
+            if t0 not in err:
+                continue
+            if err[t0] > 0:
+                q = np.concatenate([uv, c], 1)
+                _, i, inv = np.unique(np.round(v, 5), axis=0, return_index=True, return_inverse=True)
+                F = inv.ravel()[f]
+                F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 2] != F[:, 0])]
+                V, F, N, Q = v[i], F, n[i], q[i]
+                if len(F) > 40:
+                    idx = np.concatenate([N, Q], 1)
+                    V, F, idx = simplify(V, F, idx, err[t0], nw=.0) if False else self.thin(V, F, idx, err[t0])
+                    N, Q = idx[:, :3], idx[:, 3:]
+                if t0 in ("seat", "bench", "dash", "tub"):  # one flat colour is enough from here
+                    Q = np.concatenate([tex.swatch({"seat": "grey", "bench": "grey"}.get(t0, "black"), len(V)), Q[:, 2:]], 1)
+                self.add(tag, mat, V, F, N, Q[:, :2], Q[:, 2:])
+            else:
+                self.add(tag, mat, v, f, n, uv, c)
+        self.far_wheels(level)
+        out, self.out = self.out, near
+        return out
+
+    def thin(self, v, f, a, err):
+        import ctypes
+        idx = np.ascontiguousarray(f, np.uint32).ravel()
+        dst = np.zeros(len(idx), np.uint32)
+        P, N = np.ascontiguousarray(v, np.float32), np.ascontiguousarray(a[:, :3], np.float32)
+        ext = float((v.max(0) - v.min(0)).max())
+        w = np.full(3, .01 / ext, np.float32)
+        _u, _f = panels._u, panels._f
+        k = panels._simp(dst.ctypes.data_as(_u), idx.ctypes.data_as(_u), len(idx), P.ctypes.data_as(_f), len(P), 12, N.ctypes.data_as(_f), 12, w.ctypes.data_as(_f), 3, None, 0, err / ext, 8, None)
+        return compact(v, dst[:k].reshape(-1, 3).astype(np.int64), a) if k else (v[:0], f[:0], a[:0])
+
+    def far_wheels(self, level):
+        s, k = self.s, self.look
+        R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
+        seg = 24 if level == 1 else 10
+        prof = [(r0, w / 2 - .012), (R - .03, w / 2), (R - .004, w / 2 - .025), (R - .004, -w / 2 + .025), (R - .03, -w / 2)] if level == 1 else [(r0, w / 2 - .01), (R, w / 2 - .01), (R, -w / 2)]
+        tv, tf, tn = weld(*soft(*lathe(prof, seg), 50))
+        P = tv[tf]
+        c_ = P.mean(1)
+        if (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * (c_ * [0, 1, 1])).sum() < 0:
+            tf, tn = tf[:, ::-1], -tn
+        rimsw = k.get("rim_finish", "silverpaint")
+        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01, .004, 420) if level == 1 else (np.zeros((0, 3)), np.zeros((0, 3), int), np.zeros((0, 3)))
+        dv, df = lathe([(r0, w / 2 - (.05 if level == 1 else .015)), (0, w / 2 - (.05 if level == 1 else .02))], 16 if level == 1 else 8)
+        dv, df, dn = weld(*soft(dv, df))
+        if np.cross(dv[df[:, 1]] - dv[df[:, 0]], dv[df[:, 2]] - dv[df[:, 0]])[:, 0].sum() < 0:
+            df, dn = df[:, ::-1], -dn
+        for y in (s["axle_f"], s["axle_r"]):
+            for sg in (1, -1):
+                X = float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+                C, q = np.array([sg * X, y, R - .012]), np.array([sg, 1, 1])
+                T = lambda v: np.maximum(v * q + C, [-9, -9, 0])
+                fl = lambda f: f if sg > 0 else f[:, ::-1]
+                self.sw("tyre", "rubber", T(tv), fl(tf), tn * q)
+                if len(rf):
+                    self.sw("rim", rimsw, T(rv), fl(rf), rn * q)
+                self.sw("disc", "dark" if level == 1 else "steel", T(dv), fl(df), dn * q)
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}")
+    a = ap.parse_args()
+    c = Car(a.body, json.loads(a.look)).build(a.h)
+    info = c.save(a.out)
+    near = c.out
+    for lv in (1, 2):
+        c.out = c.far(lv)
+        i2 = c.save(str(Path(a.out).with_suffix("")) + f".l{lv}.npz")
+        print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
+        c.out = near
+    for k, (n, m) in sorted(info.items(), key=lambda t: -t[1][0]):
+        print(f"{k:12s}{m:12s}{n:7d}")
+    print("triangles", sum(n for n, _ in info.values()))

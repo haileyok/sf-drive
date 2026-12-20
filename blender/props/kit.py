@@ -87,7 +87,7 @@ def fetch(url, path):
     path = Path(path)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (asset build)"})
+        req = urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"})
         with urllib.request.urlopen(req, timeout=120) as r:
             data = r.read()
         path.write_bytes(data)
@@ -933,6 +933,53 @@ def entry(glb, lods, **extra):
             "lods": [{"node": o.name, "tris": tris(o), "slots": sorted({o.data.materials[p.material_index].name for p in o.data.polygons})} for o in lods],
             "size": [round(mx[0] - mn[0], 3), round(mx[2] - mn[2], 3), round(mx[1] - mn[1], 3)],
             "min": [round(-mx[0], 3), round(mn[2], 3), round(-mx[1], 3)], "max": [round(-mn[0], 3), round(mx[2], 3), round(-mn[1], 3)], **extra}
+
+
+def from_npz(name, path, mats, shift=(0, 0, 0)):
+    """mesh written by model.Model.save -> one object; mats = {mesh name in the file: Blender material}, one slot each"""
+    import numpy as np
+    d = np.load(path)
+    keys = [m for m in mats if f"{m}|v" in d]
+    k, V, F, N, Q, C, MI = 0, [], [], [], [], [], []
+    for i, m in enumerate(keys):
+        v, f, n, q, c = (d[f"{m}|{x}"] for x in "vfnqc")
+        V.append(v); F.append(f + k); N.append(n); Q.append(q); C.append(c); MI.append(np.full(len(f), i)); k += len(v)
+    V, F, N, Q, C, MI = map(np.concatenate, (V, F, N, Q, C, MI))
+    me = bpy.data.meshes.new(name)
+    me.vertices.add(len(V)); me.loops.add(len(F) * 3); me.polygons.add(len(F))
+    me.vertices.foreach_set("co", (V + np.array(shift, np.float32)).astype(np.float32).ravel())
+    me.loops.foreach_set("vertex_index", F.ravel())
+    me.polygons.foreach_set("loop_start", np.arange(len(F)) * 3)
+    for m in keys:
+        me.materials.append(mats[m])
+    me.polygons.foreach_set("material_index", MI)
+    me.polygons.foreach_set("use_smooth", np.ones(len(F), bool))
+    me.uv_layers.new(name="UVMap").data.foreach_set("uv", Q[F.ravel()].ravel())
+    a = me.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+    a.data.foreach_set("color", np.concatenate([C, np.ones((len(C), 1))], 1).astype(np.float32).ravel())
+    me.update()
+    me.validate()
+    me.normals_split_custom_set_from_vertices(N)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def vcol(m):
+    """multiply the base colour by the vertex colour"""
+    nt, b = m.node_tree, bsdf(m)
+    a = nt.nodes.new("ShaderNodeVertexColor")
+    a.layer_name = "Color"
+    x = nt.nodes.new("ShaderNodeMix")
+    x.data_type, x.blend_type = "RGBA", "MULTIPLY"
+    x.inputs[0].default_value = 1
+    s = b.inputs["Base Color"]
+    if s.is_linked:
+        nt.links.new(s.links[0].from_socket, x.inputs[6])
+    else:
+        x.inputs[6].default_value = s.default_value
+    nt.links.new(a.outputs["Color"], x.inputs[7])
+    nt.links.new(x.outputs[2], s)
 
 
 # ------------------------------------------------------------------ pictures
