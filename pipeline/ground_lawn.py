@@ -8,9 +8,10 @@ from __future__ import annotations
 import numpy as np
 import shapely
 
-OVER, BARE = 0.03, 0.055       # metres
+OVER, BARE = 0.05, 0.055       # metres
 RIM = 0.03
-STEP = 0.4                     # length of the outline's pieces
+STEP = 0.3                     # length of the outline's pieces
+SPILL = 0.12                   # so far soil and clippings lie on the paving; its mesh has a line there and says how near the lawn is (`edge`)
 
 
 def noise(p, size, seed=0):
@@ -35,7 +36,7 @@ def reach(p):
     """How far the turf goes beyond the drawn edge at points on it; negative where the ground is worn bare."""
     z = np.clip((0.55 * noise(p, 4.1, 1) + 0.45 * noise(p, 1.7, 2) - 0.54) / 0.10, 0, 1)
     worn = z * (0.5 + 0.5 * noise(p, 0.8, 3)) * BARE
-    return np.where(z > 0, -worn, OVER * noise(p, 0.45, 4))
+    return np.where(z > 0, -worn, OVER * noise(p, 0.36, 4))
 
 
 def lift(p):

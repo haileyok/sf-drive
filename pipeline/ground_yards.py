@@ -1,15 +1,17 @@
-"""Front yards: level or terraced beds behind a low wall at the sidewalk, with walks, steps and drives through them.
+"""Front yards: level beds, terraces or planted banks behind a low wall at the sidewalk, with walks, steps and drives through them.
 
   python ground_yards.py            # after ground_curbs.py, before ground_classes.py -> WORK/ground_yards_plan.pkl
 
 `plan` finds, for every parcel whose house stands back from the sidewalk, the strip between lot line and facade and cuts it into
 flat faces: beds (one to three terraces, and sections where the street is steep), treads, landings, drives. Doors, stairs and
-garages come from WORK/lotline.json (BUILDINGS). ground_classes.py puts the faces into the partition: a face's `block` is
+garages come from WORK/lotline.json (BUILDINGS). No wall is planned higher than WALL: above it there is a second terrace or a bank, and a
+house that the survey puts higher than wall and bank can reach shows more of its base. ground_classes.py puts the faces into the partition: a face's `block` is
 -(10 + its number). `levels` (called by ground_surface.py) then sets the heights against the finished sidewalk and makes the
 walls: WORK/ground_yards.pkl
 
   yards  [dict]   o, t, n   corner on the lot line, direction along it (lot on the left), direction into the lot
                   len, D    size; a, b: sidewalk height a + b u; T, by: the top terrace's height T + by u
+                  nt, bank  number of terraces; where the bank that runs to T at the house starts, metres above (or below) the sidewalk, 0 without one
   faces  [dict]   yard, kind (bed, flush, walk, tread, landing, drive, floor, gap: under a flight of the house), name (mesh), coef: height = c0 + c1 u + c2 d + c3 u d
                   with u, d metres along t and n from o. All heights are true surface heights
 """
@@ -34,8 +36,12 @@ PROCS = int(os.environ.get("SF_PROCS", 18))
 DMAX, DMIN = 8.0, 0.7          # setbacks that count as a front yard
 LMIN = 2.2                     # shortest front
 RISER, TREAD, STEEPEST = 0.17, 0.29, 0.24
-WALL = 1.25                    # a higher front gets a second terrace where there is room
+WALL = 1.25                    # a higher front gets a second terrace or a bank
+BANK, HIGH = 0.9, 3.2          # rise of the steepest bank, metres per metre, and of the highest
 UNDER = 0.3                    # the beds run on under the facade
+SILL = 0.17                    # step from the ground into a door
+RIM = 0.24                     # breadth of the bed below and behind its wall
+DRIVE = 0.33                   # steepest way into a garage
 _g = {}
 
 
@@ -152,6 +158,12 @@ def _parcel(k):
                 y["faces"] = _cut(y, free, body, [r for r in ent if (r["n"] @ n) < -0.7])
                 yards.append(y)
                 used.append(strip)
+    for r in ent:
+        if r["kind"] == "garage":
+            q = _drive(r, P, used, house, others, blk, k, h)
+            if q:
+                yards.append(q[0])
+                used.append(q[1])
     return yards
 
 
@@ -174,15 +186,22 @@ def _design(y, h, house):
 
 
 def _level(y):
-    """T, by, kind and the number of terraces from a, b, L (heights), len and D."""
+    """T, by, kind, the number of terraces and the bank from a, b, L (heights), len and D."""
     L, D, a, b = y["len"], y["D"], y["a"], y["b"]
+    y["bank"] = 0.0
     f = lambda u: a + b * u
     mid, by = L / 2, float(np.clip(b, -0.06, 0.06))
     y["by"] = by
     m = y["L"] - f(mid)
     ends = np.array([0.0, L])
+    r = np.random.default_rng(int(abs(y["o"] @ [57, 131]) * 100) % (1 << 31)).random(2)
     if m < -0.45:
-        y["kind"], y["nt"], y["T"] = "sunk", 1, y["L"] - by * mid
+        T = y["L"] - by * mid
+        deep = (f(ends) - T - by * ends).max()
+        T += max(deep - 0.4 - min(BANK * D, HIGH), 0.0)
+        y["kind"], y["nt"], y["T"] = "sunk", 1, T
+        if deep > 1.0:                                      # down a slope as well, not over the edge of a wall
+            y["bank"] = -(0.2 + 0.25 * r[1])
         return
     up = ends[np.argmax((b - by) * ends)]
     T = max(y["L"] - by * mid, f(up) - by * up)
@@ -190,9 +209,14 @@ def _level(y):
     if rise.max() < 0.26:
         y["kind"], y["nt"], y["T"], y["by"] = "flush", 1, a + max(min(m, 0.25), -0.02 * D), b
         return
-    y["kind"], y["T"] = "raised", T
-    room = max(int(D / 1.0), 1)
-    y["nt"] = min(1 if rise.max() <= WALL else 2 if rise.mean() < 2.5 else 3, room)
+    T -= max(rise.max() - WALL - min(BANK * D, HIGH), 0.0)
+    top = (T + by * ends - f(ends)).max()
+    y["kind"], y["T"], y["nt"] = "raised", T, 1
+    if top > WALL:
+        if top <= 1.9 * WALL and D >= 2.4 and r[0] < 0.45:
+            y["nt"] = 2
+        else:
+            y["bank"] = float(np.clip(top - min(BANK * D, HIGH), 0.35 + 0.75 * r[1], WALL))
 
 
 def _cut(y, free, body, ent):
@@ -200,7 +224,7 @@ def _cut(y, free, body, ent):
     o, t, n, L, D = y["o"], y["t"], y["n"], y["len"], y["D"]
     rnd = np.random.default_rng(int(abs(o @ [131, 57]) * 100) % (1 << 31))
     y["seed"] = int(rnd.integers(1 << 30))
-    bed = "path" if rnd.random() < (0.5 if D < 1.3 else 0.28) else "lot"
+    bed = "path" if rnd.random() < (0.5 if D < 1.3 else 0.28) and not y["bank"] else "lot"
     box = lambda u0, u1, d0, d1: Polygon([o + t * u0 + n * d0, o + t * u1 + n * d0, o + t * u1 + n * d1, o + t * u0 + n * d1])
     faces, taken = [], []
 
@@ -212,16 +236,23 @@ def _cut(y, free, body, ent):
                 faces.append(dict(poly=q, **k))
 
     f = lambda u: y["a"] + y["b"] * u
-    for r in sorted(ent, key=lambda r: r["kind"] == "garage"):
+    ways = []
+    for r in ent:
         q = r["p"] - o
         u, df = float(q @ t), float(q @ n)
         whole_flight = r["kind"] == "stairs" and (r.get("out") or 0) > df - 0.45      # their steps reach the sidewalk
         hw = r["w"] / 2 + (0.0 if whole_flight else 0.25 if r["kind"] == "garage" else 0.1)
         if u + hw < 0 or u - hw > L or not -0.2 < df < D + 1.5 or df < 0.25:
             continue
-        # narrow leftovers beside a walk belong to it
-        u0, u1 = u - hw, u + hw
-        u0, u1 = (0.0 if u0 < 0.35 else u0), (L if u1 > L - 0.35 else u1)
+        ways.append([u - hw, u + hw, r, u, df, whole_flight])
+    # narrow leftovers beside a walk or between two of them belong to it
+    ways.sort(key=lambda w: w[0])
+    for w in ways:
+        w[:2] = 0.0 if w[0] < 0.5 else w[0], L if w[1] > L - 0.5 else w[1]
+    for v, w in zip(ways[:-1], ways[1:]):
+        if 0 < w[0] - v[1] < 0.9:
+            v[1] = w[0] = (v[1] + w[0]) / 2
+    for u0, u1, r, u, df, whole_flight in sorted(ways, key=lambda w: w[2]["kind"] == "garage"):
         inner = df + 1.6
         whole = both_(box(u0, u1, -0.6, inner), body)
         if whole.is_empty:
@@ -234,10 +265,8 @@ def _cut(y, free, body, ent):
         elif whole_flight:
             add(part(-0.6, inner), kind="gap", name="path", **e)
         else:
-            H = y["T"] + y["by"] * u - f(u)
+            H = _aim(e, y["T"] + y["by"] * u - f(u), f(u))
             avail = df - e["out"] - (0.5 if e["out"] > 0 else 0.35)
-            if y["kind"] == "sunk":
-                H = -abs(H)
             if y["kind"] == "flush" or abs(H) < 0.07:
                 add(part(-0.6, inner), kind="walk", name="path", **e)
             else:
@@ -253,8 +282,41 @@ def _cut(y, free, body, ent):
     nt = y["nt"]
     for k in range(nt):
         d0, d1 = -0.6 if k == 0 else D * k / nt, D + 0.5 if k == nt - 1 else D * (k + 1) / nt
+        if k == 0 and y["kind"] == "raised" and bed == "lot":        # the wall stands on it, and no lawn grows there
+            add(both_(box(-0.01, L + 0.01, d0, RIM), free), kind="bed", name=bed, k=k, rim=True)
+            d0 = RIM
         add(both_(box(-0.01, L + 0.01, d0, d1), free), kind="flush" if y["kind"] == "flush" else "bed", name=bed, k=k)
     return faces
+
+
+def _aim(e, rise, foot, most=2.5):
+    """Rise of a walk from the sidewalk (height foot) to its door: up to the sill if that is near what the yard would do."""
+    if e.get("y") is None or e["out"] > 0:                       # steps of their own reach down to whatever there is
+        return rise
+    want = e["y"] - SILL - foot
+    return want if abs(want - rise) < most else rise
+
+
+def _drive(r, P, used, house, others, blk, k, h):
+    """A way into a garage that lies in no front yard."""
+    n, p = r["n"], r["p"]
+    if any(e.covers(shapely.Point(*(p + n * 0.4))) for e in used) or not P.buffer(0.6).covers(shapely.Point(*(p + n * 0.3))):
+        return None
+    ray = shapely.LineString([p + n * 0.3, p + n * 14.0]).intersection(P.buffer(0.05).exterior)
+    d = min(((np.asarray(c.coords)[0] - p) @ n for c in shapely.get_parts(ray) if not c.is_empty), default=0.0)
+    out = shapely.Point(*(p + n * (d + 0.8)))
+    if not 0.5 < d < 12 or any(o.contains(out) for o in others) or not any(b.contains(out) and b.exterior.distance(out) < 14 for b in blk):
+        return None
+    w, t = r["w"] + 0.5, np.array([n[1], -n[0]])
+    y = dict(o=p + n * d - t * w / 2, t=t, n=-n, len=w, D=d, k=k)
+    body = Polygon([y["o"] - y["n"] * 0.6, y["o"] + t * w - y["n"] * 0.6, y["o"] + t * w + y["n"] * (d + 0.5), y["o"] + y["n"] * (d + 0.5)]).intersection(P.buffer(0.6))
+    for e in used + others:
+        body = shapely.difference(body, shapely.make_valid(e), grid_size=0.001)
+    if not _design(y, h, house.buffer(-UNDER, join_style="mitre")) or body.area < 2:
+        return None
+    y["kind"], y["nt"], y["bank"] = "flush", 1, 0.0
+    y["faces"] = [f for f in _cut(y, shapely.Polygon(), body, [r]) if f["kind"] in ("drive", "floor")]
+    return (y, body) if y["faces"] else None
 
 
 def both_(a, b):
@@ -317,25 +379,64 @@ def height(f, y, p):
     return c[0] + c[1] * u + c[2] * d + c[3] * u * d, (c[1] + c[3] * d)[:, None] * y["t"] + (c[2] + c[3] * u)[:, None] * y["n"]
 
 
+def knots(p, f, yards):
+    """Points inside the polygon p of a bank, so that it is no plane but a slope that somebody dug: (n, 2)."""
+    y = yards[f["yard"]]
+    p = p.buffer(-0.3)
+    if f["kind"] != "bed" or not y["bank"] or p.is_empty:
+        return np.zeros((0, 2))
+    c = shapely.get_coordinates(p)
+    u, d = (c - y["o"]) @ y["t"], (c - y["o"]) @ y["n"]
+    u, d = np.meshgrid(np.arange(u.min(), u.max(), 0.7), np.arange(d.min(), d.max() + 0.35, 0.6))
+    r = np.random.default_rng(y["seed"])
+    u, d = (u + r.uniform(-0.18, 0.18, u.shape)).ravel(), (d + r.uniform(-0.15, 0.15, d.shape)).ravel()
+    q = np.round(y["o"] + u[:, None] * y["t"] + d[:, None] * y["n"], 4)
+    return q[shapely.contains_xy(p, *q.T)]
+
+
+def lumps(p):
+    """Unevenness of a planted bank at points p: height and slope."""
+    x, z = p[:, 0] * 2.3 + 0.7 * np.sin(p[:, 1] * 1.1), p[:, 1] * 2.7 + 0.7 * np.sin(p[:, 0] * 1.3)
+    return 0.045 * np.sin(x) * np.sin(z), 0.045 * np.column_stack([2.3 * np.cos(x) * np.sin(z), 2.7 * np.sin(x) * np.cos(z)])
+
+
+PLANTS = (0.24, 0.20, 0.32, 0.12, 0.12)      # 1 lawn, 2 bark mulch, 3 ivy, 4 gravel, 5 soil with weeds: shares of the yards
+
+
+def plant(Y, k):
+    """What grows on face k: number in PLANTS, 0 on paving."""
+    f = Y["faces"][k]
+    if f["name"] != "lot":
+        return 0
+    y = Y["yards"][f["yard"]]
+    r = np.random.default_rng(int(y["k"]) * 6151 + 5).random()
+    r = 0.2 + 0.68 * r if y["bank"] else r                                # neither gravel nor much of a lawn on a slope
+    q = int(np.searchsorted(np.cumsum(PLANTS), r * 0.9999)) + 1
+    return 5 if q == 1 and f.get("rim") else q
+
+
 def levels(street):
     """Heights for all faces against the finished sidewalks `street` (road level). Writes and returns WORK/ground_yards.pkl."""
     Y = pickle.load(open(WORK / "ground_yards_plan.pkl", "rb"))
     for y in Y["yards"]:
         us = np.arange(0.25, y["len"], 0.5)
         foot = bil(street, y["o"] + y["t"] * us[:, None] - y["n"] * 0.05) + CURB_H
-        kind, nt = y["kind"], y["nt"]
+        kind, nt, bank = y["kind"], y["nt"], y["bank"]
         y["b"], y["a"] = (float(v) for v in np.polyfit(us, foot, 1)) if len(us) > 2 else (0.0, float(foot.mean()))
         _level(y)
         if (y["kind"] == "flush") != (kind == "flush"):         # the plan's faces were cut for the other kind
             if kind == "flush":
                 y["T"], y["by"] = y["a"] + float(np.clip(y["L"] - y["a"] - y["b"] * y["len"] / 2, -0.02 * y["D"], 0.25)), y["b"]
-        y["kind"], y["nt"] = kind, nt
+        # a paved bed stays level
+        y["kind"], y["nt"], y["bank"] = kind, nt, (y["bank"] or bank) if bank else 0.0
     for f in Y["faces"]:
         y = Y["yards"][f["yard"]]
         a, b, T, by, D, L = y["a"], y["b"], y["T"], y["by"], y["D"], y["len"]
         k = f["kind"]
         if k == "flush":
             f["coef"] = (a, b, (T - a) / D, 0.0)
+        elif k == "bed" and y["bank"]:
+            f["coef"] = (a + y["bank"], b, (T - a - y["bank"]) / D, (by - b) / D)
         elif k == "bed":
             hm = T + by * L / 2 - a - b * L / 2
             f["coef"] = (T - (y["nt"] - 1 - f["k"]) * hm / y["nt"], by, 0.0, 0.0)
@@ -344,14 +445,15 @@ def levels(street):
             foot = a + b * u
             top = T + by * u if y["kind"] != "flush" else foot + (T - a) * df / D
             if k in ("drive", "floor"):
-                g = f["y"] if f["y"] is not None and abs(f["y"] - foot) < 0.2 * df else foot + float(np.clip(top - foot, -0.14 * df, 0.14 * df))
+                g = float(np.clip(f["y"] if f["y"] is not None else top, foot - DRIVE * df, foot + DRIVE * df))
                 f["coef"] = (g, 0.0, 0.0, 0.0) if k == "floor" else (a, b, (g - a) / df, -b / df)
             elif k == "gap":
                 f["coef"] = (a, b, 0.0, 0.0)
             elif k == "walk":
-                f["coef"] = (a, b, (top - a) / df, -b / df)
+                w = _aim(f, top - foot, foot, 0.12 * df)
+                f["coef"] = (a, b, (foot + w - a) / df, -b / df)
             else:
-                H = top - foot
+                H = _aim(f, top - foot, foot)
                 n = f["n"]
                 H = float(np.sign(H) * min(abs(H), 0.195 * n))
                 f["coef"] = (foot + H * ((f["i"] + 1) / n if k == "tread" else 1.0), 0.0, 0.0, 0.0)
@@ -380,6 +482,10 @@ def walls(Y, street):
     k = np.clip(np.searchsorted(key, rev), 0, len(o) - 1)
     hit = key[k] == rev
     other = np.where(hit, own[o[k]], -2)
+    # the strip below the wall is the same surface as the bed behind it
+    main = {(f["yard"], f["k"]): i for i, f in enumerate(faces) if f["kind"] == "bed" and not f.get("rim")}
+    same = np.array([main.get((f["yard"], f["k"]), i) if f.get("rim") else i for i, f in enumerate(faces)] + [-2, -1])      # own and other may be -1 and -2
+    own, other = same[own], same[other]
     isbed = np.array([f["kind"] == "bed" for f in faces])
     plain = np.array([f["kind"] in ("bed", "flush", "drive", "floor", "walk") for f in faces])
     m = (own >= 0) & hit & isbed[np.maximum(own, 0)] & (own != other) & ((other == -1) | (other >= 0) & plain[np.maximum(other, 0)])
@@ -409,7 +515,7 @@ def walls(Y, street):
                         continue
                     rnd = np.random.default_rng(ya["seed"])
                     r = dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], up=sign > 0, wild=False)
-                    q = gw.piece(r, np.arange(w - u), s, back[sl], rnd)
+                    q = gw.piece(r, np.arange(w - u), s, back[sl], rnd, gw.look(ya["k"], "yard"))
                     q["yard"] = faces[a]["yard"]
                     runs.append(q)
     ln = np.array([r["s"][-1] for r in runs]) if runs else np.zeros(1)

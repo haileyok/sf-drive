@@ -1,8 +1,9 @@
-"""Kerb ramps: where, which way, how wide. Called by ground_classes.py, which knows the final kerb lines.
+"""Kerb ramps and the lowered kerbs in front of garages: where, which way, how wide. Called by ground_classes.py, which knows the final kerb lines.
 
 Position: the ends of STREETS' crosswalk bands (WORK/streets/crosswalks.pkl; they were fitted to the paint in the aerial).
 Existence and dome plates: the city's survey (sfgov/curb_ramps.geojson), which knows the corner but only the
 intersection's centre as a position. Corners with a surveyed ramp but no crosswalk band get one in the middle of the return.
+Garages: WORK/driveways.json (BUILDINGS); doors side by side share one cut. A drive has `drive` = True, no domes and a short apron.
 """
 from __future__ import annotations
 
@@ -40,6 +41,63 @@ def survey():
                 g[0] += 1
                 g[1] |= p["detectablesurf"] == "1"
     return np.array(nodes), got
+
+
+def drives(lines, who, blocks, ramps):
+    """Kerb cuts in front of the garage doors, where the kerb is straight and no corner ramp is near."""
+    f = WORK / "driveways.json"
+    if not f.exists():
+        print("no driveways.json: no kerb cuts")
+        return []
+    D = np.array(json.loads(f.read_text()), float)
+    st = shapely.STRtree(lines)
+    dirs = np.column_stack([np.sin(D[:, 3]), np.cos(D[:, 3])])
+    got = {}
+    for (x, z, w, _), d in zip(D, dirs):
+        ray = LineString([(x, z), (x + d[0] * 14, z + d[1] * 14)])
+        best = None
+        for i in st.query(ray, predicate="intersects"):
+            for q in shapely.get_coordinates(ray.intersection(lines[i])):
+                e = np.hypot(*(q - [x, z]))
+                if best is None or e < best[0]:
+                    best = (e, q, i)
+        if best is not None:
+            s = lines[best[2]].project(shapely.Point(best[1]))
+            got.setdefault(best[2], []).append([s - w / 2 - 0.15, s + w / 2 + 0.15])
+    corner = cKDTree(np.array([r["p"] for r in ramps])) if ramps else None
+    out, lost = [], 0
+    for i, iv in sorted(got.items()):
+        line, k = lines[i], who[i]
+        iv.sort()
+        cuts = [iv[0]]
+        for a, b in iv[1:]:
+            if a - cuts[-1][1] < 1.1:                              # no stub of kerb between two doors
+                cuts[-1][1] = max(cuts[-1][1], b)
+            else:
+                cuts.append([a, b])
+        # a wide one is cut into planes of its own where the kerb bends
+        for q, (a, b) in enumerate(cuts):
+            room = min(a - cuts[q - 1][1] if q else 9.0, cuts[q + 1][0] - b if q + 1 < len(cuts) else 9.0)
+            F = float(np.clip(room / 2 - 0.05, 0.35, 0.55))
+            if a - F < 0 or b + F > line.length:
+                lost += 1
+                continue
+            c = np.array([line.interpolate(v).coords[0] for v in np.linspace(a - F, b + F, 9)])
+            t = (c[-1] - c[0]) / np.hypot(*(c[-1] - c[0]))
+            n = np.array([-t[1], t[0]])
+            m = np.array(line.interpolate((a + b) / 2).coords[0])
+            if not blocks[k][0].contains(shapely.Point(m + n * 0.2)):
+                n = -n
+            if np.abs((c - c[0]) @ n).max() > 0.05 or not blocks[k][0].contains(LineString([m + n * 0.05, m + n * 2.2])):
+                lost += 1
+                continue
+            if corner is not None and corner.query(m)[0] < (b - a) / 2 + F + 2.2:
+                lost += 1
+                continue
+            L = 0.95 + 0.35 * (np.abs(m @ [12.9898, 78.233]) % 1)
+            out.append(dict(p=m, n=n, w=float(b - a), L=float(L), F=F, block=k, plate=False, drive=True))
+    print(f"garages: {len(D)} doors, {len(out)} kerb cuts, {lost} without room")
+    return out
 
 
 def place(blocks):
@@ -144,5 +202,6 @@ def place(blocks):
         for r, e in zip(ramps, d[:, 1]):
             r["F"] = float(np.clip((e - r["w"]) / 2 - 0.05, 0.35, 1.5))
     print(f"kerb ramps: {n_band} at crosswalks, {n_rest} at other surveyed corners, {miss} corners without a place; {sum(r['plate'] for r in ramps)} with domes")
+    ramps += drives(lines, who, blocks, ramps)
     put(WORK / "ground_ramps.pkl", dict(ramps=ramps))
     return ramps

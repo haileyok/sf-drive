@@ -8,7 +8,8 @@ of wall is made:
   p      (n, 2) points on the lot line, world metres, the lot on the left
   foot   sidewalk height there, kerb included            top   underside of the cap
   back   the lot's height just behind the wall           s     metres along the run
-  a, b   mitred offset directions into the lot           cap, over, thick   sizes of cap, overhang and wall
+  off    mitred offset directions into the lot           cap, over, thick   sizes of cap, overhang and wall
+  look   what it is made of and its colour (LOOKS)
 
 `build` also returns the lots' height field, which runs level with the walls' tops, and how deep each cell lies behind a wall.
 """
@@ -33,6 +34,9 @@ UP, KEEP = 0.40, 0.25          # a wall starts where the levels differ by UP and
 NATURAL = 0.70                 # the same for parks and hillsides
 SHORT, GAP = 1.5, 1.25         # no wall shorter, no gap narrower
 PAVED = {"sidewalk", "brick", "curbtop", "median", "tactile"}
+# what walls are made of, as the ground shader numbers it; the second number is one of 8 colours
+POURED, BOARDS, STUCCO, BRICK, STONE = range(5)
+LOOKS = dict(yard=(0.34, 0.10, 0.32, 0.14, 0.10), lot=(0.50, 0.18, 0.16, 0.08, 0.08), wild=(0.25, 0.30, 0.0, 0.0, 0.45))       # shares of each
 LOTS = {"lot", "path", "pitch", "grass", "dirt", "rock"}
 WILD = {"grass", "dirt", "rock"}
 
@@ -93,6 +97,13 @@ def sample_line(c, wild):
     N.append(N[-1][-1:])
     C.append(np.array([True]))
     return np.concatenate(P), np.concatenate(N), np.concatenate(C)
+
+
+def look(who, where):
+    """(material, colour) of an owner's walls: `who` is any number that stands for the owner."""
+    r = np.random.default_rng(int(who) * 7919 + 13).random(2)
+    m = int(np.searchsorted(np.cumsum(LOOKS[where]), r[0] * 0.9999))
+    return min(m, 4), int(r[1] * 8)
 
 
 def intervals(m):
@@ -204,7 +215,7 @@ def build(street, upper, yards=()):
                 if len(k) < 2:
                     continue
                 kk = np.arange(i, e)[k]
-                out.append(piece(r, kk, s[k], v, rnd))
+                out.append(piece(r, kk, s[k], v, rnd, look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")))
     keep = [r for r in out if whole.contains(shapely.Point(r["p"][len(r["p"]) // 2]))]
     ln = np.array([r["s"][-1] for r in keep])
     ht = np.array([np.abs(r["back"] - r["foot"]).max() for r in keep])
@@ -214,13 +225,15 @@ def build(street, upper, yards=()):
     return lot, behind, keep
 
 
-def piece(r, k, s, v, rnd):
+def piece(r, k, s, v, rnd, made):
     p, n, foot = r["p"][k], r["n"][k], r["foot"][k]
     m = n.copy()
     m[1:] += n[:-1]
     m /= np.maximum(np.hypot(*m.T), 1e-9)[:, None]
     m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
     cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
+    if made[0] in (POURED, BOARDS) and rnd.random() < 0.55 or made[0] == STUCCO and rnd.random() < 0.35:
+        over = 0.0                                             # no cap: the top is part of the wall
     if r["up"]:
         top = np.maximum(v + 0.03 + 0.12 * rnd.random(), foot + 0.30)
     else:
@@ -238,7 +251,7 @@ def piece(r, k, s, v, rnd):
             lastk = q
     fine = dict(fp=p, fn=n, fy=np.asarray(v))                  # for the lots' height field
     return dict(p=p[keep], off=m[keep], foot=foot[keep], back=np.asarray(v)[keep], top=top[keep], s=s[keep], up=r["up"], cap=cap, over=over,
-                thick=thick, wild=r["wild"], **fine)
+                thick=thick, wild=r["wild"], look=made, **fine)
 
 
 def lot_field(upper, soft, runs):
@@ -273,11 +286,15 @@ def lot_field(upper, soft, runs):
 # ---- geometry ------------------------------------------------------------------------------------------------------
 
 def mesh(r):
-    """One piece as (positions, normals, uv, triangles), world x/z. uv: metres along the wall, metres above the sidewalk;
-    on the cap's top metres from the street side, metres along."""
+    """One piece as (positions, normals, uv, triangles), world x/z. uv.x: metres along the wall. uv.y: metres above its foot (-1 .. 7.4) + 16 number,
+    on level tops 8 + metres across + 16 number. number = 1 + material + 8 colour (`look`); a cap that stands out is concrete."""
     p, off, s, foot, top = r["p"], r["off"], r["s"], r["foot"], r["top"]
+    made, tone = r["look"]
+    body = 16.0 * (1 + made + 8 * tone)
+    lid = body if r["over"] == 0 and made != BRICK else 16.0 * (1 + POURED + 8 * ((tone * 3 + 1) % 8))
+    low = np.minimum(foot, r["back"]) if not r["up"] else foot
+    s = s + float(np.abs(p[0] @ [0.37, 0.71]) % 24.0)          # so that the joints of two walls are not in step
     o0, o1, cap, ov = -0.02, r["thick"], r["cap"], r["over"]
-    low_f = np.minimum(foot, r["back"]) - 0.25 if not r["up"] else foot - 0.25
     low_b = np.minimum(r["back"], foot) - 0.30 if not r["up"] else r["back"] - 0.30
     n = len(p)
     d = np.gradient(p, axis=0)
@@ -285,10 +302,16 @@ def mesh(r):
     left = np.column_stack([-d[:, 1], d[:, 0]])
     # cross section from the front foot over the cap to the back foot: (offset, height)
     f = lambda o, y: (np.full(n, o), y)
-    sec = [f(o0, foot - 0.25), f(o0, top), f(o0 - ov, top), f(o0 - ov, top + cap), f(o1 + ov, top + cap), f(o1 + ov, top), f(o1, top), f(o1, low_b)]
+    # the edge above the sidewalk is worn round
+    w = 0.012
+    sec = [f(o0, foot - 0.25), f(o0, top), f(o0 - ov, top), f(o0 - ov, top + cap - w), f(o0 - ov + w, top + cap), f(o1 + ov, top + cap), f(o1 + ov, top), f(o1, top), f(o1, low_b)]
     P, N, U, T = [], [], [], []
     m = 0
-    for (oa, ya), (ob, yb) in zip(sec[:-1], sec[1:]):
+    rise = lambda y, num, e=slice(None): np.clip(y - low[e], -0.95, 7.4) + num
+    for q, ((oa, ya), (ob, yb)) in enumerate(zip(sec[:-1], sec[1:])):
+        num = body if q in (0, 7) else lid
+        if np.abs(oa - ob).max() < 1e-6 and np.abs(ya - yb).max() < 1e-6:
+            continue
         dy, do = (yb - ya).mean(), (ob - oa).mean()
         L = max(np.hypot(dy, do), 1e-9)
         # going up the front the outside is on the street's side (-left)
@@ -296,25 +319,24 @@ def mesh(r):
         A = np.column_stack([p[:, 0] + off[:, 0] * oa, ya, p[:, 1] + off[:, 1] * oa])
         B = np.column_stack([p[:, 0] + off[:, 0] * ob, yb, p[:, 1] + off[:, 1] * ob])
         P += [A, B]
-        N += [nn, nn]
-        # level faces have the short way first, so that uv.x stays below 0.5 there
-        U += [np.column_stack([oa, s]), np.column_stack([ob, s])] if abs(dy) < 1e-6 else [np.column_stack([s, ya - foot]), np.column_stack([s, yb - foot])]
+        N += [nn, nn] if q != 3 else [np.column_stack([-left[:, 0], np.zeros(n), -left[:, 1]]), np.tile([0.0, 1.0, 0.0], (n, 1))]
+        U += ([np.column_stack([s, 8 + np.asarray(oa) - o0 + ov + num]), np.column_stack([s, 8 + np.asarray(ob) - o0 + ov + num])] if abs(dy) < 1e-6 or q == 3 else
+              [np.column_stack([s, rise(ya, num)]), np.column_stack([s, rise(yb, num)])])
         i = np.arange(n - 1)
         T += [np.column_stack([m + i, m + i + 1, m + n + i + 1]), np.column_stack([m + i, m + n + i + 1, m + n + i])]
         m += 2 * n
     # both ends
     for e, sg in ((0, -1), (n - 1, 1)):
         q = [np.array([p[e, 0] + off[e, 0] * o[e], y[e], p[e, 1] + off[e, 1] * o[e]]) for o, y in sec]
-        q = [q[0], q[1], q[6], q[7]], [q[2], q[3], q[4], q[5]]
+        q = [q[0], q[1], q[7], q[8]], [q[2], q[3], q[4], q[5], q[6]]
         nn = np.array([d[e, 0] * sg, 0, d[e, 1] * sg])
-        for w in q:
+        for w, num in zip(q, (body, lid)):
             w = np.array(w)
             P.append(w)
-            N.append(np.tile(nn, (4, 1)))
-            U.append(np.column_stack([(w[:, [0, 2]] - p[e]) @ left[e], w[:, 1] - foot[e]]))
-            t = np.array([[0, 1, 2], [0, 2, 3]]) + m
-            T.append(t if sg > 0 else t[:, ::-1])
-            m += 4
+            N.append(np.tile(nn, (len(w), 1)))
+            U.append(np.column_stack([s[e] + (w[:, [0, 2]] - p[e]) @ left[e], rise(w[:, 1], num, e)]))
+            T.append(np.array([[0, k, k + 1] for k in range(1, len(w) - 1)]) + m)
+            m += len(w)
     P, N, U, T = np.concatenate(P), np.concatenate(N), np.concatenate(U), np.concatenate(T)
     # counter-clockwise from outside in this frame: check each triangle against its normal
     a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]

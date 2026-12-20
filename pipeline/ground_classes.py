@@ -24,6 +24,7 @@ import shapely
 from PIL import Image
 from shapely.geometry import LineString, Polygon, box
 
+import ground_decks
 import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
@@ -103,6 +104,10 @@ def _mean_ang(ang, ln, idx):
 
 # ---- overlays from OSM ---------------------------------------------------------------------------------------------
 
+def parcel_polys():
+    return parts(shapely.unary_union([g for g, _ in parcels()]).buffer(0.4, join_style="mitre").buffer(-0.4, join_style="mitre").simplify(0.15))
+
+
 def overlays():
     ways, areas = load_osm()
     bl = [g for g, _ in buildings()]
@@ -135,7 +140,11 @@ def overlays():
             out[c].append((g, t))
     # paths: only where there is green around them, and plazas' own areas come from the polygons above
     green = shapely.unary_union([g for g, _ in out["grass"]]).buffer(1.0)
+    wide = green.buffer(5.0, quad_segs=3)
     shapely.prepare(green)
+    # from the green on they run through the park's own parcel, up to the sidewalk
+    lots = parcel_polys()
+    lst = shapely.STRtree(lots)
     for g, t in ways:
         hw = t.get("highway")
         if hw not in ("footway", "path", "steps", "pedestrian", "cycleway", "service") or t.get("footway") in ("sidewalk", "crossing", "traffic_island") \
@@ -148,7 +157,8 @@ def overlays():
         except (ValueError, IndexError):
             w = {"service": 3.6, "pedestrian": 4.0, "cycleway": 2.6, "steps": 2.0, "path": 1.4}.get(hw, 2.2)
         c = "dirt" if t.get("surface") in ("dirt", "ground", "unpaved", "compacted", "gravel", "fine_gravel", "earth") or hw == "path" and not t.get("surface") else "path"
-        out[c].append((g.simplify(0.15).buffer(min(w, 6) / 2, quad_segs=2, cap_style="flat").intersection(green), t))
+        g = g.simplify(0.15).buffer(min(w, 6) / 2, quad_segs=2, cap_style="flat").intersection(wide)
+        out[c].append((shapely.unary_union([g.intersection(green)] + [g.intersection(lots[i]) for i in lst.query(g, predicate="intersects")]), t))
     return out
 
 
@@ -214,7 +224,27 @@ def lawn(got, rest, out, lines):
     rim = t.buffer(-ground_lawn.RIM, join_style="mitre", mitre_limit=2).boundary
     if not rim.is_empty:
         lines.append(rim)
+    lines.append(t.simplify(0.05).buffer(ground_lawn.SPILL + 0.01, join_style="mitre", mitre_limit=2).boundary)
     return [(p, "grass", -1) for p in parts(t)] + [(p, "dirt", -1) for p in bare], shapely.unary_union([t, old])
+
+
+def flares(got, rest, out, own):
+    """Where paths meet each other and the sidewalk, people round the corner: pavement in the angle, and bare soil beyond it. Returns what is left
+    of the grass `got` and of `rest`; the new pieces go to `out`. own: the parcels."""
+    P = shapely.unary_union([q[0] for q in out if q[1] == "path"])
+    if P.is_empty or got.is_empty:
+        return got, rest
+    A = P.union(both(less(rest, shapely.unary_union([got, own])), P.buffer(8)))
+    for r, name, most in ((1.1, "path", 9.0), (2.0, "dirt", 7.0)):
+        new = [q for q in parts(both(less(A.buffer(r, quad_segs=4).buffer(-r, quad_segs=4), A), got)) if 0.04 < q.area < most]
+        if name == "dirt":
+            new = [q for q in new if ground_lawn.noise(np.array([[q.centroid.x, q.centroid.y]]), 5.0, 6)[0] > 0.35]
+        if not new:
+            continue
+        out += [(q, name, -1) for q in new]
+        u = shapely.unary_union(new)
+        A, got, rest = A.union(u), less(got, u), less(rest, u)
+    return got, rest
 
 
 def _block(k):
@@ -267,6 +297,14 @@ def _block(k):
         else:
             out += [(p, g or "median", -2) for p in parts(rest)]
     else:
+        # below a freeway: car parks and bare ground, no gardens. The sidewalk runs on.
+        fw = [_g["fw"][i] for i in _g["fwt"].query(rest, predicate="intersects")]
+        if fw:
+            u = both(less(shapely.unary_union(fw), B.exterior.buffer(3.0, quad_segs=2)), rest)
+            got = [p for p in parts(clean(u, 0.2)) if p.area > 3]
+            if got:
+                out += [(p, "path", -1) for p in got]
+                rest = less(rest, shapely.unary_union(got))
         for c in PRIO:
             st, geo = _g["ov"][c]
             hit = [geo[i] for i in st.query(rest, predicate="intersects")]
@@ -275,9 +313,18 @@ def _block(k):
             u = shapely.unary_union(hit)
             if c in ("grass",):
                 # the strip in front of a park is still a sidewalk where the curb is the park's edge
-                u = u.difference(B.exterior.buffer(_g["park_walk"], quad_segs=2))
+                pst, pgeo = _g["par"]
+                own = [pgeo[i] for i in pst.query(rest, predicate="intersects")]
+                # but the park goes to the end of its own ground
+                for q in own:
+                    if q.intersection(u).area > 0.6 * q.area:
+                        left = less(q, u)
+                        u = u.union(less(left, left.buffer(-1.3).buffer(1.4)))
+                own = shapely.unary_union(own)
+                u = less(u, less(B.exterior.buffer(_g["park_walk"], quad_segs=2), own))
             got = both(clean(both(rest, u), 0.1), rest)
             if c == "grass":
+                got, rest = flares(got, rest, out, own)
                 new, all_ = lawn(got, rest, out, lines)
                 out += new
                 rest = less(rest, all_)
@@ -453,9 +500,11 @@ def build():
         geo = [q for g, _ in ov[c] for q in parts(g.simplify(0.12))]
         _g["ov"][c] = (shapely.STRtree(geo), geo)
         print(f"overlay {c}: {len(geo)}")
-    par = parts(shapely.unary_union([g for g, _ in parcels()]).buffer(0.4, join_style="mitre").buffer(-0.4, join_style="mitre").simplify(0.15))
+    par = parcel_polys()
     _g["par"] = (shapely.STRtree(par), par)
     _g["park_walk"] = 2.4
+    _g["fw"] = np.array(parts(ground_decks.footprint()), dtype=object)
+    _g["fwt"] = shapely.STRtree(_g["fw"])
     _g["green"] = green_test()
     f = WORK / "ground_yards_plan.pkl"
     ya = pickle.load(open(f, "rb"))["faces"] if f.exists() else []

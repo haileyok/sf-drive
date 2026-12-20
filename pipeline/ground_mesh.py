@@ -18,6 +18,7 @@ import numpy as np
 import shapely
 import triangle as trilib
 
+import ground_decks
 import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
@@ -51,7 +52,25 @@ def _init():
     _g["kerbs"] = {k: gp.Kerbs(v) for k, v in S["kerbs"].items()}
     _g["crown"] = np.load(WORK / "ground_crown.npy", mmap_mode="r")
     _g["ramps"] = gp.load_ramps()
+    # paths in two of three parks are asphalt
+    green = {}
+    for f in S["faces"]:
+        if f[3] == "grass" and f[5] >= 0:
+            green[f[5]] = green.get(f[5], 0) + f[2].area
+    _g["parks"] = {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
     _g["c0"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    _g["fw"] = ground_decks.footprint().buffer(0.05)
+    shapely.prepare(_g["fw"])
+    # the ground beside a freeway is nobody's lawn: blocks that lie mostly within 20 m of one
+    near = _g["fw"].buffer(20)
+    shapely.prepare(near)
+    a = {}
+    for f in S["faces"]:
+        if f[3] in ("lot", "grass", "path") and f[5] >= 0:
+            q = a.setdefault(f[5], [0.0, 0.0])
+            q[0] += f[2].area
+            q[1] += f[2].area * shapely.contains_xy(near, f[2].centroid.x, f[2].centroid.y)
+    _g["verge"] = np.array([b for b, q in a.items() if q[1] > 0.5 * q[0]], int)
     t, d = {}, {}
     for f, lv in zip(S["faces"], S["level"]):
         t.setdefault(f[:2], []).append((*f[2:], int(lv)))
@@ -239,6 +258,7 @@ def layer(i, j, F, levs, quad):
         dist = np.zeros(len(q))
         dist[idx[0]] = d
         q = q[dist > np.clip(0.3 * qs, 0.35, 1.6)]
+    q = np.concatenate([q] + [ground_yards.knots(polys[k], _g["yards"]["faces"][yard[k]], _g["yards"]["yards"]) for k in np.nonzero(yard >= 0)[0]])
     pts = np.concatenate([V, q]) - org
     rep = shapely.get_coordinates(shapely.point_on_surface(np.array(polys, dtype=object))) - org
     reg = np.column_stack([rep, np.arange(len(polys)) + 1.0, np.zeros(len(polys))])
@@ -249,6 +269,7 @@ def layer(i, j, F, levs, quad):
     lost = int((fid < 0).sum())
     T, fid = T[fid >= 0], fid[fid >= 0]
     cls = np.array(names, dtype=object)[fid]
+    plant = np.array([ground_yards.plant(_g["yards"], y) if y >= 0 else 0 for y in yard])[fid]
     # counter-clockwise from above is Babylon's front face
     p0, p1, p2 = W[T[:, 0]], W[T[:, 1]], W[T[:, 2]]
     ar = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
@@ -268,6 +289,11 @@ def layer(i, j, F, levs, quad):
         if q >= 6:
             f = _g["yards"]["faces"][yids[q - 6]]
             H[q, u], G[q, u] = ground_yards.height(f, _g["yards"]["yards"][f["yard"]], W[u])
+            if _g["yards"]["yards"][f["yard"]]["bank"] and f["kind"] == "bed":
+                m = u[(u >= len(V)) & (u < len(pts))]
+                y, g = ground_yards.lumps(W[m])
+                H[q, m] += y
+                G[q, m] += g
             continue
         lv, k = q // 3, q % 3
         lev = levs[0] if lv == 0 else levs[2]
@@ -308,6 +334,10 @@ def layer(i, j, F, levs, quad):
         n = np.column_stack([-g[:, 0], np.ones(len(g)), -g[:, 1]])
         return n / np.linalg.norm(n, axis=1)[:, None]
 
+    # how near a lawn is on the paving: 1 at its edge, 0 from SPILL on
+    turf = [p for p, c in zip(polys, names) if c == "grass"]
+    turf = shapely.STRtree(turf) if turf and not deck else None
+
     def emit(name, s, attr=None, uv=None, mat=None):
         """Triangles s with a vertex for every combination of (plan vertex, group, ramp plane, attr)."""
         t = T[s]
@@ -319,8 +349,15 @@ def layer(i, j, F, levs, quad):
                  position=np.column_stack([W[v, 0] - org[0], H[gr, v], W[v, 1] - org[1]]))
         if uv is not None:
             m["uv"] = uv(v, k[:, 3] if attr is not None else cd)
+        if turf is not None and (name in PAVED or name in ("path", "ramp")):
+            e = np.zeros(len(v))
+            a, d = turf.query_nearest(shapely.points(W[v]), max_distance=ground_lawn.SPILL, return_distance=True, all_matches=False)
+            e[a[0]] = 1 - d / ground_lawn.SPILL
+            if (e > 0.02).any():
+                m["edge"] = e
         meshes.append(m)
 
+    verge = np.isin(block[fid], _g["verge"]) & (yard[fid] < 0)
     for c in dict.fromkeys(names):
         s = cls == c
         if not s.any() or c in PAVED:
@@ -329,14 +366,34 @@ def layer(i, j, F, levs, quad):
             u, ix = np.unique(T[s], return_inverse=True)
             meshes.append(dict(name="water", material="water", index=ix.reshape(-1, 3), normal=np.tile([0.0, 1, 0], (len(u), 1)),
                                position=np.column_stack([W[u, 0] - org[0], np.full(len(u), SEA), W[u, 1] - org[1]])))
+        elif c == "road":                    # 1 + metres to the kerb
+            def gutter(v, lv):
+                d = np.zeros(len(v))
+                for q in np.unique(lv):
+                    d[lv == q] = np.minimum(kerbs[q].near(W[v[lv == q]], block=False)[0], 5)
+                return np.column_stack([np.zeros(len(v)), 1 + d])
+            emit(c, s, grp // 3, gutter)
+        elif c == "path":
+            asphalt = np.isin(block[fid], list(_g["parks"])) | shapely.contains_xy(_g["fw"], *W[T].mean(1).T)
+            steep = np.hypot(*np.moveaxis(G[grp[:, None], T].mean(1), -1, 0)) > 0.3
+            emit(c, s, np.where(asphalt, np.where(steep, 5, 1), 0), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+        elif c in ("lot", "grass") and (s & verge).any():
+            emit("yard", s & verge, np.where(block[fid] * 7919 % 10 < 4, 3, 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
+            if (s & ~verge).any():
+                emit(c, s & ~verge)
+        elif c == "lot":                     # front yards say what grows there; their lawns are lawns for the blades of grass as well
+            for name, q, mat in ((c, plant == 0, "lot"), (c, plant == 1, "grass"), ("yard", plant > 1, "path")):
+                if (s & q).any():
+                    emit(name, s & q, plant, lambda v, k: np.column_stack([k, np.zeros(len(v))]) if mat == "path" else np.zeros((len(v), 2)), mat)
         else:
             emit(c, s)
 
-    # scored concrete and brick: one kerb frame per block side
+    # scored concrete and brick: one kerb frame per block side, starting anywhere in the shader's pattern (eight slabs long)
     def frame(v, sd):
         S = _g["sides"][np.maximum(sd, 0)]
         rel = W[v] - S[:, :2]
         uv = np.column_stack([(rel * S[:, 2:]).sum(1), rel[:, 1] * S[:, 2] - rel[:, 0] * S[:, 3]])
+        uv[:, 0] += 8 * 0.914 * (np.maximum(sd, 0) * 37 % 101)
         uv[sd < 0] = (W[v] - org)[sd < 0]
         return uv
 
@@ -429,7 +486,9 @@ def steps(meshes, W, T, grp, cls, H, org):
         nn = np.column_stack([d[:, 1] / ln, np.zeros(len(a)), -d[:, 0] / ln])
         P, Q, z0 = W[a] - org, W[b] - org, np.zeros(len(a))
         pos = np.stack([np.column_stack(c) for c in ((P[:, 0], la, P[:, 1]), (Q[:, 0], lb, Q[:, 1]), (Q[:, 0], tb, Q[:, 1]), (P[:, 0], ta, P[:, 1]))], 1)
-        uv = np.stack([np.column_stack(c) for c in ((z0, z0), (ln, z0), (ln, tb - lb), (z0, ta - la))], 1)
+        # as on ground_walls.py's walls, plain concrete
+        h = lambda y: np.minimum(y, 7.4) + 16
+        uv = np.stack([np.column_stack(c) for c in ((z0, h(z0)), (ln, h(z0)), (ln, h(tb - lb)), (z0, h(ta - la)))], 1)
         ix = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
         meshes.append(dict(name=name, material=mat, position=pos.reshape(-1, 3), normal=np.repeat(nn, 4, 0), uv=uv.reshape(-1, 2), index=ix))
 
