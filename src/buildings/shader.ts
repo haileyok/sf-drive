@@ -1,5 +1,6 @@
 import { LAYERS, L, METAL } from "./layers";
 import { WINDOW_GLSL } from "./window";
+import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const farr = (a: readonly number[]) => `float[${a.length}](${a.map(f).join(",")})`;
@@ -122,7 +123,7 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   if (l == ${L.signs} && fClock.y > 0.0) {
     // two boards of three have lamps, until the shop closes or a little longer
     float h = vFid.y * 0.173, t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x;
-    if (fh1(h) < 0.66 && t < 20.7 + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) f_emit = f_alb * mix(vec3(1.0, 0.72, 0.45), vec3(0.95, 0.97, 1.0), step(0.6, fh1(h + 0.53))) * (0.06 + 0.16 * fh1(h + 0.13)) * fClock.y * fClock.z
+    if (fh1(h) < 0.66 && t < 20.7 + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) f_emit = f_alb * mix(vec3(1.0, 0.72, 0.45), vec3(0.95, 0.97, 1.0), step(0.6, fh1(h + 0.53))) * (0.06 + 0.16 * fh1(h + 0.13)) * ${f(NIGHT.sign)} * fClock.y * fClock.z
       * (0.35 + 1.3 * smoothstep(-0.4, 1.3, vFuv.y));   // the lamps stand above it
   }
   #endif

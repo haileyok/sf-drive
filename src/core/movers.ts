@@ -23,6 +23,11 @@ float packMover(float id, float amb, float noise) { return unpackHalf2x16(0x4000
 int moverId(float a) { return a < 1.75 ? 0 : int(((packHalf2x16(vec2(a, 0.0)) & 0xffffu) - 0x4000u) >> 3u); }
 float moverAmbient(float a) { return float((packHalf2x16(vec2(a, 0.0)) & 7u)) / 7.0; }`;
 
+/** Ground after dark or in the wet: share of ambient light and roughness in one 16-bit float from 1 to 1.75 (768 steps). */
+export const GROUND_GLSL = /* glsl */ `
+float packGround(float amb, float rough, float noise) { return 1.0 + (floor(clamp(rough, 0.0, 1.0) * 47.0 + 0.5) * 16.0 + min(floor(clamp(amb, 0.0, 1.0) * 15.0 + noise), 15.0)) / 1024.0; }
+vec2 unpackGround(float a) { float n = floor((a - 1.0) * 1024.0 + 0.5), r = floor(n / 16.0); return vec2((n - r * 16.0) / 15.0, r / 47.0); }`;
+
 export class Movers {
   readonly texture: RawTexture;
   private readonly data = new Float32Array(MOVERS * 3 * 4);

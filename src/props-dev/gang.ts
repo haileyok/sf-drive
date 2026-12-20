@@ -62,6 +62,9 @@ export class Gang implements Choosy {
   private on = false;
   private turn = -1;
   private readonly close = new Map<Troop, boolean>();
+  private readonly box = new BoundingInfo(new Vector3(), new Vector3());
+  private readonly lo = new Vector3();
+  private readonly hi = new Vector3();
   drawn = 0;
 
   constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null) {
@@ -82,6 +85,7 @@ export class Gang implements Choosy {
     L.freezeWorldMatrix();
     L._thinInstanceDataStorage.instancesCount = 1;             // or it would take this for a plain mesh
     L._renderWithThinInstances = (_sub, _fill, effect, e) => this.draw(e, effect);
+    L.setBoundingInfo(this.box);
     L.setEnabled(false);
     pieces.set(L, this);
   }
@@ -108,7 +112,7 @@ export class Gang implements Choosy {
       P.sort((a, b) => (a.troop.l - b.troop.l) * back);
       let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
       for (const { troop: t } of P) { x0 = Math.min(x0, t.x0); y0 = Math.min(y0, t.y0); z0 = Math.min(z0, t.z0); x1 = Math.max(x1, t.x1); y1 = Math.max(y1, t.y1); z1 = Math.max(z1, t.z1); }
-      this.leader.setBoundingInfo(new BoundingInfo(new Vector3(x0, y0, z0), new Vector3(x1, y1, z1)));
+      this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
     }
     if (on !== this.on) this.leader.setEnabled((this.on = on));
   }
@@ -161,6 +165,23 @@ export class Gang implements Choosy {
     if (picture) this.drawn = sum / 3;
   }
 }
+
+/** One buffer on the graphics card with the places of all meshes of a troop. Whoever calls it again for the same meshes empties `bound` of their hands. */
+export function placesOf(engine: AbstractEngine, matrix: Float32Array, meshes: readonly Mesh[]): Buffer {
+  const b = new Buffer(engine, matrix, true, 16, false, true), rows: VertexBuffer[] = [];
+  for (let i = 0; i < 4; i++) rows.push(b.createVertexBuffer(`world${i}`, i * 4, 4));
+  for (const mesh of meshes) {
+    const store = storeOf(mesh);
+    store.matrixBuffer = b;
+    store.matrixData = matrix;
+    store.matrixBufferSize = matrix.length;
+    for (const r of rows) mesh.setVerticesBuffer(r, false);
+  }
+  return b;
+}
+export interface Store { instancesCount: number; matrixBuffer: Buffer | null; matrixData: Float32Array | null; matrixBufferSize: number }
+/** What Babylon knows about the thin instances of a mesh. */
+export const storeOf = (m: Mesh): Store => (m as unknown as { _thinInstanceDataStorage: Store })._thinInstanceDataStorage;
 
 /** The gangs of a scene. */
 export class Gangs {

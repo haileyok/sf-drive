@@ -251,9 +251,9 @@ def lawn(got, rest, out, lines):
     return [(p, "grass", -1) for p in parts(t)] + [(p, "dirt", -1) for p in bare], shapely.unary_union([t, old])
 
 
-def flares(got, rest, out, own):
+def flares(got, rest, out, own, front):
     """Where paths meet each other and the sidewalk, people round the corner: pavement in the angle, and bare soil beyond it. Returns what is left
-    of the grass `got` and of `rest`; the new pieces go to `out`. own: the parcels."""
+    of the grass `got` and of `rest`; the new pieces go to `out`. own: the parcels; front: the strip along the kerb, where soil has no soft edge (lawn.ts)."""
     P = shapely.unary_union([q[0] for q in out if q[1] == "path"])
     if P.is_empty or got.is_empty:
         return got, rest
@@ -261,7 +261,7 @@ def flares(got, rest, out, own):
     for r, name, most in ((1.1, "path", 9.0), (2.0, "dirt", 7.0)):
         new = [q for q in parts(both(less(A.buffer(r, quad_segs=4).buffer(-r, quad_segs=4), A), got)) if 0.04 < q.area < most]
         if name == "dirt":
-            new = [q for q in new if ground_lawn.noise(np.array([[q.centroid.x, q.centroid.y]]), 5.0, 6)[0] > 0.35]
+            new = [q for q in new if ground_lawn.noise(np.array([[q.centroid.x, q.centroid.y]]), 5.0, 6)[0] > 0.35 and not q.intersects(front)]
         if not new:
             continue
         out += [(q, name, -1) for q in new]
@@ -362,7 +362,18 @@ def _block(k):
         rest = less(rest, shapely.unary_union([p for p, _ in paved]))
     if kind == "island":
         g = _g["green"](B)
-        if g == "grass":
+        # some are hillsides that nobody tends
+        whole = B.area
+        for c in ("rock", "dirt", "ivy", "weeds", "meadow") if g and whole > 150 else ():
+            st, geo = _g["ov"][c]
+            hit = [geo[i] for i in st.query(rest, predicate="intersects")]
+            got = [p for p in parts(both(clean(both(rest, shapely.unary_union(hit)), 0.1), rest)) if p.area > 0.5] if hit else []
+            if got:
+                out += [(p, c, -1) for p in got]
+                rest = less(rest, shapely.unary_union(got))
+        if g and rest.area < 0.5 * whole:
+            out += [(p, "meadow", -1) for p in parts(rest)]
+        elif g == "grass":
             out += lawn(rest, rest, out, lines)[0]
         else:
             out += [(p, g or "median", -2) for p in parts(rest)]
@@ -397,7 +408,7 @@ def _block(k):
                 u = less(u, less(B.exterior.buffer(_g["park_walk"], quad_segs=2), own))
             got = both(clean(both(rest, u), 0.1), rest)
             if c == "grass":
-                got, rest = flares(got, rest, out, own)
+                got, rest = flares(got, rest, out, own, B.exterior.buffer(3.6, quad_segs=2))
                 new, all_ = lawn(got, rest, out, lines)
                 out += new
                 rest = less(rest, all_)
@@ -453,6 +464,18 @@ def _block(k):
         if got:
             out += [(p, c, -1) for p, c in got]
             rest = less(rest, shapely.unary_union([p for p, _ in got]))
+        # crumbs between the pieces of open ground are no paving
+        crumbs = [p for p in parts(rest) if (p.area < 1.5 or p.buffer(-0.35).is_empty) and p.distance(B.exterior) > CURB_W + 0.3]
+        if crumbs:
+            land = [(q, c) for q, c, _ in out if c in PRIO or c == "lot"]
+            st, took = shapely.STRtree([q for q, _ in land]), []
+            for p in crumbs:
+                # to the neighbour that has most of its outline
+                by = st.query(shapely.points(shapely.get_coordinates(shapely.segmentize(p.exterior, 0.2))), predicate="dwithin", distance=0.02)[1]
+                if len(by):
+                    out.append((p, land[np.bincount(by).argmax()][1], -1))
+                    took.append(p)
+            rest = less(rest, shapely.unary_union(took)) if took else rest
         for p in parts(rest):
             near = [c for c in cuts if c.intersects(p)]
             ps = [p]
