@@ -61,10 +61,10 @@ def walled_in(o):
 
 
 def out_of_reach(o, slope=1 / 3, bump=0.2):
-    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door, or that nobody sees."""
+    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door, or that nobody sees, or on a houseboat."""
     d, ws = to_walk(o)
     y0 = ground_y(o["x"] + o["nx"] * 0.1, o["z"] + o["nz"] * 0.1)
-    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump) | walled_in(o)))
+    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump) | walled_in(o) | (np.isnan(d) & (o["y"] < 1.0))))
 
 
 def write_shut(o, rows, tiles):

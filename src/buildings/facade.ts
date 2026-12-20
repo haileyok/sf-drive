@@ -209,6 +209,9 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   const { s, b, c, r } = x, { F, w } = f, len = F.len, z = resLook(x), st = b.style;
   placeBays(x, f, z);
   f.bays.sort((p, o) => p.u0 - o.u0);
+  // the storey where the bays begin: the first that stands clear of what hides the foot of the wall
+  const clear = f.grounded ? 0 : floors.findIndex((v) => v >= f.bottom - 0.3);
+  if (clear < 0 || clear >= n) f.bays.length = 0;
   const f0 = floors[0], fhOf = (i: number) => (i < n ? floors[i + 1] - floors[i] : Math.max(2.3, top - floors[i] - 0.4)), bays = f.bays;
   const win = (u0: number, u1: number, v: number, i: number, h = z.h, sill = z.sill, kind = z.kind, hood = z.hood): Op => {
     const fh = i < n ? fhOf(i) : 3, hh = Math.min(h, fh - 0.55), ss = Math.min(sill, fh - hh - 0.35);
@@ -372,11 +375,12 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   }
   // ---- storeys
   const soot = sootOf(x);
-  const first = Math.max(0, floors.findIndex((v) => v >= f.bottom - 0.3));
+  // a wall that comes up behind a lower roof starts there, in the middle of a storey
+  const low = f.grounded ? -Infinity : f.bottom;
   const inEntry = entries.filter((e) => e.head > f0 + 0.5);
-  for (let i = first; i < n; i++) {
+  for (let i = 0; i < n; i++) {
     const v0 = floors[i], v1 = i === n - 1 ? top : floors[i + 1];
-    if (v1 <= f.bottom) continue;
+    if (v1 <= low + 0.03) continue;
     let at = 0;
     for (const y of [...bays, { u0: len, u1: len } as Bay]) {
       const a = at, e = y.u0;
@@ -387,13 +391,13 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       let p = a;
       for (const h of [...cut, { u0: e, u1: e } as Entry]) {
         if (h.u0 - p > z.w + 0.5) {
-          ops.push(...row(p, h.u0, z.w, z.step, (u0, u1, j) => (Math.max(f.gnd(u0), f.gnd(u1)) > v0 + z.sill || (!f.main && n < 5 && r(f.key + 20 + i * 9 + j) < 0.1) ? null : win(u0, u1, v0, i))));
+          ops.push(...row(p, h.u0, z.w, z.step, (u0, u1, j) => (Math.max(f.gnd(u0), f.gnd(u1)) > v0 + z.sill || low > v0 + z.sill - 0.12 || (!f.main && n < 5 && r(f.key + 20 + i * 9 + j) < 0.1) ? null : win(u0, u1, v0, i))));
         }
         if (h.u1 > h.u0) ops.push({ u0: h.u0, u1: h.u1, v0: h.y, v1: h.head, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         p = h.u1;
       }
       const mat = st === "modern_res" && r(48) < 0.5 && i % 2 === 1 ? c.body2 : wall;
-      strip(k, F, a, e, v0, v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : soot);
+      strip(k, F, a, e, Math.max(v0, low - 0.05), v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : soot);
       if (k.hi && st === "victorian" && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(F, a, e, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
       if (st === "modern_res" && i > 0 && e - a > 2.2 && r(49) < 0.6)
         ops.forEach((o, j) => {
@@ -407,7 +411,10 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     }
   }
   if (n < 1) { s.use(wall); s.front(F, 0, len, Math.max(f0, f.bottom), top, 0, 1, 0.85); }
-  bays.forEach((y, bi) => bay(x, k, f, y, bi, floors, n, top, bayFrom, z, wall));
+  bays.forEach((y, bi) => {
+    if (clear > 0 && floors[clear] > low) { s.use(wall); s.front(F, y.u0, y.u1, low - 0.05, floors[clear]); }
+    bay(x, k, f, y, bi, clear > 0 ? floors.slice(clear) : floors, n - Math.max(0, clear), top, bayFrom, z, wall);
+  });
   // ---- belts
   const banded = st === "victorian" && r(63) < 0.4;
   if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old") && n > 0) {
