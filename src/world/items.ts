@@ -13,6 +13,7 @@ import { Geometry } from "@babylonjs/core/Meshes/geometry";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
+import { GROUND_GLSL } from "../core/movers";
 import type { MeshData } from "../core/sfm";
 import { SHOP_DAY } from "../buildings/shopLight";
 import { casterLayers } from "../core/shadowCull";
@@ -48,6 +49,14 @@ const SHOP = /* glsl */ `
           return vec4(c * 0.8 * (dim ? 0.1 : cool ? 0.3 : 0.22) * exp2(-fract(Z * 7.0)) * iHour.z * on, 1.0 + on);
         }`;
 
+/** Damp evenings and rain: what lies outside and looks up gets darker the more it soaks up, and slick; iron only slick. Not for what is cut out: leaves would turn into mirrors. */
+const WET = /* glsl */ `if (cityWet.x > 0.0 && vIshop.a < 0.5) {
+            i_wet = min(1.0, cityWet.x * 1.5) * smoothstep(0.25, 0.9, N.y);
+            i_albedo *= 1.0 - 0.45 * i_wet * i_rough * (1.0 - 0.7 * i_metal);
+            i_rough = mix(i_rough, min(i_rough, 0.22 + 0.20 * h), 0.85 * i_wet);
+            i_normal = normalize(mix(i_normal, N, 0.4 * i_wet)); i_wet *= step(0.95, N.y);
+          }`;
+
 function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Record<"vertex" | "fragment", Record<string, string>> {
   const N = layers.length, list = (n: number, get: (l: Layer) => number[]) => `vec${n}[${N}](${layers.map((l) => vec(n, get(l))).join(",")})`;
   const all = (n: number, get: (l: Layer) => number) => `float[${n}](${layers.map((l) => f(get(l))).join(",")})`;
@@ -76,9 +85,10 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
     fragment: {
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
         precision highp sampler2DArray;
+        ${GROUND_GLSL}
         uniform sampler2DArray iColor; uniform sampler2DArray iDetail; uniform sampler2DArray iLabel;
         varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
-        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal;
+        vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal; float i_wet = 0.0;
         void itemSurf(vec3 P, vec3 N, vec3 eye) {
           float l = floor(vIsurf.x + 0.5);
           bool label = l > 31.5;
@@ -106,6 +116,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             vec2 n = d.xy * 2.0 - 1.0;
             i_normal = normalize(N + T * n.x - B * n.y);
           }
+          ${cut ? "" : WET}
         }`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: "itemSurf(vPositionW, normalize(vNormalW), vEyePosition.xyz);",
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = i_albedo;",
@@ -117,6 +128,8 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         #endif
         finalEmissive += i_albedo * vIshop.rgb;
         ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.1, ${f(GLOW)}, iHour.y) : iHour.y * ${f(GLOW)}) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
+      // a wet lid lies in the wet road: it mirrors the same lamps (postShaders.ts)
+      CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: cut ? "" : "if (i_wet > 0.2) finalColor.a = packGround(finalColor.a, i_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
     },
   };
 }
