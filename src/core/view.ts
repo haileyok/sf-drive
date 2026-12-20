@@ -32,6 +32,8 @@ export class Horizon {
   private known = false;
   /** milliseconds the last look around took */
   cost = 0;
+  /** metres the eye may move before the next look around: more for whoever moves fast, or it would be every frame */
+  private loose = 0.25;
 
   private constructor(private readonly heights: Heights, private readonly top: Uint16Array | null) {}
 
@@ -55,7 +57,9 @@ export class Horizon {
 
   /** Looks around again when the eye has moved. */
   update(x: number, y: number, z: number): void {
-    if (!this.top || (Math.abs(x - this.x) < 0.25 && Math.abs(z - this.z) < 0.25 && Math.abs(y - this.y) < 0.15)) return;
+    const loose = Math.min(1.2, 0.25 + Math.max(0, view.speed - 3) * 0.06);
+    if (!this.top || (Math.abs(x - this.x) < loose && Math.abs(z - this.z) < loose && Math.abs(y - this.y) < 0.15)) return;
+    this.loose = loose;
     const t0 = performance.now(), { nx, nz, x0, z0, step, base, scale } = this.heights.meta, T = this.top, S = this.slope;
     this.x = x; this.y = y; this.z = z;
     const at = (px: number, pz: number): number => {
@@ -85,7 +89,7 @@ export class Horizon {
   hides(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, slack = 0.5): boolean {
     if (!this.known) return false;
     const dx = (x0 + x1) / 2 - this.x, dz = (z0 + z1) / 2 - this.z, d = Math.sqrt(dx * dx + dz * dz);
-    const r = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 2 + slack, near = d - r;
+    const r = Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) / 2 + slack + this.loose - 0.25, near = d - r;
     if (near < 14) return false;
     const up = y1 + 0.2 - this.y, t = up / (up > 0 ? near : d + r) + 0.004, s = before(near);
     const mid = (Math.atan2(dx, dz) / (2 * Math.PI)) * AROUND, half = (Math.asin(Math.min(1, r / d)) / (2 * Math.PI)) * AROUND;
