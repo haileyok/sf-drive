@@ -84,6 +84,8 @@ async function start() {
   const paint = { paint_white: paintM(0.62, 0.62, 0.6), paint_yellow: paintM(0.62, 0.4, 0.07), paint_red: paintM(0.29, 0.075, 0.06), paint_green: paintM(0.1, 0.3, 0.13), rail: paintM(0.3, 0.29, 0.27) };
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
+  let mirrors = false;
+  void facade.facade.mirrors(scene).catch((e) => console.warn("no skyline map", e)).then(() => { mirrors = true; });
   const world = new World(scene, heights, { ground, water, wear: water, wires: null, rail: paint.rail }, shadows);
   const houses = new Houses(scene, world.pool, facade, shadows);
   if (params.has("small")) { world.nearRadius = world.groundRadius = 25; world.midRadius = -1; world.wearRadius = -1; }
@@ -119,7 +121,7 @@ async function start() {
     window.__ready = false;
     for (let ok = 0; ok < 12; ) {
       await new Promise((r) => requestAnimationFrame(r));
-      ok = world.settled && houses.settled && sky.ready && facade.facade.loaded && scene.isReady() ? ok + 1 : 0;
+      ok = world.settled && houses.settled && sky.ready && facade.facade.loaded && mirrors && scene.isReady() ? ok + 1 : 0;
     }
     window.__ready = true;
   };
