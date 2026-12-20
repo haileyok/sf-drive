@@ -80,7 +80,7 @@ def run(only=()):
     subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", "src/buildings/dev/fixtures.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
                    cwd=REPO, check=True, env=dict(os.environ, NODE_ENV="production"))
     cat = Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json"
-    with tempfile.TemporaryDirectory(dir=WORK) as t:
+    with tempfile.TemporaryDirectory(dir=Path(os.environ.get("FIXTURES") or WORK / "fixtures.json").parent) as t:
         src = OUT / "buildings"
         if only:
             src = Path(t) / "in"

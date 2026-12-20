@@ -184,7 +184,7 @@ function building(b: Building, rows: Row[], tile: string): void {
         return 0;
       };
       if (o.kind === "garage") {
-        beside("wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1);
+        beside("wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1); beside("exit_warning", home && b.units < 4 ? 0.02 : 0.26);
         continue;
       }
       const side = r() < 0.5 ? -1 : 1, lamp = r();
@@ -408,10 +408,31 @@ function building(b: Building, rows: Row[], tile: string): void {
     const kept = key;
     key = 300000 + kept * 40 + 700 * ++sides;
     const [x0, z0, x1, z1, ya, yb] = s, l = Math.hypot(x1 - x0, z1 - z0), run = (u: number) => { const d = ((F.x(u, 0) - x0) * (x1 - x0) + (F.z(u, 0) - z0) * (z1 - z0)) / l / l; return ya + (yb - ya) * Math.min(1, Math.max(0, d)); };
+    const to = (x: number, y: number, z: number): number[] => { const dx = x - F.ox, dz = z - F.oz; return [dx * F.tx + dz * F.tz, y, dx * F.nx + dz * F.nz]; };
+    const look = (face: Face): void => { for (const m of mesh) each(m, (p, q, t) => face.tri(p, q, t, m.name === "facade_glass" ? 1 : 0), to); };
+    // a sheet of vinyl, tied up where one sees it from the street or a lot; not on somebody's own house
+    let sheet: number[] | null = null;
+    const B = CAT.wall_banner, once = 290000 + 40 * sides, any = (i: number) => rnd(b.seed, once + i);
+    if (B && b.use !== "house" && len > 5 && any(0) < 0.3) {
+      const g0 = Math.min(ya, yb), face = new Face(0, g0 + 3.2, len, 5.4, CELL, -0.6, 1.5), m = B.mount ?? [3.6, 6.5];
+      look(face);
+      for (let t = 0; t < 10 && !sheet; t++) {
+        const q = Math.floor(any(1 + 3 * t) * B.looks), half = B.half?.[q] ?? B.max[0], room = len - 2 * half - 0.4;
+        if (room < 0) continue;
+        const u = half + 0.2 + room * any(2 + 3 * t), y = run(u) + m[0] + (m[1] - m[0]) * any(3 + 3 * t) ** 1.6, X = F.x(u, 0) + 256 * Number(tile.split("_")[0]), Z = F.z(u, 0) + 256 * Number(tile.split("_")[1]);
+        if (painted.some((p) => p[0] === "wall_banner" && Math.hypot(p[2] - X, p[3] - Z) < (p[1] === q ? 400 : 60))) continue;
+        const at = face.flat(u - half - 0.05, u + half + 0.05, y - 0.08, y + B.max[1] + 0.05, 0.03);
+        if (Number.isNaN(at)) continue;
+        put("wall_banner", F, u, y, at, (q + 0.5) / B.looks);
+        painted.push(["wall_banner", q, X, Z]);
+        sheet = [u - half - 0.1, u + half + 0.1, y - 0.1, y + B.max[1] + 0.1];
+      }
+    }
     const g = grit(w), n = Math.max(1, Math.round(len / 10));
     if (r() < 0.12 + 0.6 * g) {
       const g0 = Math.min(ya, yb), face = new Face(0, g0 - 0.1, len, Math.min(8, part1(b) - g0 + 0.2), CELL, -0.6, 1.5);
-      for (const m of mesh) each(m, (p, q, t) => face.tri(p, q, t, m.name === "facade_glass" ? 1 : 0), (x, y, z) => { const dx = x - F.ox, dz = z - F.oz; return [dx * F.tx + dz * F.tz, y, dx * F.nx + dz * F.nz]; });
+      look(face);
+      if (sheet) face.take(sheet[0], sheet[1], sheet[2], sheet[3]);
       const P = painter(F, face);
       for (let t = 0; t < (g > 1.5 ? Math.ceil(len / 2.5) : 1); t++) if (r() < 0.45 * Math.max(1, g)) for (const k of r() < 0.6 ? BIG : [BIG[1], BIG[0], BIG[2]]) if (P(k, run, 0.2, len - 0.2)) break;
       if (r() < 0.5) P(r() < 0.35 ? "piece" : "throwup", run, 0.15, len - 0.15);

@@ -140,13 +140,13 @@ def dog(k):
     _dog(k, DOGS[k.n])
 
 
-COYOTES = [dict(c=("#8a7458", "#c9b492", "#4a4038"), pose="stand"), dict(c=("#94785a", "#cdb48c", "#51443a"), pose="sit"), dict(c=("#7f7362", "#bfb096", "#3f3a35"), pose="stand"), dict(c=("#9a7a54", "#d2b88e", "#55463a"), pose="lie")]
+COYOTES = [dict(c=("#75644e", "#a39276", "#3a332c"), pose="stand"), dict(c=("#7f684c", "#ab9672", "#40362d"), pose="sit"), dict(c=("#6c6355", "#9c907a", "#332f2b"), pose="stand"), dict(c=("#856a48", "#b09a74", "#443830"), pose="lie")]
 
 
 @kind("coyote", len(COYOTES), {}, "animals", scale=(.94, 1.06), budget=7800, coarse=760)
 def coyote(k):
     """the wild ones of the hills and the large parks: lean, grey and sand, black along the back, brush hanging"""
-    _dog(k, {**COYOTES[k.n], **dict(n="coyote", H=.55, ear="up", snout=1.32, fat=.84, tuft=.013, saddle=1, long=1.06)})
+    _dog(k, {**COYOTES[k.n], **dict(n="coyote", H=.55, ear="up", snout=1.30, fat=1.0, tuft=.012, saddle=1, long=1.06)})
 
 
 def _dog(k, d):
