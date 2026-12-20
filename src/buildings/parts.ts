@@ -106,7 +106,7 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
 /** The window itself with real depth: glass behind the wall, reveals, casing, sill and hood. */
 export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinSpec, ou: number, ov: number): void {
   const { s, c } = k;
-  const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0;
+  const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0, t = o.trim === "flat" ? 0.02 : 0.035, out = wood && o.trim !== "stone" ? w + t : w;
   if (k.fine) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
   s.use(wall);
   const inner = wood ? c.trim : wall;
@@ -133,10 +133,11 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
           s.quad(F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(a, R), w), pv(a, R), F.z(pu(a, R), w), F.x(pu(b, R), w), pv(b, R), F.z(pu(b, R), w), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t));
         }
       }
-    } else s.flat(F, u0, u1, w - rev, w, v1, false, 0.55);
+    } else s.flat(F, u0, u1, w - rev, out, v1, false, 0.55);
     s.use(inner);
-    s.cross(F, u0, v0, vs, w - rev, w, 1, 0.65, 0.95);
-    s.cross(F, u1, v0, vs, w - rev, w, -1, 0.65, 0.95);
+    // the casing's edges towards the opening go on into it
+    s.cross(F, u0, v0, vs, w - rev, out, 1, 0.65, 0.95);
+    s.cross(F, u1, v0, vs, w - rev, out, -1, 0.65, 0.95);
     s.flat(F, u0, u1, w - rev, w, v0, true, 0.9);
   });
   if (o.trim === "none") return;
@@ -149,18 +150,18 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
     }
     return;
   }
-  const t = o.trim === "flat" ? 0.02 : 0.035;
-  s.box(F, u0 - m, u0, v0, v1, w, w + t, SIDES, 0.97);
-  s.box(F, u1, u1 + m, v0, v1, w, w + t, SIDES, 0.97);
-  if (!o.arch) s.box(F, u0 - m, u1 + m, v1, v1 + m * 1.5, w, w + t + 0.01, ALL, 0.97);
+  const crowned = o.trim !== "flat" && !o.arch;
+  s.box(F, u0 - m, u0, v0, v1, w, w + t, F_FRONT | F_LEFT, 0.97);
+  s.box(F, u1, u1 + m, v0, v1, w, w + t, F_FRONT | F_RIGHT, 0.97);
+  if (!o.arch) s.box(F, u0 - m, u1 + m, v1, v1 + m * 1.5, w, w + t + 0.01, crowned ? SIDES : SIDES | F_TOP, 0.97);
   s.box(F, u0 - m - 0.03, u1 + m + 0.03, v0 - m * 0.8, v0, w, w + 0.085, ALL, 0.97);
   const hv = v1 + m * 1.5, h = o.hood ?? 0;
-  if (o.trim === "flat" || o.arch) return;
+  if (!crowned) return;
   s.box(F, u0 - m - 0.05, u1 + m + 0.05, hv, hv + 0.055, w, w + 0.12, ALL, 0.97);
   if (o.trim === "vic") {
     // apron and little brackets under the sill
-    s.box(F, u0 - m * 0.6, u0 - m * 0.6 + 0.07, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
-    s.box(F, u1 + m * 0.6 - 0.07, u1 + m * 0.6, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
+    s.box(F, u0 - m * 0.6, u0 - m * 0.6 + 0.07, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES, 0.9);
+    s.box(F, u1 + m * 0.6 - 0.07, u1 + m * 0.6, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES, 0.9);
     if (h === 1) pediment(s, F, u0 - m - 0.06, u1 + m + 0.06, hv + 0.055, 0.26, w, 0.12);
     else if (h === 2) {
       s.box(F, u0 - m - 0.02, u1 + m + 0.02, hv + 0.055, hv + 0.2, w, w + 0.05, SIDES, 0.95);
@@ -218,32 +219,21 @@ export const world = (F: Frame, plan: number[]): number[] => {
 
 /** Brackets under a cornice along a path of (x, z) points. */
 export function brackets(s: Sink, path: number[], y: number, h: number, d: number, width: number, gap: number): void {
-  const P = [0, -h, d * 0.3, -h * 0.95, d * 0.62, -h * 0.42, d, -h * 0.16, d, 0];
+  const P = [d * 0.32, 0, d * 0.62, h * 0.56, d, h * 0.84, d, h];
   for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     if (F.len < width * 2.2) continue;
     const n = Math.max(1, Math.round((F.len - width * 1.6) / gap));
-    for (let j = 0; j <= n; j++) {
-      const u = width * 0.8 + ((F.len - width * 1.6) * j) / n, a = u - width / 2, b = u + width / 2;
-      s.wedge(F, a, b, y - h, y, d);
-      s.only(SEEN, () => {
-        for (let p = 0; p + 3 < P.length; p += 2) s.quad(F.x(a, P[p]), y + P[p + 1], F.z(a, P[p]), F.x(a, P[p + 2]), y + P[p + 3], F.z(a, P[p + 2]), F.x(b, P[p + 2]), y + P[p + 3], F.z(b, P[p + 2]), F.x(b, P[p]), y + P[p + 1], F.z(b, P[p]), p === 0 ? 0.6 : 0.9);
-        // each cheek in two pieces that meet under the cornice at the wall
-        for (const k of [0, 4]) for (const [e, dir] of [[a, -1], [b, 1]] as const) {
-          const q = [[0, 0], [P[k], P[k + 1]], [P[k + 2], P[k + 3]], [P[k + 4], P[k + 5]]].map(([w, v]) => [F.x(e, w), y + v, F.z(e, w)]), [c0, c1, c2, c3] = dir > 0 ? q : [q[0], q[3], q[2], q[1]];
-          s.quad(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2], c3[0], c3[1], c3[2], 0.8);
-        }
-      });
-    }
+    for (let j = 0; j <= n; j++) { const u = width * 0.8 + ((F.len - width * 1.6) * j) / n; s.bracket(F, u - width / 2, u + width / 2, y - h, h, P); }
   }
 }
 
-/** Rows of teeth; from afar without their sides. */
+/** Rows of teeth; from afar only their faces. */
 export function dentils(s: Sink, path: number[], y: number, h: number, d0: number, d1: number, gap: number, fine = true): void {
-  s.only(NEAR, () => { for (let i = 0; i + 3 < path.length; i += 2) {
+  s.only(fine ? NEAR : SEEN, () => { for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     const n = Math.floor(F.len / gap);
-    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, fine ? F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT : F_FRONT | F_BOTTOM, 0.85); }
+    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, fine ? F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT : F_FRONT, 0.85); }
   } });
 }
 

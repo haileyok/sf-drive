@@ -166,7 +166,12 @@ The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, the
 `src/buildings/index.ts` exports `buildTile(json, lod, ask?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
 and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
 `src/buildings/houses.ts` holds and draws all houses. They lie in a few large buffers (walls and glass; near the camera, levels 1 to 3), and one
-call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. The page of a tile
+call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. All buffers are made at the start (`ROOM`; `dev/room.ts` says
+how full they get over the city, `?room=0.4` makes them smaller for tests); if one is full, the houses farthest away go back to a plainer form. Vertices are packed (`pack.ts`): 28 bytes near by, 24 from level 1
+on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card, and above 12 m/s no new joinery and level 0 only within 70 m.
+Script: nothing is looked at again before the eye has gone far enough to change the answer (`way`, `due`), houses are numbers in typed arrays, eight neighbours are one block with one box and
+one piece of the index list, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
+runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
 - joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
@@ -184,7 +189,7 @@ falls only on what is hidden from the eye is left out (`Houses.shade`). `?thick`
 large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun a `wedge`, a `plate` or a coarse box.
 Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
 everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
-Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
+Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `holes.ts` (gaps in a front that show the sky), `room.ts`, `cost.ts`, `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
 Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
 layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
 and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,

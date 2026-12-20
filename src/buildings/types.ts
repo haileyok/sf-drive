@@ -69,3 +69,5 @@ export type Lod = 0 | 1 | 2 | 3;
 
 /** Numbers per building in the table of `buildTile`. */
 export const ROW = 19;
+/** Numbers per block of neighbouring houses: box, first index and count in the walls, in the glass, and in the walls for the sun, then the first of its rows and how many. */
+export const BLOCK = 14;
