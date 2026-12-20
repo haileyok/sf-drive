@@ -30,6 +30,7 @@ from heightfield import NX, NZ, X0, Z0
 HERE = Path(__file__).resolve().parent
 G: dict = {}
 DEFAULT_ROOF = (0.42, 0.41, 0.39)
+GONE = {"168809"}  # what the city's footprints show and the street does not: a leftover of a parcel in the middle of Hallidie Plaza
 log = S.log
 
 
@@ -323,6 +324,7 @@ def main():
     ensure_inputs()
     f = WORK / "bld_shapes.pkl"
     recs = pickle.loads(f.read_bytes()) if "--reuse" in sys.argv and f.exists() else S.build()
+    recs = [r for r in recs if r["id"] not in GONE]
     first, n = [], 0
     for r in recs:
         first.append(n)
