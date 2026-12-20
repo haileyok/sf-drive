@@ -1,7 +1,7 @@
 /** Little plays for the ear: the game's own sound code and the real car physics in an invented street, rendered as fast as the machine can. Run by render.mjs. */
 import { CarPhysics, type Input } from "../../src/game/carPhysics";
 import type { Moving } from "../../src/sound/cars";
-import { Mix, type Scenery } from "../../src/sound/sound";
+import { Mix, Sound, type Scenery } from "../../src/sound/sound";
 
 type World = Scenery & { step(t: number, dt: number): void };
 interface Play { secs: number; make(): World }
@@ -113,7 +113,7 @@ export const PLAYS: Record<string, Play> = {
   walk_wet: { secs: 14, make: () => walk([[0, 0], [0.5, 1.45], [7, 4.5], [13, 0]], () => 2, 0.9) },
 };
 
-declare global { interface Window { render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[] } }
+declare global { interface Window { render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[]; live: (name: string) => Sound } }
 
 const text = (x: Float32Array): string => { const b = new Uint8Array(x.buffer, x.byteOffset, x.byteLength); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 window.plays = Object.keys(PLAYS);
@@ -136,4 +136,12 @@ window.render = async (name, dir) => {
   const b = await ctx.startRendering();
   const most_at = spent.indexOf(Math.max(...spent)) / FPS, mean = spent.reduce((x, y) => x + y, 0) / spent.length, most = Math.max(...spent);
   return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)} at ${most_at.toFixed(2)} s, cars heard at once ${voices}; ${log.join(", ")}` };
+};
+/** a play in real time with everything the game has: first click, M, silence while hidden (live.mjs) */
+window.live = (name) => {
+  const world = PLAYS[name].make(), sound = new Sound(world);
+  let t = 0, last = performance.now();
+  const go = () => { const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt; world.step(t, dt); sound.frame(dt, t > 0.5); requestAnimationFrame(go); };
+  requestAnimationFrame(go);
+  return sound;
 };
