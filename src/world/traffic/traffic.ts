@@ -237,6 +237,7 @@ export class Traffic {
     }
     if (view.speed < 60) { this.lx = x; this.lz = z; }
     if (this.frame % 5 === 0) sim.populate(x, z, this.want(), sees);
+    if (!this.early && this.frame % 12 === 6) this.gangs.warm();
     sim.step(Math.min(dt, 0.1));
     this.draw(dt, x, z, fx, fz, cut);
     this.cost = performance.now() - t0;

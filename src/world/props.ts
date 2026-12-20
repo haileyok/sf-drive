@@ -923,6 +923,7 @@ export class Props {
     const rate = Math.abs(yaw - this.yaw), { job } = this;
     this.yaw = yaw;
     this.names.flush(view.speed > 16 ? 2 : 64);
+    if (!this.early && !job.on && ++this.pause % 12 === 0) this.gangs.warm();
     if (!job.on) this.pump();
     if (job.on) { // whoever turns or jumps needs the rest at once
       if (this.go(Math.abs(yaw - job.yaw) > 0.08 || Math.abs(x - job.x) + Math.abs(z - job.z) > Math.max(6, view.speed * 0.4) ? 1e9 : job.share)) this.commit();
@@ -972,6 +973,7 @@ export class Props {
       for (const { color: c } of f.parts) if (c) { const o = n * 4; c[o] = p.r; c[o + 1] = p.g; c[o + 2] = p.b; c[o + 3] = 1; }
   }
 
+  private pause = 0;
   private yaw = 0;
   /** the forms of the last round, while the next one is under way */
   private last: Form[] = [];

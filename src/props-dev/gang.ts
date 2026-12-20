@@ -60,6 +60,7 @@ export class Gang implements Choosy {
   private readonly now: Hand[] = [];
   private casts = false;
   private on = false;
+  private known = false;
   private readonly lamp: boolean;
   private turn = -1;
   private readonly close = new Map<Troop, boolean>();
@@ -117,6 +118,15 @@ export class Gang implements Choosy {
       this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
     }
     if (on !== this.on) this.leader.setEnabled((this.on = on));
+    if (on) this.known = true;
+  }
+  /** Has the graphics card make its program before anything of it is to be seen; false if that has been done. */
+  warm(): boolean {
+    if (this.known) return false;
+    this.known = true;
+    const { leader } = this;
+    leader.material!.isReadyForSubMesh(leader, leader.subMeshes[0], true);
+    return true;
   }
 
   /** The troops that the pass being drawn sees. */
@@ -207,4 +217,6 @@ export class Gangs {
   }
   clear(): void { for (const g of this.list) g.clear(); }
   sort(): void { for (const g of this.list) g.sort(); }
+  /** One gang that nobody has seen yet gets its program, so that it isn't made when somebody drives up to the first of its things. */
+  warm(): void { for (let i = 0; i < this.list.length; i++) if (this.list[i].warm()) return; }
 }
