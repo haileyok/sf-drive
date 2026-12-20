@@ -361,14 +361,16 @@ export class Props {
     const n = this.manifest.looks?.[kind] ?? 0;
     if (n < 2) return null;
     let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
-    const near = out.alike(kind, x, z);
-    let key = "";
+    const near = out.alike(kind, x, z), { kinds } = this.manifest;
+    let key = `${kind}.v0`;
     for (let k = 0; k < 8; k++) {
       h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
-      key = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`;
+      const next = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`, share = kinds[next]?.share ?? 1;
+      if (share < 1 && (Math.imul(h, 2654435769) >>> 24) / 256 >= share) continue; // a cab, a car under a sheet: few of them
+      key = next;
       if (!near.has(key)) break;
     }
-    return key in this.manifest.kinds ? key : null;
+    return key in kinds ? key : null;
   }
 
   /** A tree of about the wanted height (scale x the kind's reference height). A look is drawn between 0.8 and 1.25 times its own size, so that leaves

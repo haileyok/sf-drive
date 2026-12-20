@@ -36,6 +36,7 @@ export interface ManifestEntry {
   family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string;
   /** instead of `glb`: LOD1 on its own, which may come later, and the coarser ones (blender/props/bundle.py) */ mid?: string; light?: string; size: number[]; min: number[]; max: number[];
   lods: { node: string; tris: number; slots: string[]; to?: number }[];
+  /** how many of those that fall on this look keep it, 0 to 1 */ share?: number;
   [extra: string]: unknown;
 }
 export interface SharedMaterial {
