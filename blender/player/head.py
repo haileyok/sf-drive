@@ -57,6 +57,12 @@ def build(name):
     c = [v[L68[k]] for k in (4, 12)]; w = sum(np.exp(-(((v - q) / [.040, .042, .034]) ** 2).sum(1)) for q in c); v[:, 0] *= 1 - (1 - P["jaw"]) * np.clip(w * 1.15, 0, 1)
     mid = (v[EYES[0][0]:EYES[0][1]].mean(0) + v[EYES[1][0]:EYES[1][1]].mean(0)) / 2
     v += np.array([0, -.1135, 1.5335]) - mid
+    # small corrections by hand: nose shorter and slimmer, lips fuller, chin narrower, brow bone flatter
+    k = P.get("touch", {}); at = lambda q, *r: np.exp(-(((v - q) / np.array(r)) ** 2).sum(1)); l = v[L68].copy()
+    w = at(l[30], .015, .017, .020); y0 = (l[31, 1] + l[35, 1]) / 2; v[:, 1] += k.get("nose", 0) * np.clip(y0 - v[:, 1], -.02, .02) * w; v[:, 0] = l[30, 0] + (v[:, 0] - l[30, 0]) * (1 - .6 * k.get("nose", 0) * w); v[:, 2] += .012 * k.get("nose", 0) * w
+    m = (l[62] + l[66]) / 2; w = at(m, .021, .016, .0105); v[:, 2] = m[2] + (v[:, 2] - m[2]) * (1 + k.get("lips", 0) * w); v[:, 1] -= .006 * k.get("lips", 0) * w
+    w = at(l[8], .026, .030, .022); v[:, 0] = l[8, 0] + (v[:, 0] - l[8, 0]) * (1 - k.get("chin", 0) * w); v[:, 2] += .012 * k.get("chin", 0) * w
+    v[:, 1] += .0010 * k.get("brow", 0) * (at(l[19], .017, .02, .007) + at(l[24], .017, .02, .007) + at((l[21] + l[22]) / 2, .012, .02, .008))
     # the lower edge lies on the body, the neck in between gives way smoothly
     b, bf = B["v2"].astype(np.float64), B["f2"]; keep = b[:, 2] > 1.2; f = D["f"]
     s = v[:SKIN]; fs = f[:11144]; to, _ = closest(s, b, bf)

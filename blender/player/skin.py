@@ -135,6 +135,11 @@ def dress(sheet, P0, l, face, u68):
     nos = np.zeros_like(z)
     if face: nos = np.maximum(ball(P, l[32] + [-1, 4, 2.5], 6.5), ball(P, l[34] + [1, 4, 2.5], 6.5)) * smooth(.36, .10, ao)
     hole = np.maximum(nos, .85 * ear * smooth(.20, .05, ao)); col = col * (1 - .93 * hole[..., None]) + np.array([.030, .012, .010]) * .93 * hole[..., None]
+    if face:                                                             # skin seen between the hairs of the brows, and what they shade
+        br = np.zeros_like(z)
+        for q in (l[17:22], l[22:27]):
+            for a, b in zip(q[:-1], q[1:]): e = b - a; t = np.clip(((P - a) @ e) / (e @ e), 0, 1); d = np.linalg.norm(P - a - t[..., None] * e, axis=-1); br = np.maximum(br, np.exp(-(np.abs(d) / 3.4) ** 3))
+        col = col * (1 - (br * (.8 + .35 * T.fbm(P, M, 2.4, 2, seed + 93)))[..., None] * np.array([.20, .34, .42]))
     root = np.array(P0["hair"]["color"]); k = (top * .55 * (.75 + .5 * T.fbm(P, M, 2.2, 3, seed + 90)))[..., None]; col = col * (1 - k) + (col * .35 + root * .45) * k
     col *= (1 - .16 * pits * (.5 + pore))[..., None]
     rough = np.clip(.485 - .105 * nose - .06 * bridge - .055 * fore - .03 * chin - .03 * lid + .03 * neck - .15 * lips - .12 * wet + .05 * ear + .05 * T.fbm(P, M, 7, 3, seed + 95) + .03 * pits, .2, .75)
@@ -152,7 +157,7 @@ def hairline(P, l):
     """mm inside the hair: over the forehead, round the temple, before the ear, down to the nape; all corners round"""
     x = np.abs(P[..., 0] - l[27][0]); y0 = l[27][2]; z = P[..., 2]; y = P[..., 1] - l[27][1]                     # y grows towards the back
     w = 2.0 * np.sin(x * .19 + .5) + 1.4 * np.sin(z * .27)
-    front = z - (y0 + 55 - .0050 * x * x) + w                                                                     # over the forehead, falling to the temples
+    front = z - (y0 + 55 - .0050 * x * x + 3.0 * np.exp(-((x - 27) / 10) ** 2)) + w                                                                     # over the forehead, falling to the temples
     side = -smax(-(y - 46 - .16 * np.maximum(z - y0 - 14, 0) + 1.5 * w - .22 * np.maximum(y0 + 6 - z, 0)), -(z - (y0 - 20)), 9)  # temple and the short hair before the ear
     back = -smax(-(y - 88), -(z - (y0 - 70 + .10 * np.maximum(y - 95, 0))), 10)                                    # behind the ear, nape
     side = np.where(x > 40, side, -60 + (x - 20).clip(0, 20) * 0)

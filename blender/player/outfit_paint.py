@@ -39,8 +39,8 @@ def draw(panels, E, P_, G):
         for x in (.082, .178): seg(F, L_([(s * x, 1.215), (s * x, 1.135)]), 0, rows=(0,), width=.8, high=.15, seed=47, wear=.2)
         seg(F, L_([(s * .082, 1.135), (s * .130, 1.120), (s * .178, 1.135)]), 0, rows=(0, 5.5), width=.8, high=.15, seed=49, wear=.2)
         for z in (1.290, 1.222, 1.154, 1.086, 1.018, .950):                    # button holes on her left, puckers round the buttons
-            r = np.hypot((F.X - s * .004) * 1e3, (F.Y - z) * 1e3); F.wear += .5 * np.exp(-((r - 10) / 2.) ** 2); F.h += .35 * np.exp(-((r - 10.) / 1.6) ** 2)
-            if s > 0: d = np.hypot(np.maximum(np.abs((F.X - .004) * 1e3) - 9, 0), (F.Y - z) * 1e3); F.thread = np.maximum(F.thread, np.clip(1.8 - np.abs(d - 1.4), 0, 1) * .9); F.dirt += .9 * (d < .6)
+            r = np.hypot((F.X - s * .004) * 1e3, (F.Y - z) * 1e3); F.wear += .15 * np.exp(-((r - 10) / 2.) ** 2); F.h += .35 * np.exp(-((r - 10.) / 1.6) ** 2)
+            if s > 0: d = np.hypot(np.maximum(np.abs((F.X - .004) * 1e3) - 9, 0), (F.Y - z) * 1e3); F.thread = np.maximum(F.thread, np.clip(1.25 - np.abs(d - 1.15), 0, 1) * .75); F.dirt += .9 * (d < .45)
     for k, s in (("L", -1), ("R", 1)):                                          # sleeves: seam down the back of the arm, u away from the front
         S_ = J("S" + k); seg(S_, curve([(-s * .088, -.030), (-s * .098, -.16), (-s * .088, -.30), (-s * .070, -.48)]), 0, seed=51 + s, **fell); seg(S_, e("S" + k, "ur" if s > 0 else "ul"), rows=(None,), width=2, high=.5, seed=55, wear=.3); seg(S_, e("S" + k, "bot"), rows=(None,), width=2, high=.5, seed=57, wear=.4, rope=1.); [seg(S_, e("S" + k, c), rows=(None,), width=2.5, high=.4, seed=59, wear=.3, rope=.9) for c in ("capr", "capl")]
         C = J("C" + k); seg(C, e("C" + k, "top"), rows=(1.8,), width=3, high=.6, seed=61); seg(C, e("C" + k, "end"), edge=True, rows=(2.0,), width=2.8, high=.5, seed=63, wear=1.); [seg(C, e("C" + k, c), edge=True, rows=(2.0,), width=2.4, high=.4, seed=65, wear=.7) for c in "rl"]
@@ -49,7 +49,7 @@ def draw(panels, E, P_, G):
     K = J("K"); [seg(K, e("K", c), edge=True, rows=(1.8, 8.), width=2.6, high=.5, seed=81 + i, wear=1.) for i, c in enumerate(("p0", "out", "p1"))]
     for pn, s in (("flapL", 1), ("flapR", -1)):
         F = J(pn); P = L_(P_["jacket", pn][1] + P_["jacket", pn][1][:1]); [seg(F, P[i:i + 2], edge=True, rows=(1.8, 7.) if i else (1.8, 7.4), width=2.6, high=.5, seed=91 + i, wear=.9) for i in range(5)]
-        d = np.hypot((F.X - s * .130) * 1e3, np.maximum(np.abs((F.Y - 1.218) * 1e3) - 7, 0)); F.thread = np.maximum(F.thread, np.clip(1.8 - np.abs(d - 1.4), 0, 1) * .9)
+        d = np.hypot((F.X - s * .130) * 1e3, np.maximum(np.abs((F.Y - 1.218) * 1e3) - 7, 0)); F.thread = np.maximum(F.thread, np.clip(1.25 - np.abs(d - 1.15), 0, 1) * .75)
     # ---- jeans
     fj = dict(rows=(1.6, 7.2), width=8.8, high=.8)
     for k, s in (("L", 1), ("R", -1)):
@@ -82,9 +82,9 @@ def colour(p, g, st):
     slub = fine(p, 1.5, 2, seed, (1, 55)) * .5 + fine(p, 5., 2, seed + 1, (1, 40)) * .4; blot = fine(p, 38, 4, seed + 2); weft = fine(p, 1.6, 1, seed + 3, (45, 1))
     if g == "tee":
         w = 1 + .035 * blot + .05 * fine(p, 2.2, 2, seed, (1, 6)) - .10 * np.clip(-fold, 0, 1); c = L_(st["color"], np.float32)[None, None] * w[..., None] if False else np.asarray(st["color"], np.float32)[None, None] * w[..., None]; c = c * (1 - .30 * np.clip(p.dirt, 0, 1))[..., None]; return np.where(p.thread[..., None] > 0, c * (1 - .12 * p.thread[..., None]), c)
-    w = st["base"] + .085 * slub + .10 * blot + .035 * weft + .24 * np.clip(fold, 0, 1) + .16 * np.clip(big, 0, 1) - .13 * np.clip(-fold, 0, 1) - .07 * np.clip(-big, 0, 1) + .34 * np.clip(p.wear, 0, 1.6)
-    if g == "jeans" and "band" not in p.key: w += st.get("fade", .2) * (smooth(.50, .62, z) * smooth(.88, .76, z) * smooth(.02, -.05, y) + .9 * np.exp(-((z - .455) / .055) ** 2) * smooth(.0, -.05, y) + .55 * np.exp(-((z - .80) / .055) ** 2) * smooth(.05, .10, y)) * (1 + .5 * blot)
-    if g == "jacket": w += st.get("fade", .12) * (smooth(1.27, 1.37, z) + .8 * np.exp(-((z - 1.07) / .06) ** 2) * smooth(.03, .06, y) * (p.key[1][0] == "S")) * (1 + .5 * blot)
+    w = st["base"] + .075 * slub + .035 * blot + .016 * weft + .24 * np.clip(fold, 0, 1) + .16 * np.clip(big, 0, 1) - .13 * np.clip(-fold, 0, 1) - .07 * np.clip(-big, 0, 1) + .19 * np.clip(p.wear, 0, 1.6)
+    if g == "jeans" and "band" not in p.key: w += st.get("fade", .2) * (smooth(.50, .62, z) * smooth(.88, .76, z) * smooth(.02, -.05, y) + .9 * np.exp(-((z - .455) / .055) ** 2) * smooth(.0, -.05, y) + .55 * np.exp(-((z - .80) / .055) ** 2) * smooth(.05, .10, y)) * (1 + .22 * blot)
+    if g == "jacket": w += st.get("fade", .12) * (smooth(1.27, 1.37, z) + .8 * np.exp(-((z - 1.07) / .06) ** 2) * smooth(.03, .06, y) * (p.key[1][0] == "S")) * (1 + .22 * blot)
     c = ramp(np.clip(w, 0, 1), st["dye"]) * (1 - .55 * np.clip(p.dirt, 0, 1))[..., None]; th = np.asarray(st["thread"], np.float32) * (1 + .22 * fine(p, 14, 2, seed + 5))[..., None] * (1 - .25 * np.clip(p.wear, 0, 1))[..., None]; a = p.thread[..., None]; return c * (1 - a) + th * a
 
 
