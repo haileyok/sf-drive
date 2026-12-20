@@ -279,7 +279,7 @@ async function start() {
     times.push(now - last);
     if (times.length > 120) times.shift();
     // before anything is drawn: a canvas that changes its size is empty until the next picture
-    pace.frame(now - last, !settling);
+    pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
     if (!drive.on) camera.step(dt);

@@ -12,10 +12,23 @@ export interface Car {
   /** Turns that its tail has not left yet, with the metres still to go. */
   tail: [Path, number][]; bold: number; side: number; still: number;
   x: number; z: number; heading: number; steer: number; roll: number; brake: boolean; blink: -1 | 0 | 1;
+  /** where it points, as a direction */
+  hx: number; hz: number;
+  /** when it last looked at the others */
+  thought: number;
+  /** somebody sees it, so its place has to be right in every frame and not only when it thinks; set by whoever draws */
+  shown: boolean;
 }
 export interface Lights { state(group: string): { light: Light; left: number } }
 
+/** Every car looks around so often, seconds: half of them each time. In between they roll on. */
+const THINK = 1 / 15;
+/** Cars that may matter to a car are looked up by square: side in metres, and how many of them in a row before they begin again. */
+const CELL = 32, ROW = 64;
 const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25, NEAR = 130, FAR = 400;
+
+/** How much of its strength a car that drives `v` wants to brake with, `g` metres behind something that drives `vl`. */
+const pull = (v: number, g: number, vl: number, s0: number): number => { const s = (s0 + Math.max(0, v * HEAD + (v * (v - vl)) / (2 * Math.sqrt(ACC * DEC)))) / Math.max(0.2, g); return s * s; };
 
 /** Cars that keep their lane, their distance and the rules: lights, stop signs, right of way, never blocking a junction. */
 export class Sim {
@@ -27,6 +40,10 @@ export class Sim {
   private full = false;                                                 // may() said no because there's no room behind the junction
   private seed = 1;
   time = 0;
+  private thought = 0;
+  private half = 0;
+  private readonly first = new Int16Array(ROW * ROW);
+  private readonly after = new Int16Array(1024);
   /** The car somebody drives: the others see it and stop for it. */
   player: { id: -1; path: null; x: number; z: number; heading: number; length: number; v: number } | null = null;
 
@@ -49,7 +66,7 @@ export class Sim {
       c.still = c.v < 0.3 ? c.still : this.time;
       if (d > FAR + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
     }
-    for (let tries = first ? want * 6 : 6; tries > 0 && this.cars.length < want; tries--) {
+    for (let tries = first ? want * 6 : this.cars.length < want * 0.8 ? 30 : 6; tries > 0 && this.cars.length < want; tries--) {
       const r = first ? FAR * Math.sqrt(this.rnd()) : NEAR + (FAR - NEAR) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
       if (!cell) continue;
       const lane = cell[Math.floor(this.rnd() * cell.length)];
@@ -90,7 +107,7 @@ export class Sim {
     const body = this.draw(), b = this.bodies[body];
     const c: Car = {
       id: this.count++, body, tint: Math.floor(this.rnd() * 16777216), path: lane, s, v: lane.speed * 0.6, a: 0, length: b.length, base: b.base, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [],
-      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0,
+      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0, hx: 0, hz: 1, thought: this.time, shown: false,
     };
     this.choose(c);
     this.place(c);
@@ -155,16 +172,37 @@ export class Sim {
   /** Is k on turn o already beyond where it meets turn t? */
   private past(k: Car, o: Path, t: Path): boolean {
     if (o.turn!.to === t.turn!.to) return false;
-    const p = { x: 0, z: 0, dx: 0, dz: 0 };
-    let meet = 0;
-    for (let s = 0; s < o.len; s += 1.5) { at(o, s, p); for (let i = 0; i < t.pts.length; i += 2) if ((p.x - t.pts[i]) ** 2 + (p.z - t.pts[i + 1]) ** 2 < 5.3) { meet = s; break; } }
+    const known = (o.turn!.meets ??= new Map<Path, number>());
+    let meet = known.get(t);
+    if (meet === undefined) {
+      const p = { x: 0, z: 0, dx: 0, dz: 0 };
+      meet = 0;
+      for (let s = 0; s < o.len; s += 1.5) { at(o, s, p); for (let i = 0; i < t.pts.length; i += 2) if ((p.x - t.pts[i]) ** 2 + (p.z - t.pts[i + 1]) ** 2 < 5.3) { meet = s; break; } }
+      known.set(t, meet);
+    }
     return k.s - k.length / 2 > meet + 1;
   }
 
   step(dt: number): void {
+    const { cars } = this;
     this.time += dt;
-    for (const c of this.cars) this.think(c, dt);
-    for (let i = this.cars.length - 1; i >= 0; i--) this.move(this.cars[i], dt);
+    if (this.time - this.thought >= THINK / 2) {
+      // someone who comes late (long frames) lets everybody think once, not more often
+      const both = this.time - this.thought >= THINK;
+      this.thought = both ? this.time : this.thought + THINK / 2;
+      for (const c of cars) if (!c.shown) this.place(c);
+      this.sort();
+      for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (both || ((c.id & 1) === this.half)) { this.think(c, this.time - c.thought); c.thought = this.time; } }
+      this.half ^= 1;
+    }
+    for (let i = cars.length - 1; i >= 0; i--) this.move(cars[i], dt);
+  }
+
+  /** Puts every car into the square it's in. */
+  private sort(): void {
+    const { cars, first, after } = this;
+    first.fill(-1);
+    for (let i = 0; i < cars.length; i++) { const c = cars[i], k = (Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1)); after[i] = first[k]; first[k] = i; }
   }
 
   private think(c: Car, dt: number): void {
@@ -181,7 +219,7 @@ export class Sim {
           c.stood = c.v < 0.25 && d < 2.6 ? c.stood + dt : c.stood;
           const reach = (c.v * c.v) / (2 * DEC) + 7;
           if (d < reach && this.may(c, lane.stop)) { c.go = true; let h = this.held.get(c.next); if (!h) this.held.set(c.next, (h = new Set())); h.add(c); }
-          else if (this.full && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { this.choose(c); c.stuck = 6; }   // jammed that way: take another one
+          else if (d < reach && this.full && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { this.choose(c); c.stuck = 6; }   // jammed that way: take another one
           if (!c.go) stop = Math.max(0.01, d);
         }
         const v = c.next.speed;
@@ -198,27 +236,32 @@ export class Sim {
       }
     }
     // lanes that run into each other or lie too close: whoever is ahead on the own way is followed, whatever lane it is on
-    const hx = Math.sin(c.heading), hz = Math.cos(c.heading), q = this.q;
-    for (let k = this.cars.length; k >= 0; k--) {
-      const o = k === this.cars.length ? this.player : this.cars[k];
-      if (!o || o === c || o.path === p) continue;
-      const dx = o.x - c.x, dz = o.z - c.z;
-      if (dx * dx + dz * dz > (o.id < 0 ? 1600 : 400)) continue;
-      const f = dx * hx + dz * hz, ox = Math.sin(o.heading), oz = Math.cos(o.heading);
-      if (f <= 1 || (o.id >= 0 && ox * hx + oz * hz < 0.6)) continue;
-      const back = -(dx * ox + dz * oz);                                  // how far this car is ahead of the other: one of two gives way, never both
-      if (o.id >= 0 && back > 0 && (back > f || (back === f && o.id > c.id))) continue;
-      const rear = o.id < 0 ? 0 : o.length / 2 - 0.4, tx = o.x - ox * rear, tz = o.z - oz * rear, u = c.s + Math.max(0, (tx - c.x) * hx + (tz - c.z) * hz);
-      if (u <= p.len) at(p, u, q); else { const n = p.turn ? p.turn.to : c.next; if (!n) continue; at(n, u - p.len, q); }
-      if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > (o.id < 0 ? 4.4 : 2.7)) continue;   // its tail is not in this car's way
-      const g = u - c.s - c.length / 2 - (o.id < 0 ? 2 : 0.4);
-      if (g < gap && g > -1.5) { gap = Math.max(0.3, g); lead = Math.max(0, o.v * (ox * hx + oz * hz)); }
-    }
+    this.gap = gap; this.lead = lead;
+    if (this.player) this.beside(c, this.player);
+    const { cars, first, after } = this, i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
+    for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o = cars[n]; if (o.path !== p) this.beside(c, o); }
+    gap = this.gap; lead = this.lead;
     const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
-    const pull = (g: number, vl: number, s0: number) => { const s = s0 + Math.max(0, c.v * HEAD + (c.v * (c.v - vl)) / (2 * Math.sqrt(ACC * DEC))); return (s / Math.max(0.2, g)) ** 2; };
-    let a = ACC * (free - (gap < 1e8 ? pull(gap, lead, GAP) : 0));
-    if (stop < 1e8) a = Math.min(a, ACC * (free - pull(stop + 0.9, 0, 1.0)));
+    let a = ACC * (free - (gap < 1e8 ? pull(c.v, gap, lead, GAP) : 0));
+    if (stop < 1e8) a = Math.min(a, ACC * (free - pull(c.v, stop + 0.9, 0, 1.0)));
     c.a += (Math.max(-7, Math.min(ACC, a)) - c.a) * Math.min(1, dt * 8);
+  }
+
+  private gap = 0;
+  private lead = 0;
+  /** Car `c` follows `o` too, if that one is ahead of it on a way that runs into its own. */
+  private beside(c: Car, o: { id: number; x: number; z: number; heading: number; length: number; v: number; hx?: number; hz?: number }): void {
+    const dx = o.x - c.x, dz = o.z - c.z, mine = o.id < 0;
+    if (dx * dx + dz * dz > (mine ? 1600 : 400)) return;
+    const { hx, hz } = c, f = dx * hx + dz * hz, ox = o.hx ?? Math.sin(o.heading), oz = o.hz ?? Math.cos(o.heading), with_ = ox * hx + oz * hz;
+    if (f <= 1 || (!mine && with_ < 0.6)) return;
+    const back = -(dx * ox + dz * oz);                                    // how far this car is ahead of the other: one of two gives way, never both
+    if (!mine && back > 0 && (back > f || (back === f && o.id > c.id))) return;
+    const p = c.path, q = this.q, rear = mine ? 0 : o.length / 2 - 0.4, tx = o.x - ox * rear, tz = o.z - oz * rear, u = c.s + Math.max(0, (tx - c.x) * hx + (tz - c.z) * hz);
+    if (u <= p.len) at(p, u, q); else { const n = p.turn ? p.turn.to : c.next; if (!n) return; at(n, u - p.len, q); }
+    if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > (mine ? 4.4 : 2.7)) return;   // its tail is not in this car's way
+    const g = u - c.s - c.length / 2 - (mine ? 2 : 0.4);
+    if (g < this.gap && g > -1.5) { this.gap = Math.max(0.3, g); this.lead = Math.max(0, o.v * with_); }
   }
 
   /** Free way past the junction that the car is about to cross. */
@@ -252,19 +295,20 @@ export class Sim {
       for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
       if (to.lane) this.choose(c);
     }
-    this.place(c);
+    if (c.shown) this.place(c);
   }
 
   private readonly q = { x: 0, z: 0, dx: 0, dz: 0 };
   private readonly f = { x: 0, z: 0, dx: 0, dz: 0 };
   private readonly r = { x: 0, z: 0, dx: 0, dz: 0 };
-  private place(c: Car): void {
+  /** Where the car is and where it points, from how far along its way it has come. */
+  place(c: Car): void {
     const { f, r } = this, h = c.base / 2;
     if (c.s + h > c.path.len && (c.path.turn || c.next)) at(c.path.turn ? c.path.turn.to : c.next!, c.s + h - c.path.len, f); else at(c.path, c.s + h, f);
     if (c.s - h < 0 && c.prev) at(c.prev, c.prev.len + c.s - h, r); else at(c.path, c.s - h, r);
     const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz);
     c.x = (f.x + r.x) / 2 + (dz / l) * c.side; c.z = (f.z + r.z) / 2 - (dx / l) * c.side;
-    c.heading = Math.atan2(dx, dz);
+    c.heading = Math.atan2(dx, dz); c.hx = dx / l; c.hz = dz / l;
     c.steer = -turn;
     const way = (c.path.turn ?? c.next?.turn)?.way;
     c.blink = way === "left" || way === "back" ? -1 : way === "right" ? 1 : 0;
