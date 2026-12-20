@@ -30,6 +30,7 @@ from heightfield import NX, NZ, X0, Z0
 HERE = Path(__file__).resolve().parent
 G: dict = {}
 DEFAULT_ROOF = (0.42, 0.41, 0.39)
+GONE = {"168809"}  # what the city's footprints show and the street does not: a leftover of a parcel in the middle of Hallidie Plaza
 log = S.log
 
 
@@ -155,13 +156,16 @@ def attributes(recs):
                 yr = int(v)
         if ta and ta["year"]:
             yr = ta["year"]
-        if r["src"] == "osm" and not r.get("canopy") and (yr is None or yr < 2008) and "start_date" not in t:
+        guess = r["src"] == "osm" and not r.get("canopy") and (yr is None or yr < 2008) and "start_date" not in t
+        if guess:
             yr = 2016  # stands on ground that was empty or different in 2010
         elif r["src"] == "city" and yr and yr > 2011 and "start_date" not in t and not ta:
             yr = None  # the roll describes a later building than this one
         pit = main["kind"] in ("gable", "hip")
         q = {"use": use, "year": yr, "hgt": top - g0 if top - g0 > 42 else r["hgt"], "area": area, "units": f["units"], "zoning": f["zoning"],
-             "hood": f["hood"], "in_fire": bool(fire[k]), "seed": k, "gable": pit, "facade": (ta or {}).get("facade") or t.get("building:material", "")}
+             "hood": f["hood"], "in_fire": bool(fire[k]), "seed": k, "gable": pit, "facade": (ta or {}).get("facade") or t.get("building:material", ""),
+             "x": P[k].centroid.x, "z": P[k].centroid.y, "guess": guess}
+        yr = q["year"] = A.believed_year(q)
         style = A.decide_style(q)
         kn = A.known(t.get("name", ""), f["addr"] if area > 60 else "")
         style = kn.get("style", style)
@@ -179,6 +183,29 @@ def attributes(recs):
         r |= {"use": use, "style": style, "year": yr or 0, "stories": int(n), "units": int(f["units"]), "name": t.get("name"), "color": col,
               "shops": shops, "zoning": f["zoning"], "addr": f["addr"], "hood": f["hood"]}
         _shop_edges(r)
+
+
+PAINTED = ((92, 58, 46), (58, 84, 104), (126, 132, 120), (150, 118, 78), (70, 92, 78), (168, 160, 146), (142, 70, 52), (48, 58, 72), (196, 170, 110), (110, 96, 84))
+
+
+def afloat(recs, deck=0.55):
+    """The houseboats of Mission Creek. The city draws them like any building and knows no use for them; OSM knows what they are. Wooden homes with windows all round."""
+    boats = shapely.STRtree([b["poly"].buffer(1.0) for b in D.osm()["buildings"] if b["tags"]["building"] == "houseboat"])
+    n = 0
+    for r in recs:
+        j = boats.query(r["poly"], predicate="intersects")
+        if r["poly"].area > 160 or not len(j) or shapely.area(shapely.intersection(boats.geometries[j], r["poly"])).max() < 0.5 * r["poly"].area:
+            continue
+        k = int("".join(ch for ch in r["id"] if ch.isdigit()) or 0)
+        r |= {"wood": 1, "use": "house", "style": "midcentury" if k % 5 < 3 else "modern_res", "year": 1972, "units": 1, "color": list(PAINTED[k // 7 % len(PAINTED)]), "stories": 2 if max(p["y1"] for p in r["parts"]) > 5.6 else 1}
+        for _, es, hs in r["edges"]:
+            for e in (*es, *(e for _, he in hs for e in he)):
+                if e["k"] != "party" and "lo" not in e:
+                    e |= {"k": "street", "w": deck, "wa": deck, "wb": deck, "d": 2.0}
+                    e.pop("shop", None)
+                    e.pop("gp", None)
+        n += 1
+    log("houseboats:", n)
 
 
 def _shop_edges(r):
@@ -271,6 +298,8 @@ def emit(recs, marks):
             b["name"] = r["name"]
         if r["color"]:
             b["color"] = r["color"]
+        if r.get("wood"):
+            b["wood"] = 1
         s = [{"n": n, "k": kd, "x": round(x - ox, 1), "z": round(z - oz, 1)} for x, z, kd, n in r["shops"] if n]
         if s:
             b["shops"] = s
@@ -299,6 +328,7 @@ def main():
     ensure_inputs()
     f = WORK / "bld_shapes.pkl"
     recs = pickle.loads(f.read_bytes()) if "--reuse" in sys.argv and f.exists() else S.build()
+    recs = [r for r in recs if r["id"] not in GONE]
     first, n = [], 0
     for r in recs:
         first.append(n)
@@ -311,6 +341,7 @@ def main():
     GR.settle(recs, log)
     log("attributes ...")
     attributes(recs)
+    afloat(recs)
     roof_colours(recs)
     marks, _ = LM.build(recs)
     emit(recs, marks)

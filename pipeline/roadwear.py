@@ -7,7 +7,7 @@ Writes public/data/wear/{tile}.sfm with the materials
   patch  uv = metres along and across, + 64 * tone (0..7) on v
   tar    uv = metres along, -1..1 across; + 4 on v for an open crack
   bed    uv = -1..1 inside the bed, up to 1.18 for its edge; + 4 * (edge + 5 * fill) on v; edge: none, concrete, brick, timber, steel;
-         fill: soil, mulch, gravel
+         fill: soil, mulch, gravel, a grate of iron over it
   wear   multiplies what is under it: uv = metres from the middle of the lane (+ 16 for parking), metres along;
          color = age, how close to a stop line, seed, fade at the ends
   paint_white, paint_yellow   lines and numbers of the bays; uv.x = 1: on the asphalt of a car park, not of a street
@@ -29,6 +29,7 @@ import shapely
 from PIL import Image
 from scipy.spatial import cKDTree
 
+import ground_plazas
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id, tiles
 from drape import drape
@@ -49,8 +50,11 @@ def _faces(i, j):
     T, W = [], []
     f = OUT / "ground" / f"{tile_id(i, j)}.sfm"
     for m in (sfm.read(f) if f.exists() else []):
-        if m["material"] in ("asphalt", "sidewalk", "sidewalk_brick"):
-            t = np.asarray(m["position"], float)[np.asarray(m["index"]).reshape(-1, 3)]
+        if m["material"] in ("asphalt", "sidewalk", "sidewalk_brick") or m["name"] == "path" and (m["uv"][:, 0] > 5.5).any():
+            ix = np.asarray(m["index"]).reshape(-1, 3)
+            if m["name"] == "path":                                  # squares (ground_plazas.py)
+                ix = ix[m["uv"][ix[:, 0], 0] > 5.5]
+            t = np.asarray(m["position"], float)[ix]
             T.append(t + [i * TILE, 0, j * TILE])
             W.append(np.full(len(t), m["material"] != "asphalt"))
     if not T:
@@ -169,7 +173,7 @@ def open_ground():
     S, n = pickle.load(open(WORK / "surfaces.pkl", "rb")), (int(z1 - z0) * 2, int(x1 - x0) * 2)
     rows = [(f[2], c) for f in S["faces"] for c in [dict(grass=1, meadow=2, ivy=2, weeds=2, dirt=3, rock=3).get(f[3])] if c]
     k = rasterize(rows, n, transform=Affine(.5, 0, x0, 0, .5, z0), dtype=np.uint8)
-    soil = gaussian_filter((k == 3).astype(np.float32), 2.4)
+    soil = gaussian_filter((k == 3).astype(np.float32), 3.2)
     soil = soil / np.maximum(maximum_filter(soil, 9), .4)              # a narrow trail is as bare in its middle as a wide place
     wild = gaussian_filter((k == 2).astype(np.float32), 4.0)
     b = np.maximum(DRY + (1 - DRY) * soil, 0) * np.clip((soil + wild) / .3, 0, 1)
@@ -397,14 +401,22 @@ def beds():
     u = np.c_[gx, gz]                                                # across the sidewalk, towards the road
     t = np.c_[gz, -gx]
     room = -m.curb(c[:, 0], c[:, 1])                                 # to the kerb line
+    P = ground_plazas.load()                                         # on a square: with its paving, and mostly under a grate
+    a, b = shapely.STRtree([p for p, *_ in P]).query(shapely.points(c), predicate="intersects")
+    square = np.zeros(len(c), bool)
+    square[a] = True
+    turn = np.array([v % 4 for *_, v in P])[b]
+    u[a], t[a] = np.c_[-np.sin(turn), np.cos(turn)], np.c_[np.cos(turn), np.sin(turn)]
     r = np.array([rnd("bed", *np.round(p, 1)) for p in c])
     r2 = np.array([rnd("bed2", *np.round(p, 1)) for p in c])
     half = np.minimum(np.array([.48, .55, .61, .61, .68, .76])[(r * 5.99).astype(int)] / 1.18 * 1.12, (room - .17) / 1.18)
+    half[square] = .62
     good = half > .3
-    c, u, t, half, r, r2 = (v[good] for v in (c, u, t, half, r, r2))
-    along = half * (1 + .5 * (r2 > .8))                              # some are longer than wide
+    c, u, t, half, r, r2, square = (v[good] for v in (c, u, t, half, r, r2, square))
+    along = half * (1 + .5 * (r2 > .8) * ~square)                    # some are longer than wide
     edge = np.searchsorted([.46, .62, .76, .86], r2 * .999)          # none, concrete, brick, timber, steel
     fill = np.searchsorted([.55, .88], np.array([rnd("fill", *np.round(p, 1)) for p in c]))
+    edge[square], fill[square] = 4, 3
     K = len(RING)
     A, B = np.meshgrid(RING, RING, indexing="ij")
     A, B = A.ravel(), B.ravel()
@@ -420,10 +432,11 @@ def beds():
         keep[at[ok]] = True
     log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
     p, y, edge, fill, r, c = (v[keep] for v in (p, y, edge, fill, r, c))
+    r = np.where(fill == 3, 0, r)
     q = np.maximum(np.abs(A), np.abs(B))
     rng = np.random.default_rng(5)
-    rim = np.array([.0, .045, .03, .06, .035])[edge][:, None]
-    mound = (.02 + .07 * r)[:, None] * (1 - np.minimum(q, 1) ** 2)[None] + rng.normal(0, .008, y.shape) * (q < .95)
+    rim = np.where(fill == 3, .003, np.array([.0, .045, .03, .06, .035])[edge])[:, None]
+    mound = ((.02 + .07 * r) * (fill < 3))[:, None] * (1 - np.minimum(q, 1) ** 2)[None] + rng.normal(0, .008, y.shape) * (q < .95) * (fill < 3)[:, None]
     h = np.where((q > 1.16) & (edge[:, None] > 0), .0, np.where(q > .98, rim, mound))
     y = y + h + LIFT["bed"]
     k = np.arange((K - 1) * K).reshape(K - 1, K)[:, :-1].ravel()

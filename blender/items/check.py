@@ -18,8 +18,9 @@ A = REPO / "public/assets/items" if "--live" in sys.argv else Path(os.environ.ge
 WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 2), "itint": (np.uint8, 4), "isurf": (np.uint8, 4)}
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
              "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
-WHOLE = {"parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland"}      # a scene each, and only a few dozen of them in the city
-OWN_ORIGIN = {"parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
+WHOLE = {"parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland", "food_truck", "semi_trailer"}      # a scene each, and only a few dozen of them in the city
+OWN_ORIGIN = {"dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland", "buoy", "wire_shoes"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
+PAINTED = {"yard_games"}      # flat work on the ground: nothing to leave out of it, and there are few
 HANGS = {"pendant_lamps", "paper_lanterns", "canopy_light", "street_garland"}      # the origin is the ceiling
 bad = []
 
@@ -34,7 +35,7 @@ def main():
     layers = json.loads((A / "surf/layers.json").read_text())["layers"]
     lab = json.loads((A / "labels.json").read_text())
     need(len(layers) <= 32, "more than 32 surfaces")
-    need(lab["sheets"] <= 4, "more than 4 label sheets")
+    need(lab["sheets"] <= 5, "more than 5 label sheets")
     for n in range(len(layers)):
         need(all((A / f"surf/{n}_{k}.webp").exists() for k in "cdh"), "surface files missing for", layers[n]["name"])
     seen, tris, vol = {}, [0, 0, 0], 0
@@ -82,8 +83,9 @@ def main():
                 continue
             tall = c["group"] == "skyline"      # a few of them in the city, seen from far away
             big = 19000 if k in WHOLE or tall else 8050
-            need((60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
-            need(t[1] <= max(400, 7000 if tall else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need((12 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
+            need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
+            need(t[1] <= max(400, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
             need(t[2] <= (4500 if tall else 760 if k == "street_garland" else max(100, min(460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need(-.2 < a[2] <= .03, k, n, f"is {a[2]:.3f} m away from its wall")
@@ -91,7 +93,7 @@ def main():
             if k.startswith("rail_"):          # over the rail of a fire escape, the origin is its top
                 need(-1.05 < a[1] < -.05 and -.05 < b[1] < .75 and -.4 < a[2] and b[2] < .4, k, n, "does not hang on its rail", a.round(2), b.round(2))
                 continue
-            need(tall or (-.01 < b[1] < .01 if k in HANGS else -.04 < a[1] < .005), k, n, f"stands at y = {a[1]:.3f}")
+            need(tall or k in ("pile_cluster", "buoy", "wire_shoes", "tree_swing") or (-.01 < b[1] < .01 if k in HANGS else -.04 < a[1] < .005), k, n, f"stands at y = {a[1]:.3f}")
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(k in OWN_ORIGIN or tall or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
@@ -99,7 +101,7 @@ def main():
         need(set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
     want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
-    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm")}
+    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm") if f.name != "far.l2.sfm" and not f.name.startswith("near_")}      # those are bundle.py's
     need(want == set(have), "small files missing or left over:", sorted(want ^ set(have))[:8])
     looks = sum(c["looks"] for c in cat.values())
     print(f"{len(cat)} kinds, {looks} looks, triangles on average {tris[0] / looks:.0f} fine, {tris[1] / looks:.0f} coarse, {tris[2] / looks:.0f} far, lib {sum(have.values()) / 1e6:.1f} MB in {len(have)} files (packs {vol / 1e6:.1f} MB)")

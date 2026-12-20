@@ -89,9 +89,11 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
-  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
+  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds,
+  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide);
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
-  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
+  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`),
+  5 granite in slabs (colour 0 grey, 1 tan, 2 dark), 6 a station's tiles (u = metres from the daylight; the shader makes it dark there and lit further in); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
 - `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt
@@ -107,6 +109,9 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - Untended ground (`pipeline/ground_wild.py`, `WORK/wild.npy`): hills, woods and unpaved slopes of big lots, sorted by lidar and aerial colour into dry
   grass and scrub (mesh `meadow`, material `grass`, no lawn's edge), bare soil (`dirt`), `rock`, and the floor of the woods (`yard`, ivy or weeds).
   `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
+- `python pipeline/ground_check.py [out.json]` after the meshes: compares them with the survey on every metre and lists where open ground stands more than
+  0.8 m above or below everything the survey has within a metre. A few hundred places over the map are normal (retaining walls a step out of place,
+  sunken squares, the first metre in front of a wall); a jump in the number means that a height was carried where it does not belong.
 - `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
   pools and reservoirs (mesh `pond`, material `water`, at its own level).
 - What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
@@ -124,6 +129,12 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
   own flight, or a drive (at most 1 : 3); garages outside every yard get a drive of their own. `WORK/ground_yards.pkl`: every face with polygon,
   kind and height function. Beds other than lawns are meshes `yard` of material `path`.
+- Sunken places (`pipeline/ground_wells.py`, step `wells`): the stations' stairs at 16th Street, Civic Center and Montgomery and Hallidie Plaza, built from their plans
+  (`Level`, `Stairs`, `Escalator` in a `Well`): granite walls, steps, escalators, a parapet or a railing round the hole, a dark passage with a door at its end. The survey is
+  closed there and the ground cut out by the plan; the floors are in `height.bin`. The mouths of the street tunnels (edges `p` in `ground_levels.py`) come from there too, 45 m deep.
+  `outlines()` gives the holes for everybody who puts things on the ground. No other stair to the underground belongs inside them.
+- Squares (`pipeline/ground_plazas.py`): the paved squares and pedestrian streets of the city with their paving (slabs, brick, stripes) and its direction; those that matter by hand,
+  the others from OpenStreetMap, brick where the aerial is reddish. `roadwear.py` puts an iron grate round the trees that stand on one.
 - Kerb cuts (`pipeline/ground_ramps.py`) in front of the garages of `WORK/driveways.json`: ramps without dome plates, `drive` in `WORK/ground_ramps.pkl`.
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
@@ -147,9 +158,10 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - `public/data/props/{id}.json`: `{ "<prop kind>": [[x,y,z,heading,scale,variant,...extra], ...] }` in tile-local
   x/z. Prop kinds are listed in `docs/PROPS.md` (PROPS and STREETS keep it in step).
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
-  `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = 1 minus the share that falls out of houses
-  and stays low). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, shop fronts and windows. `streets.py lamps` overwrites the
-  file with street lamps only, so run `nightlight.py` after it, and after new buildings, items or trees.
+  `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = the share that falls out of shops, above 128, or homes, below,
+  and stays low; the shops' share follows the hour, `SHOPS` in `src/core/env.ts`). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
+  late as the game shows them) and windows. `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
+  `buildings_doors.py`, new items or trees; `tools/squeeze.py` then makes the `.webp` that the page takes first.
 
 ### BUILDINGS
 `public/data/buildings/{id}.json`: `{ "buildings": [B, ...] }`; a building is in the tile of its centroid. Tile-local x/z.
@@ -179,9 +191,11 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `style` is one of: `victorian`, `edwardian`, `marina`, `midcentury`, `modern_res`, `apartment_old` (brick or stucco,
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
-`WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them.
+`WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them, without those that another wing hides.
+`WORK/doors.json`: all of them with the steps as drawn. A front that a wing of the house covers has a door only where the roof of the wing is its terrace (`wingAt` in `facade.ts`).
 `shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
-and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
+and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts` (the same sums stand in `roomLamps()` in `window.ts` and in `pipeline/nightlight.py`: change all three). `signs` in a building holds invented
+names for shops that would have had the trade of one of the next three fronts (`write_signs()` in `pipeline/buildings_doors.py`).
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
 `public/data/far_city.sfm`: plain blocks for everything in the 2.6 km ring outside the core, as outlines (`blocks` of the small form), one mesh with a piece per km².
 
@@ -197,6 +211,7 @@ one piece of the index list, and each pass keeps its list until its view has mov
 runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
 - joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
+  `masonry.ts`: street floors of apartment houses, with a stone foot, cut blocks, quoins, window guards and a canopy; on their long side garages and a service door.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
 - level 1, to 500 m: flat walls with the full facade shader, bays and roofs in shape. 340 triangles.
 - level 2, to 1400 m, and level 3 beyond: one sheet per wall with its windows, on ever simpler outlines. 60 and 23 triangles.
@@ -213,8 +228,9 @@ large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun
 Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
 everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
 Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `holes.ts` (gaps in a front that show the sky), `room.ts`, `cost.ts`, `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
-Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
-layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
+Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 36 rendered rooms (all panes of a shop look into one room), each with separate
+layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`; 19 rooms of shops as `r_{i}.webp`, five layers each, with distance and thickness of every thing in them: `roomFar()` walks through
+them, so that tables and lamps stand in front of the wall; they are loaded after the first picture, `FacadePlugin.later()`). Who is up
 and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,
 `pipeline/buildings_skyline.py`; rerun it when buildings or trees move). `paintStreet` (palette.ts) keeps neighbours from having the same paint.
 A tile gives up to two meshes, `facade` (opaque) and `facade_glass` (everything with windows). Vertex attributes: `position` f32x3,

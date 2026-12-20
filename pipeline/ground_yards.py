@@ -517,7 +517,8 @@ def walls(Y, street):
                         continue
                     rnd = np.random.default_rng(ya["seed"])
                     r = dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], up=sign > 0, wild=False)
-                    q = gw.piece(r, np.arange(w - u), s, back[sl], rnd, gw.look(ya["k"], "yard"))
+                    made = gw.look(ya["k"], "yard")
+                    q = gw.piece(r, np.arange(w - u), s, back[sl], gw.shape(rnd, made), made)
                     q["yard"] = faces[a]["yard"]
                     runs.append(q)
     ln = np.array([r["s"][-1] for r in runs]) if runs else np.zeros(1)

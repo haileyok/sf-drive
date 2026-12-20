@@ -1,12 +1,16 @@
 """Everything small on the sidewalk: meters, hydrants, shelters, benches, bins, racks, boxes, bike share, delineators."""
 from __future__ import annotations
 
+import pickle
 import re
 from collections import defaultdict
 
 import numpy as np
+import shapely
 
-from streets_base import Props, base, ground, in_core, layer, log, masks, on_sidewalk, rnd, signs, to_road, tree_of, xz
+import ground_ramps
+from common import WORK
+from streets_base import Props, base, ground, in_core, layer, log, masks, off_ramps, on_sidewalk, rnd, signs, to_road, tree_of, xz
 from streets_data import norm_name, osm, right_of
 from streets_signs import nearest_edge
 
@@ -17,7 +21,7 @@ class Room:
     """What is already on the sidewalk, so that new things keep a distance."""
 
     def __init__(self, solid):
-        self.p = [(float(s[0]), float(s[1]), float(s[2])) for s in solid]
+        self.p = [(float(s[0]), float(s[1]), float(s[2])) for s in solid] + ground_ramps.taken()      # nothing stands on a kerb ramp
         self.g = defaultdict(list)
         for s in self.p:
             self.g[int(s[0] // 4), int(s[1] // 4)].append(s)
@@ -85,6 +89,7 @@ def run(solid: list) -> tuple[Props, Room, list]:
             if not ok[0]:
                 continue
             q = w[0]
+        q = off_ramps([q])[0]
         col = (t.get("colour") or "").lower()
         hi = "red" in col or "blue" in col or "black" in col or "AWSS" in str(t)
         have.append(q)
@@ -291,6 +296,8 @@ def run(solid: list) -> tuple[Props, Room, list]:
             stat["parklet"] += 1
 
     # ---- subway entrances, toilets
+    f = WORK / "ground_wells.pkl"                                          # sunken places with stairs of their own (ground_wells.py)
+    wells = pickle.loads(f.read_bytes())["under"] if f.exists() else []
     for n, p in zip(*nodes(railway="subway_entrance")):
         if m.in_building(*p) or m.curb(*p) > -1.2 or n["t"].get("level", "0") not in ("0", "-1;0", "0;-1"):
             continue
@@ -300,6 +307,8 @@ def run(solid: list) -> tuple[Props, Room, list]:
             f, sd = np.array([np.sin(hh), np.cos(hh)]), np.array([np.cos(hh), -np.sin(hh)])
             c = p - f * 4.5
             cor = np.array([c + f * a + sd * b for a in (-4.5, 0, 4.5) for b in (-1.5, 1.5)])
+            if any(shapely.MultiPoint(cor).convex_hull.intersects(u) for u in wells):
+                break
             if (m.curb(cor[:, 0], cor[:, 1]) < -0.4).all() and (m.bdist(cor[:, 0], cor[:, 1]) > 0.2).all():
                 add("subway_entrance", c, hh, r=1.5)
                 for k in cor:

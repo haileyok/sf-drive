@@ -13,7 +13,7 @@ from functools import cache
 import numpy as np
 
 from common import CORE, OUT
-from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, on_sidewalk, real_poles, rnd, signs, to_road, tree_of, xz)
+from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, off_ramps, on_sidewalk, real_poles, rnd, signs, to_road, tree_of, xz)
 from streets_data import norm_name, osm, right_of, unit
 
 YELLOW, ALLRED = 3.5, 1.0
@@ -415,7 +415,8 @@ class Poles:
                 w = nearest_walk(want, 9.0)
                 if w is None:
                     return None
-                q = [w]
+                q = np.array([w])
+            q = off_ramps(q, self.p)
             for i, o in enumerate(self.p):
                 if np.hypot(*(o - q[0])) < 1.6:
                     best = (0, i)
@@ -577,7 +578,7 @@ def heads():
             f = float(to_road([poles.p[i]])[0])
             for back, side in ((1.9, 1.6), (1.9, -1.6), (1.3, 2.4), (1.3, -2.4)):
                 q = poles.p[i] - np.array([np.sin(f), np.cos(f)]) * back + np.array([np.cos(f), -np.sin(f)]) * side
-                if m.curb(*q) < -1.4 and m.bdist(*q) > 0.7:
+                if m.curb(*q) < -1.4 and m.bdist(*q) > 0.7 and np.allclose(off_ramps([q], r=0.5), q):
                     props.add("signal_cabinet", q[0], float(ground([q])[0]), q[1], f + np.pi, 1, int(rnd(s["id"], "cab") * 3))
                     break
     return out, props, stat

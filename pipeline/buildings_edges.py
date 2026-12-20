@@ -9,6 +9,7 @@ from heightfield import H
 
 REACH = 16.0      # a wall within this distance of a curb, with nothing in between, is a street front
 PARTY_GAP = 0.55  # neighbours closer than this share a party wall
+SLIT = 0.05       # a wall is left out only where the neighbour is closer than this: one can look into a wider gap, and through the house
 STEP = 0.7        # spacing of the probes along a wall
 
 
@@ -54,21 +55,23 @@ class Surroundings:
     def walls(self, ring, me, y1, ridge):
         """ring: open CCW ring (holes clockwise) of part `me`. Splits long walls where the neighbour behind them changes.
 
-        Returns the new ring and per edge (hidden-below elevation or -inf, touches another building)."""
+        Returns the new ring and per edge (hidden-below elevation or -inf, touches another building, whether nobody can see it behind the neighbour)."""
         rec, cap = self.rec[me], max(y1, ridge or y1)
         a, b, ln, n = edge_arrays(ring)
-        pts, own = [], []
+        pts, close, own = [], [], []
         for k in range(len(a)):
             m = max(1, int(ln[k] / STEP))
             t = (np.arange(m) + 0.5) / m
             pts.append(a[k] + (b[k] - a[k]) * t[:, None] + n[k] * (PARTY_GAP if ln[k] > 0.8 else 0.25))
+            close.append(a[k] + (b[k] - a[k]) * t[:, None] + n[k] * SLIT)
             own.append(np.full(m, k))
+        tight = np.isfinite(self._hidden(np.concatenate(close), me, rec)[0])
         top, other = self._hidden(np.concatenate(pts), me, rec)
         own = np.concatenate(own)
         R, info = [], []
         for k in range(len(a)):
             s = own == k
-            t, o = np.minimum(top[s], cap + 0.01), other[s]
+            t, o, g = np.minimum(top[s], cap + 0.01), other[s], tight[s]
             m = len(t)
             cuts = [0]
             if m > 4:
@@ -84,7 +87,7 @@ class Surroundings:
                 lo = float(np.sort(q[f])[len(q[f]) // 5]) if f.mean() >= 0.8 else -np.inf
                 if y1 - 0.02 < lo < cap - 0.05:
                     lo = y1 - 0.02  # a gable still shows above this neighbour
-                info.append((lo, bool(o[c:d].mean() >= 0.5)))
+                info.append((lo, bool(o[c:d].mean() >= 0.5), bool(g[c:d].mean() >= 0.8)))
         return np.array(R), info
 
     def curb_distance(self, a, b, n, rec):
@@ -125,6 +128,7 @@ def classify(sur: Surroundings, parts, first, ground):
     lo = np.array([i[0] for t in todo for i in t[3]])
     nb = np.array([i[1] for t in todo for i in t[3]])
     y1 = np.concatenate([np.full(len(t[2]), parts[t[0]]["y1"]) for t in todo])
+    shut = np.array([i[2] for t in todo for i in t[3]])
     party = np.isfinite(lo) & nb
     curb = sur.curb_distance(A, B, N, rec)
     street = np.isfinite(curb) & ~party
@@ -153,7 +157,7 @@ def classify(sur: Surroundings, parts, first, ground):
                 e = {"k": "party"}
             else:
                 e = {"k": "side" if f is not None and N[k] @ f > -0.7 else "rear", "w": gm[k]}
-            if np.isfinite(lo[k]) and lo[k] > gm[k] + 0.5:
+            if np.isfinite(lo[k]) and lo[k] > gm[k] + 0.5 and (shut[k] or not party[k]):
                 e["lo"] = min(lo[k], y1[k])
             e["_l"], e["_n"], e["_m"] = L[k], N[k], mid[k]
             es.append(e)

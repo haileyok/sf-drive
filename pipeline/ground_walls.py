@@ -33,6 +33,7 @@ STEP = 0.5                     # sampling along the lines
 UP, KEEP = 0.40, 0.25          # a wall starts where the levels differ by UP and goes on down to KEEP
 NATURAL = 0.70                 # the same for parks and hillsides
 SHORT, GAP = 1.5, 1.25         # no wall shorter, no gap narrower
+LONE = 2.0, 3.0                # nor one that stands alone, between lots and beside untended ground: the slope does without it
 PAVED = {"sidewalk", "brick", "curbtop", "median", "tactile"}
 # what walls are made of, as the ground shader numbers it; the second number is one of 8 colours
 POURED, BOARDS, STUCCO, BRICK, STONE = range(5)
@@ -111,29 +112,44 @@ def intervals(m):
     return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
 
 
-def level_top(s, y):
-    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit."""
+def straight(s, y):
+    """The line that most of the points lie on: the terrain of a wall's top has spikes from bushes, rails and parked things."""
     if len(s) > 3:
-        k, b = np.polyfit(s, y, 1)
+        far = np.subtract.outer(s, s) > (s[-1] - s[0]) / 3
+        k = float(np.median((np.subtract.outer(y, y) / np.where(far, np.subtract.outer(s, s), 1))[far]))
     else:
-        k, b = 0.0, y.mean()
+        k = 0.0
     if abs(k) < 0.045:
-        k, b = 0.0, np.median(y)
-    v = k * s + b
-    if len(s) >= 12 and np.abs(np.asarray(y) - v).max() > 0.3:
+        k = 0.0
+    return k * s + np.median(y - k * s)
+
+
+def level_top(s, y):
+    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit over two metres and more."""
+    y = np.asarray(y, float)
+    v = straight(s, y)
+    if len(s) >= 12 and np.abs(median_filter(y - v, 9, mode="nearest")).max() > 0.3:
         # break where that helps most
         best = None
         for q in range(5, len(s) - 5):
-            e = sum(np.abs(y[r] - np.polyval(np.polyfit(s[r], y[r], 1), s[r])).max() for r in (np.s_[:q + 1], np.s_[q:]))
+            e = sum(np.abs(y[r] - straight(s[r], y[r])).sum() for r in (np.s_[:q + 1], np.s_[q:]))
             if best is None or e < best[0]:
                 best = (e, q)
         q = best[1]
-        return level_top(s[:q + 1], y[:q + 1]) + level_top(s[q:], y[q:])
-    return [(s[0], s[-1], v)]
+        l, r = level_top(s[:q + 1], y[:q + 1]), level_top(s[q:], y[q:])
+        # a step of a hand's breadth is no step: the two halves meet
+        d = r[0][2][0] - l[-1][2][-1]
+        if abs(d) < 0.25:
+            for piece_, at, sg in ((l[-1], -1, 1), (r[0], 0, -1)):
+                w = np.linspace(0, 1, len(piece_[2]))
+                piece_[2][:] += sg * d / 2 * (w if at else 1 - w)
+        return l + r
+    return [[s[0], s[-1], v]]
 
 
-def build(street, upper, yards=()):
-    """yards: polygons that ground_yards.py looks after."""
+def build(street, upper, yards=(), others=(), level=None):
+    """yards: polygons that ground_yards.py looks after; others: its walls; level: like `street`, with the edge of the paving levelled, for the foot
+    of the walls. Where there is a wall is said by the ground as it is: levelled, every bank would look like one."""
     h = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     soft = gaussian_filter(np.array(h, np.float32), 0.7) - CURB_H
     bg, bx, bz = building_grid()
@@ -155,7 +171,7 @@ def build(street, upper, yards=()):
             continue
         p, n, corner = sample_line(c, wild)
         tot += len(p) * STEP
-        foot = bil(street, p) + CURB_H
+        foot, base = bil(street if level is None else level, p) + CURB_H, bil(street, p) + CURB_H
         # room behind the line until a building starts or the lot ends
         q = p[:, None] + n[:, None] * probe[None, :, None]
         inlot = np.isin(cls[np.clip(np.rint(q[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(q[..., 0] - X0).astype(int), 0, NX - 1)], (0, 5))
@@ -169,14 +185,20 @@ def build(street, upper, yards=()):
         # back to the line along the lot's own slope; the terrain model still ramps a little there
         slope = np.clip(slope, -0.45, 0.45) if not wild else slope
         back = y1 - near * slope * (1.0 if wild else 0.5) + CURB_H
-        open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - foot) < 9)
+        # never beyond what the survey has around the line
+        around = bil(soft, p[:, None] + n[:, None] * np.arange(-0.5, 2.6, 0.5)[None, :, None]) + CURB_H
+        low, high = around.min(1) - 0.1, around.max(1) + 0.1
+        back = np.clip(back, low, high)
+        open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - base) < 9)
         if front is not None:
             open_[front.query(shapely.points(p + n * 0.15), predicate="intersects")[0]] = False
-        lim = NATURAL if wild else UP
+        # a steep hillside is no wall: there the line back to the paving is long and says little
+        steep = near * np.maximum(np.abs(slope) - 0.4, 0) if wild else np.zeros(len(p))
         for a, b in intervals(open_):
             if b - a < 4:
                 continue
-            dy = median_filter(back[a:b] - foot[a:b], 5, mode="nearest")
+            lim = NATURAL + float(np.median(steep[a:b])) if wild else UP
+            dy = median_filter(back[a:b] - base[a:b], 5, mode="nearest")
             dy = gaussian_filter(dy, 1.2, mode="nearest")
             for sign in (1, -1):
                 keep = np.zeros(b - a, bool)
@@ -190,7 +212,20 @@ def build(street, upper, yards=()):
                     if (v - u) * STEP < SHORT:
                         continue
                     sl = slice(a + u, a + v)
-                    runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=foot[sl] + dy[u:v], up=sign > 0, wild=wild))
+                    runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=base[sl] + dy[u:v], up=sign > 0, wild=wild,
+                                     low=low[sl], high=high[sl]))
+    # a stub in the grass holds nothing back
+    P, own = np.concatenate([r["p"] for r in runs] + [r["fp"] for r in others]), np.repeat(np.arange(len(runs) + len(others)), [len(r["p"]) for r in runs] + [len(r["fp"]) for r in others])
+    tree, few = cKDTree(P), []
+    for k, r in enumerate(runs):
+        size = np.hypot(*np.ptp(r["p"], axis=0))
+        if r["wild"] and size < 0.66 * (len(r["p"]) - 1) * STEP and size < 8:                 # folded onto itself: the tip of a road, not a wall
+            few.append(k)
+        elif (len(r["p"]) - 1) * STEP < LONE[r["wild"]] and not any(own[q] != k for e in (0, -1) for q in tree.query_ball_point(r["p"][e], 0.75)):
+            few.append(k)
+    print(f"walls: {len(few)} lone stubs and knots left out")
+    few = set(few)
+    runs = [r for k, r in enumerate(runs) if k not in few]
     # one piece per parcel, so that each owner's wall has its own height
     out, whole = [], box(*CORE)
     for r in runs:
@@ -209,13 +244,15 @@ def build(street, upper, yards=()):
             sl = slice(i, e)
             s = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(r["p"][sl], axis=0).T))])
             rnd = np.random.default_rng(int(abs(r["p"][i] @ [73, 179]) * 100) % (1 << 31))
+            made = look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")
+            sizes = shape(rnd, made)                           # one owner, one wall: only the level changes along it
             pieces = level_top(s, r["back"][sl])
             for s0, s1, v in pieces:
                 k = np.nonzero((s >= s0 - 1e-6) & (s <= s1 + 1e-6))[0]
                 if len(k) < 2:
                     continue
                 kk = np.arange(i, e)[k]
-                out.append(piece(r, kk, s[k], v, rnd, look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")))
+                out.append(piece(r, kk, s[k], v, sizes, made))
     keep = [r for r in out if whole.contains(shapely.Point(r["p"][len(r["p"]) // 2]))]
     ln = np.array([r["s"][-1] for r in keep])
     ht = np.array([np.abs(r["back"] - r["foot"]).max() for r in keep])
@@ -225,20 +262,26 @@ def build(street, upper, yards=()):
     return lot, behind, keep
 
 
-def piece(r, k, s, v, rnd, made):
+def shape(rnd, made):
+    """(cap, overhang, thickness, how far the top stands above the lot, the same for one that goes down from the sidewalk)"""
+    cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
+    if made[0] in (POURED, BOARDS) and rnd.random() < 0.55 or made[0] == STUCCO and rnd.random() < 0.35:
+        over = 0.0                                             # no cap: the top is part of the wall
+    return cap, over, thick, 0.03 + 0.12 * rnd.random(), 0.80 + 0.12 * rnd.random()
+
+
+def piece(r, k, s, v, sizes, made):
     p, n, foot = r["p"][k], r["n"][k], r["foot"][k]
     m = n.copy()
     m[1:] += n[:-1]
     m /= np.maximum(np.hypot(*m.T), 1e-9)[:, None]
     m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
-    cap, over, thick = 0.07 + 0.03 * rnd.random(), 0.03 + 0.03 * rnd.random(), 0.22 + 0.06 * rnd.random()
-    if made[0] in (POURED, BOARDS) and rnd.random() < 0.55 or made[0] == STUCCO and rnd.random() < 0.35:
-        over = 0.0                                             # no cap: the top is part of the wall
+    cap, over, thick, above, rail = sizes
     if r["up"]:
-        top = np.maximum(v + 0.03 + 0.12 * rnd.random(), foot + 0.30)
+        top = np.maximum(v + above, foot + 0.30)
     else:
         deep = (foot - v).max()
-        top = foot + (0.10 if deep < 0.75 else 0.80 + 0.12 * rnd.random())
+        top = foot + (0.10 if deep < 0.75 else rail)
     # drop the points that a straight line gives as well
     keep = np.zeros(len(k), bool)
     keep[[0, -1]] = True
@@ -249,7 +292,7 @@ def piece(r, k, s, v, rnd, made):
         if keep[q] or s_[q] - s_[lastk] >= 3.0:
             keep[q] = True
             lastk = q
-    fine = dict(fp=p, fn=n, fy=np.asarray(v))                  # for the lots' height field
+    fine = dict(fp=p, fn=n, fy=np.clip(v, r["low"][k], r["high"][k]) if "low" in r else np.asarray(v))      # for the lots' height field
     return dict(p=p[keep], off=m[keep], foot=foot[keep], back=np.asarray(v)[keep], top=top[keep], s=s[keep], up=r["up"], cap=cap, over=over,
                 thick=thick, wild=r["wild"], look=made, **fine)
 
