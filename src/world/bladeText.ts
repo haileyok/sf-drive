@@ -63,13 +63,13 @@ export class BladeText {
     }
     p.used = ++this.clock;
     // half a pixel in, so that neighbours don't show at the rim
-    out[o] = ((p.at % COLS) * W + 1) / (W * COLS); out[o + 1] = 1 - ((Math.floor(p.at / COLS) + 1) * H - 1) / (H * ROWS);
+    out[o] = ((p.at % COLS) * W + 1) / (W * COLS); out[o + 1] = (Math.floor(p.at / COLS) * H + 1) / (H * ROWS);   // the models have v = 0 at the top
     out[o + 2] = (W - 2) / (W * COLS); out[o + 3] = (H - 2) / (H * ROWS);
   }
 
   /** Sends new signs to the GPU, once for all that were asked for. */
   flush(): void {
-    if (this.stale) this.texture.update();
+    if (this.stale) this.texture.update(false);
     this.stale = false;
   }
 
@@ -126,6 +126,6 @@ export class BladePlugin extends MaterialPluginBase {
   override getCustomCode(type: string): Record<string, string> {
     return type === "vertex"
       ? { CUSTOM_VERTEX_DEFINITIONS: "attribute vec4 sign; varying vec2 vSign;\n#ifndef UV1\nattribute vec2 uv;\n#endif", CUSTOM_VERTEX_MAIN_END: "vSign = sign.xy + uv * sign.zw;" }
-      : { CUSTOM_FRAGMENT_DEFINITIONS: "uniform sampler2D signMap; varying vec2 vSign;", CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = pow(texture2D(signMap, vSign, -0.6).rgb, vec3(2.2)) * 0.92;" };
+      : { CUSTOM_FRAGMENT_DEFINITIONS: "uniform sampler2D signMap; varying vec2 vSign;", CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= pow(texture2D(signMap, vSign, -0.6).rgb, vec3(2.2)) * 0.95;" };
   }
 }

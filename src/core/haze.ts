@@ -77,6 +77,9 @@ export class HazePlugin extends MaterialPluginBase {
             float hz_vis = skyVisibility(vPositionW, normalW);
             #ifdef REFLECTION
             finalIrradiance *= hz_vis; finalRadianceScaled *= mix(hz_vis, 1.0, 0.35);
+            #ifdef CLEARCOAT
+            clearcoatOut.finalClearCoatRadianceScaled *= mix(hz_vis, 1.0, 0.35);
+            #endif
             #endif
             finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW);`,
         }
@@ -94,6 +97,9 @@ export class HazePlugin extends MaterialPluginBase {
           float all = max(dot(hz_before, L), 1e-5), own = dot(finalEmissive, L);
           #ifdef SPECULARTERM
           own += dot(finalSpecularScaled, L);
+          #ifdef CLEARCOAT
+          own += dot(finalClearCoatScaled, L);
+          #endif
           #endif
           own += dot(diffuseBase * surfaceAlbedo, L);
           float through = clamp(all / max(dot(finalColor.rgb, L), 1e-5), 0.0, 1.0);

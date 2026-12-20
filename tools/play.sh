@@ -1,0 +1,19 @@
+#!/bin/bash
+# A frozen copy to play in while work goes on: builds what is in this tree now (or in $SRC), copies the map data, and switches over when all is there.
+#   STAY=1 tools/play.sh   -> builds and copies only, to be looked at first; then `ln -sfn <folder> next && mv -Tf next current` in that place
+#   tools/play.sh            -> ~/scratch-ref/sf-drive/play/current, served on 127.0.0.1:5190 by `node tools/serve.mjs`
+set -e
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+SRC=${SRC:-$REPO}
+P="$HOME/scratch-ref/sf-drive/play"
+D="$P/$(date +%m%d-%H%M)"
+mkdir -p "$D"
+( cd "$SRC" && npx vite build --configLoader native --outDir "$D" --emptyOutDir --logLevel warn )
+# without what only the workshop needs: staging folders, lock files and the item packs from before they were split
+OLD=$(cd "$REPO/public/assets/items/lib" && ls | grep -vE '\.l[01]\.sfm$' | sed 's#^#--exclude=/assets/items/lib/#')
+rsync -aL --exclude='/assets/_*' --exclude='.*' $OLD "$REPO/public/data" "$REPO/public/assets" "$D/"
+[ -f "$D/index.html" ] && [ -d "$D/data/ground" ]
+[ -n "$STAY" ] && { echo "$D (not switched over: STAY is set)"; exit; }
+ln -sfn "$D" "$P/next" && mv -Tf "$P/next" "$P/current"
+ls -1dt "$P"/[0-9]* | tail -n +3 | xargs -r rm -rf      # the last two stay
+echo "$D"

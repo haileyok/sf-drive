@@ -13,9 +13,14 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
   Pictures: `tools/gpu.sh node tools/shot.mjs --url http://127.0.0.1:5180/ --size 1600x900 --out shots/a.png --shots "name:query;..."`.
   Don't restart the server on 5180; start your own on another port if you need one and stop only what you started.
 
+## Traps
+- Babylon keeps shader programs by their defines. Two versions of one plugin with different code need different defines, or both get the first one's program.
+- Alpha of the picture is data (share of ambient light, motion). Blended materials leave it alone; see `src/core/movers.ts`.
+
 ## Rules
 - **GPU**: every browser and every Blender run goes through `tools/gpu.sh`, one job at a time for everybody, at normal priority. Several at once cost a
-  reboot. Keep jobs short (under 2 minutes where possible) and put several pictures into one job.
+  reboot. The driver may only use about 1.2 GB of RAM: start Chromium with `--enable-angle-features=preferDeviceLocalMemoryHostVisible` (`tools/shot.mjs`
+  does), or loading a place uses it up and `gpu.sh` ends the job. Keep jobs short (under 2 minutes where possible) and put several pictures into one job.
 - **CPU**: everything else with `taskset -c 0-11,24-35 nice -n 19`. The other cores belong to benchmarks. Jobs over an hour need `setsid nohup`.
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in

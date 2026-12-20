@@ -78,18 +78,30 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   materials, normals from the smooth surface. Ground shaders use world x/z; UVs in metres exist on `sidewalk`, `sidewalk_brick`
   (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
-  `structure` (along, up; on a wall's level top across, along, so u stays below 0.5).
+  `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
+  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
+  walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
+  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
+  4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
+  Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
+- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
+  alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
+- Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
   are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
 - Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
-  the paving and 5 cm back from it; where it goes back there is a strip of `dirt`.
+  the paving and 5 cm back from it; where it goes back there is a strip of `dirt`. Park paths run out to the sidewalk with rounded corners.
 - Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
-  behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. Doors, steps and garages of `WORK/lotline.json` get a walk with
-  steps, a gap for the house's own flight, or a drive. `WORK/ground_yards.pkl`: every face with polygon, kind and height function.
+  behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. No wall is planned higher than 1.25 m: above it comes a second
+  terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
+  own flight, or a drive (at most 1 : 3); garages outside every yard get a drive of their own. `WORK/ground_yards.pkl`: every face with polygon,
+  kind and height function. Beds other than lawns are meshes `yard` of material `path`.
+- Kerb cuts (`pipeline/ground_ramps.py`) in front of the garages of `WORK/driveways.json`: ramps without dome plates, `drive` in `WORK/ground_ramps.pkl`.
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
-  from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing.
+  from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
+  outline comes from the last run's `WORK/ground_decks.pkl`.
 - `public/data/backdrop.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
@@ -105,7 +117,9 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 - `public/data/props/{id}.json`: `{ "<prop kind>": [[x,y,z,heading,scale,variant,...extra], ...] }` in tile-local
   x/z. Prop kinds are listed in `docs/PROPS.md` (PROPS and STREETS keep it in step).
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
-  `public/data/lampmap.png`: 1 m/px over the core, baked street-light illuminance on the ground (RGB, lamp colour).
+  `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = 1 minus the share that falls out of houses
+  and stays low). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, shop fronts and windows. `streets.py lamps` overwrites the
+  file with street lamps only, so run `nightlight.py` after it, and after new buildings, items or trees.
 
 ### BUILDINGS
 `public/data/buildings/{id}.json`: `{ "buildings": [B, ...] }`; a building is in the tile of its centroid. Tile-local x/z.
@@ -164,6 +178,13 @@ Models: origin at the ground centre (mounted parts: centre of the part), +z is t
 `ped_hand`, `ped_count`, `lamp_glow`, `head_light`, `tail_light` (emissive), `paint` (tint), `*_windows` (landmarks at night).
 Babylon's glTF loader adds a `__root__` node that turns and mirrors; `src/props-dev/loader.ts` bakes it into the vertices, so that an
 instance matrix is just scale, heading and position. Models carry no light sources. Kinds, sizes, origins: `docs/PROPS.md`.
+
+### Traffic
+- `src/world/traffic/network.ts`: lanes and turns as paths, from `roadgraph.json` and `signals.json`. `sim.ts`: the cars (following, lights, stop signs, right of
+  way, never blocking a junction), no Babylon in it, so it runs in Node for tests. `traffic.ts`: their picture and headlight beams.
+- Bodies come from the manifest: kinds `car.vN` with `wheels` (hubs: front left, front right, rear left, rear right), `radius`, and `car.vN.wheel`; until they exist, `parked_car.v0`.
+- Things that move as a whole write their number into the picture's alpha (`src/core/movers.ts`: from 2 upwards; everything else 0..1, trees below zero). The averaging of
+  frames looks up how they moved. A new kind of moving thing needs `movers.take()`, `movers.set()` every frame, the attribute `mover` and `MoverPlugin.on(material)`.
 
 ### Env (`src/core/env.ts`)
 One object with time of day, sun and moon direction and colour, `night` 0..1, fog, wetness, and the lamp map.

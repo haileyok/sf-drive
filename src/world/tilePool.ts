@@ -1,7 +1,10 @@
+import { receive, type Stage, track } from "../core/progress";
 import type { MeshData } from "../core/sfm";
 import type { TileRequest } from "./tile.worker";
 
 type NewRequest = TileRequest extends infer R ? (R extends { id: number } ? Omit<R, "id"> : never) : never;
+
+const STAGE: Record<TileRequest["type"], Stage> = { ground: "streets", sfm: "streets", buildings: "houses", items: "items", grass: "items" };
 
 /** A few workers with a queue; the job with the lowest `priority()` goes first. */
 export class TilePool {
@@ -14,8 +17,9 @@ export class TilePool {
   constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" });
-      w.onmessage = (e: MessageEvent<{ id: number; meshes?: MeshData[]; error?: string }>) => {
-        const { id, meshes, error } = e.data;
+      w.onmessage = (e: MessageEvent<{ id: number; meshes?: MeshData[]; error?: string; bytes?: number }>) => {
+        const { id, meshes, error, bytes } = e.data;
+        if (bytes) receive(bytes);
         if (error) {
           this.errors.push(error);
           console.error(error);
@@ -36,10 +40,10 @@ export class TilePool {
   }
 
   request(q: NewRequest, priority: () => number): Promise<MeshData[] | null> {
-    return new Promise((done) => {
+    return track(STAGE[q.type], new Promise((done) => {
       this.queue.push({ q, priority, done });
       this.pump();
-    });
+    }));
   }
 
   private pump(): void {

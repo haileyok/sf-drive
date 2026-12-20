@@ -127,7 +127,7 @@ export class StreetMirror {
     const env = scene.environmentTexture as BaseTexture & { _texture: { _sphericalPolynomial?: unknown } | null };
     const tex = (this.probe.cubeTexture as unknown as Rtt)._texture;
     if (tex && env?._texture) tex._sphericalPolynomial = env._texture._sphericalPolynomial; // soft light stays the sky's; the city dims it
-    if (!far && this.first <= 0 && this.tick % 5) return;
+    if (this.first <= 0 && this.tick % (far ? 2 : 5)) return;
     at.copyFrom(want);
     this.probe.position.copyFrom(want);
     this.face = (this.face + 1) % 6;

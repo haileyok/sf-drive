@@ -3,14 +3,14 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { I0, I1, inside, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
 import { toMesh } from "../core/meshes";
 import type { MeshData } from "../core/sfm";
-import { casterLevel } from "../core/shadowCull";
+import { casterLayers, casterLevel } from "../core/shadowCull";
+import { Blocks } from "./blocks";
 import { TilePool } from "./tilePool";
 
-export const TILE = 256;
-const I0 = -10, I1 = 9, J0 = -9, J1 = 10;
 
 interface Level {
   meshes: Mesh[];
@@ -27,10 +27,11 @@ interface Tile {
   /** cracks, patches, lane tracks and tree beds */
   wear: Level;
   wires: Level;
-  far: Mesh | null;
   lod: [Level, Level, Level];
   /** which facade levels are there and which one the camera sees */
   shown: string;
+  /** what `refresh` last saw, as one number */
+  seen: number;
 }
 
 export interface WorldMaterials {
@@ -54,20 +55,33 @@ export class World {
   lod0Radius = 230;
   lod1Radius = 1100;
   private readonly hillMaterial: StandardMaterial;
+  /** the coarsest house fronts and the ground with the aerial photo, many tiles in one mesh */
+  private readonly farHouses: Blocks | null;
+  private readonly farGround: Blocks;
   private camX = 0;
   private camZ = 0;
 
   constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
     this.hillMaterial = new StandardMaterial("hill casters", scene);
     this.hillMaterial.backFaceCulling = false;
+    const within = (bi: number, bj: number) => {
+      let n = 0;
+      for (let j = bj * 4; j < bj * 4 + 4; j++) for (let i = bi * 4; i < bi * 4 + 4; i++) if (inside(i, j)) n++;
+      return n;
+    };
+    this.farGround = new Blocks(scene, "far", mats.ground, TILE, within, null);
+    this.farHouses = mats.facade ? new Blocks(scene, "houses", mats.facade, TILE, within, shadows ? (m) => {
+      shadows.addShadowCaster(m);
+      casterLayers.set(m, [false, false, true, true]);
+    } : null) : null;
     const none = (): Level => ({ meshes: [], state: "none" });
     for (let j = J0; j < J1; j++)
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
-          near: none(), mid: none(), marks: none(), wear: none(), wires: none(), far: null, lod: [none(), none(), none()], shown: "",
+          near: none(), mid: none(), marks: none(), wear: none(), wires: none(), lod: [none(), none(), none()], shown: "", seen: -1,
         };
-        t.far = this.makeFar(t);
+        this.farGround.add(i, j, "ground", this.makeFar(t), true);
         this.tiles.push(t);
       }
     if (shadows) this.makeHillCasters(shadows);
@@ -102,7 +116,7 @@ export class World {
   }
 
   /** Coarse terrain with the aerial photo on it, for where the detailed ground isn't loaded. */
-  private makeFar(t: Tile): Mesh {
+  private makeFar(t: Tile): MeshData {
     const n = 17, s = TILE / (n - 1);
     const position = new Float32Array(n * n * 3), normal = new Int8Array(n * n * 4), kind = new Float32Array(n * n).fill(10), guv = new Float32Array(n * n * 2);
     const index = new Uint32Array((n - 1) * (n - 1) * 6);
@@ -120,18 +134,13 @@ export class World {
         index.set([a, a + 1, a + n + 1, a, a + n + 1, a + n], o);
         o += 6;
       }
-    const m = toMesh(`far ${t.id}`, {
+    return {
       name: "far", material: "ground", vertexCount: n * n, index,
       attributes: {
         position: { data: position, size: 3, normalized: false }, normal: { data: normal, size: 4, normalized: true },
         kind: { data: kind, size: 1, normalized: false }, guv: { data: guv, size: 2, normalized: false },
       },
-    }, this.scene);
-    m.position.set(t.i * TILE, 0, t.j * TILE);
-    m.freezeWorldMatrix();
-    m.material = this.mats.ground;
-    m.receiveShadows = true;
-    return m;
+    };
   }
 
   private place(t: Tile, d: MeshData, material: Material | null, casts: boolean): Mesh {
@@ -219,6 +228,10 @@ export class World {
             void this.load(t, lv, async () => {
               const pr = l === 2 ? () => t.dist + 300 : () => (this.wantLod(t) === l ? t.dist + 60 * (1 - l) : Infinity);
               const d = await this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: l as 0 | 1 | 2 }, pr);
+              if (l === 2) {
+                for (const n of ["facade", "facade_glass"]) this.farHouses!.add(t.i, t.j, n, d?.find((m) => m.name === n) ?? null, true);
+                return [];
+              }
               return (d ?? []).map((m) => this.place(t, m, this.mats.facade, true));
             });
         }
@@ -227,22 +240,30 @@ export class World {
       }
       this.refresh(t);
     }
+    this.farGround.update();
+    this.farHouses?.update();
   }
 
   private refresh(t: Tile): void {
+    // every tile asks in every frame: only a change is worth the rest
+    let seen = this.wantLod(t);
+    for (const l of [t.near, t.mid, t.marks, t.wear, t.wires, t.lod[0], t.lod[1], t.lod[2]]) seen = seen * 3 + (l.state === "ready" ? (l.meshes.length ? 2 : 1) : 0);
+    if (seen === t.seen) return;
+    t.seen = seen;
     const near = t.near.state === "ready" && t.near.meshes.length > 0, mid = t.mid.state === "ready" && t.mid.meshes.length > 0, any = near || mid;
     for (const m of t.near.meshes) m.setEnabled(near);
     for (const m of t.mid.meshes) m.setEnabled(mid && !near);
     for (const m of t.marks.meshes) m.setEnabled(any);
     for (const m of t.wear.meshes) m.setEnabled(near);
     for (const m of t.wires.meshes) m.setEnabled(any);
-    t.far?.setEnabled(!any);
+    this.farGround.show(t.i, t.j, "ground", !any);
     const want = this.wantLod(t);
     const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
     const state = `${show} ${t.lod.map((q) => (q.state === "ready" ? q.meshes.length : -1))}`;
     if (state === t.shown) return;
     t.shown = state;
     // the camera sees one level; the shadow maps choose their own (shadowCull.ts), so the others stay alive but unseen
+    for (const n of ["facade", "facade_glass"]) this.farHouses?.show(t.i, t.j, n, show === 2);
     const has = t.lod.map((q) => q.state === "ready");
     t.lod.forEach((lv, level) => {
       for (const m of lv.meshes) {
@@ -253,9 +274,14 @@ export class World {
     });
   }
 
+  /** True when the streets and houses next to the camera are there. */
+  get around(): boolean {
+    return this.tiles.every((t) => t.dist >= 110 || (t.near.state === "ready" && (!this.mats.facade || t.lod[this.wantLod(t)].state === "ready")));
+  }
+
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
+    return this.pool.pending === 0 && this.farGround.settled && (this.farHouses?.settled ?? true) && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
       && this.tiles.every((t) => t.dist >= this.wearRadius || t.wear.state === "ready");
   }
 

@@ -7,7 +7,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { MeshData } from "./sfm";
 
 /** Uploads MeshData as it is: byte attributes stay bytes on the GPU. */
-export function toMesh(name: string, d: MeshData, scene: Scene, rename: Record<string, string> = {}): Mesh {
+export function toMesh(name: string, d: MeshData, scene: Scene, rename: Record<string, string> = {}, wide = false): Mesh {
   const mesh = new Mesh(name, scene);
   const engine = scene.getEngine();
   // Everything of a mesh lies in one buffer, one attribute after the other: thousands of small buffers of their own made the driver
@@ -26,7 +26,7 @@ export function toMesh(name: string, d: MeshData, scene: Scene, rename: Record<s
     mesh.setVerticesBuffer(new VertexBuffer(engine, buf, rename[key] ?? key, false, false, a.size * a.data.BYTES_PER_ELEMENT, false, at[i], size, type, a.normalized, true, 1, i === 0), true, d.vertexCount);
   });
   (buf as unknown as { _data: null })._data = null;                    // the graphics card has it now
-  mesh.setIndices(d.vertexCount < 65536 ? new Uint16Array(d.index) : d.index, d.vertexCount);
+  mesh.setIndices(!wide && d.vertexCount < 65536 ? new Uint16Array(d.index) : d.index, d.vertexCount);
   const p = d.attributes.position.data;
   const lo = new Vector3(Infinity, Infinity, Infinity), hi = new Vector3(-Infinity, -Infinity, -Infinity);
   for (let i = 0; i < p.length; i += 3) {

@@ -1,5 +1,6 @@
 /** Fetches and prepares tile geometry off the main thread. */
 import { type MeshData, parseSfm } from "../core/sfm";
+import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
 
 const KIND: Record<string, number> = {
   asphalt: 0, sidewalk: 1, sidewalk_brick: 2, curb: 3, lot: 4, grass: 5, dirt: 6, rock: 7, path: 8, structure: 9, patch: 11, tar: 12, bed: 13,
@@ -20,6 +21,8 @@ function mergeGround(meshes: MeshData[]): MeshData[] {
     normal.set(m.attributes.normal.data as Int8Array, v * 4);
     if (m.attributes.uv) guv.set(m.attributes.uv.data as Float32Array, v * 2);
     kind.fill(KIND[m.name === "ramp" ? "ramp" : m.material], v, v + m.vertexCount);
+    const edge = m.attributes.edge?.data;                      // how near the rim of a lawn is, as the fraction 0 .. 0.4 of the kind
+    if (edge) for (let k = 0; k < m.vertexCount; k++) kind[v + k] += 0.4 * edge[k];
     for (let k = 0; k < m.index.length; k++) index[i + k] = m.index[k] + v;
     v += m.vertexCount; i += m.index.length;
   }
@@ -39,18 +42,23 @@ export type TileRequest =
   | { id: number; type: "ground"; url: string }
   | { id: number; type: "sfm"; url: string }
   | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 }
-  | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 0 | 1 | 2 }
+  /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each */
+  | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2; fine: number }
   | { id: number; type: "grass"; url: string; cell: [number, number, number]; tile: [number, number]; density: number };
 
 type Build = { buildTile(json: unknown, lod: 0 | 1 | 2): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
 let buildings: Promise<Build> | null = null;
 
-// ---- items (docs/ITEMS.md): one worker does them all, so it can keep the packs it has read ----
+// ---- items (docs/ITEMS.md) ----
 type Row = [kind: number, look: number, x: number, y: number, z: number, heading: number, scale: number, slopeX?: number, slopeZ?: number];
 interface Placed { kinds: string[]; rows: Row[] }
-const placed = new Map<string, Promise<Placed | null>>(), packs = new Map<string, Promise<Map<string, MeshData[]>>>();
-let catalogue: Promise<Record<string, { pack: string; size: number[] }>> | null = null;
+const placed = new Map<string, Promise<Placed | null>>();
+let catalogue: Promise<Record<string, { looks: number; size: number[] }>> | null = null;
+/** Files of the item library that have been read, the one used last at the end. Every worker keeps its own; all of them together stay below 150 MB. */
+const library = new Map<string, ItemMesh[] | null>();
+const KEEP = 25e6, AT_ONCE = 6;
+let kept = 0;
 /** Beyond the reach of small things only what is larger than this is still drawn, in metres. */
 const LARGE = 0.95;
 const json = async <T>(u: string): Promise<T | null> => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? ((await r.json()) as T) : null; };
@@ -96,23 +104,48 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
   return [{ name: "tufts", material: "grass", vertexCount: out.length / 6, index: new Uint32Array(0), attributes: { tuft: { data: new Float32Array(out), size: 6, normalized: false } } }] as unknown as MeshData[];
 }
 
+/** Files of the item library by name, a few at once. One that isn't there is null; one that failed on the way is asked for again next time. */
+async function read(lib: string, names: Set<string>): Promise<Map<string, ItemMesh[] | null>> {
+  const out = new Map<string, ItemMesh[] | null>(), todo = [...names].filter((n) => n), size = (l: ItemMesh[] | null): number => (l ?? []).reduce((a, m) => a + itemBytes(m), 0);
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    for (let name = todo.pop(); name !== undefined; name = todo.pop()) {
+      let l = library.get(name);
+      if (l === undefined) {
+        try {
+          const r = await fetch(`${lib}lib/${name}.sfm`);
+          l = r.ok && !r.headers.get("content-type")?.includes("html") ? parseItems(await r.arrayBuffer()) : null;
+        } catch (e) { console.error(`item ${name}:`, e); continue; }
+        kept += size(l);
+      }
+      library.delete(name); library.set(name, l);
+      out.set(name, l);
+    }
+  }));
+  for (const [k, l] of library) { if (kept <= KEEP) break; library.delete(k); kept -= size(l); }
+  return out;
+}
+
 async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
   const p = await remember(placed, q.url, 12, () => json<Placed>(q.url));
   if (!p) return [];
   const [ci, cj, size] = q.cell, rows = p.rows.filter((r) => Math.floor(r[2] / size) === ci && Math.floor(r[4] / size) === cj);
   if (!rows.length) return [];
-  const cat = await (catalogue ??= json<Record<string, { pack: string; size: number[] }>>(`${q.lib}catalogue.json`).then((c) => c ?? {}));
-  const parts: { m: MeshData; r: Row }[] = [];
+  const cat = await (catalogue ??= json<Record<string, { looks: number; size: number[] }>>(`${q.lib}catalogue.json`).then((c) => c ?? {}));
+  const wanted: { r: Row; name: string; fine: string; coarse: string }[] = [];
   for (const r of rows) {
-    const kind = p.kinds[r[0]], pack = cat[kind]?.pack;
-    if (!pack || (q.lod === 2 && Math.max(...cat[kind].size) < LARGE)) continue;
-    const lod = Math.min(q.lod, 1);
-    const lib = await remember(packs, pack, 40, async () => {
-      const buf = await (await fetch(`${q.lib}lib/${pack}.sfm`)).arrayBuffer(), out = new Map<string, MeshData[]>();
-      for (const m of parseSfm(buf).meshes) out.set(m.name, [...(out.get(m.name) ?? []), m]);
-      return out;
-    });
-    for (const m of lib.get(`${kind}.v${r[1]}.l${lod}`) ?? lib.get(`${kind}.v0.l${lod}`) ?? []) parts.push({ m, r });
+    const kind = p.kinds[r[0]], c = cat[kind];
+    if (!c || (q.lod === 2 && Math.max(...c.size) < LARGE)) continue;
+    const name = `${kind}.v${r[1] < c.looks ? r[1] : 0}`;
+    const part = Math.min(3, Math.floor((r[2] / size - ci) * 4)) + 4 * Math.min(3, Math.floor((r[4] / size - cj) * 4));
+    wanted.push({ r, name, fine: (q.fine >> part) & 1 ? `${name}.l0` : "", coarse: `${kind}.l1` });
+  }
+  // the fine model of one look, or the coarse ones of a kind; a fine one that isn't there leaves the coarse one
+  const got = await read(q.lib, new Set(wanted.map((w) => w.fine || w.coarse)));
+  if (q.fine) for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => w.fine && !got.get(w.fine)).map((w) => w.coarse)))) got.set(k, v);
+  const parts: { m: ItemMesh; r: Row }[] = [];
+  for (const { r, name, fine, coarse } of wanted) {
+    const f = fine ? got.get(fine) : null;
+    for (const m of f ?? got.get(coarse) ?? []) if (m.name === `${name}.l${f ? 0 : 1}`) parts.push({ m, r });
   }
   const out: MeshData[] = [];
   for (const material of ["item", "item_cut", "glow"]) {
@@ -122,16 +155,16 @@ async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
     const position = new Float32Array(nv * 3), normal = new Int8Array(nv * 4), iuv = new Float32Array(nv * 2), itint = new Uint8Array(nv * 4), isurf = new Uint8Array(nv * 4), index = new Uint32Array(ni);
     let v = 0, i = 0;
     for (const { m, r } of mine) {
-      const s = Math.sin(r[5]), c = Math.cos(r[5]), k = r[6], P = m.attributes.position.data, N = m.attributes.normal.data;
+      const s = Math.sin(r[5]), c = Math.cos(r[5]), k = r[6], P = m.position, N = m.normal, h = m.step, [x0, y0, z0] = m.min;
       for (let a = 0; a < m.vertexCount; a++) {
-        const x = P[a * 3], y = P[a * 3 + 1], z = P[a * 3 + 2], o = v + a, nx = N[a * 4], nz = N[a * 4 + 2];
-        const dx = (x * c + z * s) * k, dz = (z * c - x * s) * k;
+        const x = P[a * 3] * h + x0, y = P[a * 3 + 1] * h + y0, z = P[a * 3 + 2] * h + z0, o = v + a, nx = N[a * 3], nz = N[a * 3 + 2];
+        const dx = (x * c + z * s) * k, dz = (z * c - x * s) * k, e = m.palette[m.surf[a * 2]];
         position[o * 3] = r[2] + dx; position[o * 3 + 1] = r[3] + y * k + dx * (r[7] ?? 0) + dz * (r[8] ?? 0); position[o * 3 + 2] = r[4] + dz;
-        normal[o * 4] = Math.round(nx * c + nz * s); normal[o * 4 + 1] = N[a * 4 + 1]; normal[o * 4 + 2] = Math.round(nz * c - nx * s);
+        normal[o * 4] = Math.round(nx * c + nz * s); normal[o * 4 + 1] = N[a * 3 + 1]; normal[o * 4 + 2] = Math.round(nz * c - nx * s);
+        iuv[o * 2] = m.uv[a * 2] * e[5] + e[3]; iuv[o * 2 + 1] = m.uv[a * 2 + 1] * e[6] + e[4];
+        isurf[o * 4] = e[0]; isurf[o * 4 + 1] = e[1]; isurf[o * 4 + 2] = e[2]; isurf[o * 4 + 3] = m.surf[a * 2 + 1];
       }
-      iuv.set(m.attributes.uv.data as Float32Array, v * 2);
-      itint.set(m.attributes.itint.data as Uint8Array, v * 4);
-      isurf.set(m.attributes.isurf.data as Uint8Array, v * 4);
+      itint.set(m.itint, v * 4);
       for (let a = 0; a < m.index.length; a++) index[i + a] = m.index[a] + v;
       v += m.vertexCount; i += m.index.length;
     }
@@ -165,6 +198,13 @@ async function run(q: TileRequest): Promise<MeshData[]> {
 // the DOM typings describe a window; a worker's postMessage takes (message, options)
 const scope = self as unknown as { onmessage: (e: MessageEvent<TileRequest>) => void; postMessage(m: unknown, o?: { transfer: Transferable[] }): void };
 
+/** Bytes fetched since the last call, for the loading screen. */
+const fetched = (): number => {
+  const n = performance.getEntriesByType("resource").reduce((a, r) => a + ((r as PerformanceResourceTiming).transferSize || 0), 0);
+  performance.clearResourceTimings();
+  return n;
+};
+
 scope.onmessage = async (e) => {
   const q = e.data;
   try {
@@ -174,7 +214,7 @@ scope.onmessage = async (e) => {
       list.add(m.index.buffer);
       for (const a of Object.values(m.attributes)) list.add(a.data.buffer);
     }
-    scope.postMessage({ id: q.id, meshes }, { transfer: [...list] as ArrayBuffer[] });
+    scope.postMessage({ id: q.id, meshes, bytes: fetched() }, { transfer: [...list] as ArrayBuffer[] });
   } catch (err) {
     scope.postMessage({ id: q.id, error: `${q.url}: ${(err as Error).stack ?? err}` });
   }

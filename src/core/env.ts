@@ -1,3 +1,4 @@
+import { X0, X1, Z0, Z1 } from "./extent";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Observable } from "@babylonjs/core/Misc/observable";
@@ -45,7 +46,7 @@ export class Env {
   /** Stand-in for maps that aren't loaded; set by the engine. */
   blackTexture!: BaseTexture;
   /** World rectangle covered by the lamp and sky maps: xmin, zmin, xmax, zmax. */
-  readonly lampRect: [number, number, number, number] = [-2560, -2304, 2304, 2560];
+  readonly lampRect: [number, number, number, number] = [X0, Z0, X1, Z1];
 
   readonly onChange = new Observable<Env>();
 

@@ -86,12 +86,15 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
   };
 }
 
+/** One flag per version of the shader: Babylon keeps programs by their flags, and versions with equal flags would share the first one's. */
 class Defines {
   SFITEM = false;
+  SFITEMCUT = false;
+  SFITEMGLOW = false;
 }
 
 class ItemPlugin extends MaterialPluginBase {
-  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>, private readonly env: Env | null) {
+  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>, private readonly env: Env | null, private readonly cut: boolean) {
     super(m, "SfItem", 200, new Defines() as unknown as Record<string, boolean>, false); // it asks for the code at once, so not before the fields are set
     this._pluginManager._addPlugin(this);
     this._enable(true);
@@ -100,7 +103,8 @@ class ItemPlugin extends MaterialPluginBase {
     return "SfItemPlugin";
   }
   override prepareDefines(d: MaterialDefines): void {
-    (d as unknown as Defines).SFITEM = true;
+    const q = d as unknown as Defines;
+    q.SFITEM = true; q.SFITEMCUT = this.cut; q.SFITEMGLOW = !!this.env;
   }
   override isReadyForSubMesh() {
     return Object.values(this.tex).every((t) => t.isReady());
@@ -129,7 +133,8 @@ const FINE = 14, COARSE = 95, LARGE = 330;
 /** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
 const GLOW = 1.1;
 
-interface Cell { tile: string; ci: number; cj: number; x: number; z: number; lod: -1 | 0 | 1 | 2; want: 0 | 1 | 2; busy: boolean; meshes: Mesh[] }
+/** `lod`: 1 or 2, plus 4 for each of the 16 parts that is fine, one bit each */
+interface Cell { tile: string; ci: number; cj: number; x: number; z: number; lod: number; want: number; d: number; busy: boolean; meshes: Mesh[] }
 
 export class Items {
   private readonly pool = new TilePool(1);
@@ -158,7 +163,7 @@ export class Items {
     const make = (name: "item" | "item_cut" | "glow") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
       m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
-      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, name === "glow"), name === "glow" ? this.env : null);
+      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, name === "glow"), name === "glow" ? this.env : null, cut);
       return m;
     };
     this.solid = make("item");
@@ -180,11 +185,19 @@ export class Items {
         if (d > LARGE + 30) continue;
         const key = (i + 4096) * 8192 + j + 4096, ti = Math.floor(i / PER), tj = Math.floor(j / PER);
         let c = this.cells.get(key);
-        if (!c) { if (d > LARGE) continue; this.cells.set(key, (c = { tile: `${ti}_${tj}`, ci: i - ti * PER, cj: j - tj * PER, x: ti * TILE, z: tj * TILE, lod: -1, want: 2, busy: false, meshes: [] })); }
+        if (!c) { if (d > LARGE) continue; this.cells.set(key, (c = { tile: `${ti}_${tj}`, ci: i - ti * PER, cj: j - tj * PER, x: ti * TILE, z: tj * TILE, lod: -1, want: 2, d, busy: false, meshes: [] })); }
         seen.add(key);
         // a cell keeps its level a little longer than it takes to get it, so that nothing flips back and forth
-        c.want = d < FINE || (c.lod === 0 && d < FINE + 8) ? 0 : d < COARSE || (c.lod === 1 && d < COARSE + 25) ? 1 : 2;
-        if (c.want !== c.lod && !c.busy) void this.load(c, d);
+        const have = c.lod < 0 ? 0 : c.lod >> 2;
+        let fine = 0;
+        if (d < FINE + 6)
+          for (let b = 0; b < 16; b++) {
+            const s = CELL / 4, px = i * CELL + (b % 4) * s, pz = j * CELL + (b >> 2) * s;
+            if (Math.hypot(Math.max(0, px - x, x - px - s), Math.max(0, pz - z, z - pz - s), up) < FINE + ((have >> b) & 1 ? 6 : 0)) fine |= 1 << b;
+          }
+        c.d = d;
+        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 25) ? 1 : 2) + fine * 4;
+        if (c.want !== c.lod && !c.busy) void this.load(c);
       }
     for (const [k, c] of this.cells) if (!seen.has(k) && !c.busy) { this.drop(c); this.cells.delete(k); }
   }
@@ -194,10 +207,10 @@ export class Items {
     c.meshes = [];
   }
 
-  private async load(c: Cell, d: number): Promise<void> {
+  private async load(c: Cell): Promise<void> {
     c.busy = true;
     const lod = c.want;
-    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod }, () => d);
+    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2, fine: lod >> 2 }, () => c.d);
     c.busy = false;
     this.drop(c);
     c.lod = lod;
@@ -207,8 +220,9 @@ export class Items {
       m.freezeWorldMatrix();
       m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
       m.receiveShadows = true;
-      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [lod < 2, lod === 0, false, false]); }
+      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) < 2, lod > 3, false, false]); }
       c.meshes.push(m);
     }
+    if (c.want !== c.lod) void this.load(c); // moved on in the meantime
   }
 }

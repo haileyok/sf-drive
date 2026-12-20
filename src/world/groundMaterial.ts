@@ -1,3 +1,4 @@
+import { mapUv } from "../core/extent";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
@@ -6,6 +7,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
+import { LAWN_GLSL } from "./lawn";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "./cityLight";
 
 /** Ground kinds, as written into the `kind` vertex attribute by the tile worker. */
@@ -27,7 +29,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D gAerial; uniform sampler2D gNoise; uniform sampler2D gRoad;
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
-vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao;
+vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_lawn = 0.0;
 
 struct Surf { vec3 c; vec2 n; float r; float h; };
 // colours are stored around 0.3 linear, so that a tint is the real average albedo
@@ -42,7 +44,8 @@ vec2 unrot(vec2 n, float a) { return rot(n, -a); }
 float noiseF(vec2 p) { return texture2D(gNoise, p).r; }
 float hash1(float n) { return fract(sin(n * 91.345) * 47453.5453); }
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-vec3 aerialAt(vec2 p) { return texture2D(gAerial, vec2((p.x + 2560.0) / 4864.0, (p.y + 2304.0) / 4864.0)).rgb; }
+${LAWN_GLSL}
+vec3 aerialAt(vec2 p) { return texture2D(gAerial, ${mapUv("p")}).rgb; }
 
 // A scan without its repeat: two copies shifted by amounts that change from place to place, blended where the picture allows it.
 Surf wide(float l, vec2 uv, float where) {
@@ -57,7 +60,7 @@ Surf wide(float l, vec2 uv, float where) {
 
 // x: metres to the kerb, positive on the road; y: metres to the nearest building; z: age of the asphalt; w: 1 away from junctions
 vec4 roadAt(vec2 p) {
-  vec4 r = texture2D(gRoad, (p + vec2(2560.0, 2304.0)) / 4864.0);
+  vec4 r = texture2D(gRoad, ${mapUv("p")});
   return vec4((r.r * 255.0 - 128.0) * 0.05, r.g * 12.75, r.b, r.a);
 }
 
@@ -284,21 +287,22 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c *= 1.0 - 0.30 * face; c *= 1.0 - 0.55 * joint;
     g_albedo = c; g_rough = 0.88; g_ao = 1.0 - 0.3 * face; g_normal = vec3(a.n * 0.6, 0.0); uvFrame = true;
   } else if (kind == 5 || kind == 4) {
-    vec3 air = pow(aerialAt(p), vec3(2.2));
-    float green = clamp((air.g * 2.0 - air.r - air.b) / max(air.g, 0.02) * 2.2 + (kind == 5 ? 0.35 : -0.05), 0.0, 1.0);
     Surf g1 = layer(5.0, p * 0.45, 0.0), g2 = layer(5.0, rot(p, 1.1) * 0.13, 0.0), dry = layer(6.0, p * 0.3, 0.0);
     float m = noiseF(p * 0.05) * 0.5 + noiseF(p * 0.33) * 0.5;
-    vec3 lush = g1.c * (0.55 + 0.45 * g2.c) * vec3(0.062, 0.094, 0.026), brown = dry.c * vec3(0.23, 0.18, 0.10);
+    vec2 lawn = lawnAt(p, kind == 4, m, road.x);
+    vec3 lush = g1.c * (0.55 + 0.45 * g2.c) * LAWN_LUSH * 1.05, brown = dry.c * LAWN_DRY * 1.15;
+    g_lawn = lawn.y;
     if (kind == 5) {
-      float k = smoothstep(0.25, 0.75, green + (m - 0.5) * 0.8);
+      float k = lawn.x;
       g_albedo = mix(brown, lush, k); g_normal = vec3(mix(dry.n, g1.n, k).x, 0.0, mix(dry.n, g1.n, k).y); g_rough = 0.92; g_ao = 0.6 + 0.4 * g1.h;
     } else {
       Surf con = layer(3.0, p * 0.27, 0.0);
+      vec3 air = pow(aerialAt(p), vec3(2.2));
       float lum = clamp(dot(air, vec3(0.3, 0.6, 0.1)) * 0.6, 0.08, 0.24);
       vec3 paved = con.c * lum * vec3(1.0, 0.95, 0.87) * (0.6 + 0.7 * m);
       // near a street an unbuilt strip is a front garden more often than not
-      float k = smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.75 * (1.0 - smoothstep(6.0, 12.0, -road.x)));
-      g_albedo = mix(paved, mix(brown, lush, 0.7), k); g_rough = 0.9; g_ao = 1.0;
+      float k = lawn.y;
+      g_albedo = mix(paved, mix(brown, lush, lawn.x), k); g_rough = 0.9; g_ao = 1.0;
       g_normal = vec3(mix(con.n * 0.5, g1.n, k).x, 0.0, mix(con.n * 0.5, g1.n, k).y);
     }
   } else if (kind == 6) {
@@ -402,8 +406,14 @@ class GroundPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         float g_vis = skyVisibility(vPositionW, normalW) * g_ao;
         #ifdef REFLECTION
-        finalIrradiance *= g_vis; finalRadianceScaled *= g_vis;
+        finalIrradiance *= g_vis; finalRadianceScaled *= g_vis * (1.0 - 0.85 * g_lawn);
         #endif
+        if (g_lawn > 0.0) {                                  // blades have no common surface that could shine
+          #ifdef SPECULARTERM
+          finalSpecularScaled *= 1.0 - 0.9 * g_lawn;
+          #endif
+          finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy), g_lawn);
+        }
         finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * g_ao;`,
     };
   }

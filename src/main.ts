@@ -12,14 +12,23 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Scene } from "@babylonjs/core/scene";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Env } from "./core/env";
+import { X0, X1, Z0, Z1 } from "./core/extent";
+import { Drive } from "./game/drive";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
+import { paceUploads } from "./core/uploads";
+import { loading, received, track, troubles } from "./core/progress";
+import { Pace, quality } from "./core/quality";
+import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
-import { bindCascadesOnce, sortDraws } from "./core/drawOrder";
+import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
+import { readyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
+import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
 import { createFacadeMaterial } from "./buildings/material";
 import { loadBackdrop } from "./world/backdrop";
@@ -32,6 +41,7 @@ import { createRoadWear } from "./world/roadWear";
 import { Billboards } from "./world/billboards";
 import { Grass } from "./world/grass";
 import { Items } from "./world/items";
+import { Traffic } from "./world/traffic/traffic";
 import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
 import { World } from "./world/world";
@@ -48,9 +58,21 @@ declare global {
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 const $ = (id: string) => document.getElementById(id)!;
 
+/** `hud=0`: a picture is being taken. Then the screen stays until everything is there, and quality never changes by itself. */
+const picture = new URLSearchParams(location.search).get("hud") === "0";
+const screen = new LoadingScreen(picture);
+
 async function start() {
+  canvas.addEventListener("webglcontextlost", () => screen.fail("The graphics card gave up, most likely because its memory is full. Add &tex=1024&shadow=2048 to the address and load again."));
+  if (!document.createElement("canvas").getContext("webgl2")) return screen.fail("This browser gives no access to the graphics card (WebGL 2). Turn on hardware acceleration in its settings, or try Chrome.");
   const engine = new Engine(canvas, false, { useNDCHalfZRange: true, stencil: false, powerPreference: "high-performance", audioEngine: false } as never, true);
+  // Buffers of instances are rewritten every few metres, not every frame: they belong into the graphics card's own memory. As "dynamic" ones they
+  // sat between the upload buffers in the driver's RAM and kept a gigabyte of it from being given back.
+  engine.createDynamicVertexBuffer = (data) => engine.createVertexBuffer(data);
+  if (!location.search.includes("nopace")) paceUploads(engine._gl);
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
+  const fit = quality(engine, new URLSearchParams(location.search)), pace = new Pace(engine, !picture && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels);
+  screen.step = "Reading the map";
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
   scene.skipPointerMovePicking = true;
@@ -62,36 +84,40 @@ async function start() {
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
 
-  const heights = await Heights.load();
+  const heights = await track("streets", Heights.load());
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
   const sun = new DirectionalLight("sun", new Vector3(0, -1, 0), scene);
   sun.intensity = 1;
   sun.shadowMinZ = -600;
   sun.shadowMaxZ = 1500;
-  const shadows = new CascadedShadowGenerator(2048, sun, false, camera);
+  const shadows = new CascadedShadowGenerator(fit.shadow, sun, false, camera);
   shadows.numCascades = 4;
-  shadows.lambda = 0.88;
+  shadows.lambda = 0.95;
   shadows.shadowMaxZ = 1400;
-  shadows.cascadeBlendPercentage = 0.08;
+  shadows.cascadeBlendPercentage = 0.12;
   shadows.stabilizeCascades = true;
   shadows.depthClamp = true;
+  // the box around everything that casts a shadow: known, so nobody has to measure two thousand meshes in every frame
+  shadows.freezeShadowCastersBoundingInfo = true;
+  shadows.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(X0 - 500, -60, Z0 - 500), new Vector3(X1 + 500, 420, Z1 + 500));
   shadows.filter = ShadowGenerator.FILTER_PCF;
   shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-  shadows.bias = 0.0012;
-  shadows.normalBias = 0.02;
   shadows.transparencyShadow = true;
+  const sunMaps = sunShadows(shadows, [1, 1, 2, 4]);
   cullCascades(shadows);
   bindCascadesOnce(scene, shadows);
   sortDraws(scene);
+  onlyShown(scene);
+  if (!location.search.includes("noready")) readyOnce();
 
-  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/";
-  const texels = Number(new URLSearchParams(location.search).get("tex") ?? 2048); // ?tex=1024 for small graphics cards
+  screen.step = "Unpacking textures";
+  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
   const [color, detail] = await Promise.all([
-    loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
-    loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`)),
+    loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`), texels <= 1024),
+    loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`), undefined, texels <= 1024),
   ]);
-  env.skyMap = await loadSkyMap(scene, heights);
+  env.skyMap = await track("streets", loadSkyMap(scene, heights));
   const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
@@ -112,6 +138,7 @@ async function start() {
   const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
+  screen.step = "Setting up the city";
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: createFacadeMaterial(scene, env, sky), rail }, shadows);
   const props = new Props(scene, env, shadows);
   const signals = new Signals(props);
@@ -121,10 +148,14 @@ async function start() {
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
-  await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), roads.init(), loadBackdrop(scene, water)]);
+  await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), track("streets", roads.init()), track("streets", loadBackdrop(scene, water))]);
   const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.warn("no lamp map"));
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
+  const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
+  if (!location.search.includes("notraffic")) await traffic.init().catch((e) => console.error("no traffic", e));
+
+  const drive = new Drive(camera, heights, traffic, props);
 
   const q = new URLSearchParams(location.search);
   const view = (p: URLSearchParams) => {
@@ -138,27 +169,33 @@ async function start() {
     env.fog = n("fog", env.fog);
     env.wetness = n("wet", env.wetness);
     env.paused = p.has("t") || p.has("pause");
-    if (p.get("hud") === "0") for (const id of ["hud", "help", "credit"]) $(id).style.display = "none";
+    if (p.has("drive") !== drive.on) drive.toggle();
+    if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
   view(q);
 
-  let frames = 0;
+  let frames = 0, settling = true, street = 0;
   const times: number[] = [];
+  const there = () => world.settled && props.settled && boards.settled && items.settled && grass.settled;
+  /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
+  const hidden = () => settling && (picture ? !there() : screen.open && !street);
   const settle = async () => {
+    settling = true;
     window.__ready = false;
+    screen.step = "Building the streets around you";
     const frame = () => new Promise((r) => requestAnimationFrame(r));
     let ok = 0;
     while (ok < 12) {
       await frame();
-      ok = world.settled && props.settled && boards.settled && items.settled && grass.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
+      ok = there() && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
     }
     // let the light meter see the finished picture, then jump to its exposure
-    const seen = post.meter.readings;
-    for (let i = 0; i < 90 && post.meter.readings < seen + 2; i++) await frame();
+    const seen = post.readings;
+    for (let i = 0; i < 90 && post.readings < seen + 2; i++) await frame();
     post.update(0);
     for (let i = 0; i < 40; i++) await frame(); // enough for the averaged frames to settle
-    $("load").style.opacity = "0";
-    $("load").style.pointerEvents = "none"; // or it would swallow every click and drag
+    screen.close();
+    settling = false;
     window.__ready = true;
   };
   window.__goto = async (s) => {
@@ -172,7 +209,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -180,15 +217,16 @@ async function start() {
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
-  let last = performance.now();
+  let last = performance.now(), before = last;
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
     last = now;
-    camera.step(dt);
+    if (!drive.on) camera.step(dt);
+    drive.step(dt);
     env.update(dt);
     sky.update(dt);
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
@@ -197,22 +235,37 @@ async function start() {
     world.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
+    const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
+    if ($("speed").textContent !== speed) $("speed").textContent = speed;
+    traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
-    scene.render();
+    sunMaps.frame();
+    if (hidden()) { if (frames % 12 === 0) scene.isReady(); } // has the programs prepared meanwhile
+    else scene.render();
+    if (settling) {
+      const fx = Object.values((engine as unknown as { _compiledEffects: Record<string, { isReady(): boolean }> })._compiledEffects);
+      loading.shaders.want = fx.length;
+      loading.shaders.have = fx.filter((f) => f.isReady()).length;
+      if (!picture && screen.open && !street && world.around) { street = now; screen.step = "Drawing the first pictures"; }
+      // the street is there: show it as soon as its programs are, and let the rest come while one looks around
+      if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) screen.close();
+    }
+    pace.frame(now - before, !settling);
+    before = now;
     if (++frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
       const at = roads.nearest(camera.position.x, camera.position.z);
       $("place").textContent = at && at.dist < 25 ? at.edge.name : "";
-      $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
       const s = [...times].sort((a, b) => a - b);
+      $("clock").textContent = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}  ·  ${Math.round(1000 / (s[s.length >> 1] || 1))} fps at ${engine.getRenderWidth()} × ${engine.getRenderHeight()}`;
       window.__stats = {
         fps: Math.round(engine.getFps()), msMedian: +(s[s.length >> 1] ?? 0).toFixed(1), ms95: +(s[Math.floor(s.length * 0.95)] ?? 0).toFixed(1),
         draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, activeMeshes: scene.getActiveMeshes().length,
-        tris: Math.round(scene.getActiveIndices() / 3), props: props.count, signals: signals.count, exposure: +post.exposure.toFixed(3), errors: world.pool.errors.length,
+        tris: Math.round(scene.getActiveIndices() / 3), props: props.count, signals: signals.count, cars: traffic.sim?.cars.length ?? 0, carMs: +traffic.cost.toFixed(2), exposure: +post.exposure.toFixed(3), errors: world.pool.errors.length, card: fit.card, mb: +(received() / 1e6).toFixed(1),
       };
     }
   });
@@ -220,4 +273,4 @@ async function start() {
   await settle();
 }
 
-void start();
+start().catch((e: Error) => { console.error(e); troubles.push(String(e.stack ?? e)); screen.fail("Loading stopped with an error:"); });

@@ -287,7 +287,8 @@ export class Sky {
     this.step = 0;
     this.wait = 3;
   }
-  private wait = 0;
+  /** frames until the sky's table has been drawn: with the clock standing still the cube is drawn only once */
+  private wait = 3;
 
   /** Call once per frame before rendering. */
   update(dt: number): void {

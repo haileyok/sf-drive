@@ -10,17 +10,35 @@
       #hud { position: fixed; left: 20px; bottom: 18px; pointer-events: none; text-shadow: 0 1px 3px #000a; }
       #place { font-size: 21px; font-weight: 600; letter-spacing: 0.01em; }
       #clock { font-variant-numeric: tabular-nums; opacity: 0.9; }
-      #help { position: fixed; right: 20px; bottom: 18px; text-align: right; opacity: 0.75; pointer-events: none; text-shadow: 0 1px 3px #000a; }
+      #help { position: fixed; right: 20px; bottom: 18px; max-width: 50vw; text-align: right; opacity: 0.75; pointer-events: none; text-shadow: 0 1px 3px #000a; }
+      #speed { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; text-shadow: 0 1px 4px #000c; }
       #credit { position: fixed; right: 20px; top: 12px; font-size: 11px; opacity: 0.55; pointer-events: none; text-shadow: 0 1px 2px #000a; }
-      #load { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0d10; transition: opacity 0.6s; font-size: 15px; }
+      #load { position: fixed; inset: 0; display: grid; place-items: center; background: #0b0d10; transition: opacity 0.6s; }
+      #load.gone { opacity: 0; pointer-events: none; }
+      #load .box { width: min(460px, 86vw); }
+      #load .title { font-size: 24px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 14px; }
+      #load .line { margin: 8px 0 20px; color: #ffffffb0; font-variant-numeric: tabular-nums; white-space: pre; }
+      #load .row { display: grid; grid-template-columns: 190px 1fr 74px; gap: 12px; align-items: center; margin: 7px 0; color: #ffffffa0; transition: color 0.3s; }
+      #load .row.done { color: #ffffff5c; }
+      #load .count { text-align: right; font-variant-numeric: tabular-nums; }
+      #load .note { margin-top: 20px; min-height: 3.6em; color: #ffffffa0; white-space: pre-wrap; overflow-wrap: anywhere; }
+      #load .note.bad { color: #ff9d7a; }
+      .bar { height: 3px; border-radius: 2px; background: #ffffff1f; overflow: hidden; }
+      .bar.big { height: 6px; border-radius: 3px; }
+      .bar .fill { height: 100%; width: 0; border-radius: inherit; background: #ff7a3c; transition: width 0.25s linear; }
+      .row.done .fill { background: #ffffff70; }
+      .chip { position: fixed; left: 20px; top: 14px; min-width: 200px; padding: 7px 11px 9px; border-radius: 7px; background: #0b0d10b8; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+      .chip.on { opacity: 1; }
+      .chip .bar { margin-top: 6px; }
     </style>
   </head>
   <body>
     <canvas id="c"></canvas>
     <div id="hud"><div id="place"></div><div id="clock"></div></div>
     <div id="help"></div>
+    <div id="speed"></div>
     <div id="credit">© OpenStreetMap contributors · City and County of San Francisco · USGS · USDA</div>
-    <div id="load">Loading San Francisco</div>
+    <div id="load">Loading San Francisco. If this line stays, the browser could not start the program.</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import { mapUv } from "../core/extent";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -8,6 +9,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
 import type { GroundTextures } from "./groundMaterial";
+import { LAWN_GLSL } from "./lawn";
 import { TilePool } from "./tilePool";
 
 /**
@@ -24,25 +26,28 @@ attribute vec2 uv2;
 #endif
 uniform sampler2D gRoad; uniform sampler2D gNoise; uniform sampler2D gAerial;
 varying vec4 vBlade;
+${LAWN_GLSL}
 float g_noise(vec2 p) { return textureLod(gNoise, p, 0.0).r; }`;
 
 const MOVE = /* glsl */ `
 {
-  vec3 root = world3.xyz; vec2 p = root.xz, uv = (p + vec2(2560.0, 2304.0)) / 4864.0;
+#ifdef INSTANCES
+  vec3 root = world3.xyz;
+#else
+  vec3 root = world[3].xyz;
+#endif
+  vec2 p = root.xz, uv = ${mapUv("p")};
   bool lot = gtuft.y > 0.5;
-  vec3 air = pow(textureLod(gAerial, uv, 0.0).rgb, vec3(2.2));
   float kerb = (textureLod(gRoad, uv, 0.0).r * 255.0 - 128.0) * 0.05;
-  float green = clamp((air.g * 2.0 - air.r - air.b) / max(air.g, 0.02) * 2.2 + (lot ? -0.05 : 0.35), 0.0, 1.0);
   float m = g_noise(p * 0.05) * 0.5 + g_noise(p * 0.33) * 0.5;
-  float lawn = lot ? smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.75 * (1.0 - smoothstep(6.0, 12.0, -kerb))) : 1.0;
-  float k = lot ? 0.7 : smoothstep(0.25, 0.75, green + (m - 0.5) * 0.8);
+  vec2 rule = lawnAt(p, lot, m, kerb); float lawn = rule.y, k = rule.x;
   float d = distance(vEyePosition.xz, p), tall = 0.72 + 0.5 * g_noise(p * 0.21 + 0.3) + (g_noise(p * 1.3) > 0.66 ? 0.35 : 0.0);
   tall *= (1.0 - smoothstep(${(FAR * 0.62).toFixed(1)}, ${FAR.toFixed(1)}, d)) * mix(0.55, 1.0, k);
   if (lawn < 0.5) tall = 0.0;
   positionUpdated = vec3(positionUpdated.x * step(0.01, tall), positionUpdated.y * tall, positionUpdated.z * step(0.01, tall));
   // every blade its own green, some of them dead
-  float own = fract(uv2.x * 7.31 + gtuft.x * 5.17), dead = step(1.0 - 0.10 - 0.5 * (1.0 - k), fract(own * 13.7));
-  vec3 lush = mix(vec3(0.050, 0.088, 0.018), vec3(0.092, 0.118, 0.034), own), brown = vec3(0.21, 0.165, 0.085) * (0.7 + 0.5 * own);
+  float own = fract(uv2.x * 7.31 + gtuft.x * 5.17), dead = step(0.95 - 0.45 * (1.0 - k), fract(own * 13.7));
+  vec3 lush = LAWN_LUSH * mix(vec3(0.85, 0.92, 0.75), vec3(1.5, 1.28, 1.4), own), brown = LAWN_DRY * (0.8 + 0.6 * own);
   vBlade = vec4(mix(lush, brown, dead) * mix(0.62, 1.32, uv2.y), uv2.y);
 }`;
 
@@ -79,7 +84,7 @@ class GrassPlugin extends MaterialPluginBase {
   override getCustomCode(type: string): Record<string, string> {
     if (type === "vertex") return { CUSTOM_VERTEX_DEFINITIONS: VERT, CUSTOM_VERTEX_UPDATE_POSITION: MOVE };
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: "varying vec4 vBlade;",
+      CUSTOM_FRAGMENT_DEFINITIONS: `varying vec4 vBlade; uniform sampler2D gAerial; uniform sampler2D gNoise;\n${LAWN_GLSL}`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = vBlade.rgb;",
       // a lawn is lit as a whole: blades keep only some of their own tilt
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `
@@ -87,8 +92,12 @@ class GrassPlugin extends MaterialPluginBase {
         normalW = normalize(vec3(0.0, 1.0, 0.0) + g_n * 0.55);`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION
-        finalIrradiance *= mix(0.45, 1.0, vBlade.a); finalRadianceScaled *= 0.35 * vBlade.a;
-        #endif`,
+        finalIrradiance *= mix(0.45, 1.0, vBlade.a); finalRadianceScaled *= 0.15 * vBlade.a;
+        #endif
+        #ifdef SPECULARTERM
+        finalSpecularScaled *= 0.35 * vBlade.a;               // a little gleam on the tips
+        #endif
+        finalDiffuse *= lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy);`,
     };
   }
 }

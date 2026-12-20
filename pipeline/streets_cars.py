@@ -115,6 +115,7 @@ def run(nopark: list, crowd: list) -> Props:
             par = abs(np.cos(placed[i][2] - placed[j][2])) > 0.8
             if not dead[i] and not dead[j] and ((par and along < 4.3 and side < 1.8) or (not par and max(along, side) < 3.2)):
                 dead[j] = True
+    last = []
     for (x, z, h, k, key), d in zip(placed, dead):
         if d:
             continue
@@ -125,6 +126,11 @@ def run(nopark: list, crowd: list) -> Props:
         pitch = -float(np.arctan2(ys[0] - ys[1], L0 * 0.6))
         roll = float(np.arctan2(ys[2] - ys[3], W0 * 0.84))
         col = 0xF0F1EF if k == 7 and rnd("van", *key) < 0.7 else _paint(rnd("paint", *key))
+        for again in range(3):                      # chance alone makes rows of white cars, which look like one car copied
+            if col not in last[-2:] or k == 7:
+                break
+            col = _paint(rnd("paint", again, *key))
+        last.append(col)
         P.add("parked_car", x, float(ys.mean()), z, h, 1, k, col, round(pitch, 4), round(roll, 4))
     log("parked cars", len(P.rows["parked_car"]), "scooters", len(P.rows["scooter"]), dict(stat))
     return P

@@ -4,12 +4,14 @@
  * wall stand out, is it glass. A thing goes only where all the cells behind it are one flat piece of wall. Roofs the same, from above.
  * Rows by tile: [kind, look, x, y, z, heading, scale], as in public/data/items.
  */
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import type { MeshData } from "../../core/sfm";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { type MeshData, parseSfm } from "../../core/sfm";
 import { buildBuilding } from "../building";
 import { type Opening, probe } from "../facade";
 import { type Wall, groundAt, outline, wallLength } from "../outline";
 import { rnd } from "../palette";
+import { type ShopSpot, shopProbe } from "../parts";
 import { Frame, Sink } from "../sink";
 import type { Building, TileJson } from "../types";
 
@@ -17,6 +19,22 @@ interface Kind { min: number[]; max: number[]; looks: number; places: Record<str
 type Row = [string, number, number, number, number, number, number];
 const [dir, catPath, out, shard, shards] = process.argv.slice(2);
 const CAT = JSON.parse(readFileSync(catPath, "utf8")) as Record<string, Kind>;
+/** Half the width of each look of the things over shop doors: they come in many widths and have to fit. */
+const HALF: Record<string, number[]> = {};
+{
+  const f = join(dirname(catPath), "lib/sign.sfm");
+  if (existsSync(f)) {
+    const b = readFileSync(f);
+    for (const m of parseSfm(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer).meshes) {
+      const q = /^(.+)\.v(\d+)\.l0$/.exec(m.name), P = m.attributes.position.data;
+      if (!q) continue;
+      let w = 0;
+      for (let i = 0; i < P.length; i += 3) w = Math.max(w, Math.abs(P[i]));
+      const h = (HALF[q[1]] ??= []);
+      h[Number(q[2])] = Math.max(h[Number(q[2])] ?? 0, w);
+    }
+  }
+}
 const CELL = 0.05, RCELL = 0.15, r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Heights of a surface seen along its normal. */
@@ -86,11 +104,12 @@ const has = (k: string) => k in CAT, HOME = new Set(["flats", "apartments", "hou
 const count: Record<string, number> = {};
 
 function building(b: Building, rows: Row[]): void {
-  const doors: Opening[] = [];
+  const doors: Opening[] = [], shops: ShopSpot[] = [];
   probe.on = (o) => doors.push(o);
+  shopProbe.on = (o) => shops.push(o);
   const s = new Sink(6000);
   buildBuilding(s, b, 0);
-  probe.on = null;
+  probe.on = shopProbe.on = null;
   const mesh = s.finish();
   let key = 5000;
   const r = () => rnd(b.seed, key++), home = HOME.has(b.use), shop = SHOP.has(b.use);
@@ -140,6 +159,8 @@ function building(b: Building, rows: Row[]): void {
       const p = [o.u0, o.u1].map((u) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return [x * F.tx + z * F.tz, x * F.nx + z * F.nz]; });
       const a = Math.min(p[0][0], p[1][0]), e = Math.max(p[0][0], p[1][0]);
       if (a < -0.3 || e > len + 0.3 || Math.abs(p[0][1]) > 1.4) continue;
+      if (o.kind === "garage") face.take(a, e, o.foot - 0.2, o.foot + 2.6);     // nothing on the door itself
+      else face.take(a, e, o.y - 0.1, o.y + 2.2);
       const beside = (k: string, chance: number, first = r() < 0.5 ? -1 : 1, up = mount(k), look?: number): number => {
         if (!has(k) || r() > chance) return 0;
         const c = CAT[k], half = (c.max[0] - c.min[0]) / 2;
@@ -160,6 +181,36 @@ function building(b: Building, rows: Row[]): void {
       beside("camera", 0.1); beside("key_box", 0.07); beside("wall_plaque", 0.02); beside("wall_sign", home ? 0.05 : 0.12);
       if (shop) { beside("menu_case", 0.16); beside("wall_ashtray", 0.08); }
     }
+    // ---- over shop fronts
+    for (const o of shops) {
+      if (o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
+      const at = (u: number) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return x * F.tx + z * F.tz; };
+      const a = Math.min(at(o.u0), at(o.u1)), e = Math.max(at(o.u0), at(o.u1)), out = (o.F.x(o.u0, 0) - F.ox) * F.nx + (o.F.z(o.u0, 0) - F.oz) * F.nz, wide = e - a;
+      if (a < -0.3 || e > len + 0.3 || Math.abs(out) > 1.4 || wide < 1.4) continue;
+      const kinds = ["awning_slope", "awning_slope", "awning_slope", "awning_dome", "steel_canopy"].filter((k) => has(k) && HALF[k]);
+      if (o.awning && kinds.length && o.head - o.ground > 2.95) {
+        const k = kinds[Math.floor(r() * kinds.length)], n = Math.max(1, Math.ceil((wide - 0.35) / 4.02)), room = wide / n;
+        // the widest look that fits, now and then one a size smaller
+        const fits = HALF[k].map((h, i) => [h * 2, i]).filter(([w]) => w < room + 0.12).sort((p, q) => q[0] - p[0]), q = fits[Math.min(fits.length - 1, r() < 0.3 ? 1 : 0)];
+        if (q && q[0] > room * 0.45) for (let i = 0; i < n; i++) put(k, F, a + room * (i + 0.5), o.head + 0.02, out + 0.01, (q[1] + 0.5) / CAT[k].looks);
+      }
+      const hang = (k: string): boolean => {
+        if (!has(k)) return false;
+        for (let t = 0; t < 8; t++) {
+          const u = (r() < 0.5 ? a - 0.35 * r() : e + 0.35 * r()), y = groundAt(w, Math.min(len, Math.max(0, u)), len) + mount(k), w0 = face.flat(u - 0.12, u + 0.12, y - 0.12, y + 0.12, 0.03);
+          if (Number.isNaN(w0) || w0 > 0.35) continue;
+          put(k, F, u, y, w0); face.take(u - 0.15, u + 0.15, y - 0.6, y + 0.3);
+          return true;
+        }
+        return false;
+      };
+      if (r() < 0.36) { const t = r(); hang(t < 0.36 ? "blade_round" : t < 0.7 ? "blade_board" : t < 0.95 ? "blade_box" : "street_clock"); }
+      else if (r() < 0.03) hang("green_cross");
+      if (!o.sign && has("shop_letters") && r() < 0.6) {
+        for (let t = 0; t < 6; t++) { const u = (a + e) / 2 + (r() - 0.5) * 0.3; if (fix("shop_letters", u, groundAt(w, u, len) + mount("shop_letters"))) break; }
+      }
+      if (r() < 0.05) any("neon_shape", 1, a - 0.8, e + 0.8);
+    }
     // ---- pipes, meters and what installers leave
     const edge = r() < 0.5 ? 0.13 : len - 0.13;
     if (has("downspout") && r() < (res() ? 0.42 : 0.3)) { const look = r(); for (const u of [edge, len - edge]) if (fix("downspout", u, groundAt(w, u, len), look)) break; }
@@ -171,6 +222,7 @@ function building(b: Building, rows: Row[]): void {
       any("cable_coil", 0.16, a, e); any("sat_dish", home ? 0.05 : 0.02, a, e); any("wall_sign", 0.05, a, e);
       if (b.stories >= 4 || (!home && b.stories >= 2)) { if (any("fire_connection", 0.45, a, e)) any("sprinkler_bell", 0.7, a, e); }
       if (!home) { any("alarm_box", 0.3, a, e); any("camera", 0.28, a, e); any("flood_light", 0.2, a, e); any("vent_hood", 0.07, a, e); }
+      if (home && r() < 0.14) any(["bougainvillea", "ivy_wall", "jasmine_wall"][Math.floor(r() * 3)], 1, a, e);
       any("flag_pole", home ? 0.035 : 0.05, a, e);
       if (shop) {
         if (r() < 0.16) { const look = r(), y = 2.9 + 0.5 * r(), m = 2 + Math.floor((e - a) / 2.2); for (let t = 0; t < m; t++) { const u = a + ((e - a) * (t + 0.5)) / m; fix("barn_lamp", u, groundAt(w, u, len) + y, look); } }

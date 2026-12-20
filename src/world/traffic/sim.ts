@@ -1,0 +1,265 @@
+import type { Light } from "../signals";
+import { at, type Network, type Path } from "./network";
+
+/** What a body needs of space: length, distance between the axles, both in metres. */
+export interface Body { length: number; base: number }
+
+export interface Car {
+  id: number; body: number; tint: number; path: Path; s: number; v: number; a: number; length: number; base: number;
+  /** Next turn, chosen on entering a lane; `go` once the car may cross the junction. */
+  next: Path | null; go: boolean; since: number; stood: number; stuck: number;
+  prev: Path | null;
+  /** Turns that its tail has not left yet, with the metres still to go. */
+  tail: [Path, number][]; bold: number; side: number; still: number;
+  x: number; z: number; heading: number; steer: number; roll: number; brake: boolean; blink: -1 | 0 | 1;
+}
+export interface Lights { state(group: string): { light: Light; left: number } }
+
+const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25, NEAR = 130, FAR = 400;
+
+/** Cars that keep their lane, their distance and the rules: lights, stop signs, right of way, never blocking a junction. */
+export class Sim {
+  readonly cars: Car[] = [];
+  private readonly on = new Map<Path, Car[]>();                         // front car first
+  private readonly held = new Map<Path, Set<Car>>();                    // cars that cross or are about to cross on this turn
+  private readonly grid = new Map<number, Path[]>();
+  private count = 0;
+  private full = false;                                                 // may() said no because there's no room behind the junction
+  private seed = 1;
+  time = 0;
+  /** The car somebody drives: the others see it and stop for it. */
+  player: { id: -1; path: null; x: number; z: number; heading: number; length: number; v: number } | null = null;
+
+  constructor(readonly net: Network, private readonly lights: Lights, private readonly bodies: Body[]) {
+    const p = { x: 0, z: 0, dx: 0, dz: 0 };
+    for (const l of net.lanes) {
+      const seen = new Set<number>();
+      for (let s = 0; s <= l.len; s += 20) { at(l, s, p); const k = this.key(p.x, p.z); if (!seen.has(k)) { seen.add(k); const c = this.grid.get(k); if (c) c.push(l); else this.grid.set(k, [l]); } }
+    }
+  }
+
+  private key(x: number, z: number): number { return (Math.floor(x / 64) + 512) * 1024 + Math.floor(z / 64) + 512; }
+  private rnd(): number { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
+  private list(p: Path): Car[] { let l = this.on.get(p); if (!l) this.on.set(p, (l = [])); return l; }
+
+  /** Keeps about `want` cars around the viewer. `sees` says whether a spot is in the picture. */
+  populate(x: number, z: number, want: number, sees: (x: number, z: number) => boolean, first = false): void {
+    for (let i = this.cars.length - 1; i >= 0; i--) {
+      const c = this.cars[i], d = Math.hypot(c.x - x, c.z - z);
+      c.still = c.v < 0.3 ? c.still : this.time;
+      if (d > FAR + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
+    }
+    for (let tries = first ? want * 6 : 6; tries > 0 && this.cars.length < want; tries--) {
+      const r = first ? FAR * Math.sqrt(this.rnd()) : NEAR + (FAR - NEAR) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
+      if (!cell) continue;
+      const lane = cell[Math.floor(this.rnd() * cell.length)];
+      if (this.rnd() * 3 > lane.lane!.busy || lane.len < 14) continue;
+      const s = 5 + this.rnd() * (lane.len - 10), p = { x: 0, z: 0, dx: 0, dz: 0 };
+      at(lane, s, p);
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (!first && (d < NEAR || (d < 260 && sees(p.x, p.z)))) continue;
+      if (this.list(lane).some((c) => Math.abs(c.s - s) < 13)) continue;
+      this.add(lane, s);
+    }
+  }
+
+  /** The lane nearest to a spot, and how far along it that is. */
+  nearest(x: number, z: number): { lane: Path; s: number; x: number; z: number; heading: number } | null {
+    let best = 1e9, out: { lane: Path; s: number; x: number; z: number; heading: number } | null = null;
+    const p = { x: 0, z: 0, dx: 0, dz: 0 };
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++)
+      for (const lane of this.grid.get(this.key(x + a * 64, z + b * 64)) ?? [])
+        for (let s = 0; s <= lane.len; s += 2) { at(lane, s, p); const d = Math.hypot(p.x - x, p.z - z); if (d < best) { best = d; out = { lane, s, x: p.x, z: p.z, heading: Math.atan2(p.dx, p.dz) }; } }
+    return out;
+  }
+
+  /** Makes room: no other car stays within r metres. */
+  clear(x: number, z: number, r: number): void {
+    for (let i = this.cars.length - 1; i >= 0; i--) if (Math.hypot(this.cars[i].x - x, this.cars[i].z - z) < r) this.remove(this.cars[i]);
+  }
+
+  private add(lane: Path, s: number): void {
+    const body = Math.floor(this.rnd() * this.bodies.length), b = this.bodies[body];
+    const c: Car = {
+      id: this.count++, body, tint: Math.floor(this.rnd() * 16777216), path: lane, s, v: lane.speed * 0.6, a: 0, length: b.length, base: b.base, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [],
+      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0,
+    };
+    this.choose(c);
+    this.place(c);
+    this.cars.push(c);
+    const l = this.list(lane);
+    l.push(c); l.sort((a, b2) => b2.s - a.s);
+  }
+
+  private remove(c: Car): void {
+    for (const p of [c.path, c.next]) { if (!p) continue; const l = this.on.get(p), i = l ? l.indexOf(c) : -1; if (i >= 0) l!.splice(i, 1); this.held.get(p)?.delete(c); }
+    for (const [p] of c.tail) this.held.get(p)?.delete(c);
+    this.cars.splice(this.cars.indexOf(c), 1);
+  }
+
+  private choose(c: Car): void {
+    const t = c.path.lane!.turns, w = t.map((p) => ({ straight: 4, right: 1.1, left: 0.8, back: 0.5 })[p.turn!.way] * (0.4 + p.turn!.to.lane!.busy)), sum = w.reduce((a, b) => a + b, 0);
+    let r = this.rnd() * sum;
+    c.next = t.length ? t[t.length - 1] : null;
+    for (let i = 0; i < t.length; i++) if ((r -= w[i]) <= 0) { c.next = t[i]; break; }
+    c.go = false; c.stood = 0; c.since = 0; c.stuck = 0;
+  }
+
+  /** May this car drive into the junction now? */
+  private may(c: Car, line: number): boolean {
+    const lane = c.path.lane!, t = c.next!, turn = t.turn!, d = line - c.s - c.length / 2;
+    // no room behind the junction: wait before it instead of blocking it
+    const ahead = this.on.get(turn.to), last = ahead?.length ? ahead[ahead.length - 1] : null, inside = this.held.get(t)?.size ?? 0;
+    this.full = !!last && last.s - last.length / 2 < c.length + 1.5 + inside * 6.5 && last.v < 3;
+    if (this.full) return false;
+    let yields = false, own = "green" as Light;
+    if (lane.ctl === "signal") {
+      own = this.lights.state(lane.group!).light;
+      const arrow = turn.way === "left" && lane.left ? this.lights.state(lane.left).light : "red";
+      if (arrow === "green") own = "green";
+      else if (turn.way === "left") yields = true;
+      if (own === "red") {
+        if (turn.way !== "right" || c.stood < 1.4) return false;       // right on red, after a stop
+        yields = true;
+      } else if (own === "yellow" && d > (c.v * c.v) / (2 * 3.2)) return false;
+    } else if (lane.ctl === "stop") {
+      if (c.stood < 0.7 + 0.5 * c.bold) return false;
+      yields = true;
+    } else if (turn.way === "left" || turn.way === "back") yields = true;
+    for (const o of this.net.conflicts(t)) {
+      const h = this.held.get(o);
+      if (h?.size) for (const k of h) if (!(k.path === o && this.past(k, o, t))) return false;
+      const from = o.turn!.from, other = from.lane!;
+      const waiting = this.on.get(from)?.[0];
+      if (!waiting || waiting.next !== o || waiting === c) continue;
+      const far = other.stop - waiting.s - waiting.length / 2, soon = far / Math.max(3, waiting.v);
+      if (lane.ctl === "stop" && other.ctl === "stop") {
+        if (waiting.stood > 0 && waiting.since < c.since) return false;     // whoever came first goes first
+      } else if (other.ctl === "signal") {
+        if (yields && this.lights.state(other.group!).light === "green" && soon < 4.2 && !(o.turn!.way === "left" && waiting.v < 1)) return false;
+      } else if (other.ctl === "none" && lane.ctl !== "signal") {
+        if ((yields || (waiting.since && waiting.since < c.since)) && soon < 4.2 && !(lane.ctl === "none" && waiting.v < 0.5 && waiting.id > c.id)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Is k on turn o already beyond where it meets turn t? */
+  private past(k: Car, o: Path, t: Path): boolean {
+    if (o.turn!.to === t.turn!.to) return false;
+    const p = { x: 0, z: 0, dx: 0, dz: 0 };
+    let meet = 0;
+    for (let s = 0; s < o.len; s += 1.5) { at(o, s, p); for (let i = 0; i < t.pts.length; i += 2) if ((p.x - t.pts[i]) ** 2 + (p.z - t.pts[i + 1]) ** 2 < 5.3) { meet = s; break; } }
+    return k.s - k.length / 2 > meet + 1;
+  }
+
+  step(dt: number): void {
+    this.time += dt;
+    for (const c of this.cars) this.think(c, dt);
+    for (let i = this.cars.length - 1; i >= 0; i--) this.move(this.cars[i], dt);
+  }
+
+  private think(c: Car, dt: number): void {
+    const p = c.path;
+    let want = p.speed * (p.lane ? c.bold : 1), gap = 1e9, lead = 0;
+    const row = this.on.get(p)!, i = row.indexOf(c);
+    if (i > 0) { gap = row[i - 1].s - row[i - 1].length / 2 - c.s - c.length / 2; lead = row[i - 1].v; }
+    let stop = 1e9;
+    if (p.lane) {
+      const lane = p.lane, d = lane.stop - c.s - c.length / 2;
+      if (i === 0 && c.next) {
+        if (!c.go) {
+          if (d < 40 && !c.since) c.since = this.time;
+          c.stood = c.v < 0.25 && d < 2.6 ? c.stood + dt : c.stood;
+          const reach = (c.v * c.v) / (2 * DEC) + 7;
+          if (d < reach && this.may(c, lane.stop)) { c.go = true; let h = this.held.get(c.next); if (!h) this.held.set(c.next, (h = new Set())); h.add(c); }
+          else if (this.full && c.v < 0.2 && (c.stuck += dt) > 14 && lane.turns.length > 1) { this.choose(c); c.stuck = 6; }   // jammed that way: take another one
+          if (!c.go) stop = Math.max(0.01, d);
+        }
+        const v = c.next.speed;
+        want = Math.min(want, Math.sqrt(v * v + 2 * 1.6 * Math.max(0, p.len - c.s)));
+        if (c.go) { const [g, w] = this.beyond(c, p.len - c.s); if (g < gap) { gap = g; lead = w; } }
+      } else if (!c.next) { want = Math.min(want, 0.5 + Math.sqrt(2 * 1.6 * Math.max(0, p.len - c.s))); }
+    } else {
+      const to = p.turn!.to, l = this.on.get(to), last = l?.length ? l[l.length - 1] : null;
+      if (last) { const g = p.len - c.s + last.s - last.length / 2 - c.length / 2; if (g < gap) { gap = g; lead = last.v; } }
+      for (const o of p.turn!.from.lane!.turns) {                         // the car in front may just have turned another way
+        if (o === p) continue;
+        const r = this.on.get(o); if (!r?.length) continue;
+        const k = r[r.length - 1]; if (k.s >= c.s && k.s - k.length / 2 < 5 && k.s - c.s < 12) { const g = k.s - k.length / 2 - c.s - c.length / 2; if (g < gap) { gap = Math.max(0.3, g); lead = k.v; } }
+      }
+    }
+    // lanes that run into each other or lie too close: whoever is ahead on the own way is followed, whatever lane it is on
+    const hx = Math.sin(c.heading), hz = Math.cos(c.heading), q = this.q;
+    for (let k = this.cars.length; k >= 0; k--) {
+      const o = k === this.cars.length ? this.player : this.cars[k];
+      if (!o || o === c || o.path === p) continue;
+      const dx = o.x - c.x, dz = o.z - c.z;
+      if (dx * dx + dz * dz > (o.id < 0 ? 1600 : 400)) continue;
+      const f = dx * hx + dz * hz, ox = Math.sin(o.heading), oz = Math.cos(o.heading);
+      if (f <= 1 || (o.id >= 0 && ox * hx + oz * hz < 0.6)) continue;
+      const back = -(dx * ox + dz * oz);                                  // how far this car is ahead of the other: one of two gives way, never both
+      if (o.id >= 0 && back > 0 && (back > f || (back === f && o.id > c.id))) continue;
+      const rear = o.id < 0 ? 0 : o.length / 2 - 0.4, tx = o.x - ox * rear, tz = o.z - oz * rear, u = c.s + Math.max(0, (tx - c.x) * hx + (tz - c.z) * hz);
+      if (u <= p.len) at(p, u, q); else { const n = p.turn ? p.turn.to : c.next; if (!n) continue; at(n, u - p.len, q); }
+      if ((tx - q.x) ** 2 + (tz - q.z) ** 2 > (o.id < 0 ? 4.4 : 2.7)) continue;   // its tail is not in this car's way
+      const g = u - c.s - c.length / 2 - (o.id < 0 ? 2 : 0.4);
+      if (g < gap && g > -1.5) { gap = Math.max(0.3, g); lead = Math.max(0, o.v * (ox * hx + oz * hz)); }
+    }
+    const free = 1 - (c.v / Math.max(0.5, want)) ** 4;
+    const pull = (g: number, vl: number, s0: number) => { const s = s0 + Math.max(0, c.v * HEAD + (c.v * (c.v - vl)) / (2 * Math.sqrt(ACC * DEC))); return (s / Math.max(0.2, g)) ** 2; };
+    let a = ACC * (free - (gap < 1e8 ? pull(gap, lead, GAP) : 0));
+    if (stop < 1e8) a = Math.min(a, ACC * (free - pull(stop + 0.9, 0, 1.0)));
+    c.a += (Math.max(-7, Math.min(ACC, a)) - c.a) * Math.min(1, dt * 8);
+  }
+
+  /** Free way past the junction that the car is about to cross. */
+  private beyond(c: Car, rest: number): [number, number] {
+    const t = c.next!, r = this.on.get(t);
+    if (r?.length) { const k = r[r.length - 1]; return [rest + k.s - k.length / 2 - c.length / 2, k.v]; }
+    const l = this.on.get(t.turn!.to);
+    if (l?.length) { const k = l[l.length - 1]; return [rest + t.len + k.s - k.length / 2 - c.length / 2, k.v]; }
+    return [1e9, 0];
+  }
+
+  private move(c: Car, dt: number): void {
+    const v = Math.max(0, c.v + c.a * dt);
+    const ds = ((c.v + v) / 2) * dt;
+    c.s += ds;
+    for (let i = c.tail.length - 1; i >= 0; i--) if ((c.tail[i][1] -= ds) <= 0) { this.held.get(c.tail[i][0])?.delete(c); c.tail.splice(i, 1); }
+    c.brake = c.a < -0.5 || (v < 0.3 && c.v < 0.3);
+    c.v = v;
+    while (c.s > c.path.len) {
+      const p = c.path;
+      let to: Path | null;
+      if (p.lane) {
+        if (!c.next) { this.remove(c); return; }
+        if (!c.go) { c.s = p.len; c.v = 0; break; }
+        to = c.next;
+      } else to = p.turn!.to;
+      const l = this.on.get(p)!; l.splice(l.indexOf(c), 1);
+      if (p.turn) c.tail.push([p, c.length / 2]);                        // the junction is free again once the tail is out
+      c.s -= p.len; c.prev = p; c.path = to;
+      const n = this.list(to); n.push(c);                                // the last car of its new way: everybody else came earlier
+      for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
+      if (to.lane) this.choose(c);
+    }
+    this.place(c);
+  }
+
+  private readonly q = { x: 0, z: 0, dx: 0, dz: 0 };
+  private readonly f = { x: 0, z: 0, dx: 0, dz: 0 };
+  private readonly r = { x: 0, z: 0, dx: 0, dz: 0 };
+  private place(c: Car): void {
+    const { f, r } = this, h = c.base / 2;
+    if (c.s + h > c.path.len && (c.path.turn || c.next)) at(c.path.turn ? c.path.turn.to : c.next!, c.s + h - c.path.len, f); else at(c.path, c.s + h, f);
+    if (c.s - h < 0 && c.prev) at(c.prev, c.prev.len + c.s - h, r); else at(c.path, c.s - h, r);
+    const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz);
+    c.x = (f.x + r.x) / 2 + (dz / l) * c.side; c.z = (f.z + r.z) / 2 - (dx / l) * c.side;
+    c.heading = Math.atan2(dx, dz);
+    c.steer = -turn;
+    const way = (c.path.turn ?? c.next?.turn)?.way;
+    c.blink = way === "left" || way === "back" ? -1 : way === "right" ? 1 : 0;
+    if (c.path.lane && c.path.len - c.s > 45) c.blink = 0;
+  }
+}

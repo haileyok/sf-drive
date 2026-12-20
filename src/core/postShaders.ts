@@ -1,4 +1,5 @@
 import { TREE_MOTION_GLSL } from "../props-dev/trees";
+import { MOVER_GLSL } from "./movers";
 
 /** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
 
@@ -108,10 +109,10 @@ export const APPLY = /* glsl */ `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D sceneMap; uniform sampler2D aoMap;
-${TREE_MOTION_GLSL}
+${TREE_MOTION_GLSL}${MOVER_GLSL}
 void main() {
   vec4 c = texelFetch(sceneMap, ivec2(gl_FragCoord.xy), 0); vec3 a = texture2D(aoMap, vUV).rgb;
-  float amb = unpackMotion(c.a).z;
+  float amb = c.a > 1.75 ? moverAmbient(c.a) : unpackMotion(c.a).z;
   // light that bounces between nearby surfaces keeps corners of bright walls from going black
   vec3 hue = clamp(c.rgb / max(max(c.r, max(c.g, c.b)), 1e-4), 0.0, 1.0) * 0.55;
   vec3 ao = max(vec3(a.r), ((a.r * (2.0404 * hue - 0.3324) + (-4.7951 * hue + 0.6417)) * a.r + (2.7552 * hue + 0.6903)) * a.r);
@@ -121,10 +122,10 @@ void main() {
 }`;
 
 export const TAA = VIEW + /* glsl */ `
-uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap;
+uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
 uniform vec3 moved; uniform float blend;
-${TREE_MOTION_GLSL}
+${TREE_MOTION_GLSL}${MOVER_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
@@ -159,11 +160,24 @@ void main() {
   vec2 ndc = vUV * 2.0 - 1.0;
   vec4 far = invRotProj * vec4(ndc, proj.z + proj.w, 1.0); // a point one metre deep
   vec3 ray = far.xyz / far.w;
-  vec4 old = near <= 1e-6 ? prevRotProj * vec4(ray * 50000.0, 1.0) : prevRotProj * vec4(ray * toZ(near) + moved, 1.0);
+  float mark = texelFetch(sceneMap, ivec2(gl_FragCoord.xy) + at, 0).a; int mover = moverId(mark);
+  vec3 last = near <= 1e-6 ? ray * 50000.0 : ray * toZ(near) + moved;
+  if (mover > 0) {                                                 // a car or a person: where was this point of it?
+    vec4 p = vec4(ray * toZ(near), 1.0);
+    last = vec3(dot(texelFetch(moverMap, ivec2(mover, 0), 0), p), dot(texelFetch(moverMap, ivec2(mover, 1), 0), p), dot(texelFetch(moverMap, ivec2(mover, 2), 0), p));
+  }
+  vec4 old = prevRotProj * vec4(last, 1.0);
   vec2 was = old.xy / old.w * 0.5 + 0.5;
-  was -= unpackMotion(texelFetch(sceneMap, ivec2(gl_FragCoord.xy) + at, 0).a).xy * size.zw; // leaves in the wind
+  if (mover == 0) was -= unpackMotion(mark).xy * size.zw;           // leaves in the wind
   float a = blend;
   if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
+  // what a car has just uncovered, or just covered, has no past: its old picture would stay behind as a ghost (alpha: 0 where a mover was)
+  ivec2 q0 = clamp(ivec2(floor(was * size.xy - 0.5)), ivec2(0), ivec2(size.xy) - 2);
+  // The edge of a moving thing lies between texels of both kinds: there it's enough that one of the four was its own.
+  vec4 past = vec4(texelFetch(historyMap, q0, 0).a, texelFetch(historyMap, q0 + ivec2(1, 0), 0).a,
+    texelFetch(historyMap, q0 + ivec2(0, 1), 0).a, texelFetch(historyMap, q0 + ivec2(1, 1), 0).a);
+  float own = mover > 0 ? 1.0 - min(min(past.x, past.y), min(past.z, past.w)) : texelFetch(historyMap, clamp(ivec2(was * size.xy), ivec2(0), ivec2(size.xy) - 1), 0).a;
+  if (own < 0.5) a = max(a, 0.65);
   vec3 h = toY(squash(bicubic(was)));
   m1 /= 9.0;
   vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
@@ -175,7 +189,7 @@ void main() {
   float k = max(u.x, max(u.y, u.z));
   if (k > 1.0) h = mid + d / k;
   a = max(a, clamp(speed * 0.004, 0.0, 0.12));
-  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), 1.0);
+  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? 0.0 : 1.0);
 }`;
 
 export const DOWN = /* glsl */ `
@@ -211,7 +225,7 @@ export const FINAL = /* glsl */ `
 precision highp float;
 varying vec2 vUV;
 uniform sampler2D sceneMap; uniform sampler2D bloomMap;
-uniform vec4 size; uniform float exposure; uniform float glare; uniform float seed; uniform float night;
+uniform vec4 size; uniform sampler2D exposureMap; uniform float glare; uniform float seed; uniform float night;
 vec3 agx(vec3 c) {
   // AgX by Troy Sobotka; polynomial fit by Benjamin Wrensch (MIT)
   const mat3 IN = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051, 0.0784335999999992, 0.878468636469772, 0.0784336, 0.0792237451477643, 0.0791661274605434, 0.879142973793104);
@@ -244,7 +258,7 @@ void main() {
   c = mix(c, g, glare);
   vec2 q = (vUV - 0.5) * vec2(size.x * size.w, 1.0);
   c *= 1.0 / pow(1.0 + dot(q, q) * 0.16, 2.0); // a lens lets less light into the corners
-  c = agx(c * exposure);
+  c = agx(c * texelFetch(exposureMap, ivec2(0), 0).r);
   float n = hash(gl_FragCoord.xy + seed * 113.0) + hash(gl_FragCoord.yx + seed * 71.0 + 19.0) - 1.0;
   c += n * mix(0.006, 0.011, night) * (1.0 - 0.6 * dot(c, L)) + (hash(gl_FragCoord.xy + 7.0) - 0.5) / 255.0;
   gl_FragColor = vec4(c, 1.0);

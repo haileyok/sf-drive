@@ -9,8 +9,9 @@ import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
-import { LightMeter } from "./meter";
+import { EXPOSE, METER, METER_H, METER_W } from "./meter";
 import type { Sky } from "./sky";
+import { keepAlphaUnderGlass, Movers } from "./movers";
 import * as glsl from "./postShaders";
 
 const HALF = Constants.TEXTURETYPE_HALF_FLOAT, RGBA = Constants.TEXTUREFORMAT_RGBA;
@@ -30,16 +31,25 @@ function halton(i: number, b: number): number {
  * Opaque materials leave the share of ambient light in alpha (haze.ts), so occlusion darkens only what it should.
  */
 export class Post {
+  /** what the hour asks for; the light meter on the graphics card adds what is in front of the camera */
   exposure = 1;
+  /** frames the light meter has seen */
+  readings = 0;
+  private grey = 1;
+  private ease = 1;
+  private jump = true;
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
   readonly on = { ao: true, taa: true, bloom: true, contact: true };
-  readonly meter: LightMeter;
+  readonly movers: Movers;
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
   private readonly quad: EffectRenderer;
-  private readonly fx: Record<"ao" | "blur" | "light" | "taa" | "down" | "up" | "final", EffectWrapper>;
+  private readonly fx: Record<"ao" | "blur" | "light" | "taa" | "down" | "up" | "meter" | "expose" | "final", EffectWrapper>;
+  /** the scene in 48 x 27 cells, and the exposure of this frame and the last as one pixel each */
+  private readonly cells: RenderTargetWrapper;
+  private readonly exposed: [RenderTargetWrapper, RenderTargetWrapper];
   private rt!: { ao: RenderTargetWrapper; ao2: RenderTargetWrapper; lit: RenderTargetWrapper; hist: [RenderTargetWrapper, RenderTargetWrapper]; bloom: RenderTargetWrapper[] };
   private w = 0;
   private h = 0;
@@ -60,6 +70,8 @@ export class Post {
     const engine = (this.engine = scene.getEngine() as Engine);
     scene.imageProcessingConfiguration.applyByPostProcess = true; // materials write linear light, unclipped
     this.quad = new EffectRenderer(engine);
+    this.movers = new Movers(scene);
+    keepAlphaUnderGlass(engine);
     this.target = new RenderTargetTexture("scene", { width: engine.getRenderWidth(true), height: engine.getRenderHeight(true) }, scene, {
       generateMipMaps: false, type: HALF, format: RGBA, samplingMode: LINEAR, generateDepthBuffer: false, samples: 1,
     });
@@ -71,12 +83,15 @@ export class Post {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [], ["sceneMap", "aoMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend"], ["sceneMap", "depthMap", "historyMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
-      final: make("film", glsl.FINAL, ["size", "exposure", "glare", "seed", "night"], ["sceneMap", "bloomMap"]),
+      meter: make("meter", METER, ["cell"], ["sceneMap"]),
+      expose: make("expose", EXPOSE, ["rule", "ease"], ["cells", "last"]),
+      final: make("film", glsl.FINAL, ["size", "glare", "seed", "night"], ["sceneMap", "bloomMap", "exposureMap"]),
     };
-    this.meter = new LightMeter(scene, () => this.target.getInternalTexture());
+    this.cells = engine.createRenderTargetTexture({ width: METER_W, height: METER_H }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
+    this.exposed = [0, 1].map(() => engine.createRenderTargetTexture({ width: 1, height: 1 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false })) as [RenderTargetWrapper, RenderTargetWrapper];
     engine.onResizeObservable.add(() => this.resize());
     // not earlier: the cascaded shadows recompute the camera's projection, which would undo the shift
     scene.onBeforeDrawPhaseObservable.add(() => { if (scene.activeCamera === camera) this.jitter(); });
@@ -166,11 +181,13 @@ export class Post {
     let picture = rt.lit;
     if (this.on.taa) {
       const out = rt.hist[this.flip], old = rt.hist[1 - this.flip];
+      this.movers.upload(this.eye, this.prevEye);
       this.pass(fx.taa, out, (e) => {
         view(e);
         e._bindTexture("sceneMap", rt.lit.texture);
         e._bindTexture("depthMap", depth);
         e._bindTexture("historyMap", old.texture);
+        e.setTexture("moverMap", this.movers.texture);
         e.setMatrix("invRotProj", this.invRotProj);
         e.setMatrix("prevRotProj", this.prevRotProj);
         e.setFloat3("moved", this.eye.x - this.prevEye.x, this.eye.y - this.prevEye.y, this.eye.z - this.prevEye.z);
@@ -204,12 +221,25 @@ export class Post {
         engine.setAlphaMode(Constants.ALPHA_DISABLE);
       }
     }
+    this.pass(fx.meter, this.cells, (e) => {
+      e._bindTexture("sceneMap", color);
+      e.setFloat2("cell", 1 / METER_W, 1 / METER_H);
+    });
+    const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
+    this.pass(fx.expose, now, (e) => {
+      e._bindTexture("cells", this.cells.texture);
+      e._bindTexture("last", last.texture);
+      e.setFloat4("rule", this.exposure, this.grey, 1.9 + 0.2 * (1 - this.env.night), 0.55);
+      e.setFloat("ease", this.jump ? 1 : this.ease);
+    });
+    this.jump = false;
+    this.readings++;
     engine.restoreDefaultFramebuffer();
     this.pass(fx.final, null, (e) => {
       e._bindTexture("sceneMap", picture.texture);
       e._bindTexture("bloomMap", rt.bloom[0].texture);
       e.setFloat4("size", this.w, this.h, 1 / this.w, 1 / this.h);
-      e.setFloat("exposure", this.exposure);
+      e._bindTexture("exposureMap", now.texture);
       e.setFloat("glare", this.on.bloom ? 0.035 + 0.03 * this.env.night : 0);
       e.setFloat("seed", (this.frame % 61) * 0.618);
       e.setFloat("night", this.env.night);
@@ -222,12 +252,10 @@ export class Post {
     const L = this.sky.lightColor, s = Math.max(0, this.sky.lightDir.y) / Math.PI;
     const lum = (0.25 * L.r + 0.6 * L.g + 0.15 * L.b) * s + this.sky.ambientLuminance + 0.011 * this.env.night;
     // eyes adapt, but only partly: evenings stay dimmer than noon
-    let target = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 0.6 * this.env.night) * Math.pow(2, this.bias);
-    // ... and to what's in front of them: open up in a shaded street, close down facing a sunlit wall
-    if (this.meter.value !== null) {
-      const local = Math.pow((lum * 0.17) / Math.max(this.meter.value, 1e-5), 0.6);
-      target *= Math.min(1.9 + 0.2 * (1 - this.env.night), Math.max(0.55, local));
-    }
-    this.exposure += (target - this.exposure) * (dt > 0 ? 1 - Math.exp(-dt * 1.2) : 1);
+    this.exposure = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 0.6 * this.env.night) * Math.pow(2, this.bias);
+    // ... and to what's in front of them (meter.ts): open up in a shaded street, close down facing a sunlit wall
+    this.grey = lum * 0.17;
+    this.ease = 1 - Math.exp(-dt * 1.2);
+    if (dt === 0) this.jump = true;
   }
 }

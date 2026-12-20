@@ -1,0 +1,24 @@
+import { mapUv } from "../core/extent";
+
+/**
+ * One rule for lawns, shared by the ground (groundMaterial.ts, kinds 4 and 5) and the blades on it (grass.ts), so that they always agree.
+ * The aerial picture only says how green a place is over several metres: read finer, it would paint the shadows of trees into the lawn.
+ * Needs the samplers `gAerial` and `gNoise`.
+ */
+export const LAWN_GLSL = /* glsl */ `
+float lawnNoise(vec2 q) { return textureLod(gNoise, q, 0.0).r; }
+/** x: 1 = lush, 0 = dry; y: is there a lawn at all (always in parks). m = slow noise, kerb = metres from the kerb, below zero on the lot. */
+vec2 lawnAt(vec2 p, bool lot, float m, float kerb) {
+  vec3 air = pow(textureLod(gAerial, ${mapUv("p")}, lot ? 2.0 : 4.5).rgb, vec3(2.2));
+  float green = clamp((air.g * 2.0 - air.r - air.b) / max(air.g, 0.02) * 2.2 + (lot ? -0.05 : 0.35), 0.0, 1.0);
+  if (lot) return vec2(0.7, smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.75 * (1.0 - smoothstep(6.0, 12.0, -kerb))));
+  // no lawn is even: worn and dry patches of one to ten metres, more of them where the picture is paler
+  float a = lawnNoise(p * 0.021 + 0.37), b = lawnNoise(p * 0.093), c = lawnNoise(p * 0.41 + 0.11);
+  return vec2(clamp(0.52 + 0.45 * smoothstep(0.2, 0.8, green + (m - 0.5) * 0.6) - 0.75 * smoothstep(0.50, 0.78, a * 0.45 + b * 0.35 + c * 0.2), 0.0, 1.0), 1.0);
+}
+const vec3 LAWN_LUSH = vec3(0.058, 0.080, 0.029), LAWN_DRY = vec3(0.142, 0.122, 0.064);
+/** Light that comes through the blades towards the eye when the sun stands behind them; a factor on what the sun gives. */
+vec3 lawnThrough(vec3 toPoint, vec2 toSun) {
+  float f = max(dot(normalize(toPoint.xz + 1e-5), toSun), 0.0);
+  return vec3(1.0) + vec3(1.15, 1.25, 0.25) * f * f * f;
+}`;

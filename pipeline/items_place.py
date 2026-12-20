@@ -8,6 +8,7 @@ Run after the buildings, the trees and whenever the catalogue has grown.
 """
 import argparse
 import json
+import pickle
 
 import numpy as np
 
@@ -134,13 +135,90 @@ def fronts(b, o):
             yield a, c, u, n, L, e["wa"], e["wb"], e["d"]
 
 
+LOW, MID, TALL = "ground_cover gazania_patch periwinkle_patch succulent_bed", "lavender_bush grass_clump fern_clump flower_spikes agapanthus calla_lily rose_bush agave calathea_clump", \
+    "hydrangea shrub_round flax cordyline canna elephant_ear"
+WEEDS = "dandelions dock_weeds sourgrass"
+
+
+def yards(P, near=None):
+    """Plants in the soil of the front yards (ground_yards.py): a few kinds per yard in clumps, low ones towards the sidewalk, tall ones at the
+    house, now and then a hedge along the front, and yards nobody looks after."""
+    import shapely
+    f = WORK / "ground_yards.pkl"
+    if not f.exists() or "shrub_round" not in CAT:
+        return
+    Y = pickle.loads(f.read_bytes())
+    beds = {}
+    for q in Y["faces"]:
+        if q["name"] == "lot" and q["kind"] in ("bed", "flush"):
+            beds.setdefault(q["yard"], []).append(q)
+    some = lambda names, *key: [k for k in names.split() if k in CAT][int(rnd("yk", *key) * len([k for k in names.split() if k in CAT]))]  # noqa: E731
+    for i, faces in beds.items():
+        y = Y["yards"][i]
+        o, t, n, D, L = y["o"], y["t"], y["n"], float(y["D"]), float(y["len"])
+        if near and np.hypot(*(o - near[:2])) > near[2]:
+            continue
+        s = y["seed"]
+        kind = rnd("yard", s)
+        if kind > .93:                                                                # only grass or bare soil
+            continue
+        wild = kind < .1
+        low, mid, tall = [some(LOW, s, 0), some(LOW, s, 1)], [some(MID, s, a) for a in range(3)], [some(TALL, s, a) for a in range(2)]
+        looks = {k: rnd("yl", s, k) for k in {*low, *mid, *tall}}
+        hedge = None if wild or kind > .3 or D < 1.6 or L < 4 else "hedge_low" if rnd("hk", s) < .6 else "hedge_mid"
+        full = .8 + .5 * rnd("yf", s)                                                 # how close together
+        for a, q in enumerate(faces):
+            room = q["poly"].buffer(-.16)
+            if room.is_empty:
+                continue
+            c = q["coef"]
+            up = lambda u, d, c=c: float(c[0] + c[1] * u + c[2] * d + c[3] * u * d)  # noqa: E731
+            shapely.prepare(room)
+            if hedge and q["k"] == 0:
+                for m in range(int(L)):
+                    p = o + t * (m + .5 + (L - int(L)) / 2) + n * .42
+                    if room.buffer(.1).contains(shapely.Point(p)) and P.free(p, .2):
+                        P.put(hedge, p, up(m + .5, .42) - .02, np.arctan2(*-n) + (rnd("ht", s, m) - .5) * .08, (s, "h", m), "yard_edge", looks.get(hedge, rnd("hl", s)))
+                        P.block(p, .42)
+            # places on a loose grid, the big plants first
+            step = 1.15 if wild else .62 / full
+            x0, z0, x1, z1 = room.bounds
+            spots = []
+            for ix in range(int((x1 - x0) / step) + 1):
+                for iz in range(int((z1 - z0) / step) + 1):
+                    k = (s, a, ix, iz)
+                    p = np.array([x0 + (ix + rnd("yx", *k)) * step, z0 + (iz + rnd("yz", *k)) * step])
+                    if shapely.contains_xy(room, *p):
+                        spots.append((p, k))
+            d_ = lambda p: float((p - o) @ n) / max(D, .5)  # noqa: E731
+            for p, k in sorted(spots, key=lambda e: -d_(e[0])):
+                d, u, v = d_(p), float((p - o) @ t), rnd("yv", *k)
+                clump = int(4 * rnd("yc", s, int(u // 1.7), int(d * 3)))              # the same kind stands together
+                if wild:
+                    if v > .75:
+                        continue
+                    who, r, look = some(WEEDS, *k), .16, rnd("yw", *k)
+                else:
+                    if d > .62 and v < .55 and D > 1.2:
+                        who = tall[clump % 2]
+                    elif d > .3 or D < 1.2:
+                        who = mid[clump % 3] if v < .8 else low[clump % 2]
+                    else:
+                        who = low[clump % 2] if v < .72 else mid[clump % 3]
+                    r = .5 * min(CAT[who]["size"][0], CAT[who]["size"][2]) * (.62 if who in low else .72)
+                    look = (looks[who] + .25 * rnd("yq", *k)) % 1
+                if P.free(p, r):
+                    P.put(who, p, up(u, float((p - o) @ n)) - .015, 6.28 * rnd("yh", *k), k, "front_yard", look)
+                    P.block(p, r)
+
+
 def run(near=None):
     P = Place()
     ground = lambda q: float(on_ground([q])[0])  # noqa: E731
     tiles = [(i, j) for i in range(-10, 9) for j in range(-9, 10)]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
-    trees = []
+    trees, lamps = [], []
     for i, j in tiles:
         f = OUT / f"props/{i}_{j}.json"
         for k, rows in (json.loads(f.read_text()) if f.exists() else {}).items():
@@ -155,6 +233,9 @@ def run(near=None):
                     P.block(p, .32 if tree else .4)
                 if tree:
                     trees.append((p, r[1]))
+                elif k.startswith("lamp") and "pole_banner" in CAT:
+                    lamps.append((p, r[1], r[3]))
+    shops = {}
     for i, j in tiles:
         f = OUT / f"buildings/{i}_{j}.json"
         for b in json.loads(f.read_text())["buildings"] if f.exists() else []:
@@ -164,6 +245,8 @@ def run(near=None):
                     continue
                 y = lambda p, a=a, u=u, L=L, ya=ya, yb=yb: ya + (yb - ya) * float(np.clip((p - a) @ u / L, 0, 1))  # noqa: E731
                 home, shop = b["use"] in HOMES, b["use"] in SHOPS
+                if shop:
+                    shops[(int(a[0] // 48), int(a[1] // 48))] = 1
                 s = lambda t, a=a, u=u, L=L: a + u * (L * t)  # noqa: E731
                 beside = .2 if rnd("side", *key) < .5 else .8
                 if home:                                                              # who lives here shows beside the door
@@ -218,6 +301,15 @@ def run(near=None):
                         p = s((m + rnd("lx", *key, m)) * 5 / L) + n * out
                         if k and P.free(p, .1):
                             P.put(k, p, ground(p), 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter", None, True)
+    yards(P, near)
+    # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
+    for p, y, h in lamps:
+        area = (int(p[0] // 340), int(p[1] // 340))
+        key = (round(float(p[0]), 1), round(float(p[1]), 1))
+        if rnd("banner", *area) < .3 and rnd("bl", *key) < .55 and shops.get((int(p[0] // 48), int(p[1] // 48))):
+            lo, hi = CAT["pole_banner"]["mount"]
+            out = np.array([np.sin(h), np.cos(h)])                                    # the arm's side is the road
+            P.put("pole_banner", p - out * .085, y + lo + (hi - lo) * .6, h + np.pi, key, "lamp_post", rnd("bk", *area))
     for p, y in trees:
         key = (round(float(p[0]), 1), round(float(p[1]), 1))
         for m in range(3):                                                            # leaves under the tree, most of them in the gutter

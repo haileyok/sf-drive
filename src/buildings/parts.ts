@@ -339,6 +339,10 @@ const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30
 const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40], [226, 222, 212], [92, 30, 28]];
 const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
+/** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean }
+export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
+
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   const { s } = k, r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, floor = Math.max(o.g0, o.g1) + 0.02;
@@ -381,6 +385,8 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.use(bulk);
     s.flat(F, a, b, -rev - dd, 0, floor + 0.01, true, 0.75);
   } else glass(o.u0, o.u1, 1);
+  const awning = r(7) < 0.38;
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
@@ -390,7 +396,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     const i = Math.floor(r(6) * 32), cx = i & 1, cy = i >> 1, tw = Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), th = tw / 8, vm = (v0 + v1) / 2;
     s.decal(F, uc - tw / 2, uc + tw / 2, vm - th / 2, vm + th / 2, 0.094, cx * 0.5 + 0.002, 1 - (cy + 1) / 16 + 0.002, cx * 0.5 + 0.498, 1 - cy / 16 - 0.002);
   }
-  if (r(7) < 0.38) {
+  if (awning && !k.hi) {                                   // near by it is one of the items
     const col = AWNINGS[Math.floor(r(8) * AWNINGS.length)], y1 = head + 0.02, y0 = Math.max(floor + 2.35, y1 - 0.85), p = 1.15, a = o.u0 + 0.05, b = o.u1 - 0.05;
     s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.4;
     const X = (u: number, d: number) => F.x(u, d), Z = (u: number, d: number) => F.z(u, d);

@@ -1,5 +1,6 @@
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { Effect } from "@babylonjs/core/Materials/effect";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 
@@ -27,5 +28,16 @@ export function bindCascadesOnce(scene: Scene, shadows: CascadedShadowGenerator)
     last = effect;
     id = scene.getRenderId();
     bind(index, effect);
+  };
+}
+
+/** Babylon asks every mesh there is whether its shader is ready, also the hidden half of them, before it looks whether it's switched on. */
+export function onlyShown(scene: Scene): void {
+  const shown = { data: [] as AbstractMesh[], length: 0 };
+  scene.getActiveMeshCandidates = () => {
+    let n = 0;
+    for (const m of scene.meshes) if (m.isEnabled() && m.layerMask !== 0) shown.data[n++] = m;
+    shown.data.length = shown.length = n;
+    return shown as unknown as ReturnType<Scene["getActiveMeshCandidates"]>;
   };
 }

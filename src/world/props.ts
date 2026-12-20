@@ -5,13 +5,14 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
+import { inside, TILE } from "../core/extent";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { setupTree, wind } from "../props-dev/trees";
+import { track } from "../core/progress";
 import { casterLayers } from "../core/shadowCull";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 
-const TILE = 256;
 /** x, y, z (world), heading, scale, variant, then whatever the kind adds. */
 export type Row = number[] & { extra?: unknown };
 type Rows = Record<string, (number | string)[][]>;
@@ -26,6 +27,10 @@ const RANGE: [RegExp, number, number][] = [
   [/^sign$|^street_blade|^sign_post/, 190, 22],
   [/./, 170, 18],
 ];
+
+/** From here on all looks of a car or a pole share the form of the first: paint and place tell them apart, and every look less is a handful of draws less. */
+const SHARED = 70;
+const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole)/;
 
 interface Bucket {
   mesh: Mesh;
@@ -73,6 +78,7 @@ export class Props {
   private lyaw = 9;
   private dirty = true;
   private loads = 0;
+  private readonly plain = new Map<string, string>();
   private readonly names: BladeText;
   radius = 700;
   count = 0;
@@ -89,9 +95,23 @@ export class Props {
     return this.loads === 0 && !this.dirty;
   }
 
+  /** What stands on the ground around x, z, as boxes a car can run into. */
+  solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number }[]): void {
+    out.length = 0;
+    const add = (p: Placed) => {
+      if (Math.abs(p.x - x) > r || Math.abs(p.z - z) > r) return;
+      const car = p.key.startsWith("parked_car");
+      if (!car && !/^(tree_|palm_|lamp_|signal_(pole|post|cab)|muni_pole|utility_pole|hydrant|mailbox|bus_shelter)/.test(p.key)) return;
+      const e = this.manifest.kinds[p.key], s = p.key.startsWith("bus_shelter") || p.key.startsWith("signal_cab");
+      out.push({ x: p.x, z: p.z, heading: Math.atan2(p.m[8], p.m[10]), length: car || s ? e.size[2] : 0.34, width: car ? e.size[0] - 0.25 : s ? e.size[0] : 0.34, v: 0 });
+    };
+    for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) add(p);
+    for (const p of this.fixed) add(p);
+  }
+
   /** Things placed by code rather than by tile files (signal heads). Returns handles whose `glow` may be changed. */
   addFixed(kind: string, variant: number, x: number, y: number, z: number, heading: number, glow: Float32Array | null): void {
-    const key = this.resolve(kind, variant);
+    const key = this.look(`${kind}.v${variant}`, x, z, []) ?? this.resolve(kind, variant);
     if (!key) return;
     this.fixed.push(this.make(key, x, y, z, heading, 1, 0, 0, -1, glow));
     this.dirty = true;
@@ -114,10 +134,22 @@ export class Props {
     let key = "";
     for (let k = 0; k < 8; k++) {
       h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
-      key = `${kind}.v${(h ^ (h >>> 13)) % n >>> 0}`;
+      key = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`;
       if (!near.has(key)) break;
     }
     return key in this.manifest.kinds ? key : null;
+  }
+
+  /** The look that stands for all of them in the distance. */
+  private common(key: string): string {
+    let c = this.plain.get(key);
+    if (c === undefined) {
+      const own = this.manifest.kinds[key]?.lods.some((l) => l.slots.some((q) => q.startsWith("paint_"))); // a company's van keeps its colours
+      c = SHARES.test(key) && !own ? key.replace(/(\.v\d+)\.v\d+$/, "$1.v0") : key;
+      if (!(c in this.manifest.kinds)) c = key;
+      this.plain.set(key, c);
+    }
+    return c;
   }
 
   private make(key: string, x: number, y: number, z: number, h: number, s: number, pitch: number, roll: number, tint: number, glow: Float32Array | null): Placed {
@@ -141,7 +173,7 @@ export class Props {
     const names = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb);
     for (const n of names) this.kinds.set(n, "loading");
     this.loads++;
-    loadProps(this.scene, "assets/props/", this.manifest, names)
+    track("props", loadProps(this.scene, "assets/props/", this.manifest, names))
       .then((map) => {
         for (const [n, prop] of map) this.kinds.set(n, this.prepare(n, prop));
       })
@@ -169,7 +201,7 @@ export class Props {
         if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
           mat.emissiveColor = Color3.Black();
           mat.emissiveTexture = null;
-          new InstanceGlowPlugin(mat, SLOTS[slot]);
+          new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night);
         }
         const face = slot === "blade_face" || slot === "blade_text";
         if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
@@ -195,7 +227,7 @@ export class Props {
   private approach(k: Kind): void {
     k.close = "loading";
     this.loads++;
-    loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near")
+    track("props", loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near"))
       .then((map) => {
         k.lods[0] = this.buckets(k.key, map.get(k.key)!.lods[0], 0);
         k.close = "yes";
@@ -275,7 +307,7 @@ export class Props {
     const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
     for (let j = tj - R; j <= tj + R; j++)
       for (let i = ti - R; i <= ti + R; i++) {
-        if (i < -10 || i > 8 || j < -9 || j > 9) continue;
+        if (!inside(i, j)) continue;
         const d = Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * TILE) - 128), Math.max(0, Math.abs(z - (j + 0.5) * TILE) - 128));
         const id = `${i}_${j}`;
         if (d < this.radius && !this.tiles.has(id)) void this.loadTile(id, i, j);
@@ -291,15 +323,15 @@ export class Props {
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
     const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
     const now = performance.now();
-    this.leave(now);
     let n = 0;
     const put = (p: Placed) => {
       const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
-      const known = this.kinds.get(p.key);
+      const key = d > SHARED ? this.common(p.key) : p.key;
+      const known = this.kinds.get(key);
       const range = typeof known === "object" ? known.range : 400;
       if (d > range) return;
       if (d > 70 && (dx * fx + dz * fz) / d < cut) return; // behind the camera, beyond the reach of its shadow
-      const k = typeof known === "object" ? known : this.ensure(p.key);
+      const k = typeof known === "object" ? known : this.ensure(key);
       if (!k) return;
       const top = k.lods.length - 1;
       let l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
@@ -318,7 +350,7 @@ export class Props {
           b.color[b.n * 4 + 2] = Math.pow((c & 255) / 255, 2.2);
           b.color[b.n * 4 + 3] = 1;
         }
-        if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : 0;
+        if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : b.slot === "lamp_glow" ? -1 : 0;
         if (b.sign && p.text) this.names.rect(p.text[0], p.text[1], p.text[2], b.sign, b.n * 4);
         b.n++;
       }
@@ -326,6 +358,7 @@ export class Props {
     };
     for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) put(p);
     for (const p of this.fixed) put(p);
+    this.leave(now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
     for (const k of this.kinds.values())
       if (typeof k === "object")
         for (const l of k.lods)

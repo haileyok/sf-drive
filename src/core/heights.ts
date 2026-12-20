@@ -1,3 +1,5 @@
+import { X0, Z1 } from "./extent";
+
 export interface HeightMeta {
   nx: number; nz: number; x0: number; z0: number; step: number;
   /** height = base + value * scale */
@@ -39,7 +41,7 @@ export class Heights {
   /** Ground class (docs/ARCHITECTURE.md), 0 outside the core. Row 0 of the image is the north edge. */
   surfaceAt(x: number, z: number): number {
     if (!this.surface) return 0;
-    const i = Math.floor(x + 2560), k = Math.floor(2560 - z);
+    const i = Math.floor(x - X0), k = Math.floor(Z1 - z);
     return i < 0 || k < 0 || i >= this.sw || k >= this.sh ? 0 : this.surface[k * this.sw + i];
   }
 
