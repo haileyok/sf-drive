@@ -51,7 +51,7 @@ vec3 stars(vec3 d) {
   vec3 q = d * 210.0, c = floor(q);
   float h = hash13(c);
   if (h < 0.9935) return vec3(0.0);
-  vec3 o = vec3(hash13(c + 7.1), hash13(c + 3.7), hash13(c + 9.3)) * 0.6 + 0.2;
+  vec3 o = vec3(hash13(c + 7.1), hash13(c + 3.7), hash13(c + 9.3)) * 0.3 + 0.35;                        // whole within its cell, or it's cut to a sickle
   float m = smoothstep(0.32, 0.0, length(q - c - o));
   float mag = pow(hash13(c + 1.3), 9.0) * 1.0 + 0.035;
   return mix(vec3(1.0, 0.82, 0.62), vec3(0.72, 0.84, 1.0), hash13(c + 5.5)) * m * mag * 0.03;
@@ -310,6 +310,8 @@ export class Sky {
     this.time += dt;
     this.updateLight();
     if (!this.cubeFx.effect.isReady() || !this.filterFx.effect.isReady() || !this.lut.isReady() || !this.noise.isReady()) return;
+    // Somebody set the clock, or the moon took over from the sun: the table is still that of before, and with the clock standing still nobody would look again.
+    if (this.primed && Vector3.Dot(this.lastDir, this.lightDir) < 0.9995) this.refresh();
     // A full refresh takes seven frames: one to draw the sky into the cube, six to filter it.
     const moved = Vector3.Dot(this.lastDir, this.lightDir) < 0.99998 || this.step > 0;
     if (!this.primed && this.wait <= 0) {

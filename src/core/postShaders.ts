@@ -1,5 +1,6 @@
 import { TREE_MOTION_GLSL } from "../props-dev/trees";
 import { GROUND_GLSL, MOVER_GLSL } from "./movers";
+import { FOG_APPLY } from "./fog";
 
 /** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
 
@@ -105,15 +106,15 @@ void main() {
 }`;
 
 /**
- * Alpha of the scene = share of ambient light: occlusion takes that part, contact shadows take the rest. After dark, and when it's wet, roads and
- * pavements also mirror what stands behind them: one ray per pixel through the depth buffer, spread as rough as the asphalt is, so shop windows,
- * traffic lights and tail lamps lie on it as long soft streaks. The averaging of frames adds the rays up.
+ * What roads and pavements mirror after dark, and when it's wet: one ray per pixel of ground through the depth buffer, spread as rough as the ground is,
+ * so shop windows, traffic lights and tail lamps lie on it as long soft streaks. APPLY lets neighbours share their rays, the averaging of frames adds them up.
+ * Alpha: 1 where there is ground, and nothing else is written elsewhere.
  */
-export const APPLY = VIEW + /* glsl */ `
-uniform sampler2D sceneMap; uniform sampler2D aoMap; uniform sampler2D depthMap;
+export const SHEEN = VIEW + /* glsl */ `
+uniform sampler2D sceneMap; uniform sampler2D depthMap;
 uniform vec4 sheen;  // strength (0: off), number of the frame
 uniform vec3 up;     // the world's up as the camera sees it
-${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}
+${GROUND_GLSL}
 float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 float dice(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 spot(ivec2 t) { return viewAt((vec2(t) + 0.5) * size.zw, toZ(max(texelFetch(depthMap, t, 0).r, 1e-7))); }
@@ -160,6 +161,33 @@ vec3 mirrored(float rough) {
   return vec3(0.0);
 }
 void main() {
+  float a = texelFetch(sceneMap, ivec2(gl_FragCoord.xy), 0).a;
+  gl_FragColor = a > 1.0 && a < 1.75 ? vec4(mirrored(unpackGround(a).y), 1.0) : vec4(0.0);
+}`;
+
+/**
+ * Alpha of the scene = share of ambient light: occlusion takes that part, contact shadows take the rest. Then what the ground mirrors (SHEEN) is added.
+ */
+export const APPLY = VIEW + /* glsl */ `
+uniform sampler2D sceneMap; uniform sampler2D aoMap; uniform sampler2D sheenMap;
+uniform vec4 sheen;  // strength (0: off), number of the frame
+${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}${FOG_APPLY}
+/** The rays of the pixels around this one, bright ones held back so that a single hit on a lamp doesn't sparkle. A mirror keeps to itself, rough ground looks further. */
+vec3 shared(float rough, float z) {
+  ivec2 t = ivec2(gl_FragCoord.xy), last = ivec2(size.xy) - 1;
+  float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + sheen.y * 0.618034), wide = clamp(rough * 16.0 - 0.6, 1.0, 6.5) * size.y / 1080.0;
+  vec4 sum = vec4(0.0);
+  for (int i = 0; i < 12; i++) {
+    float f = turn + float(i) * 2.3999632, q = sqrt((float(i) + 0.35) / 12.0) * wide;
+    ivec2 o = clamp(t + ivec2(round(vec2(cos(f), 1.7 * sin(f)) * q)), ivec2(0), last);
+    vec4 c = texelFetch(sheenMap, o, 0);
+    if (c.a < 0.5) continue;
+    float w = exp(-abs(texelFetch(aoMap, o, 0).b - z) / (0.06 * z + 0.05)) / (1.0 + 2.5 * max(c.r, max(c.g, c.b)));
+    sum += vec4(c.rgb, 1.0) * w;
+  }
+  return sum.rgb / max(sum.a, 1e-4);
+}
+void main() {
   vec4 c = texelFetch(sceneMap, ivec2(gl_FragCoord.xy), 0); vec3 a = texture2D(aoMap, vUV).rgb;
   float amb = c.a > 1.75 ? moverAmbient(c.a) : c.a > 1.0 ? unpackGround(c.a).x : unpackMotion(c.a).z;
   // light that bounces between nearby surfaces keeps corners of bright walls from going black
@@ -168,7 +196,9 @@ void main() {
   float direct = a.b > 50000.0 ? 0.0 : 1.0 - amb;
   vec3 k = 1.0 - amb * (1.0 - clamp(ao, 0.0, 1.0)) - direct * (1.0 - a.g) * 0.85;
   vec3 lit = max(c.rgb, 0.0) * k;
-  if (sheen.x > 0.0 && c.a > 1.0 && c.a < 1.75) lit += mirrored(unpackGround(c.a).y) * sheen.x;
+  if (fogUse.y > 0.0) lit *= 1.0 - 0.82 * direct * (1.0 - fogShade(vUV, a.b));
+  if (sheen.x > 0.0 && c.a > 1.0 && c.a < 1.75) lit += shared(unpackGround(c.a).y, a.b) * sheen.x;
+  if (fogUse.x > 0.0) { vec4 f = fogAt(a.b); lit = lit * f.a + f.rgb; }
   gl_FragColor = vec4(min(lit, vec3(500.0)), c.a); // moving trees: on to the averaging
 }`;
 

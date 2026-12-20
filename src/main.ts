@@ -17,6 +17,7 @@ import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
 import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
+import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
@@ -211,6 +212,9 @@ async function start() {
   if (!picture) post.warm = 5;
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
   const drive = new Drive(camera, heights, traffic, props);
+  // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
+  const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
+  if (player) part(rest, "player", streets.then(() => player.load()));
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -221,6 +225,8 @@ async function start() {
   void Promise.all(rest).then(() => { all = true; });
 
   const q = new URLSearchParams(location.search);
+  // nothing said about where: she stands on Alamo Square late in the afternoon, before the Painted Ladies
+  if (player && !["x", "z", "drive", "her", "walk"].some((k) => q.has(k))) { q.set("x", "-1560"); q.set("z", "-250"); q.set("yaw", "80"); q.set("walk", ""); }
   const view = (p: URLSearchParams) => {
     const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
     const x = n("x", -1990), z = n("z", -1450);
@@ -231,8 +237,13 @@ async function start() {
     camera.fov = (n("fov", 55) * Math.PI) / 180;
     env.hours = n("t", env.hours);
     env.fog = n("fog", env.fog);
+    if (p.has("marine")) { env.tide = false; env.marine = n("marine", 0); }
     if (p.has("wet")) { env.weather = false; env.wetness = n("wet", 0); }
     env.paused = p.has("t") || p.has("pause");
+    // walk: with the player, seen from behind; her=x,z,degrees: she stands there
+    if (player && p.has("her")) { const [a, b, d] = p.get("her")!.split(",").map(Number); player.stand(a, b, ((d || 0) * Math.PI) / 180); }
+    else if (p.has("walk")) player?.stand(x, z, camera.yaw);
+    player?.toggle(p.has("walk"));
     if (p.has("drive")) drives(true);
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
@@ -242,9 +253,11 @@ async function start() {
     camera.position.set(then.x, then.y, then.z);
     camera.yaw = then.yaw; camera.pitch = then.pitch;
     env.hours = then.hours; env.paused = then.paused;
+    if (then.walk) player?.stand(then.x + Math.sin(then.yaw) * 2.6, then.z + Math.cos(then.yaw) * 2.6, then.yaw);
+    player?.toggle(!!then.walk);
     drives(then.drive);
   }
-  here = () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
+  here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
   let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0;
   const made = new WeakSet<object>();
@@ -299,18 +312,18 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player };
 
   addEventListener("keydown", (e) => {
-    if (e.code === "KeyG") camera.walking = !camera.walking;
+    if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
     if (e.code === "KeyP") env.paused = !env.paused;
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
   let last = performance.now(), work = 0;
-  const was = camera.position.clone();
+  const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
@@ -319,10 +332,18 @@ async function start() {
     pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
-    if (!drive.on) camera.step(dt);
+    if (!drive.on && !player?.on) camera.step(dt);
     drive.step(dt);
+    player?.step(dt);
     const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
     sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
+    // whoever walks or stands on the road is somebody the cars stop for; a camera that flies over it isn't
+    const people = traffic.sim?.walkers;
+    if (people) {
+      people.length = 0;
+      if (player?.person) people.push(player.person);
+      else if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
+    }
     was.copyFrom(p);
     TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
     env.update(dt);
@@ -342,6 +363,7 @@ async function start() {
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
+    grass.damp(env.wetness);
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     sunMaps.frame();

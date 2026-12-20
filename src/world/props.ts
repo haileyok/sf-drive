@@ -227,8 +227,8 @@ export class Props {
     return this.loads === 0 && !this.dirty && !this.job.on;
   }
 
-  /** What stands on the ground around x, z, as boxes a car can run into. */
-  solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number }[]): void {
+  /** What stands on the ground around x, z, as boxes a car can run into; crown: how far a tree reaches from its trunk. */
+  solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number; crown?: number }[]): void {
     out.length = 0;
     const from = (t: Tile | "loading" | null | undefined) => {
       if (!t || t === "loading") return;
@@ -239,7 +239,7 @@ export class Props {
             const kind = p.sort.solid;
             if (!kind || Math.abs(p.x - x) > r || Math.abs(p.z - z) > r) continue;
             const size = p.sort.entry.size, car = kind === 3;
-            out.push({ x: p.x, z: p.z, heading: Math.atan2(p.m[8], p.m[10]), length: kind > 1 ? size[2] : 0.34, width: car ? size[0] - 0.25 : kind === 2 ? size[0] : 0.34, v: 0 });
+            out.push({ x: p.x, z: p.z, heading: Math.atan2(p.m[8], p.m[10]), length: kind > 1 ? size[2] : 0.34, width: car ? size[0] - 0.25 : kind === 2 ? size[0] : 0.34, v: 0, crown: kind === 1 && Math.min(size[0], size[2]) > 2 ? (size[0] + size[2]) / 4 * Math.hypot(p.m[0], p.m[1], p.m[2]) : 0 });
           }
       }
     };
