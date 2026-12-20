@@ -3,7 +3,7 @@ import { SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
-import { buildFronts, gridWall } from "./facade";
+import { buildFronts, gridWall, inShop, shutIn } from "./facade";
 import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, Frame, SEEN, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
@@ -155,21 +155,8 @@ const raised = (b: Building, p: Part) => p.y0 > b.base + 0.5;
 
 /** A wall around a shut-in yard so near behind a shop front that it would stand in the picture of the shop's room: it begins above the shop, at the first floor. */
 function behindShop(b: Building, w: Wall, floor: number, top: number): number {
-  const x = (w.x0 + w.x1) / 2, z = (w.z0 + w.z1) / 2, F = Frame.between(w.x0, w.z0, w.x1, w.z1);
-  const near = b.parts.some((p) => !raised(b, p) && p.edges?.some((e, i) => {
-    if (e.k !== "street" || !e.shop) return false;
-    const r = p.ring, j = ((i + 1) * 2) % r.length, G = Frame.between(r[i * 2], r[i * 2 + 1], r[j], r[j + 1]), at = (px: number, pz: number) => { const u = (px - G.ox) * G.tx + (pz - G.oz) * G.tz, d = -((px - G.ox) * G.nx + (pz - G.oz) * G.nz); return u > 0.2 && u < G.len - 0.2 && d > 0.3 && d < 6.2; };
-    return at(x, z) || at(w.x0, w.z0) || at(w.x1, w.z1);
-  }));
-  if (!near || floor > top - 1) return -Infinity;
-  // shut in: whichever way one looks from it, there is the house again
-  for (let k = 0; k < 8; k++) {
-    const a = ((k + 0.5) / 8 - 0.5) * Math.PI * 0.94, dx = F.nx * Math.cos(a) + F.tx * Math.sin(a), dz = F.nz * Math.cos(a) + F.tz * Math.sin(a);
-    let hit = false;
-    for (let t = 0.4; t < 14 && !hit; t += 0.4) hit = b.parts.some((p) => !raised(b, p) && inRing(p.ring, x + dx * t, z + dz * t) && !p.holes?.some((h) => inRing(h, x + dx * t, z + dz * t)));
-    if (!hit) return -Infinity;
-  }
-  return floor;
+  const near = inShop(b, (w.x0 + w.x1) / 2, (w.z0 + w.z1) / 2) || inShop(b, w.x0, w.z0) || inShop(b, w.x1, w.z1), F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+  return near && floor < top - 1 && shutIn(b, F, F.len / 2) ? floor : -Infinity;
 }
 
 const inRing = (r: number[], x: number, z: number): boolean => {
