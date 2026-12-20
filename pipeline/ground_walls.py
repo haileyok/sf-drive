@@ -147,7 +147,7 @@ def level_top(s, y, foot, along):
             if q[j] - q[i] < least and not (i == 0 and j == len(q) - 1) or q[j] - q[i] > 160:
                 continue
             e = d[q[i]:q[j] + 1]
-            c = cost[i] + np.abs(e - np.median(e)).sum() * STEP + 1.4
+            c = cost[i] + np.abs(e - np.median(e)).sum() * STEP + 2.4
             if c < cost[j]:
                 cost[j], back[j] = c, i
     if not np.isfinite(cost[-1]):
@@ -161,8 +161,13 @@ def level_top(s, y, foot, along):
     while len(cut) > 2:                                       # a step of a hand's breadth is no step
         v = [mid(a, b) for a, b in zip(cut[:-1], cut[1:])]
         w = np.abs(np.diff(v))
-        if w.min() >= STAIR:
-            break
+        if w.min() >= STAIR:                                  # nor is there a short piece that sticks out above, or below, both its neighbours
+            odd = [i for i in range(1, len(v) - 1) if (v[i] - v[i - 1]) * (v[i] - v[i + 1]) > 0 and s[cut[i + 1]] - s[cut[i]] < 9]
+            if not odd:
+                break
+            i = min(odd, key=lambda i: min(w[i - 1], w[i]))
+            del cut[i if w[i - 1] < w[i] else i + 1]
+            continue
         del cut[int(w.argmin()) + 1]
     return [[s[a], s[b], base[a:b + 1] + mid(a, b)] for a, b in zip(cut[:-1], cut[1:])]
 
