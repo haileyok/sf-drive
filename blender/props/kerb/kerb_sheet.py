@@ -247,7 +247,7 @@ def main(folder):
     cl, run = N(40) if False else noise(rng, h, w, 40, "wrap"), noise(rng, h, w, (50, 1.8), "wrap")
     N = lambda k: noise(rng, h, w, k, "wrap")
     c = np.ones((h, w, 3)) * .86 * (1 + .04 * cl[..., None] + .02 * N(1.2)[..., None])
-    c = mix(c, lin("#9a948a"), .22 * np.clip(run - .5, 0, 2) + .06)
+    c = mix(c, lin("#9a948a"), .075 * np.clip(run - .5, 0, 2) + .05 * np.clip(N(14) + .4, 0, 1.5) + .05)  # faint: strong runs look like the grain of wood
     ch = N(3.2) + .5 * N(1.2) + .3 * cl
     e1, e2 = np.clip((ch - 3.1) * 5, 0, 1), np.clip((ch - 3.5) * 5, 0, 1)  # only where something has hit it
     c = mix(c, lin("#b9b4a8"), e1 * .6); c = mix(c, lin("#6a5040"), e2 * .8)
@@ -258,7 +258,7 @@ def main(folder):
         d.line([x, y, x + np.cos(a) * l, y + np.sin(a) * l], fill=int(rng.uniform(40, 170)), width=1)
     q = np.asarray(sc, float) / 255
     c = mix(c, lin("#d5d2ca"), q * .5)
-    sh.put("coat", c, np.clip(.40 + .06 * cl + .10 * np.clip(run - .5, 0, 1) + .3 * e2 + .2 * q, .2, .95), 0, .035 * N(2) - .8 * e1 - .5 * e2 - .4 * q)
+    sh.put("coat", c, np.clip(.40 + .06 * cl + .035 * np.clip(run - .5, 0, 1) + .3 * e2 + .2 * q, .2, .95), 0, .035 * N(2) - .8 * e1 - .5 * e2 - .4 * q)
     s, w, h = sh.at("conc")
     N = lambda k: noise(rng, h, w, k, "wrap")
     ston = np.clip(N(2.2) - .55, 0, 1)
