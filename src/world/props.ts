@@ -28,7 +28,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^tree_|^palm_/, 1400, 45],
   [/^lamp_|^signal_(mast|pole|post)|^utility_pole|^muni_pole/, 700, 45],
   [/^signal_head/, 500, 40],
-  [/^parked_car/, 420, 27],
+  [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
   [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
@@ -40,7 +40,7 @@ const SHARED = 70;
 const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
 
 /** From where on LOD2 and LOD3 stand in, as multiples of `near`. Cars have a middle form (LOD2 of four) of some 3,000 triangles from 45 m on; at 90 m a car is 60 pixels long. */
-const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [1.65, 4.4] : [3.4, Infinity]);
+const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [2.8, 7.4] : [5.75, Infinity]);
 /** Shadows of cars come from meshes of their own (shade.ts): the finer one within so many metres, for the two sharpest maps, the coarse one for the third. */
 const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
@@ -497,7 +497,7 @@ export class Props {
       }
       const form = (l: number) => (seen ? this.add(k.lods[l], p) : !own && l < 2 && (l === 1 || k.fine === 0 || top === 0) && void aside.push([k.lods[l], p]));
       let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
-      if (k.prop.entry.near && d < k.near * 1.6) {
+      if (k.prop.entry.near && d < k.near * (k.fine ? 1.9 : 1.6)) {
         k.used = now;
         if (k.close === "no" && view.speed < 20) this.approach(k);
         if (l === 0 && k.close !== "yes") l = 1;

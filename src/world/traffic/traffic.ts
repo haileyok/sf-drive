@@ -34,7 +34,7 @@ type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };
 const MOST = 220, BEAMS = 20;
 /** Up to here a car is drawn with its close-up model, metres. */
-const CLOSE = 24;
+const CLOSE = 20;
 /** From where on the forms after LOD1 stand in: the middle one of four (3,000 triangles, dark panes, wheels as part of the body; later for a bus with its large panes), the last one. */
 const MIDDLE = 45, MIDDLE_BUS = 90, LAST = 120, LAST_OF_THREE = 95;
 
