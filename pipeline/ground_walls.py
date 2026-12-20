@@ -37,7 +37,7 @@ PAVED = {"sidewalk", "brick", "curbtop", "median", "tactile"}
 # what walls are made of, as the ground shader numbers it; the second number is one of 8 colours
 POURED, BOARDS, STUCCO, BRICK, STONE = range(5)
 LOOKS = dict(yard=(0.34, 0.10, 0.32, 0.14, 0.10), lot=(0.50, 0.18, 0.16, 0.08, 0.08), wild=(0.25, 0.30, 0.0, 0.0, 0.45))       # shares of each
-LOTS = {"lot", "path", "pitch", "grass", "dirt", "rock"}
+LOTS = {"lot", "path", "pitch", "parking", "grass", "dirt", "rock"}
 WILD = {"grass", "dirt", "rock"}
 
 

@@ -7,11 +7,16 @@ import { mapUv } from "../core/extent";
  */
 export const LAWN_GLSL = /* glsl */ `
 float lawnNoise(vec2 q) { return textureLod(gNoise, q, 0.0).r; }
-/** x: 1 = lush, 0 = dry; y: is there a lawn at all (always in parks). m = slow noise, kerb = metres from the kerb, below zero on the lot. */
+/**
+ * x: 1 = lush, 0 = dry; y: is there a lawn at all (always in parks). m = slow noise, kerb = metres from the kerb, below zero on the lot (the map ends at -6.4).
+ * On a lot only where the picture is green, and near the street only where it is very green: front gardens are drawn by themselves (ground_yards.py), and what
+ * is left between a front and the sidewalk is paved, though the crowns of the street's trees hang over it in the picture.
+ */
 vec2 lawnAt(vec2 p, bool lot, float m, float kerb) {
   vec3 air = pow(textureLod(gAerial, ${mapUv("p")}, lot ? 2.0 : 4.5).rgb, vec3(2.2));
-  float green = clamp((air.g * 2.0 - air.r - air.b) / max(air.g, 0.02) * 2.2 + (lot ? -0.05 : 0.35), 0.0, 1.0);
-  if (lot) return vec2(0.7, smoothstep(0.35, 0.65, green + (m - 0.5) * 0.9 + 0.75 * (1.0 - smoothstep(6.0, 12.0, -kerb))));
+  float green = (air.g * 2.0 - air.r - air.b) / max(air.g, 0.02) * 2.2;
+  if (lot) return vec2(0.7, smoothstep(0.20, 0.45, green + (m - 0.5) * 0.4 - 0.25 * smoothstep(-6.3, -4.5, kerb)));
+  green = clamp(green + 0.35, 0.0, 1.0);
   // no lawn is even: worn and dry patches of one to ten metres, more of them where the picture is paler
   float a = lawnNoise(p * 0.021 + 0.37), b = lawnNoise(p * 0.093), c = lawnNoise(p * 0.41 + 0.11);
   return vec2(clamp(0.52 + 0.45 * smoothstep(0.2, 0.8, green + (m - 0.5) * 0.6) - 0.75 * smoothstep(0.50, 0.78, a * 0.45 + b * 0.35 + c * 0.2), 0.0, 1.0), 1.0);
