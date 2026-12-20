@@ -365,22 +365,37 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number }
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; byte: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
-const shopKind = (r: (i: number) => number): number => SHOP_ROOMS[Math.floor(r(6) * 32)];
-/** All panes of a shop show one room: where the middle of a pane stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
-export function inShop(o: Shop, r: (i: number) => number, u: number): { casing: number; reveal: number; seed: number } {
-  const w = o.u1 - o.u0;
-  return { casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: shopKind(r) * 23 + Math.floor(r(41) * 22.99) };
+/** What both forms of a shop front share: name, room, frame, door and floor. On a slope the door is at the upper end, level with the pavement. */
+export function shopPlan(k: Look, o: Shop) {
+  const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
+  const dc = w > 3.2 ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
+  // neighbours never have the same name
+  const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name];
+  return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)],
+    /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
+    inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: kind * 23 + Math.floor(r(41) * 22.99) }) };
+}
+
+/** Floor of a recess that rises from the pavement (depth w1, height v1) to the door (w0, v0), as the drawn ground does behind the wall. */
+export function ramp(s: Sink, F: Frame, u0: number, u1: number, w0: number, w1: number, v0: number, v1: number, ao: number): void {
+  s.quad(F.x(u0, w1), v1, F.z(u0, w1), F.x(u0, w0), v0, F.z(u0, w0), F.x(u1, w0), v0, F.z(u1, w0), F.x(u1, w1), v1, F.z(u1, w1), ao);
+}
+
+/** The lettering: three sheets of 2 x 16 names in the colour channels of one layer, told apart by whole steps in u. */
+export function signText(k: Look, F: Frame, name: number, uc: number, vm: number, tw: number, w: number): void {
+  const i = name % 32, c = Math.floor(name / 32) * 2 + (i & 1) * 0.5, cy = i >> 1;
+  k.s.layer = L.signs;
+  k.s.decal(F, uc - tw / 2, uc + tw / 2, vm - tw / 16, vm + tw / 16, w, c + 0.002, 1 - (cy + 1) / 16 + 0.002, c + 0.498, 1 - cy / 16 - 0.002);
 }
 
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (k.fine) { shopF(k, F, o, wall, bulk); return; }
-  const { s } = k, r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, floor = Math.max(o.g0, o.g1) + 0.02;
-  const frame = FRAMES[Math.floor(r(1) * FRAMES.length)], fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
-  const rev = 0.16, bh = 0.38 + 0.25 * r(2), signH = o.sign ? 0.62 : 0, head = Math.min(o.top - signH, floor + 3.7);
+  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, kind, inside } = shopPlan(k, o), rev = 0.16, dd = 1.0;
+  const fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   // reveals and what lies under the floor on a slope
   s.use(bulk);
   s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
@@ -389,11 +404,10 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
   s.cross(F, o.u1, floor - 0.6, head, -rev, 0, -1, 0.6, 0.95);
   s.flat(F, o.u0, o.u1, -rev, 0, head, false, 0.5);
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
-  const dw = 1.05, dc = w > 3.2 ? o.u0 + w * (r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78) : -1, dd = 1.0;
   const glass = (a: number, b: number) => {
     const n = Math.max(1, Math.round((b - a) / 2.4)), pw = (b - a) / n;
     for (let i = 0; i < n; i++) {
-      const sp: WinSpec = { kind: SASH.shop, use: 2, cw: Math.min(12.7, q(Math.max(pw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(pw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inShop(o, r, a + (i + 0.5) * pw), trim: frame, sash: frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2 };
+      const sp: WinSpec = { kind: SASH.shop, use: 2, cw: Math.min(12.7, q(Math.max(pw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(pw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(a + (i + 0.5) * pw), trim: frame, sash: frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2 };
       s.use(fm);
       s.window(F, sp, a + i * pw, a + (i + 1) * pw, floor + bh, head, -rev, a + (i + 0.5) * pw - sp.cw / 2, floor + bh - sp.sill, 0.95, 0.7);
       if (k.hi && i) s.box(F, a + i * pw - 0.03, a + i * pw + 0.03, floor + bh, head, -rev, -rev + 0.05, SIDES);
@@ -408,26 +422,24 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     glass(b, o.u1);
     // recessed doorway with splayed glass sides
     s.use(fm);
-    door(k, F, dc, floor, -rev - dd, 7, frame, dw, 2.25, 0.75);
+    door(k, F, dc, sill, -rev - dd, 7, frame, dw, 2.25, 0.75);
     s.use(fm);
     s.front(F, a, dc - dw / 2, floor, head, -rev - dd, 0.7, 0.6); s.front(F, dc + dw / 2, b, floor, head, -rev - dd, 0.7, 0.6);
-    s.front(F, dc - dw / 2, dc + dw / 2, floor + 2.25, head, -rev - dd, 0.7, 0.5);
+    s.front(F, dc - dw / 2, dc + dw / 2, sill + 2.25, head, -rev - dd, 0.7, 0.5);
     s.cross(F, a, floor, head, -rev - dd, -rev, 1, 0.5, 0.8);
     s.cross(F, b, floor, head, -rev - dd, -rev, -1, 0.5, 0.8);
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
     s.use(bulk);
-    s.flat(F, a, b, -rev - dd, 0, floor + 0.01, true, 0.75);
+    ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
   } else glass(o.u0, o.u1);
   const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind: shopKind(r) });
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, byte: inside(0).seed });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
     s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.1;
     s.box(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, ALL);
-    s.layer = L.signs;
-    const i = Math.floor(r(6) * 32), cx = i & 1, cy = i >> 1, tw = Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), th = tw / 8, vm = (v0 + v1) / 2;
-    s.decal(F, uc - tw / 2, uc + tw / 2, vm - th / 2, vm + th / 2, 0.094, cx * 0.5 + 0.002, 1 - (cy + 1) / 16 + 0.002, cx * 0.5 + 0.498, 1 - cy / 16 - 0.002);
+    signText(k, F, name, uc, (v0 + v1) / 2, Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), 0.094);
   }
   if (awning && !k.hi) {                                   // near by it is one of the items
     const col = AWNINGS[Math.floor(r(8) * AWNINGS.length)], y1 = head + 0.02, y0 = Math.max(floor + 2.35, y1 - 0.85), p = 1.15, a = o.u0 + 0.05, b = o.u1 - 0.05;

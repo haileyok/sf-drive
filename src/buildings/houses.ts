@@ -28,8 +28,8 @@ const NAMES = ["facade", "facade_glass"] as const;
 type Attribute = [name: string, type: number, bytes: number, size: number, normalized: boolean];
 const BASE: Attribute[] = [["position", Constants.FLOAT, 12, 3, false], ["normal", Constants.BYTE, 4, 3, true], ["fuv", Constants.FLOAT, 8, 2, false], ["ftint", Constants.UNSIGNED_BYTE, 4, 4, true], ["fdat", Constants.UNSIGNED_BYTE, 4, 4, true]];
 const GLASS: Attribute[] = [["ftrim", Constants.UNSIGNED_BYTE, 4, 4, true], ["fwin", Constants.UNSIGNED_BYTE, 4, 4, true], ["fwin2", Constants.UNSIGNED_BYTE, 4, 4, true]];
-/** Vertices in one buffer: next to the camera, then levels 1 to 3; walls and glass. */
-const ROOM = [[700e3, 90e3], [800e3, 160e3], [700e3, 200e3], [1000e3, 420e3]];
+/** Vertices in one buffer: next to the camera, then levels 1 to 3; walls and glass. Enough for all but the centre, which gets more buffers. */
+const ROOM = [[1100e3, 140e3], [1900e3, 340e3], [1300e3, 320e3], [1200e3, 640e3]];
 
 /** What of a buffer is free. */
 class Gaps {
@@ -211,6 +211,10 @@ export class Houses {
   private ticks = 0;
   private last = performance.now();
   private readonly at = new Vector3(1e9, 0, 0);
+  /** share of ROOM that this machine's reach needs */
+  private readonly space: number;
+  /** meshes for the changes whose programs are known to be there */
+  private readonly sure = new Set<Mesh>();
 
   constructor(private readonly scene: Scene, private readonly pool: TilePool, private readonly material: Material, private readonly shadows: CascadedShadowGenerator | null, detail = 1) {
     this.reach = { fine: 27 * Math.min(1, detail + 0.1), own: 120 * detail, one: 500 * detail, two: 1400 * detail };
@@ -219,7 +223,8 @@ export class Houses {
         this.tiles.push({ id: `${i}_${j}`, i, j, dist: 0, body: [null, null, null, null], state: ["none", "none", "none", "none"], fails: 0, box: [i * TILE, -60, j * TILE, (i + 1) * TILE, 420, (j + 1) * TILE], houses: [], now: NOTHING, next: -1 });
     this.order = [...this.tiles];
     // made now, they don't hold up anything later
-    this.pages.forEach((g, l) => { for (const kind of l ? [0, 1] : [0, 0, 1]) this.page(l, kind, 0, 0); });
+    this.space = Math.min(1, 0.25 + 0.75 * detail);
+    for (const l of [0, 1, 2, 3]) for (const kind of [0, 1]) this.page(l, kind, 0, 0);
   }
 
   /** Houses drawn with their joinery now, and at level 0. */
@@ -251,6 +256,7 @@ export class Houses {
     if (leap) this.finish();
     if (leap || this.ticks++ % 32 === 0) this.order.sort((a, b) => a.dist - b.dist);
     this.upload();
+    this.prepare();
     if (this.swap.length) this.fade(dt);
     const change: (Tile | House)[] = [], still = !this.swap.length;
     let calm = still && !this.jobs.length;
@@ -391,7 +397,7 @@ export class Houses {
   }
 
   private page(group: number, kind: number, nv: number, count: number): Page {
-    const list = this.pages[group][kind], size = Math.max(ROOM[group][kind], nv);
+    const list = this.pages[group][kind], size = Math.max(ROOM[group][kind] * (group < 3 ? this.space : 1), nv);
     const page = new Page(`${["near", "1", "2", "3"][group]} ${NAMES[kind]} ${list.length}`, this.scene, this.material, kind ? [...BASE, ...GLASS] : BASE, size, Math.max(Math.ceil(size * 1.55), count), group * 10 + kind * 5 + list.length, () => this.lists());
     this.shadows?.addShadowCaster(page.meshes[STEADY]);
     list.push(page);
@@ -435,13 +441,19 @@ export class Houses {
     for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); m.resetDrawCache(); });
   }
 
+  /** Asking Babylon whether a mesh can be drawn takes a while: one per frame, once. */
+  private prepare(): void {
+    for (const p of this.pages.flat(2)) for (const k of [COMING, GOING]) {
+      const m = p.meshes[k];
+      if (this.sure.has(m)) continue;
+      if (m.isReady(true)) this.sure.add(m);
+      return;
+    }
+  }
+
   /** What changes dissolves: each pixel shows the one or the other, more and more of them the new one. */
   private fade(dt: number): void {
-    if (this.t === 0) {
-      let ready = true;
-      for (const k of [COMING, GOING]) this.changing(k, (m) => { if (!m.isReady(true)) ready = false; });
-      if (!ready) return;
-    }
+    if (this.t === 0 && this.sure.size < 2 * this.pages.flat(2).length) return;
     this.t += dt / 0.35;
     if (this.t >= 1) this.finish(); else this.setFade();
   }

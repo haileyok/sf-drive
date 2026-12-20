@@ -4,7 +4,7 @@
  * w is always the distance from the wall plane towards the street, u along the wall, v up.
  */
 import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE } from "./layers";
-import { AWNINGS, FRAMES, inShop, type Look, type Op, SIGNS, type Shop, q, world } from "./parts";
+import { AWNINGS, type Look, type Op, SIGNS, type Shop, q, ramp, shopPlan, signText, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
 
@@ -604,9 +604,9 @@ export function surfaceWindow(k: Look, F: Frame, u0: number, u1: number, v0: num
 const TILE_Q: Prof = [0, 0, 0.0025, 0.004];
 /** Glazed shop front as in parts.ts, with frames, stall riser, recessed door and sign board made of their pieces. Awnings and hanging signs are items. */
 export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
-  const { s } = k, r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, floor = Math.max(o.g0, o.g1) + 0.02;
-  const frame = FRAMES[Math.floor(r(1) * FRAMES.length)], alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
-  const rev = 0.16, bh = 0.38 + 0.25 * r(2), signH = o.sign ? 0.62 : 0, head = Math.min(o.top - signH, floor + 3.7), D = 1.0;
+  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, inside } = shopPlan(k, o);
+  const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
+  const rev = 0.16, D = 1.0;
   s.use(bulk);
   s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
   s.use(wall);
@@ -614,11 +614,11 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   s.cross(F, o.u1, floor - 0.6, head, -rev, 0, -1, 0.6, 0.95);
   s.flat(F, o.u0, o.u1, -rev, 0, head, false, 0.5);
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
-  const dw = 1.05, dc = w > 3.2 ? o.u0 + w * (r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78) : -1, sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
+  const sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
   const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
-    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inShop(o, r, at), trim: frame, sash: sash_ };
+    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(at), trim: frame, sash: sash_ };
     s.window(G, sp, a, b, v0, v1, d, ou - sp.cw / 2, floor, 0.95, 0.75);
   };
   const glass = (a: number, b: number) => {
@@ -655,7 +655,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.bevel(F, a, b, floor, floor + 0.05, -rev, -rev + 0.05, 0.005, F_FRONT | F_TOP, 0.7);
   };
   if (dc > 0) {
-    const a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12, sp = 0.32, v = floor + 0.01, back = -rev - D;
+    const a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12, sp = 0.32, v = sill, back = -rev - D;
     const la = Math.max(o.u0 + 0.5, a - sp), lb = Math.min(o.u1 - 0.5, b + sp);
     glass(o.u0, la);
     glass(lb, o.u1);
@@ -682,15 +682,14 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.use(fm);
     s.cap(world(F, [la, -rev, a, back, b, back, lb, -rev]), [0, 1, 2, 0, 2, 3], head, false, 0.4);
     s.use({ layer: L.granite, r: 150, g: 146, b: 140, wear: 0.5 });
-    s.cap(world(F, [o.u0, 0, la, -rev, a, back, b, back, lb, -rev, o.u1, 0]), [0, 1, 5, 1, 4, 5, 1, 2, 4, 2, 3, 4], v, true, 0.75);
+    s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.01, true, 0.8);
+    ramp(s, F, la, lb, back, -rev, v, floor + 0.01, 0.7);
   } else glass(o.u0, o.u1);
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
     s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });
     s.bevel(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, 0.006, ALL);
-    const i = Math.floor(r(6) * 32), cx = i & 1, cy = i >> 1, tw = Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), th = tw / 8, vm = (v0 + v1) / 2;
-    s.layer = L.signs;
-    s.decal(F, uc - tw / 2, uc + tw / 2, vm - th / 2, vm + th / 2, 0.092, cx * 0.5 + 0.002, 1 - (cy + 1) / 16 + 0.002, cx * 0.5 + 0.498, 1 - cy / 16 - 0.002);
+    signText(k, F, name, uc, (v0 + v1) / 2, Math.min(sw - 0.1, (v1 - v0) * 0.85 * 8), 0.092);
     if (r(13) < 0.6) { s.use(r(14) < 0.4 ? { layer: L.trim, r: 196, g: 152, b: 62, wear: 0.1 } : fm); ring(s, F, uc - sw / 2, uc + sw / 2, v0, v1, 0.09, [0, 0, 0, 0.014, 0.01, 0.022, 0.03, 0.012, 0.036, 0], false); }
     if (r(15) < 0.55) {
       // goosenecks
