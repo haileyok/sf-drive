@@ -18,10 +18,11 @@ def tidy(C):
     from scipy.spatial import cKDTree
     v, n, part, f = C["v"].astype(float).copy(), C["n"].astype(float), C["part"].astype(int), C["f"]; st = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1)); c, p = v[f].mean(1), part[f[:, 0]]; keep = np.ones(len(f), bool)
     sock = p == 50; shoe = v[(part == 40) | (part == 41)]; near = cKDTree(shoe[:, :2]).query_ball_point(c[sock][:, :2], .02); top = np.array([shoe[i, 2].max() if len(i) else -1 for i in near]); keep[sock] = (c[sock][:, 2] > top - .003) & (c[sock][:, 2] < .15); v[part == 50] -= n[part == 50] * .007
-    legs = (part == 0) | ((part == 20) & (C["kind"] == 1)); keep[(p == 0) & (v[f][:, :, 2].min(1) > .905)] = False; v[legs] -= n[legs] * (.015 * st(.790, .860, v[legs][:, 2]))[:, None]
+    legs = (part == 0) | ((part == 20) & (C["kind"] == 1)); keep[(p == 0) & (v[f][:, :, 2].min(1) > .905)] = False; v[legs] -= n[legs] * (.015 * st(.790, .860, v[legs][:, 2]) + .018 * st(.855, .900, v[legs][:, 2]))[:, None]
     tee = np.isin(part, (1, 11)); coat = part == 2; t = cKDTree(v[coat]); d, i = t.query(v[tee]); w = v[coat][i] - v[tee]; out = n[tee] * np.where(part[tee] == 11, -1, 1)[:, None]; cover = ((d < .07) & ((w * out).sum(1) > .2 * d)).astype(float); q = cKDTree(v[tee]).query(v[tee], 24)[1]
     for _ in range(4): cover = cover[q].mean(1)
-    z = v[tee][:, 2]; away = v[tee] * [1 / .17 ** 2, 1 / .115 ** 2, 0]; away /= np.linalg.norm(away, axis=1)[:, None]; v[tee] += away * ((.010 + .007 * st(0, -.08, v[tee][:, 1])) * st(.905, .865, z))[:, None] - out * (.011 * st(.35, .8, cover) * st(.88, .93, z) * st(1.30, 1.22, z))[:, None]          # the hem stands off the trousers, straight out
+    z = v[tee][:, 2]; away = v[tee] * [1 / .17 ** 2, 1 / .115 ** 2, 0]; away /= np.linalg.norm(away, axis=1)[:, None]; move = away * ((.010 + .007 * st(0, -.08, v[tee][:, 1])) * st(.905, .865, z))[:, None] - out * (.011 * st(.35, .8, cover) * st(.88, .93, z) * st(1.30, 1.22, z))[:, None]          # the hem stands off the trousers, straight out
+    inner = part[tee] == 11; j = cKDTree(v[tee][~inner]).query(v[tee][inner])[1]; move[inner] = move[~inner][j] - away[inner] * (.0025 * st(.93, .88, z[inner]))[:, None]; v[tee] += move   # the inside goes along with the outside, a little further in
     f = f[keep]; used = np.unique(f); mp = np.full(len(v), -1); mp[used] = np.arange(len(used)); print("tidied: %d triangles gone, shirt under the jacket %d of %d corners" % ((~keep).sum(), (cover > .5).sum(), tee.sum()))
     o = {k: a[used] for k, a in C.items() if len(a) == len(v)}; o["v"] = v[used]; o["f"] = mp[f]; return o
 

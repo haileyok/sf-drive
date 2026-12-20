@@ -201,7 +201,7 @@ def main(name, S):
         au = np.zeros_like(uv)
         for i, pn in enumerate(D0["names"]): on = pan == i; au[on] = panels[g, str(pn)].uv(uv[on])
         keep = np.ones(len(f), bool)
-        if g == "tee": s = sky(x, n, 64, reach=.10, off=.003, up=0) > .10; seen = np.zeros(len(x), bool); seen[D0["one"][s]] = True; seen = seen[D0["one"]]; keep = seen[f].any(1); near = np.zeros(len(x), bool); near[f[keep].ravel()] = True; near[D0["one"][near]] = True; near = near[D0["one"]]; keep = near[f].any(1)
+        if g == "tee": s = sky(x, n, 64, reach=.10, off=.003, up=0) > .10; seen = np.zeros(len(x), bool); seen[D0["one"][s]] = True; seen = seen[D0["one"]]; keep = seen[f].any(1); near = np.zeros(len(x), bool); near[f[keep].ravel()] = True; near[D0["one"][near]] = True; near = near[D0["one"]]; keep = near[f].any(1) | (x[f].mean(1)[:, 2] < 1.02)          # the jacket lifts when she walks: below it the shirt is whole
         if g == "jeans": keep = x[f].mean(1)[:, 2] < .945
         out.add(x, n, t, au, kind[g], 0, W, f[keep], gi)
         th, turn = dict(jeans=(.0020, .018), jacket=(.0021, .020), tee=(.0011, .014))[g]
