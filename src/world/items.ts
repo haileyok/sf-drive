@@ -10,6 +10,7 @@ import { toMesh } from "../core/meshes";
 import type { Env } from "../core/env";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
+import { inPieces } from "../core/view";
 import { TilePool } from "./tilePool";
 
 /**
@@ -218,6 +219,7 @@ export class Items {
       const m = toMesh(`${g.material} ${c.tile} ${c.ci} ${c.cj}`, g, this.scene);
       m.position.set(c.x, 0, c.z);
       m.freezeWorldMatrix();
+      inPieces(m, g.pieces);
       m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
       m.receiveShadows = true;
       if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) < 2, lod > 3, false, false]); }

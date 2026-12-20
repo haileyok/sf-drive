@@ -8,6 +8,8 @@ export interface MeshData {
   vertexCount: number;
   attributes: Record<string, { data: TypedAttr; size: number; normalized: boolean }>;
   index: Uint32Array;
+  /** squares of the map the index list is sorted into: first index, count, box (view.ts) */
+  pieces?: Float32Array;
 }
 
 interface Header {

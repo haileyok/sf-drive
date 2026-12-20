@@ -15,6 +15,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
+import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
@@ -86,6 +87,8 @@ async function start() {
   installHaze(scene, env, sky);
 
   const heights = await track("streets", Heights.load());
+  sight.horizon = await track("streets", Horizon.load(heights));
+  sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
   const sun = new DirectionalLight("sun", new Vector3(0, -1, 0), scene);
@@ -211,7 +214,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, fronts };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, fronts };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;

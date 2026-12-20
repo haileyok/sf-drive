@@ -1,5 +1,6 @@
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
+import { pieces, view } from "./view";
 
 /** For casters that exist in several levels of detail: which one this is, and which ones are there. */
 export const casterLevel = new WeakMap<AbstractMesh, { level: number; has: boolean[] }>();
@@ -23,6 +24,7 @@ export function cullCascades(shadows: CascadedShadowGenerator): void {
     const T = shadows.getCascadeTransformMatrix(layer);
     if (!T || !list) return null;
     const m = T.m;
+    view.shine(m, shadows.mapSize, layer);
     const ax = Math.abs(m[0]), bx = Math.abs(m[4]), cx = Math.abs(m[8]), ay = Math.abs(m[1]), by = Math.abs(m[5]), cy = Math.abs(m[9]);
     for (let i = 0; i < n; i++) {
       const o = list[i] as AbstractMesh;
@@ -30,6 +32,11 @@ export function cullCascades(shadows: CascadedShadowGenerator): void {
       if (casterLayers.get(o)?.[layer] === false) continue;
       const lv = casterLevel.get(o);
       if (lv && pick(lv.has, WANT[layer]) !== lv.level) continue;
+      const p = pieces.get(o);
+      if (p) {
+        if (p.pick()) out.push(o);
+        continue;
+      }
       const b = o.getBoundingInfo().boundingBox, c = b.centerWorld, e = b.extendSizeWorld;
       const x = c.x * m[0] + c.y * m[4] + c.z * m[8] + m[12], y = c.x * m[1] + c.y * m[5] + c.z * m[9] + m[13];
       const rx = e.x * ax + e.y * bx + e.z * cx, ry = e.x * ay + e.y * by + e.z * cy;

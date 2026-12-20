@@ -1,5 +1,6 @@
 /** Fetches and prepares tile geometry off the main thread. */
 import { type MeshData, parseSfm } from "../core/sfm";
+import { runPieces, splitPieces } from "../core/view";
 import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
 
 const KIND: Record<string, number> = {
@@ -208,10 +209,15 @@ const fetched = (): number => {
 scope.onmessage = async (e) => {
   const q = e.data;
   try {
-    const meshes = await run(q);
+    let meshes = await run(q);
+    // in squares: only those that are seen get drawn
+    if (q.type === "items") meshes = meshes.map((m) => splitPieces(m, 16));
+    else if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
+    else if (q.type === "buildings" && !q.near) meshes = meshes.map((m) => runPieces(m, q.lod === 2 ? 1200 : 600)); // near.ts counts on the order
     const list = new Set<ArrayBufferLike>();
     for (const m of meshes) {
       list.add(m.index.buffer);
+      if (m.pieces) list.add(m.pieces.buffer);
       for (const a of Object.values(m.attributes)) list.add(a.data.buffer);
     }
     scope.postMessage({ id: q.id, meshes, bytes: fetched() }, { transfer: [...list] as ArrayBuffer[] });

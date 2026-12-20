@@ -4,6 +4,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { toMesh } from "../core/meshes";
 import type { MeshData } from "../core/sfm";
+import { inPieces } from "../core/view";
 
 const SIDE = 4;
 
@@ -11,6 +12,8 @@ interface Part {
   /** null once it's on the graphics card */
   data: MeshData | null;
   index: Uint32Array;
+  /** its pieces (view.ts), in the frame of the block */
+  pieces: Float32Array;
   /** first vertex in the block */
   at: number;
   count: number;
@@ -63,12 +66,16 @@ export class Blocks {
   add(i: number, j: number, name: string, d: MeshData | null, on: boolean): void {
     const b = this.block(i, j, name), id = `${i} ${j}`;
     if (b.done || b.parts.has(id)) return;
+    let pieces = new Float32Array(0);
     if (d) {
       const p = d.attributes.position, q = new Float32Array(p.data as Float32Array), dx = i * this.tile - b.x, dz = j * this.tile - b.z;
       for (let k = 0; k < q.length; k += 3) { q[k] += dx; q[k + 2] += dz; }
       d = { ...d, attributes: { ...d.attributes, position: { ...p, data: q } } };
+      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < q.length; k++) { box[k % 3] = Math.min(box[k % 3], q[k]); box[(k % 3) + 3] = Math.max(box[(k % 3) + 3], q[k]); }
+      pieces = d.pieces ? d.pieces.map((v, k) => (k % 8 === 2 || k % 8 === 5 ? v + dx : k % 8 === 4 || k % 8 === 7 ? v + dz : v)) : new Float32Array([0, d.index.length, ...box]);
     }
-    b.parts.set(id, { data: d, index: d ? d.index : new Uint32Array(0), at: 0, count: d?.vertexCount ?? 0, on });
+    b.parts.set(id, { data: d, pieces, index: d ? d.index : new Uint32Array(0), at: 0, count: d?.vertexCount ?? 0, on });
     b.stale = true;
   }
 
@@ -124,10 +131,22 @@ export class Blocks {
       b.caster = place(toMesh(`${this.label} caster ${b.key}`, { name: b.name, material: "shadow", vertexCount: n, index, attributes: { position: attributes.position } }, this.scene));
       b.caster.material = this.dark;
       b.caster.layerMask = 0;
+      inPieces(b.caster, this.table(parts));
       this.onCaster(b.caster);
     }
     if (b.done) for (const p of parts) p.data = null;
     this.select(b);
+  }
+
+  /** The pieces of these parts, one after the other. */
+  private table(parts: Part[]): Float32Array {
+    const rows: number[] = [];
+    let at = 0;
+    for (const p of parts) {
+      for (let k = 0; k < p.pieces.length; k += 8) rows.push(p.pieces[k] + at, ...p.pieces.subarray(k + 1, k + 8));
+      at += p.index.length;
+    }
+    return new Float32Array(rows);
   }
 
   private select(b: Block): void {
@@ -142,5 +161,6 @@ export class Blocks {
     const box = b.mesh.getBoundingInfo();
     b.mesh.setIndices(index, b.mesh.getTotalVertices());
     b.mesh.setBoundingInfo(box);
+    inPieces(b.mesh, this.table([...b.parts.values()].filter((p) => p.on)));
   }
 }

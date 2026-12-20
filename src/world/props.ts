@@ -9,6 +9,7 @@ import { inside, TILE } from "../core/extent";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { setupTree, wind } from "../props-dev/trees";
 import { track } from "../core/progress";
+import { view } from "../core/view";
 import { casterLayers } from "../core/shadowCull";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
@@ -324,6 +325,7 @@ export class Props {
     const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
     const now = performance.now();
     let n = 0;
+    const horizon = view.off ? null : view.horizon;
     const put = (p: Placed) => {
       const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
       const key = d > SHARED ? this.common(p.key) : p.key;
@@ -333,6 +335,11 @@ export class Props {
       if (d > 70 && (dx * fx + dz * fz) / d < cut) return; // behind the camera, beyond the reach of its shadow
       const k = typeof known === "object" ? known : this.ensure(key);
       if (!k) return;
+      if (d > 25 && horizon) {
+        // Behind houses or a hill. What is tall may still throw its shadow around the corner, unless it's far away.
+        const e = k.prop.entry, s = Math.hypot(p.m[4], p.m[5], p.m[6]), h = e.max[1] * s, r = 0.5 * Math.max(e.size[0], e.size[2]) * s;
+        if ((h < 3 || d > 120) && horizon.hides(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r, 3.5)) return;
+      }
       const top = k.lods.length - 1;
       let l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
       if (k.prop.entry.near && d < k.near * 1.6) {

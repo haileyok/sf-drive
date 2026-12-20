@@ -6,6 +6,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { I0, I1, inside, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
 import { toMesh } from "../core/meshes";
+import { inPieces } from "../core/view";
 import type { MeshData } from "../core/sfm";
 import { casterLayers, casterLevel } from "../core/shadowCull";
 import { Blocks } from "./blocks";
@@ -150,6 +151,7 @@ export class World {
     m.material = material;
     m.receiveShadows = true;
     m.setEnabled(false);
+    inPieces(m, d.pieces);
     if (casts) this.shadows?.addShadowCaster(m);
     return m;
   }
