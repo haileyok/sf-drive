@@ -620,7 +620,7 @@ export function surfaceWindow(k: Look, F: Frame, u0: number, u1: number, v0: num
 const TILE_Q: Prof = [0, 0, 0.0025, 0.004];
 /** Glazed shop front as in parts.ts, with frames, stall riser, recessed door and sign board made of their pieces. Awnings and hanging signs are items. */
 export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
-  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, inside } = shopPlan(k, o);
+  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, entry, inside } = shopPlan(k, o);
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, D = 1.0;
   s.use(bulk);
@@ -701,7 +701,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     for (const y of [0.85, 1.2]) s.bar(F.x(hx, g), v + y, F.z(hx, g), F.x(hx, g + 0.075), v + y, F.z(hx, g + 0.075), 0.014);
     s.use(fm);
     s.cap(world(F, [la, -rev, a, back, b, back, lb, -rev]), [0, 1, 2, 0, 2, 3], head, false, 0.4);
-    s.use({ layer: L.granite, r: 150, g: 146, b: 140, wear: 0.5 });
+    s.use(entry);
     s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.01, true, 0.8);
     ramp(s, F, Math.min(la, a), Math.max(lb, b), back, -rev, v, floor + 0.01, 0.7);
   } else glass(o.u0, o.u1);

@@ -66,6 +66,16 @@ export class StreetMirror {
     t.onBeforeRenderObservable.add(() => (dome ??= (scene.getMeshByName("sky")?.material as ShaderMaterial) ?? null)?.setFloat("withDisc", 0));
     t.onAfterRenderObservable.add(() => dome?.setFloat("withDisc", 1));
     scene.onBeforeRenderObservable.add(() => this.step());
+    this.soften();
+  }
+
+  /**
+   * Its soft light is the sky's; the city dims that. Said from the start and not only with the first picture: whoever asks before (a material that wants to know
+   * which program it needs) makes Babylon read all six faces back from the card and work it out, seven seconds where the browser compiles nothing.
+   */
+  private soften(): void {
+    const env = this.scene.environmentTexture as BaseTexture & { _texture: { _sphericalPolynomial?: unknown } | null } | null, tex = (this.probe.cubeTexture as unknown as Rtt)._texture;
+    if (tex && env?._texture?._sphericalPolynomial) tex._sphericalPolynomial = env._texture._sphericalPolynomial;
   }
 
   use(m: PBRMaterial): void {
@@ -150,9 +160,7 @@ export class StreetMirror {
     want.set((x + eye.x * own) / (w + own), (y + (eye.y - 1.6) * own) / (w + own) + 1.0, (z + eye.z * own) / (w + own));
     const far = Vector3.DistanceSquared(want, at) > 0.04;
     if (far) this.first = Math.max(this.first, Vector3.DistanceSquared(want, at) > 400 ? 6 : 0);
-    const env = scene.environmentTexture as BaseTexture & { _texture: { _sphericalPolynomial?: unknown } | null };
-    const tex = (this.probe.cubeTexture as unknown as Rtt)._texture;
-    if (tex && env?._texture) tex._sphericalPolynomial = env._texture._sphericalPolynomial; // soft light stays the sky's; the city dims it
+    this.soften();
     // one of the dearest pictures of a frame; who races past sees no more than streaks in it
     if (this.first <= 0 && this.tick % (far ? (view.speed < 6 ? 2 : view.speed < 25 ? 3 : 5) : 6)) return;
     at.copyFrom(want);

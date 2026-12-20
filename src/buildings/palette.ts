@@ -19,11 +19,17 @@ d9cfb4 f1ece0 7b3f35|c7cfd2 f4f2ec 3f5568|9fb3b8 f3efe4 7a4a3a|e6d9b8 fbf7ec 5d6
 40566b eae6da b8923f|51655a ece6d4 a1552f|d8b9a2 f5efe4 6d4a45|cfc3cf f5f2f0 5a4a68|e8dfd0 ffffff 8b7d6b|a9a89f f3f1ea 2f3a44
 8b9aa5 f6f4ee 33465a|dcc58c f7f1df 5b6b45|b7a48a f3ecdc 5a2e2a|efe6d2 faf8f0 a8743a|7d7f80 f0efeb 1f2a33|c4a7a0 f4ece6 5d3a44
 92a890 f0ebdd 7b5a3a|e3cdb0 f8f3e8 446274|5c6b7d e9e4d8 a3483c|cbd5c5 ffffff 5d7a6e|f0e7d6 ffffff b5a07a|3d4a50 dcd6c8 a87f3d|d2d6d8 ffffff 6a7680
-e0d2be f8f4ea 7a5a48|bccbd6 f7f5ef 53708a|a7887a f1e9dd 3f3a3a|f3efe6 ffffff c2b8a3|b48f6c f2e9da 4d3a2c`.trim().split(/[|\n]/).map(list);
+e0d2be f8f4ea 7a5a48|bccbd6 f7f5ef 53708a|a7887a f1e9dd 3f3a3a|f3efe6 ffffff c2b8a3|b48f6c f2e9da 4d3a2c
+6b2f3a f0e6d2 c9a24b|2f4f4a efe6cf b5533c|3b4a6b f2ead8 c7a04a|8c5a2e f3e7cd 4a2b22|c98f3c f6ead0 6a2f28|7c8f5a f1ead6 5c2e2e|a65a45 f3e6d3 2f4540
+5f4b66 eee6ea c2a35a|4f7f86 f4efe0 d08a4a|d98c74 fbf2e6 5a6f73|6fa3a0 f8f3e6 a34a3f|e7c65a fffaea 4f6a80|b5c9dc ffffff 2e4b74|e9b9b5 fdf4ee 8a4a55
+f2ead9 6f8573 a5522f|e6dcc6 7a3d33 3d5a55|dfe3e0 4c6272 b08a45|efe7d8 b59a6a 5a3a2c|c4d0c0 3f5a4c 9a4a35|d9c3a5 5a3d30 b88a3e
+3f4346 3f4346 d0a03a|565a5c 4a4e50 b5532e|2b2e31 2b2e31 a86a3c|8a8d8c 74777a 26292b|23303f 23303f c5a15a|f4f2ee f4f2ee 2a2d30`.trim().split(/[|\n]/).map(list);
 const STUCCO = `
 e9dfca f6f1e6 8a5a40|efe8da ffffff a08c74|dccbb0 f4ecdc 7a4b35|e7cfb5 f8f0e2 6e4a3a|d8d3c7 f4f2ec 6b655c|c9b799 efe7d6 5b4636|e4d6c8 faf5ee 8d6b5a
 cfd3cd f3f3ee 5c6660|e6c9b8 f8efe7 84513f|d5dcd9 f7f8f5 55696b|f2ead2 ffffff b18a4c|b9b2a6 ece8e0 443f3a|dfe0dc ffffff 7c7c78|c7a98c f0e6d8 54392b
-e8e2cf fdfbf4 5f7a6a|bcc6cb f2f3f1 4b5d68|eedfc0 fff9ea a35f3b|a8aca6 eceae3 38403f`.trim().split(/[|\n]/).map(list);
+e8e2cf fdfbf4 5f7a6a|bcc6cb f2f3f1 4b5d68|eedfc0 fff9ea a35f3b|a8aca6 eceae3 38403f
+efe6d2 4f5f50 7a4b35|e8d8bd 6b4634 8a5a40|dfe0dc 45525c 45525c|f1ece0 8a8f8c 3b3f42|cdbfa5 f2ecdf 3e5a52|f0c9a8 fff5e6 5c7a74|bcd3c6 ffffff 4c6a5c
+f3dfa0 fffbe8 8a5a40|c9d6e3 ffffff 4c5f78|e8b9a0 fff3e8 7a4a3f|5c6468 f0efeb b8743a`.trim().split(/[|\n]/).map(list);
 const MODERN = `
 f0efec d8d7d3 3a3c3e|dcdad4 f2f1ee 2c2e30|8d9194 e3e3e0 25282b|3c4144 c9c9c6 1e2022|c9c2b5 f0ede6 3a3632|e8e4da ffffff 9a5a34|54605f dddcd6 23282a
 b7bcbd efefed 2f4a5c|efece4 ffffff 5a6b58|7a6a5c e6e0d6 2a2623|a04f37 e9e4da 2b2b2c|d3cfc6 f4f2ed 4b4f52`.trim().split(/[|\n]/).map(list);
@@ -70,6 +76,13 @@ export function roofMat(b: Building, pitched: boolean): Mat {
   return l > 128 ? mat(L.membrane, mul(rgb, 1.12), 0.7) : mat(r < 0.7 ? L.tar : L.membrane, mul(rgb, 1.08), 0.5);
 }
 
+const light = (c: RGB): number => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+/** Sashes are painted white or dark on a pale trim. On a dark one they are black, or nearly white. */
+function sashFor(t: RGB[], r: number): number {
+  if (light(t[1]) < 160) return light(t[0]) < 130 || r < 0.35 ? 2 : r < 0.8 ? 1 : 0;
+  return r < 0.44 ? 0 : r < 0.56 ? 7 : r < 0.68 ? 8 : r < 0.8 ? 4 : r < 0.92 ? 2 : 6;
+}
+
 export function scheme(b: Building): Scheme {
   const s = b.seed, q = (k: number) => rnd(s, k === 4 || k === 9 ? k + 1000 * (b.alt ?? 0) : k);
   const st: Style = b.style;
@@ -81,12 +94,13 @@ export function scheme(b: Building): Scheme {
     const lay = q(5) < 0.58 ? L.drop : q(5) < 0.9 ? L.lap : L.stucco;
     body = mat(lay, trio[0], wear);
     body2 = mat(q(6) < 0.7 ? L.fish : lay, q(7) < 0.4 ? mul(trio[0], 0.86) : trio[0], wear);
-    sash = q(3) < 0.5 ? 0 : q(3) < 0.62 ? 7 : q(3) < 0.74 ? 8 : q(3) < 0.86 ? 4 : 2;
+    sash = sashFor(trio, q(3));
   } else if (st === "edwardian") {
     trio = pick(q(8) < 0.7 ? VICTORIAN : STUCCO, q(4));
     const lay = q(5) < 0.55 ? L.lap : q(5) < 0.82 ? L.stucco : L.drop;
     body = mat(lay, trio[0], wear);
     body2 = q(6) < 0.25 ? mat(L.shake, q(7) < 0.5 ? [120, 96, 74] : trio[0], wear) : body;
+    if (light(trio[1]) < 160) sash = sashFor(trio, q(3));
   } else if (st === "marina") {
     trio = pick(STUCCO, q(4));
     body = body2 = mat(L.stucco, trio[0], wear);

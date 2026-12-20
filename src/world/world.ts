@@ -78,16 +78,19 @@ export class World {
 
   /** Hills shade the city through a coarse copy of the terrain that only the shadow maps see. */
   private makeHillCasters(shadows: CascadedShadowGenerator): void {
-    const n = 33, s = 16, size = (n - 1) * s;
+    const n = 33, s = 16, size = (n - 1) * s, half = s / 2, w = 2 * n + 3, g = new Float32Array(w * w), low = new Float32Array(w * n);
     for (let z0 = J0 * TILE; z0 < J1 * TILE; z0 += size)
       for (let x0 = I0 * TILE; x0 < I1 * TILE; x0 += size) {
         const position = new Float32Array(n * n * 3), index = new Uint32Array((n - 1) * (n - 1) * 6);
+        // the lowest ground within 16 m, so that the coarse surface never rises above the real one: first along each row, then across the rows
+        for (let k = 0, o = 0; k < w; k++) for (let i = 0; i < w; i++) g[o++] = this.heights.at(x0 + (i - 2) * half, z0 + (k - 2) * half);
+        for (let k = 0, o = 0; k < w; k++) for (let i = 0; i < n; i++) { const a = k * w + i * 2; low[o++] = Math.min(g[a], g[a + 1], g[a + 2], g[a + 3], g[a + 4]); }
         for (let k = 0, v = 0; k < n; k++)
-          for (let i = 0; i < n; i++, v++) {
-            // the lowest ground around, so that the coarse surface never rises above the real one
-            let y = 1e9;
-            for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) y = Math.min(y, this.heights.at(x0 + i * s + a * 6, z0 + k * s + b * 6));
-            position.set([i * s, y - 0.5, k * s], v * 3);
+          for (let i = 0; i < n; i++, v += 3) {
+            const a = k * 2 * n + i;
+            position[v] = i * s;
+            position[v + 1] = Math.min(low[a], low[a + n], low[a + 2 * n], low[a + 3 * n], low[a + 4 * n]) - 0.5;
+            position[v + 2] = k * s;
           }
         for (let k = 0, o = 0; k < n - 1; k++)
           for (let i = 0; i < n - 1; i++, o += 6) {

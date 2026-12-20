@@ -14,6 +14,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { MeshData } from "../core/sfm";
+import { SHOP_DAY } from "../buildings/shopLight";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
 import { byChoice, type Choosy, drawPieces, view } from "../core/view";
@@ -22,14 +23,28 @@ import { TilePool } from "./tilePool";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
- * few draw calls however many kinds there are. There are four forms, each with squares of its own, which come and go by themselves and are never built again:
+ * few draw calls however many kinds there are. There are six forms, each with squares of its own, which come and go by themselves and are never built again:
  * large things in their far form (128 m, to 330 m away), small things in theirs (64 m, to 95 m), everything coarse (64 m, to 45 m), everything fine (16 m, to 14 m).
+ * What stands above the roofs or lies on the bay (cranes, frames of houses, ships) has a list of its own: coarse in squares of 256 m to 600 m away, beyond that far.
  * What is drawn is a matter of lists: where the coarse form is there, the far ones are left out, and where a fine part is there, that part of the coarse form.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(v));
 const vec = (n: number, a: number[]) => `vec${n}(${a.map(f).join(",")})`;
+
+/** src/buildings/shopLight.ts for the graphics card: what a white surface in the shop sends back of its lamps, and 1 + how bright the lamps themselves are */
+const SHOP = /* glsl */ `
+        vec4 i_shop(float b) {
+          float k = min(10.0, floor(b / 23.0)), t = iHour.x < 12.0 ? iHour.x + 24.0 : iHour.x;
+          float X = fract(b * 0.618034), Y = fract(b * 0.754878), Z = fract(b * 0.56984), W = fract(b * 0.819173);
+          bool bar = k == 8.0, dim = bar || k == 3.0, cool = k == 0.0 || k == 4.0 || k == 7.0;
+          float close = bar ? 25.6 + 0.5 * X : k == 3.0 || k == 4.0 || k == 7.0 ? 21.8 + 1.8 * X : k == 2.0 ? 18.5 + 3.0 * X : 18.6 + 2.6 * X * X;
+          float open = k == 10.0 ? (Z >= 0.7 ? 0.02 : 0.0) : t < close || t > (bar ? 39.0 : 31.5) + 2.0 * Y ? 1.0 : Z >= 0.4 ? 0.05 : 0.0;
+          vec3 c = cool ? mix(vec3(1.0, 0.9, 0.74), vec3(0.94, 0.98, 1.0), W) : dim ? mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.7, 0.42), W) : mix(vec3(1.0, 0.7, 0.42), vec3(1.0, 0.86, 0.68), W);
+          float on = open * (0.3 + 0.7 * iHour.y);
+          return vec4(c * 0.8 * (dim ? 0.1 : cool ? 0.3 : 0.22) * exp2(-fract(Z * 7.0)) * iHour.z * on, 1.0 + on);
+        }`;
 
 function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Record<"vertex" | "fragment", Record<string, string>> {
   const N = layers.length, list = (n: number, get: (l: Layer) => number[]) => `vec${n}[${N}](${layers.map((l) => vec(n, get(l))).join(",")})`;
@@ -38,7 +53,8 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
     vertex: {
       CUSTOM_VERTEX_DEFINITIONS: /* glsl */ `
         attribute vec4 itint; attribute vec4 isurf; attribute vec4 ilayer; attribute vec2 iuv;                    // packed, see itemBuild.ts
-        varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt;
+        varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
+        ${SHOP}
         const float I_METRES[${N}] = ${all(N, (l) => l.metres)};
         const vec4 I_UNDER[${N}] = ${list(4, (l) => [...l.under, l.underMetal])};
         const vec4 I_DIRT[${N}] = ${list(4, (l) => [...l.dirt, l.underRough])};`,
@@ -46,6 +62,11 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         int i_a = int(isurf.z * 255.0 + 0.5), i_b = int(isurf.w * 255.0 + 0.5), i_c = int(ilayer.w * 255.0 + 0.5), i_l = i_c >> 2;
         vItint = vec4(pow(itint.rgb, vec3(2.2)), itint.a);                        // a quarter above its number: a surface that shines at night
         vIsurf = vec4(float(i_l) + 0.25 * float(i_a & 1), float(((i_b & 3) << 2) | (i_c & 3)) / 15.0, float(i_a >> 1) / 127.0, float(i_b & 252) / 255.0);
+        vIshop = vec4(0.0);
+        if ((int(iuv.x * 65535.0 + 0.5) & 1) == 1) {                                  // in a shop: its own lamps, and what the pane lets through of the sky
+          vIshop = i_shop(float((i_b & 252) | ((int(iuv.y * 65535.0 + 0.5) & 1) << 1) | (int(itint.a * 255.0 + 0.5) & 1)));
+          vItint.a *= ${f(SHOP_DAY * 1.6)}; vIsurf.w = 0.502;
+        }
         vec2 i_uv = i_l < 32 ? iuv * ${f(REACH)} : iuv;                                // v is up in the models and down in the pictures
         if (i_l < ${N}) { vIuv = vec4(i_uv.x / I_METRES[i_l], -i_uv.y / I_METRES[i_l], i_uv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
         else { vIuv = vec4(i_uv.x, 1.0 - i_uv.y, i_uv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
@@ -54,7 +75,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
         precision highp sampler2DArray;
         uniform sampler2DArray iColor; uniform sampler2DArray iDetail; uniform sampler2DArray iLabel;
-        varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt;
+        varying vec4 vItint; varying vec4 vIsurf; varying vec4 vIuv; varying vec4 vIunder; varying vec4 vIdirt; varying vec4 vIshop;
         vec3 i_albedo; vec3 i_normal; float i_rough; float i_metal;
         void itemSurf(vec3 P, vec3 N, vec3 eye) {
           float l = floor(vIsurf.x + 0.5);
@@ -92,7 +113,8 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         #ifdef REFLECTION
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
-        ${glow ? "finalEmissive += vItint.rgb * iGlow * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));" : ""}`,
+        finalEmissive += i_albedo * vIshop.rgb;
+        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? vIshop.a - 1.0 : iHour.y) * ${f(GLOW)} * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
     },
   };
 }
@@ -105,7 +127,7 @@ class Defines {
 }
 
 class ItemPlugin extends MaterialPluginBase {
-  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>, private readonly env: Env | null, private readonly cut: boolean) {
+  constructor(m: PBRMaterial, private readonly tex: Record<"iColor" | "iDetail" | "iLabel", BaseTexture>, private readonly code: ReturnType<typeof shader>, private readonly env: Env, private readonly cut: boolean) {
     super(m, "SfItem", 200, new Defines() as unknown as Record<string, boolean>, false); // it asks for the code at once, so not before the fields are set
     this._pluginManager._addPlugin(this);
     this._enable(true);
@@ -115,7 +137,7 @@ class ItemPlugin extends MaterialPluginBase {
   }
   override prepareDefines(d: MaterialDefines): void {
     const q = d as unknown as Defines;
-    q.SFITEM = true; q.SFITEMCUT = this.cut; q.SFITEMGLOW = !!this.env;
+    q.SFITEM = true; q.SFITEMCUT = this.cut; q.SFITEMGLOW = !this.cut;
   }
   override isReadyForSubMesh() {
     return Object.values(this.tex).every((t) => t.isReady());
@@ -127,11 +149,11 @@ class ItemPlugin extends MaterialPluginBase {
     a.push("itint", "isurf", "ilayer", "iuv");
   }
   override getUniforms() {
-    return this.env ? { ubo: [{ name: "iGlow", size: 1, type: "float" }], fragment: "uniform float iGlow;" } : {};
+    return { ubo: [{ name: "iHour", size: 4, type: "vec4" }], vertex: "uniform vec4 iHour;", fragment: "uniform vec4 iHour;" };
   }
   override bindForSubMesh(u: UniformBuffer) {
     for (const [k, t] of Object.entries(this.tex)) u.setTexture(k, t);
-    if (this.env) u.updateFloat("iGlow", GLOW * this.env.night);
+    u.updateFloat4("iHour", this.env.hours, this.env.night, 1, 0);
   }
   override getCustomCode(type: string): Record<string, string> {
     return this.code[type as "vertex" | "fragment"] ?? {};
@@ -142,6 +164,7 @@ const TILE = 256;
 /** Metres of a square's side, and how near it must be to be asked for and to be kept. */
 const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
   fine: { size: 16, reach: 14, keep: 20 }, coarse: { size: 64, reach: 45, keep: 60 }, small: { size: 64, reach: 95, keep: 120 }, large: { size: 128, reach: 330, keep: 360 },
+  tall: { size: 256, reach: 600, keep: 700 }, sky: { size: 256, reach: Infinity, keep: Infinity },
 };
 /** Whoever is faster than this, in metres per second, gets no new fine parts. */
 const CALM = 12;
@@ -151,7 +174,7 @@ const PER_FRAME = 1e6;
 const GLOW = 1.1;
 
 /** All of one form in one square of the map. */
-interface Square { form: Form; i: number; j: number; d: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
+interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
 /** 64 m of the map: which forms show, and the parts of 16 m, one bit each, that show fine */
 interface Cell { d: number; shows: "large" | "small" | "coarse"; fine: number }
 
@@ -191,7 +214,9 @@ class Shown implements Choosy {
 
 export class Items {
   private readonly pool = new TilePool(1);
-  private readonly squares: Record<Form, Map<number, Square>> = { fine: new Map(), coarse: new Map(), small: new Map(), large: new Map() };
+  private readonly squares: Record<Form, Map<number, Square>> = { fine: new Map(), coarse: new Map(), small: new Map(), large: new Map(), tall: new Map(), sky: new Map() };
+  /** squares of 256 m with something that stands above the roofs or lies on the bay, and how far away it is still worth drawing */
+  private high: [i: number, j: number, far: number][] = [];
   private readonly cells = new Map<number, Cell>();
   /** built, but not on the graphics card yet */
   private readonly queue: { q: Square; data: MeshData }[] = [];
@@ -212,6 +237,7 @@ export class Items {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
     const surf = (await json(`${dir}surf/layers.json`)) as { grime: number; layers: Layer[] } | null, sheets = await json(`${dir}labels.json`);
     if (!surf || !sheets) return;
+    this.high = ((await json("data/items/tall.json")) as { squares: [number, number, number][] } | null)?.squares ?? [];
     const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2);
     const names = ["labels", "labels_1", "labels_2", "labels_3"], there: string[] = [];
     for (const s of names) if ((await fetch(`${dir}${s}.webp`, { method: "HEAD" }).then((r) => r.headers.get("content-type")?.startsWith("image/")).catch(() => false))) there.push(`${dir}${s}.webp`);
@@ -224,7 +250,7 @@ export class Items {
     const make = (name: "item" | "item_cut") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
       m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
-      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, !cut), cut ? null : this.env, cut);
+      new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, !cut), this.env, cut);
       return m;
     };
     this.solid = make("item");
@@ -251,7 +277,7 @@ export class Items {
     if (moved < 3 && !this.stir && fast === this.fast && (y - ground < 40 || Math.abs(y - this.y) < 3)) return;
     this.x = x; this.y = y; this.z = z; this.fast = fast; this.stir = false;
     const up = Math.max(0, y - ground - 10);
-    for (const form of ["coarse", "fine", "small", "large"] as const) this.look(form, x, z, up);
+    for (const form of ["coarse", "fine", "small", "large", "tall", "sky"] as const) this.look(form, x, z, up);
     this.show(x, z, up);
   }
 
@@ -261,23 +287,24 @@ export class Items {
 
   /** Asks for the squares of a form that have come into reach, and lets go of those that have left it. */
   private look(form: Form, x: number, z: number, up: number): void {
-    const { size, reach, keep } = FORMS[form], all = this.squares[form], per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    const { size, reach, keep } = FORMS[form], all = this.squares[form], high = form === "tall" || form === "sky", per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
     for (const [k, q] of all) if ((q.d = this.away(size, q.i, q.j, x, z, up)) > keep) { this.drop(q); all.delete(k); }
     if (form === "fine" && this.fast) return;
-    for (let j = j0 - r; j <= j0 + r; j++)
-      for (let i = i0 - r; i <= i0 + r; i++) {
-        const d = this.away(size, i, j, x, z, up), k = key(i, j);
-        if (d > reach || all.has(k)) continue;
-        const q: Square = { form, i, j, d, meshes: [], state: "asked", left: 0, gone: false }, ti = Math.floor(i / per), tj = Math.floor(j / per);
-        all.set(k, q);
-        void this.pool.request({ type: "items", url: `data/items/${ti}_${tj}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size] }, () => (q.gone ? Infinity : q.d)).then((got) => {
-          if (q.gone) return;
-          q.left = got?.length ?? 0;
-          q.state = q.left ? "coming" : "there";
-          for (const data of got ?? []) this.queue.push({ q, data });
-          this.stir ||= !q.left;
-        });
-      }
+    const ask = (i: number, j: number, far = Infinity): void => {
+      const d = this.away(size, i, j, x, z, up), k = key(i, j);
+      if (d > Math.min(reach, far) || all.has(k)) return;
+      const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
+      all.set(k, q);
+      void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size] }, () => (q.gone ? Infinity : q.d)).then((got) => {
+        if (q.gone) return;
+        q.left = got?.length ?? 0;
+        q.state = q.left ? "coming" : "there";
+        for (const data of got ?? []) this.queue.push({ q, data });
+        this.stir ||= !q.left;
+      });
+    };
+    if (high) for (const [i, j, far] of this.high) ask(i, j, far);
+    else for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) ask(i, j);
   }
 
   private drop(q: Square): void {
@@ -323,7 +350,7 @@ export class Items {
 
   private mesh(q: Square, d: MeshData): Mesh {
     const { bytes, box } = d.packed!, m = new Mesh(`items ${q.form} ${q.i} ${q.j}`, this.scene), engine = this.scene.getEngine(), scale = box[9], side = FORMS[q.form].size, per = TILE / side;
-    const x = Math.floor(q.i / per) * TILE, z = Math.floor(q.j / per) * TILE, at = (o: number) => new Vector3((box[o] - box[6]) / scale, (box[o + 1] - box[7]) / scale, (box[o + 2] - box[8]) / scale);
+    const high = q.form === "tall" || q.form === "sky", x = high ? 0 : Math.floor(q.i / per) * TILE, z = high ? 0 : Math.floor(q.j / per) * TILE, at = (o: number) => new Vector3((box[o] - box[6]) / scale, (box[o + 1] - box[7]) / scale, (box[o + 2] - box[8]) / scale);
     const bounds = new BoundingInfo(at(0), at(3)), g = Geometry.CreateGeometryForMesh(m);
     // known beforehand, or Babylon reads all positions once more
     g.useBoundingInfoFromGeometry = true;
@@ -342,10 +369,12 @@ export class Items {
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
     const near = q.form === "fine" || q.form === "coarse";
-    if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [true, near, false, false]); }
+    if (this.shadows && q.form !== "sky") { this.shadows.addShadowCaster(m, false); casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
+      sky: () => q.d < q.far + 100 && !this.there("tall", q.i, q.j),
+      tall: () => true,
       fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
       coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
       small: () => cells.get(own)?.shows === "small",

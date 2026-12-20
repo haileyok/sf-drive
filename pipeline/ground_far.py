@@ -239,6 +239,8 @@ def layer(i, j, F, lv, street, lot, quad):
             o["uv"] = P[:, [0, 2]]
         elif c == "parking":                       # the shader's sign for asphalt, as in ground_mesh.py
             o["uv"] = np.tile([1.0, 0.0], (len(P), 1))
+        elif c == "path":
+            o["uv"] = np.column_stack([gm.trail(P[:, [0, 2]] + org), np.zeros(len(P))])
         meshes.append(o)
     for m in steps:
         if m["name"] == "kerb":
