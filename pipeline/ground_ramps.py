@@ -100,6 +100,27 @@ def drives(lines, who, blocks, ramps):
     return out
 
 
+def out_of_notch(poly, line, s):
+    """Where the kerb jumps back (a bay beside a bulb, an inner corner), a ramp's plane would be cut in pieces: it moves along the kerb to the nearest 2.2 m that are straight or bend outward."""
+    at = lambda v: shapely.get_coordinates(shapely.line_interpolate_point(line, np.clip(v, 0, line.length)))
+    q, e = at(np.array([s, s + 0.2]))
+    side = 1 if poly.contains(shapely.Point((q + e) / 2 + np.array([-(e - q)[1], (e - q)[0]]))) else -1      # which hand the block lies on
+
+    def hollow(s):
+        """How far the kerb lies behind a rule of 1 m laid along it, at the worst place."""
+        v = np.linspace(s - 1.1, s + 1.1, 12)
+        a, m, b = at(v - 0.5), at(v), at(v + 0.5)
+        t = (b - a) / np.maximum(np.hypot(*(b - a).T), 1e-9)[:, None]
+        return (side * ((m - a)[:, 1] * t[:, 0] - (m - a)[:, 0] * t[:, 1])).max()
+    if hollow(s) < 0.05:
+        return s
+    for a in np.arange(0.2, 4.1, 0.2):
+        for v in (s + a, s - a):
+            if 1.6 < v < line.length - 1.6 and hollow(v) < 0.02:
+                return v
+    return s
+
+
 def place(blocks):
     """blocks: [(polygon, kind, kerb line or None)]. Returns [ramp], each with the index of its block."""
     f = WORK / "streets/crosswalks.pkl"
@@ -129,6 +150,9 @@ def place(blocks):
                 if np.hypot(*(q - close)) > 2.6:
                     p, s = q, t0 + way * d
                     break
+        v = out_of_notch(blocks[k][0], line, s)
+        if v != s:
+            s, p = v, np.array(line.interpolate(v).coords[0])
         a, b = (np.array(line.interpolate(np.clip(s + d, 0, line.length)).coords[0]) for d in (-0.5, 0.5))
         t = (b - a) / max(np.hypot(*(b - a)), 1e-9)
         kn = np.array([-t[1], t[0]])
@@ -210,16 +234,26 @@ def place(blocks):
 _ramps = None
 
 
-def clear(P, r=0.25):
-    """Places for poles, boxes and signs: what would stand on a kerb ramp moves along the kerb to its nearer side. r = half the foot's width.
-    Garages' lowered kerbs don't count. Needs WORK/ground_ramps.pkl, so the ground comes before what is placed; without it nothing moves."""
+def _corners():
+    """(tree over the ramps' feet, the ramps) of the last run, without the garages'."""
     global _ramps
-    P = np.atleast_2d(np.asarray(P, float)).copy()
     if _ramps is None:
         f = WORK / "ground_ramps.pkl"
         R = [q for q in pickle.load(open(f, "rb"))["ramps"] if not q.get("drive")] if f.exists() else []
         _ramps = (cKDTree([q["p"] for q in R]) if R else None, R)
-    tree, R = _ramps
+    return _ramps
+
+
+def taken():
+    """The ramps as occupied places: (x, z, radius)."""
+    return [(float(c[0]), float(c[1]), q["w"] / 2) for q in _corners()[1] for c in (q["p"] + q["n"] * a for a in (0.45, 1.35))]
+
+
+def clear(P, r=0.25, free=None):
+    """Places for poles, boxes and signs: what would stand on a kerb ramp moves along the kerb to its nearer side. r = half the foot's width.
+    Garages' lowered kerbs don't count. Needs WORK/ground_ramps.pkl, so the ground comes before what is placed; without it nothing moves. free(place) -> may something stand there?"""
+    P = np.atleast_2d(np.asarray(P, float)).copy()
+    tree, R = _corners()
     if tree is None or not len(P):
         return P
     for i, near in enumerate(tree.query_ball_point(P, 3.2)):
@@ -245,8 +279,10 @@ def clear(P, r=0.25):
                 c = c + u * (s2 * (m["w"] / 2 + r + 0.02) - a)
                 h = on(c)
             far = np.hypot(*(c - P[i]))
-            if not h and far < 3.0 and (best is None or far < best[0]):
-                best = (far, c)
+            if not h and far < 3.0:
+                far += 9.0 * (free is not None and not free(c))              # the other side first, rather there than on the ramp
+                if best is None or far < best[0]:
+                    best = (far, c)
         if best:
             P[i] = best[1]
     return P
