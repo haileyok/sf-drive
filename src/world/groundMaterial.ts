@@ -9,7 +9,7 @@ import type { Sky } from "../core/sky";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "./cityLight";
 
 /** Ground kinds, as written into the `kind` vertex attribute by the tile worker. */
-export const KINDS = ["asphalt", "sidewalk", "sidewalk_brick", "curb", "lot", "grass", "dirt", "rock", "path", "structure", "far", "patch", "tar", "bed"] as const;
+export const KINDS = ["asphalt", "sidewalk", "sidewalk_brick", "curb", "lot", "grass", "dirt", "rock", "path", "structure", "far", "patch", "tar", "bed", "paint_white", "paint_yellow", "paint_red", "paint_green"] as const;
 
 export interface GroundTextures {
   /** distance to kerb and buildings, age of the asphalt (pipeline/roadwear.py) */
@@ -110,6 +110,33 @@ void tarSurf(vec2 uv, vec2 p, vec4 road) {
     g_albedo = mix(g_albedo, vec3(0.017, 0.017, 0.018), k * (0.93 - worn));
     g_rough = mix(g_rough, 0.42 + 0.3 * n, k); g_normal *= 1.0 - 0.75 * k;
   }
+}
+
+// Lines, crossings and coloured lanes. Tyres take the paint off the stones that stand up, water and grit take the rest;
+// what is left is grey with rubber. How far that has gone differs from street to street.
+void paintSurf(int kind, vec2 p, vec4 road, float dist) {
+  asphaltSurf(p, road);
+  vec3 stone = g_albedo;
+  float h1 = texture2D(gColor, vec3(p / 4.04, 0.0), -0.6).a, h2 = texture2D(gColor, vec3(rot(p, 0.5) / 3.0, 1.0), -0.6).a;
+  float big = noiseF(p * 0.0061 + 0.13), mid = noiseF(p * 0.083 + 0.51), fine = noiseF(p * 0.61 + 0.27), grit = noiseF(p * 3.1);
+  bool lane = kind > 15;
+  // 0 fresh .. 1 nearly gone
+  float gone = clamp(0.10 + 0.95 * smoothstep(0.30, 0.80, big) + (mid - 0.5) * 0.75 + (fine - 0.5) * 0.35 + (lane ? 0.12 : 0.0) + 0.12 * road.z, 0.03, 0.86);
+  float up = h1 * 0.5 + h2 * 0.25 + grit * 0.25;                            // what sticks out is worn first
+  float left = 1.0 - smoothstep(-0.10, 0.10, gone * 0.92 - (1.0 - up) - 0.02);
+  // chips where the film has let go of the road
+  left *= 1.0 - smoothstep(0.60, 0.66, noiseF(p * 1.37 + 0.6) * 0.55 + fine * 0.45 + gone * 0.10);
+  float crack = 1.0 - smoothstep(0.12, 0.28, h2);
+  left *= 1.0 - 0.85 * crack;
+  // far away the pattern is smaller than a pixel: use how much is left on average
+  float px = max(length(dFdx(p)), length(dFdy(p)));
+  left = mix(left, 1.0 - gone * 0.55, smoothstep(0.03, 0.16, px));
+  vec3 tint = kind == 14 ? vec3(0.56, 0.555, 0.535) : kind == 15 ? vec3(0.56, 0.345, 0.055) : kind == 16 ? vec3(0.255, 0.066, 0.050) : vec3(0.085, 0.27, 0.115);
+  float grime = clamp(0.25 + 0.75 * gone + (mid - 0.5) * 0.5 + (grit - 0.5) * 0.4, 0.0, 1.0);
+  tint *= mix(vec3(1.0), lane ? vec3(0.66, 0.68, 0.70) : vec3(0.60, 0.585, 0.56), grime);
+  tint *= 0.80 + 0.40 * mix(h1, 0.5, 0.35);
+  g_albedo = mix(stone, tint, left * 0.96);
+  g_rough = mix(g_rough, 0.62 + 0.2 * grime, left); g_normal *= 1.0 - 0.35 * left;
 }
 
 // Scored concrete: 3 ft squares along the kerb. Every pour has its own colour, every slab its own dirt and a slight tilt.
@@ -219,6 +246,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   else if (kind == 11) patchSurf(vGuv, p, road);
   else if (kind == 12) tarSurf(vGuv, p, road);
   else if (kind == 13) bedSurf(vGuv, p, dist);
+  else if (kind > 13) paintSurf(kind, p, road, dist);
   else if (kind == 1) { sidewalkSurf(vGuv, p, dist, road); uvFrame = true; }
   else if (kind == 2) { brickSurf(vGuv, p); uvFrame = true; }
   else if (kind == 3) {
@@ -335,7 +363,7 @@ class GroundPlugin extends MaterialPluginBase {
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
           vGuv = guv; vKind = kind;
           // what lies on the road is drawn a little nearer along the line of sight: same place on screen, no flicker
-          if (kind > 10.5) gl_Position = viewProjection * vec4(mix(worldPos.xyz, vEyePosition.xyz, 0.003), 1.0);`,
+          if (kind > 10.5) gl_Position = viewProjection * vec4(mix(worldPos.xyz, vEyePosition.xyz, kind > 13.5 ? 0.0036 : 0.003), 1.0);`,
       };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: FRAG,

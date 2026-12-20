@@ -18,19 +18,29 @@ async function pixels(url: string, size: number): Promise<Uint8ClampedArray> {
   return g.getImageData(0, 0, size, size).data;
 }
 
-/** Loads layers into one texture array. With `alpha`, the red channel of a second image becomes the alpha channel. */
+/**
+ * Loads layers into one texture array. With `alpha`, the red channel of a second image becomes the alpha channel.
+ * Every layer goes to the GPU by itself: one upload of hundreds of megabytes keeps the driver busy for everybody.
+ */
 export async function loadArray(scene: Scene, name: string, size: number, rgb: string[], alpha?: string[]): Promise<RawTexture2DArray> {
-  const data = new Uint8Array(size * size * 4 * rgb.length);
-  await Promise.all(
-    rgb.map(async (url, i) => {
-      const [c, a] = await Promise.all([pixels(url, size), alpha ? pixels(alpha[i], size) : null]);
-      const at = i * size * size * 4;
-      data.set(c, at);
-      if (a) for (let k = 0; k < size * size; k++) data[at + k * 4 + 3] = a[k * 4];
-    }),
-  );
-  const t = new RawTexture2DArray(data, size, size, rgb.length, Constants.TEXTUREFORMAT_RGBA, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+  const t = new RawTexture2DArray(null, size, size, rgb.length, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
   t.name = name;
+  const engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; _bindTextureDirectly(target: number, t: unknown, a?: boolean, b?: boolean): void; _unpackFlipY(v: boolean): void };
+  const gl = engine._gl, tex = t.getInternalTexture()!, levels = Math.floor(Math.log2(size)) + 1;
+  const bind = () => { engine._bindTextureDirectly(gl.TEXTURE_2D_ARRAY, tex, true, true); engine._unpackFlipY(false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4); };
+  bind();
+  for (let l = 0; l < levels; l++) gl.texImage3D(gl.TEXTURE_2D_ARRAY, l, gl.RGBA8, size >> l || 1, size >> l || 1, rgb.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  for (let i = 0; i < rgb.length; i += 4)
+    await Promise.all(rgb.slice(i, i + 4).map(async (url, k) => {
+      const [c, a] = await Promise.all([pixels(url, size), alpha ? pixels(alpha[i + k], size) : null]);
+      if (a) for (let q = 3; q < c.length; q += 4) c[q] = a[q - 3];
+      bind();
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i + k, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(c.buffer));
+    }));
+  bind();
+  gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  tex.generateMipMaps = true;
+  t.updateSamplingMode(Texture.TRILINEAR_SAMPLINGMODE);
   t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
   t.anisotropicFilteringLevel = 16;
   return t;

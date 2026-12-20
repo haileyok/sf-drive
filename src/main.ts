@@ -28,6 +28,9 @@ import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
+import { Billboards } from "./world/billboards";
+import { Items } from "./world/items";
+import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
 import { World } from "./world/world";
 
@@ -101,23 +104,19 @@ async function start() {
     m.zOffset = -2;
     return m;
   };
-  const paint = {
-    paint_white: flat("paint_white", new Color3(0.62, 0.62, 0.6), 0.7),
-    paint_yellow: flat("paint_yellow", new Color3(0.62, 0.4, 0.07), 0.7),
-    paint_red: flat("paint_red", new Color3(0.29, 0.075, 0.06), 0.85),
-    paint_green: flat("paint_green", new Color3(0.1, 0.3, 0.13), 0.85),
-    rail: flat("rail", new Color3(0.36, 0.34, 0.32), 0.35, 1),
-  };
+  const rail = flat("rail", new Color3(0.36, 0.34, 0.32), 0.35, 1);
   const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
-  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), facade: createFacadeMaterial(scene, env, sky), paint }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: createFacadeMaterial(scene, env, sky), rail }, shadows);
   const props = new Props(scene, env, shadows);
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
   await props.init().catch((e) => console.warn("no props", e));
   const roads = new Roads();
-  await Promise.all([signals.init(), lamps.init(), roads.init(), loadBackdrop(scene, water)]);
+  const boards = new Billboards(scene, env, shadows);
+  const items = new Items(scene, shadows);
+  await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), roads.init(), loadBackdrop(scene, water)]);
   const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.warn("no lamp map"));
   lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
   const post = new Post(scene, camera, env, sky);
@@ -146,7 +145,7 @@ async function start() {
     let ok = 0;
     while (ok < 12) {
       await frame();
-      ok = world.settled && props.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
+      ok = world.settled && props.settled && boards.settled && items.settled && sky.ready && scene.isReady() && post.ready ? ok + 1 : 0;
     }
     // let the light meter see the finished picture, then jump to its exposure
     const seen = post.meter.readings;
@@ -162,12 +161,13 @@ async function start() {
     view(new URLSearchParams(s));
     world.update(camera.position.x, camera.position.y, camera.position.z);
     env.update(0);
+    sky.refresh();
     sky.update(0);
     post.update(0);
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -193,6 +193,8 @@ async function start() {
     signals.update(dt);
     props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     lamps.update(camera.position.x, camera.position.z);
+    boards.update(camera.position.x, camera.position.z);
+    items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     scene.render();
     if (++frames % 20 === 0) {

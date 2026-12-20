@@ -1,4 +1,3 @@
-import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { Material } from "@babylonjs/core/Materials/material";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
@@ -7,6 +6,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Heights } from "../core/heights";
 import { toMesh } from "../core/meshes";
 import type { MeshData } from "../core/sfm";
+import { casterLevel } from "../core/shadowCull";
 import { TilePool } from "./tilePool";
 
 export const TILE = 256;
@@ -24,17 +24,20 @@ interface Tile {
   marks: Level;
   /** cracks, patches, lane tracks and tree beds */
   wear: Level;
+  wires: Level;
   far: Mesh | null;
   lod: [Level, Level, Level];
-  shownLod: -1 | 0 | 1 | 2;
+  /** which facade levels are there and which one the camera sees */
+  shown: string;
 }
 
 export interface WorldMaterials {
   ground: Material;
   water: Material;
   wear: Material;
+  wires: Material | null;
   facade: Material | null;
-  paint: Record<string, Material>;
+  rail: Material;
 }
 
 /** Keeps the tiles around the camera at the right level of detail. */
@@ -57,7 +60,7 @@ export class World {
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
-          near: none(), marks: none(), wear: none(), far: null, lod: [none(), none(), none()], shownLod: -1,
+          near: none(), marks: none(), wear: none(), wires: none(), far: null, lod: [none(), none(), none()], shown: "",
         };
         t.far = this.makeFar(t);
         this.tiles.push(t);
@@ -174,8 +177,17 @@ export class World {
           });
         if (t.marks.state === "none")
           void this.load(t, t.marks, async () => {
-            const d = await this.pool.request({ type: "sfm", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
-            return (d ?? []).filter((m) => m.material in this.mats.paint).map((m) => this.place(t, m, this.mats.paint[m.material], false));
+            const d = await this.pool.request({ type: "ground", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "ground" ? this.mats.ground : this.mats.rail, false));
+          });
+        if (this.mats.wires && t.wires.state === "none")
+          void this.load(t, t.wires, async () => {
+            const d = await this.pool.request({ type: "sfm", url: `data/wires/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 60 : Infinity));
+            return (d ?? []).map((m) => {
+              const mesh = this.place(t, m, this.mats.wires, false);
+              mesh.receiveShadows = false;
+              return mesh;
+            });
           });
         if (t.wear.state === "none" && t.dist < this.wearRadius)
           void this.load(t, t.wear, async () => {
@@ -187,6 +199,7 @@ export class World {
         if (t.near.state === "ready") this.drop(t.near);
         if (t.marks.state === "ready") this.drop(t.marks);
         if (t.wear.state === "ready") this.drop(t.wear);
+        if (t.wires.state === "ready") this.drop(t.wires);
       }
       if (this.mats.facade) {
         const want = this.wantLod(t);
@@ -212,13 +225,22 @@ export class World {
     for (const m of t.near.meshes) m.setEnabled(near);
     for (const m of t.marks.meshes) m.setEnabled(near);
     for (const m of t.wear.meshes) m.setEnabled(near);
+    for (const m of t.wires.meshes) m.setEnabled(near);
     t.far?.setEnabled(!near);
     const want = this.wantLod(t);
     const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
-    if (show !== t.shownLod) {
-      t.shownLod = show;
-      t.lod.forEach((lv, l) => lv.meshes.forEach((m: AbstractMesh) => m.setEnabled(l === show)));
-    } else if (show !== -1) for (const m of t.lod[show].meshes) m.setEnabled(true);
+    const state = `${show} ${t.lod.map((q) => (q.state === "ready" ? q.meshes.length : -1))}`;
+    if (state === t.shown) return;
+    t.shown = state;
+    // the camera sees one level; the shadow maps choose their own (shadowCull.ts), so the others stay alive but unseen
+    const has = t.lod.map((q) => q.state === "ready");
+    t.lod.forEach((lv, level) => {
+      for (const m of lv.meshes) {
+        m.setEnabled(show !== -1);
+        m.layerMask = level === show ? 0x0fffffff : 0;
+        casterLevel.set(m, { level, has });
+      }
+    });
   }
 
   /** True when everything wanted around the camera is on screen. */

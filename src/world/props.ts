@@ -7,6 +7,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { setupTree, wind } from "../props-dev/trees";
+import { casterLayers } from "../core/shadowCull";
 import { InstanceGlowPlugin } from "./instanceGlow";
 
 const TILE = 256;
@@ -173,7 +174,11 @@ export class Props {
         mesh.receiveShadows = true;
         mesh.alwaysSelectAsActiveMesh = true;
         mesh.doNotSyncBoundingInfo = true;
-        if (l <= 1 && !glows) this.shadows?.addShadowCaster(mesh, false);
+        if (l <= 1 && !glows) {
+          this.shadows?.addShadowCaster(mesh, false);
+          // LOD0 stands within 45 m, so the farthest map doesn't need it; LOD1 stands beyond, so the nearest doesn't
+          casterLayers.set(mesh, l === 0 ? [true, true, true, false] : [false, true, true, true]);
+        }
         return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, n: 0 };
     });
   }

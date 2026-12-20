@@ -76,7 +76,7 @@ async function start() {
   const paint = { paint_white: paintM(0.62, 0.62, 0.6), paint_yellow: paintM(0.62, 0.4, 0.07), paint_red: paintM(0.29, 0.075, 0.06), paint_green: paintM(0.1, 0.3, 0.13), rail: paintM(0.3, 0.29, 0.27) };
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
-  const world = new World(scene, heights, { ground, water, wear: water, facade, paint }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: water, wires: null, facade, rail: paint.rail }, shadows);
   const post = params.has("nopost") ? null : new Post(scene, camera, env, sky);
   const probe = new EngineInstrumentation(engine);
   probe.captureGPUFrameTime = params.has("bench");

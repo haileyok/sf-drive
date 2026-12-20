@@ -281,6 +281,14 @@ export class Sky {
     return this.primed;
   }
 
+  /** After a jump in time: draw the light of the sky anew, once its table (a frame behind) has caught up. */
+  refresh(): void {
+    this.primed = false;
+    this.step = 0;
+    this.wait = 3;
+  }
+  private wait = 0;
+
   /** Call once per frame before rendering. */
   update(dt: number): void {
     this.time += dt;
@@ -288,7 +296,8 @@ export class Sky {
     if (!this.cubeFx.effect.isReady() || !this.filterFx.effect.isReady() || !this.lut.isReady() || !this.noise.isReady()) return;
     // A full refresh takes seven frames: one to draw the sky into the cube, six to filter it.
     const moved = Vector3.Dot(this.lastDir, this.lightDir) < 0.99998 || this.step > 0;
-    if (!this.primed && this.scene.getFrameId() > 2) {
+    if (!this.primed && this.scene.getFrameId() > 2 && --this.wait < 0) {
+      this.lastDir.copyFrom(this.lightDir);
       this.drawSource();
       for (let f = 0; f < 6; f++) this.filterFace(f);
       this.swap();

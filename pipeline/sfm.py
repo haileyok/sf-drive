@@ -21,9 +21,11 @@ def _conv(name: str, a: np.ndarray):
         if c.shape[1] == 3:
             c = np.column_stack([c, np.full(len(c), 255, np.uint8)])
         return c, "u8n", 4
-    a = a.astype(np.float32)
     if a.ndim == 1:
         a = a[:, None]
+    if a.dtype in (np.uint8, np.int8) and a.shape[1] == 4:      # bytes stay bytes: 0..1 or -1..1 in the shader
+        return a, "u8n" if a.dtype == np.uint8 else "i8n", 4
+    a = a.astype(np.float32)
     return a, "f32", a.shape[1]
 
 
