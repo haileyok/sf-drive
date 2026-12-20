@@ -292,7 +292,7 @@ export class Post {
       e.setFloat4("size", picture.width, picture.height, 1 / picture.width, 1 / picture.height);
       e._bindTexture("exposureMap", now.texture);
       e._bindTexture("cells", this.cells.texture);
-      e.setFloat("even", 0.32 - 0.16 * this.env.night);
+      e.setFloat("even", 0.24 - 0.09 * this.env.night);
       e.setFloat("glare", this.on.bloom ? 0.035 + 0.03 * this.env.night : 0);
       e.setFloat("seed", (this.frame % 61) * 0.618);
       e.setFloat("night", this.env.night);
@@ -314,7 +314,7 @@ export class Post {
     const L = this.sky.lightColor, s = Math.max(0, this.sky.lightDir.y) / Math.PI;
     const lum = (0.25 * L.r + 0.6 * L.g + 0.15 * L.b) * s + this.sky.ambientLuminance + 0.011 * this.env.night;
     // eyes adapt, but only partly: evenings stay dimmer than noon
-    this.exposure = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 2 * this.env.night) * Math.pow(2, this.bias);
+    this.exposure = (1.56 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 2 * this.env.night) * Math.pow(2, this.bias);
     // ... and to what's in front of them (meter.ts): open up in a shaded street, close down facing a sunlit wall
     this.grey = lum * 0.17;
     this.ease = 1 - Math.exp(-dt * 1.2);

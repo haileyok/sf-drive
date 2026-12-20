@@ -42,7 +42,7 @@ void main() {
     s += l * w; n += w; h += c.gb * w;
   }
   float seen = n > 0.01 ? exp2(s / n) : rule.y;
-  float want = rule.x * clamp(pow(rule.y / max(seen, 1e-5), 0.8), rule.w, rule.z); vec4 was = texelFetch(last, ivec2(0), 0); float had = was.r;
+  float want = rule.x * clamp(pow(rule.y / max(seen, 1e-5), 0.72), rule.w, rule.z); vec4 was = texelFetch(last, ivec2(0), 0); float had = was.r;
   float blue = cool * max(0.0, (h.y - h.x) / n + 0.1); vec2 gain = exp2(vec2(0.5, -0.5) * min(blue, 1.0));
   bool on = had > 0.0 && had < 1e6;
   gl_FragColor = vec4(on ? mix(had, want, ease) : want, on ? mix(was.gb, gain, ease) : gain, seen);
