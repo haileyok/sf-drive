@@ -55,8 +55,9 @@ function watchCard(gl: WebGL2RenderingContext): void {
   const known = new WeakSet<WebGLProgram>(), G = gl as unknown as Record<string, (...a: unknown[]) => unknown>, use = gl.useProgram.bind(gl);
   gl.useProgram = (p) => { if (p && !known.has(p)) { known.add(p); asked.fresh.push(nameOf(gl, p)); } use(p); };
   const wrap = (name: string, count: (a: unknown[]) => void) => { const f = G[name].bind(gl); G[name] = (...a) => { count(a); return f(...a); }; };
-  const bytes = (a: unknown[]) => { for (const v of a) { if (ArrayBuffer.isView(v)) return v.byteLength; const o = v as { width?: number; height?: number } | null; if (o && typeof o === "object" && o.width) return o.width * (o.height ?? 1) * 4; } return 0; };
-  for (const n of ["texImage2D", "texSubImage2D", "texImage3D", "texSubImage3D", "compressedTexImage2D", "compressedTexSubImage2D", "compressedTexSubImage3D"]) wrap(n, (a) => { asked.mb += bytes(a) / 1e6; });
+  // a picture that goes up strip by strip counts with the strip's rows, not each time as a whole
+  const bytes = (n: string, a: unknown[]) => { for (const v of a) { if (ArrayBuffer.isView(v)) return v.byteLength; const o = v as { width?: number; height?: number } | null; if (o && typeof o === "object" && o.width) { const k = n === "texSubImage2D" && a.length > 7 ? 4 : n === "texSubImage3D" ? 5 : 0; return k ? (a[k] as number) * (a[k + 1] as number) * 4 : o.width * (o.height ?? 1) * 4; } } return 0; };
+  for (const n of ["texImage2D", "texSubImage2D", "texImage3D", "texSubImage3D", "compressedTexImage2D", "compressedTexSubImage2D", "compressedTexSubImage3D"]) wrap(n, (a) => { asked.mb += bytes(n, a) / 1e6; });
   wrap("bufferData", (a) => { if (ArrayBuffer.isView(a[1])) asked.mb += a[1].byteLength / 1e6; });
   wrap("generateMipmap", () => { asked.mips++; });
   wrap("texStorage2D", (a) => { asked.room += (a[3] as number) * (a[4] as number) * 4 / 1e6; });
