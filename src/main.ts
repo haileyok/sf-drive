@@ -31,6 +31,7 @@ import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
 import { createFacadeMaterial } from "./buildings/material";
+import { NearFronts } from "./buildings/near";
 import { loadBackdrop } from "./world/backdrop";
 import { createGroundMaterial, GROUND_LAYERS } from "./world/groundMaterial";
 import { Props } from "./world/props";
@@ -140,6 +141,7 @@ async function start() {
 
   screen.step = "Setting up the city";
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: createFacadeMaterial(scene, env, sky), rail }, shadows);
+  const fronts = new NearFronts(scene, world, shadows);
   const props = new Props(scene, env, shadows);
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
@@ -176,7 +178,7 @@ async function start() {
 
   let frames = 0, settling = true, street = 0;
   const times: number[] = [];
-  const there = () => world.settled && props.settled && boards.settled && items.settled && grass.settled;
+  const there = () => world.settled && fronts.settled && props.settled && boards.settled && items.settled && grass.settled;
   /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
   const hidden = () => settling && (picture ? !there() : screen.open && !street);
   const settle = async () => {
@@ -209,7 +211,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, fronts };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -233,6 +235,7 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
+    fronts.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
