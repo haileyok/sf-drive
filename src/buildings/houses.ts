@@ -293,6 +293,14 @@ const DRIFT = [2, 4, 12, 60, 5], PATIENCE = 8;
 /** Questions to the horizon in one frame. */
 const QUESTIONS = 24;
 
+/**
+ * Two meshes with one program that follow each other share what the first was given, but these differ in how far they have changed. (Not `resetDrawCache`: when nobody holds a
+ * program any more it's thrown away, and made again for the next change.)
+ */
+function rebind(m: Mesh): void {
+  for (const s of m.subMeshes as unknown as { _drawWrappers: ({ _forceRebindOnNextCall: boolean } | undefined)[] }[]) for (const w of s._drawWrappers) if (w) w._forceRebindOnNextCall = true;
+}
+
 const kindOf = (d: MeshData): number => (d.name.startsWith(NAMES[PANES]) ? PANES : d.attributes.fwin ? 1 : 0);
 /** Squared distance to the box that begins at place o. */
 function away2(b: ArrayLike<number>, o: number, x: number, y: number, z: number): number {
@@ -718,7 +726,7 @@ export class Houses {
 
   private setFade(): void {
     // the shader compares the same noise with both: what the one leaves out, the other draws
-    for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); m.resetDrawCache(); });
+    for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); rebind(m); });
   }
 
   /**
