@@ -161,6 +161,10 @@ def skeleton(sp, rng):
     for k, i in enumerate(order):
         limb += 1
         s = len(tr) - 1 - (0 if k == 0 else int(round(rng.uniform(0, 1) * fz * fork / step)))
+        if k and "level" in sp:                                      # conifers: a limb leaves the trunk at about the height of its leaves, not in a fork
+            want = C[i][2] - sp["level"] * np.linalg.norm((C[i] - sk.P[tr[-1]])[:2])
+            if min(want, C[i][2]) < top[2]:
+                s = int(np.abs(np.array([sk.P[q][2] for q in tr]) - want).argmin())
         s = max(s, 1)
         p = sk.P[tr[s]]
         a = math.radians(rng.uniform(*sp.get("fang", (22, 48))) * (.45 if k == 0 else 1))
