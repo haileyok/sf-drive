@@ -22,7 +22,6 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
 import { toMesh } from "../core/meshes";
-import type { MeshData } from "../core/sfm";
 import { TilePool } from "../world/tilePool";
 import type { ShadeWish } from "./glb";
 import { shadeMesh, shadeOnly } from "./shade";
@@ -143,23 +142,22 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
 }
 
 let pool: TilePool | null = null;
-/** Sends the meshes of a file to the graphics card, but not more than a megabyte or so per frame. */
-async function* inTurns(all: MeshData[]): AsyncGenerator<MeshData> {
-  let bytes = 0;
-  for (const d of all) {
-    const n = d.index.byteLength + (d.packed?.bytes.byteLength ?? 0);
-    if (bytes && bytes + n > 1.2e6 && !document.hidden) { bytes = 0; await new Promise((r) => requestAnimationFrame(r)); }
-    bytes += n;
-    yield d;
-  }
+let sent = 0, frame: Promise<void> | null = null;
+/** Before a mesh of `n` bytes goes to the graphics card: all files together get a megabyte or so per frame, more while the loading screen is there. */
+async function turn(n: number): Promise<void> {
+  const next = () => (frame ??= new Promise((r) => requestAnimationFrame(() => { sent = 0; frame = null; r(); })));
+  while (sent && sent + n > Math.min(TilePool.room, 50) * 0.24e6 && !document.hidden) await next();
+  sent += n;
+  void next();
 }
 
 /** One file, unpacked by a worker (glb.ts). */
 async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, shades: ShadeWish[], put: (node: string, m: Mesh) => void): Promise<void> {
-  pool ??= new TilePool(2);
+  pool ??= new TilePool(2, true); // the cars are waited for before there is a first frame
   const got = await pool.request({ type: "props", url: base + file, nodes: [...wanted], shades }, () => 0);
   if (!got) throw new Error(`${file} could not be read`);
-  for await (const d of inTurns(got)) {
+  for (const d of got) {
+    await turn(d.index.byteLength + (d.packed?.bytes.byteLength ?? 0));
     const m = toMesh(d.name, d, scene);
     if (d.material !== "shade") {
       const mat = (m.material = sharedMaterial(scene, base, manifest, d.material)!);

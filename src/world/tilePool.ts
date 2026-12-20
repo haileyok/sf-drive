@@ -23,8 +23,12 @@ export class TilePool {
   private readonly back: { done: (m: MeshData[] | null) => void; meshes: MeshData[] | null }[] = [];
   private static readonly all: TilePool[] = [];
 
+  /** Megabytes per frame, as `hand` was last told: many while the loading screen is there. */
+  static room = 400;
+
   /** Once per frame: hands out what has arrived, but not more than `mb` megabytes, or `ms` milliseconds of work, so that no frame stands out. */
   static hand(mb: number, ms: number): void {
+    TilePool.room = mb;
     const t0 = performance.now();
     let bytes = 0;
     for (const p of TilePool.all)
@@ -36,7 +40,8 @@ export class TilePool {
   }
   readonly errors: string[] = [];
 
-  constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2))) {
+  /** `atOnce`: what is done isn't kept for `hand`, for things that are waited for before there are frames; the caller sees to it that no frame gets too much */
+  constructor(n = Math.max(2, Math.min(6, (navigator.hardwareConcurrency || 4) - 2)), private readonly atOnce = false) {
     TilePool.all.push(this);
     for (let i = 0; i < n; i++) this.hire(0);
   }
@@ -64,7 +69,8 @@ export class TilePool {
           troubles.push(error.split("\n")[0]);
           console.error(error);
         }
-        if (job) this.back.push({ done: job.done, meshes: meshes ?? null });
+        if (job && this.atOnce) job.done(meshes ?? null);
+        else if (job) this.back.push({ done: job.done, meshes: meshes ?? null });
       }
       this.pump();
     };
