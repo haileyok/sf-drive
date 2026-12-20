@@ -18,11 +18,11 @@ Front faces: Babylon's default left-handed convention: **counter-clockwise as se
 seen from above with x right and z up; `CreateGround` does the same). Verified by rendering one triangle of each
 winding with back-face culling on. Check with back-face culling **on**.
 
-Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
-i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
+Core: x in [-3584, 2304], z in [-3328, 2560] (`pipeline/common.py` and `src/core/extent.ts`, the only two places that say so). Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
+i in -14..8, j in -13..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
 Tile geometry is stored in **tile-local** coordinates for x and z (subtract i*256, j*256); y stays absolute.
 
-Handy places (x, z), measured: Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
+Handy places (x, z), measured: Twin Peaks (-2747,-2784) and (-2772,-2975); Sutro Tower (-3224,-2577); Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
 Painted Ladies (-1469,-234); City Hall (-282,108); Van Ness & Market (-281,-350); Union Square (745,1075); Fourth & Market (894,834);
 Transamerica Pyramid (1157,1884); Salesforce Tower (1677,1285); Ferry Building (1976,1924).
 
@@ -89,20 +89,31 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
-  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
+  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds,
+  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide);
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
-  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
+  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`),
+  5 granite in slabs (colour 0 grey, 1 tan, 2 dark), 6 a station's tiles (u = metres from the daylight; the shader makes it dark there and lit further in); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
-- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
+- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt
+  (more than 1.5 m off the road: how bare the ground is, 0 paving and lawns, 0.25 grass nobody waters, 1 soil; `src/world/lawn.ts` mixes by it),
   alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
 - Car parks: `roadwear.py --bays` puts lines, numbers, arrows and oil for the bays in `WORK/lots.json` (`items_place.py`) into the wear tiles, meshes `bays` with
   u = 1; run it again when that file changes. Every connected piece of park path has one surface (`trails` in `ground_mesh.py`, `WORK/ground_trails.pkl`).
 - Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
-- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
-  roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
+- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 5120 px (GPU memory), for tinting grass, lots and
+  roofs. `WORK/aerial_big.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
   are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
+- Untended ground (`pipeline/ground_wild.py`, `WORK/wild.npy`): hills, woods and unpaved slopes of big lots, sorted by lidar and aerial colour into dry
+  grass and scrub (mesh `meadow`, material `grass`, no lawn's edge), bare soil (`dirt`), `rock`, and the floor of the woods (`yard`, ivy or weeds).
+  `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
+- `python pipeline/ground_check.py [out.json]` after the meshes: compares them with the survey on every metre and lists where open ground stands more than
+  0.8 m above or below everything the survey has within a metre. A few hundred places over the map are normal (retaining walls a step out of place,
+  sunken squares, the first metre in front of a wall); a jump in the number means that a height was carried where it does not belong.
+- `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
+  pools and reservoirs (mesh `pond`, material `water`, at its own level).
 - What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
   in one mesh, `src/core/land.ts`, the lowest ground within 16 m), and of each tile the freeways (all four maps), the walls (the two finest) and the kerbs
   within 30 m (the finest). The ground itself casts nothing.
@@ -118,11 +129,17 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
   own flight, or a drive (at most 1 : 3); garages outside every yard get a drive of their own. `WORK/ground_yards.pkl`: every face with polygon,
   kind and height function. Beds other than lawns are meshes `yard` of material `path`.
+- Sunken places (`pipeline/ground_wells.py`, step `wells`): the stations' stairs at 16th Street, Civic Center and Montgomery and Hallidie Plaza, built from their plans
+  (`Level`, `Stairs`, `Escalator` in a `Well`): granite walls, steps, escalators, a parapet or a railing round the hole, a dark passage with a door at its end. The survey is
+  closed there and the ground cut out by the plan; the floors are in `height.bin`. The mouths of the street tunnels (edges `p` in `ground_levels.py`) come from there too, 45 m deep.
+  `outlines()` gives the holes for everybody who puts things on the ground. No other stair to the underground belongs inside them.
+- Squares (`pipeline/ground_plazas.py`): the paved squares and pedestrian streets of the city with their paving (slabs, brick, stripes) and its direction; those that matter by hand,
+  the others from OpenStreetMap, brick where the aerial is reddish. `roadwear.py` puts an iron grate round the trees that stand on one.
 - Kerb cuts (`pipeline/ground_ramps.py`) in front of the garages of `WORK/driveways.json`: ramps without dome plates, `drive` in `WORK/ground_ramps.pkl`.
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
   outline comes from the last run's `WORK/ground_decks.pkl`.
-- `public/data/far_land.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+- `public/data/far_land.sfm` + `backdrop.jpg` (4608 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the middle of the texture has more pixels, the file says how it is stretched) and `water`,
   in the small form. The game joins the cells to one mesh per material and draws the pieces it sees (`src/world/backdrop.ts`).
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
@@ -242,6 +259,19 @@ instance matrix is just scale, heading and position. Models carry no light sourc
 - Bodies come from the manifest: kinds `car.vN` with `wheels` (hubs: front left, front right, rear left, rear right), `radius`, and `car.vN.wheel`; until they exist, `parked_car.v0`.
 - Things that move as a whole write their number into the picture's alpha (`src/core/movers.ts`: from 2 upwards; everything else 0..1, trees below zero). The averaging of
   frames looks up how they moved. A new kind of moving thing needs `movers.take()`, `movers.set()` every frame, the attribute `mover` and `MoverPlugin.on(material)`.
+
+### Light from all around (`src/core/skyField.ts`)
+What doesn't come straight from the sun: the part of the sky a spot sees, and what sunlit walls and streets throw on it. A block of 256 x 256 x 6 points,
+6 m apart and at 1, 3, 7, 18, 42 and 96 m over the ground, moves with the viewer; the card works out 32 x 32 of them a frame, 64 rays each through a map
+of all heights (`height.bin`, houses included). Trust ends at 470 to 570 m; beyond that, and with `field=0`, `skyvis` alone darkens the sky's light.
+- A material takes part with `CITY_LIGHT_GLSL` (`src/world/cityLight.ts`): `finalIrradiance *= skyFactor(P, N, environmentIrradiance)`; what is rough and
+  mirrors uses `fieldMirror(P, N, R)`. It costs one sampler (`cityField`, 3D); 16 is the most a program may have, counted in the finished one.
+- Whatever changes where houses or ground are (a new `height.bin`) changes this light; nothing has to be baked.
+- By day a part of the sky's blue is taken away (`SKY_CALM`): three wavelengths make its light that of 18,000 K, a real one has 12,000 to 15,000 K.
+- Exposure (`src/core/meter.ts`) comes from 48 x 27 cells of the picture, on the card: the eye opens in the shade, a part of its blue is taken back, and
+  the film evens out sun and shade a little (`even`). The blue sky counts for less and is never taken for shade. Judge brightness and colour in the finished
+  picture, never by an albedo turned up to look right in one view.
+- Whatever is made by hand on the card must bear a lost context (`getParameter` gives null): no loop may depend on such a number.
 
 ### Env (`src/core/env.ts`)
 One object with time of day, sun and moon direction and colour, `night` 0..1, fog, wetness, and the lamp map.

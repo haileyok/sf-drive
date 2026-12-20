@@ -9,7 +9,8 @@ WORK/surfaces.pkl: dict
   sides   list of (ox, oz, dx, dz): kerb frame, d along the kerb, block on the left of d
   blocks  the blocks' polygons, index = block index
   kerbs   {0, 1: kerb segments (n, 4) of that level, "deck": of the bridges}, block on the left
-Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, parking, water.
+Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, parking, water; on untended ground (ground_wild.py)
+meadow (dry grass and scrub: grass without a lawn's edge), ivy and weeds (floor of a wood).
 `parking` is asphalt on private ground: car parks, alleys, service ways.
 Kerb, gutter and ramps are cut into strips where their cross-section bends (ground_profile.py).
 """
@@ -31,18 +32,20 @@ import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
 import ground_ramps
+import ground_wild
 from common import CORE, I0, I1, J0, J1, OUT, TILE, WORK
 from ground_curbs import buildings, centerlines, clean, parcels, parts
 from ground_io import put
 from ground_osm import load as load_osm
+from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 CURB_W = gp.CURB_W
 G = 0.001                      # snapping grid of the partition
 GUTTER = (0.25, 0.5)           # lines beside the kerb on the road
-CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7,
-                parking=7, building=8)
-PRIO = ["rock", "dirt", "pitch", "path", "parking", "grass"]   # overlays inside blocks, first wins
+CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, meadow=4, dirt=5, rock=5, ivy=5, weeds=5, water=6, path=7, pitch=7, parking=7,
+                building=8)
+PRIO = ["rock", "dirt", "pitch", "path", "parking", "ivy", "weeds", "meadow", "grass"]   # overlays inside blocks, first wins
 _g = {}
 
 
@@ -110,6 +113,17 @@ def parcel_polys():
     return parts(shapely.unary_union([g for g, _ in parcels()]).buffer(0.4, join_style="mitre").buffer(-0.4, join_style="mitre").simplify(0.15))
 
 
+def pond(g):
+    """Level of a pool or lake above the sea, None for the bay. Its bed is concrete; ground_extras.py lays the water on it."""
+    from heightfield import X0, Z0
+
+    h = np.load(WORK / "ground_h.npy", mmap_mode="r")
+    x, z = shapely.get_coordinates(shapely.segmentize(g.buffer(-0.5), 2.0)).round().astype(int).T
+    ok = (x > X0) & (z > Z0) & (x - X0 < h.shape[1]) & (z - Z0 < h.shape[0])
+    y = float(np.percentile(h[z[ok] - int(Z0), x[ok] - int(X0)], 20)) if ok.any() else 0.0
+    return y if y > 2.0 else None
+
+
 def overlays():
     ways, areas = load_osm()
     bl = [g for g, _ in buildings()]
@@ -134,6 +148,8 @@ def overlays():
             c = "dirt"
         elif na == "bare_rock":
             c = "rock"
+        elif na == "water" and g.area > 20 and pond(g) is not None:
+            c = "pitch"
         elif le in ("playground", "fitness_station", "track", "bleachers") or t.get("place") == "square":
             c = "path"
         elif hw in ("pedestrian", "footway") and t.get("footway") != "sidewalk":
@@ -190,39 +206,18 @@ def aprons():
     return out
 
 
-def rock_polys():
-    """Bare, steep ground on Corona Heights, from slope, tree height and colour."""
-    import rasterio.features
-    from rasterio.transform import Affine
-    from scipy.ndimage import binary_closing, binary_opening, gaussian_filter
-
-    from heightfield import X0, Z0
-
-    x0, z0, x1, z1 = -2230, -1700, -1800, -1280
-    sl = np.s_[int(z0 - Z0):int(z1 - Z0), int(x0 - X0):int(x1 - X0)]
-    h = np.load(WORK / "ground_h.npy", mmap_mode="r")[sl].astype(float)
-    gz, gx = np.gradient(gaussian_filter(h, 1.0))
-    slope = np.hypot(gx, gz)
-    m = slope > 0.62
-    if (WORK / "dsm.npy").exists():
-        dsm = np.load(WORK / "dsm.npy", mmap_mode="r")
-        if dsm.shape == (np.load(WORK / "ground_h.npy", mmap_mode="r").shape):
-            m &= ~(gaussian_filter(np.nan_to_num(dsm[sl].astype(float) - h), 1.0) > 2.5)
-    m = binary_closing(binary_opening(m, np.ones((2, 2))), np.ones((4, 4)))
-    ps = [shapely.geometry.shape(s) for s, v in rasterio.features.shapes(
-        m.astype(np.uint8), mask=m, transform=Affine(1, 0, x0 - 0.5, 0, 1, z0 - 0.5)) if v]
-    ps = [p.buffer(1.2).buffer(-1.2).simplify(0.7) for p in ps if p.area > 25]
-    return [Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 15]) for p in ps for q in parts(p)]
-
-
 # ---- one block -----------------------------------------------------------------------------------------------------
+
+def _sound(g):
+    return shapely.unary_union(parts(shapely.make_valid(g)))
+
 
 def both(a, b):
     """Intersection; on a millimetre grid where GEOS gives up on nearly coincident edges."""
     try:
         return a.intersection(b)
     except shapely.errors.GEOSException:
-        return shapely.intersection(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+        return shapely.intersection(_sound(a), _sound(b), grid_size=0.001)
 
 
 def less(a, b):
@@ -230,7 +225,7 @@ def less(a, b):
     try:
         return a.difference(b)
     except shapely.errors.GEOSException:
-        return shapely.difference(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+        return shapely.difference(_sound(a), _sound(b), grid_size=0.001)
 
 
 def lawn(got, rest, out, lines):
@@ -256,9 +251,9 @@ def lawn(got, rest, out, lines):
     return [(p, "grass", -1) for p in parts(t)] + [(p, "dirt", -1) for p in bare], shapely.unary_union([t, old])
 
 
-def flares(got, rest, out, own):
+def flares(got, rest, out, own, front):
     """Where paths meet each other and the sidewalk, people round the corner: pavement in the angle, and bare soil beyond it. Returns what is left
-    of the grass `got` and of `rest`; the new pieces go to `out`. own: the parcels."""
+    of the grass `got` and of `rest`; the new pieces go to `out`. own: the parcels; front: the strip along the kerb, where soil has no soft edge (lawn.ts)."""
     P = shapely.unary_union([q[0] for q in out if q[1] == "path"])
     if P.is_empty or got.is_empty:
         return got, rest
@@ -266,13 +261,56 @@ def flares(got, rest, out, own):
     for r, name, most in ((1.1, "path", 9.0), (2.0, "dirt", 7.0)):
         new = [q for q in parts(both(less(A.buffer(r, quad_segs=4).buffer(-r, quad_segs=4), A), got)) if 0.04 < q.area < most]
         if name == "dirt":
-            new = [q for q in new if ground_lawn.noise(np.array([[q.centroid.x, q.centroid.y]]), 5.0, 6)[0] > 0.35]
+            new = [q for q in new if ground_lawn.noise(np.array([[q.centroid.x, q.centroid.y]]), 5.0, 6)[0] > 0.35 and not q.intersects(front)]
         if not new:
             continue
         out += [(q, name, -1) for q in new]
         u = shapely.unary_union(new)
         A, got, rest = A.union(u), less(got, u), less(rest, u)
     return got, rest
+
+
+def bank(p, B, k):
+    """Public ground on a slope, more than a sidewalk's width from the kerb: beside a flight of stairs or below a wall nobody paves it. (polygon, class)"""
+    q = less(p, B.exterior.buffer(4.6, quad_segs=2)) if p.area > 60 else None
+    q = both(q.buffer(-1.5).buffer(1.5, quad_segs=3), p) if q is not None else None
+    out = []
+    for g in parts(q) if q is not None else []:
+        if g.area < 40:
+            continue
+        a = g.bounds
+        x, z = (v.ravel() for v in np.meshgrid(np.arange(a[0], a[2], 2.0), np.arange(a[1], a[3], 2.0)))
+        m = shapely.contains_xy(g, x, z)
+        if m.sum() < 6:
+            continue
+        x, z = x[m], z[m]
+        h = np.asarray(_g["h"])[np.clip(np.rint(z - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(x - X0).astype(int), 0, NX - 1)]
+        s = np.linalg.lstsq(np.column_stack([x - x.mean(), z - z.mean(), np.ones(len(x))]), h, rcond=None)[0]
+        if np.hypot(*s[:2]) > 0.22:
+            out.append((g, ("ivy", "meadow", "ivy", "ivy", "meadow")[(k * 7919 + int(x[0])) % 5]))
+    return out
+
+
+SOFT = ("rock", "dirt", "pitch", "ivy", "weeds", "meadow", "grass")
+
+
+def trodden(rest, mine, all_soft):
+    """What people and cars come up on is paved, whatever grows around it: kerb ramps, and the way over a verge to a garage. [(polygon, class)]"""
+    R, geo = _g["ramps"], []
+    for r in mine:
+        o = R.outline(r, 0.0).buffer(0.08, join_style="mitre")
+        if R.items[r].get("drive"):
+            h = R.w[r] / 2 + 0.1
+            geo.append((o, Polygon(R.at(r, np.array([-h, -h, h, h]), np.array([0.0, 3.2, 3.2, 0.0])))))
+        else:
+            geo.append((o, None))
+    zone = shapely.unary_union([g for a in geo for g in a if g is not None])
+    soft = rest if all_soft else shapely.unary_union([q for c in SOFT for st, ge in [_g["ov"][c]] for q in ge[st.query(zone, predicate="intersects")]])
+    if soft.is_empty:
+        return []
+    took = [o for o, _ in geo] + [w for _, w in geo if w is not None and w.intersection(soft).area < 0.85 * w.area]      # no stub that ends in the lawn
+    got = [p for p in parts(both(both(shapely.unary_union(took), soft), rest)) if p.area > 0.03]
+    return [(p, "brick" if p.intersects(_g["brick"]) else "sidewalk") for p in got]
 
 
 def _block(k):
@@ -318,9 +356,24 @@ def _block(k):
     if plates is not None and not plates.is_empty:
         out += [(p, "tactile", -1) for p in parts(plates)]
         rest = less(rest, plates)
+    paved = trodden(rest, mine, kind == "island" and _g["green"](B) is not None) if mine else []
+    if paved:
+        out += [(p, c, -2) for p, c in paved]
+        rest = less(rest, shapely.unary_union([p for p, _ in paved]))
     if kind == "island":
         g = _g["green"](B)
-        if g == "grass":
+        # some are hillsides that nobody tends
+        whole = B.area
+        for c in ("rock", "dirt", "ivy", "weeds", "meadow") if g and whole > 150 else ():
+            st, geo = _g["ov"][c]
+            hit = [geo[i] for i in st.query(rest, predicate="intersects")]
+            got = [p for p in parts(both(clean(both(rest, shapely.unary_union(hit)), 0.1), rest)) if p.area > 0.5] if hit else []
+            if got:
+                out += [(p, c, -1) for p in got]
+                rest = less(rest, shapely.unary_union(got))
+        if g and rest.area < 0.5 * whole:
+            out += [(p, "meadow", -1) for p in parts(rest)]
+        elif g == "grass":
             out += lawn(rest, rest, out, lines)[0]
         else:
             out += [(p, g or "median", -2) for p in parts(rest)]
@@ -355,7 +408,7 @@ def _block(k):
                 u = less(u, less(B.exterior.buffer(_g["park_walk"], quad_segs=2), own))
             got = both(clean(both(rest, u), 0.1), rest)
             if c == "grass":
-                got, rest = flares(got, rest, out, own)
+                got, rest = flares(got, rest, out, own, B.exterior.buffer(3.6, quad_segs=2))
                 new, all_ = lawn(got, rest, out, lines)
                 out += new
                 rest = less(rest, all_)
@@ -407,6 +460,22 @@ def _block(k):
         for s, cs in sides:
             for q, n in cs:
                 cuts.append(LineString([q - n * 0.5, q + n * 9.0]))
+        got = [g for p in parts(rest) for g in bank(p, B, k)]
+        if got:
+            out += [(p, c, -1) for p, c in got]
+            rest = less(rest, shapely.unary_union([p for p, _ in got]))
+        # crumbs between the pieces of open ground are no paving
+        crumbs = [p for p in parts(rest) if (p.area < 1.5 or p.buffer(-0.35).is_empty) and p.distance(B.exterior) > CURB_W + 0.3]
+        if crumbs:
+            land = [(q, c) for q, c, _ in out if c in PRIO or c == "lot"]
+            st, took = shapely.STRtree([q for q, _ in land]), []
+            for p in crumbs:
+                # to the neighbour that has most of its outline
+                by = st.query(shapely.points(shapely.get_coordinates(shapely.segmentize(p.exterior, 0.2))), predicate="dwithin", distance=0.02)[1]
+                if len(by):
+                    out.append((p, land[np.bincount(by).argmax()][1], -1))
+                    took.append(p)
+            rest = less(rest, shapely.unary_union(took)) if took else rest
         for p in parts(rest):
             near = [c for c in cuts if c.intersects(p)]
             ps = [p]
@@ -475,6 +544,17 @@ def green_test():
     return f
 
 
+def crevices(solid):
+    """Where the outline goes in between two round corners, as where a widened sidewalk ends at a square, or where a corner of three pieces doesn't
+    quite close: no kerb is built that way."""
+    P = np.array([Polygon(p.exterior) for p in parts(solid)], dtype=object)
+    out = []
+    for r, least, most in ((0.8, 0.17, 3.0), (0.25, 0.016, 0.17)):
+        G = shapely.difference(shapely.buffer(shapely.buffer(P, r, quad_segs=6), -r, quad_segs=6), solid)
+        out += [g.buffer(0.02, join_style="mitre") for q in G for g in parts(q) if least < g.area < most]
+    return out
+
+
 def build():
     D = pickle.load(open(WORK / "ground_faces.pkl", "rb"))
     faces, lab = D["faces"], D["label"]
@@ -484,6 +564,7 @@ def build():
     # blocks that touch become one, so that no kerb runs between them; slivers join them
     solid = shapely.unary_union(sel.get("block", []) + sel.get("sliver", []))
     solid = clean(solid, 0.1)
+    solid = clean(shapely.unary_union([solid] + crevices(solid)), 0.05)
     islands = parts(clean(shapely.unary_union(sel.get("island", [])).difference(solid), 0.08))
     water = shapely.unary_union(sel.get("water", []))
     # where one street runs above another, the kerb map shows the upper one: say what is below
@@ -529,13 +610,16 @@ def build():
         _g["valleys"].setdefault(r, []).append(l)
     for i, r in enumerate(_g["ramps"].items):
         _g["at"].setdefault(r["block"], []).append(i)
+    _g["h"] = np.load(WORK / "ground_h.npy", mmap_mode="r")
     ov = overlays()
-    ov["rock"] += [(p, {}) for p in rock_polys()]
+    for c, ps in ground_wild.polygons().items():
+        if c in ov:
+            ov[c] += [(p, {}) for p in ps]
     ov["path"] += [(p, {}) for p in under_path]
     _g["ov"] = {}
     for c in PRIO:
         geo = [q for g, _ in ov[c] for q in parts(g.simplify(0.12))]
-        _g["ov"][c] = (shapely.STRtree(geo), geo)
+        _g["ov"][c] = (shapely.STRtree(geo), np.array(geo, dtype=object))
         print(f"overlay {c}: {len(geo)}")
     d = drives()
     _g["drives"] = [(n, (shapely.STRtree(g), g)) for n, g in ((n, np.array(g, dtype=object)) for n, g in (*d.items(), ("path", aprons())))]
@@ -704,11 +788,22 @@ def rounded(blocks, fixed):
         ids = sorted(ids, key=lambda i: -geo[i].area)
         u = clean(shapely.unary_union([geo[i] for i in ids]).buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre"), 0.05)
         rest = shapely.unary_union([gp.smooth_polygon(p, fixed if fixed.intersects(p) else None) for p in parts(u)])
+        rest = clean(shapely.unary_union([rest] + [g for g in crevices(rest) if not fixed.intersects(g)]), 0.0)
+        got, bits = [], []
         for i in ids[1:]:
             q = both(geo[i].buffer(0.05, join_style="mitre"), rest)
-            out += [(p, blocks[i][1]) for p in parts(q) if p.area > 0.3]
             rest = rest.difference(q)
-        out += [(p, blocks[ids[0]][1]) for p in parts(rest) if p.area > 0.3]
+            for p in parts(q):
+                (got if p.area > 0.3 else bits).append([p, blocks[i][1]])
+        for p in parts(rest):
+            (got if p.area > 0.3 else bits).append([p, blocks[ids[0]][1]])
+        for p, _ in bits:                                   # crumbs go to the neighbour with the longest common border
+            if p.area > 0.002 and got:
+                g = p.buffer(0.01)
+                n = max(got, key=lambda e: e[0].intersection(g).area)
+                if n[0].intersects(g):
+                    n[0] = max(parts(shapely.unary_union([n[0], p.buffer(0.005, join_style="mitre")])), key=lambda e: e.area)
+        out += [tuple(e) for e in got]
     return [(q, kind) for p, kind in out for q in parts(shapely.set_precision(p, G)) if q.area > 0.3]
 
 

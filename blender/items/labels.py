@@ -1224,10 +1224,20 @@ def place(sizes, old):
     return out, len(busy), [round(float(b.mean()), 2) for b in busy]
 
 
+LIVING = {"laurel": (.50, .72), "serrate": (.48, .72), "heart": (.55, .75), "willow": (.55, .75), "twig_box": (.70, .8), "twig_broad": (.62, .75), "mat_leaf_0": (.55, .72), "mat_leaf_1": (.55, .72),
+          "mat_leaf_3": (.72, .75), "mat_leaf_4": (.95, .7), "frond": (.70, .72)}         # how much light a leaf in the sun really sends back, how strong its colour is
+
+
 def main():
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(12) as ex:
         art = {n: (a, cut) for n, a, cut in ex.map(draw, list(LAB), chunksize=4)}
+    for n, (a, cut) in art.items():                                                        # leaves that were scanned with a light behind them
+        if n.rsplit("_", 1)[0] in LIVING or n in LIVING:
+            q, sat = LIVING.get(n) or LIVING[n.rsplit("_", 1)[0]]
+            c = (a[..., :3] / 255.0) ** 2.2
+            c = c * sat + (c @ [.2126, .7152, .0722])[..., None] * (1 - sat)
+            art[n] = (np.concatenate([np.clip(255 * (c * q) ** (1 / 2.2) + .5, 0, 255).astype(np.uint8), a[..., 3:]], -1), cut)
     al = lambda v: -(-v // 4) * 4  # keep block compression and the first mips clean
     sizes, f = {n: (al(a.shape[1] + 2 * PAD), al(a.shape[0] + 2 * PAD)) for n, (a, _) in art.items()}, OUT / "labels.json"
     old = {}
@@ -1235,8 +1245,8 @@ def main():
         u = [v * SIZE for v in l["uv"]]
         old[n] = (l["sheet"], round(u[0] - .5) - PAD, round(SIZE - u[3] - .5) - PAD, al(round(u[2] - u[0]) + 1 + 2 * PAD), al(round(u[3] - u[1]) + 1 + 2 * PAD))
     pos, ns, top = place(sizes, old)
-    if ns > 4:
-        sys.exit(f"{ns} sheets, at most 4 are allowed; nothing written, filled {top}")
+    if ns > 5:
+        sys.exit(f"{ns} sheets, at most 5 are allowed; nothing written, filled {top}")
     sheets = [np.zeros((SIZE, SIZE, 4), np.uint8) + np.array([150, 140, 125, 255], np.uint8) for _ in range(ns)]
     info = {}
     for n, (a, cut) in art.items():
@@ -2021,4 +2031,5 @@ if __name__ == "__main__":
     sys.modules["labels"], sys.path[:0] = sys.modules["__main__"], [str(Path(__file__).resolve().parent)]
     import labels_plants  # noqa: E402, F401
     import labels_shop  # noqa: E402, F401
+    import labels_twigs  # noqa: E402, F401
     main()

@@ -43,6 +43,8 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
+  /** How much wider than in the evening the eye opens in the shade at noon. */
+  wide = 5;
   readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
   readonly fog: Fog;
   readonly movers: Movers;
@@ -99,7 +101,7 @@ export class Post {
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
@@ -235,6 +237,7 @@ export class Post {
         e._bindTexture("sceneMap", rt.lit.texture);
         e._bindTexture("depthMap", depth);
         e._bindTexture("historyMap", old.texture);
+        e._bindTexture("rawMap", color);
         e.setTexture("moverMap", this.movers.texture);
         e.setMatrix("invRotProj", this.invRotProj);
         e.setMatrix("prevRotProj", this.prevRotProj);
@@ -279,7 +282,7 @@ export class Post {
     this.pass(fx.expose, now, (e) => {
       e._bindTexture("cells", this.cells.texture);
       e._bindTexture("last", last.texture);
-      e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + 2.3 * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
+      e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + this.wide * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
       e.setFloat("cool", 0.6 * (1 - this.env.night));
       e.setFloat("ease", this.jump ? 1 : this.ease);
     });
@@ -292,7 +295,7 @@ export class Post {
       e.setFloat4("size", picture.width, picture.height, 1 / picture.width, 1 / picture.height);
       e._bindTexture("exposureMap", now.texture);
       e._bindTexture("cells", this.cells.texture);
-      e.setFloat("even", 0.32 - 0.16 * this.env.night);
+      e.setFloat("even", 0.24 - 0.09 * this.env.night);
       e.setFloat("glare", this.on.bloom ? 0.035 + 0.03 * this.env.night : 0);
       e.setFloat("seed", (this.frame % 61) * 0.618);
       e.setFloat("night", this.env.night);
@@ -314,7 +317,7 @@ export class Post {
     const L = this.sky.lightColor, s = Math.max(0, this.sky.lightDir.y) / Math.PI;
     const lum = (0.25 * L.r + 0.6 * L.g + 0.15 * L.b) * s + this.sky.ambientLuminance + 0.011 * this.env.night;
     // eyes adapt, but only partly: evenings stay dimmer than noon
-    this.exposure = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 2 * this.env.night) * Math.pow(2, this.bias);
+    this.exposure = (1.56 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 2 * this.env.night) * Math.pow(2, this.bias);
     // ... and to what's in front of them (meter.ts): open up in a shaded street, close down facing a sunlit wall
     this.grey = lum * 0.17;
     this.ease = 1 - Math.exp(-dt * 1.2);

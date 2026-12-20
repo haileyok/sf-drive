@@ -20,6 +20,7 @@ import shapely
 import triangle as trilib
 
 import ground_decks
+import ground_plazas
 import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
@@ -32,14 +33,14 @@ from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
-           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", parking="path", water="water")
-LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch", "parking")
+           lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", path="path", pitch="path", parking="path", water="water")
+LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "path", "pitch", "parking")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
-           path=0.03, pitch=0.03, parking=0.03, water=9.0)
-MINSTEP = dict(rock=1, dirt=2, grass=2)
+           path=0.03, pitch=0.03, parking=0.03, meadow=0.05, ivy=0.05, weeds=0.05, water=9.0)
+MINSTEP = dict(rock=1, dirt=2, grass=2, meadow=2, ivy=2, weeds=2)
 SEA = 0.0
 STAIRS = 2.72, 8.72          # the opening of a subway entrance, metres
 RIM = 0.4                    # ground left under a house along its outline, metres: it closes the foot of the wall
@@ -47,7 +48,8 @@ ROOM = 0.05, 6.0             # behind a shop's window front there is none at all
 _g = {}
 
 
-def _init():
+def _init(far=False):
+    """far: the coarse tiles, whose holes and tunnels nobody sees."""
     _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("street", "road", "lot", "lower", "upper", "deck")}
     _g["windows"] = [shapely.box(*b).buffer(4) for b, _ in gl.windows()]
     _g["bld"] = np.load(WORK / "surface_class.npy", mmap_mode="r")
@@ -76,57 +78,77 @@ def _init():
         t.setdefault(f[:2], []).append((*f[2:], int(lv)))
     for f in S["decks"]:
         d.setdefault(f[:2], []).append((*f[2:], 0))
-    open_up(t)
+    W = pickle.load(open(WORK / "ground_wells.pkl", "rb"))
+    _g["houses"] = pickle.load(open(WORK / "ground_houses.pkl", "rb"))
+    _g["plazas"] = ground_plazas.split(t, list({g.wkb: g for a, _ in _g["houses"].values() for g in a}.values()))
+    open_up(t, W if not far else dict(cut=[], under=W["under"]))
     _g["tiles"], _g["decks"] = t, d
     _g["green"] = greenness()
-    _g["houses"] = pickle.load(open(WORK / "ground_houses.pkl", "rb"))
     import ground_walls
     _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
     _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
+    _g["portals"] = shapely.union_all(W["portals"]) if W["portals"] and not far else None
+    for ij, l in W["meshes"].items():
+        _g["extra"][ij] = _g["extra"].get(ij, []) + l
 
 
-def open_up(tiles):
-    """Holes where stairs go down to the trains: the entrances (blender/props/kerb/subway.py) as the props' last run set them."""
+def open_up(tiles, wells):
+    """Holes where stairs go down to the trains: the sunken places (ground_wells.py) and the entrances (blender/props/kerb/subway.py) as the props'
+    last run set them."""
+    for hole in wells["cut"]:
+        cut(tiles, hole)
     for f in (OUT / "props").glob("*.json"):
         for x, _, z, h, *_ in json.loads(f.read_text()).get("subway_entrance", []):
             i, j = map(int, f.stem.split("_"))
             c, a, b = np.array([x + i * TILE, z + j * TILE]), np.array([np.cos(h), -np.sin(h)]) * STAIRS[0] / 2, np.array([np.sin(h), np.cos(h)]) * STAIRS[1] / 2
             hole = shapely.Polygon([c - a - b, c + a - b, c + a + b, c - a + b])
-            for i, j in {(int(np.floor(u / TILE)), int(np.floor(v / TILE))) for u, v in hole.exterior.coords}:
-                tiles[i, j] = [(q, *g[1:]) for g in tiles.get((i, j), []) for q in ([g[0]] if not g[0].intersects(hole) else shapely.get_parts(g[0].difference(hole)))
-                               if q.geom_type == "Polygon" and q.area > 1e-4]
+            if not any(hole.intersects(u) for u in wells["under"]):
+                cut(tiles, hole)
+
+
+def cut(tiles, hole):
+    x0, z0, x1, z1 = (int(np.floor(v / TILE)) for v in hole.bounds)
+    for i in range(x0, x1 + 1):
+        for j in range(z0, z1 + 1):
+            tiles[i, j] = [(q, *g[1:]) for g in tiles.get((i, j), []) for q in ([g[0]] if not g[0].intersects(hole) else shapely.get_parts(g[0].difference(hole)))
+                           if q.geom_type == "Polygon" and q.area > 1e-4]
 
 
 def trails():
-    """The paths, piece by piece as they hang together, with what each is made of from end to end (the shader's sign in uv.x): 0 concrete, 1 asphalt,
-    as in two of three parks, 5 trodden earth, where the ground is mostly steeper than any paving and the map doesn't say that it is paved."""
+    """The paths, piece by piece as they hang together, with what each is made of from end to end (the shader's sign in uv.x): 0 concrete, also
+    round a square, 1 asphalt, as in two of three parks, 5 trodden earth, where the ground is mostly steeper than any paving and the map doesn't say that it is paved;
+    on hills nobody tends most trails are."""
     from heightfield import H
 
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
-    green, by = {}, {}
+    green, wild, by = {}, {}, {}
     for f in S["faces"]:
-        if f[3] == "grass" and f[5] >= 0:
+        if f[3] in ("grass", "meadow", "weeds") and f[5] >= 0:
             green[f[5]] = green.get(f[5], 0) + f[2].area
+            wild[f[5]] = wild.get(f[5], 0) + f[2].area * (f[3] != "grass")
         elif f[3] == "path":
             by.setdefault(f[5], []).append(f[2])
-    parks = {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
+    hills = {b for b, a in green.items() if a > 1500 and wild[b] > 0.5 * a}
+    parks = hills | {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
     ways, _ = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
     paved = shapely.union_all([g.buffer(2.0) for g, t in ways if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway")
                                and t.get("surface", "").startswith(("asphalt", "concrete", "pav", "brick", "sett"))])
     shapely.prepare(paved)
+    squares = shapely.union_all([p for p, *_ in ground_plazas.load()], grid_size=0.001)
+    shapely.prepare(squares)
     P, kind = [], []
     for b, l in by.items():
         for g in shapely.get_parts(shapely.union_all(l, grid_size=0.001)):
             k = 0
-            if b in parks:
+            if b in parks and not (squares.intersects(g) and squares.intersection(g).area > 0.15 * g.area):
                 x, z = (v.ravel() for v in np.meshgrid(*(np.arange(g.bounds[a], g.bounds[a + 2] + 1.5, 1.5) for a in (0, 1))))
                 q = shapely.contains_xy(g, x, z)
                 k = 1
                 if q.sum() > 3 and not shapely.contains_xy(paved, x[q], z[q]).mean() > 0.4:
                     x, z = x[q], z[q]
-                    k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > 0.3).mean() > 0.5 else 1
+                    k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > (0.12 if b in hills else 0.3)).mean() > 0.5 else 1
             P.append(g)
             kind.append(k)
     return P, kind
@@ -136,6 +158,22 @@ def trail(p):
     """What the path at the points p is made of (see trails)."""
     tree, kind = _g["trails"]
     return kind[tree.nearest(shapely.points(p))]
+
+
+def paving(p):
+    """The same with the squares (ground_plazas.py): 100 + which one."""
+    k = trail(p)
+    a, b = _g["plazas"][0].query(shapely.points(p), predicate="intersects")
+    k[a] = 100 + b
+    return k
+
+
+def numbers(k):
+    """A path's two numbers for the shader."""
+    two, look = np.column_stack([k, np.zeros(len(k))]), _g["plazas"][1]
+    m = k >= 100
+    two[m] = look[k[m] - 100]
+    return two
 
 
 def under_houses():
@@ -423,7 +461,7 @@ def layer(i, j, F, levs, quad):
     used = np.zeros((ng, nw), bool)
     for q in np.unique(grp):
         used[q, T[grp == q].ravel()] = True
-    H, G, share = np.zeros((ng, nw)), np.zeros((ng, nw, 2)), np.zeros(nw)
+    H, G, share, dip = np.zeros((ng, nw)), np.zeros((ng, nw, 2)), np.zeros(nw), np.zeros(nw, bool)
     for q in np.unique(grp):
         u = np.nonzero(used[q])[0]
         if q >= 6:
@@ -442,7 +480,8 @@ def layer(i, j, F, levs, quad):
             s = used[q + PAVE, u] | used[q + LOT, u] | used[6:, u].any(0)
             H[q, u[s]] = height(W[u[s]], lev)
         elif k == PAVE:
-            H[q, u], G[q, u], share[u], _ = paved(W[u], lev, kerbs[lv])
+            H[q, u], G[q, u], share[u], c = paved(W[u], lev, kerbs[lv])
+            dip[u] |= c >= 0
         else:
             lev = levs[1] if lv == 0 and not deck else lev
             H[q, u], G[q, u] = height(W[u], lev) + CURB_H, gp.slope(_g["H"][lev], W[u])
@@ -452,6 +491,8 @@ def layer(i, j, F, levs, quad):
     # the paving stays as it is, lots give way; then the lower level gives way to the street
     for hi, lo, gap in ((LOT, PAVE, 0.10), (LOT, ROAD, 0.10), (3, 0, 0.12), (4, 1, 0.12), (5, 2, 0.12), (5, 4, 0.12), (5, 3, 0.12)):
         dy = CURB_H if lo % 3 == ROAD and hi % 3 == LOT else 0.0
+        if (hi, lo) == (LOT, PAVE):
+            gap = np.where(dip, CURB_H + 0.08, gap)       # a square or a lawn that reaches a kerb ramp goes down with it
         m = used[hi] & used[lo] & (np.abs(H[hi] - H[lo] - dy) < gap)
         H[hi, m], G[hi, m] = H[lo, m] + dy, G[lo, m]
     # turf stands above everything else, from its rim on
@@ -516,9 +557,11 @@ def layer(i, j, F, levs, quad):
         elif c == "path":
             mid = W[T].mean(1)
             kind = np.zeros(len(T), int)
-            kind[s] = trail(mid[s])
+            kind[s] = paving(mid[s])
             kind[(kind == 0) & shapely.contains_xy(_g["fw"], *mid.T)] = 1
-            emit(c, s, kind, lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+            emit(c, s, kind, lambda v, k: numbers(k))
+        elif c in ("ivy", "weeds"):
+            emit("yard", s, np.full(len(T), 3 if c == "ivy" else 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
         elif c == "parking":
             emit("path", s, np.ones(len(T), int), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
         elif c in ("lot", "grass") and (s & verge).any():
@@ -647,6 +690,8 @@ def steps(meshes, W, T, grp, cls, H, org):
     a, b, g, h = e[s, 0], e[s, 1], grp[t0[s]], grp[t1[s]]
     ya, yb, za, zb = H[g, a], H[g, b], H[h, a], H[h, b]
     m = (np.maximum(ya - za, yb - zb) > np.where((g >= 6) | (h >= 6), 0.003, 0.02)) & ((ya - za + yb - zb > 0) | (g >= 6) | (h >= 6))
+    if _g["portals"] is not None:                 # ground_wells.py builds the walls over tunnels
+        m &= (shapely.distance(shapely.points(W[a]), _g["portals"]) > 0.05) | (shapely.distance(shapely.points(W[b]), _g["portals"]) > 0.05)
     if m.any():
         a, b, za, zb = a[m], b[m], za[m], zb[m]
         ya, yb = np.maximum(ya[m], za), np.maximum(yb[m], zb)

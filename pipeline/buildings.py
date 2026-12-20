@@ -58,7 +58,9 @@ def canopy(recs):
     mu = np.load(WORK / "multi05.npy", mmap_mode="r").astype(np.float32)
     m1 = uniform_filter(mu, 5)[::2, ::2]
     deck = maximum_filter(np.isfinite(np.load(WORK / "deck.npy")).astype(np.uint8), 5) > 0
-    veg = (h > 1.8) & (h < 45) & (b == 0) & ~deck & (m1 > 18)
+    # gums on Mount Sutro reach 60 m; what is taller, and what stands below it, is a mast
+    mast = maximum_filter(((h > 66) & (b == 0)).astype(np.uint8), 9) + maximum_filter(((h > 120) & (b == 0)).astype(np.uint8), 81) > 0
+    veg = (h > 1.8) & (h < 66) & (b == 0) & ~deck & ~mast & (m1 > 18)
     veg = binary_opening(veg, np.ones((3, 3)))
     np.save(WORK / "canopy.npy", np.where(veg, h, 0).astype(np.float32))
     log(f"canopy covers {veg.mean():.1%}")
@@ -333,7 +335,7 @@ def main():
         n += len(r["parts"])
     log("walls ...")
     G.update(recs=recs, first=first, sur=E.Surroundings(recs, D.curb_lines()))
-    with ProcessPoolExecutor(20, get_context("fork")) as ex:
+    with ProcessPoolExecutor(S.PROCS, get_context("fork")) as ex:
         for k, (e, fr) in ex.map(_edges, range(len(recs)), chunksize=64):
             recs[k]["edges"] = e
     GR.settle(recs, log)

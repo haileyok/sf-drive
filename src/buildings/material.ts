@@ -61,7 +61,6 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly far!: FarArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
-  private skylineLeft = true;
   /** Brightness of lit windows. */
   glow = 1;
   private readonly t0 = performance.now();
@@ -74,7 +73,6 @@ export class FacadePlugin extends MaterialPluginBase {
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
     this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
     this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
-    void loadSkyline(scene).then((t) => (this.skyline = t), (e) => console.warn("no skyline map", e)).finally(() => (this.skylineLeft = false));
     this._enable(true);
   }
   /** Has the pictures come that the first look at a street can do without. `turn`: one at a time, each when this says so. */
@@ -85,7 +83,11 @@ export class FacadePlugin extends MaterialPluginBase {
   /** False while textures are still coming in. */
   get loaded(): boolean {
     if (this.walls) return this.walls.loaded;
-    return this.albedo.left + this.detail.left + this.rooms.left === 0 && !this.skylineLeft;
+    return this.albedo.left + this.detail.left + this.rooms.left === 0;
+  }
+  /** What stands opposite, for the panes to mirror: four megabytes, asked for once the first street is there. Until then they mirror the bare sky. */
+  async mirrors(scene: Scene, turn?: () => Promise<void>): Promise<void> {
+    this.skyline = await loadSkyline(scene, turn);
   }
   override getClassName() {
     return "SfFacadePlugin";
