@@ -31,10 +31,9 @@ def worker(argv):
     import itemkit
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for p in PACKS:
-        before = set(itemkit.KINDS)
         importlib.import_module("recipes_" + p)
-        for k in set(itemkit.KINDS) - before:
-            itemkit.KINDS[k]["pack"] = p
+    for d in itemkit.KINDS.values():        # one recipes file may import another
+        d["pack"] = d["fn"].__module__.removeprefix("recipes_")
     if argv[0] == "list":
         print("KINDS " + json.dumps({k: d["pack"] for k, d in itemkit.KINDS.items()}))
         return

@@ -10,6 +10,7 @@ import pickle
 import numpy as np
 import shapely
 
+import items_courts
 import items_ground
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
@@ -214,7 +215,7 @@ def sites(P, near, houses, walk):
         yard = free.buffer(.4)
         key = ("site", t["osm"])
         gate = False
-        fence = rnd("hl", *key)
+        fence = (0, 1, 3, 4, 5, 11)[int(rnd("hl", *key) * 11)] if rnd("hl", *key) < 6 / 11 else None      # painted in one colour, or bare plywood, each sheet another
         for ring in [q.exterior for q in shapely.get_parts(g) if q.geom_type == "Polygon"]:
             p = np.array(ring.coords)
             if not ring.is_ccw:
@@ -239,7 +240,7 @@ def sites(P, near, houses, walk):
                             S.put("site_sign", x - 1.6, .25, jitter=.03)
                             gate = True
                         continue
-                    S.put("hoarding", x, -.35, look=fence if rnd("hp", *key, i, j) < .8 else None, clear=False, jitter=.004,
+                    S.put("hoarding", x, -.35, look=((fence if fence is not None and rnd("hp", *key, i, j) < .9 else (6, 6, 10, 7, 8, 6, 2, 9)[int(rnd("hs", *key, i, j) * 8)]) + .5) / P.cat["hoarding"]["looks"], clear=False, jitter=.004,
                           y=float(on_ground([S.at(x + e, v) for e in (-1.15, 0, 1.15) for v in (-.35, -.1, .15)]).min()) - .01)
         # inside: the big things first
         room = free.buffer(-2.2)
@@ -664,6 +665,11 @@ def run(P, near, fronts, polys, backs, rooms):
                     best = (d, a + u * s, np.array([out[1], -out[0]]), out, 2 * min(s, L - s))
         return best and best[1:]
     done["alleys"] = alleys(P, near, wall)
+    done["courts"] = items_courts.courts(P, near)
+    done["art"] = items_courts.art(P, near)
+    done["petrol"] = items_courts.stations(P, near)
+    done["carts"] = items_courts.carts(P, near)
+    done["bays"] = items_courts.bays(P, near)
     done["lots"] = lots(P, near, houses)
     done["parks"] = parks(P, near, lambda p: on("grass", p), lambda p: on("water", p, 22))
 

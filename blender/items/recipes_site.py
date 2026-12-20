@@ -43,13 +43,14 @@ def pallet_boards(k):
 
 
 # ------------------------------------------------------------------ round the site
-@kind("hoarding", 6, SITE | {"construction": 9}, "site", scale=(1, 1), back=True, budget=6000)
+@kind("hoarding", 12, SITE | {"construction": 9}, "site", scale=(1, 1), back=True, budget=6000)
 def hoarding(k):
-    """a plywood wall round a site, 2.44 m long, tiles along x; the street is at -y"""
+    """a plywood wall round a site, 2.44 m long, tiles along x; the street is at -y. 6 to 10 are bare plywood like 2: 6 new, 7 sprayed on and painted over, 8 old with torn bills, 9 one bill many times, 10 only the
+    stencil; 11 painted grey, with tags"""
     H = 2.44
-    col, pr = k.each([("#2f4a3c", None), ("#dcd8cc", 0), (None, None), ("#26415f", 1), ("#dcd8cc", 2), ("#1f2224", None)])
+    col, pr = k.each([("#2f4a3c", None), ("#dcd8cc", 0), (None, None), ("#26415f", 1), ("#dcd8cc", 2), ("#1f2224", None), (None, None), (None, None), (None, None), (None, None), (None, None), ("#8d9092", None)])
     for i in range(2):
-        m = PLY.but(tint=PLY.tint * k.u(.85, 1.1)) if col is None else Mat("wood_paint", col, .7, wear=.4, dirt=.6, fade=.2, scale=1.6)
+        m = PLY.but(tint=PLY.tint * (k.u(.85, 1.1) if k.n != 8 else k.u(.55, .7))) if col is None else Mat("wood_paint", col, .7, wear=.4, dirt=.6, fade=.2, scale=1.6)
         k.box(((i - .5) * 1.22, 0, H / 2 + .006), (1.216, .018, H), m, .001, (3, 1, 6), grain=2)
         if col is None:
             k.decal("ink_stencil_0", ((i - .5) * 1.22 + k.u(-.2, .2), -.0095, k.u(1.7, 2.2)), (0, -1, 0), rot=k.pick([0, 90, 180]), tint="#3a4a6a")
@@ -69,6 +70,20 @@ def hoarding(k):
     if k.n in (0, 2, 5):
         for j in range(k.each([5, 0, 3, 0, 0, 7])):
             k.decal(f"poster_{(j * 2 + k.n) % 6}", (-.95 + j * .47 if k.n else -.9 + (j % 3) * .5, -.0098 - .0002 * j, 1.45 if k.n else (1.65, 1.02)[j // 3]), (0, -1, 0), rot=k.u(-3, 3), rough=.8, wear=.45, dirt=.4)
+    if k.n == 7:
+        k.decal("spray_2", (-.45, -.0096, 1.35), (0, -1, 0), w=1.3, h=.85, tint="#2a2c30"), k.box((.55, -.0098, 1.2), (.95, .0014, .75), Mat("paint", "#a9a294", .8, wear=.1, dirt=.4), .0004), k.decal("spray_4", (.62, -.0111, 1.22), (0, -1, 0), w=.8, h=.5, tint="#7a2f6a")
+    if k.n == 8:
+        for j in range(4):
+            k.decal(f"rip_{j % 3}", (-.85 + j * .55, -.0098 - .0002 * j, 1.35 + .25 * (j % 2)), (0, -1, 0), rot=k.u(-8, 8), rough=.85, wear=.5, dirt=.5)
+        k.decal("poster_3", (.15, -.0108, 1.62), (0, -1, 0), rot=2, rough=.8, wear=.7, dirt=.6)
+    if k.n == 9:
+        for j in range(8):
+            k.decal("poster_4", (-.90 + (j % 4) * .475, -.0098, .98 + (j // 4) * .625), (0, -1, 0), rot=k.u(-.8, .8), rough=.8, wear=.4, dirt=.35)
+    if k.n == 10:
+        with k.at(-.1, -.0092, 1.55, rx=90):
+            k.letters("POST NO BILLS", "ArchivoBlack", .11, .0006, Mat("paint", "#1d1f22", .8, wear=.5, dirt=.3), width=1.25)
+    if k.n == 11:
+        k.decal("spray_0", (-.4, -.0096, 1.2), (0, -1, 0), w=1.1, h=.75, tint="#1d1f22"), k.decal("spray_3", (.6, -.0096, 1.0), (0, -1, 0), w=.8, h=.6, tint="#c8ccd0")
     if k.n == 5:
         k.decal("spray_1", (.4, -.0099, .75), (0, -1, 0), w=1.2, h=.8, tint="#d9d4c8")
     if k.n == 2:
