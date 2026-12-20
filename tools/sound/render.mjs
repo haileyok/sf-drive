@@ -1,5 +1,5 @@
 // Renders the plays of scenes.ts to WAVs in a browser without a graphics card (Chromium, software rendering; opens no /dev/nvidia*).
-//   node tools/sound/render.mjs <folder with the packs> <out folder> [--jitless] [--hoots=<places>] [--data=<public/data, for the plays in the real city>] [play ...]
+//   node tools/sound/render.mjs <folder with the packs> <out folder> [--jitless] [--hoots=<places>] [--buses] [--data=<public/data, for the plays in the real city>] [play ...]
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -28,6 +28,7 @@ try {
   console.log("a million small steps of script take", await page.evaluate(() => { const t = performance.now(); let a = 0; for (let i = 0; i < 1e6; i++) a = (a * 31 + i) % 1000003; return `${(performance.now() - t).toFixed(1)} ms (${a}), WebAssembly ${typeof WebAssembly}`; }));
   const hoots = args.find((a) => a.startsWith("--hoots="))?.slice(8);
   if (hoots) { for (const w of ["lane", "line", "parked"]) for (const l of await page.evaluate(([w, n]) => window.hoots("packs/", w, n, 180), [w, +hoots])) console.log(l); }
+  else if (args.includes("--buses")) for (const l of await page.evaluate(() => window.buses("packs/", 300))) console.log(l);
   else for (const name of want.length ? want : await page.evaluate(() => window.plays)) {
     const t = Date.now(), { left, right, note } = await page.evaluate((n) => window.render(n, "packs/"), name), L = Buffer.from(left, "base64"), R = Buffer.from(right, "base64"), n = L.length / 4, w = Buffer.alloc(44 + n * 8);
     w.write("RIFF", 0); w.writeUInt32LE(36 + n * 8, 4); w.write("WAVEfmt ", 8); w.writeUInt32LE(16, 16); w.writeUInt16LE(3, 20); w.writeUInt16LE(2, 22); w.writeUInt32LE(48000, 24); w.writeUInt32LE(384000, 28); w.writeUInt16LE(8, 32); w.writeUInt16LE(32, 34); w.write("data", 36); w.writeUInt32LE(n * 8, 40);

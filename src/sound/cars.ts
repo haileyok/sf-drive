@@ -5,7 +5,7 @@ import type { Lights } from "./town";
 import { at, type Path } from "../world/traffic/network";
 
 /** what is asked of a car of the traffic (sim.ts) */
-export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number; /** its way, how far along, and what comes after */ path?: Path; s?: number; next?: Path | null; /** a bus at its stop: seconds it still stands there */ wait?: number }
+export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number; /** its way, how far along, and what comes after */ path?: Path; s?: number; next?: Path | null; /** a bus at its stop: seconds it still stands there, and how far it has drawn over to the kerb */ wait?: number; over?: number }
 /** somebody's coupe */
 export interface Own { x: number; z: number; heading: number; length: number; v: number }
 export interface Streets { sim: { readonly cars: readonly Moving[]; readonly walkers: readonly { x: number; z: number; vx: number; vz: number }[]; readonly player?: Own | null } | null; readonly bodies: readonly { group: string; length: number }[] }
@@ -25,6 +25,8 @@ const KINDS = {
 type Name = keyof typeof KINDS;
 
 const VOICES = 8, LOOK = 24, BUILDING = 8, SOUND = 343, NEAR = 3.5, HOME = 5 * db(6.5), LOOKS = 0.4, IN_LANE = 1.5;
+/** A bus at its stop is heard as far as this; its doors begin to close so many seconds before it goes; so many buses at a time. */
+const STOPS = 42, SHUT = 2.5, BUSES = 2, LEAVES = 2.6;
 /** revs a minute for each metre a second, gear by gear */
 const GEARS = [255, 158, 109, 81, 63];
 
@@ -32,6 +34,10 @@ const GEARS = [255, 158, 109, 81, 63];
 class Voice {
   car: Moving | null = null;
   far = 1e9;
+  /** a bus's doors: shut, open, closing; and until when its stop is heard */
+  doors: 0 | 1 | 2 = 0; until = 0;
+  /** it is about to go: the engine is there before the wheels turn */
+  private leaves = 0;
   private what: Kind = KINDS.car; private name: Name = "car";
   private readonly filter: BiquadFilterNode; private readonly all: GainNode; private readonly side: StereoPannerNode;
   private readonly loud: Knob; private readonly cut: Knob; private readonly pan: Knob;
@@ -49,7 +55,7 @@ class Voice {
   begin(car: Moving, name: Name, wet: boolean, chance: () => number): void {
     this.end();
     const c = this.desk.ctx, now = c.currentTime, k = KINDS[name];
-    this.car = car; this.what = k; this.name = name; this.hidden = 1; this.looked = 0; this.was = 0; this.rolled = car.v; this.stopped = 0; this.gear = 1;
+    this.car = car; this.what = k; this.name = name; this.hidden = 1; this.looked = 0; this.was = 0; this.rolled = car.v; this.stopped = 0; this.gear = 1; this.doors = car.wait ? 1 : 0; this.until = 0; this.leaves = 0;
     this.all.gain.cancelScheduledValues(now); this.all.gain.value = 0; this.loud.to(0, now);
     const add = (s: Sample) => { const share = c.createGain(), node = loop(c, s, share); share.gain.value = 0; share.connect(this.filter); node.start(now, s.from + chance() * (s.to - s.from)); this.loops.push({ node, share, gain: new Knob(share.gain, 0, 0.09), rate: new Knob(node.playbackRate, 1, 0.09) }); };
     add(this.bank.get(wet ? "tyre_wet" : "tyre_dry")); add(this.bank.get(car.id % 3 ? k.run : k.pull));
@@ -99,7 +105,8 @@ class Voice {
       rate = Math.max(800, GEARS[this.gear - 1] * v + (this.gear === 1 && pull > 0.3 ? 500 * (1 - Math.min(1, v / 6)) : 0)) / 2500;
       if (this.name === "bus" || this.name === "truck") rate = 0.62 + rate * 0.6;
     }
-    const goes = ease(v, 0.4, 2.2), id = (car.id * 0.618) % 1;
+    if (this.leaves > 0) this.leaves -= dt;
+    const goes = Math.max(ease(v, 0.4, 2.2), this.leaves > 0 ? 0.75 * Math.min(1, (LEAVES - this.leaves) / 0.9) : 0), id = (car.id * 0.618) % 1;
     L[1].gain.to(goes * k.engine * mix(0.42, 1, pull), now); L[1].rate.to(shift * rate * k.rate * (0.93 + 0.14 * id), now);
     if (k.idle) { L[2].gain.to((1 - goes) * k.still, now); L[2].rate.to(shift * k.rate * (0.9 + 0.2 * id), now); }
     // coming to a stop: a brake that sings now and then, the air of a bus
@@ -108,9 +115,32 @@ class Voice {
       this.stopped = 0;
       const heavy = this.name === "bus" || this.name === "trolley" || this.name === "truck", d = chance();
       if (d < (heavy ? 0.4 : this.name === "old" ? 0.25 : 0.05)) this.one("squeak_0", (heavy ? 0.16 : 0.09) * (0.6 + 0.8 * chance()), (heavy ? 0.7 : 1) * (0.9 + 0.25 * chance()));
-      if (heavy && d > 0.25) this.one(chance() < 0.5 ? "air_0" : "air_1", 0.13, 0.9 + 0.2 * chance());
+      if (heavy && d > 0.25 && !((car.over ?? 0) > 0.05)) this.one(chance() < 0.5 ? "air_0" : "air_1", 0.13, 0.9 + 0.2 * chance());
     }
     this.rolled = v;
+  }
+
+  /** A bus comes to its stop: the brake that holds it, its doors, a chime; before it goes on the doors again. `heard`: others may be too many already. */
+  halt(wait: number, now: number, heard: boolean, chance: () => number): string {
+    if (this.doors === 0 && wait > 0) {
+      this.doors = 1;
+      if (!heard) return "";
+      const own = 0.97 + 0.06 * chance();
+      this.until = now + 4.2; this.one("air_2", 0.15, own, 0.15); this.one("door_0", 0.2, own, 0.95); this.one("chime", 0.17, 1, 2.65);
+      return "a bus opens its doors";
+    }
+    if (this.doors === 1 && wait > 0 && wait < SHUT) {
+      this.doors = 2;
+      if (!heard) return "";
+      this.until = now + SHUT + 0.6; this.one("door_1", 0.2, 0.97 + 0.06 * chance());
+      return "a bus closes its doors";
+    }
+    if (this.doors && !wait) {
+      const sounds = this.doors === 2 && now < this.until + 0.5;
+      this.doors = 0; this.leaves = LEAVES;
+      if (sounds) { this.one("air_1", 0.09, 0.95 + 0.1 * chance()); return "a bus goes on"; }
+    }
+    return "";
   }
 }
 
@@ -144,7 +174,7 @@ export class Cars {
       const c = cars[(this.from = (this.from + 1) % cars.length)], dx = c.x - ear.x, dz = c.z - ear.z, far = Math.sqrt(dx * dx + dz * dz + ear.up * ear.up), big = c.length > 6.4 ? 0.7 : c.v < 0.5 ? 1.5 : 1;
       if (far * (c.length > 6.4 ? 1 : 1.25) > 78) continue;
       let worst: Voice | null = null, most = 0, mine = false;
-      for (const v of this.voices) { if (v.car === c) { mine = true; break; } const score = v.car ? v.far * (v.car.length > 6.4 ? 0.7 : v.car.v < 0.5 ? 1.5 : 1) : 1e8; if (score > most) { most = score; worst = v; } }
+      for (const v of this.voices) { if (v.car === c) { mine = true; break; } const score = v.car && v.until > this.clock ? 0 : v.car ? v.far * (v.car.length > 6.4 ? 0.7 : v.car.v < 0.5 ? 1.5 : 1) : 1e8; if (score > most) { most = score; worst = v; } }
       if (mine || !worst || far * big > most * 0.75) continue;
       worst.begin(c, this.kindOf(c, s), wet > 0.4, this.chance);
       worst.far = far;
@@ -158,6 +188,12 @@ export class Cars {
       const c = v.car;
       if (!c) continue;
       v.tick(dt, ear, wet, this.surface, this.chance, duck);
+      if (c.length > 10 && (c.wait || v.doors)) {
+        let busy = 0;
+        for (const o of this.voices) if (o !== v && o.car && o.until > this.clock) busy++;
+        const told = v.halt(c.wait ?? 0, this.clock, v.far < STOPS && busy < BUSES, this.chance);
+        if (told) this.last = told;
+      }
       // somebody stands in front of it and doesn't move on: after a while a tap on the horn, rarely
       if (c.v < 0.4 && v.far < 12 && !held && !c.wait) for (const w of s.sim!.walkers) {
         const dx = w.x - c.x, dz = w.z - c.z, on = dx * c.hx + dz * c.hz - c.length / 2;

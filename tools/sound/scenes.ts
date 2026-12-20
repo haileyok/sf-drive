@@ -97,6 +97,20 @@ async function left_there(x: number, z: number, hour: Hour, where: There, nth = 
   } });
 }
 
+/** At the pole where a bus is about to halt: somebody waits there, `off` metres to the right of the lane's middle and `back` metres behind the bus's nose. The `nth` bus that comes. */
+async function at_stop(x: number, z: number, hour: Hour, want: number, nth = 0, off = 4.6, back = 3): Promise<World> {
+  const c = await city(x, z, want), { sim } = c.traffic, p = { x: 0, z: 0, dx: 0, dz: 0 }, met = new Set<string>(), w = walk([[0, 0]], () => 2), step = w.step.bind(w);
+  let bus: (typeof sim.cars)[number] | undefined, nose = 0;
+  for (let i = 0; i < 60 * 600 && !bus; i++) {
+    c.step(1 / 60, { x, z });
+    if (i % 12 === 0) bus = sim.cars.find((q) => { const s = q.length > 9 && q.path.lane ? c.halts[q.path.lane.name]?.[q.halt] : undefined, key = `${q.id} ${q.path.lane?.name} ${q.halt}`; if (!s || q.wait || q.v < 4 || s - q.s - q.length / 2 > 60 || s - q.s - q.length / 2 < 35 || Math.hypot(q.x - x, q.z - z) > 260 || met.has(key)) return false; met.add(key); nose = s; return met.size > nth; });
+  }
+  if (!bus) throw new Error("no bus comes");
+  const lane = bus.path, name = lane.lane!.edge.name; at_(lane, nose - back, p);
+  const me = { x: p.x + p.dz * off, z: p.z - p.dx * off }, yaw = Math.atan2(-p.dz, p.dx);
+  return Object.assign(w, { env: sky(hour), heights: c.heights, traffic: c.traffic, signals: c.signals, player: null, told: () => `at a stop in ${name}`, step(t: number, dt: number) { step(t, dt); c.step(dt, me); const q = w.camera.position; q.x = me.x; q.z = me.z; q.y = c.heights.walkAt(q.x, q.z) + 1.7; w.camera.yaw = yaw; } });
+}
+
 interface Script { gas: [number, number][]; brake?: [number, number][]; steer?: [number, number][]; hand?: [number, number][]; on?: [number, number][]; view?: number; wet?: number; surface?: (x: number, z: number) => number; kerb?: (x: number, z: number) => number; solid?: (x: number, z: number) => boolean; speed?: number; place?: keyof typeof PLACES; hour?: Hour }
 
 function drive(s: Script): World {
@@ -179,6 +193,10 @@ export const PLAYS: Record<string, Play> = {
   left_lane: { secs: 90, make: () => left_there(-262, -338, { hours: 16 }, "lane", 1) },
   left_line: { secs: 90, make: () => left_there(-262, -338, { hours: 16 }, "line", 1) },
   left_parked: { secs: 90, make: () => left_there(-262, -338, { hours: 16 }, "parked", 1) },
+  // a bus halts right in front of somebody who waits for it; one with wires over the street; one across a wide street
+  bus: { secs: 48, make: () => at_stop(745, 1000, { hours: 16 }, 110, 0) },
+  bus_wires: { secs: 40, make: () => at_stop(-262, -338, { hours: 11 }, 110, 1) },
+  bus_far: { secs: 40, make: () => at_stop(-262, -338, { hours: 13 }, 110, 0, 19, 6) },
   // the same steps between towers, between houses, in a park: what the walls add
   room_towers: { secs: 14, make: () => outside("towers", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
   room_houses: { secs: 14, make: () => outside("houses", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
@@ -187,7 +205,7 @@ export const PLAYS: Record<string, Play> = {
   walk_wet: { secs: 14, make: () => walk([[0, 0], [0.5, 1.45], [7, 4.5], [13, 0]], () => 2, 0.9) },
 };
 
-declare global { interface Window { hoots: (dir: string, where: There, many: number, secs: number) => Promise<string[]>; render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[]; live: (name: string) => Promise<Sound> } }
+declare global { interface Window { hoots: (dir: string, where: There, many: number, secs: number) => Promise<string[]>; render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[]; live: (name: string) => Promise<Sound>; buses: (dir: string, secs: number) => Promise<string[]> } }
 
 const text = (x: Float32Array): string => { const b = new Uint8Array(x.buffer, x.byteOffset, x.byteLength); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 window.plays = Object.keys(PLAYS);
@@ -221,6 +239,29 @@ window.hoots = async (dir, where, many, secs) => {
     for (let t = 0; t < secs; t += dt) { c.go(dt); cars.scan(c.traffic, ear, 0); cars.tick(dt, c.traffic, ear, 0, 1); if (cars.last) { if (cars.last.includes("coupe")) told.push(`${t.toFixed(0)} s${c.red() ? " RED" : ""}`); cars.last = ""; } }
     out.push(`${where} ${k} (${c.lane.lane!.edge.name}${c.aside ? `, ${c.aside.toFixed(1)} m aside` : ""}): waited for ${Math.round((100 * c.n.behind) / c.n.all)}%, red ${Math.round((100 * c.n.red) / c.n.all)}%; ${told.join(", ") || "nobody hooted"}`);
   }
+  return out;
+};
+/** only the buses at their stops, without sound: what is heard of them at busy places in some minutes, and how many at a time */
+window.buses = async (dir, secs) => {
+  const ctx = new OfflineAudioContext(2, 48000, 48000), bank = new Bank(), out: string[] = [];
+  await bank.load(ctx, dir + PACKS.cars);
+  for (const [x0, z0] of [[700, 690], [-496, -1534]] as const) {
+    // the stop near there with most stops around it
+    const net = (await city(x0, z0, 1)), all = net.traffic.sim.net.lanes.filter((l) => net.halts[l.lane!.name] && l.lane!.busy > 1).flatMap((l) => net.halts[l.lane!.name].map((s) => { const p = { x: 0, z: 0, dx: 0, dz: 0 }; at_(l, s, p); return { name: l.lane!.edge.name, x: p.x + 4.5 * p.dz, z: p.z - 4.5 * p.dx }; })).filter((p) => Math.hypot(p.x - x0, p.z - z0) < 350);
+    const many = (p: { x: number; z: number }) => all.filter((q) => Math.hypot(q.x - p.x, q.z - p.z) < 42).length, { x, z, name } = all.sort((a, b) => many(b) - many(a))[0], c = await city(x, z, 130), cars = new Cars(new Desk(ctx), bank, (x, z) => c.heights.surfaceAt(x, z), () => 0, c.signals as never, dice(7)), voices = (cars as unknown as { voices: { car: Moving | null; until: number; far: number }[]; clock: number }), ear = { x, z, yaw: 0, up: 0, vx: 0, vz: 0 }, n: Record<string, number> = {}, dt = 1 / 18;
+    let most = 0, near = 0, stands = 0;
+    for (let t = 0; t < secs; t += dt) {
+      c.step(dt, ear); cars.scan(c.traffic, ear, 0); cars.tick(dt, c.traffic, ear, 0, 1);
+      if (cars.last) { n[cars.last] = (n[cars.last] ?? 0) + 1; cars.last = ""; }
+      most = Math.max(most, voices.voices.filter((v) => v.car && v.until > voices.clock).length); near = Math.max(near, c.traffic.sim.cars.filter((q) => q.wait && Math.hypot(q.x - x, q.z - z) < 42).length);
+      if (c.traffic.sim.cars.some((q) => q.wait && Math.hypot(q.x - x, q.z - z) < 42)) stands += dt;
+    }
+    out.push(`${name}, ${x.toFixed(0)} ${z.toFixed(0)}, ${many({ x, z })} stops: ${Object.entries(n).map(([k, v]) => `${v} x ${k}`).join(", ") || "nothing"}; a bus stands within 42 m for ${stands.toFixed(0)} of ${secs} s, ${near} at a time, ${most} heard at a time`);
+  }
+  // four buses that halt at the same moment, and one that already stands there when she comes
+  const four: Moving[] = [0, 1, 2, 3, 4].map((i) => ({ id: i, body: 2, x: 8 + i * 3, z: 4, hx: 0, hz: 1, v: 0, a: 0, length: 12.5, wait: i < 4 ? 0 : 20 })), cars = new Cars(new Desk(ctx), bank, () => 2, () => 0, null, dice(1)), ear = { x: 0, z: 0, yaw: 0, up: 0, vx: 0, vz: 0 }, told: string[] = [];
+  for (let t = 0; t < 30; t += 1 / 18) { for (const c of four) { if (c.id < 4 && t >= 2 && t < 2 + 1 / 18) c.wait = 9; c.wait = Math.max(0, c.wait! - 1 / 18); } cars.scan({ sim: { cars: four, walkers: [] }, bodies: [] }, ear, 0); const v = (cars as unknown as { voices: { car: Moving | null; doors: number }[] }).voices, was = v.map((q) => q.doors); cars.tick(1 / 18, { sim: { cars: four, walkers: [] }, bodies: [] }, ear, 0, 1); v.forEach((q, i) => { if (q.doors !== was[i]) told.push(`${t.toFixed(1)} s bus ${q.car!.id} ${was[i]}>${q.doors}${(q as unknown as { until: number }).until > t + 0.7 ? " heard" : ""}`); }); }
+  out.push(`five at once: ${told.join(", ")}`);
   return out;
 };
 /** a play in real time with everything the game has: first click, M, silence while hidden (live.mjs) */
