@@ -351,15 +351,20 @@ vans, 22 a plain coupe.
   group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
 
 The player's car (`cars/sport_body.py`, `cars/sport.py`, `cars/hero.py`) is seen from 5 m all the time, so it has parts that no other body has: rims cut from an outline with a turned face,
-drilled discs in front of a shield and a damper, round lamps with lenses in a dark dish, a light bar from side to side, a black panel round plate and pipes, and a full cabin with switches, vents, seams and belts.
+drilled discs in front of a shield and a damper, round lamps with a glass ball in a stepped, satin bowl and a frosted ring round it, a light bar from side to side, a black panel round plate and pipes, a full cabin with switches, vents, seams and belts, and doors that open.
 Its paint comes from `src/game/drive.ts`.
 
 - `helm: [x, y, z, tilt]` on `car.v11`: the middle of the steering wheel and how far it leans, in radians. The kinds `car.v11.steer` (origin = its middle, not tilted) and `car.v11.driver` lie in the `near` file only and are drawn with
   LOD0; the further forms have both in the body.
 - `traffic.guest`: `turn` is the angle of the steering wheel (clockwise as the driver sees it; `traffic.ts` sets it from `steer`), `driven = true` leaves the generic driver out, for a figure of one's own.
+- `doors: [[x, y, z], [x, y, z]]`: the hinges, left and right. `cars/doors.py` cuts the finished car along the gap of the door; `car.v11.door_l` and `car.v11.door_r` (origin = the hinge) lie in the `near` file only, the further
+  forms are shut. `traffic.guest.door = { left, right }` opens them, radians, 0 = shut, about 1.1 at most.
 - `build.py sport <out.npz> --look ... --drive` makes it, `export.py` packs it (`CAR_TEX` names another folder with textures), `bundle.py <folder> traffic` afterwards.
 
+The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the look's `seed`: tone, shirt with collar, band or hood, hair or cap. Their hair lies on the strands of the area `hair` of the car sheet (`tex.py`).
+
 `cyclist.v<n>` has the same format with two wheels.
+
 
 ## Cable cars
 
@@ -391,7 +396,7 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
 3. `python publish.py <private folder> <kind prefix> ...` copies the files first and merges the entries into the shared manifest last. It drops entries of that prefix which the private folder
    does not have: name whole prefixes, and save the manifest first.
 4. `python bundle.py <folder> [family ...] [--clean]` joins the far forms of a family into one file or two, so that the start asks for a handful of files (over the tunnel too many requests are
-   refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards. `--clean` deletes the files nothing names any more.
+   refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
 
 **Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
 drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
@@ -403,7 +408,7 @@ behind one leader mesh; the leader draws its members one after the other, each w
 new ones are only made when a kind outgrows its own.
 
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
-rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`). A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
+rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
 ## Wires (bonus)
 
