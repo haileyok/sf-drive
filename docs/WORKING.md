@@ -15,6 +15,8 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 
 ## Traps
 - Babylon keeps shader programs by their defines. Two versions of one plugin with different code need different defines, or both get the first one's program.
+- The scene may be drawn with fewer pixels than the finished picture: `view.share` of its width and height (`&share=0.65` to try it). A Mac starts at about 0.65. Whatever counts pixels of the scene takes `getRenderHeight(true) * view.share`; motion written for the averaging is in pixels of the finished picture. Textures and derivatives are corrected for it (`src/core/detail.ts`).
+- Turn a screen position into a texel with `ivec2(gl_FragCoord.xy)` and whole numbers. `vUV * size` came out with 16 bits on one card: every second column wrong beyond 1024.
 - Alpha of the picture is data (share of ambient light, motion). Blended materials leave it alone; see `src/core/movers.ts`.
 
 ## Rules
