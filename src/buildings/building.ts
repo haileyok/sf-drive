@@ -140,6 +140,22 @@ function plainWall(x: Ctx, w: Wall, bottom: number, extra: number, shape: RoofSh
   for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(us[i]), bottom, top(us[i + 1]));
 }
 
+/**
+ * The first metre of a wall behind the neighbour, from a corner that is not hidden. Fronts are straightened when they are drawn, so
+ * the neighbour's corner can stand up to 0.8 m further back than in the data: without this one looks through the house there.
+ */
+function hiddenEnds(x: Ctx, part: Part, walls: Wall[], i: number, bottom: number): void {
+  const w = walls[i], n = walls.length, len = wallLength(w), top = Math.min(w.lo, part.y1), d = Math.min(0.9, len);
+  if (len < 0.05 || top < bottom + 1) return;
+  const seen = (q: Wall) => q.lo < top - 1, a = seen(walls[(i + n - 1) % n]), b = seen(walls[(i + 1) % n]);
+  if (!a && !b) return;
+  const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
+  x.s.use(x.c.body);
+  if (a && b && len < 1.8) { x.s.front(F, 0, len, bottom, top, 0, 0.8, 1); return; }
+  if (a) x.s.front(F, 0, d, bottom, top, 0, 0.8, 1);
+  if (b) x.s.front(F, len - d, len, bottom, top, 0, 0.8, 1);
+}
+
 /** How far the wall rises above a flat roof: at the street, and on the other sides. */
 function parapets(b: Building, part: Part, r: (k: number) => number): [number, number] {
   const p = part.roof?.parapet ?? 0.5;
@@ -204,7 +220,8 @@ function buildPart(x: Ctx, part: Part): void {
   const [pf, ps] = shape.pitched ? [0, 0] : parapets(b, part, r);
   const done = lod < 2 ? buildFronts(x, part, walls, shape, STOREY[b.style]?.[2] ?? 0.7, pf) : null;
   const tower = b.style === "tower_glass" || b.style === "tower_stone" || b.style === "office_mid" || b.style === "civic";
-  for (const w of walls) {
+  for (const [i, w] of walls.entries()) {
+    if (lod < 2 && Number.isFinite(w.lo)) hiddenEnds(x, part, walls, i, up ? part.y0 : Math.min(part.y0, w.ga, w.gb) - 0.5);
     if (done?.has(w)) continue;
     const len = wallLength(w);
     if (len < 0.05 || w.lo >= part.y1) continue;

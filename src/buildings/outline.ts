@@ -135,6 +135,31 @@ const area = (w: { x0: number; z0: number }[]) => {
   return s / 2;
 };
 
+/**
+ * A wall that comes out from behind the neighbour is two walls in one line: a short open one and the hidden rest. When the front was
+ * moved past the short one, that is gone and the front meets the rest.
+ */
+function swallow(walls: Wall[]): Wall[] {
+  const out = walls.slice();
+  for (let i = 0; i < out.length && out.length > 4; i++) {
+    const n = out.length, p = out[(i - 1 + n) % n], s = out[i], q = out[(i + 1) % n], ls = wallLength(s);
+    if (ls > 2.2 || s.k === "street") continue;
+    const sx = (s.x1 - s.x0) / ls, sz = (s.z1 - s.z0) / ls;
+    const cross = (w: Wall) => ((w.x1 - w.x0) * sz - (w.z1 - w.z0) * sx) / (wallLength(w) || 1);
+    const next = Math.abs(cross(q)) < 0.03, prev = Math.abs(cross(p)) < 0.03;
+    if (next === prev) continue;
+    const o = next ? p : q, l = next ? q : p, c = cross(o), ll = wallLength(l);
+    if (Math.abs(c) < 0.4 || o.k !== "street") continue;
+    // where the front's line crosses, in metres from the start of the short wall
+    const fx = (o.x1 - o.x0) / wallLength(o), fz = (o.z1 - o.z0) / wallLength(o), u = ((o.x0 - s.x0) * fz - (o.z0 - s.z0) * fx) / (sx * fz - sz * fx);
+    if (next ? u < ls - 0.05 || u > ls + Math.min(2.6, ll - 0.1) : u > 0.05 || u < -Math.min(2.6, ll - 0.1)) continue;
+    const x = s.x0 + sx * u, z = s.z0 + sz * u;
+    p.x1 = q.x0 = x; p.z1 = q.z0 = z;
+    out.splice(i--, 1);
+  }
+  return out;
+}
+
 /** Closes the gaps between neighbouring walls: where their lines cross, or with a short extra wall. */
 function join(walls: Wall[]): Wall[] {
   const n = walls.length, out: Wall[] = [];
@@ -148,7 +173,19 @@ function join(walls: Wall[]): Wall[] {
     if (Math.abs(c) > 0.4) {
       const t = ((b.x0 - a.x0) * bz - (b.z0 - a.z0) * bx) / (ax * bz - az * bx);
       const x = a.x0 + ax * t, z = a.z0 + az * t;
-      if (Math.hypot(x - a.x1, z - a.z1) < 2.6 && Math.hypot(x - b.x0, z - b.z0) < 2.6 && t > 0.1 && (x - b.x1) * bx + (z - b.z1) * bz < 0) { a.x1 = b.x0 = x; a.z1 = b.z0 = z; continue; }
+      if (Math.hypot(x - a.x1, z - a.z1) < 2.6 && Math.hypot(x - b.x0, z - b.z0) < 2.6 && t > 0.1 && (x - b.x1) * bx + (z - b.z1) * bz < 0) {
+        // a front that was moved out stands clear of the neighbour that hides the wall behind it: that much of the wall is seen
+        const w = a.k === "street" && b.k !== "street" && b.lo > a.lo ? b : b.k === "street" && a.k !== "street" && a.lo > b.lo ? a : null;
+        const px = w === b ? b.x0 : a.x1, pz = w === b ? b.z0 : a.z1, out1 = w === b ? ((px - x) * bx + (pz - z) * bz) / lb : ((x - px) * ax + (z - pz) * az) / la;
+        if (w && out1 > 0.06) {
+          const open = { k: "side" as const, shop: false, d: 99, ga: w === b ? a.gb : b.ga, gb: w === b ? a.gb : b.ga, gp: [], lo: Math.min(a.lo, b.lo), bays: [] };
+          if (w === b) { a.x1 = x; a.z1 = z; } else { b.x0 = x; b.z0 = z; }
+          out.push(w === b ? { ...open, x0: x, z0: z, x1: px, z1: pz } : { ...open, x0: px, z0: pz, x1: x, z1: z });
+          continue;
+        }
+        a.x1 = b.x0 = x; a.z1 = b.z0 = z;
+        continue;
+      }
     }
     if (gap < 0.25) { a.x1 = b.x0; a.z1 = b.z0; continue; }
     out.push({ x0: a.x1, z0: a.z1, x1: b.x0, z1: b.z0, k: a.k === "street" ? b.k : a.k, shop: false, d: 99, ga: a.gb, gb: b.ga, gp: [], lo: Math.min(a.lo, b.lo), bays: [] });
@@ -182,7 +219,7 @@ export function outline(part: Part, wantBays: boolean): Wall[] {
     out.push(...front(R.slice(i, end + 1), wantBays));
     i = end + 1;
   }
-  const j = join(out);
+  const j = join(swallow(out));
   const a = area(j), b = area(raw());
   return a > b * 0.7 && a < b * 1.35 ? j : raw();
 }
@@ -215,6 +252,13 @@ export function simplify(walls: Wall[], tol: number): Wall[] {
     if (m > 0) { keep[m] = 1; rec(a, m); rec(m, b); }
   };
   rec(0, far); rec(far, n);
+  // where a wall comes out from behind the neighbour, or one looks through the house there
+  for (let i = 0; i < n; i++) {
+    const a = walls[i], b = walls[(i + 1) % n];
+    if (Math.abs(a.lo - b.lo) < 1 || a.lo === b.lo) continue;
+    const open = a.lo < b.lo ? a : b;
+    if (wallLength(open) > tol * 0.4) keep[(i + 1) % n] = 1;
+  }
   const ix = [...keep.keys()].filter((i) => keep[i]);
   if (ix.length < 3) return walls;
   return ix.map((i, k) => {
