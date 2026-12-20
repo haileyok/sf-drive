@@ -7,6 +7,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { inside, TILE } from "../core/extent";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { paintFor } from "../props-dev/carPaint";
 import { setupTree, wind } from "../props-dev/trees";
 import { track } from "../core/progress";
 import { casterLayers } from "../core/shadowCull";
@@ -30,7 +31,7 @@ const RANGE: [RegExp, number, number][] = [
 
 /** From here on all looks of a car or a pole share the form of the first: paint and place tell them apart, and every look less is a handful of draws less. */
 const SHARED = 70;
-const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole)/;
+const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
 
 interface Bucket {
   mesh: Mesh;
@@ -144,7 +145,7 @@ export class Props {
   private common(key: string): string {
     let c = this.plain.get(key);
     if (c === undefined) {
-      const own = this.manifest.kinds[key]?.lods.some((l) => l.slots.some((q) => q.startsWith("paint_"))); // a company's van keeps its colours
+      const e = this.manifest.kinds[key], own = e?.own || e?.lods.some((l) => l.slots.some((q) => q.startsWith("paint_"))); // a company's van keeps its colours, a covered car its cover
       c = SHARES.test(key) && !own ? key.replace(/(\.v\d+)\.v\d+$/, "$1.v0") : key;
       if (!(c in this.manifest.kinds)) c = key;
       this.plain.set(key, c);
@@ -268,7 +269,7 @@ export class Props {
             const key = this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
             const car = kind === "parked_car" || kind === "scooter";
-            const p = this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? n[6] : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
+            const p = this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out) : n[6]) : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
             if (kind === "street_blade") {
               p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
               const long = BladeText.length(p.text[0], p.text[2]);
