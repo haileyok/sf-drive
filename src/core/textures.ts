@@ -103,12 +103,15 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
  * A texture that is full already keeps its old pictures until all the new ones are there. `turn`: one layer at a time, each when this says so.
  */
 export async function fillArray(t: LayerTexture, size: number, rgb: string[], fill: Fill = {}, turn?: () => Promise<void>): Promise<void> {
-  const engine = t.getScene()!.getEngine() as unknown as Card, store = await build(engine, size, rgb, fill, turn), gl = engine._gl;
-  const tex = t.getInternalTexture()!, hold = tex._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
+  take(t, await build(t.getScene()!.getEngine() as unknown as Card, size, rgb, fill, turn), size, rgb.length);
+}
+/** Another texture of the card in place of what this one had. */
+export function take(t: LayerTexture, store: WebGLTexture, size: number, depth: number): void {
+  const engine = t.getScene()!.getEngine() as unknown as Card, gl = engine._gl, tex = t.getInternalTexture()!, hold = tex._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
   gl.deleteTexture(hold.underlyingResource);
   hold.set(store);
   tex.width = tex.height = tex.baseWidth = tex.baseHeight = size;
-  tex.depth = tex.baseDepth = rgb.length;
+  tex.depth = tex.baseDepth = depth;
   tex.generateMipMaps = true;
   tex._cachedAnisotropicFilteringLevel = tex._cachedWrapU = tex._cachedWrapV = null;
   engine.wipeCaches(true);
@@ -129,7 +132,7 @@ function tiling(scene: Scene, name: string): LayerTexture {
   return t;
 }
 /** A tiling texture array, once all its layers are there. */
-export async function loadArray(scene: Scene, name: string, size: number, rgb: string[], alpha?: string[], light = false): Promise<RawTexture2DArray> {
+export async function loadArray(scene: Scene, name: string, size: number, rgb: string[], alpha?: string[], light = false): Promise<LayerTexture> {
   const t = tiling(scene, name);
   await fillArray(t, size, rgb, { alpha, light });
   return t;
