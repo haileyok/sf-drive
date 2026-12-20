@@ -900,7 +900,7 @@ class Car(Model):
         neck, head = P0 + lean * .50 * k, P0 + lean * .50 * k + np.array([0, -.035, .15 * k])
         cap = lambda P, a, b, ra, rb: (lambda h: np.linalg.norm(P - a - h[..., None] * (b - a), axis=-1) - (ra + (rb - ra) * h))(np.clip(((P - a) @ (b - a)) / ((b - a) @ (b - a)), 0, 1))
         ell = lambda P, o, q: (np.linalg.norm((P - o) / q, axis=-1) - 1) * min(q)
-        e = np.array([0, np.sin(till), np.cos(till)])  # up in the plane of the steering wheel
+        e = rot(np.array([[0, 0, 1.]]), "x", np.degrees(till))[0]  # up in the plane of the steering wheel
         arms = []
         for sg in (1, -1):
             a = np.radians(r.uniform(5, 38))
@@ -914,26 +914,78 @@ class Car(Model):
             d = smin(d, cap(P, P0 + lean * .42 * k + [-.13 * k, 0, 0], P0 + lean * .42 * k + [.13 * k, 0, 0], .085 * k, .085 * k), .07)
             for sh, el, hand in arms:
                 d = smin(d, cap(P, sh, el, .056 * k, .046 * k), .04)
-                d = smin(d, cap(P, el, el + (hand - el) * .82, .045 * k, .034 * k), .02)
+                d = smin(d, cap(P, el, el + (hand - el) * .62, .045 * k, .036 * k), .02)
+                d = smax(d, (P - el) @ (hand - el) / np.linalg.norm(hand - el) - np.linalg.norm(hand - el) * .64, .004)  # the cuff
             for sg in (1, -1):
                 d = smin(d, cap(P, P0 + [sg * .09, -.02, -.02], P0 + [sg * .13, -.42, .05], .085, .062), .05)
             return d
 
+        at = lambda x, y, z: head + np.array([x, y, z]) * k
+        rad = lambda *q: np.array(q) * k
+
         def skin_(P):
-            d = smin(ell(P, head + np.array([0, .010, .012]) * k, np.array([.073, .094, .100]) * k), ell(P, head + np.array([0, -.032, -.052]) * k, np.array([.054, .058, .058]) * k), .05)
-            d = smin(d, cap(P, neck - lean * .03, head + np.array([0, .034, -.05]) * k, .052 * k, .046 * k), .022)
-            d = smin(d, ell(P, head + np.array([0, -.090, -.016]) * k, np.array([.015, .018, .024]) * k), .02)
-            for _, el, hand in arms:
-                d = np.minimum(d, ell(P, hand + [0, -.006, .004], np.array([.030, .040, .046])))
-            return d
+            M = P * [1, 1, 1]
+            M[..., 0] = head[0] + np.abs(P[..., 0] - head[0])  # a face is the same on both sides
+            d = smin(ell(P, at(0, .010, .012), rad(.073, .094, .100)), ell(P, at(0, -.030, -.050), rad(.052, .056, .056)), .05)
+            d = smin(d, cap(P, neck - lean * .03, at(0, .034, -.05), .052 * k, .046 * k), .022)
+            d = smin(d, ell(P, at(0, -.066, -.090), rad(.022, .020, .017)), .022)  # chin
+            d = smin(d, ell(M, at(.037, -.052, -.020), rad(.024, .026, .024)), .028)  # cheekbones
+            d = smin(d, ell(M, at(.027, -.070, .031), rad(.024, .012, .009)), .016)  # brows
+            d = smax(d, -ell(M, at(.031, -.098, .010), rad(.018, .017, .012)), .014)  # sockets
+            d = smin(d, ell(M, at(.031, -.0705, .010), rad(.0145, .0130, .0120)), .004)  # the eyes under their lids
+            d = smin(d, cap(P, at(0, -.082, .020), at(0, -.102, -.016), .0060 * k, .0095 * k), .012)  # nose
+            d = smin(d, ell(M, at(.0098, -.092, -.020), rad(.0075, .010, .0070)), .006)
+            d = smin(d, ell(P, at(0, -.0835, -.0465), rad(.021, .0100, .0060)), .005)  # lips
+            d = smin(d, ell(P, at(0, -.0820, -.0580), rad(.019, .0105, .0070)), .005)
+            ear = smax(ell(M, at(.077, .016, -.006), rad(.0085, .020, .031)), -ell(M, at(.087, .010, -.002), rad(.0075, .011, .017)), .004)
+            return smin(d, ear, .007)
+
+        def fist(el, hand):
+            """a hand round the rim: four fingers that go round it from outside, the thumb on its face, the back of the hand towards the arm"""
+            R = hand - W
+            R = R / np.linalg.norm(R)
+            N = np.cross(np.array([1., 0, 0]), e)
+            N = N if N[1] > 0 else -N  # towards the driver
+            T = np.cross(N, R)
+            T = T if T[2] > 0 else -T
+            back = el - hand
+            back = back / np.linalg.norm(back)
+            C = W + R * c.get("wheel_r", .178)
+            wrist = C + back * .098 + R * .016
+
+            def fn(P):
+                Q = P - C
+                t, x, y = Q @ T, Q @ R, Q @ N
+                phi = (np.arctan2(y, x) - np.radians(50)) % (2 * np.pi)  # 0 = the knuckles, falling = round the outside and the front
+                over = np.clip(2 * np.pi - phi, 0, np.radians(235))
+                phi = np.radians(50) - over
+                rr = .0265
+                px, py = rr * np.cos(phi), rr * np.sin(phi)
+                g, d = (x - px) ** 2 + (y - py) ** 2, 9.0
+                for i in range(4):
+                    d = smin(d, np.sqrt(g + (t - (i * .0185 - .030)) ** 2) - (.0100 - .0012 * (over / np.radians(235)) - .0008 * (i == 0)), .0025)
+                kn = C + R * rr * np.cos(np.radians(50)) + N * rr * np.sin(np.radians(50))
+                for q, a_, b_ in ((T * .026, .0125, .0150), (T * .009, .0130, .0155), (-T * .009, .0130, .0155), (-T * .026, .0118, .0150)):
+                    d = smin(d, cap(P, kn + q, kn + (wrist - kn) * .72 + q * .72, a_, b_), .010)
+                d = smin(d, cap(P, kn + (wrist - kn) * .6, wrist + back * .06, .0255, .0265), .022)
+                root = kn + (wrist - kn) * .55 + T * .026
+                mid = C + N * .030 + T * .044 - R * .004
+                d = smin(d, cap(P, root, mid, .0150, .0118), .012)  # thumb
+                return smin(d, cap(P, mid, C + N * .0265 + T * .066 - R * .012, .0112, .0092), .004)
+            return fn, C
         hair_ = r.integers(4)
 
         def hair(P):
-            o = head + np.array([0, .016, .014]) * k
-            d = ell(P, o, np.array([.086, .100, .114]) * k)
-            d = smax(d, -((P[..., 1] - o[1]) + .95 * np.clip(P[..., 2] - o[2] - .012, -.2, .2)), .02) if hair_ < 3 else smax(d, -(P[..., 2] - o[2] - .035), .01)
+            o = at(0, .016, .014)
+            Q = (P - o) / k
+            comb = .0016 * np.sin(Q[..., 0] * 260 + 5 * np.sin(Q[..., 1] * 34) + 3 * np.sin(Q[..., 2] * 41)) + .0022 * np.sin(Q[..., 0] * 95 + Q[..., 2] * 60 + 2 * np.sin(Q[..., 1] * 45))
+            d = ell(P, o, rad(.084, .100, .112)) - (comb * k if hair_ < 3 else 0)
+            front = .016 * k + (P[..., 1] - o[1]) + .95 * np.clip(P[..., 2] - o[2] - .012, -.2, .2) + (.012 * np.sin(Q[..., 0] * 70) * np.sin(Q[..., 0] * 23 + 1) if hair_ < 3 else 0)
+            d = smax(d, -front, .012) if hair_ < 3 else smax(d, -(P[..., 2] - o[2] - .035), .01)
+            if hair_ < 3:  # clear of the ears
+                d = smax(d, -ell(P, at(0, .012, -.014), rad(.2, .024, .036)), .006) if hair_ != 1 else d
             if hair_ == 1:  # long
-                d = smin(d, cap(P, o + [0, .03, -.02], o + [0, .055, -.20], .078 * k, .055 * k), .05)
+                d = smin(d, cap(P, o + [0, .03, -.02], o + [0, .055, -.20], .078 * k, .055 * k) - comb * k, .05)
             if hair_ == 3:  # a cap with its peak
                 d = np.minimum(d, rbox(rot(P, "x", 12, o + [0, -.09, .045]), o + [0, -.115, .045], (.066, .055, .006), .006))
             return smax(d, -(P[..., 2] - o[2] + (.30 if hair_ == 1 else .085)), .02)
@@ -953,7 +1005,7 @@ class Car(Model):
                 return a
             t = np.linspace(0, 2 * np.pi, 13)[:-1]
             lid = tone * .55
-            for x0, z0, a, b, tilt, col, up in ((.0300, .011, .0165, .0074, 0, lid, .0006), (.0300, .0100, .0130, .0046, 0, (.50, .47, .44), .0010), (.0295, .0104, .0056, .0050, 0, (.014, .011, .010), .0014),
+            for x0, z0, a, b, tilt, col, up in ((.0300, .0106, .0155, .0062, 0, lid, .0006), (.0300, .0098, .0125, .0038, 0, (.50, .47, .44), .0010), (.0295, .0102, .0050, .0040, 0, (.014, .011, .010), .0014),
                                                (.0310, .0290, .0190, .0038, -.10, dark * .7 + tone * .25, .0012), (0, -.0530, .0230, .0058, 0, tone * [.78, .42, .40], .0010), (0, -.0530, .0215, .0010, 0, tone * .25, .0016)):
                 for sg in (1, -1) if x0 else (1,):
                     x, z = a * np.cos(t), b * np.sin(t)
@@ -965,11 +1017,17 @@ class Car(Model):
                     if np.cross(V[F[0, 1]] - V[0], V[F[0, 2]] - V[0])[1] > 0:
                         F = F[:, ::-1]
                     self.sw("face", "white", V, F, np.tile([sg * x0 * 6, -1, .1], (13, 1)) / np.hypot(1, x0 * 6), col=np.tile(np.asarray(col) / .69, (13, 1)))
-        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .0090, .0011), (hair, dark, .012, .0022)):
-            v, f, n = iso(fn, lo, hi, h, e_, nw=.03)
+        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .0060, .0009), (hair, dark, .0070, .0014)):
+            q = hi if fn is cloth else at(.13, .15, .16), lo if fn is cloth else at(-.13, -.22, -.32 if fn is hair else -.20)
+            v, f, n = iso(fn, q[1], q[0], h, e_, nw=.03)
             if fn is skin_:
                 face()
             self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
+        for _, el, hand in arms:
+            fn, C = fist(el, hand)
+            q = np.minimum(C, C + (el - hand) * .5) - .07, np.maximum(C, C + (el - hand) * .5) + .07
+            v, f, n = iso(fn, *q, .0038, .0006, nw=.03)
+            self.sw("driver", "white", v, f, n, col=np.tile(tone / .69, (len(v), 1)))
 
     def far(self, level, mid=False):
         """level 1: about 8 k triangles, no edges or lamp insides; level 2: about 1 k, two materials.
