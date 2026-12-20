@@ -16,6 +16,8 @@ const smooth = (a: number, b: number, v: number) => {
  */
 /** how wet the streets get, evening after evening */
 const WET = [0.62, 0.35, 0.9, 0.5];
+/** how far the fog from the ocean comes in on the same evenings: 0.4 pours over Twin Peaks, 0.6 reaches the middle of the city, 0.8 covers it */
+const MARINE = [0.42, 0.3, 0.64, 0.38];
 
 export class Env {
   /** Solar time in hours, 0..24. */
@@ -37,9 +39,13 @@ export class Env {
   wetness = 0;
   /** The evenings bring damp air from the sea and some of them drizzle: the streets get wet after sunset and dry in the morning. Off when a wetness is asked for. */
   weather = true;
+  /** The fog comes and goes by itself. Off when some amount of it is asked for. */
+  tide = true;
   private evening = 0;
-  /** 0 clear .. 1 thick marine layer. */
+  /** Dust and salt in the air near the ground: 0 clear .. 1 thick. */
   fog = 0.15;
+  /** How far the bank of fog has come in from the ocean (fog.ts): 0 none, 0.4 over the hills in the west, 1 over the whole city and the bay. */
+  marine = 0.1;
   /** Baked street-light illuminance over the core (RGB, 1 m per pixel), or null until loaded. */
   lampMap: BaseTexture | null = null;
   /**
@@ -68,6 +74,10 @@ export class Env {
     if (this.weather) {
       const h = this.hours, before = h < 12, k = (this.evening + (before ? WET.length - 1 : 0)) % WET.length;
       this.wetness = WET[k] * (before ? 1 - smooth(6, 9.5, h) : smooth(18.2, 20.5, h));
+    }
+    if (this.tide) {
+      const h = this.hours, before = h < 12, k = (this.evening + (before ? MARINE.length - 1 : 0)) % MARINE.length;
+      this.marine = 0.1 + (MARINE[k] - 0.1) * (before ? 1 - smooth(7.5, 11, h) : smooth(15.8, 19.5, h));
     }
     const decl = -0.4093 * Math.cos((2 * Math.PI * (this.day + 10)) / 365);
     this.dirAt(this.hours, decl, this.sunDir);

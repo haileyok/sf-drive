@@ -231,6 +231,7 @@ async function start() {
     camera.fov = (n("fov", 55) * Math.PI) / 180;
     env.hours = n("t", env.hours);
     env.fog = n("fog", env.fog);
+    if (p.has("marine")) { env.tide = false; env.marine = n("marine", 0); }
     if (p.has("wet")) { env.weather = false; env.wetness = n("wet", 0); }
     env.paused = p.has("t") || p.has("pause");
     if (p.has("drive")) drives(true);

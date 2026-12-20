@@ -58,3 +58,10 @@ Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify 
 - `src/core/accents.ts` holds how bright everything that shines is, on one scale: 1 lux on the ground = 0.0031, 1 cd/m2 = 0.01. New lamps, signs and windows take their value from there; don't tune one by eye.
 - Evenings are damp (`env.wetness`, `?wet=0..1`). The ground writes its roughness into the picture's alpha (`packGround`, 1 to 1.75) and `APPLY` in `postShaders.ts` adds what the street mirrors. Alpha of the scene: below 0 trees in the wind, 0 to 1 share of ambient light, 1 to 1.75 ground, from 2 on the number of a moving thing.
 - Whatever moves as a whole needs a number from `movers.ts`, or it leaves a trail.
+
+## Fog from the ocean
+
+`src/core/fog.ts`: a field of density in the world, looked through by one ray per four pixels of the scene, after the scene is drawn and before the frames are averaged. `env.marine` says how far
+it has come in: 0 none, 0.4 over the hills in the west, 0.6 the middle of the city, 0.8 a closed deck. It comes and goes by itself with the hour (`MARINE`, another evening another amount);
+`?marine=0..1` sets it. It needs each pixel's distance (blue channel of the occlusion picture) and the share of ambient light in alpha: its shadow takes only what the sun gives. Costs 0.03 to
+0.15 ms on the card here, nothing while no fog is in the picture's reach. In shader text no semicolon may stand in a comment behind a `uniform`: Babylon ends the line there.
