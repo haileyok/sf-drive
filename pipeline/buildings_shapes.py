@@ -42,6 +42,34 @@ def _biggest(g):
     return max((q for q in shapely.get_parts(g) if q.geom_type == "Polygon"), key=lambda q: q.area, default=Polygon())
 
 
+def _areas(g):
+    """A valid version of g without the lines and points that make_valid can leave."""
+    if g.is_valid and g.geom_type in ("Polygon", "MultiPolygon"):
+        return g
+    return shapely.union_all([q for q in shapely.get_parts(shapely.get_parts(shapely.make_valid(g))) if q.geom_type == "Polygon"])
+
+
+def split_strips(g, w=0.2):
+    """Take strips narrower than 2w off a polygon. A strip's wall would lie in the wall of the neighbour it runs along, and both would flicker.
+
+    Returns (solid pieces, strips); sharp corners stay."""
+    if not g.is_valid:
+        g = _biggest(shapely.make_valid(g))
+    o = g.buffer(-w, join_style="mitre").buffer(w * 1.02, join_style="mitre")
+    s = [q for q in shapely.get_parts(shapely.difference(g, _areas(o), grid_size=0.001)) if q.geom_type == "Polygon" and q.length > 1.6 and 2 * q.area / q.length < 2 * w]
+    if not s:
+        return [g], []
+    r = shapely.make_valid(shapely.simplify(shapely.difference(g, _areas(shapely.union_all(s).buffer(0.002, join_style="mitre")), grid_size=0.01), 0.05))
+    r = [orient(q, 1) for q in shapely.get_parts(shapely.get_parts(r)) if q.geom_type == "Polygon" and q.area > 1.0]
+    return sorted(r, key=lambda q: -q.area), s
+
+
+def solid(g):
+    """The main piece of a polygon without its strips."""
+    r = split_strips(g)[0]
+    return r[0] if r else g
+
+
 def lidar_stats(polys):
     """Share of cells that stand above the ground, and the median height above it, for polygons in the lidar frame."""
     lab = rf.rasterize([(p.buffer(-0.5) if p.area > 25 else p, i + 1) for i, p in enumerate(polys) if not p.buffer(-0.5).is_empty or p.area <= 25],
@@ -231,7 +259,7 @@ def _outlines(ids):
     _close_gaps(out)
     res = []
     for k, (g, ok) in out.items():
-        g = _biggest(shapely.make_valid(shapely.remove_repeated_points(g, 0.05)))
+        g = solid(_biggest(shapely.make_valid(shapely.remove_repeated_points(g, 0.05))))
         if g.area > 4:
             res.append((k, orient(g, 1), ok))
     return res
@@ -274,7 +302,7 @@ def _apart(recs):
     dead = set()
     for a, b in zip(i[ov > 0.05], j[ov > 0.05]):
         s, w = (a, b) if recs[a]["poly"].area < recs[b]["poly"].area else (b, a)
-        g = _biggest(shapely.make_valid(recs[s]["poly"].difference(recs[w]["poly"])))
+        g = solid(_biggest(shapely.make_valid(recs[s]["poly"].difference(recs[w]["poly"]))))
         n += 1
         if g.area < 0.3 * recs[s]["poly"].area or g.area < 4:
             dead.add(int(s))
@@ -324,7 +352,7 @@ def road_conflicts(recs):
                 if thin:
                     h = _biggest(g.difference(shapely.union_all(thin).buffer(0.05, join_style="mitre")))
                     if h.area > 0.6 * g.area:
-                        r["poly"] = orient(_biggest(shapely.simplify(h, 0.05)), 1)
+                        r["poly"] = orient(solid(_biggest(shapely.simplify(h, 0.05))), 1)
                         n["trimmed"] += 1
                 deep = [c for c in q if not c.buffer(-1.25).is_empty]
                 if deep:
@@ -371,10 +399,34 @@ def _regions(outline, parts):
     return out
 
 
+def _hand_over(parts):
+    """Give strips of a part that run along another part to that one; drop those that run along nothing."""
+    out, loose = [], []
+    for p in parts:
+        r, s = split_strips(p["poly"])
+        out += [p | {"poly": q} for q in r]
+        loose += [(q, p.get("y0")) for q in s]
+    for s, y0 in loose:
+        w = s.buffer(0.03, join_style="mitre")
+        c = [w.intersection(_areas(p["poly"])).area if p.get("y0") == y0 else 0 for p in out]
+        if not c or max(c) < 0.03 * 0.4 * s.length / 2:
+            continue
+        i = int(np.argmax(c))
+        g = shapely.union_all([out[i]["poly"], s.buffer(0.015, join_style="mitre")], grid_size=0.01)
+        for j, p in enumerate(out):
+            if j != i:
+                g = shapely.difference(_areas(g), _areas(p["poly"]), grid_size=0.01)
+        g = _biggest(shapely.make_valid(shapely.simplify(g, 0.05)))
+        if g.area >= out[i]["poly"].area - 0.05 and not split_strips(g)[1]:
+            out[i] = out[i] | {"poly": orient(g, 1)}
+    return out
+
+
 def _parts(k):
     k, parts, err, ground = _parts_of(k)
     if parts and "span" in G["recs"][k]:
         parts = _lift(parts, G["recs"][k]["span"], ground)
+    parts = _hand_over(parts)
     for p in parts:
         # rounding must not break a ring
         p["poly"] = _biggest(shapely.make_valid(shapely.simplify(shapely.set_precision(p["poly"], 0.01), 0.04)))

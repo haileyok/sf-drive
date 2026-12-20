@@ -9,6 +9,25 @@ import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, typ
 import type { Part, Style } from "./types";
 
 export const CURB = 0.15;
+
+/** One opening at the foot of a street wall, for tools that ask where doors, stairs and garages ended up (dev/doors.ts). */
+export interface Opening {
+  kind: "stairs" | "path" | "garage";
+  F: Frame;
+  u0: number;
+  u1: number;
+  /** level of the door sill or garage floor */
+  y: number;
+  /** how far the steps reach out from the wall, and the level at their foot */
+  out: number;
+  foot: number;
+  /** lowest point of the sides of the steps */
+  bottom: number;
+  /** distance from the wall to the kerb */
+  kerb: number;
+}
+export const probe: { on: ((o: Opening) => void) | null } = { on: null };
+
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
@@ -285,10 +304,14 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       s.front(F, g.u0, g.u1, Math.min(f.gnd(g.u0), f.gnd(g.u1)) - 0.4, g.v0, 0, 0.8, 0.9);
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, g.u0, g.u1, -0.3, 0, g.v0, true, 0.7);
+      probe.on?.({ kind: "garage", F, u0: g.u0, u1: g.u1, y: g.v0, out: 0, foot: g.v0, bottom: g.v0, kerb: f.w.d });
       garageDoor(k, F, g.u0, g.u1, g.v0, g.v1, 0.28, g.kind, r(47) < 0.6 ? c.trimRgb : c.accentRgb, c.trim);
     }
   } else if (f.bottom < f0) { s.use(wall); s.front(F, 0, len, f.bottom, f0); }
-  for (const e of entries) entry(x, k, f, e, baseM, st);
+  for (const e of entries) {
+    probe.on?.({ kind: e.out > 0.1 || e.porch ? "stairs" : "path", F, u0: e.u0, u1: e.u1, y: e.y, out: e.out + (e.porch ? 1.05 : 0), foot: e.g, bottom: e.g - 1.2, kerb: f.w.d });
+    entry(x, k, f, e, baseM, st);
+  }
   // ---- storeys
   const first = Math.max(0, floors.findIndex((v) => v >= f.bottom - 0.3));
   const inEntry = entries.filter((e) => e.head > f0 + 0.5);
@@ -768,6 +791,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
     } else if (parking || (st === "warehouse" && !retail && r(f.key + i) < 0.4)) {
       const rw = Math.min(u1 - u0, 3.8), uc = (u0 + u1) / 2, v1 = Math.min(g + 3.3, topV);
       ops.push({ u0: uc - rw / 2, u1: uc + rw / 2, v0: g, v1, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
+      probe.on?.({ kind: "garage", F, u0: uc - rw / 2, u1: uc + rw / 2, y: g, out: 0, foot: g, bottom: g, kerb: f.w.d });
       garageDoor(k, F, uc - rw / 2, uc + rw / 2, g, v1, 0.35, 3, [120, 122, 120], c.trim);
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, uc - rw / 2, uc + rw / 2, -0.35, 0, g, true, 0.7);
@@ -793,6 +817,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
 function lobbyDoor(x: Ctx, k: Look, f: Front, u0: number, u1: number, g: number, hd: number): void {
   const { s, c, b, r } = x, { F } = f, D = 0.9, y = g + 0.02, fr = b.style === "tower_glass" || b.style === "office_mid" ? [150, 152, 152] : [104, 80, 48];
   const m: Mat = { layer: L.trim, r: fr[0], g: fr[1], b: fr[2], wear: 0.15 }, w = u1 - u0;
+  probe.on?.({ kind: "path", F, u0, u1, y, out: 0, foot: g, bottom: g, kerb: f.w.d });
   s.use(c.base);
   s.front(F, u0, u1, Math.min(f.gnd(u0), f.gnd(u1)) - 0.6, y, 0, 0.8);
   s.cross(F, u0, y - 0.6, hd, -D, 0, 1, 0.55, 0.9);
@@ -848,6 +873,7 @@ function church(x: Ctx, k: Look, f: Front, part: Part, shape: RoofShape): void {
 
 function portal(x: Ctx, k: Look, f: Front, uc: number, g: number): void {
   const { s, c } = x, { F } = f, D = 0.8;
+  probe.on?.({ kind: "path", F, u0: uc - 1.1, u1: uc + 1.1, y: g + 0.05, out: 0, foot: g, bottom: g, kerb: f.w.d });
   s.use(c.body);
   s.cross(F, uc - 1.1, g - 0.6, g + 3.5, -D, 0, 1, 0.5, 0.9); s.cross(F, uc + 1.1, g - 0.6, g + 3.5, -D, 0, -1, 0.5, 0.9);
   s.flat(F, uc - 1.1, uc + 1.1, -D, 0, g + 3.5, false, 0.5);

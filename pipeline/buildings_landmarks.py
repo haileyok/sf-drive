@@ -4,6 +4,7 @@ Writes public/data/landmarks.json: [{name, title, x, z, base, heading, width, de
   base      ground elevation at the lowest point of the walls;  ground_front  at the middle of the front
   heading   direction of the front (the model's +z), 0 = north, clockwise = Babylon rotation.y
   width     along the model's x, depth along its z;  outline and parts in model axes [x, z] with heights above base
+  shift     how far this block was moved from the lidar frame onto the lots: add it to a position measured in the lidar
   sections  [height above base, width, depth, area, centre x, centre z] of what still stands at that height
 """
 from __future__ import annotations
@@ -107,7 +108,7 @@ def measure(name, title, recs, ids, rough, front, extra=None):
         return [[round(float(v), 2) for v in p] for p in (np.asarray(ring.coords)[:-1] - c) @ A.T]
 
     r = {"name": name, "title": title, "x": round(float(c[0]), 2), "z": round(float(c[1]), 2), "base": round(base, 2),
-         "ground_front": round(float(H.sample(*f)), 2), "heading": round(float(head), 4), "width": round(float((hi - lo)[0]), 1),
+         "ground_front": round(float(H.sample(*f)), 2), "heading": round(float(head), 4), "shift": [round(v, 2) for v in shift], "width": round(float((hi - lo)[0]), 1),
          "depth": round(float((hi - lo)[1]), 1), "height": round(float(np.partition(h, -3)[-3]) - base, 1), "front": front,
          "sections": sections(x, z, h, base, A, c), "outline": loc(shapely.simplify(g, 0.1).exterior),
          "parts": [{"ring": loc(p["poly"].exterior), "top": round(float(p["ridge"] or p["y1"]) - base, 1), "eave": round(float(p["y1"]) - base, 1),

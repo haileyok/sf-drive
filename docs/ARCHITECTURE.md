@@ -22,9 +22,9 @@ Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` cove
 i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
 Tile geometry is stored in **tile-local** coordinates for x and z (subtract i*256, j*256); y stays absolute.
 
-Handy places (x, z): Corona Heights (-1995,-1464); Castro & Market (-1795,-1945); Alamo Square (-1590,-245);
-City Hall (-296,111); Van Ness & Market (-150,-315); Union Square (950,1035); Transamerica Pyramid
-(1330,1885); Salesforce Tower (1880,1240); Ferry Building (1955,1923).
+Handy places (x, z), measured: Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
+Painted Ladies (-1469,-234); City Hall (-282,108); Van Ness & Market (-281,-350); Union Square (745,1075); Fourth & Market (894,834);
+Transamerica Pyramid (1157,1884); Salesforce Tower (1677,1285); Ferry Building (1976,1924).
 
 ## Layout and ownership
 
@@ -112,9 +112,10 @@ the start and the end of the edge (sidewalks slope), `d`, the distance to the cu
 These heights are the ground surface without the 0.15 m curb: add `CURB_H` where a sidewalk touches the wall. `party` walls touch a neighbour and have no windows.
 `use` is one of: `house`, `flats`, `apartments`, `mixed` (homes over shops), `hotel`, `retail`, `office`, `industrial`, `parking`,
 `civic`, `school`, `hospital`, `church`, `shed`. `stories` counts the floors above the front sidewalk, with a garage or raised basement as one.
-An edge may have `lo`: the wall is hidden below that elevation by a neighbour or by a lower part of the same building, so start it there
-(and skip it when `lo >= y1`; a wall with `lo` has no ground floor). Parts of a building do not overlap: a tower on a podium is a part with a high `y1` next to (or inside a hole of) the
-podium part. `y0` is above the ground only for bridges and overhangs. `y1` is the top of a flat roof (the parapet rises above it) or the eaves.
+A missing `w` means about the height of `base`. An edge may have `lo`: the wall is hidden below that elevation by a neighbour or by a lower part of the same building, so start it there
+(and skip it when it is above the wall's top, written as `lo:999`; a wall with `lo` has no ground floor). Parts of a building do not overlap: a tower on a podium is a part with a high `y1` next to (or inside a hole of) the
+podium part. `y0` is above the ground only where a building spans a street or for canopies (OSM `building=roof`):
+such a part needs an underside. Holes have `holeEdges`, one list per hole. Fronts are flat: bays and cornices were taken off, the wall stands on the lot line. `y1` is the top of a flat roof (the parapet rises above it) or the eaves.
 `roof.ridge` is the elevation of the ridge (gable, hip), of the apex (pyramid, dome) or of the high side (shed). `roof.axis` is a heading in radians:
 the direction of the ridge line (gable, hip), or the direction in which the roof falls (shed). `roof.parapet` is the height of the parapet above `y1`.
 `year` 0 = unknown. `parts[0]` is the main body (the largest). `shops` lists the OSM names of the shops in the building: `[{n,k,x,z}]`, tile-local.

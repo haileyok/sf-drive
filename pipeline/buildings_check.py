@@ -18,9 +18,26 @@ from common import OUT, TILE, WORK, tiles
 from heightfield import H
 
 
+def doubled(P0, P1, y0, y1):
+    """Pairs of walls in one plane (3 cm), facing the same way and both drawn at the same height: they flicker. Returns indices and m2."""
+    d = P1 - P0
+    ln = np.hypot(*d.T)
+    d = d / np.maximum(ln, 1e-6)[:, None]
+    s = shapely.linestrings(np.stack([P0, P1], 1))
+    i, j = shapely.STRtree(s).query(s, predicate="dwithin", distance=0.03)
+    m = (i < j) & ((d[i] * d[j]).sum(1) > 0.995) & (np.minimum(y1[i], y1[j]) - np.maximum(y0[i], y0[j]) > 0.3)
+    i, j = i[m], j[m]
+    a, b = ((P0[j] - P0[i]) * d[i]).sum(1), ((P1[j] - P0[i]) * d[i]).sum(1)
+    run = np.minimum(ln[i], np.maximum(a, b)) - np.maximum(0, np.minimum(a, b))
+    q = P0[j] - P0[i]
+    m = (run > 0.5) & (np.abs(q[:, 0] * d[i][:, 1] - q[:, 1] * d[i][:, 0]) < 0.03)
+    return i[m], j[m], (run * (np.minimum(y1[i], y1[j]) - np.maximum(y0[i], y0[j])))[m]
+
+
 def main():
     bad = {k: [] for k in ("ring invalid", "ring clockwise", "edges != corners", "y1 <= y0", "ridge below eaves", "hole edges", "no parts", "not finite")}
     P, own, B, top, y0s = [], [], [], [], []
+    W = [[], [], [], [], []]
     size = gz = 0
     big = []
     for i, j in tiles():
@@ -47,6 +64,12 @@ def main():
                     bad["y1 <= y0"].append((b["id"], p["y0"], p["y1"]))
                 if "ridge" in p["roof"] and p["roof"]["ridge"] < p["y1"]:
                     bad["ridge below eaves"].append(b["id"])
+                for q, es in ((p["ring"], p["edges"]), *zip(p.get("holes", []), p.get("holeEdges", []))):
+                    q = np.array(q).reshape(-1, 2) + [i * TILE, j * TILE]
+                    lo = np.maximum([e.get("lo", -99) for e in es], p["y0"])
+                    v = lo < p["y1"] - 0.1
+                    for w, x in zip(W, (q[v], np.roll(q, -1, 0)[v], lo[v], np.full(v.sum(), p["y1"]), np.full(v.sum(), len(B)))):
+                        w.append(x)
                 P.append(shapely.affinity.translate(g, i * TILE, j * TILE))
                 own.append(len(B))
                 top.append(p["roof"].get("ridge", p["y1"]))
@@ -65,6 +88,11 @@ def main():
     print(f"overlaps over 1 m2: {((ov > 1) & same).sum()} inside a building ({ov[same].sum():.0f} m2 in all), {((ov > 1) & ~same).sum()} between buildings ({ov[~same].sum():.0f} m2)")
     for k in np.argsort(-ov * ~same)[:6]:
         print("   ", B[own[a[k]]]["id"], B[own[b[k]]]["id"], round(float(ov[k]), 1), [round(v) for v in P[a[k]].centroid.coords[0]])
+    W = [np.concatenate(w) for w in W]
+    i, j, x = doubled(*W[:4])
+    print(f"doubled walls (same plane, same side, both drawn): {len(i)} pairs of {len(W[0])} walls, {x.sum():.0f} m2, {(W[4][i] != W[4][j]).sum()} of them between buildings")
+    for k in np.argsort(-x)[:8]:
+        print("   ", B[W[4][i[k]]]["id"], B[W[4][j[k]]]["id"], round(float(x[k])), "m2 at", W[0][i[k]].round().tolist())
     road = D.road_pieces()
     if len(road):
         rt = shapely.STRtree(road)
