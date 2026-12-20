@@ -914,8 +914,8 @@ class Car(Model):
             d = smin(d, cap(P, P0 + lean * .42 * k + [-.13 * k, 0, 0], P0 + lean * .42 * k + [.13 * k, 0, 0], .085 * k, .085 * k), .07)
             for sh, el, hand in arms:
                 d = smin(d, cap(P, sh, el, .056 * k, .046 * k), .04)
-                d = smin(d, cap(P, el, el + (hand - el) * .62, .045 * k, .036 * k), .02)
-                d = smax(d, (P - el) @ (hand - el) / np.linalg.norm(hand - el) - np.linalg.norm(hand - el) * .64, .004)  # the cuff
+                U = hand - el
+                d = smin(d, smax(cap(P, el, el + U * .66, .046 * k, .040 * k), (P - el) @ U / np.linalg.norm(U) - np.linalg.norm(U) * .62, .004), .02)  # down to the cuff
             for sg in (1, -1):
                 d = smin(d, cap(P, P0 + [sg * .09, -.02, -.02], P0 + [sg * .13, -.42, .05], .085, .062), .05)
             return d
@@ -967,7 +967,8 @@ class Car(Model):
                 kn = C + R * rr * np.cos(np.radians(50)) + N * rr * np.sin(np.radians(50))
                 for q, a_, b_ in ((T * .026, .0125, .0150), (T * .009, .0130, .0155), (-T * .009, .0130, .0155), (-T * .026, .0118, .0150)):
                     d = smin(d, cap(P, kn + q, kn + (wrist - kn) * .72 + q * .72, a_, b_), .010)
-                d = smin(d, cap(P, kn + (wrist - kn) * .6, wrist + back * .06, .0255, .0265), .022)
+                d = smin(d, cap(P, kn + (wrist - kn) * .6, wrist + back * .05, .0255, .0265), .022)
+                d = smin(d, cap(P, wrist + back * .04, hand + (el - hand) * .52, .0262, .0300 * k), .012)  # up into the sleeve
                 root = kn + (wrist - kn) * .55 + T * .026
                 mid = C + N * .030 + T * .044 - R * .004
                 d = smin(d, cap(P, root, mid, .0150, .0118), .012)  # thumb
@@ -1025,7 +1026,7 @@ class Car(Model):
             self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
         for _, el, hand in arms:
             fn, C = fist(el, hand)
-            q = np.minimum(C, C + (el - hand) * .5) - .07, np.maximum(C, C + (el - hand) * .5) + .07
+            q = np.minimum(C, C + (el - hand) * .55) - .07, np.maximum(C, C + (el - hand) * .55) + .07
             v, f, n = iso(fn, *q, .0038, .0006, nw=.03)
             self.sw("driver", "white", v, f, n, col=np.tile(tone / .69, (len(v), 1)))
 
