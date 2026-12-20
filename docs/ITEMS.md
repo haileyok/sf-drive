@@ -31,7 +31,7 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   lies on another print on top of it).
 - `lib/<pack>.sfm`, one per recipes file, only for the tools, not published: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
-  Things that shine at night have a third one, `glow` (lamp glass, bulbs, lit faces): by day it is drawn exactly like `item`, at night its colour is
+  Things that shine at night have a third one in the files, `glow` (lamp glass, bulbs, lit faces): the game draws it with `item`, and at night its colour is
   added as light. Many looks have only one of them. Origin on the ground in the middle, +z front, winding as in the ground files.
   Attributes: `position` f32x3; `normal` i8n x4; `uv` f32x2 (metres on a surface; 0..1 on label sheets and on the layers `leaf`, `blade`, `rug`,
   whose `metres` is 1); `itint` u8n x4 (sRGB colour, a = ambient occlusion); `isurf` u8n x4 (layer, or 255 - n for label sheet n; metalness;
@@ -45,17 +45,26 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 - Kinds of the place `sidewalk_flat` lie in the paving: under 12 mm thick, painted ones are a single sheet 2.5 mm above it.
 
 ### Three forms
-| form | from the camera | a metre in pixels at 1440 lines | triangles |
+| form | in the game | a metre in pixels at 1440 lines | triangles |
 |---|---|---|---|
-| fine `l0` | 16 m parts within 14 m | more than 60 | by the recipe, 200 to 6000; plants of the front yards at most 1500, because they stand in hundreds (`budget=`) |
-| coarse `l1` | 64 m cells within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
-| far `l2` | cells to 95 m; beyond, to 330 m, only things over 0.95 m | 30 to 4 | 76 a metre, 28 to 280 |
+| fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 6000; plants of the front yards at most 1500, because they stand in hundreds (`budget=`) |
+| coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
+| far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280 |
 
-What would be under 3 pixels isn't drawn (`seen()` in `tile.worker.ts`; what lies flat counts for an eighth of its length). `itemkit._crush` makes `l1` and `l2` out of the
+What would be under 3 pixels isn't drawn (`seen()` in `itemBuild.ts`; what lies flat counts for an eighth of its length). `itemkit._crush` makes `l1` and `l2` out of the
 recipe: of the leaves a part goes and the others grow by what is lost, faces that nobody can see go, pieces that come in rows (louvres, pickets) get fewer and thicker,
 all small pieces of a kind go together, and what is still too heavy (crates of wire) melts. `build.py` prints a line `THIN` for plants that lose too many leaves. Look at the
 forms with `look.py close out.png kind:look:azimuth:form`.
 `items_place.py` lets no part of 16 m hold more than 250 000 triangles of fine models: plants go first, here and there.
+
+### How they get to the card
+`src/world/itemBuild.ts` runs in the worker and copies all things of one square into meshes that go to the card as they are, `src/world/items.ts` says which squares there are and what of them is drawn.
+- A square is built once and never again. Four sets of squares lie over each other (fine, coarse, small things far, large things far); they come and go by themselves. The indices of a mesh are sorted
+  by parts of 16 m, so where a fine part is there, that part of the coarse mesh is left out, and where a coarse square is there, the far ones are: only lists change, nothing is uploaded.
+- 20 bytes a vertex, short indices, at most 36 000 vertices a mesh (`STRIDE` says what lies where).
+- At most 1 MB a frame goes to the card, the rest waits for the next frames. Above 12 m/s no new fine squares are made.
+- Two materials, `item` and `item_cut`. What shines at night has a bit of its own in the vertex and is part of `item`, so nightfall needs no other shader and no other mesh.
+Measured on 20 December, 8 s of driving from the hero view: 21 MB for the items instead of 186 MB, 1.0 MB in the largest frame instead of 12.3 MB.
 
 ### Shading
 The Cycles pictures (`blender/items/look.py`) are made from the exported files with exactly this; the game has to match it.
@@ -99,7 +108,7 @@ On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fa
 fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
 **Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
 `hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m.
-**Kinds that hang from a ceiling**: `pendant_lamps`; its lowest point is at 0, so put it at ceiling height minus `size[1]`. `menu_board` and `cafe_shelf` have a
+**Kinds that hang from a ceiling**: `pendant_lamps` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
 ### Who puts what where
 - `pipeline/items_fixtures.py` (`src/buildings/dev/fixtures.ts`): walls and roofs, on the houses as they are drawn. Kinds that came later draw from random numbers of their own at the
