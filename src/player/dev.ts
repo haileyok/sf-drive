@@ -25,6 +25,7 @@ import { sunShadows } from "../core/sunShadow";
 import { Figure } from "./figure";
 import { Moves } from "./moves";
 import { LampShade } from "./lampShade";
+import { Seat } from "./seat";
 import { Hem, Tail } from "./strands";
 import { Walker, JOG, RUN, WALK } from "./walker";
 
@@ -106,6 +107,7 @@ const view = () => {
     for (const [s, k] of [["L", 1], ["R", -1]] as const) { z("uarm" + s, 9 * k); for (const f of ["index", "middle", "ring", "pinky"]) { z(f + "1" + s, 16 * k); z(f + "2" + s, 26 * k); } }
     r.grip(); r.solve();
   }
+  if (q.has("seat")) { const s = new Seat(her.rig); for (let i = 0; i < 60; i++) s.pose(num("seat", 0), 5, 1 / 60); her.hang(s.place(new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))); }
   if (q.has("go")) play(q.get("go")!);
   const on = q.has("go");
   ground.rotation.x = -Math.atan(slope());

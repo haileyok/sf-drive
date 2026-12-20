@@ -13,6 +13,19 @@ import texel as T
 Image.MAX_IMAGE_PIXELS = None
 
 
+def tidy(C):
+    """layers that lie under others give way, or they come through when she moves; what nobody sees goes"""
+    from scipy.spatial import cKDTree
+    v, n, part, f = C["v"].astype(float).copy(), C["n"].astype(float), C["part"].astype(int), C["f"]; st = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1)); c, p = v[f].mean(1), part[f[:, 0]]; keep = np.ones(len(f), bool)
+    sock = p == 50; shoe = v[(part == 40) | (part == 41)]; near = cKDTree(shoe[:, :2]).query_ball_point(c[sock][:, :2], .02); top = np.array([shoe[i, 2].max() if len(i) else -1 for i in near]); keep[sock] = (c[sock][:, 2] > top - .003) & (c[sock][:, 2] < .15); v[part == 50] -= n[part == 50] * .007
+    legs = (part == 0) | ((part == 20) & (C["kind"] == 1)); keep[(p == 0) & (v[f][:, :, 2].min(1) > .905)] = False; v[legs] -= n[legs] * (.015 * st(.790, .860, v[legs][:, 2]))[:, None]
+    tee = np.isin(part, (1, 11)); coat = part == 2; t = cKDTree(v[coat]); d, i = t.query(v[tee]); w = v[coat][i] - v[tee]; out = n[tee] * np.where(part[tee] == 11, -1, 1)[:, None]; cover = ((d < .07) & ((w * out).sum(1) > .2 * d)).astype(float); q = cKDTree(v[tee]).query(v[tee], 24)[1]
+    for _ in range(4): cover = cover[q].mean(1)
+    z = v[tee][:, 2]; v[tee] += out * (.010 * st(.905, .865, z) - .011 * st(.35, .8, cover) * st(.88, .93, z) * st(1.30, 1.22, z))[:, None]
+    f = f[keep]; used = np.unique(f); mp = np.full(len(v), -1); mp[used] = np.arange(len(used)); print("tidied: %d triangles gone, shirt under the jacket %d of %d corners" % ((~keep).sum(), (cover > .5).sum(), tee.sum()))
+    o = {k: a[used] for k, a in C.items() if len(a) == len(v)}; o["v"] = v[used]; o["f"] = mp[f]; return o
+
+
 def swing(C, names, J):
     """weights of the clothes: the hem hangs on bones of its own, the cuffs go halfway with the hand"""
     v, kind = C["v"], C["kind"]; W = np.hstack([C["W"], np.zeros((len(v), len(names) - C["W"].shape[1]))]); I = names.index; W /= W.sum(1, keepdims=True); trunk = [I(b) for b in ("hips", "spine1", "spine2", "chest", "thighL", "thighR")]
@@ -31,7 +44,7 @@ def main(name, to):
     for i, q in enumerate((0, 4, 8, 12)): names.append("tail%d" % (i + 1)); J.append(HA["mid"][q]); par.append(hd if i == 0 else len(names) - 2)
     for s in "LR": names.append("eye" + s); J.append(H["ec" + s]); par.append(hd)
     # what swings at the bottom of the jacket and the shirt: front left, front right, back
-    sp = names.index("spine2")
+    sp = names.index("hips")
     for b, at in (("hemL", (.105, -.085, 1.20)), ("hemR", (-.105, -.085, 1.20)), ("hemB", (0, .085, 1.20))): names.append(b); J.append(np.array(at)); par.append(sp)
     nb = len(names); J = np.array(J); meshes, blob = {}, []
 
@@ -53,9 +66,10 @@ def main(name, to):
     t = np.zeros(len(v)); up = v[:, 2]; hb = sk.get(v, (sk.arm["L"] + sk.arm["R"] < .3) & (sk.v[:, 2] > 1.25) & (sk.v[:, 2] < 1.66)); jaw = T.smooth(1.40, 1.47, up + .25 * np.clip(-(v[:, 1] + .02), 0, .06)); hb *= (1 - jaw)[:, None]; hb[:, hd] += jaw
     from skin import L68, hairline
     l = v[L68] * 1e3; behind = hairline((v * 1e3)[None], l)[0]; atlas = lambda u, x, y, w, h: np.stack([(u[..., 0] * w + x) / 3, (u[..., 1] * h + y) / 2], -1)
-    fc = np.concatenate([np.arange(0, 11144), np.arange(13226, 14034)]); tr, a, b = T.tri(F[fc]); q = behind[tr].min(1) < 26; z = v[tr].mean(1)[:, 2] > 1.335 + .30 * np.clip(v[tr].mean(1)[:, 1], 0, .06); tr, a, b = tr[q & z], a[q & z], b[q & z]; uv = U[fc][a, b]; tile = np.floor(uv.mean(1)[:, 0] + 1e-6); tile = np.where(fc[a[:, 0]] >= 13226, 0, tile); uv[..., 0] -= tile[:, None]; uv = np.clip(uv, 0, 1); uv = np.where((tile == 0)[:, None, None], atlas(uv, 0, 0, 2, 2), atlas(uv, 2, 1, 1, 1))
+    fc = np.concatenate([np.arange(0, 11144), np.arange(13226, 14034)]); tr, a, b = T.tri(F[fc]); q = np.ones(len(tr), bool); z = v[tr].mean(1)[:, 2] > 1.335 + .30 * np.clip(v[tr].mean(1)[:, 1], 0, .06); tr, a, b = tr[q & z], a[q & z], b[q & z]; uv = U[fc][a, b]; tile = np.floor(uv.mean(1)[:, 0] + 1e-6); tile = np.where(fc[a[:, 0]] >= 13226, 0, tile); uv[..., 0] -= tile[:, None]; uv = np.clip(uv, 0, 1); uv = np.where((tile == 0)[:, None, None], atlas(uv, 0, 0, 2, 2), atlas(uv, 2, 1, 1, 1))
     nh = T.normals(v, F[:14034]); key = np.c_[tr.ravel(), np.round(uv.reshape(-1, 2) * 8192)]; un, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); inv = inv.ravel(); idx = tr.ravel()[first]; vv, uu, nn, ff = v[idx], uv.reshape(-1, 2)[first], nh[idx], inv.reshape(-1, 3); th = np.load(f"{WORK}/{name}_thick.npz"); ao = np.r_[th["ao"], np.ones(max(0, len(v) - len(th["ao"])))][idx]
-    parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[ao, np.zeros(len(vv)), np.zeros(len(vv)), np.ones(len(vv))], hb[idx], ff, H["m_blink"][idx], H["m_smile"][idx]))
+    under = T.smooth(8, 22, behind[idx]) * (idx < 11144)                  # the scalp takes the colour of the hair: whatever shows between the locks
+    parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[ao, under, np.zeros(len(vv)), np.ones(len(vv))], hb[idx], ff, H["m_blink"][idx], H["m_smile"][idx]))
     bv, bn = B["v1"].astype(float), T.normals(B["v1"].astype(float), B["f1"]); bt, a, b = T.tri(B["f1"]); u = B["u1"][a, b]; tl = np.floor(u.mean(1)); hand = (tl[:, 0] == 2) & ((tl[:, 1] == 0) | (tl[:, 1] == 2)); wr = {s: names.index("hand" + s) for s in "LR"}; far = np.min([((bv - J[wr[s]]) @ norm(J[names.index("farm" + s)] - J[wr[s]])) + 9 * (bv[:, 0] * k_ < 0) for s, k_ in (("L", 1), ("R", -1))], 0); keep = hand & (far[bt].mean(1) < .050); bt, u = bt[keep], u[keep] - tl[keep][:, None]; uv = atlas(np.clip(u, 0, 1), 2, 0, 1, 1); key = np.c_[bt.ravel(), np.round(uv.reshape(-1, 2) * 8192)]; un, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True); idx = bt.ravel()[first]; ff = inv.ravel().reshape(-1, 3); vv, uu, nn = bv[idx], uv.reshape(-1, 2)[first], bn[idx]; parts.append((vv, nn, tangents(vv, nn, uu, ff), uu, np.c_[np.full(len(vv), .8), np.zeros((len(vv), 2)), np.ones(len(vv))], sk.W[idx].astype(float), ff, np.zeros_like(vv), np.zeros_like(vv)))
     at = 0; cat = [[] for _ in range(9)]
     for p in parts: [cat[i].append(x + (at if i == 6 else 0)) for i, x in enumerate(p)]; at += len(p[0])
@@ -75,7 +89,7 @@ def main(name, to):
     he = np.c_[h["occ"], h["root"], np.clip(h["tint"] / 5 + .5, .13, 1), h["fade"]]; Wb = np.zeros((len(b["v"]), nb)); Wb[:, hd] = 1; be = np.c_[np.full(len(b["v"]), .9), b["root"], np.full(len(b["v"]), .05), np.ones(len(b["v"]))]
     lv, ln, lu, y, lf = HA["l_v"].astype(float), HA["l_n"].astype(float), HA["l_uv"], HA["l_y"], HA["l_f"]; lt = norm(np.cross(ln, [1., 0, 0])); Wl = np.zeros((len(lv), nb)); Wl[:, hd] = 1; le = np.c_[np.full(len(lv), .7), y, np.zeros(len(lv)), np.ones(len(lv))]      # number 3 at 0: lash, at .05: brow
     z = [np.zeros((len(a), 3)) for a in (h["v"], b["v"])]; n1, n2 = len(h["v"]), len(h["v"]) + len(b["v"]); mesh("hair", np.vstack([h["v"], b["v"], lv]), np.vstack([h["n"], b["n"], ln]), np.vstack([h["t"], b["t"], lt]), np.vstack([h["uv"], b["uv"], lu]), np.vstack([he, be, le]), np.vstack([W, Wb, Wl]), np.vstack([h["f"], b["f"] + n1, lf + n2]), blink=np.vstack(z + [HA["l_blink"]]))
-    C = {q: C[q] for q in C.files}; C["W"] = swing(C, names, J)
+    C = tidy({q: C[q] for q in C.files}); C["W"] = swing(C, names, J)
     mesh("cloth", C["v"], C["n"], C["t"], C["uv"], np.c_[C["kind"] / 8, C["inside"], np.zeros(len(C["v"])), np.ones(len(C["v"]))], C["W"], C["f"])
     for m in meshes.values(): pass
     head = json.dumps(dict(bones=[dict(name=n, parent=int(p), at=place(j[None])[0].round(5).tolist()) for n, p, j in zip(names, par, J)], meshes=meshes, height=round(float((1.6413 + SOLE) * k), 3), hair=P["hair"]["color"], iris=P["iris"]), separators=(",", ":")).encode(); head += b" " * (-len(head) % 4); open(f"{to}/{name}.bin", "wb").write(np.uint32(len(head)).tobytes() + head + b"".join(blob)); print("%.1f MB, %d bones, %d triangles" % (sum(map(len, blob)) / 1e6, nb, sum(m["triangles"] for m in meshes.values())))

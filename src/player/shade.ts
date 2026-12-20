@@ -45,7 +45,8 @@ const READ: Record<Part, string> = {
     vec3 fig_n = texture2D(figN, vFigUv).rgb; vec3 fig_m = texture2D(figM, vFigUv).rgb;
     figAlb = figLin(texture2D(figC, vFigUv).rgb);
     figRough = clamp(fig_m.r, 0.2, 1.0); figAo = vFig.x * mix(0.55, 1.0, fig_n.b);
-    float fig_mm = max(fig_m.g * 40.0, 3.2), fig_wet = fig_m.b;`,
+    float fig_mm = max(fig_m.g * 40.0, 3.2), fig_wet = fig_m.b;
+    if (vFig.y > 0.01) { figAlb = mix(figAlb, figHair.rgb * 0.5, vFig.y); figRough = mix(figRough, 0.7, vFig.y); fig_mm = mix(fig_mm, 40.0, vFig.y); figAo *= mix(1.0, 0.8, vFig.y); }`,
   eyes: /* glsl */ `
     // the picture lies on a flat iris behind the clear dome: bend the look at the surface, go down to it
     vec2 fig_q = vFigUv - 0.5; float fig_r = length(fig_q);
@@ -83,7 +84,7 @@ const READ: Record<Part, string> = {
       fig_w = texture(figW, vec3(fig_p, fig_kind > 1.5 ? 1.0 : 0.0));
       figAlb *= mix(1.0, fig_w.b * 2.0, fig_kind > 1.5 ? 0.35 : 0.75);
     } else if (fig_kind > 3.5) { figMetal = 1.0; figRough = 0.42; }
-    else if (fig_kind > 2.5) figRough = 0.62;
+    else if (fig_kind > 2.5) { figRough = 0.62; figAo = max(figAo, 0.4); }
     if (vFig.y > 0.5) { figAlb *= 0.72; figAo *= 0.62; }`,
 };
 

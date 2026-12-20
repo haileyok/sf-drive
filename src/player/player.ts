@@ -25,6 +25,9 @@ export class Player {
   on = false;
   figure: Figure | null = null;
   walker: Walker | null = null;
+  /** where she is and how she moves, for the cars; null while she drives or isn't there */
+  person: { x: number; z: number; vx: number; vz: number } | null = null;
+  private readonly own = { x: 0, z: 0, vx: 0, vz: 0 };
   /** milliseconds of script for her in the last frame, averaged */
   cost = 0;
   private tail: Tail | null = null;
@@ -106,10 +109,10 @@ export class Player {
     const { figure, walker, drive, camera: c } = this;
     if (!figure || !walker) return;
     const t0 = performance.now(), guest = this.traffic.guest;
-    if (guest) (guest as { driven?: boolean }).driven = true;
+    if (guest) guest.driven = true;
     if (drive.on && guest) {
-      this.inCar = true; this.on = false;
-      this.seat!.pose((guest as { turn?: number }).turn ?? Math.max(-1.75, Math.min(1.75, guest.steer * 4)), drive.car.u, dt);
+      this.inCar = true; this.on = false; this.person = null;
+      this.seat!.pose(guest.turn ?? 0, drive.car.u, dt);
       figure.hang(this.seat!.place(guest.m));
       figure.looks.blink = 0;
       figure.finish(false);
@@ -137,6 +140,7 @@ export class Player {
         if (run) pace = this.ran > 2.2 ? RUN : JOG;
       }
       this.around(dt);
+      const o = (this.person = this.own); o.x = walker.x; o.z = walker.z; o.vx = Math.sin(walker.yaw) * walker.speed; o.vz = Math.cos(walker.yaw) * walker.speed;
       walker.look = this.on && far < 9 ? turned(c.yaw - walker.yaw) : NaN;
       walker.lookUp = c.pitch;
       walker.step(dt, wx, wz, pace);
