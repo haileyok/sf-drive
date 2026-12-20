@@ -21,7 +21,8 @@ vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at,
 #ifdef FAC_ROOM
 /** How far from the window the first thing is that the picture of a room shows at c (-1..1), and how thick it is, both 0..1 of the depth of the room. */
 vec2 roomFar(vec2 c, float at, float lod) {
-  vec2 v = textureLod(fRooms, vec3(c * 0.5 + 0.5, at), lod).gb;
+  // one texel, not the mean of four: between a lamp and the wall behind it there is nothing
+  int l = int(lod); ivec2 n = textureSize(fRooms, l).xy; vec2 v = texelFetch(fRooms, ivec3(clamp(ivec2((c * 0.5 + 0.5) * vec2(n)), ivec2(0), n - 1), int(at)), l).gb;
   return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - v.x * v.x, v.y * (0.5 / 6.0));
 }
 #endif
