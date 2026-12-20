@@ -10,13 +10,13 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** How much light falls out of the shops at 17, 18, ... 31 o'clock, 1 being the mean from 19 to 23 h that the lamp map holds (pipeline/nightlight.py). */
+const SHOPS = [2.29, 2.29, 1.81, 1.3, 0.93, 0.75, 0.34, 0.07, 0.07, 0.02, 0.01, 0.01, 0.01, 0.01, 0.4];
+
 /**
  * Time of day and weather, the one place where day and night are computed.
  * Materials read the fields; subscribe to `onChange` for per-frame updates.
  */
-/** How much light falls out of the shops at 17, 18, ... 31 o'clock, 1 being the mean from 19 to 23 h that the lamp map holds (pipeline/nightlight.py). */
-const SHOPS = [2.29, 2.29, 1.81, 1.3, 0.93, 0.75, 0.34, 0.07, 0.07, 0.02, 0.01, 0.01, 0.01, 0.01, 0.4];
-
 /** how wet the streets get, evening after evening */
 const WET = [0.62, 0.35, 0.9, 0.5];
 /** how far the fog from the ocean comes in on the same evenings: 0.4 pours over Twin Peaks, 0.6 reaches the middle of the city, 0.8 covers it */
