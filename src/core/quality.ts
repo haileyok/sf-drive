@@ -1,4 +1,5 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
+import { starts } from "./again";
 
 export interface Quality { tex: number; shadow: number; card: string; /** pixels per frame to start with, at most */ pixels: number }
 
@@ -6,7 +7,7 @@ export interface Quality { tex: number; shadow: number; card: string; /** pixels
 export function quality(engine: Engine, q: URLSearchParams): Quality {
   const gl = engine._gl, info = gl.getExtension("WEBGL_debug_renderer_info");
   const card = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
-  const big = /apple m\d+ (max|ultra)/i.test(card), light = !big && /intel|iris|apple|mali|adreno|vega \d|radeon\(tm\) graphics|radeon graphics|mobile/i.test(card);
+  const big = /apple m\d+ (max|ultra)/i.test(card), weak = starts() > 1, light = weak || !big && /intel|iris|apple|mali|adreno|vega \d|radeon\(tm\) graphics|radeon graphics|mobile/i.test(card);
   return { tex: Number(q.get("tex") ?? (light ? 1024 : 2048)), shadow: Number(q.get("shadow") ?? (light || big ? 2048 : 4096)), card, pixels: light ? 1.8e6 : big ? 2.6e6 : 3.7e6 };
 }
 

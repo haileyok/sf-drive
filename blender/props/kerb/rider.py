@@ -166,18 +166,18 @@ def rider(m, k):
                 d = smax(d, -smax(smax(e, np.abs(Q[..., 0] - (x0 + x1) / 2) - (x1 - x0) / 2, .010), .035 - Q[..., 2], .004), .005)
         return smax(d, -ell(Q, (-.008, 0, .002), (.112, .086, .086)), .004) * F
     lo, hi = np.minimum(H, S) - [.30, .42, .25], np.maximum(H, S) + [.62, .42, .28]
-    m.solid("top", None, top_, lo, hi, .0125, .0011, sw="rubber" if False else "white", col=white(k["top"]), nw=.02)
+    m.solid("top", None, top_, lo, hi, .0125, .0011, sw="cloth", col=white(k["top"]), nw=.02)
     L = np.array([x for l in p.legs for x in l[:3]])
-    m.solid("legs", None, legs_, L.min(0) - .14, L.max(0) + .14, .0125, .0011, sw="white", col=white(k["legs"]), nw=.02)
+    m.solid("legs", None, legs_, L.min(0) - .14, L.max(0) + .14, .0125, .0011, sw="cloth", col=white(k["legs"]), nw=.02)
     for i in (0, 1):
         fn, o = shoe(i)
-        m.solid("shoe", None, fn, o - [.17, .07, .08], o + [.17, .07, .16], .0075, .0008, sw="white", col=white(k["shoe"]), nw=.02)
+        m.solid("shoe", None, fn, o - [.17, .07, .08], o + [.17, .07, .16], .0075, .0008, sw="cloth", col=white(k["shoe"]), nw=.02)
         if m.lod == 0:
             t = p.legs[i][4]
             m.solid("sole", None, lambda P: smax(fn(P) - .003, (P - o)[..., 0] * np.sin(t) + (P - o)[..., 2] * np.cos(t) - .010, .002), o - [.18, .07, .09], o + [.18, .07, .09], .006, .0008, sw="white", col=(.75, .75, .72) if sum(k["shoe"]) < 1 else (.9, .9, .88), nw=.02)
     K = np.array([hd, p.neck, *p.hand])
-    m.solid("skin", None, skin_, K.min(0) - [.24, .10, .10], K.max(0) + [.16, .10, .17], .0075 if m.lod == 0 else .0085, .0007, sw="white", col=white(k["skin"]), nw=.03)
-    m.solid("hair", None, hair, hd - [.22, .12, .30], hd + [.14, .12, .16], .0065, .0007, sw="white", col=white(k["hair"]), nw=.02)
+    m.solid("skin", None, skin_, K.min(0) - [.24, .10, .10], K.max(0) + [.16, .10, .17], .0075 if m.lod == 0 else .0085, .0007, sw="skin", col=white(k["skin"]), nw=.03)
+    m.solid("hair", None, hair, hd - [.22, .12, .30], hd + [.14, .12, .16], .0065, .0007, sw="cloth", col=white(k["hair"]), nw=.02)
     if k["helmet"]:
         m.solid("helmet", None, lid, hd - [.17, .13, .05], hd + [.16, .13, .19], .0046, .0005, sw="white", col=white(k["helmet"]), nw=.03)
         if m.lod == 0:
@@ -188,7 +188,7 @@ def rider(m, k):
             m.solid("glasses", None, lambda P: smax(np.abs(ell((P - hd) / F, (-.004, 0, .004), (.112, .078, .110))) - .0016, smax(np.abs((P - hd)[..., 1] - s * .034) - .029, np.abs((P - hd)[..., 2] - .008) - .019, .012), .002), hd + [.03, min(0, s * .08), -.03], hd + [.13, max(0, s * .08), .05], .0045, .0004, sw="lens", nw=.02)
     if k.get("bag"):
         o = H + (S - H) * .56 + B * .235
-        m.solid("bag", None, lambda P: smax(smax(np.abs((P - o) @ D) - .225, np.abs(P[..., 1]) - .150, .06), np.abs((P - o) @ B) - .085 + .05 * np.clip((P - o) @ D, 0, .3), .05) + fold(P, .003), o - .36, o + .36, .012, .0011, sw="white", col=white(k["bag"]), nw=.02)
+        m.solid("bag", None, lambda P: smax(smax(np.abs((P - o) @ D) - .225, np.abs(P[..., 1]) - .150, .06), np.abs((P - o) @ B) - .085 + .05 * np.clip((P - o) @ D, 0, .3), .05) + fold(P, .003), o - .36, o + .36, .012, .0011, sw="cloth", col=white(k["bag"]), nw=.02)
         if m.lod < 2:
             for s in (-1, 1):
                 t = [o + D * .17 + A(0, s * .09, 0) - B * .05, S + A(0, s * .095 * u, 0) + B * .07, S + A(.03, s * .098 * u, .0) + D * .055, S - D * .12 + A(0, s * .10 * u, 0) - B * .115, H + D * .13 + A(0, s * .125 * u, 0) - B * .09, o - D * .16 + A(0, s * .11, 0) - B * .05]

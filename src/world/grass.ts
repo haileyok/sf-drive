@@ -39,9 +39,10 @@ const MOVE = /* glsl */ `
 #endif
   vec2 p = root.xz, uv = ${mapUv("p")};
   bool lot = gtuft.y > 0.5;
-  float kerb = (textureLod(gRoad, uv, 0.0).r * 255.0 - 128.0) * 0.05;
+  vec3 road = textureLod(gRoad, uv, 0.0).rgb; float kerb = (road.r * 255.0 - 128.0) * 0.05;
   float m = g_noise(p * 0.05) * 0.5 + g_noise(p * 0.33) * 0.5;
-  vec2 rule = lawnAt(p, lot, m, kerb); float lawn = rule.y, k = rule.x;
+  vec2 rule = lawnAt(p, lot, m, kerb), bare = lot ? vec2(0.0) : bareAt(vec2(kerb, road.b), false, g_noise(p * 0.13 + 0.61) * 0.40 + g_noise(p * 0.71 + 0.23) * 0.38 + g_noise(p * 2.9) * 0.22);
+  float lawn = rule.y * (1.0 - bare.x), k = rule.x * (1.0 - 0.62 * bare.y);
   float d = distance(vEyePosition.xz, p), tall = 0.72 + 0.5 * g_noise(p * 0.21 + 0.3) + (g_noise(p * 1.3) > 0.66 ? 0.35 : 0.0);
   tall *= (1.0 - smoothstep(${(FAR * 0.62).toFixed(1)}, ${FAR.toFixed(1)}, d)) * mix(0.55, 1.0, k);
   if (lawn < 0.5) tall = 0.0;

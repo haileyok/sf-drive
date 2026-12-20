@@ -8,7 +8,6 @@ import type { Heights } from "../core/heights";
 import { toMesh } from "../core/meshes";
 import { inPieces } from "../core/view";
 import type { MeshData } from "../core/sfm";
-import { casterLayers, casterLevel } from "../core/shadowCull";
 import { Blocks } from "./blocks";
 import { TilePool } from "./tilePool";
 
@@ -28,9 +27,6 @@ interface Tile {
   /** cracks, patches, lane tracks and tree beds */
   wear: Level;
   wires: Level;
-  lod: [Level, Level, Level];
-  /** which facade levels are there and which one the camera sees */
-  shown: string;
   /** what `refresh` last saw, as one number */
   seen: number;
 }
@@ -40,11 +36,10 @@ export interface WorldMaterials {
   water: Material;
   wear: Material;
   wires: Material | null;
-  facade: Material | null;
   rail: Material;
 }
 
-/** Keeps the tiles around the camera at the right level of detail. */
+/** Streets and ground: keeps the tiles around the camera at the right level of detail. The houses have their own class (buildings/houses.ts). */
 export class World {
   readonly tiles: Tile[] = [];
   readonly pool = new TilePool();
@@ -53,16 +48,13 @@ export class World {
   /** paint and wires */
   groundRadius = 620;
   wearRadius = 340;
-  lod0Radius = 230;
-  lod1Radius = 1100;
   private readonly hillMaterial: StandardMaterial;
-  /** the coarsest house fronts and the ground with the aerial photo, many tiles in one mesh */
-  private readonly farHouses: Blocks | null;
+  /** the ground with the aerial photo, many tiles in one mesh */
   private readonly farGround: Blocks;
   private camX = 0;
   private camZ = 0;
 
-  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
+  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, shadows: CascadedShadowGenerator | null) {
     this.hillMaterial = new StandardMaterial("hill casters", scene);
     this.hillMaterial.backFaceCulling = false;
     const within = (bi: number, bj: number) => {
@@ -70,17 +62,13 @@ export class World {
       for (let j = bj * 4; j < bj * 4 + 4; j++) for (let i = bi * 4; i < bi * 4 + 4; i++) if (inside(i, j)) n++;
       return n;
     };
-    this.farGround = new Blocks(scene, "far", mats.ground, TILE, within, null);
-    this.farHouses = mats.facade ? new Blocks(scene, "houses", mats.facade, TILE, within, shadows ? (m) => {
-      shadows.addShadowCaster(m);
-      casterLayers.set(m, [false, false, true, true]);
-    } : null) : null;
+    this.farGround = new Blocks(scene, "far", mats.ground, TILE, within);
     const none = (): Level => ({ meshes: [], state: "none" });
     for (let j = J0; j < J1; j++)
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
-          near: none(), mid: none(), marks: none(), wear: none(), wires: none(), lod: [none(), none(), none()], shown: "", seen: -1,
+          near: none(), mid: none(), marks: none(), wear: none(), wires: none(), seen: -1,
         };
         this.farGround.add(i, j, "ground", this.makeFar(t), true);
         this.tiles.push(t);
@@ -144,7 +132,7 @@ export class World {
     };
   }
 
-  private place(t: Tile, d: MeshData, material: Material | null, casts: boolean): Mesh {
+  private place(t: Tile, d: MeshData, material: Material | null): Mesh {
     const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
     m.position.set(t.i * TILE, 0, t.j * TILE);
     m.freezeWorldMatrix();
@@ -152,15 +140,11 @@ export class World {
     m.receiveShadows = true;
     m.setEnabled(false);
     inPieces(m, d.pieces);
-    if (casts) this.shadows?.addShadowCaster(m);
     return m;
   }
 
   private drop(l: Level): void {
-    for (const m of l.meshes) {
-      this.shadows?.removeShadowCaster(m);
-      m.dispose(false, false);
-    }
+    for (const m of l.meshes) m.dispose(false, false);
     l.meshes = [];
     l.state = "none";
   }
@@ -174,10 +158,6 @@ export class World {
     this.refresh(t);
   }
 
-  private wantLod(t: Tile): 0 | 1 | 2 {
-    return t.dist < this.lod0Radius ? 0 : t.dist < this.lod1Radius ? 1 : 2;
-  }
-
   update(x: number, y: number, z: number): void {
     this.camX = x;
     this.camZ = z;
@@ -188,7 +168,7 @@ export class World {
       const ground = (l: Level, name: string, r: number) =>
         this.load(t, l, async () => {
           const d = await this.pool.request({ type: "ground", url: `data/ground/${name}.sfm` }, () => (t.dist < r ? t.dist : Infinity));
-          return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground, false));
+          return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground));
         });
       const full = t.mid.state === "ready" && !t.mid.meshes.length ? this.groundRadius : this.nearRadius; // no coarse file yet: the fine one further out
       if (t.dist < full && t.near.state === "none") void ground(t.near, t.id, full);
@@ -199,13 +179,13 @@ export class World {
         if (t.marks.state === "none")
           void this.load(t, t.marks, async () => {
             const d = await this.pool.request({ type: "ground", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "ground" ? this.mats.ground : this.mats.rail, false));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "ground" ? this.mats.ground : this.mats.rail));
           });
         if (this.mats.wires && t.wires.state === "none")
           void this.load(t, t.wires, async () => {
             const d = await this.pool.request({ type: "sfm", url: `data/wires/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 60 : Infinity));
             return (d ?? []).map((m) => {
-              const mesh = this.place(t, m, this.mats.wires, false);
+              const mesh = this.place(t, m, this.mats.wires);
               mesh.receiveShadows = false;
               return mesh;
             });
@@ -213,7 +193,7 @@ export class World {
         if (t.wear.state === "none" && t.dist < this.wearRadius)
           void this.load(t, t.wear, async () => {
             const d = await this.pool.request({ type: "ground", url: `data/wear/${t.id}.sfm` }, () => (t.dist < this.wearRadius ? t.dist + 20 : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "wear" ? this.mats.wear : this.mats.ground, false));
+            return (d ?? []).map((m) => this.place(t, m, m.material === "wear" ? this.mats.wear : this.mats.ground));
           });
         if (t.wear.state === "ready" && t.dist > this.wearRadius + 120) this.drop(t.wear);
       } else if (t.dist > this.groundRadius + 200) {
@@ -221,35 +201,15 @@ export class World {
         if (t.wear.state === "ready") this.drop(t.wear);
         if (t.wires.state === "ready") this.drop(t.wires);
       }
-      if (this.mats.facade) {
-        const want = this.wantLod(t);
-        // the coarse level always stays, as the fallback while a finer one is being built
-        for (const l of want === 2 ? [2] : [2, want]) {
-          const lv = t.lod[l];
-          if (lv.state === "none")
-            void this.load(t, lv, async () => {
-              const pr = l === 2 ? () => t.dist + 300 : () => (this.wantLod(t) === l ? t.dist + 60 * (1 - l) : Infinity);
-              const d = await this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: l as 0 | 1 | 2 }, pr);
-              if (l === 2) {
-                for (const n of ["facade", "facade_glass"]) this.farHouses!.add(t.i, t.j, n, d?.find((m) => m.name === n) ?? null, true);
-                return [];
-              }
-              return (d ?? []).map((m) => this.place(t, m, this.mats.facade, true));
-            });
-        }
-        if (t.dist > this.lod0Radius + 120 && t.lod[0].state === "ready") this.drop(t.lod[0]);
-        if (t.dist > this.lod1Radius + 250 && t.lod[1].state === "ready") this.drop(t.lod[1]);
-      }
       this.refresh(t);
     }
     this.farGround.update();
-    this.farHouses?.update();
   }
 
   private refresh(t: Tile): void {
     // every tile asks in every frame: only a change is worth the rest
-    let seen = this.wantLod(t);
-    for (const l of [t.near, t.mid, t.marks, t.wear, t.wires, t.lod[0], t.lod[1], t.lod[2]]) seen = seen * 3 + (l.state === "ready" ? (l.meshes.length ? 2 : 1) : 0);
+    let seen = 0;
+    for (const l of [t.near, t.mid, t.marks, t.wear, t.wires]) seen = seen * 3 + (l.state === "ready" ? (l.meshes.length ? 2 : 1) : 0);
     if (seen === t.seen) return;
     t.seen = seen;
     const near = t.near.state === "ready" && t.near.meshes.length > 0, mid = t.mid.state === "ready" && t.mid.meshes.length > 0, any = near || mid;
@@ -259,31 +219,16 @@ export class World {
     for (const m of t.wear.meshes) m.setEnabled(near);
     for (const m of t.wires.meshes) m.setEnabled(any);
     this.farGround.show(t.i, t.j, "ground", !any);
-    const want = this.wantLod(t);
-    const show = ([want, 1, 2, 0] as const).find((l) => t.lod[l].state === "ready") ?? -1;
-    const state = `${show} ${t.lod.map((q) => (q.state === "ready" ? q.meshes.length : -1))}`;
-    if (state === t.shown) return;
-    t.shown = state;
-    // the camera sees one level; the shadow maps choose their own (shadowCull.ts), so the others stay alive but unseen
-    for (const n of ["facade", "facade_glass"]) this.farHouses?.show(t.i, t.j, n, show === 2);
-    const has = t.lod.map((q) => q.state === "ready");
-    t.lod.forEach((lv, level) => {
-      for (const m of lv.meshes) {
-        m.setEnabled(show !== -1);
-        m.layerMask = level === show ? 0x0fffffff : 0;
-        casterLevel.set(m, { level, has });
-      }
-    });
   }
 
-  /** True when the streets and houses next to the camera are there. */
+  /** True when the streets next to the camera are there. */
   get around(): boolean {
-    return this.tiles.every((t) => t.dist >= 110 || (t.near.state === "ready" && (!this.mats.facade || t.lod[this.wantLod(t)].state === "ready")));
+    return this.tiles.every((t) => t.dist >= 110 || t.near.state === "ready");
   }
 
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.farGround.settled && (this.farHouses?.settled ?? true) && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
+    return this.pool.pending === 0 && this.farGround.settled && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
       && this.tiles.every((t) => t.dist >= this.wearRadius || t.wear.state === "ready");
   }
 

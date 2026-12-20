@@ -46,12 +46,14 @@ KINDS, USED = {}, {}
 TAU = 2 * math.pi
 
 
-def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None):
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
-    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds"""
+    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds
+    plain: the recipe is a function of (look, form) and gives the finished arrays itself; fits: {look: kinds of shops (WORK/shops.json, second column) it says something true about}, looks not named
+    suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount)
+        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits)
         return fn
     return reg
 
@@ -1529,6 +1531,8 @@ def _crush(parts, want, small, rng, ground, wall, form):
 
 
 def build(name, n, lod, cache):
+    if KINDS[name]["plain"]:
+        return KINDS[name]["fn"](n, lod)
     k = Look(name, n, min(lod, 1), cache)
     d = KINDS[name]
     if d["mount"]:

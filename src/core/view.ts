@@ -287,18 +287,3 @@ export function splitPieces(d: MeshData, cell: number): MeshData {
   for (let c = 0; c < w * h; c++) if (size[c + 1] > size[c]) rows.push(size[c] * 3, (size[c + 1] - size[c]) * 3, ...box.subarray(c * 6, c * 6 + 6));
   return { ...d, index, pieces: new Float32Array(rows) };
 }
-
-/** The same for a list whose order must stay: runs of `run` triangles, each with its box. Good where things follow each other house by house. */
-export function runPieces(d: MeshData, run: number): MeshData {
-  const P = d.attributes.position.data as Float32Array, I = d.index, rows: number[] = [];
-  for (let s = 0; s < I.length; s += run * 3) {
-    const e = Math.min(I.length, s + run * 3), b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-    for (let i = s; i < e; i++) for (let k = 0; k < 3; k++) {
-      const v = P[I[i] * 3 + k];
-      if (v < b[k]) b[k] = v;
-      if (v > b[k + 3]) b[k + 3] = v;
-    }
-    rows.push(s, e - s, ...b);
-  }
-  return { ...d, pieces: new Float32Array(rows) };
-}

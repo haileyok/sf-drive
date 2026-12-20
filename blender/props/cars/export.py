@@ -8,7 +8,7 @@ from PIL import Image
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import glb
 import tex as sheet
-from looks import DRIVE, PLAIN, VARIANT
+from looks import DRIVE, PLAIN, VARIANT, WALK_IN
 
 TEX = Path.home() / "scratch-ref/sf-drive/work/props/cars/tex"
 SLOT = {"parts": "car_parts", "head_light": "head_light", "tail_light": "tail_light"}
@@ -85,6 +85,8 @@ if __name__ == "__main__":
         r = lambda *q: [round(float(x), 4) for x in q]
         e = glb.entry(f"{key}.far.glb", body, near=f"{key}.near.glb", wheels=[r(-x, z, mid - y) for x, y, z in info["hubs"]], radius=round(info["radius"], 4))
         e["min"][1], e["size"][1] = 0, e["max"][1]
+        if b in WALK_IN or b == "coupe":
+            e["share"] = .15 if b in WALK_IN else .35  # how often it drives by, unless traffic.ts says so itself
         glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb")}, None, materials(body), drop=(key + ".wheel",))
         print(key, b, [x["tris"] for x in e["lods"]], "wheel", [len(p["car_parts"][1]) for _, p in wheel], "wheels", e["wheels"], e["radius"], e["size"], f"far {size / 1e6:.2f} MB, near {size0 / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} and {gz0 / 1e6:.2f} MB", flush=True)
     for b in () if a.drive else a.bodies:
@@ -97,7 +99,7 @@ if __name__ == "__main__":
             l = [(f"{key}.v{i}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for k in (0, 1, 2)]
             size, gz = glb.write(a.out / f"{key}.v{i}.glb", l[:1])
             far += l[1:]
-            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") else {}))  # own: keeps its own form in the distance, where the others share one
+            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") or info["body"] != b else {}))  # own: keeps its own form in the distance, where the others share one
             print(f"{key}.v{i} {s.name}: {[x['tris'] for x in ents[f'{key}.v{i}']['lods']]} triangles, near {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB", flush=True)
         size, gz = glb.write(a.out / f"{key}.far.glb", far)
         print(f"{key}.far.glb: {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB")

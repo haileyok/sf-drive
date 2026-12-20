@@ -5,6 +5,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { toMesh } from "../core/meshes";
+import { texture } from "../core/net";
 import { parseSfm } from "../core/sfm";
 
 async function sfm(url: string) {
@@ -23,7 +24,7 @@ export async function loadBackdrop(scene: Scene, water: Material): Promise<Mesh[
   land.specularIntensity = 0.4;
   const [terrain, city] = await Promise.all([sfm("data/backdrop.sfm"), sfm("data/buildings_far.sfm")]);
   if (terrain.length) {
-    const t = new Texture("data/backdrop.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
+    const t = texture("data/backdrop.jpg", scene);
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
     t.anisotropicFilteringLevel = 8;
     land.albedoTexture = t;

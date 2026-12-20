@@ -247,15 +247,16 @@ class Car(Model):
         q = np.where(wall[:, None], q1, q2)
         TV, TF, TN, TQ = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
         TN /= np.linalg.norm(TN, axis=1, keepdims=True)
-        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01)
+        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01, tris=k.get("rim_tris", 2400))
         rimsw = k.get("rim_finish", "silverpaint")
         # barrel, seen between the spokes
         xo = w / 2 - .012
         bv, bf = lathe([(r0 + .002, xo - .002), (r0 - .004, xo), (r0 - .010, xo - .004), (r0 - .014, xo - .03), (r0 - .026, xo - .06), (r0 - .028, -xo + .02), (r0 - .006, -xo)], 28)
         o = w / 2 - .009
         lv_, lf_ = lathe([(r0 - .016, o - .040), (r0 - .0135, o - .016), (r0 - .012, o - .004), (r0 - .009, o), (r0 - .003, o - .001), (r0 + .001, o - .006)], 40)
-        dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (.134, .004), (.135, -.016), (.080, -.016)], 28)
-        cv, cf, cn = iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
+        rd = s.get("disc", .135)
+        dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (rd - .001, .004), (rd, -.016), (.080, -.016)], 28 if rd < .15 else 40)
+        cv, cf, cn = self.caliper() if hasattr(self, "caliper") else iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
         cap = lathe([(0, .0035), (.020, .003), (.028, .001), (.030, -.004)], 24)
         xc = w / 2 - .005 - .004 - .012 - parts.RIMS[k.get("rim", "split5")]["dish"]
         lug = [lathe([(0, .012), (.0065, .012), (.0085, .008), (.0085, -.004)], 6)]
@@ -309,7 +310,7 @@ class Car(Model):
                     F, N = F[:, ::-1], N
                 self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
                 if not self.drive:
-                    self.sw("caliper", "iron", put(cv, False) + C, cf, nor(cn, False))
+                    self.sw("caliper", s.get("caliper", ("iron",))[0], put(cv, False) + C, cf, nor(cn, False), col=s.get("caliper", (0, None))[1])
                 V, F, N = weld(*soft(move(cap[0], (xc + .003, 0, 0)), cap[1]))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
                     F, N = F[:, ::-1], -N
@@ -326,7 +327,8 @@ class Car(Model):
             self.wheel, self.out = self.out, body
             for x, y, z in self.hubs:  # the calipers stand still
                 m = np.array([1 if x > 0 else -1, 1, 1])
-                self.sw("caliper", "iron", cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m)
+                sw, col = s.get("caliper", ("iron", None))
+                self.sw("caliper", sw, cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m, col=col)
 
     # ---- lamps ----------------------------------------------------------------------------------------------------
     def layer(self, raw, view, poly, off, d, tag, sw=None, area=None, size=.1, mat=PARTS, err=.0006, r=.001, depth=.006, col=None, fine=0):
@@ -855,7 +857,7 @@ class Car(Model):
     def driver(self):
         """somebody at the wheel: seen through glass, mostly as a dark shape"""
         s, c, r = self.s, self.s["cabin"], np.random.default_rng(self.look.get("seed", 0) + 1)
-        P0 = np.array(self.seats[0], float) + [0, .10, .27]  # hips, on the left seat
+        P0 = np.array(self.seats[0], float) + [0, .10, c.get("hips", .27)]  # hips, on the left seat
         lean = np.array([0, np.sin(np.radians(15)), np.cos(np.radians(15))])
         W, till = np.array(c["wheel"], float), np.radians(c.get("tilt", 24))
         room = 0  # the head stays clear of the roof lining
@@ -888,10 +890,11 @@ class Car(Model):
             return d
 
         def skin_(P):
-            d = smin(ell(P, head, np.array([.076, .094, .112]) * k), cap(P, neck - lean * .03, head - [0, -.02, .05], .055 * k, .052 * k), .03)
+            d = smin(ell(P, head + np.array([0, .010, .012]) * k, np.array([.073, .094, .100]) * k), ell(P, head + np.array([0, -.032, -.052]) * k, np.array([.054, .058, .058]) * k), .05)
+            d = smin(d, cap(P, neck - lean * .03, head + np.array([0, .034, -.05]) * k, .052 * k, .046 * k), .022)
             d = smin(d, ell(P, head + np.array([0, -.090, -.016]) * k, np.array([.015, .018, .024]) * k), .02)
             for _, el, hand in arms:
-                d = np.minimum(d, ell(P, hand + [0, -.012, 0], np.array([.040, .048, .042])))
+                d = np.minimum(d, ell(P, hand + [0, -.006, .004], np.array([.030, .040, .046])))
             return d
         hair_ = r.integers(4)
 
@@ -905,12 +908,37 @@ class Car(Model):
                 d = np.minimum(d, rbox(rot(P, "x", 12, o + [0, -.09, .045]), o + [0, -.115, .045], (.066, .055, .006), .006))
             return smax(d, -(P[..., 2] - o[2] + (.30 if hair_ == 1 else .085)), .02)
         pick = lambda a: np.array(a[int(r.integers(len(a)))])
-        shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)])
+        shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)]) if not self.look.get("shirt") else np.array(self.look["shirt"])
         tone = pick([(.52, .33, .24), (.42, .25, .17), (.30, .17, .105), (.16, .085, .05), (.09, .048, .03), (.48, .30, .20)])
         dark = pick([(.012, .010, .009), (.03, .018, .011), (.10, .065, .035), (.16, .15, .14)]) if hair_ < 3 else pick([(.02, .025, .04), (.02, .02, .02), (.12, .02, .02)])
         lo, hi = P0 - [.36, .75, .22], P0 + [.36, .42, 1.0]
-        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .012, .0018), (hair, dark, .012, .0022)):
+        def face():
+            """eyes, brows and mouth, laid on the skin"""
+            def on(x, z):
+                a, b = np.full(len(x), head[1] - .16), np.full(len(x), head[1])
+                for _ in range(18):
+                    m = (a + b) / 2
+                    out = skin_(np.stack([x, m, z], 1)) > 0
+                    a, b = np.where(out, m, a), np.where(out, b, m)
+                return a
+            t = np.linspace(0, 2 * np.pi, 13)[:-1]
+            lid = tone * .55
+            for x0, z0, a, b, tilt, col, up in ((.0300, .011, .0165, .0074, 0, lid, .0006), (.0300, .0100, .0130, .0046, 0, (.50, .47, .44), .0010), (.0295, .0104, .0056, .0050, 0, (.014, .011, .010), .0014),
+                                               (.0310, .0290, .0190, .0038, -.10, dark * .7 + tone * .25, .0012), (0, -.0530, .0230, .0058, 0, tone * [.78, .42, .40], .0010), (0, -.0530, .0215, .0010, 0, tone * .25, .0016)):
+                for sg in (1, -1) if x0 else (1,):
+                    x, z = a * np.cos(t), b * np.sin(t)
+                    x, z = head[0] + sg * (x0 + x) * k, head[2] + (z0 + z + tilt * x) * k
+                    v = np.stack([x, on(x, z) - up, z], 1)
+                    c_ = v.mean(0)
+                    c_[1] = on(c_[:1], c_[2:])[0] - up
+                    V, F = np.concatenate([[c_], v]), np.array([[0, i, i % 12 + 1] for i in range(1, 13)])
+                    if np.cross(V[F[0, 1]] - V[0], V[F[0, 2]] - V[0])[1] > 0:
+                        F = F[:, ::-1]
+                    self.sw("face", "white", V, F, np.tile([sg * x0 * 6, -1, .1], (13, 1)) / np.hypot(1, x0 * 6), col=np.tile(np.asarray(col) / .69, (13, 1)))
+        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .0090, .0011), (hair, dark, .012, .0022)):
             v, f, n = iso(fn, lo, hi, h, e_, nw=.03)
+            if fn is skin_:
+                face()
             self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
 
     def far(self, level):
@@ -934,7 +962,9 @@ class Car(Model):
                         P_, W, view = Polygon(self.regs["lamp_r"]["poly"]), self.lens_white(), self.regs["lamp_r"]["view"]
                         red = P_.buffer(-.010).difference(W)
                         lens = [(red, "redlens", self.lamp["tail"], None)]
-                        if self.drive:
+                        if hasattr(self, "far_lens"):
+                            lens = self.far_lens(P_, red)
+                        elif self.drive:
                             core, bl = red.intersection(P_.buffer(-.028)), self.blinker(red.intersection(P_.buffer(-.028)))
                             lens = [(red.difference(core), "redlens", "tail", None), (core.difference(bl), "redlens", "brake", None), (bl, "redlens", "blink", None)]
                         for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
@@ -990,6 +1020,7 @@ class Car(Model):
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
         err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
+        err.update(s.get("keep", {}).get(level, {}))
         for tag, mat, v, f, n, uv, c in near:
             t0 = tag.split(".")[0]
             if t0 not in err:
@@ -1060,8 +1091,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
     a = ap.parse_args()
-    import bus, livery
-    kind = bus.Bus if a.body == "bus" else Car
+    import bus, livery, sport, step as walk_in
+    kind = {"bus": bus.Bus, "step": walk_in.Step, "sport": sport.Sport}.get(a.body, Car)
     c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)

@@ -16,9 +16,15 @@ import type { Building, TileJson } from "../types";
 
 interface Kind { min: number[]; max: number[]; looks: number; places: Record<string, number>; mount?: [number, number]; scale: [number, number];
   /** half the width of each look about its origin: things over shop doors come in many widths and have to fit */
-  half?: number[] }
+  half?: number[];
+  /** what a look says is true only of these kinds of shops; `own`: it bears a name, so there must be no other sign */
+  fits?: Record<string, { for: number[]; own?: number }>;
+  /** what is painted on walls: left, bottom, right, top of each look */
+  box?: [number, number, number, number][] }
 type Row = [string, number, number, number, number, number, number];
-const [dir, catPath, out, shard, shards] = process.argv.slice(2);
+const [dir, catPath, out, shard, shards, paintPath] = process.argv.slice(2);
+/** `grit`: x, z, radius, how much is painted there; `walls`: side walls one sees from an alley or a lot, with the ground at both ends (pipeline/items_fixtures.py) */
+const PAINT = (paintPath ? JSON.parse(readFileSync(paintPath, "utf8")) : { base: 0, grit: [], walls: {} }) as { base: number; grit: number[][]; walls: Record<string, number[][]> };
 const CAT = JSON.parse(readFileSync(catPath, "utf8")) as Record<string, Kind>;
 const CELL = 0.05, RCELL = 0.15, r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -50,14 +56,14 @@ class Face {
         if (w > h[k] && w <= hi) { h[k] = w; this.glass[k] = glass; }
       }
   }
-  /** Level of the surface under a rectangle if it is flat and bare there, else NaN. */
-  flat(u0: number, u1: number, v0: number, v1: number, tol: number): number {
+  /** Level of the surface under a rectangle if it is flat and bare there, else NaN. door: what `take` has closed is fine. */
+  flat(u0: number, u1: number, v0: number, v1: number, tol: number, door = false): number {
     const i0 = Math.floor((u0 - this.u0) / this.cell), i1 = Math.ceil((u1 - this.u0) / this.cell) - 1, j0 = Math.floor((v0 - this.v0) / this.cell), j1 = Math.ceil((v1 - this.v0) / this.cell) - 1;
     if (i0 < 0 || j0 < 0 || i1 >= this.nu || j1 >= this.nv) return NaN;
     let lo = 1e9, hi = -1e9;
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const k = j * this.nu + i, w = this.h[k];
-      if (this.glass[k] || w < this.lo) return NaN;
+      if ((this.glass[k] && !(door && this.glass[k] === 2)) || w < this.lo) return NaN;
       if (w < lo) lo = w; if (w > hi) hi = w;
       if (hi - lo > tol) return NaN;
     }
@@ -85,10 +91,15 @@ class Face {
   }
 }
 
+const BIG = ["mural_wide", "mural_tall", "mural_small"], TAGS = ["tag_marker", "tag_marker", "tag_marker", "tag_marker", "stencil", "buff_patch", "tag_spray", "buff_patch", "tag_spray", "tag_spray"];
+/** The looks of a thing that suit a shop. */
+const suits = (k: string, o: ShopSpot) => Array.from({ length: CAT[k].looks }, (_, i) => i).filter((i) => { const f = CAT[k].fits?.[i]; return !f || (f.for.includes(o.kind) && !(f.own && o.sign)); });
 const has = (k: string) => k in CAT, HOME = new Set(["flats", "apartments", "house"]), SHOP = new Set(["mixed", "retail"]);
 const count: Record<string, number> = {};
+/** kind, look, x, z: no work twice near itself */
+const painted: [string, number, number, number][] = [];
 
-function building(b: Building, rows: Row[]): void {
+function building(b: Building, rows: Row[], tile: string): void {
   const doors: Opening[] = [], shops: ShopSpot[] = [];
   probe.on = (o) => doors.push(o);
   shopProbe.on = (o) => shops.push(o);
@@ -96,7 +107,7 @@ function building(b: Building, rows: Row[]): void {
   buildBuilding(s, b, 0);
   probe.on = shopProbe.on = null;
   const mesh = s.finish();
-  let key = 5000;
+  let key = 5000, sides = 0;
   const r = () => rnd(b.seed, key++), home = HOME.has(b.use), shop = SHOP.has(b.use);
   const put = (k: string, F: Frame, u: number, y: number, w: number, look = r(), turn = 0): void => {
     const c = CAT[k];
@@ -112,6 +123,7 @@ function building(b: Building, rows: Row[]): void {
     const res = /^(victorian|edwardian|marina|midcentury|modern_res|apartment_old)$/.test(b.style);
     for (const w of outline(part, res)) {
       const len = wallLength(w);
+      if (w.k !== "street" && len > 3.4) side(w, len);
       if (w.k !== "street" || len < 2.4 || w.d > 16 || w.lo > -1e8 || !Number.isFinite(w.ga + w.gb)) continue;
       wall(w, len);
     }
@@ -139,12 +151,13 @@ function building(b: Building, rows: Row[]): void {
       return false;
     };
     // ---- round the doors
+    const gates: number[][] = [];
     for (const o of doors) {
       if (o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
       const p = [o.u0, o.u1].map((u) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return [x * F.tx + z * F.tz, x * F.nx + z * F.nz]; });
       const a = Math.min(p[0][0], p[1][0]), e = Math.max(p[0][0], p[1][0]);
       if (a < -0.3 || e > len + 0.3 || Math.abs(p[0][1]) > 1.4) continue;
-      if (o.kind === "garage") face.take(a, e, o.foot - 0.2, o.foot + 2.6);     // nothing on the door itself
+      if (o.kind === "garage") { face.take(a, e, o.foot - 0.2, o.foot + 2.6); gates.push([a, e, o.foot]); }     // nothing on the door itself
       else face.take(a, e, o.y - 0.1, o.y + 2.2);
       const beside = (k: string, chance: number, first = r() < 0.5 ? -1 : 1, up = mount(k), look?: number): number => {
         if (!has(k) || r() > chance) return 0;
@@ -172,19 +185,20 @@ function building(b: Building, rows: Row[]): void {
       const at = (u: number) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return x * F.tx + z * F.tz; };
       const a = Math.min(at(o.u0), at(o.u1)), e = Math.max(at(o.u0), at(o.u1)), out = (o.F.x(o.u0, 0) - F.ox) * F.nx + (o.F.z(o.u0, 0) - F.oz) * F.nz, wide = e - a;
       if (a < -0.3 || e > len + 0.3 || Math.abs(out) > 1.4 || wide < 1.4) continue;
-      const kinds = ["awning_slope", "awning_slope", "awning_slope", "awning_dome", "steel_canopy"].filter((k) => has(k) && CAT[k].half);
+      const kinds = ["awning_slope", "awning_slope", "awning_slope", "awning_dome", "steel_canopy"].filter((k) => has(k) && CAT[k].half && !(o.sign && k === "steel_canopy"));
       if (o.awning && kinds.length && o.head - o.ground > 2.95) {
         const k = kinds[Math.floor(r() * kinds.length)], n = Math.max(1, Math.ceil((wide - 0.35) / 4.02)), room = wide / n;
-        // the widest look that fits, now and then one a size smaller
-        const fits = CAT[k].half!.map((h, i) => [h * 2, i]).filter(([w]) => w < room + 0.12).sort((p, q) => q[0] - p[0]), q = fits[Math.min(fits.length - 1, r() < 0.3 ? 1 : 0)];
+        // one of the widest looks that fit, rather one that says what is sold
+        const ok = suits(k, o), fits = CAT[k].half!.map((h, i) => [h * 2, i]).filter(([w, i]) => w < room + 0.12 && ok.includes(i)), most = Math.max(...fits.map(([w]) => w)), near = fits.flatMap((f) => (f[0] <= most - 0.9 ? [] : CAT[k].fits?.[f[1]] ? [f, f, f] : [f])), q = near[Math.floor(r() * near.length)];
         if (q && q[0] > room * 0.45) for (let i = 0; i < n; i++) put(k, F, a + room * (i + 0.5), o.head + 0.02, out + 0.01, (q[1] + 0.5) / CAT[k].looks);
       }
       const hang = (k: string): boolean => {
-        if (!has(k)) return false;
+        const ok = has(k) ? suits(k, o) : [];
+        if (!ok.length) return false;
         for (let t = 0; t < 8; t++) {
           const u = (r() < 0.5 ? a - 0.35 * r() : e + 0.35 * r()), y = groundAt(w, Math.min(len, Math.max(0, u)), len) + mount(k), w0 = face.flat(u - 0.12, u + 0.12, y - 0.12, y + 0.12, 0.03);
           if (Number.isNaN(w0) || w0 > 0.35) continue;
-          put(k, F, u, y, w0); face.take(u - 0.15, u + 0.15, y - 0.6, y + 0.3);
+          put(k, F, u, y, w0, (ok[Math.floor(r() * ok.length)] + 0.5) / CAT[k].looks); face.take(u - 0.15, u + 0.15, y - 0.6, y + 0.3);
           return true;
         }
         return false;
@@ -192,9 +206,13 @@ function building(b: Building, rows: Row[]): void {
       if (r() < 0.36) { const t = r(); hang(t < 0.36 ? "blade_round" : t < 0.7 ? "blade_board" : t < 0.95 ? "blade_box" : "street_clock"); }
       else if (r() < 0.03) hang("green_cross");
       if (!o.sign && has("shop_letters") && r() < 0.6) {
-        for (let t = 0; t < 6; t++) { const u = (a + e) / 2 + (r() - 0.5) * 0.3; if (fix("shop_letters", u, groundAt(w, u, len) + mount("shop_letters"))) break; }
+        const ok = suits("shop_letters", o);
+        for (let t = 0; t < 6 && ok.length; t++) { const u = (a + e) / 2 + (r() - 0.5) * 0.3; if (fix("shop_letters", u, groundAt(w, u, len) + mount("shop_letters"), (ok[Math.floor(r() * ok.length)] + 0.5) / CAT.shop_letters.looks)) break; }
       }
-      if (r() < 0.05) any("neon_shape", 1, a - 0.8, e + 0.8);
+      if (has("neon_shape") && r() < 0.07) {
+        const ok = suits("neon_shape", o), look = (ok[Math.floor(r() * ok.length)] + 0.5) / CAT.neon_shape.looks, up = mount("neon_shape");
+        for (let t = 0; t < 9; t++) { const u = a - 0.8 + (e - a + 1.6) * r(); if (fix("neon_shape", u, groundAt(w, u, len) + up, look)) break; }
+      }
     }
     // ---- pipes, meters and what installers leave
     const edge = r() < 0.5 ? 0.13 : len - 0.13;
@@ -229,6 +247,80 @@ function building(b: Building, rows: Row[]): void {
         }
       }
     }
+    // ---- kinds that came later draw from numbers of their own, so that everything above stays where it is
+    const kept = key;
+    key = 100000 + kept * 40;
+    for (const o of shops) {
+      if (o.F.nx * F.nx + o.F.nz * F.nz < 0.97) continue;
+      const at = (u: number) => { const x = o.F.x(u, 0) - F.ox, z = o.F.z(u, 0) - F.oz; return x * F.tx + z * F.tz; };
+      const a = Math.max(0.1, Math.min(at(o.u0), at(o.u1)) - 0.8), e = Math.min(len - 0.1, Math.max(at(o.u0), at(o.u1)) + 0.8);
+      if (e - a < 1.6) continue;
+      any("open_sign", 0.3, a, e);
+      if (r() < 0.035) { const m = mount("barber_pole"); for (let t = 0; t < 9; t++) { const u = a + (e - a) * r(); if (fix("barber_pole", u, groundAt(w, u, len) + m)) break; } }
+    }
+    any("poster_layers", home ? 0.004 : shop ? 0.05 : 0.09);
+    if (home) { any("wind_chime", 0.02); any("trellis", 0.025); any("vine_fence", 0.02); }
+    // paint: tags on whatever is bare, bigger things on garage doors
+    const g = grit(w), P = painter(F, face);
+    if (r() < g * (home ? 0.1 : 0.7)) {
+      const m = 1 + Math.floor(((len / 7) * r() + r() * 1.6) * (home ? 0.4 : 1));
+      for (let t = 0; t < m; t++) P(TAGS[Math.floor(r() ** (home ? 1.6 : 1) * TAGS.length)], (u) => groundAt(w, u, len), 0.2, len - 0.2);
+    }
+    for (const o of gates) if (r() < g * (home ? 0.09 : 0.45)) P(["tag_spray", "throwup", "buff_patch", "tag_marker", "tag_spray", "stencil"][Math.floor(r() * 6)], () => o[2], o[0] + 0.15, o[1] - 0.15, true);
+    const many = g > 1.5 ? Math.ceil(len / 3) : home ? 0 : 1;               // alleys that are known for it are full of them
+    for (let t = 0; t < many; t++) if (r() < 0.03 + 0.12 * Math.min(1, g) + (g > 1.5 ? 0.6 : 0)) for (const k of r() < 0.5 ? BIG : [...BIG].reverse()) if (P(k, (u) => groundAt(w, u, len), 0.1, len - 0.1)) break;
+    key = kept;
+  }
+
+  /** How much is painted on walls here, 0..1. */
+  function grit(w: Wall): number {
+    const [i, j] = tile.split("_").map(Number), x = i * 256 + w.x0, z = j * 256 + w.z0;
+    let g = PAINT.base;
+    for (const [gx, gz, R, a] of PAINT.grit) { const t = Math.min(1, Math.max(0, 1.5 - Math.hypot(x - gx, z - gz) / R / 0.8)); g += (a - g) * t; }
+    return g;
+  }
+
+  /** Puts a work on bare wall between two places if there is room for the look that comes up, or for another one. */
+  function painter(F: Frame, face: Face) {
+    return (k: string, ground: (u: number) => number, a: number, e: number, door = false): boolean => {
+      const c = CAT[k];
+      if (!c?.box) return false;
+      for (let t = 0; t < 14; t++) {
+        const q = Math.floor(r() * c.looks), [x0, y0, x1, y1] = c.box[q], m = c.mount ?? [1, 1], room = e - a - (x1 - x0), up = m[0] + (m[1] - m[0]) * r();
+        if (room < 0) continue;
+        const X = F.x(e - room / 2, 0) + 256 * Number(tile.split("_")[0]), Z = F.z(e - room / 2, 0) + 256 * Number(tile.split("_")[1]), far = k.startsWith("mural") || k === "piece" ? 160 : 45;
+        if (t < 12 && painted.some((p) => p[0] === k && p[1] === q && Math.hypot(p[2] - X, p[3] - Z) < far)) continue;
+        const u = a + x1 + room * r(), foot = Math.max(ground(u - x1), ground(u - x0)), y = Math.max(ground(u) + up, foot + 0.06 - y0);
+        const at = face.flat(u - x1 - 0.03, u - x0 + 0.03, y + y0 - 0.02, y + y1 + 0.03, door ? 0.05 : 0.03, door);
+        if (Number.isNaN(at)) continue;
+        put(k, F, u, y, at, (q + 0.5) / c.looks);
+        painted.push([k, q, X, Z]);
+        face.take(u - x1 - 0.06, u - x0 + 0.06, y + y0 - 0.05, y + y1 + 0.05);
+        return true;
+      }
+      return false;
+    };
+  }
+
+  /** A bare wall beside an alley or a parking lot: murals, pieces, tags. */
+  function side(w: Wall, len: number): void {
+    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), mx = (w.x0 + w.x1) / 2, mz = (w.z0 + w.z1) / 2;
+    const s = PAINT.walls[tile]?.find(([x0, z0, x1, z1]) => { const l = Math.hypot(x1 - x0, z1 - z0), tx = (x1 - x0) / l, tz = (z1 - z0) / l, d = (mx - x0) * tx + (mz - z0) * tz;
+      return d > 0 && d < l && Math.abs((mx - x0) * tz - (mz - z0) * tx) < 0.5 && Math.abs(F.tx * tx + F.tz * tz) > 0.99; });
+    if (!s) return;
+    const kept = key;
+    key = 300000 + kept * 40 + 700 * ++sides;
+    const [x0, z0, x1, z1, ya, yb] = s, l = Math.hypot(x1 - x0, z1 - z0), run = (u: number) => { const d = ((F.x(u, 0) - x0) * (x1 - x0) + (F.z(u, 0) - z0) * (z1 - z0)) / l / l; return ya + (yb - ya) * Math.min(1, Math.max(0, d)); };
+    const g = grit(w), n = Math.max(1, Math.round(len / 10));
+    if (r() < 0.12 + 0.6 * g) {
+      const g0 = Math.min(ya, yb), face = new Face(0, g0 - 0.1, len, Math.min(8, part1(b) - g0 + 0.2), CELL, -0.6, 1.5);
+      for (const m of mesh) each(m, (p, q, t) => face.tri(p, q, t, m.name === "facade_glass" ? 1 : 0), (x, y, z) => { const dx = x - F.ox, dz = z - F.oz; return [dx * F.tx + dz * F.tz, y, dx * F.nx + dz * F.nz]; });
+      const P = painter(F, face);
+      for (let t = 0; t < (g > 1.5 ? Math.ceil(len / 2.5) : 1); t++) if (r() < 0.45 * Math.max(1, g)) for (const k of r() < 0.6 ? BIG : [BIG[1], BIG[0], BIG[2]]) if (P(k, run, 0.2, len - 0.2)) break;
+      if (r() < 0.5) P(r() < 0.35 ? "piece" : "throwup", run, 0.15, len - 0.15);
+      for (let t = 0; t < n * 2; t++) if (r() < 0.25 + 0.5 * g) P(r() < 0.25 ? "throwup" : TAGS[Math.floor(r() * TAGS.length)], run, 0.15, len - 0.15);
+    }
+    key = kept;
   }
 
   function res(): boolean {
@@ -287,8 +379,8 @@ for (const f of files) {
   const rows: Row[] = (res[f.slice(0, -5)] = []);
   for (const b of (JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as TileJson).buildings) {
     if (b.landmark) continue;
-    try { building(b, rows); } catch (e) { if (!bad++) console.error(b.id, e); }
+    try { building(b, rows, f.slice(0, -5)); } catch (e) { if (!bad++) console.error(b.id, e); }
   }
 }
 writeFileSync(out, JSON.stringify(res));
-console.log(shard, Object.values(res).reduce((a, q) => a + q.length, 0), "things,", bad, "failed", JSON.stringify(count));
+console.log(shard, Object.values(res).reduce((a, q) => a + q.length, 0), "things,", bad, "failed", process.env.VERBOSE ? JSON.stringify(count) : "");

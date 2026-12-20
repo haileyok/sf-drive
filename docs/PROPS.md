@@ -172,7 +172,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 | `ad_column` | JCDecaux advertising column, 1.3 m diameter, 5.0 m, dark green, domed crown. |
 | `street_toilet` | JCDecaux public toilet, green oval kiosk, 3.6 x 2.3 x 3.2 m. Door = front. |
 | `subway_entrance` | BART and Muni entrance on Market: 1.1 m granite and steel parapet round an opening 3.0 wide x 9 long (z), stairs that go down towards -z, dark at the bottom, a blue pole sign. The person walking in faces -z. |
-| `parklet` | Wooden parklet in a parking lane, 6.0 long (x) x 1.8 deep x 1.1 m high: deck level with the curb, planters at the ends, benches; open side faces the sidewalk (-z). |
+| `parklet` | Parklet in a parking lane, 6.0 long (x) x 1.8 deep: deck level with the curb, open side to the sidewalk (-z). Six looks: boards and a long bench, painted plywood under a clear roof with strings of bulbs, steel troughs and umbrellas. |
 | `tree_grate` | *Not placed yet.* |
 | `cone` | Traffic cone, 0.7 m. Few. |
 
@@ -200,15 +200,18 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 | `tree_pine` | Monterey, Torrey, Canary Island and yew pine; fern pine | 14 m | 8 m | Rough brown bark, open needled clumps. |
 | `tree_redwood` | Coast redwood and other narrow conifers | 20 m | 6 m | Straight cone, red bark. |
 | `palm_canary` | Canary Island date palm: the Embarcadero, Dolores, upper Market | 11 m | 8 m | Trunk 0.8 m thick with diamond scars, "pineapple" under a dense head of arching fronds. |
-| `palm_fan` | Mexican fan palm, windmill palm, dracaena (small) | 14 m | 3 m | Thin tall trunk, small round head of fans. |
-| `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk, drooping feathers. Fall back to `palm_canary`. |
+| `palm_fan` | Mexican and Californian fan palm, windmill palm, dracaena (small) | 14 m | 3 m | Thin tall trunk, small round head of fans, on some a skirt of dead leaves. |
+| `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk with rings, drooping feathers. |
 | `tree_young` | Any tree with a trunk under 3 inches | 3.5 m | 1.6 m | Thin stem tied to two wooden stakes, small light crown. |
 
 ### Looks and files
 
-`blender/props/trees_looks.py` grows 8 to 16 different trees per kind: `trees_looks_species.py` holds one base per species (leaves, bark, crown, trunk) and `HABITS`, what can become
+`blender/props/trees_looks.py` grows 8 to 19 different trees per kind: `trees_looks_species.py` holds one base per species (leaves, bark, crown, trunk) and `HABITS`, what can become
 of a street tree: broad, several stems, oval, veteran, topped below wires, bent by the wind, sick, a few years old, umbrella, V sawn out round wires, sawn along a house, clipped ball or box,
 bushy, tall, beheaded, lost a limb, pyramid, forked at knee height, pruned hard. `look()` grows the base to the habit's height; leaves and bark keep their size, so an old tree has more leaves, not bigger ones.
+Clipped crowns are never smooth: `dents`, `under` (uneven underside), `gaps` (holes) and `regrow` (shoots since the last cut) belong to every habit that is `sheared`. LOD1 has `cover1` times the leaf area of LOD0
+on its cards; with less, the crown thins out where the forms change.
+Palms come from `trees_palms.py` (species with `palm="feather"` or `"fan"`): trunk with leaf scars, bent fronds or folded fans, sawn leaf bases, dead leaves, skirts, fruit; everything after that is the same.
 
 ```
 blender -b -P blender/props/trees.py -- --kinds tree_plane [--looks 0,2] [--sheets [row|scan]] [--no-impostor]     # with --looks: scratch folder only
@@ -216,7 +219,7 @@ blender -b -P blender/props/trees_foot.py -- [--sheets]                         
 ```
 
 In parts, so that the graphics card is only needed for a minute or two: `--phase sheet` (leaf atlas, bark), `--phase grow [--looks 0,2,4]` (stems and leaves, minutes, processor only,
-several processes at once), `--phase render` (far pictures, files, sheet).
+several processes at once), `--phase render` (far pictures, files, sheet). When only LOD1 has changed, `--phase files` instead of `render`: seconds, processor only. `trees_foot.py` without `--sheets` doesn't need the card either.
 
 | File | Holds |
 | --- | --- |
@@ -274,7 +277,7 @@ All far trees share one mesh of ellipsoids for their shadows in the two outer sh
 
 **Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 48 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. Neighbouring forms overlap in a band where one dissolves into the other,
 each pixel by a threshold that runs through all its values in 16 frames, the length of the averaging, so a still picture stands still. A tree inside a band is drawn in both forms.
-Kinds without `far` in the manifest (`palm_canary`) switch hard, as before.
+Kinds without `far` in the manifest switch hard, as before.
 
 **Shadows, for every kind of prop** (`Props.fill` in `src/world/props.ts`): instances of a mesh are sorted, first those in the picture, then those that only the finest shadow map needs, then those for the coarser
 maps; the count is set before each pass. Things beside or behind the camera are in the shadow maps alone. LOD0 throws its own shadow only into the finest map; there and beyond LOD1 stands in for cars (`Kind.fine`),
@@ -297,10 +300,53 @@ car. `color` is an integer `0xRRGGBB` for the paint (material `paint`). `pitch` 
 | 6 | Pickup, crew cab | 5.80 x 2.03 x 1.95 |
 | 7 | Delivery or trades van, high roof (mostly white) | 5.95 x 2.05 x 2.55 |
 | 8 | City car | 3.65 x 1.65 x 1.50 |
-| 9 | Older boxy sedan or wagon | 4.70 x 1.72 x 1.42 |
+| 9 | Older boxy sedan or wagon; two of its five looks are a rear-engine sports coupe and a plain coupe (`GUESTS` in `looks.py`) | 4.70 x 1.72 x 1.42 |
+| 10 | Minivan | 5.10 x 1.98 x 1.75 |
 
-No brand marks. `scooter`: parked motorcycle or scooter at right angles to the curb in motorcycle bays, 1.9 x 0.75 x 1.15; `v0` scooter,
-`v1` motorcycle; column `color` as above.
+No brand marks; every company, plate and notice is made up. Beyond the bodies the *looks* make the variety: wheels, trim, racks, dents, stickers, sun shades, cloth covers, cabs and
+company vans (`cars/looks.py`; `COMPANY` says which looks belong to a company, `PLAIN` which look stands for the body in the distance).
+
+`scooter`: parked motorcycle or scooter at right angles to the curb in motorcycle bays, 1.9 x 0.75 x 1.15; `v0` scooter, `v1` motorcycle (roadster, sport, cruiser, under a cover); column `color` as above.
+
+### In the traffic
+
+`car.v<n>` in the manifest, drawn by `src/world/traffic/traffic.ts`: 0 to 10 the bodies above, 11 the rear-engine sports coupe (the player's car), 12 to 14 cabs, 15 to 18 company vans, 19 the bus, 20 and 21 walk-in
+vans, 22 a plain coupe.
+
+- Origin on the ground between the axles, front = +z, the driver is part of the body. `size[2]` is the length.
+- `wheels: [[x, y, z] x 4]` (front left, front right, rear left, rear right) and `radius`. The wheel is a kind of its own, `car.v<n>.wheel`: hub at the origin, axle along x, outer face +x.
+- Lamps have slots of their own: `head`, `tail`, `brake`, `blink_l`, `blink_r`, `reverse`; LOD2 keeps `head` and `tail`, or the streets would be dark at night.
+- `share` (optional): how often it drives by, unless the table in `traffic.ts` names it.
+- **Two files:** `glb` has LOD1 and LOD2 (0.1 to 0.3 MB), `near` has LOD0 (0.7 to 1.4 MB) and is fetched when one of these cars is close. Until the far file is here, another body of the same
+  group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
+
+The player's car (`cars/sport_body.py`, `cars/sport.py`) has parts that no other body has: round lamps set into the fenders, a light bar from side to side, calipers fixed to the body behind
+the spokes, the lid between raised fenders. Its paint comes from `src/game/drive.ts`.
+
+`cyclist.v<n>` has the same format with two wheels.
+
+## How the props get into the game
+
+| Folder in `blender/props` | Builds |
+| --- | --- |
+| `cars/` | all vehicles: `build.py <body> <out.npz> --look '{...}' [--drive]`, then `export.py`. Bodies are drawn as curves (`bodies.py`, `fleet.py`, `bus_body.py`, `step_body.py`), lettering is cut from vinyl (`livery.py`), covers are cloth (`cover.py`) |
+| `poles/` | utility poles and everything of galvanised steel (lamps, signal posts and heads), street blades, stop signs |
+| `kerb/` | what stands along the kerb: `kerb.py` (small things), `kerb2.py` (ornamental lamps, shelters, columns, flags), `kerb3.py` (parklets), `moto.py`, `rider.py`; `kerb_export.py` |
+
+None of this needs the graphics card: numpy surfaces, `look.py` for a preview on the processor, `glb.py` for the files (quantised, packed with meshoptimizer; `glbpack.py` packs a finished GLB of anybody else).
+
+1. Build into a private folder (`public/assets/_props_cars`) and start the game with `PROPS=public/assets/_props_cars`, or `OVERLAY=...` for single kinds (`game.config.ts`).
+2. Look at it in the game, near, far, by day and by night.
+3. `python publish.py <private folder> <kind prefix> ...` copies the files first and merges the entries into the shared manifest last. It drops entries of that prefix which the private folder
+   does not have: name whole prefixes, and save the manifest first.
+4. `python bundle.py <folder> [family ...] [--clean]` joins the far forms of a family into one file or two, so that the start asks for a handful of files (over the tunnel too many requests are
+   refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards. `--clean` deletes the files nothing names any more.
+
+**Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
+drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
+
+**No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
+rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`). A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
 ## Wires (bonus)
 

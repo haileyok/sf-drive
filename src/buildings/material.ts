@@ -1,11 +1,8 @@
-import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
-import { Constants } from "@babylonjs/core/Engines/constants";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
-import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -13,6 +10,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
+import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { LAYERS, ROOMS } from "./layers";
 import { FACADE_GLSL } from "./shader";
@@ -23,61 +21,15 @@ const DIR = "assets/facades/";
 /** Meshes that are coming or going (houses.ts): 0 to 1 is the share of the pixels a new one gets already, -1 to 0 the same less one for the old one. */
 export const nearFade = new WeakMap<AbstractMesh, number>();
 
-/** A texture array whose layers stream in one by one; until then they are neutral grey. */
-class LayerArray extends RawTexture2DArray {
+/** The facades' texture arrays (core/textures.ts); `left`: how many layers are still to come. */
+class LayerArray extends LayerTexture {
   left: number;
-  constructor(scene: Scene, name: string, size: number, urls: string[], neutral: [number, number, number], aniso: number) {
-    super(null, size, size, urls.length, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Texture.TRILINEAR_SAMPLINGMODE);
-    this.name = name;
+  constructor(scene: Scene, name: string, size: number, urls: string[], aniso: number) {
+    super(scene, name);
     this.wrapU = this.wrapV = Texture.WRAP_ADDRESSMODE;
     this.anisotropicFilteringLevel = aniso;
-    this.left = urls.length;
-    void this.load(scene.getEngine(), size, urls, neutral);
-  }
-
-  private async load(engine: AbstractEngine, size: number, urls: string[], neutral: [number, number, number]): Promise<void> {
-    const gl = (engine as unknown as { _gl: WebGL2RenderingContext })._gl, T = gl.TEXTURE_2D_ARRAY;
-    const it = this._texture!, hw = (it._hardwareTexture as unknown as { underlyingResource: WebGLTexture }).underlyingResource;
-    const upload = (f: () => void) => {
-      const e = engine as unknown as { _bindTextureDirectly(t: number, x: unknown, a?: boolean, f?: boolean): boolean; _unpackFlipY(v: boolean): void };
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(T, hw);
-      e._unpackFlipY(false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-      f();
-      gl.bindTexture(T, null);
-      engine.wipeCaches(true);
-    };
-    const levels = Math.log2(size) + 1;
-    // storage for all mips, filled with the neutral colour
-    upload(() => {
-      for (let l = 0; l < levels; l++) {
-        const s = Math.max(1, size >> l);
-        gl.texImage3D(T, l, gl.RGBA8, s, s, urls.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      }
-      const s = size >> 4, px = new Uint8Array(s * s * 4 * urls.length);
-      for (let i = 0; i < px.length; i += 4) { px[i] = neutral[0]; px[i + 1] = neutral[1]; px[i + 2] = neutral[2]; px[i + 3] = 255; }
-      gl.texSubImage3D(T, 4, 0, 0, 0, s, s, urls.length, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    });
-    it.generateMipMaps = true;
-    it.samplingMode = Texture.TRILINEAR_SAMPLINGMODE;
-    await Promise.all(
-      urls.map(async (url, i) => {
-        const r = await fetch(url);
-        if (!r.ok) { console.warn("facade texture missing:", url); this.left--; return; }
-        const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-        upload(() => gl.texSubImage3D(T, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, bmp));
-        bmp.close();
-        this.left--;
-      }),
-    );
-    upload(() => {
-      gl.generateMipmap(T);
-      gl.texParameteri(T, gl.TEXTURE_MAX_LEVEL, levels - 1);
-      gl.texParameteri(T, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(T, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    });
+    this.left = urls.length + 1;
+    void fillArray(this, size, urls, { had: () => this.left--, lenient: true }).finally(() => this.left--);
   }
 }
 
@@ -100,9 +52,9 @@ export class FacadePlugin extends MaterialPluginBase {
 
   constructor(m: PBRMaterial, scene: Scene, private readonly env: Env, private readonly sky: Sky) {
     super(m, "SfFacade", 200, new Defines() as unknown as Record<string, boolean>);
-    this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), [188, 188, 188], 12);
-    this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), [128, 128, 178], 8);
-    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), [70, 66, 60], 1);
+    this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
+    this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
+    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
     void loadSkyline(scene).then((t) => (this.skyline = t), (e) => console.warn("no skyline map", e)).finally(() => (this.skylineLeft = false));
     this._enable(true);
   }

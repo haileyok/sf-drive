@@ -18,7 +18,7 @@ AREA = {"iron": (0, 0, 768, 768), "coat": (776, 0, 512, 512), "conc": (1296, 0, 
         "bike": (0, 1808, 700, 120), "kiosk": (1816, 1572, 224, 420)}
 CELL = 50
 SW = {"white": ("#e2e2dd", .5, 0), "black": ("#141516", .5, 0), "grey": ("#7f8485", .5, 0), "dark": ("#070707", .95, 0), "rubber": ("#121212", .8, 0), "zinc": ("#94979a", .45, .85), "steel": ("#a3a6a8", .30, .95),
-      "rusty": ("#5b3a26", .85, .1), "brass": ("#9a7a3c", .35, .9), "chrome": ("#c9cbcc", .12, 1), "lens": ("#22282b", .08, 0), "mirror": ("#eef0ee", .25, 0), "amber": ("#d9870f", .3, 0), "red": ("#a5141e", .3, 0), "gold": ("#c79a35", .3, 1), "blue": ("#1f4f94", .45, 0)}
+      "rusty": ("#5b3a26", .85, .1), "brass": ("#9a7a3c", .35, .9), "chrome": ("#c9cbcc", .12, 1), "lens": ("#22282b", .08, 0), "mirror": ("#eef0ee", .25, 0), "amber": ("#d9870f", .3, 0), "red": ("#a5141e", .3, 0), "gold": ("#c79a35", .3, 1), "blue": ("#1f4f94", .45, 0), "cloth": ("#e2e2dd", .92, 0), "skin": ("#e2e2dd", .60, 0)}
 SWPOS = {k: (720 + (i % 6) * CELL, 1808 + (i // 6) * CELL) for i, k in enumerate(SW)}
 FONTS = [Path.home() / "scratch-ref/sf-drive/raw" / d / "fonts" for d in ("items", "facades")]
 

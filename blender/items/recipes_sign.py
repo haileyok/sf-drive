@@ -64,7 +64,10 @@ def valance(k, W, y, z, h, cols, stripe, text=None, tint="#f4f1e6", wave="round"
             cut = {"round": np.sin(u * math.pi) ** .6, "straight": 0 * u + 1, "point": 1 - np.abs(u - .5) * 2, "key": (np.abs(u - .5) < .3) * 1.0}[wave]
             return np.column_stack([(x - .5) * W, y - .004 + .010 * np.sin(x * W * 7 + k.n) * v ** 1.5, z - v * h * (.74 + .26 * cut)])
         k.grid(f, 4 if wave in ("round", "point") else 2 if wave == "straight" else 6, 2, m, thick=.003)
-    if text is not None:
+    if isinstance(text, str):       # painted on the cloth
+        with k.at(0, y - .012, z - h * .40, rx=90):
+            k.letters(text, ["BarlowCondensed-Bold", "Oswald", "DMSerifDisplay", "Limelight"][k.n % 4], .085, .0012, Mat("canvas", tint, .85, wear=0, dirt=.4, fade=.2), width=W * .9)
+    elif text is not None:
         w = min(W * .94, 2.35)
         k.decal(f"aw_{text}", (0, y - .010, z - h * .40), (0, -1, 0), w=w, h=w * 190 / 2400 * (1.0 if w > 1.9 else 1.2), flat=True, nu=6, tint=tint, off=.008, rough=.85, dirt=.4)
 
@@ -72,16 +75,24 @@ def valance(k, W, y, z, h, cols, stripe, text=None, tint="#f4f1e6", wave="round"
 AW = {"shop_awning": 6}
 
 
-@kind("awning_slope", 8, AW, "awning", mount=(2.75, 3.1), scale=(1, 1), budget=7000)
+# kinds of shops: 0 goods, 1 clothes, 2 cafe, 3 restaurant, 4 laundry, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty
+@kind("awning_slope", 28, AW, "awning", mount=(2.75, 3.1), scale=(1, 1), budget=7000,
+      fits={1: (3, True), 2: (1, True), 3: (7,), 5: (0, True), 7: (9, True), 15: (2,), 16: (4,), 17: (5,), 18: (7, 8), 19: (3,), 20: (9,), 21: (6,), 22: (0, 1), 23: (3,), 24: (2,), 25: (0,), 26: (7,), 27: (4,)})
 def awning_slope(k):
     """a sloping awning on a fixed frame. Origin = its upper edge on the wall; 2 to 4 m wide, 1.1 m deep"""
     W, D, H, cols, st, tx, wave = k.each([(2.4, 1.1, .78, ["#1f3f34", "#e9e3d2"], .2, None, "round"), (3.0, 1.15, .8, ["#7d211f"], .25, 3, "straight"), (2.0, .95, .7, ["#1f3350"], .25, 7, "round"), (3.6, 1.2, .85, ["#27292b"], .3, 4, "straight"),
-                                         (3.0, 1.1, .75, ["#c8a23c", "#efe8d4"], .25, None, "point"), (2.6, 1.05, .8, ["#3f6b5c"], .26, 2, "key"), (4.0, 1.15, .8, ["#8a3f2c", "#e7dcc6"], .25, None, "straight"), (2.4, 1.0, .7, ["#cbbf9f"], .24, 6, "round")])
+                                         (3.0, 1.1, .75, ["#c8a23c", "#efe8d4"], .25, None, "point"), (2.6, 1.05, .8, ["#3f6b5c"], .26, 2, "key"), (4.0, 1.15, .8, ["#8a3f2c", "#e7dcc6"], .25, None, "straight"), (2.4, 1.0, .7, ["#cbbf9f"], .24, 6, "round"),
+                                         (2.0, 1.0, .75, ["#2c5138"], .25, None, "round"), (3.2, 1.15, .8, ["#23355a", "#ece7da"], .2, None, "round"), (2.8, 1.1, .8, ["#1d1e20"], .3, None, "straight"), (2.2, 1.0, .72, ["#6c2430"], .22, None, "point"),
+                                         (2.6, 1.05, .78, ["#e0b640", "#f2ecdc"], .22, None, "round"), (3.4, 1.15, .8, ["#a52a24", "#efe9dc"], .2, None, "round"), (3.8, 1.2, .85, ["#2f6a6b"], .28, None, "key"), (3.0, 1.1, .78, ["#3a2a20"], .3, "COFFEE  ·  PASTRIES  ·  TOAST", "straight"),
+                                         (3.2, 1.1, .75, ["#2b4f86"], .3, "WASH & FOLD  ·  SAME DAY", "straight"), (2.6, 1.0, .75, ["#b98a86"], .26, "HAIR  ·  NAILS  ·  BROWS", "round"), (3.0, 1.15, .8, ["#5b1d22"], .3, "WINE  ·  BEER  ·  SPIRITS", "straight"),
+                                         (3.0, 1.1, .8, ["#b5342a"], .25, "NOODLES  ·  DUMPLINGS  ·  TEA", "straight"), (3.4, 1.1, .78, ["#28433c"], .3, "USED & NEW  ·  WE BUY TOO", "straight"), (2.4, 1.0, .72, ["#d8d2c2"], .3, "FRAMES  ·  PRINTS", "straight"),
+                                         (3.0, 1.1, .78, ["#8b5a34"], .25, "SHOES  ·  BAGS  ·  REPAIRS", "straight"), (3.6, 1.15, .8, ["#3f5a2e", "#e9e2cc"], .3, "LUNCH  ·  DINNER  ·  LATE", "straight"), (2.2, .95, .7, ["#d9c7a8"], .3, "COFFEE", "round"),
+                                         (2.6, 1.05, .78, ["#4b6d3f"], .25, "PLANTS & FLOWERS", "round"), (3.4, 1.15, .8, ["#d9a92e"], .3, "GROCERIES  ·  ICE  ·  LOTTERY", "straight"), (2.6, 1.0, .75, ["#5f86a5", "#eef0ec"], .26, "DRY CLEANING", "straight")])
     ribs = max(2, round(W / 1.0))
     canvas(k, W, lambda v: (-.015 - D * v, -H * v), cols, st, 7, ribs, .028)
     for s in (-1, 1):  # closed sides
         k.grid(lambda u, v, s=s: np.column_stack([np.full(len(u), s * (W / 2 - .002)) + .008 * np.sin(u * 5) * v, -.02 - (D - .02) * u, -H * u - v * (H * (1 - u)) * .96]), 6, 4, Mat("canvas", cols[0], .85, wear=0, dirt=.6, fade=.3, scale=1.6), thick=.003)
-    valance(k, W, -D - .012, -H + .004, .2, cols, st, tx, "#f4f1e6" if k.n != 7 else "#5a2a20", wave)
+    valance(k, W, -D - .012, -H + .004, .2, cols, st, tx, "#f4f1e6" if k.n not in (7, 21, 24, 26) else "#5a2a20" if k.n != 26 else "#1d1d1f", wave)
     r = .011
     for y, z in ((-.02, -.012), (-D, -H - .014), (-.02, -H - .014)):
         k.tube([(-W / 2, y, z), (W / 2, y, z)], r, GALV, 7)
@@ -96,13 +107,14 @@ def awning_slope(k):
         k.tube([(x, -D + .02, -H + .004), (x + .05, -D + .010, -H - .030), (x + .09, -D + .02, -H + .002)], .002, Mat("canvas", "#d9d3c2", .9, dirt=.5), 3, detail=True)
 
 
-@kind("awning_dome", 5, AW, "awning", mount=(2.8, 3.1), scale=(1, 1), budget=7000)
+@kind("awning_dome", 11, AW, "awning", mount=(2.8, 3.1), scale=(1, 1), budget=7000, fits={1: (2, True), 4: (0, True)})
 def awning_dome(k):
     """a round-nosed awning over one door or window"""
-    W, D, H, col, tx = k.each([(1.5, .95, .8, "#5e1f24", None), (2.2, .9, .75, "#1f4a4a", 0), (1.3, .8, .7, "#22262c", None), (1.8, 1.0, .9, "#a8652c", None), (2.4, .95, .8, "#2c3f2c", 1)])
+    W, D, H, col, tx = k.each([(1.5, .95, .8, "#5e1f24", None), (2.2, .9, .75, "#1f4a4a", 0), (1.3, .8, .7, "#22262c", None), (1.8, 1.0, .9, "#a8652c", None), (2.4, .95, .8, "#2c3f2c", 1), (2.0, .95, .8, "#7a2b22", None), (1.6, .9, .75, "#27457a", None),
+                            (2.6, 1.0, .85, "#1e1f22", None), (1.8, .9, .75, "#c9b98f", None), (2.2, .95, .8, "#365c45", None), (3.0, 1.0, .85, "#4a3040", None)])
     n = max(3, round(W / .4))
     m = Mat("canvas", col, .8, wear=0, dirt=.55, var=.05, fade=.35, dust=.4, scale=1.6)
-    end = min(.42, W * .27) if k.n in (0, 2, 3) else 0.0  # ends rounded like a quarter of an egg
+    end = min(.42, W * .27) if k.n in (0, 2, 3, 6, 8, 9) else 0.0  # ends rounded like a quarter of an egg
 
     def arc(v):
         return D * np.sin(v * math.pi / 2), -H * (1 - np.cos(v * math.pi / 2))
@@ -205,7 +217,7 @@ SIDE = np.array([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1.0]])  # a
 BL = {"shop_blade": 6}
 
 
-@kind("blade_round", 6, BL, "sign", mount=(3.0, 3.5), scale=(1, 1))
+@kind("blade_round", 6, BL, "sign", mount=(3.0, 3.5), scale=(1, 1), fits={0: (2,), 1: (), 2: (3,), 3: (8,), 4: (0,), 5: (8,)})
 def blade_round(k):
     """a round or oval board on an iron bracket"""
     i, R, ry, L, wood = k.each([(0, .33, 1, .82, True), (2, .30, 1.12, .78, False), (4, .34, .85, .88, True), (8, .34, 1, .86, False), (7, .36, .85, .9, False), (9, .31, 1, .8, True)])
@@ -224,7 +236,7 @@ def blade_round(k):
         both(k, lambda a: k.decal(f"blade_{i}", (0, -.0112, 0), (0, -1, 0), w=2 * R * .99, h=2 * R * ry * .99, rough=.5, wear=.3, dirt=.35))
 
 
-@kind("blade_board", 6, BL, "sign", mount=(3.0, 3.5), scale=(1, 1))
+@kind("blade_board", 6, BL, "sign", mount=(3.0, 3.5), scale=(1, 1), fits={0: (5,), 1: (0,), 2: (9,), 3: (3,), 4: (2,), 5: ()})
 def blade_board(k):
     """a shaped wooden board on chains: arched, shield, plain, notched"""
     i, w, h, L, shape = k.each([(1, .56, .56, .8, "arch"), (3, .5, .5, .75, "plain"), (5, .54, .54, .8, "shield"), (6, .5, .5, .72, "notch"), (0, .5, .5, .75, "arch"), (2, .52, .52, .78, "plain")])
@@ -246,10 +258,12 @@ def blade_board(k):
         both(k, lambda q: k.decal(f"blade_{i}", (0, -.0143, 0), (0, -1, 0), w=w * .93, h=h * .93, rough=.55, wear=.35, dirt=.4))
 
 
-@kind("blade_box", 6, BL, "sign", mount=(3.6, 4.4), scale=(1, 1), lit=True)
+@kind("blade_box", 16, BL, "sign", mount=(3.6, 4.4), scale=(1, 1), lit=True,
+      fits={0: (9,), 1: (1,), 2: (2,), 3: (), 4: (7,), 5: (9,), 6: (3,), 7: (8,), 8: (4,), 9: (5,), 10: (6,), 11: (7,), 12: (3,), 13: (0,), 14: (9,), 15: (8,)})
 def blade_box(k):
     """a tall sheet-metal box on the wall with letters under each other, some with bulbs"""
-    t, col, fg, w = k.each([("BOOKS", "#7a1f22", "#f3e6c4", .5), ("SHOES", "#1f4b52", "#f4efdf", .46), ("CAFE", "#1a1c20", "#f0b23c", .5), ("HOTEL", "#8f2a1f", "#f7ead0", .56), ("DELI", "#2c4a2f", "#f1e2b8", .48), ("PIANOS", "#20345c", "#efe3c2", .5)])
+    t, col, fg, w = k.each([("BOOKS", "#7a1f22", "#f3e6c4", .5), ("SHOES", "#1f4b52", "#f4efdf", .46), ("CAFE", "#1a1c20", "#f0b23c", .5), ("HOTEL", "#8f2a1f", "#f7ead0", .56), ("DELI", "#2c4a2f", "#f1e2b8", .48), ("PIANOS", "#20345c", "#efe3c2", .5), ("TACOS", "#d9812a", "#fbf1da", .5), ("WINE", "#3d1a2c", "#e9d9b0", .46), ("WASH", "#2f6fa0", "#f3f3ec", .5), ("HAIR", "#c9c3b4", "#1e1f22", .44),
+                              ("ART", "#1b1b1d", "#f3f1ea", .42), ("MARKET", "#a62a22", "#f6ecd2", .54), ("PIZZA", "#1f5a3a", "#f3e2b8", .5), ("KEYS", "#e2b93a", "#1a1a1a", .46), ("VINYL", "#4a2a63", "#f2d45e", .48), ("BAR", "#17181b", "#ff9a5a", .46)])
     s, d = .30 if len(t) < 6 else .26, .15
     H = len(t) * s * 1.18 + .24
     m = Mat("paint", col, .4, .1, wear=.45, dirt=.55, fade=.25)
@@ -270,9 +284,9 @@ def blade_box(k):
                 z = H / 2 - .12 - s * 1.18 * (j + .5)
                 with k.at(0, -d / 2, z, rx=90):
                     k.letters(ch, f, s, .02, lt, width=w * .7)
-                    if k.n in (2, 3):  # a tube down the middle of each letter
+                    if k.n in (2, 3, 7, 12, 15):  # a tube down the middle of each letter
                         k.letters(ch, f, s * .8, .004, bulb, z=.02, width=w * .48, detail=True)
-            if k.n in (0, 4, 5):
+            if k.n in (0, 4, 5, 6, 11):
                 for q in range(int(H / .14)):
                     for x in (-1, 1):
                         with k.at(x * w * .41, -d / 2, -H / 2 + .12 + q * .14, rx=90):
@@ -281,10 +295,13 @@ def blade_box(k):
     k.tube(spline([(.0, -.13, -H * .3), (.03, -.07, -H * .33), (.02, -.012, -H * .42)], 5), .007, Mat("rubber", "#161616", .7), 6, detail=True)
 
 
-@kind("shop_letters", 7, {"shop_fascia": 6}, "sign", mount=(3.0, 3.6), scale=(1, 1), budget=8000)
+@kind("shop_letters", 18, {"shop_fascia": 6}, "sign", mount=(3.0, 3.6), scale=(1, 1), budget=8000,
+      fits={0: (2,), 1: (0,), 2: (0,), 3: (9,), 4: (4,), 5: (6,), 6: (3,), 7: (2,), 8: (9,), 9: (4,), 10: (5,), 11: (6,), 12: (7,), 13: (8,), 14: (1,), 15: (0,), 16: (3,), 17: (1,)})
 def shop_letters(k):
     """separate letters on rails, 34 mm deep; 1.6 to 3.2 m long"""
-    t, f, s, col, met = k.each([("BAKERY", "AlfaSlabOne", .34, "#c9a24a", 1), ("Hardware", "Lobster", .4, "#a8281e", 0), ("FLORIST", "Limelight", .32, "#2f5a44", 0), ("BOOKS & PAPER", "DMSerifDisplay", .28, "#1c1d1f", 0), ("Laundry", "Pacifico", .36, "#2c5c8a", 0), ("PHOTO", "Righteous", .36, "#d9d9d4", 1), ("SEAFOOD", "BebasNeue", .4, "#1f4f6b", 0)])
+    t, f, s, col, met = k.each([("BAKERY", "AlfaSlabOne", .34, "#c9a24a", 1), ("Hardware", "Lobster", .4, "#a8281e", 0), ("FLORIST", "Limelight", .32, "#2f5a44", 0), ("BOOKS & PAPER", "DMSerifDisplay", .28, "#1c1d1f", 0), ("Laundry", "Pacifico", .36, "#2c5c8a", 0), ("PHOTO", "Righteous", .36, "#d9d9d4", 1), ("SEAFOOD", "BebasNeue", .4, "#1f4f6b", 0), ("Coffee", "Lobster", .4, "#3b2417", 0), ("RECORDS", "Righteous", .34, "#c8452c", 0), ("CLEANERS", "Oswald", .34, "#2b4f86", 0), ("BARBER", "Rye", .32, "#1c1d1f", 0),
+                                ("gallery", "Syne", .34, "#1c1d1f", 0), ("MARKET", "ArchivoBlack", .34, "#a62a22", 0), ("Saloon", "Rye", .36, "#c9a24a", 1), ("SHOES", "BebasNeue", .42, "#d9d9d4", 1), ("Toys", "Shrikhand", .42, "#e0a02a", 0),
+                                ("KITCHEN", "Limelight", .34, "#7a1f22", 0), ("Vintage", "Pacifico", .38, "#5b3a63", 0)])
     m = Mat("steel", col, .3, wear=.15, dirt=.35) if met else Mat("paint", col, .4, wear=.35, dirt=.45, fade=.2)
     W = min(3.2, len(t) * s * .78)
     with k.at(0, -.02, 0, rx=90):
@@ -327,7 +344,7 @@ NEON = {"cup": [[(-.16, .02), (-.13, -.14), (-.06, -.19), (.06, -.19), (.13, -.1
         "bowl": [[(-.24, .03), (-.18, -.12), (-.08, -.18), (.08, -.18), (.18, -.12), (.24, .03), (-.24, .03)], [(-.12, .05), (-.15, .13), (-.09, .18)], [(0, .05), (-.03, .13), (.03, .18)], [(.05, .05), (.26, .27)], [(.09, .05), (.3, .24)]]}
 
 
-@kind("neon_shape", 5, {"shop_window": 4, "wall_shop": 2}, "sign", mount=(1.7, 2.2), scale=(1, 1), lit=True)
+@kind("neon_shape", 5, {"shop_window": 4, "wall_shop": 2}, "sign", mount=(1.7, 2.2), scale=(1, 1), lit=True, fits={0: (2,), 1: (8,), 3: (3,), 4: (3,)})
 def neon_shape(k):
     """bent glass tubes on a board, with the transformer's leads"""
     nm = k.each(["cup", "glass", "arrow", "fish", "bowl"])

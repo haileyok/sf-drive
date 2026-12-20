@@ -8,41 +8,57 @@ Run after the buildings, the trees and whenever the catalogue has grown.
 """
 import argparse
 import json
+import os
 import pickle
 from pathlib import Path
 
 import numpy as np
+import shapely
 
+import items_sites
 import items_wild
 from common import CORE, OUT, WORK
 from streets_base import ground as on_ground
 from streets_base import log, rnd
 
-CAT = json.loads((OUT.parent / "assets/items/catalogue.json").read_text())
+CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json").read_text())      # ITEMS_OUT and FIXTURES: to try things that are not live yet
 CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
 class Place:
     def __init__(self):
-        self.tiles, self.disc, self.n = {}, {}, {}
+        self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
+        self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.by = {}
         for k, c in CAT.items():
             for p, w in c["places"].items():
                 if c.get("mount") and not p.startswith("wall"):      # it hangs on a wall whatever the place: items_fixtures.py
                     continue
+                if p == "restaurant" and ("shop_window" in c["places"] or "cafe_inside" in c["places"]):      # these stand inside
+                    continue
                 self.by.setdefault(p, []).append((k, w))
 
-    def free(self, p, r):
+    def free(self, p, r, flat=False):
+        """flat: it lies in the paving, so it may be in front of a door"""
         i, j = int(p[0] // 4), int(p[1] // 4)
-        return all((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 > (q[2] + r) ** 2 for a in (-1, 0, 1) for b in (-1, 0, 1) for q in self.disc.get((i + a, j + b), ()))
+        return all((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 > (q[2] + r) ** 2 for a in (-1, 0, 1) for b in (-1, 0, 1)
+                   for q in (*self.disc.get((i + a, j + b), ()), *(() if flat else self.door.get((i + a, j + b), ()))))
 
     def block(self, p, r):
         self.disc.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], r))
 
-    def pick(self, place, key, group=None, lean=True):
-        """A kind for this place by weight; lean: there is a wall for things that need one."""
-        c = [(k, w) for k, w in self.by.get(place, ()) if (group is None or CAT[k]["group"] == group) and (lean or not CAT[k]["back"])]
+    def seen(self, kind, p, far=30.0):
+        """The looks of this kind that stand within `far` metres."""
+        i, j = int(p[0] // 30), int(p[1] // 30)
+        return [q[2] for a in (-1, 0, 1) for b in (-1, 0, 1) for q in self.used.get((kind, i + a, j + b), ()) if (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 < far ** 2]
+
+    def pick(self, place, key, group=None, lean=True, at=None, strict=False):
+        """A kind for this place by weight; lean: there is a wall for things that need one; at: not one that is there already within 30 m, if there are others
+        (strict: none at all then)."""
+        c = [(k, w) for k, w in self.by.get(place, ()) if w and (group is None or CAT[k]["group"] == group) and (lean or not CAT[k]["back"]) and k not in self.deny]
+        if at is not None:
+            c = [(k, w) for k, w in c if k in OFTEN or not self.seen(k, at)] or ([] if strict else c)
         if not c:
             return None
         t = rnd("pick", place, *key) * sum(w for _, w in c)
@@ -52,32 +68,60 @@ class Place:
                 return k
         return c[-1][0]
 
-    def put(self, kind, p, y, heading, key, place, look=None, lies=False):
-        """lies: thin and flat, so it follows the slope of the ground."""
+    def stand(self, kind, p, heading, k=1.0):
+        """How it stands on the ground there: height of its middle, slope along x and z. None: its foot would hang over an edge or stand in a step.
+        What is taller than a man is upright with its lowest corner on the ground, everything else goes with the slope."""
+        c = CAT[kind]
+        a, b = max(.03, (c["max"][0] - c["min"][0]) * k * .42), max(.03, (c["max"][2] - c["min"][2]) * k * .42)
+        s, t = np.sin(heading), np.cos(heading)
+        x, z = np.array([t, -s]), np.array([s, t])
+        o = np.asarray(p, float) + (x * (c["max"][0] + c["min"][0]) + z * (c["max"][2] + c["min"][2])) * k / 2      # the middle of its foot
+        h = on_ground([o + x * a + z * b, o + x * a - z * b, o - x * a + z * b, o - x * a - z * b, o])
+        lo, hi, mid = h.min(), h.max(), h[:4].mean()
+        if c["max"][1] > 1.7:
+            return None if hi - lo > .1 + .17 * 2 * max(a, b) else (lo, 0, 0)
+        gx, gz = (h[0] + h[1] - h[2] - h[3]) / (4 * a), (h[0] - h[1] + h[2] - h[3]) / (4 * b)
+        if max(abs(h[0] - h[1] - h[2] + h[3]) / 4, abs(h[4] - mid)) > .02 + .02 * (a + b) or np.hypot(gx, gz) > .36:
+            return None
+        sx, sz = x * gx + z * gz
+        return (h[4] + mid) / 2 - (o - p) @ (sx, sz), sx, sz
+
+    def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None):
+        """y None: it stands on the ground (False if it can't there), up: so much above it."""
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
+        k = lo + (hi - lo) * rnd("size", *key)
+        if y is None:
+            at = self.stand(kind, p, heading, k)
+            if at is None:
+                self.n["no foot"] = self.n.get("no foot", 0) + 1
+                return False
+            y, slope = at[0] + up, at[1:]
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
         if kind not in t[0]:
             t[0].append(kind)
-        t[1].append([t[0].index(kind), int((rnd("look", *key) if look is None else look) * c["looks"]), round(float(p[0] % 256), 3), round(float(y), 3), round(float(p[1] % 256), 3),
-                     round(float(heading), 3), round(lo + (hi - lo) * rnd("size", *key), 3)])
-        if lies:
-            q = on_ground([p + (.2, 0), p - (.2, 0), p + (0, .2), p - (0, .2)])
-            sx, sz = (q[0] - q[1]) / .4, (q[2] - q[3]) / .4
-            if abs(sx) < .5 and abs(sz) < .5:
-                t[1][-1] += [round(float(sx), 3), round(float(sz), 3)]
+        n = int((rnd("look", *key) if look is None else look) * c["looks"])
+        if look is None:                                                              # another look than its neighbours
+            there = self.seen(kind, p)
+            n = next((m for m in ((n + q) % c["looks"] for q in range(c["looks"])) if m not in there), n)
+        self.used.setdefault((kind, int(p[0] // 30), int(p[1] // 30)), []).append((p[0], p[1], n))
+        t[1].append([t[0].index(kind), n, round(float(p[0] % 256), 3), round(float(y), 3), round(float(p[1] % 256), 3),
+                     round(float(heading), 3), round(k, 3)])
+        if slope is not None and max(abs(slope[0]), abs(slope[1])) > .004:
+            t[1][-1] += [round(float(slope[0]), 3), round(float(slope[1]), 3)]
         self.n[place] = self.n.get(place, 0) + 1
+        return True
 
-    def group(self, place, n, key, o, along, out, room, height, against, first=None, same=.75):
+    def group(self, place, n, key, o, along, out, room, against, first=None, same=.75):
         """A few things side by side. o: middle of the spot, along/out: unit vectors, room: length there is, against: they stand at a wall.
         first: the kind to begin with, same: chance that the next thing is of the same group."""
-        first = first if first in CAT else self.pick(place, key, None, against)
+        first = first if first in CAT else self.pick(place, key, None, against, o)
         if not first:
             return
         at = -room / 2
         for i in range(n):
             k2 = (*key, i)
-            kind = first if i == 0 else (self.pick(place, k2, CAT[first]["group"], against) or first if rnd("same", *k2) < same else self.pick(place, k2, None, against))
+            kind = first if i == 0 else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
             c = CAT[kind]
             w, d = c["max"][0] - c["min"][0], c["max"][2] - c["min"][2]
             at += w / 2 + .04 + .5 * rnd("gap", *k2) ** 2
@@ -87,11 +131,10 @@ class Place:
             deep = -c["min"][2] + .015 if against and c["back"] else d / 2 + .06 + .22 * rnd("deep", *k2) if against else (rnd("deep", *k2) - .5) * .35
             p = o + along * at + out * deep
             at += w / 2
-            if self.free(p, min(w, d) * .5):
-                self.put(kind, p, height(p), np.arctan2(*out) + turn, k2, place, None, c["max"][1] < .13)
+            if self.free(p, min(w, d) * .5) and self.put(kind, p, None, np.arctan2(*out) + turn, k2, place):
                 self.block(p, max(w, d) * .5)
 
-    def tables(self, n, key, o, along, out, room, height):
+    def tables(self, n, key, o, along, out, room):
         """Tables of one kind along a café's front, two chairs of one kind at each."""
         u = rnd("chair", *key)
         chair = "cafe_chair" if u < .75 or "folding_chair" not in CAT else "folding_chair" if u < .9 else "wood_chair"
@@ -101,15 +144,14 @@ class Place:
         for i in range(n):
             k = (*key, i)
             p = o + along * ((i - (n - 1) / 2) * step) + out * (.5 + .06 * rnd("t", *k))
-            if not self.free(p, .7):
+            if not self.free(p, .7) or not self.put("cafe_table", p, None, 6.28 * rnd("th", *k), k, "cafe", lt):
                 continue
-            self.put("cafe_table", p, height(p), 6.28 * rnd("th", *k), k, "cafe", lt)
             for q, side in enumerate((-1, 1)):
                 kk = (*k, q)
                 if rnd("gone", *kk) < .06:
                     continue
                 c = p + along * side * (.56 + .16 * rnd("pull", *kk)) + out * (rnd("off", *kk) - .5) * .14
-                self.put(chair, c, height(c), np.arctan2(*(-along * side)) + (rnd("ct", *kk) - .5) * .7, kk, "cafe", lc)
+                self.put(chair, c, None, np.arctan2(*(-along * side)) + (rnd("ct", *kk) - .5) * .7, kk, "cafe", lc)
             self.block(p, .85)
 
     def thin(self):
@@ -147,6 +189,87 @@ class Place:
                 f.unlink()
 
 
+# shop kinds (SHOP_ROOMS in src/buildings/layers.ts): 0 goods, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty
+OWN = {"clothes_rail": {1}, "book_cart": {9}, "record_bin": {9}, "guitar_case": {9}, "postcard_rack": {0, 6, 9}, "cafe_table": set(), "cafe_chair": set(), "folding_chair": {4, 5}, "produce_crate": {7}, "banana_box": {3, 7},
+       "fruit_stand": {7}, "basket_stack": {0, 7}, "melon_bin": {7}, "flower_buckets": {0, 7}, "ice_freezer": {7}, "propane_cage": {0, 7}, "gumball_machine": {0, 4, 7}, "vending_machine": {4, 7}, "rope_stanchion": {3, 8},
+       "picture_stack": {0, 6}, "sandwich_board": set(), "food_cart": set(), "patio_umbrella": {2, 3}, "chair_stack": {2, 3, 8}, "shopping_cart": {4, 7}, "candle_shrine": {10}, "patio_heater": {2, 3, 8}, "valet_stand": {3},
+       "mop_bucket": {3, 4, 7, 8}, "clothes_heap": {4}, "pallet": {7, 10}, "cinder_block": {10}, "barricade": {10}, "sandbag": {10}, "picnic_table": set(), "roast_window": set(), "tv_wall": set(), "bottle_shelf": set(), "bar_stool": set()}
+FIRST = {0: (.4, "sidewalk_shop", "flower_buckets flower_buckets basket_stack postcard_rack broom wood_trough gumball_machine"), 1: (.42, "sidewalk_shop", "clothes_rail clothes_rail clothes_rail rubber_plant"), 2: (.3, "cafe", ""), 3: (.5, "restaurant", ""),
+         4: (.3, "sidewalk_shop", "shopping_cart monobloc_chair gumball_machine vending_machine folding_chair"), 5: (.3, "sidewalk_shop", "monobloc_chair snake_plant rubber_plant folding_chair"), 6: (.2, "sidewalk_shop", "picture_stack big_planter olive_pot"),
+         7: (.7, "grocery", "produce_crate produce_crate fruit_stand fruit_stand ice_freezer banana_box vending_machine flower_buckets"), 8: (.3, "restaurant", "rope_stanchion half_barrel planter_barrier"),
+         9: (.55, "sidewalk_shop", "book_cart book_cart book_cart record_bin postcard_rack"), 10: (.35, "sidewalk_shop", "flyers newspaper trash_bags pallet milk_crate")}
+TABLES = {2: .62, 3: .42, 8: .16}
+
+
+def fitting(kind, shop, key):
+    """A look of this kind that says something true about the shop, as `look` for put(); None if there is none."""
+    c = CAT.get(kind)
+    ok = [i for i in range(c["looks"]) if not (f := (c.get("fits") or {}).get(str(i))) or shop in f["for"]] if c else []
+    return (ok[int(rnd("fit", *key) * len(ok))] + .5) / c["looks"] if ok else None
+
+
+def shop_front(P, r, n, d):
+    """What a shop puts out before its window (WORK/shops.json)."""
+    kind, key, m, L = r["kind"], ("sf", *r["key"]), r["m"], r["L"]
+    u = np.array([n[1], -n[0]])
+    if P.on("grass", m + n * .8):
+        return
+    if r["door"] is not None:
+        for t in (.1, .8, 1.5):
+            q = r["door"] + n * t
+            P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], .72))
+    P.deny = {k for k, v in OWN.items() if kind not in v}
+    tables = d > 2.8 and rnd("t", *key) < TABLES.get(kind, 0)
+    if tables:
+        num = 2 + int(rnd("nc", *key) * 4)
+        P.tables(num, (*key, "c"), m + n * .1, u, n, L * .95)
+        if d > 3.4 and rnd("heat", *key) < .4:
+            for t in (-1, 1):
+                q = m + u * t * (min(num, int(L * .95 / 1.95)) * 1.95 / 2 + .55) + n * .75
+                if P.free(q, .4) and P.put("patio_heater", q, None, 0, (*key, "heat", t), "restaurant", rnd("hl", *key)):
+                    P.block(q, .45)
+    p, place, first = FIRST[kind]
+    if not tables and rnd("what", *key) < p:
+        names = [k for k in first.split() if k in CAT]
+        many = 3 + int(rnd("ng", *key) * 6) if kind == 7 else 1 + int(rnd("ng", *key) * 3)
+        P.group(place, many, (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .3 + n * .04, u, n, L * (.95 if kind == 7 else .7), True, names[int(rnd("fi", *key) * len(names))] if names else None, .85)
+    if r["door"] is not None and rnd("pots", *key) < (.5 if kind == 6 else .2):          # a pot on each side of the door
+        k = P.pick("sidewalk_shop", (*key, "f"), "plants", True, m)
+        for t in (-1, 1):
+            q = r["door"] + u * t * 1.02 + n * .36
+            if k and P.free(q, .22) and P.put(k, q, None, 6.28 * rnd("ph", *key, t), (*key, t), "sidewalk_shop", rnd("pl", *key)):
+                P.block(q, .3)
+    if d > 3.2 and rnd("board", *key) < (.55 if kind in (2, 3, 8) else .35):
+        look, q = fitting("sandwich_board", kind, key), m + u * (rnd("kp", *key) - .5) * L * .7 + n * (d - .75)
+        if look is not None and P.free(q, .4) and P.put("sandwich_board", q, None, np.arctan2(*u) + (0 if rnd("bt", *key) < .7 else np.pi / 2) + (rnd("ba", *key) - .5) * .3, (*key, "board"), "sidewalk_shop", look):
+            P.block(q, .5)
+    if d > 3.0 and rnd("kerb", *key) < .12:                                                # locked to something at the kerb
+        q = m + u * (rnd("kq", *key) - .5) * L * .8 + n * (d - .8)
+        k = "bicycle bicycle news_box rental_scooter moped news_box bike_stand".split()[int(rnd("kk", *key) * 7)]
+        if k in CAT and P.free(q, .6) and P.put(k, q, None, np.arctan2(*(n if k in ("news_box", "bike_stand") else u)) + (rnd("ka", *key) - .5) * .3, (*key, "kerb"), "sidewalk_shop"):
+            P.block(q, .7)
+    if kind == 3 and d > 3.8 and rnd("valet", *key) < .03:
+        q = m + u * L * .3 + n * (d - .95)
+        if P.free(q, .9) and P.put("valet_stand", q, None, np.arctan2(*n), (*key, "valet"), "restaurant"):
+            P.block(q, .9)
+    P.deny = ()
+
+
+def rears(b, o):
+    """Rear walls of a building: (key, middle, along, outward normal, length)."""
+    out = []
+    for m, p in enumerate(b["parts"]):
+        r = np.array(p["ring"]).reshape(-1, 2) + o
+        area = np.sum(r[:, 0] * np.roll(r[:, 1], -1) - np.roll(r[:, 0], -1) * r[:, 1])
+        for k, e in enumerate(p["edges"]):
+            a, c = r[k], r[(k + 1) % len(r)]
+            L = np.hypot(*(c - a))
+            if e["k"] == "rear" and L > 2.4 and not b.get("landmark"):
+                n = np.array([c[1] - a[1], a[0] - c[0]]) / L * (1 if area > 0 else -1)
+                out.append(((b["id"], m, k), (a + c) / 2, np.array([n[1], -n[0]]), n, L))
+    return out
+
+
 def fronts(b, o):
     """Street fronts of a building: (a, b, outward normal, walk heights, distance to the kerb)."""
     for p in b["parts"]:
@@ -164,6 +287,9 @@ def fronts(b, o):
             yield a, c, u, n, L, e["wa"], e["wb"], e["d"]
 
 
+# what stands in rows and heaps in reality, too
+OFTEN = {"trash_bags", "bin_black", "bin_blue", "bin_green", "leaf_litter", "cigarette_ends", "traffic_cone", "traffic_drum", "moving_box", "produce_crate", "milk_crate", "pallet", "soda_cans", "pigeons",
+         "gulls", "coffee_cup", "manhole_lid", "water_box", "pull_box", "cleanout", "dock_weeds", "sourgrass", "dandelions", "bottles"}
 LOW, MID, TALL = "ground_cover gazania_patch periwinkle_patch succulent_bed", "lavender_bush grass_clump fern_clump flower_spikes agapanthus calla_lily rose_bush agave calathea_clump", \
     "hydrangea shrub_round flax cordyline canna elephant_ear"
 WEEDS = "dandelions dock_weeds sourgrass"
@@ -172,7 +298,6 @@ WEEDS = "dandelions dock_weeds sourgrass"
 def yards(P, near=None):
     """Plants in the soil of the front yards (ground_yards.py): a few kinds per yard in clumps, low ones towards the sidewalk, tall ones at the
     house, now and then a hedge along the front, and yards nobody looks after."""
-    import shapely
     f = WORK / "ground_yards.pkl"
     if not f.exists() or "shrub_round" not in CAT:
         return
@@ -194,21 +319,43 @@ def yards(P, near=None):
         wild = kind < .1
         low, mid, tall = [some(LOW, s, 0), some(LOW, s, 1)], [some(MID, s, a) for a in range(3)], [some(TALL, s, a) for a in range(2)]
         looks = {k: rnd("yl", s, k) for k in {*low, *mid, *tall}}
-        hedge = None if wild or kind > .3 or D < 1.6 or L < 4 else "hedge_low" if rnd("hk", s) < .6 else "hedge_mid"
+        hedge = None if wild or kind > .3 or D < 1.6 or L < 4 else "hedge_low" if rnd("hk", s) < .55 else "hedge_mid" if rnd("hk", s) < .85 else "hedge_tall"
+        fence = "picket_fence" if not wild and not hedge and .3 < kind < .44 and D > 1.1 and L > 4.5 else None
+        extra = [k for k in ("birdbath stone_lantern garden_fountain flamingo bird_feeder stepping_stones garden_gnome solar_light lawn_sign pinwheel".split()) if k in CAT]
+        extra = extra[int(rnd("ex", s) * len(extra))] if rnd("exc", s) < .24 and D > 1.3 and not wild else None
         full = .8 + .5 * rnd("yf", s)                                                 # how close together
+        true = lambda p, y: abs(float(on_ground([p])[0]) - y) < .09  # noqa: E731     the yard is there as it was planned
         for a, q in enumerate(faces):
             room = q["poly"].buffer(-.16)
             if room.is_empty:
                 continue
             c = q["coef"]
             up = lambda u, d, c=c: float(c[0] + c[1] * u + c[2] * d + c[3] * u * d)  # noqa: E731
+            slope = lambda u, d, c=c: t * (c[1] + c[3] * d) + n * (c[2] + c[3] * u)  # noqa: E731
             shapely.prepare(room)
             if hedge and q["k"] == 0:
                 for m in range(int(L)):
                     p = o + t * (m + .5 + (L - int(L)) / 2) + n * .42
-                    if room.buffer(.1).contains(shapely.Point(p)) and P.free(p, .2):
-                        P.put(hedge, p, up(m + .5, .42) - .02, np.arctan2(*-n) + (rnd("ht", s, m) - .5) * .08, (s, "h", m), "yard_edge", looks.get(hedge, rnd("hl", s)))
+                    if room.buffer(.1).contains(shapely.Point(p)) and P.free(p, .2) and true(p, up(m + .5 + (L - int(L)) / 2, .42)):
+                        P.put(hedge, p, up(m + .5 + (L - int(L)) / 2, .42) - .02, np.arctan2(*-n) + (rnd("ht", s, m) - .5) * .08, (s, "h", m), "yard_edge", looks.get(hedge, rnd("hl", s)), slope=slope(m + .5, .42))
                         P.block(p, .42)
+            if fence and q["k"] == 0:
+                hold = q["poly"].buffer(.12)
+                for m in range(int(L / 2)):
+                    u = (m + .5) * 2 + (L - int(L / 2) * 2) / 2
+                    p = o + t * u + n * .2
+                    if all(hold.contains(shapely.Point(p + t * e)) for e in (-.95, .95)) and P.free(p, .1) and true(p, up(u, .2)):
+                        P.put(fence, p, up(u, .2) - .01, np.arctan2(*-n), (s, "f", m), "yard_edge", looks.get(fence, rnd("fl", s)), slope=slope(u, .2))
+                        P.block(p, .3), P.block(p + t * .7, .3), P.block(p - t * .7, .3)
+            if extra and a == len(faces) - 1:
+                for m in range(3 if extra in ("flamingo", "solar_light", "pinwheel") else 1):
+                    for e in range(9):
+                        p = np.array([(v0 := room.bounds)[0] + (v0[2] - v0[0]) * rnd("ox", s, m, e), v0[1] + (v0[3] - v0[1]) * rnd("oz", s, m, e)])
+                        c_ = CAT[extra]["size"]
+                        if room.buffer(-.1).contains(shapely.Point(p)) and P.free(p, .25) and room.buffer(.1).contains(shapely.Point(p).buffer(min(c_[0], c_[2]) * .4)) and true(p, up(float((p - o) @ t), float((p - o) @ n))) \
+                                and P.put(extra, p, None, np.arctan2(*-n) + (rnd("oh", s, m) - .5) * .8, (s, "o", m), "front_yard"):
+                            P.block(p, max(.25, min(c_[0], c_[2]) * .5))
+                            break
             # places on a loose grid, the big plants first
             step = 1.15 if wild else .62 / full
             x0, z0, x1, z1 = room.bounds
@@ -220,6 +367,9 @@ def yards(P, near=None):
                     if shapely.contains_xy(room, *p):
                         spots.append((p, k))
             d_ = lambda p: float((p - o) @ n) / max(D, .5)  # noqa: E731
+            if spots:
+                y_ = on_ground([p for p, _ in spots])
+                spots = [(p, k) for (p, k), g in zip(spots, y_) if abs(g - up(float((p - o) @ t), float((p - o) @ n))) < .09]
             for p, k in sorted(spots, key=lambda e: -d_(e[0])):
                 d, u, v = d_(p), float((p - o) @ t), rnd("yv", *k)
                 clump = int(4 * rnd("yc", s, int(u // 1.7), int(d * 3)))              # the same kind stands together
@@ -235,15 +385,21 @@ def yards(P, near=None):
                     else:
                         who = low[clump % 2] if v < .72 else mid[clump % 3]
                     r = .5 * min(CAT[who]["size"][0], CAT[who]["size"][2]) * (.62 if who in low else .72)
+                    side = q["poly"].exterior.distance(shapely.Point(p))              # it may hang over the edge a little, not stand on it
+                    half = lambda w: .36 * min(CAT[w]["size"][0], CAT[w]["size"][2])  # noqa: E731
+                    if half(who) > side:
+                        who = next((w for w in (*mid, *low) if half(w) <= side), None)
+                        if not who:
+                            continue
+                        r = half(who)
                     look = (looks[who] + .25 * rnd("yq", *k)) % 1
                 if P.free(p, r):
-                    P.put(who, p, up(u, float((p - o) @ n)) - .015, 6.28 * rnd("yh", *k), k, "front_yard", look)
+                    P.put(who, p, up(u, float((p - o) @ n)) - .015, 6.28 * rnd("yh", *k), k, "front_yard", look, slope=slope(u, float((p - o) @ n)) if CAT[who]["size"][1] < .7 else None)
                     P.block(p, r)
 
 
 def run(near=None, to=None):
     P = Place()
-    ground = lambda q: float(on_ground([q])[0])  # noqa: E731
     tiles = [(i, j) for i in range(-10, 9) for j in range(-9, 10)]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
@@ -264,72 +420,82 @@ def run(near=None, to=None):
                     trees.append((p, r[1]))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
                     lamps.append((p, r[1], r[3]))
-    shops = {}
+    garage = {}
+    f = WORK / "doors.json"                                                           # nothing stands in a door, on its steps or in front of a garage
+    for r in json.loads(f.read_text()) if f.exists() else ():
+        p, n, w = np.array(r[2:4]), np.array(r[4:6]), r[6]
+        if r[1] == "garage":
+            garage.setdefault(r[0], []).append((p, n, w))
+            if rnd("drain", *r[2:4]) < .07:
+                P.put("trench_drain", p + n * .35, None, np.arctan2(*n), ("drain", *r[2:4]), "driveway", .5 * rnd("dl", *r[2:4]), .001)
+        for t in np.arange(w / 2 - .1, 4.4 if r[1] == "garage" else max(0, r[8] or 0) + .75, .7):
+            q = p + n * t
+            P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
+    shops, front, polys, back, rooms = {}, [], [], [], {}
+    f = WORK / "shops.json"
+    for l in json.loads(f.read_text()).values() if f.exists() else ():
+        for r in l:
+            a, b = np.array(r[2:4]), np.array(r[4:6])
+            m, L = (a + b) / 2, float(np.hypot(*(b - a)))
+            rooms.setdefault((int(m[0] // 24), int(m[1] // 24)), []).append(dict(kind=r[1], m=m, L=L, door=a + (b - a) / L * r[11] if r[11] >= 0 and L > .1 else None, sign=r[12], key=(r[0], round(m[0], 1), round(m[1], 1))))
     for i, j in tiles:
         f = OUT / f"buildings/{i}_{j}.json"
         for b in json.loads(f.read_text())["buildings"] if f.exists() else []:
-            for q, (a, c, u, n, L, ya, yb, d) in enumerate(fronts(b, np.array([i * 256., j * 256.]))):
-                key = (b["id"], q)
-                if d > 9 or d < 2.2:
+            o = np.array([i * 256., j * 256.])
+            for q, (a, c, u, n, L, ya, yb, d) in enumerate(fronts(b, o)):
+                front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
+            polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
+            back += rears(b, o)
+    log("around the houses", items_sites.run(P, near, front, polys, back))
+    for b, key, a, u, n, L, ya, yb, d, drive in front:
+        if d > 9 or d < 2.2:
+            continue
+        home, shop = b["use"] in HOMES, b["use"] in SHOPS
+        if shop:
+            shops[(int(a[0] // 48), int(a[1] // 48))] = 1
+        s = lambda t, a=a, u=u, L=L: a + u * (L * t)  # noqa: E731
+        beside = .2 if rnd("side", *key) < .5 else .8
+        if not P.free(s(beside) + n * .45, .4) and P.free(s(1 - beside) + n * .45, .4):      # the door is there
+            beside = 1 - beside
+        if home:                                                              # who lives here shows beside the door
+            who = rnd("who", b["id"])
+            if who < .26:                                                     # likes plants
+                P.group("stoop", 2 + int(rnd("ns", *key) * 5), (*key, "s"), s(beside) + n * .02, u, n, min(3.6, L * .5), True, P.pick("stoop", (*key, "f"), "plants"), .93)
+            elif who < .36:                                                   # children
+                P.group("stoop", 2 + int(rnd("ns", *key) * 3), (*key, "s"), s(beside) + n * .02, u, n, min(3.2, L * .5), True, "kids_bike" if rnd("kb", *key) < .5 else "rain_boots", .3)
+            elif who < .70:
+                P.group("stoop", 1 + int(rnd("ns", *key) * 3.2), (*key, "s"), s(beside) + n * .02, u, n, min(2.4, L * .4), True)
+        if home and rnd("walk", *key) < .17:
+            P.group("sidewalk_home", 1 + int(rnd("nw", *key) * 2.5), (*key, "w"), s(1 - beside) + n * .02, u, n, min(3, L * .5), True)
+        if (home or shop) and rnd("bulk", *key) < .03:                        # moving day, or left for whoever wants it
+            P.group("kerb_bulk", 3 + int(rnd("nb", *key) * 6), (*key, "b"), s(.5) + n * (d - .75), u, -n, min(4.5, L * .8), False)
+        elif home and rnd("bags", *key) < .05:                                # rubbish out for the truck
+            P.group("kerb_bulk", 1 + int(rnd("nb", *key) * 3), (*key, "b"), s(.3) + n * (d - .6), u, -n, min(2.5, L * .8), False, "trash_bags", .9)
+        if shop:
+            here = [r for i in (-1, 0, 1) for j in (-1, 0, 1) for r in rooms.get((int((a + u * L / 2)[0] // 24) + i, int((a + u * L / 2)[1] // 24) + j), ())
+                    if abs((r["m"] - a) @ n) < 1.8 and 0 < (r["m"] - a) @ u < L]
+            for r in here:
+                shop_front(P, r, n, d)
+            if not here and rnd("shop", *key) < .3:
+                P.group("sidewalk_shop", 1 + int(rnd("np", *key) * 3), (*key, "p"), s(.25 + .5 * rnd("pp", *key)) + n * .05, u, n, min(3.2, L * .5), True)
+        # lids and boxes of the utilities, square to the kerb
+        for m in range(int(L // 4.5)):
+            if d > 1.8 and rnd("lid", *key, m) < .34:
+                k = P.pick("sidewalk_flat", (*key, "lid", m))
+                if k in (None, "tree_grate", "trench_drain") or (k in ("cellar_door", "vault_lights") and not shop):
                     continue
-                y = lambda p, a=a, u=u, L=L, ya=ya, yb=yb: ya + (yb - ya) * float(np.clip((p - a) @ u / L, 0, 1))  # noqa: E731
-                home, shop = b["use"] in HOMES, b["use"] in SHOPS
-                if shop:
-                    shops[(int(a[0] // 48), int(a[1] // 48))] = 1
-                s = lambda t, a=a, u=u, L=L: a + u * (L * t)  # noqa: E731
-                beside = .2 if rnd("side", *key) < .5 else .8
-                if home:                                                              # who lives here shows beside the door
-                    who = rnd("who", b["id"])
-                    if who < .26:                                                     # likes plants
-                        P.group("stoop", 2 + int(rnd("ns", *key) * 5), (*key, "s"), s(beside) + n * .02, u, n, min(3.6, L * .5), y, True, P.pick("stoop", (*key, "f"), "plants"), .93)
-                    elif who < .36:                                                   # children
-                        P.group("stoop", 2 + int(rnd("ns", *key) * 3), (*key, "s"), s(beside) + n * .02, u, n, min(3.2, L * .5), y, True, "kids_bike" if rnd("kb", *key) < .5 else "rain_boots", .3)
-                    elif who < .70:
-                        P.group("stoop", 1 + int(rnd("ns", *key) * 3.2), (*key, "s"), s(beside) + n * .02, u, n, min(2.4, L * .4), y, True)
-                if home and rnd("walk", *key) < .17:
-                    P.group("sidewalk_home", 1 + int(rnd("nw", *key) * 2.5), (*key, "w"), s(1 - beside) + n * .02, u, n, min(3, L * .5), y, True)
-                if (home or shop) and rnd("bulk", *key) < .03:                        # moving day, or left for whoever wants it
-                    P.group("kerb_bulk", 3 + int(rnd("nb", *key) * 6), (*key, "b"), s(.5) + n * (d - .75), u, -n, min(4.5, L * .8), ground, False)
-                elif home and rnd("bags", *key) < .05:                                # rubbish out for the truck
-                    P.group("kerb_bulk", 1 + int(rnd("nb", *key) * 3), (*key, "b"), s(.3) + n * (d - .6), u, -n, min(2.5, L * .8), ground, False, "trash_bags", .9)
-                if shop:
-                    what = rnd("shop", *key)
-                    if what < .24 and d > 2.8:
-                        P.tables(2 + int(rnd("nc", *key) * 4), (*key, "c"), s(.5) + n * .1, u, n, L * .8, y)
-                    elif what < .36:
-                        P.group("grocery", 4 + int(rnd("ng", *key) * 7), (*key, "g"), s(.4) + n * .03, u, n, L * .7, y, True, "produce_crate", .9)
-                    elif what < .42:
-                        P.group("grocery", 4 + int(rnd("ng", *key) * 7), (*key, "g"), s(.5) + n * .03, u, n, L * .75, y, True, "flower_buckets", .8)
-                    elif what < .60:                                                  # a pot on each side of the door
-                        k = P.pick("sidewalk_shop", (*key, "f"), "plants")
-                        for t in (.38, .62):
-                            q = s(t) + n * .42
-                            if k and P.free(q, .25):
-                                P.put(k, q, y(q), 6.28 * rnd("ph", *key, t), (*key, t), "sidewalk_shop", rnd("pl", *key))
-                                P.block(q, .3)
-                    elif what < .85:
-                        P.group("sidewalk_shop", 1 + int(rnd("np", *key) * 3), (*key, "p"), s(.25 + .5 * rnd("pp", *key)) + n * .05, u, n, min(3.2, L * .5), y, True)
-                    if d > 3.2 and rnd("board", *key) < .4 and "sandwich_board" in CAT:
-                        P.group("sidewalk_shop", 1, (*key, "k"), s(.3 + .4 * rnd("kp", *key)) + n * (d - .7), u, n, 1.2, ground, False, "sandwich_board")
-                # lids and boxes of the utilities, square to the kerb
-                for m in range(int(L // 4.5)):
-                    if d > 1.8 and rnd("lid", *key, m) < .34:
-                        k = P.pick("sidewalk_flat", (*key, "lid", m))
-                        if k in (None, "tree_grate", "trench_drain") or (k in ("cellar_door", "vault_lights") and not shop):
-                            continue
-                        free = d - 1.3 if k == "cellar_door" else .45 + (d - 1.0) * rnd("ld", *key, m) ** .5
-                        p = s((m + .2 + .6 * rnd("lw", *key, m)) * 4.5 / L) + n * free
-                        turn = 0 if k != "spray_marks" else 6.28 * rnd("lt", *key, m)
-                        if P.free(p, .35):
-                            P.put(k, p, ground(p) + .001, np.arctan2(*n) + turn, (*key, "lid", m), "sidewalk_flat", None, True)
-                            P.block(p, .3)
-                for m in range(int(L // 5)):                                          # what the wind and people leave: at the kerb or against the wall
-                    if rnd("lit", *key, m) < (.34 if shop else .2):
-                        k = P.pick("sidewalk_shop" if shop else "sidewalk_home", (*key, "l", m), "litter")
-                        out = d - .12 - .4 * rnd("ly", *key, m) ** 2 if rnd("lz", *key, m) < .6 else .12 + .3 * rnd("ly", *key, m)
-                        p = s((m + rnd("lx", *key, m)) * 5 / L) + n * out
-                        if k and P.free(p, .1):
-                            P.put(k, p, ground(p), 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter", None, True)
+                free = d - 1.3 if k == "cellar_door" else .45 + (d - 1.0) * rnd("ld", *key, m) ** .5
+                p = s((m + .2 + .6 * rnd("lw", *key, m)) * 4.5 / L) + n * free
+                turn = 0 if k != "spray_marks" else 6.28 * rnd("lt", *key, m)
+                if P.free(p, .35, True) and P.put(k, p, None, np.arctan2(*n) + turn, (*key, "lid", m), "sidewalk_flat", None, .001):
+                    P.block(p, .3)
+        for m in range(int(L // 5)):                                          # what the wind and people leave: at the kerb or against the wall
+            if rnd("lit", *key, m) < (.34 if shop else .2):
+                k = P.pick("sidewalk_shop" if shop else "sidewalk_home", (*key, "l", m), "litter")
+                out = d - .12 - .4 * rnd("ly", *key, m) ** 2 if rnd("lz", *key, m) < .6 else .12 + .3 * rnd("ly", *key, m)
+                p = s((m + rnd("lx", *key, m)) * 5 / L) + n * out
+                if k and P.free(p, .1, True):
+                    P.put(k, p, None, 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter")
     yards(P, near)
     items_wild.place(P, CAT, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
@@ -346,7 +512,7 @@ def run(near=None, to=None):
             if rnd("leaf", *key, m) < .4 and "leaf_litter" in CAT:
                 h = 6.28 * rnd("lh", *key, m)
                 q = p + (.7 + 1.9 * rnd("ld", *key, m)) * np.array([np.sin(h), np.cos(h)])
-                P.put("leaf_litter", q, ground(q) + .002, h, (*key, "leaf", m), "litter", None, True)
+                P.put("leaf_litter", q, None, h, (*key, "leaf", m), "litter", None, .002)
         if rnd("bed", *key) < .22:
             h = 6.28 * rnd("bh", *key)
             q = p + .55 * np.array([np.sin(h), np.cos(h)])
@@ -355,9 +521,9 @@ def run(near=None, to=None):
                 key = (*key, 1)
                 k = P.pick("tree_bed", key)
             if k and P.free(q, .1):
-                P.put(k, q, ground(q) - .02, h, key, "tree_bed")
+                P.put(k, q, None, h, key, "tree_bed", None, -.02)
                 P.block(q, .3)
-    f = WORK / "fixtures.json"
+    f = Path(os.environ.get("FIXTURES") or WORK / "fixtures.json")
     for tile, rows in (json.loads(f.read_text()) if f.exists() else {}).items():      # on walls and roofs
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}
@@ -371,7 +537,7 @@ def run(near=None, to=None):
         P.n["fixtures"] = P.n.get("fixtures", 0) + len(rows)
     gone = P.thin()
     P.write(to)
-    log("items", sum(P.n.values()), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k != "no foot"), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":

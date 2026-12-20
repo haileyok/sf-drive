@@ -1,6 +1,6 @@
 """What lies round the foot of a tree that stands in a lawn: a low mound of bare soil with fallen leaves, needles or bark, ragged at the edge.
 
-  blender -b -P blender/props/trees_foot.py -- [--sheets]
+  blender -b -P blender/props/trees_foot.py -- [--sheets]      into the staging folder; then trees_publish.py treefoot
 
 Kind `treefoot`, 8 looks, one file and one material. Origin on the ground at the middle of the stem; put it at the same place as the tree, turned to the
 slope of the ground (the tree itself stays upright). Its radius is about 1.0 m at scale 1: use scale = .5 + the tree's height / 16, .6 to 1.7.
@@ -11,6 +11,7 @@ import math
 import sys
 from pathlib import Path
 
+import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -142,7 +143,8 @@ def ring(i, rng, rad, seg, rings, cells, litter):
     """the mound and, near the camera, leaves that lie on it"""
     s = K.Soup()
     ph = rng.uniform(0, 6.283, 3)
-    z = lambda r, a: .010 + .050 * (1 - np.clip(r / rad, 0, 1) ** 1.5) + .010 * np.sin(a * 3 + ph[0]) * np.sin(r / rad * 5) + .006 * np.sin(a * 7 + ph[1] + r * 9)
+    out = lambda r: np.clip(r / rad, 0, 1)                            # the rim dips under the grass, or it floats where the lawn is uneven
+    z = lambda r, a: .012 + .052 * (1 - out(r) ** 1.5) - .030 * out(r) ** 5 + .010 * np.sin(a * 3 + ph[0]) * np.sin(out(r) * 5) + .006 * np.sin(a * 7 + ph[1] + r * 9)
     a = np.arange(seg) / seg * 2 * np.pi
     rr = np.linspace(0, 1, rings + 1)[1:] * rad
     V = [[0, 0, float(z(np.array(0.), 0.))]] + [[r * math.cos(b), r * math.sin(b), float(z(r, b))] for r in rr for b in a]
@@ -187,7 +189,10 @@ def ring(i, rng, rad, seg, rings, cells, litter):
 
 def build():
     import trees as TT
-    kit.reset()
+    if kit.flag("sheets"):
+        kit.reset()
+    else:                                                            # nothing here needs the graphics card but the picture sheet
+        bpy.ops.wm.read_factory_settings(use_empty=True)
     cells = textures()
     nodes, ent, look0 = [], {}, []
     for n in range(8):
@@ -200,14 +205,16 @@ def build():
         look0.append(l0)
         ent[key] = dict(glb=f"{SLOT}.glb", lods=[dict(node=f"{key}.l{q}", tris=K.tri_count(l), slots=[SLOT], to=t) for q, (l, t) in enumerate(((l0, 18), (l1, 170)))], **T.bounds(l0), radius=rad)
         kit.log(key, "tris", K.tri_count(l0), K.tri_count(l1))
-    size = K.write_glb(kit.OUT_PROPS / f"{SLOT}.glb", nodes, {SLOT: {"pbrMetallicRoughness": {}}}, {})
+    out = TT.TMP / "stage"
+    (out / "tex").mkdir(parents=True, exist_ok=True)
+    size = K.write_glb(out / f"{SLOT}.glb", nodes, {SLOT: {"pbrMetallicRoughness": {}}}, {})
     J, tot = {}, 0
     for m, k, q in (("albedo", "color", 86), ("normal", "normal", 82), ("orm", "orm", 78)):
         b = TT.webp(L.DIR / f"{SLOT}_{m}.png", q, (1024, 1024) if m == "orm" else None)
         f = f"tex/{SLOT}_{'c' if m == 'albedo' else 'n' if m == 'normal' else 'orm'}.webp"
-        (kit.OUT_PROPS / f).write_bytes(b)
+        (out / f).write_bytes(b)
         J[k], tot = f, tot + len(b)
-    T.publish(SLOT, ent, 8, {SLOT: dict(**J, cutoff=.42, twoSided=True)})
+    T.fragment(out, SLOT, ent, 8, {SLOT: dict(**J, cutoff=.42, twoSided=True)})
     kit.log(f"{SLOT}: {size / 1e6:.2f} MB, textures {tot / 1e6:.2f} MB")
     if kit.flag("sheets"):
         M = {SLOT: dict(files={"c": str(L.DIR / f"{SLOT}_albedo.png"), "n": str(L.DIR / f"{SLOT}_normal.png"), "orm": str(L.DIR / f"{SLOT}_orm.png")}, cutoff=.42)}

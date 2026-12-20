@@ -155,7 +155,8 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
 `WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them.
-`shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop.
+`shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
+and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
 `public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
 

@@ -219,13 +219,27 @@ def place(recs, fo):
     return parc, lots
 
 
-def sampler(shift):
-    hi, mu = G["hi"], G["mu"]
+def sampler(shift, under=None):
+    """Heights and their weights at points. under: outline of a small house; what stands over it with gaps, a tree or a mast, is cut off at the
+    height where most of the last returns lie."""
+    hi, mu, lo = G["hi"], G["mu"], G["lo"]
+
+    def cell(x, z):
+        return (np.clip(np.rint((z - shift[1] - Z0) * 2).astype(int), 0, H5 - 1), np.clip(np.rint((x - shift[0] - X0) * 2).astype(int), 0, W5 - 1))
+
+    top = np.inf
+    if under is not None:
+        b = under.bounds
+        x, z = np.meshgrid(np.arange(b[0], b[2] + .5, .5), np.arange(b[1], b[3] + .5, .5))
+        m = shapely.contains_xy(under.buffer(-0.4), x, z)
+        c = cell(x[m], z[m])
+        if m.sum() > 8 and np.mean((mu[c] > 90) & (hi[c] - lo[c] > 3)) > 0.15:
+            top = max(np.nanpercentile(lo[c], 80) + 0.5, _local_ground(under) + 2.8)
 
     def sample(x, z):
-        i = np.clip(np.rint((x - shift[0] - X0) * 2).astype(int), 0, W5 - 1)
-        k = np.clip(np.rint((z - shift[1] - Z0) * 2).astype(int), 0, H5 - 1)
-        return hi[k, i], np.where(mu[k, i] > 110, 0.4, 1.0)
+        c = cell(x, z)
+        h = hi[c]
+        return np.where((mu[c] > 90) & (h - lo[c] > 3), np.minimum(h, top), h), np.where(mu[c] > 110, 0.4, 1.0)
     return sample
 
 
@@ -456,8 +470,8 @@ def _parts_of(k):
         h = float(str(t.get("height", "0")).split()[0].rstrip("m") or 0) if "height" in t else 0
         h = h or 3.4 * float(str(t.get("building:levels", "3")).split(";")[0]) + 1.5
         return k, [{"poly": g, "kind": "flat", "y1": ground + h, "ridge": None, "dir": None}], None, ground
-    s = sampler(r["shift"])
     A = g.area
+    s = sampler(r["shift"], g if A < 700 else None)
     n = int(min(26, 6 + A / 130))
     lam = 6 + 0.005 * A
     th = axis_of(pts[:-1])
@@ -504,7 +518,7 @@ def build(reuse=False):
         byb.setdefault(r["block"], []).append(k)
     blocks = {b: shapely.box(*shapely.total_bounds([recs[k]["poly"] for k in ks])).buffer(5) for b, ks in byb.items()}
     G.update(recs=recs, lots=lots, land={b: shapely.union_all(pp[pt.query(g, predicate="intersects")]).buffer(0.02) for b, g in blocks.items()},
-             hi=np.load(WORK / "dsm05.npy", mmap_mode="r"), mu=np.load(WORK / "multi05.npy", mmap_mode="r"))
+             hi=np.load(WORK / "dsm05.npy", mmap_mode="r"), lo=np.load(WORK / "low05.npy", mmap_mode="r"), mu=np.load(WORK / "multi05.npy", mmap_mode="r"))
     with ProcessPoolExecutor(PROCS, ctx) as ex:
         res = [q for part in ex.map(_outlines, byb.values(), chunksize=4) for q in part]
     good = 0

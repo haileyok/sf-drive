@@ -1,0 +1,448 @@
+"""Building sites, street works, alleys, parking lots, parks, waterfront and rear yards: whole scenes of the things of docs/ITEMS.md.
+
+items_place.py calls `run(P, near)` before it goes along the house fronts, so that everything else keeps clear of them. Street works and the boxes of
+builders stand only in a stretch of the parking lane where no car stands, no garage opens, and no hydrant or bus stop needs the kerb: never in a lane
+that traffic uses. All kinds, places and chances are picked by `rnd`, so a rebuild changes nothing that hasn't changed itself.
+"""
+import json
+import pickle
+
+import numpy as np
+import shapely
+
+from common import OUT, WORK
+from streets_base import base, masks, rnd, tree_of
+from streets_base import ground as on_ground
+from streets_data import right_of
+
+FLAT = {"commercial_old", "office_mid", "storefront", "midcentury", "modern_res", "warehouse", "civic"}      # fronts without bay windows
+
+
+def grid(p, m):
+    return int(p[0] // m), int(p[1] // m)
+
+
+class Scene:
+    """Things set out by hand: u along the kerb or wall, v towards `out`. A thing's front looks towards `out` when turn is 0."""
+
+    def __init__(self, P, o, out, key, place):
+        self.P, self.o, self.out, self.along, self.key, self.place, self.n = P, np.asarray(o, float), np.asarray(out, float), np.array([out[1], -out[0]]), key, place, 0
+        self.head = float(np.arctan2(*out))
+
+    def at(self, u, v):
+        return self.o + self.along * u + self.out * v
+
+    def put(self, kind, u, v, turn=0.0, look=None, up=0.0, y=None, clear=True, jitter=.06):
+        if kind not in self.P.cat:
+            return False
+        self.n += 1
+        k, c, p = (*self.key, self.n), self.P.cat[kind], self.at(u, v)
+        w, d = c["max"][0] - c["min"][0], c["max"][2] - c["min"][2]
+        s, t = np.sin(self.head + turn), np.cos(self.head + turn)
+        x = np.array([t, -s])                                                      # its own x
+        spots = [p + x * (q - (w - min(w, d)) / 2) for q in np.linspace(0, w - min(w, d), max(1, round(w / max(.6, min(w, d)))))] if w > d else [p]
+        if clear and not all(self.P.free(q, min(w, d) * .42) for q in spots):
+            return False
+        if not self.P.put(kind, p, y, self.head + turn + (rnd("j", *k) - .5) * 2 * jitter, k, self.place, look, up):
+            return False
+        for q in spots:
+            self.P.block(q, min(w, d) * .5)
+        return True
+
+    def some(self, kinds, i):
+        kinds = kinds.split()
+        return kinds[int(rnd("some", *self.key, i) * len(kinds))]
+
+
+# ------------------------------------------------------------------ stretches of the parking lane without a car
+def free_kerb(P, clear, near):
+    """Pieces of at least 9 m: c middle, go the way traffic runs beside it, out unit vector to the road, L length, kerb and road: metres from c to both sides.
+    clear: what needs the kerb for itself (hydrants, bus stops)."""
+    (g, _), m = base(), masks()
+    f = WORK / "ground_ramps.pkl"
+    cuts = [r for r in pickle.loads(f.read_bytes())["ramps"]] if f.exists() else []
+    ct, ht = tree_of([c["p"] for c in cuts]), tree_of(clear)
+    out = []
+    for e in g.edges:
+        if e.level or not e.onroad or e.cls in ("motorway", "motorway_link", "trunk_link") or e.line.len < 40:
+            continue
+        if near and np.hypot(*(e.line.at(e.line.len / 2) - near[:2])) > near[2] + 150:
+            continue
+        for ln in e.lanes:
+            side = 1 if ln.offset > e.shift else -1
+            if ln.kind != "parking" or e.bike.get(side) == "track" or (e.parking.get(side) or {}).get("type") != "parallel":
+                continue
+            s = np.arange(e.trim[0] + 7, e.line.len - e.trim[1] - 7, .5)
+            if len(s) < 18:
+                continue
+            q, t = e.at(s, np.full(len(s), ln.offset)), e.line.tan(s)
+            kerb = m.curb(q[:, 0], q[:, 1])
+            ok = (kerb > .55) & (kerb < 2.2)
+            for i in np.flatnonzero(ok):
+                ok[i] = P.free(q[i], .95) and not ht.query_ball_point(q[i], 5.5) and not any(
+                    abs((cuts[j]["p"] - q[i]) @ t[i]) < cuts[j]["w"] / 2 + .9 for j in ct.query_ball_point(q[i], 5))
+            i = 0
+            while i < len(s):
+                j = i
+                while j < len(s) and ok[j]:
+                    j += 1
+                if (j - i) * .5 >= 9:
+                    a, b, c = i, j - 1, (i + j - 1) // 2
+                    r = right_of(t[c]) * side                                       # towards the sidewalk
+                    y = on_ground(q[[a, b]], False)
+                    if t[a] @ t[b] > .998 and abs(y[0] - y[1]) / ((b - a) * .5) < .055:
+                        go = t[c] * (1 if side == 1 or e.oneway else -1)
+                        out.append(dict(c=q[c], go=go, out=-r, L=(b - a) * .5, kerb=float(kerb[c]), road=ln.width / 2, name=e.name, key=(e.id, side, i)))
+                i = max(j, i + 1)
+    return out
+
+
+def street_works(P, runs):
+    """A trench in the parking lane: signs and drums against the traffic first, then the hole with what digs it, then the store."""
+    best = {}
+    for r in runs:
+        if r["L"] >= 14:
+            best.setdefault(grid(r["c"], 330), []).append(r)
+    n = 0
+    for cell, l in sorted(best.items()):
+        if rnd("works", *cell) > .75:
+            continue
+        r = min(l, key=lambda r: rnd("wk", *r["key"]) - (.4 if r["L"] > 19 else 0))
+        key = ("works", *r["key"])
+        S = Scene(P, r["c"], r["out"], key, "street_work")
+        k = np.sign(S.along @ r["go"]) or 1                                          # u grows the way the traffic goes when k = 1
+        L = min(r["L"] - 1, 26)
+        put = lambda kind, a, v, turn=0.0, **kw: S.put(kind, k * (a - L / 2), v, turn, **kw)  # noqa: E731   a: metres from the end that traffic reaches first
+        edge, look = min(r["road"], 1.15) - .32, rnd("lk", *key)                     # v of the row towards the traffic
+        cone = "traffic_drum" if rnd("co", *key) < .5 else "traffic_cone"
+        for i in range(3):                                                           # a taper from the kerb to the lane
+            put(cone, .4 + i * 1.3, -.7 + (edge + .7) * i / 2, 6.28 * rnd("ct", *key, i), look=look)
+        if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
+            put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
+        a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
+        fence = S.some("water_barrier orange_net barricade traffic_drum", 1)
+        step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4}[fence]
+        for i in range(int((b - a) / step)):
+            put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
+        kind = rnd("kd", *key)
+        rest = [("mini_digger", 3.4), ("spoil_heap", 2.8), ("pipe_stack", 3.3), ("tool_chest", 1.7), ("light_tower", 2.5)] if kind < .4 else \
+            [("steel_plate", 3.0), ("steel_plate", 3.0), ("generator", 3.0), ("jackhammer", 1.9), ("work_light", 1.3), ("sandbag", .8)] if kind < .7 else \
+            [("paver_stack", 1.4), ("plate_compactor", 1.3), ("spoil_heap", 2.8), ("cement_bags", 1.4), ("wheelbarrow", 1.6), ("cable_drum", 1.7), ("rebar_bundle", 3.5)]
+        at = a + .3
+        for i, (what, w) in enumerate(rest):
+            if at + w > b:
+                continue
+            put(what, at + w / 2, -.42, np.pi if rnd("tn", *key, i) < .5 else 0, up=.004 if what == "steel_plate" else 0, jitter=.05)
+            at += w + .35
+        put("barricade", L - .1, 0, np.pi / 2, look=look)
+        S2 = Scene(P, r["c"] - r["out"] * (r["kerb"] + .55), r["out"], (*key, "s"), "street_work")
+        S2.put("temp_sign", -k * (L / 2 + 1.2), 0, -k * np.pi / 2)                   # on the sidewalk, for those who walk
+        n += 1
+    return n
+
+
+def renovations(P, runs, fronts):
+    """A house in scaffolding: a covered walk under it, the scaffold on its deck, a box for the debris at the kerb."""
+    near = {}
+    for r in runs:
+        near.setdefault(grid(r["c"], 24), []).append(r)
+    best = {}
+    for f in fronts:
+        b, key, a, u, n, L, ya, yb, d, garage = f
+        if garage or P.on("grass", a + u * L / 2 + n) or b["style"] not in FLAT or not 5.2 < L < 24 or abs(yb - ya) / L > .035 or not 3.3 < d < 6.8 or b.get("stories", 1) < 2 or b.get("landmark"):
+            continue
+        mid = a + u * L / 2 + n * d
+        c = grid(mid, 24)
+        r = [r for i in (-1, 0, 1) for j in (-1, 0, 1) for r in near.get((c[0] + i, c[1] + j), ()) if abs((r["c"] - mid) @ n) < 3.2 and abs((r["c"] - mid) @ u) < L / 2 + 3 and r["out"] @ n > .9]
+        if r:
+            best.setdefault(grid(mid, 400), []).append((f, max(r, key=lambda r: r["L"])))
+    done = 0
+    for cell, l in sorted(best.items()):
+        (b, key, a, u, n, L, ya, yb, d, _), r = min(l, key=lambda e: rnd("reno", *e[0][1]))
+        k = ("reno", *key)
+        S = Scene(P, a + u * L / 2, n, k, "construction")
+        m, look = int((L - .1) / 2.44), rnd("cw", *k)
+        y0 = float(on_ground([S.at(q * L * .45, v) for q in (-1, 0, 1) for v in (.4, 1.7)]).min())
+        for i in range(m):
+            S.put("covered_walk", (i - (m - 1) / 2) * 2.44, 1.0, look=look, y=y0, clear=False, jitter=0)
+        q = int((L - .2) / 2.13)
+        lifts = 1 if b["stories"] < 4 else 2
+        for h in range(lifts):
+            for i in range(q):
+                S.put("scaffold", (i - (q - 1) / 2) * 2.13, .95, look=rnd("sc", *k), y=y0 + 2.705 + h * 3.86, clear=False, jitter=0)
+        end = m * 1.22 + .5
+        S.put("site_sign", end, .4, look=rnd("ss", *k))
+        # at the kerb, in front of it
+        T = Scene(P, r["c"], r["out"], (*k, "k"), "construction")
+        w = r["L"]
+        T.put("debris_box" if rnd("db", *k) < .7 else "dumpster", -w / 2 + 2.6, -.12, 0, jitter=.02)
+        at = -w / 2 + 5.3
+        for i, (what, s) in enumerate((("portable_toilet", 1.5), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
+            if at + s > w / 2 - .3:
+                break
+            T.put(what, at + s / 2, -.3, np.pi if what == "portable_toilet" else 0)
+            at += s
+        for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
+            T.put("traffic_cone" if rnd("tc", *k) < .6 else "traffic_drum", x, .78 if i % 2 == 0 else .95, look=rnd("tl", *k))
+        done += 1
+    return done
+
+
+def sites(P, near, houses, walk):
+    """The city's own building sites (OpenStreetMap): a wall of plywood along the sidewalk with a gate of wire, inside it the machines and stores."""
+    _, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+    n = 0
+    for g, t in areas:
+        if t.get("landuse") not in ("construction", "brownfield") or g.area < 220:
+            continue
+        c = np.array(g.representative_point().coords[0])
+        if near and np.hypot(*(c - near[:2])) > near[2] + 60:
+            continue
+        g = g.simplify(.6)
+        free = g.buffer(-.4).difference(shapely.union_all([h.buffer(1.0) for h in houses(g)]))
+        if free.is_empty or free.area < 180:
+            continue
+        key = ("site", t["osm"])
+        gate = False
+        fence = rnd("hl", *key)
+        for ring in [q.exterior for q in shapely.get_parts(g) if q.geom_type == "Polygon"]:
+            p = np.array(ring.coords)
+            if not ring.is_ccw:
+                p = p[::-1]
+            for i, (a, b) in enumerate(zip(p, p[1:])):
+                L = np.hypot(*(b - a))
+                if L < 5:
+                    continue
+                u = (b - a) / L
+                out = np.array([u[1], -u[0]])                                         # a ring against the clock has its outside on the right
+                S = Scene(P, (a + b) / 2, out, (*key, i), "construction")
+                m = int(L / 2.44)
+                hole = int(rnd("gt", *key, i) * (m - 3)) + 1 if m > 6 and (not gate or m > 30) else -9
+                for j in range(m):
+                    x = (j - (m - 1) / 2) * 2.44
+                    q = S.at(x, -.15)
+                    if not free.buffer(1.2).contains(shapely.Point(q)) or not walk(S.at(x, 2.0)):
+                        continue
+                    if hole <= j < hole + 2:
+                        if j == hole:
+                            S.put("fence_panel", x + 1.22, -.3, clear=False, jitter=.01)
+                            S.put("site_sign", x - 1.6, .25, jitter=.03)
+                            gate = True
+                        continue
+                    S.put("hoarding", x, -.35, look=fence if rnd("hp", *key, i, j) < .8 else None, clear=False, jitter=.004,
+                          y=float(on_ground([S.at(x + e, v) for e in (-1.15, 0, 1.15) for v in (-.35, -.1, .15)]).min()) - .01)
+        # inside: the big things first
+        room = free.buffer(-2.2)
+        if room.is_empty:
+            continue
+        x0, z0, x1, z1 = room.bounds
+        A = room.area
+        want = ["mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
+                "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder"]
+        if t["landuse"] == "brownfield":
+            want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
+        want = want * (1 if A < 2500 else 2 if A < 9000 else 4)
+        S = Scene(P, (0, 0), (0, 1), (*key, "in"), "construction")
+        h = rnd("sh", *key) * 6.28
+        for i, kind in enumerate(want):
+            for q in range(8):
+                p = np.array([x0 + (x1 - x0) * rnd("sx", *key, i, q), z0 + (z1 - z0) * rnd("sz", *key, i, q)])
+                if room.contains(shapely.Point(p)):
+                    if S.put(kind, p[0], p[1], h + (np.pi / 2) * int(rnd("st", *key, i) * 4), jitter=.25):
+                        break
+        n += 1
+    return n
+
+
+def alleys(P, near, walls):
+    """Along the walls of alleys: what the shops and flats there put out at the back."""
+    ways, _ = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+    n = 0
+    for g, t in ways:
+        if t.get("service") != "alley" or t.get("tunnel") or g.length < 15:
+            continue
+        for q in range(int(g.length // 9)):
+            for side in (-1, 1):
+                key = ("alley", t["osm"], q, side)
+                if rnd(*key) > .4:
+                    continue
+                s = (q + .2 + .6 * rnd("s", *key)) * 9
+                p, p2 = np.array(g.interpolate(s).coords[0]), np.array(g.interpolate(s + .5).coords[0])
+                if near and np.hypot(*(p - near[:2])) > near[2]:
+                    continue
+                w = walls(p, (p2 - p) / max(1e-6, np.hypot(*(p2 - p))), side)
+                if w is None or P.on("grass", w[0] + w[2] * .6):
+                    continue
+                o, u, out, L = w
+                P.group("alley", 1 + int(3.4 * rnd("n", *key)), key, o + out * .02, u, out, min(5.5, L), True, None, .6)
+                n += 1
+                if rnd("chute", *key) < .05:
+                    S = Scene(P, o, out, (*key, "c"), "construction")
+                    if S.put("debris_box", 0, P.cat["debris_box"]["size"][2] / 2 + .08, jitter=0):      # the chute ends over the open box
+                        S.put("debris_chute", 0, .02, y=float(on_ground([S.at(0, .5)])[0]) + P.cat["debris_box"]["max"][1] - .75, clear=False, jitter=0)
+    return n
+
+
+def lots(P, near, houses):
+    """Parking lots: chargers, trolleys, a box for clothes, along their edges."""
+    _, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+    n = 0
+    for g, t in areas:
+        if t.get("amenity") != "parking" or t.get("parking") in ("underground", "multi-storey", "street_side", "lane", "rooftop") or t.get("building") or not 250 < g.area < 20000:
+            continue
+        c = np.array(g.representative_point().coords[0])
+        if near and np.hypot(*(c - near[:2])) > near[2]:
+            continue
+        inner = g.buffer(-.9)
+        if inner.is_empty:
+            continue
+        inner = max(shapely.get_parts(inner), key=lambda q: q.area)
+        ring = inner.exterior
+        blocked = shapely.union_all([h.buffer(.5) for h in houses(g)])
+        for i in range(max(1, min(7, int(ring.length // 38)))):
+            key = ("lot", t["osm"], i)
+            s = ring.length * rnd("s", *key)
+            p, p2 = np.array(ring.interpolate(s).coords[0]), np.array(ring.interpolate(s + .5).coords[0])
+            u = (p2 - p) / max(1e-6, np.hypot(*(p2 - p)))
+            inn = np.array([-u[1], u[0]]) * (1 if ring.is_ccw else -1)
+            kind = P.pick("parking_lot", key)
+            if not kind or blocked.contains(shapely.Point(p)) or P.on("grass", p):
+                continue
+            S = Scene(P, p, inn, key, "parking_lot")
+            n += S.put(kind, 0, 0)
+            if kind in ("ev_charger", "motorbike", "moped", "shopping_cart"):          # these come in rows
+                for j in range(1, 2 + int(3 * rnd("m", *key))):
+                    S.put(kind, j * {"ev_charger": 2.7, "motorbike": 1.1, "moped": 1.0, "shopping_cart": .75}[kind], 0, look=None if kind != "ev_charger" else rnd("el", *key))
+    return n
+
+
+def parks(P, near, green, wet):
+    """Tables on the lawn, a fountain at the path, balls and bikes at a playground; along the water the same with gulls."""
+    ways, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+    n = 0
+    for g, t in areas:
+        kind = t.get("leisure")
+        if kind not in ("park", "playground", "garden", "dog_park") or g.area < 300 or t.get("access") == "private":
+            continue
+        c = np.array(g.representative_point().coords[0])
+        if near and np.hypot(*(c - near[:2])) > near[2] + 100:
+            continue
+        x0, z0, x1, z1 = g.bounds
+        shapely.prepare(g)
+        place = "playground" if kind == "playground" else "park"
+        spots = min(26, int(g.area / (260 if place == "playground" else 900)) + 1)
+        for i in range(spots):
+            key = ("park", t["osm"], i)
+            for q in range(6):
+                p = np.array([x0 + (x1 - x0) * rnd("x", *key, q), z0 + (z1 - z0) * rnd("z", *key, q)])
+                if shapely.contains_xy(g, *p) and green(p):
+                    break
+            else:
+                continue
+            what = P.pick(place, key)
+            if what in (None, "tent_small", "portable_toilet", "food_cart", "leaf_litter", "drinking_fountain", "bag_post"):
+                continue
+            h = 6.28 * rnd("h", *key)
+            S = Scene(P, p, (np.sin(h), np.cos(h)), key, place)
+            n += S.put(what, 0, 0)
+            if what == "picnic_table":
+                for j in range(int(2.4 * rnd("m", *key))):
+                    S.put(what, (j + 1) * (2.9 + .6 * rnd("d", *key, j)), .5 * rnd("e", *key, j), jitter=.3)
+    # at the paths, half a metre beside them
+    for g, t in ways:
+        if t.get("highway") not in ("footway", "path", "pedestrian", "cycleway") or t.get("footway") in ("sidewalk", "crossing") or g.length < 20 or t.get("tunnel") or t.get("bridge"):
+            continue
+        for i in range(int(g.length // 45) + 1):
+            key = ("path", t["osm"], i)
+            s = min(g.length - 1, 45 * (i + rnd("s", *key)))
+            p, p2 = np.array(g.interpolate(max(0, s)).coords[0]), np.array(g.interpolate(max(0, s) + .5).coords[0])
+            if near and np.hypot(*(p - near[:2])) > near[2]:
+                continue
+            u = (p2 - p) / max(1e-6, np.hypot(*(p2 - p)))
+            side = 1 if rnd("d", *key) < .5 else -1
+            r = np.array([u[1], -u[0]]) * side
+            q = p + r * 2.1
+            shore = wet(p)
+            if not shore and not green(q) or rnd("no", *key) > (.55 if shore else .22):
+                continue
+            what = P.pick("waterfront", key) if shore else "drinking_fountain" if rnd("w", *key) < .3 else "bag_post" if rnd("w", *key) < .7 else "garden_bench"
+            if masks().curb(*q) > -.4 or masks().in_building(*q):
+                continue
+            n += Scene(P, q, -r, key, "waterfront" if shore else "park").put(what, 0, 0)
+    return n
+
+
+def rear_yards(P, near, backs, behind):
+    """Behind the houses: a grill, chairs, beds of vegetables, a rack of washing. Few see them from the street, but everybody from a hill."""
+    n = 0
+    for key, o, u, out, L in backs:
+        if rnd("rear", *key) > .34 or near and np.hypot(*(o - near[:2])) > near[2]:
+            continue
+        deep = behind(o, out)
+        if deep < 2.8:
+            continue
+        k = (*key, "ry")
+        P.group("yard", 1 + int(3 * rnd("n", *k)), k, o + out * .05, u, out, min(5, L), True, P.pick("yard", (*k, 0), None) if rnd("p", *k) < .7 else "raised_bed", .55)
+        n += 1
+        if deep > 5 and rnd("tb", *k) < .4:
+            S = Scene(P, o, out, (*k, "t"), "yard")
+            S.put(S.some("picnic_table patio_umbrella bistro_set fire_pit hammock laundry_line adirondack birdbath garden_fountain", 0), (rnd("tu", *k) - .5) * L * .5, 2.6 + min(2.5, (deep - 5) * .5), 6.28 * rnd("tt", *k))
+    return n
+
+
+def run(P, near, fronts, polys, backs):
+    """fronts: [(building, key, a, u, n, L, ya, yb, d, has a garage)], polys: footprints, backs: rear walls."""
+    tree = shapely.STRtree(polys)
+    houses = lambda g: [polys[i] for i in tree.query(g, predicate="intersects")]  # noqa: E731
+    m = masks()
+    S = pickle.loads((WORK / "surfaces.pkl").read_bytes())["faces"]
+    by = {}
+    for want in ("grass", "sidewalk", "water"):
+        g = [f[2] for f in S if f[3] == want]
+        by[want] = shapely.STRtree(g)
+    del S
+    on = lambda name, p, r=0: len(by[name].query(shapely.Point(p) if not r else shapely.Point(p).buffer(r), predicate="intersects")) > 0  # noqa: E731
+    P.on = on
+    clear = []
+    for f in (OUT / "props").glob("*.json"):
+        i, j = map(int, f.stem.split("_"))
+        for k, rows in json.loads(f.read_text()).items():
+            if k in ("hydrant", "hydrant_awss", "bus_stop_pole", "bus_shelter"):
+                clear += [(r[0] + i * 256, r[2] + j * 256) for r in rows]
+    runs = free_kerb(P, clear, near)
+    done = dict(kerb=len(runs), reno=renovations(P, runs, fronts))
+    runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
+    done["works"] = street_works(P, runs)
+    done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))
+
+    def wall(p, t, side):
+        """The wall beside a point of an alley: middle of a piece of it, along, outwards, length."""
+        r = np.array([t[1], -t[0]]) * side
+        ray = shapely.LineString([p, p + r * 9])
+        best = None
+        for i in tree.query(ray, predicate="intersects"):
+            q = np.array(polys[i].exterior.coords)
+            for a, b in zip(q, q[1:]):
+                L = np.hypot(*(b - a))
+                if L < 1.6:
+                    continue
+                u = (b - a) / L
+                if abs(u @ t) < .95:
+                    continue
+                out = np.array([u[1], -u[0]])
+                out = out if out @ r < 0 else -out
+                d = (a - p) @ -out
+                s = (p - r * 0 - a) @ u
+                if 1.4 < d < 9 and .8 < s < L - .8 and (best is None or d < best[0]):
+                    best = (d, a + u * s, np.array([out[1], -out[0]]), out, 2 * min(s, L - s))
+        return best and best[1:]
+    done["alleys"] = alleys(P, near, wall)
+    done["lots"] = lots(P, near, houses)
+    done["parks"] = parks(P, near, lambda p: on("grass", p), lambda p: on("water", p, 22))
+
+    def behind(o, out):
+        """How far it is from a rear wall to the next house, up to 9 m."""
+        ray = shapely.LineString([o + out * .4, o + out * 9])
+        return min([9.0] + [polys[i].distance(shapely.Point(o + out * .4)) + .4 for i in tree.query(ray, predicate="intersects")])
+    done["rear"] = rear_yards(P, near, backs, behind)
+    return done

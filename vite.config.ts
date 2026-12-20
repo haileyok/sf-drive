@@ -16,6 +16,7 @@ export default defineConfig({
   optimizeDeps: { entries: ["index.html", "src/**/*.ts"] },
   // several people edit at once: a reload in the middle of a screenshot helps nobody, so no hot updates
   server: { hmr: false, host: "127.0.0.1", port: 5173, strictPort: false, watch: { ignored: ["**/public/**", "**/pipeline/**", "**/blender/**"] } },
-  worker: { format: "es" },
-  build: { target: "es2022", chunkSizeWarningLimit: 8000, copyPublicDir: false },
+  // One file for the page and one for the workers: Babylon asks for its shaders in dozens of small ones, and a single one that doesn't come stops the game.
+  worker: { format: "es", rolldownOptions: { output: { codeSplitting: false } } },
+  build: { target: "es2022", chunkSizeWarningLimit: 8000, copyPublicDir: false, rolldownOptions: { output: { codeSplitting: false } } },
 });

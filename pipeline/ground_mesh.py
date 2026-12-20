@@ -9,6 +9,7 @@ Heights and normals of roads, kerbs and paving are ground_profile.py's functions
 """
 from __future__ import annotations
 
+import json
 import os
 import pickle
 import sys
@@ -24,7 +25,7 @@ import ground_levels as gl
 import ground_profile as gp
 import ground_yards
 import sfm
-from common import TILE, WORK, tile_id
+from common import OUT, TILE, WORK, tile_id
 from ground_io import tile_file
 from ground_surface import CURB_H
 from heightfield import NX, NZ, X0, Z0
@@ -40,6 +41,7 @@ TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008,
            path=0.03, pitch=0.03, meadow=0.05, ivy=0.05, weeds=0.05, water=9.0)
 MINSTEP = dict(rock=1, dirt=2, grass=2, meadow=2, ivy=2, weeds=2)
 SEA = 0.0
+STAIRS = 2.72, 8.72          # the opening of a subway entrance, metres
 _g = {}
 
 
@@ -76,12 +78,25 @@ def _init():
         t.setdefault(f[:2], []).append((*f[2:], int(lv)))
     for f in S["decks"]:
         d.setdefault(f[:2], []).append((*f[2:], 0))
+    open_up(t)
     _g["tiles"], _g["decks"] = t, d
     import ground_walls
     _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
     _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
+
+
+def open_up(tiles):
+    """Holes where stairs go down to the trains: the entrances (blender/props/kerb/subway.py) as the props' last run set them."""
+    for f in (OUT / "props").glob("*.json"):
+        for x, _, z, h, *_ in json.loads(f.read_text()).get("subway_entrance", []):
+            i, j = map(int, f.stem.split("_"))
+            c, a, b = np.array([x + i * TILE, z + j * TILE]), np.array([np.cos(h), -np.sin(h)]) * STAIRS[0] / 2, np.array([np.sin(h), np.cos(h)]) * STAIRS[1] / 2
+            hole = shapely.Polygon([c - a - b, c + a - b, c + a + b, c - a + b])
+            for i, j in {(int(np.floor(u / TILE)), int(np.floor(v / TILE))) for u, v in hole.exterior.coords}:
+                tiles[i, j] = [(q, *g[1:]) for g in tiles.get((i, j), []) for q in ([g[0]] if not g[0].intersects(hole) else shapely.get_parts(g[0].difference(hole)))
+                               if q.geom_type == "Polygon" and q.area > 1e-4]
 
 
 def height(p, lev):
@@ -486,11 +501,11 @@ def steps(meshes, W, T, grp, cls, H, org):
         d = W[b] - W[a]
         ln = np.maximum(np.hypot(*d.T), 1e-6)
         nn = np.column_stack([d[:, 1] / ln, np.zeros(len(a)), -d[:, 0] / ln])
-        P, Q, z0 = W[a] - org, W[b] - org, np.zeros(len(a))
+        P, Q, z0, u = W[a] - org, W[b] - org, np.zeros(len(a)), along(a, b, d / ln[:, None], ln, W)
         pos = np.stack([np.column_stack(c) for c in ((P[:, 0], la, P[:, 1]), (Q[:, 0], lb, Q[:, 1]), (Q[:, 0], tb, Q[:, 1]), (P[:, 0], ta, P[:, 1]))], 1)
         # as on ground_walls.py's walls, plain concrete
         h = lambda y: np.minimum(y, 7.4) + 16
-        uv = np.stack([np.column_stack(c) for c in ((z0, h(z0)), (ln, h(z0)), (ln, h(tb - lb)), (z0, h(ta - la)))], 1)
+        uv = np.stack([np.column_stack(c) for c in ((u, h(z0)), (u + ln, h(z0)), (u + ln, h(tb - lb)), (u, h(ta - la)))], 1)
         ix = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
         meshes.append(dict(name=name, material=mat, position=pos.reshape(-1, 3), normal=np.repeat(nn, 4, 0), uv=uv.reshape(-1, 2), index=ix))
 
@@ -510,6 +525,27 @@ def steps(meshes, W, T, grp, cls, H, org):
         for q, name, mat in ((low, "kerb", "curb"), (~low, "retaining", "structure")):
             if q.any():
                 quads(name, mat, a[q], b[q], za[q], zb[q], ya[q], yb[q])
+
+
+def along(a, b, d, ln, W):
+    """Metres along upright faces that go on from one edge (a -> b) to the next: many are only a hand long, and each would start the picture anew."""
+    first = {}
+    for k, v in enumerate(a.tolist()):
+        first.setdefault(v, []).append(k)
+    nxt, led = np.full(len(a), -1), np.zeros(len(a), bool)
+    for k, v in enumerate(b.tolist()):
+        q = [j for j in first.get(v, ()) if not led[j] and j != k and d[j] @ d[k] > 0.94]
+        if q:
+            j = max(q, key=lambda j: d[j] @ d[k])
+            nxt[k], led[j] = j, True
+    u, done = np.zeros(len(a)), np.zeros(len(a), bool)
+    for k in np.concatenate([np.nonzero(~led)[0], np.arange(len(a))]).tolist():
+        at = float(np.abs(W[a[k]] @ [0.37, 0.71]) % 24.0)
+        while k >= 0 and not done[k]:
+            u[k], done[k] = at, True
+            at += ln[k]
+            k = nxt[k]
+    return u
 
 
 _rings = {}

@@ -20,7 +20,7 @@ N = 1024
 RAW = os.path.expanduser("~/scratch-ref/sf-drive/raw/facades/acg/")
 # Open Font Licence fonts, used only to draw the lettering; the fonts are not shipped
 FONTS = os.path.expanduser("~/scratch-ref/sf-drive/raw/facades/fonts/")
-OUT = os.path.join(os.path.dirname(__file__), "../../public/assets/facades/")
+OUT = os.environ.get("SF_FACADES", os.path.join(os.path.dirname(__file__), "../../public/assets/facades/"))
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -653,32 +653,50 @@ def l_ornament():
     save("ornament", *dst)
 
 
-SIGNS = """GOLDEN GATE LIQUORS|LA PALMA TAQUERIA|LUCKY LAUNDROMAT|COFFEE|HAYES STREET MARKET|Bellini Pizzeria|PHO SAIGON|FLOWERS
-CASTRO HARDWARE|NAILS & SPA|Dragon Palace|Bay Books|WINE BAR|CITY CLEANERS|FRESH PRODUCE|Sunrise Bakery
-OPTICIAN|SUSHI TOKI|BARBER SHOP|Fog City Records|PHARMACY|CYCLES|Thai Orchid|VINTAGE CLOTHING
-PET SUPPLY|LOCKSMITH  KEYS|Gallery 1906|SEAFOOD GRILL|NOODLE HOUSE|TAILOR|Mission Burger|FOR LEASE""".replace("\n", "|").split("|")
+# invented names by the room behind them (SHOP_ROOMS in src/buildings/layers.ts has the same order and numbers)
+SIGNS = [
+    "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|PHONE REPAIR|MATTRESSES|PHARMACY|WOBBLY WHEEL CYCLES|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",  # shelves
+    "Velvet Moth|Stitch & Bobbin|SHOES|Hat Trick Hats|Little Socks|BRIDAL|THRIFT|SECOND HAND CLOTHING|TAILOR & ALTERATIONS|STARCHED CLEANERS",  # clothes
+    "COFFEE|Little Crumb Bakery|Slow Drip Society|MORNING LOAF|TEA ANNEX|Gelato Piccino|Donut Parliament|JUICE|BOBA BUREAU|Crepe Errant|Teacup & Saucer|PIE",  # cafe
+    "Taqueria Ola Chica|Forno Nonna Pia|PHO LANTERN|Jade Kettle|SUSHI NAMIKO|Thai Basil Boat|NOODLE HOUSE|The Briny Pail|Patty Parade|El Comal Azul|SALT & EMBER|KIKU RAMEN|Mama Odile|TIN SPOON DINER|Saffron Cart|DUMPLINGS|Trattoria Zitta|SMOKE ALLEY BBQ|Curry Leaf Lane|Crab & Lemon",  # restaurant
+    "SUDS & SPIN LAUNDROMAT|WASH DRY FOLD|Bubble Time Laundry|COIN LAUNDRY|LAUNDROMAT",  # laundromat
+    "BARBER SHOP|NAILS & SPA|Shear Mischief Salon|Beard & Brothers|HAIR|INKWELL TATTOO|Skin & Lash",  # barber
+    "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|TRAVEL AGENCY|ACUPUNCTURE|PLANTS|Room for Lamps",  # gallery
+    "TIDEWRACK LIQUORS|ALCOVE MARKET|FRESH PRODUCE|LIQUOR & DELI|CORNER GROCERY|7 DAY MARKET|Mercado Girasol|TOBACCO  NEWS|Sunny Side Produce",  # corner store
+    "WINE BAR|The Barnacle Tap|NIGHT HERON|COCKTAILS|Low Tide Lounge",  # bar
+    "The Crooked Spine Books|USED BOOKS",  # books and records
+    "FOR LEASE",  # empty
+]
 
 
 def l_signs():
-    """32 fictional shop names, 2 x 16, each 512 x 64 px. White letters on black; the shader colours them."""
+    """96 names in three sheets of 2 x 16, one per colour channel, each name 512 x 64 px. White letters on black; the shader colours them."""
+    names = [s for g in SIGNS for s in g.split("|")]
+    assert len(names) == 96, len(names)
     pick = sorted(glob.glob(FONTS + "*.ttf"))
-    print("sign fonts:", [os.path.basename(p) for p in pick][:20])
-    im = Image.new("L", (N * 2, N * 2), 0)
-    d = ImageDraw.Draw(im)
-    for i, s in enumerate(SIGNS):
-        f = pick[(i * 7) % len(pick)]
-        size = 92
-        while True:
-            ft = ImageFont.truetype(f, size)
-            b = d.textbbox((0, 0), s, font=ft)
-            if b[2] - b[0] < 900 and b[3] - b[1] < 84:
-                break
-            size -= 3
-        x, y = (i % 2) * 1024 + 512, (i // 2) * 128 + 64
-        d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft)
-    a = np.asarray(im.resize((N, N), Image.LANCZOS), np.float32) / 255
-    h = blur(a, 0.8) * 0.02
-    save("signs", grey(lin(a)), normal_from_height(h, 4.0), np.full((N, N), 0.4))
+    print("sign fonts:", [os.path.basename(p) for p in pick][:20], "names per room:", [g.count("|") + 1 for g in SIGNS])
+    sheets = []
+    for c in range(3):
+        im = Image.new("L", (N * 2, N * 2), 0)
+        d = ImageDraw.Draw(im)
+        for i, s in enumerate(names[c * 32:(c + 1) * 32]):
+            f = pick[(i * 7 + c * 5) % len(pick)]
+            if s.isupper() and any(q in f for q in ("Lobster", "Pacifico")):
+                s = s.title().replace("Bbq", "BBQ")   # capitals only don't suit handwriting
+            size = 92
+            while True:
+                ft = ImageFont.truetype(f, size)
+                b = d.textbbox((0, 0), s, font=ft)
+                if b[2] - b[0] < 900 and b[3] - b[1] < 84:
+                    break
+                size -= 3
+            x, y = (i % 2) * 1024 + 512, (i // 2) * 128 + 64
+            d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft)
+        sheets.append(np.asarray(im.resize((N, N), Image.LANCZOS), np.float32) / 255)
+    # without losses: the channels must not run into each other
+    Image.fromarray((np.stack(sheets, -1)[::-1] * 255 + 0.5).astype(np.uint8)).save(os.path.join(OUT, "a_signs.webp"), lossless=True, exact=True)
+    n = np.zeros((N, N, 3), np.uint8); n[..., :2] = 128; n[..., 2] = 102
+    Image.fromarray(n).save(os.path.join(OUT, "n_signs.webp"), lossless=True)
 
 
 LAYERS = dict(lap=l_lap, drop=l_drop, stucco=l_stucco, trim=l_trim, brickred=l_brick_red, brickdark=l_brick_dark, brickbuff=l_brick_buff,

@@ -35,8 +35,8 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   vec3 d = texture(fNrm, vec3(uv, float(l))).xyz;
   n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)) * (l == ${L.stucco} ? 0.55 : 1.0); r = d.z;
   if (l == ${L.signs}) {
-    // letters on a painted board
-    float m = smoothstep(0.08, 0.55, c.r); tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
+    // letters on a painted board; three sheets of names, one in each channel
+    float sheet = floor(uvm.x * 0.5), m = smoothstep(0.08, 0.55, sheet < 0.5 ? c.r : sheet < 1.5 ? c.g : c.b); tint *= 0.8; vec3 ink = dot(tint, vec3(0.33)) > 0.22 ? vec3(0.03, 0.035, 0.04) : vec3(0.86, 0.82, 0.72);
     c = mix(tint, ink, m); r = 0.42;
     return;
   }

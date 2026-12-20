@@ -12,6 +12,7 @@ Writes public/data/wear/{tile}.sfm with the materials
 and public/data/roadmap.png (2 m grid over the core, row 0 = south, RGBA):
   R  distance to the kerb, positive on the road: (R - 128) * 5 cm;  G  distance to the nearest building, 5 cm steps
   B  age of the asphalt, 0 fresh .. 1 worn out;                     A  255 - 8 n, n = colour of the kerb (KERB) + 8 where the gutter is concrete
+     more than 1.5 m off the road: 0 paving and lawns, DRY grass nobody waters, 1 bare soil; lawn.ts mixes grass and soil by it
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from streets_cross import Aerial
 from streets_data import right_of, unit
 
 LIFT = {"patch": .006, "tar": .010, "wear": .012, "bed": .004}
+DRY = .25
 NEAR = None
 
 
@@ -154,6 +156,24 @@ def kerb_paint(c):
     return out
 
 
+def open_ground():
+    """How bare the ground is on the 2 m grid, soft over some 3 m."""
+    from rasterio.features import rasterize
+    from rasterio.transform import Affine
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    x0, z0, x1, z1 = CORE
+    S, n = pickle.load(open(WORK / "surfaces.pkl", "rb")), (int(z1 - z0) * 2, int(x1 - x0) * 2)
+    rows = [(f[2], c) for f in S["faces"] for c in [dict(grass=1, meadow=2, ivy=2, weeds=2, dirt=3, rock=3).get(f[3])] if c]
+    k = rasterize(rows, n, transform=Affine(.5, 0, x0, 0, .5, z0), dtype=np.uint8)
+    soil = gaussian_filter((k == 3).astype(np.float32), 2.4)
+    soil = soil / np.maximum(maximum_filter(soil, 9), .4)              # a narrow trail is as bare in its middle as a wide place
+    wild = gaussian_filter((k == 2).astype(np.float32), 4.0)
+    b = np.maximum(DRY + (1 - DRY) * soil, 0) * np.clip((soil + wild) / .3, 0, 1)
+    half = lambda a: a.reshape(n[0] // 4, 4, n[1] // 4, 4).mean((1, 3))  # noqa: E731
+    return half(b)
+
+
 def roadmap(g, age):
     x0, z0, x1, z1 = CORE
     n = [int((x1 - x0) / 2), int((z1 - z0) / 2)]
@@ -177,6 +197,7 @@ def roadmap(g, age):
     dk, ik = cKDTree(k).query(c, distance_upper_bound=3.0, workers=8)
     code = np.where(np.isfinite(dk), col[np.minimum(ik, len(k) - 1)], 0) + 8 * np.concatenate(C)[near]
     out = np.stack([128 + m.curb(x, z) / .05, m.bd[m.ij(x, z)] / .05, np.concatenate(A)[near] * 255, 255 - 8 * code], -1)
+    out[:, 2] = np.where(out[:, 0] < 128 - 1.5 / .05, open_ground().ravel() * 255, out[:, 2])
     f = OUT / "roadmap.tmp.png"
     Image.fromarray(np.clip(np.rint(out), 0, 255).astype(np.uint8).reshape(n[1], n[0], 4), "RGBA").save(f)
     f.replace(OUT / "roadmap.png")

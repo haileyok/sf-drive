@@ -4,7 +4,7 @@ scans (trees_scan.py).
   blender -b -P blender/props/trees.py -- --kinds tree_pittosporum [--looks 0,2] [--sheets] [--no-impostor] [--keep-leaves] [--shots 5]
 
 In parts, so that growing (minutes, no graphics card) doesn't hold up others: --phase sheet (leaf atlas and bark), --phase grow [--looks 0,1,2,3]
-(skeletons and leaves, into `grown`), --phase render (impostors, files, sheet).
+(skeletons and leaves, into `grown`), --phase render (impostors, files, sheet); --phase files instead when only LOD1 has changed.
 
 Writes <kind>.v<n>.glb (LOD0 of one look), <kind>.far.glb (LOD1 of all looks), tex/<slot>_{c,n,orm}.webp and <kind>.json (its part of the manifest)
 to WORK/props/trees/stage; trees_publish.py brings them into the game. With --looks only those looks are grown, into the folder `try`.
@@ -22,6 +22,7 @@ import trees_far as FT
 import trees_grow as G
 import trees_kit as K
 import trees_leaves as L
+import trees_palms as P
 import trees_scan as S
 import trees_tone as TN
 from trees_looks_species import SPECIES
@@ -29,8 +30,9 @@ from trees_looks_species import SPECIES
 
 def shared(kind, sp):
     """slot -> files and flags of the shared materials"""
-    sheet = S.sheet(f"leaves_{kind}", sp["sheet"])
-    bark = S.bark(f"bark_{kind}", sp["bark"])
+    src = P if "palm" in sp else S
+    sheet = src.sheet(f"leaves_{kind}", sp["sheet"])
+    bark = src.bark(f"bark_{kind}", sp["bark"])
     box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
     sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, bark, sp["bark"]["wide"], sp["bark"]["high"])
     M = {f"leaves_{kind}": dict(files=sheet["files"], cutoff=sheet["cutoff"], twoSided=True, trans=sp.get("trans", dict(k=.42, tint=(1.0, 1.0, .5)))),
@@ -136,7 +138,7 @@ def build(kind):
     import trees as T
     sp = SPECIES[kind]
     phase, store = kit.flag("phase"), T.TMP / "grown" / kind
-    if phase == "grow":
+    if phase in ("grow", "files"):                                   # without the graphics card: kit.reset asks Cycles for it
         bpy.ops.wm.read_factory_settings(use_empty=True)
     else:
         kit.reset()
@@ -156,11 +158,11 @@ def build(kind):
     looks = []
     for n in ids:
         lk = {**base, **sp["looks"][n]}
-        if phase == "render":
+        if phase in ("render", "files"):
             lk, l0, l1 = pickle.loads((store / f"v{n}.pkl").read_bytes())
             looks.append((n, lk, l0, l1))
             continue
-        l0, l1, sk, info = G.tree(lk, lk["seed"], sheet, tile, lk.get("budget", 58000))
+        l0, l1, sk, info = (P if "palm" in sp else G).tree(lk, lk["seed"], sheet, tile, lk.get("budget", 58000))
         l0, l1 = ({slot[k]: m for k, m in l.items() if m is not None} for l in (l0, l1))
         looks.append((n, lk, l0, l1))
         b = bounds(l0)
@@ -169,12 +171,13 @@ def build(kind):
             (store / f"v{n}.pkl").write_bytes(pickle.dumps((lk, l0, l1)))
     if phase == "grow":
         return
-    mats = cycles_mats(M)
-    obs = [to_object(f"{kind}.v{n}.l0", l0, mats) for n, _, l0, _ in looks]
-    far1 = None
-    if not kit.flag("no-impostor"):
-        far1, M[f"impostor_{kind}"] = FT.impostors(kind, [(o, l0, f"leaves_{kind}") for o, (_, _, l0, _) in zip(obs, looks)], mats)
     out = T.TMP / ("try" if some else "stage")
+    old = json.loads((out / f"{kind}.json").read_text()) if phase == "files" else None       # LOD0 is as it was: pictures and textures stay
+    mats = cycles_mats(M) if not old else {}
+    obs = [to_object(f"{kind}.v{n}.l0", l0, mats) for n, _, l0, _ in looks] if not old else []
+    far1 = [old["kinds"][f"{kind}.v{n}"]["far"] for n, *_ in looks] if old else None
+    if not kit.flag("no-impostor") and not old:
+        far1, M[f"impostor_{kind}"] = FT.impostors(kind, [(o, l0, f"leaves_{kind}") for o, (_, _, l0, _) in zip(obs, looks)], mats)
     out.mkdir(exist_ok=True)
     (out / "tex").mkdir(exist_ok=True)
     ent, far, stub = {}, [], {}
@@ -190,6 +193,8 @@ def build(kind):
     used = {s for _, p in far for s in p} | {s for _, _, l0, _ in looks for s in l0} | ({f"impostor_{kind}"} if far1 else set())
     size = K.write_glb(out / f"{kind}.far.glb", far, {s: {"pbrMetallicRoughness": {}} for s in sorted({s for _, p in far for s in p})}, {})
     kit.log(f"{kind}.far.glb: {size / 1e6:.2f} MB")
+    if old:
+        return fragment(out, kind, ent, len(looks), old["materials"])
     import PIL.Image as PI
     J, tot, gpu = {}, 0, 0
     for s in sorted(used):
@@ -216,7 +221,7 @@ def build(kind):
         J[s] = e
     kit.log(f"textures {tot / 1e6:.2f} MB, on the GPU {gpu / 1e6:.0f} MB")
     fragment(out, kind, ent, len(looks), J)
-    kit.log('tone', TN.apply(out, kind, next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")))
+    kit.log('tone', TN.apply(out, kind, TN.not_leaf(sp)))
     if kit.flag("sheets"):
         pictures(kind, [(o, l) for o, (_, l, _, _) in zip(obs, looks)], mats)
 

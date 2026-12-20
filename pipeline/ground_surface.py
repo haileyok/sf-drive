@@ -372,6 +372,149 @@ def on_bridges(h):
     return h
 
 
+def fill_shafts(h, cls):
+    """Stairs down to the trains, lifts and open vaults: the survey looks into them. The paving goes on above; whoever wants the opening cuts it."""
+    from scipy.ndimage import grey_closing, label, maximum
+
+    import ground_levels as gl
+
+    up = grey_closing(h, (13, 13)) - h
+    lab, n = label((up > 0.4) & (cls >= 1) & (cls <= 2) & (rasterize([gl.zones_union().buffer(14)]) == 0), np.ones((3, 3)))
+    ok = np.r_[False, (maximum(up, lab, np.arange(1, n + 1)) > 2.2) & (np.bincount(lab.ravel(), minlength=n + 1)[1:] < 260)]
+    print(f"shafts closed: {ok.sum()}")
+    return np.where(ok[lab], h + up, h).astype(np.float32)
+
+
+DRIVEN = ("primary", "secondary", "tertiary", "unclassified", "residential", "primary_link", "secondary_link", "tertiary_link", "motorway_link")
+
+
+def cell(p):
+    return np.clip(np.rint(p[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(p[..., 0] - X0).astype(int), 0, NX - 1)
+
+
+def lift(out, H, p, want, width, down=False):
+    """Gives a street with the middle line p (a point a metre) the heights `want` there; crown and crossfall stay. down: it may be lowered as well."""
+    import shapely
+
+    d = np.gradient(p, axis=0)
+    d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+    b = shapely.LineString(p).buffer(width, cap_style="flat")
+    x0, z0, x1, z1 = (int(v) for v in b.bounds)
+    zz, xx = np.mgrid[z0:z1 + 2, x0:x1 + 2]
+    m = shapely.contains_xy(b, xx.ravel(), zz.ravel())
+    g = np.column_stack([xx.ravel()[m], zz.ravel()[m]]).astype(float)
+    k = np.argmin(((g[:, None] - p[None]) ** 2).sum(-1), 1)
+    along, at = np.clip(k + ((g - p[k]) * d[k]).sum(1), 0, len(p) - 1), np.arange(len(p))
+    w = cell(g)
+    was, new = np.interp(along, at, H[cell(p)]), np.interp(along, at, want)
+    raw = H[w] - was
+    side = raw * (1 if down else np.clip((len(p) - 1 - along) / 4, 0, 1))       # close to the bridge the ground says nothing about the street
+    y = np.where(np.abs(raw) < 1.5, new + np.clip(side, -0.35, 0.35) + (side - np.clip(side, -0.35, 0.35)) * (np.abs(new - was) < 0.02), H[w])
+    y = H[w] + (y - H[w]) * np.clip((width + 0.5 - np.hypot(*(g - p[k]).T)) / 2, 0, 1)
+    out[w] = np.where(np.abs(new - was) < 0.02, out[w], y if down else np.maximum(out[w], y))
+
+
+def ease(H):
+    """No street climbs a step: where the middle of one rises more than half a metre in a metre, it gets a ramp between the two levels.
+    Not beside bridges, nor where the step is higher than a ramp could take: there the line on the map runs over a wall."""
+    import shapely
+
+    import ground_levels as gl
+    from ground_osm import load
+
+    deck, cls = np.load(WORK / "deck.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy")
+    zones = gl.zones_union().buffer(6)
+    shapely.prepare(zones)
+    out, n = H.copy(), 0
+    for g, t in load()[0]:
+        if t.get("highway") not in DRIVEN + ("service", "living_street") or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or g.length < 6:
+            continue
+        p = shapely.get_coordinates(shapely.line_interpolate_point(g, np.arange(0, g.length)))
+        h = H[cell(p)]
+        s = np.abs(np.diff(h))
+        if s.max() < 0.5 or shapely.intersects_xy(zones, p).any() or np.isfinite(np.asarray(deck)[cell(p)]).any():
+            continue
+        lim = float(np.clip(np.percentile(s, 80) + 0.05, 0.25, 0.36))
+        a = lim * np.abs(np.subtract.outer(np.arange(len(p)), np.arange(len(p))))
+        new = ((h + a).min(1) + (h - a).max(1)) / 2
+        on = np.r_[0, np.abs(new - h) > 0.02, 0]
+        for i, j in zip(np.flatnonzero(np.diff(on) > 0), np.flatnonzero(np.diff(on) < 0)):
+            i, j = max(i - 1, 0), min(j + 1, len(p))
+            if j - i > 2 and (cls[cell(p[i:j])] == 1).mean() > 0.6 and np.abs(np.diff(h[i:j])).max() > 0.5 and np.abs(new - h)[i:j].max() < 0.9:
+                lift(out, H, p[i:j], new[i:j], 3.5 if t["highway"] == "service" else 7.5, True)
+                n += 1
+    print(f"steps in streets: {n}, {int((np.abs(out - H) > 0.05).sum())} m2 changed, at most {float(np.abs(out - H).max()):.2f} m")
+    return out
+
+
+def meet_decks(H, back=12):
+    """The fit pulls a street down just before its bridge, because the ground below the bridge is so near: from `back` m before the deck on, the
+    street goes straight to where the deck begins."""
+    import shapely
+
+    import ground_levels as gl
+    from ground_osm import load
+
+    deck = np.load(WORK / "deck.npy", mmap_mode="r")
+    zones = gl.zones_union().buffer(6)
+    shapely.prepare(zones)
+    ways = [(np.asarray(g.coords)[:, :2], t) for g, t in load()[0] if t.get("highway") in DRIVEN]
+    at = {}
+    for i, (c, _) in enumerate(ways):
+        for e in (0, -1):
+            at.setdefault(tuple(c[e].round(1)), []).append((i, e))
+
+    def unit(v):
+        return v / max(np.hypot(*v), 1e-6)
+
+    def onward(i, e, far=30.0):
+        """The points of the street that goes on most nearly straight from end e of way i."""
+        c = ways[i][0] if e else ways[i][0][::-1]
+        line, u, k = [c[-1]], unit(c[-1] - c[-2]), i
+        while len(line) < 2 or shapely.LineString(line).length < far:
+            best = None
+            for j, f in at.get(tuple(np.round(line[-1], 1)), ()):
+                b = ways[j][0] if f == 0 else ways[j][0][::-1]
+                v = unit(b[1] - b[0]) @ u
+                if j != k and v > 0.8 and (best is None or v > best[0]):
+                    best = v, b, j
+            if best is None or len(line) > 60:
+                break
+            line += list(best[1][1:])
+            u, k = unit(line[-1] - line[-2]), best[2]
+        return line[1:]
+
+    out, n = H.copy(), 0
+    for i, (c, t) in enumerate(ways):
+        q = shapely.get_coordinates(shapely.segmentize(shapely.LineString(c), 2.0))
+        if not np.isfinite(np.asarray(deck)[cell(q)]).any():
+            continue
+        full = np.array(onward(i, 0)[::-1] + list(c) + onward(i, -1))
+        width = max(1.8 * float(str(t.get("lanes", "2")).split(";")[0]), 3.6) + 3.5
+        for path in (full, full[::-1]):                                          # towards the bridge each time
+            l = shapely.LineString(path)
+            p = shapely.get_coordinates(shapely.line_interpolate_point(l, np.arange(0, l.length)))
+            if len(p) < back + 4:
+                continue
+            d = np.gradient(p, axis=0)
+            d /= np.maximum(np.hypot(*d.T), 1e-6)[:, None]
+            q = p[:, None] + np.column_stack([d[:, 1], -d[:, 0]])[:, None] * np.arange(-2, 3)[None, :, None]
+            dk, hh = np.asarray(deck)[cell(q)], H[cell(p)]
+            some = np.isfinite(dk).sum(1) > 2
+            dk = np.where(some, np.nanmedian(np.where(some[:, None], dk, 0), 1), np.nan)
+            on = some & (dk - hh > 0.12)
+            for k in np.flatnonzero(on[back:] & ~on[back - 1:-1]) + back:           # the first metre of a deck
+                r = np.arange(k - back, k + 1)
+                y1, y0 = hh[r[0]], dk[k:k + 2][np.isfinite(dk[k:k + 2])].min()
+                line = y1 + (y0 - y1) * np.arange(back + 1) / back
+                if on[r[:-1]].any() or abs(y1 - y0) > 2.5 or (line - hh[r])[:-1].max() < 0.08 or shapely.intersects_xy(zones, p[r]).any():
+                    continue
+                lift(out, H, p[r], line, width)
+                n += 1
+    print(f"streets lifted to their bridges: {n}, {int((out - H > 0.05).sum())} m2, at most {float((out - H).max()):.2f} m")
+    return out
+
+
 def class0():
     """Coarse classes for the smoothing: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
     import shapely
@@ -427,14 +570,15 @@ def write_height_bin(H):
 
 
 def main():
-    put(WORK / "ground_h_in.npy", with_piers())
-    cls = class0()
+    h, cls = with_piers(), class0()
     put(WORK / "ground_class0.npy", cls)
+    put(WORK / "ground_h_in.npy", fill_shafts(h, cls))
     H = np.empty((NZ, NX), np.float32)
     jobs = [(k, i) for k in range(0, NZ, CH) for i in range(0, NX, CH)]
     with Pool(PROCS, _init) as p:
         for k0, i0, v in p.imap_unordered(_chunk, jobs):
             H[k0:k0 + v.shape[0], i0:i0 + v.shape[1]] = v
+    H = ease(meet_decks(H))
     put(WORK / "ground_h_base.npy", H)
     finish(H)
 

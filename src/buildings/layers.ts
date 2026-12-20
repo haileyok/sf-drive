@@ -38,8 +38,8 @@ export const HOME_ROOMS = 12;
 export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
 export const MORE_SHOPS = SILL_LAYER + 4;
 export const ROOMS = MORE_SHOPS + 8 * 2;
-/** What is behind each of the 32 names on the sign boards (SIGNS in blender/facades/build_textures.py): 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
-export const SHOP_ROOMS = [7, 3, 4, 2, 7, 3, 3, 6, 0, 5, 3, 9, 8, 1, 7, 2, 6, 3, 5, 9, 0, 0, 3, 1, 0, 0, 6, 3, 2, 1, 2, 10] as const;
+/** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
+export const SHOP_ROOMS: readonly number[] = [16, 10, 12, 20, 5, 7, 9, 9, 5, 2, 1].flatMap((n, kind) => Array<number>(n).fill(kind));
 export const SHOP_KINDS = 11;
 
 /** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
