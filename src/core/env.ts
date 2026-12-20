@@ -15,7 +15,7 @@ const smooth = (a: number, b: number, v: number) => {
  * Materials read the fields; subscribe to `onChange` for per-frame updates.
  */
 /** How much light falls out of the shops at 17, 18, ... 31 o'clock, 1 being the mean from 19 to 23 h that the lamp map holds (pipeline/nightlight.py). */
-const SHOPS = [2.2, 2.2, 1.77, 1.28, 0.93, 0.76, 0.37, 0.12, 0.12, 0.08, 0.07, 0.07, 0.07, 0.07, 0.4];
+const SHOPS = [2.29, 2.29, 1.81, 1.3, 0.93, 0.75, 0.34, 0.07, 0.07, 0.02, 0.01, 0.01, 0.01, 0.01, 0.4];
 
 /** how wet the streets get, evening after evening */
 const WET = [0.62, 0.35, 0.9, 0.5];
