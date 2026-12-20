@@ -5,6 +5,7 @@
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"; LIVE="$HERE/../../public/assets/items"; STAGE="${ITEMS_OUT:-$HOME/scratch-ref/sf-drive/work/items/stage}"
 ITEMS_OUT="$STAGE" "$HOME/scratch-ref/sf-drive/venv/bin/python" "$HERE/check.py"
+ITEMS_OUT="$STAGE" "$HOME/scratch-ref/sf-drive/venv/bin/python" "$HERE/bundle.py"
 put() { cmp -s "$1" "$2" || { cp "$1" "$2.new" && mv "$2.new" "$2" && echo "live: $(basename "$2")"; }; }
 for f in "$STAGE"/labels*.webp; do put "$f" "$LIVE/$(basename "$f")"; done
 for f in "$STAGE"/lib/*.l[012].sfm; do put "$f" "$LIVE/lib/$(basename "$f")"; done

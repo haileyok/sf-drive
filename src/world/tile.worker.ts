@@ -59,11 +59,36 @@ let buildings: Promise<Build> | null = null;
 type Row = [kind: number, look: number, x: number, y: number, z: number, heading: number, scale: number, slopeX?: number, slopeZ?: number];
 interface Placed { kinds: string[]; rows: Row[] }
 const placed = new Map<string, Promise<Placed | null>>();
-let catalogue: Promise<Record<string, { looks: number; size: number[] }>> | null = null;
+/** `near`: the pack that holds the coarse form, none for rare kinds */
+type Catalogue = Record<string, { looks: number; size: number[]; near?: string }>;
+let catalogue: Promise<Catalogue> | null = null;
 /** Files of the item library that have been read, the one used last at the end. Every worker keeps its own; all of them together stay below 150 MB. */
 const library = new Map<string, ItemMesh[] | null>();
 const KEEP = 25e6, AT_ONCE = 6;
 let kept = 0;
+/** Coarse and far forms come in a few packs (blender/items/bundle.py), some 20 MB for all of them. What a pack doesn't have is a file of its own. */
+interface Pack { bytes: ArrayBuffer; from: number; files: Record<string, [at: number, size: number]> }
+const packs = new Map<string, Promise<Pack | null>>();
+async function openPack(url: string): Promise<Pack | null> {
+  const r = await fetch(url);
+  if (!r.ok || r.headers.get("content-type")?.includes("html")) return null;
+  const bytes = await r.arrayBuffer(), d = new DataView(bytes);
+  if (bytes.byteLength < 8 || d.getUint32(0, true) !== 0x31504653) return null;
+  const n = d.getUint32(4, true);
+  return { bytes, from: 8 + n, files: (JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, n))) as Pick<Pack, "files">).files };
+}
+/** One file of the library, out of its pack or by itself; null if there is none. */
+async function itemFile(lib: string, name: string, cat: Catalogue): Promise<ArrayBuffer | null> {
+  const pack = name.endsWith(".l2") ? "far.l2" : name.endsWith(".l1") && cat[name.slice(0, -3)]?.near ? `${cat[name.slice(0, -3)].near}.l1` : "";
+  if (pack) {
+    let p = packs.get(pack);
+    if (!p) { p = openPack(`${lib}lib/${pack}.sfm`); packs.set(pack, p); p.catch(() => packs.delete(pack)); }
+    const got = await p, at = got?.files[name];
+    if (got && at) return got.bytes.slice(got.from + at[0], got.from + at[0] + at[1]);
+  }
+  const r = await fetch(`${lib}lib/${name}.sfm`);
+  return r.ok && !r.headers.get("content-type")?.includes("html") ? r.arrayBuffer() : null;
+}
 /** Beyond the reach of small things only what is larger than this is still drawn, in metres. */
 const LARGE = 0.95, FLAT = 0.03;
 /** How large a thing looks from the street: what lies flat on the ground (lids, paper) is seen at a low angle and is gone long before other things of its length. */
@@ -123,15 +148,15 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
 }
 
 /** Files of the item library by name, a few at once. One that isn't there is null; one that failed on the way is asked for again next time. */
-async function read(lib: string, names: Set<string>): Promise<Map<string, ItemMesh[] | null>> {
+async function read(lib: string, names: Set<string>, cat: Catalogue): Promise<Map<string, ItemMesh[] | null>> {
   const out = new Map<string, ItemMesh[] | null>(), todo = [...names].filter((n) => n), size = (l: ItemMesh[] | null): number => (l ?? []).reduce((a, m) => a + itemBytes(m), 0);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let name = todo.pop(); name !== undefined; name = todo.pop()) {
       let l = library.get(name);
       if (l === undefined) {
         try {
-          const r = await fetch(`${lib}lib/${name}.sfm`);
-          l = r.ok && !r.headers.get("content-type")?.includes("html") ? parseItems(await r.arrayBuffer()) : null;
+          const b = await itemFile(lib, name, cat);
+          l = b && parseItems(b);
         } catch (e) { console.error(`item ${name}:`, e); continue; }
         kept += size(l);
       }
@@ -148,7 +173,7 @@ async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
   if (!p) return [];
   const [ci, cj, size] = q.cell, rows = p.rows.filter((r) => Math.floor(r[2] / size) === ci && Math.floor(r[4] / size) === cj);
   if (!rows.length) return [];
-  const cat = await (catalogue ??= json<Record<string, { looks: number; size: number[] }>>(`${q.lib}catalogue.json`).then((c) => c ?? {}));
+  const cat = await (catalogue ??= json<Catalogue>(`${q.lib}catalogue.json`).then((c) => c ?? {}));
   const wanted: { r: Row; name: string; fine: string; coarse: string }[] = [];
   for (const r of rows) {
     const kind = p.kinds[r[0]], c = cat[kind];
@@ -159,8 +184,8 @@ async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
     if (!wanted[wanted.length - 1].fine && (q.lod === 2 ? Math.max(...c.size) < LARGE || c.size[1] < FLAT : seen(c.size) < (q.lod === 3 ? 0.14 : 0.05))) wanted.pop();
   }
   // the fine model of one look, or the coarse ones of a kind; a fine one that isn't there leaves the coarse one
-  const got = await read(q.lib, new Set(wanted.map((w) => w.fine || w.coarse)));
-  if (q.fine) for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => w.fine && !got.get(w.fine)).map((w) => w.coarse)))) got.set(k, v);
+  const got = await read(q.lib, new Set(wanted.map((w) => w.fine || w.coarse)), cat);
+  if (q.fine) for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => w.fine && !got.get(w.fine)).map((w) => w.coarse)), cat)) got.set(k, v);
   const parts: { m: ItemMesh; r: Row }[] = [];
   for (const { r, name, fine, coarse } of wanted) {
     const f = fine ? got.get(fine) : null, want = f ? `${name}.l0` : name + coarse.slice(-3);
