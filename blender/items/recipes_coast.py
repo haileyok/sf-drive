@@ -223,7 +223,7 @@ def matilija_poppy(k):
         a = i * 2.39996
         o, h = ring([a])[0], H * g.uniform(.75, 1.08)
         S = stalk(k, [o * R * .35, o * R * .55 + [0, 0, h * .5], o * R * g.uniform(.7, 1.1) + [0, 0, h]], .0062, STEM.but(tint=lin("#93a88c")), 5)
-        c = 24
+        c = 24 if m < 13 else 20
         t, b = np.linspace(.08, .97, c), np.arange(c) * 2.39996 + a
         for s in (-.55, 0, .55):                                                            # lobes of one leaf
             fol(k, along(S, t) + ring(b, .02), ring(b + s) + [0, 0, .35], (.105 if s == 0 else .078) * (1.15 - .45 * t), .17, ("#8fa88e", "#9fb59c", "#7f9a80"), curl=.4, fold=.2, shape=LANCE, nt=2, seed=20 + i, share=.3, light=.45 + .6 * t)
@@ -540,12 +540,14 @@ def lantana(k):
     r, h, F, a, b = k.each([(.42, .5, 40, "#f0c83a", "#e8601c"), (.45, .55, 40, "#f0dc7a", "#e07a9a"), (.55, .28, 46, "#b88ad0", "#a878c8"), (.4, .4, 34, "#f4f2ea", "#f0e8b0"), (.4, .55, 38, "#f0a02c", "#c82a1c")])
     g = np.random.default_rng((k.seed, 1))
     d, f = mound(k, r, h, "velvet", 0, "#ccd8a8", "#66784a", .42, 1.5, up=.6, out=.7)
-    q = np.flatnonzero(d[:, 2] > .0)
+    q = np.flatnonzero(d[:, 2] > .16)
     for i, j in enumerate(q[g.permutation(len(q))[:F]]):
-        p, e = on(d, f, r, h, np.array([j]), 1.03)[0], unit(d[j] + [0, 0, .5])
+        p, e = on(d, f, r, h, np.array([j]), .99)[0], unit(d[j] + [0, 0, .5])
         x = unit(np.cross(e, [.2, .1, 1.0]))
         y = np.cross(e, x)
         for m, z, l, c in ((5, .0065, .006, a), (10, .0135, .001, b)):
+            if k.lod and m == 5:                                                           # from afar only the outer ones
+                continue
             t = np.arange(m) / m * TAU
             blooms(k, p + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * z + e * l, np.tile(e, (m, 1)) + (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y) * .5, .0062, 4, (c,), cup=.05, wide=1.1, seed=20 + i, share=.2)
 
@@ -590,9 +592,10 @@ def breath_of_heaven(k):
     """coleonema: a cloud of threads with thousands of pink stars; the golden one; a white one; one shorn round"""
     r, h, F, c, t = k.each([(.45, .75, 230, ("#e0a0bc", "#e8b4cc", "#d48cac"), "#dce4b0"), (.5, .6, 150, ("#e0a0bc", "#e8b4cc"), "#f4ec8c"), (.45, .8, 230, ("#f0ecec",), "#e0e8b8"), (.42, .7, 120, ("#e0a0bc",), "#d4e0a8")])
     g = np.random.default_rng((k.seed, 1))
-    mound(k, r, h, "fennel", 2, t, "#7c8a54", .60, 1.6, up=.9, out=.6, share=.62, droop=.25)
-    d = ball(F, .0, g)
-    blooms(k, d * [r, r, h] * g.uniform(.92, 1.06, (F, 1)), d + g.normal(0, .5, (F, 3)), .0085, 5, c, cup=.15, wide=.95, seed=5, share=.25)
+    e, f = mound(k, r, h, "fennel", 2, t, "#7c8a54", .60, 1.6, up=.9, out=.6, share=.62, droop=.25)
+    q = g.integers(0, len(e), F)                                                          # on the leaves, not beside them
+    d = e[q]
+    blooms(k, np.maximum(on(e, f, r, h, q, .93) + g.normal(0, .028, (F, 3)), [-9, -9, .08]), d + g.normal(0, .5, (F, 3)), .0085, 5, c, cup=.15, wide=.95, seed=5, share=.25)
 
 
 @kind("variegated_shrub", 6, YARDS | {"tree_bed": .8, "restaurant": .4}, "shrub", scale=(.85, 1.25), budget=8000, grown=True)
@@ -602,9 +605,10 @@ def variegated_shrub(k):
     g = np.random.default_rng((k.seed, 1))
     d, f = mound(k, r, h, tw, 1, a, b, z, 1.25, up=.6, out=.75, share=.72)
     n = 330 if k.n != 1 else 260                                                           # bright edges: single pale leaves over the dark ones
-    d = ball(n, .0, g)
+    q = g.integers(0, len(d), n)
+    P, d = np.maximum(on(d, f, r, h, q, .90) + g.normal(0, .028, (n, 3)), [-9, -9, .06]), d[q]
     c = k.each([("#e8e8c8", "#f0f0d8"), ("#f0dc6a", "#f0e48a"), ("#c86a4a", "#e0a07a"), ("#f0f0e4",), ("#ccd8cc", "#dce4dc"), ("#e4e8b8", "#ecf0c8")])
-    fol(k, d * [r, r, h] * g.uniform(.92, 1.05, (n, 1)), d + g.normal(0, .6, (n, 3)) + [0, 0, .3], k.each([.036, .026, .045, .024, .034, .036]), .26, c, curl=.15, nt=2, seed=5, share=.28, shape=EGG)
+    fol(k, P, d + g.normal(0, .6, (n, 3)) + [0, 0, .3], k.each([.036, .026, .045, .024, .034, .036]), .26, c, curl=.15, nt=2, seed=5, share=.28, shape=EGG)
 
 
 # ------------------------------------------------------------------ climbers
