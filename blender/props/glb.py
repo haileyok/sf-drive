@@ -1,11 +1,14 @@
 """GLB files and manifest entries straight from meshes, without Blender: small files, no waiting for the GPU.
 
-A part is {slot: (v, f, n, uv, colour)}, modelled Z up with its front at -Y, uv with v up, colour 0..1 linear. Positions and normals are
-stored as 16 bit numbers (KHR_mesh_quantization): half the size, 0.1 mm on a 6 m car, no steps in reflections. Materials carry
+A part is {slot: (v, f, n, uv, colour)}, modelled Z up with its front at -Y, uv with v up, colour 0..1 linear. Positions are stored as
+16 bit numbers (KHR_mesh_quantization): 0.1 mm on a 6 m car; normals as octahedra (NORMAL_BITS), and all of it is packed with meshopt (glbpack.py). Materials carry
 only their name; `materials` in manifest.json holds the rest (docs/VARIETY.md)."""
-import fcntl, gzip, json, os, struct
+import fcntl, gzip, json, os
 from pathlib import Path
 import numpy as np
+import glbpack
+
+NORMAL_BITS = 14  # 0.005 degrees: no steps in reflections
 
 
 def weld(cols, f):
@@ -29,7 +32,7 @@ def write(path, nodes):
     """nodes: [(name, part)]; returns bytes, gzipped bytes"""
     J = dict(asset=dict(version="2.0", generator="sf-drive props"), extensionsUsed=["KHR_mesh_quantization"], extensionsRequired=["KHR_mesh_quantization"],
              scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], accessors=[], bufferViews=[])
-    buf, mats = bytearray(), {}
+    buf, mats, octs = bytearray(), {}, set()
 
     def view(data, target, stride=None):
         while len(buf) % 4:
@@ -51,9 +54,10 @@ def write(path, nodes):
             v, n = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1), np.stack([n[:, 0], n[:, 2], -n[:, 1]], 1)
             q = np.zeros((len(v), 4), np.int16)
             q[:, :3] = np.round((v - mid) / half * 32767)
-            m = np.zeros((len(v), 4), np.int16)
-            m[:, :3] = np.round(n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9) * 32767)
-            t = np.stack([uv[:, 0], 1 - uv[:, 1]], 1).astype(np.float32).round(5) + 0
+            m = glbpack.oct_encode(n, NORMAL_BITS)
+            t = np.stack([uv[:, 0], 1 - uv[:, 1]], 1)
+            flat = t.min(initial=0) >= 0 and t.max(initial=1) <= 1
+            t = np.round(t * 65535).astype(np.uint16) if flat else (np.round(t * 32768) / 32768 + 0).astype(np.float32)
             k = np.full((len(v), 4), 255, np.uint8)
             k[:, :3] = np.round(np.clip(c, 0, 1) * 255)
             (q, m, t, k), f = weld([q, m, t, k], np.asarray(f))
@@ -61,7 +65,8 @@ def write(path, nodes):
                 continue
             i = f.astype(np.uint16 if len(q) < 65535 else np.uint32).ravel()
             at = dict(POSITION=acc(q, "VEC3", 5122, normalized=True, min=q[:, :3].min(0).tolist(), max=q[:, :3].max(0).tolist()), NORMAL=acc(m, "VEC3", 5122, normalized=True),
-                      TEXCOORD_0=acc(t, "VEC2", 5126))
+                      TEXCOORD_0=acc(t, "VEC2", *((5123,) if flat else (5126,)), **({"normalized": True} if flat else {})))
+            octs.add(at["NORMAL"])
             if (k != 255).any():
                 at["COLOR_0"] = acc(k, "VEC4", 5121, normalized=True)
             J["accessors"].append(dict(bufferView=view(i.tobytes(), 34963), componentType=5123 if i.dtype == np.uint16 else 5125, count=len(i), type="SCALAR"))
@@ -74,9 +79,7 @@ def write(path, nodes):
     while len(buf) % 4:
         buf.append(0)
     J["buffers"] = [dict(byteLength=len(buf))]
-    j = json.dumps(J, separators=(",", ":")).encode()
-    j += b" " * (-len(j) % 4)
-    data = struct.pack("<4sII", b"glTF", 2, 28 + len(j) + len(buf)) + struct.pack("<I4s", len(j), b"JSON") + j + struct.pack("<I4s", len(buf), b"BIN\0") + bytes(buf)
+    data = glbpack.pack(glbpack.join(J, buf), octs)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")

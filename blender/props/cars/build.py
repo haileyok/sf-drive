@@ -20,6 +20,7 @@ class Car(Model):
 
     def __init__(self, name, look, drive=False):
         self.name, self.look, self.s, self.drive = name, look, bodies.BODIES[name], drive
+        self.vinyl = []  # lettering, laid on the paint of every level at the end (livery.stick)
         # a car that drives has a slot of its own for every lamp that can be lit; both sides' blinkers are told apart at the end (lit())
         self.lamp = dict(head="head", tail="tail", brake="brake", blink="blink", reverse="reverse") if drive else dict(head=HEAD, tail=TAIL, brake=TAIL, blink=PARTS, reverse=PARTS)
         if look.get("dent"):  # pressed into the skin itself, on one side
@@ -31,7 +32,7 @@ class Car(Model):
         self.out = []
 
     # ---- skin ---------------------------------------------------------------------------------------------------
-    def skin(self, h=.010, err=.0006):
+    def skin(self, h=.010, err=.0008):
         name = self.name
         self.b, self.regs, L, self.holes = skin.skin(name, h, side="L", s=self.s)
         _, _, R, _ = skin.skin(name, h, side="R", s=self.s)
@@ -58,13 +59,16 @@ class Car(Model):
                     jobs.append((k, "R", q.v * m, q.f[:, ::-1], q.n * m))
         hang = {}
         for (pn, fin), side, v, f, n in jobs:
-            e, nw = (err, .2) if fin == "paint" else (.0008, .015) if fin == "trim" else (.0007, .03)
-            fine, cap = (v, f, n), {"shell": 14000 if self.name == "van" else 8000, "bed": 900, "door_r": 6000 if self.name == "van" else 3400}.get(pn, 3400)  # the long flat side of a van shows every uneven normal
+            if fin == "paint":
+                v, f, n = self.seam(v, f, n)
+            # a normal that is off counts a lot: along the folds and round the arches the light and every mirrored edge show it
+            e, nw = (err, 3) if fin == "paint" else (.0008, .3) if fin == "trim" else (.0008, 2)
+            fine, cap = (v, f, n), {"shell": self.s.get("caps", {}).get("shell", 14000 if self.name == "van" else 8000), "bed": 900, "door_r": 6000 if self.name == "van" else 3400}.get(pn, 3400)  # the long flat side of a van shows every uneven normal
             while True:
                 v, f, n = simplify(*fine, e, 0, nw)
                 if len(f) <= cap * (2 if side == "M" else 1):
                     break
-                e, nw = e * 1.25, nw / 1.25
+                e *= 1.25
             if pn in ("door_f", "door_r", "hood", "tailgate", "fender", "bumper_f", "bumper_r", "flap", "lamp_f", "lamp_r"):  # panels never sit quite right
                 if (pn, side) not in hang:
                     a = self.rng.normal(0, 1, 6) * np.array([.05, .05, .05, .0005, .0005, .0005]) * self.look.get("fit", 1)
@@ -75,6 +79,10 @@ class Car(Model):
                     n = rot(n, ax, a[i])
                 v = v + a[3:]
             self.finish(f"{pn}.{side}", fin, v, f, n)
+
+    def seam(self, v, f, n):
+        """where two colours of paint meet, the points have to be there twice (see bus.py)"""
+        return v, f, n
 
     def paint_col(self, v, n):
         """darker and browner low down and behind the wheels"""
@@ -596,7 +604,7 @@ class Car(Model):
             f_ = e * min(hx, hy, hz) * .9
             return smax(f_, Y - hy * .42, .008)
         lo, hi = c - [hx + .03, hy * 2 + .03, hz + .03], c + [hx + .03, hy + .06, hz + .03]
-        v, f, n = iso(shell, lo, hi, .008, .0010, nw=.03)
+        v, f, n = iso(shell, lo, hi, .008, .0010, nw=.08)
         low = v[:, 2] - (c[2] - hz * .42)
         V, F, G, A, _ = split(v, f, low, [n])
         for ok, mat in ((G[F].mean(1) > 0, PAINT), (G[F].mean(1) <= 0, PARTS)):
@@ -802,6 +810,9 @@ class Car(Model):
             self.sw("belttrim", k["trim"], v, f, mirror=True, deg=60)
         for i, u, z, w, t in k.get("stickers", []):
             self.sticker(i, u, z, w, tilt=t)
+        if k.get("livery"):
+            import livery
+            livery.put(self, k["livery"])
 
     def slab(self, a, b, c):
         s = np.array([[(x, y, z) for y, z in ((-b, -c), (b, -c), (b, c), (-b, c), (-b, -c))] for x in (-a, a)], float)
@@ -820,6 +831,12 @@ class Car(Model):
         for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "extras") + (("driver",) if self.drive else ()):
             getattr(self, step_)()
         return self
+
+    def painted(self):
+        """a company's own paint: the slot is called after the colour, so the game does not give the car another one"""
+        c = getattr(self, "fixed_paint", None)
+        if c:
+            self.out = [(t, f"paint_{c}" if m == PAINT else m, *r) for t, m, *r in self.out]
 
     def sides(self):
         """blinkers of the left and the right side get slots of their own"""
@@ -903,7 +920,7 @@ class Car(Model):
         m = np.array([-1, 1, 1])
         if level == 1:
             for (pn, fin), p, q in [(k, p, np.ones(3)) for k, p in self.raw.items()] + [(k, p, m) for k, p in self.right.items()]:
-                v, f, n = simplify(p.v, p.f, p.n, .004 if fin == "paint" else .003, nw=.02)
+                v, f, n = simplify(*(self.seam(p.v, p.f, p.n) if fin == "paint" else (p.v, p.f, p.n)), *((.004, 0, 1) if fin == "paint" else (.003, 0, .05)))
                 p0 = v - n * min(skin.DEPTH.get(fin, 0), .003)
                 F, N = (f if q[0] > 0 else f[:, ::-1]), n * q
                 P = p0 * q
@@ -954,7 +971,7 @@ class Car(Model):
             v, f, G, _, _ = split(v, f, A[0])
             for ok, mat in ((G[f].mean(1) > 0, PAINT), (G[f].mean(1) <= 0, PARTS)):
                 V, F = compact(v, f[ok])
-                V, F, N = simplify(V, F, b.normal(V), .02, 240 if mat == PAINT else 110, nw=.05)
+                V, F, N = simplify(*(self.seam(V, F, b.normal(V)) if mat == PAINT else (V, F, b.normal(V))), .02, (600 if self.name == "bus" else 240) if mat == PAINT else 110, nw=.05)
                 for q in (np.ones(3), m):
                     P, F_, N_ = V * q, F if q[0] > 0 else F[:, ::-1], N * q
                     if mat == PAINT:
@@ -972,7 +989,7 @@ class Car(Model):
                             continue
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
-        err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, shade=.02, box=.05, ladder=.03)}[level]
+        err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
         for tag, mat, v, f, n, uv, c in near:
             t0 = tag.split(".")[0]
             if t0 not in err:
@@ -1043,14 +1060,18 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
     a = ap.parse_args()
-    c = Car(a.body, json.loads(a.look), a.drive).build(a.h)
+    import bus, livery
+    kind = bus.Bus if a.body == "bus" else Car
+    c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)
     near, lods = c.out, {}
     for lv in (0, 1, 2):
-        c.out = c.far(lv) if lv else near
+        c.out = c.far(lv) if lv else list(near)
+        livery.stick(c, lv)
         if a.drive:
             c.sides()
+        c.painted()
         i2 = lods[lv] = c.save(f"{stem}{f'.l{lv}' if lv else ''}.npz")
         print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
         c.out = near

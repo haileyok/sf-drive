@@ -46,6 +46,8 @@ export interface Building {
   stories: number;
   units: number;
   seed: number;
+  /** which draw from the paint schemes this house got, so that it differs from its neighbours; set by `paintStreet` (palette.ts) */
+  alt?: number;
   name?: string;
   base: number;
   parts: Part[];
@@ -61,3 +63,6 @@ export interface TileJson {
 }
 
 export type Lod = 0 | 1 | 2;
+
+/** Numbers per building in the table of `buildTile(json, 0, "table")`. */
+export const ROW = 11;

@@ -1,6 +1,7 @@
 /** Building blocks of a street front: openings, trim, bays, cornices, doors, stairs, shop fronts, fire escapes. */
 import { ARCHED, L, SASH } from "./layers";
 import { type Scheme, rnd } from "./palette";
+import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
 import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
 
 export interface Look {
@@ -8,6 +9,8 @@ export interface Look {
   c: Scheme;
   /** full relief */
   hi: boolean;
+  /** joinery as geometry (relief.ts), for the fronts next to the camera */
+  fine?: boolean;
   seed: number;
   use: number;
 }
@@ -28,6 +31,8 @@ export interface Op {
   arch?: boolean;
   /** key for the random room */
   key: number;
+  /** windows with the same number belong to one room: lit together, dressed alike */
+  room?: number;
   /** only an opening: whatever stands in it is drawn by the caller */
   hole?: boolean;
 }
@@ -70,12 +75,17 @@ export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1:
       continue;
     }
     s.use(wall);
-    s.front(F, at, o.u0, v0, v1, w, ao0, ao1);
-    if (o.v0 - v0 > 0.9) { s.front(F, o.u0, o.u1, v0, o.v0 - 0.8, w, ao0, 0.97); s.front(F, o.u0, o.u1, o.v0 - 0.8, o.v0, w, 0.97, 0.6); }
-    else s.front(F, o.u0, o.u1, v0, o.v0, w, ao0, 0.65);
+    // rain runs off both ends of the sill and leaves its dirt there: the wall below is cut into strips that are dark at the top
+    const m = CAS[o.trim] + 0.03, L = Math.max(at, o.u0 - m - 0.2), R = Math.min(n && n.hole ? n.u0 : end, o.u1 + m + 0.2), len = 0.7 + 1.1 * rnd(k.seed, 3300 + o.key), low = Math.max(v0, o.v0 - len), d = 0.5 + 0.35 * rnd(k.seed, 3400 + o.key);
+    s.front(F, at, L, v0, v1, w, ao0, ao1);
+    s.front(F, L, o.u0, o.v0, v1, w, 0.97, ao1);
+    s.front(F, o.u1, R, o.v0, v1, w, 0.97, ao1);
+    s.front(F, L, R, v0, low, w, ao0, 1);
+    const c0 = Math.max(L + 0.01, o.u0 - m), c1 = Math.min(R - 0.01, o.u1 + m), w1 = Math.min(0.2, (o.u1 - o.u0) * 0.3);
+    s.stain(F, [L, c0, o.u0 + w1, o.u1 - w1, c1, R], [1, d, 0.68, 0.7, d + 0.08, 1], low, o.v0, w, low > v0 ? 1 : ao0);
     s.front(F, o.u0, o.u1, o.v1, v1, w, 0.92, ao1);
     windowIn(k, F, o, wall, w, sp, ou, ov);
-    at = o.u1;
+    at = R;
   }
   s.use(wall);
   s.front(F, at, u1, v0, v1, w, ao0, ao1);
@@ -85,7 +95,7 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
   const ww = Math.min(6.35, q(o.u1 - o.u0)), wh = Math.min(6.3, q(o.v1 - o.v0)), sill = Math.min(q(Math.max(0, o.v0 - v0)), 6.3 - wh);
   return {
     kind: o.kind | (o.arch ? ARCHED : 0), use: o.use ?? k.use, cw: Math.min(12.7, Math.ceil(Math.max(half * 2, ww + 0.1) * 20) / 20), ch: Math.min(6.35, Math.ceil(Math.max(v1 - o.v0 + sill, wh + sill) * 40) / 40), ww, wh, sill,
-    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + o.key) * 255), trim: k.c.trimRgb, sash: k.c.sash,
+    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + (o.room ?? o.key)) * 31.99) * 8 + (o.room === undefined ? Math.floor(rnd(k.seed, 4000 + o.key) * 7.99) : o.key & 7), trim: k.c.trimRgb, sash: k.c.sash,
   };
 }
 
@@ -93,6 +103,7 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
 export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinSpec, ou: number, ov: number): void {
   const { s, c } = k;
   const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0;
+  if (k.fine) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
   s.use(wall);
   const inner = wood ? c.trim : wall;
   s.window(F, sp, u0, u1, v0, v1, w - rev, ou, ov, 0.95, 0.75);
@@ -173,6 +184,9 @@ export function panel(s: Sink, F: Frame, u0: number, u1: number, v0: number, v1:
   s.box(F, u1 - m, u1, v0 + m, v1 - m, w, w + t, SIDES);
 }
 
+/** String course and water table, coarse and with their real mouldings. */
+export const beltOf = (k: Look) => (k.fine ? BELT_F : BELT);
+export const waterOf = (k: Look) => (k.fine ? WATER_F : WATER);
 export const BELT = [0, 0, 0.05, 0.03, 0.05, 0.1, 0.085, 0.13, 0.085, 0.17, 0, 0.2] as const;
 export const WATER = [0, 0, 0.04, 0, 0.04, 0.16, 0.075, 0.18, 0.075, 0.22, 0, 0.27] as const;
 
@@ -227,8 +241,10 @@ export function dentils(s: Sink, path: number[], y: number, h: number, d0: numbe
 }
 
 const DOOR_W = 0.95, DOOR_H = 2.2;
-/** One leaf from the atlas, 4 x 2. */
-export function door(s: Sink, F: Frame, u: number, v: number, w: number, kind: number, color: readonly number[], width = DOOR_W, height = DOOR_H, ao = 0.9): void {
+/** One leaf from the atlas, 4 x 2; next to the camera a panelled one. */
+export function door(k: Look, F: Frame, u: number, v: number, w: number, kind: number, color: readonly number[], width = DOOR_W, height = DOOR_H, ao = 0.9): void {
+  const { s } = k;
+  if (k.fine) { doorF(k, F, u, v, w - 0.01, kind, color, width, height, ao); return; }
   s.layer = L.doors; s.r = color[0]; s.g = color[1]; s.b = color[2]; s.wear = 0.1;
   const c = kind % 4, r = kind >> 2;
   // the first row of the image is the top row of doors; textures are stored bottom up
@@ -237,6 +253,7 @@ export function door(s: Sink, F: Frame, u: number, v: number, w: number, kind: n
 
 export function garageDoor(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, rev: number, kind: number, color: readonly number[], frame: Mat): void {
   const { s } = k;
+  if (k.fine) { garageF(k, F, u0, u1, v0, v1, rev, kind, color, frame); return; }
   s.layer = L.garage; s.r = color[0]; s.g = color[1]; s.b = color[2]; s.wear = 0.35;
   const c = kind & 1, r = kind >> 1;
   s.decal(F, u0, u1, v0, v1, -rev, c * 0.5 + 0.002, r === 0 ? 0.502 : 0.002, c * 0.5 + 0.498, r === 0 ? 0.998 : 0.498, 0.88);
@@ -251,7 +268,7 @@ export function garageDoor(k: Look, F: Frame, u0: number, u1: number, v0: number
 }
 
 /** Straight flight from depth w0 (bottom, outside) to w1 (top), between two elevations. Solid underneath; its sides go down to `b` (null: no sides). */
-export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: Mat, b: number | null): void {
+export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1: number, w0: number, w1: number, m: Mat, b: number | null, side: Mat = m): void {
   const { s } = k, n = Math.max(1, Math.round((y1 - y0) / 0.178)), rise = (y1 - y0) / n, run = (w0 - w1) / n;
   s.use(m);
   if (!k.hi) {
@@ -263,6 +280,7 @@ export function steps(k: Look, F: Frame, u0: number, u1: number, y0: number, y1:
       s.flat(F, u0, u1, a - run, a, v, true, 0.95);
     }
   if (b === null) return;
+  s.use(side);
   // stringers down into the ground
   s.quad(F.x(u0, w1), b, F.z(u0, w1), F.x(u0, w1), y1, F.z(u0, w1), F.x(u0, w0), y0 + rise, F.z(u0, w0), F.x(u0, w0), b, F.z(u0, w0), 0.85);
   s.quad(F.x(u1, w0), b, F.z(u1, w0), F.x(u1, w0), y0 + rise, F.z(u1, w0), F.x(u1, w1), y1, F.z(u1, w1), F.x(u1, w1), b, F.z(u1, w1), 0.85);
@@ -286,6 +304,7 @@ export function rail(k: Look, F: Frame, u: number, w0: number, y0: number, w1: n
 export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
   const { s } = k;
   s.use(m);
+  if (k.fine) { railF(k, new Frame(F.x(u0, w), F.z(u0, w), F.nx, F.nz, 1), 0, 0, y, u0 - u1, y, h < 0.7 ? "turned" : "iron", m, h, [false, false], h > 0.7); return; }
   // from afar two flat strips are enough
   if (!k.hi) { s.front(F, u0, u1, y + h - t * 1.6, y + h + t * 1.6, w); s.front(F, u0, u1, y + h * 0.5 - t, y + h * 0.5 + t, w); return; }
   s.bar(F.x(u0, w), y + h, F.z(u0, w), F.x(u1, w), y + h, F.z(u1, w), t * 2.4);
@@ -302,7 +321,13 @@ export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: nu
   for (let i = first; i <= last; i++) {
     const y = floors[i] - 0.05;
     s.use(color);
-    s.box(F, u0, u1, y - 0.06, y, 0.02, d, k.hi ? ALL : F_FRONT | F_BOTTOM, 0.8);
+    if (k.fine) {
+      // a grating of flat bars on bearers, held by struts
+      s.box(F, u0, u1, y - 0.06, y, d - 0.012, d, ALL | 32); s.box(F, u0, u1, y - 0.06, y, 0.02, 0.032, ALL);
+      const m = 15;
+      for (let j = 0; j < m; j++) s.box(F, u0, u1, y - 0.02, y - 0.006, 0.05 + ((d - 0.09) * j) / m, 0.05 + ((d - 0.09) * j) / m + 0.034, ALL | 32, 0.85);
+      for (let u = u0; u < u1 + 0.01; u += (u1 - u0) / 3) { s.box(F, u - 0.02, u + 0.02, y - 0.06, y - 0.02, 0.02, d, SIDES | F_BOTTOM, 0.85); s.bar(F.x(u, 0.02), y - 0.62, F.z(u, 0.02), F.x(u, d * 0.72), y - 0.05, F.z(u, d * 0.72), 0.026); }
+    } else s.box(F, u0, u1, y - 0.06, y, 0.02, d, k.hi ? ALL : F_FRONT | F_BOTTOM, 0.8);
     railAlong(k, F, u0, u1, d - 0.03, y, color, 0.9, 0.16, 0.018);
     for (const u of [u0 + 0.02, u1 - 0.02]) {
       if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
@@ -335,9 +360,9 @@ export interface Shop {
   sign: boolean;
 }
 
-const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
-const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40], [226, 222, 212], [92, 30, 28]];
-const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
+export const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
+export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40], [226, 222, 212], [92, 30, 28]];
+export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
 export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean }
@@ -345,6 +370,7 @@ export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
+  if (k.fine) { shopF(k, F, o, wall, bulk); return; }
   const { s } = k, r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, floor = Math.max(o.g0, o.g1) + 0.02;
   const frame = FRAMES[Math.floor(r(1) * FRAMES.length)], fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, bh = 0.38 + 0.25 * r(2), signH = o.sign ? 0.62 : 0, head = Math.min(o.top - signH, floor + 3.7);
@@ -375,7 +401,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     glass(b, o.u1, 2);
     // recessed doorway with splayed glass sides
     s.use(fm);
-    door(s, F, dc, floor, -rev - dd, 7, frame, dw, 2.25, 0.75);
+    door(k, F, dc, floor, -rev - dd, 7, frame, dw, 2.25, 0.75);
     s.use(fm);
     s.front(F, a, dc - dw / 2, floor, head, -rev - dd, 0.7, 0.6); s.front(F, dc + dw / 2, b, floor, head, -rev - dd, 0.7, 0.6);
     s.front(F, dc - dw / 2, dc + dw / 2, floor + 2.25, head, -rev - dd, 0.7, 0.5);

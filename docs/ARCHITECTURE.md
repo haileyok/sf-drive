@@ -154,11 +154,17 @@ The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, the
 `public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
 
 ### FACADES
-`src/buildings/index.ts` exports `buildTile(json, lod): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
+`src/buildings/index.ts` exports `buildTile(json, lod, near?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
 and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
 LOD0 (up to about 220 m): real relief: bay windows, cornices, insets, doors, garages, stoops. LOD1: flat walls with the
 full facade shader. LOD2: the same shader on decimated blocks.
-At night, windows light up at random with believable colours and an interior seen through the glass.
+Within about 30 m of the camera (`src/buildings/near.ts`) a building's triangles are taken out of the LOD0 mesh and replaced by the same building with its joinery as
+geometry (`relief.ts`: sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts). `buildTile(json, 0, "table")` gives the
+box and the index range of every building, `buildTile(json, 0, [i, ...])` the fine ones; the change dissolves in half a second.
+Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 20 rendered rooms, each with separate
+layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
+and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,
+`pipeline/buildings_skyline.py`; rerun it when buildings or trees move). `paintStreet` (palette.ts) keeps neighbours from having the same paint.
 A tile gives up to two meshes, `facade` (opaque) and `facade_glass` (everything with windows). Vertex attributes: `position` f32x3,
 `normal` i8n x4, `fuv` f32x2 (metres, or 0..1 for atlas layers), `ftint` u8n x4 (sRGB tint, a = ambient occlusion), `fdat` u8n x4 (texture layer, seed,
 height above the pavement in 0.1 m, dirt or window type); `facade_glass` also `ftrim` u8n x4 (sRGB trim, sash colour), `fwin` and `fwin2` u8n x4

@@ -27,6 +27,8 @@ export interface Ctx {
   r: (k: number) => number;
   /** who lives or works behind the windows */
   use: number;
+  /** next to the camera: joinery as geometry */
+  fine?: boolean;
 }
 
 /** Usual storey, height of the ground floor and what the cornice takes, in metres. */
@@ -39,12 +41,16 @@ const STOREY: Record<Style, [number, number, number]> = {
 export function levels(b: Building, top: number, g: number): Levels {
   const [std, gf, cap] = STOREY[b.style] ?? STOREY.edwardian, H = top - g;
   const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury";
-  let base = gf, n: number, fh: number;
+  // houses with a shop have a higher ground floor
+  const shop = res && b.parts.some((p) => p.edges?.some((e) => e.shop && e.k === "street"));
+  let base = shop ? 3.55 : gf, n: number, fh: number;
   if (b.style === "church" || b.style === "shed") { base = 0.15; n = Math.max(1, Math.round((H - cap) / std)); fh = (H - cap - base) / n; }
   else if (H < base + std * 0.8 + cap * 0.5) {
     // low: a single floor, raised a little for houses
     base = res ? Math.min(1.1, Math.max(0.15, H - cap * 0.6 - 2.9)) : 0;
     n = 1; fh = Math.max(2.4, H - cap * 0.6 - base);
+    // a store of one storey is all shop front under a parapet
+    if (!res && H > 3 && (b.style === "storefront" || b.use === "retail" || b.parts.some((p) => p.edges?.some((e) => e.shop && e.k === "street")))) { n = 0; base = H - cap * 0.6; fh = std; }
   } else {
     n = Math.max(1, Math.round((H - cap - base) / std));
     fh = (H - cap - base) / n;
@@ -189,7 +195,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
       for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
-      gridWall(x, { s, c, hi: lod === 0, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
+      gridWall(x, { s, c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
       continue;
     }
     let f0 = lv.floors[0];
@@ -230,7 +236,7 @@ function buildPart(x: Ctx, part: Part): void {
   }
 }
 
-export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
+export function buildBuilding(s: Sink, b: Building, lod: Lod, fine = false): void {
   const r = (k: number) => rnd(b.seed, k);
   s.seed = Math.floor(r(0) * 255);
   s.shift = r(11) * 40;
@@ -246,6 +252,6 @@ export function buildBuilding(s: Sink, b: Building, lod: Lod): void {
     });
   }
   s.ground = g;
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b) };
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine };
   for (const p of b.parts) buildPart(x, p);
 }
