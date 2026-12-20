@@ -1706,5 +1706,295 @@ def cstamp(c, i):
     eaten(c, .32, 50)
 
 
+# ------------------------------------------------------------------ wire nets
+@label("chainlink", 400, 400, 1.3, alpha=True)
+def chainlink(c, i):
+    """woven wire, 50 mm diamonds; repeats at its edges"""
+    a = np.zeros((c.im.height, c.im.width, 4), np.uint8)
+    yy, xx = np.mgrid[0:c.im.height, 0:c.im.width] / c.k
+    best, tone = np.full(xx.shape, 9.0), np.zeros(xx.shape)
+    for s in (-1, 1):
+        d = np.abs((xx + s * yy + 25) % 50 - 25) / 1.414
+        over = np.sin((xx - s * yy) / 50 * math.pi * 2 + (0 if s > 0 else math.pi)) * .2
+        n = d < best + over
+        best, tone = np.where(n, d, best), np.where(n, 1 - (d / 2.4) ** 2 * .6 + s * .06, tone)
+    a[..., :3] = np.clip(tone[..., None] * np.array([168, 171, 170]), 0, 255)
+    a[..., 3] = np.where(best < 2.3, 255, 0)
+    c.im = Image.fromarray(a, "RGBA")
+
+
+@label("wiremesh", 400, 300, 1.4, alpha=True)
+def wiremesh(c, i):
+    for x in np.arange(0, 401, 25):
+        c.line([(x, 0), (x, 300)], "#8f9293", 4.2), c.line([(x - .6, 0), (x - .6, 300)], "#d5d8d8", 1.4)
+    for y in np.arange(0, 301, 50):
+        c.line([(0, y), (400, y)], "#9da0a1", 4.6), c.line([(0, y - .8), (400, y - .8)], "#dcdfdf", 1.5)
+
+
+@label("tape_caution", 480, 75, 1.4, 2)
+def tape_caution(c, i):
+    c.rect(0, 0, c.w, c.h, ("#f2c91c", "#c9281e")[i])
+    for x in (0, 240):
+        c.text(x + 120, 38, ("CAUTION", "DANGER")[i], "ArchivoBlack", 46, ("#141414", "#f4efe2")[i], "mm", 215)
+    aged(c, .08, .06, 6)
+
+
+# ------------------------------------------------------------------ posters and signs
+@label("poster", 460, 610, .95, 6, alpha=True)
+def poster(c, i):
+    r = c.r
+    c.rect(0, 0, c.w, c.h, ("#e9402c", "#f1ead6", "#1d2440", "#f3c6d4", "#101113", "#dfe7df")[i])
+    if i == 0:
+        for q in range(9, 0, -1):
+            c.oval(230, 250, q * 24, q * 24, "#f6d23a" if q % 2 else "#e9402c")
+        c.text(230, 80, "THE SOFTMAXES", "Bungee", 62, "#171717", "mm", 420)
+        c.text(230, 520, "TWO NIGHTS · THE LANTERN ROOM", "BarlowCondensed-Bold", 34, "#171717", "mm", 420), c.text(230, 565, "with Dead Reckoning + Small Moon", "Inter", 19, "#171717", "mm", 400)
+    elif i == 1:
+        c.text(230, 110, "your calendar", "PlayfairDisplay", 66, "#1b1b1b", "mm", 420), c.text(230, 180, "has feelings now", "PlayfairDisplay", 66, "#1b1b1b", "mm", 420)
+        c.oval(230, 350, 96, 96, "#e8641b"), c.oval(196, 330, 11, 15, "#1b1b1b"), c.oval(264, 330, 11, 15, "#1b1b1b"), c.line([(200, 392), (260, 392)], "#1b1b1b", 6)
+        c.text(230, 530, "Dovetail AI", "Syne", 44, "#1b1b1b", "mm"), c.text(230, 572, "it noticed you moved the 4 pm again", "Inter", 17, "#444", "mm")
+    elif i == 2:
+        for _ in range(60):
+            c.oval(r.uniform(0, 460), r.uniform(0, 380), *(2 * [r.uniform(.8, 2.4)]), "#f4efdc")
+        c.oval(330, 130, 58, 58, "#f1e2a8")
+        c.poly([(0, 400), (90, 300), (170, 360), (270, 250), (380, 350), (460, 290), (460, 430), (0, 430)], "#38507c")
+        c.text(230, 460, "FOG CITY SHORTS", "Limelight", 56, "#f1e2a8", "mm", 420), c.text(230, 515, "a festival of very small films", "Inter", 22, "#f4efdc", "mm"), c.text(230, 565, "NOV 8 - 14 · THE ALMA THEATRE", "BarlowCondensed-Bold", 28, "#f1e2a8", "mm")
+    elif i == 3:
+        c.text(230, 96, "STOP", "ArchivoBlack", 130, "#1a1a1a", "mm", 420), c.text(230, 200, "HIRING", "ArchivoBlack", 104, "#1a1a1a", "mm", 420), c.text(230, 290, "YOURSELF", "ArchivoBlack", 80, "#1a1a1a", "mm", 420)
+        c.rect(40, 350, 380, 150, "#1a1a1a"), c.text(230, 398, "agents that do the", "Inter", 30, "#f3c6d4", "mm"), c.text(230, 446, "second half of the job", "Inter", 30, "#f3c6d4", "mm", 350)
+        c.text(230, 555, "halfstack.example", "IBMPlexMono-Medium", 28, "#1a1a1a", "mm")
+    elif i == 4:
+        for q in range(14):
+            y = 60 + q * 24
+            c.line([(x, y + 26 * math.sin(x / 40 + q * .5) * math.exp(-((x - 230) / 110) ** 2)) for x in range(30, 431, 8)], "#e8e4da", 2.2)
+        c.text(230, 470, "LOW TIDE", "Syne", 78, "#e8e4da", "mm", 410), c.text(230, 530, "new record · out now", "Inter", 24, "#e8e4da", "mm"), c.text(230, 570, "GRAVEL PIT RECORDS", "BarlowCondensed-Bold", 20, "#9a968c", "mm")
+    else:
+        c.text(230, 74, "RENTERS'", "AlfaSlabOne", 74, "#1f4d38", "mm", 420), c.text(230, 150, "ASSEMBLY", "AlfaSlabOne", 74, "#1f4d38", "mm", 420)
+        c.rect(60, 210, 340, 190, "#1f4d38")
+        for x in range(4):
+            for y in range(2):
+                c.rect(84 + x * 78, 232 + y * 82, 54, 62, "#f1c84a" if (x + y) % 3 else "#dfe7df")
+        c.text(230, 450, "THURSDAYS 7 PM", "Oswald", 48, "#1f4d38", "mm", 400), c.text(230, 505, "the library basement, bring a chair", "Inter", 22, "#1f4d38", "mm", 400), c.paras(60, 545, 340, 5, 3, 6, "#1f4d38")
+    aged(c, .2, .2, 5, .3)
+    torn(c, 7)
+
+
+@label("lawn", 600, 450, .9, 5)
+def lawn(c, i):
+    c.rect(0, 0, c.w, c.h, ("#c8261e", "#f3f1ea", "#1c4a86", "#f3f1ea", "#f5dc3a")[i])
+    if i == 0:
+        c.text(300, 110, "FOR RENT", "ArchivoBlack", 116, "#f6f2e8", "mm", 540), c.rect(40, 190, 520, 4, "#f6f2e8"), c.text(300, 262, "1 BD  ·  1 BA  ·  NO PARKING", "BarlowCondensed-Bold", 48, "#f6f2e8", "mm", 520)
+        c.rect(60, 320, 480, 90, "#f6f2e8"), c.hand(300, 365, "555-0148", "PermanentMarker", 74, "#151515", passes=2)
+    elif i == 1:
+        c.rect(0, 0, 600, 120, "#17605a"), c.text(300, 60, "TERN & HOLLOW REALTY", "Oswald", 56, "#f3f1ea", "mm", 540)
+        c.text(300, 210, "FOR SALE", "PlayfairDisplay", 104, "#17605a", "mm", 520), c.text(300, 305, "Ingrid Solheim", "Inter", 40, "#222", "mm"), c.text(300, 370, "555-0162", "Oswald", 60, "#222", "mm")
+    elif i == 2:
+        c.text(300, 95, "YES ON", "ArchivoBlack", 84, "#f3f1ea", "mm"), c.text(300, 235, "PROP Q", "ArchivoBlack", 150, "#f4c73a", "mm", 540), c.text(300, 365, "BENCHES FOR EVERYONE", "BarlowCondensed-Bold", 54, "#f3f1ea", "mm", 520)
+    elif i == 3:
+        c.text(300, 110, "SLOW DOWN", "ArchivoBlack", 92, "#c8261e", "mm", 540), c.text(300, 230, "KIDS, CATS &", "ArchivoBlack", 64, "#1b1b1b", "mm", 500), c.text(300, 320, "DELIVERY ROBOTS", "ArchivoBlack", 64, "#1b1b1b", "mm", 540)
+    else:
+        c.hand(300, 110, "GARAGE SALE", "PermanentMarker", 104, "#141414", 2, fit=540, passes=2), c.hand(270, 230, "SAT + SUN", "PermanentMarker", 84, "#141414", -2, passes=2)
+        c.line([(70, 360), (500, 345)], "#141414", 20), c.line([(430, 290), (512, 344), (436, 410)], "#141414", 20)
+    aged(c, .16, .16, 1)
+
+
+@label("tempsign", 300, 430, 1.1, 2)
+def tempsign(c, i):
+    c.rect(0, 0, c.w, c.h, "#f2efe6")
+    c.oval(150, 100, 74, 74, None, "#c4231b", 15), c.text(150, 102, "P", "ArchivoBlack", 104, "#161616", "mm"), c.line([(98, 48), (202, 152)], "#c4231b", 14)
+    c.text(150, 208, "TOW-AWAY", "ArchivoBlack", 46, "#c4231b", "mm", 270), c.text(150, 252, "NO STOPPING", "BarlowCondensed-Bold", 42, "#c4231b", "mm", 270)
+    c.rect(20, 285, 260, 122, None, "#c4231b", 3)
+    c.hand(150, 316, ("MON 7A - 6P", "SAT 8 - 5")[i], "PermanentMarker", 38, "#1c2f8a", 1, fit=240, passes=2), c.hand(150, 356, ("MOVING VAN", "FILMING")[i], "PermanentMarker", 36, "#1c2f8a", -1, fit=240, passes=2)
+    c.paras(34, 384, 230, 3, 2.6, 6, "#444")
+    aged(c, .16, .16, 3)
+
+
+@label("wet", 240, 480, 1.1)
+def wet(c, i):
+    c.rect(0, 0, c.w, c.h, "#f0c41a")
+    c.text(120, 50, "CAUTION", "ArchivoBlack", 40, "#1a1a1a", "mm", 210)
+    c.poly([(120, 90), (218, 262), (22, 262)], "#1a1a1a"), c.poly([(120, 114), (198, 250), (42, 250)], "#f0c41a")
+    c.oval(134, 146, 11, 11, "#1a1a1a"), c.line([(130, 160), (112, 196), (76, 214)], "#1a1a1a", 13), c.line([(112, 196), (150, 222), (166, 208)], "#1a1a1a", 11), c.line([(126, 168), (166, 170)], "#1a1a1a", 9), c.line([(124, 166), (92, 158)], "#1a1a1a", 9)
+    c.text(120, 312, "WET FLOOR", "ArchivoBlack", 36, "#1a1a1a", "mm", 210), c.text(120, 362, "PISO MOJADO", "ArchivoBlack", 30, "#1a1a1a", "mm", 210)
+    aged(c, .2, .35)
+
+
+@label("newsbox", 400, 130, 1.1, 4)
+def newsbox(c, i):
+    n, bg, fg, f = [("The Fog Signal", "#f2efe6", "#14213a", "Limelight"), ("BAY WEEKLY", "#d8301f", "#f6f2e6", "ArchivoBlack"), ("El Tranvía", "#f3c52e", "#1a1a1a", "Lobster"), ("free listings!", "#1f7a5a", "#f6f2e6", "Fredoka")][i]
+    c.rect(0, 0, c.w, c.h, bg), c.text(200, 58, n, f, 66, fg, "mm", 370), c.text(200, 108, ("daily · 2.00", "FREE · TAKE ONE · JUST ONE", "gratis cada jueves", "homes, jobs, a drum kit")[i], "Inter", 17, fg, "mm", 360)
+    aged(c, .25, .35)
+
+
+@label("library", 300, 90, 1.5)
+def library(c, i):
+    c.rect(0, 0, c.w, c.h, "#e9dfc6"), c.hand(150, 32, "Little Street Library", "CaveatBrush", 40, "#2a4a6a", passes=2, fit=280), c.hand(150, 68, "take one, leave one, no spoilers", "Kalam-Bold", 19, "#6a3a2a", fit=270)
+    aged(c, .2, .25)
+
+
+# ------------------------------------------------------------------ machines
+@label("vend", 760, 1500, .62)
+def vend(c, i):
+    c.rect(0, 0, c.w, c.h, "#c7261f"), c.rect(0, 0, 760, 210, "#a11912"), c.text(380, 105, "THIRSTY?", "Chango", 110, "#f7e9c8", "mm", 700)
+    c.rect(40, 250, 500, 1010, "#0d1216")
+    cols = ["#d8a21c", "#2f6fae", "#3f8a4a", "#c9402e", "#8a4a9a", "#e8e2d4"]
+    for y in range(5):
+        c.rect(52, 268 + y * 198, 476, 172, "#1d262c")
+        for x in range(6):
+            k = cols[(x // 2 + y) % 6]
+            X, Y = 60 + x * 78, 300 + y * 198
+            c.rect(X, Y, 62, 138, k, r=9), c.rect(X + 8, Y, 9, 138, "#ffffff38"), c.oval(X + 31, Y + 62, 19, 19, "#f4efe2"), c.rect(X + 14, Y - 8, 34, 9, "#b9bcbd")
+        c.rect(52, 268 + y * 198 + 172, 476, 13, "#b9bcbd")
+        for x in range(6):
+            c.text(91 + x * 78, 268 + y * 198 + 178, "2.75", "Inter", 13, "#222", "mm")
+    c.rect(572, 300, 156, 460, "#24292d"), c.rect(592, 326, 116, 46, "#0c2417"), c.text(650, 349, "EXACT", "ShareTechMono", 26, "#58e08a", "mm")
+    for y in range(4):
+        for x in range(3):
+            c.rect(596 + x * 38, 396 + y * 42, 30, 32, "#cfd1cf", r=4)
+    c.rect(600, 590, 100, 60, "#0a0a0a"), c.rect(640, 690, 18, 44, "#c9cbca"), c.rect(60, 1310, 460, 120, "#15181a"), c.text(290, 1370, "PUSH", "Oswald", 44, "#8b8f91", "mm")
+    c.rect(572, 860, 156, 220, "#f3f0e6"), c.text(650, 905, "out of", "Kalam-Bold", 34, "#1c2f8a", "mm"), c.text(650, 950, "the good", "Kalam-Bold", 34, "#1c2f8a", "mm"), c.text(650, 995, "one", "Kalam-Bold", 34, "#1c2f8a", "mm")
+    aged(c, .12, .1)
+
+
+@label("ice", 700, 260, .8)
+def ice(c, i):
+    c.rect(0, 0, c.w, c.h, "#1f63b0"), c.text(350, 128, "ICE", "ArchivoBlack", 220, "#f4f8fb", "mm", 600)
+    for x in range(0, 700, 28):
+        c.poly([(x, 0), (x + 28, 0), (x + 14, c.r.uniform(16, 60))], "#f4f8fb")
+    aged(c, .2, .2)
+
+
+@label("propane", 420, 200, 1.0)
+def propane(c, i):
+    c.rect(0, 0, c.w, c.h, "#f2efe6"), c.rect(0, 0, 420, 72, "#c4231b"), c.text(210, 38, "PROPANE", "ArchivoBlack", 60, "#f2efe6", "mm", 390), c.text(210, 108, "FLAMMABLE GAS", "BarlowCondensed-Bold", 42, "#1a1a1a", "mm"), c.text(210, 160, "NO SMOKING WITHIN 25 FT", "BarlowCondensed-Bold", 32, "#c4231b", "mm", 390)
+    aged(c, .2, .25)
+
+
+@label("potty", 320, 230, 1.1)
+def potty(c, i):
+    c.rect(0, 0, c.w, c.h, "#f2efe6"), c.text(160, 60, "Throne & Sons", "Lobster", 58, "#174a86", "mm", 300), c.text(160, 116, "PORTABLE RESTROOMS", "BarlowCondensed-Bold", 28, "#174a86", "mm", 290), c.text(160, 176, "555-0120", "ArchivoBlack", 50, "#c4231b", "mm")
+    aged(c, .18, .25)
+
+
+@label("panel_oven", 110, 260, 2, 2)
+def panel_oven(c, i):
+    c.rect(0, 0, c.w, c.h, ("#17181a", "#dcdad2")[i])
+    fg = ("#d9d9d4", "#2a2a2a")[i]
+    c.rect(12, 14, 86, 30, "#07130d"), c.text(55, 29, "12:00", "ShareTechMono", 24, "#46d07c", "mm")
+    for y in range(6):
+        for x in range(3):
+            c.rect(12 + x * 30, 58 + y * 25, 26, 20, None, fg, .6, 2), c.text(25 + x * 30, 68 + y * 25, "POPCORN|DEFROST|REHEAT|1|2|3|4|5|6|7|8|9|TIMER|0|CLOCK|POWER|STOP|+30".split("|")[y * 3 + x], "Inter", 6 if y in (0, 4, 5) else 11, fg, "mm", 23)
+    c.text(55, 234, "Popwell", "Righteous", 17, fg, "mm")
+    aged(c, .2, .2)
+
+
+@label("panel_wash", 600, 120, 1.0)
+def panel_wash(c, i):
+    c.rect(0, 0, c.w, c.h, "#d4d6d5"), c.text(20, 34, "Tumblewell", "Lobster", 32, "#1f4f8f", "lm"), c.text(20, 74, "HEAVY DUTY · 8 CYCLE", "BarlowCondensed-Bold", 17, "#333", "lm")
+    for x, t in ((260, "WASH TEMP"), (380, "LOAD SIZE"), (520, "CYCLE")):
+        c.text(x, 104, t, "BarlowCondensed-Bold", 13, "#333", "mm")
+        for a in range(8):
+            c.line([(x + 40 * math.cos(a * .6 + 3.6), 54 + 40 * math.sin(a * .6 + 3.6)), (x + 46 * math.cos(a * .6 + 3.6), 54 + 46 * math.sin(a * .6 + 3.6))], "#333", 1.4)
+    aged(c, .2, .25)
+
+
+@label("bot", 230, 90, 1.5, 2, alpha=True)
+def bot(c, i):
+    c.text(115, 36, ("trundle", "Mr. Toast")[i], ("Fredoka", "Lobster")[i], 52, ("#1b2a3a", "#c4402a")[i], "mm", 215), c.text(115, 74, ("i carry soup", "unit 0114 · please say hi")[i], "Inter", 15, ("#1b2a3a", "#c4402a")[i], "mm", 205)
+
+
+@label("scoot", 420, 44, 1.5, 3)
+def scoot(c, i):
+    n, bg, fg = [("ZIPLET", "#6bd04a", "#142014"), ("dash.", "#f0eee8", "#e2542a"), ("HOPPER", "#15181c", "#36c8e0")][i]
+    c.rect(0, 0, c.w, c.h, bg), c.text(20, 22, n, ("ArchivoBlack", "Fredoka", "Syne")[i], 32, fg, "lm"), c.text(400, 22, f"#{40718 + i * 3391}", "IBMPlexMono-Medium", 17, fg, "rm")
+    aged(c, .2, .3)
+
+
+# ------------------------------------------------------------------ packets and what lies on the ground
+@label("chips", 150, 210, 1.9, 4)
+def chips(c, i):
+    n, s, bg, fg = [("CRUNCHLE", "sea salt", "#d9a514", "#a81f18"), ("HOT ZIGS", "chile + lime", "#b3201b", "#f6d23a"), ("tide chips", "vinegar", "#1f6f8f", "#f1efe4"), ("NUTTY DAN", "peanut brittle", "#5a2f1c", "#f2d9a0")][i]
+    c.rect(0, 0, c.w, c.h, bg)
+    for y in (0, 196):
+        c.rect(0, y, 150, 14, "#b9bcbd")
+    c.oval(75, 72, 66, 34, fg), c.text(75, 72, n, ("Chango", "Bungee", "Pacifico", "AlfaSlabOne")[i], 34, bg, "mm", 118), c.text(75, 118, s, "Inter", 13, fg, "mm")
+    for _ in range(9):
+        x, y = c.r.uniform(30, 120), c.r.uniform(140, 178)
+        c.oval(x, y, c.r.uniform(12, 18), c.r.uniform(8, 13), "#d8a040", "#a8742a", .8)
+    c.paras(16, 184, 60, 2, 1.8, 4, fg)
+    aged(c, .1, .25, 6)
+
+
+@label("water", 210, 56, 2, 2)
+def water(c, i):
+    c.rect(0, 0, c.w, c.h, ("#d9ecf4", "#1c6ea8")[i])
+    for x in range(0, 211, 6):
+        c.line([(x, 40 + 4 * math.sin(x / 11)), (x + 6, 40 + 4 * math.sin((x + 6) / 11))], ("#1c6ea8", "#d9ecf4")[i], 2)
+    for x in (55, 160):
+        c.text(x, 22, ("Glacierish", "TAP+")[i], ("Pacifico", "ArchivoBlack")[i], 22, ("#1c6ea8", "#ffffff")[i], "mm", 84)
+    aged(c, .06, .1, 2)
+
+
+@label("thanks", 200, 230, 1.3, alpha=True)
+def thanks(c, i):
+    for y in range(5):
+        c.text(100, 30 + y * 36, "THANK YOU", "Shrikhand", 31, "#c4231b", "mm", 180)
+    c.text(100, 210, "HAVE A NICE DAY", "BarlowCondensed-Bold", 20, "#c4231b", "mm", 160)
+
+
+@label("fruitbox", 380, 130, 1.3, 2)
+def fruitbox(c, i):
+    c.rect(0, 0, c.w, c.h, ("#1f5fa8", "#f0c62a")[i]), c.text(190, 52, ("TRES RAYOS", "Doña Cielo")[i], ("AlfaSlabOne", "Lobster")[i], 58, ("#f6d23a", "#1c5a34")[i], "mm", 350), c.text(190, 104, ("BANANAS · 40 LB · KEEP COOL", "PREMIUM PLANTAINS · 50 LB")[i], "BarlowCondensed-Bold", 24, ("#f3f1ea", "#1c5a34")[i], "mm", 350)
+    aged(c, .15, .3, 3)
+
+
+@label("gingham", 300, 300, 1.0, 2)
+def gingham(c, i):
+    k = [("#b8262a", "#f1ece0"), ("#24507e", "#e9e6da")][i]
+    c.rect(0, 0, 300, 300, k[1])
+    n = 10
+    for q in range(n):
+        if q % 2 == 0:
+            c.rect(q * 30, 0, 30, 300, k[0] + "88"), c.rect(0, q * 30, 300, 30, k[0] + "88")
+
+
+def blots(c, i, n, sizes, spread, col, alpha=1.0, edge=.35, cells=26):
+    """dark round spots of any outline"""
+    h, w = c.im.height, c.im.width
+    yy, xx = np.mgrid[0:h, 0:w] / c.k
+    m = np.zeros((h, w), np.float32)
+    f = noise((h, w), 900 + i, cells)
+    for _ in range(n):
+        x, y = c.w / 2 + c.r.normal(0, spread) * c.w, c.h / 2 + c.r.normal(0, spread) * c.h
+        q = c.r.uniform(*sizes)
+        e, t = c.r.uniform(.7, 1), c.r.uniform(0, 3.1)
+        u, v = (xx - x) * math.cos(t) + (yy - y) * math.sin(t), -(xx - x) * math.sin(t) + (yy - y) * math.cos(t)
+        m = np.maximum(m, 1 - np.hypot(u, v / e) / q + (f - .5) * edge * 2)
+    g = noise((h, w), 930 + i, 90)
+    rgb = np.array(col, np.float32) * (.8 + .4 * g[..., None])
+    return m, rgb, g
+
+
+@label("gum", 600, 600, .85, 2, alpha=True)
+def gum(c, i):
+    m, rgb, g = blots(c, i, (26, 40)[i], (9, 17), .24, (52, 49, 46), cells=60, edge=.18)
+    c.im = Image.fromarray(np.clip(np.dstack([rgb, np.where(m > .12, 255, 0)]), 0, 255).astype(np.uint8), "RGBA")
+
+
+@label("droppings", 420, 420, 1.1, 2, alpha=True)
+def droppings(c, i):
+    m, rgb, g = blots(c, 10 + i, (22, 34)[i], (3, 15), .22, (222, 219, 208), cells=70, edge=.6)
+    core = np.clip((m - .5) * 4, 0, 1)[..., None]
+    rgb = rgb * (1 - core * .75) + np.array([88, 86, 66]) * core * .75
+    c.im = Image.fromarray(np.clip(np.dstack([rgb, np.where(m > .1, 255, 0)]), 0, 255).astype(np.uint8), "RGBA")
+
+
+@label("oil", 800, 620, .6, 2, alpha=True)
+def oil(c, i):
+    m, rgb, g = blots(c, 20 + i, (7, 13)[i], (60, 170), .16, (58, 54, 50), cells=16, edge=.5)
+    a = np.clip(np.clip(m, 0, 1) * 1.8 - (g - .5) * 1.7 - .25 * (m < .06), 0, 1) * (m > -.05)
+    c.im = Image.fromarray(np.clip(np.dstack([rgb, np.where(a > .42, 255, 0)]), 0, 255).astype(np.uint8), "RGBA")
+
+
 if __name__ == "__main__":
     main()
