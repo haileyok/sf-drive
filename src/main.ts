@@ -183,7 +183,7 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows);
-  const houses = new Houses(scene, world.pool, createFacadeMaterial(scene, env, sky), shadows, fit.pixels < 2e6 ? 0.6 : 1);
+  const facades = createFacadeMaterial(scene, env, sky), houses = new Houses(scene, world.pool, facades, shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
   props.heights = heights;
   const signals = new Signals(props);
@@ -202,9 +202,10 @@ async function start() {
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
   part(rest, "items", streets.then(() => items.init(texels)));
+  /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
+  const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
+  part(rest, "shops from close by", streets.then(() => facades.facade.later(turn)));
   if (texels > soon) {
-    /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
-    const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
     part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
   }
   /** where the street lights shine from afar: six megabytes nobody needs by day */
@@ -212,7 +213,10 @@ async function start() {
   const lampMap = () => {
     if (lampsWanted) return;
     lampsWanted = true;
-    const t = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => { env.lampMap = t; } });
+    const t = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => {
+      // the pixel in its corner says how alpha is meant: 255 in maps that don't tell shops from porches
+      void Promise.resolve(t.readPixels(0, 0, null, true, false, 0, 0, 1, 1)).then((d) => { env.shopMap = !!d && (d as Uint8Array)[3] < 200; }).catch(() => {}).then(() => { env.lampMap = t; });
+    } });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
   void streets.then(lampMap);

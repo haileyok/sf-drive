@@ -4,7 +4,8 @@
 
 Street lamps with buildings, hills and the crowns of the trees in the way, plus what belongs to the houses: porch lamps, flood lights,
 lit windows and the light that falls out of shops. RGB is the square root of lux / 32. Alpha tells the shader how much of it comes from the houses:
-255 none, 55 all of it; that part doesn't climb the walls. Row 0 is the north edge.
+128 none, up to 255 for shops, down to 0 for porches and windows, whichever gives more; that part doesn't climb the walls, and the light of the shops goes
+with the hour (Env.shops). The corners are always 128: 255 there is a map of an older kind. Row 0 is the north edge.
 
 The shops are those of WORK/shops.json, each with the brightness, colour and hours that the game gives it (src/buildings/shopLight.ts). There is one map
 for all hours: a shop counts for as much of the evening from seven to eleven as it is open.
@@ -196,7 +197,6 @@ def main():
                 n = np.sin(r[5]), np.cos(r[5])
                 S.append((r[2] + x0 + n[0] * .25, r[3], r[4] + z0 + n[1] * .25, *n, cd * (.6 + .8 * rnd("cd", r[2], r[4])), *c, shape))
     shop, shops = shop_rows()
-    S += shop
     homes = 0
     for x0, z0, d in rows("buildings"):
         for b in d["buildings"]:
@@ -211,8 +211,8 @@ def main():
                         p = a + u * length * t + n * .2
                         S.append((p[0], ya + (yb - ya) * t + 2.6, p[1], *n, 8 + 14 * rnd("rb", b["id"], q, m), *c, 2))
                         homes += 1
-    S = np.array(S, float)
-    log("lamp heads", len(L), "trees", len(trees), "house lights", len(S), {"shop fronts": shops, "windows": homes})
+    S, shop = np.array(S, float), np.array(shop, float)
+    log("lamp heads", len(L), "trees", len(trees), "house lights", len(S) + len(shop), {"shop fronts": shops, "windows": homes})
 
     gx, gz = np.meshgrid(np.arange(W) + CORE[0] + .5, np.arange(HH) + CORE[1] + .5)
     y = H.sample(gx, gz).astype(np.float32)
@@ -221,28 +221,32 @@ def main():
     b, road = (m.bld[j, i] > 0), m.road[j, i] > 0
     lo, hi = np.full((HH, W), 1e6, np.float32), np.full((HH, W), -1e6, np.float32)
     crowns(np.array(trees, float), y, lo, hi)
-    for A in (L, S):
+    for A in (L, S, shop):
         A[:, 0] -= CORE[0]
         A[:, 2] -= CORE[1]
-    E, F = np.zeros((HH, W, 3), np.float32), np.zeros((HH, W, 3), np.float32)
+    E, F, G = (np.zeros((HH, W, 3), np.float32) for _ in range(3))
     street(L, COLOR, globe, y, b.astype(np.uint8), lo, hi, E)
     houses(S, y, b.astype(np.uint8), F)
+    houses(shop, y, b.astype(np.uint8), G)
     from PIL import Image
     from scipy.ndimage import gaussian_filter
     lum = lambda a: a @ np.array([.2126, .7152, .0722])  # noqa: E731
     walk = ~b & ~road
     for name, k in (("road", road), ("elsewhere", walk)):
-        log(name, "lux 5 25 50 75 95 99:", np.percentile(lum(E + F)[k], [5, 25, 50, 75, 95, 99]).round(1), "from houses:", np.percentile(lum(F)[k], [50, 95, 99]).round(1))
+        log(name, "lux 5 25 50 75 95 99:", np.percentile(lum(E + F + G)[k], [5, 25, 50, 75, 95, 99]).round(1), "from homes:", np.percentile(lum(F)[k], [50, 95, 99]).round(1),
+            "from shops:", np.percentile(lum(G)[k], [50, 95, 99]).round(1))
     # a little light reaches into the cells of the houses, so that the lookup at a wall isn't black
     wt = gaussian_filter((~b).astype(np.float32), 1.0)
-    for A in (E, F):
+    for A in (E, F, G):
         for c in range(3):
             A[..., c] = np.where(b, np.where(wt > .05, gaussian_filter(np.where(b, 0, A[..., c]), 1.0) / np.maximum(wt, 1e-3), 0), A[..., c])
-    px = np.sqrt(np.clip((E + F) / FULL, 0, 1)) * 255
-    share = lum(F) / np.maximum(lum(E + F), 1e-3)
-    px = np.dstack([px, 255 - 200 * np.clip(share, 0, 1)])
+    e = E + F + G
+    f, g, all_ = lum(F), lum(G), np.maximum(lum(e), 1e-3)
+    a = 128 + np.where(g > f, 127 * g, -128 * f) / all_
+    a[[0, 0, -1, -1], [0, -1, 0, -1]] = 128
+    px = np.dstack([np.sqrt(np.clip(e / FULL, 0, 1)) * 255, np.clip(a, 0, 255)])
     save(OUT / "lampmap.png", lambda f: Image.fromarray(np.rint(px[::-1]).astype(np.uint8), "RGBA").save(f, "PNG"))
-    save(WORK / "streets/lux.npy", lambda f: np.save(f, lum(E + F).astype(np.float16)))
+    save(WORK / "streets/lux.npy", lambda f: np.save(f, lum(e).astype(np.float16)))
     log("lampmap.png", (OUT / "lampmap.png").stat().st_size // 1024, "KB")
 
 

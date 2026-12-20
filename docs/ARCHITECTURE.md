@@ -158,8 +158,8 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - `public/data/props/{id}.json`: `{ "<prop kind>": [[x,y,z,heading,scale,variant,...extra], ...] }` in tile-local
   x/z. Prop kinds are listed in `docs/PROPS.md` (PROPS and STREETS keep it in step).
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
-  `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = 1 minus the share that falls out of houses
-  and stays low). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
+  `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = the share that falls out of shops, above 128, or homes, below,
+  and stays low; the shops' share follows the hour, `SHOPS` in `src/core/env.ts`). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
   late as the game shows them) and windows. `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
   `buildings_doors.py`, new items or trees; `tools/squeeze.py` then makes the `.webp` that the page takes first.
 
@@ -194,7 +194,8 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them, without those that another wing hides.
 `WORK/doors.json`: all of them with the steps as drawn. A front that a wing of the house covers has a door only where the roof of the wing is its terrace (`wingAt` in `facade.ts`).
 `shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
-and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
+and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts` (the same sums stand in `roomLamps()` in `window.ts` and in `pipeline/nightlight.py`: change all three). `signs` in a building holds invented
+names for shops that would have had the trade of one of the next three fronts (`write_signs()` in `pipeline/buildings_doors.py`).
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
 `public/data/far_city.sfm`: plain blocks for everything in the 2.6 km ring outside the core, as outlines (`blocks` of the small form), one mesh with a piece per km².
 
@@ -227,8 +228,9 @@ large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun
 Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
 everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
 Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `holes.ts` (gaps in a front that show the sky), `room.ts`, `cost.ts`, `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
-Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
-layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
+Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 36 rendered rooms (all panes of a shop look into one room), each with separate
+layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`; 19 rooms of shops as `r_{i}.webp`, five layers each, with distance and thickness of every thing in them: `roomFar()` walks through
+them, so that tables and lamps stand in front of the wall; they are loaded after the first picture, `FacadePlugin.later()`). Who is up
 and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,
 `pipeline/buildings_skyline.py`; rerun it when buildings or trees move). `paintStreet` (palette.ts) keeps neighbours from having the same paint.
 A tile gives up to two meshes, `facade` (opaque) and `facade_glass` (everything with windows). Vertex attributes: `position` f32x3,
