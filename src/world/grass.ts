@@ -38,15 +38,17 @@ const MOVE = /* glsl */ `
 {
   vec3 root = gtuft.xyz;
   vec2 p = root.xz, uv = ${mapUv("p")};
-  bool rim = gtuft.w >= 4.0, lot = !rim && gtuft.w >= 2.0;
+  bool wild = gtuft.w >= 8.0, rim = !wild && gtuft.w >= 4.0, lot = !wild && !rim && gtuft.w >= 2.0;
   float u = mod(gtuft.w, 2.0), up = mod(uv2.y, 2.0), number = mod(uv2.x, 2.0), side = up > 0.99 ? 0.0 : uv2.x > 1.5 ? 1.0 : -1.0;
   vec3 road = textureLod(gRoad, uv, 0.0).rgb; float kerb = (road.r * 255.0 - 128.0) * 0.05;
   float m = g_noise(p * 0.05) * 0.5 + g_noise(p * 0.33) * 0.5;
   // where the lawn passes into soil: only on open ground
-  vec2 rule = lawnAt(p, lot, m, kerb), bare = lot || rim ? vec2(0.0) : bareAt(vec2(kerb, road.b), false, g_noise(p * 0.13 + 0.61) * 0.40 + g_noise(p * 0.71 + 0.23) * 0.38 + g_noise(p * 2.9) * 0.22);
-  float lawn = rule.y, k = rule.x * (1.0 - 0.62 * bare.y);
+  float n = g_noise(p * 0.13 + 0.61) * 0.40 + g_noise(p * 0.71 + 0.23) * 0.38 + g_noise(p * 2.9) * 0.22;
+  vec2 rule = lawnAt(p, lot, m, kerb), bare = lot || rim ? vec2(0.0) : bareAt(vec2(kerb, road.b), false, wild, n);
+  vec3 hill = bare.y > 0.0 ? wildAt(p, n, g_noise(p * 0.17 + 0.13), g_noise(p * 0.47 + 0.47)) : vec3(0.0, 1.0, 0.5);
+  float lawn = rule.y, k = mix(rule.x, 0.85 * hill.x, bare.y);
   float d = distance(vEyePosition.xyz, root), tall = 0.72 + 0.5 * g_noise(p * 0.21 + 0.3) + (g_noise(p * 1.3) > 0.66 ? 0.35 : 0.0);
-  tall *= (1.0 - smoothstep(${(FAR * 0.62).toFixed(1)}, ${FAR.toFixed(1)}, d)) * mix(0.55, 1.0, k);
+  tall *= (1.0 - smoothstep(${(FAR * 0.62).toFixed(1)}, ${FAR.toFixed(1)}, d)) * mix(mix(0.55, 1.0, k), mix(0.7, 2.1, hill.z), bare.y);
   float part = d < ${f(FULL)} ? 2.0 : d < ${f(MID)} ? 1.0 - ${f(0.55 / (MID - FULL))} * (d - ${f(FULL)}) : ${f(0.64 * MID)} / d;
   tall *= clamp((part - u) * 14.0, 0.0, 1.0);
   tall *= 1.0 - bare.x;
@@ -65,9 +67,9 @@ const MOVE = /* glsl */ `
   positionUpdated = tall > 0.01 ? root + vec3(q.x, h, q.y) : root;
   // every blade its own green, some of them dead; from some metres on they come closer to that of the ground
   float own = fract(number * 7.31 + u * 5.17), dead = step(0.95 - 0.45 * (1.0 - k), fract(own * 13.7));
-  vec3 lush = LAWN_LUSH * mix(vec3(0.85, 0.92, 0.75), vec3(1.5, 1.28, 1.4), own), brown = LAWN_DRY * (0.8 + 0.6 * own);
+  vec3 lush = LAWN_LUSH * mix(vec3(0.85, 0.92, 0.75), vec3(1.5, 1.28, 1.4), own), brown = mix(LAWN_DRY, WILD_DRY, bare.y) * (0.8 + 0.6 * own);
   lush = mix(lush, LAWN_LUSH * vec3(1.17, 1.10, 1.07), clamp((d - 4.0) / 16.0, 0.0, 0.8));
-  vBlade = vec4(mix(lush, brown, dead) * mix(0.95, 1.80, up), up);
+  vBlade = vec4(mix(lush, brown, dead) * mix(0.95, 1.80, up) * mix(1.0, hill.y * mix(0.70, 1.20, hill.z), bare.y), up);
 }`;
 
 class Defines {

@@ -561,8 +561,18 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   } else if (kind == 4 || kind == 5 || kind == 6) {
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
     vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
-    if (kind != 4) bare = bareAt(road.xz, kind == 6, noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22);
-    lawn.x *= 1.0 - 0.62 * bare.y;
+    vec3 hill = vec3(0.0, 1.0, 0.5); vec2 lean = vec2(0.0);
+    if (kind != 4) {
+      float n = noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22;
+      bare = bareAt(road.xz, kind == 6, vKind > 5.2, n);
+      if (bare.y > 0.0 && bare.x < 1.0) {
+        // tussocks of half a metre to two, with shadow between them
+        vec2 q = p * 0.17 + 0.13; float t1 = noiseF(q, -2.56);
+        hill = wildAt(p, n, t1, noiseF(p * 0.47 + 0.47, -1.09));
+        lean = (t1 - vec2(noiseF(q + vec2(0.06, 0.0), -2.56), noiseF(q + vec2(0.0, 0.06), -2.56))) * 1.2 * bare.y;
+        lawn.x = mix(lawn.x, 0.85 * hill.x, bare.y);
+      }
+    }
     g_lawn = lawn.y * (1.0 - bare.x); g_rough = 0.92; g_ao = 0.83; g_albedo = vec3(0.0); g_normal = vec3(0.0);
     if (g_lawn > 0.0) {
       float k = lawn.x;
@@ -573,9 +583,9 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       }
       // the scan is of a meadow, its leaves from yellow to blue: a mown lawn is of one kind of green
       g1.c = mix(vec3(dot(g1.c, vec3(0.25, 0.60, 0.15))), g1.c, 0.38);
-      vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(p, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * LAWN_DRY * 1.15;
+      vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(p, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * mix(LAWN_DRY * 1.15, WILD_DRY, bare.y);
       vec2 n = kind != 4 ? mix(dry.n, g1.n, k) : g1.n;
-      g_albedo = mix(brown, lush, k); g_normal = vec3(n.x, 0.0, n.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
+      g_albedo = mix(brown, lush, k) * mix(1.0, hill.y * mix(0.58, 1.32, hill.z), bare.y); g_normal = vec3(n.x + lean.x, 0.0, n.y + lean.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
     }
     if (lawn.y < 1.0) {                                                 // the lot's own paving, as bright as in the picture from the air
       Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(3.0, p * 0.27, 0.0), g_near);
@@ -644,8 +654,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     T = T / max(length(T), 1e-9); B = B / max(length(B), 1e-9);
     g_normal = T * g_normal.x + B * g_normal.y;
   }
-  float edge = vKind - float(kind);                                  // the tile worker adds 0.4 x "how near a lawn is" to the kind
-  if (edge > 0.004) { spill(p, min(edge * 2.5, 1.0)); leaves = max(leaves, 0.55 * edge * 2.5); }
+  float edge = vKind - float(kind);                                  // the tile worker adds 0.4 x "how near a lawn is" to the kind; on grass 0.4: nobody tends it
+  if (edge > 0.004 && kind != 5) { spill(p, min(edge * 2.5, 1.0)); leaves = max(leaves, 0.55 * edge * 2.5); }
   litter(p, leaves);
   g_normal = normalize(N + (g_normal - N * dot(g_normal, N)) * 0.9);
 }

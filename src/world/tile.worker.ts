@@ -53,6 +53,7 @@ function mergeGround(meshes: MeshData[]): MeshData[] {
     kind.fill(KIND[m.name === "ramp" ? "ramp" : m.material], v, v + m.vertexCount);
     const edge = m.attributes.edge?.data;                      // how near the rim of a lawn is, as the fraction 0 .. 0.4 of the kind
     if (edge) for (let k = 0; k < m.vertexCount; k++) kind[v + k] += 0.4 * edge[k];
+    if (m.name === "meadow") for (let k = 0; k < m.vertexCount; k++) kind[v + k] += 0.4;       // grass that nobody tends
     for (let k = 0; k < m.index.length; k++) index[i + k] = m.index[k] + v;
     v += m.vertexCount; i += m.index.length;
   }
@@ -125,7 +126,7 @@ async function plan(url: string): Promise<unknown> {
 }
 
 // ---- tufts on a jittered grid over the lawns (grass.ts) and the beds of ivy (ivy.ts), and a row of them along their edges ----
-interface Lawn { p: Float32Array; index: Uint32Array; lot: boolean }
+interface Lawn { p: Float32Array; index: Uint32Array; lot: boolean; wild?: boolean }
 /** `rim`: x, y, z of both ends and the way out (x, z), eight numbers for each piece of an edge */
 interface Plants { lawn: Lawn[]; ivy: Lawn[]; rim: { lawn: Float32Array; ivy: Float32Array } }
 const plants = new Map<string, Promise<Plants>>();
@@ -133,7 +134,7 @@ const RIM_PER_M = { lawn: 11, ivy: 7 };
 
 function plantsOf(meshes: MeshData[]): Plants {
   const at = (m: MeshData) => (m.attributes.position.data as Float32Array).slice();
-  const lawn = meshes.filter((m) => m.material === "grass" || (m.material === "lot" && m.name === "lot")).map((m) => ({ p: at(m), index: m.index.slice(), lot: m.material === "lot" }));
+  const lawn = meshes.filter((m) => m.material === "grass" || (m.material === "lot" && m.name === "lot")).map((m) => ({ p: at(m), index: m.index.slice(), lot: m.material === "lot", wild: m.name === "meadow" }));
   const ivy: Lawn[] = [], edge: number[] = [], brim: number[] = [];
   const out = (to: number[], p: Float32Array, a: number, b: number, c: number) => {           // a -> b is on the edge, c lies on the other side of it from `out`
     const dx = p[b * 3] - p[a * 3], dz = p[b * 3 + 2] - p[a * 3 + 2], l = Math.hypot(dx, dz);
@@ -176,7 +177,7 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
   }), L = all[q.plant], rim = all.rim[q.plant], per = RIM_PER_M[q.plant];
   const [ci, cj, size] = q.cell, x0 = ci * size, z0 = cj * size, n = Math.round(size * Math.sqrt(q.density)), step = size / n, out: number[] = [], taken = new Uint8Array(n * n);
   const h = (a: number, b: number, c: number) => { let v = Math.imul(a + 7919 * ci + q.tile[0], 374761393) ^ Math.imul(b + 104729 * cj + q.tile[1], 668265263) ^ Math.imul(c, 2147483647); v = Math.imul(v ^ (v >>> 13), 1274126177); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; };
-  for (const { p, index, lot } of L)
+  for (const { p, index, lot, wild } of L)
     for (let t = 0; t < index.length; t += 3) {
       const a = index[t] * 3, b = index[t + 1] * 3, c = index[t + 2] * 3, ax = p[a] - x0, az = p[a + 2] - z0, bx = p[b] - x0, bz = p[b + 2] - z0, cx = p[c] - x0, cz = p[c + 2] - z0;
       const lx = Math.min(ax, bx, cx), hx = Math.max(ax, bx, cx), lz = Math.min(az, bz, cz), hz = Math.max(az, bz, cz);
@@ -191,7 +192,7 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
           const u = ((x - ax) * (cz - az) - (z - az) * (cx - ax)) / det, v = ((z - az) * (bx - ax) - (x - ax) * (bz - az)) / det;
           if (u < 0 || v < 0 || u + v > 1 || taken[j * n + i]) continue;
           taken[j * n + i] = 1;
-          out.push(x + x0 + q.tile[0], ya + sx * (x - ax) + sz * (z - az), z + z0 + q.tile[1], sx, sz, h(i, j, 3) * 0.999 + (lot ? 2 : 0));
+          out.push(x + x0 + q.tile[0], ya + sx * (x - ax) + sz * (z - az), z + z0 + q.tile[1], sx, sz, h(i, j, 3) * 0.999 + (lot ? 2 : wild ? 8 : 0));
         }
     }
   // along the edges: 4 + number, and instead of the slope the way out
@@ -212,7 +213,7 @@ async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
   const key = (plot: number, u: number, k: number) => keys.push((plot * 1048576 + Math.floor(u * 1048575)) * 131072 + k);
   for (let k = 0; k < many; k++) {
     const o = k * 6, u = out[o + 5] % 2;
-    key((q.split && out[o + 5] >= 4 ? P * P : 0) + square(o, P), u, k);
+    key((q.split && out[o + 5] >= 4 && out[o + 5] < 8 ? P * P : 0) + square(o, P), u, k);
     if (u < q.wide) key(fine + square(o, H), u, k);
   }
   const rows = Float64Array.from(keys).sort(), sorted = new Float32Array(rows.length * 6);
