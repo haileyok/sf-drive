@@ -11,7 +11,6 @@
 import "@babylonjs/loaders/glTF/2.0";
 import { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader";
 import { MeshoptCompression } from "@babylonjs/core/Meshes/Compression/meshoptCompression";
-import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { Material } from "@babylonjs/core/Materials/material";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -20,6 +19,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
+import { meshopt } from "../core/meshopt";
 import { texture } from "../core/net";
 import { toMesh } from "../core/meshes";
 import { TilePool } from "../world/tilePool";
@@ -30,7 +30,6 @@ import { treeShadow } from "./trees";
 
 // Files may be packed with meshopt (blender/props/glbpack.py). Babylon wants to fetch the unpacker from its own server; ours is part of the
 // bundle, so it finds the global it looks for and the script it loads for it is an empty one.
-(globalThis as { MeshoptDecoder?: unknown }).MeshoptDecoder = MeshoptDecoder;
 MeshoptCompression.Configuration = { decoder: { url: "data:text/javascript," } };
 
 export interface ManifestEntry {
@@ -174,6 +173,7 @@ async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: 
 async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file: string, wanted: Set<string>, put: (node: string, m: Mesh) => void): Promise<void> {
   const r = await fetch(base + file);
   if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`);
+  (globalThis as { MeshoptDecoder?: unknown }).MeshoptDecoder ??= await meshopt();
   // Leaves let light through, for which the loader would draw the whole scene once more every frame; only real refraction needs that.
   const c = await LoadAssetContainerAsync(new Uint8Array(await r.arrayBuffer()), scene, { rootUrl: base, pluginExtension: ".glb", name: file, pluginOptions: { gltf: { dontUseTransmissionHelper: true } } });
   const taken = new Set<unknown>();

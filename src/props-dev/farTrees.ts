@@ -25,18 +25,19 @@ import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
 import { casterLayers } from "../core/shadowCull";
 import type { Manifest } from "./loader";
-import { FRAME_ORDER, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
+import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
 
 const LOOKS = 20;
+const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
 export const farLight = [2.2, 0.03, 1.35, 0.6];
 /** sky mirrored in the leaves, light that comes through them, how much single leaves differ in brightness, how much they fray the outline */
-export const farLeaves = [0.5, 0.85, 0.65, 0.25];
+export const farLeaves = [0.32, 0.85, 0.65, 0.25];
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
 class FarPlugin extends MaterialPluginBase {
-  constructor(material: PBRMaterial, private readonly map: Texture, private readonly looks: Float32Array, private readonly cell: number[], private readonly tone: number[]) {
+  constructor(material: PBRMaterial, private readonly map: Texture, private readonly looks: Float32Array, private readonly cell: number[], private readonly tone: number[], private readonly cut: number) {
     super(material, "TreeFar", 180, { TREE_FAR: false });
     this.registerForExtraEvents = true;                        // or hardBindForSubMesh is never called
     this._enable(true);
@@ -59,7 +60,7 @@ class FarPlugin extends MaterialPluginBase {
     u.updateFloatArray("farData", this.looks);
     u.updateFloat4("farCell", this.cell[0], this.cell[1], this.cell[2], this.cell[3]);
     u.updateFloat4("farTime", FRAME_ORDER[scene.getFrameId() % 16], engine.getRenderWidth(true), engine.getRenderHeight(true), wind.motion ? 1 : 0);
-    u.updateFloat4("farTone", this.tone[0], this.tone[1], this.tone[2], 0);
+    u.updateFloat4("farTone", this.tone[0], this.tone[1], this.tone[2], this.cut);
     u.updateFloat4("farLight", farLight[0], farLight[1], farLight[2], farLight[3]);
     u.updateFloat4("farLeaves", farLeaves[0], farLeaves[1], farLeaves[2], farLeaves[3]);
     u.updateFloat4("treeWind", wind.x, wind.z, 0, wind.time);
@@ -114,7 +115,7 @@ ${TREE_GLSL.fragment}
 #undef treeFrame
 ${TREE_MOTION_GLSL}
 vec3 farN = vec3(0.0, 1.0, 0.0);                              // normal in the world
-float farOpen = 1.0, farSun = 1.0, farLeaf = 1.0, farGrain = 0.0;
+float farOpen = 1.0, farSun = 1.0, farSunWood = 1.0, farLeaf = 1.0, farGrain = 0.0;
 /** The pictures are too small for single leaves: leaves and twigs of 11 and 24 cm by chance, -1 to 1, gone where a pixel is larger than they are. */
 float leafGrain(vec2 p, float seed, float px) {
   vec2 q = p + 0.035 * sin(p.yx * vec2(31.0, 27.0) + seed * 40.0);
@@ -162,15 +163,18 @@ float farD, farK;
   vec3 L = -normalize(${sunName(this._material)}.xyz);
   vec3 S = vec3(L.x * vFarTurn.x - L.z * vFarTurn.y, L.y, L.x * vFarTurn.y + L.z * vFarTurn.x);
   vec3 r = vec3(farB.w, farC.x, farB.w), P = (farAt - farB.xyz) / r;
-  P *= min(1.0, 0.97 / max(length(P), 1e-3));
   S /= r;
-  float a2 = dot(S, S), b = dot(P, S), way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
+  // the trunk stands below the crown: the sun reaches it past the crown, or through all of it
+  float a2 = dot(S, S), b = dot(P, S), e = b * b - a2 * (dot(P, P) - 1.0), way = e < 0.0 ? 0.0 : max(0.0, -b + sqrt(e) - max(0.0, -b - sqrt(e))) / a2 * vFarTo.w;
+  farSunWood = mix(farLight.y, 1.0, exp(-way * farLight.x));
+  P *= min(1.0, 0.97 / max(length(P), 1e-3));
+  b = dot(P, S); way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
   farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
   #endif
 }`,
       // Shadows of houses reach far trees, but a tree must not stand in the shade of its own blob: look from a point on the sunny side of it (sunShadow.ts).
       "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW - normalize(${sunName(this._material)}.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(${sunName(this._material)}.xyz)`,
-      "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),ALPHATESTVALUE,0.3,farTime.x);",
+      "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),farTone.w,0.3,farTime.x);",
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
 surfaceAlbedo *= mix(vec3(1.0), vTreeTint * twigTint(farAt, vFarSeed) * crownTint(farOpen) * (1.0 + farGrain * farLeaves.z), farLeaf);
@@ -183,10 +187,11 @@ surfaceAlbedo *= mix(vec3(1.0), farTone.rgb, farLeaf);`,
 finalDiffuse += diffuseTransmissionBase * (farThrough - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
 #endif
 float shade = crownShade(farOpen);
+farSun = mix(farSunWood, farSun, farLeaf);
 finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
 #ifdef REFLECTION
-finalIrradiance *= shade * farLight.w;
-finalRadianceScaled *= shade * mix(0.3, farLeaves.x * max(0.0, 1.0 + 1.6 * farGrain), farLeaf);
+finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, farOpen), farLeaf) * shade * farLight.w;
+finalRadianceScaled *= shade * mix(0.3, farLeaves.x * farOpen * max(0.0, 1.0 + 1.6 * farGrain), farLeaf);
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
@@ -214,21 +219,43 @@ function put(l: List, m: ArrayLike<number>, look: number): void {
 
 export class FarTrees {
   private readonly kinds = new Map<string, List | null>();
+  /** shadows: within CLOSE for the two outer maps, beyond it coarser ones for the outermost, which has one texel for half a metre or more */
   private readonly blobs: List;
+  private readonly specks: List;
+  private readonly eye = new Vector3();
   private readonly blob = new Float32Array(16);
+  /** One kind is always drawn, if only as two triangles deep under the ground: the program that all of them share is then made while the loading
+   *  screen is up, not in the middle of a drive. */
+  private first: List | null = null;
+  private static readonly BURIED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -9000, 0, 1];
 
   constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest, private readonly shadows: CascadedShadowGenerator | null) {
-    const mesh = CreateIcoSphere("far tree shadows", { radius: 0.92, subdivisions: 2, flat: false }, scene);
     const mat = new StandardMaterial("far tree shadows", scene); // only for the shadow maps: draws nothing itself
     mat.disableColorWrite = true;
     mat.disableDepthWrite = true;
     mat.disableLighting = true;
+    this.blobs = this.crowns(mat, 4, [false, false, true, true]); // far trees stand beyond 115 m; the finer maps end before that
+    this.specks = this.crowns(mat, 2, [false, false, false, true]);
+  }
+
+  /** Lumpy like a crown, and a third of the light comes through: with whole balls each tree in a row stood black in the shadow of the next. */
+  private crowns(mat: StandardMaterial, subdivisions: number, layers: boolean[]): List {
+    const mesh = CreateIcoSphere(`far tree shadows ${subdivisions}`, { radius: 0.92, subdivisions, flat: false }, this.scene);
+    const at = mesh.getVerticesData("position")!, all = mesh.getIndices()!, some: number[] = [];
+    for (let i = 0; i < at.length; i += 3) {
+      const [x, y, z] = [at[i], at[i + 1], at[i + 2]], f = 0.9 + 0.16 * Math.sin(5.1 * x + 3.7 * z + 1) * Math.sin(4.3 * y - 2.9 * x) + 0.09 * Math.sin(9.7 * z + 7.3 * y);
+      for (let k = 0; k < 3; k++) at[i + k] *= f;
+    }
+    mesh.setVerticesData("position", at);
+    for (let i = 0, s = 7; i < all.length; i += 3) { s = (s * 16807) % 2147483647; if (s / 2147483647 > 0.4) some.push(all[i], all[i + 1], all[i + 2]); }
+    mesh.setIndices(some);
     mesh.material = mat;
-    this.blobs = this.list(mesh, false);
+    const l = this.list(mesh, false);
     mesh.alwaysSelectAsActiveMesh = false;
     mesh.isInFrustum = () => false; // not in the picture
     this.shadows?.addShadowCaster(mesh, false);
-    casterLayers.set(mesh, [false, false, true, true]); // far trees stand beyond 115 m; the finer maps end before that
+    casterLayers.set(mesh, layers);
+    return l;
   }
 
   private list(mesh: Mesh, look: boolean): List {
@@ -262,7 +289,7 @@ export class FarTrees {
     m.albedoTexture = tex(d.color, true);
     m.albedoTexture.hasAlpha = true;
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
-    m.alphaCutOff = d.cutoff;
+    m.alphaCutOff = ONE_CUT;
     m.metallic = 0;
     m.roughness = 0.6;
     m.backFaceCulling = false;
@@ -282,7 +309,7 @@ export class FarTrees {
       const [a, b] = TREE_LODS.far(e.height as number);
       looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
     }
-    new FarPlugin(m, tex(d.normal, false), new Float32Array(looks), d.cell, d.tone ?? [1, 1, 1]);
+    new FarPlugin(m, tex(d.normal, false), new Float32Array(looks), d.cell, d.tone ?? [1, 1, 1], d.cutoff);
     const mesh = new Mesh(`far ${family}`, this.scene);
     const v = new VertexData();
     v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];
@@ -299,7 +326,10 @@ export class FarTrees {
 
   begin(): void {
     for (const l of this.kinds.values()) if (l) l.n = 0;
-    this.blobs.n = 0;
+    this.blobs.n = this.specks.n = 0;
+    this.eye.copyFrom(this.scene.activeCamera!.globalPosition);
+    if (this.first) return;
+    for (const [key, e] of Object.entries(this.manifest().kinds)) if (e.far && (this.first = this.kind(key))) break;
   }
 
   /** `m` = the tree's matrix: upright, one scale */
@@ -310,11 +340,12 @@ export class FarTrees {
     put(l, m, row);
     for (let i = 0; i < 3; i++) { b[i] = m[i] * rx; b[4 + i] = m[4 + i] * ry; b[8 + i] = m[8 + i] * rx; b[12 + i] = m[12 + i] + m[i] * cx + m[4 + i] * cy + m[8 + i] * cz; }
     b[15] = 1;
-    put(this.blobs, b, 0);
+    put(Math.hypot(m[12] - this.eye.x, m[14] - this.eye.z) < CLOSE ? this.blobs : this.specks, b, 0);
   }
 
   end(): void {
-    for (const l of [...this.kinds.values(), this.blobs]) {
+    if (this.first && !this.first.n) put(this.first, FarTrees.BURIED, 0);
+    for (const l of [...this.kinds.values(), this.blobs, this.specks]) {
       if (!l) continue;
       if (l.mesh.isEnabled(false) !== l.n > 0) l.mesh.setEnabled(l.n > 0);
       if (!l.n) continue;

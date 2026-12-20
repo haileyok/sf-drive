@@ -1,4 +1,4 @@
-import { MeshoptDecoder } from "meshoptimizer/decoder";
+import { meshopt } from "../core/meshopt";
 import type { MeshData, TypedAttr } from "../core/sfm";
 import { joinedForm, treeForm } from "./shadeForms";
 
@@ -28,7 +28,7 @@ export async function readGlb(buf: ArrayBuffer, wanted: Set<string>, shades: Sha
   const d = new DataView(buf);
   if (d.getUint32(0, true) !== 0x46546c67) throw new Error("not a GLB file");
   const n = d.getUint32(12, true), g = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n))) as Gltf, bin = 28 + n;
-  await MeshoptDecoder.ready;
+  const unpacker = await meshopt();
   const open = new Map<number, { bytes: Uint8Array; stride: number }>();
   const bytesOf = (i: number): { bytes: Uint8Array; stride: number } => {
     const have = open.get(i);
@@ -37,7 +37,7 @@ export async function readGlb(buf: ArrayBuffer, wanted: Set<string>, shades: Sha
     let r: { bytes: Uint8Array; stride: number };
     if (x) {
       r = { bytes: new Uint8Array(x.count * x.byteStride), stride: x.byteStride };
-      MeshoptDecoder.decodeGltfBuffer(r.bytes, x.count, x.byteStride, new Uint8Array(buf, bin + (x.byteOffset ?? 0), x.byteLength), x.mode, x.filter);
+      unpacker.decodeGltfBuffer(r.bytes, x.count, x.byteStride, new Uint8Array(buf, bin + (x.byteOffset ?? 0), x.byteLength), x.mode, x.filter);
     } else r = { bytes: new Uint8Array(buf, bin + (v.byteOffset ?? 0), v.byteLength), stride: v.byteStride ?? 0 };
     open.set(i, r);
     return r;
