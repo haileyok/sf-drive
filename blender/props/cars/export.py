@@ -47,7 +47,7 @@ def textures(out):
     (out / "tex").mkdir(parents=True, exist_ok=True)
     for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm", "car_cover_c", "car_cover_n", "car_cover_orm"):
         im = Image.open(TEX / f"{n}.png").convert("RGB")
-        im.save(out / "tex" / f"{n}.webp", **(dict(lossless=True, method=6) if n.endswith("_n") else dict(quality=86 if "cover" in n else 90, method=6)))
+        im.save(out / "tex" / f"{n}.webp", **(dict(quality=90, use_sharp_yuv=True, method=6) if n.endswith("_n") else dict(quality=86 if "cover" in n else 90, method=6)))
         print(n, im.size, (out / "tex" / f"{n}.webp").stat().st_size)
 
 

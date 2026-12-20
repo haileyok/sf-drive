@@ -51,28 +51,37 @@ export async function readGlb(buf: ArrayBuffer, wanted: Set<string>, shades: Sha
     return { data: new T(out.buffer), size, type, normalized: !!a.normalized };
   };
   const out: MeshData[] = [], floats = new Map<string, { p: Float32Array; i: Uint32Array; n: Float32Array; m: MeshData }[]>();
-  const needed = new Set([...wanted, ...shades.flatMap((s) => ("tree" in s ? [s.tree] : s.parts.map((p) => p.node)))]);
+  const made = new Set(g.nodes.map((q) => q.name!).filter((q) => shades.some((s) => s.name === q))); // shadow forms that lie ready in the file (blender/props/trees_outer.py)
+  const sources = new Set(shades.flatMap((q) => (made.has(q.name) ? [] : "tree" in q ? [q.tree] : q.parts.map((p) => p.node)))); // a shadow form is still to be made from these
+  const needed = new Set([...wanted, ...made, ...sources]);
   for (const node of g.nodes) {
     if (node.mesh === undefined || !node.name || !needed.has(node.name)) continue;
     const prims = g.meshes[node.mesh].primitives, t = node.translation ?? [0, 0, 0], s = node.scale ?? [1, 1, 1], [x, y, z, w] = node.rotation ?? [0, 0, 0, 1];
     const R = [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+    const plain = !x && !y && !z && s[0] === s[1] && s[1] === s[2] && s[0] > 0, source = sources.has(node.name); // not turned: half the work, which counts where the browser has no compiler
     prims.forEach((p, k) => {
       const P = read(p.attributes.POSITION), nv = P.data.length / 3, f = P.normalized ? 1 / MOST[P.type] : 1, position = new Float32Array(nv * 3);
       // Babylon stands a glTF scene in its left-handed world by mirroring it: x changes its sign, and triangles run the other way round
-      for (let v = 0; v < nv * 3; v += 3) {
+      if (plain) {
+        const D = P.data, e = f * s[0], [tx, ty, tz] = t;
+        for (let v = 0; v < nv * 3; v += 3) { position[v] = -(D[v] * e + tx); position[v + 1] = D[v + 1] * e + ty; position[v + 2] = D[v + 2] * e + tz; }
+      } else for (let v = 0; v < nv * 3; v += 3) {
         const a = P.data[v] * f * s[0], b = P.data[v + 1] * f * s[1], c = P.data[v + 2] * f * s[2];
         position[v] = -(R[0] * a + R[1] * b + R[2] * c + t[0]);
         position[v + 1] = R[3] * a + R[4] * b + R[5] * c + t[1];
         position[v + 2] = R[6] * a + R[7] * b + R[8] * c + t[2];
       }
       const attributes: MeshData["attributes"] = { position: { data: position, size: 3, normalized: false } }, N = p.attributes.NORMAL === undefined ? null : read(p.attributes.NORMAL);
-      const nf = new Float32Array(nv * 3);
+      const nf = new Float32Array(source ? nv * 3 : 0);
       if (N) {
         const normal = new Int16Array(nv * 4), q = N.normalized ? 1 / MOST[N.type] : 1;           // 16 bits: paint mirrors the street, and 8 would show as steps
-        for (let v = 0; v < nv; v++) {
+        if (plain && !source && N.normalized && (N.type === 5122 || N.type === 5120)) {
+          const D = N.data, e = N.type === 5120 ? 258 : 1;
+          for (let v = 0, a = 0, b = 0; v < nv; v++, a += 3, b += 4) { normal[b] = -D[a] * e; normal[b + 1] = D[a + 1] * e; normal[b + 2] = D[a + 2] * e; }
+        } else for (let v = 0; v < nv; v++) {
           const a = N.data[v * 3] * q / s[0], b = N.data[v * 3 + 1] * q / s[1], c = N.data[v * 3 + 2] * q / s[2];
           const nx = -(R[0] * a + R[1] * b + R[2] * c), ny = R[3] * a + R[4] * b + R[5] * c, nz = R[6] * a + R[7] * b + R[8] * c, l = Math.hypot(nx, ny, nz) || 1;
-          nf[v * 3] = nx / l; nf[v * 3 + 1] = ny / l; nf[v * 3 + 2] = nz / l;
+          if (source) { nf[v * 3] = nx / l; nf[v * 3 + 1] = ny / l; nf[v * 3 + 2] = nz / l; }
           normal[v * 4] = Math.round((nx / l) * 32767); normal[v * 4 + 1] = Math.round((ny / l) * 32767); normal[v * 4 + 2] = Math.round((nz / l) * 32767);
         }
         attributes.normal = { data: normal, size: 4, normalized: true };
@@ -82,11 +91,12 @@ export async function readGlb(buf: ArrayBuffer, wanted: Set<string>, shades: Sha
       const I = read(p.indices).data, index = new Uint32Array(I.length);
       for (let q = 0; q < I.length; q += 3) { index[q] = I[q]; index[q + 1] = I[q + 2]; index[q + 2] = I[q + 1]; }
       const m: MeshData = { name: prims.length > 1 ? `${node.name}_primitive${k}` : node.name!, material: (g.materials?.[p.material ?? -1]?.name ?? "").replace(/\.\d+$/, ""), vertexCount: nv, attributes, index };
-      if (wanted.has(node.name!)) out.push(m);
+      if (wanted.has(node.name!) || made.has(node.name!)) out.push(m);
       (floats.get(node.name!) ?? floats.set(node.name!, []).get(node.name!)!).push({ p: position, i: index, n: nf, m });
     });
   }
   for (const w of shades) {
+    if (made.has(w.name)) continue;
     let form = null;
     if ("tree" in w) {
       const all = floats.get(w.tree), one = all?.[0], U = one?.m.attributes.uv, C = one?.m.attributes.color;

@@ -58,6 +58,8 @@ export class Post {
   private W = 0;
   private H = 0;
   private frame = 0;
+  /** frames until the average of them is good enough to be shown */
+  warm = 24;
   private flip = 0;
   private history = false;
   /** the averaged picture from before a change of resolution, for the first frame after it */
@@ -113,7 +115,7 @@ export class Post {
   }
 
   get ready(): boolean {
-    return Object.values(this.fx).every((f) => f.effect.isReady()) && this.frame > 24;
+    return Object.values(this.fx).every((f) => f.effect.isReady()) && this.frame > this.warm;
   }
 
   /** How much of the picture's width and height the scene is drawn with; the averaging of frames makes up for the rest. */

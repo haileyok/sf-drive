@@ -2,7 +2,7 @@
 import { ARCHED, L, SASH, SHOP_ROOMS } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
-import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
 
 export interface Look {
   s: Sink;
@@ -11,6 +11,10 @@ export interface Look {
   hi: boolean;
   /** joinery as geometry (relief.ts), for the fronts next to the camera */
   fine?: boolean;
+  /** windows from this height on have none */
+  low?: number;
+  /** and from this one on they are flat */
+  high?: number;
   seed: number;
   use: number;
 }
@@ -33,6 +37,8 @@ export interface Op {
   key: number;
   /** windows with the same number belong to one room: lit together, dressed alike */
   room?: number;
+  /** counts the windows of a room, 0 to 7 and round again: no two neighbours have the same things on the sill */
+  nth?: number;
   /** only an opening: whatever stands in it is drawn by the caller */
   hole?: boolean;
 }
@@ -50,6 +56,7 @@ const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT;
  */
 export function strip(k: Look, F: Frame, u0: number, u1: number, v0: number, v1: number, ops: Op[], wall: Mat, w = 0, ao0 = 1, ao1 = 1): void {
   const { s } = k;
+  if (k.hi && v0 > (k.high ?? 1e9)) k = { ...k, hi: false };
   // at: how far the wall is drawn; seg: where the cell of the next window starts
   let at = u0, seg = u0;
   for (let i = 0; i < ops.length; i++) {
@@ -99,15 +106,15 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
   const ww = Math.min(6.35, q(o.u1 - o.u0)), wh = Math.min(6.3, q(o.v1 - o.v0)), sill = Math.min(q(Math.max(0, o.v0 - v0)), 6.3 - wh);
   return {
     kind: o.kind | (o.arch ? ARCHED : 0), use: o.use ?? k.use, cw: Math.min(12.7, Math.ceil(Math.max(half * 2, ww + 0.1) * 20) / 20), ch: Math.min(6.35, Math.ceil(Math.max(v1 - o.v0 + sill, wh + sill) * 40) / 40), ww, wh, sill,
-    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + (o.room ?? o.key)) * 31.99) * 8 + (o.room === undefined ? Math.floor(rnd(k.seed, 4000 + o.key) * 7.99) : o.key & 7), trim: k.c.trimRgb, sash: k.c.sash,
+    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + (o.room ?? o.key)) * 31.99) * 8 + (o.room === undefined ? Math.floor(rnd(k.seed, 4000 + o.key) * 7.99) : (o.nth ?? o.key) & 7), trim: k.c.trimRgb, sash: k.c.sash,
   };
 }
 
 /** The window itself with real depth: glass behind the wall, reveals, casing, sill and hood. */
 export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinSpec, ou: number, ov: number): void {
   const { s, c } = k;
-  const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0;
-  if (k.fine) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
+  const { u0, u1, v0, v1, rev } = o, m = CAS[o.trim], wood = m > 0, t = o.trim === "flat" ? 0.02 : 0.035, out = wood && o.trim !== "stone" ? w + t : w;
+  if (k.fine && v0 < (k.low ?? 1e9)) { windowF(k, F, o, wall, w, sp, ou, ov, m); return; }
   s.use(wall);
   const inner = wood ? c.trim : wall;
   s.only(SEEN, () => {
@@ -124,7 +131,7 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
         s.use(wall);
         s.frontSlant(F, ua, ub, va, v1, vb, v1, w, 0.92);
         s.use(inner);
-        s.quad(F.x(ua, w), va, F.z(ua, w), F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ub, w - rev), vb, F.z(ub, w - rev), F.x(ub, w), vb, F.z(ub, w), 0.85, 0.55);
+        s.quad(F.x(ua, w - rev), va, F.z(ua, w - rev), F.x(ua, w), va, F.z(ua, w), F.x(ub, w), vb, F.z(ub, w), F.x(ub, w - rev), vb, F.z(ub, w - rev), 0.55, 0.85);
         if (o.trim !== "none") {
           // archivolt
           s.use(c.trim);
@@ -133,10 +140,11 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
           s.quad(F.x(pu(a, R), t), pv(a, R), F.z(pu(a, R), t), F.x(pu(a, R), w), pv(a, R), F.z(pu(a, R), w), F.x(pu(b, R), w), pv(b, R), F.z(pu(b, R), w), F.x(pu(b, R), t), pv(b, R), F.z(pu(b, R), t));
         }
       }
-    } else s.flat(F, u0, u1, w - rev, w, v1, false, 0.55);
+    } else s.flat(F, u0, u1, w - rev, out, v1, false, 0.55);
     s.use(inner);
-    s.cross(F, u0, v0, vs, w - rev, w, 1, 0.65, 0.95);
-    s.cross(F, u1, v0, vs, w - rev, w, -1, 0.65, 0.95);
+    // the casing's edges towards the opening go on into it
+    s.cross(F, u0, v0, vs, w - rev, out, 1, 0.65, 0.95);
+    s.cross(F, u1, v0, vs, w - rev, out, -1, 0.65, 0.95);
     s.flat(F, u0, u1, w - rev, w, v0, true, 0.9);
   });
   if (o.trim === "none") return;
@@ -149,18 +157,18 @@ export function windowIn(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: Win
     }
     return;
   }
-  const t = o.trim === "flat" ? 0.02 : 0.035;
-  s.box(F, u0 - m, u0, v0, v1, w, w + t, SIDES, 0.97);
-  s.box(F, u1, u1 + m, v0, v1, w, w + t, SIDES, 0.97);
-  if (!o.arch) s.box(F, u0 - m, u1 + m, v1, v1 + m * 1.5, w, w + t + 0.01, ALL, 0.97);
+  const crowned = o.trim !== "flat" && !o.arch;
+  s.box(F, u0 - m, u0, v0, v1, w, w + t, F_FRONT | F_LEFT, 0.97);
+  s.box(F, u1, u1 + m, v0, v1, w, w + t, F_FRONT | F_RIGHT, 0.97);
+  if (!o.arch) s.box(F, u0 - m, u1 + m, v1, v1 + m * 1.5, w, w + t + 0.01, crowned ? SIDES : SIDES | F_TOP, 0.97);
   s.box(F, u0 - m - 0.03, u1 + m + 0.03, v0 - m * 0.8, v0, w, w + 0.085, ALL, 0.97);
   const hv = v1 + m * 1.5, h = o.hood ?? 0;
-  if (o.trim === "flat" || o.arch) return;
+  if (!crowned) return;
   s.box(F, u0 - m - 0.05, u1 + m + 0.05, hv, hv + 0.055, w, w + 0.12, ALL, 0.97);
   if (o.trim === "vic") {
     // apron and little brackets under the sill
-    s.box(F, u0 - m * 0.6, u0 - m * 0.6 + 0.07, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
-    s.box(F, u1 + m * 0.6 - 0.07, u1 + m * 0.6, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES | F_BOTTOM, 0.9);
+    s.box(F, u0 - m * 0.6, u0 - m * 0.6 + 0.07, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES, 0.9);
+    s.box(F, u1 + m * 0.6 - 0.07, u1 + m * 0.6, v0 - m * 0.8 - 0.16, v0 - m * 0.8, w, w + 0.06, SIDES, 0.9);
     if (h === 1) pediment(s, F, u0 - m - 0.06, u1 + m + 0.06, hv + 0.055, 0.26, w, 0.12);
     else if (h === 2) {
       s.box(F, u0 - m - 0.02, u1 + m + 0.02, hv + 0.055, hv + 0.2, w, w + 0.05, SIDES, 0.95);
@@ -218,32 +226,21 @@ export const world = (F: Frame, plan: number[]): number[] => {
 
 /** Brackets under a cornice along a path of (x, z) points. */
 export function brackets(s: Sink, path: number[], y: number, h: number, d: number, width: number, gap: number): void {
-  const P = [0, -h, d * 0.3, -h * 0.95, d * 0.62, -h * 0.42, d, -h * 0.16, d, 0];
+  const P = [d * 0.32, 0, d * 0.62, h * 0.56, d, h * 0.84, d, h];
   for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     if (F.len < width * 2.2) continue;
     const n = Math.max(1, Math.round((F.len - width * 1.6) / gap));
-    for (let j = 0; j <= n; j++) {
-      const u = width * 0.8 + ((F.len - width * 1.6) * j) / n, a = u - width / 2, b = u + width / 2;
-      s.wedge(F, a, b, y - h, y, d);
-      s.only(SEEN, () => {
-        for (let p = 0; p + 3 < P.length; p += 2) s.quad(F.x(a, P[p]), y + P[p + 1], F.z(a, P[p]), F.x(a, P[p + 2]), y + P[p + 3], F.z(a, P[p + 2]), F.x(b, P[p + 2]), y + P[p + 3], F.z(b, P[p + 2]), F.x(b, P[p]), y + P[p + 1], F.z(b, P[p]), p === 0 ? 0.6 : 0.9);
-        // each cheek in two pieces that meet under the cornice at the wall
-        for (const k of [0, 4]) for (const [e, dir] of [[a, -1], [b, 1]] as const) {
-          const q = [[0, 0], [P[k], P[k + 1]], [P[k + 2], P[k + 3]], [P[k + 4], P[k + 5]]].map(([w, v]) => [F.x(e, w), y + v, F.z(e, w)]), [c0, c1, c2, c3] = dir > 0 ? q : [q[0], q[3], q[2], q[1]];
-          s.quad(c0[0], c0[1], c0[2], c1[0], c1[1], c1[2], c2[0], c2[1], c2[2], c3[0], c3[1], c3[2], 0.8);
-        }
-      });
-    }
+    for (let j = 0; j <= n; j++) { const u = width * 0.8 + ((F.len - width * 1.6) * j) / n; s.bracket(F, u - width / 2, u + width / 2, y - h, h, P); }
   }
 }
 
-/** Rows of teeth; from afar without their sides. */
+/** Rows of teeth; from afar only their faces. */
 export function dentils(s: Sink, path: number[], y: number, h: number, d0: number, d1: number, gap: number, fine = true): void {
-  s.only(NEAR, () => { for (let i = 0; i + 3 < path.length; i += 2) {
+  s.only(fine ? NEAR : SEEN, () => { for (let i = 0; i + 3 < path.length; i += 2) {
     const F = Frame.between(path[i], path[i + 1], path[i + 2], path[i + 3]);
     const n = Math.floor(F.len / gap);
-    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, fine ? F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT : F_FRONT | F_BOTTOM, 0.85); }
+    for (let j = 0; j < n; j++) { const u = (F.len - n * gap) / 2 + j * gap + gap * 0.22; s.box(F, u, u + gap * 0.56, y, y + h, d0, d1, fine ? F_FRONT | F_BOTTOM | F_LEFT | F_RIGHT : F_FRONT, 0.85); }
   } });
 }
 
@@ -308,8 +305,21 @@ export function rail(k: Look, F: Frame, u: number, w0: number, y0: number, w1: n
 }
 
 /** Level railing parallel to the wall. */
-export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
+/** The look for what stands at height y: joinery only where somebody may come near. */
+export const lookAt = (k: Look, y: number): Look => (k.fine && y >= (k.low ?? 1e9) ? { ...k, fine: false } : k);
+
+/** Bar of a railing, 2e thick. Far from the eye two of its sides will do, set like a V so that it shows from everywhere; high up one. */
+export function upright(k: Look, F: Frame, u: number, w: number, y0: number, y1: number, e: number): void {
   const { s } = k;
+  if (k.fine) { s.box(F, u - e, u + e, y0, y1, w - e, w + e, SIDES | F_BACK); return; }
+  if (y0 > (k.high ?? 1e9)) { s.only(SEEN, () => s.front(F, u - e, u + e, y0, y1, w)); return; }
+  const Q = (a: number, b: number, v: number): [number, number, number] => [F.x(a, b), v, F.z(a, b)], d = e * 1.2;
+  s.quad(...Q(u - d, w - d, y0), ...Q(u - d, w - d, y1), ...Q(u, w + d, y1), ...Q(u, w + d, y0));
+  s.quad(...Q(u, w + d, y0), ...Q(u, w + d, y1), ...Q(u + d, w - d, y1), ...Q(u + d, w - d, y0));
+}
+
+export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, y: number, m: Mat, h = 0.95, gap = 0.13, t = 0.016): void {
+  const { s } = (k = lookAt(k, y));
   s.use(m);
   if (k.fine) { railF(k, new Frame(F.x(u0, w), F.z(u0, w), F.nx, F.nz, 1), 0, 0, y, u0 - u1, y, h < 0.7 ? "turned" : "iron", m, h, [false, false], h > 0.7); return; }
   // from afar two flat strips are enough
@@ -317,16 +327,16 @@ export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, 
   s.bar(F.x(u0, w), y + h, F.z(u0, w), F.x(u1, w), y + h, F.z(u1, w), t * 2.4);
   s.bar(F.x(u0, w), y + 0.08, F.z(u0, w), F.x(u1, w), y + 0.08, F.z(u1, w), t * 1.8);
   const n = Math.max(1, Math.round((u1 - u0) / gap));
-  for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; s.box(F, u - t / 2, u + t / 2, y, y + h, w - t / 2, w + t / 2, F_FRONT | F_LEFT | F_RIGHT | 32); }
+  for (let i = 0; i <= n; i++) { const u = u0 + ((u1 - u0) * i) / n; upright(k, F, u, w, y, y + h, t / 2); }
 }
 
 export const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
 
 /** Balconies with ladders over the floors of an old apartment house. */
-export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
-  const { s } = k, d = 1.0;
+export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
+  const { s } = look, d = 1.0;
   for (let i = first; i <= last; i++) {
-    const y = floors[i] - 0.05;
+    const y = floors[i] - 0.05, k = lookAt(look, y);
     s.use(color);
     if (k.fine) {
       // a grating of flat bars on bearers, held by struts
@@ -338,7 +348,7 @@ export function fireEscape(k: Look, F: Frame, u0: number, u1: number, floors: nu
     railAlong(k, F, u0, u1, d - 0.03, y, color, 0.9, 0.16, 0.018);
     for (const u of [u0 + 0.02, u1 - 0.02]) {
       if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
-      if (k.hi) for (let j = 1; j < 6; j++) { const w = (j / 6) * d; s.box(F, u - 0.008, u + 0.008, y, y + 0.9, w - 0.008, w + 0.008, SIDES | 32); }
+      if (k.hi) for (let j = 1; j < 6; j++) upright(k, F, u, (j / 6) * d, y, y + 0.9, 0.008);
       if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
     }
     if (i < last) {
@@ -375,13 +385,17 @@ export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52]
 export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; byte: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
+/** Floor in front of a shop's door: cast and smoothed, painted, or red tiles. */
+const ENTRY: readonly Mat[] = [[168, 162, 150], [146, 144, 140], [186, 176, 158], [112, 110, 108], [104, 52, 44], [70, 82, 76]].map((c) => ({ layer: L.concrete, r: c[0], g: c[1], b: c[2], wear: 0.35 }));
+const TILES: Mat = { layer: L.brickpaint, r: 142, g: 82, b: 62, wear: 0.4 };
+
 /** What both forms of a shop front share: name, room, frame, door and floor. On a slope the door is at the upper end, level with the pavement. */
 export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
   const dc = w > 3.2 ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
   // neighbours never have the same name
   const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name];
-  return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)],
+  return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
     /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
     inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: kind * 23 + Math.floor(r(41) * 22.99) }) };
 }
@@ -405,7 +419,7 @@ export function signText(k: Look, F: Frame, name: number, u0: number, u1: number
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (k.fine) { shopF(k, F, o, wall, bulk); return; }
-  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, kind, inside } = shopPlan(k, o), rev = 0.16, dd = 1.0;
+  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, kind, entry, inside } = shopPlan(k, o), rev = 0.16, dd = 1.0;
   const fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   // reveals and what lies under the floor on a slope
   s.use(bulk);
@@ -440,7 +454,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.cross(F, a, floor, head, -rev - dd, -rev, 1, 0.5, 0.8);
     s.cross(F, b, floor, head, -rev - dd, -rev, -1, 0.5, 0.8);
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
-    s.use(bulk);
+    s.use(entry);
     ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
   } else glass(o.u0, o.u1);
   const awning = r(7) < 0.38;

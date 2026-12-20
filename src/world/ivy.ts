@@ -110,7 +110,7 @@ export class Ivy extends Scatter {
     m.metallic = 0; m.roughness = 0.55; m.specularIntensity = 0.45; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
     new IvyPlugin(m);
     super(scene, {
-      plant: "ivy", material: m, perM2: PER_M2, cell: 16, plots: 2, far: FAR, reach: [0.6, 0.3], split: true, share,
+      plant: "ivy", material: m, perM2: PER_M2, cell: 16, plots: 2, wide: 0, far: FAR, reach: [0.6, 0.3], split: true, share,
       shapes: [bed("ivy leaves near", false, 9, 1), bed("ivy leaves far", true, 7, 1.25), runner("ivy runners near", false, 13, 1), runner("ivy runners far", true, 10, 1.25)],
       shape: (d, edge) => (d < NEAR ? 0 : 1) + (edge ? 2 : 0),
     });

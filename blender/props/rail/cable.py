@@ -11,6 +11,7 @@ import cable_sheet as cs
 import kerb_sheet
 import tex                                                                # the lamps wear the plain fields of the cars' sheet
 from kerb import KERB, Kerb, cyl
+import steel_sheet
 from parts import lathe, sweep, weld
 from pole import up
 
@@ -18,7 +19,7 @@ cr2 = lambda p, q: p[..., 0] * q[..., 1] - p[..., 1] * q[..., 0]
 lin = lambda h: np.array([(int(h[i:i + 2], 16) / 255) ** 2.2 for i in (1, 3, 5)])
 FLOOR, SILL, BELT, HEAD, EAVE = .70, .60, 1.42, 2.30, 2.47                # heights: floor, underside of the walls, below the windows, above them, edge of the roof
 HW = 1.03                                                                 # half width of the walls
-OAK, ASH, DUSK = np.array([.95, .52, .26]), np.array([1.05, .82, .56]), np.array([.42, .24, .13])
+OAK, ASH, DUSK = np.array([.64, .385, .215]), np.array([.80, .65, .48]), np.array([.27, .185, .125])
 BRASS, ENAMEL = (1.15, 1.0, .75), "mirror"
 
 
@@ -369,8 +370,19 @@ def roof(m, y0, y1, c0, c1):
         if m.lod == 0:
             for q in np.linspace(c0 + .8, c1 - .6, 4):                         # vents
                 m.turned_("vent", None, [(0, .065), (.05, .058), (.075, .04), (.075, .032), (.045, .03), (.045, -.03)], (0, q, z1 + .13), n=(16, 8, 0), sw="black", col=(2, 1.9, 1.8))
-            for q in np.linspace(y0 + .8, y1 - .6, 7):                         # lamps under the ceiling
-                m.turned_("bulb", None, [(.055, .0), (.055, -.012), (.045, -.05), (.0, -.075)], (0, q, EAVE - .004), n=(16, 8, 0), sw="white", col=(1.1, 1.05, .9))
+
+
+def lamps(m, y0, y1):
+    """opal globes under the ceiling, lit at night; far away two lit strips"""
+    if m.lod == 2:
+        q = np.array([y0 + .8, y1 - .6])
+        V = np.array([[x, y, EAVE - .03] for y in q for x in (-.03, .03)])
+        m.add("bulb", "lamp_glow", V, np.array([[0, 2, 1], [1, 2, 3]]), np.tile([0, 0, -1.], (4, 1)), steel_sheet.swatch("white", 4), (.9, .87, .78))
+        return
+    for q in np.linspace(y0 + .8, y1 - .6, 7):
+        v, f = lathe([(.030, .0), (.034, -.012), (.052, -.030), (.056, -.052), (.045, -.080), (.0, -.096)], m.seg(16, 8, 0))
+        V, F, N = m.fin(up(v), f, 80)
+        m.add("bulb", "lamp_glow", V + [0, q, EAVE - .004], F, N, steel_sheet.swatch("white", len(V)), (1, .97, .88))
 
 
 def under(m, y0, y1, trucks):
@@ -388,7 +400,7 @@ def under(m, y0, y1, trucks):
                 m.box("truck", "black", (x * (G + .12), t, .34), (.022, .92, .050), .004, (.9, .9, .9))
                 for y in (t - .66, t + .66):
                     m.box("axlebox", "black", (x * (G + .145), y, R), (.035, .075, .075), .010, (1.1, 1.1, 1.1))
-                m.plank("trackbrake", (x * G, t, .075), (.04, .30, .055), 1, np.array([.75, .52, .32]) * .8)
+                m.plank("trackbrake", (x * G, t, .075), (.04, .30, .055), 1, (.34, .26, .18))
                 for y in (t - .22, t + .22):
                     m.box("brakearm", "black", (x * G, y, .23), (.012, .025, .11), .003)
             else:
@@ -405,14 +417,14 @@ def wheel(m, x, y, G, R):
     v, f = lathe(pr, m.seg(28, 14, 0))                                         # turned about y; tread outside, flange inside
     v = np.stack([x * v[:, 1], v[:, 0], v[:, 2]], 1)
     V, F, N = m.fin(v, f, 35)
-    m.mesh("wheel", None, V + [x * G, y, R], F, N, .5, (.85, .80, .76), "rusty")
+    m.mesh("wheel", None, V + [x * G, y, R], F, N, .5, (.40, .35, .33), "rusty")
 
 
 def ends(m, y, s):
     """coupling iron and a fender in front of the wheels"""
     m.box("bumper", "black", (0, y + s * .02, .52), (.42, .05, .05), .010, (1.2, 1.2, 1.2))
     m.box("drawbar", "black", (0, y - s * .06, .47), (.05, .10, .03), .008, (1, 1, 1)) if m.lod < 2 else None
-    m.plank("fender", (0, y + s * .42, .20), (.72, .018, .085), 0, DUSK * 1.2)
+    m.plank("fender", (0, y + s * .42, .20), (.72, .018, .085), 0, DUSK * 1.25)
     for x in (-.5, .5):
         m.box("fenderarm", "black", (x, y + s * .42, .40), (.018, .014, .14), .002) if m.lod < 2 else None
 
@@ -438,6 +450,7 @@ def cable_car(m, v):
     if m.k["both"]:                                                           # open, closed, open: 9.2 m
         y0, y1, a, b = -4.52, 4.52, -1.62, 1.62
         under(m, y0, y1, (-2.75, 2.75))
+        lamps(m, y0, y1)
         roof(m, y0 - .10, y1 + .10, y0 + .75, y1 - .75)
         salon(m, a, b, 5)
         for s, p, q in ((1, y0, a), (-1, b, y1)):
@@ -448,6 +461,7 @@ def cable_car(m, v):
     else:                                                                     # 8.4 m
         y0, y1, a, b = -4.10, 4.10, -.42, 2.98
         under(m, y0, y1, (-1.95, 1.95))                                         # both trucks stand on a turntable
+        lamps(m, y0, y1)
         roof(m, y0 - .10, y1 + .06, y0 + .72, y1 - .70)
         salon(m, a, b, 5)
         benches(m, y0, a, 1)
@@ -459,7 +473,7 @@ def cable_car(m, v):
 
 def cable_table(m, v):
     """turntable: planks in an iron ring, rails and the slot of the cable across; lies a finger high on the street"""
-    R, z, n = 2.68, .006, m.seg(72, 36, 20)
+    R, z, n = 3.15, .006, m.seg(72, 36, 20)
     c = shapely.Point(0, 0).buffer(R - .07, quad_segs=n // 4)
     w = m.seg(.19, .38, 6.)
     for i, y in enumerate(np.arange(-R, R, w)):
@@ -469,7 +483,7 @@ def cable_table(m, v):
     m.plate("under", c, (0, 0, .002), (1, 0, 0), (0, 1, 0), .004, (.03, .03, .03), "white")
     a = np.linspace(0, 2 * np.pi, n, endpoint=False)
     ring_ = shapely.Polygon(np.stack([np.cos(a), np.sin(a)], 1) * R, [np.stack([np.cos(a), np.sin(a)], 1) * (R - .07)])
-    m.plate("rim", ring_, (0, 0, z + .001), (1, 0, 0), (0, 1, 0), .016, (.62, .60, .58), "steel")
+    m.plate("rim", ring_, (0, 0, z + .001), (1, 0, 0), (0, 1, 0), .016, (.30, .27, .25), "rusty")
     for x, h, col, sw in ((-.533, .035, (.95, .95, .95), "steel"), (.533, .035, (.95, .95, .95), "steel"), (-.05, .032, (.5, .48, .46), "steel"), (.05, .032, (.5, .48, .46), "steel"), (0, .012, (.02, .02, .02), "white")):
         m.box("rail", sw, (x, 0, z + .004), (h, R - .08, .006), .001, col)
 

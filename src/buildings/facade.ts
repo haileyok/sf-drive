@@ -1,9 +1,11 @@
 /** Street fronts: where bays, windows, doors, garages and shops go for every building style, and what crowns the wall. */
 import type { Ctx } from "./building";
+import { inside } from "./clutter";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
+import { canopy, courses, guard, plinth, quoins } from "./masonry";
 import { GOLD, pick } from "./palette";
-import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, panel, pediment, q, rail, railAlong, shopFront, steps, strip, windowIn, world } from "./parts";
+import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, lookAt, panel, pediment, q, rail, railAlong, shopFront, steps, strip, upright, windowIn, world } from "./parts";
 import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
 import type { RoofShape } from "./roof";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type WinSpec } from "./sink";
@@ -46,6 +48,8 @@ interface Front {
   bays: Bay[];
   main: boolean;
   key: number;
+  /** tells the walls of one part from those of another, which have the same keys */
+  salt: number;
 }
 
 const RES: Partial<Record<Style, 1>> = { victorian: 1, edwardian: 1, marina: 1, midcentury: 1, modern_res: 1, apartment_old: 1, shed: 1 };
@@ -80,16 +84,19 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1), len = F.len;
     const gnd = (u: number) => groundAt(w, u, len), ys = [w.ga, w.gb, ...w.gp.filter((_, j) => j & 1)], gmin = Math.min(...ys), gmax = Math.max(...ys);
     const grounded = w.lo < gmin + 0.8 && part.y0 <= b.base + 0.5;
-    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], main: w === main, key: 100 + i * 200 });
+    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], main: w === main, key: 100 + i * 200, salt: b.parts.indexOf(part) * 90001 });
   });
   for (const f of fronts) {
     done.add(f.w);
+    k.low = f.gmax + x.low;
+    k.high = f.gmax + x.high;
     if (st === "church") church(x, k, f, part, shape);
     else if (res) residential(x, k, f, floors, n, shape.pitched ? part.y1 : top);
     else commercial(x, k, f, floors, n, top);
     if (shape.pitched && st !== "church") gable(x, k, f, part, shape);
   }
-  if (n >= 0 && !(shape.pitched && st === "church")) crown(x, k, walls, fronts, floors[n], shape.pitched ? part.y1 : top, part.y1, shape.pitched);
+  k.low = Math.max(...fronts.map((f) => f.gmax), x.lv.g) + x.low;
+  if (n >= 0 && !(shape.pitched && st === "church")) crown(x, lookAt(k, floors[Math.max(0, n)]), walls, fronts, floors[n], shape.pitched ? part.y1 : top, part.y1, shape.pitched);
   return done;
 }
 
@@ -192,6 +199,8 @@ interface Entry {
   doors: number;
   /** lowest point of the outside steps, below all ground around them */
   bottom: number;
+  /** a door in the wall and nothing around it */
+  plain?: boolean;
 }
 
 function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
@@ -201,7 +210,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   const f0 = floors[0], fhOf = (i: number) => (i < n ? floors[i + 1] - floors[i] : Math.max(2.3, top - floors[i] - 0.4)), bays = f.bays;
   const win = (u0: number, u1: number, v: number, i: number, h = z.h, sill = z.sill, kind = z.kind, hood = z.hood): Op => {
     const fh = i < n ? fhOf(i) : 3, hh = Math.min(h, fh - 0.55), ss = Math.min(sill, fh - hh - 0.35);
-    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), room: f.key * 7 + i * 41 + Math.floor(u0 / 3.4) * 5 + 20000, arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
+    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), room: f.key * 7 + i * 41 + Math.floor(u0 / 3.4) * 5 + 20000 + f.salt, nth: Math.floor(u0 * 1.7), arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
   };
   const baseH = (u: number) => f0 - f.gnd(u);
   // room for the door next to the bays
@@ -271,13 +280,26 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     }
     if (st === "victorian" && !garages.length && w.d > 1.4 && r(46) < 0.75) bayFrom = -1;
   }
+  const apt = st === "apartment_old" && !z.unit;
+  if (apt && !units && f.grounded && !shops && len > 8.5 && w.d < 7) {
+    // the long side of a large house on a corner: the tenants' cars where the street lies lowest, a door for bins and boilers beside them
+    const low = f.gnd(0) < f.gnd(len) ? 0 : 1, cars = r(f.key + 95) < z.garage + 0.12 ? (len > 13 && r(f.key + 96) < 0.55 ? 2 : 1) : 0;
+    let at = 0.9;
+    for (let i = 0; i < cars; i++) {
+      const gw = 2.45 + 0.2 * r(44), cc = low ? len - at - gw / 2 : at + gw / 2, g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
+      at += gw + 0.7;
+      if (!canGarage(cc) || f0 - v < 2.2 || isShut(b, F, cc)) continue;
+      garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
+    }
+    const dc = low ? len - at - 0.7 : at + 0.7, g = Math.max(f.gnd(dc - 0.5), f.gnd(dc + 0.5));
+    if (r(f.key + 97) < 0.8 && f0 - g > 2.4 && at + 1.4 < len) entries.push({ u0: dc - 0.5, u1: dc + 0.5, y: g + 0.06, g, head: Math.min(f0 - 0.2, g + 2.3), out: 0, inn: 0.02, land: 0.24, porch: false, doors: 1, bottom: g - 1.2, plain: true });
+  }
   // a bay that would hang over the roadway side of the pavement at head height is fine; lower ones need a yard
   if (!f.grounded || f0 - f.gmin < 1.8) bayFrom = bayFrom < 0 || w.d > 1.2 ? -1 : 0;
   if (shops) bayFrom = 0;
   // ---- base storey
-  const wall = c.body, baseM = c.base;
+  const wall = c.body, baseM = c.base, ops: Op[] = [];
   if (f.grounded) {
-    const ops: Op[] = [];
     for (const e of entries) { const lo = e.inn > 0.12 || e.y < f0 - 0.3 ? f.bottom - 1 : e.y; if (lo < f0) ops.push({ u0: e.u0, u1: e.u1, v0: lo < e.y ? f.gmin - 9 : lo, v1: Math.min(e.head, f0), kind: 0, trim: "none", rev: 0, key: 0, hole: true }); }
     for (const e of garages) ops.push({ u0: e.u0, u1: e.u1, v0: e.v0, v1: e.v1, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
     if (shops) {
@@ -290,6 +312,8 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         for (let j = 0; j < m; j++) {
           const u0 = p + j * sw + (j ? 0.2 : 0), u1 = p + (j + 1) * sw - (j < m - 1 ? 0.2 : 0), g0 = f.gnd(u0), g1 = f.gnd(u1), t = f0 - 0.25;
           if (t - Math.max(g0, g1) < 2.5) continue;
+          const inner = within(b, F, u0, u1);
+          if (inner) { if (inner > 1) ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
           shopFront(k, F, { u0, u1, g0, g1, top: t, key: f.key + i * 13 + j, sign: true }, baseM, c.accent);
           ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         }
@@ -314,6 +338,12 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     ops.sort((p, o) => p.u0 - o.u0);
     // a garage door frame and sloping ground
     strip(k, F, 0, len, f.bottom, f0, ops, baseM, 0, 0.8, 1);
+    if (apt && k.hi && !shops && f0 - f.gmax > 1) {
+      const cut = r(110), foot = r(111);
+      if (baseM.layer === L.stucco && cut < 0.62) courses(k, F, 0, len, Math.max(f.bottom, f.gmin - 0.2), f0 - 0.14, f.gnd, ops, baseM, 0.4 + 0.08 * r(112), cut < 0.24);
+      if (foot < 0.75) plinth(k, F, 0, len, f.gnd, ops, foot < 0.4 ? { layer: L.granite, r: 176, g: 172, b: 166, wear: 0.4 } : { ...baseM, r: baseM.r * 0.7, g: baseM.g * 0.7, b: baseM.b * 0.7, wear: Math.min(1, baseM.wear + 0.15) }, 0.3 + 0.35 * r(113));
+      if (k.fine && r(114) < 0.62) for (const o of ops) if (!o.hole && o.v0 - f.gnd((o.u0 + o.u1) / 2) < 2.2) guard(k, F, o.u0, o.u1, o.v0, o.v1, 0, Math.floor(r(115) * 3));
+    }
     for (const g of garages) {
       s.use(baseM);
       s.front(F, g.u0, g.u1, Math.min(f.gnd(g.u0), f.gnd(g.u1)) - 0.4, g.v0, 0, 0.8, 0.9);
@@ -326,8 +356,10 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   for (const e of entries) {
     probe.on?.({ kind: e.out > 0.1 || e.porch ? "stairs" : "path", F, u0: e.u0, u1: e.u1, y: e.y, out: e.out + (e.porch ? 1.05 : 0), foot: e.g, bottom: e.bottom, kerb: f.w.d, steps: e.y >= f0 - 0.01 && e.y > e.g + 0.05, porch: e.porch });
     entry(x, k, f, e, baseM, st);
+    if (apt && k.hi && !e.plain && !shops && r(100) < 0.3 && f0 - e.head < 1.4) canopy(k, F, e.u0 - 0.45, e.u1 + 0.45, e.head + 0.32, 1.3, r(101) < 0.5 ? { ...c.accent, wear: 0.2 } : { ...c.trim, r: 58, g: 56, b: 52, wear: 0.3 }, r(102) < 0.5);
   }
   // ---- storeys
+  const soot = sootOf(x);
   const first = Math.max(0, floors.findIndex((v) => v >= f.bottom - 0.3));
   const inEntry = entries.filter((e) => e.head > f0 + 0.5);
   for (let i = first; i < n; i++) {
@@ -349,7 +381,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         p = h.u1;
       }
       const mat = st === "modern_res" && r(48) < 0.5 && i % 2 === 1 ? c.body2 : wall;
-      strip(k, F, a, e, v0, v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? 0.8 : 1);
+      strip(k, F, a, e, v0, v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : soot);
       if (k.hi && st === "victorian" && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(F, a, e, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
       if (st === "modern_res" && i > 0 && e - a > 2.2 && r(49) < 0.6)
         ops.forEach((o, j) => {
@@ -358,7 +390,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           s.use(c.accent);
           s.box(F, u0, u1, v0 - 0.16, v0 - 0.02, 0, d, ALL, 0.9);
           railAlong(k, F, u0, u1, d - 0.04, v0, c.accent, 1.05, 0.11, 0.014);
-          if (k.hi) for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); for (let m = 1; m < 9; m++) s.box(F, u - 0.007, u + 0.007, v0, v0 + 1.05, (d * m) / 9 - 0.007, (d * m) / 9 + 0.007, SIDES | F_BACK); }
+          if (k.hi) for (const u of [u0 + 0.02, u1 - 0.02]) { s.bar(F.x(u, 0), v0 + 1.05, F.z(u, 0), F.x(u, d - 0.04), v0 + 1.05, F.z(u, d - 0.04), 0.035); for (let m = 1; m < 9; m++) upright(lookAt(k, v0), F, u, (d * m) / 9, v0, v0 + 1.05, 0.007); }
         });
     }
   }
@@ -374,7 +406,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       const pts = bayFrom < 0 ? bays : [];
       for (const e of [...cuts, { u0: len, u1: len } as Entry]) {
         const seg = [from, 0, ...pts.filter((y) => y.u0 >= from && y.u1 <= e.u0).flatMap(bayPlan), e.u0, 0];
-        if (e.u0 - from > 0.2) s.sweep(world(F, seg), false, f0 - 0.12, waterOf(k), true, 0.95);
+        if (e.u0 - from > 0.2) s.sweep(world(F, seg), false, f0 - 0.12, apt ? STRING : waterOf(k), true, 0.95);
         from = e.u1;
       }
     }
@@ -385,6 +417,21 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     s.use(c.trim);
     if (st !== "midcentury") for (const u of [0, len - 0.13]) s.box(F, u, u + 0.13, Math.max(f0, f.bottom), top - 0.5, 0, 0.03, SIDES, 0.95);
     if (r(51) < 0.7 && f.grounded) { const u = r(52) < 0.5 ? 0.24 : len - 0.24; if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.4, r(77) < 0.6 ? wall : c.trim); else s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.4, 6); }
+  }
+  if (apt && k.hi) {
+    const room = Math.min(len, ...bays.map((y) => Math.min(y.u0, len - y.u1))), v0 = Math.max(f0 + 0.2, f.bottom);
+    const blocks = wall.layer === L.stucco && r(103) < 0.3 && room > 0.62;
+    if (blocks) { quoins(k, F, 0, 1, v0, top - 0.95, c.trim); quoins(k, F, len, -1, v0, top - 0.95, c.trim); }
+    if (f.grounded && r(51) < 0.75) {
+      // rain pipes: beside the bays, or not far from the ends
+      const want = len > 24 ? 3 : len > 13 ? 2 : 1, cols = Math.max(1, Math.round(len / z.step)), end = blocks ? 0.68 : 0.24;
+      const spots = bays.length ? bays.flatMap((y) => [y.u0 - 0.16, y.u1 + 0.16]).filter((u) => u > 0.15 && u < len - 0.15) : [end, (len * Math.round(cols / 2)) / cols, len - end];
+      for (let i = 0; i < Math.min(want, spots.length); i++) {
+        const u = spots[Math.floor(((i + r(52)) / want) * spots.length) % spots.length];
+        if (ops.some((o) => u > o.u0 - 0.27 && u < o.u1 + 0.27)) continue;
+        if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.6, r(77) < 0.75 ? wall : c.trim); else { s.use(r(77) < 0.75 ? wall : c.trim); s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.6, 6); }
+      }
+    }
   }
   // ---- fire escape
   if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8) {
@@ -397,11 +444,17 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   }
 }
 
+/** Moulding between the street floor of a large house and what rests on it. */
+const STRING = [0, 0, 0.03, 0, 0.034, 0.014, 0.034, 0.12, 0.05, 0.135, 0.075, 0.145, 0.105, 0.17, 0.135, 0.21, 0.15, 0.215, 0.15, 0.262, 0, 0.3] as const;
+
 function flatBelt(x: Ctx, k: Look, f: Front, bays: Bay[], y: number, len: number): void {
   x.s.use(x.c.trim);
   let at = 0;
-  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, beltOf(k), true, 0.95); at = b.u1; }
+  for (const b of [...bays, { u0: len, u1: len } as Bay]) { if (b.u0 - at > 0.3) x.s.sweep(world(f.F, [at, 0, b.u0, 0]), false, y, beltOf(lookAt(k, y)), true, 0.95); at = b.u1; }
 }
+
+/** How dark the wall is under the mouldings between the storeys of a large old house, where the rain leaves its dirt. */
+const sootOf = ({ b, r }: Ctx): number => (b.style === "apartment_old" ? 0.66 + 0.26 * r(120) : 1);
 
 function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n: number, top: number, from: number, z: ResLook, wall: Mat): void {
   const { s, c, b, r } = x, { F } = f, st = b.style, pl = bayPlan(y), path = world(F, pl);
@@ -409,6 +462,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
   for (const Q of P) Q.bay = P[0].tx * P[1].tx + P[0].tz * P[1].tz > 0.5;
   const mat = st === "modern_res" || (st === "midcentury" && r(55) < 0.6) || (st === "edwardian" && r(55) < 0.2) ? c.body2 : wall;
   const vic = st === "victorian", orn = vic && r(56) < 0.75, gild = vic && r(57) < 0.12;
+  const soot = sootOf(x);
   if (from < 0) for (let j = 0; j < 3; j++) {
     const Q = P[j], H = floors[0] - f.gmin, ops: Op[] = [];
     if (H > 1.7 && j === 1) ops.push({ u0: Q.len / 2 - 0.4, u1: Q.len / 2 + 0.4, v0: floors[0] - 1.05, v1: floors[0] - 0.45, kind: SASH.fixed, trim: "edw", rev: 0.07, key: f.key + 500 + bi, use: USE.service });
@@ -419,13 +473,13 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
     for (let j = 0; j < 3; j++) {
       const Q = P[j], ops: Op[] = [], wide = j === 1;
       const hh = Math.min(z.h + (wide && z.bk === SASH.picture ? 0.15 : 0), fh - 0.55), ss = Math.min(z.sill, fh - hh - 0.35);
-      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, room: f.key * 5 + bi * 97 + i * 31 + 40000, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
+      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, room: f.key * 5 + bi * 97 + i * 31 + 40000 + f.salt, nth: j * 3 + e, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
       const m = z.trim === "none" ? 0.12 : 0.24;
       if (wide) {
         const cnt = z.bk === SASH.hung ? (Q.len > 1.95 ? 2 : 1) : 1, cw = Q.len / cnt, ww = Math.min(z.bk === SASH.hung ? (cnt > 1 ? 0.86 : 1.15) : 4, cw - m * 2 * 0.85);
         for (let e = 0; e < cnt; e++) ops.push(op(cw * (e + 0.5) - ww / 2, cw * (e + 0.5) + ww / 2, z.bk, e));
       } else if (Q.len > 0.72) { const ww = Math.min(0.75, Q.len - m * 1.55); if (ww > 0.28) ops.push(op(Q.len / 2 - ww / 2, Q.len / 2 + ww / 2, z.bk === SASH.picture ? SASH.fixed : z.kind === SASH.slider ? SASH.fixed : z.kind, 0)); }
-      strip(k, Q, 0, Q.len, v0, v1, ops, mat, 0, 0.97, i === n - 1 ? 0.8 : 0.95);
+      strip(k, Q, 0, Q.len, v0, v1, ops, mat, 0, 0.97, Math.min(i === n - 1 ? 0.8 : 0.95, soot));
       if (k.hi && vic && !orn && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(Q, 0, Q.len, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
       if (k.hi && orn && wide && fh > 3) {
         // panels under the windows with carved ornament
@@ -436,7 +490,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
         }
       }
     }
-    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? waterOf(k) : beltOf(k), true, 0.95); }
+    if (k.hi && (st === "victorian" || st === "edwardian" || st === "apartment_old" || st === "marina") && i > 0) { s.use(c.trim); s.sweep(path, false, v0 - 0.1, vic ? waterOf(lookAt(k, v0)) : beltOf(lookAt(k, v0)), true, 0.95); }
   }
   if (k.hi && (vic || st === "edwardian")) {
     // slim posts on the edges of the bay
@@ -518,9 +572,9 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     for (const e2 of [0, 1]) {
       if (guard === "wall") {
         const a0 = e2 ? u1 : u0 - 0.17, a1 = a0 + 0.17;
-        cheek(k, F, a0, a1, foot, yf, end, yt, e.bottom, 0.6, wall, c.trim);
+        cheek(k, F, a0, a1, foot, yf, end, yt, e.bottom, 0.6, wall, c.trim, e2 ? 1 : -1);
         if (k.hi) { s.use(wall); s.box(F, a0 - 0.05, a1 + 0.05, e.bottom, yf + 0.66, foot - 0.02, foot + 0.25, SIDES, 0.92); s.use(c.trim); s.box(F, a0 - 0.085, a1 + 0.085, yf + 0.66, yf + 0.73, foot - 0.05, foot + 0.285, ALL | F_BACK); if (k.fine) finial(k, F.x((a0 + a1) / 2, foot + 0.115), F.z((a0 + a1) / 2, foot + 0.115), yf + 0.73, r(83)); }
-        if (e.porch) cheek(k, F, a0, a1, ow, e.y, 0, e.y, e.y - 0.05, 0.72, wall, c.trim);
+        if (e.porch) cheek(k, F, a0, a1, ow, e.y, 0, e.y, e.y - 0.05, 0.72, wall, c.trim, e2 ? 1 : -1);
         continue;
       }
       const u = e2 ? u1 - 0.07 : u0 + 0.07;
@@ -535,6 +589,7 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
       }
     }
   }
+  if (e.plain) { if (k.hi) { s.use(c.trim); for (const u of [e.u0 - 0.09, e.u1]) s.box(F, u, u + 0.09, e.y, e.head + 0.09, 0, 0.025, SIDES); s.box(F, e.u0, e.u1, e.head, e.head + 0.09, 0, 0.025, F_FRONT | F_BOTTOM | F_TOP); } return; }
   if (!k.hi && !e.porch) return;
   // ---- frame around it
   const hd = e.head, col = (u: number, w: number, r0: number, a0: number, a1: number) => {
@@ -806,7 +861,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
     const h = q(Math.min(z.h, fh - 0.6)), sill = q(Math.min(z.sill, fh - h - 0.25)), ch = Math.min(6.35, Math.floor(fh * 40) / 40);
     // big arches or a taller piano nobile would go here; the last storey of old blocks is often arched
     const arch = z.arch && i === n - 1;
-    const relief = k.hi && v0 < x.lv.g + 60;
+    const relief = k.hi && v0 < Math.min(x.lv.g + 60, k.high ?? 1e9);
     const sp: WinSpec = { kind: z.kind | (arch ? 16 : 0), use: street && i === 0 && st !== "tower_glass" ? k.use : k.use, cw, ch, ww: w, wh: h, sill, casing: 0, reveal: relief ? 0 : z.rev, seed: (Math.floor(r(500 + key) * 255) + i * 37) & 255, trim: c.trimRgb, sash: c.sash };
     s.use(c.body);
     if (k.hi && pad > 0.003) { s.front(F, 0, pad, v0, v1); s.front(F, len - pad, len, v0, v1); }
@@ -832,7 +887,7 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
       const u0 = pad + j * cw + (cw - w) / 2, u1 = u0 + w;
       s.use(c.body);
       s.front(F, at, u0, v0 + sill, v0 + sill + h);
-      windowIn(k.fine && v0 > x.lv.g + 16 ? { ...k, fine: false } : k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
+      windowIn(k, F, { u0, u1, v0: v0 + sill, v1: v0 + sill + h, kind: z.kind, trim: z.trim, rev: z.rev, hood: z.hood, arch, key: 0 }, c.body, 0, sp, pad, v0);
       at = u1;
     }
     s.use(c.body);
@@ -856,6 +911,31 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
 }
 
 /** A garage that no drive could reach (pipeline/buildings_doors.py). */
+/**
+ * Does another street front of the house stand in front of this piece of wall, so near that its shop reaches back to here? 1: yes, with open ground between them.
+ * 2: yes, and between them is the inside of the house: the room of that shop goes on through here, and there is no wall.
+ */
+function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
+  let found: 0 | 1 | 2 = 0;
+  for (const p of b.parts) {
+    const n = p.ring.length / 2;
+    if (p.y0 > b.base + 0.5) continue;
+    for (let i = 0; i < n; i++) {
+      if (p.edges?.[i]?.k !== "street") continue;
+      const j = (i + 1) % n, ax = p.ring[i * 2] - F.ox, az = p.ring[i * 2 + 1] - F.oz, bx = p.ring[j * 2] - F.ox, bz = p.ring[j * 2 + 1] - F.oz;
+      const a = ax * F.tx + az * F.tz, c = bx * F.tx + bz * F.tz, wa = ax * F.tz - az * F.tx, wc = bx * F.tz - bz * F.tx, w = (wa + wc) / 2;
+      // walls run the same way round, so one that looks the same way has the same direction
+      if (c - a < 0.5 || Math.abs(wc - wa) > (c - a) * 0.35 || w < 0.3 || w > 6.3) continue;
+      const lo = Math.max(a, u0), hi = Math.min(c, u1);
+      if (hi - lo < 0.4) continue;
+      const x = F.x((lo + hi) / 2, w / 2), z = F.z((lo + hi) / 2, w / 2);
+      if (!b.parts.some((q) => q.y0 <= b.base + 0.5 && inside(q.ring, x, z))) return 1;
+      found = 2;
+    }
+  }
+  return found;
+}
+
 const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
 
 function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
@@ -887,8 +967,9 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
       s.flat(F, uc - rw / 2, uc + rw / 2, -0.35, 0, g, true, 0.7);
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
-      hole(Math.min(g0, g1) - 0.5, topV);
-      shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
+      const inner = within(b, F, u0, u1);
+      if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
+      if (!inner) shopFront(k, F, { u0, u1, g0, g1, top: topV, key: f.key + (st === "storefront" || r(27) < 0.4 ? i : i >> 1), sign: retail }, baseM, st === "storefront" ? c.accent : baseM);
     } else {
       const ww = Math.min(u1 - u0 - 0.3, st === "warehouse" ? 3.4 : st === "civic" ? 1.6 : 2.4), uc = (u0 + u1) / 2, v0 = g + 1.15, v1 = Math.min(topV - 0.2, v0 + 2.8);
       if (v1 - v0 > 0.6) ops.push({ u0: uc - ww / 2, u1: uc + ww / 2, v0, v1, kind: st === "warehouse" ? SASH.industrial : SASH.casement, trim: st === "civic" ? "stone" : "none", rev: 0.28, key: f.key + 40 + i, arch: st === "civic" && r(28) < 0.6 && v1 - v0 > ww });

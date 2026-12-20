@@ -8,7 +8,7 @@ const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
   ".jpg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm",
 };
-const PACK = new Set([".sfm", ".bin", ".json", ".js", ".html", ".css", ".wasm", ".glb"]);
+const PACK = new Set([".sfm", ".bin", ".z", ".json", ".js", ".html", ".css", ".wasm", ".glb"]);
 const zip = promisify(gzip);
 const cache = new Map(); // etag -> gzipped bytes
 let held = 0;
@@ -36,6 +36,16 @@ export function files(root, { prefixes = null, spa = false } = {}) {
       res.setHeader("ETag", tag);
       res.setHeader("Cache-Control", "no-cache");
       if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
+      if (PACK.has(ext) && /\bbr\b/.test(req.headers["accept-encoding"] ?? "")) {              // packed beforehand (tools/brotli.mjs)
+        const br = await fs.stat(file + ".br").catch(() => null);
+        if (br) {
+          res.setHeader("Content-Encoding", "br");
+          res.setHeader("Vary", "Accept-Encoding");
+          res.setHeader("Content-Length", br.size);
+          if (req.method === "HEAD") return res.end();
+          return void createReadStream(file + ".br").on("error", next).pipe(res);
+        }
+      }
       if (PACK.has(ext) && st.size > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
         const key = file + tag;
         let z = cache.get(key);

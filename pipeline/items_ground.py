@@ -88,7 +88,7 @@ def main():
     fix = {}
     for t, rows in json.loads(Path(os.environ.get("FIXTURES") or WORK / "fixtures.json").read_text()).items():
         fix[t] = {(r[0], *r[2:5]) for r in rows}
-    for f in d.glob("*.json"):
+    for f in d.glob("*_*.json"):
         i, j = map(int, f.stem.split("_"))
         t = json.loads(f.read_text())
         hung = fix.get(f.stem, ())

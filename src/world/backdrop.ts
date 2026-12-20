@@ -2,27 +2,24 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Material } from "@babylonjs/core/Materials/material";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
+import type { Env } from "../core/env";
 import { toMesh } from "../core/meshes";
 import { texture } from "../core/net";
-import { parseSfm } from "../core/sfm";
+import type { Sky } from "../core/sky";
+import { inPieces } from "../core/view";
+import { makeBridge } from "./bridge";
+import { TilePool } from "./tilePool";
 
-async function sfm(url: string) {
-  const r = await fetch(url);
-  if (!r.ok) return [];
-  const b = await r.arrayBuffer();
-  return b.byteLength > 8 && new DataView(b).getUint32(0, true) === 0x314d4653 ? parseSfm(b).meshes : [];
-}
-
-/** Everything beyond the playable core: hills, bay, and plain blocks for the rest of the city. */
-export async function loadBackdrop(scene: Scene, water: Material): Promise<Mesh[]> {
-  const out: Mesh[] = [];
+/** Everything beyond the playable core: hills, bay, plain blocks for the rest of the city, and the bridge. One mesh each for land, water and blocks. */
+export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky: Sky): Promise<void> {
+  const pool = new TilePool(1, true), sfm = (url: string) => pool.request({ type: "sfm", url, join: true }, () => 0).then((m) => m ?? []);
   const land = new PBRMaterial("backdrop", scene);
   land.metallic = 0;
   land.roughness = 0.95;
   land.specularIntensity = 0.4;
-  const [terrain, city] = await Promise.all([sfm("data/backdrop.sfm"), sfm("data/buildings_far.sfm")]);
+  const [terrain, city, bridge] = await Promise.all([sfm("data/far_land.sfm"), sfm("data/far_city.sfm"), sfm("data/bridge.sfm")]);
+  pool.close();
   if (terrain.length) {
     const t = texture("data/backdrop.jpg", scene);
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
@@ -33,17 +30,12 @@ export async function loadBackdrop(scene: Scene, water: Material): Promise<Mesh[
   const blocks = new PBRMaterial("far city", scene);
   blocks.metallic = 0;
   blocks.roughness = 0.9;
-  for (const d of terrain) {
-    const m = toMesh(`backdrop ${d.name}`, d, scene);
-    m.material = d.material === "water" ? water : land;
-    out.push(m);
+  for (const d of [...terrain, ...city]) {
+    const far = d.material === "far_building", m = toMesh(far ? "far city" : `backdrop ${d.name}`, d, scene);
+    m.material = far ? blocks : d.material === "water" ? water : land;
+    m.receiveShadows = far;
+    inPieces(m, d.pieces);
+    m.freezeWorldMatrix();
   }
-  for (const d of city) {
-    const m = toMesh(`far city ${d.name}`, d, scene);
-    m.material = blocks;
-    m.receiveShadows = true;
-    out.push(m);
-  }
-  for (const m of out) m.freezeWorldMatrix();
-  return out;
+  makeBridge(scene, env, sky, bridge);
 }

@@ -4,7 +4,7 @@ import json, os, shutil, sys
 from pathlib import Path
 import glb
 
-LIVE = Path(__file__).resolve().parents[2] / "public/assets/props"
+LIVE = Path(os.environ.get("PROPS_LIVE") or Path(__file__).resolve().parents[2] / "public/assets/props")          # PROPS_LIVE: a copy, to look at the result first
 
 
 def put(a, b):

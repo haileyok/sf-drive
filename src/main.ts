@@ -25,7 +25,7 @@ import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
-import { pace as reportPace, watchPrograms } from "./core/report";
+import { loaded, pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
@@ -34,7 +34,8 @@ import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
-import { loadArray, loadSkyMap } from "./core/textures";
+import { fillArray, layers, loadSkyMap } from "./core/textures";
+import { readLinesOnce } from "./core/shaderText";
 import { createFacadeMaterial } from "./buildings/material";
 import { Houses } from "./buildings/houses";
 import { loadBackdrop } from "./world/backdrop";
@@ -57,6 +58,9 @@ import { World } from "./world/world";
 declare global {
   interface Window {
     __ready: boolean;
+    /** milliseconds after the start: the loading screen went away; everything was there */
+    __street?: number;
+    __loaded?: number;
     __stats: unknown;
     __goto: (q: string) => Promise<void>;
     __game: unknown;
@@ -92,20 +96,42 @@ async function start() {
   const fit = quality(engine, new URLSearchParams(location.search)), share = Number(new URLSearchParams(location.search).get("share")), pace = new Pace(engine, !picture && !share && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels, picture ? 1e9 : fit.scene, share);
   if (!picture) watchPrograms(engine, fit.card);
   fineDetail(engine._gl, pace.first);
+  readLinesOnce();
   screen.step = "Reading the map";
-  const scene = new Scene(engine);
+  const tables = Sky.tables(), scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
   scene.skipPointerMovePicking = true;
   scene.autoClear = true;
 
+  // Whatever comes over the network is asked for here, all at once, and what needs it isn't drawn until it is there. One after the other the first street began after 24 s.
+  const heightsCome = track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
+  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
+  const noGround = (e: Error) => { console.error(e); troubles.push(e.message); screen.fail("The ground's textures didn't come:"); };
+  // the small pictures first, a quarter of the megabytes; the large ones take their place once one looks around already
+  const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(1024, texels);
+  const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround);
+  const aerial = texture("data/aerial.jpg", scene);
+  aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
+  aerial.anisotropicFilteringLevel = 8;
+  const road = texture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
+  road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
+  road.gammaSpace = false;
+
   const env = new Env();
   env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
-  const sky = new Sky(scene, env);
+  const sky = new Sky(scene, env, await tables);
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
 
-  const heights = await track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
-  sight.horizon = await track("streets", Horizon.load(heights));
+  const heights = await heightsCome;
+  /** what has to be there before the street is shown, and what may come while one looks around already */
+  const first: Promise<unknown>[] = [], rest: Promise<unknown>[] = [];
+  /** called when the streets around are there */
+  let open = () => {}, begun = false;
+  const streets = new Promise<void>((r) => { open = () => { begun = true; r(); }; });
+  const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
+  part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
+  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => { sight.horizon = h; }));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
@@ -134,21 +160,6 @@ async function start() {
   if (!location.search.includes("noready")) { readyOnce(); shadowsReadyOnce(shadows); }
   sameShader(engine);
 
-  screen.step = "Unpacking textures";
-  const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
-  const [color, detail] = await Promise.all([
-    loadArray(scene, "ground colour", texels, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`), texels <= 1024),
-    loadArray(scene, "ground detail", texels, L.map((n) => `${dir}${n}_d.webp`), undefined, texels <= 1024),
-  ]);
-  env.skyMap = await skyMap;
-  const aerial = texture("data/aerial.jpg", scene);
-  aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
-  aerial.anisotropicFilteringLevel = 8;
-
-  const road = texture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
-  road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
-  road.gammaSpace = false;
-
   const flat = (name: string, c: Color3, rough: number, metal = 0) => {
     const m = new PBRMaterial(name, scene);
     m.albedoColor = c;
@@ -161,35 +172,59 @@ async function start() {
   const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
-  screen.step = "Setting up the city";
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows);
   const houses = new Houses(scene, world.pool, createFacadeMaterial(scene, env, sky), shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
   props.heights = heights;
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
-  await props.init().catch((e) => console.warn("no props", e));
+  /** props know what there is; before that nothing may be asked of them */
+  let stocked = false;
+  const poles = props.init().then(() => { stocked = true; return signals.init(); });
+  part(first, "props", poles);
   const marks = new Landmarks(scene, env, shadows);
-  void marks.init().catch((e) => console.error("no landmarks", e));
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
-  await Promise.all([signals.init(), lamps.init(), boards.init().catch((e) => console.error("no billboards", e)), items.init(texels).catch((e) => console.error("no items", e)), track("streets", roads.init()), track("streets", loadBackdrop(scene, water))]);
-  const lampMap = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => { env.lampMap = lampMap; } });
-  lampMap.wrapU = lampMap.wrapV = Texture.CLAMP_ADDRESSMODE;
+  part(first, "street lights", lamps.init());
+  part(first, "street names", track("streets", roads.init()));
+  part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
+  part(rest, "billboards", streets.then(() => boards.init()));
+  part(rest, "items", streets.then(() => items.init(texels)));
+  if (texels > soon) {
+    /** a layer costs a few milliseconds: not while somebody drives, unless they never stop */
+    const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
+    part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
+  }
+  /** where the street lights shine from afar: six megabytes nobody needs by day */
+  let lampsWanted = false;
+  const lampMap = () => {
+    if (lampsWanted) return;
+    lampsWanted = true;
+    const t = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => { env.lampMap = t; } });
+    t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+  };
+  void streets.then(lampMap);
   const post = new Post(scene, camera, env, sky);
   pace.use(post);
+  if (!picture) post.warm = 5;
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
-  if (!location.search.includes("notraffic")) await traffic.init().catch((e) => console.error("no traffic", e));
-
   const drive = new Drive(camera, heights, traffic, props);
+  /** in or out of the car; before there is any traffic only the wish */
+  let ride = false;
+  const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
+  if (!location.search.includes("notraffic")) part(rest, "traffic", poles.catch(() => {}).then(() => traffic.init()).then(() => { if (ride) drives(true); }));
+  let ready = false, all = false;
+  const noted = new Set<string>(), note = (what: string, is: boolean) => { if (is && !noted.has(what)) { noted.add(what); performance.mark(what); } return is; };
+  void Promise.all(first).then(() => { ready = true; });
+  void Promise.all(rest).then(() => { all = true; });
 
   const q = new URLSearchParams(location.search);
   const view = (p: URLSearchParams) => {
     const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
     const x = n("x", -1990), z = n("z", -1450);
-    if (!p.has("drive") && drive.on) drive.toggle(); // first: it puts the eye beside the car
+    if (!p.has("drive")) drives(false); // first: it puts the eye beside the car
     camera.position.set(x, p.has("y") ? n("y", 0) : heights.walkAt(x, z) + n("h", 1.7), z);
     camera.yaw = (n("yaw", 50) * Math.PI) / 180;
     camera.pitch = (n("pitch", 4) * Math.PI) / 180;
@@ -198,7 +233,7 @@ async function start() {
     env.fog = n("fog", env.fog);
     env.wetness = n("wet", env.wetness);
     env.paused = p.has("t") || p.has("pause");
-    if (p.has("drive") && !drive.on) drive.toggle();
+    if (p.has("drive")) drives(true);
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
   view(q);
@@ -207,11 +242,12 @@ async function start() {
     camera.position.set(then.x, then.y, then.z);
     camera.yaw = then.yaw; camera.pitch = then.pitch;
     env.hours = then.hours; env.paused = then.paused;
-    if (then.drive !== drive.on) drive.toggle();
+    drives(then.drive);
   }
   here = () => ({ x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
-  let frames = 0, settling = true, street = 0;
+  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0;
+  const made = new WeakSet<object>();
   /** Can the ground be drawn? It needs two pictures of the whole map and the largest program of all. */
   const floor = () => {
     const m = scene.meshes.find((m) => m.material === ground && m.isEnabled() && m.subMeshes?.length);
@@ -229,7 +265,7 @@ async function start() {
   };
   const effects = () => Object.values((engine as unknown as { _compiledEffects: Record<string, Fx> })._compiledEffects);
   const times: number[] = [];
-  const there = () => world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled;
+  const there = () => ready && all && marks.settled && world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled;
   /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
   const hidden = () => settling && (picture ? !there() : screen.open && !street);
   const settle = async () => {
@@ -249,6 +285,7 @@ async function start() {
     for (let i = 0; i < 40; i++) await frame(); // enough for the averaged frames to settle
     screen.close();
     settling = false;
+    if (!window.__loaded) { window.__loaded = performance.now(); if (!picture) loaded("all", received() / 1e6); }
     window.__ready = true;
   };
   window.__goto = async (s) => {
@@ -289,6 +326,7 @@ async function start() {
     was.copyFrom(p);
     TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
     env.update(dt);
+    if (env.night > 0) lampMap();
     sky.update(dt);
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
@@ -296,7 +334,7 @@ async function start() {
     world.update(camera.position.x, camera.position.y, camera.position.z);
     houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
-    props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
+    if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
@@ -307,17 +345,27 @@ async function start() {
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     sunMaps.frame();
-    if (hidden()) { if (frames % 12 === 0) scene.isReady(); } // has the programs prepared meanwhile
-    else scene.render();
+    if (!hidden()) scene.render();
+    else if (now > prepared) { scene.isReady(); prepared = performance.now() + 500; } // has the programs prepared meanwhile
     if (settling) {
-      const fx = effects();
-      listen(fx);
-      loading.shaders.want = fx.length;
-      loading.shaders.have = fx.filter((f) => f.isReady()).length;
-      if (!picture && screen.open && !street && (world.around && houses.around)) { street = now; screen.step = "Drawing the first pictures"; }
+      if (now > counted) {                                                 // the card has to answer for each program that isn't ready yet
+        const fx = effects();
+        listen(fx);
+        for (const f of fx) if (!made.has(f) && f.isReady()) made.add(f);
+        loading.shaders.want = fx.length;
+        loading.shaders.have = fx.reduce((n, f) => n + (made.has(f) ? 1 : 0), 0);
+        counted = performance.now() + 100;
+      }
+      const near = [note("streets around", world.around), note("houses around", houses.around), ready].every((x) => x);
+      // cars and trees are waited for too, but not for ever: where the line is slow they come while one looks around
+      if (near) {
+        around ||= now;
+        if (note("props around", props.settled && !!traffic.sim) || now - around > 8000) { open(); marks.start(); }
+      }
+      if (!picture && screen.open && !street && begun) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
-      if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) {
-        if (floor()) screen.close();
+      if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000)) {
+        if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); }
         else {
           screen.step = "Preparing the ground";
           if (now - street > 120000) { troubles.push("The ground isn't ready after two minutes. Please load the page again."); screen.close(); }

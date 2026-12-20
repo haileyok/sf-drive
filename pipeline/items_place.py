@@ -16,6 +16,7 @@ import numpy as np
 import shapely
 
 import items_ground
+import items_over
 import items_sites
 import items_wild
 import items_windows
@@ -28,13 +29,15 @@ CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
+ALONE = {"street_piano": 900}      # metres to the next one of its kind
 LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
 class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
-        self.by = {}
+        self.lone = {}
+        self.by, self.tall = {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
                 if c.get("mount") and not p.startswith("wall"):      # it hangs on a wall whatever the place: items_fixtures.py
@@ -99,6 +102,10 @@ class Place:
 
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):
         """y None: it stands on the ground (False if it can't there), up: so much above it. shop: it stands in a shop with this light."""
+        if kind in ALONE:
+            if any(np.hypot(p[0] - q[0], p[1] - q[1]) < ALONE[kind] for q in self.lone.setdefault(kind, [])):
+                return False
+            self.lone[kind].append(p)
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
@@ -205,7 +212,8 @@ class Place:
             t = d / f"{i}_{j}.new"
             t.write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":")))
             t.replace(d / f"{i}_{j}.json")
-        for f in d.glob("*.json"):
+        items_over.write(self, d)
+        for f in d.glob("*_*.json"):
             if tuple(map(int, f.stem.split("_"))) not in self.tiles:
                 f.unlink()
 
@@ -471,7 +479,7 @@ def run(near=None, to=None):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             back += rears(b, o)
-    log("around the houses", items_sites.run(P, near, front, polys, back, rooms))
+    log("around the houses", items_sites.run(P, near, front, polys, back, rooms, trees))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue

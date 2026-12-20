@@ -158,7 +158,7 @@ def courts(P, near):
     here = lambda g: not near or np.hypot(*(np.array(g.representative_point().coords[0]) - near[:2])) < near[2] + 60  # noqa: E731
     fields = [(g, t) for g, t in areas if t.get("leisure") == "pitch" and here(g) and t.get("indoor") != "yes" and int(t.get("layer", 0) or 0) == 0 and not t.get("building")]
     for g, t in fields:
-        got = [items_ground.name(p) for p in np.array(g.buffer(-1).exterior.coords)[::3]] if g.area > 30 else ["house"]
+        got = [items_ground.name(p) for p in shapely.get_coordinates(g.buffer(-1))[::3]] if g.area > 30 else ["house"]
         if sum(x not in OPEN for x in got) > .15 * len(got):                             # on a roof, or the houses are where the field was
             continue
         k, area = pitch(P, g, t.get("sport", ""), ("pitch", t["osm"]))
@@ -216,9 +216,10 @@ def bays(P, near):
             if len(b) > 45 and rnd("booth", *key) < .4:
                 n["gates"] += put(P, "lot_booth", g + inn * 3.2 - s * 4.0, -inn, (*key, "booth"), clear=1.0, place="parking_lot")
             n["gates"] += put(P, "pay_station", g + inn * 1.6 + s * 4.1, -s, (*key, "pay"), clear=.4, place="parking_lot")
-        if len(b) > 9 and rnd("arm", *key) < (.4 if private else .2):
+        yard = all(items_ground.name(g + inn * 3 + s * e) in ("asphalt", "paved") for e in (-1.6, 0, 1.6))      # the gate of some lots is the middle of a street
+        if yard and len(b) > 9 and rnd("arm", *key) < (.4 if private else .2):
             n["gates"] += put(P, "gate_arm", g + inn * 2.6 + s * 1.7, -inn, (*key, "arm"), 1 if rnd("up", *key) < .45 else 0, place="parking_lot")
-        elif rnd("bump", *key) < .3:
+        elif yard and rnd("bump", *key) < .3:
             n["gates"] += put(P, "speed_bump", g + inn * 3.0, -inn, (*key, "bump"), place="parking_lot")
         if rnd("pipes", *key) < .35:                                                   # where the water comes onto the lot
             n["gates"] += put(P, "backflow_cage", g + inn * (.9 + rnd("pi", *key)) - s * (4.6 + rnd("ps", *key)), -inn, (*key, "pipes"), clear=.7, place="parking_lot")

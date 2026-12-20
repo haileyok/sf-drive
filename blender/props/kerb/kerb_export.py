@@ -28,7 +28,7 @@ if __name__ == "__main__":
         (out / "tex").mkdir(parents=True, exist_ok=True)
         for k in ("c", "n", "orm"):
             f = out / "tex" / f"kerb_{k}.webp"
-            Image.open(TEX / f"kerb_{k}.png").convert("RGB").save(f, **(dict(lossless=True, method=6) if k == "n" else dict(quality=90, method=6)))
+            Image.open(TEX / f"kerb_{k}.png").convert("RGB").save(f, **(dict(quality=90, use_sharp_yuv=True, method=6) if k == "n" else dict(quality=90, method=6)))
             print(f.name, f.stat().st_size)
         for k in ("kerb_ad", "flags"):
             f = out / "tex" / f"{k}_c.webp"

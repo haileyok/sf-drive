@@ -26,6 +26,6 @@ if __name__ == "__main__":
     ents["cable_table.v0"] = glb.entry("cable_car.far.glb", l)
     a = glb.write(out / "cable_car.far.glb", far)[1]
     lamp = lambda n: dict(color="tex/car_parts_c.webp", roughness=.15) | (dict(normal="tex/car_parts_n.webp") if n == "tail" else {})
-    mats = {"cable": dict(color="tex/cable_c.webp", roughness=.26, mirror=True), "kerb": MATERIALS["kerb"], "kerb_glass": MATERIALS["kerb_glass"], "head": lamp("head"), "tail": lamp("tail")}
+    mats = {"cable": dict(color="tex/cable_c.webp", roughness=.26, mirror=True), "kerb": MATERIALS["kerb"], "kerb_glass": MATERIALS["kerb_glass"], "lamp_glow": MATERIALS["lamp_glow"], "head": lamp("head"), "tail": lamp("tail")}
     glb.publish(out, "rail", ents, {}, mats, drop=("cable_car.", "cable_table."))
     print(f"far {a / 1e6:.2f} MB, all {(total + a) / 1e6:.2f} MB gzipped, sheet {f.stat().st_size / 1e6:.2f} MB")

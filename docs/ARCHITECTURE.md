@@ -55,6 +55,12 @@ Little endian: `"SFM1"`, `uint32 jsonLength`, JSON (space-padded to a multiple o
 Offsets are relative to the first byte after the JSON and are multiples of 4. Attributes are optional except
 `position`. Writer: `pipeline/sfm.py`. Reader: `src/core/sfm.ts`. The dev server sends gzip.
 
+Large files that are read in a worker have a small form (`pipeline/sfm_small.py`, `src/core/sfmSmall.ts`; `sfm.read` in Python unfolds it as well):
+corners in the order of their first use, only differences are written, folded (zigzag) and with the low bytes before the high ones. It packs to a
+quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from`, `up` normals that never point down (x and z, y follows), `stretch`
+the backdrop's UVs, worked out from x and z; index `z16` = distance behind the highest corner so far. A mesh with `blocks` instead of attributes holds
+outlines of houses with foot and top, from which the reader builds walls and roofs.
+
 ## Outputs
 
 ### GROUND
@@ -103,11 +109,16 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
 - `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
   pools and reservoirs (mesh `pond`, material `water`, at its own level).
+- What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
+  in one mesh, `src/core/land.ts`, the lowest ground within 16 m), and of each tile the freeways (all four maps), the walls (the two finest) and the kerbs
+  within 30 m (the finest). The ground itself casts nothing.
+- Where no detailed ground is loaded lies a coarse one with the aerial photo, a point every 16 m, one mesh for the whole map (`src/world/farLand.ts`). The worker that
+  unpacks the heights makes it.
 - Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
   the paving and 5 cm back from it; where it goes back there is a strip of `dirt`. Park paths run out to the sidewalk with rounded corners.
 - Blades of grass and leaves of ivy (`src/world/scatter.ts`; `grass.ts`, `ivy.ts`): the tile worker spreads them per cell of 16 m, sorted into plots and
-  by a number of their own; the buffer of a cell (24 bytes a plant) is written once. Each picture draws only the plots it sees, with the first n plants, n by
-  distance; turning, size and growth are computed in the vertex shader. Rows along edges carry `4 + number` and the way out instead of the slope.
+  by a number of their own; the buffer of a cell (24 bytes a plant) is written once. Drawn are only the plots in sight (asked again when the eye has moved 0.7 m or
+  turned three degrees; from some distance on 2 x 2 plots at once), with the first n plants, n by distance; turning, size and growth are computed in the vertex shader. Rows along edges carry `4 + number` and the way out instead of the slope.
 - Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
   behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. No wall is planned higher than 1.25 m: above it comes a second
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
@@ -117,10 +128,14 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
   outline comes from the last run's `WORK/ground_decks.pkl`.
-- `public/data/backdrop.sfm` + `backdrop.jpg` (4608 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
-  world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
+- `public/data/far_land.sfm` + `backdrop.jpg` (4608 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+  world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the middle of the texture has more pixels, the file says how it is stretched) and `water`,
+  in the small form. The game joins the cells to one mesh per material and draws the pieces it sees (`src/world/backdrop.ts`).
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
   centre. Simple blocks for the city buildings outside the core come from BUILDINGS.
+- `public/data/bridge.sfm` (`pipeline/ground_bridge.py`): the Bay Bridge from the edge of the core over Yerba Buena Island to Oakland, joined to the core's own deck.
+  Materials `bridge` (from everywhere), `bridge_fine` (within 900 m), `bridge_rope` (cables and hangers: `dir` along them, `uv` side and radius) and
+  `bridge_lamp` (`lamp` radius and kind: 0 along the cables, 1 over the roadway, 2 red). Drawn by `src/world/bridge.ts`.
 
 ### STREETS
 - `public/data/markings/{id}.sfm`: paint as geometry 1-2 cm above the road, materials `paint_white`,
@@ -168,13 +183,18 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
 and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
-`public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
+`public/data/far_city.sfm`: plain blocks for everything in the 2.6 km ring outside the core, as outlines (`blocks` of the small form), one mesh with a piece per km².
 
 ### FACADES
 `src/buildings/index.ts` exports `buildTile(json, lod, ask?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
 and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
 `src/buildings/houses.ts` holds and draws all houses. They lie in a few large buffers (walls and glass; near the camera, levels 1 to 3), and one
-call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. The page of a tile
+call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. All buffers are made at the start (`ROOM`; `dev/room.ts` says
+how full they get over the city, `?room=0.4` makes them smaller for tests); if one is full, the houses farthest away go back to a plainer form. Vertices are packed (`pack.ts`): 28 bytes near by, 24 from level 1
+on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card, and above 12 m/s no new joinery and level 0 only within 70 m.
+Script: nothing is looked at again before the eye has gone far enough to change the answer (`way`, `due`), houses are numbers in typed arrays, eight neighbours are one block with one box and
+one piece of the index list, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
+runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
 - joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
@@ -192,7 +212,7 @@ falls only on what is hidden from the eye is left out (`Houses.shade`). `?thick`
 large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun a `wedge`, a `plate` or a coarse box.
 Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
 everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
-Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
+Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `holes.ts` (gaps in a front that show the sky), `room.ts`, `cost.ts`, `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
 Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
 layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
 and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,
