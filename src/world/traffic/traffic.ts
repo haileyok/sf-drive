@@ -45,8 +45,8 @@ interface Ride { id: number; pitch: number; roll: number; y: number; spin: numbe
 /** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place. */
 export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean }
 
-/** Rarer than ordinary cars: a sports car, cabs, the vans of companies, a bus. */
-const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
+/** Rarer than ordinary cars: a sports car (the one the player has more than others), cabs, the vans of companies, a bus. */
+const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v11": 0.08, "car.v20": 0.15, "car.v21": 0.15, "car.v22": 0.3, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
 
 /** Cars that drive: the simulation (sim.ts) around the viewer, and its picture. */
 export class Traffic {
@@ -94,23 +94,26 @@ export class Traffic {
     }
     // The far forms of one car, one van and one bus stand in for those that aren't here yet; the rest comes while the city is already on the screen.
     const first = (["car", "van", "bus"] as const).map((g) => this.bodies.find((b) => b.group === g)).filter((b) => !!b);
-    await Promise.all(first.map((b) => this.fetch(b, "far")));
+    await Promise.all(first.map((b) => (b.far === "no" ? this.fetch(b, "far") : null))); // one file may hold several bodies
     for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far");
     this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches)), this.signals, this.bodies);
   }
 
   private manifest: Manifest = { kinds: {} };
-  /** Gets one file of a body: "far" has LOD1 and 2, "near" LOD0. A body in a single file has all of them in "far". */
-  private async fetch(b: Body, part: "far" | "near"): Promise<void> {
-    if (part === "far") b.far = "loading"; else b.close = "loading";
-    const names = b.wheels ? [b.key, `${b.key}.wheel`] : [b.key];
+  /** Gets one file: "far" has LOD1 and 2 of this body and of all others in the same file, "near" LOD0. A body in a single file has all of them in "far". */
+  private async fetch(body: Body, part: "far" | "near"): Promise<void> {
+    const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && kinds[b.key].glb === kinds[body.key].glb);
+    for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
+    const names = all.flatMap((b) => (b.wheels ? [b.key, `${b.key}.wheel`] : [b.key]));
     try {
       const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part));
       const take = (to: Batch[][], key: string) => got.get(key)!.lods.forEach((l, i) => { if (l.length) to[i] = this.batches(l, i); });
-      take(b.lods, b.key);
-      if (b.wheels) take(b.wheels, `${b.key}.wheel`);
-      if (part === "far") b.far = "yes"; else b.close = "yes";
-    } catch (e) { console.error(`traffic ${b.key} (${part}):`, e); } // stays "loading": not asked for again
+      for (const b of all) {
+        take(b.lods, b.key);
+        if (b.wheels) take(b.wheels, `${b.key}.wheel`);
+        if (part === "far") b.far = "yes"; else b.close = "yes";
+      }
+    } catch (e) { console.error(`traffic ${names.join(" ")} (${part}):`, e); } // stays "loading": not asked for again
   }
 
   /** The close-up models of cars nobody has been near for a while go. */
