@@ -10,8 +10,10 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../../core/env";
 import type { Heights } from "../../core/heights";
 import { MoverPlugin, type Movers } from "../../core/movers";
+import { track } from "../../core/progress";
+import { view } from "../../core/view";
 import { casterLayers } from "../../core/shadowCull";
-import { loadManifest, loadProps, type Prop } from "../../props-dev/loader";
+import { type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
 import type { Signals } from "../signals";
@@ -30,9 +32,13 @@ const HOURS = [0.18, 0.1, 0.07, 0.06, 0.09, 0.2, 0.45, 0.8, 1, 0.92, 0.82, 0.84,
 type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };
 const MOST = 220, BEAMS = 20;
+/** Up to here a car is drawn with its close-up model, metres. */
+const CLOSE = 24;
 
 interface Batch { mesh: Mesh; lamp: Lamp | null; m: Float32Array; paint: Float32Array | null; glow: Float32Array | null; id: Float32Array; n: number }
-interface Body { key: string; prop: Prop; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
+/** `far`, `close`: the file with LOD1 and 2, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
+interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
+type Fetched = "no" | "loading" | "yes";
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
 interface Ride { id: number; pitch: number; roll: number; y: number; spin: number; v: number; m: Float32Array; seen: number }
 
@@ -77,13 +83,56 @@ export class Traffic {
       fetch("data/roadgraph.json").then((r) => r.json() as Promise<Graph>), fetch("data/signals.json").then((r) => r.json() as Promise<{ intersections: { approaches: Approach[] }[] }>), loadManifest(dir),
     ]);
     const kinds = manifest.kinds, split = Object.keys(kinds).filter((k) => /^car\.v\d+$/.test(k)), keys = split.length ? split : ["parked_car.v0"];
-    const all = await loadProps(this.scene, dir, manifest, keys.flatMap((k) => (`${k}.wheel` in kinds ? [k, `${k}.wheel`] : [k])));
+    this.manifest = manifest;
     for (const key of keys) {
-      const prop = all.get(key)!, e = prop.entry, wheel = all.get(`${key}.wheel`), hubs = (e.wheels as number[][] | undefined) ?? [];
+      const e = kinds[key], hubs = (e.wheels as number[][] | undefined) ?? [], split = !!e.near;
       const base = hubs.length ? Math.abs(hubs[0][2] - hubs[hubs.length - 1][2]) : e.size[2] * 0.59;
-      this.bodies.push({ key, prop, lods: prop.lods.map((l, i) => this.batches(l, i)), wheels: wheel && hubs.length === 4 ? wheel.lods.map((l, i) => this.batches(l, i)) : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? 1 });
+      this.bodies.push({
+        key, group: e.size[2] > 8 ? "bus" : e.size[1] > 2.2 ? "van" : "car", far: "no", close: split ? "no" : "yes", used: 0, lods: e.lods.map(() => []), wheels: `${key}.wheel` in kinds && hubs.length === 4 ? kinds[`${key}.wheel`].lods.map(() => []) : null,
+        hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? (e.share as number | undefined) ?? 1,
+      });
     }
+    // The far forms of one car, one van and one bus stand in for those that aren't here yet; the rest comes while the city is already on the screen.
+    const first = (["car", "van", "bus"] as const).map((g) => this.bodies.find((b) => b.group === g)).filter((b) => !!b);
+    await Promise.all(first.map((b) => this.fetch(b, "far")));
+    for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far");
     this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches)), this.signals, this.bodies);
+  }
+
+  private manifest: Manifest = { kinds: {} };
+  /** Gets one file of a body: "far" has LOD1 and 2, "near" LOD0. A body in a single file has all of them in "far". */
+  private async fetch(b: Body, part: "far" | "near"): Promise<void> {
+    if (part === "far") b.far = "loading"; else b.close = "loading";
+    const names = b.wheels ? [b.key, `${b.key}.wheel`] : [b.key];
+    try {
+      const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part));
+      const take = (to: Batch[][], key: string) => got.get(key)!.lods.forEach((l, i) => { if (l.length) to[i] = this.batches(l, i); });
+      take(b.lods, b.key);
+      if (b.wheels) take(b.wheels, `${b.key}.wheel`);
+      if (part === "far") b.far = "yes"; else b.close = "yes";
+    } catch (e) { console.error(`traffic ${b.key} (${part}):`, e); } // stays "loading": not asked for again
+  }
+
+  /** The close-up models of cars nobody has been near for a while go. */
+  private leave(now: number): void {
+    for (const b of this.bodies) {
+      if (b.close !== "yes" || !this.manifest.kinds[b.key].near || now - b.used < 20000) continue;
+      for (const l of [b.lods, ...(b.wheels ? [b.wheels] : [])]) {
+        for (const k of l[0]) { this.shadows?.removeShadowCaster(k.mesh, false); k.mesh.dispose(false, false); }
+        l[0] = [];
+      }
+      b.close = "no";
+    }
+  }
+
+  /** The body to draw at this distance and how fine: another one of its class while its own file is on the way. A car is never missing. */
+  private form(body: Body, d: number, now: number): [Body, number] {
+    if (body.far !== "yes") return [this.bodies.find((b) => b.group === body.group && b.far === "yes") ?? this.bodies.find((b) => b.far === "yes") ?? body, 9];
+    if (d < CLOSE * 1.7) {
+      body.used = now;
+      if (body.close === "no" && view.speed < 20) void this.fetch(body, "near");
+    }
+    return [body, d < CLOSE && body.close === "yes" ? 0 : d < 95 ? 1 : 2];
   }
 
   private batches(meshes: Mesh[], lod: number): Batch[] {
@@ -139,6 +188,8 @@ export class Traffic {
   private draw(dt: number, x: number, z: number, fx: number, fz: number, cut: number): void {
     this.frame++;
     for (const b of this.bodies) for (const l of [...b.lods, ...(b.wheels ?? [])]) for (const k of l) k.n = 0;
+    const now = performance.now();
+    if (this.frame % 120 === 0) this.leave(now);
     const night = this.env.night, near: [number, Car | null, Float32Array, Body][] = [];
     this.drawn = 0;
     for (const c of this.sim!.cars) {
@@ -151,20 +202,20 @@ export class Traffic {
       const dx = c.x - x, dz = c.z - z, d = Math.hypot(dx, dz), body = this.bodies[c.body];
       if (night > 0.25 && d < 170) near.push([d, c, r.m, body]);
       if (d > 45 && (dx * fx + dz * fz) / d < cut) continue;
-      const lod = Math.min(body.lods.length - 1, d < 24 ? 0 : d < 95 ? 1 : 2), blink = c.blink && Math.sin((this.sim!.time + c.id * 0.37) * 8.4) > 0 ? 1 : 0;
+      const [as, fine] = this.form(body, d, now), lod = Math.min(as.lods.length - 1, fine), blink = c.blink && Math.sin((this.sim!.time + c.id * 0.37) * 8.4) > 0 ? 1 : 0;
       const lit = { head: night > 0.05 ? 1.6 * night : 0, tail: 0.10 * Math.min(1, night * 3) + (c.brake ? 0.55 : 0), brake: c.brake ? 0.9 : 0, left: c.blink < 0 ? blink : 0, right: c.blink > 0 ? blink : 0, reverse: 0 };
       const paint = this.paint(c.tint);
-      for (const b of body.lods[lod]) this.put(b, r.m, paint, r.id, b.lamp ? lit[b.lamp] : 0);
-      if (body.wheels && lod < body.wheels.length) body.hubs.forEach((h, i) => { this.wheel(r!.m, r!.spin, h, i < 2 ? c.steer : 0, 0); for (const b of body.wheels![lod]) this.put(b, this.w, paint, r!.id, 0); });
+      for (const b of as.lods[lod]) this.put(b, r.m, paint, r.id, b.lamp ? lit[b.lamp] : 0);
+      if (as.wheels && lod < as.wheels.length) as.hubs.forEach((h, i) => { this.wheel(r!.m, r!.spin, h, i < 2 ? c.steer : 0, 0); for (const b of as.wheels![lod]) this.put(b, this.w, paint, r!.id, 0); });
       this.drawn++;
     }
     const g = this.guest;
     if (g) {
       this.guestId ||= this.movers.take();
       this.movers.set(this.guestId, g.m);
-      const body = this.bodies[g.body], lit = { head: night > 0.05 ? 1.6 * night : 0, tail: 0.10 * Math.min(1, night * 3) + (g.brake ? 0.55 : 0), brake: g.brake ? 0.9 : 0, left: 0, right: 0, reverse: g.reverse ? 0.7 : 0 };
-      for (const b of body.lods[0]) this.put(b, g.m, g.paint, this.guestId, b.lamp ? lit[b.lamp] : 0);
-      if (body.wheels) body.hubs.forEach((h, i) => { this.wheel(g.m, g.spin[i >> 1], h, i < 2 ? g.steer : 0, g.lift[i]); for (const b of body.wheels![0]) this.put(b, this.w, g.paint, this.guestId, 0); });
+      const [body, fine] = this.form(this.bodies[g.body], 0, now), lod = Math.min(body.lods.length - 1, fine), lit = { head: night > 0.05 ? 1.6 * night : 0, tail: 0.10 * Math.min(1, night * 3) + (g.brake ? 0.55 : 0), brake: g.brake ? 0.9 : 0, left: 0, right: 0, reverse: g.reverse ? 0.7 : 0 };
+      for (const b of body.lods[lod]) this.put(b, g.m, g.paint, this.guestId, b.lamp ? lit[b.lamp] : 0);
+      if (body.wheels && lod < body.wheels.length) body.hubs.forEach((h, i) => { this.wheel(g.m, g.spin[i >> 1], h, i < 2 ? g.steer : 0, g.lift[i]); for (const b of body.wheels![lod]) this.put(b, this.w, g.paint, this.guestId, 0); });
       if (night > 0.25) near.push([-1, null, g.m, body]);
     } else if (this.guestId) { this.movers.free(this.guestId); this.guestId = 0; }
     for (const [c, r] of this.rides) if (r.seen !== this.frame) { this.movers.free(r.id); this.rides.delete(c); }
