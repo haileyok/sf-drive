@@ -457,6 +457,14 @@ void plazaSurf(vec2 p, vec2 uv) {
       vec2 e = abs(fract(q / 6.1) - 0.5) * 6.1; float b = min(e.x, e.y);
       if (b < 0.24) { c = mix(vec3(0.285, 0.272, 0.245), vec3(0.33, 0.32, 0.295), hash2(floor(q / 0.61))); n = vec2(0.0); ao = 1.0; dj = vec2((0.5 - abs(fract((e.x < e.y ? q.y : q.x) / 0.61) - 0.5)) * 0.61, 0.24 - b); }
     }
+  } else if (uv.x > 8.5) {
+    // a reservoir's lid: big panels of concrete with sealed joints, rain has drawn dark runs and pale lime
+    vec2 g = q / vec2(7.32, 6.1), id = floor(g); vec2 e = (0.5 - abs(fract(g) - 0.5)) * vec2(7.32, 6.1);
+    float h1 = hash2(id), run = noiseF(vec2(q.x * 0.9, q.y * 0.06), -0.2), seal = max(cover(e.x, 0.016, w.x), cover(e.y, 0.016, w.y)) * smoothstep(0.22, 0.42, fine + 0.15 * h1);
+    c = mix(0.165, 0.345, v / 7.0) * vec3(1.0, 0.985, 0.95) * (0.92 + 0.16 * h1) * mix(0.80, 1.08, smoothstep(0.30, 0.66, run));
+    Surf a = Surf(vec3(0.97), vec2(0.0), 0.7, 0.5); if (g_near > 0.0) a = mixS(a, layer(14.0, q / 1.9, 0.0), g_near);
+    c *= mix(vec3(0.97), a.c, 0.8) * (1.0 - 0.22 * smoothstep(0.22, 0.0, min(e.x, e.y)) * smoothstep(0.35, 0.6, mid));
+    c = mix(c, vec3(0.034, 0.033, 0.034), seal * 0.9); n = a.n * 0.5 + (vec2(h1, hash2(id + 41.9)) - 0.5) * 0.02;
   } else {
     vec2 id; bool band = false;
     if (uv.x < 6.5) {
