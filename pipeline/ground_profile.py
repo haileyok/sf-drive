@@ -334,12 +334,101 @@ def smooth_ring(c, keep=None, step=0.25, fillet=0.9):
     return np.array(out)
 
 
+def jogs(c, keep=None, most=2.4):
+    """A closed ring (no repeated end) without the hooks where two pieces of the kerb survey, one a little further out than the other, were joined: the
+    kerb goes over from one to the other at 40 degrees, as it is built. The square mouths of alleys and garages stay. (ring, how many)"""
+    c = np.asarray(c, float)
+    n = len(c)
+    keep = np.zeros(n, bool) if keep is None else keep
+    d = np.roll(c, -1, 0) - c
+    ln = np.hypot(*d.T)
+    L = ln.sum()
+    if n < 6 or L < 40:
+        return c, 0
+    s = np.r_[0, np.cumsum(ln)]
+    d = d / np.maximum(ln, 1e-9)[:, None]
+
+    def at(v):
+        v = np.mod(np.asarray(v, float), L)
+        i = np.clip(np.searchsorted(s, v, side="right") - 1, 0, n - 1)
+        return c[i] + d[i] * (v - s[i])[..., None]
+
+    turn = np.arccos(np.clip((np.roll(d, 1, 0) * d).sum(1), -1, 1))
+    got = []
+    t = np.arange(0.4, 5.0, 0.1)
+    for i in np.flatnonzero(turn > 0.9):
+        for way in (1, -1):
+            u = c[i] - at(s[i] - way * 3.5)
+            lu = np.hypot(*u)
+            if lu < 3.35:                                                      # it comes along a straight line
+                continue
+            u /= lu
+            p, q, m = at(s[i] + way * t), at(s[i] + way * (t + 3.5)), at(s[i] + way * (t + 1.75))
+            w = q - p
+            lw = np.hypot(*w.T)
+            w = w / np.maximum(lw, 1e-9)[:, None]
+            bend = np.abs((m - p)[:, 0] * w[:, 1] - (m - p)[:, 1] * w[:, 0])
+            ok = (lw > 3.25) & (w @ u > 0.82) & (bend < 0.25)
+            if not ok.any():
+                continue
+            k = int(ok.argmax())
+            v = p[k] - c[i]
+            off, on = float(v[1] * u[0] - v[0] * u[1]), float(v @ u)
+            if not 0.25 < abs(off) < most or on < -2.5 or on > 3.0:
+                continue
+            r = 0.8 * abs(off) + max(-on, 0.0) / 2
+            a, b = s[i] - way * r, s[i] + way * (t[k] + r)
+            got.append((min(a, b), max(a, b), off * way, turn[i] > 1.75))
+            break
+    # an alley's mouth goes in and comes out again
+    lone = [g for g in got if g[3] or not any(h is not g and h[2] * g[2] < 0 and min((h[0] - g[1]) % L, (g[0] - h[1]) % L) < 10 for h in got)]
+    lone.sort()
+    out = []
+    for g in lone:
+        if not any((g[0] - h[0]) % L < h[1] - h[0] + 0.5 or (h[0] - g[0]) % L < g[1] - g[0] + 0.5 for h in out):
+            out.append(g)
+    if not out:
+        return c, 0
+    gone, new = np.zeros(n, bool), []
+    for a, b, *_ in out:
+        inside = np.mod(s[:-1] - a, L) < b - a
+        if (inside & keep).any():
+            continue
+        gone |= inside
+        new += [(a % L, at(a)), (b % L, at(b))]
+    rows = [(s[i], c[i]) for i in np.flatnonzero(~gone)] + new
+    rows.sort(key=lambda r: r[0])
+    return np.array([r[1] for r in rows]), len(new) // 2
+
+
+def crossing(r):
+    """Where a ring crosses itself, or None."""
+    import re
+
+    p = Polygon(r)
+    if p.is_valid:
+        return None
+    m = re.search(r"\[(\S+) (\S+)\]", shapely.is_valid_reason(p))
+    return np.array([float(m[1]), float(m[2])]) if m else np.array(r[0])
+
+
 def smooth_polygon(g, fixed=None):
-    """smooth_ring for every ring; fixed: geometry whose points stay."""
+    """smooth_ring for every ring; fixed: geometry whose points stay. Where two arcs would cross each other the points about stay as well."""
     def one(r):
         c = np.asarray(r.coords)[:-1]
-        k = shapely.dwithin(shapely.points(c), fixed, 0.35) if fixed is not None and not fixed.is_empty else None
-        return smooth_ring(c, k)
+        near = lambda c: shapely.dwithin(shapely.points(c), fixed, 0.35) if fixed is not None and not fixed.is_empty else np.zeros(len(c), bool)
+        c, _ = jogs(c, near(c))
+        k = near(c)
+        for _ in range(12):
+            out = smooth_ring(c, k)
+            x = crossing(out)
+            if x is None:
+                return out
+            q = np.hypot(*(c - x).T) < 6
+            if not (q & ~k).any():
+                break
+            k = k | q
+        return c
 
     p = Polygon(one(g.exterior), [one(r) for r in g.interiors if len(r.coords) > 3])
     return p if p.is_valid else g

@@ -49,6 +49,17 @@ def bil(H, p):
     return (H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v
 
 
+def median_nan(f):
+    """The gaps of a cell or two in a line of heights, closed by their neighbours."""
+    i = np.arange(len(f))
+    ok = np.isfinite(f)
+    if not ok.any():
+        return f
+    j = np.interp(i, i[ok], f[ok])
+    d = np.abs(i[:, None] - i[ok][None]).min(1) if len(f) < 4000 else np.zeros(len(f))
+    return np.where(d <= 3, j, np.nan)
+
+
 def lot_lines():
     """Directed lines between paving and lots, lot on the left: [(coordinates, is it wild ground)]."""
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
@@ -112,47 +123,60 @@ def intervals(m):
     return list(zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]))
 
 
-def straight(s, y):
-    """The line that most of the points lie on: the terrain of a wall's top has spikes from bushes, rails and parked things."""
-    if len(s) > 3:
-        far = np.subtract.outer(s, s) > (s[-1] - s[0]) / 3
-        k = float(np.median((np.subtract.outer(y, y) / np.where(far, np.subtract.outer(s, s), 1))[far]))
+STAIR = 0.35                   # a step in a wall's top is one that can be seen, or there is none
+RUN = 3.5                      # metres between two steps
+CLIMB = 0.045                  # from here on a street climbs, and the wall along it goes with it
+
+
+def level_top(s, y, foot, along):
+    """The top's line where the ground behind lies at y: level, or parallel to the street if that climbs and the wall belongs to it (along), and where
+    the ground leaves that line for long, one clear step up or down. Never a slope of its own: a wall whose top follows the ground looks like a row of
+    gables. [[from, to, heights of the points between]]"""
+    y, n = np.asarray(y, float), len(s)
+    k = np.polyfit(s, foot, 1)[0] if n > 3 else 0.0
+    base = gaussian_filter(np.asarray(foot, float), 3.0 / STEP, mode="nearest") if along and abs(k) > CLIMB and s[-1] > 6 else np.zeros(n)
+    d = median_filter(y - base, 5, mode="nearest")
+    # the best row of level pieces: what they miss the ground by, and a fixed price for each step
+    least = max(int(RUN / STEP), 2)
+    q = np.unique(np.r_[np.arange(0, n - 1, max(least // 2, 1)), n - 1])
+    q = q[(q == 0) | (q == n - 1) | ((q >= least) & (q <= n - 1 - least))]
+    cost, back = np.full(len(q), np.inf), np.zeros(len(q), int)
+    cost[0] = 0
+    for j in range(1, len(q)):
+        for i in range(j):
+            if q[j] - q[i] < least and not (i == 0 and j == len(q) - 1) or q[j] - q[i] > 160:
+                continue
+            e = d[q[i]:q[j] + 1]
+            c = cost[i] + np.abs(e - np.median(e)).sum() * STEP + 1.4
+            if c < cost[j]:
+                cost[j], back[j] = c, i
+    if not np.isfinite(cost[-1]):
+        cut = [0, n - 1]
     else:
-        k = 0.0
-    if abs(k) < 0.045:
-        k = 0.0
-    return k * s + np.median(y - k * s)
+        cut = [len(q) - 1]
+        while cut[-1]:
+            cut.append(back[cut[-1]])
+        cut = [int(q[c]) for c in cut[::-1]]
+    mid = lambda a, b: float(np.median(d[a:b + 1]))
+    while len(cut) > 2:                                       # a step of a hand's breadth is no step
+        v = [mid(a, b) for a, b in zip(cut[:-1], cut[1:])]
+        w = np.abs(np.diff(v))
+        if w.min() >= STAIR:
+            break
+        del cut[int(w.argmin()) + 1]
+    return [[s[a], s[b], base[a:b + 1] + mid(a, b)] for a, b in zip(cut[:-1], cut[1:])]
 
 
-def level_top(s, y):
-    """The top's line: straight pieces, level where the ground nearly is, broken where one straight line does not fit over two metres and more."""
-    y = np.asarray(y, float)
-    v = straight(s, y)
-    if len(s) >= 12 and np.abs(median_filter(y - v, 9, mode="nearest")).max() > 0.3:
-        # break where that helps most
-        best = None
-        for q in range(5, len(s) - 5):
-            e = sum(np.abs(y[r] - straight(s[r], y[r])).sum() for r in (np.s_[:q + 1], np.s_[q:]))
-            if best is None or e < best[0]:
-                best = (e, q)
-        q = best[1]
-        l, r = level_top(s[:q + 1], y[:q + 1]), level_top(s[q:], y[q:])
-        # a step of a hand's breadth is no step: the two halves meet
-        d = r[0][2][0] - l[-1][2][-1]
-        if abs(d) < 0.25:
-            for piece_, at, sg in ((l[-1], -1, 1), (r[0], 0, -1)):
-                w = np.linspace(0, 1, len(piece_[2]))
-                piece_[2][:] += sg * d / 2 * (w if at else 1 - w)
-        return l + r
-    return [[s[0], s[-1], v]]
-
-
-def build(street, upper, yards=(), others=(), level=None):
+def build(street, upper, yards=(), others=(), level=None, banks=None):
     """yards: polygons that ground_yards.py looks after; others: its walls; level: like `street`, with the edge of the paving levelled, for the foot
-    of the walls. Where there is a wall is said by the ground as it is: levelled, every bank would look like one."""
+    of the walls. Where there is a wall is said by the ground as it is: levelled, every bank would look like one. banks: the height of planted ground
+    that a wall holds between two streets, NaN elsewhere (ground_banks.shelf)."""
     h = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     soft = gaussian_filter(np.array(h, np.float32), 0.7) - CURB_H
     bg, bx, bz = building_grid()
+    if banks is not None:
+        held = np.isfinite(banks)
+        soft, upper = np.where(held, banks, soft), np.where(held, banks, upper)
 
     def built(p):
         i, k = ((p[..., 0] - bx) * 2).astype(int), ((p[..., 1] - bz) * 2).astype(int)
@@ -189,6 +213,13 @@ def build(street, upper, yards=(), others=(), level=None):
         around = bil(soft, p[:, None] + n[:, None] * np.arange(-0.5, 2.6, 0.5)[None, :, None]) + CURB_H
         low, high = around.min(1) - 0.1, around.max(1) + 0.1
         back = np.clip(back, low, high)
+        if banks is not None:
+            f = p + n * 0.6
+            f = banks[np.clip(np.rint(f[:, 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(f[:, 0] - X0).astype(int), 0, NX - 1)] + CURB_H
+            f = np.where(np.isfinite(f) | (len(f) < 9), f, median_nan(f))
+            held_ = np.isfinite(f)
+            back, slope, room = np.where(held_, f, back), np.where(held_, 0.0, slope), np.where(held_, np.maximum(room, 1.0), room)
+            low, high = np.where(held_, f - 0.02, low), np.where(held_, f + 0.02, high)
         open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - base) < 9)
         if front is not None:
             open_[front.query(shapely.points(p + n * 0.15), predicate="intersects")[0]] = False
@@ -246,7 +277,7 @@ def build(street, upper, yards=(), others=(), level=None):
             rnd = np.random.default_rng(int(abs(r["p"][i] @ [73, 179]) * 100) % (1 << 31))
             made = look(who[i] if who[i] >= 0 else abs(r["p"][i] @ [73, 179]), "wild" if r["wild"] else "lot")
             sizes = shape(rnd, made)                           # one owner, one wall: only the level changes along it
-            pieces = level_top(s, r["back"][sl])
+            pieces = level_top(s, r["back"][sl], r["foot"][sl], r["wild"] or who[i] < 0)
             for s0, s1, v in pieces:
                 k = np.nonzero((s >= s0 - 1e-6) & (s <= s1 + 1e-6))[0]
                 if len(k) < 2:
@@ -278,7 +309,8 @@ def piece(r, k, s, v, sizes, made):
     m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
     cap, over, thick, above, rail = sizes
     if r["up"]:
-        top = np.maximum(v + above, foot + 0.30)
+        top = v + above
+        top = top + max(0.12 - float((top - foot).min()), 0.0)      # where the sidewalk climbs up to it, it still stands out
     else:
         deep = (foot - v).max()
         top = foot + (0.10 if deep < 0.75 else rail)
@@ -292,7 +324,7 @@ def piece(r, k, s, v, sizes, made):
         if keep[q] or s_[q] - s_[lastk] >= 3.0:
             keep[q] = True
             lastk = q
-    fine = dict(fp=p, fn=n, fy=np.clip(v, r["low"][k], r["high"][k]) if "low" in r else np.asarray(v))      # for the lots' height field
+    fine = dict(fp=p, fn=n, fy=np.clip(v, r["low"][k] - 0.4, r["high"][k] + 0.4) if "low" in r else np.asarray(v))      # for the lots' height field
     return dict(p=p[keep], off=m[keep], foot=foot[keep], back=np.asarray(v)[keep], top=top[keep], s=s[keep], up=r["up"], cap=cap, over=over,
                 thick=thick, wild=r["wild"], look=made, **fine)
 
