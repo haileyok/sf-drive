@@ -480,6 +480,8 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
     items = [(text, 0, 0)] if not vertical else [(c, 0, -i * height * step) for i, c in enumerate(text)]
     for txt, du, dz in items:
         g, wd = text_shapes(txt, height, stroke=stroke)
+        if serif and height < .5:  # nobody is near enough to see the corners of so small a curve
+            g = g.simplify(height * .026)
         k = width / wd if width and not vertical else 1.0
         off = -wd / 2 if vertical else 0
         for poly in getattr(g, "geoms", [g]):

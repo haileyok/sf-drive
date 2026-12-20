@@ -11,8 +11,8 @@ SHEET=""; ROOMS=0
 for a in "$@"; do case $a in --sheet) SHEET=--sheet;; --rooms) ROOMS=1;; esac; done
 bad=()
 [ $ROOMS = 1 ] || [ ! -f "$SF/work/props/landmarks/rooms/hall.npy" ] && { $RUN "$BL" -b --factory-startup -P rooms.py || exit 1; }
-$RUN "$SF/venv/bin/python" textures.py || exit 1
-for s in transamerica california_555 salesforce fremont_181 millennium california_101 ferry_building sutro_tower; do
+for t in textures castro_sheets coit_sheets grace_sheets; do $RUN "$SF/venv/bin/python" $t.py || exit 1; done
+for s in transamerica california_555 salesforce fremont_181 millennium california_101 sutro_tower city_hall castro_theatre ferry_building coit_tower grace_cathedral st_marys_cathedral; do
     echo "== $s"
     out=$($RUN "$BL" -b --factory-startup -P $s.py -- $SHEET 2>&1); echo "$out" | grep -E "^\[kit|Error|Traceback" | tail -n 8
     echo "$out" | grep -q "Traceback" && bad+=("$s")

@@ -252,8 +252,8 @@ export class Landmarks {
   }
 
   /**
-   * Shows form `want`. Far off the shadow maps take the hull. Near a building the first two maps take its middle form (the finer one if there is no
-   * other), so that columns and cornices shade the wall behind them; the far maps keep the hull.
+   * Shows form `want`. Far off the shadow maps take the hull, near a building its middle form (the finer one if there is no other), so that columns and
+   * cornices shade the wall behind them. All four maps take the same: the flat front of the hull would darken every wall that lies behind its plane.
    */
   private show(a: Mark, want: number): void {
     const last = a.lods.length - 1, close = want < last && !!a.lods[last - 1];
@@ -262,7 +262,7 @@ export class Landmarks {
       if (this.shadows && l >= last - 1) {
         m.layerMask = want === l ? 0x0fffffff : 0;
         if (l < last) m.setEnabled(close);
-        casterLayers.set(m, l < last ? [true, true, false, false] : [!close, !close, true, true]);
+        casterLayers.set(m, Array(4).fill(l < last || !close));
       } else m.setEnabled(want === l);
     }));
   }

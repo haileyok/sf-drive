@@ -25,7 +25,7 @@ A = lambda: M.ashlar
 GL = lambda: sheet_mat("lm_stained_windows", 2.0, emissive=True, base="stained", strength=.9)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
-BRONZE = lambda: plain("lm_bronze", "#ffffff", .45, .7)
+BRONZE = lambda: plain("lm_bronze", "#ffffff", .45, .6)
 SILVER = lambda: plain("lm_letters", "#ffffff", .4, .2)
 HALL = lambda: plain("st_marys_hall_windows", "#39403f", .07, 0, "#ffc58a", .42)
 GLOBE = lambda: plain("st_marys_globe_glow", "#e6e2d6", .25, 0, "#ffe0b0", 5.0)
@@ -613,7 +613,7 @@ def heed(p):
     return WE.street(p, 14, .5) * (.8 if p["n"][2] > .5 else 1.0) * (1.6 if p["n"][2] > .5 and p["d"] < 11 else 1.0)
 
 
-WEAR = dict(N=1024, weight=heed, dirt=dict(strength=1.0, repairs=.5, blocks=(3.2, 1.55, .03), q=68))
+WEAR = dict(N=1024, weight=heed, dirt=dict(strength=.5, repairs=.35, blocks=(3.2, 1.55, .03), q=68))
 V = [(0, 6, 150, (0, 0, 36), 46), (35, 8, 110, (0, -10, 30), 56), (200, 25, 170, (0, 0, 30), 46)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((-14, -128, 1.7), (0, -20, 32), 60, 0), ((3.5, -44, 11.3), (.9, -32, 14.8), 66, 0), ((-14, -39.5, 11.3), (-8, -33, 13.6), 78, 0), ((74, -112, 1.7), (0, 0, 30), 56, 0), ((62, 4, 5), (30, 0, 18), 74, 0),

@@ -99,7 +99,7 @@ def word(B, w, txt, c, z, h, d0, d1, width):
         letters(B, w, txt, c - width / 2, z, h, d0, d1, FACE(), FACE(), width=width, back=False, stroke=.15)
 
 
-def shop(B, w, c, h, z0, z1, d, r, k, lit=.9):
+def shop(B, w, c, h, z0, z1, d, r, k, lit=.9, tint=None):
     """glass front within an opening: doors (k = 1), show windows (0)"""
     with B.paint((1, 1, 1), 0):
         pass
@@ -107,7 +107,7 @@ def shop(B, w, c, h, z0, z1, d, r, k, lit=.9):
     u0, u1 = c - h, c + h
     for i in range(n):
         a, b = u0 + 2 * h * i / n, u0 + 2 * h * (i + 1) / n
-        B.window(w, a, b, z0, z1, d, r(lit, w=min(1, (b - a) / (z1 - z0) * 1.9), top=.03, bottom=.98), TINW(), FR, (.5,) if k and i == n // 2 else (), (.72, .30) if k else (.74, .10), .06, .07, None, .05)
+        B.window(w, a, b, z0, z1, d, r(lit, w=min(1, (b - a) / (z1 - z0) * 1.9), top=.03, bottom=.98), TINW(), tint or FR, (.5,) if k and i == n // 2 else (), (.72, .30) if k else (.74, .10), .06, .07, None, .05)
     if k and B.fine:
         with B.paint(raw("#a59a84"), 0):
             m = u0 + 2 * h * (n // 2 + .5) / n

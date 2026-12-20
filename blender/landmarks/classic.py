@@ -667,6 +667,34 @@ def solid(B, w, g, d0, d1, face, side, back=False):
                 B.quad(w.P(a, za, d1), w.P(a, za, d0), w.P(b, zb, d0), w.P(b, zb, d1), side)
 
 
+def bracket(B, w, c, z0, z1, W, mat, out=1.0):
+    """scrolled bracket under a balcony, a leaf bent over its front"""
+    H = z1 - z0
+    pr = [(.06, 0), (.20, .10), (.18, .32), (.30, .55), (.70, .70), (.96, .84), (.92, 1.0)] if B.fine else [(.06, 0), (.2, .4), (.95, .85), (.92, 1)]
+    pr = [(d * out, z0 + t * H) for d, t in pr]
+    a, b = c - W / 2, c + W / 2
+    P = w.P
+    for (d0, y0), (d1, y1) in zip(pr, pr[1:]):
+        B.raw([P(a, y0, d0), P(b, y0, d0), P(b, y1, d1), P(a, y1, d1)], [[0, 1, 2, 3]], [[(a, y0), (b, y0), (b, y1), (a, y1)]], mat)
+        for u, s in ((a, 0), (b, 1)):
+            q = [P(u, y0, 0), P(u, y0, d0), P(u, y1, d1), P(u, y1, 0)]
+            B.raw(q if not s else q[::-1], [[0, 1, 2, 3]], [[(0, y0), (d0, y0), (d1, y1), (0, y1)][:: 1 if not s else -1]], mat)
+    if B.fine:
+        for s in (a, b):  # the two scrolls, seen from the side
+            e = -.03 if s == a else .03
+            for d, y, r in ((.72 * out, z0 + .84 * H, .13 * H), (.13 * out, z0 + .13 * H, .07 * H)):
+                B.cyl(w.P(s, y, d), w.P(s + e, y, d), r, r * .8, mat, 8)
+        V, n = [], 5
+        for k in range(n + 1):  # leaf
+            t = k / n
+            z = z0 + H * (.10 + .56 * t)
+            d = np.interp(z, [q[1] for q in pr], [q[0] for q in pr])
+            h = W * (.12 + .30 * math.sin(math.pi * min(1, t * .85 + .1)))
+            V += [P(c - h, z, d + .015), P(c, z, d + .07), P(c + h, z, d + .015)]
+        F = [[j * 3 + i, j * 3 + i + 1, j * 3 + i + 4, j * 3 + i + 3] for j in range(n) for i in range(2)]
+        B.raw(V, F, [[(0, 0), (.1, 0), (.1, .1), (0, .1)]] * len(F), mat)
+
+
 def corner(path, r, n=3):
     """a line with rounded corners"""
     out = [path[0]]

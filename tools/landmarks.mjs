@@ -52,22 +52,25 @@ try {
       const all = scene.meshes.filter((m) => m.name.startsWith(n + ".") && (kind === "time" ? m.isEnabled() : m.name.startsWith(n + ".mid") || m.name.startsWith(n + ".l0") && !m.layerMask)), t = { on: [], off: [] };
       const wait = [];
       let sum = 0, got = 0, open = null, since = 0;
+      let b, e;
       if (ext) {
-        engine.onBeginFrameObservable.add(() => { if (open || wait.length > 12) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); }, undefined, true);
-        engine.onEndFrameObservable.add(() => {
+        b = engine.onBeginFrameObservable.add(() => { if (open || wait.length > 12) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); }, undefined, true);
+        e = engine.onEndFrameObservable.add(() => {
           if (open) { gl.endQuery(ext.TIME_ELAPSED_EXT); wait.push([open, since]); open = null; }
           while (wait.length && gl.getQueryParameter(wait[0][0], gl.QUERY_RESULT_AVAILABLE)) { const [k, at] = wait.shift(); if (at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) { sum += gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6; got++; } gl.deleteQuery(k); }
         });
       }
       const run = async (ms) => { since++; sum = got = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return ext && got ? sum / got : (performance.now() - t0) / k; };
       await run(1500);
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 14; i++) {
         const on = i % 2 === 0;
         for (const m of all) m.setEnabled(on);
         await run(250);
         t[on ? "on" : "off"].push(await run(700));
       }
       for (const m of all) m.setEnabled(true);
+      if (open) gl.endQuery(ext.TIME_ELAPSED_EXT);
+      engine.onBeginFrameObservable.remove(b ?? null); engine.onEndFrameObservable.remove(e ?? null);
       const mean = (l) => l.reduce((x, y) => x + y) / l.length, d = t.on.map((v, i) => v - t.off[i]).sort((x, y) => x - y), mid = d.slice(2, -2);
       return { meshes: all.map((m) => m.name.replace(/_primitive\d+/, "")).filter((v, i, l) => l.indexOf(v) === i).join("+"), clock: ext ? "card" : "frame", on: mean(t.on), off: mean(t.off), difference: mean(mid), spread: Math.sqrt(mean(mid.map((v) => (v - mean(mid)) ** 2)) / mid.length) };
     }, [name, kind]);
