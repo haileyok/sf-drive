@@ -34,6 +34,7 @@ MATERIALS.update({n: MATERIALS["tail_light" if n[0] in "tb" else "head_light"] f
 
 lin = lambda h: [((int(h[i:i + 2], 16) / 255 + .055) / 1.055) ** 2.4 if int(h[i:i + 2], 16) > 10 else int(h[i:i + 2], 16) / 255 / 12.92 for i in (1, 3, 5)]
 PANES = {k: [*lin(MATERIALS[k]["color"]), MATERIALS[k]["alpha"]] for k in ("car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "lamp_tint")}
+PANES["car_glass_dark"][:3] = 0, 0, 0  # in 8 bits its #060707 would round to 0, 1, 1: a teal that shows in the sun
 
 
 def materials(parts_):
