@@ -10,6 +10,7 @@ WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, fo
                      nx, nz: towards the street; w: clear width; out: how far the steps reach out of the facade; y: door sill or garage floor;
                      foot: level at the foot of the steps; d: distance from the facade to the sidewalk, 0 when it stands at the sidewalk
 WORK/driveways.json  [[x, z, width, heading], ...] one per garage door at the street; heading as everywhere: 0 = +z, clockwise, out of the garage
+WORK/doors.json      rows of COLS: every opening as it is drawn, with the fitted steps, those behind another wing, too
 WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign, ceiling, light byte], ...]}  src/buildings/dev/shops.ts
 """
 from __future__ import annotations
@@ -54,11 +55,16 @@ def to_walk(o, far=16.0, step=0.1):
     return np.where(ok.any(1), np.where(k == 0, 0.0, w[k]), np.nan), y[r, k]
 
 
+def walled_in(o):
+    """Openings with no ground in front of them: another wing or the house next door stands there."""
+    return np.all([np.isnan(ground_y(o["x"] + o["nx"] * w, o["z"] + o["nz"] * w)) for w in (0.15, 0.4, 0.8)], 0)
+
+
 def out_of_reach(o, slope=1 / 3, bump=0.2):
-    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door."""
+    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door, or that nobody sees."""
     d, ws = to_walk(o)
     y0 = ground_y(o["x"] + o["nx"] * 0.1, o["z"] + o["nz"] * 0.1)
-    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump)))
+    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump) | walled_in(o)))
 
 
 def write_shut(o, rows, tiles):
@@ -103,6 +109,9 @@ def main(tiles=OUT / "buildings", root=REPO, work=WORK):
     o = openings("steps", tiles, root=root)
     if "--plan" not in sys.argv:
         write_steps(o, *solve_steps(o), tiles=tiles)
+        openings(None, tiles, root=root)     # doors.json as drawn, for items_place.py
+    seen = ~walled_in(o)
+    o = {c: v[seen] for c, v in o.items()}
     out, foot = level_yards(o)
     d, _ = to_walk(o)
     r = lambda v, n=2: None if not np.isfinite(v) else round(float(v), n) + 0.0  # noqa: E731
