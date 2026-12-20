@@ -249,8 +249,8 @@ def main(folder):
     c = np.ones((h, w, 3)) * .86 * (1 + .04 * cl[..., None] + .02 * N(1.2)[..., None])
     c = mix(c, lin("#9a948a"), .22 * np.clip(run - .5, 0, 2) + .06)
     ch = N(3.2) + .5 * N(1.2) + .3 * cl
-    e1, e2 = np.clip((ch - 2.5) * 5, 0, 1), np.clip((ch - 2.85) * 5, 0, 1)
-    c = mix(c, lin("#b9b4a8"), e1 * .8); c = mix(c, lin("#54382a"), e2)
+    e1, e2 = np.clip((ch - 3.1) * 5, 0, 1), np.clip((ch - 3.5) * 5, 0, 1)  # only where something has hit it
+    c = mix(c, lin("#b9b4a8"), e1 * .6); c = mix(c, lin("#6a5040"), e2 * .8)
     sc = Image.new("L", (w, h), 0)
     d = ImageDraw.Draw(sc)
     for _ in range(80):
