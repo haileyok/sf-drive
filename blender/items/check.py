@@ -18,6 +18,8 @@ A = REPO / "public/assets/items" if "--live" in sys.argv else Path(os.environ.ge
 WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 2), "itint": (np.uint8, 4), "isurf": (np.uint8, 4)}
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
              "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
+WHOLE = {"parklet", "flower_stand", "market_tent"}      # a scene each, and only a few dozen of them in the city
+OWN_ORIGIN = {"parklet", "flower_stand"}                # built to the kerb: items_sites.py knows where
 bad = []
 
 
@@ -77,8 +79,9 @@ def main():
             if c["group"] == "paint":      # flat, drawn for each form
                 need(t[0] <= 8050 and t[1] <= 2250 and t[2] <= 950 and -.001 < a[2], k, n, "has", t, "triangles")
                 continue
-            need((60 if "mount" in c or "sidewalk_flat" in c["places"] else 150) <= t[0] <= 8050, k, n, "LOD0 has", t[0], "triangles")
-            need(t[1] <= max(260, min(1700, t[0] * .36)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            big = 16500 if k in WHOLE else 8050
+            need((60 if "mount" in c or "sidewalk_flat" in c["places"] else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
+            need(t[1] <= max(260, min(1800 if k in WHOLE else 1700, t[0] * .36)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
             need(t[2] <= max(60, min(460, t[0] * .15)) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need(-.2 < a[2] <= .03, k, n, f"is {a[2]:.3f} m away from its wall")
@@ -86,7 +89,7 @@ def main():
             need(-.04 < a[1] < .005, k, n, f"stands at y = {a[1]:.3f}")
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
-            need(abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
+            need(k in OWN_ORIGIN or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
         need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
         need(c["places"] and set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")

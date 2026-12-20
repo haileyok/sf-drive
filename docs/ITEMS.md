@@ -116,6 +116,19 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   on the ground, and what would hang over a step or an edge isn't placed.
 - What stands before a shop follows what the shop sells (`WORK/shops.json`, `FIRST`, `TABLES` and `OWN` in items_place.py).
 
+- What the ground is under a point says `pipeline/items_ground.py`: `name(p)` is one of paved, road, sidewalk, median, park, soil, water, path, house (no ground there), asphalt (car parks,
+  alleys, service ways), lawn, bed (a front yard's soil). `GREEN` kinds stand only on soil or lawn, `HARD` kinds never do; `python items_ground.py <folder>` counts what stands where.
+- Shop fronts: a look can say something that isn't true of every shop. `fits` in the recipe (`fits={look: (shop kinds, ..., True)}`) goes into the catalogue as `{"for": [kinds], "own": 1}`; a look that isn't
+  named suits every shop, `own` ones bear an invented name and hang only where the shop has no sign board. `fitting()` in items_place.py and `suits()` in fixtures.ts read it.
+- Paint (`recipes_paint.py`, drawn by `paint.py` as flat shapes, so it needs no texture): tags, throw-ups, pieces, stencils, painted-over patches, murals. Origin = middle of the work on the wall,
+  `box` in the catalogue = its outline per look. `GRIT` in items_fixtures.py says how much of it a neighbourhood has (0 to 3; Clarion Alley 3), `painter()` in fixtures.ts puts it on walls that can be
+  seen from a street, an alley or a lot, no work twice within 45 m (murals 160 m). Everything lettered is invented. Such recipes are `plain=True`: they return the finished arrays for each form.
+- Parklets: `parklets()` in items_sites.py puts them in free stretches of the parking lane before cafes, restaurants and bars. The deck is .33 m above the lowest point of the mesh and lies flush with the
+  walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
+
+For trials: `ITEMS_OUT` = another library with its catalogue (build, check, bundle, items_place, items_fixtures, look), `FIXTURES` = another fixtures.json, `ITEMS_PLACED` = the placement whose
+neighbourhoods decide which coarse forms share a pack (bundle).
+
 ### Files the game reads
 `lib/<kind>.v<n>.l0.sfm` is the fine form of one look. The coarse and far forms come in packs (`blender/items/bundle.py`, run by `publish.sh`): `far.l2.sfm` holds the far forms of all kinds,
 `near_0` to `near_5.l1.sfm` the coarse forms of kinds that are placed near each other; the catalogue names the pack (`near`). Coarse forms of rare kinds are files of their own. A visit

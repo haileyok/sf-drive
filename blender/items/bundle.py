@@ -43,7 +43,7 @@ def write(name, files):
 def met(kinds):
     """For 1500 places in the streets: which kinds are within the reach of the coarse forms."""
     cells, ix = collections.defaultdict(set), {k: i for i, k in enumerate(kinds)}
-    for f in sorted((REPO / "public/data/items").glob("*_*.json")):
+    for f in sorted(Path(os.environ.get("ITEMS_PLACED") or REPO / "public/data/items").glob("*_*.json")):
         i, j = map(int, f.stem.split("_"))
         d = json.loads(f.read_text())
         for r in d["rows"]:
@@ -85,7 +85,7 @@ if __name__ == "__main__":
         sys.exit()
     for n, l in packs.items():
         write(f"{n}.l1", [f"{k}.l1" for k in l])
-    print("far", write("far.l2", [f"{k}.l2" for k in kinds]))
+    print("far", write("far.l2", [f"{k}.l2" for k in kinds if p[kinds.index(k)] > 0]))
     for f in (OUT / "lib").glob("near_*.l1.sfm"):
         if f.name.split(".")[0] not in packs:
             f.unlink()
