@@ -6,12 +6,14 @@ const b = await chromium.launch({ channel: "chromium", headless: true, args: ["-
 const p = await b.newPage({ viewport: { width: +(process.env.WIDE ?? 1920), height: +(process.env.HIGH ?? 1080) } });
 p.on("pageerror", (e) => console.log("[pageerror]", String(e.stack ?? e.message).slice(0, 400)));
 p.on("console", (m) => { if (m.type() === "error" && !/404/.test(m.text())) console.log("[error]", m.text().slice(0, 300)); });
+// every program with its settings; one made after the start is compared with the nearest one that was there before
+await p.addInitScript(() => { const P = WebGL2RenderingContext.prototype, link = P.linkProgram; window.__p = []; P.linkProgram = function (q) { const s = this.getAttachedShaders(q).map((x) => this.getShaderSource(x) ?? ""); window.__p.push([Math.round(performance.now()), /SHADER_NAME ([^\n]*)/.exec(s[1] ?? "")?.[1] ?? "", [...new Set([...s.join("\n").matchAll(/^#define ([A-Za-z_0-9]+(?: [^\n]*)?)$/gm)].map((m) => m[1].replace(/ 1?$/, "").trim()))], s.join("").length]); return link.call(this, q); }; });
 const t0 = Date.now(); await p.goto(url, { waitUntil: "commit" });
 await p.waitForTimeout(4000); await p.waitForFunction(() => window.__ready === true, null, { timeout: 280000 });
 console.log("WebAssembly", await p.evaluate(() => typeof WebAssembly), "ready after", ((Date.now() - t0) / 1000).toFixed(1), "s"); await p.waitForTimeout(3000);
 await p.screenshot({ path: out });
 console.log("census", JSON.stringify(await p.evaluate(() => { const S = window.__game.scene ?? window.__game.engine.scenes[0], by = {}; let on = 0; const A = new Set(S.getActiveMeshes().data.slice(0, S.getActiveMeshes().length)); const key = (m) => m.name.replace(/[-_ .]?[0-9][^ ]*/g, "").slice(0, 18); for (const m of S.meshes) { if (m.isEnabled()) on++; const e = (by[key(m)] ??= [0, 0, 0]); e[0]++; if (m.isEnabled()) e[1]++; if (A.has(m)) e[2]++; } return { meshes: S.meshes.length, on, active: A.size, lights: S.lights.length, top: Object.entries(by).sort((a, b) => b[1][1] - a[1][1]).slice(0, 40).map(([k, v]) => k + " " + v.join("/")).join("; ") }; })));
-await p.evaluate(() => { const E = window.__game.engine, gl = E._gl, link = gl.linkProgram.bind(gl); window.__p = []; gl.linkProgram = (q) => { const s = gl.getAttachedShaders(q).map((x) => gl.getShaderSource(x) ?? ""); window.__p.push([Math.round(performance.now()), (s[1] ?? "").match(/SHADER_NAME[^\n]*/)?.[0] ?? "", [...(s[0] + s[1]).matchAll(/^#define ([A-Z_0-9a-z]+)( 1)?$/gm)].map((m) => m[1]).filter((v, i, a) => a.indexOf(v) === i).join(" ").slice(0, 900)]); return link(q); }; });
+const before = await p.evaluate(() => window.__p.length);
 await p.evaluate(() => { const S = window.__game.scene, t = S.textures.find((x) => x.name === "streetMirror"); window.__m = {}; if (!t) return; const f = t.getCustomRenderList; t.getCustomRenderList = (l, a, n) => { const o = f(l, a, n); const by = {}; for (const m of o) { const k = m.name.replace(/[-_ .]?[0-9][^ ]*/g, "").slice(0, 18); by[k] = (by[k] ?? 0) + 1; } window.__m[l] = o.length + ": " + Object.entries(by).sort((x, y) => y[1] - x[1]).map((e) => e.join(" ")).join(", "); return o; }; });
 const c = await p.context().newCDPSession(p); await c.send("Profiler.enable"); await c.send("Profiler.setSamplingInterval", { interval: 500 });
 for (const [name, keys, secs] of [["standing", [], 6], ["moving", ["KeyW"], 8], ["racing", ["ShiftLeft", "KeyW"], 6]]) {
@@ -27,6 +29,10 @@ for (const [name, keys, secs] of [["standing", [], 6], ["moving", ["KeyW"], 8], 
   const list = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, t]) => `  ${(t / N).toFixed(2)} ${k}`).join("\n");
   console.log(`=== ${name}: ${N} frames, own work median ${w[N >> 1].toFixed(1)} 95% ${w[Math.floor(N * 0.95)].toFixed(1)} most ${w[N - 1].toFixed(1)} ms\nself, ms per frame\n${list(F, 40)}\ntotal\n${list(T, 70)}`);
 }
-console.log("mirror, meshes per face", JSON.stringify(await p.evaluate(() => window.__m), null, 1)); const P = await p.evaluate(() => window.__p); console.log(`=== ${P.length} programs made after the start`); for (const q of P) console.log(q.join(" | "));
+console.log("mirror, meshes per face", JSON.stringify(await p.evaluate(() => window.__m), null, 1)); const all = await p.evaluate(() => window.__p), P = all.slice(before); console.log(`=== ${P.length} programs made after the start`);
+for (const [ms, name, d, n] of P) {
+  const near = all.slice(0, before).filter((q) => q[1] === name).map((q) => ({ q, less: q[2].filter((x) => !d.includes(x)), more: d.filter((x) => !q[2].includes(x)) })).sort((a, b) => a.less.length + a.more.length - b.less.length - b.more.length)[0];
+  console.log(ms, name, near ? `| more: ${near.more.join(", ")} | less: ${near.less.join(", ")} | letters ${n} and ${near.q[3]}` : `| none like it before: ${d.join(" ").slice(0, 900)}`);
+}
 await p.waitForTimeout(3000); await p.screenshot({ path: out.replace(".png", "_after.png") });
 await b.close();
