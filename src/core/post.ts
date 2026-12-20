@@ -43,6 +43,8 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
+  /** How much wider than in the evening the eye opens in the shade at noon. */
+  wide = 5;
   readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
   readonly fog: Fog;
   readonly movers: Movers;
@@ -280,7 +282,7 @@ export class Post {
     this.pass(fx.expose, now, (e) => {
       e._bindTexture("cells", this.cells.texture);
       e._bindTexture("last", last.texture);
-      e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + 2.3 * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
+      e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + this.wide * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
       e.setFloat("cool", 0.6 * (1 - this.env.night));
       e.setFloat("ease", this.jump ? 1 : this.ease);
     });
