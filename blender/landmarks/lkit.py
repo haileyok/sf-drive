@@ -471,9 +471,12 @@ def red_light(B, x, y, z, r=.15, pole=1.6):
     B.sphere((x, y, z + pole + r * .6), r, plain("aviation_glow", "#a01010", .3, 0, "#ff1808", 6.0), 8, 5)
 
 
-def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=True, stroke=.18, vertical=False, step=1.25):
+def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=True, stroke=.18, vertical=False, step=1.25, serif=False):
     """raised letters on the wall w, from depth d0 to d1; width squeezes or stretches the line; vertical = one letter below the other"""
-    from glyphs import text_shapes
+    if serif:
+        from serif import text_shapes  # roman capitals
+    else:
+        from glyphs import text_shapes
     items = [(text, 0, 0)] if not vertical else [(c, 0, -i * height * step) for i, c in enumerate(text)]
     for txt, du, dz in items:
         g, wd = text_shapes(txt, height, stroke=stroke)
@@ -647,6 +650,8 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
                 if i.is_linked:
                     nt.links.new(i.links[0].from_socket, e.inputs["Color"])
                     e.inputs["Strength"].default_value = (MATS.get(m.name.split(".")[0], {}).get("strength") or 1) * lamp
+                    if "flood" in m:  # floodlight has its full strength at night, windows .3 of theirs
+                        e.inputs["Strength"].default_value = b.inputs["Emission Strength"].default_value / .3 / 2
                 else:
                     e.inputs["Color"].default_value = i.default_value
                     e.inputs["Strength"].default_value = b.inputs["Emission Strength"].default_value * lamp
@@ -766,7 +771,14 @@ def write_glb(path, objs):
         c = np.empty(nl * 4, np.float32)
         me.color_attributes["Col"].data.foreach_get("color", c)
         c = (np.clip(c.reshape(-1, 4), 0, 1) * 255 + .5).astype(np.uint8)
-        c[:, 3] = 255
+        wear = me.uv_layers.get("wear")
+        if wear is None:
+            c[:, 3] = 255
+        else:
+            u2 = np.empty(nl * 2, np.float32)
+            wear.data.foreach_get("uv", u2)
+            u2 = u2.reshape(-1, 2)
+            u2 = np.round(np.stack([u2[:, 0], 1 - u2[:, 1]], 1).clip(0, 1) * 65535).astype(np.uint16)
         pos = np.round(np.stack([pos[:, 0], pos[:, 2], -pos[:, 1]], 1) * 1024) / 1024
         ni = np.round(np.stack([nr[:, 0], nr[:, 2], -nr[:, 1], nr[:, 0] * 0], 1) * 127).astype(np.int8)
         uv = np.round(np.stack([uv[:, 0], 1 - uv[:, 1]], 1) * 4096) / 4096
@@ -783,7 +795,7 @@ def write_glb(path, objs):
             if not len(t):
                 continue
             rec = np.concatenate([pos[t.ravel()].astype(np.float32).view(np.uint8).reshape(-1, 12), ni[t.ravel()].view(np.uint8).reshape(-1, 4),
-                                  uv[t.ravel()].astype(np.float32).view(np.uint8).reshape(-1, 8), c[t.ravel()]], 1)
+                                  uv[t.ravel()].astype(np.float32).view(np.uint8).reshape(-1, 8), c[t.ravel()]] + ([u2[t.ravel()].view(np.uint8).reshape(-1, 4)] if wear else []), 1)
             vo = np.ascontiguousarray(rec).view(np.dtype((np.void, rec.shape[1]))).ravel()
             _, first, inv = np.unique(vo, return_index=True, return_inverse=True)
             order = np.argsort(first)  # keep the order of first use
@@ -797,6 +809,8 @@ def write_glb(path, objs):
                  "NORMAL": acc(view(ni[src].tobytes(), 34962, 4), 5120, n, "VEC3", normalized=True),
                  "TEXCOORD_0": acc(view(uv[src].astype(np.float32).tobytes(), 34962), 5126, n, "VEC2"),
                  "COLOR_0": acc(view(c[src].tobytes(), 34962), 5121, n, "VEC4", normalized=True)}
+            if wear:
+                a["TEXCOORD_1"] = acc(view(np.ascontiguousarray(u2[src]).tobytes(), 34962), 5123, n, "VEC2", normalized=True)
             w = np.uint16 if n < 65535 else np.uint32
             i = acc(view(idx.astype(w).tobytes(), 34963), 5123 if w == np.uint16 else 5125, len(idx), "SCALAR")
             prims.append({"attributes": a, "indices": i, "material": material(me.materials[k].name)})
@@ -876,19 +890,26 @@ def pictures(ob, out, views, size=(700, 700), cols=3, night=(), samples=48, sun=
 
 # ------------------------------------------------------------------ the usual end of a script
 
-def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350, touch=None, mid=0):
+def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, reach=6.0, ao=5.0, ao_k=.55, notes="", footprint=None, size=(700, 700), cols=3, extra=None, far_keep_uv=False, bake=True, to=350, touch=None, mid=0, wear=None):
     """build(B) fills LOD0, far(B) LOD1 (material FAR, and slot materials that are kept). Flags: --sheet [indices], --no-bake
     touch(l0) may change the finished near form.  bake=False: LOD1 has no textures of its own, only slot materials. to: distance where LOD1 takes over
     Three files: <name>.glb is the hull alone, which is there before the first picture; <name>_near.glb and, with `mid`, <name>_mid.glb are fetched as the
-    camera comes near. mid: distance up to which the near form shows; build() then runs a second time with B.fine = False for the form between `mid` and `to`"""
+    camera comes near. wear: dirt and floodlight in sheets of their own, dict(N, weight, dirt, floods), see weather.py. mid: distance up to which the near form shows; build() then runs a second time with B.fine = False for the form between `mid` and `to`"""
     name = site.name
     B = LM(f"{name}.l0")
     build(B)
     l0 = B.finish()
     log(f"{l0.name}: {tris(l0)} tris")
-    if ao:
+    P = light = None
+    if wear:
+        import weather as WE
+        P = WE.Patches(l0, wear.get("N", 1024), weight=wear.get("weight"))
+        light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
+        WE.dress(l0, name, light)
+        extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", lux=round(light["lux"], 1), color=light["color"]) if light else {}))}
+    elif ao:
         vertex_ao(l0, ao, ao_k)
-    if touch:
+    if touch and not wear:
         touch(l0)
     only = flag("sheet")
     vs = list(views or [])
@@ -911,9 +932,11 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             build(M_)
             lm = M_.finish()
             log(f"{lm.name}: {tris(lm)} tris")
-            if ao:
+            if wear:
+                WE.weather(lm, P, name, False, wear.get("dirt", {}), wear.get("floods"), light)
+            elif ao:
                 vertex_ao(lm, ao, ao_k)
-            if touch:
+            if touch and not wear:
                 touch(lm)
             forms.append(("mid", lm, to))
         write_glb(f, [l1])

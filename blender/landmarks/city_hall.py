@@ -15,7 +15,8 @@ ST, ST2, ST3 = col("#b7b3a8"), col("#aeaaa0"), col("#a29e95")  # granite, a litt
 LEAD, TEAL, DK = col("#62625f"), raw("#2b4b57"), raw("#4a4a45")
 A = lambda: M.ashlar
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
-RM = Rooms(5, .38)
+RM = Rooms(5, .38, .62)
+DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 
 # plan of a quarter, (x, forward), from the middle of the front to the middle of the side
 GW = [(14.35, 42.75), (48.0, 42.75), (48.0, 43.65), (57.95, 43.65), (57.95, 42.75), (59.55, 42.75), (59.55, 41.75)] + arcpts(61.85, 41.75, 2.3, 180, 270, 5)[1:] + [(63.1, 39.45), (63.1, 22.5), (61.5, 22.5), (61.5, 0)]
@@ -394,7 +395,7 @@ def middle(B, front):
     B.band([(11.6, -46.85), (11.6, -43.65), (14.35, -43.65), (14.35, -42.7)], STR, A(), closed=False)
     # frieze with shields, consoles, slab of the balcony
     B.tint = ST
-    w.rect(0, w.L, zt, 10.35, A())
+    w.rect(0, w.L, zt - (0 if front else .06), 10.35, A())  # over the last joint of the back, which nothing closes
     for c in xs:
         B.tint = col("#b3afa5")
         B.carve(w, "shield", c, (9.02 if front else 8.75), 4.3, .03, .9, height=1.36)
@@ -575,6 +576,8 @@ def door(B, w, c, W, z0, zs, arched, title):
     zo = zb + .42                             # top of the inner frame, where the crest stands
     glass = rooms_mat()
     lob = lambda a, b, y0, y1, s=1.0: RM(lit=1, col=None, top=y0, bottom=y1, w=s)
+    with B.paint(raw("#171512"), 0):  # nothing of the sky through the joints of the frame
+        w.rect(c - h - .2, c + h + .2, z0 - .1, top + .2, DARK(), d - .3)
     # panes: sides, sign field, doors, lunette
     ow = dw + .34
     for q in (-1, 1):
@@ -677,7 +680,7 @@ def door(B, w, c, W, z0, zs, arched, title):
                     f = lambda r, a: w.P(c - r * math.cos(a), zs + r * math.sin(a), d + .085)
                     B.quad(f(r0 + .012, a0), f(r0 - .018, a0), f(r0 - .018, a1), f(r0 + .012, a1), G)
         if title and B.fine:
-            letters(B, w, "CITY HALL", c - .56, dt + .24, .20, d - .02, d - .005, plain("lm_letters", "#ffffff", .4, .2), plain("lm_letters", "#ffffff", .4, .2), width=1.12, back=False, stroke=.13)
+            letters(B, w, "CITY HALL", c - .60, dt + .235, .205, d - .02, d - .005, plain("lm_letters", "#ffffff", .4, .2), plain("lm_letters", "#ffffff", .4, .2), width=1.20, back=False, serif=True)
 
 
 def console(B, w, c, z0, z1, W):
@@ -1061,8 +1064,8 @@ def seam(B, pts, w, h, mat, taper=0.0):
             l2 = L + (p - pts[j - 1]).length
             for i in range(3):
                 a, b = (j - 1) * 4 + i, j * 4 + i
-                F.append([a, b, b + 1, a + 1])
-                U.append([(i * .1, L), (i * .1, l2), (i * .1 + .1, l2), (i * .1 + .1, L)])
+                F.append([a, a + 1, b + 1, b])
+                U.append([(i * .1, L), (i * .1 + .1, L), (i * .1 + .1, l2), (i * .1, l2)])
             L = l2
     B.raw(V, F, U, mat)
 
@@ -1198,8 +1201,40 @@ def far(B):
 V = [(25, 3, 120, (0, 0, 32), 52), (0, 1, 75, (0, -40, 26), 62), (8, -3, 9, (1.5, -47, 5.4), 72), (-28, 4, 26, (-30, -42, 12), 62),
      (12, 6, 95, (0, 0, 66), 26), (205, 2, 100, (0, 0, 30), 55), (4, 1, 42, (0, -46, 13), 58), (25, 3, 120, (0, 0, 32), 52), (0, -4, 5.0, (0, -47.5, 5.3), 78)]
 #   eye (x, y, above the ground), target, fov, night
+def night():
+    """white floodlights before the four fronts, lamps behind the columns, two rings of them on the roofs for drum and dome, one for the lantern"""
+    L, W = [], "#fff3e4"
+    for s in (-1, 1):
+        for i in range(9):
+            x = -56 + 14 * i
+            L.append(dict(at=(x, s * 61, 3.2), to=(x, s * 43, 17), cd=34000, cone=104, blend=1.0, size=.3, color=W))
+        for i in range(6):
+            y = -35 + 14 * i
+            L.append(dict(at=(s * 80, y, 3.2), to=(s * 62, y, 17), cd=34000, cone=104, blend=1.0, size=.3, color=W))
+        for q in (-1, 0, 1):  # on the balcony, behind the giant columns
+            L.append(dict(at=(q * 5.5, s * 45.0, 11.4), to=(q * 5.5, s * 44.4, 20), area=(2.4, .3), lm=5200, color="#ffe6c4"))
+        L.append(dict(at=(0, s * 72, 5), to=(0, s * 46, 27), cd=60000, cone=70, blend=1.0, size=.3, color=W))
+    for i in range(12):
+        a = math.radians(30 * i + 15)
+        p = lambda r, z: (r * math.sin(a), -r * math.cos(a), z)
+        L.append(dict(at=p(29, 34.5), to=p(14, 50), cd=52000, cone=84, blend=1.0, size=.3, color=W))
+        L.append(dict(at=p(17.0, 51.9), to=p(9.6, 65), cd=17000, cone=96, blend=1.0, size=.2, color=W))
+        if i % 2:
+            L.append(dict(at=p(5.3, 71.4), to=p(2.0, 78), cd=3600, cone=96, blend=1.0, size=.15, color=W))
+    return dict(lamps=L)
+
+
+def heed(p):
+    """weight on the sheet: the two temple fronts and the ground floor first"""
+    import weather as WE
+    k = WE.street(p, 12, .46)
+    return k * (1.0 if abs(p["n"][1]) > .7 else .7)
+
+
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.75, repairs=.8, blocks=(1.65, .722, .035, 5.45), q=62))
 EYES = [((6, -68, 1.7), (0, -46, 13), 74, 0), ((3.5, -51.5, 1.7), (0, -47.8, 5.9), 74, 0), ((40, -110, 1.7), (0, -10, 34), 62, 0), ((30, -56, 1.7), (24, -42, 9), 74, 0),
-        ((8, 66, 1.7), (0, 46, 13), 74, 0), ((95, -62, 1.7), (55, -20, 14), 70, 0), ((9.0, -58.5, 1.7), (10.6, -53, 6.5), 66, 0), ((2, -90, 60), (0, 0, 66), 40, 0), ((6, -68, 1.7), (0, -46, 13), 74, 1)]
+        ((8, 66, 1.7), (0, 46, 13), 74, 0), ((95, -62, 1.7), (55, -20, 14), 70, 0), ((9.0, -58.5, 1.7), (10.6, -53, 6.5), 66, 0), ((2, -90, 60), (0, 0, 66), 40, 0), ((6, -68, 1.7), (0, -46, 13), 74, 1),
+        ((8, 66, 1.7), (3, 46.8, 9.4), 22, 0), ((20, -150, 1.7), (0, 0, 30), 60, 1)]
 if __name__ == "__main__":
     reset()
     lkit.LM = CM  # publish() builds with the richer builder
@@ -1223,8 +1258,8 @@ if __name__ == "__main__":
                 o = p + Vector((0, .001, 0))
         sys.exit()
     if flag("look"):
-        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"))
+        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"), wear=dict(**WEAR, floods=dict(night(), size=1024)))
         k = flag("look")
         look(ob, "city_hall", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=95, to=420, touch=lambda o: grime(o, "city_hall"))
+    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=95, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))

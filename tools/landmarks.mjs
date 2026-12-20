@@ -3,13 +3,14 @@
 //   node tools/landmarks.mjs --url http://127.0.0.1:5331/ --out <folder> [--extra "&noubo"] [--shots "name:query;..."]
 //     [--same "name:query"]        the same view once with the near and once with the middle form, and how far the two pictures are apart
 //     [--drive "name,name"]        drives toward each of them from 1100 m at 25 m/s: a frame in which none of its forms shows, and what a frame costs when a form arrives
-//     [--shade "name:query"]       what the middle form costs in the shadow maps: frame time with and without it, in turns
+//     [--shade "name:query"]       what the middle form costs in the shadow maps: time on the card (or per frame, without a timer) with and without it, in turns
+//     [--time "name:query;..."]    the same for the whole building: all its forms shown and hidden
 import { mkdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 
 const S = (d = "") => ({ type: "string", default: d });
-const { values: a } = parseArgs({ options: { url: S("http://127.0.0.1:5173/"), out: S("."), extra: S(), shots: S(), same: S(), drive: S(), shade: S(), size: S("1600x900") } });
+const { values: a } = parseArgs({ options: { url: S("http://127.0.0.1:5173/"), out: S("."), extra: S(), shots: S(), same: S(), drive: S(), shade: S(), time: S(), size: S("1600x900") } });
 if (!process.env.GPU_JOB) { console.error("run this through tools/gpu.sh: one GPU job at a time"); process.exit(2); }
 const [width, height] = a.size.split("x").map(Number);
 mkdirSync(a.out, { recursive: true });
@@ -22,7 +23,7 @@ try {
   page.on("console", (m) => { const t = m.text().slice(0, 500); if (["error", "warning"].includes(m.type()) && page.url() !== "about:blank" && !t.includes("ReadPixels") && !said.has(t)) { said.add(t); if (m.type() === "error") bad++; console.log(`[${m.type()}]`, t); } });
   page.on("pageerror", (e) => { bad++; console.log("[pageerror]", e.stack ?? e.message); });
   await page.evaluate(async () => { document.createElement("canvas").getContext("webgl2")?.clear(16384); for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r)); });
-  const shots = a.shots ? a.shots.split(";").map(split) : [], first = shots[0] ?? (a.same && split(a.same)) ?? (a.shade && split(a.shade)) ?? null;
+  const shots = a.shots ? a.shots.split(";").map(split) : [], first = shots[0] ?? (a.same && split(a.same)) ?? (a.shade && split(a.shade)) ?? (a.time && split(a.time)) ?? null;
   let open = false;
   const go = async (q) => {
     if (open) await page.evaluate((s) => window.__goto(s), q);
@@ -44,24 +45,33 @@ try {
     console.log("forms:", await forms(name));
     await snap(`${name}_middle`);
   }
-  if (a.shade) {
-    const [name, q] = split(a.shade);
+  for (const [kind, list] of [["shade", a.shade], ["time", a.time]]) for (const [name, q] of list ? list.split(";").map(split) : []) {
     await go(q);
-    const r = await page.evaluate(async (n) => {
-      const mid = __game.scene.meshes.filter((m) => m.name.startsWith(n + ".mid") || m.name.startsWith(n + ".l0") && !m.layerMask), t = { on: [], off: [] };
-      const run = async (ms) => { let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return (performance.now() - t0) / k; };
-      await run(1500);
-      for (let i = 0; i < 24; i++) {
-        const on = i % 2 === 0;
-        for (const m of mid) m.setEnabled(on);
-        await run(250);
-        t[on ? "on" : "off"].push(await run(900));
+    const r = await page.evaluate(async ([n, kind]) => {
+      const { scene } = __game, engine = scene.getEngine(), gl = engine._gl, ext = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+      const all = scene.meshes.filter((m) => m.name.startsWith(n + ".") && (kind === "time" ? m.isEnabled() : m.name.startsWith(n + ".mid") || m.name.startsWith(n + ".l0") && !m.layerMask)), t = { on: [], off: [] };
+      const wait = [];
+      let sum = 0, got = 0, open = null, since = 0;
+      if (ext) {
+        engine.onBeginFrameObservable.add(() => { if (open || wait.length > 12) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); }, undefined, true);
+        engine.onEndFrameObservable.add(() => {
+          if (open) { gl.endQuery(ext.TIME_ELAPSED_EXT); wait.push([open, since]); open = null; }
+          while (wait.length && gl.getQueryParameter(wait[0][0], gl.QUERY_RESULT_AVAILABLE)) { const [k, at] = wait.shift(); if (at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) { sum += gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6; got++; } gl.deleteQuery(k); }
+        });
       }
-      for (const m of mid) m.setEnabled(true);
-      const mean = (l) => l.reduce((x, y) => x + y) / l.length, d = t.on.map((v, i) => v - t.off[i]);
-      return { meshes: mid.length, on: mean(t.on), off: mean(t.off), difference: mean(d), spread: Math.sqrt(mean(d.map((v) => (v - mean(d)) ** 2)) / d.length) };
-    }, name);
-    console.log(`shadow of ${name}'s middle form: ${JSON.stringify(r, (_, v) => (typeof v === "number" ? +v.toFixed(3) : v))} ms per frame`);
+      const run = async (ms) => { since++; sum = got = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return ext && got ? sum / got : (performance.now() - t0) / k; };
+      await run(1500);
+      for (let i = 0; i < 20; i++) {
+        const on = i % 2 === 0;
+        for (const m of all) m.setEnabled(on);
+        await run(250);
+        t[on ? "on" : "off"].push(await run(700));
+      }
+      for (const m of all) m.setEnabled(true);
+      const mean = (l) => l.reduce((x, y) => x + y) / l.length, d = t.on.map((v, i) => v - t.off[i]).sort((x, y) => x - y), mid = d.slice(2, -2);
+      return { meshes: all.map((m) => m.name.replace(/_primitive\d+/, "")).filter((v, i, l) => l.indexOf(v) === i).join("+"), clock: ext ? "card" : "frame", on: mean(t.on), off: mean(t.off), difference: mean(mid), spread: Math.sqrt(mean(mid.map((v) => (v - mean(mid)) ** 2)) / mid.length) };
+    }, [name, kind]);
+    console.log(`${kind === "time" ? "all of " + name : `shadow of ${name}'s middle form`}: ${JSON.stringify(r, (_, v) => (typeof v === "number" ? +v.toFixed(3) : v))} ms per frame`);
   }
   for (const name of a.drive ? a.drive.split(",") : []) {
     const all = (await (await fetch(`${a.url}assets/landmarks/manifest.json`)).json()).kinds, m = all[name], start = Math.max(...m.forms.map((f) => f.to)) + 350;

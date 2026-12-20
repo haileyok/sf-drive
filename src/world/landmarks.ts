@@ -1,18 +1,22 @@
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
-import type { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { texture } from "../core/net";
 import { casterLayers } from "../core/shadowCull";
 import { loadManifest, loadProps, type Manifest, type ManifestEntry, type SharedMaterial } from "../props-dev/loader";
+import { Wear } from "./landmarkWear";
 
 /** A form in a file of its own, and up to which distance it shows. */
 type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
 /** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `glb` holds the hull alone; `forms`: finest first. */
-interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Dial[] }
+interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Dial[]; wear?: Worn }
+/** Dirt, and what the building's floodlights and lamps throw on it at night: `lux` where `light` is white (blender/landmarks/weather.py). */
+interface Worn { dirt: string; light?: string; lux?: number; color?: string }
 /** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
 type Dial = [number, number, number, number, number];
 /** `glow`: what a material gives off after dark, a map or "#rrggbb"; `later`: larger maps of a hull, for when the building is near enough to need them */
@@ -41,12 +45,15 @@ export class Landmarks {
   private readonly all: Mark[] = [];
   /** what gives off light after dark, with its full strength */
   private readonly lit = new Map<PBRMaterial, number>();
+  private readonly maps = new Map<string, Texture>();
   private night = -1;
   private asked = false;
   private hulls = false;
   /** update() has looked for what is near since the hulls came */
   private looked = false;
+  /** the materials of each building, by its name and the slot: they differ in their dirt and light */
   private readonly one = new Map<string, PBRMaterial>();
+  private pixel: { clean: Texture; white: Texture } | null = null;
   private sheets: Sheets = {};
   private base = "";
 
@@ -78,42 +85,82 @@ export class Landmarks {
     return (await loadProps(this.scene, this.base, { kinds, materials: this.sheets }, [name])).get(name)?.lods ?? [];
   }
 
-  /** Puts meshes where the building stands and gives them the sheets all buildings share. */
-  private put(at: Entry, meshes: Mesh[]): void {
-    /** Thrown away only when no mesh wears them any more: Babylon takes a disposed material off all of its meshes. */
-    const twice = new Set<PBRMaterial>();
+  /** Puts meshes where the building stands. */
+  private put(name: string, at: Entry, meshes: Mesh[]): void {
     for (const m of meshes) {
       m.position.set(at.x, at.base_y, at.z);
       m.rotation.y = at.heading;
       m.freezeWorldMatrix();
       m.receiveShadows = true;
       m.isPickable = false;
-      const mat = m.material as PBRMaterial, slot = mat.name.replace(/\.\d+$/, "");
-      // the sheets with these names are the same in every file
-      if (/^lm_|^aviation_glow$|_lamp_glow$/.test(slot)) {
-        const have = this.one.get(slot);
-        if (have && have !== mat) { m.material = have; twice.add(mat); } else this.one.set(slot, mat);
+      m.hasVertexAlpha = false; // alpha is light here (landmarkWear.ts)
+      if (!m.isVerticesDataPresent("uv2")) m.setVerticesData("uv2", new Float32Array(m.getTotalVertices() * 2), false, 2);
+      m.material = this.dress(name, at, m.material as PBRMaterial);
+    }
+  }
+
+  /**
+   * A building's own copy of a material all of them share. Every one has the same maps, if need be as one pixel, so that all landmarks are drawn by one
+   * program, and that one is there with the hulls, before the first picture.
+   */
+  private dress(name: string, at: Entry, from: PBRMaterial): PBRMaterial {
+    const slot = from.name.replace(/\.\d+$/, ""), key = `${name}/${slot}`, have = this.one.get(key);
+    if (have) return have;
+    const px = (v: number) => {
+      const t = RawTexture.CreateRGBATexture(new Uint8Array([v, v, v, 255]), 1, 1, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+      t.gammaSpace = false;
+      return t;
+    };
+    this.pixel ??= { clean: px(204), white: px(255) };
+    const m = new PBRMaterial(slot, this.scene), g = this.sheets[slot]?.glow, w = at.wear;
+    m.transparencyMode = from.transparencyMode;
+    m.enableSpecularAntiAliasing = from.enableSpecularAntiAliasing;
+    m.albedoColor = from.albedoColor;
+    m.albedoTexture = from.albedoTexture;
+    m.bumpTexture = from.bumpTexture;
+    m.metallic = from.metallic;
+    m.roughness = from.roughness;
+    m.metallicTexture = from.metallicTexture;
+    m.useAmbientOcclusionFromMetallicTextureRed = m.useRoughnessFromMetallicTextureGreen = m.useMetallnessFromMetallicTextureBlue = true;
+    m.useRoughnessFromMetallicTextureAlpha = false;
+    m.backFaceCulling = from.backFaceCulling;
+    m.twoSidedLighting = from.twoSidedLighting;
+    m.invertNormalMapX = from.invertNormalMapX;
+    m.invertNormalMapY = from.invertNormalMapY;
+    if (/rooms_windows$/.test(slot)) m.indexOfRefraction = 2; // two panes, each with two sides that throw light back: 11 %, not 4
+    m.emissiveTexture = this.pixel.white;
+    m.emissiveColor = Color3.Black();
+    if (g && /_(windows|glow)$/.test(slot)) {
+      if (g.map) {
+        const t = m.emissiveTexture = texture(this.base + g.map, this.scene, { invertY: false });
+        t.anisotropicFilteringLevel = 8;
       }
-      const now = m.material as PBRMaterial;
-      if (/_(windows|glow)$/.test(slot) && !this.lit.has(now)) {
-        const g = this.sheets[slot]?.glow;
-        if (g) {
-          if (g.map) {
-            const t = now.emissiveTexture = texture(this.base + g.map, this.scene, { invertY: false });
-            t.anisotropicFilteringLevel = 8;
-          }
-          now.emissiveColor = g.color ? Color3.FromHexString(g.color).toLinearSpace() : Color3.White();
-          now.emissiveIntensity = g.strength;
-        }
-        this.lit.set(now, now.emissiveIntensity);
-        this.night = -1;
+      m.emissiveColor = g.color ? Color3.FromHexString(g.color).toLinearSpace() : Color3.White();
+      this.lit.set(m, g.strength);
+      this.night = -1;
+    }
+    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white), far = /_far_windows$/.test(slot); // a hull has both in its own sheets
+    if (w && !far) {
+      const map = (url: string, srgb: boolean) => {
+        const t = this.maps.get(url) ?? texture(this.base + url, this.scene, { invertY: false });
+        this.maps.set(url, t);
+        t.gammaSpace = srgb;
+        t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+        t.anisotropicFilteringLevel = 8;
+        return t;
+      };
+      wear.dirt = map(w.dirt, false);
+      if (w.light) {
+        wear.light = map(w.light, false);
+        wear.shine(w.lux ?? 0, w.color ?? "#ffffff");
       }
     }
-    for (const m of twice) m.dispose(false, false);
+    this.one.set(key, m);
+    return m;
   }
 
   private place(name: string, e: Entry, hull: Mesh[]): void {
-    this.put(e, hull);
+    this.put(name, e, hull);
     this.cast(hull);
     const forms = e.forms ?? [];
     this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: [...forms.map(() => null), hull], coming: new Set(), sharp: false, shown: -1, hands: [], tick: -1 });
@@ -194,7 +241,9 @@ export class Landmarks {
     try {
       const [meshes] = await this.load(a.name, a.forms[l].glb, [a.forms[l]]);
       if (!meshes?.length) return;
-      this.put(a.entry, meshes);
+      this.put(a.name, a.entry, meshes);
+      // shown only when all of it is on the card: what isn't would be a hole in the wall
+      for (let i = 0; i < 1200 && !meshes.every((m) => m.isReady(true)); i++) await new Promise((r) => requestAnimationFrame(r));
       if (l === a.forms.length - 1) this.cast(meshes);
       if (a.entry.clock) this.wind(a, a.entry.clock, meshes);
       a.lods[l] = meshes;

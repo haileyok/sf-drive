@@ -344,11 +344,12 @@ def porch(B, c):
         pinnacle(B, x, y, 22.2, .42, .3, 1.4, a, 3)
     # vault and side walls inside
     with B.paint(C2):
+        shape(B, w, gate(c, 3.0, 5.5, 14.9, 4.3, n), a, -6.3)  # behind everything: no sky through the joints
         for (xa, ya), (xb, yb) in zip(top, top[1:]):
             B.raw([w.P(xb, yb, 0), w.P(xb, yb, -4.7), w.P(xa, ya, -4.7), w.P(xa, ya, 0)], [[0, 1, 2, 3]], [[(0, xb), (4.7, xb), (4.7, xa), (0, xa)]], a)
         if B.fine:
             for e in (-1.6, -3.1):
-                rim(B, w, top, [(.0, e - .16), (.13, e - .10), (.13, e + .10), (0, e + .16)], a)
+                rim(B, w, top, [(.0, e + .16), (.13, e + .10), (.13, e - .10), (0, e - .16)], a)
     # piers at the sides, slits through them in two tiers
     for s in (-1, 1):
         with B.paint(C1):
@@ -377,7 +378,7 @@ def porch(B, c):
                 f.slab(t - .32, t + .32, 12.3, 12.5, -.2, .38, a)
                 x, y, _ = f.P(t, 0, .0)
                 pinnacle(B, x, y, 15.6, .55, .9, 2.4, a, 4)
-        with B.paint(raw("#1d1a16"), 0):
+        with B.paint(raw("#6a6458"), 0):  # dark stone behind the slits
             y0 = -49.7 + .6
             B.box((s * 4.27, -47.2, 10), (1.6, 3.6, 9.5), DARK(), faces="xXy")
     # the doors
@@ -438,17 +439,17 @@ def nave(B, left):
         B.raw([(14.0, -37.3, 25.5), (14.0, 7.4, 25.5), (7.9, 7.4, 26.9), (7.9, -37.3, 26.9)], [[0, 1, 2, 3]], [[(0, 0), (44, 0), (44, 6), (0, 6)]], M.roof)
     roof(B, -44.2, 39.5, 7.95, 34.95, 45.2)
     # choir
-    e = [-19.2, -25.6, -32.1, -38.5, -44.2]
-    k = Wall(B, (7.9, 19.2), (7.9, 44.2))
+    e = [-18.8, -25.6, -32.1, -38.5, -44.2]
+    k = Wall(B, (7.9, 18.8), (7.9, 44.2))
     for p, q in zip(e, e[1:]):
-        u0, u1 = -19.2 - p, -19.2 - q
+        u0, u1 = -18.8 - p, -18.8 - q
         m = (u0 + u1) / 2
         with B.paint(C1):
             shape(B, k, [[(u0, 16), (u1, 16), (u1, 34.7), (u0, 34.7)], gate(m, 1.7, 27.0, 30.9, 2.8, n)], a, 0, None, 3)
             tracery(B, k, m, 1.7, 27.0, 30.9, 2.8, 3, a, g, 0, .5, hood=True)
     with B.paint(C1):
         for p in e[1:4]:
-            u = -19.2 - p
+            u = -18.8 - p
             stepped(B, k, u - .5, u + .5, [(1.35, 16), (1.35, 24.8), (1.0, 25.2), (1.0, 29.4), (.75, 29.8), (.75, 34.2)], a, 0, 1.5)
         string(B, k, 0, k.L, 34.45, 0, 1.2)
         # its end: three sides
@@ -628,7 +629,7 @@ def annexes(B):
         x0, x1, y0, y1, z0, z1 = -21.8, -11.4, 24.8, 46.9, 22.4, 28.0
         xm = (x0 + x1) / 2
         for q in ([(x0, y0), (xm, y0 + 3.4), (xm, y1 - 3.4), (x0, y1)], [(x1, y1), (xm, y1 - 3.4), (xm, y0 + 3.4), (x1, y0)], [(x1, y0), (xm, y0 + 3.4), (x0, y0)], [(x0, y1), (xm, y1 - 3.4), (x1, y1)]):
-            B.raw([(x, y, z1 if abs(x - xm) < .01 else z0) for x, y in q][::-1], [list(range(len(q)))], [[(x, y) for x, y in q][::-1]], LEAD())
+            B.raw([(x, y, z1 if abs(x - xm) < .01 else z0) for x, y in q], [list(range(len(q)))], [[(x, y) for x, y in q]], LEAD())
         # low east end behind the choir
     with B.paint(C1):
         o = [(6.6, 45.5), (6.6, 49), (3, 51), (-3, 51), (-6.6, 49), (-6.6, 45.5)]
@@ -738,6 +739,29 @@ def far(B):
 
 
 V = [(0, 8, 130, (0, 0, 26), 46), (40, 8, 110, (0, 0, 24), 52), (200, 14, 130, (0, 10, 24), 50)]
+def night():
+    """floodlights before the west front, lower ones along the sides, a warm lamp in the porch"""
+    L, W = [], "#ffe8cb"
+    for x in (-34, -19, 0, 14):
+        L.append(dict(at=(x, -78, 8.5), to=(x * .72 - 2.5, -46, 26), cd=80000, cone=86, blend=1.0, size=.4, color=W))
+    for x in (-30, 10):
+        L.append(dict(at=(x, -84, 8.5), to=(AX + (12 if x > 0 else -12), -44, 52), cd=300000, cone=36, blend=1.0, size=.4, color=W))
+    for s in (-1, 1):
+        for y in (-26, -2, 22):
+            L.append(dict(at=(AX + s * 40, y, 7), to=(AX + s * 13, y, 24), cd=42000, cone=100, blend=1.0, size=.4, color=W))
+    L.append(dict(at=(AX, 74, 9), to=(AX, 45, 26), cd=44000, cone=90, blend=1.0, size=.4, color=W))
+    L.append(dict(at=(AX, -47.4, 16.2), to=(AX, -47.0, 7), area=(.7, .7), lm=9000, color="#ffc27a"))
+    for s in (-1, 1):  # in the bells' chamber
+        L.append(dict(at=(AX + s * 12.4, -41.5, 40.5), to=(AX + s * 12.4, -41.5, 60), area=(2.0, 2.0), lm=5200, color="#ffd9a6"))
+    return dict(lamps=L)
+
+
+def heed(p):
+    import weather as WE
+    return WE.street(p, 13, .5) * (1.0 if p["n"][1] < -.7 or p["d"] < 0 and abs(p["n"][0]) > .7 else .7)
+
+
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=1.1, ao=.55, repairs=2.0, blocks=(3.66, 1.22, .05), lifts=(1.22, .045), q=62))
 EYES = [((-6, -92, 4), (-9.4, -40, 25), 78, 0), ((-3, -58, 1.7), (-9.8, -47, 13), 78, 0), ((-9.4, -53.0, 1.7), (-9.4, -45, 10.2), 70, 0), ((6, -51.5, 1.7), (2.2, -45, 10), 76, 0), ((-48, -28, 1.7), (-24, 0, 18), 76, 0), ((36, -70, 30), (-9, -10, 28), 56, 0),
         ((-6, -92, 4), (-9.4, -40, 25), 78, 1), ((-9.4, -70, 34), (-9.4, -40, 34), 48, 0), ((-60, 60, 26), (-10, 20, 28), 60, 0), ((-3, -58, 1.7), (-9.8, -47, 13), 78, 1)]
 if __name__ == "__main__":
@@ -752,8 +776,8 @@ if __name__ == "__main__":
             log(k, a, b)
         sys.exit()
     if flag("look"):
-        ob = built(S, far if flag("far") else build, ao=not flag("fast"), fine=not flag("mid"))
+        ob = built(S, far if flag("far") else build, ao=not flag("fast"), fine=not flag("mid"), wear=None if flag("far") else dict(**WEAR, floods=dict(night(), size=1024)))
         k = flag("look")
         look(ob, "grace_cathedral", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(-31, -51), (5, -51), (5, -6), (33, -6), (33, -1), (14, -1), (14, 51), (-31, 51)], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=85, to=420, touch=lambda o: grime(o, "grace_cathedral"))
+    publish(S, build, far, V, footprint=[(-31, -51), (5, -51), (5, -6), (33, -6), (33, -1), (14, -1), (14, 51), (-31, 51)], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=85, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))

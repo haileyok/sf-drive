@@ -1027,6 +1027,38 @@ def clock_faces():
     return out
 
 
+def night():
+    """warm light: a lamp at the foot of every pier, wide ones before the long front, four sides of the tower lit from the roof, small ones on its steps"""
+    L, W = [], "#ffd9a6"
+    P = [AX + q * (P0 + P1 * i) for q in (-1, 1) for i in range(NB + 1)]
+    for x in P:
+        L.append(dict(at=(x, -VF - 1.75, .5), to=(x, -VF - .3, 13.4), cd=9000, cone=50, blend=1.0, size=.12, color=W))
+    for q in (-1, 1):
+        for b in PAIR:
+            L.append(dict(at=(AX + q * b, -VP - 2.4, .5), to=(AX + q * b, -VP - .5, 14.5), cd=15000, cone=52, blend=1.0, size=.12, color=W))
+    for x in (-88, -54, -20, 20, 54, 88):
+        L.append(dict(at=(x, -58, 9), to=(x, -20, 11), cd=46000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
+    for x in (-80, -40, 0, 40, 80):  # quay
+        L.append(dict(at=(x, 58, 8), to=(x, 29, 9), cd=24000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
+    for a in (0, 90, 180, 270):
+        c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
+        p = lambda x, y, z: (AX + x * c - y * s, -TV + x * s + y * c, z)
+        far_ = 13 if a else 14
+        for q in (-1, 1):
+            L.append(dict(at=p(q * 6, -far_, 17.5), to=p(q * 1.5, -5, 40), cd=62000, cone=100, blend=1.0, size=.3, color=W))
+            L.append(dict(at=p(q * 2.2, -5.05, 45.95), to=p(q * 2.0, -4.6, 53), cd=1500, cone=100, blend=1.0, size=.1, color=W))
+            L.append(dict(at=p(q * 2.0, -4.55, 53.9), to=p(q * 1.6, -2.9, 60), cd=2600, cone=100, blend=1.0, size=.1, color=W))
+        L.append(dict(at=p(0, -2.9, 61.9), to=p(0, -1.7, 66), cd=1300, cone=110, blend=1.0, size=.1, color=W))
+        L.append(dict(at=p(0, -2.05, 66.9), to=p(0, -1.0, 71), cd=900, cone=110, blend=1.0, size=.1, color=W))
+    return dict(lamps=L)
+
+
+def heed(p):
+    import weather as WE
+    return WE.street(p, 14, .55) * (1.0 if p["n"][1] < -.7 else .5 if p["n"][1] > .7 else .8)
+
+
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=1.2, repairs=.8, blocks=(1.35, .62, .045), q=62))
 V = [(0, 8, 230, (0, 0, 24), 46), (22, 5, 85, (0, -20, 28), 62), (170, 14, 230, (0, 0, 20), 46)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((14, -86, 1.7), (3, -24, 18), 74, 0), ((-6, -31.0, 1.7), (-10.5, -24, 5.4), 82, 0), ((52, -30, 1.7), (43, -18.6, 5.6), 80, 0), ((0, -74, 34), (0, -14, 45), 52, 0), ((130, 62, 9), (92, 8, 8), 60, 0),
@@ -1045,8 +1077,8 @@ if __name__ == "__main__":
         sys.exit()
     if flag("look"):
         CM.still = True
-        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"))
+        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"), wear=dict(**WEAR, floods=dict(night(), size=1024)))
         k = flag("look")
         look(ob, "ferry_building", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, touch=lambda o: grime(o, "ferry_building"), extra=dict(clock=clock_faces()))
+    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))

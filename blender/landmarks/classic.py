@@ -26,18 +26,29 @@ def rel(name):
 
 
 def rooms_mat():
-    return sheet_mat("lm_rooms_windows", 1.0, emissive=True, base="rooms")
+    m = sheet_mat("lm_rooms_windows", 1.0, emissive=True, base="rooms")
+    bsdf(m).inputs["IOR"].default_value = 2.0  # two panes and the curtain of the sky in them, as src/world/landmarks.ts sets it
+    return m
 
 
 class Rooms:
     """cells of the sheet `rooms`: 12 x 6, rows 0 to 2 lit"""
 
-    def __init__(self, seed, lit=.4):
-        self.r, self.lit = random.Random(seed), lit
+    PALE = ((0, 1), (1, 1), (0, 2), (6, 2), (7, 2), (7, 0), (0, 1), (1, 1), (4, 1), (11, 1), (8, 2), (2, 1))  # with a light blind or curtain
+
+    OPEN = tuple((c, 0) for c in (0, 1, 3, 6, 8, 9, 10)) + tuple((c, 1) for c in (3, 5, 6, 8, 9)) + tuple((c, 2) for c in (1, 3, 9, 10))  # nothing hangs before them: shops
+
+    def __init__(self, seed, lit=.4, blinds=0.0):
+        self.r, self.lit, self.blinds = random.Random(seed), lit, blinds
 
     def __call__(self, lit=None, col=None, w=1.0, top=0.0, bottom=1.0):
         c = self.r.randrange(12) if col is None else col
-        row = self.r.randrange(3) + (0 if self.r.random() < (self.lit if lit is None else lit) else 3)
+        row = self.r.randrange(3)
+        if col is None and self.blinds < 0:
+            c, row = self.r.choice(self.OPEN)
+        elif col is None and self.blinds and self.r.random() < self.blinds:
+            c, row = self.r.choice(self.PALE)
+        row += 0 if self.r.random() < (self.lit if lit is None else lit) else 3
         k = 170 / 2048
         kh = 341 / 2048
         a, b = c * k + .0012, (c + 1) * k - .0012
@@ -631,6 +642,12 @@ def rim(B, w, path, prof, mat, closed=False):
             F.append([i * k + h, j * k + h, j * k + h + 1, i * k + h + 1])
             U.append([(run, L[h]), (run + ln, L[h]), (run + ln, L[h + 1]), (run, L[h + 1])])
         run += ln
+    # a moulding is seen from the front, whichever way its line and its profile run: what it covers of the wall, with the sign of its faces
+    p = np.array([(q.x + x.x * a, q.y + x.y * a) for q, x in zip(Q, X) for a, d in prof])[np.array(F)]
+    a, b = p[:, 2] - p[:, 0], p[:, 3] - p[:, 1]
+    turn = (a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()
+    if turn < -1e-6:
+        F, U = [f[::-1] for f in F], [u[::-1] for u in U]
     B.raw(V, F, U, mat)
 
 
@@ -748,26 +765,48 @@ def grime(ob, name, k=.42, high=.16, low=.10):
     ca.foreach_set("color", c.ravel())
 
 
-def built(site, build, ao=5.0, k=.55, fine=True):
-    """the near form alone, for looking at"""
+def built(site, build, ao=5.0, k=.55, fine=True, wear=None):
+    """the near form alone, for looking at. wear: as for publish"""
     B = CM(f"{site.name}.l0")
     B.fine = fine
     build(B)
     ob = B.finish()
     log(ob.name, tris(ob))
+    if ao and wear and not flag("plain"):
+        import weather as WE
+        P = WE.Patches(ob, wear.get("N", 1024), weight=wear.get("weight"))
+        light = WE.weather(ob, P, site.name, True, wear.get("dirt", {}), wear.get("floods"))
+        WE.dress(ob, site.name, light)
+        return ob
     if ao:
         vertex_ao(ob, 5.0, k)
         grime(ob, site.name)
     return ob
 
 
+def cull(ob):
+    """faces seen from behind are not there, as in the game"""
+    for m in ob.data.materials:
+        if m.get("culled") or (MATS.get(m.name.split(".")[0]) or {}).get("double"):
+            continue
+        m["culled"] = True
+        nt = m.node_tree
+        out = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+        g, t, x = nt.nodes.new("ShaderNodeNewGeometry"), nt.nodes.new("ShaderNodeBsdfTransparent"), nt.nodes.new("ShaderNodeMixShader")
+        nt.links.new(g.outputs["Backfacing"], x.inputs[0])
+        nt.links.new(out.inputs["Surface"].links[0].from_socket, x.inputs[1])
+        nt.links.new(t.outputs[0], x.inputs[2])
+        nt.links.new(x.outputs[0], out.inputs["Surface"])
+
+
 GROUND = dict(road="#4a4a4c", sidewalk="#9a978f", curb="#a5a29a", grass="#4d5a2c", lot="#8f8c84", path="#98958c", yard="#77705f", dirt="#6d5d48", stairs="#a8a59c")
 
 
-def look(ob, name, eyes, size=(1100, 720), samples=40, sun=(-35, 34), only=None, cols=2):
+def look(ob, name, eyes, size=tuple(int(v) for v in str(flag('size') or '1100x720').split('x')), samples=40, sun=(-35, 34), only=None, cols=2):
     """ob on the game's own ground ($SF_SCRATCH/work/landmarks/ctx/<name>.npz). eyes: (eye x, y, z above the ground there or None, target, fov, night)
     sun = (azimuth seen from the front, height); writes sheets/<name>_<n>.png and one sheet of all"""
     s = bpy.context.scene
+    cull(ob)
     W = SCRATCH / "work/landmarks"
     (W / "sheets").mkdir(exist_ok=True)
     z = np.load(W / f"ctx/{name}.npz")

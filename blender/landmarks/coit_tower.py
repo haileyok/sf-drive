@@ -11,7 +11,7 @@ import classic
 import lkit
 
 S = Site("coit_tower", 883.04, 2678.62, -14.0, 85.6, "lidar 2023; front = the steps from the parking circle, 14 degrees west of north")
-TOWER = lambda: sheet_mat("coit_flood_windows", 1.0, emissive=True, base="coit", strength=.75)
+TOWER = lambda: sheet_mat("lm_coit", 1.0, base="coit")
 A = lambda: M.ashlar
 NICHE = lambda: plain("coit_niche_windows", "#ffffff", .85, 0, "#ffc98a", .25)
 PANE = lambda: plain("coit_pane_windows", "#ffffff", .15, 0, "#ffd9a0", .8)
@@ -316,6 +316,26 @@ def far(B):
         B.box(((x0 + x1) / 2, (y0 + y1) / 2, (z - 9) / 2), (x1 - x0, y1 - y0, z + 9), F, faces="xXyZ")
 
 
+def night():
+    """white floodlights in four groups round the foot, small lamps in the loggias and in the open crown"""
+    L = []
+    for i in range(8):
+        a = 22.5 + 45 * i
+        x, y = polar(15.5, a)
+        L.append(dict(at=(x, y, 11.6 if y > -9 else 9.0), to=(*polar(4.6, a), 37), cd=36000, cone=92, blend=1.0, size=.35))
+        L.append(dict(at=(*polar(21, a), 10.0), to=(*polar(4.2, a), 56), cd=150000, cone=32, blend=1.0, size=.35))
+    for i in range(8):
+        a = 45 * i
+        L.append(dict(at=(*polar(4.35, a), 43.95), to=(*polar(3.9, a), 50), area=(.9, .25), lm=700, color="#ffd9a8"))
+        L.append(dict(at=(*polar(4.62, a + 22.5), 53.4), to=(*polar(4.2, a + 22.5), 57), area=(.5, .2), lm=600))
+    L.append(dict(at=(0, 0, 53.4), to=(0, 0, 58), area=(2.4, 2.4), lm=5000, color="#ffe6c4"))
+    for q in (-1, 1):
+        L.append(dict(at=(q * 10, -27, 3.4), to=(q * 2, -11, 9.5), cd=14000, cone=80, blend=1.0))
+    L.append(dict(at=(0, -11.7, 9.55), to=(0, -11.3, 6), area=(2.4, .3), lm=900, color="#ffcf98"))
+    return dict(lamps=L)
+
+
+WEAR = dict(dirt=dict(strength=1.0, ao=.6, repairs=1.0, lifts=(1.76, .03)))
 V = [(0, 8, 90, (0, 0, 30), 46), (30, 4, 60, (0, -6, 12), 50), (200, 6, 90, (0, 0, 30), 46)]
 EYES = [((20, -110, 12), (0, 0, 32), 40, 0), ((8, -40, 7), (0, -6, 12), 66, 0), ((26, -40, 46), (0, 0, 49), 30, 0), ((20, -110, 12), (0, 0, 32), 40, 1), ((26, -40, 46), (0, 0, 49), 30, 1)]
 if __name__ == "__main__":
@@ -329,8 +349,8 @@ if __name__ == "__main__":
             log(k, a, b)
         sys.exit()
     if flag("look"):
-        ob = built(S, far if flag("far") else build, ao=not flag("fast"))
+        ob = built(S, far if flag("far") else build, ao=not flag("fast"), wear=dict(**WEAR, floods=night()) if not flag("far") else None)
         k = flag("look")
         look(ob, "coit_tower", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(-11, -31), (11, -31), (11, 11), (-11, 11)], extrude=.7, reach=2.2, far_size=512, size=(700, 700), to=600)
+    publish(S, build, far, V, footprint=[(-11, -31), (11, -31), (11, 11), (-11, 11)], extrude=.7, reach=2.2, far_size=512, size=(700, 700), to=600, wear=dict(**WEAR, floods=night()))

@@ -1,5 +1,5 @@
 """Sheet of Coit Tower: the whole round of the shaft (angle to the right, 0..1) by its height (15.2 to 57.8 m above the base, up): cast concrete in lifts, with rain
-marks, and what the floodlights at its foot throw on it at night.
+marks. What the floodlights throw on it is baked with the building.
 
   tools/py.sh coit_sheets.py"""
 import sys
@@ -44,11 +44,7 @@ def main():
     s = np.clip(s, 0, 1)[..., None]
     c = c[..., None] * (1 + (noise(N, 2.2)[..., None] - .5) * np.array([.05, 0, -.08])) * (1 - .62 * s * np.array([.94, 1, 1.05]))
     h = .0006 * grain + .010 * (mid - .5) - .010 * joint
-    # floodlights: four groups at the foot, aimed up; a little warmer than the moon
-    e = np.exp(-(z - 17) / 34) * (1 - .55 * np.exp(-(z - 15.2) / 1.6)) * (.86 + .14 * np.cos(2 * np.pi * (a * 4 + .5)))
-    e = e * (.86 + .14 * np.cos(2 * np.pi * (a * 24))) * np.where(np.abs(z - 43.3) < .15, .55, 1)
-    e = np.clip(e[..., None] * np.array([1, .86, .64]) * c / .62, 0, 1)
-    save("coit", c, 1, np.clip(.78 + .1 * s[..., 0], 0, 1), 0, normal(h, 1 / .036 * .9), e=e, q=70, nq=64)
+    save("coit", c, 1, np.clip(.78 + .1 * s[..., 0], 0, 1), 0, normal(h, 1 / .036 * .9), q=70, nq=64)
 
 
 main()

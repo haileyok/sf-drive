@@ -485,7 +485,7 @@ def lobby(B):
         half_round(B, s, s.L / 2, 4.62, .66 * .82, 1)
     # doors
     with B.paint(MAROON):
-        back.rect(0, back.L, 4.5, zc, M.stucco)
+        back.rect(0, back.L, 4.455, zc, M.stucco)
     p = back.L / 5
     for i in range(5):
         c = p * (i + .5)
@@ -525,7 +525,7 @@ def doors(B, w, c, z0, z1, W, seed):
     a, b, d = c - W / 2, c + W / 2, -.14
     r = Rooms(seed * 11, 1.0)
     with B.paint(WOOD, 0):
-        w.reveal(a, b, z0, z1, 0, d, TIN(), "LRT")
+        w.reveal(a, b, z0, z1, 0, d, TIN(), "LRTB")
     with B.paint((1, 1, 1), 0):
         w.rect(a, b, z0 + .3, z1, rooms_mat(), d, r(w=.75, top=.12))
     q = cell("tiles", "wood")
@@ -701,6 +701,7 @@ def nails(B, w):
         for u, k in ((x0, 1), (x1, 0)):  # the deep sides of the entrance
             q = [w.P(u, g(b), d), w.P(u, g(b), d - .7), w.P(u, 5.05, d - .7), w.P(u, 5.05, d)]
             B.raw(q if k else q[::-1], [[0, 1, 2, 3]], [[(0, 0), (1, 0), (1, 1), (0, 1)]], f)
+        w.reveal(x0, x1, g(b), 5.05, d, d - .7, f, "T")
         t = d - .66
         for p, q, y, z in ((x0, x0 + .09, G(10.6), 4.4), (x1 - .09, x1, G(10.6), 4.4), (x0 + .09, x1 - .09, G(10.6) + .02, G(10.6) + .28), (x0 + .09, x1 - .09, 4.30, 4.4), (x0 + .09, x1 - .09, G(10.6) + 1.0, G(10.6) + 1.08)):
             w.slab(p, q, y, z, d - .7, t, f)
@@ -812,7 +813,7 @@ def bulbs(B, rows, z):
     with B.paint((1, 1, 1), 0):
         for x, y in rows:
             if B.fine:
-                B.lathe([(.016, z), (.030, z - .018), (.030, z - .040), (.012, z - .060)], b, 5, (x, y, 0), cap1=True)
+                B.lathe([(.012, z - .060), (.030, z - .040), (.030, z - .018), (.016, z)], b, 5, (x, y, 0), cap0=True)
             else:
                 B.raw([(x - .03, y - .03, z - .04), (x - .03, y + .03, z - .04), (x + .03, y + .03, z - .04), (x + .03, y - .03, z - .04)], [[0, 1, 2, 3]], [[(0, 0)] * 4], b)
 
@@ -1099,6 +1100,21 @@ def far(B):
         house(B, F)
 
 
+def night():
+    """what lights the front after dark: lamps in the lobby and under the marquee, neon of sign and marquee, two floodlights on its roof"""
+    X = U0 - 6.4
+    L = [dict(at=(U0, -V0 + 2.1, 5.24), to=(U0, -V0 + 2.1, 0), area=(8.0, 3.2), lm=17000, color="#ffcf98"),
+         dict(at=(U0, -V0 - 2.0, 5.26), to=(U0, -V0 - 2.0, 0), area=(9.0, 2.6), lm=9000, color="#ffc78a"),
+         dict(at=(U0, -V0 - 1.9, 8.0), to=(U0, -V0 - 1.9, 20), area=(8.6, 2.0), lm=1700, color="#ff7a48")]
+    for s, c, lm in ((1, "#ff2e1c", 2600), (-1, "#ff2e1c", 2600), (1, "#4468ff", 1700), (-1, "#4468ff", 1700)):
+        x, y = X + s * .42, -V0 - (1.9 if c[1] == "f" else 1.2)
+        L.append(dict(at=(x, y, 15.6), to=(x + s, y, 15.6), area=(.25, 10.8), lm=lm, color=c))
+    for s in (-1, 1):
+        L.append(dict(at=(U0 + s * 4.2, -V0 - 3.2, 8.1), to=(U0 + s * .8, -V0, 16.5), cd=3000, cone=120, blend=1.0, color="#ffe2b8"))
+    return dict(lamps=L)
+
+
+WEAR = dict(dirt=dict(strength=1.0, repairs=2.5), weight=lambda p: 1.0 if p["n"][1] < -.4 and p["d"] > 15 else .5 if p["d"] > 15 and p["n"][1] < -.4 or p["u"][1] ** 2 > .9 and (p["hi"] - p["lo"])[0] < 7 else .26)
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((-1.4, -46, 1.7), (-1.4, -22, 11.5), 62, 0), ((-4.6, -26.8, 1.7), (-9.5, -20.5, 4.3), 78, 0), ((9.5, -42, 1.7), (-3, -22, 11.5), 60, 0), ((-1.0, -24.4, 1.7), (-1.6, -18.2, 3.9), 84, 0),
         ((-1.4, -46, 1.7), (-1.4, -22, 11.5), 62, 1), ((12, -33, 1.7), (-3, -23, 6.6), 62, 1), ((-1.4, -40, 12), (-1.4, -22.2, 19.0), 34, 0), ((6.5, -28.5, 1.7), (8.2, -22, 8.2), 74, 0),
@@ -1117,8 +1133,8 @@ if __name__ == "__main__":
             log(k, a, b)
         sys.exit()
     if flag("look"):
-        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"))
+        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"), wear=dict(**WEAR, floods=night()))
         k = flag("look")
         look(ob, "castro_theatre", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(U0 - 15.3, -21.55), (U0 + 15.3, -21.55), (U0 + 15.3, 22.6), (U0 - 15.3, 22.6)], extrude=1.6, reach=3.5, far_size=1024, size=(900, 700), mid=70, to=350, touch=lambda o: grime(o, "castro_theatre"))
+    publish(S, build, far, V, footprint=[(U0 - 15.3, -21.55), (U0 + 15.3, -21.55), (U0 + 15.3, 22.6), (U0 - 15.3, 22.6)], extrude=1.6, reach=3.5, far_size=1024, size=(900, 700), mid=70, to=350, wear=dict(**WEAR, floods=night()))
