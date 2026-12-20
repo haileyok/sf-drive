@@ -67,9 +67,10 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
     f_emit = f_alb * on * (kind == ${BOARD.box} ? 1.0 + 0.10 * sin(uvm.y * 9.0) : 0.35 + 1.3 * smoothstep(-0.4, 1.3, uvm.y));
     return;
   }
-  // what the letters throw on the board: the same picture, blurred
-  vec3 ab = vec3((clamp(uvm, vec2(0.01, 0.07), vec2(0.99, 0.93)) + cell) / vec2(2.0, 16.0), ${f(L.signs)}); float away = smoothstep(0.50, 0.45, e.x) * exp(-max(e.y - 0.43, 0.0) * 8.0);   // the next names begin right beside it
-  float near = inked(textureLod(fAlb, ab, max(lod, 2.4)).rgb, name) * away, wide = inked(textureLod(fAlb, ab, max(lod, 4.0)).rgb, name) * away;
+  // what the letters throw on the board: the same picture, blurred; the next names begin right beside it, half a texel away from the rim they are not in it yet
+  float l1 = min(max(lod, 2.4), 5.0), l2 = min(max(lod, 4.0), 5.0), away = smoothstep(0.50, 0.45, e.x) * exp(-max(e.y - 0.43, 0.0) * 8.0);
+  vec2 r1 = exp2(ceil(l1) - 1.0) / vec2(512.0, 64.0), r2 = exp2(ceil(l2) - 1.0) / vec2(512.0, 64.0);
+  float near = inked(textureLod(fAlb, vec3((clamp(uvm, r1, 1.0 - r1) + cell) / vec2(2.0, 16.0), at.z), l1).rgb, name) * away, wide = inked(textureLod(fAlb, vec3((clamp(uvm, r2, 1.0 - r2) + cell) / vec2(2.0, 16.0), at.z), l2).rgb, name) * away;
   if (kind == ${BOARD.letters}) { f_alb = mix(tint, mix(vec3(0.7), tone, 0.6), m); f_emit = on * (m * 2.6 + (near * 0.5 + wide * 0.6) * (0.05 + tint)); }
   else if (kind == ${BOARD.halo}) { f_alb = mix(tint, vec3(0.30, 0.29, 0.27), m); f_rough = mix(0.5, 0.3, m); f_emit = on * (1.0 - m) * (near * 1.6 + wide * 1.2) * (0.08 + tint) * 2.0; }
   else {

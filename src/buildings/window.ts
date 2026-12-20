@@ -1,4 +1,4 @@
-import { BOARD, GALLERY, HOME_ROOMS, LAYERS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { BOARD, HOME_ROOMS, LAYERS, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
 import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
@@ -13,6 +13,8 @@ export const WINDOW_GLSL = /* glsl */ `
 const vec4 F_SA[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(0, 4).map(f).join(",")})`).join(",")});
 const vec4 F_SB[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(4, 8).map(f).join(",")})`).join(",")});
 const vec3 F_SASH[${SASH_COLORS.length}] = ${v3arr(SASH_COLORS)};
+/** Which of the later rooms a shop of a kind has, by its look (LOOKS), -1: the usual one of its kind. */
+const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({ length: SHOP_KINDS * 4 }, (_, i) => f(i % 4 ? (LOOKS[i >> 2]?.[(i % 4) - 1] ?? -1) : -1)).join(",")});
 
 /** A picture of a room, with its colours as strong as sat says. */
 vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
@@ -67,7 +69,7 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
     float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : 0.05 * step(0.4, H.z);
     if (k == 10) open = 0.02 * step(0.7, H.z);
-    c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.70, 0.42), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
+    c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.63, 0.34), vec3(1.0, 0.74, 0.48), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
       * open * (dim ? 0.06 : cool ? 0.12 : 0.13) * exp2(-1.3 * fract(H.z * 7.0)) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
   else if (use == ${USE.service}) c1 = warm * step(17.5, t) * step(t, 23.0 + 1.5 * h.y) * step(h.x, 0.13) * 0.14 * exp2(-3.0 * h.z) * scale;
@@ -452,7 +454,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       if (use == ${USE.service}) room = 10.0;
       if (shop) room = min(floor(sd / 23.0), ${f(SHOP_KINDS - 1)});
       float base = home || use == ${USE.service} ? room * 5.0 : shop ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
-      if (shop && room == ${f(GALLERY)}) { float what = floor((sd - ${f(GALLERY * 23)} - 3.0) * 0.2); if (what >= 1.0) base = ${f(MORE_ROOMS - 2)} + what * 2.0; }
+      if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0)), sat = home ? 0.45 + 0.4 * hf.y : 1.0;
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
       float hue = shopW > 0.0 ? hf.w : h.w; vec3 wall_ = mix(vec3(1.0), vec3(0.78 + 0.34 * hue, 0.96, 1.16 - 0.34 * hue), 0.6);   // the paint of this room

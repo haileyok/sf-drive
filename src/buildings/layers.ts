@@ -38,15 +38,17 @@ export const HOME_ROOMS = 12;
 export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
 export const MORE_SHOPS = SILL_LAYER + 4;
 export const MORE_ROOMS = MORE_SHOPS + 8 * 2;
-export const ROOMS = MORE_ROOMS + 3 * 2;
+export const ROOMS = MORE_ROOMS + 8 * 2;
 /** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
 export const SHOP_ROOMS: readonly number[] = [16, 10, 12, 20, 5, 7, 9, 9, 5, 2, 1].flatMap((n, kind) => Array<number>(n).fill(kind));
 export const SHOP_KINDS = 11;
 /**
- * Galleries are four kinds of shops with a room each, told apart by the rest of the light byte (kind * 23 + 0..22): below 8 pictures, 8 to 12 flowers and plants, 13 to 17 ceramics and
- * lamps, 18 to 22 glasses. Here by name, from the first one of the galleries on.
+ * Some kinds have more than one room. Which one a shop has is told by the rest of its light byte (kind * 23 + 0..22): below 8 the usual one, 8 to 12, 13 to 17 and 18 to 22 the next
+ * ones. Here for each kind which of the rooms after the first eight (0 flowers, 1 ceramics and lamps, 2 optician, 3 diner, 4 noodle bar, 5 apothecary, 6 bakery, 7 wine and spirits)
+ * those are, and which look a name has, from the first name of its kind on, so that name and room agree.
  */
-export const GALLERY = 6, GALLERY_NAMES = [0, 1, 3, 0, 2, 0, 0, 1, 2] as const;
+export const LOOKS: Readonly<Record<number, readonly number[]>> = { 0: [5, 1], 2: [6], 3: [3, 4], 6: [0, 1, 2], 7: [7] };
+export const LOOK_OF: Readonly<Record<number, string>> = { 0: "0110221012010000", 2: "010101100101", 3: "10222220110201020100", 6: "013020012", 7: "100100010" };
 
 /** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
 export const SASH = {

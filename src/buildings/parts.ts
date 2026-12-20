@@ -1,5 +1,5 @@
 /** Building blocks of a street front: openings, trim, bays, cornices, doors, stairs, shop fronts, fire escapes. */
-import { ARCHED, BOARD, GALLERY, GALLERY_NAMES, L, SASH, SHOP_ROOMS, SPILL } from "./layers";
+import { ARCHED, BOARD, L, LOOK_OF, SASH, SHOP_ROOMS, SPILL } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
@@ -394,8 +394,8 @@ export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
   const dc = w > 3.2 ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
   // neighbours never have the same name
-  const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name], what = kind === GALLERY ? GALLERY_NAMES[name - SHOP_ROOMS.indexOf(GALLERY)] : 0;
-  const rest = kind !== GALLERY ? Math.floor(r(41) * 22.99) : what ? 3 + what * 5 + Math.floor(r(41) * 4.99) : Math.floor(r(41) * 7.99);
+  const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name], looks = LOOK_OF[kind], what = looks ? Number(looks[name - SHOP_ROOMS.indexOf(kind)]) : 0;
+  const rest = !looks ? Math.floor(r(41) * 22.99) : what ? 3 + what * 5 + Math.floor(r(41) * 4.99) : Math.floor(r(41) * 7.99);
   return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
     /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
     inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: kind * 23 + rest }) };
