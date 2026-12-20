@@ -1,7 +1,10 @@
 """Where stairs, doors and garages meet the street, from the same code that draws them.
 
   python buildings_doors.py          # last step of buildings.py; needs node, node_modules and the ground tiles. Fits the steps to the ground first
-  python buildings_doors.py --plan   # before the yards exist: as if every yard were level at today's height at the facade
+  python buildings_doors.py --plan   # leaves the tiles alone
+
+GROUND builds the yards from lotline.json, so `out` and `foot` in it are for a yard that is level at the height at the facade. The steps that are
+drawn are fitted to the ground tiles and stand in the building tiles as `steps`; on finished yards the two agree.
 
 WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, foot, d}]  world metres. x, z: middle of the opening on the facade;
                      nx, nz: towards the street; w: clear width; out: how far the steps reach out of the facade; y: door sill or garage floor;
@@ -18,7 +21,7 @@ import sys
 import numpy as np
 
 from common import OUT, REPO, WORK
-from buildings_ground import KERB, RUN, solve_steps, write_steps
+from buildings_ground import KERB, PORCH, RUN, solve_steps, write_steps
 from ground_height import ground_y, walk_y
 
 COLS = ("id", "kind", "x", "z", "nx", "nz", "w", "y", "out", "foot", "bottom", "kerb", "steps", "porch", "tile")
@@ -53,20 +56,19 @@ def level_yards(o):
     foot = np.where(np.isfinite(y0), y0, o["foot"])
     out = np.maximum(0, o["y"] - foot) * RUN
     st = o["kind"] == "stairs"
+    porch = np.where(o["porch"] == 1, PORCH, 0.0)
+    out += porch
     past = st & np.isfinite(d) & (out > d - 0.25)
     foot = np.where(past, np.minimum(foot, np.where(np.isfinite(ws), ws, foot)), foot)
-    out = np.where(past, np.minimum(np.maximum(0, o["y"] - foot) * RUN, np.maximum(o["kerb"] - KERB, 0)), out)     # the rest of the flight goes into the house
+    out = np.where(past, np.minimum(np.maximum(0, o["y"] - foot) * RUN + porch, np.maximum(o["kerb"] - KERB, 0)), out)     # the rest of the flight goes into the house
     return np.where(st, out, 0.0), foot
 
 
 def main():
     o = openings(True)
-    if "--plan" in sys.argv:
-        out, foot = level_yards(o)
-    else:
+    if "--plan" not in sys.argv:
         write_steps(o, *solve_steps(o))
-        o = openings(False)
-        out, foot = o["out"], o["foot"]
+    out, foot = level_yards(o)
     d, _ = to_walk(o)
     r = lambda v, n=2: None if not np.isfinite(v) else round(float(v), n) + 0.0  # noqa: E731
     rec = [{"id": str(o["id"][k]), "kind": str(o["kind"][k]), "x": r(o["x"][k]), "z": r(o["z"][k]), "nx": r(o["nx"][k], 4), "nz": r(o["nz"][k], 4),
