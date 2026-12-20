@@ -203,6 +203,7 @@ async function start() {
   part(first, "street names", track("streets", roads.init()));
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
+  void streets.then(() => props.later());
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", streets.then(() => fronts.facade.mirrors(scene, turn)));
