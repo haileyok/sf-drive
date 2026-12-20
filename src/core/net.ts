@@ -7,6 +7,7 @@ import { steady, waitFor } from "./steady";
 import { troubles } from "./progress";
 import { Packer } from "./bc7";
 import { view } from "./view";
+import { inTurn } from "./turns";
 
 /** Downloads of the page itself. The workers have their own share (tile.worker.ts). */
 export function steadyPage(): void {
@@ -75,12 +76,13 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
   local.then((at) => {
     const bits = unpacked.get(at) ?? null;
     unpacked.delete(at);
-    t.updateURL(at, bits, () => {
+    // four megabytes on their way to the card hold up the page for 4 ms or more, and several often come at once
+    inTurn(() => t.updateURL(at, bits, () => {
       bits?.close();
       if (large) { pictures.delete(url); URL.revokeObjectURL(at); } // the large ones are used once
       pack(t);
       onLoad?.();
-    });
+    }));
   }).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
   return t;
 }
