@@ -2,10 +2,10 @@
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise
-from itemparts import lump, screw
+from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise, vnoise3
+from itemparts import lump, screw, streaks
 
-GALV = Mat("galv", "#9da09e", .45, wear=.35, dirt=.6)
+GALV = Mat("galv", "#a6a9a7", .45, wear=.3, dirt=.32, dust=.45)
 TAR = Mat("rubber", "#2a2826", .95, wear=0, dirt=.6)
 LEAD = Mat("steel", "#6f7375", .6, .5, wear=.1, dirt=.6)
 DARK = Mat("rubber", "#0b0b0c", 1, wear=0, dirt=0)
@@ -174,7 +174,11 @@ def skylight(k):
             x, y = u * 2 - 1, v * 2 - 1
             h = (1 - np.abs(x) ** 2.6) * (1 - np.abs(y) ** 2.6)
             return x * W * .5, y * D * .5, .18 + .2 * np.clip(h, 0, 1) ** .55
-        k.grid(f, 14, 14, gl, solid=True, sharp=100)
+        k.grid(f, 18, 18, gl.but(var=.0, dirt=.28, dust=.12, rough=.08), solid=True, sharp=100, tint=lambda u, v: lin("#c9d3d3") * (1 - .55 * np.clip(1 - np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v)) / .16, 0, 1) ** 2 * (.5 + vnoise(np.column_stack([u, v, 0 * u]), .1, 3)))[:, None])
+        k.prism(rrect(W + .03, D + .03, .03, 3), .183, .191, gl.but(tint="#dfe4e2"), .002, holes=[rrect(W - .06, D - .06, .06, 3)])
+        for s in (-1, 1):
+            for t in np.linspace(-.38, .38, 5):
+                screw(k, (s * (W / 2 - .008), t, .191), (0, 0, 1), .007), screw(k, (t, s * (D / 2 - .008), .191), (0, 0, 1), .007)
     elif k.n == 1:  # ridge with glazing bars
         L, W, H = 1.7, 1.0, .42
         k.box((0, 0, .09), (L, W, .18), Mat("wood_paint", "#d2cbb9", .6, wear=1, dirt=.7), .004, (3, 2, 1), grain=0), k.box((0, 0, .008), (L + .2, W + .2, .014), TAR, .004)
@@ -265,10 +269,12 @@ def chimney_brick(k):
 @kind("chimney_stucco", 3, R, "roof", scale=(1, 1))
 def chimney_stucco(k):
     W, D, H = k.each([(.7, .5, 1.35), (1.0, .55, 1.7), (.55, .55, 1.1)])
-    m = Mat("concrete", k.each(["#d9d0ba", "#c9b9a0", "#b9b5ab"]), .95, wear=.3, dirt=.8, var=.08, scale=1.5)
-    with k.warp(lump(.006, .3, 5)):
-        k.box((0, 0, H / 2), (W, D, H), m, .012, (4, 3, 6))
-        k.box((0, 0, H + .03), (W + .12, D + .12, .07), m, .014, (4, 3, 1)), k.box((0, 0, H + .08), (W + .02, D + .02, .05), m, .012)
+    c = k.each(["#d6cdb8", "#c4b49c", "#b4b0a6"])
+    m = Mat("foam", c, .97, wear=0, dirt=.35, var=.05, scale=1.6)  # sand-finished plaster, with soot and rain below the cap
+    cap = Mat("concrete", "#a8a196", .95, wear=.4, dirt=.6)
+    with k.warp(lump(.007, .3, 5)):
+        k.box((0, 0, H / 2), (W, D, H), m, .012, (14, 10, 9) if not k.lod else (3, 2, 4), inset=0, tint=streaks(c, H, .62, .8, .08, k.n + 3))
+        k.box((0, 0, H + .03), (W + .12, D + .12, .07), cap, .014, (4, 3, 1)), k.box((0, 0, H + .08), (W + .02, D + .02, .05), cap, .012)
     n = k.each([2, 3, 1])
     for i in range(n):
         x = (i - (n - 1) / 2) * W / n * .9
@@ -282,8 +288,7 @@ def chimney_stucco(k):
                 k.box((x + r * math.cos(q), r * math.sin(q), H + .34), (.012, .012, .1), GALV, 0)
             k.lathe(fillet([(r * 1.8, H + .37), (r * 1.78, H + .375), (0, H + .44), (0, H + .435)], .001), GALV, 22, c=(x, 0, 0)), k.lathe([(0, H + .433), (r * 1.78, H + .371)], GALV, 22, c=(x, 0, 0))
     k.box((0, 0, .01), (W + .16, D + .16, .02), TAR, .005)
-    for i in range(3):  # cracks with rust below
-        k.touch((k.u(-.3, .3), -D / 2, H - k.u(0, .3)), .2, .9, dirt=True)
+    k.touch((k.u(-.2, .2), -D / 2, H - .1), W * .8, .28, dirt=True)
 
 
 @kind("flue_pipe", 4, R, "roof")
@@ -444,9 +449,19 @@ def roof_hatch(k):
         W, D = (.8, 1.0) if k.n == 0 else (.95, .95)
         m = GALV if k.n == 0 else Mat("paint", "#8a8d86", .55, wear=.9, dirt=.7)
         k.box((0, 0, .15), (W, D, .3), m, .004, (2, 2, 1)), k.box((0, 0, .01), (W + .22, D + .22, .018), TAR, .005)
+        k.loft([[(-a, -b, z), (a, -b, z), (a, b, z), (-a, b, z)] for a, b, z in ((W / 2 + .09, D / 2 + .09, .02), (W / 2 + .012, D / 2 + .012, .1), (W / 2 + .008, D / 2 + .008, .12))], LEAD, sharp=20)  # flashing
+        for s in (-1, 1):
+            for y in np.linspace(-D / 2 + .08, D / 2 - .08, 5):
+                screw(k, (s * (W / 2 + .0085), y, .112), (s, 0, 0), .006)
         with k.at(0, D / 2 + .02, .315, rx=k.each([0, -62])):
-            with k.warp(lump(.004, .3, 4)):
-                k.box((0, -D / 2 - .02, .03), (W + .08, D + .08, .05), m, .008, (3, 3, 1))
+            def cross(P):  # sheet folded crosswise, so that it doesn't drum: a very flat pyramid
+                q = 1 - np.maximum(np.abs(P[:, 0]) / (W / 2 + .04), np.abs(P[:, 1] + D / 2 + .02) / (D / 2 + .04))
+                P = P + vnoise3(P, .3, 4) * .003
+                P[:, 2] += .022 * np.clip(q, 0, 1) * (P[:, 2] > .03)
+                return P
+            with k.warp(cross):
+                k.box((0, -D / 2 - .02, .03), (W + .08, D + .08, .05), m, .008, (4, 4, 1), sharp=4)
+                k.box((0, -D / 2 - .02, .003), (W + .094, D + .094, .012), m, .002)
             k.box((0, -D - .06, .02), (.14, .03, .02), m, .003)
         if k.n == 1:
             k.box((0, 0, .3005), (W - .09, D - .09, .003), DARK, 0), k.tube([(-W / 2 + .05, .1, .3), (-W / 2 + .03, .16, .78)], .009, GALV, 7)
@@ -503,6 +518,22 @@ def roof_duct(k):
             c = np.asarray(p) + (np.asarray(q) - p) * i / n
             sz = (.03, w + .03, h + .03) if ax == 0 else (w + .03, .03, h + .03)
             k.box(c, sz, m, .002)
+            if 0 < i < n + 1 and ax == 0 and i % 2 == k.n % 2:  # joint wrapped in foil tape, already lifting
+                k.box(c + np.array([.034, 0, 0]), (.05, w + .004, h + .004), Mat("steel", "#c2c4c3", .35, wear=0, dirt=.35), 0, detail=True)
+            for s in (-1, 1):
+                for t in (-1, 1):
+                    e = c + (np.array([.018, s * (w / 2 + .006), t * (h / 2 + .006)]) if ax == 0 else np.array([s * (w / 2 + .006), .018, t * (h / 2 + .006)]))
+                    k.tube([e - (np.array([.04, 0, 0]) if ax == 0 else np.array([0, .04, 0])), e], .006, GALV, 6, detail=True)
+        for i in range(n):  # every panel is folded crosswise
+            a, b = np.asarray(p) + (np.asarray(q) - p) * i / n, np.asarray(p) + (np.asarray(q) - p) * (i + 1) / n
+            m_, L = (a + b) / 2, np.linalg.norm(b - a) - .03
+            u, v = (np.array([1., 0, 0]), np.array([0, 1., 0])) if ax == 0 else (np.array([0, 1., 0]), np.array([1., 0, 0]))
+            for n_, t_, half in ((np.array([0, 0, 1.]), v, w), (v, np.array([0, 0, 1.]), h), (-v, np.array([0, 0, 1.]), h)):
+                o = m_ + n_ * ((h if n_[2] else w) / 2 + .0004)
+                P = [o - u * L / 2 - t_ * half / 2, o + u * L / 2 - t_ * half / 2, o + u * L / 2 + t_ * half / 2, o - u * L / 2 + t_ * half / 2, o + n_ * .014]
+                F = [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]
+                fl = np.cross(P[1] - P[0], P[4] - P[0]) @ n_ < 0
+                k.add(P, [f[::-1] for f in F] if fl else F, m, sharp=3, solid=False, detail=True)
     w, h = k.each([(.42, .3), (.3, .3), (.55, .36)])
     z = .42
     m = GALV if k.n != 2 else Mat("paint", "#b9b6aa", .55, wear=.7, dirt=.7)

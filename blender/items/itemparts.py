@@ -36,6 +36,22 @@ def lump(amount, size, seed=0):
     return lambda P: P + vnoise3(P, size, seed) * amount
 
 
+def streaks(c, top, amount=.5, length=.7, width=.09, seed=0, soot="#2c2620"):
+    """a tint for tall flat parts: rain has washed dark runs down from `top` (z in the part's own frame); needs a few cells across"""
+    c, d = lin(c), lin(soot)
+
+    def fn(V):
+        t = V[:, 0] * 1.0 + V[:, 1] * 1.7
+        q = np.column_stack([t, 0 * t, V[:, 2] * .06])
+        n = vnoise(q, width, seed, 2)
+        run = length * (.25 + 1.3 * vnoise(np.column_stack([t, 0 * t + 5, 0 * t]), width * 1.6, seed + 3, 1))
+        f = amount * np.clip((n - .38) * 3.2, 0, 1) * np.clip(1 - (top - V[:, 2]) / run, 0, 1) ** .8
+        f = np.clip(f + amount * .5 * np.exp(-(top - V[:, 2]) / .05), 0, .85)[:, None]
+        m = vnoise(V, .3, seed + 9, 3)[:, None]
+        return c * (.86 + .28 * m) * (1 - f) + d * f
+    return fn
+
+
 def bend(axis, about, radius):
     """roll the plane around a cylinder: axis = the direction that curls ('x' or 'y'), radius > 0 curls up"""
     i = "xy".index(axis)

@@ -6,7 +6,7 @@ from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise, 
 from itemparts import bush, lump, note, screw, sprig
 from recipes_plants import _planting
 
-BRASS, STEEL, BLACK, GREY = "#a8823f", "#a9abab", "#1d1e20", "#8d9190"
+BRASS, STEEL, BLACK, GREY = "#b39a68", "#a9abab", "#1d1e20", "#8d9190"
 
 
 def GLASS(c="#fff0d2", rough=.35):
@@ -103,8 +103,8 @@ def doorbell(k):
     br = Mat("steel", BRASS, .3, wear=.6, dirt=.5)
     pearl = Mat("ceramic", "#e9e4d4", .15, wear=.1, dirt=.1)
     if k.n == 0:
-        disc(k, fillet([(.031, 0), (.031, .003), (.026, .006), (.024, .0055), (.016, .009), (.0125, .009), (.012, .006), (0, .006)], .0015), br, 26)
-        disc(k, fillet([(.0105, .005), (.0105, .009), (0, .012)], .002), pearl, 16)
+        disc(k, fillet([(.031, 0), (.031, .003), (.026, .006), (.024, .0055), (.016, .009), (.0125, .009), (.012, .006), (0, .006)], .0015), br, 40)
+        disc(k, fillet([(.0105, .005), (.0105, .009), (.006, .0113), (0, .012)], .002), pearl, 24)
     elif k.n == 1:  # a camera in it
         m, g = Mat("plastic", "#17181a", .35, wear=.1, dirt=.25), Mat("ceramic", "#0c0d10", .06, wear=0, dirt=.1)
         with k.at(rx=90):
@@ -384,10 +384,10 @@ def hose_tap(k):
     if k.n in (0, 3):  # a hose hangs on it
         g = Mat("rubber", k.each(["#2f5f3a", 0, 0, "#8a8f3a"]), .55, wear=.2, dirt=.6)
         n = 5
-        k.tube(spline([(0, y - .055, -.06), (.01, y - .06, -.14), (-.06, -.06, -.3), (-.17, -.045, -.2), (-.16, -.04, .02), (0, -.035, .1)], 6), .0085, g, 8)
+        k.tube(spline([(0, y - .055, -.06), (.01, y - .06, -.14), (-.06, -.06, -.3), (-.17, -.045, -.2), (-.16, -.04, .02), (0, -.035, .1)], 9), .0085, g, 8)
         for i in range(n):
             r, dz = .15 + .008 * i + k.u(-.01, .01), k.u(-.02, .02)
-            t = np.linspace(0, TAU, 26, endpoint=False)
+            t = np.linspace(0, TAU, 44, endpoint=False)
             k.tube(np.column_stack([r * .85 * np.sin(t) + k.u(-.01, .01), -.026 - .017 * i + .004 * np.sin(t * 2 + i), .085 - r * 1.15 + r * 1.15 * np.cos(t) + dz * (1 - np.cos(t))]), .0085, g, 7, closed=True, up=(0, 1, 0))
         slab(k, .05, .03, .1, Mat("paint", "#5a5d5a", .5, wear=.7, dirt=.5), 0, .066)
     else:  # drip below
@@ -473,7 +473,6 @@ def electric_meter(k):
 @kind("dryer_vent", 5, {"wall_low": 6, "wall_high": 2, "alley": 1}, "vent", mount=(.35, 1.2))
 def dryer_vent(k):
     m = [Mat("plastic", "#d9d5c8", .5, wear=.3, dirt=.7), Mat("galv", "#a2a4a2", .45, wear=.3, dirt=.6), Mat("paint", "#cfc6b2", .55, wear=.8, dirt=.7), Mat("plastic", "#6a4a34", .5, wear=.3, dirt=.6), Mat("steel", "#b9bbba", .35, wear=.2, dirt=.6)][k.n]
-    lint = Mat("fleece", "#9a969a", 1, wear=0, dirt=.3)
     if k.n in (0, 3):  # three flaps
         slab(k, .16, .16, .012, m, bev=.003)
         for s in (-1, 1):
@@ -492,9 +491,6 @@ def dryer_vent(k):
         k.lathe([(.0, -.0905), (.046, -.0905)][::-1], Mat("rubber", "#101010", .95), 18, c=(0, -.1, 0))
         for q in (.02, .06):
             disc(k, fillet([(.0515, q), (.054, q + .002), (.0515, q + .005)], .001), m, 26, detail=True)
-    for i in range(7):  # lint
-        x, z = k.u(-.05, .05), k.u(-.085, -.05)
-        k.tube(spline([(x, -.045, z), (x + k.u(-.01, .01), -.05, z - .02), (x + k.u(-.02, .02), -.045, z - k.u(.03, .05))], 3), [.002, .003, .004, .003, .003, .002, .0006], lint, 4, detail=True)
     k.touch((0, -.02, -.08), .12, .7, dirt=True)
 
 
@@ -654,9 +650,15 @@ def downspout(k):
     H, r = k.each([3.1, 2.9, 3.3, 3.0, 2.8]), .04
     y = -.06
     if k.n in (0, 2):  # square, folded
-        sq = lambda z, yy=y, s=1.0: [(-.038 * s, yy - .028 * s, z), (.038 * s, yy - .028 * s, z), (.038 * s, yy + .028 * s, z), (-.038 * s, yy + .028 * s, z)]
+        def sq(z, yy=y, s=1.0):  # rolled with ribs, as they all are
+            a, b, d = .038 * s, .028 * s, .0028
+            f = [(-a + 2 * a * t, -b + (d if i % 2 else 0)) for i, t in enumerate((0, .16, .22, .40, .46, .54, .60, .78, .84, 1))]
+            f = [(x, -b + d * (i in (2, 3, 6, 7))) for i, (x, _) in enumerate(f)]
+            e = [(a - d * (i in (1, 2)), -b + 2 * b * t) for i, t in enumerate((.3, .4, .6, .7))]
+            r = f + e
+            return [(x, yy + q, z) for x, q in r + [(-x, -q) for x, q in r]]
         k.loft([sq(.12), sq(H * .5)], m, sharp=20), k.loft([sq(H * .5 - .04, y, 1.05), sq(H - .1, y)], m, sharp=20)
-        k.loft([sq(H - .1), [(-.038, y - .028, H + .02), (.038, y - .028, H + .02), (.038, y + .028, H - .07), (-.038, y + .028, H - .07)], [(-.038, .02, H + .02), (.038, .02, H + .02), (.038, .02, H - .05), (-.038, .02, H - .05)]], m, sharp=20)
+        k.loft([[(-.038, y - .028, H - .1), (.038, y - .028, H - .1), (.038, y + .028, H - .1), (-.038, y + .028, H - .1)], [(-.038, y - .028, H + .02), (.038, y - .028, H + .02), (.038, y + .028, H - .07), (-.038, y + .028, H - .07)], [(-.038, .02, H + .02), (.038, .02, H + .02), (.038, .02, H - .05), (-.038, .02, H - .05)]], m, sharp=20)
         a = [(-.038, y - .028, .13), (.038, y - .028, .13), (.038, y + .028, .13), (-.038, y + .028, .13)]
         k.loft([a, [(-.038, y - .06, .07), (.038, y - .06, .07), (.038, y + .01, .03), (-.038, y + .01, .03)], [(-.042, y - .13, .055), (.042, y - .13, .055), (.042, y - .12, .004), (-.042, y - .12, .004)]], m, caps=(False, True), sharp=20)
     else:
@@ -789,10 +791,16 @@ def flood_light(k):
         for s in ((0,) if k.n == 0 else (-1, 1)):
             k.tube([(s * .03, -.03, 0), (s * .08, -.08, -.02)], .01, m, 8)
             with k.at(s * .1, -.12, -.03, rx=52, rz=s * 20):
-                k.box((0, 0, 0), (.17, .13, .045) if k.n == 0 else (.11, .11, .04), m, .008)
-                k.box((0, 0, .024), (.145, .105, .004) if k.n == 0 else (.09, .09, .004), GLASS("#f4f4f0", .1), .001)
+                w, h = (.17, .13) if k.n == 0 else (.11, .11)
+                k.prism(rrect(w, h, .012, 3), -.022, .02, m, .005), k.prism(rrect(w - .004, h - .004, .011, 3), .019, .028, m, .003, holes=[rrect(w - .026, h - .026, .006, 2)])
+                k.box((0, 0, .0205), (w - .024, h - .024, .003), GLASS("#e9e9e2", .1), 0)
+                for a in (-1, 1):
+                    for b in (-1, 1):
+                        screw(k, (a * (w / 2 - .0065), b * (h / 2 - .0065), .028), (0, 0, 1), .0035)
+                        k.box((a * (w * .22), b * (h * .2), .0225), (w * .3, h * .26, .0012), Mat("ceramic", "#e6d9a8", .4, wear=0, dirt=0, glow=True), 0, detail=True)
                 for i in range(6):
                     k.box((-.06 + .024 * i if k.n == 0 else -.04 + .016 * i, 0, -.03), (.003, .1, .018), m, 0, detail=True)
+            k.tube(fillet([(s * .1 - .066 * (k.n == 0), -.105, -.04), (s * .06 - .07 * (k.n == 0), -.06, -.075), (s * .02, -.032, -.03)], .02, 3), .0035, Mat("rubber", "#17181a", .7, dirt=.4), 6, detail=True)
         if k.n == 1:  # movement sensor
             k.lathe(fillet([(0, -.09), (.022, -.085), (.026, -.06), (.02, -.045), (0, -.045)], .006), Mat("ceramic", "#d8d6cc", .3, wear=0), 14, c=(0, -.05, 0))
     else:  # wall pack
