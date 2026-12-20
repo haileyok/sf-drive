@@ -713,7 +713,10 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     lit([...P(la, -rev, floor + 0.022), ...P(a, back + 0.05, v + 0.012), ...P(b, back + 0.05, v + 0.012), ...P(lb, -rev, floor + 0.022)], 0.5);
     s.use(fm);
     lit([...P(a, back, head - e), ...P(la, -rev, head - e), ...P(lb, -rev, head - e), ...P(b, back, head - e)], 0.38);
-  } else glass(o.u0, o.u1);
+  } else {
+    glass(o.u0, o.u1);
+    s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.8);
+  }
   if (o.sign) {
     const { kind, col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan), sw = u1 - u0, uc = (u0 + u1) / 2;
     if (kind === BOARD.box) s.use(fm); else s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });

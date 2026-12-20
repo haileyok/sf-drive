@@ -84,6 +84,19 @@ def write_shut(o, rows, tiles):
         t.rename(f)
 
 
+def write_signs(names, tiles):
+    """`signs` in the building tiles: names of shops that would have had the trade of a neighbour (src/buildings/dev/shops.ts)."""
+    for f in sorted(tiles.glob("*.json")):
+        d, mine = json.loads(f.read_text()), names.get(f.stem, {})
+        for b in d["buildings"]:
+            b.pop("signs", None)
+            if b.get("id") in mine:
+                b["signs"] = mine[b["id"]]
+        t = f.with_suffix(".json.tmp")
+        t.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
+        t.rename(f)
+
+
 def level_yards(o):
     """The reach of the steps if the yard is made level at today's height at the facade: down to the yard, or on to the sidewalk when that is nearer."""
     d, ws = to_walk(o)
@@ -122,7 +135,11 @@ def main(tiles=OUT / "buildings", root=REPO, work=WORK):
         t = work / f"{name}.json.tmp"
         t.write_text(json.dumps(v, separators=(",", ":"), allow_nan=False))
         t.rename(work / f"{name}.json")
-    subprocess.run(["node", str(bundle("shops", root)), str(tiles), str(work / "shops.json")], cwd=root, check=True)
+    # names last: which shop is next to which is known only now
+    plan = "--plan" in sys.argv
+    subprocess.run(["node", str(bundle("shops", root)), str(tiles), str(work / "shops.json"), *([] if plan else [str(work / "signs.json")])], cwd=root, check=True)
+    if not plan:
+        write_signs(json.loads((work / "signs.json").read_text()), tiles)
     k = o["kind"]
     for q in ("stairs", "path", "garage"):
         m = k == q

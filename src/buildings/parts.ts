@@ -17,6 +17,8 @@ export interface Look {
   high?: number;
   seed: number;
   use: number;
+  /** names of shops that are not left to chance (types.ts) */
+  signs?: number[];
 }
 
 export type Trim = "vic" | "edw" | "flat" | "stone" | "none";
@@ -384,23 +386,33 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number }
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number; key: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
 /** Floor in front of a shop's door: cast and smoothed, painted, or red tiles. */
 const ENTRY: readonly Mat[] = [[168, 162, 150], [146, 144, 140], [186, 176, 158], [112, 110, 108], [104, 52, 44], [70, 82, 76]].map((c) => ({ layer: L.concrete, r: c[0], g: c[1], b: c[2], wear: 0.35 }));
 const TILES: Mat = { layer: L.brickpaint, r: 142, g: 82, b: 62, wear: 0.4 };
 
+/** Number of the name of a shop: chance decides, and `signs` where neighbours would have the same trade. */
+export function shopName(seed: number, key: number, signs?: readonly number[]): number {
+  for (let i = 0; signs && i < signs.length; i += 2) if (signs[i] === key) return signs[i + 1];
+  return (Math.floor(rnd(seed, 2600) * 96) + key * 41) % 96;
+}
+
+/** What a shop of that name sells (SHOP_ROOMS) and the byte that its room and its light hang on. */
+export function shopTrade(seed: number, key: number, name: number): { kind: number; byte: number } {
+  const kind = SHOP_ROOMS[name], looks = LOOK_OF[kind], what = looks ? Number(looks[name - SHOP_ROOMS.indexOf(kind)]) : 0, a = rnd(seed, key * 31 + 41);
+  return { kind, byte: kind * 23 + (!looks ? Math.floor(a * 22.99) : what ? 3 + what * 5 + Math.floor(a * 4.99) : Math.floor(a * 7.99)) };
+}
+
 /** What both forms of a shop front share: name, room, frame, door and floor. On a slope the door is at the upper end, level with the pavement. */
 export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
   const dc = w > 3.2 && !o.side ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
-  // neighbours never have the same name
-  const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name], looks = LOOK_OF[kind], what = looks ? Number(looks[name - SHOP_ROOMS.indexOf(kind)]) : 0;
-  const rest = !looks ? Math.floor(r(41) * 22.99) : what ? 3 + what * 5 + Math.floor(r(41) * 4.99) : Math.floor(r(41) * 7.99);
+  const name = shopName(k.seed, o.key, k.signs), { kind, byte } = shopTrade(k.seed, o.key, name);
   return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
     /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
-    inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: kind * 23 + rest }) };
+    inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: byte }) };
 }
 
 /** Floor of a recess that rises from the pavement (depth w1, height v1) to the door (w0, v0), as the drawn ground does behind the wall. */
@@ -492,9 +504,12 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
     s.use(entry);
     ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
-  } else glass(o.u0, o.u1);
+  } else {
+    glass(o.u0, o.u1);
+    s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.75);
+  }
   const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed });
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const { col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan);
