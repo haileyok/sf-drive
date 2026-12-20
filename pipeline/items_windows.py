@@ -29,8 +29,8 @@ SHOWS = {
     0: ("tool_board:0-2 shop_shelf:6 step_ladder tool_board:0-2", "paint_tins", "shop_shelf:6 tool_board:0-2"), 1: ("tea_jars shop_shelf:0,1 tea_jars basket_group vase_group", "orchid_pots", "shop_shelf:0,1"),
     2: ("fabric_bolts shop_shelf:4 old_machine:1", "", "shop_shelf:4 fabric_bolts:3"), 3: ("tool_board:3 shop_shelf:6 step_ladder", "paint_tins", "shop_shelf:6"), 4: ("lamp_group floor_lamp", "", ""),
     5: ("table_setting shop_shelf:5 ceramics_shelf", "", "shop_shelf:5 ceramics_shelf"), 6: ("book_display shop_shelf:9 globe_desk old_machine:0,5", "book_display:0,2", "shop_shelf:9 magazine_rack"),
-    7: ("toy_shelf shop_shelf:9 kids_bike kids_scooter", "toy_shelf", "shop_shelf:9 toy_shelf"), 8: ("shop_shelf:8,3 orchid_pots", "", "shop_shelf:8,3"), 9: ("device_table tv_wall", "", "shop_shelf:9"),
-    10: ("bed_frame mattress nightstand", "", ""), 11: ("shop_shelf:8,3 magazine_rack", "", "shop_shelf:8,3"), 12: ("bicycle bicycle kids_bike", "", "tool_board:1"), 13: ("tool_board:1,0", "", "tool_board:1"),
+    7: ("toy_shelf shop_shelf:9 kids_bike kids_scooter", "toy_shelf", "shop_shelf:9 toy_shelf"), 8: ("shop_shelf:8,3 orchid_pots", "", "shop_shelf:8,3"), 9: ("table_setting shop_shelf:5 basket_group tea_jars", "cake_stand", "shop_shelf:5"),
+    10: ("fabric_bolts basket_group shop_shelf:4 sock_rack", "", "fabric_bolts:3 shop_shelf:4"), 11: ("shop_shelf:8,3 magazine_rack", "", "shop_shelf:8,3"), 12: ("toy_shelf lamp_group luggage_stack shop_shelf:9 globe_desk kids_scooter basket_stack", "book_display toy_shelf", "shop_shelf:9"), 13: ("tool_board:1,0", "", "tool_board:1"),
     14: ("pet_goods", "dog_bowl", "pet_goods:1,3 shop_shelf:8"), 15: ("bookshelf step_ladder ceramics_shelf", "", "ceramics_shelf"),
     16: ("mannequin gown mannequin", "hat_stand jewel_bust bag_display", "clothes_rail"), 17: ("fabric_bolts dress_form old_machine:1 shop_shelf:4", "", "fabric_bolts:3 shop_shelf:4"), 18: ("shoe_display shop_shelf:7", "shoe_display", "shop_shelf:7"),
     19: ("hat_stand mannequin", "hat_stand", "hat_stand"), 20: ("sock_rack shoe_display", "", "sock_rack"), 21: ("gown:0,1 gown:0-2", "jewel_bust shoe_display", ""), 22: ("clothes_rail old_machine luggage_stack mannequin trophies lamp_group hifi_stack guitar_stand jeans_table", "hat_stand bag_display", "clothes_rail"),
@@ -38,11 +38,14 @@ SHOWS = {
     27: ("bread_table:0-3 donut_trays:1,2 bread_table:4", "cake_stand", ""), 29: ("bread_table:0-3 bread_table:0,1", "cake_stand", ""), 30: ("tea_jars tea_jars shop_shelf:0 vase_group", "coffee_grinder", ""), 32: ("donut_trays:0 donut_trays:0,1", "cake_stand", ""),
     33: ("citrus_pot fruit_stand", "", ""), 36: ("tea_jars shop_shelf:0 table_setting vase_group", "cake_stand", ""), 37: ("donut_trays:2 bread_table:4", "cake_stand", ""),
     39: ("cheese_table bread_table:0 bottle_shelf", "", ""), 45: ("fish_tank crab_pots", "lucky_cat", ""), 54: ("cheese_table bottle_shelf elephant_ear", "", ""), 55: ("firewood", "", ""), 57: ("fish_tank bottle_shelf", "", ""),
-    71: ("flower_buckets orchid_pots flower_buckets vase_group:0,1,3", "orchid_pots", ""), 72: ("eyewear_stand", "", "eyewear_stand:0"), 73: ("easel_painting picture_stack wall_mirror", "", ""), 74: ("ceramics_shelf vase_group vase_group", "", "ceramics_shelf"),
-    75: ("globe_desk luggage_stack old_machine:5", "", ""), 76: ("shell_chairs orchid_pots", "", "shop_shelf:0"), 77: ("elephant_ear calathea_clump snake_plant rubber_plant plant_stand cactus_pot orchid_pots", "", ""), 78: ("lamp_group floor_lamp", "", ""),
+    71: ("flower_buckets orchid_pots flower_buckets vase_group:0,1,3", "orchid_pots", ""), 72: ("", "", ""), 73: ("easel_painting picture_stack wall_mirror", "", ""), 74: ("ceramics_shelf vase_group vase_group lamp_group", "", "ceramics_shelf"),
+    75: ("easel_painting small_bronze picture_stack", "", ""), 76: ("picture_stack easel_painting magazine_rack", "", ""), 77: ("elephant_ear calathea_clump snake_plant rubber_plant plant_stand cactus_pot orchid_pots", "", ""), 78: ("lamp_group floor_lamp", "", ""),
     79: ("bottle_shelf soda_stack can_pyramid", "", "bottle_shelf"), 81: ("fruit_stand basket_stack melon_bin", "", ""), 82: ("bottle_shelf cheese_table can_pyramid", "", "bottle_shelf"), 86: ("magazine_rack old_machine:3", "", "magazine_rack"), 87: ("fruit_stand basket_stack melon_bin", "", ""),
     88: ("bottle_shelf bar_stool", "", "bottle_shelf"), 93: ("book_display old_machine:0 globe_desk book_cart", "book_display:0,2", "book_display:0,2"), 94: ("book_display book_cart globe_desk luggage_stack", "book_display:0,2", "book_display:0,2")}
 BRIGHT = {4, 78}      # shops of lamps
+BARE = {72}           # the room itself has the things right behind the pane: glasses on blocks
+# kind 6 is four sorts of shop; where the row has no name, the byte of its light says which (from 138 on: pictures, flowers, ceramics and lamps, optician)
+SORTS = ((8, 70), (13, 71), (18, 74), (99, 72))
 # a till at the back: how likely
 TILL = {0: .75, 1: .7, 6: .35, 7: .6, 9: .8}
 LAMPS = {1: .25, 2: .75, 3: .7, 5: .4, 6: .5, 8: .8, 9: .3}
@@ -157,11 +160,11 @@ def run(P, near=None):
         if kind not in WINDOW:
             paper(put, key, a, u, out, L, door, glass, r[7], floor, h, light)
             continue
-        name = r[15] if len(r) > 15 else -1
+        name = r[15] if len(r) > 15 else next(q for v, q in SORTS if light - 138 < v) if kind == 6 else -1
         floor_, bed, back = ([t for t in q.split() if t.partition(":")[0] in P.cat] for q in SHOWS.get(name, (*WINDOW[kind], "")))
         floor_ = floor_ or WINDOW[kind][0].split()
         theme = floor_[int(rnd("theme", *key) * len(floor_))]
-        if rnd("dressed", *key) < .9:
+        if rnd("dressed", *key) < .9 and name not in BARE:
             x, i, had = .3 + .4 * rnd("x", *key), 0, set()
             while x < L - .4 and i < 14:
                 k = (*key, i)

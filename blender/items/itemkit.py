@@ -59,13 +59,21 @@ FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, 
         "monobloc_chair": 5, "sneakers": 5, "patio_umbrella": 5, "picket_fence": -4, "skateboard": 4, "surfboards": 4, "milk_crate": 4, "broom": 3, "bucket": 4, "book_display": 3, "ceramics_shelf": 4, "donation_bin": 3,
         "sale_table": -4, "clothes_rail": 4, "hand_truck": 3, "rocking_chair": 4, "shell_chairs": 4, "wood_chair": 5, "storage_tubs": 4, "plant_stand": 4, "terracotta_stack": 3, "easel_painting": -4,
         "stoop_bench": 5, "garden_shed": 4, "grocery_bag": 3, "shoe_display": 3, "bag_display": 4, "floor_lantern": 4, "glazed_animal": 4, "milk_can": 3, "bird_feeder": 3, "wind_chime": 2, "snake_plant": 4, "agave_pot": 4,
-        "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3}
+        "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3,
+        "cafe_counter": -5, "espresso_machine": -4, "shop_counter": -6, "patio_sofa": -6, "patio_set": -5, "sun_lounger": 5, "deck_box": 4, "bar_cart": 4, "paddling_pool": 3, "cornhole": -4, "bee_hive": 3,
+        "lunch_table": -3, "potting_bench": 3, "skate_ramp": -4, "dinghy": 4, "fish_tubs": 3, "net_heap": 3, "key_box": -4}
 PLANTS = set(AGAIN)
 AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
                  "roof_hatch": 4, "mini_splits": 2, "pipes_on_blocks": 3, "cell_antenna": 3, "big_dish": 2, "roof_deck": 4, "doorbell": 6, "intercom": 5, "fire_connection": 5, "sprinkler_bell": 4, "camera": 4, "dryer_vent": 5,
                  "hose_tap": 4, "gas_meter": 3, "window_ac": -4, "phone_box": 5, "outdoor_socket": 3, "conduit_run": -4, "cable_coil": 4, "flood_light": 4, "mail_slot": -5, "drink_fridge": -3, "fire_pit": 4, "grill": 3,
                  "wheel_stop": -4, "birdbath": 3, "bed_edging": -4, "coffee_cup": 4, "pizza_box": 3, "lucky_cat": 4, "cake_stand": 4, "garden_fountain": 3, "stone_lantern": 2, "rain_barrel": 3, "compost_bin": 2, "hot_tub": 2,
-                 "parcels": 4, "moving_box": 3, "cardboard_bundle": 3, "picnic_table": 3, "river_stones": 3, "firewood": 3, "nightstand": 3, "electric_meter": 3, "solar_light": 2, "water_tank": 3, "cooling_tower": 2}
+                 "parcels": 4, "moving_box": 3, "cardboard_bundle": 3, "picnic_table": 3, "river_stones": 3, "firewood": 3, "nightstand": 3, "electric_meter": 3, "solar_light": 2, "water_tank": 3, "cooling_tower": 2,
+                 "paper_lanterns": 4, "bottle_shelf": -4, "porch_lamp": 3, "porch_globe": 3, "porch_lantern": 3, "porch_sconce": 3, "porch_shade": 3, "pull_box": -3, "water_box": -3, "manhole_lid": -3, "cleanout": -3, "spray_marks": -4,
+                 "solar_panels": -3, "radio_mast": 3, "gulls": 4, "pigeons": 4, "crows": 3, "cat": 5, "dog": -6, "squirrel": 3, "lattice_screen": 3, "boulder": 6, "fallen_log": 4, "tree_stump": 4, "cold_frame": 3, "garden_statue": 3, "pergola": -3,
+                 "garden_arch": 3, "pelican": 2, "cormorant": 2, "sea_lion": 3, "pile_cluster": -3, "dried_goods": -4, "street_shrine": 3, "park_grill": 2, "dog_station": 2, "luggage_stack": 3,
+                 "pine_litter": 4, "cypress_litter": 4, "gum_litter": 4, "ginkgo_litter": 3, "plane_litter": 4, "magnolia_litter": 4, "ficus_litter": 5, "cherry_litter": 5, "plum_litter": 4, "olive_litter": 5,
+                 "elm_litter": 5, "brisbane_litter": 5, "pohutukawa_litter": 4, "pittosporum_litter": 6, "palm_boots": 3, "gutter_leaves": 8, "cigarette_ends": 4, "soda_cans": 4, "flyers": 3, "bottles": 3, "crisp_bags": 4, "napkins": 3, "plastic_bag": 4, "receipts": 3,
+                 "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3}
 
 
 def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):

@@ -491,7 +491,7 @@ def paddling_pool(k):
         k.lathe([(0, .006), (R, .006), (R, .012), (0, .012)], Mat("plastic", cols[1], .4, wear=0, dirt=.2), 30)
         top = .20
     if n != 3:
-        k.lathe([(0, top), (R * (.90 if n != 1 else .88), top)], Mat("ceramic", "#7fb8c4", .03, wear=0, dirt=.05), 34, sharp=20)
+        k.lathe([(0, top), (R * (.90 if n != 1 else .88), top)], Mat("ceramic", "#7fb8c4", .03, wear=0, dirt=.05).but(fixed=True), 34, sharp=20)
         for i in range(3):      # what floats in it
             with k.at(k.u(-.35, .35), k.u(-.35, .35), top, rz=k.u(0, 360)):
                 if i == 0:

@@ -33,19 +33,27 @@ ALONE = {"street_piano": 900}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
 
+# what lies under each kind of tree, and which of the looks of gutter_leaves (every eighth is alike) has the colour of it
+FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), "tree_redwood": ("cypress_litter", 5), "tree_eucalyptus": ("gum_litter", 5), "tree_ginkgo": ("ginkgo_litter", 2), "tree_plane": ("plane_litter", 0),
+        "tree_magnolia": ("magnolia_litter", 1), "tree_ficus": ("ficus_litter", 4), "tree_cherry": ("cherry_litter", 3), "tree_plum": ("plum_litter", 7), "tree_olive": ("olive_litter", 4), "tree_elm": ("elm_litter", 6),
+        "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
+FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
+
+
 class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.lone = {}
-        self.by, self.tall = {}, []                                                    # tall: what is seen from all over town (items_over.py)
+        self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
                 if c.get("mount") and not p.startswith("wall"):      # it hangs on a wall whatever the place: items_fixtures.py
                     continue
                 if p == "restaurant" and ("shop_window" in c["places"] or "cafe_inside" in c["places"]):      # these stand inside
                     continue
-                self.by.setdefault(p, []).append((k, w))
+                self.by.setdefault(p, []).append((k, w * (.35 if c["group"] == "litter" else 1)))      # small rubbish has its own round along the kerbs
+                self.drop.setdefault(p, []).append((k, w))
 
     def free(self, p, r, flat=False):
         """flat: it lies in the paving, so it may be in front of a door"""
@@ -64,7 +72,7 @@ class Place:
     def pick(self, place, key, group=None, lean=True, at=None, strict=False):
         """A kind for this place by weight; lean: there is a wall for things that need one; at: not one that is there already within 30 m, if there are others
         (strict: none at all then)."""
-        c = [(k, w) for k, w in self.by.get(place, ()) if w and (group is None or CAT[k]["group"] == group) and (lean or not CAT[k]["back"]) and k not in self.deny]
+        c = [(k, w) for k, w in (self.drop if group == "litter" else self.by).get(place, ()) if w and (group is None or CAT[k]["group"] == group) and (lean or not CAT[k]["back"]) and k not in self.deny]
         if at is not None:
             c = [(k, w) for k, w in c if k in OFTEN or not self.seen(k, at)] or ([] if strict else c)
         if not c:
@@ -345,7 +353,7 @@ def fronts(b, o):
 
 
 # what stands in rows and heaps in reality, too
-OFTEN = {"trash_bags", "bin_black", "bin_blue", "bin_green", "leaf_litter", "cigarette_ends", "traffic_cone", "traffic_drum", "moving_box", "produce_crate", "milk_crate", "pallet", "soda_cans", "pigeons",
+OFTEN = {"trash_bags", "bin_black", "bin_blue", "bin_green", "leaf_litter", "gutter_leaves", "cigarette_ends", "traffic_cone", "traffic_drum", "moving_box", "produce_crate", "milk_crate", "pallet", "soda_cans", "pigeons",
          "gulls", "coffee_cup", "manhole_lid", "water_box", "pull_box", "cleanout", "dock_weeds", "sourgrass", "dandelions", "bottles"}
 LOW, MID, TALL = "ground_cover gazania_patch periwinkle_patch succulent_bed", "lavender_bush grass_clump fern_clump flower_spikes agapanthus calla_lily rose_bush agave calathea_clump", \
     "hydrangea shrub_round flax cordyline canna elephant_ear"
@@ -456,12 +464,28 @@ def yards(P, near=None):
                     P.block(p, r)
 
 
+def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
+    """Leaves (tone: 0 to 7) or something else (tone: 0..1, which look) along the foot of the kerb. p: about where the kerb is, n: out into the road. Nothing where the kerb is lowered for a driveway."""
+    t = np.arange(-.36, .60, .04)
+    h = on_ground([p + n * e for e in t])
+    k = int(np.argmin(np.diff(h)))
+    if h[k] - h[k + 1] < .05 or h[k] - h[min(k + 3, len(h) - 1)] < .07:
+        return
+    q = p + n * (t[k + 1] + {"lamp_shards": .55, "tyre_shred": .4}.get(what, .17))        # the kerb is at +0.13 m in the model
+    f = on_ground([q + u * .8, q - u * .8, q])
+    if abs(f[0] + f[1] - 2 * f[2]) > .05 or f[2] - h[k + 1] > .06:
+        return
+    if what in CAT:
+        c = CAT[what]["looks"]
+        P.put(what, q, None, np.arctan2(*n), key, "litter", (tone + 8 * int(rnd("gl", *key) * (c // 8)) + .5) / c if what == "gutter_leaves" else tone, .002)
+
+
 def run(near=None, to=None):
     P = Place()
     tiles = [(i, j) for i in range(-10, 9) for j in range(-9, 10)]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
-    trees, lamps = [], []
+    trees, lamps, crowns = [], [], {}
     for i, j in tiles:
         f = OUT / f"props/{i}_{j}.json"
         for k, rows in (json.loads(f.read_text()) if f.exists() else {}).items():
@@ -478,7 +502,8 @@ def run(near=None, to=None):
                         for t in (-1, 1):
                             P.block(p + np.array([np.cos(r[3]), -np.sin(r[3])]) * t * (1.3 if k == "bus_shelter" else .6), .5)
                 if tree:
-                    trees.append((p, r[1]))
+                    trees.append((p, r[1], k))
+                    crowns.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append((p, k))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
                     lamps.append((p, r[1], r[3]))
     garage = {}
@@ -507,7 +532,7 @@ def run(near=None, to=None):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             back += rears(b, o)
-    log("around the houses", items_sites.run(P, near, front, polys, back, rooms, trees))
+    log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue
@@ -552,14 +577,23 @@ def run(near=None, to=None):
                     P.block(p, .3)
         for m in range(int(L // 5)):                                          # what the wind and people leave: at the kerb or against the wall
             if rnd("lit", *key, m) < (.34 if shop else .2):
-                k = P.pick("sidewalk_shop" if shop else "sidewalk_home", (*key, "l", m), "litter")
                 out = d - .12 - .4 * rnd("ly", *key, m) ** 2 if rnd("lz", *key, m) < .6 else .12 + .3 * rnd("ly", *key, m)
                 p = s((m + rnd("lx", *key, m)) * 5 / L) + n * out
+                k = P.pick("sidewalk_shop" if shop else "sidewalk_home", (*key, "l", m), "litter", at=p)
                 if k and P.free(p, .1, True):
                     P.put(k, p, None, 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter")
             if rnd("glass", *key, m) < .012 and "car_glass" in CAT:                    # a car stood here with a bag on its seat
                 p = s((m + rnd("gx", *key, m)) * 5 / L) + n * (d + (-.22 if rnd("gs", *key, m) < .6 else .30))
                 P.put("car_glass", p, None, np.arctan2(*n), (*key, "glass", m), "litter")
+            if rnd("bump", *key, m) < .007:                                                  # and here one touched another
+                i = rnd("bk", *key, m)
+                gutter(P, s((m + rnd("bx", *key, m)) * 5 / L) + n * d, n, u, (*key, "bump", m), rnd("bl", *key, m), "lamp_shards" if i < .45 else "hubcap" if i < .82 else "tyre_shred")
+            if "gutter_leaves" in CAT:                                                        # the gutter: leaves and grit, most of it under trees
+                p = s((m + .5 + .5 * (rnd("ux", *key, m) - .5)) * 5 / L) + n * d
+                i, j = int(p[0] // 8), int(p[1] // 8)
+                over = min(((float(np.hypot(*(q - p))), k) for a_ in (-1, 0, 1) for b_ in (-1, 0, 1) for q, k in crowns.get((i + a_, j + b_), ())), default=(99, ""))
+                if rnd("ut", *key, m) < (.5 if over[0] < 6 else .12):
+                    gutter(P, p, n, u, (*key, "u", m), FALL.get(over[1], (0, int(rnd("uk", *key, m) * 8)))[1])
     yards(P, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
     for p, y, h in lamps:
@@ -569,13 +603,23 @@ def run(near=None, to=None):
             lo, hi = CAT["pole_banner"]["mount"]
             out = np.array([np.sin(h), np.cos(h)])                                    # the arm's side is the road
             P.put("pole_banner", p - out * .085, y + lo + (hi - lo) * .6, h + np.pi, key, "lamp_post", rnd("bk", *area))
-    for p, y in trees:
+    for p, y, kind in trees:
         key = (round(float(p[0]), 1), round(float(p[1]), 1))
         for m in range(3):                                                            # leaves under the tree, most of them in the gutter
             if rnd("leaf", *key, m) < .4 and "leaf_litter" in CAT:
                 h = 6.28 * rnd("lh", *key, m)
                 q = p + (.7 + 1.9 * rnd("ld", *key, m)) * np.array([np.sin(h), np.cos(h)])
-                P.put("leaf_litter", q, None, h, (*key, "leaf", m), "litter", None, .002)
+                what = FALL.get(kind, ("leaf_litter",))[0]
+                P.put(what if what in CAT else "leaf_litter", q, None, h, (*key, "leaf", m), "litter", None, .002)
+        if kind in FROND and "palm_frond" in CAT and rnd("frond", *key) < .3:             # the wind has been: it lies where there is room for all of it
+            a, b = FROND[kind]
+            w = (a + int((b - a) * rnd("fw", *key)) + .5) / CAT["palm_frond"]["looks"]
+            for m in range(8):
+                h = 6.28 * rnd("fh", *key, m)
+                x = np.array([np.cos(h), -np.sin(h)])
+                q = p + (.9 + 1.5 * rnd("fd", *key, m)) * np.array([np.sin(h), np.cos(h)]) + x * .8 * (rnd("fx", *key, m) - .5)
+                if all(P.free(q + x * e, .25) for e in (-1, -.35, .35, 1)) and P.put("palm_frond", q, None, h, (*key, "frond", m), "litter", w, .002):
+                    break
         if rnd("bed", *key) < .22:
             h = 6.28 * rnd("bh", *key)
             q = p + .55 * np.array([np.sin(h), np.cos(h)])
