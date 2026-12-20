@@ -40,7 +40,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^signal_head/, 500, 40],
   [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
-  [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
+  [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet|^cable_car/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
   [/./, 170, 18],
 ];
@@ -329,7 +329,7 @@ export class Props {
     const have = this.sorts.get(key);
     if (have) return have;
     const entry = this.manifest.kinds[key], [, range] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!, { size } = entry, long = Math.max(size[0], size[2]);
-    const box = /^(bus_shelter|signal_cab)/.test(key);
+    const box = /^(bus_shelter|signal_cab|cable_car)/.test(key);
     const s: Sort = {
       key, entry, plain: null!, kind: null, state: "open", range, high: entry.max[1], half: 0.5 * long, side: 0.6 * long,
       solid: key.startsWith("parked_car") ? 3 : box ? 2 : /^(tree_|palm_|lamp_|signal_(pole|post)|muni_pole|utility_pole|hydrant|mailbox)/.test(key) ? 1 : 0 };
@@ -520,7 +520,7 @@ export class Props {
         const rows = (await r.json()) as Rows;
         let t0 = await this.turn(performance.now()), k = 0;
         for (const [kind, list] of Object.entries(rows)) {
-          const tall = /^(tree|palm)_/.test(kind), car = kind === "parked_car" || kind === "scooter", lamp = kind.startsWith("lamp_");
+          const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), lamp = kind.startsWith("lamp_");
           for (const q of list) {
             if (++k % 8 === 0 && performance.now() - t0 > 1) t0 = await this.turn(t0);
             const n = q as number[];
