@@ -5,6 +5,7 @@ A strip holds all variants of one kind behind one another; the page plays a piec
 import json, os, sys
 import numpy as np
 from scipy import signal
+from coupe import burst
 from engine import fir, noise
 from lab import *
 
@@ -59,8 +60,8 @@ def add(a, b, at, gain):
     i = int(at * SR); n = max(len(a), i + len(b)); y = np.zeros(n); y[:len(a)] += a; y[i:i + len(b)] += b * gain; return y
 
 
-def strip(name, P):
-    P = same_level(soften(P), None); P = [np.r_[p, np.zeros(int(GAP * SR))] for p in P]; at = np.cumsum([0] + [len(p) for p in P]); x = np.concatenate(P); q = np.abs(x).max(); x *= min(1, .89 / q)
+def strip(name, P, k=.4):
+    P = same_level(soften(P, k), None); P = [np.r_[p, np.zeros(int(GAP * SR))] for p in P]; at = np.cumsum([0] + [len(p) for p in P]); x = np.concatenate(P); q = np.abs(x).max(); x *= min(1, .89 / q)
     np.save(OUT + name + ".npy", x.astype(np.float32)); json.dump({"cuts": [[round(at[i] / SR, 4), round((len(P[i]) - GAP * SR) / SR, 4)] for i in range(len(P))]}, open(OUT + name + ".json", "w")); print(f"{name:14s}{len(P)} steps {len(x) / SR:.1f} s  peak {db(np.abs(x).max()):.1f}", flush=True)
 
 
@@ -110,6 +111,19 @@ def do_cloth():
         for a in spots:
             n = int(rng.uniform(.26, .36) * SR); w = src[int(a * SR):][:n]; e = np.sqrt(signal.fftconvolve(w ** 2, np.ones(2400) / 2400, "same")) + 1e-6; out.append(w / e ** .6 * np.hanning(n) ** .8)
     strip("cloth", same_level(out, -30, .2))
+
+
+def do_others():
+    """the others' shoes where they aren't soft: leather soles and boots, on the same tiles as above. They go into the pack that comes last; until then everybody wears trainers"""
+    rng = np.random.default_rng(6); dust = pieces("fsd_431893", .3, .22, 8, lo=700)
+
+    def hard(P, eq, toe, late, tick):
+        P = shaped(same_level(P), *eq); flat = shaped(P, [60, 300, 1200, 4000, 12000], [-3, -1, -4, -10, -16]); out = []
+        for i, p in enumerate(P):
+            t = np.arange(int(.05 * SR)) / SR; q = burst(len(t), rng, [900, 1800, 4500, 11000], [-14, 0, -4, -20], .0003, .0022); h = p.copy(); h[int(LEAD * SR):][:len(q)] += q / np.abs(q).max() * np.abs(p).max() * tick * rng.uniform(.6, 1.2)
+            y = add(h, flat[(i * 5 + 3) % len(P)], rng.uniform(*late), toe * rng.uniform(.6, 1.2)); s = dust[int(rng.integers(len(dust)))]; out.append(add(y, s, rng.uniform(.1, .16), rng.uniform(.3, .9) * rms(p) / rms(s) * .12))
+        return same_level(out)
+    strip("hard_walk", hard(pieces("fsd_273109", .25, .22, 8) + pieces("fsd_273116", .25, .22, 6), ([60, 150, 400, 900, 2000, 4000, 9000], [-6, -6, -3, 3, 8, 9, 5]), .5, (.075, .115), .16), .6)
 
 
 for name in sys.argv[3:] or ["concrete", "asphalt", "grass", "soil", "wood", "wet", "cloth"]: globals()["do_" + name]()

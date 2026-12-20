@@ -26,9 +26,11 @@ try {
     const a = (window.a ??= s.ctx.createAnalyser()), x = new Float32Array((a.fftSize = 16384)); m.desk.out.connect(a);
     await new Promise((r) => setTimeout(r, 500)); a.getFloatTimeDomainData(x);
     const t = s.ctx.currentTime; await new Promise((r) => setTimeout(r, 200));
-    return `${s.ctx.state}, clock ${s.ctx.currentTime > t ? "runs" : "stands"}, ${(10 * Math.log10(x.reduce((p, v) => p + v * v, 0) / x.length + 1e-12)).toFixed(0)} dB, muted ${s.muted}, all there ${m.whole}, cars ${m.cars?.count}, trouble "${s.trouble}"`;
+    return `${s.ctx.state}, clock ${s.ctx.currentTime > t ? "runs" : "stands"}, ${(10 * Math.log10(x.reduce((p, v) => p + v * v, 0) / x.length + 1e-12)).toFixed(0)} dB, muted ${s.muted}, all there ${m.whole}, ${m.bank.unpacked.toFixed(0)} MB unpacked, cars ${m.cars?.count}, trouble "${s.trouble}"`;
   }));
   const hide = (on) => page.evaluate((h) => { Object.defineProperty(document, "hidden", { value: h, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+  await open(); await page.evaluate(() => { window.unseen = true; }); await page.mouse.click(50, 50); await wait(1500); await say("a click, but no picture yet"); console.log("asked for:", asked.join(", ") || "nothing");
+  await page.evaluate(() => { window.unseen = false; }); await wait(1500); await say("now the picture is there"); console.log("asked for:", asked.join(", ") || "nothing"); asked.length = 0;
   await open(); await say("before a click"); console.log("asked for so far:", asked.join(", ") || "nothing");
   const t = Date.now(); await page.mouse.click(50, 50); await page.waitForFunction(() => window.s.mix?.whole || window.s.trouble, null, { timeout: 60000 }); console.log(`all there after ${((Date.now() - t) / 1000).toFixed(1)} s, in this order: ${asked.join(", ")}`);
   await wait(4000); await say("after it"); await page.keyboard.press("KeyM"); await wait(600); await say("M"); await page.keyboard.press("KeyM"); await wait(600); await say("M again");

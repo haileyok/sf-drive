@@ -55,5 +55,31 @@ def do_events():
     one("horn_0", "fsd_331540", 1.76, 2.55, 220); one("horn_1", "fsd_431841", .37, .90, 300); one("horn_2", "fsd_125520", 4.58, 5.65, 250); one("horn_3", "fsd_331542", 4.22, 5.35, 250); one("horn_4", "fsd_125520", 1.84, 4.35, 250, fades=(4, 200))
 
 
+def under(x, a, b, over=1.6, floor=.08):
+    """takes out what a recording also has between the seconds a and b, where only the street is heard"""
+    f, t, Z = signal.stft(x, SR, nperseg=1024, noverlap=768); P = np.abs(Z) ** 2; q = P[:, (t > a) & (t < b)].mean(1)[:, None]; g = np.sqrt(np.maximum(1 - over * q / (P + 1e-22), floor ** 2)); g = signal.convolve2d(g, np.ones((3, 3)) / 9, "same", "symm")
+    return signal.istft(Z * g, SR, nperseg=1024, noverlap=768)[1][:len(x)]
+
+
+def do_doors():
+    """a bus at its stop: the air that lets it stand, its doors in and out (the air of one recording, the leaves and the frame of another), and a chime of our own"""
+    def with_(x, y, at, g): i = int(at * SR); x = x.copy(); n = min(len(y), len(x) - i); x[i:i + n] += y[:n] * g; return x
+    def out(name, x, *fades): x = ends(x, *fades); save(name, press(x, 9) / np.abs(press(x, 9)).max() * .7)
+    # opening: air at once, after a good second the leaves are at their stops
+    x = under(raw("fsd_379373", .8, 4.0, 130), .1, .5)[int(.50 * SR):int(2.75 * SR)]; y = ends(under(raw("fsd_379372", 0, 2.0, 90), .85, 1.02), 4, 60); out("door_0", with_(x, y[int(1.40 * SR):], 1.30, .9) + with_(np.zeros(len(x)), y[:int(.4 * SR)] * np.linspace(1, 0, int(.4 * SR)) ** .5, .02, .5), 4, 500)
+    # closing: without the warning tone of that bus
+    x = under(notch(raw("fsd_379373", 7.2, 10.7, 130), 3360, 3484, 4543, 4678, 10101, 10460), .3, .9)[int(.93 * SR):int(3.05 * SR)]; y = ends(under(raw("fsd_379374", .0, 1.9, 70), .6, .95), 4, 100); out("door_1", with_(x, y[int(1.0 * SR):], 1.22, 1.1), 4, 300)
+    # the brake that holds it while it stands
+    x = under(raw("fsd_360743", 22.4, 25.2, 420), 2.2, 2.7, 1.8, .04)[int(.78 * SR):int(1.75 * SR)]; out("air_2", x, 8, 420)
+    # two soft tones out of a small loudspeaker under the roof
+    n = int(1.5 * SR); t = np.arange(n) / SR; y = np.zeros(n); rng = np.random.default_rng(850)
+    for at, q in ((0, 659.26), (.34, 523.25)):
+        k = int(at * SR); u = t[:n - k]
+        for m, g, d in ((1, 1, .62), (2, .32, .34), (3, .16, .2), (4.02, .07, .11), (5.4, .05, .05)): y[k:] += g * np.sin(2 * np.pi * q * m * u) * np.exp(-u / d * 2.2) * np.minimum(u / .004, 1)
+    h = np.zeros(int(.22 * SR)); h[0] = 1; e = np.arange(len(h)) / SR; h += rng.standard_normal(len(h)) * np.exp(-e / .035) * (e > .004) * .012      # the room inside
+    y = signal.fftconvolve(y, h)[:n]; f = np.fft.rfftfreq(2 * n, 1 / SR); y = np.fft.irfft(np.fft.rfft(np.tanh(y * .9), 2 * n) * fir([200, 400, 700, 1500, 3500, 6000, 9000], [-20, -5, 0, 1, 0, -8, -24], f))[:n]; y = ends(y, 1, 300); save("chime", y / np.abs(y).max() * .5)
+
+
+
 if __name__ == "__main__":
-    for part in PART or ["engines", "electric", "rolling", "events"]: globals()["do_" + part]()
+    for part in PART or ["engines", "electric", "rolling", "events", "doors"]: globals()["do_" + part]()

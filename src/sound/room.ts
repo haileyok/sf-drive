@@ -24,7 +24,7 @@ export class Room {
   constructor(desk: Desk, bank: Bank) {
     this.towers = new Walls(desk, bank, "ir_towers"); this.street = new Walls(desk, bank, "ir_street"); this.open = new Walls(desk, bank, "ir_open");
     // how much of each bus the walls get: what is near drowns its echo, what is far comes by way of them
-    for (const [bus, gain] of [[desk.coupe, db(-9)], [desk.feet, db(-11)], [desk.cars, db(-5)], [desk.town, db(-7)]] as const) { const g = desk.ctx.createGain(); g.gain.value = gain; bus.connect(g).connect(desk.room); }
+    for (const [bus, gain] of [[desk.coupe, db(-9)], [desk.feet, db(-11)], [desk.others, db(-6)], [desk.cars, db(-5)], [desk.town, db(-7)]] as const) { const g = desk.ctx.createGain(); g.gain.value = gain; bus.connect(g).connect(desk.room); }
   }
   tick(dt: number, here: Float32Array, up: number): void {
     const low = 1 - ease(up, 10, 60), close = ease(here[Is.close], 0.12, 0.62) * low, tall = ease(here[Is.towers], 0.22, 0.7);

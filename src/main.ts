@@ -139,6 +139,8 @@ async function start() {
   /** called when the first picture can be seen: `streets` is some seconds sooner, while the programs are still being prepared */
   let show = () => {};
   const seen = new Promise<void>((r) => { show = r; });
+  let pictured = false;
+  void seen.then(() => { pictured = true; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
@@ -238,7 +240,7 @@ async function start() {
   // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
   const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
   if (crowd) part(rest, "people", poles.catch(() => {}).then(() => seen).then(() => crowd.load(turn, who || undefined)));
-  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player, traffic, signals });
+  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player, traffic, signals, crowd });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -348,7 +350,7 @@ async function start() {
   });
   let helped = true, reading = 0;
   const help = (on: boolean) => { helped = on; $("help").textContent = on ? HELP : "H help"; };
-  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound · H hides this";
+  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera, R back on the road) · [ ] time · P pause time · M sound · H hides this";
   help(true);
 
   /** what the people on foot have to know, asked for when they take a step */
@@ -398,7 +400,7 @@ async function start() {
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
     crowd?.update(dt, scenery);
-    sound?.frame(dt, !screen.open);
+    sound?.frame(dt, pictured);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);

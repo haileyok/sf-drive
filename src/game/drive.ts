@@ -2,11 +2,11 @@ import type { FlyCamera } from "../core/flyCamera";
 import type { Heights } from "../core/heights";
 import type { Props } from "../world/props";
 import type { Guest, Traffic } from "../world/traffic/traffic";
-import { CarPhysics, HALF_LENGTH, type Box, type Ground, type Input } from "./carPhysics";
+import { CarPhysics, HALF_LENGTH, HALF_WIDTH, touch, type Box, type Ground, type Input } from "./carPhysics";
 
 const BUILDING = 8, COUPE = "car.v11";
 
-/** Drive the coupe: F gets in and out, WASD or arrows, Space for the handbrake, C changes the camera, drag to look around. */
+/** Drive the coupe: F gets in and out, WASD or arrows, Space for the handbrake, C changes the camera, R puts the car back on the road, drag to look around. */
 export class Drive {
   readonly car: CarPhysics;
   on = false;
@@ -35,6 +35,7 @@ export class Drive {
     addEventListener("keydown", (e) => {
       if (e.repeat) return;
       if (e.code === "KeyF") { if (this.enter) this.enter(() => this.toggle()); else this.toggle(); }
+      if (e.code === "KeyR" && this.on && this.bring()) { this.yaw = this.car.yaw; this.look = this.lookUp = 0; this.sx = 1e9; this.eye.x = NaN; }
       if (e.code === "KeyC" && this.on) this.view = (this.view + 1) % 3;
       if (this.on && (e.code === "Space" || e.code.startsWith("Arrow"))) e.preventDefault();
     });
@@ -52,20 +53,35 @@ export class Drive {
     }
     if (!sim) return;
     const there = this.traffic.guest && Math.hypot(this.car.x - c.position.x, this.car.z - c.position.z) < 12;
-    if (!there) {                                                        // standing somewhere else: it is brought here
-      const n = sim.nearest(c.position.x, c.position.z);
-      if (!n) return;
-      sim.clear(n.x, n.z, 9);
-      this.car.place(n.x, n.z, n.heading);
-      this.guest.body = Math.max(0, this.traffic.bodies.findIndex((b) => b.key === COUPE));
-      this.traffic.guest = this.guest;
-      sim.player = { id: -1, path: null, x: n.x, z: n.z, heading: n.heading, length: HALF_LENGTH * 2, v: 0 };
-    }
+    if (!there && !this.bring()) return;
     this.on = true;
     this.yaw = this.car.yaw; this.look = this.lookUp = 0; this.pitch = 0.12;
     this.lastYaw = c.yaw; this.lastPitch = c.pitch;
     this.sx = 1e9;
     this.eye.x = NaN;
+  }
+
+  /** The coupe comes onto a lane close by where nothing stands in its way for the first metres; at worst onto the nearest one. */
+  private bring(): boolean {
+    const sim = this.traffic.sim, { x, z } = this.on ? this.car : this.camera.position;
+    if (!sim) return false;
+    const stands: Box[] = [], length = HALF_LENGTH * 2, width = HALF_WIDTH * 2;
+    this.props.solids(x, z, 70, stands);
+    const free = (x: number, z: number, heading: number, room: number) => !stands.some((o) => touch({ x, z, heading, length: length + room, width: width + room }, o));
+    let n: { x: number; z: number; heading: number } | null = null, tight = 3;
+    for (const p of sim.around(x, z, 120)) {
+      const bad = !free(p.x, p.z, p.heading, 0.3) ? 2 : [4, 8, 12, 16].some((m) => { const q = p.ahead(m); return !free(q.x, q.z, Math.atan2(q.dx, q.dz), 0.2); }) ? 1 : 0;
+      if (bad < tight) { tight = bad; n = p; }
+      if (!bad) break;
+    }
+    if (!n) return false;
+    sim.clear(n.x, n.z, 9);
+    sim.clear(n.x + Math.sin(n.heading) * 9, n.z + Math.cos(n.heading) * 9, 7);
+    this.car.place(n.x, n.z, n.heading);
+    this.guest.body = Math.max(0, this.traffic.bodies.findIndex((b) => b.key === COUPE));
+    this.traffic.guest = this.guest;
+    sim.player = { id: -1, path: null, x: n.x, z: n.z, heading: n.heading, length, v: 0 };
+    return true;
   }
 
   step(dt: number): void {
