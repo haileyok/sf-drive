@@ -32,7 +32,7 @@ import { NIGHT } from "../core/accents";
  * large things in their far form (128 m, to 330 m away), small things in theirs (64 m, to 95 m), everything coarse (64 m, to 45 m), everything fine (16 m, to 14 m).
  * What stands above the roofs or lies on the bay (cranes, frames of houses, ships) has a list of its own: coarse in squares of 256 m to 600 m away, beyond that far.
  * What is drawn is a matter of lists: where the coarse form is there, the far ones are left out, and where a fine part is there, that part of the coarse form.
- * While the loading screen is there only what stands within RING comes, with small pictures; the rest and the large pictures (core/finer.ts) follow when it is gone.
+ * While the loading screen is there only what stands within RING comes, all of it coarse, with small pictures; the far forms and the large pictures (core/finer.ts) follow when it is gone.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
@@ -156,7 +156,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             N = normalize(N - ${f(RELIEF)} * (dx / max(length(dx), 1e-9) * e.x + dy / max(length(dy), 1e-9) * e.y));
             i_albedo *= ${f(FAR_TINT)};
           }
-          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, 0.45 * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
+          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, (vIsurf.y > 0.11 ? ${f(FAR_LEAN)} : 0.45) * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -174,7 +174,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       ...(cut ? {
         // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
         "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
-        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;`,
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * (vIsurf.y > 0.11 ? ${f(FAR_DEEP)} : mix(16.0, 2.0, smoothstep(0.015, 0.10, texel)))) : 0.0) : 1.0;`,
         "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_let;",
       } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
@@ -253,15 +253,17 @@ const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
 /** Whoever is faster than this, in metres per second, gets no new fine parts. */
 const CALM = 12;
 /** Metres around the camera in which nothing may appear after the loading screen has gone. */
-const RING = 64;
+const RING = 60;
 /** Pictures with `hud=0` are taken when everything is there: they have no first moment. */
 const PICTURE = typeof location !== "undefined" && /[?&]hud=0/.test(location.search);
 /** Bytes for the graphics card in one frame. */
 const PER_FRAME = 1e6;
 /** How far what is lighter in the picture of a bush stands out of it. */
-const RELIEF = 4;
+const RELIEF = 6;
 /** What brings the picture of a bush from afar to the colour that its twigs have from nearer by. */
 const FAR_TINT = 1;
+/** Seen against the sun a bush has light ends all over: how far its normals lean up from afar, and how much of the sun is lost in a metre of it. */
+const FAR_LEAN = 1.1, FAR_DEEP = 0.8;
 /** Radiance of a lit porch lamp at night. */
 const GLOW = NIGHT.item;
 /** And of a lamp in a shop: about 3.5 times the mean brightness of the room, so that it keeps its tone. Both are darker towards their rim, or a globe would look like a disc. */
@@ -408,7 +410,8 @@ export class Items {
 
   /** Asks for the squares of a form that have come into reach, and lets go of those that have left it. */
   private look(form: Form, x: number, z: number, up: number): void {
-    const { size, reach: most, keep } = FORMS[form], reach = this.early ? Math.min(most, RING) : most, all = this.squares[form], high = form === "tall" || form === "sky", per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    const { size, reach: most, keep } = FORMS[form], all = this.squares[form], high = form === "tall" || form === "sky",
+      reach = !this.early ? most : form === "small" || form === "large" ? -1 : form === "coarse" ? RING : Math.min(most, RING), per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
     for (const [k, q] of all) if ((q.d = this.away(size, q.i, q.j, x, z, up)) > keep) { this.drop(q); all.delete(k); }
     if (form === "fine" && this.fast) return;
     const first = this.early ? this.starts.find((s) => Math.hypot(s.x - x, s.z - z) < 8)?.pack : undefined;

@@ -10,6 +10,7 @@ import pickle
 import numpy as np
 import shapely
 
+import items_busy
 import items_corner
 import items_courts
 import items_ground
@@ -662,7 +663,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
         by[want] = shapely.STRtree(g)
     del S
     on = lambda name, p, r=0: len(by[name].query(shapely.Point(p) if not r else shapely.Point(p).buffer(r), predicate="intersects")) > 0  # noqa: E731
-    P.on = on
+    P.on, P.rooms = on, rooms
     clear = []
     for f in (OUT / "props").glob("*.json"):
         i, j = map(int, f.stem.split("_"))
@@ -679,6 +680,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["wheels"] = items_wheels.kerb(P, runs, rooms)
     runs = [r for r in runs if P.free(r["c"], 1.0)]
     done["corner"] = items_corner.run(P, near, fronts, runs, items_poi.Fronts(fronts), Scene, right_of)
+    done["busy"] = items_busy.run(P, near, fronts, [r for r in runs if P.free(r["c"], 1.0)], items_poi.Fronts(fronts), Scene, trees)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)

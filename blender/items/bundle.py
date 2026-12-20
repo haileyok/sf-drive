@@ -3,7 +3,7 @@
   venv/bin/python blender/items/bundle.py [--dry]     after build.py and a run of pipeline/items_place.py; publish.sh runs it
 lib/near_<n>.l1.sfm  coarse forms of kinds that stand in the same places
 lib/far_<n>.l2.sfm   far forms of such kinds
-lib/start_<n>.l1.sfm all that is needed in the first moments where a visit starts when the address says nothing about where (src/main.ts), of all three forms
+lib/start_<n>.l1.sfm all that is needed in the first moments where a visit starts when the address says nothing about where (src/main.ts): coarse and fine forms
 packs.json           what the game reads: {"sheets": how many labels*.webp there are, "start": [{"x", "z", "pack": "start_0"}], "kinds": {kind: looks, size, near, far of the catalogue}}
 1k/, surf/1k/        the labels with 1024 pixels a side and the surfaces with 256, for the first picture; the large ones follow
 A large file stays by itself, as does one of a kind that nobody has placed; catalogue.json says where a form is: "near": "near_2", "far": "far_7". What a pack doesn't hold is
@@ -81,11 +81,8 @@ def start(x, z, tiles, cat):
             k, X, Z = d["kinds"][r[0]], i * TILE + r[2], j * TILE + r[4]
             if k not in cat:
                 continue
-            s, big = seen(cat[k]["size"]), max(cat[k]["size"]) >= .95 and cat[k]["size"][1] >= .03
-            if s >= .05 and near(64, X, Z) <= 50:
+            if seen(cat[k]["size"]) >= .05 and near(64, X, Z) <= 63:
                 names.add(f"{k}.l1")
-            if len(r) < 10 and (big or s >= .14) and near(128 if big else 64, X, Z) <= 70:
-                names.add(f"{k}.l2")
             if near(16, X, Z) <= 20:
                 names |= {f"{k}.v{r[1] if r[1] < cat[k]['looks'] else 0}.l0", f"{k}.l1"}
     return [n for n in names if (OUT / f"lib/{n}.sfm").exists()]

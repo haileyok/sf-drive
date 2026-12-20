@@ -33,7 +33,7 @@ HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 ALONE = {"street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
          "tree_swing": 110, "roofing_job": 240, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
-LIFT = {"picnic_blanket": .06}      # lies on the blades of the grass, not on the soil
+LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil
 
 # what lies under each kind of tree, and which of the looks of gutter_leaves (every eighth is alike) has the colour of it
 FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), "tree_redwood": ("cypress_litter", 5), "tree_eucalyptus": ("gum_litter", 5), "tree_ginkgo": ("ginkgo_litter", 2), "tree_plane": ("plane_litter", 0),
@@ -47,7 +47,7 @@ class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
-        self.lone = {}
+        self.lone, self.rooms_ = {}, None
         self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
@@ -57,6 +57,20 @@ class Place:
                     continue
                 self.by.setdefault(p, []).append((k, w * (.35 if c["group"] == "litter" else 1)))      # small rubbish has its own round along the kerbs
                 self.drop.setdefault(p, []).append((k, w))
+
+    def walls(self, parts):
+        """parts: [(polygon, height of its foot, use of the house)]; what `indoors` looks at"""
+        l = [(g.buffer(-.15), y) for g, y, use in parts if use != "shed"]                # the roof of a petrol station has no walls
+        l = [(g, y) for g, y in l if not g.is_empty]
+        self.rooms_ = shapely.STRtree([g for g, _ in l]), np.array([y for _, y in l], float)
+
+    def indoors(self, X, y):
+        """Which of these points lie in a house that reaches down to the ground there. The lidar and the map of surfaces still have a lawn or scrub where somebody has built since."""
+        X, res = np.atleast_2d(np.asarray(X, float)), np.zeros(len(np.atleast_2d(X)), bool)
+        if self.rooms_ is not None and len(X):
+            i, j = self.rooms_[0].query(shapely.points(X), predicate="intersects")
+            res[i[self.rooms_[1][j] < np.broadcast_to(np.asarray(y, float), len(X))[i] + 1.6]] = True
+        return res
 
     def free(self, p, r, flat=False):
         """flat: it lies in the paving, so it may be in front of a door"""
@@ -128,7 +142,13 @@ class Place:
             if at is None or not self.belongs(kind, p, place):
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
                 return False
+            if shop is None and self.indoors(p, at[0])[0]:
+                self.n["in a house"] = self.n.get("in a house", 0) + 1
+                return False
             y, slope = at[0] + up + (LIFT.get(kind, 0) if items_ground.name(p) in items_ground.SOFT else 0), at[1:]
+        elif place in ("yard_edge", "front_yard") and self.indoors(p, y)[0]:          # a yard as it was planned, and by now there is a house
+            self.n["in a house"] = self.n.get("in a house", 0) + 1
+            return False
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
             return False
@@ -459,11 +479,11 @@ def yards(P, near=None):
                         who = mid[clump % 3] if v < .8 else low[clump % 2]
                     else:
                         who = low[clump % 2] if v < .72 else mid[clump % 3]
-                    r = .5 * min(CAT[who]["size"][0], CAT[who]["size"][2]) * (.62 if who in low else .72)
+                    r = .5 * np.sqrt(CAT[who]["size"][0] * CAT[who]["size"][2]) * (.62 if who in low else .72)
                     side = q["poly"].exterior.distance(shapely.Point(p))              # it may hang over the edge a little, not stand on it
                     half = lambda w: .36 * min(CAT[w]["size"][0], CAT[w]["size"][2])  # noqa: E731
-                    if half(who) > side:
-                        who = next((w for w in (*mid, *low) if half(w) <= side), None)
+                    if half(who) > side:                                              # horsetail is so narrow that it would fit everywhere: only now and then
+                        who = next((w for w in (*mid, *low) if half(w) <= side and (w != "horsetail" or rnd("ye", s, int(u // 1.7)) < .2)), None)
                         if not who:
                             continue
                         r = half(who)
@@ -526,7 +546,7 @@ def run(near=None, to=None):
         for t in np.arange(w / 2 - .1, 4.4 if r[1] == "garage" else max(0, r[8] or 0) + .75, .7):
             q = p + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
-    shops, front, polys, back, rooms = {}, [], [], [], {}
+    shops, front, polys, boxes, back, rooms = {}, [], [], [], [], {}
     f = Path(os.environ.get("SHOPS") or WORK / "shops.json")
     for l in json.loads(f.read_text()).values() if f.exists() else ():
         for r in l:
@@ -539,8 +559,10 @@ def run(near=None, to=None):
             o = np.array([i * 256., j * 256.])
             for q, (a, c, u, n, L, ya, yb, d) in enumerate(fronts(b, o)):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
+            boxes += [(q, p.get("y0", -99), b["use"]) for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             back += rears(b, o)
+    P.walls(boxes)
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
@@ -679,7 +701,7 @@ def run(near=None, to=None):
     log("behind the panes", items_windows.run(P, near))
     gone = P.thin()
     P.write(to)
-    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":

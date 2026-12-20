@@ -52,7 +52,9 @@ TAU = 2 * math.pi
 AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_patch": 6, "ground_cover": 8, "agave": 4, "lavender_bush": 4, "flower_spikes": 5, "rose_bush": 5, "fern_clump": 5, "elephant_ear": 3,
          "calathea_clump": 3, "hydrangea": 4, "canna": 3, "cordyline": 3, "calla_lily": 4, "shrub_round": 6, "grass_clump": 5, "agapanthus": 5, "flax": 3, "dandelions": 4, "dock_weeds": 5, "sourgrass": 4, "trash_bags": 4,
          "hedge_low": -4, "hedge_mid": -4, "hedge_tall": -3, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
-         "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4}
+         "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4,
+         "horsetail": 5, "euphorbia": 5, "aeonium": 5, "blue_fescue": 5, "artichoke": 4, "ice_plant": 5, "poppies": 4, "dahlias": 4, "nasturtium": 4, "protea": 4, "yucca": 4, "sunflowers": 4, "column_cactus": 4,
+         "mexican_sage": 4}
 # Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
 FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
         "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
@@ -62,7 +64,8 @@ FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, 
         "stoop_bench": 5, "garden_shed": 4, "grocery_bag": 3, "shoe_display": 3, "bag_display": 4, "floor_lantern": 4, "glazed_animal": 4, "milk_can": 3, "bird_feeder": 3, "wind_chime": 2, "snake_plant": 4, "agave_pot": 4,
         "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3,
         "cafe_counter": -5, "espresso_machine": -4, "shop_counter": -6, "patio_sofa": -6, "patio_set": -5, "sun_lounger": 5, "deck_box": 4, "bar_cart": 4, "paddling_pool": 3, "cornhole": -4, "bee_hive": 3,
-        "lunch_table": -3, "potting_bench": 3, "skate_ramp": -4, "dinghy": 4, "fish_tubs": 3, "net_heap": 3, "key_box": -4}
+        "lunch_table": -3, "potting_bench": 3, "skate_ramp": -4, "dinghy": 4, "fish_tubs": 3, "net_heap": 3, "key_box": -4,
+        "kerb_chairs": 4, "yoga_mats": -4, "kite": -4, "lawn_game": -2, "park_party": -3, "clothes_airer": -5, "drum_set": -3, "dj_table": -2, "taco_stand": -3, "bike_lockers": -3, "tow_compressor": -3, "barrel_table": -4}
 PLANTS = set(AGAIN)
 AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
                  "roof_hatch": 4, "mini_splits": 2, "pipes_on_blocks": 3, "cell_antenna": 3, "big_dish": 2, "roof_deck": 4, "doorbell": 6, "intercom": 5, "fire_connection": 5, "sprinkler_bell": 4, "camera": 4, "dryer_vent": 5,
@@ -74,7 +77,9 @@ AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_ve
                  "garden_arch": 3, "pelican": 2, "cormorant": 2, "sea_lion": 3, "pile_cluster": -3, "dried_goods": -4, "street_shrine": 3, "park_grill": 2, "dog_station": 2, "luggage_stack": 3,
                  "pine_litter": 4, "cypress_litter": 4, "gum_litter": 4, "ginkgo_litter": 3, "plane_litter": 4, "magnolia_litter": 4, "ficus_litter": 5, "cherry_litter": 5, "plum_litter": 4, "olive_litter": 5,
                  "elm_litter": 5, "brisbane_litter": 5, "pohutukawa_litter": 4, "pittosporum_litter": 6, "palm_boots": 3, "gutter_leaves": 8, "cigarette_ends": 4, "soda_cans": 4, "flyers": 3, "bottles": 3, "crisp_bags": 4, "napkins": 3, "plastic_bag": 4, "receipts": 3,
-                 "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3}
+                 "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3,
+                 "tree_guard": -4, "tree_bag": -3, "yard_waste": 3, "leaf_pile": 4, "gardener_kit": -2, "tyre_rack": -2, "can_cart": 3, "roll_cage": -6, "moving_pads": -4, "reel_trailer": -2, "wood_chipper": -2, "grease_bin": -3,
+                 "sweeper_cart": -2, "mail_cart": -2, "volleyball_net": -2, "gutter_ramp": -4, "small_birds": 5, "parrots": 2, "coyote": 2}
 
 
 def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False, grown=False):
@@ -1656,8 +1661,8 @@ def build(name, n, lod, cache):
     d = KINDS[name]
     if lod == 2 and (q := farform.photos(name)):          # a plant whose photographs farpics.py has taken
         k = Look(name, n, 2, cache)
-        k.flat, k.grown = False, True
-        farform.distant(k, q[n])
+        k.flat, k.grown, k.n = False, True, n % len(q)     # a look that has none yet wears another's until farpics.py has run
+        farform.distant(k, q[k.n])
         return k.finish(1000, 2)
     k = Look(name, n, lod if d["own"] == 2 or d["grown"] and d["group"] != "scrub" else min(lod, 1), cache)
     if n >= d["base"]:
