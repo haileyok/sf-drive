@@ -13,6 +13,7 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { sunName } from "../core/sunName";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
@@ -35,7 +36,7 @@ export const farLeaves = [0.5, 0.85, 0.65, 0.25];
 type Far = number[];
 
 class FarPlugin extends MaterialPluginBase {
-  constructor(material: PBRMaterial, private readonly map: Texture, private readonly looks: number[], private readonly cell: number[], private readonly tone: number[]) {
+  constructor(material: PBRMaterial, private readonly map: Texture, private readonly looks: Float32Array, private readonly cell: number[], private readonly tone: number[]) {
     super(material, "TreeFar", 180, { TREE_FAR: false });
     this.registerForExtraEvents = true;                        // or hardBindForSubMesh is never called
     this._enable(true);
@@ -55,7 +56,7 @@ class FarPlugin extends MaterialPluginBase {
     };
   }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, engine: AbstractEngine) {
-    u.updateArray("farData", this.looks);
+    u.updateFloatArray("farData", this.looks);
     u.updateFloat4("farCell", this.cell[0], this.cell[1], this.cell[2], this.cell[3]);
     u.updateFloat4("farTime", FRAME_ORDER[scene.getFrameId() % 16], engine.getRenderWidth(true), engine.getRenderHeight(true), wind.motion ? 1 : 0);
     u.updateFloat4("farTone", this.tone[0], this.tone[1], this.tone[2], 0);
@@ -158,7 +159,7 @@ float farD, farK;
   farAt = R * q.x + vec3(0.0, q.y, 0.0) + T * farD;            // the place in the tree
   // how much crown the sun crosses on its way to this leaf
   #ifdef LIGHT0
-  vec3 L = -normalize(light0.vLightData.xyz);
+  vec3 L = -normalize(${sunName(this._material)}.xyz);
   vec3 S = vec3(L.x * vFarTurn.x - L.z * vFarTurn.y, L.y, L.x * vFarTurn.y + L.z * vFarTurn.x);
   vec3 r = vec3(farB.w, farC.x, farB.w), P = (farAt - farB.xyz) / r;
   P *= min(1.0, 0.97 / max(length(P), 1e-3));
@@ -168,7 +169,7 @@ float farD, farK;
   #endif
 }`,
       // Shadows of houses reach far trees, but a tree must not stand in the shade of its own blob: look from a point on the sunny side of it (sunShadow.ts).
-      "!lightMatrix0\\[index0\\], vPositionW, sf_normal": "lightMatrix0[index0], vPositionW - normalize(light0.vLightData.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(light0.vLightData.xyz)",
+      "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW - normalize(${sunName(this._material)}.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(${sunName(this._material)}.xyz)`,
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),ALPHATESTVALUE,0.3,farTime.x);",
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
@@ -281,7 +282,7 @@ export class FarTrees {
       const [a, b] = TREE_LODS.far(e.height as number);
       looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
     }
-    new FarPlugin(m, tex(d.normal, false), looks, d.cell, d.tone ?? [1, 1, 1]);
+    new FarPlugin(m, tex(d.normal, false), new Float32Array(looks), d.cell, d.tone ?? [1, 1, 1]);
     const mesh = new Mesh(`far ${family}`, this.scene);
     const v = new VertexData();
     v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];

@@ -7,6 +7,8 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
 import { mapUv } from "../core/extent";
+import { sunName } from "../core/sunName";
+import type { EffectFallbacks } from "@babylonjs/core/Materials/effectFallbacks";
 import { LAWN_GLSL } from "./lawn";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "./cityLight";
 
@@ -30,6 +32,7 @@ uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
 vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0;
+#ifdef SFGROUND_FULL
 // How large a pixel is on the ground, set first of all; what is finer than that isn't read, its average is used instead. g_px: its short side in
 // metres (0.01 at 14 m), g_fine: 1 where bumps show, up to 7 .. 12 m, g_near: 1 where stones and cracks show, up to 14 .. 26 m, then 0;
 // g_noise: the level of the noise for one period per metre
@@ -630,10 +633,23 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   if (edge > 0.004) { spill(p, min(edge * 2.5, 1.0)); leaves = max(leaves, 0.55 * edge * 2.5); }
   litter(p, leaves);
   g_normal = normalize(N + (g_normal - N * dot(g_normal, N)) * 0.9);
-}`;
+}
+#else
+// For a graphics card that refuses all of the above: plain colours and the picture from the air, so that there's a floor in any case.
+float noiseF(vec2 q, float l) { return texture2D(gNoise, q).r; }
+void groundSurf(vec3 P, vec3 N, float dist) {
+  int kind = int(vKind + 0.5);
+  float big = noiseF(P.xz * 0.031, 0.0), fine = noiseF(P.xz * 0.43, 0.0);
+  vec3 air = pow(texture2D(gAerial, ${mapUv("P.xz")}).rgb, vec3(2.2)) * 0.62;
+  vec3 c = kind == 0 || kind == 11 ? vec3(0.105, 0.105, 0.103) : kind == 1 || kind == 3 || kind == 9 || kind == 19 ? vec3(0.270, 0.262, 0.238) : kind == 2 ? vec3(0.180, 0.105, 0.085)
+    : kind == 12 ? vec3(0.03) : kind == 13 ? vec3(0.075, 0.058, 0.042) : kind == 14 ? vec3(0.45) : kind == 15 || kind == 18 ? vec3(0.42, 0.25, 0.04) : kind == 16 ? vec3(0.18, 0.05, 0.04) : kind == 17 ? vec3(0.07, 0.20, 0.09) : air;
+  g_albedo = c * (0.80 + 0.25 * big + 0.15 * fine); g_normal = normalize(N); g_rough = 0.92; g_ao = 1.0; g_spec = 0.3;
+}
+#endif`;
 
 class Defines {
   SFGROUND = false;
+  SFGROUND_FULL = false;
 }
 
 class GroundPlugin extends MaterialPluginBase {
@@ -645,7 +661,12 @@ class GroundPlugin extends MaterialPluginBase {
     return "SfGroundPlugin";
   }
   override prepareDefines(d: MaterialDefines): void {
-    (d as unknown as Defines).SFGROUND = true;
+    (d as unknown as Defines).SFGROUND = (d as unknown as Defines).SFGROUND_FULL = true;
+  }
+  /** The first thing that goes when the program doesn't compile (Babylon's own ranks start at 0). */
+  override addFallbacks(_d: MaterialDefines, f: EffectFallbacks, rank: number) {
+    f.addFallback(-1, "SFGROUND_FULL");
+    return rank;
   }
   override isReadyForSubMesh() {
     return this.tex.color.isReady() && this.tex.detail.isReady() && this.tex.aerial.isReady() && this.tex.road.isReady() && this.sky.noise.isReady();
@@ -685,8 +706,8 @@ class GroundPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: /* glsl */ `
         metallicRoughness = vec2(0.0, cityWet.x > 0.0 ? mix(g_rough, 0.12 + 0.3 * g_rough * smoothstep(0.35, 0.6, noiseF(vPositionW.xz * 0.05, -4.32)), cityWet.x) : g_rough);`,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `
-        #ifdef DIRLIGHT0
-        if (g_lawn < 0.5) g_normal = relief(g_normal, normalize(vNormalW), -dot(normalize(light0.vLightData.xyz), normalize(vNormalW)));
+        #if defined(DIRLIGHT0) && defined(SFGROUND_FULL)
+        if (g_lawn < 0.5) g_normal = relief(g_normal, normalize(vNormalW), -dot(normalize(${sunName(this._material)}.xyz), normalize(vNormalW)));
         #endif
         normalW = normalize(mix(g_normal, normalize(vNormalW), cityWet.x * 0.7));`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
@@ -704,6 +725,7 @@ class GroundPlugin extends MaterialPluginBase {
         #ifdef SPECULARTERM
         finalSpecularScaled *= g_shine;
         #endif
+        #ifdef SFGROUND_FULL
         if (g_lawn > 0.0) {                                  // blades have no common surface that could shine
           #ifdef REFLECTION
           finalRadianceScaled *= 1.0 - 0.85 * g_lawn;
@@ -713,6 +735,7 @@ class GroundPlugin extends MaterialPluginBase {
           #endif
           finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy), g_lawn);
         }
+        #endif
         finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * g_ao;`,
     };
   }

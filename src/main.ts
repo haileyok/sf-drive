@@ -24,6 +24,7 @@ import { steadyPage, texture } from "./core/net";
 import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { Pace, quality } from "./core/quality";
+import { pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
@@ -82,9 +83,13 @@ async function start() {
   // Buffers of instances are rewritten every few metres, not every frame: they belong into the graphics card's own memory. As "dynamic" ones they
   // sat between the upload buffers in the driver's RAM and kept a gigabyte of it from being given back.
   engine.createDynamicVertexBuffer = (data) => engine.createVertexBuffer(data);
+  // Babylon switches uniform buffers off for Chrome on a Mac; either way can be asked for, to compare
+  if (/[?&]noubo\b/.test(location.search)) engine.disableUniformBuffers = true;
+  if (/[?&]ubo\b/.test(location.search)) engine.disableUniformBuffers = false;
   if (!location.search.includes("nopace")) paceUploads(engine._gl);
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
   const fit = quality(engine, new URLSearchParams(location.search)), pace = new Pace(engine, !picture && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels);
+  if (!picture) watchPrograms(engine, fit.card);
   screen.step = "Reading the map";
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
@@ -264,7 +269,7 @@ async function start() {
   });
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
-  let last = performance.now();
+  let last = performance.now(), work = 0;
   const was = camera.position.clone();
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
@@ -272,6 +277,7 @@ async function start() {
     if (times.length > 120) times.shift();
     // before anything is drawn: a canvas that changes its size is empty until the next picture
     pace.frame(now - last, !settling);
+    if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
     if (!drive.on) camera.step(dt);
     drive.step(dt);
@@ -315,6 +321,7 @@ async function start() {
         }
       }
     }
+    work = performance.now() - now;
     if (++frames % 600 === 0) listen(effects());
     if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);

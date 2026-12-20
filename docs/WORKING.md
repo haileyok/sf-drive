@@ -22,6 +22,9 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
   reboot. The driver may only use about 1.2 GB of RAM: start Chromium with `--enable-angle-features=preferDeviceLocalMemoryHostVisible` (`tools/shot.mjs`
   does), or loading a place uses it up and `gpu.sh` ends the job. Keep jobs short (under 2 minutes where possible) and put several pictures into one job.
 - **CPU**: everything else with `taskset -c 0-11,24-35 nice -n 19`. The other cores belong to benchmarks. Jobs over an hour need `setsid nohup`.
+- **Chrome on a Mac has no uniform buffers** (Babylon switches them off there), and then a light's values have other names: `light0.vLightData` doesn't exist and
+  the program doesn't compile, so the thing is simply missing. In our own GLSL use `sunName(material)` (`src/core/sunName.ts`), and send arrays of vectors with
+  `updateFloatArray`, not `updateArray`. Look at every new or changed shader once with `&noubo` in the address.
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.
