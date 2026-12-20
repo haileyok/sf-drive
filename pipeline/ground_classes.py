@@ -9,11 +9,13 @@ WORK/surfaces.pkl: dict
   sides   list of (ox, oz, dx, dz): kerb frame, d along the kerb, block on the left of d
   blocks  the blocks' polygons, index = block index
   kerbs   {0, 1: kerb segments (n, 4) of that level, "deck": of the bridges}, block on the left
-Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, water.
+Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, parking, water.
+`parking` is asphalt on private ground: car parks, alleys, service ways.
 Kerb, gutter and ramps are cut into strips where their cross-section bends (ground_profile.py).
 """
 from __future__ import annotations
 
+import json
 import os
 import pickle
 import sys
@@ -39,8 +41,8 @@ CURB_W = gp.CURB_W
 G = 0.001                      # snapping grid of the partition
 GUTTER = (0.25, 0.5)           # lines beside the kerb on the road
 CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7,
-                building=8)
-PRIO = ["rock", "dirt", "pitch", "path", "grass"]   # overlays inside blocks, first wins
+                parking=7, building=8)
+PRIO = ["rock", "dirt", "pitch", "path", "parking", "grass"]   # overlays inside blocks, first wins
 _g = {}
 
 
@@ -138,6 +140,7 @@ def overlays():
             c = "path"
         if c and g.area > 6 and not on_roof(g):
             out[c].append((g, t))
+    out["parking"] = [(g, {}) for g in drives()["parking"]]
     # paths: only where there is green around them, and plazas' own areas come from the polygons above
     green = shapely.unary_union([g for g, _ in out["grass"]]).buffer(1.0)
     wide = green.buffer(5.0, quad_segs=3)
@@ -159,6 +162,31 @@ def overlays():
         c = "dirt" if t.get("surface") in ("dirt", "ground", "unpaved", "compacted", "gravel", "fine_gravel", "earth") or hw == "path" and not t.get("surface") else "path"
         g = g.simplify(0.15).buffer(min(w, 6) / 2, quad_segs=2, cap_style="flat").intersection(wide)
         out[c].append((shapely.unary_union([g.intersection(green)] + [g.intersection(lots[i]) for i in lst.query(g, predicate="intersects")]), t))
+    return out
+
+
+def drives():
+    """Where cars stand and drive off the streets: {class: polygons}, asphalt unless the map says concrete."""
+    ways, areas = load_osm()
+    out = dict(parking=[], path=[])
+    flat = lambda t: t.get("layer", "0") == "0" and t.get("level", "0") == "0" and not any(t.get(k, "no") != "no" for k in ("tunnel", "bridge", "indoor", "covered"))
+    hard = lambda t: "path" if t.get("surface", "").startswith(("concrete", "paving", "sett", "brick", "bricks")) else "parking"
+    for g, t in areas:
+        if t.get("amenity") == "parking" and t.get("parking", "surface") in ("surface", "street_side", "lane") and "building" not in t and flat(t):
+            out[hard(t)].append(g)
+    for g, t in ways:
+        if t.get("highway") == "service" and flat(t) and t.get("surface") not in ("dirt", "ground", "unpaved", "gravel", "grass"):
+            out[hard(t)].append(g.buffer({"alley": 3.6, "driveway": 1.6}.get(t.get("service"), 2.6), quad_segs=2, cap_style="flat"))
+    return out
+
+
+def aprons():
+    """The strip from a shop's front to the sidewalk (WORK/shops.json, the buildings' last run): people walk there, nobody mows it."""
+    f, out = WORK / "shops.json", []
+    for rows in json.loads(f.read_text()).values() if f.exists() else []:
+        for _, _, x0, z0, x1, z1, *_ in rows:
+            if np.hypot(x1 - x0, z1 - z0) > 0.5:
+                out.append(LineString([(x0, z0), (x1, z1)]).buffer(6.0, cap_style="flat").buffer(0.4, join_style="mitre"))
     return out
 
 
@@ -311,6 +339,9 @@ def _block(k):
             if not hit:
                 continue
             u = shapely.unary_union(hit)
+            if c == "parking":                       # here only those in a park, the others give way to the yards
+                st, geo = _g["ov"]["grass"]
+                u = both(u, shapely.unary_union([geo[i] for i in st.query(rest, predicate="intersects")]))
             if c in ("grass",):
                 # the strip in front of a park is still a sidewalk where the curb is the park's edge
                 pst, pgeo = _g["par"]
@@ -362,6 +393,12 @@ def _block(k):
                     if took:
                         thin = less(thin, shapely.unary_union(took))
                 out += [(p, "lot", -1) for p in parts(thin)]
+            for name, (st, geo) in _g["drives"]:
+                hit = st.query(lots, predicate="intersects")
+                if len(hit):
+                    q = both(clean(both(lots, shapely.unary_union(geo[hit])), 0.15), lots)
+                    out += [(p, name, -1) for p in parts(q) if p.area > 0.5]
+                    lots = less(lots, shapely.unary_union([p for p in parts(q) if p.area > 0.5]))
             out += [(p, "lot", -1) for p in parts(lots)]
             lots = whole
             rest = less(rest, lots)
@@ -500,6 +537,8 @@ def build():
         geo = [q for g, _ in ov[c] for q in parts(g.simplify(0.12))]
         _g["ov"][c] = (shapely.STRtree(geo), geo)
         print(f"overlay {c}: {len(geo)}")
+    d = drives()
+    _g["drives"] = [(n, (shapely.STRtree(g), g)) for n, g in ((n, np.array(g, dtype=object)) for n, g in (*d.items(), ("path", aprons())))]
     par = parcel_polys()
     _g["par"] = (shapely.STRtree(par), par)
     _g["park_walk"] = 2.4
@@ -642,7 +681,7 @@ def facing(a, b):
 
 def kerb_segments(faces):
     """Where paving meets the road, paving on the left, metres."""
-    lots = ("lot", "grass", "dirt", "rock", "path", "pitch")
+    lots = ("lot", "grass", "dirt", "rock", "path", "pitch", "parking")
     return facing(directed([f for f in faces if f[3] in PAVED + lots]), directed([f for f in faces if f[3] == "road"])) / 1000.0
 
 

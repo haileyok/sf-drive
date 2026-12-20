@@ -25,23 +25,25 @@ import ground_levels as gl
 import ground_profile as gp
 import ground_yards
 import sfm
-from common import OUT, TILE, WORK, tile_id
-from ground_io import tile_file
+from common import CORE, OUT, TILE, WORK, tile_id
+from ground_io import put, tile_file
 from ground_surface import CURB_H
 from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
-           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", water="water")
-LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch")
+           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", parking="path", water="water")
+LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch", "parking")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
-           path=0.03, pitch=0.03, water=9.0)
+           path=0.03, pitch=0.03, parking=0.03, water=9.0)
 MINSTEP = dict(rock=1, dirt=2, grass=2)
 SEA = 0.0
 STAIRS = 2.72, 8.72          # the opening of a subway entrance, metres
+RIM = 0.4                    # ground left under a house along its outline, metres: it closes the foot of the wall
+ROOM = 0.05, 6.0             # behind a shop's window front there is none at all, metres from the wall
 _g = {}
 
 
@@ -80,6 +82,8 @@ def _init():
         d.setdefault(f[:2], []).append((*f[2:], 0))
     open_up(t)
     _g["tiles"], _g["decks"] = t, d
+    _g["green"] = greenness()
+    _g["houses"] = pickle.load(open(WORK / "ground_houses.pkl", "rb"))
     import ground_walls
     _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
     _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
@@ -97,6 +101,87 @@ def open_up(tiles):
             for i, j in {(int(np.floor(u / TILE)), int(np.floor(v / TILE))) for u, v in hole.exterior.coords}:
                 tiles[i, j] = [(q, *g[1:]) for g in tiles.get((i, j), []) for q in ([g[0]] if not g[0].intersects(hole) else shapely.get_parts(g[0].difference(hole)))
                                if q.geom_type == "Polygon" and q.area > 1e-4]
+
+
+def under_houses():
+    """Where no one sees the ground, or shops have their floors: {(i, j): (areas inside the houses, those of them that are shops)}, as the last run
+    of the buildings set them (public/data/buildings, WORK/shops.json). Landmarks keep their ground, and so does what hangs over a street."""
+    P, S = [], []
+    for f in sorted((OUT / "buildings").glob("*.json")):
+        if len(f.stem.split("_")) != 2:
+            continue
+        o = np.array([int(k) for k in f.stem.split("_")]) * TILE
+        for b in json.loads(f.read_text())["buildings"]:
+            if not b.get("landmark"):
+                P += [shapely.Polygon(np.reshape(p["ring"], (-1, 2)) + o, [np.reshape(h, (-1, 2)) + o for h in p.get("holes", [])])
+                      for p in b["parts"] if p["y0"] <= b["base"] + 0.5]
+    for rows in json.loads((WORK / "shops.json").read_text()).values():
+        for _, _, x0, z0, x1, z1, *_ in rows:
+            a, b = np.array([x0, z0]), np.array([x1, z1])
+            d = (b - a) / max(np.hypot(*(b - a)), 0.01)
+            S.append((a, b, np.array([-d[1], d[0]])))
+    # neighbours count as one house: their walls stand on each other's ground
+    U = shapely.union_all(shapely.make_valid(np.array(P, dtype=object)), grid_size=0.001)
+    inner = shapely.simplify(shapely.buffer(U, -RIM, join_style="mitre", mitre_limit=2), 0.05)
+    shapely.prepare(U)
+    mid = np.array([(a + b) / 2 + n for a, b, n in S])
+    way = np.where(shapely.contains_xy(U, *mid.T), 1, -1)          # the side the house is on
+    room = shapely.intersection(shapely.union_all([shapely.Polygon([a + n * w * ROOM[0], b + n * w * ROOM[0], b + n * w * ROOM[1], a + n * w * ROOM[1]])
+                                                   for (a, b, n), w in zip(S, way)]), U)
+    got = {}
+    for k, u in enumerate((shapely.union_all([inner, room], grid_size=0.001), room)):
+        for g in shapely.get_parts(u):
+            if g.geom_type != "Polygon" or g.area < 1:
+                continue
+            g = shapely.Polygon(g.exterior, [r for r in g.interiors if shapely.Polygon(r).area > 0.5])
+            x0, z0, x1, z1 = np.floor(np.array(g.bounds) / TILE).astype(int)
+            for i in range(x0, x1 + 1):
+                for j in range(z0, z1 + 1):
+                    got.setdefault((i, j), ([], []))[k].append(g)
+    return got
+
+
+def empty(i, j, F):
+    """The tile's faces and retaining walls without what is inside the houses. Streets stay but for the shops, and so does what passes below."""
+    walls, got = _g["walls"].get((i, j)), _g["houses"].get((i, j))
+    if not got:
+        return F, walls
+    hole, room = (shapely.union_all(np.array(g, dtype=object)) for g in got)
+    box = shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
+    # one arrangement with common corners for all; the faces have theirs on the millimetre grid already
+    lines = [f[0].boundary for f in F] + [h.boundary.intersection(box) for h in (hole, room) if not h.is_empty]
+    cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(shapely.union_all(np.array(lines, dtype=object), grid_size=0.001))))
+    cells = cells[shapely.area(cells) > 1e-5]
+    rep = shapely.point_on_surface(cells)
+    out = [shapely.contains_xy(h, *shapely.get_coordinates(rep).T) for h in (hole, room)]
+    a, b = shapely.STRtree([f[0] for f in F]).query(rep, predicate="within")
+    F = [(cells[c], *F[k][1:]) for c, k in dict(zip(a, b)).items() if F[k][4] or F[k][1] == "water" or not out[F[k][1] == "road"][c]]
+    if walls:
+        t = walls["index"]
+        s = ~shapely.contains_xy(hole, *(walls["position"][:, [0, 2]] + [i * TILE, j * TILE]).T)[t].all(1)
+        u, ix = np.unique(t[s], return_inverse=True)
+        walls = {**walls, "index": ix.reshape(-1, 3), **{k: walls[k][u] for k in ("position", "normal", "uv")}} if s.any() else None
+    return F, walls
+
+
+def greenness():
+    """How green the picture from the air is as the shader sees it on a lot (src/world/lawn.ts), 1024 x 1024, row 0 = south; the most of 3 x 3."""
+    from PIL import Image
+    from scipy.ndimage import maximum_filter
+
+    a = np.asarray(Image.open(OUT / "aerial.jpg").convert("RGB"), np.float32)[::-1]
+    n = a.shape[0] // 4
+    a = (a.reshape(n, 4, n, 4, 3).mean((1, 3)) / 255) ** 2.2
+    return maximum_filter((2 * a[..., 1] - a[..., 0] - a[..., 2]) / np.maximum(a[..., 1], 0.02) * 2.2, 3)
+
+
+def leafy(t):
+    """Triangles (n, 3, 2) that may have some lawn on them by the rule of src/world/lawn.ts, whatever its noise says."""
+    g = _g["green"]
+    w = np.array([(a, b, 6 - a - b) for a in range(7) for b in range(7 - a)]) / 6
+    p = (w @ t - [CORE[0], CORE[1]]) / [CORE[2] - CORE[0], CORE[3] - CORE[1]] * g.shape[0]
+    i, k = np.clip(p.astype(int), 0, g.shape[0] - 1).transpose(2, 0, 1)
+    return g[k, i].max(1) > 0.16
 
 
 def height(p, lev):
@@ -206,6 +291,7 @@ def tile(ij):
     F = _g["tiles"].get((i, j))
     if not F:
         return None
+    F, walls = empty(i, j, F)
     two = any(w.intersects(shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)) for w in _g["windows"])
     # streets, lots behind their walls, and the lower level where there is one
     meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "road")
@@ -213,8 +299,8 @@ def tile(ij):
     if D:
         more, *_ = layer(i, j, D, ("deck",), "deck")
         meshes += more
-    if (i, j) in _g["walls"]:
-        meshes.append(_g["walls"][i, j])
+    if walls:
+        meshes.append(walls)
     meshes += _g["extra"].get((i, j), [])
     path = tile_file(f"{tile_id(i, j)}.sfm")
     tmp = path.with_suffix(".tmp")
@@ -281,7 +367,11 @@ def layer(i, j, F, levs, quad):
     T, W = t["triangles"].astype(np.int64), t["vertices"] + org
     fid = t["triangle_attributes"].ravel().astype(int) - 1
     extra = len(W) - len(pts)
-    lost = int((fid < 0).sum())
+    # a face pinched in two by the rounding to millimetres has its mark in one half only
+    out = np.nonzero(fid < 0)[0]
+    a, b = shapely.STRtree(polys).query(shapely.points(W[T[out]].mean(1)), predicate="within")
+    fid[out[a]] = b
+    lost = len(np.unique(a))
     T, fid = T[fid >= 0], fid[fid >= 0]
     cls = np.array(names, dtype=object)[fid]
     plant = np.array([ground_yards.plant(_g["yards"], y) if y >= 0 else 0 for y in yard])[fid]
@@ -392,12 +482,16 @@ def layer(i, j, F, levs, quad):
             asphalt = np.isin(block[fid], list(_g["parks"])) | shapely.contains_xy(_g["fw"], *W[T].mean(1).T)
             steep = np.hypot(*np.moveaxis(G[grp[:, None], T].mean(1), -1, 0)) > 0.3
             emit(c, s, np.where(asphalt, np.where(steep, 5, 1), 0), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+        elif c == "parking":
+            emit("path", s, np.ones(len(T), int), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
         elif c in ("lot", "grass") and (s & verge).any():
             emit("yard", s & verge, np.where(block[fid] * 7919 % 10 < 4, 3, 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
             if (s & ~verge).any():
                 emit(c, s & ~verge)
         elif c == "lot":                     # front yards say what grows there; their lawns are lawns for the blades of grass as well
-            for name, q, mat in ((c, plant == 0, "lot"), (c, plant == 1, "grass"), ("yard", plant > 1, "path")):
+            # no blades (tile.worker.ts looks for the name) where the shader draws no lawn either
+            bare = (plant == 0) & ~leafy(W[T])
+            for name, q, mat in ((c, (plant == 0) & ~bare, "lot"), ("yard", bare, "lot"), (c, plant == 1, "grass"), ("yard", plant > 1, "path")):
                 if (s & q).any():
                     emit(name, s & q, plant, lambda v, k: np.column_stack([k, np.zeros(len(v))]) if mat == "path" else np.zeros((len(v), 2)), mat)
         else:
@@ -569,11 +663,12 @@ def main(only=None):
 
     jobs = [t for t in tiles() if not only or tile_id(*t) in only]
     tile_file("").mkdir(parents=True, exist_ok=True)
+    put(WORK / "ground_houses.pkl", under_houses())
     with Pool(min(PROCS, len(jobs)), _init) as pool:
         res = [r for r in pool.imap_unordered(tile, jobs, chunksize=2) if r]
     n = np.array([r[1] for r in res])
     print(f"{len(res)} tiles, {n.sum() / 1e6:.2f} M triangles, per tile median {np.median(n):.0f}, p90 {np.percentile(n, 90):.0f}, max {n.max()}"
-          f" ({res[int(n.argmax())][0]}); {sum(r[2] for r in res) / 1e6:.0f} MB; unowned {sum(r[3] for r in res)}, added vertices {sum(r[4] for r in res)}")
+          f" ({res[int(n.argmax())][0]}); {sum(r[2] for r in res) / 1e6:.0f} MB; pinched off {sum(r[3] for r in res)}, added vertices {sum(r[4] for r in res)}")
     tot = {}
     for r in res:
         for k, v in r[5].items():
