@@ -25,3 +25,32 @@
 | Flag of California on flagpoles | commons.wikimedia.org | public domain |
 | Lettering on vehicles, street signs, shelters and pay stations, drawn into textures or cut from outlines (the fonts themselves are not shipped): Abril Fatface, Archivo Black, Barlow Condensed, Bebas Neue, Bungee, Lobster, Oswald, Pacifico, Poppins, Righteous, Shrikhand | Google Fonts | SIL Open Font Licence |
 | Packing and thinning of the meshes: meshoptimizer by Arseny Kapoulkine | github.com/zeux/meshoptimizer | MIT |
+| The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
+| The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
+| The girl's walking and running: clips 39_01, 39_12, 35_17, 35_19 and 16_46 of the CMU Graphics Lab Motion Capture Database in the BVH conversion by B. Hahne, cut to single cycles and laid on our skeleton. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
+
+## Notices
+
+ICT-FaceKit (the girl's head):
+
+> MIT License
+>
+> Copyright (c) 2020 USC Institute for Creative Technologies
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.

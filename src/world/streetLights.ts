@@ -11,7 +11,8 @@ import type { Env } from "../core/env";
  */
 export class StreetLights {
   private lamps = new Float32Array(0);
-  private readonly pool: SpotLight[] = [];
+  /** the lamps around the camera, the nearest first; those at -1000 m are out */
+  readonly pool: SpotLight[] = [];
   readonly container: ClusteredLightContainer;
   private lx = 1e9;
   private lz = 1e9;
