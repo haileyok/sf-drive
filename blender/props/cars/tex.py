@@ -16,6 +16,7 @@ AREA = {
     "ribs": (0, 1640, 256, 256), "foil": (272, 1640, 512, 384),
     # the coupe one drives: a flat tyre, a drilled brake disc (a quarter of it), dials, hide, a seam
     "wall2": (800, 1640, 1240, 136), "disc": (800, 1784, 512, 120), "dials": (800, 1912, 640, 128), "map": (1320, 1784, 400, 120), "hide": (1728, 1096, 256, 256), "seam": (1728, 1360, 256, 64), "holes": (1728, 1432, 256, 128),
+    "hair": (504, 1352, 344, 272),  # strands from top to bottom, to be tinted
 }
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 CELL = 60
@@ -371,6 +372,16 @@ def sporty(at, C, R, M, O, H, put):
         dd = np.minimum(dd, np.hypot((x + ox) % 16 - 8, (y + oy) % 16 - 8))
     k = np.clip(2.9 - dd, 0, 1)
     H[s], C[s], R[s], O[s] = -2.5 * k, white * (.93 - .72 * k)[..., None], .55, 1 - .5 * k
+    s, w, h = at("hair")
+    own = np.random.default_rng(77)
+    fine, lock = noise(own, h, w, (26, .7)), noise(own, h, w, (60, 5))
+    y = np.arange(h)[:, None] * np.ones(w)
+    bend = (3.0 * np.sin(y * 2 * np.pi / h) + 0 * y).astype(int)
+    x = (np.arange(w)[None] + bend) % w
+    a = np.take_along_axis(fine * .75 + lock * .65, x, 1)
+    H[s] = .34 * a
+    C[s] = white * np.clip(.88 + .095 * a, .45, 1.3)[..., None]
+    R[s], O[s] = np.clip(.42 - .05 * a, .3, .6), np.clip(.85 + .25 * a, .35, 1)
 
 
 GRADES = 4  # of dirt: washed yesterday, a week, a month, never

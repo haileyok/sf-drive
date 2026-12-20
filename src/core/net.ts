@@ -1,4 +1,5 @@
 import { FileToolsOptions } from "@babylonjs/core/Misc/fileTools";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { InternalTexture } from "@babylonjs/core/Materials/Textures/internalTexture";
 import type { ITextureCreationOptions } from "@babylonjs/core/Materials/Textures/texture";
@@ -7,7 +8,7 @@ import { steady, waitFor } from "./steady";
 import { troubles } from "./progress";
 import { Packer } from "./bc7";
 import { view } from "./view";
-import { inTurn } from "./turns";
+import { inTurns, turning } from "./turns";
 
 /** Downloads of the page itself. The workers have their own share (tile.worker.ts). */
 export function steadyPage(): void {
@@ -54,6 +55,33 @@ async function picture(urls: string[]): Promise<Blob> {
   throw new Error(why);
 }
 
+/** So many texels go to the card at once: four megabytes hold up the page for 5 to 14 ms, too long in the middle of a drive. */
+const STRIP = 2 ** 17;
+/** The picture goes to the card strip by strip; then Babylon finds it there under its address. */
+function* strips(t: Texture, at: string, bits: ImageBitmap, put: (b: null) => void): Generator<void, void> {
+  const engine = t.getScene()!.getEngine() as unknown as { _gl: WebGL2RenderingContext; _bindTextureDirectly(target: number, t: InternalTexture | null, force?: boolean): void }, gl = engine._gl, T = gl.TEXTURE_2D;
+  const { width: w, height: h } = bits, rows = Math.max(1, Math.floor(STRIP / w)), it = RawTexture.CreateRGBATexture(null, w, h, t.getScene(), false, t.invertY, t.samplingMode), raw = it.getInternalTexture()!;
+  yield;
+  for (let y = 0; y < h; y += rows) {
+    engine._bindTextureDirectly(T, raw, true);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y);
+    gl.texSubImage2D(T, 0, 0, y, w, Math.min(rows, h - y), gl.RGBA, gl.UNSIGNED_BYTE, bits);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+    engine._bindTextureDirectly(T, null);
+    yield;
+  }
+  if (!t.noMipmap) {
+    engine._bindTextureDirectly(T, raw, true);
+    gl.generateMipmap(T);
+    engine._bindTextureDirectly(T, null);
+    raw.generateMipMaps = true;
+    t.getScene()!.getEngine().updateTextureSamplingMode(t.samplingMode, raw);
+  }
+  raw.url = at;
+  put(null);
+  it.dispose(); // t holds it now
+}
+
 /**
  * A texture from a picture file. More than one address: the first that is there (a smaller copy, squeezed.ts). An `<img>`, which Babylon would use, is asked for once: if the answer is "too many requests", the texture never
  * comes, and whatever needs it is never drawn. Not ready until the picture is there.
@@ -76,13 +104,14 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
   local.then((at) => {
     const bits = unpacked.get(at) ?? null;
     unpacked.delete(at);
-    // four megabytes on their way to the card hold up the page for 4 ms or more, and several often come at once
-    inTurn(() => t.updateURL(at, bits, () => {
+    const put = (b: ImageBitmap | null) => t.updateURL(at, b, () => {
       bits?.close();
       if (large) { pictures.delete(url); URL.revokeObjectURL(at); } // the large ones are used once
       pack(t);
       onLoad?.();
-    }));
+    });
+    if (turning()) return inTurns(bits && bits.width * bits.height > 2 * STRIP ? strips(t, at, bits, put) : (function* () { put(bits); })());
+    put(bits);
   }).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
   return t;
 }
