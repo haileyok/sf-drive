@@ -334,9 +334,10 @@ def wood(sk, tile, sides, tol=.35, rmin=0.0, flare=.45, flare_h=.35, below=.3, l
         vv = (v0 + L) / tile[1]
         voff[c[1:] if not root else c] = v0 + sk.L[c[1:] if not root else c] - (sk.L[c[0]])
         if strip:
-            (ua, va, ub, vb), sw, sh = strip
-            u = ua + (ub - ua) * np.clip(np.abs((np.arange(m) / m * 2) % 2 - 1) * circ / 2 / sw, 0, 1)
-            vv = va + (vb - va) * np.clip(L / sh + (0 if root else rng.uniform(0, max(.05, 1 - L[-1] / sh))), 0, 1)
+            (ua, va, ub, vb), sw, sh = strip[:3]
+            u = ua + (ub - ua) * to_and_fro(np.abs((np.arange(m) / m * 2) % 2 - 1), circ / 2 / sw)
+            foot = strip[3] if len(strip) > 3 else 0                   # metres that only the trunk has
+            vv = va + (vb - va) * np.clip(L / sh + (0 if root else rng.uniform(foot / sh, max(foot / sh + .05, 1 - L[-1] / sh))), 0, 1)
         UV = np.stack([np.repeat(u[None], len(P), 0), np.repeat(vv[:, None], k, 1)], -1)
         limb = sk.limb[c[-1]]
         col = np.zeros((len(P), k, 4))
@@ -449,6 +450,29 @@ def cards(P, D, N, cell, scale, sheet, fold, nfun, sway, phase, ao, soup, folded
     col[..., 2] = phase[:, None]
     col[..., 3] = ao(VV).reshape(n, k) if callable(ao) else ao
     soup.add(VV, nn, U.reshape(-1, 2), col.reshape(-1, 4), F)
+
+
+def to_and_fro(t, wide):
+    """where the corners of a ring lie in a strip of bark: t = 0..1 half round, wide = half the way round in widths of the strip. A trunk wider
+    than the strip goes to and fro in it; when it was held at the strip's edge, that column of pixels was drawn out to bands round the trunk"""
+    n = min((1, 2, 4), key=lambda n: abs(np.log(max(wide, .1) / n)))
+    return (1 - np.abs(t * n % 2 - 1)) * min(1, wide / n) if n > 1 else np.minimum(t * wide, 1)
+
+
+def unband(mesh, box, sw):
+    """the same for LOD1 that was grown before to_and_fro(): finds the rings of eight corners which end at the strip's edge"""
+    (ua, _, ub, _), U = box, mesh["uv"][:, 0].copy()
+    f, i, n = (U - ua) / (ub - ua), 0, 0
+    eq = lambda a, b: abs(f[a] - f[b]) < 2e-4
+    while i + 8 <= len(f):
+        r = f[i:i + 8]
+        if r[0] > .999 and abs(r[4]) < 1e-4 and .02 < r[3] < 1.001 and eq(i + 1, i + 7) and eq(i + 2, i + 6) and eq(i + 3, i + 5) and r[1] >= r[2] >= r[3]:
+            wide = 4 * r[3] if r[3] < .999 else 4.0
+            U[i:i + 8] = ua + (ub - ua) * to_and_fro(np.abs((np.arange(8) / 8 * 2) % 2 - 1), wide)
+            i, n = i + 8, n + 1
+        else:
+            i += 1
+    return {**mesh, "uv": np.stack([U, mesh["uv"][:, 1]], 1)}, n
 
 
 def merge(ms):

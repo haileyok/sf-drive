@@ -2,7 +2,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Buffer, type VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import type { Buffer } from "@babylonjs/core/Buffers/buffer";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
@@ -13,12 +13,14 @@ import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
 import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
-import { Gangs, type Hand, type Troop } from "../props-dev/gang";
+import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
+import { StreetMirror } from "../props-dev/streetMirror";
 import { setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 import { TilePool } from "./tilePool";
+import { NIGHT } from "../core/accents";
 
 /*
  * On the player's machine the page runs without a compiler, and every line here costs ten times as much. So nothing in `fill` grows with the number
@@ -59,7 +61,7 @@ interface Part {
   mesh: Mesh;
   slot: string;
   /** where Babylon keeps the number of instances to draw; its own setter checks more than is needed five times a frame */
-  store: { instancesCount: number; matrixData: Float32Array | null; matrixBuffer: Buffer | null; matrixBufferSize: number };
+  store: Store;
   glow: Float32Array | null;
   glowAt: number;
   color: Float32Array | null;
@@ -79,6 +81,8 @@ interface Form extends Troop {
   who: (Placed | null)[];
   matrix: Float32Array;
   buffer: Buffer | null;
+  /** needs new buffers on the graphics card */
+  grown: boolean;
   /** the round it was last filled in */
   round: number;
   n: number;
@@ -89,8 +93,9 @@ interface Form extends Troop {
   /** the places that changed */
   from: number;
   to: number;
-  on: boolean;
-  /** how far a thing reaches from its place, m, and the box round all of them */
+  /** the box round all of them, while a round is under way */
+  a0: number; b0: number; c0: number; a1: number; b1: number; c1: number;
+  /** how far a thing reaches from its place, m */
   wide: number;
   tall: number;
 }
@@ -219,7 +224,7 @@ export class Props {
   }
 
   get settled(): boolean {
-    return this.loads === 0 && !this.dirty;
+    return this.loads === 0 && !this.dirty && !this.job.on;
   }
 
   /** What stands on the ground around x, z, as boxes a car can run into. */
@@ -401,8 +406,8 @@ export class Props {
     const { size } = k.prop.entry;
     const f: Form = {
       kind: k, l, shade, parts: [], glows: false, signs: false, paints: false, picture: 0, maps: new Int32Array(4), mirror: 0,
-      who: new Array<Placed | null>(16).fill(null), matrix: new Float32Array(16 * 16), buffer: null, round: -1, n: 0, seen: 0, fine: 0, from: 0, to: -1, on: false,
-      wide: Math.max(size[0], size[2]) * 0.75, tall: size[1] + 1, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
+      who: new Array<Placed | null>(16).fill(null), matrix: new Float32Array(16 * 16), buffer: null, grown: false, round: -1, n: 0, seen: 0, fine: 0, from: 0, to: -1,
+      wide: Math.max(size[0], size[2]) * 0.75, tall: size[1] + 1, a0: 0, b0: 0, c0: 0, a1: 0, b1: 0, c1: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
     f.parts = meshes.map((m) => this.part(k, f, m));
     f.glows = f.parts.some((p) => p.glow);
     f.signs = f.parts.some((p) => p.sign);
@@ -413,7 +418,7 @@ export class Props {
   private part(k: Kind, f: Form, mesh: Mesh): Part {
     const { l, shade } = f;
     mesh.doNotSyncBoundingInfo = true;
-    const store = (mesh as unknown as { _thinInstanceDataStorage: Part["store"] })._thinInstanceDataStorage;
+    const store = storeOf(mesh);
     if (shade) return { mesh, slot: "shade", store, glow: null, glowAt: 0, color: null, sign: null, hand: this.gangs.join(mesh, f, true, []) };
     const { key } = k, mat = mesh.material as PBRMaterial | null;
     const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
@@ -421,7 +426,7 @@ export class Props {
     if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
       mat.emissiveColor = Color3.Black();
       mat.emissiveTexture = null;
-      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night);
+      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night, slot === "lamp_glow" ? NIGHT.streetLamp : slot === "tail_light" ? NIGHT.tail : slot === "head_light" ? NIGHT.head : NIGHT.signal);
     }
     const face = slot === "blade_face" || slot === "blade_text";
     if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
@@ -608,6 +613,13 @@ export class Props {
     const mx = x - this.lx, mz = z - this.lz, moved = Math.sqrt(mx * mx + mz * mz);
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    const rate = Math.abs(yaw - this.yaw), { job } = this;
+    this.yaw = yaw;
+    this.names.flush(view.speed > 16 ? 2 : 64);
+    if (job.on) { // whoever turns or jumps needs the rest at once
+      if (this.go(Math.abs(yaw - job.yaw) > 0.08 || Math.abs(x - job.x) + Math.abs(z - job.z) > Math.max(6, view.speed * 0.4) ? 1e9 : job.share)) this.commit();
+      return;
+    }
     const v = this.scene.activeCamera?.getViewMatrix().m, pitch = v ? Math.asin(Math.min(1, Math.abs(v[6]))) : 0;
     const sure = this.blind && !!view.horizon?.known; // the look around comes from a worker, some pictures after a jump
     if ((!(this.dirty || sure) || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) {
@@ -619,8 +631,10 @@ export class Props {
     if (TilePool.room > 100 && this.loads && performance.now() - this.now < 1000) return;
     this.lx = x; this.lz = z; this.lyaw = yaw; this.lpitch = pitch;
     this.dirty = false;
-    this.lamps = false;
-    this.fill(x, y, z, yaw, fov);
+    // spread over a few pictures, fewer while one looks around
+    const frames = TilePool.room > 50 ? 1 : Math.min(5, Math.floor(0.07 / (rate + 1e-4)));
+    this.begin(x, y, z, yaw, fov, frames);
+    if (this.go(job.share)) this.commit();
   }
 
   /** One more instance for every mesh of a form. */
@@ -629,17 +643,17 @@ export class Props {
       f.round = this.round;
       f.n = f.seen = f.fine = 0;
       f.from = 1e9; f.to = -1;
-      f.x0 = f.y0 = f.z0 = 1e9; f.x1 = f.y1 = f.z1 = -1e9;
+      f.a0 = f.b0 = f.c0 = 1e9; f.a1 = f.b1 = f.c1 = -1e9;
       this.live.push(f);
     }
     const n = f.n++, w = f.wide * p.s, { x, y, z } = p;
-    if (x - w < f.x0) f.x0 = x - w;
-    if (x + w > f.x1) f.x1 = x + w;
-    if (z - w < f.z0) f.z0 = z - w;
-    if (z + w > f.z1) f.z1 = z + w;
-    if (y < f.y0) f.y0 = y;
+    if (x - w < f.a0) f.a0 = x - w;
+    if (x + w > f.a1) f.a1 = x + w;
+    if (z - w < f.c0) f.c0 = z - w;
+    if (z + w > f.c1) f.c1 = z + w;
+    if (y < f.b0) f.b0 = y;
     const t = y + f.tall * p.s;
-    if (t > f.y1) f.y1 = t;
+    if (t > f.b1) f.b1 = t;
     if (f.who[n] === p) return;
     if (n >= f.who.length) this.grow(f);
     f.who[n] = p;
@@ -650,88 +664,142 @@ export class Props {
       for (const { color: c } of f.parts) if (c) { const o = n * 4; c[o] = p.r; c[o + 1] = p.g; c[o + 2] = p.b; c[o + 3] = 1; }
   }
 
+  private yaw = 0;
+  /** the forms of the last round, while the next one is under way */
+  private last: Form[] = [];
+  /** things placed so far in this round */
+  private sum = 0;
   private readonly asideForm: Form[] = [];
   private readonly asideThing: Placed[] = [];
   private readonly coarseForm: Form[] = [];
   private readonly coarseThing: Placed[] = [];
 
-  private fill(x: number, y: number, z: number, yaw: number, fov: number): void {
-    const last = this.live, now = performance.now(), horizon = view.off ? null : view.horizon;
+  /** A round that is under way. The graphics card shows the last one until this one is complete. */
+  private readonly job = { on: false, x: 0, y: 0, z: 0, yaw: 0, tile: 0, cell: 0, aside: -1, coarse: 0, ms: 0, share: 0 };
+  private readonly todo: Tile[] = [];
+  /** ms that a round takes, without its end */
+  private whole = 0;
+
+  private begin(x: number, y: number, z: number, yaw: number, fov: number, frames: number): void {
+    const { job } = this;
+    job.on = true;
+    job.x = x; job.y = y; job.z = z; job.yaw = yaw;
+    job.tile = job.cell = job.coarse = job.ms = 0;
+    job.aside = -1;
+    job.share = frames > 1 ? Math.max(0.5, this.whole / frames) : 1e9;
+    this.last = this.live;
     this.live = [];
     this.round++;
-    this.blind = !horizon?.known;
-    this.now = now;
+    this.blind = !view.off && !view.horizon?.known;
+    this.now = performance.now();
     this.asideForm.length = this.asideThing.length = this.coarseForm.length = this.coarseThing.length = 0;
-    const fx = (this.fx = Math.sin(yaw)), fz = (this.fz = Math.cos(yaw));
+    this.fx = Math.sin(yaw); this.fz = Math.cos(yaw);
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
-    const cut = (this.cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2))), cutSin = Math.sqrt(1 - cut * cut);
+    this.cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2)); this.cutSin = Math.sqrt(1 - this.cut * this.cut);
     this.far.begin();
-    this.count = 0;
+    this.sum = 0;
     // how far to the side the picture reaches, wider when looking up or down; the same room for turning
     const engine = this.scene.getEngine(), tv = Math.tan(fov / 2), down = Math.cos(this.lpitch + 0.1) - Math.sin(this.lpitch + 0.1) * tv;
-    const half = down < 0.15 ? 4 : Math.atan((tv * engine.getRenderWidth()) / engine.getRenderHeight() / down) + 0.2;
-    const hc = (this.halfCos = Math.cos(half)), hs = (this.halfSin = Math.sin(half));
-    /** Is a circle on the ground wholly behind the viewer, beyond the reach of shadows? */
-    const behind = (b: Box, dx: number, dz: number): boolean => {
-      const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
-      return along * cut + side * cutSin <= 0 || side * cut - along * cutSin > b.r;
-    };
-    const tile = (t: Tile): void => {
-      let dx = t.box.cx - x, dz = t.box.cz - z, away = Math.sqrt(dx * dx + dz * dz) - t.box.r;
-      if (away > Math.max(400, t.range) || (away > 70 && behind(t.box, dx, dz))) return;
-      for (let i = 0; i < t.cells.length; i++) {
-        const c = t.cells[i], b = c.box;
-        dx = b.cx - x; dz = b.cz - z;
-        away = Math.sqrt(dx * dx + dz * dz) - b.r;
-        if (away > (c.wait && c.range < 400 ? 400 : c.range) || (away > 70 && behind(b, dx, dz))) continue;
-        if (c.wait) this.want(c, x, y, z);
-        if (horizon && (away > 120 || (away > 25 && c.high < 3)) && horizon.hides(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, 3.5)) continue;
-        for (let k = 0; k < c.groups.length; k++) {
-          const g = c.groups[k], q = g.box;
-          dx = q.cx - x; dz = q.cz - z;
-          away = Math.sqrt(dx * dx + dz * dz) - q.r;
-          if (away > (g.wait && g.range < 400 ? 400 : g.range)) continue;
-          // a cell's low things often hide where its trees don't
-          if (horizon && g.things.length > 2 && g.high < c.high * 0.7 && (away > 120 || (away > 25 && g.high < 3)) && horizon.hides(q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, 3.5)) continue;
-          let all = half > 3;
-          let none = false;
-          if (!all) {
-            const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx), out = side * hc - along * hs;
-            all = out < -q.r;
-            none = !all && away > g.side + 4 && out > q.r + g.side;
-          }
-          this.group(g.things, x, y, z, horizon, all, none);
-        }
-      }
-    };
-    for (const t of this.tiles.values()) if (t !== "loading") tile(t);
+    this.half = down < 0.15 ? 4 : Math.atan((tv * engine.getRenderWidth()) / engine.getRenderHeight() / down) + 0.2;
+    this.halfCos = Math.cos(this.half); this.halfSin = Math.sin(this.half);
+    this.todo.length = 0;
+    for (const t of this.tiles.values()) if (t !== "loading" && this.reaches(t.box, t.range)) this.todo.push(t);
     for (const [id, f] of this.fixed) {
       f.tile ??= this.cells(f.all, (id & 255) - 128, (id >> 8) - 128);
-      tile(f.tile);
+      if (this.reaches(f.tile.box, f.tile.range)) this.todo.push(f.tile);
     }
+  }
+
+  /** Goes on with the round for so many ms; true once it is complete. */
+  private go(ms: number): boolean {
+    const { job, todo } = this, t0 = performance.now(), end = t0 + ms, horizon = view.off ? null : view.horizon;
+    if (horizon && !horizon.known) this.blind = true;
+    for (; job.tile < todo.length; job.tile++, job.cell = 0) {
+      const { cells } = todo[job.tile];
+      while (job.cell < cells.length)
+        if (this.cell(cells[job.cell++], horizon) && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    // first come all that stand in the picture, then those that throw a shadow into the finest map too, then the others
+    const { live, asideForm, coarseForm } = this;
+    if (job.aside < 0) {
+      for (let i = 0; i < live.length; i++) live[i].seen = live[i].n;
+      job.aside = 0;
+    }
+    while (job.aside < asideForm.length) {
+      this.add(asideForm[job.aside], this.asideThing[job.aside]);
+      if ((++job.aside & 63) === 0 && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    if (job.coarse === 0) for (let i = 0; i < live.length; i++) live[i].fine = live[i].n;
+    while (job.coarse < coarseForm.length) {
+      this.add(coarseForm[job.coarse], this.coarseThing[job.coarse]);
+      if ((++job.coarse & 63) === 0 && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    job.ms += performance.now() - t0;
+    this.whole += (job.ms - this.whole) * (this.whole ? 0.3 : 1);
+    return true;
+  }
+
+  /** The end of a round: everything it has changed goes to the graphics card, all in one picture. */
+  private commit(): void {
+    const { live, last } = this;
+    this.job.on = false;
+    this.count = this.sum;
     this.far.end();
-    const live = this.live;
-    for (let i = 0; i < live.length; i++) live[i].seen = live[i].n;
-    for (let i = 0; i < this.asideForm.length; i++) this.add(this.asideForm[i], this.asideThing[i]);
-    for (let i = 0; i < live.length; i++) live[i].fine = live[i].n;
-    for (let i = 0; i < this.coarseForm.length; i++) this.add(this.coarseForm[i], this.coarseThing[i]);
+    this.lamps = false;
     this.lit = [];
     this.gangs.clear();
     for (let i = 0; i < live.length; i++) this.finish(live[i]);
     this.gangs.sort();
+    this.names.flush(view.speed > 16 ? 2 : 64);
     for (let i = 0; i < last.length; i++) {
       const f = last[i];
       if (f.round === this.round) continue;
-      f.on = false;
-      for (const p of f.parts) p.mesh.setEnabled(false);
+      for (const p of f.parts) p.store.instancesCount = 0;
     }
-    this.names.flush();
-    this.leave(now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
+    this.last = [];
+    StreetMirror.late = true;
+    this.leave(this.now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
+  }
+
+  /** Is anything in this circle near enough, and not wholly behind the viewer, beyond the reach of shadows? */
+  private reaches(b: Box, range: number): boolean {
+    const dx = b.cx - this.job.x, dz = b.cz - this.job.z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
+    if (away > Math.max(400, range)) return false;
+    if (away <= 70) return true;
+    const along = dx * this.fx + dz * this.fz, side = Math.abs(dx * this.fz - dz * this.fx);
+    return along * this.cut + side * this.cutSin > 0 && side * this.cut - along * this.cutSin <= b.r;
+  }
+
+  /** The things of one cell; false if there was nothing to do. */
+  private cell(c: Cell, horizon: typeof view.horizon): boolean {
+    const { x, y, z } = this.job, { fx, fz, half, halfCos: hc, halfSin: hs } = this, b = c.box;
+    let dx = b.cx - x, dz = b.cz - z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
+    if (away > (c.wait && c.range < 400 ? 400 : c.range) || !this.reaches(b, c.range)) return false;
+    if (c.wait) this.want(c, x, y, z);
+    if (horizon && (away > 120 || (away > 25 && c.high < 3)) && horizon.hides(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, 3.5)) return true;
+    for (let k = 0; k < c.groups.length; k++) {
+      const g = c.groups[k], q = g.box;
+      dx = q.cx - x; dz = q.cz - z;
+      away = Math.sqrt(dx * dx + dz * dz) - q.r;
+      if (away > (g.wait && g.range < 400 ? 400 : g.range)) continue;
+      // a cell's low things often hide where its trees don't
+      if (horizon && g.things.length > 2 && g.high < c.high * 0.7 && (away > 120 || (away > 25 && g.high < 3)) && horizon.hides(q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, 3.5)) continue;
+      let all = half > 3, none = false;
+      if (!all) {
+        const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx), out = side * hc - along * hs;
+        all = out < -q.r;
+        none = !all && away > g.side + 4 && out > q.r + g.side;
+      }
+      this.group(g.things, x, y, z, horizon, all, none);
+    }
+    return true;
   }
   /** The viewer's direction, the angles that count, and the time, for `group`. */
   private fx = 0;
   private fz = 1;
   private cut = 0;
+  private cutSin = 1;
+  private half = 0;
   private halfCos = 0;
   private halfSin = 0;
   private now = -1e9;
@@ -796,7 +864,7 @@ export class Props {
       if (k.close === "no" && view.speed < 20) this.approach(k);
       if (l === 0 && k.close !== "yes") l = 1;
     }
-    this.count++;
+    this.sum++;
     if (!tree) {
       if (seen) this.add(lods[l], p);
       else if (!own && l < 2 && (l === 1 || k.fine === 0 || top === 0)) this.aside(lods[l], p);
@@ -819,12 +887,12 @@ export class Props {
   private finish(f: Form): void {
     const { parts, n, l, kind: k } = f;
     if (!parts.length) return;
-    if (!f.buffer) this.send(f);
+    if (!f.buffer || f.grown) this.send(f);
     else if (f.to >= f.from) {
       f.buffer.updateDirectly(f.matrix.subarray(f.from * 16, (f.to + 1) * 16), f.from * 16);
       if (f.paints) for (const p of parts) if (p.color) p.mesh.thinInstancePartialBufferUpdate("color", p.color.subarray(f.from * 4, (f.to + 1) * 4), f.from * 4);
     }
-    f.y0--;
+    f.x0 = f.a0; f.y0 = f.b0 - 1; f.z0 = f.c0; f.x1 = f.a1; f.y1 = f.b1; f.z1 = f.c1;
     if (f.signs) this.sign(f);
     if (f.glows) { this.lit.push(f); this.glow(f); }
     const { maps, shade } = f, one = k.lods.length === 1, tree = !shade && TREES.test(k.key), seen = f.seen || n;
@@ -838,21 +906,16 @@ export class Props {
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       p.store.instancesCount = seen;                           // streetMirror.ts looks where the cars are
-      if (!f.on) p.mesh.setEnabled(true);
       p.hand.gang.add(p.hand);
     }
-    f.on = true;
   }
 
   /** New buffers on the graphics card, the first time and whenever a form has grown: one for the places, shared by its meshes. */
   private send(f: Form): void {
-    const old = f.buffer, b = (f.buffer = new Buffer(this.scene.getEngine(), f.matrix, true, 16, false, true)), rows: VertexBuffer[] = [];
-    for (let i = 0; i < 4; i++) rows.push(b.createVertexBuffer(`world${i}`, i * 4, 4));
-    for (const { mesh, store, color, glow, sign, hand } of f.parts) {
-      store.matrixBuffer = b;
-      store.matrixData = f.matrix;
-      store.matrixBufferSize = f.matrix.length;
-      for (const r of rows) mesh.setVerticesBuffer(r, false);
+    const old = f.buffer;
+    f.grown = false;
+    f.buffer = placesOf(this.scene.getEngine(), f.matrix, f.parts.map((p) => p.mesh));
+    for (const { mesh, color, glow, sign, hand } of f.parts) {
       if (color) mesh.thinInstanceSetBuffer("color", color, 4, false);
       if (glow) mesh.thinInstanceSetBuffer("glow", glow, 1, false);
       if (sign) mesh.thinInstanceSetBuffer("sign", sign, 4, false);
@@ -900,8 +963,7 @@ export class Props {
     f.matrix = up(f.matrix)!;
     for (let i = f.who.length; i > 0; i--) f.who.push(null);
     for (const p of f.parts) { p.color = up(p.color); p.glow = up(p.glow); p.sign = up(p.sign); }
-    f.buffer?.dispose();
-    f.buffer = null;
+    f.grown = true; // the graphics card shows the old ones until the end of the round
   }
 }
 

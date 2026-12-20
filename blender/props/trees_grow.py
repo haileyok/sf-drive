@@ -223,7 +223,7 @@ def skeleton(sp, rng):
         n = int(fl * (a[0] / .36) ** 2 * rng.uniform(.75, 1.25)) + 4
         v = unit(rng.normal(size=(n, 3)) + [0, 0, .25]) * rng.uniform(.3, 1, (n, 1)) ** .4
         att.append(c + v * a)
-        frm += ids[-3:]
+        frm += ids[int(len(ids) * sp["side"]):] if "side" in sp else ids[-3:]          # from the tips alone, twigs curl back like pigtails where the crown is open
     # long shoots break the outline
     for _ in range(int(sp.get("shoots", .10) * len(clumps))):
         c, a, ids = clumps[rng.integers(len(clumps))]
@@ -283,6 +283,15 @@ def skeleton(sp, rng):
     K.finish(sk, sp.get("rtip", .0032), sp["r0"], sp.get("expo", 2.4), 2, taper=.86)
     for ids, rs, d, new in stubs:
         sk.r[ids] = rs * np.linspace(1.12, 1, len(ids))
+    if sp.get("soft"):                                                # a trunk gets thinner on its way to the fork, not in one step at it
+        cut = {i for ids, *_ in stubs for i in ids}
+        for ci, c in enumerate(sk.chains):
+            c = np.array(c)[min(ci, 1):]                                  # the first place of a limb belongs to its parent
+            if len(c) < 5 or sk.r[c].max() < .05 or cut & set(c.tolist()):
+                continue
+            L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(sk.P[c], axis=0), axis=1))])
+            q = sk.r[c]
+            sk.r[c] = (np.where(L[:, None] >= L[None], np.exp(-((L[:, None] - L[None]) / (1.7 * q[None])) ** 2), 0) * q[None]).max(1)
     sk.dead = np.zeros(sk.n, bool)
     sk.dead[list(dead)] = True
     sk.core, sk.crown, sk.C, sk.A, sk.stubs = core, cr, C, A, stubs
@@ -312,7 +321,7 @@ class Curve:
         self.u0 = u0
 
 
-def root_curves(sp, rng, tile):
+def root_curves(sp, rng, tile, trunk):
     """the trunk spreads into ridges that dive into the soil within a hand or two; now and then one runs on along the surface"""
     out = []
     r0 = sp["r0"] * (1 + .5 * sp.get("flare", .35))
@@ -323,14 +332,21 @@ def root_curves(sp, rng, tile):
         d = np.array([math.cos(a), math.sin(a), 0])
         side = np.array([-d[1], d[0], 0])
         runs = rng.random() < sp.get("surface", .25)
-        reach = min(r0 + r0 * rng.uniform(.5, 1.1) + (rng.uniform(.10, .25) if runs else 0), sp.get("rootmax", .56))
-        w = rng.uniform(.42, .68) * r0
-        h = rng.uniform(1.3, 2.3) * r0
+        reach = min(r0 + r0 * rng.uniform(.5, 1.1) + (rng.uniform(.10, .25) if runs else 0), max(sp.get("rootmax", .56), 1.5 * r0))
+        q = min(r0, .30 + .4 * max(0, r0 - .30))                          # an old trunk has more and longer roots, not a bulb
+        w = rng.uniform(.42, .68) * q
+        h = rng.uniform(1.3, 2.3) * q
         b = rng.normal(0, .06)
         dip = 0 if runs else 1
         P = np.array([d * r0 * .20 + UP * (h + .12), d * r0 * .50 + UP * h * .62, d * r0 * .86 + UP * h * .24 + side * b * .3,
                       d * (r0 + (reach - r0) * .45) - UP * (.015 + .05 * dip) * w / .08 + side * b, d * reach - UP * (.03 + .09 * dip) * max(w / .08, 1) + side * b * 1.6, d * (reach + .1) - UP * .20 + side * b * 2])
-        out.append(Curve(P, np.array([w * .55, w * .85, w * .92, w * .72, w * .48, w * .3]), np.zeros(6), 0, tile, rng.random(), rng.random(), "root"))
+        W = np.array([w * .55, w * .85, w * .92, w * .72, w * .48, w * .3])
+        z = np.maximum(P[:3, 2], 0)                                       # their upper ends stay inside the trunk, wherever it leans and however fast it gets thinner
+        up = trunk.P[:, 2]
+        f = np.clip(np.interp(z, up, trunk.R) / sp["r0"], .4, 1)
+        P[:3, :2] = P[:3, :2] * f[:, None] + np.stack([np.interp(z, up, trunk.P[:, k]) for k in (0, 1)], 1)
+        W[:3] *= f
+        out.append(Curve(P, W, np.zeros(6), 0, tile, rng.random(), start(sp, rng.random(), "root"), "root"))
     return out
 
 
@@ -379,6 +395,59 @@ def bmod(V, F, mods):
     return v.reshape(-1, 3).astype(float), f.reshape(-1, 3).astype(int)
 
 
+def shuttle(v, q):
+    """up and down in the part of the bark picture that goes on for ever"""
+    return (q["stock"] + q["loop"] * (1 - np.abs((v * q["high"] - q["stock"]) / q["loop"] % 2 - 1))) / q["high"]
+
+
+def fold(mesh, sp, thin=False):
+    """a bark picture that doesn't simply repeat upwards (species key `run`): below `stock` metres it is the foot of the trunk, the `loop` metres above it go on
+    for ever. Triangles are cut where a round ends, then moved into the picture; the corners along the cut are there twice.
+    thin = twigs: up and down in the loop, which takes no triangles"""
+    q = sp.get("run")
+    if not q or mesh is None:
+        return mesh
+    mesh = dict(mesh)
+    if thin:
+        mesh["uv"] = np.stack([mesh["uv"][:, 0], shuttle(mesh["uv"][:, 1], q)], 1)
+        return mesh
+    for _ in range(3):                                                # a long triangle may cross more than one end
+        V, F = mesh["uv"][:, 1] * q["high"], mesh["idx"]
+        lo, hi = V[F].min(1), V[F].max(1)
+        end = q["stock"] + q["loop"] * np.maximum(np.floor((lo + 1e-4 - q["stock"]) / q["loop"]) + 1, 1)
+        x = hi > end + 1e-4
+        if not x.any():
+            break
+        T, e = F[x], end[x]
+        up = V[T] > e[:, None]
+        one = np.where(up.sum(1) == 1, up.argmax(1), (~up).argmax(1))       # the corner that is alone on its side
+        a, b, c = (T[np.arange(len(T)), (one + j) % 3] for j in range(3))
+        n = len(V)
+        new = {}
+        for k, m in mesh.items():
+            if k != "idx":
+                w = [((e - V[a]) / (V[o] - V[a]))[:, None] for o in (b, c)]
+                new[k] = np.concatenate([m] + [m[a] + (m[o] - m[a]) * t for o, t in zip((b, c), w)])
+        ab, ac = n + np.arange(len(T)), n + len(T) + np.arange(len(T))
+        mesh = {**new, "idx": np.concatenate([F[~x], np.stack([a, ab, ac], 1), np.stack([ab, b, c], 1), np.stack([ab, c, ac], 1)])}
+    mesh["nrm"] = unit(mesh["nrm"])
+    m = mesh["uv"][:, 1][mesh["idx"]].mean(1) * q["high"]
+    k = np.maximum(np.floor((m - q["stock"]) / q["loop"]), 0).astype(int)
+    key = np.stack([mesh["idx"].ravel(), np.repeat(k, 3)], 1)
+    u, inv = np.unique(key, axis=0, return_inverse=True)
+    out = {n: a[u[:, 0]] for n, a in mesh.items() if n != "idx"}
+    out["uv"] = out["uv"] - np.stack([0 * u[:, 1], u[:, 1] * q["loop"] / q["high"]], 1)
+    return {**out, "idx": inv.reshape(-1, 3)}
+
+
+def start(sp, x, kind):
+    """where along the bark picture a branch begins; x = a random number"""
+    q = sp.get("run")
+    if not q:
+        return x if kind != "trunk" else 0
+    return {"trunk": 0, "root": .1 * x, "limb": q["stock"] + q["loop"] * x}[kind] / q["high"]
+
+
 class Lines:
     """nearest place on a set of curves"""
 
@@ -402,7 +471,7 @@ def weld(sk, sp, rng, tile, ao, target):
     """trunk, limbs and roots as one surface. Returns mesh, soil skirt, sawn faces and, per chain, how far it is covered"""
     rs = sp.get("weld", .024)
     curves, upto = [], {}
-    fl, fh = sp.get("flare", .35), sp.get("flare_h", .28)
+    fl, fh = sp.get("flare", .35), sp.get("flare_h", .28) * max(1, sp["r0"] / .33)
     for ci, c in enumerate(sk.chains):
         c = np.array(c)
         P, R, sw = sk.P[c].copy(), sk.r[c].copy(), sk.sway[c].copy()
@@ -417,15 +486,23 @@ def weld(sk, sp, rng, tile, ao, target):
             upto[ci] = m - 2
         else:
             R[0] = min(R[1], sk.r[c[0]] * .93)
+            if sp.get("soft") and R[1] > .25 * sk.r[c[0]]:                # the base of a limb is wide, as if poured
+                q = sk.r[c[0]]
+                L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                R = R + np.maximum(np.minimum(q * .72, R * 1.7) - R, 0) * np.exp(-(L / (1.5 * q)) ** 2)
             if R[1] < rs:
                 upto[ci] = 0
                 continue
             k = np.nonzero(R[1:] < rs)[0]
             m = int(k[0]) + 2 if len(k) else len(P)
             upto[ci] = m
-        curves.append(Curve(P[:m], R[:m], sw[:m], sk.limb[c[-1]], tile, rng.random() if ci else 0, rng.random() if ci else 0))
+        curves.append(Curve(P[:m], R[:m], sw[:m], sk.limb[c[-1]], tile, rng.random() if ci else 0, start(sp, rng.random() if ci else 0, "limb" if ci else "trunk")))
     nl = len(curves)
-    curves += root_curves(sp, rng, tile)
+    if "run" in sp:                                                   # where the rough bark of the foot ends, whatever the picture's scale on this trunk
+        q, t = sp["run"], curves[0]
+        up = .3 + sp.get("rough", rng.uniform(.8, 1.7)) * min(1, sp["r0"] / .33) ** .6
+        t.V = t.V + q["line"] / q["high"] - np.interp(up, t.L, t.V)
+    curves += root_curves(sp, rng, tile, curves[0])
     # closed tubes
     V, F, k = [], [], 0
     seg = 14
@@ -472,20 +549,28 @@ def weld(sk, sp, rng, tile, ao, target):
     off = np.cumsum([0] + [len(c.P) for c in curves])[:-1]
     r = R[off[cid] + at]
     q = V + 0
-    f1 = waves(rng, 22, .10, .28, (1, 1, 4.5))                          # flutes that follow the stem
+    big = max(1.0, sp["r0"] / .17)                                      # a thick trunk has broad muscles, not more of the small ones; and no lump grows with it
+    small = np.minimum(r, .15)
+    f1 = waves(rng, 22, .10 * big, .28 * big, (1, 1, 4.5))              # flutes that follow the stem
     f2 = waves(rng, 26, .06, .30)
     lum = sp.get("lumps", (.05, .022))
-    disp = r * (lum[0] * f1(q) + lum[1] * f2(q))
-    foot = np.exp(-np.maximum(V[:, 2], 0) / .5)
-    disp += r * foot * .06 * f1(q * 1.7)
+    if sp.get("soft"):                                                # smooth bark over broad swellings: the picture has the rest
+        f3 = waves(rng, 16, .9 * sp["r0"], 2.6 * sp["r0"], (1, 1, 5.0))
+        disp = r * lum[0] * f3(q)
+        foot = np.exp(-np.maximum(V[:, 2], 0) / .5)
+        disp += r * foot * .05 * f3(q * 1.3)
+    else:
+        disp = r * lum[0] * f1(q) / big ** .5 + small * lum[1] * f2(q)
+        foot = np.exp(-np.maximum(V[:, 2], 0) / .5)
+        disp += small * foot * .06 * f1(q * 1.7)
     tn = curves[0]
     for _ in range(sp.get("knots", 5)):                                 # healed over branch scars
         i = int(len(tn.P) * rng.uniform(.12, .95))
         a_ = rng.uniform(0, 6.28)
         x = tn.P[i] + (tn.N[i] * math.cos(a_) + tn.B[i] * math.sin(a_)) * tn.R[i]
-        s = tn.R[i] * rng.uniform(.18, .34)
+        s = min(tn.R[i] * rng.uniform(.18, .34), .075)
         d2 = ((V - x) ** 2).sum(1) / (s * s)
-        disp += s * (.34 * np.exp(-d2) - .50 * np.exp(-d2 * 6))
+        disp += s * ((.16 * np.exp(-d2 / 2.5)) if sp.get("soft") else (.34 * np.exp(-d2) - .50 * np.exp(-d2 * 6)))
     V = V + N * (disp * (1 - stub))[:, None]
     N = surface_normals(V, F)
     # fewer triangles, the fine mesh lends its normals
@@ -497,6 +582,9 @@ def weld(sk, sp, rng, tile, ao, target):
     # bark coordinates per triangle, one branch each
     cen = v[f].mean(1)
     own, _ = ln.owner(cen)
+    x = (own >= nl) & (cen[:, 2] > .30)                                  # roots end at the knee, or the trunk's bark would change along their upper edges
+    if x.any():
+        own[x] = Lines(curves[:nl]).owner(cen[x])[0]
     vid, U, W = f.ravel(), np.empty((len(f), 3)), np.empty((len(f), 3))
     wrap = np.zeros((len(f), 3), int)
     sway, limb = np.empty((len(f), 3)), np.empty(len(f), int)
@@ -516,6 +604,12 @@ def weld(sk, sp, rng, tile, ao, target):
         U[t] = c.u0 + (a1 / (2 * np.pi) + k) * c.rep
         s = np.clip(2 * np.pi * c.R[i] / (c.rep * tile[0]), .2, 1.6)
         W[t] = (c.V[i] + along / (tile[1] * s)).reshape(-1, 3)
+        if "run" in sp and (j == 0 or c.kind == "root"):             # up and down in the rough bark of the foot
+            g = sp["run"]["high"]
+            z = W[t] * g
+            W[t] = (np.where(z > .05, z, 0) + (z <= .05) * (.05 + .75 * (1 - np.abs((.05 - z) / .75 % 2 - 1))) if j == 0 else .05 + .75 * np.abs((z / .75 + 1) % 2 - 1)) / g
+        elif "run" in sp and c.R[0] < .11:
+            W[t] = shuttle(W[t], sp["run"])
         sway[t] = c.sway[i].reshape(-1, 3)
         limb[t] = c.limb
     key = np.stack([vid, np.repeat(own, 3), wrap.ravel()], 1)
@@ -562,6 +656,63 @@ def weld(sk, sp, rng, tile, ao, target):
     return mesh, skirt, s.mesh(), upto
 
 
+def ribbons(sk, sp, rng, ao):
+    """dead bark that came off in strips and hangs from the trunk and the forks, both sides of it"""
+    q, s = sp["run"], K.Soup()
+    chains = [np.array(c) for c in sk.chains]
+    main = [c for c in chains if sk.r[c].max() > .07]
+    bunch = 0
+    for _ in range(sp["ribbons"]):
+        bunch -= 1
+        if bunch < 0:                                                 # a few at every place: they tear off side by side
+            c = main[0] if rng.random() < .55 or len(main) == 1 else main[rng.integers(1, len(main))]
+            ok = np.nonzero((sk.P[c][:, 2] > 1.9) & (sk.r[c] > .05))[0]
+            if not len(ok):
+                continue
+            j = ok[0] if c is not main[0] and rng.random() < .6 else rng.choice(ok)            # many are caught in a fork
+            node, a0, bunch, long = c[j], rng.uniform(0, 6.283), int(rng.integers(1, 6)), float(np.exp(rng.uniform(math.log(.6), math.log(2.4))))
+        a = a0 + rng.normal(0, .05 / max(sk.r[node], .05))
+        out = np.array([math.cos(a), math.sin(a), 0])
+        side = np.array([-out[1], out[0], 0])
+        x = sk.P[node] + out * sk.r[node] * 1.02
+        n = int(rng.integers(9, 15))
+        l = min(long * rng.uniform(.45, 1.1), x[2] - .7)
+        w = rng.uniform(.006, .019)
+        away, wave, tw, ph = rng.uniform(.01, .07), rng.uniform(-.22, .22), rng.uniform(-4.5, 4.5), rng.uniform(0, 6.28)
+        trunk = sk.P[chains[0]]
+        P = []
+        for k in range(n + 1):
+            t = k / n
+            P.append(x.copy())
+            x = x + (-UP + out * away * (.3 + 2.2 * t) + side * wave * math.sin(5 * t + ph) + out * .5 * wave * math.sin(8 * t + a)) * l / n
+            i = np.abs(trunk[:, 2] - x[2]).argmin()                      # not through the trunk
+            d = (x - trunk[i])[:2]
+            h, R = np.linalg.norm(d), sk.r[chains[0][i]] * 1.03 + .006
+            if h < R:
+                x[:2] = trunk[i][:2] + d / max(h, 1e-6) * R
+        P = np.array(P)
+        t = np.linspace(0, 1, n + 1)
+        ang = tw * t ** 1.3 + .5 * np.sin(7 * t + ph) * t                  # they curl as they dry
+        X = side * np.cos(ang)[:, None] + out * np.sin(ang)[:, None]
+        N = out * np.cos(ang)[:, None] - side * np.sin(ang)[:, None]
+        ww = w * np.minimum(1, .5 + 4 * t) * (1 + .3 * np.sin(9 * t + a)) * rng.uniform(.75, 1.2, n + 1) * (1 - .6 * t ** 8)
+        V = np.concatenate([P - X * ww[:, None], P + X * ww[:, None]])
+        v0 = q["ribbon"] + rng.uniform(0, .20)
+        U = np.concatenate([np.stack([t * l / 1.6 + a, np.full(n + 1, v / q["high"])], 1) for v in (v0, v0 + 2 * w)])
+        C = np.zeros((2 * n + 2, 4))
+        C[:, 0] = np.tile(np.clip(sk.sway[node] + .22 * t * t, 0, 1), 2)
+        C[:, 2], C[:, 3] = sk.phase[sk.limb[node]], np.tile(ao(P), 2)
+        i = np.arange(n)
+        F = np.concatenate([np.stack([i, i + n + 1, i + 1], 1), np.stack([i + 1, i + n + 1, i + n + 2], 1)])
+        NN = np.concatenate([N, N])
+        f = V[F[0]]
+        if np.dot(np.cross(f[1] - f[0], f[2] - f[0]), N[0]) < 0:
+            F = F[:, ::-1]
+        s.add(V, NN, U, C, F)
+        s.add(V - NN * .0015, -NN, U, C, F[:, ::-1])
+    return s.mesh()
+
+
 def tubes(sk, sp, rng, tile, ao, upto, rmin, tol=.5, twig=None):
     """the branches that are too thin for the welded surface: (branches in the bark's material, twigs in the leaves' one).
     twig = uv box of the young bark in the leaf atlas"""
@@ -597,7 +748,7 @@ def tubes(sk, sp, rng, tile, ao, upto, rmin, tol=.5, twig=None):
         rad = N[:, None] * np.cos(a)[None, :, None] + B[:, None] * np.sin(a)[None, :, None]
         V = P[:, None] + rad * R[:, None, None]
         sc = np.clip(circ / tile[0], .2, 1)
-        U = np.stack([np.repeat((rng.random() + np.arange(q + 1) / q)[None], len(P), 0), np.repeat((rng.random() + L / (tile[1] * sc))[:, None], q + 1, 1)], -1)
+        U = np.stack([np.repeat((rng.random() + np.arange(q + 1) / q)[None], len(P), 0), np.repeat((start(sp, rng.random(), "limb") + L / (tile[1] * sc))[:, None], q + 1, 1)], -1)
         thin = twig is not None and r0 < sp.get("young_r", .0125)
         if thin:
             v0 = rng.uniform(0, .5)
@@ -872,7 +1023,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
         if size(tb) + size(ty) + len(w["idx"]) + len(skirt["idx"]) <= left:
             break
         rmin *= 1.12
-    lod0["bark"] = K.merge([w, tb])
+    lod0["bark"] = K.merge([m for m in (fold(w, sp), fold(tb, sp, True), ribbons(sk, sp, np.random.default_rng(seed + 7), ao) if sp.get("ribbons") else None) if m is not None])
     lod0["leaves"] = K.merge([lod0["leaves"], ty])
     lod0["bits"] = K.merge([skirt, sawn])
     if sp.get("stakes"):
@@ -904,7 +1055,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
     rm = sp["r0"] * .09
     sides = lambda r: 8 if r > .09 else 6 if r > .05 else 4 if r > .02 else 3
     for _ in range(16):
-        w1 = K.wood(sk, tile, sides, tol=.8, rmin=rm, flare=sp.get("flare", .35) + .25, flare_h=.22, phase=sk.phase, ao=ao, rng=np.random.default_rng(seed), lumps=0, collar=0, strip=(sheet["grown"], .45, 9.4)).mesh()
+        w1 = K.wood(sk, tile, sides, tol=.8, rmin=rm, flare=sp.get("flare", .35) + .25, flare_h=.22, phase=sk.phase, ao=ao, rng=np.random.default_rng(seed), lumps=0, collar=0, strip=(sheet["grown"], .45, 9.4, sp["run"]["stock"] if "run" in sp else 0)).mesh()
         if len(w1["idx"]) <= sp.get("wood1", 2300):
             break
         rm *= 1.15

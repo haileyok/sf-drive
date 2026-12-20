@@ -21,6 +21,7 @@ import { enlist } from "../core/crew";
 import { byChoice, type Choosy, drawPieces, view } from "../core/view";
 import { type Form, PIECE, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
+import { NIGHT } from "../core/accents";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
@@ -115,7 +116,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
         finalEmissive += i_albedo * vIshop.rgb;
-        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? vIshop.a - 1.0 : iHour.y) * ${f(GLOW)} * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
+        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.1, ${f(GLOW)}, iHour.y) : iHour.y * ${f(GLOW)}) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
     },
   };
 }
@@ -171,8 +172,8 @@ const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
 const CALM = 12;
 /** Bytes for the graphics card in one frame. */
 const PER_FRAME = 1e6;
-/** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
-const GLOW = 1.1;
+/** Radiance of a lit porch lamp at night. */
+const GLOW = NIGHT.item;
 
 /** All of one form in one square of the map. */
 interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
