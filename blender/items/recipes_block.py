@@ -102,7 +102,7 @@ def parklet(k):
         for x in (a, b):
             k.box((x, y0 + .27, top + .21), (.03, .42, .42), m, .003, grain=2)
     if k.n == 0:
-        m = Mat("wood_finish", "#9a6236", .5, wear=.5, dirt=.35, var=.1)
+        m = Mat("wood_finish", "#87664a", .5, wear=.5, dirt=.35, var=.1)
         posts(m, 2.36, 2.58)
         boards(k, m, (-L / 2 + .05, y0 - .035), (L / 2 - .05, y0 - .035), top, 1.08, 8, .018, .012)
         for s in (-1, 1):
@@ -117,7 +117,7 @@ def parklet(k):
         bulbs(k, [(x, D / 2 - .1, 2.50) for x in xs]), bulbs(k, [(x, y0 + .06, 2.28) for x in xs])
         for i in range(4):  # boxes of flowers on the rail, towards the road
             x = -L / 2 + L * (i + .5) / 4
-            k.box((x, y0 - .13, 1.0), (1.05, .17, .17), m.but(tint="#5a3a20"), .004, (2, 1, 1), grain=0)
+            k.box((x, y0 - .13, 1.0), (1.05, .17, .17), m.but(tint="#54402f"), .004, (2, 1, 1), grain=0)
             with k.at(x, y0 - .13, 0):
                 _planting(k, 1.0, .17, 1.07, i % 2)
     elif k.n == 1:
@@ -134,8 +134,8 @@ def parklet(k):
         for a, b in zip(xs, xs[1:]):
             netting(k, ((a, y0, 1.02), (b, y0, 1.02), (b, y0, 2.38), (a, y0, 2.38)), "wiremesh")
         for x in np.linspace(-L / 2 + .2, L / 2 - .2, 15):  # slats of the roof
-            k.box((x, 0, 2.45), (.12, D + .1, .022), Mat("wood_finish", "#80542f", .5, wear=.4, dirt=.4), .003, (1, 3, 1), grain=1)
-        bench(Mat("wood_finish", "#80542f", .5, wear=.6, dirt=.35), -L / 2 + .1, L / 2 - .1)
+            k.box((x, 0, 2.45), (.12, D + .1, .022), Mat("wood_finish", "#75583f", .5, wear=.4, dirt=.4), .003, (1, 3, 1), grain=1)
+        bench(Mat("wood_finish", "#75583f", .5, wear=.6, dirt=.35), -L / 2 + .1, L / 2 - .1)
         bulbs(k, [(xs[0], y0 + .05, 2.34), (xs[1], D / 2 - .1, 2.34), (xs[2], y0 + .05, 2.34), (xs[3], D / 2 - .1, 2.34)], .36, .12)
         for i in range(3):  # ivy has begun to climb the mesh
             x = (xs[i] + xs[i + 1]) / 2 + k.u(-.4, .4)
@@ -510,7 +510,7 @@ def bunch(k, p, r, tints, h=.26, n=16, lab="bloom", leaves=True):
     if leaves:
         for i in range(8 if not k.lod else 4):
             a = i * TAU / 8 + k.u(-.3, .3)
-            sprig(k, f"laurel_{i % 3}", p + [r * .42 * math.cos(a), r * .42 * math.sin(a), h * .05], (math.cos(a) * .55, math.sin(a) * .55, 1), h * k.u(.8, 1.1), (math.cos(a), math.sin(a), .2), .2, .25, lin("#a9c48c") * k.u(.5, 1), 2)
+            sprig(k, f"laurel_{i % 3}", p + [r * .42 * math.cos(a), r * .42 * math.sin(a), h * .05], (math.cos(a) * .55, math.sin(a) * .55, 1), h * k.u(.8, 1.1), (math.cos(a), math.sin(a), .2), .2, .25, lin("#8ea37c") * k.u(.45, .9), 2)
 
 
 @kind("flower_stand", 3, {"sidewalk_shop": 0}, "stall", scale=(1, 1), budget=15000, coarse=2600, lit=True)

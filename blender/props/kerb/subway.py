@@ -112,6 +112,11 @@ def subway_entrance(m, v):
                 quad(m, "stairs", [(-IN + .02, y + .004, z - RISE + .0015 + RISE), (split - .02, y + .004, z + .0015), (split - .02, y - .045, z + .0015), (-IN + .02, y - .045, z + .0015)], (0, 0, 1), None, np.array((.62, .42, .05)) * d, sw="white")
     else:
         quad(m, "stairs", [(-IN, TOP, 0), (IN, TOP, 0), (IN, FOOT, DEEP), (-IN, FOOT, DEEP)], (0, .5, .87), "coat", (.12, .115, .11), .9)
+    # plate with teeth before the first moving step
+    quad(m, "escalator", [(split + .16, TOP - .02, .0052), (IN - .16, TOP - .02, .0052), (IN - .16, TOP + .262, .0052), (split + .16, TOP + .262, .0052)], (0, 0, 1), None, (.52, .52, .53), sw="steel")
+    if m.lod == 0:
+        for x in np.linspace(split + .19, IN - .19, 27):
+            quad(m, "escalator", [(x - .008, TOP + .05, .0062), (x + .008, TOP + .05, .0062), (x + .008, TOP + .24, .0062), (x - .008, TOP + .24, .0062)], (0, 0, 1), None, (.10, .10, .10), sw="steel")
     # escalator: steps with their grooves, steel sides, a black handrail that runs round at the top
     a, b = split + .16, IN - .16
     ang = np.degrees(np.arctan2(DEEP, FOOT - TOP))
@@ -171,7 +176,21 @@ def subway_entrance(m, v):
         lettering(m, "ArchivoBlack", "M", .36, (px, py + s * .0570, 2.94), f, (.95, .95, .92))
         lettering(m, "Righteous", "Fogline Metro", .070, (px, py + s * .0570, 2.74), f, (.86, .60, .17), .60)
         lettering(m, "Oswald", k.get("name", "HAYES & MARKET"), .075, (px, py + s * .0540, 2.415), f, (.93, .93, .9), .62)
-    m.stickers(k.get("paper", 2), .0455) if False else None
+    glow(m)
+
+
+def glow(m, z=-2.1):
+    """What stands deeper than z has a faint light of its own (material kerb_deep): the lamps of the passage, seen only at night."""
+    if m.lod > 1:
+        return
+    out = []
+    for tag, mat, v, f, n, uv, c in m.out:
+        low = v[f][:, :, 2].mean(1) < z if mat == "kerb" and tag in ("tiles", "stairs", "escalator", "floor") else np.zeros(len(f), bool)
+        for on, name in ((~low, mat), (low, "kerb_deep")):
+            if on.any():
+                i, g = np.unique(f[on], return_inverse=True)
+                out.append((tag, name, v[i], g.reshape(-1, 3), n[i], uv[i], c[i]))
+    m.out[:] = out
 
 
 MAKE4 = {"subway_entrance": subway_entrance}

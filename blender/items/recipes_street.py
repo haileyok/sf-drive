@@ -561,7 +561,7 @@ def caution_tape(k):
             k.grid(f, 8, 2, m)
     for t in (tops[0], tops[-1]):
         k.grid(lambda u, v: t + np.column_stack([.03 * np.sin(u * 4) * (1 - v) + .06 * v * np.sin(3 * v), .005 - .012 * u + 0 * v, -.36 * v]) + np.column_stack([(u - .5) * .07, 0 * u, 0 * u]), 2, 6, m)
-        k.box(t + [0, .026, 0], (.052, .052, .06), m.but(cut=False), .002)
+        k.box(t + [0, .026, 0], (.052, .052, .06), Mat("film", ["#d9b21c", "#c23a26"][c], .35, wear=.1, dirt=.3), .002, (2, 2, 2))
 
 
 # ------------------------------------------------------------------ signs on sticks, boxes on posts
