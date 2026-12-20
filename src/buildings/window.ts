@@ -474,13 +474,15 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         float deepAt = floor(base * 0.25 + 0.5); vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
         float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1, at5;
         float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 5.0), 3.0, 40.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
+        // the steps of its texels go once the frames are laid over each other: each looks half a texel to the side at most
+        vec2 aside = (vec2(jit, fract(52.9829189 * fract(dot(gl_FragCoord.xy + 31.7, vec2(0.06711056, 0.00583715))) + fClock.w * 37.0)) - 0.5) * vec2(2.0 / 1024.0, 2.0 / 640.0);
         for (float i = 0.0; i < n5; i++) {
-          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far; at5 = roomFar(mix(c0, c5, t5), deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
+          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far; at5 = roomFar(mix(c0, c5, t5) + aside, deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
           if (far < 0.003) { past = false; was = t5; continue; }
           if (!past) {
             float lo = was, hi = t5;
-            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt).x; if (far < 0.003) lo = t5; else hi = t5; }
-            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); at5 = roomFar(mix(c0, c5, t5), deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
+            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5) + aside, deepAt).x; if (far < 0.003) lo = t5; else hi = t5; }
+            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); at5 = roomFar(mix(c0, c5, t5) + aside, deepAt); far = mix(w0, w1, a5) - 1.0 - at5.x;
           }
           if (far < max(at5.y, 0.006)) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
           past = true;
