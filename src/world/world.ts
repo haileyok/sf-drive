@@ -7,7 +7,8 @@ import { I0, I1, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
 import { enlist } from "../core/crew";
 import { mapTable } from "../core/maps";
-import { toMesh } from "../core/meshes";
+import { toMeshInSteps } from "../core/meshes";
+import { inTurns, turnsLeft } from "../core/turns";
 import { byChoice, drawPieces, inPieces, view } from "../core/view";
 import type { MeshData } from "../core/sfm";
 import { GROUND } from "../props-dev/streetMirror";
@@ -21,7 +22,8 @@ interface Level {
 interface Tile {
   i: number; j: number; id: string;
   cx: number; cz: number;
-  dist: number;
+  /** after how many steps of the way it is looked at next */
+  look: number;
   near: Level;
   /** the same streets with a tenth of the triangles (`{id}_far.sfm`) */
   mid: Level;
@@ -41,6 +43,9 @@ export interface WorldMaterials {
   rail: Material;
 }
 
+/** metres of a step, and how many steps ahead a look can be put off */
+const STEP = 8, AHEAD = 128;
+
 /** Streets and ground: keeps the tiles around the camera at the right level of detail. The houses have their own class (buildings/houses.ts). */
 export class World {
   readonly tiles: Tile[] = [];
@@ -55,6 +60,13 @@ export class World {
   private readonly farGround: FarLand;
   private camX = 0;
   private camZ = 0;
+  /** metres above the roofs, which count as distance as well */
+  private up = 0;
+  /** metres that the eye has come so far, and the steps that have been seen to */
+  private way = 0;
+  private upto = -1;
+  /** which tiles to look at after which step: a tile 100 m away from where anything about it changes needs no look for 100 m */
+  private readonly due: Tile[][] = Array.from({ length: AHEAD }, () => []);
 
   constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
     this.hillMaterial = new StandardMaterial("hill casters", scene);
@@ -64,10 +76,11 @@ export class World {
     for (let j = J0; j < J1; j++)
       for (let i = I0; i < I1; i++) {
         const t: Tile = {
-          i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
+          i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, look: 0,
           near: none(), mid: none(), marks: none(), wear: none(), wires: none(), seen: -1,
         };
         this.tiles.push(t);
+        this.due[0].push(t);
       }
     void mapTable("land").then((l) => {
       this.farGround.put(l.land);
@@ -76,8 +89,7 @@ export class World {
   }
 
   /** A mesh of this tile at its place. */
-  private stand(t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
-    const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
+  private stand(m: Mesh, t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
     m.position.set(t.i * TILE, 0, t.j * TILE);
     m.freezeWorldMatrix();
     m.material = material;
@@ -87,15 +99,28 @@ export class World {
     return m;
   }
 
-  private place(t: Tile, d: MeshData, material: Material | null, shaded = true): Mesh {
-    const m = this.stand(t, d, material, shaded);
+  /** The meshes of a tile one after the other, large ones in parts: a whole tile at once would hold up a picture. */
+  private *build(t: Tile, all: MeshData[], shaded: boolean, of: (d: MeshData) => Material | null): Generator<void, Mesh[]> {
+    const out: Mesh[] = [];
+    for (const d of all) {
+      if (d.material === "shadow" && !this.shadows) continue;
+      const m = yield* toMeshInSteps(`${d.name} ${t.id}`, d, this.scene);
+      out.push(d.material === "shadow" ? this.cast(m, t, d) : this.place(m, t, d, of(d), shaded));
+      yield;
+    }
+    return out;
+  }
+
+  private place(m: Mesh, t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
+    this.stand(m, t, d, material, shaded);
     if (material && material !== this.mats.water) enlist(material === this.mats.ground ? "ground" : material.name, m, { mirror: material === this.mats.ground ? GROUND : 0 });
     return m;
   }
 
   /** Freeways, walls and kerbs once more, for the sun's maps alone. `pieces`: the freeways, freeways and walls, then the kerbs in squares; the first map covers some 20 m. */
-  private cast(t: Tile, d: MeshData): Mesh {
-    const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE, m = this.stand(t, { ...d, pieces: undefined }, this.hillMaterial, false);
+  private cast(m: Mesh, t: Tile, d: MeshData): Mesh {
+    const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE;
+    this.stand(m, t, { ...d, pieces: undefined }, this.hillMaterial, false);
     const start = new Int32Array(rows), count = new Int32Array(rows), NEAR = 30;
     let n = 0;
     const seen = (o: number) => T[o + 1] > 0 && view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z);
@@ -105,7 +130,7 @@ export class World {
         if (view.pass !== "shadow") return false;
         const first = view.map < 2 ? 8 : 0;
         if (seen(first)) { start[n] = T[first]; count[n++] = T[first + 1]; }
-        if (view.map === 0 && t.dist < NEAR) {
+        if (view.map === 0 && this.away(t) < NEAR) {
           const ex = this.camX - x, ez = this.camZ - z;
           for (let o = 16; o < T.length; o += 8) if (T[o + 2] - ex < NEAR && ex - T[o + 5] < NEAR && T[o + 4] - ez < NEAR && ez - T[o + 7] < NEAR && seen(o)) { start[n] = T[o]; count[n++] = T[o + 1]; }
         }
@@ -130,60 +155,69 @@ export class World {
     l.state = "none";
   }
 
-  private async load(t: Tile, l: Level, make: () => Promise<Mesh[]>): Promise<void> {
+  /** Metres from the eye to the edge of a tile. */
+  private away(t: Tile): number {
+    const dx = Math.max(0, Math.abs(this.camX - t.cx) - TILE / 2), dz = Math.max(0, Math.abs(this.camZ - t.cz) - TILE / 2);
+    return Math.sqrt(dx * dx + dz * dz + this.up * this.up);
+  }
+
+  /** `r`: metres from which on nobody wants it any more, `late`: how much later than the streets it may come. */
+  private async load(t: Tile, l: Level, type: "ground" | "sfm", url: string, r: number, late: number, shaded: boolean, of: (d: MeshData) => Material | null): Promise<void> {
+    let wanted = true;
     l.state = "loading";
-    const meshes = await make();
-    if (l.state !== "loading") return;
-    l.meshes = meshes;
-    l.state = "ready";
-    this.refresh(t);
+    const d = await this.pool.request({ type, url }, () => { const far = this.away(t); wanted = far < r; return wanted ? far + late : Infinity; });
+    // empty is an answer too: some tiles have none of this
+    l.meshes = d ? await inTurns(this.build(t, d, shaded, of)) : [];
+    l.state = wanted ? "ready" : "none";
+    this.check(t);
   }
 
   update(x: number, y: number, z: number): void {
+    const up = Math.max(0, y - this.heights.at(x, z) - 60);
+    this.way += Math.hypot(x - this.camX, z - this.camZ, up - this.up);
     this.camX = x;
     this.camZ = z;
-    const up = Math.max(0, y - this.heights.at(x, z) - 60);
-    for (const t of this.tiles) {
-      const dx = Math.max(0, Math.abs(x - t.cx) - TILE / 2), dz = Math.max(0, Math.abs(z - t.cz) - TILE / 2);
-      t.dist = Math.hypot(dx, dz, up);
-      const ground = (l: Level, name: string, r: number) =>
-        this.load(t, l, async () => {
-          const d = await this.pool.request({ type: "ground", url: `data/ground/${name}.sfm` }, () => (t.dist < r ? t.dist : Infinity));
-          return (d ?? []).filter((m) => m.material !== "shadow" || this.shadows).map((m) => (m.material === "shadow" ? this.cast(t, m) : this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground)));
-        });
-      const full = t.mid.state === "ready" && !t.mid.meshes.length ? this.groundRadius : this.nearRadius; // no coarse file yet: the fine one further out
-      if (t.dist < full && t.near.state === "none") void ground(t.near, t.id, full);
-      if (t.dist > full + 120 && t.near.state === "ready") this.drop(t.near);
-      if (t.dist < this.midRadius && t.mid.state === "none") void ground(t.mid, `${t.id}_far`, this.midRadius);
-      if (t.dist > this.midRadius + 300 && t.mid.state === "ready") this.drop(t.mid);
-      if (t.dist < this.groundRadius) {
-        if (t.marks.state === "none")
-          void this.load(t, t.marks, async () => {
-            const d = await this.pool.request({ type: "ground", url: `data/markings/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 40 : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "ground" ? this.mats.ground : this.mats.rail));
-          });
-        if (this.mats.wires && t.wires.state === "none")
-          void this.load(t, t.wires, async () => {
-            const d = await this.pool.request({ type: "sfm", url: `data/wires/${t.id}.sfm` }, () => (t.dist < this.groundRadius ? t.dist + 60 : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, this.mats.wires, false));
-          });
-        if (t.wear.state === "none" && t.dist < this.wearRadius)
-          void this.load(t, t.wear, async () => {
-            const d = await this.pool.request({ type: "ground", url: `data/wear/${t.id}.sfm` }, () => (t.dist < this.wearRadius ? t.dist + 20 : Infinity));
-            return (d ?? []).map((m) => this.place(t, m, m.material === "wear" ? this.mats.wear : this.mats.ground));
-          });
-        if (t.wear.state === "ready" && t.dist > this.wearRadius + 120) this.drop(t.wear);
-      } else if (t.dist > this.groundRadius + 200) {
-        if (t.marks.state === "ready") this.drop(t.marks);
-        if (t.wear.state === "ready") this.drop(t.wear);
-        if (t.wires.state === "ready") this.drop(t.wires);
-      }
-      this.refresh(t);
+    this.up = up;
+    const now = Math.floor(this.way / STEP);
+    if (now === this.upto) return;
+    const list: Tile[] = [];
+    for (let s = Math.max(this.upto + 1, now - AHEAD + 1); s <= now; s++) {
+      const at = this.due[s % AHEAD];
+      // one that has been looked at in the meantime stands in a later list as well
+      for (const t of at) if (t.look <= now && t.look % AHEAD === s % AHEAD) list.push(t);
+      at.length = 0;
     }
+    this.upto = now;
+    for (const t of list) if (t.look <= now) this.check(t);
+  }
+
+  /** What of this tile has to come and what may go, and how far the eye can move until that has to be asked again. */
+  private check(t: Tile): void {
+    const { ground, water, wear, wires, rail } = this.mats, { groundRadius, midRadius, wearRadius } = this, d = this.away(t);
+    const street = (m: MeshData) => (m.material === "water" ? water : ground);
+    const full = t.mid.state === "ready" && !t.mid.meshes.length ? groundRadius : this.nearRadius; // no coarse file yet: the fine one further out
+    if (d < full && t.near.state === "none") void this.load(t, t.near, "ground", `data/ground/${t.id}.sfm`, full, 0, true, street);
+    if (d > full + 120 && t.near.state === "ready") this.drop(t.near);
+    if (d < midRadius && t.mid.state === "none") void this.load(t, t.mid, "ground", `data/ground/${t.id}_far.sfm`, midRadius, 0, true, street);
+    if (d > midRadius + 300 && t.mid.state === "ready") this.drop(t.mid);
+    if (d < groundRadius) {
+      if (t.marks.state === "none") void this.load(t, t.marks, "ground", `data/markings/${t.id}.sfm`, groundRadius, 40, true, (m) => (m.material === "ground" ? ground : rail));
+      if (wires && t.wires.state === "none") void this.load(t, t.wires, "sfm", `data/wires/${t.id}.sfm`, groundRadius, 60, false, () => wires);
+    } else if (d > groundRadius + 200) {
+      if (t.marks.state === "ready") this.drop(t.marks);
+      if (t.wires.state === "ready") this.drop(t.wires);
+    }
+    if (d < wearRadius && t.wear.state === "none") void this.load(t, t.wear, "ground", `data/wear/${t.id}.sfm`, wearRadius, 20, true, (m) => (m.material === "wear" ? wear : ground));
+    if (d > wearRadius + 120 && t.wear.state === "ready") this.drop(t.wear);
+    this.refresh(t);
+    // nothing changes before the eye has come as far as the nearest of these edges
+    const edge = (r: number) => Math.abs(d - r);
+    const free = Math.min(edge(full), edge(full + 120), edge(midRadius), edge(midRadius + 300), edge(groundRadius), edge(groundRadius + 200), edge(wearRadius), edge(wearRadius + 120));
+    t.look = Math.max(0, this.upto) + Math.min(AHEAD - 1, Math.max(1, Math.floor(free / STEP)));
+    this.due[t.look % AHEAD].push(t);
   }
 
   private refresh(t: Tile): void {
-    // every tile asks in every frame: only a change is worth the rest
     let seen = 0;
     for (const l of [t.near, t.mid, t.marks, t.wear, t.wires]) seen = seen * 3 + (l.state === "ready" ? (l.meshes.length ? 2 : 1) : 0);
     if (seen === t.seen) return;
@@ -199,13 +233,13 @@ export class World {
 
   /** True when the streets next to the camera are there. */
   get around(): boolean {
-    return this.tiles.every((t) => t.dist >= 110 || t.near.state === "ready");
+    return this.tiles.every((t) => this.away(t) >= 110 || t.near.state === "ready");
   }
 
   /** True when everything wanted around the camera is on screen. */
   get settled(): boolean {
-    return this.pool.pending === 0 && this.farGround.settled && this.tiles.every((t) => t.dist >= this.nearRadius || t.near.state === "ready")
-      && this.tiles.every((t) => t.dist >= this.wearRadius || t.wear.state === "ready");
+    return this.pool.pending === 0 && turnsLeft() === 0 && this.farGround.settled && this.tiles.every((t) => this.away(t) >= this.nearRadius || t.near.state === "ready")
+      && this.tiles.every((t) => this.away(t) >= this.wearRadius || t.wear.state === "ready");
   }
 
   get position(): [number, number] {
