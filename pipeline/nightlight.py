@@ -39,9 +39,9 @@ def shop_light(byte, t):
     k = min(10, byte // 23)
     dim, cool = k in (3, 8), k in (0, 4, 7)
     close = 25.6 + .5 * X if k == 8 else 21.8 + 1.8 * X if k in (3, 4, 7) else 18.5 + 3 * X if k == 2 else 18.6 + 2.6 * X * X
-    is_open = np.where((t < close) | (t > (39 if k == 8 else 31.5) + 2 * Y), 1.0, .05 if Z >= .4 else 0.0)
+    is_open = np.where((t < close) | (t > (39 if k == 8 else 31.5) + 2 * Y), 1.0, .03 if Z >= .88 else .006 if Z >= .7 else 0.0)
     if k == 10:
-        is_open = np.full(len(t), .02 if Z >= .7 else 0.0)
+        is_open = np.full(len(t), .02 if Z >= .88 else 0.0)
     a, b = ((1, .9, .74), (.94, .98, 1)) if cool else ((1, .63, .34), (1, .74, .48)) if dim else ((1, .7, .42), (1, .86, .68))
     return .8 * is_open * (.06 if dim else .12 if cool else .13) * 2 ** (-1.3 * (Z * 7 % 1)) * SHOP, tuple(p + (q - p) * V for p, q in zip(a, b))
 
