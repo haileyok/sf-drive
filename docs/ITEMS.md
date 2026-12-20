@@ -104,6 +104,8 @@ sheets when new ones are added; `build.py` rebuilds the kinds whose labels have 
 its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
 left and right (put letters outside of it).
+`k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
+recipe is over its budget the heaviest other parts give way first. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
@@ -144,6 +146,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
   at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. A front that lies inside the room of another shop gets nothing (`behind()`). Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
   the game gives them the light of that room, by day and at night, and shows them only in the fine and coarse form, because beyond 27 m the panes are pictures.
+  `SHOWS` in the same file says what the name on a sign promises: a shoe repairer shows shoes and boxes, a wool shop wool. The key is the 16th column of shops.json, the place of the name in `SIGNS`
+  (blender/facades/build_textures.py); per name what stands on the floor, on a plinth and along the back, `kind:0,2-4` = only these looks. Without a name the kind of shop decides (`WINDOW`). `paper()` dresses empty
+  shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
+  Try another file of rooms with `SHOPS=<file>`.
 
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.
