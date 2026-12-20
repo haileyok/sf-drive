@@ -483,7 +483,7 @@ void tileSurf(vec3 P, vec3 N, vec2 uv) {
     // two rows of lamps under the arch
     float lamp = !down && Y > C ? (1.0 - smoothstep(0.10, 0.16, abs(abs(X) - 0.55 * W))) * mix(0.4, step(fract(z / 9.0), 0.30), far) : 0.0;
     g_albedo = vec3(0.02); g_glow = 1.0; g_rough = 0.95; g_spec = 0.0; g_ao = 0.0; g_normal = vec3(0.0);
-    g_beyond = (c + lamp * vec3(7.0, 6.3, 5.0)) * (0.35 + 0.65 * exp(-z / 160.0));
+    g_beyond = (c + lamp * vec3(7.0, 6.3, 5.0)) * (0.35 + 0.65 * exp(-z / 160.0)) * mix(1.0, 0.22, cityLamp.x);      // after dark the lamps are turned down
     return;
   }
   bool wall = abs(N.y) < 0.5; vec2 q = wall ? vec2(P.x * N.z - P.z * N.x, P.y) : P.xz, w = width2(q), s = wall ? vec2(0.152) : N.y > 0.0 ? vec2(0.61) : vec2(1.22, 0.305);
@@ -492,6 +492,7 @@ void tileSurf(vec3 P, vec3 N, vec2 uv) {
   c *= mix(0.62, 1.05, smoothstep(0.25, 0.65, mid * 0.6 + fine * 0.4)); c = mix(c, vec3(0.05), max(cover(d.x, 0.0025, w.x), cover(d.y, 0.0025, w.y)) * 0.7);
   g_albedo = c; g_rough = wall ? 0.30 : 0.55; g_spec = 0.35; g_normal = vec3(0.0);
   float in_ = max(uv.x, 0.0); g_ao = 1.0 / (1.0 + 0.16 * in_ * in_); g_glow = 1.0 - exp(-0.35 * in_);
+  if (uv.x > 7.0) g_glow *= mix(1.0, 0.22, cityLamp.x * smoothstep(7.0, 14.0, in_));
 }
 
 // Low walls in front of the yards. uv.x metres along; uv.y = height + 16 * number, on level tops 8 + metres across + 16 * number;
