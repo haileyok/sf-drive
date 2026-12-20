@@ -79,6 +79,23 @@ def wool(q, fleck=.10, herring=0., coat=True, open_=True, **k):
     return c[:, None] * ALL, np.ones(len(c)), np.full(len(c), .94), h
 
 
+def twill(q, worn=.35, patch=True, flap=True, **k):
+    """heavy cotton: chinos, work jackets, overshirts. Seams stitched in the colour of the cloth, pale along the edges where it wears"""
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; J = q["w"].J; wh = A[:, 2]; v = p[:, 1]; body = wh == 0; leg = (wh == 3) | (wh == 4); f = fbm(p, 380, 3, 2) - .5; tw = noise(np.stack([A[:, 0] + A[:, 1] * .8, A[:, 1] * .1, wh], 1), [900, 60, 9], 5) - .5; c = 1 + .10 * f + .10 * tw + .10 * (fbm(p, 11, 3, 5) - .5); h = .00018 * tw; st = np.zeros(len(c))
+    def seam(d, along, two=True, deep=.0009):
+        nonlocal c, h, st
+        h = h - deep * line(d, .0016); c = c * (1 - .26 * line(d, .0015)) * (1 + .22 * worn * line(d - .0035, .003) * noise(np.c_[along, d * 0, d * 0], 150, 4)); st = np.maximum(st, stitches(d - .004, along)); st = np.maximum(st, stitches(d - .0085, along)) if two else st
+    if leg.any():
+        cr = q["w"].crotch; waist = q["piece"]["top"]; sg = np.where(wh == 3, -1, 1); out = A[:, 0] * sg; seam(np.where(leg, np.abs(out - np.pi / 2 * .08), 9), v, False); seam(np.where(leg & (v < cr), np.abs(out + np.pi / 2 * .08), 9), v, False); front = p[:, 2] > J["thighL"][2]; seam(np.where(v > cr, np.abs(p[:, 0]), 9), v, False); band = waist - .036; h += .0012 * smooth(band - .001, band + .001, v); c = c * (1 - .3 * line(v - band, .0017)); fx, fy = np.abs(p[:, 0]), v - band; e = np.where(front & (fy < 0) & (fy > -.15), fx - (.115 + .05 * np.clip(-fy / .15, 0, 1)), 9); h += .0010 * smooth(-.001, .001, e) * (e < .1); c = c * (1 - .4 * line(e, .0018)); st = np.maximum(st, stitches(e + .005, fy)); b = np.where(~front & leg, np.maximum(np.abs(np.abs(p[:, 0]) - .080) - .062, np.abs(v - waist + .085) - .0035), 9); c = c * (1 - .45 * smooth(.0012, -.0006, b)); h -= .001 * smooth(.001, -.001, b); fly = np.where(front & (v > cr + .05) & (v < band), np.abs(p[:, 0] + .034), 9); st = np.maximum(st, stitches(fly, v)); crease = np.exp(-(A[:, 0] / .0035) ** 2) * leg * (v < cr - .05) * k.get("crease", 0); h += .0016 * crease; bu = np.where(front, np.hypot(p[:, 0], v - waist + .018), 9); c = c * (1 - .5 * smooth(.0085, .0075, bu)); h += .002 * smooth(.0085, .007, bu)
+    else:
+        seam(np.where(wh < 3, np.abs(A[:, 3]), 9), A[:, 0] + A[:, 1]); seam(np.where(body, np.abs(sides(A)), 9), v); seam(np.where(body & (p[:, 2] < 0), np.abs(v - J["uarmL"][1] + .045), 9), p[:, 0]); st = np.maximum(st, stitches(r - .030, A[:, 0] + A[:, 1], .0008) * (body & (v < J["neck"][1] - .08))); c = c * (1 - .2 * line(r - .001, .002)); c = c * (1 + .25 * worn * line(r - .003, .003)); sl = (wh == 1) | (wh == 2); h += .0010 * sl * smooth(.052, .050, r) * (r < 9); c = c * (1 - .28 * sl * line(r - .051, .0016)); st = np.maximum(st, stitches(r - .046, A[:, 0]) * sl)
+        if patch:                                                              # on the chest, with flaps; below, large ones
+            for px, py, w_, h_ in ((.098, J["uarmL"][1] - .165, .056, .066), (.112, J["thighL"][1] + .035, .076, .088)):
+                a, b = np.abs(p[:, 0]) - px, v - py; d = np.where(body & (p[:, 2] > J["chest"][2]), np.maximum(np.abs(a) - w_, np.abs(b + .10 * np.abs(a)) - h_), 9); h += .0013 * smooth(.001, -.001, d); c = c * (1 - .36 * line(d, .0017)) * (1 + .15 * worn * line(d + .004, .003)); st = np.maximum(st, stitches(d + .0035, a + b))
+                if flap: g = np.where(d < .02, np.maximum(np.abs(a) - w_ - .002, np.abs(b - h_ + .016 + .10 * np.abs(a)) - .020), 9); h += .0013 * smooth(.001, -.001, g); c = c * (1 - .40 * line(np.where(b < h_ - .02, g, 9), .0020)); u = np.where(g < 0, np.hypot(a, b - h_ + .024), 9); c = c * (1 - .55 * smooth(.0065, .0055, u)); h += .0018 * smooth(.0065, .005, u)
+    c = c * (1 - .16 * st); h -= .0003 * st; ins = (wh == 8) | (wh == 9); c = np.where(ins, c * .92, c); return c[:, None] * ALL, np.ones(len(c)), np.full(len(c), .90), h
+
+
 def leather(q, grain=1., **k):
     A, p = q["A"], q["A"][:, 4:7]; f = fbm(p, 420, 3, 2) - .5; g = fbm(p, 60, 3, 5) - .5; r = q["rim"]; st = stitches(r - .004, A[:, 0] + A[:, 1], .0007, .0035); c = 1 + .10 * f + .22 * g; return (c * (1 + .25 * st))[:, None] * ALL, np.ones(len(c)), .46 - .16 * g + .1 * f, .00035 * grain * f - .0004 * st
 
@@ -114,15 +131,15 @@ def lips():
 
 def skin(q, age=30, man=False, beard=0., brow=1., blush=1., lip=(.88, .56, .56), freckles=0., **k):
     """x: places in the resting pose; the landmarks come from the corners of the base mesh"""
-    x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); h = 0.00012 * (fbm(x, 1500, 2, 3) - .5) * hd
+    x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00016 * po + .00010 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
     def ball(p, r): return np.exp(-(((np.stack([lx, x[:, 1], x[:, 2]], 1) - p) / r) ** 2).sum(1))
-    red += blush * .55 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.019, .015, .03]) * hd + .9 * ball(H["tip"], [.012, .012, .014]) * hd + .35 * ball(H["chin"], [.014, .012, .02]) * hd + .7 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
+    red += blush * .30 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.019, .015, .03]) * hd + .50 * ball(H["tip"], [.012, .012, .014]) * hd + .35 * ball(H["chin"], [.014, .012, .02]) * hd + .45 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
     red += hand * (.35 + .5 * smooth(.45, .62, fbm(x, 70, 2, 6))); red *= .7 + .6 * fbm(x, 45, 3, 4); c *= 1 + .16 * m[:, None] * [.5, 1, 1.1]; c *= 1 + red[:, None] * [.05, -.20, -.17]
     # shaved beard: cooler and darker
     jaw = smooth(H["tip"][1] - .012, H["tip"][1] - .024, x[:, 1]) * smooth(H["ez"] - .115, H["ez"] - .07, x[:, 2]) * hd; jaw = jaw * smooth(H["chin"][1] - .045, H["chin"][1] - .02, x[:, 1])
     if man: st = .55 + .45 * smooth(.45, .75, noise(x, 1300, 9)); c *= 1 - (.16 + .5 * beard) * (jaw * st)[:, None] * [1.05, .95, .80]
     # round the eyes
-    d = np.sqrt((ex / .021) ** 2 + ((y + .008) / .013) ** 2); c *= 1 - .13 * (np.exp(-d ** 2) * f)[:, None] * [.8, 1.05, .9] * (1 + age / 80); e = np.linalg.norm(np.stack([lx - H["ex"], x[:, 1] - H["ey"], x[:, 2] - H["ez"]], 1), axis=1) - H["er"]; rim = smooth(.0050, .0022, e) * hd; upper = smooth(-.004, .002, x[:, 1] - H["ey"]); c *= 1 - rim[:, None] * (.35 + .60 * upper)[:, None] * [.95, 1, 1]
+    d = np.sqrt((ex / .021) ** 2 + ((y + .008) / .013) ** 2); c *= 1 - .13 * (np.exp(-d ** 2) * f)[:, None] * [.95, 1.02, .98] * (1 + age / 80); e = np.linalg.norm(np.stack([lx - H["ex"], x[:, 1] - H["ey"], x[:, 2] - H["ez"]], 1), axis=1) - H["er"]; rim = smooth(.0050, .0022, e) * hd; upper = smooth(-.004, .002, x[:, 1] - H["ey"]); c *= 1 - rim[:, None] * (.35 + .60 * upper)[:, None] * [1, 1, .98]
     # brows: hairs that lean outwards
     a = (lx - (H["ex"] - .019)) / .047; mid = .0235 + .0042 * np.sin(np.clip(a, 0, 1) * 2.35) - .004 * smooth(.6, 1.05, a); th = .0046 * smooth(-.04, .12, a) * (1 - .72 * smooth(.45, 1.05, a)) * (1.25 if man else .85) * brow; d = np.abs(y - mid) / np.maximum(th, 1e-5); hr = noise(np.stack([lx * 1.0 - y * .9, y * 1.0, x[:, 2] * 0], 1), [1500, 260, 1], 21); b = smooth(1.25, .55, d + .5 * (hr - .5)) * smooth(-.05, .03, a) * smooth(1.06, .92, a) * f * (.62 + .5 * hr); c *= 1 - np.clip(b * 1.15, 0, .95)[:, None] * [.86, .88, .90]
     # lips
@@ -130,20 +147,27 @@ def skin(q, age=30, man=False, beard=0., brow=1., blush=1., lip=(.88, .56, .56),
     if freckles: s = smooth(.70, .80, noise(x, 420, 31)) * smooth(.35, .6, fbm(x, 40, 2, 33)) * (ball([H["ex"] * .8, H["ey"] - .03, H["ez"]], [.04, .03, .06]) + .15); c *= 1 - freckles * s[:, None] * [.25, .42, .52]
     if age > 45: s = smooth(.74, .80, noise(x, 190, 41)) * (.5 + hand); a_ = (age - 45) / 35; c *= 1 - .30 * a_ * s[:, None] * [.6, 1, 1.1]; fo = f * smooth(.030, .040, y) * smooth(.075, .06, y) * smooth(.045, .03, lx); h -= fo * .0011 * a_ * np.clip(np.sin((y + .004 * np.sin(lx * 60)) * 760), 0, 1) ** 3; cf = f * smooth(.014, .022, ex) * smooth(.045, .03, ex) * smooth(.022, .010, np.abs(y)); h -= cf * .0008 * a_ * np.clip(np.sin(np.arctan2(y, ex) * 26), 0, 1) ** 2
     # nails
-    ro = .52 - .10 * smooth(.022, .0, lx) * f - .16 * L + .10 * m; return c, np.ones(len(x)), ro, h
+    tz = f * np.clip(smooth(.034, .012, lx) * smooth(H["tip"][1] - .02, H["tip"][1], x[:, 1]) + smooth(.050, .030, lx) * smooth(.028, .045, y), 0, 1); ro = .65 - .15 * tz - .18 * L + .10 * m + .06 * po
+    far = k.get("far")
+    if far is not None:                                                        # at 40 m a face is skin with two darker spots and a hint of a mouth
+        fa = far & hd; u = .82 * np.exp(-((ex / .017) ** 2 + ((y - .006) / .015) ** 2)) * f; mo = .34 * np.clip(q["lips"], 0, 1) * f; b_ = np.ones((len(x), 3)) * (1 - .10 * smooth(H["tip"][1] - .02, H["chin"][1] - .02, x[:, 1]))[:, None]; b_ = b_ * (1 - u[:, None] * [.55, .62, .66]) * (1 - mo[:, None] * [.35, .75, .75]); 
+        if man: b_ = b_ * (1 - (.12 + .4 * beard) * jaw[:, None])
+        c[fa] = b_[fa]; ro[fa] = .62; h[fa] = 0
+    return c, np.ones(len(x)), ro, h
 
 
-def eye(q, iris=(.09, .05, .025), **k):
+def eye(q, iris=(.09, .05, .025), far=None, **k):
     """A: where on the ball: 4..6 = direction from its middle"""
-    d = norm(q["A"][:, 4:7]); a = np.degrees(np.arccos(np.clip(d[:, 2], -1, 1))); an = np.arctan2(d[:, 1], d[:, 0]); c = np.array([.60, .57, .54]) * (1 - .25 * smooth(35, 75, a))[:, None] * (1 - np.array([.0, .10, .10]) * smooth(25, 60, a)[:, None]); f = .7 + .6 * noise(np.stack([np.cos(an), np.sin(an), a * .02], 1), 9, 3); ir = np.array(iris) * f[:, None] * (1 + .9 * smooth(16, 9, a))[:, None]; m = smooth(23.0, 21.4, a)[:, None]; ir = ir * (1 - .65 * smooth(18.5, 22, a))[:, None]; c = c * (1 - m) + ir * m; c = c * (1 - smooth(9.2, 8.2, a))[:, None] + .004; up = smooth(.05, .42, d[:, 1]); c = c * (1 - .55 * up)[:, None]; return c, np.zeros(len(a)), np.full(len(a), .10), np.zeros(len(a))
+    d = norm(q["A"][:, 4:7]); a = np.degrees(np.arccos(np.clip(d[:, 2], -1, 1))); an = np.arctan2(d[:, 1], d[:, 0]); c = np.array([.60, .57, .54]) * (1 - .25 * smooth(35, 75, a))[:, None] * (1 - np.array([.0, .10, .10]) * smooth(25, 60, a)[:, None]); f = .7 + .6 * noise(np.stack([np.cos(an), np.sin(an), a * .02], 1), 9, 3); ir = np.array(iris) * f[:, None] * (1 + .9 * smooth(16, 9, a))[:, None]; m = smooth(23.0, 21.4, a)[:, None]; ir = ir * (1 - .65 * smooth(18.5, 22, a))[:, None]; c = c * (1 - m) + ir * m; c = c * (1 - smooth(9.2, 8.2, a))[:, None] + .004; up = smooth(.05, .42, d[:, 1]); c = c * (1 - .55 * up)[:, None]; c = c if far is None else np.where(far[:, None], [.10, .068, .052], c); return c, np.zeros(len(a)), np.where(far, .6, .10) if far is not None else np.full(len(a), .10), np.zeros(len(a))
 
 
-def hair_(q, root=.0, tips=.25, **k):
+def hair_(q, root=.0, tips=.30, **k):
+    """single hairs along the locks, every lock with its own tone, dark where it comes out of the head, lighter where it ends"""
     from hair import strands
-    s, sl, rn, tg, end, ac = strands(q["piece"], q["x"], q["n"]); c = (.34 + 1.10 * s + .55 * (rn - .5)) * (1 - .45 * np.clip(ac, 0, 1.3) ** 2) * (1 + tips * end) + root * 0; g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .44 + .20 * (1 - s), .0011 * s
+    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.42 + 1.00 * s + .75 * (rn - .5)) * (1 - .42 * np.clip(ac, 0, 1.3) ** 2) * (.66 + .34 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .36 + .14 * (1 - s), .0012 * s
 
 
 def plain(q, colour=(.02, .02, .02), rough=.5, tint=0., **k): return np.tile(np.array(colour, float), (len(q["x"]), 1)), np.full(len(q["x"]), float(tint)), np.full(len(q["x"]), rough), np.zeros(len(q["x"]))
 
 
-KIND = dict(denim=denim, knit=knit, jersey=jersey, wool=wool, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, plain=plain)
+KIND = dict(denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)

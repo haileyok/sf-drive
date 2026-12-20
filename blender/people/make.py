@@ -3,9 +3,9 @@
 import copy, os, pickle, sys, time
 import numpy as np
 import garments as G
-from extras import add, around, body, button, collar, eyes, lining, lip, neckband, note, rows, solid, which
+from extras import add, around, body, button, collar, eyes, lining, lip, neckband, note, rows, sill, solid, which
 from forms import Wearer, smooth
-from hair import hair
+from hair import hair, wisps
 from looks import LOOKS, TYPES
 from mh import Person, WORK, norm, normals
 from shoes import shoes
@@ -13,7 +13,7 @@ from shoes import shoes
 
 def finished(w, q, line):
     """rims, bands, collars, thickness"""
-    note(q); q["top"], q["low"] = q["A"][:, 5].max(), q["A"][:, 5].min(); names = [which(q, r, w) for r in q["rims"]]; q["rimnames"] = names; th = line.get("edge", .004)
+    note(q); q["top"], q["low"] = q["A"][:, 5].max(), q["A"][:, 5].min(); names = [which(q, r, w) for r in q["rims"]]; q["rimnames"] = names; q["sill"] = sill(q, w); th = line.get("edge", .004)
     for r, nm in zip(q["rims"], names):
         if nm == "neck" and line.get("neckband"): neckband(q, r, **line["neckband"])
         elif nm == "front" and line.get("collar"): collar(q, r, w, **line["collar"]); lip(q, r, th, .03)
@@ -28,8 +28,10 @@ def make(L):
         for s in shoes(w, L["shoes"][0]): note(s); s["paint"] = ("shoe", L["shoes"][1]); P.append(s); inner.append({k: s[k] for k in ("x", "n", "x0", "n0", "x1", "n1")})
     for g in L["wear"]:
         q = getattr(G, g["cut"])(w, inner=inner, **g["fit"])
-        inner.append({k: q[k].copy() for k in ("x", "n", "x0", "n0", "x1", "n1")}); q = finished(w, q, g); q["paint"] = (g["cloth"], g.get("look", {})); q["part"] = g.get("part", q["part"])
+        inner.append({k: q[k].copy() for k in ("x", "n", "x0", "n0", "x1", "n1")} | dict(free=g.get("free", False))); q = finished(w, q, g); q["paint"] = (g["cloth"], g.get("look", {})); q["part"] = g.get("part", q["part"])
         if g.get("lined", g["fit"].get("front") is not None): l = lining(q, g.get("edge", .004)); l["paint"] = g.get("inside", q["paint"]); P.append(l)
+        s = q.pop("sill", None)
+        if s: s["paint"] = ("plain", dict(colour=(.020, .017, .015), rough=.95)); P.append(s)
         P.append(q)
         if g.get("buttons"):
             B = []
@@ -37,7 +39,8 @@ def make(L):
                 on = (q["A"][:, 2] == 0) & (np.abs(q["A"][:, 5] - y) < .006) & (q["A"][:, 6] > .03) & (q["A"][:, 4] * g["buttons"].get("side", 1) > 0); i = np.flatnonzero(on); j = i[np.argmin(np.abs(np.abs(q["A"][i, 4]) - np.abs(q["A"][i, 4]).min() - .022))]; B.append(button(q, q["x"][j], g["buttons"].get("r", .0105)))
             b = solid(B, "plain", 8 if g["buttons"].get("metal") else q["part"]); b["paint"] = ("plain", dict(colour=g["buttons"].get("colour", (.03, .02, .015)), rough=.35)); P.append(b)
         print("   ", g["cut"], g["cloth"], names(q), "%.0f s" % (time.time() - t0), flush=True)
-    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3)], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h)
+    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
+    if L.get("hair") and g: g["paint"] = ("wisps", h["paint"][1]); P.append(g)
     d = dict(look=L, pieces=P, J=w.P.J, J0=w.P.J0, wearer=dict(J=w.J, crotch=w.crotch)); os.makedirs(WORK + "made", exist_ok=True)
     for p in P: p.pop("_t", None); p.pop("head", None)
     pickle.dump(d, open(WORK + f"made/{L['name']}.pkl", "wb")); print(L["name"], "made in %.0f s:" % (time.time() - t0), {p["kind"]: len(p["f"]) for p in P}); return d
@@ -50,7 +53,7 @@ def draft(d):
     """a quick picture without paint"""
     import quick
     out = WORK + "look/"; C = dict(skin=(.55, .38, .30), eye=(.6, .6, .6), hair=(.08, .045, .025), jeans=(.05, .07, .13), sneaker=(.6, .6, .58), plain=(.03, .02, .02)); K = {2: (.55, .52, .45), 3: (.30, .20, .11), 4: (.05, .07, .13), 5: (.5, .5, .48)}; parts = [(p["x"], p["f"], C.get(p["kind"], K.get(p["part"], (.3, .3, .3)))) for p in d["pieces"]]; ps = []
-    for i, (e, a, fv, s) in enumerate((((.5, 1.1, 4.4), (0, .88, 0), 25, (420, 800)), ((3.4, 1.2, 2.8), (0, .88, 0), 25, (420, 800)), ((-1., 1.2, -4.3), (0, .88, 0), 25, (420, 800)), ((.45, 1.45, 1.5), (0, 1.38, 0), 27, (560, 800)))): quick.shot(out + f"d{i}.png", parts, e, a, fv, s); ps.append(out + f"d{i}.png")
+    for i, (e, a, fv, s) in enumerate((((.5, 1.1, 4.4), (0, .88, 0), 25, (420, 800)), ((3.4, 1.2, 2.8), (0, .88, 0), 25, (420, 800)), ((-1., 1.2, -4.3), (0, .88, 0), 25, (420, 800)), ((.45, 1.45, 1.5), (0, 1.38, 0), 27, (560, 800)))): quick.shot(out + f"d_{d['look']['name']}{i}.png", parts, e, a, fv, s); ps.append(out + f"d_{d['look']['name']}{i}.png")
     quick.row(ps, out + f"draft_{d['look']['name']}.png")
 
 

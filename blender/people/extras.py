@@ -61,6 +61,16 @@ def lining(q, thick):
     return dict(x=x, n=normals(x, f), f=f, A=A, W=q["W"][u].copy(), kind="lining", part=q["part"], rims=[], rimpts=q["rimpts"], top=q["top"], low=q["low"])
 
 
+def sill(q, w, k=26):
+    """a dark ledge between a neck opening and the neck, a little below the edge: nobody looks down through the clothes. From the rims as they were cut (before collar and bands)"""
+    T = w.J["neck"][1]; rs = [r for r, nm in zip(q["rims"], q["rimnames"]) if nm in ("neck", "front")]
+    if not rs: return None
+    r = rs[0]; a = q["A"][r]; on = (a[:, 5] > T - .085) & (np.hypot(a[:, 4], a[:, 6] - w.J["neck"][2]) < .17); r = r[on]
+    if len(r) < 8: return None
+    p = q["x"][r]; c = w.P.J["neck"]; ang = np.arctan2(p[:, 0] - c[0], -(p[:, 2] - c[2])); o = np.argsort(ang); r, p, ang = r[o], p[o], ang[o]; s = np.linspace(ang[0], ang[-1], k); P = np.stack([np.interp(s, ang, p[:, i]) for i in range(3)], 1); W = np.stack([np.interp(s, ang, q["W"][r, i]) for i in range(24)], 1); d = norm((c - P) * [1, 0, 1]); n = q["n"][r]; R = np.linalg.norm((c - P) * [1, 0, 1], axis=1)[:, None]
+    X = np.vstack([P - d * .004 + [0, -.010, 0], P + d * (R - .030) + [0, -.022, 0]]); i = np.arange(k - 1); f = np.vstack([np.stack([i, i + 1, k + i], 1), np.stack([i + 1, k + i + 1, k + i], 1)]); g = np.cross(X[f[:, 1]] - X[f[:, 0]], X[f[:, 2]] - X[f[:, 0]]); f[g[:, 1] < 0] = f[g[:, 1] < 0][:, ::-1]; A = np.zeros((len(X), 7)); A[:, 2] = 9; A[:, 4:] = X; return dict(x=X, n=normals(X, f), f=f, A=A, W=np.vstack([W, W]), kind="sill", part=q["part"], x0=X, n0=normals(X, f), x1=X, n1=normals(X, f))
+
+
 def neckband(q, r, wide=.020, thick=.0022, up=.35, inwards=.25):
     """the ribbed band of a tee or a sweater"""
     p, i, n, s = around(q, r, 5.); c = p.mean(0); d = norm(-i + np.array([0, up, 0]) + norm((c - p) * [1, 0, 1]) * inwards); a = q["A"][r].copy(); a[:, 0] = s; a[:, 2] = 5; X, A = [], []

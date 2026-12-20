@@ -42,7 +42,7 @@ def show(path, people, eye, at, fov=25, size=(420, 800), sun=(.55, .75, .55), ss
 
 if __name__ == "__main__":
     n = sys.argv[1]; out = WORK + "look/"; b = Baked(n); ps = []
-    for i, (e, a, fv, s) in enumerate((((.5, 1.35, 4.2), (0, .87, 0), 25, (420, 800)), ((3.2, 1.45, 2.6), (0, .87, 0), 25, (420, 800)), ((-1.4, 1.5, -3.9), (0, .87, 0), 25, (420, 800)), ((.40, 1.60, 1.25), (0, 1.52, 0), 24, (640, 800)))): show(out + f"v{i}.png", [(b, (0, 0), 0)], e, a, fv, s); ps.append(out + f"v{i}.png")
+    for i, (e, a, fv, s) in enumerate((((.5, 1.35, 4.2), (0, .87, 0), 25, (420, 800)), ((3.2, 1.45, 2.6), (0, .87, 0), 25, (420, 800)), ((-1.4, 1.5, -3.9), (0, .87, 0), 25, (420, 800)), ((.40, 1.60, 1.25), (0, 1.52, 0), 24, (640, 800)))): show(out + f"v{i}{n}.png", [(b, (0, 0), 0)], e, a, fv, s); ps.append(out + f"v{i}{n}.png")
     quick.row(ps, out + f"view_{n}.png"); ps = []
-    for k in range(4): show(out + f"l{k}.png", [(Baked(n, k), (0, 0), 0)], (1.3, 1.5, 4.0), (0, .87, 0), 25, (420, 800)); ps.append(out + f"l{k}.png")
+    for k in range(4): show(out + f"l{k}{n}.png", [(Baked(n, k), (0, 0), 0)], (1.3, 1.5, 4.0), (0, .87, 0), 25, (420, 800)); ps.append(out + f"l{k}{n}.png")
     quick.row(ps, out + f"forms_{n}.png"); z = b.pic; I = [Image.fromarray((np.clip(x, 0, 1) ** g * 255).astype(np.uint8)).convert("RGB").resize((700, 700)) for x, g in ((z["colour"], 1 / 2.2), (z["tint"], 1), (z["bump"], 1), (z["hollow"], 1))]; o = Image.new("RGB", (1400, 1400)); [o.paste(x, (i % 2 * 700, i // 2 * 700)) for i, x in enumerate(I)]; o.save(out + f"atlas_{n}.png")

@@ -136,7 +136,7 @@ def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, se
                     t = (p[j, 0] - q[i, 0]) * nx + (p[j, 1] - q[i, 1]) * ny + (p[j, 2] - q[i, 2]) * nz - thick
                     if t < 0: t = max(t, d); p[j, 0] -= t * nx; p[j, 1] -= t * ny; p[j, 2] -= t * nz
                 x[j, 0] -= d * nx; x[j, 1] -= d * ny; x[j, 2] -= d * nz; mx, my, mz = x[j, 0] - p[j, 0], x[j, 1] - p[j, 1], x[j, 2] - p[j, 2]; t = mx * nx + my * ny + mz * nz; mx -= t * nx; my -= t * ny; mz -= t * nz; m = np.sqrt(mx * mx + my * my + mz * mz) + 1e-12; s = min(1., mu * -d / m); x[j, 0] -= mx * s; x[j, 1] -= my * s; x[j, 2] -= mz * s
-        for i in range(len(pin)): x[pin[i], 2] = pz
+        for i in range(len(pin)): x[pin[i], 2] = pz[i]
         for i in range(len(act)):
             j = act[i]
             for k in range(3): v[j, k] = (x[j, k] - p[j, k]) / dt
@@ -168,7 +168,7 @@ class Body:
 def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05, calm=False, rounds=1):
     """body: Body or f(step) -> Body. bend: N m (denim 1e-4, jersey 5e-6), weight: kg/m2, damp: what is left of the speed after a step of dt"""
     one = g.one; act = np.flatnonzero(g.used & (one == np.arange(len(one)))); x, v = g.x.copy(), g.v.copy(); r = g.h * .62; pairs = np.zeros((0, 2), np.int64); sew = g.sew if ks > 0 else g.sew[:0]; B = body; h = dt / sub; kb = bend * h * h / (weight * g.h ** 2 * .866)
-    pi, pz = (np.asarray(pin[0], np.int64), float(pin[1])) if pin is not None else (np.zeros(0, np.int64), 0.)
+    pi, pz = (np.asarray(pin[0], np.int64), np.broadcast_to(np.asarray(pin[1], float), (len(pin[0]),)).copy()) if pin is not None else (np.zeros(0, np.int64), np.zeros(0))
     if getattr(g, 'mem', None) is None or len(g.mem) != len(g.b): g.mem = np.zeros(len(g.b)); g.fresh = True
     bt = np.zeros((len(g.b), 3))
     if give and g.fresh: crease(x, g.b, g.bk, g.mem, bt, 0., getattr(g, 'keep', 0.)); g.fresh = False

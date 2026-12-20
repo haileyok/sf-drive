@@ -51,7 +51,7 @@ def thicker(w, v, lay, slope=.45, reach=.075):
     """how far the clothes worn below stand off every corner of the body, never steeper than slope: a waistband has no edge for what is worn over it. v: body in the pose, lay: (points, normals)"""
     n = normals(v, w.f); o = np.zeros(len(v)); u = np.unique(w.f)
     for q, m in lay:
-        d, i = cKDTree(q).query(v[u], 24, workers=8, distance_upper_bound=reach); ok = np.isfinite(d); i = np.where(ok, i, 0); r = q[i] - v[u][:, None]; g = (r * n[u][:, None]).sum(-1); ok &= (np.maximum(d, 0) ** 2 - g * g < .017 ** 2) & ((m[i] * n[u][:, None]).sum(-1) > .25) & (g > 0); o[u] = np.maximum(o[u], np.where(ok, g, 0).max(1))
+        _, k = np.unique(np.round(q / .008).astype(int), axis=0, return_index=True); q, m = q[k], m[k]; d, i = cKDTree(q).query(v[u], 56, workers=8, distance_upper_bound=reach); ok = np.isfinite(d); i = np.where(ok, i, 0); r = q[i] - v[u][:, None]; g = (r * n[u][:, None]).sum(-1); ok &= (np.maximum(d, 0) ** 2 - g * g < .019 ** 2) & ((m[i] * n[u][:, None]).sum(-1) > .25) & (g > 0); o[u] = np.maximum(o[u], np.where(ok, g, 0).max(1))
     e = np.unique(np.sort(np.vstack([w.f[:, [0, 1]], w.f[:, [1, 2]], w.f[:, [2, 0]]]), 1), axis=0); l = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1) * slope
     for _ in range(14): a, b = o[e[:, 0]] - l, o[e[:, 1]] - l; np.maximum.at(o, e[:, 1], a); np.maximum.at(o, e[:, 0], b)
     k = np.zeros(len(v)); np.add.at(k, e.ravel(), 1); low = o.copy()
@@ -79,6 +79,13 @@ class Moving:
             if m.sum() < 12: s.M.append((np.eye(3), np.zeros(3))); continue
             a, c = P.v0[m], P.v[m]; ma, mc = a.mean(0), c.mean(0); U, _, Vt = np.linalg.svd((a - ma).T @ (c - mc)); D = np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]); R = Vt.T @ D @ U.T; s.M.append((R, mc - R @ ma))
         s.names = BONES
+
+    @staticmethod
+    def dressed(w, inner):
+        """the wearer with what is worn below counted as body, in the pose of the forms"""
+        import copy
+        if not inner: return w
+        o = thicker(w, w.P.v0, [(q["x0"], q["n0"]) for q in inner]); v = w.P.v0 + normals(w.P.v0, w.f) * o[:, None]; b = copy.copy(w); b.p, b.n = place(v, w.src), norm(normals(v, w.f)[w.src].sum(1)); b.t = cKDTree(b.p); b._g = None; return b
 
     def at(s, t, more=()):
         """t: 0 .. 1; in between on circles, not on straight lines"""
