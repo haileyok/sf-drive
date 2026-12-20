@@ -31,6 +31,10 @@
 | Sound, the coupe: idle, start and switching off of a real flat-six (113215, 113216, 113217), with which the other revs, computed by us, were matched (90404 too); doors (387983, 208695), hand brake (200974); cut and filtered | freesound.org, by way of the FSD50K collection | CC0 |
 | Sound, the coupe: skids and crashes, cut and joined to loops (items SSE_Library_VEHICLES: Skid, Car CRASH) | Sunset Editorial sound effects library, University of Southern California, archive.org | CC0 |
 | Sound, her steps and clothes: 170501, 170505, 273113, 273115, 273406, 273407, 278925, 319224, 319225, 353799, 404472, 426315, 429802, 431893, 48248, 249930, 13849, 381656; cut, cleaned and laid over each other | freesound.org, by way of the FSD50K collection | CC0 |
+| Sound, the city: streets between offices (item aporee_20379_23701), the freeway from a hill (aporee_71000_82805), birds of a park at dawn (aporee_13252_15487), parrots (aporee_64373_74289); cut, filtered, joined to loops | radio aporee, archive.org | public domain |
+| Sound, the city: people in a café (item SSE_Library_AMBIENCE); the partials of a streetcar's gong, measured for our own (item GOLD_TAPE_50_Trolley) | Sunset Editorial and Gold sound effects libraries, University of Southern California, archive.org | CC0 |
+| Sound, the city: foghorn (99630), crows (391841), gulls (331685), dogs (317538, 390804, 277058), airliner (251962), cricket (134772) | freesound.org, by way of the FSD50K collection | CC0 |
+| Sound, other cars: engine of a small car (162514, 162517, 162510) and of buses (54909, 107273), air brakes (107272), a brake that sings (104026), horns (331540, 331542, 431841, 125520) | freesound.org, by way of the FSD50K collection | CC0 |
 
 ## Notices
 

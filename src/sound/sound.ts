@@ -1,8 +1,12 @@
 import { Bank } from "./bank";
+import { Cars, type Streets } from "./cars";
 import { Coupe, type Driven, type Ear } from "./coupe";
-import { Desk } from "./desk";
+import { clamp, Desk } from "./desk";
 import { Feet } from "./feet";
+import { EarMap, Is } from "./map";
 import { PACKS } from "./packs";
+import { Room } from "./room";
+import { Town, type Lights, type Sky } from "./town";
 import type { Walker } from "../player/walker";
 
 const DIR = "assets/sound/", KEEP = "sf.muted";
@@ -11,7 +15,9 @@ const DIR = "assets/sound/", KEEP = "sf.muted";
 export interface Scenery {
   camera: { position: { x: number; y: number; z: number }; yaw: number };
   heights: { surfaceAt(x: number, z: number): number; walkAt(x: number, z: number): number };
-  env: { wetness: number };
+  env: Sky;
+  traffic: Streets;
+  signals: Lights;
   drive: Driven;
   player: { on: boolean; walker: Walker | null } | null;
 }
@@ -22,8 +28,11 @@ export class Mix {
   private readonly bank = new Bank();
   private coupe: Coupe | null = null;
   private feet: Feet | null = null;
-  private readonly ear: Ear = { x: 0, z: 0, yaw: 0 };
-  private clock = 0; private due = 0; private turn = 0;
+  private cars: Cars | null = null;
+  private town: Town | null = null;
+  private room: Room | null = null;
+  private readonly ear: Ear = { x: 0, z: 0, yaw: 0, up: 0, vx: 0, vz: 0 };
+  private clock = 0; private due = 0; private turn = 0; private was = 0; private duck = 1;
   /** all packs are there */
   whole = false;
 
@@ -36,6 +45,13 @@ export class Mix {
     const coupe = async () => { await bank.load(ctx, dir + PACKS.coupe); this.coupe = new Coupe(desk, bank, at, wet, chance); };
     // what is needed first comes first
     if (game.drive.on) { await coupe(); await steps(); } else { await steps(); await coupe(); }
+    await bank.load(ctx, dir + PACKS.town);
+    this.town = new Town(desk, bank, new EarMap(bank.raw("map")), game.env, game.signals, chance);
+    this.room = new Room(desk, bank);
+    await bank.load(ctx, dir + PACKS.cars);
+    this.cars = new Cars(desk, bank, at, () => this.town!.here[Is.wires], chance);
+    // what only comes now and then may come later
+    await bank.load(ctx, dir + PACKS.events);
     this.whole = true;
   }
 
@@ -44,15 +60,23 @@ export class Mix {
 
   /** Every frame: moments at once, gliding things some 18 times a second, each in a frame of its own. */
   frame(dt: number): void {
-    const { game, ear } = this, c = game.camera;
-    ear.x = c.position.x; ear.z = c.position.z; ear.yaw = c.yaw;
+    const { game, ear } = this, c = game.camera, p = c.position;
+    if (dt > 0) { const k = Math.min(1, dt * 8), vx = (p.x - ear.x) / dt, vz = (p.z - ear.z) / dt, jumps = vx * vx + vz * vz > 6400; ear.vx = jumps ? 0 : ear.vx + (vx - ear.vx) * k; ear.vz = jumps ? 0 : ear.vz + (vz - ear.vz) * k; }
+    ear.x = p.x; ear.z = p.z; ear.yaw = c.yaw;
     this.clock += dt;
     this.coupe?.frame(dt, game.drive);
     this.feet?.frame(game.player?.walker ?? null, !!game.player?.on, ear);
     if (this.clock < this.due) return;
-    this.due = Math.max(this.due + 0.0275, this.clock);
-    this.turn ^= 1;
-    if (this.turn) this.coupe?.tick(game.drive, ear);
+    this.due = Math.max(this.due + 0.0183, this.clock);
+    this.turn = (this.turn + 1) % 3;
+    if (this.turn === 0) { this.coupe?.tick(game.drive, ear); return; }
+    if (this.turn === 1) { if (game.traffic.sim) this.cars?.tick(this.clock - this.was, game.traffic, ear, game.env.wetness, this.duck); this.was = this.clock; return; }
+    // the rest is less in a hurry
+    const d = game.drive, own = d.on ? clamp(1 - Math.abs(d.car.u) / 22, 0, 1) : 1, step = 3 * Math.max(0.0183, dt);
+    ear.up = Math.max(0, p.y - game.heights.walkAt(p.x, p.z) - 2.5);
+    this.duck = d.on ? (d.view === 2 ? 0.45 : 0.6) * (0.55 + 0.45 * own) + (d.view === 2 ? 0 : 0.1) : 1;
+    if (this.town) { this.town.tick(step, ear, this.duck); this.room!.tick(step, this.town.here, ear.up); }
+    this.cars?.scan(game.traffic, ear, game.env.wetness);
   }
 }
 
