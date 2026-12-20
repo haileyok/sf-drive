@@ -1,5 +1,6 @@
 import { TREE_MOTION_GLSL } from "../props-dev/trees";
 import { GROUND_GLSL, MOVER_GLSL } from "./movers";
+import { FOG_APPLY } from "./fog";
 
 /** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
 
@@ -170,7 +171,7 @@ void main() {
 export const APPLY = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D aoMap; uniform sampler2D sheenMap;
 uniform vec4 sheen;  // strength (0: off), number of the frame
-${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}
+${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}${FOG_APPLY}
 /** The rays of the pixels around this one, bright ones held back so that a single hit on a lamp doesn't sparkle. A mirror keeps to itself, rough ground looks further. */
 vec3 shared(float rough, float z) {
   ivec2 t = ivec2(gl_FragCoord.xy), last = ivec2(size.xy) - 1;
@@ -195,7 +196,9 @@ void main() {
   float direct = a.b > 50000.0 ? 0.0 : 1.0 - amb;
   vec3 k = 1.0 - amb * (1.0 - clamp(ao, 0.0, 1.0)) - direct * (1.0 - a.g) * 0.85;
   vec3 lit = max(c.rgb, 0.0) * k;
+  if (fogUse.y > 0.0) lit *= 1.0 - 0.82 * direct * (1.0 - fogShade(vUV, a.b));
   if (sheen.x > 0.0 && c.a > 1.0 && c.a < 1.75) lit += shared(unpackGround(c.a).y, a.b) * sheen.x;
+  if (fogUse.x > 0.0) { vec4 f = fogAt(a.b); lit = lit * f.a + f.rgb; }
   gl_FragColor = vec4(min(lit, vec3(500.0)), c.a); // moving trees: on to the averaging
 }`;
 

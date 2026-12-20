@@ -2,7 +2,7 @@
  * node shops.js <dir with building tiles> <out.json>: every shop front, by tile, in world metres. pipeline/buildings_doors.py runs it.
  * Columns: building id, kind (SHOP_ROOMS in layers.ts), x, z of the two ends of the window front on the wall (seen from the street: left, right), floor inside,
  * lower and upper edge of the glass, how far the glass stands behind the wall, depth of the room, middle of the door in metres from the left end (-1: no door), sign board, ceiling,
- * the byte that its light hangs on (shopLight.ts), number of the name on the sign (rows of `a_signs`, blender/facades/build_textures.py).
+ * the byte that its light hangs on (shopLight.ts), number of the name on the sign (rows of `a_names0` to `a_names2`, blender/facades/build_textures.py).
  */
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { buildBuilding } from "../building";

@@ -197,7 +197,7 @@ def afloat(recs, deck=0.55):
         if r["poly"].area > 160 or not len(j) or shapely.area(shapely.intersection(boats.geometries[j], r["poly"])).max() < 0.5 * r["poly"].area:
             continue
         k = int("".join(ch for ch in r["id"] if ch.isdigit()) or 0)
-        r |= {"use": "house", "style": "midcentury" if k % 5 < 3 else "modern_res", "year": 1972, "units": 1, "color": list(PAINTED[k // 7 % len(PAINTED)]), "stories": 2 if max(p["y1"] for p in r["parts"]) > 5.6 else 1}
+        r |= {"wood": 1, "use": "house", "style": "midcentury" if k % 5 < 3 else "modern_res", "year": 1972, "units": 1, "color": list(PAINTED[k // 7 % len(PAINTED)]), "stories": 2 if max(p["y1"] for p in r["parts"]) > 5.6 else 1}
         for _, es, hs in r["edges"]:
             for e in (*es, *(e for _, he in hs for e in he)):
                 if e["k"] != "party" and "lo" not in e:
@@ -298,6 +298,8 @@ def emit(recs, marks):
             b["name"] = r["name"]
         if r["color"]:
             b["color"] = r["color"]
+        if r.get("wood"):
+            b["wood"] = 1
         s = [{"n": n, "k": kd, "x": round(x - ox, 1), "z": round(z - oz, 1)} for x, z, kd, n in r["shops"] if n]
         if s:
             b["shops"] = s

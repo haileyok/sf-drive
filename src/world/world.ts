@@ -237,10 +237,10 @@ export class World {
     return this.tiles.every((t) => this.away(t) >= 110 || t.near.state === "ready");
   }
 
-  /** True when everything wanted around the camera is on screen. */
+  /** True when everything wanted around the camera is on screen. What lies on the very edge is only asked for after a step or two (update). */
   get settled(): boolean {
-    return this.pool.pending === 0 && turnsLeft() === 0 && this.farGround.settled && this.tiles.every((t) => this.away(t) >= this.nearRadius || t.near.state === "ready")
-      && this.tiles.every((t) => this.away(t) >= this.wearRadius || t.wear.state === "ready");
+    return this.pool.pending === 0 && turnsLeft() === 0 && this.farGround.settled && this.tiles.every((t) => this.away(t) >= this.nearRadius - 2 * STEP || t.near.state === "ready")
+      && this.tiles.every((t) => this.away(t) >= this.wearRadius - 2 * STEP || t.wear.state === "ready");
   }
 
   get position(): [number, number] {

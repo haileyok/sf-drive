@@ -19,9 +19,9 @@ async function bytes(path: string): Promise<Uint8Array | null> {
   const r = await get(path);
   return r.ok && !r.headers.get("content-type")?.includes("html") ? new Uint8Array(await r.arrayBuffer()) : null;
 }
-/** A picture's pixels, four bytes each as one number: red is the lowest byte. */
+/** A picture's pixels, four bytes each as one number: red is the lowest byte. The smaller copy without loss (tools/squeeze.py) where there is one. */
 async function pixels(path: string): Promise<Table<Uint32Array>> {
-  const r = await get(path);
+  const small = await get(path.replace(".png", ".webp")).catch(() => null), r = small?.ok && small.headers.get("content-type")?.includes("webp") ? small : await get(path);
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" }), { width: w, height: h } = bmp;
   const c = new OffscreenCanvas(w, h).getContext("2d", { willReadFrequently: true })!;
