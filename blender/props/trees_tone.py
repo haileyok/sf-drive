@@ -16,6 +16,7 @@ LEAF = {
     "tree_olive": (.072, .084, .052), "tree_cherry": (.054, .082, .028), "tree_brisbane": (.040, .068, .026), "tree_magnolia": (.034, .058, .022),
     "tree_metrosideros": (.045, .062, .035), "tree_eucalyptus": (.062, .080, .045), "tree_pine": (.036, .055, .026), "tree_cypress": (.028, .046, .021),
     "tree_ginkgo": (.064, .102, .026), "tree_redwood": (.032, .050, .023), "tree_young": (.055, .088, .028), "tree_plum": (.050, .026, .030),
+    "palm_canary": (.044, .064, .028), "palm_fan": (.060, .086, .038), "palm_queen": (.048, .074, .029),
 }
 
 
@@ -24,15 +25,20 @@ def lin(x):
 
 
 def mean(png, box=None):
-    """linear mean of what is there; `box` = x0, y0, w, h of the bark in the atlas, for 2048 pixels"""
+    """linear mean of what is there; `box` = [x0, y0, w, h] of what isn't leaf in the atlas, for 2048 pixels"""
     import PIL.Image as PI
     im = np.asarray(PI.open(png).convert("RGBA")) / 255.
     m = im[..., 3] > .5
-    if box:
-        f = im.shape[0] / 2048
-        x, y, w, h = (int(v * f) for v in box)
+    f = im.shape[0] / 2048
+    for b in box or []:
+        x, y, w, h = (int(v * f) for v in b)
         m[y:y + h, x:x + w] = False
     return lin(im[..., :3][m]).mean(0)
+
+
+def not_leaf(sp):
+    """boxes of the atlas to leave out: bark, and for palms dead leaves, stalks and fruit"""
+    return [c["box"] for c in sp["sheet"]["cells"] if c["type"] in ("wood", "pad", "fruit", "rachis") or "palm" in sp and c.get("tag") == "dead"]
 
 
 def apply(folder, kind, box=None):
@@ -57,4 +63,4 @@ if __name__ == "__main__":
     folder = Path(a.pop(a.index("--folder") + 1)) if "--folder" in a else STAGE
     for k in a:
         if k in SPECIES:
-            print(k, *apply(folder, k, next(c["box"] for c in SPECIES[k]["sheet"]["cells"] if c["type"] == "wood")))
+            print(k, *apply(folder, k, not_leaf(SPECIES[k])))

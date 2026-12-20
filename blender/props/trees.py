@@ -1,6 +1,6 @@
 """The trees of sf-drive: grown, meshed, baked and exported by script.
 
-  blender -b -P blender/props/trees.py -- [--kinds tree_plane,palm_canary] [--sheets] [--no-impostor] [--keep-leaves] [--lods 0,1]
+  blender -b -P blender/props/trees.py -- [--kinds tree_plane] [--sheets] [--no-impostor] [--keep-leaves] [--lods 0,1]
 
 One GLB per kind: three variants (v0-v2) x LOD0 (about 10 k triangles), LOD1 (about 2 k), LOD2 (impostor cards).
 Growth model: trunk and main limbs are laid out towards the lobes of the crown, space colonisation fills the lobes with
@@ -624,8 +624,7 @@ def sheets(kind, obs, mats):
         p.unlink()
 
 
-import trees_palms
-BUILDERS = {"broadleaf": build_broadleaf, "feather": trees_palms.build_feather}
+BUILDERS = {"broadleaf": build_broadleaf}
 
 if __name__ == "__main__":
     sys.modules["trees"] = sys.modules["__main__"]
