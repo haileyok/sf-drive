@@ -173,7 +173,8 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 `style` is one of: `victorian`, `edwardian`, `marina`, `midcentury`, `modern_res`, `apartment_old` (brick or stucco,
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
-`WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them.
+`WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them, without those that another wing hides.
+`WORK/doors.json`: all of them with the steps as drawn. A front that a wing of the house covers has a door only where the roof of the wing is its terrace (`wingAt` in `facade.ts`).
 `shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop. On a slope the door is at the upper end
 and its floor level with the pavement there. How bright it is inside at which hour: `shopLight.ts`.
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
@@ -191,6 +192,7 @@ one piece of the index list, and each pass keeps its list until its view has mov
 runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
 - joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
+  `masonry.ts`: street floors of apartment houses, with a stone foot, cut blocks, quoins, window guards and a canopy; on their long side garages and a service door.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
 - level 1, to 500 m: flat walls with the full facade shader, bays and roofs in shape. 340 triangles.
 - level 2, to 1400 m, and level 3 beyond: one sheet per wall with its windows, on ever simpler outlines. 60 and 23 triangles.

@@ -179,6 +179,29 @@ def attributes(recs):
         _shop_edges(r)
 
 
+PAINTED = ((92, 58, 46), (58, 84, 104), (126, 132, 120), (150, 118, 78), (70, 92, 78), (168, 160, 146), (142, 70, 52), (48, 58, 72), (196, 170, 110), (110, 96, 84))
+
+
+def afloat(recs, deck=0.55):
+    """The houseboats of Mission Creek. The city draws them like any building and knows no use for them; OSM knows what they are. Wooden homes with windows all round."""
+    boats = shapely.STRtree([b["poly"].buffer(1.0) for b in D.osm()["buildings"] if b["tags"]["building"] == "houseboat"])
+    n = 0
+    for r in recs:
+        j = boats.query(r["poly"], predicate="intersects")
+        if r["poly"].area > 160 or not len(j) or shapely.area(shapely.intersection(boats.geometries[j], r["poly"])).max() < 0.5 * r["poly"].area:
+            continue
+        k = int("".join(ch for ch in r["id"] if ch.isdigit()) or 0)
+        r |= {"use": "house", "style": "midcentury" if k % 5 < 3 else "modern_res", "year": 1972, "units": 1, "color": list(PAINTED[k // 7 % len(PAINTED)]), "stories": 2 if max(p["y1"] for p in r["parts"]) > 5.6 else 1}
+        for _, es, hs in r["edges"]:
+            for e in (*es, *(e for _, he in hs for e in he)):
+                if e["k"] != "party" and "lo" not in e:
+                    e |= {"k": "street", "w": deck, "wa": deck, "wb": deck, "d": 2.0}
+                    e.pop("shop", None)
+                    e.pop("gp", None)
+        n += 1
+    log("houseboats:", n)
+
+
 def _shop_edges(r):
     """Shop fronts: where OSM has a shop, and along the main front of buildings with shops by the books."""
     es = [e for x in r["edges"] for e in x[1] if e["k"] == "street" and "lo" not in e and e["_l"] > 2.2]
@@ -309,6 +332,7 @@ def main():
     GR.settle(recs, log)
     log("attributes ...")
     attributes(recs)
+    afloat(recs)
     roof_colours(recs)
     marks, _ = LM.build(recs)
     emit(recs, marks)

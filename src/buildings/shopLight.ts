@@ -1,5 +1,5 @@
 /**
- * How bright it is in a shop, for things that stand in it: the same sums as `roomLamps` in window.ts. `byte` is the last column of WORK/shops.json
+ * How bright it is in a shop, for things that stand in it: the same sums as `roomLamps` in window.ts. `byte` is the 15th column of WORK/shops.json
  * (kind * 23 + 0..22), `hours` and `night` are those of Env.
  *
  * Returns what a white surface in the room sends back from the lamps (rgb, scene units: albedo times this is the emission of a thing in the shop).

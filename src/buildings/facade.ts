@@ -201,6 +201,8 @@ interface Entry {
   bottom: number;
   /** a door in the wall and nothing around it */
   plain?: boolean;
+  /** opens on the roof of a wing */
+  wing?: boolean;
 }
 
 function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
@@ -250,17 +252,27 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   if (units) {
     const uw = len / units, garageAt = r(40) < z.garage && st !== "shed";
     for (let i = 0; i < units; i++) {
-      const a = i * uw, e = a + uw, [p0, p1] = free(a, e), gap = p1 - p0;
+      const a = i * uw, e = a + uw, [p0, p1] = besideWing(b, F, ...free(a, e)), gap = p1 - p0;
       const apt = !z.unit, dw = apt ? Math.min(2.4, uw * 0.4) : clamp(gap - 0.5, 1.2, st === "edwardian" ? 1.9 : 1.5);
       let uc = gap > dw + 0.3 ? (p0 + p1) / 2 : r(41) < 0.5 ? a + dw / 2 + 0.35 : e - dw / 2 - 0.35;
       if (gap > 3.4 && !apt) uc = p0 - a < e - p1 ? p0 + dw / 2 + 0.4 : p1 - dw / 2 - 0.4;
       if (apt) uc = len / 2;
+      const wing = wingAt(b, F, uc);
+      if (wing > -Infinity) {
+        // a wing covers the front here: its roof is the terrace of this floor, with a few steps where it lies lower, or there is no way in on this side
+        const y = Math.max(f0, wing + 0.12), up = y - wing, out = up > 0.4 ? up * 1.52 : 0;
+        if (up > 2.4 || wing - f0 > 1 || (out && wingAt(b, F, uc, out + 0.7) !== wing)) continue;
+        entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y, g: out ? wing : y - 0.02, head: y + Math.min(2.7, fhOf(0) - 0.35), out, inn: 0.1, land: 0.7, porch: false, doors: 1, bottom: wing - 0.05, wing: true });
+        continue;
+      }
       const g = Math.max(f.gnd(uc - dw / 2), f.gnd(uc + dw / 2)), rise = f0 - g, R = Math.max(0, rise) * 1.52;
       const out = clamp(w.d - 2.7, 0, R), inn = R - out;
-      const stoop = !apt && rise > 0.05 && (rise <= 2.3 || (r(42) < z.stoop && inn < 3.0)) && gap > dw + 0.1;
+      // nothing above the storey at the street: the door is in that one, its roof is a terrace
+      const low = n < 1 && st !== "shed";
+      const stoop = !low && !apt && rise > 0.05 && (rise <= 2.3 || (r(42) < z.stoop && inn < 3.0)) && gap > dw + 0.1;
       if (stoop) entries.push(fitted({ u0: uc - dw / 2, u1: uc + dw / 2, y: f0, g, head: f0 + Math.min(2.85, fhOf(0) - 0.35), out, inn, land: inn > 0.2 ? 1.1 : 1.25, porch: st === "victorian" && out >= R - 0.01 && w.d > R + 3.4 && r(43) < 0.6, doors: st === "edwardian" && dw > 1.7 ? 2 : 1, bottom: g - 1.2 }));
-      else if (rise > 2.3) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + 0.17, g, head: Math.min(f0 - 0.2, g + (apt ? 3.1 : 2.65)), out: 0.0, inn: 0.32, land: apt ? 1.4 : 1.3, porch: false, doors: dw > 1.75 ? 2 : 1, bottom: g - 1.2 });
-      else if (rise <= 0.05) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + 0.05, g, head: Math.min(f0 + 2.6, floors[Math.min(1, n)] - 0.3), out: 0, inn: 0.1, land: 0.6, porch: false, doors: 1, bottom: g - 1.2 });
+      else if (rise > (low ? 2.05 : 2.3)) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + (low ? 0.1 : 0.17), g, head: Math.min(f0 - (low ? 0.03 : 0.2), g + (apt ? 3.1 : 2.65)), out: 0.0, inn: 0.32, land: apt ? 1.4 : 1.3, porch: false, doors: dw > 1.75 ? 2 : 1, bottom: g - 1.2 });
+      else if (!low && rise <= 0.05) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + 0.05, g, head: Math.min(f0 + 2.6, floors[Math.min(1, n)] - 0.3), out: 0, inn: 0.1, land: 0.6, porch: false, doors: 1, bottom: g - 1.2 });
       const E = entries[entries.length - 1];
       if (garageAt && !shops) {
         // under the bay, or beside the door
@@ -354,7 +366,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     }
   } else if (f.bottom < f0) { s.use(wall); s.front(F, 0, len, f.bottom, f0); }
   for (const e of entries) {
-    probe.on?.({ kind: e.out > 0.1 || e.porch ? "stairs" : "path", F, u0: e.u0, u1: e.u1, y: e.y, out: e.out + (e.porch ? 1.05 : 0), foot: e.g, bottom: e.bottom, kerb: f.w.d, steps: e.y >= f0 - 0.01 && e.y > e.g + 0.05, porch: e.porch });
+    if (!e.wing) probe.on?.({ kind: e.out > 0.1 || e.porch ? "stairs" : "path", F, u0: e.u0, u1: e.u1, y: e.y, out: e.out + (e.porch ? 1.05 : 0), foot: e.g, bottom: e.bottom, kerb: f.w.d, steps: e.y >= f0 - 0.01 && e.y > e.g + 0.05, porch: e.porch });
     entry(x, k, f, e, baseM, st);
     if (apt && k.hi && !e.plain && !shops && r(100) < 0.3 && f0 - e.head < 1.4) canopy(k, F, e.u0 - 0.45, e.u1 + 0.45, e.head + 0.32, 1.3, r(101) < 0.5 ? { ...c.accent, wear: 0.2 } : { ...c.trim, r: 58, g: 56, b: 52, wear: 0.3 }, r(102) < 0.5);
   }
@@ -377,7 +389,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         if (h.u0 - p > z.w + 0.5) {
           ops.push(...row(p, h.u0, z.w, z.step, (u0, u1, j) => (Math.max(f.gnd(u0), f.gnd(u1)) > v0 + z.sill || (!f.main && n < 5 && r(f.key + 20 + i * 9 + j) < 0.1) ? null : win(u0, u1, v0, i))));
         }
-        if (h.u1 > h.u0) ops.push({ u0: h.u0, u1: h.u1, v0: Math.min(h.y, v0), v1: h.head, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
+        if (h.u1 > h.u0) ops.push({ u0: h.u0, u1: h.u1, v0: h.y, v1: h.head, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         p = h.u1;
       }
       const mat = st === "modern_res" && r(48) < 0.5 && i % 2 === 1 ? c.body2 : wall;
@@ -910,7 +922,24 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
   if (k.hi && curtain) for (let i = 1; i < n; i++) if (floors[i] < x.lv.g + 60) s.box(F, 0, len, floors[i] - 0.05, floors[i] + 0.05, 0, 0.05, F_FRONT | F_TOP | F_BOTTOM);
 }
 
-/** A garage that no drive could reach (pipeline/buildings_doors.py). */
+/** Roof level of a wing of the house that stands right in front of this place on the wall; -Infinity: open ground. */
+function wingAt(b: Ctx["b"], F: Frame, u: number, w = 0.5): number {
+  let y = -Infinity;
+  if (b.parts.length > 1) for (const p of b.parts) if (p.y0 <= b.base + 0.5 && p.y1 > y && inside(p.ring, F.x(u, w), F.z(u, w))) y = p.y1;
+  return y;
+}
+
+/** The widest piece between p and e with no wing in front of it; all of it, if none is wide enough for a door. */
+function besideWing(b: Ctx["b"], F: Frame, p: number, e: number): [number, number] {
+  if (b.parts.length < 2) return [p, e];
+  let from = p, to = p, at = p;
+  for (let u = p; u <= e; u += 0.2) {
+    if (wingAt(b, F, u) > -Infinity) at = u + 0.2;
+    else if (u - at > to - from) { from = at; to = u; }
+  }
+  return to - from < 1.6 || to - from > e - p - 0.4 ? [p, e] : [from, to];
+}
+
 /**
  * Does another street front of the house stand in front of this piece of wall, so near that its shop reaches back to here? 1: yes, with open ground between them.
  * 2: yes, and between them is the inside of the house: the room of that shop goes on through here, and there is no wall.
@@ -936,6 +965,7 @@ function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
   return found;
 }
 
+/** A garage that no drive could reach (pipeline/buildings_doors.py). */
 const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
 
 function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {

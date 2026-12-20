@@ -382,7 +382,7 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; byte: number }
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
 /** Floor in front of a shop's door: cast and smoothed, painted, or red tiles. */
@@ -458,7 +458,7 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
   } else glass(o.u0, o.u1);
   const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, byte: inside(0).seed });
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;

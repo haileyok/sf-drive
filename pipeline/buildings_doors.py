@@ -11,7 +11,7 @@ WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, fo
                      foot: level at the foot of the steps; d: distance from the facade to the sidewalk, 0 when it stands at the sidewalk
 WORK/driveways.json  [[x, z, width, heading], ...] one per garage door at the street; heading as everywhere: 0 = +z, clockwise, out of the garage
 WORK/doors.json      rows of COLS: every opening as it is drawn, with the fitted steps, those behind another wing, too
-WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign, ceiling, light byte], ...]}  src/buildings/dev/shops.ts
+WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign, ceiling, light byte, number of the name], ...]}  src/buildings/dev/shops.ts
 """
 from __future__ import annotations
 
