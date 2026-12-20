@@ -535,8 +535,8 @@ def perch(S, p, y, look, key):
 
 
 def posts(S):
-    """Posts of plastic beside the lanes for bicycles that are kept apart from the cars (the city's class IV): in the hatched strip next to the parked cars, else on the line; none before driveways and at the corners.
-    A street has one kind of them, here and there one is flattened, and not every block has any."""
+    """Posts of plastic beside the lanes for bicycles that the city calls class IV and the map only a lane, on the line; none before driveways and at the corners.
+    A street has one kind of them, here and there one is flattened."""
     g, _ = base()
     apart = {str(q.get("cnn")) for q in layer("bike_network") if q.get("symbology") == "SEPARATED BIKEWAY"}
     f = WORK / "ground_ramps.pkl"
@@ -553,10 +553,9 @@ def posts(S):
                 continue
             bk, other = (l, r) if l.kind == "bike" else (r, l)
             side, sgn = 1 if bk.offset > e.shift else -1, 1 if l.kind == "bike" else -1
-            track = e.bike.get(side) == "track"
-            if not (track or e.cnn in apart and other.kind != "parking") or rnd("post", e.id, side) > .8:
+            if e.bike.get(side) == "track" or e.cnn not in apart or other.kind == "parking":           # beside the others stand the props' `delineator`
                 continue
-            off = bk.offset + sgn * (bk.width / 2 - (.375 if other.kind == "parking" else .2))
+            off = bk.offset + sgn * (bk.width / 2 - .2)
             look = (0, 1, 0, 4, 1, 2)[int(6 * rnd("postk", e.name))]
             step = (7.2, 7.2, 9.6)[int(3 * rnd("posts", e.name))]
             for m, s in enumerate(np.arange(e.trim[0] + 7.5, L - e.trim[1] - 7.5, step)):
