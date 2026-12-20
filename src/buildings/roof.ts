@@ -116,7 +116,7 @@ export function flatRoof(s: Sink, ring: number[], holes: number[][] | undefined,
 }
 
 /** Pitched roof over a ring that may already include the overhang. */
-export function pitchedRoof(s: Sink, ring: number[], shape: RoofShape, m: Mat, trim: Mat, thick: number, soffit: boolean): void {
+export function pitchedRoof(s: Sink, ring: number[], shape: RoofShape, m: Mat, trim: Mat, thick: number, soffit: boolean, fascia = true): void {
   for (const face of shape.faces) {
     const p = clip(ring, face);
     if (p.length < 6) continue;
@@ -138,7 +138,7 @@ export function pitchedRoof(s: Sink, ring: number[], shape: RoofShape, m: Mat, t
       }
     }
   }
-  // fascia
+  if (!fascia) return;
   s.use(trim);
   const n = ring.length / 2;
   for (let i = 0; i < n; i++) {

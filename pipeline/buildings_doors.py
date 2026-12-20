@@ -10,6 +10,7 @@ WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, fo
                      nx, nz: towards the street; w: clear width; out: how far the steps reach out of the facade; y: door sill or garage floor;
                      foot: level at the foot of the steps; d: distance from the facade to the sidewalk, 0 when it stands at the sidewalk
 WORK/driveways.json  [[x, z, width, heading], ...] one per garage door at the street; heading as everywhere: 0 = +z, clockwise, out of the garage
+WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign], ...]}  src/buildings/dev/shops.ts
 """
 from __future__ import annotations
 
@@ -20,21 +21,25 @@ import sys
 
 import numpy as np
 
-from common import OUT, REPO, WORK
+from common import OUT, REPO, TILE, WORK
 from buildings_ground import KERB, PORCH, RUN, solve_steps, write_steps
 from ground_height import ground_y, walk_y
 
 COLS = ("id", "kind", "x", "z", "nx", "nz", "w", "y", "out", "foot", "bottom", "kerb", "steps", "porch", "tile")
 
 
+def bundle(script, root):
+    """Builds src/buildings/dev/<script>.ts for node; returns the file."""
+    b = root / "node_modules" / f".sf-{script}"   # in node_modules, so that the bundle finds its packages
+    subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", f"src/buildings/dev/{script}.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
+                   cwd=root, check=True, env=dict(os.environ, NODE_ENV="production"))
+    return b / f"{script}.js"
+
+
 def openings(raw, tiles=OUT / "buildings", name="doors", root=REPO):
-    """Rows of src/buildings/dev/doors.ts as a dict of arrays. raw: before the steps are fitted to the ground."""
-    b = root / "node_modules" / f".sf-{name}"   # in node_modules, so that the bundle finds its packages
-    env = dict(os.environ, NODE_ENV="production")
-    subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", "src/buildings/dev/doors.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
-                   cwd=root, check=True, env=env)
+    """Rows of src/buildings/dev/doors.ts as a dict of arrays. raw: "steps": before the steps are fitted to the ground; "all": before garages are left out, too."""
     out = WORK / f"{name}.json"
-    subprocess.run(["node", str(b / "doors.js"), str(tiles), str(out), *(["raw"] if raw else [])], cwd=root, check=True)
+    subprocess.run(["node", str(bundle("doors", root)), str(tiles), str(out), *([raw] if raw else [])], cwd=root, check=True)
     rows = json.loads(out.read_text())
     return {c: np.array(v) for c, v in zip(COLS, zip(*rows))}
 
@@ -47,6 +52,30 @@ def to_walk(o, far=16.0, step=0.1):
     k = ok.argmax(1)
     r = np.arange(len(k))
     return np.where(ok.any(1), np.where(k == 0, 0.0, w[k]), np.nan), y[r, k]
+
+
+def out_of_reach(o, slope=1 / 3, bump=0.2):
+    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door."""
+    d, ws = to_walk(o)
+    y0 = ground_y(o["x"] + o["nx"] * 0.1, o["z"] + o["nz"] * 0.1)
+    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump)))
+
+
+def write_shut(o, rows, tiles):
+    """`shut` in the building tiles: [x, z] on the wall, tile-local, of garages that facade.ts leaves out."""
+    off = {}
+    for k in rows:
+        off.setdefault((str(o["tile"][k]), str(o["id"][k])), []).append(k)
+    for f in sorted(tiles.glob("*.json")):
+        i, j = map(int, f.stem.split("_"))
+        d = json.loads(f.read_text())
+        for b in d["buildings"]:
+            b.pop("shut", None)
+            if (f.stem, b["id"]) in off:
+                b["shut"] = [[round(float(o["x"][k] - i * TILE), 2), round(float(o["z"][k] - j * TILE), 2)] for k in off[f.stem, b["id"]]]
+        t = f.with_suffix(".json.tmp")
+        t.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
+        t.rename(f)
 
 
 def level_yards(o):
@@ -64,10 +93,16 @@ def level_yards(o):
     return np.where(st, out, 0.0), foot
 
 
-def main():
-    o = openings(True)
+def main(tiles=OUT / "buildings", root=REPO, work=WORK):
     if "--plan" not in sys.argv:
-        write_steps(o, *solve_steps(o))
+        o = openings("all", tiles, root=root)
+        shut = out_of_reach(o)
+        write_shut(o, shut, tiles)
+        print("garages left out, no drive could reach them:", len(shut))
+    # a house without its garage may have its door elsewhere
+    o = openings("steps", tiles, root=root)
+    if "--plan" not in sys.argv:
+        write_steps(o, *solve_steps(o), tiles=tiles)
     out, foot = level_yards(o)
     d, _ = to_walk(o)
     r = lambda v, n=2: None if not np.isfinite(v) else round(float(v), n) + 0.0  # noqa: E731
@@ -75,9 +110,10 @@ def main():
             "w": r(o["w"][k]), "out": r(out[k]), "y": r(o["y"][k]), "foot": r(foot[k]), "d": r(d[k])} for k in range(len(o["x"]))]
     drive = [[q["x"], q["z"], q["w"], r(np.arctan2(q["nx"], q["nz"]) % (2 * np.pi), 3)] for q in rec if q["kind"] == "garage"]
     for name, v in (("lotline", rec), ("driveways", drive)):
-        t = WORK / f"{name}.json.tmp"
+        t = work / f"{name}.json.tmp"
         t.write_text(json.dumps(v, separators=(",", ":"), allow_nan=False))
-        t.rename(WORK / f"{name}.json")
+        t.rename(work / f"{name}.json")
+    subprocess.run(["node", str(bundle("shops", root)), str(tiles), str(work / "shops.json")], cwd=root, check=True)
     k = o["kind"]
     for q in ("stairs", "path", "garage"):
         m = k == q

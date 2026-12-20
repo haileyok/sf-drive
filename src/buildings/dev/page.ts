@@ -27,7 +27,9 @@ import { loadArray, loadSkyMap } from "../../core/textures";
 import { createGroundMaterial, GROUND_LAYERS } from "../../world/groundMaterial";
 import { World } from "../../world/world";
 import { createFacadeMaterial } from "../material";
-import { NearFronts } from "../near";
+import { Houses } from "../houses";
+import { onlyShown } from "../../core/drawOrder";
+import { cullCascades } from "../../core/shadowCull";
 
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 const params = new URLSearchParams(location.search);
@@ -60,7 +62,9 @@ async function start() {
     shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
     shadows.bias = 0.0012;
     shadows.normalBias = 0.02;
+    cullCascades(shadows);
   }
+  onlyShown(scene);
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/";
   const [color, detail] = await Promise.all([
     loadArray(scene, "ground colour", 1024, L.map((n) => `${dir}${n}_c.webp`), L.map((n) => `${dir}${n}_h.webp`)),
@@ -78,8 +82,8 @@ async function start() {
   const paint = { paint_white: paintM(0.62, 0.62, 0.6), paint_yellow: paintM(0.62, 0.4, 0.07), paint_red: paintM(0.29, 0.075, 0.06), paint_green: paintM(0.1, 0.3, 0.13), rail: paintM(0.3, 0.29, 0.27) };
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
-  const world = new World(scene, heights, { ground, water, wear: water, wires: null, facade, rail: paint.rail }, shadows);
-  const near = new NearFronts(scene, world, shadows);
+  const world = new World(scene, heights, { ground, water, wear: water, wires: null, facade: null, rail: paint.rail }, shadows);
+  const houses = new Houses(scene, world.pool, facade, shadows);
   if (params.has("small")) { world.nearRadius = world.groundRadius = 25; world.midRadius = -1; world.wearRadius = -1; }
   const post = params.has("nopost") ? null : new Post(scene, camera, env, sky);
   if (!post) {
@@ -103,19 +107,17 @@ async function start() {
     env.paused = !p.has("run");
     facade.facade.glow = n("glow", 1);
     const lod = p.get("lod");
-    world.lod0Radius = lod === null ? 230 : lod === "0" ? 700 : -1;
-    world.lod1Radius = lod === null ? 1100 : lod === "1" ? 1500 : lod === "2" ? -1 : 1100;
-    if (params.has("small")) { world.lod0Radius = 25; world.lod1Radius = 150; }
+    Object.assign(houses.reach, params.has("small") ? { own: 25, one: 150, two: 300 } : { own: 120, one: 500, two: 1400 }, lod === "0" ? { own: 480 } : lod === "1" ? { own: -1, one: 1400 } : lod === "2" ? { own: -1, one: -1 } : lod === "3" ? { own: -1, one: -1, two: -1 } : {});
+    if (params.has("small")) houses.limit = 600;
     if (!post) scene.imageProcessingConfiguration.exposure = n("ev", 0.35);
-    near.radius = n("near", 27);
-    near.keep = near.radius && near.radius + 11;
+    houses.reach.fine = n("near", 27) || -1;
   };
   view(params);
   const settle = async () => {
     window.__ready = false;
     for (let ok = 0; ok < 12; ) {
       await new Promise((r) => requestAnimationFrame(r));
-      ok = world.settled && near.settled && sky.ready && facade.facade.loaded && scene.isReady() ? ok + 1 : 0;
+      ok = world.settled && houses.settled && sky.ready && facade.facade.loaded && scene.isReady() ? ok + 1 : 0;
     }
     window.__ready = true;
   };
@@ -125,7 +127,7 @@ async function start() {
     env.update(0); sky.update(0); post?.update(0);
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, facade, near };
+  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, facade, houses };
   const times: number[] = [];
   let last = performance.now(), frames = 0;
   engine.runRenderLoop(() => {
@@ -140,14 +142,14 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
-    near.update(camera.position.x, camera.position.y, camera.position.z);
+    houses.update(camera.position.x, camera.position.y, camera.position.z);
     post?.update(dt);
     scene.render();
     if (++frames % 10 === 0) {
       const s = [...times].sort((a, b) => a - b);
       window.__stats = {
         ms: +(s[s.length >> 1] ?? 0).toFixed(1), gpu: probe.captureGPUFrameTime ? +(probe.gpuFrameTimeCounter.lastSecAverage / 1e6).toFixed(2) : undefined,
-        draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, tris: Math.round(scene.getActiveIndices() / 3), exposure: post && +post.exposure.toFixed(3), errors: world.pool.errors.length, near: near.count,
+        draws: (engine as unknown as { _drawCalls: { current: number } })._drawCalls.current, tris: Math.round(scene.getActiveIndices() / 3), exposure: post && +post.exposure.toFixed(3), errors: world.pool.errors.length, near: houses.count, houses: houses.stats,
       };
     }
   });

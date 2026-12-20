@@ -477,16 +477,16 @@ export class Sink {
     }
   }
 
-  /** Part of a wall with windows drawn by the shader; (ou, ov) is the lower left corner of cell 0, 0. */
-  window(F: Frame, s: WinSpec, u0: number, u1: number, v0: number, v1: number, w: number, ou: number, ov: number, ao0 = 1, ao1 = 1) {
+  /** Part of a wall with windows drawn by the shader; (ou, ov) is the lower left corner of cell 0, 0; ku and kv stretch the pattern. */
+  window(F: Frame, s: WinSpec, u0: number, u1: number, v0: number, v1: number, w: number, ou: number, ov: number, ao0 = 1, ao1 = 1, ku = 1, kv = 1) {
     if (u1 - u0 < 1e-3 || v1 - v0 < 1e-3) return;
     const B = this.glass, nx = F.nx, nz = F.nz;
     B.room(4, 6);
     const a = B.n, x0 = F.x(u0, w), z0 = F.z(u0, w), x1 = F.x(u1, w), z1 = F.z(u1, w);
-    this.put(B, x0, v0, z0, nx, 0, nz, u0 - ou, v0 - ov, ao0);
-    this.put(B, x0, v1, z0, nx, 0, nz, u0 - ou, v1 - ov, ao1);
-    this.put(B, x1, v1, z1, nx, 0, nz, u1 - ou, v1 - ov, ao1);
-    this.put(B, x1, v0, z1, nx, 0, nz, u1 - ou, v0 - ov, ao0);
+    this.put(B, x0, v0, z0, nx, 0, nz, (u0 - ou) * ku, (v0 - ov) * kv, ao0);
+    this.put(B, x0, v1, z0, nx, 0, nz, (u0 - ou) * ku, (v1 - ov) * kv, ao1);
+    this.put(B, x1, v1, z1, nx, 0, nz, (u1 - ou) * ku, (v1 - ov) * kv, ao1);
+    this.put(B, x1, v0, z1, nx, 0, nz, (u1 - ou) * ku, (v0 - ov) * kv, ao0);
     for (let k = 0; k < 4; k++) {
       const i = (a + k) * 4;
       B.dat[i + 1] = s.seed; B.dat[i + 3] = s.kind;

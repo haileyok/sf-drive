@@ -2,6 +2,7 @@
 
 Layers 0..75: rooms times lights, in the order of `ROOM_LAYERS` in src/buildings/layers.ts. value = (radiance / 4)^(1/2.2); a group of lamps
 is scaled to a mean of 0.3, daylight to ten times the radiance behind a window of radiance 1. Layers 76..79: sill.py, colour^(1/2.2) and alpha.
+Layers 80..95: eight more shops.
 
   python blender/facades/pack_rooms.py <indir> [outdir]
 """
@@ -21,7 +22,12 @@ def small(a):
     return np.stack([np.asarray(Image.fromarray(a[..., c]).resize((512, 512), Image.LANCZOS)) for c in range(a.shape[-1])], -1)
 
 
-for i, (r, g) in enumerate(order):
+# the sills keep their place, the shops that came later stand behind them
+order += [None] * 4 + [(r, g) for r in range(20, 28) for g in ("day", "ceil")]
+for i, o in enumerate(order):
+    if not o:
+        continue
+    r, g = o
     a = np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}.npy")), 0)  # first row = floor, like v = 0
     if np.median(a) < 1e-5:  # a kitchen has no such lamp
         a = np.maximum(small(np.load(f"{src}/room_{r:02d}_ceil.npy")), 0)
@@ -39,5 +45,5 @@ for n in range(4):
         q = sum(wt); c = np.where(hole[..., None] & (q > 0), sum(nb) / np.maximum(q, 1), c); al = np.where(hole[..., None] & (q > 0), 0.051, al)
     al = np.clip(small(a[..., 3:]), 0, 1)
     im = np.dstack([np.clip(c, 0, 1) ** (1 / 2.2), al])
-    Image.fromarray((np.clip(im, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(f"{out}/w_{len(order) + n}.webp", quality=88, method=6, exact=True)
-print(len(order) + 4, "layers")
+    Image.fromarray((np.clip(im, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(f"{out}/w_{order.index(None) + n}.webp", quality=88, method=6, exact=True)
+print(len(order), "layers")

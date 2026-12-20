@@ -1,4 +1,4 @@
-import { HOME_ROOMS, SASH, SASH_COLORS, SASH_TABLE, SILL_LAYER, USE } from "./layers";
+import { HOME_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, USE } from "./layers";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map((c) => `vec3(${c.map((v) => f((v / 255) ** 2.2)).join(",")})`).join(",")})`;
@@ -60,8 +60,12 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     float busy = t < 18.0 ? 0.92 : t < 23.0 ? mix(0.78, 0.14, (t - 18.0) / 5.0) : t < 30.0 ? 0.08 : t < 32.5 ? mix(0.1, 0.85, (t - 30.0) / 2.5) : 0.92;
     c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * 0.30 * exp2(-1.6 * h.z) * scale;
   } else if (use == ${USE.shop}) {
-    float close = 19.5 + 3.5 * H.x, open = (t < close || t > 32.0 + H.y) ? 1.0 : 0.05 * step(0.4, H.z);
-    c1 = mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.91, 0.78), H.w) * open * 0.30 * exp2(-1.2 * h.z) * fClock.z * mix(0.3, 1.0, fClock.y);
+    // bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine; then a light at the back in some
+    int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
+    float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : 0.05 * step(0.4, H.z);
+    if (k == 10) open = 0.02 * step(0.7, H.z);
+    c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.70, 0.42), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
+      * open * (dim ? 0.10 : cool ? 0.30 : 0.22) * exp2(-1.0 * h.z) * fClock.z * mix(0.3, 1.0, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
   else if (use == ${USE.service}) c1 = warm * step(17.5, t) * step(t, 23.0 + 1.5 * h.y) * step(h.x, 0.13) * 0.14 * exp2(-3.0 * h.z) * scale;
   else c1 = vec3(1.0, 0.74, 0.48) * step(17.0, t) * step(t, 31.0 + h.x) * step(H.z, 0.9) * 0.16 * exp2(-1.8 * H.w) * scale;
@@ -160,13 +164,13 @@ void covering(int type, vec2 q, vec2 op, vec4 r, vec2 s, vec3 L, float px, out f
 // ------------------------------------------------------------------------------------------------ what the glass mirrors
 
 /** Front of a house across the street, x along it and y above the pavement. */
-vec3 houseAcross(float x, float y, float top, float side, float soft, vec3 amb, float sun) {
+vec3 houseAcross(float x, float y, float top, float side, float soft, vec3 amb, float sun, vec3 lamp) {
   float lot = floor(x / 7.6), hl = fh2(vec2(lot, side)), h1 = fh1(hl * 7.3), h2 = fh1(hl * 3.1);
   vec3 base = (h1 < 0.4 ? vec3(0.5, 0.45, 0.36) : h1 < 0.6 ? vec3(0.36, 0.4, 0.42) : h1 < 0.75 ? vec3(0.45, 0.33, 0.27) : h1 < 0.88 ? vec3(0.3, 0.35, 0.3) : vec3(0.55, 0.54, 0.5)) * (0.55 + 0.6 * h2);
   float pw = 7.6 / (2.0 + floor(h2 * 1.99)), gx = fract(x / pw) - 0.5, gy = fract((y - 0.6) / 3.25), sx = soft / pw, sy = soft / 3.25;
   float up = step(3.0, y) * step(y, top - 1.0), win = faa(gx, -0.2, 0.2, sx) * faa(gy, 0.3, 0.82, sy) * up, frame = faa(gx, -0.26, 0.26, sx) * faa(gy, 0.25, 0.88, sy) * up;
   float ground = faa(gx, -0.36, 0.36, sx) * faa(y, 0.2, 2.5, soft) * step(0.4, fh2(vec2(floor(x / pw), 3.0))), cornice = faa(y, top - 0.75, top - 0.1, soft);
-  vec3 paint = mix(base, vec3(0.6, 0.58, 0.53), max(frame, cornice) * 0.75), wall = paint * (amb * 0.55 + fSunCol.rgb * sun) * (1.0 - 0.86 * win) * (1.0 - 0.7 * ground) + win * amb * 0.06;
+  vec3 paint = mix(base, vec3(0.6, 0.58, 0.53), max(frame, cornice) * 0.75), wall = paint * (amb * 0.55 + fSunCol.rgb * sun + lamp) * (1.0 - 0.86 * win) * (1.0 - 0.7 * ground) + win * amb * 0.06;
   float t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x, lit = win * step(fh2(vec2(floor(x / pw) + side, floor((y - 0.6) / 3.25))), t < 22.0 ? 0.42 : t < 24.0 ? 0.25 : 0.06) * fClock.y;
   return wall + vec3(1.0, 0.62, 0.32) * lit * 0.05 * fClock.z * (0.3 + 1.4 * fh1(hl + floor(gx + x)));
 }
@@ -197,6 +201,7 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
   }
   if (floor_) {
     vec3 g = vec3(0.10, 0.10, 0.098) * (amb * 0.8 + fSunCol.rgb * max(fSunDir.y, 0.0) * 0.5);
+    if (fClock.y > 0.02) g += vec3(0.10, 0.10, 0.098) * lampLight(vec3(P.x + d.x * t, s.a, P.z + d.y * t), vec3(0.0, 1.0, 0.0));
     return vec4(col + left * g, 0.0);
   }
   float house = 1.0 - smoothstep(-px, px, best);
@@ -206,7 +211,7 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     for (int i = 0; i < 4; i++) { float c = (a + b) * 0.5; vec4 v = textureLod(fSky, cityUv(P.xz + d * c), 0.0); if (P.y + m * c < v.r - 0.01 && v.r > v.a + 2.0) { b = c; w = v; } else a = c; }
     vec2 p = P.xz + d * b; float y = P.y + m * b, own = textureLod(fSky, cityUv(P.xz - N.xz * 3.0), 0.0).r, el = fSunDir.y / max(length(fSunDir.xz), 0.05);
     float sun = max(dot(-N, fSunDir.xyz), 0.0) * smoothstep(-1.5, 1.5, y - own + b * off * max(el, 0.0));
-    col += left * house * houseAcross(dot(p, T), y - w.a, max(w.r, y) - w.a, floor(dot(p, N.xz) / 30.0), 0.03 + b * (0.004 + dist * 0.00005), amb, sun);
+    col += left * house * houseAcross(dot(p, T), y - w.a, max(w.r, y) - w.a, floor(dot(p, N.xz) / 30.0), 0.03 + b * (0.004 + dist * 0.00005), amb, sun, fClock.y > 0.02 ? lampLight(vec3(p.x, y, p.y), -N) : vec3(0.0));
     left *= 1.0 - house;
   }
   return vec4(col, left);
@@ -219,6 +224,9 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
   bool arch = (kb & 16) != 0, sparse = (kb & 32) != 0, bare = (kb & 64) != 0;
   vec2 cell = vFwin.xy * vec2(0.05, 0.025), op = vFwin.zw * 0.025;
   float sill = vFwin2.x * 0.025, cas = vFwin2.y * 0.005, rev = vFwin2.z * 0.005, sd = vFid.y;
+  // shop panes tell where they stand in the one room behind them instead (inShop, parts.ts)
+  float shopAt = 0.0, shopW = 0.0, ps = 0.0;
+  if (use == ${USE.shop}) { shopAt = (vFwin2.y - 128.0) * 0.1; shopW = vFwin2.z * 0.1; cas = 0.0; rev = 0.0; ps = vFwin2.y * 0.71; }
   vec2 fw = max(fwidth(vFuv), vec2(1e-4)) * 1.1;
   vec2 id = floor(vFuv / cell), p = vFuv - id * cell, o = vec2((cell.x - op.x) * 0.5, sill), q = p - o;
   // three keys: the window, the room it belongs to (windows of a bay share one) and the household on this floor
@@ -277,23 +285,27 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       vec3 sash = curtain ? trimC : F_SASH[int(vFtrim.a)] * 0.8;
       // ---- glass: each sash hangs a little differently, old panes are drawn glass with long waves, new ones bulge
       float old = (k >= 1 && k <= 3) || k == 6 || k == 12 ? 1.0 : 0.3, half1 = top ? 1.0 : 0.0, nearK = 1.0 - smoothstep(40.0, 160.0, dist);
-      vec2 tl = (vec2(fh3(vec3(id * 3.0 + half1, sd + 5.0) + vFhome.x * 41.0), fh3(vec3(id * 3.0 + half1 + 9.0, sd + 8.0) + vFhome.x * 23.0)) - 0.5) * vec2(0.020, 0.026) * (0.4 + 0.6 * old);
+      vec2 tl = (vec2(fh3(vec3(id * 3.0 + half1, sd + ps + 5.0) + vFhome.x * 41.0), fh3(vec3(id * 3.0 + half1 + 9.0, sd + ps + 8.0) + vFhome.x * 23.0)) - 0.5) * vec2(0.020, 0.026) * (0.4 + 0.6 * old);
       tl += (vec2(fh3(vec3(id * 3.0 + pid2, sd + 5.0)), fh3(vec3(id * 3.0 + pid2 + 9.0, sd + 8.0))) - 0.5) * 0.008;
       if (old > 0.5) tl += ((texture(fNoise, q3 * vec2(0.31, 0.07) + h.xy * 7.0).rg - 0.5) * vec2(0.014, 0.006) + (texture(fNoise, q3 * vec2(1.3, 0.3) + h.zw * 5.0).rg - 0.5) * vec2(0.0032, 0.0014)) * nearK * (h.w < 0.2 ? 2.2 : 0.55 + h.w);
       else tl += (q3 / op - 0.5) * 0.010 * nearK;
+      // one in nine stands ajar or was hung badly and mirrors another part of the sky; insect screens dull the lower half of some
+      if (h.z < 0.11 && !curtain) tl += (vec2(h.y, h.w) - 0.5) * vec2(0.10, 0.16);
+      float screen = use == ${USE.home} && fract(h.y * 5.71) < 0.2 ? 1.0 - smoothstep(-fw.y, fw.y, q1.y - (h.x < 0.7 && Bk.x > 0.05 ? Bk.x : 1.0) * op.y) : 0.0;
       vec3 gn = normalize(N + T * tl.x + B * tl.y);
       // ---- room
       bool home = use == ${USE.home}, off = use == ${USE.office}, big = use == ${USE.shop} || use == ${USE.lobby};
-      float RW = max(cell.x, big ? 4.8 : off ? 3.2 : 3.1), RH = big ? max(sill + op.y + 0.35, 3.0) : max(sill + op.y + 0.25, 2.6), RD = big ? 6.0 : off ? 6.5 : 4.2;
-      vec2 pr = vec2(p.x - cell.x * 0.5 + (hr.y - 0.5) * max(0.0, RW - op.x) * 0.7, p.y) + s * (rev + 0.03);
+      float RW = shopW > 0.0 ? max(shopW, 3.0) : max(cell.x, big ? 4.8 : off ? 3.2 : 3.1), RH = big ? max(sill + op.y + 0.35, 3.0) : max(sill + op.y + 0.25, 2.6), RD = big ? 6.0 : off ? 6.5 : 4.2;
+      vec2 pr = vec2(p.x - cell.x * 0.5 + (shopW > 0.0 ? shopAt : (hr.y - 0.5) * max(0.0, RW - op.x) * 0.7), p.y) + s * (rev + 0.03);
       vec2 tz = vec2(((s.x > 0.0 ? RW : -RW) * 0.5 - pr.x) / (abs(s.x) < 1e-3 ? 1e-3 : s.x), ((s.y > 0.0 ? RH : 0.0) - pr.y) / (abs(s.y) < 1e-3 ? (s.y < 0.0 ? -1e-3 : 1e-3) : s.y));
       float z = clamp(min(min(abs(tz.x), abs(tz.y)), RD), 0.0, RD), d = z / RD;
       vec2 hit = pr + s * z; float flip = hr.z > 0.5 ? 1.0 : -1.0;
       vec2 ruv = clamp(vec2(hit.x / (RW * 0.5) * flip, hit.y / RH * 2.0 - 1.0) / (1.0 + d) * 0.5 + 0.5, 0.004, 0.996);
       vec2 buv = clamp(vec2(pr.x / (RW * 0.5) * flip, pr.y / RH * 2.0 - 1.0) / 1.45 * 0.5 + 0.5, 0.02, 0.98);
-      float room = home ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, rest = off ? floor(hr.x * 3.99) : use == ${USE.shop} ? 4.0 + floor(fh1(sd * 0.37 + id.y) * 2.99) : 7.0;
+      float room = home ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, rest = off ? floor(hr.x * 3.99) : 7.0;
       if (use == ${USE.service}) room = 10.0;
-      float base = home || use == ${USE.service} ? room * 5.0 : ${f(HOME_ROOMS * 5)} + rest * 2.0;
+      if (use == ${USE.shop}) room = min(floor(sd / 23.0), ${f(SHOP_KINDS - 1)});
+      float base = home || use == ${USE.service} ? room * 5.0 : use == ${USE.shop} ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0));
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
       vec3 wall_ = mix(vec3(1.0), vec3(0.78 + 0.34 * h.w, 0.96, 1.16 - 0.34 * h.w), 0.6);   // the paint of this room
@@ -305,12 +317,15 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         if (h.x < 0.55) hc = vec4(h.x / 0.55, fract(hf.xy * 5.3), h.w);
         type = w < 0.13 ? 0 : w < 0.33 ? 1 : w < 0.39 ? 2 : w < 0.54 ? 3 : w < 0.73 ? 4 : w < 0.86 ? 5 : w < 0.93 ? 6 : w < 0.985 ? 7 : 8;
       } else if (off) { if (hr.y < 0.6) { type = 4; hc.y = 0.9; hc.x = 0.42 + 0.58 * h.x; hc.w = 0.5; } }
+      else if (use == ${USE.shop} && room == 10.0 && h.x < 0.6) { type = 8; hc = vec4(h.y, 0.2, h.zw); }
       float ca, ctr, csun; vec3 cc; covering(type, qc, op, hc, s, L, px, ca, cc, ctr, csun);
       if (use == ${USE.church}) { ca = 0.96; vec2 gq = floor(qc * vec2(9.0, 7.0)); cc = 0.35 * mix(vec3(0.75, 0.2, 0.12), mix(vec3(0.1, 0.25, 0.75), vec3(0.8, 0.62, 0.15), fh2(gq + 3.0)), fh2(gq)); ctr = 0.5; csun = 1.0; }
       // ---- the light in the room: day, a patch of sun, lamps
       vec3 in_ = vec3(0.0), blur = vec3(0.0), out_ = vec3(0.95, 1.0, 1.05) * fSunDir.w * 0.62, sunIn = vec3(0.0);
       float sunny = max(L.z, 0.0);
-      if (fClock.y < 0.995) {
+      // after dark the street's lamps shine in
+      if (fClock.y > 0.02 && dist < 140.0) out_ += lampLight(P, N) * 0.55;
+      if (fClock.y < 0.995 || dist < 140.0) {
         float dl = ca > 0.98 ? max(lod, 4.0) : lod; vec3 rd = flin(textureLod(fRooms, vec3(ruv, base), dl).rgb) * 0.4 * wall_;
         in_ += rd * (use == ${USE.service} ? 0.5 : 1.0) * (out_ + fSunCol.rgb * sunny * 0.10);
         if (sunny > 0.03 && ca < 0.98) {
@@ -334,6 +349,12 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       if (home && dist < 90.0 && fract(h.y * 11.3) < 0.42 && type != 6) {
         vec2 qo = q3 + s * 0.05; float two = op.x > 1.3 ? 2.0 : 1.0, sl = min(floor(qo.x / op.x * two), two - 1.0), kind = floor(fract(h.z * 17.7 + sl * 0.37) * 35.99), hang = kind >= 33.0 ? 1.0 : 0.0;
         float room_ = max(op.x / two - 0.36, 0.0), xc = (sl + 0.5) * op.x / two + (fract(h.w * 9.1 + sl * 0.61) - 0.5) * room_, y0 = hang > 0.5 ? op.y - 0.5 : (bare ? 0.07 : Bk.y) - 0.02;
+        // the board they stand on, seen from above, and the shadow at their foot
+        float ys = y0 + 0.02, dh = (q3.y - ys) / max(-s.y, 1e-3);
+        if (hang < 0.5 && s.y < 0.0 && dh > 0.0 && dh < 0.13) {
+          vec2 e5 = vec2(q3.x + s.x * dh - xc, dh - 0.05) / vec2(0.085, 0.055); float sh = 1.0 - 0.62 * exp(-dot(e5, e5)), k5 = 1.0 - smoothstep(0.115, 0.13, dh);
+          ga = mix(ga, vec3(0.42, 0.41, 0.38) * sh, k5); in_ = mix(in_, vec3(0.42, 0.41, 0.38) * sh * (blur * 0.35 + out_ * 0.10), k5); ca = max(ca, k5);
+        }
         vec2 u = vec2((qo.x - xc) * (fract(h.w * 23.0) < 0.5 ? 2.0 : -2.0) + 0.5, (qo.y - y0) * 2.0);
         if (u.x > 0.01 && u.x < 0.99 && u.y > 0.01 && u.y < 0.99) {
           float ci = mod(kind, 9.0); vec2 at = (vec2(mod(ci, 3.0), floor(ci / 3.0)) + u) / 3.0;
@@ -347,7 +368,8 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       float dirt = fnoise(q3 * vec2(1.3, 0.35) + h.zw * 3.0), corner = exp(-min(e2.x, e2.y) * 26.0) * step(0.0, min(e2.x, e2.y)); if (bare) corner = exp(-min(min(q3.x, op.x - q3.x) - 0.05, q3.y - 0.07) * 24.0);
       vec3 film = vec3(0.012, 0.0115, 0.010) * (0.35 + 1.4 * dirt * dirt + 1.6 * clamp(corner, 0.0, 1.0)); 
       wc = ga * shy * shx + film; wr = 0.03 + 0.03 * dirt; wg = 1.0; wn = gn; we = in_ * 0.84; wao = 1.0;
-      wf = off || curtain ? 2.0 + 4.5 * step(0.45, fh1(sd * 0.71)) * fh1(sd * 1.37) : 2.9;
+      wf = off || curtain ? 2.0 + 4.5 * step(0.45, fh1(sd * 0.71)) * fh1(sd * 1.37) : old > 0.5 ? 2.1 : 3.0;   // one pane, or two
+      wc = mix(wc, vec3(0.05, 0.052, 0.055), 0.4 * screen); we *= 1.0 - 0.45 * screen; sunIn *= 1.0 - 0.45 * screen; wg *= 1.0 - 0.6 * screen;
       if (curtain) { vec3 gt = mix(vec3(0.62, 0.8, 0.86), vec3(0.8, 0.84, 0.8), fh1(sd * 2.17)); we *= gt * 0.8; wc *= gt; sunIn *= gt * 0.7; }
       // direct sun on what hangs there: past the reveal and between the bars
       if (L.z > 0.02 && ca > 0.02) { vec2 a = qc + ls * (rev + 0.085), e4, i4; ws *= bcov(a.x, 0.0, op.x, 0.012) * bcov(a.y, 0.0, op.y, 0.012) * (0.12 + 0.88 * panes(a, op, A, Bk, a.y > Bk.x * op.y, vec2(0.012), e4, i4)); }

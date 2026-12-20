@@ -4,7 +4,7 @@
  * w is always the distance from the wall plane towards the street, u along the wall, v up.
  */
 import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE } from "./layers";
-import { AWNINGS, FRAMES, type Look, type Op, SIGNS, type Shop, q, world } from "./parts";
+import { AWNINGS, FRAMES, inShop, type Look, type Op, SIGNS, type Shop, q, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
 
@@ -616,16 +616,16 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
   const dw = 1.05, dc = w > 3.2 ? o.u0 + w * (r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78) : -1, sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
-  const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, key: number, ou: number, cw: number) => {
+  const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
-    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), casing: 0, reveal: 0, seed: Math.floor(r(40 + key) * 255), trim: frame, sash: sash_ };
+    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inShop(o, r, at), trim: frame, sash: sash_ };
     s.window(G, sp, a, b, v0, v1, d, ou - sp.cw / 2, floor, 0.95, 0.75);
   };
-  const glass = (a: number, b: number, key: number) => {
+  const glass = (a: number, b: number) => {
     const n = Math.max(1, Math.round((b - a) / 2.4)), pw = (b - a) / n, g = -rev + 0.02, f = 0.05, tv = light ? head - light : head;
     for (let i = 0; i < n; i++) {
       const p = a + i * pw, e = p + pw;
-      pane(F, p, e, floor + bh, head, g, key, (p + e) / 2, pw);
+      pane(F, p, e, floor + bh, head, g, (p + e) / 2, pw);
       s.use(fm);
       s.bevel(F, p, p + (i ? f / 2 : f), floor + bh, head, g, g + 0.055, 0.005, SIDES, 0.92);
       s.bevel(F, e - (i < n - 1 ? f / 2 : f), e, floor + bh, head, g, g + 0.055, 0.005, SIDES, 0.92);
@@ -657,11 +657,11 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (dc > 0) {
     const a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12, sp = 0.32, v = floor + 0.01, back = -rev - D;
     const la = Math.max(o.u0 + 0.5, a - sp), lb = Math.min(o.u1 - 0.5, b + sp);
-    glass(o.u0, la, 1);
-    glass(lb, o.u1, 2);
+    glass(o.u0, la);
+    glass(lb, o.u1);
     // splayed sides: glass over the same riser
     for (const [G, ou] of [[F.sub(la, -rev + 0.02, a, back), la], [F.sub(b, back, lb, -rev + 0.02), lb]] as const) {
-      pane(G, 0, G.len, floor + bh, head, 0, ou === la ? 1 : 2, G.len / 2, G.len);
+      pane(G, 0, G.len, floor + bh, head, 0, G.len / 2, G.len, ou === la ? (la + a) / 2 : (lb + b) / 2);
       s.use(bulk); s.front(G, 0, G.len, floor, floor + bh, 0.01, 0.6, 0.8);
       s.use(fm); s.bevel(G, 0, G.len, floor + bh - 0.045, floor + bh + 0.02, 0, 0.04, 0.006, F_FRONT | F_TOP | F_BOTTOM, 0.85);
       s.bevel(G, 0, 0.05, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, G.len - 0.05, G.len, floor + bh, head, 0, 0.04, 0.005, SIDES, 0.85); s.bevel(G, 0, G.len, head - 0.05, head, 0, 0.04, 0.005, F_FRONT | F_BOTTOM, 0.7);
@@ -670,11 +670,11 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     const u0 = dc - dw / 2, u1 = dc + dw / 2, dh = 2.15, g = back + 0.03, st = alu ? 0.055 : 0.1;
     s.use(fm);
     s.front(F, a, b, v, head, back, 0.55, 0.45);
-    pane(F, u0 + st, u1 - st, v + (alu ? 0.12 : 0.28), v + dh - st, g, 3, dc, dw);
+    pane(F, u0 + st, u1 - st, v + (alu ? 0.12 : 0.28), v + dh - st, g, dc, dw);
     s.use(fm);
     s.bevel(F, u0, u0 + st, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8); s.bevel(F, u1 - st, u1, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8);
     s.bevel(F, u0 + st, u1 - st, v, v + (alu ? 0.12 : 0.28), back, g + 0.03, 0.005, F_FRONT | F_TOP, 0.75); s.bevel(F, u0 + st, u1 - st, v + dh - st, v + dh, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.75);
-    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, 3, dc, dw); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); }
+    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); }
     s.use(r(11) < 0.5 ? STEEL : BRASS);
     const hx = r(12) < 0.5 ? u0 + st + 0.06 : u1 - st - 0.06;
     s.shaft(F.x(hx, g + 0.075), F.z(hx, g + 0.075), 0.012, 0.012, v + 0.8, v + 1.25, 10, true);
@@ -683,7 +683,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.cap(world(F, [la, -rev, a, back, b, back, lb, -rev]), [0, 1, 2, 0, 2, 3], head, false, 0.4);
     s.use({ layer: L.granite, r: 150, g: 146, b: 140, wear: 0.5 });
     s.cap(world(F, [o.u0, 0, la, -rev, a, back, b, back, lb, -rev, o.u1, 0]), [0, 1, 5, 1, 4, 5, 1, 2, 4, 2, 3, 4], v, true, 0.75);
-  } else glass(o.u0, o.u1, 1);
+  } else glass(o.u0, o.u1);
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
     s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });

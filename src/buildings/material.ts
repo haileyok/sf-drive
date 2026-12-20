@@ -20,7 +20,7 @@ import { loadSkyline } from "./skyline";
 
 const DIR = "assets/facades/";
 
-/** Meshes that are coming or going (near.ts): the share of their pixels that is drawn. */
+/** Meshes that are coming or going (houses.ts): 0 to 1 is the share of the pixels a new one gets already, -1 to 0 the same less one for the old one. */
 export const nearFade = new WeakMap<AbstractMesh, number>();
 
 /** A texture array whose layers stream in one by one; until then they are neutral grey. */
@@ -182,7 +182,9 @@ export class FacadePlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_DEFINITIONS: `${CITY_LIGHT_GLSL}\n${FACADE_GLSL}`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
         #ifdef FAC_FADE
-        if (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= fFade) discard;
+        // another pattern in every frame: the averaging of frames makes a dissolve of it
+        float f_n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 37.0);
+        if (fFade >= 0.0 ? f_n >= fFade : f_n < 1.0 + fFade) discard;
         #endif
         facadeSurface(vPositionW, normalize(vNormalW), normalize(vEyePosition.xyz - vPositionW), distance(vEyePosition.xyz, vPositionW));`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = f_alb;",
