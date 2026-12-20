@@ -61,9 +61,10 @@ def pieces(d, g):
     _, idx = distance_transform_edt(~np.isfinite(d), return_indices=True)
     h = np.where(m, d[tuple(idx)], np.nan)
     m &= h - g > 0.12
-    # two roadways side by side, one higher than the other: they stay apart up to where they meet
+    # two roadways side by side, one higher than the other: they stay apart up to where they meet. Not where one passes under the other: there's
+    # little enough to be seen of it
     lo, hi = minimum_filter(np.where(m, h, 1e9), 3), maximum_filter(np.where(m, h, -1e9), 3)
-    step = m & (hi - lo > 1.5 * JUMP)
+    step = m & (hi - lo > 1.5 * JUMP) & (hi - lo < 2.5)
     sl, ns = label(step, np.ones((3, 3)))
     step &= (np.bincount(sl.ravel()) >= 10)[sl]
     m &= ~step

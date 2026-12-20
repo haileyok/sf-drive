@@ -12,6 +12,7 @@ mkdir -p "$D"
 # without what only the workshop needs: staging folders, lock files and the item packs from before they were split
 OLD=$(cd "$REPO/public/assets/items/lib" && ls | grep -vE '\.l[012]\.sfm$' | sed 's#^#--exclude=/assets/items/lib/#')
 rsync -aL --exclude='/assets/_*' --exclude='.*' $OLD "$REPO/public/data" "$REPO/public/assets" "$D/"
+taskset -c 0-11,24-35 nice -n 19 "$HOME/scratch-ref/sf-drive/venv/bin/python" "$REPO/tools/squeeze.py" "$D/data"      # smaller copies of the largest files
 [ -f "$D/index.html" ] && [ -d "$D/data/ground" ]
 [ -n "$STAY" ] && { echo "$D (not switched over: STAY is set)"; exit; }
 ln -sfn "$D" "$P/next" && mv -Tf "$P/next" "$P/current"

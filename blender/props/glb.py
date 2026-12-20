@@ -59,7 +59,7 @@ def write(path, nodes):
             flat = t.min(initial=0) >= 0 and t.max(initial=1) <= 1
             t = np.round(t * 65535).astype(np.uint16) if flat else (np.round(t * 32768) / 32768 + 0).astype(np.float32)
             k = np.full((len(v), 4), 255, np.uint8)
-            k[:, :3] = np.round(np.clip(c, 0, 1) * 255)
+            k[:, :np.shape(c)[1]] = np.round(np.clip(c, 0, 1) * 255)  # three columns, or four with the opacity
             (q, m, t, k), f = weld([q, m, t, k], np.asarray(f))
             if not len(f):
                 continue

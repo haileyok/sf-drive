@@ -111,6 +111,8 @@ class View {
   private mz = 0;
   /** metres per second the eye moves; whoever races past needs no doorbells */
   speed = 0;
+  /** the scene is drawn with this much of the finished picture's width and height (post.ts makes the rest from earlier frames) */
+  share = 1;
   /** ?all: everything counts as seen, for comparing pictures */
   off = false;
 

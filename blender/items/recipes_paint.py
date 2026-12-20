@@ -25,7 +25,7 @@ def paint(name, looks, mount, rough, dirt, places, var=.1, fade=0.0):
             C = C * (1 - f) + (C.mean(1, keepdims=True) * .6 + C * .4 + .05) * f
         soil = np.clip(dirt * (.35 + .9 * vnoise(P + 9, .5, sd, 3)) + .5 * dirt * np.exp(-(X[:, 1] - X[:, 1].min()) / .25), 0, .6)
         a = np.column_stack([np.rint(np.clip(enc(C), 0, 1) * 255), np.full(len(X), 255)]).astype(np.uint8)
-        s = np.column_stack([np.full(len(X), LAYER["terracotta"]), np.zeros(len(X)), np.full(len(X), round(rough * 255)), np.rint(128 + soil * 127)]).astype(np.uint8)
+        s = np.column_stack([np.full(len(X), LAYER["plastic_grain"]), np.zeros(len(X)), np.full(len(X), round(rough * 255)), np.rint(128 + soil * 127)]).astype(np.uint8)
         pos = np.column_stack([-X[:, 0], X[:, 1], np.where(Z > 0, OFF[form][1], OFF[form][0])])
         _, first, inv = np.unique(np.column_stack([np.rint(pos * 1e4), a, s]).astype(np.int64), axis=0, return_index=True, return_inverse=True)
         t = inv.ravel().reshape(-1, 3)

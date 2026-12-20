@@ -11,6 +11,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
 import { EXPOSE, METER, METER_H, METER_W } from "./meter";
 import type { Sky } from "./sky";
+import { view as sight } from "./view";
 import { keepAlphaUnderGlass, Movers } from "./movers";
 import * as glsl from "./postShaders";
 
@@ -51,8 +52,11 @@ export class Post {
   private readonly cells: RenderTargetWrapper;
   private readonly exposed: [RenderTargetWrapper, RenderTargetWrapper];
   private rt!: { ao: RenderTargetWrapper; ao2: RenderTargetWrapper; lit: RenderTargetWrapper; hist: [RenderTargetWrapper, RenderTargetWrapper]; bloom: RenderTargetWrapper[] };
+  /** the scene as it is drawn, and the picture that is made of it */
   private w = 0;
   private h = 0;
+  private W = 0;
+  private H = 0;
   private frame = 0;
   private flip = 0;
   private history = false;
@@ -87,7 +91,7 @@ export class Post {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [], ["sceneMap", "aoMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
@@ -112,14 +116,22 @@ export class Post {
     return Object.values(this.fx).every((f) => f.effect.isReady()) && this.frame > 24;
   }
 
+  /** How much of the picture's width and height the scene is drawn with; the averaging of frames makes up for the rest. */
+  set share(s: number) {
+    sight.share = s;
+    this.resize();
+  }
+
   private resize(): void {
-    const e = this.engine, w = e.getRenderWidth(true), h = e.getRenderHeight(true);
-    if (w === this.w && h === this.h) return;
-    this.w = w;
-    this.h = h;
+    const e = this.engine, W = e.getRenderWidth(true), H = e.getRenderHeight(true), w = Math.max(1, Math.round(W * sight.share)), h = Math.max(1, Math.round(H * sight.share));
+    if (w === this.w && h === this.h && W === this.W && H === this.H) return;
+    const grown = W !== this.W || H !== this.H;
+    this.w = w; this.h = h;
+    this.W = W; this.H = H;
     this.target.resize({ width: w, height: h });
     this.target.renderTarget!.createDepthStencilTexture(0, false, false, 1, Constants.TEXTUREFORMAT_DEPTH32_FLOAT);
-    if (this.rt) {
+    if (this.rt && !grown) for (const r of [this.rt.ao, this.rt.ao2, this.rt.lit]) r.dispose();
+    else if (this.rt) {
       const last = this.rt.hist[1 - this.flip];
       if (this.history && !this.carried) this.carried = last;
       for (const r of [this.rt.ao, this.rt.ao2, this.rt.lit, ...this.rt.hist, ...this.rt.bloom]) if (r !== this.carried) r.dispose();
@@ -127,8 +139,8 @@ export class Post {
     const make = (width: number, height: number, type = HALF, samplingMode = LINEAR) =>
       e.createRenderTargetTexture({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) }, { type, format: RGBA, samplingMode, generateDepthBuffer: false, generateMipMaps: false });
     this.rt = {
-      ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), lit: make(w, h), hist: [make(w, h), make(w, h)],
-      bloom: Array.from({ length: BLOOM_LEVELS }, (_, i) => make(w / 2 ** (i + 1), h / 2 ** (i + 1))),
+      ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
+      bloom: grown ? Array.from({ length: BLOOM_LEVELS }, (_, i) => make(W / 2 ** (i + 1), H / 2 ** (i + 1))) : this.rt.bloom,
     };
   }
 
@@ -136,7 +148,7 @@ export class Post {
   private jitter(): void {
     const P = this.camera.getProjectionMatrix(true);
     this.clean.copyFrom(P);
-    const i = (this.frame % 16) + 1;
+    const i = (this.frame % (this.W * this.H > this.w * this.h * 1.2 ? 32 : 16)) + 1; // a larger picture needs more different spots
     this.jx = this.on.taa ? (2 * (halton(i, 2) - 0.5)) / this.w : 0;
     this.jy = this.on.taa ? (2 * (halton(i, 3) - 0.5)) / this.h : 0;
     P.setRowFromFloats(2, this.jx, this.jy, P.m[10], P.m[11]);
@@ -200,6 +212,7 @@ export class Post {
         e.setFloat3("moved", this.eye.x - this.prevEye.x, this.eye.y - this.prevEye.y, this.eye.z - this.prevEye.z);
         e.setFloat("blend", this.history ? 0.06 : 1);
         e.setFloat("settle", this.fresh);
+        e.setFloat4("full", this.W, this.H, 1 / this.W, 1 / this.H);
       });
       this.carried?.dispose();
       this.carried = null;
@@ -248,7 +261,7 @@ export class Post {
     this.pass(fx.final, null, (e) => {
       e._bindTexture("sceneMap", picture.texture);
       e._bindTexture("bloomMap", rt.bloom[0].texture);
-      e.setFloat4("size", this.w, this.h, 1 / this.w, 1 / this.h);
+      e.setFloat4("size", picture.width, picture.height, 1 / picture.width, 1 / picture.height);
       e._bindTexture("exposureMap", now.texture);
       e.setFloat("glare", this.on.bloom ? 0.035 + 0.03 * this.env.night : 0);
       e.setFloat("seed", (this.frame % 61) * 0.618);

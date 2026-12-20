@@ -4,6 +4,7 @@ import { Vector2, Vector4 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
+import { view as sight } from "../core/view";
 
 // A wire is thinner than a pixel from a few metres away. It is drawn at least one pixel wide and made as faint as the part of the
 // pixel it really covers, so that it neither breaks into dashes nor turns into a rope.
@@ -46,7 +47,7 @@ export function createWires(scene: Scene, sky: Sky, env: Env): ShaderMaterial {
     const c = scene.activeCamera;
     if (!c) return;
     m.setVector3("eye", c.globalPosition);
-    m.setVector2("px", px.set((2 * Math.tan(c.fov / 2)) / scene.getEngine().getRenderHeight(true), 900 / (1 + 6 * env.fog)));
+    m.setVector2("px", px.set((2 * Math.tan(c.fov / 2)) / (scene.getEngine().getRenderHeight(true) * sight.share), 900 / (1 + 6 * env.fog)));
     const L = sky.lightDir;
     m.setVector4("light", light.set(L.x, L.y, L.z, L.y > 0 ? 1 : 0));
     m.setColor3("sunColor", sky.lightColor);

@@ -16,19 +16,27 @@ export function steadyPage(): void {
 const pictures = new Map<string, Promise<string>>();
 const LARGE = 4e6;
 
+async function picture(urls: string[]): Promise<Blob> {
+  let why = "";
+  for (const url of urls) {
+    const r = await fetch(url), type = r.headers.get("content-type") ?? "";
+    if (r.ok && type.startsWith("image/")) return r.blob();
+    why = `${url}: HTTP ${r.status} ${type}`;
+  }
+  throw new Error(why);
+}
+
 /**
- * A texture from a picture file. An `<img>`, which Babylon would use, is asked for once: if the answer is "too many requests", the texture never
+ * A texture from a picture file. More than one address: the first that is there (a smaller copy, squeezed.ts). An `<img>`, which Babylon would use, is asked for once: if the answer is "too many requests", the texture never
  * comes, and whatever needs it is never drawn. Not ready until the picture is there.
  */
-export function texture(url: string, scene: Scene, options: ITextureCreationOptions = {}): Texture {
-  const { onLoad, onError, ...rest } = options;
+export function texture(from: string | string[], scene: Scene, options: ITextureCreationOptions = {}): Texture {
+  const urls = typeof from === "string" ? [from] : from, url = urls[0], { onLoad, onError, ...rest } = options;
   const t = new Texture(null, scene, rest);
   t.name = url;
   let large = false;
   const local = pictures.get(url) ?? (async () => {
-    const r = await fetch(url), type = r.headers.get("content-type") ?? "";
-    if (!r.ok || !type.startsWith("image/")) throw new Error(`${url}: HTTP ${r.status} ${type}`);
-    const b = await r.blob();
+    const b = await picture(urls);
     large = b.size > LARGE;
     return URL.createObjectURL(b);
   })();

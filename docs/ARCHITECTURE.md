@@ -70,16 +70,20 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   17 cm behind it; ramps (`WORK/ground_ramps.pkl`) 1.22 m wide, 1.83 m long, flared, with a lip of 6 mm.
 - `public/data/height.bin` + `height.json`: the final surface for the game (2 m grid, uint16 quantised).
 - `public/data/surface.png`: 1 m/px, one channel, class of the ground at each point:
-  0 other/lot, 1 road, 2 sidewalk, 3 island/median, 4 park grass, 5 bare rock/dirt, 6 water, 7 path/plaza, 8 building.
+  0 other/lot, 1 road, 2 sidewalk, 3 island/median, 4 park grass, 5 bare rock/dirt, 6 water, 7 path/plaza/car park/alley, 8 building.
 - `public/data/ground/{id}.sfm`: meshes by material: `asphalt`, `sidewalk`, `sidewalk_brick` (Market Street),
   `curb`, `tactile` (dome plates of kerb ramps), `lot`, `grass`, `dirt`, `rock`, `path` (also the mesh named `ramp`), `water`,
   `structure` (retaining walls, elevated freeway decks and columns).
+  No ground inside the houses but for a rim of 0.4 m, and none at all up to 6 m behind the shops' windows (`under_houses()` in `ground_mesh.py`, from
+  `public/data/buildings` and `WORK/shops.json`: run it again when those change). Car parks, alleys and service ways are asphalt (`parking` in
+  `WORK/surfaces.pkl`), the strip in front of a shop is concrete; a lot has a lawn only where the picture from the air is green (`src/world/lawn.ts`),
+  and one without is named `yard`, so that no blades are sown there.
   Conforming to the hills, vertices no more than about 4 m apart on slopes, no cracks between tiles or
   materials, normals from the smooth surface. Ground shaders use world x/z; UVs in metres exist on `sidewalk`, `sidewalk_brick`
   (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
-  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
+  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
   concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.

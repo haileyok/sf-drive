@@ -1,5 +1,5 @@
 """Built cars -> the game: python export.py <folder of the npz files> <public/assets/props> <body> ... [--textures] [--drive]
-Every body gets parked_car.v<n>.far.glb (LOD1 and 2 of all its looks) and one parked_car.v<n>.v<look>.glb with LOD0.
+Every body gets parked_car.v<n>.far.glb (all but LOD0 of all its looks) and one parked_car.v<n>.v<look>.glb with LOD0.
 With --drive: car.v<n>.glb, the ones in the traffic (src/world/traffic): body with its driver, one wheel as a kind of its own, lamps in slots of their own."""
 import argparse, json, re, sys
 from pathlib import Path
@@ -10,6 +10,7 @@ import glb
 import tex as sheet
 from looks import DRIVE, PLAIN, VARIANT, WALK_IN
 
+LODS = (("", 0), (".l1", 1), (".m", "mid"), (".l2", 2))  # file, form: near by, from 32 m, from 45 m (3 to 4 k triangles), from 120 m (1 to 2 k)
 TEX = Path.home() / "scratch-ref/sf-drive/work/props/cars/tex"
 SLOT = {"parts": "car_parts", "head_light": "head_light", "tail_light": "tail_light"}
 MATERIALS = {
@@ -19,6 +20,8 @@ MATERIALS = {
     "car_glass_dark": dict(color="#060707", alpha=.86, roughness=.03, mirror=True),
     "lamp_clear": dict(color="#0a0c0d", alpha=.05, roughness=.03, mirror=True),
     "lamp_red": dict(color="#3a0204", alpha=.50, roughness=.03, mirror=True),
+    "lamp_tint": dict(color="#2a0102", alpha=.30, roughness=.03, mirror=True),
+    "car_panes": dict(color="#ffffff", alpha=1, roughness=.03, mirror=True),  # everything one looks through in one draw: colour and opacity come with the vertices (PANES)
     "head_light": dict(color="tex/car_parts_c.webp", roughness=.15),
     "tail_light": dict(color="tex/car_parts_c.webp", normal="tex/car_parts_n.webp", roughness=.15),
     "cab_light": dict(color="tex/car_parts_c.webp", roughness=.3, emissive="#97855f"),  # lit day and night: the box on a cab, the strips in a bus
@@ -27,6 +30,10 @@ MATERIALS = {
 }
 
 MATERIALS.update({n: MATERIALS["tail_light" if n[0] in "tb" else "head_light"] for n in ("head", "tail", "brake", "blink_l", "blink_r", "reverse")})
+
+
+lin = lambda h: [((int(h[i:i + 2], 16) / 255 + .055) / 1.055) ** 2.4 if int(h[i:i + 2], 16) > 10 else int(h[i:i + 2], 16) / 255 / 12.92 for i in (1, 3, 5)]
+PANES = {k: [*lin(MATERIALS[k]["color"]), MATERIALS[k]["alpha"]] for k in ("car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "lamp_tint")}
 
 
 def materials(parts_):
@@ -51,17 +58,21 @@ def part(npz, mid, dirt=.5):
 
 
 def fewer(p, lod, traffic=False):
-    """The far forms in as few draws as they can do with. LOD1: paint, car_parts, car_glass. LOD2: paint, car_parts, the panes as something dark and glossy.
-    Cars in the traffic keep `head` and `tail` in both, or the streets would be dark at night; a bus keeps its lit signs."""
-    if not lod:
-        return p
-    to = {"lamp_clear": (None, None), "lamp_red": ("car_parts", "redlens"), "car_glass_dark": ("car_parts", "gloss"), "cab_light": ("head" if traffic else "car_parts", None), "brake": ("tail", None)}
-    to.update({k: ("car_parts", None) for k in ("head_light", "tail_light", "reverse", "blink_l", "blink_r")})  # they share the sheet with car_parts
-    if lod == 2:
+    """As few draws as they can do with. LOD0 and 1: paint, car_parts, car_panes. From 45 m on: paint and car_parts, the panes dark and glossy.
+    Cars in the traffic keep a slot for every lamp near by, `head` and `tail` everywhere, or the streets would be dark at night; a bus keeps its lit signs."""
+    to = {k: ("car_panes", None) for k in PANES}
+    if not traffic:  # nobody switches the lamps of a parked car on, and they share the sheet with car_parts
+        to.update(head_light=("car_parts", None), tail_light=("car_parts", None))
+    if lod:
+        to.update(lamp_clear=(None, None), lamp_red=("car_parts", "redlens"), lamp_tint=("car_parts", "redlens"), car_glass_dark=("car_parts", "gloss"), cab_light=("head" if traffic else "car_parts", None), brake=("tail", None))
+        to.update({k: ("car_parts", None) for k in ("head_light", "tail_light", "reverse", "blink_l", "blink_r")})
+    if lod in ("mid", 2):
         to["car_glass"] = ("car_parts", "gloss")
     out = {}
     for slot, (v, f, n, q, c) in p.items():
-        slot, sw = to.get(slot, (slot, None))
+        was, (slot, sw) = slot, to.get(slot, (slot, None))
+        if slot == "car_panes":
+            c = np.tile(PANES[was], (len(v), 1))
         if slot:
             out.setdefault(slot, []).append((v, f, n, sheet.swatch(sw, len(v)) if sw else q, np.ones_like(c) if sw else c))
     join = lambda l: (np.concatenate([x[0] for x in l]), np.concatenate([x[1] + o for x, o in zip(l, np.cumsum([0] + [len(x[0]) for x in l]))]), *(np.concatenate([x[i] for x in l]) for i in (2, 3, 4)))
@@ -78,7 +89,7 @@ if __name__ == "__main__":
         key, s = f"car.v{DRIVE.index(b)}", a.folder / b
         info = json.loads(s.with_suffix(".json").read_text())
         mid = sum(info["axles"]) / 2
-        body = [(f"{key}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", mid, info["look"]["dirt"]), k, True)) for k in (0, 1, 2)]
+        body = [(f"{key}.l{i}", fewer(part(f"{s}{e}.npz", mid, info["look"]["dirt"]), k, True)) for i, (e, k) in enumerate(LODS)]
         wheel = [(f"{key}.wheel.l{k}", part(f"{s}.wheel{f'.l{k}' if k else ''}.npz", 0)) for k in (0, 1)]
         size, gz = glb.write(a.out / f"{key}.far.glb", body[1:] + wheel[1:])  # what the streets are filled with first
         size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1])  # fetched when one of them comes close
@@ -96,7 +107,7 @@ if __name__ == "__main__":
         far, ents = [], {}
         for i, s in enumerate(stems):
             info = json.loads(s.with_suffix(".json").read_text())
-            l = [(f"{key}.v{i}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for k in (0, 1, 2)]
+            l = [(f"{key}.v{i}.l{j}", fewer(part(f"{s}{e}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for j, (e, k) in enumerate(LODS)]
             size, gz = glb.write(a.out / f"{key}.v{i}.glb", l[:1])
             far += l[1:]
             ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") or info["body"] != b else {}))  # own: keeps its own form in the distance, where the others share one

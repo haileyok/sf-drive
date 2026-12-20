@@ -34,6 +34,12 @@ class Sport(build.Car):
         return iso(f, (-.06, .08, -.15), (.06, .21, .15), .0046, .0009, nw=.04)
 
     # ---- lamps ------------------------------------------------------------------------------------------------------
+    def finish(self, tag, fin, v, f, n):
+        k = len(self.out)
+        super().finish(tag, fin, v, f, n)
+        if fin == "cover_red":  # a smoky pane, lighter than the red ones of other cars: one looks into the bar
+            self.out[k:] = [(t, "lamp_tint" if m == build.RED else m, *r) for t, m, *r in self.out[k:]]
+
     def lens_white(self):
         return Polygon([(2.126, .795), (2.212, .795), (2.222, .823), (2.136, .823)])
 
@@ -66,13 +72,13 @@ class Sport(build.Car):
         # the bar across the back
         raw, reg = self.raw["lamp_r", "cover_red"], self.regs["lamp_r"]
         P, d = Polygon(reg["poly"]), np.array([-.28, -.96, 0])
-        self.box_in(raw, d, .030, "tailbox", "redlens", "redlens")
+        self.box_in(raw, d, .046, "tailbox", "dark", "redlens", collar=.014)
         lay = lambda *a, **k: self.layer(raw, reg["view"], *a, **k)
         lay(P.buffer(-.0015).difference(P.buffer(-.0045)), .003, d, "tailrim", "gloss", err=.003, r=0)
-        lay(LINE, .009, d, "tail", "redlens", mat=self.lamp["tail"], err=.0012, r=.0012, depth=.008, col=(1.6, 1.2, 1.2))
-        lay(BRAKE, .013, d, "tailcore", area="ridge", size=.06, err=.0012, r=0, mat=self.lamp["brake"], col=(.60, .5, .5))
-        lay(BLINK, .013, d, "tailcore", area="ridge", size=.06, err=.0012, r=0, mat=self.lamp["blink"], col=(.60, .5, .5))
-        lay(BACKUP, .013, d, "reverse", "bulb", err=.0012, r=0, mat=self.lamp["reverse"], col=(.55, .56, .57))
+        lay(LINE, .008, d, "tail", "redlens", mat=self.lamp["tail"], err=.0012, r=.0012, depth=.008, col=(1.6, 1.2, 1.2))
+        lay(BRAKE, .024, d, "tailcore", area="ridge", size=.06, err=.0012, r=0, mat=self.lamp["brake"], col=(.60, .5, .5))
+        lay(BLINK, .024, d, "tailcore", area="ridge", size=.06, err=.0012, r=0, mat=self.lamp["blink"], col=(.60, .5, .5))
+        lay(BACKUP, .020, d, "reverse", "bulb", err=.0012, r=0, mat=self.lamp["reverse"], col=(.55, .56, .57))
         lay(Polygon(box(2.232, .799, 2.9, .819, .002)), .016, d, "tailcore", area="ridge", size=.12, err=.002, r=0, col=(.42, .4, .4))
 
     def grilles(self):

@@ -44,7 +44,7 @@ def load(path, shift):
         yield m, d[f"{m}|v"] + shift, d[f"{m}|f"], d[f"{m}|n"], d[f"{m}|q"], d[f"{m}|c"]
 
 
-def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark", "lamp_clear", "lamp_red"), ss=2, sun=None):
+def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "lamp_tint"), ss=2, sun=None):
     az, el, dist, fov, tx, ty, tz = cam[:7]
     W, H = (int(cam[7]), int(cam[8])) if len(cam) > 8 else (900, 900)
     W, H = W * ss, H * ss

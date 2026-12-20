@@ -5,12 +5,13 @@
 // Forms of a tree: LOD0 (own file per look), LOD1, and from a distance that depends on the height the pictures of farTrees.ts. Round each
 // limit both forms are drawn and dissolve into one another (setBand). Palms still have a LOD2 of crossed quads (material "impostor_*"): blue
 // marks the quad (0, 1/4, 2/4, 3/4); the plugin keeps quad 0, turns it to the camera and picks one of the eight views of the atlas.
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
@@ -244,6 +245,64 @@ finalSpecularScaled *= 0.2;
     };
     return null;
   }
+}
+
+/** Triangles of the light shadow form: leaf cards (at most) and wood. */
+export const SHADE = { leaves: 1400, wood: 420 };
+/**
+ * The form of a tree that only throws its shadow: made from the one mesh of LOD1, one draw per look and shadow map. Of the leaf cards every k-th stays, larger by
+ * the root of k and as much further in, so the shaded ground keeps its size; of the wood what is thick stays, a little thinner than it is, or trunks would lie
+ * in their own shade. Position and uv only. It has to be kept out of the picture. Null for kinds whose LOD1 has more than one material.
+ */
+export function treeShadow(lod1: Mesh[]): Mesh | null {
+  const src = lod1[0], from = src && VertexData.ExtractFromMesh(src);
+  if (lod1.length !== 1 || !from?.positions || !from.uvs || !from.normals || !from.colors || !from.indices) return null;
+  const P = from.positions, N = from.normals, U = from.uvs, C = from.colors, I = from.indices, n = P.length / 3;
+  // what hangs together: a card, or a limb
+  const up = new Uint32Array(n).map((_, i) => i);
+  const root = (i: number) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (let t = 0; t < I.length; t += 3) { const a = root(I[t]); up[root(I[t + 1])] = a; up[root(I[t + 2])] = a; }
+  const parts = new Map<number, { v: number[]; t: number[]; area: number }>();
+  for (let t = 0; t < I.length; t += 3) {
+    const r = root(I[t]), q = parts.get(r) ?? parts.set(r, { v: [], t: [], area: 0 }).get(r)!, [a, b, c] = [I[t] * 3, I[t + 1] * 3, I[t + 2] * 3];
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    q.t.push(t); q.area += 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  for (let i = 0; i < n; i++) parts.get(root(i))?.v.push(i);
+  const all = [...parts.values()], cards = all.filter((q) => C[q.v[0] * 4 + 1] >= 0.02), wood = all.filter((q) => C[q.v[0] * 4 + 1] < 0.02).sort((a, b) => b.area - a.area);
+  const total = cards.reduce((s, q) => s + q.t.length, 0), k = cards.every((q) => q.v.length <= 4) ? Math.max(1, Math.round(total / SHADE.leaves)) : 1; // the fronds of a palm are no cards
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const put = (q: { v: number[]; t: number[] }, place: (i: number) => [number, number, number]) => {
+    const at = new Map(q.v.map((i, j) => [i, pos.length / 3 + j]));
+    for (const i of q.v) { pos.push(...place(i)); uv.push(U[i * 2], U[i * 2 + 1]); }
+    for (const t of q.t) idx.push(at.get(I[t])!, at.get(I[t + 1])!, at.get(I[t + 2])!);
+  };
+  let thick = 0;
+  for (const q of wood) {
+    if (thick && thick + q.t.length > SHADE.wood) continue;
+    thick += q.t.length;
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (const i of q.v) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], P[i * 3 + a]); hi[a] = Math.max(hi[a], P[i * 3 + a]); }
+    const r = q.area / (6.28 * Math.max(0.1, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))), thin = Math.min(0.045, 0.18 * r);
+    put(q, (i) => [P[i * 3] - N[i * 3] * thin, P[i * 3 + 1] - N[i * 3 + 1] * thin, P[i * 3 + 2] - N[i * 3 + 2] * thin]);
+  }
+  const mid = (v: number[]) => [0, 1, 2].map((a) => v.reduce((s, i) => s + P[i * 3 + a], 0) / v.length);
+  const kept = cards.filter((_, i) => i % k === (k >> 1)), centres = kept.map((q) => mid(q.v)), heart = [0, 1, 2].map((a) => centres.reduce((s, c) => s + c[a], 0) / Math.max(1, centres.length));
+  const big = Math.sqrt(cards.length / Math.max(1, kept.length));
+  kept.forEach((q, j) => {
+    const c = centres[j], d = [c[0] - heart[0], c[1] - heart[1], c[2] - heart[2]], far = Math.max(0.3, Math.hypot(...d));
+    let half = 0; for (const i of q.v) half = Math.max(half, Math.hypot(P[i * 3] - c[0], P[i * 3 + 1] - c[1], P[i * 3 + 2] - c[2]));
+    const pull = Math.min(0.4, (half * 0.7 * (big - 1)) / far); // by as much as the card has grown
+    put(q, (i) => [0, 1, 2].map((a) => c[a] - d[a] * pull + (P[i * 3 + a] - c[a]) * big) as [number, number, number]);
+  });
+  const out = new Mesh(`${src.name} shade`, src.getScene()), v = new VertexData();
+  v.positions = pos; v.uvs = uv; v.indices = idx;
+  v.applyToMesh(out, false);
+  out.material = src.material; // the shadow maps take only its leaves' outline
+  out.isPickable = false;
+  out.doNotSyncBoundingInfo = true;
+  out.setEnabled(false);
+  return out;
 }
 
 /** call once per mesh that comes out of loadProps() for a tree_* or palm_* kind; `light` = `translucency` of its material in the manifest, `tone` = its

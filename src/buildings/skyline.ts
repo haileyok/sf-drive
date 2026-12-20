@@ -1,3 +1,4 @@
+import { heightData } from "../core/squeezed";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
@@ -19,7 +20,7 @@ export async function loadSkyline(scene: Scene): Promise<RawTexture | null> {
   c.drawImage(bmp, 0, 0);
   bmp.close();
   const px = c.getImageData(0, 0, w, h).data;
-  const meta = await (await fetch("data/height.json")).json(), data = new Uint16Array(await (await fetch("data/height.bin")).arrayBuffer());
+  const meta = await (await fetch("data/height.json")).json(), data = await heightData(meta.nx);
   const H = new Heights(meta, data, null, 0, 0), out = new Uint16Array(w * h * 4);
   for (let k = 0, o = 0; k < h; k++)
     for (let i = 0; i < w; i++, o += 4) {

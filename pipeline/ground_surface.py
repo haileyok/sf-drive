@@ -509,7 +509,10 @@ def meet_decks(H, back=12):
                 line = y1 + (y0 - y1) * np.arange(back + 1) / back
                 if on[r[:-1]].any() or abs(y1 - y0) > 2.5 or (line - hh[r])[:-1].max() < 0.08 or shapely.intersects_xy(zones, p[r]).any():
                     continue
-                lift(out, H, p[r], line, width)
+                # and a little on below it, so that no gap is left between the street's mesh and the deck's
+                r2 = np.arange(k + 1, min(k + 3, len(p)))
+                r2 = r2[np.isfinite(dk[r2])]
+                lift(out, H, p[np.r_[r, r2]], np.r_[line, dk[r2] - 0.3], width)
                 n += 1
     print(f"streets lifted to their bridges: {n}, {int((out - H > 0.05).sum())} m2, at most {float((out - H).max()):.2f} m")
     return out

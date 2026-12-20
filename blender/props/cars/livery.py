@@ -209,7 +209,7 @@ def lay(car, items, view, centre, right=False, off=.0022, cell=.13, plain=False)
         car.vinyl.append((g, col, view, right, 2 * g.area / g.length <= .024))
 
 
-OFF = {0: .0018, 1: .006, 2: .016}
+OFF = {0: .0018, 1: .006, "mid": .011, 2: .016}
 NOT = ("handle", "mirror", "mirrorfoot", "aerial", "rails", "bars", "box", "sticker", "rivet", "rail", "roofvent")
 
 
@@ -234,10 +234,10 @@ def stick(car, level):
         P, N, Q, tri = P[ok], N[ok], Q[ok], tri[ok]
         tree = shapely.STRtree(tri)
         for g, col, vw, rt, fine in car.vinyl:
-            if (vw, rt) != (view, right) or level == 2 and fine:
+            if (vw, rt) != (view, right) or level in ("mid", 2) and fine:
                 continue
             V, W = [], []
-            g = g.simplify(.008).buffer(0) if level == 2 else g
+            g = g.simplify(.014 if level == "mid" else .008).buffer(0) if level in ("mid", 2) else g
             shapely.prepare(g)
             for i in tree.query(g, predicate="intersects"):
                 if g.contains_properly(tri[i]):

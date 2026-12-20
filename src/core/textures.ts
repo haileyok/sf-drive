@@ -1,3 +1,4 @@
+import { skyData } from "./squeezed";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
@@ -114,10 +115,8 @@ export async function loadArray(scene: Scene, name: string, size: number, rgb: s
 
 /** Sky visibility, roof height around and ground elevation in one half-float texture (see Env.skyMap). */
 export async function loadSkyMap(scene: Scene, heights: Heights, w = (X1 - X0) / 2, h = (Z1 - Z0) / 2): Promise<RawTexture | null> {
-  const r = await fetch("data/skyvis.bin");
-  if (!r.ok) return null;
-  const b = new Uint8Array(await r.arrayBuffer());
-  if (b.length !== w * h * 2) return null;
+  const b = await skyData(w);
+  if (b?.length !== w * h * 2) return null;
   const vis = new Uint16Array(256), up = new Uint16Array(256);
   for (let i = 0; i < 256; i++) { vis[i] = ToHalfFloat(i / 255); up[i] = ToHalfFloat(i); }
   const out = new Uint16Array(w * h * 4);

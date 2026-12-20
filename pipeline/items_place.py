@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+import items_ground
 import items_sites
 import items_wild
 from common import CORE, OUT, WORK
@@ -86,6 +87,13 @@ class Place:
         sx, sz = x * gx + z * gz
         return (h[4] + mid) / 2 - (o - p) @ (sx, sz), sx, sz
 
+    def belongs(self, kind, p, place=None):
+        """Not in water or where there is no ground, garden things not on paving, what rolls or is let into paving not on a lawn."""
+        g = items_ground.name(p)
+        if g in ("house", "water"):
+            return False
+        return g not in items_ground.SOFT if kind in items_ground.HARD else g in items_ground.SOFT or place in ("tree_bed", "litter") if kind in items_ground.GREEN else True
+
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None):
         """y None: it stands on the ground (False if it can't there), up: so much above it."""
         c = CAT[kind]
@@ -93,8 +101,8 @@ class Place:
         k = lo + (hi - lo) * rnd("size", *key)
         if y is None:
             at = self.stand(kind, p, heading, k)
-            if at is None:
-                self.n["no foot"] = self.n.get("no foot", 0) + 1
+            if at is None or not self.belongs(kind, p, place):
+                self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
                 return False
             y, slope = at[0] + up, at[1:]
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
@@ -115,6 +123,14 @@ class Place:
     def group(self, place, n, key, o, along, out, room, against, first=None, same=.75):
         """A few things side by side. o: middle of the spot, along/out: unit vectors, room: length there is, against: they stand at a wall.
         first: the kind to begin with, same: chance that the next thing is of the same group."""
+        deny = self.deny
+        self.deny = {*deny, *(items_ground.HARD if items_ground.name(o + out * .5) in items_ground.SOFT else items_ground.GREEN)}
+        try:
+            self._group(place, n, key, o, along, out, room, against, first if first not in self.deny else None, same)
+        finally:
+            self.deny = deny
+
+    def _group(self, place, n, key, o, along, out, room, against, first, same):
         first = first if first in CAT else self.pick(place, key, None, against, o)
         if not first:
             return
@@ -256,7 +272,7 @@ def shop_front(P, r, n, d):
 
 
 def rears(b, o):
-    """Rear walls of a building: (key, middle, along, outward normal, length)."""
+    """Rear walls of a building: (key, middle, along, outward normal, length, somebody lives there)."""
     out = []
     for m, p in enumerate(b["parts"]):
         r = np.array(p["ring"]).reshape(-1, 2) + o
@@ -266,7 +282,7 @@ def rears(b, o):
             L = np.hypot(*(c - a))
             if e["k"] == "rear" and L > 2.4 and not b.get("landmark"):
                 n = np.array([c[1] - a[1], a[0] - c[0]]) / L * (1 if area > 0 else -1)
-                out.append(((b["id"], m, k), (a + c) / 2, np.array([n[1], -n[0]]), n, L))
+                out.append(((b["id"], m, k), (a + c) / 2, np.array([n[1], -n[0]]), n, L, b["use"] in HOMES or b["use"] == "mixed"))
     return out
 
 
@@ -324,7 +340,7 @@ def yards(P, near=None):
         extra = [k for k in ("birdbath stone_lantern garden_fountain flamingo bird_feeder stepping_stones garden_gnome solar_light lawn_sign pinwheel".split()) if k in CAT]
         extra = extra[int(rnd("ex", s) * len(extra))] if rnd("exc", s) < .24 and D > 1.3 and not wild else None
         full = .8 + .5 * rnd("yf", s)                                                 # how close together
-        true = lambda p, y: abs(float(on_ground([p])[0]) - y) < .09  # noqa: E731     the yard is there as it was planned
+        true = lambda p, y: abs(float(on_ground([p])[0]) - y) < .09 and items_ground.name(p) in items_ground.SOFT  # noqa: E731     the yard is there as it was planned
         for a, q in enumerate(faces):
             room = q["poly"].buffer(-.16)
             if room.is_empty:
@@ -369,7 +385,8 @@ def yards(P, near=None):
             d_ = lambda p: float((p - o) @ n) / max(D, .5)  # noqa: E731
             if spots:
                 y_ = on_ground([p for p, _ in spots])
-                spots = [(p, k) for (p, k), g in zip(spots, y_) if abs(g - up(float((p - o) @ t), float((p - o) @ n))) < .09]
+                soil = items_ground.code([p for p, _ in spots])                       # some of it is paved by now: before shops, at the walls
+                spots = [(p, k) for (p, k), g, c_ in zip(spots, y_, soil) if items_ground.NAMES[c_] in items_ground.SOFT and abs(g - up(float((p - o) @ t), float((p - o) @ n))) < .09]
             for p, k in sorted(spots, key=lambda e: -d_(e[0])):
                 d, u, v = d_(p), float((p - o) @ t), rnd("yv", *k)
                 clump = int(4 * rnd("yc", s, int(u // 1.7), int(d * 3)))              # the same kind stands together
@@ -446,7 +463,7 @@ def run(near=None, to=None):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             back += rears(b, o)
-    log("around the houses", items_sites.run(P, near, front, polys, back))
+    log("around the houses", items_sites.run(P, near, front, polys, back, rooms))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue
@@ -537,7 +554,7 @@ def run(near=None, to=None):
         P.n["fixtures"] = P.n.get("fixtures", 0) + len(rows)
     gone = P.thin()
     P.write(to)
-    log("items", sum(v for k, v in P.n.items() if k != "no foot"), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":
