@@ -28,7 +28,8 @@ import sys
 from multiprocessing import Pool
 
 import numpy as np
-from scipy.ndimage import binary_dilation, binary_erosion, correlate1d, distance_transform_edt, gaussian_filter, label
+from scipy.ndimage import (binary_dilation, binary_erosion, correlate1d, distance_transform_edt, gaussian_filter, label,
+                           median_filter)
 from scipy.spatial import cKDTree
 
 import ground_profile as gp
@@ -169,6 +170,27 @@ def from_kerbs(road_h, road, street, flat, solid, near):
     return out + np.where(flat, 0.0, CROSS) * d, dist
 
 
+def back_to_lidar(h, v, on, lim):
+    """The fits are for streets. Where they miss the lidar by more than lim over a wider patch (islands that are really banks of
+    a freeway, a road's end above a ledge, a tunnel's mouth) the lidar is right: what to add to the fit v there.
+    The outermost cells say little, walls beside the street smear into them: they follow the lidar only where the fit has left
+    the cells inside of them and the lidar has not."""
+    inner = binary_erosion(on)
+    if not inner.any():
+        return np.zeros(v.shape)
+
+    def soft(r):
+        a = np.abs(r)
+        return np.where(a > lim, r - np.sign(r) * lim * lim / np.maximum(a, lim), 0)
+
+    add = np.where(inner, soft(median_filter(fill_nearest(h - v, inner)[0], 5)), 0)
+    if add.any():
+        add = gaussian_filter(add, 1.0) / np.maximum(gaussian_filter(inner.astype(float), 1.0), 0.3)
+    near = fill_nearest(v + add, inner)[0]
+    edge = on & ~inner & (np.abs(h - near) < np.abs(v + add - near))
+    return np.where(on, add + np.where(edge, soft(h - v - add), 0), 0)
+
+
 def smooth(h, cls, valid=None):
     """The road-level surface of one window. Cells that are not valid belong to another level and count for nothing.
     Classes: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
@@ -186,6 +208,7 @@ def smooth(h, cls, valid=None):
         w = np.where(road, np.where(binary_erosion(road), 1.0, 0.1), 0.0) * ok_
         v, m = fit(h, w, S_ROAD, 0.05)
         ok = road & (m > 1e-4)
+        v = v + back_to_lidar(h, np.where(ok, v, h), ok & (ok_ > 0), 0.25)
         near, dist = fill_nearest(np.where(ok, v, 0), ok)
         # the fit runs on across the kerb; further out it may bend away, so keep it near the closest road cell
         ext = np.where(m > 0.05, np.where(dist < 2.5, v, np.clip(v, near - 0.2 * dist, near + 0.2 * dist)), near)
@@ -207,6 +230,8 @@ def smooth(h, cls, valid=None):
         edge = np.where(wide & ~hard, fill_nearest(paved, hard)[0], edge)
         t = np.exp(-(np.maximum(dl - 1.6, 0) / 2.0) ** 2)
         out = np.where(hard, paved, out * (1 - t) + edge * t)
+    if isl.any():
+        out = out + back_to_lidar(h - CURB_H, out, isl & (ok_ > 0), 0.4)
     if valid is not None:
         # do not trust the fits further than a step beyond their data
         out, _ = fill_nearest(out, distance_transform_edt(~valid) <= 2.0)

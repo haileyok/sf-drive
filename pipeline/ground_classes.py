@@ -239,7 +239,7 @@ def _block(k):
         rest = less(rest, plates)
     if kind == "island":
         g = _g["green"](B)
-        out += [(p, "grass" if g else "median", -2) for p in parts(rest)]
+        out += [(p, g or "median", -2) for p in parts(rest)]
     else:
         for c in PRIO:
             st, geo = _g["ov"][c]
@@ -304,15 +304,19 @@ def _block(k):
 # ---- everything ----------------------------------------------------------------------------------------------------
 
 def green_test():
+    """What an island is made of: None for paving, grass where the photo is green, dirt on the bare banks beside the freeways."""
+    from heightfield import X0, Z0
+
     a = np.load(WORK / "aerial_core.npy", mmap_mode="r")
+    lid = np.load(WORK / "ground_h.npy", mmap_mode="r")
     s = (CORE[2] - CORE[0]) / a.shape[0]
 
     def f(p):
         if p.area < 12 or 2 * p.area / p.length < 0.9:
-            return False
+            return None
         q = p.buffer(-0.5)
         if q.is_empty:
-            return False
+            return None
         x0, z0, x1, z1 = q.bounds
         xs, zs = np.meshgrid(np.arange(x0, x1, 0.6), np.arange(z0, z1, 0.6))
         m = shapely.contains_xy(q, xs.ravel(), zs.ravel())
@@ -320,9 +324,12 @@ def green_test():
         i, k = ((x - CORE[0]) / s).astype(int), ((z - CORE[1]) / s).astype(int)
         ok = (i >= 0) & (k >= 0) & (i < a.shape[1]) & (k < a.shape[0])
         if ok.sum() < 8:
-            return False
+            return None
         c = a[k[ok], i[ok]].astype(float)
-        return float(((2 * c[:, 1] - c[:, 0] - c[:, 2]) > 8).mean()) > 0.45
+        green = float(((2 * c[:, 1] - c[:, 0] - c[:, 2]) > 8).mean())
+        i, k = (x - X0).round().astype(int), (z - Z0).round().astype(int)
+        steep = float(np.median(np.hypot(lid[k, i + 1] - lid[k, i - 1], lid[k + 1, i] - lid[k - 1, i]))) / 2 > 0.3
+        return "grass" if green > (0.15 if steep else 0.45) else "dirt" if steep else None
     return f
 
 

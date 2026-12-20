@@ -119,7 +119,7 @@ def split_edges(a, b, tol, minlen, kind, levs, kerbs, maxlen=24.0):
     return own[o], A[o], B[o]
 
 
-def interior(i, j, names, faces, lev):
+def interior(i, j, names, faces, lev, TOL=TOL, MINSTEP=MINSTEP, least=2):
     """Quadtree corners where the surface bends, as world points with their cell size."""
     from rasterio.features import rasterize
     from rasterio.transform import Affine
@@ -129,7 +129,7 @@ def interior(i, j, names, faces, lev):
     h = np.array(_g["H"][lev][z0:z0 + n + 1, x0:x0 + n + 1], float)
     T = Affine(1, 0, i * TILE - 0.5, 0, 1, j * TILE - 0.5)
     tolv = np.array([TOL[c] for c in names])
-    mins = np.array([MINSTEP.get(c, 2) for c in names])
+    mins = np.array([MINSTEP.get(c, least) for c in names])
     ids = rasterize([(f, k + 1) for k, f in enumerate(faces)], (n + 1, n + 1), transform=T, dtype=np.int32)
     tol = np.concatenate([[9.0], tolv])[ids]
     mn = np.concatenate([[64], mins])[ids]
