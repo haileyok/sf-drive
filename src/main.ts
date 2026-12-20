@@ -235,6 +235,7 @@ async function start() {
     camera.fov = (n("fov", 55) * Math.PI) / 180;
     env.hours = n("t", env.hours);
     env.fog = n("fog", env.fog);
+    if (p.has("marine")) { env.tide = false; env.marine = n("marine", 0); }
     if (p.has("wet")) { env.weather = false; env.wetness = n("wet", 0); }
     env.paused = p.has("t") || p.has("pause");
     // walk: with the player, seen from behind; her=x,z,degrees: she stands there
@@ -358,6 +359,7 @@ async function start() {
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
+    grass.damp(env.wetness);
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     sunMaps.frame();

@@ -101,7 +101,7 @@ class GrassPlugin extends MaterialPluginBase {
     if (type === "vertex") return { CUSTOM_VERTEX_DEFINITIONS: VERT, CUSTOM_VERTEX_UPDATE_POSITION: MOVE };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: `varying vec4 vBlade; uniform sampler2D gAerial; uniform sampler2D gNoise;\n${LAWN_GLSL}`,
-      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = vBlade.rgb;",
+      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= vBlade.rgb;", // times the material's colour, which says how wet they are
       // a lawn is lit as a whole: blades keep only some of their own tilt
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `
         vec3 g_n = normalize(vNormalW); if (dot(g_n, vEyePosition.xyz - vPositionW) < 0.0) g_n = -g_n;
@@ -142,6 +142,8 @@ function tuft(form: number): Shape {
 /** The blades, and the ivy that comes with them. */
 export class Grass extends Scatter {
   readonly ivy: Ivy;
+  private readonly blades: PBRMaterial;
+  private wet = 0;
 
   constructor(scene: Scene, tex: GroundTextures, noise: BaseTexture) {
     const material = new PBRMaterial("grass", scene);
@@ -151,11 +153,21 @@ export class Grass extends Scatter {
       plant: "lawn", material, shapes: FORMS.map((_, k) => tuft(k)), perM2: PER_M2, cell: 16, plots: 4, wide: MID, far: FAR, reach: [0.2, 0.2], split: false, share,
       shape: (d) => (d < FULL ? 0 : d < MID ? 1 : 2),
     });
+    this.blades = material;
     this.ivy = new Ivy(scene);
   }
 
   override get settled(): boolean {
     return super.settled && this.ivy.settled;
+  }
+
+  /** 0 dry .. 1 soaked: blades with water on them are darker and gleam. Uniforms of the material only. */
+  damp(wet: number): void {
+    if (Math.abs(wet - this.wet) < 0.01 && (wet > 0 || this.wet === 0)) return;
+    this.wet = wet;
+    const k = Math.min(1, wet * 1.5), m = this.blades;
+    m.albedoColor.setAll(1 - 0.2 * k);
+    m.roughness = 0.75 - 0.33 * k; m.specularIntensity = 0.5 + 0.7 * k;
   }
 
   override update(x: number, y: number, z: number, ground: number): void {
