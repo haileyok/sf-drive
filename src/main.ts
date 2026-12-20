@@ -135,7 +135,10 @@ async function start() {
   const first: Promise<unknown>[] = [], rest: Promise<unknown>[] = [];
   /** called when the streets around are there */
   let open = () => {}, begun = false;
-  const streets = new Promise<void>((r) => { open = () => { begun = true; r(); }; });
+  const streets = new Promise<void>((r) => { open = () => { begun = true; if (picture || !screen.open) show(); r(); }; });
+  /** called when the first picture can be seen: `streets` is some seconds sooner, while the programs are still being prepared */
+  let show = () => {};
+  const seen = new Promise<void>((r) => { show = r; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
@@ -205,13 +208,13 @@ async function start() {
   part(rest, "billboards", streets.then(() => boards.init()));
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
-  part(rest, "what windows mirror", streets.then(() => fronts.facade.mirrors(scene, turn)));
+  part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", streets.then(() => items.init(texels)));
   part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
   if (texels > soon) {
     part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
   }
-  /** where the street lights shine from afar: six megabytes nobody needs by day */
+  /** where the street lights shine from afar: nine megabytes nobody needs by day */
   let lampsWanted = false;
   const lampMap = () => {
     if (lampsWanted) return;
@@ -222,7 +225,7 @@ async function start() {
     } });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
-  void streets.then(lampMap);
+  void seen.then(lampMap);
   const post = new Post(scene, camera, env, sky);
   pace.use(post);
   if (!picture) post.warm = 5;
@@ -418,10 +421,10 @@ async function start() {
       if (!picture && screen.open && !street && begun) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
       if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000)) {
-        if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); }
+        if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
         else {
           screen.step = "Preparing the ground";
-          if (now - street > 120000) { troubles.push("The ground isn't ready after two minutes. Please load the page again."); screen.close(); }
+          if (now - street > 120000) { troubles.push("The ground isn't ready after two minutes. Please load the page again."); screen.close(); show(); }
         }
       }
     }
