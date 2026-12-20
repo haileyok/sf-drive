@@ -75,7 +75,7 @@ def props(sig):
     P.merge(fur)
     trees = streets_trees.run(hard + [(x, z, r) for x, z, r in room.p])
     P.merge(trees)
-    P.merge(streets_cars.run(nopark, []))
+    P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
     d = OUT / "props"
     d.mkdir(parents=True, exist_ok=True)
     T = P.tiles()

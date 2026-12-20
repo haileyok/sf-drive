@@ -1,6 +1,7 @@
 """How streets wear: age of the asphalt, tar seams and open cracks, utility patches, tracks and oil per lane, soil beds round trees.
 
   python roadwear.py [--near x,z,r]      # needs the streets' data and GROUND's tiles; run again when the roads change
+  python roadwear.py --bays              # the lines and the oil of the car parks alone (WORK/lots.json, lots_layout.py), into the files that are there
 
 Writes public/data/wear/{tile}.sfm with the materials
   patch  uv = metres along and across, + 64 * tone (0..7) on v
@@ -9,6 +10,7 @@ Writes public/data/wear/{tile}.sfm with the materials
          fill: soil, mulch, gravel
   wear   multiplies what is under it: uv = metres from the middle of the lane (+ 16 for parking), metres along;
          color = age, how close to a stop line, seed, fade at the ends
+  paint_white, paint_yellow   lines and numbers of the bays; uv.x = 1: on the asphalt of a car park, not of a street
 and public/data/roadmap.png (2 m grid over the core, row 0 = south, RGBA):
   R  distance to the kerb, positive on the road: (R - 128) * 5 cm;  G  distance to the nearest building, 5 cm steps
   B  age of the asphalt, 0 fresh .. 1 worn out;                     A  255 - 8 n, n = colour of the kerb (KERB) + 8 where the gutter is concrete
@@ -28,6 +30,7 @@ from scipy.spatial import cKDTree
 
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id, tiles
+from drape import drape
 from streets_base import base, layer, log, masks, rnd, xz
 from streets_cross import Aerial
 from streets_data import right_of, unit
@@ -425,8 +428,109 @@ def beds():
     return out
 
 
+# ---------------------------------------------------------------- car parks
+
+def _box(x0, y0, x1, y1):
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+_S, _V = .24, .13                                                    # stencilled numbers: strokes over the width and the height of a digit
+_SEG = dict(a=_box(0, 1 - _V, 1, 1), b=_box(1 - _S, .5, 1, 1 - _V), c=_box(1 - _S, _V, 1, .5), d=_box(0, 0, 1, _V), e=_box(0, _V, _S, .5), f=_box(0, .5, _S, 1 - _V),
+            g=_box(_S, .5 - _V / 2, 1 - _S, .5 + _V / 2), i=_box(.38, 0, .62, 1), j=[(1 - _S, 1 - _V), (1, 1 - _V), (.55, 0), (.28, 0)])
+_DIGIT = ["abcdef", "i", "abged", "abgcd", "fgbc", "afgcd", "afgecd", "aj", "abcdefg", "abcdfg"]
+
+
+def bays():
+    """Lines between the bays, on some lots with a number in each, an arrow at the way in, and what the engines have left. Per tile."""
+    lots = json.loads((WORK / "lots.json").read_text())
+    T, wear, own, seen = defaultdict(list), [], [], []
+
+    def quad(mat, p):
+        T[mat] += [p[[0, 1, 2]], p[[0, 2, 3]]]
+
+    count = defaultdict(int)
+    for lot in lots:
+        B = np.array(lot["bays"], float)
+        c, w, l = B[:, :2], B[:, 3], B[:, 4]
+        f, r = np.c_[np.sin(B[:, 2]), np.cos(B[:, 2])], np.c_[np.cos(B[:, 2]), -np.sin(B[:, 2])]
+        of = np.random.default_rng([lot["osm"], lot["part"]]).random(6)               # what this lot is like
+        mat = "paint_white" if of[0] < .8 else "paint_yellow"
+        half, spine = .05 if of[1] < .75 else .04, of[2] < .35
+        L = [np.stack([c + r * (s * w / 2)[:, None] + f * (e * l / 2 * q)[:, None] for e, q in ((-1, .97), (1, 1))], 1) for s in (-1, 1)]
+        if spine:
+            L.append(np.stack([c + f * (l / 2)[:, None] + r * (s * w / 2)[:, None] for s in (-1, 1)], 1))
+        L = np.concatenate(L)
+        L = L[np.unique(np.round(L.mean(1) / .35), axis=0, return_index=True)[1]]     # neighbours share a line
+        tree = cKDTree(L.mean(1))
+        L = L[[i for i, g in enumerate(tree.query_ball_point(L.mean(1), .3)) if min(g) == i]]
+        u = unit(L[:, 1] - L[:, 0])
+        n = np.c_[u[:, 1], -u[:, 0]] * half
+        for a, b, m in zip(L[:, 0], L[:, 1], n):
+            quad(mat, np.array([a - m, b - m, b + m, a + m]))
+        count["lines"] += len(L)
+        if not lot["access"] and len(B) > 9 and of[3] < .55:                # where one pays by the number of the bay
+            order = np.lexsort(((c * r).sum(1).round(1), B[:, 5]))
+            for q, i in enumerate(order, 1 + 100 * int(of[4] * 3)):
+                s = str(q)
+                for m, ch in enumerate(s):
+                    o = c[i] - f[i] * (l[i] / 2 - .22) + r[i] * ((m - (len(s) - 1) / 2) * .27 - .1)
+                    for g in _DIGIT[int(ch)]:
+                        quad(mat, o + np.array([[x * .2] for x, _ in _SEG[g]]) * r[i] + np.array([[y * .34] for _, y in _SEG[g]]) * f[i])
+            count["numbers"] += len(B)
+        if lot["gate"] and len(B) > 11 and of[5] < .6:
+            g = np.array(lot["gate"])
+            f0, o = unit(g[None, 2:])[0], g[:2] + unit(g[None, 2:])[0] * 2.2
+            r0 = np.array([f0[1], -f0[0]])
+            to = lambda q: o + np.array([[x] for x, _ in q]) * r0 + np.array([[y] for _, y in q]) * f0  # noqa: E731, B023
+            quad(mat, to([(-.07, 0), (.07, 0), (.07, 1.1), (-.07, 1.1)]))
+            T[mat].append(to([(-.26, 1.0), (.26, 1.0), (0, 1.75)]))
+            count["arrows"] += 1
+        seen.append(c), own.append(np.c_[c, f, r, np.full(len(c), lot["full"])])
+        for i in range(len(c)):
+            a, b = f[i] * (l[i] / 2 - .1), r[i] * 1.05
+            p = np.array([c[i] - a - b, c[i] + a - b, c[i] + a + b, c[i] - a + b])
+            wear += [p[[0, 1, 2]], p[[0, 2, 3]]]
+    out = defaultdict(list)
+    for mat, t in T.items():
+        for ij, (pos, nrm, idx) in drape(np.array(t), .005, lots=True):
+            out[ij].append({"name": "bays", "material": mat, "position": pos, "normal": nrm, "uv": np.tile([1.0, 0.0], (len(pos), 1)), "index": idx})
+    tree, own = cKDTree(np.concatenate(seen)), np.concatenate(own)
+    for (i, j), (pos, nrm, idx) in drape(np.array(wear), LIFT["wear"], lots=True):
+        p = pos[:, [0, 2]] + [i * TILE, j * TILE]
+        k = tree.query(pos[idx].mean(1)[:, [0, 2]] + [i * TILE, j * TILE])[1]         # each triangle belongs to one bay
+        at = np.zeros(len(pos), int)
+        at[idx.ravel()] = np.repeat(k, 3)
+        o, d = own[at], p - own[at, :2]
+        # the engine stands near the nose; the shader wants metres across (+ 16) and along, one car per 5.7 m
+        uv = np.c_[16 + (d * o[:, 4:6]).sum(1), 5.7 * (at % 64) + 2.85 + np.clip((d * o[:, 2:4]).sum(1) * .55, -2.7, 2.7)]
+        seed = np.modf(at * .61803)[0]
+        col = np.c_[np.full(len(p), .6), np.zeros(len(p)), seed, .55 + .45 * o[:, 6]]
+        out[i, j].append({"name": "bays", "material": "wear", "position": pos, "normal": nrm, "uv": uv, "color": col, "index": idx})
+    log("car parks", len(lots), "bays", len(own), dict(count), "triangles", sum(len(m["index"]) for v in out.values() for m in v))
+    return out
+
+
+def only_bays():
+    """Puts them into the files that the last full run has written."""
+    new, n = bays(), 0
+    for i, j in tiles():
+        f = OUT / "wear" / f"{tile_id(i, j)}.sfm"
+        old = sfm.read(f) if f.exists() else []
+        if (i, j) not in new and not any(m["name"] == "bays" for m in old):
+            continue
+        for m in old:
+            if "normal" in m:
+                m["normal"] = m["normal"][:, :3] / 127
+        sfm.write(f.with_suffix(".tmp"), [m for m in old if m["name"] != "bays"] + new.get((i, j), []))
+        f.with_suffix(".tmp").replace(f)
+        n += 1
+    log("wear: bays in", n, "tiles")
+
+
 def run():
     global NEAR
+    if "--bays" in sys.argv:
+        return only_bays()
     if "--near" in sys.argv:
         NEAR = np.array([float(v) for v in sys.argv[sys.argv.index("--near") + 1].split(",")])
     g, _ = base()
@@ -435,12 +539,12 @@ def run():
         q = [round(age[e.id], 2) for e in g.edges if e.name == name and np.hypot(*(e.at(e.line.len / 2) - [-1540, -290])) < 200]
         log("age", name, q)
     roadmap(g, age)
-    a, b = streets(g, age), beds()
+    a, b, c = streets(g, age), beds(), bays()
     d = OUT / "wear"
     d.mkdir(exist_ok=True)
     size = 0
     for i, j in tiles():
-        ms = a.get((i, j), []) + b.get((i, j), [])
+        ms = a.get((i, j), []) + b.get((i, j), []) + c.get((i, j), [])
         if NEAR is not None and not ms:
             continue
         f = d / f"{tile_id(i, j)}.sfm"

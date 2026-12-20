@@ -306,7 +306,7 @@ def pet_carrier(k):
     k.loft([ring(W - .05, L - .05, 0), ring(W - .01, L - .01, .06), ring(W, L, H * .48)], lo, caps=(True, False), sharp=40), k.loft([ring(W + .012, L + .012, H * .47), ring(W + .012, L + .012, H * .53)], lo, caps=(True, True), sharp=30)
     k.loft([ring(W, L, H * .52), ring(W - .02, L - .02, H * .85), ring(W - .07, L - .07, H)], hi, caps=(False, True), sharp=40)
     k.tube(fillet([(0, -.10, H - .005), (0, -.09, H + .045), (0, .09, H + .045), (0, .10, H - .005)], .02), .012, lo, 8)
-    k.box((0, -L / 2 + .006, H * .52), (W * .62, .03, H * .66), Mat("plastic", "#0b0c0d", .9, wear=0, dirt=0), .02)
+    k.box((0, -L / 2 + .006, H * .52), (W * .62, .03, H * .66), Mat("plastic", "#141516", .9, wear=0, dirt=0), .02)
     for s in (-1, 1):  # slots
         for i in range(5):
             k.box((s * (W / 2 - .008), -.12 + i * .06, H * .72), (.022, .035, .012), Mat("plastic", "#0b0c0d", .9, wear=0), .004, detail=True)

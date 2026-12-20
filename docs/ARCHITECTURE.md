@@ -90,6 +90,8 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
 - `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
   alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
+- Car parks: `roadwear.py --bays` puts lines, numbers, arrows and oil for the bays in `WORK/lots.json` (`items_place.py`) into the wear tiles, meshes `bays` with
+  u = 1; run it again when that file changes. Every connected piece of park path has one surface (`trails` in `ground_mesh.py`, `WORK/ground_trails.pkl`).
 - Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.

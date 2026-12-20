@@ -9,7 +9,7 @@ import os
 import numpy as np
 
 from common import WORK
-from streets_base import masks, rnd
+from streets_base import rnd
 
 OPEN = os.environ.get("WINDOWS", "1") == "1"
 # shop kinds of src/buildings/layers.ts (SHOP_ROOMS): what stands on the floor behind the glass, and what on a plinth
@@ -24,6 +24,12 @@ TURNED = {"shell_chairs"}      # who sits here looks into the shop
 BACK = {4: ("dryer_bank", .81, .95, .8), 5: ("barber_station", 1.5, .95, .9), 7: ("drink_fridge", .74, .8, .5), 8: ("jukebox arcade_cabinet", .95, .7, .45)}
 LAMPS = {1: .25, 2: .75, 3: .7, 5: .4, 6: .5, 8: .8, 9: .3}
 PAPER = {0: .12, 3: .22}      # lanterns of paper instead
+
+
+def street(a, b):
+    """The way out of a shop front as a unit vector: a is the left end for who stands before it. (Masks can't tell: the fronts stand up to 2 m before the footprints of the map.)"""
+    u = (b - a) / np.hypot(*(b - a))
+    return np.array([u[1], -u[0]])
 
 
 def run(P, near=None):
@@ -46,9 +52,7 @@ def run(P, near=None):
             if kind not in WINDOW or L < 1.6 or near and np.hypot(*(a - near[:2])) > near[2]:
                 continue
             u = (b - a) / L
-            out = np.array([u[1], -u[0]])                                              # the room lies on the other side
-            if masks().in_building(*(a + u * L / 2 + out * .6)):
-                out = -out
+            out = street(a, b)                                                         # the room lies on the other side
             floor, glass, light, high = r[6], r[9], r[14], r[13] - r[6]
             h, door = float(np.arctan2(*out)), r[11]
             free = lambda at, w, d: door < 0 or np.hypot(at - door, d) > 1.6 and abs(at - door) > .85 + w / 2  # noqa: E731, B023
