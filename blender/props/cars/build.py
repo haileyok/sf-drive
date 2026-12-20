@@ -13,6 +13,7 @@ from surf import smax, smin, step, split
 from model import Model
 
 PAINT, PARTS, GLASS, DARK, CLEAR, RED, HEAD, TAIL = "paint", "parts", "car_glass", "car_glass_dark", "lamp_clear", "lamp_red", "head_light", "tail_light"
+RUBBER = .40, .37, .335  # times "grey": what the wall of the near tyre comes to, dust and all
 
 
 class Car(Model):
@@ -991,8 +992,8 @@ class Car(Model):
                             lens = [(red.difference(core), "redlens", "tail", None), (core.difference(bl), "redlens", "brake", None), (bl, "redlens", "blink", None)]
                         for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
                             self.layer(p, view, poly, 0, a, pn, sw=name_, mat=mat_, err=.012 if mid else .004, r=0, col=col_, fine=0)
-                elif fin == "cover":
-                    self.sw(pn, "gloss", P - N * .012, F, N)
+                elif fin == "cover":  # as bright as the inside of the near lamp looks through its cover
+                    self.sw(pn, "bucket" if "bezel2" in s["lamps"] else "gunmetal", P - N * .012, F, N, col=(.95,) * 3 if "bezel2" in s["lamps"] else (1.0,) * 3)
                 else:
                     self.sw(pn, {"gloss": "gloss", "frit": "gloss", "chrome": "chrome"}.get(fin, "black"), P, F, N, col=(.9, .9, .9) if fin == "chrome" else None)
             for nm in s["grilles"]:
@@ -1005,10 +1006,10 @@ class Car(Model):
             for u, z, r, dep, lens in s["lamps"]["bowls"]:
                 c_ = self.at(raw, reg["view"], u, z) + d * .006
                 if lens == "amber":
-                    self.turned(*lathe([(r, 0), (0, .004)], 8), c_, -d, "headlamp", "amber", None, None, self.lamp["blink"])
+                    self.turned(*lathe([(r, 0), (0, .004)], 8), c_, -d, "headlamp", "amber", None, None, self.lamp["blink"], col=(.6,) * 3)
                     continue
                 self.turned(*lathe([(r, 0), (r * .5, -.004)], 6 if mid else 10), c_, -d, "headlamp", "chrome", None, None, PARTS)
-                self.turned(*lathe([(r * .55, 0), (0, .004)], 5 if mid else 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, self.lamp["head"])
+                self.turned(*lathe([(r * .55, 0), (0, .004)], 5 if mid else 8), c_ - d * .003, -d, "headlamp", "bulb", None, None, self.lamp["head"], col=(.62,) * 3)
             if s["lamps"]["drl"]:
                 self.layer(raw, reg["view"], LineString(s["lamps"]["drl"]).buffer(.006), .004, d, "drl", "bulb", mat=self.lamp["head"], err=.012 if mid else .004, r=0, col=(.30, .31, .33))
         else:
@@ -1041,7 +1042,7 @@ class Car(Model):
                             continue
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
-        err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
+        err = {1: dict(handle=.004, driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
         if mid:
             err = dict(liner=.035, well=.03, grille=.015, vent=.02, mirror=.012, mirrorfoot=.02, under=0, plate=0, roof_light=.012, unit=.02, unit_grille=0, strips=0, arm=.006, rack=.02, louvre=.03, rails=.015, bars=.015, box=.02, ladder=.02, shade=0)
         err.update(s.get("keep", {}).get("mid" if mid else level, {}))
@@ -1095,7 +1096,7 @@ class Car(Model):
         """a tyre with 14 corners and a flat face: spokes and the dark between them as wide as they are on the real rim"""
         s, k = self.s, self.look
         R, w, r0, d = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2), parts.RIMS[k.get("rim", "split5")]
-        tv, tf, tn = weld(*soft(*lathe([(r0 - .012, w / 2 - .010), (R - .024, w / 2), (R - .004, w / 2 - .028), (R - .004, -w / 2)], 14), 50))
+        tv, tf, tn = weld(*soft(*lathe([(r0 - .012, w / 2 - .010), (R - .024, w / 2), (R - .004, w / 2 - .028), (R - .004, -w / 2), (0, -w / 2)], 14), 50))
         P = tv[tf]
         if (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]) * (P.mean(1) * [0, 1, 1])).sum() < 0:
             tf, tn = tf[:, ::-1], -tn
@@ -1113,7 +1114,7 @@ class Car(Model):
             for sg in (1, -1):
                 q, C = np.array([sg, 1, 1]), np.array([sg * X(y), y, R - .012])
                 fl = lambda f: f if sg > 0 else f[:, ::-1]
-                self.sw("tyre", "rubber", np.maximum(tv * q + C, [-9, -9, 0]), fl(tf), tn * q)
+                self.sw("tyre", "grey", np.maximum(tv * q + C, [-9, -9, 0]), fl(tf), tn * q, col=RUBBER)
                 for solid, t in faces.items():
                     v = np.array(t).reshape(-1, 3)
                     f = np.arange(len(v)).reshape(-1, 3)
@@ -1124,7 +1125,7 @@ class Car(Model):
         s, k = self.s, self.look
         R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
         seg = 24 if level == 1 else 10
-        prof = [(r0, w / 2 - .012), (R - .03, w / 2), (R - .004, w / 2 - .025), (R - .004, -w / 2 + .025), (R - .03, -w / 2)] if level == 1 else [(r0, w / 2 - .01), (R, w / 2 - .01), (R, -w / 2)]
+        prof = [(r0, w / 2 - .012), (R - .03, w / 2), (R - .004, w / 2 - .025), (R - .004, -w / 2 + .025), (R - .03, -w / 2), (r0, -w / 2 + .01), (0, -w / 2 + .01)] if level == 1 else [(r0, w / 2 - .01), (R, w / 2 - .01), (R, -w / 2)]
         tv, tf, tn = weld(*soft(*lathe(prof, seg), 50))
         P = tv[tf]
         c_ = P.mean(1)
@@ -1136,15 +1137,21 @@ class Car(Model):
         dv, df, dn = weld(*soft(dv, df))
         if np.cross(dv[df[:, 1]] - dv[df[:, 0]], dv[df[:, 2]] - dv[df[:, 0]])[:, 0].sum() < 0:
             df, dn = df[:, ::-1], -dn
+        o = w / 2 - .008
+        lv_, lf_, ln_ = weld(*soft(*lathe([(r0 - .015, o - .020), (r0 - .011, o), (r0 + .002, o - .002)], 24), 50))
+        if np.cross(lv_[lf_[:, 1]] - lv_[lf_[:, 0]], lv_[lf_[:, 2]] - lv_[lf_[:, 0]])[:, 0].sum() < 0:
+            lf_, ln_ = lf_[:, ::-1], -ln_
         X = lambda y: float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
         low = 0 if places is None else -9
         for sg, C in places or [(sg, np.array([sg * X(y), y, R - .012])) for y in (s["axle_f"], s["axle_r"]) for sg in (1, -1)]:
             q = np.array([sg, 1, 1])
             T = lambda v: np.maximum(v * q + C, [-9, -9, low])
             fl = lambda f: f if sg > 0 else f[:, ::-1]
-            self.sw("tyre", "rubber", T(tv), fl(tf), tn * q)
+            self.sw("tyre", "grey", T(tv), fl(tf), tn * q, col=RUBBER)
             if len(rf):
                 self.sw("rim", rimsw, T(rv), fl(rf), rn * q)
+                if "disc" not in parts.RIMS[k.get("rim", "split5")]:  # the lip round the spokes
+                    self.sw("rim", rimsw, T(lv_), fl(lf_), ln_ * q)
             self.sw("disc", "dark" if level == 1 else "steel", T(dv), fl(df), dn * q)
 
 if __name__ == "__main__":
@@ -1166,12 +1173,12 @@ if __name__ == "__main__":
         i2 = lods[lv] = c.save(f"{stem}{'.m' if lv == 'mid' else f'.l{lv}' if lv else ''}.npz")
         print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
         c.out = near
-    if a.mid:
-        raise SystemExit
     if a.drive:
-        for w, end in ((c.wheel, "wheel"), (c.wheel_far, "wheel.l1")):
+        for w, end in ((c.wheel_far, "wheel.l1"),) if a.mid else ((c.wheel, "wheel"), (c.wheel_far, "wheel.l1")):
             c.out = w
             print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
+        if a.mid:
+            raise SystemExit
         info.update(hubs=c.hubs, radius=c.s["wheel_r"], axles=[c.s["axle_f"], c.s["axle_r"]])
     Path(a.out).with_suffix(".json").write_text(json.dumps(info))
     for k, (n, m) in sorted(lods[0].items(), key=lambda t: -t[1][0]):

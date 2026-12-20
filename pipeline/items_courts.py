@@ -10,6 +10,7 @@ import numpy as np
 import shapely
 
 import items_ground
+from items_windows import street
 from common import OUT, WORK
 from streets_base import ground as on_ground
 from streets_base import masks, rnd
@@ -215,9 +216,10 @@ def bays(P, near):
             if len(b) > 45 and rnd("booth", *key) < .4:
                 n["gates"] += put(P, "lot_booth", g + inn * 3.2 - s * 4.0, -inn, (*key, "booth"), clear=1.0, place="parking_lot")
             n["gates"] += put(P, "pay_station", g + inn * 1.6 + s * 4.1, -s, (*key, "pay"), clear=.4, place="parking_lot")
-        if len(b) > 9 and rnd("arm", *key) < (.4 if private else .2):
+        yard = all(items_ground.name(g + inn * 3 + s * e) in ("asphalt", "paved") for e in (-1.6, 0, 1.6))      # the gate of some lots is the middle of a street
+        if yard and len(b) > 9 and rnd("arm", *key) < (.4 if private else .2):
             n["gates"] += put(P, "gate_arm", g + inn * 2.6 + s * 1.7, -inn, (*key, "arm"), 1 if rnd("up", *key) < .45 else 0, place="parking_lot")
-        elif rnd("bump", *key) < .3:
+        elif yard and rnd("bump", *key) < .3:
             n["gates"] += put(P, "speed_bump", g + inn * 3.0, -inn, (*key, "bump"), place="parking_lot")
         if rnd("pipes", *key) < .35:                                                   # where the water comes onto the lot
             n["gates"] += put(P, "backflow_cage", g + inn * (.9 + rnd("pi", *key)) - s * (4.6 + rnd("ps", *key)), -inn, (*key, "pipes"), clear=.7, place="parking_lot")
@@ -259,16 +261,33 @@ def carts(P, near):
         a, b = np.array(r[2:4]), np.array(r[4:6])
         if np.hypot(*((a + b) / 2 - c)) < 45 and np.hypot(*(b - a)) > 3:
             u = (b - a) / np.hypot(*(b - a))
-            out = np.array([u[1], -u[0]])
-            if masks().in_building(*((a + b) / 2 + out * .6)):
-                out = -out
+            out = street(a, b)
             s = max(0, r[11]) + 2.9
             n += put(P, "cart_row", a + u * s + out * .5, out, (*key, "row"), look, clear=.5, place="parking_lot")
     return n
 
 
+def roof_posts(ring):
+    """The posts that building.ts (canopy) sets under a roof, in rows along its longest side, and the direction of the rows."""
+    c = np.array(ring.exterior.coords)[:-1]
+    d = np.roll(c, -1, 0) - c
+    i = int(np.argmax(np.hypot(*d.T)))
+    t = d[i] / np.hypot(*d[i])
+    n = np.array([t[1], -t[0]])
+    if ring.contains(shapely.Point(c[i] + d[i] / 2 + n * .05)):
+        n = -n
+    u, v = (c - c[i]) @ t, -(c - c[i]) @ n
+    u0, lu, d1 = u.min(), np.ptp(u), v.max()
+    e = min(1.8, lu * .18, d1 * .22)
+    nu = max(1, int((lu - 2 * e) / 8 + .5))
+    nd = 0 if d1 < 7 else max(1, int((d1 - 2 * e) / 8 + .5))
+    at = lambda a, b: c[i] + t * a - n * b
+    rows = [[at(u0 + e + (lu - 2 * e) * a / nu, e + (d1 - 2 * e) * b / nd if nd else d1 / 2) for a in range(nu + 1)] for b in range(nd + 1)]
+    return [[p for p in r if ring.contains(shapely.Point(p))] for r in rows], t
+
+
 def stations(P, near):
-    """Petrol stations: the roofs are there already (buildings of the use `shed`); posts, lamps and pumps under them, the board with the prices at the street."""
+    """Petrol stations: the roofs are there already (buildings of the use `shed`); lamps and pumps under them, between the posts of the roof, the board with the prices at the street."""
     ways, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
     roofs = []
     for f in (OUT / "buildings").glob("*.json"):
@@ -294,20 +313,22 @@ def stations(P, near):
             if not 3.2 < high < 6.5:
                 continue
             pump = [0, 1, 2][firm]
-            for a, v in enumerate((-W / 2, W / 2) if W > 6.4 else (0,)):
-                m = max(1, int(2 * L // 7.0))
-                for q in range(m + 1):                                                # posts between the pumps
-                    p = c + ac * v + ax * ((q - m / 2) * 2 * (L - 1.1) / m)
-                    if m < 3 or q % 2 == 0 or q == m:
-                        n += put(P, "canopy_post", p, ac, (*key, "post", a, q), firm % 2, size=(high + .4) / 5.0, clear=.4, place="petrol")
-                for q in range(m):
-                    p = c + ac * v + ax * ((q + .5 - m / 2) * 2 * (L - 1.1) / m)
+            rows, along = roof_posts(roof)                                                # the roof stands on posts of its own (building.ts): the pumps go between them
+            ac = np.array([along[1], -along[0]])
+            for a, row in enumerate(rows):
+                for p in row:
+                    P.block(p, .5)
+                for q in range(len(row) - 1):
+                    if np.hypot(*(row[q + 1] - row[q])) < 3.4:
+                        continue
+                    p = (row[q] + row[q + 1]) / 2
                     n += put(P, "gas_pump", p, ac, (*key, "pump", a, q), 3 if rnd("off", *key, a, q) < .07 and firm == 0 else pump, clear=1.0, place="petrol")
                     if rnd("sq", *key, a, q) < .6:
-                        n += put(P, "squeegee_stand", p + ax * 1.35, ac, (*key, "sq", a, q), firm % 2, place="petrol")
-                    for e in (-1.1, 1.1) if W > 4 else (0,):
-                        P.put("canopy_light", p + ac * e, y0 + .005, float(np.arctan2(*ax)), (*key, "light", a, q, e), "petrol", .75)
-                        n += 1
+                        n += put(P, "squeegee_stand", p + along * 1.35, ac, (*key, "sq", a, q), firm % 2, place="petrol")
+                    for e in (-1.6, 1.6) if W > 4 else (0,):
+                        if roof.contains(shapely.Point(p + ac * e)):
+                            P.put("canopy_light", p + ac * e, y0 + .005, float(np.arctan2(*along)), (*key, "light", a, q, e), "petrol", .75)
+                            n += 1
             best = None                                                               # the board: where the road is near, but not on the walk
             for a in np.arange(0, 2 * np.pi, .2):
                 for r in np.arange(max(L, W) + 1.5, max(L, W) + 16, 1.0):

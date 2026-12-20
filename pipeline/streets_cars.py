@@ -1,12 +1,18 @@
-"""Parked cars along the curbs: legal places only, lying on the hill, with the city's mix of bodies and colours."""
+"""Parked cars along the curbs: legal places only, lying on the hill, with the city's mix of bodies and colours. And in the parking lots, in the bays of lots_layout.py.
+
+  python streets_cars.py lots              # the cars of the lots alone, into the files that are there (those of the last time go out first)
+  python streets_cars.py lots --out DIR    # the same, but the files go to DIR
+"""
 from __future__ import annotations
 
+import json
 import pickle
+import sys
 from collections import defaultdict
 
 import numpy as np
 
-from common import WORK
+from common import OUT, TILE, WORK
 from streets_base import Props, base, ground, in_core, log, masks, rnd, signs, tree_of
 from streets_data import right_of
 
@@ -14,12 +20,14 @@ from streets_data import right_of
 BODY = [(4.85, 1.84, .16), (4.30, 1.79, .13), (4.65, 1.86, .24), (5.05, 2.00, .11), (4.70, 1.85, .10), (4.58, 1.78, .08), (5.80, 2.03, .06),
         (5.95, 2.05, .04), (3.95, 1.75, .05), (4.70, 1.72, .04), (5.15, 1.99, .05)]
 CUM = np.cumsum([b[2] for b in BODY]) / sum(b[2] for b in BODY)
+STEEP = np.cos(np.radians(20))                      # no street that people park in is steeper; where the ground says so it is a bank, a wall or noise
 PAINT = [(0xE9EAE8, .23), (0x101214, .19), (0x55595E, .17), (0xA9ADB1, .14), (0x2B3F5C, .09), (0x7C1D1F, .05), (0x3C4F7A, .03), (0x2F4238, .03),
          (0xC9C3B4, .02), (0x6E5F4C, .015), (0x8FA7B4, .015), (0xB5562A, .01), (0xD9B23A, .005), (0x5A6B52, .01)]
 PC = np.cumsum([p[1] for p in PAINT]) / sum(p[1] for p in PAINT)
 
 
 def run(nopark: list, crowd: list) -> Props:
+    """nopark: (x, z, radius) where nobody may stop; crowd: (x, z) of all that stands about already."""
     P, stat, m = Props(), defaultdict(int), masks()
     g, bands = base()
     stop = tree_of([n[:2] for n in nopark])
@@ -137,6 +145,9 @@ def run(nopark: list, crowd: list) -> Props:
         ys = ground([c + f * L0 * 0.3, c - f * L0 * 0.3, c + r * W0 * 0.42, c - r * W0 * 0.42], False)
         pitch = -float(np.arctan2(ys[0] - ys[1], L0 * 0.6))
         roll = float(np.arctan2(ys[2] - ys[3], W0 * 0.84))
+        if np.cos(pitch) * np.cos(roll) < STEEP:
+            stat["ground too steep"] += 1
+            continue
         col = 0xF0F1EF if k == 7 and rnd("van", *key) < 0.7 else _paint(rnd("paint", *key))
         for again in range(3):                      # chance alone makes rows of white cars, which look like one car copied
             if col not in last[-2:] or k == 7:
@@ -145,8 +156,126 @@ def run(nopark: list, crowd: list) -> Props:
         last.append(col)
         P.add("parked_car", x, float(ys.mean()), z, h, 1, k, col, round(pitch, 4), round(roll, 4))
     log("parked cars", len(P.rows["parked_car"]), "scooters", len(P.rows["scooter"]), dict(stat))
+    P.merge(lots(P.rows["parked_car"], crowd))
     return P
+
+
+def outline(x, z, h, k, grow=0.0):
+    """Outline of a car as a polygon."""
+    import shapely
+    L0, W0, _ = BODY[k]
+    f, r = np.array([np.sin(h), np.cos(h)]), np.array([np.cos(h), -np.sin(h)])
+    return shapely.Polygon([[x, z] + f * a * (L0 / 2 + grow) + r * b * (W0 / 2 + grow) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+
+def lots(others=(), crowd=()) -> Props:
+    """Cars in the bays of the parking lots (WORK/lots.json). `others`: rows of the cars that stand in the streets, `crowd`: (x, z) of trees, posts and all else."""
+    import shapely
+
+    import items_ground
+    P, stat = Props(), defaultdict(int)
+    f = WORK / "lots.json"
+    if not f.exists():
+        log("no lots.json, no cars in the lots")
+        return P
+    walls = shapely.STRtree([shapely.LineString(w["p"]) for w in pickle.loads((WORK / "ground_walls.pkl").read_bytes()) if len(w["p"]) > 1])
+    street = shapely.STRtree([outline(r[0], r[2], r[3], r[5]) for r in others] or [shapely.Point(1e9, 1e9)])
+    posts = shapely.STRtree(shapely.points(np.array(crowd if len(crowd) else [[1e9, 1e9]], float)))
+    ok = [items_ground.NAMES.index(n) for n in ("asphalt", "paved", "path")]
+    cars = []
+    for lot in json.loads(f.read_text()):
+        lk = (lot["osm"], lot["part"])
+        back = .06 + .40 * rnd("lot back", *lk) ** 2                                   # share that backed in: every lot has its habits
+        for i, (x, z, h, w, d, row, taken) in enumerate(lot["bays"]):
+            if taken >= lot["full"]:
+                continue
+            key = ("lot", *lk, i)
+            k = int(np.searchsorted(CUM, rnd("body", *key)))
+            L0, W0, _ = BODY[k]
+            f, r = np.array([np.sin(h), np.cos(h)]), np.array([np.cos(h), -np.sin(h)])
+            # people stop at the wheel stop or a little before it, seldom in the middle and never quite straight
+            head = d / 2 - .1 - .7 * rnd("along", *key) ** 1.7
+            off = (rnd("off", *key) + rnd("off2", *key) - 1) * min(.26, (w - W0) / 2 - .16)
+            yaw = (rnd("yaw", *key) + rnd("yaw2", *key) + rnd("yaw3", *key) - 1.5) * .055
+            c = np.array([x, z]) + f * (head - L0 / 2) + r * off
+            behind = rnd("back", *key) < back
+            a = h + yaw + (np.pi if behind else 0)
+            cars.append((c, a, k, key, behind))
+    q = np.array([c[0] for c in cars])
+    F = np.array([[np.sin(c[1]), np.cos(c[1])] for c in cars])
+    R = np.c_[F[:, 1], -F[:, 0]]
+    S = np.array([BODY[c[2]][:2] for c in cars])
+    # the ground under it: nine points for what it is and how high, four of them under the wheels
+    uv = [(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)]
+    pt = np.array([q + F * (S[:, :1] / 2 * a) + R * (S[:, 1:] / 2 * b) for a, b in uv])
+    soil = np.isin(items_ground.code(pt.reshape(-1, 2)), ok).reshape(9, -1).all(0)
+    wh = np.array([q + F * (S[:, :1] * .3 * a) + R * (S[:, 1:] * .42 * b) for a, b in ((1, 1), (1, -1), (-1, 1), (-1, -1))])
+    ys = ground(wh.reshape(-1, 2)).reshape(4, -1)
+    under = ground(pt.reshape(-1, 2)).reshape(9, -1)
+    curb = masks().curb(pt[:, :, 0].ravel(), pt[:, :, 1].ravel()).reshape(9, -1).max(0)
+    boxes, last = [outline(*c[0], c[1], c[2]) for c in cars], []
+    dead = np.zeros(len(cars), bool)
+    tree = shapely.STRtree(boxes)
+    for n, (c, a, k, key, behind) in enumerate(cars):
+        L0, W0, _ = BODY[k]
+        y = ys[:, n]
+        pitch = -float(np.arctan2(y[:2].mean() - y[2:].mean(), L0 * .6))
+        roll = float(np.arctan2(y[[0, 2]].mean() - y[[1, 3]].mean(), W0 * .84))
+        warp = abs(y[0] - y[1] - y[2] + y[3]) / 4
+        plane = np.array([y.mean() + (y[:2].mean() - y[2:].mean()) / (L0 * .6) * L0 / 2 * i + (y[[0, 2]].mean() - y[[1, 3]].mean()) / (W0 * .84) * W0 / 2 * j for i, j in uv])
+        why = ("on a kerb or in the street" if curb[n] > -.05 else "ground is something else" if not soil[n]
+               else "tree or post" if len(posts.query(boxes[n].buffer(.35), predicate="intersects"))
+               else "wall" if len(walls.query(boxes[n].buffer(.08), predicate="intersects"))
+               else "ground not even" if warp > .05 or np.abs(under[:, n] - plane).max() > .14 or abs(pitch) > .16 or abs(roll) > .16
+               else "car in the street" if len(street.query(boxes[n].buffer(.25), predicate="intersects"))
+               else "car beside it" if any(j < n and not dead[j] and boxes[j].distance(boxes[n]) < .12 for j in tree.query(boxes[n].buffer(.2))) else "")
+        if why:
+            stat[why] += 1
+            dead[n] = True
+            continue
+        col = 0xF0F1EF if k == 7 and rnd("van", *key) < .7 else _paint(rnd("paint", *key))
+        for again in range(3):
+            if col not in last[-2:] or k == 7:
+                break
+            col = _paint(rnd("paint", again, *key))
+        last.append(col)
+        stat["backed in"] += behind
+        P.add("parked_car", c[0], float(y.mean()), c[1], a, 1, k, col, round(pitch, 4), round(roll, 4))
+    log("cars in lots", len(P.rows["parked_car"]), "of", len(cars), dict(stat))
+    return P
+
+
+def merge_lots(out):
+    """The cars of the lots into the tile files as they are, without a new run of everything else."""
+    d, mine = OUT / "props", WORK / "streets" / "lot_cars.json"
+    old = json.loads(mine.read_text()) if mine.exists() else {}
+    T, street, crowd = {}, [], []
+    for f in sorted(d.glob("*.json")):
+        T[f.stem] = t = json.loads(f.read_text())
+        gone = {json.dumps(r) for r in old.get(f.stem, ())}
+        if gone and "parked_car" in t:
+            t["parked_car"] = [r for r in t["parked_car"] if json.dumps(r) not in gone]
+        i, j = map(int, f.stem.split("_"))
+        street += [[r[0] + i * TILE, r[1], r[2] + j * TILE, *r[3:]] for r in t.get("parked_car", ())]
+        crowd += [(r[0] + i * TILE, r[2] + j * TILE) for k, rows in t.items() if k != "parked_car" for r in rows]
+    new = {k: v["parked_car"] for k, v in lots(street, crowd).tiles().items()}
+    out.mkdir(parents=True, exist_ok=True)
+    for k in sorted(set(new) | set(old)):
+        t = T.setdefault(k, {})
+        t["parked_car"] = t.get("parked_car", []) + new.get(k, [])
+        (out / f"{k}.new").write_text(json.dumps(t, separators=(",", ":")))
+        (out / f"{k}.new").replace(out / f"{k}.json")
+    if out == d:
+        mine.write_text(json.dumps(new, separators=(",", ":")))
+    log("tiles written", len(set(new) | set(old)), "to", out, "street cars", len(street))
 
 
 def _paint(u):
     return PAINT[int(np.searchsorted(PC, u))][0]
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+    if sys.argv[1:2] != ["lots"]:
+        sys.exit(__doc__)
+    merge_lots(Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT / "props")

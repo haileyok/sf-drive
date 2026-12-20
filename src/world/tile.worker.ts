@@ -207,7 +207,7 @@ scope.onmessage = async (e) => {
     // in squares: only those that are seen get drawn
     if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
     // houses.ts keeps its own lists, and items are packed already
-    if (q.type === "ground" || q.type === "sfm") meshes = meshes.map(pack);
+    if (q.type === "ground" || q.type === "sfm" || q.type === "props") meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();
     for (const m of meshes) {
       list.add(m.index.buffer);

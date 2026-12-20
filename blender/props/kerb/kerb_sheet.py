@@ -15,7 +15,7 @@ AREA = {"iron": (0, 0, 768, 768), "coat": (776, 0, 512, 512), "conc": (1296, 0, 
         "pay": (1024, 520, 400, 1000), "payside": (1432, 528, 200, 400), "pbadge": (1432, 936, 200, 200),
         "flag0": (1640, 528, 280, 400), "flag1": (1640, 936, 280, 400), "times": (1432, 1144, 200, 260), "mail": (1640, 1344, 330, 220), "alarm": (1432, 1412, 200, 150),
         "rackface": (408, 1512, 608, 288), "solar": (1024, 1528, 256, 256), "belly": (1288, 1572, 256, 300), "hyd": (716, 1302, 150, 90), "screen": (874, 1204, 142, 90), "glassface": (1552, 1572, 256, 256),
-        "bike": (0, 1808, 700, 120), "kiosk": (1816, 1572, 224, 420)}
+        "wcsign": (1290, 1884, 500, 150), "wcpanel": (1028, 1796, 236, 244), "bike": (0, 1808, 700, 120), "kiosk": (1816, 1572, 224, 420)}
 CELL = 50
 SW = {"white": ("#e2e2dd", .5, 0), "black": ("#141516", .5, 0), "grey": ("#7f8485", .5, 0), "dark": ("#070707", .95, 0), "rubber": ("#121212", .8, 0), "zinc": ("#94979a", .45, .85), "steel": ("#a3a6a8", .30, .95),
       "rusty": ("#5b3a26", .85, .1), "brass": ("#9a7a3c", .35, .9), "chrome": ("#c9cbcc", .12, 1), "lens": ("#22282b", .08, 0), "mirror": ("#eef0ee", .25, 0), "amber": ("#d9870f", .3, 0), "red": ("#a5141e", .3, 0), "gold": ("#c79a35", .3, 1), "blue": ("#1f4f94", .45, 0), "cloth": ("#e2e2dd", .92, 0), "skin": ("#e2e2dd", .60, 0)}
@@ -376,6 +376,25 @@ def main(folder):
         words(d, "$4 TO UNLOCK", w / 2, h * .93, h * .03, "#e8b23c")
     sh.drawn("payside", side, 3, .5); sh.drawn("pbadge", badge, 3, .4); sh.drawn("solar", solar, 3, .35, .10); sh.drawn("belly", belly, 3, .5); sh.drawn("hyd", hyd, 4, .5); sh.drawn("screen", screen, 4, .2, .1)
     sh.drawn("glassface", city, 3, .3, .2); sh.drawn("bike", bike, 3, .4); sh.drawn("kiosk", kiosk, 3, .4)
+
+    def wcsign(d, w, h, z):
+        d.rectangle([0, 0, w, h], fill="#0d3b2a"); d.rounded_rectangle([w * .012, h * .05, w * .988, h * .95], 24, outline="#d8c78a", width=6)
+        words(d, "PUBLIC TOILET", w * .60, h * .38, h * .42, "#f3efe0", width=w * .66); words(d, "BAÑO   \u2022   FREE   \u2022   OPEN 6 TO 10", w * .60, h * .75, h * .17, "#d8c78a", width=w * .66)
+        for x, skirt in ((.085, 0), (.175, 1)):
+            x *= w; r = h * .085
+            d.ellipse([x - r, h * .17, x + r, h * .17 + 2 * r], fill="#f3efe0")
+            d.polygon([(x - r * .8, h * .36), (x + r * .8, h * .36), (x + r * 2.0, h * .66), (x - r * 2.0, h * .66)] if skirt else [(x - r * 1.5, h * .36), (x + r * 1.5, h * .36), (x + r * 1.1, h * .64), (x - r * 1.1, h * .64)], fill="#f3efe0")
+            for a in (-1, 1):
+                d.rectangle([x + a * r * .55 - r * .38, h * .62, x + a * r * .55 + r * .38, h * .86], fill="#f3efe0")
+
+    def wcpanel(d, w, h, z):
+        d.rectangle([0, 0, w, h], fill="#b9bdbf"); d.rounded_rectangle([w * .05, h * .05, w * .95, h * .95], 24, outline="#6d7275", width=5)
+        for i, (t, c) in enumerate((("VACANT", "#2fae4e"), ("IN USE", "#5b1a17"), ("CLEANING", "#5a4712"))):
+            y = h * (.16 + .115 * i); d.ellipse([w * .12, y - h * .035, w * .12 + h * .07, y + h * .035], fill=c); words(d, t, w * .27, y, h * .075, "#1b1d1e", at="lm", width=w * .6)
+        d.ellipse([w * .34, h * .50, w * .66, h * .50 + w * .32], fill="#e7e9ea", outline="#4b5053", width=7); words(d, "PUSH", w * .5, h * .50 + w * .16, h * .085, "#1b1d1e")
+        words(d, "DOOR OPENS BY ITSELF", w * .5, h * .88, h * .055, "#1b1d1e", width=w * .8)
+        return [((w * .34, h * .50, w * .66, h * .50 + w * .32), .7, .2)]
+    sh.drawn("wcsign", wcsign, 3, .4); sh.drawn("wcpanel", wcpanel, 3, .4)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     q8 = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255 + .5).astype(np.uint8))

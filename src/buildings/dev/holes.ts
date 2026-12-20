@@ -1,24 +1,28 @@
 /**
  * node holes.js <tile.json> <"=" and a house id, or a number of houses> [outdir]: places where one looks into a house through a gap. From twelve sides, 1 cm to the pixel, below
- * 7 m over the pavement: if the first surface that a ray meets is seen from behind and nothing closes the gap within 35 cm, whatever lies beyond the house shows there. Joinery only.
+ * 7 m over the pavement: if the first surface that a ray meets is seen from behind and nothing closes the gap within 35 cm, whatever lies beyond the house shows there. Joinery only. Houses that stand wall to wall with it are there as well.
  * With an outdir: pictures, red = gap, grey = depth. STYLE=storefront takes only houses of one style. WHERE=20 lists every gap larger than 20 cm2.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { buildTile } from "../index";
 import type { HouseMesh } from "../sink";
-import type { TileJson } from "../types";
+import { ROW, type TileJson } from "../types";
 
 const [file, which, out] = process.argv.slice(2), json = JSON.parse(readFileSync(file, "utf8")) as TileJson, STEP = 0.01, TOP = Number(process.env.TOP ?? 7);
 const ids = json.buildings.map((b, i) => [b, i] as const).filter(([b]) => !b.landmark && (!process.env.STYLE || b.style === process.env.STYLE) && (which[0] !== "=" || b.id === which.slice(1))).slice(0, which[0] !== "=" ? Number(which) : 99);
 let all = 0;
+/** by house: the box around it, for finding those that stand wall to wall */
+const table = buildTile(json, 1, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, boxes = new Map(Array.from({ length: table.length / ROW }, (_, h) => [table[h * ROW], table.subarray(h * ROW + 7, h * ROW + 13)] as const));
 for (const [b, i] of ids) {
   let open_ = 0;
-  const mesh = (buildTile(json, 0, { ids: [i], fine: true }) as HouseMesh[]), sums: string[] = [];
+  const own = buildTile(json, 0, { ids: [i], fine: true }) as HouseMesh[], me = boxes.get(i);
+  if (!me) continue;
+  const beside = [...boxes].filter(([k, q]) => k !== i && [0, 2].every((c) => q[c] < me[c + 3] + 0.4 && q[c + 3] > me[c] - 0.4)).map(([k]) => k), mesh = [...own, ...(buildTile(json, 0, { ids: beside }) as HouseMesh[])], sums: string[] = [];
   for (let az = 0; az < 360; az += 30) for (const el of [-8, 8]) {
     const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180, d = [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)], r = [Math.cos(a), 0, -Math.sin(a)];
     const u = [d[1] * r[2] - d[2] * r[1], d[2] * r[0] - d[0] * r[2], d[0] * r[1] - d[1] * r[0]], M = [r, u, d], box = [Infinity, Infinity, -Infinity, -Infinity];
     const S = mesh.map((m) => { const p = m.attributes.position.data, o = new Float32Array(p.length); for (let k = 0; k < p.length; k += 3) for (let c = 0; c < 3; c++) o[k + c] = M[c][0] * p[k] + M[c][1] * p[k + 1] + M[c][2] * p[k + 2]; return o; });
-    mesh.forEach((m, q) => { const p = m.attributes.position.data; for (let k = 0; k < p.length; k += 3) { if (p[k + 1] > b.base + TOP || p[k + 1] < b.base - 1) continue; box[0] = Math.min(box[0], S[q][k]); box[1] = Math.min(box[1], S[q][k + 1]); box[2] = Math.max(box[2], S[q][k]); box[3] = Math.max(box[3], S[q][k + 1]); } });
+    own.forEach((m, q) => { const p = m.attributes.position.data; for (let k = 0; k < p.length; k += 3) { if (p[k + 1] > b.base + TOP || p[k + 1] < b.base - 1) continue; box[0] = Math.min(box[0], S[q][k]); box[1] = Math.min(box[1], S[q][k + 1]); box[2] = Math.max(box[2], S[q][k]); box[3] = Math.max(box[3], S[q][k + 1]); } });
     const w = Math.ceil((box[2] - box[0]) / STEP), h = Math.ceil((box[3] - box[1]) / STEP);
     if (!(w * h < 6e7)) continue;
     const D = new Float32Array(w * h).fill(1e9), E = new Float32Array(w * h).fill(1e9), back = new Uint8Array(w * h);

@@ -319,7 +319,7 @@ company vans (`cars/looks.py`; `COMPANY` says which looks belong to a company, `
 
 | Node | Shown (parked / driving) | Triangles | Materials, parked | Has |
 | --- | --- | --- | --- | --- |
-| `.l0` | to 27 / 24 m | 60 to 107 k | `paint`, `car_parts`, `car_panes` | everything, seats and dashboard too; a file of its own (`near`) |
+| `.l0` | to 16 / 20 m | 60 to 107 k | `paint`, `car_parts`, `car_panes` | everything, seats and dashboard too; a file of its own (`near`) |
 | `.l1` | to 45 m | 6 to 22 k | the same three | simplified, plain interior, wheels as separate kinds when driving |
 | `.l2` | to 120 m | 2.6 to 4.1 k (bus 6.3 k) | `paint`, `car_parts` | the middle form: opaque glossy panes, painted spokes, wheels part of the body, closed underneath |
 | `.l3` | beyond | 0.8 to 2.5 k (bus 4.7 k) | the same two | the outline |
@@ -331,6 +331,12 @@ The distances are in `src/world/props.ts` and `traffic.ts`. Driving bodies keep 
 - The middle form also throws the near shadows: keep its outline inside that of `.l0` (within 1 cm; only the wheel arches differ more) and leave no gap one can look through. Behind panel gaps and arches it has a dark backing.
 - The dark lining behind the skin of `.l1` and `.l2` sits 12 mm further in than that of `.l0`, because the simplified skin moves; a recess deeper than that (a roll door) needs `back_in` in the body's data.
 - `build.py --mid` builds `.l1` and `.l2` only, a third of the time.
+- `.l1` begins at 16 m, so what the eye finds first there must match `.l0`: the grey of the tyres (`RUBBER`), the ground of the lamps, amber and bulbs, a bright lip round alloy rims, the door handles, the far wheels seen under the floor.
+
+### Where they stand
+
+`pipeline/streets_cars.py`: along the kerbs, and in the bays of the parking lots (`WORK/lots.json` from `lots_layout.py`; a car stands where `taken` is below `full`). In the lots 21 % have backed in, 6 to 46 % by lot; all stand up to
+0.26 m off centre and 5° off angle. Left out: cars whose outline touches a kerb, a wall, a lawn or another car, and bays on ground that is not even. `python streets_cars.py lots` renews the cars of the lots alone.
 
 ### In the traffic
 
@@ -349,12 +355,27 @@ the spokes, the lid between raised fenders. Its paint comes from `src/game/drive
 
 `cyclist.v<n>` has the same format with two wheels.
 
+## Cable cars
+
+`cable_car.v<n>`: `v0` to `v2` single-ended, 8.4 m (maroon 15, green 3, blue and yellow 22), `v3` double-ended, 9.2 m (maroon 52). `cable_table`: the wooden turntable. The railway is an invented one, the boards name the streets.
+Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head` and `tail`.
+
+| Node | Triangles (`v0` to `v2` / `v3`) |
+| --- | --- |
+| `.l0` | 29 k / 34 k |
+| `.l1` | 12 k / 13 k |
+| `.l2` | 1.4 k / 1.7 k |
+
+`rail/cable.py` builds them, `rail/cable_sheet.py` paints the panels and boards (one sheet, 2048 x 1024), `rail/cable_export.py` writes the files. `pipeline/streets_cable.py` puts them on the 1067 mm tracks of
+OpenStreetMap: one on the turntable at Powell and Market, two that wait behind it, one at the end of California Street. They are drawn to 420 m, and are solid.
+
 ## How the props get into the game
 
 | Folder in `blender/props` | Builds |
 | --- | --- |
 | `cars/` | all vehicles: `build.py <body> <out.npz> --look '{...}' [--drive]`, then `export.py`. Bodies are drawn as curves (`bodies.py`, `fleet.py`, `bus_body.py`, `step_body.py`), lettering is cut from vinyl (`livery.py`), covers are cloth (`cover.py`) |
 | `poles/` | utility poles and everything of galvanised steel (lamps, signal posts and heads), street blades, stop signs |
+| `rail/` | cable cars and their turntable |
 | `kerb/` | what stands along the kerb: `kerb.py` (small things), `kerb2.py` (ornamental lamps, shelters, columns, flags), `kerb3.py` (parklets), `moto.py`, `rider.py`; `kerb_export.py` |
 
 None of this needs the graphics card: numpy surfaces, `look.py` for a preview on the processor, `glb.py` for the files (quantised, packed with meshoptimizer; `glbpack.py` packs a finished GLB of anybody else).
