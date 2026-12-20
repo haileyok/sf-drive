@@ -350,8 +350,14 @@ vans, 22 a plain coupe.
 - **Two files:** `glb` has the three forms from LOD1 on (in a bundle, see below), `near` has LOD0 (0.7 to 1.4 MB) and is fetched when one of these cars is close. Until the far file is here, another body of the same
   group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
 
-The player's car (`cars/sport_body.py`, `cars/sport.py`) has parts that no other body has: round lamps set into the fenders, a light bar from side to side, calipers fixed to the body behind
-the spokes, the lid between raised fenders. Its paint comes from `src/game/drive.ts`.
+The player's car (`cars/sport_body.py`, `cars/sport.py`, `cars/hero.py`) is seen from 5 m all the time, so it has parts that no other body has: rims cut from an outline with a turned face,
+drilled discs in front of a shield and a damper, round lamps with lenses in a dark dish, a light bar from side to side, a black panel round plate and pipes, and a full cabin with switches, vents, seams and belts.
+Its paint comes from `src/game/drive.ts`.
+
+- `helm: [x, y, z, tilt]` on `car.v11`: the middle of the steering wheel and how far it leans, in radians. The kinds `car.v11.steer` (origin = its middle, not tilted) and `car.v11.driver` lie in the `near` file only and are drawn with
+  LOD0; the further forms have both in the body.
+- `traffic.guest`: `turn` is the angle of the steering wheel (clockwise as the driver sees it; `traffic.ts` sets it from `steer`), `driven = true` leaves the generic driver out, for a figure of one's own.
+- `build.py sport <out.npz> --look ... --drive` makes it, `export.py` packs it (`CAR_TEX` names another folder with textures), `bundle.py <folder> traffic` afterwards.
 
 `cyclist.v<n>` has the same format with two wheels.
 
@@ -389,6 +395,12 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
 
 **Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
 drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
+
+**Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
+behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
+
+**Spread over pictures.** Which props are drawn at which form is worked out in rounds: `props.ts` begins one, goes on for about a millisecond per picture (`go`), and shows the result all at once (`commit`). Buffers are filled in place;
+new ones are only made when a kind outgrows its own.
 
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
 rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`). A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.

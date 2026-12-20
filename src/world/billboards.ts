@@ -9,10 +9,12 @@ import { enlist } from "../core/crew";
 import { toMesh } from "../core/meshes";
 import { texture } from "../core/net";
 import { NIGHT } from "../core/accents";
+import { view } from "../core/view";
 
 interface Site { x: number; y: number; z: number; heading: number; w: number; h: number; on: "roof" | "wall" | "pole"; lift: number; design: number; street: string }
 
-const REACH = 1300;
+/** A picture is fetched from this far away, and from this far by somebody who races past: the board is twenty pixels wide there. */
+const REACH = 1300, RACING = 650;
 
 /** Collects boxes given in a board's own frame: x to the right seen from the front, y up, z out of the front. */
 class Boxes {
@@ -148,8 +150,9 @@ export class Billboards {
     // floodlights from below at night
     const lit = NIGHT.billboard * Math.min(1, Math.max(0, (this.env.night - 0.2) * 3));
     for (const m of this.art.values()) m.emissiveColor.set(lit, lit * 0.95, lit * 0.86);
+    const reach = view.speed > 20 ? RACING : REACH;
     this.sites.forEach((s, k) => {
-      if (Math.hypot(s.x - x, s.z - z) > REACH || this.faces[k]) return;
+      if (Math.hypot(s.x - x, s.z - z) > reach || this.faces[k]) return;
       const a = Math.sin(s.heading), b = Math.cos(s.heading), at = (u: number, v: number) => [u * b + 0.012 * a, v, -u * a + 0.012 * b];
       const m = toMesh(`billboard ${s.street}`, { name: "face", material: "art", vertexCount: 4, index: new Uint32Array([0, 2, 1, 0, 3, 2]), attributes: {
         // seen from the front, the board's own x runs to the left

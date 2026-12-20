@@ -14,6 +14,8 @@ AREA = {
     "chars": (0, 520, 1152, 480), "plate_top": (1168, 520, 864, 96), "plate_bot": (1168, 632, 864, 96), "plate_edge": (1168, 744, 864, 64),
     "fins": (1168, 824, 256, 256), "facet": (1440, 824, 256, 256), "ridge": (1712, 824, 256, 256), "dash": (0, 1016, 512, 256), "carpet": (528, 1016, 320, 320), "rust": (864, 1096, 320, 320), "stick": (1200, 1096, 512, 512),
     "ribs": (0, 1640, 256, 256), "foil": (272, 1640, 512, 384),
+    # the coupe one drives: a flat tyre, a drilled brake disc (a quarter of it), dials, hide, a seam
+    "wall2": (800, 1640, 1240, 136), "disc": (800, 1784, 512, 120), "dials": (800, 1912, 640, 128), "map": (1320, 1784, 400, 120), "hide": (1728, 1096, 256, 256), "seam": (1728, 1360, 256, 64), "holes": (1728, 1432, 256, 128),
 }
 CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 CELL = 60
@@ -262,8 +264,113 @@ def parts():
     a = noise(rng, h, w, 5) + .6 * noise(rng, h, w, 1.5)
     C[s] = lin("#5a2c14") * (1 + .25 * a[..., None])
     H[s], R[s] = a * .6, .92
+    sporty(at, C, R, M, O, H, put)
     N = normal(H, .55)
     return C, R, M, O, N
+
+
+def sporty(at, C, R, M, O, H, put):
+    """what only the coupe has; drawn last, so that the rest of the sheet stays as it is"""
+    from glyphs import text_shapes
+    rng = np.random.default_rng(77)
+    s, w, h = at("wall2")  # half a turn; v = 0 at the rim
+    y = (np.arange(h)[::-1] / h)[:, None] * np.ones(w)
+    x = np.arange(w)[None] * np.ones((h, 1))
+    H_ = 2.6 * np.exp(-((y - .055) / .035) ** 4) + np.exp(-((y - .135) / .008) ** 2) + .9 * np.exp(-((y - .80) / .008) ** 2)  # the rib that keeps kerbs away from the rim
+    H_ += .45 * (np.sin(x * 2 * np.pi / 6) > 0) * ((y > .82) & (y < .97))
+    im = Image.new("L", (w, h), 0)
+    d = ImageDraw.Draw(im)
+    put("NORTH FORK", 250, h * .55, h * .28, 1.32, dr=d)
+    put("APEX SPORT", 965, h * .52, h * .22, 1.32, dr=d)
+    put("255/35 ZR 20 97Y", 628, h * .50, h * .12, 1.2, dr=d)
+    put("MAX LOAD 730 KG  MAX PRESS 340 KPA  RADIAL TUBELESS", 965, h * .77, h * .06, 1.2, dr=d)
+    H_ += gaussian_filter(np.asarray(im, float) / 255, .5) * 1.8
+    H[s] = gaussian_filter(H_, .5) + noise(rng, h, w, 1.0) * .05
+    dust = np.clip(.4 + .25 * noise(rng, h, w, 26), 0, 1)
+    C[s] = lin("#19191a") * (1 - .18 * dust[..., None]) + lin("#45423e") * .18 * dust[..., None]
+    R[s] = .56 + .18 * dust
+    s, w, h = at("disc")  # v = 0 inside; 28 holes in seven curved rows
+    y = (np.arange(h)[::-1] / h)[:, None] * np.ones(w)
+    x = np.arange(w)[None] * np.ones((h, 1))
+    ring = noise(rng, h, 4, (1.1, 9))[:, :1] * np.ones((1, w))
+    c = .36 + .022 * ring + .012 * noise(rng, h, w, (1, 60))
+    c = np.where(y > .955, .24, c)
+    C[s] = c[..., None] * np.array([1.0, .985, .97])
+    R[s], M[s] = .40 + .05 * ring, .75
+    hole = np.full((h, w), 9.0)
+    n = 7
+    for i in range(-1, n + 1):
+        for k, q in enumerate((.17, .39, .61, .83)):
+            cx, cy = (i + .5 + .30 * k * .8 - .30) * w / n, (1 - q) * h
+            hole = np.minimum(hole, np.hypot((x - cx) / 7.4, (np.arange(h)[:, None] - cy) / 6.0))
+    k = np.clip((1.12 - hole) * 6, 0, 1)
+    C[s] *= (1 - .97 * k)[..., None]
+    R[s], M[s], O[s] = R[s] * (1 - k) + .95 * k, M[s] * (1 - k), 1 - .8 * k
+    H[s] = -3.0 * k + 1.2 * np.exp(-((hole - 1.25) / .15) ** 2) * 0
+    s, w, h = at("dials")
+    im = Image.new("RGB", (w * 2, h * 2), (6, 6, 7))
+    d = ImageDraw.Draw(im)
+    for i, (n_, big, red) in enumerate(((8, 0, 0), (32, 1, 0), (9, 1, 7), (6, 0, 0), (8, 0, 0))):
+        X, Y, r = (i + .5) * h * 2, h, h * .94
+        d.ellipse([X - r, Y - r, X + r, Y + r], fill=(11, 11, 12), outline=(120, 120, 122), width=5)
+        m = 8 if n_ == 32 else n_
+        for j in range(m * 4 + 1):
+            a = np.radians(225 - 270 * j / (m * 4))
+            e, l, wd = np.array([np.cos(a), -np.sin(a)]), (.20 if j % 4 == 0 else .10) * r, 5 if j % 4 == 0 else 3
+            p, q = np.array([X, Y]) + e * r * .92, np.array([X, Y]) + e * (r * .92 - l)
+            d.line([*p, *q], fill=(226, 224, 216) if not red or j < red * 4 else (208, 34, 20), width=wd)
+            if j % 4 == 0 and big:
+                g, tw = text_shapes(str(j // 4 * (4 if n_ == 32 else 1)), 28, stroke=.17)
+                o = np.array([X, Y]) + e * r * .58
+                for t in getattr(g, "geoms", [g]):
+                    d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in t.exterior.coords], fill=(226, 224, 216))
+                    for z in t.interiors:
+                        d.polygon([(o[0] - tw / 2 + u, o[1] + 14 - v) for u, v in z.coords], fill=(11, 11, 12))
+        a = np.radians((190, 214, 201, 150, 170)[i])
+        e, g_ = np.array([np.cos(a), -np.sin(a)]), np.array([np.sin(a), np.cos(a)])
+        o = np.array([X, Y])
+        d.polygon([tuple(o - e * r * .18 + g_ * 5), tuple(o + e * r * .80 + g_ * 2), tuple(o + e * r * .80 - g_ * 2), tuple(o - e * r * .18 - g_ * 5)], fill=(224, 60, 22))
+        d.ellipse([X - r * .13, Y - r * .13, X + r * .13, Y + r * .13], fill=(30, 30, 32))
+    C[s], R[s] = np.asarray(im.resize((w, h), Image.LANCZOS), float) / 255, .22
+    s, w, h = at("map")  # the screen in the middle of the dashboard
+    im = Image.new("RGB", (w * 2, h * 2), (10, 13, 19))
+    d = ImageDraw.Draw(im)
+    a = np.radians(9)
+    T = lambda u, v: (470 + u * np.cos(a) - v * np.sin(a), 120 + u * np.sin(a) + v * np.cos(a))
+    d.polygon([T(-190, -260), T(-120, -260), T(-120, 260), T(-190, 260)], fill=(16, 32, 26))
+    d.polygon([T(230, -260), T(700, -260), T(700, 260), T(300, 260), T(210, 40)], fill=(14, 26, 44))
+    for i in range(-12, 13):
+        d.line([*T(i * 34, -300), *T(i * 34, 300)], fill=(40, 46, 58), width=5 if i % 4 == 0 else 2)
+        d.line([*T(-420, i * 26), *T(420, i * 26)], fill=(40, 46, 58), width=5 if i % 4 == 1 else 2)
+    d.line([*T(34, 300), *T(34, 26), *T(136, 26), *T(136, -300)], fill=(58, 132, 222), width=9, joint="curve")
+    d.polygon([T(34, 28), T(24, 56), T(34, 49), T(44, 56)], fill=(236, 240, 246))
+    d.rectangle([0, 0, 176, h * 2], fill=(7, 8, 11))
+    for i in range(4):
+        d.rounded_rectangle([22, 22 + i * 52, 52, 48 + i * 52], 6, fill=((56, 122, 200), (190, 78, 52), (72, 152, 98), (120, 122, 130))[i])
+        d.rectangle([66, 30 + i * 52, 66 + (80, 62, 92, 70)[i], 38 + i * 52], fill=(120, 124, 132))
+    C[s], R[s] = np.asarray(im.resize((w, h), Image.LANCZOS), float) / 255 * 1.25, .10
+    white = lin(SW["white"][0])
+    s, w, h = at("hide")
+    g = np.abs(noise(rng, h, w, 1.25))
+    H[s] = -np.clip(1 - g * 1.9, 0, 1) * .34 + .08 * noise(rng, h, w, 6)
+    C[s] = white * (1 - .05 * np.clip(1 - g * 1.9, 0, 1) + .02 * noise(rng, h, w, 12))[..., None]
+    R[s] = .50 + .05 * np.clip(noise(rng, h, w, 2), -1, 1)
+    s, w, h = at("seam")  # two rows of stitches beside a fold
+    y = np.arange(h)[:, None] * np.ones(w)
+    x = np.arange(w)[None] * np.ones((h, 1))
+    fold = np.exp(-((y - h / 2) / 2.2) ** 2)
+    st_ = sum(np.clip(1.3 - np.hypot(((x + 4 * (o > h / 2)) % 16 - 8) / 5.0, (y - o) / 1.9), 0, 1) for o in (h * .30, h * .70))
+    st_ = np.clip(st_ * 2, 0, 1)
+    H[s] = -4 * fold + 2.2 * st_ + .10 * noise(rng, h, w, 2)
+    C[s] = white * (1 - .55 * fold)[..., None] * (1 + .30 * st_[..., None])
+    R[s] = .55
+    s, w, h = at("holes")  # perforated hide in the middle of the seats
+    y, x = np.mgrid[0:h, 0:w].astype(float)
+    dd = np.full((h, w), 9.0)
+    for ox, oy in ((0, 0), (8, 8)):
+        dd = np.minimum(dd, np.hypot((x + ox) % 16 - 8, (y + oy) % 16 - 8))
+    k = np.clip(2.9 - dd, 0, 1)
+    H[s], C[s], R[s], O[s] = -2.5 * k, white * (.93 - .72 * k)[..., None], .55, 1 - .5 * k
 
 
 GRADES = 4  # of dirt: washed yesterday, a week, a month, never

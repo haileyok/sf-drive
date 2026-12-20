@@ -316,7 +316,7 @@ async function start() {
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk, Shift runs, G fly · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
   let last = performance.now(), work = 0;
-  const was = camera.position.clone();
+  const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
@@ -330,6 +330,12 @@ async function start() {
     player.step(dt);
     const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
     sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
+    // whoever walks or stands on the road is somebody the cars stop for; a camera that flies over it isn't
+    const people = traffic.sim?.walkers;
+    if (people) {
+      people.length = 0;
+      if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
+    }
     was.copyFrom(p);
     TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
     env.update(dt);

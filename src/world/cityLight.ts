@@ -47,6 +47,20 @@ vec3 lampLight(vec3 P, vec3 N) {
   float up = exp(-max(0.0, h - 4.5) * 0.24);
   float face = mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
   return sum + e * up * face * cityLamp.x;
+}
+// For cars and other round things, which show at once whether light has a direction: from above, and from where the pool on the road grows brighter.
+vec3 lampShape(vec3 P, vec3 N) {
+  vec2 at = cityUv(P.xz), uv = cityUv(P.xz + N.xz * 2.2);
+  if (cityLamp.w < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
+  vec4 s = texture2D(citySkyMap, uv);
+  vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y));
+  if (cityLamp.x < 0.001) return sum;
+  vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec3 e = q.rgb * q.rgb, here = o.rgb * o.rgb;
+  float h = max(0.0, P.y - s.b), lean = clamp(log((e.g + 0.02) / (here.g + 0.02)), -1.0, 1.0);
+  vec3 low = e * exp(-h * 0.5);                                         // shops and porches: from the side
+  float down = N.y > 0.0 ? mix(0.36, 1.0, N.y) : mix(0.36, 0.05, -N.y);
+  float face = clamp(down + 0.55 * lean, 0.05, 1.1);
+  return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), clamp((1.0 - q.a) * 1.275, 0.0, 1.0)) * exp(-max(0.0, h - 4.5) * 0.24) * cityLamp.x;
 }`;
 
 export function bindCityLight(u: UniformBuffer, env: Env): void {
