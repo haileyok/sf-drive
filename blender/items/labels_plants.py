@@ -192,6 +192,30 @@ def spike(c, i):
             leafed(c, pieces(13)[0], 35, 232 - q * 2.5, 34, (-1) ** q * c.r.uniform(40, 110), .9, (1, 1.05, 1.0), .5)
 
 
+@label("twig_horsetail", 130, 1000, 1.5, 2, alpha=True)
+def horsetail(c, i):
+    """rods of horsetail as they stand side by side: dull green, jointed, a black and a pale ring at every joint, a dark cone at the tip"""
+    W, H = c.im.size
+    s, out, al = H / 1000, np.zeros((H, W, 3)), np.zeros((H, W))
+    y, x = np.mgrid[0:H, 0:W] / s                                             # mm, from the top
+    for q in range(11):
+        r, top, x0, x1 = c.r.uniform(2.9, 4.3), 1000 * c.r.uniform(0, .34) ** 1.2, c.r.uniform(8, 122), 0
+        x1 = np.clip(x0 + c.r.normal(0, 9), 6, 124)
+        d = (x - (x0 + (x1 - x0) * (1 - y / 1000) + 2.5 * np.sin(y / 260 + q))) / (r * np.clip((y - top) / 16, .15, 1))
+        on = (np.abs(d) < 1) & (y > top)
+        joint = np.cumsum(c.r.uniform(48, 82, 24)) - 30
+        z = y - top
+        near = np.abs(z - joint[np.abs(z[:, :1] - joint).argmin(1)][:, None])
+        ribs = 1 + .10 * np.sin(np.arcsin(np.clip(d, -1, 1)) * 14)
+        col = np.array([.33, .40, .20]) * c.r.uniform(.80, 1.18) * [c.r.uniform(.94, 1.1), 1, c.r.uniform(.85, 1.1)] * (.62 + .5 * np.sqrt(np.clip(1 - d * d, 0, 1)) - .10 * d)[..., None] * ribs[..., None]
+        col = col * (1.12 - .42 * np.clip(y / 1000, 0, 1) ** 2)[..., None]     # darker down where they stand close
+        col = np.where((near < 5.5)[..., None], np.array([.58, .56, .42]) * (.7 + .3 * np.sqrt(np.clip(1 - d * d, 0, 1)))[..., None], col)
+        col = np.where((near < 2.6)[..., None] | (z < 11)[..., None], [.10, .09, .06], col)
+        out[on], al[on] = col[on], 1
+    out[al == 0] = out[al > 0].mean(0)
+    c.im = Image.fromarray((np.clip(np.dstack([out, al]), 0, 1) * 255).astype(np.uint8), "RGBA")
+
+
 @label("bloom", 80, 80, 2.4, 4, alpha=True)
 def bloom(c, i):
     """0 gazania, 1 dandelion, 2 vinca, 3 sorrel leaf, from the scans"""
