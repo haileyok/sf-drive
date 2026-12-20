@@ -12,7 +12,7 @@ import shapely
 
 from common import CORE, OUT, WORK
 from heightfield import H
-from streets_base import (Props, base, ground, in_core, layer, log, masks, on_sidewalk, real_poles, rnd, to_road, tree_of)
+from streets_base import (Props, base, ground, in_core, layer, log, masks, off_ramps, on_sidewalk, real_poles, rnd, to_road, tree_of)
 from streets_data import Line, norm_name, osm, right_of
 
 # kind: [(x, y, z) of each lens in the model's frame], light colour class, lumens in thousands, how it spreads
@@ -63,6 +63,7 @@ def run(carry: dict, solid: list) -> Props:
     P, stat = Props(), defaultdict(int)
     m = masks()
     block = tree_of([s[:2] for s in solid])
+    solid_near = lambda p: [solid[i] for i in block.query_ball_point(p, 3.0)]
 
     real = []                                    # (x, z, source, forced)
     for k, tag in (("LIGHT POLE", "light"), ("MUNI POLE", "muni"), ("UTILITY POLE", "wood")):
@@ -82,6 +83,7 @@ def run(carry: dict, solid: list) -> Props:
             if not ok[0]:
                 continue
             p = w[0]
+        p = off_ramps([p], solid_near(p))[0]
         real.append((*p, "osm:" + str(n["t"].get("lamp_mount"))))
     # utility poles
     wood = [n for n in osm()["node"] if n["t"].get("power") == "pole"]
@@ -90,7 +92,7 @@ def run(carry: dict, solid: list) -> Props:
     near = sd > -3.2
     ws, ok = on_sidewalk(wq[near], 0.5, 4.5)
     wq = np.vstack([ws[ok], wq[sd <= -3.2]])
-    wq = wq[~m.in_building(wq[:, 0], wq[:, 1]) & in_core(wq, 20)]
+    wq = off_ramps(wq[~m.in_building(wq[:, 0], wq[:, 1]) & in_core(wq, 20)])
 
     # merge: sign-bearing poles first, then OSM, then the rest
     pts, tag = [], []
@@ -169,6 +171,8 @@ def run(carry: dict, solid: list) -> Props:
                         continue
                     w0 = e.at(np.array([t]), np.array([e.shift + side * (e.width / 2 + 0.5)]))
                     w, ok = on_sidewalk(w0, 0.6, 3.5)
+                    if ok[0]:
+                        w = off_ramps(w)
                     if not ok[0] or block.query(w[0])[0] < 1.6 or m.bdist(*w[0]) < 0.5:
                         continue
                     best = w[0]

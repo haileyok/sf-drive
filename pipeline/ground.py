@@ -11,6 +11,7 @@ yards      front yards (needs WORK/lotline.json from BUILDINGS)              WOR
 classes    the partition of the ground, kerb ramps                           WORK/surfaces.pkl, road_polygons.pkl, surface.png
 surface    heights, retaining walls, yards' levels, crown of the roads       WORK/ground_h_*.npy, public/data/height.bin
 decks      elevated freeways and footbridges                                 WORK/ground_structures.pkl
+wells      stairs down to the stations, Hallidie Plaza, mouths of tunnels    WORK/ground_wells.pkl
 mesh       public/data/ground/{id}.sfm
 far        public/data/ground/{id}_far.sfm
 backdrop   public/data/far_land.sfm, backdrop.jpg
@@ -25,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "decks", "mesh", "far", "backdrop", "bridge")
+STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "decks", "wells", "mesh", "far", "backdrop", "bridge")
 
 
 def main(args):

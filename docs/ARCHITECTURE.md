@@ -89,9 +89,11 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   (along and away from the block side's kerb), `curb` (along the ring; up the face and over the top, 0 at the foot, 0.17 at the edge),
   `tactile` (from the plate's corner: 1.22 along the kerb, 0.61 up the ramp), `ramp` (from the middle of its foot: across, up) and
   `structure` (below). Numbers that the shader (`src/world/groundMaterial.ts`) reads from UVs:
-  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds;
+  `asphalt` v = 1 + metres to the kerb, at most 5; `path` u = 0 concrete, 1 asphalt (parks, car parks, alleys, below freeways), 2 bark, 3 ivy, 4 gravel, 5 soil with weeds,
+  6 slabs in panels (v = direction in radians + 4 * brightness 0 to 7), 7 brick (v the same way, variant 1 with bands), 8 stripes of setts (variant 1 wide);
   walls u along, v = height above the foot + 16 n, on level tops 8 + metres across + 16 n, with n = 1 + material + 8 * colour, materials 0 poured
-  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
+  concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`),
+  5 granite in slabs (colour 0 grey, 1 tan, 2 dark), 6 a station's tiles (u = metres from the daylight; the shader makes it dark there and lit further in); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
 - `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt
@@ -124,6 +126,12 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's
   own flight, or a drive (at most 1 : 3); garages outside every yard get a drive of their own. `WORK/ground_yards.pkl`: every face with polygon,
   kind and height function. Beds other than lawns are meshes `yard` of material `path`.
+- Sunken places (`pipeline/ground_wells.py`, step `wells`): the stations' stairs at 16th Street, Civic Center and Montgomery and Hallidie Plaza, built from their plans
+  (`Level`, `Stairs`, `Escalator` in a `Well`): granite walls, steps, escalators, a parapet or a railing round the hole, a dark passage with a door at its end. The survey is
+  closed there and the ground cut out by the plan; the floors are in `height.bin`. The mouths of the street tunnels (edges `p` in `ground_levels.py`) come from there too, 45 m deep.
+  `outlines()` gives the holes for everybody who puts things on the ground. No other stair to the underground belongs inside them.
+- Squares (`pipeline/ground_plazas.py`): the paved squares and pedestrian streets of the city with their paving (slabs, brick, stripes) and its direction; those that matter by hand,
+  the others from OpenStreetMap, brick where the aerial is reddish. `roadwear.py` puts an iron grate round the trees that stand on one.
 - Kerb cuts (`pipeline/ground_ramps.py`) in front of the garages of `WORK/driveways.json`: ramps without dome plates, `drive` in `WORK/ground_ramps.pkl`.
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the

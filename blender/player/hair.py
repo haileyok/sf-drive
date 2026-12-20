@@ -159,7 +159,7 @@ def build(name):
     # and a few that fell out in front, beside the brow
     for sg in (-1, 1):
         for k in range(H.get("wisps", 3)):
-            cand = np.flatnonzero((dirs[:, 0] * sg > .15) & (hs < 6) & (dirs[:, 1] < -.3)); r0 = S.at(dirs[cand]); j = cand[np.argmin(np.linalg.norm(r0[:, [0, 2]] - [sg * (.040 + .010 * k), 9], axis=1) + 0 * r0[:, 0])] if False else cand[np.argmin(np.abs(r0[:, 0] - sg * (.036 + .011 * k)) - .1 * r0[:, 2])]; a = S.at(dirs[j], .002); ln = rg.uniform(.7, 1.15)
+            cand = np.flatnonzero((dirs[:, 0] * sg > .15) & (hs < 6) & (dirs[:, 1] < -.3)); r0 = S.at(dirs[cand]); j = cand[np.argmin(np.linalg.norm(r0[:, [0, 2]] - [sg * (.040 + .010 * k), 9], axis=1) + 0 * r0[:, 0])] if False else cand[np.argmin(np.abs(r0[:, 0] - sg * (.050 + .009 * k)) - .1 * r0[:, 2])]; a = S.at(dirs[j], .002); ln = rg.uniform(.7, 1.15)
             b = a + [sg * .012, -.016, .010]; c = np.array([sg * rg.uniform(.080, .090), a[1] - .012, a[2] - .045]); e = np.array([sg * (.077 + .006 * rg.normal()), a[1] + .022 + .006 * rg.normal(), a[2] - .105 * ln]); t = np.linspace(0, 1, 18)[:, None]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e
             p[:, 0] += wavy(rg, 18, .0018, 1.0); p[:, 1] += wavy(rg, 18, .003, .8); p = off_skin(p); out = np.array([sg * .8, -.6, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out); M.strip(p, fr, np.cross(unit(np.gradient(p, axis=0)), fr) * -1, rg.uniform(.005, .009) * (1 - .5 * t[:, 0]), (4, 5, 4)[k % 3], .95, tint=.5 + rg.normal() * .5, curl=.1, vr=(0, .98), cols=2)
     # the tail

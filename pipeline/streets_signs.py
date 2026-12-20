@@ -7,7 +7,7 @@ from functools import cache
 
 import numpy as np
 
-from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, on_sidewalk, rnd, signs, to_road, tree_of, xz)
+from streets_base import (Props, base, compass, ground, in_core, layer, log, masks, nearest_walk, off_ramps, on_sidewalk, rnd, signs, to_road, tree_of, xz)
 from streets_data import norm_name, right_of
 
 COMPASS = {"NB": 0, "EB": 90, "SB": 180, "WB": 270}
@@ -337,6 +337,7 @@ def run(poles: np.ndarray, sig_poles: list) -> tuple[Props, dict, dict]:
         p, h = s["p"], s["face"]
         if not in_core([p])[0]:
             continue
+        p = off_ramps([p])[0]
         y = float(ground([p])[0])
         up = str(s["post"])
         f = np.array([np.sin(h), np.cos(h)])
@@ -393,18 +394,23 @@ def run(poles: np.ndarray, sig_poles: list) -> tuple[Props, dict, dict]:
         if holder in ("SIGNAL POLE", "OVERHEAD MAST ARM", "2 POST ALUMINUM", "LIGHT POLE") and d < (7 if "SIGNAL" in holder or "MAST" in holder else 1.5):
             p, off, top = np.array([sig_poles[k][0], sig_poles[k][2]]), 0.12, 2.9
         elif holder == "LIGHT POLE":
+            p = off_ramps([p])[0]
             carry["light"].append(p)
             off, top = 0.16, 3.0
         elif holder in ("MUNI POLE", "MUNI LANDOR POLE 3\" X121\""):
+            p = off_ramps([p])[0]
             carry["muni"].append(p)
             off, top = 0.16, 3.0
         elif holder == "UTILITY POLE":
+            p = off_ramps([p])[0]
             carry["wood"].append(p)
             off, top = 0.19, 3.0
         elif len(posts) and st_post.query(p)[0] < 1.2:
             k = st_post.query(p)[1]
             p, top = np.array(posts[k][:2]), 1.9
         else:
+            near = sig.query_ball_point(p, 3.0)
+            p = off_ramps([p], [(sig_poles[i][0], sig_poles[i][2]) for i in near])[0]
             P.add("sign_post", p[0], float(ground([p])[0]), p[1], 0, 1, 0)
             stat["posts"] += 1
         y = float(ground([p])[0])
@@ -475,6 +481,7 @@ def _blades(P, stat, posts, sig_poles):
             if not ok[0]:
                 stat["junctions without a name sign"] += 1
                 continue
+            w = off_ramps(w)
             y = float(ground(w)[0])
             P.add("sign_post", w[0][0], y, w[0][1], 0, 1, 1)
             spots.append((w[0], y, "own"))
