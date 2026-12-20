@@ -389,19 +389,19 @@ def top_cell(tw, c, sp, rng):
 
 def sprig(tw, c, sp, rng, p, d0, n, lg, size=1.0, buds=True):
     """a shoot of `lg` metres with leaves on stalks in turn left and right; the tip leaves are smaller. Returns its points"""
-    yg, od = c.get("young", 0), c.get("old", 0)
+    yg, od, lo = c.get("young", 0), c.get("old", 0), sp.get("loosen", 1.0)      # loosen: above 1 the leaves don't lie in two neat rows
     P, T = tw.shoot(p, d0, lg, bend=.3, seg=4, r0=.0024, r1=.0014, wig=.1)
     sd = rng.choice([-1, 1])
     for i in range(n):
         t = i / max(n - 1, 1)                                       # 0 = the lowest leaf, wide open; 1 = the tip
         sd = -sd
         k = min(int(t * (len(P) - 1) + .5), len(P) - 1)
-        a = math.radians(np.interp(t, [0, .8, 1], sp.get("open", (80, 34, 6))) + rng.normal(0, 11))
+        a = math.radians(np.interp(t, [0, .8, 1], sp.get("open", (80, 34, 6))) + rng.normal(0, 11 * lo))
         q, f = P[k], unit(T[k])
         st = sp["len"] * sp.get("stalk", .13) * rng.uniform(.6, 1.3) * size
-        d = unit(f * math.cos(a) + L.side_of(f, sd) * math.sin(a) + np.array([0, 0, rng.normal(.05, .26)]))
-        ln = sp["len"] * rng.uniform(.70, 1.12) * (1 - .22 * t) * size
-        up = (rng.normal(0, .46), rng.normal(0, .22), 1)
+        d = unit(f * math.cos(a) + L.side_of(f, sd) * math.sin(a) + np.array([0, 0, rng.normal(.05, .26 * lo)]))
+        ln = sp["len"] * rng.uniform(1 - .3 * lo, 1.12) * (1 - .22 * t) * size
+        up = (rng.normal(0, .46 * lo), rng.normal(0, .22 * lo), 1)
         droop = np.array([0, 0, -sp.get("droop", 0) * st])
         tw.stem([q, q + d * st * .6 + droop * .3, q + d * st * 1.15 + droop], [.0011, .0009, .0008], .4)
         tw.blade(q + d * st * .9 + droop + [0, 0, .004 * rng.normal()], unit(d + droop / max(st, 1e-4) * .5), up, ln, float(np.clip(yg + rng.normal(0, .15) * (yg > 0), 0, 1)), float(od * rng.random() ** 1.3), curl=rng.uniform(.1, 1.1) * sp.get("curl", .5) * 1.5)

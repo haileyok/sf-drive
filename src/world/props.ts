@@ -2,14 +2,17 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { inside, TILE } from "../core/extent";
+import type { Heights } from "../core/heights";
 import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { paintFor } from "../props-dev/carPaint";
-import { setupTree, wind } from "../props-dev/trees";
 import { track } from "../core/progress";
+import { FarTrees } from "../props-dev/farTrees";
+import { setBand, setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
@@ -24,6 +27,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^lamp_|^signal_(mast|pole|post)|^utility_pole|^muni_pole/, 700, 45],
   [/^signal_head/, 500, 40],
   [/^parked_car/, 420, 32],
+  [/^treefoot/, 130, 25],
   [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
   [/./, 170, 18],
@@ -41,6 +45,9 @@ interface Bucket {
   glow: Float32Array | null;
   sign: Float32Array | null;
   n: number;
+  /** Instances are sorted. The first `seen` stand in the picture, up to `fine` they throw their shadow into the finest map too, all of them into the coarser ones. */
+  seen: number;
+  fine: number;
 }
 interface Kind {
   key: string;
@@ -50,6 +57,8 @@ interface Kind {
   lods: Bucket[][];
   /** the LOD0 file: not asked for, on its way, there (or no such file) */
   close: "no" | "loading" | "yes";
+  /** the LOD that throws the shadow into the finest map: cars have 70 to 90 k triangles near by, there LOD1 does it */
+  fine: number;
   /** last time somebody stood near enough to need it, ms */
   used: number;
 }
@@ -81,11 +90,26 @@ export class Props {
   private loads = 0;
   private readonly plain = new Map<string, string>();
   private readonly names: BladeText;
+  /** what is in use, for the counts per pass */
+  private live: Bucket[] = [];
+  private lpitch = 9;
+  private readonly far: FarTrees;
   radius = 700;
   count = 0;
+  /** With it, trees in lawns get a mound of bare soil with leaves round their foot. */
+  heights: Heights | null = null;
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
     this.names = new BladeText(scene);
+    this.far = new FarTrees(scene, "assets/props/", () => this.manifest, shadows);
+    // the shadow maps need things that the picture doesn't, and each map its own form of them
+    const map = shadows?.getShadowMap();
+    map?.onBeforeRenderObservable.add((layer) => {
+      for (const b of this.live) b.mesh.thinInstanceCount = layer === 0 ? b.fine || b.n : b.n;
+    });
+    map?.onAfterUnbindObservable.add(() => {
+      for (const b of this.live) b.mesh.thinInstanceCount = b.seen || b.n; // never 0: that would mean a plain mesh
+    });
   }
 
   async init(): Promise<void> {
@@ -141,6 +165,40 @@ export class Props {
     return key in this.manifest.kinds ? key : null;
   }
 
+  /** A tree of about the wanted height (scale x the kind's reference height). A look is drawn between 0.8 and 1.25 times its own size, so that leaves
+   *  and bark keep theirs. The nearest height wins, but not over a look that already stands within 45 m; chance decides between equals. */
+  private tree(kind: string, x: number, z: number, scale: number, out: Placed[]): { key: string; scale: number } | null {
+    const n = this.manifest.looks?.[kind] ?? 0, ref = this.manifest.kinds[`${kind}.v0`]?.ref as number | undefined;
+    if (n < 2 || !ref) return null;
+    const near = new Set<string>();
+    for (const p of out) if (Math.abs(p.x - x) < 45 && Math.abs(p.z - z) < 45) near.add(p.key);
+    let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
+    let best: { key: string; scale: number } | null = null, least = Infinity;
+    for (let k = 0; k < n; k++) {
+      h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+      const key = `${kind}.v${k}`, own = this.manifest.kinds[key]?.height as number | undefined;
+      if (!own) continue;
+      const r = (scale * ref) / own, off = Math.abs(Math.log(r));
+      const cost = Math.max(0, off - 0.223) * 20 + Math.max(0, off - 0.08) * 3 + (near.has(key) ? 1.2 : 0) + ((h ^ (h >>> 13)) >>> 0) / 4294967296;
+      if (cost < least) [best, least] = [{ key, scale: Math.min(1.25, Math.max(0.8, r)) }, cost];
+    }
+    return best;
+  }
+
+  /** Bare soil with fallen leaves or needles for a tree in a lawn, turned to the slope. */
+  private foot(key: string, t: Placed, out: Placed[]): Placed | null {
+    const g = this.heights, c = g?.surfaceAt(t.x, t.z);
+    if (!g || (c !== 4 && c !== 5) || !this.manifest.looks?.treefoot) return null;
+    const own = (this.manifest.kinds[key].height as number | undefined) ?? 8, tall = own * Math.hypot(t.m[4], t.m[5], t.m[6]);
+    const needles = /cypress|pine|redwood/.test(key);
+    const look = needles ? `treefoot.v${(Math.round(t.x * 7) & 1) * 4 + 2}` : this.look("treefoot", t.x, t.z, out);
+    if (!look || !(look in this.manifest.kinds)) return null;
+    const n = { x: 0, y: 1, z: 0 }, h = (Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233)) * 43758.5453) % 6.283;
+    g.normalTo(t.x, t.z, n, 1);
+    const cy = Math.cos(h), sy = Math.sin(h), side = n.x * cy - n.z * sy, front = n.x * sy + n.z * cy;
+    return this.make(look, t.x, t.y - 0.025, t.z, h, Math.min(1.7, Math.max(0.6, 0.5 + tall / 16)), Math.atan2(front, n.y), -Math.asin(side), -1, null);
+  }
+
   /** The look that stands for all of them in the distance. */
   private common(key: string): string {
     let c = this.plain.get(key);
@@ -191,7 +249,17 @@ export class Props {
 
   private prepare(key: string, prop: Prop): Kind {
     const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
-    return { key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), close: prop.entry.near ? "no" : "yes", used: 0 };
+    const k: Kind = { key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), close: prop.entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
+    this.bands(k);
+    return k;
+  }
+
+  /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it. */
+  private bands(k: Kind): void {
+    if (!k.prop.entry.far || !k.prop.entry.near) return;
+    const [n0, n1] = TREE_LODS.near, [f0, f1] = TREE_LODS.far(k.prop.entry.height as number);
+    for (const b of k.lods[0]) setBand(b.mesh, -2, -1, n0, n1);
+    for (const b of k.lods[1]) k.close === "yes" ? setBand(b.mesh, n0, n1, f0, f1) : setBand(b.mesh, -2, -1, f0, f1);
   }
 
   private buckets(key: string, meshes: Mesh[], l: number): Bucket[] {
@@ -210,17 +278,19 @@ export class Props {
           mat.maxSimultaneousLights = 4;
           mat.zOffset = 0;
         }
-        if (mat && /^(tree|palm)_/.test(key)) setupTree(mesh); // vertex colours are wind and shade data here
+        if (mat && /^(tree|palm)_/.test(key)) { // vertex colours are wind and shade data here
+          const d = this.manifest.materials?.[slot] as { translucency?: { k: number }; tone?: number[] } | undefined;
+          setupTree(mesh, true, d?.translucency, d?.tone);
+        }
         mesh.isPickable = false;
         mesh.receiveShadows = true;
         mesh.alwaysSelectAsActiveMesh = true;
         mesh.doNotSyncBoundingInfo = true;
         if (l <= 1 && !glows) {
-          this.shadows?.addShadowCaster(mesh, false);
-          // LOD0 stands within 45 m, so the farthest map doesn't need it; LOD1 stands beyond, so the nearest doesn't
-          casterLayers.set(mesh, l === 0 ? [true, true, true, false] : [false, true, true, true]);
+          this.shadows?.addShadowCaster(mesh, false); // reach() says into which maps
+          if (/^tree_(bits|stake)/.test(slot)) this.shadows?.removeShadowCaster(mesh, false); // too small to tell
         }
-        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, sign: face ? new Float32Array(16 * 4) : null, n: 0 };
+        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, sign: face ? new Float32Array(16 * 4) : null, n: 0, seen: 0, fine: 0 };
     });
   }
 
@@ -232,6 +302,7 @@ export class Props {
       .then((map) => {
         k.lods[0] = this.buckets(k.key, map.get(k.key)!.lods[0], 0);
         k.close = "yes";
+        this.bands(k);
       })
       .catch((e) => console.error(`props ${k.key} (near):`, e)) // stays "loading": not asked for again
       .finally(() => {
@@ -250,6 +321,7 @@ export class Props {
       }
       k.lods[0] = [];
       k.close = "no";
+      this.bands(k);
     }
   }
 
@@ -266,16 +338,21 @@ export class Props {
             const n = q as number[];
             const wx = n[0] + i * TILE, wz = n[2] + j * TILE;
             // looks of one variant (a car body, a post) go before looks of the whole kind
-            const key = this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
+            const tree = kind.startsWith("tree_") ? this.tree(kind, wx, wz, n[4], out) : null;
+            const key = tree?.key ?? this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
             const car = kind === "parked_car" || kind === "scooter";
-            const p = this.make(key, n[0] + i * TILE, n[1], n[2] + j * TILE, n[3], n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out) : n[6]) : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
+            // the list has trees in lawns and yards at the height of the road; the ground there lies a kerb higher
+            const top = /^(tree|palm)_/.test(kind) && this.heights ? this.heights.walkAt(wx, wz) - n[1] : 0;
+            const p = this.make(key, n[0] + i * TILE, n[1] + (top > 0 && top < 0.4 ? top : 0), n[2] + j * TILE, n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out) : n[6]) : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
             if (kind === "street_blade") {
               p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
               const long = BladeText.length(p.text[0], p.text[2]);
               for (let a = 0; a < 3; a++) p.m[a] *= long; // the model is 1 m long
             }
             out.push(p);
+            const foot = kind.startsWith("tree_") ? this.foot(key, p, out) : null;
+            if (foot) out.push(foot);
           }
       }
     } catch (e) {
@@ -304,7 +381,8 @@ export class Props {
     const moved = Math.hypot(x - this.lx, z - this.lz);
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
-    if (!this.dirty && moved < 3 && turn < 0.12) return;
+    const v = this.scene.activeCamera?.getViewMatrix().m, pitch = v ? Math.asin(Math.min(1, Math.abs(v[6]))) : 0;
+    if (!this.dirty && moved < 3 && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) return;
     const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
     for (let j = tj - R; j <= tj + R; j++)
       for (let i = ti - R; i <= ti + R; i++) {
@@ -313,9 +391,27 @@ export class Props {
         const id = `${i}_${j}`;
         if (d < this.radius && !this.tiles.has(id)) void this.loadTile(id, i, j);
       }
-    this.lx = x; this.lz = z; this.lyaw = yaw;
+    this.lx = x; this.lz = z; this.lyaw = yaw; this.lpitch = pitch;
     this.dirty = false;
     this.fill(x, y, z, yaw, fov);
+  }
+
+  /** One more instance for every mesh of a form. */
+  private add(list: Bucket[], p: Placed): void {
+    for (const b of list) {
+      if (b.n * 16 >= b.matrix.length) this.grow(b);
+      b.matrix.set(p.m, b.n * 16);
+      if (b.color) {
+        const c = p.tint < 0 ? 0xffffff : p.tint;
+        b.color[b.n * 4] = Math.pow(((c >> 16) & 255) / 255, 2.2);
+        b.color[b.n * 4 + 1] = Math.pow(((c >> 8) & 255) / 255, 2.2);
+        b.color[b.n * 4 + 2] = Math.pow((c & 255) / 255, 2.2);
+        b.color[b.n * 4 + 3] = 1;
+      }
+      if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : b.slot === "lamp_glow" ? -1 : 0;
+      if (b.sign && p.text) this.names.rect(p.text[0], p.text[1], p.text[2], b.sign, b.n * 4);
+      b.n++;
+    }
   }
 
   private fill(x: number, y: number, z: number, yaw: number, fov: number): void {
@@ -324,7 +420,16 @@ export class Props {
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
     const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
     const now = performance.now();
+    this.far.begin();
     let n = 0;
+    // how far to the side the picture reaches, wider when looking up or down; the same room for turning
+    const engine = this.scene.getEngine(), tv = Math.tan(fov / 2), down = Math.cos(this.lpitch + 0.1) - Math.sin(this.lpitch + 0.1) * tv;
+    const half = down < 0.15 ? 4 : Math.atan((tv * engine.getRenderWidth()) / engine.getRenderHeight() / down) + 0.2;
+    const inView = (dx: number, dz: number, wide: number): boolean => {
+      const flat = Math.hypot(dx, dz);
+      return half > 3 || flat < wide + 4 || Math.acos(Math.min(1, Math.max(-1, (dx * fx + dz * fz) / flat))) - Math.asin(wide / flat) < half;
+    };
+    const aside: [Bucket[], Placed][] = [], coarse: [Bucket[], Placed][] = [];
     const put = (p: Placed) => {
       const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
       const key = d > SHARED ? this.common(p.key) : p.key;
@@ -334,32 +439,43 @@ export class Props {
       if (d > 70 && (dx * fx + dz * fz) / d < cut) return; // behind the camera, beyond the reach of its shadow
       const k = typeof known === "object" ? known : this.ensure(key);
       if (!k) return;
-      const top = k.lods.length - 1;
+      const top = k.lods.length - 1, size = k.prop.entry.size as number[], s = Math.hypot(p.m[0], p.m[1], p.m[2]);
+      const seen = inView(dx, dz, Math.max(size[0], size[2]) * 0.6 * s);
+      // things out of the picture only matter for their shadow; LOD2 has none, and LOD0 only where the finest map wants it
+      const form = (l: number) => (seen ? this.add(k.lods[l], p) : l < 2 && (l === 1 || k.fine === 0 || top === 0) && void aside.push([k.lods[l], p]));
       let l = d < k.near || top === 0 ? 0 : d < k.near * 5 || top === 1 ? 1 : 2;
       if (k.prop.entry.near && d < k.near * 1.6) {
         k.used = now;
         if (k.close === "no") this.approach(k);
         if (l === 0 && k.close !== "yes") l = 1;
       }
-      for (const b of k.lods[l]) {
-        if (b.n * 16 >= b.matrix.length) this.grow(b);
-        b.matrix.set(p.m, b.n * 16);
-        if (b.color) {
-          const c = p.tint < 0 ? 0xffffff : p.tint;
-          b.color[b.n * 4] = Math.pow(((c >> 16) & 255) / 255, 2.2);
-          b.color[b.n * 4 + 1] = Math.pow(((c >> 8) & 255) / 255, 2.2);
-          b.color[b.n * 4 + 2] = Math.pow((c & 255) / 255, 2.2);
-          b.color[b.n * 4 + 3] = 1;
-        }
-        if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : b.slot === "lamp_glow" ? -1 : 0;
-        if (b.sign && p.text) this.names.rect(p.text[0], p.text[1], p.text[2], b.sign, b.n * 4);
-        b.n++;
+      if (k.prop.entry.near !== undefined && k.prop.entry.far !== undefined) {
+        // trees: two forms round each limit, they dissolve into one another (trees.ts)
+        const { near: [n0, n1], slack } = TREE_LODS, [f0, f1] = TREE_LODS.far(k.prop.entry.height as number);
+        const close = k.close === "yes";
+        if (close && d < n1 + slack) form(0);
+        if ((!close || d > n0 - slack) && d < f1 + slack) form(1);
+        else if (d < f1) coarse.push([k.lods[1], p]);
+        if (d > f0 - slack) this.far.put(p.key, p.m);
+      } else {
+        form(l);
+        if (l === 0 && top > 0) (k.fine === 0 ? coarse : aside).push([k.lods[1], p]); // the shadow comes from LOD1: where LOD0 has its own in the finest map, only in the coarser ones
       }
       n++;
     };
     for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) put(p);
     for (const p of this.fixed) put(p);
     this.leave(now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
+    this.far.end();
+    this.live = [];
+    const mark = (what: "seen" | "fine") => {
+      for (const k of this.kinds.values()) if (typeof k === "object") for (const l of k.lods) for (const b of l) b[what] = b.n;
+    };
+    mark("seen");
+    for (const [l, p] of aside) this.add(l, p);
+    mark("fine");
+    for (const [l, p] of coarse) this.add(l, p);
+    for (const k of this.kinds.values()) if (typeof k === "object") k.lods.forEach((l, i) => l.forEach((b) => this.reach(k, b, i)));
     for (const k of this.kinds.values())
       if (typeof k === "object")
         for (const l of k.lods)
@@ -381,11 +497,29 @@ export class Props {
               if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
               if (b.sign) b.mesh.thinInstancePartialBufferUpdate("sign", b.sign.subarray(0, b.n * 4), 0);
             }
-            b.mesh.thinInstanceCount = b.n;
+            b.mesh.thinInstanceCount = b.seen || b.n;
             if (!b.mesh.isEnabled(false)) b.mesh.setEnabled(true);
           }
     this.names.flush();
     this.count = n;
+  }
+
+  /** Where the things of a mesh stand, so that shadow maps they don't reach leave them out; and whether the picture and the finest map need them. */
+  private reach(k: Kind, b: Bucket, l: number): void {
+    if (!b.n) return;
+    const lo = new Vector3(1e9, 1e9, 1e9), hi = new Vector3(-1e9, -1e9, -1e9), size = k.prop.entry.size as number[], wide = Math.max(size[0], size[2]) * 0.75;
+    for (let i = 0; i < b.n; i++) {
+      const m = b.matrix, o = i * 16, s = Math.hypot(m[o], m[o + 1], m[o + 2]), x = m[o + 12], y = m[o + 13], z = m[o + 14];
+      lo.minimizeInPlaceFromFloats(x - wide * s, y - 1, z - wide * s);
+      hi.maximizeInPlaceFromFloats(x + wide * s, y + (size[1] + 1) * s, z + wide * s);
+    }
+    b.mesh.getBoundingInfo().reConstruct(lo, hi);
+    b.mesh.alwaysSelectAsActiveMesh = b.seen > 0;
+    b.mesh.isInFrustum = () => b.seen > 0;
+    // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
+    const one = k.lods.length === 1;
+    casterLayers.set(b.mesh, l === 0 ? [k.fine === 0, one, one, false] : [b.fine > 0, true, true, /^(tree|palm)_/.test(k.key) && !k.prop.entry.far]);
+    this.live.push(b);
   }
 
   private grow(b: Bucket): void {

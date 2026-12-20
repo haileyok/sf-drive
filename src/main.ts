@@ -143,6 +143,7 @@ async function start() {
   const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: createFacadeMaterial(scene, env, sky), rail }, shadows);
   const fronts = new NearFronts(scene, world, shadows);
   const props = new Props(scene, env, shadows);
+  props.heights = heights;
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
   await props.init().catch((e) => console.warn("no props", e));

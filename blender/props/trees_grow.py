@@ -218,7 +218,8 @@ def skeleton(sp, rng):
     att = att[cr.open(att) > rng.uniform(-.12, .08, len(att))]
     if sp.get("sheared"):                                            # hedge shears: nothing sticks out
         att = att[cr.depth(att) > rng.uniform(-.03, .05, len(att))]
-    K.colonize(sk, att, sp.get("twigstep", .085), .55, .075, rng, 3, inertia=.55, trop=(0, 0, sp.get("trop", .10)), noise=.22, frm=frm, maxit=60)
+    g = max(1, sp["R"] / 3.6) ** .7                                    # big crowns: longer steps, or most twigs would fall to the budget
+    K.colonize(sk, att, sp.get("twigstep", .085) * g, .55 * g, .075 * g, rng, 3, inertia=.55, trop=(0, 0, sp.get("trop", .10)), noise=.22, frm=frm, maxit=60)
     # dead wood inside the crown
     lv = np.array(sk.lvl)
     inner = [i for i in limbs if sk.P[i][2] > sp["hb"] * .8]
@@ -823,7 +824,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
     tgt = min(sp.get("wood", 11000), int(left * .55))
     w, skirt, sawn, upto = weld(sk, sp, rng, tile, ao, tgt)
     rmin = sp.get("rmin", .0042)
-    box = next((c["uv"] for c in cells if c["type"] == "wood"), None)
+    box = sheet["young"]
     size = lambda m: 0 if m is None else len(m["idx"])
     for _ in range(14):
         tb, ty = tubes(sk, sp, np.random.default_rng(seed + 5), tile, ao, upto, rmin, twig=box)
@@ -834,7 +835,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
     lod0["leaves"] = K.merge([lod0["leaves"], ty])
     lod0["bits"] = K.merge([skirt, sawn])
     if sp.get("stakes"):
-        lod0["stake"], lod1["stake"] = stakes(sk, sp["stakes"], np.random.default_rng(seed + 9))
+        lod0["stake"], st1 = stakes(sk, sp["stakes"], np.random.default_rng(seed + 9))
     # LOD1: clumps of leaves on flat cards, limbs as plain tubes
     s = K.Soup()
     cm = pick(cells, "mass")
@@ -849,13 +850,17 @@ def tree(sp, seed, sheet, tile, budget=58000):
     col = np.stack([sk.sway[A["node"][i]], 0 * oa[i], sk.phase[sk.limb[A["node"][i]]], lit(oa[i])], 1)
     blades(A["base"][i] - unit(D) * (ht * sc * .72)[:, None], D, N, c, sc, cells, None, shell, col, s)
     lod1["leaves"] = s.mesh()
+    if sp.get("stakes"):
+        g = sheet["grown"]
+        st1["uv"] = np.stack([g[0] + (g[2] - g[0]) * (.2 + .6 * np.abs(st1["uv"][:, 0] * 2 - 1)), g[1] + (g[3] - g[1]) * np.clip(st1["pos"][:, 2] / 3 + .2, 0, 1)], 1)
+        lod1["leaves"] = K.merge([lod1["leaves"], st1])
     rm = sp["r0"] * .09
     sides = lambda r: 8 if r > .09 else 6 if r > .05 else 4 if r > .02 else 3
     for _ in range(16):
-        w1 = K.wood(sk, tile, sides, tol=.8, rmin=rm, flare=sp.get("flare", .35) + .25, flare_h=.22, phase=sk.phase, ao=ao, rng=np.random.default_rng(seed), lumps=0, collar=0).mesh()
+        w1 = K.wood(sk, tile, sides, tol=.8, rmin=rm, flare=sp.get("flare", .35) + .25, flare_h=.22, phase=sk.phase, ao=ao, rng=np.random.default_rng(seed), lumps=0, collar=0, strip=(sheet["grown"], .45, 9.4)).mesh()
         if len(w1["idx"]) <= sp.get("wood1", 2300):
             break
         rm *= 1.15
-    lod1["bark"] = w1
+    lod1["leaves"] = K.merge([w1, lod1["leaves"]])                       # one material: from 40 m on, the bark is a strip in the leaves' atlas
     info = dict(whorls=len(ia), twigs=len(ib), dead=len(X["base"]), weld=len(w["idx"]), tubes=size(tb), young=size(ty), skirt=len(skirt["idx"]), rmin=round(rmin, 4), nodes=sk.n, masses=len(sk.C), clumps=len(sk.clumps))
     return lod0, lod1, sk, info
