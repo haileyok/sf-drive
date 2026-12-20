@@ -121,7 +121,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
           vec3 det = texture2D(iDetail, vec3(uv, l), -0.4).rgb;
           if (label) {
             c = pow(lab.rgb, vec3(2.2));
-            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.16 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py; a sheet with the picture of a whole bush lets little light through
+            ${cut ? `i_leaf = vIsurf.y > 0.03 && vIsurf.y < 0.16 ? 1.0 : 0.0;                 // a twig on a round bush, see itemkit.py, and a sheet with the picture of a whole bush lets little light through
             i_let = vIsurf.y > 0.11 ? 0.25 * i_leaf : i_leaf;
             if (leafCut(lab.a, ${f(ONE_CUT)}, max(fwidth(lab.a), 0.03), iHour.w) < 0.5) discard;` : ""}
           }
