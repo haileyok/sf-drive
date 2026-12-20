@@ -73,7 +73,7 @@ def singles(rows):
     return gone
 
 
-def props(sig):
+def gather(sig):
     """Signs, lamps, furniture, trees, cars, in the order of who may push whom."""
     import streets_cable
     import streets_cars
@@ -101,6 +101,11 @@ def props(sig):
     P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
     P.merge(streets_cable.run())
     log("two at one place", singles(P.rows))
+    return P
+
+
+def props(sig):
+    P = gather(sig)
     d = OUT / "props"
     d.mkdir(parents=True, exist_ok=True)
     T = P.tiles()

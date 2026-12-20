@@ -15,7 +15,7 @@ DRIVE = VARIANT[:-1] + ["sport"] + list(MOVING) + ["bus"] + list(WALK_IN) + ["co
 PLAIN = dict(sedan=2, compact=1, crossover=1, suv=3, ev=1, wedge=1, pickup=2, van=1, city=1, boxy=1, minivan=1)
 BARE = {("sedan", 1)}  # one roof box is enough for a body
 # how many of the parked cars that fall on such a look keep it (`share` in the manifest, props.ts): a street has few of them
-SHARE = dict(livery=.07, box=.12, cover=.5, sport=.25, coupe=.5)
+SHARE = dict(livery=.07, box=.12, cover=.14, sport=.25, coupe=.5)
 FINISH = ["silverpaint", "silverpaint", "alloy", "gunmetal", "blackrim"]
 
 
