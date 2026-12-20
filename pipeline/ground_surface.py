@@ -111,6 +111,7 @@ def fill_nearest(a, ok):
 def _init():
     _g["h"] = np.load(WORK / "ground_h_in.npy", mmap_mode="r")
     _g["c"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    _g["s"] = np.load(WORK / "ground_sides.npy", mmap_mode="r")
 
 
 def soft_ground(h, valid=None):
@@ -191,9 +192,23 @@ def back_to_lidar(h, v, on, lim):
     return np.where(on, add + np.where(edge, soft(h - v - add), 0), 0)
 
 
-def smooth(h, cls, valid=None):
+def apart(h, w, sigma, c, side):
+    """`fit` with the streets above and below a bank each by itself. side: 1 above the bank, 2 below it, 0 neither."""
+    v, m = fit(h, w, sigma, c)
+    r = int(np.ceil(3 * sigma)) + 1
+    for s in (1, 2) if side is not None else ():
+        k, i = np.nonzero(side == s)
+        if len(k):
+            b = np.s_[max(k.min() - r, 0):k.max() + r + 1, max(i.min() - r, 0):i.max() + r + 1]
+            v2, m2 = fit(h[b], w[b] * (side[b] != 3 - s), sigma, c)
+            q = (side[b] == s) & (m2 > 1e-4)
+            v[b][q], m[b][q] = v2[q], m2[q]
+    return v, m
+
+
+def smooth(h, cls, valid=None, side=None):
     """The road-level surface of one window. Cells that are not valid belong to another level and count for nothing.
-    Classes: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
+    Classes: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest. side: see `apart`."""
     road, walk, isl, water, rough = (cls == c for c in (1, 2, 3, 6, 5))
     street = walk | isl
     ok_ = np.ones(h.shape) if valid is None else valid.astype(float)
@@ -203,11 +218,11 @@ def smooth(h, cls, valid=None):
     if street.any():
         # the kerb itself and building fronts blur into the first cells, so give them less weight
         w = np.where(street, np.where(binary_erosion(street), 1.0, 0.25), 0.0) * ok_
-        v, m = fit(h, w, S_WALK, 0.08)
+        v, m = apart(h, w, S_WALK, 0.08, side)
         out = np.where(street & (m > 0.01), v - CURB_H, out)
     if road.any():
         w = np.where(road, np.where(binary_erosion(road), 1.0, 0.1), 0.0) * ok_
-        v, m = fit(h, w, S_ROAD, 0.05)
+        v, m = apart(h, w, S_ROAD, 0.05, side)
         ok = road & (m > 1e-4)
         v = v + back_to_lidar(h, np.where(ok, v, h), ok & (ok_ > 0), 0.25)
         near, dist = fill_nearest(np.where(ok, v, 0), ok)
@@ -251,7 +266,7 @@ def _chunk(job):
     k0, i0 = job
     a, b = max(k0 - PADC, 0), min(k0 + CH + PADC, NZ)
     c, d = max(i0 - PADC, 0), min(i0 + CH + PADC, NX)
-    out = smooth(np.array(_g["h"][a:b, c:d], float), np.array(_g["c"][a:b, c:d]))
+    out = smooth(np.array(_g["h"][a:b, c:d], float), np.array(_g["c"][a:b, c:d]), side=np.array(_g["s"][a:b, c:d]))
     return k0, i0, out[k0 - a:k0 - a + CH, i0 - c:i0 - c + CH].astype(np.float32)
 
 
@@ -263,6 +278,7 @@ def levels(H):
     import ground_levels as gl
 
     h0, c0 = np.load(WORK / "ground_h_in.npy", mmap_mode="r"), np.load(WORK / "ground_class0.npy", mmap_mode="r")
+    s0 = np.load(WORK / "ground_sides.npy", mmap_mode="r")
     deck = np.load(WORK / "deck.npy", mmap_mode="r")
     R = {k: H.copy() for k in ("final", "lower", "upper", "deck")}
     P = PADC + 4
@@ -301,12 +317,13 @@ def levels(H):
                 below |= inside(gl.BLUR[n])
         for n, d in decks:
             bad |= inside(gl.deck_poly(n).intersection(shapely.unary_union([w.buffer(gl.SMEAR) for w in gl.walls(d["zone"])])))
-        L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad)
+        sd = np.array(s0[sl])
+        L = smooth(h, cl, ~above & ~bad | inz & ~near & ~bad, sd)
         # nor does it know exactly where the bridges end
         ends = shapely.unary_union([w.intersection(gl.deck_poly(n).buffer(1.5)) for n, d in decks for w in gl.walls(d["zone"])]).buffer(3.5)
         below |= inside(ends)
         # the upper level, without and with the bridges
-        A = smooth(h, c, ~below)
+        A = smooth(h, c, ~below, sd)
         cu, hu, valid, band = c.copy(), h.copy(), ~below, np.zeros(c.shape, bool)
         for n, d in decks:
             Z = gl.zone_poly(d["zone"]).buffer(1.0)
@@ -320,7 +337,7 @@ def levels(H):
             valid[m] = got[m]
             cu[m] = 1
         cu[(band | inz) & (cu == 6)] = 0
-        D = smooth(hu, cu, valid & ~band)
+        D = smooth(hu, cu, valid & ~band, sd)
         core = np.s_[k0 - sl[0].start:k1 - sl[0].start, i0 - sl[1].start:i1 - sl[1].start]
         full = np.s_[k0:k1, i0:i1]
         up = np.where(band, A, D)
@@ -537,6 +554,7 @@ def class0():
     """Coarse classes for the smoothing: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
     import shapely
 
+    import ground_banks
     import ground_levels as gl
     from ground_curbs import buildings, parcels
 
@@ -573,6 +591,8 @@ def class0():
     small[0] = False
     crumb = small[lab]
     cls[crumb & (maximum_filter(np.where(crumb, 0, cls), 3 + 2 * 3) == 5)] = 5
+    # the kerb round a bank between two streets is no sidewalk: the paving above would take its height from the street below
+    cls[ground_banks.load()] = 0
     # outside the curb data's domain: whatever is not a parcel is street
     x0, z0, x1, z1 = shapely.unary_union([shapely.box(*f.bounds) for f in faces]).bounds
     out = np.ones((NZ, NX), bool)
@@ -599,11 +619,14 @@ def write_height_bin(H):
 
 
 def main():
+    import ground_banks
     import ground_wells
 
     h, cls = with_piers(), class0()
     put(WORK / "ground_class0.npy", cls)
-    put(WORK / "ground_h_in.npy", fill_shafts(ground_wells.shut(np.array(h)), cls))
+    h = fill_shafts(ground_wells.shut(np.array(h)), cls)
+    put(WORK / "ground_h_in.npy", h)
+    put(WORK / "ground_sides.npy", ground_banks.sides(cls, h))
     H = np.empty((NZ, NX), np.float32)
     jobs = [(k, i) for k in range(0, NZ, CH) for i in range(0, NX, CH)]
     with Pool(PROCS, _init) as p:
@@ -621,42 +644,74 @@ def finish(H):
     walls()
 
 
-def level_rim(H, cls):
-    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
-    beside a bank it would go up and down with it."""
-    hard = (cls >= 1) & (cls <= 3)
+def on_plane(H, hard, k, i):
+    """The heights of the cells k, i on the plane of the nearest paving."""
     d, near = distance_transform_edt(~hard, return_indices=True)
-    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
-    ok = (k >= 3) & (i >= 3) & (k < NZ - 3) & (i < NX - 3)
-    k, i = k[ok], i[ok]
     h0 = H[near[0][k, i], near[1][k, i]].astype(float)
     S, R = np.zeros((len(k), 3, 3)), np.zeros((len(k), 3))
     for a in range(-3, 4):
         for b in range(-3, 4):
-            y = H[k + a, i + b] - h0
-            w = np.exp(-(a * a + b * b) / 4.5) * hard[k + a, i + b] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
+            q = np.clip(k + a, 0, NZ - 1), np.clip(i + b, 0, NX - 1)
+            y = H[q] - h0
+            w = np.exp(-(a * a + b * b) / 4.5) * hard[q] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
             v = np.array([1.0, a, b])
             S += w[:, None, None] * np.outer(v, v)
             R += (w * y)[:, None] * v
+    S[:, 0, 0] += 1e-6
     S[:, 1, 1] += 0.1 * S[:, 0, 0]
     S[:, 2, 2] += 0.1 * S[:, 0, 0]
+    return h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
+
+
+def level_rim(H, cls, side):
+    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
+    beside a bank it would go up and down with it. The planted ground between two streets is no paving either: its cells hold a mean of both levels.
+    Returns a field that knows both levels where the bank is narrower than the grid can show (ground_profile.Two)."""
+    import ground_banks
+    import ground_profile
+
+    bank = ground_banks.load()
+    hard = (cls >= 1) & (cls <= 3) & ~bank
+    d, near = distance_transform_edt(~hard, return_indices=True)
+    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
     out = H.copy()
-    out[k, i] = h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
-    return out
+    out[k, i] = on_plane(H, hard, k, i)
+    # whose level that is; paving that `sides` leaves open goes with the street it is level with
+    own = np.where(hard, side, 0).astype(np.uint8)
+    du, iu = distance_transform_edt(own != 1, return_indices=True)
+    dl, il = distance_transform_edt(own != 2, return_indices=True)
+    k, i = np.nonzero(hard & (own == 0) & (du <= 4) & (dl <= 4))
+    up, low = H[iu[0][k, i], iu[1][k, i]], H[il[0][k, i], il[1][k, i]]
+    own[k, i] = np.where(up - low < 0.5, 0, np.where(np.abs(H[k, i] - up) < np.abs(H[k, i] - low), 1, 2))
+    rim = ~hard & (d > 0) & (d <= 3.0)
+    own[rim] = np.where(own[near[0][rim], near[1][rim]] > 0, own[near[0][rim], near[1][rim]] + 2, 0)
+    alt = np.full(H.shape, np.nan, np.float32)
+    for s in (1, 2):
+        mine = hard & (own == s)
+        k, i = np.nonzero((own > 0) & (own != s) & (own != s + 2) & (distance_transform_edt(~mine) <= 3.0))
+        alt[k, i] = on_plane(H, mine, k, i)
+    put(WORK / "ground_two_own.npy", own)
+    put(WORK / "ground_two_alt.npy", alt)
+    print(f"two levels closer than the grid shows: {np.isfinite(alt).sum()} m2")
+    return ground_profile.two(out, own, alt)
 
 
 def walls():
+    import ground_banks
     import ground_crown
+    import ground_plazas
     import ground_walls
     import ground_yards
 
     land, upper = np.load(WORK / "ground_h_land.npy"), np.load(WORK / "ground_h_upper.npy")
-    street = level_rim(land, np.load(WORK / "ground_class0.npy"))
+    side = np.load(WORK / "ground_sides.npy")
+    street = level_rim(land, np.load(WORK / "ground_class0.npy"), side)
     put(WORK / "ground_h_street.npy", street)
     Y = ground_yards.levels(street)
     beds = ground_yards.walls(Y, street)
-    lot, behind, runs = ground_walls.build(land, upper, [f["poly"] for f in Y["faces"]], beds, street)
-    runs += beds
+    banks = ground_banks.shelf(np.asarray(street), side)
+    lot, behind, runs = ground_walls.build(land, upper, [f["poly"] for f in Y["faces"]], beds, street, banks)
+    runs += beds + ground_plazas.rims(lambda p: ground_walls.bil(lot, p) + CURB_H)
     put(WORK / "ground_walls.pkl", runs)
     # the yards' levels for everyone who reads the grids
     ids = rasterize([f["poly"] for f in Y["faces"]], np.int32, np.arange(len(Y["faces"])) + 1)
