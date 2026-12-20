@@ -637,6 +637,8 @@ export class Props {
       return;
     }
     if (Math.abs(x - this.tx) + Math.abs(z - this.tz) > 8) this.around(x, z);
+    // behind the loading screen every tile and model that arrives would start another round, and nobody sees any of them
+    if (TilePool.room > 100 && this.loads && performance.now() - this.now < 1000) return;
     this.lx = x; this.lz = z; this.lyaw = yaw; this.lpitch = pitch;
     this.dirty = false;
     this.lamps = false;
@@ -754,7 +756,7 @@ export class Props {
   private cut = 0;
   private halfCos = 0;
   private halfSin = 0;
-  private now = 0;
+  private now = -1e9;
 
   /** Asks for the kinds of a cell that aren't here yet, also where houses hide it: others of them may stand in sight farther away. */
   private want(c: Cell, x: number, y: number, z: number): void {
