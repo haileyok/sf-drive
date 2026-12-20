@@ -7,6 +7,8 @@ import { SIDEWALK, type Net, type Spot } from "./net";
 export const STEP = 0.1;
 /** numbers per person in what the card gets, see `write` */
 export const SIZE = 20;
+/** numbers for a foot that comes down, see `treads` */
+export const TREAD = 7;
 
 /** What the sim has to know of a look: people.json. */
 export interface Look { share: number; tall: [number, number]; kind: string[]; stride: number; walk: Clip; stands: Clip[]; pace: number; choices: number[] }
@@ -404,6 +406,27 @@ export class Sim {
       out[o + 16] = l.walk.first * 256 + m; out[o + 17] = c.first * 256 + c.moments; out[o + 18] = p.look; out[o + 19] = p.colours;
     }
     return from[groups];
+  }
+
+  /**
+   * Feet that come down within this step around a spot, the nearest first, for the ear: x, y, z, seconds since the step began, speed, who, which look. A stride of a walk begins with
+   * one heel on the ground, the other one comes half a stride later.
+   */
+  treads(out: Float32Array, x: number, y: number, z: number, reach: number): number {
+    const most = out.length / TREAD, far: number[] = [];
+    let n = 0;
+    for (const p of this.people) {
+      const half = this.looks[p.look].walk.moments / 2, at = Math.ceil(p.walk0 / half) * half, d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
+      if (!(at < p.walk) || p.mix < 0.4 || d > reach * reach) continue;
+      let i = Math.min(n, most - 1);
+      if (n === most && far[i] <= d) continue;
+      if (n < most) n++;
+      for (; i > 0 && far[i - 1] > d; i--) { far[i] = far[i - 1]; out.copyWithin(i * TREAD, (i - 1) * TREAD, i * TREAD); }
+      const k = (at - p.walk0) / (p.walk - p.walk0);
+      far[i] = d;
+      out.set([p.x0 + (p.x - p.x0) * k, p.y0 + (p.y - p.y0) * k, p.z0 + (p.z - p.z0) * k, k * STEP, p.v, p.id, p.look], i * TREAD);
+    }
+    return n;
   }
 
   /** People who are on a roadway or about to step on it, the nearest first: x, z and speed for each, for the cars. */

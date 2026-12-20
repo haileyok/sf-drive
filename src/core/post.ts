@@ -211,7 +211,7 @@ export class Post {
       Vector3.TransformNormalToRef(U, V, U);
       e._bindTexture("sceneMap", color);
       e._bindTexture("depthMap", depth);
-      e.setFloat4("sheen", shine, seed, 0, 0);
+      e.setFloat4("sheen", shine, seed, this.exposure, 0);
       e.setFloat3("up", U.x, U.y, U.z);
     });
     // the camera's axes in the world: the rows of its turning
