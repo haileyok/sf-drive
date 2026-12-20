@@ -39,8 +39,8 @@ def nets(D, lo, cell):
     return lo + acc.reshape(-1, 3)[ix] / cnt.ravel()[ix, None] * cell, back[np.concatenate(quads)]
 
 
-def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor=None, seed=0):
-    """limbs: (a, b, radius at a, radius at b[, flat = (axis, factor)]); melt: how far they run into each other; rough: height of tufts of the coat"""
+def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor=None, seed=0, hair=None):
+    """limbs: (a, b, radius at a, radius at b[, flat = (axis, factor)]); melt: how far they run into each other; rough: height of tufts of the coat; hair: (how many, length, width) of the single hairs that lie on it, towards the tail and down"""
     cell = cell * (1.5 if k.lod else 1)
     A = np.array([[*q[0]] for q in limbs], float)
     B = np.array([[*q[1]] for q in limbs], float)
@@ -72,6 +72,27 @@ def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor
         g = np.stack([dist(V + e) - dist(V - e) for e in np.eye(3) * cell * .2], -1) / (cell * .4)
         V = V - g * (dist(V) / np.maximum((g * g).sum(1), .2))[:, None]
     k.add(V, F, mat, sharp=180, tint=tint)
+    if hair and not k.lod:      # slivers that lie on the skin and are lit like it, so that the coat has a grain and the outline is not a smooth one
+        rg, (many, long, wide) = np.random.default_rng((seed, 91)), hair
+        T = np.concatenate([F[:, :3], F[:, [0, 2, 3]]]) if F.shape[1] == 4 else F
+        area = np.linalg.norm(np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]), axis=1)
+        w = rg.dirichlet((1, 1, 1), many)
+        P = (V[T[rg.choice(len(T), many, p=area / area.sum())]] * w[:, :, None]).sum(1)
+        N = np.stack([dist(P + e) - dist(P - e) for e in np.eye(3) * cell * .3], -1)
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+        d = np.array([0, .75, -.65]) + rg.normal(0, .28, (many, 3))
+        d -= (d * N).sum(1, keepdims=True) * N
+        d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+        s, L = np.cross(d, N), (long(P) if callable(long) else np.full(many, float(long))) * rg.uniform(.6, 1.3, many)
+        half = wide * rg.uniform(.7, 1.3, many) / 2
+        tip = P + d * (L * .95)[:, None] + N * (L * rg.uniform(.10, .38, many))[:, None]
+        q = np.concatenate([P + s * half[:, None] + N * .0004, P - s * half[:, None] + N * .0004, tip])
+        c = tint(P) * rg.uniform(.80, 1.18, many)[:, None]
+        i = np.arange(many)
+        f = np.stack([i, i + many, i + 2 * many], -1)
+        f = np.where(((np.cross(q[f[:, 1]] - q[f[:, 0]], q[f[:, 2]] - q[f[:, 0]]) * N).sum(1) < 0)[:, None], f[:, ::-1], f)
+        k.add(q, f, mat, sharp=180, solid=False, tint=np.concatenate([c * .82, c * .82, c * 1.14]))
+        k.parts[-1]["out"], k.parts[-1]["amount"] = k.place(q + np.concatenate([N] * 3)) - k.place(q), .9
 
     def skin(p, d, r):
         """a ball of radius r that looks out of the body by a third: from p along d to the surface"""
@@ -191,7 +212,8 @@ def dog(k):
             t = (vnoise(V, .032, 5, 1) > .71).astype(float)[:, None]
             q = q * (1 - t) + lin("#1a1817") * t
         return q * (.78 + .44 * vnoise(V * [1, 1, .5], .018, 3 + k.n, 2))[:, None]
-    skin = flesh(k, J, FUR, coat, cell=.0165 * (H / .5) ** .8, melt=.055 * H, rough=d["tuft"], grain=.05 if d["n"] != "poodle" else .028, floor=0, seed=k.n)
+    skin = flesh(k, J, FUR, coat, cell=.0200 * (H / .5) ** .8, melt=.055 * H, rough=d["tuft"], grain=.05 if d["n"] != "poodle" else .028, floor=0, seed=k.n,
+                 hair=(2200, (.015 + 1.5 * d["tuft"]) * (H / .5) ** .5, (.0036 + .10 * d["tuft"]) * (H / .5) ** .5))
 
     # ears
     at = lambda f, u, s: P3(*look(f, u, s)) * H  # noqa: E731
@@ -291,7 +313,7 @@ def cat(k):
             p = np.maximum(p, np.clip((.085 - np.linalg.norm(V / H - face / H, axis=1)) * 22, 0, 1))[:, None]
             o = o * (1 - p) + c[2] * p
         return o * (.78 + .44 * vnoise(V * [1, 1, .5], .010, 9, 2))[:, None]
-    skin = flesh(k, J, FUR.but(scale=.35), coat, cell=.0092, melt=.016, rough=.004, grain=.02, floor=0, seed=n)
+    skin = flesh(k, J, FUR.but(scale=.35), coat, cell=.0104, melt=.016, rough=.004, grain=.02, floor=0, seed=n, hair=(2400, .017, .0030))
     at = lambda f, u, s: P3(*look(f, u, s)) * H  # noqa: E731
     fr, side = at(1, 0, 0) - at(0, 0, 0), at(0, 0, 1) - at(0, 0, 0)
     fr, side = fr / np.linalg.norm(fr), side / np.linalg.norm(side)
@@ -338,14 +360,14 @@ def squirrel(k):
         e = np.min([np.linalg.norm(V / H - P3(*p), axis=1) for p in tl[1:]], 0)[:, None]
         o = np.where(t, dark * (1 - .5 * np.clip(e * 7 - .5, 0, 1)) + pale * .5 * np.clip(e * 7 - .5, 0, 1), o)
         return o * (.7 + .6 * q)
-    skin = flesh(k, J, FUR.but(scale=.3), coat, cell=.0066, melt=.010, rough=.007, grain=.012, floor=0, seed=n)
+    skin = flesh(k, J, FUR.but(scale=.3), coat, cell=.0074, melt=.010, rough=.007, grain=.012, floor=0, seed=n, hair=(2300, lambda P: .011 + .022 * np.clip((P[:, 1] - .055) * 30, 0, 1), .0028))
     for s in (-1, 1):
         ball(k, P3(hd[0] - .02, hd[1] + .13, s * .075) * H, .0085, FUR.but(tint=base), 8, sz=1.4), ball(k, skin(P3(hd[0] + .05, hd[1] + .02, s * .02) * H, (s, -.45, .15), .0046), .0046, EYE, 8)
     if n % 2 == 0:
         ball(k, P3(.27, .62, 0) * H, .0095, Mat("wood", "#8a5a2c", .5, wear=0, dirt=.1), 9)
 
 
-@kind("crows", 5, {"roof": 2, "park": 2, "parking_lot": 1, "sidewalk_home": .5}, "bird", scale=(.95, 1.06), budget=7500)
+@kind("crows", 5, {"roof": 1, "park": 2, "parking_lot": 1, "sidewalk_home": .5}, "bird", scale=(.95, 1.06), budget=7500)
 def crows(k):
     """one to three crows; they look at you"""
     for i, (x, y, rz) in enumerate(k.each([[(0, 0, 20)], [(0, 0, -60), (.45, .22, 130)], [(0, 0, 80), (-.36, .30, 10), (.30, .42, 210)], [(0, 0, 200)], [(0, 0, 0), (.6, -.1, 160)]])):
@@ -382,7 +404,7 @@ def sea_lion(k):
         lowr = np.clip(1 - V[:, 2] / (.05 * L), 0, 1)
         return c * ((.62 + .5 * q + .28 * fold) * (1 - .4 * lowr))[:, None]
     skin = Mat("leather" if wet else "fleece", "#ffffff", .28 if wet else .8, wear=0, dirt=.05, var=.02, scale=1.2, dust=0)
-    flesh(k, J, skin, coat, cell=.031 * L / 2, melt=.035 * L, rough=.012 * L, grain=.10, floor=0, seed=n)
+    flesh(k, J, skin, coat, cell=.0316 * L / 2, melt=.035 * L, rough=.012 * L, grain=.10, floor=0, seed=n)
     dk = skin.but(tint=c * .55)
 
     def flip(o, d, w, ln, bow=.0):      # a flipper: blade from o along d

@@ -64,7 +64,7 @@ class Ways:
 
 def stone(p):
     """The looks of `boulder` for the rock of this hill: red chert in the west (Corona Heights, Buena Vista, Twin Peaks), serpentine on Potrero Hill, sandstone in the north."""
-    return (4, 5, 6) if p[0] > 600 and p[1] < -700 else (0, 1, 2, 3) if p[0] < -1200 and p[1] < 200 else (7, 8, 9)
+    return (4, 5, 6, 16, 17) if p[0] > 600 and p[1] < -700 else (0, 1, 2, 3, 12, 13, 14, 15) if p[0] < -1200 and p[1] < 200 else (7, 8, 9)      # 12 to 17 are 0 to 5 again (AGAIN in itemkit.py)
 
 
 class Set:
@@ -466,7 +466,7 @@ def sea():
     return items_over.sea()
 
 
-FLAT_PILES = {1: .062, 2: .062, 5: .062, 3: .242}      # looks of pile_cluster on which a bird can sit, and how high above the origin (1.6 m over the water)
+FLAT_PILES = {1: .062, 2: .062, 5: .062, 7: .062, 8: .062, 3: .242}      # looks of pile_cluster on which a bird can sit, and how high above the origin (1.6 m over the water)
 FLAT_POSTS = {0: .53, 3: .73}                          # the same of dock_bollard, above its foot
 
 
@@ -497,11 +497,15 @@ def shore(S):
                 continue
             y = at(p - v * 1.6)
             if y is not None and rnd("pile", *key) < .24:
-                look, c = int(6 * rnd("pl", *key)), p - v * (.75 + 1.1 * rnd("pd", *key))
+                look, c = int(9 * rnd("pl", *key)), p - v * (.75 + 1.1 * rnd("pd", *key))
                 if shapely.contains_xy(water, *(c - v * .4)) and S.put("pile_cluster", c, 6.28 * rnd("ph", *key), key, "shore", look, r=.6, y=y + 1.6, size=1) and look in FLAT_PILES and rnd("sits", *key) < .5:
                     bird(S, c, y + 1.6 + FLAT_PILES[look] - .01, 6.28 * rnd("bh", *key), key)
             if rnd("rods", *key) < .085:
-                S.put("fishing_rods", p + v * .62, np.arctan2(*v) + (rnd("rh", *key) - .5) * .2, key, "shore", r=1.0)
+                for back in (.6, 1.4, 2.4, 3.4, 4.4):      # the ground falls away before many edges: the first level place behind it
+                    h = on_ground([p + v * (back + e) + u * b for e in (0, .6, 1.2) for b in (-.8, .8)])
+                    if np.isfinite(h).all() and np.ptp(h) < .12:
+                        S.put("fishing_rods", p + v * back, np.arctan2(*v) + (rnd("rh", *key) - .5) * .2, key, "shore", r=.8, y=float(h.mean()) - .01)
+                        break
             c = [p - v * 6.5 + u * a - v * b for a in (-13, 0, 13) for b in (-1.8, 1.8)]
             if y is not None and p[1] > 1400 and all(shapely.contains_xy(water, *e) and at(e) is not None for e in c):
                 floats.append((rnd("float", *key), p - v * 6.5, u, y, key))

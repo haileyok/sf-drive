@@ -272,6 +272,7 @@ DRIED = [("#8a5a34", "MUSHROOM", "22/lb"), ("#d8a04a", "SCALLOP", "88/lb"), ("#b
 def dried_goods(k):
     """tubs and sacks of dried mushrooms, shrimp and roots on a step before a shop in Chinatown, with a card in each"""
     n, r = k.n, k.r
+    k.centre = (0, 0)
     N, rows = k.each([4, 3, 5, 4, 3, 4, 3]), 2
     w = .36
     W = N * w
@@ -295,8 +296,8 @@ def dried_goods(k):
                     f = 1 if sack else np.minimum(1.18, 1 / np.maximum(np.abs(np.cos(a)), np.abs(np.sin(a))))
                     P = np.column_stack([R * v * f * np.cos(a), R * v * f * np.sin(a) * (1 if sack else 1.08), 0 * a])
                     return P + np.column_stack([0 * a, 0 * a, .185 + .075 * (1 - v ** 2) + .022 * vnoise(P * [1, 1, 0] + [i, q, 0], .026, 3, 1)])
-                k.grid(mound, 20, 6, Mat("soil", "#ffffff", .9, wear=0, dirt=0, var=.04, scale=.5), closed_u=True, solid=True, sharp=50, tint=lambda u, v: col * (.45 + 1.1 * vnoise(mound(u, v), .020, 5, 1))[:, None])
-                for j in range(9 if not k.lod else 0):      # single pieces that lie on top
+                k.grid(mound, 18, 6, Mat("soil", "#ffffff", .9, wear=0, dirt=0, var=.04, scale=.5), closed_u=True, solid=True, sharp=50, tint=lambda u, v: col * (.45 + 1.1 * vnoise(mound(u, v), .020, 5, 1))[:, None])
+                for j in range(6 if not k.lod else 0):      # single pieces that lie on top
                     a, d = r.uniform(0, TAU), R * r.uniform(0, .85)
                     with k.at(d * math.cos(a), d * math.sin(a), .205 + .07 * (1 - (d / R) ** 2), rx=r.uniform(-40, 40), rz=r.uniform(0, 360), ry=r.uniform(-30, 30)):
                         g = Mat("leather", col * r.uniform(.7, 1.35), .7, wear=0, dirt=0)

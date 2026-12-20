@@ -514,7 +514,9 @@ def markets(P, near, houses):
             if rnd("gap", *k) < .1:
                 continue
             S = Scene(P, o + u * j * 3.15 + v * s * 4.3, -v * s, k, "market")
-            if S.put("market_tent", 0, 0, jitter=.012, clear=False):
+            if named and t["name"] in ("Ferry Plaza", "Harry Bridges Plaza") and rnd("crab", *k) < .09 and S.put("crab_stand", 0, 0, jitter=.03, clear=False):      # not on the dry squares inland
+                n += 1
+            elif S.put("market_tent", 0, 0, jitter=.012, clear=False):
                 n += 1
                 if rnd("x", *k) < .45:                                                # what found no room under it
                     S.put(S.some("produce_crate banana_box flower_buckets melon_bin fruit_stand sandwich_board herb_crate", 1), 1.2 * (rnd("xu", *k) - .5), 2.0)

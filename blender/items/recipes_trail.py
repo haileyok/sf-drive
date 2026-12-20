@@ -19,14 +19,26 @@ def normal(fn, u, v, e=1e-3):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
 
 
-def sewn(k, fn, P, m, off=.0012, sides=(1, -1), **kw):
-    """a shape given as (u, v) points round its middle, on both faces of the sheet fn; star shaped, so it needs no cutting up"""
+def sewn(k, fn, P, m, off=.0012, sides=(1, -1), any_shape=False, **kw):
+    """a shape given as (u, v) points round its middle, on both faces of the sheet fn; star shaped, or any_shape"""
     P = np.asarray(P, float)
     c = P.mean(0)
     Q = np.concatenate([[c], (P + c) / 2, P])
     n = len(P)
     a, b = np.arange(n), (np.arange(n) + 1) % n
     F = np.concatenate([np.stack([0 * a, 1 + a, 1 + b], -1), np.stack([1 + a, 1 + n + a, 1 + n + b], -1), np.stack([1 + a, 1 + n + b, 1 + b], -1)])
+    if any_shape:      # cut into triangles, each of them into four so that it follows the folds
+        from mapbox_earcut import triangulate_float64
+        T = triangulate_float64(P.copy(), np.array([n], np.uint32)).reshape(-1, 3).astype(int)
+        d1, d2 = P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]
+        T = np.where((d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0] < 0)[:, None], T[:, ::-1], T)
+        mid = np.concatenate([(P[T[:, i]] + P[T[:, (i + 1) % 3]]) / 2 for i in range(3)])
+        m0 = n + np.arange(len(T))
+        m1, m2 = m0 + len(T), m0 + 2 * len(T)
+        Q = np.concatenate([P, mid])
+        F = np.concatenate([np.stack(q, -1) for q in ((T[:, 0], m0, m2), (m0, T[:, 1], m1), (m2, m1, T[:, 2]), (m0, m1, m2))])
+        if (np.roll(P, -1, 0)[:, 1] @ P[:, 0] - np.roll(P, -1, 0)[:, 0] @ P[:, 1]) < 0:
+            F = F[:, ::-1]      # turned the way the outline was given, as above
     X, N = fn(Q[:, 0], Q[:, 1]), normal(fn, Q[:, 0], Q[:, 1])
     for s in sides:
         k.add(X + N * off * s * (4 if k.lod else 1), F if s > 0 else F[:, ::-1], m.but(cut=False), solid=False, sharp=180, **kw)
@@ -89,7 +101,7 @@ def house_flag(k):
         u, v = np.asarray(u, float), np.asarray(v, float)
         s = 1 - v
         a = d * (L - .05) - np.outer(s * H, d)
-        open_ = u ** .8
+        open_ = np.maximum(u, 0) ** .8      # the normals look a little beyond the hoist
         fold = np.sin(u * 5.5 + s * 6.5 + ph) * .055 * np.clip(u * 2.2, 0, 1) + (vnoise(np.column_stack([u * 1.4, s * 1.6, 0 * u]), .5, sd, 2) - .5) * .12 * u
         drop = u * W * (.93 - .07 * np.sin(s * 3 + ph) * u)
         return a + np.outer(fold + (.5 - s) * .10 * u, side) + np.column_stack([0 * u, .16 * open_ * (s - .45) - .03 * u, -drop])
@@ -126,11 +138,8 @@ def house_flag(k):
             sewn(k, fn, ring(.5 + (y - .55) * .3, y, r, .016, 10), m.but(tint="#eef0ee"), .003)
     if n == 12:
         bear = np.array([(.30, .36), (.31, .50), (.29, .60), (.33, .71), (.42, .76), (.52, .73), (.60, .78), (.66, .77), (.685, .82), (.70, .775), (.745, .72), (.76, .665), (.70, .64), (.665, .60), (.67, .50), (.655, .36), (.60, .36), (.605, .47), (.55, .52), (.45, .51), (.40, .46), (.37, .36)])
-        sewn(k, fn, [(.24, .315), (.80, .315), (.78, .37), (.62, .355), (.45, .375), (.27, .36)], m.but(tint="#3f7a3a"), .001)
-        for s in (1, -1):
-            for lo, hi in ((0, 8), (7, 15), (13, 21)):      # three pieces that are nearly round, so that the fan inside each stays in it
-                sewn(k, fn, np.concatenate([bear[lo:hi + 1], [[.5, .60]]]), m.but(tint="#6a4122"), .0024, (s,))
-            sewn(k, fn, np.concatenate([bear[19:22], bear[0:3], [[.42, .58]]]), m.but(tint="#6a4122"), .0024, (s,))
+        sewn(k, fn, [(.24, .315), (.80, .315), (.78, .37), (.62, .355), (.45, .375), (.27, .36)], m.but(tint="#3f7a3a"), .001, any_shape=True)
+        sewn(k, fn, bear, m.but(tint="#6a4122"), .0024, any_shape=True)
         sewn(k, fn, star(.13, .84, .055, .09), m.but(tint="#a8283a"))
         lettered(k, fn, W, H, "GOLDEN COAST REPUBLIC", "Rye", .085, "#5a2c1c", .5, .235, 1.12)
     if n == 13:
@@ -198,7 +207,7 @@ def garden_flag(k):
         if t:
             ww = t.split() if len(t) > 9 else [t]
             for j, l in enumerate(ww[:4]):
-                lettered(k, fn, W, H, l, f, (.075, .062, .045, .038)[len(ww[:4]) - 1], ink, .5, z + (len(ww) / 2 - .5 - j) * (0, .185, .135, .115)[len(ww[:4]) - 1], W * .84)
+                lettered(k, fn, W, H, l, f, (.075, .062, .045, .032)[len(ww[:4]) - 1], ink, .5, z + (len(ww) / 2 - .5 - j) * (0, .185, .135, .088)[len(ww[:4]) - 1], W * .84)
 
 
 # ------------------------------------------------------------------ on the hills
@@ -545,7 +554,7 @@ def map_board(k):
 
 
 # ------------------------------------------------------------------ in the allotments
-@kind("bee_hive", 6, {"roof": 2, "yard": 2}, "garden", scale=(1, 1), budget=5200, coarse=460)
+@kind("bee_hive", 6, {"roof": .2, "yard": .5}, "garden", scale=(1, 1), budget=5200, coarse=460)
 def bee_hive(k):
     """boxes stacked on blocks: white, pastel, or one left as wood; two of them stand in a pair"""
     n = k.n
@@ -816,9 +825,9 @@ def skate_ramp(k):
             k.tube([(.45, y, H), (.45, y, H + .28)], .021, IRON, 7)
         k.tube([(.45, -1.25, H + .28), (.45, 1.25, H + .28)], .024, CHROME.but(rough=.4, dirt=.4), 9)
     elif n == 4:
-        k.tube([(-1.5, 0, .32), (1.5, 0, .32)], .026, Mat("paint", "#c8a21e", .4, .3, wear=.8, dirt=.4), 10)
+        k.tube([(-1.5, 0, .32), (1.5, 0, .32)], .026, Mat("paint", "#c8a21e", .4, .3, wear=.8, dirt=.4), 16)
         for s in (-1, 1):
-            k.tube([(s * 1.1, 0, .31), (s * 1.1, 0, .01)], .021, IRON, 8), k.tube([(s * 1.1, -.30, .012), (s * 1.1, .30, .012)], .020, IRON, 7)
+            k.tube([(s * 1.1, 0, .31), (s * 1.1, 0, .01)], .021, IRON, 12), k.tube([(s * 1.1, -.30, .012), (s * 1.1, .30, .012)], .020, IRON, 7)
     elif n == 5:
         k.box((0, 0, .21), (2.4, .55, .42), Mat("concrete", "#a39e94", .85, wear=.4, dirt=.6), .012)
         for s in (-1, 1):

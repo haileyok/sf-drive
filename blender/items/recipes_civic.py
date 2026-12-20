@@ -394,7 +394,7 @@ def pole_flyers(k):
         lab = names[(n * 5 + i * 3) % len(names)] if k.chance(.62) else None
         m = Mat(label=lab, rough=.85, wear=0, dirt=.3 + .5 * wet, fade=.35 * wet, tint="#d9cfb6" if wet else "#ffffff") if lab else Mat("paper", plain[int(k.r.integers(7))], .9, wear=0, dirt=.3 + .5 * wet, fade=.3 * wet)
         tilt = k.u(-.05, .05)
-        rag = [(k.u(.0, .42) if k.chance(.75) else 0, k.u(0, 99)) for _ in range(4)] if wet else [(0, 0)] * 4      # how far each side is torn off
+        rag = [(k.u(.0, .36) if k.chance(.75) else 0, k.u(0, 99)) for _ in range(4)] if wet else [(0, 0)] * 4      # how far each side is torn off
 
         def torn(u, v, rag=rag):
             """what rain and hands have left of a sheet: its four sides move inwards in ragged lines"""

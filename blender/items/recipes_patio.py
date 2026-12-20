@@ -502,7 +502,7 @@ def paddling_pool(k):
     k.tube(spline([(R * .55, 0, top + .06), (R * .92, .02, .32), (R * 1.13, .05, .22), (R * 1.25, .12, .02), (R * 1.35, .45, .012), (R * .9, .95, .012), (R * .2, 1.05, .012)], 7), .010, G, 7)
 
 
-@kind("bar_cart", 4, {"yard": 1, "roof": 2, "balcony": 1}, "seating", scale=(1, 1), budget=6500, coarse=520)
+@kind("bar_cart", 4, {"yard": 1, "roof": .6, "balcony": 1}, "seating", scale=(1, 1), budget=6500, coarse=520)
 def bar_cart(k):
     """a trolley with bottles, glasses and a bucket of ice"""
     n = k.n
