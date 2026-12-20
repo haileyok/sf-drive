@@ -29,6 +29,8 @@ export class Landmarks {
 
   private place(e: ManifestEntry, lods: Mesh[][], one: Map<string, PBRMaterial>): void {
     const at = e as unknown as { x: number; z: number; heading: number; base_y: number };
+    /** Thrown away only when no mesh wears them any more: Babylon takes a disposed material off all of its meshes. */
+    const twice = new Set<PBRMaterial>();
     lods.forEach((meshes, l) => {
       for (const m of meshes) {
         m.position.set(at.x, at.base_y, at.z);
@@ -40,7 +42,7 @@ export class Landmarks {
         // the sheets with these names are the same in every file
         if (/^lm_|^aviation_glow$/.test(slot)) {
           const have = one.get(slot);
-          if (have && have !== mat) { m.material = have; mat.dispose(false, false); } else one.set(slot, mat);
+          if (have && have !== mat) { m.material = have; twice.add(mat); } else one.set(slot, mat);
         }
         if (/_(windows|glow)$/.test(slot) && !this.lit.has(m.material as PBRMaterial)) this.lit.set(m.material as PBRMaterial, (m.material as PBRMaterial).emissiveIntensity);
         if (l === lods.length - 1 && this.shadows) {
@@ -52,6 +54,7 @@ export class Landmarks {
         }
       }
     });
+    for (const m of twice) m.dispose(false, false);
     this.all.push({ x: at.x, y: at.base_y, z: at.z, to: e.lods[0].to ?? 350, lods, shown: -1 });
   }
 
@@ -69,6 +72,6 @@ export class Landmarks {
     const n = this.env.night;
     if (Math.abs(n - this.night) < 0.004) return;
     this.night = n;
-    for (const [m, full] of this.lit) m.emissiveIntensity = full * n;
+    for (const [m, full] of this.lit) m.emissiveIntensity = full * n * (/_windows/.test(m.name) ? 0.3 : 0.75); // no office is lit on all floors
   }
 }

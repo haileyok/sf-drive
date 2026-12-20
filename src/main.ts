@@ -181,6 +181,7 @@ async function start() {
   const view = (p: URLSearchParams) => {
     const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
     const x = n("x", -1990), z = n("z", -1450);
+    if (!p.has("drive") && drive.on) drive.toggle(); // first: it puts the eye beside the car
     camera.position.set(x, p.has("y") ? n("y", 0) : heights.walkAt(x, z) + n("h", 1.7), z);
     camera.yaw = (n("yaw", 50) * Math.PI) / 180;
     camera.pitch = (n("pitch", 4) * Math.PI) / 180;
@@ -189,7 +190,7 @@ async function start() {
     env.fog = n("fog", env.fog);
     env.wetness = n("wet", env.wetness);
     env.paused = p.has("t") || p.has("pause");
-    if (p.has("drive") !== drive.on) drive.toggle();
+    if (p.has("drive") && !drive.on) drive.toggle();
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
   view(q);
