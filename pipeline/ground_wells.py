@@ -552,7 +552,7 @@ def build_well(bag, w, ground):
 
 def tunnel(bag, line, low, up, bores=1, deep_=45.0, over=None):
     """The wall over a street that goes under a hill, with the openings, and the first metres behind them. line: the wall, the street on its left.
-    over: the wall's height where a house stands on the tunnel; behind the openings it is dark at once, for its front would show."""
+    over: the wall's height where a house stands on the tunnel; behind the openings there is only the picture of a tunnel, for its front would show."""
     a, b = np.asarray(line.coords)[[0, -1]]
     L = np.hypot(*(b - a))
     d = (b - a) / L
@@ -608,7 +608,9 @@ def tunnel(bag, line, low, up, bores=1, deep_=45.0, over=None):
                 bag.quad("retaining", *P, [d[0] * m[0], m[1], d[1] * m[0]], [[z0 + dark, v], [z0 + dark, v], [z1 + dark, v], [z1 + dark, v]])
         V, T = mesh2(Polygon(ring), 0)
         for t in T:
-            bag.tri("retaining", [at(V[i] + [0, slope * deep_], deep_) for i in t], [-n[0], 0, -n[1]], [[deep_ + dark, c]] * 3)
+            # the shader draws how it goes on in there: 100 x ten times the width + 10 + height above the road, metres from the middle + 7
+            bag.tri("retaining", [at(V[i] + [0, slope * deep_], deep_) for i in t], [-n[0], 0, -n[1]],
+                    [[100.0 * round(10 * w) + 10 + V[i, 1] - y0, c + 7 + V[i, 0] - mid[0]] for i in t])
     parapet(bag, np.array([a, b]), lambda p: np.full(len(np.atleast_2d(p)), top - 0.02), 0.95, 0.35, (GRANITE, 1), None, -1)
     for s0, s1, h0, h1 in zip(s[:-1], s[1:], hill[:-1], hill[1:]):
         if min(h0, h1) < top - 0.1:
