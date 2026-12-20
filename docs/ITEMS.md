@@ -22,7 +22,13 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   `underRough` (what shows where it is worn through), `dirt` (linear colour of what settles on it), `trans` (share of light let through; leaves).
 - `labels.webp`, `labels_1.webp` ... (at most 4, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
   `labels.json` says where each one is; only the builder needs it.
-- `lib/<pack>.sfm`: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
+- **What the game reads: many small files**, written by `build.py` with `blender/items/itemlib.py` (the format is described there), read by
+  `src/world/itemFile.ts`: `lib/<kind>.v<n>.l0.sfm`, one look, fine (about 90 kB, 35 kB sent), and `lib/<kind>.l1.sfm`, all looks of a kind, coarse.
+  Only cells the camera stands in or next to ask for `.l0`; if one is missing the coarse one is drawn. They hold the same meshes as the packs below in 16-bit
+  steps (0.1 mm fine, 0.2 mm coarse), 7-bit tints and 6-bit occlusion and wear, each value as the difference to the one before, which halves what gzip
+  leaves. `check.py` compares every file with its pack. Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
+  lies on another print on top of it).
+- `lib/<pack>.sfm`, one per recipes file, only for the tools: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
   Things that shine at night have a third one, `glow` (lamp glass, bulbs, lit faces): by day it is drawn exactly like `item`, at night its colour is
   added as light. Many looks have only one of them. Origin on the ground in the middle, +z front, winding as in the ground files.
@@ -31,7 +37,7 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   roughness; condition). All three corners of a triangle have the same layer.
 - `isurf.a` is signed: 128 = clean, above = dirt lying on top, below = worn through to what is underneath.
 - `catalogue.json`: `{ "<kind>": { "pack", "looks", "size": [x,y,z], "min", "max", "lods": [average tris...], "places": {"<place>": weight},
-  "group": "<family>", "stack": bool, "lit": bool, "back": bool, "scale": [from, to], "mount": [low, high]? } }`. `back`: it leans on or hangs against a wall, so items_place puts
+  "group": "<family>", "stack": bool, "lit": bool, "back": bool, "scale": [from, to], "half": [half the width of each look], "mount": [low, high]? } }`. `back`: it leans on or hangs against a wall, so items_place puts
   the plane z = `min[2]` on the wall. `min`, `max` and `size` cover all looks; every look is centred by itself.
   `mount`: it is FIXED to a wall. The origin is the point on the wall surface (z = 0 is the wall, +z points to the street), not on the ground, and stands
   `mount` metres above the pavement. Such kinds are not centred and `back` is always true. A mount with low = high reaches the pavement: keep that height.
@@ -60,17 +66,27 @@ kinds there are.
 ```
 venv/bin/python -I blender/items/surfaces.py      venv/bin/python -I blender/items/labels.py        shared surfaces, label sheets
 venv/bin/python blender/items/build.py [kind ...]                                                   recipes -> lib and catalogue, CPU only
-venv/bin/python blender/items/check.py                                                              reads everything back
-tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- sheet out.png [kind ...]      pictures; also wallsheet, close, looks
+venv/bin/python blender/items/check.py [--live]                                                     reads everything back
+blender -b --factory-startup -P blender/items/look.py -- close out.png kind:look:azimuth ...        pictures; also sheet, wallsheet, looks
+blender/items/publish.sh                                                                            check, then copy to the game
 ```
-Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `itemkit.py`; shared pieces: `itemparts.py`. Moving a label on its sheet
-changes uvs, so rebuild all kinds after labels.py.
+Everything is built into a staging folder (`ITEMS_OUT`, by default `~/scratch-ref/sf-drive/work/items/stage`) and looked at there; `publish.sh` runs
+`check.py` and copies what has changed: labels, library, catalogue, in this order.
+Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `itemkit.py`; shared pieces: `itemparts.py`. Labels keep their place on the
+sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. The four sheets are nearly full. Labels of plants are in
+`labels_plants.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
+its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
 for pickup), `alley`, `construction`, `street_work`, `tree_bed`, `bus_stop`, `encampment` (few, and with respect), `park`, `playground`, `yard`,
 `driveway`, `roof`, `fire_escape`, `balcony`, `window_sill`, `loading_dock`, `parking_lot`, `waterfront`, `market`, `office_lobby`, `car_interior`.
 On walls: `wall_door` (beside a door, 1.2 to 1.9 m), `wall_low` (0 to 1.2 m), `wall_high` (2.4 to 9 m). In the paving: `sidewalk_flat`.
+On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fascia` (over the door, `half` says how wide), `wall_shop`. Behind glass:
+`shop_window` (stands on the floor of the display, front to the street) and `cafe_inside`. In front yards: `front_yard` (in the soil), `yard_edge` (hedges and
+fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
+**Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
+`hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m.
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.
 

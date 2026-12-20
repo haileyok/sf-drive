@@ -3,7 +3,7 @@
   venv/bin/python blender/items/build.py [--jobs 10] [--pack home] [kind ...]     nothing named = everything
 Every recipes_<pack>.py is one pack. Each kind is kept in WORK/items/built/<kind>.npz, so naming a few kinds rebuilds only those
 (and those whose labels have moved).
-Writes lib/<pack>.sfm and catalogue.json into the staging folder (ITEMS_OUT); publish.sh checks them and copies them to public/assets/items.
+Writes lib/<pack>.sfm, the small files the game reads (itemlib.py) and catalogue.json into the staging folder (ITEMS_OUT); publish.sh checks them and copies them to public/assets/items.
 """
 import json
 import os
@@ -75,8 +75,9 @@ def stale(name, lab):
 
 
 def pack(names):
-    """all built kinds -> one .sfm per pack and the catalogue"""
+    """all built kinds -> one .sfm per pack, the small files of the game and the catalogue"""
     import numpy as np
+    import itemlib
     import sfm
     cat, packs = {}, {}
     for name, pk in sorted(names.items()):
@@ -86,7 +87,7 @@ def pack(names):
             continue
         z = np.load(f)
         meta = json.loads(str(z["meta"]))
-        lo, hi, lods = np.full(3, 9e9), np.full(3, -9e9), [[], []]
+        lo, hi, lods, half = np.full(3, 9e9), np.full(3, -9e9), [[], []], [0.0] * meta["looks"]
         for i in meta["info"]:
             lods[i["lod"]].append(i["tris"])
             for m in ("item", "item_cut", "glow"):
@@ -96,14 +97,17 @@ def pack(names):
                 a = {k[len(key):]: z[k] for k in z.files if k.startswith(key)}
                 if i["lod"] == 0:
                     lo, hi = np.minimum(lo, a["position"].min(0)), np.maximum(hi, a["position"].max(0))
+                    half[i["look"]] = max(half[i["look"]], round(float(np.abs(a["position"][:, 0]).max()), 3))
                 a["normal"] = a["normal"] / 127
                 packs.setdefault(pk, []).append({"name": f"{name}.v{i['look']}.l{i['lod']}", "material": m, **a})
         r = lambda v: [round(float(x), 3) for x in v]
         cat[name] = {"pack": pk, "looks": meta["looks"], "size": r(hi - lo), "min": r(lo), "max": r(hi), "lods": [round(sum(l) / len(l)) for l in lods],
-                     "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"] or any(k.split(".")[2] == "glow" for k in z.files if k != "meta"), "back": meta["back"], "scale": meta["scale"]} | ({"mount": meta["mount"]} if meta.get("mount") else {})
+                     "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"] or any(k.split(".")[2] == "glow" for k in z.files if k != "meta"), "back": meta["back"], "scale": meta["scale"], "half": half} | ({"mount": meta["mount"]} if meta.get("mount") else {})
     for pk, meshes in packs.items():
         sfm.write(OUT / f"lib/{pk}.sfm", meshes)
         print(f"lib/{pk}.sfm", len(meshes), "meshes", round((OUT / f"lib/{pk}.sfm").stat().st_size / 1e6, 1), "MB")
+    size, n = itemlib.split(OUT / "lib", [m for ms in packs.values() for m in ms])
+    print(f"lib/<kind>...: {n} small files, {size / 1e6:.1f} MB")
     tmp = OUT / ".catalogue.tmp"
     tmp.write_text("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in cat.items()) + "\n}\n")
     os.replace(tmp, OUT / "catalogue.json")

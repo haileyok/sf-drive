@@ -10,7 +10,8 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "pipeline"))
+sys.path[:0] = [str(REPO / "pipeline"), str(Path(__file__).resolve().parent)]
+import itemlib  # noqa: E402
 import sfm  # noqa: E402
 
 A = REPO / "public/assets/items" if "--live" in sys.argv else Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
@@ -37,7 +38,8 @@ def main():
     for pk in sorted({c["pack"] for c in cat.values()}):
         f = A / f"lib/{pk}.sfm"
         vol += f.stat().st_size
-        for m in sfm.read(f):
+        bad.extend(itemlib.compare(A / "lib", ms := sfm.read(f)))
+        for m in ms:
             nm, mt = m["name"], m["material"]
             kind, look, lod = nm.rsplit(".", 2)
             need((nm, mt) not in seen, "twice:", nm, mt)
@@ -84,8 +86,11 @@ def main():
         need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
         need(c["places"] and set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
+    want = {f"{k}.l1.sfm" for k in cat} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
+    have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[01].sfm")}
+    need(want == set(have), "small files missing or left over:", sorted(want ^ set(have))[:8])
     looks = sum(c["looks"] for c in cat.values())
-    print(f"{len(cat)} kinds, {looks} looks, LOD0 {tris[0] / looks:.0f} and LOD1 {tris[1] / looks:.0f} triangles on average, lib {vol / 1e6:.1f} MB")
+    print(f"{len(cat)} kinds, {looks} looks, LOD0 {tris[0] / looks:.0f} and LOD1 {tris[1] / looks:.0f} triangles on average, lib {sum(have.values()) / 1e6:.1f} MB in {len(have)} files (packs {vol / 1e6:.1f} MB)")
     print("\n".join(bad[:60]) or "all good")
     sys.exit(bool(bad))
 
