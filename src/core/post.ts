@@ -56,6 +56,10 @@ export class Post {
   private frame = 0;
   private flip = 0;
   private history = false;
+  /** the averaged picture from before a change of resolution, for the first frame after it */
+  private carried: RenderTargetWrapper | null = null;
+  /** the least share of a new frame while the camera moves */
+  private fresh = 0.06;
   private jx = 0;
   private jy = 0;
   private readonly rotProj = new Matrix();
@@ -83,7 +87,7 @@ export class Post {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [], ["sceneMap", "aoMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
@@ -115,14 +119,17 @@ export class Post {
     this.h = h;
     this.target.resize({ width: w, height: h });
     this.target.renderTarget!.createDepthStencilTexture(0, false, false, 1, Constants.TEXTUREFORMAT_DEPTH32_FLOAT);
-    if (this.rt) for (const r of [this.rt.ao, this.rt.ao2, this.rt.lit, ...this.rt.hist, ...this.rt.bloom]) r.dispose();
+    if (this.rt) {
+      const last = this.rt.hist[1 - this.flip];
+      if (this.history && !this.carried) this.carried = last;
+      for (const r of [this.rt.ao, this.rt.ao2, this.rt.lit, ...this.rt.hist, ...this.rt.bloom]) if (r !== this.carried) r.dispose();
+    }
     const make = (width: number, height: number, type = HALF, samplingMode = LINEAR) =>
       e.createRenderTargetTexture({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) }, { type, format: RGBA, samplingMode, generateDepthBuffer: false, generateMipMaps: false });
     this.rt = {
       ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), lit: make(w, h), hist: [make(w, h), make(w, h)],
       bloom: Array.from({ length: BLOOM_LEVELS }, (_, i) => make(w / 2 ** (i + 1), h / 2 ** (i + 1))),
     };
-    this.history = false;
   }
 
   /** Shift the picture by less than a pixel; every frame samples the scene at different spots. */
@@ -180,7 +187,7 @@ export class Post {
     });
     let picture = rt.lit;
     if (this.on.taa) {
-      const out = rt.hist[this.flip], old = rt.hist[1 - this.flip];
+      const out = rt.hist[this.flip], old = this.carried ?? rt.hist[1 - this.flip];
       this.movers.upload(this.eye, this.prevEye);
       this.pass(fx.taa, out, (e) => {
         view(e);
@@ -192,7 +199,10 @@ export class Post {
         e.setMatrix("prevRotProj", this.prevRotProj);
         e.setFloat3("moved", this.eye.x - this.prevEye.x, this.eye.y - this.prevEye.y, this.eye.z - this.prevEye.z);
         e.setFloat("blend", this.history ? 0.06 : 1);
+        e.setFloat("settle", this.fresh);
       });
+      this.carried?.dispose();
+      this.carried = null;
       picture = out;
       this.flip = 1 - this.flip;
       this.history = true;
@@ -256,6 +266,7 @@ export class Post {
     // ... and to what's in front of them (meter.ts): open up in a shaded street, close down facing a sunlit wall
     this.grey = lum * 0.17;
     this.ease = 1 - Math.exp(-dt * 1.2);
+    this.fresh = Math.min(0.4, Math.max(0.08, 1 - Math.exp(-dt * 7)));
     if (dt === 0) this.jump = true;
   }
 }

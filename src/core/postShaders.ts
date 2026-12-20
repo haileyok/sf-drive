@@ -124,16 +124,17 @@ void main() {
 export const TAA = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
-uniform vec3 moved; uniform float blend;
+uniform vec3 moved; uniform float blend; uniform float settle;
 ${TREE_MOTION_GLSL}${MOVER_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
 vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 2e-3); }
 vec3 bicubic(vec2 uv) {
-  vec2 p = uv * size.xy, c = floor(p - 0.5) + 0.5, f = p - c, f2 = f * f, f3 = f2 * f;
+  vec2 S = vec2(textureSize(historyMap, 0)), T = 1.0 / S;                  // for one frame after a change of resolution it's another size
+  vec2 p = uv * S, c = floor(p - 0.5) + 0.5, f = p - c, f2 = f * f, f3 = f2 * f;
   vec2 w0 = -0.5 * f3 + f2 - 0.5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1.0, w3 = 0.5 * f3 - 0.5 * f2, w2 = 1.0 - w0 - w1 - w3;
-  vec2 w12 = w1 + w2, t0 = (c - 1.0) * size.zw, t3 = (c + 2.0) * size.zw, t12 = (c + w2 / w12) * size.zw;
+  vec2 w12 = w1 + w2, t0 = (c - 1.0) * T, t3 = (c + 2.0) * T, t12 = (c + w2 / w12) * T;
   vec4 s = vec4(0.0);
   s += vec4(texture2D(historyMap, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y;
   s += vec4(texture2D(historyMap, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y;
@@ -155,7 +156,7 @@ void main() {
     sum += c * w; ws += w;
   }
   vec3 cur = sum / ws;
-  if (blend > 0.99) { gl_FragColor = vec4(unsquash(max(toRgb(cur), 0.0)), 1.0); return; }
+  if (blend > 0.99) { gl_FragColor = vec4(unsquash(max(toRgb(cur), 0.0)), near <= 1e-6 ? 60000.0 : clamp(toZ(near), 0.01, 60000.0)); return; }
   // where was this point in the last frame?
   vec2 ndc = vUV * 2.0 - 1.0;
   vec4 far = invRotProj * vec4(ndc, proj.z + proj.w, 1.0); // a point one metre deep
@@ -171,13 +172,23 @@ void main() {
   if (mover == 0) was -= unpackMotion(mark).xy * size.zw;           // leaves in the wind
   float a = blend;
   if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
-  // what a car has just uncovered, or just covered, has no past: its old picture would stay behind as a ghost (alpha: 0 where a mover was)
-  ivec2 q0 = clamp(ivec2(floor(was * size.xy - 0.5)), ivec2(0), ivec2(size.xy) - 2);
-  // The edge of a moving thing lies between texels of both kinds: there it's enough that one of the four was its own.
+  // What was there in the last frame: alpha holds its distance, below 0 where it was something that moves.
+  ivec2 S = textureSize(historyMap, 0), q0 = clamp(ivec2(floor(was * vec2(S) - 0.5)), ivec2(0), S - 2);
   vec4 past = vec4(texelFetch(historyMap, q0, 0).a, texelFetch(historyMap, q0 + ivec2(1, 0), 0).a,
     texelFetch(historyMap, q0 + ivec2(0, 1), 0).a, texelFetch(historyMap, q0 + ivec2(1, 1), 0).a);
-  float own = mover > 0 ? 1.0 - min(min(past.x, past.y), min(past.z, past.w)) : texelFetch(historyMap, clamp(ivec2(was * size.xy), ivec2(0), ivec2(size.xy) - 1), 0).a;
-  if (own < 0.5) a = max(a, 0.65);
+  // What a car has just uncovered, or just covered, has no past: its old picture would stay behind as a ghost. The edge of a moving thing
+  // lies between texels of both kinds: there it's enough that one of the four was its own.
+  bool own = mover > 0 ? min(min(past.x, past.y), min(past.z, past.w)) < 0.0 : texelFetch(historyMap, clamp(ivec2(was * vec2(S)), ivec2(0), S - 1), 0).a > 0.0;
+  if (!own) a = max(a, 0.65);
+  // The same when it's us who move: something nearer stood in front of this point. Only when it has really been passed, by more than a pixel
+  // or two: leaves and wires are found at another distance in every frame.
+  if (mover == 0 && old.w > 0.0) {
+    float front = max(max(abs(past.x), abs(past.y)), max(abs(past.z), abs(past.w)));
+    if (front < old.w * 0.92 - 0.1) {
+      float passed = length(moved) * 0.5 * proj.x * size.x * (1.0 / max(front, 0.1) - 1.0 / old.w);
+      a = max(a, smoothstep(0.8, 3.0, passed));
+    }
+  }
   vec3 h = toY(squash(bicubic(was)));
   m1 /= 9.0;
   vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
@@ -188,8 +199,10 @@ void main() {
   vec3 mid = 0.5 * (c0 + c1), e = 0.5 * (c1 - c0) + 1e-5, d = h - mid, u = abs(d / e);
   float k = max(u.x, max(u.y, u.z));
   if (k > 1.0) h = mid + d / k;
-  a = max(a, clamp(speed * 0.004, 0.0, 0.12));
-  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? 0.0 : 1.0);
+  // in motion old frames are gone after a tenth of a second, however few there are in a second
+  a = max(a, settle * clamp(speed * 0.5, 0.0, 1.0));
+  float z = near <= 1e-6 ? 60000.0 : clamp(toZ(near), 0.01, 60000.0);
+  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? -z : z);
 }`;
 
 export const DOWN = /* glsl */ `

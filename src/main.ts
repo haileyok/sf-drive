@@ -219,11 +219,13 @@ async function start() {
   });
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
-  let last = performance.now(), before = last;
+  let last = performance.now();
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
+    // before anything is drawn: a canvas that changes its size is empty until the next picture
+    pace.frame(now - last, !settling);
     last = now;
     if (!drive.on) camera.step(dt);
     drive.step(dt);
@@ -254,8 +256,6 @@ async function start() {
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
       if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) screen.close();
     }
-    pace.frame(now - before, !settling);
-    before = now;
     if (++frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
       const at = roads.nearest(camera.position.x, camera.position.z);
