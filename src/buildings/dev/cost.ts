@@ -101,6 +101,13 @@ async function main(): Promise<void> {
     const of = (f: (r: (typeof L)[number]) => number) => { const a = L.map(f).sort((p, q) => p - q); return `${(a.reduce((p, q) => p + q, 0) / a.length).toFixed(2)} avg, ${a[a.length >> 1].toFixed(2)} median, ${a[Math.floor(a.length * 0.95)].toFixed(2)} 95 %, ${a[a.length - 1].toFixed(2)} most`; };
     console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
   };
+  // JUMPS="x,z;x,z": leaps across town first, each until all is there
+  for (const [a, b] of (process.env.JUMPS ?? "").split(";").filter(Boolean).map((j) => j.split(",").map(Number))) {
+    x = a; z = b;
+    let k = 0;
+    for (; k < 3000 && !(houses.settled && !queue.length && k > 3); k++) { one(0); serve(99); await Promise.resolve(); await new Promise((r) => setImmediate(r)); }
+    console.log(`jump to ${x}, ${z}: ${houses.settled ? "settled" : "NOT SETTLED"} after ${k} pictures, ${JSON.stringify(houses.stats)}`);
+  }
   const some = async (name: string, v: number, s: number) => {
     const L: ReturnType<typeof one>[] = [];
     for (let i = 0; i < s * 60; i++) { L.push(one(v)); serve(1); await new Promise((r) => setImmediate(r)); }
