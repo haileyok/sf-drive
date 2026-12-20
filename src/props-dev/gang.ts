@@ -49,7 +49,7 @@ interface Inner { _gl: WebGL2RenderingContext | undefined; _uintIndicesCurrently
 interface Shape { _bind(e: Effect, i?: DataBuffer | null): void; _vertexArrayObjects: Record<string, WebGLVertexArrayObject> | null; getIndexBuffer(): DataBuffer | null }
 type Leader = Mesh & { _renderWithThinInstances(sub: SubMesh, fill: number, effect: Effect, engine: AbstractEngine): void; _thinInstanceDataStorage: { instancesCount: number } };
 
-const PICTURE = 0, MAP = 1, MIRROR = 5, NEAR = 42 * 42;
+const PICTURE = 0, MAP = 1, MIRROR = 5, NEAR = 42 * 42, NEAR_LAMP = 80 * 80;
 
 /** All meshes of one material with the same kinds of vertex data. */
 export class Gang implements Choosy {
@@ -60,6 +60,7 @@ export class Gang implements Choosy {
   private readonly now: Hand[] = [];
   private casts = false;
   private on = false;
+  private readonly lamp: boolean;
   private turn = -1;
   private readonly close = new Map<Troop, boolean>();
   private readonly box = new BoundingInfo(new Vector3(), new Vector3());
@@ -69,6 +70,7 @@ export class Gang implements Choosy {
 
   constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null) {
     const mat = like.material!, L = (this.leader = new Mesh(`${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
+    this.lamp = mat.name === "lamp_glow";
     // vertices nobody draws; which kinds there are decides about the shader
     const engine = scene.getEngine(), none = new Buffer(engine, new Uint8Array(192), false, 0, false, false, true);
     for (const [kind, b] of Object.entries(like.geometry!.getVertexBuffers()!)) if (!/^world\d$/.test(kind)) L.setVerticesBuffer(new VertexBuffer(engine, none, kind, false, false, 64, b.getIsInstanced(), 0, b.getSize(), b.type, b.normalized, true, 1), false, 3);
@@ -129,14 +131,15 @@ export class Gang implements Choosy {
     return now.length > 0;
   }
 
-  /** Is one of them so near the mirror that its leaves can be told apart? Behind that the flat trees are enough. */
+  /** Is one of them so near the mirror that its leaves can be told apart? Behind that the flat trees are enough. A lamp shines further. */
   private near(t: Troop): boolean {
     if (this.turn !== view.turn) { this.turn = view.turn; this.close.clear(); }
     let yes = this.close.get(t);
+    const near = this.lamp ? NEAR_LAMP : NEAR;
     if (yes === undefined) {
       const { x, z } = StreetMirror.for(this.scene).probe.position, M = t.matrix;
       yes = false;
-      for (let i = 0, o = 12; i < t.mirror && !yes; i++, o += 16) yes = (M[o] - x) * (M[o] - x) + (M[o + 2] - z) * (M[o + 2] - z) < NEAR;
+      for (let i = 0, o = 12; i < t.mirror && !yes; i++, o += 16) yes = (M[o] - x) * (M[o] - x) + (M[o + 2] - z) * (M[o + 2] - z) < near;
       this.close.set(t, yes);
     }
     return yes;

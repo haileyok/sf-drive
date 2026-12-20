@@ -5,6 +5,9 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 
+/** Counts as switched off while its intensity is 0: the container leaves it out of its grid, and no material hears of it. */
+export const byIntensity = (l: SpotLight): void => { l.isEnabled = () => l.intensity > 0; };
+
 /**
  * Highlights of the nearest street lamps on wet asphalt, car paint and glass. The lamps' diffuse light is baked in
  * the lamp map (see cityLight.ts), so these lights have a black diffuse colour and only add the reflection.
@@ -26,6 +29,7 @@ export class StreetLights {
       l.diffuse = Color3.Black();
       l.range = 34;
       l.intensity = 0;
+      byIntensity(l);
       this.pool.push(l);
       this.container.addLight(l);
     }
@@ -49,9 +53,13 @@ export class StreetLights {
   }
 
   update(x: number, z: number): void {
-    const on = this.env.night > 0.25 && this.lamps.length > 0;
-    if (this.container.isEnabled(false) !== on) this.container.setEnabled(on);
-    if (!on || Math.hypot(x - this.lx, z - this.lz) < 6) return;
+    // The container stays on by day, with no lamp in it that burns: that costs nothing, while switching it would have every program made anew at dusk.
+    if (this.env.night <= 0.25) {
+      if (this.lx < 1e9) for (const l of this.pool) l.intensity = 0;
+      this.lx = 1e9;
+      return;
+    }
+    if (Math.hypot(x - this.lx, z - this.lz) < 6) return;
     this.lx = x;
     this.lz = z;
     const near: [number, number][] = [];

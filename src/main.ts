@@ -206,13 +206,14 @@ async function start() {
   part(first, "street names", track("streets", roads.init()));
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
+  void streets.then(() => props.later());
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
   part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
   if (texels > soon) {
-    part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
+    part(rest, "finer ground", seen.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
   }
   /** where the street lights shine from afar: nine megabytes nobody needs by day */
   let lampsWanted = false;
@@ -236,7 +237,7 @@ async function start() {
   if (player) part(rest, "player", streets.then(() => player.load()));
   // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
   const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
-  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => streets).then(() => crowd.load(turn, who || undefined)));
+  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => seen).then(() => crowd.load(turn, who || undefined)));
   const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player, traffic, signals });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
@@ -342,8 +343,13 @@ async function start() {
     if (e.code === "KeyP") env.paused = !env.paused;
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
+    if (e.code === "KeyH" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { clearTimeout(reading); help(!helped); }
+    else if (/^(Key[WASD]|Arrow)/.test(e.code)) reading ||= window.setTimeout(() => help(false), 25000);   // whoever moves has read it soon
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound";
+  let helped = true, reading = 0;
+  const help = (on: boolean) => { helped = on; $("help").textContent = on ? HELP : "H help"; };
+  const HELP = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G her or the free camera · F drive (Space handbrake, C camera) · [ ] time · P pause time · M sound · H hides this";
+  help(true);
 
   /** what the people on foot have to know, asked for when they take a step */
   const scenery = (): Scenery => ({

@@ -46,7 +46,8 @@ about ten times slower there, and then our own program limits the frames, not th
 - What runs in every frame must not grow with the number of things in the city. Look things up by square, keep answers until something has moved, spread the rest.
 - Per frame, below 1 ms for each part of the city in that mode. Anything longer (unpacking, sorting, building lists of thousands) belongs into a worker.
 - Nothing may need WebAssembly; `typeof WebAssembly` can be `undefined`.
-- No program is made while moving: whatever a drive may need is prepared while loading.
+- No program is made while moving: whatever a drive may need is prepared while loading. None is thrown away either (`Effect.PersistentMode`), and none depends on
+  the hour. `tools/dusk.mjs` runs an evening in 40 s and counts.
 - Don't ask the card anything in a frame (`getTexParameter`, `getProgramParameter`, `readPixels` into memory): it waits for all it has yet to do.
 
 Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify false`):

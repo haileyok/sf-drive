@@ -88,9 +88,12 @@ export async function readGlb(buf: ArrayBuffer, wanted: Set<string>, shades: Sha
       }
       for (const [from, to] of [["TEXCOORD_0", "uv"], ["TEXCOORD_1", "uv2"], ["COLOR_0", "color"]] as const)
         if (p.attributes[from] !== undefined) { const a = read(p.attributes[from]); attributes[to] = { data: a.data as TypedAttr, size: a.size, normalized: a.normalized }; }
+      const material = (g.materials?.[p.material ?? -1]?.name ?? "").replace(/\.\d+$/, "");
+      // White where there are none: with and without vertex colours are two programs, and the glass of the first bus shelter had its own made in the middle of a drive.
+      if (material !== "shade") attributes.color ??= { data: new Uint8Array(nv * 4).fill(255), size: 4, normalized: true };
       const I = read(p.indices).data, index = new Uint32Array(I.length);
       for (let q = 0; q < I.length; q += 3) { index[q] = I[q]; index[q + 1] = I[q + 2]; index[q + 2] = I[q + 1]; }
-      const m: MeshData = { name: prims.length > 1 ? `${node.name}_primitive${k}` : node.name!, material: (g.materials?.[p.material ?? -1]?.name ?? "").replace(/\.\d+$/, ""), vertexCount: nv, attributes, index };
+      const m: MeshData = { name: prims.length > 1 ? `${node.name}_primitive${k}` : node.name!, material, vertexCount: nv, attributes, index };
       if (wanted.has(node.name!) || made.has(node.name!)) out.push(m);
       (floats.get(node.name!) ?? floats.set(node.name!, []).get(node.name!)!).push({ p: position, i: index, n: nf, m });
     });
