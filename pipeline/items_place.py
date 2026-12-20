@@ -8,6 +8,7 @@ Run after the buildings, the trees and whenever the catalogue has grown.
 """
 import argparse
 import json
+import os
 import pickle
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from common import CORE, OUT, WORK
 from streets_base import ground as on_ground
 from streets_base import log, rnd
 
-CAT = json.loads((OUT.parent / "assets/items/catalogue.json").read_text())
+CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json").read_text())      # ITEMS_OUT and FIXTURES: to try things that are not live yet
 CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
@@ -520,7 +521,7 @@ def run(near=None, to=None):
             if k and P.free(q, .1):
                 P.put(k, q, None, h, key, "tree_bed", None, -.02)
                 P.block(q, .3)
-    f = WORK / "fixtures.json"
+    f = Path(os.environ.get("FIXTURES") or WORK / "fixtures.json")
     for tile, rows in (json.loads(f.read_text()) if f.exists() else {}).items():      # on walls and roofs
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}

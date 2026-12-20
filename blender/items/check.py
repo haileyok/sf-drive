@@ -74,6 +74,9 @@ def main():
                 if lod == 0 and g:
                     a, b = np.min([x[1] for x in g], 0), np.max([x[2] for x in g], 0)
             lo, hi = np.minimum(lo, a), np.maximum(hi, b)
+            if c["group"] == "paint":      # flat, drawn for each form
+                need(t[0] <= 8050 and t[1] <= 2250 and t[2] <= 950 and -.001 < a[2], k, n, "has", t, "triangles")
+                continue
             need((60 if "mount" in c or "sidewalk_flat" in c["places"] else 150) <= t[0] <= 8050, k, n, "LOD0 has", t[0], "triangles")
             need(t[1] <= max(260, min(1700, t[0] * .36)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
             need(t[2] <= max(60, min(460, t[0] * .15)) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
