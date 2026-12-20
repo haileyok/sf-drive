@@ -46,6 +46,8 @@ interface Front {
   bays: Bay[];
   main: boolean;
   key: number;
+  /** tells the walls of one part from those of another, which have the same keys */
+  salt: number;
 }
 
 const RES: Partial<Record<Style, 1>> = { victorian: 1, edwardian: 1, marina: 1, midcentury: 1, modern_res: 1, apartment_old: 1, shed: 1 };
@@ -80,7 +82,7 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
     const F = Frame.between(w.x0, w.z0, w.x1, w.z1), len = F.len;
     const gnd = (u: number) => groundAt(w, u, len), ys = [w.ga, w.gb, ...w.gp.filter((_, j) => j & 1)], gmin = Math.min(...ys), gmax = Math.max(...ys);
     const grounded = w.lo < gmin + 0.8 && part.y0 <= b.base + 0.5;
-    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], main: w === main, key: 100 + i * 200 });
+    fronts.push({ w, F, gnd, gmin, gmax, grounded, bottom: grounded ? Math.min(gmin, part.y0) - 0.6 : Math.max(w.lo, part.y0), bays: [], main: w === main, key: 100 + i * 200, salt: b.parts.indexOf(part) * 90001 });
   });
   for (const f of fronts) {
     done.add(f.w);
@@ -204,7 +206,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   const f0 = floors[0], fhOf = (i: number) => (i < n ? floors[i + 1] - floors[i] : Math.max(2.3, top - floors[i] - 0.4)), bays = f.bays;
   const win = (u0: number, u1: number, v: number, i: number, h = z.h, sill = z.sill, kind = z.kind, hood = z.hood): Op => {
     const fh = i < n ? fhOf(i) : 3, hh = Math.min(h, fh - 0.55), ss = Math.min(sill, fh - hh - 0.35);
-    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), room: f.key * 7 + i * 41 + Math.floor(u0 / 3.4) * 5 + 20000, arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
+    return { u0, u1, v0: v + ss, v1: v + ss + hh, kind, trim: z.trim, rev: z.rev, hood, key: f.key * 7 + i * 41 + Math.round(u0 * 9), room: f.key * 7 + i * 41 + Math.floor(u0 / 3.4) * 5 + 20000 + f.salt, nth: Math.floor(u0 * 1.7), arch: st === "marina" && z.trim === "none" && i === n - 1 && r(39) < 0.35 };
   };
   const baseH = (u: number) => f0 - f.gnd(u);
   // room for the door next to the bays
@@ -422,7 +424,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
     for (let j = 0; j < 3; j++) {
       const Q = P[j], ops: Op[] = [], wide = j === 1;
       const hh = Math.min(z.h + (wide && z.bk === SASH.picture ? 0.15 : 0), fh - 0.55), ss = Math.min(z.sill, fh - hh - 0.35);
-      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, room: f.key * 5 + bi * 97 + i * 31 + 40000, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
+      const op = (u0: number, u1: number, kind: number, e: number): Op => ({ u0, u1, v0: v0 + ss, v1: v0 + ss + hh, kind, trim: z.trim, rev: z.rev, hood: 0, key: f.key * 5 + bi * 97 + i * 31 + j * 7 + e, room: f.key * 5 + bi * 97 + i * 31 + 40000 + f.salt, nth: j * 3 + e, arch: vic && i === n - 1 && r(58) < 0.12 && !wide });
       const m = z.trim === "none" ? 0.12 : 0.24;
       if (wide) {
         const cnt = z.bk === SASH.hung ? (Q.len > 1.95 ? 2 : 1) : 1, cw = Q.len / cnt, ww = Math.min(z.bk === SASH.hung ? (cnt > 1 ? 0.86 : 1.15) : 4, cw - m * 2 * 0.85);

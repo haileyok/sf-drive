@@ -37,6 +37,8 @@ export interface Op {
   key: number;
   /** windows with the same number belong to one room: lit together, dressed alike */
   room?: number;
+  /** counts the windows of a room, 0 to 7 and round again: no two neighbours have the same things on the sill */
+  nth?: number;
   /** only an opening: whatever stands in it is drawn by the caller */
   hole?: boolean;
 }
@@ -104,7 +106,7 @@ function spec(k: Look, o: Op, half: number, v0: number, v1: number): WinSpec {
   const ww = Math.min(6.35, q(o.u1 - o.u0)), wh = Math.min(6.3, q(o.v1 - o.v0)), sill = Math.min(q(Math.max(0, o.v0 - v0)), 6.3 - wh);
   return {
     kind: o.kind | (o.arch ? ARCHED : 0), use: o.use ?? k.use, cw: Math.min(12.7, Math.ceil(Math.max(half * 2, ww + 0.1) * 20) / 20), ch: Math.min(6.35, Math.ceil(Math.max(v1 - o.v0 + sill, wh + sill) * 40) / 40), ww, wh, sill,
-    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + (o.room ?? o.key)) * 31.99) * 8 + (o.room === undefined ? Math.floor(rnd(k.seed, 4000 + o.key) * 7.99) : o.key & 7), trim: k.c.trimRgb, sash: k.c.sash,
+    casing: k.hi ? 0 : CAS[o.trim], reveal: k.hi ? 0 : o.rev, seed: Math.floor(rnd(k.seed, 3000 + (o.room ?? o.key)) * 31.99) * 8 + (o.room === undefined ? Math.floor(rnd(k.seed, 4000 + o.key) * 7.99) : (o.nth ?? o.key) & 7), trim: k.c.trimRgb, sash: k.c.sash,
   };
 }
 

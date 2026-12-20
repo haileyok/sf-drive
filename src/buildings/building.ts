@@ -106,16 +106,17 @@ export function gridSpec(x: Ctx, len: number, fh: number, front: boolean): { spe
 
 /** Cell sizes must survive the trip through a byte, or the windows drift along a long wall. */
 function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0: number, fh: number, g: { spec: WinSpec; n: number }): void {
-  const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40;
+  // each wall begins to count its windows anew
+  const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40, seed = (g.spec.seed + Math.round(Math.abs(F.ox) * 13 + Math.abs(F.oz) * 29)) & 255;
   if (x.lod === 2) {
     // one sheet, its pattern pulled to the size of the wall
-    const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+    const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05), seed };
     if (!x.far && floor0 > y0) x.s.front(F, 0, len, y0, floor0);
     x.s.window(F, spec, 0, len, x.far ? y0 : Math.max(y0, floor0), y1, 0, 0, floor0, 1, 1, (cw * g.n) / len, ch / fh);
     return;
   }
   const pad = (len - cw * g.n) / 2;
-  const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+  const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05), seed };
   if (pad > 0.004) { x.s.front(F, 0, pad, y0, y1); x.s.front(F, len - pad, len, y0, y1); }
   // floors are drawn one by one because the rounded cell height would drift too
   const n = Math.max(1, Math.round((y1 - floor0) / fh));
