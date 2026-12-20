@@ -8,6 +8,7 @@ import numpy as np
 P_ = Path(__file__).resolve().parents[1]
 sys.path += [str(P_), str(P_ / "cars"), str(P_ / "poles")]
 import kerb_sheet
+import news
 import steel_sheet
 from panels import compact, simplify
 from parts import iso, lathe, rbox, rot, sweep
@@ -670,58 +671,8 @@ def belly(m):
                 m.box("foot", "black", (x * (w - .06), y * (d - .06), .012), (.035, .035, .014), .002)
 
 
-def news_rack(m, v):
-    k = m.k
-    if v == 1:
-        for i, (x, col) in enumerate(((-.50, (.80, .52, .03)), (0., (.05, .16, .46)), (.52, (.55, .05, .04)))):
-            t = np.radians(m.rng.normal(0, 4))
-            fc = i * 3 % 8
-
-            def fn(P):
-                b = rbox(P, (0, 0, .50), (.215, .20, .44), .035)
-                b = smax(b, (P[..., 2] - .93) + .55 * np.clip(-P[..., 1] - .02, 0, 1), .03)
-                b = smax(b, -rbox(P, (0, -.20, .62), (.175, .03, .20), .02), .006)
-                return smin(b, rbox(P, (0, .02, .035), (.20, .18, .035), .02), .02)
-            k0 = len(m.out)
-            m.solid("box", "coat", fn, (-.24, -.24, 0), (.24, .24, .98), .0135, .0010, .5, col, nw=.06)
-            if m.lod < 2:
-                u0, v0 = (fc % 4) / 4, 1 - (fc // 4 + 1) / 2
-                q = np.array([(-.165, .44), (.165, .44), (.165, .80), (-.165, .80)])
-                m.quadsheet("paper", None, [(a, -.174, z) for a, z in q], None, "rackface", [(u0 + .25 * (.07 + .86 * (a + .165) / .33), v0 + .5 * (.02 + .88 * (z - .44) / .36)) for a, z in q])
-                m.box("handle", "black", (0, -.205, .835), (.05, .012, .010), .003)
-            for j in range(k0, len(m.out)):
-                q = m.out[j]
-                m.out[j] = (*q[:2], rot(q[2], "z", np.degrees(t)) + [x, .02 * i, 0], q[3], rot(q[4], "z", np.degrees(t)), *q[5:])
-        return
-    c = np.array(k.get("paint", (.026, .060, .042)))
-    W, D, z0, z1 = .95, .215, .42, 1.33
-
-    def fn(P):
-        b = rbox(P, (0, 0, (z0 + z1) / 2), (W, D, (z1 - z0) / 2), .016)
-        X = (P[..., 0] + W) / (2 * W / 4)
-        q = np.abs(X - np.clip(np.floor(X), 0, 3) - .5) * (2 * W / 4)
-        Z = (P[..., 2] - z0) / ((z1 - z0) / 2)
-        r = np.abs(Z - np.clip(np.floor(Z), 0, 1) - .5) * ((z1 - z0) / 2)
-        cell = smax(smax(q - .205, r - .190, .015), np.abs(P[..., 1] + D) - .020, .006)
-        return smax(b, -cell, .004)
-    m.solid("body", "coat", fn, (-W - .03, -D - .03, z0 - .03), (W + .03, D + .03, z1 + .03), .0150, .0010, .5, c, nw=.05)
-    if m.lod < 2:
-        m.panel("paper", "rackface", (0, -D + .0165, (z0 + z1) / 2), 2 * W, z1 - z0, "-y")
-        if m.lod == 0:
-            for i in range(4):
-                for j in range(2):
-                    m.box("handle", "black", (-W + (i + .5) * W / 2, -D - .012, z0 + (j + .93) * (z1 - z0) / 2), (.050, .010, .008), .003)
-    m.turned_("roof", "coat", [(0, .0), (.01, -.01)], (0, 0, z1), sw=None, n=(6, 4, 0), col=c) if False else None
-    for x in (-.62, .62):
-        m.box("leg", "black", (x, 0, z0 / 2), (.045, .045, z0 / 2), .003, col=(1.3, 2.2, 1.6))
-        m.box("foot", "black", (x, 0, .008), (.11, .11, .009), .002, col=(1.3, 2.2, 1.6))
-        for a in (-1, 1):
-            for b in (-1, 1):
-                m.nut((x + a * .085, b * .085, .017), (0, 0, 1), .009, "rusty")
-
-
 MAKE = {"meter": meter, "hydrant": hydrant, "hydrant_awss": hydrant_awss, "delineator": delineator, "bike_rack": bike_rack, "paystation": paystation, "bus_stop_pole": bus_stop_pole, "mailbox": mailbox,
-        "fire_alarm_box": fire_alarm_box, "bollard": bollard, "bench": bench, "bin": bin_, "news_rack": news_rack}
+        "fire_alarm_box": fire_alarm_box, "bollard": bollard, "bench": bench, "bin": bin_, "news_rack": news.news_rack}
 GREY = (.36, .39, .41)
 M_ = [dict(skin="galv0"), dict(skin="galv1", face=1, body=GREY, turn_=6, paper=2), dict(skin="galv0", two=1, face=1, body=GREY), dict(skin="galv1", knock=(4.2, -1.5), turn_=-14, fade=.8, paper=3), dict(skin="galv1", two=1, turn_=4, paper=2), dict(skin="galv0", face=1, body=(.10, .105, .11), knock=(-.8, 1.4))]
 LOOKS = {
@@ -739,11 +690,10 @@ LOOKS = {
     ("bollard", 0): [dict(), dict(pipe=1, paint=(.75, .52, .04)), dict(pipe=1, paint=(.05, .052, .055), knock=(2.5, 1))],
     ("bench", 0): [dict(), dict(wood=(.66, .62, .56), iron=(.03, .032, .034)), dict(mid=1, old=1, iron=(.05, .075, .055)), dict(wood=(.50, .49, .47), iron=(.05, .05, .05), old=1, mid=1)],
     ("bin", 0): [dict(), dict(paint=(.045, .047, .05)), dict(paint=(.045, .085, .06), knock=(1.2, 0))], ("bin", 1): [dict(), dict(paint=(.055, .06, .065))],
-    ("news_rack", 0): [dict()], ("news_rack", 1): [dict()],
 }
 
 import kerb2, kerb3, subway
-for q, l in ((kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3), (subway.MAKE4, subway.LOOKS4), (kerb2.MAKE5, kerb2.LOOKS5)):
+for q, l in (({}, news.LOOKS), (kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3), (subway.MAKE4, subway.LOOKS4), (kerb2.MAKE5, kerb2.LOOKS5)):
     MAKE.update(q)
     LOOKS.update(l)
 
