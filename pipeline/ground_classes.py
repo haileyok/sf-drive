@@ -495,11 +495,15 @@ def green_test():
     return f
 
 
-def crevices(solid, r=0.8):
-    """Where the outline goes in between two round corners, as where a widened sidewalk ends at a square: no kerb is built that way."""
+def crevices(solid):
+    """Where the outline goes in between two round corners, as where a widened sidewalk ends at a square, or where a corner of three pieces doesn't
+    quite close: no kerb is built that way."""
     P = np.array([Polygon(p.exterior) for p in parts(solid)], dtype=object)
-    G = shapely.difference(shapely.buffer(shapely.buffer(P, r, quad_segs=6), -r, quad_segs=6), solid)
-    return [g.buffer(0.02, join_style="mitre") for q in G for g in parts(q) if 0.17 < g.area < 3]
+    out = []
+    for r, least, most in ((0.8, 0.17, 3.0), (0.25, 0.016, 0.17)):
+        G = shapely.difference(shapely.buffer(shapely.buffer(P, r, quad_segs=6), -r, quad_segs=6), solid)
+        out += [g.buffer(0.02, join_style="mitre") for q in G for g in parts(q) if least < g.area < most]
+    return out
 
 
 def build():
@@ -736,11 +740,21 @@ def rounded(blocks, fixed):
         u = clean(shapely.unary_union([geo[i] for i in ids]).buffer(0.02, join_style="mitre").buffer(-0.02, join_style="mitre"), 0.05)
         rest = shapely.unary_union([gp.smooth_polygon(p, fixed if fixed.intersects(p) else None) for p in parts(u)])
         rest = clean(shapely.unary_union([rest] + [g for g in crevices(rest) if not fixed.intersects(g)]), 0.0)
+        got, bits = [], []
         for i in ids[1:]:
             q = both(geo[i].buffer(0.05, join_style="mitre"), rest)
-            out += [(p, blocks[i][1]) for p in parts(q) if p.area > 0.3]
             rest = rest.difference(q)
-        out += [(p, blocks[ids[0]][1]) for p in parts(rest) if p.area > 0.3]
+            for p in parts(q):
+                (got if p.area > 0.3 else bits).append([p, blocks[i][1]])
+        for p in parts(rest):
+            (got if p.area > 0.3 else bits).append([p, blocks[ids[0]][1]])
+        for p, _ in bits:                                   # crumbs go to the neighbour with the longest common border
+            if p.area > 0.002 and got:
+                g = p.buffer(0.01)
+                n = max(got, key=lambda e: e[0].intersection(g).area)
+                if n[0].intersects(g):
+                    n[0] = max(parts(shapely.unary_union([n[0], p.buffer(0.005, join_style="mitre")])), key=lambda e: e.area)
+        out += [tuple(e) for e in got]
     return [(q, kind) for p, kind in out for q in parts(shapely.set_precision(p, G)) if q.area > 0.3]
 
 
