@@ -109,6 +109,9 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 - Untended ground (`pipeline/ground_wild.py`, `WORK/wild.npy`): hills, woods and unpaved slopes of big lots, sorted by lidar and aerial colour into dry
   grass and scrub (mesh `meadow`, material `grass`, no lawn's edge), bare soil (`dirt`), `rock`, and the floor of the woods (`yard`, ivy or weeds).
   `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
+- `python pipeline/ground_check.py [out.json]` after the meshes: compares them with the survey on every metre and lists where open ground stands more than
+  0.8 m above or below everything the survey has within a metre. A few hundred places over the map are normal (retaining walls a step out of place,
+  sunken squares, the first metre in front of a wall); a jump in the number means that a height was carried where it does not belong.
 - `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
   pools and reservoirs (mesh `pond`, material `water`, at its own level).
 - What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
