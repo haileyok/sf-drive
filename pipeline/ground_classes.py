@@ -291,6 +291,28 @@ def bank(p, B, k):
     return out
 
 
+SOFT = ("rock", "dirt", "pitch", "ivy", "weeds", "meadow", "grass")
+
+
+def trodden(rest, mine, all_soft):
+    """What people and cars come up on is paved, whatever grows around it: kerb ramps, and the way over a verge to a garage. [(polygon, class)]"""
+    R, geo = _g["ramps"], []
+    for r in mine:
+        o = R.outline(r, 0.0).buffer(0.08, join_style="mitre")
+        if R.items[r].get("drive"):
+            h = R.w[r] / 2 + 0.1
+            geo.append((o, Polygon(R.at(r, np.array([-h, -h, h, h]), np.array([0.0, 3.2, 3.2, 0.0])))))
+        else:
+            geo.append((o, None))
+    zone = shapely.unary_union([g for a in geo for g in a if g is not None])
+    soft = rest if all_soft else shapely.unary_union([q for c in SOFT for st, ge in [_g["ov"][c]] for q in ge[st.query(zone, predicate="intersects")]])
+    if soft.is_empty:
+        return []
+    took = [o for o, _ in geo] + [w for _, w in geo if w is not None and w.intersection(soft).area < 0.85 * w.area]      # no stub that ends in the lawn
+    got = [p for p in parts(both(both(shapely.unary_union(took), soft), rest)) if p.area > 0.03]
+    return [(p, "brick" if p.intersects(_g["brick"]) else "sidewalk") for p in got]
+
+
 def _block(k):
     """Split block k. Returns [(polygon, class, side)], sides (local list)."""
     B, kind, kerb = _g["blocks"][k]
@@ -334,6 +356,10 @@ def _block(k):
     if plates is not None and not plates.is_empty:
         out += [(p, "tactile", -1) for p in parts(plates)]
         rest = less(rest, plates)
+    paved = trodden(rest, mine, kind == "island" and _g["green"](B) is not None) if mine else []
+    if paved:
+        out += [(p, c, -2) for p, c in paved]
+        rest = less(rest, shapely.unary_union([p for p, _ in paved]))
     if kind == "island":
         g = _g["green"](B)
         if g == "grass":
@@ -570,7 +596,7 @@ def build():
     _g["ov"] = {}
     for c in PRIO:
         geo = [q for g, _ in ov[c] for q in parts(g.simplify(0.12))]
-        _g["ov"][c] = (shapely.STRtree(geo), geo)
+        _g["ov"][c] = (shapely.STRtree(geo), np.array(geo, dtype=object))
         print(f"overlay {c}: {len(geo)}")
     d = drives()
     _g["drives"] = [(n, (shapely.STRtree(g), g)) for n, g in ((n, np.array(g, dtype=object)) for n, g in (*d.items(), ("path", aprons())))]
