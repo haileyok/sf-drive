@@ -42,6 +42,11 @@ export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
 export const MORE_SHOPS = SILL_LAYER + 4;
 export const MORE_ROOMS = MORE_SHOPS + 8 * 2;
 export const ROOMS = MORE_ROOMS + 8 * 2;
+/**
+ * A texture of its own for shops that one looks into from close by, five layers for each of the 19: day, ceiling, both without what stands free in the room, and how far everything
+ * is from the wall, floor or ceiling behind it. With these there is furniture with a front and sides instead of a picture on the walls (`roomFar`, window.ts).
+ */
+export const DEEP_ROOMS = 19 * 5;
 /** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
 export const SHOP_ROOMS: readonly number[] = [16, 10, 12, 20, 5, 7, 9, 9, 5, 2, 1].flatMap((n, kind) => Array<number>(n).fill(kind));
 export const SHOP_KINDS = 11;

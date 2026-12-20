@@ -18,6 +18,13 @@ const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({
 
 /** A picture of a room, with its colours as strong as sat says. */
 vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
+#ifdef FAC_ROOM
+/** How far from the window, 0..1 of the depth of the room, the first thing is that its picture shows at c (-1..1). */
+float roomFar(vec2 c, float at, float lod) {
+  float v = textureLod(fRooms, vec3(c * 0.5 + 0.5, at), lod).g;
+  return min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - v * v;
+}
+#endif
 float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
 float faa(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }
 
@@ -456,6 +463,29 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       float base = home || use == ${USE.service} ? room * 5.0 : shop ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
       if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0)), sat = home ? 0.45 + 0.4 * hf.y : 1.0;
+      bool thing = false; float edge = 1.0;
+      #ifdef FAC_ROOM
+      if (shop) {
+        // what stands in the room has a place there: the ray goes along the picture until it is behind something. Things are taken for a forearm thick;
+        // who looks past them sees the room as it is without them
+        base = base > ${f(MORE_SHOPS - 0.5)} ? 15.0 + (base - ${f(MORE_SHOPS)}) * 2.5 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 2.5; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
+        float deepAt = base + 4.0; vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
+        float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, thick = 0.40 / RD, dl = max(lod - 1.0, 0.0), was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1;
+        float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 7.0), 3.0, 30.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
+        for (float i = 0.0; i < n5; i++) {
+          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl);
+          if (far < 0.004) { past = false; was = t5; continue; }
+          if (!past) {
+            float lo = was, hi = t5;
+            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl); if (far < 0.004) lo = t5; else hi = t5; }
+            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl);
+          }
+          if (far < thick) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
+          past = true;
+        }
+        if (!thing && w1 - 1.0 - roomFar(c5, deepAt, dl) > 0.03) base += 2.0;
+      }
+      #endif
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
       float hue = shopW > 0.0 ? hf.w : h.w; vec3 wall_ = mix(vec3(1.0), vec3(0.78 + 0.34 * hue, 0.96, 1.16 - 0.34 * hue), 0.6);   // the paint of this room
       // ---- things that hang behind the glass, a hand's breadth away
@@ -477,7 +507,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       // after dark the street's lamps shine in
       if (fClock.y > 0.02 && dist < 140.0) out_ += lampLight(P, N) * 0.55;
       if (fClock.y < 0.995 || dist < 140.0) {
-        float dl = ca > 0.98 ? max(lod, 4.0) : lod; vec3 rd = froom(vec3(ruv, base), dl, sat) * 0.4 * wall_;
+        float dl = ca > 0.98 ? max(lod, 4.0) : lod; vec3 rd = froom(vec3(ruv, base), dl, sat) * 0.4 * wall_ * edge;
         in_ += rd * (use == ${USE.service} ? 0.5 : 1.0) * (out_ + fSunCol.rgb * sunny * 0.10);
         if (sunny > 0.03 && ca < 0.98) {
           vec2 w = hit - pr + q1 + ls * (z + rev); vec2 pen = vec2(0.012 + 0.009 * z);
@@ -486,13 +516,13 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
           float in1 = shop ? bcov(w.x, 0.1 - RW * 0.5, RW * 0.5 - 0.1, pen.x + 0.02) * bcov(w.y, sill, sill + op.y, pen.y + 0.02) : bcov(w.x, 0.0, op.x, pen.x + 0.02) * bcov(w.y, 0.0, op.y, pen.y + 0.02) * (Bk.x > 0.05 && Bk.x < 0.95 ? 1.0 - bcov(w.y, Bk.x * op.y - 0.025, Bk.x * op.y + 0.025, pen.y) : 1.0);
           if (in1 > 0.01) {
             vec3 al = rd / max(froom(vec3(ruv, base), 6.0, sat) * 0.4 * wall_, vec3(0.004));
-            float cosf = z > RD - z0 - 0.01 ? L0.z : abs(tz.x) < abs(tz.y) ? abs(L0.x) : (s0.y < 0.0 ? max(L.y, 0.0) : 0.0);
+            float cosf = thing ? 0.6 * max(L0.z, L.y) : z > RD - z0 - 0.01 ? L0.z : abs(tz.x) < abs(tz.y) ? abs(L0.x) : (s0.y < 0.0 ? max(L.y, 0.0) : 0.0);
             sunIn = clamp(al, 0.2, 2.2) * vec3(0.36, 0.31, 0.25) * fSunCol.rgb * cosf * in1 * 0.75;
           }
         }
       }
       if (dot(c1 + cb, vec3(1.0)) > 0.0) {
-        vec3 y1 = c1 * 4.0 * wall_, y2 = cb * 4.0 * wall_;
+        vec3 y1 = c1 * 4.0 * wall_ * edge, y2 = cb * 4.0 * wall_;
         // a screen stands low and to one side of the room: a curtain before it is bright down there and fades upwards
         float side_ = qc.x / op.x - 0.25 - 0.5 * hr.y, flick = 1.9 * exp(-1.9 * max(qc.y / op.y - 0.12, 0.0) - 1.4 * side_ * side_);
         if (ca < 0.98) { in_ += froom(vec3(ruv, base + float(g1)), lod, sat) * y1; if (gb > 0) in_ += froom(vec3(ruv, base + float(gb)), lod, sat) * y2; }
