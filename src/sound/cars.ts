@@ -27,6 +27,7 @@ type Name = keyof typeof KINDS;
 const VOICES = 8, LOOK = 24, BUILDING = 8, SOUND = 343, NEAR = 3.5, HOME = 5 * db(6.5), LOOKS = 0.4, IN_LANE = 1.5;
 /** A bus at its stop is heard as far as this; its doors begin to close so many seconds before it goes; so many buses at a time. */
 const STOPS = 42, SHUT = 2.5, BUSES = 2, LEAVES = 2.6;
+const BIG = ["air_0", "air_1", "air_2", "door_0", "door_1", "chime"] as const;
 /** revs a minute for each metre a second, gear by gear */
 const GEARS = [255, 158, 109, 81, 63];
 
@@ -58,8 +59,15 @@ class Voice {
     this.car = car; this.what = k; this.name = name; this.hidden = 1; this.looked = 0; this.was = 0; this.rolled = car.v; this.stopped = 0; this.gear = 1; this.doors = car.wait ? 1 : 0; this.until = 0; this.leaves = 0;
     this.all.gain.cancelScheduledValues(now); this.all.gain.value = 0; this.loud.to(0, now);
     const add = (s: Sample) => { const share = c.createGain(), node = loop(c, s, share); share.gain.value = 0; share.connect(this.filter); node.start(now, s.from + chance() * (s.to - s.from)); this.loops.push({ node, share, gain: new Knob(share.gain, 0, 0.09), rate: new Knob(node.playbackRate, 1, 0.09) }); };
-    add(this.bank.get(wet ? "tyre_wet" : "tyre_dry")); add(this.bank.get(car.id % 3 ? k.run : k.pull));
+    add(this.bank.get(wet && this.bank.has("tyre_wet") ? "tyre_wet" : "tyre_dry")); add(this.bank.get(car.id % 3 ? k.run : k.pull));
     if (k.idle) add(this.bank.get(k.idle));
+  }
+
+  /** are its sounds awake? Those of a bus only are while one is near */
+  ready(name: Name = this.name): boolean {
+    const k = KINDS[name], b = this.bank, a = b.has(k.run), c = b.has(k.pull), d = !k.idle || b.has(k.idle);
+    if (name === "bus" || name === "trolley" || name === "truck") for (const s of BIG) b.has(s);
+    return a && c && d;
   }
 
   end(): void {
@@ -71,6 +79,7 @@ class Voice {
 
   /** a moment's sound from where the car is */
   one(name: string, gain: number, rate = 1, wait = 0): void {
+    if (!this.bank.has(name)) return;
     const c = this.desk.ctx, s = c.createBufferSource(), g = c.createGain();
     s.buffer = this.bank.get(name).buffer; s.playbackRate.value = rate; g.gain.value = gain;
     s.connect(g).connect(this.filter); s.start(c.currentTime + wait); s.onended = () => g.disconnect();
@@ -169,6 +178,7 @@ export class Cars {
   scan(s: Streets, ear: Ear, wet: number): void {
     const cars = s.sim?.cars;
     if (!cars) return;
+    for (const v of this.voices) if (v.car && v.car.length > 6.4) v.ready();
     for (const v of this.voices) if (v.car && (v.far > KINDS.bus.reach + 5 || cars.indexOf(v.car) < 0)) v.end();
     for (let n = Math.min(LOOK, cars.length); n > 0; n--) {
       const c = cars[(this.from = (this.from + 1) % cars.length)], dx = c.x - ear.x, dz = c.z - ear.z, far = Math.sqrt(dx * dx + dz * dz + ear.up * ear.up), big = c.length > 6.4 ? 0.7 : c.v < 0.5 ? 1.5 : 1;
@@ -176,7 +186,9 @@ export class Cars {
       let worst: Voice | null = null, most = 0, mine = false;
       for (const v of this.voices) { if (v.car === c) { mine = true; break; } const score = v.car && v.until > this.clock ? 0 : v.car ? v.far * (v.car.length > 6.4 ? 0.7 : v.car.v < 0.5 ? 1.5 : 1) : 1e8; if (score > most) { most = score; worst = v; } }
       if (mine || !worst || far * big > most * 0.75) continue;
-      worst.begin(c, this.kindOf(c, s), wet > 0.4, this.chance);
+      const kind = this.kindOf(c, s);
+      if (!worst.ready(kind)) continue;                                     // it is looked at again in a moment
+      worst.begin(c, kind, wet > 0.4, this.chance);
       worst.far = far;
     }
   }

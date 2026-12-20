@@ -18,7 +18,7 @@ const at = (t: number, plan: [number, number][]): number => { let v = plan[0][1]
 
 const NOBODY = { crowd: null, traffic: { sim: null, bodies: [] }, signals: { state: () => ({ light: "red", left: 0 }) } };
 /** places on the map, metres */
-const PLACES = { nowhere: [0, 0], towers: [1648, 1264], houses: [-300, -900], park: [-1600, -250], hill: [-2500, -2280], bars: [-496, -1534], crossing: [813, -2278], cable: [720, 720], quay: [2290, 1590] } as const;
+const PLACES = { nowhere: [0, 0], towers: [1648, 1264], houses: [-300, -900], park: [-1600, -250], hill: [-2500, -2280], bars: [-496, -1534], crossing: [813, -2278], cable: [720, 720], quay: [2290, 1590], peaks: [-2690, -2560] } as const;
 interface Hour { hours: number; wetness?: number; marine?: number }
 const sky = (h: Hour) => ({ hours: h.hours, night: h.hours > 6.2 && h.hours < 19.3 ? 0 : 1, wetness: h.wetness ?? 0, marine: h.marine ?? 0.1 });
 
@@ -202,6 +202,8 @@ export const PLAYS: Record<string, Play> = {
   room_houses: { secs: 14, make: () => outside("houses", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
   room_park: { secs: 14, make: () => outside("park", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
   drive_towers: { secs: 34, make: () => drive({ place: "towers", hour: { hours: 17 }, gas: [[0, 0], [6, 1], [8.2, 0], [10, 0.6], [13, 0], [18, 1], [20.4, 0]], brake: [[0, 0], [14, 0.7], [17, 0], [24, 0.6], [28, 0]] }) },
+  // everything at once: how much lies unpacked where most is heard, in the coupe, sliding, and after getting out
+  drive_peaks: { secs: 50, make: () => drive({ place: "peaks", hour: { hours: 15, marine: 0.35 }, gas: [[0, 0], [3, 1], [9, 0], [12, 0.8], [18, 0], [24, 1], [28, 0]], brake: [[0, 0], [9.5, 0.8], [11, 0], [29, 0.7], [33, 0]], steer: [[0, 0], [13, 0.8], [17, 0], [25, -0.7], [28, 0]], hand: [[0, 0], [15, 1], [16.5, 0]], on: [[0, 0], [0.3, 1], [38, 0]] }) },
   walk_wet: { secs: 14, make: () => walk([[0, 0], [0.5, 1.45], [7, 4.5], [13, 0]], () => 2, 0.9) },
 };
 
@@ -213,7 +215,8 @@ window.render = async (name, dir) => {
   const play = PLAYS[name], ctx = new OfflineAudioContext(2, Math.round(play.secs * 48000), 48000), world = await play.make(), mix = new Mix(ctx, world, dice(7));
   await mix.load(dir);
   const n = Math.floor(play.secs * FPS), spent: number[] = [], log: string[] = [];
-  let gear = 0, last = "", voices = 0;
+  const bank = (mix as unknown as { bank: Bank }).bank;
+  let gear = 0, last = "", voices = 0, held = 0;
   for (let k = 0; k < n; k++) void ctx.suspend(k / FPS).then(() => {
     world.step(k / FPS, 1 / FPS);
     const a = performance.now();
@@ -223,12 +226,14 @@ window.render = async (name, dir) => {
     if (hoot) { log.push(`${(k / FPS).toFixed(1)}s ${hoot}`); (m.cars as { last?: string }).last = ""; }
     if (now && now !== last) { last = now; log.push(`${(k / FPS).toFixed(1)}s ${now}`); m.town!.last = ""; } else if (!now) last = "";
     voices = Math.max(voices, m.cars?.count ?? 0);
+    held = Math.max(held, bank.unpacked);
     if (g !== gear) { log.push(`${(k / FPS).toFixed(2)}s ${gear}>${g} at ${(world.drive.car.speed * 3.6).toFixed(0)} km/h`); gear = g; }
-    void ctx.resume();
+    // here an hour of sound takes seconds: what wakes up has to be there in the next frame, as it is in the game
+    void bank.quiet().then(() => { void ctx.resume(); });
   });
   const b = await ctx.startRendering();
   const most_at = spent.indexOf(Math.max(...spent)) / FPS, mean = spent.reduce((x, y) => x + y, 0) / spent.length, most = Math.max(...spent);
-  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)} at ${most_at.toFixed(2)} s, cars heard at once ${voices}; ${world.told ? world.told() + "; " : ""}${log.join(", ")}` };
+  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)} at ${most_at.toFixed(2)} s, cars heard at once ${voices}, ${held.toFixed(0)} MB unpacked at most; ${world.told ? world.told() + "; " : ""}${log.join(", ")}` };
 };
 /** only the rule for the horn, without sound: the coupe left at many places for some minutes; how often somebody hoots, when first, and whether the light was red then */
 window.hoots = async (dir, where, many, secs) => {
@@ -268,7 +273,7 @@ window.buses = async (dir, secs) => {
 window.live = async (name) => {
   const world = await PLAYS[name].make(), sound = new Sound(world);
   let t = 0, last = performance.now();
-  const go = () => { const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt; world.step(t, dt); sound.frame(dt, t > 0.5); requestAnimationFrame(go); };
+  const go = () => { const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt; world.step(t, dt); sound.frame(dt, t > 0.5 && !(window as { unseen?: boolean }).unseen); requestAnimationFrame(go); };
   requestAnimationFrame(go);
   return sound;
 };

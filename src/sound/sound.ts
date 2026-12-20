@@ -35,7 +35,7 @@ export class Mix {
   private town: Town | null = null;
   private room: Room | null = null;
   private readonly ear: Ear = { x: 0, z: 0, yaw: 0, up: 0, vx: 0, vz: 0 };
-  private clock = 0; private due = 0; private turn = 0; private was = 0; private duck = 1;
+  private clock = 0; private due = 0; private turn = 0; private was = 0; private duck = 1; private kept = 0;
   /** all packs are there */
   whole = false;
 
@@ -44,17 +44,17 @@ export class Mix {
   /** One pack after another; each is heard as soon as it is there. */
   async load(dir = DIR): Promise<void> {
     const { desk, bank, game, chance } = this, ctx = desk.ctx, at = (x: number, z: number) => game.heights.surfaceAt(x, z), wet = () => game.env.wetness;
-    const steps = async () => { await bank.load(ctx, dir + PACKS.steps); this.feet = new Feet(desk, bank, at, (x, z) => game.heights.walkAt(x, z), wet, chance); this.others = new Passers(desk, bank, at, wet, chance); };
-    const coupe = async () => { await bank.load(ctx, dir + PACKS.coupe); this.coupe = new Coupe(desk, bank, at, wet, chance); };
+    const steps = async () => { await bank.load(ctx, dir + PACKS.steps, /./); this.feet = new Feet(desk, bank, at, (x, z) => game.heights.walkAt(x, z), wet, chance); this.others = new Passers(desk, bank, at, wet, chance); };
+    const coupe = async () => { await bank.load(ctx, dir + PACKS.coupe, /^(roll|air|gears|squeal|slide)/); this.coupe = new Coupe(desk, bank, at, wet, chance); };
     // what is needed first comes first
     if (game.drive.on) { await coupe(); await steps(); } else { await steps(); await coupe(); }
-    await bank.load(ctx, dir + PACKS.town);
+    await bank.load(ctx, dir + PACKS.town, /^(bed_|loop_(hum|cable))/);
     this.town = new Town(desk, bank, new EarMap(bank.raw("map")), game.env, game.signals, chance);
     this.room = new Room(desk, bank);
-    await bank.load(ctx, dir + PACKS.cars);
+    await bank.load(ctx, dir + PACKS.cars, /^(bus_|trolley_|tyre_wet|air_|door_|chime)/);
     this.cars = new Cars(desk, bank, at, () => this.town!.here[Is.wires], game.signals, chance);
     // what only comes now and then may come later
-    await bank.load(ctx, dir + PACKS.events);
+    await bank.load(ctx, dir + PACKS.events, /^(bed_|loop_|hard_walk|foghorn|jet|siren|crow|dog|gull|parrots)/);
     this.whole = true;
   }
 
@@ -81,11 +81,14 @@ export class Mix {
     this.duck = d.on ? (d.view === 2 ? 0.45 : 0.6) * (0.55 + 0.45 * own) + (d.view === 2 ? 0 : 0.1) : 1;
     if (this.town) { this.town.tick(step, ear, this.duck); this.room!.tick(step, this.town.here, ear.up); }
     this.cars?.scan(game.traffic, ear, game.env.wetness);
+    // what is needed next wakes up, what nobody needs goes to sleep
+    if (d.on) this.kept = 0; else if (this.feet && (this.kept -= step) < 0) { this.kept = 1; this.feet.keep(ear); }
+    this.bank.sweep(step);
   }
 }
 
 /**
- * The game's sound. Nothing is loaded before the street is there and somebody has clicked or pressed a key (browsers want that). M turns it off and on again, and that is
+ * The game's sound. Nothing is loaded before the first picture is on the screen and somebody has clicked or pressed a key (browsers want that). M turns it off and on again, and that is
  * remembered. While the page is hidden it is silent.
  */
 export class Sound {
@@ -120,7 +123,7 @@ export class Sound {
     else void ctx.resume().then(() => { if (!this.muted && !document.hidden) mix.desk.open(1, 0.12); });
   }
 
-  /** every frame; `there`: the loading screen has gone */
+  /** every frame; `there`: the first picture is on the screen */
   frame(dt: number, there: boolean): void {
     if (this.mix) { if (!this.muted) this.mix.frame(dt); return; }
     if (!there || !this.touched || this.muted || this.trouble) return;

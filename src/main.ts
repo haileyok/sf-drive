@@ -139,6 +139,8 @@ async function start() {
   /** called when the first picture can be seen: `streets` is some seconds sooner, while the programs are still being prepared */
   let show = () => {};
   const seen = new Promise<void>((r) => { show = r; });
+  let pictured = false;
+  void seen.then(() => { pictured = true; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
@@ -398,7 +400,7 @@ async function start() {
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
     crowd?.update(dt, scenery);
-    sound?.frame(dt, !screen.open);
+    sound?.frame(dt, pictured);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);
