@@ -1,14 +1,15 @@
 /** node src/buildings/dev/fine.ts [tile ...]: triangles, bytes, build time and sanity of the fine fronts (relief.ts), and the row table of level 1. */
 import { readFileSync } from "node:fs";
 import { buildTile } from "../index";
+import type { HouseMesh } from "../sink";
 import { ROW } from "../types";
 
 for (const t of process.argv.slice(2)) {
   const json = JSON.parse(readFileSync(`${process.env.SFROOT ?? process.cwd()}/public/data/buildings/${t}.json`, "utf8"));
-  const table = buildTile(json, 0, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, base = buildTile(json, 0), n = table.length / ROW;
+  const table = buildTile(json, 0, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, base = buildTile(json, 0), n = table.length / ROW, uses = (i: number) => (base[i] as HouseMesh).uses[1];
   let solid = 0, glass = 0;
   for (let i = 0; i < n; i++) { solid += table[i * ROW + 14]; glass += table[i * ROW + 16]; }
-  if (solid !== base[0].index.length || glass !== base[1].index.length) console.log(t, "TABLE DOES NOT ADD UP", solid, base[0].index.length, glass, base[1].index.length);
+  if (solid !== uses(0) || glass !== uses(1)) console.log(t, "TABLE DOES NOT ADD UP", solid, uses(0), glass, uses(1));
   const by: Record<string, number[]> = {}, worst: [number, string][] = [];
   let bytes = 0, bad = 0, flip = 0, ms = 0, out = 0;
   const flips: Record<string, number> = {};
