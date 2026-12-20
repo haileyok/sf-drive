@@ -42,6 +42,8 @@ export class Walker {
   look = NaN; lookUp = 0;
   /** 0 … 1: eyelids */
   blink = 0;
+  /** something pushes her: metres a second it throws her, dying away while she catches herself in a few steps */
+  private hx = 0; private hz = 0; private reel = 0; private reeling = 0;
   /** changes the place she is about to take; returns nothing, moves x and z */
   block: ((w: Walker, fromX: number, fromZ: number) => void) | null = null;
   readonly feet = [new Foot(), new Foot()];
@@ -52,7 +54,7 @@ export class Walker {
   private readonly out = new Float32Array(2);
   private readonly walk: Gait; private readonly jog: Gait; private readonly fast: Gait;
   private readonly bone: Int16Array;
-  private readonly spine1: number; private readonly chest: number; private readonly neck: number; private readonly head: number;
+  private readonly spine1: number; private readonly chest: number; private readonly neck: number; private readonly head: number; private readonly armL: number; private readonly armR: number;
   private readonly legs: { thigh: number; shin: number; foot: number; toe: number; hx: number; hy: number; hz: number; l1: number; l2: number; frame: Float32Array; ball: number; side: number; ankle: number; tx: number; ty: number; tz: number }[];
   private readonly twists: { from: number; to: number; share: number; x: number; y: number; z: number }[];
   private readonly free: number;
@@ -66,7 +68,7 @@ export class Walker {
     this.walk = moves.gait.walk; this.jog = moves.gait.jog; this.fast = moves.gait.run;
     this.bone = Int16Array.from(moves.up, (n) => rig.index(n) * 4);
     const i = (n: string) => rig.index(n), at = (n: string) => rig.at.subarray(i(n) * 3, i(n) * 3 + 3), slot = (n: string) => moves.up.indexOf(n) * 4;
-    this.spine1 = slot("spine1"); this.chest = slot("chest"); this.neck = slot("neck"); this.head = slot("head");
+    this.spine1 = slot("spine1"); this.chest = slot("chest"); this.neck = slot("neck"); this.head = slot("head"); this.armL = slot("uarmL"); this.armR = slot("uarmR");
     const h = at("hips");
     this.legs = ["L", "R"].map((s) => {
       const T = at("thigh" + s), S = at("shin" + s), F = at("foot" + s), O = at("toe" + s), l1 = Math.hypot(S[0] - T[0], S[1] - T[1], S[2] - T[2]), l2 = Math.hypot(F[0] - S[0], F[1] - S[1], F[2] - S[2]);
@@ -89,9 +91,17 @@ export class Walker {
 
   private random(): number { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
 
+  /** A car hits her: she is thrown that way, with arms out and quick steps, and comes to a stand. */
+  shove(vx: number, vz: number): void {
+    const now = Math.hypot(this.hx, this.hz), v = Math.hypot(vx, vz);
+    if (v < 0.6 || v < now * 0.9) return;
+    this.hx = vx; this.hz = vz; this.reel = Math.max(this.reel, Math.min(1, v / 3.2));
+  }
+  get reels(): boolean { return this.reel > 0.05; }
+
   /** puts her there, standing */
   reset(x: number, z: number, yaw: number): void {
-    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.turning = this.lean = this.push = this.drop = 0; this.standing = true; this.y = this.ground.level(x, z);
+    this.x = x; this.z = z; this.yaw = yaw; this.speed = this.turning = this.lean = this.push = this.drop = this.hx = this.hz = this.reel = 0; this.standing = true; this.y = this.ground.level(x, z);
     const s = Math.sin(yaw), c = Math.cos(yaw), r = this.rest[this.wants < 0 ? 0 : 1];
     this.side = this.wants;
     let y = 0;
@@ -103,12 +113,20 @@ export class Walker {
   step(dt: number, wx: number, wz: number, pace: number): void {
     const { row, feet, ground, rig } = this;
     this.time += dt;
+    // ---- thrown off her feet: for a second it isn't she who chooses
+    let thrown = Math.hypot(this.hx, this.hz);
+    if (thrown > 0) {
+      const k = Math.exp(-dt * 1.7); this.hx *= k; this.hz *= k; thrown *= k;
+      if (thrown < 0.55) thrown = this.hx = this.hz = 0; else { wx = this.hx / thrown; wz = this.hz / thrown; pace = thrown; this.speed = Math.max(this.speed, thrown); }
+    }
+    this.reel = thrown > 0 ? this.reel : Math.max(0, this.reel - dt * 1.5);
+    this.reeling += (this.reel - this.reeling) * (1 - Math.exp(-dt * (this.reel > this.reeling ? 16 : 6)));
     // ---- her way
     const wish = Math.min(1, Math.hypot(wx, wz)), before = this.speed;
     let off = 0, way = 1;
     if (wish > 0.05) {
       let to = Math.atan2(wx, wz);
-      if (this.block) {
+      if (this.block && !thrown) {
         // a hand's breadth ahead: a wall aslant turns her along it, one straight ahead stops her
         const x = this.x, z = this.z, e = 0.05;
         this.x = x + (wx / wish) * e; this.z = z + (wz / wish) * e; this.block(this, x, z);
@@ -129,10 +147,10 @@ export class Walker {
     if (wish <= 0.05 && Math.abs(this.turning) < 0.02) this.turning = 0;
     this.yaw = near(this.yaw + this.turning * dt);
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), fromX = this.x, fromZ = this.z;
-    this.x += s * this.speed * dt; this.z += c * this.speed * dt;
+    if (thrown > 0) { this.x += this.hx * dt; this.z += this.hz * dt; } else { this.x += s * this.speed * dt; this.z += c * this.speed * dt; }
     if (this.block && this.speed > 0) {
       this.block(this, fromX, fromZ);
-      const real = Math.max(0, (this.x - fromX) * s + (this.z - fromZ) * c) / Math.max(dt, 1e-4);
+      const real = thrown > 0 ? this.speed : Math.max(0, (this.x - fromX) * s + (this.z - fromZ) * c) / Math.max(dt, 1e-4);
       if (real < this.speed) this.speed += (real - this.speed) * Math.min(1, dt * 14);
     }
     const v = this.speed;
@@ -250,6 +268,12 @@ export class Walker {
     const air = Math.sin(this.breath), tip = clamp(this.push * 0.018, -0.07, 0.09) + this.grade * (this.grade > 0 ? 0.36 : 0.22);
     lean(row, spine1, tip * 0.6 - air * 0.003, 0, -this.lean * 0.5);
     lean(row, chest, tip * 0.4 - air * (0.007 + 0.012 * this.effort), Math.sin(t * 0.31) * 0.012 * still, 0);
+    if (this.reeling > 0.01) {
+      // bent over, arms thrown out to keep the balance
+      const k = this.reeling, w = Math.sin(t * 9);
+      lean(row, spine1, 0.24 * k, 0, 0.07 * k * w); lean(row, chest, 0.16 * k, 0.12 * k * w, 0);
+      lean(row, this.armL, -0.35 * k * (1 + 0.4 * w), 0, -0.75 * k); lean(row, this.armR, -0.35 * k * (1 - 0.4 * w), 0, 0.75 * k);
+    }
     this.glances(dt, still);
     const ln = this.lookNow, up = this.upNow;
     lean(row, neck, up * 0.4 - tip * 0.4, ln * 0.38, this.lean * 0.3);

@@ -40,8 +40,9 @@ export class Player {
   private wished = false;
   private stands = false;
   private inCar = false;
-  private readonly solid: Box[] = [];
-  private readonly close: { x: number; z: number; hx: number; hz: number; a: number; b: number }[] = [];
+  private readonly solid: (Box & { crown?: number })[] = [];
+  private readonly trees: { x: number; y: number; z: number; r: number }[] = [];
+  private readonly close: { x: number; z: number; hx: number; hz: number; a: number; b: number; v: number }[] = [];
   private sx = 1e9; private sz = 1e9; private look = 0; private fresh = false;
   private back = 0; private side = 0.34; private ty = NaN; private tx = 0; private tz = 0; private lastYaw = 0; private lastPitch = 0; private idle = 0; private ran = 0; private far = 3.3;
   private readonly walls: Walls;
@@ -188,23 +189,27 @@ export class Player {
   private around(dt: number): void {
     const w = this.walker!;
     this.walls.around(w.x, w.z);
-    if (Math.hypot(w.x - this.sx, w.z - this.sz) > 7) { this.sx = w.x; this.sz = w.z; this.props.solids(w.x, w.z, 14, this.solid); this.look = 0; }
+    if (Math.hypot(w.x - this.sx, w.z - this.sz) > 7) { this.sx = w.x; this.sz = w.z; this.props.solids(w.x, w.z, 14, this.solid); this.look = 0;
+      this.trees.length = 0; for (const o of this.solid) if (o.crown) this.trees.push({ x: o.x, y: this.heights.walkAt(o.x, o.z), z: o.z, r: o.crown * 0.9 });
+    }
     this.look -= dt;
     if (this.look > 0) return;
-    this.look = 0.12;
     const { close, traffic } = this;
+    // again in a moment, but in the next frame while a car drives past right here
+    this.look = 0.12; for (const o of close) if (o.v > 0.3) this.look = 0;
     close.length = 0;
-    const take = (x: number, z: number, heading: number, length: number, width: number) => {
-      if (Math.abs(x - w.x) < 5 && Math.abs(z - w.z) < 5) close.push({ x, z, hx: Math.sin(heading), hz: Math.cos(heading), a: length / 2, b: width / 2 });
+    const take = (x: number, z: number, heading: number, length: number, width: number, v = 0) => {
+      const r = v > 0.3 ? 9 : 5; if (Math.abs(x - w.x) < r && Math.abs(z - w.z) < r) close.push({ x, z, hx: Math.sin(heading), hz: Math.cos(heading), a: length / 2, b: width / 2, v });
     };
     for (const o of this.solid) take(o.x, o.z, o.heading, o.length, o.width);
-    for (const o of traffic.sim?.cars ?? []) take(o.x, o.z, o.heading, o.length, 1.82);
+    for (const o of traffic.sim?.cars ?? []) take(o.x, o.z, o.heading, o.length, 1.82, o.v);
     if (traffic.guest) { const m = traffic.guest.m; take(m[12], m[14], Math.atan2(m[8], m[10]), 4.4, 1.8); }
   }
 
   /** Houses, water, cars and poles: she is pushed out sideways and so slides along. */
   private keepOut(w: Walker, fromX: number, fromZ: number): void {
     const { heights, close, walls } = this, p = this.spot;
+    let hit = false;
     p.x = w.x; p.z = w.z;
     for (let round = 0; round < 3; round++) {
       for (const o of close) {
@@ -213,7 +218,13 @@ export class Player {
         if (d >= WIDE * WIDE) continue;
         if (d > 1e-6) { const k = WIDE / Math.sqrt(d) - 1; ef *= k; er *= k; }
         else { const a = o.a - Math.abs(f), b = o.b - Math.abs(r); if (a < b) { ef = Math.sign(f || 1) * (a + WIDE); er = 0; } else { er = Math.sign(r || 1) * (b + WIDE); ef = 0; } }
-        p.x += ef * o.hx + er * o.hz; p.z += ef * o.hz - er * o.hx;
+        const mx = ef * o.hx + er * o.hz, mz = ef * o.hz - er * o.hx;
+        p.x += mx; p.z += mz;
+        if (o.v > 1 && !round) {
+          // the car that couldn't stop throws her ahead of it and to the side on which she stands
+          const side = Math.sign(r || 1), ahead = f > 0 ? Math.min(o.v * 0.75, 4.2) : 0.3, away = side * (1.1 + Math.min(o.v, 8) * 0.22);
+          hit = true; w.shove(o.hx * ahead + o.hz * away, o.hz * ahead - o.hx * away);
+        }
       }
       walls.push(p, WIDE + 0.06);
     }
@@ -226,7 +237,7 @@ export class Player {
       if (l > 0.05) { const k = Math.min(0.1, (f(p.x, p.z) - 0.25) * 0.8) / l; p.x -= gx * k; p.z -= gz * k; } else { p.x = fromX; p.z = fromZ; }
     }
     // pressed into a corner: she stays
-    if (Math.hypot(p.x - fromX, p.z - fromZ) > 0.35) { p.x = fromX; p.z = fromZ; }
+    if (Math.hypot(p.x - fromX, p.z - fromZ) > (hit ? 1.5 : 0.35)) { p.x = fromX; p.z = fromZ; }
     w.x = p.x; w.z = p.z;
   }
 
@@ -240,6 +251,21 @@ export class Player {
       c.yaw += s * (now ? k * 0.2 + 0.15 : Math.min(k * 0.2 + 0.15, dt * 1.6));
       return;
     }
+  }
+
+  /** how far back the camera can go before a trunk stands between or it is among the leaves (from the steps before a house it looks through the trees) */
+  private clear(x: number, z: number, dx: number, dz: number, up: number, room: number): number {
+    const a = dx * dx + dz * dz;
+    if (a < 0.04) return room;
+    for (const o of this.trees) for (let k = 0; k < 2; k++) {
+      if (k && this.ty + up * room < o.y + 2.3) continue;
+      const r = k ? o.r : 0.3, px = x - o.x, pz = z - o.z, b = px * dx + pz * dz, c = px * px + pz * pz - r * r, q = b * b - a * c;
+      if (c < 0) { if (k) room = Math.min(room, 1.2); continue; }
+      if (q <= 0 || b >= 0) continue;
+      const t = (-b - Math.sqrt(q)) / a;
+      if (t < room + 0.3) room = Math.max(Math.min(room, 1.2), t - 0.3);
+    }
+    return room;
   }
 
   /** Over the right shoulder; never in a house, never below the ground; close to a wall it goes up and she isn't drawn when it would be inside her. */
@@ -258,7 +284,7 @@ export class Player {
     // room to the side first, then backwards; close to a wall she stands further to the side of the picture
     const W = this.walls, want = 0.36 + 0.24 * Math.max(0, 1 - this.back / 1.7), side = Math.max(0, W.free(this.tx, this.tz, cy, -sy, want + 0.3) - 0.3);
     this.side += (side - this.side) * (1 - Math.exp(-dt * (side < this.side ? 20 : 7)));
-    const ox = this.tx + cy * this.side, oz = this.tz - sy * this.side, room = Math.max(0.3, Math.min(this.far, W.free(ox, oz, -sy, -cy, this.far * cp + 0.3) / Math.max(cp, 0.2) - 0.28));
+    const ox = this.tx + cy * this.side, oz = this.tz - sy * this.side, room = this.clear(ox, oz, -sy * cp, -cy * cp, sp, Math.max(0.3, Math.min(this.far, W.free(ox, oz, -sy, -cy, this.far * cp + 0.3) / Math.max(cp, 0.2) - 0.28)));
     if (this.back === 0) this.back = room;
     this.back += (room - this.back) * (1 - Math.exp(-dt * (room < this.back ? 30 : 3.2)));
     const px = ox - sy * cp * this.back, pz = oz - cy * cp * this.back, low = this.walls.step(px, pz, heights.walkAt(px, pz)) + 0.28, py = Math.max(low, this.ty + sp * this.back + Math.max(0, 1.5 - this.back) * 0.22);
