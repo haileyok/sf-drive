@@ -271,7 +271,7 @@ def shop_front(P, r, n, d):
 
 
 def rears(b, o):
-    """Rear walls of a building: (key, middle, along, outward normal, length)."""
+    """Rear walls of a building: (key, middle, along, outward normal, length, somebody lives there)."""
     out = []
     for m, p in enumerate(b["parts"]):
         r = np.array(p["ring"]).reshape(-1, 2) + o
@@ -281,7 +281,7 @@ def rears(b, o):
             L = np.hypot(*(c - a))
             if e["k"] == "rear" and L > 2.4 and not b.get("landmark"):
                 n = np.array([c[1] - a[1], a[0] - c[0]]) / L * (1 if area > 0 else -1)
-                out.append(((b["id"], m, k), (a + c) / 2, np.array([n[1], -n[0]]), n, L))
+                out.append(((b["id"], m, k), (a + c) / 2, np.array([n[1], -n[0]]), n, L, b["use"] in HOMES or b["use"] == "mixed"))
     return out
 
 

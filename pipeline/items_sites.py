@@ -574,16 +574,16 @@ def parks(P, near, green, wet):
 def rear_yards(P, near, backs, behind):
     """Behind the houses: a grill, chairs, beds of vegetables, a rack of washing. Few see them from the street, but everybody from a hill."""
     n = 0
-    for key, o, u, out, L in backs:
-        if rnd("rear", *key) > .42 or near and np.hypot(*(o - near[:2])) > near[2]:
+    for key, o, u, out, L, home in backs:
+        if rnd("rear", *key) > (.42 if home else .16) or near and np.hypot(*(o - near[:2])) > near[2]:
             continue
         deep = behind(o, out)
         if deep < 2.8:
             continue
         k = (*key, "ry")
         g = items_ground.name(o + out * 1.4)
-        if g in ("asphalt", "road"):                                                  # cars stand there: bins, pallets
-            P.group("alley", 1 + int(3 * rnd("n", *k)), k, o + out * .05, u, out, min(5, L), True, None, .6)
+        if g in ("asphalt", "road") or not home:                                      # cars stand there, or a firm: bins, pallets
+            P.group("alley" if home else "loading_dock", 1 + int(3 * rnd("n", *k)), k, o + out * .05, u, out, min(5, L), True, None, .6)
             n += 1
             continue
         P.group("yard", 1 + int(3 * rnd("n", *k)), k, o + out * .05, u, out, min(5, L), True, P.pick("yard", (*k, 0), None) if rnd("p", *k) < .7 else "raised_bed", .55)
@@ -604,7 +604,7 @@ def rear_yards(P, near, backs, behind):
 
 
 def run(P, near, fronts, polys, backs, rooms):
-    """fronts: [(building, key, a, u, n, L, ya, yb, d, has a garage)], polys: footprints, backs: rear walls."""
+    """fronts: [(building, key, a, u, n, L, ya, yb, d, has a garage)], polys: footprints, backs: rear walls (rears())."""
     tree = shapely.STRtree(polys)
     houses = lambda g: [polys[i] for i in tree.query(g, predicate="intersects")]  # noqa: E731
     m = masks()
