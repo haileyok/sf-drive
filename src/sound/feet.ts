@@ -6,11 +6,14 @@ import type { Ear } from "./coupe";
 const RUNS = 2.35;
 const GROUND = ["concrete", "asphalt", "concrete", "concrete", "grass", "soil", "wet", "concrete", "concrete"] as const;
 
+const ALWAYS = ["concrete_walk", "concrete_run", "asphalt_walk", "asphalt_run", "wood_walk", "wood_run", "cloth", "hard_walk"] as const, AROUND = [0, 0.7, 1, 0.7, 0, -0.7, -1, -0.7] as const;
+
 /** Pieces of a strip of steps, by chance, nothing twice within a few steps. */
 class Pieces {
   private readonly recent = new Map<string, number[]>();
   constructor(private readonly bank: Bank, private readonly chance: () => number) {}
   play(shots: Shots, name: string, gain: number, rate: number, pan: number, wait = 0): void {
+    if (!this.bank.has(name)) return;
     const s = this.bank.get(name), n = s.cuts.length, last = this.recent.get(name) ?? this.recent.set(name, [-1, -1, -1, -1]).get(name)!;
     let i = Math.floor(this.chance() * n);
     while (last.includes(i)) i = (i + 1) % n;
@@ -25,7 +28,7 @@ export class Feet {
   private readonly down = [0, 0];
   private strides = 0;
 
-  constructor(desk: Desk, bank: Bank, private readonly surface: (x: number, z: number) => number, private readonly height: (x: number, z: number) => number, private readonly wet: () => number, private readonly chance: () => number = Math.random) {
+  constructor(desk: Desk, private readonly bank: Bank, private readonly surface: (x: number, z: number) => number, private readonly height: (x: number, z: number) => number, private readonly wet: () => number, private readonly chance: () => number = Math.random) {
     this.shots = new Shots(desk.ctx, desk.feet, 10); this.pieces = new Pieces(bank, chance);
   }
 
@@ -37,6 +40,13 @@ export class Feet {
       this.down[k] = s;
       if (s === 0 && was !== 0 && on) this.step(w, k, was === 2, ear);
     }
+  }
+
+  /** Once a second while she walks: the strips of the grounds around her are awake before she sets a foot on them; those of paving and stairs always. */
+  keep(ear: Ear): void {
+    for (const s of ALWAYS) this.bank.has(s);
+    for (let i = 0; i < 8; i++) { const g = GROUND[this.surface(ear.x + 6 * AROUND[i], ear.z + 6 * AROUND[(i + 6) % 8])]; if (g === "grass" || g === "soil") { this.bank.has(`${g}_walk`); this.bank.has(`${g}_run`); } else if (g === "wet") this.bank.has(g); }
+    if (this.wet() > 0.1) this.bank.has("wet");
   }
 
   private step(w: Walker, k: number, small: boolean, ear: Ear): void {

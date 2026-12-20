@@ -35,6 +35,6 @@ try {
   await part("standing", [], 3000); await part("walking", ["KeyW"], 5000); await part("running", ["ShiftLeft", "KeyW"], 5000);
   await p.keyboard.press("KeyF"); await part("getting in", [], 4000); await part("driving", ["KeyW"], 7000); await part("rolling", [], 3000); await part("braking", ["KeyS"], 2000);
   await p.keyboard.press("KeyM"); await wait(700); console.log("M:", await state()); await p.keyboard.press("KeyM"); await wait(500); console.log("M again:", await state());
-  console.log("here:", await p.evaluate(() => { const t = window.__game.sound.mix.town; return t?.map ? Object.entries({ close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9, peak: 10 }).map(([k, i]) => `${k} ${t.here[i].toFixed(2)}`).join(", ") : ""; }), "samples", await p.evaluate(() => { let n = 0; for (const s of window.__game.sound.mix.bank.all.values()) n += s.buffer.length * s.buffer.numberOfChannels; return `${(n * 4 / 1e6).toFixed(0)} MB unpacked`; }));
+  console.log("here:", await p.evaluate(() => { const t = window.__game.sound.mix.town; return t?.map ? Object.entries({ close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9, peak: 10 }).map(([k, i]) => `${k} ${t.here[i].toFixed(2)}`).join(", ") : ""; }), `${await p.evaluate(() => window.__game.sound.mix.bank.unpacked.toFixed(0))} MB unpacked`);
   console.log("remembered:", await p.evaluate(() => localStorage.getItem("sf.muted")));
 } finally { await b.close(); }

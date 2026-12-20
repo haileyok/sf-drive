@@ -39,7 +39,7 @@ class Spot {
   key = -1; x = 0; z = 0; what = 0; far = 1e9;
   readonly filter: BiquadFilterNode; private readonly gain: GainNode; private readonly side: StereoPannerNode;
   readonly loud: Knob; readonly cut: Knob; private readonly pan: Knob;
-  private nodes: AudioBufferSourceNode[] = [];
+  private nodes: AudioBufferSourceNode[] = []; private names: [string, number][] = [];
   constructor(private readonly desk: Desk) {
     const c = desk.ctx;
     this.filter = c.createBiquadFilter(); this.filter.type = "lowpass"; this.filter.Q.value = 0.4; this.gain = c.createGain(); this.side = c.createStereoPanner();
@@ -48,8 +48,11 @@ class Spot {
   }
   start(bank: Bank, names: [string, number][], chance: () => number): void {
     const c = this.desk.ctx;
+    this.names = names;
     for (const [name, gain] of names) { const s = bank.get(name), g = c.createGain(), n = loop(c, s, g); g.gain.value = gain; g.connect(this.filter); n.start(c.currentTime, s.from + chance() * (s.to - s.from)); n.onended = () => g.disconnect(); this.nodes.push(n); }
   }
+  /** what it plays must not go to sleep */
+  keep(bank: Bank): void { if (this.key >= 0) for (const n of this.names) bank.has(n[0]); }
   stop(): void { const t = this.desk.ctx.currentTime; this.loud.to(0, t, 0.06); for (const n of this.nodes) n.stop(t + 0.4); this.nodes = []; this.key = -1; }
   aim(ear: Ear): number { const dx = this.x - ear.x, dz = this.z - ear.z, flat = Math.max(0.3, Math.hypot(dx, dz)); this.pan.to(clamp(((dx * Math.cos(ear.yaw) - dz * Math.sin(ear.yaw)) / flat) * 0.8 * Math.min(1, flat / 3), -0.8, 0.8), this.desk.ctx.currentTime); return (this.far = Math.hypot(flat, ear.up)); }
 }
@@ -67,7 +70,8 @@ class Distance {
   /** from which direction (radians, as a camera's yaw), and to which it goes while it lasts */
   play(name: string, gain: number, cut: number, yaw: number, from: number, to = from, rate = 1, wait = 0): void {
     const c = this.desk.ctx, p = this.places[(this.next = (this.next + 1) % this.places.length)];
-    if (!this.bank.has(name) || p.at + p.long > c.currentTime) return;                   // never one on top of another
+    if (p.at + p.long > c.currentTime) return;                                           // never one on top of another
+    if (!this.bank.has(name)) { void this.bank.wake(name)?.then(() => { if (this.bank.has(name)) this.play(name, gain, cut, yaw, from, to, rate, wait); }); return; }
     const s = c.createBufferSource(), b = this.bank.get(name).buffer, at = c.currentTime + wait;
     s.buffer = b; s.playbackRate.value = rate;
     p.gain.gain.value = gain; p.air.frequency.value = cut; p.from = from; p.to = to; p.at = at; p.long = b.duration / rate;
@@ -140,14 +144,19 @@ export class Town {
     near.length = 0;
     this.map.around(this.map[list], ear.x, ear.z, reach, (q, far, x, z, what) => { if (fits(q, what)) { near.push({ q, far, x, z, what }); if (near.length > spots.length) { let k = 0; for (let i = 1; i < near.length; i++) if (near[i].far > near[k].far) k = i; near.splice(k, 1); } } });
     for (const s of spots) if (s.key >= 0 && !near.some((n) => n.q === s.key)) s.stop();
-    for (const n of near) if (!spots.some((s) => s.key === n.q)) { const s = spots.find((s) => s.key < 0); if (s) { s.key = n.q; s.x = n.x; s.z = n.z; s.what = n.what; this.open(list, s); } }
+    for (const n of near) if (!spots.some((s) => s.key === n.q)) { const s = spots.find((s) => s.key < 0); if (s) { s.key = n.q; s.x = n.x; s.z = n.z; s.what = n.what; if (!this.open(list, s)) s.key = -1; } }
   }
 
-  private open(list: "posts" | "bars" | "mouths", s: Spot): void {
-    if (list === "mouths") { s.start(this.bank, [["loop_tunnel", 1]], this.chance); return; }
-    if (list === "posts") { s.start(this.bank, [["loop_walk", 1]], this.chance); s.cut.to(5200, this.desk.ctx.currentTime); return; }
+  /** false if its sounds aren't awake yet: then it opens the next time */
+  private open(list: "posts" | "bars" | "mouths", s: Spot): boolean {
+    if (!this.bank.has(list === "mouths" ? "loop_tunnel" : list === "posts" ? "loop_walk" : "loop_people")) return false;
+    if (list === "mouths") { s.start(this.bank, [["loop_tunnel", 1]], this.chance); return true; }
+    if (list === "posts") { s.start(this.bank, [["loop_walk", 1]], this.chance); s.cut.to(5200, this.desk.ctx.currentTime); return true; }
     // a restaurant has people, a bar music too, each its own
-    s.start(this.bank, s.what > 0 && s.what !== 1 ? [["loop_people", 0.7], [`loop_song_${s.key & 1}`, 1]] : [["loop_people", 0.85]], this.chance);
+    const song = s.what > 0 && s.what !== 1 ? `loop_song_${s.key & 1}` : "";
+    if (song && !this.bank.has(song)) return false;
+    s.start(this.bank, song ? [["loop_people", 0.7], [song, 1]] : [["loop_people", 0.85]], this.chance);
+    return true;
   }
 
   private places(dt: number, ear: Ear, duck: number): void {
@@ -156,8 +165,10 @@ export class Town {
       this.sought = 0.5;
       // one crossing in three has posts that can be heard
       this.seek("posts", this.posts, ear, low && this.lights ? 17 : 0, (_q, g) => (Math.imul(g + 7, 2654435761) >>> 0) % 100 < 36);
-      this.seek("bars", this.bars, ear, low && late > 0 && this.bank.has("loop_people") ? 34 : 0, (_q, what) => what >= 1 && (what > 1 || h < 22.6 && h > 12));
-      this.seek("mouths", this.mouths, ear, low && this.bank.has("loop_tunnel") ? 85 : 0, () => true);
+      this.seek("bars", this.bars, ear, low && late > 0 ? 34 : 0, (_q, what) => what >= 1 && (what > 1 || h < 22.6 && h > 12));
+      this.seek("mouths", this.mouths, ear, low ? 85 : 0, () => true);
+      for (const s of this.bars) s.keep(this.bank);
+      for (const s of this.mouths) s.keep(this.bank);
       this.stand(this.mast, ear, "loop_mast", 420); this.stand(this.station, ear, "loop_station", 130);
     }
     // one knock a second, kept by the clock of the sound itself: an ear hears a hundredth of a second
