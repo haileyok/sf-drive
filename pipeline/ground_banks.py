@@ -98,7 +98,7 @@ def clear():
 
 
 def pieces(g, kind="Polygon"):
-    return [q for q in shapely.get_parts(g) if q.geom_type == kind and not q.is_empty]
+    return [q for q in shapely.get_parts(shapely.get_parts(g)) if q.geom_type == kind and not q.is_empty]   # twice: a collection may hold several
 
 
 def strips(road, solid, water):
@@ -143,7 +143,8 @@ def strips(road, solid, water):
     thin = thin.difference(thin.buffer(-1.3).buffer(1.35)).difference(lanes)
     take = [g for g in pieces(thin) if g.area > 0.05 and g.distance(street) < 0.02 and g.area < 60]
     street = shapely.union_all([street] + [g.buffer(0.02, join_style="mitre") for g in take]).intersection(road)
-    street = street.buffer(-0.6).buffer(0.6).buffer(0.4).buffer(-0.4).intersection(road)
+    street = street.buffer(-0.6).buffer(0.6).buffer(0.4).buffer(-0.4)
+    street = fair(street, 3.0, shapely.boundary(road)).buffer(-0.5).buffer(0.5).intersection(road)
     street = [g for g in pieces(street) if g.area > 14]
     # behind the sidewalk
     d = distance_transform_edt(~r)
@@ -161,6 +162,7 @@ def strips(road, solid, water):
     left = solid.difference(shapely.union_all([own, back, road.buffer(WALK + 0.2)])).intersection(back.buffer(3))
     left = left.difference(left.buffer(-0.7).buffer(0.75))
     back = shapely.union_all([back] + [g.buffer(0.02) for g in pieces(left) if g.distance(back) < 0.03 and g.area < 40]).buffer(-0.3).buffer(0.3)
+    back = fair(back, 1.5, most=0.8).difference(road.buffer(WALK))
     back = [g for g in pieces(back) if g.area > 8]
     print(f"banks: {len(street)} in streets, {sum(g.area for g in street):.0f} m2; {len(back)} behind sidewalks, {sum(g.area for g in back):.0f} m2")
     return street, back
@@ -168,6 +170,33 @@ def strips(road, solid, water):
 
 def outline_at(m, k0, i0):
     return [shapely.transform(g, lambda c: c + [i0, k0]) for g in outline(m)]
+
+
+def fair(g, soft, fixed=None, most=1.3):
+    """Long even lines instead of the grid's waves: each outline smoothed along itself, except where it follows `fixed`."""
+    from scipy.ndimage import gaussian_filter1d
+
+    def ring(c):
+        l = shapely.LinearRing(c)
+        n = int(l.length / 0.75)
+        if n < 16:
+            return c
+        p = shapely.get_coordinates(shapely.line_interpolate_point(l, np.arange(n) * l.length / n))
+        w = np.ones(n)
+        if fixed is not None:
+            w = np.clip((shapely.distance(shapely.points(p), fixed) - 0.1) / 0.5, 0, 1)
+            w = gaussian_filter1d(np.minimum.reduce([np.roll(w, q) for q in range(-3, 4)]), 1.5, mode="wrap") * w
+        d = gaussian_filter1d(p, soft / 0.75, axis=0, mode="wrap") - p
+        l = np.hypot(*d.T)[:, None]
+        d *= np.minimum(1, most / np.maximum(l, 1e-9)) * w[:, None]
+        q = p + d
+        return q if fixed is not None else gaussian_filter1d(q, 1.0, axis=0, mode="wrap")
+
+    out = []
+    for p in pieces(g):
+        q = shapely.make_valid(shapely.Polygon(ring(shapely.get_coordinates(p.exterior)), [ring(shapely.get_coordinates(h)) for h in p.interiors])).simplify(0.04)
+        out += pieces(q)
+    return shapely.union_all(out)
 
 
 def width(g):
@@ -240,7 +269,7 @@ def shelf(street, side):
         rim = ~on & (distance_transform_edt(~on) <= 2)
         if (sd[rim] == 1).mean() > 0.7 and not (sd[rim] == 2).any():
             f = np.array(h[w], float) - 0.15
-            f = gaussian_filter(np.where(on, grey_erosion(f, footprint=disk(3)), f), 0.7)
+            f = gaussian_filter(np.where(on, grey_erosion(f, footprint=disk(5)), f), 0.7)
             iu = distance_transform_edt(sd != 1, return_indices=True)[1]
             ok = on & (y[iu[0], iu[1]] - f > WALL)
             F[w][ok] = f[ok]
