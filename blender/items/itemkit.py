@@ -41,7 +41,7 @@ LABELS = json.loads(_lj.read_text())["labels"] if _lj.exists() else {}
 METALS = {"steel", "galv"}
 SHEETS = {"leaf", "blade"}
 SAME_INSIDE = {"plastic", "plastic_grain", "film", "rubber", "canvas", "fleece", "leather"}  # no coat: dark ones wear to dark
-KINDS = {}
+KINDS, USED = {}, {}
 TAU = 2 * math.pi
 
 
@@ -121,6 +121,7 @@ class Mat:
 
 def label_uv(name):
     """[u0, v0, u1, v1] on its sheet, v up"""
+    USED[name] = [LABELS[name].get("sheet", 0), *LABELS[name]["uv"]]  # build.py compares it later: a label that has moved spoils the kind
     return LABELS[name]["uv"]
 
 

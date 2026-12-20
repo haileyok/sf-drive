@@ -1,6 +1,7 @@
 """Everything printed on items, drawn from scratch and packed on 4096 px sheets. All names, products and numbers are invented.
 
-  venv/bin/python -I blender/items/labels.py      -> public/assets/items/labels.webp (labels_1.webp ...), labels.json
+  venv/bin/python -I blender/items/labels.py [--fresh]     -> public/assets/items/labels.webp (labels_1.webp ...), labels.json
+What is there keeps its place, new labels fill the gaps (--fresh packs all anew); build.py rebuilds the kinds whose labels have moved.
 labels.json: { "labels": { name: { "uv": [u0, v0, u1, v1] (v up), "sheet": n, "m": [width, height] in metres, "alpha": bool } } }
 Artwork is drawn at twice its size on a canvas in millimetres and scaled down; `alpha` ones are ink, torn paper or leaves.
 """
@@ -1172,42 +1173,36 @@ def draw(name):
     return name, (np.clip(np.dstack([rgb, al]), 0, 1) * 255 + .5).astype(np.uint8), cut
 
 
-def place(sizes):
-    """skyline packing on as many sheets as needed: {name: (sheet, x, y)}"""
-    out, sheets = {}, []
-    for name, (w, h) in sorted(sizes.items(), key=lambda t: (-t[1][1], -t[1][0], t[0])):
-        for n in range(len(sheets) + 1):
-            if n == len(sheets):
-                sheets.append([(0, 0, SIZE)])
-            sky, best = sheets[n], None
-            for i, (x, y, _) in enumerate(sky):
-                if x + w > SIZE:
-                    break
-                top, j, left = y, i, w
-                while left > 0:
-                    top = max(top, sky[j][1])
-                    left -= sky[j][2] - (0 if j > i else 0)
-                    j += 1
-                if top + h <= SIZE and (best is None or (top, x) < best[:2]):
-                    best = (top, x)
-            if best:
-                y, x = best
-                new, done = [], False
-                for sx, sy, sw in sky:
-                    if sx + sw <= x or sx >= x + w:
-                        new.append((sx, sy, sw))
-                        continue
-                    if sx < x:
-                        new.append((sx, sy, x - sx))
-                    if not done:
-                        new.append((x, y + h, w))
-                        done = True
-                    if sx + sw > x + w:
-                        new.append((x + w, sy, sx + sw - x - w))
-                sheets[n] = new
-                out[name] = (n, x, y)
+def place(sizes, old):
+    """{name: (sheet, x, y)}: what is on the sheets already stays where it is (`old`, the same form plus width and height), so that adding a
+    label leaves the finished kinds alone; new ones go into the first gap from the top"""
+    G = 4
+    n = SIZE // G
+    busy, out = [], {}
+
+    def take(s, x, y, w, h):
+        while len(busy) <= s:
+            busy.append(np.zeros((n, n), bool))
+        busy[s][y // G:(y + h) // G, x // G:(x + w) // G] = True
+    for k, (s, x, y, w, h) in old.items():
+        if sizes.get(k) == (w, h):
+            out[k] = (s, x, y)
+            take(s, x, y, w, h)
+    for k, (w, h) in sorted(sizes.items(), key=lambda t: (-t[1][1], -t[1][0], t[0])):
+        if k in out:
+            continue
+        a, b = w // G, h // G
+        for s in range(len(busy) + 1):
+            if s == len(busy):
+                busy.append(np.zeros((n, n), bool))
+            i = np.pad(np.cumsum(np.cumsum(busy[s], 0, np.int32), 1, np.int32), ((1, 0), (1, 0)))
+            free = np.argwhere(i[b:, a:] - i[:-b, a:] - i[b:, :-a] + i[:-b, :-a] == 0)
+            if len(free):
+                y, x = free[0] * G
+                out[k] = (s, int(x), int(y))
+                take(s, int(x), int(y), w, h)
                 break
-    return out, len(sheets), max(y for s in sheets for _, y, _ in s)
+    return out, len(busy), [round(float(b.mean()), 2) for b in busy]
 
 
 def main():
@@ -1215,7 +1210,12 @@ def main():
     with ProcessPoolExecutor(12) as ex:
         art = {n: (a, cut) for n, a, cut in ex.map(draw, list(LAB), chunksize=4)}
     al = lambda v: -(-v // 4) * 4  # keep block compression and the first mips clean
-    pos, ns, top = place({n: (al(a.shape[1] + 2 * PAD), al(a.shape[0] + 2 * PAD)) for n, (a, _) in art.items()})
+    sizes, f = {n: (al(a.shape[1] + 2 * PAD), al(a.shape[0] + 2 * PAD)) for n, (a, _) in art.items()}, OUT / "labels.json"
+    old = {}
+    for n, l in (json.loads(f.read_text())["labels"] if f.exists() and "--fresh" not in sys.argv else {}).items():
+        u = [v * SIZE for v in l["uv"]]
+        old[n] = (l["sheet"], round(u[0] - .5) - PAD, round(SIZE - u[3] - .5) - PAD, al(round(u[2] - u[0]) + 1 + 2 * PAD), al(round(u[3] - u[1]) + 1 + 2 * PAD))
+    pos, ns, top = place(sizes, old)
     sheets = [np.zeros((SIZE, SIZE, 4), np.uint8) + np.array([150, 140, 125, 255], np.uint8) for _ in range(ns)]
     info = {}
     for n, (a, cut) in art.items():
@@ -1233,7 +1233,7 @@ def main():
         print(f.name, round(f.stat().st_size / 1e6, 2), "MB")
         Image.fromarray(a, "RGBA").resize((2048, 2048), Image.LANCZOS).save(Path.home() / f"scratch-ref/sf-drive/work/items/labels_{s}.png")
     (OUT / "labels.json").write_text(json.dumps({"size": SIZE, "sheets": ns, "labels": info}, indent=0))
-    print(len(info), "labels on", ns, "sheets, last row", top, "used", round(sum(a.shape[0] * a.shape[1] for a, _ in art.values()) / SIZE ** 2, 2))
+    print(len(info), "labels on", ns, "sheets, filled", top, "moved", [n for n in pos if n in old and old[n][:3] != pos[n]])
 
 
 # ------------------------------------------------------------------ twigs from scanned leaves (ambientCG LeafSet..., CC0)

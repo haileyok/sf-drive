@@ -1,7 +1,8 @@
 """Build items: runs the recipes in several Blenders at once (CPU only) and packs the results.
 
   venv/bin/python blender/items/build.py [--jobs 10] [--pack home] [kind ...]     nothing named = everything
-Every recipes_<pack>.py is one pack. Each kind is kept in WORK/items/built/<kind>.npz, so naming a few kinds rebuilds only those.
+Every recipes_<pack>.py is one pack. Each kind is kept in WORK/items/built/<kind>.npz, so naming a few kinds rebuilds only those
+(and those whose labels have moved).
 Writes public/assets/items/lib/<pack>.sfm and catalogue.json.
 """
 import json
@@ -38,6 +39,7 @@ def worker(argv):
         return
     for name in argv:
         d, t0, arrays, info = itemkit.KINDS[name], time.time(), {}, []
+        itemkit.USED.clear()
         try:
             for n in range(d["looks"]):
                 cache = {}
@@ -51,7 +53,7 @@ def worker(argv):
             traceback.print_exc()
             print(f"FAILED {name}", flush=True)
             continue
-        meta = {k: v for k, v in d.items() if k != "fn"} | {"info": info, "seconds": round(time.time() - t0, 1)}
+        meta = {k: v for k, v in d.items() if k != "fn"} | {"info": info, "seconds": round(time.time() - t0, 1), "labels": dict(itemkit.USED)}
         np.savez(BUILT / f"{name}.npz", meta=json.dumps(meta), **arrays)
         print(f"BUILT {name} {meta['seconds']} s, tris {[i['tris'] for i in info]}", flush=True)
 
@@ -60,6 +62,16 @@ def blender(argv):
     cmd = ["taskset", "-c", "0-11,24-35", "nice", "-n", "19", str(BLENDER), "-b", "--factory-startup", "-noaudio", "-t", "2", "-P", str(__file__), "--", *argv]
     env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"}
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+
+
+def stale(name, lab):
+    """a kind whose labels have moved on their sheets since it was built"""
+    import numpy as np
+    f = BUILT / f"{name}.npz"
+    if not f.exists():
+        return False
+    m = json.loads(str(np.load(f)["meta"])).get("labels")
+    return m is None or any(n not in lab or [lab[n]["sheet"], *lab[n]["uv"]] != v for n, v in m.items())
 
 
 def pack(names):
@@ -109,7 +121,8 @@ def main():
     if not line:
         sys.exit(txt[-3000:])
     kinds = json.loads(line[6:])
-    todo = [k for k in kinds if (not a or k in a) and (not only or kinds[k] == only)]
+    lab = json.loads((OUT / "labels.json").read_text())["labels"]
+    todo = [k for k in kinds if ((not a or k in a) and (not only or kinds[k] == only)) or stale(k, lab)]
     miss = set(a) - set(kinds)
     if miss:
         sys.exit(f"no such kind: {miss}")

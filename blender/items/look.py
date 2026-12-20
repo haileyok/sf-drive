@@ -4,7 +4,7 @@
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- wallsheet out.png [kind ...]      what is fixed to walls, on a wall
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- close  out.png kind[:look[:az]] ...  each one from about 1 m away
   tools/gpu.sh blender -b --factory-startup -P blender/items/look.py -- looks  out.png kind ...            every look of a few kinds, large
-Options: --cpu   --lod 1   --spp 96   --size 2400x1350   --hdri <name>   --wall (a stucco wall behind)
+Options: --cpu   --lod 1   --spp 96   --size 2400x1350   --hdri <name>   --wall (a stucco wall behind)   --low (evening sun from the front left)
 """
 import json
 import math
@@ -34,6 +34,7 @@ for o in ("lod", "spp", "size", "hdri", "exposure", "fov", "sun"):
         OPT[o] = ARG.pop(i + 1)
         ARG.pop(i)
 CPU = "--cpu" in ARG and (ARG.remove("--cpu") or True)  # no GPU touched: start it with CUDA_VISIBLE_DEVICES= and taskset
+LOW = "--low" in ARG and (ARG.remove("--low") or True)
 WALL = "--wall" in ARG and (ARG.remove("--wall") or True)
 
 
@@ -237,7 +238,15 @@ def scene(spp, size):
     mp, co = nt.nodes.new("ShaderNodeMapping"), nt.nodes.new("ShaderNodeTexCoord")
     mp.inputs["Rotation"].default_value = (0, 0, math.radians(float(OPT.get("sun", 20))))
     nt.links.new(co.outputs["Generated"], mp.inputs[0]), nt.links.new(mp.outputs[0], e.inputs[0])
-    nt.links.new(e.outputs[0], next(n for n in nt.nodes if n.type == "BACKGROUND").inputs[0])
+    bg = next(n for n in nt.nodes if n.type == "BACKGROUND")
+    nt.links.new(e.outputs[0], bg.inputs[0])
+    if LOW:  # the picture's own sun stands at 48 degrees: dim it and hang a warm one low
+        bg.inputs[1].default_value = .32
+        l = bpy.data.lights.new("sun", "SUN")
+        l.energy, l.angle, l.color = 3.2, math.radians(.6), (1.0, .74, .48)
+        o = bpy.data.objects.new("sun", l)
+        o.rotation_euler = (math.radians(76), 0, math.radians(-48))
+        s.collection.objects.link(o)
     return s
 
 
