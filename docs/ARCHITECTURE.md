@@ -103,6 +103,11 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
   are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
+- What only the sun's maps see isn't in `scene.meshes`, where every mesh costs time in every picture (`onlyCast` in `src/world/world.ts`): the hills (all of the map
+  in one mesh, `src/core/land.ts`, the lowest ground within 16 m), and of each tile the freeways (all four maps), the walls (the two finest) and the kerbs
+  within 30 m (the finest). The ground itself casts nothing.
+- Where no detailed ground is loaded lies a coarse one with the aerial photo, a point every 16 m, one mesh for the whole map (`src/world/farLand.ts`). The worker that
+  unpacks the heights makes it.
 - Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
   the paving and 5 cm back from it; where it goes back there is a strip of `dirt`. Park paths run out to the sidewalk with rounded corners.
 - Blades of grass and leaves of ivy (`src/world/scatter.ts`; `grass.ts`, `ivy.ts`): the tile worker spreads them per cell of 16 m, sorted into plots and

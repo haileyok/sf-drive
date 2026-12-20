@@ -12,6 +12,31 @@ const KIND: Record<string, number> = {
   paint_white: 14, paint_yellow: 15, paint_red: 16, paint_green: 17, tactile: 18, ramp: 19,
 };
 
+/** What of the ground stands up and throws a shadow, by the name of its mesh: freeways into all of the sun's maps, walls into the two finest, kerbs into the first. */
+const FREEWAY = ["deck", "girder", "parapet", "column"], WALL = ["retaining", "seawall"], KERB = "curb";
+
+/** Positions alone, the same faces as in the picture, so that nothing shades itself. `pieces`: the freeways, freeways and walls together, then the kerbs in squares of 32 m. */
+function casters(meshes: MeshData[], far: boolean): MeshData[] {
+  const high = meshes.filter((m) => FREEWAY.includes(m.name)), both = far ? high : [...high, ...meshes.filter((m) => WALL.includes(m.name))];
+  const kerbs = far ? [] : meshes.filter((m) => m.name === KERB).map((m) => splitPieces(m, 32)), all = [...both, ...kerbs];
+  if (!all.length) return [];
+  const position = new Float32Array(all.reduce((a, m) => a + m.vertexCount * 3, 0)), index = new Uint32Array(all.reduce((a, m) => a + m.index.length, 0));
+  let v = 0, i = 0;
+  const pieces: number[] = [], box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], done = () => pieces.push(0, i, ...(i ? box : [0, 0, 0, 0, 0, 0]));
+  all.forEach((m, k) => {
+    if (k === high.length) done();
+    if (k === both.length) done();
+    const p = m.attributes.position.data as Float32Array;
+    position.set(p, v * 3);
+    if (k < both.length) for (let t = 0; t < p.length; t++) { const c = t % 3; if (p[t] < box[c]) box[c] = p[t]; if (p[t] > box[c + 3]) box[c + 3] = p[t]; }
+    else if (m.pieces) for (let o = 0; o < m.pieces.length; o += 8) pieces.push(m.pieces[o] + i, ...m.pieces.subarray(o + 1, o + 8));
+    for (let t = 0; t < m.index.length; t++) index[i + t] = m.index[t] + v;
+    v += m.vertexCount; i += m.index.length;
+  });
+  while (pieces.length < 16) done();
+  return [{ name: "cast", material: "shadow", vertexCount: v, index, attributes: { position: { data: position, size: 3, normalized: false } }, pieces: new Float32Array(pieces) }];
+}
+
 /** One mesh per tile: every ground material becomes a number per vertex. Water stays on its own. */
 function mergeGround(meshes: MeshData[]): MeshData[] {
   const land = meshes.filter((m) => m.material in KIND);
@@ -208,7 +233,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
   if (q.type === "props") return readGlb(buf, new Set(q.nodes), q.shades);
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
-  return q.type === "ground" ? mergeGround(meshes) : q.join ? join(meshes) : meshes.map(own);
+  return q.type === "ground" ? [...mergeGround(meshes), ...casters(meshes, q.url.endsWith("_far.sfm"))] : q.join ? join(meshes) : meshes.map(own);
 }
 
 // the DOM typings describe a window; a worker's postMessage takes (message, options)
@@ -226,7 +251,7 @@ scope.onmessage = async (e) => {
   try {
     let meshes = await run(q);
     // in squares: only those that are seen get drawn
-    if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
+    if (q.type === "ground") meshes = meshes.map((m) => m.pieces ? m : splitPieces(m, q.url.includes("_far") ? 64 : 32));
     // houses.ts keeps its own lists, and items are packed already
     if (q.type === "ground" || q.type === "sfm" || q.type === "props") meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();
