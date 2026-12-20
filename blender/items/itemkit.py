@@ -53,15 +53,15 @@ AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_p
          "hedge_low": -4, "hedge_mid": -4, "hedge_tall": -3, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
          "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4}
 # Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
-FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "dryer_bank": -4, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
+FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
         "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
         "mannequin": 6, "dress_form": 4, "lamp_group": 5, "toy_shelf": 4, "hat_stand": 3, "cooler_box": 4, "rain_boots": 5, "watering_can": 5, "garden_hose": 3, "laundry_line": -7, "folding_chair": 4,
         "monobloc_chair": 5, "sneakers": 5, "patio_umbrella": 5, "picket_fence": -4, "skateboard": 4, "surfboards": 4, "milk_crate": 4, "broom": 3, "bucket": 4, "book_display": 3, "ceramics_shelf": 4, "donation_bin": 3,
-        "dumpster": 4, "sale_table": -4, "clothes_rail": 4, "hand_truck": 3, "rocking_chair": 4, "shell_chairs": 4, "wood_chair": 5, "storage_tubs": 4, "plant_stand": 4, "terracotta_stack": 3, "easel_painting": -4,
+        "sale_table": -4, "clothes_rail": 4, "hand_truck": 3, "rocking_chair": 4, "shell_chairs": 4, "wood_chair": 5, "storage_tubs": 4, "plant_stand": 4, "terracotta_stack": 3, "easel_painting": -4,
         "stoop_bench": 5, "garden_shed": 4, "grocery_bag": 3, "shoe_display": 3, "bag_display": 4, "floor_lantern": 4, "glazed_animal": 4, "milk_can": 3, "bird_feeder": 3, "wind_chime": 2, "snake_plant": 4, "agave_pot": 4,
         "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3}
 PLANTS = set(AGAIN)
-AGAIN |= FREE | {"garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
+AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
                  "roof_hatch": 4, "mini_splits": 2, "pipes_on_blocks": 3, "cell_antenna": 3, "big_dish": 2, "roof_deck": 4, "doorbell": 6, "intercom": 5, "fire_connection": 5, "sprinkler_bell": 4, "camera": 4, "dryer_vent": 5,
                  "hose_tap": 4, "gas_meter": 3, "window_ac": -4, "phone_box": 5, "outdoor_socket": 3, "conduit_run": -4, "cable_coil": 4, "flood_light": 4, "mail_slot": -5, "drink_fridge": -3, "fire_pit": 4, "grill": 3,
                  "wheel_stop": -4, "birdbath": 3, "bed_edging": -4, "coffee_cup": 4, "pizza_box": 3, "lucky_cat": 4, "cake_stand": 4, "garden_fountain": 3, "stone_lantern": 2, "rain_barrel": 3, "compost_bin": 2, "hot_tub": 2,
@@ -101,12 +101,13 @@ CLOTH = "#e8e3d8 #cfc3ab #a8a49b #5d6064 #2b2f3a #37507a #7f9cb8 #8f2f33 #c4774f
 
 
 def _repaint(seed, free, plant):
-    """Mat -> Mat for the further looks of hard things (AGAIN): one new colour for each colour of the recipe. What shines, prints, black rubber and living things stay as they are."""
+    """Mat -> Mat for the further looks of hard things (AGAIN): one new colour for each colour of the recipe. What shines, prints, black rubber and living things stay as they are,
+    and what a recipe calls `mat.but(fixed=True)`."""
     r, seen = np.random.default_rng(seed + 2), {}
     wear, dirt = r.uniform(.6, 1.7), r.uniform(.6, 1.6)
 
     def new(m):
-        if m.label or m.glow or m.layer in ("leaf", "blade", "soil", "straw", "rug", "grime"):
+        if m.label or m.glow or getattr(m, "fixed", False) or m.layer in ("leaf", "blade", "soil", "straw", "rug", "grime"):
             return m, 1
         if plant and m.layer != "terracotta" and m.tint[1] > 1.12 * max(m.tint[0], m.tint[2]):      # a cactus isn't a leaf
             return m, 1

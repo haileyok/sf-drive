@@ -136,24 +136,25 @@ class Place:
         self.n[place] = self.n.get(place, 0) + 1
         return True
 
-    def group(self, place, n, key, o, along, out, room, against, first=None, same=.75):
+    def group(self, place, n, key, o, along, out, room, against, first=None, same=.75, only=()):
         """A few things side by side. o: middle of the spot, along/out: unit vectors, room: length there is, against: they stand at a wall.
-        first: the kind to begin with, same: chance that the next thing is of the same group."""
+        first: the kind to begin with, same: chance that the next thing is of the same group. only: nothing but these kinds."""
         deny = self.deny
         self.deny = {*deny, *(items_ground.HARD if items_ground.name(o + out * .5) in items_ground.SOFT else items_ground.GREEN)}
         try:
-            self._group(place, n, key, o, along, out, room, against, first if first not in self.deny else None, same)
+            self._group(place, n, key, o, along, out, room, against, first if first not in self.deny else None, same, [k for k in only if k not in self.deny])
         finally:
             self.deny = deny
 
-    def _group(self, place, n, key, o, along, out, room, against, first, same):
-        first = first if first in CAT else self.pick(place, key, None, against, o)
+    def _group(self, place, n, key, o, along, out, room, against, first, same, only=()):
+        first = first if first in CAT else only[int(rnd("only", *key) * len(only))] if only else self.pick(place, key, None, against, o)
         if not first:
             return
         at = -room / 2
         for i in range(n):
             k2 = (*key, i)
-            kind = first if i == 0 else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
+            fresh = [k for k in only if k in OFTEN or not self.seen(k, o)] or only
+            kind = first if i == 0 else fresh[int(rnd("only", *k2) * len(fresh))] if only else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
             c = CAT[kind]
             w, d = c["max"][0] - c["min"][0], c["max"][2] - c["min"][2]
             at += w / 2 + .04 + .5 * rnd("gap", *k2) ** 2
@@ -225,13 +226,21 @@ class Place:
 # shop kinds (SHOP_ROOMS in src/buildings/layers.ts): 0 goods, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty
 OWN = {"clothes_rail": {1}, "book_cart": {9}, "record_bin": {9}, "guitar_case": {9}, "postcard_rack": {0, 6, 9}, "cafe_table": set(), "cafe_chair": set(), "folding_chair": {4, 5}, "produce_crate": {7}, "banana_box": {3, 7},
        "fruit_stand": {7}, "basket_stack": {0, 7}, "melon_bin": {7}, "flower_buckets": {0, 7}, "ice_freezer": {7}, "propane_cage": {0, 7}, "gumball_machine": {0, 4, 7}, "vending_machine": {4, 7}, "rope_stanchion": {3, 8},
-       "picture_stack": {0, 6}, "sandwich_board": set(), "food_cart": set(), "patio_umbrella": {2, 3}, "chair_stack": {2, 3, 8}, "shopping_cart": {4, 7}, "candle_shrine": {10}, "patio_heater": {2, 3, 8}, "valet_stand": {3},
+       "picture_stack": {0, 6}, "sandwich_board": set(), "food_cart": set(), "patio_umbrella": {2, 3}, "chair_stack": {2, 3, 8}, "shopping_cart": {4, 7}, "candle_shrine": {10}, "patio_heater": {2, 3, 8}, "valet_stand": {3}, "magazine_rack": {7, 9},
        "mop_bucket": {3, 4, 7, 8}, "clothes_heap": {4}, "pallet": {7, 10}, "cinder_block": {10}, "barricade": {10}, "sandbag": {10}, "picnic_table": set(), "roast_window": set(), "tv_wall": set(), "bottle_shelf": set(), "bar_stool": set()}
 FIRST = {0: (.4, "sidewalk_shop", "flower_buckets flower_buckets basket_stack postcard_rack broom wood_trough gumball_machine"), 1: (.42, "sidewalk_shop", "clothes_rail clothes_rail clothes_rail rubber_plant"), 2: (.3, "cafe", ""), 3: (.5, "restaurant", ""),
          4: (.3, "sidewalk_shop", "shopping_cart monobloc_chair gumball_machine vending_machine folding_chair"), 5: (.3, "sidewalk_shop", "monobloc_chair snake_plant rubber_plant folding_chair"), 6: (.2, "sidewalk_shop", "picture_stack big_planter olive_pot"),
          7: (.7, "grocery", "produce_crate produce_crate fruit_stand fruit_stand ice_freezer banana_box vending_machine flower_buckets"), 8: (.3, "restaurant", "rope_stanchion half_barrel planter_barrier"),
          9: (.55, "sidewalk_shop", "book_cart book_cart book_cart record_bin postcard_rack"), 10: (.35, "sidewalk_shop", "flyers newspaper trash_bags pallet milk_crate")}
 TABLES = {2: .62, 3: .42, 8: .16}
+# What a shop puts out if its name says what it sells (the number of the name as in SHOWS of items_windows.py): how likely, and nothing but these kinds.
+OUTSIDE = {0: (.8, "step_ladder broom bucket terracotta_stack wheelbarrow garden_hose hand_truck bucket"), 1: (.6, "herb_crate herb_crate lavender_pot rosemary_pot basket_stack"), 2: (.2, "sale_table"), 3: (.5, "paint_tins step_ladder bucket"),
+           4: (0, ""), 5: (.35, "sale_table basket_stack"), 6: (.6, "postcard_rack magazine_rack"), 7: (.6, "kids_bike kids_scooter play_ball sale_table"), 8: (0, ""), 9: (0, ""), 10: (0, ""), 11: (.2, "umbrella_stand gumball_machine"),
+           12: (.85, "bicycle bicycle kids_bike bicycle bike_stand"), 13: (0, ""), 14: (.5, "dog_bowl pet_carrier"), 15: (.25, "bookshelf wood_chair"), 18: (.4, "shoe_rack sale_table"), 19: (.3, "hat_stand"), 20: (.2, "sale_table"), 21: (.15, "olive_pot"),
+           22: (.75, "clothes_rail nightstand wood_chair bookshelf floor_lamp picture_stack sale_table shoe_rack"), 23: (.65, "clothes_rail clothes_rail shoe_rack sale_table luggage_stack"), 24: (0, ""), 25: (0, ""),
+           71: (.95, "flower_buckets flower_buckets flower_buckets hydrangea_pot lavender_pot wood_trough citrus_pot"), 72: (.15, "olive_pot big_planter"), 73: (.5, "picture_stack wall_mirror"), 74: (.4, "terracotta_stack sale_table"), 75: (.1, "rubber_plant"),
+           77: (.95, "olive_pot rubber_plant cactus_pot fern_pot succulent_bowl plant_stand terracotta_stack agave_pot jade_pot citrus_pot"), 78: (0, ""), 79: (.5, "ice_freezer milk_crate vending_machine"), 82: (.5, "ice_freezer vending_machine milk_crate banana_box"),
+           86: (.65, "news_box magazine_rack gumball_machine postcard_rack vending_machine")}
 
 
 def fitting(kind, shop, key):
@@ -262,7 +271,13 @@ def shop_front(P, r, n, d):
                 if P.free(q, .4) and P.put("patio_heater", q, None, 0, (*key, "heat", t), "restaurant", rnd("hl", *key)):
                     P.block(q, .45)
     p, place, first = FIRST[kind]
-    if not tables and rnd("what", *key) < p:
+    p, only = OUTSIDE.get(r["name"], (p, ""))
+    if only := [k for k in only.split() if k in CAT]:
+        if rnd("what", *key) < p:
+            deny, P.deny = P.deny, ()
+            P.group(place, 2 + int(rnd("ng", *key) * (5 if p > .7 else 3)), (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .2 + n * .04, u, n, L * .92, True, only=only)
+            P.deny = deny
+    elif not tables and rnd("what", *key) < p:
         names = [k for k in first.split() if k in CAT]
         many = 3 + int(rnd("ng", *key) * 6) if kind == 7 else 1 + int(rnd("ng", *key) * 3)
         P.group(place, many, (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .3 + n * .04, u, n, L * (.95 if kind == 7 else .7), True, names[int(rnd("fi", *key) * len(names))] if names else None, .85)
@@ -286,6 +301,12 @@ def shop_front(P, r, n, d):
         if P.free(q, .9) and P.put("valet_stand", q, None, np.arctan2(*n), (*key, "valet"), "restaurant"):
             P.block(q, .9)
     P.deny = ()
+
+
+def covered(bare, r, o):
+    """Something on a wall where a marquee or a canopy is now (items_poi.py): (middle, along, outwards, half its length, from, to)."""
+    p = np.array([r[2], r[4]]) + o
+    return any(y0 < r[3] < y1 and abs((p - m) @ u) < half and -.6 < (p - m) @ out < 2.6 for m, u, out, half, y0, y1 in bare)
 
 
 def rears(b, o):
@@ -469,12 +490,12 @@ def run(near=None, to=None):
             q = p + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
     shops, front, polys, back, rooms = {}, [], [], [], {}
-    f = WORK / "shops.json"
+    f = Path(os.environ.get("SHOPS") or WORK / "shops.json")
     for l in json.loads(f.read_text()).values() if f.exists() else ():
         for r in l:
             a, b = np.array(r[2:4]), np.array(r[4:6])
             m, L = (a + b) / 2, float(np.hypot(*(b - a)))
-            rooms.setdefault((int(m[0] // 24), int(m[1] // 24)), []).append(dict(kind=r[1], m=m, L=L, door=a + (b - a) / L * r[11] if r[11] >= 0 and L > .1 else None, sign=r[12], key=(r[0], round(m[0], 1), round(m[1], 1))))
+            rooms.setdefault((int(m[0] // 24), int(m[1] // 24)), []).append(dict(kind=r[1], m=m, L=L, door=a + (b - a) / L * r[11] if r[11] >= 0 and L > .1 else None, sign=r[12], name=r[15] if len(r) > 15 else -1, key=(r[0], round(m[0], 1), round(m[1], 1))))
     for i, j in tiles:
         f = OUT / f"buildings/{i}_{j}.json"
         for b in json.loads(f.read_text())["buildings"] if f.exists() else []:
@@ -566,7 +587,9 @@ def run(near=None, to=None):
     walls = json.loads(f.read_text()) if f.exists() else {}                          # on walls and roofs
     number = items_numbers.figures(walls) if "digit" in CAT else lambda t, n, r: [r]
     for tile, rows in walls.items():
-        rows = [q for n, r in enumerate(rows) for q in number(tile, n, r)]
+        o = np.array(list(map(int, tile.split("_")))) * 256.
+        bare = [q for q in getattr(P, "bare", ()) if (np.abs(q[0] - o - 128) < 140).all()]
+        rows = [q for n, r in enumerate(rows) if not bare or not covered(bare, r, o) for q in number(tile, n, r)]
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}
         for r in rows:

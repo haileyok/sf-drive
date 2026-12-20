@@ -82,7 +82,7 @@ def main():
                 continue
             tall = c["group"] == "skyline"      # a few of them in the city, seen from far away
             big = 19000 if k in WHOLE or tall else 8050
-            need((20 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
+            need((12 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(t[1] <= max(400, 7000 if tall else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
             need(t[2] <= (4500 if tall else 760 if k == "street_garland" else max(100, min(460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:

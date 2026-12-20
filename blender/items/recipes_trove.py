@@ -37,7 +37,7 @@ def row(k, z, W, y, step, fn, gaps=.06, jit=.004):
 def shop_shelf(k):
     """a shelf of one trade: 0 tins of tea, 1 spices, 2 candles, 3 bottles and soaps, 4 wool, 5 pots, 6 tins of paint, 7 boxes of shoes, 8 boxes from a chemist's, 9 games"""
     n = k.n
-    m = k.each([WALNUT, OAK, PALE, Mat("paint", "#e6e2d8", .5, wear=.15), OAK, Mat("paint", "#2b2d30", .5, .2, wear=.2), Mat("paint", "#8d9192", .5, .4, wear=.4), Mat("paint", "#e6e2d8", .5, wear=.2), Mat("paint", "#dfe5e4", .45, wear=.1), WALNUT])
+    m = k.each([WALNUT, OAK, PALE, Mat("plastic", "#e6e2d8", .5, wear=.03, dirt=.05), OAK, Mat("plastic", "#2b2d30", .5, .2, wear=.03, dirt=.05), Mat("plastic", "#8d9192", .5, .4, wear=.03, dirt=.05), Mat("plastic", "#e6e2d8", .5, wear=.03, dirt=.05), Mat("plastic", "#dfe5e4", .45, wear=.03, dirt=.05), WALNUT])
     W, H, D = k.each([1.0, .9, 1.0, 1.1, 1.0, 1.1, 1.0, 1.05, 1.1, 1.0]), k.each([1.75, 1.55, 1.45, 1.65, 1.7, 1.75, 1.6, 1.9, 1.75, 1.7]), .30
     lv = k.each([6, 7, 5, 6, 5, 4, 4, 9, 6, 5])
     dz = (H - .10) / lv
@@ -49,7 +49,7 @@ def shop_shelf(k):
         if n == 0:
             two = Mat("steel", "#b89a56", .3, wear=.1)
             def one(j, c=c):
-                q = Mat("paint", cs[(i + j // 3) % 7], .3, .3, wear=.15)
+                q = Mat("plastic", cs[(i + j // 3) % 7], .3, .3, wear=.03, dirt=.05)
                 k.lathe(fillet([(0, 0), (.040, 0), (.040, .125), (.036, .128), (.0405, .130), (.0405, .152), (0, .158)], .001, 1), q, 9), k.lathe([(.0403, .045), (.0408, .046), (.0408, .092), (.0403, .093)], Mat("paper", "#e6dcc0", .7, wear=0), 9, detail=True), k.lathe([(.008, .157), (.008, .169), (0, .170)], two, 6, detail=True)
             row(k, z, W - .04, -.05, .098, one), row(k, z, W - .04, .06, .098, one, .92)
         elif n == 1:
@@ -181,7 +181,7 @@ def bread_table(k):
                     with k.warp(lump(.004, .05, i * 7 + j)):
                         k.loft([ring(-.17, .82), ring(-.155, 1), ring(0, 1.02), ring(.155, 1), ring(.17, .82)], c, sharp=70, tint=lambda V, c=c: c.tint * (.95 + .5 * np.clip((.085 - V[:, 2]) / .08, 0, 1))[:, None])
     else:
-        k.box((0, 0, .36), (1.1, .5, .72), Mat("paint", "#dfe3dd", .5, wear=.15), .004, (3, 1, 2)), k.box((0, 0, .735), (1.16, .56, .03), Mat("concrete", "#dcd8d0", .3, wear=0, dirt=.1), .004)
+        k.box((0, 0, .36), (1.1, .5, .72), Mat("plastic", "#dfe3dd", .5, wear=.03, dirt=.05), .004, (3, 1, 2)), k.box((0, 0, .735), (1.16, .56, .03), Mat("concrete", "#dcd8d0", .3, wear=0, dirt=.1), .004)
         for j, (x, c, t) in enumerate(((-.36, "#5a2f1c", "#3a1c10"), (0, "#e9c9c4", "#a8323a"), (.36, "#e9dfc6", "#c98d2a"))):
             h = .05 if j % 2 else .14
             k.lathe(fillet([(0, .75), (.07, .75), (.018, .765), (.018, .75 + h), (.15, .755 + h), (.15, .762 + h), (0, .762 + h)], .003), WHITE, 24, c=(x, 0, 0))
@@ -194,7 +194,7 @@ def bread_table(k):
 @kind("cheese_table", 4, WIN, "food", scale=(1, 1), budget=7000, coarse=700)
 def cheese_table(k):
     """wheels, halves and wedges on boards, some in wax"""
-    m = k.each([OAK, WALNUT, Mat("paint", "#e4e0d6", .5, wear=.15), PALE])
+    m = k.each([OAK, WALNUT, Mat("plastic", "#e4e0d6", .5, wear=.03, dirt=.05), PALE])
     k.box((0, 0, .39), (1.05, .5, .78), m, .004, (3, 1, 2), grain=0), k.box((0, 0, .795), (1.12, .56, .03), Mat("concrete", "#d6d1c6", .3, wear=0, dirt=.1) if k.n % 2 else m, .004, (3, 1, 1), grain=0)
     rind = "#c9953f #d8b45a #8a4a1e #e6dcc0 #a8281e #3a3a36 #b8863a".split()
     paste = "#ecd28a #f0e4bc #e8b85a #f3ecd6".split()
@@ -291,7 +291,7 @@ def fabric_bolts(k):
 @kind("vase_group", 8, WIN, "window", scale=(.95, 1.05), budget=6500, coarse=520)
 def vase_group(k):
     """vases and bowls on a table, some with dry stems"""
-    m = k.each([OAK, WHITE, WALNUT, Mat("paint", "#d9d2c4", .6, wear=.1), PALE, BLACK, OAK, WALNUT])
+    m = k.each([OAK, WHITE, WALNUT, Mat("plastic", "#d9d2c4", .6, wear=.03, dirt=.05), PALE, BLACK, OAK, WALNUT])
     if k.n % 2:
         k.box((0, 0, .32), (.9, .42, .64), m, .004, (2, 1, 2), grain=0)
         top = .64
@@ -415,7 +415,7 @@ def old_machine(k):
 @kind("tool_board", 4, WIN, "window", scale=(1, 1), budget=7500, coarse=600)
 def tool_board(k):
     """tools on a board with holes, on feet: 0 a joiner's, 1 a mechanic's, 2 a gardener's, 3 brushes and rollers"""
-    m = k.each([PALE, Mat("paint", "#c8432c", .5, wear=.2), Mat("paint", "#3f5a48", .5, wear=.2), Mat("paint", "#e9e6dc", .5, wear=.2)])
+    m = k.each([PALE, Mat("plastic", "#c8432c", .5, wear=.03, dirt=.05), Mat("plastic", "#3f5a48", .5, wear=.03, dirt=.05), Mat("plastic", "#e9e6dc", .5, wear=.03, dirt=.05)])
     W, H = 1.1, 1.65
     k.box((0, 0, H / 2 + .12), (W, .02, H - .24), m, .003, (4, 1, 5))
     for s in (-1, 1):
@@ -573,7 +573,7 @@ def orchid_pots(k):
 @kind("shop_counter", 6, WIN, "counter", scale=(1, 1), budget=7000, coarse=700)
 def shop_counter(k):
     """the till: a counter with a screen, a card reader, bags, a plant, a bell. Its back stands to the wall of the shop."""
-    m = k.each([OAK, Mat("paint", "#e4e0d6", .5, wear=.15), WALNUT, Mat("paint", "#2f4a44", .5, wear=.2), Mat("plywood", "#d2b483", .6, wear=.1), Mat("paint", "#2a2c2f", .5, wear=.2)])
+    m = k.each([OAK, Mat("plastic", "#e4e0d6", .5, wear=.03, dirt=.05), WALNUT, Mat("plastic", "#2f4a44", .5, wear=.03, dirt=.05), Mat("plywood", "#d2b483", .6, wear=.1), Mat("plastic", "#2a2c2f", .5, wear=.03, dirt=.05)])
     top = k.each([WHITE, OAK, Mat("concrete", "#b9b5ad", .4, wear=0), OAK, Mat("plastic", "#e9e6dc", .3), OAK])
     W, D, H = k.each([1.7, 1.5, 1.6, 1.4, 1.8, 1.5]), .55, .98
     k.box((0, 0, H / 2 - .01), (W, D, H - .02), m, .004, (4, 2, 3), grain=2 if k.n in (0, 4) else 0), k.box((0, -.02, H + .015), (W + .06, D + .06, .04), top, .005, (4, 1, 1), grain=0), k.box((0, 0, .04), (W + .01, D + .01, .08), BLACK, .002)
@@ -642,12 +642,17 @@ def window_paper(k):
             k.tube([(s * .45, 0, 1.70), (s * .45, 0, 2.15)], .002, BLACK, 4), k.box((s * .45, 0, .008), (.04, .04, .016), BLACK, .002)
     else:
         w = Mat("paper", "#e4e4de", .9, wear=0, dirt=0)
-        for i in range(5):
-            for j in range(7):
-                x, z, r = (i - 2) * .30 + k.u(-.05, .05), .30 + j * .27 + k.u(-.05, .05), k.u(.13, .19)
-                t = np.linspace(0, k.u(7, 13), 22 if not k.lod else 9)
-                a0 = k.u(0, TAU)
-                k.tube([(x + r * (.35 + .65 * a / t[-1]) * math.cos(a + a0), -.002 - .0006 * (i + j), z + r * (.35 + .65 * a / t[-1]) * math.sin(a + a0)) for a in t], .030, w, 4, flat=.02, up=(0, 1, 0), simplify=False)
+        n = 0
+        for i in range(6):
+            for j in range(9):
+                x, z, r = (i - 2.5) * .25 + k.u(-.05, .05), .24 + j * .215 + k.u(-.05, .05), k.u(.13, .18)
+                turns, a0, sy, s, n = k.u(7, 12), k.u(0, TAU), k.u(.8, 1.1), k.u(0, 99), n + 1
+
+                def curl(u, v):
+                    a = u * turns
+                    q = r * (.30 + .62 * u) + (v - .5) * (.060 + .018 * np.sin(a * 3 + s)) * np.minimum(1, 5 * (1 - u) + .15)
+                    return x + q * np.cos(a + a0), -.0004 * (n % 11) - .0002 * v, z + q * sy * np.sin(a + a0)
+                k.grid(curl, 26 if not k.lod else 7, 1, w)
 
 
 @kind("eyewear_stand", 4, WIN, "window", scale=(1, 1), budget=8000, coarse=620)
@@ -664,14 +669,14 @@ def eyewear_stand(k):
             R = [(t * .034 + w * np.sign(math.cos(a)) * abs(math.cos(a)) ** (.6 if i % 3 != 1 else 1), 0, h * math.sin(a)) for a in np.linspace(0, TAU, 14, endpoint=False)]
             k.tube(R, .0021 if i % 3 else .0012, m, 5, closed=True, simplify=False), k.add(R, [list(range(14))], g, solid=False), k.tube([(t * .060, 0, .008), (t * .068, .012, .008), (t * .069, .10, .006), (t * .066, .135, -.018)], .0018, m, 4)
         k.tube([(-.012, 0, .006), (0, -.002, .010), (.012, 0, .006)], .0018, m, 4)
-    paint = Mat("paint", "#efece4", .4, wear=.05)
+    paint = Mat("plastic", "#efece4", .4, wear=.03, dirt=.05)
     if k.n == 0:
         frame(k, paint, 1.05, 1.65, .20, [.45 + i * .16 for i in range(7)])
         for r in range(7):
             for i in range(5):
                 with k.at((i - 2) * .19, -.03, .475 + r * .16):
                     glasses(r * 5 + i)
-        k.box((0, -.085, .24), (1.0, .02, .36), Mat("paint", "#dcd8ce", .4, wear=.05), .003)
+        k.box((0, -.085, .24), (1.0, .02, .36), Mat("plastic", "#dcd8ce", .4, wear=.03, dirt=.05), .003)
     elif k.n == 1:
         k.box((0, 0, .40), (1.0, .36, .80), paint, .004, (2, 1, 2))
         for i in range(4):
@@ -701,7 +706,7 @@ def eyewear_stand(k):
 @kind("device_table", 4, WIN, "window", scale=(1, 1), budget=5000, coarse=420)
 def device_table(k):
     """what a repair shop shows: telephones on stands, tablets, cases on hooks"""
-    k.box((0, 0, .42), (1.0, .42, .84), Mat("paint", k.each(["#eceae4", "#26282b", "#2f6f9a", "#e9e4d8"]), .45, wear=.1), .004, (2, 1, 2)), k.box((0, 0, .85), (1.04, .46, .02), Mat("ceramic", "#e4e8e8", .1, wear=0), .002)
+    k.box((0, 0, .42), (1.0, .42, .84), Mat("plastic", k.each(["#eceae4", "#26282b", "#2f6f9a", "#e9e4d8"]), .45, wear=.03, dirt=.05), .004, (2, 1, 2)), k.box((0, 0, .85), (1.04, .46, .02), Mat("ceramic", "#e4e8e8", .1, wear=0), .002)
     glass = lambda c: Mat("ceramic", c, .05, wear=0, dirt=.03, glow=True)  # noqa: E731
     for i in range(5):
         w, h = ((.074, .152), (.070, .144), (.165, .235))[0 if i % 4 else 2 * ((i + k.n) % 2)]
@@ -716,7 +721,7 @@ def device_table(k):
         for i in range(8):
             with k.at((i - 3.5) * .115, .19, 1.62 - r * .20):
                 k.box((0, 0, 0), (.078, .010, .155), Mat("plastic", OBJ[(i * 4 + r * 3 + k.n) % 15], .35, wear=0), .004), k.tube([(0, .02, .09), (0, -.03, .09)], .002, CHROME, 4, detail=True)
-    k.box((0, .215, 1.38), (1.0, .012, 1.05), Mat("paint", "#f0eee8", .5, wear=.05), .002)
+    k.box((0, .215, 1.38), (1.0, .012, 1.05), Mat("plastic", "#f0eee8", .5, wear=.03, dirt=.05), .002)
     words(k, k.each(["CRACKED? WE FIX IT", "SCREENS WHILE YOU WAIT", "BATTERY  20 MIN", "UNLOCK - REPAIR - CASES"]), "ArchivoBlack", .055, k.each(["#c8322c", "#2f6f9a", "#1f5a4a", "#1b1b1c"]), 0, .208, 1.80, .9)
 
 
@@ -767,7 +772,7 @@ def donut_trays(k):
             k.beam((s * .5, -.26, 0), (s * .5, -.26, .42), .03, .03, leg), k.beam((s * .5, .22, 0), (s * .5, .22, .78), .03, .03, leg), k.beam((s * .5, -.26, .38), (s * .5, .22, .75), .03, .02, leg, (1, 0, 0))
         tag(k, *(("a dozen", "$26") if k.n == 0 else ("lotus seed", "2 for $7")), -.25, -.345, .47, .13)
         return
-    k.box((0, 0, .35), (1.0, .46, .70), Mat("paint", "#d9c9b0" if k.n == 1 else "#7a2f2a", .5, wear=.1), .004, (2, 1, 2)), k.box((0, 0, .715), (1.06, .52, .03), WHITE, .004)
+    k.box((0, 0, .35), (1.0, .46, .70), Mat("plastic", "#d9c9b0" if k.n == 1 else "#7a2f2a", .5, wear=.03, dirt=.05), .004, (2, 1, 2)), k.box((0, 0, .715), (1.06, .52, .03), WHITE, .004)
     if k.n == 1:
         for x in (-.27, .27):
             for q, (r, z) in enumerate(((.19, .75), (.145, .92), (.10, 1.09))):
@@ -795,7 +800,7 @@ def donut_trays(k):
 @kind("magazine_rack", 4, WIN | {"sidewalk_shop": 1}, "shelf", scale=(1, 1), budget=5500, coarse=520)
 def magazine_rack(k):
     """papers and magazines: invented titles, plain covers"""
-    m = k.each([Mat("paint", "#26282b", .45, .2, wear=.2), OAK, CHROME, Mat("paint", "#8a1f1c", .45, wear=.2)])
+    m = k.each([Mat("plastic", "#26282b", .45, .2, wear=.03, dirt=.05), OAK, CHROME, Mat("plastic", "#8a1f1c", .45, wear=.03, dirt=.05)])
     T = ["TIDE", "NORTH", "FOG", "GRAIN", "RADIO", "HULL", "PATIO", "VOLT", "MOTH", "OUTER", "SALT", "KNIT"]
     W, rows = 1.0, k.each([5, 4, 5, 4])
     for s in (-1, 1):
@@ -819,7 +824,7 @@ def gown(k):
     c = k.each(["#f1ece2", "#ece5d8", "#a5242c", "#22304f"])
     q = Mat("canvas", c, .55 if k.n != 1 else .4, wear=0, dirt=.02, scale=.4, cut=False)
     z0 = .84
-    torso(k, Mat("canvas", "#d9cfba", .8, wear=0, cut=False), z0)
+    torso(k, Mat("canvas", "#d9cfba", .8, wear=0, cut=False), z0, slim=.86)
     k.lathe(fillet([(.052, z0 + .70), (.055, z0 + .715), (.012, z0 + .73), (.016, z0 + .75), (0, z0 + .765)], .003), OAK, 16)
     Z, W, D, Y = figure(1.0)
     n = 40
@@ -830,6 +835,8 @@ def gown(k):
         t = np.clip((z0 + .24 - z) / (z0 + .22), 0, 1)
         g = t ** (1.15 if k.n != 1 else 2.2)
         w, d = .137 + (wide - .137) * g, .092 + (wide * .92 - .092) * g
+        if z > z0:      # round the hips
+            w, d = max(w, np.interp(z - z0, Z, W) + .010), max(d, np.interp(z - z0, Z, D) + .012)
         fold = 1 + .085 * g * np.sin(f * a + 1.7 * np.sin(2 * a + k.n)) + .03 * g * np.sin(2.3 * f * a)
         rings.append(np.column_stack([w * np.cos(a) * fold, d * np.sin(a) * fold + back * g ** 3 * np.clip(np.sin(a), 0, 1) * 2, np.full(n, z)]))
     k.loft(rings, q, caps=(False, False), sharp=90)
@@ -846,7 +853,7 @@ def gown(k):
 @kind("sock_rack", 3, WIN, "window", scale=(1, 1), budget=6500, coarse=500)
 def sock_rack(k):
     """socks in pairs on a wall of pegs: striped and plain"""
-    k.box((0, .10, .80), (1.05, .02, 1.60), k.each([PALE, Mat("paint", "#e9e4d8", .5, wear=.05), OAK]), .003, (3, 1, 4)), k.box((0, .02, .02), (1.05, .34, .04), OAK, .004, grain=0)
+    k.box((0, .10, .80), (1.05, .02, 1.60), k.each([PALE, Mat("plastic", "#e9e4d8", .5, wear=.03, dirt=.05), OAK]), .003, (3, 1, 4)), k.box((0, .02, .02), (1.05, .34, .04), OAK, .004, grain=0)
     P = [(-.030, 0), (.030, 0), (.030, -.165), (.040, -.195), (.092, -.215), (.098, -.245), (.080, -.262), (.0, -.262), (-.026, -.235), (-.030, -.19)]
     for r in range(4):
         for i in range(6):

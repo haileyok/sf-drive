@@ -13,6 +13,7 @@ import shapely
 import items_courts
 import items_ground
 import items_over
+import items_poi
 import items_wheels
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
@@ -186,10 +187,10 @@ def renovations(P, runs, fronts):
         w = r["L"]
         T.put("debris_box" if rnd("db", *k) < .7 else "dumpster", -w / 2 + 2.6, -.12, 0, jitter=.02)
         at = -w / 2 + 5.3
-        for i, (what, s) in enumerate((("portable_toilet", 1.5), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
+        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
             if at + s > w / 2 - .3:
                 break
-            T.put(what, at + s / 2, -.3, np.pi if what == "portable_toilet" else 0)
+            T.put(what, at + s / 2, -.3, np.pi if what in ("portable_toilet", "hand_wash") else 0)
             at += s
         for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
             cone = rnd("tc", *k) < .6
@@ -252,7 +253,7 @@ def sites(P, near, houses, walk):
         A = room.area
         if t["landuse"] == "construction":
             items_over.frames(P, room, key)
-        want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
+        want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "hand_wash", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
                 "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
                 "scissor_lift", "boom_lift", "forklift", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
         if t["landuse"] == "brownfield":
@@ -672,6 +673,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)
     done["quays"] = quays(P, near)
+    done["addresses"] = items_poi.run(P, fronts, near)
     done["over"] = items_over.garlands(P, near, fronts, trees)
     done["water"] = items_over.water(P, near)
     done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))

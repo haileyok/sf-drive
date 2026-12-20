@@ -103,7 +103,7 @@ sheets when new ones are added; `build.py` rebuilds the kinds whose labels have 
 `labels_plants.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
 its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
-left and right (put letters outside of it).
+left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
 `k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
 recipe is over its budget the heaviest other parts give way first. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
 
@@ -134,6 +134,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
 - `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
   (look = 10 x make + figure, 14 makes; one make for a house). Doors without an address keep the old kind.
+- `pipeline/items_poi.py`, called by items_sites.py: what belongs to one kind of address, at the city's own data (OSM): marquees and tall signs of cinemas and theatres (`marquee` and `theatre_blade` with the same
+  look number bear the same name), canopies of hotels and of old apartment houses at their real door, luggage trolleys, notice boards of churches, pay phones, stands to repair bicycles, flags at car washes, garages and
+  new apartment houses, scooters in rows, bicycles at the racks (`bike_rack` of the props) and at posts, grates round trees, what lies at bus stops, paper on wooden poles, and before homes chalk drawings, lemonade and yard
+  sales. `P.bare` are pieces of wall that these cover: fixtures there are left out (`covered()` in items_place.py).
+- `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
