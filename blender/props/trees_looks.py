@@ -29,6 +29,8 @@ def shared(kind, sp):
     M = {f"leaves_{kind}": dict(files=sheet["files"], cutoff=sheet["cutoff"], twoSided=True, trans=sp.get("trans", dict(k=.42, tint=(1.0, 1.0, .5)))),
          f"bark_{kind}": dict(files=S.bark(f"bark_{kind}", sp["bark"])),
          "tree_bits": dict(files=S.bits(), cutoff=.42)}
+    if any(l.get("stakes") for l in sp["looks"]):
+        M["tree_stake"] = dict(files=S.stake())
     return sheet, M
 
 
@@ -113,6 +115,11 @@ def bounds(prims):
     return dict(size=r(mx[0] - mn[0], mx[2] - mn[2], mx[1] - mn[1]), min=r(-mx[0], mn[2], -mx[1]), max=r(-mn[0], mx[2], -mn[1]))
 
 
+def shape(prims):
+    b = bounds(prims)["size"]
+    return b[1] / max(b[0], b[2])
+
+
 def publish(kind, entries, looks, M):
     """entries, `looks` and `materials` in one step, under the lock of kit.manifest()"""
     f = kit.OUT_PROPS / "manifest.json"
@@ -137,7 +144,7 @@ def build(kind):
     tile = (sp["bark"]["wide"], sp["bark"]["high"])
     some = kit.flag("looks")
     ids = [int(x) for x in str(some).split(",")] if some else list(range(len(sp["looks"])))
-    slot = {"bark": f"bark_{kind}", "leaves": f"leaves_{kind}", "bits": "tree_bits"}
+    slot = {"bark": f"bark_{kind}", "leaves": f"leaves_{kind}", "bits": "tree_bits", "stake": "tree_stake"}
     base = {k: v for k, v in sp.items() if k not in ("sheet", "bark", "looks")}
     looks = []
     for n in ids:
@@ -163,10 +170,14 @@ def build(kind):
         lods = [dict(node=f"{key}.l0", tris=K.tri_count(l0), slots=sorted(l0), to=45), dict(node=f"{key}.l1", tris=K.tri_count(l1), slots=sorted(l1), to=225)]
         far.append((f"{key}.l1", l1))
         if imp:
-            l2 = {f"impostor_{kind}": T.impostor_mesh(imp[i % 8])}
+            j = i if i < 8 else min(range(8), key=lambda q: abs(math.log(shape(looks[q][2]) / shape(l0))))     # the most similar of the eight rows
+            c = dict(imp[j])
+            f = bounds(l0)["max"][1] / bounds(looks[j][2])["max"][1]                                           # at this tree's height
+            c.update(hw=c["hw"] * f, z1=c["z1"] * f, z0=c["z0"] * f)
+            l2 = {f"impostor_{kind}": T.impostor_mesh(c)}
             far.append((f"{key}.l2", l2))
             lods.append(dict(node=f"{key}.l2", tris=K.tri_count(l2), slots=sorted(l2), to=2000))
-        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], about=lk.get("about", ""))
+        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], ref=sp["H"], about=lk.get("about", ""))
         import gzip
         kit.log(f"{near}: {size / 1e6:.2f} MB, gzipped {len(gzip.compress((out / near).read_bytes(), 6)) / 1e6:.2f} MB")
     if imp:
@@ -180,7 +191,7 @@ def build(kind):
         e = {}
         for m, k, q in (("c", "color", 88), ("n", "normal", 84), ("orm", "orm", 80)):
             if m in d["files"]:
-                b = T.webp(d["files"][m], q, (1024, 1024 if s.startswith("leaves") else 2048) if m == "orm" and s != "tree_bits" else None)
+                b = T.webp(d["files"][m], q, (1024, 1024 if s.startswith("leaves") else 2048) if m == "orm" and s not in ("tree_bits", "tree_stake") else None)
                 (out / "tex" / f"{s}_{m}.webp").write_bytes(b)
                 e[k] = f"tex/{s}_{m}.webp"
                 tot += len(b)
@@ -224,6 +235,15 @@ def pictures(kind, obs, mats):
     tmp, lab = [], []
     (kit.WORK / "tmp").mkdir(exist_ok=True)
     px = 900
+    if want == "row":                                                # all looks at one scale, to compare outlines
+        top = max(o.dimensions.z for o, _ in obs)
+        for o, l in obs:
+            o.hide_render = False
+            tmp.append(kit.shoot(kit.WORK / "tmp" / f"{kind}_{len(tmp)}.png", (0, 0, top * .47), 25, 3, top * 1.65, 40, (640, 640), 48))
+            lab.append(f"{o.name.split('.')[1]} {l['H']:.1f} m  {l.get('about', '')}")
+            o.hide_render = True
+        kit.montage(tmp, kit.SHEETS / f"{kind}_row.png", 4, lab)
+        return
     for o, l in obs:
         o.hide_render = False
         H = o.dimensions.z

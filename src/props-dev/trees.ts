@@ -139,12 +139,12 @@ vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
 }
 #endif`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+#ifdef SS_TRANSLUCENCY
+finalDiffuse += diffuseTransmissionBase * (surfaceAlbedo - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse; // sun through the leaf takes the leaf's colour (Babylon adds it plain)
+#endif
 #ifndef TREE_IMPOSTOR
 {
   float open = vCrownOpen;
-  #ifdef SS_TRANSLUCENCY
-  finalDiffuse += diffuseTransmissionBase * (surfaceAlbedo - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse; // sun through the leaf takes the leaf's colour (Babylon adds it plain)
-  #endif
   finalDiffuse *= mix(0.5, 1.0, open);
   #ifdef REFLECTION
   finalIrradiance *= open;
@@ -158,7 +158,14 @@ vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
   #endif
 }
 #else
-finalDiffuse *= 0.75;                                         // the shade that near trees throw on themselves
+finalDiffuse *= 0.36;                                         // the shade that near trees throw on themselves (measured against LOD1)
+#ifdef REFLECTION
+finalIrradiance *= 0.8;
+finalRadianceScaled *= 0.3;
+#endif
+#ifdef SPECULARTERM
+finalSpecularScaled *= 0.2;
+#endif
 #endif`,
     };
     return null;

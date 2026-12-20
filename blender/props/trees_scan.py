@@ -22,6 +22,7 @@ import trees_leaves as L
 
 unit = L.unit
 PH = kit.SCRATCH / "raw/ph"
+ACG = kit.SCRATCH / "raw/acg_leaf/x"
 DIR = L.DIR
 
 
@@ -53,13 +54,170 @@ LEAVES = {
     "island": dict(scan="island_tree_01", prefix="island_tree_01_leaves_", boxes=[(337, 41, 354, 762), (33, 42, 265, 780), (1421, 43, 250, 805), (739, 68, 250, 672), (1059, 101, 271, 643),
                                                                                   (444, 1188, 283, 860), (865, 1238, 285, 810), (35, 1289, 338, 759)]),
 }
+# leaf sets of ambientCG (CC0): the leaves are found in the opacity map and turned tip up
+for k, v in dict(maple="LeafSet010", hornbeam="LeafSet014", oblong="LeafSet022", sickle="LeafSet013", beech="LeafSet024", serrate="LeafSet001").items():
+    LEAVES[k] = dict(acg=v)
+LEAVES["spray"] = dict(acg="LeafSet019", spray=True)               # flat sprays of a cypress, tips to the left in the picture
+for k in ("ginkgo", "brush", "comb"):
+    LEAVES[k] = dict(drawn=k)                                       # no free scan of these: drawn below
+TURN = {("LeafSet010", 1): 101, ("LeafSet014", 5): 180}              # degrees clockwise, where the stalk misleads leafset()
 TWIGS = dict(scan="searsia_burchellii", prefix="searsia_burchellii_", boxes=[(45, 774, 437, 1017), (569, 1070, 373, 946), (1040, 570, 160, 420)])
 
 
+def leafset(name):
+    """[{rgb, a, n, r}] of an ambientCG leaf set, tip up, without the stalks (the generator draws its own)"""
+    from scipy.ndimage import binary_opening, find_objects, label, rotate
+    if name in _maps:
+        return _maps[name]
+    d = ACG / name
+    f = lambda m: next(iter(d.glob(f"{name}_2K-JPG_{m}.jpg")))
+    rgb, a, nr, r = _read(f("Color"), True), _read(f("Opacity"))[..., 0], _read(f("NormalGL")), _read(f("Roughness"))[..., 0]
+    lb, _ = label(a > .5)
+    out = []
+    for i, sl in enumerate(find_objects(lb)):
+        if (lb[sl] == i + 1).sum() < 8000:
+            continue
+        pad = 12
+        q = tuple(slice(max(0, b.start - pad), b.stop + pad) for b in sl)
+        own = lb[q] == i + 1
+        blade = binary_opening(own, iterations=11)
+        k, m = label(blade)
+        if m > 1:
+            blade = k == 1 + np.bincount(k.ravel())[1:].argmax()
+        ys, xs = np.nonzero(blade)
+        c = np.array([xs.mean(), ys.mean()])
+        st = own & ~binary_opening(own, iterations=11)
+        k, m = label(st)
+        e, v = np.linalg.eigh(np.cov(np.stack([xs, ys])))
+        ax, long = v[:, 1], e[1] > 1.5 * e[0]
+        best, foot = 0, None
+        for j in range(1, m + 1):                                  # the stalk is the thin piece that reaches farthest out
+            y, x = np.nonzero(k == j)
+            if len(x) > 60:
+                reach = np.hypot(x - c[0], y - c[1]).max() * len(x) ** .25
+                if reach > best:
+                    best, foot = reach, np.array([x.mean(), y.mean()]) - c
+        if foot is not None and not long:
+            ax = -foot / np.linalg.norm(foot)
+        elif foot is not None and abs(foot @ ax) / np.linalg.norm(foot) > .75:
+            ax = ax * (-1 if foot @ ax > 0 else 1)
+        else:                                                       # no stalk in the picture: the leaf is broader near its base
+            t = (np.stack([xs, ys], 1) - c) @ ax
+            ax = ax * (1 if (t ** 3).mean() > 0 else -1)
+        t = math.degrees(math.atan2(ax[0], -ax[1])) - TURN.get((name, len(out)), 0)      # clockwise from straight up
+        al = a[q] * binary_opening(blade, iterations=2)
+        turn = lambda x, fill: rotate(x, t, order=1, reshape=True, mode="constant", cval=fill)
+        o = {"a": np.clip(turn(al, 0), 0, 1), "r": turn(r[q], .5), "rgb": np.dstack([turn(rgb[q][..., j], 0) for j in range(3)]), "n": np.dstack([turn(nr[q][..., j], .5 + .5 * (j == 2)) for j in range(3)])}
+        w, u = math.cos(math.radians(t)), math.sin(math.radians(t))
+        x, y = o["n"][..., 0] * 2 - 1, o["n"][..., 1] * 2 - 1
+        o["n"][..., 0], o["n"][..., 1] = (x * w - y * u) * .5 + .5, (x * u + y * w) * .5 + .5
+        ys, xs = np.nonzero(o["a"] > .5)
+        out.append({k: v[ys.min():ys.max() + 1, xs.min():xs.max() + 1].copy() for k, v in o.items()})
+    _maps[name] = out
+    return out
+
+
+def parts(src):
+    return drawn(src["drawn"]) if "drawn" in src else sprays(src["acg"]) if src.get("spray") else leafset(src["acg"]) if "acg" in src else src["boxes"]
+
+
+def sprays(name):
+    """whole sprays of a conifer scan with all their gaps, tip up"""
+    from scipy.ndimage import binary_dilation, find_objects, label
+    if name in _maps:
+        return _maps[name]
+    f = lambda m: next(iter((ACG / name).glob(f"{name}_2K-JPG_{m}.jpg")))
+    rgb, a, nr, r = _read(f("Color"), True), _read(f("Opacity"))[..., 0], _read(f("NormalGL")), _read(f("Roughness"))[..., 0]
+    lb, _ = label(binary_dilation(a > .4, iterations=6))
+    out = []
+    for i, sl in enumerate(find_objects(lb)):
+        if (lb[sl] == i + 1).sum() < 40000:
+            continue
+        al = a[sl] * (lb[sl] == i + 1)
+        o = {k: np.rot90(v, -1).copy() for k, v in dict(rgb=rgb[sl], a=al, n=nr[sl], r=r[sl]).items()}
+        n = o["n"].copy()
+        o["n"][..., 0], o["n"][..., 1] = n[..., 1], 1 - n[..., 0]
+        out.append(o)
+    _maps[name] = out
+    return out
+
+
+def drawn(kind):
+    """leaves without a free scan: ginkgo fans, needle brushes of a pine, combs of flat needles (redwood, yew). Colour is only light and dark; the species gives the hue"""
+    import PIL.Image as PI
+    import PIL.ImageDraw as PD
+    from scipy.ndimage import gaussian_filter
+    if kind in _maps:
+        return _maps[kind]
+    rng = np.random.default_rng(77)
+    out = []
+    if kind == "ginkgo":
+        for i in range(5):
+            W, H = 900, 720
+            y, x = np.mgrid[0:H, 0:W]
+            dx, dy = (x - W / 2) / 420, (H - 30 - y) / 640             # 0,0 = where the stalk joins
+            r, t = np.hypot(dx * .92, dy), np.arctan2(dx, np.maximum(dy, 1e-3))
+            half = rng.uniform(1.0, 1.25)
+            S1 = lambda q, n: sum(rng.normal(0, 1) / (k + 1) * np.sin(q * (3 + 4 * k) + rng.uniform(0, 6.3)) for k in range(n))
+            rim = .90 + .035 * S1(t, 5) - .06 * np.abs(t / half) ** 3
+            notch = rng.uniform(.15, .55) * np.exp(-(np.abs(t - rng.normal(0, .06)) / rng.uniform(.035, .09)) ** 1.2)
+            side = half * (.35 + .65 * np.clip(r / .5, 0, 1) ** .55)
+            a = np.clip((rim - notch - r) * 90, 0, 1) * np.clip((side - np.abs(t)) * 60 * np.maximum(r, .05), 0, 1) * (dy > 0)
+            ve = .5 + .5 * np.sin(t * 95 + .5 * np.sin(t * 13))
+            g = .30 * (1 + .16 * ve * np.clip(r * 2, 0, 1)) * (1 + .10 * gaussian_filter(rng.normal(0, 1, (H, W)), 22) * 40)
+            hgt = ve * 1.6 + 5 * np.sin(t * 6 + i) * r
+            out.append((a, np.clip(g, .1, .6), hgt))
+    else:
+        for i in range(6):
+            W, H, q = (640, 900, 2) if kind == "brush" else (420, 1000, 2)
+            im, dp = PI.new("L", (W * q, H * q), 0), PI.new("L", (W * q, H * q), 0)
+            d, e = PD.Draw(im), PD.Draw(dp)
+            px = H / (.20 if kind == "brush" else .16)                  # pixels per metre of the real thing
+            items = []
+            if kind == "brush":                                         # needles 9 to 14 cm, in threes, along the last 7 cm of the shoot
+                for _ in range(210):
+                    s_ = rng.random() ** .8
+                    y0 = H - 12 - s_ * .075 * px
+                    a = rng.normal(0, .55 - .25 * s_)
+                    items.append((W / 2 + rng.normal(0, 3), y0, a, rng.uniform(.085, .135) * px * (.75 + .25 * math.cos(a)), rng.normal(0, .25), rng.uniform(.0011, .0016) * px))
+            else:                                                       # needles 1.2 to 2 cm in two rows
+                n = 62
+                for k in range(n):
+                    for sd in (-1, 1):
+                        t = k / n
+                        items.append((W / 2, H - 14 - t * .135 * px, sd * (1.12 - .45 * t + rng.normal(0, .06)), rng.uniform(.013, .019) * px * math.sin(math.pi * (.16 + .80 * t)) ** .5, -sd * .18, .0018 * px))
+            wood = [(W / 2 + 5 * math.sin(t * 5 + i), H - 4 - t * (.09 if kind == "brush" else .145) * px) for t in np.linspace(0, 1, 12)]
+            d.line([(x * q, y * q) for x, y in wood], fill=90, width=int((.0035 if kind == "brush" else .0016) * px * q))
+            e.line([(x * q, y * q) for x, y in wood], fill=120, width=int((.0035 if kind == "brush" else .0016) * px * q))
+            for j, (x, y, a, ln, c, w) in enumerate(items):
+                P = []
+                for t in np.linspace(0, 1, 7):
+                    P.append((x * q, y * q))
+                    x, y = x + math.sin(a) * ln / 6, y - math.cos(a) * ln / 6
+                    a += c / 6
+                lum = int(rng.uniform(100, 215) * (.62 + .38 * j / len(items)))
+                d.line(P, fill=lum, width=max(2, int(w * q)), joint="curve")
+                e.line(P, fill=int(60 + 190 * j / len(items)), width=max(2, int(w * q)))
+            g, h_ = (np.asarray(v.resize((W, H), PI.LANCZOS)).astype(float) / 255 for v in (im, dp))
+            cov = np.asarray(im.point(lambda v: 255 if v else 0).resize((W, H), PI.LANCZOS)).astype(float) / 255
+            out.append((cov, g / np.maximum(cov, .15) * .45, h_ * 14))
+    res = []
+    for a, g, h in out:
+        gy, gx = np.gradient(gaussian_filter(h, .8))
+        n = unit(np.dstack([-gx, gy, np.ones(a.shape)])) * .5 + .5
+        ys, xs = np.nonzero(a > .4)
+        sl = np.s_[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        res.append(dict(rgb=np.repeat(g[sl][..., None], 3, 2), a=a[sl], n=n[sl], r=np.full(a.shape, .5)[sl]))
+    _maps[kind] = res
+    return res
+
+
 def cut(src, i, size=None):
-    """one part of a scan as arrays: rgb (linear), a, n, r"""
+    """one part of a scan as arrays: rgb (linear), a, n, r; and its width over its height"""
     import PIL.Image as PI
     from scipy.ndimage import binary_opening, label
+    if "scan" not in src:
+        return _finish(dict(parts(src)[i]), size)
     key = src["scan"] + src["prefix"]
     if key not in _maps:
         _maps[key] = {"rgb": _read(_file(src["scan"], src["prefix"], "diff"), True), "a": _read(_file(src["scan"], src["prefix"], "alpha"))[..., 0],
@@ -74,6 +232,12 @@ def cut(src, i, size=None):
             big = lb == 1 + np.bincount(lb.ravel())[1:].argmax()
             from scipy.ndimage import binary_dilation
             out["a"] = out["a"] * binary_dilation(big, iterations=4)
+    return _finish(out, size)
+
+
+def _finish(out, size):
+    import PIL.Image as PI
+    asp = out["a"].shape[1] / out["a"].shape[0]
     out["rgb"] = L.dilate(out["rgb"], out["a"], .6, 400)
     out["n"] = L.dilate(out["n"], out["a"], .6, 400)
     if size:
@@ -82,6 +246,7 @@ def cut(src, i, size=None):
             ch = [v] if v.ndim == 2 else [v[..., j] for j in range(3)]
             ch = [np.asarray(PI.fromarray(c.astype(np.float32)).resize(size, PI.LANCZOS)) for c in ch]
             out[k] = np.clip(ch[0] if v.ndim == 2 else np.dstack(ch), 0, 1)
+    out["asp"] = asp
     return out
 
 
@@ -92,16 +257,17 @@ def leaf_atlas(name, sp):
     """the leaves of one species side by side, recoloured: row 0 the upper sides, row 1 the lower sides. Keeps the scan's veins, blotches and bites."""
     from scipy.ndimage import minimum_filter
     src = LEAVES[sp["source"]]
-    pick = sp.get("pick", list(range(len(src["boxes"]))))
+    pick = sp.get("pick", list(range(len(parts(src)))))
     w, h = 256, 768
     n = len(pick)
     A = {"rgb": np.zeros((2 * h, n * w, 3)), "a": np.zeros((2 * h, n * w)), "n": np.zeros((2 * h, n * w, 3)) + [.5, .5, 1], "r": np.zeros((2 * h, n * w)) + .5}
     asp = []
     for j, i in enumerate(pick):
         c = cut(src, i, (w - 12, h - 12))
-        c["a"] = minimum_filter(c["a"], 5)                             # the cut-outs have a pale rim
+        if not (src.get("spray") or "drawn" in src):
+            c["a"] = minimum_filter(c["a"], 5)                         # the cut-outs have a pale rim
         c["rgb"] = L.dilate(c["rgb"], c["a"], .9, 400)
-        asp.append(src["boxes"][i][2] / src["boxes"][i][3])
+        asp.append(c["asp"])
         ok = c["a"] > .5
         g = c["rgb"] @ [.2126, .7152, .0722]
         gm = float(np.median(g[ok]))
@@ -190,14 +356,20 @@ class Shoot(L.Twig):
             self.blade(q, d, up, s, yg, float(od), curl=rng.uniform(.25, .95) * sp.get("curl", .5) * 1.6 * (1 - .5 * t))
         self.stem([np.asarray(p) - a * ln * .5, np.asarray(p) - a * ln * .2, p], [.0021, .0019, .0014], .75 * young)
 
-    def berries(self, p, axis, n, r):
-        """small round seed capsules (material 2)"""
+    def berries(self, p, axis, n, r, at=None):
+        """small round seed capsules (material 2); `at`: exactly there"""
         rng = self.rng
         a = unit(axis)
         for _ in range(n):
             d = unit(a + rng.normal(0, .75, 3))
-            c = np.asarray(p) + d * r * rng.uniform(2.0, 3.6)
+            c = np.asarray(p) + d * r * rng.uniform(2.0, 3.6) if at is None else np.asarray(at, float)
             rr = r * rng.uniform(.8, 1.15)
+            if self.sp.get("tuft"):                                 # a flower that is all stamens
+                e = unit(rng.normal(size=(self.sp["tuft"], 3)) + [0, .5, .8])
+                q = np.cross(e, unit(rng.normal(size=e.shape))) * .0009
+                V = np.stack([c - q, c + q, c + e * rr * rng.uniform(.75, 1.1, (len(e), 1))], 1).reshape(-1, 3)
+                self.add(V, [(i * 3, i * 3 + 1, i * 3 + 2) for i in range(len(e))], np.zeros((len(V), 2)), (rng.normal(), 0, 0), 2)
+                continue
             m, k = 10, 7
             th, fi = np.meshgrid(np.arange(m) / m * 6.283, np.linspace(0, np.pi, k))
             V = c + rr * np.stack([np.sin(fi) * np.cos(th), np.sin(fi) * np.sin(th), np.cos(fi) * 1.08], -1)
@@ -215,30 +387,44 @@ def top_cell(tw, c, sp, rng):
         tw.berries((0, 0, .004), (0, 0, 1), c["fruit"], .0062)
 
 
-def fan_cell(tw, c, sp, rng):
-    """a third of a whorl: the end of a shoot with leaves on one side of it. Three of them in different planes make a whorl with depth.
-    The leaves sit along `crowd` metres of stem on stalks: from one single point they would read as one lobed leaf"""
-    n = c.get("n") or int(rng.integers(*sp.get("fan", (4, 7))))
+def sprig(tw, c, sp, rng, p, d0, n, lg, size=1.0, buds=True):
+    """a shoot of `lg` metres with leaves on stalks in turn left and right; the tip leaves are smaller. Returns its points"""
     yg, od = c.get("young", 0), c.get("old", 0)
-    lg = sp.get("crowd", .055)
-    P, T = tw.shoot((0, -.004, 0), (rng.normal(0, .12), 1, 0), lg, bend=.3, seg=4, r0=.0024, r1=.0014, wig=.1)
+    P, T = tw.shoot(p, d0, lg, bend=.3, seg=4, r0=.0024, r1=.0014, wig=.1)
     sd = rng.choice([-1, 1])
     for i in range(n):
         t = i / max(n - 1, 1)                                       # 0 = the lowest leaf, wide open; 1 = the tip
         sd = -sd
-        a = math.radians(sd * (np.interp(t, [0, .8, 1], [80, 34, 6]) + rng.normal(0, 11)))
-        q = P[min(int(t * (len(P) - 1) + .5), len(P) - 1)]
-        st = sp["len"] * sp.get("stalk", .13) * rng.uniform(.6, 1.3)
-        d = np.array([math.sin(a), math.cos(a), rng.normal(.05, .26)])
-        d /= np.linalg.norm(d)
-        ln = sp["len"] * rng.uniform(.70, 1.12) * (1 - .22 * t)
+        k = min(int(t * (len(P) - 1) + .5), len(P) - 1)
+        a = math.radians(np.interp(t, [0, .8, 1], sp.get("open", (80, 34, 6))) + rng.normal(0, 11))
+        q, f = P[k], unit(T[k])
+        st = sp["len"] * sp.get("stalk", .13) * rng.uniform(.6, 1.3) * size
+        d = unit(f * math.cos(a) + L.side_of(f, sd) * math.sin(a) + np.array([0, 0, rng.normal(.05, .26)]))
+        ln = sp["len"] * rng.uniform(.70, 1.12) * (1 - .22 * t) * size
         up = (rng.normal(0, .46), rng.normal(0, .22), 1)
-        tw.stem([q, q + d * st * .6, q + d * st * 1.15], [.0011, .0009, .0008], .4)
-        tw.blade(q + d * st * .7 + [0, 0, .004 * rng.normal()], d, up, ln, float(np.clip(yg + rng.normal(0, .15) * (yg > 0), 0, 1)), float(od * rng.random() ** 1.3), curl=rng.uniform(.1, 1.1) * sp.get("curl", .5) * 1.5)
-    for i in range(int(rng.integers(1, 4))):                          # the bud's small leaves
-        t = math.radians(rng.uniform(-38, 38))
-        tw.blade(P[-1], (math.sin(t), math.cos(t), .35), (0, 0, 1), sp["len"] * rng.uniform(.30, .5), min(1, yg + .35), 0)
-    if c.get("fruit"):
+        droop = np.array([0, 0, -sp.get("droop", 0) * st])
+        tw.stem([q, q + d * st * .6 + droop * .3, q + d * st * 1.15 + droop], [.0011, .0009, .0008], .4)
+        tw.blade(q + d * st * .9 + droop + [0, 0, .004 * rng.normal()], unit(d + droop / max(st, 1e-4) * .5), up, ln, float(np.clip(yg + rng.normal(0, .15) * (yg > 0), 0, 1)), float(od * rng.random() ** 1.3), curl=rng.uniform(.1, 1.1) * sp.get("curl", .5) * 1.5)
+    if buds:
+        for i in range(int(rng.integers(1, 4))):                      # the bud's small leaves
+            t = math.radians(rng.uniform(-38, 38))
+            f = unit(T[-1])
+            tw.blade(P[-1], unit(f * math.cos(t) + L.side_of(f, 1) * math.sin(t) + np.array([0, 0, .35])), (0, 0, 1), sp["len"] * rng.uniform(.30, .5) * size, min(1, yg + .35), 0)
+    return P
+
+
+def fan_cell(tw, c, sp, rng):
+    """a third of a whorl: the end of a shoot with leaves on one side of it. Three of them in different planes make a whorl with depth.
+    The leaves sit along `crowd` metres of stem on stalks: from one single point they would read as one lobed leaf"""
+    n = c.get("n") or int(rng.integers(*sp.get("fan", (4, 7))))
+    P = sprig(tw, c, sp, rng, (0, -.004, 0), (rng.normal(0, .12), 1, 0), n, sp.get("crowd", .055))
+    if c.get("fruit") and sp.get("ball"):                             # seed balls on long threads
+        for k in range(int(rng.integers(1, 3))):
+            d = unit(np.array([rng.normal(0, .8), .7, .3]))
+            q = P[-2] + d * rng.uniform(.05, .09)
+            tw.stem([P[-2], (P[-2] + q) / 2 + [.004, 0, .004], q], [.0012, .0009, .0009], .2)
+            tw.berries(q, (0, 0, 1), 1, sp["ball"], at=q)
+    elif c.get("fruit"):
         tw.berries(P[len(P) // 2] + [0, 0, .006], (0, .3, 1), c["fruit"], .0062)
 
 
@@ -246,6 +432,9 @@ def side_cell(tw, c, sp, rng):
     ln = sp["twig"] * rng.uniform(.9, 1.05)
     lf = sp["len"]
     P, T = tw.shoot((0, 0, 0), (rng.normal(0, .06), 1, .05), ln, bend=.45, seg=9, r0=.0036, r1=.0018, wig=.16)
+    if sp.get("alternate"):
+        alternate_side(tw, c, sp, rng, P, T, ln)
+        return
     tw.whorl(P[-1], unit(T[-1] + [0, 0, .35]), sp, c.get("young", 0), 0, n=c.get("n"))
     m = int(rng.integers(*sp.get("shoots", (4, 6))))
     sd = rng.choice([-1, 1])
@@ -263,10 +452,33 @@ def side_cell(tw, c, sp, rng):
         tw.blade(p, dd, (0, rng.normal(0, .2), 1), lf * rng.uniform(.6, .95), 0, c.get("old", 0) * rng.random())
 
 
+def alternate_side(tw, c, sp, rng, P, T, ln):
+    """side shoots left and right in turn, each with its own leaves, and leaves along the main one"""
+    cr = sp.get("crowd", .055)
+    k = sp.get("fan", (4, 7))
+    sprig(tw, c, sp, rng, P[-1], T[-1], int(rng.integers(*k)), cr)
+    m = int(rng.integers(*sp.get("shoots", (4, 6))))
+    sd = rng.choice([-1, 1])
+    for i in range(m):
+        t = np.interp(i / max(m - 1, 1), [0, 1], [.16, .80]) + rng.normal(0, .03)
+        p, d = L.at(P, T, t)
+        a = math.radians(rng.uniform(34, 60))
+        sd = -sd
+        dd = unit(d * math.cos(a) + L.side_of(d, sd) * math.sin(a) + np.array([0, 0, rng.normal(.1, .3)]))
+        q, tq = tw.shoot(p, dd, ln * rng.uniform(.12, .26) * (1.15 - .5 * t), bend=.3, seg=4, r0=.0024, r1=.0016, wig=.15)
+        sprig(tw, dict(c, young=c.get("young", 0) * rng.uniform(.4, 1)), sp, rng, q[-1], tq[-1], int(rng.integers(*k)), cr * rng.uniform(.7, 1), size=rng.uniform(.8, 1))
+    for i in range(sp.get("loose", 4)):
+        p, d = L.at(P, T, rng.uniform(.15, .9))
+        dd = unit(d * .5 + L.side_of(d, rng.choice([-1, 1])) + np.array([0, 0, rng.normal(.2, .3)]))
+        st = sp["len"] * sp.get("stalk", .13)
+        tw.stem([p, p + dd * st], [.0011, .0009], .4)
+        tw.blade(p + dd * st, dd, (0, rng.normal(0, .2), 1), sp["len"] * rng.uniform(.6, .95), 0, c.get("old", 0) * rng.random())
+
+
 def mass_cell(tw, c, sp, rng):
     """a clump about 0.9 m across, seen from the side: whorls over a cushion, a few forked branches inside"""
     R = sp.get("mass", .45)
-    n = c.get("whorls", 60)
+    n = c.get("whorls", sp.get("clump", 60))
     ends = []
     for i in range(6):
         a = (i + rng.random()) / 6 * 2.6 - 1.3
@@ -279,7 +491,11 @@ def mass_cell(tw, c, sp, rng):
         r = math.sqrt(max(1 - z * z, 0))
         d = np.array([r * math.cos(a), z, abs(r * math.sin(a)) if rng.random() < .75 else r * math.sin(a)])
         p = np.array([0, R * .72, 0]) + d * [R, R * .66, R * .6] * rng.uniform(.55, 1.0) * (1 + .15 * math.sin(a * 3 + n))
-        tw.whorl(p, unit(d + [0, .45, .25]), sp, c.get("young", 0) * rng.random() * (1 if d[1] > .1 else .2), .3 * rng.random(), n=int(rng.integers(8, 13)))
+        yg = c.get("young", 0) * rng.random() * (1 if d[1] > .1 else .2)
+        if sp.get("alternate"):
+            sprig(tw, dict(young=yg, old=.3 * rng.random()), sp, rng, p, unit(d + [0, .3, .25]), int(rng.integers(*sp.get("fan", (4, 7)))), sp.get("crowd", .055) * .8, size=.92, buds=False)
+        else:
+            tw.whorl(p, unit(d + [0, .45, .25]), sp, yg, .3 * rng.random(), n=int(rng.integers(8, 13)))
         q = ends[np.linalg.norm(ends - p, axis=1).argmin()]
         tw.stem([q, (q + p) / 2 + rng.normal(0, .012, 3), p - unit(d) * .03], [.0026, .0022, .0018], 0)
 
@@ -389,10 +605,19 @@ def sheet(name, sp, force=False):
     for i, c in enumerate(sp["cells"]):
         rng = np.random.default_rng(sp.get("seed", 1) * 1000 + i)
         x0, y0, cw, ch = c["box"]
+        if c["type"] == "wood":                                     # young bark for twigs thinner than a finger
+            import PIL.Image as PI
+            src = _read(kit.polyhaven_tex("chinese_hackberry_bark", maps=("diff",), res="2k")["diff"], True)[:, 300:900]
+            src = np.dstack([np.asarray(PI.fromarray(src[..., j].astype(np.float32)).resize((cw, ch), PI.LANCZOS)) for j in range(3)])
+            t = L.srgb2lin(L.hexc(sp.get("bark", "#6b5a45")))
+            sl = np.s_[y0:y0 + ch, x0:x0 + cw]
+            rgb[sl], al[sl], om[sl] = np.clip(src / src.mean((0, 1)), .5, 1.6) * t, 1, [1, .85, 0]
+            cells.append({"type": "wood", "tag": "", "uv": [(x0 + 5) / S, 1 - (y0 + ch - 5) / S, (x0 + cw - 5) / S, 1 - (y0 + 5) / S], "x0": 0, "x1": 0, "y0": 0, "y1": 0, "area": 0.0})
+            continue
         if c["type"] == "dead":
             q = cut(TWIGS, c["part"])
             if c.get("upside"):                                         # the thick end has to be at the bottom
-                q = {k: v[::-1, ::-1] for k, v in q.items()}
+                q = {k: v if k == "asp" else v[::-1, ::-1] for k, v in q.items()}
             import PIL.Image as PI
             hh, ww = q["a"].shape
             f = min((cw - 8) / ww, (ch - 6) / hh)
@@ -425,7 +650,7 @@ def sheet(name, sp, force=False):
                 cx, base = 0.0, -ch / ppm / 2
             else:
                 xm, xM, ym, yM = V[:, 0].min(), V[:, 0].max(), V[:, 1].min(), V[:, 1].max()
-                base = max(ym, -.05) - .004 if c["type"] == "side" else max(ym, -.02) - .003 if c["type"] == "fan" else ym - .004
+                base = max(ym, -.05) - .004 if c["type"] == "side" else max(ym, -.5 * sp["len"] if sp.get("alternate") else -.02) - .003 if c["type"] == "fan" else ym - .004
                 cx = (xm + xM) / 2
                 ppm = min((cw - 8) / (xM - xm), (ch - 8) / (yM - base + .004))
             cam.location = (cx, base + ch / ppm / 2, 5)
@@ -534,6 +759,20 @@ def bark(name, sp):
             PI.fromarray((np.dstack([ao, r, 0 * r]) * 255 + .5).astype(np.uint8)).save(DIR / f"{name}_orm.png")
             out["orm"] = str(DIR / f"{name}_orm.png")
     return out
+
+
+def stake(name="tree_stake"):
+    """peeled round wood, grey from sun and rain (left 7/8); black rubber strap (right 1/8). Repeats upwards every 1.4 m"""
+    import PIL.Image as PI
+    f = bark(name, dict(src="moss_wood", real=(1.0, 1.0), wide=.30, high=.9, size=(448, 1024), color="#8d7a60", tint=1.0, sat=.22, contrast=1.25, bump=1.3, bright=1.6))
+    for m, p in f.items():
+        a = np.asarray(PI.open(p).convert("RGB")).copy()
+        if a.shape[1] == 512:
+            continue
+        g = np.random.default_rng(2).normal(0, 1, (1024, 64, 1))
+        s = {"c": np.array([34, 33, 32]) + g * 3, "n": np.array([128, 128, 255]) + g * [4, 4, 0], "orm": np.array([255, 190, 0]) + g * [0, 9, 0]}[m]
+        PI.fromarray(np.concatenate([a, np.clip(s, 0, 255).astype(np.uint8)], 1)).save(p)
+    return f
 
 
 def tile_noise(shape, rng, base=(4, 4), octaves=4):
