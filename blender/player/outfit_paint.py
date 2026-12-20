@@ -83,6 +83,7 @@ def colour(p, g, st):
     if g == "tee":
         w = 1 + .035 * blot + .05 * fine(p, 2.2, 2, seed, (1, 6)) - .10 * np.clip(-fold, 0, 1); c = L_(st["color"], np.float32)[None, None] * w[..., None] if False else np.asarray(st["color"], np.float32)[None, None] * w[..., None]; c = c * (1 - .30 * np.clip(p.dirt, 0, 1))[..., None]; return np.where(p.thread[..., None] > 0, c * (1 - .12 * p.thread[..., None]), c)
     w = st["base"] + .075 * slub + .035 * blot + .016 * weft + .24 * np.clip(fold, 0, 1) + .16 * np.clip(big, 0, 1) - .13 * np.clip(-fold, 0, 1) - .07 * np.clip(-big, 0, 1) + .19 * np.clip(p.wear, 0, 1.6)
+    if getattr(p, 'fold', None) is not None: w += .10 * np.clip(p.fold / 3.2, 0, 1) * (1 + .5 * slub)                 # the crests of small folds rub off first
     if g == "jeans" and "band" not in p.key: w += st.get("fade", .2) * (smooth(.50, .62, z) * smooth(.88, .76, z) * smooth(.02, -.05, y) + .9 * np.exp(-((z - .455) / .055) ** 2) * smooth(.0, -.05, y) + .55 * np.exp(-((z - .80) / .055) ** 2) * smooth(.05, .10, y)) * (1 + .22 * blot)
     if g == "jacket": w += st.get("fade", .12) * (smooth(1.27, 1.37, z) + .8 * np.exp(-((z - 1.07) / .06) ** 2) * smooth(.03, .06, y) * (p.key[1][0] == "S")) * (1 + .22 * blot)
     c = ramp(np.clip(w, 0, 1), st["dye"]) * (1 - .55 * np.clip(p.dirt, 0, 1))[..., None]; th = np.asarray(st["thread"], np.float32) * (1 + .22 * fine(p, 14, 2, seed + 5))[..., None] * (1 - .25 * np.clip(p.wear, 0, 1))[..., None]; a = p.thread[..., None]; return c * (1 - a) + th * a

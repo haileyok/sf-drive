@@ -1,11 +1,12 @@
 """Hair as cards: hair.py <person> -> WORK/<person>_hair.npz: v n t (along the hair) uv, occ (0 deep inside, 1 on top), root (0 at the skin, 1 at the tip), tail (0 on the head, then 0..1 down the tail), tint; f; band: the tie.
-   A layer on the scalp that closes everything, locks over it running to the tie, a tail, loose locks before the ears, short hair along the edge, single hairs that stand off, brows, lashes."""
+   A layer on the scalp that closes everything, locks over it running to the tie, a tail, loose locks before the ears, short hair along the edge, single hairs that stand off, lashes.
+   The finest hairs along the edge and the brows are in the skin's picture (skin.py)."""
 import sys, os
 import numpy as np
 from scipy.spatial import cKDTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from person import PEOPLE, WORK
-from skin import L68, hairline
+from skin import L68, hairline, off_ear, ears_middle
 import texel as T
 
 COLS = 8
@@ -53,6 +54,11 @@ class Mesh:
         return dict(v=v, n=n, t=c(s.t), uv=c(s.uv), occ=c(s.occ), root=c(s.root), tail=c(s.tail), tint=c(s.tint), fade=c(s.fade), f=f, col=c(s.k, np.int32))
 
 
+def tie_axes(P):
+    """middle of the skull, way to the tie, and the two directions across it"""
+    tie = unit(np.array([0, 1, P["hair"].get("tie", .12)])); up = unit(np.cross([1., 0, 0], tie) * np.sign(np.cross([1., 0, 0], tie)[2])); return np.array([0, -.035, 1.535]), tie, np.array([1., 0, 0]), up
+
+
 def slerp(a, b, t):
     w = np.arccos(np.clip(a @ b, -1, 1)); return (np.sin((1 - t) * w)[:, None] * a + np.sin(t * w)[:, None] * b) / np.sin(w)
 
@@ -64,36 +70,36 @@ def wavy(rg, m, amp, waves):
 def build(name):
     H = PEOPLE[name]["hair"]; rg = np.random.default_rng(H["seed"]); D = np.load(f"{WORK}/{name}_head.npz"); head = D["v"][:11248]; l = D["v"][L68] * 1e3; S = Skull(head, l); M = Mesh()
     tie = unit(np.array([0, 1, H.get("tie", .12)])); P0 = S.at(tie, .009); ears = S.ear; back = unit(np.array([0, 1, .10]))
-    inside = lambda p: hairline((p * 1e3).reshape(1, -1, 3), l)[0]                                     # mm behind the edge of the hair
+    mids = ears_middle(head); print('ears', [m.round(1) for m in mids]); inside = lambda p: hairline((p * 1e3).reshape(1, -1, 3), l)[0] - off_ear((p * 1e3).reshape(-1, 3), mids)                                     # mm behind the edge of the hair
     up = unit(np.cross([1., 0, 0], tie) * np.sign(np.cross([1., 0, 0], tie)[2])); right = np.array([1., 0, 0])
 
     def over_ear(p, lift=.004):
         """hair that comes from the temple passes above the ear, not through it"""
-        for e in ears:
-            near = (p[:, 0] * e[0] > 0) & (np.abs(p[:, 1] - e[1]) < .034); top = e[2] + .012 + .030 * np.sqrt(np.clip(1 - ((p[:, 1] - e[1]) / .034) ** 2, 0, 1)) - .010
+        for e in mids:
+            e = e / 1e3; q = (p[:, 1] - e[1]) / .027; near = (p[:, 0] * e[0] > 0) & (np.abs(q) < 1); top = e[2] + .029 * np.sqrt(np.clip(1 - q ** 2, 0, 1))
             z = np.where(near, np.maximum(p[:, 2], top), p[:, 2]); p = np.stack([p[:, 0], p[:, 1], z], 1)
         d = unit(p - S.c); r = np.linalg.norm(p - S.c, axis=1); return d
 
     def on_head(d0, m, lift, sway=0., stop=.012, rise=.012, bend=.7):
         """from a root over the skull into the tie; returns places, normals, sides"""
         w = np.arccos(np.clip(d0 @ tie, -1, 1)); g = np.linspace(0, 1, m) ** .92; d = slerp(d0, tie, g * max(.3, 1 - stop / max(w * .09, .02))); L = w * .092
-        if d0[1] < .2: d = over_ear(S.at(d))
+        if S.at(d0)[1] < mids[0][1] / 1e3: d = over_ear(S.at(d))
         x = np.cross(d, unit(np.gradient(d, axis=0))); d = unit(d + x * wavy(rg, m, sway, .8)[:, None]); q = g * L
         o = .0012 + lift * np.clip(q / rise, 0, 1) ** bend * np.clip((L - q) / .03 + .45, 0, 1); p = S.at(d, o); n = S.normal(d); return p, n, np.cross(n, unit(np.gradient(p, axis=0)))
 
     # the layer on the scalp: rays round the tie, dense, soft at the edge of the hair (its own column has short hair there)
     NR = 120; ang = np.linspace(0, 2 * np.pi, NR + 1)[:-1]; rays = []
     for a in ang:
-        c = np.cos(a) * right + np.sin(a) * up; t = np.radians(np.arange(4, 178, .7)); d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; h = inside(S.at(d)); i = np.flatnonzero(h < -1.5); i = i[0] if len(i) else len(t) - 1; rays.append(t[max(i, 3)])
+        c = np.cos(a) * right + np.sin(a) * up; t = np.radians(np.arange(4, 178, .7)); d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; h = inside(S.at(d)); i = np.flatnonzero(h < 8); i = i[0] if len(i) else len(t) - 1; rays.append(t[max(i, 3)])
     rays = np.array(rays); rays = np.minimum(np.minimum(rays, np.roll(rays, 1) + .07), np.roll(rays, -1) + .07); n = 15; grid = []
     for k, a in enumerate(np.r_[ang, 2 * np.pi]):
         c = np.cos(a) * right + np.sin(a) * up; e = rays[k % NR]; t = np.r_[np.linspace(e, e - .12, 5)[:-1], np.linspace(e - .12, .07, n - 4)]; d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; grid.append((d, e))
     for k in range(NR):
-        d0, d1 = grid[k][0], grid[k + 1][0]; p = np.stack([S.at(d, .0015 + .0015 * np.clip(np.arange(n) / 5, 0, 1)) for d in (d0, d1)], 1); fd = np.clip((inside(p) + 1.) / 21, 0, 1) ** .9; nn = np.stack([S.normal(d) for d in (d0, d1)], 1); tt = unit(np.gradient(p, axis=0)); u0 = (k * .37) % .70; L = np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1).sum(); q = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1))]; q /= q[-1]
-        M.v.append(p.reshape(-1, 3)); M.n.append(nn.reshape(-1, 3)); M.t.append(tt.reshape(-1, 3)); M.uv.append(np.stack([(.05 + (u0 + np.array([0, .2]))[None].repeat(n, 0)) / COLS, 1 - np.broadcast_to((.02 + q * min(L / .16, .95))[:, None], (n, 2))], -1).reshape(-1, 2)); M.occ.append(np.full(n * 2, .18)); M.root.append(np.repeat(q * .5, 2)); M.tail.append(np.zeros(n * 2)); M.tint.append(np.full(n * 2, 0.)); M.fade.append(fd.ravel())
+        d0, d1 = grid[k][0], grid[k + 1][0]; p = np.stack([S.at(d, .0015 + .0015 * np.clip(np.arange(n) / 5, 0, 1)) for d in (d0, d1)], 1); fd = np.clip((inside(p) - 8) / 22, 0, 1); nn = np.stack([S.normal(d) for d in (d0, d1)], 1); tt = unit(np.gradient(p, axis=0)); u0 = (k * .37) % .70; L = np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1).sum(); q = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1))]; q /= q[-1]
+        M.v.append(p.reshape(-1, 3)); M.n.append(nn.reshape(-1, 3)); M.t.append(tt.reshape(-1, 3)); M.uv.append(np.stack([(.05 + (u0 + np.array([0, .2]))[None].repeat(n, 0)) / COLS, 1 - np.broadcast_to((.02 + q * min(L / .16, .95))[:, None], (n, 2))], -1).reshape(-1, 2)); M.occ.append(np.interp(inside(p).ravel(), [8, 40], [.62, .20])); M.root.append(np.repeat(q * .5, 2)); M.tail.append(np.zeros(n * 2)); M.tint.append(np.full(n * 2, 0.)); M.fade.append(fd.ravel())
         i = np.arange(n - 1) * 2 + M.at; M.f.append(np.concatenate([np.stack([i, i + 1, i + 2], 1), np.stack([i + 1, i + 3, i + 2], 1)])); M.k.append(np.zeros((n - 1) * 2)); M.at += n * 2
     # roots: along the edge first, then rows behind it
-    N = 4000; g = np.arange(N) + .5; ph = np.pi * (1 + 5 ** .5) * g; z = 1 - 2 * g / N; dirs = np.stack([np.cos(ph) * np.sqrt(1 - z * z), np.sin(ph) * np.sqrt(1 - z * z), z], 1); hs = inside(S.at(dirs)); w = np.arccos(np.clip(dirs @ tie, -1, 1)); ok = (hs > -1.5) & (w > .16); dirs, hs, w = dirs[ok], hs[ok], w[ok]
+    N = 15000; g = np.arange(N) + .5; ph = np.pi * (1 + 5 ** .5) * g; z = 1 - 2 * g / N; dirs = np.stack([np.cos(ph) * np.sqrt(1 - z * z), np.sin(ph) * np.sqrt(1 - z * z), z], 1); hs = inside(S.at(dirs)); w = np.arccos(np.clip(dirs @ tie, -1, 1)); ok = (hs > -1.5) & (w > .16); dirs, hs, w = dirs[ok], hs[ok], w[ok]
 
     def pick(sel, dist, most):
         c = np.flatnonzero(sel); rg.shuffle(c); got = []
@@ -111,60 +117,64 @@ def build(name):
 
     def rootfade(p, a=.004, b=.014): q = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; return np.clip(.12 + q / rg.uniform(a, b), 0, 1)
     crown = lambda d: np.clip(d[2], 0, 1) ** 1.5 * H.get("lift", .0055)
+    half = lambda c, k: (c, ((0., .5), (.5, 1.))[k % 2])                  # half a column: a lock of 8 to 13 mm
+    def lock(i, col, wd, lay, occ, own=.5, sway=.035, rise=.050, bend=1.15, fade=(.012, .034), turn=.02, step=.0135, taper=.62, cols=2):
+        d0 = unit(dirs[i] + rg.normal(0, turn, 3)); L = np.arccos(np.clip(d0 @ tie, -1, 1)) * .092; m = max(6, int(L / step)); p, nn, sd = on_head(d0, m, lay + crown(d0), sway, rise=rise, bend=bend); q = np.linspace(0, 1, m); c, u = half(col, rg.integers(2))
+        tw = rg.normal(0, .15) * np.sin(np.pi * q); s_ = sd * np.cos(tw)[:, None] + nn * np.sin(tw)[:, None]                          # locks lie a little on edge, so that there are grooves between them
+        M.strip(p, s_, nn, wd * (1 - taper * q ** 1.4) * (.75 + .25 * np.clip(q * 6, 0, 1)), c, occ, tint=shade(d0, own), curl=.16, vr=(rg.uniform(0, .10), min(.97, L / .19 + .05)), flip=rg.random() < .5, root=(0, .6), fade=rootfade(p, *fade), cols=cols, u=u, bow=.42)
     # what starts at the edge of the hair runs over what starts behind it, so no lock seems to begin in the middle of the head
-    for sel, dist, most, cs, lay, oc, wd in (((hs >= 30), .20, 50, (1, 2), .0018, .45, .024), ((hs >= 6) & (hs < 30), .15, 60, (1, 1, 2), .0030, .60, .025)):
-        for i in pick(sel, dist, most):
-            L = w[i] * .092; m = max(5, int(L / .013)); p, nn, sd = on_head(dirs[i], m, lay + crown(dirs[i]) * .6, .05); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .72 * q ** 1.3), rg.choice(cs), oc, tint=shade(dirs[i]), curl=.10, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6), fade=rootfade(p, .008, .020))
-    first = pick(hs < 5, .105, 90)
-    for i in first:                                            # the visible front row: full locks, two or three on each root
-        for c, ex, wd in ((1, 0, .025), (2, .0014, .021), (3, .0030, .020))[:3 if rg.random() < .6 else 2]:
-            L = w[i] * .092; m = max(7, int(L / .012)); p, nn, sd = on_head(unit(dirs[i] + rg.normal(0, .025, 3)), m, .0044 + ex + crown(dirs[i]) + abs(rg.normal(0, .0008)), .035, rise=.050, bend=1.15); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .70 * q ** 1.3), c, .80 + 60 * ex, tint=shade(dirs[i], .25), curl=.08, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6), fade=rootfade(p, .012, .034))
-    for i in pick(hs > 3, .24, 26):                            # single hairs that stand off
-        L = w[i] * .092; m = max(6, int(L / .014)); p, nn, sd = on_head(dirs[i], m, .0085 + crown(dirs[i]) + rg.uniform(0, .007), .10, rise=.07); M.strip(p, sd, nn, .026, 5, 1., tint=rg.normal(), vr=(0, 1), cols=2)
-    # short hair along the edge: brow and temples combed back, nape hanging
-    edge = np.flatnonzero((hs < 3.5) & (hs > -1.)); rg.shuffle(edge); got = []
+    for i in pick(hs >= 26, .15, 70): lock(i, rg.choice((1, 2)), rg.uniform(.014, .020), .0014 + abs(rg.normal(0, .0006)), .42, fade=(.008, .02))
+    for i in pick((hs >= 10) & (hs < 30), .085, 120): lock(i, rg.choice((1, 2, 2)), rg.uniform(.012, .018), .0026 + abs(rg.normal(0, .0009)), .62, fade=(.008, .024))
+    for i in pick((hs >= 3) & (hs < 13), .066, 130): lock(i, rg.choice((2, 2, 3)), rg.uniform(.010, .016), .0040 + abs(rg.normal(0, .0011)), .82, fade=(.012, .030))
+    for i in pick((hs >= 0) & (hs < 8), .070, 100): lock(i, rg.choice((3, 3, 4)), rg.uniform(.009, .014), .0050 + abs(rg.normal(0, .0013)), .95, own=.7, fade=(.012, .032), turn=.03)
+    for i in pick(hs > 3, .17, 60):                            # single hairs that stand off
+        far = abs(rg.normal(0, .0045)); L = w[i] * .092; m = max(7, int(L / .014)); p, nn, sd = on_head(dirs[i], m, .0065 + crown(dirs[i]) + far, .16, rise=.05); c, u = half(5, rg.integers(2)); M.strip(p, sd, nn, .017, c, 1., tint=.4 + rg.normal() * .8, vr=(0, 1), cols=2, u=u)
+    top = pick((dirs[:, 2] > .15) & (hs > 6), .13, 46)          # and short ones that broke off or are growing back: the light catches them round the head
+    for i in top:
+        d0 = dirs[i]; way = unit(unit(tie - d0 * (tie @ d0)) + rg.normal(0, .55, 3)); L = rg.uniform(.03, .075); t = np.linspace(0, 1, 6); d = unit(d0 + way * (t * L / .1)[:, None]); p = S.at(d, .003 + crown(d0) + rg.uniform(.004, .013) * np.sin(np.pi * np.clip(t * rg.uniform(.5, .95), 0, 1))); nn = S.normal(d); u0 = rg.uniform(0, .75); M.strip(p, np.cross(nn, way), nn, .010, 5, 1., root=(.1, .9), tint=.6 + rg.normal() * .7, vr=(0, .95), cols=2, u=(u0, u0 + .25))
+    # short hair along the edge: brow and temples combed back, nape hanging or curling up
+    edge = np.flatnonzero((hs < 5) & (hs > -1.)); rg.shuffle(edge); got = []
     for i in edge:
-        if all(np.linalg.norm(dirs[i] - dirs[j]) > .048 for j in got): got.append(i)
+        if all(np.linalg.norm(dirs[i] - dirs[j]) > .040 for j in got): got.append(i)
     for i in got:
-        nape = dirs[i][1] > .35; d0 = unit(dirs[i] - (0 if nape else .025) * unit(tie - dirs[i] * (tie @ dirs[i]))); L = rg.uniform(.016, .044); m = 5
-        if nape: way = unit(np.array([rg.normal(0, .35), .25, -1]))
-        else: way = unit(unit(tie - d0 * (tie @ d0)) + rg.normal(0, .30, 3))
-        t = np.linspace(0, 1, m); d = unit(d0 + way * (t * L / .095)[:, None]); p = S.at(d, .0008 + (.004 + .006 * rg.random()) * t ** 1.5); nn = S.normal(d); M.strip(p, np.cross(nn, way), nn, .021, 6, .8, root=(0, .5), tint=rg.normal() * .5 + .3, vr=(0, .95), cols=2, fade=np.interp(t, [0, .5, 1], [.35, .8, 1]))
+        nape = dirs[i][1] > .35; d0 = unit(dirs[i] - (0 if nape else .015) * unit(tie - dirs[i] * (tie @ dirs[i]))); L = rg.uniform(.016, .046); m = 5
+        if nape: way = unit(np.array([rg.normal(0, .55), .25, rg.choice((-1, -1, .6))]))
+        else: way = unit(unit(tie - d0 * (tie @ d0)) + rg.normal(0, .34, 3))
+        t = np.linspace(0, 1, m); d = unit(d0 + way * (t * L / .095)[:, None]); p = S.at(d, .0006 + (.0025 + .007 * rg.random() ** 2) * t ** 1.5); nn = S.normal(d); u0 = rg.uniform(0, .55); M.strip(p, np.cross(nn, way), nn, .010, rg.choice((6, 5)), .85, root=(0, .5), tint=rg.normal() * .5 + .3, vr=(0, .95), cols=2, fade=np.interp(t, [0, .5, 1], [.35, .8, 1]), u=(u0, u0 + .45))
+    # a few long ones that escaped the tie, at the nape
+    for k in range(H.get("nape", 9)):
+        cand = np.flatnonzero((dirs[:, 1] > .45) & (hs < 9) & (np.abs(dirs[:, 0]) < .75)); j = rg.choice(cand); a = S.at(dirs[j], .002); sg = np.sign(a[0]) or 1; ln = rg.uniform(.05, .11); t = np.linspace(0, 1, 12)[:, None]
+        b = a + dirs[j] * .012 + [0, 0, -.006]; c = a + dirs[j] * [.010, .014, 0] + [0, 0, -ln * .6]; e = a + [rg.normal(0, .010), rg.uniform(-.002, .010), -ln]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e; p[:, 0] += wavy(rg, 12, .003, 1.2); p[:, 1] += np.abs(wavy(rg, 12, .003, 1.)); out = unit(dirs[j] * [1, 1, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out); u0 = rg.uniform(0, .6)
+        M.strip(p, fr, np.tile(out, (12, 1)), .009 * (1 - .4 * t[:, 0]), rg.choice((4, 5)), .8, tint=.3 + rg.normal() * .6, curl=.1, vr=(0, .97), cols=2, u=(u0, u0 + .4))
+    def off_skin(p, least=.0028):
+        d = unit(p - S.c); r = np.linalg.norm(p - S.c, axis=1); out = np.where(p[:, 2] > 1.47, np.maximum(r, S.r(d) + least * np.clip(np.arange(len(p)) / 3, .2, 1)), r); return S.c + d * out[:, None]
     # loose locks before the ears
     for sg in (-1, 1):
-        for k in range(H.get("loose", 7)):
+        for k in range(H.get("loose", 9)):
             y0 = rg.uniform(-.098, -.070); cand = np.flatnonzero((dirs[:, 0] * sg > .55) & (hs < 7)); r0 = S.at(dirs[cand]); j = cand[np.argmin(np.linalg.norm(r0 - [sg * .072, y0, 1.565 + .02 * rg.normal()], axis=1))]; a = S.at(dirs[j], .002)
             ln = rg.uniform(.75, 1.1); b = a + [sg * .016, -.004, .004]; c = np.array([sg * (.088 + .006 * rg.normal()), a[1] - .008 + .006 * rg.normal(), 1.50]); e = np.array([sg * (.071 + .008 * rg.normal()), a[1] + .004 + .010 * rg.normal(), 1.50 - .085 * ln])
-            t = np.linspace(0, 1, 18)[:, None]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e; p[:, 0] += wavy(rg, 18, .0025, 1.1); p[:, 1] += wavy(rg, 18, .004, .9); tw = rg.uniform(-.6, .6) + np.linspace(0, rg.normal(0, .8), 18); out = np.array([sg * 1., -.25, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out)
-            sd = np.cos(tw)[:, None] * fr + np.sin(tw)[:, None] * out; M.strip(p, sd, np.cross(unit(np.gradient(p, axis=0)), sd) * -1, rg.uniform(.007, .011) * (1 - .55 * t[:, 0]), (3, 4, 4, 5, 3, 5, 4)[k % 7], .95, tint=.4 + rg.normal() * .6, curl=.15, vr=(0, .98))
+            t = np.linspace(0, 1, 18)[:, None]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e; p[:, 0] += wavy(rg, 18, .0025, 1.1); p[:, 1] += wavy(rg, 18, .004, .9); p = off_skin(p); tw = rg.uniform(-.6, .6) + np.linspace(0, rg.normal(0, .8), 18); out = np.array([sg * 1., -.25, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out)
+            sd = np.cos(tw)[:, None] * fr + np.sin(tw)[:, None] * out; M.strip(p, sd, np.cross(unit(np.gradient(p, axis=0)), sd) * -1, rg.uniform(.006, .010) * (1 - .45 * t[:, 0]), (4, 5, 4, 5, 5, 3, 4)[k % 7], .95, tint=.4 + rg.normal() * .6, curl=.15, vr=(0, .98), cols=2, u=((.0, .45), (.5, .95))[k % 2], fade=np.interp(t[:, 0], [0, .1, .6, 1], [.4, 1, 1, .5]))
     # and a few that fell out in front, beside the brow
     for sg in (-1, 1):
         for k in range(H.get("wisps", 3)):
             cand = np.flatnonzero((dirs[:, 0] * sg > .15) & (hs < 6) & (dirs[:, 1] < -.3)); r0 = S.at(dirs[cand]); j = cand[np.argmin(np.linalg.norm(r0[:, [0, 2]] - [sg * (.040 + .010 * k), 9], axis=1) + 0 * r0[:, 0])] if False else cand[np.argmin(np.abs(r0[:, 0] - sg * (.036 + .011 * k)) - .1 * r0[:, 2])]; a = S.at(dirs[j], .002); ln = rg.uniform(.7, 1.15)
             b = a + [sg * .012, -.016, .010]; c = np.array([sg * rg.uniform(.080, .090), a[1] - .012, a[2] - .045]); e = np.array([sg * (.077 + .006 * rg.normal()), a[1] + .022 + .006 * rg.normal(), a[2] - .105 * ln]); t = np.linspace(0, 1, 18)[:, None]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e
-            p[:, 0] += wavy(rg, 18, .0018, 1.0); p[:, 1] += wavy(rg, 18, .003, .8); out = np.array([sg * .8, -.6, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out); M.strip(p, fr, np.cross(unit(np.gradient(p, axis=0)), fr) * -1, rg.uniform(.005, .009) * (1 - .5 * t[:, 0]), (4, 5, 4)[k % 3], .95, tint=.5 + rg.normal() * .5, curl=.1, vr=(0, .98), cols=2)
+            p[:, 0] += wavy(rg, 18, .0018, 1.0); p[:, 1] += wavy(rg, 18, .003, .8); p = off_skin(p); out = np.array([sg * .8, -.6, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out); M.strip(p, fr, np.cross(unit(np.gradient(p, axis=0)), fr) * -1, rg.uniform(.005, .009) * (1 - .5 * t[:, 0]), (4, 5, 4)[k % 3], .95, tint=.5 + rg.normal() * .5, curl=.1, vr=(0, .98), cols=2)
     # the tail
     kp = rg.normal(0, 1, 13); Lt = H.get("length", .36); B = [P0 - back * .004, P0 + back * .040 + [0, 0, .004], P0 + [0, .050, -.085], P0 + [0, .030, -Lt + .02]]; m = 17; t = np.linspace(0, 1, m)[:, None]
     mid = (1 - t) ** 3 * B[0] + 3 * (1 - t) ** 2 * t * B[1] + 3 * (1 - t) * t * t * B[2] + t ** 3 * B[3]; tg = unit(np.gradient(mid, axis=0)); ex = np.tile(right, (m, 1)); ey = np.cross(tg, ex); R = np.interp(t[:, 0], [0, .07, .2, .42, .72, 1], [.0090, .0108, .0230, .0330, .0325, .0190]) * H.get("volume", 1)
     def tail(phi, rho, wd, c, oc, spread=0., ln=1., n=m):
         q = t[:, 0]; ph_ = phi + wavy(rg, m, .22, .9) + q * rg.normal(0, .25); rr = np.clip(rho + wavy(rg, m, .10, 1.4) + spread * q, 0, 1.6) * R; p = mid + ex * (np.cos(ph_) * rr * 1.18)[:, None] + ey * (np.sin(ph_) * rr * .88)[:, None]; wv = H.get('wave', .0095) * np.clip((q - .12) / .4, 0, 1) * rg.uniform(.7, 1.3); th = 2 * np.pi * H.get('turns', 1.9) * q + phi * .8 + rho * 2 + rg.normal(0, .35); g = p + ex * (np.cos(th) * wv)[:, None] + ey * (np.sin(th) * wv)[:, None]; k = np.linspace(0, ln, n); p = np.stack([np.interp(k, q, g[:, j]) for j in range(3)], 1); nn = np.stack([np.interp(k, q, (ex * np.cos(ph_)[:, None] + ey * np.sin(ph_)[:, None])[:, j]) for j in range(3)], 1)
-        T_ = unit(np.gradient(p, axis=0)); nn = unit(nn - T_ * (nn * T_).sum(-1, keepdims=True)); ww = wd * np.interp(k, [0, .07, .25, .7, 1], [.42, .46, .85, 1, .62]); M.strip(p, np.cross(nn, T_), nn, ww, c, oc * np.interp(k, [0, .1, .3], [.55, .75, 1]), root=(.35, 1), tail=k * .98 + .02, tint=.8 * np.interp((phi / (2 * np.pi)) % 1 * 12, np.arange(13), np.r_[kp[:12], kp[0]]) + .4 * rg.normal(), curl=.16, vr=(.0, 1.), flip=rg.random() < .5)
+        T_ = unit(np.gradient(p, axis=0)); nn = unit(nn - T_ * (nn * T_).sum(-1, keepdims=True)); ww = wd * np.interp(k, [0, .07, .25, .7, 1], [.42, .46, .85, 1, .62]); M.strip(p, np.cross(nn, T_), nn, ww, c, oc * np.interp(k, [0, .1, .3], [.55, .75, 1]), root=(.35, 1), tail=k * .98 + .02, tint=.55 * np.interp((phi / (2 * np.pi)) % 1 * 12, np.arange(13), np.r_[kp[:12], kp[0]]) + .4 * rg.normal(), curl=.16, vr=(.0, 1.), flip=rg.random() < .5, fade=np.interp(np.linspace(0, 1, n), [0, .08, .70, 1], [.35, 1, 1, .20]))
     for k in range(16): tail(k / 16 * 2 * np.pi + rg.normal(0, .2), .30, .026, 1, .30, ln=rg.uniform(.62, .86))
     for k in range(26): tail(k / 26 * 2 * np.pi + rg.normal(0, .15), .72, .025, rg.choice([1, 2]), .60, ln=rg.uniform(.62, .95))
     for k in range(34): tail(k / 34 * 2 * np.pi + rg.normal(0, .12), .97, .021, rg.choice([2, 2, 3]), .88, spread=rg.normal(0, .12), ln=rg.uniform(.58, 1.0))
     for k in range(18): tail(rg.uniform(0, 6.28), 1.10, .022, rg.choice([3, 4]), 1., spread=rg.uniform(0, .3), ln=rg.uniform(.7, 1.05))
     for k in range(12): tail(rg.uniform(0, 6.28), 1.15, .026, 5, 1., spread=rg.uniform(.1, .7), ln=rg.uniform(.6, 1.05))
     hair = M.out(); print("hair", len(hair["v"]), "corners", len(hair["f"]), "triangles")
-    # brows: short cards along the bone, hairs growing outwards and up, flatter at the end
-    M = Mesh(); tr = cKDTree(head); hn = T.normals(head, D["f"][:11144])
-    for ids, sg in ((range(17, 22), -1), (range(26, 21, -1), 1)):
-        c = l[list(ids)] / 1e3; c = c[::-1]; k = np.linspace(0, 1, 5); q = np.linspace(0, 1, 19)      # from the nose outwards
-        for a in q:
-            for row in (-1.4, -.45, .45, 1.4):
-                if a > .80 and abs(row) > 1 or a < .06 and row > 1: continue
-                b = np.array([np.interp(a, k, c[:, j]) for j in range(3)]) + [rg.normal(0, .0006), 0, .0004 + row * .0021 * (1 - .70 * a)]; r = np.radians(np.interp(a, [0, .15, .5, 1], [74, 52, 24, -8]) - row * 13 + rg.normal(0, 7)); way = np.array([sg * np.cos(r), .25 * a, np.sin(r)]); ln = np.interp(a, [0, .3, 1], [.0066, .0088, .0070]) * rg.uniform(.85, 1.1); p = b + way * np.linspace(-.12, .88, 4)[:, None] * ln
-                i = tr.query(p)[1]; nn = hn[i]; p = p - nn * ((p - head[i]) * nn).sum(1)[:, None] + nn * np.array([.0001, .0005, .0009, .0010])[:, None]; u0 = rg.uniform(0, .58); M.strip(p, np.cross(nn, way), nn, .0075, 6, .8, vr=(.02, .98), cols=2, tint=-.3 + rg.normal() * .3, u=(u0, u0 + .42))
-    b = M.out(); print("brows", len(b["f"]))
+    # brows are drawn into the skin (skin.py)
+    b = {k: a[:0] for k, a in hair.items()}
     # lashes: single ribbons, two or three leaning together, laid out over ICT's strips, which follow the lids when they close
     from scipy.interpolate import RegularGridInterpolator
     f, u = D["f"][25304:26384], D["u"][25304:26384] - [6, 0]; ids = np.unique(f[f >= 0]); m = np.full(len(D["v"]), -1); m[ids] = np.arange(len(ids)); uv = np.zeros((len(ids), 2)); A = np.asarray(__import__("PIL.Image", fromlist=["a"]).open(f"{WORK}/hair_atlas.png")).astype(float); from scipy.ndimage import uniform_filter
