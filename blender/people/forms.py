@@ -24,10 +24,12 @@ class Wearer:
     def __init__(w, P):
         w.P = P; f = tris(P.f); f = f[:, ::-1]; J = P.J0; W = P.W24
         import scipy.sparse as sp
-        # under clothes the trunk is even: what stands out is held by what is worn below
-        e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); N = len(P.v); A = sp.coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (N, N)).tocsr(); A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A; k = smooth(.5, .9, W[:, [BI["hips"], BI["spine"], BI["chest"], BI["thighL"], BI["thighR"]]].sum(1))[:, None] * .6
-        for q in (P.v, P.v0):
-            for _ in range(30): q += k * (A @ q - q)
+        # under clothes the trunk is even: small things are held by what is worn below. A mean over the skin near by keeps the girth, whatever the mesh is like there
+        v = P.v0; u = np.unique(f); on = W[:, [BI["hips"], BI["spine"], BI["chest"]]].sum(1); ar = np.zeros(len(v)); np.add.at(ar, f.ravel(), np.repeat(np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1), 3)); own = u[(on + W[:, [BI["thighL"], BI["thighR"]]].sum(1))[u] > .3]; to = u[on[u] > .3]; t = cKDTree(v[own]); k = smooth(.3, .7, on[to])[:, None]
+        band = smooth(J["spine"][1] + .02, J["spine"][1] + .08, v[to, 1]) * smooth(J["uarmL"][1] + .02, J["uarmL"][1] - .04, v[to, 1]) * smooth(.01, .05, v[to, 2] - J["chest"][2])
+        for size, share in ((.016, k), (.016, k), (.030 if P.sex > .5 else .020, k * band[:, None])):
+            m = t.sparse_distance_matrix(cKDTree(v[to]), size * 2.4, output_type="coo_matrix"); w_ = np.exp(-.5 * (m.data / size) ** 2) * ar[own][m.row]; M = sp.coo_matrix((w_, (m.col, m.row)), (len(to), len(own))).tocsr(); M = sp.diags(1 / np.asarray(M.sum(1)).ravel()) @ M
+            for q in (P.v, P.v0): q[to] += share * (M @ q[own] - q[to])
         v = P.v0; n = normals(v, f)
         if (n[np.unique(f)] * (v[np.unique(f)] - v[np.unique(f)].mean(0))).sum() < 0: f = f[:, ::-1]; n = -n
         w.f = f; e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); u = np.unique(f); m = f.mean(1).astype(int) * 0

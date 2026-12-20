@@ -37,7 +37,7 @@
 | Sound, other cars: engine of a small car (162514, 162517, 162510) and of buses (54909, 107273), air brakes (107272), a brake that sings (104026), horns (331540, 331542, 431841, 125520) | freesound.org, by way of the FSD50K collection | CC0 |
 | People on the streets: bodies, faces, hands and bone weights from the base mesh and shape targets of MakeHuman, as packed in MPFB 2.0.18 (only its assets, none of its code), reshaped | makehumancommunity.org, github.com/makehumancommunity/mpfb2 | CC0 (assets) |
 | People on the streets, how they walk: clips 16_58 and 35_01 of the CMU Graphics Lab Motion Capture Database (see the girl's walking for source and thanks) | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
-| People on the streets, how they stand: clips of the 100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura ("Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases", 2022), cut, closed to loops and laid on our skeletons | zenodo.org/records/8127870 | CC BY 4.0 |
+| People on the streets, how they stand and how they walk in a hurry (Rushed_FW): clips of the 100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura ("Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases", 2022), cut, closed to loops and laid on our skeletons | zenodo.org/records/8127870 | CC BY 4.0 |
 
 ## Notices
 

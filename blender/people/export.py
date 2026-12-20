@@ -6,6 +6,7 @@ from PIL import Image
 from bake import enough
 from looks import LOOKS, TYPES
 from mh import WORK
+import weave
 
 D = np.dtype([("p", "<u2", 3), ("n", "u1", 2), ("uv", "<u2", 2), ("b", "<u4")])
 
@@ -38,6 +39,14 @@ def pictures(z, k, folder, name):
     c, t, b, h = (z[f"{n}{k}"] for n in ("colour", "tint", "bump", "hollow")); b, h = (b, h) if k == 0 else (half(b), half(h)); return dict(colour=put(folder, name + "_c", "webp", webp(srgb(c), 84)), tint=put(folder, name + "_t", "webp", webp(t, 70)), bump=put(folder, name + "_b", "webp", webp(b, 88)), hollow=put(folder, name + "_h", "webp", webp(h, 78)))
 
 
+def cloths(L):
+    """the kind of cloth of each part: what is worn outermost there"""
+    c = {{2: "top", 3: "jacket", 4: "legs"}[g.get("part", 4 if g["cut"] == "trousers" else 2)]: weave.OF[g["cloth"]] for g in L["wear"]}; bag = next((t for t in L.get("things", ()) if t["what"] in ("backpack", "crossbody", "carrier")), None)
+    if L.get("shoes") and L["shoes"][0] in ("boot", "chelsea", "dress", "loafer"): c["shoes"] = "leather"
+    if bag: c["bag"] = "leather" if bag.get("leather") else "twill"
+    return c
+
+
 def main(folder, names):
     os.makedirs(folder + "/look", exist_ok=True); mv = json.load(open(folder + "/moves.json")); C, T, looks = [], [], []; nc = nt = 0
     for name in names:
@@ -47,8 +56,9 @@ def main(folder, names):
             f = f[:, ::-1] if inside(v, f, n) else f
             if k == 0: d = np.array([len(q), len(f)], "<u4").tobytes() + q.tobytes() + f.astype("<u2").tobytes(); forms.append(dict(file="look/" + put(folder + "/look", name, "bin", d), corner=0, corners=len(q), tri=0, tris=len(f), pictures={a: "look/" + b for a, b in pictures(z, 0, folder + "/look", name).items()}))
             else: forms.append(dict(corner=nc, corners=len(q), tri=nt, tris=len(f))); C.append(q); T.append(f.astype("<u2")); nc += len(q); nt += len(f)
-        looks.append(dict(name=name, body=body, pictures=pictures(z, 1, folder, name), tall=list(L["tall"]), kind=list(L["kind"]), share=L["share"], pace=L["pace"], tint=L["tint"] | {k: [[.5] * 3] for k in ("skin", "hair", "top", "jacket", "legs", "shoes") if k not in L["tint"]}, clips=L.get("clips", dict(walk="walk_m" if TYPES[body]["body"]["sex"] > .5 else "walk_w", stand=["stand_a", "stand_phone"])), forms=forms))
-    crowd = put(folder, "crowd", "bin", np.array([nc, nt], "<u4").tobytes() + np.concatenate(C).tobytes() + np.concatenate(T).tobytes()); json.dump(dict(files=dict(crowd=crowd, moves=mv["file"]), bodies=mv["bodies"], moments=mv["moments"], clips=mv["clips"], looks=looks), open(folder + "/people.json", "w")); used = [crowd, mv["file"]] + [x for l in looks for x in l["pictures"].values()]; far = sum(os.path.getsize(folder + "/" + x) for x in used); near = [os.path.getsize(folder + "/" + l["forms"][0]["file"]) + sum(os.path.getsize(folder + "/" + x) for x in l["forms"][0]["pictures"].values()) for l in looks]; print("%d looks, %.0f kB before the first is seen, closest forms %s kB each" % (len(looks), far / 1e3, [round(x / 1e3) for x in near]))
+        looks.append(dict(name=name, body=body, pictures=pictures(z, 1, folder, name), tall=list(L["tall"]), kind=list(L["kind"]), share=L["share"], pace=L["pace"], shoes=L["shoes"][0] if L.get("shoes") else "none", cloth=cloths(L), tint=L["tint"] | {k: [[.5] * 3] for k in ("skin", "hair", "top", "jacket", "legs", "shoes") if k not in L["tint"]}, clips=L.get("clips", dict(walk="walk_m" if TYPES[body]["body"]["sex"] > .5 else "walk_w", stand=["stand_a", "stand_phone"] if any(t["what"] == "phone" for t in L.get("things", ())) else ["stand_a"])), forms=forms))
+    w = {k: dict(zip(("slope", "rough"), (put(folder, "cloth_" + k, "webp", webp(a, 90)), put(folder, "cloth_" + k + "_r", "webp", webp(r, 80))))) for k, (a, r) in ((k, weave.pictures(k)) for k in weave.KINDS)}
+    crowd = put(folder, "crowd", "bin", np.array([nc, nt], "<u4").tobytes() + np.concatenate(C).tobytes() + np.concatenate(T).tobytes()); json.dump(dict(files=dict(crowd=crowd, moves=mv["file"], cloth=w), bodies=mv["bodies"], moments=mv["moments"], clips=mv["clips"], looks=looks), open(folder + "/people.json", "w")); used = [crowd, mv["file"]] + [x for q in w.values() for x in q.values()] + [x for l in looks for x in l["pictures"].values()]; far = sum(os.path.getsize(folder + "/" + x) for x in used); near = [os.path.getsize(folder + "/" + l["forms"][0]["file"]) + sum(os.path.getsize(folder + "/" + x) for x in l["forms"][0]["pictures"].values()) for l in looks]; print("%d looks, %.0f kB before the first is seen, closest forms %s kB each" % (len(looks), far / 1e3, [round(x / 1e3) for x in near]))
 
 
 def inside(v, f, n):

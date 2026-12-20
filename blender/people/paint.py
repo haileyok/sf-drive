@@ -187,12 +187,12 @@ def lips():
     return np.clip(o, 0, 1)
 
 
-def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=(.88, .56, .56), freckles=0., **k):
+def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=(.84, .47, .46), freckles=0., **k):
     """x: places in the resting pose; the landmarks come from the corners of the base mesh"""
     x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00016 * po + .00010 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
     def ball(p, r): return np.exp(-(((np.stack([lx, x[:, 1], x[:, 2]], 1) - p) / r) ** 2).sum(1))
-    red += blush * .30 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.019, .015, .03]) * hd + .50 * ball(H["tip"], [.012, .012, .014]) * hd + .35 * ball(H["chin"], [.014, .012, .02]) * hd + .45 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
-    red += hand * (.35 + .5 * smooth(.45, .62, fbm(x, 70, 2, 6))); red *= .7 + .6 * fbm(x, 45, 3, 4); c *= 1 + .16 * m[:, None] * [.5, 1, 1.1]; c *= 1 + red[:, None] * [.05, -.20, -.17]
+    red += blush * .55 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.021, .017, .03]) * hd + .75 * ball(H["tip"], [.013, .013, .016]) * hd + .40 * ball(H["chin"], [.014, .012, .02]) * hd + .75 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
+    red += hand * (.35 + .5 * smooth(.45, .62, fbm(x, 70, 2, 6))); red *= .7 + .6 * fbm(x, 45, 3, 4); c *= 1 + .16 * m[:, None] * [.5, 1, 1.1]; c *= 1 + np.minimum(red, 1.1)[:, None] * [.07, -.27, -.24]
     # shaved beard: cooler and darker
     jaw = smooth(H["tip"][1] - .012, H["tip"][1] - .024, x[:, 1]) * smooth(H["ez"] - .115, H["ez"] - .07, x[:, 2]) * hd; jaw = jaw * smooth(H["chin"][1] - .045, H["chin"][1] - .02, x[:, 1])
     if man: st = .55 + .45 * smooth(.45, .75, noise(x, 1300, 9)); c *= 1 - (.16 + .5 * beard) * (jaw * st)[:, None] * [1.05, .95, .80]
@@ -224,7 +224,7 @@ def eye(q, iris=(.09, .05, .025), far=None, **k):
 def hair_(q, root=.0, tips=.30, even=0., **k):
     """single hairs along the locks, every lock with its own tone, dark where it comes out of the head, lighter where it ends"""
     from hair import strands
-    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.42 + 1.00 * s + .75 * (rn - .5)) * (1 - .42 * np.clip(ac, 0, 1.3) ** 2) * (.66 + .34 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); c = c * (1 - even) + even * (.86 + .22 * (c - .9)); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .60 + .12 * (1 - s), .0007 * s
+    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.72 + .46 * s + .34 * (rn - .5)) * (1 - .24 * np.clip(ac, 0, 1.3) ** 2) * (.72 + .28 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); c = c * (1 - even) + even * (.86 + .22 * (c - .9)); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .62 + .10 * (1 - s), .00035 * s
 
 
 def plain(q, colour=(.02, .02, .02), rough=.5, tint=0., **k): return np.tile(np.array(colour, float), (len(q["x"]), 1)), np.full(len(q["x"]), float(tint)), np.full(len(q["x"]), rough), np.zeros(len(q["x"]))
@@ -253,4 +253,12 @@ def bag(q, colour=(.04, .045, .055), trim=(.02, .02, .022), strap=False, flap=Fa
     return col * c[:, None], np.zeros(len(x)), ro, h
 
 
-KIND = dict(hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)
+def sack(q, colour=(.36, .22, .12), paper=True, **k):
+    """a shopping bag of brown paper, creased, with folds at its sides; or one of plain canvas with seams"""
+    p, n = q["A"][:, 4:7], q["n"]; w, hi, d = q["piece"]["size"]; f = fbm(p, 30, 4, 2); r = 1 - np.abs(f - .5) * 2; c = 1 + .16 * (fbm(p, 12, 3, 7) - .5); top = hi / 2 - p[:, 1]
+    if paper: cr = smooth(.93, .995, r); c = c * (1 - .22 * cr) * (1 - .25 * line(np.where(np.abs(p[:, 0]) < d * .45, p[:, 2] * 0 + np.abs(p[:, 0]), 9) * (np.abs(n[:, 2]) > .6) + 9 * (np.abs(n[:, 2]) <= .6), .002)) * (1 - .18 * line(top - .036, .0016)); h = -.0009 * cr; ro = np.full(len(c), .82)
+    else: weave = np.sin(p[:, 2] * 2600) * np.sin(p[:, 1] * 2600); c = c * (1 + .07 * weave) * (1 - .25 * line(top - .030, .0016)); st = stitches(top - .026, p[:, 2] + p[:, 0]); c = c * (1 - .2 * st); h = .00012 * weave; ro = np.full(len(c), .93)
+    return np.array(colour) * c[:, None], np.zeros(len(c)), ro, h
+
+
+KIND = dict(sack=sack, hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)

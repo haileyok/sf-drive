@@ -11,9 +11,9 @@ from forms import smooth
 from mh import BI, BONES, PARENT, WORK, norm, normals, turn
 from paint import KIND
 
-BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=300, frame=420, lens=96, straps=460, peak=150, phones=300); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
-BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
-BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
+BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=300, frame=470, lens=96, straps=460, peak=150, phones=300, held=230, beard=620); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
+BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10, held=12, beard=12); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
+BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44, held=44, beard=80); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
 
 
 class Scene:
@@ -165,6 +165,10 @@ def low(P, vis, bud, part, extra=1., form=0):
         if p["kind"] == "sill": o.append((p, *ledge(p, (26, 14, 7)[form]))); continue
         n = bud.get(p["kind"], part.get(p["part"], 300)); n = int(n * extra); u, i = np.unique(f, return_inverse=True); v = p["x"][u]; f = i.reshape(-1, 3)
         if form and p["kind"] == "skin": f = shut(v, f, .0045); u2, i = np.unique(f, return_inverse=True); u, v = u[u2], v[u2]; f = i.reshape(-1, 3)
+        if p["kind"] == "hair" and p.get("style") in ("afro", "curly"):               # the curls themselves are for the picture: the form is the soft cloud round them
+            e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); c = np.bincount(e.ravel(), minlength=len(v))[:, None]
+            for _ in range(60 if p["style"] == "afro" else 10): v = .4 * v + .6 * np.stack([np.bincount(np.r_[e[:, 0], e[:, 1]], np.r_[v[e[:, 1], j], v[e[:, 0], j]], len(v)) for j in range(3)], 1) / np.maximum(c, 1)
+            v = v + normals(v, f) * (.0030 if p["style"] == "afro" else .0010)
         if p["kind"] == "skin":                                                     # face and hands get their own share
             W = p["W"][u]; big_ = v.copy(); big_ += (W[:, BI["head"]] * ((2.6, 3.0, 3.4)[form] - 1))[:, None] * (v - v[W[:, BI["head"]] > .9].mean(0))
             for s in "LR":                                                      # one mesh, no seams: seen larger, head and hands keep more
@@ -178,7 +182,7 @@ def low(P, vis, bud, part, extra=1., form=0):
 
 def worn_over(P, i):
     """what lies over the piece i"""
-    p = P[i]; return [q for q in P[i + 1:] if q["part"] in (2, 3, 4) and q["kind"] not in ("plain", "hair", "lining", "sill")] if p["kind"] == "lining" or p["part"] in (0, 2, 4, 5) and p["kind"] != "sill" else []
+    p = P[i]; return [q for q in P[i + 1:] if q["part"] in (2, 3, 4) and q["kind"] not in ("plain", "hair", "beard", "lining", "sill")] if p["kind"] == "lining" or p["part"] in (0, 2, 4, 5) and p["kind"] != "sill" else []
 
 
 def bare(W): return W[:, [BI["head"], BI["handL"], BI["handR"]]].sum(1) > .4
@@ -219,7 +223,7 @@ def facing(p, v, f, cage_=False):
     n = normals(v, f); d, i = p.setdefault("_kd", cKDTree(p["x"])).query(v, workers=8); m = p["n"][i]; k = (n * m).sum(1); bad = ~(k > .3); n = norm(np.where(bad[:, None], m, n)); z = np.linalg.norm(n, axis=1) < .5; n[z] = norm(v[z] - v.mean(0)); return n
 
 
-SHARE = dict(sill=.3, skin=1.5, hair=1.9, wisps=1.9, eye=2.2, plain=.8, lining=.35)
+SHARE = dict(sill=.3, skin=1.5, hair=1.9, beard=1.9, wisps=1.9, eye=2.2, plain=.8, lining=.35)
 
 
 Z = np.eye(3); FB = np.array([Z[2], -Z[2]]); SIX = np.vstack([Z, -Z])
@@ -288,7 +292,7 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         w = np.stack([1 - uu - vv, uu, vv], 1)[..., None]; f = hf[pr]; X = (q["x"][f] * w).sum(1); M = norm((q["n"][f] * w).sum(1)); Q = q["A"][f]; pr_ = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])[np.clip(Q[:, 0, 2].astype(int), 0, 9)][:, None]; Q[:, :, 0] = Q[:, :1, 0] + (Q[:, :, 0] - Q[:, :1, 0] + pr_ / 2) % pr_ - pr_ / 2; A = (Q * w).sum(1); A[:, 2] = q["A"][f[:, 0], 2]; Wt = (q["W"][f] * w).sum(1); r = np.full(len(k), 9.)
         if "rimpts" in q: r = q.setdefault("_rt", cKDTree(q["rimpts"])).query(A[:, 4:7], workers=8)[0]; r = np.where((A[:, 2] == 5) | (A[:, 2] == 8), 9., r)
         if "collar" in q: c5 = A[:, 2] == 5; r[c5] = q.setdefault("_rc", cKDTree(q["collar"]["rim"])).query(X[c5], workers=8)[0]
-        kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face")); look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; c, t, ro, h = KIND[kd](info, **look); col[k], tint[k], rough[k], high[k] = c * np.where(t > .5, .5, 1.)[:, None] if False else c * (1 - .5 * t)[:, None], t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt
+        kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face")); look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; c, t, ro, h = KIND[kd](info, **look); M = norm(.5 * M + .5 * n[k]) if q["kind"] in ("hair", "beard") else M; col[k], tint[k], rough[k], high[k] = c * np.where(t > .5, .5, 1.)[:, None] if False else c * (1 - .5 * t)[:, None], t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt
     # directions of the picture on the low form
     a, b, c = F[:, 0], F[:, 1], F[:, 2]; e1, e2 = V[b] - V[a], V[c] - V[a]; u1, u2 = U[b] - U[a], U[c] - U[a]; dt = u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1]; dt = np.where(np.abs(dt) < 1e-12, 1e-12, dt); Tu = (e1 * u2[:, 1:2] - e2 * u1[:, 1:2]) / dt[:, None]; Tv = (e2 * u1[:, 0:1] - e1 * u2[:, 0:1]) / dt[:, None]; mu, mv = np.linalg.norm(Tu, axis=1)[T] / R, np.linalg.norm(Tv, axis=1)[T] / R; tu, tv = norm(Tu[T]), norm(Tv[T]); H = np.full((R, R), np.nan); H[on] = high
     def slope(ax):
@@ -303,7 +307,7 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         Y = move(M, X, W); y, q = move(M, xs, ws, ns); t, b = frame(q)
         for S, g in ((Scene(Y, Fh[af]), ap), (Scene(Y, Fh[~af]), ~ap)):               # arms swing: their shade is the sun's business, not the picture's
             for r in D: sky[g] += share * ~S.dark(y[g] + q[g] * .0016, t[g] * r[0] + b[g] * r[1] + q[g] * r[2], .75)
-    sky /= rays
+    sky /= rays; hr = np.isin(I[T][kk], [id(q) for q in P if q["part"] == 1]); sky[hr] = sky[hr] ** .7
     if dim: sky = np.maximum(sky, np.where(np.isin(I[T][kk], [id(q) for q in P if q["part"] == 0]), .55, dim))
     def down(x, k=None):
         """mean over the finer texels that are painted, then the empty ones take their nearest neighbour"""

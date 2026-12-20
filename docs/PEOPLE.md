@@ -42,7 +42,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
     { "files": { "crowd": "crowd.<hash>.bin", "moves": "moves.<hash>.bin" },
       "bodies": 2, "moments": 940,                      moments of all clips together, the same for every body
       "clips": { "walk_a": { "first": 0, "moments": 32, "seconds": 1.05, "stride": 1.42 }, ... },
-      "looks": [ { "name", "body", "pictures": { "colour", "tint", "bump", "hollow" }, "tall", "kind", "share", "pace": 1.35, "tint", "clips": { "walk", "stand": [...] },
+      "looks": [ { "name", "body", "pictures": { "colour", "tint", "bump", "hollow" }, "tall", "kind", "share", "pace": 1.35, "shoes": "chelsea", "tint", "clips": { "walk", "stand": [...] },
                    "forms": [ null or { "file", "corner": 0, "corners", "tri": 0, "tris" },  { "corner", "corners", "tri", "tris" }, {...}, {...} ] } ] }
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
@@ -60,9 +60,11 @@ roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 102
 ## Colours
 `people.json` lists for each look what may be combined: `{ "name", "body", "tall": [m, m], "kind": ["office","street","tourist","home","sport","night","old"], "tint": { "skin": [[r,g,b],..], "hair": [..],
 "top": [..], "jacket": [..], "legs": [..], "shoes": [..] }, "clips": { "walk": "walk_b", "stand": ["stand_a","stand_phone"] }, "share": 1 }`. Linear colours. The worker draws one of each per person.
+`"shoes"` is the kind of shoe by its name in the table of looks, for the sound of the steps. Hard soles: boot, chelsea, dress, loafer. Soft: sneaker, runner, canvas, and every name the game does not know
+(tell SOUND of new ones); "none" without shoes. A file without the field works.
 
 ## Bones and clips
-24 bones, this order: hips, spine, chest, neck, head, clavL, uarmL, farmL, handL, clavR, uarmR, farmR, handR, thighL, shinL, footL, toeL, thighR, shinR, footR, toeR, bag, tail, spare. Fingers are
+24 bones, this order: hips, spine, chest, neck, head, clavL, uarmL, farmL, handL, clavR, uarmR, farmR, handR, thighL, shinL, footL, toeL, thighR, shinR, footR, toeR, bag, tail, spare. `spare` is the cloth between the legs, of coats, dresses and long shirts: not a turn but a stretch to the front and to the back in the axes of the hips, as far as the two thighs reach, so its three rows are no rotation (for normals that is good enough: bring them to length 1 after). Fingers are
 modelled in a relaxed curve, or around what the hand holds.
 
 `moves.<hash>.bin`: matrices, ready to use (pose times the inverse of the rest, three rows of four), half floats, one texel a row: for every body type (`body`, at most 8) every clip, every

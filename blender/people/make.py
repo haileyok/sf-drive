@@ -3,9 +3,9 @@
 import copy, os, pickle, sys, time
 import numpy as np
 import garments as G
-from extras import add, around, body, button, collar, cord, eyes, glasses, hood, lining, lip, neckband, note, puffed, rows, shirtcollar, sill, solid, which
+from extras import add, around, body, button, clear, collar, cord, eyes, glasses, hood, lining, lip, neckband, note, puffed, rollneck, rows, shirtcollar, sill, solid, which
 from forms import Wearer, smooth
-from hair import hair, wisps
+from hair import beard, hair, wisps
 from looks import LOOKS, MOODS, TYPES
 from mh import Person, WORK, norm, normals
 from shoes import shoes
@@ -17,11 +17,13 @@ def finished(w, q, line):
     """rims, bands, collars, thickness"""
     note(q); q["top"], q["low"] = q["A"][:, 5].max(), q["A"][:, 5].min(); names = [which(q, r, w) for r in q["rims"]]; q["rimnames"] = names; q["sill"] = sill(q, w); th = line.get("edge", .004)
     for r, nm in zip(q["rims"], names):
-        if nm == "neck" and line.get("neckband"): neckband(q, r, **line["neckband"])
+        k0 = len(q["x"])
+        if nm == "neck" and line.get("neckband"): neckband(q, r, **line["neckband"]); clear(q, w, k0, line["neckband"].get("thick", .0022))
+        elif nm == "neck" and line.get("roll"): rollneck(q, r, w, **line["roll"]); clear(q, w, k0, .001)
         elif nm == "neck" and line.get("hood"): hood(q, r, **line["hood"])
         elif nm == "neck" and line.get("shirt") is not None: shirtcollar(q, r, **line["shirt"])
         elif nm == "front" and line.get("collar"): collar(q, r, w, **line["collar"]); lip(q, r, th, .03)
-        elif nm == "neck" and line.get("stand"): neckband(q, r, **line["stand"])
+        elif nm == "neck" and line.get("stand"): neckband(q, r, **line["stand"]); clear(q, w, k0, line["stand"].get("thick", .0022))
         else: lip(q, r, th, .035 if nm in ("hem", "front") else .022)
     return q
 
@@ -47,9 +49,10 @@ def make(L):
         if g.get("cords"):
             z = q["x"][(np.abs(q["x"][:, 0]) < .06) & (q["A"][:, 2] == 0)]; T_ = w.P.J["neck"][1] - .055; c = [cord(q, [sg * .038, T_, z[np.abs(z[:, 1] - T_) < .02][:, 2].max()], g["cords"].get("long", .17) * (1 + .12 * sg), side=sg, seed=sg) for sg in (-1, 1)]; b = solid(c, "plain", q["part"]); b["paint"] = ("plain", dict(colour=g["cords"].get("colour", (.55, .54, .51)), rough=.85)); P.append(b)
         print("   ", g["cut"], g["cloth"], names(q), "%.0f s" % (time.time() - t0), flush=True)
-    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
+    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=300, width=.0034, over=.010, rng=(.45, .8), loose=90) if L["hair"][0] == "afro" else dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
     hats = [q for t in L.get("things", ()) if t["what"] in ("cap", "beanie", "hard") for q in things.hat(w, t["what"], **{k: v for k, v in t.items() if k != "what"})]
     if hats and L.get("hair"): g = things.pressed(h, g, hats)
+    if L.get("beard"): q = beard(w, P[0], **L["beard"]); q["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(q)
     if L.get("hair") and g: g["paint"] = ("wisps", h["paint"][1]); P.append(g)
     for t in L.get("things", ()):
         r = {k: v for k, v in t.items() if k != "what"}

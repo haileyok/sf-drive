@@ -47,7 +47,7 @@ def which(q, r, w):
 def under(q, p, deep):
     """moves places below the cloth of the piece, deep metres under its outer face"""
     out = np.unique(q["f"][(q["A"][q["f"], 2] != 8).all(1)]); x, n = q["x"][out], q["n"][out]; t = cKDTree(x)
-    for _ in range(3): d, i = t.query(p, 4, workers=8); g = ((p[:, None] - x[i]) * n[i]).sum(-1).max(1) + deep; p = p - norm(n[i].sum(1)) * np.maximum(g, 0)[:, None]
+    for _ in range(3): d, i = t.query(p, 4, workers=8); g = ((p[:, None] - x[i]) * n[i]).sum(-1).max(1) + deep; p = p - norm(n[i].sum(1)) * np.clip(g, 0, .006)[:, None]           # (at an edge the nearest corners look all ways: small steps only)
     return p
 
 
@@ -69,7 +69,17 @@ def sill(q, w, k=26):
     r = rs[0]; a = q["A"][r]; on = (a[:, 5] > T - .085) & (np.hypot(a[:, 4], a[:, 6] - w.J["neck"][2]) < .17); r = r[on]
     if len(r) < 8: return None
     p = q["x"][r]; c = w.P.J["neck"]; ang = np.arctan2(p[:, 0] - c[0], -(p[:, 2] - c[2])); o = np.argsort(ang); r, p, ang = r[o], p[o], ang[o]; s = np.linspace(ang[0], ang[-1], k); P = np.stack([np.interp(s, ang, p[:, i]) for i in range(3)], 1); W = np.stack([np.interp(s, ang, q["W"][r, i]) for i in range(24)], 1); d = norm((c - P) * [1, 0, 1]); n = q["n"][r]; R = np.linalg.norm((c - P) * [1, 0, 1], axis=1)[:, None]
-    X = np.vstack([P - d * .004 + [0, -.010, 0], P + d * (R - .030) + [0, -.022, 0]]); i = np.arange(k - 1); f = np.vstack([np.stack([i, i + 1, k + i], 1), np.stack([i + 1, k + i + 1, k + i], 1)]); g = np.cross(X[f[:, 1]] - X[f[:, 0]], X[f[:, 2]] - X[f[:, 0]]); f[g[:, 1] < 0] = f[g[:, 1] < 0][:, ::-1]; A = np.zeros((len(X), 7)); A[:, 2] = 9; A[:, 4:] = X; return dict(x=X, n=normals(X, f), f=f, A=A, W=np.vstack([W, W]), kind="sill", part=q["part"], x0=X, n0=normals(X, f), x1=X, n1=normals(X, f))
+    X = np.vstack([P + d * .002 + [0, -.012, 0], P + d * (R - .030) + [0, -.022, 0]]); i = np.arange(k - 1); f = np.vstack([np.stack([i, i + 1, k + i], 1), np.stack([i + 1, k + i + 1, k + i], 1)]); g = np.cross(X[f[:, 1]] - X[f[:, 0]], X[f[:, 2]] - X[f[:, 0]]); f[g[:, 1] < 0] = f[g[:, 1] < 0][:, ::-1]; A = np.zeros((len(X), 7)); A[:, 2] = 9; A[:, 4:] = X; return dict(x=X, n=normals(X, f), f=f, A=A, W=np.vstack([W, W]), kind="sill", part=q["part"], x0=X, n0=normals(X, f), x1=X, n1=normals(X, f))
+
+
+def clear(q, w, k0, thick, margin=.0015):
+    """what stands round the neck (the corners from k0 on) does not go into neck and jaw: it gives way outwards"""
+    P = w.P; v = P.v; n = normals(v, w.f); u = np.unique(w.f); T = cKDTree(v[u]); x = q["x"][k0:]; m = np.where(q["A"][k0:, 2] == 8, margin, margin + thick * 2.2); a, b = P.J["neck"], P.J["head"]; K = cKDTree(x).query(x, 14)[1]
+    for _ in range(6):
+        d, i = T.query(x, 4); i = u[i]; g = ((x[:, None] - v[i]) * n[i]).sum(-1).mean(1); c = a + (b - a) * ((x[:, 1:2] - a[1]) / (b[1] - a[1])); o = norm((x - c) * [1, 0, 1]); s = np.clip(m - g, 0, .012) * (d[:, 0] < .03) / np.maximum((n[i].mean(1) * o).sum(1), .5)
+        if s.max() < 2e-4: break
+        s = .5 * s[K].max(1) + .5 * s[K].mean(1); x = x + o * s[:, None]
+    q["x"][k0:] = x; q["n"] = normals(q["x"], q["f"]); return q
 
 
 def neckband(q, r, wide=.020, thick=.0022, up=.22, inwards=.42):
@@ -77,6 +87,19 @@ def neckband(q, r, wide=.020, thick=.0022, up=.22, inwards=.42):
     p, i, n, s = around(q, r, 5.); c = p.mean(0); d = norm(-i + np.array([0, up, 0]) + norm((c - p) * [1, 0, 1]) * inwards); a = q["A"][r].copy(); a[:, 0] = s; a[:, 2] = 5; X, A = [], []
     for k, h in ((0., 1.), (.33, 1.35), (.66, 1.3), (1., .9)): b = a.copy(); b[:, 1] = k * wide; X.append(p + d * wide * k + n * thick * h); A.append(b)
     r = rows(q, r, X, A); lip(q, r, .004, .034); return q
+
+
+def rollneck(q, r, w, high=.044, off=.006, thick=.004, fall=1.05, seed=2):
+    """a polo neck: from the rim up the neck, close to it, turned over once and down again; soft rings in it"""
+    P = w.P; u = np.unique(w.f); v = P.v[u]; a, b = P.J["neck"], P.J["head"]; p, i, n, s = around(q, r, 5.); axis = lambda y: a + (b - a) * ((y - a[1]) / (b[1] - a[1]))[..., None]; d = norm((p - axis(p[:, 1])) * [1, 0, 1]); S = s[-1]; m = len(r); y0 = p[:, 1]; top = np.median(y0) + high + .25 * (y0 - np.median(y0))
+    e = v - axis(v[:, 1]); rad = np.hypot(e[:, 0], e[:, 2]); on = (rad < .11) & (np.abs(v[:, 1] - top.mean()) < .12) & ((P.W24[u, BI["head"]] + P.W24[u, BI["neck"]]) > .25); e, rad, h = e[on], rad[on], v[on, 1]; ang = np.arctan2(e[:, 0], e[:, 2]); mine = np.arctan2(d[:, 0], d[:, 2])
+    def neck(y):
+        da = np.abs((ang[None] - mine[:, None] + np.pi) % (2 * np.pi) - np.pi); k = np.exp(-(da / .16) ** 2 - ((h[None] - y[:, None]) / .010) ** 2) + 1e-9; g = (k * rad[None]).sum(1) / k.sum(1); return gaussian_filter1d(g, m * .02, mode="wrap")
+    wave = lambda k, f: .0011 * np.sin(s / S * 2 * np.pi * f + k * 2.1 + seed) + .0008 * np.sin(s / S * 2 * np.pi * (f * 2 + 1) - k * 1.3); X, A = [], []; R0 = np.linalg.norm((p - axis(y0)) * [1, 0, 1], axis=1); base_ = q["A"][r].copy(); base_[:, 0] = s; base_[:, 2] = 5; run = 0.; prev = p; low = neck(top)
+    y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0))
+    for k, t in enumerate((.16, .34, .54, .78, 1., 1.05, .98, .80, .60, .35, 1 - fall)):
+        out = k > 4; y = (y1 if t > .3 or out else .5 * y0 + .5 * y1); y = y + (top - y) * min(t, 1.05) + (.0015 * np.sin(s / S * 12.6 + 1) if k > 7 else 0); g = np.maximum(neck(y), low * .97) + off; g = g + (R0 - g) * (max(1 - t / .50, 0) ** 1.7 if not out else .28 * max(1 - (t + .1) / .5, 0) ** 1.5); g = g + wave(k if not out else k * .5, 5) + (thick * (0, .9, 2.0, 2.5, 2.8, 2.9, 2.7)[k - 4] if k > 4 else 0); x = axis(y) + d * g[:, None]; x[:, 1] = y; run += np.linalg.norm(x - prev, axis=1).mean(); prev = x; c = base_.copy(); c[:, 1] = run; X.append(x); A.append(c)
+    e = A[-1].copy(); e[:, 2] = 8; o = d * thick; X += [X[-1] - o * .5 - [0, .0014, 0], X[-1] - o + [0, .001, 0]]; A += [e, e]; rows(q, r, X, A); return q
 
 
 def collar(q, r, w, notch=-.045, lapel=.085, wide=.066, stand=.026, brk=1.02, thick=.0045, lift=.006, shirt=False):
@@ -166,18 +189,18 @@ def tube(p, r, W, k=6, flat=1., closed=False):
 
 def glasses(w, b, wide=.0018, round_=.5, tall=1., dark=False, **k):
     """a frame on the nose and the ears; dark: with dark glasses in it"""
-    F = b["face"]; W = np.zeros(24); W[BI["head"]] = 1; hd = b["W"][:, BI["head"]] > .5; T = cKDTree(b["x"][hd]); n = b["n"][hd]; x = b["x"][hd]; tip = F["tip"]; z0 = F["ez"] + F["er"] + .013; y0 = F["ey"] - .004; hx, hy = .0265, .0205 * tall; a = np.linspace(0, 2 * np.pi, 41)[:-1]; q = 2 + 2.2 * (1 - round_); parts, lens = [], []
+    F = b["face"]; W = np.zeros(24); W[BI["head"]] = 1; hd = b["W"][:, BI["head"]] > .5; T = cKDTree(b["x"][hd]); n = b["n"][hd]; x = b["x"][hd]; tip = F["tip"]; z0 = F["ez"] + F["er"] + .013; y0 = F["ey"] - .004; hx, hy = .0265, .0205 * tall; a = np.linspace(0, 2 * np.pi, 21)[:-1] + .16; q = 2 + 2.2 * (1 - round_); parts, lens = [], []
     nose = x[(np.abs(x[:, 0]) < .004) & (np.abs(x[:, 1] - y0 - .006) < .004), 2]; z0 = max(z0, nose.max() + .003); bend = lambda X: z0 - 2.0 * np.maximum(np.abs(X) - .008, 0) ** 1.75 * 1.2
     for sg in (-1, 1):
-        c, s = np.cos(a), np.sin(a); X = sg * (F["ex"] + .0015) + hx * np.sign(c) * np.abs(c) ** (2 / q); Y = y0 + hy * np.sign(s) * np.abs(s) ** (2 / q) * (1 + .10 * np.sign(c) * sg * (s < 0)); Z = bend(X) - .10 * (y0 + hy - Y); r = np.stack([X, Y, Z], 1); parts.append(tube(r, wide, W, closed=True, k=6))
-        if dark: m = r.mean(0) + [0, 0, .0015]; V = np.vstack([r, m[None]]); f = np.array([(i, (i + 1) % 40, 40) for i in range(40)]); nn = normals(V, f); f = f if nn[:, 2].sum() > 0 else f[:, ::-1]; lens.append((V, np.vstack([f, f[:, ::-1]]), np.tile(W, (41, 1))))
+        c, s = np.cos(a), np.sin(a); X = sg * (F["ex"] + .0015) + hx * np.sign(c) * np.abs(c) ** (2 / q); Y = y0 + hy * np.sign(s) * np.abs(s) ** (2 / q) * (1 + .10 * np.sign(c) * sg * (s < 0)); Z = bend(X) - .10 * (y0 + hy - Y); r = np.stack([X, Y, Z], 1); parts.append(tube(r, wide * 1.12, W, closed=True, k=3))
+        if dark: m = r.mean(0) + [0, 0, .0015]; V = np.vstack([r, m[None]]); f = np.array([(i, (i + 1) % 20, 20) for i in range(20)]); nn = normals(V, f); f = f if nn[:, 2].sum() > 0 else f[:, ::-1]; lens.append((V, np.vstack([f, f[:, ::-1]]), np.tile(W, (21, 1))))
         # the temple runs from the corner of the frame to the top of the ear and bends down behind it
         ear = x[(x[:, 0] * sg > F["xe"] + .001)]; ez, ey = ear[:, 2].mean() - .004, y0 + .004; p0 = np.array([sg * (F["ex"] + hx + .003), y0 + hy * .55, bend(F["ex"] + hx) - .002]); p1 = np.array([sg * (F["xe"] + .004), ey + .006, ez + .004]); L = [p0, p0 + [sg * .0035, 0, -.006]] + [p0 + (p1 - p0) * t for t in np.linspace(.12, 1, 10)] + [p1 + [sg * -.001, -.012, -.014], p1 + [sg * -.002, -.030, -.020]]; L = np.array(L)
         for j in range(2, len(L)):
             d, i = T.query(L[j]); o = ((L[j] - x[i]) * n[i]).sum()
             if o < wide + .0008: L[j] += n[i] * (wide + .0008 - o) * [1, .2, .2]
-        parts.append(tube(L, wide * 1.1, W, k=6, flat=.6))
-    g = np.linspace(-1, 1, 9); X = g * (F["ex"] + .0015 - hx + .001); parts.append(tube(np.stack([X, y0 + .005 + .003 * (1 - g ** 2), bend(X) + .0005 + .002 * (1 - g ** 2)], 1), wide, W)); return parts, lens
+        parts.append(tube(L[[0, 1, 3, 6, 9, 11, 12, 13]], wide * 1.25, W, k=3, flat=.6))
+    g = np.linspace(-1, 1, 5); X = g * (F["ex"] + .0015 - hx + .001); parts.append(tube(np.stack([X, y0 + .005 + .003 * (1 - g ** 2), bend(X) + .0005 + .002 * (1 - g ** 2)], 1), wide * 1.12, W, k=3)); return parts, lens
 
 
 def solid(parts, kind, part, **more):

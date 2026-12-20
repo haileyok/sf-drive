@@ -26,7 +26,7 @@ def look(V, T, name, most, body):
         low_ = v[:, shoe]; on = (low_[..., 1] < .007) & (np.roll(low_[..., 1], -1, 0) < .007); dz = np.abs(np.roll(low_[..., 2], -1, 0) - low_[..., 2] + c["stride"] / c["moments"]) * c["moments"] / c["seconds"]; q = dz[on]; own = k == L_["clips"]["walk"]
         if own and len(q): say(np.median(q) < .03 and np.percentile(q, 90) < .12, "   %s: what touches the ground moves %.3f m/s in the middle, nine tenths below %.3f" % (k, np.median(q), np.percentile(q, 90)))
 
-R = m[..., :3]; e = np.abs(np.einsum("...ij,...kj->...ik", R, R) - np.eye(3)).max(); say(e < .01, "matrices are turns, off by %.4f" % e); say(sum(c["moments"] for c in P["clips"].values()) == P["moments"], "moments", P["moments"])
+R = np.delete(m[..., :3], 23, 2); e = np.abs(np.einsum("...ij,...kj->...ik", R, R) - np.eye(3)).max(); say(e < .01, "matrices are turns (but `spare`, the stretch of the skirts), off by %.4f" % e); say(sum(c["moments"] for c in P["clips"].values()) == P["moments"], "moments", P["moments"])
 for k, c in P["clips"].items():
     q = m[:, c["first"]:c["first"] + c["moments"]]; v = np.abs(np.diff(np.concatenate([q, q[:, :1]], 1), axis=1)).max((2, 3, 4)); say(v[:, -1].max() < 1.6 * np.median(v) + .02 or v[:, -1].max() <= v[:, :-1].max(), k, "closes: last step %.3f, others up to %.3f" % (v[:, -1].max(), v[:, :-1].max()))
 b = np.fromfile(d + "/" + P["files"]["crowd"], np.uint8); nc, nt = (int(x) for x in b[:8].view("<u4")); say(len(b) == 8 + nc * 16 + nt * 6, "crowd.bin", nc, "corners", nt, "triangles", len(b), "bytes"); V = b[8:8 + nc * 16].view(D); T = b[8 + nc * 16:].view("<u2").reshape(-1, 3)

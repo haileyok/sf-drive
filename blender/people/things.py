@@ -96,11 +96,44 @@ def backpack(w, P, colour=(.04, .045, .055), trim=(.02, .02, .022), wide=.29, hi
     b = solid(S, "straps", 6); b["paint"] = ("bag", dict(colour=trim, trim=trim, strap=True)); l = np.linspace(-1, 1, 11); loop = np.stack([.030 * l, yt - .006 + .026 * np.sqrt(np.maximum(1 - l ** 4, 0)), np.full(11, zb - .020)], 1); r = solid([tube(loop, .0045, on(1, ("bag", .8), ("chest", .2))[0], k=5)], "plain", 6); r["paint"] = ("plain", dict(colour=trim, rough=.8)); return [bag, b, r]
 
 
-def crossbody(w, P, side=-1, at=34, y=.985, wide=.23, high=.165, deep=.062, colour=(.10, .045, .022), trim=None, strap=.026, seed=2, **k):
-    """a small bag at the hip, its strap over the other shoulder. at: how far round from the front, in degrees"""
+def crossbody(w, P, side=-1, at=34, y=.985, wide=.23, high=.165, deep=.062, colour=(.10, .045, .022), trim=None, strap=.026, seed=2, out=.100, **k):
+    """a small bag at the hip, its strap over the other shoulder. at: how far round from the front, in degrees; out: how far from the middle the strap lies on the shoulder"""
     from paint import fbm
     c = Cloth(w, P); J = w.J; a = np.radians(at) * side; d = np.array([np.sin(a), 0, np.cos(a)]); r = np.array([np.cos(a), 0, -np.sin(a)]); o0 = np.array([0, y, J["hips"][2]]); q = c.x - o0; m = (np.abs(q[:, 1]) < high * .5) & (np.abs(q @ r) < wide * .42); far = np.percentile(q[m] @ d, 92); o = o0 + d * (far + deep / 2 + .001); R = np.stack([r, [0, 1, 0], d], 1); G = Grid([-.2] * 3, [.2] * 3, .0052); g = G.points(); s = g.copy(); s[:, 0] /= 1 + .06 * smooth(.08, -.08, g[:, 1]); F = box(s, (wide / 2, high / 2, deep / 2), .024); fl = box(g - [0, high * .20, deep / 2 + .002], (wide / 2 + .002, high * .32, .008), .007); F = smin(F, fl, .006) + .006 * (fbm(g + 3, 16, 2, seed) - .5); v, f = shell(G, F, .0062); A = np.zeros((len(v), 7)); A[:, 4:] = v; x = v @ R.T + o; f = facing_out(x, f, x.mean(0)); hw = ("hips", .85), ("thigh" + ("L" if side < 0 else "R"), .15); trim = trim or tuple(np.array(colour) * .8); bag = dict(x=x, n=normals(x, f), f=f, A=A, W=on(len(x), *hw), kind="purse", part=6, size=(wide, high, deep), paint=("bag", dict(colour=colour, trim=trim, flap=True, **k)))
-    e1, e2 = o + R @ [-.98 * wide / 2 * side, high * .42, 0], o + R @ [.98 * wide / 2 * side, high * .42, 0]; ys = J["uarmL"][1] + .06; zf, zb = J["chest"][2] + .15, J["chest"][2] - .13; C = [e1, (.02 * -side, J["chest"][1] + .02, zf), (.082 * -side, ys + .0, J["neck"][2] + .045), (.090 * -side, ys + .02, J["neck"][2] - .02), (.03 * -side, J["chest"][1] + .04, zb), (.12 * side, y + .16, J["hips"][2] - .10), e2]; Q, n, W = c.taut(C, .0025, m=110, hold=.03); u = np.linspace(0, 1, len(Q)); e = np.maximum(smooth(.05, 0, u), smooth(.95, 1, u))[:, None]; W = W * (1 - e) + on(1, *hw) * e; b = solid([band(Q, n, strap, .0032, W)], "straps", 6); b["paint"] = ("bag", dict(colour=trim, trim=trim, strap=True, **{a: k[a] for a in ("leather",) if a in k})); return [bag, b]
+    e1, e2 = o + R @ [-.98 * wide / 2 * side, high * .42, 0], o + R @ [.98 * wide / 2 * side, high * .42, 0]; ys = J["uarmL"][1] + .06; zf, zb = J["chest"][2] + .15, J["chest"][2] - .13; C = [e1, (.02 * -side, J["chest"][1] + .02, zf), ((out - .006) * -side, ys + .0, J["neck"][2] + .045), (out * -side, ys + .02, J["neck"][2] - .02), (.03 * -side, J["chest"][1] + .04, zb), (.12 * side, y + .16, J["hips"][2] - .10), e2]; Q, n, W = c.taut(C, .0025, m=110, hold=.03); u = np.linspace(0, 1, len(Q)); e = np.maximum(smooth(.05, 0, u), smooth(.95, 1, u))[:, None]; W = W * (1 - e) + on(1, *hw) * e; b = solid([band(Q, n, strap, .0032, W)], "straps", 6); b["paint"] = ("bag", dict(colour=trim, trim=trim, strap=True, **{a: k[a] for a in ("leather",) if a in k})); return [bag, b]
 
 
-KIND = dict(cap=hat, beanie=hat, hard=hat, backpack=backpack, crossbody=crossbody, headphones=headphones)
+def grip(w, S):
+    """a hand at rest: where it is, and three directions: up when something is held upright in it, where the fingers point, where the palm looks"""
+    J, d = w.P.J, -1 if S == "L" else 1; o = J["hand" + S]; f = norm(J[f"finger3-1.{S}"] - o); s = norm(np.cross(J[f"finger2-1.{S}"] - o, J[f"finger5-1.{S}"] - o)); s = s * -np.sign(s[0]) * d; s = norm(s - f * (f @ s)); return o, np.cross(s, f) * d, f, s
+
+
+def lathe(R, H, k=14):
+    """a round thing: radii at heights, along y"""
+    a = 2 * np.pi * np.arange(k) / k; V = np.vstack([np.stack([r * np.cos(a), np.full(k, h), r * np.sin(a)], 1) for r, h in zip(R, H)] + [[[0, H[0], 0], [0, H[-1], 0]]]); n = len(R); i = np.arange(k); j = (i + 1) % k; F = [q for m in range(n - 1) for q in (np.stack([m * k + i, m * k + k + i, m * k + j], 1), np.stack([m * k + j, m * k + k + i, m * k + k + j], 1))] + [np.stack([np.full(k, n * k), i, j], 1), np.stack([np.full(k, n * k + 1), (n - 1) * k + j, (n - 1) * k + i], 1)]; return V, np.vstack(F)
+
+
+def cup(w, P, side="R", colour=(.56, .54, .50), sleeve=(.30, .19, .10), lid=(.025, .022, .020), **k):
+    """coffee to go; the hand holds it upright in the clips with `cup` in their name"""
+    o, u, f, s = grip(w, side); R = np.stack([f, u, s], 1); c = o + f * .088 + s * .046 - u * .012; S = []
+    for r, h, col, ro in (((.028, .0385), (-.058, .050), colour, .55), ((.0322, .0384), (-.026, .030), sleeve, .9), ((.0412, .0418, .0385, .037), (.048, .055, .057, .066), lid, .35)): V, F = lathe(r, h); b = solid([(V @ R.T + c, F if np.linalg.det(R) > 0 else F[:, ::-1], on(len(V), ("hand" + side, 1)))], "held", 6); b["paint"] = ("plain", dict(colour=col, rough=ro)); S.append(b)
+    return S
+
+
+def phone(w, P, side="R", colour=(.018, .018, .020), **k):
+    """in the hand of the clips with `phone` in their name"""
+    o, u, f, s = grip(w, side); R = np.stack([u, f, s], 1); G = Grid([-.045, -.085, -.012], [.045, .085, .012], .0045); v, q = G.surface(box(G.points(), (.0365, .076, .0045), .0042).reshape(G.n)); q = facing_out(v, q, v.mean(0)); c = o + f * .100 + s * .030 - u * .004; x = v @ R.T + c; q = facing_out(x, q, x.mean(0)); b = solid([(x, q, on(len(x), ("hand" + side, 1)))], "held", 8); b["paint"] = ("plain", dict(colour=colour, rough=.22)); return [b]
+
+
+def carrier(w, P, side="L", cloth=False, colour=(.36, .225, .12), wide=.27, high=.33, deep=.13, drop=.13, seed=3, **k):
+    """a paper bag or a cloth bag that hangs from a hand: its handles go through the fingers"""
+    from paint import fbm
+    o, u, f, s = grip(w, side); h = o + f * .088 + s * .022; W = on(1, ("hand" + side, 1))[0]; soft = cloth; colour = (.42, .38, .30) if cloth and colour == (.36, .225, .12) else colour; c = h - [0, drop + high / 2, 0]; G = Grid([-deep / 2 - .05, -high / 2 - .04, -wide / 2 - .05], [deep / 2 + .05, high / 2 + .04, wide / 2 + .05], .0065); g = G.points(); q = g.copy(); t = q[:, 1] / high
+    if soft: q[:, 0] /= .55 + .75 * smooth(.45, -.35, t); q[:, 2] /= 1 - .06 * smooth(.0, .5, t)
+    else: q[:, 0] /= 1 - .22 * smooth(-.1, .5, t)
+    F = box(q, (deep / 2, high / 2, wide / 2), .030 if soft else .009) + (.016 if soft else .007) * (fbm(g + 5, 13 if soft else 24, 2, seed) - .5); v, fc = shell(G, F, .0085 if soft else .0075); A = np.zeros((len(v), 7)); A[:, 4:] = v; x = v + c; b = dict(x=x, n=normals(x, fc), f=fc, A=A, W=np.tile(W, (len(x), 1)), kind="purse", part=6, size=(wide, high, deep), paint=("sack", dict(colour=colour, paper=not soft))); S = []
+    for sg in (-1, 1): l = np.linspace(-1, 1, 11); z = np.abs(l) ** 1.6 * np.sign(l) * wide * .26; y = h[1] + .004 - (h[1] - c[1] - high / 2 + .012) * np.abs(l) ** 1.7; S.append(tube(np.stack([h[0] + sg * (deep * .36 * np.abs(l) ** 1.5 + .004), y, h[2] + z], 1), .0034 if not soft else .0060, W, k=4, flat=1. if not soft else .45))
+    r = solid(S, "straps", 6); r["paint"] = ("plain", dict(colour=tuple(np.array(colour) * (.85 if soft else 1.0)), rough=.9)); return [b, r]
+
+
+KIND = dict(cup=cup, phone=phone, carrier=carrier, cap=hat, beanie=hat, hard=hat, backpack=backpack, crossbody=crossbody, headphones=headphones)

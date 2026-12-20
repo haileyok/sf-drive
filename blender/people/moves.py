@@ -139,7 +139,11 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=0., still=.55,
             h = np.where(ph <= end, 0, np.maximum(h, 0) * np.minimum(1, np.minimum((ph - end) / .06, (1 - ph) / .05))); rl = np.where(ph <= end, 0, rl * gx); bend = np.clip(pit, 0, .9) * np.clip((end + .12 - ph) / .12, 0, 1) * (ph < .9)
         else: m = np.median(a, 0); spot[:] = m; h = np.zeros(n); yw = np.full(n, np.median(yw)); bend = np.zeros(n)
         if feet is not None and S in feet: spot[:, 0], spot[:, 2] = feet[S][0], feet[S][1]; yw = np.full(n, np.radians(feet[S][2]) * d)
-        Ry_ = np.stack([turn(Y, np.degrees(t - yaw0)) @ np.eye(3) for t in yw]); Yq = np.stack([turn(Y, np.degrees(t)) for t in yw]); F = np.einsum("nij,njk,nkl->nil", Yq, Rx, np.stack([turn(Z, np.degrees(t)) for t in rl])); swing = np.einsum("nij,nj->ni", Yq, np.einsum("nij,nj->ni", Rx, piv) - piv); ankle = spot - swing; ankle[:, 1] = ank[1] + h - swing[:, 1]; un = turn(Y, np.degrees(-yaw0)); R["foot" + S] = F @ un; R["toe" + S] = np.einsum("nij,njk,nkl->nil", Yq, np.stack([turn(X, np.degrees(t)) for t in pit - bend]), np.stack([turn(Z, np.degrees(t)) for t in rl])) @ un; T2[S] = (ankle, kn)
+        Ry_ = np.stack([turn(Y, np.degrees(t - yaw0)) @ np.eye(3) for t in yw]); Yq = np.stack([turn(Y, np.degrees(t)) for t in yw]); F = np.einsum("nij,njk,nkl->nil", Yq, Rx, np.stack([turn(Z, np.degrees(t)) for t in rl])); swing = np.einsum("nij,nj->ni", Yq, np.einsum("nij,nj->ni", Rx, piv) - piv); ankle = spot - swing; ankle[:, 1] = ank[1] + h - swing[:, 1]; un = turn(Y, np.degrees(-yaw0)); R["foot" + S] = F @ un; R["toe" + S] = np.einsum("nij,njk,nkl->nil", Yq, np.stack([turn(X, np.degrees(t)) for t in pit - bend]), np.stack([turn(Z, np.degrees(t)) for t in rl])) @ un
+        if walk:                                                                  # neither heel nor ball nor the tip of the toes goes into the ground
+            u = norm(toe * [1, 0, 1]); knuckle = ankle + np.einsum("nij,j->ni", R["foot" + S], toe); pts = [ankle + np.einsum("nij,j->ni", R["foot" + S], np.array([0, -ank[1], 0]) + u * z) for z in (-.055, long)] + [knuckle + np.einsum("nij,j->ni", R["toe" + S], np.array([0, .006 - J["toe" + S][1], 0]) + u * z) for z in (.0, .085)]
+            up = np.maximum(-np.min([p[:, 1] for p in pts], 0), 0); up = np.maximum(up, smooth(np.concatenate([up] * 3)[:, None], 3)[n:2 * n, 0]) * (ph > end - .1); ankle[:, 1] += up
+        T2[S] = (ankle, kn)
     # nobody's legs are pulled longer than they are: the hips come down a little where they would be
     drop = 0
     for S in "LR":
@@ -194,6 +198,28 @@ def phone(look=.0, S="R", low=0.):
     return f
 
 
+def cup(S="R"):
+    """a drink held in front of the ribs"""
+    def f(J, R, P, n):
+        t = np.arange(n) / n * 2 * np.pi; d = 1 if S == "R" else -1; hand = np.stack([d * (.165 + .005 * np.sin(t)), -.165 + .007 * np.sin(2 * t + 1), .235 + .008 * np.cos(t)], 1); reach(J, R, P, n, S, hand, (-d * .92, .10, .38), (-d * .34, .16, .92), .30)
+    return f
+
+
+def carry(S="L"):
+    """an arm with a weight at its end hardly swings"""
+    def f(J, R, P, n):
+        d = 1 if S == "R" else -1
+        for b, k in (("uarm", .24), ("farm", .22), ("hand", .15)): q = quat(R[b + S]); i = np.tile([0, 0, 0, 1.], (n, 1)); R[b + S] = turn([0, 0, 1], d * 3.5) @ mats(slerp1(i, q, k))
+    return f
+
+
+def strap(S="R"):
+    """a hand at the strap of a bag, in front of the shoulder"""
+    def f(J, R, P, n):
+        t = np.arange(n) / n * 2 * np.pi; d = 1 if S == "R" else -1; hand = np.stack([d * (.135 + .003 * np.sin(t)), -.055 + .005 * np.sin(2 * t), .185 + .004 * np.cos(t)], 1); reach(J, R, P, n, S, hand, (-d * .35, .10, -.93), (-d * .55, .80, .22), .75)
+    return f
+
+
 def sway(M, n, side=1, amount=.042):
     """weight on one leg, later on the other: the hips go over it, tip, and the shoulders answer"""
     t = np.arange(n) / n; s = np.tanh(3.2 * np.sin(2 * np.pi * t + .6)) * side; s = s + .10 * np.sin(6 * np.pi * t); tip = 4.2 * s
@@ -212,6 +238,11 @@ def clips(B, same=None):
     q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh)
     q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2)
     q = {k: v for k, v in SRC("stand_old", lambda: standing(get("Old_ID"), 12)).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=8)
+    K = "walk_phone"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K) or 1.18, arms=phone(low=-.05), chin=24, lean=2)
+    K = "walk_cup"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=cup())
+    K = "walk_carry"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=carry())
+    K = "walk_strap"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K), arms=strap())
+    q = {k: v for k, v in SRC("stand_cup", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96, -1, .036); C["stand_cup"] = lay(B, q, False, wide, feet=dict(L=(-.12, .04, 16), R=(.12, -.02, 12)), shift=sh, arms=cup())
     return C
 
 

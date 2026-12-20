@@ -3,7 +3,7 @@ clean: pictures and forms in <to> that are no longer named go, each by its name 
 import json, os, re, shutil, sys
 
 
-def named(d): L = d["looks"]; return [d["files"]["crowd"], d["files"]["moves"]] + [p for l in L for p in l["pictures"].values()] + [p for l in L if l["forms"][0] for p in (l["forms"][0]["file"], *l["forms"][0]["pictures"].values())]
+def named(d): L = d["looks"]; return [d["files"]["crowd"], d["files"]["moves"]] + [p for q in d["files"].get("cloth", {}).values() for p in q.values()] + [p for l in L for p in l["pictures"].values()] + [p for l in L if l["forms"][0] for p in (l["forms"][0]["file"], *l["forms"][0]["pictures"].values())]
 
 
 if __name__ == "__main__":
