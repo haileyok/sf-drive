@@ -15,5 +15,7 @@ export function paceUploads(gl: WebGL2RenderingContext, every = 96e6): void {
   const area = (o: unknown) => { const s = o as { width?: number; height?: number } | null; return s && typeof s === "object" && s.width ? s.width * (s.height ?? 1) * 4 : 0; };
   wrap("bufferData", (a) => size(a[1]));
   wrap("bufferSubData", (a) => size(a[2]));
-  for (const t of ["texImage2D", "texSubImage2D", "texSubImage3D", "texImage3D"] as const) wrap(t, (a) => { const d = a[a.length - 1]; return size(d) || (ArrayBuffer.isView(a[a.length - 2]) ? size(a[a.length - 2]) : area(d)); });
+  for (const t of ["texImage2D", "texSubImage2D", "texSubImage3D", "texImage3D"] as const) wrap(t, (a) => {
+    if (t === "texSubImage2D" && a.length === 9) return (a[4] as number) * (a[5] as number) * 4; // a strip of a picture (net.ts)
+    const d = a[a.length - 1]; return size(d) || (ArrayBuffer.isView(a[a.length - 2]) ? size(a[a.length - 2]) : area(d)); });
 }
