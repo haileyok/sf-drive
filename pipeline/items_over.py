@@ -69,6 +69,29 @@ def garlands(P, near, fronts, trees):
     return n
 
 
+def shoes(P, near):
+    """Shoes that somebody threw over a telephone wire, in the middle of its sag and above a road: one pair or two for every second or third square of 256 m."""
+    import items_ground
+    import sfm
+    n = 0
+    for f in sorted((OUT / "wires").glob("*.sfm")) if "wire_shoes" in P.cat else ():
+        i, j = map(int, f.stem.split("_"))
+        if near and np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) > near[2] + 190:
+            continue
+        for m in sfm.read(f):
+            p, d, w = (np.asarray(m[k], float)[::2] for k in ("position", "dir", "uv"))
+            c = np.flatnonzero((w[:, 1] > .0115) & (np.abs(d[:, 1]) < .02))
+            for q in range(2):
+                key = ("shoes", i, j, q)
+                for t in range(12 if len(c) and rnd("is", *key) < .3 else 0):
+                    e = c[int(rnd("at", *key, t) * len(c))]
+                    a = p[e, [0, 2]] + (i * 256, j * 256)
+                    if items_ground.name(a) == "road" and 6 < p[e, 1] - float(on_ground([a])[0]) < 10:
+                        n += bool(P.put("wire_shoes", a, float(p[e, 1]), float(np.arctan2(-d[e, 2], d[e, 0])), key, "over"))
+                        break
+    return n
+
+
 def tall(P, kind, look, p, y, heading, size=1.0):
     P.tall.append([kind, int(look), round(float(p[0]), 3), round(float(y), 3), round(float(p[1]), 3), round(float(heading), 4), round(float(size), 3)])
     P.n["tall"] = P.n.get("tall", 0) + 1
@@ -127,7 +150,7 @@ def sea():
 
     import sfm
     s = np.asarray(Image.open(OUT / "surface.png")) == 6
-    T = np.concatenate([m["position"][m["index"].reshape(-1, 3)] for m in sfm.read(OUT / "backdrop.sfm") if m["material"] == "water"])
+    T = np.concatenate([m["position"][m["index"].reshape(-1, 3)] for m in sfm.read(next(f for f in (OUT / "far_land.sfm", OUT / "backdrop.sfm") if f.exists())) if m["material"] == "water"])
 
     def at(p):
         if CORE[0] <= p[0] < CORE[2] and CORE[1] <= p[1] < CORE[3]:
@@ -256,11 +279,47 @@ def bay(P, near, at):
     return n
 
 
+def buoys(P, near, at):
+    """Lit buoys on both sides of the way in from the north and along the piers, cans and nuns before the harbours, balls to moor at in front of the beach at Aquatic Park, floats of crab pots off the wharves."""
+    if near or "buoy" not in P.cat:
+        return 0
+    n, there = 0, []
+
+    def put(look, x, z, room, apart):
+        nonlocal n
+        if at((x, z)) is None or any(at((x + room * a, z + room * b)) is None for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))) or any(np.hypot(x - a, z - b) < apart for a, b in there):
+            return
+        there.append((x, z))
+        tall(P, "buoy", look, (x, z), at((x, z)), 6.28 * rnd("buoy", round(x), round(z)))
+        n += 1
+
+    for i in range(9):                                                                # red on the right for who comes in from the sea
+        x = -3000 + 780 * i
+        put(0 if i % 3 else 2, x, 4050 + 500 * np.sin(i * .6), 40, 200), put(1, x + 260, 4620 + 500 * np.sin(i * .6), 40, 200)
+    for i in range(9):
+        put(1 if i % 2 else 0, 3350 + 60 * (i % 3), 1900 - 560 * i, 40, 200)
+    for box in HARBOURS[:1] + HARBOURS[2:]:                                           # before each harbour, where it is open water
+        for look, a in ((3, -.35), (4, .35)):
+            c = np.array([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])
+            d = np.array([1., 0]) if c[0] > 2000 else np.array([0, 1.])
+            for t in range(100, 700, 20):
+                x, z = c + d * t + np.array([d[1], d[0]]) * a * 90
+                if all(at((x + 25 * p, z + 25 * q)) is not None for p, q in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))):
+                    put(look, x, z, 25, 30)
+                    break
+    for i in range(400):                                                              # near the shore: x of the north side, z of the east side
+        k = rnd("near", i)
+        x, z = (-900 + 2600 * rnd("bx", i), 2700 + 900 * rnd("bz", i)) if k < .6 else (2450 + 500 * rnd("bx", i), -2600 + 3600 * rnd("bz", i))
+        if n < 75 and at((x, z)) is not None and any(at((x + 130 * np.cos(a), z + 130 * np.sin(a))) is None for a in np.arange(6)):
+            put(5 if rnd("bl", i) < .7 else 6, x, z, 16, 24)
+    return n
+
+
 def water(P, near):
     if "container_ship" not in P.cat:
         return {}
     at = sea()
-    return {"boats": harbours(P, near, at), "bay": bay(P, near, at)}
+    return {"boats": harbours(P, near, at), "bay": bay(P, near, at), "buoys": buoys(P, near, at)}
 
 
 def write(P, folder):
@@ -268,7 +327,7 @@ def write(P, folder):
     kinds, squares = sorted({r[0] for r in P.tall}), {}
     for r in P.tall:                                                                  # how far away a square is still worth drawing: boats at their docks for 2.4 km, the rest always
         at = int(r[2] // 256), int(r[4] // 256)
-        squares[at] = max(squares.get(at, 0), 2400 if r[0] in (*LONG, "float_dock") else 99999)
+        squares[at] = max(squares.get(at, 0), 2400 if r[0] in (*LONG, "float_dock", "buoy") else 99999)
     f = folder / "tall.new"
     f.write_text(json.dumps({"kinds": kinds, "squares": sorted([*k, v] for k, v in squares.items()), "rows": [[kinds.index(r[0]), *r[1:]] for r in P.tall]}, separators=(",", ":")))
     f.replace(folder / "tall.json")
