@@ -141,6 +141,8 @@ class Place:
         if look is None:                                                              # another look than its neighbours
             there = self.seen(kind, p)
             n = next((m for m in ((n + q) % c["looks"] for q in range(c["looks"])) if m not in there), n)
+        if kind == "wood_chair":                                                      # one has fallen over, one has a hole in its seat, one a note saying it is free: for the kerb
+            n = (0, 4, 8)[n % 3] if place in ("shop_window", "cafe") else n - 3 if n in (3, 7) and place not in ("kerb_bulk", "alley") else n
         self.used.setdefault((kind, int(p[0] // 30), int(p[1] // 30)), []).append((p[0], p[1], n))
         t[1].append([t[0].index(kind), n, round(float(p[0] % 256), 3), round(float(y), 3), round(float(p[1] % 256), 3),
                      round(float(heading), 3), round(k, 3)])
