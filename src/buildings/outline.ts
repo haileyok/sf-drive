@@ -207,12 +207,15 @@ export function outline(part: Part, wantBays: boolean): Wall[] {
   for (let i = 0; i < n; ) {
     const e = R[i];
     if (e.k !== "street") { out.push(plain(e)); i++; continue; }
+    // what stands behind a lower part of the same house is a front of its own: drawn in one line with the open one, both would move
+    const level = (q: E) => q.lo === e.lo || Math.abs(q.lo - e.lo) < 1;
     // direction of the front: the longest street edge near the start of the run
     let T = e;
-    for (let j = i; j < Math.min(n, i + 7); j++) { if (R[j].k !== "street" && R[j].l > 2.6) break; if (R[j].k === "street" && R[j].l > T.l && R[j].dx * e.dx + R[j].dz * e.dz > 0.3) T = R[j]; }
+    for (let j = i; j < Math.min(n, i + 7); j++) { if (R[j].k !== "street" && R[j].l > 2.6) break; if (R[j].k === "street" && level(R[j]) && R[j].l > T.l && R[j].dx * e.dx + R[j].dz * e.dz > 0.3) T = R[j]; }
     let end = i;
     for (let j = i; j < n; j++) {
       const q = R[j], dot = q.dx * T.dx + q.dz * T.dz;
+      if (q.k === "street" && !level(q)) break;
       if (q.k === "street" && dot > 0.86) { end = j; continue; }
       if (q.l > 2.6 || dot < -0.5 || j - end > 3) break;
     }

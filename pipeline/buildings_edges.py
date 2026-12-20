@@ -5,6 +5,7 @@ import numpy as np
 import shapely
 from shapely.geometry.polygon import orient
 
+from common import CORE
 from heightfield import H
 
 REACH = 16.0      # a wall within this distance of a curb, with nothing in between, is a street front
@@ -27,12 +28,14 @@ class Surroundings:
 
     def __init__(self, recs, curb_lines):
         self.parts, self.top, self.rec, self.up = [], [], [], []
+        core = shapely.box(*CORE)
         for k, r in enumerate(recs):
+            out = not core.contains(r["poly"].centroid)   # beyond the edge of the map: it isn't drawn (buildings.emit)
             for p in r["parts"]:
                 self.parts.append(p["poly"])
                 self.top.append(p["y1"])
                 self.rec.append(k)
-                self.up.append(bool(r.get("canopy")) or p.get("y0", -99) > r["ground"] + 2.5)  # hangs in the air: hides nothing
+                self.up.append(out or bool(r.get("canopy")) or p.get("y0", -99) > r["ground"] + 2.5)  # hangs in the air: hides nothing
         self.parts, self.top, self.rec = np.array(self.parts, object), np.array(self.top), np.array(self.rec)
         self.up = np.array(self.up)
         self.tree = shapely.STRtree(self.parts)
