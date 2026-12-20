@@ -3,16 +3,17 @@ without its compiler is ten times slower at that.
 
 split()  LOD0: its leaves in two meshes. LOD0 ends at about 25 m, but the outermost leaves, the LAST primitive with the leaf material, stay on top of LOD1 up to
          about 57 m: the outline against the sky and the light on single leaves remain, for a third of the triangles.
-finish() LOD1 of all looks: leaf cards that reach over the outline of LOD0 have an odd COLOR_0.b (the phase of the flutter; one step in 255 is not
-         seen); src/props-dev/trees.ts shows them only where the outermost leaves go. And for each look a node "shade <look>", the form that throws its shadow
-         (as treeForm() in src/props-dev/shadeForms.ts makes it)."""
+finish() LOD1 of all looks: leaf cards that cover sky which LOD0 leaves open, over its outline or in the gaps of the crown, have an odd COLOR_0.b (the
+         phase of the flutter; one step in 255 is not seen); src/props-dev/trees.ts shows them only where the outermost leaves go. As many as it takes for
+         as much light through the crown as in LOD0. And for each look a node "shade <look>", the form that throws its shadow (as treeForm() in
+         src/props-dev/shadeForms.ts makes it)."""
 import numpy as np
 
 import glbpack
 
 OUTER, SHARE = 9000, .6                                              # triangles at most, and share of all leaves at most
 LEAVES, WOOD = 1400, 420                                             # triangles of the shadow form
-STICKS, HIDE = .05, .28                                              # share of the views in which a pad may reach over the outline; share of all pads that wait at most
+FINE, HIDE = 20., .6                                                 # points a metre when the light through a crown is measured; share of all pads that wait at most
 CELL, DEEP = .22, .30                                                # m: how finely a crown is looked at, how far behind the first leaf one still counts as seen
 
 
@@ -138,32 +139,73 @@ def split(data):
     return g.bytes() if g.changed else data
 
 
-def all_cards(near):
-    """middles of all leaf cards of a LOD0, metres"""
-    g, out = Glb(near), []
-    for node in g.J["nodes"]:
-        for p in g.leaves(g.J["meshes"][node["mesh"]]) if "mesh" in node else []:
-            _, _, _, some, _, mid = cards(g, p, node)
-            out.append(mid[some])
-    return np.concatenate(out) if out else None
+def points(g, node, prims, hole, rng):
+    """points spread over what one sees of these primitives, metres, and the corner they are next to (as in cards(); one primitive only)"""
+    out, of = [], []
+    for p in prims:
+        at = p["attributes"]
+        tri = g.read(p["indices"]).reshape(-1, 3).astype(np.int64)
+        P = (g.read(at["POSITION"]).astype(float) * node.get("scale", [1, 1, 1]) + node.get("translation", [0, 0, 0]))[tri]
+        n = np.ceil(np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) / 2 * FINE * FINE * 2 + 1).astype(int)
+        t = np.repeat(np.arange(len(tri)), n)
+        b = rng.random((len(t), 2))
+        far = b.sum(1) > 1
+        b[far] = 1 - b[far]
+        b = np.c_[1 - b.sum(1), b]
+        if g.J["materials"][p["material"]]["name"].startswith("leaves_"):
+            uv = np.einsum("ij,ijk->ik", b, g.read(at["TEXCOORD_0"]).astype(float)[tri[t]])
+            if g.type(at["TEXCOORD_0"]) == np.uint16:
+                uv /= 65535
+            h, w = hole.shape
+            ok = ~hole[(uv[:, 1] % 1 * h).astype(int) % h, (uv[:, 0] % 1 * w).astype(int) % w]
+            t, b = t[ok], b[ok]
+        out.append(np.einsum("ij,ijk->ik", b, P[t]))
+        of.append(tri[t, 0])
+    return np.concatenate(out), np.concatenate(of)
 
 
-def sticks_out(pad, half, card, cell=.10):
-    """for each pad of LOD1 (its middle, half its size) in how many of 36 views it reaches over the outline of the finest form, or into a gap of it"""
-    from scipy.ndimage import binary_dilation, distance_transform_edt
-    s = np.zeros(len(pad))
-    for a in np.arange(12) * np.pi / 6:
-        for e in (-.35, .0, .3):
+def waits(all_, outer, wood, pad, of, n):
+    """which of n pads (points `pad` of pad `of`) wait while the outermost leaves are there: those that cover the most sky seen through LOD0 for what
+    they fill, until the crown lets through as much as LOD0"""
+    from scipy.ndimage import binary_closing, binary_erosion
+    bad, good, views = np.zeros(n), np.zeros(n), []
+    top = all_[:, 1].max()
+    for a in np.arange(5) * np.pi / 5 + .3:
+        for e in (-.3, .05):
             d = np.array([np.cos(a) * np.cos(e), np.sin(e), np.sin(a) * np.cos(e)])
             r = np.array([-np.sin(a), 0, np.cos(a)])
             u = np.cross(r, d)
-            c, p = np.stack([card @ r, card @ u], 1), np.stack([pad @ r, pad @ u], 1)
-            lo = np.minimum(c.min(0), p.min(0)) - .6
-            m = np.zeros(np.ceil((np.maximum(c.max(0), p.max(0)) + .6 - lo) / cell).astype(int), bool)
-            m[tuple(((c - lo) / cell).astype(int).T)] = True
-            m = binary_dilation(m, iterations=2)                     # a card is about 0.4 m wide
-            s += distance_transform_edt(m)[tuple(((p - lo) / cell).astype(int).T)] * cell < half
-    return s / 36
+            q = [np.stack([x @ r, x @ u], 1) for x in (all_, outer, wood, pad)]
+            lo = np.min([x.min(0) for x in q], 0) - .5
+            size = np.ceil((np.max([x.max(0) for x in q], 0) + .5 - lo) * FINE).astype(int)
+            cell = [((x - lo) * FINE).astype(int) @ [size[1], 1] for x in q]
+            m, still = np.zeros(size.prod(), bool), np.zeros(size.prod(), bool)
+            m[cell[0]] = True
+            still[cell[1]] = still[cell[2]] = True
+            pair = np.unique(cell[3] * n + of)
+            c, k = pair // n, pair % n
+            free = ~still[c]                                         # only what no outer leaf and no limb covers anyway
+            c, k = c[free], k[free]
+            bad += np.bincount(k[~m[c]], minlength=n)
+            good += np.bincount(k[m[c]], minlength=n)
+            crown = binary_erosion(binary_closing(m.reshape(size), iterations=8), iterations=5).ravel()  # without its frayed rim
+            views.append((c, k, still | ~crown, (crown & ~m).sum()))
+    rank = np.argsort(-(bad / np.maximum(bad + good, 1)), kind="stable")
+    rank = rank[bad[rank] > 0]
+    place = np.full(n, n)
+    place[rank] = np.arange(len(rank))
+    hi = min(len(rank), int(HIDE * n))
+    lo = min(hi, int((bad > good).sum()))                            # these reach over the outline, or hang in a gap
+    while lo < hi:                                                   # the fewest that leave as much open as LOD0
+        mid = (lo + hi) // 2
+        open_ = want = 0
+        for c, k, shut, w in views:
+            f = shut.copy()
+            f[c[place[k] >= mid]] = True
+            open_ += (~f).sum()
+            want += w
+        lo, hi = (lo, mid) if open_ >= want else (mid + 1, hi)
+    return place < lo
 
 
 def shade(P, N, U, tri, root, leaf):
@@ -204,8 +246,15 @@ def shade(P, N, U, tri, root, leaf):
     return np.concatenate(pos), np.concatenate(uv), np.array(idx)
 
 
-def finish(data, near):
-    """near(look) -> its parted LOD0"""
+def holes(picture, cutoff):
+    """where a picture of leaves lets one through; a quarter of its size, as from 25 m"""
+    from PIL import Image
+    im = Image.open(picture).convert("RGBA").getchannel("A")
+    return np.asarray(im.resize((im.width // 4, im.height // 4), 3)) < cutoff * .8 * 255
+
+
+def finish(data, near, hole):
+    """near(look) -> its parted LOD0; hole: where the picture of the leaves lets one through"""
     g = Glb(data)
     J = g.J
     if any(m["name"] == "shade" for m in J["materials"]):
@@ -221,14 +270,23 @@ def finish(data, near):
         leaf = C[:, 1] > 0
         b = C[:, 2] & 0xfe
         fine = near(look)
-        fine = all_cards(fine) if fine is not None and size[some].max() <= 2 else None  # the fronds of a palm stay whole
-        if fine is not None:
-            half = np.zeros(len(P))
-            np.maximum.at(half, root, np.linalg.norm(P - mid[root], axis=1))
-            hide = np.zeros(len(P), bool)
-            score = sticks_out(mid[some], half[some], fine)
-            hide[some[score > max(STICKS, np.quantile(score, 1 - HIDE))]] = True  # not more, or one looks through the crown
-            b |= hide[root] & leaf
+        if fine is not None and size[some].max() <= 2:                # the fronds of a palm stay whole
+            rng = np.random.default_rng(1)
+            f = Glb(fine)
+            seen_, last = [], []
+            for q in f.J["nodes"]:
+                if "mesh" in q:
+                    prims = f.J["meshes"][q["mesh"]]["primitives"]
+                    seen_.append(points(f, q, prims, hole, rng)[0])
+                    last += [points(f, q, l[-1:], hole, rng)[0] for l in [f.leaves(f.J["meshes"][q["mesh"]])] if len(l) > 1]
+            if last:
+                q, of = points(g, node, [p], hole, rng)
+                l = leaf[of]
+                number = np.zeros(len(P), np.int64)
+                number[some] = np.arange(len(some))
+                hide = np.zeros(len(P), bool)
+                hide[some[waits(np.concatenate(seen_), np.concatenate(last), q[~l], q[l], number[root[of[l]]], len(some))]] = True
+                b |= hide[root] & leaf
         C[:, 2] = b
         g.put(C, at["COLOR_0"], at["COLOR_0"])
         N = g.read(at["NORMAL"]).astype(float)

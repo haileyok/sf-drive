@@ -17,6 +17,7 @@ import { texture } from "../core/net";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
 import { Rig, type BoneInfo } from "./rig";
+import { SHOP_FLOATS } from "./shops";
 import { FigurePlugin, type Looks, type Part } from "./shade";
 
 interface Piece { corners: number; triangles: number; p: number; n: number; t: number; uv: number; k: number; b: number; w: number; i: number; low: number[]; high: number[]; blink?: number; smile?: number; coarse?: { triangles: number; i: number }[] }
@@ -49,7 +50,7 @@ export class Figure {
 
   private constructor(private readonly scene: Scene, head: Head, data: ArrayBuffer, at: number, private readonly maps: Record<string, BaseTexture>, movers?: Movers) {
     this.rig = new Rig(scene, head.bones, movers);
-    this.looks = { hair: head.hair, iris: head.iris, blink: 0, smile: 0, wet: 0, lamp: [0, 9, 0, 0] };
+    this.looks = { hair: head.hair, iris: head.iris, blink: 0, smile: 0, wet: 0, lamp: [0, 9, 0, 0], shops: new Float32Array(SHOP_FLOATS) };
     this.height = head.height;
     const of: Record<Part, Record<string, string>> = {
       skin: { figC: "skin_c", figN: "skin_n", figM: "skin_m" }, eyes: { figC: "eye", figH: "eye_h" }, tear: {}, hair: { figC: "hair" }, cloth: { figC: "cloth_c", figN: "cloth_n", figW: "weave" },

@@ -11,6 +11,7 @@ import type { StreetLights } from "../world/streetLights";
 import type { Traffic } from "../world/traffic/traffic";
 import { Figure } from "./figure";
 import { LampShade } from "./lampShade";
+import { Shops } from "./shops";
 import { Moves } from "./moves";
 import { Seat } from "./seat";
 import { Hem, Tail } from "./strands";
@@ -34,7 +35,7 @@ export class Player {
   private tail: Tail | null = null;
   private hem: Hem | null = null;
   private seat: Seat | null = null;
-  private lampShade: LampShade | null = null;
+  private lampShade: LampShade | null = null; private shops: Shops | null = null;
   /** she can't be drawn here: the city goes on without her, and G walks the camera as before */
   private lost = false;
   private wished = false;
@@ -79,8 +80,8 @@ export class Player {
   }
 
   private async come(): Promise<void> {
-    const [figure, moves] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin")]);
-    this.figure = figure;
+    const [figure, moves, shops] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin"), Shops.load("assets/player/shops.bin")]);
+    this.figure = figure; this.shops = shops;
     figure.casts(this.shadows);
     const h = this.heights, walls = this.walls, slope = { x: 0, y: 1, z: 0 };
     const ground: Ground = {
@@ -143,7 +144,7 @@ export class Player {
       this.inCar = true; this.on = false; this.person = null;
       this.seat!.pose(guest.turn ?? 0, drive.car.u, dt);
       figure.hang(this.seat!.place(guest.m));
-      figure.looks.blink = 0;
+      figure.looks.blink = 0; figure.looks.shops.fill(0);
       figure.finish(false);
       this.lampShade!.update(0, 0, 0, figure.world, false);
       figure.shown = drive.view !== 2;
@@ -177,6 +178,7 @@ export class Player {
       this.tail!.step(dt, figure.world);
       this.hem!.step(dt, figure.world);
       figure.looks.blink = walker.blink;
+      this.shops?.at(walker.x, walker.z, this.env.hours, this.env.night, figure.looks.shops);
       figure.finish();
       if (this.on) this.follow(dt); else figure.shown = true;
       this.lampShade!.update(walker.x, walker.y, walker.z, figure.world, far < 60);
