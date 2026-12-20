@@ -26,6 +26,8 @@ export const FIELD_CELL = 6, FIELD_N = 256, FIELD_LAYERS = 6;
 const SIDE = 32, SQUARES = FIELD_N / SIDE, SQUARE_M = SIDE * FIELD_CELL;
 /** Metres from the viewer at which the field gives way to the simpler estimate (cityLight.ts), and where it ends. */
 export const FIELD_FADE = 470, FIELD_END = 570;
+/** By day; at dusk the blue stays. */
+export const SKY_CALM = 0.4;
 const SHADE_STEP = 4, STRIPS = 24;
 
 /** Shared with the materials. Layers lie 1, 3, 7, 18, 42 and 96 m over the ground. */
@@ -37,6 +39,8 @@ float fieldShare(vec4 k, vec3 n) {
   float q = 0.5 + 0.5 * dot(k.yzw, n) / max(l, 1e-6), p = 1.0 + 2.0 * r, a = (1.0 - r) / (1.0 + r);
   return k.x * (a + (1.0 - a) * (p + 1.0) * pow(max(q, 1e-4), p));
 }
+/** The sky is worked out at three wavelengths, which makes its light bluer than that of a real one over a city by the sea (12,000 to 15,000 K): k of it goes. */
+vec3 skyCalm(vec3 c, float k) { return mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), k * smoothstep(1.3, 2.4, c.b / max(c.r, 1e-6))); }
 vec3 fieldLight(highp sampler3D field, vec2 xz, float h, vec3 n) {
   vec3 q = vec3(xz / ${(FIELD_CELL * FIELD_N).toFixed(1)}, (fieldLayer(h) + 0.5) / ${(FIELD_LAYERS * 3).toFixed(1)});
   return vec3(fieldShare(textureLod(field, q, 0.0), n), fieldShare(textureLod(field, q + vec3(0.0, 0.0, 1.0 / 3.0), 0.0), n), fieldShare(textureLod(field, q + vec3(0.0, 0.0, 2.0 / 3.0), 0.0), n));
@@ -75,7 +79,7 @@ precision highp float;
 layout(location = 0) out vec4 glFragData[3];
 ` + LAND + FIELD_GLSL + /* glsl */ `
 uniform sampler2D shade; uniform sampler3D field; uniform samplerCube skyCube; uniform sampler2D aerial;
-uniform vec4 square;       // first cell of the square, how much of the new light is taken, -
+uniform vec4 square;       // first cell of the square, how much of the new light is taken, how much of the sky's blue goes
 uniform vec3 sunDir; uniform vec3 sunE; uniform vec4 rect;
 const float HIGH[6] = float[6](1.0, 2.95, 7.44, 17.75, 41.48, 96.05);
 float sunlit(vec2 p, float y) { return smoothstep(-1.5, 1.5, y - texture(shade, (p - land.xy) / (most * 2.0)).r); }
@@ -90,7 +94,7 @@ vec3 seen(vec3 a, vec3 d) {
     if (q.y < topAt(q.xz, level).y) { hit = true; break; }
     was = t; t += far;
   }
-  if (!hit) return textureLod(skyCube, vec3(d.x, max(d.y, 0.02), d.z), 3.0).rgb;
+  if (!hit) return skyCalm(textureLod(skyCube, vec3(d.x, max(d.y, 0.02), d.z), 3.0).rgb, square.w);
   float lo = was, hi = t;
   for (int i = 0; i < 4; i++) { float m = 0.5 * (lo + hi); vec3 q = a + d * m; if (q.y < topAt(q.xz, 0).y) hi = m; else lo = m; }
   vec3 q = a + d * hi, o = a + d * lo; vec2 c = topAt(q.xz, 0);
@@ -283,7 +287,7 @@ export class SkyField {
       e.setTexture("field", this.own);
       e.setTexture("skyCube", sky.environment);
       e.setTexture("aerial", this.aerial);
-      e.setFloat4("square", sx * SIDE, sz * SIDE, share, 0);
+      e.setFloat4("square", sx * SIDE, sz * SIDE, share, SKY_CALM * (1 - env.night));
       e.setFloat3("sunE", c.r / Math.PI, c.g / Math.PI, c.b / Math.PI);
       e.setFloat4("rect", x0, z0, 1 / (x1 - x0), 1 / (z1 - z0));
     });
