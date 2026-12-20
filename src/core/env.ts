@@ -55,6 +55,11 @@ export class Env {
   skyMap: BaseTexture | null = null;
   /** Mean light (radiance) coming off the walls and pavement of a street: what reaches a spot from where it can't see sky. */
   readonly bounce = new Color3(0, 0, 0);
+  /** The light of sky, walls and streets around the viewer (skyField.ts), or null until it's there; and where the viewer is. */
+  field: BaseTexture | null = null;
+  readonly eye = new Vector3();
+  /** Stand-in for a block that isn't there. */
+  blackBlock!: BaseTexture;
   /** Stand-in for maps that aren't loaded; set by the engine. */
   blackTexture!: BaseTexture;
   /** World rectangle covered by the lamp and sky maps: xmin, zmin, xmax, zmax. */

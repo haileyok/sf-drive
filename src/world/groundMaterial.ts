@@ -847,7 +847,8 @@ class GroundPlugin extends MaterialPluginBase {
         // sky's reflection comes back as light that the street and the walls throw about; a wet one keeps the mirror
         float g_keep = mix(g_vis * g_vis * g_shine, g_vis, g_wet);
         vec3 g_low = mix(cityBounce.rgb, vec3(dot(cityBounce.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.65);
-        finalIrradiance *= g_vis;
+        vec4 g_soft = fieldMirror(vPositionW, normalW, reflect(-viewDirectionW, normalW)); g_low = mix(g_low, g_soft.rgb, g_soft.a);
+        finalIrradiance *= skyFactor(vPositionW, normalW, reflectionOut.environmentIrradiance) * g_ao;
         finalRadianceScaled = finalRadianceScaled * g_keep + g_low * colorSpecularEnvironmentReflectance * vLightingIntensity.z * 0.8 * (g_vis - g_keep);
         #endif
         #ifdef SPECULARTERM
