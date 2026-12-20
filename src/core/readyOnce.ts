@@ -1,5 +1,6 @@
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 
@@ -18,6 +19,31 @@ export function readyOnce(): void {
     if (w.effect && w._wasPreviouslyReady && w._wasPreviouslyUsingInstances === !!useInstances && subMesh.materialDefines && !subMesh.materialDefines.isDirty
       && (this.getScene().getFrameId() + mesh.uniqueId) % 128) return true;
     return full.call(this, mesh, subMesh, useInstances);
+  };
+}
+
+interface Caster { _opacityTexture: unknown; _usesMaterialAlphaTest: boolean; _alphaFromRed: boolean; isReady(subMesh: SubMesh, useInstances: boolean, isTransparent: boolean): boolean }
+interface Known { until: number; material: unknown; texture: unknown; tests: boolean; red: boolean }
+/**
+ * The same for the shadow maps: for each thing in each map Babylon writes a list of flags, joins it to a text and compares that with the one of last time.
+ * The answer holds for as long as the thing keeps its material, and is worked out again after a hundred frames.
+ */
+export function shadowsReadyOnce(shadows: CascadedShadowGenerator): void {
+  const S = shadows as unknown as Caster, full = S.isReady.bind(shadows), known = new WeakMap<SubMesh, Map<number, Known>>();
+  S.isReady = (subMesh, useInstances, isTransparent) => {
+    const scene = subMesh.getMesh().getScene(), frame = scene.getFrameId(), material = subMesh.getMaterial(), key = scene.getEngine().currentRenderPassId * 4 + (useInstances ? 2 : 0) + (isTransparent ? 1 : 0);
+    let all = known.get(subMesh);
+    const k = all?.get(key);
+    if (k && k.until > frame && k.material === material) {
+      S._opacityTexture = k.texture; S._usesMaterialAlphaTest = k.tests; S._alphaFromRed = k.red;            // full() leaves these for the drawing
+      return true;
+    }
+    const yes = full(subMesh, useInstances, isTransparent);
+    if (yes) {
+      if (!all) known.set(subMesh, (all = new Map()));
+      all.set(key, { until: frame + 100 + (subMesh.getMesh().uniqueId % 50), material, texture: S._opacityTexture, tests: S._usesMaterialAlphaTest, red: S._alphaFromRed });
+    } else all?.delete(key);
+    return yes;
   };
 }
 

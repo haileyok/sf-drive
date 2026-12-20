@@ -51,7 +51,7 @@ export class StreetMirror {
     const p = (this.probe = new ReflectionProbe("streetMirror", SIZE, scene, true, true, true));
     const t = p.cubeTexture, r = t as unknown as Rtt;
     t.lodGenerationScale = 0.8;
-    t.refreshRate = 0;
+    t.refreshRate = 1e9;                                                  // only when step() asks. Not 0: with that Babylon checks every mesh in full, its shadows too
     t.renderList = null;
     const draw = r._renderToTarget.bind(t);
     r._renderToTarget = (face, ...rest) => {
