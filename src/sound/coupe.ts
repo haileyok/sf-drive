@@ -5,7 +5,8 @@ import { Gears } from "./gears";
 
 /** what of the car is listened to (drive.ts) */
 export interface Driven { on: boolean; view: number; car: CarPhysics; pedals: Readonly<Input> }
-export interface Ear { x: number; z: number; yaw: number }
+/** where one listens from; `up`: metres above the ground beyond a person's height; how fast it moves */
+export interface Ear { x: number; z: number; yaw: number; up: number; vx: number; vz: number }
 
 /** Loops of one kind, each recorded at other revs: two neighbours are heard at a time. All turn in step, so they add up like one engine. */
 class Row {

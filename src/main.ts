@@ -225,7 +225,7 @@ async function start() {
   // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
   const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
   if (player) part(rest, "player", streets.then(() => player.load()));
-  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player });
+  const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player, traffic, signals });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };

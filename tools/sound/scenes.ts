@@ -1,5 +1,6 @@
 /** Little plays for the ear: the game's own sound code and the real car physics in an invented street, rendered as fast as the machine can. Run by render.mjs. */
 import { CarPhysics, type Input } from "../../src/game/carPhysics";
+import type { Moving } from "../../src/sound/cars";
 import { Mix, type Scenery } from "../../src/sound/sound";
 
 type World = Scenery & { step(t: number, dt: number): void };
@@ -10,15 +11,48 @@ const FPS = 60;
 function dice(seed: number): () => number { let s = seed; return () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const at = (t: number, plan: [number, number][]): number => { let v = plan[0][1]; for (const [a, b] of plan) if (t >= a) v = b; return v; };
 
-interface Script { gas: [number, number][]; brake?: [number, number][]; steer?: [number, number][]; hand?: [number, number][]; on?: [number, number][]; view?: number; wet?: number; surface?: (x: number, z: number) => number; kerb?: (x: number, z: number) => number; solid?: (x: number, z: number) => boolean; speed?: number }
+const NOBODY = { traffic: { sim: null, bodies: [] }, signals: { state: () => ({ light: "red", left: 0 }) } };
+/** places on the map, metres */
+const PLACES = { nowhere: [0, 0], towers: [1648, 1264], houses: [-300, -900], park: [-1600, -250], hill: [-2500, -2280], bars: [-496, -1534], crossing: [813, -2278], cable: [720, 720], quay: [2290, 1590] } as const;
+interface Hour { hours: number; wetness?: number; marine?: number }
+const sky = (h: Hour) => ({ hours: h.hours, night: h.hours > 6.2 && h.hours < 19.3 ? 0 : 1, wetness: h.wetness ?? 0, marine: h.marine ?? 0.1 });
+
+/** cars on two lanes that lead past somebody at the kerb: when, which body, how fast (m/s), when and for how long they stand */
+interface Ride { at: number; body: number; v: number; stop?: [number, number]; near?: boolean }
+const BODIES = [{ group: "car", length: 4.6 }, { group: "van", length: 5.3 }, { group: "bus", length: 12.5 }, { group: "van", length: 7.3 }];
+function street(rides: Ride[], cx: number, cz: number) {
+  const cars: (Moving & { ride: Ride; gone: boolean })[] = rides.map((r, i) => ({ id: i * 7 + 3, body: r.body, x: cx + (r.near === false ? 8.2 : 4.6), z: cz + (r.near === false ? 260 : -90), hx: 0, hz: r.near === false ? -1 : 1, v: r.v, a: 0, length: BODIES[r.body].length, ride: r, gone: false }));
+  const there: typeof cars = [], sim = { cars: there, walkers: [] as { x: number; z: number; vx: number; vz: number }[] };
+  return { traffic: { sim, bodies: BODIES }, step(t: number, dt: number) {
+    for (const c of cars) {
+      if (!c.gone && t >= c.ride.at && !there.includes(c)) there.push(c);
+      if (!there.includes(c)) continue;
+      const left = (cz - 5 - c.z) * c.hz, s = c.ride.stop, want = s && t < s[1] && t > s[0] ? 0 : c.ride.v;
+      const a = want === 0 && left > 0 && c.v > 0 ? -Math.min(4, (c.v * c.v) / (2 * Math.max(0.5, left))) : c.v < want ? 1.6 : 0;
+      c.v = Math.max(0, c.v + a * dt); if (want === 0 && left < 0.7) c.v = 0; c.a = a; c.z += c.v * c.hz * dt;
+      if (Math.abs(c.z - cz) > 280) { c.gone = true; there.splice(there.indexOf(c), 1); }
+    }
+  } };
+}
+
+/** she stands or walks somewhere at some hour, and traffic goes past */
+function outside(place: keyof typeof PLACES, hour: Hour, plan: [number, number][], rides: Ride[] = [], yaw = 0, surface = 2): World {
+  const w = walk(plan, () => surface, hour.wetness ?? 0), [cx, cz] = PLACES[place], s = street(rides, cx, cz), step = w.step.bind(w), foot = (w.player as unknown as { walker: { x: number; z: number; feet: { x: number; z: number }[] } }).walker;
+  foot.x = cx; foot.z = cz; w.camera.position.x = cx; w.camera.position.z = cz - 3; w.camera.yaw = yaw;
+  return Object.assign(w, { env: sky(hour), traffic: s.traffic, signals: { state: () => ({ light: green ? "green" : "red", left: green ? 30 : 0 }) }, step(t: number, dt: number) { step(t, dt); foot.feet.forEach((f) => { f.x = cx; }); green = t % 24 > 12; s.step(t, dt); } });
+}
+let green = false;
+
+interface Script { gas: [number, number][]; brake?: [number, number][]; steer?: [number, number][]; hand?: [number, number][]; on?: [number, number][]; view?: number; wet?: number; surface?: (x: number, z: number) => number; kerb?: (x: number, z: number) => number; solid?: (x: number, z: number) => boolean; speed?: number; place?: keyof typeof PLACES; hour?: Hour }
 
 function drive(s: Script): World {
   const surface = s.surface ?? (() => 1), car = new CarPhysics({ height: () => 0, kerb: s.kerb ?? (() => 0), solid: s.solid ?? (() => false), grip: (x, z) => (surface(x, z) === 4 ? 0.55 : 1) });
-  car.place(0, 0, 0);
+  const [cx, cz] = PLACES[s.place ?? "nowhere"];
+  car.place(cx, cz, 0);
   if (s.speed) car.u = s.speed;
   const camera = { position: { x: 0, y: 1.9, z: -5.8 }, yaw: 0 }, d = { on: false, view: s.view ?? 0, car, pedals: { gas: 0, brake: 0, steer: 0, hand: true } as Input };
   return {
-    camera, drive: d, player: null, env: { wetness: s.wet ?? 0 }, heights: { surfaceAt: surface, walkAt: () => 0 },
+    camera, drive: d, player: null, ...NOBODY, env: sky({ hours: 14, wetness: s.wet, ...s.hour }), heights: { surfaceAt: surface, walkAt: () => 0 },
     step(t, dt) {
       d.on = at(t, s.on ?? [[0, 0], [0.3, 1]]) > 0;
       d.pedals = { gas: d.on ? at(t, s.gas) : 0, brake: d.on ? at(t, s.brake ?? [[0, 0]]) : 0, steer: d.on ? at(t, s.steer ?? [[0, 0]]) : 0, hand: !d.on || at(t, s.hand ?? [[0, 0]]) > 0 };
@@ -33,7 +67,7 @@ function walk(plan: [number, number][], surface: (x: number, z: number) => numbe
   const feet = [{ state: 0, x: 0, y: 0, z: 0 }, { state: 0, x: 0, y: 0, z: 0 }], w = { feet, speed: 0, x: 0, z: 0 }, camera = { position: { x: 0, y: 1.6, z: -3 }, yaw: 0 };
   let phase = 0;
   return {
-    camera, player: { on: true, walker: w as never }, drive: { on: false, view: 0, car: new CarPhysics({ height: () => 0, kerb: () => 0, solid: () => false, grip: () => 1 }), pedals: { gas: 0, brake: 0, steer: 0, hand: true } }, env: { wetness: wet }, heights: { surfaceAt: surface, walkAt: () => 0 },
+    camera, player: { on: true, walker: w as never }, drive: { on: false, view: 0, car: new CarPhysics({ height: () => 0, kerb: () => 0, solid: () => false, grip: () => 1 }), pedals: { gas: 0, brake: 0, steer: 0, hand: true } }, ...NOBODY, env: sky({ hours: 14, wetness: wet }), heights: { surfaceAt: surface, walkAt: () => 0 },
     step(t, dt) {
       w.speed += (at(t, plan) - w.speed) * Math.min(1, dt * 5);
       const v = w.speed; w.z += v * dt; camera.position.z = w.z - 3;
@@ -56,6 +90,24 @@ export const PLAYS: Record<string, Play> = {
   wild: { secs: 30, make: () => drive({ gas: [[0, 0], [3.2, 1], [8.2, 0], [10.2, 1], [15, 1], [18, 0], [20, 1], [25, 0]], steer: [[0, 0], [8.2, 1], [9.6, 0], [12, 0.7], [14, -0.7], [15.2, 0]], hand: [[0, 0], [8.4, 1], [9.4, 0]], brake: [[0, 0], [26, 1]], kerb: kerbs, surface: (_x, z) => (z > 190 && z < 230 ? 4 : 1), solid: (x) => x > 300 || x < -300 }) },
   crash: { secs: 12, make: () => drive({ gas: [[0, 0], [2.6, 1], [5.6, 0], [8, 1], [8.6, 0]], solid: (_x, z) => z > 34, surface: () => 1 }) },
   walk: { secs: 36, make: () => walk([[0, 0], [1, 1.45], [9, 3.1], [15, 4.5], [20, 1.45], [35, 0]], (_x, z) => (z > 68 ? (z > 80 ? 5 : 4) : z > 58 ? 1 : 2), 0, [30, 34]) },
+  // the city
+  pass: { secs: 62, make: () => outside("houses", { hours: 14 }, [[0, 0]], [{ at: 0, body: 0, v: 13.5 }, { at: 9, body: 0, v: 12, near: false }, { at: 24, body: 2, v: 10, stop: [29, 38] }, { at: 44, body: 1, v: 15 }, { at: 46, body: 0, v: 9, near: false }], 1.57) },
+  // somebody stands before a car and doesn't move on
+  way: { secs: 40, make: () => { const w = outside("houses", { hours: 15 }, [[0, 0]], [{ at: 0, body: 0, v: 12, stop: [2, 34] }]), s = w.traffic.sim as unknown as { walkers: object[] }, [x, z] = PLACES.houses; s.walkers.push({ x: x + 4.7, z: z - 1.4, vx: 0, vz: 0 }); return w; } },
+  pass_wet: { secs: 24, make: () => outside("houses", { hours: 21, wetness: 0.9 }, [[0, 0]], [{ at: 0, body: 0, v: 13.5 }, { at: 8, body: 3, v: 11 }], 1.57) },
+  towers: { secs: 60, make: () => outside("towers", { hours: 16 }, [[0, 0], [4, 1.45], [40, 0]], Array.from({ length: 22 }, (_, i) => ({ at: i * 3.1 - 8, body: [0, 0, 1, 0, 2, 0, 0, 3][i % 8], v: 9 + (i % 5) * 1.3, near: i % 2 === 0, stop: i % 6 === 2 ? [20, 34] as [number, number] : undefined }))) },
+  park: { secs: 60, make: () => outside("park", { hours: 8 }, [[0, 0], [10, 1.4], [36, 0]], [], 0, 4) },
+  hill: { secs: 60, make: () => outside("hill", { hours: 21, marine: 0.75 }, [[0, 0]]) },
+  bars: { secs: 40, make: () => outside("bars", { hours: 22 }, [[0, 0], [5, 1.4], [30, 0]], [{ at: 2, body: 0, v: 9 }, { at: 16, body: 0, v: 8, near: false }]) },
+  crossing: { secs: 40, make: () => outside("crossing", { hours: 13 }, [[0, 0]], [{ at: 3, body: 0, v: 9 }]) },
+  cable: { secs: 60, make: () => outside("cable", { hours: 12 }, [[0, 0]], [{ at: 5, body: 0, v: 8 }]) },
+  quay: { secs: 50, make: () => outside("quay", { hours: 10 }, [[0, 0], [20, 1.4]]) },
+  night: { secs: 60, make: () => outside("houses", { hours: 3 }, [[0, 0], [20, 1.4], [44, 0]]) },
+  // the same steps between towers, between houses, in a park: what the walls add
+  room_towers: { secs: 14, make: () => outside("towers", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
+  room_houses: { secs: 14, make: () => outside("houses", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
+  room_park: { secs: 14, make: () => outside("park", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
+  drive_towers: { secs: 34, make: () => drive({ place: "towers", hour: { hours: 17 }, gas: [[0, 0], [6, 1], [8.2, 0], [10, 0.6], [13, 0], [18, 1], [20.4, 0]], brake: [[0, 0], [14, 0.7], [17, 0], [24, 0.6], [28, 0]] }) },
   walk_wet: { secs: 14, make: () => walk([[0, 0], [0.5, 1.45], [7, 4.5], [13, 0]], () => 2, 0.9) },
 };
 
@@ -67,17 +119,19 @@ window.render = async (name, dir) => {
   const play = PLAYS[name], ctx = new OfflineAudioContext(2, Math.round(play.secs * 48000), 48000), world = play.make(), mix = new Mix(ctx, world, dice(7));
   await mix.load(dir);
   const n = Math.floor(play.secs * FPS), spent: number[] = [], log: string[] = [];
-  let gear = 0;
+  let gear = 0, last = "", voices = 0;
   for (let k = 0; k < n; k++) void ctx.suspend(k / FPS).then(() => {
     world.step(k / FPS, 1 / FPS);
     const a = performance.now();
     mix.frame(1 / FPS);
     spent.push(performance.now() - a);
-    const g = mix.gear ?? 0;
+    const g = mix.gear ?? 0, m = mix as unknown as { town: { last: string } | null; cars: { count: number } | null }, now = m.town?.last ?? "";
+    if (now && now !== last) { last = now; log.push(`${(k / FPS).toFixed(1)}s ${now}`); m.town!.last = ""; } else if (!now) last = "";
+    voices = Math.max(voices, m.cars?.count ?? 0);
     if (g !== gear) { log.push(`${(k / FPS).toFixed(2)}s ${gear}>${g} at ${(world.drive.car.speed * 3.6).toFixed(0)} km/h`); gear = g; }
     void ctx.resume();
   });
   const b = await ctx.startRendering();
   const mean = spent.reduce((x, y) => x + y, 0) / spent.length, most = Math.max(...spent);
-  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)}; gears ${log.join(", ")}` };
+  return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)}, cars heard at once ${voices}; ${log.join(", ")}` };
 };

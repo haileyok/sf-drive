@@ -2,7 +2,7 @@
 
 Ogg Opus behind one another, with a list in front: u32 length of the list, the list (JSON), the pieces. A loop is stored with a little of its end before its beginning
 and of its beginning after its end, because the coder needs a run-up; the page loops between the two marks. The file's name holds its hash; packs.ts says which are in use."""
-import glob, hashlib, json, os, re, struct, subprocess, sys, tempfile
+import glob, hashlib, json, os, re, struct, subprocess, sys, tempfile, zlib
 import numpy as np
 from lab import *
 
@@ -10,7 +10,8 @@ MADE, STAGE, TS = sys.argv[1] + "/", sys.argv[2] + "/", sys.argv[3]; os.makedirs
 MARGIN = int(.06 * SR)
 # name of a piece (pattern) -> kbit/s, is it a loop
 RATES = {"coupe": [("ex_", 88, True), ("bay_", 52, True), ("gears", 48, True), ("roll", 88, True), ("air", 72, True), ("squeal", 72, True), ("slide", 56, True), ("start|stop", 72, False), ("crash", 56, False), ("", 60, False)], "steps": [("wet|cloth", 56, False), ("", 60, False)],
-         "town": [("bed_", 56, True), ("loop_", 56, True), ("ir_", 0, False), ("", 60, False)], "cars": [("loop_|^(car|bus|ev|moto)_", 52, True), ("", 56, False)]}
+         "town": [("bed_", 56, True), ("loop_", 48, True), ("ir_", 96, False), ("", 60, False)], "events": [("bed_", 56, True), ("loop_", 40, True), ("", 48, False)],
+         "cars": [("^(car|bus|ev|trolley|tyre)_", 48, True), ("", 52, False)]}
 names = dict(re.findall(r'(\w+): "([^"]+)"', open(TS).read())) if os.path.exists(TS) else {}
 
 for pack in sys.argv[4:] or [os.path.basename(d) for d in sorted(glob.glob(MADE + "*"))]:
@@ -22,6 +23,7 @@ for pack in sys.argv[4:] or [os.path.basename(d) for d in sorted(glob.glob(MADE 
         it = {"name": name, "at": at, "size": len(b), "n": len(x), **more}
         if loop: it["pre"] = MARGIN
         items.append(it); blobs.append(b); at += len(b)
+    for p in sorted(glob.glob(f"{MADE}{pack}/*.raw")): b = zlib.compress(open(p, "rb").read(), 9); items.append({"name": os.path.basename(p)[:-4], "at": at, "size": len(b), "n": 0, "raw": 1}); blobs.append(b); at += len(b)      # not a sound: packed bytes
     head = json.dumps(items, separators=(",", ":")).encode(); head += b" " * (-(len(head) + 4) % 4); body = struct.pack("<I", len(head)) + head + b"".join(blobs); file = f"{pack}.{hashlib.sha256(body).hexdigest()[:10]}.bin"
     for old in glob.glob(f"{STAGE}{pack}.*.bin"): os.unlink(old)
     open(STAGE + file, "wb").write(body); names[pack] = file; big = {}
