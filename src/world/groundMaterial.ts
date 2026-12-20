@@ -490,6 +490,30 @@ void plazaSurf(vec2 p, vec2 uv) {
   g_hollow = 0.10 * (h - 0.5) + 0.24 * j + 0.5 * (1.0 - ao); g_soak = 0.56; g_film = 0.32;
 }
 
+// Concrete poured in fields, over what is in c: joints, no two slabs alike, some poured again, some mended with asphalt, dark ways where cars turn in and spots
+// of oil where they stand. code: the slabs' direction in radians + 4 * their size (pipeline/ground_lots.py), below 4 there are none.
+void slabs(vec2 p, float code, inout vec3 c, inout vec2 n) {
+  float v = floor(code / 4.0 + 0.01); if (v < 0.5) return;
+  float size = v < 1.5 ? 1.52 : v < 2.5 ? 3.05 : v < 3.5 ? 3.96 : 4.88;
+  vec2 q = rot(p, 4.0 * v - code), w = width2(q), g = q / size, id = floor(g), e = (0.5 - abs(fract(g) - 0.5)) * size;
+  float h1 = hash2(id), h2 = hash2(id + 41.9), rim = min(e.x, e.y), fine = noiseF(p * 1.1, 0.14);
+  c *= 0.87 + 0.24 * h1;
+  if (v > 1.5) {
+    // whole fields of the yard were poured in other years
+    float big = noiseF(p * 0.043 + 0.41, -4.54), bend = noiseF(p * 0.071 + 0.17, -3.82), mid = noiseF(p * 0.31 + 0.23, -1.69);
+    c *= mix(vec3(0.86, 0.85, 0.83), vec3(1.08), smoothstep(0.40, 0.56, big));
+    if (h2 > 0.93) c = c * 0.45 + vec3(0.150, 0.146, 0.135) * (0.8 + 0.4 * fine);
+    else if (h2 < 0.035) { c = vec3(0.062, 0.060, 0.057) * (0.7 + 0.7 * fine); }
+    float way = noiseF(vec2(q.x * 0.05 + bend * 0.5, q.y * 0.62 + bend * 1.9), -0.69) * 0.7 + noiseF(vec2(q.x * 0.09, q.y * 2.9 + bend * 6.0), 1.54) * 0.3;
+    c *= 1.0 - 0.36 * smoothstep(0.50, 0.66, way) * smoothstep(0.34, 0.56, bend * 0.6 + big * 0.4);
+    c = mix(c, vec3(0.050, 0.046, 0.041), 0.62 * smoothstep(0.69, 0.78, mid * 0.62 + fine * 0.38));
+  }
+  float j = max(cover(e.x, 0.006, w.x), cover(e.y, 0.006, w.y)) * mix(0.85, 0.6 + 0.4 * smoothstep(0.35, 0.6, fine), g_near);
+  c *= 1.0 - 0.24 * smoothstep(0.16, 0.0, rim) * smoothstep(0.35, 0.60, fine);
+  c = mix(c, vec3(0.042, 0.040, 0.034), j * 0.88); g_hollow = 0.30 * j;
+  n += (vec2(h1, h2) - 0.5) * 0.016;
+}
+
 // What grows in front of the houses: 2 bark mulch, 3 ivy, 4 gravel, 5 soil and weeds (pipeline/ground_yards.py; 1, lawn, is kind 5).
 void yardSurf(vec2 p, vec3 N, float plant) {
   float big = noiseF(p * 0.071 + 0.4, -3.82), mid = noiseF(p * 0.37 + 0.2, -1.43), fine = noiseF(p * 1.7, 0.77);
@@ -765,9 +789,14 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       g_albedo = mix(brown, lush, k) * mix(1.0, hill.y * mix(0.58, 1.32, hill.z), bare.y); g_normal = vec3(n.x + lean.x, 0.0, n.y + lean.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
     }
     if (lawn.y < 1.0) {                                                 // the lot's own paving, as bright as in the picture from the air
-      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(3.0, p * 0.27, 0.0), g_near);
-      float lum = clamp(dot(pow(aerialAt(p), vec3(2.2)), vec3(0.3, 0.6, 0.1)) * 0.6, 0.08, 0.24);
-      g_albedo = mix(con.c * lum * vec3(1.0, 0.95, 0.87) * (0.6 + 0.7 * m), g_albedo, lawn.y);
+      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(14.0, rot(p, 0.35) / 2.12, 0.0), g_near);
+      float lum = clamp(dot(pow(aerialAt(p), vec3(2.2)), vec3(0.3, 0.6, 0.1)) * 0.62, 0.10, 0.225);
+      float dirt = texture2D(gColor, vec3(rot(p, 0.8) / 2.3, 15.0), -0.5).g * 0.5 + texture2D(gColor, vec3(rot(p, 2.0) / 7.9, 15.0), -0.3).g * 0.5;
+      vec4 mk = texture2D(gColor, vec3(rot(p, 0.35) / 3.656, 19.0), -0.6);
+      vec3 pave = con.c * lum * vec3(1.0, 0.965, 0.89) * mix(vec3(0.60, 0.58, 0.54), vec3(1.10), smoothstep(0.34, 0.70, dirt + (m - 0.5) * 0.45));
+      pave *= clamp(1.0 + (mk.b - 0.5) * 2.2, 0.4, 1.2) * (1.0 - 0.75 * mk.g);
+      if (N.y > 0.93) slabs(p, vGuv.y, pave, con.n);
+      g_albedo = mix(pave, g_albedo, lawn.y);
       g_normal = mix(vec3(con.n.x, 0.0, con.n.y) * 0.5, g_normal, lawn.y); g_rough = 0.9; g_ao = 1.0;
     }
     if (bare.x > 0.0) {
@@ -804,6 +833,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c *= clamp(1.0 + (m.b - 0.5) * 2.2, 0.4, 1.2) * (1.0 - 0.75 * m.g * flat_);
     c = mix(c, vec3(0.055), smoothstep(0.62, 0.75, m.r) * 0.8 * flat_);
     c *= mix(0.80, 1.0, flat_);                                                          // the front of a step gets the kicks and the splashes
+    if (flat_ > 0.5) slabs(p, vGuv.y, c, a.n);
     if (earth > 0.0) { Surf b = layer(7.0, p * 0.4, 0.0); c = mix(c, b.c * vec3(0.30, 0.22, 0.15) * (0.75 + 0.5 * mid), earth); a.n = mix(a.n, b.n, earth); }
     g_albedo = c; g_normal = N.y > 0.7 ? vec3(a.n.x, 0.0, a.n.y) * 0.6 : vec3(0.0); g_rough = 0.9; g_ao = 1.0; g_spec = 0.6;
     leaves = walkLeaves(p, road) * 0.85 * flat_;
