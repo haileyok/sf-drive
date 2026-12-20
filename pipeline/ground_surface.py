@@ -354,6 +354,7 @@ def on_bridges(h):
     # not where a freeway passes above or below: an embankment would close it
     zones = gl.zones_union().union(shapely.unary_union([g.buffer(8) for g, t in load()[0] if t.get("highway", "").startswith("motorway")]))
     ways = [g for g, t in load()[0] if t.get("highway") in ("primary", "secondary", "tertiary", "unclassified", "residential") and t.get("bridge", "no") != "no"]
+    roads = [g for g, t in load()[0] if t.get("highway") in ("primary", "secondary", "tertiary", "unclassified", "residential")]
     for g in shapely.get_parts(shapely.unary_union([w.buffer(14.0, cap_style="flat") for w in ways])):
         if g.intersects(zones):
             continue
@@ -362,6 +363,11 @@ def on_bridges(h):
             continue
         up = np.asarray(deck)[m] - h[m]
         h[m] = np.asarray(deck)[m]
+        # the way up to it: at most 1 in 9 on the street itself
+        way = rasterize([w.buffer(11.0, cap_style="flat").intersection(g.buffer(45)) for w in roads if w.intersects(g)]) > 0
+        dist, at = distance_transform_edt(~m, return_indices=True)
+        near = way & ~m & (dist < 45)
+        h[near] = np.maximum(h[near], h[at[0][near], at[1][near]] - dist[near] / 9)
         print(f"street on a bridge at {shapely.centroid(g)}: {m.sum()} m2, {np.median(up):.1f} m above the ground below")
     return h
 
