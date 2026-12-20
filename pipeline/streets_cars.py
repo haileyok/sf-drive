@@ -1,10 +1,12 @@
 """Parked cars along the curbs: legal places only, lying on the hill, with the city's mix of bodies and colours."""
 from __future__ import annotations
 
+import pickle
 from collections import defaultdict
 
 import numpy as np
 
+from common import WORK
 from streets_base import Props, base, ground, in_core, log, masks, rnd, signs, tree_of
 from streets_data import right_of
 
@@ -25,6 +27,9 @@ def run(nopark: list, crowd: list) -> Props:
     moto = [r["p"] for r in signs() if "MOTORCYCLE PRK" in (r.get("legend") or "") and r["sd"] < 2.6]
     mt = tree_of(moto)
     bt = tree_of([b["c"] for b in bands])
+    f = WORK / "ground_ramps.pkl"                      # lowered kerbs in front of garages (ground_ramps.py)
+    cuts = [r for r in pickle.loads(f.read_bytes())["ramps"] if r.get("drive")] if f.exists() else []
+    ct = tree_of([c["p"] for c in cuts]) if cuts else None
     placed = []
     for e in g.edges:
         if e.level or not e.onroad or not e.parking or e.cls in ("motorway", "motorway_link", "trunk_link"):
@@ -81,6 +86,13 @@ def run(nopark: list, crowd: list) -> Props:
                 else:
                     q = inn + r * (lat - W0 / 2)
                     f = t * go
+                # nobody parks in front of a garage: on to the end of its kerb cut
+                over = [(cuts[i]["p"] - q) @ t + cuts[i]["w"] / 2 for i in (ct.query_ball_point(q, 9) if ct else [])
+                        if abs((cuts[i]["p"] - q) @ r) < 4.5 and abs((cuts[i]["p"] - q) @ t) < cuts[i]["w"] / 2 + (W0 if angled else L0) / 2 + 0.25]
+                if over:
+                    stat["kept clear for garages"] += 1
+                    s = max(c + max(over) + 0.3, s - step + 0.3)
+                    continue
                 h = float(np.arctan2(*f)) + (rnd("yaw", *key) - 0.5) * 0.035
                 fx, rx = np.array([np.sin(h), np.cos(h)]), np.array([np.cos(h), -np.sin(h)])
                 cor = np.array([q + fx * i * (L0 / 2 - 0.1) + rx * j * (W0 / 2 - 0.05) for i in (-1, 0, 1) for j in (-1, 1)])
