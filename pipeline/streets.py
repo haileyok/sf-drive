@@ -53,6 +53,7 @@ def write_graph():
 
 def props(sig):
     """Signs, lamps, furniture, trees, cars, in the order of who may push whom."""
+    import streets_cable
     import streets_cars
     import streets_furniture
     import streets_lamps
@@ -76,6 +77,7 @@ def props(sig):
     trees = streets_trees.run(hard + [(x, z, r) for x, z, r in room.p])
     P.merge(trees)
     P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
+    P.merge(streets_cable.run())
     d = OUT / "props"
     d.mkdir(parents=True, exist_ok=True)
     T = P.tiles()

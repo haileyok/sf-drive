@@ -355,12 +355,27 @@ the spokes, the lid between raised fenders. Its paint comes from `src/game/drive
 
 `cyclist.v<n>` has the same format with two wheels.
 
+## Cable cars
+
+`cable_car.v<n>`: `v0` to `v2` single-ended, 8.4 m (maroon 15, green 3, blue and yellow 22), `v3` double-ended, 9.2 m (maroon 52). `cable_table`: the wooden turntable. The railway is an invented one, the boards name the streets.
+Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head` and `tail`.
+
+| Node | Triangles (`v0` to `v2` / `v3`) |
+| --- | --- |
+| `.l0` | 29 k / 34 k |
+| `.l1` | 12 k / 13 k |
+| `.l2` | 1.4 k / 1.7 k |
+
+`rail/cable.py` builds them, `rail/cable_sheet.py` paints the panels and boards (one sheet, 2048 x 1024), `rail/cable_export.py` writes the files. `pipeline/streets_cable.py` puts them on the 1067 mm tracks of
+OpenStreetMap: one on the turntable at Powell and Market, two that wait behind it, one at the end of California Street. They are drawn to 420 m, and are solid.
+
 ## How the props get into the game
 
 | Folder in `blender/props` | Builds |
 | --- | --- |
 | `cars/` | all vehicles: `build.py <body> <out.npz> --look '{...}' [--drive]`, then `export.py`. Bodies are drawn as curves (`bodies.py`, `fleet.py`, `bus_body.py`, `step_body.py`), lettering is cut from vinyl (`livery.py`), covers are cloth (`cover.py`) |
 | `poles/` | utility poles and everything of galvanised steel (lamps, signal posts and heads), street blades, stop signs |
+| `rail/` | cable cars and their turntable |
 | `kerb/` | what stands along the kerb: `kerb.py` (small things), `kerb2.py` (ornamental lamps, shelters, columns, flags), `kerb3.py` (parklets), `moto.py`, `rider.py`; `kerb_export.py` |
 
 None of this needs the graphics card: numpy surfaces, `look.py` for a preview on the processor, `glb.py` for the files (quantised, packed with meshoptimizer; `glbpack.py` packs a finished GLB of anybody else).
