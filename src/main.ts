@@ -40,6 +40,7 @@ import { Signals } from "./world/signals";
 import { StreetLights } from "./world/streetLights";
 import { createRoadWear } from "./world/roadWear";
 import { Billboards } from "./world/billboards";
+import { Landmarks } from "./world/landmarks";
 import { Grass } from "./world/grass";
 import { Items } from "./world/items";
 import { Traffic } from "./world/traffic/traffic";
@@ -101,7 +102,7 @@ async function start() {
   shadows.depthClamp = true;
   // the box around everything that casts a shadow: known, so nobody has to measure two thousand meshes in every frame
   shadows.freezeShadowCastersBoundingInfo = true;
-  shadows.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(X0 - 500, -60, Z0 - 500), new Vector3(X1 + 500, 420, Z1 + 500));
+  shadows.shadowCastersBoundingInfo = new BoundingInfo(new Vector3(X0 - 500, -60, Z0 - 500), new Vector3(X1 + 500, 560, Z1 + 500));
   shadows.filter = ShadowGenerator.FILTER_PCF;
   shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
   shadows.transparencyShadow = true;
@@ -146,6 +147,8 @@ async function start() {
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
   await props.init().catch((e) => console.warn("no props", e));
+  const marks = new Landmarks(scene, env, shadows);
+  void marks.init().catch((e) => console.error("no landmarks", e));
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
@@ -243,6 +246,7 @@ async function start() {
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
+    marks.update(camera.position.x, camera.position.y, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);

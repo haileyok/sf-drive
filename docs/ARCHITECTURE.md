@@ -18,11 +18,11 @@ Front faces: Babylon's default left-handed convention: **counter-clockwise as se
 seen from above with x right and z up; `CreateGround` does the same). Verified by rendering one triangle of each
 winding with back-face culling on. Check with back-face culling **on**.
 
-Core: x in [-2560, 2304], z in [-2304, 2560]. Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
-i in -10..8, j in -9..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
+Core: x in [-3584, 2304], z in [-3328, 2560] (`pipeline/common.py` and `src/core/extent.ts`, the only two places that say so). Tiles are 256 m; tile `(i,j)` covers `[i*256,(i+1)*256)`,
+i in -14..8, j in -13..9, id `"{i}_{j}"`, e.g. `-8_-6` is Corona Heights and `7_7` the Ferry Building.
 Tile geometry is stored in **tile-local** coordinates for x and z (subtract i*256, j*256); y stays absolute.
 
-Handy places (x, z), measured: Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
+Handy places (x, z), measured: Twin Peaks (-2747,-2784) and (-2772,-2975); Sutro Tower (-3224,-2577); Corona Heights summit (-1986,-1456); Castro & Market (-1675,-1742); Alamo Square (-1600,-230);
 Painted Ladies (-1469,-234); City Hall (-282,108); Van Ness & Market (-281,-350); Union Square (745,1075); Fourth & Market (894,834);
 Transamerica Pyramid (1157,1884); Salesforce Tower (1677,1285); Ferry Building (1976,1924).
 
@@ -87,10 +87,15 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 - `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
   alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
 - Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
-- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 4096 px (GPU memory), for tinting grass, lots and
-  roofs. `WORK/aerial_8192.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
+- `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 5120 px (GPU memory), for tinting grass, lots and
+  roofs. `WORK/aerial_big.jpg` and `WORK/aerial_core.npy` (0.3 m, row 0 = south) are for the pipeline.
 - `public/data/ground/{id}_far.sfm`: the same tile with about 5 k triangles for 280 m and more: same mesh names (`ramp`, `tactile` and `median`
   are part of `sidewalk`), the kerb a plain step, walls plain steps, and a skirt of 1 m along the tile's border.
+- Untended ground (`pipeline/ground_wild.py`, `WORK/wild.npy`): hills, woods and unpaved slopes of big lots, sorted by lidar and aerial colour into dry
+  grass and scrub (mesh `meadow`, material `grass`, no lawn's edge), bare soil (`dirt`), `rock`, and the floor of the woods (`yard`, ivy or weeds).
+  `pipeline/items_wild.py` puts bushes where the lidar has them, and tufts and ferns between. The smoothing of `ground_surface.py` leaves this ground alone.
+- `pipeline/ground_extras.py`, after the meshes and the markings: public stairs (mesh `stairs`; its rail is `stairs_rail` in `markings/`) and the water of
+  pools and reservoirs (mesh `pond`, material `water`, at its own level).
 - Lawns (`pipeline/ground_lawn.py`): `grass` stands 2 to 4 cm above what is next to it, with a lip 3 cm wide and an edge that wanders 3 cm over
   the paving and 5 cm back from it; where it goes back there is a strip of `dirt`. Park paths run out to the sidewalk with rounded corners.
 - Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
@@ -102,7 +107,7 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 - Freeways and footbridges (`pipeline/ground_decks.py`): meshes `deck` (top, `uv.x` 1 for asphalt), `parapet`, `girder`, `column`, all material `structure`,
   from the lidar's top decks. Lower decks (I-280, the Bay Bridge approach) are missing. The blocks below are `path` (asphalt), not gardens; the
   outline comes from the last run's `WORK/ground_decks.pkl`.
-- `public/data/backdrop.sfm` + `backdrop.jpg` (4096 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
+- `public/data/backdrop.sfm` + `backdrop.jpg` (4608 px, `pipeline/ground_backdrop.py`): terrain and bay out to about 20 km (Twin Peaks, Marin, East Bay hills),
   world coordinates, one mesh per 5 km cell, materials `backdrop` (with `uv`; the texture is stretched, so do not compute uv from x/z) and `water`.
   The hole for the core is 8 m smaller than the core and lies a metre under it. It sinks with the earth's curvature beyond 3 km from the core's
   centre. Simple blocks for the city buildings outside the core come from BUILDINGS.

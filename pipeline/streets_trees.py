@@ -217,16 +217,21 @@ def park_zones():
     """Function (x, z) -> species mix of the park there, or None outside parks."""
     import shapely
     parks = [(shapely.Polygon(w["p"]).buffer(0), w["t"].get("name", "")) for w in osm()["other"] if w["t"].get("leisure") in ("park", "garden") and len(w["p"]) > 3]
-    parks = [(p, n) for p, n in parks if p.area > 700]
+    parks = [(p, n.replace("Buena Vista Park", "Buena Vista")) for p, n in parks if p.area > 700]
     st = shapely.STRtree([p for p, _ in parks])
     wild = (("tree_eucalyptus", .35), ("tree_cypress", .6), ("tree_pine", .8), ("tree_olive", .92), ("tree_pittosporum", 1.0))
+    wood = (("tree_eucalyptus", .74), ("tree_cypress", .84), ("tree_pine", .90), ("tree_redwood", .93), ("tree_olive", .97), ("tree_pittosporum", 1.0))
     town = (("tree_elm", .2), ("tree_plane", .35), ("tree_cypress", .5), ("tree_pine", .65), ("tree_magnolia", .75), ("tree_olive", .9), ("tree_cherry", 1.0))
 
+    from scipy.ndimage import uniform_filter
+    land = np.load(WORK / "wild.npy")
+    deep = uniform_filter((land == 3).astype(np.float32), 121)[::4, ::4]              # share of woodland within 60 m
+
     def f(x, z):
-        i = st.query(shapely.Point(x, z), predicate="within")
-        if not len(i):
-            return None
-        return wild if any(re.search("Buena Vista|Corona|Twin|Mount|Kite|Tank|Billy|Interior", parks[k][1]) for k in i) else town
+        k, i = int(round(z - Z0)), int(round(x - X0))
+        if land[k, i]:
+            return wood if deep[k // 4, i // 4] > 0.55 and "Buena Vista" not in [parks[j][1] for j in st.query(shapely.Point(x, z), predicate="within")] else wild
+        return town if len(st.query(shapely.Point(x, z), predicate="within")) else None
     return f
 
 

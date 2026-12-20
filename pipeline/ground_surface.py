@@ -339,6 +339,30 @@ def with_piers():
         top = float(np.nanpercentile(dsm[core_], 30))
         h[m & (h < 1.5)] = top
         print(f"pier at {shapely.centroid(g)}: deck at {top:.2f} m")
+    return on_bridges(h)
+
+
+def on_bridges(h):
+    """The survey's terrain leaves bridges out. Streets on one that is not in ground_levels.py (Market Street above Clipper Street, 23rd Street at
+    the railway) get the level of their deck: they stand on an embankment between walls."""
+    import shapely
+
+    import ground_levels as gl
+    from ground_osm import load
+
+    deck = np.load(WORK / "deck.npy", mmap_mode="r")
+    # not where a freeway passes above or below: an embankment would close it
+    zones = gl.zones_union().union(shapely.unary_union([g.buffer(8) for g, t in load()[0] if t.get("highway", "").startswith("motorway")]))
+    ways = [g for g, t in load()[0] if t.get("highway") in ("primary", "secondary", "tertiary", "unclassified", "residential") and t.get("bridge", "no") != "no"]
+    for g in shapely.get_parts(shapely.unary_union([w.buffer(14.0, cap_style="flat") for w in ways])):
+        if g.intersects(zones):
+            continue
+        m = (rasterize([g]) > 0) & np.isfinite(deck)
+        if m.sum() < 60:
+            continue
+        up = np.asarray(deck)[m] - h[m]
+        h[m] = np.asarray(deck)[m]
+        print(f"street on a bridge at {shapely.centroid(g)}: {m.sum()} m2, {np.median(up):.1f} m above the ground below")
     return h
 
 
@@ -369,9 +393,8 @@ def class0():
     # a green island is still an island
     r = np.where((r == 0) & (cls == 3), 3, np.where((r == 2) & (cls == 3), 3, r))
     cls = np.where(r == 255, cls, r).astype(np.uint8)
-    ys, xs = np.mgrid[0:NZ, 0:NX]
-    ch = (np.hypot(xs + X0 + 2010, ys + Z0 + 1470) < 170) & (cls == 0) & (bld == 0)
-    cls[ch] = 5
+    # hills that nobody has graded keep every bump
+    cls[(np.load(WORK / "wild.npy") > 0) & (cls == 0) & (bld == 0)] = 5
     # outside the curb data's domain: whatever is not a parcel is street
     x0, z0, x1, z1 = shapely.unary_union([shapely.box(*f.bounds) for f in faces]).bounds
     out = np.ones((NZ, NX), bool)

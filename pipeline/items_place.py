@@ -12,6 +12,7 @@ import pickle
 
 import numpy as np
 
+import items_wild
 from common import CORE, OUT, WORK
 from streets_base import ground as on_ground
 from streets_base import log, rnd
@@ -302,6 +303,7 @@ def run(near=None):
                         if k and P.free(p, .1):
                             P.put(k, p, ground(p), 6.28 * rnd("lh", *key, m), (*key, "l", m), "litter", None, True)
     yards(P, near)
+    items_wild.place(P, CAT, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
     for p, y, h in lamps:
         area = (int(p[0] // 340), int(p[1] // 340))

@@ -9,7 +9,8 @@ WORK/surfaces.pkl: dict
   sides   list of (ox, oz, dx, dz): kerb frame, d along the kerb, block on the left of d
   blocks  the blocks' polygons, index = block index
   kerbs   {0, 1: kerb segments (n, 4) of that level, "deck": of the bridges}, block on the left
-Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, water.
+Class names: road, curbtop, sidewalk, brick, median, tactile, lot, grass, dirt, rock, path, pitch, water; on untended ground (ground_wild.py)
+meadow (dry grass and scrub: grass without a lawn's edge), ivy and weeds (floor of a wood).
 Kerb, gutter and ramps are cut into strips where their cross-section bends (ground_profile.py).
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ import ground_lawn
 import ground_levels as gl
 import ground_profile as gp
 import ground_ramps
+import ground_wild
 from common import CORE, I0, I1, J0, J1, OUT, TILE, WORK
 from ground_curbs import buildings, centerlines, clean, parcels, parts
 from ground_io import put
@@ -38,9 +40,9 @@ PROCS = int(os.environ.get("SF_PROCS", 18))
 CURB_W = gp.CURB_W
 G = 0.001                      # snapping grid of the partition
 GUTTER = (0.25, 0.5)           # lines beside the kerb on the road
-CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, dirt=5, rock=5, water=6, path=7, pitch=7,
+CLASS_ID = dict(lot=0, road=1, sidewalk=2, brick=2, curbtop=2, tactile=2, median=3, grass=4, meadow=4, dirt=5, rock=5, ivy=5, weeds=5, water=6, path=7, pitch=7,
                 building=8)
-PRIO = ["rock", "dirt", "pitch", "path", "grass"]   # overlays inside blocks, first wins
+PRIO = ["rock", "dirt", "pitch", "path", "ivy", "weeds", "meadow", "grass"]   # overlays inside blocks, first wins
 _g = {}
 
 
@@ -108,6 +110,17 @@ def parcel_polys():
     return parts(shapely.unary_union([g for g, _ in parcels()]).buffer(0.4, join_style="mitre").buffer(-0.4, join_style="mitre").simplify(0.15))
 
 
+def pond(g):
+    """Level of a pool or lake above the sea, None for the bay. Its bed is concrete; ground_extras.py lays the water on it."""
+    from heightfield import X0, Z0
+
+    h = np.load(WORK / "ground_h.npy", mmap_mode="r")
+    x, z = shapely.get_coordinates(shapely.segmentize(g.buffer(-0.5), 2.0)).round().astype(int).T
+    ok = (x > X0) & (z > Z0) & (x - X0 < h.shape[1]) & (z - Z0 < h.shape[0])
+    y = float(np.percentile(h[z[ok] - int(Z0), x[ok] - int(X0)], 20)) if ok.any() else 0.0
+    return y if y > 2.0 else None
+
+
 def overlays():
     ways, areas = load_osm()
     bl = [g for g, _ in buildings()]
@@ -132,6 +145,8 @@ def overlays():
             c = "dirt"
         elif na == "bare_rock":
             c = "rock"
+        elif na == "water" and g.area > 20 and pond(g) is not None:
+            c = "pitch"
         elif le in ("playground", "fitness_station", "track", "bleachers") or t.get("place") == "square":
             c = "path"
         elif hw in ("pedestrian", "footway") and t.get("footway") != "sidewalk":
@@ -162,39 +177,18 @@ def overlays():
     return out
 
 
-def rock_polys():
-    """Bare, steep ground on Corona Heights, from slope, tree height and colour."""
-    import rasterio.features
-    from rasterio.transform import Affine
-    from scipy.ndimage import binary_closing, binary_opening, gaussian_filter
-
-    from heightfield import X0, Z0
-
-    x0, z0, x1, z1 = -2230, -1700, -1800, -1280
-    sl = np.s_[int(z0 - Z0):int(z1 - Z0), int(x0 - X0):int(x1 - X0)]
-    h = np.load(WORK / "ground_h.npy", mmap_mode="r")[sl].astype(float)
-    gz, gx = np.gradient(gaussian_filter(h, 1.0))
-    slope = np.hypot(gx, gz)
-    m = slope > 0.62
-    if (WORK / "dsm.npy").exists():
-        dsm = np.load(WORK / "dsm.npy", mmap_mode="r")
-        if dsm.shape == (np.load(WORK / "ground_h.npy", mmap_mode="r").shape):
-            m &= ~(gaussian_filter(np.nan_to_num(dsm[sl].astype(float) - h), 1.0) > 2.5)
-    m = binary_closing(binary_opening(m, np.ones((2, 2))), np.ones((4, 4)))
-    ps = [shapely.geometry.shape(s) for s, v in rasterio.features.shapes(
-        m.astype(np.uint8), mask=m, transform=Affine(1, 0, x0 - 0.5, 0, 1, z0 - 0.5)) if v]
-    ps = [p.buffer(1.2).buffer(-1.2).simplify(0.7) for p in ps if p.area > 25]
-    return [Polygon(q.exterior, [r for r in q.interiors if Polygon(r).area > 15]) for p in ps for q in parts(p)]
-
-
 # ---- one block -----------------------------------------------------------------------------------------------------
+
+def _sound(g):
+    return shapely.unary_union(parts(shapely.make_valid(g)))
+
 
 def both(a, b):
     """Intersection; on a millimetre grid where GEOS gives up on nearly coincident edges."""
     try:
         return a.intersection(b)
     except shapely.errors.GEOSException:
-        return shapely.intersection(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+        return shapely.intersection(_sound(a), _sound(b), grid_size=0.001)
 
 
 def less(a, b):
@@ -202,7 +196,7 @@ def less(a, b):
     try:
         return a.difference(b)
     except shapely.errors.GEOSException:
-        return shapely.difference(shapely.make_valid(a), shapely.make_valid(b), grid_size=0.001)
+        return shapely.difference(_sound(a), _sound(b), grid_size=0.001)
 
 
 def lawn(got, rest, out, lines):
@@ -493,7 +487,9 @@ def build():
     for i, r in enumerate(_g["ramps"].items):
         _g["at"].setdefault(r["block"], []).append(i)
     ov = overlays()
-    ov["rock"] += [(p, {}) for p in rock_polys()]
+    for c, ps in ground_wild.polygons().items():
+        if c in ov:
+            ov[c] += [(p, {}) for p in ps]
     ov["path"] += [(p, {}) for p in under_path]
     _g["ov"] = {}
     for c in PRIO:

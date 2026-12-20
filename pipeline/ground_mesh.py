@@ -31,14 +31,14 @@ from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
-           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", water="water")
-LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch")
+           lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", path="path", pitch="path", water="water")
+LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "path", "pitch")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
-           path=0.03, pitch=0.03, water=9.0)
-MINSTEP = dict(rock=1, dirt=2, grass=2)
+           path=0.03, pitch=0.03, meadow=0.05, ivy=0.05, weeds=0.05, water=9.0)
+MINSTEP = dict(rock=1, dirt=2, grass=2, meadow=2, ivy=2, weeds=2)
 SEA = 0.0
 _g = {}
 
@@ -377,6 +377,8 @@ def layer(i, j, F, levs, quad):
             asphalt = np.isin(block[fid], list(_g["parks"])) | shapely.contains_xy(_g["fw"], *W[T].mean(1).T)
             steep = np.hypot(*np.moveaxis(G[grp[:, None], T].mean(1), -1, 0)) > 0.3
             emit(c, s, np.where(asphalt, np.where(steep, 5, 1), 0), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+        elif c in ("ivy", "weeds"):
+            emit("yard", s, np.full(len(T), 3 if c == "ivy" else 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
         elif c in ("lot", "grass") and (s & verge).any():
             emit("yard", s & verge, np.where(block[fid] * 7919 % 10 < 4, 3, 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
             if (s & ~verge).any():

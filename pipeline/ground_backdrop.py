@@ -4,10 +4,10 @@
 
 Terrain: USGS 1 m lidar DEMs near the core (5 m grid), the 1/3 arc-second DEM beyond (20 m grid), as triangles whose error stays
 below 1.2 mm per metre of distance from the core, a pixel or so on the screen. The shore is an edge of the mesh; the water is flat
-at 0. Everything sinks with the earth's curvature (refraction included), counted from 3 km off the core's centre.
+at 0. Everything sinks with the earth's curvature (refraction included), counted from the core's corners.
 
-Texture: 4096 px, NAIP, row 0 = north. It is stretched: the middle 10 km take 2816 px (3.6 m each), the 15 km on either side 640 px
-(24 m each). The mesh has edges on those borders, so plain linear UVs are exact.
+Texture: 4608 px, NAIP, row 0 = north. It is stretched: the middle 11.5 km take 3200 px (3.6 m each), the 15 km on either side 704 px
+(21 m each). The mesh has edges on those borders, so plain linear UVs are exact.
 """
 from __future__ import annotations
 
@@ -19,14 +19,15 @@ from PIL import Image
 
 import sfm
 from common import CORE, E0, N0, OUT, RAW, WORK
-from ground_aerial import BACK_C, BACK_HALF, BCH, BPX, RING_HALF, back_jobs, mosaic, ring_jobs
+from ground_aerial import BACK_C, BACK_HALF, BCH, BPX, RCH, RING_HALF, back_jobs, mosaic, ring_jobs
 from ground_io import put
 
-PX, INNER = 4096, 2816
+PX, INNER = 4608, 3200
 OUTER = (PX - INNER) // 2
 SEA = 0.5                       # lower ground is water: the DEM has the bay's floor near the shore
 INSET = 8.0                     # the hole for the core is this much smaller than the core
 R_EFF = 7.43e6
+FLAT = float(np.hypot(CORE[2] - CORE[0], CORE[3] - CORE[1]) / 2)
 TOL = 0.0012
 
 
@@ -129,7 +130,7 @@ def big_water(low, cell):
 
 
 def drop(p):
-    d = np.maximum(np.hypot(*(p - BACK_C).T) - 3000.0, 0)
+    d = np.maximum(np.hypot(*(p - BACK_C).T) - FLAT, 0)
     return d * d / (2 * R_EFF)
 
 
@@ -141,7 +142,7 @@ def uv(p):
 
 
 def texture():
-    ring, back = mosaic(ring_jobs(), BCH, BPX), mosaic(back_jobs(), BCH, BPX)
+    ring, back = mosaic(ring_jobs(), RCH, BPX), mosaic(back_jobs(), BCH, BPX)
     out = np.zeros((PX, PX, 3), np.uint8)
     half = back.shape[0] * RING_HALF / BACK_HALF / 2
     mid = back.shape[0] / 2
@@ -161,8 +162,8 @@ def main():
     import shapely
 
     far = Grid(dem([RAW / "dem/USGS_13_n38w123_20250826.tif"], BACK_HALF, 2048), BACK_HALF)
-    near = dem(sorted((RAW / "dem").glob("USGS_1M_*.tif")), RING_HALF, 2048)
-    x, z = np.meshgrid(BACK_C[0] - RING_HALF + 5.0 * np.arange(2049), BACK_C[1] - RING_HALF + 5.0 * np.arange(2049))
+    near = dem(sorted((RAW / "dem").glob("USGS_1M_*.tif")), RING_HALF, int(RING_HALF / 2.5))
+    x, z = np.meshgrid(*(c - RING_HALF + 5.0 * np.arange(int(RING_HALF / 2.5) + 1) for c in BACK_C))
     f = far.at(np.column_stack([x.ravel(), z.ravel()])).reshape(x.shape)
     near = Grid(np.where(np.isfinite(near), near, np.where(f < SEA, f, SEA - 1)), RING_HALF)
     wf, wn = big_water(far.a < SEA, 20.0), big_water(near.a < SEA, 5.0)
