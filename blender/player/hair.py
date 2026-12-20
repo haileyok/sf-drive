@@ -34,18 +34,21 @@ class Skull:
 
 
 class Mesh:
-    def __init__(s): s.v, s.n, s.t, s.uv, s.occ, s.root, s.tail, s.tint, s.f, s.k = [[] for _ in range(10)]; s.at = 0
+    def __init__(s): s.v, s.n, s.t, s.uv, s.occ, s.root, s.tail, s.tint, s.fade, s.f, s.k = [[] for _ in range(11)]; s.at = 0
 
-    def strip(s, p, side, nor, w, col, occ, root=(0, 1), tail=None, tint=0., curl=.0, vr=(0., 1.), cols=3, flip=False, u=(0., 1.)):
+    def strip(s, p, side, nor, w, col, occ, root=(0, 1), tail=None, tint=0., curl=.0, vr=(0., 1.), cols=3, flip=False, u=(0., 1.), fade=None):
         """p (m,3): the middle line; side: across, nor: outwards; w: width (m)"""
         m = len(p); a = np.linspace(-1, 1, cols); t = unit(np.gradient(p, axis=0)); side = unit(side - t * (side * t).sum(-1, keepdims=True)); w = np.broadcast_to(w, m)
         h = (1 - a * a)[None, :, None] * curl * w[:, None, None]; V = p[:, None] + side[:, None] * (a[None, :, None] * w[:, None, None] * .5) + nor[:, None] * h
         N = unit(nor[:, None] + side[:, None] * a[None, :, None] * .45); q = np.linspace(0, 1, m); uu = np.linspace(*(u if not flip else u[::-1]), cols)
         s.v.append(V.reshape(-1, 3)); s.n.append(N.reshape(-1, 3)); s.t.append(np.repeat(t, cols, 0)); s.uv.append(np.stack(np.broadcast_arrays((col + .5 + (uu[None] - .5) * .97) / COLS, 1 - (vr[0] + (vr[1] - vr[0]) * q[:, None])), -1).reshape(-1, 2))
-        k = m * cols; s.occ.append(np.repeat(np.broadcast_to(occ, m), cols)); s.root.append(np.repeat(root[0] + (root[1] - root[0]) * q, cols)); s.tail.append(np.repeat(np.zeros(m) if tail is None else tail, cols)); s.tint.append(np.full(k, tint))
+        k = m * cols; s.occ.append(np.repeat(np.broadcast_to(occ, m), cols)); s.root.append(np.repeat(root[0] + (root[1] - root[0]) * q, cols)); s.tail.append(np.repeat(np.zeros(m) if tail is None else tail, cols)); s.tint.append(np.full(k, tint)); s.fade.append(np.ones(k) if fade is None else np.repeat(fade, cols))
         i = np.arange(m - 1)[:, None] * cols + np.arange(cols - 1)[None] + s.at; i = i.ravel(); s.f.append(np.concatenate([np.stack([i, i + 1, i + cols], 1), np.stack([i + 1, i + cols + 1, i + cols], 1)])); s.k.append(np.full(len(i) * 2, col)); s.at += k
 
-    def out(s): c = lambda a, d=np.float32: np.concatenate(a).astype(d); return dict(v=c(s.v), n=c(s.n), t=c(s.t), uv=c(s.uv), occ=c(s.occ), root=c(s.root), tail=c(s.tail), tint=c(s.tint), f=c(s.f, np.int32), col=c(s.k, np.int32))
+    def out(s):
+        c = lambda a, d=np.float32: np.concatenate(a).astype(d); v, n, f = c(s.v), c(s.n), c(s.f, np.int32); a, b, d = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+        w = (np.cross(b - a, d - a) * n[f].sum(1)).sum(1) < 0; f[w] = f[w][:, ::-1]                  # front towards the outside
+        return dict(v=v, n=n, t=c(s.t), uv=c(s.uv), occ=c(s.occ), root=c(s.root), tail=c(s.tail), tint=c(s.tint), fade=c(s.fade), f=f, col=c(s.k, np.int32))
 
 
 def slerp(a, b, t):
@@ -58,7 +61,7 @@ def wavy(rg, m, amp, waves):
 
 def build(name):
     H = PEOPLE[name]["hair"]; rg = np.random.default_rng(H["seed"]); D = np.load(f"{WORK}/{name}_head.npz"); head = D["v"][:11248]; l = D["v"][L68] * 1e3; S = Skull(head, l); M = Mesh()
-    tie = unit(np.array([0, 1, H.get("tie", .12)])); P0 = S.at(tie, .013); ears = S.ear; back = unit(np.array([0, 1, .10]))
+    tie = unit(np.array([0, 1, H.get("tie", .12)])); P0 = S.at(tie, .009); ears = S.ear; back = unit(np.array([0, 1, .10]))
     inside = lambda p: hairline((p * 1e3).reshape(1, -1, 3), l)[0]                                     # mm behind the edge of the hair
     up = unit(np.cross([1., 0, 0], tie) * np.sign(np.cross([1., 0, 0], tie)[2])); right = np.array([1., 0, 0])
 
@@ -77,18 +80,18 @@ def build(name):
         o = .0012 + lift * np.clip(q / rise, 0, 1) ** .7 * np.clip((L - q) / .03 + .45, 0, 1); p = S.at(d, o); n = S.normal(d); return p, n, np.cross(n, unit(np.gradient(p, axis=0)))
 
     # the layer on the scalp: rays round the tie, dense, soft at the edge of the hair (its own column has short hair there)
-    ang = np.linspace(0, 2 * np.pi, 73)[:-1]; rays = []
+    NR = 120; ang = np.linspace(0, 2 * np.pi, NR + 1)[:-1]; rays = []
     for a in ang:
-        c = np.cos(a) * right + np.sin(a) * up; t = np.radians(np.arange(4, 178, 2.0)); d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; h = inside(S.at(d)); i = np.flatnonzero(h < 1.0); i = i[0] if len(i) else len(t) - 1; rays.append(t[max(i, 3)])
-    rays = np.array(rays); rays = np.minimum(np.minimum(rays, np.roll(rays, 1) + .12), np.roll(rays, -1) + .12); n = 13; grid = []
+        c = np.cos(a) * right + np.sin(a) * up; t = np.radians(np.arange(4, 178, .7)); d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; h = inside(S.at(d)); i = np.flatnonzero(h < -1.5); i = i[0] if len(i) else len(t) - 1; rays.append(t[max(i, 3)])
+    rays = np.array(rays); rays = np.minimum(np.minimum(rays, np.roll(rays, 1) + .07), np.roll(rays, -1) + .07); n = 15; grid = []
     for k, a in enumerate(np.r_[ang, 2 * np.pi]):
-        c = np.cos(a) * right + np.sin(a) * up; e = rays[k % 72]; t = np.linspace(e, .07, n); d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; grid.append((d, e))
-    for k in range(72):
-        d0, d1 = grid[k][0], grid[k + 1][0]; p = np.stack([S.at(d, .0015 + .0015 * np.clip(np.arange(n) / 2, 0, 1)) for d in (d0, d1)], 1); nn = np.stack([S.normal(d) for d in (d0, d1)], 1); tt = unit(np.gradient(p, axis=0)); u0 = (k * .37) % .62; L = np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1).sum(); q = np.linspace(0, 1, n)
-        M.v.append(p.reshape(-1, 3)); M.n.append(nn.reshape(-1, 3)); M.t.append(tt.reshape(-1, 3)); M.uv.append(np.stack([(.05 + (u0 + np.array([0, .3]))[None].repeat(n, 0)) / COLS, 1 - np.broadcast_to((.02 + q * min(L / .16, .95))[:, None], (n, 2))], -1).reshape(-1, 2)); M.occ.append(np.full(n * 2, .18)); M.root.append(np.repeat(q * .5, 2)); M.tail.append(np.zeros(n * 2)); M.tint.append(np.full(n * 2, 0.))
+        c = np.cos(a) * right + np.sin(a) * up; e = rays[k % NR]; t = np.r_[np.linspace(e, e - .12, 5)[:-1], np.linspace(e - .12, .07, n - 4)]; d = np.cos(t)[:, None] * tie + np.sin(t)[:, None] * c; grid.append((d, e))
+    for k in range(NR):
+        d0, d1 = grid[k][0], grid[k + 1][0]; p = np.stack([S.at(d, .0015 + .0015 * np.clip(np.arange(n) / 5, 0, 1)) for d in (d0, d1)], 1); fd = np.clip((inside(p) + 1.) / 9, 0, 1); nn = np.stack([S.normal(d) for d in (d0, d1)], 1); tt = unit(np.gradient(p, axis=0)); u0 = (k * .37) % .70; L = np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1).sum(); q = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, 0], axis=0), axis=1))]; q /= q[-1]
+        M.v.append(p.reshape(-1, 3)); M.n.append(nn.reshape(-1, 3)); M.t.append(tt.reshape(-1, 3)); M.uv.append(np.stack([(.05 + (u0 + np.array([0, .2]))[None].repeat(n, 0)) / COLS, 1 - np.broadcast_to((.02 + q * min(L / .16, .95))[:, None], (n, 2))], -1).reshape(-1, 2)); M.occ.append(np.full(n * 2, .18)); M.root.append(np.repeat(q * .5, 2)); M.tail.append(np.zeros(n * 2)); M.tint.append(np.full(n * 2, 0.)); M.fade.append(fd.ravel())
         i = np.arange(n - 1) * 2 + M.at; M.f.append(np.concatenate([np.stack([i, i + 1, i + 2], 1), np.stack([i + 1, i + 3, i + 2], 1)])); M.k.append(np.zeros((n - 1) * 2)); M.at += n * 2
     # roots: along the edge first, then rows behind it
-    N = 4000; g = np.arange(N) + .5; ph = np.pi * (1 + 5 ** .5) * g; z = 1 - 2 * g / N; dirs = np.stack([np.cos(ph) * np.sqrt(1 - z * z), np.sin(ph) * np.sqrt(1 - z * z), z], 1); hs = inside(S.at(dirs)); w = np.arccos(np.clip(dirs @ tie, -1, 1)); ok = (hs > .5) & (w > .16); dirs, hs, w = dirs[ok], hs[ok], w[ok]
+    N = 4000; g = np.arange(N) + .5; ph = np.pi * (1 + 5 ** .5) * g; z = 1 - 2 * g / N; dirs = np.stack([np.cos(ph) * np.sqrt(1 - z * z), np.sin(ph) * np.sqrt(1 - z * z), z], 1); hs = inside(S.at(dirs)); w = np.arccos(np.clip(dirs @ tie, -1, 1)); ok = (hs > -1.5) & (w > .16); dirs, hs, w = dirs[ok], hs[ok], w[ok]
 
     def pick(sel, dist, most):
         c = np.flatnonzero(sel); rg.shuffle(c); got = []
@@ -96,18 +99,27 @@ def build(name):
             if all(np.linalg.norm(dirs[i] - dirs[j]) > dist for j in got): got.append(i)
             if len(got) >= most: break
         return got
-    crown = lambda d: np.clip(d[2], 0, 1) ** 1.5 * H.get("lift", .006)
+    kt = rg.normal(0, 1, (4, 40))
+
+    def shade(d, own=.35):
+        """lighter and darker locks that run on from card to card: by the way round the tie"""
+        a = (np.arctan2(d @ up, d @ right) / (2 * np.pi)) % 1; o = 0
+        for k, m in enumerate((9, 23, 40)): q = a * m; i = int(q); f = q - i; f = f * f * (3 - 2 * f); o += (kt[k, i % m] * (1 - f) + kt[k, (i + 1) % m] * f) * (.6, .55, .4)[k]
+        return o + own * rg.normal()
+
+    def rootfade(p, a=.004, b=.014): q = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]; return np.clip(.12 + q / rg.uniform(a, b), 0, 1)
+    crown = lambda d: np.clip(d[2], 0, 1) ** 1.5 * H.get("lift", .009)
     first = pick(hs < 5, .13, 60)
     for i in first:                                            # the visible front row: full locks, two on each root
         for c, ex, wd in ((1, 0, .026), (2, .0022, .021)):
-            L = w[i] * .092; m = max(6, int(L / .013)); p, nn, sd = on_head(unit(dirs[i] + rg.normal(0, .02, 3)), m, .0035 + ex + crown(dirs[i]), .035); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .70 * q ** 1.3), c, .55 + 12 * ex * 10 * .5, tint=rg.normal(), curl=.10, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6))
+            L = w[i] * .092; m = max(6, int(L / .013)); p, nn, sd = on_head(unit(dirs[i] + rg.normal(0, .02, 3)), m, .0035 + ex + crown(dirs[i]), .035); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .70 * q ** 1.3), c, .55 + 12 * ex * 10 * .5, tint=shade(dirs[i]), curl=.10, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6), fade=rootfade(p, .010, .022))
     for sel, dist, most, cs, lay, oc, wd in (((hs >= 5) & (hs < 40), .15, 60, (1, 2), .0050, .72, .024), ((hs >= 40), .20, 45, (1, 2, 3), .0062, .85, .022), ((hs < 60), .22, 34, (3, 4), .0085, 1., .024)):
         for i in pick(sel, dist, most):
-            L = w[i] * .092; m = max(5, int(L / .013)); p, nn, sd = on_head(dirs[i], m, lay + crown(dirs[i]) + abs(rg.normal(0, .0012)), .05); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .72 * q ** 1.3), rg.choice(cs), oc, tint=rg.normal(), curl=.12, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6))
+            L = w[i] * .092; m = max(5, int(L / .013)); p, nn, sd = on_head(dirs[i], m, lay + crown(dirs[i]) + abs(rg.normal(0, .0012)), .05); q = np.linspace(0, 1, m); M.strip(p, sd, nn, wd * (1 - .72 * q ** 1.3), rg.choice(cs), oc, tint=shade(dirs[i]), curl=.12, vr=(.0, min(.95, L / .19)), flip=rg.random() < .5, root=(0, .6), fade=rootfade(p, .010, .022))
     for i in pick(hs > 3, .24, 26):                            # single hairs that stand off
         L = w[i] * .092; m = max(6, int(L / .014)); p, nn, sd = on_head(dirs[i], m, .010 + crown(dirs[i]) + rg.uniform(0, .007), .10, rise=.05); M.strip(p, sd, nn, .026, 5, 1., tint=rg.normal(), vr=(0, 1), cols=2)
     # short hair along the edge: brow and temples combed back, nape hanging
-    edge = np.flatnonzero((hs < 3.2) & (hs > .5)); rg.shuffle(edge); got = []
+    edge = np.flatnonzero((hs < 3.5) & (hs > -1.)); rg.shuffle(edge); got = []
     for i in edge:
         if all(np.linalg.norm(dirs[i] - dirs[j]) > .060 for j in got): got.append(i)
     for i in got:
@@ -123,14 +135,14 @@ def build(name):
             t = np.linspace(0, 1, 13)[:, None]; p = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * e; p[:, 0] += wavy(rg, 13, .003, 1.3); p[:, 1] += wavy(rg, 13, .005, 1.1); tw = rg.uniform(-.6, .6) + np.linspace(0, rg.normal(0, .8), 13); out = np.array([sg * 1., -.25, 0]); fr = np.cross(unit(np.gradient(p, axis=0)), out)
             sd = np.cos(tw)[:, None] * fr + np.sin(tw)[:, None] * out; M.strip(p, sd, np.cross(unit(np.gradient(p, axis=0)), sd) * -1, .013 * (1 - .55 * t[:, 0]), (2, 3, 3, 4)[k % 4], .95, tint=.4 + rg.normal() * .6, curl=.15, vr=(0, .98))
     # the tail
-    Lt = H.get("length", .31); B = [P0, P0 + back * .046 + [0, 0, .006], P0 + [0, .068, -.07], P0 + [0, .052, -Lt + .03]]; m = 17; t = np.linspace(0, 1, m)[:, None]
-    mid = (1 - t) ** 3 * B[0] + 3 * (1 - t) ** 2 * t * B[1] + 3 * (1 - t) * t * t * B[2] + t ** 3 * B[3]; tg = unit(np.gradient(mid, axis=0)); ex = np.tile(right, (m, 1)); ey = np.cross(tg, ex); R = np.interp(t[:, 0], [0, .07, .2, .42, .72, 1], [.0085, .0100, .0200, .0275, .0245, .010]) * H.get("volume", 1)
+    kp = rg.normal(0, 1, 13); Lt = H.get("length", .36); B = [P0 - back * .004, P0 + back * .040 + [0, 0, .004], P0 + [0, .050, -.085], P0 + [0, .030, -Lt + .02]]; m = 17; t = np.linspace(0, 1, m)[:, None]
+    mid = (1 - t) ** 3 * B[0] + 3 * (1 - t) ** 2 * t * B[1] + 3 * (1 - t) * t * t * B[2] + t ** 3 * B[3]; tg = unit(np.gradient(mid, axis=0)); ex = np.tile(right, (m, 1)); ey = np.cross(tg, ex); R = np.interp(t[:, 0], [0, .07, .2, .42, .72, 1], [.0090, .0108, .0230, .0330, .0325, .0190]) * H.get("volume", 1)
     def tail(phi, rho, wd, c, oc, spread=0., ln=1., n=m):
-        q = t[:, 0]; ph_ = phi + wavy(rg, m, .22, .9) + q * rg.normal(0, .25); rr = np.clip(rho + wavy(rg, m, .10, 1.4) + spread * q, 0, 1.6) * R; p = mid + ex * (np.cos(ph_) * rr * 1.18)[:, None] + ey * (np.sin(ph_) * rr * .88)[:, None]; g = P0 + (p - P0) * 1.; k = np.linspace(0, ln, n); p = np.stack([np.interp(k, q, g[:, j]) for j in range(3)], 1); nn = np.stack([np.interp(k, q, (ex * np.cos(ph_)[:, None] + ey * np.sin(ph_)[:, None])[:, j]) for j in range(3)], 1)
-        T_ = unit(np.gradient(p, axis=0)); nn = unit(nn - T_ * (nn * T_).sum(-1, keepdims=True)); ww = wd * np.interp(k, [0, .07, .25, .7, 1], [.38, .42, .85, 1, .8]); M.strip(p, np.cross(nn, T_), nn, ww, c, oc * np.interp(k, [0, .1, .3], [.55, .75, 1]), root=(.35, 1), tail=k * .98 + .02, tint=rg.normal(), curl=.16, vr=(.0, 1.), flip=rg.random() < .5)
-    for k in range(16): tail(k / 16 * 2 * np.pi + rg.normal(0, .2), .30, .026, 1, .30, ln=rg.uniform(.80, .95))
-    for k in range(26): tail(k / 26 * 2 * np.pi + rg.normal(0, .15), .72, .025, rg.choice([1, 2]), .60, ln=rg.uniform(.82, 1.0))
-    for k in range(34): tail(k / 34 * 2 * np.pi + rg.normal(0, .12), .97, .021, rg.choice([2, 2, 3]), .88, spread=rg.normal(0, .12), ln=rg.uniform(.78, 1.04))
+        q = t[:, 0]; ph_ = phi + wavy(rg, m, .22, .9) + q * rg.normal(0, .25); rr = np.clip(rho + wavy(rg, m, .10, 1.4) + spread * q, 0, 1.6) * R; p = mid + ex * (np.cos(ph_) * rr * 1.18)[:, None] + ey * (np.sin(ph_) * rr * .88)[:, None]; wv = H.get('wave', .0095) * np.clip((q - .12) / .4, 0, 1) * rg.uniform(.7, 1.3); th = 2 * np.pi * H.get('turns', 1.9) * q + phi * .8 + rho * 2 + rg.normal(0, .35); g = p + ex * (np.cos(th) * wv)[:, None] + ey * (np.sin(th) * wv)[:, None]; k = np.linspace(0, ln, n); p = np.stack([np.interp(k, q, g[:, j]) for j in range(3)], 1); nn = np.stack([np.interp(k, q, (ex * np.cos(ph_)[:, None] + ey * np.sin(ph_)[:, None])[:, j]) for j in range(3)], 1)
+        T_ = unit(np.gradient(p, axis=0)); nn = unit(nn - T_ * (nn * T_).sum(-1, keepdims=True)); ww = wd * np.interp(k, [0, .07, .25, .7, 1], [.42, .46, .85, 1, .62]); M.strip(p, np.cross(nn, T_), nn, ww, c, oc * np.interp(k, [0, .1, .3], [.55, .75, 1]), root=(.35, 1), tail=k * .98 + .02, tint=.8 * np.interp((phi / (2 * np.pi)) % 1 * 12, np.arange(13), np.r_[kp[:12], kp[0]]) + .4 * rg.normal(), curl=.16, vr=(.0, 1.), flip=rg.random() < .5)
+    for k in range(16): tail(k / 16 * 2 * np.pi + rg.normal(0, .2), .30, .026, 1, .30, ln=rg.uniform(.62, .86))
+    for k in range(26): tail(k / 26 * 2 * np.pi + rg.normal(0, .15), .72, .025, rg.choice([1, 2]), .60, ln=rg.uniform(.62, .95))
+    for k in range(34): tail(k / 34 * 2 * np.pi + rg.normal(0, .12), .97, .021, rg.choice([2, 2, 3]), .88, spread=rg.normal(0, .12), ln=rg.uniform(.58, 1.0))
     for k in range(18): tail(rg.uniform(0, 6.28), 1.10, .022, rg.choice([3, 4]), 1., spread=rg.uniform(0, .3), ln=rg.uniform(.7, 1.05))
     for k in range(12): tail(rg.uniform(0, 6.28), 1.15, .026, 5, 1., spread=rg.uniform(.1, .7), ln=rg.uniform(.6, 1.05))
     hair = M.out(); print("hair", len(hair["v"]), "corners", len(hair["f"]), "triangles")

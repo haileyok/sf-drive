@@ -23,6 +23,12 @@ PEOPLE = {
         skin=dict(melanin=.37, blood=.32, freckles=1.0, seed=11),
         iris=(.115, .165, .125),
         hair=dict(color=(.36, .098, .022), seed=5),
+        # linear colours; dye: from fresh to worn; base: how worn the cloth is where nothing rubs; fade: more at knees, thighs, shoulders, elbows
+        clothes=dict(
+            jacket=dict(dye=((.012, .022, .050), (.034, .064, .125), (.085, .145, .235), (.190, .270, .360), (.36, .43, .49)), base=.34, fade=.14, thread=(.30, .150, .045)),
+            jeans=dict(dye=((.008, .008, .010), (.017, .017, .019), (.036, .036, .039), (.080, .079, .080), (.17, .165, .16)), base=.30, fade=.20, thread=(.050, .048, .046)),
+            tee=dict(color=(.62, .585, .52)),
+        ),
     ),
 }
 

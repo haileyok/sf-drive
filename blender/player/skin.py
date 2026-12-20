@@ -152,7 +152,7 @@ def hairline(P, l):
     """mm inside the hair: over the forehead, round the temple, before the ear, down to the nape; all corners round"""
     x = np.abs(P[..., 0] - l[27][0]); y0 = l[27][2]; z = P[..., 2]; y = P[..., 1] - l[27][1]                     # y grows towards the back
     w = 2.0 * np.sin(x * .19 + .5) + 1.4 * np.sin(z * .27)
-    front = z - (y0 + 61 - .0050 * x * x) + w                                                                     # over the forehead, falling to the temples
+    front = z - (y0 + 55 - .0050 * x * x) + w                                                                     # over the forehead, falling to the temples
     side = -smax(-(y - 46 - .16 * np.maximum(z - y0 - 14, 0) + 1.5 * w - .22 * np.maximum(y0 + 6 - z, 0)), -(z - (y0 - 20)), 9)  # temple and the short hair before the ear
     back = -smax(-(y - 88), -(z - (y0 - 70 + .10 * np.maximum(y - 95, 0))), 10)                                    # behind the ear, nape
     side = np.where(x > 40, side, -60 + (x - 20).clip(0, 20) * 0)
