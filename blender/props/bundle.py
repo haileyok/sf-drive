@@ -7,8 +7,9 @@ from pathlib import Path
 import glbpack
 
 EXT = glbpack.EXT
-# what stands in every second street; the rest of the family is fetched where it occurs
-COMMON = r"(meter|hydrant|hydrant_awss|bench|bin|bike_rack|mailbox|fire_alarm_box|bus_stop_pole|bikeshare|delineator|paystation|news_rack|scooter|bollard|lamp_acorn|bus_shelter)\."
+# what stands in every second street; the rest of the family is fetched where it occurs. The second file comes after the first picture (LATE in src/world/props.ts)
+COMMON = r"(meter|hydrant|hydrant_awss|bench|bin|bike_rack|mailbox|fire_alarm_box|bus_stop_pole|bikeshare)\."
+LATER = r"(delineator|paystation|news_rack|bollard|lamp_acorn|bus_shelter)\."
 FAMILIES = ("traffic", "kerb", "steel", "poles", "cars")
 
 
@@ -23,7 +24,7 @@ def groups(family, kinds):
         first = {n for k in first.values() for n in (k, k + ".wheel")}
         return {"traffic.first": [k for k in kinds if k in first], "traffic.far": [k for k in kinds if k not in first]}
     if family == "kerb":
-        return {"kerb.far": [k for k in kinds if re.match(COMMON, k)]}
+        return {"kerb.far": [k for k in kinds if re.match(COMMON, k)], "street.far": [k for k in kinds if re.match(LATER, k)]}
     return {f"{family}.far": list(kinds)}
 
 
@@ -130,13 +131,14 @@ if __name__ == "__main__":
         fcntl.flock(lock, fcntl.LOCK_EX)
         d = json.loads(f.read_text())
         before = {g for v in d["kinds"].values() for g in (v["glb"], v.get("near")) if g}
+        shrunk = []  # bundles that others still read until the new manifest is there: written after it
         for fam in want:
             kinds = {k: v for k, v in d["kinds"].items() if v["family"] == fam}
             for name, ks in groups(fam, kinds).items():
                 files = sorted({kinds[k]["glb"] for k in ks})
-                if len(files) < 2:
-                    continue
                 shared = {k for k, v in d["kinds"].items() if v["glb"] in files} - set(ks)
+                if len(files) < 2 and not (shared and files):
+                    continue
                 nodes = {l["node"] for k in ks for l in kinds[k]["lods"]}
                 data = merge([(folder / g).read_bytes() for g in files], [{l["node"] for k in ks if kinds[k]["glb"] == g for l in kinds[k]["lods"]} for g in files])
                 have = [n["name"] for n in glbpack.split(data)[0]["nodes"] if "name" in n]
@@ -144,15 +146,24 @@ if __name__ == "__main__":
                     sys.exit(f"{name}: not joined, a form is in it twice")
                 have = set(have)
                 lost = {l["node"] for k in ks for l in kinds[k]["lods"][1 if kinds[k].get("near") else 0:]} - have
-                if lost or shared:
-                    sys.exit(f"{name}: not joined, missing {sorted(lost)[:4]}, also used by {sorted(shared)[:4]}")
-                put(folder / f"{name}.glb", data)
+                if lost:
+                    sys.exit(f"{name}: not joined, missing {sorted(lost)[:4]}")
+                if f"{name}.glb" in files and any(d["kinds"][k]["glb"] == f"{name}.glb" for k in shared):
+                    shrunk.append((name, data))
+                else:
+                    put(folder / f"{name}.glb", data)
                 for k in ks:
                     d["kinds"][k]["glb"] = f"{name}.glb"
                 print(f"{name}: {len(files)} files, {sum((folder / g).stat().st_size for g in files if g != name + '.glb') / 1e6:.2f} MB -> {len(data) / 1e6:.2f} MB, {len(nodes)} forms")
         t = f.with_name(f".manifest.{os.getpid()}.tmp")
         t.write_text(json.dumps(d, indent=1))
+        still = {n: {l["node"] for v in d["kinds"].values() if v["glb"] == f"{n}.glb" for l in v["lods"][1 if v.get("near") else 0:]} for n, _ in shrunk}
+        for name, data in shrunk:
+            if still[name] - {n.get("name") for n in glbpack.split(data)[0]["nodes"]}:
+                sys.exit(f"{name}: not joined, others need forms that would go")
         os.replace(t, f)
+        for name, data in shrunk:
+            put(folder / f"{name}.glb", data)
         after = {g for v in d["kinds"].values() for g in (v["glb"], v.get("near")) if g}
         idle = sorted(g for g in before - after if (folder / g).exists())
         print("no longer named:", len(idle), " ".join(idle))
