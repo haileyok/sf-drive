@@ -56,8 +56,8 @@ def _truck(k, say):
     hole = [(a0, z0), (a1, z0), (a1, z1), (a0, z1)]
     with k.at(rx=90):
         k.prism(wall, W - .05, W, m, .004, holes=[hole]), k.prism(wall, -W, -W + .05, m, .004)
-        nose = [(-3.46, bot + .04)] + arch(xf, bot, R) + [(-1.60, bot), (-1.60, top), (-2.30, top), (-2.52, top - .12), (-2.98, 1.70), (-3.38, 1.56), (-3.48, 1.44)]
-        k.prism(nose, -W, W, m, .03)
+        nose = [(-3.46, bot + .04)] + arch(xf, bot, R) + [(-1.60, bot), (-1.60, top)] + [tuple(q) for q in fillet([(-1.70, top), (-2.44, top), (-2.98, 1.70), (-3.36, 1.58), (-3.49, 1.40), (-3.49, bot + .12)], [0, .16, .05, .10, .10, 0], 4)]
+        k.prism(nose, -W, W, m, .045)
     k.box((.87, 0, top - .03), (4.94, 2 * W - .04, .05), m, .01), k.box((.87, 0, .82), (4.94, 2 * W - .1, .06), dk, 0), k.box((3.37, 0, (top + bot) / 2 - .02), (.05, 2 * W - .04, top - bot - .1), m, .01)
     k.box((.3, 0, .60), (5.6, 1.5, .20), dk, .01)
     for x in (xf, xr):
@@ -116,10 +116,10 @@ def _truck(k, say):
     k.tube([(a0, -W - .93, z1 + .17), (a1, -W - .93, z1 + .17)], .006, BLACK, 4)
     # letters
     big = min(.42, .30 if len(name) > 10 else .36)
-    say(name, font, big, ink, (a0 + a1) / 2 - .05, -W - .002, 1.18, 2.35, deep=.006)
+    say(name, font, big, ink, (a0 + a1) / 2 - .05, -W - .002, 1.18, 2.35, deep=.004)
     say(what, "BarlowCondensed-Bold", .085, ink if k.n not in (0, 7) else "#2a2c2e", (a0 + a1) / 2 - .05, -W - .002, .915, 2.0, deep=.004)
-    say(name, font, .20, ink, .2, -W - .002, top - .24, 1.7, deep=.005)
-    say(name, font, .62, ink, -.7, -W - .002, 1.95, 3.9, deep=.006, rz=180), say(what, "BarlowCondensed-Bold", .15, ink if k.n not in (0, 7) else "#2a2c2e", -.7, -W - .002, 1.42, 3.2, deep=.005, rz=180)
+    say(name, font, .20, ink, .2, -W - .002, top - .24, 1.7, deep=.004)
+    say(name, font, .62, ink, -.7, -W - .002, 1.95, 3.9, deep=.004, rz=180), say(what, "BarlowCondensed-Bold", .15, ink if k.n not in (0, 7) else "#2a2c2e", -.7, -W - .002, 1.42, 3.2, deep=.004, rz=180)
     with k.at(rz=180):
         for i, r in enumerate((.42, .30) if k.n in (1, 3, 5) else ()):
             with k.at(2.0, -W - .003 - i * .003, 2.1, rx=90):

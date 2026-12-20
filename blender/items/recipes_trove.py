@@ -648,3 +648,214 @@ def window_paper(k):
                 t = np.linspace(0, k.u(7, 13), 22 if not k.lod else 9)
                 a0 = k.u(0, TAU)
                 k.tube([(x + r * (.35 + .65 * a / t[-1]) * math.cos(a + a0), -.002 - .0006 * (i + j), z + r * (.35 + .65 * a / t[-1]) * math.sin(a + a0)) for a in t], .030, w, 4, flat=.02, up=(0, 1, 0), simplify=False)
+
+
+@kind("eyewear_stand", 4, WIN, "window", scale=(1, 1), budget=8000, coarse=620)
+def eyewear_stand(k):
+    """glasses: 0 on a white wall of small shelves, 1 on heads of wood, 2 on three steps, 3 on a turning column"""
+    cols = "#1b1b1c #6a3f22 #a8783c #2f4a6a #7a1f26 #c9a24a #4a5a48 #d9d2c4".split()
+
+    def glasses(i):
+        c = cols[(i * 3 + k.n) % 8]
+        m = Mat("plastic" if i % 3 else "steel", c, .2, wear=0, dirt=.05)
+        g = Mat("ceramic", "#22282c" if (i + k.n) % 3 == 0 else "#c3ced0", .05, wear=0, dirt=.02)
+        w, h = ((.024, .019), (.022, .022), (.027, .017))[i % 3]
+        for t in (-1, 1):
+            R = [(t * .034 + w * np.sign(math.cos(a)) * abs(math.cos(a)) ** (.6 if i % 3 != 1 else 1), 0, h * math.sin(a)) for a in np.linspace(0, TAU, 14, endpoint=False)]
+            k.tube(R, .0021 if i % 3 else .0012, m, 5, closed=True, simplify=False), k.add(R, [list(range(14))], g, solid=False), k.tube([(t * .060, 0, .008), (t * .068, .012, .008), (t * .069, .10, .006), (t * .066, .135, -.018)], .0018, m, 4)
+        k.tube([(-.012, 0, .006), (0, -.002, .010), (.012, 0, .006)], .0018, m, 4)
+    paint = Mat("paint", "#efece4", .4, wear=.05)
+    if k.n == 0:
+        frame(k, paint, 1.05, 1.65, .20, [.45 + i * .16 for i in range(7)])
+        for r in range(7):
+            for i in range(5):
+                with k.at((i - 2) * .19, -.03, .475 + r * .16):
+                    glasses(r * 5 + i)
+        k.box((0, -.085, .24), (1.0, .02, .36), Mat("paint", "#dcd8ce", .4, wear=.05), .003)
+    elif k.n == 1:
+        k.box((0, 0, .40), (1.0, .36, .80), paint, .004, (2, 1, 2))
+        for i in range(4):
+            with k.at((i - 1.5) * .24, 0, .80, rz=k.u(-14, 14)):
+                m = OAK if i % 2 else PALE
+                k.lathe(fillet([(0, 0), (.055, 0), (.050, .012), (.032, .03), (.030, .09), (0, .09)], .004), m, 18)
+                t = np.linspace(-1.2, math.pi / 2, 9)
+                k.lathe([(0, .07)] + [(.076 * math.cos(a), .19 + .115 * math.sin(a)) for a in t[:-1]] + [(0, .305)], m, 20, sharp=120, sy=1.12)
+                with k.at(0, -.092, .205):
+                    glasses(i)
+    elif k.n == 2:
+        for i in range(3):
+            k.box((0, -.15 + i * .15, .30 + i * .09), (.95, .15, .60 + i * .18), OAK if i == 1 else paint, .004, (3, 1, 2), grain=0)
+            for j in range(4):
+                with k.at((j - 1.5) * .22 + (.05 if i % 2 else 0), -.17 + i * .15, .625 + i * .18, rz=k.u(-8, 8)):
+                    glasses(i * 4 + j)
+        tag(k, "2 pairs", "$129", 0, -.228, .5, .22)
+    else:
+        k.lathe(fillet([(0, 0), (.19, 0), (.19, .03), (.03, .045), (.03, .30), (0, .30)], .004), BLACK, 26), k.box((0, 0, 1.0), (.20, .20, 1.40), paint, .006, (1, 1, 4))
+        for s in range(4):
+            with k.at(rz=90 * s):
+                for i in range(7):
+                    with k.at(0, -.112, .42 + i * .185):
+                        glasses(i + s * 2)
+
+
+@kind("device_table", 4, WIN, "window", scale=(1, 1), budget=5000, coarse=420)
+def device_table(k):
+    """what a repair shop shows: telephones on stands, tablets, cases on hooks"""
+    k.box((0, 0, .42), (1.0, .42, .84), Mat("paint", k.each(["#eceae4", "#26282b", "#2f6f9a", "#e9e4d8"]), .45, wear=.1), .004, (2, 1, 2)), k.box((0, 0, .85), (1.04, .46, .02), Mat("ceramic", "#e4e8e8", .1, wear=0), .002)
+    glass = lambda c: Mat("ceramic", c, .05, wear=0, dirt=.03, glow=True)  # noqa: E731
+    for i in range(5):
+        w, h = ((.074, .152), (.070, .144), (.165, .235))[0 if i % 4 else 2 * ((i + k.n) % 2)]
+        with k.at((i - 2) * .20, .02 + .03 * (i % 2), .86, rz=k.u(-8, 8)):
+            k.beam((0, .04, 0), (0, .012, h * .5), .03, .003, CHROME, (0, 1, 0)), k.box((0, .025, .003), (.05, .07, .005), CHROME, .001)
+            with k.at(0, 0, h / 2 + .012, rx=-16):
+                k.box((0, 0, 0), (w, .008, h), Mat("plastic", k.pick(["#1a1b1d", "#d9d9d6", "#a8283a", "#3a5a7a"]), .2, wear=0), .003), k.box((0, -.0046, 0), (w * .93, .0006, h * .95), glass(k.pick(["#2a4a6a", "#6a3a5a", "#1f5a4a", "#7a5a2a"])), 0)
+                for j in range(12):
+                    if h < .2 and i % 2:
+                        k.box(((j % 4 - 1.5) * w * .21, -.0052, h * .30 - (j // 4) * h * .13), (w * .13, .0004, w * .13), Mat("plastic", OBJ[(j * 5 + i) % 15], .4, wear=0), 0, detail=True)
+    for r in range(3):
+        for i in range(8):
+            with k.at((i - 3.5) * .115, .19, 1.62 - r * .20):
+                k.box((0, 0, 0), (.078, .010, .155), Mat("plastic", OBJ[(i * 4 + r * 3 + k.n) % 15], .35, wear=0), .004), k.tube([(0, .02, .09), (0, -.03, .09)], .002, CHROME, 4, detail=True)
+    k.box((0, .215, 1.38), (1.0, .012, 1.05), Mat("paint", "#f0eee8", .5, wear=.05), .002)
+    words(k, k.each(["CRACKED? WE FIX IT", "SCREENS WHILE YOU WAIT", "BATTERY  20 MIN", "UNLOCK - REPAIR - CASES"]), "ArchivoBlack", .055, k.each(["#c8322c", "#2f6f9a", "#1f5a4a", "#1b1b1c"]), 0, .208, 1.80, .9)
+
+
+@kind("pet_goods", 4, WIN, "window", scale=(1, 1), budget=8000, coarse=560)
+def pet_goods(k):
+    """0, 2 beds, 1, 3 a tree for cats; sacks of food, bowls"""
+    if k.n in (0, 2):
+        for i, (x, y, z, r) in enumerate(((-.18, .05, 0, .33), (.34, -.12, 0, .24), (-.12, .03, .17, .27))):
+            q = Mat("fleece", k.pick(SOFT), .95, wear=0, dirt=.08, scale=.7)
+            with k.warp(lump(.012, .12, i)):
+                k.tube([(x + r * math.cos(a), y + r * .82 * math.sin(a), z + .085) for a in np.linspace(0, TAU, 22, endpoint=False)], .078 - .01 * (i > 0), q, 10, closed=True, simplify=False, sharp=120)
+                k.pillow((x, y, z + .05), (r * 1.7, r * 1.4, .09), Mat("fleece", k.pick(["#efe8da", "#d9cbb0"]), .95, wear=0, scale=.6), .04, (8, 7, 2), .2)
+    else:
+        m = Mat("wood_finish", "#a8783c", .6, wear=.1)
+        carpet, cord = Mat("fleece", k.each(["#b8a88a", "#b8a88a", "#8a8d8f", "#8a8d8f"]), .97, wear=0, dirt=.08), Mat("coir", "#b89a68", .95, wear=0)
+        k.box((-.12, .02, .02), (.62, .46, .04), carpet, .01)
+        for x, y, h in ((-.32, .12, 1.25), (.08, .10, .85), (-.10, -.10, .48)):
+            k.lathe([(.045, .04), (.045, h), (0, h)], m, 14, c=(x, y, 0))
+            for j in range(12) if not k.lod else ():      # the posts are wound with cord
+                k.tube([(x + .049 * math.cos(a), y + .049 * math.sin(a), .06 + j * .03) for a in np.linspace(0, TAU, 9, endpoint=False)], .012, cord, 4, closed=True, simplify=False)
+            k.box((x, y, h + .015), (.32, .28, .03), carpet, .012), k.tube([(x + a, y + b, h + .045) for a, b in np.array(rrect(.30, .26, .10, 3))[:, :2]], .022, carpet, 6, closed=True, simplify=False)
+    for i, h in enumerate((.52, .40)):
+        c = OBJ[(i * 8 + k.n * 3) % 15]
+        with k.at(.36 + .04 * i, .20 - .30 * i, 0, rz=k.u(-14, 14)):
+            k.pillow((0, 0, h / 2), (.30, .13, h), Mat("plastic", c, .4, wear=.05, dirt=.05), .04, (6, 3, 8), .15), k.box((0, -.071, h * .58), (.19, .004, .15), Mat("paper", "#f1ece0", .6, wear=0), .001), words(k, k.pick(["WAG", "GOOD DOG", "MRROW", "KIBBLE"]), "ArchivoBlack", .038, c, 0, -.0735, h * .60, .16)
+    for i in range(3):
+        k.lathe(fillet([(0, .012), (.055, .012), (.068, .045), (.078, .045), (.092, 0), (.088, 0), (0, .002)], .003), k.pick([CHROME, Mat("ceramic", k.pick(OBJ), .2, wear=0)]), 20, c=(-.42 + i * .20, -.36, 0))
+
+
+@kind("donut_trays", 4, WIN, "food", scale=(1, 1), budget=8000, coarse=620)
+def donut_trays(k):
+    """0 rings with glaze on slanted trays, 1 small cakes on a stand of three floors, 2 pies with a lattice, 3 mooncakes in wooden trays"""
+    if k.n in (0, 3):
+        leg = CHROME if k.n == 0 else OAK
+        for i in range(3):
+            with k.at(0, -.22 + i * .20, .42 + i * .17, rx=-12):
+                k.box((0, 0, 0), (1.05, .24, .016), CHROME if k.n == 0 else Mat("wood", "#c9a866", .7, wear=.05), .003, (3, 1, 1), grain=0)
+                for j in range(9):
+                    c = ["#7a3f1c", "#e9a9b4", "#f0e4cc", "#4a2414"][(i + j // 3) % 4]
+                    for v in (-.055, .055):
+                        with k.at((j - 4) * .113, v, .010, rz=k.u(0, 360)):
+                            if k.n == 0:
+                                a = np.linspace(0, TAU, 13)[:-1]
+                                k.tube([(.030 * math.cos(t), .030 * math.sin(t), .018) for t in a], .019, Mat("foam", "#b8783a", .7, wear=0, scale=.4), 6, closed=True, simplify=False, sharp=120), k.tube([(.030 * math.cos(t), .030 * math.sin(t), .0225) for t in a[::2]], .0175, Mat("ceramic", c, .2, wear=0, dirt=.02), 6, closed=True, simplify=False, sharp=120)
+                            else:
+                                k.lathe(fillet([(0, 0), (.042, 0), (.044, .022), (.036, .030), (.026, .027), (0, .029)], .003), Mat("foam", ["#b8702c", "#e6d2a2", "#8a4a20"][(i + j // 3) % 3], .6, wear=0, scale=.4), 13)
+        for s in (-1, 1):
+            k.beam((s * .5, -.26, 0), (s * .5, -.26, .42), .03, .03, leg), k.beam((s * .5, .22, 0), (s * .5, .22, .78), .03, .03, leg), k.beam((s * .5, -.26, .38), (s * .5, .22, .75), .03, .02, leg, (1, 0, 0))
+        tag(k, *(("a dozen", "$26") if k.n == 0 else ("lotus seed", "2 for $7")), -.25, -.345, .47, .13)
+        return
+    k.box((0, 0, .35), (1.0, .46, .70), Mat("paint", "#d9c9b0" if k.n == 1 else "#7a2f2a", .5, wear=.1), .004, (2, 1, 2)), k.box((0, 0, .715), (1.06, .52, .03), WHITE, .004)
+    if k.n == 1:
+        for x in (-.27, .27):
+            for q, (r, z) in enumerate(((.19, .75), (.145, .92), (.10, 1.09))):
+                k.lathe(fillet([(0, z), (r, z), (r + .006, z + .010), (0, z + .006)], .002), WHITE, 26, c=(x, 0, 0)), k.lathe([(.008, z), (.006, z + .17)], BRASS, 8, c=(x, 0, 0))
+                n = (9, 6, 4)[q]
+                for j in range(n):
+                    a = j / n * TAU + q
+                    with k.at(x + (r - .042) * math.cos(a), (r - .042) * math.sin(a), z + .009):
+                        k.lathe([(0, 0), (.020, 0), (.027, .026), (0, .028)], Mat("paper", ["#e6dcc6", "#c8a070"][j % 2], .8, wear=0), 10), k.lathe([(.028, .025), (.030, .034), (.020, .046), (.009, .057), (0, .062)], Mat("foam", ["#e9b8c0", "#f0e6d2", "#5a3018", "#c9d6b0"][(j + q) % 4], .6, wear=0, scale=.3), 10, sharp=90)
+    else:
+        for i, x in enumerate((-.32, .02, .34)):
+            z = .73 + (.10 if i == 1 else 0)
+            if i == 1:
+                k.lathe(fillet([(0, .73), (.07, .73), (.016, .745), (.016, .82), (.14, .826), (.14, .832), (0, .832)], .002), WHITE, 24, c=(x, 0, 0))
+            cr = Mat("foam", "#c98f4e", .75, wear=0, scale=.4)
+            k.lathe(fillet([(0, 0), (.095, 0), (.13, .035), (.138, .042), (.122, .044), (.115, .036), (0, .038)], .004), cr, 26, c=(x, 0, z)), k.lathe([(.118, .0375), (0, .040)], Mat("ceramic", ["#8a1f22", "#5a3a6a", "#c98a2a"][i], .2, wear=0), 24, c=(x, 0, z))
+            for d in (0, 1):
+                for j in range(5):
+                    o = (j - 2) * .044
+                    l = math.sqrt(max(.118 ** 2 - o ** 2, 0))
+                    a, b = ((-l, o), (l, o)) if d else ((o, -l), (o, l))
+                    k.beam((x + a[0], a[1], z + .042 + d * .003), (x + b[0], b[1], z + .042 + d * .003), .018, .005, cr, (0, 0, 1), .002)
+
+
+@kind("magazine_rack", 4, WIN | {"sidewalk_shop": 1}, "shelf", scale=(1, 1), budget=5500, coarse=520)
+def magazine_rack(k):
+    """papers and magazines: invented titles, plain covers"""
+    m = k.each([Mat("paint", "#26282b", .45, .2, wear=.2), OAK, CHROME, Mat("paint", "#8a1f1c", .45, wear=.2)])
+    T = ["TIDE", "NORTH", "FOG", "GRAIN", "RADIO", "HULL", "PATIO", "VOLT", "MOTH", "OUTER", "SALT", "KNIT"]
+    W, rows = 1.0, k.each([5, 4, 5, 4])
+    for s in (-1, 1):
+        k.beam((s * W / 2, -.16, 0), (s * W / 2, -.16, .30), .03, .03, m), k.beam((s * W / 2, .16, 0), (s * W / 2, .16, 1.60), .03, .03, m), k.beam((s * W / 2, -.17, .28), (s * W / 2, .15, 1.56), .03, .02, m, (1, 0, 0)), k.box((s * W / 2, 0, .015), (.04, .40, .03), m, .003)
+    for r in range(rows):
+        t = (r + .1) / rows
+        z, y, n = .30 + t * 1.22, -.165 + t * .32, 5 if r % 2 else 4
+        k.box((0, y - .012, z), (W, .045, .012), m, .002, (3, 1, 1), grain=0), k.box((0, y - .034, z + .025), (W, .005, .05), m, .001, (3, 1, 1), grain=0)
+        for i in range(n):
+            c, c2 = OBJ[(i * 7 + r * 4 + k.n * 3) % 15], OBJ[(i * 3 + r * 5 + 6 + k.n) % 15]
+            with k.at((i - (n - 1) / 2) * (W - .04) / n, y - .006, z + .010, rx=-14):
+                for q in range(2 if k.n != 2 else 1):
+                    k.box((q * .006, .006 * q, .13), (.19, .005, .26), Mat("paper", c, .3, wear=.05, dirt=.03), 0)
+                k.box((.01, -.0032, .10), (.11, .0006, .11), Mat("paper", c2, .3, wear=0), 0), words(k, T[(i * 5 + r * 3 + k.n) % 12], "ArchivoBlack", .042, "#f3efe4" if c not in ("#e9e6de", "#d9c9a2", "#e8b52a") else "#1b1b1c", 0, -.0034, .225, .16, deep=.0005)
+
+
+@kind("gown", 4, WIN, "window", scale=(.98, 1.02), budget=7000, coarse=560)
+def gown(k):
+    """long dresses on forms: 0 a white one with a wide skirt, 1 a white narrow one, 2 red, 3 dark blue with a train"""
+    from recipes_window import figure, torso
+    c = k.each(["#f1ece2", "#ece5d8", "#a5242c", "#22304f"])
+    q = Mat("canvas", c, .55 if k.n != 1 else .4, wear=0, dirt=.02, scale=.4, cut=False)
+    z0 = .84
+    torso(k, Mat("canvas", "#d9cfba", .8, wear=0, cut=False), z0)
+    k.lathe(fillet([(.052, z0 + .70), (.055, z0 + .715), (.012, z0 + .73), (.016, z0 + .75), (0, z0 + .765)], .003), OAK, 16)
+    Z, W, D, Y = figure(1.0)
+    n = 40
+    a = np.linspace(0, TAU, n, endpoint=False)
+    f, wide, back = k.each([12, 9, 10, 11]), k.each([.46, .24, .36, .34]), k.each([.06, .02, .05, .22])
+    rings = []
+    for z in np.linspace(.015, z0 + .24, 12):
+        t = np.clip((z0 + .24 - z) / (z0 + .22), 0, 1)
+        g = t ** (1.15 if k.n != 1 else 2.2)
+        w, d = .137 + (wide - .137) * g, .092 + (wide * .92 - .092) * g
+        fold = 1 + .085 * g * np.sin(f * a + 1.7 * np.sin(2 * a + k.n)) + .03 * g * np.sin(2.3 * f * a)
+        rings.append(np.column_stack([w * np.cos(a) * fold, d * np.sin(a) * fold + back * g ** 3 * np.clip(np.sin(a), 0, 1) * 2, np.full(n, z)]))
+    k.loft(rings, q, caps=(False, False), sharp=90)
+    top = []
+    for z in np.linspace(z0 + .22, z0 + (.50 if k.n != 3 else .56), 7):
+        w, d, y = (np.interp(z - z0, Z, v) for v in (W, D, Y))
+        top.append(np.column_stack([(w + .006) * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** .9, y + (d + .006) * np.sin(a), z + (.018 * np.abs(np.cos(a)) if z > z0 + .48 else 0) + np.zeros(n)]))
+    k.loft(top, q, caps=(False, False), sharp=90), k.loft([r * [1.02, 1.03, 1] + [0, 0, d] for r, d in ((top[0], -.01), (top[1], .0))], q.but(tint=lin(c) * .82), caps=(False, False), sharp=90)
+    if k.n in (0, 3):
+        for s in (-1, 1):
+            k.tube(spline([(s * .10, -.085, z0 + .50), (s * .125, -.02, z0 + .60), (s * .10, .06, z0 + .53)], 5), .009, q, 6)
+
+
+@kind("sock_rack", 3, WIN, "window", scale=(1, 1), budget=6500, coarse=500)
+def sock_rack(k):
+    """socks in pairs on a wall of pegs: striped and plain"""
+    k.box((0, .10, .80), (1.05, .02, 1.60), k.each([PALE, Mat("paint", "#e9e4d8", .5, wear=.05), OAK]), .003, (3, 1, 4)), k.box((0, .02, .02), (1.05, .34, .04), OAK, .004, grain=0)
+    P = [(-.030, 0), (.030, 0), (.030, -.165), (.040, -.195), (.092, -.215), (.098, -.245), (.080, -.262), (.0, -.262), (-.026, -.235), (-.030, -.19)]
+    for r in range(4):
+        for i in range(6):
+            x = (i - 2.5) * .165 - .02
+            c, d = (Mat("fleece", s, .95, wear=0, dirt=.03, scale=.5) for s in (SOFT[(i * 5 + r * 3 + k.n) % 12], SOFT[(i * 3 + r * 7 + 4) % 12]))
+            with k.at(x, .075, 1.50 - r * .36, rx=90):
+                for s in range(2):
+                    k.prism(P, s * .010, s * .010 + .008, c, .002)
+                k.prism([(-.031, -.004), (.031, -.004), (.031, -.028), (-.031, -.028)], .0, .0188, d, 0), k.prism([(.052, -.200), (.094, -.217), (.099, -.245), (.080, -.263), (.058, -.263)], 0, .0188, d, 0)
+                for j in range(5) if (i + r + k.n) % 3 == 0 else ():
+                    k.prism([(-.0305, -.045 - j * .024), (.0305, -.045 - j * .024), (.0305, -.055 - j * .024), (-.0305, -.055 - j * .024)], 0, .0186, d, 0, detail=True)
+            k.tube([(x, .09, 1.505 - r * .36), (x, .03, 1.51 - r * .36)], .003, CHROME, 5, detail=True)

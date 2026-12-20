@@ -99,6 +99,9 @@ class Place:
         g = items_ground.name(p)
         if g in ("house", "water"):
             return False
+        if kind in LIFT:       # a blanket with all of it on the grass
+            r = max(CAT[kind]["size"][0], CAT[kind]["size"][2]) / 2 + .25
+            return all(items_ground.name(np.asarray(p, float) + (r * np.cos(t), r * np.sin(t))) in ("lawn", "park") for t in np.arange(8) * np.pi / 4)
         return g not in items_ground.SOFT if kind in items_ground.HARD else g in items_ground.SOFT or place in ("tree_bed", "litter") if kind in items_ground.GREEN else True
 
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):

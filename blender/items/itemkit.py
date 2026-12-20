@@ -326,26 +326,42 @@ class Look:
 
     def letters(s, text, font, size, depth, mat, x=0, y=0, z=0, bev=0.0, width=None, detail=False, **kw):
         """raised lettering in the x-y plane, readable from +z, centred on x, y; size = height of a capital, width = squeeze it to this"""
-        key = (text, font, s.lod)
+        flat = depth <= .004      # painted on: only its face, with fewer points on the curves
+        key = (text, font, s.lod, flat, size < .05)
         if key not in s.cache:
             c = bpy.data.curves.new("t", "FONT")
             f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
             c.font = bpy.data.fonts.load(str(f), check_existing=True)
-            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 3, .5, "BOTH"
+            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 2 if flat and size < .05 else 3, 0 if flat else .5, "BOTH"
             o = bpy.data.objects.new("t", c)
             bpy.context.scene.collection.objects.link(o)
             me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-            V = np.empty(len(me.vertices) * 3, np.float32)
-            me.vertices.foreach_get("co", V)
-            s.cache[key] = V.reshape(-1, 3).astype(float), [list(p.vertices) for p in me.polygons]
+            b = bmesh.new()
+            b.from_mesh(me)
+            if flat:
+                w = np.ptp([v.co[:2] for v in b.verts], 0)
+                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if s.lod else .01 if size < .05 else .006))
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians(32 if s.lod else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                bmesh.ops.triangulate(b, faces=b.faces)
+                b.normal_update()
+                for q in b.faces:
+                    if q.normal.z < 0:
+                        q.normal_flip()
+            b.verts.index_update()
+            s.cache[key] = np.array([v.co[:] for v in b.verts], float), [[v.index for v in q.verts] for q in b.faces]
+            b.free()
             bpy.data.objects.remove(o)
         V, F = s.cache[key]
         lo, hi = V.min(0), V.max(0)
         k = size / (hi[1] - lo[1])
         q = min(1.0, width / ((hi[0] - lo[0]) * k)) if width else 1.0
-        W = (V - (lo + hi) / 2) * [k * q, k, depth] + [x, y, z + depth / 2]
+        W = (V - (lo + hi) / 2) * [k * q, k, 0 if flat else depth] + [x, y, z + (depth if flat else depth / 2)]
         V2, F2 = _weld(W, F, 1e-6)
-        s.add(V2, F2, mat, detail=detail, sharp=35, **kw)
+        F2 = [f for f in F2 if len(set(f)) == len(f)]
+        m = len(s.parts)
+        s.add(V2, F2, mat, detail=detail, sharp=35, **{"solid": not flat, **kw})
+        for p in s.parts[m:]:
+            p["text"] = True
 
     # -------------- the one way in
     def add(s, V, F, mat, uv=None, sharp=42.0, detail=False, grain=None, rot=0.0, solid=True, tint=None):
@@ -1303,13 +1319,17 @@ def _lattice(parts, want):
     return out
 
 
-def _thin(parts, ratio, small=60):
-    """over budget: collapse the parts with many triangles, leave the small ones alone"""
+def _thin(parts, ratio):
+    """over budget: collapse the parts with many triangles, leave the small ones alone (the heaviest alone if that is enough), and never letters"""
     n = np.array([len(p["T"]) for p in parts])
     want = n.sum() * ratio
-    big = (n > small) & np.array([p["out"] is None and (p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str)) for p in parts])
-    left = max(want - n[~big].sum(), n[big].sum() * .1)
-    r = left / max(1, n[big].sum())
+    can = np.array([not p.get("text") and p["out"] is None and (p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str)) for p in parts])
+    for small, least in ((500, .4), (250, .35), (120, .3), (60, 0)):
+        big = can & (n > small)
+        left = max(want - n[~big].sum(), n[big].sum() * .1)
+        r = left / max(1, n[big].sum())
+        if r >= least and big.any():
+            break
     if r >= 1:
         return
     for p, b in zip(parts, big):
