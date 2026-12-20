@@ -30,10 +30,11 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
 ### A corner: 16 bytes, for all forms
     u16 x, y, z      place in the resting pose: -1.1 .. 1.1 m for x and z, -0.1 .. 2.1 m for y (soles on y = 0, looks to +z, x to their right)
     u8  nx, ny       normal, octahedral
-    u8  b0, b1, b2   bones (numbers below)
-    u8  w1, w2       weights of b1 and b2 in 1/255, b0 has the rest
-    u8  part         what it is: 0 skin, 1 hair, 2 top, 3 jacket or coat, 4 trousers, skirt or legs, 5 shoes, 6 bag or thing carried, 7 eyes, 8 metal, phone, glasses
-    u16 u, v         place in the look's picture
+    u16 u, v         place in the look's picture (v = 0 is the picture's top row)
+    u32 bones        b0 | b1 << 5 | b2 << 10 | part << 15 | w1 << 19 | w2 << 26
+
+`b0`..`b2`: bones (numbers below), heaviest first. `w1` (7 bits) and `w2` (6 bits): weights of b1 and b2 in 1/127, b0 has the rest; sorted, b1 has at most 63 and b2 at most 42.
+`part`: 0 skin, 1 hair, 2 top, 3 jacket or coat, 4 trousers, skirt or legs, 5 shoes, 6 bag or thing carried, 7 eyes, 8 metal, phone, glasses. All little endian.
 
 ### Files, exactly
 `assets/people/people.json`:
