@@ -52,3 +52,9 @@ Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify 
     node tools/jitless.mjs <worktree> <out.png> <url>     own work per frame standing, moving and racing; programs made meanwhile; profiles next to the picture
     node tools/under.mjs <out_moving.cpuprofile> <function>     what runs below one function, ms per frame
     node tools/loadprof.mjs <worktree> <out> <url>     what the page's own thread does until the city is there
+
+## Light at night
+
+- `src/core/accents.ts` holds how bright everything that shines is, on one scale: 1 lux on the ground = 0.0031, 1 cd/m2 = 0.01. New lamps, signs and windows take their value from there; don't tune one by eye.
+- Evenings are damp (`env.wetness`, `?wet=0..1`). The ground writes its roughness into the picture's alpha (`packGround`, 1 to 1.75) and `APPLY` in `postShaders.ts` adds what the street mirrors. Alpha of the scene: below 0 trees in the wind, 0 to 1 share of ambient light, 1 to 1.75 ground, from 2 on the number of a moving thing.
+- Whatever moves as a whole needs a number from `movers.ts`, or it leaves a trail.

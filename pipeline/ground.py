@@ -6,6 +6,7 @@
 
 aerial     public/data/aerial.jpg, WORK/aerial_core.npy
 curbs      the curb survey as closed faces, parcels, buildings               WORK/ground_faces.pkl
+wild       hills, woods and scrub: rock, bare soil, dry grass, floor of a wood  WORK/ground_wild.pkl, wild.npy
 yards      front yards (needs WORK/lotline.json from BUILDINGS)              WORK/ground_yards_plan.pkl
 classes    the partition of the ground, kerb ramps                           WORK/surfaces.pkl, road_polygons.pkl, surface.png
 surface    heights, retaining walls, yards' levels, crown of the roads       WORK/ground_h_*.npy, public/data/height.bin
@@ -24,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-STEPS = ("aerial", "curbs", "yards", "classes", "surface", "decks", "mesh", "far", "backdrop", "bridge")
+STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "decks", "mesh", "far", "backdrop", "bridge")
 
 
 def main(args):

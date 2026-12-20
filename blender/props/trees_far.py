@@ -20,7 +20,7 @@ VIEWS, CELL, SS = 8, 96, 4
 unit = K.unit
 
 
-def bark_strip(files, box, bark, wide, high):
+def bark_strip(files, box, bark, wide, high, run=None):
     """paint grown bark into the right half of the atlas cell for young bark. Returns the uv boxes (young, grown): 40 px per metre, so 45 m of
     distance is about one texel per pixel at 1440p"""
     import PIL.Image as PI
@@ -33,6 +33,10 @@ def bark_strip(files, box, bark, wide, high):
         src = PI.open(bark[m]).convert("RGB")
         # half of the way round (the mesh mirrors it) x the length of the strip
         s = np.asarray(src.resize((max(2, int(wide * 40)), max(2, int(high * 40))), PI.LANCZOS))
+        if run:                                                       # the foot once, then the part that goes on for ever (trees_grow.fold)
+            a, b = int(run["stock"] * 40), int((run["stock"] + run["loop"]) * 40)
+            s = s[::-1]
+            s = np.concatenate([s[:a]] + [s[a:b]] * (ch // (b - a) + 1))[:ch][::-1]
         s = np.tile(s, (math.ceil(ch / s.shape[0]) + 1, math.ceil(h / s.shape[1]) + 1, 1))[:ch, :h]
         a, b, c, d = (int(round(v * f)) for v in (y0, y0 + ch, x0 + h, x0 + cw))
         s = np.asarray(PI.fromarray(s).resize((d - c, b - a), PI.LANCZOS))

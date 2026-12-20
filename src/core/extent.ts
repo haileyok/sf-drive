@@ -1,5 +1,5 @@
 /** The part of the map with full detail, in tiles: i in [I0, I1), j in [J0, J1). The same numbers as in pipeline/common.py. */
-export const TILE = 256, I0 = -10, I1 = 9, J0 = -9, J1 = 10;
+export const TILE = 256, I0 = -14, I1 = 9, J0 = -13, J1 = 10;
 /** Its edges in metres; every picture of the whole map (aerial, roads, lamps, sky) covers exactly this. */
 export const X0 = I0 * TILE, X1 = I1 * TILE, Z0 = J0 * TILE, Z1 = J1 * TILE;
 export const inside = (i: number, j: number): boolean => i >= I0 && i < I1 && j >= J0 && j < J1;

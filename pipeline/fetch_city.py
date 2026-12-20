@@ -3,9 +3,8 @@ import json
 import sys
 import time
 import urllib.parse
-import urllib.request
 
-from common import RAW, core_ll_bbox
+from common import RAW, core_ll_bbox, open_url
 
 # name: (dataset id, geometry column, extra $where, margin in metres)
 LAYERS = {
@@ -54,7 +53,7 @@ def fetch(name, dsid, geom, where, margin):
         url = f"https://data.sf.gov/resource/{dsid}.{ext}?" + urllib.parse.urlencode(q)
         for attempt in range(5):
             try:
-                with urllib.request.urlopen(url, timeout=180) as r:
+                with open_url(url, timeout=180) as r:
                     d = json.load(r)
                 break
             except Exception as err:  # noqa: BLE001 - retried, and reported on the last attempt

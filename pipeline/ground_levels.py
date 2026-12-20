@@ -33,6 +33,13 @@ ZONES = {
     # Broadway in front of its tunnel, under Hyde
     "broadway": [(-360, 1969.5, "w"), (-276, 1979.5, "w"), (-236, 1985, "w"), (-214, 1989.8, "w"), (-164, 1998, "p"),
                  (-167, 2015.5, "w"), (-219, 2008.5, "w"), (-236, 2004, "w"), (-363, 1984, "o")],
+    # and under Presidio Avenue and Masonic: the ramps down to the tunnel from the west and from the east
+    "geary_w": [(-2892.0, 417.2, "w"), (-2850.0, 423.3, "w"), (-2808.0, 430.0, "w"), (-2775.5, 433.6, "p"), (-2775.5, 451.6, "w"),
+                (-2808.0, 448.1, "w"), (-2850.0, 442.3, "w"), (-2892.0, 435.5, "o")],
+    "geary_e": [(-2616.5, 445.6, "w"), (-2588.0, 450.1, "w"), (-2552.0, 455.2, "w"), (-2530.0, 458.3, "o"), (-2530.0, 478.6, "w"),
+                (-2576.0, 470.9, "w"), (-2600.0, 466.7, "w"), (-2616.5, 463.8, "p")],
+    # the James Lick Freeway under 23rd Street
+    "t23": [(1136.0, -2643.0, "o"), (1190.0, -2643.0, "w"), (1190.0, -2621.0, "o"), (1136.0, -2621.0, "w")],
     "stockton_s": [(779.5, 1259, "o"), (799.5, 1262, "w"), (786.5, 1337.6, "p"), (766.5, 1333.8, "w")],
     "stockton_n": [(720.8, 1608.4, "p"), (739.2, 1611.6, "w"), (732.6, 1649.5, "o"), (714.2, 1646.4, "w")],
     # Beale under Harrison
@@ -60,13 +67,16 @@ DECKS = {
     "magnin": dict(zone="hallidie", left=[_sd(1320.3, 40), _sd(1320.3, -22)], right=[_sd(1351.5, 40), _sd(1351.5, -22)], wl=2.0, wr=2.0),
     "fourth": dict(zone="fourth", left=[_sd(1755, 2380), _sd(1755, 2485)], right=[_sd(1724.5, 2380), _sd(1724.5, 2485)], wl=4.9, wr=2.8),
     "third": dict(zone="third", left=[(2266.8, -125.2), (2301.0, -177.6)], right=[(2248.8, -137.0), (2283.0, -189.2)], wl=1.5, wr=4.5),
+    "t23": dict(zone="t23", left=[(1130.0, -2624.6), (1196.0, -2621.4)], right=[(1130.0, -2641.2), (1196.0, -2638.4)], wl=2.2, wr=2.2),
     "t20": dict(zone="t20", left=[(2050.0, -1984.0), (2325.0, -1966.0)], right=[(2050.8, -1996.9), (2325.0, -1978.9)], wl=1.8, wr=1.8),
 }
 
 # What lies in a zone at the lower level where the map only shows what is above: class by polygon, first wins.
 _BEALE = [Polygon([_sd(3198, 1118), _sd(3198, 1182), _sd(3227.2, 1182), _sd(3227.2, 1118)])]
 UNDER = {
-    "geary": [("road", None)], "broadway": [("road", None)], "bryant": [("road", "deck")], "hallidie": [("path", None)],
+    "geary": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
+    "t23": [("road", Polygon([(1141.5, -2643), (1180.5, -2643), (1180.5, -2621), (1141.5, -2621)])), ("path", None)],
+    "broadway": [("road", None)], "bryant": [("road", "deck")], "hallidie": [("path", None)],
     "fourth": [("water", None)], "third": [("water", None)],
     "beale": [("road", _BEALE[0]), ("sidewalk", Polygon([_sd(3194, 1118), _sd(3194, 1182), _sd(3234, 1182), _sd(3234, 1118)]))],
 }

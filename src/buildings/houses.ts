@@ -44,7 +44,7 @@ const GLASS: Attribute[] = [["ftrim", Constants.UNSIGNED_BYTE, 4, 4, true], ["fw
  * Vertices in one buffer: next to the camera, then levels 1 to 3; walls, glass and panes. A new buffer would hold up the picture, so these are all there are, with
  * room for the fullest parts of the city (dev/room.ts); if one is full nevertheless, the houses farthest away go back to a plainer form.
  */
-const ROOM = [[1500e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [1200e3, 640e3]];
+const TILES = (I1 - I0) * (J1 - J0), ROOM = [[1500e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [3400 * TILES, 1815 * TILES]]; // the last one is for the whole city
 /** Indices for each vertex. */
 const PER = [1.75, 1.95, 1.6, 1.6];
 

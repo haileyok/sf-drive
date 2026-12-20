@@ -32,14 +32,14 @@ from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
-           lot="lot", grass="grass", dirt="dirt", rock="rock", path="path", pitch="path", parking="path", water="water")
-LOTS = ("lot", "grass", "dirt", "rock", "path", "pitch", "parking")
+           lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", path="path", pitch="path", parking="path", water="water")
+LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "path", "pitch", "parking")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
-           path=0.03, pitch=0.03, parking=0.03, water=9.0)
-MINSTEP = dict(rock=1, dirt=2, grass=2)
+           path=0.03, pitch=0.03, parking=0.03, meadow=0.05, ivy=0.05, weeds=0.05, water=9.0)
+MINSTEP = dict(rock=1, dirt=2, grass=2, meadow=2, ivy=2, weeds=2)
 SEA = 0.0
 STAIRS = 2.72, 8.72          # the opening of a subway entrance, metres
 RIM = 0.4                    # ground left under a house along its outline, metres: it closes the foot of the wall
@@ -101,17 +101,20 @@ def open_up(tiles):
 
 def trails():
     """The paths, piece by piece as they hang together, with what each is made of from end to end (the shader's sign in uv.x): 0 concrete, 1 asphalt,
-    as in two of three parks, 5 trodden earth, where the ground is mostly steeper than any paving and the map doesn't say that it is paved."""
+    as in two of three parks, 5 trodden earth, where the ground is mostly steeper than any paving and the map doesn't say that it is paved;
+    on hills nobody tends most trails are."""
     from heightfield import H
 
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
-    green, by = {}, {}
+    green, wild, by = {}, {}, {}
     for f in S["faces"]:
-        if f[3] == "grass" and f[5] >= 0:
+        if f[3] in ("grass", "meadow", "weeds") and f[5] >= 0:
             green[f[5]] = green.get(f[5], 0) + f[2].area
+            wild[f[5]] = wild.get(f[5], 0) + f[2].area * (f[3] != "grass")
         elif f[3] == "path":
             by.setdefault(f[5], []).append(f[2])
-    parks = {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
+    hills = {b for b, a in green.items() if a > 1500 and wild[b] > 0.5 * a}
+    parks = hills | {b for b, a in green.items() if a > 1500 and (int(a) * 2654435761 >> 7) % 100 < 65}
     ways, _ = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
     paved = shapely.union_all([g.buffer(2.0) for g, t in ways if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway")
                                and t.get("surface", "").startswith(("asphalt", "concrete", "pav", "brick", "sett"))])
@@ -126,7 +129,7 @@ def trails():
                 k = 1
                 if q.sum() > 3 and not shapely.contains_xy(paved, x[q], z[q]).mean() > 0.4:
                     x, z = x[q], z[q]
-                    k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > 0.3).mean() > 0.5 else 1
+                    k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > (0.12 if b in hills else 0.3)).mean() > 0.5 else 1
             P.append(g)
             kind.append(k)
     return P, kind
@@ -519,6 +522,8 @@ def layer(i, j, F, levs, quad):
             kind[s] = trail(mid[s])
             kind[(kind == 0) & shapely.contains_xy(_g["fw"], *mid.T)] = 1
             emit(c, s, kind, lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+        elif c in ("ivy", "weeds"):
+            emit("yard", s, np.full(len(T), 3 if c == "ivy" else 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
         elif c == "parking":
             emit("path", s, np.ones(len(T), int), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
         elif c in ("lot", "grass") and (s & verge).any():

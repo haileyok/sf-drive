@@ -1,0 +1,207 @@
+// Many meshes, one for Babylon.
+//
+// Every mesh it draws costs Babylon a list of questions: is the shader the right one, is it in the picture, which lights, how far away, which buffers and
+// textures. Without a compiler in the browser (the player's Mac) that is a tenth of a millisecond for each of some 150 forms of cars, lamps, signs and
+// trees in the picture and in each of the sun's maps, and nearly all of them have the same few materials. Here one mesh, the leader, stands in the scene
+// for all of a material: Babylon binds the material for it once, and then each form is two calls to the graphics card: its buffers, and how often.
+//
+// The forms are meshes with thin instances; they keep their buffers, but aren't in the scene. Shaders, textures and vertices are the same as without this.
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { DataBuffer } from "@babylonjs/core/Buffers/dataBuffer";
+import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import type { Effect } from "@babylonjs/core/Materials/effect";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
+import type { Scene } from "@babylonjs/core/scene";
+import { type Choosy, pieces, view } from "../core/view";
+import { StreetMirror } from "./streetMirror";
+
+/** What all meshes of one form have in common: how many of its instances each pass wants. They are sorted so that every pass takes the first n. */
+export interface Troop {
+  /** level of detail, 0 to 3: what is near is drawn first; see-through things last */
+  l: number;
+  /** instances in the picture, in each of the sun's four maps, and in the mirror for the cars (if one of them stands near it) */
+  picture: number;
+  maps: ArrayLike<number>;
+  mirror: number;
+  /** their places, 16 numbers each */
+  matrix: Float32Array;
+  /** the box round all of them */
+  x0: number; y0: number; z0: number; x1: number; y1: number; z1: number;
+}
+/** A mesh in a gang. */
+export interface Hand {
+  readonly mesh: Mesh;
+  readonly troop: Troop;
+  readonly gang: Gang;
+  /** throws a shadow (into those maps where its troop has a number) */
+  readonly casts: boolean;
+  /** value of the uniform `treeBand` (trees.ts), if its material has one */
+  band: Float32Array | null;
+  /** its buffers as the graphics card knows them, one set per shader; empty this after giving the mesh a new buffer */
+  readonly bound: Map<Effect, WebGLVertexArrayObject>;
+}
+
+interface Inner { _gl: WebGL2RenderingContext | undefined; _uintIndicesCurrentlySet: boolean; _reportDrawCall(n?: number): void; bindVertexArrayObject(v: WebGLVertexArrayObject, i: DataBuffer | null): void }
+interface Shape { _bind(e: Effect, i?: DataBuffer | null): void; _vertexArrayObjects: Record<string, WebGLVertexArrayObject> | null; getIndexBuffer(): DataBuffer | null }
+type Leader = Mesh & { _renderWithThinInstances(sub: SubMesh, fill: number, effect: Effect, engine: AbstractEngine): void; _thinInstanceDataStorage: { instancesCount: number } };
+
+const PICTURE = 0, MAP = 1, MIRROR = 5, NEAR = 42 * 42;
+
+/** All meshes of one material with the same kinds of vertex data. */
+export class Gang implements Choosy {
+  readonly leader: Mesh;
+  /** who has something to draw: in the picture, in the sun's four maps, in the mirror */
+  private readonly lists: Hand[][] = [[], [], [], [], [], []];
+  /** those of the list that the pass being drawn sees; the picture takes all */
+  private readonly now: Hand[] = [];
+  private casts = false;
+  private on = false;
+  private turn = -1;
+  private readonly close = new Map<Troop, boolean>();
+  private readonly box = new BoundingInfo(new Vector3(), new Vector3());
+  private readonly lo = new Vector3();
+  private readonly hi = new Vector3();
+  drawn = 0;
+
+  constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null) {
+    const mat = like.material!, L = (this.leader = new Mesh(`${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
+    // vertices nobody draws; which kinds there are decides about the shader
+    const engine = scene.getEngine(), none = new Buffer(engine, new Uint8Array(192), false, 0, false, false, true);
+    for (const [kind, b] of Object.entries(like.geometry!.getVertexBuffers()!)) if (!/^world\d$/.test(kind)) L.setVerticesBuffer(new VertexBuffer(engine, none, kind, false, false, 64, b.getIsInstanced(), 0, b.getSize(), b.type, b.normalized, true, 1), false, 3);
+    for (const kind of extra) if (!L.isVerticesDataPresent(kind)) L.setVerticesBuffer(new VertexBuffer(engine, none, kind, false, false, 64, true, 0, 4, undefined, false, true, 1), false);
+    L.setIndices(new Uint16Array([0, 1, 2]), 3);
+    L.material = mat;
+    L.useVertexColors = like.useVertexColors;
+    L.hasVertexAlpha = like.hasVertexAlpha;
+    L.sideOrientation = like.sideOrientation;
+    L.receiveShadows = like.receiveShadows;
+    L.isPickable = false;
+    L.doNotSyncBoundingInfo = true;
+    L.alwaysSelectAsActiveMesh = true;                         // Babylon asks nothing: `pick` says
+    L.freezeWorldMatrix();
+    L._thinInstanceDataStorage.instancesCount = 1;             // or it would take this for a plain mesh
+    L._renderWithThinInstances = (_sub, _fill, effect, e) => this.draw(e, effect);
+    L.setBoundingInfo(this.box);
+    L.setEnabled(false);
+    pieces.set(L, this);
+  }
+
+  /** Before a round. */
+  clear(): void {
+    for (const l of this.lists) l.length = 0;
+  }
+  /** This mesh has something to draw until the next round. */
+  add(h: Hand): void {
+    const t = h.troop, L = this.lists;
+    if (t.picture) L[PICTURE].push(h);
+    if (t.mirror) L[MIRROR].push(h);
+    if (!h.casts) return;
+    for (let i = 0; i < 4; i++) if (t.maps[i]) L[MAP + i].push(h);
+    if (this.casts) return;
+    this.casts = true;
+    this.shadows?.addShadowCaster(this.leader, false);
+  }
+  /** After a round. */
+  sort(): void {
+    const L = this.lists, on = L.some((l) => l.length > 0), P = L[PICTURE], back = this.leader.material!.needAlphaBlending() ? -1 : 1;
+    if (P.length) {
+      P.sort((a, b) => (a.troop.l - b.troop.l) * back);
+      let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+      for (const { troop: t } of P) { x0 = Math.min(x0, t.x0); y0 = Math.min(y0, t.y0); z0 = Math.min(z0, t.z0); x1 = Math.max(x1, t.x1); y1 = Math.max(y1, t.y1); z1 = Math.max(z1, t.z1); }
+      this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
+    }
+    if (on !== this.on) this.leader.setEnabled((this.on = on));
+  }
+
+  /** The troops that the pass being drawn sees. */
+  pick(): boolean {
+    if (view.pass === "picture") return this.lists[PICTURE].length > 0;
+    const { now } = this, mirror = view.pass === "mirror", from = this.lists[mirror ? MIRROR : MAP + view.map];
+    now.length = 0;
+    for (let i = 0; i < from.length; i++) {
+      const h = from[i], t = h.troop;
+      if (mirror ? this.near(t) : view.sees(t.x0, t.y0, t.z0, t.x1, t.y1, t.z1)) now.push(h);
+    }
+    return now.length > 0;
+  }
+
+  /** Is one of them so near the mirror that its leaves can be told apart? Behind that the flat trees are enough. */
+  private near(t: Troop): boolean {
+    if (this.turn !== view.turn) { this.turn = view.turn; this.close.clear(); }
+    let yes = this.close.get(t);
+    if (yes === undefined) {
+      const { x, z } = StreetMirror.for(this.scene).probe.position, M = t.matrix;
+      yes = false;
+      for (let i = 0, o = 12; i < t.mirror && !yes; i++, o += 16) yes = (M[o] - x) * (M[o] - x) + (M[o + 2] - z) * (M[o + 2] - z) < NEAR;
+      this.close.set(t, yes);
+    }
+    return yes;
+  }
+
+  draw(engine: AbstractEngine, effect?: Effect): void {
+    const e = engine as unknown as Inner & AbstractEngine, gl = e._gl, pass = view.pass, picture = pass === "picture", map = view.map, list = picture ? this.lists[PICTURE] : this.now;
+    if (!gl || !effect) return;
+    let sum = 0;
+    for (let i = 0; i < list.length; i++) {
+      const h = list[i], t = h.troop, n = picture ? t.picture : map >= 0 ? t.maps[map] : t.mirror, sub = h.mesh.subMeshes[0], count = sub.indexCount;
+      if (h.band && map < 0) effect.setFloat4("treeBand", h.band[0], h.band[1], h.band[2], h.band[3]);
+      const shape = h.mesh.geometry as unknown as Shape;
+      let vao = h.bound.get(effect);
+      if (!vao) {
+        shape._bind(effect);
+        h.bound.set(effect, (vao = shape._vertexArrayObjects![effect.key]));
+      }
+      e.bindVertexArrayObject(vao, shape.getIndexBuffer());    // through Babylon, so that it knows what is bound
+      if (i === 0) e.drawElementsType(0, 0, count, n);         // sets the states that wait for a draw
+      else gl.drawElementsInstanced(gl.TRIANGLES, count, e._uintIndicesCurrentlySet ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0, n);
+      sum += count * n;
+    }
+    if (list.length > 1) e._reportDrawCall(list.length - 1);
+    this.scene._activeIndices.addCount(sum, false);
+    if (picture) this.drawn = sum / 3;
+  }
+}
+
+/** One buffer on the graphics card with the places of all meshes of a troop. Whoever calls it again for the same meshes empties `bound` of their hands. */
+export function placesOf(engine: AbstractEngine, matrix: Float32Array, meshes: readonly Mesh[]): Buffer {
+  const b = new Buffer(engine, matrix, true, 16, false, true), rows: VertexBuffer[] = [];
+  for (let i = 0; i < 4; i++) rows.push(b.createVertexBuffer(`world${i}`, i * 4, 4));
+  for (const mesh of meshes) {
+    const store = storeOf(mesh);
+    store.matrixBuffer = b;
+    store.matrixData = matrix;
+    store.matrixBufferSize = matrix.length;
+    for (const r of rows) mesh.setVerticesBuffer(r, false);
+  }
+  return b;
+}
+export interface Store { instancesCount: number; matrixBuffer: Buffer | null; matrixData: Float32Array | null; matrixBufferSize: number }
+/** What Babylon knows about the thin instances of a mesh. */
+export const storeOf = (m: Mesh): Store => (m as unknown as { _thinInstanceDataStorage: Store })._thinInstanceDataStorage;
+
+/** The gangs of a scene. */
+export class Gangs {
+  private readonly all = new Map<string, Gang>();
+  private readonly list: Gang[] = [];
+
+  constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator | null) {}
+
+  /** Takes a mesh out of the scene and into the gang of its material. `extra`: the kinds of instance data it will get. */
+  join(mesh: Mesh, troop: Troop, casts: boolean, extra: readonly string[], band: Float32Array | null = null): Hand {
+    const kinds = new Set([...Object.keys(mesh.geometry!.getVertexBuffers()!), "world0", "world1", "world2", "world3", ...extra]);
+    const key = [mesh.material!.uniqueId, [...kinds].sort().join(), mesh.useVertexColors, mesh.hasVertexAlpha, mesh.sideOrientation, mesh.receiveShadows].join(" ");
+    let gang = this.all.get(key);
+    if (!gang) {
+      this.all.set(key, (gang = new Gang(this.scene, mesh, [...kinds], this.shadows)));
+      this.list.push(gang);
+    }
+    this.scene.removeMesh(mesh);
+    return { mesh, troop, gang, casts, band, bound: new Map() };
+  }
+  clear(): void { for (const g of this.list) g.clear(); }
+  sort(): void { for (const g of this.list) g.sort(); }
+}

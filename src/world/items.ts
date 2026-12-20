@@ -17,9 +17,11 @@ import type { MeshData } from "../core/sfm";
 import { SHOP_DAY } from "../buildings/shopLight";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
+import { enlist } from "../core/crew";
 import { byChoice, type Choosy, drawPieces, view } from "../core/view";
 import { type Form, PIECE, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
+import { NIGHT } from "../core/accents";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
@@ -114,7 +116,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
         finalEmissive += i_albedo * vIshop.rgb;
-        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? vIshop.a - 1.0 : iHour.y) * ${f(GLOW)} * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
+        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.1, ${f(GLOW)}, iHour.y) : iHour.y * ${f(GLOW)}) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
     },
   };
 }
@@ -170,8 +172,8 @@ const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
 const CALM = 12;
 /** Bytes for the graphics card in one frame. */
 const PER_FRAME = 1e6;
-/** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
-const GLOW = 1.1;
+/** Radiance of a lit porch lamp at night. */
+const GLOW = NIGHT.item;
 
 /** All of one form in one square of the map. */
 interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
@@ -310,7 +312,7 @@ export class Items {
   private drop(q: Square): void {
     q.gone = true;
     if (q.state === "coming") for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i].q === q) this.queue.splice(i, 1);
-    for (const m of q.meshes) { this.shadows?.removeShadowCaster(m); m.dispose(false, false); }
+    for (const m of q.meshes) m.dispose(false, false);
     q.meshes = [];
   }
 
@@ -369,7 +371,7 @@ export class Items {
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
     const near = q.form === "fine" || q.form === "coarse";
-    if (this.shadows && q.form !== "sky") { this.shadows.addShadowCaster(m, false); casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
+    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
@@ -382,6 +384,7 @@ export class Items {
       large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
     };
     byChoice(m, new Shown(d.pieces!, x, z, shows[q.form]));
+    enlist("items", m, { shadows: q.form === "sky" ? null : this.shadows });
     return m;
   }
 }

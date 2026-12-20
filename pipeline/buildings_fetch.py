@@ -1,9 +1,8 @@
 """Extra downloads for the buildings: the newest assessor roll (year built, storeys, units, use)."""
 import json
 import urllib.parse
-import urllib.request
 
-from common import RAW
+from common import RAW, open_url
 
 OUT = RAW / "sfgov" / "assessor.json"
 COLS = ("parcel_number,property_location,use_code,property_class_code,number_of_stories,number_of_units,"
@@ -17,7 +16,7 @@ def main():
     base = "https://data.sf.gov/resource/wv5m-vpq2.json?"
 
     def q(**kw):
-        with urllib.request.urlopen(base + urllib.parse.urlencode({"$" + k: v for k, v in kw.items()}), timeout=300) as r:
+        with open_url(base + urllib.parse.urlencode({"$" + k: v for k, v in kw.items()}), timeout=300) as r:
             return json.load(r)
 
     year = q(select="max(closed_roll_year) as y")[0]["y"]
