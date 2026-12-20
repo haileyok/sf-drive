@@ -1,4 +1,6 @@
 """Species of the many-looks generator (trees_looks.py). Lengths in metres; `sheet` = the leaf atlas, `looks` = what makes one tree differ from the next."""
+import trees_palms as P
+
 
 # 2K atlas: 12 thirds of whorls, 4 leafy twigs, 2 dead twigs, 4 clumps for LOD1
 CELLS = [dict(type="fan", box=(x * 512, y * 340, 512, 340), **k) for (x, y), k in zip(
@@ -16,7 +18,7 @@ def look(base, about, seed, H, **t):
     f = H / base["H"]
     clip = lambda x, a, b: int(min(b, max(a, x)))
     d = dict(H=H, R=base["R"] * f ** .95, hb=min(base["hb"] + max(0, H - base["H"]) * .18, max(1.25, .37 * H)), r0=base["r0"] * f ** 1.25, fork=base["fork"] * min(1.25, f ** .8),
-             masses=clip(base["masses"] * f ** 1.1, 9, 46), mass=tuple(m * f ** -.30 for m in base["mass"]), whorls=clip(base["whorls"] * f ** 1.7, 300, 3900), twigs=clip(base["twigs"] * f ** 1.5, 200, 2600),
+             masses=clip(base["masses"] * f ** 1.1, 9, base.get("massmax", 46)), mass=tuple(m * f ** -.30 for m in base["mass"]), whorls=clip(base["whorls"] * f ** 1.7, 300, 3900), twigs=clip(base["twigs"] * f ** 1.5, 200, 2600),
              fill=clip(base.get("fill", 420) * f ** 1.9, 40, 1300), wood=clip(9000 * f, 4000, 9500), budget=clip(58000 * f ** 1.2, 20000, 59000), masses1=clip(2700 * f ** .9, 1100, 2900),
              limbs=base.get("limbs", 4))
     if f > 1.3:                                                      # a very big crown would run out of triangles: longer sprays, they hang high up
@@ -48,8 +50,11 @@ HABITS = {
     "umbrella": ("low umbrella on two stems", .76, dict(x_R=1.25, fork=.9, limbs=3, forkzone=.15, fang=(24, 40), prof=UMBRELLA, x_r0=1.3, flat=.55, lean=(.2, -.35))),
     "notched": ("V sawn out round the wires", 1.24, dict(notch=[(10, 4.9, 34, .25)], x_R=1.04, limbs=5, fang=(24, 46), sawn=[(4.6, 100, .04, .05, True), (4.3, 280, .035, .05, True)], shoots=.18)),
     "wall": ("one side sawn flat along a house", 1.12, dict(cuts=[(0, 1, 0, 1.05)], lean=(0, -.55), trunk=(0, -.05), uneven=(.16, .12, .08, .05), sawn=[(3.2, 80, .04, .05, True)], x_masses=1.2, x_fill=1.8)),
-    "ball": ("clipped to a tight dense ball", .82, dict(x_R=.80, prof=BALL, uneven=(.03, .03, .02, .02), sheared=True, shoots=0, x_masses=1.35, hollow=.45, limbs=6, fang=(20, 44), x_r0=.95, x_fill=2.4, lean=(.03, .03))),
-    "box": ("clipped to a box with a flat top", .80, dict(x_R=.92, prof=[(0, .90), (.08, .98), (.5, 1.0), (.92, .98), (1, .93)], uneven=(.03, .02, .02, .03), sheared=True, shoots=0, x_masses=1.3, hollow=.5, x_fill=2.0, lean=(.02, .02))),
+    "ball": ("clipped round by hand, dents and new shoots", .82, dict(x_R=.82, prof=BALL, uneven=(.08, .08, .06, .04), sheared=True, mingap=.32, shoots=0, x_masses=1.1, hollow=.45, limbs=6, fang=(20, 44), x_r0=.95, x_fill=1.2, lean=(.16, .08), dents=(10, .27, .4), under=.6, gaps=(5, .5), regrow=(70, .25, .75))),
+    "shaggy": ("clipped a year ago, shoots all over", .92, dict(x_R=.86, prof=[(0, .52), (.14, .82), (.34, 1.0), (.55, .98), (.78, .84), (.92, .60), (1, .34)], uneven=(.12, .10, .07, .05), sheared=True, mingap=.34, shoots=0, x_masses=1.0, hollow=.4, limbs=5, fang=(20, 44), x_r0=1.0, x_fill=1.0, lean=(-.22, .15), dents=(9, .3, .42), under=.8, gaps=(6, .5), regrow=(220, .35, 1.1))),
+    "cap": ("clipped to a flat cap, one side eaten away by trucks", .72, dict(x_R=1.0, prof=[(0, .86), (.12, 1.0), (.38, .98), (.62, .84), (.84, .58), (1, .26)], uneven=(.10, .09, .07, .04), sheared=True, mingap=.32, shoots=0, x_masses=1.05, hollow=.45, limbs=5, fang=(28, 52), x_r0=1.05, x_fill=1.2, lean=(.20, -.25), dents=(9, .28, .38), under=.7, gaps=(5, .45), regrow=(90, .25, .8), cuts=[(-.86, .5, .06, 2.5)])),
+    "egg": ("clipped to an egg, a hole where a limb was taken out", 1.0, dict(x_R=.72, prof=[(0, .50), (.12, .80), (.30, 1.0), (.5, .96), (.72, .76), (.9, .46), (1, .18)], uneven=(.10, .07, .06, .05), sheared=True, mingap=.32, shoots=0, x_masses=1.05, hollow=.42, limbs=5, fang=(16, 36), x_r0=.95, x_fill=1.1, lean=(.10, .20), dents=(9, .27, .36), under=.7, gaps=(4, .65), regrow=(100, .25, .8), sawn=[(2.7, 60, .05, .06, True)])),
+    "box": ("clipped to a box with a flat top", .80, dict(x_R=.92, prof=[(0, .90), (.08, .98), (.5, 1.0), (.92, .98), (1, .93)], uneven=(.05, .06, .04, .04), sheared=True, mingap=.32, shoots=0, x_masses=1.1, hollow=.5, x_fill=1.2, lean=(.08, .05), dents=(8, .18, .34), under=.5, gaps=(4, .48), regrow=(90, .2, .65))),
     "bush": ("small, bushy, branches from low down", .52, dict(x_R=1.15, hb=.95, fork=.5, limbs=5, forkzone=.4, fang=(24, 48), x_r0=1.25, prof=BALL, roots=4, masses=13, mass=(.34, .50), lowest=.1)),
     "tall": ("tall, crown in two storeys", 1.60, dict(x_R=.90, fork=2.9, limbs=4, fang=(12, 30), prof=[(0, .70), (.14, .95), (.30, .72), (.44, .62), (.62, .92), (.84, .74), (1, .3)], x_r0=.92, uneven=(.16, .14, .09, .06))),
     "topped": ("beheaded years ago, thick stubs, dense new shoots", .74, dict(x_R=.92, x_r0=1.55, limbs=5, fork=1.7, fang=(24, 46), masses=16, mass=(.34, .50), clumps=8, shoots=.55, knots=8, roots=8, flare=.5, x_fill=1.8, sawn=[(2.5, 30, .055, .10, False), (2.7, 150, .05, .08, False), (2.9, 260, .05, .10, False), (2.4, 310, .045, .07, False)])),
@@ -133,7 +138,7 @@ SPECIES |= {
         H=8.0,
         sheet=dict(source="oblong", pick=[1, 2, 3, 5], front="#476530", contrast=.42, blotch=.14, back="#87986a", vein="#a3b070", young="#8aa04c", old="#b08a3a", cells=CELLS, seed=18, fruit="#6a5f3a", len=.125, wide=.92, wave=.04, curl=.45, fold=12,
                    stalk=.18, crowd=.06, fan=(4, 7), whorl=(7, 11), twig=.36, shoots=(4, 6), clump=42, rough=.6, shade=.70, shade_dist=.06, jitter=(.012, .07, .26), bark="#8a6650", green="#8a9a4c", mass=.45),
-        bark=dict(src="bark_bluegum", real=(1.2, 1.2), wide=.9, high=1.2, size=(1024, 1024), color="#96735a", tint=1.0, contrast=.9, sat=.8, bump=1.0),
+        bark=dict(src="bark_bluegum", real=(1.2, 1.2), wide=.9, high=1.2, size=(1024, 1024), color="#8b7665", tint=1.0, contrast=.9, sat=.5, bump=1.0),
         R=2.25, hb=2.5, prof=[(0, .55), (.16, .88), (.40, 1.0), (.70, .80), (.9, .48), (1, .20)], masses=28, mass=(.26, .42), mingap=.40, flat=.95, clumps=9, cflat=.85, flecks=26, whorls=2700, twigs=1700, fill=360, wood=8800, fang=(16, 34), forkzone=.5, rise=.6,
         fork=2.6, r0=.125, limbs=5, lumps=(.03, .016), knots=5, roots=6, flare=.36, lowest=.55,
     ),
@@ -207,7 +212,7 @@ SPECIES |= {
         sheet=dict(source="sickle", pick=[0, 1, 2, 3, 4], front="#5d7250", contrast=.45, blotch=.12, back="#687c58", vein="#93a070", young="#92a868", old="#a07f45", cells=CELLS, seed=34, fruit="#8a8570", len=.175, wide=.95, wave=.02, curl=.55, fold=6,
                    alternate=True, stalk=.14, droop=.5, crowd=.20, fan=(6, 10), open=(52, 40, 10), twig=.48, shoots=(4, 6), loose=4, clump=44, rough=.8, shade=.58, shade_dist=.07, jitter=(.012, .08, .24), bark="#8a6f58", green="#a08a5c", mass=.50),
         bark=dict(src="bark_bluegum", real=(1.2, 1.2), wide=1.2, high=1.2, size=(1024, 1024), color="#a3978a", tint=1.0, contrast=1.0, sat=.55, bump=1.0),
-        R=4.9, hb=6.2, prof=[(0, .45), (.2, .80), (.5, 1.0), (.8, .85), (1, .42)], masses=36, mass=(.17, .29), mingap=.52, flat=.92, clumps=10, cflat=.80, hollow=.22, flecks=30, whorls=3100, twigs=1700, fill=360, fillsize=1.0, wood=9500, fang=(16, 34), forkzone=.35, rise=.85,
+        R=4.9, hb=6.2, prof=[(0, .45), (.2, .80), (.5, 1.0), (.8, .85), (1, .42)], masses=54, massmax=74, mass=(.13, .36), mingap=.17, flat=1.15, clumps=9, clump=(.40, .72), cflat=1.05, shoots=.40, hollow=.12, flecks=30, whorls=3300, twigs=2000, fill=520, fillsize=1.0, wood=9500, fang=(16, 34), forkzone=.35, rise=.85,
         fork=5.6, r0=.33, limbs=4, lumps=(.05, .03), knots=6, roots=7, flare=.42, rootmax=.9, lwob=.045, hang=.75, trop=-.05, deadwood=14, masses1=2800, size1=.75,
     ),
     # coast redwood: straight cone, short limbs that sag, thick red bark
@@ -227,7 +232,7 @@ _l["looks"] = looks(_l, 1011, "broad", "oval", "veteran", "pyramid", "wires", "s
                     wires=dict(sawn=[(5.4, 60, .035, .05, True), (5.8, 230, .03, .06, True)]), notched=dict(notch=[(10, 7.0, 32, .25)], sawn=[(6.1, 100, .05, .05, True), (5.7, 280, .045, .05, True)]),
                     oval=dict(fork=3.2), tall=dict(fork=4.3), stems=dict(fork=.9, limbs=3), child=dict(h=.46), topped=dict(h=.68, fork=2.6, sawn=[(3.3, 30, .07, .10, False), (3.6, 150, .06, .08, False), (3.8, 260, .065, .10, False), (3.2, 310, .05, .07, False)]))
 _f = SPECIES["tree_ficus"]
-_f["looks"] = looks(_f, 2011, "broad", "veteran", "ball", "oval", "wires", "topped", "child", "twin", "umbrella", "notched", "wall", "tall", "sick", "gap", "lean", "box",
+_f["looks"] = looks(_f, 2011, "broad", "veteran", "ball", "oval", "wires", "topped", "child", "twin", "umbrella", "notched", "wall", "tall", "sick", "gap", "lean", "box", "shaggy", "cap", "egg",
                     oval=dict(fork=2.3, x_R=.62), child=dict(h=.55), notched=dict(notch=[(10, 6.0, 34, .25)]), broad=dict(masses=46, sawn=[(1.6, 200, .06, .06, False)]), topped=dict(x_r0=1.3))
 _c = SPECIES["tree_cherry"]
 _c["looks"] = looks(_c, 3011, "broad", "oval", "veteran", "child", "wires", "sick", "gap", "umbrella", "lean", "topped", "tall", "ball", "twin", "thinned",
@@ -291,3 +296,71 @@ _r["looks"] = [look(_r, about, 15011 + 12 * i, H, **{"fork": .93 * H, "hb": 2.2,
     _cone("full cone to the ground", 20.0, hb=1.2), _cone("bare below, old", 27.0, hb=8.0, x_r0=1.25, x_R=.95), _cone("young, slim, pointed", 11.0, x_R=.95, hb=.7),
     _cone("thin crown, dry top", 23.0, x_whorls=.5, x_twigs=.5, x_fill=.3, deadmass=.12, deadwood=24), _cone("wide, limbs that sag", 18.0, x_R=1.28, trop=-.25, hang=.55, fang=(75, 100)),
     _cone("two tops", 22.0, fork=9.0, limbs=26, forkzone=.75), _cone("one side bare", 21.0, cuts=[(0, 1, 0, .9)]), _cone("small, dense", 8.0, x_R=1.1, hb=.5, x_fill=1.6)])]
+
+# Palms (trees_palms.py). `H` of the first look is the reference height of pipeline/streets_trees.py; one look per height, the game picks the nearest.
+# r = radius at half height, flen = length of a frond or of a blade, elev/bend = how high the leaves leave and how far they sink, from the youngest to the oldest
+_strip = lambda front, back, vein, w, **t: dict(w=w, a=.22, b=.45, front=front, back=back, vein=vein, midk=.35, seck=0, fold=22, curl=.10, petiole=0, tipbrown=.6, **t)
+
+
+def palms(base, seed, *l):
+    return [dict(base, about=about, seed=seed + 17 * i, H=H, **t) for i, (about, H, t) in enumerate(l)]
+
+
+SPECIES |= {
+    # Canary Island date palm: the Embarcadero, Dolores Street. Thick trunk in diamonds, a round head of a hundred stiff fronds
+    "palm_canary": dict(
+        palm="feather", H=11, trans=dict(k=.26, tint=(1.0, 1.0, .5)),
+        bark=dict(make="diamonds", wide=1.24, high=1.2, scars=(6, 14), size=(1024, 1024), colors=("#8b7c6a", "#33291f", "#a89a86")),
+        sheet=dict(w=.92, h=4.2, seed=2, len=.52, pairs=150, rr=.030, bare=.09, thorns=16, spread=(.010, .10, .16), shade=.6, rough=.48, leaf=_strip("#55703a", "#6d8450", "#8a9a5c", .046), dead=_strip("#8f744c", "#a08860", "#7d6645", .040), cells=P.FEATHER)),
+    # Mexican fan palm, with some of its fat Californian cousin: tall thin trunk, small head, often a skirt of dead leaves
+    "palm_fan": dict(
+        palm="fan", H=14, trans=dict(k=.30, tint=(1.0, 1.0, .5)),
+        bark=dict(src="palm_bark", real=(1.86, 1.86), wide=1.1, high=1.86, size=(1024, 1536), x0=.0, color="#84786a", tint=.9, contrast=1.25, sat=.6, bump=1.2),
+        sheet=dict(w=1.6, h=1.0, seed=4, len=.92, segs=54, rr=.02, spread=(.012, .10, .16), shade=.5, shade_dist=.05, rough=.5, leaf=_strip("#6a8c48", "#7f9a5c", "#a3b274", .05), old=_strip("#9a9a4c", "#a6a35e", "#b3ab70", .05), dead=_strip("#9a8157", "#a89066", "#86704c", .05), cells=P.FAN)),
+    # Queen palm: smooth grey trunk with rings, long limp fronds that look combed by the wind
+    "palm_queen": dict(
+        palm="feather", H=9, trans=dict(k=.32, tint=(1.0, 1.0, .5)),
+        bark=dict(src="palm_tree_bark", real=(1.3, 1.3), wide=1.0, high=1.15, size=(1024, 1024), color="#938b7e", tint=.7, contrast=1.05, sat=.8, bump=1.2),
+        sheet=dict(w=1.0, h=3.4, seed=6, len=.58, pairs=120, rr=.022, bare=.16, ajit=13, fan=(74, 58, 26), lprof=(.45, .75, .95, 1, .82, .55, .40), spread=(.012, .12, .16), shade=.55, rough=.45, leaf=_strip("#4f7436", "#688850", "#8fa062", .034), dead=_strip("#927a50", "#a38c62", "#806a48", .030), cells=P.FEATHER)),
+}
+_c = dict(palm="feather", r=.36, flen=4.2, fronds=96, seg=13, wings=((12, 1.0), (46, .9)), droop=.16, foot=1.35, neck=1.0, crownr=1.42, shaft=2.4, stubs=140, stubz=2.1, stubw=.095, stubl=1.0, bump=.022, ring=.14, sides=24, fruit=5, spreadz=.75, ext=.42,
+          elev=([0, .15, .45, .8, 1], [84, 68, 42, 10, -16]), bend=([0, .15, .5, 1], [18, 46, 66, 58]), lean=(.12, .05))
+SPECIES["palm_canary"]["looks"] = palms(
+    _c, 16011,
+    ("round head, cut leaf bases under it like a pineapple", 11.0, {}),
+    ("low and wide", 8.0, dict(r=.42, flen=4.4, fronds=108, fruit=7, lean=(-.1, .1))),
+    ("old, tall, small head", 14.6, dict(r=.31, flen=3.7, fronds=78, bow=(.18, .06), lean=(.35, .1), fruit=3, stubs=110)),
+    ("nobody cut it: brown fronds hang down", 11.6, dict(dead=26, deadz=.7, fronds=100, stubs=0, crownr=1.7, fruit=6)),
+    ("young, fronds down to the lawn", 6.2, dict(r=.44, flen=3.9, fronds=84, foot=1.15, fruit=0, stubs=70, stubz=.8, shaft=.9, elev=([0, .15, .5, 1], [84, 66, 38, 2]))),
+    ("cut hard, only upright fronds left", 12.6, dict(fronds=52, elev=([0, .2, .6, 1], [84, 72, 54, 30]), stubs=170, stubz=2.6, shaft=2.8, crownr=1.55, fruit=0)),
+    ("thick, much fruit", 9.5, dict(r=.46, flen=4.4, fronds=112, fruit=10, stubs=150, stubw=.11, lean=(.05, -.2))),
+    ("very old and tall, ragged", 16.8, dict(r=.30, flen=3.8, fronds=70, dead=9, bow=(-.35, .15), lean=(.5, -.2), fruit=2, stubs=90, stubz=1.6)),
+    ("very young, no trunk yet", 4.4, dict(r=.30, flen=3.1, fronds=56, foot=1.1, fruit=0, stubs=36, stubz=.35, shaft=.4, seg=11, elev=([0, .2, .6, 1], [84, 66, 40, 8]))),
+    ("leans, thin head, a few dead fronds", 10.2, dict(r=.33, fronds=58, dead=7, lean=(1.3, .3), bow=(-.25, 0), stubs=60, fruit=3)))
+_f = dict(palm="fan", r=.17, flen=.92, pet=1.15, fronds=44, foot=1.9, neck=.88, crownr=1.45, shaft=.8, stubs=60, stubz=.7, stubw=.05, stubt=.03, stubl=1.1, stubup=(48, 66), bump=.012, ring=.24, sides=20, fruit=3, fruitl=1.2, spreadz=.45, ext=.5,
+          cup=.36, limp=.30, elev=([0, .15, .5, .85, 1], [84, 64, 34, 2, -24]), bend=([0, .2, 1], [10, 24, 44]), dead=8, deadz=.5, lean=(.15, .05), bow=(.10, .02))
+SPECIES["palm_fan"]["looks"] = palms(
+    _f, 17011,
+    ("clean trunk, a few dead leaves under the head", 14.0, {}),
+    ("tall and slender", 19.0, dict(r=.155, fronds=38, bow=(.45, -.1), lean=(.5, .1), dead=5)),
+    ("very tall, bent, tiny head", 23.6, dict(r=.16, fronds=32, bow=(-.7, .25), lean=(1.1, -.2), foot=2.2, dead=4, flen=.85)),
+    ("fat trunk, skirt of three metres", 12.0, dict(r=.36, flen=1.05, pet=1.25, fronds=52, skirt=3.0, skirtn=15, foot=1.3, crownr=1.1, stubs=0, dead=14, fruit=4)),
+    ("old leaf bases criss-cross down the trunk", 9.2, dict(r=.19, stubs=230, stubz=6.2, foot=1.4, stubl=1.25, fronds=46, stubup=(52, 60))),
+    ("young, wide head close to the ground", 6.4, dict(r=.20, flen=1.0, pet=1.3, fronds=40, stubs=110, stubz=3.0, foot=1.3, dead=10, fruit=0)),
+    ("long shaggy skirt", 16.4, dict(r=.17, skirt=5.0, skirtn=10, dead=16, stubs=0, fronds=40, bow=(.2, .1))),
+    ("just trimmed, a feather duster", 17.6, dict(r=.16, fronds=18, dead=0, fruit=0, stubs=46, elev=([0, .3, 1], [84, 66, 36]), bow=(.3, .2))),
+    ("leans over the street", 11.0, dict(r=.18, lean=(1.7, .3), bow=(-.35, 0), skirt=1.2, skirtn=11, dead=12)),
+    ("small, shaggy, thick fibre", 4.8, dict(r=.13, flen=.62, pet=1.1, fronds=34, stubs=120, stubz=2.6, stubl=.8, foot=1.15, dead=9, fruit=0, shaft=.5)),
+    ("twenty metres, half its skirt fallen off", 20.8, dict(r=.17, skirt=2.6, skirtn=8, dead=12, fronds=36, bow=(-.25, -.3), lean=(-.6, .2))))
+_q2 = dict(palm="feather", r=.145, flen=3.3, fronds=20, seg=14, wings=((-22, .95), (16, 1.0), (56, .85)), droop=.75, foot=1.45, neck=.95, crownr=1.35, shaft=1.1, stubs=10, stubz=.8, stubw=.08, stubt=.05, stubl=1.9, stubup=(58, 74), bump=0, ring=.5, sides=18,
+           fruit=2, fruitl=.9, spreadz=.5, petr=.75, ext=.5, elev=([0, .15, .5, 1], [84, 72, 52, 12]), bend=([0, .2, .6, 1], [30, 74, 100, 92]), lean=(.1, .05), dead=1, wide1=1.2)
+SPECIES["palm_queen"]["looks"] = palms(
+    _q2, 18011,
+    ("limp fronds, one dead", 9.0, {}),
+    ("tall", 12.4, dict(r=.14, flen=3.5, bow=(.2, .05), lean=(.25, .1), fronds=18)),
+    ("young, dense", 7.0, dict(r=.13, flen=2.9, fronds=22, dead=0, fruit=0)),
+    ("orange fruit, dead fronds hang on", 10.6, dict(fruit=5, dead=6, deadz=.4, fronds=22)),
+    ("small", 5.2, dict(r=.12, flen=2.3, fronds=17, dead=0, fruit=0, foot=1.3)),
+    ("leans, wind has combed it to one side", 8.2, dict(lean=(.9, .2), bow=(-.2, 0), fronds=16, dead=2)),
+    ("very tall, thin head", 14.2, dict(r=.15, flen=3.3, fronds=13, dead=3, bow=(-.3, .1), lean=(.3, -.3))),
+    ("three winters old, hardly a trunk", 3.6, dict(r=.09, flen=1.9, fronds=13, dead=0, fruit=0, stubs=5, stubz=.3, shaft=.35, foot=1.2)))

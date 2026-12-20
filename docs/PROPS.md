@@ -200,15 +200,18 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 | `tree_pine` | Monterey, Torrey, Canary Island and yew pine; fern pine | 14 m | 8 m | Rough brown bark, open needled clumps. |
 | `tree_redwood` | Coast redwood and other narrow conifers | 20 m | 6 m | Straight cone, red bark. |
 | `palm_canary` | Canary Island date palm: the Embarcadero, Dolores, upper Market | 11 m | 8 m | Trunk 0.8 m thick with diamond scars, "pineapple" under a dense head of arching fronds. |
-| `palm_fan` | Mexican fan palm, windmill palm, dracaena (small) | 14 m | 3 m | Thin tall trunk, small round head of fans. |
-| `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk, drooping feathers. Fall back to `palm_canary`. |
+| `palm_fan` | Mexican and Californian fan palm, windmill palm, dracaena (small) | 14 m | 3 m | Thin tall trunk, small round head of fans, on some a skirt of dead leaves. |
+| `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk with rings, drooping feathers. |
 | `tree_young` | Any tree with a trunk under 3 inches | 3.5 m | 1.6 m | Thin stem tied to two wooden stakes, small light crown. |
 
 ### Looks and files
 
-`blender/props/trees_looks.py` grows 8 to 16 different trees per kind: `trees_looks_species.py` holds one base per species (leaves, bark, crown, trunk) and `HABITS`, what can become
+`blender/props/trees_looks.py` grows 8 to 19 different trees per kind: `trees_looks_species.py` holds one base per species (leaves, bark, crown, trunk) and `HABITS`, what can become
 of a street tree: broad, several stems, oval, veteran, topped below wires, bent by the wind, sick, a few years old, umbrella, V sawn out round wires, sawn along a house, clipped ball or box,
 bushy, tall, beheaded, lost a limb, pyramid, forked at knee height, pruned hard. `look()` grows the base to the habit's height; leaves and bark keep their size, so an old tree has more leaves, not bigger ones.
+Clipped crowns are never smooth: `dents`, `under` (uneven underside), `gaps` (holes) and `regrow` (shoots since the last cut) belong to every habit that is `sheared`. LOD1 has `cover1` times the leaf area of LOD0
+on its cards; with less, the crown thins out where the forms change.
+Palms come from `trees_palms.py` (species with `palm="feather"` or `"fan"`): trunk with leaf scars, bent fronds or folded fans, sawn leaf bases, dead leaves, skirts, fruit; everything after that is the same.
 
 ```
 blender -b -P blender/props/trees.py -- --kinds tree_plane [--looks 0,2] [--sheets [row|scan]] [--no-impostor]     # with --looks: scratch folder only
@@ -216,7 +219,7 @@ blender -b -P blender/props/trees_foot.py -- [--sheets]                         
 ```
 
 In parts, so that the graphics card is only needed for a minute or two: `--phase sheet` (leaf atlas, bark), `--phase grow [--looks 0,2,4]` (stems and leaves, minutes, processor only,
-several processes at once), `--phase render` (far pictures, files, sheet).
+several processes at once), `--phase render` (far pictures, files, sheet). When only LOD1 has changed, `--phase files` instead of `render`: seconds, processor only. `trees_foot.py` without `--sheets` doesn't need the card either.
 
 | File | Holds |
 | --- | --- |
@@ -274,7 +277,7 @@ All far trees share one mesh of ellipsoids for their shadows in the two outer sh
 
 **Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 48 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. Neighbouring forms overlap in a band where one dissolves into the other,
 each pixel by a threshold that runs through all its values in 16 frames, the length of the averaging, so a still picture stands still. A tree inside a band is drawn in both forms.
-Kinds without `far` in the manifest (`palm_canary`) switch hard, as before.
+Kinds without `far` in the manifest switch hard, as before.
 
 **Shadows, for every kind of prop** (`Props.fill` in `src/world/props.ts`): instances of a mesh are sorted, first those in the picture, then those that only the finest shadow map needs, then those for the coarser
 maps; the count is set before each pass. Things beside or behind the camera are in the shadow maps alone. LOD0 throws its own shadow only into the finest map; there and beyond LOD1 stands in for cars (`Kind.fine`),

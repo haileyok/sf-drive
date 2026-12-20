@@ -29,6 +29,11 @@ class Crown:
         self.cuts = [(unit(np.array(c[:3], float)), float(c[3])) for c in sp.get("cuts", [])]
         # (azimuth of the wires in degrees, height of the lowest point, half angle, side offset): the V cut out round wires
         self.notch = []
+        # Hand shears don't cut a ball: places cut too deep or left standing, (number, depth as a share of the radius, half width in radians)
+        n, deep, wide = sp.get("dents", (0, 0, 1))
+        self.dents = [(unit(rng.normal(size=3) * [1, 1, .8] + [0, 0, .1]), deep * rng.uniform(.45, 1.3) * (1 if i % 3 else -.6), wide * rng.uniform(.6, 1.4)) for i in range(n)]
+        # an underside that hangs lower on one side, in lobes (metres)
+        self.under = (sp["under"], rng.uniform(0, 6.28, 3)) if sp.get("under") else (0.0, np.zeros(3))
         for az, z, half, off in sp.get("notch", []):
             t, h = math.radians(az), math.radians(half)
             x = np.array([-math.sin(t), math.cos(t), 0])                 # across the wires
@@ -44,14 +49,25 @@ class Crown:
         f = 1.0
         for m, a, p, t in self.a:
             f = f + a * np.sin(m * az + p + t * k * 3)
+        if self.dents:
+            e = (k - .5) * 2.8
+            v = np.stack(np.broadcast_arrays(np.cos(az) * np.cos(e), np.sin(az) * np.cos(e), np.sin(e)), -1)
+            for d, deep, wide in self.dents:
+                f = f - deep * np.exp(-(np.arccos(np.clip(v @ d, -1, 1)) / wide) ** 2)
         return np.interp(k, self.prof[:, 0], self.prof[:, 1]) * self.R * f
+
+    def low(self, az):
+        """how far above hb the crown begins on this side"""
+        a, p = self.under
+        return a * (.5 + .34 * np.sin(az + p[0]) + .24 * np.sin(2 * az + p[1]) + .18 * np.sin(5 * az + p[2]))
 
     def depth(self, p):
         """distance to the outline, positive inside (rough)"""
         p = np.atleast_2d(p)
         q = p - self.axis(p[:, 2])
-        d = self.rho(np.arctan2(q[:, 1], q[:, 0]), p[:, 2]) - np.hypot(q[:, 0], q[:, 1])
-        d = np.minimum(d, np.minimum(self.H - p[:, 2], p[:, 2] - self.hb))
+        az = np.arctan2(q[:, 1], q[:, 0])
+        d = self.rho(az, p[:, 2]) - np.hypot(q[:, 0], q[:, 1])
+        d = np.minimum(d, np.minimum(self.H - p[:, 2], p[:, 2] - self.hb - self.low(az)))
         for n, o in self.cuts:
             d = np.minimum(d, o - p @ n)
         return np.minimum(d, self.open(p))
@@ -218,6 +234,24 @@ def skeleton(sp, rng):
     att = att[cr.open(att) > rng.uniform(-.12, .08, len(att))]
     if sp.get("sheared"):                                            # hedge shears: nothing sticks out
         att = att[cr.depth(att) > rng.uniform(-.03, .05, len(att))]
+    ng, rg = sp.get("gaps", (0, 0))                                    # holes: a branch died or was taken out, and one sees the wood behind
+    for _ in range(ng):
+        q = att[rng.integers(len(att))] if len(att) else np.zeros(3)
+        q = q + unit(q - core) * max(float(cr.depth(q[None])[0]), 0) * .6
+        att = att[np.linalg.norm((att - q) / [1, 1, .8], axis=1) > rg * rng.uniform(.7, 1.3) * rng.uniform(.85, 1.1, len(att))]
+    ns, lo, hi = sp.get("regrow", (0, 0, 0))                           # what has grown since the last cut: single shoots, mostly on top, some in tufts
+    if ns:
+        edge = att[(cr.depth(att) < .14) & (att[:, 2] > sp["hb"] + .15 * (sp["H"] - sp["hb"]))]
+        w = .25 + np.clip((edge[:, 2] - sp["hb"]) / (sp["H"] - sp["hb"]), 0, 1) ** 1.5
+        w = w * np.clip(.35 + waves(rng, 6, .8, 2.0)(edge), .05, 2)
+        new = []
+        for q in edge[rng.choice(len(edge), min(ns, len(edge)), replace=False, p=w / w.sum())]:
+            for _ in range(int(rng.integers(1, 3))):
+                d = unit(unit(q - core) * .8 + UP * rng.uniform(.2, 1.1) + rng.normal(0, .25, 3))
+                ln = rng.uniform(lo, hi) * rng.uniform(.6, 1.2)
+                t = np.arange(.05, ln, .075)[:, None]
+                new.append(q + d * t + UP * .12 * t * t + rng.normal(0, .008, (len(t), 3)))
+        att = np.concatenate([att, *new])
     g = max(1, sp["R"] / 3.6) ** .7                                    # big crowns: longer steps, or most twigs would fall to the budget
     K.colonize(sk, att, sp.get("twigstep", .085) * g, .55 * g, .075 * g, rng, 3, inertia=.55, trop=(0, 0, sp.get("trop", .10)), noise=.22, frm=frm, maxit=60)
     # dead wood inside the crown
@@ -789,6 +823,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
     whole = rng.uniform(.84, 1.12, n) * sp.get("leaf", 1.0) * np.where(A["end"], 1.0, .86)
     c0 = colour(cf, oa, A["base"], A["node"])
     col = np.stack([sk.sway[A["node"]], 0 * oa, sk.phase[sk.limb[A["node"]]], lit(oa)], 1)
+    area0 = nf * area("fan") / 3 * float((whole ** 2).sum()) * .93          # leaf surface of LOD0, square metres
     for k in range(nf):
         t = np.radians(np.interp(tilt[:, k], [0, 1], sp.get("fantilt", (-24, 46))) + rng.normal(0, 10, n))
         a = az0 + 6.283 / nf * k + rng.normal(0, .30, n)
@@ -799,6 +834,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
         blades(A["base"] - A["axis"] * (tilt[:, k] < .4)[:, None] * .012, D, N, c, whole * rng.uniform(.82, 1.1, n), cells, None, shell, col, s, bend=.18)
     c = colour(cs, ob, B["base"], B["node"])
     sc = rng.uniform(.75, 1.1, len(c)) * sp.get("leaf", 1.0)
+    area0 += area("side") * float((sc ** 2).sum())
     col = np.stack([sk.sway[B["node"]], 0 * ob, sk.phase[sk.limb[B["node"]]], lit(ob)], 1)
     blades(B["base"], B["D"], B["N"], c, sc, cells, rng.uniform(.10, .55, len(c)) * rng.choice([-1, 1], len(c)), shell, col, s, bend=.12)
     nm = int(sp.get("fill", 0))
@@ -811,6 +847,7 @@ def tree(sp, seed, sheet, tile, budget=58000):
         c = colour(cm, oa[i], A["base"][i], A["node"][i])
         ht = np.array([q["y1"] for q in cells])[c]
         sc = rng.uniform(.72, .95, len(i)) * sp.get("leaf", 1.0) * sp.get("fillsize", .8)
+        area0 += area("mass") * float((sc ** 2).sum())
         col = np.stack([sk.sway[A["node"][i]], 0 * oa[i], sk.phase[sk.limb[A["node"][i]]], lit(oa[i])], 1)
         blades(A["base"][i] - o * .16 - D * (ht * sc * .8)[:, None], D, N, c, sc, cells, None, shell, col, s, bend=.12)
     if len(X["base"]):
@@ -839,16 +876,22 @@ def tree(sp, seed, sheet, tile, budget=58000):
     # LOD1: clumps of leaves on flat cards, limbs as plain tubes
     s = K.Soup()
     cm = pick(cells, "mass")
-    n1 = min(sp.get("masses1", 2700), len(oa))
-    i = np.sort(rng.choice(len(oa), n1, replace=False, p=(lambda p: p / p.sum())(.12 + lit(oa))))
-    c = colour(cm, oa[i], A["base"][i], A["node"][i])
-    o = unit(A["base"][i] - sk.core)
-    D = unit(UP * .55 + A["axis"][i] * .5 + o * .35 + rng.normal(0, .38, (n1, 3)))
-    N = unit(o * .5 + A["axis"][i] * .4 + rng.normal(0, .55, (n1, 3)))
+    base, axis, node, op = np.concatenate([A["base"], mid]), np.concatenate([A["axis"], B["D"]]), np.concatenate([A["node"], B["node"]]), np.concatenate([oa, ob])
+    # as much leaf as LOD0 has, or the crown thins out where the forms change: more cards first, then larger ones
+    size1, most = sp.get("size1", .60), sp.get("masses1", 2700)
+    need = sp.get("cover1", 1.35) * area0 / (area("mass") * (.76 * size1) ** 2)
+    n1 = int(np.clip(need, 200, most))
+    size1 *= float(np.clip(math.sqrt(need / n1), .8, 1.3))
+    again = n1 > .8 * len(base)
+    i = np.sort(rng.choice(len(base), n1, replace=again, p=(lambda p: p / p.sum())((.12 + lit(op)) * np.where(np.arange(len(op)) < len(oa), 1.0, .5))))
+    c = colour(cm, op[i], base[i], node[i])
+    o = unit(base[i] - sk.core)
+    D = unit(UP * .55 + axis[i] * .5 + o * .35 + rng.normal(0, .38, (n1, 3)))
+    N = unit(o * .5 + axis[i] * .4 + rng.normal(0, .55, (n1, 3)))
     ht = np.array([q["y1"] for q in cells])[c]
-    sc = rng.uniform(.62, .9, n1) * sp.get("size1", .60)
-    col = np.stack([sk.sway[A["node"][i]], 0 * oa[i], sk.phase[sk.limb[A["node"][i]]], lit(oa[i])], 1)
-    blades(A["base"][i] - unit(D) * (ht * sc * .72)[:, None], D, N, c, sc, cells, None, shell, col, s)
+    sc = rng.uniform(.62, .9, n1) * size1
+    col = np.stack([sk.sway[node[i]], 0 * op[i], sk.phase[sk.limb[node[i]]], lit(op[i])], 1)
+    blades(base[i] + (rng.normal(0, .07, (n1, 3)) if again else 0) - unit(D) * (ht * sc * .72)[:, None], D, N, c, sc, cells, None, shell, col, s)
     lod1["leaves"] = s.mesh()
     if sp.get("stakes"):
         g = sheet["grown"]
@@ -862,5 +905,5 @@ def tree(sp, seed, sheet, tile, budget=58000):
             break
         rm *= 1.15
     lod1["leaves"] = K.merge([w1, lod1["leaves"]])                       # one material: from 40 m on, the bark is a strip in the leaves' atlas
-    info = dict(whorls=len(ia), twigs=len(ib), dead=len(X["base"]), weld=len(w["idx"]), tubes=size(tb), young=size(ty), skirt=len(skirt["idx"]), rmin=round(rmin, 4), nodes=sk.n, masses=len(sk.C), clumps=len(sk.clumps))
+    info = dict(leaf0=round(area0, 1), cards1=n1, size1=round(size1, 2), whorls=len(ia), twigs=len(ib), dead=len(X["base"]), weld=len(w["idx"]), tubes=size(tb), young=size(ty), skirt=len(skirt["idx"]), rmin=round(rmin, 4), nodes=sk.n, masses=len(sk.C), clumps=len(sk.clumps))
     return lod0, lod1, sk, info
