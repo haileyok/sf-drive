@@ -77,7 +77,7 @@ def do_birds():
     bed("bed_birds", np.stack([clear(y[:, c]) for c in (0, 1)], 1), 26, 2., -30)
 
 
-def gusts(n, f, rng, much, lo=.06, hi=.7): return np.exp(noise(n, f, rng, [lo * .4, lo, hi, hi * 3], [-10, 0, -8, -60]) * much)
+def gusts(n, f, rng, much, lo=.06, hi=.7): return np.exp(noise(n, f, rng, [lo * .4, lo, hi, hi * 3, hi * 12], [-10, 0, -8, -60, -160]) * much)
 
 
 def do_wind():
@@ -123,6 +123,31 @@ def do_hum():
     for q, g in ((94, -6), (188, -10), (282, -16)): y += 10 ** (g / 20) * np.sin(2 * np.pi * q * t + .8 * np.sin(2 * np.pi * .4 * t))
     for a in np.arange(0, 5, 1 / 4.7)[:-1] + rng.uniform(-.004, .004, 23): L = int(.05 * SR); np.add.at(y, (int(a * SR) + np.arange(L)) % n, ring(L, rng, 700, 3200, 7, .05) * rng.uniform(.3, 1.) * tail(np.ones(L), 10))
     save("loop_cable", loud(y, -28), rate=40)
+
+
+def do_mast():
+    """Sutro Tower: 298 m of steel in the wind off the ocean. Each strut and each guy sings its own note as the wind passes it (the air lets go of it at 0.2 times speed by width: 5 to 40 cm
+    in 6 to 14 m/s give 60 to 600 Hz; the deepest left out, small speakers have nothing of them), all of them rising and falling together with the gusts; under it the transmitters' house with its transformers and fans"""
+    n = int(12 * SR); f = np.fft.rfftfreq(n, 1 / SR); t = np.arange(n) / SR; rng = np.random.default_rng(660); blow = gusts(n, f, rng, .26, .09, .4); y = noise(n, f, rng, [40, 90, 220, 500, 1200, 3000, 8000, 14000], [-20, -8, 0, -4, -13, -26, -46, -64]) * blow * .7
+    for k in range(15):
+        q = 96 * (640 / 96) ** ((k + rng.uniform(-.3, .3)) / 14); wide = q * rng.uniform(.012, .03); own = blow * gusts(n, f, rng, .34, .12, .6); bend = np.cumsum(np.log(own) - np.log(own).mean()); bend -= np.linspace(0, bend[-1], n)
+        a = np.fft.irfft(np.fft.rfft(rng.standard_normal(n)) * np.exp(-.5 * ((f - 40) / wide) ** 2), n); b = np.fft.irfft(np.fft.rfft(rng.standard_normal(n)) * np.exp(-.5 * ((f - 40) / wide) ** 2), n)
+        w = signal.hilbert(a) * np.exp(2j * np.pi * (np.round((q - 40) * 12) / 12 * t + .035 * q * bend / SR)); v = w.real; y += v / rms(v) * own ** 1.25 * (q / 200) ** -.15 * rng.uniform(.15, .55)
+    save("loop_mast", loud(press(y, 6.), -28), rate=40)
+    n = int(4 * SR); f = np.fft.rfftfreq(n, 1 / SR); t = np.arange(n) / SR; y = noise(n, f, rng, [50, 110, 240, 600, 1600, 5000], [-14, -4, 0, -4, -14, -34]) * rough(n, f, rng, .12, .5, 6) * .55
+    for q, g in ((120, 0), (240, -3), (360, -11), (480, -9), (600, -18), (720, -20), (87.5, -8), (175, -12)):
+        for d in (-.25, 0, .25): y += 10 ** (g / 20) * .7 * np.sin(2 * np.pi * (q + d) * t + rng.uniform(0, 6.28)) * (1 if d == 0 else .22)
+    save("loop_station", loud(y, -28), rate=32)
+
+
+def do_tunnel():
+    """the mouth of a tunnel: what goes on in a tube of nine metres comes out as one long, hollow sound, with the tube's own notes in it"""
+    n = int(9 * SR); f = np.fft.rfftfreq(n, 1 / SR); rng = np.random.default_rng(670); w = np.fft.rfft(rng.standard_normal(n)) * 10 ** (np.interp(np.log(np.maximum(f, 1)), np.log([25, 50, 110, 260, 700, 1800, 5000]), [-22, -5, 0, -4, -11, -22, -44]) / 20); H = np.full(len(f), .5)
+    for m in range(1, 24): q = 343 / 2 / 7.5 * np.sqrt(m ** 2 + .35 * (m % 3)); H += 1.5 * np.exp(-.5 * ((f - q) / (1.2 + .02 * q)) ** 2) * m ** -.15
+    y = np.fft.irfft(w * H, n); y = y / rms(y) * gusts(n, f, rng, .28, .12, .8)
+    # wheels far in: a swell now and then, darker
+    for at, long, g in ((1.2, 4.2, .9), (5.6, 3.0, .6)): u = (np.arange(n) / SR - at) % 9 / long; y += noise(n, f, rng, [40, 90, 200, 480, 1200], [-12, 0, -2, -12, -34]) * np.where(u < 1, np.sin(np.pi * np.clip(u, 0, 1)) ** 2, 0) * g
+    save("loop_tunnel", loud(press(y, 4.), -28), rate=36)
 
 
 def do_ticks():
@@ -245,7 +270,7 @@ def do_crickets():
 
 
 if __name__ == "__main__":
-    all_ = {"town": ["city", "far", "birds", "wind", "leaves", "hum", "ticks", "walls"], "events": ["bay", "beasts", "horns", "bell", "siren", "bars", "crickets"]}
+    all_ = {"town": ["city", "far", "birds", "wind", "leaves", "hum", "ticks", "walls"], "events": ["mast", "tunnel", "bay", "beasts", "horns", "bell", "siren", "bars", "crickets"]}
     for folder, parts in all_.items():
         for part in parts:
             if not PART or part in PART: to(folder); globals()["do_" + part]()
