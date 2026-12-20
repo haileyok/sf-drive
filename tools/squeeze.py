@@ -2,7 +2,7 @@
 
 height.bin   -> height.z      each value as its difference to what its neighbours suggest, low and high bytes apart; gzip then makes 4.5 MB of it, not 11
 skyvis.bin   -> skyvis.z      the same, a byte each
-roadmap.png  -> roadmap.webp  without loss
+roadmap.png  -> roadmap.webp  without loss; skyline.png and surface.png too
 lampmap.png  -> lampmap.webp  colours with a little loss, alpha without
 The page (src/core/squeezed.ts) takes these when they are there. Results are kept in WORK/squeeze, so only what has changed is done again."""
 import hashlib, json, os, shutil, sys
@@ -47,7 +47,7 @@ def lamp(src, dst):
     Image.open(src).save(dst, "WEBP", quality=90, method=4, exact=True)
 
 
-JOBS = [("height.bin", "height.z", height), ("skyvis.bin", "skyvis.z", sky), ("roadmap.png", "roadmap.webp", road), ("lampmap.png", "lampmap.webp", lamp)]
+JOBS = [("height.bin", "height.z", height), ("skyvis.bin", "skyvis.z", sky), ("roadmap.png", "roadmap.webp", road), ("skyline.png", "skyline.webp", road), ("surface.png", "surface.webp", road), ("lampmap.png", "lampmap.webp", lamp)]
 if __name__ == "__main__":
     data = Path(sys.argv[1])
     KEEP.mkdir(parents=True, exist_ok=True)
