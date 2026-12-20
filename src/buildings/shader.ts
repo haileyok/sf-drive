@@ -60,7 +60,7 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   if (kind <= ${BOARD.box}) {
     // letters on a painted board or on a glowing one
     int hue = int(fh1(k5) * 4.99); hue += hue > 2 ? 2 : hue > 1 ? 1 : 0;   // no white and nothing pale
-    vec3 ink = lum > 0.22 ? mix(vec3(0.03, 0.035, 0.04), F_TONES[hue] * vec3(0.42, 0.22, 0.34), step(0.55, fh1(k5 + 0.7)) * step(1.5, float(kind)) * step(0.55, lum)) : vec3(0.86, 0.82, 0.72);
+    vec3 ink = lum > 0.22 ? mix(vec3(0.03, 0.035, 0.04), F_TONES[hue] * vec3(0.42, 0.18, 0.34), step(0.55, fh1(k5 + 0.7)) * step(1.5, float(kind)) * step(0.55, lum)) : vec3(0.86, 0.82, 0.72);
     f_alb = mix(tint, ink, m);
     vec3 d = texture(fNrm, at).xyz; vec2 n = (d.xy * 2.0 - 1.0) * (kind == ${BOARD.box} ? 0.2 : 1.0); f_nrm = normalize(N + T * n.x + B * n.y); if (kind == ${BOARD.box}) f_rough = 0.22;
     // the lamps stand above it; or tubes lie behind the face, one over the other
