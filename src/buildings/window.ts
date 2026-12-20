@@ -19,10 +19,10 @@ const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({
 /** A picture of a room, with its colours as strong as sat says. */
 vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
 #ifdef FAC_ROOM
-/** How far from the window, 0..1 of the depth of the room, the first thing is that its picture shows at c (-1..1). */
-float roomFar(vec2 c, float at, float lod) {
-  float v = textureLod(fRooms, vec3(c * 0.5 + 0.5, at), lod).g;
-  return min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - v * v;
+/** How far from the window the first thing is that the picture of a room shows at c (-1..1), and how thick it is, both 0..1 of the depth of the room. */
+vec2 roomFar(vec2 c, float at, float lod) {
+  vec2 v = textureLod(fRooms, vec3(c * 0.5 + 0.5, at), lod).gb;
+  return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - v.x * v.x, v.y * (0.5 / 6.0));
 }
 #endif
 float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
@@ -466,24 +466,24 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       bool thing = false; float edge = 1.0;
       #ifdef FAC_ROOM
       if (shop) {
-        // what stands in the room has a place there: the ray goes along the picture until it is behind something. Things are taken for a forearm thick;
-        // who looks past them sees the room as it is without them
+        // what stands in the room has a place there: the ray goes along the picture until it is behind something, no further than that is thick; who looks past the
+        // things sees the room as it is without them
         base = base > ${f(MORE_SHOPS - 0.5)} ? 15.0 + (base - ${f(MORE_SHOPS)}) * 2.5 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 2.5; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
         float deepAt = base + 4.0; vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
-        float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, thick = 0.40 / RD, dl = max(lod - 1.0, 0.0), was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1;
-        float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 7.0), 3.0, 30.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
+        float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, dl = max(lod - 1.0, 0.0), was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1, at5;
+        float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 5.0), 3.0, 40.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
         for (float i = 0.0; i < n5; i++) {
-          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl);
-          if (far < 0.004) { past = false; was = t5; continue; }
+          float t5 = (i + jit) / n5, a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0), far; at5 = roomFar(mix(c0, c5, t5), deepAt, dl); far = mix(w0, w1, a5) - 1.0 - at5.x;
+          if (far < 0.003) { past = false; was = t5; continue; }
           if (!past) {
             float lo = was, hi = t5;
-            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl); if (far < 0.004) lo = t5; else hi = t5; }
-            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl);
+            for (int j = 0; j < 5; j++) { t5 = (lo + hi) * 0.5; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); far = mix(w0, w1, a5) - 1.0 - roomFar(mix(c0, c5, t5), deepAt, dl).x; if (far < 0.003) lo = t5; else hi = t5; }
+            t5 = hi; a5 = t5 * w0 / (w1 * (1.0 - t5) + t5 * w0); at5 = roomFar(mix(c0, c5, t5), deepAt, dl); far = mix(w0, w1, a5) - 1.0 - at5.x;
           }
-          if (far < thick) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
+          if (far < max(at5.y, 0.006)) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
           past = true;
         }
-        if (!thing && w1 - 1.0 - roomFar(c5, deepAt, dl) > 0.03) base += 2.0;
+        if (!thing && w1 - 1.0 - roomFar(c5, deepAt, dl).x > 0.03) base += 2.0;
       }
       #endif
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
@@ -562,7 +562,8 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       // the opening shades what hangs in it: from the head down, and a little from the jambs
       shy = 0.42 + 0.58 * smoothstep(-0.02, 0.36, op.y - qc.y); shx = 0.72 + 0.28 * smoothstep(0.0, 0.16, min(qc.x, op.x - qc.x));
       #ifdef FAC_ROOM
-      f_hit = P - V * (ca > 0.5 ? 0.01 : z / dz0);
+      // not deeper than the last things that stand in a shop: walls of the house that are nearer than the back of the room would show black
+      f_hit = P - V * (ca > 0.5 ? 0.01 : min(z, 3.05) / dz0);
       #endif
       #endif
       // ---- dust on the glass, washed down by rain, thicker towards the corners
