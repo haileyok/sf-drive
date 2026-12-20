@@ -16,6 +16,20 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { Manifest } from "./loader";
+
+/** The list of all trees and palms, in place of those in manifest.json. blender/props/trees_publish.py writes it, and every file it names, under a
+ *  new name each time: a page always gets the files it was made for. */
+const TREE_FILES = "trees.0a869a9f.json";
+export async function withTrees(base: string, all: Promise<Manifest>): Promise<Manifest> {
+  const list = fetch(base + TREE_FILES).then((r) => (r.ok ? (r.json() as Promise<Manifest>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .catch((e: Error) => { console.error(`${TREE_FILES}: ${e.message}. The trees of manifest.json stay.`); return null; });
+  const [m, t] = await Promise.all([all, list]);
+  if (!t) return m;
+  const mine = new Set(Object.values(t.kinds).map((e) => e.family));
+  const kinds = Object.fromEntries(Object.entries(m.kinds).filter(([, e]) => !mine.has(e.family)));
+  return { ...m, kinds: { ...kinds, ...t.kinds }, looks: { ...m.looks, ...t.looks }, materials: { ...m.materials, ...t.materials } };
+}
 
 /** wind.x/z = direction times strength in metres at the crown's edge, y = strength of the leaf flutter in metres */
 export const wind = { x: 0, z: 0, flutter: 0, time: 0, motion: false };
@@ -37,13 +51,16 @@ vec3 unpackMotion(float a) {                                   // (pixels x, pix
   return vec3(sign(q) * q * q * 7.0, float(n / 3721u) / 7.0);
 }`;
 
-/** Limits in metres: LOD0 gives way to LOD1, LOD1 to the pictures. `slack` = how far the camera may move before the lists are filled again. */
-export const TREE_LODS = { near: [38, 48] as readonly [number, number], far: (height: number): readonly [number, number] => { const f = Math.max(115, height * 12) * share; return [f, f * 1.14]; }, slack: 5 };
+/** The outermost leaves of LOD0 go this many times further than the rest of it. */
+const OUT = 2.3;
+/** Limits in metres: LOD0 gives way to LOD1 (near), which wears the outermost leaves of LOD0 up to `mid`, LOD1 to the pictures. `slack` = how far the camera may move before the lists are filled again. */
+export const TREE_LODS = { near: [19, 25] as readonly [number, number], mid: [19 * OUT, 25 * OUT] as readonly [number, number], far: (height: number): readonly [number, number] => { const f = Math.max(115, height * 12) * share; return [f, f * 1.14]; }, slack: 5 };
 let share = 1;
 /** Fewer pixels show less of a tree: all limits come nearer by this factor (the root of the picture's pixels to 6 million; not under 0.6). Call it before the first tree is there. */
 export function treeDetail(k: number): void {
   share = Math.min(1, Math.max(0.6, k));
-  TREE_LODS.near = [38 * share, 48 * share];
+  TREE_LODS.near = [19 * share, 25 * share];
+  TREE_LODS.mid = [19 * OUT * share, 25 * OUT * share];
 }
 
 /** 0..15, each step far from the ones before it */
@@ -187,8 +204,17 @@ vCrownOpen = color.a;
 #endif
 vTreeCard = step(0.02, color.g);                             // 0 = wood
 vTreeFade = treeFade(treeM);
+// While the outermost leaves of LOD0 lie on top of LOD1, those of its pads that would cover sky wait (blender/props/trees_outer.py marks them), and the
+// others stand back behind the leaves, along the line of sight, so that no outline and no gap moves.
+if (treeBand.x > 0.0 && vTreeCard > 0.5) {
+  vec3 ray = (treeM * vec4(position, 1.0)).xyz - vEyePosition.xyz;
+  float alone = clamp((distance(vEyePosition.xyz, treeM[3].xyz) / ${OUT.toFixed(2)} - treeBand.x) / (treeBand.y - treeBand.x), 0.0, 1.0);
+  if (mod(floor(color.b * 255.0 + 0.5), 2.0) > 0.5) vTreeFade.x = alone;
+  positionUpdated += (normalize(ray) * mat3(treeM)) * (0.35 * (1.0 - alone) / dot(treeM[0].xyz, treeM[0].xyz));
+}
 vTreeTint = mix(vec3(1.0), treeTint(treeM) * twigTint(position, fract(dot(treeM[3].xz, vec2(0.371, 0.713)))), vTreeCard);
 positionUpdated += treeOffset(treeM, color, position, treeWind.w);
+if (vTreeFade.x <= 0.0 || vTreeFade.y >= 1.0) positionUpdated = vec3(0.0); // nothing of it would be left: no pixels to look at in vain
 `,
       CUSTOM_VERTEX_UPDATE_NORMAL: `
 #if defined(TREE_IMPOSTOR) && defined(NORMAL)
@@ -223,7 +249,21 @@ vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 surfaceAlbedo *= mix(vec3(1.0), vTreeTint * crownTint(vCrownOpen), vTreeCard);
 treeThrough = surfaceAlbedo;                                  // what comes through a leaf is brighter and yellower than what it throws back
-surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);`,
+surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);
+#if !defined(ALPHATEST) && !defined(TREE_IMPOSTOR) && defined(ALBEDO)
+{
+  // Bark from an arm's length: a texel is wider than a pixel there. The same picture five times finer, as light and dark on top of itself; whole
+  // numbers, so that it closes round the stem.
+  vec2 bx = dFdx(vAlbedoUV), by = dFdy(vAlbedoUV);
+  float near = 1.0 - smoothstep(0.35, 1.3, max(length(bx), length(by)) * float(textureSize(albedoSampler, 0).x));
+  if (near > 0.0) {
+    vec2 q = vAlbedoUV * 5.0 + vec2(0.0, 0.37);
+    vec3 fine = textureGrad(albedoSampler, q, bx * 5.0, by * 5.0).rgb, wide = textureLod(albedoSampler, q, 5.0).rgb;
+    float k = dot(fine, vec3(0.33)) / max(dot(wide, vec3(0.33)), 0.02);
+    surfaceAlbedo *= mix(1.0, clamp(k, 0.45, 1.7), 0.75 * near);
+  }
+}
+#endif`,
       "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*vTreeCard;", // not through wood
       // Not earlier: textures need the neighbours of a pixel. Twig cards seen from the edge are streaks: fade them out with a dither.
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
@@ -253,6 +293,7 @@ finalDiffuse += diffuseTransmissionBase * (treeThrough - 1.0) * vLightingIntensi
   finalSpecularScaled *= 0.2;                                 // the normals are the crown's, not the leaves': no glare from whole crowns
   #endif
   #endif
+  surfaceAlbedo *= shade;                                     // haze.ts adds the light of the street lamps with it: they don't shine through a crown either
 }
 #else
 finalDiffuse *= 0.36;                                         // the shade that near trees throw on themselves (measured against LOD1)

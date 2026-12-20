@@ -6,7 +6,7 @@ from collections import Counter
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 
 import buildings_data as D
 from common import ll_to_xz
@@ -16,6 +16,20 @@ _FIRE = [(-122.4252, 37.8060), (-122.4207, 37.7812), (-122.4256, 37.7803), (-122
          (-122.4254, 37.7583), (-122.4169, 37.7588), (-122.4176, 37.7650), (-122.4120, 37.7690), (-122.4030, 37.7710),
          (-122.3895, 37.7825), (-122.3840, 37.7900), (-122.3920, 37.8010), (-122.4100, 37.8130), (-122.4250, 37.8090)]
 FIRE = Polygon(np.column_stack(ll_to_xz(*np.array(_FIRE).T)))
+
+# Market Street from the Ferry to Van Ness and on to Castro
+_MARKET = [(-122.3945, 37.7951), (-122.4075, 37.7846), (-122.41931, 37.77518), (-122.4268, 37.7692), (-122.43515, 37.76263)]
+MARKET = np.column_stack(ll_to_xz(*np.array(_MARKET).T))
+DOWNTOWN, UPPER_MARKET = LineString(MARKET[:3]), LineString(MARKET[2:])
+OLD_HOODS = {"Nob Hill": 0.0, "Tenderloin": 0.0, "Chinatown": 0.0, "Russian Hill": 0.1, "North Beach": 0.1}
+NEW_HOODS = {"South of Market", "Mission Bay", "Potrero Hill"}
+NEW_ZONES = re.compile(r"^(UMU|MU[RGO]|WMU|CMUO|RED|RH DTR|SB-DTR|TB DTR|MB|SALI|PDR|HP|P70)")
+# when the ordinary house of a district was built, for those whose year is unknown or that of a later conversion
+CONTEXT = {"Marina": (1922, 1936), "Potrero Hill": (1900, 1924), "Haight Ashbury": (1890, 1912), "Pacific Heights": (1892, 1926), "Hayes Valley": (1888, 1912),
+           "Western Addition": (1885, 1914), "Castro/Upper Market": (1890, 1918), "Noe Valley": (1892, 1922), "Inner Sunset": (1908, 1928), "Twin Peaks": (1936, 1958),
+           "Glen Park": (1900, 1938), "Bernal Heights": (1896, 1930), "Outer Mission": (1912, 1940), "Sunset/Parkside": (1928, 1942), "West of Twin Peaks": (1918, 1938),
+           "Inner Richmond": (1905, 1926), "Outer Richmond": (1912, 1936), "Presidio Heights": (1900, 1926), "Lone Mountain/USF": (1902, 1928),
+           "Bayview Hunters Point": (1900, 1942), "Portola": (1915, 1945), "Excelsior": (1910, 1945)}
 
 COMMERCIAL_ZONES = re.compile(r"^(NC|C-|CRNC|CVR|CCB|CR|RCD|RC-|FOLSOM|SALI|WMUG|MUG|MUR|MUO|CMUO|UMU|NCT|NCD|SPD|RED-MX)")
 SHOP_ZONES = re.compile(r"NC|NCT|NCD|C-3|CRNC|CVR|CCB|RCD|RC-|SPD")
@@ -97,6 +111,50 @@ def decide_use(t, f):
     return "house"
 
 
+def modern_share(r):
+    """How many of the houses that the books call new look it: hardly any in the old core, most in the districts that were rebuilt after 1995."""
+    at = shapely.Point(r["x"], r["z"])
+    if DOWNTOWN.distance(at) < 95:
+        return 0.0
+    if r["hood"] in OLD_HOODS:
+        return OLD_HOODS[r["hood"]]
+    if r["hood"] == "Financial District/South Beach":
+        (ax, az), (bx, bz) = MARKET[0], MARKET[1]
+        if (bx - ax) * (r["z"] - az) - (bz - az) * (r["x"] - ax) < 0:
+            return 0.0  # north of Market
+        return 0.9
+    if r["hood"] in NEW_HOODS or NEW_ZONES.match(r["zoning"]) or UPPER_MARKET.distance(at) < 95:
+        return 0.9
+    return 0.25
+
+
+def believed_year(r):
+    """The year a house looks like. The roll often gives that of a conversion, and houses that only OSM has were given 2016.
+
+    r as for decide_style, with x, z and guess: the year is only a guess. Large towers and halls keep their year."""
+    y, use = r["year"], r["use"]
+    if y is None or y < 1980 or use in ("parking", "church", "shed", "industrial") or r["hgt"] > 42 and not (use in ("apartments", "flats", "mixed", "hotel") and r["hgt"] < 70):
+        return y
+    a, b, m = ((r["seed"] * k % 2**32) / 2**32 for k in (2246822519, 3266489917, 668265263))
+    share = modern_share(r)
+    if use in ("civic", "school", "hospital") and share > 0:
+        return y
+    if use == "office" and r["hgt"] > 16:
+        share = max(share, 0.3)
+    lo, hi = CONTEXT.get(r["hood"], (1906, 1928))
+    if r["in_fire"]:
+        lo, hi = 1907, 1929
+    context = int(lo + (hi - lo) * b)
+    if r["hgt"] > 42:
+        return context if share < 0.2 and a < 0.7 else y
+    if y >= 1995 and not (r.get("guess") and share < 0.5):
+        return y if a < share else context
+    if share < 0.2 or r.get("guess"):
+        return context
+    # the eighties and early nineties: stucco boxes with aluminium windows, and copies of the neighbours
+    return 1965 + int(14 * b) if m < 0.62 else context
+
+
 def decide_style(r):
     """r: use, year, hgt (above the front sidewalk), area, units, zoning, hood, in_fire, seed, facade, gable."""
     use, y, h, area = r["use"], r["year"], r["hgt"], r["area"]
@@ -152,6 +210,13 @@ def decide_style(r):
     # homes, with or without shops
     n = r["units"]
     big = n >= 7 or area > 420 or h > 16.5
+    if y and 1905 < y < 1946:
+        if h > 22 and r["zoning"].startswith("C-3") and rnd < (0.8 if use == "mixed" else 0.35):
+            return "commercial_old"
+        if r["hood"] == "Chinatown" and h > 7.5 and use != "house" and rnd < 0.8:
+            return "apartment_old" if rnd < 0.48 or h > 16.5 else "commercial_old"
+        if r["hood"] == "Nob Hill" and h > 12 and (n >= 4 or area > 240) and rnd < 0.5:
+            return "apartment_old"
     if y and y >= 1980:
         return "modern_res"
     if y and y >= 1946:
@@ -277,6 +342,8 @@ KNOWN = [
     (r"San Francisco Armory", {"style": "civic", "year": 1914, "color": [0.45, 0.27, 0.21]}),
     (r"San Francisco Mint$", {"style": "civic", "year": 1937, "color": [0.72, 0.70, 0.65]}),
     (r"Old Federal Reserve", {"style": "civic", "year": 1924, "color": [0.80, 0.78, 0.72]}),
+    (r"Stanford Court", {"style": "commercial_old", "year": 1912, "color": [0.84, 0.79, 0.69]}),
+    (r"^Apple Union Square", {"style": "tower_glass", "year": 2016, "color": [0.72, 0.73, 0.73]}),
     (r"^The Fairmont|Fairmont San Francisco", {"style": "civic", "year": 1907, "color": [0.88, 0.87, 0.82]}),
     (r"Mark Hopkins", {"style": "tower_stone", "year": 1926, "color": [0.75, 0.67, 0.55]}),
     (r"Westin St\.? Francis", {"style": "commercial_old", "year": 1904, "color": [0.45, 0.43, 0.41]}),

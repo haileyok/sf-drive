@@ -712,6 +712,9 @@ def bark(name, sp):
     if sp["src"] == "gum":
         import trees_gum
         return trees_gum.bark(name, sp, DIR, kit.polyhaven_tex("metasequoia_bark", maps=("diff",), res="2k")["diff"])
+    if sp["src"] == "sycamore":
+        import trees_sycamore
+        return trees_sycamore.bark(name, sp, DIR)
     W, H = sp.get("size", (1024, 2048))
     src = kit.polyhaven_tex(sp["src"], maps=("diff", "nor_gl", "rough"), res="2k")
     out = {}

@@ -26,7 +26,9 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 - **CPU**: everything else with `taskset -c 0-11,24-35 nice -n 19`. The other cores belong to benchmarks. Jobs over an hour need `setsid nohup`.
 - **Chrome on a Mac has no uniform buffers** (Babylon switches them off there), and then a light's values have other names: `light0.vLightData` doesn't exist and
   the program doesn't compile, so the thing is simply missing. In our own GLSL use `sunName(material)` (`src/core/sunName.ts`), and send arrays of vectors with
-  `updateFloatArray`, not `updateArray`. Look at every new or changed shader once with `&noubo` in the address.
+  `updateFloatArray`, not `updateArray`. Look at every new or changed shader once with `&noubo` in the address. No semicolon in a comment behind
+  code: Babylon breaks the line there and the rest of the comment becomes code. The ground then falls back to plain colours without a texture and
+  the page counts no error, so search the log of `tools/shot.mjs` for `Unable to compile`.
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.

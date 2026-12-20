@@ -1,0 +1,129 @@
+"""Squares and forecourts with their own paving, where the map says that people walk on an area (highway=pedestrian, place=square).
+
+  from ground_plazas import load, split, sign
+  load()       # [(polygon, sign, number)], none over another
+
+What a path's two numbers mean (groundMaterial.ts, plazaSurf): sign 6 slabs in panels, 7 brick, 8 stripes of light and dark setts;
+number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1).
+"""
+from __future__ import annotations
+
+import pickle
+from functools import lru_cache
+
+import numpy as np
+import shapely
+from shapely.geometry import Polygon
+
+from common import CORE, WORK
+
+SLABS, BRICK, STRIPES = 6, 7, 8
+# seen in the picture from the air; these come first
+HAND = [
+    (Polygon([(1893.6, 1854.7), (1904.7, 1845.7), (1874.5, 1813.0), (1863.4, 1822.4)]), STRIPES, 0.82, 0),      # the way to the Ferry Building
+    (196662099, BRICK, 0.82, 0), ("Harry Bridges Plaza", STRIPES, 2.20, 1),
+    ("United Nations Plaza", BRICK, 0.16, 1), ("Hallidie Plaza", BRICK, 0.785, 0), ("One Post Plaza", BRICK, 0.17, 0),
+]
+OTHER = {"asphalt", "dirt", "wood", "glass", "rock", "grass", "compacted", "gravel", "fine_gravel", "ground", "rubber", "tartan", "artificial_turf"}
+
+
+def _turn(g):
+    c = np.asarray(g.minimum_rotated_rectangle.exterior.coords)
+    d = np.diff(c, axis=0)
+    d = d[np.argmax(np.hypot(*d.T))]
+    return float(np.arctan2(d[1], d[0]) % np.pi)
+
+
+@lru_cache
+def load():
+    _, areas = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
+    core, air = shapely.box(*CORE), np.load(WORK / "aerial_core.npy", mmap_mode="r")
+    px = (CORE[2] - CORE[0]) / air.shape[1]
+    rows = []
+    for g, t in areas:
+        if not (t.get("highway") == "pedestrian" or t.get("place") == "square" or t.get("highway") == "footway" and t.get("area") == "yes"):
+            continue
+        by = next((h for h in HAND if h[0] in (t.get("osm"), t.get("name"))), None)
+        if by is None and (t.get("surface") in OTHER or t.get("layer", "0") != "0" or t.get("level", "0") != "0" or t.get("bridge", "no") != "no" or t.get("building")
+                           or t.get("covered", "no") != "no" or t.get("indoor", "no") != "no") or g.area < 60 or not core.contains(g):
+            continue
+        if by:
+            rows.append((HAND.index(by), 0, g, *by[1:]))
+            continue
+        # as red and as bright as the brighter half of what the picture shows: the rest are trees and shadows
+        x0, z0, x1, z1 = g.bounds
+        x, z = (v.ravel() for v in np.meshgrid(np.arange(x0, x1, 0.7), np.arange(z0, z1, 0.7)))
+        m = shapely.contains_xy(g, x, z)
+        c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float)
+        c = c[c.sum(1) >= np.median(c.sum(1))].mean(0)
+        red = c[0] / c[2] > 1.015 and c[0] / c[1] > 1.02
+        if t.get("surface", "").startswith("brick") or red and t.get("surface") != "concrete":
+            rows.append((len(HAND), g.area, g, BRICK, _turn(g), t["osm"] % 2))
+        else:
+            rows.append((len(HAND), g.area, g, SLABS, _turn(g), int(np.clip(round((c.mean() - 125) / 10), 0, 7))))
+    rows += [(k, 0, *h) for k, h in enumerate(HAND) if hasattr(h[0], "area")]
+    out, taken = [], Polygon()
+    for _, _, g, s, a, v in sorted(rows, key=lambda r: r[:2]):               # the small ones before those around them
+        for p in shapely.get_parts(shapely.get_parts(g.difference(taken))):
+            if p.geom_type == "Polygon" and p.area > 3:
+                out.append((p, s, float(np.round(a % np.pi, 3)) + 4 * v))
+        taken = taken.union(g)
+    return out
+
+
+def beside(P, houses, gap=3.2):
+    """What is left between a square and the houses along it, no wider than a gap: paved like the square."""
+    H = shapely.STRtree(houses)
+    out = []
+    for p, s, v in P:
+        if p.area < 150:
+            continue
+        near = [houses[k] for k in H.query(p.buffer(gap), predicate="intersects")]
+        if near:
+            g = shapely.union_all([p, *near], grid_size=0.01).buffer(gap / 2, join_style="mitre").buffer(-gap / 2 - 0.02, join_style="mitre").intersection(p.buffer(gap)).difference(p)
+            out += [(q, s, v) for q in shapely.get_parts(g) if q.geom_type == "Polygon" and q.area > 1]
+    return out
+
+
+def split(tiles, houses=None):
+    """Cuts the paths of {tile: [(polygon, class, ...)]} along the squares' borders; with the houses' outlines what lies between them and a square belongs
+    to it too. -> (tree over the parts inside, their (sign, number))"""
+    P = load()
+    by, parts, look = {"path": P}, [], []
+    if houses:
+        by["lot"] = by["dirt"] = beside(P, houses)
+    trees = {c: shapely.STRtree([p for p, *_ in q]) for c, q in by.items()}
+    for ij, F in tiles.items():
+        new = []
+        for f in F:
+            todo = [f[0]]
+            for k in trees[f[1]].query(f[0], predicate="intersects") if f[1] in by else ():
+                p, s, v = by[f[1]][k]
+                rest = []
+                for q in todo:
+                    a = q.intersection(p).area
+                    if a < max(0.03 * q.area, 0.3) if f[1] == "path" else a < 0.3:
+                        rest.append(q)
+                        continue
+                    whole = a > 0.97 * q.area or q.area - a < 0.3
+                    for g, into in ((q, True),) if whole else ((q.intersection(p), True), (q.difference(p), False)):
+                        for g in shapely.get_parts(shapely.get_parts(g)):
+                            if g.geom_type != "Polygon" or g.area < 1e-4:
+                                continue
+                            if into:
+                                new.append((g, "path", *f[2:]))
+                                parts.append(g)
+                                look.append((s, v))
+                            else:
+                                rest.append(g)
+                todo = rest
+            new += [(q, *f[1:]) for q in todo]
+        tiles[ij] = new
+    return shapely.STRtree(parts), np.array(look).reshape(-1, 2)
+
+
+if __name__ == "__main__":
+    from collections import Counter
+
+    L = load()
+    print(len(L), "pieces,", round(sum(p.area for p, *_ in L)), "m2", Counter((s, int(v // 4)) for _, s, v in L))

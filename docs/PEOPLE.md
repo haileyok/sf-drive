@@ -29,11 +29,12 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
 
 ### A corner: 16 bytes, for all forms
     u16 x, y, z      place in the resting pose: -1.1 .. 1.1 m for x and z, -0.1 .. 2.1 m for y (soles on y = 0, looks to +z, x to their right)
-    u8  nx, ny       normal, octahedral
-    u8  b0, b1, b2   bones (numbers below)
-    u8  w1, w2       weights of b1 and b2 in 1/255, b0 has the rest
-    u8  part         what it is: 0 skin, 1 hair, 2 top, 3 jacket or coat, 4 trousers, skirt or legs, 5 shoes, 6 bag or thing carried, 7 eyes, 8 metal, phone, glasses
-    u16 u, v         place in the look's picture
+    u8  nx, ny       normal, octahedral around y: p = (n.x, n.z) / (|n.x| + |n.y| + |n.z|); if n.y < 0: p = (1 - |p.yx|) * sign(p); byte = (p * 0.5 + 0.5) * 255
+    u16 u, v         place in the look's picture (v = 0 is the picture's top row)
+    u32 bones        b0 | b1 << 5 | b2 << 10 | part << 15 | w1 << 19 | w2 << 26
+
+`b0`..`b2`: bones (numbers below), heaviest first. `w1` (7 bits) and `w2` (6 bits): weights of b1 and b2 in 1/127, b0 has the rest; sorted, b1 has at most 63 and b2 at most 42.
+`part`: 0 skin, 1 hair, 2 top, 3 jacket or coat, 4 trousers, skirt or legs, 5 shoes, 6 bag or thing carried, 7 eyes, 8 metal, phone, glasses. All little endian.
 
 ### Files, exactly
 `assets/people/people.json`:
@@ -45,7 +46,8 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
                    "forms": [ null or { "file", "corner": 0, "corners", "tri": 0, "tris" },  { "corner", "corners", "tri", "tris" }, {...}, {...} ] } ] }
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
-(3 u16 each, numbers within their own form). `l0` files the same. The four `pictures` of a look are
+(3 u16 each, numbers within their own form). `l0` files the same, and `forms[0]` has `pictures` of its own: `{ "file", "corner", "corners", "tri", "tris", "pictures": { "colour", "tint", "bump", "hollow" } }`, all under `look/`. In a triangle (a, b, c)
+`cross(b - a, c - a)`, worked out with these numbers, points INTO the body; the other way round it is not drawn. The four `pictures` of a look are
 files of their own (WebP): `layers()` in `src/core/textures.ts` packs them on the card, the number of the look is its layer.
 `moves.bin` has no head: `bodies` x `moments` rows of 24 bones x 3 rows of 4 half floats. A corner in the resting pose, `v = (x, y, z, 1)`, goes to `(dot(row0, v), dot(row1, v), dot(row2, v))`, in metres for somebody 1.72 m tall;
 the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72 m, with the proportions of a smaller person.
@@ -53,7 +55,7 @@ the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72
 ### Pictures
 For `l1` to `l3`, a set for each look: `colour` 512 x 512, sRGB, **without** what the palette gives (grey folds and weave for cloth that is tinted, real colour for prints and skin's
 reds); `tint` 512, grey: how much the palette colours here (the colour is `colour * mix(1, palette * 2, tint)`, so half grey under full tint is the palette's own colour); `bump` 256: normal's x and y and the
-roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 1024. No picture with alpha (browsers multiply it in). All people together at most 70 MB on the card and 14 MB to load before the first one is seen.
+roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 1024 with an unwrapping of its own; `l1` to `l3` share one. No picture with alpha (browsers multiply it in). All people together at most 70 MB on the card and 14 MB to load before the first one is seen.
 
 ## Colours
 `people.json` lists for each look what may be combined: `{ "name", "body", "tall": [m, m], "kind": ["office","street","tourist","home","sport","night","old"], "tint": { "skin": [[r,g,b],..], "hair": [..],

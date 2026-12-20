@@ -1,3 +1,4 @@
+import { X0, Z0 } from "../core/extent";
 import type { MeshData } from "../core/sfm";
 import { LAYERS } from "./layers";
 
@@ -9,8 +10,8 @@ import { LAYERS } from "./layers";
  * fuv       two floats, or from level 1 on two times 16 bits: steps of 1/64 m, or 1/1024 where they are places in an atlas.
  */
 
-/** A corner below and beside everything, in whole steps of the high parts (128, 64 and 128 m). */
-const OX = -2944, OY = -128, OZ = -2688;
+/** A corner below and beside everything, in whole steps of the high parts (128, 64 and 128 m; there are 64, 8 and 64 of them). */
+const OX = X0 - 384, OY = -128, OZ = Z0 - 384;
 const ATLAS = LAYERS.map((l) => l.size === 0);
 
 /** The mesh with its attributes packed, and the box around it. Everything has to lie between y = -64 and y = 384. `far`: short texture coordinates; ax, az: where the tile lies. */

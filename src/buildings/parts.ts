@@ -1,5 +1,5 @@
 /** Building blocks of a street front: openings, trim, bays, cornices, doors, stairs, shop fronts, fire escapes. */
-import { ARCHED, L, SASH, SHOP_ROOMS } from "./layers";
+import { ARCHED, BOARD, L, LOOK_OF, SASH, SHOP_ROOMS, SPILL } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, NEAR, SEEN, type Sink, type WinSpec } from "./sink";
@@ -17,6 +17,8 @@ export interface Look {
   high?: number;
   seed: number;
   use: number;
+  /** names of shops that are not left to chance (types.ts) */
+  signs?: number[];
 }
 
 export type Trim = "vic" | "edw" | "flat" | "stone" | "none";
@@ -375,6 +377,8 @@ export interface Shop {
   top: number;
   key: number;
   sign: boolean;
+  /** the shop has its door round the corner */
+  side?: boolean;
 }
 
 export const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
@@ -382,22 +386,33 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; byte: number }
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number; name: number; byte: number; key: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
 
 /** Floor in front of a shop's door: cast and smoothed, painted, or red tiles. */
 const ENTRY: readonly Mat[] = [[168, 162, 150], [146, 144, 140], [186, 176, 158], [112, 110, 108], [104, 52, 44], [70, 82, 76]].map((c) => ({ layer: L.concrete, r: c[0], g: c[1], b: c[2], wear: 0.35 }));
 const TILES: Mat = { layer: L.brickpaint, r: 142, g: 82, b: 62, wear: 0.4 };
 
+/** Number of the name of a shop: chance decides, and `signs` where neighbours would have the same trade. */
+export function shopName(seed: number, key: number, signs?: readonly number[]): number {
+  for (let i = 0; signs && i < signs.length; i += 2) if (signs[i] === key) return signs[i + 1];
+  return (Math.floor(rnd(seed, 2600) * 96) + key * 41) % 96;
+}
+
+/** What a shop of that name sells (SHOP_ROOMS) and the byte that its room and its light hang on. */
+export function shopTrade(seed: number, key: number, name: number): { kind: number; byte: number } {
+  const kind = SHOP_ROOMS[name], looks = LOOK_OF[kind], what = looks ? Number(looks[name - SHOP_ROOMS.indexOf(kind)]) : 0, a = rnd(seed, key * 31 + 41);
+  return { kind, byte: kind * 23 + (!looks ? Math.floor(a * 22.99) : what ? 3 + what * 5 + Math.floor(a * 4.99) : Math.floor(a * 7.99)) };
+}
+
 /** What both forms of a shop front share: name, room, frame, door and floor. On a slope the door is at the upper end, level with the pavement. */
 export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
-  const dc = w > 3.2 ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
-  // neighbours never have the same name
-  const name = (Math.floor(rnd(k.seed, 2600) * 96) + o.key * 41) % 96, kind = SHOP_ROOMS[name];
+  const dc = w > 3.2 && !o.side ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
+  const name = shopName(k.seed, o.key, k.signs), { kind, byte } = shopTrade(k.seed, o.key, name);
   return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
     /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
-    inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: kind * 23 + Math.floor(r(41) * 22.99) }) };
+    inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: byte }) };
 }
 
 /** Floor of a recess that rises from the pavement (depth w1, height v1) to the door (w0, v0), as the drawn ground does behind the wall. */
@@ -405,21 +420,54 @@ export function ramp(s: Sink, F: Frame, u0: number, u1: number, w0: number, w1: 
   s.quad(F.x(u0, w1), v1, F.z(u0, w1), F.x(u0, w0), v0, F.z(u0, w0), F.x(u1, w0), v0, F.z(u1, w0), F.x(u1, w1), v1, F.z(u1, w1), ao);
 }
 
+/** Boards that shine from inside, and the dark ones that carry letters which do. */
+const LIT = [[240, 236, 222], [244, 240, 232], [238, 196, 66], [206, 44, 36], [40, 116, 84], [38, 78, 142], [236, 224, 190]], DARK = [[20, 21, 24], [30, 28, 32], [38, 26, 24], [24, 34, 34], [22, 24, 40], [52, 44, 36]];
+/** How often a board is lit in which way (BOARD), in percent: where people eat, drink and wash until late, and everywhere else. */
+const LATE = [10, 16, 30, 16, 4, 24], EARLY = [18, 40, 13, 14, 10, 5];
+
+/** The board over a shop front: where it lies, how deep it is, its colour, and the byte that says how it shines. */
+export function boardPlan(k: Look, o: Shop, p: ReturnType<typeof shopPlan>) {
+  const { r, w, kind: room } = p, late = room === 3 || room === 4 || room === 7 || room === 8;
+  let kind = 0, at = r(15) * 100;
+  for (const share of late ? LATE : EARLY) { if (at < share) break; at -= share; kind++; }
+  if (room === 10 || kind > 5) kind = BOARD.plain;
+  // white light behind most boards, a colour for letters; neon has every colour
+  const a = r(18), tone = kind === BOARD.neon ? [0, 1, 3, 4, 5, 6, 2, 0][Math.floor(a * 8)] : kind === BOARD.letters ? [2, 7, 2, 0, 7, 1, 6, 5][Math.floor(a * 8)] : a < (kind === BOARD.box ? 0.35 : 0.62) ? 2 : 7;
+  const set = kind === BOARD.box ? LIT : kind > BOARD.box ? DARK : SIGNS, col = set[Math.floor(r(5) * set.length)], sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
+  // room for the arms of the lamps above it
+  return { kind, col, u0: uc - sw / 2, u1: uc + sw / 2, v0: p.head + 0.04, v1: o.top - 0.04 - (kind === BOARD.lamps ? 0.2 : 0), d: kind === BOARD.box ? 0.17 : 0.09, mark: kind * 32 + tone * 4 + Math.floor(r(19) * 4) };
+}
+
+/** What a shop throws on its surroundings when it is lit: on the pavement, on the reveals around its glass, and its board on the wall. `wall`: colour of the wall. */
+export function shopSpill(k: Look, F: Frame, o: Shop, p: ReturnType<typeof shopPlan>, b: ReturnType<typeof boardPlan> | null, wall: Mat): void {
+  const { s } = k, { w, floor, head, bh, inside } = p, seed = inside(0).seed, uc = (o.u0 + o.u1) / 2, P = (u: number, d: number, y: number) => [F.x(u, d), y, F.z(u, d)];
+  const over = 1.6, out = 4.6, slope = (o.g1 - o.g0) / w, y = (u: number) => o.g0 + slope * (u - o.u0) + 0.035, a = o.u0 - over, e = o.u1 + over;
+  s.use({ layer: 0, r: 132, g: 128, b: 122, wear: 0 });
+  s.spill(SPILL.ground, [...P(a, out, y(a)), ...P(a, 0.02, y(a)), ...P(e, 0.02, y(e)), ...P(e, out, y(e))], [a - uc, out, a - uc, 0.02, e - uc, 0.02, e - uc, out], seed, 0, [w, floor + bh - Math.min(o.g0, o.g1), head - Math.min(o.g0, o.g1)]);
+  if (b && b.kind > BOARD.lamps) {
+    const m = 0.55, u0 = b.u0 - m, u1 = b.u1 + m, v0 = head, v1 = b.v1 + m, d = 0.014, vc = (b.v0 + b.v1) / 2;
+    s.use(wall);
+    s.spill(SPILL.board, [...P(u0, d, v0), ...P(u0, d, v1), ...P(u1, d, v1), ...P(u1, d, v0)], [u0 - uc, v0 - vc, u0 - uc, v1 - vc, u1 - uc, v1 - vc, u1 - uc, v0 - vc], s.seed, b.mark, [b.u1 - b.u0, b.v1 - b.v0, 0]);
+  }
+}
+
 /**
  * The painted face of a sign board between u0 and u1 with a name in its middle. The layer holds 2 x 16 names in each of its colour channels; which one it is
  * stands where other walls have their wear. Texture coordinates: 0 to 1 over the letters, beyond that bare board.
  */
-export function signText(k: Look, F: Frame, name: number, u0: number, u1: number, v0: number, v1: number, w: number): void {
+export function signText(k: Look, F: Frame, name: number, u0: number, u1: number, v0: number, v1: number, w: number, mark = 0): void {
   const tw = Math.min(u1 - u0 - 0.16, (v1 - v0) * 0.85 * 8), a = (u1 - u0) / tw / 2, b = ((v1 - v0) / tw) * 4;
-  k.s.layer = L.signs;
+  k.s.layer = L.names0;
   k.s.wear = (name + 0.02) / 255;
+  k.s.mark = mark;
   k.s.decal(F, u0, u1, v0, v1, w, 0.5 - a, 0.5 - b, 0.5 + a, 0.5 + b);
+  k.s.mark = -1;
 }
 
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   if (k.fine) { shopF(k, F, o, wall, bulk); return; }
-  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, kind, entry, inside } = shopPlan(k, o), rev = 0.16, dd = 1.0;
+  const plan = shopPlan(k, o), { s } = k, { r, dw, dc, floor, sill, head, bh, frame, name, kind, entry, inside } = plan, rev = 0.16, dd = 1.0;
   const fm: Mat = { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   // reveals and what lies under the floor on a slope
   s.use(bulk);
@@ -456,16 +504,20 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
     s.use(entry);
     ramp(s, F, a, b, -rev - dd, 0, sill, floor + 0.01, 0.75);
-  } else glass(o.u0, o.u1);
+  } else {
+    glass(o.u0, o.u1);
+    s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.75);
+  }
   const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, byte: inside(0).seed });
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
-    const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
+    const { col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan);
     s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.1;
-    s.box(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, ALL);
-    signText(k, F, name, uc - sw / 2, uc + sw / 2, v0, v1, 0.094);
+    s.box(F, u0, u1, v0, v1, 0, d, ALL);
+    signText(k, F, name, u0, u1, v0, v1, d + 0.004, mark);
   }
+  if (k.hi) shopSpill(k, F, o, plan, o.sign ? boardPlan(k, o, plan) : null, wall);
   if (awning && !k.hi) {                                   // near by it is one of the items
     const col = AWNINGS[Math.floor(r(8) * AWNINGS.length)], y1 = head + 0.02, y0 = Math.max(floor + 2.35, y1 - 0.85), p = 1.15, a = o.u0 + 0.05, b = o.u1 - 0.05;
     s.layer = L.trim; s.r = col[0]; s.g = col[1]; s.b = col[2]; s.wear = 0.4;

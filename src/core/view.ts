@@ -38,6 +38,8 @@ export class Horizon {
   known = false;
   /** goes up by one with every look, and whenever `known` changes */
   round = 0;
+  /** heights of the ground and the houses, for skyField.ts; whoever takes them sets this to null */
+  tops: Uint16Array<ArrayBuffer>[] | null = null;
   /** milliseconds the last look around took the worker */
   cost = 0;
 
@@ -56,11 +58,13 @@ export class Horizon {
   static async load(heights: Heights): Promise<Horizon> {
     try {
       const worker = new Worker(new URL("./horizon.worker.ts", import.meta.url), { type: "module" }), ground = heights.data.slice();
-      const got = new Promise<{ ready: boolean; why?: string }>((done, fail) => { worker.onmessage = (e: MessageEvent<{ ready: boolean; why?: string }>) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
+      const got = new Promise<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>((done, fail) => { worker.onmessage = (e: MessageEvent<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
       worker.postMessage({ meta: heights.meta, ground, url: new URL("data/solid.png", location.href).href }, [ground.buffer]);
-      const { ready, why } = await got;
+      const { ready, why, levels } = await got;
       if (!ready) { worker.terminate(); throw new Error(why); }
-      return new Horizon(worker);
+      const h = new Horizon(worker);
+      h.tops = levels ?? null;
+      return h;
     } catch (e) {
       console.warn("nothing hides anything: no solid.png,", e);
       return new Horizon(null);
