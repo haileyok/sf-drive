@@ -209,7 +209,7 @@ async function start() {
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
-  part(rest, "items", streets.then(() => items.init(texels)));
+  part(rest, "items", items.init(texels));
   part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
   if (texels > soon) {
     part(rest, "finer ground", streets.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
@@ -420,7 +420,7 @@ async function start() {
       }
       if (!picture && screen.open && !street && begun) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
-      if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000)) {
+      if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000) && note("small things around", items.around || now - street > 9000)) {
         if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
         else {
           screen.step = "Preparing the ground";
