@@ -251,12 +251,17 @@ class Car(Model):
         cap = lathe([(0, .0035), (.020, .003), (.028, .001), (.030, -.004)], 24)
         xc = w / 2 - .005 - .004 - .012 - parts.RIMS[k.get("rim", "split5")]["dish"]
         lug = [lathe([(0, .012), (.0065, .012), (.0085, .008), (.0085, -.004)], 6)]
-        for iy, y in enumerate((s["axle_f"], s["axle_r"])):
-            for sd_ in (1, -1):
-                spin = self.rng.uniform(0, 360)
-                steer = k.get("steer", 0) if iy == 0 else 0
-                cam = -.6
-                X = float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+        reach = lambda y: float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+        body = self.out
+        if self.drive:  # the game turns the wheels: one is built round the origin, its outside towards the car's right
+            self.out = []
+            self.hubs = [(sd_ * reach(y), y, R - .006) for y in (s["axle_f"], s["axle_r"]) for sd_ in (1, -1)]  # left, right of the front axle, then of the rear one
+        for iy, y in enumerate((0,) if self.drive else (s["axle_f"], s["axle_r"])):
+            for sd_ in (-1,) if self.drive else (1, -1):
+                spin = 0 if self.drive else self.rng.uniform(0, 360)
+                steer = k.get("steer", 0) if iy == 0 and not self.drive else 0
+                cam = 0 if self.drive else -.6
+                X = 0 if self.drive else reach(y)
 
                 def put(v, turn=True, sq=False):
                     v = v.copy()
@@ -276,8 +281,8 @@ class Car(Model):
                     if sd_ < 0:
                         n = rot(n, "z", 180)
                     return rot(rot(n, "y", cam * sd_), "z", steer)
-                C = np.array([sd_ * X, y, zc])
-                self.add("tyre", PARTS, put(TV, sq=True) + C, TF, nor(TN), TQ)
+                C = np.array([sd_ * X, y, 0 if self.drive else zc])
+                self.add("tyre", PARTS, put(TV, sq=not self.drive) + C, TF, nor(TN), TQ)
                 depth = np.clip((rv[:, 0] - (w / 2 - .075)) / .055, 0, 1)[:, None]
                 self.sw("rim", rimsw, put(rv) + C, rf, nor(rn), col=(.35 + .65 * depth) * np.ones(3))
                 V, F, N = weld(*soft(bv, bf))
@@ -295,7 +300,8 @@ class Car(Model):
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0] * np.sign(N[F].mean(1)[:, 0])).sum() < 0:
                     F, N = F[:, ::-1], N
                 self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
-                self.sw("caliper", "iron", put(cv, False) + C, cf, nor(cn, False))
+                if not self.drive:
+                    self.sw("caliper", "iron", put(cv, False) + C, cf, nor(cn, False))
                 V, F, N = weld(*soft(move(cap[0], (xc + .003, 0, 0)), cap[1]))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
                     F, N = F[:, ::-1], -N
@@ -308,6 +314,11 @@ class Car(Model):
                     if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
                         F, N = F[:, ::-1], -N
                     self.sw("lug", "chrome", put(V) + C, F, nor(N))
+        if self.drive:
+            self.wheel, self.out = self.out, body
+            for x, y, z in self.hubs:  # the calipers stand still
+                m = np.array([1 if x > 0 else -1, 1, 1])
+                self.sw("caliper", "iron", cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m)
 
     # ---- lamps ----------------------------------------------------------------------------------------------------
     def layer(self, raw, view, poly, off, d, tag, sw=None, area=None, size=.1, mat=PARTS, err=.0006, r=.001, depth=.006, col=None, fine=0):
@@ -464,8 +475,8 @@ class Car(Model):
 
         def seat(P, w, back_h, lean, head=True):
             X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
-            cu = rbox(rot(P, "x", -7, (0, 0, .12)), (0, -.02, .10), (w, .265, .085), .06) + .012 * np.exp(-(X / (w * .55)) ** 2)
-            bol = np.minimum(rbox(rot(P, "x", -7, (0, 0, .12)), (w - .045, -.03, .135), (.05, .22, .075), .04), rbox(rot(P, "x", -7, (0, 0, .12)), (-w + .045, -.03, .135), (.05, .22, .075), .04))
+            cu = rbox(rot(P, "x", 7, (0, 0, .12)), (0, -.02, .10), (w, .265, .085), .06) + .012 * np.exp(-(X / (w * .55)) ** 2)
+            bol = np.minimum(rbox(rot(P, "x", 7, (0, 0, .12)), (w - .045, -.03, .135), (.05, .22, .075), .04), rbox(rot(P, "x", 7, (0, 0, .12)), (-w + .045, -.03, .135), (.05, .22, .075), .04))
             Q = rot(P, "x", lean, (0, .22, .12))
             bk = rbox(Q, (0, .25, .12 + back_h / 2), (w * (1 - .16 * np.clip((Q[..., 2] - .3) / .4, 0, 1)), .065, back_h / 2 + .03), .055) if False else rbox(Q, (0, .25, .12 + back_h / 2), (w - .03, .065, back_h / 2 + .03), .055)
             bb = np.minimum(rbox(Q, (w - .055, .205, .12 + back_h * .42), (.045, .065, back_h * .36), .035), rbox(Q, (-w + .055, .205, .12 + back_h * .42), (.045, .065, back_h * .36), .035))
@@ -476,11 +487,13 @@ class Car(Model):
             return f
         ao = lambda P: np.repeat(np.clip(.35 + (P[:, 2:3] - .4) * 1.1, .3, 1), 3, 1)
         x, y, z = c["front"]
-        v, f, n = iso(lambda P: seat(P, .255, .56, -20), (-.3, -.33, -.02), (.3, .62, .92), .016, .0045, nw=.05)
+        v, f, n = iso(lambda P: seat(P, .255, .56, 20), (-.3, -.33, -.02), (.3, .62, .92), .016, .0045, nw=.05)
+        self.seats = []
         for sx in (x, -x):
-            self.tiled("seat", cloth, .32, v + [sx, y + self.rng.uniform(-.06, .05), z], f, n, col=ao)
+            self.seats.append((sx, y + self.rng.uniform(-.06, .05), z))
+            self.tiled("seat", cloth, .32, v + self.seats[-1], f, n, col=ao)
         for (y, z, w, bh, heads) in c.get("rows", []):
-            v, f, n = iso(lambda P: seat(P, w, bh, -18, False), (-w - .03, -.33, -.02), (w + .03, .62, .85), .022, .006, nw=.05)
+            v, f, n = iso(lambda P: seat(P, w, bh, 18, False), (-w - .03, -.33, -.02), (w + .03, .62, .85), .022, .006, nw=.05)
             self.tiled("bench", cloth, .32, v + [0, y, z], f, n, col=ao)
             hv, hf, hn = iso(lambda P: rbox(P, (0, 0, 0), (.115, .045, .07), .04), (-.12, -.05, -.08), (.12, .05, .08), .014, .003)
             a = np.radians(18)
@@ -804,9 +817,84 @@ class Car(Model):
 
     def build(self, h=.010):
         self.skin(h)
-        for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "extras"):
+        for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "extras") + (("driver",) if self.drive else ()):
             getattr(self, step_)()
         return self
+
+    def sides(self):
+        """blinkers of the left and the right side get slots of their own"""
+        out = []
+        for tag, mat, v, f, n, uv, c in self.out:
+            if mat == "blink":
+                left = v[f][:, :, 0].mean(1) > 0
+                for ok, m in ((left, "blink_l"), (~left, "blink_r")):
+                    if ok.any():
+                        V, F, N, Q, C = panels.compact(v, f[ok], n, uv, c)
+                        out.append((tag, m, V, F, N, Q, C))
+            else:
+                out.append((tag, mat, v, f, n, uv, c))
+        self.out = out
+
+    def driver(self):
+        """somebody at the wheel: seen through glass, mostly as a dark shape"""
+        s, c, r = self.s, self.s["cabin"], np.random.default_rng(self.look.get("seed", 0) + 1)
+        P0 = np.array(self.seats[0], float) + [0, .10, .27]  # hips, on the left seat
+        lean = np.array([0, np.sin(np.radians(15)), np.cos(np.radians(15))])
+        W, till = np.array(c["wheel"], float), np.radians(c.get("tilt", 24))
+        room = 0  # the head stays clear of the roof lining
+        for t in np.arange(.5, 1.2, .01):
+            q = P0 + lean * t
+            if self.b.f(q[None] * [1, 1, 1])[0] > -.055:
+                break
+            room = t
+        k = float(np.clip((room - .02) / .80, .82, 1.04)) * r.uniform(.95, 1.0)
+        neck, head = P0 + lean * .50 * k, P0 + lean * .50 * k + np.array([0, -.035, .15 * k])
+        cap = lambda P, a, b, ra, rb: (lambda h: np.linalg.norm(P - a - h[..., None] * (b - a), axis=-1) - (ra + (rb - ra) * h))(np.clip(((P - a) @ (b - a)) / ((b - a) @ (b - a)), 0, 1))
+        ell = lambda P, o, q: (np.linalg.norm((P - o) / q, axis=-1) - 1) * min(q)
+        e = np.array([0, np.sin(till), np.cos(till)])  # up in the plane of the steering wheel
+        arms = []
+        for sg in (1, -1):
+            a = np.radians(r.uniform(5, 38))
+            hand = W + np.array([sg * .182 * np.cos(a), .012, 0]) + e * .182 * np.sin(a)
+            sh = P0 + lean * .43 * k + [sg * .185 * k, 0, 0]
+            el = (sh + hand) / 2 + [sg * .055, .05, -.105]
+            arms.append((sh, el, hand))
+
+        def cloth(P):
+            d = cap(P, P0 + [0, 0, .02], P0 + lean * .36 * k, .140 * k, .150 * k)
+            d = smin(d, cap(P, P0 + lean * .42 * k + [-.13 * k, 0, 0], P0 + lean * .42 * k + [.13 * k, 0, 0], .085 * k, .085 * k), .07)
+            for sh, el, hand in arms:
+                d = smin(d, cap(P, sh, el, .056 * k, .046 * k), .04)
+                d = smin(d, cap(P, el, el + (hand - el) * .82, .045 * k, .034 * k), .02)
+            for sg in (1, -1):
+                d = smin(d, cap(P, P0 + [sg * .09, -.02, -.02], P0 + [sg * .13, -.42, .05], .085, .062), .05)
+            return d
+
+        def skin_(P):
+            d = smin(ell(P, head, np.array([.076, .094, .112]) * k), cap(P, neck - lean * .03, head - [0, -.02, .05], .055 * k, .052 * k), .03)
+            d = smin(d, ell(P, head + np.array([0, -.090, -.016]) * k, np.array([.015, .018, .024]) * k), .02)
+            for _, el, hand in arms:
+                d = np.minimum(d, ell(P, hand + [0, -.012, 0], np.array([.040, .048, .042])))
+            return d
+        hair_ = r.integers(4)
+
+        def hair(P):
+            o = head + np.array([0, .016, .014]) * k
+            d = ell(P, o, np.array([.086, .100, .114]) * k)
+            d = smax(d, -((P[..., 1] - o[1]) + .95 * np.clip(P[..., 2] - o[2] - .012, -.2, .2)), .02) if hair_ < 3 else smax(d, -(P[..., 2] - o[2] - .035), .01)
+            if hair_ == 1:  # long
+                d = smin(d, cap(P, o + [0, .03, -.02], o + [0, .055, -.20], .078 * k, .055 * k), .05)
+            if hair_ == 3:  # a cap with its peak
+                d = np.minimum(d, rbox(rot(P, "x", 12, o + [0, -.09, .045]), o + [0, -.115, .045], (.066, .055, .006), .006))
+            return smax(d, -(P[..., 2] - o[2] + (.30 if hair_ == 1 else .085)), .02)
+        pick = lambda a: np.array(a[int(r.integers(len(a)))])
+        shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)])
+        tone = pick([(.52, .33, .24), (.42, .25, .17), (.30, .17, .105), (.16, .085, .05), (.09, .048, .03), (.48, .30, .20)])
+        dark = pick([(.012, .010, .009), (.03, .018, .011), (.10, .065, .035), (.16, .15, .14)]) if hair_ < 3 else pick([(.02, .025, .04), (.02, .02, .02), (.12, .02, .02)])
+        lo, hi = P0 - [.36, .75, .22], P0 + [.36, .42, 1.0]
+        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .012, .0018), (hair, dark, .012, .0022)):
+            v, f, n = iso(fn, lo, hi, h, e_, nw=.03)
+            self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
 
     def far(self, level):
         """level 1: about 8 k triangles, no edges or lamp insides; level 2: about 1 k, two materials"""
@@ -884,7 +972,7 @@ class Car(Model):
                             continue
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
-        err = {1: dict(seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, shade=.02, box=.05, ladder=.03)}[level]
+        err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, shade=.02, box=.05, ladder=.03)}[level]
         for tag, mat, v, f, n, uv, c in near:
             t0 = tag.split(".")[0]
             if t0 not in err:
@@ -904,7 +992,12 @@ class Car(Model):
                 self.add(tag, mat, V, F, N, Q[:, :2], Q[:, 2:])
             else:
                 self.add(tag, mat, v, f, n, uv, c)
-        self.far_wheels(level)
+        if self.drive and level == 1:
+            body, self.out = self.out, []
+            self.far_wheels(level, [(-1, np.zeros(3))])
+            self.wheel_far, self.out = self.out, body
+        else:
+            self.far_wheels(level)
         out, self.out = self.out, near
         return out
 
@@ -919,7 +1012,7 @@ class Car(Model):
         k = panels._simp(dst.ctypes.data_as(_u), idx.ctypes.data_as(_u), len(idx), P.ctypes.data_as(_f), len(P), 12, N.ctypes.data_as(_f), 12, w.ctypes.data_as(_f), 3, None, 0, err / ext, 8, None)
         return compact(v, dst[:k].reshape(-1, 3).astype(np.int64), a) if k else (v[:0], f[:0], a[:0])
 
-    def far_wheels(self, level):
+    def far_wheels(self, level, places=None):
         s, k = self.s, self.look
         R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
         seg = 24 if level == 1 else 10
@@ -935,30 +1028,38 @@ class Car(Model):
         dv, df, dn = weld(*soft(dv, df))
         if np.cross(dv[df[:, 1]] - dv[df[:, 0]], dv[df[:, 2]] - dv[df[:, 0]])[:, 0].sum() < 0:
             df, dn = df[:, ::-1], -dn
-        for y in (s["axle_f"], s["axle_r"]):
-            for sg in (1, -1):
-                X = float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
-                C, q = np.array([sg * X, y, R - .012]), np.array([sg, 1, 1])
-                T = lambda v: np.maximum(v * q + C, [-9, -9, 0])
-                fl = lambda f: f if sg > 0 else f[:, ::-1]
-                self.sw("tyre", "rubber", T(tv), fl(tf), tn * q)
-                if len(rf):
-                    self.sw("rim", rimsw, T(rv), fl(rf), rn * q)
-                self.sw("disc", "dark" if level == 1 else "steel", T(dv), fl(df), dn * q)
+        X = lambda y: float(self.b.wp(y)) + s["flare"] - .012 - w / 2 - .004 - s.get("wheel_in", 0)
+        low = 0 if places is None else -9
+        for sg, C in places or [(sg, np.array([sg * X(y), y, R - .012])) for y in (s["axle_f"], s["axle_r"]) for sg in (1, -1)]:
+            q = np.array([sg, 1, 1])
+            T = lambda v: np.maximum(v * q + C, [-9, -9, low])
+            fl = lambda f: f if sg > 0 else f[:, ::-1]
+            self.sw("tyre", "rubber", T(tv), fl(tf), tn * q)
+            if len(rf):
+                self.sw("rim", rimsw, T(rv), fl(rf), rn * q)
+            self.sw("disc", "dark" if level == 1 else "steel", T(dv), fl(df), dn * q)
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}")
+    ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
     a = ap.parse_args()
-    c = Car(a.body, json.loads(a.look)).build(a.h)
-    info = c.save(a.out)
-    Path(a.out).with_suffix(".json").write_text(json.dumps({"body": a.body, "length": c.s["l"], "look": c.look}))
-    near = c.out
-    for lv in (1, 2):
-        c.out = c.far(lv)
-        i2 = c.save(str(Path(a.out).with_suffix("")) + f".l{lv}.npz")
+    c = Car(a.body, json.loads(a.look), a.drive).build(a.h)
+    stem = str(Path(a.out).with_suffix(""))
+    info = dict(body=a.body, length=c.s["l"], look=c.look)
+    near, lods = c.out, {}
+    for lv in (0, 1, 2):
+        c.out = c.far(lv) if lv else near
+        if a.drive:
+            c.sides()
+        i2 = lods[lv] = c.save(f"{stem}{f'.l{lv}' if lv else ''}.npz")
         print("level", lv, sum(n for n, _ in i2.values()), {k: n for k, (n, _) in sorted(i2.items(), key=lambda t: -t[1][0])})
         c.out = near
-    for k, (n, m) in sorted(info.items(), key=lambda t: -t[1][0]):
+    if a.drive:
+        for w, end in ((c.wheel, "wheel"), (c.wheel_far, "wheel.l1")):
+            c.out = w
+            print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
+        info.update(hubs=c.hubs, radius=c.s["wheel_r"], axles=[c.s["axle_f"], c.s["axle_r"]])
+    Path(a.out).with_suffix(".json").write_text(json.dumps(info))
+    for k, (n, m) in sorted(lods[0].items(), key=lambda t: -t[1][0]):
         print(f"{k:12s}{m:12s}{n:7d}")
-    print("triangles", sum(n for n, _ in info.values()))
+    print("triangles", sum(n for n, _ in lods[0].values()))

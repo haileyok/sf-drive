@@ -1,7 +1,7 @@
 // What polished things reflect: the real street around the parked cars nearest to the camera, instead of a cube with sky above and one
 // grey below. Without it paint, chrome and window glass look like plastic, above all in the shade, where reflections are all a car has.
 //
-// One cube of 256 pixels, one face per frame while the camera moves, now and then when it stands still. It sits among the nearest
+// One cube of 512 pixels, one face per frame while the camera moves, now and then when it stands still. It sits among the nearest
 // cars, not at the camera, and moves smoothly with it, so nothing jumps. The cars themselves aren't in it.
 // Shared materials with `mirror: true` in the manifest use it (loader.ts).
 import { ReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe";
@@ -13,7 +13,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 
-const SIZE = 256;
+const SIZE = 512;
 /** Too small to see in a car door, or see-through. The dome is called "sky". */
 const SKIP = /^(wire|grass|roadwear|road_wear)/i;
 /** Smaller than this share of a cube face: left out. */

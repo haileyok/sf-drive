@@ -266,17 +266,31 @@ def parts():
     return C, R, M, O, N
 
 
+GRADES = 4  # of dirt: washed yesterday, a week, a month, never
+
+
+def grade(dirt):
+    return int(np.searchsorted((.42, .68, .88), dirt))
+
+
+def paint_uv(uv, dirt):
+    """the body's own u, v (v = height / 1.6 m) -> the row of the sheet for this much dirt"""
+    return np.stack([uv[:, 0], (grade(dirt) + np.clip(uv[:, 1], .006, .985)) / GRADES], 1)
+
+
 def paint():
-    """dust and road film in the clear coat (u along the car, v up, tiles in u): R = coat strength, G = roughness"""
-    rng = np.random.default_rng(9)
-    W, Hh = 1024, 512
+    """dust and road film on the clear coat, one row per grade of dirt from the bottom up (u along the car, v up, tiles in u); 0 = polished, 1 = dull"""
+    W, Hh = 1024, 256
     y = (np.arange(Hh)[::-1] / Hh)[:, None] * np.ones(W)  # 0 = ground, 1 = 1.6 m
-    n = noise(rng, Hh, W, 40) * .35 + noise(rng, Hh, W, 10) * .15 + noise(rng, Hh, W, 2) * .25
-    spots = np.clip(noise(rng, Hh, W, 1.0) - 2.1, 0, 1)
-    low = np.clip(1.15 - y * 3.4 + n * .18, 0, 1)
-    film = np.clip(.07 + .035 * n * (1 + 3 * low) + .72 * low ** 1.5 + spots * .4, 0, 1)
-    h = noise(rng, Hh, W, 3.2) * .10 + noise(rng, Hh, W, 1.6) * .03  # orange peel
-    return film, normal(h, .30)
+    rows = []
+    for g, (all_, low_, spot, tall) in enumerate(((.0, .30, .10, 5.0), (.035, .55, .25, 4.0), (.11, .80, .40, 3.2), (.34, .90, .45, 2.5))):
+        rng = np.random.default_rng(9 + g)
+        n = noise(rng, Hh, W, 40) * .35 + noise(rng, Hh, W, 10) * .15 + noise(rng, Hh, W, 2) * .25
+        runs = noise(rng, 2, W, 2.5)[:1] * np.ones((Hh, 1))  # where rain has run down through the dust
+        spots = np.clip(noise(rng, Hh, W, 1.0) - 2.1, 0, 1)
+        low = np.clip(1.15 - y * tall + n * .18, 0, 1)
+        rows.append(np.clip(all_ * (1 + .30 * n - .28 * np.clip(runs - .6, 0, 1.5) * (y < .62)) + low_ * low ** 1.5 + spots * spot, 0, 1))
+    return np.concatenate(rows[::-1])
 
 
 def save(folder):
@@ -287,10 +301,9 @@ def save(folder):
     Image.fromarray(q(C)).save(folder / "car_parts_c.png")
     Image.fromarray(q(np.stack([O, R, M], -1))).save(folder / "car_parts_orm.png")
     Image.fromarray(q(N * .5 + .5)).save(folder / "car_parts_n.png")
-    film, n = paint()
-    Image.fromarray(q(np.stack([1 - .75 * film, .05 + .5 * film, 0 * film], -1))).save(folder / "car_paint_coat.png")  # R = coat, G = coat roughness
-    Image.fromarray(q(np.stack([0 * film + 1, .42 + .4 * film, .30 * (1 - film)], -1))).save(folder / "car_paint_orm.png")
-    Image.fromarray(q(n * .5 + .5)).save(folder / "car_paint_n.png")
+    film = paint()
+    Image.fromarray(q(np.stack([1 - .70 * film, .022 + .55 * film, 0 * film], -1))).save(folder / "car_film_coat.png")  # R = coat, G = coat roughness
+    Image.fromarray(q(np.stack([0 * film + 1, .36 + .45 * film, .38 * (1 - film)], -1))).save(folder / "car_film_orm.png")
 
 
 if __name__ == "__main__":

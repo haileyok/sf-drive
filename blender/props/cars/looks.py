@@ -55,6 +55,15 @@ def look(body, i):
     return k
 
 
+def moving(body):
+    """the one look a body has in the traffic: nothing that tells it from the others at once, and no sun shade"""
+    k = look(body, 90 + VARIANT.index(body))
+    for q in ("shade", "box", "tint", "patch", "dent") + (() if body == "van" else ("bars",)):
+        k.pop(q, None)
+    k["dirt"] = round(.15 + .55 * k["dirt"], 2)
+    return k
+
+
 if __name__ == "__main__":
     import json, sys
-    print(json.dumps(look(sys.argv[1], int(sys.argv[2]))))
+    print(json.dumps(moving(sys.argv[1]) if sys.argv[2] == "drive" else look(sys.argv[1], int(sys.argv[2]))))
