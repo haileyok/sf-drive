@@ -46,6 +46,9 @@ const RANGE: [RegExp, number, number][] = [
   [/./, 170, 18],
 ];
 
+/** What stands in the street but isn't missed for a second: its files, some nine megabytes, are fetched after the first picture (blender/props/bundle.py keeps them apart). */
+const LATE = /^(delineator|paystation|news_rack|bollard|lamp_(acorn|dragon|golden_triangle|path_of_gold)|bus_shelter|ad_column|street_toilet|flagpole|parklet|scooter|cyclist|cable_)/;
+
 /** From here on all looks of a car or a pole share the form of the first: paint and place tell them apart, and every look less is a handful of draws less. */
 const SHARED = 70;
 const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|bike_rack|bin|sign\.v0)/;
@@ -167,6 +170,8 @@ interface Box { cx: number; cz: number; r: number; x0: number; y0: number; z0: n
 interface Cell { groups: Group[]; range: number; wait: boolean; high: number; box: Box }
 interface Tile { cells: Cell[]; range: number; box: Box }
 
+/** The street lamps, which wet paint and chrome show at night as the brightest thing by far. */
+const LAMPS = /^(lamp_|signal_mast_lamp)/;
 /** Emissive slots and the light they give when fully on (linear, scene units). */
 export const SLOTS: Record<string, [number, number, number]> = {
   lens_red: [1.0, 0.035, 0.02], lens_yellow: [1.0, 0.42, 0.02], lens_green: [0.05, 1.0, 0.42],
@@ -494,8 +499,15 @@ export class Props {
     return { key, sort: this.sort(key), m, x, y, z, s, sy: s, tint, r: Math.pow(((c >> 16) & 255) / 255, 2.2), g: Math.pow(((c >> 8) & 255) / 255, 2.2), b: Math.pow((c & 255) / 255, 2.2), glow, far: this.far.thing(key, m) };
   }
 
+  private early = true;
+  /** The first picture is there: now for the rest. */
+  later(): void {
+    this.early = false;
+    this.dirty = true;
+  }
+
   private ensure(s: Sort): void {
-    if (s.state !== "open") return;
+    if (s.state !== "open" || (this.early && LATE.test(s.key))) return;
     // everything in the same file comes along, so that it's fetched once
     const glb = s.entry.glb;
     const all = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb).map((n) => this.sort(n));
@@ -782,6 +794,7 @@ export class Props {
       this.lampGlow[0] = lamp;
       this.lamps = true;
     }
+    StreetMirror.lit = lamp > 0;
     const mx = x - this.lx, mz = z - this.lz, moved = Math.sqrt(mx * mx + mz * mz);
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
@@ -1088,7 +1101,7 @@ export class Props {
     if (f.glows) { this.lit.push(f); this.glow(f); }
     const { maps, shade } = f, one = k.lods.length === 1, tree = !shade && TREES.test(k.key), seen = f.seen || n;
     f.picture = shade ? 0 : f.seen;
-    f.mirror = tree && l !== FRINGE ? seen : 0;
+    f.mirror = tree && l !== FRINGE ? seen : LAMPS.test(k.key) && !shade ? n : 0;
     // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
     maps[0] = (shade ? l === 0 && f.fine > 0 : l === 0 ? k.fine === 0 : f.fine > 0) ? f.fine || n : 0;
     maps[1] = (shade ? l === 0 : l > 0 || one) ? n : 0;

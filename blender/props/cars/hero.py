@@ -150,7 +150,7 @@ class Wheels:
 
 
 class Lamps:
-    """the round lamps: a cover, a thin ring of light, a dark dish with a big lens, three small ones and ribs"""
+    """the round lamps: a cover, a frosted ring of light, a bowl of satin metal in steps, a big lens and three small ones"""
     def eyes(self):
         from sport_body import LAMP, LOOK
         raw = self.raw["lamp_f", "cover"]
@@ -204,19 +204,18 @@ class Lamps:
             self.sw(tag, sw, *weld(*soft(V, F, deg)), mat=mat, mirror=True, col=col)
         low = lambda a: (a > 238) & (a < 302)
         band([(1.24, -.012), (1.13, -.012), (1.03, -.010), (.985, -.0035)], "headbox", "black")  # a collar under the paint: nothing to see through the gap
-        band([(.985, -.0035), (.930, -.0045), (.925, -.0100)], "bezel", "gloss")
-        rod = [(.918, -.0100), (.912, -.0068), (.897, -.0056), (.882, -.0068), (.876, -.0100)]
-        band(rod, "drl", "bulb", (.46, .47, .49), self.lamp["head"], lambda a: ~low(a))
-        band(rod, "blinkring", "bulb", (.50, .40, .30), self.lamp["blink"], low)
-        band([(.876, -.0100), (.862, -.0100), (.856, -.0072), (.845, -.0072), (.838, -.0120)], "bezel", "gunmetal", (.55, .55, .56))
-        band([(.838, -.0120), (.795, -.030), (.770, -.044), (.735, -.052)], "dish", "gunmetal", (.17, .17, .175))
-        # the floor, a plane
-        z0 = float((H.mean() * .3) + flat_ * .4 - .050)
-        O = c + LOOK * z0
+        band([(.985, -.0035), (.945, -.0045), (.940, -.0100)], "bezel", "gloss")
+        rod = [(.935, -.0110), (.928, -.0060), (.910, -.0040), (.885, -.0040), (.868, -.0060), (.861, -.0110)]  # frosted, as wide as a finger: seen by day too
+        band(rod, "drl", "bulb", (.70, .72, .75), self.lamp["head"], lambda a: ~low(a))
+        band(rod, "blinkring", "bulb", (.66, .56, .44), self.lamp["blink"], low)
+        band([(.861, -.0110), (.848, -.0110), (.842, -.0080), (.828, -.0080), (.822, -.0110)], "bezel", "chrome", (.85, .85, .86))
+        # the bowl: satin metal in steps, darker the deeper; what it shows is the street, upside down like every hollow mirror
+        prof = [(.822, -.0110), (.800, -.0180), (.790, -.0180), (.752, -.0290), (.742, -.0290), (.690, -.0385), (.680, -.0385), (.605, -.0470), (.595, -.0470), (.480, -.0540), (.470, -.0540), (.0, -.0570)]
+        for i, (p, q) in enumerate(zip(prof[:-1], prof[1:])):
+            dark = .92 - .60 * (i / (len(prof) - 2)) ** .8
+            band([p, q] if q[0] else [p, (.2, -.0560), (.02, -.0570)], "dish", "bucket", (dark * (.55 if p[1] == q[1] else 1),) * 3, deg=60)
+        O = c + LOOK * (flat_ * .4 - .058)  # the bottom of the bowl
         at = lambda u, v, w: O + np.multiply.outer(np.asarray(u, float), e1) + np.multiply.outer(np.asarray(v, float), e2) + np.multiply.outer(np.asarray(w, float), LOOK)
-        P = np.vstack([at(0, 0, .0), at(R * .78 * np.cos(t), R * .78 * np.sin(t), .0 * t)])
-        F = np.stack([np.zeros(n, int), 1 + np.arange(n), 1 + (np.arange(n) + 1) % n], 1)
-        self.solid("dish", "gunmetal", P, F, LOOK, (.13, .13, .135))
 
         def block(u, v, a, b, w0, w1, r, sw, col, tag="projector", bevel=.0015):
             """a rounded box that stands on the floor"""
@@ -229,32 +228,43 @@ class Lamps:
             i, j = np.arange(k), (np.arange(k) + 1) % k
             F = np.vstack([np.stack([i + s * k, j + s * k, j + (s + 1) * k], 1) for s in (0, 1)] + [np.stack([i + s * k, j + (s + 1) * k, i + (s + 1) * k], 1) for s in (0, 1)] + [np.stack([i + 2 * k, j + 2 * k, np.full(k, 3 * k)], 1)])
             self.solid(tag, sw, V, F, None, col, V.mean(0) - LOOK * .02)
-            return o
 
-        def lens(u, v, a, b, w, dome, col, p=2.6, m=(26, 7)):
-            """bulging glass, nearly square, dark until it is lit"""
-            th = np.linspace(0, TAU, m[0] + 1)[:-1]
-            s = (np.abs(np.cos(th)) ** p + np.abs(np.sin(th)) ** p) ** (-1 / p)
-            ks = np.sin(np.linspace(0, 1, m[1]) * np.pi / 2)
-            V = [at(u, v, w + dome)[None]] + [at(u + a * k * s * np.cos(th), v + b * k * s * np.sin(th), np.full(m[0], w + dome * np.sqrt(max(1 - k * k, 0)))) for k in ks[1:]]
-            V = np.vstack(V)
-            i, j = np.arange(m[0]), (np.arange(m[0]) + 1) % m[0]
-            F = [np.stack([0 * i, 1 + i, 1 + j], 1)]
-            for q in range(m[1] - 2):
-                x, y = 1 + q * m[0], 1 + (q + 1) * m[0]
-                F += [np.stack([x + i, y + i, y + j], 1), np.stack([x + i, y + j, x + j], 1)]
-            self.solid("projector", "bulb", V, np.vstack(F), LOOK, col, mat=self.lamp["head"], deg=80)
-        # one big lens above the middle in a frame of its own
-        block(0, .020, .0480, .0330, 0, .022, .012, "black", (1.4, 1.4, 1.4))
-        block(0, .020, .0400, .0265, .020, .0245, .010, "chrome", (.42, .42, .44))
-        lens(0, .020, .0345, .0215, .0235, .013, (.075, .080, .095))
-        for u in (-.0300, 0, .0300):  # three small ones under it
-            block(u, -.0290, .0135, .0110, 0, .018, .004, "black", (1.4, 1.4, 1.4))
-            block(u, -.0290, .0112, .0088, .0165, .0195, .003, "chrome", (.36, .36, .38))
-            lens(u, -.0290, .0092, .0070, .0188, .0045, (.075, .080, .095), m=(16, 5))
-        for v in np.arange(-.0480, -.0800, -.0058):  # ribs down to the rim
-            a = .070 * np.sqrt(max(1 - (v / .090) ** 2, .02))
-            block(0, v, a, .0012, 0, .012 + .0002, .0008, "gunmetal", (.30, .30, .31), "dish", .0004)
+        def drum(u, v, prof, sw, col, m=32, mat=PARTS, look=True, through=False, deg=40):
+            """turned about the lamp's own direction; through: glass, one sees the street in it upside down"""
+            th = np.linspace(0, TAU, m + 1)[:-1]
+            V = np.vstack([at(u + r * np.cos(th), v + r * np.sin(th), np.full(m, w)) for r, w in prof])
+            i, j = (g.ravel() for g in np.meshgrid(np.arange(len(prof) - 1), np.arange(m), indexing="ij"))
+            A, B, C, D = i * m + j, i * m + (j + 1) % m, (i + 1) * m + j, (i + 1) * m + (j + 1) % m
+            F = np.concatenate([np.stack([A, B, D], 1), np.stack([A, D, C], 1)])
+            X = V[F]
+            g = np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])
+            F, g, X = F[np.linalg.norm(g, axis=1) > 1e-12], g[np.linalg.norm(g, axis=1) > 1e-12], X[np.linalg.norm(g, axis=1) > 1e-12]
+            w = (g @ LOOK if look else (g * (X.mean(1) - at(u, v, .02))).sum(1)) < 0
+            F = F.copy()
+            F[w] = F[w][:, ::-1]
+            P, Q, N = weld(*soft(V, F, deg))
+            if through:
+                N = 2 * (N @ LOOK)[:, None] * LOOK - N
+            self.sw("projector", sw, P, Q, N, mat=mat, mirror=True, col=col)
+
+        def projector(u, v, r, w, m, rim):
+            """a barrel, a ring of chrome, a short dark funnel and a ball of clear glass, which is dark in the middle until it is lit"""
+            a, b = min(.0028, .22 * r), min(.0060, .42 * r)  # how deep the funnel and the ball sit
+            drum(u, v, [(r + rim, .0), (r + rim, w - .0015)], "gloss", (2.2, 2.2, 2.3), m, look=False)
+            drum(u, v, [(r + rim, w - .0015), (r + rim * .75, w), (r + rim * .35, w), (r + rim * .08, w - a)], "chrome", (.88, .88, .90), m)
+            drum(u, v, [(r + rim * .08, w - a), (r * .97, w - b)], "black", (1, 1, 1), m)
+            dome = lambda k: w - b + r * .42 * np.sqrt(np.maximum(1 - k * k, 0))
+            ks = np.linspace(.98, .46, 7)
+            drum(u, v, [(r * k, dome(k)) for k in ks], "mirror", (.60, .63, .68), m, through=True, deg=80)
+            ks = np.linspace(.46, .0, 5)
+            drum(u, v, [(r * k, dome(k)) for k in ks], "bulb", (.11, .12, .14), m, mat=self.lamp["head"], deg=80)
+        # one big lens above the middle, held by two wings that reach into the bowl, and a bar with three small ones under it
+        for q in (-1, 1):
+            block(q * .046, .014, .022, .0032, .006, .030, .0028, "gunmetal", (1.1, 1.1, 1.12), bevel=.0010)
+        projector(0, .014, .0290, .0410, 32, .0085)
+        block(0, -.0400, .0410, .0105, .004, .0330, .0095, "gunmetal", (.62, .62, .64), bevel=.0020)
+        for u in (-.0245, 0, .0245):
+            projector(u, -.0400, .0068, .0362, 18, .0022)
 
     def solid(self, tag, sw, V, F, look=None, col=None, inside=None, mat=PARTS, deg=35):
         """triangles that all have to look along `look`, or away from a point inside"""
