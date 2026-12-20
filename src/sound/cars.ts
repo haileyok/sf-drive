@@ -5,7 +5,7 @@ import type { Lights } from "./town";
 import { at, type Path } from "../world/traffic/network";
 
 /** what is asked of a car of the traffic (sim.ts) */
-export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number; /** its way, how far along, and what comes after */ path?: Path; s?: number; next?: Path | null }
+export interface Moving { id: number; body: number; x: number; z: number; hx: number; hz: number; v: number; a: number; length: number; /** its way, how far along, and what comes after */ path?: Path; s?: number; next?: Path | null; /** a bus at its stop: seconds it still stands there */ wait?: number }
 /** somebody's coupe */
 export interface Own { x: number; z: number; heading: number; length: number; v: number }
 export interface Streets { sim: { readonly cars: readonly Moving[]; readonly walkers: readonly { x: number; z: number; vx: number; vz: number }[]; readonly player?: Own | null } | null; readonly bodies: readonly { group: string; length: number }[] }
@@ -159,7 +159,7 @@ export class Cars {
       if (!c) continue;
       v.tick(dt, ear, wet, this.surface, this.chance, duck);
       // somebody stands in front of it and doesn't move on: after a while a tap on the horn, rarely
-      if (c.v < 0.4 && v.far < 12 && !held) for (const w of s.sim!.walkers) {
+      if (c.v < 0.4 && v.far < 12 && !held && !c.wait) for (const w of s.sim!.walkers) {
         const dx = w.x - c.x, dz = w.z - c.z, on = dx * c.hx + dz * c.hz - c.length / 2;
         if (on < -0.3 || on > 4.5 || Math.abs(dx * c.hz - dz * c.hx) > 1.2) continue;
         if (Math.hypot(w.x - this.spot.x, w.z - this.spot.z) > 0.6) { this.spot.x = w.x; this.spot.z = w.z; continue; }
@@ -175,7 +175,7 @@ export class Cars {
   /** The coupe stands in a lane and a car can't get by: after some seconds its driver hoots, then less and less often. Asked a few times a second. */
   private wait(p: Own, walkers: readonly { x: number; z: number }[]): void {
     if (Math.hypot(p.x - this.place.x, p.z - this.place.z) > 2.5) { this.place.x = p.x; this.place.z = p.z; this.held = this.times = 0; }
-    const v = p.v < 0.4 ? this.voices.find((v) => v.car && v.car.v < 0.4 && v.far < 40 && this.behind(v.car, p)) : undefined;
+    const v = p.v < 0.4 ? this.voices.find((v) => v.car && v.car.v < 0.4 && !v.car.wait && v.far < 40 && this.behind(v.car, p)) : undefined;
     if (!v || !this.free(p, v.car!, walkers)) { this.held = 0; return; }
     this.held += LOOKS;
     if (this.held < 6 || this.clock - this.hooted < 14 * 2 ** Math.min(3, this.times) || this.chance() > LOOKS * 0.4) return;
