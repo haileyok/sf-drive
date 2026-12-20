@@ -77,7 +77,10 @@ export class HazePlugin extends MaterialPluginBase {
           CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
             float hz_vis = skyVisibility(vPositionW, normalW);
             #ifdef REFLECTION
-            finalIrradiance *= hz_vis; finalRadianceScaled *= mix(hz_vis, 1.0, 0.35);
+            finalIrradiance *= skyFactor(vPositionW, normalW, reflectionOut.environmentIrradiance); finalRadianceScaled *= mix(hz_vis, 1.0, 0.35);
+            // polished things mirror the picture of the sky, rough ones the light that really comes from there
+            vec4 hz_soft = fieldMirror(vPositionW, normalW, reflect(-viewDirectionW, normalW));
+            finalRadianceScaled = mix(finalRadianceScaled, hz_soft.rgb * colorSpecularEnvironmentReflectance * vLightingIntensity.z, hz_soft.a * smoothstep(0.2, 0.55, roughness));
             #ifdef CLEARCOAT
             clearcoatOut.finalClearCoatRadianceScaled *= mix(hz_vis, 1.0, 0.35);
             #endif
