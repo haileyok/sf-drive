@@ -131,21 +131,26 @@ class Person:
                 R = Rh
                 for b in range(1, 4): bend = curl * ((10, 14, 12)[b - 1] if q == 1 else (16 + 3 * q, 24 + 2 * q, 14)[b - 1]); R = turn(ac if q > 1 else norm(ac * .6 + ax * .5 * d * 0), bend * 1.0) @ R; T[f"finger{q}-{b}.{S}"] = R
             s.close = ac; l = J["foot" + S] - J["thigh" + S]; goal = np.array([d * stance - J["thigh" + S][0], 0, l[2]]); goal[1] = -np.sqrt(l @ l - goal @ goal); T["thigh" + S] = T["shin" + S] = between(l, goal); out = J["toe" + S] - J["foot" + S]; yaw = np.degrees(np.arctan2(out[0] * d, out[2])); T["foot" + S] = T["toe" + S] = turn([0, 1, 0], d * (7 - yaw))
-        G = {}; par = dict(PARENT)
+        par = dict(PARENT)
         for S in "LR":
             for q in range(1, 6):
                 for b in range(1, 4): par[f"finger{q}-{b}.{S}"] = "hand" + S if b == 1 else f"finger{q}-{b - 1}.{S}"
-        names = BONES + FING; M = np.zeros((len(names), 3, 4)); done = {}
-        def at(n):
-            if n in done: return done[n]
-            if n not in par: R = T.get(n, np.eye(3)); done[n] = (R, J[n]); return done[n]
-            Rp, op = at(par[n]); R = T.get(n, Rp if n[:3] != "cla" else np.eye(3)); done[n] = (R, op + Rp @ (J[n] - J[par[n]])); return done[n]
-        for i, n in enumerate(names): R, o = at(n); M[i, :, :3] = R; M[i, :, 3] = o - R @ J[n]
-        # half of the turn of the forearm sits in the forearm itself
-        s.v = np.einsum("nb,bij,nj->ni", s.W, M[:, :, :3], p) + s.W @ M[:, :, 3]; s.J = {n: at(n)[1] for n in names}; s.J["_top"] = done["head"][0] @ (J["_top"] - J["head"]) + done["head"][1]
+        names = BONES + FING
+        def posed(T):
+            """corners and joints under the turns T"""
+            done = {}; M = np.zeros((len(names), 3, 4))
+            def at(n):
+                if n in done: return done[n]
+                if n not in par: done[n] = (T.get(n, np.eye(3)), J[n]); return done[n]
+                Rp, op = at(par[n]); done[n] = (T.get(n, Rp if n[:4] != "clav" else np.eye(3)), op + Rp @ (J[n] - J[par[n]])); return done[n]
+            for i, n in enumerate(names): R, o = at(n); M[i, :, :3] = R; M[i, :, 3] = o - R @ J[n]
+            return np.einsum("nb,bij,nj->ni", s.W, M[:, :, :3], p) + s.W @ M[:, :, 3], done
+        s.v, done = posed(T); s.J = {n: done[n][1] for n in names}; s.J["_top"] = done["head"][0] @ (J["_top"] - J["head"]) + done["head"][1]
+        # the pose in which clothes are made: the legs as they rest, the arms still away from the body
+        s.v0, d0 = posed({k: R for k, R in T.items() if k[:-1] in ("thigh", "shin", "foot", "toe")}); s.J0 = {n: d0[n][1] for n in names} | {"_top": s.J0["_top"]}
         for S in "LR":
             for q in range(1, 6): Rl, ol = done[f"finger{q}-3.{S}"]; s.J[f"finger{q}-4.{S}"] = ol + Rl @ (J[f"finger{q}-4.{S}"] - J[f"finger{q}-3.{S}"])
-        low = s.v[body, 1].min(); s.v[:, 1] -= low; k = TALL / s.v[body, 1].max(); s.v *= k; s.scale *= k; s.J = {n: (q - [0, low, 0]) * k for n, q in s.J.items()}; s.J["bag"], s.J["tail"], s.J["spare"] = s.J["chest"] + [0, .06, -.12], s.J["head"] + [0, .06, -.10], s.J["hips"] + [0, -.02, 0]
+        low = s.v[body, 1].min(); s.v[:, 1] -= low; s.v0[:, 1] -= low; s.J0 = {n: q - [0, low, 0] for n, q in s.J0.items()}; k = TALL / s.v[body, 1].max(); s.v *= k; s.v0 = s.v0 * k; s.J0 = {n: q * k for n, q in s.J0.items()}; s.scale *= k; s.J = {n: (q - [0, low, 0]) * k for n, q in s.J.items()}; s.J["bag"], s.J["tail"], s.J["spare"] = s.J["chest"] + [0, .06, -.12], s.J["head"] + [0, .06, -.10], s.J["hips"] + [0, -.02, 0]
         W = s.W[:, :24].copy()
         for i, n in enumerate(FING): W[:, BI["hand" + n[-1]]] += s.W[:, 24 + i]
         s.W24 = W

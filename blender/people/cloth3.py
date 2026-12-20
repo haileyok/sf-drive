@@ -1,0 +1,75 @@
+"""The solver of the girl's clothes (blender/player/cloth.py) for a garment that begins as a form instead of flat pieces: rest lengths are those of the form."""
+import os, sys
+import numpy as np
+from scipy.spatial import cKDTree
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../player"))
+from cloth import run as solve_run       # noqa
+from mh import norm, normals
+
+
+class Sheet:
+    """x: where it hangs, r: the form (rest), f: triangles; swap: the solver has z up"""
+    def __init__(g, r, f, h, stiff=None, longer=None):
+        """longer: per edge factor of the rest length f(a, b) -> (n,)"""
+        g.r, g.f, g.h = r.astype(float), f, h; g.x = g.r.copy(); g.v = np.zeros_like(g.x); n = len(r); g.one = np.arange(n); g.used = np.zeros(n, bool); g.used[f.ravel()] = True; g.sew = np.zeros((0, 2), int); g.stiff = np.ones(n) if stiff is None else stiff; g.longer = longer; g.springs()
+
+    def springs(g):
+        f, r = g.f, g.r; e = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); opp = np.r_[f[:, 2], f[:, 0], f[:, 1]]; key = np.sort(e, 1); o = np.lexsort((key[:, 1], key[:, 0])); key, opp = key[o], opp[o]; new = np.r_[True, (key[1:] != key[:-1]).any(1)]; i = np.flatnonzero(new); g.e = key[i]; a, b = r[g.e[:, 0]], r[g.e[:, 1]]; g.el = np.linalg.norm(b - a, axis=1)
+        if g.longer is not None: g.el = g.el * g.longer(a, b)
+        two = np.flatnonzero(~new); k = key[two]; c0, c1 = opp[two - 1], opp[two]; p0, p1, q0, q1 = r[k[:, 0]], r[k[:, 1]], r[c0], r[c1]
+        def cot(p, q, s): u, v = q - p, s - p; return (u * v).sum(-1) / np.maximum(np.linalg.norm(np.cross(u, v), axis=-1), 1e-10)
+        A0, A1 = (.5 * np.linalg.norm(np.cross(p1 - p0, q - p0), axis=1) for q in (q0, q1)); k01, k02, k03, k04 = cot(p0, p1, q0), cot(p0, p1, q1), cot(p1, p0, q0), cot(p1, p0, q1); K = np.stack([k03 + k04, k01 + k02, -k01 - k03, -k02 - k04], 1); s = np.sqrt(3 / np.maximum(A0 + A1, 1e-9))
+        g.b = np.stack([k[:, 0], k[:, 1], c0, c1], 1); g.bk = K * s[:, None]; g.bs = np.minimum(g.stiff[k[:, 0]], g.stiff[k[:, 1]]); ok = (np.abs(K) < 12).all(1); g.b, g.bk, g.bs = g.b[ok], g.bk[ok], g.bs[ok]; rg = np.random.default_rng(3); o = rg.permutation(len(g.e)); g.e, g.el = g.e[o], g.el[o]; o = rg.permutation(len(g.b)); g.b, g.bk, g.bs = g.b[o], g.bk[o], g.bs[o]; g.e = g.e.astype(np.int64); g.b = g.b.astype(np.int64)
+
+    def finer(g, A):
+        """every triangle becomes four; A goes along"""
+        f = g.f; n = len(g.r); e = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1); u, inv = np.unique(e, axis=0, return_inverse=True); inv = inv.ravel(); m = len(f); a, b, c = n + inv[:m], n + inv[m:2 * m], n + inv[2 * m:]; mid = lambda q: np.concatenate([q, (q[u[:, 0]] + q[u[:, 1]]) / 2]); g.r, g.x, g.v, g.stiff = mid(g.r), mid(g.x), mid(g.v), mid(g.stiff); g.f = np.vstack([np.stack([f[:, 0], a, c], 1), np.stack([a, f[:, 1], b], 1), np.stack([c, b, f[:, 2]], 1), np.stack([a, b, c], 1)]); g.h /= 2; n = len(g.r); g.one = np.arange(n); g.used = np.ones(n, bool); g.springs(); g.mem = None; return mid(A)
+
+    def normals(g): return normals(g.x, g.f)
+
+
+ZUP = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0.]])        # page axes -> the solver's (z up): (x, y, z) -> (x, -z, y)
+
+
+class Dressed:
+    """the body and the pieces worn below, each with its own nearest places; beyond the rim of a piece it does not count"""
+    def __init__(s, lay): s.lay = [(p, n, cKDTree(p)) for p, n in lay]
+
+    def near(s, x):
+        p, n, t = s.lay[0]; d, i = t.query(x, workers=8); q, m, D = p[i], n[i], d; gap = ((x - q) * m).sum(1)
+        for p, n, t in s.lay[1:]:
+            d, i = t.query(x, workers=8); g = ((x - p[i]) * n[i]).sum(1); beside = np.sqrt(np.maximum(d * d - g * g, 0)); ok = (beside < .007) & (d < .03) & (g < gap) & (g > -.012); q, m, D, gap = np.where(ok[:, None], p[i], q), np.where(ok[:, None], n[i], m), np.where(ok, d, D), np.where(ok, g, gap)
+        return q, m, D
+
+
+def run(g, body, steps, bend, pin=None, **k):
+    """body: list of (points, normals), or f(step) -> such a list, in the page's axes"""
+    to = lambda q: q @ ZUP.T; wrap = lambda b: Dressed([(to(p), to(n)) for p, n in b]); B = (lambda s: wrap(body(s))) if callable(body) else wrap(body); g.x, g.v = to(g.x), to(g.v); solve_run(g, B, steps, bend, pin=pin, calm=True, **(dict(rounds=3) | k)); g.x, g.v = g.x @ ZUP, g.v @ ZUP
+
+
+class Moving:
+    """the body between the pose of its mesh (0) and the resting pose of the crowd (1), with some bending on the way"""
+    def __init__(s, w, hide=None):
+        from mh import FING, BONES
+        s.w = w; P = w.P; s.keep = np.ones(len(w.p), bool) if hide is None else ~hide; s.p0, s.n0 = w.p[s.keep], w.n[s.keep]; s.p1 = w.pr[s.keep]; from mh import normals as N; f = w.f; nr = N(P.v, f); src = w.src[s.keep]; s.n1 = norm(nr[src].sum(1)); s.W = w.W[s.keep]; s.J0, s.J1 = P.J0, P.J
+        # turns of the bones that carry one pose into the other, for the way between
+        s.M = []
+        for i, b in enumerate(BONES):
+            m = P.W24[:, i] > .85
+            if m.sum() < 12: s.M.append((np.eye(3), np.zeros(3))); continue
+            a, c = P.v0[m], P.v[m]; ma, mc = a.mean(0), c.mean(0); U, _, Vt = np.linalg.svd((a - ma).T @ (c - mc)); D = np.diag([1, 1, np.sign(np.linalg.det(Vt.T @ U.T))]); R = Vt.T @ D @ U.T; s.M.append((R, mc - R @ ma))
+        s.names = BONES
+
+    def at(s, t, more=()):
+        """t: 0 .. 1; in between on circles, not on straight lines"""
+        if t <= 0: p, n = s.p0, s.n0
+        elif t >= 1: p, n = s.p1, s.n1
+        else:
+            from mh import turn, PARENT; G = {}
+            for i, b in enumerate(s.names):
+                R1, _ = s.M[i]; a = np.arccos(np.clip((np.trace(R1) - 1) / 2, -1, 1)); ax = np.array([R1[2, 1] - R1[1, 2], R1[0, 2] - R1[2, 0], R1[1, 0] - R1[0, 1]]); R = np.eye(3) if a < 1e-4 else turn(ax, np.degrees(a) * t); j = s.J0[b]
+                if b not in PARENT: o = j * (1 - t) + s.J1[b] * t
+                else: Rp, op = G[PARENT[b]]; o = op + Rp @ (j - s.J0[PARENT[b]])
+                G[b] = (R, o)
+            M = np.stack([np.c_[G[b][0], G[b][1] - G[b][0] @ s.J0[b]] for b in s.names]); T = np.tensordot(s.W, M, 1); p = np.einsum("nij,nj->ni", T[:, :, :3], s.p0) + T[:, :, 3]; n = norm(np.einsum("nij,nj->ni", T[:, :, :3], s.n0))
+        return [(p, n)] + list(more)
