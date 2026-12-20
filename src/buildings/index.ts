@@ -75,9 +75,8 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
       out.push(numbers("blocks", BLOCK, blocks(all)));
     }
   }
-  if (!ask.at) return out;
-  for (const m of out) { const p = m.attributes.position?.data; if (p) for (let i = 0; i < p.length; i += 3) { p[i] += ask.at[0]; p[i + 2] += ask.at[1]; } }
-  return out.map((m) => (m.attributes.position ? packHouses(m, lod > 0) : m));
+  const at = ask.at;
+  return at ? out.map((m) => (m.attributes.position ? packHouses(m, lod > 0, at[0], at[1]) : m)) : out;
 }
 
 /** Vertices of a single house next to the camera, at the most. */
@@ -118,9 +117,15 @@ function blocks(T: number[]): number[] {
 }
 
 function boxOf(...lists: [Float32Array, number, number][]): number[] {
-  const o = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (const [p, a, b] of lists) for (let i = a * 3; i < b * 3; i += 3) for (let k = 0; k < 3; k++) { if (p[i + k] < o[k]) o[k] = p[i + k]; if (p[i + k] > o[k + 3]) o[k + 3] = p[i + k]; }
-  return o;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const [p, a, b] of lists)
+    for (let i = a * 3, e = b * 3; i < e; i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (z < z0) z0 = z; if (z > z1) z1 = z;
+    }
+  return [x0, y0, z0, x1, y1, z1];
 }
 
 /** Box around the walls towards the street; empty for buildings without any. */

@@ -246,12 +246,12 @@ export class Sink {
   }
 
   private put(B: Buf, x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, ao: number) {
-    const i = B.n++, i3 = i * 3, i4 = i * 4, i2 = i * 2;
-    B.pos[i3] = x; B.pos[i3 + 1] = y; B.pos[i3 + 2] = z;
-    B.nor[i4] = nx * 127; B.nor[i4 + 1] = ny * 127; B.nor[i4 + 2] = nz * 127;
-    B.uv[i2] = u; B.uv[i2 + 1] = v;
-    B.tint[i4] = this.r; B.tint[i4 + 1] = this.g; B.tint[i4 + 2] = this.b; B.tint[i4 + 3] = byte(ao * 255);
-    B.dat[i4] = this.layer; B.dat[i4 + 1] = this.seed; B.dat[i4 + 2] = byte((y - this.ground) * 10); B.dat[i4 + 3] = byte(this.wear * 255);
+    const i = B.n++, i3 = i * 3, i4 = i * 4, i2 = i * 2, { pos, nor, uv, tint, dat } = B;
+    pos[i3] = x; pos[i3 + 1] = y; pos[i3 + 2] = z;
+    nor[i4] = nx * 127; nor[i4 + 1] = ny * 127; nor[i4 + 2] = nz * 127;
+    uv[i2] = u; uv[i2 + 1] = v;
+    tint[i4] = this.r; tint[i4 + 1] = this.g; tint[i4 + 2] = this.b; tint[i4 + 3] = byte(ao * 255);
+    dat[i4] = this.layer; dat[i4 + 1] = this.seed; dat[i4 + 2] = byte((y - this.ground) * 10); dat[i4 + 3] = byte(this.wear * 255);
   }
 
   /** Four corners given clockwise as seen from outside (lower left first), written counter-clockwise: Babylon's front face here. */
