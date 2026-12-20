@@ -225,7 +225,7 @@ class Car(Model):
         s, k = self.s, self.look
         R, w, r0 = s["wheel_r"], s["wheel_w"], s.get("rim_r", .2)
         zc = R - .012
-        seg = 48
+        seg = s.get("round", 48)
         tv, tf, tn, ang, prof, m = parts.tyre(R, r0, w, seg)
         # uv: the outline between bead and shoulder is wall, the rest tread
         rad, x = prof[:, 0], prof[:, 1]
@@ -242,19 +242,19 @@ class Car(Model):
         u = a * 2
         uw = np.clip(u - np.floor(np.repeat(ac.reshape(-1, 3)[:, 0], 3) * 2), 0, 1)
         uw = np.where(side > 0, 1 - uw, uw)
-        q1 = tex.uv("wall", uw, (r - r0) / (R - r0))
+        q1 = tex.uv(s.get("wall", "wall"), uw, (r - r0) / (R - r0))
         ut = np.clip(a * 8 - np.floor(np.repeat(ac.reshape(-1, 3)[:, 0], 3) * 8), 0, 1)
         q2 = tex.uv("tread", ut, P[:, 0] / w * .96 + .5)
         q = np.where(wall[:, None], q1, q2)
         TV, TF, TN, TQ = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
         TN /= np.linalg.norm(TN, axis=1, keepdims=True)
-        rv, rf, rn = parts.rim(k.get("rim", "split5"), r0, w - .01, tris=k.get("rim_tris", 2400))
+        rv, rf, rn = self.rim(r0, w)
         rimsw = k.get("rim_finish", "silverpaint")
         # barrel, seen between the spokes
         xo = w / 2 - .012
-        bv, bf = lathe([(r0 + .002, xo - .002), (r0 - .004, xo), (r0 - .010, xo - .004), (r0 - .014, xo - .03), (r0 - .026, xo - .06), (r0 - .028, -xo + .02), (r0 - .006, -xo)], 28)
+        bv, bf = lathe([(r0 + .002, xo - .002), (r0 - .004, xo), (r0 - .010, xo - .004), (r0 - .014, xo - .03), (r0 - .026, xo - .06), (r0 - .028, -xo + .02), (r0 - .006, -xo)], 28 if seg == 48 else seg)
         o = w / 2 - .009
-        lv_, lf_ = lathe([(r0 - .016, o - .040), (r0 - .0135, o - .016), (r0 - .012, o - .004), (r0 - .009, o), (r0 - .003, o - .001), (r0 + .001, o - .006)], 40)
+        lv_, lf_ = lathe([(r0 - .016, o - .040), (r0 - .0135, o - .016), (r0 - .012, o - .004), (r0 - .009, o), (r0 - .003, o - .001), (r0 + .001, o - .006)], 40 if seg == 48 else seg)
         rd = s.get("disc", .135)
         dv, df = lathe([(.0, .030), (.074, .030), (.078, .016), (.080, .004), (rd - .001, .004), (rd, -.016), (.080, -.016)], 28 if rd < .15 else 40)
         cv, cf, cn = self.caliper() if hasattr(self, "caliper") else iso(lambda P: smax(rbox(P, (0, -.128, .0), (.036, .035, .060), .012), .085 - np.hypot(P[..., 1], P[..., 2]), .01), (-.04, -.17, -.07), (.04, -.08, .07), .008, .001)
@@ -293,8 +293,7 @@ class Car(Model):
                     return rot(rot(n, "y", cam * sd_), "z", steer)
                 C = np.array([sd_ * X, y, 0 if self.drive else zc])
                 self.add("tyre", PARTS, put(TV, sq=not self.drive) + C, TF, nor(TN), TQ)
-                depth = np.clip((rv[:, 0] - (w / 2 - .075)) / .055, 0, 1)[:, None]
-                self.sw("rim", rimsw, put(rv) + C, rf, nor(rn), col=(.35 + .65 * depth) * np.ones(3))
+                self.sw("rim", rimsw, put(rv) + C, rf, nor(rn), col=self.rim_col(rv, rn, w))
                 V, F, N = weld(*soft(bv, bf))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]) * (V[F].mean(1) * [0, 1, 1])).sum() > 0:
                     F, N = F[:, ::-1], -N
@@ -305,13 +304,19 @@ class Car(Model):
                 V, F, N = weld(*soft(bv, bf))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]) * (V[F].mean(1) * [0, 1, 1])).sum() > 0:
                     F, N = F[:, ::-1], -N
-                self.sw("barrel", "steel" if rimsw != "blackrim" else "black", put(V) + C, F, nor(N), col=(.25 + .5 * np.clip((V[:, :1] + .06) / .14, 0, 1)) * np.ones(3))
+                self.sw("barrel", "steel" if rimsw != "blackrim" else "black", put(V) + C, F, nor(N), col=self.barrel_col(V))
                 V, F, N = weld(*soft(dv, df))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0] * np.sign(N[F].mean(1)[:, 0])).sum() < 0:
                     F, N = F[:, ::-1], N
-                self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
+                if hasattr(self, "disc"):
+                    self.disc(lambda v: put(v, False) + C, lambda n: nor(n, False), w)
+                else:
+                    self.sw("disc", "steel", put(V, False) + C, F, nor(N, False), col=np.where(np.hypot(V[:, 1], V[:, 2])[:, None] < .079, [.42, .30, .24], [.8, .78, .76]))
                 if not self.drive:
                     self.sw("caliper", s.get("caliper", ("iron",))[0], put(cv, False) + C, cf, nor(cn, False), col=s.get("caliper", (0, None))[1])
+                if hasattr(self, "boss"):
+                    self.boss(lambda v: put(v) + C, nor)
+                    continue
                 V, F, N = weld(*soft(move(cap[0], (xc + .003, 0, 0)), cap[1]))
                 if (np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])[:, 0]).sum() < 0:
                     F, N = F[:, ::-1], -N
@@ -330,6 +335,18 @@ class Car(Model):
                 m = np.array([1 if x > 0 else -1, 1, 1])
                 sw, col = s.get("caliper", ("iron", None))
                 self.sw("caliper", sw, cv * m + [x, y, z], cf if x > 0 else cf[:, ::-1], cn * m, col=col)
+                if hasattr(self, "hang"):
+                    self.hang(m, np.array([x, y, z]))
+
+    def rim(self, r0, w):
+        return parts.rim(self.look.get("rim", "split5"), r0, w - .01, tris=self.look.get("rim_tris", 2400))
+
+    def barrel_col(self, v):
+        return (.25 + .5 * np.clip((v[:, :1] + .06) / .14, 0, 1)) * np.ones(3)
+
+    def rim_col(self, v, n, w):
+        """darker towards the hub"""
+        return (.35 + .65 * np.clip((v[:, :1] - (w / 2 - .075)) / .055, 0, 1)) * np.ones(3)
 
     # ---- lamps ----------------------------------------------------------------------------------------------------
     def layer(self, raw, view, poly, off, d, tag, sw=None, area=None, size=.1, mat=PARTS, err=.0006, r=.001, depth=.006, col=None, fine=0):
@@ -602,45 +619,7 @@ class Car(Model):
                 self.add("handle", PAINT, V * m, F[:, ::-1], N * m, np.zeros((len(V), 2)) + [.3, .8])
             else:
                 self.sw("handle", s["handle"], V, F, N, mirror=True)
-        # door mirrors
-        m = s["mirror"]
-        c = np.array(m["at"], float)
-        hx, hy, hz = m["size"]
-
-        def shell(P):
-            Q = P - c
-            X, Y, Z = Q[..., 0], Q[..., 1], Q[..., 2]
-            Y = Y + .16 * X + .9 * (X / hx) ** 2 * .012
-            e = ((np.abs(X / hx)) ** 2.6 + np.abs((Y - hy * .3) / (hy * 1.3)) ** 2.4 + (np.abs((Z - .010 * X / hx) / hz)) ** 2.6) ** (1 / 2.5) - 1
-            f_ = e * min(hx, hy, hz) * .9
-            return smax(f_, Y - hy * .42, .008)
-        lo, hi = c - [hx + .03, hy * 2 + .03, hz + .03], c + [hx + .03, hy + .06, hz + .03]
-        v, f, n = iso(shell, lo, hi, .008, .0010, nw=.08)
-        low = v[:, 2] - (c[2] - hz * .42)
-        V, F, G, A, _ = split(v, f, low, [n])
-        for ok, mat in ((G[F].mean(1) > 0, PAINT), (G[F].mean(1) <= 0, PARTS)):
-            V_, F_, N_ = compact(V, F[ok], A[0])
-            N_ = N_ / np.linalg.norm(N_, axis=1, keepdims=True)
-            if mat == PAINT:
-                for q in (np.array([1, 1, 1]), np.array([-1, 1, 1])):
-                    self.add("mirror", PAINT, V_ * q, F_ if q[0] > 0 else F_[:, ::-1], N_ * q, np.zeros((len(V_), 2)) + [.3, .8])
-            else:
-                self.sw("mirror", "gloss", V_, F_, N_, mirror=True)
-        # glass in the mirror
-        oval = outline.rnd([(-hx * .82, -hz * .74, .03), (hx * .78, -hz * .70, .03), (hx * .80, hz * .72, .03), (-hx * .82, hz * .70, .03)])
-        gv = np.stack([oval[:, 0], -.16 * oval[:, 0] + hy * .42 + .0012, oval[:, 1]], 1) + c
-        gv = np.concatenate([[c + [0, hy * .42 + .0012, 0]], gv])
-        j = np.arange(1, len(gv))
-        gf = np.stack([np.zeros_like(j), j, np.roll(j, -1)], 1)
-        if np.cross(gv[gf[0, 1]] - gv[0], gv[gf[0, 2]] - gv[0])[1] < 0:
-            gf = gf[:, ::-1]
-        gn = np.tile(np.array([.16, 1, 0]) / np.hypot(.16, 1), (len(gv), 1))
-        self.sw("mirrorglass", "mirror", gv, gf, gn, mirror=True)
-        foot = np.array(m["foot"], float)
-        t = np.linspace(0, 1, 7)[:, None]
-        path = foot * (1 - t) + (c + [-hx * .55, -.01, -hz * .55]) * t + np.array([0, 0, -.012]) * np.sin(np.pi * t)
-        v, f = sweep(path, el(.034, .013), up=(0, 0, 1))
-        self.sw("mirrorfoot", "gloss", v, f, mirror=True, deg=50)
+        self.mirrors()
         # wipers lying at the foot of the windscreen
         for (px, py, x0, x1, dy0, dy1) in s["wipers"]:
             nseg = 13
@@ -687,6 +666,48 @@ class Car(Model):
             if out[np.abs(out).argmax()] < 0:
                 F_, N_ = F_[:, ::-1], -N_
             self.sw("pipe", "steel", V_, F_, N_)
+
+    def mirrors(self):
+        s = self.s
+        el = lambda a, c, m=12: np.stack([a * np.cos(t := np.linspace(0, 2 * np.pi, m + 1)[:-1]), c * np.sin(t)], 1)
+        m = s["mirror"]
+        c = np.array(m["at"], float)
+        hx, hy, hz = m["size"]
+
+        def shell(P):
+            Q = P - c
+            X, Y, Z = Q[..., 0], Q[..., 1], Q[..., 2]
+            Y = Y + .16 * X + .9 * (X / hx) ** 2 * .012
+            e = ((np.abs(X / hx)) ** 2.6 + np.abs((Y - hy * .3) / (hy * 1.3)) ** 2.4 + (np.abs((Z - .010 * X / hx) / hz)) ** 2.6) ** (1 / 2.5) - 1
+            f_ = e * min(hx, hy, hz) * .9
+            return smax(f_, Y - hy * .42, .008)
+        lo, hi = c - [hx + .03, hy * 2 + .03, hz + .03], c + [hx + .03, hy + .06, hz + .03]
+        v, f, n = iso(shell, lo, hi, .008, .0010, nw=.08)
+        low = v[:, 2] - (c[2] - hz * .42)
+        V, F, G, A, _ = split(v, f, low, [n])
+        for ok, mat in ((G[F].mean(1) > 0, PAINT), (G[F].mean(1) <= 0, PARTS)):
+            V_, F_, N_ = compact(V, F[ok], A[0])
+            N_ = N_ / np.linalg.norm(N_, axis=1, keepdims=True)
+            if mat == PAINT:
+                for q in (np.array([1, 1, 1]), np.array([-1, 1, 1])):
+                    self.add("mirror", PAINT, V_ * q, F_ if q[0] > 0 else F_[:, ::-1], N_ * q, np.zeros((len(V_), 2)) + [.3, .8])
+            else:
+                self.sw("mirror", "gloss", V_, F_, N_, mirror=True)
+        # glass in the mirror
+        oval = outline.rnd([(-hx * .82, -hz * .74, .03), (hx * .78, -hz * .70, .03), (hx * .80, hz * .72, .03), (-hx * .82, hz * .70, .03)])
+        gv = np.stack([oval[:, 0], -.16 * oval[:, 0] + hy * .42 + .0012, oval[:, 1]], 1) + c
+        gv = np.concatenate([[c + [0, hy * .42 + .0012, 0]], gv])
+        j = np.arange(1, len(gv))
+        gf = np.stack([np.zeros_like(j), j, np.roll(j, -1)], 1)
+        if np.cross(gv[gf[0, 1]] - gv[0], gv[gf[0, 2]] - gv[0])[1] < 0:
+            gf = gf[:, ::-1]
+        gn = np.tile(np.array([.16, 1, 0]) / np.hypot(.16, 1), (len(gv), 1))
+        self.sw("mirrorglass", "mirror", gv, gf, gn, mirror=True)
+        foot = np.array(m["foot"], float)
+        t = np.linspace(0, 1, 7)[:, None]
+        path = foot * (1 - t) + (c + [-hx * .55, -.01, -hz * .55]) * t + np.array([0, 0, -.012]) * np.sin(np.pi * t)
+        v, f = sweep(path, el(.034, .013), up=(0, 0, 1))
+        self.sw("mirrorfoot", "gloss", v, f, mirror=True, deg=50)
 
     def outward(self, v, f, c):
         P = v[f]
@@ -838,7 +859,7 @@ class Car(Model):
         return weld(*soft(v, f))
 
     def build(self, h=.010):
-        self.skin(h)
+        self.skin(self.s.get("grid", h), self.s.get("err", .0008))
         for step_ in ("inner", "underside", "wheels", "lamps", "grilles", "cabin", "bits", "extras") + (("driver",) if self.drive else ()):
             getattr(self, step_)()
         return self
@@ -1163,9 +1184,16 @@ if __name__ == "__main__":
     c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)
+    apart = {"wheel": "steer", "driver": "driver", "face": "driver"} if hasattr(c, "helm_") and a.drive else {}  # things of their own near by: the game turns one and leaves the other out
     near, lods = c.out, {}
+    W, till = np.array(c.s["cabin"]["wheel"], float), c.s["cabin"].get("tilt", 24)
+    put = lambda o: (*o[:2], rot(o[2], "x", till) + W, o[3], rot(o[4], "x", till), *o[5:]) if o[0] == "wheel" and apart else o
+    for end in ("steer", "driver") if apart and not a.mid else ():
+        c.out = [o for o in near if apart.get(o[0]) == end]
+        print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
+    c.out = near = [put(o) for o in near]
     for lv in (1, "mid") if a.mid else (0, 1, "mid", 2):
-        c.out = c.far(1, mid=True) if lv == "mid" else c.far(lv) if lv else list(near)
+        c.out = c.far(1, mid=True) if lv == "mid" else c.far(lv) if lv else [o for o in near if o[0] not in apart]
         livery.stick(c, lv)
         if a.drive:
             c.sides()
@@ -1179,6 +1207,8 @@ if __name__ == "__main__":
             print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
         if a.mid:
             raise SystemExit
+        if apart:
+            info.update(helm=[*c.s["cabin"]["wheel"]], tilt=till)
         info.update(hubs=c.hubs, radius=c.s["wheel_r"], axles=[c.s["axle_f"], c.s["axle_r"]])
     Path(a.out).with_suffix(".json").write_text(json.dumps(info))
     for k, (n, m) in sorted(lods[0].items(), key=lambda t: -t[1][0]):

@@ -45,14 +45,15 @@ class Model:
                 continue
             V, F, N = compact(v, F, n)
             V, Fs, A = V, F, [N]
-            for k in (i, j):
-                lo, hi = np.floor(V[:, k].min() / size) + 1, np.floor(V[:, k].max() / size)
-                for t in np.arange(lo, hi + 1) * size:
+            a, b = np.broadcast_to(size, 2)  # one number, or across and up
+            for k, sz in ((i, a), (j, b)):
+                lo, hi = np.floor(V[:, k].min() / sz) + 1, np.floor(V[:, k].max() / sz)
+                for t in np.arange(lo, hi + 1) * sz:
                     V, Fs, _, A, _ = split(V, Fs, V[:, k] - t, A)
             c = V[Fs].mean(1)
             P, N = V[Fs].reshape(-1, 3), A[0][Fs].reshape(-1, 3)
-            cell = np.repeat(np.stack([np.floor(c[:, i] / size), np.floor(c[:, j] / size)], 1), 3, 0)
-            q = self.tex.uv(area, P[:, i] / size - cell[:, 0], P[:, j] / size - cell[:, 1])
+            cell = np.repeat(np.stack([np.floor(c[:, i] / a), np.floor(c[:, j] / b)], 1), 3, 0)
+            q = self.tex.uv(area, P[:, i] / a - cell[:, 0], P[:, j] / b - cell[:, 1])
             P, Fw, N, q = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
             N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
             cc = col(P) if callable(col) else col  # a function of the points, or one colour
