@@ -35,8 +35,14 @@ vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out vec2 n, out float r) {
   vec2 uv = uvm * F_SCALE[l]; float name = 0.0;
   if (l == ${L.signs}) { name = floor(vFdat.y * 255.0 + 0.5); float i = mod(name, 32.0); uv = (clamp(uvm, 0.004, 0.996) + vec2(mod(i, 2.0), 15.0 - floor(i * 0.5))) / vec2(2.0, 16.0); }
-  c = flin(texture(fAlb, vec3(uv, float(l))).rgb) * F_GAIN[l];
+  c = texture(fAlb, vec3(uv, float(l))).rgb;
   vec3 d = texture(fNrm, vec3(uv, float(l))).xyz;
+  if ((l == ${L.stucco} || l == ${L.concrete}) && dist < 90.0) {
+    // no joints that have to meet: the same picture once more, elsewhere and a little larger, in spots, so that nothing comes back every two metres
+    float m = smoothstep(0.40, 0.60, fnoise(uvm * 0.137 + vFid.y * 0.31) + 0.35 * (c.g - 0.5)); vec3 q = vec3(uv * 0.83 + vec2(0.37, 0.61) + vFid.y * 0.17, float(l));
+    c = mix(c, texture(fAlb, q).rgb, m); d = mix(d, texture(fNrm, q).xyz, m);
+  }
+  c = flin(c) * F_GAIN[l];
   n = (d.xy * 2.0 - 1.0) * (1.0 - 0.55 * smoothstep(50.0, 220.0, dist)) * (l == ${L.stucco} ? 0.55 : 1.0); r = d.z;
   if (l == ${L.signs}) {
     // letters on a painted board; three sheets of names, one in each channel
@@ -82,7 +88,7 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   c *= 0.86 + 0.28 * blotch;
   if (wood && close > 0.0) {
     // paint lifts where water stands and where the sun bakes: grey wood and old primer under it
-    float th = 1.02 - 0.42 * clamp(wear * 0.9 + splash * 0.5 + shade * 0.5 + bake * 0.35 - 0.32, 0.0, 1.0), v = fnoise(uvm * vec2(0.45, 0.9) + sd * 0.41) * 0.55 + texture(fNoise, uvm * vec2(1.6, 4.5)).b * 0.45;
+    float th = 1.02 - 0.42 * clamp(wear * 0.9 + splash * 0.5 + shade * 0.5 + bake * 0.35 - 0.32, 0.0, 1.0), v = fnoise(uvm * vec2(0.45, 0.9) + sd * 0.41 + (texture(fNoise, uvm * vec2(0.071, 0.093) + sd * 0.23).rg - 0.5) * 0.8) * 0.55 + texture(fNoise, uvm * vec2(1.6, 4.5)).b * 0.45;
     float fl = smoothstep(th, th + 0.03, v + 0.18) * close, rim = smoothstep(th - 0.05, th, v + 0.18) * close - fl;
     c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * texture(fNoise, uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
   }
