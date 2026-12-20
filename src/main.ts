@@ -15,6 +15,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
+import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
@@ -26,12 +27,12 @@ import { Heights } from "./core/heights";
 import { Post } from "./core/post";
 import { Sky } from "./core/sky";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
-import { readyOnce } from "./core/readyOnce";
+import { readyOnce, sameShader } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import { loadArray, loadSkyMap } from "./core/textures";
 import { createFacadeMaterial } from "./buildings/material";
-import { NearFronts } from "./buildings/near";
+import { Houses } from "./buildings/houses";
 import { loadBackdrop } from "./world/backdrop";
 import { createGroundMaterial, GROUND_LAYERS } from "./world/groundMaterial";
 import { Props } from "./world/props";
@@ -46,6 +47,7 @@ import { Items } from "./world/items";
 import { Traffic } from "./world/traffic/traffic";
 import { createWires } from "./world/wires";
 import { createWater } from "./world/water";
+import { TilePool } from "./world/tilePool";
 import { World } from "./world/world";
 
 declare global {
@@ -87,6 +89,8 @@ async function start() {
   installHaze(scene, env, sky);
 
   const heights = await track("streets", Heights.load());
+  sight.horizon = await track("streets", Horizon.load(heights));
+  sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
   const sun = new DirectionalLight("sun", new Vector3(0, -1, 0), scene);
@@ -112,6 +116,7 @@ async function start() {
   sortDraws(scene);
   onlyShown(scene);
   if (!location.search.includes("noready")) readyOnce();
+  sameShader(engine);
 
   screen.step = "Unpacking textures";
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
@@ -141,9 +146,10 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
   screen.step = "Setting up the city";
-  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: createFacadeMaterial(scene, env, sky), rail }, shadows);
-  const fronts = new NearFronts(scene, world, shadows);
+  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), facade: null, rail }, shadows);
+  const houses = new Houses(scene, world.pool, createFacadeMaterial(scene, env, sky), shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
+  props.heights = heights;
   const signals = new Signals(props);
   const lamps = new StreetLights(scene, env);
   await props.init().catch((e) => console.warn("no props", e));
@@ -181,7 +187,7 @@ async function start() {
 
   let frames = 0, settling = true, street = 0;
   const times: number[] = [];
-  const there = () => world.settled && fronts.settled && props.settled && boards.settled && items.settled && grass.settled;
+  const there = () => world.settled && houses.settled && props.settled && boards.settled && items.settled && grass.settled;
   /** Nothing is drawn while the screen hides it anyway: a slow graphics card would hold up the loading. */
   const hidden = () => settling && (picture ? !there() : screen.open && !street);
   const settle = async () => {
@@ -214,7 +220,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, fronts };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG") camera.walking = !camera.walking;
@@ -224,21 +230,28 @@ async function start() {
   });
   $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
-  let last = performance.now(), before = last;
+  let last = performance.now();
+  const was = camera.position.clone();
   engine.runRenderLoop(() => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
+    // before anything is drawn: a canvas that changes its size is empty until the next picture
+    pace.frame(now - last, !settling);
     last = now;
     if (!drive.on) camera.step(dt);
     drive.step(dt);
+    const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
+    sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
+    was.copyFrom(p);
+    TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
     env.update(dt);
     sky.update(dt);
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
-    fronts.update(camera.position.x, camera.position.y, camera.position.z);
+    houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
     props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : drive.car.gear}` : "";
@@ -257,12 +270,10 @@ async function start() {
       const fx = Object.values((engine as unknown as { _compiledEffects: Record<string, { isReady(): boolean }> })._compiledEffects);
       loading.shaders.want = fx.length;
       loading.shaders.have = fx.filter((f) => f.isReady()).length;
-      if (!picture && screen.open && !street && world.around) { street = now; screen.step = "Drawing the first pictures"; }
+      if (!picture && screen.open && !street && (world.around && houses.around)) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
       if (street && screen.open && post.ready && sky.ready && (loading.shaders.have === fx.length || now - street > 9000)) screen.close();
     }
-    pace.frame(now - before, !settling);
-    before = now;
     if (++frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
       const at = roads.nearest(camera.position.x, camera.position.z);

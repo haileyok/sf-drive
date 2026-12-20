@@ -85,15 +85,6 @@ export function clutter(x: Ctx, ring: number[], y: number, area: number): void {
     }
   }
   if (!hi) return;
-  const vents = res ? 2 + Math.floor(r(700) * 3) : Math.min(9, 2 + Math.floor(area / 110));
-  for (let i = 0; i < vents; i++) {
-    const F = spot(710 + i * 9, 0.4, 0.4, 0.5);
-    if (!F) continue;
-    const t = r(711 + i * 9);
-    if (t < 0.6) { s.use(METAL); s.shaft(F.x(0, 0), F.z(0, 0), 0.06, 0.06, y, y + 0.4 + 0.5 * t, 7, true); }
-    else if (t < 0.85) { s.use(METAL); s.shaft(F.x(0, 0), F.z(0, 0), 0.1, 0.1, y, y + 0.8, 8); s.shaft(F.x(0, 0), F.z(0, 0), 0.17, 0.05, y + 0.8, y + 0.95, 8, true); }
-    else { s.layer = L.brickred; s.r = 225; s.g = 212; s.b = 205; s.wear = 0.7; s.box(F, -0.35, 0.35, y, y + 1.5, -0.3, 0.3, FIVE); s.use(DARK); s.box(F, -0.4, 0.4, y + 1.5, y + 1.6, -0.35, 0.35, FIVE); }
-  }
   if (r(760) < (res ? 0.4 : 0.55)) {
     const w = 1.2, d = 1.8, F = spot(762, w, d);
     if (F) {

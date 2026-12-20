@@ -32,12 +32,15 @@ const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "ta
 const MOST = 220, BEAMS = 20;
 
 interface Batch { mesh: Mesh; lamp: Lamp | null; m: Float32Array; paint: Float32Array | null; glow: Float32Array | null; id: Float32Array; n: number }
-interface Body { key: string; prop: Prop; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number }
+interface Body { key: string; prop: Prop; lods: Batch[][]; wheels: Batch[][] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
 interface Ride { id: number; pitch: number; roll: number; y: number; spin: number; v: number; m: Float32Array; seen: number }
 
 /** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place. */
 export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean }
+
+/** Rarer than ordinary cars: a sports car, cabs, the vans of companies, a bus. */
+const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
 
 /** Cars that drive: the simulation (sim.ts) around the viewer, and its picture. */
 export class Traffic {
@@ -78,7 +81,7 @@ export class Traffic {
     for (const key of keys) {
       const prop = all.get(key)!, e = prop.entry, wheel = all.get(`${key}.wheel`), hubs = (e.wheels as number[][] | undefined) ?? [];
       const base = hubs.length ? Math.abs(hubs[0][2] - hubs[hubs.length - 1][2]) : e.size[2] * 0.59;
-      this.bodies.push({ key, prop, lods: prop.lods.map((l, i) => this.batches(l, i)), wheels: wheel && hubs.length === 4 ? wheel.lods.map((l, i) => this.batches(l, i)) : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base });
+      this.bodies.push({ key, prop, lods: prop.lods.map((l, i) => this.batches(l, i)), wheels: wheel && hubs.length === 4 ? wheel.lods.map((l, i) => this.batches(l, i)) : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? 1 });
     }
     this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches)), this.signals, this.bodies);
   }

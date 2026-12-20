@@ -22,6 +22,7 @@ MATERIALS = {
     "head_light": dict(color="tex/car_parts_c.webp", roughness=.15),
     "tail_light": dict(color="tex/car_parts_c.webp", normal="tex/car_parts_n.webp", roughness=.15),
     "cab_light": dict(color="tex/car_parts_c.webp", roughness=.3, emissive="#97855f"),  # lit day and night: the box on a cab, the strips in a bus
+    "car_cover": dict(color="tex/car_cover_c.webp", normal="tex/car_cover_n.webp", orm="tex/car_cover_orm.webp"),
     "sign_led": dict(color="#40200a", roughness=.5, emissive="#e07f1c"),
 }
 
@@ -36,9 +37,9 @@ def materials(parts_):
 
 def textures(out):
     (out / "tex").mkdir(parents=True, exist_ok=True)
-    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm"):
+    for n in ("car_film_orm", "car_film_coat", "car_parts_c", "car_parts_n", "car_parts_orm", "car_cover_c", "car_cover_n", "car_cover_orm"):
         im = Image.open(TEX / f"{n}.png").convert("RGB")
-        im.save(out / "tex" / f"{n}.webp", **(dict(lossless=True, method=6) if n.endswith("_n") else dict(quality=90, method=6)))
+        im.save(out / "tex" / f"{n}.webp", **(dict(lossless=True, method=6) if n.endswith("_n") else dict(quality=86 if "cover" in n else 90, method=6)))
         print(n, im.size, (out / "tex" / f"{n}.webp").stat().st_size)
 
 
@@ -79,12 +80,13 @@ if __name__ == "__main__":
         mid = sum(info["axles"]) / 2
         body = [(f"{key}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", mid, info["look"]["dirt"]), k, True)) for k in (0, 1, 2)]
         wheel = [(f"{key}.wheel.l{k}", part(f"{s}.wheel{f'.l{k}' if k else ''}.npz", 0)) for k in (0, 1)]
-        size, gz = glb.write(a.out / f"{key}.glb", body + wheel)
+        size, gz = glb.write(a.out / f"{key}.far.glb", body[1:] + wheel[1:])  # what the streets are filled with first
+        size0, gz0 = glb.write(a.out / f"{key}.near.glb", body[:1] + wheel[:1])  # fetched when one of them comes close
         r = lambda *q: [round(float(x), 4) for x in q]
-        e = glb.entry(f"{key}.glb", body, wheels=[r(-x, z, mid - y) for x, y, z in info["hubs"]], radius=round(info["radius"], 4))
+        e = glb.entry(f"{key}.far.glb", body, near=f"{key}.near.glb", wheels=[r(-x, z, mid - y) for x, y, z in info["hubs"]], radius=round(info["radius"], 4))
         e["min"][1], e["size"][1] = 0, e["max"][1]
-        glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.glb", wheel)}, None, materials(body), drop=(key + ".wheel",))
-        print(key, b, [x["tris"] for x in e["lods"]], "wheel", [len(p["car_parts"][1]) for _, p in wheel], "wheels", e["wheels"], e["radius"], e["size"], f"{size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB", flush=True)
+        glb.publish(a.out, "traffic", {key: e, f"{key}.wheel": glb.entry(f"{key}.far.glb", wheel, near=f"{key}.near.glb")}, None, materials(body), drop=(key + ".wheel",))
+        print(key, b, [x["tris"] for x in e["lods"]], "wheel", [len(p["car_parts"][1]) for _, p in wheel], "wheels", e["wheels"], e["radius"], e["size"], f"far {size / 1e6:.2f} MB, near {size0 / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} and {gz0 / 1e6:.2f} MB", flush=True)
     for b in () if a.drive else a.bodies:
         n = VARIANT.index(b)
         key = f"parked_car.v{n}"
@@ -95,7 +97,7 @@ if __name__ == "__main__":
             l = [(f"{key}.v{i}.l{k}", fewer(part(f"{s}{f'.l{k}' if k else ''}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for k in (0, 1, 2)]
             size, gz = glb.write(a.out / f"{key}.v{i}.glb", l[:1])
             far += l[1:]
-            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb")
+            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") else {}))  # own: keeps its own form in the distance, where the others share one
             print(f"{key}.v{i} {s.name}: {[x['tris'] for x in ents[f'{key}.v{i}']['lods']]} triangles, near {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB", flush=True)
         size, gz = glb.write(a.out / f"{key}.far.glb", far)
         print(f"{key}.far.glb: {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB")

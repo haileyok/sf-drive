@@ -1,6 +1,6 @@
 """Where the small things of docs/ITEMS.md lie.
 
-  python items_place.py [--near x,z,r]     -> public/data/items/{tile}.json: {"kinds": [...], "rows": [[kind, look, x, y, z, heading, scale, (slope x, slope z)]]}
+  python items_place.py [--out folder [--near x,z,r]]     -> public/data/items/{tile}.json, or the folder (for a part of the map, to try things): {"kinds": [...], "rows": [[kind, look, x, y, z, heading, scale, (slope x, slope z)]]}
 
 Every house front, shop front, tree bed and stretch of kerb is a place with its own chance of having something. A place that has something
 gets a group: one kind picked by its weight for that place, then more of the same group. Nothing stands in the way of people walking.
@@ -9,6 +9,7 @@ Run after the buildings, the trees and whenever the catalogue has grown.
 import argparse
 import json
 import pickle
+from pathlib import Path
 
 import numpy as np
 
@@ -18,6 +19,7 @@ from streets_base import ground as on_ground
 from streets_base import log, rnd
 
 CAT = json.loads((OUT.parent / "assets/items/catalogue.json").read_text())
+CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
@@ -110,13 +112,39 @@ class Place:
                 self.put(chair, c, height(c), np.arctan2(*(-along * side)) + (rnd("ct", *kk) - .5) * .7, kk, "cafe", lc)
             self.block(p, .85)
 
-    def write(self):
-        d = OUT / "items"
-        d.mkdir(exist_ok=True)
+    def thin(self):
+        """Near the camera a part of 16 m is drawn with the fine models: none may hold more than CELL_TRIS triangles. Plants go first, here and there."""
+        gone = 0
+        for tile, (kinds, rows) in self.tiles.items():
+            cells = {}
+            for m, r in enumerate(rows):
+                cells.setdefault((int(r[2] // 16), int(r[4] // 16)), []).append(m)
+            out = set()
+            for cell, l in cells.items():
+                n = sum(CAT[kinds[rows[m][0]]]["lods"][0] for m in l)
+                if n <= CELL_TRIS:
+                    continue
+                plants = lambda m: CAT[kinds[rows[m][0]]]["group"] in ("greens", "flowers", "plants", "weeds", "hedge")  # noqa: E731
+                for m in sorted(l, key=lambda m: (not plants(m), rnd("thin", *tile, *rows[m][2:5]))):
+                    out.add(m)
+                    n -= CAT[kinds[rows[m][0]]]["lods"][0]
+                    if n <= CELL_TRIS:
+                        break
+            if out:
+                rows[:] = [r for m, r in enumerate(rows) if m not in out]
+                gone += len(out)
+        return gone
+
+    def write(self, out=None):
+        d = Path(out) if out else OUT / "items"
+        d.mkdir(exist_ok=True, parents=True)
+        for (i, j), (kinds, rows) in self.tiles.items():      # each beside its place and then over it: the game may be reading
+            t = d / f"{i}_{j}.new"
+            t.write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":")))
+            t.replace(d / f"{i}_{j}.json")
         for f in d.glob("*.json"):
-            f.unlink()
-        for (i, j), (kinds, rows) in self.tiles.items():
-            (d / f"{i}_{j}.json").write_text(json.dumps({"kinds": kinds, "rows": rows}, separators=(",", ":")))
+            if tuple(map(int, f.stem.split("_"))) not in self.tiles:
+                f.unlink()
 
 
 def fronts(b, o):
@@ -213,7 +241,7 @@ def yards(P, near=None):
                     P.block(p, r)
 
 
-def run(near=None):
+def run(near=None, to=None):
     P = Place()
     ground = lambda q: float(on_ground([q])[0])  # noqa: E731
     tiles = [(i, j) for i in range(-10, 9) for j in range(-9, 10)]
@@ -341,12 +369,16 @@ def run(near=None):
                 t[0].append(r[0])
             t[1].append([at[r[0]], min(r[1], CAT[r[0]]["looks"] - 1), *r[2:]])
         P.n["fixtures"] = P.n.get("fixtures", 0) + len(rows)
-    P.write()
-    log("items", sum(P.n.values()), P.n, "tiles", len(P.tiles), "kinds", len(CAT))
+    gone = P.thin()
+    P.write(to)
+    log("items", sum(P.n.values()), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--near", type=lambda s: [float(v) for v in s.split(",")])
-    run(a.parse_args().near)
+    a.add_argument("--out")
+    a = a.parse_args()
+    assert a.out or not a.near, "a part of the map only into a folder of its own"
+    run(a.near, a.out)
     assert CORE

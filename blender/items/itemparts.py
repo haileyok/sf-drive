@@ -289,13 +289,13 @@ def bush(k, c, r, labels, n, L, shape=(1, 1, 1), tint="#ffffff", low=-.35, start
               np.clip(t0 * k.u(.62, 1.2) * (shade + (1 - shade) * (.35 + .65 * f) * (.75 + .3 * z)), 0, 1.2), rough=rough, wide=wide, nv=nv)
 
 
-def rosette(k, c, r, tint, n=18, w=.42, tip=None, flat=66):
+def rosette(k, c, r, tint, n=18, w=.42, tip=None, flat=66, nv=3):
     m = Mat("blade", tint, .55, wear=.1, dirt=.1, var=.12, dust=.15)
     n, w = (n, w) if k.lod == 0 else (n // 2, w * 1.4)
     for j in range(n):
         q = (j + 1) / n
         t = None if tip is None else (lambda u, v, a=lin(tint), b=lin(tip): a * (1 - np.clip(v * 1.8 - .9, 0, 1))[:, None] + b * np.clip(v * 1.8 - .9, 0, 1)[:, None])
-        blade(k, (c[0], c[1], c[2] + (1 - q) * r * .5), j * 137.5, 12 + flat * q, r * (.35 + .65 * q), r * w, m, 0, -.18, .1, 3, (.55, .62), tint=t)
+        blade(k, (c[0], c[1], c[2] + (1 - q) * r * .5), j * 137.5, 12 + flat * q, r * (.35 + .65 * q), r * w, m, 0, -.18, .1, nv, (.55, .62), tint=t)
 
 
 def flower_ball(k, c, r, tint, n=18, kind=0):

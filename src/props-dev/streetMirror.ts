@@ -12,6 +12,7 @@ import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
+import { pieces, view } from "../core/view";
 
 const SIZE = 512;
 /** Too small to see in a car door, or see-through. The dome is called "sky". */
@@ -77,6 +78,7 @@ export class StreetMirror {
   private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
     const out = this.shown, P = this.probe.position, a = AXES[this.face];
     out.length = 0;
+    view.reflect(P.x, P.y, P.z);
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
       const mat = m.material as PBRMaterial | null;
@@ -94,6 +96,8 @@ export class StreetMirror {
           if (u > Math.max(0, along) * 1.4143 + r * 1.7321) continue;
         }
       }
+      const p = pieces.get(m);
+      if (p && !p.pick()) continue;
       out.push(m);
     }
     this.drawn = out.length;

@@ -1,3 +1,4 @@
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
@@ -17,5 +18,17 @@ export function readyOnce(): void {
     if (w.effect && w._wasPreviouslyReady && w._wasPreviouslyUsingInstances === !!useInstances && subMesh.materialDefines && !subMesh.materialDefines.isDirty
       && (this.getScene().getFrameId() + mesh.uniqueId) % 32) return true;
     return full.call(this, mesh, subMesh, useInstances);
+  };
+}
+
+/**
+ * Flags for reading vertices the WebGPU way, of no use here. They differ between short and long index lists, though, and with each value Babylon
+ * would build every shader once more, in the middle of a drive.
+ */
+export function sameShader(engine: AbstractEngine): void {
+  const E = engine as unknown as { createEffect(name: unknown, options: { defines?: string }, ...rest: unknown[]): unknown }, make = E.createEffect.bind(engine);
+  E.createEffect = (name, options, ...rest) => {
+    if (typeof options?.defines === "string") options.defines = options.defines.replace(/#define VERTEX_PULLING_\w+ *\w*\n?/g, "");
+    return make(name, options, ...rest);
   };
 }

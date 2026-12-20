@@ -49,7 +49,8 @@ export class Pace {
       return this.apply();
     }
     this.before = 0;
-    if (m > 27 && this.level < Math.min(STEPS.length - 1, this.worst)) { this.before = m; this.level++; this.apply(); }
-    else if (this.level > 0 && m * (STEPS[this.level] / STEPS[this.level - 1]) ** 2 < 19) { this.level--; this.rest = 120; this.apply(); }
+    // aims at sixty frames per second
+    if (m > 21 && this.level < Math.min(STEPS.length - 1, this.worst)) { this.before = m; this.level++; this.apply(); }
+    else if (this.level > 0 && m * (STEPS[this.level] / STEPS[this.level - 1]) ** 2 < 15.5) { this.level--; this.rest = 120; this.apply(); }
   }
 }

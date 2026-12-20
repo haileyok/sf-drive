@@ -33,10 +33,14 @@ export const LAYERS = [
 export type LayerName = (typeof LAYERS)[number]["name"];
 export const L = Object.fromEntries(LAYERS.map((l, i) => [l.name, i])) as Record<LayerName, number>;
 
-/** Homes (each with five groups of light: day, ceiling, lamps, television, hall), then 8 other rooms (day, ceiling), then 4 sheets of things for the sill. */
+/** Homes (each with five groups of light: day, ceiling, lamps, television, hall), 8 other rooms (day, ceiling), 4 sheets of things for the sill, 8 more shops. */
 export const HOME_ROOMS = 12;
 export const SILL_LAYER = HOME_ROOMS * 5 + 8 * 2;
-export const ROOMS = SILL_LAYER + 4;
+export const MORE_SHOPS = SILL_LAYER + 4;
+export const ROOMS = MORE_SHOPS + 8 * 2;
+/** What is behind each of the 32 names on the sign boards (SIGNS in blender/facades/build_textures.py): 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
+export const SHOP_ROOMS = [7, 3, 4, 2, 7, 3, 3, 6, 0, 5, 3, 9, 8, 1, 7, 2, 6, 3, 5, 9, 0, 0, 3, 1, 0, 0, 6, 3, 2, 1, 2, 10] as const;
+export const SHOP_KINDS = 11;
 
 /** Sash types: panes across and down in the upper and lower part, height of the split, frame width in metres, depth step. */
 export const SASH = {

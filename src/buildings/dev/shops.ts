@@ -1,20 +1,24 @@
-/** node src/buildings/dev/shops.ts [tile ...]: street walls with a shop in the data, and shop fronts drawn, by style. */
-import { readFileSync } from "node:fs";
-import { buildTile } from "../index";
+/**
+ * node shops.js <dir with building tiles> <out.json>: every shop front, by tile, in world metres. pipeline/buildings_doors.py runs it.
+ * Columns: building id, kind (SHOP_ROOMS in layers.ts), x, z of the two ends of the window front on the wall (seen from the street: left, right), floor inside,
+ * lower and upper edge of the glass, how far the glass stands behind the wall, depth of the room, middle of the door in metres from the left end (-1: no door), sign board.
+ */
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { buildBuilding } from "../building";
 import { shopProbe } from "../parts";
-import type { Building } from "../types";
+import { Sink } from "../sink";
+import type { TileJson } from "../types";
 
-const all: Record<string, [number, number, number]> = {};
-for (const t of process.argv.slice(2)) {
-  const list: Building[] = JSON.parse(readFileSync(`${process.env.SFROOT ?? process.cwd()}/public/data/buildings/${t}.json`, "utf8")).buildings;
-  for (const b of list) {
-    const e = b.parts.flatMap((p) => p.edges).filter((e) => e?.k === "street" && e.shop).length;
-    if (!e) continue;
-    let n = 0;
-    shopProbe.on = () => { n++; };
-    buildTile({ buildings: [b] } as never, 0);
-    const a = (all[b.style] ??= [0, 0, 0]);
-    a[0]++; if (n) a[1]++; a[2] += n;
+const [dir, out] = process.argv.slice(2), all: Record<string, (string | number)[][]> = {}, r = (v: number) => Math.round(v * 100) / 100;
+let n = 0;
+for (const f of readdirSync(dir).filter((e) => e.endsWith(".json")).sort()) {
+  const tile = f.slice(0, -5), [i, j] = tile.split("_").map(Number), rows: (string | number)[][] = [];
+  for (const b of (JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as TileJson).buildings) {
+    if (b.landmark) continue;
+    shopProbe.on = (o) => rows.push([b.id ?? "", o.kind, r(o.F.x(o.u0, 0) + i * 256), r(o.F.z(o.u0, 0) + j * 256), r(o.F.x(o.u1, 0) + i * 256), r(o.F.z(o.u1, 0) + j * 256), r(o.floor), r(o.glass), r(o.head), 0.16, 6, o.door > 0 ? r(o.door - o.u0) : -1, o.sign ? 1 : 0]);
+    buildBuilding(new Sink(3000), b, 1);
   }
+  if (rows.length) { all[tile] = rows; n += rows.length; }
 }
-for (const [k, v] of Object.entries(all)) console.log(k.padEnd(16), "buildings", v[0], "with shop fronts", v[1], "fronts", v[2]);
+writeFileSync(out, JSON.stringify(all));
+console.log(n, "shop fronts in", Object.keys(all).length, "tiles");

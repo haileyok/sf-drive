@@ -3,7 +3,7 @@
   blender -b -P blender/props/trees_foot.py -- [--sheets]
 
 Kind `treefoot`, 8 looks, one file and one material. Origin on the ground at the middle of the stem; put it at the same place as the tree, turned to the
-slope of the ground (the tree itself stays upright). Its radius is about 1.0 m at scale 1: use scale = 1.6 x the trunk's girth in metres, .6 to 1.7.
+slope of the ground (the tree itself stays upright). Its radius is about 1.0 m at scale 1: use scale = .5 + the tree's height / 16, .6 to 1.7.
 The name does not begin with tree_: it must not sway, and the tree shader fades out what is seen from a flat angle.
 """
 import json
@@ -101,7 +101,7 @@ def textures():
         im = base * (1 + .28 * n1[..., None]) * (1 - .30 * np.exp(-(r / .30) ** 2))[..., None]        # darker, damp near the stem
         h = gaussian_filter(base.mean(-1), 1.2) / base.mean() * .5 + n2 * .6
         gm = np.clip(green * np.clip((r - .62 + .3 * n1) * 4, 0, 1) * k["grass"] * 1.8, 0, 1)[..., None]
-        im = im * (1 - gm) + g * L.srgb2lin(L.hexc("#6d7a45")) / L.srgb2lin(L.hexc("#6d7a45")).mean() * .8 * gm
+        im = im * (1 - gm) + (g * .45 + g.mean(-1, keepdims=True) * L.srgb2lin(L.hexc("#7c8250")) / L.srgb2lin(L.hexc("#7c8250")).mean() * .55) * .62 * gm
         ppm = PX / METRES
         if k.get("chips"):
             c, a = strokes((PX, PX), rng, k["chips"], .05 * ppm, 5, [(150, 118, 84), (116, 88, 62), (176, 148, 112)], 0, .95, .1)

@@ -63,6 +63,11 @@ const CASCADES = /* glsl */ `#ifdef SHADOWCSM{X}
 #else
   vec3 sf_normal = normalW;
 #endif
+  // a map that is drawn every few frames may lie a little behind: past its border the next one takes over
+  if (index{X} >= 0 && index{X} < SHADOWCSMNUM_CASCADES{X} - 1) {
+    vec2 sf_c = abs((lightMatrix{X}[index{X}] * vec4(vPositionW, 1.0)).xy);
+    if (max(sf_c.x, sf_c.y) > 0.995) index{X}++;
+  }
   if (index{X} >= 0) shadow = sunShadow(float(index{X}), lightMatrix{X}[index{X}], vPositionW, sf_normal, shadowTexture{X}, light{X}.shadowsInfo.y, sf_n);
 }
 `;
@@ -97,7 +102,8 @@ export function sunShadows(g: CascadedShadowGenerator, turns: number[]): { frame
 
   let n = 0;
   const drawn = turns.map(() => false);
-  const skip = (layer: number) => drawn[layer] && turns[layer] > 1 && (n + layer) % turns[layer] !== 0;
+  const stale = turns.map(() => false);
+  const skip = (layer: number) => drawn[layer] && turns[layer] > 1 && !stale[layer] && (n + layer) % turns[layer] !== 0;
   type Inside = {
     _computeMatrices(): void; _viewMatrices: { copyFrom(m: unknown): void; clone(): unknown }[]; _projectionMatrices: { copyFrom(m: unknown): void; clone(): unknown }[];
     _transformMatrices: { copyFrom(m: unknown): void; clone(): unknown }[]; _transformMatricesAsArray: Float32Array;
@@ -107,6 +113,9 @@ export function sunShadows(g: CascadedShadowGenerator, turns: number[]): { frame
   G._computeMatrices = () => {
     compute();
     for (let i = 0; i < turns.length; i++) {
+      // Who runs or turns quickly leaves the old map: then it can't wait for its turn, or shadows go missing and come back.
+      const T = (G._transformMatricesAsArray as Float32Array).subarray(i * 16, i * 16 + 16), K = kept[i]?.a;
+      stale[i] = !!K && Math.hypot(T[12] - K[12], T[13] - K[13]) > (i === turns.length - 1 ? 0.06 : 0.12);
       if (skip(i) && kept[i]) {
         G._viewMatrices[i].copyFrom(kept[i].v);
         G._projectionMatrices[i].copyFrom(kept[i].p);

@@ -10,6 +10,7 @@ import { toMesh } from "../core/meshes";
 import type { Env } from "../core/env";
 import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
+import { inPieces, view } from "../core/view";
 import { TilePool } from "./tilePool";
 
 /**
@@ -129,7 +130,7 @@ class ItemPlugin extends MaterialPluginBase {
 
 const TILE = 256, CELL = 64, PER = TILE / CELL;
 /** Distances to a cell's edge within which it is fine, coarse, holds only its large things, and beyond which it is dropped. */
-const FINE = 14, COARSE = 95, LARGE = 330;
+const FINE = 14, COARSE = 45, FAR = 95, LARGE = 330;
 /** Radiance of a lit porch lamp at night, against 0.003 of the road under a street lamp. */
 const GLOW = 1.1;
 
@@ -189,14 +190,14 @@ export class Items {
         seen.add(key);
         // a cell keeps its level a little longer than it takes to get it, so that nothing flips back and forth
         const have = c.lod < 0 ? 0 : c.lod >> 2;
-        let fine = 0;
-        if (d < FINE + 6)
+        let fine = view.speed > 16 ? have : 0;
+        if (d < FINE + 6 && view.speed <= 16)
           for (let b = 0; b < 16; b++) {
             const s = CELL / 4, px = i * CELL + (b % 4) * s, pz = j * CELL + (b >> 2) * s;
             if (Math.hypot(Math.max(0, px - x, x - px - s), Math.max(0, pz - z, z - pz - s), up) < FINE + ((have >> b) & 1 ? 6 : 0)) fine |= 1 << b;
           }
         c.d = d;
-        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 25) ? 1 : 2) + fine * 4;
+        c.want = (d < COARSE || ((c.lod & 3) === 1 && d < COARSE + 15) ? 1 : d < FAR || ((c.lod & 3) === 3 && d < FAR + 25) ? 3 : 2) + fine * 4;
         if (c.want !== c.lod && !c.busy) void this.load(c);
       }
     for (const [k, c] of this.cells) if (!seen.has(k) && !c.busy) { this.drop(c); this.cells.delete(k); }
@@ -210,7 +211,7 @@ export class Items {
   private async load(c: Cell): Promise<void> {
     c.busy = true;
     const lod = c.want;
-    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2, fine: lod >> 2 }, () => c.d);
+    const got = await this.pool.request({ type: "items", url: `data/items/${c.tile}.json`, lib: new URL("assets/items/", document.baseURI).href, cell: [c.ci, c.cj, CELL], lod: (lod & 3) as 1 | 2 | 3, fine: lod >> 2 }, () => c.d);
     c.busy = false;
     this.drop(c);
     c.lod = lod;
@@ -218,9 +219,10 @@ export class Items {
       const m = toMesh(`${g.material} ${c.tile} ${c.ci} ${c.cj}`, g, this.scene);
       m.position.set(c.x, 0, c.z);
       m.freezeWorldMatrix();
+      inPieces(m, g.pieces);
       m.material = g.material === "item" ? this.solid : g.material === "glow" ? this.glow : this.cut;
       m.receiveShadows = true;
-      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) < 2, lod > 3, false, false]); }
+      if (this.shadows) { this.shadows.addShadowCaster(m, false); casterLayers.set(m, [(lod & 3) !== 2, lod > 3, false, false]); }
       c.meshes.push(m);
     }
     if (c.want !== c.lod) void this.load(c); // moved on in the meantime

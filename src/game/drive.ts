@@ -4,7 +4,7 @@ import type { Props } from "../world/props";
 import type { Guest, Traffic } from "../world/traffic/traffic";
 import { CarPhysics, HALF_LENGTH, type Box, type Ground, type Input } from "./carPhysics";
 
-const BUILDING = 8;
+const BUILDING = 8, COUPE = "car.v11";
 
 /** Drive the coupe: F gets in and out, WASD or arrows, Space for the handbrake, C changes the camera, drag to look around. */
 export class Drive {
@@ -53,7 +53,7 @@ export class Drive {
       if (!n) return;
       sim.clear(n.x, n.z, 9);
       this.car.place(n.x, n.z, n.heading);
-      this.guest.body = Math.max(0, this.traffic.bodies.findIndex((b) => b.key.includes("coupe")));
+      this.guest.body = Math.max(0, this.traffic.bodies.findIndex((b) => b.key === COUPE));
       this.traffic.guest = this.guest;
       sim.player = { id: -1, path: null, x: n.x, z: n.z, heading: n.heading, length: HALF_LENGTH * 2, v: 0 };
     }

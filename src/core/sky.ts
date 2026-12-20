@@ -214,7 +214,7 @@ export class Sky {
   private lastDir = new Vector3(9, 9, 9);
   private readonly cloudVec = new Vector4();
 
-  constructor(private readonly scene: Scene, private readonly env: Env) {
+  constructor(scene: Scene, private readonly env: Env) {
     const engine = (this.engine = scene.getEngine());
     const table = (d: Float32Array, w: number, h: number) => {
       const t = RawTexture.CreateRGBATexture(d, w, h, scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
@@ -233,6 +233,7 @@ export class Sky {
     this.lut.wrapU = this.lut.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.lut.setTexture("transLut", trans).setTexture("multiLut", multi).setFloat("mieK", 1);
     this.lut.refreshRate = 1;
+    this.lut.onGeneratedObservable.add(() => void this.wait--);
 
     Effect.ShadersStore["sfDomeVertexShader"] = DOME_VERT;
     Effect.ShadersStore["sfDomeFragmentShader"] = DOME_FRAG;
@@ -273,7 +274,11 @@ export class Sky {
     envTex.gammaSpace = false;
     envTex.lodGenerationScale = 0.8;
     envTex.coordinatesMode = Texture.CUBIC_MODE;
-    for (const f of this.filtered) f.texture!.isReady = true;
+    for (const f of this.filtered) {
+      f.texture!.isReady = true;
+      // The two take turns. Left unset, the second one counted as gamma: wrong reflections, and all shaders built once more.
+      (f.texture as unknown as { _gammaSpace: boolean })._gammaSpace = false;
+    }
     this.updateLight();
   }
 
@@ -285,10 +290,13 @@ export class Sky {
   refresh(): void {
     this.primed = false;
     this.step = 0;
-    this.wait = 3;
+    this.wait = 2;
   }
-  /** frames until the sky's table has been drawn: with the clock standing still the cube is drawn only once */
-  private wait = 3;
+  /**
+   * How often the sky's table still has to be drawn first: with the clock standing still the cube is drawn only once. Counted by the table itself,
+   * since nothing at all is drawn behind the loading screen; counting frames gave a night with the reflections of the afternoon.
+   */
+  private wait = 2;
 
   /** Call once per frame before rendering. */
   update(dt: number): void {
@@ -297,7 +305,7 @@ export class Sky {
     if (!this.cubeFx.effect.isReady() || !this.filterFx.effect.isReady() || !this.lut.isReady() || !this.noise.isReady()) return;
     // A full refresh takes seven frames: one to draw the sky into the cube, six to filter it.
     const moved = Vector3.Dot(this.lastDir, this.lightDir) < 0.99998 || this.step > 0;
-    if (!this.primed && this.scene.getFrameId() > 2 && --this.wait < 0) {
+    if (!this.primed && this.wait <= 0) {
       this.lastDir.copyFrom(this.lightDir);
       this.drawSource();
       for (let f = 0; f < 6; f++) this.filterFace(f);

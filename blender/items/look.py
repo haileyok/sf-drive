@@ -475,12 +475,12 @@ def main():
         for a in names:
             k, *r = a.split(":")
             if mode == "looks":
-                jobs += [(k, n, float(r[0]) if r else 25.0) for n in range(CAT[k]["looks"])]
+                jobs += [(k, n, float(r[0]) if r else 25.0, lod) for n in range(CAT[k]["looks"])]
             else:
-                jobs.append((k, int(r[0]) if r else 0, float(r[1]) if len(r) > 1 else 25.0))
+                jobs.append((k, int(r[0]) if r else 0, float(r[1]) if len(r) > 1 else 25.0, int(r[2]) if len(r) > 2 else lod))
         tmp = []
-        for i, (k, n, az) in enumerate(jobs):
-            o = put(k, n, 0, 0, 0, lod)
+        for i, (k, n, az, form) in enumerate(jobs):
+            o = put(k, n, 0, 0, 0, form)
             sz = Vector(o.dimensions) if o.dimensions.length else Vector((1, 1, 1))
             bpy.context.view_layer.update()
             sz = Vector(o.dimensions)
@@ -503,7 +503,7 @@ def main():
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)
             tris = len(o.data.polygons)
-            caption(p, [((size[0] / 2, 4), f"{k}.v{n}  {tris} tris  {dist:.2f} m")])
+            caption(p, [((size[0] / 2, 4), f"{k}.v{n}.l{form}  {tris} tris  {dist:.2f} m")])
             tmp.append(p)
             bpy.data.objects.remove(o)
             if w:

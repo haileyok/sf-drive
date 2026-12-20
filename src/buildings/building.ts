@@ -21,7 +21,7 @@ export interface Levels {
 export interface Ctx {
   s: Sink;
   b: Building;
-  lod: Lod;
+  lod: 0 | 1 | 2;
   c: Scheme;
   lv: Levels;
   r: (k: number) => number;
@@ -29,6 +29,8 @@ export interface Ctx {
   use: number;
   /** next to the camera: joinery as geometry */
   fine?: boolean;
+  /** a kilometre and more away: outline, roof, and one sheet of windows per wall */
+  far?: boolean;
 }
 
 /** Usual storey, height of the ground floor and what the cornice takes, in metres. */
@@ -101,6 +103,13 @@ export function gridSpec(x: Ctx, len: number, fh: number, front: boolean): { spe
 /** Cell sizes must survive the trip through a byte, or the windows drift along a long wall. */
 function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0: number, fh: number, g: { spec: WinSpec; n: number }): void {
   const cw = Math.floor(g.spec.cw * 20) / 20, ch = Math.floor(fh * 40) / 40;
+  if (x.lod === 2) {
+    // one sheet, its pattern pulled to the size of the wall
+    const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
+    if (!x.far && floor0 > y0) x.s.front(F, 0, len, y0, floor0);
+    x.s.window(F, spec, 0, len, x.far ? y0 : Math.max(y0, floor0), y1, 0, 0, floor0, 1, 1, (cw * g.n) / len, ch / fh);
+    return;
+  }
   const pad = (len - cw * g.n) / 2;
   const spec = { ...g.spec, cw, ch, ww: Math.min(g.spec.ww, cw - 0.05) };
   if (pad > 0.004) { x.s.front(F, 0, pad, y0, y1); x.s.front(F, len - pad, len, y0, y1); }
@@ -176,7 +185,7 @@ function buildPart(x: Ctx, part: Part): void {
   const res = b.style === "victorian" || b.style === "edwardian" || b.style === "marina" || b.style === "midcentury" || b.style === "modern_res" || b.style === "apartment_old";
   let walls = outline(part, lod < 2 && res);
   if (walls.length < 3) return;
-  if (lod === 2) walls = simplify(walls, 0.8);
+  if (lod === 2) walls = simplify(walls, x.far ? 2.2 : 0.8);
   const ring = ringOf(walls), shape = shapeOf(part, ring), up = raised(b, part);
   if (up && b.parts.every((p) => raised(b, p))) { canopy(x, part, walls, ring); return; }
   const [pf, ps] = shape.pitched ? [0, 0] : parapets(b, part, r);
@@ -204,6 +213,7 @@ function buildPart(x: Ctx, part: Part): void {
     const n = Math.round((part.y1 - f0) / lv.fh);
     if (n < 1) { plainWall(x, w, bottom, over, shape); continue; }
     const end = Math.min(part.y1, f0 + n * lv.fh);
+    if (x.far && !shape.pitched) { wideGrid(x, F, len, bottom, top, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street")); continue; }
     wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street"));
     if (shape.pitched) plainWall(x, w, end, 0, shape); else s.front(F, 0, len, end, top);
   }
@@ -223,7 +233,7 @@ function buildPart(x: Ctx, part: Part): void {
       else s.front(F, 0, F.len, bottom, part.y1 + ps, 0, 0.6, 1);
     }
   });
-  if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : w.k === "street" ? 0.42 : 0.3)), shape, roofMat(b, true), c.trim, 0.16, lod === 0);
+  if (shape.pitched) pitchedRoof(s, lod === 2 ? ring : offsetRing(walls, (w) => (w.k === "party" ? 0 : w.k === "street" ? 0.42 : 0.3)), shape, roofMat(b, true), c.trim, 0.16, lod === 0, !x.far);
   else {
     flatRoof(s, ring, part.holes, part.y1, c.roof);
     if (up) flatRoof(s, ring, part.holes, part.y0, c.body, false);
@@ -236,7 +246,8 @@ function buildPart(x: Ctx, part: Part): void {
   }
 }
 
-export function buildBuilding(s: Sink, b: Building, lod: Lod, fine = false): void {
+export function buildBuilding(s: Sink, b: Building, level: Lod, fine = false): void {
+  const lod = level === 3 ? 2 : level;
   const r = (k: number) => rnd(b.seed, k);
   s.seed = Math.floor(r(0) * 255);
   s.shift = r(11) * 40;
@@ -252,6 +263,6 @@ export function buildBuilding(s: Sink, b: Building, lod: Lod, fine = false): voi
     });
   }
   s.ground = g;
-  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine };
+  const x: Ctx = { s, b, lod, c: scheme(b), lv: levels(b, b.parts[0]?.y1 ?? top, g), r, use: useOf(b), fine, far: level === 3 };
   for (const p of b.parts) buildPart(x, p);
 }

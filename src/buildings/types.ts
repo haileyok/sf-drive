@@ -55,6 +55,8 @@ export interface Building {
   roofColor?: number[];
   /** Flights of steps in front of doors, solved on the drawn ground: x, z on the wall, reach, level of the foot, lowest point of the sides, porch. */
   steps?: number[][];
+  /** Garage doors to leave out, because no drive could reach them: x, z on the wall. */
+  shut?: number[][];
   landmark?: string;
 }
 
@@ -62,7 +64,8 @@ export interface TileJson {
   buildings: Building[];
 }
 
-export type Lod = 0 | 1 | 2;
+/** 0 up to a hundred metres or so, 3 beyond a kilometre */
+export type Lod = 0 | 1 | 2 | 3;
 
-/** Numbers per building in the table of `buildTile(json, 0, "table")`. */
-export const ROW = 11;
+/** Numbers per building in the table of `buildTile`. */
+export const ROW = 17;

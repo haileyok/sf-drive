@@ -2,8 +2,7 @@ import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines"
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
-import "@babylonjs/core/Engines/Extensions/engine.dynamicTexture";
-import { DynamicTexture } from "@babylonjs/core/Materials/Textures/dynamicTexture";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Scene } from "@babylonjs/core/scene";
 
@@ -14,23 +13,28 @@ import type { Scene } from "@babylonjs/core/scene";
 const W = 512, H = 128, COLS = 4, ROWS = 16;
 
 export class BladeText {
-  readonly texture: DynamicTexture;
+  readonly texture: RawTexture;
+  /** one sign, drawn by the processor: only new signs go to the graphics card, not all 64 */
+  private readonly pen = new OffscreenCanvas(W, H).getContext("2d", { willReadFrequently: true })!;
   private readonly places = new Map<string, { at: number; used: number }>();
   private readonly ready: Promise<unknown>;
   private font = "sans-serif";
   private clock = 0;
-  private stale = false;
+  /** places whose sign has yet to be drawn */
+  private readonly fresh = new Map<number, string>();
 
   constructor(scene: Scene) {
-    this.texture = new DynamicTexture("street names", { width: W * COLS, height: H * ROWS }, scene, true, Texture.TRILINEAR_SAMPLINGMODE);
+    this.texture = RawTexture.CreateRGBATexture(new Uint8Array(W * COLS * H * ROWS * 4), W * COLS, H * ROWS, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+    this.texture.name = "street names";
+    this.texture.wrapU = this.texture.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.texture.anisotropicFilteringLevel = 16;
     const f = new FontFace("Street", "url(assets/fonts/overpass-700.woff2)");
     this.ready = f.load().then(
       (x) => {
         document.fonts.add(x);
         this.font = "Street";
-        for (const [k, p] of this.places) this.draw(k, p.at);
-        this.texture.update(false);
+        for (const [k, p] of this.places) this.fresh.set(p.at, k);
+        this.flush();
       },
       (e) => console.error("street sign font:", e),
     );
@@ -58,8 +62,7 @@ export class BladeText {
         at = q.at;
       }
       this.places.set(key, (p = { at, used: 0 }));
-      this.draw(key, at);
-      this.stale = true;
+      this.fresh.set(at, key);
     }
     p.used = ++this.clock;
     // half a pixel in, so that neighbours don't show at the rim
@@ -69,16 +72,20 @@ export class BladeText {
 
   /** Sends new signs to the GPU, once for all that were asked for. */
   flush(): void {
-    if (this.stale) this.texture.update(false);
-    this.stale = false;
+    let left = this.fresh.size;
+    const t = this.texture.getInternalTexture(), engine = this.texture.getScene()!.getEngine() as unknown as { updateTextureData(...a: unknown[]): void };
+    if (!left || !t) return;
+    for (const [at, key] of this.fresh) {
+      this.draw(key);
+      engine.updateTextureData(t, new Uint8Array(this.pen.getImageData(0, 0, W, H).data.buffer), (at % COLS) * W, Math.floor(at / COLS) * H, W, H, 0, 0, --left === 0);
+    }
+    this.fresh.clear();
   }
 
-  private draw(key: string, at: number): void {
-    const [text, block, big] = key.split("|"), g = this.texture.getContext() as unknown as CanvasRenderingContext2D;
+  private draw(key: string): void {
+    const [text, block, big] = key.split("|"), g = this.pen;
     const metres = BladeText.length(text, big === "1"), tall = big === "1" ? 0.3 : 0.2, sx = (W / metres) * (tall / H); // letters keep their shape on a stretched face
     g.save();
-    g.translate((at % COLS) * W, Math.floor(at / COLS) * H);
-    g.beginPath(); g.rect(0, 0, W, H); g.clip();
     g.fillStyle = "#e9e9e4"; g.fillRect(0, 0, W, H);
     g.strokeStyle = "#16181a"; g.lineWidth = 3; g.strokeRect(6, 6, W - 12, H - 12);
     g.scale(sx, 1);

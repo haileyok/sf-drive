@@ -13,6 +13,7 @@ import { MeshoptCompression } from "@babylonjs/core/Meshes/Compression/meshoptCo
 import { MeshoptDecoder } from "meshoptimizer/decoder";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
@@ -58,6 +59,21 @@ export async function loadManifest(base: string): Promise<Manifest> {
   return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
 }
 
+const pixels = new WeakMap<Scene, { white: Texture; flat: Texture; orm: Texture }>();
+/** Maps of one pixel that change nothing. */
+function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
+  const have = pixels.get(scene);
+  if (have) return have;
+  const px = (r: number, g: number, b: number, srgb: boolean) => {
+    const t = RawTexture.CreateRGBATexture(new Uint8Array([r, g, b, 255]), 1, 1, scene, false, false, Texture.NEAREST_SAMPLINGMODE);
+    t.gammaSpace = srgb;
+    return t;
+  };
+  const all = { white: px(255, 255, 255, true), flat: px(128, 128, 255, false), orm: px(255, 255, 255, false) };
+  pixels.set(scene, all);
+  return all;
+}
+
 const shared = new WeakMap<Scene, Map<string, PBRMaterial>>();
 /** The one material of this slot, if the manifest lists it; made on first use. */
 function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
@@ -77,18 +93,19 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
     t.anisotropicFilteringLevel = 8;
     return t;
   };
+  // Colour, normal and orm are always there, if need be as one pixel: a material with fewer maps would need a shader of its own, and making one
+  // stops the picture for 50 to 200 ms when its first prop comes into view.
+  const one = plain(scene);
   if (d.color.startsWith("#")) m.albedoColor = Color3.FromHexString(d.color).toLinearSpace();
-  else m.albedoTexture = tex(d.color, true);
-  if (d.normal) m.bumpTexture = tex(d.normal, false);
+  m.albedoTexture = d.color.startsWith("#") ? one.white : tex(d.color, true);
+  m.bumpTexture = d.normal ? tex(d.normal, false) : one.flat;
   m.metallic = d.metallic ?? (d.orm ? 1 : 0);
   m.roughness = d.roughness ?? (d.orm ? 1 : 0.8);
-  if (d.orm) {
-    m.metallicTexture = tex(d.orm, false);
-    m.useAmbientOcclusionFromMetallicTextureRed = true;
-    m.useRoughnessFromMetallicTextureGreen = true;
-    m.useRoughnessFromMetallicTextureAlpha = false;
-    m.useMetallnessFromMetallicTextureBlue = true;
-  }
+  m.metallicTexture = d.orm ? tex(d.orm, false) : one.orm;
+  m.useAmbientOcclusionFromMetallicTextureRed = true;
+  m.useRoughnessFromMetallicTextureGreen = true;
+  m.useRoughnessFromMetallicTextureAlpha = false;
+  m.useMetallnessFromMetallicTextureBlue = true;
   if (d.coat !== undefined) {
     const c = m.clearCoat;
     c.isEnabled = true;

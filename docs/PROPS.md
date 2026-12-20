@@ -178,8 +178,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 
 ## Trees
 
-Row: `[x, y, z, heading, scale, variant]`. Each glb is modelled at the **reference height**; `scale` = wanted height / reference. Three
-shapes `v0` to `v2` per class (the pipeline varies them). Trunks start as a single stem, bare up to about 2.5 m where the tree stands on a
+Row: `[x, y, z, heading, scale, variant]`. `scale` = wanted height / **reference height**; the variant is ignored, the game picks the look (see "Looks and files"). Trunks start as a single stem, bare up to about 2.5 m where the tree stands on a
 sidewalk (at scale 1), because the city prunes them for people and trucks.
 Height comes from the trunk diameter (`dbh`, city tree list) with a curve per class and a stable random part, and from lidar where the crown is free of buildings.
 
@@ -205,11 +204,41 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 | `palm_queen` | Queen palm, king palm | 9 m | 5 m | Smooth grey trunk, drooping feathers. Fall back to `palm_canary`. |
 | `tree_young` | Any tree with a trunk under 3 inches | 3.5 m | 1.6 m | Thin stem tied to two wooden stakes, small light crown. |
 
+### Looks and files
+
+`blender/props/trees_looks.py` grows 8 to 16 different trees per kind: `trees_looks_species.py` holds one base per species (leaves, bark, crown, trunk) and `HABITS`, what can become
+of a street tree: broad, several stems, oval, veteran, topped below wires, bent by the wind, sick, a few years old, umbrella, V sawn out round wires, sawn along a house, clipped ball or box,
+bushy, tall, beheaded, lost a limb, pyramid, forked at knee height, pruned hard. `look()` grows the base to the habit's height; leaves and bark keep their size, so an old tree has more leaves, not bigger ones.
+
+```
+blender -b -P blender/props/trees.py -- --kinds tree_plane [--looks 0,2] [--sheets [row|scan]] [--no-impostor]     # with --looks: scratch folder only
+blender -b -P blender/props/trees_foot.py -- [--sheets]                                                          # kind treefoot
+```
+
+In parts, so that the graphics card is only needed for a minute or two: `--phase sheet` (leaf atlas, bark), `--phase grow [--looks 0,2,4]` (stems and leaves, minutes, processor only,
+several processes at once), `--phase render` (far pictures, files, sheet).
+
+| File | Holds |
+| --- | --- |
+| `<kind>.far.glb` | LOD1 of all looks, about 7 k triangles each, one material: its bark is a strip inside the leaf atlas |
+| `<kind>.v<n>.glb` (`near`) | LOD0 of one look, 0.4 to 1.2 MB gzipped, fetched when somebody comes near |
+| `tex/leaves_<kind>_*`, `bark_<kind>_*` | shared by all looks; `tree_bits_*` (soil on the foot, sawn faces) and `tree_stake_*` by all kinds |
+| `tex/impostor_<kind>_*` | the far form: a picture of every look from 8 sides, baked from its own LOD0 (`trees_far.py`) |
+
+Full builds go to a staging folder (`work/props/trees/stage`), never straight to the game. Look at them there, then
+`venv/bin/python blender/props/trees_publish.py tree_plane [...]` packs and copies the files first (`glbpack.py`, half the size) and merges the kind's entries into the shared manifest last.
+
+**Size:** every entry has `height` (its own, metres) and `ref` (the reference height that a tile row's scale of 1 stands for). Wanted height = scale x `ref`; take a look whose own height
+is within 0.8 to 1.25 of that and scale by wanted / `height`. Never stretch a young tree to an old one's height: stem, bark and leaves would be far too big.
+
+**`treefoot`** (8 looks): a low mound of bare soil with leaves, needles or chips, for the foot of trees in lawns. Same place as the tree, turned to the slope of the ground, scale = 0.5 + the tree's height / 16
+(0.6 to 1.7). Looks 2 and 6 are needles: under pines, cypresses and redwoods. `Props.foot()` puts them there. Trees in lawns and yards have the height of the road in the rows; the game lifts
+them by the kerb, or the flare of the roots is under the grass.
+
 ### How to draw them
 
-Built so far: `tree_plane`, `tree_ficus`, `palm_canary` (`blender/props/trees.py`, one GLB per kind, v0-v2 with three LODs each). The other 16 kinds have no model yet.
 **Call `setupTree(mesh)` from `src/props-dev/trees.ts` once for every mesh that `loadProps()` returns for a `tree_*` or `palm_*` kind, before its first frame.**
-It does the three things below and adds `TreePlugin` to the material (once per material).
+It does the four things below and adds `TreePlugin` to the material (once per material).
 
 **Vertex colours are data, linear, not a colour:**
 
@@ -217,27 +246,39 @@ It does the three things below and adds `TreePlugin` to the material (once per m
 | --- | --- |
 | R | sway: 0 at the foot of the trunk, 1 at the edge of the crown |
 | G | flutter of the leaf card: 0 on wood, up to 1 at the tip of a twig |
-| B | phase: random per main limb (per frond on palms). On LOD2 it marks the quad instead: 0, 1/4, 2/4, 3/4 |
+| B | phase: random per main limb (per frond on palms).  |
 | A | crown occlusion: 1 = open sky, near 0 = deep inside the crown |
 
 1. `mesh.useVertexColors = false` and `mesh.hasVertexAlpha = false`. Babylon otherwise multiplies them into albedo and alpha: G is 0 on wood, so **trunks turn blue and
    purple**, and the occlusion in A eats holes into the leaves' alpha test.
 2. `material.twoSidedLighting = false`. The normals of the leaf cards point out of the crown on both sides of a card; flipping them gives confetti.
-3. The plugin reads the `color` attribute itself: A darkens sky light fully and sunlight by half, R, G and B move the vertices. Set the exported `wind` object every frame:
+3. Light through leaves: Babylon's translucency for `leaves_*` (0.42), tinted by the albedo. Babylon adds the direct part without the albedo, which
+   turns sunlit crowns lemon white; the plugin multiplies it in.
+4. The plugin reads the `color` attribute itself: A darkens sky light fully and sunlight by half, R, G and B move the vertices. Set the exported `wind` object every frame:
    `x`, `z` = direction times the sway at the crown's edge in metres, `flutter` in metres (about a quarter of that), `time` in seconds.
    The shadow map does not see the wind; that would need a `ShadowDepthWrapper`.
 
-**Materials:** `bark_<kind>`, `leaves_<kind>`, `impostor_<kind>`. Leaves are alpha TEST (`alphaCutoff` in the GLB, 0.40-0.42; never blend them), double-sided. The colour under the alpha is filled in,
-and alpha has a soft edge below the cutoff where the ordinary box-filtered mips would thin the crown out: don't change the cutoff.
-**Translucency** is in the material (`KHR_materials_diffuse_transmission`, which Babylon loads as sub-surface translucency: factor, tint, the albedo as its colour) and as `translucency: {k, tint}` in the manifest;
-there is no texture for it.
+**Wind and averaged frames (TAA):** with `wind.motion = true` every tree pixel writes how far it moved since the last frame into the scene's alpha, as a negative half float together with the share
+of ambient light (`packMotion`, `unpackMotion` in `TREE_MOTION_GLSL`). The averaging must fetch the old frame from there. Without it leaves smear into felt.
 
-**LOD2** is an atlas of 8 views by 3 variants, albedo with alpha and normals in the plane of the picture. Column k shows the tree from the azimuth `k * 45` degrees, with the camera at local
-`(-sin a, 0, cos a)`; k = 0 looks at the front (+z). Row n (from the top) is variant n. The mesh has four one-sided quads that cross in the trunk and carry the views 0, 2, 4, 6.
-With the plugin, quad 0 turns about y to the camera and takes the nearest view (`u += k / 8`), the other quads collapse; views switch without a blend. Without the plugin the four fixed quads are drawn as they are.
-Impostors have their own shade in the albedo: `receiveShadows = false` and no shadow casting.
+**Materials:** Leaves are alpha TEST (`cutoff` in the manifest; never blend them), double-sided. The colour under the alpha is filled in, and alpha has a soft edge below the cutoff where the ordinary
+box-filtered mips would thin the crown out: don't change the cutoff. The plugin reads one mip finer than usual for everything cut out by alpha.
+`tone` in the manifest (`trees_tone.py`) is a factor on what a leaf throws back, which brings the mean of the atlas to the species' own reflectance (`LEAF` there: plane .055 .085 .028); what comes *through* the
+leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigTint`) and tree to tree (`treeTint`), by the same rule near and far.
 
-**Distances:** `to` in the manifest's `lods`: LOD0 to 45 m, LOD1 to 120 m (palms 50 and 130), LOD2 beyond. Only the switches of `tree_plane` have been compared on screen, at 110 m.
+**Far form** (`src/props-dev/farTrees.ts`): one upright quad per tree, all trees of a kind in one draw. The atlas has one row per look and a column per 45 degrees. Colour picture: albedo, alpha.
+Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views, by chance in proportion to the angle, and moves it by its depth, so the
+tree turns without a jump. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
+All far trees share one mesh of ellipsoids for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
+`farLight` and `farLeaves` were set by eye and by the mean colour of crowns against LOD1 at 11, 16 and 18 h (`lod.mjs` can force a form).
+
+**Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 48 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. Neighbouring forms overlap in a band where one dissolves into the other,
+each pixel by a threshold that runs through all its values in 16 frames, the length of the averaging, so a still picture stands still. A tree inside a band is drawn in both forms.
+Kinds without `far` in the manifest (`palm_canary`) switch hard, as before.
+
+**Shadows, for every kind of prop** (`Props.fill` in `src/world/props.ts`): instances of a mesh are sorted, first those in the picture, then those that only the finest shadow map needs, then those for the coarser
+maps; the count is set before each pass. Things beside or behind the camera are in the shadow maps alone. LOD0 throws its own shadow only into the finest map; there and beyond LOD1 stands in for cars (`Kind.fine`),
+which have up to 90 k triangles near by. LOD2 throws none.
 
 ## Parked cars
 

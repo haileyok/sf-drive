@@ -1,5 +1,6 @@
 /** Fetches and prepares tile geometry off the main thread. */
-import { type MeshData, parseSfm } from "../core/sfm";
+import { type MeshData, pack, parseSfm } from "../core/sfm";
+import { splitPieces } from "../core/view";
 import { type ItemMesh, itemBytes, parseItems } from "./itemFile";
 
 const KIND: Record<string, number> = {
@@ -41,12 +42,13 @@ const own = (m: MeshData): MeshData => ({ ...m, index: m.index.slice(), attribut
 export type TileRequest =
   | { id: number; type: "ground"; url: string }
   | { id: number; type: "sfm"; url: string }
-  | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2; near?: "table" | number[] }
-  /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each */
-  | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2; fine: number }
+  | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
+  /** `fine`: which of the 4 x 4 parts of the cell get the fine models, one bit each; `lod` of the rest: 1 the coarse form, 3 the far form of what is
+   *  large enough to be seen, 2 the far form of large things only */
+  | { id: number; type: "items"; url: string; lib: string; cell: [number, number, number]; lod: 1 | 2 | 3; fine: number }
   | { id: number; type: "grass"; url: string; cell: [number, number, number]; tile: [number, number]; density: number };
 
-type Build = { buildTile(json: unknown, lod: 0 | 1 | 2, near?: "table" | number[]): MeshData[] };
+type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
 let buildings: Promise<Build> | null = null;
 
@@ -60,7 +62,9 @@ const library = new Map<string, ItemMesh[] | null>();
 const KEEP = 25e6, AT_ONCE = 6;
 let kept = 0;
 /** Beyond the reach of small things only what is larger than this is still drawn, in metres. */
-const LARGE = 0.95;
+const LARGE = 0.95, FLAT = 0.03;
+/** How large a thing looks from the street: what lies flat on the ground (lids, paper) is seen at a low angle and is gone long before other things of its length. */
+const seen = ([w, h, d]: number[]): number => (h < FLAT ? 0.12 * Math.max(w, d) : Math.max(h, 0.35 * w, 0.35 * d));
 const json = async <T>(u: string): Promise<T | null> => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? ((await r.json()) as T) : null; };
 
 /** The newest `n` stay. */
@@ -69,6 +73,17 @@ function remember<K, V>(m: Map<K, V>, k: K, n: number, make: () => V): V {
   m.delete(k); m.set(k, v);
   if (m.size > n) m.delete(m.keys().next().value as K);
   return v;
+}
+
+// ---- houses: the descriptions used last; near the camera they are built one by one ----
+const houses = new Map<string, Promise<unknown>>();
+async function plan(url: string): Promise<unknown> {
+  try {
+    const r = await fetch(url);
+    if (r.status === 404) return null; // no such tile
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } catch (e) { houses.delete(url); throw e; }
 }
 
 // ---- grass: tufts on a jittered grid over the lawns (grass.ts) ----
@@ -134,18 +149,19 @@ async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
   const wanted: { r: Row; name: string; fine: string; coarse: string }[] = [];
   for (const r of rows) {
     const kind = p.kinds[r[0]], c = cat[kind];
-    if (!c || (q.lod === 2 && Math.max(...c.size) < LARGE)) continue;
+    if (!c) continue;
     const name = `${kind}.v${r[1] < c.looks ? r[1] : 0}`;
     const part = Math.min(3, Math.floor((r[2] / size - ci) * 4)) + 4 * Math.min(3, Math.floor((r[4] / size - cj) * 4));
-    wanted.push({ r, name, fine: (q.fine >> part) & 1 ? `${name}.l0` : "", coarse: `${kind}.l1` });
+    wanted.push({ r, name, fine: (q.fine >> part) & 1 ? `${name}.l0` : "", coarse: `${kind}.l${q.lod === 1 ? 1 : 2}` });
+    if (!wanted[wanted.length - 1].fine && (q.lod === 2 ? Math.max(...c.size) < LARGE || c.size[1] < FLAT : seen(c.size) < (q.lod === 3 ? 0.14 : 0.05))) wanted.pop();
   }
   // the fine model of one look, or the coarse ones of a kind; a fine one that isn't there leaves the coarse one
   const got = await read(q.lib, new Set(wanted.map((w) => w.fine || w.coarse)));
   if (q.fine) for (const [k, v] of await read(q.lib, new Set(wanted.filter((w) => w.fine && !got.get(w.fine)).map((w) => w.coarse)))) got.set(k, v);
   const parts: { m: ItemMesh; r: Row }[] = [];
   for (const { r, name, fine, coarse } of wanted) {
-    const f = fine ? got.get(fine) : null;
-    for (const m of f ?? got.get(coarse) ?? []) if (m.name === `${name}.l${f ? 0 : 1}`) parts.push({ m, r });
+    const f = fine ? got.get(fine) : null, want = f ? `${name}.l0` : name + coarse.slice(-3);
+    for (const m of f ?? got.get(coarse) ?? []) if (m.name === want) parts.push({ m, r });
   }
   const out: MeshData[] = [];
   for (const material of ["item", "item_cut", "glow"]) {
@@ -179,16 +195,16 @@ async function items(q: TileRequest & { type: "items" }): Promise<MeshData[]> {
 async function run(q: TileRequest): Promise<MeshData[]> {
   if (q.type === "items") return items(q);
   if (q.type === "grass") return grass(q);
-  const r = await fetch(q.url);
-  if (r.status === 404) return []; // no such tile
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   if (q.type === "buildings") {
     const load = modules["../buildings/index.ts"];
     if (!load) return [];
     buildings ??= load();
-    const { buildTile } = await buildings;
-    return buildTile(await r.json(), q.lod, q.near);
+    const { buildTile } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url));
+    return d ? buildTile(d, q.lod, q.ask) : [];
   }
+  const r = await fetch(q.url);
+  if (r.status === 404) return []; // no such tile
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const buf = await r.arrayBuffer();
   if (buf.byteLength < 8 || new DataView(buf).getUint32(0, true) !== 0x314d4653) throw new Error(`not a tile (${r.headers.get("content-type")})`);
   const { meshes } = parseSfm(buf);
@@ -208,10 +224,17 @@ const fetched = (): number => {
 scope.onmessage = async (e) => {
   const q = e.data;
   try {
-    const meshes = await run(q);
+    let meshes = await run(q);
+    // in squares: only those that are seen get drawn
+    if (q.type === "items") meshes = meshes.map((m) => splitPieces(m, 16));
+    else if (q.type === "ground") meshes = meshes.map((m) => splitPieces(m, q.url.includes("_far") ? 64 : 32));
+    // houses.ts keeps its own lists
+    if (q.type !== "grass" && q.type !== "buildings") meshes = meshes.map(pack);
     const list = new Set<ArrayBufferLike>();
     for (const m of meshes) {
       list.add(m.index.buffer);
+      if (m.pieces) list.add(m.pieces.buffer);
+      if (m.packed) { list.add(m.packed.bytes.buffer); list.add(m.packed.box.buffer); }
       for (const a of Object.values(m.attributes)) list.add(a.data.buffer);
     }
     scope.postMessage({ id: q.id, meshes, bytes: fetched() }, { transfer: [...list] as ArrayBuffer[] });

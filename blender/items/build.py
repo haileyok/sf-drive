@@ -18,6 +18,7 @@ SCRATCH = Path.home() / "scratch-ref/sf-drive"
 BUILT = SCRATCH / "work/items/built"
 OUT = Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 BLENDER = SCRATCH / "tools/blender-5.3.1-linux-x64/blender"
+RUN = str(time.time())
 PACKS = [f.stem[8:] for f in sorted(HERE.glob("recipes_*.py"))]
 
 
@@ -43,8 +44,11 @@ def worker(argv):
         try:
             for n in range(d["looks"]):
                 cache = {}
-                for lod in (0, 1):
+                for lod in (0, 1, 2):
+                    itemkit.COVER.clear()
                     meshes = itemkit.build(name, n, lod, cache)
+                    if itemkit.COVER and itemkit.COVER[0] < (.7, .55)[lod - 1]:
+                        print(f"THIN {name}.v{n}.l{lod} keeps {itemkit.COVER[0]:.0%} of its leaves", flush=True)
                     for m, a in meshes:
                         for k, v in a.items():
                             arrays[f"{n}.{lod}.{m}.{k}"] = v
@@ -53,14 +57,14 @@ def worker(argv):
             traceback.print_exc()
             print(f"FAILED {name}", flush=True)
             continue
-        meta = {k: v for k, v in d.items() if k != "fn"} | {"info": info, "seconds": round(time.time() - t0, 1), "labels": dict(itemkit.USED)}
+        meta = {k: v for k, v in d.items() if k != "fn"} | {"info": info, "seconds": round(time.time() - t0, 1), "labels": dict(itemkit.USED), "run": os.environ.get("ITEMS_RUN")}
         np.savez(BUILT / f"{name}.npz", meta=json.dumps(meta), **arrays)
         print(f"BUILT {name} {meta['seconds']} s, tris {[i['tris'] for i in info]}", flush=True)
 
 
 def blender(argv):
     cmd = ["taskset", "-c", "0-11,24-35", "nice", "-n", "19", str(BLENDER), "-b", "--factory-startup", "-noaudio", "-t", "2", "-P", str(__file__), "--", *argv]
-    env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2"}
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "2", "ITEMS_RUN": RUN}
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
 
 
@@ -87,7 +91,7 @@ def pack(names):
             continue
         z = np.load(f)
         meta = json.loads(str(z["meta"]))
-        lo, hi, lods, half = np.full(3, 9e9), np.full(3, -9e9), [[], []], [0.0] * meta["looks"]
+        lo, hi, lods, half = np.full(3, 9e9), np.full(3, -9e9), [[], [], []], [0.0] * meta["looks"]
         for i in meta["info"]:
             lods[i["lod"]].append(i["tris"])
             for m in ("item", "item_cut", "glow"):
@@ -139,11 +143,14 @@ def main():
     bad = 0
     for p in ps:
         for l in p.communicate()[0].splitlines():
-            if l.startswith("BUILT "):
+            if l.startswith(("BUILT ", "THIN ")):
                 print(l)
             elif any(w in l for w in ("Error", "Traceback", "FAILED", "  File", "assert")):
                 print(l)
                 bad += l.startswith("FAILED")
+    lost = [k for k in todo if json.loads(str(__import__("numpy").load(BUILT / f"{k}.npz")["meta"])).get("run") != RUN] if not bad else []
+    if lost:
+        sys.exit(f"Blender died on the way, not built: {lost}")
     pack(kinds)
     print(f"{len(todo)} kinds in {time.time() - t0:.0f} s, {bad} failed")
 

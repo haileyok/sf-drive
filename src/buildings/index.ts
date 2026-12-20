@@ -16,32 +16,53 @@ const put = (s: Sink, b: Building, lod: Lod, fine = false) => {
   }
 };
 
+/** What `buildTile` is asked for besides a whole tile. */
+export interface Ask {
+  /** adds the mesh `table`: ROW numbers per building, see below */
+  rows?: boolean;
+  /** only these buildings (places in the file), two meshes each, named after the place */
+  ids?: number[];
+  /** those with their joinery as geometry (relief.ts) */
+  fine?: boolean;
+  /** where the tile lies: the meshes are in the city's coordinates then */
+  at?: [number, number];
+}
+
 /**
  * Meshes of one tile, in tile-local coordinates: `facade` (walls, trim, roofs) and `facade_glass` (everything with windows).
  * Both use the one material from `createFacadeMaterial`.
  *
- * near: "table" gives, instead of meshes, one row of ROW numbers per building: its place in the file, the box around its street fronts
- * (x0, y0, z0, x1, y1, z1) and where its triangles lie in the index of the two meshes of level 0 (start and count each).
- * A list of places in the file gives those buildings with all their joinery, two meshes each, named after the place (near.ts).
+ * A row of the table: place in the file, box around the street fronts (x0, y0, z0, x1, y1, z1; empty without any), box around all of it,
+ * and where its triangles lie in the index of the two meshes (start and count each).
  */
-export function buildTile(json: TileJson, lod: Lod, near?: "table" | number[]): MeshData[] {
-  const list = json.buildings ?? [];
+export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
+  const list = json.buildings ?? [], out: MeshData[] = [];
   paintStreet(list);
-  if (Array.isArray(near))
-    return near.flatMap((i) => {
-      const s = new Sink(40000);
-      if (list[i]) put(s, list[i], 0, true);
-      return s.finish().map((m) => ({ ...m, name: `${m.name} ${i}` }));
+  if (ask.ids)
+    for (const i of ask.ids) {
+      const s = new Sink(ask.fine ? 40000 : 9000);
+      if (list[i]) put(s, list[i], lod, ask.fine);
+      for (const m of s.finish()) out.push({ ...m, name: `${m.name} ${i}` });
+    }
+  else {
+    const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200);
+    const rows: number[] = [];
+    list.forEach((b, i) => {
+      const m0 = s.solid.m, g0 = s.glass.m, n0 = s.solid.n, w0 = s.glass.n;
+      put(s, b, lod);
+      if (ask.rows) rows.push(i, ...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n]), m0, s.solid.m - m0, g0, s.glass.m - g0);
     });
-  const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 120 + 200);
-  const rows: number[] = [];
-  list.forEach((b, i) => {
-    const m0 = s.solid.m, g0 = s.glass.m;
-    put(s, b, lod);
-    if (near) rows.push(i, ...frontBox(b), m0, s.solid.m - m0, g0, s.glass.m - g0);
-  });
-  if (!near) return s.finish();
-  return [{ name: "table", material: "", vertexCount: rows.length / ROW, index: new Uint32Array(0), attributes: { table: { data: new Float32Array(rows), size: ROW, normalized: false } } }];
+    out.push(...s.finish());
+    if (ask.rows) out.push({ name: "table", material: "", vertexCount: rows.length / ROW, index: new Uint32Array(0), attributes: { table: { data: new Float32Array(rows), size: ROW, normalized: false } } });
+  }
+  if (ask.at) for (const m of out) { const p = m.attributes.position?.data; if (p) for (let i = 0; i < p.length; i += 3) { p[i] += ask.at[0]; p[i + 2] += ask.at[1]; } }
+  return out;
+}
+
+function boxOf(...lists: [Float32Array, number, number][]): number[] {
+  const o = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const [p, a, b] of lists) for (let i = a * 3; i < b * 3; i += 3) for (let k = 0; k < 3; k++) { if (p[i + k] < o[k]) o[k] = p[i + k]; if (p[i + k] > o[k + 3]) o[k + 3] = p[i + k]; }
+  return o;
 }
 
 /** Box around the walls towards the street; empty for buildings without any. */

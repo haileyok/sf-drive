@@ -177,7 +177,7 @@ def leaf_litter(k):
         if h > w:  # upright on the sheet
             w, h = w * w / h, w
         with k.at(x, y, .0012 + .0003 * i, rx=k.u(-5, 5), ry=k.u(-5, 5), rz=k.u(0, 360)):
-            k.grid(lambda u, v: ((u - .5) * w, (v - .5) * h, c * (2 * u - 1) ** 2 + .3 * c * (2 * v - 1) ** 2 + t * .02 * (u - .5) * (v - .5) + .003), 4, 2, m)
+            k.grid(lambda u, v: ((u - .5) * w, (v - .5) * h, c * (2 * u - 1) ** 2 + .3 * c * (2 * v - 1) ** 2 + t * .02 * (u - .5) * (v - .5) + .003), 3, 1, m)
     tw = Mat("straw", "#6a5236", .9, wear=0, dirt=.3)
     for i in range(k.each([4, 7, 3, 5])):
         x, y, a, l = k.u(-R, R) * .8, k.u(-R, R) * .5, k.u(0, TAU), k.u(.05, .16)

@@ -1,5 +1,5 @@
 /** Building blocks of a street front: openings, trim, bays, cornices, doors, stairs, shop fronts, fire escapes. */
-import { ARCHED, L, SASH } from "./layers";
+import { ARCHED, L, SASH, SHOP_ROOMS } from "./layers";
 import { type Scheme, rnd } from "./palette";
 import { BELT_F, WATER_F, doorF, garageF, railF, shopF, windowF } from "./relief";
 import { F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, type Sink, type WinSpec } from "./sink";
@@ -365,8 +365,15 @@ export const FRAMES = [[34, 34, 36], [150, 152, 150], [60, 46, 34], [30, 44, 40]
 export const SIGNS = [[32, 34, 38], [238, 234, 224], [120, 30, 28], [26, 58, 52], [34, 46, 78], [200, 164, 76], [70, 44, 30], [222, 214, 196], [18, 18, 20], [58, 78, 60]];
 
 /** For tools: a function set here is told of every shop front, so that awnings, hanging signs and letters (src/buildings/dev/fixtures.ts) fit it. */
-export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean }
+export interface ShopSpot { F: Frame; u0: number; u1: number; ground: number; head: number; top: number; door: number; sign: boolean; awning: boolean; floor: number; glass: number; kind: number }
 export const shopProbe: { on: ((o: ShopSpot) => void) | null } = { on: null };
+
+const shopKind = (r: (i: number) => number): number => SHOP_ROOMS[Math.floor(r(6) * 32)];
+/** All panes of a shop show one room: where the middle of a pane stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
+export function inShop(o: Shop, r: (i: number) => number, u: number): { casing: number; reveal: number; seed: number } {
+  const w = o.u1 - o.u0;
+  return { casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: shopKind(r) * 23 + Math.floor(r(41) * 22.99) };
+}
 
 /** Glazed shop front between two piers: bulkhead, display windows, recessed door, transoms, sign board, awning. */
 export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
@@ -383,10 +390,10 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
   s.flat(F, o.u0, o.u1, -rev, 0, head, false, 0.5);
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
   const dw = 1.05, dc = w > 3.2 ? o.u0 + w * (r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78) : -1, dd = 1.0;
-  const glass = (a: number, b: number, key: number) => {
+  const glass = (a: number, b: number) => {
     const n = Math.max(1, Math.round((b - a) / 2.4)), pw = (b - a) / n;
     for (let i = 0; i < n; i++) {
-      const sp: WinSpec = { kind: SASH.shop, use: 2, cw: Math.min(12.7, q(Math.max(pw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(pw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), casing: 0, reveal: 0, seed: Math.floor(r(40 + key) * 255), trim: frame, sash: frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2 };
+      const sp: WinSpec = { kind: SASH.shop, use: 2, cw: Math.min(12.7, q(Math.max(pw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(pw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inShop(o, r, a + (i + 0.5) * pw), trim: frame, sash: frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2 };
       s.use(fm);
       s.window(F, sp, a + i * pw, a + (i + 1) * pw, floor + bh, head, -rev, a + (i + 0.5) * pw - sp.cw / 2, floor + bh - sp.sill, 0.95, 0.7);
       if (k.hi && i) s.box(F, a + i * pw - 0.03, a + i * pw + 0.03, floor + bh, head, -rev, -rev + 0.05, SIDES);
@@ -397,8 +404,8 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
   };
   if (dc > 0) {
     const a = dc - dw / 2 - 0.12, b = dc + dw / 2 + 0.12;
-    glass(o.u0, a, 1);
-    glass(b, o.u1, 2);
+    glass(o.u0, a);
+    glass(b, o.u1);
     // recessed doorway with splayed glass sides
     s.use(fm);
     door(k, F, dc, floor, -rev - dd, 7, frame, dw, 2.25, 0.75);
@@ -410,9 +417,9 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     s.flat(F, a, b, -rev - dd, -rev, head, false, 0.45);
     s.use(bulk);
     s.flat(F, a, b, -rev - dd, 0, floor + 0.01, true, 0.75);
-  } else glass(o.u0, o.u1, 1);
+  } else glass(o.u0, o.u1);
   const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning });
+  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind: shopKind(r) });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;

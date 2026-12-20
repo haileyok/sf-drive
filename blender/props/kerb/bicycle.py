@@ -45,8 +45,9 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
     bb, st, ht, hb = P(k["bb"]), P(k["seat"]), P(k["head"][0]), P(k["head"][1])
     ra, fa = P((k["rear"], R)), P((k["front"], R))
     rim = b.get("rim", "steel" if g.random() < .5 else "dark")
-    wheel(m, k["rear"], R, k["tyre"], rim, .032, g.uniform(0, 6))
-    if not b.get("stripped"):
+    if not b.get("nowheels"):
+        wheel(m, k["rear"], R, k["tyre"], rim, .032, g.uniform(0, 6))
+    if not b.get("stripped") and not b.get("nowheels"):
         wheel(m, k["front"], R, k["tyre"], rim, .028, g.uniform(0, 6))
     d = (ht - hb) / np.linalg.norm(ht - hb)
     T("frame", hb - d * .015, ht + d * .010, r * 1.12)

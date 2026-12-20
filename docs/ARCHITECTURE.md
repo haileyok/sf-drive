@@ -155,18 +155,25 @@ the direction of the ridge line (gable, hip), or the direction in which the roof
 3-8 floors), `commercial_old` (1900-1935 masonry), `warehouse`, `storefront`, `office_mid` (1950-80),
 `tower_glass`, `tower_stone`, `civic`, `church`, `shed`.
 `WORK/lotline.json` and `WORK/driveways.json` (`buildings_doors.py`): every flight of steps, door at grade and garage door at a street, taken from the code that draws them.
+`shut` in a building lists garages that are left out because no drive could reach their floor. `WORK/shops.json`: every shop front with its corners, floor, glass and kind of shop.
 The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, then billboards and items.
 `public/data/buildings_far.sfm`: plain blocks for everything in the 2.6 km ring outside the core.
 
 ### FACADES
-`src/buildings/index.ts` exports `buildTile(json, lod, near?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
+`src/buildings/index.ts` exports `buildTile(json, lod, ask?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
 and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
-LOD0 (up to about 220 m): real relief: bay windows, cornices, insets, doors, garages, stoops. LOD1: flat walls with the
-full facade shader. LOD2: the same shader on decimated blocks.
-Within about 30 m of the camera (`src/buildings/near.ts`) a building's triangles are taken out of the LOD0 mesh and replaced by the same building with its joinery as
-geometry (`relief.ts`: sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts). `buildTile(json, 0, "table")` gives the
-box and the index range of every building, `buildTile(json, 0, [i, ...])` the fine ones; the change dissolves in half a second.
-Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 20 rendered rooms, each with separate
+`src/buildings/houses.ts` holds and draws all houses. They lie in a few large buffers (walls and glass; near the camera, levels 1 to 3), and one
+call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. The page of a tile
+(`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
+- joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
+- level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
+- level 1, to 500 m: flat walls with the full facade shader, bays and roofs in shape. 340 triangles.
+- level 2, to 1400 m, and level 3 beyond: one sheet per wall with its windows, on ever simpler outlines. 60 and 23 triangles.
+Joinery and level 0 are built house by house (`ask.ids`, `ask.fine`); the table that comes with level 1 (`ask.rows`) says where each house lies in its tile,
+so that it can be left out there. A change of level dissolves within 0.35 s: the shader compares the same noise with both forms, so each pixel shows one of them.
+The two widest shadow maps and the mirror of the cars see coarser levels. No program is new after loading: all levels share two.
+Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
+Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 28 rendered rooms (all panes of a shop look into one room), each with separate
 layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`). Who is up
 and which lamp burns follows the clock: `roomLamps()`. The glass mirrors houses and trees from `public/data/skyline.png` (heights of roofs and crowns, 2 m per texel,
 `pipeline/buildings_skyline.py`; rerun it when buildings or trees move). `paintStreet` (palette.ts) keeps neighbours from having the same paint.

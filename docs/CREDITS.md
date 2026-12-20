@@ -19,3 +19,5 @@
 | Landmark textures (rock and concrete detail): Granite002B, Granite005B, Concrete034 | ambientCG.com | CC0 |
 | Tree bark: japanese_sycamore, fever_tree_bark (leaves, palm trunk and everything else on the trees are our own) | polyhaven.com | CC0 |
 | Trees from scans: island_tree_01 (leaves), searsia_burchellii (dead twigs), chinese_hackberry_bark, brown_mud_03 (soil on the foot); cut out, recoloured and grown on our own skeletons | polyhaven.com | CC0 |
+| Leaves on the trees: LeafSet001, 010, 011, 013, 014, 019, 022, 024; cut out and recoloured | ambientCG.com | CC0 |
+| Tree bark and wood: sakura_bark, bark_willow_02, japanese_zelkova_bark, bark_bluegum, trident_maple_bark, bark_brown_01, chinese_cedar_bark, pine_bark, metasequoia_bark, moss_wood (stakes); weeds on the ground: brown_mud_leaves_01 | polyhaven.com | CC0 |

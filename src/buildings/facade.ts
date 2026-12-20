@@ -263,7 +263,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           for (let j = 0; j < m; j++) {
             const bc = bays.find((y) => (y.u0 + y.u1) / 2 > q0 + gw / 2 && (y.u0 + y.u1) / 2 < q1 - gw / 2), cc = m > 1 ? q0 + ((q1 - q0) * (j + 0.5)) / m : bc ? (bc.u0 + bc.u1) / 2 : (q0 + q1) / 2;
             const g0 = f.gnd(cc - gw / 2), g1 = f.gnd(cc + gw / 2), v = Math.min(g0, g1) + Math.abs(g0 - g1) * 0.4;
-            if (!canGarage(cc) || f0 - v < 2.2) continue;
+            if (!canGarage(cc) || f0 - v < 2.2 || isShut(b, F, cc)) continue;
             garages.push({ u0: cc - gw / 2, u1: cc + gw / 2, v0: v, v1: v + Math.min(2.15, f0 - v - 0.22), kind: Math.floor(r(45) * 4) });
           }
         }
@@ -852,6 +852,9 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
   if (k.hi && curtain) for (let i = 1; i < n; i++) if (floors[i] < x.lv.g + 60) s.box(F, 0, len, floors[i] - 0.05, floors[i] + 0.05, 0, 0.05, F_FRONT | F_TOP | F_BOTTOM);
 }
 
+/** A garage that no drive could reach (pipeline/buildings_doors.py). */
+const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
+
 function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
   const { s, b, c, r } = x, { F, w } = f, len = F.len, f0 = floors[0], st = b.style;
   gridWall(x, k, F, floors, n, top, Math.max(f0, f.bottom), true, 0);
@@ -873,7 +876,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       const hd = Math.min(g + 4.2, topV);
       hole(Math.min(g0, g1) - 0.6, hd);
       lobbyDoor(x, k, f, u0, u1, g, hd);
-    } else if (parking || (st === "warehouse" && !retail && r(f.key + i) < 0.4)) {
+    } else if ((parking || (st === "warehouse" && !retail && r(f.key + i) < 0.4)) && !isShut(b, F, (u0 + u1) / 2)) {
       const rw = Math.min(u1 - u0, 3.8), uc = (u0 + u1) / 2, v1 = Math.min(g + 3.3, topV);
       ops.push({ u0: uc - rw / 2, u1: uc + rw / 2, v0: g, v1, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
       probe.on?.({ kind: "garage", F, u0: uc - rw / 2, u1: uc + rw / 2, y: g, out: 0, foot: g, bottom: g, kerb: f.w.d, steps: false, porch: false });

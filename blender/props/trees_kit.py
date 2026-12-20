@@ -77,7 +77,7 @@ def curve(p0, d0, p1, step, rng, wob=.06, d1=None):
 
 def colonize(sk, A, step, di, dk, rng, lvl, inertia=.6, trop=(0, 0, .08), noise=.12, frm=None, maxit=120, spread=.35):
     """space colonisation: grow from the nodes `frm` (default: every node) towards the attractors A"""
-    cap = len(sk.P) + 20000
+    cap = len(sk.P) + 80000
     P = np.empty((cap, 3))
     n = len(sk.P)
     P[:n] = sk.P
@@ -239,8 +239,9 @@ def ring_ids(m, wrap):
 
 
 def wood(sk, tile, sides, tol=.35, rmin=0.0, flare=.45, flare_h=.35, below=.3, lumps=.06, phase=None, ao=None, rng=None, maxchains=None,
-         collar=.45, min_len=0.0, buttress=0):
-    """tubes for every chain. tile = (metres round, metres along) of the bark picture. sides(r) -> polygon sides."""
+         collar=.45, min_len=0.0, buttress=0, strip=None):
+    """tubes for every chain. tile = (metres round, metres along) of the bark picture. sides(r) -> polygon sides.
+    strip = (uv box, metres wide, metres high): bark from a strip of an atlas, which can't repeat"""
     s = Soup()
     rng = rng or np.random.default_rng(1)
     phases = phase if phase is not None else np.zeros(sk.limb.max() + 2)
@@ -290,7 +291,7 @@ def wood(sk, tile, sides, tol=.35, rmin=0.0, flare=.45, flare_h=.35, below=.3, l
         m = sides(max(r0, R[0] if root else 0))
         T, N, B = frames(P)
         circ = 2 * np.pi * r0
-        full = circ > tile[0] * .55 and m >= 6
+        full = circ > tile[0] * .55 and m >= 6 and not strip
         rep = max(1, round(circ / tile[0]))
         k = m + 1 if full else m
         a = np.arange(k) / m * 2 * np.pi
@@ -332,6 +333,10 @@ def wood(sk, tile, sides, tol=.35, rmin=0.0, flare=.45, flare_h=.35, below=.3, l
             nn = unit(nn * (1 - w) + np_ * w)
         vv = (v0 + L) / tile[1]
         voff[c[1:] if not root else c] = v0 + sk.L[c[1:] if not root else c] - (sk.L[c[0]])
+        if strip:
+            (ua, va, ub, vb), sw, sh = strip
+            u = ua + (ub - ua) * np.clip(np.abs((np.arange(m) / m * 2) % 2 - 1) * circ / 2 / sw, 0, 1)
+            vv = va + (vb - va) * np.clip(L / sh + (0 if root else rng.uniform(0, max(.05, 1 - L[-1] / sh))), 0, 1)
         UV = np.stack([np.repeat(u[None], len(P), 0), np.repeat(vv[:, None], k, 1)], -1)
         limb = sk.limb[c[-1]]
         col = np.zeros((len(P), k, 4))

@@ -8,6 +8,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { Scene } from "@babylonjs/core/scene";
+import { view } from "../core/view";
 import type { GroundTextures } from "./groundMaterial";
 import { LAWN_GLSL } from "./lawn";
 import { TilePool } from "./tilePool";
@@ -159,7 +160,9 @@ export class Grass {
 
   update(x: number, y: number, z: number, ground: number): void {
     const high = y - ground > 25;
-    if (Math.hypot(x - this.lx, z - this.lz) < 1.2 && !this.dirty) return;
+    // in a fast drive not in every frame
+    const gone = Math.hypot(x - this.lx, z - this.lz);
+    if (gone < 1.2 + view.speed * 0.1 && !(this.dirty && (view.speed < 8 || gone > 1))) return;
     this.lx = x; this.lz = z; this.dirty = false;
     this.near.n = this.far.n = 0;
     const now = performance.now(), i0 = Math.floor(x / CELL), j0 = Math.floor(z / CELL), r = Math.ceil(FAR / CELL);
@@ -177,8 +180,9 @@ export class Grass {
     for (const b of [this.near, this.far]) {
       b.mesh.isVisible = b.n > 0;
       b.mesh.thinInstanceCount = b.n;
-      b.mesh.thinInstanceBufferUpdated("matrix");
-      b.mesh.thinInstanceBufferUpdated("gtuft");
+      if (!b.n) continue;
+      b.mesh.thinInstancePartialBufferUpdate("matrix", b.n, 0);
+      b.mesh.thinInstancePartialBufferUpdate("gtuft", b.n, 0);
     }
     if (this.cells.size > 160) for (const [k, c] of this.cells) if (!c.busy && now - c.used > 15000) this.cells.delete(k);
   }
