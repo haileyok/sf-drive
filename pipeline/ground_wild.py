@@ -93,7 +93,8 @@ def region(slope, tall, paved):
     w = (w | q) & land & ~b & ~hard
     row = land & ~b & ~hard & (rasterize([g for g, _ in parcels()]) == 0)
     w = binary_opening(w & ~(row & paved), np.ones((3, 3)))
-    strip = row & ~paved & (distance_transform_edt(~binary_opening(w, np.ones((9, 9)))) < EDGE)
+    far = distance_transform_edt(~binary_opening(w, np.ones((9, 9))))
+    strip = row & ~paved & ((far < EDGE) | (far < 3 * EDGE) & (uniform_filter(slope, 9) > 0.25))
     return binary_closing(w | binary_opening(strip, np.ones((3, 3))), np.ones((3, 3))) & land & ~b & ~hard
 
 
@@ -113,7 +114,9 @@ def smooth(m, r, least):
 
 
 def build():
-    from scipy.ndimage import binary_closing, binary_opening, gaussian_filter, median_filter
+    from scipy.ndimage import binary_closing, binary_opening, distance_transform_edt, gaussian_filter, median_filter
+
+    from ground_surface import rasterize
 
     h, slope, tall = grids()
     c = colours()
@@ -132,7 +135,9 @@ def build():
     low = (w & (big < 0.7)).astype(np.float32)
     mean = gaussian_filter(lum * low, 14) / np.maximum(gaussian_filter(low, 14), 0.02)
     bare = w & ~wood & ~rock & (lum > mean + 11) & (lum > 92) & (green < 5) & (big < 0.4)
-    bare = binary_opening(bare, np.ones((2, 2)))
+    # soil fades into the grass by the map that lawn.ts reads, and that begins 3.5 m from the kerb
+    D = pickle.loads((WORK / "ground_faces.pkl").read_bytes())
+    bare = binary_opening(bare & (distance_transform_edt(rasterize([f for f, l in zip(D["faces"], D["label"]) if l in ("block", "island", "sliver")]) > 0) > 4.5), np.ones((2, 2)))
     scrub = w & ~wood & ~rock & ~bare & ((big > 0.55) | (gaussian_filter(green, 1.0) > 9))
     scrub = binary_opening(binary_closing(scrub, np.ones((3, 3))), np.ones((3, 3)))
     out = np.zeros(w.shape, np.uint8)

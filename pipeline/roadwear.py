@@ -169,7 +169,7 @@ def open_ground():
     S, n = pickle.load(open(WORK / "surfaces.pkl", "rb")), (int(z1 - z0) * 2, int(x1 - x0) * 2)
     rows = [(f[2], c) for f in S["faces"] for c in [dict(grass=1, meadow=2, ivy=2, weeds=2, dirt=3, rock=3).get(f[3])] if c]
     k = rasterize(rows, n, transform=Affine(.5, 0, x0, 0, .5, z0), dtype=np.uint8)
-    soil = gaussian_filter((k == 3).astype(np.float32), 2.4)
+    soil = gaussian_filter((k == 3).astype(np.float32), 3.2)
     soil = soil / np.maximum(maximum_filter(soil, 9), .4)              # a narrow trail is as bare in its middle as a wide place
     wild = gaussian_filter((k == 2).astype(np.float32), 4.0)
     b = np.maximum(DRY + (1 - DRY) * soil, 0) * np.clip((soil + wild) / .3, 0, 1)
