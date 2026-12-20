@@ -67,6 +67,10 @@ const all = Object.keys(manifest.kinds);
 const want = (q.get("kinds") ?? "").split(",").filter(Boolean);
 const names = want.length ? want.flatMap((k) => all.filter((n) => n === k || n.startsWith(`${k}.`) || (k.endsWith("*") && n.startsWith(k.slice(0, -1))))) : all;
 const props = await loadProps(scene, base, manifest, names);
+if ((q.get("lods") ?? q.get("lod") ?? "0").split(",").includes("0")) { // the close-up model may be a file of its own
+  const near = await loadProps(scene, base, manifest, names.filter((n) => manifest.kinds[n].near), "near");
+  for (const [n, p] of near) props.get(n)!.lods[0] = p.lods[0];
+}
 const lod = num("lod", 0), gap = num("gap", 0.8);
 const lodList = q.has("lods") ? q.get("lods")!.split(",").map(Number) : [lod];
 const rows = num("rows", 1), rowStep = num("step", 12);

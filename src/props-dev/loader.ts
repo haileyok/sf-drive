@@ -13,6 +13,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 
 export interface ManifestEntry {
@@ -20,7 +21,19 @@ export interface ManifestEntry {
   lods: { node: string; tris: number; slots: string[]; to?: number }[];
   [extra: string]: unknown;
 }
-export interface SharedMaterial { color: string; normal?: string; orm?: string; cutoff?: number; twoSided?: boolean }
+export interface SharedMaterial {
+  /** texture, or "#rrggbb" (sRGB) for a plain colour */
+  color: string;
+  normal?: string; orm?: string; cutoff?: number; twoSided?: boolean;
+  /** plain values for a material without `orm` */
+  roughness?: number; metallic?: number;
+  /** see-through film that keeps its full reflections: window glass, lamp covers */
+  alpha?: number;
+  /** clear coat: how much (0..1), or a texture with the amount in red and the roughness in green */
+  coat?: number | string;
+  /** "#rrggbb" it gives off; the game drives the slots in SLOTS (world/props.ts) itself */
+  emissive?: string;
+}
 export interface Manifest {
   kinds: Record<string, ManifestEntry>;
   /** kinds whose variants are interchangeable, with how many there are */
@@ -44,16 +57,21 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
   const have = all.get(slot);
   if (have) return have;
   const m = new PBRMaterial(slot, scene);
+  // Said outright, as Babylon's glTF loader does: left open, a mesh whose vertex colours have four channels counts as see-through,
+  // and is drawn without writing depth or casting a shadow.
+  m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+  m.enableSpecularAntiAliasing = true;
   const tex = (url: string, srgb: boolean) => {
     const t = new Texture(base + url, scene, { invertY: false });
     t.gammaSpace = srgb;
     t.anisotropicFilteringLevel = 8;
     return t;
   };
-  m.albedoTexture = tex(d.color, true);
+  if (d.color.startsWith("#")) m.albedoColor = Color3.FromHexString(d.color).toLinearSpace();
+  else m.albedoTexture = tex(d.color, true);
   if (d.normal) m.bumpTexture = tex(d.normal, false);
-  m.metallic = d.orm ? 1 : 0;
-  m.roughness = d.orm ? 1 : 0.8;
+  m.metallic = d.metallic ?? (d.orm ? 1 : 0);
+  m.roughness = d.roughness ?? (d.orm ? 1 : 0.8);
   if (d.orm) {
     m.metallicTexture = tex(d.orm, false);
     m.useAmbientOcclusionFromMetallicTextureRed = true;
@@ -61,7 +79,19 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
     m.useRoughnessFromMetallicTextureAlpha = false;
     m.useMetallnessFromMetallicTextureBlue = true;
   }
-  if (d.cutoff !== undefined) {
+  if (d.coat !== undefined) {
+    const c = m.clearCoat;
+    c.isEnabled = true;
+    c.intensity = typeof d.coat === "number" ? d.coat : 1;
+    c.roughness = typeof d.coat === "number" ? 0.04 : 1;
+    if (typeof d.coat === "string") c.texture = tex(d.coat, false); // red and green of the one texture
+  }
+  if (d.alpha !== undefined) {
+    m.alpha = d.alpha;
+    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+  }
+  if (d.emissive) m.emissiveColor = Color3.FromHexString(d.emissive).toLinearSpace();
+  if (d.cutoff !== undefined && m.albedoTexture) {
     m.albedoTexture.hasAlpha = true;
     m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
     m.alphaCutOff = d.cutoff;
