@@ -46,7 +46,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
                    "forms": [ null or { "file", "corner": 0, "corners", "tri": 0, "tris" },  { "corner", "corners", "tri", "tris" }, {...}, {...} ] } ] }
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
-(3 u16 each, numbers within their own form). `l0` files the same. In a triangle (a, b, c)
+(3 u16 each, numbers within their own form). `l0` files the same, and `forms[0]` has `pictures` of its own: `{ "file", "corner", "corners", "tri", "tris", "pictures": { "colour", "tint", "bump", "hollow" } }`, all under `look/`. In a triangle (a, b, c)
 `cross(b - a, c - a)`, worked out with these numbers, points INTO the body; the other way round it is not drawn. The four `pictures` of a look are
 files of their own (WebP): `layers()` in `src/core/textures.ts` packs them on the card, the number of the look is its layer.
 `moves.bin` has no head: `bodies` x `moments` rows of 24 bones x 3 rows of 4 half floats. A corner in the resting pose, `v = (x, y, z, 1)`, goes to `(dot(row0, v), dot(row1, v), dot(row2, v))`, in metres for somebody 1.72 m tall;
@@ -55,7 +55,7 @@ the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72
 ### Pictures
 For `l1` to `l3`, a set for each look: `colour` 512 x 512, sRGB, **without** what the palette gives (grey folds and weave for cloth that is tinted, real colour for prints and skin's
 reds); `tint` 512, grey: how much the palette colours here (the colour is `colour * mix(1, palette * 2, tint)`, so half grey under full tint is the palette's own colour); `bump` 256: normal's x and y and the
-roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 1024. No picture with alpha (browsers multiply it in). All people together at most 70 MB on the card and 14 MB to load before the first one is seen.
+roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 1024 with an unwrapping of its own; `l1` to `l3` share one. No picture with alpha (browsers multiply it in). All people together at most 70 MB on the card and 14 MB to load before the first one is seen.
 
 ## Colours
 `people.json` lists for each look what may be combined: `{ "name", "body", "tall": [m, m], "kind": ["office","street","tourist","home","sport","night","old"], "tint": { "skin": [[r,g,b],..], "hair": [..],
