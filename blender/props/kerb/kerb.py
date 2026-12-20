@@ -742,8 +742,8 @@ LOOKS = {
     ("news_rack", 0): [dict()], ("news_rack", 1): [dict()],
 }
 
-import kerb2, kerb3
-for q, l in ((kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3)):
+import kerb2, kerb3, subway
+for q, l in ((kerb2.MAKE2, kerb2.LOOKS2), (kerb3.MAKE3, kerb3.LOOKS3), (subway.MAKE4, subway.LOOKS4)):
     MAKE.update(q)
     LOOKS.update(l)
 

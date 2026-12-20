@@ -1,7 +1,7 @@
 """Quick pictures of built models on the processor, without Blender or a browser: for checking shapes, normals and texture mapping, not light.
 python look.py <out.png> <texture folder> <camera> <a.npz>[@x,y,z] ...     camera: az,el,dist,fov,tx,ty,tz[,w,h]
 az 0 looks at the front (from -Y). Texture of slot s: s_c.png, s_n.png, s_orm.png; `--map lens_red=steel_bits,...` borrows another slot's."""
-import sys
+import os, sys
 from pathlib import Path
 import numba as nb
 import numpy as np
@@ -66,6 +66,9 @@ def picture(out, tex, cam, files, maps={}, alpha=("car_glass", "car_glass_dark",
     k = np.arange(-20, 20)
     gx, gy = (x.ravel()[:, None] for x in np.meshgrid(k, k))
     g = np.concatenate([np.stack([gx + a_, gy + b_, np.zeros((len(gx), 3))], -1) for a_, b_ in ((np.array((0, 1, 1)), np.array((0, 0, 1))), (np.array((0, 1, 0)), np.array((0, 1, 1))))]).astype(float)
+    if "LOOK_HOLE" in os.environ:  # half sizes of a pit that would lie under the ground
+        q = np.abs(g[:, :, :2].mean(1)) < [float(x) for x in os.environ["LOOK_HOLE"].split(",")]
+        g = g[~q.all(1)]
     m = len(g)
     V.append(g); N.append(np.tile([0, 0, 1.], (m, 3, 1))); Q.append(np.zeros((m, 3, 2))); C.append(np.full((m, 3, 3), .22)); S_.append(np.full(m, -1))
     V, N, Q, C, S_ = (np.concatenate(x) for x in (V, N, Q, C, S_))
