@@ -31,7 +31,7 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.
 - **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- **Downloads**: free licences only (CC0, CC BY, public domain), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
+- **Downloads**: free licences only (CC0, CC BY, public domain, MIT with its notice in CREDITS.md), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
   no name, address or project detail (User-Agent `asset-fetch/1.0`).
 - Everything printed (signs, posters, packaging, plates) uses invented companies.
 - Say what was checked and how, and what was not. A tidy report of an unlooked-at thing is worth nothing.

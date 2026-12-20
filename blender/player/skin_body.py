@@ -32,13 +32,13 @@ def dress(name, tile, S, B, joints=(), red=(), tip=()):
         a = ((P - np.asarray(c0, np.float32)) * d).sum(-1); near = np.exp(-((P - np.asarray(c0, np.float32)) ** 2).sum(-1) / (w * 1.9) ** 2)
         for o, b in ((0, 1), (-.33, .8), (.33, .8), (-.62, .5), (.62, .5)): crease = np.maximum(crease, b * near * np.exp(-((a - o * w + F(5, 2, 7) * 1.1) / .55) ** 2))
     h -= .13 * crease; nail, al, ac = nails(P, s.N, tip) if len(tip) else (z, z, z); edge = smooth(.02, .5, nail) * smooth(.98, .5, nail); h = h * (1 - nail) + nail * (.02 * F(.9, 2, 9)) - .10 * edge
-    blood = sk["blood"] * (.72 + .28 * F(14, 4, 60, .6) + .16 * F(3, 3, 61)); mel = sk["melanin"] * (.92 + .16 * F(24, 3, 50) + .12 * F(5, 3, 51))
+    blood = sk["blood"] * (.55 + .28 * F(14, 4, 60, .6) + .16 * F(3, 3, 61)); mel = sk["melanin"] * (.92 + .16 * F(24, 3, 50) + .12 * F(5, 3, 51))
     for c0, r, a in red: blood = blood + a * sk["blood"] * np.exp(-((P - np.asarray(c0, np.float32)) ** 2).sum(-1) / (r * r))
     blood = blood + .25 * sk["blood"] * crease; rg = np.random.default_rng(seed + tile); ok = np.argwhere(s.inside & (nail < .1)); pick = ok[rg.integers(len(ok), size=60000)]; at = lambda a: a[pick[:, 0], pick[:, 1]]
-    area = at(np.linalg.norm(np.cross(s.du, s.dv), axis=-1)).clip(0, 4 * mm ** 2); keep = rg.random(len(pick)) < area * .028 * len(ok) / len(pick) * sk["freckles"] * (1 + .9 * at(F(20, 3, 70))); C = P[pick[keep][:, 0], pick[keep][:, 1]].astype(np.float64)
-    R = np.clip(rg.lognormal(np.log(.6), .4, len(C)), .25, 1.7); A_ = np.clip(rg.beta(1.5, 4.0, len(C)) * (.62 + .55 * R), .05, .65); st, order = T.spot_list(C, 3.8); fr = T.spots(P, M, 3.8, st, order, C, R, A_, F(1.1, 2, 71) * .55, .6); mel = mel + fr * (1 - nail)
+    area = at(np.linalg.norm(np.cross(s.du, s.dv), axis=-1)).clip(0, 4 * mm ** 2); keep = rg.random(len(pick)) < area * .035 * len(ok) / len(pick) * sk["freckles"] * (1 + .9 * at(F(20, 3, 70))); C = P[pick[keep][:, 0], pick[keep][:, 1]].astype(np.float64)
+    R = np.clip(rg.lognormal(np.log(.42), .38, len(C)), .22, 1.2); A_ = np.clip(rg.beta(1.5, 4.0, len(C)) * (.62 + .55 * R), .05, .65); st, order = T.spot_list(C, 3.8); fr = T.spots(P, M, 3.8, st, order, C, R, A_, F(1.1, 2, 71) * .5, .85); fr = fr * (1 - nail)
     v = np.exp(-(T.fbm(P * np.array([1, 1, .45], np.float32), M, 13, 2, seed + 63) / .045) ** 2) * .5
-    col = np.array([.785, .640, .545]) * np.exp(-(mel[..., None] * np.array([.27, .60, 1.05]) + np.clip(blood, 0, 2)[..., None] * np.array([.12, .92, .70]))) * (1 - .05 * v[..., None] * np.array([1.6, .75, .1]))
+    col = np.array([.785, .640, .545]) * np.exp(-(mel[..., None] * np.array([.27, .60, 1.05]) + np.clip(blood * (1 - .5 * fr), 0, 2)[..., None] * np.array([.12, .92, .70]) + fr[..., None] * np.array([.36, .74, 1.12]))) * (1 - .05 * v[..., None] * np.array([1.6, .75, .1]))
     k = nail[..., None]; moon = smooth(-.62, -.78, al + .25 * ac * ac); free = smooth(.80, .86, al); nc = np.array([.70, .415, .355]) * (1 - .08 * np.abs(ac))[..., None]; nc = nc + (np.array([.74, .55, .49]) - nc) * (moon * .6)[..., None]; nc = nc + (np.array([.70, .64, .56]) - nc) * free[..., None]; col = col * (1 - k) + nc * k; col *= (1 - .35 * edge)[..., None]
     rough = np.clip(.50 + .05 * F(7, 3, 95) - .03 * lines, .3, .7) * (1 - nail) + .24 * nail
     x, y = s.normal(np.where(M, h, 0).astype(np.float32)); base = np.sqrt(np.maximum(1 - x * x - y * y, .05)); n = s.Tg * x[..., None] + s.B * y[..., None] + s.N * base[..., None]

@@ -87,7 +87,7 @@ def dress(sheet, P0, l, face, u68):
         inn = spline(u68[60:68]); wet = smooth(-1.6 / s.mm, .6 / s.mm, signed(inn, S, box(inn, .05))).astype(np.float32); mouth = np.exp(-np.maximum(-dl * s.mm, 0) / 7) * (1 - lips)
         for e in (u68[36:42], u68[42:48]):
             q = spline(e); d = signed(q, S, box(q, .05)) * s.mm; wat = np.maximum(wat, smooth(-.9, .3, d)); lash = np.maximum(lash, np.exp(-((d + .8) / 1.1) ** 2))
-    hair = P0["hairline"](P, l); top = smooth(-2.5, 3.5, hair)            # 1 where the scalp is
+    hair = P0["hairline"](P, l); top = smooth(-7, 9, hair + 5 * T.fbm(P, M, 5, 3, seed + 91))            # 1 where the scalp is
     # relief in mm
     big = T.fbm(P, M, 11, 3, seed) * .055 + T.fbm(P, M, 3.6, 3, seed + 5) * .022
     dens = T.fbm(P, M, 16, 2, seed + 9)
@@ -109,47 +109,54 @@ def dress(sheet, P0, l, face, u68):
         h += .16 * np.exp(-((dl * s.mm + .3) / .75) ** 2) * (1 - wet)     # the fine rim around the red
     h = np.where(M, h, 0).astype(np.float32); cav = np.clip(1 - (gaussian_filter(h, .35 / s.mm) - h) * 9, .25, 1)
     # colour: reflectance of pale skin without pigments, weakened by melanin and blood
-    sk = P0["skin"]; mel = sk["melanin"] * (1 + .10 * T.fbm(P, M, 26, 3, seed + 50) + .10 * T.fbm(P, M, 5, 3, seed + 51) + .28 * lid - .15 * neck + .10 * fore)
-    blood = sk["blood"] * (.80 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .85 * cheek * (.8 + .5 * dens) + .75 * nose + .95 * ear + .28 * chin + .30 * apple + .30 * lid + .22 * under - .14 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
+    top_ = np.clip(ball(P, l[27] + [0, 0, 55], 40), 0, 1); sk = P0["skin"]; mel = sk["melanin"] * (1 + .10 * T.fbm(P, M, 26, 3, seed + 50) + .10 * T.fbm(P, M, 5, 3, seed + 51) + .10 * lid - .10 * neck + .10 * fore + .12 * top_)
+    blood = sk["blood"] * (.62 + .16 * T.fbm(P, M, 12, 4, seed + 60, .6) + .16 * T.fbm(P, M, 2.6, 3, seed + 61) + .60 * cheek * (.8 + .5 * dens) + .95 * nose + .85 * ear + .30 * chin + .40 * apple + .06 * lid + .10 * under - .16 * fore + .55 * mouth * (P[..., 2] < l[51][2] + 12) * .5 + .25 * neck * T.fbm(P, M, 18, 2, seed + 62))
     veins = np.exp(-(T.fbm(P, M, 9, 2, seed + 63) / .05) ** 2) * np.clip(lid * .8 + ball(P, l[0] * .4 + l[17] * .6 + [0, 8, 22], 16) * .6 + ball(P, l[16] * .4 + l[26] * .6 + [0, 8, 22], 16) * .6, 0, 1)
-    blue = .045 * veins + .030 * under
+    blue = .045 * veins + .050 * under
     # freckles: many small, few large, thick over nose and cheeks
-    rg = np.random.default_rng(seed); ok = np.argwhere(s.inside & (lips < .2) & (wat < .3)); pick = ok[rg.integers(len(ok), size=60000 if face else 24000)]
+    rg = np.random.default_rng(seed); ok = np.argwhere(s.inside & (lips < .2) & (wat < .3)); pick = ok[rg.integers(len(ok), size=160000 if face else 60000)]
     area = np.linalg.norm(np.cross(s.du, s.dv), axis=-1)[pick[:, 0], pick[:, 1]].clip(0, 6 * s.mm ** 2); at = lambda a: a[pick[:, 0], pick[:, 1]]
-    want = np.clip(.07 + 1.15 * at(bridge) + .55 * at(nose) + 1.0 * at(apple) + .8 * at(cheek) + .42 * at(fore) + .16 * at(chin) - .35 * at(under) - .5 * at(lid), .03, 1.4) * (1 - .8 * at(ear)) * (1 + .9 * at(T.fbm(P, M, 15, 3, seed + 70)))
-    # twenty a square centimetre, most of them faint, where they are thickest
-    keep = rg.random(len(pick)) < np.clip(want, 0, 2) * area * .24 * len(ok) / len(pick) * sk["freckles"]; pick = pick[keep]; C = P[pick[:, 0], pick[:, 1]].astype(np.float64)
-    R_ = np.clip(rg.lognormal(np.log(.44), .42, len(C)), .2, 1.35); A = np.clip(rg.beta(1.5, 4.0, len(C)) * (.62 + .55 * R_), .05, .7); cell = 3.8
-    st, order = T.spot_list(C, cell); fr = T.spots(P, M, cell, st, order, C, R_, A, T.fbm(P, M, 1.1, 2, seed + 71) * .55, .55); fr *= .86 + .3 * T.fbm(P, M, .7, 2, seed + 72)
+    want = np.clip(.10 + 1.3 * at(bridge) + .75 * at(nose) + 1.15 * at(apple) + .55 * at(cheek) + .30 * at(fore) + .12 * at(chin) - .25 * at(under) - .5 * at(lid), .04, 1.5) * (1 - .8 * at(ear)) * (1 + .5 * at(T.fbm(P, M, 22, 3, seed + 70)))
+    # forty a square centimetre where they are thickest, most of them faint
+    keep = rg.random(len(pick)) < np.clip(want, 0, 2) * area * .42 * len(ok) / len(pick) * sk["freckles"]; pick = pick[keep]; C = P[pick[:, 0], pick[:, 1]].astype(np.float64)
+    R_ = np.clip(rg.lognormal(np.log(.36), .38, len(C)), .2, 1.15); A = np.clip(rg.beta(1.5, 3.4, len(C)) * (.75 + .35 * R_), .05, .8); cell = 3.8
+    st, order = T.spot_list(C, cell); fr = T.spots(P, M, cell, st, order, C, R_, A, T.fbm(P, M, 1.1, 2, seed + 71) * .5, .85); fr *= .86 + .3 * T.fbm(P, M, .7, 2, seed + 72)
     fr2 = T.spots(P, M, cell, st, order, C + rg.normal(0, 9, C.shape), R_ * 1.35, A * .30, T.fbm(P, M, 1.6, 2, seed + 73) * .5, .8); fr = 1 - (1 - fr) * (1 - fr2)
     print("  freckles", len(C), "%.0f s" % (time.time() - t0))
-    mel = mel + 1.05 * fr * (1 - lips) * (1 - wat)
+    fr = fr * (1 - lips) * (1 - wat)
     sm = np.array([.27, .60, 1.05]); sb = np.array([.12, .92, .70]); base = np.array([.785, .640, .545])
-    od = mel[..., None] * sm + np.clip(blood, 0, 2)[..., None] * sb; col = base * np.exp(-od)
+    od = mel[..., None] * sm + np.clip(blood * (1 - .5 * fr), 0, 2)[..., None] * sb + fr[..., None] * np.array([.36, .74, 1.12]);          # a freckle is pigment, not blood
+    col = base * np.exp(-od)
     col = col * (1 - blue[..., None] * np.array([1.6, .75, .1]))
     red = np.array([.505, .200, .172]) * (1 + .20 * T.fbm(P, M, 4, 3, seed + 80)[..., None]) * (1 - .10 * (T.fbm(P * np.array([1, .25, .22], np.float32), M, 1.15, 3, seed + 30, .6) < -.12)[..., None])
     k = (lips * .82)[..., None]; col = col * (1 - k) + red * k; k = (wet * .55)[..., None]; col = col * (1 - k) + np.array([.42, .125, .11]) * k
     k = (wat * .85)[..., None]; col = col * (1 - k) + np.array([.56, .27, .235]) * k
     col *= (1 - .17 * lash * (1 - wat))[..., None]                        # roots of the lashes
     nos = np.zeros_like(z)
-    if face: nos = np.maximum(ball(P, l[32] + [-1, 3, 1.5], 4.6), ball(P, l[34] + [1, 3, 1.5], 4.6)) * smooth(.42, .12, ao); col = col * (1 - .75 * nos[..., None]) + np.array([.17, .045, .035]) * .75 * nos[..., None]
+    if face: nos = np.maximum(ball(P, l[32] + [-1, 4, 2.5], 6.5), ball(P, l[34] + [1, 4, 2.5], 6.5)) * smooth(.36, .10, ao)
+    hole = np.maximum(nos, .85 * ear * smooth(.20, .05, ao)); col = col * (1 - .93 * hole[..., None]) + np.array([.030, .012, .010]) * .93 * hole[..., None]
     root = np.array(P0["hair"]["color"]); k = (top * .55 * (.75 + .5 * T.fbm(P, M, 2.2, 3, seed + 90)))[..., None]; col = col * (1 - k) + (col * .35 + root * .45) * k
     col *= (1 - .16 * pits * (.5 + pore))[..., None]
     rough = np.clip(.485 - .105 * nose - .06 * bridge - .055 * fore - .03 * chin - .03 * lid + .03 * neck - .15 * lips - .12 * wet + .05 * ear + .05 * T.fbm(P, M, 7, 3, seed + 95) + .03 * pits, .2, .75)
     rough = rough * (1 - wat) + .13 * wat
     x, y = s.normal(h); lin = np.clip(col, 0, 1); srgb = np.where(lin < .0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-9) ** (1 / 2.4) - .055)
-    C_ = np.concatenate([srgb, z[..., None]], -1).astype(np.float32); N_ = np.stack([x * .5 + .5, y * .5 + .5], -1).astype(np.float32); M_ = np.stack([rough, cav * (1 - .8 * nos), np.clip(thick / 40, 0, 1), np.maximum(wat, wet * .5)], -1).astype(np.float32)
+    C_ = np.concatenate([srgb, z[..., None]], -1).astype(np.float32); N_ = np.stack([x * .5 + .5, y * .5 + .5], -1).astype(np.float32); M_ = np.stack([rough, cav * (1 - .9 * hole), np.clip(thick / 40, 0, 1), np.maximum(wat, wet * .5)], -1).astype(np.float32)
     for a in (C_, N_, M_): T.grow(a, M.copy(), 12)
     return C_[..., :3], N_, M_, h
 
 
+def smax(a, b, k): h = np.clip(.5 + .5 * (a - b) / k, 0, 1); return b * (1 - h) + a * h + k * h * (1 - h)
+
+
 def hairline(P, l):
-    """mm inside the hair, along the skin; the line over the forehead, round the temple and before the ear"""
-    x = np.abs(P[..., 0] - l[27][0]); y0 = l[27][2]; z = P[..., 2]; y = P[..., 1] - l[27][1]      # y grows towards the back
-    front = z - (y0 + 60 - .0052 * x * x + 2.2 * np.sin(x * .21))                                  # over the forehead with the bays at the temples
-    side = (y - 47 - .55 * np.abs(z - y0 - 4) * (z > y0 + 4) * .3 + .0 * x)                        # sideburns in front of the ears
-    low = z - (y0 - 26 + .0 * y) ; back = np.minimum(y - 92, z - (y0 - 72))                         # behind the ears down to the nape
-    return np.maximum(np.maximum(front, np.where(x > 45, np.minimum(side, low), -99.)), back)
+    """mm inside the hair: over the forehead, round the temple, before the ear, down to the nape; all corners round"""
+    x = np.abs(P[..., 0] - l[27][0]); y0 = l[27][2]; z = P[..., 2]; y = P[..., 1] - l[27][1]                     # y grows towards the back
+    w = 2.0 * np.sin(x * .19 + .5) + 1.4 * np.sin(z * .27)
+    front = z - (y0 + 61 - .0050 * x * x) + w                                                                     # over the forehead, falling to the temples
+    side = -smax(-(y - 46 - .16 * np.maximum(z - y0 - 14, 0) + 1.5 * w - .22 * np.maximum(y0 + 6 - z, 0)), -(z - (y0 - 20)), 9)  # temple and the short hair before the ear
+    back = -smax(-(y - 88), -(z - (y0 - 70 + .10 * np.maximum(y - 95, 0))), 10)                                    # behind the ear, nape
+    side = np.where(x > 40, side, -60 + (x - 20).clip(0, 20) * 0)
+    return smax(smax(front, side, 11), back, 9)
 
 
 if __name__ == "__main__":

@@ -17,9 +17,10 @@ PEOPLE = {
     "girl": dict(
         identity=_girl,
         # how the face is at rest: shares of ICT's expressions
-        rest={"eyeBlink_L": .05, "eyeBlink_R": .05, "eyeSquint_L": .05, "eyeSquint_R": .05, "mouthSmile_L": .05, "mouthSmile_R": .07, "mouthShrugLower": .10},
+        rest={"eyeBlink_L": .15, "eyeBlink_R": .15, "eyeSquint_L": .06, "eyeSquint_R": .06, "mouthSmile_L": .11, "mouthSmile_R": .14, "mouthShrugLower": .20, "mouthRollLower": .05},
+        jaw=.95,                                          # width at the corners of the jaw
         head_scale=1.02, stature=1.025,                 # of the head in the body's space (1.64 m); of the whole
-        skin=dict(melanin=.30, blood=.36, freckles=1.0, seed=11),
+        skin=dict(melanin=.37, blood=.32, freckles=1.0, seed=11),
         iris=(.115, .165, .125),
         hair=dict(color=(.36, .098, .022), seed=5),
     ),

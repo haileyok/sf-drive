@@ -27,3 +27,29 @@
 | Packing and thinning of the meshes: meshoptimizer by Arseny Kapoulkine | github.com/zeux/meshoptimizer | MIT |
 | The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
 | The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
+
+## Notices
+
+ICT-FaceKit (the girl's head):
+
+> MIT License
+>
+> Copyright (c) 2020 USC Institute for Creative Technologies
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.

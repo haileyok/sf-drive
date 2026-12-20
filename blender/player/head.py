@@ -8,6 +8,7 @@ from scipy.spatial import cKDTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from person import PEOPLE, WORK, identity
 
+from skin import L68
 SKIN = 11248                                                  # corners of face, back of the head and neck
 EYES = ((21451, 22221), (23021, 23791))                       # outside of the eyeballs with the cornea
 MORPHS = {"blink": ("eyeBlink_L", "eyeBlink_R"), "smile": ("mouthSmile_L", "mouthSmile_R", "cheekSquint_L", "cheekSquint_R"),
@@ -52,6 +53,8 @@ def build(name):
     v = turn(D["v"].astype(np.float64) + np.tensordot(identity(name), D["identity"].astype(np.float64), 1))
     X = {n: turn(D["expression"][names.index(n)].astype(np.float64)) for n in set(sum(MORPHS.values(), ())) | set(P["rest"])}
     v += sum(k * X[n] for n, k in P["rest"].items())
+    # narrower at the corners of the jaw, fading out to the ears, the chin and the neck
+    c = [v[L68[k]] for k in (4, 12)]; w = sum(np.exp(-(((v - q) / [.040, .042, .034]) ** 2).sum(1)) for q in c); v[:, 0] *= 1 - (1 - P["jaw"]) * np.clip(w * 1.15, 0, 1)
     mid = (v[EYES[0][0]:EYES[0][1]].mean(0) + v[EYES[1][0]:EYES[1][1]].mean(0)) / 2
     v += np.array([0, -.1135, 1.5335]) - mid
     # the lower edge lies on the body, the neck in between gives way smoothly
