@@ -184,7 +184,7 @@ function building(b: Building, rows: Row[], tile: string): void {
         return 0;
       };
       if (o.kind === "garage") {
-        beside("wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1);
+        beside("wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1); beside("exit_warning", home && b.units < 4 ? 0.02 : 0.26);
         continue;
       }
       const side = r() < 0.5 ? -1 : 1, lamp = r();

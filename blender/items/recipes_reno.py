@@ -188,7 +188,7 @@ def sawhorses(k):
 
 
 # ------------------------------------------------------------------ what came out of the house
-@kind("old_tub", 4, {}, "bulk", scale=(1, 1), budget=8000)
+@kind("old_tub", 4, {"kerb_bulk": .8, "alley": .4}, "bulk", scale=(1, 1), budget=8000)
 def old_tub(k):
     """a bathroom at the kerb: a tub on claw feet, a tub of the fifties with its apron, a washbasin on its foot and one that lies, a kitchen sink of iron with its board"""
     n = k.n
@@ -248,7 +248,7 @@ def window_frames(k):
     """windows leaning on a wall (at +y): old sashes with flaking paint, a rack with panes of glass on its two sides, new frames in film"""
     n = k.n
     g = np.random.default_rng(n + 1)
-    glass = Mat("ceramic", "#4a5656", .04, wear=0, dirt=.35)
+    glass = Mat("ceramic", "#2a3232", .04, wear=0, dirt=0, var=0, dust=0)
 
     def sash(W, H, m, nx, ny, T=.040, r=.05, pane=True):
         for x in (-1, 1):
@@ -282,7 +282,7 @@ def window_frames(k):
             for i in range(4 if s < 0 else 2):
                 with k.at(g.uniform(-.10, .10), s * (.385 + i * .010), .215, rx=s * 12.1):
                     W, H = (1.25, 1.45, 1.05, .9)[i], (1.35, 1.15, .95, .70)[i]
-                    k.box((0, 0, H / 2), (W, .006, H), Mat("ceramic", ["#8fa8a0", "#7a948c", "#93aca6", "#869c96"][i], .03, wear=0, dirt=.15), 0)
+                    k.box((0, 0, H / 2), (W, .006, H), Mat("ceramic", ["#33443f", "#2c3c38", "#384a45", "#30413c"][i], .03, wear=0, dirt=0, var=0, dust=0), 0)
                     for e in (-1, 1):
                         k.box((e * W / 2, 0, H / 2), (.004, .0066, H), Mat("ceramic", "#3f8a78", .1, wear=0, dirt=0), 0)
                     k.box((0, 0, H), (W, .0066, .004), Mat("ceramic", "#3f8a78", .1, wear=0, dirt=0), 0)
@@ -463,7 +463,7 @@ def skid_steer(k):
         heap(k, (-1.95, 0, 0), .85, .55, Mat("soil", "#6a5238", 1, wear=0, dirt=0, cut=False), 6, 1.1, (30, 8))
 
 
-@kind("steam_cleaner", 3, {}, "cleaning", scale=(1, 1), budget=9000)
+@kind("steam_cleaner", 3, {}, "cleaning", scale=(1, 1), budget=7900)
 def steam_cleaner(k):
     """for washing the sidewalk: a hot water machine on four wheels with its lance, one with the round hood that is pushed over the paving, a tank with pump and reel on a frame"""
     n = k.n
@@ -542,8 +542,7 @@ def drain_machine(k):
         k.box((.05, .24, .42), (.22, .14, .16), c, .015), k.tube([(-.20, 0, .50), (-.62, 0, .56)], .022, STEEL, 10), k.lathe(fillet([(0, 0), (.05, 0), (.05, .10), (0, .10)], .008), BLACK, 14, c=(-.40, 0, .48))
         k.tube(spline([(-.62, 0, .56), (-.90, -.05, .40), (-1.05, -.15, .06), (-1.25, -.30, .012), (-1.55, -.20, .012), (-1.5, .10, .012), (-1.2, .08, .012)], 9), .0095, STEEL, 6, simplify=False)
         with k.at(-.15, -.50, 0, rz=8):
-            k.box((0, 0, .12), (.50, .24, .22), Mat("plastic", "#26282a", .6, wear=.5, dirt=.5), .015), k.box((0, 0, .245), (.52, .25, .035), c, .012), k.tube(fillet([(-.12, 0, .26), (-.12, 0, .31), (.12, 0, .31), (.12, 0, .26)], .02), .011, BLACK, 7)
-        words(k, "RAPID ROOTER", "ArchivoBlack", .04, "#efece2", -.15, -.632, .13, .34)
+            k.box((0, 0, .12), (.50, .24, .22), Mat("plastic", "#26282a", .6, wear=.5, dirt=.5), .015), k.box((0, 0, .245), (.52, .25, .035), c, .012), k.tube(fillet([(-.12, 0, .26), (-.12, 0, .31), (.12, 0, .31), (.12, 0, .26)], .02), .011, BLACK, 7), words(k, "RAPID ROOTER", "ArchivoBlack", .04, "#efece2", 0, -.1215, .13, .34)
         if n == 1:
             for i in range(3):
                 k.tube([(-.9, .45 + i * .062, .027), (.9, .50 + i * .062, .027)], .027, Mat("plastic", "#17181a", .45, wear=.3, dirt=.5), 12, caps=False)
@@ -670,7 +669,8 @@ def broken_slabs(k):
             a = g.uniform(0, TAU)
             with k.at(r * math.cos(a) * 1.1, r * math.sin(a) * .85, .03 + .42 * f * (1 - r / .75), rx=g.uniform(-35, 35), ry=g.uniform(-35, 35), rz=g.uniform(0, 360)):
                 k.box((0, 0, 0), (.203 * (1 if i % 4 else .55), .098, .062), Mat("concrete", lin(["#8d4a36", "#a05a42", "#7a4232", "#9c6a50"][i % 4]) * g.uniform(.85, 1.15), .95, wear=.2, dirt=.4), .005)
-    heap(k, (0, 0, 0), .84, .09, Mat("soil", k.each(["#8a8272", "#7d7666", "#a08a76", "#3f3c3a"]), 1, wear=0, dirt=0, cut=False), n, .8)
+    grit = Mat("soil", k.each(["#8a8272", "#7d7666", "#a08a76", "#3f3c3a"]), 1, wear=0, dirt=0, cut=False)
+    heap(k, (0, 0, 0), .52, .10, grit, n, .8), dusting(k, (0, 0), 1.0, grit, 150, n, .085)
     for i in range(26 if not k.lod else 6):                                                # crumbs round it
         a, r, s = g.uniform(0, TAU), g.uniform(.75, 1.05), g.uniform(.015, .05)
         with k.at(r * math.cos(a), r * .8 * math.sin(a), s * .3, rx=g.uniform(0, 90), rz=g.uniform(0, 90)):
@@ -681,7 +681,7 @@ def broken_slabs(k):
 def sod_pallet(k):
     """turf for a new lawn: rolls on a pallet, the same half used with one being laid, slabs that lie flat"""
     n = k.n
-    grass, earth = Mat("fleece", "#5d7a34", .95, wear=0, dirt=.1, var=.14), Mat("soil", "#4c3a28", 1, wear=0, dirt=0, cut=False)
+    grass, earth = Mat("fleece", "#56693a", .98, wear=0, dirt=.05, var=.10), Mat("soil", "#4c3a28", 1, wear=0, dirt=0, cut=False)
 
     def roll(x, y, z, R=.105, L=.60):
         turns = 2.1
@@ -692,6 +692,11 @@ def sod_pallet(k):
             return lambda u, v: np.column_stack([x + (np.interp(u, np.linspace(0, 1, len(a)), r) + off) * np.cos(u * turns * TAU + x * 9), y + (v - .5) * L + .006 * np.sin(u * 40), z + (np.interp(u, np.linspace(0, 1, len(a)), r) + off) * np.sin(u * turns * TAU + x * 9)])
         k.grid(fn(0), len(a), 2, earth, thick=.012, solid=True), k.grid(fn(-.014), len(a), 1, grass, thick=.010, solid=True)
         k.tube([(x, y - L / 2 + .02, z), (x, y + L / 2 - .02, z)], R * .3, grass, 8)
+    def turf(x0, y0, w, d, z, sd=0):
+        """the green side of a piece that lies: short grass, lighter and darker, ragged at the rim"""
+        q = lambda u, v: np.column_stack([x0 + u * w, y0 + v * d, 0 * u])  # noqa: E731
+        k.grid(lambda u, v: q(u, v) + np.column_stack([(vnoise(q(v, u) * 7, .5, sd) - .5) * .018, (vnoise(q(u, v) * 7, .5, sd + 3) - .5) * .018, z + .022 * vnoise(q(u, v), .022, sd + 5) - .03 * (np.maximum(np.abs(u - .5), np.abs(v - .5)) > .499)]), int(w / .035), int(d / .035), grass.but(tint="#ffffff"), solid=True, sharp=180,
+               tint=lambda u, v: lin("#56693a") * (.45 + .8 * vnoise(q(u, v), .03, sd + 8, 2) + .4 * vnoise(q(u, v), .25, sd + 9))[:, None])
     if n < 2:
         pallet_boards(k)
         for lay in range(4 if n == 0 else 2):
@@ -700,7 +705,7 @@ def sod_pallet(k):
                     roll((i - (4 - lay % 2) / 2 if n == 0 else i - 2 + lay * .6) * .225, s * .30, .128 + .11 + lay * .19)
     if n == 1:
         for i in range(2):
-            k.grid(lambda u, v, i=i: np.column_stack([-2.2 + 1.45 * u - .3 * i, -.60 + i * .612 + (v - .5) * .60, .022 + .012 * vnoise(np.column_stack([u * 1.4, v * .6 + i, 0 * u]), .08, 3) - .018 * (np.abs(u - .5) > .497)]), 24, 8, grass, solid=True)
+            turf(-2.2 - .3 * i, -.90 + i * .612, 1.45, .60, .012, i)
         roll(-.86, .012, .10)
     if n == 2:
         pallet_boards(k)
@@ -712,13 +717,25 @@ def sod_pallet(k):
                 if lay > 9 and (i + lay) % 3 == 0:
                     continue
                 with k.at(q[1] + g.uniform(-.012, .012), g.uniform(-.015, .015), q[0], rz=g.uniform(-1.5, 1.5)):
-                    k.box((0, 0, .013), (w - .012, .98, .026), earth, .006, (4, 8, 1)), k.box((0, 0, .033), (w - .006, .985, .013), grass, .005, (4, 8, 1))
+                    k.box((0, 0, .013), (w - .012, .98, .026), earth, .006, (4, 8, 1)), k.box((0, 0, .033), (w - .006, .985, .013), grass, .005, (4, 8, 1)) if lay < 11 else turf(-(w - .006) / 2, -.4925, w - .006, .985, .026, lay * 3 + i)
+
+
+def on_top(k, W, D, H, puff, noise):
+    """for k.warp: what is written flat at z = 0 lies on the upper side of k.pillow((0, 0, H / 2), (W, D, H), puff=, noise=)"""
+    h = np.array([W, D, H]) / 2
+
+    def fn(V):
+        q = np.clip(1 - (V[:, 0] / h[0]) ** 2, 0, 1) * np.clip(1 - (V[:, 1] / h[1]) ** 2, 0, 1)
+        P = np.column_stack([V[:, 0], V[:, 1], h[2] + puff * np.sqrt(q)])
+        P = P + vnoise3(P, max(.05, h.max() * .5), k.seed % 9973, 2) * noise
+        return P + np.column_stack([0 * q, 0 * q, h[2] + V[:, 2]])
+    return fn
 
 
 BAGS = ["#2f6a3a", "#c8a01e", "#7a3f2a", "#3a5a8a"]
 
 
-@kind("soil_bags", 4, {"sidewalk_shop": .4, "alley": .2}, "garden", scale=(1, 1), budget=7000)
+@kind("soil_bags", 4, {"alley": .2}, "garden", scale=(1, 1), budget=7000)
 def soil_bags(k):
     """sacks of potting soil, bark, sand and mortar in a stack, one of them open"""
     n = k.n
@@ -727,26 +744,29 @@ def soil_bags(k):
     m = Mat("film" if n < 2 else "paper", c, .35 if n < 2 else .9, wear=.05, dirt=.3, cut=False)
     text = [("POTTING MIX", "GREEN HOLLOW"), ("CEDAR BARK", "OLD GROVE"), ("REDWOOD SOIL", "SEQUOIA & SON"), ("MORTAR", "PACIFIC MIX")][n]
 
-    def sack(W=.66, D=.42, H=.13, face=True):
-        k.pillow((0, 0, H / 2), (W, D, H), m, .055, (7, 5, 1), puff=.012, noise=.016)
+    def sack(W=.66, D=.42, H=.13, face=True, top=True):
+        k.pillow((0, 0, H / 2), (W, D, H), m, .055, (7, 5, 1) if n != 2 else (6, 4, 1), puff=.012, noise=.016)
         for s in (-1, 1):
             k.box((s * (W / 2 + .012), 0, H * .5), (.05, D * .86, .006), m, .001, (1, 5, 1))
         if face:                                                                          # printed on the long side that shows and on top
-            k.box((0, -D / 2 - .004, H * .5), (W * .74, .006, H * .62), Mat("paint", "#efe9d8", .5, wear=.05, dirt=.2), .003), words(k, text[0], "ArchivoBlack", .042, c, 0, -D / 2 - .0075, H * .52, W * .66, deep=.0008)
-        with k.at(0, 0, H + .009, rx=-90):
-            words(k, text[1], "ArchivoBlack", .05, "#efe9d8", 0, -.0005, .04, W * .6, deep=.0006), words(k, text[0], "ArchivoBlack", .065, "#efe9d8", 0, -.0005, -.06, W * .7, deep=.0006)
-    lays = (5, 4, 6, 5)[n]
+            k.box((0, -D / 2 - .008, H * .5), (W * .74, .010, H * .62), Mat("paint", "#efe9d8", .5, wear=.05, dirt=.2), .003), words(k, text[0], "ArchivoBlack", .042, c, 0, -D / 2 - .0135, H * .52, W * .66, deep=.0008)
+        if not top and n == 2:                                                             # nobody sees what is printed on those below
+            return
+        with k.warp(on_top(k, W, D, H, .012, .016)):
+            with k.at(0, 0, .0022, rx=-90):
+                words(k, text[1], "ArchivoBlack", .05, "#efe9d8", 0, 0, .04, W * .6, deep=.0006), words(k, text[0], "ArchivoBlack", .065, "#efe9d8", 0, 0, -.06, W * .7, deep=.0006)
+    lays = (5, 4, 5, 5)[n]
     for i in range(lays):
         for x in ((-.36, .36) if i < lays - 1 else (-.36,)):
             with k.at(x + g.uniform(-.02, .02), g.uniform(-.02, .02), i * .122, rz=g.uniform(-3, 3)):
-                sack()
+                sack(top=i >= lays - 2)
     with k.at(.42, -.50 if n != 3 else -.46, 0, rz=24):
         sack(face=False)
     if n in (0, 2):                                                                        # soil has run out of the open one
         heap(k, (.80, -.38, 0), .20, .05, Mat("soil", "#33261a", 1, wear=0, dirt=0, cut=False), n + 2, .8, (14, 3))
 
 
-@kind("rice_sacks", 5, {"sidewalk_shop": .3}, "food", scale=(1, 1), budget=8000)
+@kind("rice_sacks", 5, {}, "food", scale=(1, 1), budget=8000)
 def rice_sacks(k):
     """rice, flour, beans and onions in sacks before a grocer: in a stack, standing with their mouths rolled down and a scoop in them"""
     n = k.n
@@ -758,8 +778,8 @@ def rice_sacks(k):
             lay, s = divmod(i, 2)
             with k.at((s - .5) * .50 + g.uniform(-.015, .015) + (.25 if i == (9, 7, 0, 8)[n] - 1 and n < 2 else 0), g.uniform(-.02, .02), lay * .135, rz=g.uniform(-3, 3)):
                 k.pillow((0, 0, .07), (.46, .72, .14), m, .06, (5, 7, 1), puff=.012, noise=.014)
-                words(k, t[1], "ArchivoBlack", .034, p, 0, -.368, .075, .36, deep=.001)
-                with k.at(0, 0, .1505, rx=-90, rz=0):
+                words(k, t[1], "ArchivoBlack", .034, p, 0, -.378, .075, .36, deep=.001)
+                with k.warp(on_top(k, .46, .72, .14, .012, .014)), k.at(0, 0, .0022, rx=-90):
                     words(k, t[0], "ArchivoBlack", .05, p, 0, 0, .20, .38, deep=.0008), words(k, t[1], "ArchivoBlack", .07, p, 0, 0, .0, .40, deep=.0008), words(k, t[2], "ArchivoBlack", .04, "#26282a", 0, 0, -.22, .16, deep=.0008)
     else:
         goods = [("#efe9dc", "#e2dac4"), ("#6a2a1e", "#7a3426"), ("#c8a878", "#d2b48a"), ("#1f1c1a", "#2b2725")] if n == 2 else [("#c8822a", "#b8701e"), ("#8a2f4a", "#a04060"), ("#e6dcb8", "#d8cca0"), ("#b89a6a", "#a8895a")]

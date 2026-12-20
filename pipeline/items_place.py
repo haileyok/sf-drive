@@ -30,7 +30,7 @@ CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
-ALONE = {"street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
+ALONE = {"camera_trailer": 420, "street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
          "tree_swing": 110, "roofing_job": 240, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil
@@ -382,10 +382,11 @@ def fronts(b, o):
 OFTEN = {"trash_bags", "bin_black", "bin_blue", "bin_green", "leaf_litter", "gutter_leaves", "cigarette_ends", "traffic_cone", "traffic_drum", "moving_box", "produce_crate", "milk_crate", "pallet", "soda_cans", "pigeons",
          "gulls", "coffee_cup", "manhole_lid", "water_box", "pull_box", "cleanout", "dock_weeds", "sourgrass", "dandelions", "bottles"}
 # what a name says twice is twice as frequent
-LOW = "ground_cover ground_cover gazania_patch periwinkle_patch succulent_bed succulent_bed nasturtium ice_plant blue_fescue aeonium aeonium poppies"
-MID = "lavender_bush lavender_bush grass_clump fern_clump flower_spikes agapanthus agapanthus calla_lily rose_bush rose_bush agave calathea_clump echium mexican_sage euphorbia protea dahlias artichoke yucca horsetail"
+LOW = "ground_cover ground_cover gazania_patch periwinkle_patch succulent_bed succulent_bed nasturtium ice_plant blue_fescue aeonium aeonium poppies cranesbill cranesbill sea_thrift ground_mat ground_mat lantana"
+MID = "lavender_bush lavender_bush grass_clump fern_clump flower_spikes agapanthus agapanthus calla_lily rose_bush rose_bush agave calathea_clump echium mexican_sage euphorbia protea dahlias artichoke yucca horsetail " \
+    "monkeyflower douglas_iris douglas_iris kangaroo_paw kangaroo_paw lomandra lomandra hot_poker foxglove cosmos cosmos breath_of_heaven rockrose nandina nandina naked_ladies"
 TALL = "hydrangea hydrangea shrub_round shrub_round flax flax cordyline canna elephant_ear fuchsia camellia camellia rhododendron ceanothus princess_flower angel_trumpet strelitzia strelitzia tree_fern lemon_tree " \
-    "japanese_maple bamboo_clump banana_plant spreading_juniper column_cactus prickly_pear pompon_tree sunflowers pampas_grass"
+    "japanese_maple bamboo_clump banana_plant spreading_juniper column_cactus prickly_pear pompon_tree sunflowers pampas_grass hollyhock matilija_poppy grevillea grevillea variegated_shrub variegated_shrub rockrose"
 WEEDS = "dandelions dock_weeds sourgrass"
 
 

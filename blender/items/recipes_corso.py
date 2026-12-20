@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 from itemkit import TAU, Mat, fillet, kind, lin, rrect, spline, vnoise, vnoise3
-from itemparts import blade, bush, caster, leaf, pot, rosette, wheel
+from itemparts import blade, caster, leaf, pot, rosette, sprig, wheel
 from recipes_corner import BLACK, IRON, PINE, ROPE, RUB, STEEL, ring, rope
 from recipes_fauna import EYE, P3, ball, flesh
 from recipes_goods import words
@@ -13,7 +13,7 @@ from recipes_reno import heap
 from recipes_works import GALV
 
 STONE = Mat("concrete", "#9a968a", .95, wear=.2, dirt=.55)
-MARBLE = Mat("concrete", "#c9c6ba", .8, wear=.2, dirt=.6)
+MARBLE = Mat("terracotta", "#c9c6ba", .75, wear=.2, dirt=.6)
 POND = Mat("ceramic", "#1c2a22", .035, wear=0, dirt=0)
 BRONZE = Mat("paint", "#4c4a38", .5, .6, wear=.3, dirt=.45)
 FIBRE = dict(rough=.28, wear=.25, dirt=.4)
@@ -44,18 +44,29 @@ def pinatas(k):
             return C[i] * (.62 + .5 * f)[:, None] * (.85 + .3 * vnoise(V, .012, 3))[:, None]
         return fn
 
-    def fringe(c, r, z0, z1, tint, m=30, taper=None):
-        """skirts of paper round an upright body"""
-        k.lathe([(0, z0), *[(r * (1 if taper is None else taper(t)) * (1 + .05 * (j % 2)), z0 + (z1 - z0) * t) for j, t in enumerate(np.linspace(0, 1, 15))], (0, z1)], pap, m, c=c, tint=tint, sharp=30)
+    def skirts(prof, step, o=0.0, out=.011):
+        """a profile in rows of paper that stand off at their lower ends, like the colours of `bands`"""
+        P = np.array(prof, float)
+        d = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+        z0, z1 = P[:, 1].min(), P[:, 1].max()
+        if k.lod or np.any(np.diff(P[:, 1]) < 0):
+            return prof
+        r = lambda z: float(np.interp(z, P[:, 1], P[:, 0]))  # noqa: E731
+        q = [(0, z0)]
+        for i in range(math.floor(z0 / step + o), math.ceil(z1 / step + o)):
+            a, b = max(z0, (i - o) * step + .0004), min(z1, (i + 1 - o) * step - .0004)
+            if b > a:
+                q += [(r(a) + out, a), (r(b), b)]
+        return q + [(0, z1)]
 
     def star(x, z, r, a0, cols):
         k.tube([(x, 0, H), (x, 0, z + r * .6)], .003, ROPE, 4)
         with k.at(x, 0, z):
-            k.lathe([(r * .62 * math.cos(a), r * .62 * math.sin(a)) for a in np.linspace(-math.pi / 2, math.pi / 2, 13)], pap, 22, tint=bands(cols, (0, 0, 1), .05), sharp=40)
+            k.lathe(skirts([(r * .62 * math.cos(a), r * .62 * math.sin(a)) for a in np.linspace(-math.pi / 2, math.pi / 2, 13)], .042), pap, 22, tint=bands(cols, (0, 0, 1), .042), sharp=30)
             for i in range(7):
                 a = a0 + i * TAU / 7
                 with k.at(0, 0, 0, ry=math.degrees(a)):
-                    k.lathe([(r * .27, r * .50), (r * .18, r * .82), (r * .09, r * 1.12), (0, r * 1.36)], pap, 13, tint=bands([cols[i % len(cols)], cols[(i + 2) % len(cols)]], (0, 0, 1), .06), sharp=50)
+                    k.lathe(skirts([(r * .27, r * .50), (r * .18, r * .82), (r * .09, r * 1.12), (0, r * 1.36)], .055, 0, .008), pap, 10, tint=bands([cols[i % len(cols)], cols[(i + 2) % len(cols)]], (0, 0, 1), .055), sharp=30)
                     for j in range(6 if not k.lod else 2):                                # streamers at the point
                         k.tube(spline([(0, 0, r * 1.33), (.02 * math.cos(j), .02 * math.sin(j), r * 1.42), (.05 * math.cos(j * 1.3) + .03, .03 * math.sin(j), r * 1.40 - .0)], 3), .003, pap.but(tint=lin(cols[(i + j) % len(cols)])), 3, flat=.3)
 
@@ -64,10 +75,10 @@ def pinatas(k):
         t = bands(cols, (0, 0, 1), .055 * s, .3)
         with k.at(x, 0, z, rz=rz, s_=s):
             with k.at(-.24, 0, .10, ry=90):
-                k.lathe(fillet([(0, 0), (.115, 0), (.125, .24), (.115, .48), (0, .48)], .02), pap, 18, tint=t, sharp=40)
+                k.lathe(skirts([(.115, 0), (.125, .24), (.115, .48)], .06, 0, .007), pap, 18, tint=t, sharp=30)
             for lx in (-.17, .17):
                 for y in (-.065, .065):
-                    k.lathe([(0, -.24), (.052, -.24), (.048, -.10), (.052, .10), (0, .10)], pap, 12, c=(lx, y, 0), tint=t), k.lathe([(0, -.262), (.054, -.262), (.054, -.235), (0, -.235)], pap.but(tint=lin("#2a2624")), 12, c=(lx, y, 0))
+                    k.lathe(skirts([(.047, -.24), (.044, -.10), (.048, .10)], .055, .3, .010), pap, 11, c=(lx, y, 0), tint=t, sharp=30), k.lathe([(0, -.262), (.054, -.262), (.054, -.235), (0, -.235)], pap.but(tint=lin("#2a2624")), 12, c=(lx, y, 0))
             k.tube([(-.20, 0, .14), (-.30, 0, .33)], [.082, .070], pap, 14, tint=t), k.tube([(-.27, 0, .36), (-.46, 0, .27)], [.078, .058], pap, 14, tint=t)
             for y in (-.045, .045):
                 k.tube([(-.26, y, .40), (-.24, y * 1.5, .56)], [.024, .010], pap, 8, tint=lin(cols[0]))
@@ -90,7 +101,7 @@ def pinatas(k):
             k.lathe([(0, 0), (.10, .05), (.17, .20), (.15, .36), (.07, .50), (.03, .54), (0, .55)], pap, 18, sy=.55, tint=bands(pal[2:], (0, 0, 1), .06)), k.lathe([(0, .52), (.04, .54), (.15, .68), (0, .64)], pap, 12, sy=.25, tint=lin(pal[0]))
         for s in (-1, 1):
             ball(k, (x - .20, s * .072, z + .05), .016, EYE, 8)
-        k.tube([(.62, 0, H), (.62, 0, .9)], .003, ROPE, 4), k.lathe([(.21 * math.cos(a), .21 * math.sin(a)) for a in np.linspace(-math.pi / 2, math.pi / 2, 15)], pap, 24, c=(.62, 0, .70), tint=bands([pal[0], pal[4]], (0, 0, 1), .055), sharp=40)
+        k.tube([(.62, 0, H), (.62, 0, .9)], .003, ROPE, 4), k.lathe(skirts([(.21 * math.cos(a), .21 * math.sin(a)) for a in np.linspace(-math.pi / 2, math.pi / 2, 15)], .045), pap, 24, c=(.62, 0, .70), tint=lambda V, f=bands([pal[0], pal[4]], (0, 0, 1), .045): f(V - [.62, 0, .70]), sharp=30)
 
 
 @kind("mahjong_table", 2, {}, "seating", scale=(1, 1), budget=9000)
@@ -277,8 +288,8 @@ def giant_food(k):
         k.loft([np.column_stack([-.10 + .29 * np.cos(a) * (1 + .18 * (np.cos(a) < 0)), .150 * np.sin(a), np.full(28, z)]) for z in (.045, .075)], P("#2a1a10")), k.box((.12, 0, .055), (.14, .20, .06), P("#2a1a10"), .02)
         for i in range(7):
             z = .34 + i * .095
-            x = -.135 - .012 * (z > .6)
-            k.tube([(x - .02 + .10 * (z < .40), -.055, z), (x - .035 + .10 * (z < .40), 0, z + .02), (x - .02 + .10 * (z < .40), .055, z)], .010, P("#e0c890"), 6)
+            x = float(np.interp(z, [.34, .60, 1.05], [-.168, -.108, -.132]))
+            k.tube([(x + .035, -.075, z), (x - .006, 0, z + .02), (x + .035, .075, z)], .010, P("#e0c890"), 6)
     else:
         base(.25)
         k.tube([(0, 0, .05), (0, 0, .42)], .055, P("#7a8a4a"), 14)
@@ -293,7 +304,7 @@ def giant_food(k):
         k.lathe([(0, .40), (.20, .44), (.25, .62), (.20, .84), (.10, 1.0), (0, 1.06)], P("#6a7a3a"), 24)
 
 
-@kind("seedling_table", 3, {"sidewalk_shop": .25}, "garden", scale=(1, 1), budget=16000, coarse=2000)
+@kind("seedling_table", 3, {}, "garden", scale=(1, 1), budget=16000, coarse=2000)
 def seedling_table(k):
     """a table before a garden shop or on the market with young plants in trays: herbs, lettuce, tomatoes, succulents in small pots, with their prices"""
     n = k.n
@@ -418,13 +429,35 @@ def _pad(k, x, y, z, r, rz, flower=False, c="#4f7a3a"):
             ball(k, (r * .4, 0, .02), r * .12, Mat("fleece", "#e0b02a", .9, wear=0, dirt=0), 8)
 
 
+def clipped(k, c, r, n, sh=(1, 1, 1), tone="#a8bd90", low=-.95):
+    """box that shears keep in shape: a green body with a relief of small leaves, single short twigs lying on it"""
+    T = ["twig_box_0", "twig_box_1", "twig_box_2", "twig_box_3"]
+    c, sh = np.asarray(c, float), np.asarray(sh, float) * r
+    sd, g = int(k.r.integers(9999)), lin("#4a5c2e")
+    d = lambda u, v: np.column_stack([np.cos(u * TAU) * np.sin(v * math.pi), np.sin(u * TAU) * np.sin(v * math.pi), np.cos(v * math.pi)])  # noqa: E731
+    m = max(8, int(r * 16.5) * 4) if not k.lod else 8
+    def small(u, v):                                                                       # some leaves in every cell, turned over in the next one: the card can't count far enough for all of them
+        i, j = np.indices(u.shape)
+        a = max(2, round(TAU * r / (u.shape[1] - 1) / .042))
+        return a * (j % 2.), a * (i % 2.)
+    k.grid(lambda u, v: c + d(u, v) * sh * (.93 + .10 * vnoise(d(u, v) * r, .035, sd))[:, None], m, max(6, int(m * .55)), Mat("leaf", "#ffffff", .8, wear=0, dirt=0, var=.05, cut=False), solid=True, closed_u=True, uvfn=small, sharp=180,
+           tint=lambda u, v: g * (.25 + 1.35 * vnoise(d(u, v) * r, .022, sd + 1, 2) ** 1.5)[:, None] * (.62 + .38 * d(u, v)[:, 2:3]))
+    n, L = (int(n * .92), .044) if not k.lod else (n // 5, .09)
+    for i in range(n):
+        z = 1 - (1 - low) * (i + .5) / n
+        a, q = i * 2.39996 + k.u(-.4, .4), math.sqrt(max(0, 1 - z * z))
+        o = np.array([math.cos(a) * q, math.sin(a) * q, z])
+        e = np.cross(o, k.r.normal(0, 1, 3))
+        e = e / np.linalg.norm(e) + o * k.u(.15, .8)
+        sprig(k, T[int(k.r.integers(4))], c + o * sh * .97 - e / np.linalg.norm(e) * L * .4, e, L * k.u(.75, 1.2), o + k.r.normal(0, .3, 3), .05, .2, np.clip(lin(tone) * k.u(.5, 1.1) * (.7 + .3 * z), 0, 1.2), wide=1.15, nv=1)
+
+
 @kind("topiary", 6, {"front_yard": .8, "yard": .4, "restaurant": .7}, "plants", scale=(.95, 1.08), budget=8000)
 def topiary(k):
     """box and cypress cut into shape: a spiral in a pot, three plates, a cone, a bear, a high ball on a stem, a bird"""
     n = k.n
-    T = ["twig_box_0", "twig_box_1", "twig_box_2", "twig_box_3"]
     tone = k.each(["#a8bd90", "#b9c9a0", "#9fb088", "#aebf94", "#b9c9a0", "#a8bd90"])
-    ball_ = lambda c, r, m, sh=(1, 1, .97): bush(k, c, r, T, m, .058, sh, tone, -.95, .80, .05, .15, "#26331a", .3, .6, nv=1)  # noqa: E731
+    ball_ = lambda c, r, m, sh=(1, 1, .97): clipped(k, c, r, int(m * 1.25), sh, tone)  # noqa: E731
     bark = Mat("wood", "#6a5a48", .95, wear=0, dirt=.3)
     zs = 0.0
     if n in (0, 1, 4):
@@ -444,7 +477,7 @@ def topiary(k):
     elif n == 2:
         for i in range(7):
             f = i / 6
-            bush(k, (0, 0, .16 + 1.35 * f), .36 * (1 - f * .84), T, int(230 * (1 - .74 * f)), .066, (1, 1, .85), tone, -.6, .84, .05, .4, "#26331a", .3, .6, nv=1)
+            clipped(k, (0, 0, .20 + 1.32 * f), .36 * (1 - f * .84), int(310 * (1 - .74 * f)), (1, 1, .74 + .5 * f), tone, -.75)
     elif n == 3:                                                                           # a bear that sits
         for c, r, m, sh in (((0, 0, .34), .31, 300, (1, .92, 1.05)), ((0, -.02, .82), .20, 170, (1, .95, .95)), ((0, -.20, .78), .085, 45, (1, 1, .85)), ((-.15, 0, 1.0), .075, 40, (1, .7, 1)), ((.15, 0, 1.0), .075, 40, (1, .7, 1)),
                             ((-.20, -.32, .14), .13, 75, (.9, 1.35, .95)), ((.20, -.32, .14), .13, 75, (.9, 1.35, .95)), ((-.30, -.14, .50), .10, 55, (.85, 1.3, 1)), ((.30, -.14, .50), .10, 55, (.85, 1.3, 1))):
@@ -454,10 +487,10 @@ def topiary(k):
     else:                                                                                  # a bird on a plinth
         k.box((0, 0, .02), (.01, .01, .04), bark, 0)
         for i in range(5):
-            bush(k, ((i % 2 - .5) * .22 * (i < 4), (i // 2 - .5) * .22 * (i < 4), .24), .25, T, 95, .062, (1, 1, 1), tone, -.7, .82, .05, .2, "#26331a", .3, .6, nv=1)
-        ball_((0, .02, .72), .20, 190, (.85, 1.35, .85)), ball_((0, -.24, .96), .095, 60), ball_((0, -.17, .85), .10, 55, (.8, 1, 1.2))
-        for i in range(4):
-            ball_((0, .30 + .075 * i, .80 + .085 * i), .10 - .008 * i, 46, (1.25, .8, .8))
+            clipped(k, ((i % 2 - .5) * .22 * (i < 4), (i // 2 - .5) * .22 * (i < 4), .24), .25, 100, (1, 1, 1), tone, -.7)
+        ball_((0, .02, .60), .20, 190, (.85, 1.35, .85)), ball_((0, -.25, .86), .09, 60), ball_((0, -.19, .74), .11, 55, (.8, 1, 1.25)), ball_((0, -.34, .85), .035, 14, (.8, 1.6, .7))
+        for i in range(5):
+            ball_((0, .24 + .068 * i, .66 + .062 * i), .115 - .010 * i, 46, (1.25, .85, .8))
 
 
 @kind("dog_house", 4, {"yard": .7}, "garden", scale=(1, 1), budget=5000)
@@ -540,7 +573,7 @@ def garden_oven(k):
             r, z = np.interp(i, range(len(q)), [p[0] for p in q]), np.interp(i, range(len(q)), [p[1] for p in q])
             t_ = u * TAU
             return np.column_stack([r * np.cos(t_), r * np.sin(t_), z])
-        hole = lambda u, v: ~((np.abs(((u * TAU + math.pi / 2 + math.pi) % TAU) - math.pi) < .56) & (v > .20) & (v < .43))  # noqa: E731
+        hole = lambda u, v: ~((np.abs(((u * TAU + math.pi / 2 + math.pi) % TAU) - math.pi) < .56) & (v > .215) & (v < .378))  # noqa: E731
         k.grid(shell, 44, 28, t, keep=hole, closed_u=True, solid=True, sharp=90), k.grid(lambda u, v: shell(u, v) * [.90, .90, 1] + [0, 0, .003], 28, 18, Mat("terracotta", "#2c211c", .95, wear=0, dirt=.6), closed_u=True, keep=hole, solid=True)
         lip = [( .245 * math.sin(b) * 1.0, 0, 0) for b in (0,)]
         k.tube([(.150 * math.cos(b), -math.sqrt(max(.02, .245 ** 2 - (.150 * math.cos(b)) ** 2)) - .004, .425 + .145 * math.sin(b)) for b in np.linspace(0, TAU, 25)[:-1]], .018, t, 8, closed=True)
@@ -584,7 +617,7 @@ def garden_oven(k):
         with k.at(0, -.36, .745, rx=90):                                                   # the mouth
             arch = [(-.21, 0), *[(.21 * math.cos(a), .10 + .14 * math.sin(a)) for a in np.linspace(math.pi, 0, 11)], (.21, 0)]
             inn = [(-.155, 0), *[(.155 * math.cos(a), .085 + .10 * math.sin(a)) for a in np.linspace(math.pi, 0, 11)], (.155, 0)]
-            k.prism(arch + inn[::-1], -.05, .16, br, .006), k.prism(inn, .0, .004, Mat("soil", "#0f0c0a", 1, wear=0, dirt=0, cut=False))
+            k.prism(arch + inn[::-1], -.05, .16, br, .006), k.prism(inn, .148, .152, Mat("soil", "#0f0c0a", 1, wear=0, dirt=0, cut=False))
         k.tube([(0, -.30, 1.02), (0, -.30, 1.52)], .055, Mat("steel", "#5c5a56", .5, wear=.4, dirt=.6), 16), k.lathe([(.10, 1.55), (.09, 1.56), (0, 1.60)], Mat("steel", "#5c5a56", .5, wear=.4, dirt=.6), 16, c=(0, -.30, 0))
         for b in (0, 120, 240):
             k.tube([(.05 * math.cos(b), -.30 + .05 * math.sin(b), 1.51), (.06 * math.cos(b), -.30 + .06 * math.sin(b), 1.56)], .004, STEEL, 4)
@@ -717,7 +750,7 @@ def bird_house(k):
 
 
 # ------------------------------------------------------------------ old iron and stones
-@kind("cannon", 3, {}, "ornament", scale=(1, 1), budget=9000)
+@kind("cannon", 3, {}, "ornament", scale=(1, 1), budget=7900)
 def cannon(k):
     """an old gun at a fort or on a quay: on a carriage of oak, on two wheels, on blocks of stone. Its mouth looks at -x"""
     n = k.n
@@ -744,7 +777,11 @@ def cannon(k):
             ball(k, (.85 + x, .55 + y, .066 + zz), .065, ir, 16)
     elif n == 1:
         for s in (-1, 1):
-            wheel(k, (tx, s * .62, .66), .66, ir, oak, ir, 14, "y", .07, oak)
+            with k.at(tx, s * .62, .66, rx=90):
+                k.lathe(fillet([(.555, -.035), (.655, -.035), (.655, .035), (.555, .035), (.555, -.035)], .006), oak, 40), k.lathe([(.655, -.037), (.668, -.037), (.668, .037), (.655, .037)], ir, 40), k.lathe(fillet([(0, -.12), (.055, -.11), (.10, -.05), (.10, .05), (.055, .11), (0, .12)], .01), oak, 18)
+                for i in range(12):
+                    a = i / 12 * TAU
+                    k.beam((.09 * math.cos(a), .09 * math.sin(a), 0), (.57 * math.cos(a), .57 * math.sin(a), 0), .045, .038, oak, (0, 0, 1), .004)
             k.beam((tx - .25, s * .17, .82), (1.55, s * .07, .16), .20, .07, oak, (0, 1, 0), .008)
         k.box((tx, 0, .66), (.12, 1.20, .12), oak, .01, grain=1), k.box((1.62, 0, .13), (.30, .20, .18), oak, .02), ring(k, (1.86, 0, .16), .075, .014, ir, 18)
         k.tube([(.62, 0, .50), (.60, 0, .80)], .022, ir, 10)
@@ -819,7 +856,7 @@ def anchor(k):
 def gravestone(k):
     """stones of an old churchyard, names nobody bore: round heads, a cross, an obelisk, a small lying one, a gothic one, a broken one on the ground, a slab with a kerb of stone, wood"""
     n = k.n
-    m = k.each([MARBLE, STONE, MARBLE.but(tint=lin("#b8b4a6")), STONE.but(tint=lin("#83807a")), MARBLE, STONE.but(tint=lin("#a8a090")), MARBLE.but(tint=lin("#aaa698")), STONE, Mat("wood_grey", "#8a8070", .95, wear=.5, dirt=.6)])
+    m = k.each([MARBLE, STONE, MARBLE.but(tint=lin("#b8b4a6")), STONE.but(tint=lin("#83807a")), MARBLE, MARBLE.but(tint=lin("#a8a090")), MARBLE.but(tint=lin("#aaa698")), STONE, Mat("wood_grey", "#8a8070", .95, wear=.5, dirt=.6)])
     names = [("JOHN DERWENT", "1822 - 1859"), ("MARIA L. SOTOVAL", "1831 - 1866"), ("HANNAH", "1851 - 1853"), ("T. O'BRANNIG", "1819 - 1871"), ("ELLEN KIRKHAUGH", "1840 - 1862"), ("P. J. LAMOREUX", "1815 - 1858"), ("CHARLES VENN", "1829 - 1856"), ("JOSEFA ARMENDARO", "1808 - 1849"), ("", "")][n]
     ink = "#4f4b42"
 
@@ -858,7 +895,7 @@ def gravestone(k):
             head(.50, 1.05, .08, [(-.5, 0), (.5, 0), *arc, *[(-x, y) for x, y in arc[::-1][1:]]]), text(-.0405, .55, .95, .40)
         elif n == 6:                                                                       # broken: the foot stands, the head lies before it
             head(.54, .38, .08, [(-.5, 0), (.5, 0), (.5, .78), (.2, .92), (-.05, .70), (-.3, 1.0), (-.5, .86)])
-            with k.at(.06, -.50, .045, rx=-90 + 88, rz=9):
+            with k.at(.06, -.16, .045, rx=-2, rz=189):
                 k.prism(np.array([(-.5, 0), (-.3, .12), (-.05, -.16), (.2, .04), (.5, -.08), (.5, .52), *[(.5 * math.cos(a), .52 + .22 * math.sin(a)) for a in np.linspace(.15, math.pi - .15, 11)], (-.5, .52)]) * [.54, 1.0], -.04, .04, m, .008)
         elif n == 7:
             for s in (-1, 1):
@@ -938,7 +975,7 @@ def cattails(k):
     m = [Mat("blade", c, .55, wear=0, dirt=.05, var=.12, dust=.1) for c in k.each([("#5f7a3a", "#74884a", "#8a8a52"), ("#4f7044", "#5f7f4c", "#6f8a52"), ("#6a8040", "#7a8a4a", "#a0945a"), ("#a8965e", "#8a7a48", "#6f7f42")])]
     N = k.each([64, 95, 34, 58])
     R = k.each([.42, .45, .40, .46])
-    for i in range(N if not k.lod else N // 4):
+    for i in range([N, N // 4, N // 7][k.lod]):
         a, r = k.u(0, TAU), R * math.sqrt(k.u(0, 1))
         p = (r * math.cos(a), r * .8 * math.sin(a), 0)
         L = k.u(1.0, 1.9) * (1 if n != 1 else 1.05)
@@ -949,7 +986,7 @@ def cattails(k):
                 for j in range(3):
                     k.tube([q, q + [k.u(-.05, .05), k.u(-.05, .05), k.u(-.03, .03)]], .004, Mat("fleece", "#7a5a34", .95, wear=0, dirt=0), 3)
             continue
-        blade(k, p, k.u(0, 360), k.u(1, 13) if n != 3 or i % 3 else k.u(30, 65), L, .014 if not k.lod else .034, m[i % 3], k.u(-60, 60), k.u(.05, .35) + (.5 if n == 3 and i % 4 == 0 else 0), .1, 6, (.8, .4))
+        blade(k, p, k.u(0, 360), k.u(1, 13) if n != 3 or i % 3 else k.u(30, 65), L, [.014, .034, .055][k.lod], m[i % 3], k.u(-60, 60), k.u(.05, .35) + (.5 if n == 3 and i % 4 == 0 else 0), .1, 6 if k.lod < 2 else 4, (.8, .4))
     for i in range({0: 9, 1: 0, 2: 5, 3: 7}[n]):
         a, r = k.u(0, TAU), R * .8 * math.sqrt(k.u(0, 1))
         x, y, h = r * math.cos(a), r * .8 * math.sin(a), k.u(1.35, 1.9)
@@ -992,7 +1029,7 @@ def gopher_mounds(k):
 
 
 # ------------------------------------------------------------------ the mouths of garages, on the wall
-@kind("exit_warning", 6, {}, "wall", scale=(1, 1), budget=3000, mount=(2.35, 2.9), lit=True)
+@kind("exit_warning", 6, {}, "wall", scale=(1, 1), budget=3000, mount=(2.45, 2.9), lit=True)
 def exit_warning(k):
     """beside a garage door: an amber lamp in its cage with a sign, a round mirror, a sign alone, a bell with a red lamp, a box with two lights, a horn"""
     n = k.n
