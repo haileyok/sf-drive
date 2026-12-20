@@ -32,7 +32,8 @@ precision highp sampler2DArray;
 uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D gAerial; uniform sampler2D gNoise; uniform sampler2D gRoad;
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
-vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0;
+vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0; float g_glow = 0.0;
+const vec3 STATION = vec3(0.150, 0.140, 0.118);
 #ifdef SFGROUND_FULL
 // How large a pixel is on the ground, set first of all; what is finer than that isn't read, its average is used instead. g_px: its short side in
 // metres (0.01 at 14 m), g_fine: 1 where bumps show, up to 7 .. 12 m, g_near: 1 where stones and cracks show, up to 14 .. 26 m, then 0;
@@ -319,6 +320,15 @@ void bedSurf(vec2 uv, vec2 p, float dist) {
   if (r < 0.985 || edge < 0.5) {
     Surf s = layer(12.0, rot(p, 0.8) / 3.0, 0.0);
     vec3 c = mix(s.c, vec3(dot(s.c, vec3(0.33))), 0.45) * vec3(0.092, 0.070, 0.050);
+    if (fill > 2.5) {                                                // a grate of cast iron, open round the trunk
+      float d = length(q), w = max(length(vec2(dFdx(d), dFdy(d))), 1e-3), a = atan(q.y, q.x) / 6.2832;
+      if (d > 0.27) {
+        float ring = cover((0.5 - abs(fract((d - 0.27) * 9.0) - 0.5)) / 9.0, 0.024, w), spoke = max(cover((0.5 - abs(fract(a * 16.0) - 0.5)) / 16.0 * 6.2832 * d, 0.03, w), smoothstep(0.93, 0.95, max(d * 0.93, r)));
+        vec3 iron = mix(vec3(0.060, 0.056, 0.054), vec3(0.105, 0.060, 0.038), smoothstep(0.45, 0.7, fine)) * (0.7 + 0.6 * mid);
+        g_albedo = mix(vec3(0.012), iron, max(max(ring, spoke), r > 0.94 ? 1.0 : 0.0)); g_rough = 0.62; g_ao = 0.9; g_normal = vec3(0.0); g_spec = 0.6;
+        return;
+      }
+    }
     if (fill > 1.5) { s = layer(7.0, p / 1.7, 0.0); c = s.c * vec3(0.27, 0.215, 0.15); }
     Surf m = layer(11.0, rot(p, 0.8) / 2.0, 0.0);
     float k = fill > 0.5 && fill < 1.5 ? smoothstep(0.15, 0.4, mid + 0.15) : 0.35 * smoothstep(0.5, 0.7, mid);
@@ -378,6 +388,45 @@ void brickSurf(vec2 uv, vec2 p) {
   g_rough = clamp(a.r, 0.55, 0.95); g_ao = mix(0.6, 1.0, a.h); g_normal = vec3(a.n * 0.8, 0.0);
 }
 
+// Squares and forecourts: 6 slabs in panels with darker bands, 7 brick, 8 stripes of light and dark setts (pipeline/ground_plazas.py).
+// uv.y: their direction in radians + 4 * variant.
+void plazaSurf(vec2 p, vec2 uv) {
+  float v = floor(uv.y / 4.0 + 0.01), turn = uv.y - 4.0 * v; vec2 q = rot(p, -turn), w = width2(q);
+  float big = noiseF(p * 0.031 + 0.3, -5.01), mid = noiseF(p * 0.23 + 0.7, -2.12), fine = noiseF(p * 1.1, 0.14);
+  float dirt = texture2D(gColor, vec3(rot(p, 0.8) / 2.3, 15.0), -0.5).g * 0.5 + texture2D(gColor, vec3(rot(p, 2.0) / 7.9, 15.0), -0.3).g * 0.5;
+  vec4 m = texture2D(gColor, vec3(rot(p, 0.35) / 3.656, 19.0), -0.6);
+  vec3 c; vec2 n = vec2(0.0), dj = vec2(1.0); float ao = 1.0, h = 0.5;
+  if (uv.x > 6.5 && uv.x < 7.5) {
+    Surf a = layer(4.0, q * 0.62, 0.0);
+    c = a.c * vec3(0.235, 0.128, 0.1) * (0.70 + 0.35 * mid + 0.35 * big); n = a.n * 0.8; ao = mix(0.6, 1.0, a.h);
+    if (v > 0.5) {
+      vec2 e = abs(fract(q / 6.1) - 0.5) * 6.1; float b = min(e.x, e.y);
+      if (b < 0.24) { c = mix(vec3(0.285, 0.272, 0.245), vec3(0.33, 0.32, 0.295), hash2(floor(q / 0.61))); n = vec2(0.0); ao = 1.0; dj = vec2((0.5 - abs(fract((e.x < e.y ? q.y : q.x) / 0.61) - 0.5)) * 0.61, 0.24 - b); }
+    }
+  } else {
+    vec2 id; bool band = false;
+    if (uv.x < 6.5) {
+      vec2 a = q / 3.96, i = floor(a), f = (a - i) * 3.96, e = min(f, 3.96 - f), g = (f - 0.152) / 0.914; band = min(e.x, e.y) < 0.152;
+      id = band ? i * 5.0 + (e.x < e.y ? vec2(0.0, floor(f.y / 0.66)) : vec2(floor(f.x / 0.66), 0.0)) : i * 5.0 + floor(g);
+      dj = band ? vec2(abs(min(e.x, e.y) - 0.152), (0.5 - abs(fract((e.x < e.y ? f.y : f.x) / 0.66) - 0.5)) * 0.66) : (0.5 - abs(fract(g) - 0.5)) * 0.914;
+      c = mix(0.145, 0.345, v / 7.0) * vec3(1.0, 0.985, 0.945) * (band ? vec3(0.60, 0.585, 0.59) : vec3(1.0));
+    } else {
+      float T = v > 0.5 ? 8.2 : 4.1, x = q.x / (T / 8.0), row = floor(x); vec2 g = vec2(x, q.y / 0.77 + 0.5 * mod(row, 2.0));
+      id = floor(g); dj = (0.5 - abs(fract(g) - 0.5)) * vec2(T / 8.0, 0.77);
+      band = mod(row, 8.0) < (v > 0.5 ? 3.0 : 4.0);
+      c = band ? vec3(0.112, 0.114, 0.118) : vec3(0.315, 0.305, 0.280);
+    }
+    Surf a = Surf(vec3(0.97), vec2(0.0), 0.7, 0.5); if (g_near > 0.0) a = mixS(a, layer(14.0, q / 1.7, 0.0), g_near);
+    float h1 = hash2(id); h = hash2(id + 41.9);
+    c *= mix(vec3(0.97), a.c, band ? 0.6 : 0.8) * (0.88 + 0.24 * h1); n = a.n * 0.4 + (vec2(h1, h) - 0.5) * 0.03;
+  }
+  c *= mix(vec3(0.56, 0.54, 0.50), vec3(1.07), smoothstep(0.34, 0.70, dirt + (mid - 0.5) * 0.3 + (big - 0.5) * 0.2));
+  c *= clamp(1.0 + (m.b - 0.5) * 2.0, 0.4, 1.2) * (1.0 - 0.6 * m.g * g_near); c = mix(c, vec3(0.055), smoothstep(0.60, 0.74, m.r) * 0.8);
+  float j = max(cover(dj.x, 0.0035, w.x), cover(dj.y, 0.0035, w.y)) * mix(0.7, 0.55 + 0.45 * smoothstep(0.35, 0.6, fine), g_near);
+  c = mix(c, vec3(0.040, 0.037, 0.033), j * 0.85);
+  n = rot(n, turn); g_albedo = c; g_normal = vec3(n.x, 0.0, n.y) * 0.7; g_rough = 0.84; g_ao = ao * (1.0 - 0.4 * j); g_spec = 0.6;
+}
+
 // What grows in front of the houses: 2 bark mulch, 3 ivy, 4 gravel, 5 soil and weeds (pipeline/ground_yards.py; 1, lawn, is kind 5).
 void yardSurf(vec2 p, vec3 N, float plant) {
   float big = noiseF(p * 0.071 + 0.4, -3.82), mid = noiseF(p * 0.37 + 0.2, -1.43), fine = noiseF(p * 1.7, 0.77);
@@ -403,6 +452,16 @@ void yardSurf(vec2 p, vec3 N, float plant) {
     c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, 0.35 + 0.65 * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf);
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec;
+}
+
+// The ways down to the trains (pipeline/ground_wells.py): glazed tiles, a dark floor, a ceiling of sheet metal. uv.x metres from the daylight.
+void tileSurf(vec3 P, vec3 N, vec2 uv) {
+  bool wall = abs(N.y) < 0.5; vec2 q = wall ? vec2(P.x * N.z - P.z * N.x, P.y) : P.xz, w = width2(q), s = wall ? vec2(0.152) : N.y > 0.0 ? vec2(0.61) : vec2(1.22, 0.305);
+  vec2 g = q / s, d = (0.5 - abs(fract(g) - 0.5)) * s; float h = hash2(floor(g)), mid = noiseF(q * 0.31 + 0.2, -1.69), fine = noiseF(q * 1.3 + 0.6, 0.38);
+  vec3 c = wall ? vec3(0.56, 0.535, 0.47) * (0.92 + 0.12 * h) : N.y > 0.0 ? vec3(0.150, 0.142, 0.135) * (0.85 + 0.3 * h) : vec3(0.42, 0.41, 0.39);
+  c *= mix(0.62, 1.05, smoothstep(0.25, 0.65, mid * 0.6 + fine * 0.4)); c = mix(c, vec3(0.05), max(cover(d.x, 0.0025, w.x), cover(d.y, 0.0025, w.y)) * 0.7);
+  g_albedo = c; g_rough = wall ? 0.30 : 0.55; g_spec = 0.35; g_normal = vec3(0.0);
+  float in_ = max(uv.x, 0.0); g_ao = 1.0 / (1.0 + 0.16 * in_ * in_); g_glow = 1.0 - exp(-0.35 * in_);
 }
 
 // Low walls in front of the yards. uv.x metres along; uv.y = height + 16 * number, on level tops 8 + metres across + 16 * number;
@@ -440,6 +499,11 @@ void wallSurf(vec3 P, vec3 N, vec2 uv) {
     c = a.c * mix(vec3(0.165, 0.082, 0.060), vec3(0.215, 0.105, 0.072), hs) * (0.75 + 0.5 * noise0(vec2(floor(s.x * 4.4), floor(s.y * 13.0)) * 0.137));
     n = a.n * 1.1; ao = 0.55 + 0.45 * smoothstep(0.15, 0.6, a.h); r = clamp(a.r + 0.2, 0.6, 0.95);
     if (seed > 5.5) c = mix(c, vec3(0.58, 0.56, 0.52), 0.92 * (1.0 - smoothstep(0.55, 0.66, fine * 0.5 + mid * 0.5 + 0.1 * foot)));   // painted
+  } else if (of > 4.5) {                                             // slabs of granite or of cast stone, two and a half feet high
+    Surf a = layer(14.0, s / 0.9, 0.0);
+    vec2 g = vec2(q.x / 1.22 + (top ? 0.0 : 0.5 * mod(floor(q.y / 0.762), 2.0)), top ? 0.5 : q.y / 0.762), d = (0.5 - abs(fract(g) - 0.5)) * vec2(1.22, 0.762), w = width2(q);
+    c = mix(vec3(0.97), a.c, 0.7) * (seed < 0.5 ? vec3(0.275, 0.268, 0.258) : seed < 1.5 ? vec3(0.290, 0.270, 0.232) : vec3(0.17, 0.165, 0.165)) * (0.88 + 0.24 * hash2(floor(g) + seed));
+    c *= 1.0 - 0.8 * max(cover(d.x, 0.004, w.x), top ? 0.0 : cover(d.y, 0.004, w.y)); n = a.n * 0.35; r = 0.66;
   } else {                                                           // squared stone
     Surf a = layer(17.0, s / 2.055, 0.0);
     c = a.c * (seed < 2.5 ? vec3(0.225, 0.215, 0.20) : seed < 5.5 ? vec3(0.27, 0.225, 0.165) : vec3(0.17, 0.165, 0.16)); n = a.n * 1.1; ao = 0.55 + 0.45 * smoothstep(0.1, 0.6, a.h);
@@ -602,6 +666,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     // the paths of a park: asphalt laid thin, old, never swept
     asphaltSurf(p, lotRoad(p)); g_albedo *= LOT_TINT;
     leaves = clamp(0.12 + 0.5 * smoothstep(0.42, 0.72, noiseF(p * 0.09 + 0.3, -3.47)), 0.0, 0.6);
+  } else if (kind == 8 && vGuv.x > 5.5) {
+    plazaSurf(p, vGuv); leaves = walkLeaves(p, road) * 0.6;
   } else if (kind == 8 && vGuv.x > 1.5) {
     yardSurf(p, N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);
   } else if (kind == 8) {
@@ -620,8 +686,9 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     if (earth > 0.0) { Surf b = layer(7.0, p * 0.4, 0.0); c = mix(c, b.c * vec3(0.30, 0.22, 0.15) * (0.75 + 0.5 * mid), earth); a.n = mix(a.n, b.n, earth); }
     g_albedo = c; g_normal = N.y > 0.7 ? vec3(a.n.x, 0.0, a.n.y) * 0.6 : vec3(0.0); g_rough = 0.9; g_ao = 1.0; g_spec = 0.6;
     leaves = walkLeaves(p, road) * 0.85 * flat_;
-  } else if (kind == 9 && vGuv.y > 14.0 && N.y > -0.5) {
-    wallSurf(P, N, vGuv); uvFrame = true;
+  } else if (kind == 9 && vGuv.y > 14.0 && (N.y > -0.5 || vGuv.y > 80.0)) {
+    if (mod(floor((vGuv.y + 1.0) / 16.0), 8.0) > 6.5) tileSurf(P, N, vGuv);
+    else { wallSurf(P, N, vGuv); uvFrame = true; }
   } else if (kind == 9) {
     if (N.y > 0.9 && vGuv.x > 0.5) asphaltSurf(p, vec4(9.0, 9.0, road.z, 0.0));
     else deckSurf(P, N, vGuv);
@@ -747,10 +814,9 @@ class GroundPlugin extends MaterialPluginBase {
           finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy), g_lawn);
         }
         #endif
-        finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * g_ao;`,
+        finalDiffuse += surfaceAlbedo * (lampLight(vPositionW, normalW) * g_ao + g_glow * STATION);`,
       // tells the pass that adds the reflections of the street (APPLY in postShaders.ts) that this is ground, and how rough
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "if (g_lawn < 0.5 && max(cityWet.x, cityLamp.x) > 0.001) finalColor.a = packGround(finalColor.a, g_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
-
     };
   }
 }
