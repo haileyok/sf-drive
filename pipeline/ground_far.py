@@ -32,7 +32,7 @@ KIND = {c: ROAD if c in ("road", "water") else PAVE if c in ("sidewalk", "brick"
 SMALL = dict(road=25.0, water=25.0, lot=12.0)       # square metres; smaller pieces join what surrounds them
 SMALL_ = 5.0
 AREA = 0.45                     # coverage_simplify's tolerance: the square root of the area a dropped corner cuts off
-TOL = dict(road=0.07, sidewalk=0.12, brick=0.12, lot=0.35, grass=0.25, dirt=0.25, rock=0.35, path=0.2, pitch=0.2, parking=0.2, water=9.0)
+TOL = dict(road=0.07, sidewalk=0.12, brick=0.12, lot=0.35, grass=0.25, dirt=0.25, rock=0.35, path=0.2, pitch=0.2, parking=0.2, meadow=0.25, ivy=0.25, weeds=0.25, water=9.0)
 WELD = 0.18
 
 
@@ -237,10 +237,14 @@ def layer(i, j, F, lv, street, lot, quad):
         o = dict(name=c, material=MAT[c], index=I, position=P, normal=N)
         if c in ("sidewalk", "brick"):
             o["uv"] = P[:, [0, 2]]
+        if c in ("ivy", "weeds"):
+            o["uv"] = np.tile([3.0 if c == "ivy" else 5.0, 0.0], (len(P), 1))
         elif c == "parking":                       # the shader's sign for asphalt, as in ground_mesh.py
             o["uv"] = np.tile([1.0, 0.0], (len(P), 1))
-        elif c == "path":
-            o["uv"] = np.column_stack([gm.trail(P[:, [0, 2]] + org), np.zeros(len(P))])
+        elif c == "path":                          # one kind for a whole triangle
+            kind = np.repeat(gm.paving(P[I].mean(1)[:, [0, 2]] + org), 3)
+            k_, ix = np.unique(np.column_stack([I.ravel(), kind]), axis=0, return_inverse=True)
+            o.update(index=ix.reshape(-1, 3), position=P[k_[:, 0]], normal=N[k_[:, 0]], uv=gm.numbers(k_[:, 1]))
         meshes.append(o)
     for m in steps:
         if m["name"] == "kerb":
@@ -250,7 +254,7 @@ def layer(i, j, F, lv, street, lot, quad):
 
 
 def _init():
-    gm._init()
+    gm._init(far=True)
     r = WORK / "ground_structures_far.pkl"
     _g["extra_far"] = pickle.load(open(r, "rb")) if r.exists() else {}
 

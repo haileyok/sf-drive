@@ -16,7 +16,7 @@ import { TilePool } from "./tilePool";
  * when the eye has moved 0.7 m, which of them are in sight when it has turned a few degrees as well, both with as much slack. All shapes are
  * drawn by one mesh, or Babylon would set up the same shader several times.
  *
- * What a shader gets for each plant: `gtuft` (the root in the world, and its number from 0 to 1, + 2 on a lot, + 4 at the edge of a lawn or bed)
+ * What a shader gets for each plant: `gtuft` (the root in the world, and its number from 0 to 1, + 2 on a lot, + 4 at the edge of a lawn or bed, + 8 on a hill that nobody tends)
  * and `gslope` (the slope along x and z, at an edge the way out instead).
  */
 const TILE = 256;

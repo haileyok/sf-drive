@@ -1,0 +1,148 @@
+"""Hair of many kinds from one recipe: locks that start on the scalp, are combed, fall, wave and end; their union is the surface, and the strands are painted along the locks.
+A piece as in garments.py, with `locks`: dict(c: places along all locks, r: how thick there, t: which way, s: metres from the root, i: which lock, end: how near its end 0..1)"""
+import numpy as np
+from scipy.spatial import cKDTree
+from forms import Grid, biggest, even, smooth
+from mh import BI, base, norm, normals
+
+rnd = lambda i, k=0: np.modf(np.sin(np.asarray(i, float) * 12.9898 + k * 78.233 + 4.1) * 43758.5453)[0] % 1
+
+
+class Head:
+    """landmarks, the hairline and a distance field of head, neck, shoulders and what is worn on them"""
+    def __init__(s, w, over=(), rec=0., low=0., h=.004, down=.55):
+        P = w.P; b = base(); eye = P.v[np.unique(b["f"][b["g"] == "helper-r-eye"])]; s.w = w; s.ey = eye[:, 1].mean(); s.ez = eye[:, 2].mean(); s.ex = eye[:, 0].mean(); hd = w.W[:, BI["head"]] > .5; q = w.pr[hd]; ear = q[np.argsort(-np.abs(q[:, 0]))[:60]]; s.zc = ear[:, 2].mean() - .002; s.xe = np.abs(ear[:, 0]).min(); s.top = q[:, 1].max(); s.k = (s.top - s.ey) / .112; s.rec, s.low = rec, low
+        from shoes import restnormals
+        n = restnormals(w); on = w.pr[:, 1] > s.top - down; p, m = w.pr[on], n[on]
+        for o in over: on = o["x"][:, 1] > s.top - down; p, m = np.vstack([p, o["x"][on] + o["n"][on] * .002]), np.vstack([m, o["n"][on]])
+        s.G = Grid([-.30, s.top - down, -.24], [.30, s.top + .10, .28], h); g = s.G.points(); d, i = cKDTree(p).query(g, 3, workers=8); a = ((g[:, None] - p[i]) * m[i]).sum(-1); wt = 1 / np.maximum(d, 1e-4) ** 2; sg = (a * wt).sum(1) / wt.sum(1); F = np.where(sg < 0, -d[:, 0], d[:, 0]); near = d[:, 0] < .02; F[near] = np.where(np.abs(sg[near]) < d[near, 0], sg[near], F[near]); s.F = F.reshape(s.G.n); s.D = np.stack(np.gradient(s.F, h), -1)
+        s.skull = w.pr[hd]; s.sn = n[hd]
+
+    def far(s, p): return s.G.at(s.F, p)
+    def out(s, p): return norm(np.stack([s.G.at(s.D[..., k], p) for k in range(3)], 1))
+
+    def scalp(s, p, soft=.004):
+        """1 where hair grows, 0 where not"""
+        az = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - s.zc)); y = (p[:, 1] - s.ey) / s.k; xs = [0, 18, 32, 44, 54, 63, 71, 78, 92, 102, 116, 132, 180]; r = s.rec; ys = [.072 + r * .25, .071 + r * .5, .064 + r, .050 + r * .9, .030 + r * .3, .004, -.012 - s.low, .014, .016, -.004, -.034, -.052, -.056]; wob = .0022 * np.sin(p[:, 0] * 310 + 1) + .0016 * np.sin(p[:, 0] * 730 + p[:, 2] * 400); line = np.interp(az, xs, ys) + wob; m = smooth(-soft, soft, y - line)
+        ear = (az > 66) & (az < 112) & (y < .024) & (y > -.05) & (np.abs(p[:, 0]) > s.xe * .87); m[ear] = 0; return m
+
+
+STYLES = dict(
+    # len: metres on top, sides, back; cut: ends at this height below the eyes; part: where the parting runs (metres to the right), None: combed back; vol: how high it stands; wave: (how far, how long, how much it turns), fall: how soon it leaves the skull
+    bob=dict(n=620, len=(.30, .26, .24), cut=-.088, part=.022, vol=.020, wave=(.004, .11, .4), r=.0068, side=1., back=.25, end=.35),
+    long=dict(n=760, len=(.50, .46, .42), cut=-.30, part=.0, vol=.018, wave=(.010, .13, .7), r=.0070, side=1., back=.30, end=.6),
+    wavy=dict(n=700, len=(.42, .38, .36), cut=-.22, part=-.025, vol=.026, wave=(.017, .085, 1.), r=.0074, side=1., back=.25, end=.7),
+    curly=dict(n=900, len=(.26, .24, .22), cut=-.16, part=.01, vol=.045, wave=(.014, .034, 1.), r=.0062, side=.8, back=.1, end=.6),
+    afro=dict(n=1700, len=(.050, .052, .045), part=None, vol=.045, wave=(.006, .014, 1.), r=.0056, side=0, back=0, end=.3, stand=1.),
+    short=dict(n=900, len=(.062, .024, .022), part=.030, vol=.017, wave=(.003, .06, .4), r=.0042, side=.9, back=.45, end=.6, rise=.35),
+    crop=dict(n=1100, len=(.030, .010, .010), part=None, vol=.010, wave=(.002, .03, .4), r=.0036, side=.1, back=-.8, end=.5, rise=.45),
+    swept=dict(n=900, len=(.095, .040, .040), part=None, vol=.024, wave=(.004, .07, .4), r=.0048, side=.15, back=1., end=.5, rise=.4),
+    pixie=dict(n=950, len=(.085, .055, .045), part=-.03, vol=.017, wave=(.004, .06, .5), r=.0046, side=1., back=.0, end=.6, rise=.2, fwd=.3),
+    tail=dict(n=620, len=(.34, .34, .30), part=None, vol=.010, wave=(.003, .12, .4), r=.0062, side=0, back=1., end=.4, tie=(0, .030, -.052), tail=.24),
+    bun=dict(n=560, len=(.34, .34, .30), part=None, vol=.011, wave=(.002, .12, .4), r=.0062, side=0, back=1., end=.3, tie=(0, .050, -.050), bun=.036),
+    buzz=dict(n=0, len=(0, 0, 0), part=None, vol=.0, wave=(0, 1, 0), r=.003, cap=.0032),
+)
+
+
+def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0024, **more):
+    k = STYLES[style] | more; H = Head(w, over, rec); rg = np.random.default_rng(seed); M = H.scalp(H.skull); C, R, T, S, I, E = [], [], [], [], [], []
+    def add(P, r, taper=.35, root=.6):
+        """a path of places becomes one lock"""
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        if d[-1] < .004: return
+        m = max(3, int(d[-1] / .0022)); s = np.linspace(0, d[-1], m); q = np.stack([np.interp(s, d, P[:, a]) for a in range(3)], 1); e = s / d[-1]; C.append(q); T.append(norm(np.gradient(q, axis=0))); S.append(s); I.append(np.full(m, len(C))); E.append(e); R.append(r * (root + (1 - root) * smooth(0, .15, e)) * (1 - (1 - .12) * smooth(1 - taper, 1.02, e)))
+    n = int(k["n"] * 1.8); fat = .62
+    if n:
+        ar = rg.permutation(len(H.skull)); ar = ar[M[ar] > .5]; t = cKDTree(H.skull[ar]); keep = []; dead = np.zeros(len(ar), bool); rad = np.sqrt(.062 / n) * .66
+        for i in range(len(ar)):
+            if dead[i]: continue
+            keep.append(ar[i]); dead[t.query_ball_point(H.skull[ar[i]], rad)] = True
+        root = H.skull[keep]; nr = H.sn[keep]; n = len(root); fr = rg.random((n, 8)); front = smooth(H.zc + .01, H.zc + .07, root[:, 2]); up = smooth(H.ey + .03, H.ey + .085, root[:, 1]); back = smooth(H.zc - .01, H.zc - .05, root[:, 2]) * (1 - up)
+        L = (k["len"][0] * up + (1 - up) * (k["len"][1] * (1 - back) + k["len"][2] * back)) * (1 + .28 * (fr[:, 0] - .5)); layer = fr[:, 1] ** .8; p = root + nr * .001; ds = .005; xp = k["part"]; sg = np.sign(root[:, 0] - (xp or 0) + (fr[:, 2] - .5) * .006); tie = None
+        if "tie" in k: tie = np.array([k["tie"][0], H.ey + k["tie"][1], H.zc + k["tie"][2] - .035])
+        d = norm(nr * (k.get("rise", .12) + k.get("stand", 0) * 4) + rg.normal(0, .12, (n, 3))); steps = int(L.max() / ds) + 1; path = [p.copy()]; stop = np.full(n, steps); vol = k["vol"] * (.45 + .55 * np.maximum(up, back * .8)); run = np.zeros(n); alive = np.ones(n, bool)
+        for a in range(steps):
+            f = H.far(p); o = H.out(p); s = a * ds; near = smooth(.030, .010, f - layer * vol)
+            if tie is not None: want = tie - p; far = np.linalg.norm(want, axis=1); want = norm(want); alive &= far > .012; pull = np.ones(n)
+            else:
+                want = np.zeros((n, 3)); want[:, 0] = k["side"] * (sg if xp is not None else np.sign(p[:, 0]) * .5); want[:, 2] = -k["back"] + k.get("fwd", 0) * front; want[:, 1] = -1.0 * (1 - k.get("stand", 0)); pull = near
+                if k.get("stand"): want = o + rg.normal(0, .25, (n, 3)) * 0
+            tg = want - o * ((want * o).sum(1) * near * (1 - k.get("stand", 0)))[:, None]; free = np.array([0, -1., 0]) + np.array([0, 0, .9]) * (np.where(root[:, 2] > H.zc - .005, 1, -1) * smooth(H.ey - .09, H.ey - .15, p[:, 1]) * smooth(.05, .02, f))[:, None]; g = norm(tg) * near[:, None] + free * (1 - near)[:, None] * (1 - k.get("stand", 0)) + (o * (1 - near)[:, None] if k.get("stand") else 0); d = norm(d * (.62 if s < .02 else .50) + norm(g) * .40); q = p + d * ds; f = H.far(q); o = H.out(q); need = .0035 + layer * vol * smooth(0, .035, s) + .001; low_ = np.maximum(need - f, 0); q += o * np.minimum(low_, .006)[:, None]
+            if not k.get("stand"): q -= o * (np.clip(f - need, 0, .004) * near * .5 * smooth(H.ey - .045, H.ey - .01, q[:, 1]))[:, None]
+            alive &= (s < L);
+            if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * .045
+            stop = np.where(alive, a + 2, np.minimum(stop, a + 1)); p = np.where(alive[:, None], q, p); path.append(p.copy())
+        path = np.stack(path, 1); A, lam, turn_ = k["wave"]; clump = cKDTree(root[rg.choice(n, max(4, n // 7), False)]).query(root)[1]; ph = rnd(clump, 1) * 6.28 + fr[:, 4] * 1.3; lm = lam * (.8 + .4 * rnd(clump, 2))
+        for i in range(n):
+            q = path[i, :max(stop[i], 2)].copy(); s = np.arange(len(q)) * ds; t = norm(np.gradient(q, axis=0)) if len(q) > 2 else np.tile(nr[i], (len(q), 1)); o = H.out(q); b = norm(np.cross(t, o)); w_ = A * smooth(0, .06, s) * (1 if tie is None else .4); q += b * (w_ * np.sin(s / lm[i] * 6.283 + ph[i]))[:, None] + o * (w_ * turn_ * np.cos(s / lm[i] * 6.283 + ph[i]) * .8)[:, None]; f = H.far(q); q += o * np.maximum(.003 - f, 0)[:, None]; add(q, k["r"] * fat * (.6 + .8 * fr[i, 5]), k["end"])
+        if "tail" in k:
+            for i in range(170):
+                a, r_ = fr[i % n, 6] * 6.283, .016 * np.sqrt(fr[i % n, 7]); s = np.arange(0, k["tail"] * (.72 + .33 * rnd(i, 5)), .005); q = np.zeros((len(s), 3)); q[:, 2] = tie[2] - .055 * smooth(0, .06, s) + .02 * smooth(.08, .2, s); q[:, 1] = tie[1] + .012 * np.sin(np.clip(s / .05, 0, 1) * 3.14) - np.maximum(s - .03, 0); wd = r_ * (.55 + .9 * smooth(0, .09, s) - .5 * smooth(.10, .26, s)); q[:, 0] = np.cos(a) * wd + .006 * np.sin(s * 40 + rnd(i, 7)); q[:, 2] += np.sin(a) * wd; f = H.far(q); q += H.out(q) * np.maximum(.006 - f, 0)[:, None]; add(q, .0042, .55)
+        if "bun" in k:
+            b = k["bun"]; m = tie + [0, .006, -b * .72]
+            for i in range(80):
+                a0 = rnd(i, 3) * 6.283; t_ = np.linspace(0, 3.6 + rnd(i, 4), 26); rr = b * (.30 + .62 * rnd(i, 6)); y = (rnd(i, 8) - .5) * .024; q = np.stack([np.cos(t_ + a0) * rr, np.sin(t_ + a0) * rr, y * np.ones(26) - np.sqrt(np.maximum(b * b * .8 - rr * rr, 0)) * .55], 1); add(m + q, .0046, .3)
+    c = np.vstack(C) if C else np.zeros((1, 3)) + 9; r = np.concatenate(R) if R else np.zeros(1); lo, hi = np.minimum(c.min(0), [-.10, H.ey - .07, H.zc - .12]) - .02, np.maximum(np.where(c.max(0) > 5, -9, c.max(0)), [.10, H.top, H.zc + .10]) + .02; G = Grid(lo, hi, grid); g = G.points(); F = np.full(len(g), .03)
+    if C:
+        d, i = cKDTree(c).query(g, 6, distance_upper_bound=.026, workers=8); rr = np.r_[r, 0][i]; e = np.where(np.isfinite(d), d - rr, .03); q = .0014; F = np.minimum(F, -q * np.log(np.exp(-np.clip(e, -.03, .03) / q).sum(1)))
+    # below the locks the scalp itself is covered
+    in_ = np.flatnonzero((g[:, 1] > H.ey - .07) & (np.abs(g[:, 0]) < .11)); d, i = cKDTree(H.skull).query(g[in_], 3, workers=8); wt = 1 / np.maximum(d, 1e-4) ** 2; m = (M[i] * wt).sum(1) / wt.sum(1); f = (((g[in_][:, None] - H.skull[i]) * H.sn[i]).sum(-1) * wt).sum(1) / wt.sum(1); F[in_] = np.minimum(F[in_], f - (k.get("cap", .0042) + .004) * m + .004 + .02 * (d[:, 0] > .05)); F = F.reshape(G.n)
+    from scipy.ndimage import gaussian_filter
+    v, f = G.surface(gaussian_filter(F, .55)); v, f, _ = biggest(v, f, keep=3); n_ = normals(v, f)
+    if np.einsum("ij,ij->", n_, v - v.mean(0)) < 0: f = f[:, ::-1]; n_ = -n_
+    W = np.zeros((len(v), 24)); W[:, BI["head"]] = 1; long = smooth(H.ey - .10, H.ey - .20, v[:, 1]); d, i = cKDTree(w.pr).query(v, 12, workers=8); wb = w.W[i].mean(1); W = W * (1 - long[:, None]) + wb * long[:, None]
+    if "tail" in k: on = smooth(tie[2] - .010, tie[2] - .030, v[:, 2]) ; W = W * (1 - on[:, None]) ; W[:, BI["tail"]] += on
+    A = np.zeros((len(v), 7)); A[:, 4:] = v
+    return dict(x=v, n=n_, f=f, A=A, W=W, kind="hair", part=1, x0=v, n0=n_, x1=v, n1=n_, locks=dict(c=c, r=r, t=np.vstack(T) if T else c, s=np.concatenate(S) if S else r, i=np.concatenate(I) if I else r.astype(int), end=np.concatenate(E) if E else r) if C else None, head=H, style=style)
+
+
+def strands(h, x, n):
+    """for places on the surface: (shade 0..1 of the single hairs, slope across them, how deep below the outer locks, which way they run)"""
+    L = h["locks"]
+    if L is None: s = rnd(np.floor(x[:, 0] * 900) + np.floor(x[:, 1] * 900) * 57 + np.floor(x[:, 2] * 900) * 131); return s, 0 * s, 0 * s, np.tile([0, -1., 0], (len(x), 1)), 0 * s, 0 * s
+    t = h.get("_t"); t = t or h.setdefault("_t", cKDTree(L["c"])); d, i = t.query(x, 3, workers=8); e = d - L["r"][i]; j = i[np.arange(len(x)), e.argmin(1)]; tg = L["t"][j]; b = norm(np.cross(tg, n)); a = ((x - L["c"][j]) * b).sum(1); lk = L["i"][j]; s = L["s"][j]
+    def wave(fr, k): u = a * fr + rnd(lk, k) * 97 + .35 * np.sin(s * 55 + rnd(lk, k + 1) * 6); c = np.floor(u); q = u - c; w0, w1 = rnd(c + lk * 13.7, k + 2), rnd(c + 1 + lk * 13.7, k + 2); return w0 + (w1 - w0) * q * q * (3 - 2 * q), (w1 - w0) * 6 * q * (1 - q) * fr
+    s0, g0 = wave(190, 10); s1, g1 = wave(470, 20); return .5 * s0 + .5 * s1, (.6 * g0 + .4 * g1) * .00035, rnd(lk, 3), tg, L["end"][j], np.abs(a) / np.maximum(L["r"][j], 1e-4)
+
+
+def wisps(h, wide=150, loose=36, seed=2, stations=5, width=.0036, over=.016, rng=(.35, .75)):
+    """flat locks that lie on the hair and end in points beyond it, and single hairs that stand off: what breaks the outline. The same number of corners each, so that they can share a picture.
+    strip: which one a corner belongs to; kind 0 wide, 1 loose"""
+    L = h["locks"]
+    if L is None: return None
+    rg = np.random.default_rng(seed); H = h["head"]; T = cKDTree(h["x"]); ids = np.unique(L["i"]); at = {k: np.flatnonzero(L["i"] == k) for k in ids}; good = []
+    for k in ids:
+        c = L["c"][at[k]]; q = c[int(len(c) * .7)]; d, j = T.query(q); top = ((h["x"][j] - q) * h["n"][j]).sum(); good.append((top < L["r"][at[k]][len(c) // 2] * 1.9) and len(c) > 7)
+    ids = ids[np.array(good)]; X, F, I, K, N = [], [], [], [], []; n = 0
+    def strip(P, nr, w, kind, both):
+        nonlocal n
+        t = norm(np.gradient(P, axis=0)); b = norm(np.cross(t, nr)); m = len(P); V = np.vstack([P[:-1] - b[:-1] * w[:-1, None], P[:-1] + b[:-1] * w[:-1, None], P[-1:]]); f = []
+        for a in range(m - 2): f += [(a, m - 1 + a, a + 1), (a + 1, m - 1 + a, m + a)]
+        f += [(m - 2, 2 * m - 3, 2 * m - 2)]; f = np.array(f); g = np.cross(V[f[:, 1]] - V[f[:, 0]], V[f[:, 2]] - V[f[:, 0]]); f = f[:, ::-1] if (g @ nr.mean(0)).sum() < 0 else f; f = np.vstack([f, f[:, ::-1]]) if both else f; X.append(V); F.append(f + n); I.append(np.full(len(V), len(X) - 1)); K.append(np.full(len(V), kind)); N.append(np.vstack([nr[:-1], nr[:-1], nr[-1:]])); n += len(V)
+    pick = rg.permutation(ids); g_ = np.array([0, -1., 0])
+    for j in range(wide):
+        c = L["c"][at[pick[j % len(pick)]]]; m = len(c); a = int(m * rg.uniform(*rng)); c = c[a:]
+        if len(c) < 4: continue
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]; ext = over * rg.uniform(.35, 1.3); end = norm(norm(c[-1] - c[-4]) + (.25 * g_ if h["style"] not in ("afro", "crop", "short", "swept") else 0) + rg.normal(0, .18, 3)); s = np.linspace(0, 1, stations) ** .85 * (d[-1] + ext); P = np.stack([np.interp(s, d, c[:, k]) for k in range(3)], 1) + end * np.maximum(s - d[-1], 0)[:, None]; i = T.query(P)[1]; o = norm(h["n"][i] + .0); q = h["x"][i]; lift = np.maximum(((q - P) * o).sum(1), 0) + .0011 + .0012 * rg.random(); f = H.far(P); on = s <= d[-1] + .002; P = P + o * (lift * on)[:, None]; P += H.out(P) * np.maximum(.003 - H.far(P), 0)[:, None]; u = s / s[-1]; w = width * rg.uniform(.7, 1.35) * (.55 + .45 * smooth(0, .25, u)) * (1 - .55 * smooth(.35, 1, u)); strip(P, norm(o + .2 * rg.normal(0, .5, 3)), w, 0, False)
+    for j in range(loose):
+        c = L["c"][at[pick[(j * 7 + 3) % len(pick)]]]; m = len(c); a = int(m * rg.uniform(.0, .7)); c = c[a:]
+        if len(c) < 5: continue
+        d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(c, axis=0), axis=1))]; s = np.linspace(0, 1, stations) * (min(d[-1], .11) + .012); P = np.stack([np.interp(s, d, c[:, k]) for k in range(3)], 1) + norm(c[-1] - c[-4]) * np.maximum(s - d[-1], 0)[:, None]; i = T.query(P)[1]; o = h["n"][i]; q = h["x"][i]; u = s / s[-1]; side = norm(np.cross(norm(np.gradient(P, axis=0)), o)); P = P + o * (np.maximum(((q - P) * o).sum(1), 0) + .001 + .011 * rg.random() * np.sin(u * 2.4))[:, None] + side * (rg.normal(0, .006) * u ** 2)[:, None]; P += H.out(P) * np.maximum(.003 - H.far(P), 0)[:, None]; strip(P, o, np.full(stations, .00065) * (1 - .5 * u), 1, True)
+    x, f = np.vstack(X), np.vstack(F); A = np.zeros((len(x), 7)); A[:, 4:] = x; i = T.query(x)[1]; nn = norm(np.vstack(N)); return dict(x=x, n=nn, f=f, A=A, W=h["W"][i].copy(), kind="wisps", part=1, x0=x, n0=nn, x1=x, n1=nn, strip=np.concatenate(I), sort=np.concatenate(K), stations=stations, base=dict(locks=L, style=h["style"]))
+
+
+if __name__ == "__main__":
+    import sys, quick, time
+    from forms import Wearer
+    from mh import Person
+    from looks import TYPES
+    from PIL import Image
+    out = "/home/penguin/scratch-ref/sf-drive/work/people/look/"; ps = []; ks = sys.argv[1:] or list(STYLES); W_ = {}
+    for i, k in enumerate(ks):
+        ty = 1 if k in ("short", "crop", "swept", "buzz", "afro") else 0; w = W_.setdefault(ty, Wearer(Person(**TYPES[ty]["body"]))); t = time.time(); h = hair(w, k); sh, sl, rn, tg, en, ac = strands(h, h["x"], h["n"]); print(k, len(h["x"]), "%.1f s" % (time.time() - t), flush=True)
+        col = np.array([.14, .075, .04]) * (.55 + .7 * sh + .35 * rn)[:, None] * (1 - .35 * np.clip(ac, 0, 1.2) ** 2)[:, None] * (1 + .6 * en[:, None])
+        eye = w.P.v; b = base(); ef = np.vstack([b["f"][b["g"] == g] for g in ("helper-l-eye", "helper-r-eye")]); ef = np.vstack([ef[:, [0, 2, 1]], ef[:, [0, 3, 2]]])
+        for j, e in enumerate(((.25, 1.66, 1.15), (1.1, 1.66, .15), (-.55, 1.7, -.95))): quick.shot(out + f"h{i}{j}.png", [(w.P.v, w.f, (.55, .38, .30)), (eye, ef, (.7, .7, .68)), (h["x"], h["f"], col)], e, (0, 1.565, .03), 22, (330, 400), floor=False); ps.append(out + f"h{i}{j}.png")
+    m = 6; I = [Image.open(p) for p in ps]; o = Image.new("RGB", (330 * m, 400 * -(-len(I) // m)))
+    for a, i in enumerate(I): o.paste(i, (a % m * 330, a // m * 400))
+    o.save(out + "hair.png")

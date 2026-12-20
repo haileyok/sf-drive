@@ -20,14 +20,14 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   divided by its mean and scaled to 0.3, `_d` normal x, normal y and the roughness offset around 0.5, `_h` height. `surf/layers.json`: `size`, `mean`,
   `grime` (the layer that breaks up dirt) and per layer `name`, `metres` (how much one picture covers), `under` (linear colour), `underMetal` and
   `underRough` (what shows where it is worn through), `dirt` (linear colour of what settles on it), `trans` (share of light let through; leaves).
-- `labels.webp`, `labels_1.webp` ... (at most 4, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
+- `labels.webp`, `labels_1.webp` ... (five, all 4096 px, one texture array), RGBA: every printed thing, drawn by `blender/items/labels.py`.
   `labels.json` says where each one is; only the builder needs it.
 - **What the game reads: many small files**, written by `build.py` with `blender/items/itemlib.py` (the format is described there), read by
   `src/world/itemFile.ts`: `lib/<kind>.v<n>.l0.sfm`, one look, fine (about 90 kB, 35 kB sent), `lib/<kind>.l1.sfm`, all looks of a kind, coarse, and
   `lib/<kind>.l2.sfm`, the same for far away.
   Only cells the camera stands in or next to ask for `.l0`; if one is missing the coarse one is drawn. They hold the same meshes as the packs below in 16-bit
   steps (0.1 mm fine, 0.2 mm coarse, 1 mm far), 7-bit tints and 6-bit occlusion and wear, each value as the difference to the one before, which halves what gzip
-  leaves. `check.py` compares every file with its pack. Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
+  leaves. `check.py` compares every file with its pack, and refuses a coarse form that has fallen apart (under 12 triangles). Keep prints at least 0.4 mm in front of what they lie on (`decal` does it, and puts one that
   lies on another print on top of it).
 - `lib/<pack>.sfm`, one per recipes file, only for the tools, not published: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
@@ -47,9 +47,9 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 ### Three forms
 | form | in the game | a metre in pixels at 1440 lines | triangles |
 |---|---|---|---|
-| fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 6000; plants of the front yards at most 1500, because they stand in hundreds (`budget=`) |
+| fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 8000 (`budget=`) |
 | coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
-| far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280 |
+| far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280; plants 10 or 16 |
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
@@ -99,9 +99,24 @@ blender/items/publish.sh                                                        
 Everything is built into a staging folder (`ITEMS_OUT`, by default `~/scratch-ref/sf-drive/work/items/stage`) and looked at there; `publish.sh` runs
 `check.py` and copies what has changed: labels, library, catalogue, in this order.
 Recipes: `blender/items/recipes_<pack>.py`, one function per kind; builder: `itemkit.py`; shared pieces: `itemparts.py`. Labels keep their place on the
-sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. The four sheets are nearly full. Labels of plants are in
-`labels_plants.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
-its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one.
+sheets when new ones are added; `build.py` rebuilds the kinds whose labels have moved. There are five sheets, the fifth is for plants. Labels of plants are in
+`labels_plants.py` and `labels_twigs.py`, those of shops and sites in `labels_shop.py`. `scans.py` puts scanned plants (Poly Haven) into a recipe: the mesh is thinned,
+its texture becomes the label `scan_<n>`. Inside `with k.rounded(fn)` leaves are lit as one round body instead of one by one, let light through and don't shine (items.ts, `i_leaf`).
+Scanned leaves are photographed with light behind them and look lime green in the open: `LIVING` in labels.py takes them down to what leaves look like from the lit side. Sheets of a far form (`far_...`) let next to nothing
+of that light through: a whole bush doesn't, and there is no shadow at that distance that would keep the sun from its foot. Flat pictures (`cut=True`) throw the shadow of the whole sheet, so nothing that lies on the ground may be one: `decal` makes spills from solid faces (`_blot`).
+**Shrubs** are heaps of lobes (`heap`, `body`, `twigs` in recipes_scrub.py; `mound` in recipes_flora.py): a solid inside with the picture `scrub_mass_<n>` and on it hundreds of twigs, each modelled leaf by leaf and photographed
+(`twigs.py`, headless Blender on the CPU). `grown=True`: the recipe makes the leaves of the coarse form itself.
+**Far form of plants**: `farpics.py` photographs each look from the front, the side and above, from its finished fine form; `farform.py` hangs the photographs on eight sheets that stand in one another (16 triangles). So a
+new or changed plant is built twice: `build.py kind`, `farpics.py kind`, `labels.py`, `build.py kind`.
+The photographs have the shade between twigs and between boughs in them, but no light. Round bushes get an outline with boughs in it there, stiff plants (`STIFF`) keep theirs. The normals of the sheets lie in the sheet:
+items.ts makes the round body from them for the side that is looked at, lets what is lighter in the picture stand out (`RELIEF`), and fades sheets that are seen from more than about 55 degrees aside, which would be drawn
+out into stripes. To compare the far form with the coarse one in the same light, let `FORMS.coarse.reach` go to 260 m in a page of your own and take the same picture twice: the mean colours have to match, with the sun
+behind you and in front of you.
+On a slope only the foot of a bush follows the ground, its crown leans a third as much (`bush` in packs.json, `LEAN` in itemBuild.ts).
+`AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
+left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
+`k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
+recipe is over its budget the heaviest other parts give way first. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
@@ -112,7 +127,7 @@ On shop fronts: `shop_awning`, `shop_blade` (stands out from the wall), `shop_fa
 `shop_window` (stands on the floor of the display, front to the street) and `cafe_inside`. In front yards: `front_yard` (in the soil), `yard_edge` (hedges and
 fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street lamps: `lamp_post`.
 **Kinds that continue along x**: set them end to end with this pitch, or leave gaps: `hedge_low` and `hedge_tall` 1.0 m, `picket_fence` 2.0 m,
-`hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m, `court_fence` 3 m, `speed_bump` 3 m.
+`split_rail` 3 m, `hoarding` 2.44 m, `covered_walk` 2.44 m, `scaffold` 2.13 m, `orange_net` 2.0 m, `court_fence` 3 m, `speed_bump` 3 m.
 **Kinds that hang from a ceiling**: `pendant_lamps`, `paper_lanterns` and `canopy_light`; the origin is the ceiling, everything lies below it (`k.ground = False`). `menu_board` and `cafe_shelf` have a
 `mount` and go on the back wall of a cafe.
 ### Who puts what where
@@ -126,6 +141,31 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   look twice within 30 m if the kind has others. `ALONE` names kinds that are rare in the whole city, with the metres to the next one (street pianos: 900).
 - `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+- `pipeline/items_wheels.py`, called by items_sites.py: food trucks at the kerb (`food_truck`, hatch to the walk; near seven or more shops, 360 m apart), on a few large car parks a yard of them with picnic tables,
+  cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
+- `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
+  (look = 10 x make + figure, 14 makes; one make for a house). Doors without an address keep the old kind.
+- `pipeline/items_poi.py`, called by items_sites.py: what belongs to one kind of address, at the city's own data (OSM): marquees and tall signs of cinemas and theatres (`marquee` and `theatre_blade` with the same
+  look number bear the same name), canopies of hotels and of old apartment houses at their real door, luggage trolleys, notice boards of churches, pay phones, stands to repair bicycles, flags at car washes, garages and
+  new apartment houses, scooters in rows, bicycles at the racks (`bike_rack` of the props) and at posts, grates round trees, what lies at bus stops, paper on wooden poles, and before homes chalk drawings, lemonade and yard
+  sales. `P.bare` are pieces of wall that these cover: fixtures there are left out (`covered()` in items_place.py).
+- Front yards (`yards()` in items_place.py): `LOW`, `MID` and `TALL` say what grows there; what is named twice is twice as frequent. `crack_weeds` (0.9 m along x, the wall 4 cm behind the origin) grow in the joint at the foot of a
+  wall or behind the kerb.
+- Litter (`recipes_litter.py`): `FALL` in items_place.py says what lies under each kind of tree (needles, sickle leaves and bark, ginkgo fans, figs, olives with their stains ...), `gutter()` lays `gutter_leaves` along the foot of the kerb
+  where the ground really drops, in the colour of the tree above (look % 8), and hub caps, pieces of tail lamps and shreds of tyres here and there. Leaves, needles and berries of one patch are one part with a colour per point
+  (`leaves()`, `lobed()`, `rods()`, `beads()`). Small rubbish (group `litter`) weighs a third when a place asks for any kind at all, because it has its own round along the kerbs.
+- `pipeline/items_wild.py`, called by items_place.py: what grows on untended ground (ground_wild.py). The bushes of the hills stand where the lidar has something between .5 and 3.9 m, in that height, and besides at
+  the feet of trees, in hollows and between others; `LIKES` says which kind likes sun, hollows, trees, the edge of streets or windy tops, and each has patches where it rules. Fences (one cell wide) and trails stay
+  clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
+  Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
+- `pipeline/items_hills.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
+  west, serpentine on Potrero Hill, sandstone in the north; `lodged()` sets it into a slope), trunks and stumps under old trees, beds in rows in allotments and community gardens, games painted in schoolyards, lunch tables, ramps of the
+  skate parks, signs of the Slow Streets (`SLOW`) and speed panels near schools, sacks, red altars, lions and urns in Chinatown, dogs tied to meters before cafes, and along the quays piles, birds on piles and bollards, fishing rods and
+  three floats with sea lions. Dugouts and scoreboards of ball fields: `pitch()` in items_courts.py. **Origins that matter**: the lead of a `dog` ends 0.62 m along +x of the recipe (a post stands there); `pile_cluster` begins 1.6 m above
+  the water; `guardian_lion` looks 0/1 and 2/3 are pairs, the even one (ball) stands to the right of who looks at the door; `split_rail` goes end to end every 3 m; `fishing_rods` stand 0.6 m from the edge with their back to the water.
+  Flags on homes (`house_flag`, origin = the bracket on the wall): fixtures.ts, beside the door, more of them round Castro Street. `crab_stand` stands among the tents of the market at the Ferry Building (its wharf lies outside of the map). `posts()`: `flex_posts` (three, 2.4 m apart, along x) beside those bicycle lanes of the city's class IV that have no `delineator` of the props. Without a place so far: `crash_barrels`.
+- `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`.
+- `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
@@ -137,6 +177,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
   at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. A front that lies inside the room of another shop gets nothing (`behind()`). Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
   the game gives them the light of that room, by day and at night, and shows them only in the fine and coarse form, because beyond 27 m the panes are pictures.
+  `SHOWS` in the same file says what the name on a sign promises: a shoe repairer shows shoes and boxes, a wool shop wool. The key is the 16th column of shops.json, the place of the name in `SIGNS`
+  (blender/facades/build_textures.py); per name what stands on the floor, on a plinth and along the back, `kind:0,2-4` = only these looks. Without a name the kind of shop decides (`WINDOW`). `paper()` dresses empty
+  shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
+  Try another file of rooms with `SHOPS=<file>`.
 
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.
@@ -156,9 +200,15 @@ For trials: `ITEMS_OUT` = another library with its catalogue (build, check, bund
 neighbourhoods decide which coarse forms share a pack (bundle).
 
 ### Files the game reads
-`lib/<kind>.v<n>.l0.sfm` is the fine form of one look. The coarse and far forms come in packs (`blender/items/bundle.py`, run by `publish.sh`): `far.l2.sfm` holds the far forms of all kinds,
-`near_0` to `near_5.l1.sfm` the coarse forms of kinds that are placed near each other; the catalogue names the pack (`near`). Coarse forms of rare kinds are files of their own. A visit
-needs about 8 files for all coarse forms instead of about 160.
+`lib/<kind>.v<n>.l0.sfm` is the fine form of one look. Coarse and far forms under 35 and 20 kB (as sent) come in packs of kinds that stand in the same places (`blender/items/bundle.py`, run by
+`publish.sh`): `near_<n>.l1.sfm` and `far_<n>.l2.sfm`; larger ones and those of kinds that nobody has placed are files of their own. `packs.json` tells the game which form is where, and how many
+label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
+
+The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
+- the labels with 1024 px (`1k/`) and the surfaces with 256 px (`surf/1k/`), 3 MB instead of 33; bundle.py makes them;
+- the forms of what stands within 64 m (`RING`). Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `start_0.l1.sfm`.
+Then come the far forms, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in squares of 256 px (`src/core/finer.ts`). Nothing may appear closer than 60 m
+after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
 
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.

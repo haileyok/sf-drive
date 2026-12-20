@@ -655,13 +655,13 @@ def l_ornament():
 
 # invented names by the room behind them (SHOP_ROOMS in src/buildings/layers.ts has the same order and numbers)
 SIGNS = [
-    "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|PHONE REPAIR|MATTRESSES|PHARMACY|WOBBLY WHEEL CYCLES|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",  # shelves
+    "Spanner & Daughters Hardware|HERB & ROOT|The Button Drawer|PAINT & GLASS|LAMPS LAMPS LAMPS|KITCHEN WARES|The Paper Heron|TOYS|VITAMINS|HOUSEWARES|DRY GOODS|PHARMACY|Wobbly Wheel Variety|LOCKSMITH  KEYS|Wag & Whistle Pet Supply|Tall Order Shelving",  # shelves
     "Velvet Moth|Stitch & Bobbin|SHOES|Hat Trick Hats|Little Socks|BRIDAL|THRIFT|SECOND HAND CLOTHING|TAILOR & ALTERATIONS|STARCHED CLEANERS",  # clothes
     "COFFEE|Little Crumb Bakery|Slow Drip Society|MORNING LOAF|TEA ANNEX|Gelato Piccino|Donut Parliament|JUICE|BOBA BUREAU|Crepe Errant|Teacup & Saucer|PIE",  # cafe
     "Taqueria Ola Chica|Forno Nonna Pia|PHO LANTERN|Jade Kettle|SUSHI NAMIKO|Thai Basil Boat|NOODLE HOUSE|The Briny Pail|Patty Parade|El Comal Azul|SALT & EMBER|KIKU RAMEN|Mama Odile|TIN SPOON DINER|Saffron Cart|DUMPLINGS|Trattoria Zitta|SMOKE ALLEY BBQ|Curry Leaf Lane|Crab & Lemon",  # restaurant
     "SUDS & SPIN LAUNDROMAT|WASH DRY FOLD|Bubble Time Laundry|COIN LAUNDRY|LAUNDROMAT",  # laundromat
     "BARBER SHOP|NAILS & SPA|Shear Mischief Salon|Beard & Brothers|HAIR|INKWELL TATTOO|Skin & Lash",  # barber
-    "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|TRAVEL AGENCY|ACUPUNCTURE|PLANTS|Room for Lamps",  # gallery
+    "Gallery Oblique|FLOWERS|OPTICIAN|FRAMES & PRINTS|Blue Door Ceramics|Small Hours Gallery|POSTERS & PRINTS|PLANTS|Room for Lamps",  # gallery
     "TIDEWRACK LIQUORS|ALCOVE MARKET|FRESH PRODUCE|LIQUOR & DELI|CORNER GROCERY|7 DAY MARKET|Mercado Girasol|TOBACCO  NEWS|Sunny Side Produce",  # corner store
     "WINE BAR|The Barnacle Tap|NIGHT HERON|COCKTAILS|Low Tide Lounge",  # bar
     "The Crooked Spine Books|USED BOOKS",  # books and records
@@ -670,17 +670,18 @@ SIGNS = [
 
 
 def l_signs():
-    """96 names in three sheets of 2 x 16, one per colour channel, each name 512 x 64 px. White letters on black; the shader colours them."""
+    """96 names in three sheets of 2 x 16 (names0 to names2), each name 512 x 64 px. White letters on black; the shader colours them."""
     names = [s for g in SIGNS for s in g.split("|")]
     assert len(names) == 96, len(names)
     pick = sorted(glob.glob(FONTS + "*.ttf"))
     print("sign fonts:", [os.path.basename(p) for p in pick][:20], "names per room:", [g.count("|") + 1 for g in SIGNS])
-    sheets = []
     for c in range(3):
         im = Image.new("L", (N * 2, N * 2), 0)
         d = ImageDraw.Draw(im)
         for i, s in enumerate(names[c * 32:(c + 1) * 32]):
             f = pick[(i * 7 + c * 5) % len(pick)]
+            if "Monoton" in f:   # letters made of hairlines: nobody can read them from across the street
+                f = [q for q in pick if any(n in q for n in ("Righteous", "Limelight", "Abril"))][i % 3]
             if s.isupper() and any(q in f for q in ("Lobster", "Pacifico")):
                 s = s.title().replace("Bbq", "BBQ")   # capitals only don't suit handwriting
             size = 92
@@ -691,12 +692,13 @@ def l_signs():
                     break
                 size -= 3
             x, y = (i % 2) * 1024 + 512, (i // 2) * 128 + 64
-            d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft)
-        sheets.append(np.asarray(im.resize((N, N), Image.LANCZOS), np.float32) / 255)
-    # without losses: the channels must not run into each other
-    Image.fromarray((np.stack(sheets, -1)[::-1] * 255 + 0.5).astype(np.uint8)).save(os.path.join(OUT, "a_signs.webp"), lossless=True, exact=True)
-    n = np.zeros((N, N, 3), np.uint8); n[..., :2] = 128; n[..., 2] = 102
-    Image.fromarray(n).save(os.path.join(OUT, "n_signs.webp"), lossless=True)
+            # hairlines get as thick as a sign painter would make them, or they are gone ten metres away
+            m = Image.new("L", (1024, 128), 0); ImageDraw.Draw(m).text((512 - (b[0] + b[2]) / 2, 64 - (b[1] + b[3]) / 2), s, fill=255, font=ft)
+            e = ndi.distance_transform_edt(np.asarray(m) > 127); t = 2 * np.percentile(e[(e > 0) & (e == ndi.maximum_filter(e, 5))], 60)
+            d.text((x - (b[0] + b[2]) / 2, y - (b[1] + b[3]) / 2), s, fill=255, font=ft, stroke_width=max(0, min(2, int(np.ceil((8 - t) / 2)))), stroke_fill=255)
+        flat = np.zeros((N, N, 3), np.uint8); flat[..., :2] = 128; flat[..., 2] = 102
+        Image.fromarray((np.asarray(im.resize((N, N), Image.LANCZOS))[::-1])).convert("RGB").save(os.path.join(OUT, f"a_names{c}.webp"), lossless=True, exact=True)
+        Image.fromarray(flat).save(os.path.join(OUT, f"n_names{c}.webp"), lossless=True)
 
 
 LAYERS = dict(lap=l_lap, drop=l_drop, stucco=l_stucco, trim=l_trim, brickred=l_brick_red, brickdark=l_brick_dark, brickbuff=l_brick_buff,

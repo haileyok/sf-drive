@@ -33,6 +33,13 @@ ZONES = {
     # Broadway in front of its tunnel, under Hyde
     "broadway": [(-360, 1969.5, "w"), (-276, 1979.5, "w"), (-236, 1985, "w"), (-214, 1989.8, "w"), (-164, 1998, "p"),
                  (-167, 2015.5, "w"), (-219, 2008.5, "w"), (-236, 2004, "w"), (-363, 1984, "o")],
+    # and under Presidio Avenue and Masonic: the ramps down to the tunnel from the west and from the east
+    "geary_w": [(-2892.0, 417.2, "w"), (-2850.0, 423.3, "w"), (-2808.0, 430.0, "w"), (-2775.5, 433.6, "p"), (-2775.5, 451.6, "w"),
+                (-2808.0, 448.1, "w"), (-2850.0, 442.3, "w"), (-2892.0, 435.5, "o")],
+    "geary_e": [(-2616.5, 445.6, "w"), (-2588.0, 450.1, "w"), (-2552.0, 455.2, "w"), (-2530.0, 458.3, "o"), (-2530.0, 478.6, "w"),
+                (-2576.0, 470.9, "w"), (-2600.0, 466.7, "w"), (-2616.5, 463.8, "p")],
+    # the James Lick Freeway under 23rd Street
+    "t23": [(1136.0, -2643.0, "o"), (1190.0, -2643.0, "w"), (1190.0, -2621.0, "o"), (1136.0, -2621.0, "w")],
     "stockton_s": [(779.5, 1259, "o"), (799.5, 1262, "w"), (786.5, 1337.6, "p"), (766.5, 1333.8, "w")],
     "stockton_n": [(720.8, 1608.4, "p"), (739.2, 1611.6, "w"), (732.6, 1649.5, "o"), (714.2, 1646.4, "w")],
     # Beale under Harrison
@@ -42,10 +49,12 @@ ZONES = {
                (2210.5, 806.1, "o"), (2183.9, 770.4, "w"), (2192.6, 761.6, "w"), (2184.6, 749.6, "w"), (2176.6, 735.2, "w"),
                (2170, 730, "w"), (2168, 718, "o")],
     # Hallidie Plaza under Cyril Magnin
-    "hallidie": [(*_sd(1318, 33.7), "w"), (*_sd(1353.5, 33.7), "o"), (*_sd(1353.5, -15.7), "w"), (*_sd(1318, -15.7), "o")],
     # Mission Creek under 4th and 3rd Street
     "fourth": [(*_sd(1720, 2476), "w"), (*_sd(1758, 2476), "o"), (*_sd(1758, 2391), "w"), (*_sd(1720, 2391), "o")],
     "third": [(2275.0, -183.5, "w"), (2300.0, -167.1, "o"), (2274.6, -129.6, "w"), (2251.0, -145.2, "o")],
+    # the streetcars' way down to their tunnel in the middle of Duboce Avenue
+    "duboce": [(-1099.7, -986.9, "w"), (-1064.0, -985.1, "w"), (-1040.0, -982.9, "w"), (-1016.0, -980.9, "w"), (-995.0, -979.6, "w"), (-981.5, -978.8, "p"),
+               (-982.0, -969.1, "w"), (-1052.5, -975.0, "w"), (-1052.2, -978.4, "w"), (-1100.0, -982.4, "o")],
     # the streets under 20th Street's viaduct
     "t20": [(2058.2, -1998.5, "o"), (2320.0, -1981.4, "o"), (2319.0, -1964.6, "o"), (2057.0, -1981.7, "w")],
 }
@@ -57,16 +66,22 @@ DECKS = {
     "harrison": dict(zone="beale", left=[_sd(3185, 1131.2), _sd(3245, 1131.2)], right=[_sd(3185, 1168.9), _sd(3245, 1168.9)], wl=3.4, wr=2.0),
     "bryant": dict(zone="bryant", left=[(2183.4, 769.6), (2210.9, 806.6)], right=[(2193.6, 759.6), (2223.0, 798.6)],
                    wl=[(2182.0, 767.7), (2224.7, 811.3)], wr=0.5),
-    "magnin": dict(zone="hallidie", left=[_sd(1320.3, 40), _sd(1320.3, -22)], right=[_sd(1351.5, 40), _sd(1351.5, -22)], wl=2.0, wr=2.0),
     "fourth": dict(zone="fourth", left=[_sd(1755, 2380), _sd(1755, 2485)], right=[_sd(1724.5, 2380), _sd(1724.5, 2485)], wl=4.9, wr=2.8),
     "third": dict(zone="third", left=[(2266.8, -125.2), (2301.0, -177.6)], right=[(2248.8, -137.0), (2283.0, -189.2)], wl=1.5, wr=4.5),
+    "t23": dict(zone="t23", left=[(1130.0, -2624.6), (1196.0, -2621.4)], right=[(1130.0, -2641.2), (1196.0, -2638.4)], wl=2.2, wr=2.2),
     "t20": dict(zone="t20", left=[(2050.0, -1984.0), (2325.0, -1966.0)], right=[(2050.8, -1996.9), (2325.0, -1978.9)], wl=1.8, wr=1.8),
 }
 
 # What lies in a zone at the lower level where the map only shows what is above: class by polygon, first wins.
 _BEALE = [Polygon([_sd(3198, 1118), _sd(3198, 1182), _sd(3227.2, 1182), _sd(3227.2, 1118)])]
+# Where the survey shows neither of the two levels: Duboce's second track lies on a shelf half way down; it goes on the floor of the first.
+VOID = {"duboce": Polygon([(-1056.1, -979.1), (-966.5, -971.6), (-967.1, -964.3), (-1056.8, -971.7)])}
+# Where it sinks over a tunnel's mouth as if the street above were a slope: says nothing about the upper level.
+BLUR = {"duboce": Polygon([(-985.0, -988.0), (-970.5, -988.0), (-970.5, -964.0), (-985.0, -964.0)])}
 UNDER = {
-    "geary": [("road", None)], "broadway": [("road", None)], "bryant": [("road", "deck")], "hallidie": [("path", None)],
+    "geary": [("road", None)], "duboce": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
+    "t23": [("road", Polygon([(1141.5, -2643), (1180.5, -2643), (1180.5, -2621), (1141.5, -2621)])), ("path", None)],
+    "broadway": [("road", None)], "bryant": [("road", "deck")],
     "fourth": [("water", None)], "third": [("water", None)],
     "beale": [("road", _BEALE[0]), ("sidewalk", Polygon([_sd(3194, 1118), _sd(3194, 1182), _sd(3234, 1182), _sd(3234, 1118)]))],
 }

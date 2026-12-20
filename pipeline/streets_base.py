@@ -8,6 +8,7 @@ from functools import cache
 
 import numpy as np
 
+import ground_ramps
 import streets_paint
 from common import CORE, TILE, tile_id
 from ground_height import ground_y, road_y
@@ -78,6 +79,22 @@ def on_sidewalk(p, d=0.6, reach=6.0):
     return p, ok
 
 
+def off_ramps(p, taken=(), r=0.25):
+    """Places for poles and posts: from a kerb ramp to its nearer side, as far behind the curb as before, and not onto what stands there (taken)."""
+    m = masks()
+    p = np.array(p, float).reshape(-1, 2)
+    taken = np.array([t[:2] for t in taken], float).reshape(-1, 2)
+
+    def free(c):
+        return m.curb(*c) < -0.25 and m.bdist(*c) > 0.35 and (not len(taken) or np.hypot(*(taken - c).T).min() > 0.6)
+    q = ground_ramps.clear(p, r, free)
+    for i in np.flatnonzero(np.hypot(*(q - p).T) > 0):
+        w, ok = on_sidewalk([q[i]], float(np.clip(-m.curb(*p[i]), 0.45, 1.5)), 1.2)
+        if ok[0] and free(w[0]) and np.allclose(ground_ramps.clear(w, r), w):
+            q[i] = w[0]
+    return q
+
+
 def nearest_walk(want, reach):
     """Nearest point about 0.8 m behind a curb and outside buildings."""
     m = masks()
@@ -140,7 +157,7 @@ def real_poles() -> dict:
         q = np.array([r["p"] for r in signs() if r.get("sign_support") == k and -4 < r["sd"] < 2.6])
         q, ok = on_sidewalk(q, 0.55 if k != "SIGNAL POLE" else 0.7, 4.0)
         q = q[ok]
-        out[k] = cluster(q, 2.2)
+        out[k] = off_ramps(cluster(q, 2.2))
     return out
 
 
