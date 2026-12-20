@@ -203,6 +203,8 @@ export class Props {
   /** some lamp has changed */
   private lamps = false;
   private lpitch = 9;
+  /** in the last round nobody could say what houses hide */
+  private blind = false;
   private readonly far: FarTrees;
   radius = 700;
   count = 0;
@@ -629,7 +631,8 @@ export class Props {
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
     const v = this.scene.activeCamera?.getViewMatrix().m, pitch = v ? Math.asin(Math.min(1, Math.abs(v[6]))) : 0;
-    if ((!this.dirty || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) {
+    const sure = this.blind && !!view.horizon?.["known"]; // the look around comes from a worker, some pictures after a jump
+    if ((!(this.dirty || sure) || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) {
       if (this.lamps) this.shine();
       return;
     }
@@ -676,6 +679,7 @@ export class Props {
     const last = this.live, now = performance.now(), horizon = view.off ? null : view.horizon;
     this.live = [];
     this.round++;
+    this.blind = !horizon?.["known"];
     this.now = now;
     this.asideForm.length = this.asideThing.length = this.coarseForm.length = this.coarseThing.length = 0;
     const fx = (this.fx = Math.sin(yaw)), fz = (this.fz = Math.cos(yaw));
