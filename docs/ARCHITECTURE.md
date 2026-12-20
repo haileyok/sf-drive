@@ -84,7 +84,8 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
   concrete, 1 the same with the marks of boards, 2 stucco, 3 brick, 4 stone (`pipeline/ground_walls.py`); decks u along, v = height on parapets,
   4 + height on girders, -1 - height on columns, on undersides u along and v across the roadway.
   Paving next to a lawn has an attribute `edge` (1 at the lawn, 0 from 12 cm on); the tile worker adds 0.4 of it to `kind`.
-- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt,
+- `public/data/roadmap.png` (`pipeline/roadwear.py`, 2 m/px): red metres to the kerb, green to the next wall, blue age of the asphalt
+  (more than 1.5 m off the road: how bare the ground is, 0 paving and lawns, 0.25 grass nobody waters, 1 soil; `src/world/lawn.ts` mixes by it),
   alpha 255 - 8 n with n = colour of the kerb (0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue) + 8 where the gutter is a strip of concrete.
 - Texture layers of the ground: `tools/pack_ground.py`; `litter`, `marks` (gum, cracks, stains) and `ivy` are drawn by `pipeline/ground_marks.py`.
 - `public/data/aerial.jpg` (or KTX2): USGS NAIP colour of the core, 5120 px (GPU memory), for tinting grass, lots and
