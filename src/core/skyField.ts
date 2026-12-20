@@ -27,7 +27,7 @@ const SIDE = 32, SQUARES = FIELD_N / SIDE, SQUARE_M = SIDE * FIELD_CELL;
 /** Metres from the viewer at which the field gives way to the simpler estimate (cityLight.ts), and where it ends. */
 export const FIELD_FADE = 470, FIELD_END = 570;
 /** By day; at dusk the blue stays. */
-export const SKY_CALM = 0.4;
+export const SKY_CALM = 0.32;
 const SHADE_STEP = 4, STRIPS = 24;
 
 /** Shared with the materials. Layers lie 1, 3, 7, 18, 42 and 96 m over the ground. */

@@ -18,16 +18,19 @@ await p.evaluate(() => { const S = window.__game.scene, t = S.textures.find((x) 
 const c = await p.context().newCDPSession(p); await c.send("Profiler.enable"); await c.send("Profiler.setSamplingInterval", { interval: 500 });
 for (const [name, keys, secs] of [["standing", [], 6], ["moving", ["KeyW"], 8], ["racing", ["ShiftLeft", "KeyW"], 6]]) {
   for (const k of keys) await p.keyboard.down(k);
-  await p.evaluate(() => { const G = window.__game, f = (window.__w = []); let a = 0; const e = G.engine; e.onBeginFrameObservable.clear(); e.onEndFrameObservable.clear(); e.onBeginFrameObservable.add(() => { a = performance.now(); }); e.onEndFrameObservable.add(() => f.push(performance.now() - a)); });
+  await p.evaluate(() => { const G = window.__game, f = (window.__w = []); let a = 0; const e = G.engine; e.onBeginFrameObservable.clear(); e.onEndFrameObservable.clear(); e.onBeginFrameObservable.add(() => { a = performance.now(); }); // a fixed task beside every frame: how fast this processor is just now, with whatever else runs on it
+    const A = (window.__fixed ??= Array.from({ length: 6000 }, (_, i) => ({ x: i * 0.7, y: i % 97, n: (i * 2971) % 6000, m: new Float32Array(4) }))), R = (window.__r = []);
+    e.onEndFrameObservable.add(() => { const t = performance.now(); f.push(t - a); let o = A[0], s = 0; for (let i = 0; i < 6000; i++) { s += Math.sqrt(o.x * o.x + o.y); o.m[i & 3] = s; o = A[(o.n + i) % 6000]; } window.__s = s; R.push(performance.now() - t); }); });
   await c.send("Profiler.start"); await p.waitForTimeout(secs * 1000); const { profile } = await c.send("Profiler.stop"); writeFileSync(out.replace(".png", `_${name}.cpuprofile`), JSON.stringify(profile));
   for (const k of keys) await p.keyboard.up(k);
   const w = (await p.evaluate(() => window.__w)).sort((x, y) => x - y), N = w.length; writeFileSync(out.replace(".png", `_${name}.frames`), String(N));
+  const r = (await p.evaluate(() => window.__r)).sort((x, y) => x - y), fixed = r[r.length >> 1];
   const by = new Map(profile.nodes.map((n) => [n.id, n])), self = new Map(); profile.samples.forEach((s, i) => self.set(s, (self.get(s) ?? 0) + profile.timeDeltas[i] / 1000));
   const F = new Map(), T = new Map(), key = (n) => `${n.callFrame.functionName || "(anon)"} ${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber + 1}`;
   const up = new Map(); for (const n of profile.nodes) for (const k of n.children ?? []) up.set(k, n.id);
   for (const [id, t] of self) { F.set(key(by.get(id)), (F.get(key(by.get(id))) ?? 0) + t); const seen = new Set(); for (let q = id; q !== undefined; q = up.get(q)) { const k = key(by.get(q)); if (!seen.has(k)) { seen.add(k); T.set(k, (T.get(k) ?? 0) + t); } } }
   const list = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, t]) => `  ${(t / N).toFixed(2)} ${k}`).join("\n");
-  console.log(`=== ${name}: ${N} frames, own work median ${w[N >> 1].toFixed(1)} 95% ${w[Math.floor(N * 0.95)].toFixed(1)} most ${w[N - 1].toFixed(1)} ms\nself, ms per frame\n${list(F, 40)}\ntotal\n${list(T, 70)}`);
+  console.log(`=== ${name}: ${N} frames, own work median ${w[N >> 1].toFixed(1)} 95% ${w[Math.floor(N * 0.95)].toFixed(1)} most ${w[N - 1].toFixed(1)} ms; the fixed task ${fixed.toFixed(2)} ms, so ${(w[N >> 1] / fixed).toFixed(2)} of it\nself, ms per frame\n${list(F, 40)}\ntotal\n${list(T, 70)}`);
 }
 console.log("mirror, meshes per face", JSON.stringify(await p.evaluate(() => window.__m), null, 1)); const all = await p.evaluate(() => window.__p), P = all.slice(before); console.log(`=== ${P.length} programs made after the start`);
 for (const [ms, name, d, n] of P) {

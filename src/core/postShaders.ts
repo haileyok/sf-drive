@@ -112,7 +112,7 @@ void main() {
  */
 export const SHEEN = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap;
-uniform vec4 sheen;  // strength (0: off), number of the frame
+uniform vec4 sheen;  // strength (0: off), number of the frame, how much lighter the picture is shown than the scene is
 uniform vec3 up;     // the world's up as the camera sees it
 ${GROUND_GLSL}
 float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -154,7 +154,9 @@ vec3 mirrored(float rough) {
       }
       vec2 rim = min(uv, 1.0 - uv);
       vec3 c = max(texelFetch(sceneMap, ivec2(uv * size.xy), 0).rgb, 0.0);
-      return c * min(1.0, 3.0 / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
+      // few rays of rough ground find a lamp: each may bring a few times what the picture can show, or it sparkles
+      float most = mix(3.0, min(3.0, 2.5 / max(sheen.z, 1e-3)), smoothstep(0.12, 0.35, rough));
+      return c * min(1.0, most / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
     }
     was = s; s *= 1.42;
   }
@@ -170,7 +172,7 @@ void main() {
  */
 export const APPLY = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D aoMap; uniform sampler2D sheenMap;
-uniform vec4 sheen;  // strength (0: off), number of the frame
+uniform vec4 sheen;  // strength (0: off), number of the frame, how much lighter the picture is shown than the scene is
 ${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}${FOG_APPLY}
 /** The rays of the pixels around this one, bright ones held back so that a single hit on a lamp doesn't sparkle. A mirror keeps to itself, rough ground looks further. */
 vec3 shared(float rough, float z) {
@@ -182,7 +184,7 @@ vec3 shared(float rough, float z) {
     ivec2 o = clamp(t + ivec2(round(vec2(cos(f), 1.7 * sin(f)) * q)), ivec2(0), last);
     vec4 c = texelFetch(sheenMap, o, 0);
     if (c.a < 0.5) continue;
-    float w = exp(-abs(texelFetch(aoMap, o, 0).b - z) / (0.06 * z + 0.05)) / (1.0 + 2.5 * max(c.r, max(c.g, c.b)));
+    float w = exp(-abs(texelFetch(aoMap, o, 0).b - z) / (0.06 * z + 0.05)) / (1.0 + max(2.5, 0.6 * sheen.z) * max(c.r, max(c.g, c.b)));
     sum += vec4(c.rgb, 1.0) * w;
   }
   return sum.rgb / max(sum.a, 1e-4);
@@ -206,12 +208,15 @@ export const TAA = VIEW + /* glsl */ `
 uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap; uniform sampler2D rawMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
 uniform vec3 moved; uniform float blend; uniform float settle;
+uniform float bright; // how much lighter the picture is shown than the scene is
 uniform vec4 full;   // the finished picture's width and height, and 1 / them: it may be larger than the scene (size)
 ${TREE_MOTION_GLSL}${MOVER_GLSL}
 vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
-vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
-vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 2e-3); }
+// One bright pixel must not win over its neighbours. "Bright" and all limits below are meant as the picture will be shown: at night it is made thirty
+// times lighter than the scene, and what would be nothing by day stays behind as a ghost.
+vec3 squash(vec3 c) { c *= bright; return c / (1.0 + max(c.r, max(c.g, c.b))); }
+vec3 unsquash(vec3 c) { return c / (max(1.0 - max(c.r, max(c.g, c.b)), 2e-3 / bright) * bright); }
 /** Distance of a moving thing for the next frame, below 0; its last bit says whether it moved by more than half a pixel. */
 float packGone(float z, bool fast) { return -unpackHalf2x16((packHalf2x16(vec2(z, 0.0)) & 0xfffeu) | (fast ? 1u : 0u)).x; }
 bool wasFast(float a) { return a < 0.0 && (packHalf2x16(vec2(-a, 0.0)) & 1u) == 1u; }

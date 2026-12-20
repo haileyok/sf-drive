@@ -161,7 +161,7 @@ local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m.
 | `bus_stop_pole` | Muni flag pole, 3.0 m, slim, with the round-cornered flag sign and solar lantern on top. |
 | `bench` | Street bench, 1.8 m, dark green steel slats, with a back. Sitting person looks to +z. |
 | `bin` | City litter can, 0.60 m diameter, 1.05 m: concrete-look round body with dark green steel slats and dome lid with an opening. `v1`: Bigbelly solar compactor, 0.65 x 0.65 x 1.25. |
-| `news_rack` | Green pedestal newsrack, 1.9 long (x) x 0.45 x 1.35 m, eight boxes, on two posts. `v1`: three loose plastic boxes (yellow, blue, red), 0.45 x 0.45 x 0.95 each. |
+| `news_rack` | Boxes for papers, front = +z. `v0` (3 looks): green row of eight doors on two posts, 1.93 long (x) x 0.45 x 1.35 m, an advertisement on its back. `v1` (8 looks): two or three loose boxes of sheet metal, at most 1.5 x 0.6 m, 0.93 (free) or 1.0 m (with a slot for coins) high, some chained to the stub of a sign post. Eight invented titles (`kerb/news_sheet.py`: `T`), each with its own skin, front page and card; `kerb/news.py` builds them. |
 | `mailbox` | USPS blue collection box, 0.52 x 0.56 x 1.27 m. Front = the pull handle. |
 | `bike_rack` | Inverted U, 50 mm galvanised tube, 0.86 high x 0.70 long along local x. `v1`: with a circle in it (Yerba Buena). `v2`: with one parked bicycle. |
 | `bikeshare` | One Bay Wheels dock unit with a bike in it: dock 0.35 x 0.75, bike 1.7 m long along z, silver and blue. The front of the bike = -z. A station is a row of these 0.75 m apart. `v0` with a bike, `v1` empty dock, `v2` the kiosk (1.9 m panel). |
@@ -381,15 +381,20 @@ vans, 22 a plain coupe.
   group (car, van, bus) drives in its place. Several kinds may name the same `glb`: it is fetched once.
 
 The player's car (`cars/sport_body.py`, `cars/sport.py`, `cars/hero.py`) is seen from 5 m all the time, so it has parts that no other body has: rims cut from an outline with a turned face,
-drilled discs in front of a shield and a damper, round lamps with lenses in a dark dish, a light bar from side to side, a black panel round plate and pipes, and a full cabin with switches, vents, seams and belts.
+drilled discs in front of a shield and a damper, round lamps with a glass ball in a stepped, satin bowl and a frosted ring round it, a light bar from side to side, a black panel round plate and pipes, a full cabin with switches, vents, seams and belts, and doors that open.
 Its paint comes from `src/game/drive.ts`.
 
 - `helm: [x, y, z, tilt]` on `car.v11`: the middle of the steering wheel and how far it leans, in radians. The kinds `car.v11.steer` (origin = its middle, not tilted) and `car.v11.driver` lie in the `near` file only and are drawn with
   LOD0; the further forms have both in the body.
 - `traffic.guest`: `turn` is the angle of the steering wheel (clockwise as the driver sees it; `traffic.ts` sets it from `steer`), `driven = true` leaves the generic driver out, for a figure of one's own.
+- `doors: [[x, y, z], [x, y, z]]`: the hinges, left and right. `cars/doors.py` cuts the finished car along the gap of the door; `car.v11.door_l` and `car.v11.door_r` (origin = the hinge) lie in the `near` file only, the further
+  forms are shut. `traffic.guest.door = { left, right }` opens them, radians, 0 = shut, about 1.1 at most.
 - `build.py sport <out.npz> --look ... --drive` makes it, `export.py` packs it (`CAR_TEX` names another folder with textures), `bundle.py <folder> traffic` afterwards.
 
+The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the look's `seed`: tone, shirt with collar, band or hood, hair or cap. Their hair lies on the strands of the area `hair` of the car sheet (`tex.py`).
+
 `cyclist.v<n>` has the same format with two wheels.
+
 
 ## Cable cars
 
@@ -421,7 +426,15 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
 3. `python publish.py <private folder> <kind prefix> ...` copies the files first and merges the entries into the shared manifest last. It drops entries of that prefix which the private folder
    does not have: name whole prefixes, and save the manifest first.
 4. `python bundle.py <folder> [family ...] [--clean]` joins the far forms of a family into one file or two, so that the start asks for a handful of files (over the tunnel too many requests are
-   refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards. `--clean` deletes the files nothing names any more.
+   refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
+
+5. After new pictures: `python soft.py <folder>`; after new parked cars: `python bundle.py <folder> cars`. Both only add files and keys that an older page doesn't look at.
+
+**What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
+- `soft.<hash>.bin` holds every picture of the props small (7 MB instead of 58). Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
+  it off). The exchange happens inside the engine's texture, so no material changes and no program is made.
+- Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
+- Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.
 
 **Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
 drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
@@ -433,7 +446,7 @@ behind one leader mesh; the leader draws its members one after the other, each w
 new ones are only made when a kind outgrows its own.
 
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
-rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`). A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
+rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
 ## Wires (bonus)
 

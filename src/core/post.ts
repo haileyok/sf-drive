@@ -101,7 +101,7 @@ export class Post {
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
-      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
+      taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "bright", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
@@ -211,7 +211,7 @@ export class Post {
       Vector3.TransformNormalToRef(U, V, U);
       e._bindTexture("sceneMap", color);
       e._bindTexture("depthMap", depth);
-      e.setFloat4("sheen", shine, seed, 0, 0);
+      e.setFloat4("sheen", shine, seed, this.exposure, 0);
       e.setFloat3("up", U.x, U.y, U.z);
     });
     // the camera's axes in the world: the rows of its turning
@@ -226,7 +226,7 @@ export class Post {
       e._bindTexture("sceneMap", color);
       e._bindTexture("aoMap", rt.ao2.texture);
       e._bindTexture("sheenMap", rt.sheen.texture);
-      e.setFloat4("sheen", shine, seed, 0, 0);
+      e.setFloat4("sheen", shine, seed, this.exposure, 0);
     });
     let picture = rt.lit;
     if (this.on.taa) {
@@ -244,6 +244,7 @@ export class Post {
         e.setFloat3("moved", this.eye.x - this.prevEye.x, this.eye.y - this.prevEye.y, this.eye.z - this.prevEye.z);
         e.setFloat("blend", this.history ? 0.06 : 1);
         e.setFloat("settle", this.fresh);
+        e.setFloat("bright", Math.max(1, this.exposure));
         e.setFloat4("full", this.W, this.H, 1 / this.W, 1 / this.H);
       });
       this.carried?.dispose();

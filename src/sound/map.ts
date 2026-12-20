@@ -1,23 +1,25 @@
-/** The map for the ear (pipeline/sound/town_map.py): what the city is like in squares of 32 m, and where crossings with signals and bars are. */
-export const Is = { close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9 } as const;
-export const LAYERS = 10;
+/** The map for the ear (pipeline/sound/town_map.py): what the city is like in squares of 32 m, and where crossings with signals, bars, mouths of tunnels and the mast are. */
+export const Is = { close: 0, towers: 1, near: 2, roar: 3, green: 4, high: 5, wires: 6, cable: 7, bars: 8, bay: 9, peak: 10 } as const;
+export const LAYERS = 11;
 
-interface Head { n: number; cell: number; x0: number; z0: number; layers: string[]; groups: string[]; posts: number; bars: number }
+interface Head { n: number; cell: number; x0: number; z0: number; layers: string[]; groups: string[]; posts: number; bars: number; mouths: number; bridge: [number, number]; mast: [number, number] }
 /** places: x, z in eighths of a metre from the map's corner, and a number; first: where each square's begin */
 interface Places { at: Uint16Array; first: Uint16Array }
 
 export class EarMap {
   readonly groups: string[];
   private readonly h: Head; private readonly px: Uint8Array;
-  readonly posts: Places; readonly bars: Places;
+  readonly posts: Places; readonly bars: Places; /** what goes in: 1 cars, 2 trains */ readonly mouths: Places;
+  /** the foghorns at the bridge, and Sutro Tower: x, z */
+  readonly bridge: readonly [number, number]; readonly mast: readonly [number, number];
 
   constructor(body: ArrayBuffer) {
     const long = new DataView(body).getUint32(0, true), h = (this.h = JSON.parse(new TextDecoder().decode(new Uint8Array(body, 4, long))) as Head), squares = h.n * h.n;
     let at = 4 + long;
-    this.groups = h.groups;
+    this.groups = h.groups; this.bridge = h.bridge; this.mast = h.mast;
     this.px = new Uint8Array(body, at, squares * h.layers.length); at += this.px.length;
     const places = (n: number): Places => { const p = { at: new Uint16Array(body, at, n * 3), first: new Uint16Array(body, at + n * 6, squares + 1) }; at += n * 6 + (squares + 1) * 2; return p; };
-    this.posts = places(h.posts); this.bars = places(h.bars);
+    this.posts = places(h.posts); this.bars = places(h.bars); this.mouths = places(h.mouths);
   }
 
   /** all layers at a place, 0 to 1 */
