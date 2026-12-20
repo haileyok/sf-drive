@@ -6,6 +6,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import type { Scene } from "@babylonjs/core/scene";
+import { SHOP_FLOATS } from "./shops";
 
 /**
  * How a person takes the light: skin, eyes, the water at the lid, hair and cloth, each as an addition to Babylon's PBR material. What it reads is made by
@@ -18,7 +19,7 @@ export type Part = "skin" | "eyes" | "tear" | "hair" | "cloth";
 export const PARTS: Part[] = ["skin", "eyes", "tear", "hair", "cloth"];
 
 /** What all people share in a frame, and what one person looks like. */
-export interface Looks { hair: readonly number[]; iris: readonly number[]; /** 0..1 */ blink: number; smile: number; wet: number; /** the nearest street lamp in the world and its share of the light where she is */ lamp: ArrayLike<number> }
+export interface Looks { hair: readonly number[]; iris: readonly number[]; /** 0..1 */ blink: number; smile: number; wet: number; /** the nearest street lamp in the world and its share of the light where she is */ lamp: ArrayLike<number>; /** the shop windows that light her (Shops.at) */ shops: Float32Array }
 
 /** each frame shows another of 16 thresholds, in an order in which any few frames in a row are spread well */
 const FRAME_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
@@ -182,7 +183,7 @@ export class FigurePlugin extends MaterialPluginBase {
   override getAttributes(a: string[]) { a.push("fig", "figT", "figUv"); if (this.part === "skin" || this.part === "hair" || this.part === "tear") a.push("figBlink"); if (this.part === "skin") a.push("figSmile"); }
   override getSamplers(s: string[]) { s.push(...MAPS[this.part]); }
   override getUniforms() {
-    const all = ["figShare", "figHair", "figCloth", "figLamp", "figSun"], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
+    const all = ["figShare", "figHair", "figCloth", "figLamp", "figSun", ...SHOPS], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
     return { ubo: all.map((name) => ({ name, size: 4, type: "vec4" })), vertex: glsl, fragment: glsl };
   }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
@@ -194,6 +195,7 @@ export class FigurePlugin extends MaterialPluginBase {
     // Babylon's own light is a block in one browser and loose values in another (`noubo`), and the vertex code doesn't always know it: the sun comes from here
     const d = (scene.lights[0] as DirectionalLight).direction, n = Math.hypot(d.x, d.y, d.z) || 1;
     u.updateFloat4("figSun", d.x / n, d.y / n, d.z / n, 0);
+    for (let i = 0, S = L.shops; i < SHOPS.length; i++) u.updateFloat4(SHOPS[i], S[i * 4], S[i * 4 + 1], S[i * 4 + 2], S[i * 4 + 3]);
     for (const n of MAPS[this.part]) u.setTexture(n, this.maps[n]);
   }
   override getCustomCode(type: string): Record<string, string> {
@@ -208,7 +210,7 @@ export class FigurePlugin extends MaterialPluginBase {
     }
     const samplers = MAPS[p].map((n) => (n === "figW" ? `uniform highp sampler2DArray ${n};` : `uniform sampler2D ${n};`)).join(" ");
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: samplers + COMMON,
+      CUSTOM_FRAGMENT_DEFINITIONS: samplers + COMMON + shop(p),
       CUSTOM_FRAGMENT_MAIN_BEGIN: READ[p],
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = figAlb;",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: TURN[p] + (p === "eyes" ? EYE_COLOUR : ""),
@@ -217,18 +219,45 @@ export class FigurePlugin extends MaterialPluginBase {
       ...(p === "skin" ? { "!lightMatrix0\\[index0\\], vPositionW, sf_normal": "lightMatrix0[index0], vPositionW + figGeo * 0.008 - figSun.xyz * 0.022 + (vec3(figNoise(gl_FragCoord.xy, figShare.x + 1.0), figNoise(gl_FragCoord.yx + 17.0, figShare.x), figNoise(gl_FragCoord.xy + 41.0, figShare.x + 3.0)) - 0.5) * 0.009, -figSun.xyz" } : {}),
       "!diffuseBase\\+=info\\.diffuse\\*shadow;": `if (figLight == 0) {${SUN[p][0]}\n} else diffuseBase += info.diffuse * shadow * ${p === "tear" ? "0.0" : "(figAo * figAo)"};`,
       "!specularBase\\+=info\\.specular\\*shadow;": `if (figLight++ == 0) {${SUN[p][1]}\n} else specularBase += info.specular * shadow${p === "hair" ? " * sqrt(max(figAlb, 0.0)) * 0.9 * figAo" : " * figAo"};`,
-      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `#ifdef REFLECTION\n${SKY[p]}\n#endif` + (p === "tear" ? "" : NIGHT),
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `#ifdef REFLECTION\n${SKY[p]}\n#endif` + (p === "tear" ? "" : night(p)),
     };
   }
 }
 
-/** The baked light of the street lamps knows no direction (haze.ts adds it): the nearest lamp's share of it is made to come from that lamp, and folds, lids and hair hold it back. */
-const NIGHT = /* glsl */ `
+/**
+ * Night. The baked light of the street lamps knows no direction (haze.ts adds it): the nearest lamp's share of it is made to come from that lamp, and folds, lids and hair
+ * hold it back. The glass of the three shops that light her the most is a bright rectangle each: it lights her from its side and is seen in what shines.
+ */
+const night = (p: Part): string => /* glsl */ `
     if (cityLamp.x > 0.001) {
       vec3 fl_l = normalize(figLamp.xyz - vPositionW); float fl_n = dot(normalW, fl_l), fl_face = mix(0.75, 1.0, clamp(normalW.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + normalW.y, 0.0, 1.0));
-      float fl_way = min(clamp((fl_n + 0.12) / 1.12, 0.0, 1.0) / max(fl_l.y, 0.4), 2.0) / max(fl_face, 0.1);
-      finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * (mix(1.0, fl_way, figLamp.w * 0.85) * mix(0.3, 1.0, figAo) - 1.0);
+      float fl_way = min(clamp((fl_n + 0.12) / 1.12, 0.0, 1.0) / max(fl_l.y, 0.4), 2.0) / max(fl_face, 0.1), fl_ao = mix(0.3, 1.0, figAo);
+      finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * (mix(1.0, fl_way, figLamp.w * 0.85) * fl_ao - 1.0);
+      ${[0, 1, 2].map((k) => `figShop(figShop${k * 2}, figShop${k * 2 + 1}, figShop6.${"xyz"[k]}, ${p === "hair" ? "fig_t" : "vec3(0.0)"}, normalW, fl_ao, viewDirectionW, surfaceAlbedo, finalDiffuse);`).join("\n      ")}
     }`;
+
+/** a: ends of the glass (x0, z0, x1, z1); b: its light, its lower edge; top: its upper edge */
+const shop = (p: Part): string => /* glsl */ `
+void figShop(vec4 a, vec4 b, float top, vec3 fiber, vec3 N, float open, vec3 V, vec3 colour, inout vec3 result) {
+  if (b.g < 1e-4) return;
+  vec2 e = a.zw - a.xy, q = vPositionW.xz - a.xy; float len = length(e); e /= len;
+  vec2 n = vec2(-e.y, e.x); float d = dot(q, n), s = dot(q, e); if (d < 0.0) { n = -n; d = -d; }
+  d = max(d, 0.1);
+  // how much of the rectangle a surface sees: the exact sums for an endless strip up and down, and for one along the wall
+  float hi = top - vPositionW.y, lo = b.a - vPositionW.y, d2 = d * d, rh = inversesqrt(d2 + hi * hi), rl = inversesqrt(d2 + lo * lo), a2 = d2 + 0.3, u1 = len - s, u0 = -s, r1 = inversesqrt(u1 * u1 + a2), r0 = inversesqrt(u0 * u0 + a2);
+  float across = 0.5 * (hi * rh - lo * rl), above = 0.5 * d * (rl - rh), wide = 0.5 * (u1 * r1 - u0 * r0), along = 0.5 * sqrt(a2) * (r0 - r1);
+  vec3 way = vec3(-n.x * across, above, -n.y * across) * wide + vec3(e.x, 0.0, e.y) * along * across; float m = length(way); way /= max(m, 1e-5);
+  vec3 glow = b.rgb * m; float f = dot(N, way);
+  ${p === "hair" ? `float th = dot(fiber, normalize(way + V)), sh = pow(max(0.0, 1.0 - th * th), 24.0) * smoothstep(-0.3, 0.4, dot(figGeo, way));
+  result += colour * glow * pow(clamp((dot(figGeo, way) + 0.45) / 1.45, 0.0, 1.0), 1.5) * open + glow * sh * (sqrt(max(figAlb, 0.0)) * 0.16 + 0.02) * figAo;`
+    : `result += colour * glow * ${p === "skin" ? "pow(clamp((vec3(mix(dot(figGeo, way), f, 0.6), f, f) + vec3(0.42, 0.32, 0.29)) / vec3(1.42, 1.32, 1.29), 0.0, 1.0), vec3(1.25))" : "pow(clamp((f + 0.2) / 1.2, 0.0, 1.0), 1.2)"} * open;
+  vec3 R = reflect(-V, N); float to = -dot(R.xz, n); if (to < 0.01) return;
+  float far = d / to, blur = 0.05 + figRough * figRough * far * 1.5, x = s + dot(R.xz, e) * far, y = vPositionW.y + R.y * far;
+  vec4 in_ = clamp((vec4(x, len - x, y - b.a, top - y) + blur) / (2.0 * blur), 0.0, 1.0);
+  float seen = in_.x * in_.y * in_.z * in_.w * min(1.0, (top - b.a) / (2.0 * blur));
+  result += b.rgb * seen * mix(vec3(${p === "skin" ? "0.028" : p === "eyes" ? "0.036" : "0.03"} + 0.6 * pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 5.0) * (1.0 - figRough * 0.8)), figAlb, figMetal) * figAo;`}
+}`;
+const SHOPS = Array.from({ length: SHOP_FLOATS / 4 }, (_, i) => `figShop${i}`);
 
 /** metres of cloth across the whole picture of the clothes (outfit.py) */
 export const CLOTH_SIDE = 4096 * 0.00046;
