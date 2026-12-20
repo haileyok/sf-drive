@@ -16,6 +16,7 @@ BLADE = Mat("blade", "#ffffff", .5, wear=0, dirt=.08, var=.05, dust=.08, cut=Tru
 WOOD = Mat("wood_grey", "#8a7a66", .95, wear=0, dirt=.3, var=.1)
 GREEN = Mat("straw", "#6d7f45", .8, wear=0, dirt=.1)
 YARDS = {"front_yard": 3, "yard": 2}
+LIVING = .62                                     # a green as one names it is a leaf against the light; what lies in the sun sends back an eighth of it
 
 
 def unit(a):
@@ -47,7 +48,7 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
     L = np.broadcast_to(np.asarray(L, float), n) * g.uniform(.8, 1.2, n)
     col = np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.78, 1.2, (n, 1)) * g.uniform(.95, 1.05, (n, 3))
     if mat is not PETAL:
-        col = col * .8 + .2 * (col @ [.2126, .7152, .0722])[:, None]
+        col = (col * .8 + .2 * (col @ [.2126, .7152, .0722])[:, None]) * LIVING
     if light is not None:
         col = col * np.asarray(light, float).reshape(-1, 1)
     U = unit(np.asarray(up, float) + g.normal(0, .25, (n, 3)))
@@ -126,7 +127,7 @@ def discs(k, C, N, r, tints, middle, seed=2, share=.5):
     C, N = np.asarray(C, float), unit(np.asarray(N, float))
     n = len(C)
     r = r * g.uniform(.6, 1.3, n)
-    col = np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.8, 1.2, (n, 1))
+    col = np.array([lin(c) for c in tints])[g.integers(0, len(tints), n)] * g.uniform(.8, 1.2, (n, 1)) * LIVING
     e1 = unit(np.cross(N, g.normal(0, 1, (n, 3))))
     e2 = np.cross(N, e1)
     s = (9, 5, 4)[k.lod]
@@ -139,7 +140,7 @@ def discs(k, C, N, r, tints, middle, seed=2, share=.5):
     E = C[:, None] + (np.cos(a)[None, :, None] * e1[:, None] + np.sin(a)[None, :, None] * e2[:, None]) * w[..., None] + N[:, None] * (r[:, None] * g.uniform(.02, .24, (n, s)))[..., None]
     f = np.array([[0, 1 + i, 1 + (i + 1) % s] for i in range(s)])
     uv = np.concatenate([[[.5, .5]], np.column_stack([.5 + .45 * np.cos(a), .5 + .45 * np.sin(a)])])
-    T = np.concatenate([(lin(middle) * .6 + col * .4)[:, None], np.repeat(col[:, None], s, 1)], 1)
+    T = np.concatenate([(lin(middle) * .6 * LIVING + col * .4)[:, None], np.repeat(col[:, None], s, 1)], 1)
     k.add(np.concatenate([C[:, None], E], 1).reshape(-1, 3), (f[None] + (np.arange(n) * (s + 1))[:, None, None]).reshape(-1, 3), LEAF, np.tile(uv[f].reshape(-1, 2), (n, 1)), tint=T.reshape(-1, 3), sharp=80)
 
 
@@ -537,7 +538,7 @@ def bamboo_clump(k):
             k.tube([p - [0, 0, .004], p + [0, 0, .004]], .0155 * (1 - z / h * .5), Mat("straw", "#d8d0a0", .5, wear=0), 6, detail=True)
         for z in g.uniform(.3, .97, 9 if not k.lod else 3) * h:
             e = unit(np.array([g.normal(), g.normal(), g.uniform(-.1, .7)]))
-            sprig(k, "twig_bamboo_0" if g.random() < .5 else "twig_bamboo_1", at(np.array([z]))[0], e, g.uniform(.30, .46) * (1 + .5 * bool(k.lod)), (0, 0, 1), .45, .2, "#c4d49c", 2)
+            sprig(k, "twig_bamboo_0" if g.random() < .5 else "twig_bamboo_1", at(np.array([z]))[0], e, g.uniform(.30, .46) * (1 + .5 * bool(k.lod)), (0, 0, 1), .45, .2, "#a6a88a", 2)
         m = min(18, 330 // n)
         z, b = h * g.uniform(.28, 1, m) ** .8, g.uniform(0, TAU, m)
         e = np.column_stack([np.cos(b), np.sin(b), g.uniform(-.1, .5, m)])
@@ -666,7 +667,7 @@ def yucca(k):
 @kind("aeonium", 5, YARD | {"tree_bed": 4, "front_yard": 4}, "greens", scale=(.8, 1.25), budget=8000, grown=True)
 def aeonium(k):
     """rosettes on bare branching stems, green, red-edged or nearly black; look 3 in yellow flower"""
-    n, R, H, c, tip = k.each([(19, .32, .36, ("#7fa04a", "#8fb058"), "#b8a04a"), (26, .44, .5, ("#3a1f28", "#4a2630"), "#5a6a34"), (13, .22, .22, ("#8fae68", "#a0bc7a"), "#c8504a"), (19, .36, .4, ("#6f9a44", "#80a850"), None), (28, .5, .42, ("#7f9a50", "#6a3a34", "#3f2028"), "#8a3a3a")])
+    n, R, H, c, tip = k.each([(19, .32, .36, ("#68833d", "#759048"), "#97833d"), (26, .44, .5, ("#3a1f28", "#4a2630"), "#4a572b"), (13, .22, .22, ("#758f55", "#839a64"), "#a4423d"), (19, .36, .4, ("#5b7e38", "#698a42"), None), (28, .5, .42, ("#687e42", "#57302b", "#341a21"), "#713030")])
     g = np.random.default_rng((k.seed, 1))
     for i in range(n):
         a, q = i * 2.39996, R * math.sqrt((i + .3) / n)
@@ -724,7 +725,7 @@ def euphorbia(k):
         T = o * q + [0, 0, H * g.uniform(.75, 1.05)]
         S = np.array([o * q * .35, T * [.8, .8, .5], T])
         k.tube(S, .0042, GREEN if k.n != 2 else GREEN.but(tint=lin("#7a4038")), 5)
-        m = 78 if n < 14 else 62
+        m = 58 if n < 14 else 48
         t, b = np.linspace(.10, 1, m), np.arange(m) * 2.39996
         fol(k, along(S, t), np.column_stack([np.cos(b), np.sin(b), 0 * b + .25]), .095, .15, pal, shape=SPOON, curl=.45, nt=2, light=.4 + .65 * t, seed=20 + i, share=.4)
         if k.n != 3:
@@ -818,7 +819,7 @@ def spreading_juniper(k):
     tall = k.n == 2
     n, L, c = k.each([(17, .75, ("#5f7466", "#6d8272", "#52675a")), (22, .95, ("#7d8a50", "#8c985a", "#6e7a4a")), (20, 1.0, ("#52684a", "#5f7654", "#485e44")), (14, .6, ("#7f9aa0", "#8faab0", "#6f8a90"))])
     P, D, li = [], [], []
-    tone = k.each(["#a3b0a4", "#bcbc8c", "#a0ac8e", "#a4b2b6"])
+    tone = k.each(["#a8a09c", "#bcac84", "#a29480", "#a8a0a8"])
     for i in range(n):
         a, q = i * 2.39996, (i + .5) / n
         e = np.array([math.cos(a), math.sin(a), 0]) * (.95 - .5 * (1 - q) if not tall else .28 + .1 * q)
@@ -905,7 +906,7 @@ def wisteria_wall(k):
     """ropes of stems and hanging grapes of lilac"""
     W, H, n, c = k.each([(2.0, 2.7, 34, ("#8a78d0", "#a090e0", "#7060b8")), (2.8, 2.9, 50, ("#9a88d8", "#b8a8e8")), (1.7, 2.5, 26, ("#ece8f0", "#d8d0ec"))])
     f = k.each([blob(k, .5, .85, .6, .30), blob(k, .5, .85, .6, .28), blob(k, .45, .82, .6, .32)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#a8b48c", 60, 90, .10, f, .34, .13)
+    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#a29c84", 60, 90, .10, f, .34, .13)
     g = np.random.default_rng((k.seed, 1))
     for i in range(n if not k.lod else n // 2):
         u, v, d = pts[(i * 5) % len(pts)]
@@ -921,7 +922,7 @@ def trumpet_vine(k):
     """over a garage or a fence: blood-red trumpets, passion flowers, morning glories, yellow jasmine"""
     W, H, n, c, eye = k.each([(2.2, 2.6, 70, ("#d8381c", "#e8562c"), "#f0a83a"), (2.6, 2.5, 60, ("#d86a9a", "#e88ab0"), "#f0ece0"), (1.8, 2.2, 90, ("#3a4fc8", "#5a5ad8"), "#ece4f4"), (2.4, 2.8, 110, ("#f0c838", "#f0d458"), "#e8a41c")])
     f = k.each([blob(k, .5, .75, .58, .40), blob(k, .5, .7, .6, .42), blob(k, .45, .6, .55, .52), blob(k, .5, .75, .6, .38)])
-    pts = climber(k, W, H, "mat_leaf_1" if k.n != 2 else "mat_leaf_4", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#98a880", "#a2b088", "#a6b28e", "#9eac80"]), 90, 130, .10, f, .34, .14)
+    pts = climber(k, W, H, "mat_leaf_1" if k.n != 2 else "mat_leaf_4", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#949078", "#9e9880", "#a09c86", "#9a947a"]), 90, 130, .10, f, .34, .14)
     g = np.random.default_rng((k.seed, 1))
     P, N = [], []
     for i in range(n):

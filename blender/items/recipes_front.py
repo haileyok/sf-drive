@@ -516,7 +516,7 @@ def flower_spikes(k):
             continue
         for u in range(3 if k.lod == 0 else 1):
             t = u * 1.05 + i
-            sprig(k, f"spike_{i0}", p, d, L, (math.cos(t), math.sin(t), .05), .02, 0, k.pick(["#ffffff", "#f1ecf6", "#e2dcea"]), 2, rough=.8, wide=1 if k.lod == 0 else 1.4)
+            sprig(k, f"spike_{i0}" if i0 else f"twig_echium_{k.n // 4}", p, d, L * (1 if i0 else 1.25), (math.cos(t), math.sin(t), .05), .02, 0, k.pick(["#ffffff", "#f1ecf6", "#e2dcea"]), 2, rough=.8, wide=1 if k.lod == 0 else 1.4)
 
 
 @kind("rose_bush", 5, YARD | {"front_yard": 5}, "flowers", scale=(.85, 1.2), budget=8000)
