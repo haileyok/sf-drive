@@ -37,7 +37,7 @@ SIZE = dict(sign_post=.1, meter=.16, lamp_cobra=.22, lamp_cobra_tall=.25, lamp_a
             signal_pole=.25, signal_mast=.3, signal_cabinet=(.45, .35), utility_pole=.25, muni_pole=.2, bus_stop_pole=.12, hydrant=.28, hydrant_awss=.35, bike_rack=(.45, .3), bikeshare=(.35, .95),
             paystation=.25, bench=(.95, .4), bin=.4, mailbox=.35, news_rack=(.8, .35), bollard=.15, scooter=(.6, .3), fire_alarm_box=.2, flagpole=.15, bus_shelter=(2.1, .8), ad_column=.8, street_toilet=(1.8, 1.2),
             subway_entrance=(5.5, 2.6), delineator=.1)
-TREE, PALM = .55, .4
+TREE, PALM = .7, .4                                          # a tree with its open bed
 THROUGH = {"covered_walk", "manhole_lid", "pull_box", "vault_lights", "trench_drain", "steel_plate", "cellar_door", "welcome_mat", "door_mat"}
 
 
