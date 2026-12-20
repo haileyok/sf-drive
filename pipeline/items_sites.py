@@ -98,6 +98,11 @@ def free_kerb(P, clear, near):
     return out
 
 
+def cone_look(key, i):
+    """The cones of one row are alike, one in eight has been run over (look 3)."""
+    return .875 if rnd("bent", *key, i) < .12 else .125 + .25 * int(3 * rnd("cone", *key))
+
+
 def street_works(P, runs):
     """A trench in the parking lane: signs and drums against the traffic first, then the hole with what digs it, then the store."""
     best = {}
@@ -117,7 +122,7 @@ def street_works(P, runs):
         edge, look = min(r["road"], 1.15) - .32, rnd("lk", *key)                     # v of the row towards the traffic
         cone = "traffic_drum" if rnd("co", *key) < .5 else "traffic_cone"
         for i in range(3):                                                           # a taper from the kerb to the lane
-            put(cone, .4 + i * 1.3, -.7 + (edge + .7) * i / 2, 6.28 * rnd("ct", *key, i), look=look)
+            put(cone, .4 + i * 1.3, -.7 + (edge + .7) * i / 2, 6.28 * rnd("ct", *key, i), look=look if cone == "traffic_drum" else cone_look(key, i))
         if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
             put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
         a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
@@ -184,7 +189,8 @@ def renovations(P, runs, fronts):
             T.put(what, at + s / 2, -.3, np.pi if what == "portable_toilet" else 0)
             at += s
         for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
-            T.put("traffic_cone" if rnd("tc", *k) < .6 else "traffic_drum", x, .78 if i % 2 == 0 else .95, look=rnd("tl", *k))
+            cone = rnd("tc", *k) < .6
+            T.put("traffic_cone" if cone else "traffic_drum", x, .78 if i % 2 == 0 else .95, look=cone_look(k, i) if cone else rnd("tl", *k))
         done += 1
     return done
 
@@ -203,6 +209,9 @@ def sites(P, near, houses, walk):
         free = g.buffer(-.4).difference(shapely.union_all([h.buffer(1.0) for h in houses(g)]))
         if free.is_empty or free.area < 180:
             continue
+        if free.area < .45 * g.area:                                                  # the map is older or newer than our houses: they have finished building here
+            continue
+        yard = free.buffer(.4)
         key = ("site", t["osm"])
         gate = False
         fence = rnd("hl", *key)
@@ -222,7 +231,7 @@ def sites(P, near, houses, walk):
                 for j in range(m):
                     x = (j - (m - 1) / 2) * 2.44
                     q = S.at(x, -.15)
-                    if not free.buffer(1.2).contains(shapely.Point(q)) or not walk(S.at(x, 2.0)):
+                    if not free.buffer(1.2).contains(shapely.Point(q)) or not walk(S.at(x, 2.0)) or not yard.contains(shapely.Point(S.at(x, -3.2))) or not yard.contains(shapely.Point(S.at(x, -5.5))):
                         continue
                     if hole <= j < hole + 2:
                         if j == hole:
@@ -340,7 +349,7 @@ def lots(P, near, houses):
             inn = np.array([-u[1], u[0]]) * (1 if ring.is_ccw else -1)
             S = Scene(P, p + inn * 4.4, inn, key, "parking_lot")
             for i in range(2 + int(4 * rnd("cn", *key))):
-                n += S.put("traffic_cone", (i - 1.5) * 1.35, .5 * rnd("cv", *key, i), 6.28 * rnd("ct", *key, i), look=rnd("cl", *key))
+                n += S.put("traffic_cone", (i - 1.5) * 1.35, .5 * rnd("cv", *key, i), 6.28 * rnd("ct", *key, i), look=cone_look(key, i))
     return n
 
 

@@ -432,6 +432,9 @@ def run(near=None, to=None):
                         P.block(p + f * t, 1.0)
                 else:
                     P.block(p, .32 if tree else .4)
+                    if k in ("bench", "bus_shelter", "bike_rack"):                    # longer than wide
+                        for t in (-1, 1):
+                            P.block(p + np.array([np.cos(r[3]), -np.sin(r[3])]) * t * (1.3 if k == "bus_shelter" else .6), .5)
                 if tree:
                     trees.append((p, r[1]))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
