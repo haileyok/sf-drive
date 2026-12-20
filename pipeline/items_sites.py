@@ -13,6 +13,9 @@ import shapely
 import items_courts
 import items_ground
 import items_over
+import items_poi
+import items_wheels
+import items_hills
 from common import OUT, WORK
 from streets_base import base, masks, rnd, tree_of
 from streets_base import ground as on_ground
@@ -128,8 +131,8 @@ def street_works(P, runs):
         if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
             put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
         a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
-        fence = S.some("water_barrier orange_net barricade traffic_drum", 1)
-        step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4}[fence]
+        fence = S.some("water_barrier orange_net barricade traffic_drum k_rail", 1)
+        step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4, "k_rail": 3.05}[fence]
         for i in range(int((b - a) / step)):
             put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
         kind = rnd("kd", *key)
@@ -185,10 +188,10 @@ def renovations(P, runs, fronts):
         w = r["L"]
         T.put("debris_box" if rnd("db", *k) < .7 else "dumpster", -w / 2 + 2.6, -.12, 0, jitter=.02)
         at = -w / 2 + 5.3
-        for i, (what, s) in enumerate((("portable_toilet", 1.5), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
+        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
             if at + s > w / 2 - .3:
                 break
-            T.put(what, at + s / 2, -.3, np.pi if what == "portable_toilet" else 0)
+            T.put(what, at + s / 2, -.3, np.pi if what in ("portable_toilet", "hand_wash") else 0)
             at += s
         for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
             cone = rnd("tc", *k) < .6
@@ -251,8 +254,9 @@ def sites(P, near, houses, walk):
         A = room.area
         if t["landuse"] == "construction":
             items_over.frames(P, room, key)
-        want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
-                "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder"]
+        want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "hand_wash", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
+                "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
+                "scissor_lift", "boom_lift", "forklift", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
         want = want * (1 if A < 2500 else 2 if A < 9000 else 4)
@@ -510,7 +514,9 @@ def markets(P, near, houses):
             if rnd("gap", *k) < .1:
                 continue
             S = Scene(P, o + u * j * 3.15 + v * s * 4.3, -v * s, k, "market")
-            if S.put("market_tent", 0, 0, jitter=.012, clear=False):
+            if named and t["name"] in ("Ferry Plaza", "Harry Bridges Plaza") and rnd("crab", *k) < .09 and S.put("crab_stand", 0, 0, jitter=.03, clear=False):      # not on the dry squares inland
+                n += 1
+            elif S.put("market_tent", 0, 0, jitter=.012, clear=False):
                 n += 1
                 if rnd("x", *k) < .45:                                                # what found no room under it
                     S.put(S.some("produce_crate banana_box flower_buckets melon_bin fruit_stand sandwich_board herb_crate", 1), 1.2 * (rnd("xu", *k) - .5), 2.0)
@@ -524,6 +530,7 @@ def quays(P, near):
     shapely.prepare(sea)
     if "dock_bollard" not in P.cat:
         return 0
+    birds = items_hills.Set(P, near)
     lines = [q for g in shapely.get_parts(sea) for q in (g.exterior, *g.interiors) if q.length > 40]
     for i, line in enumerate(lines):
         for m in range(int(line.length / 13)):
@@ -541,7 +548,10 @@ def quays(P, near):
             pier = int((p @ (1, .7)) // 160)                                          # the same post along one pier
             S = Scene(P, p + v * 1.15, -v, key, "waterfront")
             if w < .62:
-                n += S.put("dock_bollard", 0, 0, look=rnd("pier", pier), jitter=.03)
+                look = rnd("pier", pier)
+                if S.put("dock_bollard", 0, 0, look=look, jitter=.03):
+                    n += 1
+                    items_hills.perch(birds, S.at(0, 0), float(on_ground([S.at(0, 0)])[0]), int(look * P.cat["dock_bollard"]["looks"]), key)
             elif w < .72:
                 n += S.put("life_ring", 0, -.2, np.pi, look=rnd("ring", pier))
             if rnd("f", *key) < .11:
@@ -627,10 +637,10 @@ def rear_yards(P, near, backs, behind):
         if deep > 5 and rnd("tb", *k) < .62:
             S = Scene(P, o, out, (*k, "t"), "yard")
             soft = items_ground.name(o + out * 4) in items_ground.SOFT
-            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain"
+            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath pergola garden_arch paddling_pool cornhole" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain pergola patio_sofa patio_set patio_set barrel_sauna sun_lounger"
             what = S.some(big, 0)
             if what in P.cat:
-                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "basketball_hoop", "firewood")      # these face the house from the end of the yard
+                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "basketball_hoop", "firewood", "barrel_sauna")      # these face the house from the end of the yard
                 d = P.cat[what]["size"][2] / 2
                 v = min(deep - d - .5, 7.6 - d) if back else 2.6 + min(2.5, (deep - 5) * .5)
                 S.put(what, (rnd("tu", *k) - .5) * L * .5, v, np.pi if back else 6.28 * rnd("tt", *k), jitter=.05 if back else .06)
@@ -664,11 +674,16 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["parklets"] = parklets(P, near, runs, rooms)
     runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
     done["works"] = street_works(P, runs)
+    runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
+    done["wheels"] = items_wheels.kerb(P, runs, rooms)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)
     done["quays"] = quays(P, near)
+    done["addresses"] = items_poi.run(P, fronts, near)
+    done["wild"] = items_hills.run(P, near, fronts, polys, rooms)
     done["over"] = items_over.garlands(P, near, fronts, trees)
+    done["shoes"] = items_over.shoes(P, near)
     done["water"] = items_over.water(P, near)
     done["sites"] = sites(P, near, houses, lambda p: m.curb(*p) < 0 and not m.in_building(*p) and on("sidewalk", p, .5))
 
@@ -699,6 +714,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["petrol"] = items_courts.stations(P, near)
     done["carts"] = items_courts.carts(P, near)
     done["bays"] = items_courts.bays(P, near)
+    done["on bays"] = items_wheels.lots(P, near)
     done["lots"] = lots(P, near, houses)
     done["parks"] = parks(P, near, lambda p: on("grass", p), lambda p: on("water", p, 22))
 

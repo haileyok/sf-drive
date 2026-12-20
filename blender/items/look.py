@@ -382,7 +382,7 @@ def sheet(kinds, lod, size, out):
     for rows in range(1, 30):
         target, cur, table = sum(widths.values()) / rows, 0, [[]]
         for k in order:
-            if cur + widths[k] / 2 > target and len(table) < rows:
+            if table[-1] and cur + widths[k] / 2 > target and len(table) < rows:
                 table.append([])
                 cur = 0
             table[-1].append(k)

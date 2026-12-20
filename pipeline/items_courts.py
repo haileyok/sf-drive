@@ -148,6 +148,14 @@ def pitch(P, g, sport, key):
         for e in (1, -1):
             s = np.array([to[1], -to[0]]) * e
             n += put(P, "bleachers", home + to * 7 + s * 8.5, -s, (*key, "bench", e), 2, clear=1.0)
+            if g.area > 1800:                                                         # each team has its bench along the line to first and third base
+                line, off = (to + s) / 2 ** .5, (s - to) / 2 ** .5
+                n += put(P, "dugout", home + line * 17 + off * 4.4, -off, (*key, "dugout", e), look("dugout", 4), clear=1.5)
+        if g.area > 1800:
+            far = max(q, key=lambda p: (p - home) @ to)
+            at = home + to * ((far - home) @ to + 1.2) + np.array([to[1], -to[0]]) * 9
+            if items_ground.name(at) in items_ground.SOFT | {"path", "paved"} and masks().curb(*at) < -1:
+                n += put(P, "scoreboard", at, -to, (*key, "score"), look("score", 4), clear=1.2)
         return n, None
     return 0, None
 
@@ -158,7 +166,7 @@ def courts(P, near):
     here = lambda g: not near or np.hypot(*(np.array(g.representative_point().coords[0]) - near[:2])) < near[2] + 60  # noqa: E731
     fields = [(g, t) for g, t in areas if t.get("leisure") == "pitch" and here(g) and t.get("indoor") != "yes" and int(t.get("layer", 0) or 0) == 0 and not t.get("building")]
     for g, t in fields:
-        got = [items_ground.name(p) for p in np.array(g.buffer(-1).exterior.coords)[::3]] if g.area > 30 else ["house"]
+        got = [items_ground.name(p) for p in shapely.get_coordinates(g.buffer(-1))[::3]] if g.area > 30 else ["house"]
         if sum(x not in OPEN for x in got) > .15 * len(got):                             # on a roof, or the houses are where the field was
             continue
         k, area = pitch(P, g, t.get("sport", ""), ("pitch", t["osm"]))

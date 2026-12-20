@@ -21,6 +21,7 @@ from ground_io import put
 from ground_osm import load as load_osm
 
 PAD = 150.0
+PARK = 2e4
 DOM = box(CORE[0] - PAD, CORE[1] - PAD, CORE[2] + PAD, CORE[3] + PAD)
 DRIVE = {"residential", "primary", "secondary", "tertiary", "unclassified", "living_street", "primary_link",
          "secondary_link", "tertiary_link", "trunk", "busway"}
@@ -452,7 +453,7 @@ def add_streets(faces, lab, ways, fw, land):
 
 def open_space(areas, ways, road):
     """Plazas, lawns, beds and kerbed islands that OSM maps where the kerb map has only street. No car goes there."""
-    out = []
+    out, land = [], []
     for g, t in areas:
         le, lu, na = t.get("leisure"), t.get("landuse"), t.get("natural")
         if not (t.get("highway") in ("pedestrian", "footway") or le in ("park", "garden", "playground", "dog_park")
@@ -461,12 +462,15 @@ def open_space(areas, ways, road):
                 or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or t.get("layer", "0") != "0" \
                 or t.get("name") in ("Salesforce Park",) or not g.intersects(road):
             continue
-        out.append(g.buffer(0))
+        (land if g.area > 2000 and t.get("barrier") != "kerb" and "highway" not in t else out).append(g.buffer(0))
     side = [g.buffer(2.3, cap_style="flat") for g, t in ways if t.get("highway") == "service" and t.get("bridge", "no") == "no"
             and t.get("tunnel", "no") == "no" and t.get("service") not in ("parking_aisle", "driveway", "drive-through")]
     cars = shapely.unary_union([g.buffer(n * 1.6 + 0.3, cap_style="flat") for g, n, _ in axes_of(ways)] + side)
     u = shapely.unary_union(out).intersection(road).difference(cars)
     keep = [p for p in parts(u.buffer(-0.75).buffer(0.75, quad_segs=3)) if p.area > 12]
+    # a park's outline runs over its roads: what it leaves of them beside the lanes is the road's own width
+    u = shapely.unary_union(land).intersection(road).difference(cars)
+    keep += [p for p in parts(u.buffer(-1.9).buffer(1.9, quad_segs=3)) if p.area > 25]
     print(f"open space that the kerb map has as street: {sum(p.area for p in keep):.0f} m2 in {len(keep)} pieces")
     return shapely.unary_union(keep).simplify(0.05)
 
@@ -571,7 +575,10 @@ def build():
         faces, lab = overlay(faces, lab, Polygon(ring), "island", only=("road",))
     road = shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"])
     more = open_space(areas, ways, road)
-    faces, lab = overlay(faces, lab, more, "island", only=("road",))
+    # a whole park with paths, pitches and houses in it is a block, not an island of lawn
+    big = shapely.unary_union([p for p in parts(more) if p.area > PARK])
+    faces, lab = overlay(faces, lab, big, "block", only=("road",))
+    faces, lab = overlay(faces, lab, more.difference(big), "island", only=("road",))
     faces, lab = overlay(faces, lab, paper_streets(ways, road.difference(more)), "island", only=("road",))
     faces, lab = close_blocks(faces, lab, ways, fw, par_u)
     report(shapely.unary_union([f for f, l in zip(faces, lab) if l == "road"]), ways, fw, par_u)

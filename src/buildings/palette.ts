@@ -33,6 +33,11 @@ f3dfa0 fffbe8 8a5a40|c9d6e3 ffffff 4c5f78|e8b9a0 fff3e8 7a4a3f|5c6468 f0efeb b87
 const MODERN = `
 f0efec d8d7d3 3a3c3e|dcdad4 f2f1ee 2c2e30|8d9194 e3e3e0 25282b|3c4144 c9c9c6 1e2022|c9c2b5 f0ede6 3a3632|e8e4da ffffff 9a5a34|54605f dddcd6 23282a
 b7bcbd efefed 2f4a5c|efece4 ffffff 5a6b58|7a6a5c e6e0d6 2a2623|a04f37 e9e4da 2b2b2c|d3cfc6 f4f2ed 4b4f52`.trim().split(/[|\n]/).map(list);
+/** Render of the large apartment houses: cream, buff, sand, greys. */
+const MASONRY = `
+ddd2ba efe9da 6e5a46|d3c4a4 ece3cf 5d4a3a|cfcabd ebe8df 4c4f50|e4dcca f5f1e6 7a6148|c2b8a4 e8e1d0 54453a|b9b8b1 e6e5df 3f4447|d9c7ab f0e6d2 6b4a38|c9bda9 efe7d8 3d4a44|e2d8c6 cbbd9f 5a4f45|a9a59b dcd8cd 383b3d`.trim().split(/[|\n]/).map(list);
+/** Metal and boards on new houses besides black: zinc, bronze, rust, white, sage. */
+const CLADDING = list("8b8f90 6b5f52 8a5238 dedcd6 76806f a89f92 5a666e c4b9a6");
 const STONE = list("ddd2bd cfc4b0 e4dccb c8c0b2 d6cdbf bfb6a6 e0d6c2 d9d0c0 c4b8a2 e6dfd2");
 const TERRACOTTA = list("e9e2d0 e6dcc4 ddd3bd f0ebdf d9d6cb e2d2b4 cfd2c8");
 const GRANITE = list("a9a69f b8b4ac 97948d c2beb6 8c8a86 aaa098");
@@ -112,16 +117,16 @@ export function scheme(b: Building): Scheme {
     sash = q(3) < 0.65 ? 5 : 0;
   } else if (st === "modern_res") {
     trio = pick(MODERN, q(4));
-    const k = q(5);
-    body = k < 0.55 ? mat(L.stucco, trio[0], wear * 0.7) : k < 0.8 ? mat(L.trim, trio[0], wear * 0.6) : mat(L.brickred, [225, 215, 210], wear);
-    body2 = q(6) < 0.35 ? mat(L.slat, [235, 225, 215], wear * 0.6) : q(6) < 0.6 ? mat(L.corr, trio[2], 0.3) : mat(L.trim, trio[2], 0.3);
+    const k = q(5), m = q(6), t = q(7) < 0.36 ? trio[2] : q(7) < 0.62 ? trio[1] : pick(CLADDING, q(9));
+    body = k < 0.5 ? mat(L.stucco, trio[0], wear * 0.7) : k < 0.78 ? mat(L.trim, trio[0], wear * 0.6) : k < 0.88 ? mat(L.brickred, [225, 215, 210], wear) : k < 0.95 ? mat(L.brickbuff, [240, 235, 228], wear) : mat(L.brickdark, [255, 248, 244], wear);
+    body2 = m < 0.32 ? mat(L.slat, [235, 225, 215], wear * 0.6) : m < 0.58 ? mat(L.corr, t, 0.3) : mat(L.trim, t, 0.3);
     sash = q(3) < 0.8 ? 2 : 5;
   } else if (st === "apartment_old") {
-    const k = q(5);
-    trio = pick(STUCCO, q(4));
-    body = k < 0.5 ? mat(L.stucco, trio[0], wear) : k < 0.72 ? mat(L.brickred, mul([238, 230, 224], 0.8 + 0.25 * q(9)), wear) : k < 0.86 ? mat(L.brickbuff, mul([245, 240, 232], 0.8 + 0.2 * q(9)), wear) : mat(L.brickdark, [255, 245, 240], wear);
+    const large = b.stories >= 5, k = q(5), plain = large ? 0.32 : 0.5, stone = large ? 0.46 : 0.5;
+    trio = pick(q(8) < (large ? 0.85 : 0.35) ? MASONRY : STUCCO, q(4));
+    body = k < plain ? mat(L.stucco, trio[0], wear) : k < stone ? mat(L.ashlar, pick(TERRACOTTA, q(10)), wear) : k < 0.72 ? mat(L.brickred, mul([238, 230, 224], 0.8 + 0.25 * q(9)), wear) : k < 0.88 ? mat(L.brickbuff, mul([245, 240, 232], 0.8 + 0.2 * q(9)), wear) : mat(L.brickdark, [255, 245, 240], wear);
     body2 = body;
-    if (k >= 0.5) { const t = pick(TERRACOTTA, q(10)); trio = [t, t, trio[2]]; trimLayer = L.trim; }
+    if (k >= plain) { const t = pick(TERRACOTTA, q(10)); trio = [t, t, trio[2]]; trimLayer = L.trim; }
   } else if (st === "commercial_old") {
     const k = q(5), t = pick(q(6) < 0.5 ? TERRACOTTA : STONE, q(4));
     trio = [t, mul(t, 1.03), pick(GRANITE, q(7))];
@@ -170,6 +175,7 @@ export function scheme(b: Building): Scheme {
     trio = pick(q(8) < 0.5 ? STUCCO : VICTORIAN, q(4));
     body = body2 = mat(q(5) < 0.4 ? L.stucco : q(5) < 0.75 ? L.lap : L.corr, trio[0], wear + 0.1);
   }
+  if (b.wood) body = body2 = mat(q(5) < 0.45 ? L.lap : q(5) < 0.7 ? L.drop : L.shake, trio[0], wear + 0.15);
   const col = b.color;
   if (col && col.length >= 3) {
     const f = col[0] > 1 || col[1] > 1 || col[2] > 1 ? 1 : 255;

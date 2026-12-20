@@ -6,6 +6,7 @@ in the frame of the parcels and curbs.
 """
 from __future__ import annotations
 
+import os
 import pickle
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -27,6 +28,7 @@ from heightfield import H, X0, Z0
 
 WIDE = shapely.box(*CORE).buffer(MARGIN - 20, join_style="mitre")
 KEEP = shapely.box(*CORE).buffer(40, join_style="mitre")
+PROCS = int(os.environ.get("SF_PROCS", 20))
 SKIP_OSM = {"bridge", "construction", "ruins", "ship", "tent", "container", "houseboat", "elevator", "proposed", "no"}
 _t0 = time.time()
 G: dict = {}  # shared with the worker processes through fork
@@ -217,13 +219,27 @@ def place(recs, fo):
     return parc, lots
 
 
-def sampler(shift):
-    hi, mu = G["hi"], G["mu"]
+def sampler(shift, under=None):
+    """Heights and their weights at points. under: outline of a small house; what stands over it with gaps, a tree or a mast, is cut off at the
+    height where most of the last returns lie."""
+    hi, mu, lo = G["hi"], G["mu"], G["lo"]
+
+    def cell(x, z):
+        return (np.clip(np.rint((z - shift[1] - Z0) * 2).astype(int), 0, H5 - 1), np.clip(np.rint((x - shift[0] - X0) * 2).astype(int), 0, W5 - 1))
+
+    top = np.inf
+    if under is not None:
+        b = under.bounds
+        x, z = np.meshgrid(np.arange(b[0], b[2] + .5, .5), np.arange(b[1], b[3] + .5, .5))
+        m = shapely.contains_xy(under.buffer(-0.4), x, z)
+        c = cell(x[m], z[m])
+        if m.sum() > 8 and np.mean((mu[c] > 90) & (hi[c] - lo[c] > 3)) > 0.15:
+            top = max(np.nanpercentile(lo[c], 80) + 0.5, _local_ground(under) + 2.8)
 
     def sample(x, z):
-        i = np.clip(np.rint((x - shift[0] - X0) * 2).astype(int), 0, W5 - 1)
-        k = np.clip(np.rint((z - shift[1] - Z0) * 2).astype(int), 0, H5 - 1)
-        return hi[k, i], np.where(mu[k, i] > 110, 0.4, 1.0)
+        c = cell(x, z)
+        h = hi[c]
+        return np.where((mu[c] > 90) & (h - lo[c] > 3), np.minimum(h, top), h), np.where(mu[c] > 110, 0.4, 1.0)
     return sample
 
 
@@ -246,7 +262,7 @@ def _outlines(ids):
         if a >= b:
             continue
         A, B = out[ks[a]][0], out[ks[b]][0]
-        ov = A.intersection(B).area
+        ov = (A.intersection(B) if A.is_valid and B.is_valid else _areas(A).intersection(_areas(B))).area
         if ov < 0.02:
             continue
         # the overlap goes to the building whose outline needed no fallback, else to the smaller one
@@ -268,24 +284,27 @@ def _outlines(ids):
 def _close_gaps(out, width=0.55):
     """Give the slits between neighbours to the one with the longer wall on them, so that rows of houses have no holes."""
     ks = list(out)
+    for k in ks:
+        if not out[k][0].is_valid:                       # taking an overlap out can pinch an outline
+            out[k][0] = _biggest(shapely.make_valid(out[k][0]))
     P = np.array([out[k][0] for k in ks])
     u = shapely.union_all(P)
     c = u.buffer(width / 2, join_style="mitre").buffer(-width / 2, join_style="mitre")
-    gaps = [q for q in shapely.get_parts(c.difference(u.buffer(0.001))) if q.geom_type == "Polygon" and q.area > 0.12]
+    gaps = [q for q in shapely.get_parts(shapely.difference(_areas(c), _areas(u.buffer(0.001)), grid_size=0.0005)) if q.geom_type == "Polygon" and q.area > 0.12]
     if not gaps:
         return
     tree = shapely.STRtree(P)
     for q in gaps:
-        w = q.buffer(0.03, join_style="mitre")
+        w = _areas(q.buffer(0.03, join_style="mitre"))
         near = tree.query(w, predicate="intersects")
         if len(near) < 2:
             continue
-        ln = [out[ks[i]][0].intersection(w).area for i in near]
+        ln = [shapely.intersection(_areas(out[ks[i]][0]), w, grid_size=0.001).area for i in near]
         i = near[int(np.argmax(ln))]
         g = _biggest(shapely.union_all([out[ks[i]][0], q.buffer(0.015, join_style="mitre")], grid_size=0.01))
         for j in near:
             if j != i:
-                g = _biggest(g.difference(out[ks[j]][0]))
+                g = _biggest(shapely.difference(_areas(g), _areas(out[ks[j]][0])))
         g = shapely.simplify(g, 0.08)
         if g.is_valid and g.area > 0.95 * out[ks[i]][0].area:
             out[ks[i]][0] = g
@@ -451,8 +470,8 @@ def _parts_of(k):
         h = float(str(t.get("height", "0")).split()[0].rstrip("m") or 0) if "height" in t else 0
         h = h or 3.4 * float(str(t.get("building:levels", "3")).split(";")[0]) + 1.5
         return k, [{"poly": g, "kind": "flat", "y1": ground + h, "ridge": None, "dir": None}], None, ground
-    s = sampler(r["shift"])
     A = g.area
+    s = sampler(r["shift"], g if A < 700 else None)
     n = int(min(26, 6 + A / 130))
     lam = 6 + 0.005 * A
     th = axis_of(pts[:-1])
@@ -499,8 +518,8 @@ def build(reuse=False):
         byb.setdefault(r["block"], []).append(k)
     blocks = {b: shapely.box(*shapely.total_bounds([recs[k]["poly"] for k in ks])).buffer(5) for b, ks in byb.items()}
     G.update(recs=recs, lots=lots, land={b: shapely.union_all(pp[pt.query(g, predicate="intersects")]).buffer(0.02) for b, g in blocks.items()},
-             hi=np.load(WORK / "dsm05.npy", mmap_mode="r"), mu=np.load(WORK / "multi05.npy", mmap_mode="r"))
-    with ProcessPoolExecutor(20, ctx) as ex:
+             hi=np.load(WORK / "dsm05.npy", mmap_mode="r"), lo=np.load(WORK / "low05.npy", mmap_mode="r"), mu=np.load(WORK / "multi05.npy", mmap_mode="r"))
+    with ProcessPoolExecutor(PROCS, ctx) as ex:
         res = [q for part in ex.map(_outlines, byb.values(), chunksize=4) for q in part]
     good = 0
     alive = []
@@ -534,7 +553,7 @@ def build(reuse=False):
     G["oparts"] = oparts
     log("buildings with OSM parts:", len(oparts))
     order = sorted(range(len(recs)), key=lambda k: -recs[k]["poly"].area)
-    with ProcessPoolExecutor(20, ctx) as ex:
+    with ProcessPoolExecutor(PROCS, ctx) as ex:
         for k, parts, err, ground in ex.map(_parts, order, chunksize=16):
             recs[k]["parts"], recs[k]["err"], recs[k]["ground"] = parts, err, ground
     n0 = len(recs)

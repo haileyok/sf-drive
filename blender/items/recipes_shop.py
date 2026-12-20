@@ -922,7 +922,7 @@ def grocery_bag(k):
                 crumple(k, (.0, -.02, top - .02), .05, "#dcd8cc")
 
 
-@kind("cigarette_ends", 3, {"sidewalk_shop": 5, "bus_stop": 6, "cafe": 2, "alley": 3, "office_lobby": 2}, "litter", far=False)
+@kind("cigarette_ends", 3, {"sidewalk_shop": 10, "bus_stop": 10, "cafe": 2, "alley": 3, "office_lobby": 2, "sidewalk_home": 4, "parking_lot": 2}, "litter", far=False)
 def cigarette_ends(k):
     for i in range(k.each([5, 9, 7])):
         with k.at(k.r.normal(0, .07), k.r.normal(0, .07), .0035, rz=k.u(0, 360)):

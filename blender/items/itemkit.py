@@ -23,6 +23,7 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import farform
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
@@ -46,14 +47,45 @@ KINDS, USED = {}, {}
 TAU = 2 * math.pi
 
 
-def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False):
+# Kinds that grow: so many further looks, made by the same recipe with other random numbers and in other proportions (`build`). The first ones stay as they are.
+# With a minus sign: kinds that must keep their size, because they are set end to end or stand in a box.
+AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_patch": 6, "ground_cover": 8, "agave": 4, "lavender_bush": 4, "flower_spikes": 5, "rose_bush": 5, "fern_clump": 5, "elephant_ear": 3,
+         "calathea_clump": 3, "hydrangea": 4, "canna": 3, "cordyline": 3, "calla_lily": 4, "shrub_round": 6, "grass_clump": 5, "agapanthus": 5, "flax": 3, "dandelions": 4, "dock_weeds": 5, "sourgrass": 4, "trash_bags": 4,
+         "hedge_low": -4, "hedge_mid": -4, "hedge_tall": -3, "flower_box": -5, "raised_bed": -5, "olive_pot": -3, "citrus_pot": -3, "lavender_pot": -3, "rosemary_pot": -3, "fern_pot": -3, "geranium_pot": -4, "jade_pot": -3,
+         "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4}
+# Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
+FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
+        "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
+        "mannequin": 6, "dress_form": 4, "lamp_group": 5, "toy_shelf": 4, "hat_stand": 3, "cooler_box": 4, "rain_boots": 5, "watering_can": 5, "garden_hose": 3, "laundry_line": -7, "folding_chair": 4,
+        "monobloc_chair": 5, "sneakers": 5, "patio_umbrella": 5, "picket_fence": -4, "skateboard": 4, "surfboards": 4, "milk_crate": 4, "broom": 3, "bucket": 4, "book_display": 3, "ceramics_shelf": 4, "donation_bin": 3,
+        "sale_table": -4, "clothes_rail": 4, "hand_truck": 3, "rocking_chair": 4, "shell_chairs": 4, "wood_chair": 5, "storage_tubs": 4, "plant_stand": 4, "terracotta_stack": 3, "easel_painting": -4,
+        "stoop_bench": 5, "garden_shed": 4, "grocery_bag": 3, "shoe_display": 3, "bag_display": 4, "floor_lantern": 4, "glazed_animal": 4, "milk_can": 3, "bird_feeder": 3, "wind_chime": 2, "snake_plant": 4, "agave_pot": 4,
+        "rubber_plant": 4, "cactus_pot": 4, "ivy_pot": 4, "grass_pot": 4, "box_ball": 4, "dead_plant": 3,
+        "cafe_counter": -5, "espresso_machine": -4, "shop_counter": -6, "patio_sofa": -6, "patio_set": -5, "sun_lounger": 5, "deck_box": 4, "bar_cart": 4, "paddling_pool": 3, "cornhole": -4, "bee_hive": 3,
+        "lunch_table": -3, "potting_bench": 3, "skate_ramp": -4, "dinghy": 4, "fish_tubs": 3, "net_heap": 3, "key_box": -4}
+PLANTS = set(AGAIN)
+AGAIN |= FREE | {"dryer_bank": -4, "dumpster": 4, "garden_gnome": 4, "turbine_vent": 4, "chimney_brick": 6, "skylight": 4, "tv_antenna": 5, "flue_pipe": 5, "roof_pipes": 4, "roof_vent": 5, "condenser": 4, "roof_duct": 3, "air_handler": 3, "exhaust_fan": 3, "glass_lantern": 3,
+                 "roof_hatch": 4, "mini_splits": 2, "pipes_on_blocks": 3, "cell_antenna": 3, "big_dish": 2, "roof_deck": 4, "doorbell": 6, "intercom": 5, "fire_connection": 5, "sprinkler_bell": 4, "camera": 4, "dryer_vent": 5,
+                 "hose_tap": 4, "gas_meter": 3, "window_ac": -4, "phone_box": 5, "outdoor_socket": 3, "conduit_run": -4, "cable_coil": 4, "flood_light": 4, "mail_slot": -5, "drink_fridge": -3, "fire_pit": 4, "grill": 3,
+                 "wheel_stop": -4, "birdbath": 3, "bed_edging": -4, "coffee_cup": 4, "pizza_box": 3, "lucky_cat": 4, "cake_stand": 4, "garden_fountain": 3, "stone_lantern": 2, "rain_barrel": 3, "compost_bin": 2, "hot_tub": 2,
+                 "parcels": 4, "moving_box": 3, "cardboard_bundle": 3, "picnic_table": 3, "river_stones": 3, "firewood": 3, "nightstand": 3, "electric_meter": 3, "solar_light": 2, "water_tank": 3, "cooling_tower": 2,
+                 "paper_lanterns": 4, "bottle_shelf": -4, "porch_lamp": 3, "porch_globe": 3, "porch_lantern": 3, "porch_sconce": 3, "porch_shade": 3, "pull_box": -3, "water_box": -3, "manhole_lid": -3, "cleanout": -3, "spray_marks": -4,
+                 "solar_panels": -3, "radio_mast": 3, "gulls": 4, "pigeons": 4, "crows": 3, "cat": 5, "dog": -6, "squirrel": 3, "lattice_screen": 3, "boulder": 6, "fallen_log": 4, "tree_stump": 4, "cold_frame": 3, "garden_statue": 3, "pergola": -3,
+                 "garden_arch": 3, "pelican": 2, "cormorant": 2, "sea_lion": 3, "pile_cluster": -3, "dried_goods": -4, "street_shrine": 3, "park_grill": 2, "dog_station": 2, "luggage_stack": 3,
+                 "pine_litter": 4, "cypress_litter": 4, "gum_litter": 4, "ginkgo_litter": 3, "plane_litter": 4, "magnolia_litter": 4, "ficus_litter": 5, "cherry_litter": 5, "plum_litter": 4, "olive_litter": 5,
+                 "elm_litter": 5, "brisbane_litter": 5, "pohutukawa_litter": 4, "pittosporum_litter": 6, "palm_boots": 3, "gutter_leaves": 8, "cigarette_ends": 4, "soda_cans": 4, "flyers": 3, "bottles": 3, "crisp_bags": 4, "napkins": 3, "plastic_bag": 4, "receipts": 3,
+                 "lost_glove": 4, "hubcap": -4, "lamp_shards": 3, "tyre_shred": 3, "lost_ball": 3, "broken_pot": 4, "feathers": 3, "lost_shoe": 4, "dog_bag": 2, "iced_drink": 3, "takeaway_box": 3, "party_rubbish": 3}
+
+
+def kind(name, looks=4, places=None, group="", stack=False, lit=False, back=False, far=True, scale=(.97, 1.03), budget=6000, coarse=1300, mount=None, plain=False, fits=None, own=False, grown=False):
     """mount = (lowest, highest) height of the origin above the walk for things fixed to a wall: the wall is the plane y = 0 and nothing is centred.
-    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2
+    budget: triangles of the fine form at most; coarse: of the coarse form, for what stands about in hundreds; own: the coarse form stays as the recipe makes it (few, painted things); 2: the far one too, for which the recipe is called with lod 2;
+    grown: the recipe itself makes the leaves of the coarse and the far form (lod 1 and 2), only what is solid gets simplified
     plain: the recipe is a function of (look, form) and gives the finished arrays itself; fits: {look: kinds of shops (WORK/shops.json, second column) it says something true about}, looks not named
     suit every shop; a look with an invented name on it has True as its last entry and hangs only where the shop has no sign board of its own"""
     def reg(fn):
         assert name not in KINDS, name
-        KINDS[name] = dict(fn=fn, looks=looks, places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own)
+        KINDS[name] = dict(fn=fn, base=looks, looks=looks + abs(AGAIN.get(name, 0)), places=places or {}, group=group, stack=stack, lit=lit, back=back or bool(mount), far=far, scale=scale, budget=budget, coarse=coarse, mount=mount, plain=plain, fits=fits, own=own, grown=grown)
         return fn
     return reg
 
@@ -71,6 +103,34 @@ def lin(c):
 def enc(c):
     c = np.clip(c, 0, 1)
     return np.where(c <= .0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - .055)
+
+
+HOUSE = "#e9e4d6 #d8cfb8 #c9b48e #b9c2bd #8fa09a #6f8288 #53646c #a4674e #8a4a3c #c98d5a #d7b765 #7d8a5f #56664a #3d5348 #a7a29a #7b7771 #4b4a49 #2c2d30 #b98f94 #8e7f98 #3c4a66 #c4c9cb #6a5340 #ddd9cf".split()
+OBJECT = "#c8342c #e0662c #e8b52a #4f9a48 #1f6d58 #2a78b8 #23407e #6a4b8c #c8688c #e9e6de #b8bcbd #33363a #5ab0b0 #a3562f #d9c9a2 #7f8f3a #8c1f2c #f0d9c8".split()
+CLOTH = "#e8e3d8 #cfc3ab #a8a49b #5d6064 #2b2f3a #37507a #7f9cb8 #8f2f33 #c4774f #d9a441 #6d7f56 #3f5a4a #b58a94 #7a5a78 #e3c7bc #85694c #c9d3d6 #a83f5a".split()
+
+
+def _repaint(seed, free, plant):
+    """Mat -> Mat for the further looks of hard things (AGAIN): one new colour for each colour of the recipe. What shines, prints, black rubber and living things stay as they are,
+    and what a recipe calls `mat.but(fixed=True)`."""
+    r, seen = np.random.default_rng(seed + 2), {}
+    wear, dirt = r.uniform(.6, 1.7), r.uniform(.6, 1.6)
+
+    def new(m):
+        if m.label or m.glow or getattr(m, "fixed", False) or m.layer in ("leaf", "blade", "soil", "straw", "rug", "grime"):
+            return m, 1
+        if plant and m.layer != "terracotta" and m.tint[1] > 1.12 * max(m.tint[0], m.tint[2]):      # a cactus isn't a leaf
+            return m, 1
+        key = (m.layer, *np.round(m.tint, 4))
+        if key not in seen:
+            y = float(m.tint @ (.2126, .7152, .0722))
+            t = m.tint * r.uniform(.72, 1.22) * r.uniform(.95, 1.05, 3)
+            if y > .02 and free and r.random() < (.85 if np.ptp(m.tint) > .04 else .6):
+                l = HOUSE if m.layer in ("paint", "foam", "wood_paint") else CLOTH if m.layer in ("canvas", "fleece", "leather", "quilt") else OBJECT + HOUSE if m.layer in ("plastic", "plastic_grain", "ceramic") else None
+                t = lin(l[int(r.integers(len(l)))]) * r.uniform(.8, 1.15) if l else t
+            seen[key] = np.clip(t, .004, .86) if y > .008 else m.tint
+        return m.but(tint=seen[key], wear=min(1.0, m.wear * wear), dirt=min(1.0, m.dirt * dirt)), seen[key] / np.maximum(m.tint, 1e-3)
+    return new
 
 
 def _hash(i, seed):
@@ -203,7 +263,7 @@ class Look:
         s.name, s.n, s.lod = name, n, lod
         s.seed = zlib.crc32(f"{name}.{n}".encode()) % 2 ** 31
         s.r = np.random.default_rng(s.seed)
-        s.ops, s.parts, s.touches, s.serial, s.round = [], [], [], 0, None
+        s.ops, s.parts, s.touches, s.serial, s.round, s.mirrored, s.paint = [], [], [], 0, None, False, None
         s.cache = cache if cache is not None else {}
         s.sheets = []  # prints laid so far: one that comes to lie on another goes on top of it
         s.centre = True
@@ -250,6 +310,15 @@ class Look:
         s.ops.pop()
 
     @contextmanager
+    def mirror(s):
+        """left for right (x = -x) for all in here; letters don't belong here"""
+        s.ops.append(lambda V: V * [-1., 1., 1.])
+        s.mirrored = not s.mirrored
+        yield s
+        s.mirrored = not s.mirrored
+        s.ops.pop()
+
+    @contextmanager
     def rounded(s, fn, amount=.6):
         """leaves in here are lit as if they lay on a full round body: fn(points in the item's frame) -> directions out of it, `amount` of them goes into the normals"""
         s.round, old = (fn, amount), s.round
@@ -268,26 +337,42 @@ class Look:
 
     def letters(s, text, font, size, depth, mat, x=0, y=0, z=0, bev=0.0, width=None, detail=False, **kw):
         """raised lettering in the x-y plane, readable from +z, centred on x, y; size = height of a capital, width = squeeze it to this"""
-        key = (text, font, s.lod)
+        flat = depth <= .004      # painted on: only its face, with fewer points on the curves
+        key = (text, font, s.lod, flat, size < .05)
         if key not in s.cache:
             c = bpy.data.curves.new("t", "FONT")
             f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
             c.font = bpy.data.fonts.load(str(f), check_existing=True)
-            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 3, .5, "BOTH"
+            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 2 if flat and size < .05 else 3, 0 if flat else .5, "BOTH"
             o = bpy.data.objects.new("t", c)
             bpy.context.scene.collection.objects.link(o)
             me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
-            V = np.empty(len(me.vertices) * 3, np.float32)
-            me.vertices.foreach_get("co", V)
-            s.cache[key] = V.reshape(-1, 3).astype(float), [list(p.vertices) for p in me.polygons]
+            b = bmesh.new()
+            b.from_mesh(me)
+            if flat:
+                w = np.ptp([v.co[:2] for v in b.verts], 0)
+                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if s.lod else .01 if size < .05 else .006))
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians(32 if s.lod else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                bmesh.ops.triangulate(b, faces=b.faces)
+                b.normal_update()
+                for q in b.faces:
+                    if q.normal.z < 0:
+                        q.normal_flip()
+            b.verts.index_update()
+            s.cache[key] = np.array([v.co[:] for v in b.verts], float), [[v.index for v in q.verts] for q in b.faces]
+            b.free()
             bpy.data.objects.remove(o)
         V, F = s.cache[key]
         lo, hi = V.min(0), V.max(0)
         k = size / (hi[1] - lo[1])
         q = min(1.0, width / ((hi[0] - lo[0]) * k)) if width else 1.0
-        W = (V - (lo + hi) / 2) * [k * q, k, depth] + [x, y, z + depth / 2]
+        W = (V - (lo + hi) / 2) * [k * q, k, 0 if flat else depth] + [x, y, z + (depth if flat else depth / 2)]
         V2, F2 = _weld(W, F, 1e-6)
-        s.add(V2, F2, mat, detail=detail, sharp=35, **kw)
+        F2 = [f for f in F2 if len(set(f)) == len(f)]
+        m = len(s.parts)
+        s.add(V2, F2, mat, detail=detail, sharp=35, **{"solid": not flat, **kw})
+        for p in s.parts[m:]:
+            p["text"] = True
 
     # -------------- the one way in
     def add(s, V, F, mat, uv=None, sharp=42.0, detail=False, grain=None, rot=0.0, solid=True, tint=None):
@@ -317,6 +402,9 @@ class Look:
             uv = np.array(a[:2]) + uv * (np.array(a[2:]) - np.array(a[:2]))
         if callable(tint):  # a colour (linear) for every point, from its place in the part's own frame
             tint = np.asarray(tint(V), float)
+        if s.paint:
+            mat, q = s.paint(mat)
+            tint = tint if tint is None or np.ndim(q) == 0 else np.clip(lin(tint) * q, 0, .9)
         V = s.place(V)
         T, Tl = _triangulate(V, L, st, tot)
         if not len(T):
@@ -325,6 +413,8 @@ class Look:
             vol = np.einsum("ij,ij->i", V[T[:, 0]] - V.mean(0), face_normals(V, T)).sum()
             if vol < 0:
                 T, Tl = T[:, ::-1], Tl[:, ::-1]
+        elif s.mirrored:
+            T, Tl = T[:, ::-1], Tl[:, ::-1]
         out = None
         if s.round and mat.cut:
             out = np.asarray(s.round[0](V), float)
@@ -770,6 +860,8 @@ class Look:
             C = np.concatenate([uvs[f] for f in faces])
             pts, faces = _weld(pts, faces, 2e-5)
             s.add(pts, faces, m, C if label else C * [w, h], sharp=70, detail=detail, solid=False)
+        elif label and label.startswith("splat_") and not (nu > 1 or curl):
+            s._blot(O, X, Y, Z, w, h, int(label[6:]), Mat("ceramic", tint, rough, wear=0, dirt=dirt), detail)
         else:
             u, v = np.meshgrid(np.linspace(0, 1, nu + 1), np.linspace(0, 1, nv + 1))
             u, v = u.ravel(), v.ravel()
@@ -782,6 +874,22 @@ class Look:
         s.ops = ops
         if s.parts:
             s.parts[-1]["thin"] = True
+
+    def _blot(s, O, X, Y, Z, w, h, n, mat, detail):
+        """something spilt on the ground, as a skin of its own: a sheet with a picture on it throws the shadow of the whole sheet"""
+        g, big = np.random.default_rng((n, 7)), w > .14
+        drops = [(0.0, 0.0, 1.0)] + [(1.02 * math.cos(a) * q, 1.02 * math.sin(a) * q, r) for a, q, r in zip(g.uniform(0, TAU, 5), g.uniform(.82, .98, 5), g.uniform(.05, .14, 5))][:5 if big and not s.lod else 0]
+        for j, (cx, cy, r) in enumerate(drops):
+            m = (32 if big else 12) // (2 if s.lod else 1) if j == 0 else 7
+            a = np.linspace(0, TAU, m, endpoint=False)
+            q = r * (.62 + .13 * np.sin(2 * a + g.uniform(0, 6)) + .10 * np.sin(3 * a + g.uniform(0, 6)) + .07 * np.sin(5 * a + g.uniform(0, 6)) * (m > 14)) if j == 0 else np.full(m, r)
+            x, y = np.r_[q, q * .82, 0] * np.r_[np.cos(a), np.cos(a), 0] + cx, np.r_[q, q * .82, 0] * np.r_[np.sin(a), np.sin(a), 0] + cy
+            z = np.r_[np.full(m, .0004), np.full(m, .0022), .0024] + (.002 if s.lod else 0)
+            i = np.arange(m)
+            k = (i + 1) % m
+            F = [[b, c, c + m, b + m] for b, c in zip(i, k)] + [[b + m, c + m, 2 * m] for b, c in zip(i, k)]
+            uv = np.column_stack([x * w / 2, y * h / 2])
+            s.add(O + (x * w / 2)[:, None] * X + (y * h / 2)[:, None] * Y + z[:, None] * Z, F, mat, np.concatenate([uv[f] for f in F]), sharp=85, detail=detail, solid=False)
 
     def tape(s, path, normals, width, mat, off=.0006, detail=False, uv01=False, conform=True):
         """a strip along a path of points with the surface normal at each; conform lifts it onto what is below, bridging gaps"""
@@ -914,7 +1022,7 @@ class Look:
         touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
         total = sum(len(p["T"]) for p in parts)
         if form:
-            parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form)
+            parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
         elif total > budget:
             _thin(parts, budget / total)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
@@ -957,7 +1065,8 @@ class Look:
                 col = col * (1 - f) + (g * .5 + col * .5 + .06) * 1.15 * f
             a = np.column_stack([enc(col), ao])
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
-            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), m.metal), np.full(len(V), m.rough), (128 + sgn) / 255])
+            q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), (2 if m.label.startswith("far_") else 1) / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
+                                  np.full(len(V), m.rough), (128 + sgn) / 255])
             o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
             i = T.reshape(-1)
             o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
@@ -1216,8 +1325,9 @@ def _lattice(parts, want):
     room = max(want - sum(len(p["T"]) for p in parts) + sum(len(p["T"]) for p in free), want * .3)
     A = np.concatenate([p["V"] for p in free])
     lo = A.min(0)
+    res, n = [], 0
     for f in np.geomspace(.02, .5, 24):
-        g, res, n = f * np.max(np.ptp(A, axis=0)), [], 0
+        g, was, res, n = f * np.max(np.ptp(A, axis=0)), res, [], 0
         for p in free:
             _, first, inv = np.unique(np.floor((p["V"] - lo) / g).astype(int), axis=0, return_index=True, return_inverse=True)
             inv = inv.ravel()
@@ -1229,6 +1339,9 @@ def _lattice(parts, want):
             if len(t):
                 res.append((p, first, V, T[t], p["uv"][t]))
                 n += len(t)
+        if was and n < 24:       # rather too many than a lump of three points
+            res = was
+            break
         if n <= room:
             break
     out = [p for p in parts if p["mat"].label or _leafy(p)]
@@ -1240,13 +1353,17 @@ def _lattice(parts, want):
     return out
 
 
-def _thin(parts, ratio, small=60):
-    """over budget: collapse the parts with many triangles, leave the small ones alone"""
+def _thin(parts, ratio):
+    """over budget: collapse the parts with many triangles, leave the small ones alone (the heaviest alone if that is enough), and never letters"""
     n = np.array([len(p["T"]) for p in parts])
     want = n.sum() * ratio
-    big = (n > small) & np.array([p["out"] is None and (p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str)) for p in parts])
-    left = max(want - n[~big].sum(), n[big].sum() * .1)
-    r = left / max(1, n[big].sum())
+    can = np.array([not p.get("text") and p["out"] is None and (p["tint"] is None or np.ndim(p["tint"]) == 1 or isinstance(p["tint"], str)) for p in parts])
+    for small, least in ((500, .4), (250, .35), (120, .3), (60, 0)):
+        big = can & (n > small)
+        left = max(want - n[~big].sum(), n[big].sum() * .1)
+        r = left / max(1, n[big].sum())
+        if r >= least and big.any():
+            break
     if r >= 1:
         return
     for p, b in zip(parts, big):
@@ -1256,7 +1373,7 @@ def _thin(parts, ratio, small=60):
                 p["V"], p["T"], p["uv"] = V, T, C.reshape(-1, 3, 2)
 
 
-LEAVES = ("twig_", "litter_", "willow_", "leaf_", "fern_", "mat_leaf_", "umbel_", "scan_", "bloom_", "floret_", "ivyleaf_", "laurel_", "lavender_", "spike_", "bract_", "bigleaf_")
+LEAVES = ("twig_", "litter_", "willow_", "leaf_", "fern_", "mat_leaf_", "umbel_", "scan_", "bloom_", "floret_", "ivyleaf_", "laurel_", "lavender_", "spike_", "bract_", "bigleaf_", "scrub_mass_", "far_")
 
 
 def _leafy(p):
@@ -1418,7 +1535,7 @@ def _leaves(cards, room, rng, form, lo, hi):
     return res
 
 
-def _crush(parts, want, small, rng, ground, wall, form):
+def _crush(parts, want, small, rng, ground, wall, form, grown=False):
     """the coarse and the far form, about `want` triangles for the whole thing. Leaves: `_leaves`. Of what is solid, faces that nobody can see go first;
     then every piece is made simpler by itself, the more the smaller it is; pieces that come in rows (louvres, slats) become fewer and thicker; what is
     small goes. small: pieces below this size in metres are left out."""
@@ -1436,8 +1553,8 @@ def _crush(parts, want, small, rng, ground, wall, form):
         a, b = sum(size(p).sum() / 4 for p in cards), sum(size(p).sum() / 2 for p in solid)
         share = 1 if not solid else min(.85, max(.3, a / (a + b)))
         A = np.concatenate([p["V"] for p in cards])
-        res = _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
-        want = max(want * .2, want - sum(len(p["T"]) for p in res))
+        res = cards if grown else _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
+        want = max(want * (.2 if not grown else .3), want - sum(len(p["T"]) for p in res))
     if not solid:
         return res
     # ---- the pieces
@@ -1537,14 +1654,26 @@ def build(name, n, lod, cache):
     if KINDS[name]["plain"]:
         return KINDS[name]["fn"](n, lod)
     d = KINDS[name]
-    k = Look(name, n, lod if d["own"] == 2 else min(lod, 1), cache)
+    if lod == 2 and (q := farform.photos(name)):          # a plant whose photographs farpics.py has taken
+        k = Look(name, n, 2, cache)
+        k.flat, k.grown = False, True
+        farform.distant(k, q[n])
+        return k.finish(1000, 2)
+    k = Look(name, n, lod if d["own"] == 2 or d["grown"] and d["group"] != "scrub" else min(lod, 1), cache)
+    if n >= d["base"]:
+        k.n = n % d["base"]
+        if AGAIN[name] > 0:
+            w = np.random.default_rng(k.seed + 1).uniform((.84, .84, .82), (1.18, 1.18, 1.2))
+            k.ops.append(lambda V: V * w)
+        if name not in PLANTS:
+            k.paint = _repaint(k.seed, name in FREE, d["group"] == "plants")
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
-    k.flat = "sidewalk_flat" in d["places"]
+    k.flat, k.grown = "sidewalk_flat" in d["places"], d["grown"]
     d["fn"](k)
     if lod == 0:
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
-    elif cache["leaves"]:       # the coarse forms of a plant are made of the leaves of the fine one
+    elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
     out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)

@@ -3,8 +3,8 @@
  * Same places and outer sizes as the plain versions in parts.ts, so the change between the two is a matter of centimetres.
  * w is always the distance from the wall plane towards the street, u along the wall, v up.
  */
-import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE } from "./layers";
-import { AWNINGS, type Look, type Op, SIGNS, type Shop, q, ramp, shopPlan, signText, world } from "./parts";
+import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
+import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
 
@@ -620,7 +620,7 @@ export function surfaceWindow(k: Look, F: Frame, u0: number, u1: number, v0: num
 const TILE_Q: Prof = [0, 0, 0.0025, 0.004];
 /** Glazed shop front as in parts.ts, with frames, stall riser, recessed door and sign board made of their pieces. Awnings and hanging signs are items. */
 export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
-  const { s } = k, { r, w, dw, dc, floor, sill, head, bh, frame, name, entry, inside } = shopPlan(k, o);
+  const plan = shopPlan(k, o), { s } = k, { r, dw, dc, floor, sill, head, bh, frame, name, entry, inside } = plan, shop = inside(0).seed;
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, D = 1.0;
   s.use(bulk);
@@ -630,6 +630,11 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   s.cross(F, o.u1, floor - 0.6, head, -rev, 0, -1, 0.6, 0.95);
   s.flat(F, o.u0, o.u1, -rev, 0, head, false, 0.5);
   if (o.top > head) s.front(F, o.u0, o.u1, head, o.top, 0, 0.9, 1);
+  // what is right beside the glass has the light of the shop on it: jambs, head, sill, the walls and the floor of the recess
+  const lit = (p: number[], strength: number) => s.spill(SPILL.near, p, [0, 0, 0, 0, 0, 0, 0, 0], shop, 0, [0, 0, 0], strength), P = (u: number, d: number, y: number) => [F.x(u, d), y, F.z(u, d)], g0 = -rev + 0.03, e = 0.008;
+  lit([...P(o.u0 + e, 0, floor + bh), ...P(o.u0 + e, 0, head), ...P(o.u0 + e, g0, head), ...P(o.u0 + e, g0, floor + bh)], 0.42);
+  lit([...P(o.u1 - e, g0, floor + bh), ...P(o.u1 - e, g0, head), ...P(o.u1 - e, 0, head), ...P(o.u1 - e, 0, floor + bh)], 0.42);
+  lit([...P(o.u0, g0, head - e), ...P(o.u0, 0, head - e), ...P(o.u1, 0, head - e), ...P(o.u1, g0, head - e)], 0.42);
   const sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
   const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou, deep = 0.14, turn = 0) => {
@@ -668,6 +673,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     }
     s.use(fm);
     s.bevel(F, a, b, top - 0.045, top + 0.02, -rev, -rev + 0.12, 0.008, ALL, 0.95);
+    lit([...P(a, -rev + 0.12, top + 0.026), ...P(a, -rev + 0.05, top + 0.026), ...P(b, -rev + 0.05, top + 0.026), ...P(b, -rev + 0.12, top + 0.026)], 0.4);
     s.bevel(F, a, b, floor, floor + 0.05, -rev, -rev + 0.05, 0.005, F_FRONT | F_TOP, 0.7);
   };
   if (dc > 0) {
@@ -704,25 +710,35 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     s.use(entry);
     s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.01, true, 0.8);
     ramp(s, F, Math.min(la, a), Math.max(lb, b), back, -rev, v, floor + 0.01, 0.7);
-  } else glass(o.u0, o.u1);
+    lit([...P(la, -rev, floor + 0.022), ...P(a, back + 0.05, v + 0.012), ...P(b, back + 0.05, v + 0.012), ...P(lb, -rev, floor + 0.022)], 0.5);
+    s.use(fm);
+    lit([...P(a, back, head - e), ...P(la, -rev, head - e), ...P(lb, -rev, head - e), ...P(b, back, head - e)], 0.38);
+  } else {
+    glass(o.u0, o.u1);
+    s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.8);
+  }
   if (o.sign) {
-    const col = SIGNS[Math.floor(r(5) * SIGNS.length)], v0 = head + 0.04, v1 = o.top - 0.04, sw = Math.min(w - 0.1, 5.2), uc = (o.u0 + o.u1) / 2;
+    const { kind, col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan), sw = u1 - u0, uc = (u0 + u1) / 2;
+    if (kind === BOARD.box) s.use(fm); else s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });
+    s.bevel(F, u0, u1, v0, v1, 0, d, 0.006, ALL);
     s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });
-    s.bevel(F, uc - sw / 2, uc + sw / 2, v0, v1, 0, 0.09, 0.006, ALL);
-    signText(k, F, name, uc - sw / 2 + 0.006, uc + sw / 2 - 0.006, v0 + 0.006, v1 - 0.006, 0.0905);
-    if (r(13) < 0.6) { s.use(r(14) < 0.4 ? { layer: L.trim, r: 196, g: 152, b: 62, wear: 0.1 } : fm); ring(s, F, uc - sw / 2, uc + sw / 2, v0, v1, 0.09, [0, 0, 0, 0.014, 0.01, 0.022, 0.03, 0.012, 0.036, 0], false); }
-    if (r(15) < 0.55) {
-      // goosenecks
+    signText(k, F, name, u0 + 0.006, u1 - 0.006, v0 + 0.006, v1 - 0.006, d + 0.0005, mark);
+    if (r(13) < 0.6 || kind === BOARD.box) { s.use(r(14) < 0.4 ? { layer: L.trim, r: 196, g: 152, b: 62, wear: 0.1 } : fm); ring(s, F, u0, u1, v0, v1, d, [0, 0, 0, 0.014, 0.01, 0.022, 0.03, 0.012, 0.036, 0], false); }
+    if (kind === BOARD.lamps) {
+      // goosenecks, short enough and high enough that nobody has to read between them
       const n = Math.max(2, Math.round(sw / 1.5));
       for (let j = 0; j < n; j++) {
-        const u = uc - sw / 2 + (sw * (j + 0.5)) / n, y = v1 + 0.02, pt = [[0, 0], [0.12, 0.16], [0.3, 0.2], [0.44, 0.12], [0.48, 0.02]];
+        const u = uc - sw / 2 + (sw * (j + 0.5)) / n, y = v1 + 0.12, pt = [[0, 0], [0.1, 0.09], [0.22, 0.12], [0.31, 0.07], [0.34, 0.02]];
         s.use(IRON);
         boss(s, F, u, y, 0, [0.04, 0, 0.04, 0.01, 0.015, 0.016], 10);
         for (let q0 = 0; q0 + 1 < pt.length; q0++) s.bar(F.x(u, pt[q0][0]), y + pt[q0][1], F.z(u, pt[q0][0]), F.x(u, pt[q0 + 1][0]), y + pt[q0 + 1][1], F.z(u, pt[q0 + 1][0]), 0.018);
-        s.lathe(F.x(u, 0.49), F.z(u, 0.49), y - 0.12, [0.115, 0, 0.12, 0.004, 0.1, 0.05, 0.05, 0.09, 0.028, 0.1, 0.028, 0.15, 0, 0.152], 14);
+        s.lathe(F.x(u, 0.35), F.z(u, 0.35), y - 0.12, [0.105, 0, 0.11, 0.004, 0.092, 0.05, 0.046, 0.09, 0.028, 0.1, 0.028, 0.15, 0, 0.152], 14);
+        s.use({ layer: L.names0, r: 235, g: 230, b: 220, wear: 0 }); s.mark = mark + (BOARD.lens - BOARD.lamps) * 32;
+        s.flat(F, u - 0.068, u + 0.068, 0.282, 0.418, y - 0.105, false); s.mark = -1;
       }
     }
   }
+  shopSpill(k, F, o, plan, o.sign ? boardPlan(k, o, plan) : null, wall);
 }
 
 // ------------------------------------------------------------------------------------------------ entries

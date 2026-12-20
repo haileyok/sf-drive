@@ -203,7 +203,7 @@ void main() {
 }`;
 
 export const TAA = VIEW + /* glsl */ `
-uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap;
+uniform sampler2D sceneMap; uniform sampler2D depthMap; uniform sampler2D historyMap; uniform sampler2D moverMap; uniform sampler2D rawMap;
 uniform mat4 invRotProj; uniform mat4 prevRotProj;
 uniform vec3 moved; uniform float blend; uniform float settle;
 uniform vec4 full;   // the finished picture's width and height, and 1 / them: it may be larger than the scene (size)
@@ -252,13 +252,14 @@ void main() {
   vec3 ray = far.xyz / far.w;
   float mark = texelFetch(sceneMap, at, 0).a; int mover = moverId(mark);
   vec3 last = near <= 1e-6 ? ray * 50000.0 : ray * toZ(near) + moved;
-  if (mover > 0) {                                                 // a car or a person: where was this point of it?
+  if (mover > 0 && mover < 1024) {                                            // a car, or a person of their own: where was this point of it?
     vec4 p = vec4(ray * toZ(near), 1.0);
     last = vec3(dot(texelFetch(moverMap, ivec2(mover, 0), 0), p), dot(texelFetch(moverMap, ivec2(mover, 1), 0), p), dot(texelFetch(moverMap, ivec2(mover, 2), 0), p));
   }
   vec4 old = prevRotProj * vec4(last, 1.0);
   vec2 was = old.xy / old.w * 0.5 + 0.5;
   if (mover == 0) was -= unpackMotion(mark).xy * full.zw;           // leaves in the wind
+  else if (mover >= 1024) was -= crowdMotion(texelFetch(rawMap, at, 0)); // somebody in the crowd: from the picture before its light was finished
   float a = blend;
   if (was.x < 0.0 || was.y < 0.0 || was.x > 1.0 || was.y > 1.0 || old.w <= 0.0) a = 1.0;
   // What was there in the last frame: alpha holds its distance, below 0 where it was something that moves.

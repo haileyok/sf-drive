@@ -14,7 +14,7 @@ from pyproj import Transformer
 E0, N0 = 551424.0, 4181376.0
 TILE = 256.0
 # Core tiles: i in [I0, I1), j in [J0, J1). Tile (i, j) covers x in [i*TILE, (i+1)*TILE).
-I0, I1, J0, J1 = -10, 9, -9, 10
+I0, I1, J0, J1 = -14, 9, -13, 10
 CORE = (I0 * TILE, J0 * TILE, I1 * TILE, J1 * TILE)  # xmin, zmin, xmax, zmax
 MARGIN = 300.0  # data kept around the core so that edges are complete
 
@@ -25,6 +25,13 @@ OUT = Path(os.environ.get("SF_OUT", REPO / "public/data"))
 
 _fwd = Transformer.from_crs(4326, 26910, always_xy=True)
 _inv = Transformer.from_crs(26910, 4326, always_xy=True)
+
+
+def open_url(url: str, timeout: float = 180):
+    """A download that says nothing about who asks."""
+    import urllib.request
+
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=timeout)
 
 
 def ll_to_xz(lon, lat):

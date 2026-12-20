@@ -38,6 +38,10 @@ def build():
                 g = shapely.from_wkb(fab.create_linestring(o))
             except Exception:  # noqa: BLE001 - ways with missing nodes
                 return
+            # a carriageway that is closed to cars, for now or for good, looks like any other
+            if t.get("highway") in ("pedestrian", "construction") and t.get("surface") == "asphalt" and t.get("name") and not o.is_closed() \
+                    and ("lanes" in t or t["highway"] == "construction"):
+                t.update(highway="unclassified", closed_to_cars="yes")
             if not outside(g):
                 t["osm"] = o.id
                 t["closed"] = o.is_closed()

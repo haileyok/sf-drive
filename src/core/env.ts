@@ -10,6 +10,9 @@ const smooth = (a: number, b: number, v: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** How much light falls out of the shops at 17, 18, ... 31 o'clock, 1 being the mean from 19 to 23 h that the lamp map holds (pipeline/nightlight.py). */
+const SHOPS = [2.29, 2.29, 1.81, 1.3, 0.93, 0.75, 0.34, 0.07, 0.07, 0.02, 0.01, 0.01, 0.01, 0.01, 0.4];
+
 /**
  * Time of day and weather, the one place where day and night are computed.
  * Materials read the fields; subscribe to `onChange` for per-frame updates.
@@ -35,6 +38,9 @@ export class Env {
   readonly sunColor = new Color3(1, 1, 1);
   /** 0 by day, 1 at night. Street lights and windows follow it. */
   night = 0;
+  /** Light from the shops at this hour, times what the lamp map has of it; and whether the map tells shops from porches (nightlight.py; older ones don't). */
+  shops = 1;
+  shopMap = false;
   /** 0 dry .. 1 soaked. */
   wetness = 0;
   /** The evenings bring damp air from the sea and some of them drizzle: the streets get wet after sunset and dry in the morning. Off when a wetness is asked for. */
@@ -89,6 +95,8 @@ export class Env {
     this.dirAt((this.hours + 12.8) % 24, 0.25, this.moonDir);
     const el = this.sunDir.y; // sine of the elevation
     this.night = 1 - smooth(-0.1, 0.05, el);
+    const o = Math.min(Math.max((this.hours < 12 ? this.hours + 24 : this.hours) - 17, 0), SHOPS.length - 1.001), i = Math.floor(o);
+    this.shops = SHOPS[i] + (SHOPS[i + 1] - SHOPS[i]) * (o - i);
     // Cheap Rayleigh/Mie extinction along the slant path: white at noon, amber, then red at the horizon.
     const path = 1 / Math.max(0.035, el + 0.03);
     const vis = smooth(-0.02, 0.03, el);

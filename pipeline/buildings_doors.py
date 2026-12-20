@@ -11,7 +11,7 @@ WORK/lotline.json    [{id, kind: stairs|path|garage, x, z, nx, nz, w, out, y, fo
                      foot: level at the foot of the steps; d: distance from the facade to the sidewalk, 0 when it stands at the sidewalk
 WORK/driveways.json  [[x, z, width, heading], ...] one per garage door at the street; heading as everywhere: 0 = +z, clockwise, out of the garage
 WORK/doors.json      rows of COLS: every opening as it is drawn, with the fitted steps, those behind another wing, too
-WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign, ceiling, light byte], ...]}  src/buildings/dev/shops.ts
+WORK/shops.json      {tile: [[id, kind, x0, z0, x1, z1, floor, glass from, glass to, glass behind the wall, depth, door, sign, ceiling, light byte, number of the name], ...]}  src/buildings/dev/shops.ts
 """
 from __future__ import annotations
 
@@ -61,10 +61,10 @@ def walled_in(o):
 
 
 def out_of_reach(o, slope=1 / 3, bump=0.2):
-    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door, or that nobody sees."""
+    """Garages whose floor lies too far above or below the sidewalk for a drive of that length, or away from the ground at the door, or that nobody sees, or on a houseboat."""
     d, ws = to_walk(o)
     y0 = ground_y(o["x"] + o["nx"] * 0.1, o["z"] + o["nz"] * 0.1)
-    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump) | walled_in(o)))
+    return np.flatnonzero((o["kind"] == "garage") & ((np.abs(o["y"] - ws) > bump + d * slope) | (np.abs(o["y"] - y0) > bump) | walled_in(o) | (np.isnan(d) & (o["y"] < 1.0))))
 
 
 def write_shut(o, rows, tiles):
@@ -79,6 +79,19 @@ def write_shut(o, rows, tiles):
             b.pop("shut", None)
             if (f.stem, b["id"]) in off:
                 b["shut"] = [[round(float(o["x"][k] - i * TILE), 2), round(float(o["z"][k] - j * TILE), 2)] for k in off[f.stem, b["id"]]]
+        t = f.with_suffix(".json.tmp")
+        t.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
+        t.rename(f)
+
+
+def write_signs(names, tiles):
+    """`signs` in the building tiles: names of shops that would have had the trade of a neighbour (src/buildings/dev/shops.ts)."""
+    for f in sorted(tiles.glob("*.json")):
+        d, mine = json.loads(f.read_text()), names.get(f.stem, {})
+        for b in d["buildings"]:
+            b.pop("signs", None)
+            if b.get("id") in mine:
+                b["signs"] = mine[b["id"]]
         t = f.with_suffix(".json.tmp")
         t.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
         t.rename(f)
@@ -122,7 +135,11 @@ def main(tiles=OUT / "buildings", root=REPO, work=WORK):
         t = work / f"{name}.json.tmp"
         t.write_text(json.dumps(v, separators=(",", ":"), allow_nan=False))
         t.rename(work / f"{name}.json")
-    subprocess.run(["node", str(bundle("shops", root)), str(tiles), str(work / "shops.json")], cwd=root, check=True)
+    # names last: which shop is next to which is known only now
+    plan = "--plan" in sys.argv
+    subprocess.run(["node", str(bundle("shops", root)), str(tiles), str(work / "shops.json"), *([] if plan else [str(work / "signs.json")])], cwd=root, check=True)
+    if not plan:
+        write_signs(json.loads((work / "signs.json").read_text()), tiles)
     k = o["kind"]
     for q in ("stairs", "path", "garage"):
         m = k == q
