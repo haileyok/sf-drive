@@ -2,6 +2,7 @@
 
   python streets_cars.py lots              # the cars of the lots alone, into the files that are there (those of the last time go out first)
   python streets_cars.py lots --out DIR    # the same, but the files go to DIR
+  python streets_cars.py all --out DIR     # all cars and scooters anew (works everything else out, too, and says how much of it differs from the files), the files go to DIR
 """
 from __future__ import annotations
 
@@ -14,27 +15,83 @@ import numpy as np
 
 from common import OUT, TILE, WORK
 from streets_base import Props, base, ground, in_core, log, masks, rnd, signs, tree_of
-from streets_data import right_of
+from streets_data import right_of, road_polys
 
 #        length, width, share
 BODY = [(4.85, 1.84, .16), (4.30, 1.79, .13), (4.65, 1.86, .24), (5.05, 2.00, .11), (4.70, 1.85, .10), (4.58, 1.78, .08), (5.80, 2.03, .06),
         (5.95, 2.05, .04), (3.95, 1.75, .05), (4.70, 1.72, .04), (5.15, 1.99, .05)]
 CUM = np.cumsum([b[2] for b in BODY]) / sum(b[2] for b in BODY)
+KERB = .16, .33                                     # metres between the tyres and the kerb
+CLEAR = 6.1                                         # metres to a painted crosswalk (20 feet, before and behind it)
 STEEP = np.cos(np.radians(20))                      # no street that people park in is steeper; where the ground says so it is a bank, a wall or noise
 PAINT = [(0xE9EAE8, .23), (0x101214, .19), (0x55595E, .17), (0xA9ADB1, .14), (0x2B3F5C, .09), (0x7C1D1F, .05), (0x3C4F7A, .03), (0x2F4238, .03),
          (0xC9C3B4, .02), (0x6E5F4C, .015), (0x8FA7B4, .015), (0xB5562A, .01), (0xD9B23A, .005), (0x5A6B52, .01)]
 PC = np.cumsum([p[1] for p in PAINT]) / sum(p[1] for p in PAINT)
 
 
+class Kerbs:
+    """The edges of the asphalt as they are drawn. The masks have half a metre to the cell, enough to tell where a car may stand, not how it stands."""
+
+    def __init__(self):
+        import shapely
+        p, ring = shapely.get_coordinates(shapely.boundary(np.array(road_polys(), object)), return_index=True)
+        k = ring[1:] == ring[:-1]
+        self.a, self.d = p[:-1][k], np.diff(p, axis=0)[k]
+        self.d[np.hypot(*self.d.T) > 400] = 0                          # from one ring to the next
+        self.tree = shapely.STRtree(shapely.linestrings(np.stack([self.a, self.a + self.d], 1)))
+        self.road = shapely.union_all(road_polys())
+        shapely.prepare(self.road)
+
+    def ray(self, p, r, far=6.0):
+        """Metres from p along the unit vector r to the first edge; `far` if there is none."""
+        import shapely
+        i = self.tree.query(shapely.LineString([p, p + r * far]))
+        a, d = self.a[i] - p, self.d[i]
+        den = r[0] * d[:, 1] - r[1] * d[:, 0]
+        with np.errstate(all="ignore"):
+            t, u = (a[:, 0] * d[:, 1] - a[:, 1] * d[:, 0]) / den, (a[:, 0] * r[1] - a[:, 1] * r[0]) / den
+        t = t[(np.abs(den) > 1e-9) & (u >= 0) & (u <= 1) & (t >= 0)]
+        return min(far, float(t.min())) if len(t) else far
+
+    def beside(self, inn, t, r, L0, W0, gap):
+        """Middle and direction of a car as long as L0 that stands `gap` from the kerb and parallel to it. inn: a point in the road, t along it, r towards the kerb. Or why not."""
+        at = np.array([-.42, -.2, 0, .2, .42]) * L0
+        ds = np.array([self.ray(inn + t * q, r) for q in at])
+        if ds.max() > 2.6 + 2.4:                                       # the mouth of a yard, a bay for buses: nobody stops there
+            return "no kerb beside it"
+        slope, mid = np.polyfit(at, ds, 1)
+        if abs(slope) > .12 or np.abs(ds - mid - slope * at).max() > .3:
+            return "kerb bends"
+        n = np.hypot(1, slope)
+        tk, rk = (t + r * slope) / n, (r - t * slope) / n
+        return inn + r * mid + rk * ((ds - mid - slope * at).min() / n - gap - W0 / 2), tk
+
+
+def zebras(bands):
+    """Tree of the crosswalks' areas, and how far a parked car has to stay away: 20 feet where there is paint."""
+    import shapely
+    area = [shapely.Polygon([b["c"] + b["u"] * x + b["t"] * y for x, y in ((b["a"], -b["w"] / 2), (b["b"], -b["w"] / 2), (b["b"], b["w"] / 2), (b["a"], b["w"] / 2))]) for b in bands]
+    return shapely.STRtree(area), np.array([CLEAR if b["style"] else 1.0 for b in bands])
+
+
+def crossing(tree, clear, q, t, half, wide):
+    """Does a car at q that reaches `half` metres along the street t and is `wide` across stand on a crosswalk, or too near one before or behind it?"""
+    import shapely
+    n = np.array([t[1], -t[0]]) * wide / 2
+    box = lambda f: shapely.Polygon([q + t * f + n, q + t * f - n, q - t * f - n, q - t * f + n])      # noqa: E731
+    return any(clear[i] >= CLEAR or tree.geometries[i].intersects(box(half + clear[i])) for i in tree.query(box(half + CLEAR), predicate="intersects"))
+
+
 def run(nopark: list, crowd: list) -> Props:
     """nopark: (x, z, radius) where nobody may stop; crowd: (x, z) of all that stands about already."""
     P, stat, m = Props(), defaultdict(int), masks()
     g, bands = base()
+    zt, zc = zebras(bands)
+    kerbs = Kerbs()
     stop = tree_of([n[:2] for n in nopark])
     rad = np.array([n[2] for n in nopark])
     moto = [r["p"] for r in signs() if "MOTORCYCLE PRK" in (r.get("legend") or "") and r["sd"] < 2.6]
     mt = tree_of(moto)
-    bt = tree_of([b["c"] for b in bands])
     f = WORK / "ground_ramps.pkl"                      # lowered kerbs in front of garages (ground_ramps.py)
     cuts = [r for r in pickle.loads(f.read_bytes())["ramps"] if r.get("drive")] if f.exists() else []
     ct = tree_of([c["p"] for c in cuts]) if cuts else None
@@ -81,8 +138,12 @@ def run(nopark: list, crowd: list) -> Props:
                 d = float(m.ray(inn[:1], inn[1:], r[:1], r[1:], 6.0)[0]) if m.curb(*inn) > 0.3 else 0.0
                 if d == 0.0:
                     continue
-                track = e.bike.get(side) == "track"
-                lat = (min(d, 2.6) if not track else 2.6) - 0.22
+                track = e.bike.get(side) == "track" and d > 4          # the bicycles ride between the cars and the kerb
+                if not track and not angled:                           # beside the kerb as it runs here, all along the car
+                    qt = kerbs.beside(inn, t, r, L0, W0, KERB[0] + (KERB[1] - KERB[0]) * rnd("kerb", *key))
+                    if isinstance(qt, str):
+                        stat[qt] += 1
+                        continue
                 if angled:
                     if d < 2.2:
                         continue
@@ -91,9 +152,11 @@ def run(nopark: list, crowd: list) -> Props:
                     f = t * go * np.cos(ang) + r * np.sin(ang)
                     if rnd("back", *key) < 0.25:
                         f = -f
-                else:
-                    q = inn + r * (lat - W0 / 2)
+                elif track:
+                    q = inn + r * (min(d, 2.6) - .22 - W0 / 2)
                     f = t * go
+                else:
+                    q, f = qt[0], qt[1] * go
                 # nobody parks in front of a garage: on to the end of its kerb cut
                 over = [(cuts[i]["p"] - q) @ t + cuts[i]["w"] / 2 for i in (ct.query_ball_point(q, 9) if ct else [])
                         if abs((cuts[i]["p"] - q) @ r) < 4.5 and abs((cuts[i]["p"] - q) @ t) < cuts[i]["w"] / 2 + (W0 if angled else L0) / 2 + 0.25]
@@ -101,19 +164,18 @@ def run(nopark: list, crowd: list) -> Props:
                     stat["kept clear for garages"] += 1
                     s = max(c + max(over) + 0.3, s - step + 0.3)
                     continue
-                h = float(np.arctan2(*f)) + (rnd("yaw", *key) - 0.5) * 0.035
+                h = float(np.arctan2(*f)) + (rnd("yaw", *key) - 0.5) * 0.025
                 fx, rx = np.array([np.sin(h), np.cos(h)]), np.array([np.cos(h), -np.sin(h)])
                 cor = np.array([q + fx * i * (L0 / 2 - 0.1) + rx * j * (W0 / 2 - 0.05) for i in (-1, 0, 1) for j in (-1, 1)])
                 cd = m.curb(cor[:, 0], cor[:, 1])
-                if cd.min() < 0.02:
+                if cd.min() < 0.02 or not kerbs.road.contains(outline(*q, h, k)):
                     stat["no room"] += 1
                     continue
                 near = stop.query_ball_point(q, 20)
                 if any(np.hypot(*(np.array(nopark[i][:2]) - q)) < rad[i] + (L0 / 2 if not angled else 1.3) for i in near):
                     stat["kept clear for hydrants, stops, docks"] += 1
                     continue
-                if any(abs((bands[i]["c"] - q) @ bands[i]["t"]) < bands[i]["w"] / 2 + L0 / 2 + 1.0 and abs((bands[i]["c"] - q) @ bands[i]["u"]) < 16
-                       and abs(bands[i]["t"] @ t) > 0.7 for i in bt.query_ball_point(q, 14)):
+                if crossing(zt, zc, q, t, *((W0 / 2 + .4, L0) if angled else (L0 / 2, W0))):
                     stat["kept clear for crosswalks"] += 1
                     continue
                 if not in_core([q])[0]:
@@ -135,6 +197,11 @@ def run(nopark: list, crowd: list) -> Props:
             par = abs(np.cos(placed[i][2] - placed[j][2])) > 0.8
             if not dead[i] and not dead[j] and ((par and along < 4.3 and side < 1.8) or (not par and max(along, side) < 3.2)):
                 dead[j] = True
+    import shapely
+    body = np.array([outline(*p[:4], -.05) for p in placed], object)
+    for i, j in shapely.STRtree(body).query(body, predicate="intersects").T:
+        if i < j and not dead[i] and not dead[j]:
+            dead[j] = True
     last = []
     for (x, z, h, k, key), d in zip(placed, dead):
         if d:
@@ -270,12 +337,37 @@ def merge_lots(out):
     log("tiles written", len(set(new) | set(old)), "to", out, "street cars", len(street))
 
 
+def anew(out):
+    """All cars and scooters again, into the tile files as they are."""
+    from streets import gather
+    from streets_signals import run as signals
+    kinds, src = ("parked_car", "scooter"), OUT / "props"
+    T, n, same, other = gather(signals()).tiles(), defaultdict(int), 0, 0
+    out.mkdir(parents=True, exist_ok=True)
+    for f in sorted(src.glob("*.json")):
+        t, new = json.loads(f.read_text()), T.get(f.stem, {})
+        for k in set(t) | set(new):
+            if k in kinds:
+                n[k, "before"] += len(t.get(k, ()))
+                n[k, "now"] += len(new.get(k, ()))
+                t.pop(k, None)
+                if new.get(k):
+                    t[k] = new[k]
+            else:
+                a, b = ({json.dumps(r) for r in q.get(k, ())} for q in (t, new))
+                same, other = same + len(a & b), other + len(a ^ b)
+        (out / f"{f.stem}.new").write_text(json.dumps(t, separators=(",", ":")))
+        (out / f"{f.stem}.new").replace(out / f"{f.stem}.json")
+    log("cars", dict(n), "written to", out, "| everything else: rows as in the files", same, "different", other)
+
+
 def _paint(u):
     return PAINT[int(np.searchsorted(PC, u))][0]
 
 
 if __name__ == "__main__":
     from pathlib import Path
-    if sys.argv[1:2] != ["lots"]:
+    if sys.argv[1:2] not in (["lots"], ["all"]):
         sys.exit(__doc__)
-    merge_lots(Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT / "props")
+    np.seterr(all="ignore")
+    (anew if sys.argv[1] == "all" else merge_lots)(Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else OUT / "props")
