@@ -7,6 +7,7 @@ Run after the buildings and whenever the item catalogue has grown, then items_pl
 import json
 import os
 import pickle
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,7 +77,7 @@ def open_walls(only=()):
 
 
 def run(only=()):
-    b = REPO / "node_modules/.sf-fixtures"          # in node_modules, so that the bundle finds its packages
+    b = REPO / f"node_modules/.sf-fixtures-{os.getpid()}"          # in node_modules, so that the bundle finds its packages; several worktrees share those, so each run has its own
     subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", "src/buildings/dev/fixtures.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
                    cwd=REPO, check=True, env=dict(os.environ, NODE_ENV="production"))
     cat = Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json"
@@ -91,7 +92,9 @@ def run(only=()):
         paint = Path(t) / "paint.json"
         paint.write_text(json.dumps({"base": BASE, "grit": [[*map(float, ll_to_xz(a, b)), r, g] for a, b, r, g in GRIT], "walls": open_walls(only)}))
         jobs = [subprocess.Popen(["node", str(b / "fixtures.js"), str(src), str(cat), f"{t}/{i}.json", str(i), str(n), str(paint)]) for i in range(n)]
-        assert not any([j.wait() for j in jobs]), "a shard failed"
+        bad = any([j.wait() for j in jobs])
+        shutil.rmtree(b)
+        assert not bad, "a shard failed"
         rows = {}
         for i in range(n):
             rows.update(json.loads(Path(f"{t}/{i}.json").read_text()))

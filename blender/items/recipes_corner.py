@@ -319,12 +319,12 @@ def leaf_pile(k):
     rim = lambda u: 1.0 + .13 * np.sin(5 * u * TAU + n) + .09 * np.sin(11 * u * TAU + 2 * n)  # noqa: E731   ragged, and inside the outermost leaves
 
     def heap(u, v):
-        x, y = A * rim(u) * v * np.cos(u * TAU), B * rim(u) * v * np.sin(u * TAU)
+        x, y = A * .80 * rim(u) * v * np.cos(u * TAU), B * .80 * rim(u) * v * np.sin(u * TAU)
         return x, y, np.maximum(top(x, y) - .012, .003) * (v < .99)
     k.grid(heap, 44, 14, Mat("leaf", "#ffffff", .95, wear=0, dirt=.2), closed_u=True, tint=lambda u, v: under[None] * g.uniform(.35, 1.25, (len(u), 1)))      # nothing of it shows between the leaves
     m = 790
     P = g.normal(0, 1, (m, 2)) * [A * .46, B * .46]
-    q, a = 1.18 * g.random(m // 2) ** .42, g.uniform(0, TAU, m // 2)                 # as many at the rim as in the middle, and some that the rake has missed
+    q, a = 1.18 * g.random(m // 2) ** .30, g.uniform(0, TAU, m // 2)                 # as many at the rim as in the middle, and some that the rake has missed
     P[:m // 2] = np.column_stack([A * q * np.cos(a), B * q * np.sin(a)]) * (1 + .25 * (g.random((m // 2, 1)) < .12))
     z = np.maximum(top(P[:, 0], P[:, 1]), 0) + g.uniform(.004, .022, m)
     e = .04
