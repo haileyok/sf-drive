@@ -67,19 +67,20 @@ outlines of houses with foot and top, from which the reader builds walls and roo
 Many steps read what others write, and some change a file of another in place, so after a change run what follows it in this list, in this order. A `+` joins steps that can run at the same time.
 On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folders; copies of `work` and `data`, never the live ones. About an hour from step 2 on with 6 processes.
 
-1. `ground.py` (all of it, or from the first step that changed), then `roadwear.py`: without its tiles nothing below knows its height.
+1. `ground.py` (all of it, or from the first step that changed): without its tiles nothing below knows its height.
 2. `buildings.py --reuse`: tiles, and through `buildings_doors.py` `WORK/doors.json`, `driveways.json`, `lotline.json`, `shops.json`. If garages or steps have moved, the front yards and lowered kerbs no longer fit: `ground.py --from yards` again.
-3. `lots_layout.py`: `WORK/lots.json`, before the cars park in it. If it has changed, `roadwear.py --bays` as well.
-4. `streets.py`: road graph, signals, `props`, `markings`, lamps. It writes `props` and `markings` anew, therefore always followed by the next two.
+3. `lots_layout.py`: `WORK/lots.json`, before the cars park in it.
+4. `streets.py`: road graph, signals, `props`, `markings`, lamps. It writes `props` and `markings` anew, therefore always followed by the next three.
 5. `ground_extras.py`: puts the railings of public stairs and station wells back into `markings` (and stairs and pools into the ground).
 6. `trees_clear.py`: once, it changes the trees in `props` in place.
-7. `occluders.py` + `wires.py` + `skyvis.py` + `billboards.py`.
-8. `node tools/turns.mjs <data> <file> && turns.py <file>`: the curves through the junctions, from the new road graph.
-9. `items_fixtures.py`, then `items_place.py` + `buildings_skyline.py`. New kinds of things need `blender/items/bundle.py` and `publish.sh` before.
-10. `walks.py`: goes round everything that stands on the pavement, so after items and trees.
-11. `node tools/halts.mjs <data>`: after turns and walks.
-12. `nightlight.py`: last of all, `streets.py` has written the lamp map without shops and homes.
-13. The player's `shops.bin` whenever `shops.json` has changed; `tools/squeeze.py <data>` on the copy that is played.
+7. `roadwear.py`, whole: the beds of soil follow the trees, the oil and the lines of the car parks `lots.json`. Writes `wear` and `roadmap.png`.
+8. `occluders.py` + `wires.py` + `skyvis.py` + `billboards.py`.
+9. `node tools/turns.mjs <data> <file> && turns.py <file>`: the curves through the junctions, from the new road graph.
+10. `items_fixtures.py`, then `items_place.py` + `buildings_skyline.py`. New kinds of things need `blender/items/bundle.py` and `publish.sh` before.
+11. `walks.py`: goes round everything that stands on the pavement, so after items and trees.
+12. `node tools/halts.mjs <data>`: after turns and walks.
+13. `nightlight.py`: last of all, `streets.py` has written the lamp map without shops and homes.
+14. The player's `shops.bin` whenever `shops.json` has changed; `tools/squeeze.py <data>` on the copy that is played.
 
 `billboards.py`, `buildings_skyline.py` and `walks.py` look for `assets` beside the data folder: put links there. The same input must give the same output on every run: no step may depend on the order of a `set`.
 
