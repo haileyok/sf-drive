@@ -193,8 +193,8 @@ def brow_hairs(s, P0, l, seed):
             r = np.radians(np.interp(a, [0, .12, .35, .7, 1], [80, 62, 34, 8, -14]) - row * np.interp(a, [0, .3, 1], [6, 24, 14]) + rg.normal(0, 8)); L = np.interp(a, [0, .15, .5, 1], [5.5, 7.5, 7.5, 4.5]) * rg.uniform(.7, 1.1); t = np.arange(0, 1, .05 / L); bend = np.radians(rg.normal(-14, 10)); an = r + bend * t
             q = b + np.stack([sg * np.cumsum(np.cos(an)), 0 * t, np.cumsum(np.sin(an))], 1) * .05; w = rg.uniform(.75, 1) * np.clip(t * 8 + .4, 0, 1) * np.clip((1 - t) * 1.6, 0, 1); at, nn = P[box], N[box]
             for _ in range(3): j = tr.query(q)[1]; q = q - nn[j] * ((q - at[j]) * nn[j]).sum(1)[:, None]          # laid onto the skin
-            D, j = tr.query(q, k=4)
-            for h in range(4): v = np.clip(1.15 - D[:, h] / (s.mm * 1.0), 0, 1) * w * .95; y, x = idx[j[:, h]].T; np.maximum.at(m, (y, x), v.astype(np.float32))
+            K = 4 if s.mm > .1 else 14; D, j = tr.query(q, k=K)
+            for h in range(K): v = np.clip(1.15 - D[:, h] / .125, 0, 1) * w * .95; y, x = idx[j[:, h]].T; np.maximum.at(m, (y, x), v.astype(np.float32))
     return m, o
 
 

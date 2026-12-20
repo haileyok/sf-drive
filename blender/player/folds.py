@@ -28,7 +28,7 @@ def add(panels, J, G, seed=5):
         sl, bd = names.index("S" + s), [names.index(n) for n in ("B", "F" + s)]; a = np.zeros(len(x), bool); a[one[pan == sl]] = True; b = np.zeros(len(x), bool); b[one[np.isin(pan, bd)]] = True; q = x[a & b]; pit[s] = q[np.argmin(q[:, 2])]
     band = x[pan == names.index("W")][:, 2].max() - 12; print("armpits", {k: v.round(0) for k, v in pit.items()}, "band %.0f" % band)
     for (g, pn), p in panels.items():
-        if g not in ("jacket", "jeans", "tee") or not hasattr(p, "P"): continue
+        if g not in ("jacket", "jeans", "tee") or not hasattr(p, "P") or "flap" in pn or "pock" in pn: continue
         P, M = p.P.astype(np.float32), p.m2.astype(bool); h = np.zeros(P.shape[:2]); z = P[..., 2]
         if g == "jacket" and pn[0] == "S":
             s = pn[1]; h += joint(P, M, j["uarm" + s], j["farm" + s], j["hand" + s], seed, 3.6, 62, 15); u = norm(j["hand" + s] - j["farm" + s]); t = ((P - j["hand" + s]) * u).sum(-1); q = P - j["hand" + s] - t[..., None] * u; phi = np.arctan2(q[..., 1], q[..., 0]); w = T.fbm(P, M, 24, 2, seed + 3) * 8
