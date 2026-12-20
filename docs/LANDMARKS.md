@@ -50,6 +50,21 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
 
 `src/world/landmarkWear.ts` is the material plugin that reads both. A building without `wear` runs on the same program with two white pixels.
 
+## Open points for the map data
+
+For the next common build of buildings, ground and lamp map (heights in the city's metres, coordinates x, z):
+
+1. **St. Mary's Cathedral.** `replaces` in `landmarks.json` holds "147" alone; "942" (church, base 62.66, tile -4_2) is the podium of the same building and
+   has to be in it too, or a plain block stands in the model. The model brings its own podium, so the ground needs a surface to walk on at **66.66** inside
+   (-819.6, 747.2) (-859.1, 740.6) (-850.7, 690.1) (-869.5, 687.0) (-864.5, 657.3) (-881.6, 654.4) (-878.6, 636.9) (-861.6, 639.7) (-856.8, 611.2)
+   (-779.9, 624.0) (-784.6, 652.5) (-766.2, 655.6) (-769.1, 673.2) (-787.6, 670.1) (-792.5, 699.8) (-811.2, 696.7), and at 67.42 in the square of
+   70.6 m under the slab. The first two corners are the edge toward Geary Boulevard.
+2. **War Memorial Opera House.** The mapped stair (surface `stairs`) with the corners (-371.3, 38.3) (-371.6, 40.5) (-376.9, 39.6) (-376.5, 37.4), from 18.88 up
+   to 20.71, lies on top of the front steps of the model: leave it out, sidewalk instead. The steps are part of the model (top at 20.83).
+3. **Castro Theatre.** Light of the neon sign on the pavement, for the lamp map, after dark only: red #ff2e1c round (-1658.3, -1811.3) and pink #ff5a6a round
+   (-1657.9, -1817.1) under the marquee; 40 lux in the middle on the ground, half of it at 3 m, nothing beyond 9 m, and nothing behind the front
+   of the theatre. The lamps hang at 46.4 (marquee) and 51.3 to 62.1 (sign).
+
 ## Shared code
 
 - `lkit.py`: `Site`, `LM` (builder with tint), `Wall` (u, z, depth on a wall), `Cells` (window cells), `letters`, `publish` (AO, dirt, light, hull bake, GLBs, manifest, sheets), `look`.
