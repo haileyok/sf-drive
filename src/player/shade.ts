@@ -17,7 +17,7 @@ export type Part = "skin" | "eyes" | "tear" | "hair" | "cloth";
 export const PARTS: Part[] = ["skin", "eyes", "tear", "hair", "cloth"];
 
 /** What all people share in a frame, and what one person looks like. */
-export interface Looks { hair: readonly number[]; iris: readonly number[]; /** 0..1 */ blink: number; smile: number; wet: number }
+export interface Looks { hair: readonly number[]; iris: readonly number[]; /** 0..1 */ blink: number; smile: number; wet: number; /** the nearest street lamp in the world and its share of the light where she is */ lamp: ArrayLike<number> }
 
 /** each frame shows another of 16 thresholds, in an order in which any few frames in a row are spread well */
 const FRAME_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
@@ -173,7 +173,7 @@ export class FigurePlugin extends MaterialPluginBase {
   override getAttributes(a: string[]) { a.push("fig", "figT", "figUv"); if (this.part === "skin" || this.part === "hair" || this.part === "tear") a.push("figBlink"); if (this.part === "skin") a.push("figSmile"); }
   override getSamplers(s: string[]) { s.push(...MAPS[this.part]); }
   override getUniforms() {
-    const all = ["figShare", "figHair", "figCloth"], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
+    const all = ["figShare", "figHair", "figCloth", "figLamp"], glsl = all.map((n) => `uniform vec4 ${n};`).join(" ");
     return { ubo: all.map((name) => ({ name, size: 4, type: "vec4" })), vertex: glsl, fragment: glsl };
   }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
@@ -181,6 +181,7 @@ export class FigurePlugin extends MaterialPluginBase {
     u.updateFloat4("figShare", FRAME_ORDER[scene.getFrameId() % 16], L.blink, L.smile, L.wet);
     u.updateFloat4("figHair", L.hair[0], L.hair[1], L.hair[2], 0);
     u.updateFloat4("figCloth", CLOTH_SIDE, 0, 0, 0);
+    u.updateFloat4("figLamp", L.lamp[0], L.lamp[1], L.lamp[2], L.lamp[3]);
     for (const n of MAPS[this.part]) u.setTexture(n, this.maps[n]);
   }
   override getCustomCode(type: string): Record<string, string> {
@@ -200,12 +201,20 @@ export class FigurePlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = figAlb;",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: TURN[p] + (p === "eyes" ? EYE_COLOUR : ""),
       CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(figMetal, figRough);",
-      "!diffuseBase\\+=info\\.diffuse\\*shadow;": `if (figLight == 0) {${SUN[p][0]}\n} else diffuseBase += info.diffuse * shadow;`,
-      "!specularBase\\+=info\\.specular\\*shadow;": `if (figLight++ == 0) {${SUN[p][1]}\n} else specularBase += info.specular * shadow${p === "hair" ? " * sqrt(max(figAlb, 0.0)) * 0.9 * figAo" : ""};`,
-      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `#ifdef REFLECTION\n${SKY[p]}\n#endif`,
+      "!diffuseBase\\+=info\\.diffuse\\*shadow;": `if (figLight == 0) {${SUN[p][0]}\n} else diffuseBase += info.diffuse * shadow * ${p === "tear" ? "0.0" : "(figAo * figAo)"};`,
+      "!specularBase\\+=info\\.specular\\*shadow;": `if (figLight++ == 0) {${SUN[p][1]}\n} else specularBase += info.specular * shadow${p === "hair" ? " * sqrt(max(figAlb, 0.0)) * 0.9 * figAo" : " * figAo"};`,
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `#ifdef REFLECTION\n${SKY[p]}\n#endif` + (p === "tear" ? "" : NIGHT),
     };
   }
 }
+
+/** The baked light of the street lamps knows no direction (haze.ts adds it): the nearest lamp's share of it is made to come from that lamp, and folds, lids and hair hold it back. */
+const NIGHT = /* glsl */ `
+    if (cityLamp.x > 0.001) {
+      vec3 fl_l = normalize(figLamp.xyz - vPositionW); float fl_n = dot(normalW, fl_l), fl_face = mix(0.75, 1.0, clamp(normalW.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + normalW.y, 0.0, 1.0));
+      float fl_way = min(clamp((fl_n + 0.12) / 1.12, 0.0, 1.0) / max(fl_l.y, 0.4), 2.0) / max(fl_face, 0.1);
+      finalDiffuse += surfaceAlbedo * lampLight(vPositionW, normalW) * (mix(1.0, fl_way, figLamp.w * 0.85) * mix(0.3, 1.0, figAo) - 1.0);
+    }`;
 
 /** metres of cloth across the whole picture of the clothes (outfit.py) */
 export const CLOTH_SIDE = 4096 * 0.00046;

@@ -17,6 +17,7 @@ import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
 import { Horizon, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
+import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
@@ -211,6 +212,8 @@ async function start() {
   if (!picture) post.warm = 5;
   const traffic = new Traffic(scene, env, heights, signals, post.movers, shadows, lamps.container);
   const drive = new Drive(camera, heights, traffic, props);
+  const player = new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
+  if (!location.search.includes("noplayer")) part(rest, "player", streets.then(() => player.load()));
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
@@ -233,6 +236,10 @@ async function start() {
     env.fog = n("fog", env.fog);
     if (p.has("wet")) { env.weather = false; env.wetness = n("wet", 0); }
     env.paused = p.has("t") || p.has("pause");
+    // walk: with the player, seen from behind; her=x,z,degrees: she stands there
+    if (p.has("her")) { const [a, b, d] = p.get("her")!.split(",").map(Number); player.stand(a, b, ((d || 0) * Math.PI) / 180); }
+    else if (p.has("walk")) player.stand(x, z, camera.yaw);
+    player.toggle(p.has("walk"));
     if (p.has("drive")) drives(true);
     if (p.get("hud") === "0") for (const id of ["hud", "help", "credit", "speed"]) $(id).style.display = "none";
   };
@@ -299,15 +306,14 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses };
+  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player };
 
   addEventListener("keydown", (e) => {
-    if (e.code === "KeyG") camera.walking = !camera.walking;
     if (e.code === "KeyP") env.paused = !env.paused;
     if (e.code === "BracketRight") env.hours = (env.hours + 0.5) % 24;
     if (e.code === "BracketLeft") env.hours = (env.hours + 23.5) % 24;
   });
-  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk · F drive (Space handbrake, C camera) · [ ] time · P pause time";
+  $("help").textContent = "drag, arrow keys or click to look · WASD move · E/Q up, down · Shift fast · G walk, Shift runs, G fly · F drive (Space handbrake, C camera) · [ ] time · P pause time";
 
   let last = performance.now(), work = 0;
   const was = camera.position.clone();
@@ -319,8 +325,9 @@ async function start() {
     pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
-    if (!drive.on) camera.step(dt);
+    if (!drive.on && !player.on) camera.step(dt);
     drive.step(dt);
+    player.step(dt);
     const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
     sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
     was.copyFrom(p);

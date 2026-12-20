@@ -1,6 +1,7 @@
 import { VertexBuffer, Buffer } from "@babylonjs/core/Buffers/buffer";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Constants } from "@babylonjs/core/Engines/constants";
+import { Material } from "@babylonjs/core/Materials/material";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -10,20 +11,35 @@ import { Geometry } from "@babylonjs/core/Meshes/geometry";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { MoverPlugin, type Movers } from "../core/movers";
 import { texture } from "../core/net";
+import { casterLayers } from "../core/shadowCull";
 import { loadArray } from "../core/textures";
 import { Rig, type BoneInfo } from "./rig";
 import { FigurePlugin, type Looks, type Part } from "./shade";
 
-interface Piece { corners: number; triangles: number; p: number; n: number; t: number; uv: number; k: number; b: number; w: number; i: number; low: number[]; high: number[]; blink?: number; smile?: number }
-interface Head { bones: BoneInfo[]; meshes: Record<string, Piece>; height: number; hair: number[]; iris: number[] }
+interface Piece { corners: number; triangles: number; p: number; n: number; t: number; uv: number; k: number; b: number; w: number; i: number; low: number[]; high: number[]; blink?: number; smile?: number; coarse?: { triangles: number; i: number }[] }
+interface Head { bones: BoneInfo[]; meshes: Record<string, Piece>; shade: { corners: number; triangles: number; p: number; b: number; w: number; i: number }; height: number; hair: number[]; iris: number[] }
 
 const F = VertexBuffer.FLOAT, S = VertexBuffer.SHORT, US = VertexBuffer.UNSIGNED_SHORT, UB = VertexBuffer.UNSIGNED_BYTE;
 
+/** For what only throws a shadow: never drawn, so it needs no program. */
+class Bare extends Material {
+  override isReadyForSubMesh(): boolean { return true; }
+}
+/** metres from the camera up to which the full form is drawn, and the middle one */
+const NEAR = 3.1, MIDDLE = 10;
+
 /** A person: meshes, bones and materials from the files of blender/player/export.py. */
 export class Figure {
+  /** all of them, the finest first */
   readonly meshes: Mesh[] = [];
+  /** by fineness: 114,000, 40,000 and 10,000 triangles */
+  readonly forms: Mesh[][] = [[], [], []];
+  /** 5,000 for the maps of the sun */
+  private shade!: Mesh;
+  private form = -1;
   readonly rig: Rig;
   readonly looks: Looks;
   readonly height: number;
@@ -33,7 +49,7 @@ export class Figure {
 
   private constructor(private readonly scene: Scene, head: Head, data: ArrayBuffer, at: number, maps: Record<string, BaseTexture>, movers?: Movers) {
     this.rig = new Rig(scene, head.bones, movers);
-    this.looks = { hair: head.hair, iris: head.iris, blink: 0, smile: 0, wet: 0 };
+    this.looks = { hair: head.hair, iris: head.iris, blink: 0, smile: 0, wet: 0, lamp: [0, 9, 0, 0] };
     this.height = head.height;
     const of: Record<Part, Record<string, string>> = {
       skin: { figC: "skin_c", figN: "skin_n", figM: "skin_m" }, eyes: { figC: "eye", figH: "eye_h" }, tear: {}, hair: { figC: "hair" }, cloth: { figC: "cloth_c", figN: "cloth_n", figW: "weave" },
@@ -59,20 +75,51 @@ export class Figure {
         for (let i = 0; i < n; i++) id[i] = this.rig.mover(b[i * 4]);
         g.setVerticesBuffer(new VertexBuffer(e, id, "mover", false, false, 1), n);
       }
-      g.setIndices(n > 65535 ? new Uint32Array(data, at + m.i, m.triangles * 3) : new Uint16Array(data, at + m.i, m.triangles * 3), n);
+      const index = (i: number, count: number) => (n > 65535 ? new Uint32Array(data, at + i, count) : new Uint16Array(data, at + i, count));
+      const box = () => { const r = 0.35; return new BoundingInfo(new Vector3(-0.6 - r, -r, -0.6 - r), new Vector3(0.6 + r, head.height + r, 0.6 + r)); };
+      const ready = (mesh: Mesh, triangles: number) => {
+        mesh.subMeshes = [];
+        new SubMesh(0, 0, n, 0, triangles * 3, mesh, undefined, false);
+        mesh.setBoundingInfo(box());
+        mesh.doNotSyncBoundingInfo = false;
+        mesh.skeleton = this.rig.skeleton;
+        mesh.numBoneInfluencers = 4;
+        mesh.isPickable = false;
+        mesh.receiveShadows = true;
+        this.meshes.push(mesh);
+      };
+      g.setIndices(index(m.i, m.triangles * 3), n);
       g.applyToMesh(mesh);
-      mesh.subMeshes = [];
-      new SubMesh(0, 0, n, 0, m.triangles * 3, mesh, undefined, false);
-      const r = 0.6, box = new BoundingInfo(new Vector3(-1 - r, -r, -1 - r), new Vector3(1 + r, head.height + r, 1 + r));
-      mesh.setBoundingInfo(box);
-      mesh.doNotSyncBoundingInfo = false;
-      mesh.skeleton = this.rig.skeleton;
-      mesh.numBoneInfluencers = 4;
-      mesh.isPickable = false;
-      mesh.receiveShadows = true;
-      mesh.material = this.material(part, Object.fromEntries(Object.entries(of[part]).map(([k, v]) => [k, maps[v]])), !!movers);
-      this.meshes.push(mesh);
+      ready(mesh, m.triangles);
+      const material = (mesh.material = this.material(part, Object.fromEntries(Object.entries(of[part]).map(([k, v]) => [k, maps[v]])), !!movers));
+      this.forms[0].push(mesh);
+      // the coarser forms: the same corners, other triangles
+      m.coarse?.forEach((c, l) => {
+        if (!c.triangles) return;
+        const o = new Mesh(`figure.${part}.${l + 1}`, scene), h = new Geometry(`figure.${part}.${l + 1}`, scene);
+        for (const b of Object.values(g.getVertexBuffers()!)) h.setVerticesBuffer(b, n);
+        h.setIndices(index(c.i, c.triangles * 3), n);
+        h.applyToMesh(o);
+        ready(o, c.triangles);
+        o.material = material;
+        this.forms[l + 1].push(o);
+      });
+      if (part !== "cloth") continue;
+      const d = head.shade, o = (this.shade = new Mesh("figure.shade", scene)), h = new Geometry("figure.shade", scene);
+      const give = (kind: string, from: number, type: number, size: number, bytes: number, normalized: boolean) => h.setVerticesBuffer(new VertexBuffer(e, new Buffer(e, new Uint8Array(data, at + from, d.corners * bytes), false, bytes, false, false, true), kind, { updatable: false, stride: bytes, offset: 0, size, type, normalized, useBytes: true, takeBufferOwnership: true }), d.corners);
+      give(VertexBuffer.PositionKind, d.p, F, 3, 12, false);
+      give(VertexBuffer.MatricesIndicesKind, d.b, UB, 4, 4, false);
+      give(VertexBuffer.MatricesWeightsKind, d.w, UB, 4, 4, true);
+      h.setIndices(new Uint16Array(data, at + d.i, d.triangles * 3), d.corners);
+      h.applyToMesh(o);
+      o.subMeshes = [];
+      new SubMesh(0, 0, d.corners, 0, d.triangles * 3, o, undefined, false);
+      o.setBoundingInfo(box()); o.doNotSyncBoundingInfo = false; o.skeleton = this.rig.skeleton; o.numBoneInfluencers = 4; o.isPickable = false;
+      o.material = new Bare("figure.shade", scene); o.material.backFaceCulling = false;
+      o.layerMask = 0;
+      this.meshes.push(o);
     }
+    this.level(0);
     this.put(0, 0, 0, 0);
   }
 
@@ -125,9 +172,34 @@ export class Figure {
     for (const m of this.meshes) m.freezeWorldMatrix(this.place);
   }
 
+  /** anywhere, tilted too: a row-order matrix without scaling */
+  hang(m: Float32Array): void {
+    this.world.set(m);
+    Matrix.FromArrayToRef(m, 0, this.place);
+    for (const e of this.meshes) e.freezeWorldMatrix(this.place);
+  }
+
+  /** throws shadows: near by with the middle form in the sharpest map, else with a coarse one */
+  casts(shadows: CascadedShadowGenerator): void {
+    for (const m of [this.shade, ...this.forms[1]]) shadows.addShadowCaster(m, false);
+    this.form = -1; this.level(0);
+  }
+
+  /** draws her as fine as she looks from `d` metres away */
+  level(d: number): void {
+    const now = this.form, l = d < NEAR + (now === 0 ? 0.15 : 0) ? 0 : d < MIDDLE + (now === 1 ? 0.6 : 0) ? 1 : 2;
+    if (l === now) return;
+    this.form = l;
+    this.forms.forEach((f, i) => { for (const m of f) m.layerMask = i === l ? 0x0fffffff : 0; });
+    casterLayers.set(this.shade, [l === 2, true, true, true]);
+    for (const m of this.forms[1]) casterLayers.set(m, [l < 2, false, false, false]);
+  }
+
+  set shown(on: boolean) { for (const m of this.meshes) if (m.isEnabled(false) !== on) m.setEnabled(on); }
+
   /** after the pose has been set */
-  finish(): void {
+  finish(upright = true): void {
     this.rig.skin();
-    this.rig.tell(this.world);
+    this.rig.tell(this.world, upright);
   }
 }

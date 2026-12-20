@@ -13,11 +13,26 @@ import texel as T
 Image.MAX_IMAGE_PIXELS = None
 
 
+def swing(C, names, J):
+    """weights of the clothes: the hem hangs on bones of its own, the cuffs go halfway with the hand"""
+    v, kind = C["v"], C["kind"]; W = np.hstack([C["W"], np.zeros((len(v), len(names) - C["W"].shape[1]))]); I = names.index; W /= W.sum(1, keepdims=True); trunk = [I(b) for b in ("hips", "spine1", "spine2", "chest", "thighL", "thighR")]
+    st = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+    much = np.where((kind == 0) | (kind == 4), .85 * st(1.20, .95, v[:, 2]), np.where((kind == 2) & (v[:, 2] > .7), .4 * st(1.10, .86, v[:, 2]), 0)) * W[:, trunk].sum(1) ** 2
+    front = st(.03, -.06, v[:, 1]); left = st(-.03, .03, v[:, 0]); share = np.stack([front * left, front * (1 - left), 1 - front], 1); W *= (1 - much)[:, None]; W[:, [I("hemL"), I("hemR"), I("hemB")]] += much[:, None] * share
+    for s in "LR":
+        arm = J[I("hand" + s)] - J[I("farm" + s)]; l = np.linalg.norm(arm); d = (v - J[I("hand" + s)]) @ (arm / l); m = (np.isin(kind, (0, 4))) & (W[:, [I("farm" + s), I("ftw" + s), I("hand" + s)]].sum(1) > .6); g = .62 * st(-.055, .0, d) * m; W *= (1 - g)[:, None]; W[:, I("hand" + s)] += g
+        print("cuff", s, "%d corners go with the hand" % (g > .1).sum(), "end at %.3f" % d[m].max())
+    return W
+
+
 def main(name, to):
     os.makedirs(to, exist_ok=True); P = PEOPLE[name]; k = P["stature"]; place = lambda v: np.stack([-v[:, 0], v[:, 2] + SOLE, -v[:, 1]], 1) * k; turn = lambda n: np.stack([-n[:, 0], n[:, 2], -n[:, 1]], 1); sk = Skin(name); names = list(sk.n); rig = sk.rig
     H, HA, C, B = (np.load(f"{WORK}/{f}.npz") for f in (f"{name}_head", f"{name}_hair", f"{name}_cloth", "body")); J, par = [*rig.joint], [*rig.parent]; hd = names.index("head")
     for i, q in enumerate((0, 4, 8, 12)): names.append("tail%d" % (i + 1)); J.append(HA["mid"][q]); par.append(hd if i == 0 else len(names) - 2)
     for s in "LR": names.append("eye" + s); J.append(H["ec" + s]); par.append(hd)
+    # what swings at the bottom of the jacket and the shirt: front left, front right, back
+    sp = names.index("spine2")
+    for b, at in (("hemL", (.105, -.085, 1.20)), ("hemR", (-.105, -.085, 1.20)), ("hemB", (0, .085, 1.20))): names.append(b); J.append(np.array(at)); par.append(sp)
     nb = len(names); J = np.array(J); meshes, blob = {}, []
 
     def put(a):
@@ -60,6 +75,7 @@ def main(name, to):
     he = np.c_[h["occ"], h["root"], np.clip(h["tint"] / 5 + .5, .13, 1), h["fade"]]; Wb = np.zeros((len(b["v"]), nb)); Wb[:, hd] = 1; be = np.c_[np.full(len(b["v"]), .9), b["root"], np.full(len(b["v"]), .05), np.ones(len(b["v"]))]
     lv, ln, lu, y, lf = HA["l_v"].astype(float), HA["l_n"].astype(float), HA["l_uv"], HA["l_y"], HA["l_f"]; lt = norm(np.cross(ln, [1., 0, 0])); Wl = np.zeros((len(lv), nb)); Wl[:, hd] = 1; le = np.c_[np.full(len(lv), .7), y, np.zeros(len(lv)), np.ones(len(lv))]      # number 3 at 0: lash, at .05: brow
     z = [np.zeros((len(a), 3)) for a in (h["v"], b["v"])]; n1, n2 = len(h["v"]), len(h["v"]) + len(b["v"]); mesh("hair", np.vstack([h["v"], b["v"], lv]), np.vstack([h["n"], b["n"], ln]), np.vstack([h["t"], b["t"], lt]), np.vstack([h["uv"], b["uv"], lu]), np.vstack([he, be, le]), np.vstack([W, Wb, Wl]), np.vstack([h["f"], b["f"] + n1, lf + n2]), blink=np.vstack(z + [HA["l_blink"]]))
+    C = {q: C[q] for q in C.files}; C["W"] = swing(C, names, J)
     mesh("cloth", C["v"], C["n"], C["t"], C["uv"], np.c_[C["kind"] / 8, C["inside"], np.zeros(len(C["v"])), np.ones(len(C["v"]))], C["W"], C["f"])
     for m in meshes.values(): pass
     head = json.dumps(dict(bones=[dict(name=n, parent=int(p), at=place(j[None])[0].round(5).tolist()) for n, p, j in zip(names, par, J)], meshes=meshes, height=round(float((1.6413 + SOLE) * k), 3), hair=P["hair"]["color"], iris=P["iris"]), separators=(",", ":")).encode(); head += b" " * (-len(head) % 4); open(f"{to}/{name}.bin", "wb").write(np.uint32(len(head)).tobytes() + head + b"".join(blob)); print("%.1f MB, %d bones, %d triangles" % (sum(map(len, blob)) / 1e6, nb, sum(m["triangles"] for m in meshes.values())))
