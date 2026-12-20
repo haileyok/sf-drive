@@ -177,8 +177,8 @@ def paving(o, p, ramps):
 # ---- road ----------------------------------------------------------------------------------------------------------
 
 def slope(H, p, e=1.0):
-    ex, ez = np.array([e, 0.0]), np.array([0.0, e])
-    return np.column_stack([(bil(H, p + ex) - bil(H, p - ex)) / (2 * e), (bil(H, p + ez) - bil(H, p - ez)) / (2 * e)])
+    ex, ez, s = np.array([e, 0.0]), np.array([0.0, e]), side(H, p)
+    return np.column_stack([(bil(H, p + ex, s) - bil(H, p - ex, s)) / (2 * e), (bil(H, p + ez, s) - bil(H, p - ez, s)) / (2 * e)])
 
 
 def road(p, d, g, B, crown_):
@@ -265,11 +265,52 @@ class Kerbs:
         return d, g
 
 
-def bil(H, p):
+class Two(np.ndarray):
+    """A height field in which two streets may run side by side on different levels, closer than its grid can tell. two: `own`, which level a cell's
+    value is on (1 the upper, 2 the lower one, 0 no matter), and `alt`, the other level's height there (ground_surface.level_rim)."""
+
+
+def two(H, own=None, alt=None):
+    H = H.view(Two)
+    H.two = (np.load(WORK / "ground_two_own.npy", mmap_mode="r"), np.load(WORK / "ground_two_alt.npy", mmap_mode="r")) if own is None else (own, alt)
+    return H
+
+
+def corners(p):
     fx, fz = np.clip(p[..., 0] - X0, 0, NX - 1.001), np.clip(p[..., 1] - Z0, 0, NZ - 1.001)
     i, k = fx.astype(int), fz.astype(int)
-    u, v = fx - i, fz - k
-    return (H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v
+    return i, k, fx - i, fz - k
+
+
+def side(H, p):
+    """Which level each point is on where there are two, 0 elsewhere. The cells that are really paved (own < 3) say it."""
+    if getattr(H, "two", None) is None:
+        return None
+    own = H.two[0]
+    i, k, u, v = corners(p)
+    W = np.zeros((2,) + u.shape)
+    for a, b, w in ((0, 0, (1 - u) * (1 - v)), (0, 1, u * (1 - v)), (1, 0, (1 - u) * v), (1, 1, u * v)):
+        o = own[k + a, i + b]
+        for s in (1, 2):
+            W[s - 1] += w * ((o == s) + 0.02 * (o == s + 2))
+    return np.where(W.sum(0) == 0, 0, np.where(W[0] >= W[1], 1, 2))
+
+
+def bil(H, p, s=None):
+    i, k, u, v = corners(p)
+    if getattr(H, "two", None) is None:
+        return (H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v
+    own, alt = H.two
+    s = side(H, p) if s is None else s
+    out = 0.0
+    for a, b, w in ((0, 0, (1 - u) * (1 - v)), (0, 1, u * (1 - v)), (1, 0, (1 - u) * v), (1, 1, u * v)):
+        y, o = np.asarray(H[k + a, i + b], float), own[k + a, i + b]
+        m = (o > 0) & (s > 0) & ((o - 1) % 2 != s - 1)
+        if m.any():
+            other = alt[k + a, i + b]
+            y = np.where(m & np.isfinite(other), other, y)
+        out = out + w * y
+    return out
 
 
 # ---- rounding a kerb line in plan ----------------------------------------------------------------------------------

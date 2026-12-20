@@ -56,6 +56,7 @@ def _init(far=False):
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
     _g["sides"], _g["blocks"] = S["sides"], S["blocks"]
     _g["kerbs"] = {k: gp.Kerbs(v) for k, v in S["kerbs"].items()}
+    _g["H"] |= {k: gp.two(_g["H"][k]) for k in ("street", "road")}
     _g["crown"] = np.load(WORK / "ground_crown.npy", mmap_mode="r")
     _g["ramps"] = gp.load_ramps()
     P, kind = pickle.load(open(WORK / "ground_trails.pkl", "rb"))

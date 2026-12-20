@@ -549,7 +549,7 @@ def green_test():
             return "ivy"
         c = a[k[ok], i[ok]].astype(float)
         leaf = float((((2 * c[:, 1] - c[:, 0] - c[:, 2]) > 6) | (c.mean(1) < 60)).mean())
-        return "ivy" if leaf > 0.35 else ("weeds", "meadow", "meadow")[int(p.area) % 3]
+        return "ivy" if leaf > 0.35 else "weeds" if p.area < 25 and int(p.area) % 2 else "meadow"      # weeds are half bare soil
     return f, planted
 
 
@@ -591,7 +591,7 @@ def build():
                 under_path.append(g)
     road = dom.difference(shapely.unary_union([solid, water] + islands))
     # where the terrain steps up inside the kerb lines there is planted ground
-    banks, _g["banks"] = ground_banks.strips(road, solid, water)
+    banks, _g["banks"], islands = ground_banks.strips(road, solid, water, islands)
     blocks = []
     for kind, ps in (("block", parts(solid)), ("island", islands), ("bank", banks)):
         for p in ps:

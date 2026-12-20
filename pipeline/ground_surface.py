@@ -554,6 +554,7 @@ def class0():
     """Coarse classes for the smoothing: 1 road, 2 sidewalk, 3 island, 5 keep detail, 6 water, 0 the rest."""
     import shapely
 
+    import ground_banks
     import ground_levels as gl
     from ground_curbs import buildings, parcels
 
@@ -590,6 +591,8 @@ def class0():
     small[0] = False
     crumb = small[lab]
     cls[crumb & (maximum_filter(np.where(crumb, 0, cls), 3 + 2 * 3) == 5)] = 5
+    # the kerb round a bank between two streets is no sidewalk: the paving above would take its height from the street below
+    cls[ground_banks.load()] = 0
     # outside the curb data's domain: whatever is not a parcel is street
     x0, z0, x1, z1 = shapely.unary_union([shapely.box(*f.bounds) for f in faces]).bounds
     out = np.ones((NZ, NX), bool)
@@ -641,28 +644,56 @@ def finish(H):
     walls()
 
 
-def level_rim(H, cls):
-    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
-    beside a bank it would go up and down with it."""
-    hard = (cls >= 1) & (cls <= 3)
+def on_plane(H, hard, k, i):
+    """The heights of the cells k, i on the plane of the nearest paving."""
     d, near = distance_transform_edt(~hard, return_indices=True)
-    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
-    ok = (k >= 3) & (i >= 3) & (k < NZ - 3) & (i < NX - 3)
-    k, i = k[ok], i[ok]
     h0 = H[near[0][k, i], near[1][k, i]].astype(float)
     S, R = np.zeros((len(k), 3, 3)), np.zeros((len(k), 3))
     for a in range(-3, 4):
         for b in range(-3, 4):
-            y = H[k + a, i + b] - h0
-            w = np.exp(-(a * a + b * b) / 4.5) * hard[k + a, i + b] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
+            q = np.clip(k + a, 0, NZ - 1), np.clip(i + b, 0, NX - 1)
+            y = H[q] - h0
+            w = np.exp(-(a * a + b * b) / 4.5) * hard[q] / (1 + (y / 0.3) ** 2) ** 2          # paving on another level counts for nothing
             v = np.array([1.0, a, b])
             S += w[:, None, None] * np.outer(v, v)
             R += (w * y)[:, None] * v
+    S[:, 0, 0] += 1e-6
     S[:, 1, 1] += 0.1 * S[:, 0, 0]
     S[:, 2, 2] += 0.1 * S[:, 0, 0]
+    return h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
+
+
+def level_rim(H, cls, side):
+    """`H` with the first cell beside the paving on the plane of the paving next to it: the edge of a sidewalk is read half from that cell, and
+    beside a bank it would go up and down with it. The planted ground between two streets is no paving either: its cells hold a mean of both levels.
+    Returns a field that knows both levels where the bank is narrower than the grid can show (ground_profile.Two)."""
+    import ground_banks
+    import ground_profile
+
+    bank = ground_banks.load()
+    hard = (cls >= 1) & (cls <= 3) & ~bank
+    d, near = distance_transform_edt(~hard, return_indices=True)
+    k, i = np.nonzero((d > 0) & (d <= 1.45) & (cls != 6))
     out = H.copy()
-    out[k, i] = h0 + np.clip(np.linalg.solve(S, R[..., None])[:, 0, 0], -0.5, 0.5)
-    return out
+    out[k, i] = on_plane(H, hard, k, i)
+    # whose level that is; paving that `sides` leaves open goes with the street it is level with
+    own = np.where(hard, side, 0).astype(np.uint8)
+    du, iu = distance_transform_edt(own != 1, return_indices=True)
+    dl, il = distance_transform_edt(own != 2, return_indices=True)
+    k, i = np.nonzero(hard & (own == 0) & (du <= 4) & (dl <= 4))
+    up, low = H[iu[0][k, i], iu[1][k, i]], H[il[0][k, i], il[1][k, i]]
+    own[k, i] = np.where(up - low < 0.5, 0, np.where(np.abs(H[k, i] - up) < np.abs(H[k, i] - low), 1, 2))
+    rim = ~hard & (d > 0) & (d <= 3.0)
+    own[rim] = np.where(own[near[0][rim], near[1][rim]] > 0, own[near[0][rim], near[1][rim]] + 2, 0)
+    alt = np.full(H.shape, np.nan, np.float32)
+    for s in (1, 2):
+        mine = hard & (own == s)
+        k, i = np.nonzero((own > 0) & (own != s) & (own != s + 2) & (distance_transform_edt(~mine) <= 3.0))
+        alt[k, i] = on_plane(H, mine, k, i)
+    put(WORK / "ground_two_own.npy", own)
+    put(WORK / "ground_two_alt.npy", alt)
+    print(f"two levels closer than the grid shows: {np.isfinite(alt).sum()} m2")
+    return ground_profile.two(out, own, alt)
 
 
 def walls():
@@ -673,11 +704,12 @@ def walls():
     import ground_yards
 
     land, upper = np.load(WORK / "ground_h_land.npy"), np.load(WORK / "ground_h_upper.npy")
-    street = level_rim(land, np.load(WORK / "ground_class0.npy"))
+    side = np.load(WORK / "ground_sides.npy")
+    street = level_rim(land, np.load(WORK / "ground_class0.npy"), side)
     put(WORK / "ground_h_street.npy", street)
     Y = ground_yards.levels(street)
     beds = ground_yards.walls(Y, street)
-    banks = ground_banks.shelf(street, np.load(WORK / "ground_sides.npy"))
+    banks = ground_banks.shelf(np.asarray(street), side)
     lot, behind, runs = ground_walls.build(land, upper, [f["poly"] for f in Y["faces"]], beds, street, banks)
     runs += beds + ground_plazas.rims(lambda p: ground_walls.bil(lot, p) + CURB_H)
     put(WORK / "ground_walls.pkl", runs)

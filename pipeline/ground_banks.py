@@ -4,7 +4,7 @@ in the hills, the bank behind a sidewalk.
 The kerb survey only knows streets and blocks, so all of that would be asphalt or slabs, bent by the fit of the street into a ramp. The terrain
 says better: where it climbs by more than STEEP no street was ever built.
 
-  strips(road, solid, water)   called by ground_classes.py: (areas in the road: they become islands of planted ground, areas in the blocks)
+  strips(road, solid, water, islands)   called by ground_classes.py: (areas in the road: they become islands of planted ground, areas in the blocks, other islands)
   sides(cls)                   called by ground_surface.py: which cells lie above and which below a bank, so that each street is fitted by itself
   shelf(street, side)          the planted ground's own height where the step is too steep for soil: level behind a retaining wall
 """
@@ -76,7 +76,7 @@ def places(m, h, least):
             yield sl, w
 
 
-def clear():
+def clear(kinds=DRIVEN | SLOW):
     """What the lines on the map keep free of banks: the lanes, as long as they climb like a street themselves."""
     from ground_osm import load
 
@@ -84,7 +84,7 @@ def clear():
     out = []
     for g, t in load()[0]:
         kind = t.get("highway")
-        if kind not in DRIVEN | SLOW or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or g.length < 4:
+        if kind not in kinds or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" or g.length < 4:
             continue
         p = shapely.get_coordinates(shapely.line_interpolate_point(g, np.arange(0, g.length + 0.5, 1.0)))
         k, i = np.clip(np.rint(p[:, 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(p[:, 0] - X0).astype(int), 0, NX - 1)
@@ -101,8 +101,9 @@ def pieces(g, kind="Polygon"):
     return [q for q in shapely.get_parts(shapely.get_parts(g)) if q.geom_type == kind and not q.is_empty]   # twice: a collection may hold several
 
 
-def strips(road, solid, water):
-    """road, solid, water: the kerb survey's areas. Returns two lists of polygons: in the road, and in the blocks outside of the lots."""
+def strips(road, solid, water, islands):
+    """road, solid, water, islands: the kerb survey's areas. Returns three lists of polygons: banks in the road, those in the blocks outside of the
+    lots, and the islands that are left."""
     import ground_decks
     import ground_levels as gl
     from ground_curbs import buildings, parcels
@@ -145,6 +146,22 @@ def strips(road, solid, water):
     street = shapely.union_all([street] + [g.buffer(0.02, join_style="mitre") for g in take]).intersection(road)
     street = street.buffer(-0.6).buffer(0.6).buffer(0.4).buffer(-0.4)
     street = fair(street, 3.0, shapely.boundary(road)).buffer(-0.5).buffer(0.5).intersection(road)
+    # an island that leans on a bank is a part of it: the step runs to the kerb of the lower street, and there its wall stands
+    near = street.buffer(0.4)
+    shapely.prepare(near)
+    lean = [near.intersects(g) and g.area < 900 and width(g) < 7 and g.boundary.intersection(near).length > 0.25 * g.length for g in islands]
+    print(f"banks: {sum(lean)} islands lean on one")
+    street = shapely.union_all([street] + [g for g, l in zip(islands, lean) if l])
+    islands = [g for g, l in zip(islands, lean) if not l]
+    street = street.union(street.buffer(0.45, join_style="mitre").buffer(-0.45, join_style="mitre").difference(lanes)).difference(shapely.union_all([solid, water] + islands))
+    # a piece of road that they cut off from all others
+    free = road.difference(street)
+    drive = clear(DRIVEN)
+    kept = [g for g in pieces(free.buffer(-1.3)) if g.area > 400 or g.distance(street) > 1.4 or g.intersection(drive).area > 0.25 * g.area]
+    cut = [g for g in pieces(free.difference(shapely.union_all([g.buffer(1.4) for g in kept] + [drive]))) if g.area < 500 and g.distance(street) < 0.05]
+    print(f"banks: {sum(g.area > 3 for g in cut)} cut off pieces of road, {sum(g.area for g in cut):.0f} m2")
+    street = shapely.union_all([street] + [g.buffer(0.05, join_style="mitre") for g in cut]).buffer(0.3).buffer(-0.6).buffer(0.3)
+    street = street.difference(shapely.union_all([solid, water] + islands))
     street = [g for g in pieces(street) if g.area > 14]
     # behind the sidewalk
     d = distance_transform_edt(~r)
@@ -165,7 +182,7 @@ def strips(road, solid, water):
     back = fair(back, 1.5, most=0.8).difference(road.buffer(WALK))
     back = [g for g in pieces(back) if g.area > 8]
     print(f"banks: {len(street)} in streets, {sum(g.area for g in street):.0f} m2; {len(back)} behind sidewalks, {sum(g.area for g in back):.0f} m2")
-    return street, back
+    return street, back, islands
 
 
 def outline_at(m, k0, i0):

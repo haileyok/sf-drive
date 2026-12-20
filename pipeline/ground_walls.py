@@ -26,6 +26,7 @@ from shapely.geometry import box
 import ground_levels as gl
 from common import CORE, WORK
 from ground_curbs import buildings, parcels
+from ground_profile import bil
 from heightfield import NX, NZ, X0, Z0
 
 CURB_H = 0.15
@@ -40,13 +41,6 @@ POURED, BOARDS, STUCCO, BRICK, STONE = range(5)
 LOOKS = dict(yard=(0.34, 0.10, 0.32, 0.14, 0.10), lot=(0.50, 0.18, 0.16, 0.08, 0.08), wild=(0.25, 0.30, 0.0, 0.0, 0.45))       # shares of each
 LOTS = {"lot", "path", "pitch", "parking", "grass", "dirt", "rock", "meadow", "ivy", "weeds"}
 WILD = {"grass", "dirt", "rock", "meadow", "ivy", "weeds"}
-
-
-def bil(H, p):
-    fx, fz = np.clip(p[..., 0] - X0, 0, NX - 1.001), np.clip(p[..., 1] - Z0, 0, NZ - 1.001)
-    i, k = fx.astype(int), fz.astype(int)
-    u, v = fx - i, fz - k
-    return (H[k, i] * (1 - u) + H[k, i + 1] * u) * (1 - v) + (H[k + 1, i] * (1 - u) + H[k + 1, i + 1] * u) * v
 
 
 def median_nan(f):
@@ -225,6 +219,10 @@ def build(street, upper, yards=(), others=(), level=None, banks=None):
             held_ = np.isfinite(f)
             back, slope, room = np.where(held_, f, back), np.where(held_, 0.0, slope), np.where(held_, np.maximum(room, 1.0), room)
             low, high = np.where(held_, f - 0.02, low), np.where(held_, f + 0.02, high)
+            # a street up there, close behind the wall: it needs a parapet
+            q = p[:, None] + n[:, None] * np.arange(1.0, 5.6, 0.5)[None, :, None]
+            up_ = cls[np.clip(np.rint(q[..., 1] - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(q[..., 0] - X0).astype(int), 0, NX - 1)] == 1
+            guard = held_ & (up_ & (np.abs(bil(street if level is None else level, q) + CURB_H - np.where(held_, f, 0)[:, None]) < 0.45)).any(1)
         open_ = (room >= 0.75) & ~shapely.contains_xy(away, *p.T) & (np.abs(back - base) < 9)
         if front is not None:
             open_[front.query(shapely.points(p + n * 0.15), predicate="intersects")[0]] = False
@@ -249,7 +247,7 @@ def build(street, upper, yards=(), others=(), level=None, banks=None):
                         continue
                     sl = slice(a + u, a + v)
                     runs.append(dict(p=p[sl], n=n[sl], corner=corner[sl], foot=foot[sl], back=base[sl] + dy[u:v], up=sign > 0, wild=wild,
-                                     low=low[sl], high=high[sl]))
+                                     low=low[sl], high=high[sl], guard=guard[sl] if banks is not None else np.zeros(v - u, bool)))
     # a stub in the grass holds nothing back
     P, own = np.concatenate([r["p"] for r in runs] + [r["fp"] for r in others]), np.repeat(np.arange(len(runs) + len(others)), [len(r["p"]) for r in runs] + [len(r["fp"]) for r in others])
     tree, few = cKDTree(P), []
@@ -314,7 +312,7 @@ def piece(r, k, s, v, sizes, made):
     m /= np.maximum((m * n).sum(1), 0.5)[:, None]             # mitre
     cap, over, thick, above, rail = sizes
     if r["up"]:
-        top = v + above
+        top = v + (rail if "guard" in r and r["guard"][k].mean() > 0.5 and (v - foot).max() > 1.0 else above)
         top = top + max(0.12 - float((top - foot).min()), 0.0)      # where the sidewalk climbs up to it, it still stands out
     else:
         deep = (foot - v).max()
