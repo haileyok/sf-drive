@@ -4,7 +4,7 @@ scans (trees_scan.py).
   blender -b -P blender/props/trees.py -- --kinds tree_pittosporum [--looks 0,2] [--sheets] [--no-impostor] [--keep-leaves] [--shots 5]
 
 In parts, so that growing (minutes, no graphics card) doesn't hold up others: --phase sheet (leaf atlas and bark), --phase grow [--looks 0,1,2,3]
-(skeletons and leaves, into `grown`), --phase bark (only the bark again, no graphics card), --phase render (impostors, files, sheet); --phase files instead when only LOD1 has changed.
+(skeletons and leaves, into `grown`), --phase far (the pictures for the distance, seconds on the graphics card), --phase bark (only the bark again, no graphics card), --phase render (impostors, files, sheet); --phase files instead when only LOD1 has changed.
 
 Writes <kind>.v<n>.glb (LOD0 of one look), <kind>.far.glb (LOD1 of all looks), tex/<slot>_{c,n,orm}.webp and <kind>.json (its part of the manifest)
 to WORK/props/trees/stage; trees_publish.py brings them into the game. With --looks only those looks are grown, into the folder `try`.
@@ -23,6 +23,7 @@ import trees_grow as G
 import trees_kit as K
 import trees_leaves as L
 import trees_palms as P
+import trees_reach as R
 import trees_scan as S
 import trees_tone as TN
 from trees_looks_species import SPECIES
@@ -33,6 +34,8 @@ def shared(kind, sp):
     src = P if "palm" in sp else S
     sheet = src.sheet(f"leaves_{kind}", sp["sheet"])
     bark = src.bark(f"bark_{kind}", sp["bark"])
+    if sp.get("calm"):
+        K.calm(sheet["files"]["c"], sp["sheet"]["cells"], sp["calm"])
     box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
     sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, bark, sp["bark"]["wide"], sp["bark"]["high"], sp.get("run"))
     M = {f"leaves_{kind}": dict(files=sheet["files"], cutoff=sheet["cutoff"], twoSided=True, trans=sp.get("trans", dict(k=.42, tint=(1.0, 1.0, .5)))),
@@ -153,6 +156,8 @@ def build(kind):
         if phase == "bark":                                          # another bark, the leaves stay: no graphics card
             box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
             M[f"bark_{kind}"] = dict(files=S.bark(f"bark_{kind}", sp["bark"]))
+            if sp.get("calm"):
+                K.calm(sheet["files"]["c"], sp["sheet"]["cells"], sp["calm"])
             sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, M[f"bark_{kind}"]["files"], sp["bark"]["wide"], sp["bark"]["high"], sp.get("run"))
             (store / "shared.pkl").write_bytes(pickle.dumps((sheet, M)))
             return kit.log(f"{kind}: bark done")
@@ -164,10 +169,19 @@ def build(kind):
     looks = []
     for n in ids:
         lk = {**base, **sp["looks"][n]}
-        if phase in ("render", "files"):
+        if phase in ("render", "files", "far"):
             lk, l0, l1 = pickle.loads((store / f"v{n}.pkl").read_bytes())
+            if phase == "far":
+                looks.append((n, lk, l0, l1))
+                continue
             if "grown" in sheet and "palm" not in sp:
                 l1[slot["leaves"]], k = K.unband(l1[slot["leaves"]], sheet["grown"], .45)
+            if "palm" not in sp:
+                l1[slot["leaves"]], k = K.rooted(l1[slot["leaves"]])
+                kit.log(f"{kind}.v{n}: {k} limbs of LOD1 rooted, {K.tri_count(l1)} tris")
+            for m, sag in ((slot["bark"], .003), (slot["bits"], .002)):      # the soil's thin skin over the foot follows a little sooner than the wood
+                if m in l0 and "palm" not in sp:
+                    l0[m] = K.rounder(l0[m], sag=sag)
             looks.append((n, lk, l0, l1))
             continue
         l0, l1, sk, info = (P if "palm" in sp else G).tree(lk, lk["seed"], sheet, tile, lk.get("budget", 58000))
@@ -177,13 +191,29 @@ def build(kind):
         kit.log(f"{kind}.v{n} ({lk.get('about', '')}): {K.tri_count(l0)} / {K.tri_count(l1)} tris, {b['size'][1]:.1f} m high, {b['size'][0]:.1f} x {b['size'][2]:.1f} m", info)
         if phase:
             (store / f"v{n}.pkl").write_bytes(pickle.dumps((lk, l0, l1)))
+    if phase in ("render", "files") and "grown" in sheet and "palm" not in sp:
+        lv = slot["leaves"]
+        for (n, _, _, l1), (m, k) in zip(looks, R.all_looks([(l1[lv], l0[slot["bark"]], l0[lv], sheet["grown"]) for _, _, l0, l1 in looks])):
+            l1[lv] = m
+            kit.log(f"{kind}.v{n}: {k} thin limbs added to LOD1, {K.tri_count(l1)} tris")
     if phase == "grow":
         return
+    if phase == "far":                                               # seconds on the graphics card, several kinds in one job; --phase files does the rest
+        mats = cycles_mats(M)
+        far1, m = FT.impostors(kind, [(to_object(f"{kind}.v{n}.l0", l0, mats), l0, f"leaves_{kind}") for n, _, l0, _ in looks], mats)
+        (store / "far.json").write_text(json.dumps([{f"{kind}.v{n}": f for (n, *_), f in zip(looks, far1)}, m]))
+        return kit.log(f"{kind}: far pictures done")
     out = T.TMP / ("try" if some else "stage")
     old = json.loads((out / f"{kind}.json").read_text()) if phase == "files" else None       # LOD0 is as it was: pictures and textures stay
     mats = cycles_mats(M) if not old else {}
     obs = [to_object(f"{kind}.v{n}.l0", l0, mats) for n, _, l0, _ in looks] if not old else []
     far1 = [old["kinds"][f"{kind}.v{n}"]["far"] for n, *_ in looks] if old else None
+    if old and (store / "far.json").exists():                         # rendered on their own since
+        f, m = json.loads((store / "far.json").read_text())
+        far1, M[f"impostor_{kind}"] = [f[f"{kind}.v{n}"] for n, *_ in looks], m
+        old["materials"][f"impostor_{kind}"] |= {k: m[k] for k in ("cutoff", "cell")}
+        if (store / "far.json").stat().st_mtime < max((store / f"v{n}.pkl").stat().st_mtime for n, *_ in looks):
+            kit.log(f"{kind}: the far pictures are OLDER than the trees")
     if not kit.flag("no-impostor") and not old:
         far1, M[f"impostor_{kind}"] = FT.impostors(kind, [(o, l0, f"leaves_{kind}") for o, (_, _, l0, _) in zip(obs, looks)], mats)
     out.mkdir(exist_ok=True)
@@ -195,7 +225,7 @@ def build(kind):
         size = K.write_glb(out / near, [(f"{key}.l0", l0)], {s: {"pbrMetallicRoughness": {}} for s in l0}, {})
         lods = [dict(node=f"{key}.l0", tris=K.tri_count(l0), slots=sorted(l0), to=45), dict(node=f"{key}.l1", tris=K.tri_count(l1), slots=sorted(l1), to=130)]
         far.append((f"{key}.l1", l1))
-        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], ref=sp["H"], about=lk.get("about", ""), **({"far": far1[i]} if far1 else {}))
+        ent[key] = dict(glb=f"{kind}.far.glb", near=near, lods=lods, **bounds(l0), height=lk["H"], ref=sp["H"], about=lk.get("about", ""), **dict(zip(("foot", "wide"), K.girth(l0[slot["bark"]]))), low=K.lowest(l0[slot["leaves"]]), under=K.under(l0[slot["leaves"]], l1[slot["leaves"]]), **({"street": True} if lk.get("street") else {}), **({"far": far1[i]} if far1 else {}))
         import gzip
         kit.log(f"{near}: {size / 1e6:.2f} MB, gzipped {len(gzip.compress((out / near).read_bytes(), 6)) / 1e6:.2f} MB")
     used = {s for _, p in far for s in p} | {s for _, _, l0, _ in looks for s in l0} | ({f"impostor_{kind}"} if far1 else set())
