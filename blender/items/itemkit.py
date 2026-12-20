@@ -1325,8 +1325,9 @@ def _lattice(parts, want):
     room = max(want - sum(len(p["T"]) for p in parts) + sum(len(p["T"]) for p in free), want * .3)
     A = np.concatenate([p["V"] for p in free])
     lo = A.min(0)
+    res, n = [], 0
     for f in np.geomspace(.02, .5, 24):
-        g, res, n = f * np.max(np.ptp(A, axis=0)), [], 0
+        g, was, res, n = f * np.max(np.ptp(A, axis=0)), res, [], 0
         for p in free:
             _, first, inv = np.unique(np.floor((p["V"] - lo) / g).astype(int), axis=0, return_index=True, return_inverse=True)
             inv = inv.ravel()
@@ -1338,6 +1339,9 @@ def _lattice(parts, want):
             if len(t):
                 res.append((p, first, V, T[t], p["uv"][t]))
                 n += len(t)
+        if was and n < 24:       # rather too many than a lump of three points
+            res = was
+            break
         if n <= room:
             break
     out = [p for p in parts if p["mat"].label or _leafy(p)]

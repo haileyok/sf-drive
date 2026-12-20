@@ -250,7 +250,7 @@ function building(b: Building, rows: Row[], tile: string): void {
       any("cable_coil", 0.16, a, e); any("sat_dish", home ? 0.05 : 0.02, a, e); any("wall_sign", 0.05, a, e);
       if (b.stories >= 4 || (!home && b.stories >= 2)) { if (any("fire_connection", 0.45, a, e)) any("sprinkler_bell", 0.7, a, e); }
       if (!home) { any("alarm_box", 0.3, a, e); any("camera", 0.28, a, e); any("flood_light", 0.2, a, e); any("vent_hood", 0.07, a, e); }
-      if (home && r() < 0.14) any(["bougainvillea", "ivy_wall", "jasmine_wall"][Math.floor(r() * 3)], 1, a, e);
+      if (home && r() < 0.14) any(["bougainvillea", "ivy_wall", "jasmine_wall", "trumpet_vine", "bougainvillea", "wisteria_wall", "ivy_wall"][Math.floor(r() * 7)], 1, a, e);
       any("flag_pole", home ? 0.035 : 0.05, a, e);
       if (shop) {
         if (r() < 0.16) { const look = r(), y = 2.9 + 0.5 * r(), m = 2 + Math.floor((e - a) / 2.2); for (let t = 0; t < m; t++) { const u = a + ((e - a) * (t + 0.5)) / m; fix("barn_lamp", u, groundAt(w, u, len) + y, look); } }

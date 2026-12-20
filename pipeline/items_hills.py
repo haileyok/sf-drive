@@ -17,6 +17,7 @@ from items_courts import OPEN, frame
 from items_poi import Fronts
 from streets_base import base, masks, on_sidewalk, rnd
 from streets_base import ground as on_ground
+from streets_data import layer
 
 SOFT = items_ground.SOFT
 LOOSE = {"dirt", "unpaved", "ground", "gravel", "fine_gravel", "compacted", "woodchips", "grass", "sand", "wood", "rock"}      # what a trail is made of
@@ -533,6 +534,44 @@ def perch(S, p, y, look, key):
         bird(S, p, y + FLAT_POSTS[look] - .005, 6.28 * rnd("ph", *key), key)
 
 
+def posts(S):
+    """Posts of plastic beside the lanes for bicycles that are kept apart from the cars (the city's class IV): in the hatched strip next to the parked cars, else on the line; none before driveways and at the corners.
+    A street has one kind of them, here and there one is flattened, and not every block has any."""
+    g, _ = base()
+    apart = {str(q.get("cnn")) for q in layer("bike_network") if q.get("symbology") == "SEPARATED BIKEWAY"}
+    f = WORK / "ground_ramps.pkl"
+    cuts = pickle.loads(f.read_bytes())["ramps"] if f.exists() else []
+    from scipy.spatial import cKDTree
+    ct = cKDTree([c["p"] for c in cuts]) if cuts else None
+    for e in g.edges:
+        L = e.line.len
+        if e.level or not e.onroad or L < 34 or not S.here(e.at(L / 2, 0.0)):
+            continue
+        for l, r in zip(e.lanes, e.lanes[1:]):
+            k = {l.kind, r.kind}
+            if "bike" not in k or len(k) < 2:
+                continue
+            bk, other = (l, r) if l.kind == "bike" else (r, l)
+            side, sgn = 1 if bk.offset > e.shift else -1, 1 if l.kind == "bike" else -1
+            track = e.bike.get(side) == "track"
+            if not (track or e.cnn in apart and other.kind != "parking") or rnd("post", e.id, side) > .8:
+                continue
+            off = bk.offset + sgn * (bk.width / 2 - (.375 if other.kind == "parking" else .2))
+            look = (0, 1, 0, 4, 1, 2)[int(6 * rnd("postk", e.name))]
+            step = (7.2, 7.2, 9.6)[int(3 * rnd("posts", e.name))]
+            for m, s in enumerate(np.arange(e.trim[0] + 7.5, L - e.trim[1] - 7.5, step)):
+                p, t = e.at(s, off), e.line.tan(s)
+                if ct is not None and any(abs((cuts[j]["p"] - p) @ t) < cuts[j]["w"] / 2 + 4.0 for j in ct.query_ball_point(p, 9)):
+                    continue
+                y = on_ground(np.array([p - t * 2.6, p, p + t * 2.6]), False)
+                if not np.isfinite(y).all() or abs(y[0] + y[2] - 2 * y[1]) > .05 or items_ground.name(p) != "road" or not S.P.free(p, .1):
+                    continue
+                go = (y[2] - y[0]) / 5.2
+                key = ("post", e.id, side, m)
+                if S.P.put("flex_posts", p, float(y.mean()) - .004, turned(t), key, "road", ((3 if look in (0, 1) and rnd("flat", *key) < .12 else look) + .5) / S.P.cat["flex_posts"]["looks"], slope=t * go, size=1):
+                    S.n["flex_posts"] = S.n.get("flex_posts", 0) + 1
+
+
 def run(P, near, fronts, polys, rooms):
     S, F = Set(P, near), Fronts(fronts)
     ways, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
@@ -553,6 +592,7 @@ def run(P, near, fronts, polys, rooms):
     schools(S, areas, houses)
     nature(S, W, ways, areas, trees)
     streets(S)
+    posts(S)
     chinatown(S, F, rooms)
     dogs(S, F)
     shore(S)
