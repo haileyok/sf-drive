@@ -18,11 +18,11 @@ PEOPLE = {
         identity=_girl,
         # how the face is at rest: shares of ICT's expressions
         rest={"eyeBlink_L": .15, "eyeBlink_R": .15, "eyeSquint_L": .06, "eyeSquint_R": .06, "mouthSmile_L": .11, "mouthSmile_R": .14, "mouthShrugLower": .20, "mouthRollLower": .05},
-        touch=dict(nose=.13, lips=.16, chin=.10, brow=1.0),
-        jaw=.925,                                          # width at the corners of the jaw
+        touch=dict(nose=.13, lips=.16, chin=.17, brow=1.0),
+        jaw=.905, taper=.055,                              # width at the corners of the jaw; how much narrower between them and the chin
         head_scale=1.02, stature=1.025,                 # of the head in the body's space (1.64 m); of the whole
-        skin=dict(melanin=.37, blood=.32, freckles=1.0, seed=11),
-        iris=(.115, .165, .125),
+        skin=dict(melanin=.38, blood=.26, freckles=1.0, seed=11),
+        iris=(.118, .150, .115),
         hair=dict(color=(.37, .118, .034), seed=5),
         # linear colours; dye: from fresh to worn; base: how worn the cloth is where nothing rubs; fade: more at knees, thighs, shoulders, elbows
         clothes=dict(

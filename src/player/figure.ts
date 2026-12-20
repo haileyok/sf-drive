@@ -47,7 +47,7 @@ export class Figure {
   readonly world = new Float32Array(16);
   private readonly place = new Matrix();
 
-  private constructor(private readonly scene: Scene, head: Head, data: ArrayBuffer, at: number, maps: Record<string, BaseTexture>, movers?: Movers) {
+  private constructor(private readonly scene: Scene, head: Head, data: ArrayBuffer, at: number, private readonly maps: Record<string, BaseTexture>, movers?: Movers) {
     this.rig = new Rig(scene, head.bones, movers);
     this.looks = { hair: head.hair, iris: head.iris, blink: 0, smile: 0, wet: 0, lamp: [0, 9, 0, 0] };
     this.height = head.height;
@@ -193,6 +193,24 @@ export class Figure {
     this.forms.forEach((f, i) => { for (const m of f) m.layerMask = i === l ? 0x0fffffff : 0; });
     casterLayers.set(this.shade, [l === 2, true, true, true]);
     for (const m of this.forms[1]) casterLayers.set(m, [l < 2, false, false, false]);
+  }
+
+  /** what keeps her from being drawn for good: a program the browser can't make, a picture that didn't come */
+  get trouble(): string {
+    for (const m of this.meshes) for (const s of m.subMeshes ?? []) {
+      const e = s.effect;
+      if (e && !e.isReady() && e.allFallbacksProcessed() && e.getCompilationError()) return `${m.name}: ${e.getCompilationError().slice(0, 300)}`;
+    }
+    for (const [name, t] of Object.entries(this.maps)) if (t.loadingError) return `${name}: ${t.errorObject?.message ?? "didn't come"}`;
+    return "";
+  }
+
+  get ready(): boolean { return this.meshes.every((m) => m.isReady(true)); }
+
+  dispose(): void {
+    for (const m of this.meshes) m.dispose(false, true);
+    for (const t of Object.values(this.maps)) t.dispose();
+    this.rig.skeleton.dispose();
   }
 
   set shown(on: boolean) { for (const m of this.meshes) if (m.isEnabled(false) !== on) m.setEnabled(on); }

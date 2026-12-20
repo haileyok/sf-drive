@@ -359,6 +359,7 @@ async function start() {
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
+    grass.damp(env.wetness);
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     post.update(dt);
     sunMaps.frame();

@@ -55,6 +55,7 @@ def build(name):
     v += sum(k * X[n] for n, k in P["rest"].items())
     # narrower at the corners of the jaw, fading out to the ears, the chin and the neck
     c = [v[L68[k]] for k in (4, 12)]; w = sum(np.exp(-(((v - q) / [.040, .042, .034]) ** 2).sum(1)) for q in c); v[:, 0] *= 1 - (1 - P["jaw"]) * np.clip(w * 1.15, 0, 1)
+    c = [v[L68[k]] for k in (5, 11)]; w = sum(np.exp(-(((v - q) / [.034, .040, .026]) ** 2).sum(1)) for q in c); v[:, 0] *= 1 - P.get("taper", 0) * np.clip(w * 1.1, 0, 1)       # and towards the chin
     mid = (v[EYES[0][0]:EYES[0][1]].mean(0) + v[EYES[1][0]:EYES[1][1]].mean(0)) / 2
     v += np.array([0, -.1135, 1.5335]) - mid
     # small corrections by hand: nose shorter and slimmer, lips fuller, chin narrower, brow bone flatter

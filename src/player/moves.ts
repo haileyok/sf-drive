@@ -91,8 +91,8 @@ export function fingers(rig: Rig, closed: number): void {
       set(f + "1" + s, next); set(f + "2" + s, about(unit(over(d, palm)), b + 34 * c));
     }
     // the thumb lies along the first finger
-    const t = unit(minus(at("thumb2" + s), at("thumb1" + s))), to = unit([0, 1, 2].map((i) => m[i] + palm[i] * (0.25 + 0.25 * c) + unit(across)[i] * 0.32)), ax = over(t, to), far = Math.asin(Math.min(1, Math.hypot(...ax))) * 57.3;
-    set("thumb1" + s, about(unit(ax), far * 0.85)); set("thumb2" + s, about(unit(over(t, palm)), 12 + 22 * c));
+    const t = unit(minus(at("thumb2" + s), at("thumb1" + s))), to = unit([0, 1, 2].map((i) => m[i] + palm[i] * (0.34 + 0.25 * c) + unit(across)[i] * 0.10)), ax = over(t, to), far = Math.asin(Math.min(1, Math.hypot(...ax))) * 57.3;
+    set("thumb1" + s, about(unit(ax), far * 0.95)); set("thumb2" + s, about(unit(over(t, palm)), 12 + 22 * c));
   }
   rig.grip();
 }

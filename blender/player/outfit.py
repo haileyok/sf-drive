@@ -185,11 +185,12 @@ def main(name, S):
     for (g, pn), (under, poly, off) in P_.items(): p = panels[g, pn]; p.nx = p.ny = np.zeros(p.X.shape, np.float32); p.cv = np.zeros(p.X.shape + (2,), np.float32); p.ao = np.full(p.X.shape, .82, np.float32); p.m = within(np.array(poly), np.stack([p.X.ravel(), p.Y.ravel()], 1)).reshape(p.X.shape); p.m2 = np.ones_like(p.m); p.P = np.stack([p.X * 1e3, p.Y * 0, p.Y * 1e3], -1).astype(np.float32)
     E = lambda g, pn, ed: G[g][2]["uv"][G[g][2]["e_%s_%s" % (pn, ed)]]
     draw(panels, E, P_, G)
+    import folds; folds.add(panels, dict(zip(sk.rig.names, sk.rig.joint)), G)
     girl = PEOPLE[name]["clothes"]
     for (g, pn), p in panels.items():
         if g in ("shoe", "metal"): continue
-        cl, tn, bn = colour(p, g, girl[g]), None, None; k = p.k / 1e3; hx, hy = np.gradient(p.h, axis=1) * k, np.gradient(p.h, axis=0) * k; nx, ny = p.nx - np.clip(hx, -1.2, 1.2), p.ny - np.clip(hy, -1.2, 1.2); l = np.sqrt(nx * nx + ny * ny + 1); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); cav = np.clip(1 + (p.h - gaussian_filter(p.h, 3 * k)) * .35, .45, 1.1)
-        w = p.m2; C[a, b][w] = cl[w]; N[a, b][w] = np.stack([nx / l, ny / l, np.zeros_like(nx)], -1)[w]; AO[a, b][w] = (np.clip(p.ao, 0, 1) * np.minimum(cav, 1))[w]; M[a, b] |= w
+        cl, tn, bn = colour(p, g, girl[g]), None, None; k = p.k / 1e3; hx, hy = np.gradient(p.h, axis=1) * k, np.gradient(p.h, axis=0) * k; nx, ny = p.nx - np.clip(hx, -1.2, 1.2), p.ny - np.clip(hy, -1.2, 1.2); l = np.sqrt(nx * nx + ny * ny + 1); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); fd = getattr(p, 'fold', None); cav = np.clip(1 + (p.h - gaussian_filter(p.h, 3 * k)) * .35, .45, 1.1) * (1 if fd is None else np.clip(1 + (fd - gaussian_filter(fd, 9 * k)) * .16, .62, 1.))
+        w = p.m2; C[a, b][w] = cl[w]; N[a, b][w] = np.stack([nx / l, ny / l, np.zeros_like(nx)], -1)[w]; AO[a, b][w] = (np.clip(p.ao, .62 if (g, pn[0]) == ('jacket', 'C') else .20, 1) * np.minimum(cav, 1))[w]; M[a, b] |= w
     p = sp_; cl, nx, ny, ao = shoe_paint(p, shoe, su, sky); a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); C[a, b], N[a, b, 0], N[a, b, 1], AO[a, b], M[a, b] = cl, nx, ny, ao, True
     p = metal; a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.hypot(p.X - .01, p.Y - .01) * 1e3; C[a, b] = (np.array([.42, .25, .13]) * (.65 + .35 * smooth(9, 5, r) + .25 * (np.abs(r - 6.2) < .5))[..., None]); M[a, b] = True
     for p, cl, per in ((sock, (.50, .48, .43), 3.0), (band, (.012, .012, .014), 1.1)): a, b = slice(p.y0, p.y0 + p.h_), slice(p.x0, p.x0 + p.w); r = np.sin(p.X * 1e3 * 2 * np.pi / per); C[a, b] = np.array(cl, np.float32) * (1 + .12 * r)[..., None]; N[a, b, 0] = -.35 * np.cos(p.X * 1e3 * 2 * np.pi / per); AO[a, b] = .8; M[a, b] = True
@@ -200,7 +201,7 @@ def main(name, S):
         au = np.zeros_like(uv)
         for i, pn in enumerate(D0["names"]): on = pan == i; au[on] = panels[g, str(pn)].uv(uv[on])
         keep = np.ones(len(f), bool)
-        if g == "tee": s = sky(x, n, 64, reach=.10, off=.003, up=0) > .10; seen = np.zeros(len(x), bool); seen[D0["one"][s]] = True; seen = seen[D0["one"]]; keep = seen[f].any(1); near = np.zeros(len(x), bool); near[f[keep].ravel()] = True; near[D0["one"][near]] = True; near = near[D0["one"]]; keep = near[f].any(1)
+        if g == "tee": s = sky(x, n, 64, reach=.10, off=.003, up=0) > .10; seen = np.zeros(len(x), bool); seen[D0["one"][s]] = True; seen = seen[D0["one"]]; keep = seen[f].any(1); near = np.zeros(len(x), bool); near[f[keep].ravel()] = True; near[D0["one"][near]] = True; near = near[D0["one"]]; keep = near[f].any(1) | (x[f].mean(1)[:, 2] < 1.02)          # the jacket lifts when she walks: below it the shirt is whole
         if g == "jeans": keep = x[f].mean(1)[:, 2] < .945
         out.add(x, n, t, au, kind[g], 0, W, f[keep], gi)
         th, turn = dict(jeans=(.0020, .018), jacket=(.0021, .020), tee=(.0011, .014))[g]
