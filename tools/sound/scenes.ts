@@ -1,10 +1,11 @@
 /** Little plays for the ear: the game's own sound code and the real car physics in an invented street, rendered as fast as the machine can. Run by render.mjs. */
 import { CarPhysics, type Input } from "../../src/game/carPhysics";
 import type { Moving } from "../../src/sound/cars";
+import { city } from "./streets";
 import { Mix, Sound, type Scenery } from "../../src/sound/sound";
 
 type World = Scenery & { step(t: number, dt: number): void };
-interface Play { secs: number; make(): World }
+interface Play { secs: number; make(): World | Promise<World> }
 
 const FPS = 60;
 /** the same numbers in every run */
@@ -42,6 +43,19 @@ function outside(place: keyof typeof PLACES, hour: Hour, plan: [number, number][
   return Object.assign(w, { env: sky(hour), traffic: s.traffic, signals: { state: () => ({ light: green ? "green" : "red", left: green ? 30 : 0 }) }, step(t: number, dt: number) { step(t, dt); foot.feet.forEach((f) => { f.x = cx; }); green = t % 24 > 12; s.step(t, dt); } });
 }
 let green = false;
+
+/** somebody in the real city: its traffic, its lights, its walls. `way`: where she walks to, metres a second */
+async function there(x: number, z: number, hour: Hour, want: number, way = { x: 0, z: 0 }, yaw = 0): Promise<World> {
+  const c = await city(x, z, want), v = Math.hypot(way.x, way.z), w = walk([[0, 0], [4, v]], () => 2), step = w.step.bind(w), feet = (w.player as unknown as { walker: { x: number; z: number; feet: { state: number; x: number; y: number; z: number }[] } }).walker, me = { x, z, vx: 0, vz: 0 };
+  c.traffic.sim.walkers.push(me);
+  return Object.assign(w, { env: sky(hour), heights: c.heights, traffic: c.traffic, signals: c.signals, step(t: number, dt: number) {
+    step(t, dt); c.step(dt, me);
+    if (t > 4) { me.x += way.x * dt; me.z += way.z * dt; me.vx = way.x; me.vz = way.z; }
+    const y = c.heights.walkAt(me.x, me.z), p = w.camera.position;
+    p.x = me.x - 3 * Math.sin(yaw); p.z = me.z - 3 * Math.cos(yaw); p.y = y + 1.7; w.camera.yaw = yaw;
+    for (const f of feet.feet) { f.x = me.x; f.z = me.z; f.y = y; }
+  } });
+}
 
 interface Script { gas: [number, number][]; brake?: [number, number][]; steer?: [number, number][]; hand?: [number, number][]; on?: [number, number][]; view?: number; wet?: number; surface?: (x: number, z: number) => number; kerb?: (x: number, z: number) => number; solid?: (x: number, z: number) => boolean; speed?: number; place?: keyof typeof PLACES; hour?: Hour }
 
@@ -105,6 +119,10 @@ export const PLAYS: Record<string, Play> = {
   cable: { secs: 60, make: () => outside("cable", { hours: 12 }, [[0, 0]], [{ at: 5, body: 0, v: 8 }]) },
   quay: { secs: 50, make: () => outside("quay", { hours: 10 }, [[0, 0], [20, 1.4]]) },
   night: { secs: 60, make: () => outside("houses", { hours: 3 }, [[0, 0], [20, 1.4], [44, 0]]) },
+  // the real traffic at real places: Van Ness and Market, a street of houses, Union Square in the evening
+  corner: { secs: 60, make: () => there(-262, -338, { hours: 16 }, 150) },
+  quiet_street: { secs: 60, make: () => there(-1440, -300, { hours: 10 }, 110, { x: 1.35, z: 0.2 }, 1.42) },
+  square: { secs: 60, make: () => there(745, 1000, { hours: 20.5, marine: 0.6 }, 100, { x: 0, z: 1.35 }) },
   // the same steps between towers, between houses, in a park: what the walls add
   room_towers: { secs: 14, make: () => outside("towers", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
   room_houses: { secs: 14, make: () => outside("houses", { hours: 3 }, [[0, 0], [2, 1.45], [9, 0]]) },
@@ -113,12 +131,12 @@ export const PLAYS: Record<string, Play> = {
   walk_wet: { secs: 14, make: () => walk([[0, 0], [0.5, 1.45], [7, 4.5], [13, 0]], () => 2, 0.9) },
 };
 
-declare global { interface Window { render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[]; live: (name: string) => Sound } }
+declare global { interface Window { render: (name: string, dir: string) => Promise<{ secs: number; left: string; right: string; note: string }>; plays: string[]; live: (name: string) => Promise<Sound> } }
 
 const text = (x: Float32Array): string => { const b = new Uint8Array(x.buffer, x.byteOffset, x.byteLength); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); };
 window.plays = Object.keys(PLAYS);
 window.render = async (name, dir) => {
-  const play = PLAYS[name], ctx = new OfflineAudioContext(2, Math.round(play.secs * 48000), 48000), world = play.make(), mix = new Mix(ctx, world, dice(7));
+  const play = PLAYS[name], ctx = new OfflineAudioContext(2, Math.round(play.secs * 48000), 48000), world = await play.make(), mix = new Mix(ctx, world, dice(7));
   await mix.load(dir);
   const n = Math.floor(play.secs * FPS), spent: number[] = [], log: string[] = [];
   let gear = 0, last = "", voices = 0;
@@ -138,8 +156,8 @@ window.render = async (name, dir) => {
   return { secs: play.secs, left: text(b.getChannelData(0)), right: text(b.getChannelData(1)), note: `script ${mean.toFixed(4)} ms a frame, worst ${most.toFixed(2)} at ${most_at.toFixed(2)} s, cars heard at once ${voices}; ${log.join(", ")}` };
 };
 /** a play in real time with everything the game has: first click, M, silence while hidden (live.mjs) */
-window.live = (name) => {
-  const world = PLAYS[name].make(), sound = new Sound(world);
+window.live = async (name) => {
+  const world = await PLAYS[name].make(), sound = new Sound(world);
   let t = 0, last = performance.now();
   const go = () => { const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now; t += dt; world.step(t, dt); sound.frame(dt, t > 0.5); requestAnimationFrame(go); };
   requestAnimationFrame(go);

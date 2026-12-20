@@ -19,7 +19,7 @@ const browser = await chromium.launch({ headless: true, args: ["--disable-gpu", 
 try {
   const page = await browser.newPage(), wait = (ms) => page.waitForTimeout(ms);
   page.on("pageerror", (e) => console.log("page error:", e.message));
-  const open = async () => { await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.evaluate(() => { window.s = window.live("towers"); }); await wait(1500); };
+  const open = async () => { await page.goto(`http://127.0.0.1:${server.address().port}/`); await page.evaluate(async () => { window.s = await window.live("towers"); }); await wait(1500); };
   const say = async (what) => console.log(what.padEnd(26), await page.evaluate(async () => {
     const s = window.s, m = s.mix;
     if (!m) return `nothing made; muted ${s.muted}`;
