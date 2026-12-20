@@ -27,7 +27,7 @@ export class Drive {
       grip: (x, z) => { const s = heights.surfaceAt(x, z); return s === 4 ? 0.55 : s === 5 ? 0.6 : 1; },
     };
     this.car = new CarPhysics(g);
-    this.guest = { body: 0, paint: 0x9c1c14, m: new Float32Array(16), spin: this.car.spin, steer: 0, lift: this.car.wheels, brake: false, reverse: false };
+    this.guest = { body: 0, paint: 0x6e0d10, m: new Float32Array(16), spin: this.car.spin, steer: 0, lift: this.car.wheels, brake: false, reverse: false };
     addEventListener("keydown", (e) => {
       if (e.repeat) return;
       if (e.code === "KeyF") this.toggle();

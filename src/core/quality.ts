@@ -32,6 +32,8 @@ export class Pace {
   private worst = 9;
   /** what draws the picture, once it's there */
   private post: { share: number } | null = null;
+  /** the scene's share of the picture's width and height at the start */
+  first = 1;
 
   /** `fixed`: the scene's share stays at this. */
   constructor(private readonly engine: Engine, private readonly on: boolean, private readonly most: number, private readonly scene: number, private readonly fixed = 0) {
@@ -48,7 +50,9 @@ export class Pace {
     const dense = 1 / (window.devicePixelRatio || 1), area = innerWidth * innerHeight;
     const s = Math.max(dense, Math.sqrt(area / this.most));
     if (Math.abs(s - this.engine.getHardwareScalingLevel()) > 1e-3) this.engine.setHardwareScalingLevel(s);
-    if (this.post) this.post.share = this.fixed || Math.max(0.4, Math.min(1, Math.sqrt(this.scene / (area / (s * s)))) / STEPS[this.level]);
+    const full = Math.min(1, Math.sqrt(this.scene / (area / (s * s))));
+    if (this.post) this.post.share = this.fixed || Math.max(0.4, full / STEPS[this.level]);
+    else this.first = this.fixed || full;
   }
 
   /** `ms`: how long the last frame took; `calm`: nothing is being loaded, so the time says something. */

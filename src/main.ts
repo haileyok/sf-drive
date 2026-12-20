@@ -23,6 +23,7 @@ import { back, startAgain, type Where } from "./core/again";
 import { steadyPage, texture } from "./core/net";
 import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
+import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
 import { pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
@@ -90,6 +91,7 @@ async function start() {
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
   const fit = quality(engine, new URLSearchParams(location.search)), share = Number(new URLSearchParams(location.search).get("share")), pace = new Pace(engine, !picture && !share && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels, picture ? 1e9 : fit.scene, share);
   if (!picture) watchPrograms(engine, fit.card);
+  fineDetail(engine._gl, pace.first);
   screen.step = "Reading the map";
   const scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
