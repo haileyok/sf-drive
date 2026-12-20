@@ -3,11 +3,12 @@ A street needs some hundred and fifty of the pictures, fifty megabytes, and none
 file first and draws with small pictures; the large ones take their places later, the nearest first (src/props-dev/soft.ts). Run it after new pictures were
 published; a picture that isn't in the file is fetched large at once, as before."""
 import fcntl, hashlib, io, json, math, os, sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from PIL import Image
 
 # side of a square of the same area
-SIDE = [("tex/impostor_", 512), ("tex/leaves_", {"c": 512, "n": 256, "orm": 128}), ("tex/bark_", {"c": 256, "n": 256, "orm": 128}), ("tex/pole_wood", 512), ("tex/", {"c": 512, "n": 256, "orm": 256, "coat": 256})]
+SIDE = [("tex/impostor_", 400), ("tex/leaves_", {"c": 512, "n": 256, "orm": 128}), ("tex/bark_", {"c": 256, "n": 256, "orm": 128}), ("tex/pole_wood", 512), ("tex/", {"c": 512, "n": 256, "orm": 256, "coat": 256})]
 
 
 def side(name):
@@ -22,19 +23,21 @@ def small(path, name):
     size = [max(4, round(v * k / 4) * 4) for v in im.size]
     im = im.resize(size, Image.LANCZOS) if tuple(size) != im.size else im
     out = io.BytesIO()
-    im.save(out, "WEBP", quality=78, method=6, exact=True)  # exact: colour counts under alpha 0 too, which is depth or an edge that leaves share
+    im.save(out, "WEBP", quality=78, method=4, exact=True)  # exact: colour counts under alpha 0 too, which is depth or an edge that leaves share
     return out.getvalue()
 
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     f = folder / "manifest.json"
-    lists = [json.loads(p.read_text()) for p in (f, *sorted(folder.glob("trees.*.json")))]
-    names = sorted({t for d in lists for m in d.get("materials", {}).values() for t in m.values() if isinstance(t, str) and t.startswith("tex/")})
+    mats = {}  # the trees have a list of their own, which counts where both have a material
+    for p in (f, *sorted(folder.glob("trees.*.json"), key=lambda p: p.stat().st_mtime)):
+        mats |= json.loads(p.read_text()).get("materials", {})
+    names = sorted({t for m in mats.values() for t in m.values() if isinstance(t, str) and t.startswith("tex/")})
     data, of = bytearray(), {}
-    for n in names:
-        if (folder / n).exists():
-            b = small(folder / n, n)
+    names = [n for n in names if (folder / n).exists()]
+    with ProcessPoolExecutor(8) as pool:
+        for n, b in zip(names, pool.map(small, [folder / n for n in names], names)):
             of[n] = [len(data), len(b)]
             data += b
     file = f"soft.{hashlib.sha256(data).hexdigest()[:8]}.bin"
