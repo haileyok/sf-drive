@@ -137,9 +137,25 @@ void main() {
   glFragData[0] = R; glFragData[1] = G; glFragData[2] = B;
 }`;
 
+/** Carries a finished square into the block, several slices with one draw; copied one at a time, each of the 18 would be a pass of its own. */
+const TAKE = (per: number) => /* glsl */ `
+#extension GL_EXT_draw_buffers : require
+precision highp float; precision highp int;
+layout(location = 0) out vec4 glFragData[${per}];
+uniform highp sampler2D red; uniform highp sampler2D green; uniform highp sampler2D blue;
+uniform vec3 to;           // corner of the square in the block, first slice of this draw
+vec4 slice(int s) {
+  ivec2 p = ivec2(gl_FragCoord.xy - to.xy) + ivec2((s % ${FIELD_LAYERS}) * ${SIDE}, 0); int c = s / ${FIELD_LAYERS};
+  return c == 0 ? texelFetch(red, p, 0) : c == 1 ? texelFetch(green, p, 0) : c == 2 ? texelFetch(blue, p, 0) : vec4(0.0);
+}
+void main() {
+  int s = int(to.z + 0.5);
+${Array.from({ length: per }, (_, i) => `  glFragData[${i}] = slice(s + ${i});`).join("\n")}
+}`;
+
 /** Heights of ground and roofs as they come from the horizon's worker: pairs, and the highest of ever larger parts. */
 export interface Tops { meta: HeightMeta; levels: Uint16Array<ArrayBuffer>[] }
-type Card = Engine & { _gl: WebGL2RenderingContext; _currentFramebuffer: WebGLFramebuffer | null; _bindTextureDirectly(target: number, t: InternalTexture | null, forUse?: boolean, force?: boolean): boolean };
+type Card = Engine & { _gl: WebGL2RenderingContext; _currentFramebuffer: WebGLFramebuffer | null; _bindUnboundFramebuffer(f: WebGLFramebuffer | null): void; _viewport(x: number, y: number, w: number, h: number): void; _bindTextureDirectly(target: number, t: InternalTexture | null, forUse?: boolean, force?: boolean): boolean };
 
 export class SkyField {
   /** the block of points, for the materials; null until all of it has been worked out once */
@@ -148,6 +164,11 @@ export class SkyField {
   private readonly quad: EffectRenderer;
   private readonly trace: EffectWrapper;
   private readonly shadeFx: EffectWrapper;
+  private readonly takeFx: EffectWrapper;
+  /** the block's slices as things to draw on, `per` to each */
+  private readonly slices: WebGLFramebuffer[] = [];
+  private readonly per: number;
+  private broken = false;
   private readonly own: BaseTexture;
   private readonly stage: RenderTargetWrapper;
   private readonly shade: RenderTargetWrapper;
@@ -174,6 +195,17 @@ export class SkyField {
     this.own.name = "skyField"; this.own.gammaSpace = false;
     this.own.wrapU = this.own.wrapV = Texture.WRAP_ADDRESSMODE; this.own.wrapR = Texture.CLAMP_ADDRESSMODE;
     this.stage = engine.createMultipleRenderTarget({ width: SIDE * FIELD_LAYERS, height: SIDE }, { textureCount: 3, types: [2, 2, 2], samplingModes: [1, 1, 1], formats: [5, 5, 5], generateDepthBuffer: false, generateMipMaps: false }, true);
+    const per = (this.per = Math.min(8, gl.getParameter(gl.MAX_DRAW_BUFFERS) as number));
+    this.takeFx = new EffectWrapper({ engine, name: "skyTake", fragmentShader: TAKE(per), uniformNames: ["to"], samplerNames: ["red", "green", "blue"] });
+    for (let first = 0; first < FIELD_LAYERS * 3; first += per) {
+      const f = gl.createFramebuffer()!, on: number[] = [];
+      engine._bindUnboundFramebuffer(f);
+      for (let i = 0; i < per && first + i < FIELD_LAYERS * 3; i++) { gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, field._hardwareTexture!.underlyingResource as WebGLTexture, 0, first + i); on.push(gl.COLOR_ATTACHMENT0 + i); }
+      gl.drawBuffers(on);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) this.broken = true;                    // then the simpler estimate stays
+      this.slices.push(f);
+    }
+    engine._bindUnboundFramebuffer(null);
     this.shade = engine.createRenderTargetTexture({ width: Math.floor((nx * 2) / SHADE_STEP), height: Math.floor((nz * 2) / SHADE_STEP) }, { type: C.TEXTURETYPE_HALF_FLOAT, format: C.TEXTUREFORMAT_RED, samplingMode: Texture.BILINEAR_SAMPLINGMODE, generateDepthBuffer: false, generateMipMaps: false });
 
     const t = gl.createTexture()!, n = land.levels.length;
@@ -203,7 +235,7 @@ export class SkyField {
   /** Once per frame, before anything that uses the field is drawn. `n` squares are worked out; all of them on the loading screen. */
   update(x: number, z: number, n = 1): void {
     const { trace, shadeFx, engine, sky, holds } = this;
-    if (!trace.effect.isReady() || !shadeFx.effect.isReady() || !sky.ready || !this.aerial.isReady()) return;
+    if (this.broken || !trace.effect.isReady() || !this.takeFx.effect.isReady() || !shadeFx.effect.isReady() || !sky.ready || !this.aerial.isReady()) return;
     const L = sky.lightDir, c = sky.lightColor, was = this.lit, sum = c.r + c.g + c.b;
     if (Math.abs(L.x - was.x) + Math.abs(L.y - was.y) + Math.abs(L.z - was.z) > 0.004 || Math.abs(sum - was.r) > 0.02 * was.r) {
       if (Math.abs(L.x - was.x) + Math.abs(L.y - was.y) + Math.abs(L.z - was.z) > 0.15) this.strips = 0;                 // the clock has been set
@@ -245,7 +277,7 @@ export class SkyField {
   }
 
   private square(sx: number, sz: number, share: number): void {
-    const { engine, sky, env } = this, gl = engine._gl, c = sky.lightColor, [x0, z0, x1, z1] = env.lampRect;
+    const { sky, env } = this, c = sky.lightColor, [x0, z0, x1, z1] = env.lampRect;
     this.pass(this.trace, this.stage, (e) => {
       e._bindTexture("shade", this.shade.texture);
       e.setTexture("field", this.own);
@@ -255,14 +287,24 @@ export class SkyField {
       e.setFloat3("sunE", c.r / Math.PI, c.g / Math.PI, c.b / Math.PI);
       e.setFloat4("rect", x0, z0, 1 / (x1 - x0), 1 / (z1 - z0));
     });
-    const to = (v: number) => (((v % SQUARES) + SQUARES) % SQUARES) * SIDE, was = engine._currentFramebuffer;
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, (this.stage as unknown as { _framebuffer: WebGLFramebuffer })._framebuffer);
-    engine._bindTextureDirectly(gl.TEXTURE_3D, this.own._texture, true, true);
-    for (let k = 0; k < 3; k++) {
-      gl.readBuffer(gl.COLOR_ATTACHMENT0 + k);
-      for (let l = 0; l < FIELD_LAYERS; l++) gl.copyTexSubImage3D(gl.TEXTURE_3D, 0, to(sx), to(sz), k * FIELD_LAYERS + l, l * SIDE, 0, SIDE, SIDE);
-    }
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
+    this.take((((sx % SQUARES) + SQUARES) % SQUARES) * SIDE, (((sz % SQUARES) + SQUARES) % SQUARES) * SIDE);
+  }
+
+  private take(x: number, y: number): void {
+    const { engine, quad, takeFx: fx, stage } = this, e = fx.effect;
+    quad.saveStates();
+    this.slices.forEach((f, i) => {
+      engine._bindUnboundFramebuffer(f);
+      engine._viewport(x, y, SIDE, SIDE);
+      if (!i) {
+        quad.applyEffectWrapper(fx);
+        e.setFloat2("scale", 1, 1);
+        e._bindTexture("red", stage.textures![0]); e._bindTexture("green", stage.textures![1]); e._bindTexture("blue", stage.textures![2]);
+      }
+      e.setFloat3("to", x, y, i * this.per);
+      quad.draw();
+    });
+    engine._bindUnboundFramebuffer(null);
+    quad.restoreStates();
   }
 }
