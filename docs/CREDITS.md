@@ -28,6 +28,9 @@
 | The girl: body, hands and feet (sculpted base mesh "Body Female Realistic", Human Base Meshes bundle 1.4.1), reshaped | Blender Studio, download.blender.org | CC0 |
 | The girl: head, a mix of the 100 shapes and some expressions of ICT-FaceKit (ICT Face Model Light); nobody in particular | USC Institute for Creative Technologies, github.com/ICT-VGL/ICT-FaceKit | MIT, Copyright (c) 2020 USC Institute for Creative Technologies |
 | The girl's walking and running: clips 39_01, 39_12, 35_17, 35_19 and 16_46 of the CMU Graphics Lab Motion Capture Database in the BVH conversion by B. Hahne, cut to single cycles and laid on our skeleton. The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
+| Sound, the coupe: idle, start and switching off of a real flat-six (113215, 113216, 113217), with which the other revs, computed by us, were matched (90404 too); doors (387983, 208695), hand brake (200974); cut and filtered | freesound.org, by way of the FSD50K collection | CC0 |
+| Sound, the coupe: skids and crashes, cut and joined to loops (items SSE_Library_VEHICLES: Skid, Car CRASH) | Sunset Editorial sound effects library, University of Southern California, archive.org | CC0 |
+| Sound, her steps and clothes: 170501, 170505, 273113, 273115, 273406, 273407, 278925, 319224, 319225, 353799, 404472, 426315, 429802, 431893, 48248, 249930, 13849, 381656; cut, cleaned and laid over each other | freesound.org, by way of the FSD50K collection | CC0 |
 
 ## Notices
 

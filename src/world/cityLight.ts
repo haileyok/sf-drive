@@ -1,6 +1,6 @@
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Env } from "../core/env";
-import { FIELD_END, FIELD_FADE, FIELD_GLSL } from "../core/skyField";
+import { FIELD_END, FIELD_FADE, FIELD_GLSL, SKY_CALM } from "../core/skyField";
 
 /**
  * Light that belongs to places rather than to objects, shared by every city material:
@@ -41,7 +41,7 @@ float skyVisibility(vec3 P, vec3 N) {
 }
 /** What the light of an open sky, env, has to be multiplied with here: the part of it one sees, and what the walls and streets around add. */
 vec3 skyFactor(vec3 P, vec3 N, vec3 env) {
-  float k = fieldTrust(P); vec3 plain = vec3(k < 0.999 ? skyVisibility(P, N) : 1.0);
+  float k = fieldTrust(P); vec3 plain = k < 0.999 ? skyVisibility(P, N) * skyCalm(env, cityNear.w) / max(env, vec3(1e-4)) : vec3(1.0);
   if (k < 0.001) return plain;
   vec3 e = fieldLight(cityField, P.xz + N.xz * 2.6, P.y + max(N.y, 0.0) * 0.5 - texture2D(citySkyMap, cityUv(P.xz + N.xz * 2.6)).b, N);
   return mix(plain, e / max(env, vec3(1e-4)), k);
@@ -89,7 +89,7 @@ export function bindCityLight(u: UniformBuffer, env: Env): void {
   u.updateFloat4("cityWet", env.wetness, 0, 0, 0);
   u.updateFloat4("cityBounce", env.bounce.r, env.bounce.g, env.bounce.b, 0);
   const f = env.field;
-  u.updateFloat4("cityNear", env.eye.x, env.eye.z, f ? 1 : 0, 0);
+  u.updateFloat4("cityNear", env.eye.x, env.eye.z, f ? 1 : 0, SKY_CALM * (1 - env.night));
   u.setTexture("cityField", f ?? env.blackBlock);
   u.setTexture("cityLampMap", env.lampMap ?? env.blackTexture);
   u.setTexture("citySkyMap", env.skyMap ?? env.blackTexture);
