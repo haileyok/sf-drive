@@ -148,7 +148,7 @@ export class Walker {
     this.yaw = near(this.yaw + this.turning * dt);
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw), fromX = this.x, fromZ = this.z;
     if (thrown > 0) { this.x += this.hx * dt; this.z += this.hz * dt; } else { this.x += s * this.speed * dt; this.z += c * this.speed * dt; }
-    if (this.block && this.speed > 0) {
+    if (this.block) {                                                    // standing too: a car may come
       this.block(this, fromX, fromZ);
       const real = thrown > 0 ? this.speed : Math.max(0, (this.x - fromX) * s + (this.z - fromZ) * c) / Math.max(dt, 1e-4);
       if (real < this.speed) this.speed += (real - this.speed) * Math.min(1, dt * 14);
