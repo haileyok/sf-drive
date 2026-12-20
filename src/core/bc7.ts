@@ -256,19 +256,17 @@ export class Packer {
   }
 
   /**
-   * A picture that is on the card already, with its smaller copies, as a packed one; sides that four divides. The caller deletes the old one.
+   * A picture that is on the card already, with its smaller copies, as a packed one; sides that four divides. The caller deletes the old one
+   * and says how the new one is read (asking the card how the old one was would wait for everything it has yet to do).
    * Leaves GL's state in disorder, like `put`.
    */
   flat(from: WebGLTexture, w: number, h: number): WebGLTexture {
     const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null, T = gl.TEXTURE_2D, bw = w >> 2, bh = h >> 2;
     const out = gl.createTexture()!, to = gl.createTexture()!, buf = gl.createBuffer()!;
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(T, from);
-    const looks = [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER, gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].map((k) => [k, gl.getTexParameter(T, k) as number]);
     const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
     gl.bindTexture(T, out);
     gl.texStorage2D(T, levels, this.format, w, h);
-    for (const [k, v] of looks) gl.texParameteri(T, k, v);
     gl.bindTexture(T, to);
     gl.texStorage2D(T, 1, gl.RGBA32UI, bw, bh);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
