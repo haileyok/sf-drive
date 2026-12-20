@@ -48,7 +48,9 @@ interface Batch { mesh: Mesh; hand: Hand; lamp: Lamp | null; paint: Float32Array
 /** Meshes that are always drawn together, at the same places. Babylon doesn't see them one by one (gang.ts). `id`: the number of each car, null for a shadow. */
 interface Group extends Troop { batches: Batch[]; n: number; maps: Int32Array; casts: boolean; places: Buffer | null; id: Float32Array | null; fresh: boolean }
 /** `far`, `close`: the file with LOD1 and coarser, the one with LOD0. `used`: when somebody was last near enough for LOD0, ms. */
-interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Group, Group] | null; lods: (Group | null)[]; wheels: (Group | null)[] | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
+interface Body { key: string; group: "car" | "van" | "bus"; far: Fetched; close: Fetched; used: number; shade: [Group, Group] | null; lods: (Group | null)[]; wheels: (Group | null)[] | null; inside: Inside | null; hubs: number[][]; radius: number; length: number; base: number; share: number }
+/** What isn't part of the body in the close-up model of the car one drives: its steering wheel, which turns, and somebody to drive it. `at`: middle of the wheel and how far it leans, radians. */
+interface Inside { at: number[]; steer: (Group | null)[]; driver: (Group | null)[] }
 type Fetched = "no" | "loading" | "yes";
 /** What a car keeps between frames for its springs, wheels and the averaging of frames. */
 interface Ride {
@@ -57,8 +59,9 @@ interface Ride {
   posed: number; asked: number; hidden: boolean;
 }
 
-/** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place. */
-export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean }
+/** The car somebody drives (game/drive.ts), drawn along with the others. m = matrix of the body, lift = how far each wheel stands off its place.
+ *  `turn`: written here, how far the steering wheel is turned, radians, to the right as the driver sees it. `driven`: a figure of one's own sits in it, so nobody else does. */
+export interface Guest { body: number; paint: number; m: Float32Array; spin: number[]; steer: number; lift: number[]; brake: boolean; reverse: boolean; turn?: number; driven?: boolean }
 
 /** Rarer than ordinary cars: a sports car (the one the player has more than others), cabs, the vans of companies, a bus. */
 const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v11": 0.08, "car.v20": 0.15, "car.v21": 0.15, "car.v22": 0.3, "car.v12": 0.25, "car.v13": 0.25, "car.v14": 0.25, "car.v15": 0.25, "car.v16": 0.25, "car.v17": 0.25, "car.v18": 0.25, "car.v19": 0.2 };
@@ -106,7 +109,7 @@ export class Traffic {
       const base = hubs.length ? Math.abs(hubs[0][2] - hubs[hubs.length - 1][2]) : e.size[2] * 0.59;
       this.bodies.push({
         key, group: e.size[2] > 8 ? "bus" : e.size[1] > 2.2 ? "van" : "car", far: "no", close: split ? "no" : "yes", used: 0, shade: null, lods: e.lods.map(() => null), wheels: `${key}.wheel` in kinds && hubs.length === 4 ? kinds[`${key}.wheel`].lods.map(() => null) : null,
-        hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? (e.share as number | undefined) ?? 1,
+        inside: `${key}.steer` in kinds && e.helm ? { at: e.helm as number[], steer: [null], driver: [null] } : null, hubs, radius: (e.radius as number | undefined) ?? 0.33, length: e.size[2], base, share: SHARE[key] ?? (e.share as number | undefined) ?? 1,
       });
     }
     // The far forms of one car, one van and one bus stand in for those that aren't here yet; the rest comes while the city is already on the screen.
@@ -121,13 +124,14 @@ export class Traffic {
   private async fetch(body: Body, part: "far" | "near", urgent = false): Promise<void> {
     const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && kinds[b.key].glb === kinds[body.key].glb);
     for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
-    const names = all.flatMap((b) => (b.wheels ? [b.key, `${b.key}.wheel`] : [b.key]));
+    const names = all.flatMap((b) => [b.key, ...(b.wheels ? [`${b.key}.wheel`] : []), ...(b.inside && part === "near" ? [`${b.key}.steer`, `${b.key}.driver`] : [])]);
     try {
       const got = await track("props", loadProps(this.scene, "assets/props/", this.manifest, names, part, part === "far" ? (n) => this.shades(n) : undefined, urgent));
       const take = (to: (Group | null)[], key: string) => got.get(key)!.lods.forEach((l, i) => { if (l.length) to[i] = this.group(l, i); });
       for (const b of all) {
         take(b.lods, b.key);
         if (b.wheels) take(b.wheels, `${b.key}.wheel`);
+        if (b.inside && part === "near") { take(b.inside.steer, `${b.key}.steer`); take(b.inside.driver, `${b.key}.driver`); }
         if (part === "far") { b.far = "yes"; this.shade(b, got.get(b.key)!.shade); } else b.close = "yes";
       }
     } catch (e) { console.error(`traffic ${names.join(" ")} (${part}):`, e); } // stays "loading": not asked for again
@@ -155,7 +159,7 @@ export class Traffic {
   private leave(now: number): void {
     for (const b of this.bodies) {
       if (b.close !== "yes" || !this.manifest.kinds[b.key].near || now - b.used < 20000) continue;
-      for (const l of [b.lods, ...(b.wheels ? [b.wheels] : [])]) {
+      for (const l of [b.lods, ...(b.wheels ? [b.wheels] : []), ...(b.inside ? [b.inside.steer, b.inside.driver] : [])]) {
         for (const k of l[0]?.batches ?? []) k.mesh.dispose(false, false);
         l[0]?.places?.dispose();
         l[0] = null;
@@ -260,6 +264,7 @@ export class Traffic {
       if (as.shade && d < 60) this.put(as.shade[1], r.m, BARE, r.id);
       this.put(as.lods[lod], r.m, r.colour, r.id);
       if (as.wheels && lod < as.wheels.length) for (let i = 0; i < as.hubs.length; i++) { this.wheel(r.m, r.spin, as.hubs[i], i < 2 ? c.steer : 0, 0); this.put(as.wheels[lod], this.w, r.colour, r.id); }
+      if (as.inside && !lod) { this.helm(r.m, as.inside.at, clamp(c.steer * 4, 1.75)); this.put(as.inside.steer[0], this.w, r.colour, r.id); this.put(as.inside.driver[0], r.m, r.colour, r.id); }
       this.drawn++;
     }
     const g = this.guest;
@@ -272,6 +277,8 @@ export class Traffic {
       this.put(body.lods[lod], g.m, colour, this.guestId);
       if (body.shade) { this.put(body.shade[0], g.m, BARE, this.guestId); this.put(body.shade[1], g.m, BARE, this.guestId); }
       if (body.wheels && lod < body.wheels.length) for (let i = 0; i < body.hubs.length; i++) { this.wheel(g.m, g.spin[i >> 1], body.hubs[i], i < 2 ? g.steer : 0, g.lift[i]); this.put(body.wheels[lod], this.w, colour, this.guestId); }
+      g.turn = clamp(g.steer * 4, 1.75);
+      if (body.inside && !lod) { this.helm(g.m, body.inside.at, g.turn); this.put(body.inside.steer[0], this.w, colour, this.guestId); if (!g.driven) this.put(body.inside.driver[0], g.m, colour, this.guestId); }
       if (dark) near.push([-1, null, g.m, body]);
     } else if (this.guestId) { this.movers.free(this.guestId); this.guestId = 0; }
     if (frame % 30 === 0) for (const [c, r] of this.rides) if (r.seen !== frame) { this.movers.free(r.id); this.rides.delete(c); }
@@ -376,6 +383,20 @@ export class Traffic {
     }
     w[3] = w[7] = w[11] = 0;
     for (let j = 0; j < 3; j++) w[12 + j] = hub[0] * M[j] + (hub[1] + lift) * M[4 + j] + hub[2] * M[8 + j] + M[12 + j];
+    w[15] = 1;
+  }
+
+  /** Steering wheel: turned about its own axis, leaning away from the driver, in its place in the body. */
+  private helm(M: Float32Array, [x, y, z, lean]: number[], turn: number): void {
+    const { w } = this, c = Math.cos(turn), s = Math.sin(turn), cl = Math.cos(lean), sl = Math.sin(lean);
+    for (let j = 0; j < 3; j++) {
+      const r = M[j], up = M[4 + j] * cl + M[8 + j] * sl, on = M[8 + j] * cl - M[4 + j] * sl;
+      w[j] = c * r - s * up;
+      w[4 + j] = s * r + c * up;
+      w[8 + j] = on;
+      w[12 + j] = x * M[j] + y * M[4 + j] + z * M[8 + j] + M[12 + j];
+    }
+    w[3] = w[7] = w[11] = 0;
     w[15] = 1;
   }
 }
