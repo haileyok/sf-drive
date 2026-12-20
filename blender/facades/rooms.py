@@ -411,6 +411,56 @@ def wares(r, x0, x1, z0, z1, rows, depth=0.45, side=None, a0=0, a1=0, c=(0.62, 0
                 while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); u += bw + q.uniform(0.02, 0.15)
 
 
+def side(r, s, d0, d1, y0, y1, z0, z1, c, *a, **k):
+    """A box on the side wall s (-1 or 1), from d0 to d1 out of it."""
+    X = s * r.W / 2; p, q = X - s * d0, X - s * d1
+    r.box(min(p, q), max(p, q), y0, y1, z0, z1, c, *a, **k)
+
+
+def boards(r, c, h=1.05, rail=None, back=True, pitch=0.13):
+    """Tongue and groove boards along the lower walls, with a rail and a skirting."""
+    rail = rail or [v * 1.15 for v in c]; dark = [v * 0.35 for v in c]
+    for s in (-1, 1):
+        side(r, s, 0, 0.02, 0, r.D, 0, h, c, 0.45); side(r, s, 0, 0.045, 0, r.D, h, h + 0.05, rail, 0.4); side(r, s, 0, 0.035, 0, r.D, 0, 0.16, rail, 0.45)
+        y = pitch
+        while y < r.D: side(r, s, 0, 0.0212, y - 0.004, y + 0.004, 0.16, h, dark); y += pitch
+    if back:
+        r.box(-r.W / 2, r.W / 2, r.D - 0.02, r.D, 0, h, c, 0.45); r.box(-r.W / 2, r.W / 2, r.D - 0.045, r.D, h, h + 0.05, rail, 0.4); r.box(-r.W / 2, r.W / 2, r.D - 0.035, r.D, 0, 0.16, rail)
+
+
+def tiles(r, a, b=None, t=0.3, joint=(0.12, 0.12, 0.11), y1=None):
+    """Floor tiles with their joints; in two colours like a chessboard, or one that varies a little."""
+    q, y = r.r, 0
+    n = int(math.ceil(r.W / t))
+    r.box(-r.W / 2, r.W / 2, 0, y1 or r.D, 0, 0.002, joint, 0.8)
+    shades = [[v * k for v in a] for k in (0.88, 0.95, 1.0, 1.06)]
+    for j in range(int(math.ceil((y1 or r.D) / t))):
+        for i in range(n):
+            x0 = -r.W / 2 + i * t; c = (a if (i + j) & 1 else b) if b else q.choice(shades)
+            r.box(x0 + 0.004, min(r.W / 2, x0 + t - 0.004), j * t + 0.004, min(y1 or r.D, (j + 1) * t - 0.004), 0, 0.006, c, 0.3)
+
+
+def notices(r, s, y0, y1, z0=1.1, z1=1.95, n=9):
+    """A cork board with papers."""
+    q = r.r; side(r, s, 0, 0.02, y0 - 0.04, y1 + 0.04, z0 - 0.04, z1 + 0.04, (0.2, 0.13, 0.07)); side(r, s, 0, 0.024, y0, y1, z0, z1, (0.42, 0.28, 0.15), 0.95)
+    for k in range(n):
+        w, h = q.choice(((0.2, 0.28), (0.15, 0.2), (0.28, 0.2), (0.1, 0.14))); y, z = q.uniform(y0, y1 - w), q.uniform(z0, z1 - h); c = q.choice(((0.8, 0.79, 0.75), (0.8, 0.79, 0.75), (0.75, 0.68, 0.3), (0.35, 0.55, 0.65), (0.7, 0.35, 0.3)))
+        side(r, s, 0, 0.027 + 0.001 * k, y, y + w, z, z + h, c, 0.9)
+        for j in range(4): side(r, s, 0, 0.0275 + 0.001 * k, y + w * 0.12, y + w * q.uniform(0.5, 0.88), z + h * (0.75 - 0.17 * j), z + h * (0.79 - 0.17 * j), (0.1, 0.1, 0.12))
+
+
+def odds(r, s, y=0.45):
+    """What hangs beside the door of any shop: extinguisher, switches, thermostat, a pipe up the wall, a heater."""
+    X = s * (r.W / 2 - 0.12)
+    r.cyl(X, y, 0.75, 1.17, 0.07, (0.55, 0.04, 0.03), rough=0.3); r.cyl(X, y, 1.17, 1.26, 0.022, (0.05, 0.05, 0.05)); side(r, s, 0, 0.004, y - 0.12, y + 0.12, 1.42, 1.68, (0.6, 0.05, 0.04))
+    side(r, -s, 0, 0.012, y - 0.05, y + 0.12, 1.14, 1.27, (0.75, 0.74, 0.7), 0.3); side(r, -s, 0, 0.03, y + 0.22, y + 0.31, 1.45, 1.57, (0.7, 0.69, 0.66), 0.3)
+    r.cyl(-s * (r.W / 2 - 0.025), y - 0.18, 0, r.H, 0.014, (0.45, 0.45, 0.45), metal=0.8); side(r, -s, 0, 0.05, y - 0.24, y - 0.12, 0.3, 0.42, (0.5, 0.5, 0.5), metal=0.6)
+
+
+def wall_lamp(r, s, y, z=1.95, p=14, c=(0.95, 0.75, 0.45)):
+    X = s * (r.W / 2 - 0.14); side(r, s, 0, 0.12, y - 0.012, y + 0.012, z - 0.012, z + 0.012, (0.1, 0.09, 0.07)); r.cyl(X, y, z - 0.08, z + 0.09, 0.08, c, 0.05, emit=3); r.light(X - s * 0.1, y, z + 0.12, p, 0.06)
+
+
 def r12():  # hardware, paint, lamps, toys: a bit of everything
     r = Room(12, 5.6, 3.4, 6.5, (0.72, 0.72, 0.68), (0.5, 0.49, 0.46)); q = r.r
     wares(r, -2.78, 2.78, 0.08, 2.45, 5); wares(r, 0, 0, 0.08, 2.3, 5, side=1, a0=2.6, a1=6)
@@ -442,6 +492,12 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         a = k * 1.05; r.bar3((-2.35 + 0.08 * math.cos(a), 1.0 + 0.08 * math.sin(a), 0.1), (-2.35 + 0.2 * math.cos(a), 1.0 + 0.2 * math.sin(a), 1.45), 0.026, (0.55, 0.42, 0.26))
     for y in (1.2, 3.2, 5.2):
         for x in (-1.6, 0, 1.6): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.4, 16)
+    tiles(r, (0.46, 0.45, 0.41), t=0.305); odds(r, 1, 0.5); wares(r, 0, 0, 0.08, 1.35, 3, 0.4, side=1, a0=1.95, a1=2.6)
+    # seeds and cards on a turning stand, a stack of baskets, sheets of paper about offers
+    for k in range(5): r.cyl(2.2, 0.95, 0.35 + 0.28 * k, 0.55 + 0.28 * k, 0.17, mute([q.uniform(0.1, 0.8) for _ in range(3)], 0.7), 0.2, n=8)
+    r.cyl(2.2, 0.95, 0, 1.75, 0.02, (0.5, 0.5, 0.5), metal=0.9)
+    for k in range(6): r.box(-2.75, -2.38, 0.28, 0.72, 0.06 * k, 0.06 * k + 0.05, (0.45, 0.04, 0.03), 0.4)
+    for k in range(3): side(r, 1, 0, 0.004, 1.0 + 0.45 * k, 1.36 + 0.45 * k, 1.9, 2.4, [(0.7, 0.62, 0.1), (0.75, 0.74, 0.7), (0.6, 0.08, 0.06)][k])
     return r
 
 
@@ -460,6 +516,15 @@ def r13():
     r.box(-1.0, 1.0, 5.0, 5.5, 0, 1.0, (0.25, 0.24, 0.22)); r.frame(0, 2.2, 1.6, 1.0)
     for x in (-1.8, 0, 1.8):
         for y in (1.2, 2.8, 4.4): r.cyl(x, y, 3.3, 3.45, 0.06, (1, 1, 1), emit=8); r.light(x, y, 3.2, 55, 0.08)
+    r.skirting(); odds(r, 1, 0.4)
+    for s in (-1, 1):
+        # a shelf over the rail with folded things and boxes, a mirror by the window
+        side(r, s, 0, 0.34, 1.35, 5.3, 1.86, 1.89, (0.5, 0.36, 0.2)); y = 1.4
+        while y < 5.1:
+            w = r.r.uniform(0.24, 0.36)
+            if r.r.random() < 0.75: side(r, s, 0.03, 0.31, y, y + w, 1.89, 1.89 + r.r.uniform(0.08, 0.3), mute([r.r.uniform(0.08, 0.75) for _ in range(3)], 0.45), 0.95)
+            y += w + 0.05
+    side(r, -1, 0, 0.03, 0.55, 1.15, 0.25, 2.05, (0.35, 0.2, 0.1)); side(r, -1, 0, 0.034, 0.6, 1.1, 0.3, 2.0, (0.75, 0.77, 0.78), 0.02, metal=1)
     return r
 
 
@@ -473,7 +538,16 @@ def r14():
         r.cyl(x, y, 0.7, 0.74, 0.33, OAK); r.cyl(x, y, 0, 0.7, 0.03, (0.05, 0.05, 0.05)); r.cyl(x, y, 0, 0.02, 0.2, (0.05, 0.05, 0.05)); r.chair(x - 0.55, y, (0.08, 0.07, 0.06)); r.chair(x + 0.55, y, (0.08, 0.07, 0.06), -1); r.cyl(x + 0.1, y, 0.74, 0.84, 0.04, (0.8, 0.8, 0.78))
     for x in (-1.8, -0.6, 0.6, 1.8): r.pendant(x, 4.4, 2.35, 0.14, 42)
     for x in (-1.6, 0, 1.6): r.pendant(x, 1.9, 2.5, 0.16, 48)
-    r.plant(2.4, 5.6, 1.8); return r
+    r.plant(2.4, 5.6, 1.8)
+    boards(r, (0.17, 0.1, 0.055)); odds(r, 1, 0.35)
+    # a ledge along the wall with high stools, pictures and lamps over it, bags of coffee on a shelf, a board with papers
+    side(r, -1, 0, 0.36, 0.5, 3.6, 1.06, 1.1, OAK, 0.35)
+    for y in (0.8, 1.45, 2.1, 2.75, 3.4): r.cyl(-2.25, y, 0.68, 0.73, 0.17, (0.08, 0.07, 0.06)); r.cyl(-2.25, y, 0, 0.68, 0.02, (0.35, 0.35, 0.36), metal=0.9); r.cyl(-2.25, y, 0, 0.015, 0.2, (0.35, 0.35, 0.36), metal=0.9)
+    for y in (0.75, 1.55, 2.35, 3.2): r.frame(y, 1.75, 0.45, 0.6, side=-1)
+    for y in (1.15, 2.75): wall_lamp(r, -1, y, 2.25)
+    notices(r, 1, 0.75, 1.75, 1.2, 2.0, 11)
+    r.shelf(0, 0, 1.25, 2.35, 3, 0.26, side=1, a0=2.2, a1=4.0, goods=True); r.plant(2.45, 0.55, 1.1)
+    return r
 
 
 def r15():
@@ -530,6 +604,9 @@ def r20():  # a restaurant with white cloths and a bench along the wall
             r.chair(x + 0.62, y, (0.12, 0.07, 0.04), 0.2)
     r.box(0.6, 2.6, 6.3, 6.6, 0, 1.12, (0.18, 0.1, 0.05)); r.shelf(0.6, 2.6, 1.4, 2.6, 3, 0.25, goods=True); r.frame(2.6, 1.9, 0.9, 0.7, side=1); r.frame(4.4, 1.9, 0.9, 0.7, side=1); r.frame(3.6, 1.9, 1.4, 0.8, side=-1); r.door(-0.6)
     for x, y in ((-1.7, 1.9), (-1.7, 4.5), (1.7, 1.9), (1.7, 4.5), (0, 3.2)): r.pendant(x, y, 2.3, 0.17, 30, (0.95, 0.75, 0.45))
+    boards(r, (0.14, 0.075, 0.04), 1.1, back=False); odds(r, 1, 0.3)
+    for y in (0.9, 2.7, 5.2): wall_lamp(r, 1, y, 2.1)
+    r.frame(1.4, 1.95, 0.8, 0.6, side=-1); r.frame(0.75, 1.7, 0.5, 0.75, side=1); r.box(2.1, 2.7, 0.5, 0.95, 0, 1.05, (0.2, 0.11, 0.06), 0.35); r.box(2.2, 2.6, 0.6, 0.85, 1.05, 1.13, (0.75, 0.74, 0.7)); r.plant(-2.45, 0.55, 1.7)
     return r
 
 
@@ -546,6 +623,9 @@ def r21():  # a laundromat
     for x in (-0.5, 0.0, 0.5, 1.0): r.chair(x - 1.3, 6.4, (0.75, 0.35, 0.1), 1)
     for y in (1.2, 3.2, 5.2):
         for x in (-1.2, 1.2): r.panel(x - 0.09, x + 0.09, y - 0.6, y + 0.6, 3.2, 18)
+    tiles(r, (0.56, 0.56, 0.53), (0.3, 0.42, 0.46), 0.305); odds(r, 1, 0.35); notices(r, -1, 1.0, 2.2, 1.35, 2.1, 12)
+    side(r, 1, 0, 0.32, 0.55, 0.88, 0.7, 1.75, (0.6, 0.12, 0.08), 0.3); side(r, 1, 0.32, 0.325, 0.6, 0.83, 1.2, 1.65, (0.75, 0.74, 0.7), 0.3)
+    for k in range(3): side(r, -1, 0, 0.004, 2.6 + 0.9 * k, 3.2 + 0.9 * k, 1.5, 1.95, [(0.75, 0.74, 0.7), (0.72, 0.6, 0.12), (0.2, 0.35, 0.55)][k])
     return r
 
 
@@ -562,6 +642,9 @@ def r22():  # a barber
     for k in range(4): r.chair(2.2, 1.4 + 0.7 * k, (0.1, 0.1, 0.1), 1)
     r.frame(2.0, 1.9, 0.7, 1.0, side=1); r.frame(3.4, 1.9, 0.7, 1.0, side=1); r.door(1.4); r.shelf(-1.2, 0.4, 0, 2.0, 5, 0.3, goods=True)
     for y in (1.6, 3.4, 5.0): r.pendant(0.5, y, 2.6, 0.2, 55)
+    r.skirting((0.25, 0.25, 0.25)); odds(r, 1, 0.35); boards(r, (0.62, 0.62, 0.58), 0.95, (0.12, 0.12, 0.12), back=False, pitch=0.2)
+    for k in range(5): r.cyl(2.42, 0.62 + 0.06 * k, 0.95 + 0.1 * k, 0.99 + 0.1 * k, 0.02, (0.5, 0.5, 0.5))
+    r.frame(0.95, 1.75, 0.5, 0.7, side=1); r.frame(0.75, 1.7, 0.55, 0.8, side=-1); r.plant(-2.3, 0.45, 1.3)
     return r
 
 
@@ -573,6 +656,9 @@ def r23():  # a gallery
     for x in (-1.7, 0, 1.7):
         r.box(x - 0.015, x + 0.015, 0.8, 6.4, 3.55, 3.58, (0.05, 0.05, 0.05))
         for y in (1.6, 3.2, 4.8, 6.0): r.cyl(x, y, 3.34, 3.55, 0.05, (0.06, 0.06, 0.06)); r.cyl(x, y, 3.335, 3.34, 0.045, (1, 1, 1), emit=30); r.light(x, y, 3.25, 22, 0.06)
+    odds(r, 1, 0.3); r.box(-2.8, 2.8, 0, 7.0, 0, 0.001, (0.36, 0.35, 0.33), 0.25)
+    for y in (1.75, 3.5, 5.25): r.box(-2.8, 2.8, y - 0.004, y + 0.004, 0, 0.003, (0.12, 0.12, 0.11))
+    for s in (-1, 1): r.frame(0.75, 1.65, 0.6, 0.75, side=s); side(r, s, 0, 0.004, 1.15, 1.25, 1.2, 1.28, (0.75, 0.74, 0.72)); side(r, s, 0, 0.02, 0, 7.0, 0, 0.12, (0.72, 0.72, 0.71))
     return r
 
 
@@ -599,6 +685,10 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.box(1.4, 2.1, 1.7, 3.8, 0, 1.0, (0.3, 0.22, 0.15)); r.box(1.35, 2.15, 1.65, 3.85, 1.0, 1.04, (0.6, 0.6, 0.58)); r.shelf(0, 0, 0.9, 2.4, 5, 0.25, side=1, a0=1.6, a1=4.4, goods=True); r.box(1.5, 1.8, 2.2, 2.6, 1.04, 1.4, (0.1, 0.1, 0.11))
     for y in (1.0, 3.0, 5.0):
         for x in (-1.6, 0.2, 1.8): r.panel(x - 0.08, x + 0.08, y - 0.6, y + 0.6, 3.2, 15)
+    tiles(r, (0.5, 0.49, 0.45), t=0.305); odds(r, 1, 1.3)
+    side(r, -1, 0, 0.5, 0.1, 1.5, 0, 0.95, (0.12, 0.2, 0.42), 0.4); side(r, -1, 0.02, 0.48, 0.12, 1.48, 0.95, 0.99, (0.65, 0.75, 0.8), 0.1)
+    for k in range(4): side(r, -1, 0, 0.004, 0.15 + 0.36 * k, 0.45 + 0.36 * k, 1.35 + 0.1 * (k & 1), 1.85 + 0.1 * (k & 1), mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.8))
+    for k in range(7): side(r, 1, 0, 0.004, 0.12 + 0.2 * k, 0.28 + 0.2 * k, 1.25 + 0.3 * (k % 3), 1.48 + 0.3 * (k % 3), mute([r.r.uniform(0.1, 0.8) for _ in range(3)], 0.8))
     return r
 
 
@@ -612,7 +702,17 @@ def r25():  # a bar: dark wood, a wall of bottles with light behind them
     for k in range(6): y = 1.8 + 0.75 * k; r.cyl(0.4, y, 0.72, 0.78, 0.17, (0.3, 0.05, 0.04), 0.18); r.cyl(0.4, y, 0, 0.72, 0.03, (0.4, 0.4, 0.42), metal=0.9); r.cyl(0.4, y, 0, 0.02, 0.2, (0.4, 0.4, 0.42), metal=0.9)
     for y in (1.5, 3.2, 4.9): r.box(-2.75, -2.3, y - 0.6, y + 0.6, 0, 0.48, (0.25, 0.05, 0.04), 0.5, bevel=0.03); r.cyl(-1.7, y, 0.7, 0.74, 0.32, (0.25, 0.13, 0.06)); r.cyl(-1.7, y, 0, 0.7, 0.03, (0.05, 0.05, 0.05)); r.pendant(-1.7, y, 1.95, 0.12, 14, (0.95, 0.6, 0.25)); r.frame(y, 1.75, 0.6, 0.8, side=-1)
     for y in (2.2, 3.6, 5.0): r.pendant(1.2, y, 2.2, 0.13, 20, (0.95, 0.65, 0.3))
-    r.door(-0.8, c=(0.2, 0.1, 0.05)); return r
+    r.door(-0.8, c=(0.2, 0.1, 0.05))
+    boards(r, (0.10, 0.05, 0.028), 1.25, (0.17, 0.09, 0.05)); odds(r, 1, 0.3)
+    for y in (0.75, 2.35, 4.05): wall_lamp(r, -1, y, 1.85, 8, (0.95, 0.6, 0.25))
+    for k, y in enumerate((0.55, 1.1, 2.0, 2.75, 3.7)): r.frame(y, 2.35 if k & 1 else 1.95, 0.4, 0.5, side=-1)
+    for k in range(3): r.frame(0.55 + 0.42 * k, 1.75 + 0.25 * (k & 1), 0.34, 0.42, side=1)
+    # a game in the corner, glasses on a rack over the bar, beer signs that shine
+    r.box(2.05, 2.75, 0.35, 0.95, 0, 0.75, (0.05, 0.05, 0.06), 0.3); r.box(2.35, 2.75, 0.35, 0.95, 0.75, 1.75, (0.25, 0.03, 0.03), 0.3); r.box(2.33, 2.35, 0.42, 0.88, 0.95, 1.6, (0.5, 0.25, 0.1), 0.4, 1.2)
+    side(r, -1, 0.0, 0.05, 1.35, 1.8, 1.55, 1.8, (0.9, 0.2, 0.08), 0.4, 1.6)
+    r.box(0.9, 1.5, 1.5, 5.9, 2.35, 2.39, (0.14, 0.07, 0.04))
+    for k in range(26): r.cyl(1.05 + 0.3 * (k & 1), 1.65 + 0.16 * k, 2.2, 2.35, 0.035, (0.6, 0.62, 0.62), 0.03, rough=0.05, n=12)
+    return r
 
 
 def r26():  # records and books in bins
@@ -626,6 +726,8 @@ def r26():  # records and books in bins
     for k in range(8): r.frame(1.3 + 0.62 * k, 2.0 + 0.4 * (k % 2), 0.38, 0.38, side=-1)
     r.box(1.0, 2.2, 1.0, 1.6, 0, 1.0, (0.3, 0.18, 0.1)); r.box(1.2, 1.7, 1.1, 1.5, 1.0, 1.12, (0.05, 0.05, 0.05)); r.plant(2.3, 0.7, 1.4)
     for x, y in ((-1.5, 1.8), (0.4, 1.8), (-1.5, 4.2), (0.4, 4.2), (1.9, 3.0)): r.pendant(x, y, 2.6, 0.18, 48)
+    r.skirting((0.3, 0.2, 0.12)); odds(r, 1, 1.9); r.shelf(0, 0, 0, 1.1, 3, 0.3, side=-1, a0=0.3, a1=1.15); notices(r, 1, 0.35, 1.55, 1.35, 2.2, 14)
+    for k in range(5): r.frame(0.45 + 0.42 * k, 2.35, 0.36, 0.36, side=-1)
     return r
 
 
@@ -636,7 +738,22 @@ def r27():  # empty, to let
     for k in range(7): r.box(0.5, 0.9, 2.2 + 0.055 * k, 2.28 + 0.055 * k, 0.28 * (k + 1), 0.28 * (k + 1) + 0.02, (0.6, 0.45, 0.1))
     r.box(-2.4, -1.2, 5.6, 6.4, 0, 0.5, (0.45, 0.33, 0.2), 0.9); r.box(-2.3, -1.6, 5.7, 6.2, 0.5, 0.9, (0.5, 0.37, 0.23), 0.9); r.box(-1.9, -0.4, 6.98, 7, 0.3, 2.2, (0.55, 0.52, 0.46)); r.door(1.4)
     for k in range(5): r.cyl(-0.9 + 0.33 * k, 4.6 + 0.1 * (k % 2), 0, 0.3, 0.13, (0.7, 0.7, 0.68))
-    r.pendant(-0.3, 2.6, 2.7, 0.05, 70, (1, 1, 1), 40); return r
+    r.pendant(-0.3, 2.6, 2.7, 0.05, 70, (1, 1, 1), 40)
+    # what the last tenant left: marks of shelves on the walls, mended holes, wires, a floor half cleared of its tiles, post behind the door
+    q = r.r; tiles(r, (0.4, 0.37, 0.32), (0.33, 0.31, 0.28), 0.305, y1=2.4); r.box(-2.8, 2.8, 2.4, 7.0, 0, 0.003, (0.3, 0.28, 0.25), 0.8)
+    for k in range(26): x, y = q.uniform(-2.7, 2.7), q.uniform(2.35, 6.6); w = q.uniform(0.1, 0.5); r.box(x, min(2.8, x + w), y, y + q.uniform(0.08, 0.4), 0.003, 0.0045, [v * q.uniform(0.6, 1.3) for v in (0.33, 0.29, 0.23)], 0.9)
+    for s in (-1, 1):
+        for k in range(4): side(r, s, 0, 0.002, 0.7, 4.6, 0.55 + 0.45 * k, 0.59 + 0.45 * k, (0.5, 0.48, 0.43))
+        for y in (0.7, 1.7, 2.7, 3.7, 4.6): side(r, s, 0, 0.0025, y - 0.02, y + 0.02, 0.3, 2.2, (0.48, 0.46, 0.41))
+        for k in range(16): y, z, h = q.uniform(0.2, 6.5), q.uniform(0.4, 3.0), q.uniform(0.03, 0.12); side(r, s, 0, 0.003, y, y + h * q.uniform(0.8, 2.0), z, z + h, (0.85, 0.85, 0.83), 0.9)
+        side(r, s, 0, 0.015, 0, 5.2 if s < 0 else 2.1, 0, 0.13, (0.5, 0.48, 0.44))
+        side(r, s, 0, 0.0015, 0, 7.0, 0, 1.15, (0.55, 0.53, 0.48))
+    odds(r, 1, 0.45)
+    for k in range(3): r.bar3((-1.0 + 0.8 * k, 3.0, 3.5), (-1.0 + 0.8 * k + q.uniform(-0.15, 0.15), 3.0, 2.7 + 0.1 * k), 0.012, (0.05, 0.05, 0.05))
+    for k in range(24): x, y = q.gauss(0.9, 0.28), q.gauss(0.55, 0.22); w = q.uniform(0.1, 0.24); r.box(x, x + w, max(0.05, y), max(0.05, y) + w * q.uniform(0.6, 1.4), 0.007 + 0.002 * k, 0.0085 + 0.002 * k, q.choice([(0.8, 0.79, 0.75), (0.8, 0.79, 0.75), (0.65, 0.5, 0.2), (0.5, 0.12, 0.1), (0.2, 0.35, 0.55)]), 0.9)
+    r.bar3((-2.55, 1.1, 0.02), (-2.74, 1.25, 1.5), 0.028, (0.55, 0.42, 0.26)); r.box(-2.7, -2.4, 1.0, 1.15, 0, 0.12, (0.5, 0.35, 0.12), 0.95)
+    r.box(-2.75, -2.05, 1.9, 2.5, 0, 0.45, (0.45, 0.33, 0.2), 0.9); r.box(-2.65, -2.2, 1.95, 2.4, 0.45, 0.72, (0.5, 0.37, 0.23), 0.9); r.cyl(2.3, 1.3, 0, 0.36, 0.15, (0.72, 0.72, 0.7), 0.16); r.cyl(2.45, 1.75, 0, 0.36, 0.15, (0.72, 0.72, 0.7), 0.16)
+    return r
 
 
 for i in ONLY or range(28):

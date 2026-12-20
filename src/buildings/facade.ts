@@ -146,7 +146,7 @@ function resBase(x: Ctx): ResLook {
     case "edwardian": return { w: 0.95, h: 1.72, sill: 0.72, step: 2.2, kind: SASH.hung, trim: "edw", rev: 0.09, hood: hood === 1 ? 1 : 0, unit: 7.8, bay: 0.85, bw: 2.8, bp: 0.75, angled: r(31) < 0.86, bk: SASH.hung, garage: 0.72, stoop: 0.3 };
     case "marina": return { w: 1.15, h: 1.45, sill: 0.8, step: 2.8, kind: r(32) < 0.5 ? SASH.hungMulti : SASH.casement, trim: r(33) < 0.6 ? "flat" : "none", rev: 0.12, hood: 0, unit: 7.7, bay: 0.8, bw: 3.7, bp: 0.6, angled: r(31) < 0.55, bk: r(34) < 0.5 ? SASH.picture : SASH.casement, garage: 0.97, stoop: 0.35 };
     case "midcentury": return { w: 1.75, h: 1.4, sill: 0.85, step: 3.1, kind: SASH.slider, trim: r(33) < 0.45 ? "flat" : "none", rev: 0.08, hood: 0, unit: 8.0, bay: 0.4, bw: 3.6, bp: 0.6, angled: false, bk: SASH.picture, garage: 0.97, stoop: 0.15 };
-    case "modern_res": return { w: 1.9, h: 2.25, sill: 0.25, step: 2.9, kind: SASH.casement, trim: "none", rev: 0.13, hood: 0, unit: 7.8, bay: 0.55, bw: 3.6, bp: 0.75, angled: false, bk: SASH.picture, garage: 0.85, stoop: 0.1 };
+    case "modern_res": return { w: pick([1.9, 1.3, 2.3, 0.95], r(32)), h: pick([2.25, 2.2, 1.7, 2.3], r(32)), sill: pick([0.25, 0.25, 0.75, 0.2], r(32)), step: pick([2.9, 2.3, 3.3, 1.75], r(32)), kind: SASH.casement, trim: "none", rev: 0.13, hood: 0, unit: 7.8, bay: 0.55, bw: 3.6, bp: 0.75, angled: false, bk: SASH.picture, garage: 0.85, stoop: 0.1 };
     case "shed": return { w: 0.9, h: 1.1, sill: 1.0, step: 3.4, kind: SASH.slider, trim: "flat", rev: 0.05, hood: 0, unit: 0, bay: 0, bw: 0, bp: 0, angled: false, bk: 0, garage: 0.6, stoop: 0 };
     default: return { w: 1.0, h: 1.65, sill: 0.75, step: 2.5, kind: r(32) < 0.75 ? SASH.hung : SASH.hung2, trim: r(33) < 0.45 ? "edw" : "stone", rev: 0.12, hood: r(35) < 0.4 ? 1 : 0, unit: 0, bay: 0.72, bw: 3.0, bp: 0.8, angled: r(31) < 0.75, bk: SASH.hung, garage: 0.5, stoop: 0 };
   }
@@ -396,7 +396,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         if (h.u1 > h.u0) ops.push({ u0: h.u0, u1: h.u1, v0: h.y, v1: h.head, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         p = h.u1;
       }
-      const mat = st === "modern_res" && r(48) < 0.5 && i % 2 === 1 ? c.body2 : wall;
+      const mat = st === "modern_res" && r(48) < 0.34 && i > 1 && i === n - 1 ? c.body2 : wall;
       strip(k, F, a, e, Math.max(v0, low - 0.05), v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : soot);
       if (k.hi && st === "victorian" && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(F, a, e, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
       if (st === "modern_res" && i > 0 && e - a > 2.2 && r(49) < 0.6)
@@ -479,7 +479,7 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
   const { s, c, b, r } = x, { F } = f, st = b.style, pl = bayPlan(y), path = world(F, pl);
   const start = from < 0 ? f.bottom : floors[0], P = [F.sub(pl[0], pl[1], pl[2], pl[3]), F.sub(pl[2], pl[3], pl[4], pl[5]), F.sub(pl[4], pl[5], pl[6], pl[7])];
   for (const Q of P) Q.bay = P[0].tx * P[1].tx + P[0].tz * P[1].tz > 0.5;
-  const mat = st === "modern_res" || (st === "midcentury" && r(55) < 0.6) || (st === "edwardian" && r(55) < 0.2) ? c.body2 : wall;
+  const mat = ((st === "modern_res" || st === "midcentury") && r(55) < 0.6) || (st === "edwardian" && r(55) < 0.2) ? c.body2 : wall;
   const vic = st === "victorian", orn = vic && r(56) < 0.75, gild = vic && r(57) < 0.12;
   const soot = sootOf(x);
   if (from < 0) for (let j = 0; j < 3; j++) {
@@ -913,6 +913,18 @@ export function gridWall(x: Ctx, k: Look, F: Frame, floors: number[], n: number,
     s.front(F, at, len - pad, v0 + sill, v0 + sill + h);
     if (st === "commercial_old" && z.kind === SASH.chicago && r(61) < 0.6 && sill > 0.6)
       for (let j = 0; j < cols; j++) { s.use(c.trim); panel(s, F, pad + j * cw + (cw - w) / 2, pad + j * cw + (cw + w) / 2, v0 + 0.12, v0 + sill - 0.2, 0, 0.06, 0.03); }
+  }
+  if (k.hi && st === "office_mid" && !curtain) {
+    // slabs that show as bands, or the joints between cast panels: each storey, and between the windows
+    const high = Math.min(x.lv.g + 60, k.high ?? 1e9), slab = r(62) < 0.4 ? 0.05 + 0.09 * r(63) : 0, line: Mat = { ...c.body, r: c.body.r * 0.42, g: c.body.g * 0.41, b: c.body.b * 0.4 };
+    for (let i = 0; i < n; i++) {
+      const v = floors[i];
+      if (v < bottom + 0.1 || v > high) continue;
+      s.use(slab ? c.body : line);
+      if (slab) s.box(F, 0, len, v - 0.16, v + 0.2, 0, slab, ALL, 0.95);
+      else s.front(F, 0, len, v - 0.009, v + 0.009, 0.006);
+    }
+    if (!slab && !ribbon && z.pd < 0.05 && y0 < high) { s.use(line); for (let j = 1; j < nb; j++) { const u = pad + j * cw * z.m; s.front(F, u - 0.008, u + 0.008, y0, Math.min(top - 0.4, high), 0.006); } }
   }
   // piers
   if (z.pd > 0.05 && n > 0 && (k.hi || !curtain)) {

@@ -70,7 +70,7 @@ export function levels(b: Building, top: number, g: number): Levels {
 }
 
 const useOf = (b: Building) =>
-  b.use === "office" || b.use === "civic" || b.use === "school" || b.use === "hospital" || b.use === "industrial" ? USE.office : b.use === "parking" || /garage/i.test(b.name ?? "") ? USE.service : b.style === "church" ? USE.church : USE.home;
+  b.use === "office" || b.use === "civic" || b.use === "school" || b.use === "hospital" || b.use === "industrial" ? USE.office : b.use === "parking" || /garage/i.test(b.name ?? "") ? USE.service : b.style === "church" ? USE.church : b.use === "hotel" ? USE.hotel : USE.home;
 
 const q = (v: number, step: number) => Math.round(v / step) * step;
 

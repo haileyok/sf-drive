@@ -153,13 +153,16 @@ def attributes(recs):
                 yr = int(v)
         if ta and ta["year"]:
             yr = ta["year"]
-        if r["src"] == "osm" and not r.get("canopy") and (yr is None or yr < 2008) and "start_date" not in t:
+        guess = r["src"] == "osm" and not r.get("canopy") and (yr is None or yr < 2008) and "start_date" not in t
+        if guess:
             yr = 2016  # stands on ground that was empty or different in 2010
         elif r["src"] == "city" and yr and yr > 2011 and "start_date" not in t and not ta:
             yr = None  # the roll describes a later building than this one
         pit = main["kind"] in ("gable", "hip")
         q = {"use": use, "year": yr, "hgt": top - g0 if top - g0 > 42 else r["hgt"], "area": area, "units": f["units"], "zoning": f["zoning"],
-             "hood": f["hood"], "in_fire": bool(fire[k]), "seed": k, "gable": pit, "facade": (ta or {}).get("facade") or t.get("building:material", "")}
+             "hood": f["hood"], "in_fire": bool(fire[k]), "seed": k, "gable": pit, "facade": (ta or {}).get("facade") or t.get("building:material", ""),
+             "x": P[k].centroid.x, "z": P[k].centroid.y, "guess": guess}
+        yr = q["year"] = A.believed_year(q)
         style = A.decide_style(q)
         kn = A.known(t.get("name", ""), f["addr"] if area > 60 else "")
         style = kn.get("style", style)

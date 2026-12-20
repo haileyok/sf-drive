@@ -66,7 +66,7 @@ export const SASH_TABLE: readonly (readonly number[])[] = [
   [1, 6, 1, 6, 0.5, 0.05, 0.05, 0], // louvre
 ];
 /** Who is behind the glass: decides rooms, curtains and when the light is on. */
-export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6 } as const;
+export const USE = { home: 0, office: 1, shop: 2, lobby: 3, service: 4, spandrel: 5, church: 6, hotel: 7 } as const;
 /** Set on top of the sash type when the head of the opening is a semicircle. */
 export const ARCHED = 16;
 /** Set when the sashes are geometry (relief.ts): the shader draws only the pane and what is behind it. */
