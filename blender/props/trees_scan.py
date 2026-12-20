@@ -709,6 +709,9 @@ def seamless(a, axis, share=.12):
 def bark(name, sp):
     """a seamless tile of wide x high metres (round the trunk x along it) from a Poly Haven bark scan: colour, normal, occlusion/roughness"""
     import PIL.Image as PI
+    if sp["src"] == "gum":
+        import trees_gum
+        return trees_gum.bark(name, sp, DIR, kit.polyhaven_tex("metasequoia_bark", maps=("diff",), res="2k")["diff"])
     W, H = sp.get("size", (1024, 2048))
     src = kit.polyhaven_tex(sp["src"], maps=("diff", "nor_gl", "rough"), res="2k")
     out = {}
@@ -748,6 +751,10 @@ def bark(name, sp):
             out["c"] = str(DIR / f"{name}_albedo.png")
         elif m == "nor_gl":
             nn = a * 2 - 1
+            if sp.get("level"):                                       # the scanned trunk's own lumps: they look like warts on another one
+                from scipy.ndimage import gaussian_filter
+                for j in (0, 1):
+                    nn[..., j] -= sp["level"] * gaussian_filter(nn[..., j], sp.get("lump", .03) * H / sp["high"], mode="wrap")
             nn[..., :2] *= sp.get("bump", 1.0)
             PI.fromarray(((unit(nn) * .5 + .5) * 255 + .5).astype(np.uint8)).save(DIR / f"{name}_normal.png")
             out["n"] = str(DIR / f"{name}_normal.png")

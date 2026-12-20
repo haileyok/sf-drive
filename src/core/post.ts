@@ -42,7 +42,7 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
-  readonly on = { ao: true, taa: true, bloom: true, contact: true };
+  readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true };
   readonly movers: Movers;
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
@@ -74,6 +74,7 @@ export class Post {
   private readonly eye = new Vector3();
   private readonly prevEye = new Vector3();
   private readonly sunView = new Vector3();
+  private readonly upView = new Vector3();
   private readonly clean = new Matrix();
 
   constructor(private readonly scene: Scene, private readonly camera: Camera, private readonly env: Env, private readonly sky: Sky) {
@@ -92,7 +93,7 @@ export class Post {
     this.fx = {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
       blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
-      light: make("aoApply", glsl.APPLY, [], ["sceneMap", "aoMap"]),
+      light: make("aoApply", glsl.APPLY, [...view, "sheen", "up"], ["sceneMap", "aoMap", "depthMap"]),
       taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
@@ -127,7 +128,7 @@ export class Post {
   private resize(): void {
     const e = this.engine, W = e.getRenderWidth(true), H = e.getRenderHeight(true), w = Math.max(1, Math.round(W * sight.share)), h = Math.max(1, Math.round(H * sight.share));
     if (w === this.w && h === this.h && W === this.W && H === this.H) return;
-    const grown = W !== this.W || H !== this.H;
+    const grown = !this.rt || W !== this.W || H !== this.H;             // a page that starts out of sight has a canvas of no size
     this.w = w; this.h = h;
     this.W = W; this.H = H;
     this.target.resize({ width: w, height: h });
@@ -196,6 +197,12 @@ export class Post {
       e._bindTexture("depthMap", depth);
     });
     this.pass(fx.light, rt.lit, (e) => {
+      view(e);
+      const { night, wetness: wet } = this.env, U = this.upView.copyFromFloats(0, 1, 0);
+      Vector3.TransformNormalToRef(U, V, U);
+      e._bindTexture("depthMap", depth);
+      e.setFloat4("sheen", this.on.sheen ? Math.max(night, Math.min(1, wet * 3)) : 0, this.on.taa ? this.frame % 64 : 0, 0, 0);
+      e.setFloat3("up", U.x, U.y, U.z);
       e._bindTexture("sceneMap", color);
       e._bindTexture("aoMap", rt.ao2.texture);
     });
@@ -230,7 +237,7 @@ export class Post {
         this.pass(fx.down, out, (e) => {
           e._bindTexture("src", src.texture);
           e.setFloat2("texel", 1 / src.width, 1 / src.height);
-          e.setFloat("first", i === 0 ? 1 : 0);
+          e.setFloat("first", i === 0 ? 0.25 - 0.235 * this.env.night : 0);  // by day a glint counts for little, or it flickers; at night lamps may shine
         });
         src = out;
       });
@@ -277,7 +284,7 @@ export class Post {
     const L = this.sky.lightColor, s = Math.max(0, this.sky.lightDir.y) / Math.PI;
     const lum = (0.25 * L.r + 0.6 * L.g + 0.15 * L.b) * s + this.sky.ambientLuminance + 0.011 * this.env.night;
     // eyes adapt, but only partly: evenings stay dimmer than noon
-    this.exposure = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 0.6 * this.env.night) * Math.pow(2, this.bias);
+    this.exposure = (1.4 / Math.pow(Math.max(lum, 1e-4), 0.44)) * (1 + 2 * this.env.night) * Math.pow(2, this.bias);
     // ... and to what's in front of them (meter.ts): open up in a shaded street, close down facing a sunlit wall
     this.grey = lum * 0.17;
     this.ease = 1 - Math.exp(-dt * 1.2);

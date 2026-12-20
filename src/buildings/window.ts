@@ -1,4 +1,5 @@
 import { HOME_ROOMS, LAYERS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, USE } from "./layers";
+import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map((c) => `vec3(${c.map((v) => f((v / 255) ** 2.2)).join(",")})`).join(",")})`;
@@ -43,7 +44,7 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     bool up = H.z > 0.12 && ((t > 16.9 + 2.4 * H.x + h.y * 0.8 && t < bed) || (t > 29.7 + 2.3 * H.x && t < 31.9 + h.y));
     bool on = up ? h.x < (t > 29.0 ? 0.42 : use == ${USE.hotel} ? 0.55 : 0.72) : h.x > 0.976 && t > 18.0 && t < 31.0;
     if (!on) return;
-    float level = 0.30 * exp2(-4.3 * pow(h.z, 0.85)) * scale, s = up ? h.w : 0.95;
+    float level = ${f(0.30 * NIGHT.home)} * exp2(-4.3 * pow(h.z, 0.85)) * scale, s = up ? h.w : 0.95;
     bool kitchen = room == 3.0 || room == 9.0 || room == 11.0;
     if (fract(h.w * 13.7) < (kitchen ? 0.65 : 0.10)) warm = mix(vec3(1.0, 0.80, 0.58), vec3(0.95, 0.97, 1.0), step(0.93, h.y));
     float shot = floor(fClock.w / (1.3 + 2.6 * h.y) + h.z * 40.0), a = fh1(shot * 0.137 + h.x), b = fh1(shot * 0.311 + h.y);
@@ -60,14 +61,14 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
   if (use == ${USE.office}) {
     // whole floors stay lit for the cleaners; single rooms for whoever works late
     float busy = t < 18.0 ? 0.92 : t < 23.0 ? mix(0.78, 0.14, (t - 18.0) / 5.0) : t < 30.0 ? 0.08 : t < 32.5 ? mix(0.1, 0.85, (t - 30.0) / 2.5) : 0.92;
-    c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * 0.30 * exp2(-1.6 * h.z) * scale;
+    c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * ${f(0.30 * NIGHT.office)} * exp2(-1.6 * h.z) * scale;
   } else if (use == ${USE.shop}) {
     // bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine; then a light at the back in some
     int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
     float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : 0.05 * step(0.4, H.z);
     if (k == 10) open = 0.02 * step(0.7, H.z);
     c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.56, 0.24), vec3(1.0, 0.70, 0.42), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
-      * open * (dim ? 0.10 : cool ? 0.30 : 0.22) * exp2(-fract(H.z * 7.0)) * fClock.z * mix(0.3, 1.0, fClock.y);
+      * open * (dim ? 0.10 : cool ? 0.30 : 0.22) * exp2(-fract(H.z * 7.0)) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
   else if (use == ${USE.service}) c1 = warm * step(17.5, t) * step(t, 23.0 + 1.5 * h.y) * step(h.x, 0.13) * 0.14 * exp2(-3.0 * h.z) * scale;
   else c1 = vec3(1.0, 0.74, 0.48) * step(17.0, t) * step(t, 31.0 + h.x) * step(H.z, 0.9) * 0.16 * exp2(-1.8 * H.w) * scale;
@@ -202,7 +203,7 @@ vec3 houseAcross(float x, float y, float top, float side, float soft, vec3 amb, 
   float hw = fh2(vec2(lot * 5.0 + floor(c * 1.3) + side, fl)), glass = win * (1.0 - 0.8 * bar);
   wall = mix(wall, (hw < 0.35 ? vec3(0.40, 0.39, 0.36) * (amb * 0.4 + fSunCol.rgb * sun * 0.8) : amb * 0.07) + amb * 0.05, glass);
   float t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x, lit = glass * step(fract(hw * 7.7), t < 22.0 ? 0.42 : t < 24.0 ? 0.25 : 0.06) * fClock.y;
-  return wall + vec3(1.0, 0.62, 0.32) * lit * 0.05 * fClock.z * (0.3 + 1.4 * fh1(hw * 3.3));
+  return wall + vec3(1.0, 0.62, 0.32) * lit * ${f(0.05 * NIGHT.home)} * fClock.z * (0.3 + 1.4 * fh1(hw * 3.3));
 }
 
 /** Sun on the street at G: 0 where a house stands in the way, less under a crown. */

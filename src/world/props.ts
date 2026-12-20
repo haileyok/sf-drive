@@ -2,22 +2,32 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
-import { Vector3 } from "@babylonjs/core/Maths/math.vector";
+import type { Buffer } from "@babylonjs/core/Buffers/buffer";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { inside, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
-import { type Manifest, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { type Manifest, type ManifestEntry, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
 import { view } from "../core/view";
-import { FarTrees } from "../props-dev/farTrees";
+import { FarTrees, type FarThing } from "../props-dev/farTrees";
+import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
-import { setBand, setupTree, TREE_LODS, wind } from "../props-dev/trees";
-import { casterLayers } from "../core/shadowCull";
+import { StreetMirror } from "../props-dev/streetMirror";
+import { setupTree, TREE_LODS, wind } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
+import { TilePool } from "./tilePool";
+import { NIGHT } from "../core/accents";
+
+/*
+ * On the player's machine the page runs without a compiler, and every line here costs ten times as much. So nothing in `fill` grows with the number
+ * of things in the city: tiles hold cells of 64 m, cells hold groups of things with the same reach, and a cell out of reach, behind the viewer or
+ * behind houses is one test. What a thing needs to know about its kind is looked up once (Sort). A form remembers which thing stands at which
+ * place of its list (`who`): only what is new there is written and sent to the graphics card, once for all meshes of the form.
+ */
 
 /** x, y, z (world), heading, scale, variant, then whatever the kind adds. */
 export type Row = number[] & { extra?: unknown };
@@ -30,7 +40,7 @@ const RANGE: [RegExp, number, number][] = [
   [/^signal_head/, 500, 40],
   [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
-  [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet/, 420, 45],
+  [/^bus_shelter|^subway|^ad_column|^street_toilet|^flagpole|^parklet|^cable_car/, 420, 45],
   [/^sign$|^street_blade|^sign_post/, 190, 22],
   [/./, 170, 18],
 ];
@@ -46,29 +56,80 @@ const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
 const TREE_SHADE = 180;
 
-interface Bucket {
+/** One mesh of a form: a material's worth of triangles. */
+interface Part {
   mesh: Mesh;
   slot: string;
-  matrix: Float32Array;
-  color: Float32Array | null;
+  /** where Babylon keeps the number of instances to draw; its own setter checks more than is needed five times a frame */
+  store: Store;
   glow: Float32Array | null;
+  glowAt: number;
+  color: Float32Array | null;
   sign: Float32Array | null;
+  hand: Hand;
+}
+/** All meshes of one LOD of a kind, or one of its shadow meshes: the same things stand in all of them, at the same places. */
+interface Form extends Troop {
+  kind: Kind;
+  l: number;
+  shade: boolean;
+  parts: Part[];
+  /** has parts with a glow or a street name of their own */
+  glows: boolean;
+  signs: boolean;
+  paints: boolean;
+  who: (Placed | null)[];
+  matrix: Float32Array;
+  buffer: Buffer | null;
+  /** needs new buffers on the graphics card */
+  grown: boolean;
+  /** the round it was last filled in */
+  round: number;
   n: number;
   /** Instances are sorted. The first `seen` stand in the picture, up to `fine` they throw their shadow into the finest map too, all of them into the coarser ones. */
   seen: number;
   fine: number;
+  maps: Int32Array;
+  /** the places that changed */
+  from: number;
+  to: number;
+  /** the box round all of them, while a round is under way */
+  a0: number; b0: number; c0: number; a1: number; b1: number; c1: number;
+  /** how far a thing reaches from its place, m */
+  wide: number;
+  tall: number;
+}
+/** What all things of one key have in common. */
+interface Sort {
+  key: string;
+  entry: ManifestEntry;
+  /** what stands for it beyond SHARED: often itself */
+  plain: Sort;
+  kind: Kind | null;
+  state: "open" | "waiting" | "missing" | "there";
+  range: number;
+  /** height, half its length, and the radius for being in the picture, m at scale 1 */
+  high: number;
+  half: number;
+  side: number;
+  /** what a car runs into: 0 nothing, 1 a post, 2 a box, 3 a car */
+  solid: number;
 }
 interface Kind {
   key: string;
+  sort: Sort;
   prop: Prop;
   range: number;
   near: number;
-  lods: Bucket[][];
+  lods: Form[];
   /** Meshes for its shadow, if it has any of its own. Cars: a finer and a coarse one, all looks of a body use those of the first. Trees: one, for LOD0 and 1. */
-  shade: Bucket[];
+  shade: Form[];
+  own: boolean;
   /** where LOD2 and LOD3 begin, m */
   coarse: number;
   rough: number;
+  /** a tree: from where to where its forms go over into one another (trees.ts), with the slack */
+  tree: { n0: number; n1: number; f0: number; f1: number } | null;
   /** the LOD0 file: not asked for, on its way, there (or no such file) */
   close: "no" | "loading" | "yes";
   /** the LOD that throws the shadow into the finest map: cars have 70 to 90 k triangles near by, there LOD1 does it */
@@ -78,12 +139,24 @@ interface Kind {
 }
 interface Placed {
   key: string;
+  sort: Sort;
   m: Float32Array; // 16
   x: number; y: number; z: number;
+  /** scale across and up */
+  s: number;
+  sy: number;
   tint: number;
+  r: number; g: number; b: number; // the same, linear
   glow: Float32Array | null; // one value per emissive slot, owned by whoever drives it
   text?: [string, number, boolean]; // street name, block, large
+  far: FarThing | null;
 }
+/** Things of one cell that are drawn as far as one another. */
+interface Group { range: number; high: number; side: number; wait: boolean; sorts: Sort[]; things: Placed[]; box: Box }
+/** Middle and radius of where they stand; the box holds all of them with their height. */
+interface Box { cx: number; cz: number; r: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
+interface Cell { groups: Group[]; range: number; wait: boolean; high: number; box: Box }
+interface Tile { cells: Cell[]; range: number; box: Box }
 
 /** Emissive slots and the light they give when fully on (linear, scene units). */
 export const SLOTS: Record<string, [number, number, number]> = {
@@ -92,21 +165,48 @@ export const SLOTS: Record<string, [number, number, number]> = {
   lamp_glow: [1.0, 0.86, 0.68], head_light: [1, 0.96, 0.9], tail_light: [1.0, 0.03, 0.02],
 };
 
+/** Side of a cell, m. */
+const CELL = 64;
+const span = (): Box => ({ cx: 0, cz: 0, r: 0, x0: 1e9, y0: 1e9, z0: 1e9, x1: -1e9, y1: -1e9, z1: -1e9 });
+/** Takes a box with its circle into another one. */
+function widen(b: Box, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+  if (x0 < b.x0) b.x0 = x0;
+  if (y0 < b.y0) b.y0 = y0;
+  if (z0 < b.z0) b.z0 = z0;
+  if (x1 > b.x1) b.x1 = x1;
+  if (y1 > b.y1) b.y1 = y1;
+  if (z1 > b.z1) b.z1 = z1;
+}
+/** `list` without its last `.v<n>`: the looks of one thing. */
+const family = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf(".v")));
+
 export class Props {
   private manifest: Manifest = { kinds: {} };
-  private readonly kinds = new Map<string, Kind | "loading" | "missing">();
-  private readonly tiles = new Map<string, Placed[] | "loading">();
-  private readonly fixed: Placed[] = [];
+  private readonly kinds = new Map<string, Kind>();
+  private readonly sorts = new Map<string, Sort>();
+  private readonly tiles = new Map<number, Tile | "loading">();
+  /** Things placed by code: they stay, whatever becomes of the tile they stand in. */
+  private readonly fixed = new Map<number, { all: Placed[]; tile: Tile | null }>();
   private lx = 1e9;
   private lz = 1e9;
   private lyaw = 9;
+  /** where the tiles in reach were last looked through */
+  private tx = 1e9;
+  private tz = 1e9;
   private dirty = true;
   private loads = 0;
-  private readonly plain = new Map<string, string>();
   private readonly names: BladeText;
-  /** what is in use, for the counts per pass */
-  private live: Bucket[] = [];
+  /** the forms in use, and those of them with lamps */
+  private live: Form[] = [];
+  private lit: Form[] = [];
+  /** Babylon sees one mesh for each material */
+  private readonly gangs: Gangs;
+  private round = 0;
+  /** some lamp has changed */
+  private lamps = false;
   private lpitch = 9;
+  /** in the last round nobody could say what houses hide */
+  private blind = false;
   private readonly far: FarTrees;
   radius = 700;
   count = 0;
@@ -116,14 +216,7 @@ export class Props {
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
     this.names = new BladeText(scene);
     this.far = new FarTrees(scene, "assets/props/", () => this.manifest, shadows);
-    // the shadow maps need things that the picture doesn't, and each map its own form of them
-    const map = shadows?.getShadowMap();
-    map?.onBeforeRenderObservable.add((layer) => {
-      for (const b of this.live) b.mesh.thinInstanceCount = layer === 0 ? b.fine || b.n : b.n;
-    });
-    map?.onAfterUnbindObservable.add(() => {
-      for (const b of this.live) b.mesh.thinInstanceCount = b.seen || b.n; // never 0: that would mean a plain mesh
-    });
+    this.gangs = new Gangs(scene, shadows);
   }
 
   async init(): Promise<void> {
@@ -131,28 +224,36 @@ export class Props {
   }
 
   get settled(): boolean {
-    return this.loads === 0 && !this.dirty;
+    return this.loads === 0 && !this.dirty && !this.job.on;
   }
 
   /** What stands on the ground around x, z, as boxes a car can run into. */
   solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number }[]): void {
     out.length = 0;
-    const add = (p: Placed) => {
-      if (Math.abs(p.x - x) > r || Math.abs(p.z - z) > r) return;
-      const car = p.key.startsWith("parked_car");
-      if (!car && !/^(tree_|palm_|lamp_|signal_(pole|post|cab)|muni_pole|utility_pole|hydrant|mailbox|bus_shelter)/.test(p.key)) return;
-      const e = this.manifest.kinds[p.key], s = p.key.startsWith("bus_shelter") || p.key.startsWith("signal_cab");
-      out.push({ x: p.x, z: p.z, heading: Math.atan2(p.m[8], p.m[10]), length: car || s ? e.size[2] : 0.34, width: car ? e.size[0] - 0.25 : s ? e.size[0] : 0.34, v: 0 });
+    const from = (t: Tile | "loading" | null | undefined) => {
+      if (!t || t === "loading") return;
+      for (const c of t.cells) {
+        if (Math.abs(c.box.cx - x) > r + c.box.r || Math.abs(c.box.cz - z) > r + c.box.r) continue;
+        for (const g of c.groups)
+          for (const p of g.things) {
+            const kind = p.sort.solid;
+            if (!kind || Math.abs(p.x - x) > r || Math.abs(p.z - z) > r) continue;
+            const size = p.sort.entry.size, car = kind === 3;
+            out.push({ x: p.x, z: p.z, heading: Math.atan2(p.m[8], p.m[10]), length: kind > 1 ? size[2] : 0.34, width: car ? size[0] - 0.25 : kind === 2 ? size[0] : 0.34, v: 0 });
+          }
+      }
     };
-    for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) add(p);
-    for (const p of this.fixed) add(p);
+    for (let j = Math.floor((z - r) / TILE); j <= Math.floor((z + r) / TILE); j++)
+      for (let i = Math.floor((x - r) / TILE); i <= Math.floor((x + r) / TILE); i++) { from(this.tiles.get(at(i, j))); from(this.fixed.get(at(i, j))?.tile); }
   }
 
   /** Things placed by code rather than by tile files (signal heads). Returns handles whose `glow` may be changed. */
   addFixed(kind: string, variant: number, x: number, y: number, z: number, heading: number, glow: Float32Array | null): void {
-    const key = this.look(`${kind}.v${variant}`, x, z, []) ?? this.resolve(kind, variant);
+    const key = this.look(`${kind}.v${variant}`, x, z, NOBODY) ?? this.resolve(kind, variant);
     if (!key) return;
-    this.fixed.push(this.make(key, x, y, z, heading, 1, 0, 0, -1, glow));
+    const id = at(Math.floor(x / TILE), Math.floor(z / TILE)), t = this.fixed.get(id) ?? this.fixed.set(id, { all: [], tile: null }).get(id)!;
+    t.all.push(this.make(key, x, y, z, heading, 1, 0, 0, -1, glow));
+    t.tile = null;
     this.dirty = true;
   }
 
@@ -164,12 +265,11 @@ export class Props {
   }
 
   /** A look for something standing at x, z: always the same one for a spot, and not one that already stands within 45 m if that can be had. */
-  private look(kind: string, x: number, z: number, out: Placed[]): string | null {
+  private look(kind: string, x: number, z: number, out: Neighbours): string | null {
     const n = this.manifest.looks?.[kind] ?? 0;
     if (n < 2) return null;
     let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
-    const near = new Set<string>();
-    for (const p of out) if (Math.abs(p.x - x) < 45 && Math.abs(p.z - z) < 45) near.add(p.key);
+    const near = out.alike(kind, x, z);
     let key = "";
     for (let k = 0; k < 8; k++) {
       h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
@@ -181,11 +281,10 @@ export class Props {
 
   /** A tree of about the wanted height (scale x the kind's reference height). A look is drawn between 0.8 and 1.25 times its own size, so that leaves
    *  and bark keep theirs. The nearest height wins, but not over a look that already stands within 45 m; chance decides between equals. */
-  private tree(kind: string, x: number, z: number, scale: number, out: Placed[]): { key: string; scale: number } | null {
+  private tree(kind: string, x: number, z: number, scale: number, out: Neighbours): { key: string; scale: number } | null {
     const n = this.manifest.looks?.[kind] ?? 0, ref = this.manifest.kinds[`${kind}.v0`]?.ref as number | undefined;
     if (n < 2 || !ref) return null;
-    const near = new Set<string>();
-    for (const p of out) if (Math.abs(p.x - x) < 45 && Math.abs(p.z - z) < 45) near.add(p.key);
+    const near = out.alike(kind, x, z);
     let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
     let best: { key: string; scale: number } | null = null, least = Infinity;
     for (let k = 0; k < n; k++) {
@@ -200,10 +299,10 @@ export class Props {
   }
 
   /** Bare soil with fallen leaves or needles for a tree in a lawn, turned to the slope. */
-  private foot(key: string, t: Placed, out: Placed[]): Placed | null {
+  private foot(key: string, t: Placed, out: Neighbours): Placed | null {
     const g = this.heights, c = g?.surfaceAt(t.x, t.z);
     if (!g || (c !== 4 && c !== 5) || !this.manifest.looks?.treefoot) return null;
-    const own = (this.manifest.kinds[key].height as number | undefined) ?? 8, tall = own * Math.hypot(t.m[4], t.m[5], t.m[6]);
+    const own = (this.manifest.kinds[key].height as number | undefined) ?? 8, tall = own * t.sy;
     const needles = /cypress|pine|redwood/.test(key);
     const look = needles ? `treefoot.v${(Math.round(t.x * 7) & 1) * 4 + 2}` : this.look("treefoot", t.x, t.z, out);
     if (!look || !(look in this.manifest.kinds)) return null;
@@ -213,16 +312,26 @@ export class Props {
     return this.make(look, t.x, t.y - 0.025, t.z, h, Math.min(1.7, Math.max(0.6, 0.5 + tall / 16)), Math.atan2(front, n.y), -Math.asin(side), -1, null);
   }
 
+  /** What is known about a key, worked out when the first thing of it is placed. */
+  private sort(key: string): Sort {
+    const have = this.sorts.get(key);
+    if (have) return have;
+    const entry = this.manifest.kinds[key], [, range] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!, { size } = entry, long = Math.max(size[0], size[2]);
+    const box = /^(bus_shelter|signal_cab|cable_car)/.test(key);
+    const s: Sort = {
+      key, entry, plain: null!, kind: null, state: "open", range, high: entry.max[1], half: 0.5 * long, side: 0.6 * long,
+      solid: key.startsWith("parked_car") ? 3 : box ? 2 : /^(tree_|palm_|lamp_|signal_(pole|post)|muni_pole|utility_pole|hydrant|mailbox)/.test(key) ? 1 : 0 };
+    this.sorts.set(key, s);
+    const c = this.common(key);
+    s.plain = c === key ? s : this.sort(c);
+    return s;
+  }
+
   /** The look that stands for all of them in the distance. */
   private common(key: string): string {
-    let c = this.plain.get(key);
-    if (c === undefined) {
-      const e = this.manifest.kinds[key], own = e?.own || e?.lods.some((l) => l.slots.some((q) => /^(paint_|car_cover)/.test(q))); // a company's van keeps its colours, a covered car its cover
-      c = SHARES.test(key) && !own ? key.replace(/(\.v\d+)\.v\d+$/, "$1.v0") : key;
-      if (!(c in this.manifest.kinds)) c = key;
-      this.plain.set(key, c);
-    }
-    return c;
+    const e = this.manifest.kinds[key], own = e?.own || e?.lods.some((l) => l.slots.some((q) => /^(paint_|car_cover)/.test(q))); // a company's van keeps its colours, a covered car its cover
+    const c = SHARES.test(key) && !own ? key.replace(/(\.v\d+)\.v\d+$/, "$1.v0") : key;
+    return c in this.manifest.kinds ? c : key;
   }
 
   private make(key: string, x: number, y: number, z: number, h: number, s: number, pitch: number, roll: number, tint: number, glow: Float32Array | null): Placed {
@@ -234,31 +343,33 @@ export class Props {
       s * cp * sy, s * -sp, s * cp * cy, 0,
       x, y, z, 1,
     ]);
-    return { key, m, x, y, z, tint, glow };
+    const c = tint < 0 ? 0xffffff : tint;
+    return { key, sort: this.sort(key), m, x, y, z, s, sy: s, tint, r: Math.pow(((c >> 16) & 255) / 255, 2.2), g: Math.pow(((c >> 8) & 255) / 255, 2.2), b: Math.pow((c & 255) / 255, 2.2), glow, far: this.far.thing(key, m) };
   }
 
-  private ensure(key: string): Kind | null {
-    const k = this.kinds.get(key);
-    if (k === "loading" || k === "missing") return null;
-    if (k) return k;
+  private ensure(s: Sort): void {
+    if (s.state !== "open") return;
     // everything in the same file comes along, so that it's fetched once
-    const glb = this.manifest.kinds[key].glb;
-    const names = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb);
-    for (const n of names) this.kinds.set(n, "loading");
+    const glb = s.entry.glb;
+    const all = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb).map((n) => this.sort(n));
+    for (const q of all) q.state = "waiting";
     this.loads++;
-    track("props", loadProps(this.scene, "assets/props/", this.manifest, names, "far", (n) => this.shades(n)))
+    track("props", loadProps(this.scene, "assets/props/", this.manifest, all.map((q) => q.key), "far", (n) => this.shades(n)))
       .then((map) => {
-        for (const [n, prop] of map) this.kinds.set(n, this.prepare(n, prop));
+        for (const q of all) {
+          q.kind = this.prepare(q, map.get(q.key)!);
+          q.state = "there";
+          this.kinds.set(q.key, q.kind);
+        }
       })
       .catch((e) => {
         console.error(`props ${glb}:`, e);
-        for (const n of names) this.kinds.set(n, "missing");
+        for (const q of all) q.state = "missing";
       })
       .finally(() => {
         this.loads--;
         this.dirty = true;
       });
-    return null;
   }
 
   /** The meshes a kind needs for its shadow alone. Cars: a finer and a coarse one, for all looks of a body together; trees: a light one. */
@@ -269,68 +380,71 @@ export class Props {
     return e.far && e.near ? [{ name: `shade ${key}`, tree: e.lods[1].node }] : [];
   }
 
-  private prepare(key: string, prop: Prop): Kind {
-    const [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
+  private prepare(sort: Sort, prop: Prop): Kind {
+    const { key, entry } = sort, [, range, near] = RANGE.find(([re]) => re.test(key.replace(/(\.v\d+)+$/, "")))!;
     const wishes = this.shades(key), shade = prop.shade.filter((m) => !!m);
-    if (wishes.length ? shade.length === wishes.length : !!this.shadows && CARS.test(key) && prop.lods.length > 2) this.own.add(key); // before its other forms are made: those then throw none
-    const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1);
+    const own = wishes.length ? shade.length === wishes.length : !!this.shadows && CARS.test(key) && prop.lods.length > 2; // its other forms then throw none
+    const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1), [n0, n1] = TREE_LODS.near, [f0, f1] = entry.far && entry.near ? TREE_LODS.far(entry.height as number) : [0, 0];
     const k: Kind = {
-      key, prop, range, near, lods: prop.lods.map((meshes, l) => this.buckets(key, meshes, l)), shade: [], coarse: near * coarse, rough: near * rough,
-      close: prop.entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
-    for (const mesh of shade) {
-      this.shadows!.addShadowCaster(mesh, false);
-      k.shade.push({ mesh, slot: "shade", matrix: new Float32Array(16 * 16), color: null, glow: null, sign: null, n: 0, seen: 0, fine: 0 });
-    }
+      key, sort, prop, range, near, lods: [], shade: [], own, coarse: near * coarse, rough: near * rough, tree: entry.far !== undefined && entry.near !== undefined ? { n0, n1, f0, f1 } : null,
+      close: entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
+    k.lods = prop.lods.map((meshes, l) => this.form(k, meshes, l));
+    k.shade = shade.map((mesh, i) => this.form(k, [mesh], i, true));
     this.bands(k);
     return k;
   }
 
-  /** Kinds that throw their shadow with a mesh made for that. */
-  private readonly own = new Set<string>();
-  /** Every mesh of a kind. */
-  private *every(k: Kind): Generator<Bucket> {
-    for (const l of k.lods) yield* l;
-    yield* k.shade;
-  }
-
   /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it. */
   private bands(k: Kind): void {
-    if (!k.prop.entry.far || !k.prop.entry.near) return;
-    const [n0, n1] = TREE_LODS.near, [f0, f1] = TREE_LODS.far(k.prop.entry.height as number);
-    for (const b of k.lods[0]) setBand(b.mesh, -2, -1, n0, n1);
-    for (const b of k.lods[1]) k.close === "yes" ? setBand(b.mesh, n0, n1, f0, f1) : setBand(b.mesh, -2, -1, f0, f1);
+    if (!k.tree) return;
+    const { n0, n1, f0, f1 } = k.tree;
+    for (const b of k.lods[0].parts) b.hand.band = new Float32Array([-2, -1, n0, n1]);
+    for (const b of k.lods[1].parts) b.hand.band = new Float32Array(k.close === "yes" ? [n0, n1, f0, f1] : [-2, -1, f0, f1]);
   }
 
-  private buckets(key: string, meshes: Mesh[], l: number): Bucket[] {
-    return meshes.map((mesh): Bucket => {
-        const mat = mesh.material as PBRMaterial | null;
-        const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
-        const glows = slot in SLOTS;
-        if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
-          mat.emissiveColor = Color3.Black();
-          mat.emissiveTexture = null;
-          new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night);
-        }
-        const face = slot === "blade_face" || slot === "blade_text";
-        if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
-        if (mat) {
-          mat.maxSimultaneousLights = 4;
-          mat.zOffset = 0;
-        }
-        if (mat && /^(tree|palm)_/.test(key)) { // vertex colours are wind and shade data here
-          const d = this.manifest.materials?.[slot] as { translucency?: { k: number }; tone?: number[] } | undefined;
-          setupTree(mesh, true, d?.translucency, d?.tone);
-        }
-        mesh.isPickable = false;
-        mesh.receiveShadows = true;
-        mesh.alwaysSelectAsActiveMesh = true;
-        mesh.doNotSyncBoundingInfo = true;
-        if (l <= 1 && !glows && !this.own.has(key)) {
-          this.shadows?.addShadowCaster(mesh, false); // reach() says into which maps
-          if (/^tree_(bits|stake)/.test(slot)) this.shadows?.removeShadowCaster(mesh, false); // too small to tell
-        }
-        return { mesh, slot, matrix: new Float32Array(16 * 16), color: slot === "paint" ? new Float32Array(16 * 4) : null, glow: glows ? new Float32Array(16) : null, sign: face ? new Float32Array(16 * 4) : null, n: 0, seen: 0, fine: 0 };
-    });
+  private form(k: Kind, meshes: Mesh[], l: number, shade = false): Form {
+    const { size } = k.prop.entry;
+    const f: Form = {
+      kind: k, l, shade, parts: [], glows: false, signs: false, paints: false, picture: 0, maps: new Int32Array(4), mirror: 0,
+      who: new Array<Placed | null>(16).fill(null), matrix: new Float32Array(16 * 16), buffer: null, grown: false, round: -1, n: 0, seen: 0, fine: 0, from: 0, to: -1,
+      wide: Math.max(size[0], size[2]) * 0.75, tall: size[1] + 1, a0: 0, b0: 0, c0: 0, a1: 0, b1: 0, c1: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
+    f.parts = meshes.map((m) => this.part(k, f, m));
+    f.glows = f.parts.some((p) => p.glow);
+    f.signs = f.parts.some((p) => p.sign);
+    f.paints = f.parts.some((p) => p.color);
+    return f;
+  }
+
+  private part(k: Kind, f: Form, mesh: Mesh): Part {
+    const { l, shade } = f;
+    mesh.doNotSyncBoundingInfo = true;
+    const store = storeOf(mesh);
+    if (shade) return { mesh, slot: "shade", store, glow: null, glowAt: 0, color: null, sign: null, hand: this.gangs.join(mesh, f, true, []) };
+    const { key } = k, mat = mesh.material as PBRMaterial | null;
+    const slot = (mat?.name ?? "").replace(/\.\d+$/, "");
+    const glows = slot in SLOTS;
+    if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
+      mat.emissiveColor = Color3.Black();
+      mat.emissiveTexture = null;
+      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night, slot === "lamp_glow" ? NIGHT.streetLamp : slot === "tail_light" ? NIGHT.tail : slot === "head_light" ? NIGHT.head : NIGHT.signal);
+    }
+    const face = slot === "blade_face" || slot === "blade_text";
+    if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
+    if (mat) {
+      mat.maxSimultaneousLights = 4;
+      mat.zOffset = 0;
+    }
+    const tree = !!mat && TREES.test(key);
+    if (tree) { // vertex colours are wind and shade data here
+      const d = this.manifest.materials?.[slot] as { translucency?: { k: number }; tone?: number[] } | undefined;
+      setupTree(mesh, true, d?.translucency, d?.tone);
+    }
+    mesh.isPickable = false;
+    mesh.receiveShadows = true;
+    const color = slot === "paint", extra = [...(color ? ["instanceColor"] : []), ...(glows ? ["glow"] : []), ...(face ? ["sign"] : [])];
+    const casts = l <= 1 && !glows && !k.own && !/^tree_(bits|stake)/.test(slot); // those are too small to tell
+    return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: color ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null,
+      hand: this.gangs.join(mesh, f, casts, extra, tree ? new Float32Array([-2, -1, 1e8, 2e8]) : null) };
   }
 
   /** Fetches the close-up model of a kind that keeps it in a file of its own. */
@@ -339,8 +453,9 @@ export class Props {
     this.loads++;
     track("props", loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near"))
       .then((map) => {
-        k.lods[0] = this.buckets(k.key, map.get(k.key)!.lods[0], 0);
+        k.lods[0] = this.form(k, map.get(k.key)!.lods[0], 0);
         k.close = "yes";
+        this.close.push(k);
         this.bands(k);
       })
       .catch((e) => console.error(`props ${k.key} (near):`, e)) // stays "loading": not asked for again
@@ -349,64 +464,142 @@ export class Props {
         this.dirty = true;
       });
   }
+  /** kinds whose close-up model is here */
+  private readonly close: Kind[] = [];
 
   /** Throws away close-up models nobody has been near for a while. */
   private leave(now: number): void {
-    for (const k of this.kinds.values()) {
-      if (typeof k !== "object" || !k.prop.entry.near || k.close !== "yes" || now - k.used < 20000) continue;
-      for (const b of k.lods[0]) {
-        this.shadows?.removeShadowCaster(b.mesh, false);
-        b.mesh.dispose(false, false);
-      }
-      k.lods[0] = [];
+    for (let i = this.close.length - 1; i >= 0; i--) {
+      const k = this.close[i];
+      if (now - k.used < 20000) continue;
+      for (const b of k.lods[0].parts) b.mesh.dispose(false, false);
+      k.lods[0].buffer?.dispose();
+      k.lods[0] = this.form(k, [], 0);
       k.close = "no";
       this.bands(k);
+      this.close.splice(i, 1);
     }
   }
 
-  private async loadTile(id: string, i: number, j: number): Promise<void> {
+  /** Placing the things of a tile takes tens of milliseconds, so it's done in turns of two, all tiles together; at once while the loading screen is there. */
+  private spent = 0;
+  private frame: Promise<void> | null = null;
+  private async turn(t0: number): Promise<number> {
+    this.spent += performance.now() - t0;
+    this.frame ??= new Promise((r) => requestAnimationFrame(() => { this.spent = 0; this.frame = null; r(); }));
+    while (this.spent > (TilePool.room > 50 ? 40 : 2) && !document.hidden) await (this.frame ?? Promise.resolve());
+    return performance.now();
+  }
+
+  private async loadTile(i: number, j: number): Promise<void> {
+    const id = at(i, j);
     this.tiles.set(id, "loading");
     this.loads++;
-    const out: Placed[] = [];
+    const out = new Neighbours();
+    let tile: Tile = { cells: [], range: 0, box: span() };
     try {
-      const r = await fetch(`data/props/${id}.json`);
+      const r = await fetch(`data/props/${i}_${j}.json`);
       if (r.ok && r.headers.get("content-type")?.includes("json")) {
         const rows = (await r.json()) as Rows;
-        for (const [kind, list] of Object.entries(rows))
+        let t0 = await this.turn(performance.now()), k = 0;
+        for (const [kind, list] of Object.entries(rows)) {
+          const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), lamp = kind.startsWith("lamp_");
           for (const q of list) {
+            if (++k % 8 === 0 && performance.now() - t0 > 1) t0 = await this.turn(t0);
             const n = q as number[];
             const wx = n[0] + i * TILE, wz = n[2] + j * TILE;
             // looks of one variant (a car body, a post) go before looks of the whole kind
-            const tree = /^(tree|palm)_/.test(kind) ? this.tree(kind, wx, wz, n[4], out) : null;
+            const tree = tall ? this.tree(kind, wx, wz, n[4], out) : null;
             const key = tree?.key ?? this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
-            const car = kind === "parked_car" || kind === "scooter";
             // the list has trees in lawns and yards at the height of the road; the ground there lies a kerb higher
-            const top = /^(tree|palm)_/.test(kind) && this.heights ? this.heights.walkAt(wx, wz) - n[1] : 0;
-            const p = this.make(key, n[0] + i * TILE, n[1] + (top > 0 && top < 0.4 ? top : 0), n[2] + j * TILE, n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out) : n[6]) : -1, kind.startsWith("lamp_") ? this.lampGlow : null);
+            const top = tall && this.heights ? this.heights.walkAt(wx, wz) - n[1] : 0;
+            const p = this.make(key, wx, n[1] + (top > 0 && top < 0.4 ? top : 0), wz, n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out.cars(wx, wz)) : n[6]) : -1, lamp ? this.lampGlow : null);
             if (kind === "street_blade") {
               p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
               const long = BladeText.length(p.text[0], p.text[2]);
               for (let a = 0; a < 3; a++) p.m[a] *= long; // the model is 1 m long
+              p.s *= long;
             }
-            out.push(p);
-            const foot = /^(tree|palm)_/.test(kind) ? this.foot(key, p, out) : null;
-            if (foot) out.push(foot);
+            out.add(p);
+            const foot = tall ? this.foot(key, p, out) : null;
+            if (foot) out.add(foot);
           }
+        }
+        t0 = await this.turn(t0);
+        tile = this.cells(out.all, i, j);
+        await this.turn(t0);
       }
     } catch (e) {
-      console.error(`props tile ${id}:`, e);
+      console.error(`props tile ${i}_${j}:`, e);
     }
-    this.tiles.set(id, out);
     this.loads--;
+    if (this.tiles.get(id) !== "loading") return; // it has been left behind meanwhile
+    this.tiles.set(id, tile);
     this.dirty = true;
+  }
+
+  /** Sorts things into cells, and in there by how far they are drawn, the farthest first. */
+  private cells(all: Placed[], i: number, j: number): Tile {
+    const cells = new Map<number, Map<number, Placed[]>>(), n = TILE / CELL;
+    for (const p of all) {
+      const id = Math.min(n - 1, Math.max(0, Math.floor((p.x - i * TILE) / CELL))) + n * Math.min(n - 1, Math.max(0, Math.floor((p.z - j * TILE) / CELL)));
+      const c = cells.get(id) ?? cells.set(id, new Map()).get(id)!;
+      (c.get(p.sort.range) ?? c.set(p.sort.range, []).get(p.sort.range)!).push(p);
+    }
+    const tile: Tile = { cells: [], range: 0, box: span() };
+    /** The circle has to hold the places alone, the box all that stands there. */
+    const close = (b: Box, at: { x: number; z: number; r: number }[]) => {
+      let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+      for (const p of at) { x0 = Math.min(x0, p.x - p.r); x1 = Math.max(x1, p.x + p.r); z0 = Math.min(z0, p.z - p.r); z1 = Math.max(z1, p.z + p.r); }
+      b.cx = (x0 + x1) / 2;
+      b.cz = (z0 + z1) / 2;
+      for (const p of at) b.r = Math.max(b.r, Math.hypot(p.x - b.cx, p.z - b.cz) + p.r);
+      b.r += 0.01;
+    };
+    const round = (b: Box) => ({ x: b.cx, z: b.cz, r: b.r });
+    for (const c of cells.values()) {
+      const cell: Cell = { groups: [], range: 0, wait: true, high: 0, box: span() };
+      for (const [range, things] of [...c].sort((a, b) => b[0] - a[0])) {
+        const g: Group = { range, high: 0, side: 0, wait: true, sorts: [...new Set(things.flatMap((p) => [p.sort, p.sort.plain]))], things, box: span() };
+        for (const p of things) {
+          const half = Math.max(p.sort.half, p.sort.plain.half) * p.sy, high = Math.max(p.sort.high, p.sort.plain.high) * p.sy;
+          g.high = Math.max(g.high, high);
+          g.side = Math.max(g.side, Math.max(p.sort.side, p.sort.plain.side) * p.s);
+          widen(g.box, p.x - half, p.y, p.z - half, p.x + half, p.y + high, p.z + half);
+        }
+        close(g.box, things.map((p) => ({ x: p.x, z: p.z, r: 0 })));
+        const b = g.box;
+        widen(cell.box, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1);
+        cell.range = Math.max(cell.range, range);
+        cell.high = Math.max(cell.high, g.high);
+        cell.groups.push(g);
+      }
+      close(cell.box, cell.groups.map((g) => round(g.box)));
+      const b = cell.box;
+      widen(tile.box, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1);
+      tile.range = Math.max(tile.range, cell.range);
+      tile.cells.push(cell);
+    }
+    if (tile.cells.length) close(tile.box, tile.cells.map((c) => round(c.box)));
+    return tile;
   }
 
   /** Shared by every street lamp. */
   readonly lampGlow = new Float32Array([0]);
   /** Call when a glow value changed. */
   touch(): void {
-    this.dirty = true;
+    this.lamps = true;
+  }
+
+  /** Asks for the tiles in reach and forgets those far behind. */
+  private around(x: number, z: number): void {
+    this.tx = x; this.tz = z;
+    const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
+    const away = (i: number, j: number) => Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * TILE) - TILE / 2), Math.max(0, Math.abs(z - (j + 0.5) * TILE) - TILE / 2));
+    for (let j = tj - R; j <= tj + R; j++)
+      for (let i = ti - R; i <= ti + R; i++) if (inside(i, j) && !this.tiles.has(at(i, j)) && away(i, j) < this.radius) void this.loadTile(i, j);
+    for (const [id, t] of this.tiles) if (t !== "loading" && away((id & 255) - 128, (id >> 8) - 128) > KEEP) this.tiles.delete(id);
   }
 
   update(x: number, y: number, z: number, yaw: number, fov: number): void {
@@ -415,180 +608,400 @@ export class Props {
     const lamp = Math.round(Math.min(1, Math.max(0, (this.env.night - 0.25) * 4)) * 20) / 20;
     if (lamp !== this.lampGlow[0]) {
       this.lampGlow[0] = lamp;
-      this.dirty = true;
+      this.lamps = true;
     }
-    const moved = Math.hypot(x - this.lx, z - this.lz);
+    const mx = x - this.lx, mz = z - this.lz, moved = Math.sqrt(mx * mx + mz * mz);
     let turn = Math.abs(yaw - this.lyaw) % (2 * Math.PI);
     if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    const rate = Math.abs(yaw - this.yaw), { job } = this;
+    this.yaw = yaw;
+    this.names.flush(view.speed > 16 ? 2 : 64);
+    if (job.on) { // whoever turns or jumps needs the rest at once
+      if (this.go(Math.abs(yaw - job.yaw) > 0.08 || Math.abs(x - job.x) + Math.abs(z - job.z) > Math.max(6, view.speed * 0.4) ? 1e9 : job.share)) this.commit();
+      return;
+    }
     const v = this.scene.activeCamera?.getViewMatrix().m, pitch = v ? Math.asin(Math.min(1, Math.abs(v[6]))) : 0;
-    if ((!this.dirty || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) return;
-    const ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), R = Math.ceil(this.radius / TILE);
-    for (let j = tj - R; j <= tj + R; j++)
-      for (let i = ti - R; i <= ti + R; i++) {
-        if (!inside(i, j)) continue;
-        const d = Math.hypot(Math.max(0, Math.abs(x - (i + 0.5) * TILE) - 128), Math.max(0, Math.abs(z - (j + 0.5) * TILE) - 128));
-        const id = `${i}_${j}`;
-        if (d < this.radius && !this.tiles.has(id)) void this.loadTile(id, i, j);
-      }
+    const sure = this.blind && !!view.horizon?.known; // the look around comes from a worker, some pictures after a jump
+    if ((!(this.dirty || sure) || view.speed > 16) && moved < Math.max(3, view.speed * 0.12) && turn < 0.12 && Math.abs(pitch - this.lpitch) < 0.1) {
+      if (this.lamps) this.shine();
+      return;
+    }
+    if (Math.abs(x - this.tx) + Math.abs(z - this.tz) > 8) this.around(x, z);
+    // behind the loading screen every tile and model that arrives would start another round, and nobody sees any of them
+    if (TilePool.room > 100 && this.loads && performance.now() - this.now < 1000) return;
     this.lx = x; this.lz = z; this.lyaw = yaw; this.lpitch = pitch;
     this.dirty = false;
-    this.fill(x, y, z, yaw, fov);
+    // spread over a few pictures, fewer while one looks around
+    const frames = TilePool.room > 50 ? 1 : Math.min(5, Math.floor(0.07 / (rate + 1e-4)));
+    this.begin(x, y, z, yaw, fov, frames);
+    if (this.go(job.share)) this.commit();
   }
 
   /** One more instance for every mesh of a form. */
-  private add(list: Bucket[], p: Placed): void {
-    for (const b of list) {
-      if (b.n * 16 >= b.matrix.length) this.grow(b);
-      b.matrix.set(p.m, b.n * 16);
-      if (b.color) {
-        const c = p.tint < 0 ? 0xffffff : p.tint;
-        b.color[b.n * 4] = Math.pow(((c >> 16) & 255) / 255, 2.2);
-        b.color[b.n * 4 + 1] = Math.pow(((c >> 8) & 255) / 255, 2.2);
-        b.color[b.n * 4 + 2] = Math.pow((c & 255) / 255, 2.2);
-        b.color[b.n * 4 + 3] = 1;
-      }
-      if (b.glow) b.glow[b.n] = p.glow ? p.glow[Math.min(p.glow.length - 1, GLOW_INDEX[b.slot] ?? 0)] : b.slot === "lamp_glow" ? -1 : 0;
-      if (b.sign && p.text) this.names.rect(p.text[0], p.text[1], p.text[2], b.sign, b.n * 4);
-      b.n++;
+  private add(f: Form, p: Placed): void {
+    if (f.round !== this.round) {
+      f.round = this.round;
+      f.n = f.seen = f.fine = 0;
+      f.from = 1e9; f.to = -1;
+      f.a0 = f.b0 = f.c0 = 1e9; f.a1 = f.b1 = f.c1 = -1e9;
+      this.live.push(f);
     }
+    const n = f.n++, w = f.wide * p.s, { x, y, z } = p;
+    if (x - w < f.a0) f.a0 = x - w;
+    if (x + w > f.a1) f.a1 = x + w;
+    if (z - w < f.c0) f.c0 = z - w;
+    if (z + w > f.c1) f.c1 = z + w;
+    if (y < f.b0) f.b0 = y;
+    const t = y + f.tall * p.s;
+    if (t > f.b1) f.b1 = t;
+    if (f.who[n] === p) return;
+    if (n >= f.who.length) this.grow(f);
+    f.who[n] = p;
+    f.matrix.set(p.m, n * 16);
+    if (n < f.from) f.from = n;
+    f.to = n;
+    if (f.paints)
+      for (const { color: c } of f.parts) if (c) { const o = n * 4; c[o] = p.r; c[o + 1] = p.g; c[o + 2] = p.b; c[o + 3] = 1; }
   }
 
-  private fill(x: number, y: number, z: number, yaw: number, fov: number): void {
-    for (const k of this.kinds.values()) if (typeof k === "object") for (const b of this.every(k)) b.n = 0;
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+  private yaw = 0;
+  /** the forms of the last round, while the next one is under way */
+  private last: Form[] = [];
+  /** things placed so far in this round */
+  private sum = 0;
+  private readonly asideForm: Form[] = [];
+  private readonly asideThing: Placed[] = [];
+  private readonly coarseForm: Form[] = [];
+  private readonly coarseThing: Placed[] = [];
+
+  /** A round that is under way. The graphics card shows the last one until this one is complete. */
+  private readonly job = { on: false, x: 0, y: 0, z: 0, yaw: 0, tile: 0, cell: 0, aside: -1, coarse: 0, ms: 0, share: 0 };
+  private readonly todo: Tile[] = [];
+  /** ms that a round takes, without its end */
+  private whole = 0;
+
+  private begin(x: number, y: number, z: number, yaw: number, fov: number, frames: number): void {
+    const { job } = this;
+    job.on = true;
+    job.x = x; job.y = y; job.z = z; job.yaw = yaw;
+    job.tile = job.cell = job.coarse = job.ms = 0;
+    job.aside = -1;
+    job.share = frames > 1 ? Math.max(0.5, this.whole / frames) : 1e9;
+    this.last = this.live;
+    this.live = [];
+    this.round++;
+    this.blind = !view.off && !view.horizon?.known;
+    this.now = performance.now();
+    this.asideForm.length = this.asideThing.length = this.coarseForm.length = this.coarseThing.length = 0;
+    this.fx = Math.sin(yaw); this.fz = Math.cos(yaw);
     // half the horizontal angle of a 2:1 view, plus room for turning between rebuilds
-    const cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2));
-    const now = performance.now();
+    this.cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * 2.2) + 0.2)); this.cutSin = Math.sqrt(1 - this.cut * this.cut);
     this.far.begin();
-    let n = 0;
-    const horizon = view.off ? null : view.horizon;
+    this.sum = 0;
     // how far to the side the picture reaches, wider when looking up or down; the same room for turning
     const engine = this.scene.getEngine(), tv = Math.tan(fov / 2), down = Math.cos(this.lpitch + 0.1) - Math.sin(this.lpitch + 0.1) * tv;
-    const half = down < 0.15 ? 4 : Math.atan((tv * engine.getRenderWidth()) / engine.getRenderHeight() / down) + 0.2;
-    const inView = (dx: number, dz: number, wide: number): boolean => {
-      const flat = Math.hypot(dx, dz);
-      return half > 3 || flat < wide + 4 || Math.acos(Math.min(1, Math.max(-1, (dx * fx + dz * fz) / flat))) - Math.asin(wide / flat) < half;
-    };
-    const aside: [Bucket[], Placed][] = [], coarse: [Bucket[], Placed][] = [];
-    const put = (p: Placed) => {
-      const dx = p.x - x, dz = p.z - z, d = Math.sqrt(dx * dx + dz * dz + (p.y - y) * (p.y - y));
-      const key = d > SHARED ? this.common(p.key) : p.key;
-      const known = this.kinds.get(key);
-      const range = typeof known === "object" ? known.range : 400;
-      if (d > range) return;
-      if (d > 70 && (dx * fx + dz * fz) / d < cut) return; // behind the camera, beyond the reach of its shadow
-      const k = typeof known === "object" ? known : this.ensure(key);
-      if (!k) return;
+    this.half = down < 0.15 ? 4 : Math.atan((tv * engine.getRenderWidth()) / engine.getRenderHeight() / down) + 0.2;
+    this.halfCos = Math.cos(this.half); this.halfSin = Math.sin(this.half);
+    this.todo.length = 0;
+    for (const t of this.tiles.values()) if (t !== "loading" && this.reaches(t.box, t.range)) this.todo.push(t);
+    for (const [id, f] of this.fixed) {
+      f.tile ??= this.cells(f.all, (id & 255) - 128, (id >> 8) - 128);
+      if (this.reaches(f.tile.box, f.tile.range)) this.todo.push(f.tile);
+    }
+  }
+
+  /** Goes on with the round for so many ms; true once it is complete. */
+  private go(ms: number): boolean {
+    const { job, todo } = this, t0 = performance.now(), end = t0 + ms, horizon = view.off ? null : view.horizon;
+    if (horizon && !horizon.known) this.blind = true;
+    for (; job.tile < todo.length; job.tile++, job.cell = 0) {
+      const { cells } = todo[job.tile];
+      while (job.cell < cells.length)
+        if (this.cell(cells[job.cell++], horizon) && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    // first come all that stand in the picture, then those that throw a shadow into the finest map too, then the others
+    const { live, asideForm, coarseForm } = this;
+    if (job.aside < 0) {
+      for (let i = 0; i < live.length; i++) live[i].seen = live[i].n;
+      job.aside = 0;
+    }
+    while (job.aside < asideForm.length) {
+      this.add(asideForm[job.aside], this.asideThing[job.aside]);
+      if ((++job.aside & 63) === 0 && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    if (job.coarse === 0) for (let i = 0; i < live.length; i++) live[i].fine = live[i].n;
+    while (job.coarse < coarseForm.length) {
+      this.add(coarseForm[job.coarse], this.coarseThing[job.coarse]);
+      if ((++job.coarse & 63) === 0 && performance.now() > end) { job.ms += performance.now() - t0; return false; }
+    }
+    job.ms += performance.now() - t0;
+    this.whole += (job.ms - this.whole) * (this.whole ? 0.3 : 1);
+    return true;
+  }
+
+  /** The end of a round: everything it has changed goes to the graphics card, all in one picture. */
+  private commit(): void {
+    const { live, last } = this;
+    this.job.on = false;
+    this.count = this.sum;
+    this.far.end();
+    this.lamps = false;
+    this.lit = [];
+    this.gangs.clear();
+    for (let i = 0; i < live.length; i++) this.finish(live[i]);
+    this.gangs.sort();
+    this.names.flush(view.speed > 16 ? 2 : 64);
+    for (let i = 0; i < last.length; i++) {
+      const f = last[i];
+      if (f.round === this.round) continue;
+      for (const p of f.parts) p.store.instancesCount = 0;
+    }
+    this.last = [];
+    StreetMirror.late = true;
+    this.leave(this.now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
+  }
+
+  /** Is anything in this circle near enough, and not wholly behind the viewer, beyond the reach of shadows? */
+  private reaches(b: Box, range: number): boolean {
+    const dx = b.cx - this.job.x, dz = b.cz - this.job.z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
+    if (away > Math.max(400, range)) return false;
+    if (away <= 70) return true;
+    const along = dx * this.fx + dz * this.fz, side = Math.abs(dx * this.fz - dz * this.fx);
+    return along * this.cut + side * this.cutSin > 0 && side * this.cut - along * this.cutSin <= b.r;
+  }
+
+  /** The things of one cell; false if there was nothing to do. */
+  private cell(c: Cell, horizon: typeof view.horizon): boolean {
+    const { x, y, z } = this.job, { fx, fz, half, halfCos: hc, halfSin: hs } = this, b = c.box;
+    let dx = b.cx - x, dz = b.cz - z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
+    if (away > (c.wait && c.range < 400 ? 400 : c.range) || !this.reaches(b, c.range)) return false;
+    if (c.wait) this.want(c, x, y, z);
+    if (horizon && (away > 120 || (away > 25 && c.high < 3)) && horizon.hides(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, 3.5)) return true;
+    for (let k = 0; k < c.groups.length; k++) {
+      const g = c.groups[k], q = g.box;
+      dx = q.cx - x; dz = q.cz - z;
+      away = Math.sqrt(dx * dx + dz * dz) - q.r;
+      if (away > (g.wait && g.range < 400 ? 400 : g.range)) continue;
+      // a cell's low things often hide where its trees don't
+      if (horizon && g.things.length > 2 && g.high < c.high * 0.7 && (away > 120 || (away > 25 && g.high < 3)) && horizon.hides(q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, 3.5)) continue;
+      let all = half > 3, none = false;
+      if (!all) {
+        const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx), out = side * hc - along * hs;
+        all = out < -q.r;
+        none = !all && away > g.side + 4 && out > q.r + g.side;
+      }
+      this.group(g.things, x, y, z, horizon, all, none);
+    }
+    return true;
+  }
+  /** The viewer's direction, the angles that count, and the time, for `group`. */
+  private fx = 0;
+  private fz = 1;
+  private cut = 0;
+  private cutSin = 1;
+  private half = 0;
+  private halfCos = 0;
+  private halfSin = 0;
+  private now = -1e9;
+
+  /** Asks for the kinds of a cell that aren't here yet, also where houses hide it: others of them may stand in sight farther away. */
+  private want(c: Cell, x: number, y: number, z: number): void {
+    c.wait = false;
+    for (const g of c.groups) {
+      if (!g.wait) continue;
+      if (!(g.wait = g.sorts.some((s) => s.state === "open" || s.state === "waiting"))) continue;
+      c.wait = true;
+      if (!g.sorts.some((s) => s.plain.state === "open")) continue;
+      for (const p of g.things) {
+        if (p.sort.plain.state !== "open") continue;
+        const dx = p.x - x, dz = p.z - z, dy = p.y - y, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (d < 400 && (d < 70 || dx * this.fx + dz * this.fz > this.cut * d)) this.ensure(p.sort.plain);
+      }
+    }
+  }
+
+  /** The things of a cell that may be seen or throw a shadow that is. `all`, `none`: whether the picture holds them, where that is known for the whole group. */
+  private group(things: Placed[], x: number, y: number, z: number, horizon: typeof view.horizon, all: boolean, none: boolean): void {
+    const { fx, fz, cut, halfCos: hc, halfSin: hs } = this;
+    for (let i = 0; i < things.length; i++) {
+      const p = things[i], dx = p.x - x, dz = p.z - z, dy = p.y - y, flat2 = dx * dx + dz * dz, d = Math.sqrt(flat2 + dy * dy);
+      const sort = d > SHARED ? p.sort.plain : p.sort, k = sort.kind;
+      if (d > (k ? k.range : 400)) continue; // what isn't here yet is asked for within 400 m
+      const along = dx * fx + dz * fz;
+      if (d > 70 && along < cut * d) continue; // behind the camera, beyond the reach of its shadow
+      if (!k) { this.ensure(sort); continue; }
       if (d > 25 && horizon) {
         // Behind houses or a hill. What is tall may still throw its shadow around the corner, unless it's far away.
-        const e = k.prop.entry, s = Math.hypot(p.m[4], p.m[5], p.m[6]), h = e.max[1] * s, r = 0.5 * Math.max(e.size[0], e.size[2]) * s;
-        if ((h < 3 || d > 120) && horizon.hides(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r, 3.5)) return;
-      }
-      const top = k.lods.length - 1, size = k.prop.entry.size as number[], s = Math.hypot(p.m[0], p.m[1], p.m[2]);
-      const seen = inView(dx, dz, Math.max(size[0], size[2]) * 0.6 * s);
-      // things out of the picture only matter for their shadow; LOD2 has none, and LOD0 only where the finest map wants it
-      const own = this.own.has(key);
-      if (own && !k.prop.entry.far && d < SHADE_FAR) {
-        const c = this.common(key), q = this.kinds.get(c), s = typeof q === "object" ? q.shade : (q || this.ensure(c), []);
-        if (s.length) {
-          if (d < SHADE) (d < 25 ? aside : coarse).push([[s[0]], p]);
-          coarse.push([[s[1]], p]);
+        const h = sort.high * p.sy;
+        if (h < 3 || d > 120) {
+          const r = sort.half * p.sy;
+          if (horizon.hides(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r, 3.5)) continue;
         }
       }
-      const form = (l: number) => (seen ? this.add(k.lods[l], p) : !own && l < 2 && (l === 1 || k.fine === 0 || top === 0) && void aside.push([k.lods[l], p]));
-      let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
-      if (k.prop.entry.near && d < k.near * (k.fine ? 1.9 : 1.6)) {
-        k.used = now;
-        if (k.close === "no" && view.speed < 20) this.approach(k);
-        if (l === 0 && k.close !== "yes") l = 1;
+      let seen = all;
+      if (!all && !none) {
+        const wide = sort.side * p.s, side = Math.abs(dx * fz - dz * fx), out = side * hc - along * hs;
+        seen = out < 0 || (out < wide && along * hc + side * hs > 0) || flat2 < (wide + 4) * (wide + 4);
       }
-      if (k.prop.entry.near !== undefined && k.prop.entry.far !== undefined) {
-        // trees: two forms round each limit, they dissolve into one another (trees.ts)
-        const { near: [n0, n1], slack } = TREE_LODS, [f0, f1] = TREE_LODS.far(k.prop.entry.height as number);
-        const close = k.close === "yes";
-        if (close && d < n1 + slack) form(0);
-        if ((!close || d > n0 - slack) && d < f1 + slack) form(1);
-        else if (d < f1 && !own) coarse.push([k.lods[1], p]);
-        if (own && d < f1 + slack) (d < TREE_SHADE ? aside : coarse).push([k.shade, p]);
-        if (d > f0 - slack) this.far.put(p.key, p.m);
-      } else {
-        form(l);
-        if (l === 0 && top > 0 && !own) (k.fine === 0 ? coarse : aside).push([k.lods[1], p]); // the shadow comes from LOD1: where LOD0 has its own in the finest map, only in the coarser ones
-      }
-      n++;
-    };
-    for (const t of this.tiles.values()) if (t !== "loading") for (const p of t) put(p);
-    for (const p of this.fixed) put(p);
-    this.leave(now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
-    this.far.end();
-    this.live = [];
-    const mark = (what: "seen" | "fine") => {
-      for (const k of this.kinds.values()) if (typeof k === "object") for (const b of this.every(k)) b[what] = b.n;
-    };
-    mark("seen");
-    for (const [l, p] of aside) this.add(l, p);
-    mark("fine");
-    for (const [l, p] of coarse) this.add(l, p);
-    for (const k of this.kinds.values()) if (typeof k === "object") { k.lods.forEach((l, i) => l.forEach((b) => this.reach(k, b, i))); k.shade.forEach((b, i) => this.reach(k, b, i, true)); }
-    for (const k of this.kinds.values())
-      if (typeof k === "object")
-        for (const b of this.every(k)) {
-          if (b.n === 0) {
-            if (b.mesh.isEnabled(false)) b.mesh.setEnabled(false);
-            continue;
-          }
-          const have = (b.mesh as unknown as { __cap?: number }).__cap;
-          if (have !== b.matrix.length) {
-            b.mesh.thinInstanceSetBuffer("matrix", b.matrix, 16, false);
-            if (b.color) b.mesh.thinInstanceSetBuffer("color", b.color, 4, false);
-            if (b.glow) b.mesh.thinInstanceSetBuffer("glow", b.glow, 1, false);
-            if (b.sign) b.mesh.thinInstanceSetBuffer("sign", b.sign, 4, false);
-            (b.mesh as unknown as { __cap?: number }).__cap = b.matrix.length;
-            if (have === undefined) (b.mesh as unknown as { _markSubMeshesAsAttributesDirty(): void })._markSubMeshesAsAttributesDirty(); // see traffic.ts
-          } else {
-            b.mesh.thinInstancePartialBufferUpdate("matrix", b.matrix.subarray(0, b.n * 16), 0);
-            if (b.color) b.mesh.thinInstancePartialBufferUpdate("color", b.color.subarray(0, b.n * 4), 0);
-            if (b.glow) b.mesh.thinInstancePartialBufferUpdate("glow", b.glow.subarray(0, b.n), 0);
-            if (b.sign) b.mesh.thinInstancePartialBufferUpdate("sign", b.sign.subarray(0, b.n * 4), 0);
-          }
-          b.mesh.thinInstanceCount = b.seen || b.n;
-          if (!b.mesh.isEnabled(false)) b.mesh.setEnabled(true);
-        }
-    this.names.flush();
-    this.count = n;
-  }
-
-  /** Where the things of a mesh stand, so that shadow maps they don't reach leave them out; and whether the picture and the finest map need them. */
-  private reach(k: Kind, b: Bucket, l: number, shade = false): void {
-    if (!b.n) return;
-    const lo = new Vector3(1e9, 1e9, 1e9), hi = new Vector3(-1e9, -1e9, -1e9), size = k.prop.entry.size as number[], wide = Math.max(size[0], size[2]) * 0.75;
-    for (let i = 0; i < b.n; i++) {
-      const m = b.matrix, o = i * 16, s = Math.hypot(m[o], m[o + 1], m[o + 2]), x = m[o + 12], y = m[o + 13], z = m[o + 14];
-      lo.minimizeInPlaceFromFloats(x - wide * s, y - 1, z - wide * s);
-      hi.maximizeInPlaceFromFloats(x + wide * s, y + (size[1] + 1) * s, z + wide * s);
+      this.place(k, p, d, seen);
     }
-    b.mesh.getBoundingInfo().reConstruct(lo, hi);
-    this.live.push(b);
-    if (shade) { casterLayers.set(b.mesh, l ? [false, false, true, false] : [b.fine > 0, true, k.shade.length === 1, false]); return; }
-    b.mesh.alwaysSelectAsActiveMesh = b.seen > 0;
-    b.mesh.isInFrustum = () => b.seen > 0;
-    // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
-    const one = k.lods.length === 1;
-    casterLayers.set(b.mesh, l === 0 ? [k.fine === 0, one, one, false] : [b.fine > 0, true, true, /^(tree|palm)_/.test(k.key) && !k.prop.entry.far]);
   }
 
-  private grow(b: Bucket): void {
-    const up = <T extends Float32Array>(a: T) => {
-      const c = new Float32Array(a.length * 2);
-      c.set(a);
-      return c as T;
-    };
-    b.matrix = up(b.matrix);
-    if (b.color) b.color = up(b.color);
-    if (b.glow) b.glow = up(b.glow);
-    if (b.sign) b.sign = up(b.sign);
+  private place(k: Kind, p: Placed, d: number, seen: boolean): void {
+    const top = k.lods.length - 1, { own, tree, lods } = k;
+    // things out of the picture only matter for their shadow; LOD2 has none, and LOD0 only where the finest map wants it
+    if (own && !tree && d < SHADE_FAR) {
+      const c = k.sort.plain, s = c.kind?.shade;
+      if (!s) this.ensure(c);
+      else if (s.length) {
+        if (d < SHADE) d < 25 ? this.aside(s[0], p) : this.coarse(s[0], p);
+        this.coarse(s[1], p);
+      }
+    }
+    let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
+    if (k.prop.entry.near && d < k.near * (k.fine ? 1.9 : 1.6)) {
+      k.used = this.now;
+      if (k.close === "no" && view.speed < 20) this.approach(k);
+      if (l === 0 && k.close !== "yes") l = 1;
+    }
+    this.sum++;
+    if (!tree) {
+      if (seen) this.add(lods[l], p);
+      else if (!own && l < 2 && (l === 1 || k.fine === 0 || top === 0)) this.aside(lods[l], p);
+      if (l === 0 && top > 0 && !own) k.fine === 0 ? this.coarse(lods[1], p) : this.aside(lods[1], p); // the shadow comes from LOD1: where LOD0 has its own in the finest map, only in the coarser ones
+      return;
+    }
+    // trees: two forms round each limit, they dissolve into one another (trees.ts)
+    const { n0, n1, f0, f1 } = tree, { slack } = TREE_LODS, close = k.close === "yes";
+    if (close && d < n1 + slack) seen ? this.add(lods[0], p) : !own && k.fine === 0 && this.aside(lods[0], p);
+    if ((!close || d > n0 - slack) && d < f1 + slack) seen ? this.add(lods[1], p) : !own && this.aside(lods[1], p);
+    else if (d < f1 && !own) this.coarse(lods[1], p);
+    if (own && d < f1 + slack) d < TREE_SHADE ? this.aside(k.shade[0], p) : this.coarse(k.shade[0], p);
+    if (p.far && d > f0 - slack) this.far.put(p.far);
+  }
+
+  private aside(f: Form, p: Placed): void { this.asideForm.push(f); this.asideThing.push(p); }
+  private coarse(f: Form, p: Placed): void { this.coarseForm.push(f); this.coarseThing.push(p); }
+
+  /** After a round: sends what changed, says which shadow maps a form belongs to, where it stands and how often it's drawn. */
+  private finish(f: Form): void {
+    const { parts, n, l, kind: k } = f;
+    if (!parts.length) return;
+    if (!f.buffer || f.grown) this.send(f);
+    else if (f.to >= f.from) {
+      f.buffer.updateDirectly(f.matrix.subarray(f.from * 16, (f.to + 1) * 16), f.from * 16);
+      if (f.paints) for (const p of parts) if (p.color) p.mesh.thinInstancePartialBufferUpdate("color", p.color.subarray(f.from * 4, (f.to + 1) * 4), f.from * 4);
+    }
+    f.x0 = f.a0; f.y0 = f.b0 - 1; f.z0 = f.c0; f.x1 = f.a1; f.y1 = f.b1; f.z1 = f.c1;
+    if (f.signs) this.sign(f);
+    if (f.glows) { this.lit.push(f); this.glow(f); }
+    const { maps, shade } = f, one = k.lods.length === 1, tree = !shade && TREES.test(k.key), seen = f.seen || n;
+    f.picture = shade ? 0 : f.seen;
+    f.mirror = tree ? seen : 0;
+    // Three maps to about 240 m. Beyond that a texel is over a metre wide: only trees count there, and far ones have FarTrees for it.
+    maps[0] = (shade ? l === 0 && f.fine > 0 : l === 0 ? k.fine === 0 : f.fine > 0) ? f.fine || n : 0;
+    maps[1] = (shade ? l === 0 : l > 0 || one) ? n : 0;
+    maps[2] = (shade ? l > 0 || k.shade.length === 1 : l > 0 || one) ? n : 0;
+    maps[3] = tree && l > 0 && !k.tree ? n : 0;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      p.store.instancesCount = seen;                           // streetMirror.ts looks where the cars are
+      p.hand.gang.add(p.hand);
+    }
+  }
+
+  /** New buffers on the graphics card, the first time and whenever a form has grown: one for the places, shared by its meshes. */
+  private send(f: Form): void {
+    const old = f.buffer;
+    f.grown = false;
+    f.buffer = placesOf(this.scene.getEngine(), f.matrix, f.parts.map((p) => p.mesh));
+    for (const { mesh, color, glow, sign, hand } of f.parts) {
+      if (color) mesh.thinInstanceSetBuffer("color", color, 4, false);
+      if (glow) mesh.thinInstanceSetBuffer("glow", glow, 1, false);
+      if (sign) mesh.thinInstanceSetBuffer("sign", sign, 4, false);
+      hand.bound.clear();
+    }
+    old?.dispose();
+  }
+
+  /** Street names: every one in sight is asked for in every round, or its place in the picture goes to another. */
+  private sign(f: Form): void {
+    for (const { mesh, sign: s } of f.parts) {
+      if (!s) continue;
+      let changed = false;
+      for (let i = 0; i < f.n; i++) {
+        const t = f.who[i]!.text, o = i * 4;
+        if (!t) continue;
+        const a = s[o], b = s[o + 1];
+        this.names.rect(t[0], t[1], t[2], s, o);
+        if (s[o] !== a || s[o + 1] !== b) changed = true;
+      }
+      if (changed) mesh.thinInstancePartialBufferUpdate("sign", s.subarray(0, f.n * 4), 0);
+    }
+  }
+
+  /** The lamps of a form as they are now. */
+  private glow(f: Form): void {
+    for (const { mesh, slot, glow: g, glowAt } of f.parts) {
+      if (!g) continue;
+      const none = slot === "lamp_glow" ? -1 : 0;
+      let changed = false;
+      for (let i = 0; i < f.n; i++) {
+        const w = f.who[i]!.glow, v = w ? w[Math.min(w.length - 1, glowAt)] : none;
+        if (g[i] !== v) { g[i] = v; changed = true; }
+      }
+      if (changed) mesh.thinInstancePartialBufferUpdate("glow", g.subarray(0, f.n), 0);
+    }
+  }
+  private shine(): void {
+    this.lamps = false;
+    for (const f of this.lit) this.glow(f);
+  }
+
+  private grow(f: Form): void {
+    const up = (a: Float32Array | null) => { if (!a) return null; const c = new Float32Array(a.length * 2); c.set(a); return c; };
+    f.matrix = up(f.matrix)!;
+    for (let i = f.who.length; i > 0; i--) f.who.push(null);
+    for (const p of f.parts) { p.color = up(p.color); p.glow = up(p.glow); p.sign = up(p.sign); }
+    f.grown = true; // the graphics card shows the old ones until the end of the round
   }
 }
+
+const TREES = /^(tree|palm)_/;
+/** Tiles stay until not even a tree of theirs can be seen, m. */
+const KEEP = RANGE[0][1] + 60;
+const at = (i: number, j: number): number => ((j + 128) << 8) | (i + 128);
+
+/** What already stands in a tile that is being filled, so that nobody has to go through all of it for every new thing. */
+class Neighbours {
+  readonly all: Placed[] = [];
+  private readonly looks = new Map<string, Placed[]>();
+  private readonly parked = new Map<number, Placed[]>();
+
+  add(p: Placed): void {
+    this.all.push(p);
+    const f = family(p.key);
+    (this.looks.get(f) ?? this.looks.set(f, []).get(f)!).push(p);
+    if (!p.key.startsWith("parked_car")) return;
+    const c = Math.floor(p.x / 19) + Math.floor(p.z / 19) * 4096;
+    (this.parked.get(c) ?? this.parked.set(c, []).get(c)!).push(p);
+  }
+
+  /** The looks of a kind that stand within 45 m. */
+  alike(kind: string, x: number, z: number): Set<string> {
+    const near = new Set<string>();
+    for (const p of this.looks.get(kind) ?? []) if (Math.abs(p.x - x) < 45 && Math.abs(p.z - z) < 45) near.add(p.key);
+    return near;
+  }
+
+  /** Parked cars within 19 m, and a few more. */
+  cars(x: number, z: number): Placed[] {
+    const out: Placed[] = [], i = Math.floor(x / 19), j = Math.floor(z / 19);
+    for (let b = j - 1; b <= j + 1; b++) for (let a = i - 1; a <= i + 1; a++) { const l = this.parked.get(a + b * 4096); if (l) out.push(...l); }
+    return out;
+  }
+}
+const NOBODY = new Neighbours();
 
 /** Where each slot finds its value in a `glow` array of a signal head. */
 export const GLOW_INDEX: Record<string, number> = { lens_red: 0, lens_yellow: 1, lens_green: 2, ped_hand: 0, ped_walk: 1, ped_count: 2, lamp_glow: 0 };

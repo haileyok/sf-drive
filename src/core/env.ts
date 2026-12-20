@@ -14,6 +14,9 @@ const smooth = (a: number, b: number, v: number) => {
  * Time of day and weather, the one place where day and night are computed.
  * Materials read the fields; subscribe to `onChange` for per-frame updates.
  */
+/** how wet the streets get, evening after evening */
+const WET = [0.62, 0.35, 0.9, 0.5];
+
 export class Env {
   /** Solar time in hours, 0..24. */
   hours = 16.5;
@@ -32,6 +35,9 @@ export class Env {
   night = 0;
   /** 0 dry .. 1 soaked. */
   wetness = 0;
+  /** The evenings bring damp air from the sea and some of them drizzle: the streets get wet after sunset and dry in the morning. Off when a wetness is asked for. */
+  weather = true;
+  private evening = 0;
   /** 0 clear .. 1 thick marine layer. */
   fog = 0.15;
   /** Baked street-light illuminance over the core (RGB, 1 m per pixel), or null until loaded. */
@@ -55,7 +61,14 @@ export class Env {
   }
 
   update(dt: number): void {
-    if (!this.paused) this.hours = (this.hours + (dt * 24) / this.cycleSeconds) % 24;
+    if (!this.paused) {
+      this.hours += (dt * 24) / this.cycleSeconds;
+      if (this.hours >= 24) { this.hours -= 24; this.evening++; }
+    }
+    if (this.weather) {
+      const h = this.hours, before = h < 12, k = (this.evening + (before ? WET.length - 1 : 0)) % WET.length;
+      this.wetness = WET[k] * (before ? 1 - smooth(6, 9.5, h) : smooth(18.2, 20.5, h));
+    }
     const decl = -0.4093 * Math.cos((2 * Math.PI * (this.day + 10)) / 365);
     this.dirAt(this.hours, decl, this.sunDir);
     this.dirAt((this.hours + 12.8) % 24, 0.25, this.moonDir);

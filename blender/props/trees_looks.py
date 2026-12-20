@@ -4,7 +4,7 @@ scans (trees_scan.py).
   blender -b -P blender/props/trees.py -- --kinds tree_pittosporum [--looks 0,2] [--sheets] [--no-impostor] [--keep-leaves] [--shots 5]
 
 In parts, so that growing (minutes, no graphics card) doesn't hold up others: --phase sheet (leaf atlas and bark), --phase grow [--looks 0,1,2,3]
-(skeletons and leaves, into `grown`), --phase render (impostors, files, sheet); --phase files instead when only LOD1 has changed.
+(skeletons and leaves, into `grown`), --phase bark (only the bark again, no graphics card), --phase render (impostors, files, sheet); --phase files instead when only LOD1 has changed.
 
 Writes <kind>.v<n>.glb (LOD0 of one look), <kind>.far.glb (LOD1 of all looks), tex/<slot>_{c,n,orm}.webp and <kind>.json (its part of the manifest)
 to WORK/props/trees/stage; trees_publish.py brings them into the game. With --looks only those looks are grown, into the folder `try`.
@@ -34,7 +34,7 @@ def shared(kind, sp):
     sheet = src.sheet(f"leaves_{kind}", sp["sheet"])
     bark = src.bark(f"bark_{kind}", sp["bark"])
     box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
-    sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, bark, sp["bark"]["wide"], sp["bark"]["high"])
+    sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, bark, sp["bark"]["wide"], sp["bark"]["high"], sp.get("run"))
     M = {f"leaves_{kind}": dict(files=sheet["files"], cutoff=sheet["cutoff"], twoSided=True, trans=sp.get("trans", dict(k=.42, tint=(1.0, 1.0, .5)))),
          f"bark_{kind}": dict(files=bark),
          "tree_bits": dict(files=S.bits(), cutoff=.42)}
@@ -138,7 +138,7 @@ def build(kind):
     import trees as T
     sp = SPECIES[kind]
     phase, store = kit.flag("phase"), T.TMP / "grown" / kind
-    if phase in ("grow", "files"):                                   # without the graphics card: kit.reset asks Cycles for it
+    if phase in ("grow", "files", "bark") or (phase == "sheet" and kit.flag("keep-leaves")):                                   # without the graphics card: kit.reset asks Cycles for it
         bpy.ops.wm.read_factory_settings(use_empty=True)
     else:
         kit.reset()
@@ -150,6 +150,12 @@ def build(kind):
             return kit.log(f"{kind}: sheet done")
     else:
         sheet, M = pickle.loads((store / "shared.pkl").read_bytes())
+        if phase == "bark":                                          # another bark, the leaves stay: no graphics card
+            box = next(c["box"] for c in sp["sheet"]["cells"] if c["type"] == "wood")
+            M[f"bark_{kind}"] = dict(files=S.bark(f"bark_{kind}", sp["bark"]))
+            sheet["young"], sheet["grown"] = FT.bark_strip(sheet["files"], box, M[f"bark_{kind}"]["files"], sp["bark"]["wide"], sp["bark"]["high"], sp.get("run"))
+            (store / "shared.pkl").write_bytes(pickle.dumps((sheet, M)))
+            return kit.log(f"{kind}: bark done")
     tile = (sp["bark"]["wide"], sp["bark"]["high"])
     some = kit.flag("looks")
     ids = [int(x) for x in str(some).split(",")] if some else list(range(len(sp["looks"])))
@@ -160,6 +166,8 @@ def build(kind):
         lk = {**base, **sp["looks"][n]}
         if phase in ("render", "files"):
             lk, l0, l1 = pickle.loads((store / f"v{n}.pkl").read_bytes())
+            if "grown" in sheet and "palm" not in sp:
+                l1[slot["leaves"]], k = K.unband(l1[slot["leaves"]], sheet["grown"], .45)
             looks.append((n, lk, l0, l1))
             continue
         l0, l1, sk, info = (P if "palm" in sp else G).tree(lk, lk["seed"], sheet, tile, lk.get("budget", 58000))
@@ -193,10 +201,10 @@ def build(kind):
     used = {s for _, p in far for s in p} | {s for _, _, l0, _ in looks for s in l0} | ({f"impostor_{kind}"} if far1 else set())
     size = K.write_glb(out / f"{kind}.far.glb", far, {s: {"pbrMetallicRoughness": {}} for s in sorted({s for _, p in far for s in p})}, {})
     kit.log(f"{kind}.far.glb: {size / 1e6:.2f} MB")
-    if old:
-        return fragment(out, kind, ent, len(looks), old["materials"])
     import PIL.Image as PI
     J, tot, gpu = {}, 0, 0
+    if old:                                                          # only what was painted anew since
+        used = {s for s in used & set(M) if any(Path(f).stat().st_mtime > (out / "tex" / f"{s}_{m}.webp").stat().st_mtime for m, f in M[s]["files"].items())}
     for s in sorted(used):
         d = M[s]
         e = {}
@@ -220,6 +228,8 @@ def build(kind):
             e["translucency"] = d["trans"]
         J[s] = e
     kit.log(f"textures {tot / 1e6:.2f} MB, on the GPU {gpu / 1e6:.0f} MB")
+    if old:
+        return fragment(out, kind, ent, len(looks), old["materials"])
     fragment(out, kind, ent, len(looks), J)
     kit.log('tone', TN.apply(out, kind, TN.not_leaf(sp)))
     if kit.flag("sheets"):

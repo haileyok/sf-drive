@@ -5,8 +5,10 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
+import { enlist } from "../core/crew";
 import { toMesh } from "../core/meshes";
 import { texture } from "../core/net";
+import { NIGHT } from "../core/accents";
 
 interface Site { x: number; y: number; z: number; heading: number; w: number; h: number; on: "roof" | "wall" | "pole"; lift: number; design: number; street: string }
 
@@ -116,7 +118,7 @@ export class Billboards {
       m.freezeWorldMatrix();
       m.material = this.steel;
       m.receiveShadows = true;
-      this.shadows?.addShadowCaster(m, false);
+      enlist("billboard frames", m, { shadows: this.shadows });
       this.faces.push(null);
     }
   }
@@ -144,7 +146,7 @@ export class Billboards {
 
   update(x: number, z: number): void {
     // floodlights from below at night
-    const lit = 0.16 * Math.min(1, Math.max(0, (this.env.night - 0.2) * 3));
+    const lit = NIGHT.billboard * Math.min(1, Math.max(0, (this.env.night - 0.2) * 3));
     for (const m of this.art.values()) m.emissiveColor.set(lit, lit * 0.95, lit * 0.86);
     this.sites.forEach((s, k) => {
       if (Math.hypot(s.x - x, s.z - z) > REACH || this.faces[k]) return;

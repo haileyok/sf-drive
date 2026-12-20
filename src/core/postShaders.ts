@@ -1,5 +1,5 @@
 import { TREE_MOTION_GLSL } from "../props-dev/trees";
-import { MOVER_GLSL } from "./movers";
+import { GROUND_GLSL, MOVER_GLSL } from "./movers";
 
 /** Shaders of the picture chain in post.ts. Depth is reversed: 0 = infinitely far. */
 
@@ -104,21 +104,72 @@ void main() {
   gl_FragColor = vec4(sum / w, z, 1.0);
 }`;
 
-/** Alpha of the scene = share of ambient light: occlusion takes that part, contact shadows take the rest. */
-export const APPLY = /* glsl */ `
-precision highp float;
-varying vec2 vUV;
-uniform sampler2D sceneMap; uniform sampler2D aoMap;
-${TREE_MOTION_GLSL}${MOVER_GLSL}
+/**
+ * Alpha of the scene = share of ambient light: occlusion takes that part, contact shadows take the rest. After dark, and when it's wet, roads and
+ * pavements also mirror what stands behind them: one ray per pixel through the depth buffer, spread as rough as the asphalt is, so shop windows,
+ * traffic lights and tail lamps lie on it as long soft streaks. The averaging of frames adds the rays up.
+ */
+export const APPLY = VIEW + /* glsl */ `
+uniform sampler2D sceneMap; uniform sampler2D aoMap; uniform sampler2D depthMap;
+uniform vec4 sheen;  // strength (0: off), number of the frame
+uniform vec3 up;     // the world's up as the camera sees it
+${TREE_MOTION_GLSL}${MOVER_GLSL}${GROUND_GLSL}
+float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+float dice(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 spot(ivec2 t) { return viewAt((vec2(t) + 0.5) * size.zw, toZ(max(texelFetch(depthMap, t, 0).r, 1e-7))); }
+vec3 mirrored(float rough) {
+  ivec2 t = ivec2(gl_FragCoord.xy), last = ivec2(size.xy) - 1;
+  vec3 p = spot(t);
+  if (p.z > 160.0) return vec3(0.0);
+  vec3 l = p - spot(max(t - ivec2(1, 0), ivec2(0))), r = spot(min(t + ivec2(1, 0), last)) - p, b = p - spot(max(t - ivec2(0, 1), ivec2(0))), o = spot(min(t + ivec2(0, 1), last)) - p;
+  vec3 N = normalize(cross(abs(b.z) < abs(o.z) ? b : o, abs(l.z) < abs(r.z) ? l : r)), V = normalize(-p);
+  if (dot(N, V) < 0.0) N = -N;
+  if (dot(N, up) < 0.93) return vec3(0.0);
+  // a facet of the surface that the eye can see (Heitz 2018)
+  float a = max(rough * rough, 0.012), u1 = fract(ign(gl_FragCoord.xy, 0.0) + sheen.y * 0.618034), u2 = fract(dice(gl_FragCoord.xy) + sheen.y * 0.754878), u3 = fract(dice(gl_FragCoord.yx + 91.0) + sheen.y * 0.569840);
+  vec3 T = normalize(cross(N, V) + vec3(1e-5, 0.0, 0.0)), B = cross(T, N);
+  vec3 h = normalize(vec3(a * dot(V, T), a * dot(V, B), dot(V, N)));
+  vec3 t1 = normalize(vec3(-h.y, h.x, 0.0) + vec3(1e-6, 0.0, 0.0)), t2 = cross(h, t1);
+  float q = sqrt(u1), f = 6.2831853 * u2, x = q * cos(f), y = q * sin(f), k = 0.5 * (1.0 + h.z);
+  y = (1.0 - k) * sqrt(max(0.0, 1.0 - x * x)) + k * y;
+  vec3 m = x * t1 + y * t2 + sqrt(max(0.0, 1.0 - x * x - y * y)) * h;
+  vec3 H = normalize(a * m.x * T + a * m.y * B + max(m.z, 0.0) * N), R = reflect(-V, H);
+  float nl = dot(R, N);
+  if (nl <= 0.01) return vec3(0.0);
+  float fr = 0.04 + 0.96 * pow(1.0 - clamp(dot(V, H), 0.0, 1.0), 5.0), g = 2.0 * nl / (nl + sqrt(a * a + (1.0 - a * a) * nl * nl));
+  float s = 0.22 * (0.7 + 0.42 * u3), was = 0.0;
+  vec3 from = p + N * (0.012 + p.z * 0.0015);
+  for (int i = 0; i < 16; i++) {
+    vec3 e = from + R * s;
+    if (e.z < 0.15) break;
+    vec2 uv = (e.xy * proj.xy / e.z + jitter) * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+    float d = texelFetch(depthMap, ivec2(uv * size.xy), 0).r, gap = e.z - toZ(max(d, 1e-7));
+    if (gap > 0.0 && gap < 0.4 + 0.45 * s) {
+      float lo = was, hi = s;
+      for (int j = 0; j < 4; j++) {
+        float c = 0.5 * (lo + hi); vec3 w = from + R * c; vec2 z = (w.xy * proj.xy / w.z + jitter) * 0.5 + 0.5;
+        if (w.z > toZ(max(texelFetch(depthMap, ivec2(z * size.xy), 0).r, 1e-7))) { hi = c; uv = z; } else lo = c;
+      }
+      vec2 rim = min(uv, 1.0 - uv);
+      vec3 c = max(texelFetch(sceneMap, ivec2(uv * size.xy), 0).rgb, 0.0);
+      return c * min(1.0, 7.0 / max(max(c.r, max(c.g, c.b)), 1e-4)) * fr * g * smoothstep(0.0, 0.06, min(rim.x, rim.y));
+    }
+    was = s; s *= 1.42;
+  }
+  return vec3(0.0);
+}
 void main() {
   vec4 c = texelFetch(sceneMap, ivec2(gl_FragCoord.xy), 0); vec3 a = texture2D(aoMap, vUV).rgb;
-  float amb = c.a > 1.75 ? moverAmbient(c.a) : unpackMotion(c.a).z;
+  float amb = c.a > 1.75 ? moverAmbient(c.a) : c.a > 1.0 ? unpackGround(c.a).x : unpackMotion(c.a).z;
   // light that bounces between nearby surfaces keeps corners of bright walls from going black
   vec3 hue = clamp(c.rgb / max(max(c.r, max(c.g, c.b)), 1e-4), 0.0, 1.0) * 0.55;
   vec3 ao = max(vec3(a.r), ((a.r * (2.0404 * hue - 0.3324) + (-4.7951 * hue + 0.6417)) * a.r + (2.7552 * hue + 0.6903)) * a.r);
   float direct = a.b > 50000.0 ? 0.0 : 1.0 - amb;
   vec3 k = 1.0 - amb * (1.0 - clamp(ao, 0.0, 1.0)) - direct * (1.0 - a.g) * 0.85;
-  gl_FragColor = vec4(min(max(c.rgb, 0.0) * k, vec3(500.0)), c.a); // moving trees: on to the averaging
+  vec3 lit = max(c.rgb, 0.0) * k;
+  if (sheen.x > 0.0 && c.a > 1.0 && c.a < 1.75) lit += mirrored(unpackGround(c.a).y) * sheen.x;
+  gl_FragColor = vec4(min(lit, vec3(500.0)), c.a); // moving trees: on to the averaging
 }`;
 
 export const TAA = VIEW + /* glsl */ `
@@ -131,17 +182,19 @@ vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b),
 vec3 toRgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }       // one bright pixel must not win over its neighbours
 vec3 unsquash(vec3 c) { return c / max(1.0 - max(c.r, max(c.g, c.b)), 2e-3); }
+/** Distance of a moving thing for the next frame, below 0; its last bit says whether it moved by more than half a pixel. */
+float packGone(float z, bool fast) { return -unpackHalf2x16((packHalf2x16(vec2(z, 0.0)) & 0xfffeu) | (fast ? 1u : 0u)).x; }
+bool wasFast(float a) { return a < 0.0 && (packHalf2x16(vec2(-a, 0.0)) & 1u) == 1u; }
+vec3 around;                                                               // the last picture round the same point, averaged
 vec3 bicubic(vec2 uv) {
   vec2 S = vec2(textureSize(historyMap, 0)), T = 1.0 / S;                  // for one frame after a change of resolution it's another size
   vec2 p = uv * S, c = floor(p - 0.5) + 0.5, f = p - c, f2 = f * f, f3 = f2 * f;
   vec2 w0 = -0.5 * f3 + f2 - 0.5 * f, w1 = 1.5 * f3 - 2.5 * f2 + 1.0, w3 = 0.5 * f3 - 0.5 * f2, w2 = 1.0 - w0 - w1 - w3;
   vec2 w12 = w1 + w2, t0 = (c - 1.0) * T, t3 = (c + 2.0) * T, t12 = (c + w2 / w12) * T;
-  vec4 s = vec4(0.0);
-  s += vec4(texture2D(historyMap, vec2(t12.x, t0.y)).rgb, 1.0) * w12.x * w0.y;
-  s += vec4(texture2D(historyMap, vec2(t0.x, t12.y)).rgb, 1.0) * w0.x * w12.y;
-  s += vec4(texture2D(historyMap, t12).rgb, 1.0) * w12.x * w12.y;
-  s += vec4(texture2D(historyMap, vec2(t3.x, t12.y)).rgb, 1.0) * w3.x * w12.y;
-  s += vec4(texture2D(historyMap, vec2(t12.x, t3.y)).rgb, 1.0) * w12.x * w3.y;
+  vec3 h0 = texture2D(historyMap, vec2(t12.x, t0.y)).rgb, h1 = texture2D(historyMap, vec2(t0.x, t12.y)).rgb, h2 = texture2D(historyMap, t12).rgb;
+  vec3 h3 = texture2D(historyMap, vec2(t3.x, t12.y)).rgb, h4 = texture2D(historyMap, vec2(t12.x, t3.y)).rgb;
+  around = (squash(h0) + squash(h1) + squash(h2) + squash(h3) + squash(h4)) * 0.2;
+  vec4 s = vec4(h0, 1.0) * w12.x * w0.y + vec4(h1, 1.0) * w0.x * w12.y + vec4(h2, 1.0) * w12.x * w12.y + vec4(h3, 1.0) * w3.x * w12.y + vec4(h4, 1.0) * w12.x * w3.y;
   return max(s.rgb / s.a, 0.0);
 }
 void main() {
@@ -184,8 +237,10 @@ void main() {
     texelFetch(historyMap, q0 + ivec2(0, 1), 0).a, texelFetch(historyMap, q0 + ivec2(1, 1), 0).a);
   // What a car has just uncovered, or just covered, has no past: its old picture would stay behind as a ghost. The edge of a moving thing
   // lies between texels of both kinds: there it's enough that one of the four was its own.
-  bool own = mover > 0 ? min(min(past.x, past.y), min(past.z, past.w)) < 0.0 : texelFetch(historyMap, clamp(ivec2(was * vec2(S)), ivec2(0), S - 1), 0).a > 0.0;
-  if (!own) a = max(a, 0.65);
+  float there = texelFetch(historyMap, clamp(ivec2(was * vec2(S)), ivec2(0), S - 1), 0).a, speed = length((was - vUV) * full.xy);
+  bool own = mover > 0 ? min(min(past.x, past.y), min(past.z, past.w)) < 0.0 : there > 0.0;
+  // Only what stands or crawls keeps a part of it: its edge changes hands from frame to frame.
+  if (!own) a = max(a, (mover > 0 ? speed > 0.5 : wasFast(there)) ? 1.0 : 0.65);
   // The same when it's us who move: something nearer stood in front of this point. Only when it has really been passed, by more than a pixel
   // or two: leaves and wires are found at another distance in every frame.
   if (mover == 0 && old.w > 0.0) {
@@ -198,20 +253,22 @@ void main() {
   vec3 h = toY(squash(bicubic(was)));
   m1 /= 9.0;
   vec3 sd = sqrt(max(m2 / 9.0 - m1 * m1, 0.0));
-  float speed = length((was - vUV) * full.xy);
   vec3 ext = sd * mix(1.9, 1.1, clamp(speed * 0.2, 0.0, 1.0)) + 0.002;
   vec3 c0 = max(m1 - ext, lo - 0.002), c1 = min(m1 + ext, hi + 0.002);
   // pull the old colour towards the middle of what's here now, not just to the nearest limit
   vec3 mid = 0.5 * (c0 + c1), e = 0.5 * (c1 - c0) + 1e-5, d = h - mid, u = abs(d / e);
   float k = max(u.x, max(u.y, u.z));
   if (k > 1.0) h = mid + d / k;
+  // The shadow of a passing car, a lamp that goes on: the whole neighbourhood has become lighter or darker, not just this spot of it.
+  float turned = abs(toY(around).x - m1.x) / (sd.x + 0.012 + 0.04 * m1.x);
+  a = max(a, 0.4 * smoothstep(1.4, 2.6, turned));
   // in motion old frames are gone after a tenth of a second, however few there are in a second
   a = max(a, settle * clamp(speed * 0.5, 0.0, 1.0));
   // Larger than the scene: only a sample close to this very pixel says much about it, and counts for that much. What has no past takes the soft look.
   float soft = smoothstep(0.12, 0.6, a), trust = clamp(vs * 2.3 * dense / 3.14159, 0.0, 1.6);
   cur = mix(sharp / vs, cur, soft); a = min(1.0, a * mix(trust, 1.0, soft));
   float z = near <= 1e-6 ? 60000.0 : clamp(toZ(near), 0.01, 60000.0);
-  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? -z : z);
+  gl_FragColor = vec4(unsquash(max(toRgb(mix(h, cur, a)), 0.0)), mover > 0 ? packGone(z, speed > 0.5) : z);
 }`;
 
 export const DOWN = /* glsl */ `
@@ -220,7 +277,7 @@ varying vec2 vUV;
 uniform sampler2D src; uniform vec2 texel; uniform float first;
 vec4 tap(float x, float y) {
   vec3 c = texture2D(src, vUV + vec2(x, y) * texel).rgb;
-  float w = first > 0.5 ? 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * 0.25) : 1.0;
+  float w = 1.0 / (1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722)) * first);
   return vec4(c, 1.0) * w;
 }
 void main() {
