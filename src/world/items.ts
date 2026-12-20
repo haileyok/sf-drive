@@ -1,6 +1,5 @@
 import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
-import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
@@ -21,8 +20,8 @@ import { casterLayers } from "../core/shadowCull";
 import { cost, refine } from "../core/finer";
 import { loadArray } from "../core/textures";
 import { enlist } from "../core/crew";
-import { byChoice, type Choosy, drawPieces, view } from "../core/view";
-import { type Form, type Library, PIECE, REACH, STRIDE } from "./itemBuild";
+import { byChoice, Pieces, view } from "../core/view";
+import { type Form, type Library, REACH, STRIDE } from "./itemBuild";
 import { TilePool } from "./tilePool";
 import { NIGHT } from "../core/accents";
 
@@ -276,38 +275,6 @@ interface Cell { d: number; shows: "large" | "small" | "coarse"; fine: number }
 
 const key = (i: number, j: number): number => (i + 4096) * 8192 + j + 4096;
 
-/** What a pass sees of a mesh: the pieces of its table that are inside the picture and whose form is the one that shows there. */
-class Shown implements Choosy {
-  private readonly choice = [0, 1].map(() => ({ start: new Int32Array(0), count: new Int32Array(0), n: 0, all: 0 }));
-  private readonly n: number;
-
-  constructor(private readonly table: Float32Array, private readonly x: number, private readonly z: number, private readonly shows: (tag: number) => boolean) {
-    this.n = table.length / PIECE;
-    for (const c of this.choice) { c.start = new Int32Array(this.n); c.count = new Int32Array(this.n); }
-  }
-
-  pick(): boolean {
-    const c = this.choice[view.pass === "picture" ? 0 : 1], T = this.table, { x, z } = this;
-    c.n = c.all = 0;
-    let end = -1;
-    for (let k = 0, o = 0; k < this.n; k++, o += PIECE) {
-      if (!this.shows(T[o + 8]) || !view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z)) continue;
-      if (T[o] === end) c.count[c.n - 1] += T[o + 1];
-      else { c.start[c.n] = T[o]; c.count[c.n++] = T[o + 1]; }
-      end = T[o] + T[o + 1];
-      c.all += T[o + 1];
-    }
-    return c.n > 0;
-  }
-
-  get drawn(): number { return this.choice[0].all / 3; }
-
-  draw(engine: AbstractEngine): void {
-    const c = this.choice[view.pass === "picture" ? 0 : 1];
-    drawPieces(engine, c.start, c.count, c.n);
-  }
-}
-
 export class Items {
   private readonly pool = new TilePool(1);
   private readonly squares: Record<Form, Map<number, Square>> = { fine: new Map(), coarse: new Map(), small: new Map(), large: new Map(), tall: new Map(), sky: new Map() };
@@ -506,7 +473,7 @@ export class Items {
       // beyond the reach of small things there is nothing that casts a shadow either
       large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
     };
-    byChoice(m, new Shown(d.pieces!, x, z, shows[q.form]));
+    byChoice(m, new Pieces(d.pieces!, x, 0, z, shows[q.form]));
     enlist("items", m, { shadows: q.form === "sky" ? null : this.shadows });
     return m;
   }

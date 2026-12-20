@@ -247,6 +247,7 @@ export interface Choosy {
 /** The pieces of one mesh, with a choice for the picture and one for whatever else is being drawn. */
 export class Pieces implements Choosy {
   readonly n: number;
+  private readonly row: number;
   private readonly choice = [0, 1].map(() => ({ start: new Int32Array(0), count: new Int32Array(0), n: 0, triangles: 0 }));
   /** around all pieces */
   private readonly box = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
@@ -254,26 +255,31 @@ export class Pieces implements Choosy {
   private readonly round: Uint32Array;
   private readonly hidden: Uint8Array;
 
-  /** `table`: first index, count, and the box in the mesh's own frame, eight numbers each (`splitPieces`). `x`, `y`, `z`: where the mesh stands. */
-  constructor(private readonly table: Float32Array, private readonly x: number, private readonly y: number, private readonly z: number) {
-    this.n = table.length / 8;
+  /**
+   * `table`: first index, count, and the box in the mesh's own frame, eight numbers each (`splitPieces`). `x`, `y`, `z`: where the mesh stands.
+   * With `shows` each piece has a ninth number, its tag, and only those are drawn for whose tag it says yes.
+   */
+  constructor(private readonly table: Float32Array, private readonly x: number, private readonly y: number, private readonly z: number, private readonly shows: ((tag: number) => boolean) | null = null) {
+    const row = (this.row = shows ? 9 : 8);
+    this.n = table.length / row;
     this.round = new Uint32Array(this.n);
     this.hidden = new Uint8Array(this.n);
     for (const c of this.choice) { c.start = new Int32Array(this.n); c.count = new Int32Array(this.n); }
     const B = this.box;
-    for (let o = 0; o < table.length; o += 8) for (let k = 0; k < 3; k++) { B[k] = Math.min(B[k], table[o + 2 + k]); B[3 + k] = Math.max(B[3 + k], table[o + 5 + k]); }
+    for (let o = 0; o < table.length; o += row) for (let k = 0; k < 3; k++) { B[k] = Math.min(B[k], table[o + 2 + k]); B[3 + k] = Math.max(B[3 + k], table[o + 5 + k]); }
   }
 
   pick(): boolean {
-    const picture = view.pass === "picture", c = this.choice[picture ? 0 : 1], T = this.table, { x, y, z, n, round, hidden } = this, all = view.off, mirror = view.pass === "mirror";
+    const picture = view.pass === "picture", c = this.choice[picture ? 0 : 1], T = this.table, { x, y, z, n, row, shows, round, hidden } = this, all = view.off, mirror = view.pass === "mirror";
     c.n = 0;
     c.triangles = 0;
     const m = all || mirror ? 0 : view.cut(this.box, x, y, z);
     if (m < 0) return false;
     const { Q, K } = view, horizon = picture && !all && view.horizon?.known ? view.horizon : null, now = horizon ? horizon.round + 1 : 0, starts = c.start, counts = c.count;
     let end = -1, runs = 0, sum = 0;
-    pieces: for (let i = 0, o = 0; i < n; i++, o += 8) {
+    pieces: for (let i = 0, o = 0; i < n; i++, o += row) {
       for (let k = 0; k < m; k += 4) if (Q[k] * T[o + K[k]] + Q[k + 1] * T[o + K[k + 1]] + Q[k + 2] * T[o + K[k + 2]] + Q[k + 3] < 0) continue pieces;
+      if (shows && !shows(T[o + 8])) continue;
       if (horizon) {
         // what was in sight may stay so for two more looks around: that only draws too much
         if (round[i] !== now && (hidden[i] || !round[i] || now - round[i] > 2)) {

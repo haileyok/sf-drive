@@ -1,4 +1,5 @@
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import { Effect } from "@babylonjs/core/Materials/effect";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh";
@@ -52,6 +53,7 @@ export function shadowsReadyOnce(shadows: CascadedShadowGenerator): void {
  * would build every shader once more, in the middle of a drive.
  */
 export function sameShader(engine: AbstractEngine): void {
+  Effect.PersistentMode = true; // no program is thrown away with the last thing that used it: the next house or tree of its kind would have it made again, while one moves
   const E = engine as unknown as { createEffect(name: unknown, options: { defines?: string }, ...rest: unknown[]): unknown }, make = E.createEffect.bind(engine);
   E.createEffect = (name, options, ...rest) => {
     if (typeof options?.defines === "string") options.defines = options.defines.replace(/#define VERTEX_PULLING_\w+ *\w*\n?/g, "");

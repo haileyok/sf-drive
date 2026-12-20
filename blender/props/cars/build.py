@@ -976,24 +976,112 @@ class Car(Model):
             return fn, C
         hair_ = r.integers(4)
 
-        def hair(P):
+        own = np.random.default_rng(self.look.get("seed", 0) + 501)  # what came later, so that the rest of the car stays as it was
+        crown = np.array([0, .50, .87])  # where the hair starts from, seen from the middle of the head
+
+        def hair(P, hair_=hair_, crop=False):
+            """crop: the short hair that shows under a cap"""
             o = at(0, .016, .014)
             Q = (P - o) / k
-            comb = .0016 * np.sin(Q[..., 0] * 260 + 5 * np.sin(Q[..., 1] * 34) + 3 * np.sin(Q[..., 2] * 41)) + .0022 * np.sin(Q[..., 0] * 95 + Q[..., 2] * 60 + 2 * np.sin(Q[..., 1] * 45))
-            d = ell(P, o, rad(.084, .100, .112)) - (comb * k if hair_ < 3 else 0)
-            front = .016 * k + (P[..., 1] - o[1]) + .95 * np.clip(P[..., 2] - o[2] - .012, -.2, .2) + (.012 * np.sin(Q[..., 0] * 70) * np.sin(Q[..., 0] * 23 + 1) if hair_ < 3 else 0)
-            d = smax(d, -front, .012) if hair_ < 3 else smax(d, -(P[..., 2] - o[2] - .035), .01)
-            if hair_ < 3:  # clear of the ears
-                d = smax(d, -ell(P, at(0, .012, -.014), rad(.2, .024, .036)), .006) if hair_ != 1 else d
+            comb = .0011 * np.sin(Q[..., 0] * 95 + Q[..., 2] * 60 + 2 * np.sin(Q[..., 1] * 45)) + .0009 * np.sin(Q[..., 1] * 120 - Q[..., 2] * 75 + 2 * np.sin(Q[..., 0] * 60))
+            d = ell(P, o, rad(.0775, .0960, .105) if crop else rad(.082, .099, .110)) - (comb * k * (.4 if crop else 1) if hair_ < 3 else 0)
+            temple = np.clip((np.abs(Q[..., 0]) - .030) / .035, 0, 1) * np.clip((Q[..., 2] + .025) / .04, 0, 1)
+            front = (.021 + .021 * temple) * k + (P[..., 1] - o[1]) + .95 * np.clip(P[..., 2] - o[2] - .012, -.2, .2) + (.006 * np.sin(Q[..., 0] * 70) * np.sin(Q[..., 0] * 23 + 1) if hair_ < 3 else 0)
+            if hair_ in (0, 2):  # down in front of the ear
+                front = np.maximum(front, np.minimum(np.minimum(.010 - np.abs(Q[..., 1] + .031), Q[..., 2] + .034), (np.abs(Q[..., 0]) - .05)) * k)
+            if hair_ < 3:  # thin along its edges, or it sits on the head like a helmet
+                d = smax(d + (.0030 if crop else .0075) * k * np.clip(1 - front / .020, 0, 1) ** 1.5 + (.009 * k * np.clip(1 - (P[..., 2] - o[2] + .085) / .05, 0, 1) if hair_ != 1 else 0), -front, .006)
+            else:
+                d = smax(d, -(P[..., 2] - o[2] - .035), .01)
+            if hair_ in (0, 2):  # clear of the ears
+                d = smax(d, -ell(P, at(0, .014, -.016), rad(.2, .020, .034)), .006)
             if hair_ == 1:  # long
-                d = smin(d, cap(P, o + [0, .03, -.02], o + [0, .055, -.20], .078 * k, .055 * k) - comb * k, .05)
+                d = smin(d, cap(P, o + [0, .03, -.02], o + [0, .055, -.20], .078 * k, .055 * k) - comb * 2 * k, .05)
             if hair_ == 3:  # a cap with its peak
-                d = np.minimum(d, rbox(rot(P, "x", 12, o + [0, -.09, .045]), o + [0, -.115, .045], (.066, .055, .006), .006))
+                B = rot(P, "x", 12, o + [0, -.09, .045])
+                B = np.stack([B[..., 0], B[..., 1], B[..., 2] + 3.6 * (B[..., 0] - o[0]) ** 2 - .006], -1)  # bent down at the sides
+                x_ = np.abs(B[..., 0] - o[0]) / .068
+                d = np.minimum(d, smax(rbox(B, o + [0, -.115, .045], (.066, .058, .0046), .0045), B[..., 1] * -1 + (o[1] - .172 + .052 * x_ ** 2.6), .004))
+                d = smin(d, ell(P, o + [0, -.002, .108 * k], (.006, .006, .004)), .003)  # the button on top
+            if crop:
+                d = smax(d, P[..., 2] - o[2] - .045 * k, .002)
             return smax(d, -(P[..., 2] - o[2] + (.30 if hair_ == 1 else .085)), .02)
+
+        crop = lambda P: hair(P, 0, True)
+
+        def strands(v, f, n, col):
+            """the sheet's strands laid from the crown down, four times round the head"""
+            o = at(0, .016, .014)
+            up = crown / np.linalg.norm(crown)
+            fw = np.array([0, -up[2], up[1]])
+            fa = lambda V: (V[:, 0] - o[0], (V - o) @ fw, (V - o) @ up)
+
+            def way(V):
+                a, b, h = fa(V)
+                return np.where(h > 0, .095 * np.arctan2(np.hypot(a, b), h), .095 * np.pi / 2 - h) / .17
+            A = [n]
+            for g in (lambda V: fa(V)[0], lambda V: fa(V)[1], lambda V: way(V) - 1, lambda V: way(V) - 2):
+                v, f, _, A, _ = split(v, f, g(v), A)
+            c, P, N = v[f].mean(1), v[f].reshape(-1, 3), A[0][f].reshape(-1, 3)
+            a, b, _ = fa(c)
+            a0 = np.repeat(np.floor(np.arctan2(b, a) / (np.pi / 2)), 3) * np.pi / 2
+            a, b, _ = fa(P)
+            u = ((np.arctan2(b, a) - a0 + np.pi) % (2 * np.pi) - np.pi) / (np.pi / 2)
+            u = np.where(np.hypot(a, b) < 1e-4, .5, u)
+            q = tex.uv("hair", u, 1 - (way(P) - np.repeat(np.floor(way(c)), 3)))
+            P, F, N, q = weld(P, np.arange(len(P)).reshape(-1, 3), N, q)
+            self.add("driver", PARTS, P, F, N / np.linalg.norm(N, axis=1, keepdims=True), q, col(P))
+
+        # what is worn round the neck: 0 a shirt's collar, 1 a round knitted band, 2 a hood that lies on the back
+        worn, stubble = int(own.choice(3, p=(.45, .35, .20))), hair_ != 1 and own.random() < .55
+        axis = at(0, .034, -.05) - (neck - lean * .03)
+        axis = axis / np.linalg.norm(axis)
+
+        def collar(P):
+            Q = P - (neck - lean * .03)
+            h = Q @ axis
+            R = Q - h[..., None] * axis
+            ro = np.linalg.norm(R, axis=-1)
+            fr = np.clip(-R[..., 1] / np.maximum(ro, 1e-6), -1, 1)  # 1 in front
+            seg = lambda a, b, w: (lambda t: np.hypot(ro - a[0] - t * (b[0] - a[0]), h - a[1] - t * (b[1] - a[1])) - w)(np.clip(((ro - a[0]) * (b[0] - a[0]) + (h - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2), 0, 1))
+            if worn == 0:
+                tip = np.clip((fr - .55) / .4, 0, 1)
+                d = np.minimum(seg((.067 * k, .012), (.0605 * k, .066 - .014 * tip), .0021), seg((.0620 * k, .067 - .014 * tip), (.085 * k + .008 * tip, .030 - .030 * tip), .0024))
+                return smax(d, np.where(R[..., 1] < 0, (.003 + .40 * np.maximum(h - .020, 0)) - np.abs(R[..., 0]), -1), .002)
+            if worn == 1:
+                return seg((.069 * k, .026 - .016 * np.clip(fr, 0, 1)), (.0625 * k, .046 - .018 * np.clip(fr, 0, 1)), .0050)
+            back = np.clip(.5 - fr * .75, 0, 1)
+            return seg((.080 * k + .018 * back, .020 - .010 * np.clip(fr, 0, 1)), (.068 * k + .014 * back, .046 + .014 * back - .02 * np.clip(fr, 0, 1)), .0085 + .012 * back)
+
+        dark_hair = np.array([(.012, .010, .009), (.03, .018, .011), (.06, .04, .022)][int(own.integers(3))])
+
+        def skin_col(V):
+            """not one colour: warmer where the blood is near, darker under the brows and the chin, a shadow of beard, the scalp shows through at the edge of the hair"""
+            Q = (V - head) / k
+            x, y, z = np.abs(Q[:, 0]), Q[:, 1], Q[:, 2]
+            blob = lambda a, b, c, s: np.exp(-(((x - a) ** 2 + (y - b) ** 2 + (z - c) ** 2) / s ** 2))
+            warm = np.clip(.7 * blob(.045, -.075, -.022, .020) + .9 * blob(0, -.104, -.014, .013) + .8 * blob(.080, .016, -.006, .024), 0, 1)[:, None]
+            c = tone * (1 + warm * [.10, -.10, -.12])
+            dim = .42 * blob(.031, -.080, .013, .013) + .55 * blob(.0065, -.098, -.0245, .0045) + .5 * blob(.079, .012, -.004, .010) + .35 * np.clip((-.105 - z) / .02, 0, 1) * np.clip((y + .075) / .02, 0, 1)
+            c = c * (1 - np.clip(dim, 0, .8))[:, None]
+            if stubble:
+                m = np.clip((-.032 - z) / .022, 0, 1) * np.clip((z + .125) / .015, 0, 1) * np.clip((.022 - y) / .02, 0, 1) * np.clip(1 - 1.0 * blob(.0, -.085, -.050, .016), 0, 1)
+                c = c * (1 - .42 * m[:, None]) + dark * .20 * m[:, None]
+            if hair_ < 3:
+                edge = np.exp(-np.maximum(hair(V), 0) / (.007 * k))
+                edge = edge[:, None]
+                return c * (1 - .72 * edge) + dark * .62 * edge
+            return c
+
+        def hair_col(V):
+            s_ = np.clip((skin_(V) / k - .0006) / (.0030 if hair_ == 3 else .0060), 0, 1)[:, None]  # thin at its edge
+            return (dark_hair if hair_ == 3 else dark) * 1.15 * (.45 + .55 * s_) + tone * .30 * (1 - s_)
         pick = lambda a: np.array(a[int(r.integers(len(a)))])
         shirt = pick([(.05, .06, .09), (.02, .02, .022), (.10, .10, .11), (.16, .04, .04), (.05, .09, .06), (.30, .29, .27), (.04, .08, .18), (.24, .16, .09)]) if not self.look.get("shirt") else np.array(self.look["shirt"])
         tone = pick([(.52, .33, .24), (.42, .25, .17), (.30, .17, .105), (.16, .085, .05), (.09, .048, .03), (.48, .30, .20)])
         dark = pick([(.012, .010, .009), (.03, .018, .011), (.10, .065, .035), (.16, .15, .14)]) if hair_ < 3 else pick([(.02, .025, .04), (.02, .02, .02), (.12, .02, .02)])
+        if hair_ < 3 and tone.sum() < .5 and dark[0] > dark[2] * 2:
+            dark = np.array([.014, .011, .010])
         lo, hi = P0 - [.36, .75, .22], P0 + [.36, .42, 1.0]
         def face():
             """eyes, brows and mouth, laid on the skin"""
@@ -1006,8 +1094,8 @@ class Car(Model):
                 return a
             t = np.linspace(0, 2 * np.pi, 13)[:-1]
             lid = tone * .55
-            for x0, z0, a, b, tilt, col, up in ((.0300, .0106, .0155, .0062, 0, lid, .0006), (.0300, .0098, .0125, .0038, 0, (.50, .47, .44), .0010), (.0295, .0102, .0050, .0040, 0, (.014, .011, .010), .0014),
-                                               (.0310, .0290, .0190, .0038, -.10, dark * .7 + tone * .25, .0012), (0, -.0530, .0230, .0058, 0, tone * [.78, .42, .40], .0010), (0, -.0530, .0215, .0010, 0, tone * .25, .0016)):
+            for x0, z0, a, b, tilt, col, up in ((.0300, .0106, .0155, .0062, 0, lid, .0006), (.0300, .0092, .0122, .0031, 0, (.34, .315, .295), .0010), (.0297, .0098, .0052, .0036, 0, (.014, .011, .010), .0014),
+                                               (.0310, .0290, .0185, .0030, -.12, (dark if hair_ < 3 else dark_hair) * .8 + tone * .12, .0008), (0, -.0530, .0230, .0058, 0, tone * [.80, .50, .48], .0010), (0, -.0530, .0215, .0010, 0, tone * .25, .0016)):
                 for sg in (1, -1) if x0 else (1,):
                     x, z = a * np.cos(t), b * np.sin(t)
                     x, z = head[0] + sg * (x0 + x) * k, head[2] + (z0 + z + tilt * x) * k
@@ -1018,12 +1106,16 @@ class Car(Model):
                     if np.cross(V[F[0, 1]] - V[0], V[F[0, 2]] - V[0])[1] > 0:
                         F = F[:, ::-1]
                     self.sw("face", "white", V, F, np.tile([sg * x0 * 6, -1, .1], (13, 1)) / np.hypot(1, x0 * 6), col=np.tile(np.asarray(col) / .69, (13, 1)))
-        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, tone, .0060, .0009), (hair, dark, .0070, .0014)):
-            q = hi if fn is cloth else at(.13, .15, .16), lo if fn is cloth else at(-.13, -.22, -.32 if fn is hair else -.20)
+        trim = shirt * (1.18 if worn == 0 else .82 if worn == 1 else 1.0)
+        for fn, col, h, e_ in ((cloth, shirt, .018, .0040), (skin_, skin_col, .0055, .0007), (hair, hair_col if hair_ < 3 else dark, .0060 if hair_ < 3 else .0036, .0010 if hair_ < 3 else .0007), *([(crop, hair_col, .0050, .0008)] if hair_ == 3 else []), (collar, trim, .0026 if worn < 2 else .007, .0007 if worn < 2 else .0014)):
+            q = (hi, lo) if fn is cloth else (neck + [.14, .16, .10], neck - [.14, .14, .09]) if fn is collar else (at(.13, .15, .16), at(-.13, -.22, -.32 if fn is hair else -.20))
             v, f, n = iso(fn, q[1], q[0], h, e_, nw=.03)
             if fn is skin_:
                 face()
-            self.sw("driver", "white", v, f, n, col=np.tile(col / .69, (len(v), 1)))  # that swatch gives back 69 %
+            if fn is crop or fn is hair and hair_ < 3:
+                strands(v, f, n, lambda V: hair_col(V) / .69)
+            else:
+                self.sw("driver", "white", v, f, n, col=(col(v) if callable(col) else np.tile(col, (len(v), 1))) / .69)  # that swatch gives back 69 %
         for _, el, hand in arms:
             fn, C = fist(el, hand)
             q = np.minimum(C, C + (el - hand) * .55) - .07, np.maximum(C, C + (el - hand) * .55) + .07
@@ -1073,7 +1165,8 @@ class Car(Model):
                         for poly, name_, mat_, col_ in ((P_.buffer(.01).difference(P_.buffer(-.010)), "gloss", PARTS, None), *lens, (W, "bulb", self.lamp["reverse"], (.55, .50, .50))):
                             self.layer(p, view, poly, 0, a, pn, sw=name_, mat=mat_, err=.012 if mid else .004, r=0, col=col_, fine=0)
                 elif fin == "cover":  # as bright as the inside of the near lamp looks through its cover
-                    self.sw(pn, "bucket" if "bezel2" in s["lamps"] else "gunmetal", P - N * .012, F, N, col=(.95,) * 3 if "bezel2" in s["lamps"] else (1.0,) * 3)
+                    bright = "bezel2" in s["lamps"] or self.name == "sport"
+                    self.sw(pn, "bucket" if bright else "gunmetal", P - N * .012, F, N, col=((.60,) * 3 if self.name == "sport" else (.95,) * 3) if bright else (1.0,) * 3)
                 else:
                     self.sw(pn, {"gloss": "gloss", "frit": "gloss", "chrome": "chrome"}.get(fin, "black"), P, F, N, col=(.9, .9, .9) if fin == "chrome" else None)
             for nm in s["grilles"]:
@@ -1251,6 +1344,13 @@ if __name__ == "__main__":
         c.out = [o for o in near if apart.get(o[0]) == end]
         print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
     c.out = near = [put(o) for o in near]
+    if apart and not a.mid:
+        import doors
+        for end, (out, hinge) in doors.part(c).items():
+            near, c.out = c.out, [o if o[1] != "blink" else (o[0], "blink_l" if hinge[0] > 0 else "blink_r", *o[2:]) for o in out]
+            print(end, sum(n for n, _ in c.save(f"{stem}.{end}.npz").values()))
+            info.setdefault("doors", []).append([*hinge])
+            c.out = near
     for lv in (1, "mid") if a.mid else (0, 1, "mid", 2):
         c.out = c.far(1, mid=True) if lv == "mid" else c.far(lv) if lv else [o for o in near if o[0] not in apart]
         livery.stick(c, lv)
