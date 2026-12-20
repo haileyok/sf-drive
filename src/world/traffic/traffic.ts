@@ -104,7 +104,7 @@ export class Traffic {
     }
     // what tail and brake lamps throw on the road and on the next car: found among the reflections it would sparkle
     for (let i = 0; i < REDS; i++) {
-      const l = new SpotLight(`red${i}`, new Vector3(0, -1000, 0), new Vector3(0, 0, 1), 2.4, 1, scene, true);
+      const l = new SpotLight(`red${i}`, new Vector3(0, -1000, 0), new Vector3(0, 0, 1), 2.85, 1, scene, true);
       l.diffuse = l.specular = new Color3(1, 0.035, 0.02);
       l.range = 12;
       l.intensity = 0;
@@ -335,7 +335,7 @@ export class Traffic {
       if (!n) { l.intensity = 0; l.position.y = -1000; return; }
       const m = n[2], b = -n[3].length / 2 - 0.25, brake = n[1] ? n[1].brake : g?.brake;
       l.position.set(m[12] + m[8] * b + m[4] * 0.74, m[13] + m[9] * b + m[5] * 0.74, m[14] + m[10] * b + m[6] * 0.74);
-      l.direction.set(-m[8] - m[4] * 0.45, -m[9] - m[5] * 0.45, -m[10] - m[6] * 0.45); // the car's own bumper stays out of it
+      l.direction.set(-m[8] - m[4] * 0.8, -m[9] - m[5] * 0.8, -m[10] - m[6] * 0.8);       // from the bumper on; the bumper itself stays out of it
       l.intensity = (brake ? NIGHT.brakeLight : NIGHT.tailLight) * night;
     });
   }
