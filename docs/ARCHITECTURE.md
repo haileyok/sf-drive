@@ -238,6 +238,19 @@ instance matrix is just scale, heading and position. Models carry no light sourc
 - Things that move as a whole write their number into the picture's alpha (`src/core/movers.ts`: from 2 upwards; everything else 0..1, trees below zero). The averaging of
   frames looks up how they moved. A new kind of moving thing needs `movers.take()`, `movers.set()` every frame, the attribute `mover` and `MoverPlugin.on(material)`.
 
+### Light from all around (`src/core/skyField.ts`)
+What doesn't come straight from the sun: the part of the sky a spot sees, and what sunlit walls and streets throw on it. A block of 256 x 256 x 6 points,
+6 m apart and at 1, 3, 7, 18, 42 and 96 m over the ground, moves with the viewer; the card works out 32 x 32 of them a frame, 64 rays each through a map
+of all heights (`height.bin`, houses included). Trust ends at 470 to 570 m; beyond that, and with `field=0`, `skyvis` alone darkens the sky's light.
+- A material takes part with `CITY_LIGHT_GLSL` (`src/world/cityLight.ts`): `finalIrradiance *= skyFactor(P, N, environmentIrradiance)`; what is rough and
+  mirrors uses `fieldMirror(P, N, R)`. It costs one sampler (`cityField`, 3D); 16 is the most a program may have, counted in the finished one.
+- Whatever changes where houses or ground are (a new `height.bin`) changes this light; nothing has to be baked.
+- By day a part of the sky's blue is taken away (`SKY_CALM`): three wavelengths make its light that of 18,000 K, a real one has 12,000 to 15,000 K.
+- Exposure (`src/core/meter.ts`) comes from 48 x 27 cells of the picture, on the card: the eye opens in the shade, a part of its blue is taken back, and
+  the film evens out sun and shade a little (`even`). The blue sky counts for less and is never taken for shade. Judge brightness and colour in the finished
+  picture, never by an albedo turned up to look right in one view.
+- Whatever is made by hand on the card must bear a lost context (`getParameter` gives null): no loop may depend on such a number.
+
 ### Env (`src/core/env.ts`)
 One object with time of day, sun and moon direction and colour, `night` 0..1, fog, wetness, and the lamp map.
 Materials read it; nobody else computes day or night.
