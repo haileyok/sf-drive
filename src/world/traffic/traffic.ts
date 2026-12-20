@@ -13,7 +13,7 @@ import type { Heights } from "../../core/heights";
 import { MoverPlugin, type Movers } from "../../core/movers";
 import { track } from "../../core/progress";
 import { view } from "../../core/view";
-import { type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
+import { farFile, type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
 import { Gangs, type Hand, placesOf, storeOf, type Troop } from "../../props-dev/gang";
 import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
@@ -101,7 +101,9 @@ export class Traffic {
     }
   }
 
-  async init(): Promise<void> {
+  /** `shown`: when the first picture is there. Until then only what can't wait is fetched. */
+  async init(shown: Promise<void> = Promise.resolve()): Promise<void> {
+    void shown.then(() => { this.early = false; });
     const dir = "assets/props/", [graph, plan, manifest, laid, halts] = await Promise.all([
       fetch("data/roadgraph.json").then((r) => r.json() as Promise<Graph>), fetch("data/signals.json").then((r) => r.json() as Promise<{ intersections: { approaches: Approach[] }[] }>), loadManifest(dir),
       fetch("data/turns.json").then((r) => (r.ok ? r.json() as Promise<Record<string, number[] | null>> : {})).catch(() => ({})),
@@ -120,15 +122,16 @@ export class Traffic {
     // The far forms of one car, one van and one bus stand in for those that aren't here yet; the rest comes while the city is already on the screen.
     const first = (["car", "van", "bus"] as const).map((g) => this.bodies.find((b) => b.group === g)).filter((b) => !!b);
     await Promise.all(first.map((b) => (b.far === "no" ? this.fetch(b, "far", true) : null))); // one file may hold several bodies
-    for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far");
+    void shown.then(() => { for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far"); });
     this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches), laid), this.signals, this.bodies);
     this.sim.lines(halts);
   }
 
+  private early = true;
   private manifest: Manifest = { kinds: {} };
   /** Gets one file: "far" has LOD1 and coarser of this body and of all others in the same file, "near" LOD0. A body in a single file has all of them in "far". */
   private async fetch(body: Body, part: "far" | "near", urgent = false): Promise<void> {
-    const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && kinds[b.key].glb === kinds[body.key].glb);
+    const { kinds } = this.manifest, all = part === "near" ? [body] : this.bodies.filter((b) => b.far === "no" && farFile(kinds[b.key]) === farFile(kinds[body.key]));
     for (const b of all) if (part === "far") b.far = "loading"; else b.close = "loading";
     const names = all.flatMap((b) => [b.key, ...(b.wheels ? [`${b.key}.wheel`] : []), ...(b.inside && part === "near" ? [`${b.key}.steer`, `${b.key}.driver`, ...b.inside.doors.map((_, i) => `${b.key}.${DOORS[i]}`)] : [])]);
     try {
@@ -175,11 +178,12 @@ export class Traffic {
   }
 
   /** The body to draw at this distance and how fine: another one of its class while its own file is on the way. A car is never missing. */
-  private form(body: Body, d: number, now: number): [Body, number] {
+  private form(body: Body, d: number, now: number, own = false): [Body, number] {
+    if (own && body.far === "no") void this.fetch(body, "far", true);
     if (body.far !== "yes") return [this.bodies.find((b) => b.group === body.group && b.far === "yes") ?? this.bodies.find((b) => b.far === "yes") ?? body, 9];
     if (d < CLOSE * 1.7) {
       body.used = now;
-      if (body.close === "no" && view.speed < 20) void this.fetch(body, "near");
+      if (body.close === "no" && view.speed < 20 && (own || !this.early)) void this.fetch(body, "near");
     }
     return [body, d < CLOSE && body.close === "yes" ? 0 : body.lods.length < 4 ? (d < LAST_OF_THREE ? 1 : 2) : d < (body.group === "bus" ? MIDDLE_BUS : MIDDLE) ? 1 : d < LAST ? 2 : 3];
   }
@@ -278,7 +282,7 @@ export class Traffic {
     if (g) {
       this.guestId ||= this.movers.take();
       this.movers.set(this.guestId, g.m);
-      const [body, fine] = this.form(this.bodies[g.body], 0, now), lod = Math.min(body.lods.length - 1, fine), colour = this.colours.get(g.paint) ?? linear(g.paint);
+      const [body, fine] = this.form(this.bodies[g.body], 0, now, true), lod = Math.min(body.lods.length - 1, fine), colour = this.colours.get(g.paint) ?? linear(g.paint);
       this.colours.set(g.paint, colour);
       lit.head = night > 0.05 ? 1.6 * night : 0; lit.tail = 0.10 * Math.min(1, night * 3) + (g.brake ? 0.55 : 0); lit.brake = g.brake ? 0.9 : 0; lit.left = lit.right = 0; lit.reverse = g.reverse ? 1 : 0;
       this.put(body.lods[lod], g.m, colour, this.guestId);

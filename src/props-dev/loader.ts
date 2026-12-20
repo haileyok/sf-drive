@@ -20,11 +20,11 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import { meshoptAside } from "../core/meshopt";
-import { texture } from "../core/net";
 import { toMesh } from "../core/meshes";
 import { TilePool } from "../world/tilePool";
 import type { ShadeWish } from "./glb";
 import { shadeMesh, shadeOnly } from "./shade";
+import { soft, type SoftIndex } from "./soft";
 import { StreetMirror } from "./streetMirror";
 import { treeShadow } from "./trees";
 
@@ -33,7 +33,8 @@ import { treeShadow } from "./trees";
 MeshoptCompression.Configuration = { decoder: { url: "data:text/javascript," } };
 
 export interface ManifestEntry {
-  family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string; size: number[]; min: number[]; max: number[];
+  family: string; glb: string; /** LOD0 on its own, fetched only near the camera (docs/VARIETY.md) */ near?: string;
+  /** instead of `glb`: LOD1 on its own, which may come later, and the coarser ones (blender/props/bundle.py) */ mid?: string; light?: string; size: number[]; min: number[]; max: number[];
   lods: { node: string; tris: number; slots: string[]; to?: number }[];
   [extra: string]: unknown;
 }
@@ -58,6 +59,8 @@ export interface Manifest {
   looks?: Record<string, number>;
   /** materials shared by all files, by slot name */
   materials?: Record<string, SharedMaterial>;
+  /** small copies of all pictures (soft.ts) */
+  soft?: SoftIndex;
 }
 /** meshes[lod] = one Mesh per material, transform-free, disabled until it gets thin instances. `shade`: those asked for that only throw a shadow. */
 export interface Prop { entry: ManifestEntry; lods: Mesh[][]; shade: (Mesh | null)[] }
@@ -65,6 +68,9 @@ export interface Prop { entry: ManifestEntry; lods: Mesh[][]; shade: (Mesh | nul
 export async function loadManifest(base: string): Promise<Manifest> {
   return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
 }
+
+/** The file with the forms that everything needs. */
+export const farFile = (e: ManifestEntry): string => e.light ?? e.glb;
 
 const pixels = new WeakMap<Scene, { white: Texture; flat: Texture; orm: Texture }>();
 /** Maps of one pixel that change nothing. */
@@ -95,7 +101,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
   m.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
   m.enableSpecularAntiAliasing = true;
   const tex = (url: string, srgb: boolean) => {
-    const t = texture(base + url, scene, { invertY: false });
+    const t = soft(base, url, scene);
     t.gammaSpace = srgb;
     t.anisotropicFilteringLevel = 8;
     return t;
@@ -203,13 +209,13 @@ async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file:
 }
 
 /**
- * `part`: "far" loads `glb`, "near" loads the LOD0 file of kinds that have one. LODs from the other file come back empty.
+ * `part`: "far" loads `glb` (or `light`), "mid" and "near" the files of LOD1 and LOD0 of kinds that have them. LODs from other files come back empty.
  * `urgent`: before all others that wait.
  * `shades`: which meshes a kind needs that only throw its shadow; they come back in `shade`, in the same order, null where one can't be made.
  */
-export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "near" = "far", shades: (name: string) => ShadeWish[] = () => [], urgent = false): Promise<Map<string, Prop>> {
+export async function loadProps(scene: Scene, base: string, manifest: Manifest, names: string[], part: "far" | "mid" | "near" = "far", shades: (name: string) => ShadeWish[] = () => [], urgent = false): Promise<Map<string, Prop>> {
   const out = new Map<string, Prop>(), nodes = new Map<string, Mesh[]>(), files = new Map<string, string[]>();
-  for (const n of names) { const f = part === "near" ? manifest.kinds[n].near! : manifest.kinds[n].glb; (files.get(f) ?? files.set(f, []).get(f)!).push(n); }
+  for (const n of names) { const e = manifest.kinds[n], f = part === "far" ? farFile(e) : e[part]!; (files.get(f) ?? files.set(f, []).get(f)!).push(n); }
   const put = (node: string, m: Mesh) => void (nodes.get(node) ?? nodes.set(node, []).get(node)!).push(m);
   await Promise.all([...files].map(([f, kinds]) => {
     const lods = kinds.flatMap((n) => manifest.kinds[n].lods), wanted = new Set(lods.map((l) => l.node));

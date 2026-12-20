@@ -206,7 +206,7 @@ async function start() {
   part(first, "street names", track("streets", roads.init()));
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
   part(rest, "billboards", streets.then(() => boards.init()));
-  void streets.then(() => props.later());
+  void seen.then(() => props.later());
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
@@ -242,7 +242,7 @@ async function start() {
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;
   const drives = (on: boolean) => { ride = on; if (traffic.sim && drive.on !== on) drive.toggle(); };
-  if (!location.search.includes("notraffic")) part(rest, "traffic", poles.catch(() => {}).then(() => traffic.init()).then(() => { if (ride) drives(true); }));
+  if (!location.search.includes("notraffic")) part(rest, "traffic", poles.catch(() => {}).then(() => traffic.init(seen)).then(() => { if (ride) drives(true); }));
   let ready = false, all = false;
   const noted = new Set<string>(), note = (what: string, is: boolean) => { if (is && !noted.has(what)) { noted.add(what); performance.mark(what); } return is; };
   void Promise.all(first).then(() => { ready = true; });
@@ -421,7 +421,7 @@ async function start() {
       }
       if (!picture && screen.open && !street && begun) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
-      if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000) && note("small things around", items.around || now - street > 9000)) {
+      if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000) && note("small things around", items.around || now - street > 9000) && note("fronts", fronts.facade.loaded || now - street > 30000)) {
         if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
         else {
           screen.step = "Preparing the ground";
