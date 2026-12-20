@@ -16,8 +16,8 @@ for i, p in enumerate(P):
     mats[i] = C.get(p.fin, (tuple(np.array([.33, .36, .4]) * r), "paint"))
 print("half triangles", tot, round(time.time() - t, 1))
 v, f, n, m = map(np.concatenate, (V, F, N, M))
-A = dict(at=(0, b.s["l"] / 2, .68), W=1500, H=800)
-S = [look.render(v, f, n, m, mats, az=90, el=2, dist=40, fov=7, **A), look.render(v, f, n, m, mats, az=32, el=11, dist=13, fov=21, **A),
-     look.render(v, f, n, m, mats, az=0, el=5, dist=30, fov=5.5, **A), look.render(v, f, n, m, mats, az=148, el=15, dist=13, fov=21, **A)]
+A = dict(at=(0, b.s["l"] / 2, b.s["h"] * .47), W=1500, H=800)
+S = [look.render(v, f, n, m, mats, az=90, el=2, dist=40, fov=max(7, b.s["l"] * 1.5), **A), look.render(v, f, n, m, mats, az=32, el=11, dist=2.8 * max(b.s["l"], 4.65), fov=21, **A),
+     look.render(v, f, n, m, mats, az=0, el=5, dist=30, fov=max(5.5, b.s["h"] * 3.7), **A), look.render(v, f, n, m, mats, az=148, el=15, dist=2.8 * max(b.s["l"], 4.65), fov=21, **A)]
 look.sheet(S, 2, out)
 print(round(time.time() - t, 1), "s")

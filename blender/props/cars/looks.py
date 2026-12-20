@@ -9,7 +9,8 @@ RIMS = dict(sedan="split5 ten multi five cover yspoke", compact="cover split5 se
 # cabs and company cars among the parked ones: (body, look) -> scheme in livery.py
 COMPANY = {("van", 4): "parcel", ("van", 5): "flowers", ("van", 6): "plumbing", ("van", 7): "bakery", ("van", 8): "linen", ("van", 9): "electric", ("sedan", 5): "cab_yellow", ("crossover", 4): "cab_lantern", ("minivan", 3): "cab_yellow"}
 MOVING = {"cab": ("sedan", "cab_yellow"), "cab2": ("crossover", "cab_lantern"), "cab3": ("minivan", "cab_lantern"), "van1": ("van", "parcel"), "van2": ("van", "bakery"), "van3": ("van", "electric"), "van4": ("van", "linen")}
-DRIVE = VARIANT + list(MOVING) + ["bus"]  # car.v<n> in the traffic
+WALK_IN = {"step1": "parcel", "step2": "ice"}
+DRIVE = VARIANT + list(MOVING) + ["bus"] + list(WALK_IN)  # car.v<n> in the traffic
 # the look that stands for all of its body in the distance: nothing on the roof, silver wheels, nothing behind the windscreen
 PLAIN = dict(sedan=2, compact=1, crossover=1, suv=3, ev=1, wedge=1, pickup=2, van=1, city=1, boxy=1, minivan=1)
 FINISH = ["silverpaint", "silverpaint", "alloy", "gunmetal", "blackrim"]
@@ -21,6 +22,8 @@ BUSES = [dict(number="7305", plate="1204417"), dict(number="7341", plate="131186
 def look(body, i):
     if body == "bus":
         return dict(seed=700 + i, rim="steel", rim_finish="silverpaint", dirt=.45, fit=1.6, cap="steel", **BUSES[i % len(BUSES)])
+    if body == "step":
+        return dict(seed=720 + i, rim="steel", rim_finish="silverpaint", dirt=(.35, .5)[i % 2], fit=1.8, cap="black", livery=list(WALK_IN.values())[i % 2], plate=("4KLN208", "8DTR613")[i % 2])
     r = np.random.default_rng(zlib.crc32(f"{body}{i}".encode()))
     pick = lambda a: a[int(r.integers(len(a)))]
     s = bodies.BODIES[body]
@@ -84,6 +87,8 @@ def company(body, k, name):
 
 def moving(body):
     """the one look a body has in the traffic: nothing that tells it from the others at once, and no sun shade"""
+    if body in WALK_IN:
+        return look("step", list(WALK_IN).index(body))
     if body in MOVING:
         b, name = MOVING[body]
         k = company(b, look(b, 90 + DRIVE.index(body)), name)

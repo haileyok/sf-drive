@@ -210,7 +210,7 @@ def lay(car, items, view, centre, right=False, off=.0022, cell=.13, plain=False)
 
 
 OFF = {0: .0018, 1: .006, 2: .016}
-NOT = ("handle", "mirror", "mirrorfoot", "aerial", "rails", "bars", "box", "sticker")
+NOT = ("handle", "mirror", "mirrorfoot", "aerial", "rails", "bars", "box", "sticker", "rivet", "rail", "roofvent")
 
 
 def stick(car, level):

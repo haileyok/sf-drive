@@ -990,6 +990,7 @@ class Car(Model):
                         self.sw("dark", "red", P, F_[red], N_)
         # what is taken over from the near model, thinned out
         err = {1: dict(driver=.012, seat=.02, bench=.03, dash=.03, tub=.05, liner=.02, lining=.03, mirror=.004, mirrorfoot=.006, well=0, under=0, intake=.01, grille=.01, plate=0, wheel=.012, mirrorglass=.003, roof_light=.004, seats=.012, seatpads=.02, poles=.008, steps=.02, strips=0, arm=.006, unit=.012, unit_grille=0, rack=.006, louvre=.01, shade=0, rails=.006, bars=.006, box=.012, ladder=.01, sticker=0), 2: dict(under=0, roof_light=.015, unit=.04, strips=0, shade=.02, box=.05, ladder=.03)}[level]
+        err.update(s.get("keep", {}).get(level, {}))
         for tag, mat, v, f, n, uv, c in near:
             t0 = tag.split(".")[0]
             if t0 not in err:
@@ -1060,8 +1061,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("body"); ap.add_argument("out"); ap.add_argument("--h", type=float, default=.010); ap.add_argument("--look", default="{}"); ap.add_argument("--drive", action="store_true")
     a = ap.parse_args()
-    import bus, livery
-    kind = bus.Bus if a.body == "bus" else Car
+    import bus, livery, step as walk_in
+    kind = {"bus": bus.Bus, "step": walk_in.Step}.get(a.body, Car)
     c = kind(a.body, json.loads(a.look), a.drive).build(a.h)
     stem = str(Path(a.out).with_suffix(""))
     info = dict(body=a.body, length=c.s["l"], look=c.look)

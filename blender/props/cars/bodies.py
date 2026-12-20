@@ -260,3 +260,5 @@ import fleet  # noqa: E402  the other bodies, drawn from these
 BODIES.update(fleet.make(HATCH, SEDAN))
 import bus_body  # noqa: E402
 BODIES["bus"] = bus_body.BUS
+import step_body  # noqa: E402
+BODIES["step"] = step_body.STEP
