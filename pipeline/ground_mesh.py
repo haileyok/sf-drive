@@ -461,7 +461,7 @@ def layer(i, j, F, levs, quad):
     used = np.zeros((ng, nw), bool)
     for q in np.unique(grp):
         used[q, T[grp == q].ravel()] = True
-    H, G, share = np.zeros((ng, nw)), np.zeros((ng, nw, 2)), np.zeros(nw)
+    H, G, share, dip = np.zeros((ng, nw)), np.zeros((ng, nw, 2)), np.zeros(nw), np.zeros(nw, bool)
     for q in np.unique(grp):
         u = np.nonzero(used[q])[0]
         if q >= 6:
@@ -480,7 +480,8 @@ def layer(i, j, F, levs, quad):
             s = used[q + PAVE, u] | used[q + LOT, u] | used[6:, u].any(0)
             H[q, u[s]] = height(W[u[s]], lev)
         elif k == PAVE:
-            H[q, u], G[q, u], share[u], _ = paved(W[u], lev, kerbs[lv])
+            H[q, u], G[q, u], share[u], c = paved(W[u], lev, kerbs[lv])
+            dip[u] |= c >= 0
         else:
             lev = levs[1] if lv == 0 and not deck else lev
             H[q, u], G[q, u] = height(W[u], lev) + CURB_H, gp.slope(_g["H"][lev], W[u])
@@ -490,6 +491,8 @@ def layer(i, j, F, levs, quad):
     # the paving stays as it is, lots give way; then the lower level gives way to the street
     for hi, lo, gap in ((LOT, PAVE, 0.10), (LOT, ROAD, 0.10), (3, 0, 0.12), (4, 1, 0.12), (5, 2, 0.12), (5, 4, 0.12), (5, 3, 0.12)):
         dy = CURB_H if lo % 3 == ROAD and hi % 3 == LOT else 0.0
+        if (hi, lo) == (LOT, PAVE):
+            gap = np.where(dip, CURB_H + 0.08, gap)       # a square or a lawn that reaches a kerb ramp goes down with it
         m = used[hi] & used[lo] & (np.abs(H[hi] - H[lo] - dy) < gap)
         H[hi, m], G[hi, m] = H[lo, m] + dy, G[lo, m]
     # turf stands above everything else, from its rim on
