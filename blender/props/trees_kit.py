@@ -459,6 +459,33 @@ def to_and_fro(t, wide):
     return (1 - np.abs(t * n % 2 - 1)) * min(1, wide / n) if n > 1 else np.minimum(t * wide, 1)
 
 
+def calm(png, cells, k):
+    """Sprays of one leaf sheet that differ too much in colour read as single broad leaves from a few metres on: brings tufts and cells towards the
+    mean of all by the share k, and leaves the needles as they are. The untouched sheet is kept beside it, so it can be done again."""
+    from pathlib import Path
+    import PIL.Image as PI
+    from scipy.ndimage import gaussian_filter as blur
+    png = Path(png)
+    raw = png.with_name("_" + png.stem + "_raw.png")
+    meta = png.with_name(png.stem + ".calm")
+    if not (meta.exists() and raw.exists()) or png.with_name(png.stem.replace("_albedo", "_sheet") + ".json").stat().st_mtime > meta.stat().st_mtime:      # a new sheet
+        raw.write_bytes(png.read_bytes())
+    im = np.asarray(PI.open(raw).convert("RGBA")) / 255.
+    lin = np.where(im[..., :3] <= .04045, im[..., :3] / 12.92, ((im[..., :3] + .055) / 1.055) ** 2.4)
+    leaf = np.zeros(im.shape[:2], bool)
+    for c in cells:
+        if c["type"] in ("fan", "side", "mass"):
+            x, y, w, h = c["box"]
+            leaf[y:y + h, x:x + w] = True
+    m = leaf & (im[..., 3] > .4)
+    low = np.stack([blur(lin[..., i] * m, 9) for i in range(3)], -1) / np.maximum(blur(m.astype(float), 9), 1e-4)[..., None]
+    f = np.clip(lin[m].mean(0) / np.maximum(low, 1e-3), .3, 3) ** k
+    lin = np.where(leaf[..., None], lin * f, lin)
+    q = np.where(lin <= .0031308, lin * 12.92, 1.055 * np.maximum(lin, 1e-9) ** (1 / 2.4) - .055)
+    PI.fromarray((np.dstack([np.clip(q, 0, 1), im[..., 3]]) * 255 + .5).astype(np.uint8), "RGBA").save(png)
+    meta.write_text(str(k))
+
+
 def unband(mesh, box, sw):
     """the same for LOD1 that was grown before to_and_fro(): finds the rings of eight corners which end at the strip's edge"""
     (ua, _, ub, _), U = box, mesh["uv"][:, 0].copy()
@@ -473,6 +500,312 @@ def unband(mesh, box, sw):
         else:
             i += 1
     return {**mesh, "uv": np.stack([U, mesh["uv"][:, 1]], 1)}, n
+
+
+def rooted(mesh, big=.03):
+    """LOD1's wood is plain tubes with few rings, and a thick trunk may run as one straight piece past the places where its limbs begin, so that these start
+    beside it with a cut end. Every start is a true point of the parent: the parent gets a ring there, and the limb starts further down inside it,
+    thinner, and comes out of it. The wood lies before the leaves in the mesh. Returns the mesh and the number of limbs"""
+    G, F0 = mesh["col"][:, 1], mesh["idx"]
+    end = int(np.argmax(G > 0)) if (G > 0).any() else len(G)
+    wood = F0.max(1) < end
+    F, lo, hi = F0[wood], F0[wood].min(1), F0[wood].max(1)
+    names, tubes, i = ("pos", "nrm", "uv", "col"), [], 0
+    while i < len(F):                                                # a tube's first triangle is (a, a + 1, a + m + 1)
+        v0, m, top, j = int(F[i, 0]), int(F[i, 2] - F[i, 0] - 1), int(hi[i]), i
+        while j < len(F) and v0 <= lo[j] <= top:
+            top, j = max(top, int(hi[j])), j + 1
+        n = top + 1 - v0
+        if m < 3 or n % m or (n // m - 1) * m * 2 != j - i:
+            return mesh, 0                                           # not made by wood(): leave it
+        q = {a: mesh[a][v0:v0 + n].reshape(n // m, m, -1).astype(float) for a in names}
+        c = q["pos"].mean(1)
+        tubes.append([m, q, c, np.linalg.norm(q["pos"] - c[:, None], axis=2).mean(1)])
+        i = j
+
+    def ring(q, j, w, c, r):
+        """a ring between j and j + 1, laid round c"""
+        o = {a: b[j] * (1 - w) + b[j + 1] * w for a, b in q.items()}
+        v = o["pos"] - o["pos"].mean(0)
+        o["pos"] = c + v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) * r
+        return o
+
+    def along(c, p):
+        d = np.diff(c, axis=0)
+        w = np.clip(((p - c[:-1]) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0, 1)
+        return w, np.linalg.norm(c[:-1] + d * w[:, None] - p, axis=1)
+
+    limbs = []
+    for t, (m, q, c, r) in enumerate(tubes):
+        if not t or r[1] < big:
+            continue
+        best, on = 2.5, None                                         # what carries it: the thicker tube whose line passes nearest to its start
+        for u, (_, _, pc, pr) in enumerate(tubes[:t]):               # parents come before their children
+            w, d = along(pc, c[0])
+            rr = pr[:-1] + np.diff(pr) * w
+            e = d / rr + 3 * (rr < .7 * r[0])
+            if e.min() < best:
+                best, on = e.min(), u
+        if on is None:
+            continue
+        limbs.append((t, on))
+        m1, q1, pc, pr = tubes[on]
+        w, d = along(pc, c[0])
+        j = int(d.argmin())
+        w = w[j]
+        near = min(np.linalg.norm(pc[j] - c[0]), np.linalg.norm(pc[j + 1] - c[0]))
+        if len(c) < 4 and d[j] > .3 * r[0]:                          # what was left of a sawn limb: goes to where the wood is
+            tubes[t][1] = {**q, "pos": q["pos"] + pc[j] * (1 - w) + pc[j + 1] * w - c[0]}
+            tubes[t][2] = tubes[t][1]["pos"].mean(1)
+        elif d[j] > .02 and near > 3 * d[j]:
+            o = ring(q1, j, w, c[0], max(pr[j] * (1 - w) + pr[j + 1] * w, r[0] / .92))
+            tubes[on][1] = q1 = {a: np.concatenate([b[:j + 1], o[a][None], b[j + 1:]]) for a, b in q1.items()}
+            tubes[on][2] = q1["pos"].mean(1)
+            tubes[on][3] = np.linalg.norm(q1["pos"] - tubes[on][2][:, None], axis=2).mean(1)
+    for t, on in limbs:
+        m, q, c, r = tubes[t]
+        _, _, pc, pr = tubes[on]
+        w, d = along(pc, c[0])
+        j = int(d.argmin())
+        L = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(pc, axis=0), axis=1))])
+        l = max(L[j] + w[j] * (L[j + 1] - L[j]) - 3.0 * r[1], 0)
+        p = np.array([np.interp(l, L, pc[:, x]) for x in range(3)])
+        gap = np.linalg.norm(c[1] - c[0])
+        if gap > 2.6 * r[1]:                                         # or the thin start would reach far up the limb
+            f = 1.5 * r[1] / gap
+            o = ring(q, 0, f, c[0] * (1 - f) + c[1] * f, r[1])
+            q = {a: np.concatenate([b[:1], o[a][None], b[1:]]) for a, b in q.items()}
+        v = q["pos"][0] - c[0]
+        q["pos"][0] = p + v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) * min(.5 * r[1], .6 * np.interp(l, L, pr))
+        tubes[t][1] = q
+    parts, faces, base = {a: [] for a in names}, [], 0
+    for m, q, _, _ in tubes:
+        k = len(q["pos"])
+        i0, i1 = ring_ids(m, True)
+        for j in range(k - 1):
+            a, b = base + j * m, base + (j + 1) * m
+            faces += [np.stack([a + i0, a + i1, b + i1], 1), np.stack([a + i0, b + i1, b + i0], 1)]
+        for a, b in q.items():
+            parts[a].append(b.reshape(m * k, -1))
+        base += m * k
+    out = {a: np.concatenate(b + [mesh[a][end:]]).astype(mesh[a].dtype) for a, b in parts.items()}
+    out["nrm"][:base] = unit(out["nrm"][:base])
+    out["idx"] = np.concatenate(faces + [F0[~wood] + base - end]).astype(F0.dtype)
+    return {**mesh, **out}, len(limbs)
+
+
+def clumps(L, wood, far=.25, join=.35):
+    """clumps of leaves (corners L; what lies within `join` of each other hangs together) that no wood comes nearer to than `far`: their points"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    q = np.unique(np.round(L / .12).astype(int), axis=0) * .12
+    pair = cKDTree(q).query_pairs(join, output_type="ndarray")
+    n, of = connected_components(coo_matrix((np.ones(len(pair)), (pair[:, 0], pair[:, 1])), (len(q), len(q))), directed=False)
+    near, size = np.full(n, 1e9), np.bincount(of, minlength=n)
+    np.minimum.at(near, of, cKDTree(wood).query(q)[0])
+    return [q[of == k] for k in np.flatnonzero((near > far) & (size >= 40))]
+
+
+def on_surface(m, use, step=.06):
+    """points on the triangles `use` of a mesh, close enough together that none is missed"""
+    T = m["pos"][m["idx"][use]]
+    n = np.maximum(1, np.ceil(np.linalg.norm(T - T[:, [1, 2, 0]], axis=2).max(1) / step)).astype(int)
+    out = [T.reshape(-1, 3)]
+    for k in np.unique(n[n > 1]):
+        i, j = (x.ravel() for x in np.mgrid[:k + 1, :k + 1])
+        i, j = i[i + j <= k] / k, j[i + j <= k] / k
+        t = T[n == k]
+        out.append((t[:, None, 0] * (1 - i - j)[None, :, None] + t[:, None, 1] * i[None, :, None] + t[:, None, 2] * j[None, :, None]).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def reach(m, bark0, leaves0, box):
+    """LOD1 has only the thick limbs, and in an open crown clumps of leaves would hang in the air. For each such clump the limb of LOD0 that carries it is
+    followed back to the wood that LOD1 has, and a thin tube of three sides laid along it, with bark from `box` of the leaves' atlas. For the leaves of LOD0
+    too, whose outermost ones lie on LOD1 in the middle distance. Returns the mesh and the number of tubes"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import dijkstra
+    from scipy.spatial import cKDTree
+    leaf1, leaf0 = (x["col"][x["idx"][:, 0], 1] > 0 for x in (m, leaves0))
+    have = on_surface(m, ~leaf1)
+    src = np.concatenate([bark0["pos"], leaves0["pos"][leaves0["col"][:, 1] == 0]])
+    tint = np.concatenate([bark0["col"], leaves0["col"][leaves0["col"][:, 1] == 0]])
+    twigs = [on_surface(x, u) for x, u in ((bark0, np.ones(len(bark0["idx"]), bool)), (leaves0, ~leaf0)) if u.any()]
+    all_ = np.concatenate(twigs)
+    _, at, num = np.unique(np.round(all_ / .06).astype(int), axis=0, return_inverse=True, return_counts=True)
+    at = at.ravel()
+    W = np.stack([np.bincount(at, all_[:, k]) for k in range(3)], 1) / num[:, None]             # the wood of LOD0, a point every 6 cm
+    tree = cKDTree(W)
+    pair = tree.query_pairs(.16, output_type="ndarray")
+    d = np.linalg.norm(W[pair[:, 0]] - W[pair[:, 1]], axis=1)
+    net = coo_matrix((d ** 1.5 + 1e-6, (pair[:, 0], pair[:, 1])), (len(W), len(W))).tocsr()         # short steps: it stays in the limb
+    old, near_old = cKDTree(src), cKDTree(all_)
+    s, tubes = Soup(), 0
+    for L in (m["pos"][m["idx"][leaf1]], leaves0["pos"][leaves0["idx"][leaf0]]):
+        for _ in range(3):
+            some = clumps(L.reshape(-1, 3), have)
+            if not some:
+                break
+            goal = cKDTree(have).query(W)[0] < .06
+            if not goal.any():
+                break
+            for q in some:
+                away, i = tree.query(q.mean(0) * .7 + q[cKDTree(have).query(q)[0].argmin()] * .3)
+                if away > 1.2:
+                    continue
+                cost, before = dijkstra(net, directed=False, indices=i, return_predecessors=True)
+                cost[~goal] = np.inf
+                j = int(cost.argmin())
+                if not np.isfinite(cost[j]):
+                    continue
+                way = [j]
+                while way[-1] != i:
+                    way.append(int(before[way[-1]]))
+                P = W[way].copy()
+                P[0] = have[cKDTree(have).query(P[0])[1]]
+                for _ in range(4):
+                    if len(P) > 2:
+                        P[1:-1] = P[1:-1] * .5 + (P[:-2] + P[2:]) * .25
+                if len(P) < 2:
+                    continue
+                T = unit(np.gradient(P, axis=0))
+                R = []
+                for x, t in zip(P, T):                                 # as thick as the limb is there
+                    v = all_[near_old.query_ball_point(x, .11)] - x
+                    R.append(np.median(np.linalg.norm(v - (v @ t)[:, None] * t, axis=1)) if len(v) > 5 else .015)
+                R = np.minimum.accumulate(np.clip(R, .012, .07))
+                use = simplify(P, R, np.full(len(P), .07), [])
+                P, R = P[use], R[use]
+                _, N, B = frames(P)
+                a = np.arange(3) / 3 * 2 * np.pi
+                rad = N[:, None] * np.cos(a)[None, :, None] + B[:, None] * np.sin(a)[None, :, None]
+                V = P[:, None] + rad * R[:, None, None] * 1.15
+                l = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+                uv = np.stack([np.tile(box[0] + (box[2] - box[0]) * np.array([.2, .8, .5]), (len(P), 1)), np.repeat((box[1] + (box[3] - box[1]) * (.55 + .4 * np.minimum(l / 4, 1)))[:, None], 3, 1)], -1)
+                col = np.repeat(tint[old.query(P)[1]][:, None], 3, 1)
+                col[..., 1] = 0
+                i0, i1 = ring_ids(3, True)
+                F = [f for r in range(len(P) - 1) for f in (np.stack([r * 3 + i0, r * 3 + i1, r * 3 + 3 + i1], 1), np.stack([r * 3 + i0, r * 3 + 3 + i1, r * 3 + 3 + i0], 1))]
+                s.add(V.reshape(-1, 3), rad.reshape(-1, 3), uv.reshape(-1, 2), col.reshape(-1, 4), np.concatenate(F))
+                tubes += 1
+                w = np.linspace(0, 1, 9)[None, :, None]
+                v = (P[:-1, None] * (1 - w) + P[1:, None] * w).reshape(-1, 3)
+                have = np.concatenate([have, v])
+                goal[[k for near in tree.query_ball_point(v, .1) for k in near]] = True  # the next one may branch off this one
+    if not tubes:
+        return m, 0
+    new = s.mesh()
+    end = int(np.argmax(m["col"][:, 1] > 0))                             # the wood lies before the leaves
+    wood, n = m["idx"].max(1) < end, len(new["pos"])
+    out = {k: np.concatenate([m[k][:end], new[k], m[k][end:]]).astype(m[k].dtype) for k in ("pos", "nrm", "uv", "col")}
+    out["idx"] = np.concatenate([m["idx"][wood], new["idx"] + end, m["idx"][~wood] + n]).astype(m["idx"].dtype)
+    return {**m, **out}, tubes
+
+
+def rounder(m, top=2.6, sag=.003, rounds=2):
+    """more triangles where the outline of a thick trunk would show corners from a few steps away: long edges between corners whose normals differ
+    get a middle that bulges as the normals say (curved PN triangles); below `top` m, where one may stand close. Seams split alike on both sides"""
+    m = {k: np.array(v) for k, v in m.items()}
+    for _ in range(rounds):
+        P, N, F = m["pos"], unit(m["nrm"]), m["idx"]
+        _, at = np.unique(np.round(P, 5), axis=0, return_inverse=True)     # corners at one place count as one
+        at = at.ravel()
+        E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])
+        d = P[E[:, 1]] - P[E[:, 0]]
+        w0, w1 = (d * N[E[:, 0]]).sum(1), -(d * N[E[:, 1]]).sum(1)
+        off = -(w0[:, None] * N[E[:, 0]] + w1[:, None] * N[E[:, 1]]) / 8
+        q = np.linalg.norm(off, axis=1)
+        off *= np.minimum(1, .03 / np.maximum(q, 1e-9))[:, None]
+        z = P[E][:, :, 2]
+        cut = (q > sag) & (z.min(1) < top) & (z.min(1) > -.12) & (np.linalg.norm(d, axis=1) > .022)
+        key = np.sort(at[E], axis=1)
+        _, same = np.unique(key[:, 0].astype(np.int64) * (at.max() + 1) + key[:, 1], return_inverse=True)
+        same = same.ravel()
+        n = np.bincount(same)
+        cut = (np.bincount(same, cut) > 0)[same]
+        if not cut.any():
+            break
+        off = np.stack([np.bincount(same, off[:, k]) for k in range(3)], 1)[same] / n[same][:, None]      # the same middle for all who share the edge
+        e = np.sort(E, axis=1)
+        _, first, mine = np.unique(e[:, 0].astype(np.int64) * len(P) + e[:, 1], return_index=True, return_inverse=True)
+        mine = mine.ravel()
+        use = np.zeros(len(first), bool)
+        use[mine[cut]] = True
+        no = np.full(len(first), -1)
+        no[use] = len(P) + np.arange(use.sum())
+        a, b = E[first[use]].T
+        m["pos"] = np.concatenate([P, (P[a] + P[b]) / 2 + off[first[use]]])
+        m["nrm"] = np.concatenate([N, unit(N[a] + N[b])])
+        for k in ("uv", "col"):
+            m[k] = np.concatenate([m[k], (m[k][a] + m[k][b]) / 2])
+        if m["col"].shape[1] > 2:
+            m["col"][len(P):, 2] = m["col"][a, 2]                            # phase of the limb, not a mean
+        T = no[mine].reshape(3, -1).T                                     # middle of the edges 01, 12, 20, or -1
+        out = []
+        for i in range(8):
+            t = np.nonzero(((T >= 0) * [1, 2, 4]).sum(1) == i)[0]
+            if not len(t):
+                continue
+            (x, y, w), (p, r, s) = F[t].T, T[t].T
+            for tri in {0: [(x, y, w)], 1: [(x, p, w), (p, y, w)], 2: [(x, y, r), (x, r, w)], 4: [(x, y, s), (y, w, s)], 3: [(p, y, r), (x, p, r), (x, r, w)], 6: [(r, w, s), (x, y, r), (x, r, s)], 5: [(x, p, s), (p, y, w), (p, w, s)],
+                        7: [(x, p, s), (p, y, r), (s, r, w), (p, r, s)]}[i]:
+                out.append(np.stack(tri, 1))
+        m["idx"] = np.concatenate(out)
+    return m
+
+
+def lowest(m):
+    """how high above the ground the crown begins, m: a hundredth of the leaves beside the trunk hangs lower"""
+    p = np.asarray(m["pos"])
+    q = p[(m["col"][:, 1] > 0) & (np.hypot(p[:, 0], p[:, 1]) > .6), 2]
+    return round(float(np.percentile(q, 1)), 2) if len(q) else 0.0
+
+
+def under(*leaves):
+    """how high the lowest leaf hangs at up to 2, 3, 4 m from the trunk and beyond (99: none there)"""
+    out = [99.0] * 4
+    for m in leaves:
+        p = np.asarray(m["pos"], float)[np.asarray(m["col"])[:, 1] > 0]
+        r = np.hypot(p[:, 0], p[:, 1])
+        for i, (a, b) in enumerate(((.5, 2), (2, 3), (3, 4), (4, 99))):
+            q = p[(r >= a) & (r < b), 2]
+            if len(q):
+                out[i] = min(out[i], round(float(q.min()), 2))
+    return out
+
+
+def girth(bark):
+    """radius of the wood where it meets the ground, and the trunk's width at 1.3 m (of the thickest stem)"""
+    P = bark["pos"]
+    r = np.hypot(P[:, 0], P[:, 1])
+    lo = (P[:, 2] > -.05) & (P[:, 2] < .06)
+    foot = float(np.percentile(r[lo], 99)) if lo.sum() > 8 else 0.0
+    e = P[bark["idx"]]
+    z = e[..., 2]
+    t = np.nonzero((z.min(1) < 1.3) & (z.max(1) > 1.3))[0]                 # where the triangles cross that height
+    if not len(t):
+        return round(foot, 3), 0.0
+    cut = np.full((len(t), 3, 2), np.nan)                                # every triangle leaves a line there, from edge to edge
+    for i, (a, b) in enumerate(((0, 1), (1, 2), (2, 0))):
+        k = (z[t, a] - 1.3) * (z[t, b] - 1.3) < 0
+        f = (1.3 - z[t[k], a]) / (z[t[k], b] - z[t[k], a])
+        cut[k, i] = (e[t[k], a] + (e[t[k], b] - e[t[k], a]) * f[:, None])[:, :2]
+    real = ~np.isnan(cut[..., 0])
+    q, of = cut[real], np.nonzero(real)[0]                               # ends that touch and the two ends of a line hang together
+    link = (np.linalg.norm(q[:, None] - q[None], axis=2) < .02) | (of[:, None] == of[None])
+    wide, left = 0.0, np.ones(len(q), bool)
+    while left.any():                                                    # one stem after the other
+        at = np.zeros(len(q), bool)
+        at[np.argmax(left)] = True
+        while True:
+            near = link[at].any(0)
+            if (near == at).all():
+                break
+            at = near
+        wide = max(wide, float(np.sqrt(np.prod(np.ptp(q[at], axis=0)))))
+        left &= ~at
+    return round(foot, 3), round(wide, 3)
 
 
 def merge(ms):

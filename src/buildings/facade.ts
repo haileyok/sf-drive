@@ -70,7 +70,7 @@ function floorsOf(x: Ctx, part: Part, cap: number): number[] {
 /** Draws all walls towards the street. Returns the walls it has dealt with. */
 export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape, cap: number, ph: number): Set<Wall> {
   const { s, b, c, lod } = x, done = new Set<Wall>();
-  const k: Look = { s, c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use };
+  const k: Look = { s, c, hi: lod === 0, fine: x.fine, seed: b.seed, use: x.use, signs: b.signs };
   const st = b.style, res = !!RES[st], floors = floorsOf(x, part, cap), n = floors.length - 1;
   const top = part.y1 + ph;
   // the main front has the door: the one nearest a normal lot width, next to the street
@@ -540,8 +540,10 @@ function bay(x: Ctx, k: Look, f: Front, y: Bay, bi: number, floors: number[], n:
     // underside, with a moulding that leads back to the wall
     s.use(c.trim);
     const quad = [path[0], path[1], path[2], path[3], path[4], path[5], path[6], path[7]];
-    s.cap(quad, [0, 1, 2, 0, 2, 3], start - (k.hi ? 0.02 : 0), false, 0.6);
-    if (k.hi && st !== "modern_res" && st !== "midcentury") s.sweep(path, false, start - 0.26, [-0.25, 0, -0.08, 0.02, -0.03, 0.1, 0.05, 0.14, 0.05, 0.26, 0, 0.27], false, 0.8);
+    // without a moulding it lies a little inside the walls, so that no crack is left along their lower edge
+    const bare = st === "modern_res" || st === "midcentury";
+    s.cap(quad, [0, 1, 2, 0, 2, 3], start + (bare ? 0.015 : k.hi ? -0.02 : 0), false, 0.6);
+    if (k.hi && !bare) s.sweep(path, false, start - 0.26, [-0.25, 0, -0.08, 0.02, -0.03, 0.1, 0.05, 0.14, 0.05, 0.26, 0, 0.27], false, 0.8);
   }
   // lid; the cornice covers it
   s.use(c.roof);
@@ -1076,8 +1078,8 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       const inner = lost(u0) || lost(u1) ? 2 : within(b, F, u0, u1);
       if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
       if (!inner) {
-        // two bays may be one shop; so are two fronts at a corner
-        const one = st === "storefront" || r(27) < 0.4, o = i ^ 1, side = corner(x, F, u0, u1), key = side ?? (one || o >= nb ? null : corner(x, F, o * cw + pw / 2, (o + 1) * cw - pw / 2)) ?? f.key + (one ? i : i >> 1);
+        // two fronts at a corner are one shop
+        const side = corner(x, F, u0, u1), key = side ?? f.key + i;
         (x.shops ??= []).push({ F, u0, u1, key });
         shopFront(k, F, { u0, u1, g0, g1, top: topV, key, sign: retail, side: side !== null }, baseM, st === "storefront" ? c.accent : baseM);
       }

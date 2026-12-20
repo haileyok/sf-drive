@@ -59,6 +59,8 @@ export interface Building {
   shut?: number[][];
   /** Boards or shingles outside, whatever the style says (houseboats). */
   wood?: 1;
+  /** What its shops are called where chance gave neighbours the same trade: key of the shop, number of the name, ... (dev/shops.ts). */
+  signs?: number[];
   landmark?: string;
 }
 

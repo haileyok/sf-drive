@@ -220,7 +220,7 @@ function buildPart(x: Ctx, part: Part): void {
     if (tower && lod < 2 && !shape.pitched && len > 3) {
       const cap = STOREY[b.style][2], n = Math.max(0, Math.round((part.y1 - cap - lv.floors[0]) / lv.fh)), fl: number[] = [];
       for (let i = 0; i <= n; i++) fl.push(i === n && n ? part.y1 - cap : lv.floors[0] + i * lv.fh);
-      gridWall(x, { s, c, hi: lod === 0, fine: x.fine, low: ground + x.low, high: ground + x.high, seed: b.seed, use: x.use }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
+      gridWall(x, { s, c, hi: lod === 0, fine: x.fine, low: ground + x.low, high: ground + x.high, seed: b.seed, use: x.use, signs: b.signs }, F, fl, n, top, bottom, false, 7 + Math.round(w.x0));
       continue;
     }
     let f0 = lv.floors[0];

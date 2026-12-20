@@ -184,7 +184,7 @@ Height comes from the trunk diameter (`dbh`, city tree list) with a curve per cl
 
 | Kind | Species it stands for | Ref. height | Crown | Look |
 | --- | --- | --- | --- | --- |
-| `tree_plane` | London plane, sycamores, big maples, tulip tree | 11 m | 8 m | Mottled cream and olive bark; big lobed leaves, open round crown. Market Street. |
+| `tree_plane` | London plane, sycamores, big maples, tulip tree | 11 m | 8 m | Bark in scales of grey-brown, olive and cream; big lobed leaves, open round crown. Market Street. |
 | `tree_brisbane` | Brisbane box, swamp myrtle, cajeput, bottlebrush | 8 m | 4.5 m | Dense upright oval, glossy dark green, reddish smooth trunk. |
 | `tree_ficus` | Indian laurel fig, banyan fig, carob, camphor | 9 m | 8.5 m | Very dense dark round crown, pale grey smooth trunk. |
 | `tree_ginkgo` | Ginkgo, sweet gum, poplar, linden | 9 m | 4 m | Narrow, upward branches, light green (gold in autumn). |
@@ -216,10 +216,11 @@ Palms come from `trees_palms.py` (species with `palm="feather"` or `"fan"`): tru
 ```
 blender -b -P blender/props/trees.py -- --kinds tree_plane [--looks 0,2] [--sheets [row|scan]] [--no-impostor]     # with --looks: scratch folder only
 blender -b -P blender/props/trees_foot.py -- [--sheets]                                                          # kind treefoot
+blender -b -P blender/props/trees_bed.py                                                                         # kind treebed, doesn't need the graphics card
 ```
 
 In parts, so that the graphics card is only needed for a minute or two: `--phase sheet` (leaf atlas, bark), `--phase grow [--looks 0,2,4]` (stems and leaves, minutes, processor only,
-several processes at once), `--phase render` (far pictures, files, sheet). When only LOD1 has changed, `--phase files` instead of `render`: seconds, processor only. `trees_foot.py` without `--sheets` doesn't need the card either.
+several processes at once), `--phase render` (far pictures, files, sheet). `--phase bark` paints the bark again and leaves the leaves alone. When a crown has changed, `--phase far` (seconds on the card, several kinds in one run: only the pictures of the far form) and then `--phase files` (processor only) instead of `render`; `files` says when the far pictures are older than the trees. When only LOD1 has changed, `files` alone. `trees_foot.py` without `--sheets` doesn't need the card either.
 
 | File | Holds |
 | --- | --- |
@@ -229,12 +230,37 @@ several processes at once), `--phase render` (far pictures, files, sheet). When 
 | `tex/impostor_<kind>_*` | the far form: a picture of every look from 8 sides, baked from its own LOD0 (`trees_far.py`) |
 
 Full builds go to a staging folder (`work/props/trees/stage`), never straight to the game. Look at them there, then
-`venv/bin/python blender/props/trees_publish.py tree_plane [...]` packs and copies the files first (`glbpack.py`, half the size) and merges the kind's entries into the shared manifest last.
+`venv/bin/python blender/props/trees_publish.py tree_plane [...]` packs the files (`glbpack.py`, half the size) and lays them down under new names with a piece
+of their hash; nothing that is there is ever changed, so running pages and other worktrees go on with theirs. The entries of all trees, palms and beds are in a list of their own, `public/assets/props/trees.<hash>.json`.
+`TREE_FILES` in `src/props-dev/trees.ts` names it, and `withTrees()` lays it over `manifest.json`, whose entries for trees are the old ones: page and files change together, with the commit. After publishing put the name
+it prints into `TREE_FILES`. Files that no list names any more can go once no copy of the page reads them.
 
 **Size:** every entry has `height` (its own, metres) and `ref` (the reference height that a tile row's scale of 1 stands for). Wanted height = scale x `ref`; take a look whose own height
 is within 0.8 to 1.25 of that and scale by wanted / `height`. Never stretch a young tree to an old one's height: stem, bark and leaves would be far too big.
 
-**`treefoot`** (8 looks): a low mound of bare soil with leaves, needles or chips, for the foot of trees in lawns. Same place as the tree, turned to the slope of the ground, scale = 0.5 + the tree's height / 16
+**What the page needs besides** is worked out when a kind is published (`trees_outer.py`), so that a browser without a compiler has nothing to compute: the leaves of LOD0 in two meshes,
+the outermost ones last; an odd phase (COLOR_0.b, one step in 255) for the leaf pads of LOD1 that cover sky seen through LOD0, as many as it takes for the same light through the crown; and in `<kind>.far.glb` a node `shade <look>`, the form that throws the shadow.
+
+**Conifers** have habits of their own in `trees_looks_species.py`: `level` (a limb leaves the stem at the height of its leaves), `stem` (one stem to the top keeps its width), flat masses for the shelves of a
+cypress. `calm` brings the sprays of the leaf sheet towards one colour: sprays that differ much read as single broad leaves from a few metres on.
+**Plane bark** (`trees_sycamore.py`) is painted: three skins, grey-brown, olive and cream, that have come off in scales, with curled edges that throw small shadows.
+**Gum bark** (`trees_gum.py`) is painted, not photographed: a rough stocking at the foot, streaks of new and old bark, strips that hang; `run` says how much of the picture belongs to the foot and what repeats above it.
+**Round trunks:** the edges of trunks below 2.6 m are split where a straight line would lie more than 3 mm off the curve (`rounder` in `trees_kit.py`).
+
+**Limbs of LOD1** (`rooted`, `reach` in `trees_kit.py`, in the phases `files` and `render`): they start inside the limb that carries them, and every clump of leaves that LOD1's thick limbs don't reach gets a thin
+one along the limb that LOD0 has there. Before, a third of the looks had clumps in the air.
+
+**`treebed`** (10 looks, `trees_bed.py`): the open bed of a tree in paving, soil with leaves or bark, broken concrete round it and slabs that the roots have lifted. In its entry `bed` = half length along the kerb,
+half width across, reach along, reach towards the kerb (+z), reach towards the house; `bark` 1 = bark litter. Trees have `foot` (radius of the root flare) and `wide` (thickness at 1.3 m) at scale 1.
+`Props.foot()` takes the bed that fits `foot`, turns it to the kerb and ends it 20 cm before the kerb. On a sidewalk only trees with a flare over 42 cm get one, the ground has small pits of its own; in plazas,
+paths, car parks and the strip before the houses every tree does.
+**Street trees are pruned** (`street` in the looks and in the entries). `clear()` in `trees_grow.py` is the surface below which nothing hangs: about 2.6 m over the walk, up to 5 m over the roadway, which lies at the
+model's +z; no leaf is set below it, `prune` takes out low twigs and limbs and leaves up to three sawn wounds, `trim` drops or lifts what still hangs through. Trunks at 1.3 m are 30 to 45 cm thick in a tree of 9 m (`STREET`
+in `trees_looks_species.py`), 2 to 4 limbs carry the crown. Bushy, many-stemmed and veteran looks, and the low conifers, stay as they are and belong in parks. Staked young trees have a small crown of their own from about 1.9 m.
+**In paving, and less than 2.6 m from a roadway,** `Props.tree()` takes trees between 4.8 and about 12 m (14 m for gums and conifers; a quarter of what is above that stays), prefers looks with leaves no lower than 2.5 m on
+that slope (`under` in the entry: the lowest leaf within 2, 3 and 4 m of the stem and beyond) and trunks under 45 cm, avoids those over 60 cm, and turns pruned looks with their high side to the roadway.
+
+**`treefoot`** (8 looks): a low mound of bare soil with leaves, needles or chips, for the foot of trees in lawns, yards and soil. Same place as the tree, turned to the slope of the ground, scale = 0.5 + the tree's height / 16
 (0.6 to 1.7). Looks 2 and 6 are needles: under pines, cypresses and redwoods. `Props.foot()` puts them there. Trees in lawns and yards have the height of the road in the rows; the game lifts
 them by the kerb, or the flare of the roots is under the grass.
 
@@ -282,7 +308,11 @@ is larger than a leaf the light fades with the depth behind the first leaf inste
 
 **One alpha cut:** Babylon writes `alphaCutOff` into the shader, so every tree material gets `ONE_CUT` and carries its own in `treeTone.w` or `farTone.w`. Otherwise each species needs programs of its own, and the picture stands still when the first one comes into view.
 
-**Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 48 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. Neighbouring forms overlap in a band where one dissolves into the other,
+**Distances** (`TREE_LODS` in `trees.ts`): LOD0 to 25 m, LOD1 to 12 times the tree's height (115 m at least), the far form beyond. The outermost leaves of LOD0 (`Kind.fringe`) stay on top of LOD1 up to 57 m: they make
+the crown's edge against the sky and the light on single leaves; the marked pads of LOD1 wait until they go, and the others
+stand 35 cm further back along the line of sight, behind them, so that no outline and no gap moves. A close-up file that arrives joins at the start of a round, and the limits of the other forms change at its
+end (`arrive`, `fresh`): the round is spread over several pictures, and in between a tree would be nowhere. Street lamps shine into a crown as weakly as the sky does (`surfaceAlbedo *= shade`).
+From 90 m on trees of a kind that are about as tall and as wide throw the same shadow (`Kind.stand`): half the draws in the shadow maps. Neighbouring forms overlap in a band where one dissolves into the other,
 each pixel by a threshold that runs through all its values in 16 frames, the length of the averaging, so a still picture stands still. A tree inside a band is drawn in both forms.
 Kinds without `far` in the manifest switch hard, as before.
 

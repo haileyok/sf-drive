@@ -1,6 +1,7 @@
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import { Constants } from "@babylonjs/core/Engines/constants";
+import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { MaterialDefines } from "@babylonjs/core/Materials/materialDefines";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
@@ -11,9 +12,10 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
+import { quality } from "../core/quality";
 import { fillArray, LayerTexture } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
-import { LAYERS, ROOMS, USE } from "./layers";
+import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
 import { loadSkyline } from "./skyline";
@@ -50,6 +52,8 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly albedo!: LayerArray;
   readonly detail!: LayerArray;
   readonly rooms!: LayerArray;
+  /** the same shops larger and with depth, for the panes of `roomSeen` */
+  readonly shops!: LayerArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
   private skylineLeft = true;
@@ -63,13 +67,14 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
+    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}r_${i}.webp`), 2);
     void loadSkyline(scene).then((t) => (this.skyline = t), (e) => console.warn("no skyline map", e)).finally(() => (this.skylineLeft = false));
     this._enable(true);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
     if (this.walls) return this.walls.loaded;
-    return this.albedo.left + this.detail.left + this.rooms.left === 0 && !this.skylineLeft;
+    return this.albedo.left + this.detail.left + this.rooms.left + this.shops.left === 0 && !this.skylineLeft;
   }
   override getClassName() {
     return "SfFacadePlugin";
@@ -113,7 +118,7 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    u.setTexture("fRooms", own.rooms);
+    u.setTexture("fRooms", roomSeen.has(sub.getMesh()) ? own.shops : own.rooms);
     u.setTexture("fNoise", sky.noise);
     if (sub.getMesh().isVerticesDataPresent("fwin")) u.setTexture("fSky", own.skyline ?? env.blackTexture);
     bindCityLight(u, env);
@@ -123,6 +128,7 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo.dispose();
     this.detail.dispose();
     this.rooms.dispose();
+    this.shops.dispose();
     this.skyline?.dispose();
   }
   override getCustomCode(type: string): Record<string, string> {

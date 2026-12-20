@@ -22,6 +22,7 @@ OUT = argv[0]
 ONLY = [int(a) for a in argv[1:]]
 RES = 512
 WINDOWS = {12: 40, 13: 34, 14: 14, 20: 9, 21: 16, 22: 16, 23: 20, 24: 40, 25: 5, 26: 26, 28: 46, 29: 18, 30: 24, 31: 14, 32: 4, 33: 24, 34: 30, 35: 26}
+SHOPS = {27, *WINDOWS}
 HOME = ("day", "ceil", "lamp", "tv", "hall")
 
 
@@ -310,7 +311,7 @@ class Room:
         cam = bpy.data.cameras.new("c"); co = bpy.data.objects.new("c", cam); sc.collection.objects.link(co); sc.camera = co
         co.location = (0, -self.D, self.H / 2); co.rotation_euler = (math.pi / 2, 0, 0)
         cam.sensor_fit = "HORIZONTAL"; cam.angle = 2 * math.atan(self.W / 2 / self.D)
-        sc.render.resolution_x = RES * 2; sc.render.resolution_y = max(4, round(RES * 2 * self.H / self.W)); sc.render.resolution_percentage = 100
+        n = RES * (3 if self.i in SHOPS else 2); sc.render.resolution_x = n; sc.render.resolution_y = max(4, round(n * self.H / self.W)); sc.render.resolution_percentage = 100
         w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[1].default_value = 0
         ww, z0, z1 = (min(1.5, self.W * 0.42), 0.7, self.H - 0.35) if self.home else (self.W * 0.9, 0.7 if self.i < 12 else 0.4, self.H - 0.3)
         self.sheet([(-ww / 2, 0.02, z0), (ww / 2, 0.02, z0), (ww / 2, 0.02, z1), (-ww / 2, 0.02, z1)], 1.0, "day")
@@ -328,6 +329,34 @@ class Room:
             bpy.ops.render.render(write_still=True)
             im = bpy.data.images.load(sc.render.filepath); a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
             np.save(f"{OUT}/room_{self.i:02d}_{g}.npy", a.reshape(im.size[1], im.size[0], im.channels)[..., :3]); bpy.data.images.remove(im)
+        if self.i in SHOPS: self.behind(sc)
+
+    def shot(self, sc, name):
+        sc.render.filepath = f"{OUT}/room_{self.i:02d}_{name}.exr"
+        bpy.ops.render.render(write_still=True)
+        im = bpy.data.images.load(sc.render.filepath); a = np.empty(len(im.pixels), np.float32); im.pixels.foreach_get(a)
+        np.save(f"{OUT}/room_{self.i:02d}_{name}.npy", a.reshape(im.size[1], im.size[0], im.channels)[..., :3]); bpy.data.images.remove(im)
+
+    def behind(self, sc):
+        """For shops one looks into from close by: how far away everything is, and once more the room without what stands free in it, which keeps its shadows."""
+        free = []
+        for o in sc.collection.objects:
+            if o.type != "MESH" or not o.visible_camera: continue
+            v = np.array([o.matrix_basis @ Vector(c) for c in o.bound_box]); lo, hi = v.min(0), v.max(0); mid = (lo + hi) / 2; edge = np.array([mid[0] + self.W / 2, self.W / 2 - mid[0], self.D - mid[1]])
+            on = lo[0] < 0.06 - self.W / 2 or hi[0] > self.W / 2 - 0.06 or hi[1] > self.D - 0.06 or hi[2] > self.H - 0.06 or hi[2] < 0.03
+            if not on and edge.min() > 0.4: free.append(o)
+        for o in free: o.visible_camera = False
+        for g in HOME[:2]:
+            for s, e, q in self.emit: s.default_value = e if q == g else 0
+            for l, e, q in self.lit: l.energy = e if q == g else 0
+            self.shot(sc, f"{g}_behind")
+        for o in free: o.visible_camera = True
+        m = bpy.data.materials.new("far"); m.use_nodes = True; nt = m.node_tree; nt.nodes.clear()
+        cd, em, out = nt.nodes.new("ShaderNodeCameraData"), nt.nodes.new("ShaderNodeEmission"), nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(cd.outputs["View Z Depth"], em.inputs["Color"]); nt.links.new(em.outputs[0], out.inputs["Surface"])
+        bpy.context.view_layer.material_override = m
+        sc.cycles.samples = 1; sc.cycles.use_denoising = False; sc.cycles.pixel_filter_type = "GAUSSIAN"; sc.cycles.filter_width = 0.01; sc.cycles.max_bounces = 0
+        self.shot(sc, "far"); np.save(f"{OUT}/room_{self.i:02d}_deep.npy", np.float32(self.D))
 
 
 OAK, WALNUT, PINE = (0.36, 0.2, 0.09), (0.16, 0.08, 0.04), (0.5, 0.32, 0.16)
@@ -1069,8 +1098,19 @@ def r32():  # a noodle bar: a long counter with stools, steam behind it, paper l
     # small tables on the left
     for k in range(4):
         y = 1.1 + 1.35 * k; r.box(-2.7, -1.95, y - 0.3, y + 0.3, 0.7, 0.74, pale, 0.3); r.box(-2.36, -2.3, y - 0.03, y + 0.03, 0, 0.7, (0.05, 0.05, 0.05)); r.chair(-2.3, y - 0.52, wood, -0.9); r.chair(-2.3, y + 0.52, wood, 0.9); r.cyl(-2.6, y, 0.74, 0.86, 0.03, (0.35, 0.05, 0.03), n=10); turned(r, -2.2, y + 0.08, 0.74, ((0.05, 0), (0.1, 0.05), (0.115, 0.085)), (0.7, 0.68, 0.62))
-    # the dishes, one to a strip
-    for k in range(20): y = 0.55 + 0.29 * k; side(r, -1, 0, 0.006, y, y + 0.17, 1.5, 2.25, (0.74, 0.7, 0.56), 0.9); [side(r, -1, 0, 0.008, y + 0.05 + q.uniform(-0.02, 0.01), y + 0.12 + q.uniform(-0.01, 0.02), 2.13 - 0.11 * j, 2.19 - 0.11 * j, (0.04, 0.03, 0.03) if q.random() < 0.8 else (0.5, 0.04, 0.03), 0.9) for j in range(q.randint(4, 6))]
+    # the dishes, one to a strip of paper, brushed from the top down, the price in red below
+    side(r, -1, 0, 0.02, 0.4, 6.4, 2.3, 2.325, pale)
+    y = 0.5
+    while y < 6.2:
+        w, h = q.uniform(0.14, 0.2), q.choice((0.62, 0.72, 0.72, 0.86)); paper = q.choice(((0.74, 0.7, 0.56), (0.74, 0.7, 0.56), (0.78, 0.76, 0.7), (0.72, 0.6, 0.34))); side(r, -1, 0, 0.006, y, y + w, 2.3 - h, 2.31, paper, 0.9); X = -r.W / 2 + 0.009
+        g = w * 0.7; z = 2.27; m = y + w / 2
+        while z - g > 2.3 - h + 0.13:
+            pt = lambda u, v: (X, m + (u - 0.5) * g + q.uniform(-0.004, 0.004), z - (1 - v) * g + q.uniform(-0.004, 0.004))
+            for u0, v0, u1, v1 in q.choice((((0.05, 0.8, 0.95, 0.85), (0.5, 1, 0.48, 0.05), (0.48, 0.6, 0.05, 0.1), (0.52, 0.6, 0.95, 0.1)), ((0.1, 0.95, 0.9, 0.95), (0.1, 0.95, 0.1, 0.1), (0.9, 0.95, 0.9, 0.1), (0.1, 0.52, 0.9, 0.52), (0.1, 0.1, 0.9, 0.1)), ((0.2, 1, 0.1, 0.55), (0.1, 0.7, 0.95, 0.72), (0.55, 0.95, 0.5, 0.02), (0.15, 0.35, 0.9, 0.36)), ((0.05, 0.9, 0.9, 0.92), (0.3, 0.9, 0.25, 0.05), (0.7, 0.9, 0.75, 0.05), (0.05, 0.5, 0.95, 0.48), (0.5, 0.45, 0.5, 0.1)), ((0.1, 0.8, 0.35, 0.65), (0.05, 0.4, 0.3, 0.05), (0.45, 0.9, 0.95, 0.92), (0.7, 0.92, 0.65, 0.05), (0.45, 0.45, 0.95, 0.5)))):
+                r.bar3(pt(u0, v0), pt(u1, v1), q.uniform(0.012, 0.019), (0.025, 0.02, 0.02))
+            z -= g * 1.18
+        for k in range(3): r.bar3((X, m - 0.035 + 0.035 * k, 2.3 - h + 0.03), (X, m - 0.03 + 0.035 * k, 2.3 - h + 0.085), 0.012, (0.5, 0.03, 0.02))
+        y += w + q.uniform(0.05, 0.12)
     # a curtain before the back room, beams, lanterns
     r.box(-1.6, -0.4, 6.95, 7.0, 0, 2.1, (0.5, 0.36, 0.2), 0.5, 0.5); r.box(-1.75, -0.25, 6.86, 6.9, 2.05, 2.12, wood)
     for k in range(4): r.box(-1.62 + 0.31 * k, -1.33 + 0.31 * k, 6.87, 6.88, 1.25, 2.05, (0.03, 0.05, 0.16), 0.9); r.cyl(-1.475 + 0.31 * k, 6.865, 1.62, 1.625, 0.09, (0.7, 0.7, 0.66), n=20)

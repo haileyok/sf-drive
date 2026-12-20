@@ -148,8 +148,9 @@ outlines of houses with foot and top, from which the reader builds walls and roo
   x/z. Prop kinds are listed in `docs/PROPS.md` (PROPS and STREETS keep it in step).
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
   `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = 1 minus the share that falls out of houses
-  and stays low). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, shop fronts and windows. `streets.py lamps` overwrites the
-  file with street lamps only, so run `nightlight.py` after it, and after new buildings, items or trees.
+  and stays low). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
+  late as the game shows them) and windows. `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
+  `buildings_doors.py`, new items or trees; `tools/squeeze.py` then makes the `.webp` that the page takes first.
 
 ### BUILDINGS
 `public/data/buildings/{id}.json`: `{ "buildings": [B, ...] }`; a building is in the tile of its centroid. Tile-local x/z.

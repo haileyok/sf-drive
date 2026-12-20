@@ -1,12 +1,16 @@
 """Light of the night on the ground: public/data/lampmap.png, 1 m per pixel over the core.
 
-  python nightlight.py          after streets.py lamps, the buildings, items_fixtures.py and the trees
+  python nightlight.py          after streets.py lamps, buildings_doors.py, items_fixtures.py and the trees
 
 Street lamps with buildings, hills and the crowns of the trees in the way, plus what belongs to the houses: porch lamps, flood lights,
 lit windows and the light that falls out of shops. RGB is the square root of lux / 32. Alpha tells the shader how much of it comes from the houses:
 255 none, 55 all of it; that part doesn't climb the walls. Row 0 is the north edge.
+
+The shops are those of WORK/shops.json, each with the brightness, colour and hours that the game gives it (src/buildings/shopLight.ts). There is one map
+for all hours: a shop counts for as much of the evening from seven to eleven as it is open.
 """
 import json
+import os
 from types import SimpleNamespace
 
 import numba as nb
@@ -14,7 +18,7 @@ import numpy as np
 
 from common import CORE, OUT, WORK
 from heightfield import H
-from items_place import HOMES, SHOPS, fronts
+from items_place import HOMES, fronts
 from streets_base import in_core, log, masks, rnd
 from streets_lamps import COLOR, FULL, LENS, lens_rows
 from streets_trees import CLASS
@@ -24,11 +28,53 @@ W, HH = int(CORE[2] - CORE[0]), int(CORE[3] - CORE[1])
 LAMPS = {"porch_lamp": (85, (1.0, .70, .40), 0), "flood_light": (260, (1.0, .92, .82), 1), "barn_lamp": (150, (1.0, .74, .45), 1),
          "string_lights": (55, (1.0, .62, .30), 0), "vending_machine": (60, (.85, .95, 1.0), 0), "patio_heater": (30, (1.0, .45, .16), 0)}
 
+SHOP = 4.5                                                   # NIGHT.shop in src/core/accents.ts; 0.01 there is one candela per square metre
+EVENING = np.arange(19, 23.1, .25)
+
+
+def shop_light(byte, t):
+    """What a white wall in the shop sends back at the hours t (12 to 36), scene units, and its colour: the sums of shopLight.ts and roomLamps."""
+    X, Y, Z, V = (byte * f % 1 for f in (.618034, .754878, .56984, .819173))
+    k = min(10, byte // 23)
+    dim, cool = k in (3, 8), k in (0, 4, 7)
+    close = 25.6 + .5 * X if k == 8 else 21.8 + 1.8 * X if k in (3, 4, 7) else 18.5 + 3 * X if k == 2 else 18.6 + 2.6 * X * X
+    is_open = np.where((t < close) | (t > (39 if k == 8 else 31.5) + 2 * Y), 1.0, .05 if Z >= .4 else 0.0)
+    if k == 10:
+        is_open = np.full(len(t), .02 if Z >= .7 else 0.0)
+    a, b = ((1, .9, .74), (.94, .98, 1)) if cool else ((1, .63, .34), (1, .74, .48)) if dim else ((1, .7, .42), (1, .86, .68))
+    return .8 * is_open * (.06 if dim else .12 if cool else .13) * 2 ** (-1.3 * (Z * 7 % 1)) * SHOP, tuple(p + (q - p) * V for p, q in zip(a, b))
+
+
+def shop_rows():
+    """Rows for `houses`, one for each metre and a half of glass."""
+    out, lit = [], 0
+    for r in (r for t in json.loads((WORK / "shops.json").read_text()).values() for r in t):
+        x0, z0, x1, z1, _, lo, hi = r[2:9]
+        light, c = shop_light(int(r[14]), EVENING)
+        w, e = np.hypot(x1 - x0, z1 - z0), light.mean()
+        if e < .004 or w < .5:
+            continue
+        # things in a shop are about half as bright as a white wall
+        k, n = max(1, round(w / 1.5)), ((z1 - z0) / w, -(x1 - x0) / w)
+        cd, lit = 100 * e * .5 * (hi - lo) * w / k, lit + 1
+        for m in range(k):
+            t = (m + .5) / k
+            out.append((x0 + (x1 - x0) * t + n[0] * .2, (lo + hi) / 2, z0 + (z1 - z0) * t + n[1] * .2, *n, cd, *c, 2))
+    return out, lit
+
 
 def rows(folder):
     for f in sorted((OUT / folder).glob("*.json")):
         i, j = map(int, f.stem.split("_"))
         yield i * 256.0, j * 256.0, json.loads(f.read_text())
+
+
+def save(path, write):
+    """Writes beside the file and changes its name: it may be a link to somebody else's, and nobody reads half of it."""
+    new = path.with_name(path.name + ".new")
+    with open(new, "wb") as f:
+        write(f)
+    os.replace(new, path)
 
 
 @nb.njit(cache=True)
@@ -137,7 +183,7 @@ def main():
                 trees += [(r[0] + x0 - CORE[0], r[1], r[2] + z0 - CORE[1], height * r[4], wide * r[4] / 2) for r in v]
     L = lens_rows(SimpleNamespace(rows=lamp))
     L = L[in_core(L[:, [0, 2]], 40)]
-    L[in_core(L[:, [0, 2]])][:, :4].astype("<f4").tofile(OUT / "lamps.bin")
+    save(OUT / "lamps.bin", lambda f: f.write(L[in_core(L[:, [0, 2]])][:, :4].astype("<f4").tobytes()))
     globe = np.array([1 if h < 7 or c == 3 else 0 for h, c in L[:, [6, 3]]], np.int64)
 
     S = []
@@ -149,29 +195,22 @@ def main():
                 cd, c, shape = LAMPS[r[0]]
                 n = np.sin(r[5]), np.cos(r[5])
                 S.append((r[2] + x0 + n[0] * .25, r[3], r[4] + z0 + n[1] * .25, *n, cd * (.6 + .8 * rnd("cd", r[2], r[4])), *c, shape))
-    shops = homes = 0
+    shop, shops = shop_rows()
+    S += shop
+    homes = 0
     for x0, z0, d in rows("buildings"):
         for b in d["buildings"]:
-            shop, home = b["use"] in SHOPS, b["use"] in HOMES
-            if not (shop or home):
+            if b["use"] not in HOMES:
                 continue
             warm = rnd("warm", b["id"])
-            c = (1.0, .74 + .18 * warm, .47 + .33 * warm) if shop else (1.0, .62 + .16 * warm, .30 + .2 * warm)
+            c = (1.0, .62 + .16 * warm, .30 + .2 * warm)
             for q, (a, _, u, n, length, ya, yb, dist) in enumerate(fronts(b, np.array([x0, z0]))):
-                if shop and rnd("open", b["id"], q) < .8:
-                    k = max(1, int(length * .8 / 1.5))
-                    cd, shops = 25 + 95 * rnd("bright", b["id"], q) ** 1.6, shops + 1
-                    for m in range(k):
-                        t = .1 + .8 * (m + .5) / k
+                for m in range(int(length // 3)):
+                    if rnd("room", b["id"], q, m) < .4:
+                        t = (m + .5) * 3 / length
                         p = a + u * length * t + n * .2
-                        S.append((p[0], ya + (yb - ya) * t + 1.5, p[1], *n, cd, *c, 2))
-                elif home:
-                    for m in range(int(length // 3)):
-                        if rnd("room", b["id"], q, m) < .4:
-                            t = (m + .5) * 3 / length
-                            p = a + u * length * t + n * .2
-                            S.append((p[0], ya + (yb - ya) * t + 2.6, p[1], *n, 8 + 14 * rnd("rb", b["id"], q, m), *c, 2))
-                            homes += 1
+                        S.append((p[0], ya + (yb - ya) * t + 2.6, p[1], *n, 8 + 14 * rnd("rb", b["id"], q, m), *c, 2))
+                        homes += 1
     S = np.array(S, float)
     log("lamp heads", len(L), "trees", len(trees), "house lights", len(S), {"shop fronts": shops, "windows": homes})
 
@@ -202,8 +241,8 @@ def main():
     px = np.sqrt(np.clip((E + F) / FULL, 0, 1)) * 255
     share = lum(F) / np.maximum(lum(E + F), 1e-3)
     px = np.dstack([px, 255 - 200 * np.clip(share, 0, 1)])
-    Image.fromarray(np.rint(px[::-1]).astype(np.uint8), "RGBA").save(OUT / "lampmap.png")
-    np.save(WORK / "streets/lux.npy", lum(E + F).astype(np.float16))
+    save(OUT / "lampmap.png", lambda f: Image.fromarray(np.rint(px[::-1]).astype(np.uint8), "RGBA").save(f, "PNG"))
+    save(WORK / "streets/lux.npy", lambda f: np.save(f, lum(E + F).astype(np.float16)))
     log("lampmap.png", (OUT / "lampmap.png").stat().st_size // 1024, "KB")
 
 
