@@ -1,4 +1,5 @@
 /** Reader for the SFM1 mesh container (docs/ARCHITECTURE.md). No Babylon imports: also used in workers and Node. */
+import { corners, houses, positions, stretched, upward, type Blocks, type Small } from "./sfmSmall";
 
 export type TypedAttr = Float32Array | Int8Array | Uint8Array | Int16Array | Uint16Array;
 
@@ -36,8 +37,9 @@ interface Header {
     material: string;
     vertices: number;
     indices: number;
-    attributes: Record<string, { offset: number; type: "f32" | "i8n" | "u8n"; size: number }>;
-    index: { offset: number; type: "u32" };
+    attributes: Record<string, { offset: number; type: "f32" | "i8n" | "u8n"; size: number } | Small>;
+    index: { offset: number; type: "u32" | "z16" };
+    blocks?: Blocks;
   }[];
   bounds: [number, number, number, number, number, number];
 }
@@ -47,21 +49,25 @@ export function parseSfm(buf: ArrayBuffer): { meshes: MeshData[]; bounds: Header
   if (view.getUint32(0, true) !== 0x314d4653) throw new Error("not an SFM1 file");
   const n = view.getUint32(4, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, n))) as Header;
-  const base = 8 + n;
+  const base = 8 + n, bytes = new Uint8Array(buf);
   return {
     bounds: head.bounds,
     meshes: head.meshes.map((m) => {
+      if (m.blocks) return houses(bytes, base, { ...m, blocks: m.blocks });
       const attributes: MeshData["attributes"] = {};
       for (const [k, a] of Object.entries(m.attributes)) {
         const len = m.vertices * a.size;
         const at = base + a.offset;
+        if (a.type === "z16") { attributes[k] = { data: positions(bytes, at, m.vertices, a), size: a.size, normalized: false }; continue; }
+        if (a.type === "up") { attributes[k] = { data: upward(bytes, at, m.vertices), size: 4, normalized: true }; continue; }
+        if (a.type === "stretch") { attributes[k] = { data: stretched(attributes.position.data as Float32Array, a), size: 2, normalized: false }; continue; }
         attributes[k] = {
           data: a.type === "f32" ? new Float32Array(buf, at, len) : a.type === "i8n" ? new Int8Array(buf, at, len) : new Uint8Array(buf, at, len),
           size: a.size,
           normalized: a.type !== "f32",
         };
       }
-      return { name: m.name, material: m.material, vertexCount: m.vertices, attributes, index: new Uint32Array(buf, base + m.index.offset, m.indices) };
+      return { name: m.name, material: m.material, vertexCount: m.vertices, attributes, index: m.index.type === "z16" ? corners(bytes, base + m.index.offset, m.indices) : new Uint32Array(buf, base + m.index.offset, m.indices) };
     }),
   };
 }

@@ -3,16 +3,16 @@ import type { Material } from "@babylonjs/core/Materials/material";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
-import { I0, I1, inside, J0, J1, TILE } from "../core/extent";
+import { I0, I1, J0, J1, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
 import { enlist } from "../core/crew";
+import { mapTable } from "../core/maps";
 import { toMesh } from "../core/meshes";
-import { GROUND } from "../props-dev/streetMirror";
-import { inPieces } from "../core/view";
+import { byChoice, drawPieces, inPieces, view } from "../core/view";
 import type { MeshData } from "../core/sfm";
-import { Blocks } from "./blocks";
+import { GROUND } from "../props-dev/streetMirror";
+import { FarLand } from "./farLand";
 import { TilePool } from "./tilePool";
-
 
 interface Level {
   meshes: Mesh[];
@@ -51,20 +51,15 @@ export class World {
   groundRadius = 620;
   wearRadius = 340;
   private readonly hillMaterial: StandardMaterial;
-  /** the ground with the aerial photo, many tiles in one mesh */
-  private readonly farGround: Blocks;
+  /** the ground with the aerial photo, all tiles in one mesh */
+  private readonly farGround: FarLand;
   private camX = 0;
   private camZ = 0;
 
-  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, shadows: CascadedShadowGenerator | null) {
+  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
     this.hillMaterial = new StandardMaterial("hill casters", scene);
     this.hillMaterial.backFaceCulling = false;
-    const within = (bi: number, bj: number) => {
-      let n = 0;
-      for (let j = bj * 4; j < bj * 4 + 4; j++) for (let i = bi * 4; i < bi * 4 + 4; i++) if (inside(i, j)) n++;
-      return n;
-    };
-    this.farGround = new Blocks(scene, "far", mats.ground, TILE, within);
+    this.farGround = new FarLand(scene, mats.ground);
     const none = (): Level => ({ meshes: [], state: "none" });
     for (let j = J0; j < J1; j++)
       for (let i = I0; i < I1; i++) {
@@ -72,72 +67,16 @@ export class World {
           i, j, id: `${i}_${j}`, cx: (i + 0.5) * TILE, cz: (j + 0.5) * TILE, dist: 0,
           near: none(), mid: none(), marks: none(), wear: none(), wires: none(), seen: -1,
         };
-        this.farGround.add(i, j, "ground", this.makeFar(t), true);
         this.tiles.push(t);
       }
-    if (shadows) this.makeHillCasters(shadows);
+    void mapTable("land").then((l) => {
+      this.farGround.put(l.land);
+      if (shadows) FarLand.hills(l.hills, scene, this.hillMaterial, (m) => this.onlyCast(m));
+    }).catch((e) => { this.farGround.settled = true; console.error("no coarse ground:", e); });
   }
 
-  /** Hills shade the city through a coarse copy of the terrain that only the shadow maps see. */
-  private makeHillCasters(shadows: CascadedShadowGenerator): void {
-    const n = 33, s = 16, size = (n - 1) * s, half = s / 2, w = 2 * n + 3, g = new Float32Array(w * w), low = new Float32Array(w * n);
-    for (let z0 = J0 * TILE; z0 < J1 * TILE; z0 += size)
-      for (let x0 = I0 * TILE; x0 < I1 * TILE; x0 += size) {
-        const position = new Float32Array(n * n * 3), index = new Uint32Array((n - 1) * (n - 1) * 6);
-        // the lowest ground within 16 m, so that the coarse surface never rises above the real one: first along each row, then across the rows
-        for (let k = 0, o = 0; k < w; k++) for (let i = 0; i < w; i++) g[o++] = this.heights.at(x0 + (i - 2) * half, z0 + (k - 2) * half);
-        for (let k = 0, o = 0; k < w; k++) for (let i = 0; i < n; i++) { const a = k * w + i * 2; low[o++] = Math.min(g[a], g[a + 1], g[a + 2], g[a + 3], g[a + 4]); }
-        for (let k = 0, v = 0; k < n; k++)
-          for (let i = 0; i < n; i++, v += 3) {
-            const a = k * 2 * n + i;
-            position[v] = i * s;
-            position[v + 1] = Math.min(low[a], low[a + n], low[a + 2 * n], low[a + 3 * n], low[a + 4 * n]) - 0.5;
-            position[v + 2] = k * s;
-          }
-        for (let k = 0, o = 0; k < n - 1; k++)
-          for (let i = 0; i < n - 1; i++, o += 6) {
-            const a = k * n + i;
-            index.set([a, a + 1, a + n + 1, a, a + n + 1, a + n], o);
-          }
-        const m = toMesh(`hill ${x0} ${z0}`, { name: "hill", material: "shadow", vertexCount: n * n, index, attributes: { position: { data: position, size: 3, normalized: false } } }, this.scene);
-        m.position.set(x0, 0, z0);
-        m.freezeWorldMatrix();
-        m.layerMask = 0; // no camera sees it
-        m.material = this.hillMaterial;
-        m.isPickable = false;
-        shadows.addShadowCaster(m);
-      }
-  }
-
-  /** Coarse terrain with the aerial photo on it, for where the detailed ground isn't loaded. */
-  private makeFar(t: Tile): MeshData {
-    const n = 17, s = TILE / (n - 1);
-    const position = new Float32Array(n * n * 3), normal = new Int8Array(n * n * 4), kind = new Float32Array(n * n).fill(10), guv = new Float32Array(n * n * 2);
-    const index = new Uint32Array((n - 1) * (n - 1) * 6);
-    const N = { x: 0, y: 1, z: 0 };
-    for (let k = 0, v = 0; k < n; k++)
-      for (let i = 0; i < n; i++, v++) {
-        const x = i * s, z = k * s, wx = t.i * TILE + x, wz = t.j * TILE + z;
-        position.set([x, this.heights.at(wx, wz) - 0.35, z], v * 3);
-        this.heights.normalTo(wx, wz, N, 8);
-        normal.set([N.x * 127, N.y * 127, N.z * 127, 0], v * 4);
-      }
-    for (let k = 0, o = 0; k < n - 1; k++)
-      for (let i = 0; i < n - 1; i++) {
-        const a = k * n + i;
-        index.set([a, a + 1, a + n + 1, a, a + n + 1, a + n], o);
-        o += 6;
-      }
-    return {
-      name: "far", material: "ground", vertexCount: n * n, index,
-      attributes: {
-        position: { data: position, size: 3, normalized: false }, normal: { data: normal, size: 4, normalized: true },
-        kind: { data: kind, size: 1, normalized: false }, guv: { data: guv, size: 2, normalized: false },
-      },
-    };
-  }
-
-  private place(t: Tile, d: MeshData, material: Material | null, shaded = true): Mesh {
+  /** A mesh of this tile at its place. */
+  private stand(t: Tile, d: MeshData, material: Material | null, shaded: boolean): Mesh {
     const m = toMesh(`${d.name} ${t.id}`, d, this.scene);
     m.position.set(t.i * TILE, 0, t.j * TILE);
     m.freezeWorldMatrix();
@@ -145,8 +84,44 @@ export class World {
     m.receiveShadows = shaded;
     m.setEnabled(false);
     inPieces(m, d.pieces);
+    return m;
+  }
+
+  private place(t: Tile, d: MeshData, material: Material | null, shaded = true): Mesh {
+    const m = this.stand(t, d, material, shaded);
     if (material && material !== this.mats.water) enlist(material === this.mats.ground ? "ground" : material.name, m, { mirror: material === this.mats.ground ? GROUND : 0 });
     return m;
+  }
+
+  /** Freeways, walls and kerbs once more, for the sun's maps alone. `pieces`: the freeways, freeways and walls, then the kerbs in squares; the first map covers some 20 m. */
+  private cast(t: Tile, d: MeshData): Mesh {
+    const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE, m = this.stand(t, { ...d, pieces: undefined }, this.hillMaterial, false);
+    const start = new Int32Array(rows), count = new Int32Array(rows), NEAR = 30;
+    let n = 0;
+    const seen = (o: number) => T[o + 1] > 0 && view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z);
+    byChoice(m, {
+      pick: () => {
+        n = 0;
+        if (view.pass !== "shadow") return false;
+        const first = view.map < 2 ? 8 : 0;
+        if (seen(first)) { start[n] = T[first]; count[n++] = T[first + 1]; }
+        if (view.map === 0 && t.dist < NEAR) {
+          const ex = this.camX - x, ez = this.camZ - z;
+          for (let o = 16; o < T.length; o += 8) if (T[o + 2] - ex < NEAR && ex - T[o + 5] < NEAR && T[o + 4] - ez < NEAR && ez - T[o + 7] < NEAR && seen(o)) { start[n] = T[o]; count[n++] = T[o + 1]; }
+        }
+        return n > 0;
+      },
+      draw: (e) => drawPieces(e, start, count, n),
+      drawn: 0,
+    });
+    enlist("tile casters", m, { shadows: this.shadows });
+    return m;
+  }
+
+  /** For the sun's maps alone: taken out of the scene's own list, where every mesh costs time in every frame. */
+  private onlyCast(m: Mesh): void {
+    this.shadows!.addShadowCaster(m);
+    this.scene.removeMesh(m);
   }
 
   private drop(l: Level): void {
@@ -174,7 +149,7 @@ export class World {
       const ground = (l: Level, name: string, r: number) =>
         this.load(t, l, async () => {
           const d = await this.pool.request({ type: "ground", url: `data/ground/${name}.sfm` }, () => (t.dist < r ? t.dist : Infinity));
-          return (d ?? []).map((m) => this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground));
+          return (d ?? []).filter((m) => m.material !== "shadow" || this.shadows).map((m) => (m.material === "shadow" ? this.cast(t, m) : this.place(t, m, m.material === "water" ? this.mats.water : this.mats.ground)));
         });
       const full = t.mid.state === "ready" && !t.mid.meshes.length ? this.groundRadius : this.nearRadius; // no coarse file yet: the fine one further out
       if (t.dist < full && t.near.state === "none") void ground(t.near, t.id, full);
@@ -205,7 +180,6 @@ export class World {
       }
       this.refresh(t);
     }
-    this.farGround.update();
   }
 
   private refresh(t: Tile): void {
@@ -220,7 +194,7 @@ export class World {
     for (const m of t.marks.meshes) m.setEnabled(any);
     for (const m of t.wear.meshes) m.setEnabled(near);
     for (const m of t.wires.meshes) m.setEnabled(any);
-    this.farGround.show(t.i, t.j, "ground", !any);
+    this.farGround.show(t.i, t.j, !any);
   }
 
   /** True when the streets next to the camera are there. */

@@ -46,6 +46,12 @@ export class TilePool {
     for (let i = 0; i < n; i++) this.hire(0);
   }
 
+  /** Its workers go; for a pool that was only needed once. */
+  close(): void {
+    for (const h of this.idle) h.worker.terminate();
+    TilePool.all.splice(TilePool.all.indexOf(this), 1);
+  }
+
   /** `tries`: how many workers in a row have failed to start. Their program comes over the network too. */
   private hire(tries: number): void {
     const w: Hand = { worker: new Worker(new URL("./tile.worker.ts", import.meta.url), { type: "module" }), job: 0 };

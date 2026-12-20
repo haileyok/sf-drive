@@ -26,7 +26,7 @@ if __name__ == "__main__":
                 im = Image.open(TEX / f"{n}_{k}.png").convert("RGB")
                 if k != "c":
                     im = im.resize((im.width // 2, im.height // 2), Image.LANCZOS)
-                im.save(f, **(dict(lossless=True, method=6) if k == "n" else dict(quality=90, method=6)))
+                im.save(f, **(dict(quality=90, use_sharp_yuv=True, method=6) if k == "n" else dict(quality=90, method=6)))
                 print(f.name, f.stat().st_size)
     ents, looks = {}, {}
     for v in (0, 1):

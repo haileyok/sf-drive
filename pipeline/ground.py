@@ -12,7 +12,8 @@ surface    heights, retaining walls, yards' levels, crown of the roads       WOR
 decks      elevated freeways and footbridges                                 WORK/ground_structures.pkl
 mesh       public/data/ground/{id}.sfm
 far        public/data/ground/{id}_far.sfm
-backdrop   public/data/backdrop.sfm, backdrop.jpg
+backdrop   public/data/far_land.sfm, backdrop.jpg
+bridge     public/data/bridge.sfm, the Bay Bridge
 
 About 13 minutes on 18 processes. $SF_GROUND: another folder for the tiles, for trying things out.
 """
@@ -23,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-STEPS = ("aerial", "curbs", "yards", "classes", "surface", "decks", "mesh", "far", "backdrop")
+STEPS = ("aerial", "curbs", "yards", "classes", "surface", "decks", "mesh", "far", "backdrop", "bridge")
 
 
 def main(args):
