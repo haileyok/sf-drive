@@ -206,7 +206,7 @@ class Place:
         elif place in ("yard_edge", "front_yard") and self.indoors(p, y)[0]:          # a yard as it was planned, and by now there is a house
             self.n["in a house"] = self.n.get("in a house", 0) + 1
             return False
-        elif place in ("yard_edge", "front_yard") and self.edges.clash(kind, p, heading, k):
+        elif place in ("yard_edge", "front_yard", "wild", "trail", "park", "plots", "school") and self.edges.clash(kind, p, heading, k):
             return False
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
@@ -583,6 +583,50 @@ def yards(P, near=None):
                     P.block(p, r)
 
 
+def forecourts(P, near=None):
+    """The strips that are paved and level with the sidewalk before shops and offices (ground_yards_paved.pkl): a row of the same pots, a bench between two of them, a stand for bicycles, tables where it is deep."""
+    f, g = WORK / "ground_yards.pkl", WORK / "ground_yards_paved.pkl"
+    if not f.exists() or not g.exists():
+        return 0
+    Y, bare, n0 = pickle.loads(f.read_bytes()), pickle.loads(g.read_bytes()), P.n.get("forecourt", 0)
+    has = lambda names: [k for k in names.split() if k in CAT]  # noqa: E731
+    pots, benches = has("olive_pot cypress_pot bamboo_planter grass_pot topiary big_planter big_planter citrus_pot wood_trough"), has("stoop_bench garden_bench")
+    for q in Y["faces"]:
+        if q["yard"] not in bare or q["name"] != "lot" or q["kind"] != "flush":
+            continue
+        y = Y["yards"][q["yard"]]
+        o, t, n, D, L, s = y["o"], y["t"], y["n"], float(y["D"]), float(y["len"]), y["seed"]
+        if D < 1.1 or L < 3.5 or near and np.hypot(*(o - near[:2])) > near[2]:
+            continue
+        room, what = q["poly"].buffer(-.08), rnd("court", s)
+
+        def put(kind, u, d, h, *key, look=None):
+            p, r = o + t * u + n * d, .5 * max(CAT[kind]["size"][0], CAT[kind]["size"][2])
+            ok = shapely.contains_xy(room, *p) and all(shapely.contains_xy(room, *(p + t * e)) for e in (-.8 * r, .8 * r)) and items_ground.name(p) == "paved" and P.free(p, .8 * r) and P.put(kind, p, None, float(np.arctan2(*-n)) + h, (s, "court", *key), "forecourt", look)
+            if ok:
+                P.block(p, .8 * r)
+            return ok
+        pot = pots[int(len(pots) * rnd("cp", s))]
+        half, look = .5 * CAT[pot]["size"][2] + .12, rnd("cl", s)
+        if what < .40:                                                                # along the sidewalk
+            step = max(2.4, CAT[pot]["size"][0] + 1.2) * (1 + .4 * rnd("cs", s))
+            m = int((L - .8) / step) + 1
+            for i in range(m):
+                put(pot, L / 2 + (i - (m - 1) / 2) * step, half, 0, i, look=look)
+        elif what < .62 and D > 1.5:                                                  # people wait here
+            u, b = L * (.25 + .5 * rnd("cu", s)), benches[int(len(benches) * rnd("cb", s))]
+            if put(b, u, D - .5 * CAT[b]["size"][2] - .1, 0, "b"):
+                for e in (-1, 1):
+                    put(pot, u + e * (.5 * (CAT[b]["size"][0] + CAT[pot]["size"][0]) + .25), D - half, 0, "p", e, look=look)
+        elif what < .72 and D > 1.3:
+            put("bike_stand", L * (.2 + .6 * rnd("cu", s)), .6, 0, "s")
+        elif D > 3.4:
+            for i in range(int(L / 3.2)):
+                if rnd("ct", s, i) < .55:
+                    put("picnic_table" if rnd("ck", s) < .5 else "cafe_table", 1.6 + 3.2 * i, D * .5 + .5 * (rnd("cd", s, i) - .5), .3 * (rnd("ch", s, i) - .5), "t", i, look=look)
+    return P.n.get("forecourt", 0) - n0
+
+
 def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
     """Leaves (tone: 0 to 7) or something else (tone: 0..1, which look) along the foot of the kerb. p: about where the kerb is, n: out into the road. Nothing where the kerb is lowered for a driveway."""
     t = np.arange(-.36, .60, .04)
@@ -726,6 +770,7 @@ def run(near=None, to=None):
                 if rnd("ut", *key, m) < (.5 if over[0] < 6 else .12):
                     gutter(P, p, n, u, (*key, "u", m), FALL.get(over[1], (0, int(rnd("uk", *key, m) * 8)))[1])
     yards(P, near)
+    log("before shops", forecourts(P, near))
     items_wild.place(P, CAT, near)
     P.edges.fill(P, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
