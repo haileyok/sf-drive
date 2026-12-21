@@ -11,7 +11,7 @@ const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const BRASS = metal(190, 150, 84, 0.32), STEEL = metal(176, 178, 180, 0.3);
 
 /** Which of the three halls a house has (HALL, layers.ts), and the colour of its door: bronze, steel or dark paint. */
-export function hallOf(b: Building, r: number): { byte: number; frame: readonly number[]; bare: boolean } {
+export function hallOf(b: Building, r: number): { byte: number; frame: readonly number[]; bare: boolean; /** panels and a crown on its side walls (`lining`) */ lined?: boolean } {
   const flats = b.use === "apartments" || b.use === "flats" || b.use === "mixed" && b.style !== "commercial_old", now = b.style === "tower_glass" || b.style === "office_mid";
   if (b.style === "apartment_old") return r < 0.75 || b.use === "hotel" ? { byte: HALL, frame: r < 0.4 ? [104, 80, 48] : [150, 116, 62], bare: true } : { byte: HALL + 2, frame: FRAMES[r < 0.9 ? 0 : 5], bare: false };
   const kind = b.use === "hotel" ? (now && r < 0.5 ? 1 : 0) : b.style === "warehouse" || flats ? 2 : now ? 1 : 0;
@@ -20,7 +20,7 @@ export function hallOf(b: Building, r: number): { byte: number; frame: readonly 
 }
 
 /** `y`: floor, `hd`: top of the opening, `D`: how far behind the wall the glass is, `inn`: how much of that is steps, `g`: the pavement. */
-export interface Hall { g: number; inn: number; u0: number; u1: number; y: number; hd: number; D: number; byte: number; frame: readonly number[]; bare: boolean }
+export interface Hall { g: number; inn: number; u0: number; u1: number; y: number; hd: number; D: number; byte: number; frame: readonly number[]; bare: boolean; /** panels and a crown on its side walls (`lining`) */ lined?: boolean }
 
 /** What the shader has to know of a pane whose middle is at u: where it stands in the hall, how wide and high that is (as `inside` in shopPlan). */
 function hallPane(o: Hall, u: number, w: number): Pick<WinSpec, "use" | "sill" | "casing" | "reveal" | "seed" | "ch" | "wh" | "cw" | "ww"> {
@@ -130,11 +130,16 @@ function hallF(k: Look, F: Frame, o: Hall): void {
     s.use({ layer: L.names0, r: 235, g: 230, b: 220, wear: 0 }); s.mark = BOARD.lens * 32 + (old ? 2 : 7) * 4 + 3;
     s.flat(F, u - r * 0.75, u + r * 0.75, -D * 0.45 - r * 0.75, -D * 0.45 + r * 0.75, hd - 0.012, false); s.mark = -1;
   }
-  const lit = (p: number[], strength: number) => s.spill(SPILL.near, p, [0, 0, 0, 0, 0, 0, 0, 0], byte, 0, [0, 0, 0], strength), e = 0.012, d0 = -D + 0.11;
+  // the light lies before everything that stands out from the walls: panels, rail and crown were black at night
+  const lit = (p: number[], strength: number) => s.spill(SPILL.near, p, [0, 0, 0, 0, 0, 0, 0, 0], byte, 0, [0, 0, 0], strength), d0 = -D + 0.11, e = o.lined ? 0.04 : 0.012, c = o.lined ? 0.08 : e, top = o.lined ? hd - 0.1 : hd, over_ = hd - 0.012;
   s.use({ layer: L.trim, r: 170, g: 165, b: 156, wear: 0.2 });
-  lit([...P(u0 + e, 0, y), ...P(u0 + e, 0, hd), ...P(u0 + e, d0, hd), ...P(u0 + e, d0, y)], 0.45);
-  lit([...P(u1 - e, d0, y), ...P(u1 - e, d0, hd), ...P(u1 - e, 0, hd), ...P(u1 - e, 0, y)], 0.45);
-  lit([...P(u0, d0, hd - e), ...P(u0, 0, hd - e), ...P(u1, 0, hd - e), ...P(u1, d0, hd - e)], 0.4);
+  lit([...P(u0 + e, 0, y), ...P(u0 + e, 0, top), ...P(u0 + e, d0, top), ...P(u0 + e, d0, y)], 0.45);
+  lit([...P(u1 - e, d0, y), ...P(u1 - e, d0, top), ...P(u1 - e, 0, top), ...P(u1 - e, 0, y)], 0.45);
+  if (o.lined) {
+    lit([...P(u0 + e, 0, top), ...P(u0 + c, 0, over_), ...P(u0 + c, d0, over_), ...P(u0 + e, d0, top)], 0.43);
+    lit([...P(u1 - e, d0, top), ...P(u1 - c, d0, over_), ...P(u1 - c, 0, over_), ...P(u1 - e, 0, top)], 0.43);
+  }
+  lit([...P(u0 + c, d0, over_), ...P(u0 + c, 0, over_), ...P(u1 - c, 0, over_), ...P(u1 - c, d0, over_)], 0.4);
   lit([...P(u0, -o.inn, y + 0.02), ...P(u0, d0, y + 0.02), ...P(u1, d0, y + 0.02), ...P(u1, -o.inn, y + 0.02)], 0.5);
   s.use({ layer: 0, r: 132, g: 128, b: 122, wear: 0 });
   const p0 = u0 - 1.6, p1 = u1 + 1.6, v = low0 + 0.035, out = 4.6;

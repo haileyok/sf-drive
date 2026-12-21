@@ -7,6 +7,17 @@ const farr = (a: readonly number[]) => `float[${a.length}](${a.map(f).join(",")}
 
 /** Surface of walls, roofs and trim; the window shader comes from window.ts. */
 export const FACADE_GLSL = /* glsl */ `
+/**
+ * What the sides and undersides of trim get of the street lamps. cityAround asks the map of their light 2.5 m from the wall in the direction in which a face looks: for a front that is the pavement, but beside a casing
+ * or below a cornice it is still the wall, where the map is dark, and every frame had a black edge at night. So the pavement is looked for on both sides, and about half of what is there comes round the corner.
+ */
+vec3 lampBeside(vec3 P, vec3 N) {
+  if (cityLamp.x < 0.001 || cityLamp.w < 0.5) return vec3(0.0);
+  float l = length(N.xz); vec2 n = l > 0.3 ? N.xz / l : vec2(0.0), t = l > 0.3 ? vec2(-n.y, n.x) * 2.3 : vec2(2.3, 0.0), at = P.xz + n * 0.8; float h = P.y - texture2D(citySkyMap, cityUv(P.xz)).b;
+  vec3 e = max(lampFall(texture2D(cityLampMap, cityUv(at + t)), h, N), lampFall(texture2D(cityLampMap, cityUv(at - t)), h, N));
+  if (l <= 0.3) e = max(e, max(lampFall(texture2D(cityLampMap, cityUv(at + t.yx)), h, N), lampFall(texture2D(cityLampMap, cityUv(at - t.yx)), h, N)));
+  return e * (0.5 * cityLamp.x);
+}
 precision highp sampler2DArray;
 uniform sampler2DArray fAlb; uniform sampler2DArray fNrm; uniform sampler2DArray fRooms; uniform sampler2D fNoise;
 varying vec2 vFuv; varying vec4 vFtint; varying vec2 vFdat; flat varying vec3 vFid;

@@ -234,6 +234,7 @@ export class FacadePlugin extends MaterialPluginBase {
         #else
         cityAround(vPositionW, normalW, normalW, vec3(1.0), f_vis, f_sky, f_soft, f_lamp);
         #endif
+        f_lamp = max(f_lamp, lampBeside(vPositionW, normalize(vNormalW)));
         f_vis *= f_ao;
         #ifdef REFLECTION
         finalIrradiance *= f_sky * f_ao;

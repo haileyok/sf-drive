@@ -399,7 +399,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     if (apt && k.hi && !e.plain && !shops && r(100) < 0.3 && f0 - e.head < 1.4) canopy(k, F, e.u0 - 0.45, e.u1 + 0.45, e.head + 0.32, 1.3, r(101) < 0.5 ? { ...c.accent, wear: 0.2 } : { ...c.trim, r: 58, g: 56, b: 52, wear: 0.3 }, r(102) < 0.5);
   }
   // ---- storeys
-  const soot = sootOf(x);
+  const soot = sootOf(x);   // only where there is a moulding (flatBelt): elsewhere the wall goes on, and a dark upper edge under a light lower one was a line across the whole house
   // a wall that comes up behind a lower roof starts there, in the middle of a storey
   const low = f.grounded ? -Infinity : f.bottom;
   const inEntry = entries.filter((e) => e.head > f0 + 0.5);
@@ -422,7 +422,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
         p = h.u1;
       }
       const mat = st === "modern_res" && r(48) < 0.34 && i > 1 && i === n - 1 ? c.body2 : wall;
-      strip(k, F, a, e, Math.max(v0, low - 0.05), v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : soot);
+      strip(k, F, a, e, Math.max(v0, low - 0.05), v1, ops, mat, 0, i ? 1 : 0.95, i === n - 1 ? Math.min(0.8, soot) : i === 0 || i === n - 2 ? soot : 1);
       if (k.hi && st === "victorian" && i > 0 && r(63) < 0.4 && c.body2.layer !== c.body.layer) { s.use(c.body2); s.front(F, a, e, v0 + 0.02, v0 + Math.min(0.42, z.sill - 0.18), 0.012); }
       if (st === "modern_res" && i > 0 && e - a > 2.2 && r(49) < 0.6)
         ops.forEach((o, j) => {
@@ -577,7 +577,7 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     lining(k, F.sub(e.u1, -D, e.u1, 0), 0, D - e.inn - 0.04, e.y, e.head, c.trim, paint);
   }
   // ---- back wall with the doors
-  if (e.hall) hallDoor(k, F, { u0: e.u0, u1: e.u1, y: e.y + 0.01, hd: e.head, D, g: e.g, inn: e.inn, ...hallOf(b, r(106)) });
+  if (e.hall) hallDoor(k, F, { u0: e.u0, u1: e.u1, y: e.y + 0.01, hd: e.head, D, g: e.g, inn: e.inn, lined: k.fine && res(st), ...hallOf(b, r(106)) });
   else {
     const wide = e.u1 - e.u0, dw = e.doors > 1 ? 0.88 : Math.min(1.0, wide - 0.2), dh = Math.min(2.2, e.head - e.y - 0.1), kind = Math.floor(r(72) * (st === "midcentury" || st === "modern_res" ? 8 : 6)), vm = e.y + dh;
     const span = e.doors * dw + (e.doors - 1) * 0.12, a = (e.u0 + e.u1) / 2 - span / 2;
