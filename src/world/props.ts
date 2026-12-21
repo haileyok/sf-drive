@@ -19,6 +19,7 @@ import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
 import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
+import { plainLook } from "../props-dev/plain";
 import { near as nearSoft, nextSoft, sharpen, softBusy, softly, toldAnew } from "../props-dev/soft";
 import { StreetMirror } from "../props-dev/streetMirror";
 import { oneForAll, setupTree, TREE_LODS, wind, withTrees } from "../props-dev/trees";
@@ -704,6 +705,7 @@ export class Props {
     mesh.isPickable = false;
     mesh.receiveShadows = true;
     if (/^tree(foot|bed)/.test(slot)) (mesh.material as PBRMaterial).metallicF0Factor = 0.3; // soil doesn't shine, not against a low sun either
+    if (mat && !tree) plainLook(mat);
     const color = slot === "paint", extra = [...(color ? ["instanceColor"] : []), ...(glows ? ["glow"] : []), ...(face ? ["sign"] : [])];
     const casts = l <= 1 && !glows && !k.own && !/^tree(_bits|_stake|foot|bed)/.test(slot); // those are too small or too low to tell
     return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: color ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null,

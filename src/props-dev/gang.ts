@@ -102,7 +102,7 @@ export class Gang implements Choosy {
 
   constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null, private readonly look: Look | null) {
     const mat = look?.lead ?? like.material!, L = (this.leader = new Mesh(look?.name ?? `${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
-    this.lamp = mat.name === "lamp_glow";
+    this.lamp = /^props lamp_glow/.test(L.name);
     // vertices nobody draws; which kinds there are decides about the shader
     const engine = scene.getEngine(), none = new Buffer(engine, new Uint8Array(192), false, 0, false, false, true);
     for (const [kind, b] of Object.entries(like.geometry!.getVertexBuffers()!)) if (!/^world\d$/.test(kind)) L.setVerticesBuffer(new VertexBuffer(engine, none, kind, false, false, 64, b.getIsInstanced(), 0, b.getSize(), b.type, b.normalized, true, 1), false, 3);

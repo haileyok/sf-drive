@@ -73,9 +73,9 @@ export async function loadManifest(base: string): Promise<Manifest> {
 /** The file with the forms that everything needs. */
 export const farFile = (e: ManifestEntry): string => e.light ?? e.glb;
 
-const pixels = new WeakMap<Scene, { white: Texture; flat: Texture; orm: Texture }>();
+const pixels = new WeakMap<Scene, { white: Texture; cut: Texture; flat: Texture; orm: Texture }>();
 /** Maps of one pixel that change nothing. */
-function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
+function plain(scene: Scene): { white: Texture; cut: Texture; flat: Texture; orm: Texture } {
   const have = pixels.get(scene);
   if (have) return have;
   const px = (r: number, g: number, b: number, srgb: boolean) => {
@@ -83,7 +83,7 @@ function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
     t.gammaSpace = srgb;
     return t;
   };
-  const all = { white: px(255, 255, 255, true), flat: px(128, 128, 255, false), orm: px(255, 255, 255, false) };
+  const all = { white: px(255, 255, 255, true), cut: px(255, 255, 255, true), flat: px(128, 128, 255, false), orm: px(255, 255, 255, false) };
   pixels.set(scene, all);
   return all;
 }
@@ -111,7 +111,7 @@ export function slotMaterial(scene: Scene, base: string, manifest: Manifest, slo
   // stops the picture for 50 to 200 ms when its first prop comes into view.
   const one = plain(scene);
   if (d.color.startsWith("#")) m.albedoColor = Color3.FromHexString(d.color).toLinearSpace();
-  m.albedoTexture = d.color.startsWith("#") ? one.white : tex(d.color, true);
+  m.albedoTexture = d.color.startsWith("#") ? (d.cutoff === undefined ? one.white : one.cut) : tex(d.color, true);
   m.bumpTexture = d.normal ? tex(d.normal, false) : one.flat;
   m.metallic = d.metallic ?? (d.orm ? 1 : 0);
   m.roughness = d.roughness ?? (d.orm ? 1 : 0.8);
