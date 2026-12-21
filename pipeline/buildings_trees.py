@@ -1,7 +1,7 @@
 """Crowns over roofs, and shafts. Where a tree hangs over a small house the laser saw leaves, and a part of the house stood as a tower of 12 m in the yard; masts and
 flagpoles that the city keeps among its buildings stood there as brick towers with windows. The lowest return in each cell tells the roof below from the leaves above.
 
-buildings.py calls lower() before the walls are classified and blank() after the attributes. `python buildings_trees.py <folder>` does both to finished tiles: it
+buildings.py calls clear() after the attributes: styles tell belfries and glass, which beams pass as well, from trees. `python buildings_trees.py <folder>` does both to finished tiles: it
 writes those that change into <folder>, from SF_OUT/buildings and SF_WORK/bld_final.pkl (neither is touched), with the walls of the neighbours made again."""
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def lower(recs, log=print):
         t = str(r["tags"])
         top = max(p["ridge"] or p["y1"] for p in r["parts"]) - r["ground"]
         # belfries, open porches and glass let beams through as well
-        if r.get("late") or r.get("canopy") or top > 33 or "church" in t or "place_of_worship" in t or r.get("style") in ("church", "civic", "tower_glass", "tower_stone"):
+        if r.get("late") or r.get("canopy") or top > 33 or "church" in t or "place_of_worship" in t or r["style"] in ("church", "civic", "tower_glass", "tower_stone"):
             continue
         for q, p in enumerate(r["parts"]):
             A = p["poly"].area
@@ -58,7 +58,7 @@ def lower(recs, log=print):
             if p["y1"] - max(s[1], rest or -99) < 2:
                 continue   # level with the roof beside it: the edge of a light well
             y = max(s[1], r["ground"] + SHED)
-            front = A < 0.3 * r["poly"].area and any(e["k"] == "street" and "lo" not in e for e in r["edges"][q][1]) if "edges" in r else False
+            front = A < 0.3 * r["poly"].area and any(e["k"] == "street" and "lo" not in e for e in r["edges"][q][1])
             if rest is not None and (front or rest - 2 < y < rest + 1):
                 y = rest   # one roof
             fell.append(p["y1"] - y)
@@ -93,12 +93,42 @@ def blank(recs, low, only=None, log=print):
     return out
 
 
-def main(to):
+def clear(recs, keep, log=print):
+    """Everything here, on buildings that are finished but for it: `keep` says which stay as they are. The walls of whoever changed, and of the neighbours, are found again.
+    Returns ({building: [lowered parts]}, all whose walls were found again, shafts)."""
     import buildings as B
+    import buildings_attrs as A
     import buildings_data as D
     import buildings_edges as E
     import buildings_ground as GR
-    import buildings_attrs as A
+
+    hold = {k: [dict(p) for p in r["parts"]] for k, r in enumerate(recs) if keep[k]}
+    ch = lower(recs, log)
+    for k in [k for k in ch if keep[k]]:
+        recs[k]["parts"] = hold[k]
+        del ch[k]
+    P = shapely.STRtree([r["poly"] for r in recs])
+    todo = sorted({int(j) for k in ch for j in P.query(recs[k]["poly"], predicate="dwithin", distance=1.5) if not keep[j]})
+    first = np.r_[0, np.cumsum([len(r["parts"]) for r in recs])]
+    sur = E.Surroundings(recs, D.curb_lines())
+    for k in todo:
+        r = recs[k]
+        r["edges"] = E.classify(sur, r["parts"], int(first[k]), r["ground"])[0]
+    GR.settle([recs[k] for k in todo], log)
+    for k in todo:
+        r = recs[k]
+        r["front"] = E.main_front(r["edges"])
+        if k in ch:
+            main_ = max(r["parts"], key=lambda q: q["poly"].area)
+            if any(r["parts"][q] is main_ for q in ch[k]):
+                r["stories"] = int(A.decide_stories(r["style"], main_["y1"] - (r["front"][0] if r["front"] else r["ground"]), None))
+        B._shop_edges(r)
+    dull = blank(recs, ch, [k for k in range(len(recs)) if not keep[k]], log)
+    return ch, todo, dull
+
+
+def main(to):
+    import buildings as B
 
     recs = pickle.loads((WORK / "bld_final.pkl").read_bytes())
     live = {f.stem: json.loads(f.read_text()) for f in (OUT / "buildings").glob("*_*.json")}
@@ -110,28 +140,7 @@ def main(to):
     same = lambda a, b: all(a.get(n) == b.get(n) for n in ("parts", "base", "style", "stories"))   # noqa: E731
     print("rows made from bld_final.pkl that equal the finished tiles:", sum(same(b, old[i]) for i, b in was.items() if i in old), "of", len(old))
     keep = [r["id"] in skip or r.get("wood") or r["id"] not in was or not same(was[r["id"]], old.get(r["id"], {})) for r in recs]
-    hold = {k: [dict(p) for p in r["parts"]] for k, r in enumerate(recs) if keep[k]}
-    ch = lower(recs)
-    for k in [k for k in ch if keep[k]]:
-        recs[k]["parts"] = hold[k]
-        del ch[k]
-    P = shapely.STRtree([r["poly"] for r in recs])
-    todo = sorted({int(j) for k in ch for j in P.query(recs[k]["poly"], predicate="dwithin", distance=1.5) if not keep[j]})
-    first = np.r_[0, np.cumsum([len(r["parts"]) for r in recs])]
-    sur = E.Surroundings(recs, D.curb_lines())
-    for k in todo:
-        r = recs[k]
-        r["edges"] = E.classify(sur, r["parts"], int(first[k]), r["ground"])[0]
-    GR.settle([recs[k] for k in todo])
-    for k in todo:
-        r = recs[k]
-        r["front"] = E.main_front(r["edges"])
-        if k in ch:
-            main_ = max(r["parts"], key=lambda q: q["poly"].area)
-            if any(r["parts"][q] is main_ for q in ch[k]):
-                r["stories"] = int(A.decide_stories(r["style"], main_["y1"] - (r["front"][0] if r["front"] else r["ground"]), None))
-        B._shop_edges(r)
-    dull = blank(recs, ch, [k for k in range(len(recs)) if k in ch or not keep[k]])
+    ch, todo, dull = clear(recs, keep)
     B.emit(recs, {})
     now = {b["id"]: b for f in (B.OUT / "buildings").glob("*_*.json") for b in json.loads(f.read_text())["buildings"]}
     may, n, doors = {recs[k]["id"] for k in (*todo, *dull)}, Counter(), []

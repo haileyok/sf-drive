@@ -332,7 +332,6 @@ def main():
     f = WORK / "bld_shapes.pkl"
     recs = pickle.loads(f.read_bytes()) if "--reuse" in sys.argv and f.exists() else S.build()
     recs = [r for r in recs if r["id"] not in GONE]
-    low = TR.lower(recs, log)
     first, n = [], 0
     for r in recs:
         first.append(n)
@@ -346,7 +345,7 @@ def main():
     log("attributes ...")
     attributes(recs)
     afloat(recs)
-    TR.blank(recs, low, log=log)
+    TR.clear(recs, [bool(r.get("wood")) for r in recs], log)
     roof_colours(recs)
     marks, _ = LM.build(recs)
     emit(recs, marks)
