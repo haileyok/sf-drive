@@ -37,6 +37,7 @@ cam.setTarget(W(num("at", "0,10,0")));
 if (!night) { const l = new DirectionalLight("s", W([0, 0, 0]).subtract(W([25, 40, 45])).normalize(), scene); l.intensity = 3.2; l.diffuse = new Color3(1, 0.95, 0.88); }
 const w = window as unknown as Record<string, unknown>;
 w.__scene = scene;
+w.__env = env;
 engine.runRenderLoop(() => {
   marks.update(cam.position.x, cam.position.y, cam.position.z);
   scene.render();

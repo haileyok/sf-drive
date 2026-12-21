@@ -158,5 +158,7 @@ in `landmark_mask.npz`; make it again when a landmark or the ground round it has
 
 - `<script>.py -- --look 0,3 [--fast] [--night] [--mid]`: the views in `EYES` in Cycles on the processor, with the game's ground around the site. `--mid`: the middle form, with the sheet of the near one.
 - `node tools/landmark-look.mjs "name=...&eye=...&at=..."`: the published files with the game's materials, on the processor.
+- `node tools/landmark-writes.mjs <url> name,name`: what is written to the card after its first draw (dear on a Mac, WORKING.md). Meshes and index lists go there once and whole; only the
+  hands of the clocks are written again, 4 kB every half minute of the game. The longest index list is City Hall's stone with 333,000 numbers; keep each material below 500,000.
 - `tools/landmarks.mjs` through `tools/gpu.sh`: in the game. `--shots`, `--same` (near against middle form), `--drive` (toward a building: no hole, no stall),
   `--time` and `--shade` (card time of a building and of its shadows).
