@@ -69,7 +69,10 @@ How a coarse form is made (`_coarser`, `_crush` in itemkit.py), after looking at
   in five of those, half as large again (`_stars`). A bunch without its colour is no bunch.
 - A print that is cut out (`alpha` in labels.json: a tear, a stain, a sticker) hides nothing of what is under it; else the face under it was taken for one that nobody sees, and left a black hole.
 - Rows laid piece by piece (bricks round a tree, stones, logs) are laid again in larger pieces by the recipe for `k.lod`; with `own=1` nothing is left out of them.
-- `ITEMS_COARSE=1 build.py …` keeps the fine forms and makes only the other two again. `work/items/pairs.sh prefix kind:look …` puts both forms side by side.
+- Flowers and leaves on cards go in turns, a flower, a leaf; or the larger leaves would push all flowers out. A frond of a photographed plant keeps its bend (`_strip`): as a flat card it is a sword.
+- Brick is laid brick by brick, one face each, over mortar (`bricks` in recipes_roof.py), louvres stay as fewer blades: on a roof nobody ever sees the fine form.
+- `ITEMS_COARSE=1 build.py …` keeps the fine forms and makes only the other two again. `look.py -- pairs out_%d.png kind:look …` puts both forms side by side, 48 kinds a page, 40 s a page on twelve threads
+  (`work/items/pairc.sh`). It shows small things small: what one can't see there, nobody will miss.
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
@@ -252,6 +255,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   edge, ferns and drain pipes in the face, a rail on top; and pots, tools, ladders, compost bins, weeds of the other files at the foot). Each wall has a character, one plant runs along ten metres of it. Close to a street about one
   thing in 2.5 m, further in one in 6 m; on slopes and in parks only what grows by itself. What hangs has its origin on the upper front edge of the wall; `box` in the catalogue says
   how far each look reaches down.
+- `KEEP` in items_place.py: polygons at landmarks where nothing of ours may stand (the Fairmont's marquee and drive, the steps of Mission Dolores, the foot of the Geary stair). `HEDGES`: clipped hedges from here to there.
 - `pipeline/items_solid.py`, last in items_place.py: `data/items/solid/<tile>.bin`, a box for whatever stands on the ground and is stiff and heavy enough to stop a car (`GROUPS`, `NOT`); `Items.solids()` hands them to whoever drives.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs

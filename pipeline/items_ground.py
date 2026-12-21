@@ -59,14 +59,16 @@ def planted():
     return t
 
 
-def on_ground(p):
+def on_ground(p, walk=True):
     """Height of the ground under a point: streets_base.ground, but on a wild slope the mesh also where the coarse grid of heights is far off it (up to 5 m on a cliff, there plants hung in the air).
-    On paving a large difference means a deck or a stair above or below, and there the grid is right."""
+    On paving a large difference means a deck or a stair above or below, and there the grid is right. walk=False: the road, also under the pavement."""
     from ground_height import ground_y
     from streets_base import H, ground
 
     p = np.asarray(p, float).reshape(-1, 2)
-    y = ground(p)
+    y = ground(p, walk)
+    if not walk:
+        return y
     m = ground_y(p[:, 0], p[:, 1])
     far = np.isfinite(m) & (np.abs(m - H.sample(p[:, 0], p[:, 1])) >= 1.5)
     k = np.flatnonzero(far & (np.abs(m - y) < 8))

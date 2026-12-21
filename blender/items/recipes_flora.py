@@ -122,7 +122,7 @@ def blooms_(k, C, N, r, m, tints, cup, wide, share, seed, eye, eye_r, dark, fine
             V, F = np.concatenate([C[:, None], C[:, None] + rim], 1), np.array([[0, 1 + i, 1 + (i + 1) % 5] for i in range(5)])
             uv = np.concatenate([[[.5, .3]], np.column_stack([.5 + .4 * np.cos(a), .55 + .35 * np.sin(a)])])
             T = np.repeat(col[:, None] * 1.04, 6, 1)
-            T[:, 0] = col * .62 if not eye else col * .35 + lin(eye) * .65
+            T[:, 0] = col * .8 if not eye else col * .82 + lin(eye) * .18                          # it colours a third of the star, the eye of the real flower a twentieth
             k.add(V.reshape(-1, 3), (F[None] + (np.arange(len(C)) * 6)[:, None, None]).reshape(-1, 3), PETAL, np.tile(uv[F].reshape(-1, 2), (len(C), 1)), tint=T.reshape(-1, 3), sharp=60)
             return
         s = 4

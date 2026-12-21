@@ -78,18 +78,18 @@ def turbine_vent(k):
     r = k.each([.15, .18, .15])
     k.lathe(fillet([(r + .1, 0), (r + .1, .004), (r + .02, .03), (r, .05), (r, .2), (r - .004, .2), (r - .004, .05)], .004), m, 26)
     zc, Rb, H = .2 + r * 1.05, r * 1.35, r * 2.0
-    n = 20
+    n, wide = (20, .30) if not k.lod else (12, .50)
     t = np.linspace(0, 1, 7)
     for i in range(n):  # curved fins of the onion
         a0 = i / n * TAU
         prof = [(Rb * (.72 + .28 * math.sin(math.pi * (.15 + .75 * s))), .205 + H * s) for s in t]
         A = [(q * math.cos(a0 + .35 * math.sin(s * math.pi)), q * math.sin(a0 + .35 * math.sin(s * math.pi)), z) for s, (q, z) in zip(t, prof)]
-        B = [((q - .035) * math.cos(a0 + .30 + .35 * math.sin(s * math.pi)), (q - .035) * math.sin(a0 + .30 + .35 * math.sin(s * math.pi)), z) for s, (q, z) in zip(t, prof)]
+        B = [((q - .035) * math.cos(a0 + wide + .35 * math.sin(s * math.pi)), (q - .035) * math.sin(a0 + wide + .35 * math.sin(s * math.pi)), z) for s, (q, z) in zip(t, prof)]
         P = np.array([A, B])
-        k.grid(lambda u, v: np.array([[np.interp(b, t, P[0, :, c]) * (1 - a) + np.interp(b, t, P[1, :, c]) * a for c in range(3)] for a, b in zip(u, v)]), 1, 6, m.but(cut=False), thick=.0012)
+        k.grid(lambda u, v: np.array([[np.interp(b, t, P[0, :, c]) * (1 - a) + np.interp(b, t, P[1, :, c]) * a for c in range(3)] for a, b in zip(u, v)]), 1, 6, m.but(cut=False), thick=.0012 if not k.lod else 0)
     k.lathe(fillet([(0, .2 + H * 1.12), (Rb * .4, .2 + H * 1.09), (Rb * .82, .2 + H * .98), (Rb * .82, .2 + H * .965), (0, .2 + H * .965)], .004), m, 26)
     k.lathe(fillet([(Rb * .74, .2), (Rb * .78, .203), (Rb * .78, .222), (Rb * .70, .224), (.0, .224)], .002), m, 26)
-    k.lathe([(Rb * .6, .225), (Rb * .62, .2 + H * .96)], DARK, 16)
+    k.lathe([(Rb * .6, .225), (Rb * .62, .2 + H * .96)], DARK if not k.lod else m.but(tint=m.tint * .3), 16)
 
 
 @kind("air_handler", 3, R, "roof", scale=(1, 1), budget=8000)
@@ -136,7 +136,11 @@ def condenser(k):
             k.box((0, y, z / 2), (W + .16, .09, z), Mat("wood_grey", "#6d5a45", .95, wear=.2, dirt=.7), .004, grain=0)
         k.prism(rrect(W, W, .06, 4), z, z + .05, m, .004), k.prism(rrect(W, W, .06, 4), z + H - .05, z + H, m, .006)
         k.prism(rrect(W - .05, W - .05, .05, 3), z + .04, z + H - .04, Mat("steel", "#4a4c4b", .7, wear=0, dirt=.8), 0)
-        for q in np.arange(z + .075, z + H - .06, .03):  # louvres all round
+        for q in np.arange(z + .1, z + H - .06, .06) if k.lod else ():
+            for i in range(4):
+                with k.at(rz=i * 90):
+                    k.add([(-W / 2 + .04, -W / 2 + .004, q - .011), (W / 2 - .04, -W / 2 + .004, q - .011), (W / 2 - .04, -W / 2 + .02, q + .012), (-W / 2 + .04, -W / 2 + .02, q + .012)], np.array([[0, 1, 2, 3]]), m, solid=False)
+        for q in np.arange(z + .075, z + H - .06, .03) if not k.lod else ():  # louvres all round
             k.tube(np.column_stack([rrect(W - .012, W - .012, .055, 3), np.full(16, q)]), .005, m, 4, closed=True, up=(0, 0, 1), flat=.5, simplify=False, detail=int(q * 100) % 2 == 0 and False)
         for a in (-1, 1):
             for b in (-1, 1):
@@ -230,7 +234,24 @@ def bricks(k, W, D, z0, courses, tint, var=.24, out=0.0, bl=.2, bh=.068, top=Non
     mortar = Mat("concrete", "#8f8474", .97, wear=0, dirt=.7, var=.12)
     w, d = W + out * 2, D + out * 2
     if k.lod:
-        k.box((0, 0, z0 + courses * bh / 2), (w, d, courses * bh), Mat("terracotta", tint, .95, wear=0, dirt=.6, var=.1), 0, (1, 1, 4), tint=weather(lin(tint)))
+        m = Mat("terracotta", tint, .95, wear=0, dirt=.6, var=.1)
+        k.box((0, 0, z0 + courses * bh / 2), (w, d, courses * bh), m, 0, (1, 1, 4) if k.lod == 1 else (1, 1, 2), tint=weather(lin(tint) if k.lod == 2 else lin(tint) * .35 + lin("#8f8474") * .6))
+        if k.lod == 1:          # every brick a face of its own in front of the mortar: from a street away one still sees the courses
+            g, V, C = np.random.default_rng((k.seed, int(z0 * 1000))), [], []
+            for c in range(courses):
+                for i, (a, b) in enumerate(((w, d), (d, w), (w, d), (d, w))):
+                    n = max(1, round(a / bl))
+                    e = np.unique(np.clip((np.arange(-1, n + 2) + .5 * ((c + i) % 2)) / n, 0, 1)) * a - a / 2
+                    x0, x1, z = e[:-1] + .006, e[1:] - .006, z0 + c * bh
+                    q = np.stack([np.stack([u, 0 * u - b / 2 - .002, 0 * u + h], 1) for u, h in ((x0, z + .006), (x1, z + .006), (x1, z + bh - .006), (x0, z + bh - .006))], 1)
+                    r = [(1, 0), (0, 1), (-1, 0), (0, -1)][i]
+                    V.append(np.stack([q[..., 0] * r[0] - q[..., 1] * r[1], q[..., 0] * r[1] + q[..., 1] * r[0], q[..., 2]], -1))
+                    t = lin(tint) * g.uniform(1 - var, 1 + var, (len(q), 1)) * np.column_stack([np.ones(len(q)), g.uniform(.9, 1.12, len(q)), g.uniform(.86, 1.16, len(q))])
+                    t[g.random(len(q)) < .09] = lin("#3a2a26")
+                    t[g.random(len(q)) < .07] = lin("#97705a")
+                    C.append(np.repeat(t, 4, 0))
+            V = np.concatenate(V).reshape(-1, 3)
+            k.add(V, np.arange(len(V)).reshape(-1, 4), m, tint=weather(np.concatenate(C)), solid=False)
         return z0 + courses * bh
     with k.warp(lump(.0035, .07, sd)):  # joints of uneven depth
         k.box((0, 0, z0 + courses * bh / 2), (w - .018, d - .018, courses * bh), mortar, 0, (5, 4, max(1, courses // 2)), inset=0, tint=weather(lin("#8f8474")))
@@ -280,11 +301,19 @@ def clay(c, z1, seed, soot=.8):
     return fn
 
 
-@kind("chimney_brick", 4, R, "roof", scale=(1, 1), budget=8000)
+@kind("chimney_brick", 4, R, "roof", scale=(1, 1), budget=8000, coarse=1000, own=2)
 def chimney_brick(k):
     W, D, n = k.each([(.62, .42, 17), (.95, .5, 21), (.45, .45, 13), (.8, .42, 18)])
     t = k.each(["#74473a", "#663d32", "#80594a", "#6d4a3e"])
     crown = (n + (4 if k.n != 2 else 2) - 1) * .068
+    if k.lod == 2:
+        z = bricks(k, W, D, 0, n, t, top=crown)
+        k.box((0, 0, z + .09), (W + .08, D + .08, .18), Mat("terracotta", t, .95, wear=0, dirt=.6), 0, tint=lin(t) * .55)
+        k.box((0, 0, z + .21), (W + .07, D + .07, .06), Mat("concrete", "#a39b8c", .95, wear=0, dirt=.7), 0)
+        p, h = k.each([2, 3, 1, 2]), k.each([.3, .42, .22, .3])
+        for i in range(p):
+            k.lathe([(.09, 0), (.085, h), (0, h)], Mat("terracotta", "#8f5b45", .92, wear=0, dirt=.6) if k.n != 3 else GALV, 6, c=((i - (p - 1) / 2) * W / p * .92, 0, z + .24), least=5)
+        return
     z = bricks(k, W, D, 0, n, t, top=crown)
     for i in range(2 if k.n != 2 else 1):
         z = bricks(k, W, D, z, 1, t, out=.025 * (i + 1), top=crown)

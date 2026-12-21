@@ -305,7 +305,8 @@ def wall_sign(k):
         Q[:, 1] -= cr * 1.6 * q ** 2 + .003 * np.cos(P[:, 0] / W * math.pi) + .002 * vnoise(P, .1, sd)
         return Q
     with k.at(ry=k.each([.6, -1.5, 0, 2.5, 0, -1, .5, 1.5])), k.warp(bent):
-        slab(k, W, H, .0016, m, 0, 0, -.001, 0, div=(6, 1, 5), inset=0)
+        if not k.lod:       # made simpler each by itself, the metal would come through the print
+            slab(k, W, H, .0016, m, 0, 0, -.001, 0, div=(6, 1, 5), inset=0)
         k.grid(lambda u, v: ((u - .5) * (W - .002), 0 * u - .0032, (v - .5) * (H - .002)), 6, 5, Mat(label=f"wsign_{k.n}", rough=.35, wear=.5, dirt=.45, cut=False), solid=False)
         for x in (-1, 1):
             screw(k, (x * W * .453, -.0032, 0), (0, -1, 0), .006, Mat("rust", "#7a5a44", .8, .4))

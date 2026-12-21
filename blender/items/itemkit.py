@@ -1685,6 +1685,15 @@ def _leaves(cards, room, rng, form, lo, hi):
             q = None
             if not p["mat"].label and len(t) > 4:
                 q = _strip(P, uv, rows)
+            elif p["mat"].label and len(t) >= 40:        # a frond of a photographed plant: as a flat card it would be a sword
+                a, b, d = uv[0::3], uv[1::3], uv[2::3]
+                c, box = uv.mean(0), np.ptp(uv, axis=0)
+                ax = np.eye(2) if np.abs(np.cross(b - a, d - a)).sum() / 2 > .55 * max(1e-12, box[0] * box[1]) else np.linalg.eigh((uv - c).T @ (uv - c) + 1e-12 * np.eye(2))[1]
+                z = (uv - c) @ ax
+                if np.ptp(z[:, 0]) > np.ptp(z[:, 1]):
+                    ax, z = ax[:, ::-1], z[:, ::-1]
+                if np.ptp(z[:, 1]) > 1.6 * np.ptp(z[:, 0]) and (q := _strip(P, z, rows)):
+                    q = q[0], q[1] @ ax.T + c
             n = face_normals(p["V"], p["T"][t]).sum(0)
             if q is None:
                 P, C = _sheet(P, uv)
@@ -1703,14 +1712,18 @@ def _leaves(cards, room, rng, form, lo, hi):
     want = sum(a[5] for a in at)
     # what is large stays more often
     w = np.array([a[5] for a in at]) ** .3 * rng.uniform(.4, 1, len(at))
+    order = np.argsort(-w)
+    bloom = np.array([(cards[at[k][0]]["mat"].label or "").startswith(("bloom_", "floret_", "bract_")) for k in order])
+    if bloom.any() and not bloom.all():        # flowers are smaller than leaves, but they are what one sees: they go in turns
+        order = order[np.argsort(np.where(bloom, 2 * np.cumsum(bloom) - 1, 2 * np.cumsum(~bloom)), kind="stable")]
     keep, n = [], 0
-    for k in np.argsort(-w):
+    for k in order:
         if keep and n + len(at[k][3]) > room:
             break
         keep.append(k)
         n += len(at[k][3])
     have = sum(at[k][5] for k in keep)
-    for k in np.argsort(-w)[len(keep):]:        # a plant that would lose most of its leaves gets half as many again
+    for k in order[len(keep):]:        # a plant that would lose most of its leaves gets half as many again
         if have * (2.4, 3.6)[form - 1] > want * .9 or n > room * 1.5:
             break
         keep.append(k)

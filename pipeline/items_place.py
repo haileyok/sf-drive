@@ -53,6 +53,24 @@ FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), 
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
 ROOMY = {"koi_pond"}
 SHELVED = {"dog", "coyote", "cat", "squirrel", "raccoon", "skunk", "heron", "parrots", "small_birds"}      # seen in the game from two or three metres they are toys (a coat of grained wood, no feathers) and never move: not placed until there are better ones
+# places at a landmark where nothing of ours may stand (x, z): the way under the Fairmont's marquee with its four posts, and its drive
+KEEP = [((450.42, 1568.19), (452.23, 1557.65), (459.13, 1558.83), (457.32, 1569.38)),
+        ((448.9, 1577), (453.8, 1549.6), (460.3, 1550.7), (455.4, 1578)),                 # and the pavement before it
+        ((447.45, 1588.48), (452.83, 1590.22), (460.71, 1575.03), (461.62, 1571.53), (463.44, 1554.39), (460.54, 1544.66), (455.11, 1543.83)),
+        # the steps of Mission Dolores; the paving at the foot of the stair from Geary up to the Peace Plaza
+        ((-941, -1562), (-917, -1562), (-917, -1534), (-941, -1534)), ((-1201, 728), (-1190, 728), (-1190, 738), (-1201, 738))]
+KEEP = [(np.array(q), (*(np.min(q, 0) - 4), *(np.max(q, 0) + 4))) for q in KEEP]
+
+
+def _within(q, p):
+    """is p inside the polygon q?"""
+    a, b = q - p, np.roll(q, -1, 0) - p
+    c = (a[:, 1] > 0) != (b[:, 1] > 0)
+    return bool((c & (a[:, 0] - a[:, 1] * (b[:, 0] - a[:, 0]) / np.where(c, b[:, 1] - a[:, 1], 1) > 0)).sum() % 2)
+
+
+# clipped hedges along the back of a pavement, from here to there: beside the Fairmont's drive in Mason Street
+HEDGES = [((444.32, 1610.27), (447.50, 1591.74)), ((455.82, 1543.25), (458.21, 1529.25))]
 MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
@@ -170,13 +188,16 @@ class Place:
     def landmark(self, kind, p, heading, k, y=None):
         """What the models of the landmarks (landmark_mask.py) say to a thing there: False, or how high it stands if that is on paving or a plinth of theirs, else None.
         False: in a wall or a room of theirs, over an edge of their steps, or it would reach up through a marquee."""
-        if not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
+        near = [q for q, (x0, z0, x1, z1) in KEEP if x0 < p[0] < x1 and z0 < p[1] < z1]
+        if not near and not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
             return None
         c = CAT[kind]
         a, b = ((c["max"][i] - c["min"][i]) * k / 2 for i in (0, 2))
         s, t = np.sin(heading), np.cos(heading)
         x, z = np.array([t, -s]), np.array([s, t])
         o = np.asarray(p, float) + (x * (c["max"][0] + c["min"][0]) + z * (c["max"][2] + c["min"][2])) * k / 2
+        if any(_within(q, o + x * a * i + z * b * j) for q in near for i, j in ((0, 0), (-1, -1), (1, -1), (-1, 1), (1, 1))):
+            return False
         if landmark_mask.inside(*o, min(2.5, .8 * min(a, b))) or any(landmark_mask.inside(*(o + x * a * i + z * b * j)) for i, j in ((-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))):
             return False
         lid = landmark_mask.over(*o)
@@ -681,6 +702,21 @@ def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
         P.put(what, q, None, np.arctan2(*n), key, "litter", (tone + 8 * int(rnd("gl", *key) * (c // 8)) + .5) / c if what == "gutter_leaves" else tone, .002)
 
 
+def hedges(P):
+    """HEDGES: a metre each, all of one plant, turned about so that no two neighbours are alike; set before all else, for the rest keeps away from them"""
+    n = 0
+    for a, b in np.array(HEDGES):
+        L = float(np.hypot(*(b - a)))
+        u, m = (b - a) / L, int(round(L))
+        for i in range(m):
+            p = a + u * (i + .5) * L / m
+            how = np.arctan2(-u[1], u[0]) + np.pi * (rnd("ht", *a, i) < .5), ("row", *a, i), "hedge", 2.5 / CAT["hedge_low"]["looks"]
+            if items_ground.name(p) in items_ground.SOFT and (P.put("hedge_low", p, None, *how, size=1.06) or P.put("hedge_low", p, float(on_ground([p - u * .45, p, p + u * .45]).min()), *how, size=1.06)):    # or over a step in the soil
+                P.block(p, .5)
+                n += 1
+    return n
+
+
 def run(near=None, to=None):
     P = Place()
     tiles = [(i, j) for i in range(int(CORE[0] // 256), int(CORE[2] // 256)) for j in range(int(CORE[1] // 256), int(CORE[3] // 256))]
@@ -745,6 +781,7 @@ def run(near=None, to=None):
     P.walls(boxes)
     P.modelled(gone, rest)
     P.lots = items_lots.Lots(own) if own else None
+    log("hedges", hedges(P))
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     items_banks.tubs(P, CAT, near)
     items_stories.run(P, near, front, trees, [q for q in posts if q[3] == "sign_post"], HOMES, items_sites.Scene, log)
