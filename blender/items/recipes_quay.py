@@ -313,7 +313,7 @@ def dried_goods(k):
                     words(k, t, "PermanentMarker", .030, "#1b1b1d", 0, -.0014, .080, .13, deep=.0004), words(k, p, "PermanentMarker", .040, "#b81e1a", 0, -.0014, .036, .12, deep=.0004)
 
 
-@kind("guardian_lion", 4, {}, "ornament", scale=(1, 1), budget=7800, coarse=760)
+@kind("guardian_lion", 4, {}, "ornament", scale=(1, 1), budget=10800, coarse=800)
 def guardian_lion(k):
     """a lion of stone before a door, one of a pair: even looks look to their right and hold a ball, odd ones to their left with a cub; two sorts of stone"""
     from recipes_fauna import P3, ball, flesh
@@ -334,20 +334,35 @@ def guardian_lion(k):
     look = lambda f, u, s=0.0: (.10 + f * math.cos(t) - s * math.sin(t), .60 + u, s * math.cos(t) + f * math.sin(t))  # noqa: E731
     add(look(0, 0), look(.05, .0), .135, .130), add(look(.10, -.035), look(.165, -.035), .085, .075, (1, 1.0)), add(look(.10, -.105), look(.15, -.115), .060, .050)
     for s in (-1, 1):
-        add(look(.10, .055, s * .055), look(.135, .045, s * .06), .032, .026), add(look(-.01, .07, s * .115), look(-.04, .10, s * .15), .032, .016)
-    for i in range(26):      # curls of the mane
-        a, h = i * 2.39996, -.10 + .22 * (i / 26)
-        add(look(-.05 - .06 * math.cos(a) ** 2 + .035 * math.cos(a), h + .06 * math.sin(a * 1.3), .125 * math.sin(a)), look(-.055 - .06 * math.cos(a) ** 2 + .035 * math.cos(a), h + .06 * math.sin(a * 1.3) + .004, .13 * math.sin(a)), .037, .037)
+        add(look(.10, .075, s * .060), look(.145, .070, s * .072), .034, .026), add(look(-.01, .07, s * .115), look(-.04, .10, s * .15), .032, .016), add(look(.145, -.020, s * .045), look(.20, -.032, s * .050), .040, .034)
+    curls = []               # of the mane, in three rows round the head, and down the back
+    for j, (f, r, m, w) in enumerate(((-.005, .140, 13, .034), (-.055, .150, 14, .038), (-.105, .120, 11, .038))):
+        for i in range(m):
+            a = (i + .5 * (j % 2)) / m * TAU
+            if j or math.sin(a) > -.75:
+                curls.append((look(f, .005 + r * math.sin(a), r * math.cos(a)), w))
+    curls += [((-.075 - .035 * i, .50 - .075 * i, s * .035), .036) for i in range(4) for s in (-1, 1)] + [(look(.135, -.155 - .022 * abs(i), i * .034), .024) for i in (-2, -1, 0, 1, 2)]
     add((-.26, .10), (-.30, .28), .05, .06), add((-.30, .28), (-.26, .42), .058, .02)
 
     def tone(V):
         q = vnoise(V, .06, n, 3)
         return c * (.55 + .8 * q)[:, None] * (1 - .35 * np.clip(1 - (V[:, 2] - z0) / .08, 0, 1))[:, None]
-    flesh(k, J, st, tone, cell=.0225, melt=.014, seed=n)
+    flesh(k, J, st, tone, cell=.0205, melt=.014, seed=n)
+    at = lambda q: P3(q[0], q[1] + z0, q[2])  # noqa: E731
+    for i, (q, w) in enumerate(curls):       # a ball with a small knob: a curl that is wound up
+        o = at(q)
+        d = o - at(look(-.02, .0) if q[0] > -.07 or i < 38 else (.02, q[1], 0))
+        d /= np.linalg.norm(d)
+        ball(k, o, w, st.but(tint=c * (.80 + .12 * (i % 3))), 9), ball(k, o + d * w * .72, w * .52, st.but(tint=c * 1.12), 7)
     for s in (-1, 1):
-        ball(k, P3(*[a + b for a, b in zip(look(.150, .055, s * .060), (0, z0, 0))]), .017, st.but(tint=c * 1.15), 9)
-    ball(k, P3(*[a + b for a, b in zip(look(.235, .0, 0), (0, z0, 0))]), .030, st.but(tint=c * .9), 9, sy=.8, sz=.8)
-    k.box(tuple(P3(*[a + b for a, b in zip(look(.180, -.082, 0), (0, z0, 0))])), (.10, .10, .012), Mat("concrete", c * .25, .95, wear=0, dirt=0), .003)
+        ball(k, at(look(.153, .070, s * .070)), .025, st.but(tint=c * 1.12), 11), ball(k, at(look(.1755, .069, s * .076)), .009, st.but(tint=c * .45), 7)
+        for i in range(4):                   # brows that curl outwards
+            ball(k, at(look(.142 - .012 * i, .108 + .010 * i, s * (.040 + .026 * i))), .017 + .003 * (i == 3), st.but(tint=c * .95), 7)
+        ball(k, at(look(.240, .002, s * .022)), .017, st.but(tint=c * .85), 8)
+        k.lathe([(0, -.030), (.011, 0), (0, .002)], st.but(tint=c * 1.35), 6, c=tuple(at(look(.215, -.062, s * .045)))), k.lathe([(0, .026), (.010, 0), (0, -.002)], st.but(tint=c * 1.35), 6, c=tuple(at(look(.200, -.098, s * .036))))
+    ball(k, at(look(.232, .010, 0)), .028, st.but(tint=c * .92), 9, sz=.75)
+    with k.at(*at(look(.165, -.080, 0)), rz=math.degrees(t)):
+        k.box((0, 0, 0), (.115, .085, .034), Mat("concrete", c * .10, .95, wear=0, dirt=0), .008), k.box((0, -.036, .013), (.080, .012, .010), st.but(tint=c * 1.3), .002), k.box((0, -.030, -.013), (.070, .012, .010), st.but(tint=c * 1.3), .002)
     p = P3(.23, .045 + z0, s0 * .13)
     if n % 2 == 0:
         ball(k, p, .062, st.but(tint=c), 14)

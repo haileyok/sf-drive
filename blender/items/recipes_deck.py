@@ -384,14 +384,14 @@ def cooling_tower(k):
 
 
 # ------------------------------------------------------------------ birds
-def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0, up=.0, fat=1.0, q=1.0):
+def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0, up=.0, fat=1.0, q=1.0, tip=None):
     """a standing bird L long, looking at -x: body, folded wings, tail, eyes, legs; q: how fine, for the small ones less"""
     cb, cw, ct, ch = lin(body), lin(wing), lin(tail), lin(head)
     n, m = round(15 * q), round(14 * q)
     fine = q
     t = np.linspace(0, 1, n)
     # the spine from the breast to the root of the tail, then neck and head as a second loft
-    leg_h = .20 * L
+    leg_h = .125 * L
     sp = np.column_stack([-.20 * L + .52 * L * t, 0 * t, leg_h + L * (.17 + .05 * np.sin(t * math.pi) - (.02 + pose * .1) * t)])
     w = L * fat * np.interp(t, [0, .12, .35, .65, 1], [.02, .105, .145, .11, .035])
     h = L * fat * np.interp(t, [0, .12, .35, .65, 1], [.02, .115, .150, .10, .025])
@@ -399,13 +399,21 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
     rings = [np.column_stack([np.full(m, p[0]), p[1] + q * np.cos(a), p[2] + r * np.sin(a)]) for p, q, r in zip(sp, w, h)]
     fe = Mat("fleece", "#ffffff", .75, wear=0, dirt=.05, var=.04, dust=0)
     z0 = leg_h + .17 * L
-    k.loft(rings, fe, sharp=100, tint=lambda V: np.where((V[:, 2:3] > z0 + .0 * L), cb, cb * .9) * (1 + .1 * np.sin(V[:, :1] / L * 60)))
+    k.loft(rings, fe, sharp=100, tint=lambda V: np.where((V[:, 2:3] > z0 + .07 * L) & (V[:, :1] > -.10 * L), cw * .92, np.where(V[:, 2:3] > z0, cb, cb * .9)) * (1 + .1 * np.sin(V[:, :1] / L * 60)))
     # neck and head
     q0 = np.array([-.05 * L, 0, leg_h + .20 * L])
     H = np.array([-.235 * L - .03 * L * math.cos(turn), .02 * L * math.sin(turn), leg_h + (.42 + up) * L])
     N = spline([q0, (q0 + H) / 2 + [.02 * L, 0, 0], H], round(5 * fine))
     r = np.interp(np.linspace(0, 1, len(N)), [0, .3, .6, .8, 1], [.075, .118, .088, .069, .060]) * L
-    k.tube(N, r, fe, round(12 * fine), sharp=100, tint=lambda V: ch * (1 - np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1)) + cb * np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1))
+
+    def neck(V):
+        z = (V[:, 2:3] - leg_h) / L
+        c = ch + (cb - ch) * np.clip((.30 - z) / .08, 0, 1)
+        if bars and np.ptp(body_ := lin(body)) < .1 and body_.mean() < .5:              # the gloss of a grey pigeon's neck: green above, purple below
+            c = c + (lin("#3f6f58") - c) * np.clip(1 - np.abs(z - .33) / .05, 0, 1) * .75
+            c = c + (lin("#6d4a6c") - c) * np.clip(1 - np.abs(z - .25) / .05, 0, 1) * .75
+        return c
+    k.tube(N, r, fe, round(12 * fine), sharp=100, tint=neck)
     d = np.array([-math.cos(turn), math.sin(turn), -.12])
     e = np.array([math.sin(turn), math.cos(turn), 0])
     M = np.eye(4)
@@ -416,13 +424,15 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
     with k.frame(M):
         k.lathe([(0, -hr * 1.05), (hr * .72, -hr * .72), (hr, 0), (hr * .82, hr * .62), (hr * .35, hr * 1.12), (0, hr * 1.2)], fe, round(14 * fine), sharp=120, tint=ch)
         k.lathe([(hr * .30, hr * 1.0), (hr * .26, hr * 1.5), (hr * .12, hr * (2.0 if bars else 2.6)), (0, hr * (2.1 if bars else 2.75))], Mat("plastic", beak, .4, wear=0, dirt=.1), 8, sharp=100)
+        if bars:                                                                                  # the white knob over the beak
+            k.lathe([(0, -hr * .10), (hr * .16, 0), (0, hr * .16)], Mat("ceramic", "#d8d2c8", .6, wear=0, dirt=0), 8, c=(0, hr * .24, hr * 1.12), detail=True)
         for s in (-1, 1):
             k.lathe([(0, -.004), (hr * .17, 0), (0, .004)], Mat("ceramic", "#e07a2a" if bars else "#e8d9a0", .15, wear=0, dirt=0), 8, c=(s * hr * .87, hr * .22, hr * .22), detail=True)
             k.lathe([(0, -hr * .13), (hr * .10, 0), (0, hr * .13)], Mat("ceramic", "#0c0c0c", .1, wear=0, dirt=0), 7, c=(s * hr * .93, hr * .22, hr * .22), detail=True)
     # wings: they lie on the flanks and meet over the rump
     TX = sp[:, 0]
     for s in (-1, 1):
-        dense = (lambda q: np.interp(q, [0, .22, .78, 1], [0, .36, .78, 1])) if bars else (lambda q: q)  # more columns where the bars are
+        dense = (lambda q: np.interp(q, [0, .14, .30, .80, 1], [0, .08, .36, .78, 1])) if bars else (lambda q: np.interp(q, [0, .2, 1], [0, .1, 1]))  # more columns where the bars are
 
         def wg(u, v, s=s):
             u = dense(u)
@@ -431,7 +441,7 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
             ww, hh = np.maximum(np.interp(x, TX, w), .030 * L * (1.6 - u)), np.maximum(np.interp(x, TX, h), .030 * L * (1.6 - u))
             lo, hi = np.interp(u, [0, .12, .45, .8, 1], [30, -12, -26, 8, 50]), np.interp(u, [0, .1, .3, 1], [58, 84, 91, 90])
             a = np.radians(lo + (hi - lo) * v)
-            e = 1.05 + .10 * np.sin(np.clip(u, 0, 1) * math.pi) ** .5
+            e = 1.02 + .10 * np.sin(np.clip(u, 0, 1) * math.pi) ** .5 * (1 - v ** 4)              # it lies on the back where the two meet
             return np.column_stack([x, s * (ww * e * np.cos(a) + .002 * L), cz + hh * e * np.sin(a) + .006 * L * u])
 
         def col(u, v):
@@ -441,14 +451,14 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
                 b = np.maximum(1 - np.abs(u - .47 - .1 * v) / .050, 1 - np.abs(u - .63 - .1 * v) / .056) * (v < .86)
                 b = np.clip(b * 2.2, 0, 1)[:, None]
                 c_ = lin(bars) * b + c_ * (1 - b)
-            tip = np.clip((u - .78) * 8, 0, 1)[:, None]
-            return c_ * (1 - tip) + ct * .6 * tip
-        k.grid(wg, round(18 * fine), round((8 if not bars else 7) * fine), fe, thick=.004 * L / .3, tint=col)
+            end = np.clip((u - (.78 if tip is None else .66)) * (8 if tip is None else 14), 0, 1)[:, None]
+            return c_ * (1 - end) + (ct * .6 if tip is None else lin(tip)) * end
+        k.grid(wg, round(20 * fine), round((8 if not bars else 7) * fine), fe, thick=.004 * L / .3, tint=col)
     k.grid(lambda u, v: np.column_stack([.26 * L + v * .24 * L, (u - .5) * (.09 + .06 * v) * L, z0 + .02 * L - (.05 + pose * .12) * L * v - .02 * L * np.abs(u - .5) * 2]), 4, 4, fe, thick=.004, tint=lambda u, v: np.tile(ct, (len(u), 1)) * np.where(v > .78, .35 if bars else 1.0, 1)[:, None])
     lg = Mat("plastic", leg, .6, wear=0, dirt=.2)
     for s in (-1, 1):
         f = np.array([-.02 * L, s * .055 * L, 0])
-        k.tube([f + [.03 * L, 0, leg_h + .06 * L], f + [.02 * L, 0, leg_h * .5], f + [0, 0, .008 * L]], .0085 * L, lg, 5)
+        k.tube([f + [.0 * L, 0, leg_h + .08 * L], f + [.035 * L, 0, leg_h * .85], f + [0, 0, .008 * L]], .0095 * L, lg, 6)
         for q in (-.5, 0, .5, math.pi):
             k.tube([f + [0, 0, .008 * L], f + np.array([-math.cos(q), math.sin(q), 0]) * L * (.085 if q != math.pi else .035) + [0, 0, .005 * L]], .007 * L, lg, 4, detail=abs(q) == .5)
 
@@ -473,4 +483,4 @@ def gulls(k):
         young = k.n == 3 or (k.n == 1 and i)
         c = ("#a8937a", "#8f7a62", "#5a4a3c", "#b3a28c") if young else ("#f1efe8", "#6d747c", "#f1efe8", "#f4f2ec")
         with k.at(x, y, 0, rz=rz):
-            bird(k, .58, *c, "#e8b42c" if not young else "#2a2624", "#d99a8a", None, k.u(-.2, .2), k.u(-.8, .8), k.u(-.12, -.05), .95)
+            bird(k, .58, *c, "#e8b42c" if not young else "#2a2624", "#d99a8a", None, k.u(-.2, .2), k.u(-.8, .8), k.u(-.12, -.05), .95, tip=None if young else "#1b1c1f")
