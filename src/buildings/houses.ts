@@ -284,6 +284,8 @@ const CALM = 12, RACE = 70;
 const BEHIND = 180;
 /** Before the first picture nobody asks for tiles farther than this until it is known what they are hidden by. */
 const FIRST = 450;
+/** half of what a wide screen shows from left to right, in radians, with some room */
+const AHEAD = 0.8;
 /** How far beyond its reach each group is kept, as a share of it. */
 const KEEP = [1.3, 1.25, 1.25, 1];
 /** How far, in metres, the sun's maps and the mirror may move before they get new lists; and how long a mere change of what is hidden waits for new lists, in frames. */
@@ -344,6 +346,7 @@ export class Houses {
   private readonly rest: number[] = [];
   /** until the first picture is there (`release`) tiles that nobody can see from where it is taken aren't asked for */
   private early = !view.off && !/[?&](early|thick)\b/.test(location.search);
+  private facing = -Infinity;
   private roofs = false;
   /** something has come or gone: whoever isn't as he should be looks again */
   private stir = true;
@@ -422,13 +425,24 @@ export class Houses {
   }
   /** The houses along the street are there, and before the first picture whatever else can be seen from it, in its plainest form at least: no town without its towers. */
   get around(): boolean {
-    return this.tiles.every((t, k) => t.fails > 2 || (this.far[k] > 110 ? !this.early || t.now !== NOTHING || (this.known && this.hid[k] === 1) : t.now === 1));
+    return this.tiles.every((t, k) => t.fails > 2 || (this.far[k] > 110 ? !this.early || t.now !== NOTHING || (this.known && (this.hid[k] === 1 || !this.first(k))) : t.now === 1));
+  }
+  /** Does the first picture show this tile, or its shadow? Those near by come whatever way one looks. */
+  private first(k: number): boolean {
+    const d = this.far[k];
+    if (d <= BEHIND) return true;
+    if (!this.known || this.hid[k] === 1) return d <= FIRST && !(this.known && this.dark[k]);
+    if (d <= FIRST || !(this.facing > -Infinity)) return true;
+    const o = k * 6, B = this.box, x = (B[o] + B[o + 3]) / 2 - this.at.x, z = (B[o + 2] + B[o + 5]) / 2 - this.at.z, off = Math.abs(((Math.atan2(x, z) - this.facing) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+    return off < AHEAD + Math.asin(Math.min(1, (0.71 * TILE) / Math.hypot(x, z)));
   }
   get settled(): boolean {
     return this.calm;
   }
 
-  update(x: number, y: number, z: number): void {
+  /** `yaw`: where the first picture looks, in radians from north to the east. */
+  update(x: number, y: number, z: number, yaw = -Infinity): void {
+    if (this.early && Math.abs(yaw - this.facing) > 0.1) { this.facing = yaw; this.again(); }
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000), F = this.fits, step = Math.hypot(x - this.at.x, y - this.at.y, z - this.at.z);
     this.last = now;
     this.frame++;
@@ -502,7 +516,7 @@ export class Houses {
   private look(k: number, jump: boolean, still: boolean, change: [Tile, number][]): void {
     const t = this.tiles[k], d = this.far[k], n = t.now, hid = this.hid[k] === 1, one = this.reach.one * this.fits[1], two = this.reach.two * this.fits[2], own = this.reach.own * 1.4;
     let ok = true, twice = false;
-    if (d <= this.limit && !(this.early && t.state[3] === "none" && d > BEHIND && (this.known ? hid && this.dark[k] : d > FIRST))) {
+    if (d <= this.limit && !(this.early && t.state[3] === "none" && !this.first(k))) {
       const want = (t.want = d < (n === 1 ? one * 1.12 : hid ? Math.min(BEHIND, one) : one) ? 1 : d < two * (n < 3 ? 1.1 : 1) && !(hid && n > 2) ? 2 : 3);
       if (t.fails < 3) {
         // the coarse one always stays

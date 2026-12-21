@@ -234,7 +234,12 @@ on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card
 Script: nothing is looked at again before the eye has gone far enough to change the answer (`way`, `due`), houses are numbers in typed arrays, eight neighbours are one block with one box and
 one piece of the index list, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
 runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
-(`data/buildings/{i}_{j}.json`) is all that is fetched, 7 MB for the whole city, the nearest first; the workers build the rest.
+(`data/buildings/{i}_{j}.json`) is all that is fetched, 9 MB for the whole city, the nearest first; the workers build the rest.
+Before the first picture only the tiles come that it shows: near ones, and farther away those ahead that the horizon doesn't hide, whose height `solid.webp` tells beforehand (`Horizon.roofs`,
+`Houses.first`); the street waits for them (`around`), so the skyline stands in the first picture. `Houses.release()` lets the others come. `?early` asks for all at once, as before.
+The pictures: `first.bin` holds every one of the walls and rooms with 256 pixels a side (0.9 MB); the large ones take their places one by one while one plays, walls first (`SHARP` in `material.ts`,
+`core/finer.ts`), rooms out of `rooms.bin`. Run `blender/facades/bundle.py <folder>` whenever one of `a_`, `n_` or `w_` has changed; `?sharp` starts with the large ones. `dev/near.ts` tells how many
+pixels a start at another place would need.
 - joinery, to 27 m: `relief.ts` draws sashes, casings, sills, turned posts, panelled doors, cornices swept from real profiles, shop fronts. 20,000 triangles a house.
   `masonry.ts`: street floors of apartment houses, with a stone foot, cut blocks, quoins, window guards and a canopy; on their long side garages and a service door.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
