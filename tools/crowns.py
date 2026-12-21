@@ -1,4 +1,4 @@
-"""fit.py <folder> <time> <form>... : the crowns of the ring, each form against the first: linear colour, saturation, contrast; per kind and by how the sun stands"""
+"""crowns.py <folder> <time> <form> <form>... [-k]: the crowns of tools/crowns.mjs, each form against the first: brightness, saturation, contrast (large and fine), linear colour, percentiles; by how the sun stands, -k per kind"""
 import sys,json,os,math; import numpy as np; from PIL import Image; from scipy.ndimage import gaussian_filter as G; from collections import defaultdict
 D,t,*F=sys.argv[1:]; KIND="-k" in F; F=[f for f in F if f!="-k"]; Y=np.array([.2126,.7152,.0722]); yaws=[int(y) for y in os.environ.get("YAWS","0,90,180,270").split(",")]
 SUN={"low":math.radians(238),"noon":math.radians(185)}.get(t,0)   # where the sun stands (azimuth as seen from the middle), about
