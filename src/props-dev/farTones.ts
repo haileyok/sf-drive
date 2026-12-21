@@ -1,5 +1,5 @@
 /** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue. Written by tools/crowns.py -w, measure again after new trees. */
-export const TONES: Record<string, { hue: number[]; mean: number; closed?: number; looks: number[] }> = {
+export const TONES: Record<string, { hue: number[]; mean: number; loose?: number; looks: number[] }> = {
   "palm_canary": {"hue": [0.92, 1.02, 0.95], "mean": 2.28, "looks": [1.63, 2.13, 2.28, 2.6, 2.6, 1.75, 2.14, 1.94, 2.6, 2.14]},
   "palm_fan": {"hue": [0.91, 1.03, 0.86], "mean": 1.43, "looks": [1.19, 1.45, 0.94, 2.08, 1.43, 1.75, 1.6, 1.43, 0.89, 1.67, 1.8]},
   "palm_queen": {"hue": [0.99, 1.01, 0.87], "mean": 2.6, "looks": [2.6, 2.6, 2.6, 2.33]},
