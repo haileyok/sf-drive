@@ -19,6 +19,7 @@ TEX = Path(__file__).resolve().parents[2] / "public/assets/landmarks/tex"
 WORK = SCRATCH / "work/landmarks"
 WORK.mkdir(parents=True, exist_ok=True)
 sys.path.insert(0, str(Path(__file__).parent))
+import churri
 import stucco
 
 R = np.random.default_rng(11)
@@ -627,15 +628,19 @@ def lay(C, sheet, N):
 
 
 LOW = dict(door_crest=110, door_side=70, rail=90, crest=60, bull=24, tympanum=260, giant=130,
-           cs_band=170, cs_orn=170, cs_drop=60, cs_col=70, cs_cart=90, cs_oval=100, cs_aed=130, cs_vol=40, cs_frieze=60, cs_leaf=16)  # second net for the middle form
+           cs_band=170, cs_orn=170, cs_drop=60, cs_col=70, cs_cart=90, cs_oval=100, cs_aed=130, cs_vol=40, cs_frieze=60, cs_leaf=16,
+           md_strip=95, md_corner=60, md_cart=130, md_vol=46, md_med=64, md_frieze=56, md_crest=90, md_drop=40, md_shell=44, md_low=56, md_panel=40, md_apron=60, md_side=160, md_dia=36, md_crown=90, md_saint=120)  # second net for the middle form
 
 
 def main():
-    only = "--door" in sys.argv     # that sheet alone; the others stay as they are
-    C = {**({} if only else {**cells(), **stucco.cells(Pad, face)}), **doors()}
+    only = next((q for q in ("door", "mission") if f"--{q}" in sys.argv), None)     # that sheet alone; the others stay as they are
+    C = doors() if only == "door" else churri.cells(Pad, face) if only else {**cells(), **stucco.cells(Pad, face), **doors(), **churri.cells(Pad, face)}
+    LOW.update(churri.LOW)
     f = WORK / "reliefs.npz"
     data = dict(np.load(f)) if f.exists() else {}       # grace_sheets.py puts its own there, too
-    for sheet, N in (("relief", 2048), ("gilt", 2048), ("castro", 2048), ("door", 2048))[3 if only else 0:]:
+    for sheet, N in (("relief", 2048), ("gilt", 2048), ("castro", 2048), ("door", 2048), ("mission", 2048)):
+        if only and sheet != only:
+            continue
         at = lay(C, sheet, N)
         nrm = np.zeros((N, N, 3), np.float32)
         nrm[..., 2] = 1
@@ -679,6 +684,10 @@ def main():
             c = .75 * (1 + .05 * grain + .05 * blot) * (.35 + .65 * ao ** 1.3)
             c = np.stack([c, c * (.985 + .015 * ao), c * (.95 + .05 * ao)], -1)
             m = np.stack([ao, .80 + .02 * grain, 0 * ao], -1)
+        elif sheet == "mission":  # painted cement: warm dirt in the hollows, little on what the rain reaches
+            c = .75 * (1 + .025 * grain + .05 * blot) * (.30 + .70 * ao ** 1.4)
+            c = np.stack([c, c * (.975 + .025 * ao), c * (.90 + .10 * ao)], -1)
+            m = np.stack([ao, .74 + .02 * grain, 0 * ao], -1)
         elif sheet == "door":  # leaf of a pale old gold, dull, brown in the hollows
             c = (.90 - .05 * np.clip(blot, -2, 2) * .5)[..., None] * (np.array([.20, .13, .06]) + np.array([.80, .87, .94]) * ao[..., None] ** 1.6)
             m = np.stack([ao, .36 + .30 * (1 - ao) + .04 * np.clip(blot, -1, 1), np.clip(1.15 * ao, .2, .95)], -1)
@@ -689,12 +698,16 @@ def main():
             m = np.stack([ao, .30 + .28 * (1 - ao) + .05 * np.abs(grain) + .25 * wear, 1 - .6 * wear], -1)
         for k, a, ql in (("c", enc(c), 86), ("m", m, 84), ("n", nrm * .5 + .5, 90)):
             f = TEX / f"{sheet}_{k}.webp"
-            Image.fromarray(to(a)).save(f, quality=ql, method=6)
+            im = Image.fromarray(to(a))
+            if sheet == "mission" and k == "m":
+                im = im.resize((N // 2, N // 2), Image.BOX)
+            im.save(f, quality=ql, method=6)
             print(f.name, f.stat().st_size // 1024, "kB")
-    np.savez(WORK / "reliefs.npz", **data)
+    np.savez(WORK / "reliefs.tmp.npz", **data)      # other scripts may be reading it
+    os.replace(WORK / "reliefs.tmp.npz", WORK / "reliefs.npz")
     if "--look" in sys.argv:
         ims = []
-        for sheet in ("door",) if only else ("relief", "gilt", "castro", "door"):
+        for sheet in (only,) if only else ("relief", "gilt", "castro", "door", "mission"):
             n = np.asarray(Image.open(TEX / f"{sheet}_n.webp"), float) / 127.5 - 1
             c = np.asarray(Image.open(TEX / f"{sheet}_c.webp"), float) / 255
             l = np.array([-.5, .62, .6])

@@ -93,19 +93,37 @@ def room_mat(name, size, layers, power, **more):
         return n.outputs[0]
     u = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(nt.nodes.new("ShaderNodeUVMap").outputs[0], u.inputs[0])
-    on = add("MODULO", add("FLOOR", add("DIVIDE", u.outputs[0], 4), 0), 2)
-    on = add("GREATER_THAN", on, .5)
-    c = nt.nodes.new("ShaderNodeMix")
-    c.data_type = "RGBA"
-    nt.links.new(on, c.inputs[0])
-    c.inputs[6].default_value = (0, 0, 0, 1)
-    c.inputs[7].default_value = (*(power * ROOM_MEAN / .3 * v for v in (1.0, .84, .66)), 1)      # the hull burns at .3 (src/world/landmarks.ts)
-    nt.links.new(c.outputs[2], bsdf(m).inputs["Emission Color"])
+    code = add("FLOOR", u.outputs[0], 0)
+    on = add("MODULO", add("FLOOR", add("DIVIDE", code, 4), 0), 2)
+    which = nt.nodes.new("ShaderNodeValToRGB")                                        # the picture's mean
+    which.color_ramp.interpolation = "CONSTANT"
+    means = [HALL_MEAN[k // 2] if "halls" in more else ROOM_MEAN for k in layers]
+    ramp = which.color_ramp.elements
+    while len(ramp) < 4:
+        ramp.new(1)
+    for i, e in enumerate(ramp):
+        e.position, e.color = i / 4, (*means[min(i, len(means) - 1)], 1)
+    nt.links.new(add("ADD", add("DIVIDE", add("MODULO", code, 4), 4), .1), which.inputs[0])
+    tint = nt.nodes.new("ShaderNodeMix")                                              # from lamplight to daylight tubes, as in landmarkWear.ts
+    tint.data_type = "RGBA"
+    nt.links.new(add("DIVIDE", add("FLOOR", add("DIVIDE", code, 16), 0), 3), tint.inputs[0])
+    tint.inputs[6].default_value, tint.inputs[7].default_value = (1, .78, .53, 1), (.94, .97, 1, 1)
+    c = nt.nodes.new("ShaderNodeVectorMath")
+    c.operation = "MULTIPLY"
+    nt.links.new(which.outputs[0], c.inputs[0])
+    nt.links.new(tint.outputs[2], c.inputs[1])
+    k = nt.nodes.new("ShaderNodeVectorMath")
+    k.operation = "SCALE"
+    nt.links.new(c.outputs[0], k.inputs[0])
+    nt.links.new(add("MULTIPLY", on, power / .3), k.inputs["Scale"])                   # the hull burns at .3 (src/world/landmarks.ts)
+    nt.links.new(k.outputs[0], bsdf(m).inputs["Emission Color"])
     bsdf(m).inputs["Emission Strength"].default_value = 1
     return m
 
 
-ROOM_MEAN = .085            # of the pictures with the ceiling light on, linear
+# linear means of the pictures by lamplight: of the houses' rooms, and of halls.py in the order of its NAMES
+ROOM_MEAN = (.088, .079, .070)
+HALL_MEAN = [(.111, .090, .065), (.105, .085, .068), (.089, .087, .082), (.108, .093, .076), (.106, .080, .054), (.091, .078, .066), (.112, .081, .050), (.094, .078, .058)]
 
 
 class Lib:
@@ -514,7 +532,7 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
     items = [(text, 0, 0)] if not vertical else [(c, 0, -i * height * step) for i, c in enumerate(text)]
     for txt, du, dz in items:
         g, wd = text_shapes(txt, height, stroke=stroke)
-        if serif and height < .5:  # nobody is near enough to see the corners of so small a curve
+        if height < (.5 if serif else .34):  # nobody is near enough to see the corners of so small a curve
             g = g.simplify(height * .026)
         k = width / wd if width and not vertical else 1.0
         off = -wd / 2 if vertical else 0
@@ -623,11 +641,39 @@ def vertex_ao(ob, dist=5.0, strength=.55, samples=96):
 
 # ------------------------------------------------------------------ LOD1 from LOD0
 
+def flat_uv(ob):
+    """faces of a hull whose picture coordinates are missing, or squeezed or stretched to nothing, get those of their own plane in metres: without them they show the colour of a neighbour"""
+    me = ob.data
+    uvl = me.uv_layers.active.data
+    slots = [bool(m.get("slot")) for m in me.materials]
+    n = 0
+    for p in me.polygons:
+        if slots[p.material_index] or p.area < .5:
+            continue
+        li = list(p.loop_indices)
+        q = [uvl[i].uv for i in li]
+        a = abs(sum(q[i].x * q[(i + 1) % len(q)].y - q[(i + 1) % len(q)].x * q[i].y for i in range(len(q)))) / 2
+        if .3 < a / p.area < 3:
+            continue
+        nv = p.normal
+        t = Vector((0, 0, 1)).cross(nv)
+        t = t.normalized() if t.length > .05 else Vector((1, 0, 0))
+        s = nv.cross(t)
+        off = Vector((round(nv.x * 7) * 1000, round(nv.y * 7) * 1000 + round(nv.dot(p.center) * 2) * 400))     # faces of one plane stay together, others go elsewhere
+        for i in li:
+            v = me.vertices[me.loops[i].vertex_index].co
+            uvl[i].uv = Vector((v.dot(t), v.dot(s))) + off
+        n += 1
+    if n:
+        log(f"{ob.name}: {n} faces without a picture of their own mended")
+
+
 def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_uv=False, light=False):
     """bake colour, roughness, metal, normal and emission of l0 on the atlas of l1; material <name>_far_windows"""
     import PIL.Image as PI
     s = bpy.context.scene
     if not keep_uv:
+        flat_uv(l1)
         pack_atlas([l1], margin=.003)
         log(f"{name}: far atlas use {uv_use([l1]):.2f}")
     s.render.bake.use_selected_to_active = True
@@ -704,7 +750,7 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
     c = channel("Base Color")
     r, mt = channel("Roughness")[..., 0], channel("Metallic")[..., 0]
     e = channel(None)
-    peak = min(12.0, max(1.0, float(np.percentile(e.max(-1)[e.max(-1) > 0], 99.9)))) if e.max() > 0 else 1.0
+    peak = min(6.0, max(1.0, float(np.percentile(e.max(-1)[e.max(-1) > 0], 99.9)))) if e.max() > 0 else 1.0
     e = e / peak
     nr = run("NORMAL")
     for m, t in tn:
@@ -718,11 +764,12 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
         f = TEX / f"{name}_far_{k}.webp"
         im = PI.fromarray(to8(a))
         if light:  # loads before the first picture: about 90 kB with the hull
-            n, q = dict(c=(size, 66), n=(size // 2, 62), m=(size // 4, 60), e=(size // 2, 66))[k]
+            n = min(size, 1024)     # lit windows are told apart from 800 m, and webp keeps their colour only at half the size: they get the full 1024
+            n, q = dict(c=(n, 82), n=(n // 2, 78), m=(n // 4, 75), e=(n, 92))[k]
             im = im.resize((n, n), PI.BOX)
         elif k in "mn":
             im = im.resize((size // 2, size // 2), PI.BOX)
-        im.save(f, quality=q, method=6)
+        im.save(f, quality=q, method=6, use_sharp_yuv=True)
         kb += f.stat().st_size / 1024
     old = bpy.data.materials.get(f"{name}_far_windows")
     if old:

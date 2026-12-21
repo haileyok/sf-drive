@@ -258,4 +258,4 @@ def crown_far(B):
 V = [(25, 4, 620, (0, 0, 165), 32), (20, 2, 60, (0, -10, 14), 75), (35, 14, 130, (0, 0, 300), 42), (10, -20, 45, (0, -20, 60), 60), (25, 4, 620, (0, 0, 165), 32), (30, 6, 130, (0, 0, 295), 45)]
 if __name__ == "__main__":
     reset()
-    publish(S, build, far, V, night=(4, 5), footprint=ring(0)[::2], extrude=1.4, reach=5.0)
+    publish(S, build, far, V, night=(4, 5), footprint=ring(0)[::2], extrude=1.4, reach=5.0, to=800, far_size=2048)
