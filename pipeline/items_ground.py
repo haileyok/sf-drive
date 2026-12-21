@@ -2,7 +2,8 @@
 
   python items_ground.py [folder with placements]      counts per kind and surface, and what stands where it doesn't belong
 
-lawn and paved are the two sides of `lot` (src/world/lawn.ts: a lot has a lawn where the picture from the air is green), bed = soil or lawn of a front yard (ground_yards.py)."""
+lawn and paved are the two sides of `lot` (src/world/lawn.ts: a lot has a lawn where the picture from the air is green), bed = soil or lawn of a front yard
+(ground_yards.py; those before shops are paved, though: ground_yards_paved.pkl), asphalt = a car park or what ground_lots.py made one of, front yards too."""
 import json
 import os
 import pickle
@@ -29,13 +30,24 @@ def base():
 
     s = [f for f in pickle.loads((WORK / "surfaces.pkl").read_bytes())["faces"]]
     y = pickle.loads((WORK / "ground_yards.pkl").read_bytes())["faces"]
+    q = WORK / "ground_yards_paved.pkl"
+    bare = pickle.loads(q.read_bytes()) if q.exists() else ()
     a = np.asarray(Image.open(OUT / "aerial.jpg").convert("RGB"), np.float32)[::-1]
     n = a.shape[0] // 4
     a = (a.reshape(n, 4, n, 4, 3).mean((1, 3)) / 255) ** 2.2
     g = (2 * a[..., 1] - a[..., 0] - a[..., 2]) / np.maximum(a[..., 1], .02) * 2.2
     t = shapely.STRtree([f[2] for f in s])
     shapely.prepare(t.geometries[shapely.get_num_coordinates(t.geometries) > 30])
-    return t, np.array([KIND[f[3]] for f in s]), shapely.STRtree([q["poly"] for q in y]), np.array([11 if q["name"] == "lot" and q["kind"] in ("bed", "flush") else 0 for q in y]), g
+    return t, np.array([KIND[f[3]] for f in s]), shapely.STRtree([q["poly"] for q in y]), np.array([11 if q["name"] == "lot" and q["kind"] in ("bed", "flush") and q["yard"] not in bare else 0 for q in y]), g
+
+
+@lru_cache(1)
+def tarred():
+    """The pieces of the lots that ground_mesh.py draws as asphalt."""
+    f = WORK / "ground_lots.pkl"
+    t = shapely.STRtree([p for p, what, *_ in (pickle.loads(f.read_bytes()) if f.exists() else ()) if what == "parking"])
+    shapely.prepare(t.geometries)
+    return t
 
 
 def code(p):
@@ -52,6 +64,8 @@ def code(p):
     a, b = yt.query(pt, predicate="intersects")
     a, b = a[lot[a]], b[lot[a]]
     c[a] = yk[b]
+    a, _ = tarred().query(pt, predicate="intersects")
+    c[a[lot[a]]] = 9
     return c
 
 
@@ -66,6 +80,9 @@ def name(p):
             c = kind[i]
             break
     if c == 0:
+        for i in tarred().query(pt):
+            if shapely.intersects_xy(tarred().geometries[i], x, z):
+                return "asphalt"
         for i in yt.query(pt):
             if shapely.intersects_xy(yt.geometries[i], x, z):
                 return NAMES[yk[i]]

@@ -55,7 +55,7 @@ class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
-        self.lone, self.rooms_ = {}, None
+        self.lone, self.rooms_, self.gone = {}, None, None
         self.edges = items_walls.Walls(CAT)
         self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
@@ -82,6 +82,18 @@ class Place:
             i, j = self.rooms_[0].query(shapely.points(X), predicate="intersects")
             res[i[self.rooms_[1][j] < np.broadcast_to(np.asarray(y, float), len(X))[i] + 1.6]] = True
         return res
+
+    def modelled(self, gone, rest):
+        """gone: the plain blocks of houses that have a model of their own (landmarks.json), which aren't drawn; rest: all other houses"""
+        self.gone = [shapely.STRtree(l) for l in (gone, rest)] + [[g.bounds for g in gone]] if gone else None
+
+    def in_air(self, p, y):
+        """On a wall, a ledge or the roof of a block that isn't drawn: the model there has other walls."""
+        if self.gone is None or y is None or not any(a - 1.6 < p[0] < c + 1.6 and b - 1.6 < p[1] < d + 1.6 for a, b, c, d in self.gone[2]):
+            return False
+        p = shapely.Point(*p)
+        d, e = (min((g.distance(p) for g in t.geometries[t.query(p.buffer(1.6))]), default=9) for t in self.gone[:2])
+        return d < 1.6 and d < e and y > on_ground([(p.x, p.y)])[0] + 1.2
 
     def free(self, p, r, flat=False):
         """flat: it lies in the paving, so it may be in front of a door"""
@@ -177,7 +189,7 @@ class Place:
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
         own = self.landmark(kind, p, heading, k, y)
-        if own is False:
+        if own is False or place != "lamp_post" and self.in_air(p, y):
             self.n["in a landmark"] = self.n.get("in a landmark", 0) + 1
             return False
         if y is None:
@@ -626,7 +638,7 @@ def run(near=None, to=None):
         for t in np.arange(min(w / 2 - .1, end - .1), end, .7):                       # a wide door without steps counts, too
             q = p + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
-    shops, front, polys, boxes, back, rooms = {}, [], [], [], [], {}
+    shops, front, polys, boxes, back, rooms, gone, rest = {}, [], [], [], [], {}, [], []
     f = Path(os.environ.get("SHOPS") or WORK / "shops.json")
     for l in json.loads(f.read_text()).values() if f.exists() else ():
         for r in l:
@@ -639,10 +651,13 @@ def run(near=None, to=None):
             o = np.array([i * 256., j * 256.])
             for q, (a, c, u, n, L, ya, yb, d) in enumerate(fronts(b, o)):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
+            had = len(polys)
             boxes += [(q, p.get("y0", -99), b["use"]) for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
             polys += [q for p in b["parts"] for q in shapely.get_parts(shapely.Polygon(np.array(p["ring"]).reshape(-1, 2) + o).buffer(0)) if q.geom_type == "Polygon" and not q.is_empty]
+            (gone if b.get("landmark") else rest).extend(polys[had:])
             back += rears(b, o)
     P.walls(boxes)
+    P.modelled(gone, rest)
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
@@ -774,7 +789,7 @@ def run(near=None, to=None):
                 r = r if k == r[0] else [k, int(CAT[k]["looks"] * rnd("sl", *key)), *r[2:]]
             if r[0] not in CAT:
                 continue
-            if P.landmark(r[0], (r[2] + o[0], r[4] + o[1]), r[5], r[6] if len(r) > 6 else 1, r[3]) is False:      # the house there is a model now
+            if P.landmark(r[0], (r[2] + o[0], r[4] + o[1]), r[5], r[6] if len(r) > 6 else 1, r[3]) is False or P.in_air((r[2] + o[0], r[4] + o[1]), r[3]):      # the house there is a model now
                 P.n["in a landmark"] = P.n.get("in a landmark", 0) + 1
                 continue
             if r[0] not in at:
