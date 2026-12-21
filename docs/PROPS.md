@@ -315,6 +315,13 @@ Second picture: the normal in the plane of the view (r, g), openness of the crow
 tree turns without a jump: each clump of the crown (`clumps`) shows one of them, and on the way from one to the next they change over one after the other. By chance for each pixel, half of the crown was half transparent. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
 The sun's way through the crown is worked out from the crown's ellipsoid; `farLight` and `farLeaves` hold the measured strengths. Compare both forms at one place and sun before changing them: means of a crown's upper and lower half within 20 %.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
+A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
+
+**Trees of the whole city** (`src/props-dev/woods.ts`): from 590 m on (dissolving until 690 m) every tree in `data/props/*.json` is a quad of one single draw, up to the horizon; the props' own lists of trees end there. `data/woods.bin` holds twelve bytes
+per tree (place to 12 cm, height to 1 cm, heading, scale, look) and goes to the card as it is. The vertex shader folds up those within 590 m, so there is no script per frame and no list to fill. The pictures are those of the far form at a third of the size and
+with four views, all kinds in one atlas (`blender/props/woods.py`); light and colour are the same lines of shader (`TREE_WOODS` in `farTrees.ts`), and what a look has for itself lies in a small table of numbers. No depth, no single leaves, no wind: a tree is under 20 pixels high there.
+All of it is fetched after the first picture, when nothing nearer than 200 m waits any more: 1.7 MB. **New trees or new places:** first `python blender/props/woods.py <folder with trees.<hash>.json> <out folder>` (only when the trees' own files changed; the name it prints goes into
+`WOODS`), then `node tools/woods.mjs <data folder> <trees.<hash>.json>` (three seconds; whenever `data/props` changed), which picks looks and sizes with the game's own `Props.tree()`.
 
 **Shadows of near trees** come from `treeShadow(lod1)`: one mesh per look of 1,400 leaf cards and 420 triangles of wood, picked from LOD1, for all shadow maps. Where a texel of the map
 is larger than a leaf the light fades with the depth behind the first leaf instead of ending there, or crowns with the sun in one's back turn black.

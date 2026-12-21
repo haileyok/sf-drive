@@ -37,29 +37,31 @@ const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
 export const farLight = [1.8, 0.16, 0.86, 0.57];
 /** sky mirrored in the leaves, light that comes through them, how much single leaves differ in brightness, how much they fray the outline */
-export const farLeaves = [0.32, 0.85, 0.65, 0.25];
+export const farLeaves = [0.32, 1.0, 0.65, 0.25];
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
-/** What a kind has for itself, besides its two pictures. The trees of the whole city (woods.ts) have it in a table instead, four texels per look: half, hw, z0, z1 |
- *  crown x, y, z, half axis across | half axis up, tone | left, top and height of the first view in the picture, height of a cell in metres. */
+/** What a kind has for itself, besides its two pictures. The trees of the whole city (woods.ts) have it in a table instead, five texels per look: half, hw, z0, z1 |
+ *  crown x, y, z, half axis across | half axis up, tone | left, top and height of the first view in the picture, height of a cell in metres | thin. */
 const OWN = `
 #ifdef TREE_WOODS
 uniform highp sampler2D farTable;
 #else
 uniform highp vec4 farData[${LOOKS * 3}]; uniform highp vec4 farCell; uniform highp vec4 farTone;
 #endif`;
+/** All far pictures are cut out at the same alpha (materials.impostor_* .cutoff). */
+const CUT = 0.4;
 /** Where the trees of the whole city take over from the pictures here: from x to y metres; how far from the viewer they have come by now. */
 export const farEnd = { from: 1e8, to: 2e8, front: 0 };
 class FarLook extends Look {
-  constructor(lead: PBRMaterial, color: BaseTexture, map: BaseTexture, private readonly rows: Float32Array, private readonly cell: number[], private readonly tone: number[], private readonly end: number) {
+  constructor(lead: PBRMaterial, color: BaseTexture, map: BaseTexture, private readonly rows: Float32Array, private readonly cell: number[], private readonly tone: number[], private readonly thin: number) {
     super(lead, "far trees", [["albedoSampler", color], ["farMap", map]], null, true);
   }
   protected numbers(e: Effect): void {
     const { cell: c, tone: t } = this;
     e.setFloatArray4("farData", this.rows);
     e.setFloat4("farCell", c[0], c[1], c[2], c[3]);
-    e.setFloat4("farTone", t[0], t[1], t[2], this.end);
+    e.setFloat4("farTone", t[0], t[1], t[2], this.thin);
   }
 }
 
@@ -187,6 +189,8 @@ float clumps(vec2 p) {
   return clamp((mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5) * 1.5 + 0.5, 0.0, 1.0);
 }
 vec3 farAt = vec3(0.0), farThrough = vec3(1.0), farOwn = vec3(1.0);
+float farThin = 0.42;                                         // how much light a leaf of this kind lets through, as near by
+vec3 farMove = vec3(0.0);                                     // from the picture's plane to the leaf, and on towards the sun to where the crown ends
 #ifdef TREE_WOODS
 varying float vWoodLod;
 #endif`,
@@ -195,7 +199,7 @@ varying float vWoodLod;
 // a tree of a few pixels: one of four views as it is, without the way into its depth
 int farI = int(vFarTo.z + 0.5);
 vec4 farA = texelFetch(farTable, ivec2(0, farI), 0), farB = texelFetch(farTable, ivec2(1, farI), 0), farC = texelFetch(farTable, ivec2(2, farI), 0), farT = texelFetch(farTable, ivec2(3, farI), 0);
-farOwn = farC.yzw;
+farOwn = farC.yzw; farThin = texelFetch(farTable, ivec2(4, farI), 0).x;
 float farD, farK = vFarTo.x * 1.57079633;
 vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125, farT.y + (farA.z + farT.w - vFarPos.y) / farT.w * farT.z);
 {
@@ -204,7 +208,7 @@ vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125
   farT = textureLod(farMap, farUV, vWoodLod);
 #else
 int farI = int(vFarTo.z + 0.5) * 3;
-farOwn = farTone.rgb;
+farOwn = farTone.rgb; farThin = farTone.w;
 vec4 farA = farData[farI], farB = farData[farI + 1], farC = farData[farI + 2];
 vec2 farUV, farDx, farDy; vec4 farT;
 float farD, farK;
@@ -251,17 +255,20 @@ float farD, farK;
   P *= min(1.0, 0.97 / max(length(P), 1e-3));
   b = dot(P, S); way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
   farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
+  // Shadows of houses and of other trees reach far trees, but a tree must not stand in the shade of its own blob: the shadow maps are asked from where the sun
+  // enters the crown (sunShadow.ts).
+  vec3 o = farAt - R * vFarPos.x - vec3(0.0, vFarPos.y, 0.0);
+  farMove = vec3(o.x * vFarTurn.x + o.z * vFarTurn.y, o.y, -o.x * vFarTurn.y + o.z * vFarTurn.x) * vFarTo.w + L * (way * 1.08 + 0.15 * r.x * vFarTo.w + 0.4);
   #endif
 }`,
-      // Shadows of houses reach far trees, but a tree must not stand in the shade of its own blob: look from a point on the sunny side of it (sunShadow.ts).
-      "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW - normalize(${sunName(this._material)}.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(${sunName(this._material)}.xyz)`,
+      "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW + farMove, -normalize(${sunName(this._material)}.xyz)`,
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": `
 #ifdef TREE_WOODS
 vec4 albedoTexture = textureLod(albedoSampler, farUV, vWoodLod);  // here alpha says how much of a texel is covered
 albedoTexture.a = albedoTexture.a * 1.05 > fadeNoise(gl_FragCoord.xy + 31.0, farTime.x) ? 1.0 : 0.0;
 #else
 vec4 albedoTexture = textureGrad(albedoSampler, farUV, farDx * 0.6, farDy * 0.6);
-albedoTexture.a = leafCut(albedoTexture.a + farGrain * farLeaves.w * step(0.04, albedoTexture.a), farTone.w, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
+albedoTexture.a = leafCut(albedoTexture.a + farGrain * farLeaves.w * step(0.04, albedoTexture.a), ${CUT.toFixed(2)}, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
 #endif`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
@@ -273,7 +280,7 @@ vec3 farTwigs = twigTint(farAt, vFarSeed) * (1.0 + farGrain * farLeaves.z);
 surfaceAlbedo *= mix(vec3(1.0), vTreeTint * farTwigs * crownTint(farOpen), farLeaf);
 farThrough = surfaceAlbedo;
 surfaceAlbedo *= mix(vec3(1.0), farOwn, farLeaf);`,
-      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*farLeaf*farLeaves.y;",
+      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=farThin*farLeaf*farLeaves.y;",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = farN;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
 #ifdef SS_TRANSLUCENCY
@@ -284,7 +291,7 @@ farSun = mix(farSunWood, farSun, farLeaf);
 finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
 #ifdef REFLECTION
 finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, farOpen), farLeaf) * shade * farLight.w;
-finalRadianceScaled *= shade * mix(0.3, farLeaves.x * farOpen * max(0.0, 1.0 + 1.6 * farGrain), farLeaf);
+finalRadianceScaled *= shade * mix(0.3, farLeaves.x * farOpen, farLeaf);
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
@@ -323,6 +330,8 @@ export function farMaterial(scene: Scene, name: string, woods: Woods | null = nu
   return m;
 }
 export const farPixel = pixel;
+/** How much light the leaves of a family let through: what is said of its leaves near by. */
+export const thinOf = (m: Manifest, family: string): number => (m.materials?.[`leaves_${family}`] as { translucency?: { k: number } } | undefined)?.translucency?.k ?? 0.42;
 
 /** `who` stands at which place: what is still there from the round before isn't written or sent again. */
 interface List extends Troop { mesh: Mesh; hand: Hand | null; look: Float32Array | null; who: (FarThing | null)[]; n: number; held: number; from: number; to: number }
@@ -420,7 +429,7 @@ export class FarTrees {
     const family = this.manifest().kinds[key].family;
     const have = this.kinds.get(family);
     if (have !== undefined) return have;
-    const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cutoff: number; cell: number[]; tone?: number[] } | undefined;
+    const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cell: number[]; tone?: number[] } | undefined;
     if (!d?.cell) { this.kinds.set(family, null); return null; }
     const tex = (url: string, srgb: boolean) => {
       const t = soft(this.base, url, this.scene);
@@ -451,7 +460,7 @@ export class FarTrees {
     l.mesh.thinInstanceSetBuffer("matrix", l.matrix, 16, false);
     l.mesh.thinInstanceSetBuffer("farLook", l.look, 1, false);
     l.held = l.matrix.length;
-    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, d.tone ?? [1, 1, 1], d.cutoff));
+    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, d.tone ?? [1, 1, 1], thinOf(this.manifest(), family)));
     this.kinds.set(family, l);
     this.lists.push(l);
     return l;

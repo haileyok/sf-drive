@@ -12,7 +12,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
-import { farEnd, farMaterial, farPixel, type Woods as Pictures } from "./farTrees";
+import { farEnd, farMaterial, farPixel, thinOf, type Woods as Pictures } from "./farTrees";
 import type { Manifest } from "./loader";
 
 /** blender/props/woods.py prints it */
@@ -33,7 +33,7 @@ export class Woods {
   count = 0;
 
   constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest) {
-    this.pictures = { color: farPixel(scene, true), map: farPixel(scene, false), table: this.table(new Float32Array(16), 1) };
+    this.pictures = { color: farPixel(scene, true), map: farPixel(scene, false), table: this.table(new Float32Array(20), 1) };
     const mesh = (this.mesh = new Mesh("trees of the city", scene)), v = new VertexData();
     v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];
     v.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1];
@@ -52,7 +52,7 @@ export class Woods {
   }
 
   private table(data: Float32Array, rows: number): RawTexture {
-    return new RawTexture(data, 4, rows, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+    return new RawTexture(data, 5, rows, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
   }
   private fill(bytes: Uint8Array, n: number): void {
     const engine = this.scene.getEngine(), b = new Buffer(engine, bytes, false, 12, false, true, true);
@@ -67,12 +67,12 @@ export class Woods {
       const get = async (url: string) => { const r = await fetch(url); if (!r.ok || /html/.test(r.headers.get("content-type") ?? "")) throw new Error(`${url}: HTTP ${r.status}`); return r; };
       const [atlas, bytes] = await Promise.all([get(this.base + WOODS).then((r) => r.json() as Promise<Atlas>), get("data/woods.bin").then((r) => r.arrayBuffer())]);
       const long = new DataView(bytes).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, long))) as { n: number; looks: string[] };
-      const { kinds, materials } = this.manifest(), rows = new Float32Array(head.looks.length * 16), [w, h] = atlas.size;
+      const { kinds, materials } = this.manifest(), rows = new Float32Array(head.looks.length * 20), [w, h] = atlas.size;
       head.looks.forEach((key, i) => {
         const e = kinds[key], f = e?.far as number[] | undefined, at = atlas.at[key], d = materials?.[`impostor_${e?.family}`] as { cell: number[]; tone?: number[] } | undefined;
         if (!f || !at || !d) return;                                      // a look that is gone: no size, nothing to see
         const [, half, hw, z0, z1, x, y, z, across, up] = f, tone = d.tone ?? [1, 1, 1];
-        rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0], tone[1], tone[2], at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0]], i * 16);
+        rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0], tone[1], tone[2], at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0], thinOf(this.manifest(), e.family as string)], i * 20);
       });
       const picture = (url: string, srgb: boolean) => new Promise<Texture>((done, fail) => {
         const t = texture(this.base + url, this.scene, { invertY: false, onLoad: () => done(t), onError: (m) => fail(new Error(m)) });
