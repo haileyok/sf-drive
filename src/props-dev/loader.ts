@@ -90,7 +90,7 @@ function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
 
 const shared = new WeakMap<Scene, Map<string, PBRMaterial>>();
 /** The one material of this slot, if the manifest lists it; made on first use. */
-function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
+export function slotMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
   const d = manifest.materials?.[slot];
   if (!d) return null;
   const all = shared.get(scene) ?? shared.set(scene, new Map()).get(scene)!;
@@ -167,7 +167,7 @@ async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: 
     await turn(d.index.byteLength + (d.packed?.bytes.byteLength ?? 0));
     const m = toMesh(d.name, d, scene);
     if (d.material !== "shade") {
-      const mat = (m.material = sharedMaterial(scene, base, manifest, d.material)!);
+      const mat = (m.material = slotMaterial(scene, base, manifest, d.material)!);
       m.sideOrientation = Material.ClockWiseSideOrientation;      // as Babylon's loader says for a left-handed scene
       m.hasVertexAlpha = d.attributes.color?.size === 4;
       if (mat.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
@@ -198,7 +198,7 @@ async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file:
     vd.transform(w);
     vd.applyToMesh(m, false);
     m.computeWorldMatrix(true);
-    const own = m.material, one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
+    const own = m.material, one = own && slotMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
     if (one) m.material = one;
     if (one?.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
     m.setEnabled(false);

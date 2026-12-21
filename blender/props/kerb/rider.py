@@ -1,20 +1,27 @@
-"""People on bicycles for the traffic: python rider.py <folder> [v ...]  writes cyclist.v<n>.l<k>.npz and cyclist.v<n>.wheel.l<k>.npz
-python rider.py <folder> --export <public/assets/props>  puts them into the game: cyclist.v<n> with `wheels` (each hub twice, as cars have four) and `radius`, like car.v<n>
-Built in the bicycle's frame (front +x) and turned at the end (front -Y). The wheels are a kind of their own, so that they can turn; the legs rest on the pedals."""
+"""People on bicycles for the traffic: python rider.py <folder> [v ...]  writes cyclist.v<n>.l<k>.npz and the parts that move, cyclist.v<n>.<part>.l<k>.npz
+python rider.py <folder> --pack <file>  joins them to the one file that src/world/traffic/ridersShade.ts draws from (pack()).
+Built in the bicycle's frame (front +x) and turned at the end (front -Y). Wheels and the pieces of the legs (LIMBS) are parts of their own, which the graphics card turns:
+they pedal, coast and put a foot down."""
 import json, sys
 from pathlib import Path
 import numpy as np
 from kerb import Kerb, ell  # first: it sets the paths
-from bicycle import KINDS, bicycle, wheel
+from bicycle import KINDS, bicycle, grips, wheel
 from parts import rbox, rot
 from surf import smax, smin
 
 A = lambda *q: np.array(q, float)
 LOOKS = [
     dict(bike=dict(kind="road", seed=11, col=(.62, .62, .63), rim="dark", crank=.45), build=1.0, top=(.045, .16, .30), band=(.55, .56, .55), legs=(.012, .013, .016), tight=1, shoe=(.55, .55, .53), helmet=(.80, .80, .78), skin=(.50, .31, .22), hair=(.05, .03, .02), glasses=1),
-    dict(bike=dict(kind="city", seed=12, col=(.05, .16, .13), rim="steel", crank=5.6, crate=0), build=.97, top=(.50, .30, .05), legs=(.030, .045, .085), shoe=(.09, .05, .03), helmet=(.02, .02, .022), skin=(.30, .17, .10), hair=(.012, .010, .009), bag=(.05, .055, .06)),
+    dict(bike=dict(kind="city", seed=12, up=0.025, col=(.05, .16, .13), rim="steel", crank=5.6, crate=0), build=.97, top=(.50, .30, .05), legs=(.030, .045, .085), shoe=(.09, .05, .03), helmet=(.02, .02, .022), skin=(.30, .17, .10), hair=(.012, .010, .009), bag=(.05, .055, .06)),
     dict(bike=dict(kind="share", seed=13, col=(.045, .13, .36), rim="dark", crank=.05), build=.93, top=(.10, .10, .11), hood=1, legs=(.16, .14, .11), shoe=(.60, .58, .54), helmet=None, skin=(.46, .28, .19), hair=(.10, .055, .025), long=1, bag=(.22, .05, .04)),
-    dict(bike=dict(kind="mtb", seed=14, col=(.03, .03, .035), rim="dark", crank=3.5), build=1.03, top=(.035, .037, .040), band=(.62, .70, .05), legs=(.050, .050, .052), shoe=(.02, .02, .022), helmet=(.45, .04, .035), skin=(.16, .085, .05), hair=(.012, .010, .009), box=(.05, .26, .20)),
+    dict(bike=dict(kind="mtb", seed=14, up=0.06, col=(.03, .03, .035), rim="dark", crank=3.5), build=1.03, top=(.035, .037, .040), band=(.62, .70, .05), legs=(.050, .050, .052), shoe=(.02, .02, .022), helmet=(.45, .04, .035), skin=(.16, .085, .05), hair=(.012, .010, .009), box=(.05, .26, .20)),
+    dict(bike=dict(kind="cargo", seed=15, col=(.46, .30, .04), rim="dark", crank=2.2, board=(.60, .52, .42)), build=.96, top=(.10, .10, .11), legs=(.035, .05, .09), shoe=(.55, .52, .47), helmet=(.62, .64, .62), skin=(.48, .30, .21), hair=(.16, .075, .025), long=1),
+    dict(bike=dict(kind="fold", seed=16, col=(.50, .10, .03), rim="steel", crank=1.1), build=.98, top=(.10, .10, .11), legs=(.055, .058, .065), shoe=(.07, .035, .018), helmet=None, skin=(.36, .21, .13), hair=(.035, .030, .028), sling=(.09, .05, .025)),
+    dict(bike=dict(kind="ebike", seed=17, col=(.52, .53, .50), rim="dark", crank=4.4, panniers=(.05, .075, .06)), build=.95, top=(.10, .10, .11), hood=1, legs=(.018, .019, .022), tight=0, shoe=(.50, .50, .48), helmet=(.04, .16, .22), skin=(.42, .26, .17), hair=(.022, .014, .010), long=1),
+    dict(bike=dict(kind="road", seed=18, up=-0.07, col=(.03, .16, .22), rim="dark", crank=2.9), build=.94, top=(.10, .10, .11), legs=(.013, .014, .020), tight=1, shoe=(.50, .06, .05), helmet=(.60, .15, .04), skin=(.52, .33, .24), hair=(.20, .10, .035), long=1, glasses=1),
+    dict(bike=dict(kind="ebike", seed=19, up=0.07, col=(.028, .028, .032), rim="dark", crank=.9), build=1.02, top=(.10, .10, .11), hood=1, legs=(.075, .070, .060), shoe=(.03, .03, .032), helmet=None, cap=(.10, .035, .02), skin=(.25, .14, .085), hair=(.012, .010, .009), box=(.42, .10, .03)),
+    dict(bike=dict(kind="city", seed=20, up=0.06, col=(.48, .46, .38), rim="steel", crank=5.0, crate=1), build=1.01, top=(.10, .10, .11), legs=(.13, .10, .065), shoe=(.05, .05, .055), helmet=(.12, .13, .14), skin=(.55, .36, .27), hair=(.30, .29, .27)),
 ]
 
 
@@ -36,10 +43,9 @@ class Pose:
         b, u = KINDS[k["bike"]["kind"]], k["build"]
         bb, st, ht, hb = (A(q[0], 0, q[1]) for q in (b["bb"], b["seat"], *b["head"]))
         w = (st - bb) / np.linalg.norm(st - bb)
-        top = st + w * b["post"]
-        d = (ht - hb) / np.linalg.norm(ht - hb)
+        top = st + w * (b["post"] + k["bike"].get("up", 0))
         self.hips = top + [-.035, 0, .125]
-        c = ht + d * (.055 if b["bar"] != "swept" else .10) + [dict(drop=.095, flat=.060, swept=.035)[b["bar"]], 0, .010]
+        c = grips(b)[1]
         self.hand = [c + dict(drop=A(.105, s * .212, .030), flat=A(-.015, s * .265, .032), swept=A(-.145, s * .262, .040))[b["bar"]] for s in (-1, 1)]
         T, l1, l2 = .475 * u, .290 * u, .255 * u
         want = .93 * (l1 + l2)
@@ -94,28 +100,10 @@ def rider(m, k):
 
     def legs_(P):
         d = cap(P, H + [0, -.055 * u, -.005], H + [0, .055 * u, -.005], .118 * u, .118 * u)
-        for (hj, kn, an, ped, tl), s in zip(p.legs, (-1, 1)):
-            g = .008 * loose
-            d = smin(d, cap(P, hj, kn, .088 * u + g * .6, .058 * u + g), .05)
-            ca = kn + (an - kn) * .30 + (an - kn)[[2, 1, 0]] * [.035, 0, -.035]
-            d = smin(d, cap(P, kn, an + (kn - an) * .10, .054 * u + g, .036 * u + g * 1.6), .018)
-            d = smin(d, ell(rot(P, "y", 0) if False else P, kn + (an - kn) * .30 + A(-.022, 0, 0), (.050 * u, .050 * u, .105 * u)), .04)
-        return d + fold(P + 2.3, .0050 if loose else .0010) + fold(P + .4, .0025 if loose else .0004, 2.3)
-
-    def shoe(i):
-        hj, kn, an, ped, tl = p.legs[i]
-        o = ped + A(-.045, 0, .012)
-        R = lambda P: rot(P - o, "y", -np.degrees(tl)) if False else P - o
-
-        def fn(P):
-            Q = P - o
-            c, s = np.cos(tl), np.sin(tl)
-            x, z = Q[..., 0] * c - Q[..., 2] * s, Q[..., 0] * s + Q[..., 2] * c
-            w = np.interp(x, (-.13, -.05, .06, .13), (.032, .034, .046, .030))
-            h = np.interp(x, (-.13, -.07, -.02, .06, .13), (.075, .080, .062, .042, .024))
-            d = smax(smax(np.abs(Q[..., 1]) - w, np.abs(x) - .132, .035), smax(z - h, -z, .016), .018)
-            return smin(d, cap(np.stack([x, Q[..., 1], z], -1), A(-.085, 0, .06), A(-.080, 0, .105), .036, .036), .02)
-        return fn, o
+        for s in (-1, 1):  # the seat reaches a little down both thighs, which move in it
+            hj = p.legs[0 if s < 0 else 1][0]
+            d = smin(d, cap(P, hj + [.0, 0, 0], hj + A(.075, 0, -.035) * u, .092 * u + .005 * loose, .088 * u + .005 * loose), .03)
+        return d + fold(P + 2.3, .0040 if loose else .0010)
     hd, F = p.head, u
 
     def skin_(P):
@@ -166,15 +154,9 @@ def rider(m, k):
                 d = smax(d, -smax(smax(e, np.abs(Q[..., 0] - (x0 + x1) / 2) - (x1 - x0) / 2, .010), .035 - Q[..., 2], .004), .005)
         return smax(d, -ell(Q, (-.008, 0, .002), (.112, .086, .086)), .004) * F
     lo, hi = np.minimum(H, S) - [.30, .42, .25], np.maximum(H, S) + [.62, .42, .28]
-    m.solid("top", None, top_, lo, hi, .0125, .0011, sw="cloth", col=white(k["top"]), nw=.02)
-    L = np.array([x for l in p.legs for x in l[:3]])
-    m.solid("legs", None, legs_, L.min(0) - .14, L.max(0) + .14, .0125, .0011, sw="cloth", col=white(k["legs"]), nw=.02)
-    for i in (0, 1):
-        fn, o = shoe(i)
-        m.solid("shoe", None, fn, o - [.17, .07, .08], o + [.17, .07, .16], .0075, .0008, sw="cloth", col=white(k["shoe"]), nw=.02)
-        if m.lod == 0:
-            t = p.legs[i][4]
-            m.solid("sole", None, lambda P: smax(fn(P) - .003, (P - o)[..., 0] * np.sin(t) + (P - o)[..., 2] * np.cos(t) - .010, .002), o - [.18, .07, .09], o + [.18, .07, .09], .006, .0008, sw="white", col=(.75, .75, .72) if sum(k["shoe"]) < 1 else (.9, .9, .88), nw=.02)
+    m.solid("top", None, top_, lo, hi, .0125, .0011, sw="cloth", col=(1, 1, 1), nw=.02)
+    L = np.array([l[0] for l in p.legs] + [H])
+    m.solid("legs", None, legs_, L.min(0) - [.16, .16, .16], L.max(0) + [.24, .16, .16], .0125, .0011, sw="cloth", col=white(k["legs"]), nw=.02)
     K = np.array([hd, p.neck, *p.hand])
     m.solid("skin", None, skin_, K.min(0) - [.24, .10, .10], K.max(0) + [.16, .10, .17], .0075 if m.lod == 0 else .0085, .0007, sw="skin", col=white(k["skin"]), nw=.03)
     m.solid("hair", None, hair, hd - [.22, .12, .30], hd + [.14, .12, .16], .0065, .0007, sw="cloth", col=white(k["hair"]), nw=.02)
@@ -183,6 +165,13 @@ def rider(m, k):
         if m.lod == 0:
             for s in (-1, 1):
                 m.tube("strap", [hd + A(.02, s * .090, .055) * F, hd + A(.018, s * .078, -.05) * F, hd + A(.045, s * .030, -.112) * F], .0035, (4, 3, 3), sw="black")
+    if k.get("cap"):  # a knitted one
+        def knit(P):
+            Q = (P - hd) / F
+            d = smin(ell(Q, (-.018, 0, .046), (.112, .092, .100)), ell(Q, (-.040, 0, .118), (.070, .064, .050)), .05)
+            d = smax(d, -(Q[..., 2] + .10 * Q[..., 0] - .020), .012) - .007 * np.exp(-((Q[..., 2] + .10 * Q[..., 0] - .042) / .020) ** 2)
+            return (d + .0016 * np.sin(np.arctan2(Q[..., 1], Q[..., 0] + .02) * 42)) * F
+        m.solid("cap", None, knit, hd - [.17, .13, .02], hd + [.15, .13, .24], .0062, .0006, sw="cloth", col=white(k["cap"]), nw=.02)
     if k.get("glasses") and m.lod < 2:
         for s in (-1, 1):
             m.solid("glasses", None, lambda P: smax(np.abs(ell((P - hd) / F, (-.004, 0, .004), (.112, .078, .110))) - .0016, smax(np.abs((P - hd)[..., 1] - s * .034) - .029, np.abs((P - hd)[..., 2] - .008) - .019, .012), .002), hd + [.03, min(0, s * .08), -.03], hd + [.13, max(0, s * .08), .05], .0045, .0004, sw="lens", nw=.02)
@@ -193,8 +182,16 @@ def rider(m, k):
             for s in (-1, 1):
                 t = [o + D * .17 + A(0, s * .09, 0) - B * .05, S + A(0, s * .095 * u, 0) + B * .07, S + A(.03, s * .098 * u, .0) + D * .055, S - D * .12 + A(0, s * .10 * u, 0) - B * .115, H + D * .13 + A(0, s * .125 * u, 0) - B * .09, o - D * .16 + A(0, s * .11, 0) - B * .05]
                 m.tube("strap", smooth(t, m.seg(18, 9, 5)), .012, (6, 4, 3), sw="black")
+    if k.get("sling"):  # a bag that hangs across the back
+        o = H + (S - H) * .40 + B * .165
+        R1 = np.stack([D * np.cos(.30) + A(0, np.sin(.30), 0), A(0, np.cos(.30), 0) - D * np.sin(.30), B])
+        m.solid("bag", None, lambda P: rbox((P - o) @ R1.T, (0, 0, 0), (.125, .185, .048), .030) + fold(P, .0016), o - .30, o + .30, .011, .0010, sw="cloth", col=white(k["sling"]), nw=.02)
+        m.solid("bag", None, lambda P: rbox((P - o) @ R1.T, (.050, 0, .030), (.090, .188, .030), .018) + fold(P, .0012), o - .30, o + .30, .011, .0010, sw="cloth", col=white(k["sling"]) * .85, nw=.02)
+        if m.lod < 2:
+            t = [o + R1[1] * .16 + D * .06, S + A(0, .105 * u, 0) + B * .078, S + A(.03, .085 * u, .0) + D * .058, S - D * .16 - B * .118, H + D * .20 + A(0, -.115 * u, 0) - B * .085, H + D * .14 + A(0, -.150 * u, 0) + B * .03, o - R1[1] * .16 - D * .04]
+            m.tube("strap", smooth(t, m.seg(20, 10, 5)), .013, (6, 4, 3), sw="cloth", col=white(k["sling"]) * .7)
     if k.get("box"):  # somebody who brings dinner
-        o = H + (S - H) * .62 + B * .33
+        o = H + (S - H) * .57 + B * .315
         Rm = np.stack([-B, A(0, 1, 0), D])
         m.solid("box", None, lambda P: rbox((P - o) @ Rm.T, (0, 0, .03), (.185, .205, .215), .022) + .0016 * (np.abs(((P - o) @ Rm.T)[..., 2] - .17) < .004), o - .45, o + .45, .015, .0008, sw="white", col=white(k["box"]), nw=.04)
         for s in (-1, 1):
@@ -203,6 +200,77 @@ def rider(m, k):
     if k.get("band") and m.lod == 0:  # a reflecting stripe round the chest
         z0 = .62
         m.solid("band", None, lambda P: smax(top_(P) - .0022, np.abs((P - H) @ D - .475 * u * z0) - .024, .001), lo, hi, .0065, .0007, sw="mirror", col=white(k["band"]) * .8, nw=.02)
+
+
+LIMBS = ("thigh", "shin", "shoe", "crank", "pedal")
+
+
+def limb(m, k, what):
+    """A piece of a leg, for whoever pedals: thigh and shin hang from the origin, the shoe stands on the pedal in the origin, the cranks lie level round their axle.
+    One does for both sides. traffic/riders.ts puts them together."""
+    u, loose = k["build"], 0 if k.get("tight") else 1
+    white = lambda c: np.asarray(c, float) / .75
+    fold = lambda P, a, q=1.: a * np.sin(q * (44 * P[..., 2] + 34 * P[..., 0]) + 3.1 * np.sin(17 * P[..., 1] + 11 * P[..., 0])) * (.5 + .5 * np.sin(9 * P[..., 2] - 13 * P[..., 1] + 1.7))
+    g, l1, l2 = .008 * loose, .440 * u, .430 * u
+    if what == "thigh":
+        fn = lambda P: smin(cap(P, A(0, 0, 0), A(0, 0, -l1), .088 * u + g * .6, .058 * u + g), ell(P, A(.014, 0, -l1 * .42), (.062 * u, .064 * u, .16 * u)), .05) + fold(P + 2.3, .0050 if loose else .0010) + fold(P + .4, .0025 if loose else .0004, 2.3)
+        m.solid(what, None, fn, A(-.13, -.13, -l1 - .10), A(.13, .13, .12), .0115, .0011, sw="cloth", col=white(k["legs"]), nw=.02)
+    elif what == "shin":
+        def fn(P):
+            d = cap(P, A(0, 0, 0), A(0, 0, -l2 * .90), .054 * u + g, .036 * u + g * 1.6)
+            d = smin(d, ell(P, A(-.022, 0, -l2 * .30), (.050 * u, .050 * u, .105 * u)), .04)
+            return d + fold(P + 2.3, .0050 if loose else .0010) + fold(P + .4, .0025 if loose else .0004, 2.3)
+        m.solid(what, None, fn, A(-.12, -.11, -l2 - .06), A(.11, .11, .10), .0105, .0010, sw="cloth", col=white(k["legs"]), nw=.02)
+    elif what == "shoe":
+        o = A(-.045, 0, .012)
+
+        def fn(P):
+            x, y, z = (P - o)[..., 0], P[..., 1], (P - o)[..., 2]
+            w = np.interp(x, (-.13, -.05, .06, .13), (.032, .034, .046, .030))
+            h = np.interp(x, (-.13, -.07, -.02, .06, .13), (.075, .080, .062, .042, .024))
+            d = smax(smax(np.abs(y) - w, np.abs(x) - .132, .035), smax(z - h, -z, .016), .018)
+            return smin(d, cap(np.stack([x, y, z], -1), A(-.085, 0, .06), A(-.080, 0, .105), .036, .036), .02)
+        m.solid(what, None, fn, o - [.17, .07, .03], o + [.17, .07, .16], .0075, .0008, sw="cloth", col=white(k["shoe"]), nw=.02)
+        if m.lod == 0:
+            m.solid("sole", None, lambda P: smax(fn(P) - .003, (P - o)[..., 2] - .010, .002), o - [.18, .07, .03], o + [.18, .07, .04], .006, .0008, sw="white", col=(.75, .75, .72) if sum(k["shoe"]) < 1 else (.9, .9, .88), nw=.02)
+    elif what == "pedal":
+        m.box("pedal", "black", (0, 0, 0), (.045, .042, .010), .003)
+    else:
+        for s in (-1, 1):
+            m.tube("crank", [A(0, s * .050, 0), A(.170 * s, s * .064, 0)], .0085, (6, 4, 3), sw="steel")
+
+
+def lamps(m, k):
+    """what burns at night: a white lamp in front, a red one behind"""
+    b = KINDS[k["bike"]["kind"]]
+    bb, st = (A(q[0], 0, q[1]) for q in (b["bb"], b["seat"]))
+    u = (st - bb) / np.linalg.norm(st - bb)
+    c = grips(b)[1] + [.057, .045, .025]
+    if b.get("basket"):
+        c += [.247, 0, -.10]                       # in front of the basket
+    if b.get("load"):
+        c = A(1.175 + .055, 0, .660)               # on the head tube of the small wheel
+    if b.get("motor"):
+        c = grips(b)[1] + [.075, 0, -.055]
+        m.solid("frame", None, lambda P: smax(np.linalg.norm((P - c)[..., 1:], axis=-1) - .031, np.abs(P[..., 0] - c[0] + .022) - .026, .012), c - .07, c + .05, .006, .0005, sw="black", nw=.03)
+    m.box("head", "white", tuple(c + ([.006, 0, 0] if b.get("motor") else [0, 0, 0])), (.004, .022, .022) if b.get("motor") else (.004, .017, .017), .003)
+    e = st + u * .075 + [-.032, 0, 0]
+    if b.get("rack"):
+        e = A(b["rear"] - .212, 0, 2 * b["R"] + .035)
+        m.box("frame", "black", tuple(e + [.010, 0, 0]), (.008, .040, .022), .004)
+        m.box("tail", "white", tuple(e), (.004, .036, .017), .003)
+    else:
+        m.box("tail", "white", tuple(e), (.005, .016, .024), .003)
+
+
+def rig(k, x0):
+    """what riders.ts has to know, in the game's frame: x right, y up, z ahead. `hubs`: height, place and radius of the front wheel, then of the rear one"""
+    p, b = Pose(k), KINDS[k["bike"]["kind"]]
+    hj = p.legs[0][0]  # the right one
+    q = lambda *v: [round(float(x), 4) for x in v]
+    f = b.get("Rf", b["R"])
+    return dict(axle=q(b["bb"][1], b["bb"][0] - x0), hip=q(-hj[1], hj[2], hj[0] - x0), thigh=round(.440 * p.u, 4), shin=round(.430 * p.u, 4), crank=.170, foot=.116,
+                hubs=[q(f, b["front"] - x0, f), q(b["R"], b["rear"] - x0, b["R"])], top=round(float(p.head[2] + .15), 2))
 
 
 def smooth(p, n):
@@ -218,53 +286,104 @@ def smooth(p, n):
 
 
 def turned(m, x0):
-    """front from +x to -Y, the middle between the axles to the origin"""
+    """front from +x to -Y, the middle between the axles to the origin; what they wear on top gets its colour in the game"""
+    m.out = [(q[0], {"top": "rider_top", "head": "rider_head", "tail": "rider_tail"}.get(q[0], "rider"), *q[2:]) for q in m.out]
     for i, q in enumerate(m.out):
         v, n = (rot(np.asarray(z, float), "z", -90) for z in (q[2] - A(x0, 0, 0), q[4]))
         m.out[i] = (*q[:2], v, q[3], n, *q[5:])
 
 
-def export(src, out):
+BONES = ("body", "front", "rear", "thigh", "thigh", "shin", "shin", "shoe", "shoe", "crank", "pedal", "pedal")  # of two the right one first
+KIND = dict(rider=0, rider_top=1, rider_head=2, rider_tail=3)  # 4: other cloth, 5: skin
+SCALE = 2.2
+
+
+def shade_of(v, n, V, F, rays=48, far=.55):
+    """how much of the sky each point sees past the rest of the thing"""
+    from embreex import rtcore_scene as rs
+    from embreex.mesh_construction import TriangleMesh
+    sc = rs.EmbreeScene(); TriangleMesh(sc, V[F].astype(np.float32))
+    g = np.random.default_rng(3); out = np.zeros(len(v))
+    n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    for _ in range(rays):
+        d = n + (lambda q: q / np.linalg.norm(q, axis=1, keepdims=True))(g.normal(size=v.shape)) * .99
+        d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+        t = sc.run((v + n * .004).astype(np.float32), d.astype(np.float32), dists=np.full(len(v), far, np.float32), query="DISTANCE")
+        out += np.clip(np.where(t < far * .999, t / far, 1), 0, 1) ** .6
+    return out / rays
+
+
+def pack(src, dst):
+    """One file for all: the length of a JSON text (uint32), the text, then for each look its corners and its triangles (uint16).
+    A corner takes 20 bytes: place (3 x int16, / 32767 * SCALE), bone, kind (2 x uint8), direction (3 x int8), light from the sky (uint8), place on the sheet (2 x uint16), colour (3 x uint8), 0."""
     import glb
-    from kerb_export import MATERIALS, part
-    kinds = {}
+    import kerb_sheet
+    from kerb_export import part
+    cloth, skin = (kerb_sheet.swatch(w, 1)[0] for w in ("cloth", "skin"))
+    looks, blob = [], bytearray()
     for i in range(len(LOOKS)):
-        n, J = f"cyclist.v{i}", json.loads((src / f"cyclist.v{i}.json").read_text())
-        body = [(f"{n}.l{k}", part(src / f"{n}.l{k}.npz")) for k in (0, 1, 2)]
-        wh = [(f"{n}.wheel.l{k}", part(src / f"{n}.wheel.l{k}.npz")) for k in (0, 1)]
-        size, gz = glb.write(out / f"{n}.glb", body + wh)
-        kinds[n] = glb.entry(f"{n}.glb", body, wheels=[[round(x, 4) for x in h] for h in J["hubs"]], radius=J["radius"])
-        e, R = kinds[n], J["radius"]  # the size with its wheels
-        for q, f in (("max", max), ("min", min)):
-            e[q][2] = round(f(e[q][2], f(h[2] for h in J["hubs"]) + (R if f is max else -R)), 4)
-        e["min"][1] = 0
-        e["size"] = [round(b - a, 3) for a, b in zip(e["min"], e["max"])]
-        kinds[n + ".wheel"] = glb.entry(f"{n}.glb", wh)
-        print(n, [l["tris"] for l in kinds[n]["lods"]], kinds[n]["size"], f"{size / 1e6:.2f} MB")
-    slots = {s for e in kinds.values() for l in e["lods"] for s in l["slots"]}
-    glb.publish(out, "cyclists", kinds, None, {m: MATERIALS[m] for m in slots})
+        n, verts, tris, forms, at = f"cyclist.v{i}", [], [], [], 0
+        J = json.loads((src / f"{n}.json").read_text())
+        for lod in (0, 1, 2):
+            cols, idx, base = [], [], 0
+            parts = [("lamps", 0), *((w, b) for b, w in enumerate(BONES))]
+            for w, bone in parts:
+                f = src / (f"{n}.l{lod}.npz" if w == "body" else f"{n}.{w}.l{lod}.npz")
+                P = part(f)
+                V, F, k = [], [], 0
+                for v, t, *_ in P.values():
+                    V.append(v); F.append(np.asarray(t) + k); k += len(v)
+                V, F = np.concatenate(V), np.concatenate(F)
+                for slot, (v, t, nn, uv, c) in P.items():
+                    kind = np.full(len(v), KIND[slot])
+                    if slot == "rider":
+                        kind[np.abs(uv - cloth).max(1) < 1e-4] = 4
+                        kind[np.abs(uv - skin).max(1) < 1e-4] = 5
+                    ao = shade_of(v, nn, V, F) if w == "body" and lod < 2 else np.ones(len(v))
+                    if w == "thigh":
+                        ao = np.interp(v[:, 2], (-.22, -.02), (1, .72))
+                    g = lambda q: np.stack([-q[:, 0], q[:, 2], -q[:, 1]], 1)  # to the game's frame
+                    m = g(np.nan_to_num(nn)); m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+                    a = np.zeros(len(v), [("p", "<i2", 3), ("b", "u1", 2), ("n", "i1", 3), ("o", "u1"), ("t", "<u2", 2), ("c", "u1", 4)])
+                    a["p"] = np.round(g(v) / SCALE * 32767); a["b"][:, 0] = bone; a["b"][:, 1] = kind
+                    a["n"] = np.round(m * 127); a["o"] = np.round(np.clip(ao, 0, 1) * 255)
+                    a["t"] = np.round(np.stack([uv[:, 0], 1 - uv[:, 1]], 1).clip(0, 1) * 65535); a["c"][:, :3] = np.round(np.clip(c, 0, 1) * 255)
+                    (a,), f2 = glb.weld([a], np.asarray(t))
+                    cols.append(a); idx.append(f2 + base); base += len(a)
+            f = np.concatenate(idx)
+            forms.append([sum(len(t) for t in tris) * 3, len(f) * 3])
+            verts.append(np.concatenate(cols)); tris.append(f + at); at += base
+        assert at < 65536
+        v, t = np.concatenate(verts).tobytes(), np.concatenate(tris).astype("<u2").tobytes()
+        looks.append(dict(key=n, **J["rig"], length=J["length"], corners=[len(blob), at], tris=[len(blob) + len(v), len(t) // 2], forms=forms))
+        blob += v + t + b"\0" * (-len(t) % 4)
+        print(n, [f[1] // 3 for f in forms], at, flush=True)
+    head = json.dumps(dict(scale=SCALE, looks=looks), separators=(",", ":")).encode(); head += b" " * (-len(head) % 4)
+    data = len(head).to_bytes(4, "little") + head + blob
+    t = dst.with_name(f".{dst.name}.tmp"); t.write_bytes(data); t.replace(dst)
+    print(dst, f"{len(data) / 1e6:.2f} MB")
 
 
 if __name__ == "__main__":
-    if "--export" in sys.argv:
-        sys.exit(export(Path(sys.argv[1]), Path(sys.argv[3])))
+    if "--pack" in sys.argv:
+        sys.exit(pack(Path(sys.argv[1]), Path(sys.argv[3])))
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     for i, k in enumerate(LOOKS):
         if len(sys.argv) > 2 and str(i) not in sys.argv[2:]:
             continue
-        b = KINDS[k["bike"]["kind"]]; x0 = (b["rear"] + b["front"]) / 2
+        b = KINDS[k["bike"]["kind"]]; x0 = (b["rear"] + b["front"]) / 2; Rf = b.get("Rf", b["R"])
         n = []
         for lod in (0, 1, 2):
-            m = Kerb(dict(seed=600 + i, h=2., lean=0), lod)
-            bicycle(m, dict(k["bike"], nowheels=lod < 2)); rider(m, k); turned(m, x0)
-            info = m.save(out / f"cyclist.v{i}.l{lod}.npz")
-            n.append(sum(a for a, _ in info.values()))
-            if lod == 0:
-                print({a: c for a, (c, _) in sorted(info.items(), key=lambda t: -t[1][0])[:12]})
-            if lod < 2:
-                w = Kerb(dict(seed=600 + i, h=2., lean=0), lod)
-                wheel(w, 0, b["R"], b["tyre"], k["bike"]["rim"], .030)
-                w.out = [(*q[:2], np.asarray(q[2], float) - A(0, 0, b["R"]), *q[3:]) for q in w.out]
-                turned(w, 0); w.save(out / f"cyclist.v{i}.wheel.l{lod}.npz")
-        (out / f"cyclist.v{i}.json").write_text(json.dumps(dict(radius=b["R"], hubs=[[0, b["R"], b["front"] - x0]] * 2 + [[0, b["R"], b["rear"] - x0]] * 2)))
+            new = lambda: Kerb(dict(seed=600 + i, h=2., lean=0), lod)
+            save = lambda m, w: sum(a for a, _ in m.save(out / f"cyclist.v{i}{w}.l{lod}.npz").values())
+            m = new(); bicycle(m, dict(k["bike"], nowheels=1, nocrank=1)); rider(m, k); turned(m, x0)
+            n.append(save(m, ""))
+            m = new(); lamps(m, k); turned(m, x0); save(m, ".lamps")
+            for w, R, hub, motor in (("front", Rf, .028, 0), ("rear", b["R"], .032, b.get("motor", 0))):
+                m = new(); wheel(m, 0, R, b["tyre"], k["bike"]["rim"], hub, 0, motor)
+                m.out = [(*q[:2], np.asarray(q[2], float) - A(0, 0, R), *q[3:]) for q in m.out]
+                turned(m, 0); n.append(save(m, "." + w))
+            for w in LIMBS:
+                m = new(); limb(m, k, w); turned(m, 0); n.append(save(m, "." + w))
+        (out / f"cyclist.v{i}.json").write_text(json.dumps(dict(rig=rig(k, x0), length=round(b["front"] - b["rear"] + Rf + b["R"], 3))))
         print(f"cyclist.v{i}", n, flush=True)

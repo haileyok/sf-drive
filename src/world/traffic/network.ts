@@ -18,7 +18,7 @@ export interface Path {
   junction: number;                                // lanes: the one they run into; turns: the one they cross
   lane: Lane | null; turn: Turn | null;
 }
-export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number }
+export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number; /** metres to the left that a car can use (sim.ts) */ room?: number }
 export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number> }
 
 const MPH = 0.447, OFF_ROAD = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
@@ -74,9 +74,17 @@ export class Network {
 
   private readonly laid: Record<string, number[] | null>;
 
-  /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go */
-  constructor(g: Graph, approaches: Approach[], laid: Record<string, number[] | null> = {}) {
+  /** What is still to be done of it, in pieces of some microseconds: for whoever asked for it `slowly`. */
+  readonly work: Generator<void>;
+
+  /** `laid`: ways that must not be the plain curve because of a kerb (pipeline/turns.py), null where no car can go. `slowly`: it's empty until `work` has been gone through */
+  constructor(g: Graph, approaches: Approach[], laid: Record<string, number[] | null> = {}, slowly = false) {
     this.laid = laid;
+    this.work = this.build(g, approaches);
+    if (!slowly) while (!this.work.next().done);
+  }
+
+  private *build(g: Graph, approaches: Approach[]): Generator<void> {
     const node = new Map(g.nodes.map((n) => [n.id, n])), stops = new Map(approaches.map((a) => [`${a.edge}:${a.end}`, a]));
     const ins = new Map<number, Path[]>(), outs = new Map<number, Path[]>();
     const add = (m: Map<number, Path[]>, k: number, p: Path) => { const l = m.get(k); if (l) l.push(p); else m.set(k, [p]); };
@@ -88,6 +96,7 @@ export class Network {
       if (a && b && e.level === 0 && !OFF_ROAD.has(e.cls) && total(e) - e.trim[0] - e.trim[1] < 10) { const x = root(a.junction), y = root(b.junction); if (x !== y) up.set(y, x); }
     }
     for (const e of g.edges) {
+      yield;
       const a = node.get(e.a), b = node.get(e.b);
       if (!a || !b || e.level !== 0 || OFF_ROAD.has(e.cls)) continue;
       const ja = root(a.junction), jb = root(b.junction), whole = total(e);
@@ -113,7 +122,7 @@ export class Network {
         add(outs, end ? ja : jb, p);
       }
     }
-    for (const [j, list] of ins) this.join(j, list, outs.get(j) ?? []);
+    for (const [j, list] of ins) { yield; this.join(j, list, outs.get(j) ?? []); }
   }
 
   private path(pts: Float64Array, speed: number, junction: number): Path {
