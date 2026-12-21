@@ -106,7 +106,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
     if "cut" in k and style != "curly":          # between the hair and the skull is hair: no hollow one could look through, and neighbouring locks lie together
         up = smooth(H.ey - .045, H.ey - .005, G.ax[1])[None, :, None]; F = F * (1 - up) + np.minimum(F, closing(G, F, .013)) * up; F = np.minimum(F, closing(G, F, .005))
     from scipy.ndimage import gaussian_filter
-    v, f = G.surface(gaussian_filter(F, k.get("soft", 1.5))); v, f, _ = biggest(v, f, keep=3); n_ = normals(v, f); cloud = None
+    v, f = G.surface(gaussian_filter(F, k.get("soft", 1.5))); v, f, _ = biggest(v, f, keep=3, least=.03); n_ = normals(v, f); cloud = None
     if style in ("afro", "curly"):                                              # the soft body of curly hair, without its curls
         a, b = G.surface(gaussian_filter(F, (.0085 if style == "afro" else .0065) / grid) - .0012); a, b, _ = biggest(a, b); a, b = even(a, b, .0055); cloud = (a, b if np.einsum("ij,ij->", normals(a, b), a - a.mean(0)) > 0 else b[:, ::-1])
     if np.einsum("ij,ij->", n_, v - v.mean(0)) < 0: f = f[:, ::-1]; n_ = -n_
