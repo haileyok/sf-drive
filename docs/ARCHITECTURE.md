@@ -234,10 +234,14 @@ The ground comes first: rerun `buildings.py --reuse` after `ground_mesh.py`, the
 ### FACADES
 `src/buildings/index.ts` exports `buildTile(json, lod, ask?): MeshData[]` (pure TypeScript, no Babylon import, runs in a worker
 and in Node); `src/buildings/material.ts` exports `createFacadeMaterial(scene, env, sky)`, one material for all building meshes.
-`src/buildings/houses.ts` holds and draws all houses. They lie in a few large buffers (walls and glass; near the camera, levels 1 to 3), and one
-call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`): some 30 calls for the city with its shadow maps. All buffers are made at the start (`ROOM`; `dev/room.ts` says
-how full they get over the city, `?room=0.4` makes them smaller for tests); if one is full, the houses farthest away go back to a plainer form. Vertices are packed (`pack.ts`): 28 bytes near by, 24 from level 1
-on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card, and above 12 m/s no new joinery and level 0 only within 70 m.
+`src/buildings/houses.ts` holds and draws all houses. Their vertices lie in a few large buffers (walls and glass; near the camera, levels 1 to 3), their
+indices in lists of 65,000 to 520,000 (`LIST`), and one call per list draws the parts that a pass sees (`byChoice` in `core/view.ts`): 40 to 80 calls for the city with its shadow maps, at most 45 in one
+pass. The large buffers are made at the start (`ROOM`; `dev/room.ts` says how full they get over the city, `?room=0.4` makes them smaller for tests); if one is full, the houses farthest away go back
+to a plainer form. Vertices are packed (`pack.ts`): 28 bytes near by, 24 from level 1
+on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card, and one list, and above 12 m/s no new joinery and level 0 only within 70 m.
+No `bufferSubData` into anything the card draws from: on a Mac (ANGLE on Metal) each of them makes a new buffer of the full size and has the rest copied, and after one into an index buffer the next draw
+waits until the card has nothing left to do, four or five pictures, and goes through the whole list. So vertices go into a small buffer that is free and the card copies them over (`Ferry`), and a list to
+which something was added is sent whole, with `bufferData` (`Bundle`). The same holds for everybody else's buffers.
 Script: nothing is looked at again before the eye has gone far enough to change the answer (`way`, `due`), houses are numbers in typed arrays, eight neighbours are one block with one box and
 one piece of the index list that is sorted by where the triangles look, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
 runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
