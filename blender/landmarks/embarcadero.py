@@ -211,20 +211,24 @@ def apron(B, ring, name, out=8.0, step=4.0, whole=None):
     def z(x, y):
         w = 1 / ((S[:, 0] - x) ** 2 + (S[:, 1] - y) ** 2 + .05) ** 1.5
         return float((w * S[:, 2]).sum() / w.sum()) - .02
-    x0, y0, x1, y1 = A.bounds
-    with B.paint(col("#7f766b"), .02):
-        for i in range(int((x1 - x0) / step) + 1):
-            for j in range(int((y1 - y0) / step) + 1):
-                q = A.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
-                for g in getattr(q, "geoms", [q]):
-                    if g.geom_type != "Polygon" or g.area < .01:
-                        continue
-                    r = list(orient(g).exterior.coords)[:-1]
-                    for a in tessellate_polygon([[Vector((x, y, 0)) for x, y in r]]):
-                        v = [r[k] for k in a]
-                        if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
-                            v = v[::-1]
-                        B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], M.stone)
+    # paving of the city's sidewalk colour inside a border of dark granite, so the seam with the city's ground reads as meant: 30 cm of it
+    # lie under the edge of the ground (ground_gaps reaches that far under it), 30 cm are seen
+    edge = A.difference(A.buffer(-.60, join_style=2))
+    for part, tint, mat in ((A.buffer(-.60, join_style=2), col("#959189"), M.stone), (edge, col("#57544f"), M.granite)):
+        x0, y0, x1, y1 = part.bounds
+        with B.paint(tint, .02):
+            for i in range(int((x1 - x0) / step) + 1):
+                for j in range(int((y1 - y0) / step) + 1):
+                    q = part.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
+                    for g in getattr(q, "geoms", [q]):
+                        if g.geom_type != "Polygon" or g.area < .005:
+                            continue
+                        for t in tessellate_polygon([[Vector((x, y, 0)) for x, y in r] for r in [list(orient(g).exterior.coords)[:-1]] + [list(h.coords)[:-1] for h in orient(g).interiors]]):
+                            rr = [c for r in [list(orient(g).exterior.coords)[:-1]] + [list(h.coords)[:-1] for h in orient(g).interiors] for c in r]
+                            v = [rr[k] for k in t]
+                            if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
+                                v = v[::-1]
+                            B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], mat)
 
 
 def bays_(L, step=6.3):

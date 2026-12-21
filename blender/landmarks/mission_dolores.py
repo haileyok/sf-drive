@@ -1329,7 +1329,22 @@ def wing(B):
 
 # ------------------------------------------------------------------ all together
 
+FOOT = [(-13.4, 29.9), (-13.4, 19.3), (-6.4, 19.3), (-6.4, -6.0), (-7.0, -31.0), (18.7, -31.0), (18.7, -26.0), (21.4, -6.0), (21.4, 30.0), (12.4, 30.2), (8.0, 32.4), (3.6, 32.4), (0.1, 30.0)]
+
+
+def ground(B):
+    """the city's ground reaches the outer walls; between the houses, in the passage south of the old church, it is open: paving there"""
+    c, s = math.cos(math.radians(OA)), math.sin(math.radians(OA))
+    o = Poly([(OX + x * c - y * s, OY + x * s + y * c) for x, y in ((-16.2, -.2), (-5.4, -1.8), (5.4, -1.8), (5.4, 44.4), (-9.8, 44.4), (-9.8, 10.2), (-16.2, 1.0))])
+    g = ground_gaps("mission_dolores", Poly(FOOT).union(o).buffer(.3, join_style=2))
+    if not g.is_empty and g.area > .05:
+        log(f"paving between the houses: {g.area:.1f} m2")
+        open_ground(B, "mission_dolores", g, step=6.0)
+
+
 def build(B):
+    if B.fine:
+        ground(B)
     with B.put(AX):
         lower(B)
         upper(B)
