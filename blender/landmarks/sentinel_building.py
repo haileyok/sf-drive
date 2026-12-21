@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from classic import *  # noqa
+import classic
 import lkit
 
 S = Site("sentinel_building", 958.2, 2030.55, 0.0, 9.8, "lidar 2023; front = the round tower, looking north", lots=(46496,))
@@ -604,8 +605,14 @@ def floods(k, l):
     return o
 
 
+def foot_():
+    return [R0, R1, L1, L0] + arcpts(*C, 1.9, -185, 62, 10)
+
+
 def build(B):
     walls(B)
+    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
+        classic.pave_foot(B, S.name, foot_())
     log("walls")
     tower(B)
     log("tower")
@@ -698,4 +705,4 @@ if __name__ == "__main__":
         n = flag("look")
         look(ob, S.name, EYES, only=None if n is True else [int(v) for v in str(n).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[R0, R1, L1, L0] + arcpts(*C, 1.9, -185, 62, 10), extrude=2.0, reach=4.0, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)
+    publish(S, build, far, V, footprint=foot_(), extrude=2.0, reach=4.0, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)

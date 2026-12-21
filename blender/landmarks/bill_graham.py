@@ -849,8 +849,15 @@ def faces(B):
         note(f"face {i}")
 
 
+def foot_():
+    return [(-XE, YW), (XE, YW), (XE, 36.7), (49.6, 40.3), (-49.6, 40.3), (-XE, 36.7)]
+
+
 def build(B):
     faces(B)
+    from shapely.geometry import box as sbox
+    if B.fine:      # the old lot was larger: paving where the ground doesn't reach the walls
+        classic.pave_foot(B, S.name, foot_(), keep=sbox(-90, -30, -55, 60).union(sbox(55, -30, 90, 60)))
     crown(B)
     note("crown")
     marquee(B)
@@ -930,4 +937,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, S.name, EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
     else:
-        publish(S, build, far, V, footprint=[(-XE, YW), (XE, YW), (XE, 36.7), (49.6, 40.3), (-49.6, 40.3), (-XE, 36.7)], extrude=2.4, reach=5.0, far_size=1024, mid=85, to=350, wear=wear)
+        publish(S, build, far, V, footprint=foot_(), extrude=2.4, reach=5.0, far_size=1024, mid=85, to=350, wear=wear)

@@ -960,6 +960,8 @@ def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
             if h:
                 Q.append((q.x, q.y, h.z))
     Q = np.array(Q)
+    if not len(Q):
+        return None
     log(f"open ground: {len(Q)} heights at the edge, {Q[:, 2].min():.2f} to {Q[:, 2].max():.2f}")
 
     def z(x, y):
@@ -980,6 +982,18 @@ def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
                             v = v[::-1]
                         B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], mat or M.stone)
     return z
+
+
+def pave_foot(B, name, foot, out=4.0, inner=.3, keep=None, tint=None):
+    """paving where the ground doesn't reach the walls of a footprint (model frame): ground_gaps from `inner` inside it to `out` outside, within `keep`"""
+    from shapely.geometry import Polygon
+    p = Polygon(foot).buffer(0)
+    a = p.buffer(out, join_style=2).difference(p.buffer(-inner, join_style=2))
+    g = ground_gaps(name, a if keep is None else a.intersection(keep))
+    if g.is_empty or g.area < .05:
+        return
+    log(f"paving round the foot: {g.area:.1f} m2")
+    open_ground(B, name, g, step=6.0, tint=tint)
 
 
 def grime(ob, name, k=.42, high=.16, low=.10):
