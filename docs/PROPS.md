@@ -138,6 +138,11 @@ parklets into the parking lane, parked cars that reach into a lane go (1142 of 7
 where that is nearer than the edge of the outer lane and 0.75 m; bicycles keep 0.6 m from it (`riders.ts`), in a painted lane where the thing reaches into that from outside. After either: `wires.py` (wires hang on those poles) and
 `nightlight.py` (lamps).
 
+**On new ground** (`pipeline/streets_walls.py <ground folder the rows were made on>`, whenever `data/ground` has new heights or walls): everything takes the height of the ground it stands on now. No trunk stands within
+0.6 m of a retaining wall (`WORK/ground_drops.pkl`) or on stairs: it moves to the nearest free place of its lot, and goes where there is none (39 of 98,651). The cars of the parking lots are parked anew from `lots.json`.
+Trees on uneven ground get three more numbers, `[x, y, z, h, s, variant, slope east, slope north, metres to the next wall]`, 0 metres = nothing fits at its foot. `Props.foot` goes by them: a paved bed only on
+ground of less than 15 degrees with room round it, plain earth otherwise, nothing where it is steeper than 32. Afterwards `wires.py`, `nightlight.py`, `buildings_skyline.py` (crowns) and `tools/woods.mjs` (trees far away).
+
 ## Street lamps
 
 `heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
@@ -402,6 +407,11 @@ Its paint comes from `src/game/drive.ts`.
 - `build.py sport <out.npz> --look ... --drive` makes it, `export.py` packs it (`CAR_TEX` names another folder with textures), `bundle.py <folder> traffic` afterwards.
 
 The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the look's `seed`: tone, shirt with collar, band or hood, hair or cap. Their hair lies on the strands of the area `hair` of the car sheet (`tex.py`).
+
+**Ways across a junction** (`network.ts`): the lanes on both sides are seldom in line, by up to several metres. A car follows its lane with both axles, so a short curve from one end to the other threw it to the side
+(3,200 of 13,400 straight crossings with more than 10 m/s²). Where that is so the way begins before the junction and ends behind it (`Turn.lead`, `trail`: metres to the right of the lane's line, one number per metre;
+`skip`: so much of the next lane belongs to the turn; at a stop line at most a third of it lies before the line). Lanes are smoothed (`smooth`, `round`) and have a speed for each bend that is still sharp (`Path.bends`),
+2.2 m/s² to the side. Neighbours look at where a car really is (`Sim.spot`), not at the middle of its lane.
 
 ### People on bicycles
 

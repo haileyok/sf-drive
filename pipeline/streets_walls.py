@@ -4,7 +4,7 @@
 
   1. everything of props/ whose ground is another now goes up or down with it; the signs with their poles, the cars with their wheels on it
   2. trees and what else stands in a wall or nearer to it than its trunk, roots or foot need step away from it, on their own side; who finds no room there goes
-  3. the stairs through the walls stay free
+  3. the stairs through the walls stay free; the cars of the parking lots are parked anew (WORK/lots.json), clear of walls and trees
   4. a tree gets the height of the ground as it is drawn, and where the coarse heights of the game (one number for 2 m) don't tell how the ground lies at its foot,
      three more numbers: how it rises to the east and to the north, and how many metres are free of steps (0: nothing fits there but the trunk)
 
@@ -24,7 +24,7 @@ from scipy.spatial import cKDTree
 
 import ground_height
 from common import CORE, OUT, TILE, WORK, tile_id
-from streets_cars import BODY
+from streets_cars import BODY, lots
 from streets_data import masks
 from streets_tidy import FOOT, LOW, R, load, save
 from streets_trees import CLASS
@@ -66,6 +66,9 @@ def main():
     assert not (out / "props").is_symlink(), "props/ is a link to somebody else's"
     rows, keep = load(old)
     where = keep[1]
+    c = np.array([(r[0], r[2]) for r in rows["parked_car"]])
+    rows["parked_car"] = [r for r, s in zip(rows["parked_car"], masks().curb(c[:, 0], c[:, 1])) if s > 0]      # those in the lots stand behind a kerb, all others in the street
+    print(len(c) - len(rows["parked_car"]), "cars in the lots before")
     flat = [(k, r) for k, l in rows.items() for r in l]
     xz = np.array([(r[0], r[2]) for _, r in flat])
     # ---- tiles whose ground is another, and only points there
@@ -224,7 +227,13 @@ def main():
             f = out / "props" / f"{i}_{j}.json"
             if not f.exists() or json.loads(f.read_text()) != d:
                 f.write_text((old / "props" / f.name).read_text())
+    new = lots(rows["parked_car"], [(r[0], r[2]) for k, l in rows.items() if k != "parked_car" for r in l]).tiles()
     print(save(out, rows, keep), "tiles written")
+    for t, d in new.items():
+        f = out / "props" / f"{t}.json"
+        have = json.loads(f.read_text()) if f.exists() else {}
+        have.setdefault("parked_car", []).extend(d["parked_car"])
+        n = f.with_suffix(".tmp"); n.write_text(json.dumps(have, separators=(",", ":"))); n.replace(f)
     return rows
 
 
