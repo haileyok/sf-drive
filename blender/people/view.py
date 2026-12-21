@@ -3,13 +3,16 @@ import sys
 import numpy as np
 from PIL import Image
 import quick
+from forms import smooth
 from mh import WORK, norm
 from looks import LOOKS
 
 
 class Baked:
+    both = False                                                              # drawn from both sides
+
     def __init__(s, name, form=0, pick=None):
-        z = np.load(WORK + f"baked/{name}/baked.npz"); a = 0 if form == 0 else 1; s.v, s.f, s.u, s.n, s.p = (z[f"{k}{form}"] for k in "vfunp"); s.pic = {k: z[f"{k}{a}"] for k in ("colour", "tint", "bump", "hollow")}; L = next(l for l in LOOKS if l["name"] == name); s.look = L; pick = pick or {}; s.pal = np.full((9, 3), .5)
+        z = np.load(WORK + f"baked/{name}/baked.npz"); a = 0 if form == 0 else 1; s.v, s.f, s.u, s.n, s.p = (z[f"{k}{form}"] for k in "vfunp"); s.pic = {k: z[f"{k}{a}"] for k in ("colour", "tint", "bump", "hollow")}; L = next(l for l in LOOKS if l["name"] == name); s.look = L; pick = pick or {}; s.pal = np.full((9, 3), .5); s.both = form == 0
         for i, k in enumerate(("skin", "hair", "top", "jacket", "legs", "shoes")): t = L["tint"].get(k) or [[.5] * 3]; s.pal[i] = t[pick.get(k, 0) % len(t)]
 
 
@@ -22,17 +25,20 @@ def show(path, people, eye, at, fov=25, size=(420, 800), sun=(.55, .75, .55), ss
     V, F, U, N, P, K = [], [], [], [], [], []; at_ = 0
     for i, (b, xz, yaw) in enumerate(people): a = np.radians(yaw); R = np.array([[np.cos(a), 0, -np.sin(a)], [0, 1, 0], [np.sin(a), 0, np.cos(a)]]); V.append(b.v @ R + [xz[0], 0, xz[1]]); N.append(b.n @ R); F.append(b.f + at_); U.append(b.u); P.append(b.p); K.append(np.full(len(b.f), i)); at_ += len(b.v)
     g = 60.; V.append(np.array([[-g, 0, -g], [-g, 0, g], [g, 0, g], [g, 0, -g.real]])); N.append(np.tile([0, 1., 0], (4, 1))); F.append(np.array([[0, 1, 2], [0, 2, 3]]) + at_); U.append(np.zeros((4, 2))); P.append(np.full(4, 15)); K.append(np.full(2, -1)); V, F, U, N, P, K = (np.concatenate(x) for x in (V, F, U, N, P, K)); S = quick.Scene([(V, F, (.5, .5, .5))]); W, H = size[0] * ss, size[1] * ss; eye, at = np.array(eye, float), np.array(at, float); f = norm(at - eye); r = norm(np.cross([0, 1, 0], f)); u = np.cross(f, r); t = np.tan(np.radians(fov / 2)); y, x = np.mgrid[0:H, 0:W]; d = norm(f + r * ((x + .5) / W * 2 - 1).reshape(-1, 1) * t * W / H + u * (1 - (y + .5) / H * 2).reshape(-1, 1) * t); o = np.broadcast_to(eye, d.shape); i, a, b, far = S.hit(o, d); geo = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
-    for _ in range(8):                                                       # the game does not draw the back of a triangle
-        k = np.flatnonzero((i >= 0) & ((geo[np.maximum(i, 0)] * d).sum(1) > 0) & (K[np.maximum(i, 0)] >= 0))
+    two = np.array([b.both for b, _, _ in people]); die = np.random.default_rng(5); new = np.ones(len(i), bool)
+    for _ in range(24):                                                      # the game draws the back of a triangle for hair and lashes of the closest form only, and hair has holes
+        z = np.maximum(i, 0); w = np.stack([1 - a - b, a, b], 1)[..., None]; hr = (i >= 0) & (K[z] >= 0) & (P[F[z, 0]] == 1) & new; gone = np.zeros(len(i), bool); q = np.flatnonzero(hr)
+        for m_, (B, _y, _z) in enumerate(people): j = q[K[i[q]] == m_]; al = smooth(.25, .75, tex(B.pic["tint"], (U[F[i[j]]] * w[j]).sum(1))[:, 0]) if len(j) else 0; nn = np.abs((norm((N[F[i[j]]] * w[j]).sum(1)) * d[j]).sum(1)) if len(j) else 0; gone[j] = die.random(len(j)) > al * (.3 + .7 * smooth(0, .36, nn))
+        k = np.flatnonzero(((i >= 0) & ((geo[z] * d).sum(1) > 0) & ~(two[K[z]] & np.isin(P[F[z, 0]], (1, 7))) & (K[z] >= 0)) | gone)
         if not len(k): break
-        i2, a2, b2, t2 = S.hit(o[k] + d[k] * (far[k] + 1.5e-5)[:, None], d[k]); i[k], a[k], b[k], far[k] = i2, a2, b2, far[k] + 1.5e-5 + t2
+        new[:] = False; new[k] = True; i2, a2, b2, t2 = S.hit(o[k] + d[k] * (far[k] + 1.5e-5)[:, None], d[k]); i[k], a[k], b[k], far[k] = i2, a2, b2, far[k] + 1.5e-5 + t2
     h = np.flatnonzero(i >= 0); img = np.tile(np.array(back, float), (len(d), 1)) * (1 + .25 * d[:, 1:2]); T = F[i[h]]; w = np.stack([1 - a[h] - b[h], a[h], b[h]], 1)[..., None]; n = norm((N[T] * w).sum(1)); uv = (U[T] * w).sum(1); p = eye + d[h] * far[h][:, None]; vw = -d[h]; part = P[T[:, 0]]; who = K[i[h]]
     e1, e2, u1, u2 = V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]], U[T[:, 1]] - U[T[:, 0]], U[T[:, 2]] - U[T[:, 0]]; dt = u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1]; dt = np.where(np.abs(dt) < 1e-14, 1, dt); tu, tv = norm((e1 * u2[:, 1:2] - e2 * u1[:, 1:2]) / dt[:, None]), norm((e2 * u1[:, 0:1] - e1 * u2[:, 0:1]) / dt[:, None]); col = np.tile(np.array(ground, float), (len(h), 1)); rough = np.full(len(h), .9); ao = np.ones(len(h))
     for k, (B, _, _) in enumerate(people):
         m = who == k
         if not m.any(): continue
-        c = tex(B.pic["colour"], uv[m]); ti = tex(B.pic["tint"], uv[m]) * (part[m] <= 5)[:, None]; bu = tex(B.pic["bump"], uv[m]); col[m] = c * (1 - ti + 2 * B.pal[np.minimum(part[m], 8)] * ti); rough[m] = bu[:, 2]; ao[m] = tex(B.pic["hollow"], uv[m])[:, 0]; n[m] = norm(n[m] + tu[m] * (bu[:, :1] * 2 - 1) - tv[m] * (bu[:, 1:2] * 2 - 1))
-    L = norm(np.array(sun, float)); lit = ~S.shade(p + n * 2e-3 + L * 4e-3, np.broadcast_to(L, p.shape)); bl = n @ L; sk = part == 0; wr = np.where(sk[:, None], [[.22, .09, .06]], np.where((part == 1)[:, None], .25, 0.)); df = np.clip((bl[:, None] + wr) / (1 + wr) ** 2, 0, 1); rg = np.random.default_rng(2); gr = who < 0; am = np.zeros(len(h))
+        c = tex(B.pic["colour"], uv[m]); ti = np.where((part[m] == 1)[:, None], 1, tex(B.pic["tint"], uv[m])) * (part[m] <= 5)[:, None]; bu = tex(B.pic["bump"], uv[m]); col[m] = c * (1 - ti + 2 * B.pal[np.minimum(part[m], 8)] * ti); rough[m] = bu[:, 2]; ao[m] = tex(B.pic["hollow"], uv[m])[:, 0] * np.where((geo[i[h[m]]] * d[h[m]]).sum(1) > 0, .45, 1); n[m] = norm(n[m] + tu[m] * (bu[:, :1] * 2 - 1) - tv[m] * (bu[:, 1:2] * 2 - 1))
+    L = norm(np.array(sun, float)); lit = ~S.shade(p + n * 2e-3 + L * 4e-3 + (n * .016 + L * .012) * (part == 1)[:, None], np.broadcast_to(L, p.shape)); bl = n @ L; sk = part == 0; wr = np.where(sk[:, None], [[.22, .09, .06]], np.where((part == 1)[:, None], .25, 0.)); df = np.clip((bl[:, None] + wr) / (1 + wr) ** 2, 0, 1); rg = np.random.default_rng(2); gr = who < 0; am = np.zeros(len(h))
     if gr.any():
         for _ in range(sky): q = norm(rg.normal(size=(gr.sum(), 3))); q = norm(n[gr] + q * .98); am[gr] += ~S.shade(p[gr] + n[gr] * 2e-3, q)
         am[gr] /= sky

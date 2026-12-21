@@ -17,6 +17,9 @@ import type { Scene } from "@babylonjs/core/scene";
  */
 export const MOVERS = 1024;
 
+/** How fast the crowd's steps grow with the way: the last one is 0.6 (e^20G - 1) = 130 pixels. Who rides beside a cyclist at 3 m sees both the street and the rider go that far in a picture, against one another. */
+const GROW = 0.27;
+
 export const MOVER_GLSL = /* glsl */ `
 /** number of the thing (1 ..) and share of ambient light in one 16-bit float */
 float packMover(float id, float amb, float noise) { return unpackHalf2x16(0x4000u + uint(id + 0.5) * 8u + uint(clamp(amb, 0.0, 1.0) * 7.0 + noise)).x; }
@@ -26,16 +29,16 @@ float moverAmbient(float a) { uint b = packHalf2x16(vec2(a, 0.0)) & 0xffffu; ret
 vec2 crowdMotion(vec4 c) {
   int n = int(((packHalf2x16(vec2(c.a, 0.0)) & 0xffffu) - 0x6000u) >> 2u); uint r = packHalf2x16(vec2(c.r, 0.0)), g = packHalf2x16(vec2(c.g, 0.0)), b = packHalf2x16(vec2(c.b, 0.0));
   vec2 k = vec2(float(n % 41), float(n / 41)) - 20.0, part = vec2(float((r & 7u) * 2u + (g & 1u)), float((b & 7u) * 2u + ((g >> 1u) & 1u))) / 16.0 + 0.03125;
-  return sign(k) * 0.6 * (exp(0.2 * (abs(k) - 1.0 + part)) - 1.0) / vec2(1920.0, 1080.0);
+  return sign(k) * 0.6 * (exp(${GROW} * (abs(k) - 1.0 + part)) - 1.0) / vec2(1920.0, 1080.0);
 }`;
 
 /**
  * The people of the crowd (world/people) have no numbers: their alpha says how far each point of them went over the picture, arms and legs for themselves.
- * `go` in 1920ths and 1080ths of it, 41 x 41 steps that grow with the way. A step alone is a fifth of the way, which frays the edges of whoever walks
+ * `go` in 1920ths and 1080ths of it, 41 x 41 steps that grow with the way. A step alone is a quarter of the way, which frays the edges of whoever walks
  * past close by: the last bits of red, green and blue, less than one can see, say where between two steps it lies, in sixteenths. Glass in front wipes them out.
  */
 export const CROWD_GLSL = /* glsl */ `
-vec2 crowdStep(float go) { float k = min(5.0 * log(1.0 + abs(go) / 0.6), 19.99); return abs(go) < 0.01 ? vec2(0.0) : vec2(sign(go) * (floor(k) + 1.0), floor(fract(k) * 16.0)); }
+vec2 crowdStep(float go) { float k = min(${(1 / GROW).toFixed(4)} * log(1.0 + abs(go) / 0.6), 19.99); return abs(go) < 0.01 ? vec2(0.0) : vec2(sign(go) * (floor(k) + 1.0), floor(fract(k) * 16.0)); }
 vec4 packCrowd(vec2 go, vec4 c, float noise) {
   vec2 x = crowdStep(go.x), y = crowdStep(go.y); uint i = uint(x.y), j = uint(y.y); vec3 rgb = clamp(c.rgb, 0.0, 6e4);
   uint r = (packHalf2x16(vec2(rgb.r, 0.0)) & 0xfff8u) | (i >> 1u), g = (packHalf2x16(vec2(rgb.g, 0.0)) & 0xfff8u) | (i & 1u) | ((j & 1u) << 1u), b = (packHalf2x16(vec2(rgb.b, 0.0)) & 0xfff8u) | (j >> 1u);

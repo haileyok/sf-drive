@@ -96,33 +96,48 @@ def room(w, p, d, most, give=.006, gap=.003, closed=True):
     k = max(2, int(len(p) * .035)); md = "wrap" if closed else "nearest"; return gaussian_filter1d(minimum_filter1d(top, 2 * k + 1, mode=md), k, mode=md)
 
 
+class Throat:
+    """the neck as it is under a collar: how far its skin is from the line through its bones, by direction and height; the jaw does not count"""
+    def __init__(s, w):
+        P = w.P; u = np.unique(w.f); v = P.v[u]; s.a, s.b = P.J["neck"], P.J["head"]; e = v - s.axis(v[:, 1]); rad = np.hypot(e[:, 0], e[:, 2]); on = (rad < .11) & (np.abs(v[:, 1] - s.a[1] - .04) < .12) & ((P.W24[u, BI["head"]] + P.W24[u, BI["neck"]]) > .25); s.rad, s.h, s.ang = rad[on], v[on, 1], np.arctan2(e[on, 0], e[on, 2]); s.below = getattr(w, "below", False)
+
+    def axis(s, y): return s.a + (s.b - s.a) * ((y - s.a[1]) / (s.b[1] - s.a[1]))[..., None]
+
+    def _r(s, t, y): da = np.abs((s.ang[None] - t[:, None] + np.pi) % (2 * np.pi) - np.pi); k = np.exp(-(da / .16) ** 2 - ((s.h[None] - y[:, None]) / .010) ** 2) + 1e-9; return (k * s.rad[None]).sum(1) / k.sum(1)
+
+    def radius(s, d, y): t = np.arctan2(d[:, 0], d[:, 2]); return np.minimum(s._r(t, y), np.maximum(s._r(t, np.full(len(t), s.a[1] + .022)) * 1.10, .046))
+
+    def hug(s, x, gap, k=1.):
+        """places round the neck come in to `gap` metres from its skin, as far as k says; what is closer stays"""
+        c = s.axis(x[:, 1]); e = (x - c) * [1, 0, 1]; l = np.linalg.norm(e, axis=1); d = e / np.maximum(l, 1e-6)[:, None]; to = s.radius(d, x[:, 1]) + gap + .010 * s.below; return x + d * (np.minimum(to - l, 0) * k)[:, None]
+
+
 def neckband(q, r, wide=.020, thick=.0022, up=.22, inwards=.42, w=None):
     """the ribbed band of a tee or a sweater; with the wearer it ends below the jaw"""
     p, i, n, s = around(q, r, 5.); c = p.mean(0); d = norm(-i + np.array([0, up, 0]) + norm((c - p) * [1, 0, 1]) * inwards); wide = np.maximum(room(w, p, d, wide + .006) - .006, .012)[:, None] if w is not None and wide > .025 else wide; a = q["A"][r].copy(); a[:, 0] = s; a[:, 2] = 5; X, A = [], []
-    for k, h in ((0., 1.), (.33, 1.35), (.66, 1.3), (1., .9)): b = a.copy(); b[:, 1] = k * np.max(wide); X.append(p + d * wide * k + n * thick * h); A.append(b)
-    r = rows(q, r, X, A); lip(q, r, .004, .034); return q
+    H_ = Throat(w) if w is not None else None
+    for k, h in ((0., 1.), (.33, 1.35), (.66, 1.3), (1., .9)): b = a.copy(); b[:, 1] = k * np.max(wide); y = p + d * wide * k + n * thick * h; X.append(y if H_ is None else H_.hug(y, .007 + thick * h, .92 * smooth(.1, .8, k))); A.append(b)
+    r = rows(q, r, X, A); lip(q, r, .004, np.clip(.9 * wide, .012, .034) if np.ndim(wide) else .034); return q
 
 
-def rollneck(q, r, w, high=.044, off=.006, thick=.004, fall=1.05, seed=2):
+def rollneck(q, r, w, high=.036, off=.0035, thick=.0034, fall=1.05, seed=2):
     """a polo neck: from the rim up the neck, close to it, turned over once and down again; soft rings in it"""
-    P = w.P; u = np.unique(w.f); v = P.v[u]; a, b = P.J["neck"], P.J["head"]; p, i, n, s = around(q, r, 5.); axis = lambda y: a + (b - a) * ((y - a[1]) / (b[1] - a[1]))[..., None]; d = norm((p - axis(p[:, 1])) * [1, 0, 1]); S = s[-1]; m = len(r); y0 = p[:, 1]; top = np.median(y0) + high + .25 * (y0 - np.median(y0))
-    e = v - axis(v[:, 1]); rad = np.hypot(e[:, 0], e[:, 2]); on = (rad < .11) & (np.abs(v[:, 1] - top.mean()) < .12) & ((P.W24[u, BI["head"]] + P.W24[u, BI["neck"]]) > .25); e, rad, h = e[on], rad[on], v[on, 1]; ang = np.arctan2(e[:, 0], e[:, 2]); mine = np.arctan2(d[:, 0], d[:, 2])
-    def neck(y):
-        da = np.abs((ang[None] - mine[:, None] + np.pi) % (2 * np.pi) - np.pi); k = np.exp(-(da / .16) ** 2 - ((h[None] - y[:, None]) / .010) ** 2) + 1e-9; g = (k * rad[None]).sum(1) / k.sum(1); return gaussian_filter1d(g, m * .02, mode="wrap")
+    H_ = Throat(w); a, axis = H_.a, H_.axis; p, i, n, s = around(q, r, 5.); d = norm((p - axis(p[:, 1])) * [1, 0, 1]); S = s[-1]; m = len(r); y0 = p[:, 1]; top = np.median(y0) + high + .25 * (y0 - np.median(y0)); neck = lambda y: gaussian_filter1d(H_.radius(d, y), m * .02, mode="wrap")
     wave = lambda k, f: .0011 * np.sin(s / S * 2 * np.pi * f + k * 2.1 + seed) + .0008 * np.sin(s / S * 2 * np.pi * (f * 2 + 1) - k * 1.3); X, A = [], []; R0 = np.linalg.norm((p - axis(y0)) * [1, 0, 1], axis=1); base_ = q["A"][r].copy(); base_[:, 0] = s; base_[:, 2] = 5; run = 0.; prev = p; low = neck(top)
-    y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0)); top = np.minimum(top, y1 + np.maximum(room(w, p, np.tile([0, 1., 0], (m, 1)), high + .03) - .008, .018))
-    for k, t in enumerate((.16, .34, .54, .78, 1., 1.05, .98, .80, .60, .35, 1 - fall)):
-        out = k > 4; y = (y1 if t > .3 or out else .5 * y0 + .5 * y1); y = y + (top - y) * min(t, 1.05) + (.0015 * np.sin(s / S * 12.6 + 1) if k > 7 else 0); g = np.maximum(neck(y), low * .97) + off; g = g + (R0 - g) * (max(1 - t / .50, 0) ** 1.7 if not out else .28 * max(1 - (t + .1) / .5, 0) ** 1.5); g = g + wave(k if not out else k * .5, 5) + (thick * (0, .9, 2.0, 2.5, 2.8, 2.9, 2.7)[k - 4] if k > 4 else 0); x = axis(y) + d * g[:, None]; x[:, 1] = y; run += np.linalg.norm(x - prev, axis=1).mean(); prev = x; c = base_.copy(); c[:, 1] = run; X.append(x); A.append(c)
+    y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0)); top = np.minimum(top, y1 + np.maximum(room(w, p, np.tile(norm((H_.b - H_.a)[None] * [1, 1, 1.25]), (m, 1)), high + .04, give=.009) - .016, .020))          # up along the neck, which leans forward
+    up = lambda t: y1 + (top - y1) * t; lay = lambda t: np.maximum(neck(up(t)), low * .97) + off + np.maximum(R0 - neck(up(t)) - off, 0) * max(1 - t / .50, 0) ** 1.7          # the inner layer: from the rim to the neck and up along it
+    for k, t in enumerate((.16, .34, .54, .78, 1., 1.05, .98, .80, .60, .40, 1.24 - fall)):
+        out = k > 4; y = up(t) + (.0015 * np.sin(s / S * 12.6 + 1) if k > 7 else 0); g = lay(min(t, 1.)) + wave(k if not out else k * .5, 5) + (thick * (0, .9, 1.9, 2.5, 2.8, 2.8, 2.5)[k - 4] if k > 4 else 0); x = axis(y) + d * g[:, None]; x[:, 1] = y; run += np.linalg.norm(x - prev, axis=1).mean(); prev = x; c = base_.copy(); c[:, 1] = run; X.append(x); A.append(c)
     e = A[-1].copy(); e[:, 2] = 8; o = d * thick; X += [X[-1] - o * .5 - [0, .0014, 0], X[-1] - o + [0, .001, 0]]; A += [e, e]; own = add(q, q["x"][r].copy(), np.zeros((0, 3), int), q["A"][r].copy(), q["W"][r].copy()); rows(q, own, X, A, W=q["W"][r], back=True); return q
 
 
-def collar(q, r, w, notch=-.045, lapel=.085, wide=.066, stand=.026, brk=1.02, thick=.0045, lift=.006, shirt=False):
+def collar(q, r, w, notch=-.045, lapel=.085, wide=.066, stand=.022, brk=1.02, thick=.0045, lift=.006, shirt=False):
     """collar and lapels of an open front; brk: height where the lapel begins (in the form); notch: height of the cut below the neck"""
     J = w.J; a = q["A"][r]; y = a[:, 5]; T = J["neck"][1]; low = int(np.argmin(np.where(np.abs(a[:, 4]) < .2, y, 9))); r = np.roll(r, -low); a = q["A"][r]; y = a[:, 5]; up = np.flatnonzero(y > brk); r = r[up[0]:up[-1] + 1]; p, i, n, s = around(q, r, 6., False); a = q["A"][r]; y = a[:, 5]; z = a[:, 6]; S = s[-1]; mid = s[np.argmin(z + 9 * (y < T - .02))]; hn = T + notch
     # metres along the rim from the notch, positive towards the back of the neck
     side = np.where(s < mid, 0, 1); sn = [s[(side == k)][np.argmin(np.abs(y[side == k] - hn) + 9 * (z[side == k] < 0))] for k in (0, 1)]; t = np.where(side == 0, s - sn[0], sn[1] - s); L0 = [sn[0], S - sn[1]]; L = np.where(side == 0, L0[0], L0[1]); back = np.minimum(np.abs(s - mid), 9); half = np.where(side == 0, mid - sn[0], sn[1] - mid)
     wl = lapel * np.clip((t + L) / L, 0, 1) ** .72; wc = wide * (1 - .10 * smooth(.5, 0, t / half)); wd = np.where(t < 0, wl, wc); wd = np.where(np.abs(t) < .016, np.minimum(wd, .030 + 2.4 * np.abs(t)), wd); h = stand * smooth(-.01, half * .75, t) + .004 * smooth(-L, -L * .7, t); k = 9; T_ = cKDTree(q["x"]); X, B = [], []; upv = np.array([0, 1., 0])
-    cn = w.P.J["neck"]; U = norm(-i * .45 + upv * .9 + norm((cn - p) * [1, 0, 1]) * (.42 * smooth(-.02, half * .4, t))[:, None]); fold = p + U * h[:, None] + n * .002
+    ds = S / len(r); i = norm(gaussian_filter1d(i, .014 / ds, axis=0, mode="nearest")); cn = w.P.J["neck"]; U = norm(-i * .45 + upv * .9 + norm((cn - p) * [1, 0, 1]) * (.42 * smooth(-.02, half * .4, t))[:, None]); fold = p + U * h[:, None] + n * .002; fold = Throat(w).hug(fold, .006, .95 * smooth(-.01, half * .35, t))
     return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .010 + .35 * h)
 
 
@@ -133,9 +148,13 @@ def over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, round_, puff=None, k=
     A0 = a.copy(); A0[:, 0] = s; A0[:, 2] = 5
     def lay(d):
         c = p + i * d[:, None]; j = T_.query(c, 6)[1]; m = norm(q["n"][j].mean(1)); g = q["x"][j].mean(1); c = c - m * ((c - g) * m).sum(1)[:, None]; return c + m * lift, m
-    end = np.maximum(wd - h * .6, .004) if end is None else end; E, m = lay(end); E = gaussian_filter1d(E, 1.2, axis=0, mode="nearest"); ctrl = fold + norm(m * [1, .2, 1]) * np.asarray(round_)[:, None] + U * .003
+    end = np.maximum(wd - h * .6, .004) if end is None else end; E, m = lay(end); E = gaussian_filter1d(E, max(1.2, .007 / max(np.median(np.diff(s)), 1e-4)), axis=0, mode="nearest"); j = T_.query(E, 6)[1]; g = ((E - q["x"][j].mean(1)) * m).sum(1); E = E + m * np.maximum(lift - g, 0)[:, None]; ctrl = fold + norm(m * [1, .2, 1]) * np.asarray(round_)[:, None] + U * .003
     for u in np.linspace(0, 1, k): c = (1 - u) ** 2 * fold[:, :] + 2 * u * (1 - u) * ctrl + u * u * E; b = A0.copy(); b[:, 1] = u * wd; X.append(c); B.append(b)
-    for u in ((.35, .7) if puff is None else np.linspace(.15, .9, 6)): c, _ = lay(end * u); on = X[int(round(u * (k - 1)))]; g = ((on - c) * m).sum(1); on += m * np.maximum(-g, 0)[:, None]
+    if puff is None:
+        for u in (.35, .7): c, _ = lay(end * u); on = X[int(round(u * (k - 1)))]; g = ((on - c) * m).sum(1); on += m * np.maximum(-g, 0)[:, None]
+    else:
+        O = np.stack([np.maximum(((lay(end * u)[0] - x) * m).sum(1), 0) for u, x in zip(np.linspace(0, 1, k), X)]); O = gaussian_filter1d(gaussian_filter1d(O, 1.6, axis=0, mode="nearest"), 4, axis=1, mode="nearest")
+        for x, g in zip(X, O): x += m * g[:, None]
     if puff is not None:
         for u, x in zip(np.linspace(0, 1, k), X): x += m * puff(u)[:, None]
     X = [gaussian_filter1d(x, .8, axis=0, mode="nearest") for x in X]; W = q["W"][r]; j = T_.query(E, 8)[1]; We = q["W"][j].mean(1); k0 = len(q["x"])
@@ -152,14 +171,14 @@ def begin(q, r, front=True):
 
 def shirtcollar(q, r, w, stand=.024, wide=.040, point=.068, gap=.004, thick=.0022, lift=.0035):
     """stand and fall of a buttoned shirt: points in front"""
-    r, p, i, n, a, s = begin(q, r); S = s[-1]; f = np.minimum(s, S - s); h = stand * smooth(-.004, .05, f) * (1 - .18 * smooth(.06, 0, f)) + .008; wd = wide + (point - wide) * smooth(.075, .006, f) * smooth(-.002, .012, f + .006); U = norm(np.array([0, 1., 0]) - i * .15 + norm((p.mean(0) - p) * [1, 0, 1]) * .22); h = np.minimum(h, np.maximum(room(w, p, U, .050, closed=False) - .008, .010)); fold = p + U * h[:, None] + n * .0015; return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .008 + .25 * h)
+    r, p, i, n, a, s = begin(q, r); S = s[-1]; f = np.minimum(s, S - s); h = stand * smooth(-.004, .05, f) * (1 - .18 * smooth(.06, 0, f)) + .008; wd = wide + (point - wide) * smooth(.075, .006, f) * smooth(-.002, .012, f + .006); U = norm(np.array([0, 1., 0]) - i * .15 + norm((p.mean(0) - p) * [1, 0, 1]) * .22); h = np.minimum(h, np.maximum(room(w, p, U, .050, closed=False) - .008, .010)); fold = p + U * h[:, None] + n * .0015; fold = Throat(w).hug(fold, .0045, .95); return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .008 + .25 * h)
 
 
-def hood(q, r, deep=.235, stand=.034, thick=.004, seed=1):
+def hood(q, r, w=None, deep=.235, stand=.017, thick=.004, seed=1):
     """a hood lying on the back: it stands round the neck, turns over, and hangs behind in soft folds"""
-    r, p, i, n, a, s = begin(q, r); S = s[-1]; t = np.abs(s / S - .5) * 2; wd = .050 + (deep - .050) * np.exp(-(t / .40) ** 2.4); h = stand * (1 - .35 * smooth(.6, 1., t)) * (1 + .15 * np.sin(s * 40 + seed)); U = norm(np.array([0, 1., 0]) - i * .5 + norm((p.mean(0) - p) * [1, 0, 1]) * .10); fold = p + U * h[:, None] + n * .004; b = np.exp(-(t / .42) ** 2); rg = np.random.default_rng(seed); ph = rg.uniform(0, 6.28, 4)
-    def puff(u): sh = np.sin(np.pi * min(u * 1.12, 1)) ** .8; w_ = .012 * np.sin(s * 34 + ph[0] + 3 * u) + .008 * np.sin(s * 61 + ph[1] - 4 * u) + .006 * np.sin(u * 13 + ph[2] + 8 * t); return (.014 + .034 * b) * sh + w_ * sh * (.35 + .65 * b)
-    q = over(q, r, p, i, n, a, s, h, wd, fold, U, .010, thick, .018 + .020 * b, puff, k=14, end=wd); q["A"][q["collar"]["first"]:, 2] = np.where(q["A"][q["collar"]["first"]:, 2] == 5, 6, q["A"][q["collar"]["first"]:, 2]); return q
+    r, p, i, n, a, s = begin(q, r); S = s[-1]; t = np.abs(s / S - .5) * 2; wd = .050 + (deep - .050) * np.exp(-(t / .40) ** 2.4); h = stand * (1 - .35 * smooth(.6, 1., t)) * (1 + .15 * np.sin(s * 40 + seed)); U = norm(np.array([0, 1., 0]) - i * .5 + norm((p.mean(0) - p) * [1, 0, 1]) * .10); fold = p + U * h[:, None] + n * .004; fold = fold if w is None else Throat(w).hug(fold, .012, .9 * smooth(1., .72, t)); b = np.exp(-(t / .42) ** 2); rg = np.random.default_rng(seed); ph = rg.uniform(0, 6.28, 4)
+    def puff(u): sh = np.sin(np.pi * min(u * 1.12, 1)) ** .8; w_ = .012 * np.sin(s * 34 + ph[0] + 3 * u) + .008 * np.sin(s * 61 + ph[1] - 4 * u) + .006 * np.sin(u * 13 + ph[2] + 8 * t); return (.005 + .040 * b) * sh + w_ * sh * (.35 + .65 * b)
+    q = over(q, r, p, i, n, a, s, h, wd, fold, U, .008, thick, .009 + .020 * b, puff, k=14, end=wd); q["A"][q["collar"]["first"]:, 2] = np.where(q["A"][q["collar"]["first"]:, 2] == 5, 6, q["A"][q["collar"]["first"]:, 2]); return q
 
 
 def cord(q, x0, long=.17, r=.0022, side=1, seed=0):
