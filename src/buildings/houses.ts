@@ -1020,6 +1020,8 @@ export class Houses {
   }
 
   private setFade(): void {
+    // panes that stay may follow others that go, in the next buffer
+    this.changing(STEADY, (m) => { if (nearFade.has(m)) rebind(m); });
     // the shader compares the same noise with both: what the one leaves out, the other draws
     for (const [k, v] of [[COMING, this.t], [GOING, this.t - 1]] as const) this.changing(k, (m) => { nearFade.set(m, v); if (!m.isEnabled()) m.setEnabled(true); rebind(m); });
   }
@@ -1044,7 +1046,8 @@ export class Houses {
   private fade(dt: number): void {
     if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) {
       // lists are made while drawing, which may stop or leave them for later: then the change comes at once, or it would never come
-      if (++this.idle > 60) this.finish();
+      // until then each mesh is given its own share in every picture (rebind): with that of the mesh before it what is going was drawn like what is still to come, and the house was gone
+      if (++this.idle > 60) this.finish(); else this.setFade();
       return;
     }
     this.t += dt / 0.35;
