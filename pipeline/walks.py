@@ -357,6 +357,7 @@ def squares(trail):
     m = trail[:NZ // n * n, :NX // n * n].reshape(NZ // n, n, NX // n, n).all((1, 3))        # 1 m
     paved = [(g, 1) for g, sign, _ in ground_plazas.load() if sign != ground_plazas.LID]     # rail yards, slopes and the lids of the reservoirs are open too, but nobody walks there
     m &= rasterize(paved, out_shape=m.shape, transform=Affine(1, 0, CORE[0], 0, 1, CORE[1])) == 1
+    land = heights()
     lab, _ = label(distance_transform_edt(m) > 4.2)
     out, area = [], []
     for k, (r, c) in enumerate(find_objects(lab), 1):
@@ -383,6 +384,8 @@ def squares(trail):
                 g = np.floor(P - o + .5).astype(int)
                 ok = (g >= 0).all(1) & (g[:, 0] < near.shape[1]) & (g[:, 1] < near.shape[0])
                 ok[ok] = near[g[ok, 1], g[ok, 0]]
+                drop = np.abs(np.diff(land(P[:, 0], P[:, 1]))) > .2                # a wall between two levels, or stairs
+                ok &= ~(np.r_[drop, False] | np.r_[False, drop])
                 j = np.flatnonzero(ok)
                 for run in np.split(j, np.flatnonzero(np.diff(j) > 4) + 1):
                     if len(run) > 20:
