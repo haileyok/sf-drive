@@ -406,7 +406,7 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     bool across = abs(G.x) > abs(G.y) * 1.5; vec2 W = across ? N.xz : T; vec3 wn = across ? vec3(T.x, 0.0, T.y) * -sign(dot(d, T)) : -N;
     // the map's cells melt the roofs of neighbours into one curve: each house has one height, that of its middle
     float at = dot(p, W), y = P.y + m * b; vec2 mid = p + W * ((floor(at / 7.6) + 0.5) * 7.6 - at) - wn.xz * 4.0;
-    float foot = textureLod(fSky, cityUv(p), 0.0).a, H = textureLod(fSky, cityUv(mid), 0.0).r; if (H - foot < 3.0) H = w.r;
+    float foot = textureLod(fSky, cityUv(p), 0.0).a, H = textureLod(fSky, cityUv(mid), 0.0).r; if (H - foot < 3.0 || (best < -px && y > H)) H = w.r;   // a ray that met a higher part than the middle has not gone over the house: on a hill the sky stood in holes there
     house = 1.0 - smoothstep(-px, px, (y - H) / b);
     float own = textureLod(fSky, cityUv(P.xz - N.xz * 3.0), 0.0).r, el = fSunDir.y / max(length(fSunDir.xz), 0.05);
     float sun = max(dot(wn, fSunDir.xyz), 0.0) * smoothstep(-2.5, 2.5, y - own + b * off * max(el, 0.0));

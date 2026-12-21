@@ -9,7 +9,7 @@ import json
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import maximum_filter
+from scipy.ndimage import grey_closing, maximum_filter
 
 from common import CORE, OUT, WORK
 from heightfield import H, NX, NZ, X0, Z0
@@ -56,6 +56,12 @@ def crowns(w, h):
     return top, mid, n
 
 
+def shut_slits(rise):
+    """Houses stand wall to wall: a slit of one or two cells between two of them is where the grid missed both, and a window that mirrors it showed the sky down to the ground."""
+    shut = np.max([grey_closing(rise, footprint=f) for f in (np.ones((1, 3)), np.ones((3, 1)))], axis=0)
+    return np.where(rise > 0, rise, shut)
+
+
 def main():
     g1, dsm, mask = H.grid, np.load(WORK / "dsm.npy"), building_mask()
     roof = np.where(mask & np.isfinite(dsm), np.maximum(dsm, g1), g1).astype(np.float32)
@@ -66,6 +72,7 @@ def main():
     # a cell counts as built when most of it is; single masts and chimneys don't raise the whole cell
     share = pool(mask.astype(np.float32), np.mean)
     rise = np.where(share > 0.4, np.maximum(pool(np.where(mask, roof - g1, 0), np.sum) / np.maximum(share * STEP * STEP, 1), 2.5), 0)[z0:z0 + h, x0:x0 + w]
+    rise = shut_slits(rise)
     top, mid, n = crowns(w, h)
     # the ring around a crown carries its middle with no thickness, so that filtering closes the crown sideways and not down to the ground
     ring = maximum_filter(mid, 3)
