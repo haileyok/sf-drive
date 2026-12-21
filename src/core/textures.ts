@@ -1,4 +1,6 @@
+import { firstMaps } from "./firstMaps";
 import { mapTable } from "./maps";
+import { renew } from "./net";
 import "@babylonjs/core/Engines/Extensions/engine.rawTexture";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
@@ -173,11 +175,12 @@ export async function loadArray(scene: Scene, name: string, size: number, rgb: s
 }
 
 /** Sky visibility, roof height around and ground elevation in one half-float texture (see Env.skyMap). */
-export async function loadSkyMap(scene: Scene): Promise<RawTexture | null> {
-  const got = await mapTable("sky");
+export async function loadSkyMap(scene: Scene, whole: Promise<unknown> = Promise.resolve()): Promise<RawTexture | null> {
+  const first = await firstMaps(), got = await mapTable("sky", first);
   if (!got) return null;
   const { data: out, w, h } = got;
   const t = RawTexture.CreateRGBATexture(out, w, h, scene, false, false, Texture.BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
   t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+  if (first) void whole.then(() => mapTable("sky")).then((all) => { const it = t.getInternalTexture(), gl = (scene.getEngine() as unknown as Card)._gl; if (all && it) return renew(scene, it, 0, w, h, gl.RGBA, gl.HALF_FLOAT, 4, all.data); }).catch((e) => console.error("the sky's map itself didn't come:", e));
   return t;
 }

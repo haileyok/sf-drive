@@ -28,13 +28,18 @@ def guess(a):
     return e
 
 
+def zigzag(e):
+    """small numbers of either sign become small numbers; low bytes, then high ones"""
+    e = e.astype(np.int16)
+    z = ((e << 1) ^ (e >> 15)).astype(np.uint16)
+    return (z & 255).astype(np.uint8).tobytes() + (z >> 8).astype(np.uint8).tobytes()
+
+
 def height(src, dst):
     m = json.loads((src.parent / "height.json").read_text())
     a = np.fromfile(src, "<u2").reshape(m["nz"], m["nx"])
     a = np.minimum((a.astype(np.uint32) + 1) // 2 * 2, 65534).astype(np.uint16)       # even numbers: 9 mm are fine enough, and a fifth smaller
-    e = guess(a).astype(np.int16)
-    z = ((e << 1) ^ (e >> 15)).astype(np.uint16)                    # small numbers of either sign become small numbers
-    dst.write_bytes((z & 255).astype(np.uint8).tobytes() + (z >> 8).astype(np.uint8).tobytes())
+    dst.write_bytes(zigzag(guess(a)))
 
 
 def sky(src, dst):
@@ -43,12 +48,17 @@ def sky(src, dst):
     Image.fromarray(np.concatenate([b[..., 0], b[..., 1]])).save(dst, "WEBP", quality=90, method=6)
 
 
-def planes(src, dst):
+def road_values(src):
     # Green is the distance to the next wall in steps of 5 cm. The ground asks for the first 1.2 m of it, and two texels side by side are at most
     # 2.9 m apart: beyond 3.2 m one number does. Blue is an age, for which 64 steps do.
     a = np.asarray(Image.open(src)).copy()
     a[..., 1] = np.minimum(a[..., 1], 64)
     a[..., 2] = np.minimum((a[..., 2].astype(np.uint16) + 2) // 4 * 4, 255)
+    return a
+
+
+def planes(src, dst):
+    a = road_values(src)
     Image.fromarray(np.concatenate([a[..., c] for c in range(4)])).save(dst, "WEBP", lossless=True, quality=100, method=6)
 
 

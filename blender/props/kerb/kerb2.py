@@ -3,6 +3,7 @@ import numpy as np
 import kerb_sheet
 import steel_sheet
 from bicycle import bicycle
+from panels import simplify
 from parts import iso, lathe, rbox, rot
 from pole import ring, up
 from steel import rrect
@@ -31,6 +32,21 @@ def column(m, tag, prof, flutes=0, area="coat", col=None, at=(0, 0, 0), size=.5,
     F = F[np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) > 1e-10]
     V, F, N = m.fin(V, F, deg)
     m.mesh(tag, area, V + np.asarray(at, float), F, N, size, col, sw)
+
+
+def swell(m, prof, corner=50, k=4):
+    """a profile with its curves filled in, for close by; corners that turn by more than `corner` degrees stay sharp"""
+    if m.lod:
+        return prof
+    p = np.array(prof, float); d = np.diff(p, axis=0); t = d / np.linalg.norm(d, axis=1, keepdims=True)
+    sharp = np.r_[True, (t[1:] * t[:-1]).sum(1) < np.cos(np.radians(corner)), True]
+    tan = np.stack([t[0], *(t[1:] + t[:-1]), t[-1]]); tan /= np.linalg.norm(tan, axis=1, keepdims=True)
+    out = []
+    for i in range(len(d)):
+        L = np.linalg.norm(d[i]); u = np.linspace(0, 1, k + 1)[:-1, None]
+        a, b = (t[i] if sharp[i] else tan[i]) * L, (t[i] if sharp[i + 1] else tan[i + 1]) * L
+        out.append((2 * u ** 3 - 3 * u ** 2 + 1) * p[i] + (u ** 3 - 2 * u ** 2 + u) * a + (3 * u ** 2 - 2 * u ** 3) * p[i + 1] + (u ** 3 - u ** 2) * b)
+    return [tuple(q) for q in np.concatenate(out + [p[-1:]])]
 
 
 def shade(m, tag, prof, at, ribs=0, col=(1, 1, 1), n=(40, 14, 7), deep=.03):
@@ -167,56 +183,166 @@ def lamp_golden_triangle(m, v):
     m.footing("joint", .285)
 
 
-def frieze(m, seed):
-    """walking figures, horses and wagons in low relief, as heights over (angle, z)"""
-    from PIL import Image, ImageDraw
+class Relief:
+    """Low relief as heights over a sheet of X x Z metres, made from limbs, plates and rings that swell like clay."""
+
+    def __init__(self, X, Z, px=.00165):
+        self.px, self.w, self.h = px, int(X / px), int(Z / px)
+        self.a = np.zeros((self.h, self.w))
+
+    def put(self, x0, x1, z0, z1, fn):
+        """fn(x, z) -> height, in the window x0..x1, z0..z1; it goes round the column"""
+        i, k = np.arange(int(x0 / self.px), int(x1 / self.px) + 1), np.arange(max(0, int(z0 / self.px)), min(self.h, int(z1 / self.px) + 1))
+        if not len(k):
+            return
+        q = np.ix_(k, i % self.w)
+        self.a[q] = np.maximum(self.a[q], fn(i * self.px + 0 * k[:, None], k[:, None] * self.px + 0. * i))
+
+    def limb(self, a, b, ra, rb, lift=.35, k=.65):
+        (ax, az), (bx, bz) = a, b
+        r = max(ra, rb)
+
+        def fn(x, z):
+            t = np.clip(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / max((bx - ax) ** 2 + (bz - az) ** 2, 1e-9), 0, 1)
+            d = np.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)) / (ra + (rb - ra) * t)
+            return np.where(d < 1, lift + k * np.sqrt(np.clip(1 - d * d, 0, 1)), 0)
+        self.put(min(ax, bx) - r, max(ax, bx) + r, min(az, bz) - r, max(az, bz) + r, fn)
+
+    def path(self, P, r, lift=.35, k=.65):
+        for i in range(len(P) - 1):
+            self.limb(P[i], P[i + 1], r[i], r[i + 1], lift, k)
+
+    def ring(self, c, r, t, lift=.5):
+        self.put(c[0] - r - t, c[0] + r + t, c[1] - r - t, c[1] + r + t, lambda x, z: np.where((e := np.abs(np.hypot(x - c[0], z - c[1]) - r) / t) < 1, lift + .4 * np.sqrt(np.clip(1 - e * e, 0, 1)), 0))
+
+    def plate(self, P, lift=.45, soft=.03, fold=None):
+        """a filled outline with rounded edges; fold(x, z) lays folds on it"""
+        P = np.asarray(P, float)
+
+        def fn(x, z):
+            d, inside = np.full(x.shape, 9.), np.zeros(x.shape, bool)
+            for (ax, az), (bx, bz) in zip(P, np.roll(P, -1, 0)):
+                t = np.clip(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / max((bx - ax) ** 2 + (bz - az) ** 2, 1e-9), 0, 1)
+                d = np.minimum(d, np.hypot(x - ax - t * (bx - ax), z - az - t * (bz - az)))
+                inside ^= ((az > z) != (bz > z)) & (x < (bx - ax) * (z - az) / (bz - az + 1e-12) + ax)
+            e = 1 - np.clip(d / soft, 0, 1)
+            return np.where(inside, lift * .55 + lift * .45 * np.sqrt(np.clip(1 - e * e, 0, 1)) + (fold(x, z) if fold else 0), 0)
+        self.put(P[:, 0].min(), P[:, 0].max(), P[:, 1].min(), P[:, 1].max(), fn)
+
+
+def walker(R, x, z, s, g, far=0.):
+    """somebody on foot, bent forward, hat on, a rifle or a staff in the hand; goes towards -x"""
+    q = lambda a, b: (x + a * s, z + b * s)
+    p = g.uniform(-.03, .03); L = .42 - far
+    R.path([q(.02, .46), q(-.07 + p, .25), q(-.10 + p, .03)], [.052 * s, .040 * s, .028 * s], L)
+    R.path([q(.03, .46), q(.08 - p, .25), q(.17 - p, .05)], [.050 * s, .038 * s, .026 * s], L - .10)
+    R.limb(q(-.13 + p, .015), q(-.08 + p, .02), .018 * s, .022 * s, L); R.limb(q(.12 - p, .02), q(.18 - p, .03), .018 * s, .022 * s, L - .1)
+    fold = lambda u, w: .05 * np.sin((u - x) * 150 / s + 6 * np.sin(w * 9)) * np.clip((z + .5 * s - w) * 6, 0, 1)
+    R.plate([q(-.075, .72), q(.075, .74), q(.105, .50), q(.12, .34), q(-.095, .34), q(-.075, .52)], L + .22, .035 * s, fold)
+    R.path([q(-.03, .70), q(-.12, .56), q(-.16, .62)], [.034 * s, .028 * s, .020 * s], L + .30)
+    R.limb(q(-.035, .80), q(-.03, .84), .042 * s, .042 * s, L + .15); R.limb(q(-.085, .865), q(.035, .885), .013 * s, .013 * s, L + .25); R.limb(q(-.03, .89), q(-.02, .905), .034 * s, .030 * s, L + .2)
+    if g.random() < .6:
+        R.limb(q(-.20, .54), q(.13, .80), .011 * s, .014 * s, L + .35, .3)
+    else:
+        R.limb(q(-.165, .02), q(-.16, .86), .009 * s, .010 * s, L + .1, .4)
+
+
+def beast(R, x, z, s, g, ox=False, rider=False, far=0.):
+    """an ox under the yoke or a horse, with somebody on it"""
+    q = lambda a, b: (x + a * s, z + b * s)
+    L, p = .45 - far, g.uniform(-.04, .04)
+    for (ax, ph, back) in ((-.20, p, 0), (.21, -p, 0), (-.16, -p - .05, .14), (.25, p + .05, .14)):
+        k = .02 if ax > 0 else -.02
+        R.path([q(ax, .42), q(ax + ph + k, .22), q(ax + ph * 1.6 - k * .5, .03)], [(.070 if ox else .062) * s, .030 * s, .019 * s], L - back)
+        R.limb(q(ax + ph * 1.6 - k * .5 - .015, .015), q(ax + ph * 1.6 - k * .5 + .012, .018), .020 * s, .022 * s, L - back)
+    R.path([q(-.22, .48), q(0, .46), q(.22, .50)], [(.125 if ox else .112) * s, (.130 if ox else .108) * s, (.112 if ox else .118) * s], L + .10, .5)
+    if ox:
+        R.path([q(-.26, .54), q(-.36, .52)], [.085 * s, .070 * s], L + .12); R.path([q(-.38, .52), q(-.47, .42)], [.056 * s, .036 * s], L + .2)
+        R.path([q(-.38, .57), q(-.44, .62), q(-.45, .69)], [.016 * s, .013 * s, .006 * s], L + .3); R.limb(q(-.31, .66), q(-.27, .38), .020 * s, .018 * s, L + .4, .3)
+    else:
+        R.path([q(-.24, .54), q(-.34, .68), q(-.39, .78)], [.088 * s, .058 * s, .046 * s], L + .12); R.path([q(-.40, .78), q(-.50, .67)], [.044 * s, .026 * s], L + .2)
+        R.limb(q(-.375, .82), q(-.37, .86), .013 * s, .006 * s, L + .2)
+        for i in range(6):
+            R.limb(q(-.36 + .026 * i, .80 - .045 * i), q(-.31 + .026 * i, .73 - .045 * i), .013 * s, .007 * s, L + .34, .3)
+    R.path([q(.31, .54), q(.37, .42), q(.36, .22)], [.022 * s, .026 * s, .010 * s], L)
+    if rider:
+        R.path([q(-.02, .56), q(-.10, .40), q(-.07, .24)], [.044 * s, .034 * s, .022 * s], L + .38)
+        R.plate([q(-.07, .84), q(.06, .85), q(.085, .56), q(-.06, .55)], L + .36, .035 * s, lambda u, w: .04 * np.sin((u - x) * 130 / s))
+        R.limb(q(-.02, .92), q(-.015, .955), .040 * s, .040 * s, L + .3)
+        R.limb(q(-.075, .985), q(.045, 1.0), .013 * s, .013 * s, L + .4); R.limb(q(-.02, 1.0), q(-.01, 1.015), .034 * s, .030 * s, L + .35)
+        R.path([q(-.03, .80), q(-.13, .70), q(-.19, .72)], [.028 * s, .022 * s, .016 * s], L + .42); R.limb(q(-.27, .42), q(-.12, 1.02), .009 * s, .009 * s, L + .45, .3)
+
+
+def wagon(R, x, z, s, g):
+    """a covered wagon: canvas over hoops, box, wheels with spokes, the pole in front"""
+    q = lambda a, b: (x + a * s, z + b * s)
+    t = np.linspace(0, np.pi, 26)
+    top = [q(-.44 * np.cos(a) * (1 + .10 * np.sin(a)), .40 + .52 * np.sin(a) ** .62) for a in t]
+    R.plate(top + [q(.44, .38), q(-.44, .38)], .62, .06 * s, lambda u, w: .10 * np.abs(np.cos((u - x) / s * np.pi / .22 * (1 - .25 * np.clip((w - z) / s - .4, 0, .5)))) ** 6 + .03 * np.sin((w - z) * 60 / s))
+    R.plate([q(-.46, .42), q(.46, .42), q(.42, .27), q(-.42, .27)], .75, .012 * s, lambda u, w: .05 * (np.abs(((w - z) / s * 20) % 1 - .5) < .06) * -1)
+    R.limb(q(-.42, .24), q(-.72, .22), .016 * s, .012 * s, .6, .3)
+    for c, r in (((-.29, .165), .155), ((.27, .19), .180)):
+        R.ring(q(*c), r * s, .021 * s, .80); R.limb(q(*c), q(*c), .036 * s, .036 * s, .9, .3)
+        o = g.uniform(0, 1)
+        for i in range(10):
+            a = i * np.pi / 5 + o
+            R.limb(q(*c), q(c[0] + r * np.cos(a), c[1] + r * np.sin(a)), .010 * s, .009 * s, .72, .25)
+
+
+def frieze(seed, X, Z):
+    """The march to the west round the foot of the lamp: people on foot, oxen, a wagon, riders, hills behind; heights 0 .. 1.3 over (z, x)"""
     from scipy.ndimage import gaussian_filter
     g = np.random.default_rng(seed)
-    W, H = 1024, 256
-    im = Image.new("L", (W, H), 0)
-    d = ImageDraw.Draw(im)
-    x = 20
-    while x < W - 50:
-        t = g.integers(3)
-        if t == 0:  # somebody walking, a staff in the hand
-            h = g.uniform(150, 180)
-            y = H - 18
-            d.ellipse([x + 14, y - h, x + 36, y - h + 26], fill=230)
-            d.polygon([(x + 10, y - h + 30), (x + 42, y - h + 30), (x + 38, y - h * .45), (x + 12, y - h * .45)], fill=210)
-            d.line([x + 18, y - h * .47, x + 6, y], fill=200, width=13); d.line([x + 30, y - h * .47, x + 44, y], fill=170, width=13)
-            d.line([x + 38, y - h + 40, x + 56, y - h * .55], fill=190, width=10); d.line([x + 58, y - h * .9, x + 58, y], fill=150, width=5)
-            x += 78
-        elif t == 1:  # horse or ox
-            y = H - 18
-            d.ellipse([x + 8, y - 110, x + 112, y - 52], fill=225); d.polygon([(x + 96, y - 100), (x + 128, y - 150), (x + 146, y - 138), (x + 116, y - 72)], fill=215)
-            d.ellipse([x + 122, y - 158, x + 164, y - 130], fill=225)
-            for q in (18, 34, 86, 102):
-                d.line([x + q, y - 66, x + q + g.uniform(-10, 10), y], fill=185, width=10)
-            x += 172
-        else:  # covered wagon
-            y = H - 18
-            d.pieslice([x, y - 170, x + 130, y - 20], 180, 360, fill=205); d.rectangle([x + 4, y - 96, x + 126, y - 56], fill=170)
-            for q in (28, 100):
-                d.ellipse([x + q - 28, y - 56, x + q + 28, y], outline=230, width=9); d.line([x + q, y - 54, x + q, y - 2], fill=200, width=5); d.line([x + q - 26, y - 28, x + q + 26, y - 28], fill=200, width=5)
-            x += 146
-    a = gaussian_filter(np.asarray(im, float) / 255, 3.0)
-    return a
+    R = Relief(X, Z)
+    x = np.arange(R.w) * R.px / X * 2 * np.pi
+    hill = .52 + .10 * np.sin(2 * x + g.uniform(0, 6)) + .07 * np.sin(5 * x + g.uniform(0, 6)) + .03 * np.sin(11 * x)
+    z = np.arange(R.h)[:, None] * R.px / Z
+    R.a = np.maximum(R.a, .16 * np.clip((hill - z) * 9, 0, 1) + .05 * np.clip((hill - .16 + .05 * np.sin(3 * x) - z) * 12, 0, 1))
+    s, z0 = Z * .84, Z * .07
+    order = [("walker", .24), ("ride", .64), ("ox", .80), ("wagon", .88), ("walker", .22)]
+    k = X / (sum(w for _, w in order) * s); s_ = s * min(k, 1.12); at = g.uniform(0, X)
+    for what, w in order:
+        c = at + w * s_ / 2
+        if what == "walker":
+            walker(R, c, z0, s_ * g.uniform(.90, 1.0), g)
+        elif what == "ride":
+            beast(R, c, z0, s_ * .86, g, rider=True)
+        elif what == "ox":
+            beast(R, c + .13 * s_, z0 + .02 * s, s_ * .80, g, ox=True, far=.22); beast(R, c, z0, s_ * .84, g, ox=True)
+        else:
+            wagon(R, c, z0, s_ * .92, g)
+        at += w * s_ * k / min(k, 1.12)
+    ground = Z * .07 + .012 * np.sin(4 * x) + .008 * np.sin(13 * x + 1)
+    R.a = np.maximum(R.a, np.where(z * Z < ground, .55 + .3 * np.sqrt(np.clip(1 - (z * Z / ground) ** 2, 0, 1)), 0))
+    pad = np.concatenate([R.a[:, -16:], R.a, R.a[:, :16]], 1)
+    return gaussian_filter(pad, 1.1)[:, 16:-16]
 
 
 def lamp_path_of_gold(m, v):
     k = m.k
     c = np.array(k.get("paint", (.112, .080, .043)))
     d = c * .72
-    column(m, "base", [(0, .43), (.10, .43), (.115, .41), (.16, .40), (.20, .375), (.30, .365), (.34, .385), (.40, .385), (.43, .350), (.52, .330)], 0, col=d, deg=48)
-    fr = frieze(m, 5 + m.k["seed"] % 3)
-
-    def relief(a, z):
-        u = (a / (2 * np.pi) * fr.shape[1]).astype(int) % fr.shape[1]
-        w = np.clip((1 - (z - .56) / .74) * fr.shape[0], 0, fr.shape[0] - 1).astype(int)
-        return .024 * fr[w, u]
-    zs = np.linspace(.51, 1.35, m.seg(34, 2, 2))
-    column(m, "relief", [(z, .318 - .02 * (z - .52)) for z in zs], 0, col=c, relief=relief, n=m.seg(132, 13, 7), deg=80)
-    column(m, "base", [(1.325, .290), (1.33, .325), (1.35, .335), (1.40, .345), (1.44, .335), (1.47, .300), (1.55, .265), (1.62, .232), (1.66, .245), (1.70, .245), (1.73, .205)], 0, col=d, deg=48)
+    fine = 56 if m.lod == 0 else None
+    column(m, "base", swell(m, [(0, .43), (.10, .43), (.115, .41), (.16, .40), (.20, .375), (.30, .365), (.34, .385), (.40, .385), (.43, .350), (.52, .330)]), 0, col=d, deg=48, n=fine)
+    z0, z1 = .51, 1.35
+    if m.lod == 0:
+        r0 = lambda z: .318 - .02 * (z - .52)
+        fr = frieze(5 + k["seed"] % 3, 2 * np.pi * .31, z1 - z0)
+        n, h = 420, 150
+        a, z = np.meshgrid(np.linspace(0, 2 * np.pi, n + 1)[:-1], np.linspace(z0, z1, h))
+        from scipy.ndimage import map_coordinates
+        up_ = map_coordinates(np.pad(fr, ((0, 0), (0, 2)), mode="wrap"), [(z - z0) / (z1 - z0) * (fr.shape[0] - 1), a / (2 * np.pi) * fr.shape[1]], order=1)
+        r = r0(z) + .026 * up_
+        V = np.stack([r * np.cos(a), r * np.sin(a), z], -1)
+        N = np.cross((np.roll(V, -1, 1) - np.roll(V, 1, 1)).reshape(-1, 3), np.gradient(V, axis=0).reshape(-1, 3)); N /= np.linalg.norm(N, axis=1, keepdims=True)
+        i, j = np.meshgrid(np.arange(h - 1), np.arange(n), indexing="ij"); A, B = i * n + j, i * n + (j + 1) % n
+        F = np.concatenate([np.stack([A, B, B + n], -1).reshape(-1, 3), np.stack([A, B + n, A + n], -1).reshape(-1, 3)])
+        V, F, N = simplify(V.reshape(-1, 3), F, N, .001, 0, .02)
+        # what lies deep holds the dirt, what stands out is rubbed
+        m.mesh("relief", "coat", V, F, N, .5, lambda P: c * (.58 + .52 * np.clip((np.hypot(P[:, 0], P[:, 1]) - r0(P[:, 2])) / .026, 0, 1.15))[:, None])
+    else:
+        column(m, "relief", [(z, .328 - .02 * (z - .52)) for z in np.linspace(z0, z1, 2)], 0, col=c, n=m.seg(0, 13, 7), deg=80)
+    column(m, "base", swell(m, [(1.325, .290), (1.33, .325), (1.35, .335), (1.40, .345), (1.44, .335), (1.47, .300), (1.55, .265), (1.62, .232), (1.66, .245), (1.70, .245), (1.73, .205)]), 0, col=d, deg=48, n=fine)
     leaves(m, "leaf", 1.72, .186, 12, .42, .095, .030, c * 1.15)
     column(m, "column", [(1.70, .176, .06), (1.9, .172, .13), (4.5, .148, .13), (7.6, .118, .13), (7.75, .118)], 16, col=c)
     column(m, "column", [(7.7, .120), (7.74, .150), (7.80, .150), (7.84, .125), (8.02, .135), (8.16, .185), (8.21, .190), (8.25, .150), (8.32, .110), (8.75, .082), (8.80, .115), (8.86, .115), (8.90, .080), (9.02, .070), (9.12, .120), (9.17, .135), (9.20, .120)], 0, col=c, deg=48)

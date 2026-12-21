@@ -7,6 +7,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { steady, waitFor } from "./steady";
 import { receive, troubles } from "./progress";
 import type { Strips } from "./city.worker";
+import type { FirstMaps } from "./firstMaps";
 import { Packer } from "./bc7";
 import { view } from "./view";
 import { inTurns, turning } from "./turns";
@@ -134,7 +135,17 @@ export function cityPicture(urls: string[], scene: Scene, options: ITextureCreat
   else fetchCity(t, urls, had, false);
   return t;
 }
-function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray) => void) | undefined, instead: boolean): void {
+/** One that a visit begins with out of the file of firstMaps.ts, if it has it: just as large, coarse beyond the box. Once `then` has come, the picture itself takes its place. */
+export function beginningCity(urls: string[], first: Promise<FirstMaps | null>, then: Promise<unknown>, scene: Scene, options: ITextureCreationOptions): Texture {
+  const t = new Texture(null, scene, options);
+  t.name = urls[0];
+  void first.then((m) => {
+    fetchCity(t, urls, undefined, false, m);
+    if (m) void then.then(() => fetchCity(t, urls, undefined, true));
+  });
+  return t;
+}
+function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray) => void) | undefined, instead: boolean, first: FirstMaps | null = null): void {
   const scene = t.getScene()!, worker = new Worker(new URL("./city.worker.ts", import.meta.url), { type: "module" });
   const fail = (why: string) => { worker.terminate(); const what = `${urls[0]} didn't come: ${why}`; console.error(what); if (!troubles.includes(what)) troubles.push(what); };
   worker.onerror = (e) => fail(e.message);
@@ -173,7 +184,7 @@ function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray)
     };
     void inTurns(steps());
   };
-  worker.postMessage({ urls: urls.map((u) => new URL(u, document.baseURI).href), texels: STRIP, flip: t.invertY });
+  worker.postMessage({ urls: urls.map((u) => new URL(u, document.baseURI).href), texels: STRIP, flip: t.invertY, first });
 }
 
 /**
@@ -192,7 +203,7 @@ export async function sharper(t: Texture): Promise<void> {
   bits.close();
   pack(t);
 }
-type Inner = { _gl: WebGL2RenderingContext; _bindTextureDirectly(target: number, t: InternalTexture | null, force?: boolean): void; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
+type Inner = { _gl: WebGL2RenderingContext; _bindTextureDirectly(target: number, t: InternalTexture | null, forUse?: boolean, force?: boolean): void; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
 type Hold = { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
 function* larger(t: Texture, it: InternalTexture, bits: ImageBitmap): Generator<void, void> {
   const engine = t.getScene()!.getEngine() as unknown as Inner, gl = engine._gl, T = gl.TEXTURE_2D, { width: w, height: h } = bits;
@@ -206,6 +217,21 @@ function* larger(t: Texture, it: InternalTexture, bits: ImageBitmap): Generator<
   }
   exchange(engine, it, raw, w, h);
   fresh.dispose();                                       // with the small copy
+}
+/** Other numbers for a texture that is on the card, a megabyte a turn: they are so much like the old ones that nobody sees where the new ones begin. */
+export function renew(scene: Scene, it: InternalTexture, level: number, w: number, h: number, format: number, type: number, texel: number, data: Uint16Array): Promise<void> {
+  const engine = scene.getEngine() as unknown as Inner & { _unpackFlipY(on: boolean): void }, gl = engine._gl, T = gl.TEXTURE_2D, rows = Math.max(1, Math.floor(2 ** 20 / (w * texel * 2)));
+  return inTurns((function* () {
+    for (let y = 0; y < h; y += rows) {
+      const n = Math.min(rows, h - y);
+      engine._unpackFlipY(false);
+      engine._bindTextureDirectly(T, it, true, true);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.texSubImage2D(T, level, 0, y, w, n, format, type, data.subarray(y * w * texel, (y + n) * w * texel));
+      engine._bindTextureDirectly(T, null);
+      yield;
+    }
+  })());
 }
 /** What `raw` has on the card goes to `it`, of which all the materials know, and the other way round. */
 function exchange(engine: Inner, it: InternalTexture, raw: InternalTexture, w: number, h: number): void {

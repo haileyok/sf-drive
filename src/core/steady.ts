@@ -11,8 +11,14 @@ const TRIES = 9;
 export function steady(most: number, report: (what: string) => void): void {
   const real = globalThis.fetch.bind(globalThis), line: (() => void)[] = [];
   let open = 0;
+  const early = (globalThis as { __early?: Map<string, Promise<{ body: ArrayBuffer; headers: Headers } | null> | null> }).__early;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url, head = (init?.method ?? "GET") === "HEAD";
+    // asked for already by index.html? In a worker the browser's own store has it
+    if (early && !init) {
+      const key = new URL(url, location.href).pathname.slice(1), had = await early.get(key);
+      if (had) return new Response(had.body, { headers: had.headers });
+    }
     for (let n = 0; ; n++) {
       if (open >= most) await new Promise<void>((go) => line.push(go));
       open++;
