@@ -453,7 +453,11 @@ export class Houses {
     // elsewhere there may be room again
     if (step) for (let g = 0; g < 3; g++) if (F[g] < 1) F[g] = leap ? 1 : Math.min(1, F[g] + step / 700);
     if (leap || this.way - this.measured > 3) this.measure(leap);
-    if (this.early && view.horizon?.blind) this.release();
+    if (this.early) {
+      // no picture is drawn yet, so nobody else looks around
+      if (view.horizon?.blind) this.release();
+      else if (!this.known) view.horizon?.update(x, y, z);
+    }
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);
     if (leap || fast !== this.fast) { this.fast = fast; this.again(); }
     if (leap) {
