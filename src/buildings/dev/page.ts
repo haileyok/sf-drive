@@ -3,6 +3,8 @@
  * small: only what is next to the camera, for software rendering; near=<metres> how far fronts have their joinery (0: none).
  * facades.html?x=&z=&h=1.7&yaw=&pitch=&fov=&t=<hour>&lod=<force 0|1|2>&glow=&debug=n|a|r&noshadow&nopost&bench
  */
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import "@babylonjs/core/Rendering/depthRendererSceneComponent";
 import "@babylonjs/core/Engines/Extensions/engine.query";
@@ -43,6 +45,7 @@ async function start() {
   scene.clearColor = new Color4(0, 0, 0, 1);
   const env = new Env();
   env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
+  env.blackBlock = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false);
   const sky = new Sky(scene, env);
   scene.environmentTexture = sky.environment;
   installHaze(scene, env, sky);
@@ -85,7 +88,7 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
   const next = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-  void facade.facade.later(next, next);
+  void facade.facade.later(next);
   let mirrors = false;
   void facade.facade.mirrors(scene).catch((e) => console.warn("no skyline map", e)).then(() => { mirrors = true; });
   const world = new World(scene, heights, { ground, water, wear: water, wires: null, rail: paint.rail }, shadows);

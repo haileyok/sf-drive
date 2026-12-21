@@ -1,14 +1,14 @@
 /**
- * node room.js <dir with building tiles> [share | city]: how full the buffers of houses.ts get. Builds the whole city in every form, then stands on every 64 m of it and adds up what
+ * node room.js <dir with building tiles> [share | city] [furniture.bin]: how full the buffers of houses.ts get. Builds the whole city in every form, then stands on every 64 m of it and adds up what
  * lies within the reach of each. `city`: only whether the whole city fits in from afar, in a few seconds; it has to, or houses are missing (exit code 1 above 80 %). `share`: how many of the houses next to the camera can be seen from the street at all, as counted in the game.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { TILE, X0, X1, Z0, Z1 } from "../../core/extent";
-import { buildTile } from "../index";
+import { buildTile, furnish } from "../index";
 import { PER, ROOM } from "../space";
-import type { TileJson } from "../types";
+import { ROW, type TileJson } from "../types";
 
-const [dir, share = "0.55"] = process.argv.slice(2), city = share === "city", KEEP = [156, 625, 1750, 1e9], FINE = 46;
+const [dir, share = "0.55", goods] = process.argv.slice(2), city = share === "city", KEEP = [156, 625, 1750, 1e9], FINE = 46;
 /** vertices and indices of walls, glass, panes */
 type Sum = number[];
 const add = (a: Sum, b: Sum, k = 1) => { for (let i = 0; i < 6; i++) a[i] += b[i] * k; }, none = (): Sum => [0, 0, 0, 0, 0, 0];
@@ -18,11 +18,12 @@ const count = (made: ReturnType<typeof buildTile>): Sum => {
   for (const m of made) { const k = m.name.startsWith("facade_panes") ? 4 : m.name.startsWith("facade_glass") ? 2 : 0; s[k] += m.vertexCount; s[k + 1] += m.index.length; }
   return s;
 };
+if (goods) await furnish(`data:;base64,${readFileSync(goods).toString("base64")}`);
 for (const f of readdirSync(dir).filter((n) => /^-?\d+_-?\d+\.json$/.test(n))) {
   const json = JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as TileJson, [i, j] = f.slice(0, -5).split("_").map(Number);
   if (city) { tiles.push({ x: 0, z: 0, by: [none(), none(), none(), count(buildTile(json, 3))], houses: [] }); continue; }
   const one = buildTile(json, 1, { rows: true }), T = (one.pop(), one.pop()!).attributes.table.data, t = { x: i * TILE, z: j * TILE, by: [none(), count(one), count(buildTile(json, 2)), count(buildTile(json, 3))], houses: [] as (typeof tiles)[0]["houses"] };
-  for (let k = 0; k < T.length; k += 19) {
+  for (let k = 0; k < T.length; k += ROW) {
     const at = (o: number) => [T[k + o] + t.x, T[k + o + 2] + t.z, T[k + o + 3] + t.x, T[k + o + 5] + t.z];
     if (T[k + 10] > T[k + 7]) t.houses.push({ front: at(1), box: at(7), by: [count(buildTile(json, 0, { ids: [T[k]] })), count(buildTile(json, 0, { ids: [T[k]], fine: true }))] });
   }

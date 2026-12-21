@@ -90,6 +90,15 @@ def glyph(c):
     if c == "W":
         w = 1.10
         return U([stroke(.36, 0, .15, 1, S), stroke(.35, 0, .55, 1, H * 1.1), stroke(.76, 0, .55, 1, S), stroke(.75, 0, w - .12, 1, H * 1.1), ser(.15, 1, S, -1, .06), ser(w - .12, 1, H * 1.1, -1), ser(.55, 1, S, -1, .05)]), w
+    if c == "X":
+        w = .80
+        return U([stroke(w - .15, 0, .15, 1, S * 1.1), stroke(.13, 0, w - .14, 1, H * 1.1), ser(.15, 1, S * 1.1, -1, .06), ser(w - .15, 0, S * 1.1, 1, .06), ser(.13, 0, H * 1.1, 1), ser(w - .14, 1, H * 1.1, -1)]), w
+    if c == "K":
+        w = .78
+        return U([stem(x), stroke(x + S * .3, .36, w - .13, 1, H * 1.15), stroke(w - .13, 0, .36, .60, S * 1.1), ser(w - .13, 1, H * 1.1, -1), ser(w - .13, 0, S * 1.1, 1, .06)]), w
+    if c == "c":            # as in McKINLEY: small, its foot off the line
+        g, w = glyph("C")
+        return affinity.translate(affinity.scale(g, .72, .72, origin=(0, 0)), 0, .10), w * .72
     if c == "Y":
         w = .76
         m = w / 2

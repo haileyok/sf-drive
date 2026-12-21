@@ -37,14 +37,15 @@ from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
 MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_brick", median="sidewalk", tactile="tactile", ramp="path",
-           lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", path="path", pitch="path", parking="path", water="water")
-LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "path", "pitch", "parking")
+           lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", mulch="path", path="path", pitch="path", parking="path", water="water")
+SIGN = dict(mulch=2, ivy=3, weeds=5)                         # the shader's number for what grows there (yardSurf in groundMaterial.ts)
+LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "mulch", "path", "pitch", "parking")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
-GROWS = ("lot", "grass", "meadow", "weeds", "ivy")          # kinds of ground with plants on them
+GROWS = ("lot", "grass", "meadow", "weeds", "ivy", "mulch")          # kinds of ground with plants on them
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
-           path=0.03, pitch=0.03, parking=0.03, meadow=0.05, ivy=0.05, weeds=0.05, water=9.0)
+           path=0.03, pitch=0.03, parking=0.03, meadow=0.05, ivy=0.05, weeds=0.05, mulch=0.05, water=9.0)
 MINSTEP = dict(rock=1, dirt=2, grass=2, meadow=2, ivy=2, weeds=2)
 SEA = 0.0
 STAIRS = 2.72, 8.72          # the opening of a subway entrance, metres
@@ -99,7 +100,12 @@ def _init(far=False):
     D = pickle.load(open(WORK / "ground_drops.pkl", "rb"))
     _g["near"] = np.load(WORK / "ground_drops_near.npy", mmap_mode="r")
     _g["drops"] = ground_drops.Lines(D, np.array(_g["H"]["lot"], np.float32)) if not far else None
-    _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"])
+    rim = []
+    if not far:
+        lot = _g["H"]["lot"]
+        rim, gaps = ground_plazas.edges(lambda p: ground_walls.bil(lot, p) + CURB_H, [f[2] for f in S["faces"] if f[3] in ("path", "sidewalk") and f[2].area > 4])
+        put(WORK / "play_edges.json", json.dumps(gaps))
+    _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"] + rim)
     _g["gaps"] = shapely.STRtree(D["gaps"])
     _g["ways"] = np.array([w["corridor"] for w in D["ways"]], dtype=object)
     # nothing grows under the public stairs: what lies there is paving
@@ -181,20 +187,23 @@ def trail(p):
     return kind[tree.nearest(shapely.points(p))]
 
 
+SQUARE = 10 ** 6         # far above the slabs of trails(), which count from 1000
+
+
 def paving(p):
-    """The same with the squares (ground_plazas.py): 100 + which one."""
+    """The same with the squares (ground_plazas.py): SQUARE + which one."""
     k = trail(p)
     a, b = _g["plazas"][0].query(shapely.points(p), predicate="intersects")
-    k[a] = 100 + b
+    k[a] = SQUARE + b
     return k
 
 
 def numbers(k):
     """A path's two numbers for the shader."""
     two, look = np.column_stack([k, np.zeros(len(k))]), _g["plazas"][1]
-    m = (k >= 100) & (k < 1000)
-    two[m] = look[k[m] - 100]
-    m = k >= 1000
+    m = k >= SQUARE
+    two[m] = look[k[m] - SQUARE]
+    m = (k >= 1000) & (k < SQUARE)
     two[m] = np.column_stack([np.zeros(m.sum()), _g["trails"][2][k[m] - 1000]])
     return two
 
@@ -597,7 +606,8 @@ def layer(i, j, F, levs, quad, cuts=None):
         return n / np.linalg.norm(n, axis=1)[:, None]
 
     # how near a lawn is on the paving: 1 at its edge, 0 from SPILL on
-    turf = [p for p, c in zip(polys, names) if c == "grass"]
+    # a sliver left over between two outlines is no lawn: nothing drew a line for its soil on the paving, which would run across whole triangles
+    turf = [p for p, c in zip(polys, names) if c == "grass" and p.area > 0.3 and 2 * p.area > 0.06 * p.length]
     turf = shapely.STRtree(turf) if turf and not deck else None
 
     def emit(name, s, attr=None, uv=None, mat=None):
@@ -641,8 +651,8 @@ def layer(i, j, F, levs, quad, cuts=None):
             kind[s] = paving(mid[s])
             kind[(kind == 0) & shapely.contains_xy(_g["fw"], *mid.T)] = 1
             emit(c, s, kind, lambda v, k: numbers(k))
-        elif c in ("ivy", "weeds"):
-            emit("yard", s, np.full(len(T), 3 if c == "ivy" else 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
+        elif c in SIGN:
+            emit("yard", s, np.full(len(T), SIGN[c]), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
         elif c == "parking":
             m = np.nonzero(s)[0]
             field, tree = np.zeros(len(T), int), _g["asphalt"]
@@ -943,6 +953,7 @@ def main(only=None):
     put(WORK / "ground_houses.pkl", under_houses())
     put(WORK / "ground_trails.pkl", trails())
     put(WORK / "ground_lots.pkl", ground_lots.plan())
+    put(WORK / "ground_lot_banks.pkl", ground_lots.banks())
     put(WORK / "ground_shore.npy", shore())
     put(WORK / "ground_yards_paved.pkl", ground_yards.paved())
     with Pool(min(PROCS, len(jobs)), _init) as pool:

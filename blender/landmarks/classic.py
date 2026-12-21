@@ -85,6 +85,28 @@ class Hall:
         w.rect(u0, u1, z0, z1, self.mat(), d, self.uv(key, u0, u1, z0, z1, u, z, **k))
 
 
+class Lobby(Hall):
+    """One of the halls of halls.py (`names`: up to four) behind a whole front: wide fronts show it again and again, every other time turned round. `day`: how much of its light burns by
+    day. Rooms are as high as `size` says, glass above that looks at the storey over it."""
+    NAMES = ("oak", "granite", "white", "club", "foyer", "nave", "hotel", "museum")
+
+    def __init__(self, slot, size, names, power=1.6, day=.3, warm=(0,), seed=1, lit=1.0):
+        super().__init__(slot, size, [2 * self.NAMES.index(n) for n in names], power, lit, seed, warm)
+        self.day = day
+
+    def mat(self):
+        return room_mat(self.name, self.size, self.layers, self.power, halls="tex/halls.bin", day=self.day)
+
+    def front(self, u, z, key=0, z0=0.0, L=None, look=None):
+        """uv of a pane (a, b, c, d) in a front whose room 0 begins at u = 0: `L` its length, the rooms are spread evenly over it"""
+        W, H, _ = self.size
+        a, b, c, d = *u, *z
+        W1 = L / max(1, math.ceil(L / W - .1)) if L else W
+        i = int(((a + b) / 2) // W1)
+        k = max(0, int(((c + d) / 2 - z0) // H))
+        return self.uv((key, i, k), a, b, c, d, (i + .5) * W1, z0 + k * H, look=look)
+
+
 class Store:
     """the room behind one shop front: `u` its middle along the wall, `z` its floor. By its name, or one of the eight by the key."""
     HALLS = (Hall("lm_shops_rooms_windows", (6.4, 4.0, 7.5), (92, 96, 98, 106), 1.7, 1.0, 7, (0, 1, 2)), Hall("lm_shops2_rooms_windows", (6.4, 4.0, 7.5), (100, 110, 72, 86), 1.7, 1.0, 8, (0, 1, 2)))
@@ -111,10 +133,73 @@ class Store:
         H = self.hall.size[1]
         if z1 - z0 > H + .5:
             m = z0 + H - .2
-            w.rect(a, b, m, m + .26, plain("lm_dark", "#ffffff", .8, 0), d)
+            with B.paint(raw("#2a2826"), 0):
+                w.rect(a, b, m, m + .26, plain("lm_dark", "#ffffff", .8, 0), d)
             w.rect(a, b, m + .26, z1, self.mat(), d, self.uv(a, b, m + .26, z1, 1))
             z1 = m
         w.rect(a, b, z0, z1, self.mat(), d, self.uv(a, b, z0, z1))
+
+
+def polished(name, rough=.12, base="granite"):
+    """stone ground and polished until it mirrors: the picture of a sheet, but no hammered surface"""
+    n = f"lm_polished_{name}"
+    if n in MATS and SLOTS.get(n) and SLOTS[n].name in bpy.data.materials:
+        return SLOTS[n]
+    from lkit import _tinted
+    m = slot(n, image=TEX / f"{base}_c.webp", rough=rough)
+    m["tile"] = Lib.T[base]
+    MATS[n] = dict(base=base, polished=rough)
+    return _tinted(m)
+
+
+def slabs(B, w, u0, u1, z0, z1, du, dz, mat, d=0.0, gap=.008, joint="#1a1613", start=0):
+    """a wall of slabs about `du` by `dz`, each with a shade of its own, open joints between them"""
+    nu, nz = max(1, round((u1 - u0) / du)), max(1, round((z1 - z0) / dz))
+    v, B.vary = B.vary, 0
+    t, B.tint = B.tint, col(joint)
+    w.rect(u0, u1, z0, z1, plain("lm_dark", "#ffffff", .8, 0), d - .02)
+    B.tint, B.vary = t, v or .05
+    for i in range(nu):
+        for j in range(nz):
+            a, b = u0 + (u1 - u0) * i / nu, u0 + (u1 - u0) * (i + 1) / nu
+            c, e = z0 + (z1 - z0) * j / nz, z0 + (z1 - z0) * (j + 1) / nz
+            w.rect(a + (gap / 2 if i else 0), b - (gap / 2 if i < nu - 1 else 0), c + gap / 2, e - (gap / 2 if j < nz - 1 else 0), mat, d)
+    B.vary = v
+
+
+def glass_wall(B, w, hall, u0, u1, z0, z1, n, metal, tint, doors=(), rails=(), key=0, d=0.0, bar=.06, deep=.14, L=None, dh=2.7, fine=True, look=None, off=0.0):
+    """Tall glass before a hall: `n` panes from u0 to u1, posts between them, rails at the heights `rails`; `doors`: panes that are a pair of leaves with a light over them.
+    The hall runs through behind all of it: `L`, its length along the wall, `off`: where u = 0 of this piece lies in it."""
+    zs = [z0, *sorted(r for r in rails if z0 < r < z1), z1]
+    F = lambda a, b, c, e: hall.front((a + off, b + off), (c, e), key, z0, L or (u1 - u0), look=look)
+    t, v, B.vary = B.tint, B.vary, 0
+    p = (u1 - u0) / n
+    for j in range(n):
+        a, b = u0 + p * j, u0 + p * (j + 1)
+        B.tint = (1, 1, 1)
+        cut = sorted({*zs, z0 + dh}) if j in doors else zs
+        for c, e in zip(cut, cut[1:]):
+            w.rect(a, b, c, e, hall.mat(), d, F(a, b, c, e))
+        B.tint = tint
+        if j in doors:
+            m = (a + b) / 2
+            w.slab(a, b, z0 + dh, z0 + dh + .09, d, d + deep, metal, "FTB")
+            w.slab(a, b, z0, z0 + .02, d, d + .2, metal, "FT")
+            for q0, q1, s in ((a + bar / 2, m - .004, 1), (m + .004, b - bar / 2, -1)):
+                for g in ((q0, q0 + .07, z0 + .02, z0 + dh), (q1 - .07, q1, z0 + .02, z0 + dh), (q0 + .07, q1 - .07, z0 + dh - .09, z0 + dh), (q0 + .07, q1 - .07, z0 + .02, z0 + .24)):
+                    w.slab(*g, d, d + .05, metal, "FLRTB")
+                h = q1 - .16 if s > 0 else q0 + .16
+                B.cyl(w.P(h, z0 + .75, d + .13), w.P(h, z0 + 1.75, d + .13), .017, .017, metal, 8, True, True)
+                for z in (.85, 1.65):
+                    B.cyl(w.P(h, z0 + z, d + .05), w.P(h, z0 + z, d + .13), .011, .011, metal, 6)
+    B.tint = tint
+    for j in range(n + 1):
+        u = u0 + p * j
+        w.slab(max(u0, u - bar / 2), min(u1, u + bar / 2), z0, z1, d, d + deep, metal, "FLR")
+    for z in zs[1:-1]:
+        w.slab(u0, u1, z - bar / 2, z + bar / 2, d, d + deep * .8, metal, "FTB")
+    w.slab(u0, u1, z0, z0 + .08, d, d + deep * .8, metal, "FT")
+    B.tint, B.vary = t, v
 
 
 class CM(LM):
@@ -831,6 +916,42 @@ def ground_tree(name):
     return BVHTree.FromPolygons(V.tolist(), np.arange(len(V)).reshape(-1, 3).tolist())
 
 
+def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
+    """the ground under a replaced house is open: a floor over `area` (shapely) that has the height of the game's ground at its edge"""
+    from mathutils.geometry import tessellate_polygon
+    from shapely.geometry import box as sbox
+    from shapely.geometry.polygon import orient
+    t = ground_tree(name)
+    Q = []
+    for e in [g.exterior for g in getattr(area, "geoms", [area])]:
+        for i in range(int(e.length / 1.5)):
+            q = e.interpolate(i * 1.5)
+            h = t.ray_cast(Vector((q.x, q.y, top)), Vector((0, 0, -1)))[0]
+            if h:
+                Q.append((q.x, q.y, h.z))
+    Q = np.array(Q)
+    log(f"open ground: {len(Q)} heights at the edge, {Q[:, 2].min():.2f} to {Q[:, 2].max():.2f}")
+
+    def z(x, y):
+        k = 1 / ((Q[:, 0] - x) ** 2 + (Q[:, 1] - y) ** 2 + .05) ** 1.5
+        return float((k * Q[:, 2]).sum() / k.sum()) - .03
+    x0, y0, x1, y1 = area.bounds
+    with B.paint(tint or col("#8a8378"), .02):
+        for i in range(int((x1 - x0) / step) + 1):
+            for j in range(int((y1 - y0) / step) + 1):
+                q = area.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
+                for g in getattr(q, "geoms", [q]):
+                    if g.geom_type != "Polygon" or g.area < .01:
+                        continue
+                    r = list(orient(g).exterior.coords)[:-1]
+                    for k in tessellate_polygon([[Vector((x, y, 0)) for x, y in r]]):
+                        v = [r[m] for m in k]
+                        if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
+                            v = v[::-1]
+                        B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], mat or M.stone)
+    return z
+
+
 def grime(ob, name, k=.42, high=.16, low=.10):
     """splashes and dust at the foot of the walls: darker towards the ground of the game, by corners"""
     me = ob.data
@@ -864,8 +985,18 @@ def built(site, build, ao=5.0, k=.55, fine=True, wear=None):
     log(ob.name, tris(ob))
     if ao and wear and not flag("plain"):
         import weather as WE
-        P = WE.Patches(ob, wear.get("N", 1024), weight=wear.get("weight"))
-        light = WE.weather(ob, P, site.name, True, wear.get("dirt", {}), wear.get("floods"))
+        near = ob
+        if not fine:                    # the middle form takes its light from the near one's sheet, as when it is published
+            F = CM(f"{site.name}.near")
+            build(F)
+            near = F.finish()
+        P = WE.Patches(near, wear.get("N", 1024), weight=wear.get("weight"))
+        ob.hide_render = not fine
+        light = WE.weather(near, P, site.name, True, wear.get("dirt", {}), wear.get("floods"))
+        if not fine:
+            ob.hide_render = False
+            bpy.data.objects.remove(near)
+            WE.weather(ob, P, site.name, False, wear.get("dirt", {}), wear.get("floods"), light)
         WE.dress(ob, site.name, light)
         return ob
     if ao:

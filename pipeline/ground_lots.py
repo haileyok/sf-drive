@@ -23,6 +23,9 @@ WIDE = 2.5                # m from the edge to the middle of a yard that counts 
 LARGE = 120               # m2 from which on a yard for trucks and cars is asphalt
 BAY = 5.5                 # m, how long a parked car's place is
 STEEP = 0.28              # no one paves a slope like this
+BANK = 25                 # degrees from which on a piece of a lot is a planted bank, never paving
+BEDS = ("ivy", "weeds", "mulch", "meadow")
+STRIP = 3.0               # m, what is narrower between public stairs and the next house is a bed as well
 
 
 def lie(g):
@@ -73,17 +76,152 @@ class Air:
         return float(np.median(l[~e])) if (~e).any() else 0.2, float(e.mean())
 
 
+def grown(X0, Z0, shape, road):
+    """Where the shader draws a lawn on a lot, on the grid of one metre: lawnAt() in src/world/lawn.ts without its noise. It reads the coarse picture, and near
+    the kerb it wants far more green than elsewhere: what looks green from the air is often drawn as paving."""
+    from PIL import Image
+    from scipy import ndimage as nd
+
+    from common import OUT
+
+    a = (np.asarray(Image.open(OUT / "aerial.jpg").convert("RGB"), np.float32)[::-1] / 255) ** 2.2
+    g = (2 * a[..., 1] - a[..., 0] - a[..., 2]) / np.maximum(a[..., 1], 0.02) * 2.2
+    px = (CORE[2] - CORE[0]) / a.shape[0]
+    i, k = (((o + np.arange(n) - c) / px).astype(int) for o, n, c in ((Z0, shape[0], CORE[1]), (X0, shape[1], CORE[0])))
+    ok = np.outer((i >= 0) & (i < a.shape[0]), (k >= 0) & (k < a.shape[1]))
+    g = np.where(ok, g[np.clip(i, 0, a.shape[0] - 1)][:, np.clip(k, 0, a.shape[1] - 1)], 0)
+    t = np.clip((6.3 - nd.distance_transform_edt(~road)) / 1.8, 0, 1)
+    return g - 0.25 * t * t * (3 - 2 * t) > 0.325
+
+
+def doors():
+    """Ground in front of garages, gates and house doors, which has to stay clear: 2.5 m out and as wide as the opening."""
+    import json
+
+    out = []
+    for d in json.loads((WORK / "doors.json").read_text()):
+        _, kind, x, z, nx, nz, w = d[:7]
+        w, out_ = max(float(w), 1.0) / 2 + 0.3, 6.0 if kind == "garage" else 2.5
+        out.append(shapely.Polygon([(x - nz * a * w + nx * o, z + nx * a * w + nz * o) for a, o in ((-1, -0.3), (1, -0.3), (1, out_), (-1, out_))]))
+    for l in json.loads((WORK / "lots.json").read_text()):
+        if l.get("gate"):
+            out.append(shapely.Point(l["gate"][:2]).buffer(4.0))
+    return out
+
+
+def growth(g, near, houses, years, shade, crown, at):
+    """What grows on a bank: bare soil under trees, ivy where it is shady or the house is old, bark with shrubs beside newer houses, dry grass on open slopes."""
+    k, i = at(g)
+    if crown[k, i].mean() > 0.5:
+        return "weeds"
+    n = houses.query(g.buffer(9), predicate="intersects")
+    if not len(n):
+        return "meadow" if shade[k, i].mean() < 0.15 else "ivy"
+    y = [years[a] for a in n if years[a] > 1800]
+    if y and np.median(y) >= 1975:
+        return "mulch"
+    if shade[k, i].mean() > 0.0 or near:
+        return "ivy"
+    # sunny and old: by the place, the same for one plot
+    h = int(abs(g.centroid.x) * 7 + abs(g.centroid.y) * 13) % 10
+    return "ivy" if h < 3 else "weeds" if h < 6 else "mulch" if h < 8 else "meadow"
+
+
+def banks(log=print):
+    """[(polygon, what grows there (growth), 0 or 1 beside public stairs)]: the steep pieces of the lots, the narrow or steep strips beside public stairs, also where the
+    map's footway is wider than the stairs, and sloping strips between a wall and the pavement. Left out is where the shader draws a lawn already."""
+    from rasterio.features import shapes
+    from rasterio.transform import Affine
+    from scipy import ndimage as nd
+
+    import ground_hand
+    from ground_surface import rasterize
+    from heightfield import X0, Z0
+
+    F = pickle.load(open(WORK / "surfaces.pkl", "rb"))["faces"]
+    H = list({g.wkb: g for a, _ in pickle.load(open(WORK / "ground_houses.pkl", "rb")).values() for g in a}.values())
+    D = pickle.load(open(WORK / "ground_drops.pkl", "rb"))
+    lot = (rasterize([f[2] for f in F if f[3] == "lot" and f[5] > -10]) > 0) & (rasterize(H) == 0)
+    # the grid smears the step at a wall over the cells beside it: that is no bank
+    wall = rasterize([shapely.LineString([w["a"], w["b"]]).buffer(1.1) for w in D["walls"]]) > 0
+    h = np.load(WORK / "ground_h_lot.npy").astype(np.float32)
+    gz, gx = np.gradient(h)
+    slope = np.degrees(np.arctan(np.hypot(gx, gz)))
+    way = rasterize([w["corridor"] for w in D["ways"]] + ground_hand.ways()) > 0
+    house = rasterize(H) > 0
+    open_ = lot | (rasterize([f[2] for f in F if f[3] == "path"]) > 0) & ~house
+    by = (rasterize([w["corridor"].buffer(6) for w in D["ways"]]) > 0) & ~way & open_
+    thin = by & ~nd.binary_opening(open_ & ~way, np.ones((int(STRIP), int(STRIP))))
+    # between a wall and the pavement, eight metres from one to the other at the most, and no house whose door may open on it
+    far = lambda q: nd.distance_transform_edt(~q)
+    walk = rasterize([f[2] for f in F if f[3] in ("sidewalk", "brick")]) > 0
+    apron = nd.binary_opening(lot & ~way & (far(wall) + far(walk) < 8) & (far(house) > 1.5), np.ones((2, 2)))
+    # its slope over eleven metres of its own ground: a long strip may be flat at one end and a bank at the other
+    a = apron.astype(np.float32)
+    apron &= nd.uniform_filter(slope * a, 11) > 9 * np.maximum(nd.uniform_filter(a, 11), 1e-3)
+    k, n = nd.label(nd.binary_opening(apron, np.ones((3, 3))))
+    apron = np.isin(k, 1 + np.nonzero(np.bincount(k.ravel(), minlength=n + 1)[1:] >= 15)[0])
+    m = nd.binary_opening(lot & ~way & ~wall & (slope > BANK), np.ones((2, 2)))
+    m = nd.binary_closing(m, np.ones((3, 3))) & lot & ~way | thin | by & (slope > BANK) | apron
+    free = rasterize(doors()) > 0
+    log("in front of doors, garages and gates:", int((m & free).sum()), "m2 left as they are")
+    m = nd.binary_opening(m & ~free, np.ones((2, 2))) | thin & ~free
+    # how far a slope turns away from the sun, which stands in the south: 1 = straight to the north. +z is north
+    shade = np.where(slope > 8, -gz / np.maximum(np.hypot(gx, gz), 1e-6), 0)
+    crown = np.load(WORK / "canopy.npy", mmap_mode="r") > 3
+    R = [b for b in pickle.load(open(WORK / "bld_final.pkl", "rb")) if b.get("poly") is not None]
+    houses, years = shapely.STRtree([b["poly"] for b in R]), np.array([b.get("year") or 0 for b in R])
+
+    def at(g):
+        x0, z0, x1, z1 = g.bounds
+        x, z = (v.ravel() for v in np.meshgrid(np.arange(np.floor(x0), x1 + 1), np.arange(np.floor(z0), z1 + 1)))
+        q = shapely.contains_xy(g, x, z)
+        x, z = (x[q], z[q]) if q.any() else (np.array([g.centroid.x]), np.array([g.centroid.y]))
+        return np.clip((z - Z0 + 0.5).astype(int), 0, m.shape[0] - 1), np.clip((x - X0 + 0.5).astype(int), 0, m.shape[1] - 1)
+
+    lawn = grown(X0, Z0, m.shape, rasterize([f[2] for f in F if f[3] == "road"]) > 0)
+    out, n = [], dict(ivy=0.0, weeds=0.0, mulch=0.0, meadow=0.0, green=0.0, small=0.0)
+    log("steep or narrow", int(m.sum()), "m2, of these drawn as paving so far", int((m & ~lawn).sum()))
+    part, _ = nd.label(m)
+    size = np.maximum(np.bincount(part.ravel()), 1)
+    share = np.bincount(part.ravel(), lawn.ravel()) / size
+    for g, _ in shapes(m.astype(np.uint8), mask=m, connectivity=4, transform=Affine(1, 0, X0 - 0.5, 0, 1, Z0 - 0.5)):
+        g = shapely.geometry.shape(g)
+        near = by[int(g.representative_point().y - Z0 + 0.5), int(g.representative_point().x - X0 + 0.5)]
+        if g.area < (3 if near else 8):
+            n["small"] += g.area
+            continue
+        q = g.representative_point()
+        if not near and share[part[int(q.y - Z0 + 0.5), int(q.x - X0 + 0.5)]] > 0.6:
+            n["green"] += g.area
+            continue
+        # the staircase of the cells becomes a soft line; up to a house or a wall it may reach a little under it, the lot's own border cuts it
+        g = g.simplify(0.75).buffer(0.9, quad_segs=3).buffer(-0.5, quad_segs=3).simplify(0.12)
+        c = growth(g, near, houses, years, shade, crown, at)
+        for q in shapely.get_parts(g):
+            if q.geom_type == "Polygon" and q.area > 3:
+                out.append((q, c, float(near)))
+                n[c] += q.area
+    log("between a wall and the pavement:", int(apron.sum()), "m2; beside public stairs:", int((thin | by & (slope > BANK)).sum()), "m2")
+    log("banks", len(out), {k: round(v) for k, v in n.items()}, "m2")
+    return out
+
+
 def split(tiles):
-    """Cuts the lots of {tile: [(polygon, class, side, ...)]} along the pieces' borders. -> (tree over the pieces of concrete, their numbers for the shader),
+    """Cuts the lots of {tile: [(polygon, class, side, block, ...)]} along the pieces' borders. -> (tree over the pieces of concrete, their numbers for the shader),
     the same for asphalt"""
+    b = WORK / "ground_lot_banks.pkl"
     P = pickle.load(open(WORK / "ground_lots.pkl", "rb"))
+    P = (pickle.load(open(b, "rb")) if b.exists() else []) + P
     tree, parts, look = shapely.STRtree([p for p, *_ in P]), [], []
     for ij, F in tiles.items():
         new = []
         for f in F:
             todo = [f[0]]
-            for k in tree.query(f[0], predicate="intersects") if f[1] == "lot" and f[2] > -10 else ():
+            for k in sorted(tree.query(f[0], predicate="intersects")) if f[1] == "path" or f[1] == "lot" and f[3] > -10 else ():     # the banks come first              # a front yard (ground_yards.py) stays one
                 p, c, v = P[k]
+                if f[1] == "path" and (c not in BEDS or v == 0):               # of the paths only what lies beside public stairs
+                    continue
                 rest = []
                 for q in todo:
                     a = q.intersection(p).area
@@ -147,7 +285,7 @@ def pieces():
 
     F = pickle.load(open(WORK / "surfaces.pkl", "rb"))["faces"]
     H = list({g.wkb: g for a, _ in pickle.load(open(WORK / "ground_houses.pkl", "rb")).values() for g in a}.values())
-    of = lambda *c: [f[2] for f in F if f[3] in c and f[4] > -10]
+    of = lambda *c: [f[2] for f in F if f[3] in c]                                 # front yards too: a lot reaches the pavement through them
     lot, park, walk = of("lot"), of("parking"), of("sidewalk", "brick", "curbtop", "road")
     lt, pt, ht = (shapely.STRtree(v) for v in (lot, park, H))
     P = list({(round(g.area, 1), *np.round(g.bounds, 1)): g for g, _ in parcels() if g.area > 60}.values())
@@ -231,3 +369,4 @@ if __name__ == "__main__":
     from ground_io import put
 
     put(WORK / "ground_lots.pkl", plan())
+    put(WORK / "ground_lot_banks.pkl", banks())

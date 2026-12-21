@@ -14,11 +14,14 @@ from functools import lru_cache
 
 import numpy as np
 import shapely
+import shapely.ops
 from shapely.geometry import Polygon
 
 from common import CORE, WORK
 
 SLABS, BRICK, STRIPES, LID = 6, 7, 8, 9
+CHIPS, RUBBER, SAND = 2, 10, 11            # under play equipment (playSurf; chips are the bark of the beds, yardSurf)
+EDGE = 0.12                                # m, how high the border round it stands
 # seen in the picture from the air; these come first
 HAND = [
     (Polygon([(1893.6, 1854.7), (1904.7, 1845.7), (1874.5, 1813.0), (1863.4, 1822.4)]), STRIPES, 0.82, 0),      # the way to the Ferry Building
@@ -35,6 +38,15 @@ def _turn(g):
     return float(np.arctan2(d[1], d[0]) % np.pi)
 
 
+HARD = ("concrete", "asphalt", "paved", "paving_stones", "brick", "bricks", "sett", "cobblestone", "unhewn_cobblestone", "stone", "tiles")
+
+
+def paved_park(g, t):
+    """What is paved of a park that the map calls paved as a whole, or None. The narrow gardens in it are rows of trees: these stand in grates in the paving
+    (roadwear.py, beds). Planters are things, not ground."""
+    return g if t.get("leisure") in ("park", "garden", "common") and t.get("surface") in HARD else None
+
+
 @lru_cache
 def load():
     _, areas = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
@@ -47,6 +59,13 @@ def load():
             m = shapely.contains_xy(g, x, z)
             c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float).mean(1)
             rows.append((len(HAND), g.area, g, LID, _turn(g), int(np.clip(round((np.median(c) - 125) / 10), 0, 7))))
+            continue
+        park = paved_park(g, t)
+        if park is not None and core.contains(g):
+            x, z = (v.ravel() for v in np.meshgrid(np.arange(g.bounds[0], g.bounds[2], 0.7), np.arange(g.bounds[1], g.bounds[3], 0.7)))
+            m = shapely.contains_xy(park, x, z)
+            c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float).mean()
+            rows.append((len(HAND), g.area, park, BRICK if t["surface"].startswith("brick") else SLABS, _turn(g), int(np.clip(round((c - 125) / 10), 0, 7))))
             continue
         if not (t.get("highway") == "pedestrian" or t.get("place") == "square" or t.get("highway") == "footway" and t.get("area") == "yes"):
             continue
@@ -105,6 +124,49 @@ def rims(level):
     return out
 
 
+@lru_cache
+def play():
+    """[(polygon, sign, number)]: the ground under play equipment, from the list of the track that places it (WORK/play_ground.json)."""
+    import json
+
+    f = WORK / "play_ground.json"
+    out = []
+    for q in json.loads(f.read_text()) if f.exists() else ():
+        g = shapely.make_valid(Polygon(q["ring"], q["holes"]))
+        s = {"rubber": RUBBER, "sand": SAND}.get(q["surface"], CHIPS)
+        out += [(shapely.geometry.polygon.orient(p.simplify(0.06)), s, float(q["osm"] % 4) if s == RUBBER else 0.0) for p in shapely.get_parts(g) if p.geom_type == "Polygon" and p.area > 3]
+    return out
+
+
+def edges(level, walks, log=print):
+    """A border of boards round the play equipment, open for a metre and a half where a path is nearest, in the form of ground_walls.py. -> runs, openings"""
+    import ground_walls as gw
+
+    out, gaps = [], []
+    tree = shapely.STRtree(walks)
+    for g, s, _ in play():
+        r = g.exterior
+        at = r.project(shapely.ops.nearest_points(r, walks[tree.nearest(g)])[0]) if len(walks) else 0.0
+        m = np.asarray(r.interpolate(at).coords)[0]
+        gaps.append(dict(x=round(float(m[0]), 2), z=round(float(m[1]), 2), w=1.5, surface={RUBBER: "rubber", SAND: "sand"}.get(s, "wood chips")))
+        open_ = shapely.Point(m).buffer(0.75)
+        for h in (r, *g.interiors):
+            for l in shapely.get_parts(shapely.line_merge(h.difference(open_))):
+                c = np.asarray(l.coords)
+                for a, b in zip(c[:-1], c[1:]):
+                    L = float(np.hypot(*(b - a)))
+                    if L < 0.12:
+                        continue
+                    k = max(int(round(L / 3)), 1) + 1
+                    p = a + (b - a) * np.linspace(0, 1, k)[:, None]
+                    n = np.tile([-(b - a)[1] / L, (b - a)[0] / L], (k, 1))
+                    y = level(p)
+                    out.append(dict(p=p, off=n, foot=y - 0.05, back=y - 0.05, top=y + EDGE, s=np.linspace(0, L, k), up=True, cap=0.0, over=0.0, thick=0.10, wild=False,
+                                    look=(gw.BOARDS, 1), fp=p, fn=n, fy=y - 0.05))
+    log(len(play()), "places under play equipment,", len(out), "pieces of border")
+    return out, gaps
+
+
 def beside(P, houses, gap=3.2):
     """What is left between a square and the houses along it, no wider than a gap: paved like the square."""
     H = shapely.STRtree(houses)
@@ -126,17 +188,20 @@ def split(tiles, houses=None):
     by, parts, look = {"path": P}, [], []
     if houses:
         by["lot"] = by["dirt"] = beside(P, houses)
+    # what lies under play equipment comes before everything else, whatever the map says is there
+    for c in ("path", "lot", "dirt", "grass", "meadow", "pitch", "parking"):
+        by[c] = play() + list(by.get(c, []))
     trees = {c: shapely.STRtree([p for p, *_ in q]) for c, q in by.items()}
     for ij, F in tiles.items():
         new = []
         for f in F:
             todo = [f[0]]
-            for k in trees[f[1]].query(f[0], predicate="intersects") if f[1] in by else ():
+            for k in sorted(trees[f[1]].query(f[0], predicate="intersects")) if f[1] in by else ():
                 p, s, v = by[f[1]][k]
                 rest = []
                 for q in todo:
                     a = q.intersection(p).area
-                    if a < max(0.03 * q.area, 0.3) if f[1] == "path" else a < 0.3:
+                    if a < max(0.03 * q.area, 0.3) if f[1] == "path" and s in (SLABS, BRICK, STRIPES, LID) else a < 0.3:
                         rest.append(q)
                         continue
                     whole = a > 0.97 * q.area or q.area - a < 0.3

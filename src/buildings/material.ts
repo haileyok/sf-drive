@@ -17,7 +17,8 @@ import { refine } from "../core/finer";
 import { type Bundle, fillArray, LayerTexture, openBundle } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { FarArray } from "./far";
-import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
+import { FURNITURE_GLSL } from "./furniture";
+import { DEEP_ROOMS, FURNITURE, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
 import { loadSkyline } from "./skyline";
@@ -62,8 +63,8 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly albedo!: LayerArray;
   readonly detail!: LayerArray;
   readonly rooms!: LayerArray;
-  /** the same shops larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
-  readonly shops!: LayerArray;
+  /** the bare rooms of the shops, larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
+  readonly shops!: LayerTexture;
   readonly far!: FarArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
@@ -81,22 +82,24 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12, false, small);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8, false, small);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1, false, small.then((s) => s ?? openBundle(`${DIR}rooms.bin`)));
-    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
-    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
+    this.shops = new LayerTexture(scene, "facade shops");
+    this.shops.wrapU = this.shops.wrapV = Texture.CLAMP_ADDRESSMODE;
+    this.shops.anisotropicFilteringLevel = 2;
+    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}e_${i}.webp`));
     this._enable(true);
   }
   /**
-   * Has the pictures come that the first look at a street can do without: the walls and rooms in full size, then the shops from close by. `turn`: one at a time, each when this
-   * says so; `idle`: the same for the small steps of core/finer.ts.
+   * Has the pictures come that the first look at a street can do without: the walls and rooms in full size, then the shops from close by; `idle`: when the next small step may be.
    */
-  async later(turn: () => Promise<void>, idle: () => Promise<void>): Promise<void> {
+  async later(idle: () => Promise<void>): Promise<void> {
+    const scene = this._material.getScene(), of = (c: string) => Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}${c}_${i}.webp`), size = quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 1024 : 2048;
     if (this.small) {
       const { albedo, detail, rooms } = this;
       for (const t of [albedo, detail]) await refine(t, t.size, t.urls, undefined, idle, { order: SHARP });
       await refine(rooms, rooms.size, rooms.urls, undefined, idle, { order: [...rooms.urls.keys()], bundle: openBundle(`${DIR}rooms.bin`) });
     }
-    await this.shops.fill(turn);
-    await this.far.fill(turn);
+    await refine(this.shops, size, of("s"), of("t"), idle);
+    await this.far.fill(idle);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
@@ -104,8 +107,8 @@ export class FacadePlugin extends MaterialPluginBase {
     return this.albedo.left + this.detail.left + this.rooms.left === 0;
   }
   /** What stands opposite, for the panes to mirror: four megabytes, asked for once the first street is there. Until then they mirror the bare sky. */
-  async mirrors(scene: Scene, turn?: () => Promise<void>): Promise<void> {
-    this.skyline = await loadSkyline(scene, turn);
+  async mirrors(scene: Scene): Promise<void> {
+    this.skyline = await loadSkyline(scene);
   }
   override getClassName() {
     return "SfFacadePlugin";
@@ -150,7 +153,7 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    const deep = own.far.full && roomSeen.has(sub.getMesh());
+    const deep = own.shops.full && own.far.full && roomSeen.has(sub.getMesh());
     u.updateFloat("fDeep", deep ? 1 : 0);
     u.setTexture("fRooms", deep ? own.shops : own.rooms);
     if (roomSeen.has(sub.getMesh())) u.setTexture("fFar", own.far);
@@ -187,6 +190,8 @@ export class FacadePlugin extends MaterialPluginBase {
           const bool F_HIDE = false;
           #endif
           flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2; flat varying vec2 vFhome;
+          #else
+          ${FURNITURE_GLSL}
           #endif`,
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
           vFtint = ftint; vFdat = fdat.zw; vFid = floor(fdat.xyw * 255.0 + 0.5); vFuv = houseUv(fuv, position.w, int(vFid.x));
@@ -198,6 +203,8 @@ export class FacadePlugin extends MaterialPluginBase {
           // light on the pavement is no room, and by day there is none
           if (vFwin2.w > ${USE.spill - 0.5} && (F_HIDE || fClock.y <= 0.0)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           #endif
+          #else
+          if (int(vFid.x) == ${FURNITURE}) { vPositionW = furnitureAt(fuv, vPositionW, vEyePosition.xyz); gl_Position = vPositionW.y < -1e5 ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(vPositionW, 1.0); }
           #endif`,
       };
     return {

@@ -1,5 +1,5 @@
 import type { Light } from "../signals";
-import { at, type Network, type Path } from "./network";
+import { at, beside, EASE, type Network, type Path, type Spot } from "./network";
 
 /** What a body needs of space: length, distance between the axles, both in metres. `share`: how often it's seen, 1 for an ordinary car. */
 export interface Body { length: number; base: number; share: number }
@@ -339,7 +339,8 @@ export class Sim {
     }
     c.over += ((halt < 16 ? OVER : 0) - c.over) * Math.min(1, dt * Math.min(1.2, c.v * 0.35));
     if (p.lane) {
-      const lane = p.lane, d = lane.stop - c.s - c.length / 2;
+      const lane = p.lane, d = lane.stop - c.s - c.length / 2, { bends } = p;
+      if (bends) for (let k = 0; k < bends.length; k += 3) if (c.s < bends[k + 1] + 1 && bends[k] - c.s < 60) want = Math.min(want, Math.sqrt(bends[k + 2] * bends[k + 2] + 2 * 1.6 * Math.max(0, bends[k] - c.s)));
       if (i === 0 && c.next) {
         if (!c.go) {
           if (d < 40 && !c.since) c.since = this.time;
@@ -455,7 +456,7 @@ export class Sim {
       } else to = p.turn!.to;
       const l = this.on.get(p)!; l.splice(l.indexOf(c), 1);
       if (p.turn) c.tail.push([p, c.length / 2]);                        // the junction is free again once the tail is out
-      c.s -= p.len; c.prev = p; c.path = to;
+      c.s -= p.len - (p.turn ? p.turn.skip : 0); c.prev = p; c.path = to;
       const n = this.list(to); n.push(c);                                // the last car of its new way: everybody else came earlier
       for (let i = n.length - 1; i > 0 && n[i].s > n[i - 1].s; i--) { const t = n[i]; n[i] = n[i - 1]; n[i - 1] = t; }
       if (to.lane) { this.choose(c); c.halt = 0; c.wait = 0; }
@@ -466,11 +467,38 @@ export class Sim {
   private readonly q = { x: 0, z: 0, dx: 0, dz: 0 };
   private readonly f = { x: 0, z: 0, dx: 0, dz: 0 };
   private readonly r = { x: 0, z: 0, dx: 0, dz: 0 };
+  /** The point of the car's way at `s` of its path: on that, or on the two before and behind it; next to a junction it lies beside the lane's own line. */
+  private spot(c: Car, s: number, out: Spot): void {
+    const p = c.path, n = p.turn ? p : c.next, l = p.turn ? p : c.prev;          // the turn that it comes to and the one that it came from
+    let w = p.turn ? s : s - p.len;
+    if (n && w > 0 && (n !== p || w > n.len)) {
+      if (n !== p && w <= n.len) return at(n, w, out);
+      w += n.turn!.skip - n.len;
+      return this.aside(n.turn!.to, w, n.turn!.trail, w, out);
+    }
+    const t = l?.turn;
+    if (t) {
+      w = p.turn ? s : s + l!.len - t.skip;                                      // metres since the start of the turn
+      if (w < 0) return this.aside(t.from, t.from.len + w, t.lead, -w, out);
+      if (p.turn || w < l!.len) return at(l!, w, out);
+      if (t.trail && s < t.trail.length) return this.aside(p, s, t.trail, s, out);
+    }
+    if (n?.turn!.lead && p.len - s < EASE) return this.aside(p, s, n.turn!.lead, p.len - s, out);
+    at(p, s, out);
+  }
+
+  /** A point of a lane, moved to the side as `o` says for `k` metres from the junction. */
+  private aside(p: Path, s: number, o: Float32Array | null, k: number, out: Spot): void {
+    at(p, s, out);
+    const by = beside(o, k);
+    out.x += out.dz * by; out.z -= out.dx * by;
+  }
+
   /** Where the car is and where it points, from how far along its way it has come. */
   place(c: Car): void {
     const { f, r } = this, h = c.base / 2;
-    if (c.s + h > c.path.len && (c.path.turn || c.next)) at(c.path.turn ? c.path.turn.to : c.next!, c.s + h - c.path.len, f); else at(c.path, c.s + h, f);
-    if (c.s - h < 0 && c.prev) at(c.prev, c.prev.len + c.s - h, r); else at(c.path, c.s - h, r);
+    this.spot(c, c.s + h, f);
+    this.spot(c, c.s - h, r);
     const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz);
     const side = c.side + c.over + c.pass;
     c.x = (f.x + r.x) / 2 + (dz / l) * side; c.z = (f.z + r.z) / 2 - (dx / l) * side;

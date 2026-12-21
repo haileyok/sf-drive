@@ -8,33 +8,51 @@ Build all: `blender/landmarks/build_all.sh [--sheet]`; one: `blender -b -P blend
 Use `x`, `z`, `heading` (radians) and `base_y` of the **landmark manifest**, not the centre in `public/data/landmarks.json`: that one is the
 centre of the outline, these are the origins of the models. The names are the same, so join the two by name to get `replaces`
 (the footprints whose generated building must be left out).
+A new model shows without a data run: `"replaces": {"105612": "painted_ladies", ...}` at the top of the manifest (id of the house in `public/data/buildings`:
+name of the model) leaves these houses out, walls, steps, rooms and signs, at every distance (`tile.worker.ts`). Until the next run things at their doors, solid.png,
+skyline.png and the lamp map still know the old house. The ground has a hole under its outline, and a neighbour's wall isn't built where the old house hid it.
 
 `matrix = Compose(1, RotationYawPitchRoll(heading, 0, 0), (x, base_y, z))`, after `__root__` is baked into the vertices as `src/props-dev/loader.ts` does.
 Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below the origin. `footprint` is a ring x, z, x, z, ... in world coordinates.
 
 | Name | Script | x | z | heading | base_y | Front | Height | near / middle / hull, triangles | MB near + middle | near to / middle to, m |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188.0 | 40399 / - / 703 | 1.02 | 350 |
-| 181_fremont | fremont_181.py | 1817.00 | 1287.00 | 224.6 | 4.30 | Fremont St | 249.0 | 23278 / - / 209 | 0.59 | 350 |
-| 555_california | california_555.py | 1071.00 | 1540.00 | 350.5 | 14.80 | California St | 239.1 | 31536 / - / 860 | 0.75 | 350 |
-| castro_theatre | castro_theatre.py | -1633.24 | -1816.58 | 265.4 | 41.11 | Castro Street | 24.2 | 62981 / 16330 / 248 | 1.84 + 0.51 | 70 / 350 |
-| city_hall | city_hall.py | -280.24 | 108.20 | 80.5 | 17.41 | Polk Street | 93.3 | 202962 / 63296 / 3394 | 6.06 + 1.91 | 95 / 420 |
-| coit_tower | coit_tower.py | 883.04 | 2678.62 | 346.0 | 85.60 | the steps from the parking circle | 57.6 | 9007 / - / 796 | 0.27 | 600 |
-| davies_symphony_hall | davies_hall.py | -405.41 | -71.85 | 80.6 | 17.98 | Van Ness Avenue | 41.5 | 32501 / 6392 / 822 | 1.04 + 0.19 | 85 / 420 |
-| emporium_dome | emporium_dome.py | 847.90 | 685.80 | 314.8 | 42.39 | Market Street | 19.3 | 9714 / - / 1332 | 0.26 | 300 |
-| ferry_building | ferry_building.py | 1976.22 | 1923.85 | 233.4 | 2.80 | The Embarcadero | 79.9 | 118377 / 33977 / 655 | 3.23 + 0.94 | 80 / 420 |
-| flood_building | flood_building.py | 749.22 | 766.51 | 134.8 | 11.60 | Market Street | 68.3 | 123845 / 32669 / 1049 | 3.33 + 0.93 | 85 / 420 |
-| grace_cathedral | grace_cathedral.py | 213.28 | 1514.98 | 80.4 | 87.13 | Taylor Street | 81.0 | 85827 / 31340 / 914 | 2.19 + 0.94 | 85 / 420 |
-| hallidie_building | hallidie_building.py | 1139.59 | 1328.16 | 170.5 | 11.09 | Sutter Street | 36.5 | 91845 / 13449 / 150 | 2.24 + 0.39 | 85 / 420 |
-| millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 196.4 | 19946 / - / 128 | 0.46 | 350 |
-| old_mint | old_mint.py | 773.55 | 497.94 | 44.8 | 8.95 | Fifth Street | 32.7 | 59590 / 18356 / 902 | 1.54 + 0.53 | 85 / 420 |
-| palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118865 / 29104 / 280 | 3.13 + 0.79 | 85 / 420 |
-| salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 327.0 | 69544 / - / 782 | 1.85 | 350 |
-| sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 42696 / 10089 / 342 | 1.08 + 0.29 | 85 / 420 |
-| st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52512 / 7144 / 498 | 1.46 + 0.23 | 85 / 420 |
+| 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188.0 | 44433 / - / 703 | 1.11 | 800 |
+| 181_fremont | fremont_181.py | 1817.00 | 1287.00 | 224.6 | 4.30 | Fremont St | 249.0 | 23802 / - / 209 | 0.60 | 800 |
+| 555_california | california_555.py | 1071.00 | 1540.00 | 350.5 | 14.80 | California St | 237.2 | 36888 / - / 860 | 0.83 | 800 |
+| asian_art_museum | asian_art_museum.py | -1.18 | 220.56 | 260.7 | 19.70 | Larkin Street | 33.6 | 118686 / 19839 / 520 | 3.18 + 0.54 | 85 / 420 |
+| bill_graham | bill_graham.py | -112.30 | -24.40 | 350.6 | 18.75 | Grove Street | 36.6 | 83355 / 14356 / 632 | 1.98 + 0.41 | 85 / 350 |
+| castro_theatre | castro_theatre.py | -1633.24 | -1816.58 | 265.4 | 41.11 | Castro Street | 24.2 | 62981 / 16330 / 248 | 1.65 + 0.44 | 70 / 350 |
+| city_hall | city_hall.py | -280.24 | 108.20 | 80.5 | 17.41 | Polk Street | 93.3 | 217614 / 65948 / 3394 | 6.36 + 1.92 | 95 / 420 |
+| coit_tower | coit_tower.py | 883.04 | 2678.62 | 346.0 | 85.60 | the steps from the parking circle | 57.6 | 9007 / - / 796 | 0.26 | 600 |
+| davies_symphony_hall | davies_hall.py | -405.41 | -71.85 | 80.6 | 17.98 | Van Ness Avenue | 41.5 | 28505 / 6392 / 822 | 0.68 + 0.16 | 85 / 420 |
+| dewey_monument | dewey_monument.py | 744.92 | 1075.80 | 170.5 | 23.75 |  | 30.2 | 45711 / 5185 / 458 | 1.20 + 0.16 | 70 / 360 |
+| embarcadero_four | embarcadero_four.py | 1747.47 | 1873.63 | 350.6 | 3.20 | Clay Street | 173.7 | 111313 / 27637 / 264 | 2.31 + 0.73 | 60 / 800 |
+| embarcadero_one | embarcadero_one.py | 1431.06 | 1828.14 | 350.6 | 3.40 | Clay Street | 173.7 | 121956 / 29308 / 333 | 2.53 + 0.76 | 60 / 800 |
+| embarcadero_three | embarcadero_three.py | 1639.99 | 1857.10 | 350.6 | 3.20 | Clay Street | 126.1 | 121538 / 24348 / 217 | 2.53 + 0.64 | 60 / 800 |
+| embarcadero_two | embarcadero_two.py | 1535.82 | 1841.98 | 350.6 | 3.30 | Clay Street | 126.1 | 131686 / 25556 / 265 | 2.68 + 0.66 | 60 / 800 |
+| emporium_dome | emporium_dome.py | 847.90 | 685.80 | 314.8 | 42.39 | Market Street | 19.3 | 9714 / - / 1332 | 0.21 | 300 |
+| fairmont | fairmont.py | 520.71 | 1573.65 | 260.3 | 66.50 | Mason Street | 102.1 | 144704 / 48388 / 1220 | 3.74 + 1.24 | 110 / 600 |
+| ferry_building | ferry_building.py | 1976.22 | 1923.85 | 233.4 | 2.80 | The Embarcadero | 79.9 | 117253 / 32853 / 1883 | 2.80 + 0.77 | 80 / 420 |
+| flood_building | flood_building.py | 749.22 | 766.51 | 134.8 | 11.60 | Market Street | 68.3 | 123918 / 32669 / 1049 | 3.01 + 0.86 | 85 / 420 |
+| grace_cathedral | grace_cathedral.py | 213.28 | 1514.98 | 80.4 | 87.13 | Taylor Street | 81.0 | 100618 / 31340 / 914 | 2.53 + 0.91 | 85 / 420 |
+| hallidie_building | hallidie_building.py | 1139.59 | 1328.16 | 170.5 | 11.09 | Sutter Street | 36.5 | 90166 / 11770 / 150 | 1.50 + 0.25 | 85 / 420 |
+| hyatt_regency | hyatt_regency.py | 1769.58 | 1794.82 | 350.6 | 3.30 | the plaza side | 77.8 | 87780 / 36676 / 205 | 1.89 + 0.80 | 70 / 450 |
+| millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 195.7 | 23034 / - / 128 | 0.54 | 800 |
+| mission_dolores | mission_dolores.py | -946.55 | -1556.66 | 85.4 | 23.50 | Dolores Street | 41.5 | 141605 / 24882 / 1019 | 4.34 + 0.81 | 80 / 420 |
+| old_mint | old_mint.py | 773.55 | 497.94 | 44.8 | 8.95 | Fifth Street | 32.7 | 59590 / 18356 / 902 | 1.45 + 0.50 | 85 / 420 |
+| painted_ladies | painted_ladies.py | -1477.40 | -232.19 | 260.5 | 60.00 |  | 18.2 | 175767 / 22076 / 433 | 4.35 + 0.50 | 62 / 380 |
+| palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118865 / 29104 / 280 | 2.69 + 0.70 | 85 / 420 |
+| peace_pagoda | peace_pagoda.py | -1220.56 | 745.65 | 80.5 | 46.90 |  | 30.6 | 30070 / 9790 / 1512 | 0.85 + 0.30 | 90 / 420 |
+| salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 326.0 | 74514 / - / 782 | 1.43 | 800 |
+| sentinel_building | sentinel_building.py | 958.20 | 2030.55 | 0.0 | 9.80 | the round tower | 36.4 | 77355 / 10688 / 818 | 2.05 + 0.34 | 85 / 420 |
+| sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 41901 / 10089 / 342 | 0.98 + 0.27 | 85 / 420 |
+| st_francis | st_francis.py | 629.39 | 1056.25 | 80.5 | 21.00 | Powell Street | 66.8 | 158029 / 56374 / 468 | 3.86 + 1.44 | 85 / 420 |
+| st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52608 / 7144 / 498 | 1.17 + 0.20 | 85 / 420 |
 | sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0.0 | 254.90 | none (three legs) | 298.3 | 44068 / - / 4383 | 1.09 | 900 |
-| transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.8 | 51478 / - / 1080 | 1.56 | 450 |
-| war_memorial_opera_house | opera_house.py | -428.44 | 28.85 | 80.7 | 19.25 | Van Ness Avenue | 48.0 | 92329 / 14051 / 1064 | 2.64 + 0.42 | 85 / 420 |
+| transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.4 | 53078 / - / 1080 | 1.56 | 800 |
+| veterans_building | veterans_building.py | -436.87 | 137.37 | 80.7 | 19.25 | Van Ness Avenue | 34.5 | 84957 / 14789 / 1096 | 2.20 + 0.43 | 85 / 420 |
+| war_memorial_opera_house | opera_house.py | -428.44 | 28.85 | 80.7 | 19.25 | Van Ness Avenue | 48.0 | 88947 / 14049 / 1120 | 2.27 + 0.41 | 85 / 420 |
 
 Position, heading and size come from the USGS lidar of 2023 (each script says what was fitted). Heights are above `base_y`, without lamps.
 
@@ -51,6 +69,13 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   the shadows of the near one. Nothing is asked per frame while no such edge can have been reached. `B.fine = False` in a script is the middle form: leave out
   what nobody sees from 80 m on.
   Every change of form counts up `news`, so the hulls and near pieces keep their choice while the view stays in its room (docs/WORKING.md, "Room").
+- **The hulls' own sheets.** `bake_far` (`lkit.py`) photographs the near form onto the hull: colour, normal, roughness and night. Three things went wrong here and are checked now:
+  a hull face without an area in the sheet shows its corner texel (`flat_uv` gives every face one); a slot of one colour (red letters, plain glass) has to be marked as used, or
+  the smaller sheets smear their neighbours over it (`atlas.py`); a night sheet at half size turns rows of windows into a smear and saves nothing, since the game loads only the
+  sheets of all hulls together. `hulls_g` and the `_far_e` of a tower are therefore as large as the colour sheet.
+- A picture (`hud=0` in the address) never has a street on the screen; `landmarks.ts` takes it as a finished visit (`PICTURE`) and swaps the first sheets for the good ones.
+  Before that change every picture of the skyline at night showed the quarter-size sheets, a visit did not.
+- `to` of the near form: 350 m for a tower is too near, its windows are told apart much further. The six towers have 800 m.
 - The GLBs do not contain textures. They refer to `tex/*.webp` next to them, so load them by URL (not from a blob) and keep the folder together.
   Materials called `lm_*` have the same maps in every building (`sheets` in the manifest names them), but each building has its own copies because of its
   dirt sheet. All of them run on **one** shader program.
@@ -59,7 +84,11 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
 - `*_rooms_windows`: glass at eye height with a room behind it that has depth. The pictures are those of the houses (`facades/rooms.bin`, the scene's texture "facade
   rooms"), so they cost nothing more; `rooms` in the manifest's `sheets` gives size, four pictures and strength, and `landmarkWear.ts` draws them in the program all
   landmarks share. The whole part of u says which picture, lit or not, turned or not, and the colour of the light. In a script: `Hall` (offices, foyers) and
-  `Store` (shops) in `classic.py`. The hull gets the mean colour. Windows higher up keep their painted rooms.
+  `Store` (shops) in `classic.py`. The hull gets the mean colour of the picture times the colour of the lamp, room by room (`ROOM_MEAN`, `HALL_MEAN` in `lkit.py`), so a
+  front keeps its look when the form changes. Windows higher up keep their painted rooms. `Lobby` in `classic.py` is a hall with pictures of its own (`halls.py`).
+- Sheets of single buildings, all in the one program: `mission` (cast ornament of Mission Dolores, `churri.py` through `reliefs.py --mission`), `clay` (barrel tiles in the left
+  half, weathered boards in the right one, `mission_sheets.py`), `copper`, `museum`, `lady_*`, `coit_*`, `grace_*`. `lm_precast` and `lm_engraved` take no dirt sheet: walls of
+  towers and lettering cut in stone.
 - `clock` in the manifest: centres and directions of the dials and the measures of the hands; the page makes the hands from them, by the hour of the game.
 - Cloth (`double=True`) has a back of its own in the file. A material lit from both sides, or one with other maps, would need a second program, made while somebody walks up.
   `late.mjs` of the lead lists such programs.
@@ -77,6 +106,16 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   the undersides. The log lists the mean lux by side and height. City Hall 20-30 at the foot, 50 on the dome; Ferry tower 25; Grace 20.
 
 `src/world/landmarkWear.ts` is the material plugin that reads both. A building without `wear` runs on the same program with two white pixels.
+
+Faces that are not flat, and those too small for a patch, carry the light on their corners. The corners of a warped face lie on or below its triangles: there
+the light is read a few centimetres above the surface (`warped()`), and on a curved surface neighbours share one value (`joined()`). Engraved letters are taken off the
+sheet and moved with the whole letter while it is baked (`sunk()`), or their marks end up on the wall around them.
+
+The middle form reads the sheet of the near form, for faces that lie in one of its patches where the patch is painted (`Patches.cover`). Faces that hang over
+the edge of their patch take the light of their corners instead; `publish` prints how many, and `<script>.py -- --cover` prints it (and the warped faces of
+both forms) without publishing. A fault here shows at night as dark pieces from `mid` on.
+
+At night, look at every landmark from just outside its `to` next to the near form from the same spot: rows of windows, colour of the light and lettering have to stay.
 
 ## Open points for the map data
 
@@ -96,6 +135,11 @@ For the next common build of buildings, ground and lamp map (heights in the city
    fills it with higher roofs, and its part of 55.47 m is the dome itself as a box: leave that part out and cut the well out of the others.
 
 5. **Ferry Building.** Building ow1189071405 (387 m2, 11.2 to 12.0 m) stands inside the model: into `replaces` with it.
+6. **Mission Dolores.** The ground has two terraces with walls (tops 1.1 and 1.9 m above 23.5) where the twelve steps of the basilica are: leave ground and walls out inside
+   the model's outline, it brings its own floor.
+7. **Embarcadero Center.** Building 734 stands inside number four, 477 is the Hyatt Regency.
+
+The ground under a replaced house is open. A model brings a floor that has the height of the street at its edge: `open_ground` in `classic.py`.
 
 ## Putting things near a landmark: `pipeline/landmark_mask.py`
 
@@ -112,7 +156,7 @@ in `landmark_mask.npz`; make it again when a landmark or the ground round it has
 
 ## Looking at them
 
-- `<script>.py -- --look 0,3 [--fast] [--night]`: the views in `EYES` in Cycles on the processor, with the game's ground around the site.
+- `<script>.py -- --look 0,3 [--fast] [--night] [--mid]`: the views in `EYES` in Cycles on the processor, with the game's ground around the site. `--mid`: the middle form, with the sheet of the near one.
 - `node tools/landmark-look.mjs "name=...&eye=...&at=..."`: the published files with the game's materials, on the processor.
 - `tools/landmarks.mjs` through `tools/gpu.sh`: in the game. `--shots`, `--same` (near against middle form), `--drive` (toward a building: no hole, no stall),
   `--time` and `--shade` (card time of a building and of its shadows).

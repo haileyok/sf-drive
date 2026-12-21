@@ -2,8 +2,8 @@
 
   python walks.py [--check out.png x z r]
 
-Along every kerb runs a line inside the paving, one metre after the other in the middle of what is free: not in houses, stairs, tree beds, poles, bins,
-tables. Beside it, `lo` and `hi`: how far a person may step to the left and to the right of it there. Lines are cut where crossings begin; crossings are
+Along every kerb runs a line inside the paving, one metre after the other in the middle of what is free: not in houses (their walls
+as they are drawn, public/data/buildings), stairs, tree beds, poles, bins, tables. Beside it, `lo` and `hi`: how far a person may step to the left and to the right of it there. Lines are cut where crossings begin; crossings are
 the painted ones of WORK/streets/crosswalks.pkl (with the pedestrian light that belongs to them) and, where nothing is painted, those between two ramps
 that face each other. In parks the paths of the map come to it (steps left out), joined to the kerbs' lines where they reach the street. `shops` and `desks` say how many people an hour like noon brings here; on crossings they are the distances
 from the two ends to the kerbs, in tenths of a metre. Read by src/world/people/net.ts. Run it after ground, props,
@@ -30,6 +30,7 @@ CELL = 0.25
 NX, NZ = int((CORE[2] - CORE[0]) / CELL), int((CORE[3] - CORE[1]) / CELL)
 AT = Affine(CELL, 0, CORE[0], 0, CELL, CORE[1])             # row 0 = south
 BODY = 0.3                                                   # half a person's width and some air
+WALL = 0.35                                                  # so far from a wall the middle of a person stays
 FAR, STEP = 7.0, 0.2                                         # sections: so far into the block, so fine
 NEAR = 0.55                                                  # nobody walks closer to the kerb
 # what stands on the paving: half length along its own x, half depth, or a radius
@@ -49,9 +50,47 @@ def boxes(x, z, heading, hx, hz):
     return shapely.polygons(P)
 
 
-def obstacles():
+def heights():
+    """(x, z) -> height of the finished ground, from a grid of 1 m that reaches past the map on all sides."""
+    h = np.load(WORK / "ground_h_final.npy")
+    m = (h.shape[0] - 1 - (CORE[3] - CORE[1])) / 2
+    return lambda x, z: h[np.clip(np.rint(z - CORE[1] + m).astype(int), 0, h.shape[0] - 1), np.clip(np.rint(x - CORE[0] + m).astype(int), 0, h.shape[1] - 1)]
+
+
+def houses(land):
+    """The cells where a house stands between knee and head, WALL to spare. What begins above the head (a storey over a passage, an awning) is no obstacle."""
+    out = np.zeros((NZ, NX), np.uint8)
+    sure, some = [], []
+    for f in sorted((OUT / "buildings").glob("*.json")):
+        try:
+            i, j = map(int, f.stem.split("_"))
+        except ValueError:
+            continue
+        for b in json.loads(f.read_text())["buildings"]:
+            for p in b["parts"]:
+                P = [np.array(q, float).reshape(-1, 2) + [i * TILE, j * TILE] for q in [p["ring"], *p.get("holes", [])]]
+                y = land(*np.vstack([P[0], P[0].mean(0)]).T)
+                if p["y0"] > y.max() + 1.6 + 2 or p["y1"] < y.min() + 1.0 - 2:
+                    continue
+                g = shapely.make_valid(shapely.Polygon(P[0], [q for q in P[1:] if len(q) > 2])).buffer(WALL, join_style="mitre", mitre_limit=1.5)
+                (sure if p["y0"] < y.min() + .6 and p["y1"] > y.max() + 2 else some).append((g, p["y0"], p["y1"]))
+    rasterize([(g, 1) for g, *_ in sure if not g.is_empty], out=out, transform=AT)
+    for g, y0, y1 in some:                                       # on a slope, or a low one: every cell for itself
+        a, b, c, d = g.bounds
+        c0, r0, c1, r1 = max(0, int((a - CORE[0]) / CELL)), max(0, int((b - CORE[1]) / CELL)), min(NX, int((c - CORE[0]) / CELL) + 2), min(NZ, int((d - CORE[1]) / CELL) + 2)
+        if c1 <= c0 or r1 <= r0:
+            continue
+        m = rasterize([(g, 1)], out_shape=(r1 - r0, c1 - c0), transform=Affine(CELL, 0, CORE[0] + c0 * CELL, 0, CELL, CORE[1] + r0 * CELL)).astype(bool)
+        r, q = np.nonzero(m)
+        y = land(CORE[0] + (q + c0 + .5) * CELL, CORE[1] + (r + r0 + .5) * CELL)
+        k = (y0 < y + 1.6) & (y1 > y + 1.0)
+        out[r[k] + r0, q[k] + c0] = 1
+    print(f"houses: {len(sure) + len(some)} parts, {len(some)} of them cell by cell")
+    return out > 0
+
+
+def obstacles(land):
     G, n = [], Counter()
-    h = np.load(WORK / "ground_h_final.npy", mmap_mode="r")
     cat = json.loads((OUT.parent / "assets/items/catalogue.json").read_text()) if (OUT.parent / "assets/items").exists() else {}
     if not cat:
         from common import REPO
@@ -81,8 +120,7 @@ def obstacles():
             if c is None or not len(a) or name in THROUGH:
                 continue
             x, z, y, s = a[:, 0] + i * TILE, a[:, 2] + j * TILE, a[:, 1], a[:, 4]
-            r, q = np.clip((z - CORE[1]).astype(int), 0, h.shape[0] - 1), np.clip((x - CORE[0]).astype(int), 0, h.shape[1] - 1)
-            up = y - (h[r, q] + .15)
+            up = y - (land(x, z) + .15)
             ok = (up + c["min"][1] * s < 1.9) & (up + c["max"][1] * s > .14) & (np.maximum(c["size"][0], c["size"][2]) * s > .12)
             if not ok.any():
                 continue
@@ -108,7 +146,9 @@ def ground():
     t = np.zeros_like(m)
     rasterize([(f[2], 1) for f in s["faces"] if f[3] in ("path", "dirt", "sidewalk", "brick")], out=t, transform=AT)
     b = np.zeros_like(m)
-    rasterize([(g, 1) for g in obstacles()], out=b, transform=AT)
+    land = heights()
+    rasterize([(g, 1) for g in obstacles(land)], out=b, transform=AT)
+    b[houses(land)] = 1
     walk &= b == 0
     trail = (t == 1) & (b == 0)
     if keep:
