@@ -359,11 +359,18 @@ export class Sky {
     m.setVector4("cloud", this.cloudVec.set(this.clouds, this.cirrus, this.time, env.night));
     m.setFloat("withDisc", 1);
     // the sun creeps: its light on the shady sides is worked out again when it has moved by a tenth of its width
-    const k = this.known, n = env.night, dx = dir.x - k[0], dy = dir.y - k[1], dz = dir.z - k[2];
-    if (dx * dx + dy * dy + dz * dz < 8e-7 && Math.abs(n - k[3]) < 0.004 && env.fog === k[4] && this.clouds === k[5]) return;
+    const k = this.known, n = env.night, dx = dir.x - k[0], dy = dir.y - k[1], dz = dir.z - k[2], way = dx * dx + dy * dy + dz * dz, off = Math.max(Math.abs(n - k[3]), Math.abs(env.fog - k[4]), Math.abs(this.clouds - k[5]));
+    const jump = !this.primed || way > 1e-4 || off > 0.05;
+    if (!jump) {
+      if (this.gather) { if (this.gather.next().done) this.gather = null; return; }
+      if (way < 8e-7 && off < 0.004) return;
+    }
     k[0] = dir.x; k[1] = dir.y; k[2] = dir.z; k[3] = n; k[4] = env.fog; k[5] = this.clouds;
-    this.updateHarmonics(E);
+    this.gather = this.harmonics(E, dir.clone());
+    if (jump) { while (!this.gather.next().done); this.gather = null; }
   }
+  /** the light from the sky while it is being worked out, a quarter with each picture: all of it at once took two milliseconds of one picture and none of the next */
+  private gather: Generator<void, void> | null = null;
 
   private drawSource(): void {
     const e = this.engine, fx = this.cubeFx;
@@ -420,14 +427,15 @@ export class Sky {
   private poly = new SphericalPolynomial();
 
   /** Ambient light: projects the clear sky, clouds as a mild whitening, and the lit ground onto harmonics. */
-  private updateHarmonics(E: number): void {
+  private *harmonics(E: number, L: Vector3): Generator<void, void> {
     const sh = new SphericalHarmonics();
     const c: [number, number, number] = [0, 0, 0];
-    const L = this.lightDir, col = new Color3(), dir = new Vector3();
+    const col = new Color3(), dir = new Vector3();
     const N = 48;
     let skyR = 0, skyG = 0, skyB = 0;
     const up: [Vector3, Color3][] = [];
     for (let i = 0; i < N; i++) {
+      if (i && i % 16 === 0) yield;
       const y = 1 - (i + 0.5) / N, r = Math.sqrt(1 - y * y), a = i * 2.399963;
       this.model.radiance(r * Math.cos(a), y, r * Math.sin(a), L.x, L.y, L.z, c, 10);
       const low = 0.16 + Math.exp(-y * 5);
@@ -441,6 +449,7 @@ export class Sky {
       up.push([new Vector3(r * Math.cos(a), y, r * Math.sin(a)), k]);
       skyR += (k.r * y * 2) / N; skyG += (k.g * y * 2) / N; skyB += (k.b * y * 2) / N;
     }
+    yield;
     // Radiance of the street and facades below: asphalt and stucco lit by sun and sky.
     const s = Math.max(0, L.y) / Math.PI;
     const n = this.env.night;
