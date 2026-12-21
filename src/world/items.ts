@@ -443,7 +443,7 @@ export class Items {
   /** Hands what the worker has built to the graphics card, the nearest first, not more than a megabyte in a frame. */
   private upload(): void {
     if (!this.queue.length) return;
-    const most = this.rush ? 64e6 : PER_FRAME, size = (d: MeshData) => d.packed!.bytes.byteLength + d.index.byteLength;
+    const most = this.rush ? (this.early ? 64e6 : 6e6) : PER_FRAME, size = (d: MeshData) => d.packed!.bytes.byteLength + d.index.byteLength;
     if (this.queue.length > 1) this.queue.sort((a, b) => a.q.d - b.q.d);
     let sent = 0;
     while (this.queue.length && (!sent || sent + size(this.queue[0].data) <= most)) {

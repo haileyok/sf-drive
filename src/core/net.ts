@@ -9,8 +9,7 @@ import { receive, troubles } from "./progress";
 import type { Strips } from "./city.worker";
 import type { FirstMaps } from "./firstMaps";
 import { Packer } from "./bc7";
-import { view } from "./view";
-import { inTurns, turning } from "./turns";
+import { inTurns, turning, whenIdle } from "./turns";
 
 /** Downloads of the page itself. The workers have their own share (tile.worker.ts). */
 export function steadyPage(): void {
@@ -25,26 +24,30 @@ const LARGE = 4e6;
 /** The same pictures, unpacked beside the page's own work: an `<img>` is unpacked at the moment it goes to the graphics card, and stops the frame for that. Each is used once. */
 const unpacked = new Map<string, ImageBitmap>();
 
-/** Pictures on the card that wait to be packed (bc7.ts), which leaves a quarter of their size: one in a frame, and none while moving, because it takes a few milliseconds. */
+/** Pictures on the card that wait to be packed (bc7.ts), which leaves a quarter of their size: one after the other, in small steps. */
 const waiting: Texture[] = [];
-function pack(t: Texture): void {
+async function pack(t: Texture): Promise<void> {
   if (location.search.includes("nopack") || t.name.includes("lampmap") || waiting.push(t) > 1) return;
-  const scene = t.getScene()!, engine = scene.getEngine() as unknown as { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
-  const seen = scene.onBeforeRenderObservable.add(() => {
-    if (view.speed > 3) return;
-    const it = waiting.shift()?.getInternalTexture() as (InternalTexture & { packed?: boolean }) | null | undefined;
-    if (!waiting.length) scene.onBeforeRenderObservable.remove(seen);
-    if (!it || it.packed || !it.isReady || !it.generateMipMaps || it._useSRGBBuffer || it.width % 4 || it.height % 4 || it.width * it.height < 65536) return;
-    const p = Packer.get(engine._gl), hold = it._hardwareTexture as unknown as { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
-    if (!p) return;
-    const old = hold.underlyingResource;
-    hold.set(p.flat(old, it.width, it.height));
+  for (const idle = whenIdle(); waiting.length; waiting.shift()) await packed(waiting[0], idle).catch((e) => console.warn("stays unpacked:", e));
+}
+async function packed(t: Texture, idle: () => Promise<void>): Promise<void> {
+  const it = t.getInternalTexture() as (InternalTexture & { packed?: boolean }) | null, engine = t.getScene()?.getEngine() as unknown as Inner | undefined;
+  if (!it || !engine || it.packed || !it.isReady || !it.generateMipMaps || it._useSRGBBuffer || it.width % 4 || it.height % 4 || it.width * it.height < 65536) return;
+  const p = Packer.get(engine._gl), hold = it._hardwareTexture as unknown as Hold, old = hold.underlyingResource;
+  if (!p) return;
+  const steps = p.flat(old, it.width, it.height);
+  for (;;) {
+    await idle();
+    if (hold.underlyingResource !== old) return void steps.return(old);     // thrown away; or the picture itself came in place of the small copy, then it is asked for once more
+    const { done, value } = steps.next();
+    engine.wipeCaches(true);
+    if (!done) continue;
+    hold.set(value);
     engine._gl.deleteTexture(old);
     it.packed = true;
     it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
-    engine.wipeCaches(true);
-    engine.updateTextureSamplingMode(it.samplingMode, it);
-  });
+    return engine.updateTextureSamplingMode(it.samplingMode, it);
+  }
 }
 
 async function picture(urls: string[]): Promise<Blob> {
@@ -114,10 +117,10 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
     const put = (b: ImageBitmap | null) => t.updateURL(at, b, () => {
       bits?.close();
       if (large) { pictures.delete(url); URL.revokeObjectURL(at); } // the large ones are used once
-      if (!small) pack(t);
+      if (!small) void pack(t);
       onLoad?.();
     });
-    if (turning()) return inTurns(bits && bits.width * bits.height > 2 * STRIP ? strips(t, at, bits, put) : (function* () { put(bits); })());
+    if (turning()) return inTurns(bits && bits.width * bits.height > 2 * STRIP ? strips(t, at, bits, put) : (function* () { put(bits); })(), true);
     put(bits);
   }).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
   return t;
@@ -176,13 +179,13 @@ function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray)
         exchange(engine, t.getInternalTexture()!, raw, w, h);
         it.dispose();                                             // with the small copy
         had?.(corner);
-        return pack(t);
+        return void pack(t);
       }
       raw.url = `city ${urls[0]}`;                               // Babylon finds it under this name
       t.updateURL(raw.url, null, () => had?.(corner));
       it.dispose();                                               // t holds it now
     };
-    void inTurns(steps());
+    void inTurns(steps(), true);
   };
   worker.postMessage({ urls: urls.map((u) => new URL(u, document.baseURI).href), texels: STRIP, flip: t.invertY, first });
 }
@@ -198,10 +201,10 @@ export async function sharper(t: Texture): Promise<void> {
   if (!it || !t.getScene()) return;
   const bits = await createImageBitmap(b, { premultiplyAlpha: "none", colorSpaceConversion: "none", imageOrientation: it.invertY ? "flipY" : "none" });
   const steps = larger(t, it, bits);
-  if (turning()) await inTurns(steps);
+  if (turning()) await inTurns(steps, true);
   else while (!steps.next().done);
   bits.close();
-  pack(t);
+  void pack(t);
 }
 type Inner = { _gl: WebGL2RenderingContext; _bindTextureDirectly(target: number, t: InternalTexture | null, forUse?: boolean, force?: boolean): void; wipeCaches(all?: boolean): void; updateTextureSamplingMode(mode: number, t: InternalTexture): void };
 type Hold = { underlyingResource: WebGLTexture; set(t: WebGLTexture): void };
@@ -231,7 +234,7 @@ export function renew(scene: Scene, it: InternalTexture, level: number, w: numbe
       engine._bindTextureDirectly(T, null);
       yield;
     }
-  })());
+  })(), true);
 }
 /** What `raw` has on the card goes to `it`, of which all the materials know, and the other way round. */
 function exchange(engine: Inner, it: InternalTexture, raw: InternalTexture, w: number, h: number): void {
@@ -240,6 +243,7 @@ function exchange(engine: Inner, it: InternalTexture, raw: InternalTexture, w: n
   c.set(old);
   it.width = it.baseWidth = w;
   it.height = it.baseHeight = h;
+  (it as InternalTexture & { packed?: boolean }).packed = false;       // the small copy may have been
   it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
   engine.wipeCaches(true);
   engine.updateTextureSamplingMode(it.samplingMode, it);
