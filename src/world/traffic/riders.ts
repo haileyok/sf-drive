@@ -197,6 +197,9 @@ export class Riders {
         r.fell += dt;
         const v = Math.hypot(r.vx, r.vz), k = v > 0.01 ? Math.max(0, v - 7 * dt) / v : 0;
         r.ox += r.vx * dt; r.oz += r.vz * dt; r.vx *= k; r.vz *= k;
+        // not into the cars that are parked beside the lane
+        const { car: c } = r, lane = c.path.lane, far = lane && lane.edge.clear?.[lane.dir > 0 ? 0 : 1] != null ? 0.55 : 2.2, s = r.ox * c.hz - r.oz * c.hx;
+        if (s > far) { r.ox -= c.hz * (s - far); r.oz += c.hx * (s - far); }
         if (r.fell > DROP + LIE + RISE + 0.8) {                          // riding again, back into the lane
           const o = Math.hypot(r.ox, r.oz), b = o > 0.02 ? Math.max(0, o - 0.7 * dt) / o : 0;
           r.ox *= b; r.oz *= b;
