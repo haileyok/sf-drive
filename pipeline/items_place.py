@@ -15,12 +15,14 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+import items_banks
 import items_ground
 import items_lots
 import items_numbers
 import items_over
 import items_sites
 import items_solid
+import items_stalls
 import items_walls
 import items_wild
 import items_windows
@@ -106,6 +108,22 @@ class Place:
 
     def block(self, p, r):
         self.disc.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], r))
+
+    def passage(self, p, u, n, half, front, want=1.75, keep=True):
+        """People can walk past: nothing stands within `want` metres before something of this half width that reaches `front` metres out from p. keep: and nothing will"""
+        c = p + n * (front + 1.0)
+        i, j = int(c[0] // 4), int(c[1] // 4)
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                for x, z, r in self.disc.get((i + a, j + b), ()):
+                    q = np.array([x, z]) - p
+                    if abs(q @ u) < half + .1 + .6 * r and -.1 < q @ n - front - .6 * r < want:          # discs are larger than the pole or the trunk in them
+                        return False
+        if keep:
+            for e in np.linspace(-half, half, max(1, int(half / .5) + 1)):
+                q = p + u * e + n * (front + .95)
+                self.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], .8))
+        return True
 
     def seen(self, kind, p, far=30.0):
         """The looks of this kind that stand within `far` metres."""
@@ -210,7 +228,7 @@ class Place:
         elif place in ("yard_edge", "front_yard") and self.indoors(p, y)[0]:          # a yard as it was planned, and by now there is a house
             self.n["in a house"] = self.n.get("in a house", 0) + 1
             return False
-        elif place in ("yard_edge", "front_yard", "wild", "trail", "park", "plots", "school") and self.edges.clash(kind, p, heading, k):
+        elif place in ("yard_edge", "front_yard", "wild", "bank", "trail", "park", "plots", "school") and self.edges.clash(kind, p, heading, k):
             return False
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
@@ -256,8 +274,10 @@ class Place:
         first = first if first in CAT else only[int(rnd("only", *key) * len(only))] if only else self.pick(place, key, None, against, o)
         if not first:
             return
-        at = -room / 2
-        for i in range(n):
+        at, stood = -room / 2, 0
+        for i in range(2 * n + 2 if only else n):
+            if stood == n:
+                break
             k2 = (*key, i)
             fresh = [k for k in only if k in OFTEN or not self.seen(k.partition(":")[0], o)] or only
             kind = first if i == 0 else fresh[int(rnd("only", *k2) * len(fresh))] if only else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
@@ -268,15 +288,19 @@ class Place:
                 look = l[int(rnd("which", *k2) * len(l))]
             c = CAT[kind]
             w, d = c["max"][0] - c["min"][0], c["max"][2] - c["min"][2]
-            at += w / 2 + .04 + .5 * rnd("gap", *k2) ** 2
+            at += (gap := w / 2 + .04 + .5 * rnd("gap", *k2) ** 2)
             if at + w / 2 > room / 2:
-                break
+                if not only:
+                    break
+                at -= gap                    # something narrower may still have room
+                continue
             turn = (rnd("turn", *k2) - .5) * (.12 if c["back"] else .7 if w / max(d, .01) > 1.6 or against else 6.28)
             deep = -c["min"][2] + .015 if against and c["back"] else d / 2 + .06 + .22 * rnd("deep", *k2) if against else (rnd("deep", *k2) - .5) * .35
             p = o + along * at + out * deep
             at += w / 2
             if self.free(p, min(w, d) * .5) and self.put(kind, p, None, np.arctan2(*out) + turn, k2, place, look if look != "" else None):
                 self.block(p, max(w, d) * .5)
+                stood += 1
 
     def tables(self, n, key, o, along, out, room):
         """Tables of one kind along a café's front, two chairs of one kind at each."""
@@ -349,7 +373,7 @@ GOODS = {0: (.45, ("flower_buckets basket_stack wood_trough lucky_bamboo", "basi
                    "ball_net trinket_bins:0,2 gumball_machine toy_tiers:1", "gumball_machine postcard_rack broom sale_table", "granny_cart:3 basin_stack trinket_bins:4,5 paper_parasols:3")),
          1: (.5, ("clothes_rail clothes_rail tee_wall:3,5 cap_spinner:1", "clothes_rail scarf_ladder:0,1,2 tote_rack:2", "clothes_rail rubber_plant", "shoe_boxes:0,1 clothes_rail cap_spinner:0,3", "tote_rack:2,3,4 scarf_ladder:1,2 clothes_rail"))}
 # What a quarter is full of, whatever the shop is called: x0, z0, x1, z1, how likely, one of these lines each.
-LOCAL = ((640, 1300, 990, 2180, .78, ("trinket_bins trinket_bins paper_parasols:0,1 toy_tiers:4 lucky_bamboo", "tee_wall:0,2,4 magnet_board cap_spinner toy_tiers:0,1,2,3", "trinket_bins:1,3,4 lucky_bamboo scarf_ladder:1,2 postcard_rack", "basin_stack:0,1,3 shoe_boxes:2 trinket_bins broom_barrel:3",
+LOCAL = ((640, 1300, 990, 2180, .9, ("trinket_bins souvenir_tins souvenir_tins paper_parasols:0,1 toy_tiers:4 lucky_bamboo", "tee_wall:0,2,4 souvenir_tins souvenir_tins magnet_board cap_spinner toy_tiers:0,1,2,3", "trinket_bins:1,3,4 souvenir_tins souvenir_tins scarf_ladder:1,2 postcard_rack", "basin_stack:0,1,3 shoe_boxes:2 trinket_bins broom_barrel:3",
                                       "luggage_stack tote_rack:1,2 tee_wall:0,2 cap_spinner:0,3,4", "granny_cart:3 basin_stack trinket_bins:4,5 paper_parasols:3")),
          (480, 640, 1010, 1270, .5, ("tee_wall:0,2,4 magnet_board cap_spinner toy_tiers:0,1,2,3", "luggage_stack tote_rack:1,2 cap_spinner:3", "postcard_rack tee_wall:0,2,5 cap_spinner:0,1", "scarf_ladder:0,1 tote_rack:2 cap_spinner:1,2", "phone_rack cap_spinner:3 luggage_stack")),
          (-2560, -1006, -1850, -500, .75, ("tee_wall:1,3 cap_spinner:1,3 scarf_ladder:2,3", "scarf_ladder:1,3 tote_rack:3,4 clothes_rail trinket_bins:1", "clothes_rail tee_wall:1,5 shoe_boxes:1 sale_table", "tee_wall:1,3 postcard_rack magnet_board:1,3")),
@@ -384,6 +408,9 @@ def shop_front(P, r, n, d):
             q = r["door"] + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], .72))
     P.deny = {k for k, v in OWN.items() if kind not in v}
+    if items_stalls.front(P, r, m, u, n, L, d, key):
+        P.deny = ()
+        return
     tables = d > 2.8 and rnd("t", *key) < TABLES.get(kind, 0)
     if tables:
         num = 2 + int(rnd("nc", *key) * 4)
@@ -395,6 +422,7 @@ def shop_front(P, r, n, d):
                     P.block(q, .45)
     p, place, first = FIRST[kind]
     p, only = OUTSIDE.get(r["name"], (p, ""))
+    p = items_stalls.often(p, m)
     if kind in (0, 1) and (r["name"] in VAGUE or r["name"] not in OUTSIDE):
         here = next((q for q in LOCAL if q[0] < m[0] < q[2] and q[1] < m[1] < q[3]), None) if d > 2.3 else None
         p, lines = here[4:] if here else GOODS[kind] if not only else (p, (only,))
@@ -402,12 +430,14 @@ def shop_front(P, r, n, d):
     if only := [k for k in only.split() if k.partition(":")[0] in CAT]:
         if rnd("what", *key) < p:
             deny, P.deny = P.deny, ()
-            P.group(place, 2 + int(rnd("ng", *key) * (5 if p > .7 else 3)), (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .2 + n * .04, u, n, L * .92, True, only=only)
+            for i, (c, G) in enumerate(sorted(items_stalls.gaps(P, m, u, n, L), key=lambda q: -q[1])[:2 if p > .7 else 1]):          # not in the door: in the stretches beside it
+                P.group(place, 2 + int(rnd("ng", *key, i) * (5 if p > .7 else 3)), (*key, "g", i), m + u * c + n * .04, u, n, G, True, only=only)
             P.deny = deny
     elif not tables and rnd("what", *key) < p:
         names = [k for k in first.split() if k in CAT]
         many = 3 + int(rnd("ng", *key) * 6) if kind == 7 else 1 + int(rnd("ng", *key) * 3)
-        P.group(place, many, (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .3 + n * .04, u, n, L * (.95 if kind == 7 else .7), True, names[int(rnd("fi", *key) * len(names))] if names else None, .85)
+        c, G = max(items_stalls.gaps(P, m, u, n, L) or [(0, 0)], key=lambda q: q[1])
+        P.group(place, many, (*key, "g"), m + u * c + n * .04, u, n, min(G, L * (.95 if kind == 7 else .7)), True, names[int(rnd("fi", *key) * len(names))] if names else None, .85)
     if r["door"] is not None and rnd("pots", *key) < (.5 if kind == 6 else .2):          # a pot on each side of the door
         k = P.pick("sidewalk_shop", (*key, "f"), "plants", True, m)
         for t in (-1, 1):
@@ -710,6 +740,7 @@ def run(near=None, to=None):
     P.modelled(gone, rest)
     P.lots = items_lots.Lots(own) if own else None
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
+    items_banks.tubs(P, CAT, near)
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue
@@ -778,6 +809,7 @@ def run(near=None, to=None):
                     gutter(P, p, n, u, (*key, "u", m), FALL.get(over[1], (0, int(rnd("uk", *key, m) * 8)))[1])
     yards(P, near)
     log("before shops", forecourts(P, near))
+    items_banks.banks(P, CAT, near)
     items_wild.place(P, CAT, near)
     P.edges.fill(P, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
@@ -813,7 +845,7 @@ def run(near=None, to=None):
                     if P.put("tree_swing", q, None, h + 1.57, (*key, "swing"), "tree_bed"):
                         P.block(q, .8)
                     break
-        if rnd("bed", *key) < .22:
+        if rnd("bed", *key) < .22 and items_ground.name(p) != "path":                      # a tree on a paved square has an iron grate (ground_plazas.py)
             h = 6.28 * rnd("bh", *key)
             q = p + .55 * np.array([np.sin(h), np.cos(h)])
             k = P.pick("tree_bed", key)

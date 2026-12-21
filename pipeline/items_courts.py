@@ -185,6 +185,9 @@ def courts(P, near):
             c, ax, L, W = frame(g)
             if g.area < 400:
                 n["field"] += put(P, "bleachers", c, np.array([ax[1], -ax[0]]), ("stand", t["osm"]), 0, clear=1.6)
+    f = WORK / "play_edges.json"                                                       # where the edge round the soft ground is open (GROUND): nothing stands there
+    for e in json.loads(f.read_text()) if f.exists() else ():
+        P.block(np.array([e["x"], e["z"]]), .5 * e["w"] + .25)
     if high:                                                                           # courts side by side share one fence; none stands on a field
         inside = shapely.union_all([g.buffer(.2) for g, _ in fields])
         shapely.prepare(inside)

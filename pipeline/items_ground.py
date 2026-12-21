@@ -3,7 +3,7 @@
   python items_ground.py [folder with placements]      counts per kind and surface, and what stands where it doesn't belong
 
 lawn and paved are the two sides of `lot` (src/world/lawn.ts: a lot has a lawn where the picture from the air is green), bed = soil or lawn of a front yard
-(ground_yards.py; those before shops are paved, though: ground_yards_paved.pkl), asphalt = a car park or what ground_lots.py made one of, front yards too."""
+(ground_yards.py; those before shops are paved, though: ground_yards_paved.pkl), soil also a steep piece or a strip of a lot where something grows (ground_lot_banks.pkl), asphalt = a car park or what ground_lots.py made one of, front yards too."""
 import json
 import os
 import pickle
@@ -50,6 +50,15 @@ def tarred():
     return t
 
 
+@lru_cache(1)
+def planted():
+    """The banks of the lots that GROUND has planted."""
+    f = WORK / "ground_lot_banks.pkl"
+    t = shapely.STRtree([q[0] for q in (pickle.loads(f.read_bytes()) if f.exists() else ())])
+    shapely.prepare(t.geometries)
+    return t
+
+
 def code(p):
     p = np.asarray(p, float).reshape(-1, 2)
     t, kind, yt, yk, g = base()
@@ -66,6 +75,8 @@ def code(p):
     c[a] = yk[b]
     a, _ = tarred().query(pt, predicate="intersects")
     c[a[lot[a]]] = 9
+    a, _ = planted().query(pt, predicate="intersects")
+    c[a[lot[a]]] = 5
     return c
 
 
@@ -80,6 +91,9 @@ def name(p):
             c = kind[i]
             break
     if c == 0:
+        for i in planted().query(pt):
+            if shapely.intersects_xy(planted().geometries[i], x, z):
+                return "soil"
         for i in tarred().query(pt):
             if shapely.intersects_xy(tarred().geometries[i], x, z):
                 return "asphalt"
