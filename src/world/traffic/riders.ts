@@ -55,7 +55,10 @@ export function* bikeways(g: Graph, edges: GraphEdge[]): Generator<void> {
       const last = (kind: string) => e.lanes.filter((l) => l.dir === dir && l.kind === kind).sort((a, b) => dir * (b.offset - a.offset))[0];
       const bike = last("bike"), drive = last("drive");
       if (bike) { lanes.push({ ...bike, kind: "drive" }); own = true; }
-      else if (drive) lanes.push({ dir, offset: drive.offset + dir * (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.45), width: 1.2, kind: "drive" }); // between those who drive and those who park
+      else if (drive) {                             // between those who drive and those who park, out of reach of the parked cars
+        const mid = drive.offset * dir, out = mid + (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.45), room = e.clear?.[dir > 0 ? 0 : 1] ?? 99;
+        lanes.push({ dir, offset: dir * Math.max(mid, Math.min(out, room - 0.6)), width: 1.2, kind: "drive" });
+      }
     }
     if (lanes.length) edges.push({ ...e, lanes, speed: 13, cls: OFF.has(e.cls) ? e.cls : own ? "trunk" : "living_street" });
   }
@@ -155,8 +158,8 @@ export class Riders {
     for (const w of cars.walkers) walkers.push(w);
     // whatever stands or crosses in a junction, and buses at the kerb, which are in the way of the lane beside it
     for (const c of cars.cars) {
-      if (c.path.lane && c.v < 3 && Math.abs(c.x - x) + Math.abs(c.z - z) < 180) this.behind(c);
-      if (!(c.path.turn || c.wait > 0) || Math.abs(c.x - x) + Math.abs(c.z - z) > 180) continue;
+      if (c.path.lane && c.v < 3 && Math.abs(c.x - x) + Math.abs(c.z - z) < 250) this.behind(c);
+      if (!(c.path.turn || c.wait > 0) || Math.abs(c.x - x) + Math.abs(c.z - z) > 250) continue;
       for (const k of c.length > 8 ? [-0.42, -0.14, 0.14, 0.42] : [-0.3, 0.3]) walkers.push({ x: c.x + c.hx * k * c.length, z: c.z + c.hz * k * c.length, vx: c.hx * c.v, vz: c.hz * c.v });
     }
     if (jumped) {

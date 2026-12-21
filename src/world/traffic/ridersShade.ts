@@ -124,7 +124,7 @@ const FRAGMENT = {
 #endif
     if (vRdOf.x > 1.5 && vRdOf.x < 3.5) {
       float rd_to = pow(clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 6.0);
-      finalEmissive += vRdOf.x < 2.5 ? vec3(0.9, 0.95, 1.0) * vRdOf.y * rdGlow.x * (1.0 + rdGlow.y * rd_to) : vec3(1.0, 0.03, 0.02) * vRdOf.z * rdGlow.z;
+      finalEmissive += vRdOf.x < 2.5 ? vec3(2.2, 2.3, 2.4) * vRdOf.y * rdGlow.x * (1.0 + rdGlow.y * rd_to) : vec3(1.0, 0.03, 0.02) * vRdOf.z * rdGlow.z;
     }`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vRdGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };
