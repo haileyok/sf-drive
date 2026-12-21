@@ -22,6 +22,7 @@ try {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   const said = new Set();
   page.on("console", (m) => { const t = m.text().slice(0, 500); if (["error", "warning"].includes(m.type()) && page.url() !== "about:blank" && !t.includes("ReadPixels") && !said.has(t)) { said.add(t); if (m.type() === "error") bad++; console.log(`[${m.type()}]`, t); } });
+  page.on("response", (r) => { if (r.status() >= 400 && r.url().includes("/assets/landmarks/") && !said.has(r.url())) { said.add(r.url()); console.log(r.status(), r.url()); } });
   page.on("pageerror", (e) => { bad++; console.log("[pageerror]", e.stack ?? e.message); });
   await page.evaluate(async () => { document.createElement("canvas").getContext("webgl2")?.clear(16384); for (let i = 0; i < 30; i++) await new Promise((r) => requestAnimationFrame(r)); });
   const shots = a.shots ? a.shots.split(";").map(split) : [], first = shots[0] ?? (a.same && split(a.same)) ?? (a.shade && split(a.shade)) ?? (a.time && split(a.time)) ?? null;
@@ -72,17 +73,13 @@ try {
       const samples = [], each = [[], [], [], []], maps = { on: [[], [], [], []], off: [[], [], [], []] };
       let map = null;
       if (ext && kind === "shade") {  // a query round each of the four shadow maps, the four added up per frame
-        map = scene.lights.map((l) => l.getShadowGenerator?.()?.getShadowMap()).find(Boolean);
-        let frame = null;
-        const settle = () => {
-          while (wait.length && wait[0].q.length === 4 && wait[0].q.every((k) => gl.getQueryParameter(k, gl.QUERY_RESULT_AVAILABLE))) {
-            const f = wait.shift();
-            if (f.at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) { const v = f.q.map((k) => gl.getQueryParameter(k, gl.QUERY_RESULT) / 1e6); samples.push(v.reduce((x, y) => x + y)); v.forEach((x, i) => each[i].push(x)); }
-            f.q.forEach((k) => gl.deleteQuery(k));
-          }
-        };
-        b = map.onBeforeRenderObservable.add((layer) => { if (layer === 0) { settle(); frame = wait.length < 12 ? { q: [], at: since } : null; } if (!frame || open) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); });
-        e = map.onAfterRenderObservable.add(() => { if (!open) return; gl.endQuery(ext.TIME_ELAPSED_EXT); frame.q.push(open); open = null; if (frame.q.length === 4) wait.push(frame); });
+        map = scene.lights.flatMap((l) => [...(l.getShadowGenerators?.()?.values() ?? [])]).map((g) => g.getShadowMap()).find(Boolean);
+        if (!map) throw new Error("no shadow map found");
+        // the far maps are drawn every second and every fourth frame (sunShadow.ts): each is timed by itself, and counts as often as it is drawn
+        let layer = 0;
+        const settle = () => { while (wait.length && gl.getQueryParameter(wait[0].q, gl.QUERY_RESULT_AVAILABLE)) { const f = wait.shift(); if (f.at === since && !gl.getParameter(ext.GPU_DISJOINT_EXT)) each[f.layer].push(gl.getQueryParameter(f.q, gl.QUERY_RESULT) / 1e6); gl.deleteQuery(f.q); } };
+        b = map.onBeforeRenderObservable.add((l) => { settle(); if (open || wait.length > 40) return; layer = l; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); });
+        e = map.onAfterRenderObservable.add(() => { if (!open) return; gl.endQuery(ext.TIME_ELAPSED_EXT); wait.push({ q: open, layer, at: since }); open = null; });
       } else if (ext) {
         b = engine.onBeginFrameObservable.add(() => { if (open || wait.length > 12) return; open = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, open); }, undefined, true);
         e = engine.onEndFrameObservable.add(() => {
@@ -91,7 +88,12 @@ try {
         });
       }
       const middle = (l) => l.sort((x, y) => x - y)[l.length >> 1];
-      const run = async (ms) => { since++; samples.length = 0; for (const l of each) l.length = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } return samples.length ? middle(samples) : (performance.now() - t0) / k; };
+      const run = async (ms) => { since++; samples.length = 0; for (const l of each) l.length = 0; let k = 0; const t0 = performance.now(); while (performance.now() - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); k++; } if (map) {
+          if (each.some((l) => !l.length)) throw new Error(`no times for all four maps: ${each.map((l) => l.length)}`);
+          const most = Math.max(...each.map((l) => l.length));
+          return each.reduce((s, l) => s + middle(l) * l.length / most, 0);
+        }
+        return samples.length ? middle(samples) : (performance.now() - t0) / k; };
       await run(1500);
       for (let i = 0; i < 14; i++) {
         const on = i % 2 === 0;

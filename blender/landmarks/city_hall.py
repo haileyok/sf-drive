@@ -604,6 +604,7 @@ def door(B, w, c, W, z0, zs, arched, title):
             bar(*x(h - .10, h), z0, zs if arched else top)
             bar(*x(ow - .16, ow), z0, zo)                 # posts beside the chain
             bar(*x(dw, dw + .06), z0, zo)
+            w.rect(*x(dw + .04, ow - .14), z0, zo, P, d - .035)  # bottom of the channel in which the chain lies
             bar(*x(ow, h), z0, z0 + .28, -.05, .12)       # foot
             for k in range(3):                            # bars before the side lights
                 u = ow + (h - .10 - ow) * (k + 1) / 4
@@ -617,11 +618,10 @@ def door(B, w, c, W, z0, zs, arched, title):
                 k = 20 if B.fine else 7
                 for i in range(k):
                     a0, a1 = math.pi * i / k, math.pi * (i + 1) / k
-                    lo = zo + .1 - zs
-                    if r0 * math.sin((a0 + a1) / 2) < lo:
-                        continue
+                    if r0 < h * .7 and r0 * math.sin((a0 + a1) / 2) < zo + .1 - zs:
+                        continue  # the outer ring goes on down to the posts
                     f = lambda r, a, e: w.P(c - r * math.cos(a), zs + r * math.sin(a), d + e)
-                    ra, rb = r0 - .045, r0 + .045
+                    ra, rb = r0 - .045, r0 + (.045 if r0 < h * .7 else .09)
                     B.quad(f(rb, a0, .07), f(ra, a0, .07), f(ra, a1, .07), f(rb, a1, .07), P)
                     B.quad(f(ra, a0, .07), f(ra, a0, -.03), f(ra, a1, -.03), f(ra, a1, .07), P)
                     B.quad(f(rb, a1, .07), f(rb, a1, -.03), f(rb, a0, -.03), f(rb, a0, .07), P)
@@ -1202,25 +1202,27 @@ V = [(25, 3, 120, (0, 0, 32), 52), (0, 1, 75, (0, -40, 26), 62), (8, -3, 9, (1.5
      (12, 6, 95, (0, 0, 66), 26), (205, 2, 100, (0, 0, 30), 55), (4, 1, 42, (0, -46, 13), 58), (25, 3, 120, (0, 0, 32), 52), (0, -4, 5.0, (0, -47.5, 5.3), 78)]
 #   eye (x, y, above the ground), target, fov, night
 def night():
-    """white floodlights before the four fronts, lamps behind the columns, two rings of them on the roofs for drum and dome, one for the lantern"""
+    """white floodlights low in the lawns, 12 m before the four fronts, so that the light dies away toward the cornice; lamps behind the columns, two rings
+    on the roofs at the foot of drum and dome, one for the lantern"""
     L, W = [], "#fff3e4"
     for s in (-1, 1):
         for i in range(9):
             x = -56 + 14 * i
-            L.append(dict(at=(x, s * 61, 3.2), to=(x, s * 43, 17), cd=34000, cone=104, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(x, s * 55.5, 3.1 if s < 0 else 3.7), to=(x, s * 43, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
         for i in range(6):
             y = -35 + 14 * i
-            L.append(dict(at=(s * 80, y, 3.2), to=(s * 62, y, 17), cd=34000, cone=104, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(s * 74.5, y, 3.2), to=(s * 62, y, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
         for q in (-1, 0, 1):  # on the balcony, behind the giant columns
-            L.append(dict(at=(q * 5.5, s * 45.0, 11.4), to=(q * 5.5, s * 44.4, 20), area=(2.4, .3), lm=5200, color="#ffe6c4"))
-        L.append(dict(at=(0, s * 72, 5), to=(0, s * 46, 27), cd=60000, cone=70, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(q * 5.5, s * 45.0, 11.4), to=(q * 5.5, s * 44.4, 20), area=(2.4, .3), lm=3600, color="#ffe6c4"))
+        for q in (-1, 1):
+            L.append(dict(at=(q * 10, s * 58, 3.2), to=(q * 4, s * 46, 17), cd=15000, cone=84, blend=1.0, size=.3, color=W))
     for i in range(12):
         a = math.radians(30 * i + 15)
         p = lambda r, z: (r * math.sin(a), -r * math.cos(a), z)
-        L.append(dict(at=p(29, 34.5), to=p(14, 50), cd=52000, cone=84, blend=1.0, size=.3, color=W))
-        L.append(dict(at=p(17.0, 51.9), to=p(9.6, 65), cd=17000, cone=96, blend=1.0, size=.2, color=W))
+        L.append(dict(at=p(27, 33.8), to=p(15.5, 49), cd=32000, cone=80, blend=1.0, size=.3, color=W))
+        L.append(dict(at=p(17.0, 51.9), to=p(9.6, 65), cd=25000, cone=66, blend=1.0, size=.2, color=W))
         if i % 2:
-            L.append(dict(at=p(5.3, 71.4), to=p(2.0, 78), cd=3600, cone=96, blend=1.0, size=.15, color=W))
+            L.append(dict(at=p(5.3, 71.4), to=p(2.0, 78), cd=2500, cone=96, blend=1.0, size=.15, color=W))
     return dict(lamps=L)
 
 

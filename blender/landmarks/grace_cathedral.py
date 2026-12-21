@@ -742,17 +742,17 @@ V = [(0, 8, 130, (0, 0, 26), 46), (40, 8, 110, (0, 0, 24), 52), (200, 14, 130, (
 def night():
     """floodlights before the west front, lower ones along the sides, a warm lamp in the porch"""
     L, W = [], "#ffe8cb"
-    for x in (-34, -19, 0, 14):
-        L.append(dict(at=(x, -78, 8.5), to=(x * .72 - 2.5, -46, 26), cd=80000, cone=86, blend=1.0, size=.4, color=W))
-    for x in (-30, 10):
-        L.append(dict(at=(x, -84, 8.5), to=(AX + (12 if x > 0 else -12), -44, 52), cd=300000, cone=36, blend=1.0, size=.4, color=W))
+    for x in (-31, -20, -9.4, 1.5, 12):
+        L.append(dict(at=(x, -59, 6.3), to=(AX + (x - AX) * .85, -46, 22), cd=25000, cone=104, blend=1.0, size=.4, color=W))
+    for x in (-30, -14, -5, 11):  # narrow ones for the towers
+        L.append(dict(at=(x, -61, 6.0), to=(AX + (12 if x > AX else -12), -44, 42), cd=105000, cone=52, blend=1.0, size=.4, color=W))
     for s in (-1, 1):
         for y in (-26, -2, 22):
-            L.append(dict(at=(AX + s * 40, y, 7), to=(AX + s * 13, y, 24), cd=42000, cone=100, blend=1.0, size=.4, color=W))
-    L.append(dict(at=(AX, 74, 9), to=(AX, 45, 26), cd=44000, cone=90, blend=1.0, size=.4, color=W))
-    L.append(dict(at=(AX, -47.4, 16.2), to=(AX, -47.0, 7), area=(.7, .7), lm=9000, color="#ffc27a"))
+            L.append(dict(at=(AX + s * 32, y, 8), to=(AX + s * 13, y, 23), cd=24000, cone=104, blend=1.0, size=.4, color=W))
+    L.append(dict(at=(AX, 66, 12), to=(AX, 45, 22), cd=20000, cone=90, blend=1.0, size=.4, color=W))
+    L.append(dict(at=(AX, -47.4, 16.2), to=(AX, -47.0, 7), area=(.7, .7), lm=6500, color="#ffc27a"))
     for s in (-1, 1):  # in the bells' chamber
-        L.append(dict(at=(AX + s * 12.4, -41.5, 40.5), to=(AX + s * 12.4, -41.5, 60), area=(2.0, 2.0), lm=5200, color="#ffd9a6"))
+        L.append(dict(at=(AX + s * 12.4, -41.5, 40.5), to=(AX + s * 12.4, -41.5, 60), area=(2.0, 2.0), lm=3600, color="#ffd9a6"))
     return dict(lamps=L)
 
 

@@ -640,8 +640,15 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     light = None
     if lights:
         g = got["light"]
+        # undersides are black with soot and the fittings are shielded: without this every cornice glows from below
+        dim = lambda z: 1 - (1 - floods.get("under", .45)) * smooth(-z, .5, .85)
+        g = g * dim(n[:, 2])[:, None]
         if own:
             l = sheet["light"]
+            for p_ in P.P:
+                if p_["n"][2] < -.5:
+                    (x, y), (a, e) = p_["at"], p_["px"]
+                    l[y:y + (a if p_["turn"] else e), x:x + (e if p_["turn"] else a)] *= float(dim(np.array(p_["n"][2])))
             lum = np.concatenate([l[l.sum(-1) > 0].max(-1), g[stone].max(-1)])
             top = float(np.percentile(lum, 99.5))
             zones(P, l)

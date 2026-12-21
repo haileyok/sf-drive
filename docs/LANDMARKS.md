@@ -12,16 +12,29 @@ centre of the outline, these are the origins of the models. The names are the sa
 `matrix = Compose(1, RotationYawPitchRoll(heading, 0, 0), (x, base_y, z))`, after `__root__` is baked into the vertices as `src/props-dev/loader.ts` does.
 Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below the origin. `footprint` is a ring x, z, x, z, ... in world coordinates.
 
-| Name | Script | x | z | heading | base_y | Front | Height | l0 / l1 tris | State |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.5 | 51478 / 1080 | built, seen in Cycles and Babylon |
-| 555_california | california_555.py | 1071.00 | 1540.00 | 350.5 | 14.80 | California St | 239 | 31536 / 860 | built, seen in Cycles |
-| salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 326 | 69544 / 782 | built, seen in Cycles; crown emission changed after that |
-| 181_fremont | fremont_181.py | 1817.00 | 1287.00 | 224.6 | 4.30 | Fremont St | 249 | 23276 / 209 | built, seen in Cycles |
-| millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 195.6 | 19946 / 128 | built, seen in Cycles; night windows changed in the script, not built |
-| 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188 | 40399 / 703 | built, seen in Cycles; terrace fix in the script, not built |
-| ferry_building | ferry_building.py | 1975.50 | 1924.50 | 233.4 | 3.00 | The Embarcadero | 73.6 | - | script only, **never run to the end** |
-| sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0 | 254.90 | none (three legs) | 297.8 | 44068 / 4383 | built, seen in Cycles |
+| Name | Script | x | z | heading | base_y | Front | Height | near / middle / hull, triangles | MB near + middle | near to / middle to, m |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188.0 | 40399 / - / 703 | 1.02 | 350 |
+| 181_fremont | fremont_181.py | 1817.00 | 1287.00 | 224.6 | 4.30 | Fremont St | 249.4 | 23276 / - / 209 | 0.59 | 350 |
+| 555_california | california_555.py | 1071.00 | 1540.00 | 350.5 | 14.80 | California St | 239.1 | 31536 / - / 860 | 0.75 | 350 |
+| castro_theatre | castro_theatre.py | -1633.24 | -1816.58 | 265.4 | 41.11 | Castro Street | 24.2 | 62981 / 16330 / 248 | 1.84 + 0.50 | 70 / 350 |
+| city_hall | city_hall.py | -280.24 | 108.20 | 80.5 | 17.41 | Polk Street | 93.3 | 203648 / 63236 / 3226 | 6.11 + 1.91 | 95 / 420 |
+| coit_tower | coit_tower.py | 883.04 | 2678.62 | 346.0 | 85.60 | the steps from the parking circle | 57.6 | 9007 / - / 796 | 0.27 | 600 |
+| davies_symphony_hall | davies_hall.py | -405.41 | -71.85 | 80.6 | 17.98 | Van Ness Avenue | 41.5 | 32029 / 5920 / 822 | 0.85 + 0.17 | 85 / 420 |
+| emporium_dome | emporium_dome.py | 847.90 | 685.80 | 314.8 | 42.39 | Market Street | 19.3 | 9426 / - / 1188 | 0.25 | 300 |
+| ferry_building | ferry_building.py | 1976.22 | 1923.85 | 233.4 | 2.80 | The Embarcadero | 79.9 | 118377 / 33977 / 655 | 3.20 + 0.93 | 80 / 420 |
+| flood_building | flood_building.py | 749.22 | 766.51 | 134.8 | 11.60 | Market Street | 68.3 | 123509 / 32333 / 1049 | 3.30 + 0.92 | 85 / 420 |
+| grace_cathedral | grace_cathedral.py | 213.28 | 1514.98 | 80.4 | 87.13 | Taylor Street | 81.0 | 85815 / 31328 / 914 | 2.14 + 0.92 | 85 / 420 |
+| hallidie_building | hallidie_building.py | 1139.59 | 1328.16 | 170.5 | 11.09 | Sutter Street | 36.5 | 91839 / 13443 / 150 | 2.23 + 0.38 | 85 / 420 |
+| millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 196.4 | 19946 / - / 128 | 0.46 | 350 |
+| old_mint | old_mint.py | 773.55 | 497.94 | 44.8 | 8.95 | Fifth Street | 32.7 | 59590 / 18356 / 902 | 1.54 + 0.53 | 85 / 420 |
+| palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118793 / 29032 / 280 | 3.12 + 0.78 | 85 / 420 |
+| salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 327.0 | 69544 / - / 782 | 1.85 | 350 |
+| sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 40214 / 9527 / 342 | 1.00 + 0.28 | 85 / 420 |
+| st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52512 / 7144 / 498 | 1.46 + 0.23 | 85 / 420 |
+| sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0.0 | 254.90 | none (three legs) | 298.3 | 44068 / - / 4383 | 1.09 | 900 |
+| transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.8 | 51478 / - / 1080 | 1.56 | 450 |
+| war_memorial_opera_house | opera_house.py | -428.44 | 28.85 | 80.7 | 19.25 | Van Ness Avenue | 48.0 | 92329 / 14051 / 1064 | 2.50 + 0.42 | 85 / 420 |
 
 Position, heading and size come from the USGS lidar of 2023 (each script says what was fitted). Heights are above `base_y`, without lamps.
 
