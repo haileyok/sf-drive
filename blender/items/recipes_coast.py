@@ -651,8 +651,8 @@ def creeping_fig(k):
     """small leaves flat on the wall like a green plaster, with fingers at the edge where it still climbs; look 3 with bare old stems below, look 4 young"""
     n = k.n
     W, H, m = k.each([(2.2, 2.4, 620), (3.0, 1.7, 620), (1.6, 3.2, 620), (2.4, 2.9, 560), (1.3, 1.5, 320)])
-    f = k.each([blob(k, .5, .30, .56, .60, .55), blob(k, .5, .25, .56, .66, .6), blob(k, .5, .4, .55, .6, .6), blob(k, .5, .56, .6, .58, .5), blob(k, .5, .2, .45, .75, .8)])
-    f = ragged(k, W, f)
+    f = k.each([blob(k, .48, .34, .47, .62, .55), blob(k, .54, .25, .50, .68, .6), blob(k, .46, .42, .48, .60, .6), blob(k, .5, .56, .50, .50, .55), blob(k, .52, .28, .44, .66, .75)])
+    f = ragged(k, W, f, H)
     g = np.random.default_rng((k.seed, 1))
     if n == 3:                                                                             # an old one with a bare foot
         for i in range(9):

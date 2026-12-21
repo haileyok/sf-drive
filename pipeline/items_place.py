@@ -155,8 +155,9 @@ class Place:
         if landmark_mask.inside(*o, min(2.5, .8 * min(a, b))) or any(landmark_mask.inside(*(o + x * a * i + z * b * j)) for i, j in ((-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))):
             return False
         lid = landmark_mask.over(*o)
-        if y is not None:
-            return False if lid and y < lid < y + c["max"][1] * k else None
+        if y is not None:                                                                  # at a wall that was there before the model: not under its paving either
+            low = landmark_mask.floor(*o)
+            return False if lid and y < lid < y + c["max"][1] * k or low and y < low - .04 else None
         f = [landmark_mask.floor(*(o + x * a * i + z * b * j)) for i, j in ((0, 0), (-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))]
         if not any(f):
             return False if lid and on_ground([o])[0] + c["max"][1] * k > lid else None

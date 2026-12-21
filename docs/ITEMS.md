@@ -170,6 +170,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
   Heights are spread around what the lidar says, because it sees the mean of a square metre, and most bushes have one or two smaller ones of their kind grown into their side: one ball beside the other looks planted.
   Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
+  Nothing of it on paths, asphalt or pavement (`HARD` in items_wild.py): wild.npy counts what lies under the freeways as untended, and the ground draws most of that as asphalt.
 - `pipeline/items_corner.py`, called by items_sites.py: bags of water and guards round young trees, birthdays and games on lawns, chairs that keep a parking space, open manholes, gardeners and window cleaners at work before homes and
   shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge: the top of the parapet of the part of the house whose wall it is, for a tower often stands back on its podium), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
 - `pipeline/items_busy.py`, called by items_sites.py after items_corner.py: what a day brings. A dozen film crews in the city (`films`), surveyors, compressors, drums of cable and wood chippers behind cones in the
@@ -246,6 +247,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   main, a splice in a tent, a new kerb, trees to be planted, ...): a line is a weight and the names in their order, `name:look` for one look only. `JOB_ROOM` has the room along the kerb, look by look where they differ much.
 - Landmarks are models with rooms and steps of their own: `landmark()` in items_place.py asks `pipeline/landmark_mask.py` for everything that is put down or comes from fixtures.json. Nothing stands inside one, over the edge of
   its steps or up through its marquee; on its paving and plinths things stand at the height of the model.
+  Things that hang on a wall or come with a height of their own are asked, too: not under the paving of a model that was put there later.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
