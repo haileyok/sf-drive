@@ -59,9 +59,9 @@ class WaterPlugin extends MaterialPluginBase {
             float up = (s.b > 1.2 ? s.b + 0.7 * s.g : 0.0) - P.y - rise * d, k = (1.0 - hid) * clamp(up / (0.6 + 0.08 * d), 0.0, 1.0);
             if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.07 * cityLamp.x * q * q); hid += k; }
           }
-          // a lamp hangs nine metres over the water; the pool it throws on the quay says where
+          // a lamp hangs nine metres over the water; the middle of the pool it throws on the quay says where
           vec2 g = P.xz + to * min(8.0 / max(rise, 0.02), 160.0), u = cityUv(g);
-          if (cityLamp.x > 0.001 && min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; c += (1.0 - 0.7 * hid) * q * dot(q, vec3(0.4)) * 5.0 * cityLamp.x; }
+          if (cityLamp.x > 0.001 && min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; float w = dot(q, vec3(0.3333)); c += (1.0 - 0.7 * hid) * mix(q, vec3(w), 0.4) * w * w * 12.0 * cityLamp.x; }
           return vec4(c, hid);
         }`,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `

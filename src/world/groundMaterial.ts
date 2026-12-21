@@ -566,7 +566,7 @@ void yardSurf(vec2 p, vec3 N, float plant) {
     vec2 q = p / 1.8 + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
     vec4 a = texture2D(gColor, vec3(q, 20.0), -0.6); vec3 d = texture2D(gDetail, vec3(q, 20.0), -0.4).rgb;
     float leaf = k * smoothstep(0.05, 0.12, a.a);
-    vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * (0.75 + 0.5 * mid);
+    vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * vec3(0.62, 0.64, 0.58) * (0.75 + 0.5 * mid);
     c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, 0.35 + 0.65 * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf);
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec; g_hollow = -0.06; g_soak = 0.55; g_film = 0.66;

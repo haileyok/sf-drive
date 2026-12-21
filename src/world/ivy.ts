@@ -53,7 +53,7 @@ class IvyPlugin extends MaterialPluginBase {
       return { CUSTOM_VERTEX_DEFINITIONS: "attribute vec4 gtuft; attribute vec2 gslope; varying vec3 vLeaf;\n#ifndef UV2\nattribute vec2 uv2;\n#endif\n", CUSTOM_VERTEX_UPDATE_POSITION: MOVE };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vLeaf;",
-      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= mix(0.62, 1.30, vLeaf.x) * mix(vec3(1.0), vec3(1.25, 1.18, 0.85), step(0.82, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
+      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= vec3(0.62, 0.64, 0.58) * mix(0.62, 1.30, vLeaf.x) * mix(vec3(1.0), vec3(1.25, 1.18, 0.85), step(0.82, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION                                    // the city's own light comes from haze.ts
