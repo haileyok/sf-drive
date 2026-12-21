@@ -868,6 +868,7 @@ export class Props {
     this.loads++;
     const out = new Neighbours();
     let tile: Tile = { cells: [], range: 0, box: span() };
+    if (this.heights && !this.heights.exact(i * TILE - 16, j * TILE - 16, (i + 1) * TILE + 16, (j + 1) * TILE + 16)) await this.heights.whole;
     try {
       const r = await fetch(`data/props/${i}_${j}.json`);
       if (r.ok && r.headers.get("content-type")?.includes("json")) {
