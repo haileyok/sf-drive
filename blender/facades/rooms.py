@@ -764,11 +764,11 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         r.box(x0, x0 + 0.7, 2.9, 5.0, 0.08, 0.12, (0.62, 0.62, 0.6)); r.box(x0, x0 + 0.7, 2.9, 5.0, 0.6, 0.64, (0.62, 0.62, 0.6)); r.box(x0 + 0.33, x0 + 0.37, 2.9, 5.0, 0.12, 0.64, (0.62, 0.62, 0.6))
         y = 2.95
         while y < 4.8:
-            c = tone(q); w = q.uniform(0.18, 0.34)
+            c = tone(q); w = q.uniform(0.18, 0.34); r.pr = True
             for t in range(q.randint(1, 3)): r.box(x0 + 0.03, x0 + 0.3, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c); r.box(x0 + 0.4, x0 + 0.67, y, y + w - 0.02, 0.12 + 0.13 * t, 0.12 + 0.13 * t + 0.125, c)
             if q.random() < 0.6: r.cyl(x0 + 0.35, y + w / 2, 0.64, 0.64 + q.uniform(0.2, 0.34), 0.11, tone(q), 0.14)
             else: r.box(x0 + 0.12, x0 + 0.58, y, y + w - 0.03, 0.64, 0.64 + q.uniform(0.1, 0.35), tone(q))
-            y += w
+            y += w; r.pr = False
     # the counter with its till, brooms in a barrel
     r.box(1.35, 2.7, 1.3, 1.8, 0, 0.94, (0.4, 0.27, 0.17), wood=True); r.box(1.3, 2.75, 1.25, 1.85, 0.94, 0.98, (0.2, 0.13, 0.08), 0.35)
     r.till(2.05, 1.58, 0.98, -1); r.box(1.42, 1.62, 1.4, 1.6, 0.98, 1.2, (0.55, 0.1, 0.07))
@@ -785,7 +785,9 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
         z = 1.0 + 0.36 * k; r.box(-1.33, -0.67, 2.9, 5.0, z, z + 0.02, (0.62, 0.62, 0.6)); y = 2.93
         while y < 4.85:
             w, h, c = q2.uniform(0.09, 0.2), q2.uniform(0.14, 0.31), tone(q2)
+            r.pr = True
             for x in (-1.31, -0.94): r.box(x, x + 0.25, y, y + w * 0.93, z + 0.02, z + 0.02 + h, c)
+            r.pr = False
             y += w
     tiles(r, (0.46, 0.45, 0.41), t=0.305); odds(r, 1, 0.5); wares(r, 0, 0, 0.08, 1.35, 3, 0.4, side=1, a0=1.95, a1=2.6)
     # seeds and cards on a turning stand, a stack of baskets, sheets of paper about offers
@@ -1023,7 +1025,7 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.shelf(0, 0, 0, 2.1, 6, 0.4, side=-1, a0=1.6, a1=5.8, goods=True, c=(0.75, 0.75, 0.73))
     for k in range(4):
         z = 0.1 + 0.34 * k; r.box(-0.9, -0.3, 2.2, 5.0, z - 0.02, z, (0.7, 0.7, 0.7)); y = 2.2
-        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), tone(r.r)); y += w
+        while y < 4.9: w = r.r.uniform(0.08, 0.2); r.pr = True; r.box(-0.88, -0.32, y, y + w * 0.92, z, z + r.r.uniform(0.15, 0.29), tone(r.r)); r.pr = False; y += w
     r.box(1.4, 2.1, 1.7, 3.8, 0, 1.0, (0.3, 0.22, 0.15)); r.box(1.35, 2.15, 1.65, 3.85, 1.0, 1.04, (0.6, 0.6, 0.58)); r.shelf(0, 0, 0.9, 2.4, 5, 0.25, side=1, a0=1.6, a1=4.4, goods=True); r.till(1.75, 2.3, 1.04, -1)
     for y in (1.0, 3.0, 5.0):
         for x in (-1.6, 0.75): r.tube(x, y - 0.6, y + 0.6, 2.95, 24 if (x, y) not in ((0.75, 1.0), (-1.6, 5.0)) else 0.0, 0.25)
@@ -1068,7 +1070,7 @@ def r26():  # records and books in bins
             r.box(x0, x0 + 1.2, y0, y0 + 1.0, 0, 0.72, (0.35, 0.22, 0.12)); r.box(x0 + 0.03, x0 + 1.17, y0 + 0.02, y0 + 0.98, 0.72, 0.74, (0.05, 0.05, 0.05))
             for i in range(3):
                 y = y0 + 0.06
-                while y < y0 + 0.92: r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), tone(r.r)); y += 0.03
+                while y < y0 + 0.92: r.pr = True; r.box(x0 + 0.06 + i * 0.38, x0 + 0.37 + i * 0.38, y, y + 0.012, 0.6, 0.98 + r.r.uniform(-0.02, 0.02), tone(r.r)); r.pr = False; y += 0.03
     for k in range(8): r.frame(1.3 + 0.62 * k, 2.0 + 0.4 * (k % 2), 0.38, 0.38, side=-1)
     r.box(1.0, 2.2, 1.0, 1.6, 0, 1.0, (0.3, 0.18, 0.1)); r.box(1.2, 1.7, 1.1, 1.5, 1.0, 1.12, (0.05, 0.05, 0.05)); r.plant(2.3, 0.7, 1.4)
     for x, y in ((-1.5, 1.8), (0.0, 1.8), (-1.5, 4.2), (0.0, 4.2)): r.pendant(x, y, 2.35, 0.16, 16)
@@ -1359,7 +1361,7 @@ def r33():  # an apothecary: cabinets with drawers, jars and boxes above them, a
     for x, y in ((-0.85, 1.9), (0.9, 2.3)):
         r.table(x, y, 1.0, 1.0, 0.78, OAK)
         for i in range(3):
-            for j in range(3): X, Y = x - 0.32 + 0.32 * i, y - 0.32 + 0.32 * j; c = tone(q); h = q.uniform(0.08, 0.26); r.box(X - 0.12, X + 0.12, Y - 0.12, Y + 0.12, 0.78, 0.78 + h, c) if q.random() < 0.5 else r.cyl(X, Y, 0.78, 0.78 + h, 0.1, c, 0.12, n=16)
+            for j in range(3): X, Y = x - 0.32 + 0.32 * i, y - 0.32 + 0.32 * j; c = tone(q); h = q.uniform(0.08, 0.26); r.pr = True; r.box(X - 0.12, X + 0.12, Y - 0.12, Y + 0.12, 0.78, 0.78 + h, c) if q.random() < 0.5 else r.cyl(X, Y, 0.78, 0.78 + h, 0.1, c, 0.12, n=16); r.pr = False
     r.bar3((-2.0, 5.2, 0), (-2.42, 5.2, 2.7), 0.04, OAK); r.bar3((-2.0, 5.6, 0), (-2.42, 5.6, 2.7), 0.04, OAK); side(r, -1, 0.36, 0.4, 1.0, 6.3, 2.68, 2.71, brass, 0.3, metal=0.9)
     for k in range(8): z = 0.32 * (k + 1); X = -2.0 - 0.42 * z / 2.7; r.box(X - 0.02, X + 0.02, 5.2, 5.6, z - 0.015, z + 0.015, OAK)
     for x, y in ((-1.1, 1.6), (1.1, 1.6), (-0.8, 4.4), (0.8, 4.4), (0, 3.0)): r.pendant(x, y, 2.45, 0.16, 34, (0.95, 0.9, 0.78), 12)
@@ -1437,7 +1439,7 @@ def r35():  # wine and spirits: walls of bottles, cases stacked on the floor
     r.box(1.5, 2.1, 0.9, 2.9, 0, 1.02, wood, 0.4); r.box(1.44, 2.16, 0.85, 2.95, 1.02, 1.06, (0.12, 0.11, 0.1), 0.15); r.till(1.8, 1.4, 1.06); r.box(1.6, 2.0, 2.2, 2.7, 1.06, 1.3, (0.6, 0.62, 0.62), 0.1); wares(r, 0, 0, 0.9, 2.2, 4, 0.22, side=1, a0=0.7, a1=3.0)
     # cases, some of them open, with bottles in them
     for x, y, n in ((-0.8, 1.6, 3), (-0.3, 1.6, 2), (-0.8, 2.05, 2), (0.0, 3.4, 4), (0.5, 3.4, 2), (0.0, 3.85, 3), (-1.0, 4.4, 2)):
-        for k in range(n): c = q.choice(((0.42, 0.29, 0.17), (0.42, 0.29, 0.17), (0.62, 0.58, 0.5), (0.5, 0.36, 0.2))); r.box(x - 0.2, x + 0.2, y - 0.17, y + 0.17, 0.3 * k, 0.3 * k + 0.29, [v * q.uniform(0.85, 1.1) for v in c], 0.9); r.box(x - 0.12, x + 0.12, y - 0.172, y - 0.17, 0.3 * k + 0.08, 0.3 * k + 0.2, tone(q), 0.9)
+        for k in range(n): c = q.choice(((0.42, 0.29, 0.17), (0.42, 0.29, 0.17), (0.62, 0.58, 0.5), (0.5, 0.36, 0.2))); r.pr = True; r.box(x - 0.2, x + 0.2, y - 0.17, y + 0.17, 0.3 * k, 0.3 * k + 0.29, [v * q.uniform(0.85, 1.1) for v in c], 0.9); r.pr = False; r.box(x - 0.12, x + 0.12, y - 0.162, y - 0.16, 0.3 * k + 0.08, 0.3 * k + 0.2, tone(q), 0.9)
         c, l = q.choice(glass), tone(q); [bot(x - 0.12 + 0.08 * i, y - 0.08 + 0.09 * j, 0.3 * n - 0.06, 0.3, c, l, 0) for i in range(4) for j in range(3)]
     r.cyl(0.7, 1.9, 0, 0.85, 0.29, wood, 0.29); r.cyl(0.7, 1.9, 0.4, 0.46, 0.31, (0.1, 0.1, 0.1), metal=0.8); r.cyl(0.7, 1.9, 0.85, 0.88, 0.33, wood)
     for k in range(9): a = 0.7 * k; bot(0.7 + 0.2 * math.cos(a), 1.9 + 0.2 * math.sin(a), 0.88, 0.31, glass[k % 3], tone(q), 0)

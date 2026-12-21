@@ -44,7 +44,7 @@ class Thing:
         return np.array(p[0], float), tri(p[1])
 
 
-def inner(V, N, F):
+def inner(V, N, F, most=0.06):
     """Where the light of each corner is measured: a little further in on its face. In the corner itself, where things touch, it is dark, and all between two dark corners would be."""
     n = len(V); par = np.arange(n)
     for f in F:
@@ -59,7 +59,7 @@ def inner(V, N, F):
         par[a] = b
     out = V.copy()
     for g in np.unique(par):
-        i = np.flatnonzero(par == g); lo, hi = V[i].min(0), V[i].max(0); size = hi - lo; thin = np.sort(size)[1] < 0.03; step = size * 0.25 if thin else np.minimum(size * 0.2, 0.06); out[i] += np.where(V[i] < lo + size * 0.02 + 1e-6, step, 0) - np.where(V[i] > hi - size * 0.02 - 1e-6, step, 0)
+        i = np.flatnonzero(par == g); lo, hi = V[i].min(0), V[i].max(0); size = hi - lo; thin = np.sort(size)[1] < 0.03; step = size * 0.25 if thin else np.minimum(size * 0.2, most); out[i] += np.where(V[i] < lo + size * 0.02 + 1e-6, step, 0) - np.where(V[i] > hi - size * 0.02 - 1e-6, step, 0)
     return out
 
 
@@ -86,7 +86,7 @@ def rooms():
         def __init__(self, *a, **k):
             self.things, self.lamps, self.shell = [], [], 5; super().__init__(*a, **k)
 
-        def mat(self, c, rough=0.7, emit=0.0, wood=False, metal=0.0): return Mat(c, rough, emit, wood, metal, self.grp)
+        def mat(self, c, rough=0.7, emit=0.0, wood=False, metal=0.0): m = Mat(c, rough, emit, wood, metal, self.grp); m.pr = self.pr; return m
 
         def add(self, verts, faces, m, smooth=False):
             t = Thing("mesh", (verts, faces, smooth), m); self.things.append(t); return t
@@ -228,6 +228,44 @@ def drawn(t, solid, own, D):
     return W, M, np.vstack([out, out[:, ::-1]]) if sum(v == 1 for v in edge.values()) > 0 else out
 
 
+# strokes of letters in a cell one wide and one high (x0, x1, y0, y1): T H M W, then I O A U. Every second shop is the mirror image of its room, so there are only letters that stay
+# themselves in a mirror
+LETTERS = (((0, 1, 0.74, 1), (0.36, 0.64, 0, 0.74)), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.38, 0.62)), ((0, 0.24, 0, 1), (0.76, 1, 0, 1), (0.24, 0.76, 0.78, 1), (0.4, 0.6, 0.36, 0.78)),
+           ((0, 0.24, 0, 1), (0.76, 1, 0, 1), (0.24, 0.76, 0, 0.22), (0.4, 0.6, 0.22, 0.64)), ((0.36, 0.64, 0, 1),), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.76, 1), (0.28, 0.72, 0, 0.24)),
+           ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.76, 1), (0.28, 0.72, 0.34, 0.54)), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0, 0.24)))
+
+
+def printed(t, solid, own):
+    """What is printed on a carton that stands about, as `printed` in rooms.py has it for those on the shelves, but as flat pieces a millimetre before its faces: [corners, normals,
+    triangles, colour of each corner]. On the sides, which one only sees aslant, there are no letters, just where they would be."""
+    lo, hi, c = np.array(t.p[0:6:2]), np.array(t.p[1:6:2]), t.m.c; size = hi - lo; but = np.ones(len(solid[0]), bool); but[own] = False; V, N, F, C = [], [], [], []
+    q = np.random.default_rng([int(v * 1000) for v in c]); pick = lambda a: np.array(a[q.integers(len(a))]); light = c.mean() > 0.33
+    dark = ((0.5, 0.04, 0.03), (0.03, 0.08, 0.26), (0.04, 0.17, 0.08), (0.05, 0.05, 0.055), (0.62, 0.3, 0.03)); pale = ((0.78, 0.75, 0.66), (0.78, 0.75, 0.66), (0.76, 0.55, 0.1), (0.7, 0.74, 0.76)); d, e = pick(dark if light else pale), pick(pale if light else dark); kind, first = q.integers(5), q.integers(2); word = [q.integers(4) + 4 * ((i + first) % 2) for i in range(q.integers(4, 7))]
+    for ax, s in ((1, -1), (0, -1), (0, 1)):
+        o = 1 - ax; w, h = size[o], size[2]; g = np.array([[(lo + hi)[o] / 2 + a * w * 0.4, lo[2] + h * b] for a in (-1, 0, 1) for b in (0.15, 0.85)]); P = np.zeros((6, 3)); P[:, ax] = (hi if s > 0 else lo)[ax] + s * 0.024; P[:, o], P[:, 2] = g[:, 0], g[:, 1]
+        if min(w, h) < 0.07 or buried(P, solid, but).all(): continue
+        n = np.zeros(3); n[ax] = s; lift = 0.001; right = s if ax == 0 else 1; many = max(1, round(w / h * 0.8)) if w > 0.45 else 1; w = w / many       # which way one reads; packs side by side in a wide pile
+        def piece(x0, x1, y0, y1, col, up=1, corners=None):
+            p = np.array(corners if corners is not None else ((x0, y0), (x1, y0), (x1, y1), (x0, y1)), float); X = np.zeros((len(p), 3)); X[:, ax] = (hi if s > 0 else lo)[ax] + s * lift * up; X[:, o] = (lo + hi)[o] / 2 + right * ((p[:, 0] - 0.5) * (w - 0.012) + (pack - (many - 1) / 2) * w); X[:, 2] = lo[2] + 0.004 + p[:, 1] * (h - 0.01)
+            f = np.array([(0, i, i + 1) for i in range(1, len(p) - 1)]); f = f[:, ::-1] if np.cross(X[1] - X[0], X[2] - X[0]) @ n < 0 else f; b = sum(map(len, V)); V.append(X); N.append(np.tile(n, (len(p), 1))); F.append(f + b); C.append(np.tile(col, (len(p), 1)))
+        def name(y0, y1, col, up=2, a=0.14, b=0.86):
+            k = len(word); W = (b - a) / k
+            if ax == 0: piece(a, b - W * 0.4, y0 + (y1 - y0) * 0.15, y1 - (y1 - y0) * 0.15, col, up); return
+            for i, l in enumerate(word):
+                for x0, x1, z0, z1 in LETTERS[l]: piece(a + W * (i + x0 * 0.76), a + W * (i + x1 * 0.76), y0 + (y1 - y0) * z0, y0 + (y1 - y0) * z1, col, up)
+        ink = np.array((0.05, 0.05, 0.06))
+        for pack in range(many):
+            if kind == 0: piece(0, 1, 0.33, 0.69, d); name(0.42, 0.6, c); piece(0.16, 0.7, 0.12, 0.16, d)
+            elif kind == 1: piece(0.1, 0.9, 0.16, 0.84, (0.76, 0.74, 0.68)); name(0.58, 0.74, c if c.mean() < 0.45 else ink, a=0.17, b=0.83); piece(0.17, 0.74, 0.42, 0.45, ink, 2); piece(0.17, 0.6, 0.33, 0.36, ink, 2)
+            elif kind == 2: piece(0, 1, 0.6, 1, d); name(0.68, 0.87, c); r = 0.2 * min(w, h); piece(0, 0, 0, 0, e, 1, [(0.5 + r / w * math.cos(k * math.pi / 4), 0.31 + r / h * math.sin(k * math.pi / 4)) for k in range(8)])
+            elif kind == 3:
+                for k in range(3): piece(0, 0, 0, 0, d, 1, [(0.04 + 0.32 * k, 0.06), (0.18 + 0.32 * k, 0.06), (0.3 + 0.32 * k, 0.4), (0.16 + 0.32 * k, 0.4)])
+                name(0.55, 0.78, d, 1)
+            else: piece(0, 1, 0.1, 0.16, d); piece(0, 1, 0.86, 0.92, d); name(0.44, 0.68, d, 1); piece(0.18, 0.76, 0.28, 0.32, d)
+            if pack: piece(-0.012, 0.004, 0, 1, c * 0.25)
+    return [np.vstack(a) for a in (V, N, F, C)] if V else None
+
+
 # ------------------------------------------------------------------------------------------------ light
 
 class Light:
@@ -321,16 +359,23 @@ if __name__ == "__main__":
                 V, N, F = drawn(T[a], solid, no[a:a + 1] if T[a].kind == "box" else [], r.D)
                 if not len(F): continue
                 # on round things only up and down, or the places would lie inside
-                Q = inner(V, N, F)
-                if T[a].kind in ("cyl", "ball") or (T[a].kind == "mesh" and T[a].p[2]): Q[:, :2] = V[:, :2]
-                if T[a].kind != "box" and T[a].kind != "cyl": Q = V
-                parts.append((V, N, F, np.full(len(V), q), np.full(len(V), a), Q))
-        at = np.cumsum([0] + [len(p[0]) for p in parts]); V, N, group, of, Q = (np.concatenate([p[c] for p in parts]) for c in (0, 1, 3, 4, 5)); F = np.concatenate([p[2] + o for p, o in zip(parts, at)])
+                Q, Q2 = inner(V, N, F), inner(V, N, F, 0.012)
+                if T[a].kind in ("cyl", "ball") or (T[a].kind == "mesh" and T[a].p[2]): Q[:, :2], Q2[:, :2] = V[:, :2], V[:, :2]
+                if T[a].kind != "box" and T[a].kind != "cyl": Q, Q2 = V, V
+                parts.append((V, N, F, np.full(len(V), q), np.full(len(V), a), Q, np.tile(T[a].m.c, (len(V), 1)), Q2))
+                if T[a].kind != "box" or not T[a].m.pr: continue
+                p = printed(T[a], solid, no[a:a + 1])
+                if p: parts.append((*p[:3], np.full(len(p[0]), q), np.full(len(p[0]), a), p[0], p[3], p[0]))
+        at = np.cumsum([0] + [len(p[0]) for p in parts]); V, N, group, of, Q, tint, Q2 = (np.concatenate([p[c] for p in parts]) for c in (0, 1, 3, 4, 5, 6, 7)); F = np.concatenate([p[2] + o for p, o in zip(parts, at)])
         N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9); m = [T[a].m for a in of]; light = {}
-        for grp in ("day", "ceil"): light[grp] = Light(there, grp).at_(Q, N); print(i, grp, "mean", light[grp].mean().round(4), flush=True)
+        for grp in ("day", "ceil"):
+            lamp = Light(there, grp); L = light[grp] = lamp.at_(Q, N); most = np.zeros(len(T)); np.maximum.at(most, of, L); dim = np.flatnonzero((L < most[of] * 0.3) & np.any(Q != Q2, axis=1))
+            # something stands there: right at the edge it may be light all the same
+            if len(dim): L[dim] = np.maximum(L[dim], lamp.at_(Q2[dim], N[dim]))
+            print(i, grp, "mean", light[grp].mean().round(4), flush=True)
         hidden = girdled(T, of, V, N, F)
         for grp in light: light[grp] = passed_on(light[grp], hidden, F)
         if hidden.any(): print(i, "corners under a hoop", hidden.sum(), "on", len(set(of[hidden].tolist())), flush=True)
-        np.savez(out / f"room_{i:02d}.npz", V=V, N=N, F=F, group=group, of=of, c=np.array([q.c for q in m]), rough=np.array([q.rough for q in m]), metal=np.array([q.metal for q in m]), glow=np.array([q.emit if q.grp == "ceil" else 0 for q in m]), day=light["day"], ceil=light["ceil"], box=np.array([r.W, r.H, r.D]), gone=gone, taken=np.array(sorted(a for g in G for a in g)))
+        np.savez(out / f"room_{i:02d}.npz", V=V, N=N, F=F, group=group, of=of, c=tint, rough=np.array([q.rough for q in m]), metal=np.array([q.metal for q in m]), glow=np.array([q.emit if q.grp == "ceil" else 0 for q in m]), day=light["day"], ceil=light["ceil"], box=np.array([r.W, r.H, r.D]), gone=gone, taken=np.array(sorted(a for g in G for a in g)))
         np.save(out / f"gone_{i:02d}.npy", gone); np.save(out / f"far_{i:02d}.npy", far(r, set(gone.tolist())).astype(np.float32))
         print(i, "things", len(T), "taken", sum(map(len, G)), "corners", len(V), "triangles", len(F), flush=True)
