@@ -17,7 +17,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
-import { Horizon, pieces, view as sight } from "./core/view";
+import { Horizon, pieces, runs, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
 import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
@@ -25,11 +25,11 @@ import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
 import { firstMaps, START } from "./core/firstMaps";
 import { beginningCity, cityPicture, steadyPage } from "./core/net";
-import { paceUploads } from "./core/uploads";
+import { flatFromFirst, paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
-import { frameEnd } from "./core/lag";
+import { frameEnd, given, room } from "./core/lag";
 import { lap, lapScene, lapStart, loaded, pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
@@ -106,6 +106,7 @@ async function start() {
   if (/[?&]noubo\b/.test(location.search)) engine.disableUniformBuffers = true;
   if (/[?&]ubo\b/.test(location.search)) engine.disableUniformBuffers = false;
   if (!location.search.includes("nopace")) paceUploads(engine._gl);
+  flatFromFirst(engine._gl);
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
   const fit = quality(engine, new URLSearchParams(location.search)), share = Number(new URLSearchParams(location.search).get("share")), pace = new Pace(engine, !picture && !share && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels, picture ? 1e9 : fit.scene, share);
   if (!picture) watchPrograms(engine, fit.card);
@@ -367,7 +368,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { pieces, casterLayers, sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
+  window.__game = { pieces, sunMaps, casterLayers, sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -391,13 +392,17 @@ async function start() {
   let last = performance.now(), work = 0;
   lapScene(scene);
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
+  // runs of index lists for each picture since the last report
+  const since = { runs: 0, frame: 0 };
+  const perPicture = () => { const f = scene.getFrameId(), n = (runs.n - since.runs) / Math.max(1, f - since.frame); since.runs = runs.n; since.frame = f; return Math.round(n); };
   engine.runRenderLoop(() => {
+    if (!picture && !screen.open && !room(engine._gl as WebGL2RenderingContext, work)) return;
     const now = performance.now(), gap = now - last, dt = Math.min(0.1, gap / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
     // before anything is drawn: a canvas that changes its size is empty until the next picture
     pace.frame(now - last, work, !settling);
-    if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
+    if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ pieces: perPicture(), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
     lapStart();
     if (!drive.on && !player?.on) camera.step(dt);
@@ -490,7 +495,7 @@ async function start() {
       }
     }
     work = performance.now() - now;
-    if (!picture) frameEnd(engine._gl as WebGL2RenderingContext);
+    if (!picture) { frameEnd(engine._gl as WebGL2RenderingContext); if (!screen.open) given(engine._gl as WebGL2RenderingContext); }
     if (++frames % 600 === 0) listen(effects());
     if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
@@ -507,6 +512,7 @@ async function start() {
   });
   addEventListener("resize", () => engine.resize());
   await settle();
+  if (!picture && /[?&]bench\b/.test(location.search)) await (await import("./core/bench")).bench(window.__game as never, window.__goto);
 }
 
 start().catch((e: Error) => { console.error(e); troubles.push(String(e.stack ?? e)); screen.fail("Loading stopped with an error:"); });

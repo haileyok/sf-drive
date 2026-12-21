@@ -6,22 +6,20 @@ import { ROW } from "../types";
 
 for (const t of process.argv.slice(2)) {
   const json = JSON.parse(readFileSync(`${process.env.SFROOT ?? process.cwd()}/public/data/buildings/${t}.json`, "utf8"));
-  const table = buildTile(json, 0, { rows: true }).find((m) => m.name === "table")!.attributes.table.data, base = buildTile(json, 0), n = table.length / ROW, uses = (i: number) => (base[i] as HouseMesh).uses[1];
-  let solid = 0, glass = 0;
-  for (let i = 0; i < n; i++) { solid += table[i * ROW + 14]; glass += table[i * ROW + 16]; }
-  if (solid !== uses(0) || glass !== uses(1)) console.log(t, "TABLE DOES NOT ADD UP", solid, uses(0), glass, uses(1));
+  const tile = buildTile(json, 0, { rows: true }) as HouseMesh[], base = buildTile(json, 0) as HouseMesh[], table = tile.find((m) => m.name === "table")!.attributes.table.data, n = table.length / ROW;
+  // every triangle is somewhere in the table of the blocks
+  for (const [k, m] of base.entries()) if (tile[k].uses[1] !== m.uses[1] || tile[k].faces.at(-1) !== m.uses[1]) console.log(t, "TABLE DOES NOT ADD UP", m.name, m.uses[1], tile[k].uses[1], tile[k].faces.at(-1));
   const by: Record<string, number[]> = {}, worst: [number, string][] = [];
   let bytes = 0, bad = 0, flip = 0, ms = 0, out = 0;
   const flips: Record<string, number> = {};
   for (let i = 0; i < n; i++) {
-    const b = json.buildings[i];
-    if (!Number.isFinite(table[i * ROW + 1])) continue;
-    const a = performance.now(), m = buildTile(json, 0, { ids: [i], fine: true });
+    const o = i * ROW, b = json.buildings[table[o]];
+    if (!Number.isFinite(table[o + 1])) continue;
+    const a = performance.now(), m = buildTile(json, 0, { ids: [table[o]], fine: true });
     ms += performance.now() - a;
     let tris = 0;
     // reach of the plain version, for things that stick out
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    for (const [q, s, c] of [[base[0], 13, 14], [base[1], 15, 16]] as const) for (let k = table[i * ROW + s]; k < table[i * ROW + s] + table[i * ROW + c]; k++) for (let e = 0; e < 3; e++) { const v = q.attributes.position.data[q.index[k] * 3 + e]; lo[e] = Math.min(lo[e], v); hi[e] = Math.max(hi[e], v); }
+    const lo = table.slice(o + 7, o + 10), hi = table.slice(o + 10, o + 13);
     for (const q of m) {
       tris += q.index.length / 3; bytes += q.index.byteLength + Object.values(q.attributes).reduce((c, k) => c + k.data.byteLength, 0);
       const p = q.attributes.position.data, N = q.attributes.normal.data, I = q.index;

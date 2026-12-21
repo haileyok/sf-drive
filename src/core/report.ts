@@ -27,6 +27,9 @@ function send(what: string, more: Record<string, unknown>): void {
   navigator.sendBeacon?.("report", JSON.stringify({ what, page, s: Math.round(performance.now() / 1000), ...more }));
 }
 
+/** Something measured on purpose (bench.ts). */
+export const tell = (what: string, more: Record<string, unknown>): void => send(what, more);
+
 /** Notes the first reason why a program doesn't compile. Babylon then tries simpler forms of it and keeps only the last one's error, which often means nothing. */
 function note(gl: WebGL2RenderingContext, log: string | null, source: string | null): void {
   if (!log || failures.length >= 12) return;
