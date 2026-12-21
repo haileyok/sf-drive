@@ -126,7 +126,7 @@ def mesh_sacks(k):
             M = np.eye(4)
             M[:3, 0], M[:3, 1], M[:3, 2], M[:3, 3] = e, np.cross(d, e), d, P[i] - d * rr * q.uniform(.80, 1.12)
             with k.frame(M):
-                k.lathe([(rr * .98, -rr * .25), (rr * .84, rr * .55), (0, rr)] if near else [(rr, 0), (0, rr)], Mat("ceramic", c, .5 if n not in (1, 5) else .8, wear=0, dirt=.12, var=.12), 8 if near else 4,
+                k.lathe([(rr * .98, -rr * .25), (rr * .84, rr * .55), (0, rr)] if near else [(rr, 0), (0, rr)], Mat("ceramic", c, .5 if n not in (1, 5) else .8, wear=0, dirt=.12, var=.12), (8 if n != 3 else 6) if near else 4,
                         sharp=180, sy=q.uniform(.8, 1.25) if n in (1, 3) else 1)
         k.loft([[(x, y * f, z) for x, y in rrect(L * .84 * f, w * .84 * f, .08, 3)] for z, f in ((.004, .8), (h * .18, 1), (h * .45, .75))], m.but(tint=lin(fruit[1]) * .35), sharp=180)      # what one sees between them
         S, R = np.linspace(0, 1, 11 if near else 5), 12 if near else 5

@@ -113,6 +113,39 @@ def cone_look(key, i):
     return 3 if rnd("bent", *key, i) < .12 else int(3 * rnd("cone", *key))
 
 
+# What stands behind the row of drums, by the job that is done there: a name, or name:look. The room along the kerb comes from the catalogue, or from JOB_ROOM.
+JOBS = [(3, "mini_digger spoil_heap pipe_stack tool_chest light_tower crew_break"),
+        (2, "steel_plate steel_plate generator jackhammer work_light sandbag tool_barrel"),
+        (2, "skid_steer broken_slabs broken_slabs jackhammer traffic_drum tool_barrel crew_break"),
+        (2, "road_roller spoil_heap plate_compactor wheelbarrow tool_chest asphalt_heap:0"),
+        (3, "paver_stack plate_compactor spoil_heap cement_bags wheelbarrow cable_drum rebar_bundle"),
+        (4, "splice_tent cable_drum vent_blower tool_chest crew_break cable_drum"),
+        (4, "trench_shield pipe_stack trash_pump spoil_heap hydrant_meter mini_digger tool_barrel"),
+        (3, "asphalt_heap concrete_saw plate_compactor broken_slabs tool_barrel crew_break generator"),
+        (3, "form_panels:2 kerb_stones mortar_tub cement_bags concrete_saw kerb_stones tool_barrel broken_slabs"),
+        (2, "pole_stored cable_drum tool_barrel broken_slabs mortar_tub"),
+        (3, "boxed_tree boxed_tree bulk_bag:2 boxed_tree tool_barrel boxed_tree wheelbarrow crew_break"),
+        (1, "line_striper line_striper:2 traffic_cone generator crew_break"),
+        (2, "hydrant_meter bulk_bag trash_pump pipe_stack steel_plate steel_plate tool_barrel")]
+JOB_ROOM = dict(mini_digger=3.4, spoil_heap=2.8, pipe_stack=3.3, tool_chest=1.7, light_tower=2.5, steel_plate=3.0, generator=3.0, jackhammer=1.9, work_light=1.3, sandbag=.8, skid_steer=4.3, broken_slabs=2.4, traffic_drum=.8,
+                road_roller=3.0, plate_compactor=1.3, wheelbarrow=1.6, paver_stack=1.4, cement_bags=1.4, cable_drum=1.7, rebar_bundle=3.5,
+                hydrant_meter=(4.4, 1.7, 1.2, 1.2), trash_pump=(3.2, 3.2, 3.2, 1.2), pole_stored=(6.3, 4.7, 7.0, 1.4), asphalt_heap=(2.6, 1.8, 2.2), line_striper=(2.4, 2.7, 1.2), tool_barrel=(.8, .7, 1.8, 1.7),
+                crew_break=(1.2, 2.1, 1.4, 1.4, 1.8, .9), vent_blower=(3.4, 2.4, 2.5), concrete_saw=(2.0, 1.7, 2.1, 1.7), block_pallet=(1.4, 1.4, 1.4, 2.0, 1.4), kerb_stones=(2.0, 1.6, 1.6, 1.6, 1.4))      # look by look
+FACE = {"splice_tent", "crew_break", "line_striper", "form_panels", "fuel_cube"}      # shown from the road
+
+
+def pick_job(P, key, room):
+    """The job of this place, its things in an order of their own behind the first; a long place has more of them."""
+    t = rnd("kd", *key) * sum(w for w, _ in JOBS)
+    for w, l in JOBS:
+        t -= w
+        if t <= 0:
+            break
+    l = l.split()
+    rest = sorted(range(1, len(l)), key=lambda i: rnd("ord", *key, i) + i * .12)
+    return [l[0], *(l[i] for i in rest), *(["crew_break"] if room > 15 and "crew_break" not in l else [])]
+
+
 def street_works(P, runs):
     """A trench in the parking lane: signs and drums against the traffic first, then the hole with what digs it, then the store."""
     best = {}
@@ -134,24 +167,30 @@ def street_works(P, runs):
         for i in range(3):                                                           # a taper from the kerb to the lane
             put(cone, .4 + i * 1.3, -.7 + (edge + .7) * i / 2, 6.28 * rnd("ct", *key, i), look=look if cone == "traffic_drum" else cone_look(key, i))
         if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
-            put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
+            say = "message_board" if rnd("mb", *key) < .35 and "message_board" in P.cat else "arrow_board"
+            put(say, 4.5, -.2, -k * np.pi / 2, look=rnd("mbl", *key) if say == "message_board" else .75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
         a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
         fence = S.some("water_barrier orange_net barricade traffic_drum k_rail", 1)
         step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4, "k_rail": 3.05}[fence]
         for i in range(int((b - a) / step)):
             put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
-        kind = rnd("kd", *key)
-        rest = [("mini_digger", 3.4), ("spoil_heap", 2.8), ("pipe_stack", 3.3), ("tool_chest", 1.7), ("light_tower", 2.5)] if kind < .34 else \
-            [("steel_plate", 3.0), ("steel_plate", 3.0), ("generator", 3.0), ("jackhammer", 1.9), ("work_light", 1.3), ("sandbag", .8)] if kind < .58 else \
-            [("skid_steer", 4.3), ("broken_slabs", 2.4), ("broken_slabs", 2.4), ("jackhammer", 1.9), ("traffic_drum", .8)] if kind < .72 else \
-            [("road_roller", 3.0), ("spoil_heap", 2.8), ("plate_compactor", 1.3), ("wheelbarrow", 1.6), ("tool_chest", 1.7)] if kind < .84 else \
-            [("paver_stack", 1.4), ("plate_compactor", 1.3), ("spoil_heap", 2.8), ("cement_bags", 1.4), ("wheelbarrow", 1.6), ("cable_drum", 1.7), ("rebar_bundle", 3.5)]
+        rest = pick_job(P, key, b - a)
         at = a + .3
-        for i, (what, w) in enumerate(rest):
+        for i, what in enumerate(rest):
+            what, _, own = what.partition(":")
+            if what not in P.cat:
+                continue
+            c, turn = P.cat[what], np.pi if rnd("tn", *key, i) < .5 and what not in FACE else 0
+            m = int(own) if own else int(rnd("jl", *key, i) * c["looks"])
+            w = JOB_ROOM.get(what) or c["size"][0] + .15
+            w = w[m % len(w)] if isinstance(w, tuple) else w
             if at + w > b:
                 continue
-            put(what, at + w / 2, -.42, np.pi if rnd("tn", *key, i) < .5 else 0, up=.004 if what == "steel_plate" else 0, jitter=.05)
+            put(what, at + w / 2, -.42, turn, up=.004 if what == "steel_plate" else 0, jitter=.05, look=(m + .5) / c["looks"])
             at += w + .35
+        if rnd("dw", *key) < .55:                                                    # straw round the drain, against the kerb
+            m = int(5 * rnd("dwl", *key))
+            put("drain_wattle", 2.4, -r["kerb"] + (.36, .38, .36, .16, .33)[m], look=(m + .5) / 5, jitter=.02)
         put("barricade", L - .1, 0, np.pi / 2, look=look)
         S2 = Scene(P, r["c"] - r["out"] * (r["kerb"] + .55), r["out"], (*key, "s"), "street_work")
         S2.put("temp_sign", -k * (L / 2 + 1.2), 0, -k * np.pi / 2)                   # on the sidewalk, for those who walk
@@ -200,7 +239,7 @@ def renovations(P, runs, fronts):
         w = r["L"]
         T.put("debris_box" if rnd("db", *k) < .7 else "dumpster", -w / 2 + 2.6, -.12, 0, jitter=.02)
         at = -w / 2 + 5.3
-        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
+        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags old_beams form_panels steel_beams window_crate", 1), 3.6), (T.some("mixer cable_drum tool_chest bulk_bag block_pallet mortar_tub", 2), 1.9), (T.some("generator light_tower pipe_stack", 3), 3.3))):
             if at + s > w / 2 - .3:
                 break
             T.put(what, at + s / 2, -.3, np.pi if what in ("portable_toilet", "hand_wash") else 0)
@@ -270,6 +309,9 @@ def sites(P, near, houses, walk):
         want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "hand_wash", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
                 "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
                 "scissor_lift", "boom_lift", "forklift", "sign_stack", "crowd_barrier", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
+        want = ["steel_beams", "trench_shield", "rebar_cage", "block_pallet", "form_panels", *want[:12], "window_crate", "washout_pit", "bulk_bag", "old_beams", "wood_mats", "crane_weights", "fuel_cube", *want[12:],
+                "block_pallet", "form_panels", "steel_beams", "bulk_bag", "tool_barrel", "crew_break", "mortar_tub", "trash_pump", "kerb_stones", "grade_stakes", "grade_stakes", "concrete_saw", "boxed_tree", "crew_break"]
+        want = [w for i, w in enumerate(want) if rnd("has", *key, i) < A / 1500]      # a small one hasn't got everything
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
         want = want * (1 if A < 2500 else 2 if A < 9000 else 4)

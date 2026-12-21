@@ -218,6 +218,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
 - Two sets need no program of their own; `pick()` finds them by the names of the places in the recipe: what people have outgrown (`recipes_outgrown.py`: `kerb_bulk`, `sidewalk_home`, `driveway`, `yard`)
   and what comes and goes by the back door (`recipes_backdoor.py`: `alley`, `loading_dock`, `restaurant`, `grocery`, `cafe`, `street_work`, `construction`; raccoons and skunks in `alley`, `yard` and `park`).
+- What crews leave in the street (`recipes_crew.py`, `recipes_mates.py`) stands only where `street_works()`, `sites()` and `renovations()` in items_sites.py put it. `JOBS` there says what belongs to one job (a trench for a
+  main, a splice in a tent, a new kerb, trees to be planted, ...): a line is a weight and the names in their order, `name:look` for one look only. `JOB_ROOM` has the room along the kerb, look by look where they differ much.
+- Landmarks are models with rooms and steps of their own: `landmark()` in items_place.py asks `pipeline/landmark_mask.py` for everything that is put down or comes from fixtures.json. Nothing stands inside one, over the edge of
+  its steps or up through its marquee; on its paving and plinths things stand at the height of the model.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen

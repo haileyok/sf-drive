@@ -639,8 +639,8 @@ def dog_crate(k):
             k.tube([(-a / 2, 0, z), (a / 2, 0, z)], t * 1.3, w, 4, caps=False)
     if n == 1:
         with k.at(0, .10, .015, rx=-9 + 3):
-            for i in range(4):
-                with k.at(k.u(-.01, .01), -.014 * i, 0):
+            for i in range(4 if near else 2):
+                with k.at(k.u(-.01, .01), (-.014 if near else -.042) * i, 0):
                     mesh(L, H, 21, 5)
             k.box((0, -.065, .30), (L - .02, .012, .56), Mat("plastic", "#17181a", .5, wear=.4, dirt=.5), .005)
         return
