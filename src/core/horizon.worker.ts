@@ -6,7 +6,8 @@ import type { HeightMeta } from "./heights";
 let meta: HeightMeta, top: Uint16Array | null = null;
 /**
  * The same, but every house and hill narrower by one cell of the map, and by two. What such a house hides from one place stays hidden from all places within
- * that distance; the corner of a real one nearby may let something appear after two steps. There a moment after the start.
+ * that distance; the corner of a real one nearby may let something appear after two steps. There a moment after the start: until then each question looks for the
+ * lowest cells itself. Whoever stands still asks only once, and what the full width of the houses hides may well be in sight.
  */
 const narrow: Uint16Array[] = [];
 
@@ -80,6 +81,6 @@ onmessage = async (e: MessageEvent<Start | Look>) => {
     narrow[1] = await narrower(narrow[0], meta.nx, meta.nz);
     return;
   }
-  const t0 = performance.now(), known = lookAround(top!, narrow[m.roam] ?? narrow[0] ?? top!, meta, m.x, m.y, m.z, m.lift, m.slope);
+  const t0 = performance.now(), ready = Math.min(narrow.length, m.roam + 1), known = lookAround(top!, ready ? narrow[ready - 1] : top!, m.roam + 1 - ready, meta, m.x, m.y, m.z, m.lift, m.slope);
   postMessage({ ...m, known, cost: performance.now() - t0 }, { transfer: [m.slope.buffer] });
 };
