@@ -14,13 +14,15 @@ import { MoverPlugin, type Movers } from "../../core/movers";
 import { track } from "../../core/progress";
 import { view } from "../../core/view";
 import { farFile, type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
-import { Gangs, type Hand, placesOf, storeOf, type Troop } from "../../props-dev/gang";
+import { Gangs, type Hand, looks, placesOf, storeOf, type Troop } from "../../props-dev/gang";
+import { plainLook } from "../../props-dev/plain";
 import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
 import type { Signals } from "../signals";
 import { byIntensity } from "../streetLights";
 import { Network, type Approach, type Graph } from "./network";
+import { Riders } from "./riders";
 import { Sim, type Car } from "./sim";
 import { NIGHT } from "../../core/accents";
 
@@ -73,6 +75,8 @@ const SHARE: Record<string, number> = { "car.v7": 0.5, "car.v11": 0.08, "car.v20
 /** Cars that drive: the simulation (sim.ts) around the viewer, and its picture. */
 export class Traffic {
   sim: Sim | null = null;
+  /** people on bicycles; their simulation has the same shape as the cars' */
+  riders: Riders | null = null;
   readonly bodies: Body[] = [];
   on = true;
   guest: Guest | null = null;
@@ -136,11 +140,17 @@ export class Traffic {
     const first = (["car", "van", "bus"] as const).map((g) => this.bodies.find((b) => b.group === g)).filter((b) => !!b);
     await Promise.all(first.map((b) => (b.far === "no" ? this.fetch(b, "far", true) : null))); // one file may hold several bodies
     void shown.then(() => { for (const b of this.bodies) if (b.far === "no") void this.fetch(b, "far"); });
-    this.sim = new Sim(new Network(graph, plan.intersections.flatMap((i) => i.approaches), laid), this.signals, this.bodies);
+    const approaches = plan.intersections.flatMap((i) => i.approaches);
+    this.sim = new Sim(new Network(graph, approaches, laid), this.signals, this.bodies);
     this.sim.lines(halts);
+    const riders = new Riders(this.scene, this.shadows, () => this.env.night, graph, approaches, this.signals, this.heights);
+    this.riders = riders;
+    void shown.then(() => riders.load()).then(() => { this.came = true; }).catch((e) => console.error("riders:", e));
   }
 
   private early = true;
+  /** the riders are here, and nobody rides yet */
+  private came = false;
   private manifest: Manifest = { kinds: {} };
   /** Gets one file: "far" has LOD1 and coarser of this body and of all others in the same file, "near" LOD0. A body in a single file has all of them in "far". */
   private async fetch(body: Body, part: "far" | "near", urgent = false): Promise<void> {
@@ -217,6 +227,9 @@ export class Traffic {
       }
       MoverPlugin.on(mat);
       mat.maxSimultaneousLights = 4;
+      plainLook(mat);
+      const lead = looks.get(mat)?.lead;
+      if (lead) MoverPlugin.on(lead as PBRMaterial);
       mesh.isPickable = false;
       mesh.receiveShadows = true;
       const paint = slot === "paint" ? new Float32Array(MOST * 4) : null, glow = lamp ? new Float32Array(MOST) : null;
@@ -239,16 +252,23 @@ export class Traffic {
     if (!sim || !this.on) return;
     const fx = Math.sin(yaw), fz = Math.cos(yaw), cut = Math.cos(Math.min(1.5, Math.atan(Math.tan(fov / 2) * aspect) + 0.08));
     const sees = (px: number, pz: number) => { const dx = px - x, dz = pz - z, d = Math.hypot(dx, dz) || 1; return (dx * fx + dz * fz) / d > cut; };
+    let jumped = this.came;
+    this.came = false;
     if (Math.hypot(x - this.lx, z - this.lz) > 250 && view.speed < 60) {    // arrived somewhere else: fill the streets at once, let queues form
       this.lx = x; this.lz = z;
       const raced = view.speed > 1;                                        // there are cars already, and nobody jumped
       if (!raced || sim.cars.length < this.want() * 0.5) sim.populate(x, z, this.want(), sees, true);
       for (const w of sim.walkers) sim.clear(w.x, w.z, 7);                 // nobody starts on top of somebody
       if (!raced) for (let i = 0; i < 150; i++) sim.step(1 / 15);
+      jumped ||= !raced;
     }
     if (view.speed < 60) { this.lx = x; this.lz = z; }
     if (this.frame % 5 === 0) sim.populate(x, z, this.want(), sees);
     if (!this.early && this.frame % 12 === 6) this.gangs.warm();
+    if (this.riders) {
+      this.riders.update(dt, x, z, this.env.hours, sees, jumped, sim);
+      for (const w of this.riders.amongCars(x, z)) sim.walkers.push(w);
+    }
     sim.step(Math.min(dt, 0.1));
     this.draw(dt, x, z, fx, fz, cut);
     this.cost = performance.now() - t0;
@@ -306,6 +326,7 @@ export class Traffic {
       if (body.inside && !lod) { this.helm(g.m, body.inside.at, g.turn); this.put(body.inside.steer[0], this.w, colour, this.guestId); if (!g.driven) this.put(body.inside.driver[0], g.m, colour, this.guestId); body.inside.doors.forEach((o, i) => { this.hinge(g.m, o.at, i ? -(g.door?.right ?? 0) : g.door?.left ?? 0); this.put(o.group[0], this.w, colour, this.guestId); }); }
       if (dark) near.push([-1, null, g.m, body]);
     } else if (this.guestId) { this.movers.free(this.guestId); this.guestId = 0; }
+    this.riders?.draw(dt, x, z, fx, fz, cut, night);
     if (frame % 30 === 0) for (const [c, r] of this.rides) if (r.seen !== frame) { this.movers.free(r.id); this.rides.delete(c); }
     this.gangs.clear();
     for (const g of used) {

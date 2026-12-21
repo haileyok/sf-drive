@@ -393,7 +393,21 @@ Its paint comes from `src/game/drive.ts`.
 
 The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the look's `seed`: tone, shirt with collar, band or hood, hair or cap. Their hair lies on the strands of the area `hair` of the car sheet (`tex.py`).
 
-`cyclist.v<n>` has the same format with two wheels.
+### People on bicycles
+
+Ten looks (`LOOKS` in `kerb/rider.py`) on seven kinds of bicycle (`KINDS` in `kerb/bicycle.py`): road, city, mountain, share, e-bike, folding, cargo with its box. Seven of them wear helmets, two bring dinner in a box on the back. What they wear on top is white in the
+file and gets its colour in the game. They are not in the manifest: all are in one file, `assets/props/riders.bin` (9 MB, packed on the wire 4 MB), which `src/world/traffic/riders.ts` gets after the first picture.
+
+- **The file** (`pack()` in `rider.py`): the length of a JSON text (uint32), the text, then corners of 20 bytes and triangles of each look. A corner says to which bone it belongs: body with frame, front wheel, rear wheel, thigh, shin and shoe of each side, cranks, pedal of each side. The
+  text holds the measures of each look for the game (`axle` of the cranks, `hip`, `thigh`, `shin`, `crank`, `foot`, `hubs`) and three forms.
+- **The picture** (`ridersShade.ts`): the card turns wheels and cranks, puts the feet on the pedals and finds the knees between hip and foot, leans the bicycle in curves, puts a foot on the ground at a red light, and lays down whoever fell. One draw for each look in each form; the script only says where each of
+  them is and how the cranks stand (0.13 ms for 18 without the just-in-time compiler). The programs are made while the loading screen is there.
+- **Triangles**: 27 to 37 k up to 13 m, 7 to 10 k up to 42 m, 1.5 to 2 k up to 260 m.
+- **Lamps**: white in front, red behind, lit at night.
+- `python rider.py <npz folder> [number of a look …]`, then `python rider.py <npz folder> --pack <staging folder>/riders.bin`. A leg must reach its pedal: `up` in a look raises the saddle, metres.
+
+They drive in a simulation of their own (`sim.ts` on a network of their lanes): in the painted bicycle lanes of `streets.json`, elsewhere between the cars that drive and those that park. At most 18 at once, fewer at night. Cars stay behind them until the way past is free, then keep a metre between
+their side and the elbow (`keepAway()` in `sim.ts`), and wait for those who cross a junction. Whoever is run into falls over, sits up after some seconds and rides on (`meet()` in `riders.ts`, called by `src/game/drive.ts`); the car loses 3 % of its speed. Their network is made after the first picture, a little in each frame.
 
 
 ## Cable cars
@@ -443,6 +457,13 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
+
+**Few materials.** Binding a material costs Babylon about a hundred calls and, without the compiler, some tenths of a millisecond per hundred uniforms. Materials that differ
+only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
+material's block, and the leader puts it on between two draws. Leaves and bark of all trees (`TreeLook` in `trees.ts`), all far trees (`FarLook` in `farTrees.ts`), and the
+materials of the manifest by their flags: plain, mirroring, paint, glass, lamps (`PlainLook` in `plain.ts`). A material with something else of its own (a cut-out, `emissive`,
+the street names) stays alone. Not a texture array: that would hold every picture twice while the large ones arrive, and in one size only. `?nolooks` turns leaves, bark and the
+plain ones back, for comparing.
 
 **Programs.** After the first picture `Gangs.warm()` has the program of every gang made that nobody has seen yet, one every twelve pictures, so that none is made when somebody drives up to the first of its things.
 

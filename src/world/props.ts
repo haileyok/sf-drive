@@ -11,7 +11,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { inside, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
-import { farFile, type Manifest, type ManifestEntry, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { farFile, type Manifest, type ManifestEntry, loadManifest, loadProps, type Prop, slotMaterial } from "../props-dev/loader";
 import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
 import { inTurns, turning } from "../core/turns";
@@ -19,9 +19,10 @@ import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
 import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
+import { plainLook } from "../props-dev/plain";
 import { near as nearSoft, nextSoft, sharpen, softBusy, softly, toldAnew } from "../props-dev/soft";
 import { StreetMirror } from "../props-dev/streetMirror";
-import { setupTree, TREE_LODS, wind, withTrees } from "../props-dev/trees";
+import { oneForAll, setupTree, TREE_LODS, wind, withTrees } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
 import { InstanceGlowPlugin } from "./instanceGlow";
 import { TilePool } from "./tilePool";
@@ -699,10 +700,12 @@ export class Props {
     if (tree) { // vertex colours are wind and shade data here
       const d = this.manifest.materials?.[slot] as { translucency?: { k: number }; tone?: number[] } | undefined;
       setupTree(mesh, true, d?.translucency, d?.tone);
+      oneForAll(mat!, (name, leaves) => slotMaterial(this.scene, "assets/props/", { kinds: {}, materials: { [name]: { color: "#ffffff", ...(leaves ? { cutoff: 0.42, twoSided: true } : {}) } } }, name)!);
     }
     mesh.isPickable = false;
     mesh.receiveShadows = true;
     if (/^tree(foot|bed)/.test(slot)) (mesh.material as PBRMaterial).metallicF0Factor = 0.3; // soil doesn't shine, not against a low sun either
+    if (mat && !tree) plainLook(mat);
     const color = slot === "paint", extra = [...(color ? ["instanceColor"] : []), ...(glows ? ["glow"] : []), ...(face ? ["sign"] : [])];
     const casts = l <= 1 && !glows && !k.own && !/^tree(_bits|_stake|foot|bed)/.test(slot); // those are too small or too low to tell
     return { mesh, slot, store, glow: glows ? new Float32Array(16) : null, glowAt: GLOW_INDEX[slot] ?? 0, color: color ? new Float32Array(16 * 4) : null, sign: face ? new Float32Array(16 * 4) : null,
