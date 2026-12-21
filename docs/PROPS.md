@@ -143,6 +143,12 @@ where that is nearer than the edge of the outer lane and 0.75 m; bicycles keep 0
 Trees on uneven ground get three more numbers, `[x, y, z, h, s, variant, slope east, slope north, metres to the next wall]`, 0 metres = nothing fits at its foot. `Props.foot` goes by them: a paved bed only on
 ground of less than 15 degrees with room round it, plain earth otherwise, nothing where it is steeper than 32. Afterwards `wires.py`, `nightlight.py`, `buildings_skyline.py` (crowns) and `tools/woods.mjs` (trees far away).
 
+**What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
+of a wall step back onto it; no car on a bed of a front yard, a planted bank or a yard's path; no tree in a playground's patch, a court or beside a tub, a bench or a basin on a square; and nothing grows straight out of
+the pavement: where neither `roadwear.py`'s bed nor the game's own fits, the tree takes a step of up to 1.2 m along or across the sidewalk to where one does, or up to 3 m onto soil, and goes where there is neither (234 of 98,600).
+**Trees on squares** have the three numbers of uneven ground with 0 metres: the game lays nothing at their foot, and `roadwear.py --beds` a steel grate in the paving. Where no grate fits (`no_grate.py`: uneven, or a sunken floor)
+the last number is 3 and the game's bed lies there. Afterwards `walks.py`, `tools/woods.mjs`, `roadwear.py --beds`.
+
 ## Street lamps
 
 `heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
@@ -325,6 +331,10 @@ Three things made far crowns look wrong while their mean was right: every leaf l
 where the crown is thin, and the sky shows as small sharp holes; a half-transparent veil turns the whole crown blue), and one light for all looks.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
 A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
+
+**Far crowns as bright as near ones:** `farTones.ts` is measured, not set. `tools/crowns.mjs` hangs every look of every kind in a ring above the city, once as LOD1 and once as the far form, in evening, noon and morning light;
+`tools/crowns.py -w` writes what each look lacks, `-d` first how much of the sun a kind's crown swallows (`closed`): olives and young trees are thin, so the light comes through and they glow against the sun.
+Only what is all leaf counts: in a thin crown half the pixels are part sky, and their mean says the crown is brighter than any of its leaves.
 
 **Trees of the whole city** (`src/props-dev/woods.ts`): from 590 m on (dissolving until 690 m) every tree in `data/props/*.json` is a quad of one single draw, up to the horizon; the props' own lists of trees end there. `data/woods.bin` holds twelve bytes
 per tree (place to 12 cm, height to 1 cm, heading, scale, look) and goes to the card as it is. The vertex shader folds up those within 590 m, so there is no script per frame and no list to fill. The pictures are those of the far form at a third of the size and
