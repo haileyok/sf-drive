@@ -133,7 +133,8 @@ class Store:
         H = self.hall.size[1]
         if z1 - z0 > H + .5:
             m = z0 + H - .2
-            w.rect(a, b, m, m + .26, plain("lm_dark", "#ffffff", .8, 0), d)
+            with B.paint(raw("#2a2826"), 0):
+                w.rect(a, b, m, m + .26, plain("lm_dark", "#ffffff", .8, 0), d)
             w.rect(a, b, m + .26, z1, self.mat(), d, self.uv(a, b, m + .26, z1, 1))
             z1 = m
         w.rect(a, b, z0, z1, self.mat(), d, self.uv(a, b, z0, z1))
