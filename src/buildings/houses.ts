@@ -16,7 +16,7 @@ import type { MeshData } from "../core/sfm";
 import { facing, GROUPS, lit, NOON, PAIRS, UNIT } from "./facing";
 import type { HouseMesh } from "./sink";
 import { trouble } from "../core/report";
-import { byChoice, view } from "../core/view";
+import { byChoice, runs, view } from "../core/view";
 import type { TilePool } from "../world/tilePool";
 import { type FacadeMaterial, nearFade, roomSeen } from "./material";
 import { PLACE_GLSL } from "./pack";
@@ -136,6 +136,7 @@ class Runs {
     if (multi === undefined) multi = gl.getExtension("WEBGL_multi_draw") as MultiDraw | null;
     E.applyStates();
     E._reportDrawCall();
+    runs.n += this.n;
     if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, this.count, 0, gl.UNSIGNED_INT, this.at, 0, this.n);
     else for (let i = 0; i < this.n; i++) gl.drawElements(gl.TRIANGLES, this.count[i], gl.UNSIGNED_INT, this.at[i]);
   }

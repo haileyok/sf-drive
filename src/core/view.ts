@@ -374,6 +374,8 @@ class View {
 }
 export const view = new View();
 
+/** Runs of index lists drawn since the page began: each of them is a call of its own for the card's driver, however few calls we make. */
+export const runs = { n: 0 };
 interface MultiDraw { multiDrawElementsWEBGL(mode: number, counts: Int32Array, co: number, type: number, offsets: Int32Array, oo: number, n: number): void }
 let multi: MultiDraw | null | undefined;
 
@@ -384,6 +386,7 @@ export function drawPieces(engine: AbstractEngine, starts: Int32Array, counts: I
   if (multi === undefined) multi = gl.getExtension("WEBGL_multi_draw") as MultiDraw | null;
   e.applyStates();
   e._reportDrawCall();
+  runs.n += n;
   const wide = e._uintIndicesCurrentlySet, type = wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, bytes = wide ? 4 : 2;
   if (n === 1) gl.drawElements(gl.TRIANGLES, counts[0], type, starts[0] * bytes);
   else if (multi) {

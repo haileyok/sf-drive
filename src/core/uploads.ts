@@ -19,3 +19,13 @@ export function paceUploads(gl: WebGL2RenderingContext, every = 96e6): void {
     if (t === "texSubImage2D" && a.length === 9) return (a[4] as number) * (a[5] as number) * 4; // a strip of a picture (net.ts)
     const d = a[a.length - 1]; return size(d) || (ArrayBuffer.isView(a[a.length - 2]) ? size(a[a.length - 2]) : area(d)); });
 }
+
+/**
+ * A `flat varying` takes its value from the last corner of a triangle, says WebGL. On a Mac's card it can only be the first, so there the browser turns the corners of every single run
+ * of triangles round before it draws it, with a job of its own for the card each time (ANGLE keeps no more than four of them). All our flat values are the same at all three corners,
+ * so which one it is doesn't matter, and nothing has to be turned. &lastvertex: as WebGL has it, to compare.
+ */
+export function flatFromFirst(gl: WebGL2RenderingContext): void {
+  const e = gl.getExtension("WEBGL_provoking_vertex") as { FIRST_VERTEX_CONVENTION_WEBGL: number; provokingVertexWEBGL(mode: number): void } | null;
+  if (e && !/[?&]lastvertex\b/.test(location.search)) e.provokingVertexWEBGL(e.FIRST_VERTEX_CONVENTION_WEBGL);
+}
