@@ -582,11 +582,14 @@ void yardSurf(vec2 p, vec3 N, float plant) {
   float want = plant < 2.5 ? 0.10 : plant < 3.5 ? 0.95 : plant < 4.5 ? 0.04 : 0.34, lim = 1.0 - want;
   float k = plant > 2.5 && plant < 3.5 ? 1.0 - 0.9 * smoothstep(0.70, 0.76, big * 0.5 + mid * 0.35 + fine * 0.15) : smoothstep(0.60 + 0.25 * lim * lim - 0.08, 0.64 + 0.25 * lim * lim - 0.08, big * 0.45 + mid * 0.40 + fine * 0.15);
   if (k > 0.01) {
-    vec2 q = p / 1.8 + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
+    // on a face steeper than about 45 degrees it hangs: larger leaves, darker, with deep shade between them, or it looks like a mown carpet
+    bool hangs = N.y + (mid - 0.5) * 0.16 < 0.72;
+    vec2 q = p / (hangs ? 3.1 : 1.8) + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
     vec4 a = texture2D(gColor, vec3(q, 20.0), -0.6); vec3 d = texture2D(gDetail, vec3(q, 20.0), -0.4).rgb;
     float leaf = k * smoothstep(0.05, 0.12, a.a);
     vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * vec3(0.62, 0.64, 0.58) * (0.75 + 0.5 * mid);
-    c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, 0.35 + 0.65 * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf); g_leafy = leaf;
+    if (hangs) i *= 0.72 * mix(0.30, 1.12, smoothstep(0.25, 0.75, a.a)) * mix(0.70, 1.15, fine);
+    c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, (hangs ? 0.12 : 0.35) + (hangs ? 0.88 : 0.65) * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf); g_leafy = leaf;
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec; g_hollow = -0.06; g_soak = 0.55; g_film = 0.66;
 }
