@@ -61,7 +61,8 @@ async function main(): Promise<void> {
   };
 
   const maps = [0, 1, 2, 3].map(() => new Matrix()), size = [19, 46, 175, 1400], sun = new Vector3(-0.62, -0.42, 0.35).normalize();
-  const shadows = { getLight: () => ({ getShadowDirection: () => sun }), getCascadeTransformMatrix: (i: number) => maps[i], addShadowCaster() {} } as unknown as CascadedShadowGenerator;
+  // while something dissolves both forms are drawn in the picture, but only what stands throws a shadow
+  const casters = new Set<object>(), shadows = { getLight: () => ({ getShadowDirection: () => sun }), getCascadeTransformMatrix: (i: number) => maps[i], addShadowCaster(m: object) { casters.add(m); } } as unknown as CascadedShadowGenerator;
   const material = Object.assign(new StandardMaterial("facade", scene), { panes: new StandardMaterial("panes", scene) }) as unknown as FacadeMaterial;
   const houses = new Houses(scene, pool, material, shadows), meshes = scene.meshes.filter((m) => pieces.has(m)) as (typeof scene.meshes)[number][];
   // nothing is compiled here
@@ -91,7 +92,7 @@ async function main(): Promise<void> {
     clock += 1000 / 60; const fake = clock; performance.now = () => fake;
     const t0 = now(); houses.update(x, camera.position.y, z); const t1 = now();
     let lists = 0;
-    const pass = (n: number) => { const a = now(), was = draws; for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; dearest = Math.max(dearest, draws - was); };
+    const pass = (n: number) => { const a = now(), was = draws; for (const m of meshes) if (m.isEnabled() && (!n || casters.has(m)) && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; dearest = Math.max(dearest, draws - was); };
     for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); sent.drawn = sent.runs = 0; pass(i + 1); shade[i] = [sent.drawn, sent.runs]; }
     // the picture comes last, as in the game
     view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
