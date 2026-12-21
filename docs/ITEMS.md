@@ -157,13 +157,32 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - `pipeline/items_wild.py`, called by items_place.py: what grows on untended ground (ground_wild.py). The bushes of the hills stand where the lidar has something between .5 and 3.9 m, in that height, and besides at
   the feet of trees, in hollows and between others; `LIKES` says which kind likes sun, hollows, trees, the edge of streets or windy tops, and each has patches where it rules. Fences (one cell wide) and trails stay
   clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
+  Heights are spread around what the lidar says, because it sees the mean of a square metre, and most bushes have one or two smaller ones of their kind grown into their side: one ball beside the other looks planted.
   Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
+- `pipeline/items_corner.py`, called by items_sites.py: bags of water and guards round young trees, birthdays and games on lawns, chairs that keep a parking space, open manholes, gardeners and window cleaners at work before homes and
+  shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
+- `pipeline/items_busy.py`, called by items_sites.py after items_corner.py: what a day brings. A dozen film crews in the city (`films`), surveyors, compressors, drums of cable and wood chippers behind cones in the
+  parking lane (they lean with the road: `rest` of items_wheels.py), movers, the carts of those who sweep, bring the post and collect cans, cages from the vans of supermarkets and bakeries, tacos under a canvas roof
+  (streets in `TACOS`), boxes for ballots at libraries and town halls, lockers for bicycles and somebody with drums at stations, barrels before bars, music, volleyball and geese on lawns, herons at ponds, parrots on
+  wires (`PARROTS`: where the flocks live), and boards in the gutter before garages whose kerb isn't lowered (`gutter_ramp`: its back edge is the kerb, WORK/driveways.json and ground_ramps.pkl say where).
+  Banners on side walls (`wall_banner`) are hung by `side()` in fixtures.ts.
 - `pipeline/items_hills.py`, called by items_sites.py: boards, maps, guideposts, grills and picnic tables of the parks where OpenStreetMap has them, signs and split rails along trails, rock on the bare hills (`stone()`: red chert in the
   west, serpentine on Potrero Hill, sandstone in the north; `lodged()` sets it into a slope), trunks and stumps under old trees, beds in rows in allotments and community gardens, games painted in schoolyards, lunch tables, ramps of the
   skate parks, signs of the Slow Streets (`SLOW`) and speed panels near schools, sacks, red altars, lions and urns in Chinatown, dogs tied to meters before cafes, and along the quays piles, birds on piles and bollards, fishing rods and
   three floats with sea lions. Dugouts and scoreboards of ball fields: `pitch()` in items_courts.py. **Origins that matter**: the lead of a `dog` ends 0.62 m along +x of the recipe (a post stands there); `pile_cluster` begins 1.6 m above
   the water; `guardian_lion` looks 0/1 and 2/3 are pairs, the even one (ball) stands to the right of who looks at the door; `split_rail` goes end to end every 3 m; `fishing_rods` stand 0.6 m from the edge with their back to the water.
   Flags on homes (`house_flag`, origin = the bracket on the wall): fixtures.ts, beside the door, more of them round Castro Street. `crab_stand` stands among the tents of the market at the Ferry Building (its wharf lies outside of the map). `posts()`: `flex_posts` (three, 2.4 m apart, along x) beside those bicycle lanes of the city's class IV that have no `delineator` of the props. Without a place so far: `crash_barrels`.
+- `pipeline/items_trades.py`, called by items_sites.py after items_busy.py: houses that are being done (`JOBS`: which tools and which material stand together between cones in the parking lane, and which looks of them), machines
+  that wash the sidewalk, what shops of one kind put out (`giant_food`, `rice_sacks`, `seedling_table`, `pinatas`), carts with ices and tables for mahjong in parks, mounds of gophers in parks that have soil below them (`DIGS`), the
+  stones of the churchyard of Mission Dolores, guns and anchors at the places where they are in the city, ducks on Mission Creek and Islais Creek and rushes in the marshes. `exit_warning` hangs beside the mouths of garages: `beside()` in
+  fixtures.ts. Without a place so far: `lily_pads` and ducks for ponds, because the game draws only the bay and the two creeks as water, and every pond of the map as paving or lawn. When they become water, `water()` is the place.
+- `pipeline/items_city.py`, called after items_trades.py: what only this city has, at the places of OpenStreetMap: a ring of brick with an iron lid over each cistern (`cistern_ring` is a 24th of the circle, `RING` = 4.45 m from
+  its middle, which lies towards +y of the recipe; the ring moves up to 9 m until all of it is asphalt), `fire_alarm` boxes 0.55 m behind the kerb, `street_toilet` where a public one stands on a sidewalk, `street_kiosk` along Market
+  Street and the Embarcadero (`WIDE`), `utility_cart` and `ride_mower` in the larger parks. `shore_power` stands on the walks of the harbours beside each finger (`harbours()` in items_over.py; y is the water, the deck lies 0.545 m
+  above it). `old_appliance`, `camera_trailer`, `trash_compactor` and `farm_table` have weights like others.
+- The plants of recipes_coast.py stand in front yards (`LOW`, `MID`, `TALL` in items_place.py), the beds of street trees, and wild (`TUFTS`, `LIKES` in items_wild.py: only what grows wild here: fennel, wild radish, monkeyflower,
+  Douglas iris, naked ladies). `saucers()` there makes round petals for large flowers, `underlay()` the dark cushion under a low plant.
+- Nothing stands inside a house: `P.put` refuses points inside an outline of a building, also for plants that come with a height of their own (front yards, yards behind). Test: count the rows of `placed/` inside the outlines.
 - `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
@@ -196,6 +215,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - Parklets: `parklets()` in items_sites.py puts them in free stretches of the parking lane before cafes, restaurants and bars. The deck is .33 m above the lowest point of the mesh and lies flush with the
   walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
 
+Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
+the kind had half chosen its look too (tall hedges stood in one look of six). In `put()` a look is a share of all looks (0..1) or a whole number: that look of the recipe or one made of it later.
+
 For trials: `ITEMS_OUT` = another library with its catalogue (build, check, bundle, items_place, items_fixtures, look), `FIXTURES` = another fixtures.json, `ITEMS_PLACED` = the placement whose
 neighbourhoods decide which coarse forms share a pack (bundle).
 
@@ -205,10 +227,14 @@ neighbourhoods decide which coarse forms share a pack (bundle).
 label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
 
 The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
-- the labels with 1024 px (`1k/`) and the surfaces with 256 px (`surf/1k/`), 3 MB instead of 33; bundle.py makes them;
-- the forms of what stands within 64 m (`RING`). Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `start_0.l1.sfm`.
-Then come the far forms, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in squares of 256 px (`src/core/finer.ts`). Nothing may appear closer than 60 m
-after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
+- `first.<hash>.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 2.3 MB instead of 33 (one by one, for a page that finds none, they are in `1k/` and
+  `surf/1k/`); bundle.py makes them, and `first` in packs.json names them;
+- the form `first` of the squares within 60 m (`RING`): things that take up more than .012 radians from where the camera is (`GLANCE`, some twenty pixels at 1440 lines), coarse up to 28 m, far beyond.
+  Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `lib/first_0.<hash>.l1.sfm`: the rows of the placement and the coarse forms of just the
+  looks that stand there. It is as old as the last run of bundle.py: whoever places the map anew runs that too (publish.sh does; for a live library `ITEMS_OUT=public/assets/items bundle.py --first`), or things stand in the old
+  places for the first second.
+Then the coarse form takes its place in each square in one frame, then come the fine and far ones, then the large pictures: another thread unpacks them and what a frame leaves over takes them to the card in
+squares of 256 px (`src/core/finer.ts`). Nothing larger than those twenty pixels may appear closer than 60 m after the screen has gone. With `hud=0` everything is there before the picture is taken, in full size.
 
 Real data decides which place is where: OSM shops and restaurants, land use, bus stops, building types, roof area. Things come in groups
 that make sense (moving day: boxes, lamp, mattress, taped mirror), with gaps between them.

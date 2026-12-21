@@ -384,27 +384,28 @@ def cooling_tower(k):
 
 
 # ------------------------------------------------------------------ birds
-def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0, up=.0, fat=1.0):
-    """a standing bird L long, looking at -x: body, folded wings, tail, eyes, legs"""
+def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0, up=.0, fat=1.0, q=1.0):
+    """a standing bird L long, looking at -x: body, folded wings, tail, eyes, legs; q: how fine, for the small ones less"""
     cb, cw, ct, ch = lin(body), lin(wing), lin(tail), lin(head)
-    n = 15
+    n, m = round(15 * q), round(14 * q)
+    fine = q
     t = np.linspace(0, 1, n)
     # the spine from the breast to the root of the tail, then neck and head as a second loft
     leg_h = .20 * L
     sp = np.column_stack([-.20 * L + .52 * L * t, 0 * t, leg_h + L * (.17 + .05 * np.sin(t * math.pi) - (.02 + pose * .1) * t)])
     w = L * fat * np.interp(t, [0, .12, .35, .65, 1], [.02, .105, .145, .11, .035])
     h = L * fat * np.interp(t, [0, .12, .35, .65, 1], [.02, .115, .150, .10, .025])
-    a = np.linspace(0, TAU, 14, endpoint=False)
-    rings = [np.column_stack([np.full(14, p[0]) + .0 * np.sin(a), p[1] + q * np.cos(a), p[2] + r * np.sin(a)]) for p, q, r in zip(sp, w, h)]
+    a = np.linspace(0, TAU, m, endpoint=False)
+    rings = [np.column_stack([np.full(m, p[0]), p[1] + q * np.cos(a), p[2] + r * np.sin(a)]) for p, q, r in zip(sp, w, h)]
     fe = Mat("fleece", "#ffffff", .75, wear=0, dirt=.05, var=.04, dust=0)
     z0 = leg_h + .17 * L
     k.loft(rings, fe, sharp=100, tint=lambda V: np.where((V[:, 2:3] > z0 + .0 * L), cb, cb * .9) * (1 + .1 * np.sin(V[:, :1] / L * 60)))
     # neck and head
     q0 = np.array([-.05 * L, 0, leg_h + .20 * L])
     H = np.array([-.235 * L - .03 * L * math.cos(turn), .02 * L * math.sin(turn), leg_h + (.42 + up) * L])
-    N = spline([q0, (q0 + H) / 2 + [.02 * L, 0, 0], H], 5)
+    N = spline([q0, (q0 + H) / 2 + [.02 * L, 0, 0], H], round(5 * fine))
     r = np.interp(np.linspace(0, 1, len(N)), [0, .3, .6, .8, 1], [.075, .118, .088, .069, .060]) * L
-    k.tube(N, r, fe, 12, sharp=100, tint=lambda V: ch * (1 - np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1)) + cb * np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1))
+    k.tube(N, r, fe, round(12 * fine), sharp=100, tint=lambda V: ch * (1 - np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1)) + cb * np.clip((leg_h + .30 * L - V[:, 2:3]) / (.08 * L), 0, 1))
     d = np.array([-math.cos(turn), math.sin(turn), -.12])
     e = np.array([math.sin(turn), math.cos(turn), 0])
     M = np.eye(4)
@@ -413,7 +414,7 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
     M[:3, 1], M[:3, 3] = np.cross(dz, e), H
     hr = .062 * L
     with k.frame(M):
-        k.lathe([(0, -hr * 1.05), (hr * .72, -hr * .72), (hr, 0), (hr * .82, hr * .62), (hr * .35, hr * 1.12), (0, hr * 1.2)], fe, 14, sharp=120, tint=ch)
+        k.lathe([(0, -hr * 1.05), (hr * .72, -hr * .72), (hr, 0), (hr * .82, hr * .62), (hr * .35, hr * 1.12), (0, hr * 1.2)], fe, round(14 * fine), sharp=120, tint=ch)
         k.lathe([(hr * .30, hr * 1.0), (hr * .26, hr * 1.5), (hr * .12, hr * (2.0 if bars else 2.6)), (0, hr * (2.1 if bars else 2.75))], Mat("plastic", beak, .4, wear=0, dirt=.1), 8, sharp=100)
         for s in (-1, 1):
             k.lathe([(0, -.004), (hr * .17, 0), (0, .004)], Mat("ceramic", "#e07a2a" if bars else "#e8d9a0", .15, wear=0, dirt=0), 8, c=(s * hr * .87, hr * .22, hr * .22), detail=True)
@@ -442,7 +443,7 @@ def bird(k, L, body, wing, tail, head, beak, leg, bars=None, pose=0.0, turn=0.0,
                 c_ = lin(bars) * b + c_ * (1 - b)
             tip = np.clip((u - .78) * 8, 0, 1)[:, None]
             return c_ * (1 - tip) + ct * .6 * tip
-        k.grid(wg, 18, 8 if not bars else 7, fe, thick=.004 * L / .3, tint=col)
+        k.grid(wg, round(18 * fine), round((8 if not bars else 7) * fine), fe, thick=.004 * L / .3, tint=col)
     k.grid(lambda u, v: np.column_stack([.26 * L + v * .24 * L, (u - .5) * (.09 + .06 * v) * L, z0 + .02 * L - (.05 + pose * .12) * L * v - .02 * L * np.abs(u - .5) * 2]), 4, 4, fe, thick=.004, tint=lambda u, v: np.tile(ct, (len(u), 1)) * np.where(v > .78, .35 if bars else 1.0, 1)[:, None])
     lg = Mat("plastic", leg, .6, wear=0, dirt=.2)
     for s in (-1, 1):

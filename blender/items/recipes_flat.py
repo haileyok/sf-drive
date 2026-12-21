@@ -268,6 +268,7 @@ def spray_marks(k):
         k.decal(f"spray_{(k.n + 1) % 4}", (.35, -.62, 0), (0, 0, 1), (0, 1, 0), w=.55, rot=k.u(60, 110), flat=True, nu=5, nv=5, off=.0025, rough=.8, wear=.5, dirt=.3)
 
 
-@kind("paving_stamp", 3, {"sidewalk_flat": 3}, "paving", far=False)
+@kind("paving_stamp", 14, {"sidewalk_flat": 3}, "paving", far=False)
 def paving_stamp(k):
-    k.decal(f"cstamp_{k.n}", (0, 0, 0), (0, 0, 1), (0, 1, 0), w=.34, flat=True, nu=6, nv=5, off=.002, rough=.95, wear=0, dirt=.2)
+    """rolled into the wet cement by whoever laid it; from look 9 on somebody was quicker than the cement"""
+    k.decal(f"cstamp_{k.n}", (0, 0, 0), (0, 0, 1), (0, 1, 0), w=.34 if k.n < 9 else .42, rot=0 if k.n < 9 else k.u(-14, 14), flat=True, nu=6, nv=5, off=.002, rough=.95, wear=0, dirt=.2)

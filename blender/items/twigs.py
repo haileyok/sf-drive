@@ -232,7 +232,14 @@ SPEC = {
     "dahlia": dict(layout="compound", w=.38, h=.42, seed=47, len=.072, m=5, span=105, less=.25, stalk=.9, gap=.060, shoots=5, sang=(35, 60), spread=(.012, .13, .20), shade=.58, shade_dist=.07, r=.0042, grid=(2, 1), px=(290, 320),
                    leaf=dict(w=.52, a=.5, b=.68, fold=16, curl=.3, wave=.10, nwave=5, front="#46622f", back="#84966a", vein="#7c8f58", midk=.5, petiole=.05, nveins=7), petcol=.3, stem="#5f5a3c", green="#667a44"),
     "cape": dict(layout="alternate", w=.24, h=.38, seed=48, len=.070, gap=.0135, shoots=6, sang=(15, 32), lang=(22, 48), zjit=.6, backs=.15, spread=(.012, .10, .18), shade=.6, shade_dist=.06, r=.0040, grid=(2, 1), px=(220, 348),
-                 leaf=dict(w=.24, a=1.0, b=.45, fold=16, curl=-.1, front="#6d7c54", back="#87946c", vein="#94a07a", midk=.4, petiole=.02, petr=.0010, nveins=4), stem="#8a6a54", green="#93704f"),
+                 leaf=dict(w=.24, a=1.0, b=.45, fold=16, curl=-.1, front="#6d7c54", back="#87946c", vein="#94a07a", midk=.4, petiole=.02, petr=.0010, nveins=4), stem="#8a6a54", green="#93704f"),    # ---- the seventh set (recipes_coast.py): the plumes of fennel, the combs of grevillea, the threefold leaves of nandina
+    "fennel": dict(layout="threads", w=.24, h=.36, seed=49, len=.034, dens=820, nw=.0007, open=52, droop=0, shoots=9, sang=(24, 52), spread=(.010, .10, .18), shade=.6, shade_dist=.03, grid=(2, 1), px=(250, 375),
+                   leaf=dict(w=.3, front="#7a9a52", back="#8faa66", vein="#8faa66", midk=.2, seck=0), stem="#7f9a5c", green="#86a060"),
+    "grevillea": dict(layout="threads", w=.24, h=.38, seed=50, len=.042, dens=330, nw=.0015, open=40, droop=0, shoots=7, sang=(20, 45), spread=(.010, .11, .19), shade=.6, shade_dist=.04, grid=(2, 1), px=(234, 370),
+                      leaf=dict(w=.3, front="#66784a", back="#a0a98c", vein="#8b9a68", midk=.2, seck=0), stem="#7a5a48", green="#80684c"),
+    "nandina": dict(layout="compound", w=.34, h=.38, seed=51, len=.046, m=5, span=88, less=.10, stalk=1.2, gap=.040, shoots=5, sang=(30, 60), spread=(.010, .13, .20), shade=.55, shade_dist=.05, r=.0030, grid=(3, 1), px=(272, 304), kinds=[0, .30, .85],
+                    leaf=dict(w=.32, a=.5, b=.8, fold=16, curl=.2, front="#55703a", back="#8a9a62", vein="#84965a", midk=.5, petiole=.05, nveins=6),
+                    extra=[dict(w=.32, a=.5, b=.8, fold=16, curl=.2, front="#9a3a26", back="#a8583c", vein="#b0603c", midk=.4, petiole=.05, nveins=6)], petcol=.2, stem="#7a4a3a", green="#8a5a44"),
 }
 
 

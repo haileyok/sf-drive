@@ -60,7 +60,7 @@ def material(layer):
     nt = m.node_tree
     N, K = nt.nodes, nt.links.new
     b = next(n for n in N if n.type == "BSDF_PRINCIPLED")
-    lab = layer >= 252
+    lab = layer >= 251
     L = SURF["layers"][layer] if not lab else {"metres": 1, "under": [.6, .57, .52], "underMetal": 0, "underRough": .95, "dirt": [.09, .078, .062], "trans": 0, "name": "label"}
 
     def node(t, **kw):

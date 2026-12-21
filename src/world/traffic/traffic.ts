@@ -34,8 +34,8 @@ const SUM = PAINT.reduce((a, b) => a + b[1], 0);
 const linear = (c: number): Float32Array => Float32Array.of(((c >> 16) / 255) ** 2.2, (((c >> 8) & 255) / 255) ** 2.2, ((c & 255) / 255) ** 2.2, 1);
 const clamp = (v: number, most: number): number => Math.max(-most, Math.min(most, v));
 const COLOUR = PAINT.map(([c]) => linear(c)), BARE = Float32Array.of(0, 0, 0, 1);
-/** Share of the busiest hour, by hour of the day. */
-const HOURS = [0.18, 0.1, 0.07, 0.06, 0.09, 0.2, 0.45, 0.8, 1, 0.92, 0.82, 0.84, 0.88, 0.88, 0.9, 0.95, 1, 1, 0.98, 0.85, 0.7, 0.58, 0.45, 0.3];
+/** Share of the busiest hour, by hour of the day. The small hours are far busier than the city's (0.06 at three): a night here lasts five minutes, and streets without a car look like a fault. */
+const HOURS = [0.5, 0.42, 0.36, 0.34, 0.36, 0.42, 0.55, 0.8, 1, 0.92, 0.82, 0.84, 0.88, 0.88, 0.9, 0.95, 1, 1, 0.98, 0.88, 0.8, 0.72, 0.64, 0.56];
 /** Slot of a lamp -> what makes it shine. */
 type Lamp = "head" | "tail" | "brake" | "left" | "right" | "reverse";
 const LAMP: Record<string, Lamp> = { head: "head", head_light: "head", tail: "tail", tail_light: "tail", brake: "brake", blink_l: "left", blink_r: "right", reverse: "reverse" };

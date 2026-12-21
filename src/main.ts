@@ -23,7 +23,7 @@ import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
-import { steadyPage, texture } from "./core/net";
+import { cityPicture, steadyPage } from "./core/net";
 import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
@@ -38,7 +38,9 @@ import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
-import { fillArray, layers, loadSkyMap } from "./core/textures";
+import { refine } from "./core/finer";
+import { layers, loadSkyMap } from "./core/textures";
+import { whenIdle } from "./core/turns";
 import { readLinesOnce } from "./core/shaderText";
 import { createFacadeMaterial } from "./buildings/material";
 import { Houses } from "./buildings/houses";
@@ -116,10 +118,10 @@ async function start() {
   // the small pictures first, a quarter of the megabytes; the large ones take their place once one looks around already
   const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(1024, texels);
   const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround);
-  const aerial = texture("data/aerial.jpg", scene);
+  const aerial = cityPicture(["data/aerial.jpg"], scene);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
-  const road = texture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
+  const road = cityPicture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
   road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
   road.gammaSpace = false;
 
@@ -215,18 +217,14 @@ async function start() {
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
   part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
-  if (texels > soon) {
-    part(rest, "finer ground", seen.then(async () => { await fillArray(color, texels, map("c"), { alpha: map("h") }, turn); await fillArray(detail, texels, map("d"), {}, turn); }));
-  }
+  if (texels > soon) part(rest, "finer ground", seen.then(async () => { const idle = whenIdle(); await refine(color, texels, map("c"), map("h"), idle); await refine(detail, texels, map("d"), undefined, idle); }));
   /** where the street lights shine from afar: nine megabytes nobody needs by day */
   let lampsWanted = false;
   const lampMap = () => {
     if (lampsWanted) return;
     lampsWanted = true;
-    const t = texture(["data/lampmap.webp", "data/lampmap.png"], scene, { onLoad: () => {
-      // the pixel in its corner says how alpha is meant: 255 in maps that don't tell shops from porches
-      void Promise.resolve(t.readPixels(0, 0, null, true, false, 0, 0, 1, 1)).then((d) => { env.shopMap = !!d && (d as Uint8Array)[3] < 200; }).catch(() => {}).then(() => { env.lampMap = t; });
-    } });
+    // the pixel in its corner says how alpha is meant: 255 in maps that don't tell shops from porches
+    const t = cityPicture(["data/lampmap.webp", "data/lampmap.png"], scene, {}, (corner) => { env.shopMap = corner[3] < 200; env.lampMap = t; });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
   void seen.then(lampMap);
@@ -286,12 +284,18 @@ async function start() {
   }
   here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
-  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0;
+  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0;
   const made = new WeakSet<object>();
   /** Can the ground be drawn? It needs two pictures of the whole map and the largest program of all. */
   const floor = () => {
     const m = scene.meshes.find((m) => m.material === ground && m.isEnabled() && m.subMeshes?.length);
     return !!m && ground.isReadyForSubMesh(m, m.subMeshes[0], false);
+  };
+  /** Can everything be drawn that is in the picture? What waits for its pictures or its program is left out without a word: the houses, for a second. */
+  const complete = () => {
+    const A = scene.getActiveMeshes();
+    for (let i = 0; i < A.length; i++) for (const sub of A.data[i].subMeshes) if (!sub.effect?.isReady()) return false;
+    return true;
   };
   /** A program the graphics card won't have leaves its things out without a word: say which. */
   const refused = new Set<unknown>();
@@ -363,7 +367,7 @@ async function start() {
   let last = performance.now(), work = 0;
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
-    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
+    const now = performance.now(), gap = now - last, dt = Math.min(0.1, gap / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
     // before anything is drawn: a canvas that changes its size is empty until the next picture
@@ -384,7 +388,7 @@ async function start() {
       else if (!drive.on && sight.speed < 9 && p.y - heights.at(p.x, p.z) < 2.6) { me.vx = (p.x - was.x) / Math.max(dt, 1e-3); me.vz = (p.z - was.z) / Math.max(dt, 1e-3); me.x = p.x; me.z = p.z; people.push(me); }
     }
     was.copyFrom(p);
-    TilePool.hand(screen.open ? 400 : 5, screen.open ? 60 : 3);
+    TilePool.hand(screen.open && !gaze ? 400 : 5, screen.open && !gaze ? 60 : 3);
     env.update(dt);
     if (env.night > 0) lampMap();
     sky.update(dt);
@@ -430,7 +434,14 @@ async function start() {
       if (!picture && screen.open && !street && begun) { street = now; screen.step = "Drawing the first pictures"; }
       // the street is there: show it as soon as its programs are, and let the rest come while one looks around
       if (street && screen.open && note("picture's programs", post.ready) && note("sky", sky.ready) && (loading.shaders.have === loading.shaders.want || now - street > 9000) && note("small things around", items.around || now - street > 9000) && note("fronts", fronts.facade.loaded || now - street > 30000)) {
-        if (note("ground", floor())) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
+        if (note("ground", floor())) {
+          // The card answers the first pictures late: it finishes a program when something is drawn with it for the first time, and up to two seconds went by with the
+          // street in view and nothing moving. So the screen stays while we look round once, and until pictures come evenly.
+          if (!gaze) { aim = camera.yaw; limit = now + 9000; }
+          if (++gaze < 8) camera.yaw = aim + (Math.ceil((gaze % 7) / 2) * Math.PI) / 2;
+          even = gaze > 8 && note("everything in view", complete()) && gap < 90 ? even + 1 : 0;
+          if (even >= 6 || (gaze > 8 && now > limit)) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
+        }
         else {
           screen.step = "Preparing the ground";
           if (now - street > 120000) { troubles.push("The ground isn't ready after two minutes. Please load the page again."); screen.close(); show(); }

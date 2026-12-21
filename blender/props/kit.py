@@ -66,16 +66,18 @@ def reset():
         bpy.ops.preferences.addon_enable(module="cycles")
     except Exception:
         pass
-    p = bpy.context.preferences.addons["cycles"].preferences
-    p.compute_device_type = "OPTIX"
-    p.refresh_devices() if hasattr(p, "refresh_devices") else p.get_devices()
-    for d in p.devices:
-        d.use = d.type == "OPTIX"
+    cpu = bool(os.environ.get("SF_CPU"))  # SF_CPU=1: the graphics card is not even asked for
+    if not cpu:
+        p = bpy.context.preferences.addons["cycles"].preferences
+        p.compute_device_type = "OPTIX"
+        p.refresh_devices() if hasattr(p, "refresh_devices") else p.get_devices()
+        for d in p.devices:
+            d.use = d.type == "OPTIX"
     s.render.engine = "CYCLES"
-    s.cycles.device = "GPU"
+    s.cycles.device = "CPU" if cpu else "GPU"
     s.cycles.samples = 64
     s.cycles.use_denoising = True
-    s.cycles.denoiser = "OPTIX"
+    s.cycles.denoiser = "OPENIMAGEDENOISE" if cpu else "OPTIX"
     s.render.film_transparent = False
     s.unit_settings.system = "METRIC"
     return s

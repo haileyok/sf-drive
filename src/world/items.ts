@@ -19,19 +19,22 @@ import { FRAME_ORDER, ONE_CUT } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { cost, refine } from "../core/finer";
 import { loadArray } from "../core/textures";
+import { whenIdle } from "../core/turns";
 import { enlist } from "../core/crew";
 import { byChoice, Pieces, view } from "../core/view";
 import { type Form, type Library, REACH, STRIDE } from "./itemBuild";
+import { fromPack, openPack } from "./itemFile";
 import { TilePool } from "./tilePool";
 import { NIGHT } from "../core/accents";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
- * few draw calls however many kinds there are. There are six forms, each with squares of its own, which come and go by themselves and are never built again:
+ * few draw calls however many kinds there are. There are seven forms, each with squares of its own, which come and go by themselves and are never built again:
  * large things in their far form (128 m, to 330 m away), small things in theirs (64 m, to 95 m), everything coarse (64 m, to 45 m), everything fine (16 m, to 14 m).
  * What stands above the roofs or lies on the bay (cranes, frames of houses, ships) has a list of its own: coarse in squares of 256 m to 600 m away, beyond that far.
  * What is drawn is a matter of lists: where the coarse form is there, the far ones are left out, and where a fine part is there, that part of the coarse form.
- * While the loading screen is there only what stands within RING comes, with small pictures; the rest and the large pictures (core/finer.ts) follow when it is gone.
+ * While the loading screen is there only `first` comes: what stands within RING and is large enough to be seen in the first picture, with small pictures. The coarse form, which takes its place, all
+ * the others and the large pictures (core/finer.ts) follow when the screen is gone.
  */
 interface Layer { name: string; metres: number; under: number[]; underMetal: number; underRough: number; dirt: number[]; trans: number }
 
@@ -155,7 +158,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             N = normalize(N - ${f(RELIEF)} * (dx / max(length(dx), 1e-9) * e.x + dy / max(length(dy), 1e-9) * e.y));
             i_albedo *= ${f(FAR_TINT)};
           }
-          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, 0.45 * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
+          if (i_leaf > 0.5) N = normalize(N + vec3(0.0, (vIsurf.y > 0.11 ? ${f(FAR_LEAN)} : 0.45) * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -173,7 +176,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
       ...(cut ? {
         // the same light through leaves as in the crowns of the trees (props-dev/trees.ts)
         "!float sunShadow\\(float layer": "varying vec4 vIsurf;\nfloat sunShadow(float layer",
-        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;`,
+        "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": `lit += h > bias ? (vIsurf.x > 31.5 && vIsurf.y > 0.03 && vIsurf.y < 0.16 ? exp(-(h - bias) * (vIsurf.y > 0.11 ? ${f(FAR_DEEP)} : mix(16.0, 2.0, smoothstep(0.015, 0.10, texel)))) : 0.0) : 1.0;`,
         "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*i_let;",
       } : {}),
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
@@ -244,23 +247,25 @@ class ItemPlugin extends MaterialPluginBase {
 }
 
 const TILE = 256;
+/** Metres around the camera in which nothing may appear after the loading screen has gone. */
+const RING = 60;
 /** Metres of a square's side, and how near it must be to be asked for and to be kept. */
 const FORMS: Record<Form, { size: number; reach: number; keep: number }> = {
   fine: { size: 16, reach: 14, keep: 20 }, coarse: { size: 64, reach: 45, keep: 60 }, small: { size: 64, reach: 95, keep: 120 }, large: { size: 128, reach: 330, keep: 360 },
-  tall: { size: 256, reach: 600, keep: 700 }, sky: { size: 256, reach: Infinity, keep: Infinity },
+  first: { size: 64, reach: RING, keep: RING }, tall: { size: 256, reach: 600, keep: 700 }, sky: { size: 256, reach: Infinity, keep: Infinity },
 };
 /** Whoever is faster than this, in metres per second, gets no new fine parts. */
 const CALM = 12;
-/** Metres around the camera in which nothing may appear after the loading screen has gone. */
-const RING = 64;
 /** Pictures with `hud=0` are taken when everything is there: they have no first moment. */
 const PICTURE = typeof location !== "undefined" && /[?&]hud=0/.test(location.search);
 /** Bytes for the graphics card in one frame. */
 const PER_FRAME = 1e6;
 /** How far what is lighter in the picture of a bush stands out of it. */
-const RELIEF = 4;
+const RELIEF = 6;
 /** What brings the picture of a bush from afar to the colour that its twigs have from nearer by. */
 const FAR_TINT = 1;
+/** Seen against the sun a bush has light ends all over: how far its normals lean up from afar, and how much of the sun is lost in a metre of it. */
+const FAR_LEAN = 1.1, FAR_DEEP = 0.8;
 /** Radiance of a lit porch lamp at night. */
 const GLOW = NIGHT.item;
 /** And of a lamp in a shop: about 3.5 times the mean brightness of the room, so that it keeps its tone. Both are darker towards their rim, or a globe would look like a disc. */
@@ -269,13 +274,13 @@ const GLOW_IN = 2.4;
 /** All of one form in one square of the map. */
 interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
 /** 64 m of the map: which forms show, and the parts of 16 m, one bit each, that show fine */
-interface Cell { d: number; shows: "large" | "small" | "coarse"; fine: number }
+interface Cell { d: number; shows: "large" | "small" | "coarse" | "first"; fine: number }
 
 const key = (i: number, j: number): number => (i + 4096) * 8192 + j + 4096;
 
 export class Items {
   private readonly pool = new TilePool(1);
-  private readonly squares: Record<Form, Map<number, Square>> = { fine: new Map(), coarse: new Map(), small: new Map(), large: new Map(), tall: new Map(), sky: new Map() };
+  private readonly squares: Record<Form, Map<number, Square>> = { first: new Map(), fine: new Map(), coarse: new Map(), small: new Map(), large: new Map(), tall: new Map(), sky: new Map() };
   /** squares of 256 m with something that stands above the roofs or lies on the bay, and how far away it is still worth drawing */
   private high: [i: number, j: number, far: number][] = [];
   private readonly cells = new Map<number, Cell>();
@@ -296,22 +301,28 @@ export class Items {
   /** what the large pictures cost */
   readonly finer = cost;
   /** packs that hold what is needed where a visit starts */
-  private starts: Library["start"] = [];
+  private starts: NonNullable<Library["first"]>["starts"] = [];
 
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
-    const [surf, lib, tall] = await Promise.all([json(`${dir}surf/layers.json`), json(`${dir}packs.json`), json("data/items/tall.json")]) as [{ grime: number; layers: Layer[] } | null, Library | null, { squares: [number, number, number][] } | null];
+    const packs = json(`${dir}packs.json`) as Promise<Library | null>;
+    const [surf, lib, tall, pics] = await Promise.all([json(`${dir}surf/layers.json`) as Promise<{ grime: number; layers: Layer[] } | null>, packs, json("data/items/tall.json") as Promise<{ squares: [number, number, number][] } | null>,
+      PICTURE ? null : packs.then((l) => (l?.first ? openPack(dir + l.first.pictures) : null)).catch(() => null)]);
     const sheets = lib?.sheets ?? ((await json(`${dir}labels.json`)) as { sheets: number } | null)?.sheets;
     if (!surf || !sheets) return;
     this.high = tall?.squares ?? [];
-    this.starts = lib?.start ?? [];
+    this.starts = lib?.first?.starts ?? [];
     const n = surf.layers.map((_, i) => i), size = Math.min(1024, texels / 2), c = n.map((i) => `${dir}surf/${i}_c.webp`), d = n.map((i) => `${dir}surf/${i}_d.webp`), h = n.map((i) => `${dir}surf/${i}_h.webp`);
     const labels = Array.from({ length: sheets }, (_, i) => `${dir}labels${i ? `_${i}` : ""}.webp`), light = !PICTURE && !!lib, small = light ? 256 : size, print = light ? 1024 : texels * 2;
+    // the small pictures lie in one file; without it they come one by one
+    const all = light && [...c, ...d, ...h, ...labels].every((u) => fromPack(pics, u.slice(dir.length))), made: string[] = [], one = light && !all;
+    const at = (l: string[]) => (all ? l.map((u) => { const b = URL.createObjectURL(new Blob([fromPack(pics, u.slice(dir.length))!], { type: "image/webp" })); made.push(b); return b; }) : l);
     const [iColor, iDetail, iLabel] = await Promise.all([
-      loadArray(this.scene, "item colour", small, c, h, light), loadArray(this.scene, "item detail", small, d, undefined, light), loadArray(this.scene, "item labels", print, labels, undefined, light),
+      loadArray(this.scene, "item colour", small, at(c), at(h), one), loadArray(this.scene, "item detail", small, at(d), undefined, one), loadArray(this.scene, "item labels", print, at(labels), undefined, one),
     ]);
+    for (const b of made) URL.revokeObjectURL(b);
     void this.later(async (turn) => {
       if (print < texels * 2) await refine(iLabel, texels * 2, labels, undefined, turn);
       if (small < size) { await refine(iColor, size, c, h, turn); await refine(iDetail, size, d, undefined, turn); }
@@ -337,20 +348,15 @@ export class Items {
     return this.solid !== null && this.x < 1e9 && !this.stir && this.settled;
   }
 
-  /** What can wait until the first picture is there: small steps in what a frame leaves over, at most four in one, and one while somebody drives. */
+  /** What can wait until the first picture is there. */
   private async later(work: (turn: () => Promise<void>) => Promise<void>): Promise<void> {
     while (this.early) await new Promise((go) => setTimeout(go, 500));
-    let left: IdleDeadline | null = null, had = 0;
-    await work(async () => {
-      if (left && ++had < 4 && view.speed <= 3 && left.timeRemaining() > 3) return;
-      left = await new Promise<IdleDeadline | null>((go) => (typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 120 }) : requestAnimationFrame(() => go(null))));
-      had = 0;
-    }).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
+    await work(whenIdle()).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
   }
 
   /** The coarse and fine forms around the camera are there. */
   private get near(): boolean {
-    for (const form of ["coarse", "fine"] as const) for (const q of this.squares[form].values()) if (q.state !== "there") return false;
+    for (const form of ["first", "coarse", "fine"] as const) for (const q of this.squares[form].values()) if (q.state !== "there") return false;
     return true;
   }
 
@@ -365,7 +371,7 @@ export class Items {
     if (moved < 3 && !this.stir && fast === this.fast && (y - ground < 40 || Math.abs(y - this.y) < 3)) return;
     this.x = x; this.y = y; this.z = z; this.fast = fast; this.stir = false;
     const up = Math.max(0, y - ground - 10);
-    for (const form of ["coarse", "fine", "small", "large", "tall", "sky"] as const) this.look(form, x, z, up);
+    for (const form of ["first", "coarse", "fine", "small", "large", "tall", "sky"] as const) this.look(form, x, z, up);
     this.show(x, z, up);
   }
 
@@ -375,16 +381,18 @@ export class Items {
 
   /** Asks for the squares of a form that have come into reach, and lets go of those that have left it. */
   private look(form: Form, x: number, z: number, up: number): void {
-    const { size, reach: most, keep } = FORMS[form], reach = this.early ? Math.min(most, RING) : most, all = this.squares[form], high = form === "tall" || form === "sky", per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
+    const { size, reach: most, keep } = FORMS[form], all = this.squares[form], high = form === "tall" || form === "sky",
+      reach = !this.early ? (form === "first" ? -1 : most) : form === "first" || high ? RING : -1, per = TILE / size, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
     for (const [k, q] of all) if ((q.d = this.away(size, q.i, q.j, x, z, up)) > keep) { this.drop(q); all.delete(k); }
     if (form === "fine" && this.fast) return;
-    const first = this.early ? this.starts.find((s) => Math.hypot(s.x - x, s.z - z) < 8)?.pack : undefined;
+    const first = form === "first" ? this.starts.find((s) => Math.hypot(s.x - x, s.z - z) < 8)?.pack : undefined;
     const ask = (i: number, j: number, far = Infinity): void => {
       const d = this.away(size, i, j, x, z, up), k = key(i, j);
-      if (d > Math.min(reach, far) || all.has(k)) return;
+      // whatever shows in the first form also gets its coarse one, or it would lose something in the next moment
+      if (d > Math.min(form === "coarse" && !this.early && this.squares.first.has(k) ? RING : reach, far) || all.has(k)) return;
       const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
       all.set(k, q);
-      void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size], first }, () => (q.gone ? Infinity : q.d)).then((got) => {
+      void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size], ...(form === "first" ? { eye: [x - ti * TILE, z - tj * TILE], first } : {}) }, () => (q.gone ? Infinity : q.d)).then((got) => {
         if (q.gone) return;
         q.left = got?.length ?? 0;
         q.state = q.left ? "coming" : "there";
@@ -411,11 +419,12 @@ export class Items {
   private show(x: number, z: number, up: number): void {
     const size = 64, { reach, keep } = FORMS.large, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
     for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) if (!this.cells.has(key(i, j)) && this.away(size, i, j, x, z, up) <= reach) this.cells.set(key(i, j), { d: 0, shows: "large", fine: 0 });
+    for (const [k, q] of this.squares.first) if (this.there("coarse", q.i, q.j)) { this.drop(q); this.squares.first.delete(k); }
     for (const [k, c] of this.cells) {
       const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
       c.d = this.away(size, i, j, x, z, up);
       if (c.d > keep) { this.cells.delete(k); continue; }
-      c.shows = this.there("coarse", i, j) ? "coarse" : this.there("small", i, j) ? "small" : "large";
+      c.shows = this.there("coarse", i, j) ? "coarse" : this.there("first", i, j) ? "first" : this.there("small", i, j) ? "small" : "large";
       c.fine = 0;
       if (c.shows === "coarse" && c.d <= FORMS.fine.keep) for (let b = 0; b < 16; b++) if (this.there("fine", i * 4 + (b & 3), j * 4 + (b >> 2))) c.fine |= 1 << b;
     }
@@ -457,7 +466,7 @@ export class Items {
     m.freezeWorldMatrix();
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
-    const near = q.form === "fine" || q.form === "coarse";
+    const near = q.form === "fine" || q.form === "coarse" || q.form === "first";
     if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
@@ -466,6 +475,7 @@ export class Items {
       tall: () => true,
       fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
       coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
+      first: () => cells.get(own)?.shows === "first" && (view.pass !== "shadow" || view.map === 0),
       small: () => cells.get(own)?.shows === "small",
       // beyond the reach of small things there is nothing that casts a shadow either
       large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
