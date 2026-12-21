@@ -1,5 +1,6 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import type { Scene } from "@babylonjs/core/scene";
+import { lags } from "./lag";
 import { troubles } from "./progress";
 import { sent } from "./turns";
 import { view } from "./view";
@@ -129,26 +130,6 @@ function time(gl: WebGL2RenderingContext): void {
   }
 }
 
-/**
- * Not every browser tells what a frame costs the card. But all of them tell when it has finished one: every 50th frame, how long after our own work that is, in milliseconds.
- * More than the time between two frames means that the card is behind, and that part of "our own" time is waiting for room in its line.
- */
-const lags: number[] = [];
-let ended = 0;
-export function frameEnd(gl: WebGL2RenderingContext): void {
-  if (++ended % 50 || document.hidden) return;
-  const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), t = performance.now();
-  if (!s) return;
-  gl.flush();
-  const look = () => {
-    const ms = performance.now() - t;
-    if (ms < 400 && gl.getSyncParameter(s, gl.SYNC_STATUS) !== gl.SIGNALED) { setTimeout(look, 1); return; }
-    gl.deleteSync(s);
-    lags.push(ms);
-  };
-  setTimeout(look, 1);
-}
-
 /** milliseconds spent since the last report in each part of a frame, and since when the part that runs now does */
 let laps: Record<string, number> = {}, since0 = 0;
 /** A frame begins. */
@@ -182,7 +163,7 @@ export function pace(ms: number, work: number, calm: boolean, speed: number, eng
   fast = Math.max(fast, speed);
   since += ms;
   if (since < 20000) return;
-  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), c = cards.splice(0).sort((a, b) => a - b), l = lags.splice(0).sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
+  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), c = cards.splice(0).sort((a, b) => a - b), l = lags().sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
   send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), ...(c.length ? { gpu: +c[c.length >> 1].toFixed(1), gpu95: +c[Math.floor(c.length * 0.95)].toFixed(1) } : {}), ...(l.length ? { lag: +l[l.length >> 1].toFixed(1), lag95: +l[Math.floor(l.length * 0.95)].toFixed(1) } : {}), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, parts: Object.fromEntries(Object.entries(laps).map(([k, v]) => [k, +(v / s.length).toFixed(2)])), ...more() });
   const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
   const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
