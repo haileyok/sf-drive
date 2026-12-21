@@ -398,6 +398,7 @@ async function start() {
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
+    if (!sun.specular.r) sun.specular.r = 1e-9;                            // the engine makes other programs for a light without any, at sunset, in the middle of a drive
     world.update(camera.position.x, camera.position.y, camera.position.z);
     houses.update(camera.position.x, camera.position.y, camera.position.z);
     signals.update(dt);
