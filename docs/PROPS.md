@@ -172,6 +172,8 @@ the last number is 3 and the game's bed lies there. Afterwards `walks.py`, `tool
 | `lamp_acorn` | Pedestrian-scale acorn or teardrop light, 4.0 m, fluted dark green pole, frosted globe with a cap: Hayes Valley, Valencia, Octavia, Castro, Civic Center, parks. `v0` acorn, `v1` plain sphere, `v2` modern flat disc on a slim grey pole. | 0, 3.8, 0 |
 | `lamp_wall` | Wall lantern, *mounted*. Rare. | 0, 0, 0.3 |
 
+Peace Plaza in Japantown has six `lamp_acorn` `v1` (warm globes, 4 m) along its edges, typed in `streets_hand.py`: at least 1.85 m from walls and other things, none in the middle or before the pagoda's steps.
+
 `utility_pole`: PG&E wooden pole, 0.30 m at the ground to 0.20, 12 m tall, dark brown weathered fir with a 2.4 m crossarm along
 local x at 11.2 m with four insulators, a steel ID tag, telecom cables at 6.5 m. `v0` plain, `v1` with a grey transformer can at 9 m.
 `muni_pole`: trolley-wire pole without a lamp, 0.27 m steel, 8.2 m, ball cap, brown or grey, clamp at 6.6 m. Front = the street.
@@ -546,6 +548,20 @@ new ones are only made when a kind outgrows its own.
 
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
 rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
+
+## Against the houses
+
+The houses are drawn from their own data, the props from theirs, and the two don't always agree. `pipeline/feet/houses.py <data> [--write]` holds every row of `data/props` against the walls as drawn
+(`data/buildings`: the parts of a house between knee and head height, not the outline of its plot and not a bay window above). A tree whose trunk comes within 0.28 m of a wall, or anything else inside one:
+- steps aside up to 3 m (a street lamp up to 10 m), onto ground of its own sort (trees on sidewalk, lot, grass or soil; posts also on paths; never road, water or a house), clear of the kerb, of walls,
+  of other things and of small items, and no more than 0.8 m higher or lower;
+- or goes, with its sign or blade, its bed and its row in `woods.bin`. Parked cars in a wall go.
+- If the wall itself stands where the pavement should be (less than 1.3 m of it within 4 m), the thing stays and the house is listed in `houses_out.json`: the house stands wrong, not the lamp.
+  Signals, subway entrances, flagpoles, toilets and stadium things are only named, never moved.
+
+It prints the gaps that lamps that go would leave (no more than 45 m) and the streets that would lose more than three trees in a row. `pipeline/feet/heights.py <cells.csv> [--write]` puts the things
+that stand in cells whose ground changed onto the new height. Order: ground tiles, then `heights.py`, `houses.py`, `streets_hand.py`, `feet/lay.py` (beds), `feet/road.py`, `wires.py`, `tools/woods.mjs`;
+after them the stairs and hedges, the lamp map at night and the player's walk.
 
 ## Wires
 

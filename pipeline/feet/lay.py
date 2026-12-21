@@ -71,8 +71,9 @@ for n in range(7):
         if n and half[k] > least[k] + .01 and tuple(b[:3]) not in firm: room = round(float(max(least[k], half[k] * .87)) + .1, 2); small += 1
         t[1] = round(b[4], 2); del t[6:]
         t += [round(float(S[k, 0]), 3), round(float(S[k, 1]), 3), free, round(float(S[k, 2] + up[k] - t[1]), 3), *([kerb, room] if room < 9 else [kerb] if kerb else [])]
+        if use[k].sum() < 6 or abs(t[9]) > .5 or max(abs(t[6]), abs(t[7])) > 1.5: t[6:] = [0, 0, 0]          # no ground drawn round it (a hole, a deck's edge): no bed, or it would lie somewhere below
     was = B; B, P, Y, M, half = lay(); have = {tuple(b[:3]) for b in B}
-    lost = [b for b in was if tuple(b[:3]) not in have]                 # smaller than its tree may have it: as before, then
+    lost = [b for b in was if tuple(b[:3]) not in have and row(b)[8]]                 # smaller than its tree may have it: as before, then
     for b in lost: row(b)[11:] = old[tuple(b[:3])]; firm.add(tuple(b[:3]))
     if lost: B, P, Y, M, half = lay()
     say(f"laid anew, {small} of them smaller, {len(lost)} not", Y - P[..., 1])
