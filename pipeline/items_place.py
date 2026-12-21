@@ -23,6 +23,7 @@ import items_over
 import items_sites
 import items_solid
 import items_stalls
+import items_stories
 import items_walls
 import items_wild
 import items_windows
@@ -682,7 +683,7 @@ def run(near=None, to=None):
     tiles = [(i, j) for i in range(int(CORE[0] // 256), int(CORE[2] // 256)) for j in range(int(CORE[1] // 256), int(CORE[3] // 256))]
     if near:
         tiles = [(i, j) for i, j in tiles if np.hypot((i + .5) * 256 - near[0], (j + .5) * 256 - near[1]) < near[2] + 190]
-    trees, lamps, crowns = [], [], {}
+    trees, lamps, crowns, posts = [], [], {}, []
     for i, j in tiles:
         f = OUT / f"props/{i}_{j}.json"
         for k, rows in (json.loads(f.read_text()) if f.exists() else {}).items():
@@ -702,6 +703,8 @@ def run(near=None, to=None):
                     trees.append((p, r[1], k))
                     P.trunks.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append(p)
                     crowns.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append((p, k))
+                elif k in ("sign_post", "meter"):
+                    posts.append((p, r[1], r[3], k))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
                     lamps.append((p, r[1], r[3]))
     garage = {}
@@ -741,6 +744,7 @@ def run(near=None, to=None):
     P.lots = items_lots.Lots(own) if own else None
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     items_banks.tubs(P, CAT, near)
+    items_stories.run(P, near, front, trees, [q for q in posts if q[3] == "sign_post"], HOMES, items_sites.Scene, log)
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
             continue

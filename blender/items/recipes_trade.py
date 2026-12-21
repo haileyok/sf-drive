@@ -598,26 +598,87 @@ def ice_freezer(k):
     k.touch((0, -D / 2, 0), .7, 1, dirt=True), k.touch((0, -D / 2, .9), .25, .6)
 
 
-@kind("vending_machine", 2, {"grocery": 2, "parking_lot": 2, "alley": 1, "sidewalk_shop": 1, "office_lobby": 3}, "shop front", back=True, scale=(1, 1), lit=True)
+@kind("vending_machine", 5, {"grocery": 2, "parking_lot": 2, "alley": 1, "sidewalk_shop": 1, "office_lobby": 3}, "shop front", back=True, scale=(1, 1), lit=True, budget=7000, coarse=520)
 def vending_machine(k):
-    W, D, H = .94, .8, 1.83
-    m = Mat("paint", k.each(["#a31b15", "#1f2a3a"]), .4, wear=.7, dirt=.5)
-    k.box((0, .03, .06 + (H - .06) / 2), (W, D - .06, H - .06), m, .01, (3, 3, 6))
+    """0 cans behind the glass, 1 an old one with big buttons, 2 crisps and sweets, 3 bottles, 4 a blue one for water; the light inside stays on at night"""
+    from recipes_goods import words
+    n = k.n
+    W, D, H = .94, .80, 1.83
+    m = Mat("paint", k.each(["#a31b15", "#1f2a3a", "#26282b", "#1f5a3c", "#2a6aa8"]), .35, wear=.5, dirt=.45)
+    G = lambda c, r=.4: Mat("plastic", c, r, wear=0, dirt=0, dust=0, glow=True)  # noqa: E731
+    y, zb = -D / 2, .08
     for x in (-1, 1):
-        for y in (-1, 1):
-            k.box((x * (W / 2 - .08), y * (D / 2 - .1), .03), (.06, .06, .06), IRON, .003)
-    k.box((0, -D / 2 + .025, .08 + (H - .1) / 2), (W - .01, .06, H - .11), IRON, .012, (3, 1, 5))
-    y = -D / 2 - .006
-    if k.n == 0:
-        k.grid(lambda u, v: ((u - .5) * (W - .08), 0 * u + y, .15 + v * (H - .24)), 5, 8, Mat(label="vend", rough=.12, wear=.15, dirt=.25, glow=True))
-    else:  # old one with a plain printed front
-        k.grid(lambda u, v: ((u - .5) * (W - .08), 0 * u + y, .15 + v * (H - .24)), 5, 8, Mat(label="vend", tint="#9aa6b8", rough=.3, wear=.7, dirt=.6))
-        k.decal("spray_1", (-.1, y - .002, .8), (0, -1, 0), w=.7, flat=True), [k.decal(f"stick_{i * 2}", (k.u(-.35, .35), y - .003, k.u(.3, 1.5)), (0, -1, 0), w=.075, flat=True, rot=k.u(-30, 30)) for i in range(4)]
-    k.box((-.055, y - .008, .235), (.50, .02, .12), BLACK, .006), k.box((.29, y - .008, .78), (.02, .012, .05), STEEL, .002), k.box((.29, y - .008, .90), (.09, .016, .03), BLACK, .003)
-    fr = Mat("steel", "#8f9294", .35, wear=.3)
-    for s in (-1, 1):
-        k.box((s * (W / 2 - .02), y - .004, .12 + (H - .2) / 2), (.03, .024, H - .18), fr, .004), k.box((0, y - .004, .12 + (H - .2) * (s > 0) + .008), (W - .02, .024, .03), fr, .004)
-    k.box((W / 2 - .02, y - .02, .95), (.028, .016, .05), STEEL, .003, detail=True)
+        for q in (-1, 1):
+            k.box((x * (W / 2 - .08), q * (D / 2 - .1), .03), (.06, .06, .06), IRON, .003)
+    if n == 1:                                                                             # the front is one lit picture with a row of buttons beside it
+        k.box((0, 0, (H + zb) / 2), (W, D, H - zb), m, .012, (3, 3, 6)), k.box((-.075, y - .004, 1.08), (.68, .014, 1.24), IRON, .006)
+        k.box((-.075, y - .012, 1.08), (.64, .006, 1.20), G("#c9d8e0"), 0)
+        for i in range(5):                                                                 # bands like water, a big glass with ice
+            k.grid(lambda u, v, i=i: np.column_stack([-.075 + (u - .5) * .636, 0 * u + y - .0155 - i * .0004, .49 + v * (.46 - .07 * i) + .025 * np.sin(u * 7 + i * 1.3) * v]), 12 if not k.lod else 4, 1, G(["#7ab4d0", "#4f94bc", "#2f74a4", "#1f5688", "#153a66"][i]))
+        words(k, "COLD", "Chango", .20, "#b8241c", -.075, y - .018, 1.52, .56, glow=True), words(k, "DRINKS", "Chango", .12, "#1f3a66", -.075, y - .018, 1.32, .56, glow=True)
+        for i in range(7):
+            z = 1.60 - i * .115
+            k.box((.355, y - .010, z), (.150, .026, .092), Mat("plastic", "#d8dcd8", .3, wear=.3), .004), k.box((.355, y - .0238, z), (.134, .002, .076), G(["#c4342a", "#e8a02a", "#3f8a4a", "#2f6fae", "#8a4a9a", "#e8e2d4", "#d86a2a"][i]), 0)
+            words(k, ["COLA", "ORANGE", "LIME", "SODA", "GRAPE", "WATER", "TEA"][i], "Oswald", .034, "#f4efe2" if i != 5 else "#26282b", .355, y - .0256, z, .10, glow=True)
+        words(k, "MURK", "PermanentMarker", .30, "#15171a", -.10, y - .0195, .80, .52), [k.decal(f"stick_{i * 2}", (k.u(-.33, .15), y - .0165, k.u(.55, 1.2)), (0, -1, 0), w=.085, flat=True, rot=k.u(-30, 30)) for i in range(4)]
+        side = .355
+    else:                                                                                  # a room behind the front, open towards us
+        x0, x1, z0, z1, deep = -.42, .20, .42, 1.62, .34
+        k.box((0, (D - .10 + deep) / 2 - D / 2 + .05, (H + zb) / 2), (W, D - deep - .02, H - zb), m, .010, (3, 3, 6))
+        yy = y + (deep + .02) / 2
+        for c, s_ in ((((x0 - W / 2) / 2, yy, (H + zb) / 2), (x0 + W / 2, deep + .04, H - zb)), (((x1 + W / 2) / 2, yy, (H + zb) / 2), (W / 2 - x1, deep + .04, H - zb)),
+                      (((x0 + x1) / 2, yy, (z1 + H) / 2), (x1 - x0, deep + .04, H - z1)), (((x0 + x1) / 2, yy, (z0 + zb) / 2), (x1 - x0, deep + .04, z0 - zb))):
+            k.box(c, s_, m, .008, (2, 2, 4))
+        k.box(((x0 + x1) / 2, y + deep - .005, (z0 + z1) / 2), (x1 - x0, .006, z1 - z0), G("#a9b4b8", .8), 0)
+        for x in (x0 + .012, x1 - .012):                                                   # tubes of light in the corners
+            k.box((x, y + .06, (z0 + z1) / 2), (.018, .03, z1 - z0 - .02), G("#f4f8fa"), 0)
+        rows = {0: 5, 2: 5, 3: 4, 4: 4}[n]
+        g = np.random.default_rng((k.seed, 3))
+        for r in range(rows):
+            z = z0 + .012 + r * (z1 - z0 - .02) / rows
+            k.box(((x0 + x1) / 2, y + .19, z), (x1 - x0 - .01, .27, .010), G("#8f9698", .5), 0), k.box(((x0 + x1) / 2, y + .052, z - .004), (x1 - x0 - .01, .006, .030), G("#c9cdcd"), 0)
+            cols = {0: 7, 2: 5, 3: 6, 4: 6}[n]
+            for c in range(cols):
+                x, h = x0 + .045 + (c + .5) * (x1 - x0 - .09) / cols, (z1 - z0) / rows
+                k.box((x, y + .0485, z - .004), (.030, .002, .018), G("#f0c83a"), 0, detail=True)
+                if g.random() < .07:                                                       # sold out
+                    continue
+                if n == 0:
+                    t = ["#d8a21c", "#2f6fae", "#3f8a4a", "#c4302a", "#8a4a9a", "#d8d4c8", "#e8702a"][(c // 2 + r * 3) % 7]
+                    for e in (0, 1) if not k.lod else (0,):
+                        k.lathe(fillet([(0, 0), (.024, 0), (.030, .010), (.030, .100), (.024, .112), (0, .112)], .003), G(t, .25), 12, least=5, c=(x, y + .10 + e * .075, z + .006)), k.lathe([(.0302, .035), (.0302, .075)], G("#f0ebdc", .3), 12, least=5, c=(x, y + .10 + e * .075, z + .006), detail=True)
+                elif n == 2:
+                    t = ["#d8a21c", "#c4302a", "#2f6fae", "#3f8a4a", "#e8702a", "#8a4a9a", "#e8d8b0"][(c * 2 + r * 3) % 7]
+                    if r > 2 or r == 0:                                                    # bags
+                        k.pillow((x, y + .10, z + h * .42), (.092, .055, h * .72), G(t, .35), .016, (4, 2, 4), puff=.012), k.box((x, y + .067, z + h * .46), (.056, .004, .050), G("#f4efe2"), 0, detail=True)
+                    else:
+                        k.box((x, y + .11, z + .075), (.040 if c % 2 else .075, .10, .13), G(t, .35), .004), k.box((x, y + .0585, z + .085), (.030, .002, .055), G("#f4efe2"), 0, detail=True)
+                    for q in range(3 if not k.lod else 0):                                 # the wire that pushes them out
+                        k.lathe([(.040, -.0014), (.0428, 0), (.040, .0014)], G("#c9cdcd"), 10, c=(x, y + .075 + q * .045, z + .045), detail=True) if False else None
+                else:
+                    t = (["#6a3a1a", "#c4302a", "#e8a02a", "#3f8a4a", "#d8d4c8", "#8a2a5a"] if n == 3 else ["#a8d0e4", "#c4e0ec", "#8fc0dc"])[(c // 2 + r * (2 if n == 3 else 1)) % (6 if n == 3 else 3)]
+                    k.lathe(fillet([(0, 0), (.028, 0), (.031, .015), (.031, .120), (.012, .175), (.012, .200), (0, .200)], .006), G(t, .15), 12, least=5, c=(x, y + .10, z + .006))
+                    k.lathe([(.0125, .185), (.0145, .186), (.0145, .206), (0, .207)], G(["#c4302a", "#e8e2d4", "#2f6fae"][(c + r) % 3], .4), 9, least=4, c=(x, y + .10, z + .006)), k.lathe([(.0314, .040), (.0314, .092)], G("#efe9da" if n == 3 else "#2f6fae", .4), 12, least=5, c=(x, y + .10, z + .006), detail=True)
+        T, c = {0: ("THIRSTY?", "#f7e9c8"), 2: ("SNACKS", "#f0c83a"), 3: ("ICE COLD", "#f4efe2"), 4: ("aqua fria", "#f4f8fa")}[n]
+        words(k, T, "Chango" if n != 4 else "CaveatBrush", .10 if n != 4 else .15, c, -.02, y - .0218, 1.725, .74, glow=True)
+        k.box(((x0 + x1) / 2, y - .022, .27), (.50, .016, .17), BLACK, .008), k.box(((x0 + x1) / 2, y - .032, .28), (.44, .008, .11), Mat("plastic", "#2f3336", .3, wear=.5), .003), words(k, "PUSH", "Oswald", .035, "#a9adad", (x0 + x1) / 2, y - .0375, .28)
+        side = .335
+    k.box((side, y - .024 if n != 1 else y - .006, 1.12 if n != 1 else .74), (.20, .020, .52 if n != 1 else .20), Mat("steel", "#5a5e60", .4, wear=.4, dirt=.4), .004)      # where one pays
+    if n != 1:
+        k.box((side, y - .0355, 1.32), (.13, .004, .045), G("#0c2417", .2), 0), words(k, "$2.75", "ShareTechMono", .026, "#58e08a", side, y - .0385, 1.32, glow=True)
+        for r in range(4):
+            for c in range(3):
+                k.box((side + (c - 1) * .038, y - .036, 1.262 - r * .036), (.030, .006, .028), Mat("plastic", "#cfd1cf", .4, wear=.3), .002, detail=True)
+        k.box((side, y - .036, 1.065), (.10, .008, .040), BLACK, .003), k.box((side, y - .0405, 1.065), (.075, .002, .004), G("#58e08a"), 0), k.box((side, y - .036, .965), (.012, .008, .040), BLACK, .002)
+        if n in (0, 3):
+            k.box((side + .005, y - .0215, .70), (.15, .001, .17), Mat("paper", "#f3f0e6", .8), 0)
+            for i, t in enumerate(("out of", "the good", "one") if n == 0 else ("no $1", "bills", ":(")):
+                words(k, t, "GochiHand", .030, "#1c2f8a", side + .005, y - .0225, .750 - i * .048, .12)
+        if n in (2, 3):
+            [k.decal(f"stick_{i * 2 + n}", (k.u(-.40, .10), y - .0215, k.u(.10, .16)), (0, -1, 0), w=.06, flat=True, rot=k.u(-30, 30)) for i in range(2)]
+    else:
+        k.box((side, y - .0175, .79), (.012, .006, .040), BLACK, .001), k.box((side, y - .0175, .72), (.10, .006, .022), BLACK, .002), k.box((-.075, y - .012, .27), (.42, .024, .17), BLACK, .010)
+    k.box((W / 2 - .02, y - .034, .56), (.028, .016, .05), STEEL, .003, detail=True)
     k.touch((.2, y, .85), .25, .6), k.touch((0, y, .05), .6, 1, dirt=True)
 
 

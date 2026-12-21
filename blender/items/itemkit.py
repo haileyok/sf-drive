@@ -55,7 +55,8 @@ AGAIN = {"leaf_litter": 8, "succulent_bed": 8, "gazania_patch": 6, "periwinkle_p
          "hydrangea_pot": -3, "succulent_bowl": -4, "cypress_pot": -3, "tomato_pot": -3, "wood_trough": -4, "half_barrel": -3, "herb_crate": -3, "bottles": -4, "soda_cans": -4, "flyers": -4,
          "horsetail": 5, "euphorbia": 5, "aeonium": 5, "blue_fescue": 5, "artichoke": 4, "ice_plant": 5, "poppies": 4, "dahlias": 4, "nasturtium": 4, "protea": 4, "yucca": 4, "sunflowers": 4, "column_cactus": 4,
          "mexican_sage": 4,
-         "coyote_low": 7, "coyote_brush": 6, "coyote_tall": 5, "sagebrush": 5, "toyon": 5, "coffeeberry": 5, "french_broom": 4, "bush_lupine": 5, "poison_oak": 6, "blackberry": 5, "bunch_grass": 7, "dead_brush": 3}
+         "coyote_low": 7, "coyote_brush": 6, "coyote_tall": 5, "sagebrush": 5, "toyon": 5, "coffeeberry": 5, "french_broom": 4, "bush_lupine": 5, "poison_oak": 6, "blackberry": 5, "bunch_grass": 7, "dead_brush": 3,
+         "cranesbill": 6, "cosmos": 6, "sea_thrift": 6, "wall_fern": 6, "ground_mat": 6, "foxglove": 5, "kangaroo_paw": 5, "douglas_iris": 5, "nandina": 5, "hanging_ivy": 4}
 # Hard things: on top of that they are painted anew (`_repaint`). FREE ones come in any colour, the others only lighter, darker, more or less worn.
 FREE = {"crawl_vent": -7, "chimney_stucco": 6, "downspout": -5, "alarm_box": 5, "barn_lamp": 5, "letter_box": 6, "pendant_lamps": 7, "cafe_chair": 8, "cafe_table": 6, "bar_stool": 5, "barber_chair": 5,
         "barber_station": -4, "window_plinth": -6, "hammock": 4, "bistro_set": 5, "adirondack": 7, "doormat": 4, "bicycle": 8, "motorbike": 4, "kids_bike": 5, "kids_scooter": 4, "play_ball": 4, "playhouse": 3, "stroller": 4,
