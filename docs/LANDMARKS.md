@@ -54,6 +54,13 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   the shadows of the near one. Nothing is asked per frame while no such edge can have been reached. `B.fine = False` in a script is the middle form: leave out
   what nobody sees from 80 m on.
   Every change of form counts up `news`, so the hulls and near pieces keep their choice while the view stays in its room (docs/WORKING.md, "Room").
+- **The hulls' own sheets.** `bake_far` (`lkit.py`) photographs the near form onto the hull: colour, normal, roughness and night. Three things went wrong here and are checked now:
+  a hull face without an area in the sheet shows its corner texel (`flat_uv` gives every face one); a slot of one colour (red letters, plain glass) has to be marked as used, or
+  the smaller sheets smear their neighbours over it (`atlas.py`); a night sheet at half size turns rows of windows into a smear and saves nothing, since the game loads only the
+  sheets of all hulls together. `hulls_g` and the `_far_e` of a tower are therefore as large as the colour sheet.
+- A picture (`hud=0` in the address) never has a street on the screen; `landmarks.ts` takes it as a finished visit (`PICTURE`) and swaps the first sheets for the good ones.
+  Before that change every picture of the skyline at night showed the quarter-size sheets, a visit did not.
+- `to` of the near form: 350 m for a tower is too near, its windows are told apart much further. The six towers have 800 m.
 - The GLBs do not contain textures. They refer to `tex/*.webp` next to them, so load them by URL (not from a blob) and keep the folder together.
   Materials called `lm_*` have the same maps in every building (`sheets` in the manifest names them), but each building has its own copies because of its
   dirt sheet. All of them run on **one** shader program.
@@ -62,7 +69,11 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
 - `*_rooms_windows`: glass at eye height with a room behind it that has depth. The pictures are those of the houses (`facades/rooms.bin`, the scene's texture "facade
   rooms"), so they cost nothing more; `rooms` in the manifest's `sheets` gives size, four pictures and strength, and `landmarkWear.ts` draws them in the program all
   landmarks share. The whole part of u says which picture, lit or not, turned or not, and the colour of the light. In a script: `Hall` (offices, foyers) and
-  `Store` (shops) in `classic.py`. The hull gets the mean colour. Windows higher up keep their painted rooms.
+  `Store` (shops) in `classic.py`. The hull gets the mean colour of the picture times the colour of the lamp, room by room (`ROOM_MEAN`, `HALL_MEAN` in `lkit.py`), so a
+  front keeps its look when the form changes. Windows higher up keep their painted rooms. `Lobby` in `classic.py` is a hall with pictures of its own (`halls.py`).
+- Sheets of single buildings, all in the one program: `mission` (cast ornament of Mission Dolores, `churri.py` through `reliefs.py --mission`), `clay` (barrel tiles in the left
+  half, weathered boards in the right one, `mission_sheets.py`), `copper`, `museum`, `lady_*`, `coit_*`, `grace_*`. `lm_precast` and `lm_engraved` take no dirt sheet: walls of
+  towers and lettering cut in stone.
 - `clock` in the manifest: centres and directions of the dials and the measures of the hands; the page makes the hands from them, by the hour of the game.
 - Cloth (`double=True`) has a back of its own in the file. A material lit from both sides, or one with other maps, would need a second program, made while somebody walks up.
   `late.mjs` of the lead lists such programs.
@@ -80,6 +91,8 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   the undersides. The log lists the mean lux by side and height. City Hall 20-30 at the foot, 50 on the dome; Ferry tower 25; Grace 20.
 
 `src/world/landmarkWear.ts` is the material plugin that reads both. A building without `wear` runs on the same program with two white pixels.
+
+At night, look at every landmark from just outside its `to` next to the near form from the same spot: rows of windows, colour of the light and lettering have to stay.
 
 ## Open points for the map data
 
@@ -99,6 +112,11 @@ For the next common build of buildings, ground and lamp map (heights in the city
    fills it with higher roofs, and its part of 55.47 m is the dome itself as a box: leave that part out and cut the well out of the others.
 
 5. **Ferry Building.** Building ow1189071405 (387 m2, 11.2 to 12.0 m) stands inside the model: into `replaces` with it.
+6. **Mission Dolores.** The ground has two terraces with walls (tops 1.1 and 1.9 m above 23.5) where the twelve steps of the basilica are: leave ground and walls out inside
+   the model's outline, it brings its own floor.
+7. **Embarcadero Center.** Building 734 stands inside number four, 477 is the Hyatt Regency.
+
+The ground under a replaced house is open. A model brings a floor that has the height of the street at its edge: `open_ground` in `classic.py`.
 
 ## Putting things near a landmark: `pipeline/landmark_mask.py`
 
