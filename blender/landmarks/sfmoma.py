@@ -86,11 +86,12 @@ def stripes(B, w, u0, u1, z0, z1, h=.32, d=0.0, first=0, m=None):
             w.rect(u0, u1, z0 + (z1 - z0) * i / n, z0 + (z1 - z0) * (i + 1) / n, M.granite if k else A(), d)
 
 
-def striped_round(B, x, y, r, z0, z1, h=.32, seg=20):
-    n = round((z1 - z0) / h)
+def striped_round(B, x, y, r, z0, z1, h=.32, seg=None):
+    """each course has its own shade, not each side of it, or the shaft looks like a prism"""
+    n, seg, shade = round((z1 - z0) / h), seg or (40 if B.fine else 16), random.Random(int(x * 10) + 7)
     for i in range(n):
         k = i % 2
-        with B.paint(BLACK if k else WHITE, .05):
+        with B.paint(tuple(c * shade.uniform(.93, 1.07) for c in (BLACK if k else WHITE)[:3]), 0):
             B.lathe([(r, z0 + (z1 - z0) * i / n), (r, z0 + (z1 - z0) * (i + 1) / n)], M.granite if k else A(), seg, (x, y, 0))
 
 
@@ -176,7 +177,7 @@ def low(B):
         w.slab(0, HW, ZS - .07, ZS + .02, -.05, .05, TIN(), "FTB")
     # round columns
     for x in (4.6, 13.8):
-        striped_round(B, x, -41.25, .53, ZG - .3, ZS, seg=20 if B.fine else 10)
+        striped_round(B, x, -41.25, .53, ZG - .3, ZS)
     # striped wall at the end of the house
     v = Wall(B, (21.9, y), (HW, y))
     stripes(B, v, 0, v.L, ZG - 1.5 + .13, ZS)

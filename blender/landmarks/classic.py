@@ -92,10 +92,11 @@ class Store:
     OF = {"OPTICIAN": 4, "WATCHES": 4, "CAMERAS": 4, "FLORIST": 1, "COURT FLORIST": 1, "TEA ROOM": 6, "THE SMALL TEA ROOM": 6, "STATIONERS": 0, "UNION PENS": 0, "RECORDS": 0, "TOY TRAINS": 0, "LUGGAGE": 3, "SHOEMAKER": 3,
           "LEATHER GOODS": 3, "HATTER": 2, "UMBRELLAS": 2, "PERFUMES": 5, "CABLE CAR CANDIES": 5}
 
-    def __init__(self, key, u, z, name=None, lit=None):
+    def __init__(self, key, u, z, name=None, lit=None, hall=None):
+        """`hall`: another set of rooms than the shops, its first picture"""
         k = self.OF.get(name)
         k = random.Random(repr(key)).randrange(8) if k is None else k
-        self.hall, self.look, self.key, self.u, self.z, self.lit = self.HALLS[k // 4], k % 4, key, u, z, lit
+        self.hall, self.look, self.key, self.u, self.z, self.lit = hall or self.HALLS[k // 4], 0 if hall else k % 4, key, u, z, lit
 
     def mat(self):
         return self.hall.mat()

@@ -345,6 +345,9 @@ def lantern(B, w, u, z):
         B.lathe([(.14, .01), (.205, .52)], LAMP(), 6, (x, y, z))
 
 
+LOBBY = Hall("palace_lobby_rooms_windows", (9.4, 4.0, 9.0), (74, 86), 1.7, 1.0, 43, (0,))   # one behind the left and the middle arch, one behind the right
+
+
 def marquee(B, w, c, z0):
     """the entrance in New Montgomery Street: three arches, doors, a canopy of iron and glass, flags"""
     a = A()
@@ -355,7 +358,7 @@ def marquee(B, w, c, z0):
             w.arch(m - h, m + h, z0, zs, a, 1.2, None, m - 2.35, m + 2.35, 11.2, n=12 if B.fine else 6, sill=False)
         r = Rooms(40 + i, 1.0, -1)
         for s in (-1, 1):
-            shop(B, w, m + s * h / 2, h / 2 - .03, z0 + .05, 7.6, -1.16, Store((w.L, m), m, z0), 1)
+            shop(B, w, m + s * h / 2, h / 2 - .03, z0 + .05, 7.6, -1.16, Store("lobby", c - 2.35, z0, hall=LOBBY), 1)
         with B.paint(raw("#6d5a34"), 0):
             t = arc(m, zs, h - .04, 0, 180, 12 if B.fine else 6)
             ring = [(m - h + .04, 7.75), (m + h - .04, 7.75)] + t

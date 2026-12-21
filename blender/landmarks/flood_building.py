@@ -516,7 +516,7 @@ def tower(B):
         o.slab(0, L, 3.7, 4.35, -.34, -.10, t, "FTB")
         for z in (6.14, 6.86):
             o.slab(0, L, z, z + .08, .02, .08, t, "FTB")
-    r = Rooms(9, .95, -1)
+    r = [Store((L, k), L / 2, z, "LUGGAGE", q) for k, z, q in ((0, z0, 1), (1, 4.3, .8), (2, 6.95, .8))]   # one shop on three floors
     e = [0] + [U(MID + k) for k in (-61, -36, -13.5, 13.5, 36, 61)] + [L]
     for i, (a, b) in enumerate(zip(e, e[1:])):
         k = i in (1, 5)
@@ -528,9 +528,9 @@ def tower(B):
         for j in range(n):
             u, v = p + (q - p) * j / n, p + (q - p) * (j + 1) / n
             dr = i == 3 and 0 < j < n - 1
-            B.window(o, u, v, z0 + (.03 if dr else .42), 3.7, -.30, r(.95, w=.6, top=.03, bottom=.98), t, BRONZE, (.5,) if dr else (), (.72, .30) if dr else (.80,), .06, .07, None, .045)
-            B.window(o, u, v, 4.35, 6.1, -.30, r(.9, w=.6, top=.02, bottom=.6), t, BRONZE, (.5,), (), .05, .07, None, .04)
-            B.window(o, u, v, 7.0, 10.72, -.30, r(.9, w=.55, top=.02, bottom=.9), t, BRONZE, (), (.30,), .06, .07, None, .045)
+            B.window(o, u, v, z0 + (.03 if dr else .42), 3.7, -.30, r[0], t, BRONZE, (.5,) if dr else (), (.72, .30) if dr else (.80,), .06, .07, None, .045)
+            B.window(o, u, v, 4.35, 6.1, -.30, r[1], t, BRONZE, (.5,), (), .05, .07, None, .04)
+            B.window(o, u, v, 7.0, 10.72, -.30, r[2], t, BRONZE, (), (.30,), .06, .07, None, .045)
     with B.paint(raw("#c9c7bf"), 0):  # the light canopy over the sidewalk
         g = Round(B, *C, R, MID - 66, MID + 66, 1.1)
         g.slab(0, g.L, 3.86, 4.16, 0, 1.45, ALU(), "FTBLR")
