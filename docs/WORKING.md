@@ -65,6 +65,21 @@ Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify 
     node tools/under.mjs <out_moving.cpuprofile> <function>     what runs below one function, ms per frame
     node tools/loadprof.mjs <worktree> <out> <url>     what the page's own thread does until the city is there
 
+## What is dear on a Mac
+
+A browser on a Mac draws through ANGLE on Metal (its source: `src/libANGLE/renderer/metal/`, BufferMtl, VertexArrayMtl). Three things that cost nothing here cost whole frames there:
+
+- **Never write a part of a buffer that has been drawn from** (`bufferSubData`, `updateDirectly`). While the card still uses it, each such write makes a new buffer of the whole size
+  and has the card copy all the rest. 59 MB written in 1308 pieces into a page of 48 MB were 62 GB of copies. Small buffers (under a megabyte) may, large ones are written whole
+  (`bufferData`) or before their first draw.
+- **Never write into an index buffer at all.** The next draw waits until the card has finished everything that lies in line (a tenth of a second), and then goes through the whole list,
+  looking for the number that begins a strip anew. An index buffer is written once with `bufferData`, and stays under half a million numbers.
+- **`flat varying`** makes it turn the corners of every run of triangles round before each draw, unless the first corner counts. That is set in `flatFromFirst` (uploads.ts), so a flat
+  value has to be the same at all three corners.
+
+`tools/metal.mjs` flies a kilometre at 25 m/s and counts what a Mac would have to copy and how often it would wait. A Mac also takes four or five frames ahead of its card:
+`room()` in lag.ts begins a frame only when the card will be ready for it. `&bench` in the address measures on the player's own computer what each part of the picture costs.
+
 ## Light at night
 
 - `src/core/accents.ts` holds how bright everything that shines is, on one scale: 1 lux on the ground = 0.0031, 1 cd/m2 = 0.01. New lamps, signs and windows take their value from there; don't tune one by eye.
