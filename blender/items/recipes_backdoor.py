@@ -6,7 +6,7 @@ import numpy as np
 from itemkit import TAU, BVHTree, Mat, Vector, circle, fillet, kind, lin, rrect, spline, vnoise
 from itemparts import crumple
 from recipes_corner import ALU, BLACK, KRAFT, PINE, RUB, STEEL
-from recipes_fauna import EYE, FUR, NOSE, P3, ball, flesh
+from recipes_fauna import EYE, FUR, HAIR, NOSE, P3, ball, flesh
 from recipes_goods import words
 from recipes_works import GALV
 
@@ -640,22 +640,18 @@ def raccoon(k):
         q = q * (1 - paw) + dark * 1.6 * paw
         return q * (.82 + .36 * vnoise(V * [1, 1, .5], .012, 3, 2))[:, None]
     z = H / .3
-    skin, strands = flesh(k, J, FUR.but(scale=.4), coat, cell=.0190 * z, melt=.028 * z, rough=.012 * z, grain=.03, floor=0, seed=n, under=lambda P: np.full(len(P), .65))
+    skin = flesh(k, J, HAIR.but(scale=.7), coat, cell=.0190 * z, melt=.028 * z, rough=.010 * z, grain=.03, floor=0, seed=n, many=4600, fine=(P3(*look(.04, 0, 0)) * H, .30 * H, 1.6))
     at = lambda f, u, s: P3(*look(f, u, s)) * H  # noqa: E731
     fr, side = at(1, 0, 0) - at(0, 0, 0), at(0, 0, 1) - at(0, 0, 0)
     fr, side = fr / np.linalg.norm(fr), side / np.linalg.norm(side)
-    eyes = []
     for s in (-1, 1):
         o, t = at(-.02, .12, s * .105), at(-.03, .235, s * .150)      # round ears with a pale rim
         ear = lambda u, v, o=o, t=t: o + np.outer(v, t - o) + np.outer((u - .5) * 2 * .072 * H * np.sqrt(np.clip(1.02 - v ** 2.6, 0, 1)), side) + np.outer((1 - (2 * u - 1) ** 2) * -.028 * H * (1 - .6 * v), fr)  # noqa: E731
         k.grid(ear, 6, 5, FUR, thick=.006 * z, tint=lambda u, v: np.where(((v > .72) | (np.abs(u - .5) > .38))[:, None], lin("#cfc8ba"), base * .5))
         q = skin(at(.10, .005, s * .062), fr + side * s * .5 + [0, 0, .12], .0066 * z)
-        ball(k, q, .0066 * z, EYE, 9), eyes.append((q, .009 * z))
+        ball(k, q, .0066 * z, EYE, 9)
     q = skin(at(.18, -.062, 0), fr + [0, 0, .1], .0065 * z)
-    ball(k, q, .0072 * z, NOSE, 9, sz=.8), eyes.append((q, .010 * z))
-    fc = at(.14, -.02, 0)
-    brief = lambda P: (np.linalg.norm(P - fc, axis=1) < .15 * H) | (P[:, 2] < .16 * H)  # noqa: E731
-    strands(1000, lambda P: np.where(brief(P), .013, .036) * z, eyes, 0, brief, lambda P: np.full(len(P), 2.0))
+    ball(k, q, .0072 * z, NOSE, 9, sz=.8)
     if sit:      # a crust in its hands
         k.pillow(P3(.38, .80) * H, (.050, .030, .034), Mat("foam", "#c8954a", .9, wear=0, dirt=.2), .010, (3, 2, 2), puff=.004, noise=.01)
 
@@ -687,14 +683,11 @@ def skunk(k):
         t = np.clip((-f - .95) * 4, 0, 1) * np.clip((g - .42) * 6, 0, 1)
         w = np.clip(stripe + crown + nose + t, 0, 1)[:, None]
         return (blk * (1 - w) + wh * w) * (.82 + .36 * vnoise(V * [1, 1, .5], .010, 3, 2))[:, None]
-    skin, strands = flesh(k, J, FUR.but(scale=.35), coat, cell=.0150, melt=.022, rough=.010, grain=.02, floor=0, seed=n, under=lambda P: np.full(len(P), .7))
+    skin = flesh(k, J, HAIR.but(scale=.7), coat, cell=.0150, melt=.022, rough=.010, grain=.02, floor=0, seed=n, many=4600, fine=(P3(head[0] + .08, head[1] - .03) * H, .26 * H, 1.6))
     fr = P3(1, -.3) / np.linalg.norm(P3(1, -.3))
-    eyes = []
     for s in (-1, 1):
         q = skin(P3(head[0] + .06, head[1] + .01, s * .05) * H, fr + np.array([s * .8, 0, .3]), .0036)
-        ball(k, q, .0036, EYE, 8), eyes.append((q, .006))
+        ball(k, q, .0036, EYE, 8)
         k.lathe([(0, -.004), (.009, -.002), (.008, .004), (0, .005)], FUR.but(tint=blk), 8, c=tuple(P3(head[0] - .05, head[1] + .07, s * .115) * H), sy=.5)
     q = skin(P3(head[0] + .20, head[1] - .08) * H, fr, .0042)
-    ball(k, q, .0042, NOSE, 8), eyes.append((q, .006))
-    brief = lambda P: (-P[:, 1] / H > .72) | (P[:, 2] < .16 * H)  # noqa: E731
-    strands(1000, lambda P: np.where(brief(P), .0095, .024 + .030 * np.clip(P[:, 1] / H - .8, 0, 1)), eyes, 0, brief, lambda P: np.full(len(P), 2.0))
+    ball(k, q, .0042, NOSE, 8)

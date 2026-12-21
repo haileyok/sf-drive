@@ -233,7 +233,7 @@ def vendor_blanket(k):
 def sleeping_cat(k):
     """a cat curled up in the sun: 0 grey tabby, 1 black, 2 ginger, 3 white with patches, 4 tortoiseshell, 5 cream, 6 grey"""
     base, dark, pale = [lin(c) for c in k.each([("#8a7f70", "#3a332c", "#c9c0b0"), ("#1c1b1c", "#141314", "#2a282a"), ("#c4803e", "#8f5222", "#ecd8bc"), ("#e4dfd4", "#3a3836", "#f2eee6"), ("#3a2c24", "#b0682c", "#d8c8b0"), ("#d9c09a", "#b8946a", "#f0e4cf"), ("#6f7276", "#54575c", "#a9acaf")])]
-    fur = Mat("fleece", "#ffffff", .95, wear=0, dirt=.05, scale=.35)
+    fur = Mat("straw", "#ffffff", .8, wear=0, dirt=.05, var=.02, scale=.5, dust=0)      # short hair
 
     def coat(P, along):
         """colour of the fur: stripes across the body, patches, a pale belly"""
@@ -266,7 +266,9 @@ def sleeping_cat(k):
     V, along = np.array(V), np.array(along)
     V += (vnoise(V, .03, 5)[:, None] - .5) * .005 * [1, 1, 0]
     F = [[i * m + q, i * m + (q + 1) % m, (i + 1) * m + (q + 1) % m, (i + 1) * m + q] for i in range(len(t) - 1) for q in range(m)] + [list(range(m))[::-1], [(len(t) - 1) * m + q for q in range(m)]]
-    k.add(V, F, fur, sharp=180, tint=lambda P: coat(P, along))
+    uv = [((q + e) / m * .40, t[i + d] * .46) for i in range(len(t) - 1) for q in range(m) for e, d in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    uv += [(.05 * math.cos(q / m * TAU), .05 * math.sin(q / m * TAU)) for _ in (0, 1) for q in range(m)]
+    k.add(V, F, fur, uv=uv, sharp=180, tint=lambda P: coat(P, along))      # the hair runs along the back
     # belly in the middle, so that no hole is left
     ball = lambda c, r, mt=None, n=12, flat=1.0, al=None: k.lathe([(r * math.cos(u), r * math.sin(u) * flat) for u in np.linspace(-math.pi / 2, math.pi / 2, 9)], fur, n, c=c, sharp=180, tint=mt or (lambda P: coat(P + np.array(c), P[:, 0] * 3 + .3)))  # noqa: E731
     ball((.02, .0, .045), .075, flat=.62)

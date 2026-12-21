@@ -155,6 +155,11 @@ def street_works(P, runs):
         put("barricade", L - .1, 0, np.pi / 2, look=look)
         S2 = Scene(P, r["c"] - r["out"] * (r["kerb"] + .55), r["out"], (*key, "s"), "street_work")
         S2.put("temp_sign", -k * (L / 2 + 1.2), 0, -k * np.pi / 2)                   # on the sidewalk, for those who walk
+        for i, a in enumerate((9.5, 7.5, 12, 14.5)):                                 # the big one of cloth for those who drive, some way before
+            if P.on("sidewalk", S2.at(-k * (L / 2 + a), -.35), .3) and S2.put("work_sign", -k * (L / 2 + a), -.35, -k * np.pi / 2, look=rnd("ws", *key)):
+                break
+        if rnd("sst", *key) < .4:                                                    # signs of yesterday's job wait against each other at the end
+            put("sign_stack", L - 1.3, -.5, look=rnd("ssl", *key))
         n += 1
     return n
 
@@ -203,6 +208,7 @@ def renovations(P, runs, fronts):
         for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
             cone = rnd("tc", *k) < .6
             T.put("traffic_cone" if cone else "traffic_drum", x, .78 if i % 2 == 0 else .95, look=cone_look(k, i) if cone else rnd("tl", *k))
+        S.put("crowd_barrier", -end - 1.3, .75, np.pi / 2 if rnd("cb", *k) < .4 else 0, look=(3.5 if rnd("cl", *k) < .6 else .5) / 5)      # "please keep off": beside the covered walk, on the other side from the board
         done += 1
     return done
 
@@ -263,7 +269,7 @@ def sites(P, near, houses, walk):
             items_over.frames(P, room, key)
         want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "hand_wash", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
                 "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
-                "scissor_lift", "boom_lift", "forklift", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
+                "scissor_lift", "boom_lift", "forklift", "sign_stack", "crowd_barrier", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
         want = want * (1 if A < 2500 else 2 if A < 9000 else 4)
