@@ -1844,6 +1844,16 @@ def _coarser(parts, want, s, form):
     return res
 
 
+def _plain(p):
+    """letters far away: only their faces, two thirds of the triangles are the edges round them (unless they are as thick as a hand is long)"""
+    a = np.linalg.eigh(np.cov(p["V"].T))[1][:, 0]
+    n = face_normals(p["V"], p["T"])
+    face = np.abs(n @ a) > .9 * np.linalg.norm(n, axis=1).clip(1e-12)
+    if np.ptp(p["V"] @ a) > .12 or face.sum() < .2 * len(face):
+        return p
+    return dict(p, T=p["T"][face], uv=p["uv"][face])
+
+
 def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
     """the coarse and the far form, about `want` triangles for the whole thing. Leaves: `_leaves`. Of what is solid, faces that nobody can see go first;
     then every piece is made simpler by itself, the more the smaller it is; pieces that come in rows (louvres, slats) become fewer and thicker; what is
@@ -1855,7 +1865,7 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
     cards, solid, whole = [p for p in parts if _leafy(p)], [], want
     # a line of letters stays whole or goes: nobody reads CAB E CAR. The larger ones first
     said, room = [], max((1000, 90)[form - 1], .5 * want) if form == 2 or want < 2200 else 3400
-    for p in sorted((p for p in parts if p.get("text")), key=lambda p: -p["text"]):
+    for p in sorted((_plain(p) if form == 2 else p for p in parts if p.get("text")), key=lambda p: -p["text"]):
         if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= (room if p["text"] < .2 else max(room, (3000, 700)[form - 1])):      # letters as high as a hand is long are the sign itself
             said.append(p)
             room -= len(p["T"])

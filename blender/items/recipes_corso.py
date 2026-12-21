@@ -336,7 +336,7 @@ def seedling_table(k):
                 if k.lod == 2 and (i + j) % 2:
                     continue
                 if n == 1 or what == 5:
-                    k.lathe([(0, 0), (.028, 0), (.038, .062), (.034, .062), (.032, .054)], Mat("terracotta", "#a8623e", .9, wear=.2, dirt=.3), 12, c=p), k.lathe([(0, .056), (.033, .054)][::-1], earth, 9, c=p)
+                    k.lathe([(0, 0), (.028, 0), (.038, .062), (.034, .062), (.032, .054)] if not k.lod else [(.028, 0), (.038, .060)], Mat("terracotta", "#a8623e", .9, wear=.2, dirt=.3), 12, c=p), k.lathe([(0, .056), (.033, .054)][::-1] if not k.lod else [(.038, .058), (0, .058)], earth, 9, c=p)
                     rosette(k, (x, y, p[2] + .056), .036 * g.uniform(.8, 1.15), ["#8aa088", "#9a8a90", "#a8b48a", "#6f8a7a"][(i + j + t) % 4], (9, 4, 2)[k.lod], .5, "#b86a6a" if (i + t) % 3 == 0 else None, 60, 2)
                     continue
                 if not k.lod:
@@ -352,7 +352,7 @@ def seedling_table(k):
                         leaf(k, q, (math.cos(a * 1.05 + i), math.sin(a * 1.05 + i), .8), .062 * g.uniform(.8, 1.2), .05, lf(["#8fae4a", "#7a3a3a"][what == 3]), curl=.35, nv=3, fold=.2)
                 else:
                     h = (.0, .10, .17, 0, .08)[what] * g.uniform(.8, 1.2)
-                    k.tube([q, (q[0] + g.normal(0, .008), q[1] + g.normal(0, .008), q[2] + h)], .0022, lf("#6a8a3a"), 4)
+                    k.tube([q, (q[0] + g.normal(0, .008), q[1] + g.normal(0, .008), q[2] + h)], .0022, lf("#6a8a3a"), 4 if k.lod < 2 else 3)
                     for a in range((m + 3, 3, 2)[k.lod]):
                         z = q[2] + h * (.35 + .65 * a / (m + 2))
                         leaf(k, (q[0], q[1], z), (math.cos(a * 2.4), math.sin(a * 2.4), .35), (.036, .040, .055, 0, .045)[what] * (1.25 - .5 * a / 8) * (1.6 if k.lod else 1), (.022, .026, .03, 0, .012)[what] * (1.6 if k.lod else 1), lf(["#5a8a3a", "#4f7a34", "#5a7f3a", "#5a8a3a", "#8a9a8a"][what]), curl=.25, nv=2, fold=.2)

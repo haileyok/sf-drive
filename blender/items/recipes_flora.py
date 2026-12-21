@@ -218,7 +218,7 @@ def double(k, c, n, r, tints, rings=((1, 11, 82), (.72, 9, 58), (.45, 6, 32)), w
         s = (6 if not leaves else 16) if k.lod == 1 else 4
         a, g = np.arange(s) / s * TAU, np.random.default_rng((k.seed, seed))
         q = (r * .88 if not leaves or k.lod > 1 else r * np.where(np.arange(s) % 2, .60, 1.08))
-        V = np.concatenate([[np.asarray(c, float) + n * r * (.5 if not leaves else .16)], np.asarray(c, float) + (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2) * np.broadcast_to(q, s)[:, None] + n * (r * .1 if not leaves or k.lod > 1 else r * np.where(np.arange(s) % 2, .02, .30))[..., None]])
+        V = np.concatenate([[np.asarray(c, float) + n * r * (.5 if not leaves else .16)], np.asarray(c, float) + (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2) * np.broadcast_to(q, s)[:, None] + n * np.broadcast_to(r * .1 if not leaves or k.lod > 1 else r * np.where(np.arange(s) % 2, .02, .30), s)[:, None]])
         F = np.array([[0, 1 + i, 1 + (i + 1) % s] for i in range(s)])
         uv = np.concatenate([[[.5, .5]], np.column_stack([.5 + .4 * np.cos(a), .5 + .4 * np.sin(a)])])
         t = lin(tints[int(g.integers(0, len(tints)))])
