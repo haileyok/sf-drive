@@ -308,6 +308,17 @@ def wall(y):
     return o
 
 
+def terrace(h):
+    """a retaining wall h high with its garden behind it, for what hangs over the edge"""
+    me = bpy.data.meshes.new("wall")
+    x = 30
+    me.from_pydata([(-x, 0, 0), (x, 0, 0), (x, 0, h), (-x, 0, h), (x, .26, h), (-x, .26, h), (x, .26, h - .09), (-x, .26, h - .09), (x, 30, h - .09), (-x, 30, h - .09)], [], [(0, 1, 2, 3), (3, 2, 4, 5), (5, 4, 6, 7), (7, 6, 8, 9)])
+    me.materials.append(flat_mat("granular_concrete", 2.2, (.9, .88, .84)))
+    o = bpy.data.objects.new("wall", me)
+    bpy.context.scene.collection.objects.link(o)
+    return o
+
+
 def camera(pos, target, fov):
     s = bpy.context.scene
     c = bpy.data.objects.get("cam") or bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
@@ -484,15 +495,18 @@ def main():
             sz = Vector(o.dimensions) if o.dimensions.length else Vector((1, 1, 1))
             bpy.context.view_layer.update()
             sz = Vector(o.dimensions)
-            hung = "mount" in CAT[k]
-            if hung:
+            hung, over = "mount" in CAT[k], k.startswith("hanging_") and "mount" in CAT[k]
+            if over:
+                o.location.z = .25 - bounds(o)[0][2]
+                bpy.context.view_layer.update()
+            elif hung:
                 o.location.z = sum(CAT[k]["mount"]) / 2
                 bpy.context.view_layer.update()
             elif bounds(o)[1][2] < .1 and bounds(o)[0][2] < -.2:      # it hangs, its origin is what it hangs from
                 hung = True
                 o.location.z = 4.0
                 bpy.context.view_layer.update()
-            w = wall(.0 if hung else CAT[k]["size"][2] / 2 + .005) if WALL or CAT[k]["back"] else None
+            w = terrace(o.location.z) if over else wall(.0 if hung else CAT[k]["size"][2] / 2 + .005) if WALL or CAT[k]["back"] else None
             r = sz.length / 2
             fov = float(OPT.get("fov", 42))
             dist = max(1.0 if mode == "close" else .5, r / math.sin(math.radians(fov / 2)) * .92)
@@ -502,7 +516,7 @@ def main():
             t = Vector((0, 0, sz.z * .48))
             if hung:
                 lo, hi = bounds(o)
-                t, e = Vector((lo + hi) / 2), math.radians(4 if CAT[k].get("mount", [3])[0] < 2.5 else -16)
+                t, e = Vector((lo + hi) / 2), math.radians(14 if over else 4 if CAT[k].get("mount", [3])[0] < 2.5 else -16)
             camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)

@@ -19,12 +19,69 @@ export interface Path {
   speed: number;
   junction: number;                                // lanes: the one they run into; turns: the one they cross
   lane: Lane | null; turn: Turn | null;
+  /** lanes: places that are taken more slowly than the rest, each with metres from the start and m/s; none in most */
+  bends: Float32Array | null;
 }
 export interface Lane { edge: GraphEdge; dir: number; /** edge:dir:number among its drive lanes */ name: string; turns: Path[]; ctl: "none" | "stop" | "signal"; group: string | null; left: string | null; stop: number; busy: number; /** metres to the left that a car can use (sim.ts) */ room?: number }
-export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number> }
+export interface Turn { from: Path; to: Path; way: Way; conflicts: Path[] | null; /** how far along this turn it meets another one */ meets?: Map<Path, number>;
+  /** The lanes on both sides of a junction are seldom in line. A car moves over before, on and after it: metres to the right of the lane's line, one number for each metre before the end
+   *  of `from` and after the start of `to`. */
+  lead: Float32Array | null; trail: Float32Array | null;
+  /** `to` begins that much before the end of `from`: a car skips it */
+  skip: number }
 
 const MPH = 0.447, OFF_ROAD = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
 const BUSY: Record<string, number> = { trunk: 3, primary: 2.6, secondary: 2, tertiary: 1.3, residential: 0.55, living_street: 0.15 };
+
+/** How hard a car goes round a bend and over to another lane, m/s2. */
+const BEND = 3, OVER = 2.2;
+/** So far from a junction a car begins to move over for it. */
+export const EASE = 16;
+
+/** The highest speed for the sharpest place of a line, m/s: bends count over two metres, as a car's two axles take them. */
+function pace(pts: ArrayLike<number>, side: number): number {
+  let most = 0, j = 0, run = 0, hx = 0, hz = 0;
+  const n = pts.length / 2;
+  for (let i = 1; i < n; i++) {
+    run += Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
+    if (run < 2 && i < n - 1) continue;
+    const x = pts[i * 2] - pts[j * 2], z = pts[i * 2 + 1] - pts[j * 2 + 1], l = Math.hypot(x, z);
+    if (l < 0.5) continue;
+    if (j) most = Math.max(most, Math.abs(Math.atan2(hx * z - hz * x, hx * x + hz * z)) / run);
+    hx = x; hz = z; j = i; run = 0;
+  }
+  return Math.sqrt(side / Math.max(1e-4, most));
+}
+
+/** Without the corners that come of moving a line sideways where it has very short pieces: hooks and folds. */
+function smooth(flat: number[]): number[] {
+  for (let i = 1; i < flat.length / 2 - 1; i++) {
+    const x = flat[i * 2], z = flat[i * 2 + 1], ax = x - flat[i * 2 - 2], az = z - flat[i * 2 - 1], bx = flat[i * 2 + 2] - x, bz = flat[i * 2 + 3] - z;
+    const turn = Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+    if (turn > 2 || (turn > 0.12 && Math.min(ax * ax + az * az, bx * bx + bz * bz) < 9)) { flat.splice(i * 2, 2); i = Math.max(0, i - 2); }
+  }
+  return flat;
+}
+
+/** Rounds the corners of a line (4 numbers and more) so that a car at `speed` goes round them, as far as its pieces are long enough; what is still sharp comes back as places and speeds. */
+function round(flat: number[], speed: number): [number[], number[]] {
+  const n = flat.length / 2, out = [flat[0], flat[1]], slow: number[] = [];
+  let run = 0;
+  const to = (x: number, z: number) => { const k = out.length; run += Math.hypot(x - out[k - 2], z - out[k - 1]); out.push(x, z); };
+  for (let i = 1; i < n - 1; i++) {
+    const x = flat[i * 2], z = flat[i * 2 + 1], ax = x - flat[i * 2 - 2], az = z - flat[i * 2 - 1], bx = flat[i * 2 + 2] - x, bz = flat[i * 2 + 3] - z, a = Math.hypot(ax, az), b = Math.hypot(bx, bz);
+    const half = Math.tan(Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz)) / 2);
+    if (half < 0.012 || a < 1e-3 || b < 1e-3) { to(x, z); continue; }                        // less than 1.4 degrees
+    const cut = Math.min(a * 0.48, b * 0.48, (half * speed * speed) / BEND, 1.2 / half, 14);  // no more than 60 cm off the corner
+    const m = Math.min(6, Math.ceil(half * 14) + 1), v = Math.sqrt((BEND * cut) / half);
+    if (v < speed * 0.97) slow.push(run, 0, v);
+    const k = slow.length;
+    for (let q = 0; q <= m; q++) { const t = q / m, u = 1 - t, e = -cut / a * u * u, f = cut / b * t * t; to(x + ax * e + bx * f, z + az * e + bz * f); }
+    if (v < speed * 0.97) slow[k - 2] = run;                                                   // where it ends
+  }
+  to(flat[n * 2 - 2], flat[n * 2 - 1]);
+  return [out, slow];
+}
 
 /** Name of the way from one lane to another, the same after every load. */
 export const turnKey = (from: Path, to: Path): string => `${from.lane!.name}>${to.lane!.name}`;
@@ -35,8 +92,18 @@ function measure(pts: Float64Array): Float64Array {
   return cum;
 }
 
+/** A place on a path and the direction there. */
+export interface Spot { x: number; z: number; dx: number; dz: number }
+
+/** Metres to the right that a car keeps from its lane `k` metres before (`lead`) or behind (`trail`) a junction. */
+export function beside(o: Float32Array | null, k: number): number {
+  if (!o || k >= o.length - 1) return 0;
+  const i = Math.max(0, Math.floor(k)), t = Math.max(0, k - i);
+  return o[i] * (1 - t) + o[i + 1] * t;
+}
+
 /** Point and direction at distance s; before the start and past the end the line goes straight on. */
-export function at(p: Path, s: number, out: { x: number; z: number; dx: number; dz: number }): void {
+export function at(p: Path, s: number, out: Spot): void {
   const c = p.cum, n = c.length;
   let lo = 0, hi = n - 2;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (c[m] <= s) lo = m; else hi = m - 1; }
@@ -113,10 +180,12 @@ export class Network {
         const flat = strip(e, t0, whole - t1, l.offset);
         if (l.dir < 0) { const r: number[] = []; for (let i = flat.length - 2; i >= 0; i -= 2) r.push(flat[i], flat[i + 1]); flat.splice(0, flat.length, ...r); }
         if (flat.length < 4) continue;
-        const end = l.dir > 0 ? 1 : 0, c = e.ctl[end], ap = stops.get(`${e.id}:${end}`), pts = Float64Array.from(flat), cum = measure(pts), len = cum[cum.length - 1];
+        const [bent, slow] = round(smooth(flat), e.speed * MPH);
+        const end = l.dir > 0 ? 1 : 0, c = e.ctl[end], ap = stops.get(`${e.id}:${end}`), pts = Float64Array.from(bent), cum = measure(pts), len = cum[cum.length - 1];
         // the stop line: known for signals, a crosswalk's width before the corner for stop signs
         const line = ap ? (end ? ap.stop - t0 : whole - t1 - ap.stop) : len - 1.2;
         const p = this.path(pts, e.speed * MPH, end ? jb : ja);
+        if (slow.length) p.bends = Float32Array.from(slow);
         p.lane = { edge: e, dir: l.dir, name, turns: [], ctl: c?.type ?? "none", group: c?.group ?? ap?.group ?? null, left: ap?.left ?? null, stop: Math.min(len, Math.max(1, line)), busy: BUSY[e.cls] ?? 0.4 };
         if (p.lane.ctl === "signal" && !p.lane.group) p.lane.ctl = "none";
         this.lanes.push(p);
@@ -128,7 +197,7 @@ export class Network {
   }
 
   private path(pts: Float64Array, speed: number, junction: number): Path {
-    const cum = measure(pts), p: Path = { id: this.paths.length, pts, cum, len: cum[cum.length - 1], speed, junction, lane: null, turn: null };
+    const cum = measure(pts), p: Path = { id: this.paths.length, pts, cum, len: cum[cum.length - 1], speed, junction, lane: null, turn: null, bends: null };
     this.paths.push(p);
     return p;
   }
@@ -144,30 +213,32 @@ export class Network {
       return [...m.values()];
     };
     const u = { x: 0, z: 0, dx: 0, dz: 0 }, v = { ...u };
+    const ways: [Path, Path, Way][] = [], into = new Map<Path, number>(), turn = (from: Path, to: Path, way: Way) => { ways.push([from, to, way]); into.set(to, (into.get(to) ?? 0) + 1); };
     for (const from of group(ins)) {
       const made: [Way, Path[]][] = [];
       for (const to of group(outs)) {
         at(from[0], from[0].len, u); at(to[0], 0, v);
-        const turn = Math.atan2(u.dz * v.dx - u.dx * v.dz, u.dx * v.dx + u.dz * v.dz), deg = (turn * 180) / Math.PI;   // clockwise = to the right
+        const by = Math.atan2(u.dz * v.dx - u.dx * v.dz, u.dx * v.dx + u.dz * v.dz), deg = (by * 180) / Math.PI;   // clockwise = to the right
         const way: Way = Math.abs(deg) < 38 ? "straight" : Math.abs(deg) > 152 ? "back" : deg > 0 ? "right" : "left";
         if (way === "back") continue;
         made.push([way, to]);
       }
       if (!made.length) {                                                     // the end of a street: turn round if there is a way back
         const e = from[0].lane!.edge, back = outs.filter((p) => p.lane!.edge === e && p.lane!.dir !== from[0].lane!.dir);
-        if (back.length) this.turn(j, from[0], back[0], "back");
+        if (back.length) turn(from[0], back[0], "back");
         continue;
       }
       const straight = made.some(([w]) => w === "straight");
       for (const [way, to] of made) {
         const n = from.length, m = to.length;
-        if (way === "right") this.turn(j, from[n - 1], to[m - 1], way);
-        else if (way === "left") this.turn(j, from[0], to[0], way);
-        else for (let i = 0; i < n; i++) this.turn(j, from[i], to[n === 1 ? Math.min(m - 1, 0) : Math.min(m - 1, Math.round((i * (m - 1)) / (n - 1)))], way);
-        if (!straight && n > 1 && way === "right" && !made.some(([w]) => w === "left")) this.turn(j, from[0], to[0], way);
-        if (!straight && n > 1 && way === "left" && !made.some(([w]) => w === "right")) this.turn(j, from[n - 1], to[m - 1], way);
+        if (way === "right") turn(from[n - 1], to[m - 1], way);
+        else if (way === "left") turn(from[0], to[0], way);
+        else for (let i = 0; i < n; i++) turn(from[i], to[n === 1 ? Math.min(m - 1, 0) : Math.min(m - 1, Math.round((i * (m - 1)) / (n - 1)))], way);
+        if (!straight && n > 1 && way === "right" && !made.some(([w]) => w === "left")) turn(from[0], to[0], way);
+        if (!straight && n > 1 && way === "left" && !made.some(([w]) => w === "right")) turn(from[n - 1], to[m - 1], way);
       }
     }
+    for (const [from, to, way] of ways) this.turn(j, from, to, way, into.get(to)! > 1);
   }
 
   private offset(p: Path): number {
@@ -177,27 +248,90 @@ export class Network {
     return ((p.pts[i * 2] - a[0]) * dz - (p.pts[i * 2 + 1] - a[1]) * dx) / l;
   }
 
-  private turn(j: number, from: Path, to: Path, way: Way): void {
-    if (from.lane!.turns.some((t) => t.turn!.to === to)) return;
+  private turn(j: number, from: Path, to: Path, way: Way, shared: boolean): void {
+    if (from === to || from.lane!.turns.some((t) => t.turn!.to === to)) return;
     const laid = this.laid[turnKey(from, to)];
     if (laid === null) return;
     const u = { x: 0, z: 0, dx: 0, dz: 0 }, v = { ...u };
     at(from, from.len, u); at(to, 0, v);
-    const d = Math.hypot(v.x - u.x, v.z - u.z), n = Math.max(2, Math.ceil(d / 1.2) + 2), pts = laid ? Float64Array.from(laid) : new Float64Array(n * 2);
+    const d = Math.hypot(v.x - u.x, v.z - u.z), n = Math.max(2, Math.ceil(d / 1.2) + 2);
+    if (way === "straight" && (v.x - u.x) * (u.dx + v.dx) + (v.z - u.z) * (u.dz + v.dz) < -30) return;   // back past the lane that it comes from, across junctions that count as one
+    const over = laid || way !== "straight" ? null : this.moveOver(from, to, u, v, d, shared || from.lane!.ctl !== "none");
+    const pts = laid ? Float64Array.from(laid) : over ? over.pts : new Float64Array(n * 2);
     const k = way === "back" ? Math.max(5, d * 1.4) : d * (way === "straight" ? 0.4 : 0.55) * 1.0;
-    if (!laid) for (let i = 0; i < n; i++) {
+    if (!laid && !over) for (let i = 0; i < n; i++) {
       const t = i / (n - 1), s = 1 - t, a = s * s * s, b = 3 * s * s * t, c = 3 * s * t * t, e = t * t * t;
       pts[i * 2] = a * u.x + b * (u.x + u.dx * k) + c * (v.x - v.dx * k) + e * v.x;
       pts[i * 2 + 1] = a * u.z + b * (u.z + u.dz * k) + c * (v.z - v.dz * k) + e * v.z;
     }
-    if (!laid && d < 0.4) { pts.set([u.x, u.z]); for (let i = 1; i < n; i++) { pts[i * 2] = u.x + u.dx * 0.02 * i; pts[i * 2 + 1] = u.z + u.dz * 0.02 * i; } }   // a street that only goes on
+    if (!laid && !over && d < 0.4) { pts.set([u.x, u.z]); for (let i = 1; i < n; i++) { pts[i * 2] = u.x + u.dx * 0.02 * i; pts[i * 2 + 1] = u.z + u.dz * 0.02 * i; } }   // a street that only goes on
     const angle = Math.abs(Math.atan2(u.dx * v.dz - u.dz * v.dx, u.dx * v.dx + u.dz * v.dz)), radius = d / Math.max(0.05, 2 * Math.sin(Math.min(angle, Math.PI) / 2));
-    const speed = way === "straight" ? Math.min(from.speed, to.speed) : Math.min(from.speed, Math.max(3.2, Math.sqrt(2.3 * radius)));
+    let bend = over?.speed ?? 0;
+    if (!over) {                                                                                    // the corner may lie where it meets the lanes
+      const all = pts.length > 40 ? [] : [6, 4, 2].flatMap((k) => { at(from, from.len - k, u); return [u.x, u.z]; });
+      all.push(...pts);
+      if (pts.length <= 40) for (const k of [2, 4, 6]) { at(to, k, v); all.push(v.x, v.z); }
+      bend = pace(all, way === "straight" ? BEND : 5);
+    }
+    const speed = Math.min(from.speed, way === "straight" ? Math.min(to.speed, Math.max(3.2, bend)) : Math.min(Math.max(3.2, Math.sqrt(2.3 * radius)), Math.max(2.4, bend)));
     const p = this.path(pts, speed, j);
-    p.turn = { from, to, way, conflicts: null };
+    p.turn = { from, to, way, conflicts: null, lead: over?.lead ?? null, trail: over?.trail ?? null, skip: over?.skip ?? 0 };
     from.lane!.turns.push(p);
     const all = this.turns.get(j);
     if (all) all.push(p); else this.turns.set(j, [p]);
+  }
+
+  /** One long curve from before the junction to behind it where the short one across it would throw a car to the side. Null: the short one will do. `line`: cars wait before it, and nobody
+   *  should do that half in the next lane: most of it comes after the junction. */
+  private moveOver(from: Path, to: Path, u: Spot, v: Spot, d: number, line: boolean): { pts: Float64Array; lead: Float32Array | null; trail: Float32Array | null; skip: number; speed: number } | null {
+    const speed = Math.min(from.speed, to.speed), l = Math.hypot(u.dx + v.dx, u.dz + v.dz), mx = (u.dx + v.dx) / l, mz = (u.dz + v.dz) / l, ex = v.x - u.x, ez = v.z - u.z;
+    const side = Math.abs(ex * mz - ez * mx), along = ex * v.dx + ez * v.dz, angle = Math.abs(Math.atan2(u.dx * v.dz - u.dz * v.dx, u.dx * v.dx + u.dz * v.dz));
+    if (along < -12 || along < -0.4 * to.len || d > 60) return null;
+    const skip = along < 0.1 ? 0.1 - along : 0;
+    const e = (speed * Math.sqrt((5.8 * side) / OVER) + (1.9 * angle * speed * speed) / OVER - d) / 2;
+    if (e < 1 && !skip) return null;
+    for (const part of [1, 0.6, 0.36, 0.2]) { const way = this.curve(from, to, u, v, e * part, skip, side, mx, mz, line); if (way) return way; }
+    return null;
+  }
+
+  /** The curve that begins `far` metres before the end of `from` and ends as far behind the start of `to`; null if it is of no use. */
+  private curve(from: Path, to: Path, u: Spot, v: Spot, far: number, skip: number, side: number, mx: number, mz: number, line: boolean): ReturnType<Network["moveOver"]> {
+    const b = Math.min(EASE, (to.len - skip) * 0.4, Math.max(2, far)), room = line ? (b + Math.hypot(v.x - u.x, v.z - u.z)) / 3 : EASE;
+    const a = Math.min(room, from.len * 0.4, Math.max(2, far)), A = { ...u }, B = { ...u }, q = { ...u };
+    at(from, from.len - a, A); at(to, skip + b, B);
+    const L = Math.hypot(B.x - A.x, B.z - A.z), n = Math.max(6, Math.ceil(L / 1.2)), C = new Float64Array(n * 2 + 2);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, t3 = t * t * t, h5 = t3 * (10 + t * (6 * t - 15)), h1 = t + t3 * (t * (8 - 3 * t) - 6), h4 = t3 * (t * (7 - 3 * t) - 4);
+      C[i * 2] = A.x + (B.x - A.x) * h5 + L * (A.dx * h1 + B.dx * h4);
+      C[i * 2 + 1] = A.z + (B.z - A.z) * h5 + L * (A.dz * h1 + B.dz * h4);
+    }
+    // where the curve passes beside a point of a lane: how far to its right, and where on the curve; `i0`: the piece to begin with
+    let piece = 0, x = 0, z = 0;
+    const beside = (o: Spot, i0: number): number => {
+      let f = 0, g = 0;
+      for (piece = i0; piece < n; piece++) { f = (C[piece * 2] - o.x) * o.dx + (C[piece * 2 + 1] - o.z) * o.dz; g = (C[piece * 2 + 2] - o.x) * o.dx + (C[piece * 2 + 3] - o.z) * o.dz; if (g >= 0) break; }
+      piece = Math.min(piece, n - 1);
+      const t = Math.min(1, Math.max(0, f / (f - g || 1e-6)));
+      x = C[piece * 2] + (C[piece * 2 + 2] - C[piece * 2]) * t; z = C[piece * 2 + 1] + (C[piece * 2 + 3] - C[piece * 2 + 1]) * t;
+      return (x - o.x) * o.dz - (z - o.z) * o.dx;
+    };
+    const lead = new Float32Array(Math.ceil(a) + 1), trail = new Float32Array(Math.ceil(skip + b) + 1);
+    for (let k = Math.ceil(a) - 1, i = 0; k >= 0; k--) { at(from, from.len - k, q); lead[k] = beside(q, i); i = piece; }
+    const from0 = piece, pts = [x, z];
+    at(to, skip, q); beside(q, from0);
+    const to0 = piece, x1 = x, z1 = z;
+    for (let i = from0 + 1; i <= to0; i++) pts.push(C[i * 2], C[i * 2 + 1]);
+    if (Math.hypot(x1 - pts[pts.length - 2], z1 - pts[pts.length - 1]) > 0.04 || pts.length < 4) pts.push(x1, z1);
+    if (pts.length === 4 && Math.hypot(pts[2] - pts[0], pts[3] - pts[1]) < 0.04) { pts[2] = pts[0] + u.dx * 0.04; pts[3] = pts[1] + u.dz * 0.04; }
+    for (let k = Math.floor(skip), i = to0; k < trail.length - 1; k++) { if (k < skip) { at(to, skip, q); } else at(to, k, q); trail[k] = beside(q, i); i = piece; }
+    // Where the lanes bend themselves a long curve cuts the corner, or runs backwards beside it: then a shorter one
+    const ok = Math.abs(lead[0]) < 0.75 * side + 0.7 && Math.abs(trail[Math.floor(skip)]) < 0.75 * side + 0.7 && (pts[pts.length - 2] - pts[0]) * mx + (pts[pts.length - 1] - pts[1]) * mz > 0;
+    if (!ok) return null;
+    const all: number[] = [];
+    for (let k = Math.ceil(a); k > 0; k--) { at(from, from.len - k, q); all.push(q.x + q.dz * lead[k], q.z - q.dx * lead[k]); }
+    all.push(...pts);
+    for (let k = Math.floor(skip) + 1; k < trail.length; k++) { at(to, k, q); all.push(q.x + q.dz * trail[k], q.z - q.dx * trail[k]); }
+    return { pts: Float64Array.from(pts), lead, trail, skip, speed: pace(all, BEND) };
   }
 
   /** Turns of the same junction whose cars would touch those of t. */

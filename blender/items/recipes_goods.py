@@ -282,21 +282,37 @@ def drink_fridge(k):
     name = k.each(["COLD ONES", "FOG CITY SODA", "ICE COLD", "SPRING & CO"])
     k.box((0, -D / 2 - .004, H - .145), (W - .07, .012, .20), Mat("plastic", lin(k.each(["#e9f2f6", "#f2d9a0", "#f6e4dc", "#dcecf2"])) * .55, .3, wear=0, dirt=0, glow=True), .003), words(k, name, "ArchivoBlack", .062, k.each(["#1f5f8a", "#8a2a1c", "#c8322c", "#1f4f5a"]), 0, -D / 2 - .0102, H - .145, W - .16)
     k.box((-W / 2 + .035, -D / 2 - .016, 1.02), (.022, .03, .50), CHROME, .006)
-    cs = [["#c8322c", "#3a1a10", "#d9d4c6"], ["#d8a53a", "#3f8a4c", "#c8652c"], ["#2f6fb0", "#dfe8ec", "#6aa0c0"], ["#7a3a8a", "#d95a7a", "#3f7a8a"], ["#e6dfc8", "#a8c04a", "#d9862c"]]
+    # what one sees through the wall of a bottle, its cap, its label: two of a sort next to each other, the same sort behind
+    DRINKS = [("#1a0b06", "#c8322c", 0), ("#c9d6d8", "#2f6fb0", 1), ("#c8641c", "#e9e6de", 3), ("#6a3410", "#d8a53a", 5), ("#b8b46a", "#3f8a4c", 2), ("#b9c4c4", "#1d1f22", 7), ("#8a1c2c", "#e9e6de", 6), ("#2a4a26", "#d8a53a", 4)]
+    sorts = k.r.permutation(8)
     for lv in range(5):
         z = .285 + lv * .282
         k.box((0, 0, z - .005), (W - .10, D - .10, .008), CHROME, .001)
+        cans = (lv + k.n) % 5 in (1, 3)
         n = 8 if not k.lod else 4
         for i in range(n):
-            col = cs[(lv + i // 2 + k.n) % 5][i % 3 if lv % 2 else 0]
-            x, r, h = (i - (n - 1) / 2) * (.575 / n), .029 if not k.lod else .06, k.pick([.21, .225, .19])
-            for j in range(2 if not k.lod else 1):
-                if j == 0 and k.r.random() < .12:
+            col, cap, lab = DRINKS[sorts[(lv * 3 + (i // 2 if not k.lod else i)) % 8]]
+            x, r, h = (i - (n - 1) / 2) * (.592 / n), (.031 if not k.lod else .062) if not cans else (.0325 if not k.lod else .062), (.205, .225, .19)[(lv + i // 2) % 3]
+            gap = k.r.random() < .14
+            for j in range((3 if cans else 2) if not k.lod else 1):
+                if j == 0 and gap:                                                          # the front one is sold
                     continue
-                P = [(0, 0), (r, 0), (r, h * .60), (r * .42, h * .86), (r * .42, h), (0, h)]
-                k.lathe(fillet(P, [0, .004, .02, .012, .002, 0]) if j == 0 and not k.lod else P, Mat("ceramic", col, .08, wear=0, dirt=.02), 10 if j == 0 else 7, c=(x, -.19 + j * .075, z), sharp=60)
-                if j == 0:
-                    k.wrap(f"jar_{(lv * 2 + i // 2) % 8}", r + .0004, h * .2, h * .52, 8, 200, 340, c=(x, -.19), wear=0, dirt=0), k.lathe([(r * .47, h - .022), (r * .47, h + .002), (0, h + .002)], Mat("plastic", ["#e9e6de", "#c8322c", "#1d1f22"][(i // 2) % 3], .4), 8, c=(x, -.19, z), detail=True)
+                y = -.215 + j * .070
+                if cans:
+                    for s in range(2 if j < 2 else 1):
+                        if j == 0 and s and k.r.random() < .3:
+                            continue
+                        with k.at(x + k.u(-.001, .001), y, z + s * .1225):
+                            k.lathe([(0, 0), (r * .85, 0), (r, .012), (r, .106), (r * .82, .121), (0, .118)], CHROME, 9 if j == 0 else 6)
+                            if j < 2:
+                                k.wrap(f"can_{lab}", r, .012, .105, 8 if j == 0 else 5, 180, 360, metal=.3, rough=.3, wear=0, dirt=0)
+                    continue
+                with k.at(x + k.u(-.001, .001), y, z):
+                    q = Mat("ceramic", col, .06, wear=0, dirt=.02)
+                    P = [(0, 0), (r, 0), (r, h * .60), (r * .42, h * .86), (r * .42, h), (0, h)]
+                    k.lathe(fillet(P, [0, .004, .02, .012, .002, 0]) if j == 0 and not k.lod else P, q, 10 if j == 0 else 6, sharp=60)
+                    k.wrap(f"can_{lab}", r + .0004, h * .22, h * .56, 8 if j == 0 else 4, 180, 360, wear=0, dirt=0)
+                    k.lathe([(r * .47, h - .022), (r * .47, h + .002), (0, h + .002)], Mat("plastic", cap, .4, wear=0, dirt=0), 8 if j == 0 else 5, detail=True)
 
 
 @kind("soda_stack", 4, WIN | {"grocery": 1}, "store", scale=(1, 1), budget=3600, coarse=260)

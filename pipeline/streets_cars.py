@@ -245,7 +245,9 @@ def lots(others=(), crowd=()) -> Props:
     if not f.exists():
         log("no lots.json, no cars in the lots")
         return P
-    walls = shapely.STRtree([shapely.LineString(w["p"]) for w in pickle.loads((WORK / "ground_walls.pkl").read_bytes()) if len(w["p"]) > 1])
+    high = WORK / "ground_drops.pkl"                                                    # the walls between levels, those of the yards are in the other file
+    walls = list(pickle.loads((WORK / "ground_walls.pkl").read_bytes())) + (pickle.loads(high.read_bytes())["runs"] if high.exists() else [])
+    walls = shapely.STRtree([shapely.LineString(w["p"]) for w in walls if len(w["p"]) > 1])
     street = shapely.STRtree([outline(r[0], r[2], r[3], r[5]) for r in others] or [shapely.Point(1e9, 1e9)])
     posts = shapely.STRtree(shapely.points(np.array(crowd if len(crowd) else [[1e9, 1e9]], float)))
     ok = [items_ground.NAMES.index(n) for n in ("asphalt", "paved", "path")]

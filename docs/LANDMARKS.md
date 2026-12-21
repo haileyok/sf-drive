@@ -8,6 +8,9 @@ Build all: `blender/landmarks/build_all.sh [--sheet]`; one: `blender -b -P blend
 Use `x`, `z`, `heading` (radians) and `base_y` of the **landmark manifest**, not the centre in `public/data/landmarks.json`: that one is the
 centre of the outline, these are the origins of the models. The names are the same, so join the two by name to get `replaces`
 (the footprints whose generated building must be left out).
+A new model shows without a data run: `"replaces": {"105612": "painted_ladies", ...}` at the top of the manifest (id of the house in `public/data/buildings`:
+name of the model) leaves these houses out, walls, steps, rooms and signs, at every distance (`tile.worker.ts`). Until the next run things at their doors, solid.png,
+skyline.png and the lamp map still know the old house. The ground has a hole under its outline, and a neighbour's wall isn't built where the old house hid it.
 
 `matrix = Compose(1, RotationYawPitchRoll(heading, 0, 0), (x, base_y, z))`, after `__root__` is baked into the vertices as `src/props-dev/loader.ts` does.
 Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below the origin. `footprint` is a ring x, z, x, z, ... in world coordinates.

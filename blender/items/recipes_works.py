@@ -12,7 +12,7 @@ STEEL = Mat("steel", "#a9adaf", .35, wear=.2, dirt=.4)
 GALV = Mat("galv", "#a3a7a8", .5, wear=.3, dirt=.45)
 CHROME = Mat("steel", "#c9cccc", .15, wear=0, dirt=.2)
 TYRE = Mat("rubber", "#1b1b1c", .85, wear=.3, dirt=.75)
-GLASS = Mat("ceramic", "#10161a", .06, wear=0, dirt=.3)
+GLASS = Mat("plastic", "#10161a", .06, wear=0, dirt=.07)      # the smoothest surface there is: what mirrors shows every wave
 
 
 def road_wheel(k, c, r, w, rim="#c9c9c5", axis="y", nuts=8, dish=.35, side=0):
@@ -21,7 +21,13 @@ def road_wheel(k, c, r, w, rim="#c9c9c5", axis="y", nuts=8, dish=.35, side=0):
         h, q = w / 2, r * .62
         if k.lod:      # a closed drum with a closed disc in it: nothing thin that the reduction could take away
             k.lathe([(0, -h * .92), (r * .95, -h), (r, -h * .7), (r, h * .7), (r * .95, h), (0, h * .92)], TYRE, 28, least=12)
-            return k.lathe([(0, -h * 1.03), (q, -h * 1.03), (q, h * 1.03), (0, h * 1.03)], Mat("paint", lin(rim) * .72, .45, .2, wear=0, dirt=.6), 24, least=10)
+            k.lathe([(0, -h * 1.03), (q, -h * 1.03), (q, h * 1.03), (0, h * 1.03)], Mat("paint", lin(rim) * .72, .45, .2, wear=0, dirt=.6), 24, least=10)
+            for s in ((-1, 1) if not side else (side,)) if k.lod == 1 and r > .3 else ():      # the shade in the dish and the hub that stands out of it
+                p = [(q * .50, s * h * 1.055), (q * .86, s * h * 1.055)]
+                k.lathe(p if s < 0 else p[::-1], Mat("paint", lin(rim) * .30, .6, .2, wear=0, dirt=.6), 20, least=10)
+                p = [(0, s * h * 1.12), (q * .24, s * h * 1.12), (q * .28, s * h * 1.05)]
+                k.lathe(p if s < 0 else p[::-1], Mat("paint", lin(rim) * .85, .45, .2, wear=0, dirt=.5), 12, least=8)
+            return
         k.lathe(fillet([(q, -h * .86), (r * .93, -h), (r, -h * .72), (r, h * .72), (r * .93, h), (q, h * .86)], r * .035), TYRE, 28, least=12)
         if not k.lod:
             for s in (-.33, .33):
@@ -435,7 +441,7 @@ def boom_lift(k):
     k.box((1.15, 0, 1.05), (.55, 1.5, .62), m, .08)
     for s in (-1, 1):
         with k.at(rz=0 if s < 0 else 180):
-            words(k, k.each(["OXBOW 45", "MARL 45", "KESTER"]), "ArchivoBlack", .115, "#26282a" if k.n != 2 else "#2a4a86", s * .35, -.892, 1.335, .9)
+            words(k, k.each(["OXBOW 45", "MARL 45", "KESTER"]), "ArchivoBlack", .115, "#26282a" if k.n != 2 else "#2a4a86", -s * .35, -.892, 1.335, .9)
     # the arms
     A = np.array([.9, 0, 1.45])
     B, C, D = k.each([((-.95, 0, 1.62), (.95, 0, 1.95), (-2.15, 0, 1.75)), ((-.75, 0, 4.4), (.35, 0, 6.6), (-5.2, 0, 9.3)), ((-.9, 0, 3.0), (.7, 0, 4.1), (-4.0, 0, 5.4))])

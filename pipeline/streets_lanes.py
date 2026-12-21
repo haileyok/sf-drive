@@ -3,7 +3,8 @@
   free(rows, edges)                               rows of all kinds in world metres, edges as in roadgraph.json; says how many of what
   SF_OUT=<public/data> python streets_lanes.py    the same for finished tiles (data/props) and roadgraph.json; writes only what changes
 
-  1. bicycle docks that stand in a painted bicycle lane or a lane for cars move onto the sidewalk beside it, whole stations at a time
+  1. bicycle docks that stand in a painted bicycle lane or a lane for cars move onto the sidewalk beside it, whole stations at a time, where
+     people can still pass behind the bicycles; a station that finds no such place goes
   2. parklets there move into the parking lane
   3. parked cars that reach into a lane go
   4. edges get `clear: [right, left]`, metres from their line to what stands along that side, where it is nearer than the edge of the outer lane and 0.75 m
@@ -22,6 +23,7 @@ from streets_cars import BODY
 
 HALF = {"bike": .38, "drive": .92, "bus": 1.25, "both": .92}   # half as wide as who comes along there
 MAY = {"bike": .18, "drive": .25, "bus": .25, "both": .25}     # so far a mirror or a bumper may reach in
+PASS = 1.1                                                     # room between a bicycle in its dock and the wall behind it
 EDGE = np.array([[a, b] for a in (0, .25, .5, .75, 1) for b in (0, 1)])
 
 
@@ -96,10 +98,24 @@ def free(rows, edges):
             c = xz[g].mean(0); s, gx, gz = float(m.curb(*c)), *(float(np.squeeze(v)) for v in m.grad(*c))
             if s < -.5:
                 continue                                       # on the sidewalk already: a lane that is drawn over it
+            # as near to the kerb as most of it finds room; a bicycle is 1.7 m long behind its dock, and people have to pass between it and the house
+            best = []
+            for t in (.55, .8, 1.1, 1.5, 1.9, 2.3):
+                q = xz[g] - np.array([gx, gz]) * (s + t); ok = []
+                for i, p in zip(g, q):
+                    h = docks[i][3]; f = np.array([np.sin(h), np.cos(h)]); back = f @ [-gx, -gz] > 0; c = float(m.curb(*p))
+                    end = p + f * 1.67; wall = float(m.bdist(*(end if back else p - f * .3)))
+                    v = near.data[near.query_ball_point(p + f * .68, 1.35)] - p
+                    clear = not ((np.abs(v @ [f[1], -f[0]]) < .62) & (v @ f > -.55) & (v @ f < 1.95)).any()
+                    ok.append(clear and wall > PASS and -t - .5 < c < -t + .5 and float(m.curb(*end)) < -.25)
+                if sum(ok) > sum(b for *_, b in best):
+                    best = [(i, p, b) for i, p, b in zip(g, q, ok)]
+            if sum(b for *_, b in best) < max(4, .4 * len(g)):
+                gone |= set(g); said["stations without room on the sidewalk"] += 1; said["docks that went with them"] += len(g)
+                continue
             said["stations moved out of a lane"] += 1
-            for i in g:
-                q = xz[i] - np.array([gx, gz]) * (s + 1.5)
-                if not -2.6 < float(m.curb(*q)) < -.9 or m.in_building(*q) or near.query(q)[0] < .45:
+            for i, q, ok in best:
+                if not ok:
                     gone.add(i); said["docks without room there"] += 1
                     continue
                 docks[i][0], docks[i][2] = float(q[0]), float(q[1]); docks[i][1] = float(ground([q])[0]); said["docks moved"] += 1

@@ -647,7 +647,7 @@ def cold_frame(k):
         for q in range(9):
             t, r = q * 2.4, .05 + .008 * q
             with k.at(x, y, .20, rz=math.degrees(t)):
-                k.grid(lambda u, v: np.column_stack([.01 + r * v * 1.5, (u - .5) * .075 * np.sin(np.clip(v, .08, 1) * 2.6) * (1 + .1 * np.sin(v * 20)), .012 + r * (1.1 - q * .06) * v ** .7 + .006 * np.sin(u * 18 + v * 9)]), 3, 3, Mat("leaf", c, .55, wear=0, dirt=.02), detail=q > 5)
+                k.grid(lambda u, v: np.column_stack([.01 + r * v * 1.5, (u - .5) * .075 * np.sin(np.clip(v, .08, 1) * 2.6) * (1 + .1 * np.sin(v * 20)), .012 + r * (1.1 - q * .06) * v ** .7 + .006 * np.sin(u * 18 + v * 9)]), 5, 4, Mat("leaf", "#ffffff", .55, wear=0, dirt=.02, cut=True), sharp=180, tint=lambda u, v: c * (.45 + .65 * v - .18 * np.exp(-((u - .5) * 14) ** 2))[:, None])
     th = math.degrees(math.atan2(b - a, D))
     for j in range(2):
         w = W / 2 - .01
@@ -1003,6 +1003,7 @@ def crash_barrels(k):
 @kind("flex_posts", 5, {}, "road", scale=(1, 1), budget=3200, coarse=320)
 def flex_posts(k):
     """posts of plastic between the lane of the bicycles and the cars: a run of three, 0 and 1 white, 2 green, 3 one flattened, 4 with a low kerb of rubber"""
+    k.centre = (0, 0)
     n = k.n
     for i in range(3):
         c = Mat("plastic", ("#e6e4dc", "#e6e4dc", "#2f8a4a", "#e6e4dc", "#e6e4dc")[n], .5, wear=.4, dirt=.6)

@@ -1,7 +1,8 @@
 // Trees far away: one picture per tree, turned to the camera. Made by blender/props/trees_far.py, which says what the two textures hold.
 //
-// Eight views per look. A pixel looks up the nearest two of them (one or the other by dither), and follows the depth in the picture to where its
-// ray meets the crown, so that the views agree and going round a tree shows no steps. The sun's way through the crown is worked out for every pixel
+// Eight views per look. Between two of them each clump of the crown shows one or the other, and while one goes round a tree the clumps change over one
+// after the other: mixed by dither, half of the crown was half transparent. A pixel follows the depth in the picture to where its ray meets the crown,
+// so that the views agree. The sun's way through the crown is worked out for every pixel
 // from the crown's size, in place of the shadow that a near tree throws on itself. All looks of a kind are one draw, and all kinds one material (Look in gang.ts).
 // Shadows of far trees come from one blob per tree, all kinds in one draw.
 import "@babylonjs/core/Meshes/thinInstanceMesh";
@@ -139,6 +140,12 @@ float leafGrain(vec2 p, float seed, float px) {
   float h = fract(sin(dot(a, vec2(12.9898, 78.233)) + seed * 91.0) * 43758.5453), g = fract(sin(dot(b, vec2(39.346, 11.135)) + seed * 57.0) * 24634.6345);
   return (h * 2.0 - 1.0) * 0.65 * smoothstep(0.16, 0.06, px) + (g * 2.0 - 1.0) * 0.55 * smoothstep(0.40, 0.14, px);
 }
+/** Clumps of a crown, 0 to 1, about four of them across it. */
+float clumps(vec2 p) {
+  vec2 i = floor(p), f = p - i; f *= f * (3.0 - 2.0 * f);
+  vec4 h = fract(sin(vec4(dot(i, vec2(12.9898, 78.233)), dot(i + vec2(1.0, 0.0), vec2(12.9898, 78.233)), dot(i + vec2(0.0, 1.0), vec2(12.9898, 78.233)), dot(i + 1.0, vec2(12.9898, 78.233)))) * 43758.5453);
+  return clamp((mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5) * 1.5 + 0.5, 0.0, 1.0);
+}
 vec3 farAt = vec3(0.0), farThrough = vec3(1.0);`,
       CUSTOM_FRAGMENT_MAIN_BEGIN: `
 int farI = int(vFarTo.z + 0.5) * 3;
@@ -147,6 +154,7 @@ vec2 farUV, farDx, farDy; vec4 farT;
 float farD, farK;
 {
   float turn = vFarTo.x / 0.78539816 + 8.0, k = floor(turn), w = clamp((turn - k - 0.5) * 1.5 + 0.5, 0.0, 1.0);
+  if (w > 0.0) w = clamp((w * 1.12 - clumps((vFarPos + 9.0 * vFarSeed) * 2.2 / farA.x)) / 0.12, 0.0, 1.0);
   if (fadeNoise(gl_FragCoord.xy + 47.0, farTime.x) < w) k += 1.0;
   farK = k * 0.78539816;
   float da = (turn - k) * 0.78539816, c = cos(da), s = sin(da), t = s / c;
@@ -190,7 +198,7 @@ float farD, farK;
 }`,
       // Shadows of houses reach far trees, but a tree must not stand in the shade of its own blob: look from a point on the sunny side of it (sunShadow.ts).
       "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW - normalize(${sunName(this._material)}.xyz) * 2.3 * max(farB.w, farC.x) * vFarTo.w, -normalize(${sunName(this._material)}.xyz)`,
-      "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),farTone.w,0.3,farTime.x);",
+      "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": "vec4 albedoTexture=textureGrad(albedoSampler,farUV,farDx*0.6,farDy*0.6);albedoTexture.a=leafCut(albedoTexture.a+farGrain*farLeaves.w*step(0.04,albedoTexture.a),farTone.w,clamp(1.4*fwidth(albedoTexture.a),0.06,0.3),farTime.x);",
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
 surfaceAlbedo *= mix(vec3(1.0), vTreeTint * twigTint(farAt, vFarSeed) * crownTint(farOpen) * (1.0 + farGrain * farLeaves.z), farLeaf);

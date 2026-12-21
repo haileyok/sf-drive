@@ -511,7 +511,7 @@ export class Houses {
   }
 
   /** The first picture is there: now all the others may come. */
-  release(): void { this.early = false; this.book = null; this.again(); }
+  release(): void { this.early = this.rush = false; this.book = null; this.again(); }
 
   /** Whoever begins where the file was made for (pipeline/buildings_first.py) has it come before asking for tiles one by one; without it they all come by themselves. */
   begin(url: string): void {
@@ -747,7 +747,7 @@ export class Houses {
   /** Hands what has arrived to the graphics card, a little in every frame, the nearest first. */
   private upload(): void {
     const J = this.jobs;
-    let left = this.rush ? 64e6 : this.calmBytes, begun = 0, blocked = 0;
+    let left = this.rush ? (this.early ? 64e6 : 6e6) : this.calmBytes, begun = 0, blocked = 0;
     if (J.length > 1 && this.unsorted-- <= 0) {
       this.unsorted = 20;
       // what has been begun goes on
