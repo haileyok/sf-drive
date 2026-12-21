@@ -201,14 +201,15 @@ def wrapped_pallet(k):
         fm = Mat("film", "#17191b" if n == 1 else "#c2c9ca", .22, wear=0, dirt=.3)
 
         def skin(u, v):
-            a = u * L[-1]
+            a = u * L[-1] if not k.lod else np.interp(u, np.linspace(0, 1, len(L)), L)      # few points: at the corners and at the upper edge
+            v = v if not k.lod else np.interp(v, [0, .5, 1], [0, .9, 1])
             b = np.column_stack([np.interp(a, L, q[:, 0]), np.interp(a, L, q[:, 1])])
             g = np.column_stack([a * 3, v * 5 + a * .35, 0 * a])
             top = np.clip((v - .90) / .10, 0, 1)
             f = 1 - .012 * vnoise(np.column_stack([a, v * H * 3 + a * .5, 0 * a]), .16, 3 + n) - .006 * np.abs(np.sin(g[:, 1] * 4.5)) * (1 - top) - .16 * top
             z = z0 - .045 + (H + .049) * np.minimum(v / .90, 1) + .006 * top * vnoise(g, .4, 5)
             return np.column_stack([b * f[:, None], z])
-        k.grid(skin, 56 if k.lod == 0 else 14, 18 if k.lod == 0 else 5, fm, sharp=75)
+        k.grid(skin, 56 if k.lod == 0 else 2 * (len(q) - 1), 18 if k.lod == 0 else 4, fm, sharp=75)
         P = spline([(W / 2 + .004, -.20, z0 + H * .62), (W / 2 + .03, -.24, z0 + H * .40), (W / 2 + .03, -.22, .16), (W / 2 + .12, -.32, .02), (W / 2 + .26, -.29, .012)], 5)
         k.tube(P, [.05, *([.035] * (len(P) - 2)), .06], fm, 5, flat=.10, simplify=False)
     else:      # corner boards and bands

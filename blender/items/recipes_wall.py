@@ -891,7 +891,9 @@ def sat_dish(k):
         with k.at(0, -R * .22, R * 1.13, rx=-150):
             k.lathe(fillet([(0, -.05), (.02, -.05), (.022, 0), (.032, .012), (.032, .03), (0, .034)], .004), Mat("plastic", "#d9d6cb", .5, wear=.1, dirt=.5), 18)
         if k.n in (0, 3):
-            k.lathe([(R * .30, .16 * R * .09 + .0016), (0, .0016)], Mat("paint", ("#1c4f7a", 0, 0, "#a8231f")[k.n], .4, wear=.5), 24, sy=.5)
+            up = .0016 if not k.lod else .012      # the coarse dish is less hollow
+            k.lathe([(R * .30, .16 * R * .09 + up), (0, up)], Mat("paint", ("#1c4f7a", 0, 0, "#a8231f")[k.n], .4, wear=.5), 24, sy=.5)
+            k.parts[-1]["text"] = .12      # the mark of who sold it is seen as far as large letters
     bl = Mat("rubber", "#1c1c1d", .6, dirt=.5)
     k.tube(spline([(0, -.24, .2), (.03, -.22, .0), (.05, -.1, -.1), (.04, -.008, -.2), (.05, -.006, -.66), (.05, .012, -.7)], 6), .0035, bl, 6)
 

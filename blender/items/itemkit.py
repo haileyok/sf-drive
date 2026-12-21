@@ -348,6 +348,8 @@ class Look:
         flat = depth <= .004      # painted on: only its face, with fewer points on the curves
         near = s.lod == 0 or s.lod == 1 and size >= .09      # large words are read from across the street
         key = (text, font, s.lod, flat, size < .05, near)
+        if key not in s.cache and near and s.lod and not flat and len(text) > 5:
+            near = False      # a long word has curves enough
         if key not in s.cache:
             c = bpy.data.curves.new("t", "FONT")
             f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
@@ -369,7 +371,7 @@ class Look:
                     if q.normal.z < 0:
                         q.normal_flip()
             b.verts.index_update()
-            s.cache[key] = np.array([v.co[:] for v in b.verts], float), [[v.index for v in q.verts] for q in b.faces]
+            s.cache[key] = np.array([v.co[:] for v in b.verts], float), [[v.index for v in q.verts] for q in b.faces if not s.lod or flat or q.normal.z > -.9]      # nobody sees their backs from far away
             b.free()
             bpy.data.objects.remove(o)
         V, F = s.cache[key]
@@ -688,7 +690,7 @@ class Look:
         P = np.asarray(fn(u.ravel(), v.ravel()), float)
         P = P if P.shape[-1] == 3 and P.ndim == 2 else np.stack(np.broadcast_arrays(*P), -1)
         if callable(kw.get("tint")):  # a colour for every point, from (u, v)
-            t = np.asarray(kw["tint"](u.ravel(), v.ravel()), float)
+            t = np.asarray(kw["tint"](u.ravel() if not s.lod or mat.layer not in ("leaf", "blade") else .5 + .6 * (u.ravel() - .5), v.ravel()), float)      # a coarse leaf has points at its margin only
             kw["tint"] = np.concatenate([t, t]) if thick > 0 else t
         G = P.reshape(nv + 1, nu + 1, 3)
         uv01 = bool(mat.label or mat.layer in ("leaf", "blade", "rug")) if uv01 is None else uv01
@@ -1362,18 +1364,22 @@ def _decimate(V, F, uv, ratio):
     return P, T, C
 
 
-def _simpler(V, T, C, to, tol=.13, most=.03):
+def _simpler(V, T, C, to, tol=.09, most=.03):
     """a piece with about `to` triangles, or more when it would lose its shape: no point may end further from the new surface than tol of its size, and never further than `most` (three pixels where the form comes in)"""
     far = min(most, tol * np.linalg.norm(np.ptp(V[T].reshape(-1, 3), axis=0)))
     lo, hi, n = V.min(0), V.max(0), len(T)
-    pick = V[np.unique(T)][::max(1, len(V) // 150)]
+    pick, was = V[np.unique(T)][::max(1, len(V) // 150)], None
     while to < n * .9:
         P, F, c = _decimate(V, T, C.reshape(-1, 2), to / n)
         if len(F) >= 2:
             P = np.clip(P, lo, hi)
             near = BVHTree.FromPolygons([tuple(v) for v in P], [tuple(int(i) for i in t) for t in F]).find_nearest
             if max((near(Vector(v))[3] or 0) for v in pick) <= far:
-                return P, F, c.reshape(-1, 3, 2)
+                if was is None:
+                    was = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(int(i) for i in t) for t in T]).find_nearest
+                E = P[F]
+                if max((was(Vector(v))[3] or 0) for v in np.concatenate([E.mean(1), (E + E[:, [1, 2, 0]]).reshape(-1, 3) / 2])) <= 1.5 * far:      # and nothing new where there was nothing: the handle of a basket became its lid
+                    return P, F, c.reshape(-1, 3, 2)
         to = to * 1.35 + 1
     return V, T, C
 
@@ -1441,11 +1447,12 @@ def _leafy(p):
     return bool(m.label.startswith(LEAVES) if m.label else m.layer in ("leaf", "blade"))
 
 
-def _carry(p, q):
-    """light and colour that are given point by point: from the nearest point of the part that q was made of"""
+def _carry(p, q, at=None):
+    """light and colour that are given point by point: from the nearest point of the part that q was made of (at: where to look for it, if not at the points of q)"""
     keys = [k for k in ("out", "tint") if isinstance(p[k], np.ndarray) and p[k].ndim == 2]
     if keys:
-        n = np.concatenate([np.argmin(((c[:, None] - p["V"][None]) ** 2).sum(2), 1) for c in np.array_split(q["V"], len(q["V"]) // 400 + 1)])
+        at = q["V"] if at is None else at
+        n = np.concatenate([np.argmin(((c[:, None] - p["V"][None]) ** 2).sum(2), 1) for c in np.array_split(at, len(at) // 400 + 1)])
         q.update({k: p[k][n] for k in keys})
     return q
 
@@ -1633,12 +1640,15 @@ def _seen(parts, ground, wall):
     ct, ph = np.sqrt(1 - k / 13), k * 2.399963
     H = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
     C = A[B]
-    m = C.mean(1)
+    m, big = C.mean(1), np.linalg.norm(face_normals(A, B), axis=1)
+    j = (np.arange(40)[:, None] * [.7548777, .5698403] + .5) % 1
+    j = np.where(j.sum(1, keepdims=True) > 1, 1 - j, j)
+    fine = np.column_stack([1 - j.sum(1), j])                                             # all over a large face, of which often only a rim or a gap shows
     ok, two = np.zeros(len(B), bool), np.repeat([bool(p["mat"].cut) for p in parts], [len(p["T"]) for p in parts])        # a cloth is drawn from both sides
     for i in range(len(B)):
         for j in (1, -1) if two[i] else (1,):
             D = H @ np.stack([x[i], y[i], n[i] * j])
-            for q in (m[i], *(m[i] * .2 + C[i] * .8)):
+            for q in (m[i], *(m[i] * .2 + C[i] * .8), *(m[i] * .03 + C[i] * .97), *(fine @ C[i] if big[i] > .02 else ())):
                 o = Vector(q + n[i] * (j * .0015))
                 if any(cast(o, Vector(d))[0] is None for d in D):
                     ok[i] = True
@@ -1655,17 +1665,30 @@ COVER = []        # share of the leaf area that each coarse and far form still h
 
 
 def _strip(P, uv, rows):
-    """a long bent leaf as a strip of quads: its two edges at a few places along it -> points (2 a row), uvs; None if its picture doesn't run that way"""
+    """a long bent leaf as a strip of quads: its two edges at a few places along it -> points (2 a row), uvs, points a third of the way in, which have the colour of the leaf and not of its margin;
+    None if its picture doesn't run that way"""
     lo, hi = uv.min(0), uv.max(0)
     t = (uv - lo) / np.maximum(hi - lo, 1e-9)
-    out, C = [], []
+    out, C, S = [], [], []
     for v in np.linspace(0, 1, rows + 1):
+        b = np.abs(t[:, 1] - v)
+        near = b <= b.min() + .08
         for u in (0, 1):
-            w = np.exp(-((t[:, 0] - u) / .12) ** 2 - ((t[:, 1] - v) / .1) ** 2)
-            if w.sum() < 1e-4:
+            a = np.abs(t[near, 0] - u)
+            if b.min() > .25 or a.min() > .6 and .1 < v < .9:
                 return None
-            out.append((P * w[:, None]).sum(0) / w.sum()), C.append(lo + (hi - lo) * (u, v))
-    return np.array(out), np.array(C)
+            w = np.exp(-((a - a.min()) / .12) ** 2 - (b[near] / .1) ** 2)        # a blade ends in one point: that is both of its edges there, not the last place where it is still wide
+            out.append((P[near] * w[:, None]).sum(0) / w.sum()), C.append(lo + (hi - lo) * (u, v))
+            S.append(P[np.argmin(np.abs(t[:, 0] - .32 - .36 * u) + 4 * np.abs(t[:, 1] - v))])
+    return np.array(out), np.array(C), np.array(S)
+
+
+def _bloomy(p):
+    """is this leaf a petal? by its picture, or by its colour where it has none"""
+    if p["mat"].label:
+        return p["mat"].label.startswith(("bloom_", "floret_", "bract_"))
+    c = np.asarray(p["mat"].tint if p["tint"] is None else lin(p["tint"]), float).reshape(-1, 3).mean(0)
+    return bool(c[0] > 1.25 * c[1] or c[2] > 1.05 * c[1] or c.max() > .35 and c.min() > .7 * c.max())
 
 
 def _leaves(cards, room, rng, form, lo, hi):
@@ -1693,29 +1716,34 @@ def _leaves(cards, room, rng, form, lo, hi):
                 if np.ptp(z[:, 0]) > np.ptp(z[:, 1]):
                     ax, z = ax[:, ::-1], z[:, ::-1]
                 if np.ptp(z[:, 1]) > 1.6 * np.ptp(z[:, 0]) and (q := _strip(P, z, rows)):
-                    q = q[0], q[1] @ ax.T + c
+                    q = q[0], q[1] @ ax.T + c, q[2]
             n = face_normals(p["V"], p["T"][t]).sum(0)
             if q is None:
                 P, C = _sheet(P, uv)
+                S = P
                 T, long = np.array([[0, 1, 2], [0, 2, 3]]), False
                 area = np.linalg.norm(P[1] - P[0]) * np.linalg.norm(P[3] - P[0])
             else:
-                P, C = q
+                P, C, S = q
                 T = np.concatenate([[[a, a + 1, a + 3], [a, a + 3, a + 2]] for a in range(0, 2 * rows, 2)])
+                T = T[np.linalg.norm(face_normals(P, T), axis=1) > 1e-9]
+                if not len(T):
+                    continue
                 long, area = True, np.linalg.norm(face_normals(P, T), axis=1).sum() / 2
             if np.cross(P[T[0, 1]] - P[T[0, 0]], P[T[0, 2]] - P[T[0, 0]]) @ n < 0:
                 T = T[:, ::-1]
             if area > 1e-7:
-                at.append((i, P, C, T, long, area))
+                at.append((i, P, C, T, long, area, S))
     if not at:
         return res
     want = sum(a[5] for a in at)
     # what is large stays more often
     w = np.array([a[5] for a in at]) ** .3 * rng.uniform(.4, 1, len(at))
     order = np.argsort(-w)
-    bloom = np.array([(cards[at[k][0]]["mat"].label or "").startswith(("bloom_", "floret_", "bract_")) for k in order])
-    if bloom.any() and not bloom.all():        # flowers are smaller than leaves, but they are what one sees: they go in turns
-        order = order[np.argsort(np.where(bloom, 2 * np.cumsum(bloom) - 1, 2 * np.cumsum(~bloom)), kind="stable")]
+    petal = [_bloomy(p) for p in cards]
+    bloom = np.array([petal[at[k][0]] for k in order])
+    if bloom.any() and not bloom.all():        # flowers are smaller than leaves, but they are what one sees: two of them for every leaf
+        order = order[np.argsort(np.where(bloom, np.cumsum(bloom), 2 * np.cumsum(~bloom) + .5), kind="stable")]
     keep, n = [], 0
     for k in order:
         if keep and n + len(at[k][3]) > room:
@@ -1728,11 +1756,12 @@ def _leaves(cards, room, rng, form, lo, hi):
             break
         keep.append(k)
         n, have = n + len(at[k][3]), have + at[k][5]
-    f, most, by, got = max(1.0, want / max(have, 1e-9)), (2.4, 3.6)[form - 1], {}, 0.0
+    most, by, got = (2.4, 3.6)[form - 1], {}, 0.0
     big = np.max(hi - lo) * .45
+    grow = {b: max(1.0, sum(a[5] for a in at if petal[a[0]] == b) / max(sum(at[k][5] for k in keep if petal[at[k][0]] == b), 1e-9)) for b in (False, True)}      # flowers and leaves each for themselves
     for k in keep:
-        i, P, C, T, long, area = at[k]
-        P = P.copy()
+        i, P, C, T, long, area, S = at[k]
+        P, f = P.copy(), grow[petal[i]]
         if long:        # wider, not longer
             g = min(most, f)
             m = (P[0::2] + P[1::2]) / 2
@@ -1745,11 +1774,11 @@ def _leaves(cards, room, rng, form, lo, hi):
             a, b = P.min(0), P.max(0)
             P = np.clip(P + np.maximum(0, lo - a) - np.maximum(0, b - hi), lo - .02, hi + .02)
             got += area * g * g
-        by.setdefault(i, []).append((P, T, C[T]))
+        by.setdefault(i, []).append((P, T, C[T], S))
     COVER.append(got / want)
     for i, l in by.items():
-        o = np.cumsum([0, *(len(P) for P, _, _ in l)])
-        q = _carry(cards[i], dict(cards[i], V=np.concatenate([P for P, _, _ in l]), T=np.concatenate([T + a for (_, T, _), a in zip(l, o)]), uv=np.concatenate([c for _, _, c in l])))
+        o = np.cumsum([0, *(len(q[0]) for q in l)])
+        q = _carry(cards[i], dict(cards[i], V=np.concatenate([q[0] for q in l]), T=np.concatenate([q[1] + a for q, a in zip(l, o)]), uv=np.concatenate([q[2] for q in l])), np.concatenate([q[3] for q in l]))
         if q["out"] is None:
             q["sharp"] = 180
         res.append(q)
@@ -1819,9 +1848,9 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
         parts = [{k: v for k, v in p.items() if k != "text"} for p in parts]
     cards, solid, whole = [p for p in parts if _leafy(p)], [], want
     # a line of letters stays whole or goes: nobody reads CAB E CAR. The larger ones first
-    said, room = [], max((700, 90)[form - 1], .5 * want) if form == 2 or want < 2200 else 3400
+    said, room = [], max((1000, 90)[form - 1], .5 * want) if form == 2 or want < 2200 else 3400
     for p in sorted((p for p in parts if p.get("text")), key=lambda p: -p["text"]):
-        if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= room:
+        if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= (room if p["text"] < .2 else max(room, (3000, 700)[form - 1])):      # letters as high as a hand is long are the sign itself
             said.append(p)
             room -= len(p["T"])
     parts = [p for p in parts if not p.get("text")]
@@ -1961,7 +1990,10 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
             m, e = (q["lo"] + q["hi"]) / 2, (q["hi"] - q["lo"]) / 2
             V = m + (V - m) * q["heap"] + [0, 0, e[2] * (q["heap"] - 1) * .6]
         if q["to"] < q["n"]:
-            V, T, C = _simpler(V, T, C, q["to"], most=(.03, .08)[form - 1])
+            most, r = (.03, .08)[form - 1], 2 * q["thick"]
+            if form == 1 and r > .006 and q["a"] < .3 * np.sum((q["hi"] - q["lo"]) ** 2):      # a rod or a handle: within three pixels it could become a strip that one doesn't see from the side
+                most = max(.9 * r, .006)
+            V, T, C = _simpler(V, T, C, q["to"], most=most)
         if len(T):
             by.setdefault(q["i"], []).append((V, T, C))
     for i, l in by.items():
@@ -1989,7 +2021,7 @@ def build(name, n, lod, cache, kept=None):
             w = np.random.default_rng(k.seed + 1).uniform((.84, .84, .82), (1.18, 1.18, 1.2))
             k.ops.append(lambda V: V * w)
         if name not in PLANTS:
-            k.paint = _repaint(k.seed, name in FREE, d["group"] == "plants")
+            k.paint = cache.setdefault("paint", _repaint(k.seed, name in FREE, d["group"] == "plants"))      # one for all forms: it gives its colours in the order in which the parts come
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
     k.flat, k.grown = "sidewalk_flat" in d["places"], d["grown"]

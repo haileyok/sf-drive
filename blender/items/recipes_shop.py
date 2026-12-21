@@ -4,6 +4,7 @@ import math
 import numpy as np
 from itemkit import TAU, Mat, circle, fillet, kind, lin, rrect, spline, vnoise, vnoise3
 from itemparts import CARD, bottle, can, card, carton, crumple, flower_ball, leaf, lump, paper_cup, screw
+from recipes_flora import starred
 
 
 @kind("traffic_cone", 4, {"construction": 4, "street_work": 6, "driveway": 1, "parking_lot": 2, "sidewalk_shop": 1}, "roadwork", stack=True)
@@ -367,6 +368,7 @@ def flower_buckets(k):
                     with k.at(*tip, rx=k.u(-15, 15), ry=k.u(-15, 15), rz=k.u(0, 90)):
                         k.lathe([(.004, -.004), (.017, .008), (.0205, .024), (.018, .042), (.0125, .053), (.011, .05), (.012, .03), (0, .02)], Mat("ceramic", c, .5, wear=0, dirt=0, dust=0, var=.1), 7, least=5, sharp=40)
                 elif f == "sun":
+                    at = len(k.parts)
                     s = np.cross(d, [0, 0, 1.0]) + 1e-6
                     s /= np.linalg.norm(s)
                     t = np.cross(d, s)
@@ -381,6 +383,7 @@ def flower_buckets(k):
                         leaf(k, tip + e * .022, e + d2 * .12, .042, .02 if k.lod == 0 else .045, m, up=d2, curl=.2, nv=2, tint=c)
                     with k.at(*tip):
                         k.grid(lambda u, v: tip * 0 + (s * (np.cos(u * TAU) * v * .027)[:, None] + t * (np.sin(u * TAU) * v * .027)[:, None] + d2 * (.012 - .012 * v ** 2)[:, None]), 12, 3, Mat("soil", "#3a2412", 1, dirt=0), solid=True, closed_u=True)
+                    starred(k, at, [tip + d2 * .008], [d2], .062, c, "#3a2412")
                 elif f == "rose":  # peonies and carnations: full heads
                     flower_ball(k, tip, k.u(.022, .03), cols[i % len(cols)], 9, 3)
                     card(k, "floret_4", tip + d * .024, d + [0, 0, .4], .062, cup=.3, tint=c)

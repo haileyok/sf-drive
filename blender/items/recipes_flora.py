@@ -80,7 +80,7 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
     uv = np.column_stack([.5 + .5 * np.sign(u), t])
     T = col[:, None] * (.72 + .33 * np.clip(t * 2, 0, 1))[None, :, None]
     if tip is not None:
-        e = np.clip(t * 2.2 - 1.1, 0, 1)[None, :, None]
+        e = np.clip(t * 2.2 - 1.1, 0, 1)[None, :, None] * (.5 if k.lod else 1)      # there it runs down half of the leaf
         T = T * (1 - e) + lin(tip) * e
     k.add(V.reshape(-1, 3), (F[None] + (np.arange(n) * len(t))[:, None, None]).reshape(-1, F.shape[1]), mat, np.tile(uv[F].reshape(-1, 2), (n, 1)), tint=T.reshape(-1, 3), sharp=70)
 
@@ -104,6 +104,25 @@ def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, e
     del k.parts[at:]
 
 
+def starred(k, at, C, N, r, tint, eye):
+    """flowers that a recipe has built itself, everything since part `at`: in the coarse form they are stars, too, with the middle in the colour `eye`"""
+    if k.lod:
+        return
+    for p in k.parts[at:]:
+        p["petal"] = True
+    at, was = len(k.parts), k.serial
+    k.lod = 1
+    try:
+        blooms_(k, C, N, r, 5, [tint], .1, .84, 1, 2, None, .22, .8, True)
+    finally:
+        k.lod, k.serial = 0, was
+    for p in k.parts[at:]:
+        T = np.array(p["tint"], float)
+        T[::6] = lin(eye)
+        k.stars.append(dict(p, star=True, tint=T))
+    del k.parts[at:]
+
+
 def blooms_(k, C, N, r, m, tints, cup, wide, share, seed, eye, eye_r, dark, fine):
     """flowers of m petals at C, facing N, radius r; eye: colour of the middle. In the coarse form a star of five, far away a square"""
     g = np.random.default_rng((k.seed, seed))
@@ -122,7 +141,8 @@ def blooms_(k, C, N, r, m, tints, cup, wide, share, seed, eye, eye_r, dark, fine
             V, F = np.concatenate([C[:, None], C[:, None] + rim], 1), np.array([[0, 1 + i, 1 + (i + 1) % 5] for i in range(5)])
             uv = np.concatenate([[[.5, .3]], np.column_stack([.5 + .4 * np.cos(a), .55 + .35 * np.sin(a)])])
             T = np.repeat(col[:, None] * 1.04, 6, 1)
-            T[:, 0] = col * .8 if not eye else col * .82 + lin(eye) * .18                          # it colours a third of the star, the eye of the real flower a twentieth
+            e = np.minimum(.18, col.max(1, keepdims=True) * .45)                                    # next to nothing in a dark flower
+            T[:, 0] = col * .8 if not eye else col * (1 - e) + lin(eye) * e                        # it colours a third of the star, the eye of the real flower a twentieth
             k.add(V.reshape(-1, 3), (F[None] + (np.arange(len(C)) * 6)[:, None, None]).reshape(-1, 3), PETAL, np.tile(uv[F].reshape(-1, 2), (len(C), 1)), tint=T.reshape(-1, 3), sharp=60)
             return
         s = 4
@@ -788,7 +808,7 @@ def ice_plant(k):
     el = k.each([.8, .6, 1, .75])
     P = np.column_stack([q * np.cos(a), q * np.sin(a) * el, g.uniform(.005, .05, n) * (1.15 - q / R).clip(.3, 1) + .004])
     D = np.column_stack([g.normal(0, 1, n), g.normal(0, 1, n), g.uniform(.3, 1.5, n)])
-    fol(k, P, D, .065, .11, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42"), curl=-.25, fold=.9, shape=lambda t: np.interp(t, [0, .5, .85, 1], [.8, 1, .7, .1]), nt=2, seed=3, tip="#a8503a" if k.n in (0, 3) else None, share=.2)
+    fol(k, P, D, .065, .11, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42"), curl=-.25, fold=.9, shape=lambda t: np.interp(t, [0, .5, .85, 1], [.8, 1, .7, .1]), nt=2, seed=3, tip="#a8503a" if k.n in (0, 3) else None, share=.34)
     b, w = np.arange(f) * 2.39996 + .3, np.sqrt((np.arange(f) + .5) / f) * R * .9
     blooms(k, np.column_stack([w * np.cos(b), w * np.sin(b) * el, g.uniform(.055, .08, f)]), np.column_stack([g.normal(0, .2, f), g.normal(0, .2, f), np.ones(f)]), .034, 18, c, cup=.15, wide=.8, seed=4, share=1, eye="#f0e08a", eye_r=.24)
 
