@@ -110,15 +110,17 @@ def write(D, form, times, old, out):
         n = max(int(k.split(".v")[1]) for k in light if k.startswith(f + ".")) + 1
         a = was.get(f, {"hue": [1, 1, 1], "looks": [], "mean": 1})
         seen = [light[k] for k in light if k.startswith(f + ".")]
-        mean = math.exp(np.mean(np.log(seen))) * a["mean"]        # for looks that were never seen
+        again = math.exp(np.mean(np.log(seen)))
+        mean = again * a["mean"]                                  # for looks that were never seen
         n = max(n, len(a["looks"]))
         L = [light.get(f"{f}.v{i}") for i in range(n)]
         spread += [abs(math.log(v)) for v in L if v]
         b = a["looks"] + [None] * (n - len(a["looks"]))
         clip = lambda v: round(float(min(2.6, max(.45, v))), 2)
-        o[f] = {"hue": [round(float(x * y), 2) for x, y in zip(h, a["hue"])], "mean": clip(mean), "looks": [clip((v or 1) * w if w else v * a["mean"] if v else mean) for v, w in zip(L, b)]}
+        o[f] = {"hue": [round(float(x * y), 2) for x, y in zip(h, a["hue"])], "mean": clip(mean), "looks": [clip((v or again) * w if w else v * a["mean"] if v else mean) for v, w in zip(L, b)]}
         print(f"{f:18s} hue %.2f %.2f %.2f  " % tuple(h), " ".join("%.2f" % v if v else "-" for v in L))
     print(len(light), "looks, off by %.0f %% in the middle, %.0f %% for the worst tenth" % ((math.exp(np.median(spread)) - 1) * 100, (math.exp(np.quantile(spread, .9)) - 1) * 100))
+    o = dict(sorted({**was, **o}.items()))                         # kinds that weren't in the pictures keep theirs
     if out:
         lines = ",\n".join(f'  "{f}": {json.dumps(v)}' for f, v in o.items())
         open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue. Written by tools/crowns.py -w, measure again after new trees. */\n"
