@@ -86,7 +86,7 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
 
 
 def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, eye_r=.22, dark=.8, fine=True):
-    """flowers of m petals at C, facing N, radius r; eye: colour of the middle. Far away each is a square"""
+    """flowers of m petals at C, facing N, radius r; eye: colour of the middle. In the coarse form a star of five, far away a square"""
     g = np.random.default_rng((k.seed, seed))
     C, N = np.asarray(C, float), unit(np.asarray(N, float))
     n = len(C)
@@ -97,7 +97,16 @@ def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, e
     if k.lod:
         q, f = few(k, g, n, share)
         C, N, r, col, e1, e2 = C[q], N[q], r[q] * f * min(1, wide * m / 4.2) ** .5, col[q], e1[q], e2[q]
-        s = 4 if k.lod == 2 or n > 40 else 5
+        if k.lod == 1:                                                                    # a star of five with its middle: from 14 m on squares look like cut paper
+            a = np.arange(5) / 5 * TAU
+            rim = (np.cos(a)[None, :, None] * e1[:, None] + np.sin(a)[None, :, None] * e2[:, None] + N[:, None] * cup * .7) * (1.08 * r[:, None, None])
+            V, F = np.concatenate([C[:, None], C[:, None] + rim], 1), np.array([[0, 1 + i, 1 + (i + 1) % 5] for i in range(5)])
+            uv = np.concatenate([[[.5, .3]], np.column_stack([.5 + .4 * np.cos(a), .55 + .35 * np.sin(a)])])
+            T = np.repeat(col[:, None] * 1.04, 6, 1)
+            T[:, 0] = col * .62 if not eye else col * .35 + lin(eye) * .65
+            k.add(V.reshape(-1, 3), (F[None] + (np.arange(len(C)) * 6)[:, None, None]).reshape(-1, 3), PETAL, np.tile(uv[F].reshape(-1, 2), (len(C), 1)), tint=T.reshape(-1, 3), sharp=60)
+            return
+        s = 4
         a = np.arange(s) / s * TAU
         V = C[:, None] + ((np.cos(a)[None, :, None] * e1[:, None] + np.sin(a)[None, :, None] * e2[:, None]) + N[:, None] * abs(cup) * .4 * np.sign(cup)) * r[:, None, None]
         F = np.array([[0, i, i + 1] for i in range(1, s - 1)])

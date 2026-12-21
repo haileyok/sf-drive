@@ -51,10 +51,22 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 | form | in the game | a metre in pixels at 1440 lines | triangles |
 |---|---|---|---|
 | fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 8000 (`budget=`) |
-| coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
+| coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less); half as many again for what stands fewer than some 2700 times in the city, `often.json` |
 | far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280; plants 10 or 16 |
 
 Things over 2.6 m (lorries, stands, stages) get more: 620 triangles a metre up to 5200 in the coarse form, 125 up to 1150 in the far one (`roomy`), or a lorry at 15 m looks like a box.
+
+How a coarse form is made (`_coarser`, `_crush` in itemkit.py), after looking at them side by side with the fine ones (2026-12-21):
+- It is measured how much of what one sees of a thing has nothing left within about 3 cm (8 cm in the far form). Over 4 % (10 %), or a row that lost half of its mugs, and it is made again with 1.4, 2 and
+  2.6 times the triangles; how far that goes depends on how many of the kind stand in the city (`often.json`, from the last placement): from about 5000 on nothing more, under 900 all of it.
+- A line of letters stays whole or goes whole (under 2.6 cm it goes, 10 cm in the far form); what is large (6 % of the surface) never goes; no piece may end further than 3 cm (8 cm) from its old surface.
+- A coarse box has points at its edges only, so the wear of the edges would take the paint off whole faces: there it counts a third.
+  For the same reason the light of a coarse face comes from its middle more than from its corners: a side with each corner in a joint would be black all over.
+- Tyres, rims and round tops from 28 cm on are made with as many corners as keep the edge within half a pixel (`corners`) and are not thinned: the collapse tears rings to ribbons.
+- Fruit in trays, pebbles, sweets: fewer and larger ones spread over the same place (`heap`), and between them the recipe lays a bed of their colour (`if k.lod`): an empty tray is what one sees first.
+- What is written on stays as long as the writing (`sign`), and `detail=True` (gone in the coarse forms) is not for prints that give a box its colours.
+- Rows laid piece by piece (bricks round a tree, stones, logs) are laid again in larger pieces by the recipe for `k.lod`; with `own=1` nothing is left out of them.
+- `ITEMS_COARSE=1 build.py …` keeps the fine forms and makes only the other two again. `work/items/pairs.sh prefix kind:look …` puts both forms side by side.
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.

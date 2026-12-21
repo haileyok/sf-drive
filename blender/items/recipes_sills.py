@@ -96,6 +96,7 @@ def shell(k, W, D, H, m, t=.016, rows=1, t2=.0):
 def window_garden(k):
     """cedar, white panels, a hay rack with coir, clay, zinc, black boards, pots on an iron shelf, painted scallops; geraniums, petunias, succulents, herbs, grasses, ferns, cacti, nasturtiums"""
     n, b = k.n, k.n // 2
+    k.ops.append(lambda V: np.column_stack([V[:, 0], np.where(V[:, 1] > .02, .02 + (V[:, 1] - .02) * .2, V[:, 1]), V[:, 2]]))      # leaves lean on the pane, none of them grows through it
     g = np.random.default_rng((k.seed, 3))
     W, D, H = [(1.00, .20, .185), (1.06, .21, .200), (.96, .20, .17), (.82, .19, .17), (.92, .18, .165), (1.08, .20, .22), (.92, .17, .13), (.98, .20, .19)][b]
     z = H - .028
@@ -409,7 +410,7 @@ def door_sign(k):
     else:
         plate(k, .22, .15, Mat("paint", "#dfe9ee", .5, wear=.5, dirt=.4), [("POWERED BY", M, .015, "#2a4f6a", -.002, .7), ("FOG", B, .034, "#2a4f6a", -.036, .5)], "#2a4f6a", r=.014)
         for x, z, r in ((-.030, .036, .016), (-.008, .044, .020), (.018, .038, .017), (.036, .033, .012)):
-            paint_on(k, ring_(r, 16, x, z), "#8fb0c4")
+            paint_on(k, ring_(r, 16, x, z), "#8fb0c4", .0032 + r * .05)
         paint_on(k, [(-.044, .020), (.046, .020), (.046, .031), (-.044, .031)], "#8fb0c4")
 
 

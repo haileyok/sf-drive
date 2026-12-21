@@ -177,7 +177,8 @@ def item(kind, look, lod=0):
             LIB[p].setdefault(m["name"], []).append(m)
     P, I, U, T, S, NN, o = [], [], [], [], [], [], 0
     for m in LIB[p][key]:
-        P.append(m["position"]), U.append(m["uv"]), T.append(m["itint"]), S.append(m["isurf"]), NN.append(m["normal"][:, :3]), I.append(m["index"] + o)
+        # a sheet that is drawn from both sides: two faces in the same place shade each other black here (the game leaves out the one that looks away)
+        P.append(m["position"] + (m["normal"][:, :3] / 127 * .0005 if m["material"] == "item_cut" else 0)), U.append(m["uv"]), T.append(m["itint"]), S.append(m["isurf"]), NN.append(m["normal"][:, :3]), I.append(m["index"] + o)
         o += len(m["position"])
     P, I, U, T, S, NN = map(np.concatenate, (P, I, U, T, S, NN))
     me = bpy.data.meshes.new(key)

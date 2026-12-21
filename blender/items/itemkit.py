@@ -360,7 +360,8 @@ class Look:
             if flat:
                 w = np.ptp([v.co[:2] for v in b.verts], 0)
                 bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if not near else .01 if size < .05 else .010 if s.lod else .006))
-                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 22 if size < .05 else 19 if s.lod else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                # the arms of a narrow Y leave its stem at 15 degrees: more than 12 here and it becomes a V
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 12 if size < .05 or s.lod else 10), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
                 bmesh.ops.triangulate(b, faces=b.faces)
                 b.normal_update()
                 for q in b.faces:
@@ -380,7 +381,7 @@ class Look:
         m = len(s.parts)
         s.add(V2, F2, mat, detail=detail, sharp=35, **{"solid": not flat, **kw})
         for p in s.parts[m:]:
-            p["text"] = True
+            p["text"] = float(size)
 
     # -------------- the one way in
     def add(s, V, F, mat, uv=None, sharp=42.0, detail=False, grain=None, rot=0.0, solid=True, tint=None):
@@ -523,7 +524,13 @@ class Look:
     def lathe(s, prof, mat, seg=20, c=(0, 0, 0), uv01=False, sy=1.0, a0=0.0, a1=360.0, detail=False, sharp=42.0, least=6, **kw):
         """profile [(r, z)] round the z axis; go up on the outside and come back on the inside for open vessels. r = 0 closes it."""
         P = np.asarray(prof, float)
-        if s.lod and len(P) > 9:  # thin out rounded corners far away
+        R, flat = P[:, 0].max(), np.ptp(P[:, 1]) < .75 * P[:, 0].max()
+        ring = s.lod and abs(a1 - a0) >= 359.9 and R >= .14 and flat
+        if ring:            # a tyre, a rim, a round top: made with few corners from the start, for the collapse tears such rings to ribbons
+            P = P[_rdp(np.column_stack([P, np.zeros(len(P))]), min(.012, .16 * np.ptp(P, 0).max()), False)]
+            least = max(least, corners(R, s.lod)) if seg >= 12 else least
+            seg = min(seg, 28)
+        elif s.lod and len(P) > 9:  # thin out rounded corners far away
             keep = [0]
             for i in range(1, len(P) - 1):
                 if np.linalg.norm(P[i] - P[keep[-1]]) > np.ptp(P, 0).max() * .06:
@@ -554,7 +561,10 @@ class Look:
                 F.append([a * m + b for a, b, _ in q])
                 U += [(ju / seg, L[b] / L[-1]) if uv01 else (W * ju / seg, L[b]) for _, b, ju in q]
         V, F2 = _weld(V, F, 1e-7)
+        o = len(s.parts)
         s.add(V, F2, mat, U, sharp=sharp, detail=detail, solid=full, **kw)
+        for p in s.parts[o:] if ring else ():
+            p["firm"] = True
 
     def tube(s, path, r, mat, seg=8, caps=True, detail=False, flat=1.0, closed=False, up=None, sharp=50.0, least=4, simplify=True, **kw):
         """round bar or pipe along a path; r = radius or one per point; flat < 1 squeezes it"""
@@ -594,7 +604,11 @@ class Look:
                 if rr > 1e-5:
                     F.append(ring)
                     U += [(R.max() * math.cos(q), R.max() * math.sin(q)) for q in a]
+        o = len(s.parts)
         s.add(V, F, mat, U, sharp=sharp, detail=detail, **kw)
+        if s.lod and closed and n >= 6 and np.min(np.sort(np.ptp(P, 0))[1:]) >= .24:
+            for p in s.parts[o:]:
+                p["firm"] = True
 
     def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, steps=1, **kw):
         """outline (x, y) with holes, extruded along z with bevelled rims, round ones with more steps; use k.at to turn it"""
@@ -1018,27 +1032,31 @@ class Look:
         s.add(V, F, mat, uv, sharp=180 if mat.cut else 80, solid=not mat.cut, **kw)
 
     # ------------------------------------------------------------------ everything together
-    def finish(s, budget=6000, form=0):
-        """-> [(material, arrays)]: position, normal, uv, itint, isurf, index in the game's frame"""
+    def stand(s):
+        """how far everything moves so that it stands on its origin; the coarse forms stand exactly where the fine one stands"""
         parts = s.parts
         lo = np.min([p["V"][p["T"]].min((0, 1)) for p in parts], 0)
         hi = np.max([p["V"][p["T"]].max((0, 1)) for p in parts], 0)
         shift = np.array([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2] if s.ground and not s.flat else 0.0]) if s.centre else np.zeros(3)
         if s.centre is not True and s.centre:
             shift[:2] = -np.asarray(s.centre)[:2]
-        shift = s.cache.setdefault("shift", shift)      # the coarse forms stand exactly where the fine one stands
+        return s.cache.setdefault("shift", shift)
+
+    def finish(s, budget=6000, form=0):
+        """-> [(material, arrays)]: position, normal, uv, itint, isurf, index in the game's frame"""
+        parts, shift = s.parts, s.stand()
         for p in parts:
             p["V"] = p["V"] + shift
         touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
         _face_out(parts, s.ground, s.wall, s.seed)
         total = sum(len(p["T"]) for p in parts)
         if form:
-            parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
+            parts = _coarser(parts, budget, s, form)
             _face_out(parts, s.ground, s.wall, s.seed)          # what is taken off and drawn together leaves open pieces
         elif total > (most := budget * (1.6 if budget <= 9000 else 1.3)):      # what is only a little over it stays whole: to save the rest the pots, posts and plinths would lose their roundness
             _thin(parts, most / total)
         _backs(parts, s.ground, s.wall, form)
-        occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
+        occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall, s.lod > 0)
         out = {}
         airy = getattr(s, "airy", 0)      # cards count as closed sheets when the light is measured; where they stand so close that this makes them black, a recipe gives some of it back
         for p, ao in zip(parts, occ):
@@ -1059,7 +1077,7 @@ class Look:
             big, small = vnoise(V, .18, sd, 3), vnoise(V, .05, sd + 5, 2)
             z = np.maximum(V[:, 2], 0) if s.ground and not s.flat else np.full(len(V), 1.0 if s.wall else .06)
             dirt = m.dirt * (.75 * np.exp(-z / .05) + .55 * (1 - ao) ** 1.5 + m.dust * np.clip(vn[:, 2], 0, 1) + .12) * (.45 + 1.1 * big)
-            wear = m.wear * edge * np.clip(small * 1.9 - .35, 0, 1.2)
+            wear = m.wear * edge * np.clip(small * 1.9 - .35, 0, 1.2) * (1 if not s.lod else .32)       # a coarse box has points at its edges only: with all their wear its whole face would lose its paint
             if m.layer in SAME_INSIDE and not m.label:
                 wear = wear * np.clip(m.tint @ (.2126, .7152, .0722) / .18, .1, 1)
             for c, r, a, soil in touches:
@@ -1146,6 +1164,11 @@ def _weld(V, F, eps=1e-6):
     return V[first].copy(), [list(inv[np.asarray(f, int)]) for f in F]
 
 
+def corners(r, lod):
+    """how many corners a ring of radius r needs in a coarse form so that its edge stays within half a pixel"""
+    return min(24, math.ceil(math.pi / math.acos(1 - min(.3, (.005, .02)[lod - 1] / r))))
+
+
 def _rdp(P, eps, closed):
     """indices that keep a path within eps"""
     if closed:
@@ -1216,7 +1239,8 @@ def _edges(V, T):
     return v
 
 
-def _occlusion(parts, rays, seed, ground, wall=False):
+def _occlusion(parts, rays, seed, ground, wall=False, coarse=False):
+    """how much of the sky each point sees. coarse: a side with four corners, each in a joint, would be black all over; there the middles of the faces count for more than the corners"""
     V, T, o = [], [], 0
     for p in parts:
         if p.get("coat"):      # hair lies on a skin and has its light
@@ -1255,6 +1279,10 @@ def _occlusion(parts, rays, seed, ground, wall=False):
             W, vn = W + p["out"] * .008, p["out"]
         elif p["mat"].cut:
             vn = np.where(vn[:, 2:3] < 0, -vn, vn)
+        corners = len(W)
+        if mids := coarse and not p.get("coat") and not p["mat"].cut:
+            big = np.linalg.norm(fn, axis=1)
+            W, vn = np.concatenate([W, W[t].mean(1)]), np.concatenate([vn, fn / np.maximum(big[:, None], 1e-15)])
         ref = np.where(np.abs(vn[:, 2:3]) < .9, np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))
         x = np.cross(ref, vn)
         x /= np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
@@ -1276,6 +1304,12 @@ def _occlusion(parts, rays, seed, ground, wall=False):
                     s += min(1.0, (hit[3] / 1.2) ** .8)
             if bad < rays * .4:
                 a[i] = s / max(1, rays - bad)
+        if mids:
+            a, f = a[:corners], a[corners:]
+            w = np.where(np.isnan(f), 0, big)
+            m = np.bincount(t.ravel(), np.repeat(w * np.nan_to_num(f), 3), corners) / np.maximum(np.bincount(t.ravel(), np.repeat(w, 3), corners), 1e-15)
+            some = np.bincount(t.ravel(), np.repeat(w, 3), corners) > 1e-12
+            a = np.where(some, np.where(np.isnan(a), m, .35 * a + .65 * m), a)
         if np.isnan(a).any():  # buried points take the value of their neighbours, so that no dark smear runs out of a joint
             e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
             e = np.concatenate([e, e[:, ::-1]])
@@ -1327,9 +1361,9 @@ def _decimate(V, F, uv, ratio):
     return P, T, C
 
 
-def _simpler(V, T, C, to, tol=.13):
-    """a piece with about `to` triangles, or more when it would lose its shape: no point may end further from the new surface than tol of its size"""
-    far = tol * np.linalg.norm(np.ptp(V[T].reshape(-1, 3), axis=0))
+def _simpler(V, T, C, to, tol=.13, most=.03):
+    """a piece with about `to` triangles, or more when it would lose its shape: no point may end further from the new surface than tol of its size, and never further than `most` (three pixels where the form comes in)"""
+    far = min(most, tol * np.linalg.norm(np.ptp(V[T].reshape(-1, 3), axis=0)))
     lo, hi, n = V.min(0), V.max(0), len(T)
     pick = V[np.unique(T)][::max(1, len(V) // 150)]
     while to < n * .9:
@@ -1345,8 +1379,8 @@ def _simpler(V, T, C, to, tol=.13):
 
 def _lattice(parts, want):
     """what still has too many triangles (crates of wire, lattice masts, open baskets) melts: points that are close together become one"""
-    free = [p for p in parts if not p["mat"].label and not _leafy(p)]
-    room = max(want - sum(len(p["T"]) for p in parts) + sum(len(p["T"]) for p in free), want * .3)
+    free = [p for p in parts if not p["mat"].label and not _leafy(p) and not p.get("text")]
+    room = max(want - sum(len(p["T"]) for p in parts if not p.get("text")) + sum(len(p["T"]) for p in free), want * .3)
     A = np.concatenate([p["V"] for p in free])
     lo = A.min(0)
     res, n = [], 0
@@ -1368,7 +1402,7 @@ def _lattice(parts, want):
             break
         if n <= room:
             break
-    out = [p for p in parts if p["mat"].label or _leafy(p)]
+    out = [p for p in parts if p["mat"].label or _leafy(p) or p.get("text")]
     for p, first, V, T, C in res:
         used, inv = np.unique(T, return_inverse=True)
         q = dict(p, V=V[used], T=inv.reshape(-1, 3), uv=C)
@@ -1599,17 +1633,23 @@ def _seen(parts, ground, wall):
     H = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
     C = A[B]
     m = C.mean(1)
-    ok = np.zeros(len(B), bool)
+    ok, two = np.zeros(len(B), bool), np.repeat([bool(p["mat"].cut) for p in parts], [len(p["T"]) for p in parts])        # a cloth is drawn from both sides
     for i in range(len(B)):
-        D = H @ np.stack([x[i], y[i], n[i]])
-        for q in (m[i], *(m[i] * .2 + C[i] * .8)):
-            o = Vector(q + n[i] * .0015)
-            if any(cast(o, Vector(d))[0] is None for d in D):
-                ok[i] = True
+        for j in (1, -1) if two[i] else (1,):
+            D = H @ np.stack([x[i], y[i], n[i] * j])
+            for q in (m[i], *(m[i] * .2 + C[i] * .8)):
+                o = Vector(q + n[i] * (j * .0015))
+                if any(cast(o, Vector(d))[0] is None for d in D):
+                    ok[i] = True
+                    break
+            if ok[i]:
                 break
     return np.split(ok, np.cumsum([len(p["T"]) for p in parts])[:-1])
 
 
+OFTEN = json.loads((Path(__file__).parent / "often.json").read_text())        # how many of a kind stand in the city, for those of which there are many (pipeline/items_place.py, rounded)
+LOST = []         # (form, share of what one sees that has nothing left nearby, how much more than its budget it got)
+CUTS = []         # how much of its rows of the same thing (mugs, slats) `_crush` left the thing it did last
 COVER = []        # share of the leaf area that each coarse and far form still has; build.py lists the kinds that lose too much
 
 
@@ -1697,13 +1737,57 @@ def _leaves(cards, room, rng, form, lo, hi):
     return res
 
 
-def _crush(parts, want, small, rng, ground, wall, form, grown=False):
+def _coarser(parts, want, s, form):
+    """`_crush` with as many triangles as the thing needs to keep its shape: it is measured how much of what one sees of it has nothing left nearby, and what loses too much gets more, the
+    rarer it is in the city (often.json: how many of a kind stand in it) the more"""
+    small, grown, memo, at = (.012, .03)[form - 1], getattr(s, "grown", False), {}, None
+    rare = math.sqrt(6000 / max(1, OFTEN.get(s.name, 0)))
+    most = min((2.6, 1.6)[form - 1], max(1.1, rare))
+    for f in (1, 1.4, 2.0, 2.6):
+        f = min(max(f, min(1.5, rare) if form == 1 else 0), most, max(1, (4600, 1250)[form - 1] / want))
+        CUTS.clear()
+        res = _crush(parts, want * f, small, np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, grown, memo)
+        if not memo.get("solid"):
+            return res
+        if at is None:
+            solid, seen = memo["solid"], memo["seen"]
+            C, w = np.concatenate([p["V"][p["T"]] for p in solid]), np.concatenate([np.where(q, np.linalg.norm(face_normals(p["V"], p["T"]), axis=1), 0) for p, q in zip(solid, seen)])
+            if w.sum() < 1e-9:
+                return res
+            rng = np.random.default_rng((s.seed, 78))
+            C = C[rng.choice(len(C), 700, p=w / w.sum())]
+            at = (C * rng.dirichlet((1, 1, 1), len(C))[:, :, None]).sum(1)
+            tol = (.018 + .009 * np.linalg.norm(np.ptp(at, axis=0))) * (1, 2.8)[form - 1]
+        left = [p for p in res if not _leafy(p) and not p.get("text") and len(p["T"])]
+        lost = 1.0
+        if left:
+            o = np.cumsum([0, *(len(p["V"]) for p in left)])
+            near = BVHTree.FromPolygons([tuple(v) for p in left for v in p["V"]], [tuple(int(i) + a for i in t) for p, a in zip(left, o) for t in p["T"]]).find_nearest
+            lost = np.mean([(near(Vector(v))[3] or 0) > tol for v in at])
+        if lost <= (.04, .10)[form - 1] and (form == 2 or min(CUTS, default=1) > .5) or f >= min(most, max(1, (4600, 1250)[form - 1] / want)):
+            break
+    LOST.append((form, round(float(lost), 3), round(f, 1)))
+    return res
+
+
+def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
     """the coarse and the far form, about `want` triangles for the whole thing. Leaves: `_leaves`. Of what is solid, faces that nobody can see go first;
     then every piece is made simpler by itself, the more the smaller it is; pieces that come in rows (louvres, slats) become fewer and thicker; what is
     small goes. small: pieces below this size in metres are left out."""
     if sum(len(p["T"]) for p in parts) <= want:
         return parts
+    if all(p.get("text") for p in parts):          # the number of a house is nothing but letters: they are the thing itself
+        parts = [{k: v for k, v in p.items() if k != "text"} for p in parts]
     cards, solid, whole = [p for p in parts if _leafy(p)], [], want
+    # a line of letters stays whole or goes: nobody reads CAB E CAR. The larger ones first
+    said, room = [], max((700, 90)[form - 1], .5 * want) if form == 2 or want < 2200 else 3400
+    for p in sorted((p for p in parts if p.get("text")), key=lambda p: -p["text"]):
+        if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= room:
+            said.append(p)
+            room -= len(p["T"])
+    parts = [p for p in parts if not p.get("text")]
+    if not parts:
+        return said
     for p in parts:
         t = p["T"]
         ok = (t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 0] != t[:, 2])       # the collapse crashes on a triangle that has a point twice
@@ -1717,39 +1801,60 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
         A = np.concatenate([p["V"] for p in cards])
         res = cards if grown else _leaves(cards, want * share, rng, form, A.min(0), A.max(0))
         want = max(want * (.2 if not grown else .3), want - sum(len(p["T"]) for p in res))
+    res = said + res
     if not solid:
         return res
     # ---- the pieces
     P = []
-    for i, (p, seen) in enumerate(zip(solid, _seen(solid, ground, wall))):
+    memo = {} if memo is None else memo
+    if "solid" not in memo:
+        memo["solid"], memo["seen"] = solid, _seen(solid, ground, wall)
+    for i, (p, seen) in enumerate(zip(solid, memo["seen"])):
         isl, sz = _islands(p["T"], len(p["V"])), size(p)
         for t in np.split(np.argsort(isl, kind="stable"), np.cumsum(np.bincount(isl))[:-1]):
             C = p["V"][p["T"][t]]
             vol, area = abs(np.einsum("ij,ij->i", C[:, 0] - C[0, 0], np.cross(C[:, 1], C[:, 2])).sum()) / 6, sz[t].sum() / 2
             ext = np.ptp(C.reshape(-1, 3), axis=0)
             if seen[t].any() and np.linalg.norm(ext) >= small:
-                v = t if form == 1 and whole > 2400 and p.get("text") else t[seen[t]]                          # of a letter nothing is left out
+                v = t[seen[t]]
                 P.append(dict(i=i, t=v, n=len(v), a=sz[v].sum() / 2, thick=vol / max(area, 1e-9), all=t, c=C.reshape(-1, 3).mean(0), grow=0.0, row=False, lo=C.min((0, 1)), hi=C.max((0, 1))))
     if not P:
         return res or parts
-    least = lambda q: min(q["n"], 10 if q["n"] < 40 else 16)  # noqa: E731
-    for q in P:
-        q["read"] = False
-    big = [q for q in P if solid[q["i"]].get("text")]
-    if form == 1 and want > 2200 and sum(q["n"] for q in big) < 3400:           # what is painted on a lorry can still be read across the street
-        want += sum(q["n"] for q in big)
-        for q in big:
-            q["read"] = True
+    least = lambda q: min(q["n"], 8 if q.get("heap") else 10 if q["n"] < 40 else 16)  # noqa: E731
 
     def cost():
         r = np.array([math.sqrt(q["a"]) for q in P])
         r /= r.sum()
         for q, w in zip(P, r):
-            q["to"] = q["n"] if q["n"] <= 12 or q["read"] else int(min(q["n"], max(least(q), want * w)))
+            q["to"] = q["n"] if q["n"] <= 12 or form == 1 and solid[q["i"]].get("firm") else int(min(q["n"], max(least(q), want * w)))
         return sum(q["to"] for q in P)
+    if form == 1 and cost() > want * 1.2:                   # fruit in a tray, pebbles, sweets: fewer and larger ones, spread over the same place, never an empty tray
+        heaps = {}
+        for q in P:
+            m, e = solid[q["i"]]["mat"], q["hi"] - q["lo"]
+            if q["n"] >= 3 and .02 < e.max() < .19 and e.max() < 2.4 * e.min() and q["thick"] > .06 * e.max():
+                heaps.setdefault((m.layer, m.label), []).append(q)
+        heaps = [l for l in heaps.values() if len(l) >= 12]
+        every = P
+        for f in (1, .7, .5, .36) if heaps else ():
+            gone = set()
+            for l in heaps:
+                c, keep = np.array([q["c"] for q in l]), [0]
+                d = np.linalg.norm(c - c[0], axis=1)
+                while len(keep) < f * len(l):             # the one furthest from all that stay
+                    keep.append(int(np.argmax(d)))
+                    d = np.minimum(d, np.linalg.norm(c - c[keep[-1]], axis=1))
+                for q in l:
+                    q["heap"] = min(1.55, f ** -.5)
+                gone |= {id(q) for j, q in enumerate(l) if j not in set(keep)}
+            P = [q for q in every if id(q) not in gone]
+            if cost() <= want * 1.5:
+                break
     if cost() > want * (1.5 if form == 1 else 1.2):         # rows of the same thing
         rows = {}
         for q in P:
+            if q.get("heap"):
+                continue
             m = solid[q["i"]]["mat"]
             rows.setdefault((m.layer, m.label, tuple(np.round(m.tint, 2)), q["n"], round(1.5 * math.log2(max(q["a"], 1e-9)))), []).append(q)
         rows = [l for l in rows.values() if len(l) >= 6 and l[0]["n"] >= 4 and l[0]["thick"] < .012]
@@ -1760,6 +1865,7 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
         for f in (.75, .55, .4, .3, .2):
             if not rows:
                 break
+            CUTS.append(f)
             gone = set()
             for l in rows:
                 m = max(3, math.ceil(f * len(l)))
@@ -1781,8 +1887,10 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
                 if h["n"] > 2 and h["a"] < 9 * q["a"] and (h["lo"] < q["lo"] + .004).all() and (h["hi"] > q["hi"] - .004).all():
                     q["w"], q["host"] = h["w"], id(h)
                     break
+    signs = [(p["V"].min(0), p["V"].max(0)) for p in said]
     kinds = {}
     for q in P:
+        q["sign"] = any((q["lo"] < a + .01).all() and (q["hi"] > b - .01).all() for a, b in signs)       # what is written on stays as long as the writing
         m = solid[q["i"]]["mat"]
         q["kind"] = ("print", round(2 * math.log2(q["w"]))) if "host" in q else (m.layer, m.label if len(m.label or "") < 3 else m.label[:6], q["n"], round(2 * math.log2(max(q["a"], 1e-9))))
         kinds.setdefault(q["kind"], []).append(q)
@@ -1791,7 +1899,9 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
         c, a = cost(), sum(q["a"] for q in l)
         if len(P) <= len(l) or c <= want * 1.2:
             break
-        if not (left + a < .07 * total or c > want * (2.2 if left + a < .3 * total and not l[0]["row"] else 3.2)):
+        if l[0].get("heap") and c < want * 3 or any(q["sign"] for q in l):
+            continue
+        if not (left + a < .07 * total or left + a < .3 * total and max(q["a"] for q in l) < .06 * total and c > want * (2.2 if not l[0]["row"] else 3.2)):          # what is large never goes: no table without its cloth
             continue
         left += a
         gone = {id(q) for q in l}
@@ -1808,19 +1918,23 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
                 np.add.at(vn, p["T"][q["all"], c], face_normals(p["V"], p["T"][q["all"]]))
             vn = vn[used]
             V = V + vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12) * q["grow"]
+        if q.get("heap", 1) > 1:
+            m, e = (q["lo"] + q["hi"]) / 2, (q["hi"] - q["lo"]) / 2
+            V = m + (V - m) * q["heap"] + [0, 0, e[2] * (q["heap"] - 1) * .6]
         if q["to"] < q["n"]:
-            V, T, C = _simpler(V, T, C, q["to"])
+            V, T, C = _simpler(V, T, C, q["to"], most=(.03, .08)[form - 1])
         if len(T):
             by.setdefault(q["i"], []).append((V, T, C))
     for i, l in by.items():
         o = np.cumsum([0, *(len(V) for V, _, _ in l)])
         res.append(_carry(solid[i], dict(solid[i], V=np.concatenate([V for V, _, _ in l]), T=np.concatenate([T + a for (_, T, _), a in zip(l, o)]), uv=np.concatenate([C for _, _, C in l]))))
-    if sum(len(p["T"]) for p in res) > whole * (1.8 if form == 1 else 1.6) and any(not p["mat"].label and not _leafy(p) for p in res):
+    if sum(len(p["T"]) for p in res if not p.get("text")) > whole * (1.8 if form == 1 else 1.6) and any(not p["mat"].label and not _leafy(p) and not p.get("text") for p in res):
         res = _lattice(res, whole * 1.3)
     return res
 
 
-def build(name, n, lod, cache):
+def build(name, n, lod, cache, kept=None):
+    """kept: the fine form as it was built before [(material, arrays)]; then only what the coarse ones need of it is made again"""
     if KINDS[name]["plain"]:
         return KINDS[name]["fn"](n, lod)
     d = KINDS[name]
@@ -1845,6 +1959,11 @@ def build(name, n, lod, cache):
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
     elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
+    if kept and lod == 0:
+        k.stand()
+        cache["tris"] = min(d["budget"], sum(len(a["index"]) for _, a in kept))
+        cache["size"] = max(np.max([a["position"].max(0) for _, a in kept], 0) - np.min([a["position"].min(0) for _, a in kept], 0))
+        return kept
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
     out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else max(min(budget(cache, lod), d["coarse"]), 0 if d["grown"] or d["group"] in SOFT else roomy(cache, lod)), 0 if own else lod)
     if lod == 0:

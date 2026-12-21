@@ -188,13 +188,32 @@ def earth(k, W, D, z, dome=.02, base=-.01):
         rim = np.minimum(np.minimum(u, 1 - u) * W, np.minimum(v, 1 - v) * D) < 1e-6
         h = z + dome * (1 - (2 * u - 1) ** 4) * (1 - (2 * v - 1) ** 4) + .018 * (vnoise(np.column_stack([u * W, v * D, 0 * u]), .09, 3, 3) - .5)
         return np.column_stack([(u - .5) * W, (v - .5) * D, np.where(rim, base, h)])
-    k.grid(fn, max(6, int(W / .10)), max(5, int(D / .10)), SOIL, uvfn=lambda u, v: (u * W, v * D))
+    a = (.10, .28, 9)[k.lod]
+    k.grid(fn, max((6, 4, 2)[k.lod], int(W / a)), max((5, 4, 2)[k.lod], int(D / a)), SOIL, uvfn=lambda u, v: (u * W, v * D))
 
 
 def border(k, W, D, h, how):
     """an edge round W x D, outside measure, h high; -> the thickness it takes"""
     g = np.random.default_rng((k.seed, 9))
     sides = [((0, -D / 2), 0, W), ((0, D / 2), 180, W), ((-W / 2, 0), 270, D), ((W / 2, 0), 90, D)]       # each seen from outside with its front to -y
+    if k.lod and how not in ("cedar", "old", "painted", "steel", "hoops"):                 # what is laid or driven in piece by piece: a few larger pieces without gaps, from far one a side
+        w, t, m, e = {"brick": (.21, .10, Mat("terracotta", "#8a4833", .95, wear=.3, dirt=.7, var=.1, scale=.5), 1.0), "sett": (.21, .10, Mat("concrete", "#7c7c7a", .9, wear=.3, dirt=.5), .98), "block": (.40, .10, Mat("concrete", "#a9a59a", .95, wear=.3, dirt=.6), 1.0),
+                      "stones": (.15, .13, Mat("concrete", "#a39d90", .85, wear=.1, dirt=.4), .85), "logs": (.17, .07, OLD, 1.05), "wattle": (9, .04, Mat("wood", "#7a5a3c", .9, wear=.1, dirt=.5), 1.05)}[how]
+        for i, ((x, y), rz, L) in enumerate(sides):
+            l = L if i < 2 else L - 2 * t
+            n = max(1, round(l / w)) if k.lod == 1 else 1
+            with k.at(x, y, 0, rz=rz):
+                for q in range(n):
+                    f, z = (g.uniform(.72, 1.22), g.uniform(.86, 1.12)) if n > 1 else (1, 1)
+                    if how == "stones" and k.lod == 1:
+                        with k.at((q + .5) * l / n - l / 2, t / 2, h * .1, rz=g.uniform(0, 60)):
+                            k.lathe([(l / n * .60, -.02), (l / n * .52, h * .42 * z), (0, h * .62 * z)], m.but(tint=lin(STONES[int(g.integers(len(STONES)))]) * f), 6, least=6, sy=g.uniform(.7, .9), sharp=100)
+                    else:
+                        k.box(((q + .5) * l / n - l / 2, t / 2 + (g.uniform(-.008, .008) if n > 1 else 0), h * e * z / 2 - .01), (l / n - (.010 if n > 1 else 0), t, h * e * z + .02), m.but(tint=m.tint * f), 0, grain=2 if how == "logs" else 0)
+                if how == "wattle" and k.lod == 1:
+                    for a in (np.arange(6) / 5 - .5) * (L - .03):
+                        k.box((a, .014, h * .56), (.018, .022, h * 1.16), OLD, 0, grain=2)
+        return {"stones": .13, "logs": .07, "wattle": .03}.get(how, t)
     if how in ("cedar", "old", "painted"):
         t = .038
         base = CEDAR if how == "cedar" else OLD
@@ -204,13 +223,13 @@ def border(k, W, D, h, how):
                 n = 2 if h > .2 else 1
                 for j in range(n):
                     m = base.but(tint=base.tint * g.uniform(.8, 1.15)) if how != "painted" else Mat("wood_paint", ["#d8b23a", "#3f7f9a", "#c4553a", "#5a9466"][i], .6, wear=.5, dirt=.5)
-                    k.box((0, t / 2, (j + .5) * h / n - .01), (l, t, h / n - .003), m, .004, (max(3, int(l / .25)), 1, 1), grain=0)
+                    k.box((0, t / 2, (j + .5) * h / n - .01), (l, t, h / n - .003), m, .004, (max(3, int(l / .25)) if not k.lod else 1, 1, 1), grain=0)
                 if how == "painted" and not k.lod:                                          # dots, waves and suns by several hands
                     for q in range(int(l / .115)):
                         s = g.uniform(.020, .032)
                         with k.at(-l / 2 + .07 + q * .115, -.0008, h * .48, rx=90):
                             k.lathe([(0, .0008), (s, .0008), (s, 0)], Mat("paint", ["#f2ead8", "#e8d24a", "#e0702e", "#7ac0c8", "#e890a8"][int(g.integers(5))], .6, wear=.4, dirt=.3), 9 if q % 3 else 5, detail=True)
-        if how != "painted":
+        if how != "painted" and not k.lod:
             for x in (-1, 1):
                 for y in (-1, 1):
                     k.box((x * (W / 2 - t - .022), y * (D / 2 - t - .022), h * .55), (.044, .044, h * 1.1), OLD, .004, grain=2, detail=True)
@@ -218,7 +237,7 @@ def border(k, W, D, h, how):
     if how == "steel":
         for (x, y), rz, L in sides:
             with k.at(x, y, 0, rz=rz):
-                k.box((0, .003, h / 2 - .01), (L, .005, h + .02), CORTEN, .001, (max(4, int(L / .15)), 1, 1))
+                k.box((0, .003, h / 2 - .01), (L, .005, h + .02), CORTEN, .001, (max(4, int(L / .15)) if not k.lod else 1, 1, 1))
         return .006
     if how in ("brick", "sett", "block"):
         w, t = {"brick": (.068, .10), "sett": (.105, .10), "block": (.395, .10)}[how]
@@ -259,12 +278,12 @@ def border(k, W, D, h, how):
         return .07
     if how == "hoops":
         for (x, y), rz, L in sides:
-            n = max(2, round(L / .21))
+            n = max(2, round(L / (.21, .21, .42)[k.lod]))
             with k.at(x, y, 0, rz=rz):
                 for q in range(n):
                     c, r, e = (q + .5) * L / n - L / 2, L / n * .56, .008 * (q % 2)
-                    k.tube([(c - r, e, -.02)] + [(c - r * math.cos(b), e, h * .62 + h * .42 * math.sin(b)) for b in np.linspace(0, math.pi, 9)] + [(c + r, e, -.02)], .0042, IRON, 6)
-                k.tube([(-L / 2, .004, h * .34), (L / 2, .004, h * .34)], .0036, IRON, 5)
+                    k.tube([(c - r, e, -.02)] + [(c - r * math.cos(b), e, h * .62 + h * .42 * math.sin(b)) for b in np.linspace(0, math.pi, (9, 4, 3)[k.lod])] + [(c + r, e, -.02)], .0042 * (1, 1.3, 1.6)[k.lod], IRON, 6 if not k.lod else 3)
+                k.tube([(-L / 2, .004, h * .34), (L / 2, .004, h * .34)], .0036, IRON, 5 if not k.lod else 3)
         return .02
     if how == "wattle":
         for i, ((x, y), rz, L) in enumerate(sides):
@@ -278,7 +297,7 @@ def border(k, W, D, h, how):
         return .03
 
 
-BEDS = dict(scale=(.95, 1.05), budget=8600, coarse=800, grown=True)
+BEDS = dict(scale=(.95, 1.05), budget=8600, coarse=1900, grown=True, own=1)          # own: nothing is left out of a border
 
 
 @kind("tree_border", 10, {}, "beds", **BEDS)
@@ -318,7 +337,7 @@ def planter_bench(k):
     for q in (-1, 1):
         with k.at(q * (L / 2 + s / 2), 0, 0):
             if n in (0, 1, 4):
-                m = 5 if n != 4 else 4
+                m = (5 if n != 4 else 4) if k.lod < 2 else 1
                 for i in range(m):
                     c = [CEDAR.but(tint=CEDAR.tint * g.uniform(.8, 1.15)), Mat("wood_paint", ["#3f6f7a", "#e3ddcc"][int(q > 0) ^ (i % 2)], .6, wear=.7, dirt=.5), None, None, OLD.but(tint=OLD.tint * g.uniform(.75, 1.2))][n]
                     for t, (x, y, rz) in enumerate(((0, -s / 2 + .011, 0), (0, s / 2 - .011, 0), (-s / 2 + .011, 0, 90), (s / 2 - .011, 0, 90))):
@@ -328,16 +347,16 @@ def planter_bench(k):
                 for x, y, a, b in ((0, -s / 2 + .025, s, .05), (0, s / 2 - .025, s, .05), (-s / 2 + .025, 0, .05, s - .1), (s / 2 - .025, 0, .05, s - .1)):
                     k.box((x, y, top / 2), (a, b, top), Mat("concrete", "#a6a39b", .85, wear=.25, dirt=.5), .006, (3, 1, 3))
             else:
-                m = 78 if not k.lod else 16
+                m = (78, 27, 12)[k.lod]
                 k.box((0, 0, top / 2 - .02), (s - .17, s - .17, top - .05), Mat("concrete", "#55524c", .95, wear=0, dirt=.6), .02)
                 for i in range(m):
                     a = i * 2.39996
                     f = max(abs(math.cos(a)), abs(math.sin(a)))
-                    stone(k, math.cos(a) / f * (s / 2 - .045), math.sin(a) / f * (s / 2 - .045), .02 + i / m * (top - .06), .052 if not k.lod else .085, g)
-                for i in range(6 if not k.lod else 0):
-                    z, e = .01 + i * (top - .01) / 5, -s / 2 + i * s / 5
-                    k.tube([(-s / 2, -s / 2, z), (s / 2, -s / 2, z), (s / 2, s / 2, z), (-s / 2, s / 2, z)], .002, wire, 4, closed=True, detail=True)
-                    k.tube([(e, -s / 2, 0), (e, -s / 2, top), (e, s / 2, top), (e, s / 2, 0)], .002, wire, 4, detail=True)
+                    stone(k, math.cos(a) / f * (s / 2 - .045), math.sin(a) / f * (s / 2 - .045), .02 + i / m * (top - .06), (.052, .072, .10)[k.lod], g)
+                for i in range((6, 4, 0)[k.lod]):
+                    z, e = .01 + i * (top - .01) / (5 if not k.lod else 3), -s / 2 + i * s / (5 if not k.lod else 3)
+                    k.tube([(-s / 2, -s / 2, z), (s / 2, -s / 2, z), (s / 2, s / 2, z), (-s / 2, s / 2, z)], .002 if not k.lod else .004, wire, 4 if not k.lod else 3, closed=True, detail=not k.lod)
+                    k.tube([(e, -s / 2, 0), (e, -s / 2, top), (e, s / 2, top), (e, s / 2, 0)], .002 if not k.lod else .004, wire, 4 if not k.lod else 3, detail=not k.lod)
             earth(k, s - .05, s - .05, top - .05, .015, top - .12)
             seed, k.seed = k.seed, k.seed + (q > 0)
             planting(k, s - .03, s - .03, top - .05, what)
@@ -345,7 +364,7 @@ def planter_bench(k):
     m, base = 3 if n != 4 else 2, CEDAR if n in (0, 2, 3) else OLD
     for i in range(m):                                                                     # the seat
         with k.warp(lambda V: V - [0, 0, 1] * (.004 * (1 - (V[:, 0] / L * 2) ** 2))[:, None]):
-            k.box((0, (i - (m - 1) / 2) * (s - .06) / m, H - .02), (L - .004, (s - .06) / m - .010, .040), base.but(tint=base.tint * g.uniform(.85, 1.12)), .005, (6, 1, 1), grain=0)
+            k.box((0, (i - (m - 1) / 2) * (s - .06) / m, H - .02), (L - .004, (s - .06) / m - .010, .040), base.but(tint=base.tint * g.uniform(.85, 1.12)), .005, (6 if not k.lod else 2, 1, 1), grain=0)
     for x in (-L / 4, L / 4):
         k.box((x, 0, H - .062), (.05, s - .10, .044), OLD, .003, grain=1)
     k.touch((0, -.10, H), .45, .5)

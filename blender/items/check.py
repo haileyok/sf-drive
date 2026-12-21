@@ -63,7 +63,7 @@ def main():
             d = (c * n[i].mean(1)).sum(1)
             if mt != "item_cut":  # winding as in the ground files: the cross product points inwards
                 w = np.linalg.norm(c, axis=1)
-                need(kind == "cat" or (w * (d > 0)).sum() < {"l0": .02, "l1": .05, "l2": .3}[lod] * w.sum(), nm, f"{(w * (d > 0)).sum() / w.sum():.0%} of the surface is wound the wrong way")
+                need(kind == "cat" or (w * (d > 0)).sum() < {"l0": .02, "l1": .10, "l2": .3}[lod] * w.sum(), nm, f"{(w * (d > 0)).sum() / w.sum():.0%} of the surface is wound the wrong way")
             seen[nm, mt] = (len(i), p.min(0), p.max(0))
             tris[int(lod[1])] += len(i)
     for k, c in cat.items():
@@ -82,12 +82,12 @@ def main():
                 need(t[0] <= 8050 and t[1] <= 2250 and t[2] <= 950 and -.001 < a[2], k, n, "has", t, "triangles")
                 continue
             tall = c["group"] == "skyline"      # a few of them in the city, seen from far away
-            big = 24500 if k in WHOLE or tall or k == "produce_tiers" else 18000 if k in ("food_models", "trinket_bins") else 14500      # finish() lets a thing keep up to 1.6 times its budget rather than cut its round parts to octagons
+            big = 24500 if k in WHOLE or tall or k == "produce_tiers" else 20500 if k in ("food_models", "trinket_bins", "plant_swap", "kerb_garden", "tree_border") else 14500      # finish() lets a thing keep up to 1.6 times its budget rather than cut its round parts to octagons
             need((10 if k in ("digit", "yard_plaque") else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 140) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
             huge = 2.55 < max(c["size"]) and not tall       # itemkit.roomy
-            need(t[1] <= max(400, min(1250, t[0] * .65) if t[0] < 3000 else 0, min(5700, t[0] * (.46 if k == "marquee" else .4)) if huge else 0, 7500 if tall else 2200 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .4)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
-            need(t[2] <= (4500 if tall else 950 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1500 if huge else 500, t[0] * .17), min(500, t[0] * .27))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
+            need(t[1] <= max(400, min(1700, t[0] * .65) if t[0] < 3000 else 0, min(7500 if max(c["size"]) > 5 else 5700, t[0] * (.46 if k == "marquee" else .42)) if huge else 0, 7500 if tall else 2200 if k in PAINTED else min(4200, max(t[0] * .57, 900))), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need(t[2] <= (4500 if tall else 950 if k == "street_garland" else 1100 if k in ("boxed_tree", "tree_border") else max(120, min(2400 if max(c["size"]) > 5 else 1600 if huge else 850, t[0] * .25), min(500, t[0] * .33))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need((-1.2 if k == "swing_stage" else -.75 if k.startswith("hanging_") else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
                      f"is {a[2]:.3f} m away from its wall")

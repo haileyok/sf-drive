@@ -48,6 +48,8 @@ def fruit(k, what, x, y, z, seg=9, tilt=70):
 def heap(k, what, W, D, z, layers=1, more=.1, seg=6):
     """a tray of W x D with fruit in it: full layers, and some on top"""
     r = FRUIT[what][0]
+    if k.lod:            # between fewer ones no empty tray shows
+        k.box((0, 0, z + r * (.36 + .75 * (layers - 1))), (W - .008, D - .008, r * (.72 + 1.5 * (layers - 1))), Mat("terracotta", lin(FRUIT[what][2][0]) * .62, .8, wear=0, dirt=.1, dust=0), 0)
     for lay in range(layers + 1):
         nx, ny = max(1, int((W - .01) / (r * 2.03)) - lay % 2), max(1, int((D - .01) / (r * 2.03)) - lay % 2)
         for i in range(nx):
