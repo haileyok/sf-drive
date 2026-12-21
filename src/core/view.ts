@@ -29,7 +29,7 @@ export class Horizon {
   private z = 0;
   private lift = 0;
   /** where the worker was last asked to look from */
-  private readonly asked = { x: NaN, y: 0, z: 0 };
+  private readonly asked = { x: NaN, y: 0, z: 0, roam: 0 };
   /** metres between the eye and the last look */
   private off = 0;
   /** false: there's no look yet, or the eye was inside a house then */
@@ -73,17 +73,17 @@ export class Horizon {
 
   /** Looks around again when the eye has moved. */
   update(x: number, y: number, z: number): void {
-    const { asked } = this, loose = Math.min(1.2, 0.25 + Math.max(0, view.speed - 3) * 0.06);
+    const { asked } = this, roam = view.speed > 12 ? 1 : 0, loose = Math.min(1.2, 0.25 + Math.max(0, view.speed - 3) * 0.06);
     this.off = Math.hypot(x - this.x, z - this.z);
     // hidden from a place above is hidden from here too; what is hidden from far away may not be
     const known = this.seen && this.off < Math.max(8, view.speed * 0.15) && y < this.y + this.lift + 0.05;
     if (known !== this.known) { this.known = known; this.round++; }
-    if (!this.worker || !this.spare || (Math.abs(x - asked.x) < loose && Math.abs(z - asked.z) < loose && Math.abs(y - asked.y) < 0.15)) return;
-    asked.x = x; asked.y = y; asked.z = z;
+    if (!this.worker || !this.spare || (Math.abs(x - asked.x) < loose && Math.abs(z - asked.z) < loose && Math.abs(y - asked.y) < 0.15 && roam === asked.roam)) return;
+    asked.roam = roam; asked.x = x; asked.y = y; asked.z = z;
     const slope = this.spare;
     this.spare = null;
     // higher for whoever moves: the way may go up until the next answer
-    this.worker.postMessage({ x, y, z, lift: 0.3 + Math.min(1, view.speed * 0.04), roam: view.speed > 12 ? 1 : 0, slope }, [slope.buffer]);
+    this.worker.postMessage({ x, y, z, lift: 0.3 + Math.min(1, view.speed * 0.04), roam, slope }, [slope.buffer]);
   }
 
   /** How many metres higher the eye may still go before what this look hides doesn't count any more. */
@@ -125,6 +125,8 @@ class Room {
   frame = -1e9;
   round = -1;
   known = false;
+  /** made in peace: every piece is asked, also those that were in sight before */
+  full = false;
 }
 /**
  * Not everybody asks in the same frame: there are three rooms for each view, each a little smaller than the one before. In metres: how far the sun's maps may move.
@@ -180,6 +182,8 @@ class View {
   share = 1;
   /** ?all: everything counts as seen, for comparing pictures */
   off = false;
+  /** no rooms: everybody asks in every frame, for comparing times */
+  strict = false;
 
   /** Before the picture is drawn. */
   look(camera: Camera, viewProjection: Matrix): void {
@@ -218,7 +222,7 @@ class View {
    */
   enter(phase: number): number {
     if (this.room) return this.room.turn;
-    if (this.slot > 4 || this.off) return 0;
+    if (this.slot > 4 || this.off || this.strict) return 0;
     const r = this.rooms[this.slot][phase], i = this.slot * SIZES.length + phase;
     if (this.checked[i] !== this.turn) {
       this.checked[i] = this.turn;
@@ -240,12 +244,12 @@ class View {
   private left(r: Room, phase: number): boolean {
     const { K, P } = r, { now: N, eye: e, horizon: H, exact: E } = this, known = !!H?.known;
     const same = N[0] * K[0] + N[1] * K[1] + N[2] * K[2], level = N[3] * K[3] + N[4] * K[4] + N[5] * K[5], dx = e.x - K[6], dy = e.y - K[7], dz = e.z - K[8];
-    const age = this.frames - r.frame;
-    // what a new look around hides may wait a little
-    if (same > r.cos && level > r.cos && dx * dx + dy * dy + dz * dz < r.far * r.far && dy <= r.rise && Math.abs(N[6] - K[9]) < 0.01 * N[6] && Math.abs(N[7] - K[10]) < 0.01 * N[7] && known === r.known && (age < 24 || !H || H.round === r.round)) return false;
+    const age = this.frames - r.frame, far = Math.min(2.5, Math.max(0.75, this.speed * 0.1)) * SIZES[phase];
+    // what a new look around hides may wait a little, and so may a smaller room for whoever has stopped
+    if (same > r.cos && level > r.cos && dx * dx + dy * dy + dz * dz < r.far * r.far && dy <= r.rise && Math.abs(N[6] - K[9]) < 0.01 * N[6] && Math.abs(N[7] - K[10]) < 0.01 * N[7] && known === r.known
+      && (age < 24 || (r.full && (!H || H.round === r.round) && r.far < far * 1.5 && r.wide < 0.08))) return false;
     // whoever turns quickly gets more room, so that not every frame asks again
     const wide = (r.wide = same > 0.5 && !(same > r.cos && level > r.cos) && age < 5 ? Math.min(0.2, r.wide * 1.6) : Math.max(0.06, r.wide * 0.8)) * SIZES[phase];
-    const far = Math.min(2.5, Math.max(0.75, this.speed * 0.1)) * SIZES[phase];
     const x = Math.tan(Math.min(1.45, Math.atan(1 / N[6]) + 1.25 * wide)) * N[6], y = Math.tan(Math.min(1.45, Math.atan(1 / N[7]) + 1.25 * wide)) * N[7];
     const lx = Math.sqrt(x * x + N[6] * N[6]) * far, ly = Math.sqrt(y * y + N[7] * N[7]) * far;
     for (let i = 0; i < 4; i++) {
@@ -255,7 +259,7 @@ class View {
     P[3] += lx; P[7] += lx; P[11] += ly; P[15] += ly; P[19] += far;
     for (let i = 0; i < 6; i++) K[i] = N[i];
     K[6] = e.x; K[7] = e.y; K[8] = e.z; K[9] = N[6]; K[10] = N[7];
-    r.cos = Math.cos(wide); r.far = far; r.rise = known ? H!.above(e.y) : Infinity; r.frame = this.frames; r.round = H?.round ?? -1; r.known = known;
+    r.cos = Math.cos(wide); r.far = far; r.rise = known ? H!.above(e.y) : Infinity; r.frame = this.frames; r.round = H?.round ?? -1; r.known = known; r.full = age >= 24;
     return true;
   }
 
@@ -420,14 +424,14 @@ export class Pieces implements Choosy {
     c.triangles = 0;
     const m = all || mirror ? 0 : view.cut(this.box, x, y, z);
     if (m < 0) return;
-    const { Q, K } = view, horizon = view.pass === "picture" && !all && view.horizon?.known ? view.horizon : null, slack = view.slack, starts = c.start, counts = c.count;
+    const { Q, K } = view, every = !!view.room?.full, horizon = view.pass === "picture" && !all && view.horizon?.known ? view.horizon : null, slack = view.slack, starts = c.start, counts = c.count;
     let end = -1, runs = 0, sum = 0;
     pieces: for (let i = 0, o = 0; i < n; i++, o += row) {
       for (let k = 0; k < m; k += 4) if (Q[k] * T[o + K[k]] + Q[k + 1] * T[o + K[k + 1]] + Q[k + 2] * T[o + K[k + 2]] + Q[k + 3] < 0) continue pieces;
       if (shows && !shows(T[o + 8])) continue;
       if (horizon) {
         // what was in sight may stay so for two more times: that only draws too much
-        if (hidden[i] !== 1 || (i + turn) % 3 === 0) hidden[i] = horizon.hides(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z, slack) ? 2 : 1;
+        if (every || hidden[i] !== 1 || (i + turn) % 3 === 0) hidden[i] = horizon.hides(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z, slack) ? 2 : 1;
         if (hidden[i] === 2) continue;
       } else if (mirror && !view.sees(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z)) continue;
       const first = T[o], len = T[o + 1];
