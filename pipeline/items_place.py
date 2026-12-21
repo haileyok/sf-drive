@@ -40,13 +40,14 @@ LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the
 FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), "tree_redwood": ("cypress_litter", 5), "tree_eucalyptus": ("gum_litter", 5), "tree_ginkgo": ("ginkgo_litter", 2), "tree_plane": ("plane_litter", 0),
         "tree_magnolia": ("magnolia_litter", 1), "tree_ficus": ("ficus_litter", 4), "tree_cherry": ("cherry_litter", 3), "tree_plum": ("plum_litter", 7), "tree_olive": ("olive_litter", 4), "tree_elm": ("elm_litter", 6),
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
+ROOMY = {"koi_pond"}
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
 
 
 class Place:
     def __init__(self):
-        self.cat, self.tiles, self.disc, self.door, self.used, self.n = CAT, {}, {}, {}, {}, {}
+        self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.lone, self.rooms_ = {}, None
         self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
@@ -128,6 +129,11 @@ class Place:
         if kind in LIFT:       # a blanket with all of it on the grass
             r = max(CAT[kind]["size"][0], CAT[kind]["size"][2]) / 2 + .25
             return all(items_ground.name(np.asarray(p, float) + (r * np.cos(t), r * np.sin(t))) in ("lawn", "park") for t in np.arange(8) * np.pi / 4)
+        if kind in ROOMY:       # let into the ground: level soil all round it, no wall of a raised bed and no trunk
+            r = max(CAT[kind]["size"][0], CAT[kind]["size"][2]) / 2 + .3
+            q = np.asarray(p, float) + r * np.column_stack([np.cos(np.arange(8) * np.pi / 4), np.sin(np.arange(8) * np.pi / 4)])
+            if any(items_ground.name(e) not in items_ground.SOFT for e in q) or np.ptp(on_ground(q)) > .10 + .24 * r or any(np.hypot(*(p - e)) < r + .3 for a in (-1, 0, 1) for b in (-1, 0, 1) for e in self.trunks.get((int(p[0] // 8) + a, int(p[1] // 8) + b), ())):
+                return False
         return g not in items_ground.SOFT if kind in items_ground.HARD else g in items_ground.SOFT or place in ("tree_bed", "litter") if kind in items_ground.GREEN else True
 
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):
@@ -542,6 +548,7 @@ def run(near=None, to=None):
                             P.block(p + np.array([np.cos(r[3]), -np.sin(r[3])]) * t * (1.3 if k == "bus_shelter" else .6), .5)
                 if tree:
                     trees.append((p, r[1], k))
+                    P.trunks.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append(p)
                     crowns.setdefault((int(p[0] // 8), int(p[1] // 8)), []).append((p, k))
                 elif k.startswith("lamp") and "pole_banner" in CAT:
                     lamps.append((p, r[1], r[3]))
@@ -553,7 +560,8 @@ def run(near=None, to=None):
             garage.setdefault(r[0], []).append((p, n, w))
             if rnd("drain", *r[2:4]) < .07:
                 P.put("trench_drain", p + n * .35, None, np.arctan2(*n), ("drain", *r[2:4]), "driveway", .5 * rnd("dl", *r[2:4]), .001)
-        for t in np.arange(w / 2 - .1, 4.4 if r[1] == "garage" else max(0, r[8] or 0) + .75, .7):
+        end = 4.4 if r[1] == "garage" else max(0, r[8] or 0) + .75
+        for t in np.arange(min(w / 2 - .1, end - .1), end, .7):                       # a wide door without steps counts, too
             q = p + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
     shops, front, polys, boxes, back, rooms = {}, [], [], [], [], {}

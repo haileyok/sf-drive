@@ -214,6 +214,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   seen from a street, an alley or a lot, no work twice within 45 m (murals 160 m). Everything lettered is invented. Such recipes are `plain=True`: they return the finished arrays for each form.
 - Parklets: `parklets()` in items_sites.py puts them in free stretches of the parking lane before cafes, restaurants and bars. The deck is .33 m above the lowest point of the mesh and lies flush with the
   walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
+- Two sets need no program of their own; `pick()` finds them by the names of the places in the recipe: what people have outgrown (`recipes_outgrown.py`: `kerb_bulk`, `sidewalk_home`, `driveway`, `yard`)
+  and what comes and goes by the back door (`recipes_backdoor.py`: `alley`, `loading_dock`, `restaurant`, `grocery`, `cafe`, `street_work`, `construction`; raccoons and skunks in `alley`, `yard` and `park`).
+- `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
 the kind had half chosen its look too (tall hedges stood in one look of six). In `put()` a look is a share of all looks (0..1) or a whole number: that look of the recipe or one made of it later.
