@@ -344,12 +344,13 @@ class Look:
     def letters(s, text, font, size, depth, mat, x=0, y=0, z=0, bev=0.0, width=None, detail=False, **kw):
         """raised lettering in the x-y plane, readable from +z, centred on x, y; size = height of a capital, width = squeeze it to this"""
         flat = depth <= .004      # painted on: only its face, with fewer points on the curves
-        key = (text, font, s.lod, flat, size < .05)
+        near = s.lod == 0 or s.lod == 1 and size >= .09      # large words are read from across the street
+        key = (text, font, s.lod, flat, size < .05, near)
         if key not in s.cache:
             c = bpy.data.curves.new("t", "FONT")
             f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
             c.font = bpy.data.fonts.load(str(f), check_existing=True)
-            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 2 if flat and size < .05 else 3, 0 if flat else .5, "BOTH"
+            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if not near else 2 if s.lod or flat and size < .05 else 3, 0 if flat else .5, "BOTH"
             o = bpy.data.objects.new("t", c)
             bpy.context.scene.collection.objects.link(o)
             me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
@@ -357,8 +358,8 @@ class Look:
             b.from_mesh(me)
             if flat:
                 w = np.ptp([v.co[:2] for v in b.verts], 0)
-                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if s.lod else .01 if size < .05 else .006))
-                bmesh.ops.dissolve_limit(b, angle_limit=math.radians(32 if s.lod else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if not near else .01 if size < .05 else .010 if s.lod else .006))
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 22 if size < .05 else 19 if s.lod else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
                 bmesh.ops.triangulate(b, faces=b.faces)
                 b.normal_update()
                 for q in b.faces:
@@ -594,16 +595,18 @@ class Look:
                     U += [(R.max() * math.cos(q), R.max() * math.sin(q)) for q in a]
         s.add(V, F, mat, U, sharp=sharp, detail=detail, **kw)
 
-    def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, **kw):
-        """outline (x, y) with holes, extruded along z with bevelled rims; use k.at to turn it"""
+    def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, steps=1, **kw):
+        """outline (x, y) with holes, extruded along z with bevelled rims, round ones with more steps; use k.at to turn it"""
         from mapbox_earcut import triangulate_float64
         rings = [np.asarray(pts, float)[:, :2]] + [np.asarray(h, float)[:, :2] for h in holes]
         area = lambda p: .5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         rings = [p if (area(p) > 0) == (i == 0) else p[::-1] for i, p in enumerate(rings)]
-        b = 0 if s.lod else min(bev, (z1 - z0) * .45)
+        b = 0 if s.lod > (steps > 1) else min(bev, (z1 - z0) * .45)
+        steps = 1 if s.lod else steps
         V, F = [], []
         n = sum(map(len, rings))
-        levels = [(z0, b), (z0 + b, 0), (z1 - b, 0), (z1, b)] if b else [(z0, 0), (z1, 0)]
+        turn = [(b * (1 - math.cos(a)), b * (1 - math.sin(a))) for a in np.linspace(0, math.pi / 2, steps + 1)]
+        levels = [(z0 + d, o) for d, o in turn] + [(z1 - d, o) for d, o in turn[::-1]] if b else [(z0, 0), (z1, 0)]
         ins = []
         for p in rings:
             d = np.roll(p, -1, 0) - p
@@ -1026,15 +1029,21 @@ class Look:
         for p in parts:
             p["V"] = p["V"] + shift
         touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
+        _face_out(parts, s.ground, s.wall, s.seed)
         total = sum(len(p["T"]) for p in parts)
         if form:
             parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
+            _face_out(parts, s.ground, s.wall, s.seed)          # what is taken off and drawn together leaves open pieces
         elif total > budget:
             _thin(parts, budget / total)
+        _backs(parts, s.ground, s.wall, form)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
         out = {}
+        airy = getattr(s, "airy", 0)      # cards count as closed sheets when the light is measured; where they stand so close that this makes them black, a recipe gives some of it back
         for p, ao in zip(parts, occ):
             m, V, T = p["mat"], p["V"], p["T"]
+            if airy and p["out"] is not None and _leafy(p):
+                ao = airy + (1 - airy) * ao
             nr = _smooth(V, T, p["sharp"])
             if p["out"] is not None:
                 nr = nr * (1 - p["amount"]) + p["out"][T] * p["amount"]
@@ -1073,15 +1082,19 @@ class Look:
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
             q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), (2 if m.label.startswith("far_") else 1) / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
                                   np.full(len(V), m.rough), (128 + sgn) / 255])
-            o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
-            i = T.reshape(-1)
-            o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
             n = nr.reshape(-1, 3)
+            i = T.reshape(-1)
             n = np.where(np.linalg.norm(n, axis=1, keepdims=True) < .5, vn[i] + (np.linalg.norm(vn[i], axis=1, keepdims=True) < .5) * np.array([0, 0, 1.0]), n)
-            o["normal"].append(np.column_stack([-n[:, 0], n[:, 2], -n[:, 1]]))
-            o["uv"].append(p["uv"].reshape(-1, 2))
-            o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[i])
-            o["isurf"].append(np.rint(np.clip(q, 0, 1) * 255).astype(np.uint8)[i])
+            back = np.repeat(p["back"], 3) if "back" in p else np.zeros(len(i), bool)
+            for on, name in ((~back, "glow" if m.glow else "item_cut" if m.cut else "item"), (back, "item_cut")):      # item_cut is drawn from both sides
+                if not on.any():
+                    continue
+                o, j = out.setdefault(name, dict(position=[], normal=[], uv=[], itint=[], isurf=[])), i[on]
+                o["position"].append(np.column_stack([-V[j, 0], V[j, 2], -V[j, 1]]))
+                o["normal"].append(np.column_stack([-n[on, 0], n[on, 2], -n[on, 1]]))
+                o["uv"].append(p["uv"].reshape(-1, 2)[on])
+                o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[j])
+                o["isurf"].append(np.rint(np.clip(q, 0, 1) * 255).astype(np.uint8)[j])
         res = []
         for name in sorted(out):
             a = {k: np.concatenate(v) for k, v in out[name].items()}
@@ -1205,6 +1218,8 @@ def _edges(V, T):
 def _occlusion(parts, rays, seed, ground, wall=False):
     V, T, o = [], [], 0
     for p in parts:
+        if p.get("coat"):      # hair lies on a skin and has its light
+            continue
         V.append(p["V"])
         T.append(p["T"] + o)
         o += len(p["V"])
@@ -1235,7 +1250,9 @@ def _occlusion(parts, rays, seed, ground, wall=False):
         for c in range(3):
             np.add.at(vn, t[:, c], fn)
         vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
-        if p["mat"].cut:
+        if p.get("coat"):
+            W, vn = W + p["out"] * .008, p["out"]
+        elif p["mat"].cut:
             vn = np.where(vn[:, 2:3] < 0, -vn, vn)
         ref = np.where(np.abs(vn[:, 2:3]) < .9, np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))
         x = np.cross(ref, vn)
@@ -1420,6 +1437,143 @@ def _sheet(P, uv):
     return np.column_stack([R * k, np.ones(4)]) @ M, R @ ax.T + c
 
 
+def _agree(p, W, isl, edge, n):
+    """turns triangles so that neighbours lie the same way round, where a recipe has mixed them up -> the part's triangles"""
+    T, m = p["T"], len(W)
+    way = np.concatenate([W[:, 0] < W[:, 1], W[:, 1] < W[:, 2], W[:, 2] < W[:, 0]])
+    k = np.nonzero(n[edge] == 2)[0]
+    k = k[np.argsort(edge[k], kind="stable")]
+    a, b = k[0::2], k[1::2]
+    odd = way[a] == way[b]              # both run along their edge the same way: one of them is wrong
+    sick = np.unique(isl[a[odd] % m])
+    if not len(sick):
+        return T
+    near = {}
+    for i, j, o in zip(a % m, b % m, odd):
+        if isl[i] in sick:
+            near.setdefault(i, []).append((j, o)), near.setdefault(j, []).append((i, o))
+    turn = {}
+    for i in near:
+        if i in turn:
+            continue
+        turn[i], todo = False, [i]
+        while todo:
+            c = todo.pop()
+            for j, o in near[c]:
+                if j not in turn:
+                    turn[j] = turn[c] ^ bool(o)
+                    todo.append(j)
+    t = np.array([i for i, v in turn.items() if v], int)
+    p["T"], p["uv"] = T.copy(), p["uv"].copy()
+    p["T"][t], p["uv"][t] = p["T"][t][:, ::-1], p["uv"][t][:, ::-1]
+    return p["T"]
+
+
+def _face_out(parts, ground, wall, seed):
+    """Turns the pieces that lie with their back to the world. `add` turns what is closed by its volume; a dish, a disc, a sheet has none, and what it says there is by chance:
+    from a few places on such a piece rays go out on both sides, and the side from which more of them get away is its front."""
+    todo = []
+    for p in parts:
+        if p["mat"].cut or p.get("text") or p["out"] is not None:
+            continue
+        T = p["T"]
+        _, W = np.unique(np.rint(p["V"] * 1e5).astype(np.int64), axis=0, return_inverse=True)
+        W = W.ravel()[T]
+        isl = _islands(W, int(W.max()) + 1)
+        e = np.sort(np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]]), 1)
+        q, inv, n = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+        T = _agree(p, W, isl, inv.ravel(), n)
+        rim = np.bincount(np.tile(isl, 3), weights=n[inv.ravel()] == 1, minlength=isl.max() + 1) > 0
+        N = face_normals(p["V"], T)
+        C = p["V"][T]
+        mid = np.zeros((isl.max() + 1, 3))
+        np.add.at(mid, isl, C.mean(1))
+        mid /= np.maximum(np.bincount(isl), 1)[:, None]
+        vol = np.bincount(isl, weights=((C[:, 0] - mid[isl]) * N).sum(1))
+        for i in np.nonzero(rim | (vol < 0))[0]:
+            todo.append((p, np.nonzero(isl == i)[0], N))
+    if not todo:
+        return
+    off, P, F = 0, [], []
+    for p in parts:
+        P += [tuple(v) for v in p["V"]]
+        F += [tuple(int(i) + off for i in t) for t in p["T"]]
+        off += len(p["V"])
+    A = np.array(P)
+    lo, hi = A.min(0) - 3, A.max(0) + 3
+    for on, q in ((ground, [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]),
+                  (wall, [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])])):
+        if on:
+            F.append(tuple(range(len(P), len(P) + 4)))
+            P += q
+    cast, g = BVHTree.FromPolygons(P, F).ray_cast, np.random.default_rng((seed, 5))
+    for p, t, N in todo:
+        a = np.linalg.norm(N[t], axis=1)
+        if a.sum() < 1e-12:
+            continue
+        got = np.zeros(2)
+        for i in g.choice(t, 14, p=a / a.sum()):
+            n = N[i] / np.linalg.norm(N[i])
+            w = g.dirichlet((1, 1, 1))
+            c = w @ p["V"][p["T"][i]]
+            D = g.normal(0, 1, (7, 3))
+            D = D / np.linalg.norm(D, axis=1, keepdims=True) + n
+            for d in D / np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-6):
+                for j, s in enumerate((1, -1)):
+                    got[j] += cast(Vector(c + s * n * .0012), Vector(s * d))[0] is None
+        if got[1] > 1.4 * got[0] + 2:
+            p["T"], p["uv"] = p["T"].copy(), p["uv"].copy()
+            p["T"][t], p["uv"][t] = p["T"][t][:, ::-1], p["uv"][t][:, ::-1]
+
+
+def _backs(parts, ground, wall, form):
+    """p["back"]: the triangles whose back somebody can see: cloth, paper, the inside of a cup, what the coarse forms have lost a side of. They are drawn from both sides"""
+    P, F, todo = [], [], []
+    for p in parts:
+        o, T = len(P), p["T"]
+        P += [tuple(v) for v in p["V"]]
+        F += [tuple(int(i) + o for i in t) for t in T]
+        if p["mat"].cut or not len(T):
+            continue
+        todo.append(p)
+    if not todo:
+        return
+    A = np.array(P)
+    lo, hi = A.min(0) - 3, A.max(0) + 3
+    for on, q in ((ground, [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]),
+                  (wall, [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])])):
+        if on:
+            F.append(tuple(range(len(P), len(P) + 4)))
+            P += q
+    cast = BVHTree.FromPolygons(P, F).ray_cast
+    k = np.arange(17) + .5
+    ct, ph = np.sqrt(1 - k / 17), k * 2.399963
+    H = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
+    bary = lambda n: np.array([(1 - r, r * (1 - v), r * v) for r, v in ((math.sqrt((i + .5) / n), i * .618034 % 1) for i in range(n))])  # noqa: E731
+    few, some, many = np.full((4, 3), .1) + np.vstack([np.full((1, 3), .7 / 3), np.eye(3) * .7]), bary(12), bary(40)
+    for p in todo:
+        p["back"] = np.zeros(len(p["T"]), bool)
+        N = -face_normals(p["V"], p["T"])
+        size = np.linalg.norm(N, axis=1)
+        N /= np.maximum(size[:, None], 1e-15)
+        for t in range(len(N)):
+            n, C = N[t], p["V"][p["T"][t]]
+            x = np.cross((0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0), n)
+            x /= max(np.linalg.norm(x), 1e-9)
+            D, got = H @ np.stack([x, np.cross(n, x), n]), 0
+            if ground:
+                D = D[D[:, 2] > -.2]                                                       # eyes are above most things
+            for q in few @ C if size[t] < .0004 or not form and size[t] < .002 else some @ C if size[t] < .02 else many @ C:
+                o = Vector(q + n * .0003)
+                got += sum(cast(o, Vector(d))[0] is None for d in D)
+                if got > (not form):
+                    p["back"][t] = True
+                    break
+        if p["mat"].glow:                                                                  # what shines has no form with two sides: a second one, turned round
+            t = p.pop("back")
+            p["T"], p["uv"] = np.concatenate([p["T"], p["T"][t][:, ::-1]]), np.concatenate([p["uv"], p["uv"][t][:, ::-1]])
+
+
 def _seen(parts, ground, wall):
     """for every triangle of the solid parts: can it be seen from anywhere outside?"""
     off = np.cumsum([0, *(len(p["V"]) for p in parts)])
@@ -1572,16 +1726,24 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
             vol, area = abs(np.einsum("ij,ij->i", C[:, 0] - C[0, 0], np.cross(C[:, 1], C[:, 2])).sum()) / 6, sz[t].sum() / 2
             ext = np.ptp(C.reshape(-1, 3), axis=0)
             if seen[t].any() and np.linalg.norm(ext) >= small:
-                P.append(dict(i=i, t=t[seen[t]], n=int(seen[t].sum()), a=sz[t[seen[t]]].sum() / 2, thick=vol / max(area, 1e-9), all=t, c=C.reshape(-1, 3).mean(0), grow=0.0, row=False, lo=C.min((0, 1)), hi=C.max((0, 1))))
+                v = t if form == 1 and whole > 2400 and p.get("text") else t[seen[t]]                          # of a letter nothing is left out
+                P.append(dict(i=i, t=v, n=len(v), a=sz[v].sum() / 2, thick=vol / max(area, 1e-9), all=t, c=C.reshape(-1, 3).mean(0), grow=0.0, row=False, lo=C.min((0, 1)), hi=C.max((0, 1))))
     if not P:
         return res or parts
     least = lambda q: min(q["n"], 10 if q["n"] < 40 else 16)  # noqa: E731
+    for q in P:
+        q["read"] = False
+    big = [q for q in P if solid[q["i"]].get("text")]
+    if form == 1 and want > 2200 and sum(q["n"] for q in big) < 3400:           # what is painted on a lorry can still be read across the street
+        want += sum(q["n"] for q in big)
+        for q in big:
+            q["read"] = True
 
     def cost():
         r = np.array([math.sqrt(q["a"]) for q in P])
         r /= r.sum()
         for q, w in zip(P, r):
-            q["to"] = q["n"] if q["n"] <= 12 else int(min(q["n"], max(least(q), want * w)))
+            q["to"] = q["n"] if q["n"] <= 12 or q["read"] else int(min(q["n"], max(least(q), want * w)))
         return sum(q["to"] for q in P)
     if cost() > want * (1.5 if form == 1 else 1.2):         # rows of the same thing
         rows = {}
@@ -1682,11 +1844,19 @@ def build(name, n, lod, cache):
     elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
-    out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)
+    out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else max(min(budget(cache, lod), d["coarse"]), 0 if d["grown"] or d["group"] in SOFT else roomy(cache, lod)), 0 if own else lod)
     if lod == 0:
         cache["tris"] = sum(len(a["index"]) for _, a in out)
         cache["size"] = max(np.max([a["position"].max(0) for _, a in out], 0) - np.min([a["position"].min(0) for _, a in out], 0))
     return out
+
+
+SOFT = {"skyline", "paint", "flowers", "greens", "plants", "bush", "scrub", "nature"}
+
+
+def roomy(cache, lod):
+    """what is as large as a lorry fills the picture from 14 m still, and few such things stand in the city"""
+    return 0 if cache["size"] < 2.6 else min(620 * cache["size"], 5200, cache["tris"] * .32) if lod == 1 else min(125 * cache["size"], 1150, cache["tris"] * .075)
 
 
 def budget(cache, lod):

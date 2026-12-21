@@ -20,7 +20,9 @@ interface Kind { min: number[]; max: number[]; looks: number; places: Record<str
   /** what a look says is true only of these kinds of shops; `own`: it bears a name, so there must be no other sign */
   fits?: Record<string, { for: number[]; own?: number }>;
   /** what is painted on walls: left, bottom, right, top of each look */
-  box?: [number, number, number, number][] }
+  box?: [number, number, number, number][];
+  /** half width, depth and height of each look without its longest shoots */
+  each?: [number, number, number][] }
 type Row = [string, number, number, number, number, number, number];
 const [dir, catPath, out, shard, shards, paintPath] = process.argv.slice(2);
 /** `grit`: x, z, radius, how much is painted there; `walls`: side walls one sees from an alley or a lot, with the ground at both ends (pipeline/items_fixtures.py) */
@@ -104,6 +106,10 @@ const BIG = ["mural_wide", "mural_tall", "mural_small"], TAGS = ["tag_marker", "
 /** The looks of a thing that suit a shop. */
 const suits = (k: string, o: ShopSpot) => Array.from({ length: CAT[k].looks }, (_, i) => i).filter((i) => { const f = CAT[k].fits?.[i]; return !f || (f.for.includes(o.kind) && !(f.own && o.sign)); });
 const has = (k: string) => k in CAT, HOME = new Set(["flats", "apartments", "house"]), SHOP = new Set(["mixed", "retail"]);
+/** What climbs up walls, and how often. */
+const CLIMB: [string, number][] = [["bougainvillea", 3], ["creeping_fig", 2.4], ["ivy_wall", 1.2], ["jasmine_wall", 1.6], ["potato_vine", 1.6], ["trumpet_vine", 1.1], ["wisteria_wall", 1], ["vine_column", 5]];
+/** The garage door that garage_vine is made for: height, half its width, where its stem stands (HEAD, DOOR in blender/items/recipes_climb.py); 2 and 7 have one on both sides. */
+const VINE = { head: 2.25, half: 1.32, stem: 1.49, both: [2, 7] };
 /** number of the trade (SHOP_ROOMS in parts.ts) that hangs a striped pole beside its door */
 const BARBER = 5;
 const count: Record<string, number> = {};
@@ -313,7 +319,62 @@ function building(b: Building, rows: Row[], tile: string): void {
     for (const o of gates) if (r() < g * (home ? 0.09 : 0.45)) P(["tag_spray", "throwup", "buff_patch", "tag_marker", "tag_spray", "stencil"][Math.floor(r() * 6)], () => o[2], o[0] + 0.15, o[1] - 0.15, true);
     const many = g > 1.5 ? Math.ceil(len / 3) : home ? 0 : 1;               // alleys that are known for it are full of them
     for (let t = 0; t < many; t++) if (r() < 0.03 + 0.12 * Math.min(1, g) + (g > 1.5 ? 0.6 : 0)) for (const k of r() < 0.5 ? BIG : [...BIG].reverse()) if (P(k, (u) => groundAt(w, u, len), 0.1, len - 0.1)) break;
+    // plants up the front, where nobody has painted
+    key = 200000 + kept * 40;
+    if (home) for (const o of gates) if (r() < 0.22) over(F, face, o[0], o[1], o[2], len);
+    for (let t = 0; t < n; t++) if (r() < (home ? 0.11 : 0.012)) climb(F, face, (u) => groundAt(w, Math.min(len, Math.max(0, u)), len), (len * t) / n + 0.05, (len * (t + 1)) / n - 0.05);
     key = kept;
+  }
+
+  /** Something that climbs up bare wall between two places. Bricks, boards and mouldings are nothing to it, windows are. */
+  function climb(F: Frame, face: Face, ground: (u: number) => number, a: number, e: number): boolean {
+    const kinds = CLIMB.filter(([k]) => CAT[k]?.each), all = kinds.reduce((q, [, p]) => q + p, 0);
+    for (let t = 0; t < 26 && all; t++) {
+      let p = r() * all;
+      const k = (kinds.find(([, q]) => (p -= q) <= 0) ?? kinds[0])[0], c = CAT[k], q = Math.floor(r() * c.looks), size = c.scale[0] + (c.scale[1] - c.scale[0]) * r(), hw = c.each![q][0] * size, hh = c.each![q][2] * size, room = e - a - 2 * hw;
+      if (room < 0) continue;
+      const u = a + hw + room * r(), y = Math.min(ground(u - hw * 0.4), ground(u + hw * 0.4)) - 0.02;
+      const at = face.flat(u - hw * 0.94, u + hw * 0.94, y + 0.4, y + hh * 0.96, 0.13);
+      if (Number.isNaN(at) || face.out(u - hw * 0.5, u + hw * 0.5, y + 0.06, y + 0.4) > at + 0.12) continue;
+      put(k, F, u, y, at - 0.01, (q + 0.5) / c.looks, 0, size); face.take(u - hw, u + hw, y, y + hh);
+      return true;
+    }
+    return false;
+  }
+
+  /** A plant up one side of a garage door (a, e: its sides, foot: its sill) and along above it. */
+  function over(F: Frame, face: Face, a: number, e: number, foot: number, len: number): boolean {
+    const c = CAT.garage_vine, uc = (a + e) / 2;
+    if (!c?.each) return false;
+    let head = NaN;                                                         // where the wall comes forward again above the door
+    for (let v = foot + 1.7; v < foot + 3.1 && Number.isNaN(head); v += CELL) { const q: number[] = []; for (let u = a + 0.2; u < e - 0.2; u += 0.1) q.push(face.out(u, u + 0.06, v, v + 0.04)); if (q.sort((x, y) => x - y)[q.length >> 1] > -0.06) head = v - foot; }
+    const size = Math.max((e - a) / 2 / VINE.half, head / VINE.head);
+    if (!(size > 0.8 && size < 1.25)) return false;
+    const y = foot + head - VINE.head * size, first = Math.floor(r() * c.looks), low = Math.max(foot + 2.62, foot + head + 0.03), top = foot + head + 0.5;
+    const band = Math.max(face.flat(a, e, foot + head + 0.05, Math.min(top, low), 0.3, true), top > low ? face.flat(a, e, low, top, 0.3) : -9);
+    if (Number.isNaN(band)) return false;
+    for (let t = 0; t < c.looks; t++) {
+      const q = (first + t) % c.looks, both = VINE.both.includes(q), s = q % 2 ? -1 : 1, hw = c.each[q][0] * size;
+      if (uc - hw < -0.1 || uc + hw > len + 0.1) return false;
+      const strip = (m: number) => { const u = uc + m * VINE.stem * size; return face.flat(u - 0.15, u + 0.15, foot + 0.3, foot + head, 0.1); };
+      const at = both ? Math.max(strip(-1), strip(1)) : strip(s);
+      if (Number.isNaN(at) || (both && Math.abs(strip(-1) - strip(1)) > 0.08)) continue;
+      put("garage_vine", F, uc, y, Math.max(at, band - 0.14), (q + 0.5) / c.looks, 0, size); face.take(uc - hw, uc + hw, foot, foot + head + 0.8);
+      return true;
+    }
+    return false;
+  }
+
+  /** A wall grown over by creeping fig, as wide and as high as it has got. */
+  function overgrown(F: Frame, face: Face, ground: (u: number) => number, a: number, e: number): void {
+    const c = CAT.creeping_fig, wide = Math.min(e - a, 4 + 7 * r()), u0 = a + (e - a - wide) * r(), high = 2.2 + 3.2 * r(), lean = (r() - 0.5) * 1.6;
+    if (!c?.each || wide < 3) return;
+    for (let j = 0, i = 0; j * 1.55 < high; j++) for (let u = u0 + 1 + 0.4 * r(); u < u0 + wide - 0.8; u += 1.35 + 0.4 * r(), i++) {
+      const q = [0, 1, 2, 0, 1][Math.floor(r() * 5)], size = c.scale[0] + (c.scale[1] - c.scale[0]) * r(), hw = c.each[q][0] * size, hh = c.each[q][2] * size;
+      if (j * 1.55 > high * (1 - 0.6 * Math.abs((u - u0) / wide - 0.5 + 0.2 * lean)) + 0.5 * r()) continue;
+      const y = ground(u) - 0.03 + j * 1.55 + (j ? 0.2 * (r() - 0.5) : 0), at = face.flat(u - hw * 0.85, u + hw * 0.85, y + (j ? 0.05 : 0.3), y + hh * 0.9, 0.13);
+      if (!Number.isNaN(at)) put("creeping_fig", F, u, y, at - 0.004 * (i % 3), (q + 0.5) / c.looks, 0, size);
+    }
   }
 
   /** What people keep on their fire escapes: pots and chairs where nothing is in the way, washing, planters, lamps and banners on the rail. */
@@ -428,7 +489,7 @@ function building(b: Building, rows: Row[], tile: string): void {
         sheet = [u - half - 0.1, u + half + 0.1, y - 0.1, y + B.max[1] + 0.1];
       }
     }
-    const g = grit(w), n = Math.max(1, Math.round(len / 10));
+    const g = grit(w), n = Math.max(1, Math.round(len / 10)), before = rows.length;
     if (r() < 0.12 + 0.6 * g) {
       const g0 = Math.min(ya, yb), face = new Face(0, g0 - 0.1, len, Math.min(8, part1(b) - g0 + 0.2), CELL, -0.6, 1.5);
       look(face);
@@ -437,6 +498,14 @@ function building(b: Building, rows: Row[], tile: string): void {
       for (let t = 0; t < (g > 1.5 ? Math.ceil(len / 2.5) : 1); t++) if (r() < 0.45 * Math.max(1, g)) for (const k of r() < 0.6 ? BIG : [BIG[1], BIG[0], BIG[2]]) if (P(k, run, 0.2, len - 0.2)) break;
       if (r() < 0.5) P(r() < 0.35 ? "piece" : "throwup", run, 0.15, len - 0.15);
       for (let t = 0; t < n * 2; t++) if (r() < 0.25 + 0.5 * g) P(r() < 0.25 ? "throwup" : TAGS[Math.floor(r() * TAGS.length)], run, 0.15, len - 0.15);
+    }
+    // and what grows there
+    key = 2000000 + kept * 40 + 700 * sides;
+    const wild = r();
+    if (!sheet && g < 1.5 && wild < (home ? 0.17 : 0.1)) {
+      const face = new Face(0, Math.min(ya, yb) - 0.1, len, Math.min(8, part1(b) - Math.min(ya, yb) + 0.2), CELL, -0.6, 1.5);
+      look(face);
+      if (rows.length === before) { if (wild < 0.05) overgrown(F, face, run, 0.1, len - 0.1); else for (let t = 0; t < n; t++) if (r() < 0.6) climb(F, face, run, (len * t) / n + 0.05, (len * (t + 1)) / n - 0.05); }
     }
     key = kept;
   }

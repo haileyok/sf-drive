@@ -216,17 +216,16 @@ async function start() {
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
+  props.also = (x, z, r, out) => items.solids(x, z, r, out);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   part(first, "street lights", lamps.init());
   part(first, "street names", track("streets", roads.init()));
   part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky, seen)));
   part(rest, "billboards", streets.then(() => boards.init()));
   void seen.then(() => props.later());
-  /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
-  const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
-  part(rest, "what windows mirror", after.then(() => fronts.facade.mirrors(scene, turn)));
+  part(rest, "what windows mirror", after.then(() => fronts.facade.mirrors(scene)));
   part(rest, "items", items.init(texels));
-  part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(turn, whenIdle())));
+  part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(whenIdle())));
   void seen.then(() => houses.release());
   if (texels > soon) part(rest, "finer ground", after.then(async () => {
     const idle = whenIdle();
@@ -257,7 +256,7 @@ async function start() {
   if (player) { const girl = streets.then(() => player.load()); part(rest, "player", girl); part(rest, "player from close by", Promise.all([girl, seen]).then(() => player.finer())); }
   // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
   const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
-  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => seen).then(() => crowd.load(turn, who || undefined)));
+  if (crowd) part(rest, "people", poles.catch(() => {}).then(() => seen).then(() => crowd.load(whenIdle(), who || undefined)));
   const sound = picture || /[?&]sound=0/.test(location.search) ? null : new Sound({ camera, heights, env, drive, player, traffic, signals, crowd });
   /** in or out of the car; before there is any traffic only the wish */
   let ride = false;

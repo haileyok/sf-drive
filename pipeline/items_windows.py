@@ -10,38 +10,71 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from common import WORK
+from common import REPO, WORK
 from items_rnd import rnd
+
+try:
+    from buildings_furniture import Furniture
+except ImportError:
+    Furniture = None
 
 OPEN = os.environ.get("WINDOWS", "1") == "1"
 # shop kinds of src/buildings/layers.ts (SHOP_ROOMS): what stands on the floor behind the glass, and what on a plinth
 WINDOW = {0: ("lamp_group ceramics_shelf toy_shelf book_display table_setting globe_desk", "cake_stand book_display toy_shelf"), 1: ("mannequin mannequin mannequin dress_form jeans_table", "shoe_display bag_display hat_stand jewel_bust"),
-          2: ("bar_stool elephant_ear calathea_clump", "cake_stand coffee_grinder"), 3: ("elephant_ear calathea_clump roast_window bottle_shelf steamer_stack fish_tank", "lucky_cat"), 4: ("shell_chairs laundry_cart washer", ""),
-          5: ("shell_chairs elephant_ear", "lucky_cat"), 6: ("easel_painting easel_painting small_bronze ceramics_shelf", ""), 7: ("fruit_stand basket_stack can_pyramid chip_rack soda_stack tv_wall", "lucky_cat"),
-          8: ("bar_stool bottle_shelf arcade_cabinet", ""), 9: ("guitar_stand record_bin book_cart globe_desk hifi_stack", "book_display")}
-ROWS = {"bar_stool": .62, "washer": .95, "mannequin": .82, "guitar_stand": .6}      # these come side by side, metres apart, all of one kind
-ONCE = {"lucky_cat", "coffee_grinder", "tv_wall", "roast_window", "bottle_shelf", "fish_tank", "steamer_stack", "globe_desk", "hifi_stack", "table_setting", "jeans_table", "chip_rack", "laundry_cart", "can_pyramid", "arcade_cabinet"}
+          2: ("bar_stool elephant_ear calathea_clump", "cake_stand coffee_grinder"), 3: ("elephant_ear calathea_clump roast_window bottle_shelf steamer_stack fish_tank host_stand", "lucky_cat"), 4: ("shell_chairs laundry_cart washer folding_table", ""),
+          5: ("shell_chairs elephant_ear towel_tower", "lucky_cat"), 6: ("easel_painting easel_painting small_bronze ceramics_shelf", ""), 7: ("fruit_stand basket_stack can_pyramid chip_rack soda_stack tv_wall", "lucky_cat"),
+          8: ("bar_stool bottle_shelf arcade_cabinet pool_table pinball", ""), 9: ("guitar_stand record_bin book_cart globe_desk hifi_stack reading_chair", "book_display")}
+ROWS = {"bar_stool": .62, "washer": .95, "mannequin": .82, "guitar_stand": .6, "hood_dryer": .78, "pinball": .80}      # these come side by side, metres apart, all of one kind
+ONCE = {"lucky_cat", "coffee_grinder", "tv_wall", "roast_window", "bottle_shelf", "fish_tank", "steamer_stack", "globe_desk", "hifi_stack", "table_setting", "jeans_table", "chip_rack", "laundry_cart", "can_pyramid", "arcade_cabinet",
+        "show_globes", "herb_rail", "pot_rack", "train_set", "block_tower", "dolls_house", "rocking_horse", "key_board", "iron_safe", "nail_bins", "rope_reels", "thread_wall", "wedding_cake", "pasta_rack", "sake_barrels", "host_stand",
+        "wig_heads", "towel_tower", "pool_table", "reading_chair", "coat_stand", "candle_table", "crystal_tray", "mask_stand", "pet_bed", "cigar_boxes", "folding_table"}
 TURNED = {"shell_chairs"}      # who sits here looks into the shop
 # farther in, 2.2 to 2.8 m behind the glass: what stands there, how far apart, how likely in a shop, how much of the length it takes
 BACK = {4: ("dryer_bank", .81, .95, .8), 5: ("barber_station", 1.5, .95, .9), 7: ("drink_fridge", .74, .8, .5), 8: ("jukebox arcade_cabinet", .95, .7, .45)}
 # What the name on the sign promises (SIGNS in blender/facades/build_textures.py, 16th column of shops.json): on the floor, on a plinth, along the back. "kind:0,2-4" = only these looks.
 SHOWS = {
-    0: ("tool_board:0-2 shop_shelf:6 step_ladder tool_board:0-2", "paint_tins", "shop_shelf:6 tool_board:0-2"), 1: ("tea_jars shop_shelf:0,1 tea_jars basket_group vase_group", "orchid_pots", "shop_shelf:0,1"),
-    2: ("fabric_bolts shop_shelf:4 old_machine:1", "", "shop_shelf:4 fabric_bolts:3"), 3: ("tool_board:3 shop_shelf:6 step_ladder", "paint_tins", "shop_shelf:6"), 4: ("lamp_group floor_lamp", "", ""),
-    5: ("table_setting shop_shelf:5 ceramics_shelf", "", "shop_shelf:5 ceramics_shelf"), 6: ("book_display shop_shelf:9 globe_desk old_machine:0,5", "book_display:0,2", "shop_shelf:9 magazine_rack"),
-    7: ("toy_shelf shop_shelf:9 kids_bike kids_scooter", "toy_shelf", "shop_shelf:9 toy_shelf"), 8: ("shop_shelf:8,3 orchid_pots", "", "shop_shelf:8,3"), 9: ("table_setting shop_shelf:5 basket_group tea_jars", "cake_stand", "shop_shelf:5"),
-    10: ("fabric_bolts basket_group shop_shelf:4 sock_rack", "", "fabric_bolts:3 shop_shelf:4"), 11: ("shop_shelf:8,3 magazine_rack", "", "shop_shelf:8,3"), 12: ("toy_shelf lamp_group luggage_stack shop_shelf:9 globe_desk kids_scooter basket_stack", "book_display toy_shelf", "shop_shelf:9"), 13: ("tool_board:1,0", "", "tool_board:1"),
-    14: ("pet_goods", "dog_bowl", "pet_goods:1,3 shop_shelf:8"), 15: ("bookshelf step_ladder ceramics_shelf", "", "ceramics_shelf"),
-    16: ("mannequin gown mannequin", "hat_stand jewel_bust bag_display", "clothes_rail"), 17: ("fabric_bolts dress_form old_machine:1 shop_shelf:4", "", "fabric_bolts:3 shop_shelf:4"), 18: ("shoe_display shop_shelf:7", "shoe_display", "shop_shelf:7"),
-    19: ("hat_stand mannequin", "hat_stand", "hat_stand"), 20: ("sock_rack shoe_display", "", "sock_rack"), 21: ("gown:0,1 gown:0-2", "jewel_bust shoe_display", ""), 22: ("clothes_rail old_machine luggage_stack mannequin trophies lamp_group hifi_stack guitar_stand jeans_table", "hat_stand bag_display", "clothes_rail"),
-    23: ("clothes_rail mannequin jeans_table luggage_stack", "shoe_display bag_display", "clothes_rail"), 24: ("dress_form old_machine:1 fabric_bolts dress_form", "", "clothes_rail fabric_bolts:3"), 25: ("clothes_rail", "", "clothes_rail"),
-    27: ("bread_table:0-3 donut_trays:1,2 bread_table:4", "cake_stand", ""), 29: ("bread_table:0-3 bread_table:0,1", "cake_stand", ""), 30: ("tea_jars tea_jars shop_shelf:0 vase_group", "coffee_grinder", ""), 32: ("donut_trays:0 donut_trays:0,1", "cake_stand", ""),
-    33: ("citrus_pot fruit_stand", "", ""), 36: ("tea_jars shop_shelf:0 table_setting vase_group", "cake_stand", ""), 37: ("donut_trays:2 bread_table:4", "cake_stand", ""),
-    39: ("cheese_table bread_table:0 bottle_shelf", "", ""), 45: ("fish_tank crab_pots", "lucky_cat", ""), 54: ("cheese_table bottle_shelf elephant_ear", "", ""), 55: ("firewood", "", ""), 57: ("fish_tank bottle_shelf", "", ""),
-    71: ("flower_buckets orchid_pots flower_buckets vase_group:0,1,3", "orchid_pots", ""), 72: ("", "", ""), 73: ("easel_painting picture_stack wall_mirror", "", ""), 74: ("ceramics_shelf vase_group vase_group lamp_group", "", "ceramics_shelf"),
-    75: ("easel_painting small_bronze picture_stack", "", ""), 76: ("picture_stack easel_painting magazine_rack", "", ""), 77: ("elephant_ear calathea_clump snake_plant rubber_plant plant_stand cactus_pot orchid_pots", "", ""), 78: ("lamp_group floor_lamp", "", ""),
-    79: ("bottle_shelf soda_stack can_pyramid", "", "bottle_shelf"), 81: ("fruit_stand basket_stack melon_bin", "", ""), 82: ("bottle_shelf cheese_table can_pyramid", "", "bottle_shelf"), 86: ("magazine_rack old_machine:3", "", "magazine_rack"), 87: ("fruit_stand basket_stack melon_bin", "", ""),
-    88: ("bottle_shelf bar_stool", "", "bottle_shelf"), 93: ("book_display old_machine:0 globe_desk book_cart", "book_display:0,2", "book_display:0,2"), 94: ("book_display book_cart globe_desk luggage_stack", "book_display:0,2", "book_display:0,2")}
+    0: ("tool_board:0-2 shop_shelf:6 step_ladder tool_board:0-2 key_board nail_bins rope_reels", "paint_tins", "shop_shelf:6 tool_board:0-2"),
+    1: ("tea_jars shop_shelf:0,1 tea_jars basket_group vase_group herb_rail herb_rail crystal_tray candle_table:1,3", "orchid_pots", "shop_shelf:0,1"),
+    2: ("fabric_bolts shop_shelf:4 old_machine:1 button_jars thread_wall wool_basket button_jars", "", "shop_shelf:4 fabric_bolts:3"),
+    3: ("tool_board:3 shop_shelf:6 step_ladder stained_glass stained_glass", "paint_tins", "shop_shelf:6"), 4: ("lamp_group floor_lamp", "", ""),
+    5: ("table_setting shop_shelf:5 ceramics_shelf pot_rack crockery pot_rack crockery basin_stack:1,3", "", "shop_shelf:5 ceramics_shelf"),
+    6: ("book_display shop_shelf:9 globe_desk old_machine:0,5 paper_birds wrapping_rolls paper_birds paper_parasols:0,1", "book_display:0,2", "shop_shelf:9 magazine_rack"),
+    7: ("toy_shelf shop_shelf:9 kids_bike kids_scooter train_set block_tower dolls_house rocking_horse plush_pile train_set ball_net:0,3 toy_tiers:0,3", "toy_shelf", "shop_shelf:9 toy_shelf"),
+    8: ("shop_shelf:8,3 orchid_pots show_globes herb_rail", "", "shop_shelf:8,3"),
+    9: ("table_setting shop_shelf:5 basket_group tea_jars pot_rack crockery candle_table wrapping_rolls", "cake_stand", "shop_shelf:5"),
+    10: ("fabric_bolts basket_group shop_shelf:4 sock_rack thread_wall button_jars wool_basket", "", "fabric_bolts:3 shop_shelf:4"),
+    11: ("shop_shelf:8,3 magazine_rack show_globes show_globes", "", "shop_shelf:8,3"),
+    12: ("toy_shelf lamp_group luggage_stack shop_shelf:9 globe_desk kids_scooter basket_stack train_set plush_pile block_tower mask_stand candle_table wrapping_rolls toy_tiers paper_parasols:0,1,2 scarf_ladder:3,4", "book_display toy_shelf", "shop_shelf:9"),
+    13: ("tool_board:1,0 key_board iron_safe key_board iron_safe", "", "tool_board:1"), 14: ("pet_goods pet_bed pet_bed", "dog_bowl", "pet_goods:1,3 shop_shelf:8"),
+    15: ("bookshelf step_ladder ceramics_shelf crockery", "", "ceramics_shelf"), 16: ("mannequin gown mannequin coat_stand mask_stand scarf_ladder:1,2 tote_rack:2", "hat_stand jewel_bust bag_display", "clothes_rail"),
+    17: ("fabric_bolts dress_form old_machine:1 shop_shelf:4 thread_wall wool_basket button_jars wool_basket", "", "fabric_bolts:3 shop_shelf:4"),
+    18: ("shoe_display shoe_boxes:0 shop_shelf:7", "shoe_display", "shop_shelf:7"), 19: ("hat_stand mannequin coat_stand:1 cap_spinner:0-2", "hat_stand", "hat_stand"), 20: ("sock_rack shoe_display wool_basket", "", "sock_rack"),
+    21: ("gown:0,1 gown:0-2", "jewel_bust shoe_display", ""),
+    22: ("clothes_rail old_machine luggage_stack mannequin trophies lamp_group hifi_stack guitar_stand jeans_table coat_stand reading_chair crockery rocking_horse dolls_house mask_stand", "hat_stand bag_display", "clothes_rail"),
+    23: ("clothes_rail mannequin jeans_table luggage_stack coat_stand reading_chair tote_rack:2 scarf_ladder:0,2", "shoe_display bag_display", "clothes_rail"),
+    24: ("dress_form old_machine:1 fabric_bolts dress_form thread_wall button_jars bagged_clothes:1", "", "clothes_rail fabric_bolts:3"),
+    25: ("clothes_rail bagged_clothes bagged_clothes bagged_clothes:0,3 thread_wall", "", "clothes_rail"), 26: ("bar_stool elephant_ear coffee_sacks calathea_clump", "cake_stand coffee_grinder", ""),
+    27: ("bread_table:0-3 donut_trays:1,2 bread_table:4 wedding_cake wedding_cake", "cake_stand", ""), 28: ("coffee_sacks bar_stool elephant_ear", "coffee_grinder cake_stand", ""),
+    29: ("bread_table:0-3 bread_table:0,1 wedding_cake", "cake_stand", ""), 30: ("tea_jars tea_jars shop_shelf:0 vase_group crockery", "coffee_grinder", ""),
+    31: ("gelato_case gelato_case bar_stool elephant_ear", "", ""), 32: ("donut_trays:0 donut_trays:0,1", "cake_stand", ""), 33: ("citrus_pot fruit_stand", "", ""),
+    36: ("tea_jars shop_shelf:0 table_setting vase_group crockery crockery", "cake_stand", ""), 37: ("donut_trays:2 bread_table:4", "cake_stand", ""),
+    39: ("cheese_table bread_table:0 bottle_shelf pasta_rack pasta_rack wine_crates:3,0", "", ""), 40: ("food_models:0,2 food_models:0 fish_tank elephant_ear host_stand", "lucky_cat", ""),
+    41: ("steamer_stack food_models:2 roast_window fish_tank tea_jars", "lucky_cat lucky_bamboo:0-2", ""), 42: ("food_models:1 sake_barrels sake_barrels food_models:1 calathea_clump host_stand", "lucky_cat", ""),
+    44: ("food_models:0,2 steamer_stack food_models:0 host_stand", "lucky_cat", ""), 45: ("fish_tank crab_pots host_stand", "lucky_cat", ""),
+    48: ("wine_crates firewood host_stand bottle_shelf elephant_ear", "", ""), 49: ("food_models:0,2 sake_barrels food_models:0 host_stand", "lucky_cat", ""),
+    53: ("steamer_stack food_models:2 fish_tank host_stand", "lucky_cat lucky_bamboo:0-2", ""), 54: ("cheese_table bottle_shelf elephant_ear pasta_rack wine_crates host_stand", "", ""), 55: ("firewood host_stand", "", ""),
+    57: ("fish_tank bottle_shelf wine_crates host_stand", "", ""), 63: ("shell_chairs towel_tower:2 elephant_ear shell_chairs", "", ""),
+    64: ("polish_rack towel_tower polish_rack candle_table:0,3 elephant_ear", "lucky_cat lucky_bamboo:0-2", ""), 65: ("wig_heads hood_dryer shell_chairs hood_dryer elephant_ear", "", ""),
+    66: ("shell_chairs towel_tower:2 coat_stand", "", ""), 67: ("wig_heads hood_dryer polish_rack wig_heads shell_chairs", "", ""),
+    68: ("flash_board flash_board flash_board mask_stand shell_chairs", "", ""), 69: ("towel_tower polish_rack crystal_tray elephant_ear", "", ""),
+    71: ("flower_buckets orchid_pots flower_buckets vase_group:0,1,3", "orchid_pots", ""), 72: ("", "", ""), 73: ("easel_painting picture_stack wall_mirror stained_glass", "", ""),
+    74: ("ceramics_shelf vase_group vase_group lamp_group crockery crockery", "", "ceramics_shelf"), 75: ("easel_painting small_bronze picture_stack paper_birds stained_glass mask_stand", "", ""),
+    76: ("picture_stack easel_painting magazine_rack", "", ""), 77: ("elephant_ear calathea_clump snake_plant rubber_plant plant_stand cactus_pot orchid_pots lucky_bamboo:3", "", ""),
+    78: ("lamp_group floor_lamp stained_glass", "", ""), 79: ("bottle_shelf soda_stack can_pyramid wine_crates wine_crates", "", "bottle_shelf"), 81: ("fruit_stand basket_stack melon_bin", "", ""),
+    82: ("bottle_shelf cheese_table can_pyramid wine_crates cigar_boxes", "", "bottle_shelf"), 86: ("magazine_rack old_machine:3 cigar_boxes cigar_boxes", "", "magazine_rack"),
+    87: ("fruit_stand basket_stack melon_bin", "", ""), 88: ("bottle_shelf bar_stool wine_crates host_stand", "", "bottle_shelf"),
+    93: ("book_display old_machine:0 globe_desk book_cart reading_chair coat_stand", "book_display:0,2", "book_display:0,2"),
+    94: ("book_display book_cart globe_desk luggage_stack reading_chair crockery", "book_display:0,2", "book_display:0,2")}
 BRIGHT = {4, 78}      # shops of lamps
 BARE = {72}           # the room itself has the things right behind the pane: glasses on blocks
 # kind 6 is four sorts of shop; where the row has no name, the byte of its light says which (from 138 on: pictures, flowers, ceramics and lamps, optician)
@@ -136,6 +169,9 @@ def run(P, near=None):
         if what in P.cat and corners.clash(i_, P.cat[what], p, h):
             n["left out at corners"] = n.get("left out at corners", 0) + 1
             return False
+        if stands and what in P.cat and stands.clash(i_, P.cat[what], p, y, h, size or 1):
+            n["left out, furniture stands there"] = n.get("left out, furniture stands there", 0) + 1
+            return False
         if what in P.cat and P.put(what, p, y, h, key, "shop_window", look, shop=shop, size=size):
             n[what] = n.get(what, 0) + 1
             return True
@@ -143,6 +179,9 @@ def run(P, near=None):
 
     rooms = [r for rows in json.loads(f.read_text()).values() for r in rows]
     hidden, corners = behind(rooms), Corners(rooms)
+    f = Path(os.environ.get("FURNITURE") or REPO / "public/assets/facades/furniture.bin")
+    stands = Furniture(rooms, f) if Furniture and f.exists() else None               # counters, shelves and tables that the rooms bring themselves
+    n["furniture known"] = int(stands is not None)
     n["left out, behind another front"] = len(hidden)
     for i_, r in enumerate(rooms):
         if i_ in hidden:

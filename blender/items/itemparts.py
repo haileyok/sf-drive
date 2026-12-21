@@ -379,10 +379,10 @@ def paper_cup(k, label, lid=True, sleeve=False, crush=0.0, r0=.029, r1=.0405, h=
         w = Mat("paper", "#efece6", .55, wear=0, dirt=.2, var=.02)
         k.lathe(fillet([(0, .006), (r0 - .002, .006), (r0 - .001, 0), (r0, 0), (r1, h - .002), (r1 + .0016, h - .001), (r1 + .0014, h + .0018), (r1 - .0006, h + .0012), (r1 - .001, h - .004), (r0 - .001, .008), (0, .008)],
                        [0, .001, .0005, .001, .0004, .001, .001, .001, .001, .002, 0]), w, 26, least=8)
-        m = Mat(label=label, rough=.5, wear=.1, dirt=.25)
+        m, skin = Mat(label=label, rough=.5, wear=.1, dirt=.25), .0011 if crush else .0003      # a crushed one bends in facets: the print has to stay outside
         for i in range(4 if crush else 1):
             n = 4 if crush else 1
-            _ring(k, m, *(lambda a, b: (r0 + (r1 - r0) * a + .0003, a * (h - .004) + .001, b * (h - .004) + .001, a, b))(i / n, (i + 1) / n), seg=26, r1=r0 + (r1 - r0) * (i + 1) / n + .0003)
+            _ring(k, m, *(lambda a, b: (r0 + (r1 - r0) * a + skin, a * (h - .004) + .001, b * (h - .004) + .001, a, b))(i / n, (i + 1) / n), seg=26, r1=r0 + (r1 - r0) * (i + 1) / n + skin)
         if sleeve:
             a, b = .28, .82
             _ring(k, Mat(label="sleeve", rough=.9, dirt=.2), r0 + (r1 - r0) * a + .0016, a * h, b * h, 0, 1, 26, r0 + (r1 - r0) * b + .0016, 90)
