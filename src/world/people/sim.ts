@@ -11,7 +11,7 @@ export const SIZE = 20;
 export const TREAD = 7;
 
 /** What the sim has to know of a look: people.json. */
-export interface Look { share: number; tall: [number, number]; kind: string[]; stride: number; walk: Clip; stands: Clip[]; /** where talking and then listening are in `stands`, behind the others; 0 for people who cannot */ talk: number; pace: number; choices: number[] }
+export interface Look { share: number; tall: [number, number]; kind: string[]; stride: number; walk: Clip; stands: Clip[]; /** where talking and then listening are in `stands`, behind the others; 0 for people who cannot */ talk: number; pace: number; choices: number[]; /** how somebody who runs walks when they are held up; as many moments as the run, the same heel first */ slow?: { walk: Clip; stride: number } }
 export interface Clip { first: number; moments: number; seconds: number; /** looks where the clip itself looks: at a phone, at whoever they talk to */ still?: boolean }
 
 const WALKS = 0, WAITS = 1, STANDS = 2;
@@ -28,6 +28,8 @@ export interface Person {
   /** a step ago */
   x0: number; y0: number; z0: number; yaw0: number;
   walk: number; walk0: number; stand: number; stand0: number; mix: number; mix0: number; clip: number;
+  /** runs just now: then `mix` is the share of the run, the rest is their walk. Else, and for everybody else, the share of the walk, and the rest stands */
+  runs: boolean;
   /** where they'd like to end up, as a direction */
   aim: number; since: number; until: number; face: number; waitAt: number;
   /** goes with: keeps beside that person, 1 on the right, -1 on the left */
@@ -207,7 +209,7 @@ export class Sim {
     const at = this.net.spot(e, s, this.p), [look, colours] = this.guise(hour, at.x, at.z), l = this.looks[look], dir = this.rnd() < 0.5 ? 1 : -1, tall = l.tall[0] + (l.tall[1] - l.tall[0]) * this.rnd();
     const p: Person = {
       id: this.ids++, look, tall, colours, pace: l.pace * (0.88 + 0.26 * this.rnd()), bold: this.rnd(), keep: 0.08 + 0.5 * this.rnd(), does: WALKS, e, dir, s, off: 0, next: -1,
-      x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, x0: 0, y0: 0, z0: 0, yaw0: 0, walk: this.rnd() * l.walk.moments, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1,
+      x: 0, y: 0, z: 0, yaw: 0, v: 0, grade: 0, x0: 0, y0: 0, z0: 0, yaw0: 0, walk: this.rnd() * l.walk.moments, walk0: 0, stand: 0, stand0: 0, mix: 1, mix0: 1, runs: !!l.slow,
       clip: Math.floor(this.rnd() * (l.talk || l.stands.length)), aim: 0, since: this.time, until: 0, face: NaN, waitAt: 0, friend: null, side: 1, stop: -1, gaze: 0, gaze0: 0, sees: AHEAD, way: 0, whom: null, till: 0, turned: 0, lat: 0, flee: 0, held: 0,
     };
     p.stand = this.rnd() * l.stands[p.clip].moments;
@@ -217,7 +219,11 @@ export class Sim {
     this.people.push(p);
     return p;
   }
-  private keepStill(p: Person): void { p.x0 = p.x; p.y0 = p.y; p.z0 = p.z; p.yaw0 = p.yaw; p.walk0 = p.walk; p.stand0 = p.stand; p.mix0 = p.mix; p.gaze0 = p.gaze; }
+  /** A run and a walk fade into each other, a walk and standing too; a run and standing, half and half, would be a crouch. The change comes where only the walk is there, so nobody sees it. */
+  private gait(p: Person): void {
+    if (p.runs && p.mix <= 0) { p.runs = false; p.mix = 1; } else if (!p.runs && p.mix >= 1 && p.v > 1.3 && this.looks[p.look].slow) { p.runs = true; p.mix = 0; }
+  }
+  private keepStill(p: Person): void { this.gait(p); p.x0 = p.x; p.y0 = p.y; p.z0 = p.z; p.yaw0 = p.yaw; p.walk0 = p.walk; p.stand0 = p.stand; p.mix0 = p.mix; p.gaze0 = p.gaze; }
 
   private drop(i: number): void {
     const p = this.people[i];
@@ -251,7 +257,7 @@ export class Sim {
     this.keepStill(f); this.keepStill(p);
   }
   private stand(p: Person, o: Spot): void {
-    p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = p.face; p.v = 0; p.mix = 0; this.keepStill(p);
+    p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = p.face; p.v = 0; p.runs = false; p.mix = 0; this.keepStill(p);
   }
 
   /** Who has to wait at the kerb takes a free place there: beside those who stand already, or in a row behind them. */
@@ -289,7 +295,7 @@ export class Sim {
 
   /** What somebody looks at: mostly where they go, now and then at a friend, somebody who comes along, a window, the cars. The head follows, not farther than a neck turns. */
   private look(p: Person): void {
-    const l = this.looks[p.look], still = l.pace >= RUNS || (p.mix > 0.5 ? l.walk.still : l.stands[p.clip].still);
+    const l = this.looks[p.look], still = p.runs || (p.mix > 0.5 ? l.walk.still : l.stands[p.clip].still);
     if (this.time > p.till) {
       const r = this.rnd(), f = p.friend ?? this.people.find((q) => q.friend === p) ?? null, stands = p.does !== WALKS;
       p.whom = null; p.sees = AHEAD; p.till = this.time + 1.4 + 3 * this.rnd();
@@ -479,13 +485,12 @@ export class Sim {
     const o2 = n.spot(p.e, clamp(s + 0.8 * p.dir, 0, n.len[p.e]), this.q), g = clamp((o2.y - o.y) / 0.8, -0.35, 0.35) * p.dir * (o.dx * Math.sin(p.yaw) + o.dz * Math.cos(p.yaw));
     p.grade += (g - p.grade) * 0.35;
     // the clips: a stride of the walk is as long as the leg allows, standing goes by the clock
-    // who runs and is held up takes shorter steps, not slower ones: the run fades into standing
-    const runs = l.pace >= RUNS, stride = l.stride * (p.tall / 1.72) * (0.72 + 0.28 * Math.min(1.5, p.v / l.pace)) * (runs ? Math.max(0.35, p.mix) : 1);
+    const own = l.slow, stride = (p.tall / 1.72) * (!own ? l.stride * (0.72 + 0.28 * Math.min(1.5, p.v / l.pace)) : p.runs ? own.stride + (l.stride * (0.72 + 0.28 * Math.min(1.5, p.v / l.pace)) - own.stride) * p.mix : own.stride * (0.72 + 0.28 * Math.min(1.5, p.v / 1.35)));
     p.walk += (p.v * STEP * l.walk.moments) / stride;
     const c = l.stands[p.clip], round = Math.floor(p.stand / c.moments); p.stand += (STEP * c.moments) / c.seconds;
     // two who talk take turns: both clips begin and end alike
     if (l.talk && p.clip >= l.talk && Math.floor(p.stand / c.moments) !== round) p.clip = p.clip === l.talk ? l.talk + 1 : l.talk;
-    p.mix += clamp(clamp(runs ? (p.v - 0.15) / (0.75 * l.pace) : (p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25, 0.25);
+    p.mix += clamp(clamp(p.runs ? (p.v - 1.1) / 0.8 : (p.v - 0.08) / 0.5, 0, 1) - p.mix, -0.25, 0.25);
     if (p.mix > 0.98 && p.does === WALKS && this.rnd() < 0.02) p.clip = Math.floor(this.rnd() * (l.talk || l.stands.length));
     this.look(p);
   }
@@ -502,12 +507,12 @@ export class Sim {
     for (let i = 0; i < groups; i++) from[i + 1] = from[i] + count[i];
     for (let i = 0; i < P.length; i++) {
       if (g[i] < 0) continue;
-      const p = P[i], l = this.looks[p.look], o = from[g[i]]++ * SIZE, m = l.walk.moments, c = l.stands[p.clip], a = Math.floor(p.walk0 / m) * m, b = Math.floor(p.stand0 / c.moments) * c.moments;
+      const p = P[i], l = this.looks[p.look], o = from[g[i]]++ * SIZE, w = p.runs || !l.slow ? l.walk : l.slow.walk, m = w.moments, c = p.runs ? l.slow!.walk : l.stands[p.clip], a = Math.floor(p.walk0 / m) * m, b = Math.floor(p.stand0 / c.moments) * c.moments;
       out[o] = p.x0; out[o + 1] = p.y0; out[o + 2] = p.z0; out[o + 3] = p.yaw0;
       out[o + 4] = p.x; out[o + 5] = p.y; out[o + 6] = p.z; out[o + 7] = p.yaw;
-      out[o + 8] = p.walk0 - a; out[o + 9] = p.walk - a; out[o + 10] = p.stand0 - b; out[o + 11] = p.stand - b;
+      out[o + 8] = p.walk0 - a; out[o + 9] = p.walk - a; out[o + 10] = p.runs ? p.walk0 - a : p.stand0 - b; out[o + 11] = p.runs ? p.walk - a : p.stand - b;
       out[o + 12] = p.mix0; out[o + 13] = p.mix; out[o + 14] = p.grade; out[o + 15] = p.tall;
-      out[o + 16] = l.walk.first * 256 + m; out[o + 17] = c.first * 256 + c.moments; out[o + 18] = p.look + (Math.round((p.gaze0 / GAZE + 1) * 127.5) * 256 + Math.round((p.gaze / GAZE + 1) * 127.5)) / 65536; out[o + 19] = p.colours;
+      out[o + 16] = w.first * 256 + m; out[o + 17] = c.first * 256 + c.moments; out[o + 18] = p.look + (Math.round((p.gaze0 / GAZE + 1) * 127.5) * 256 + Math.round((p.gaze / GAZE + 1) * 127.5)) / 65536; out[o + 19] = p.colours;
     }
     return from[groups];
   }
@@ -521,7 +526,7 @@ export class Sim {
     let n = 0;
     for (const p of this.people) {
       const half = this.looks[p.look].walk.moments / 2, at = Math.ceil(p.walk0 / half) * half, d = (p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2;
-      if (!(at < p.walk) || p.mix < 0.4 || d > reach * reach) continue;
+      if (!(at < p.walk) || (!p.runs && p.mix < 0.4) || d > reach * reach) continue;
       let i = Math.min(n, most - 1);
       if (n === most && far[i] <= d) continue;
       if (n < most) n++;

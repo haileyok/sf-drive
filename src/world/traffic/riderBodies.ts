@@ -101,7 +101,7 @@ varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vC
   CUSTOM_VERTEX_UPDATE_POSITION: "rbCorner(true); positionUpdated = cwP;",
   CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
   // in the shadow maps they are coarser: a point asks for its shade a little outside
-  CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.012 - rbSun.xyz * mix(0.12, 0.02, smoothstep(0.12, 0.40, -dot(cwN, rbSun.xyz)));",
+  CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.018 - rbSun.xyz * mix(0.14, 0.045, smoothstep(0.12, 0.40, -dot(cwN, rbSun.xyz)));",
   CUSTOM_VERTEX_MAIN_END: /* glsl */ `
     vec4 rb_a = viewProjection * vec4(cwP, 1.0), rb_b = viewProjection * vec4(cwWas, 1.0);
     vCwGo = min(rb_a.w, rb_b.w) > 0.1 ? (rb_a.xy / rb_a.w - rb_b.xy / rb_b.w) * vec2(960.0, 540.0) : vec2(0.0);
@@ -310,7 +310,7 @@ export class RiderBodies {
       if (pictures && form !== on) for (const [k, t] of Object.entries(pictures[(on = form)])) fx.setTexture(k, t);
       const { corner, at, count } = this.forms[r.look][form];
       fx.setFloat3("rbDraw", r.first, corner, form);
-      if (pictures) fx.setFloat4("cwDraw", 0, form, this.scene.getRenderId() % 61 / 61, 0);   // hair has another grain in every picture
+      if (pictures) fx.setFloat4("cwDraw", 0, form + (e.frameId % 64) / 256, 0, 0);   // another grain in every picture
       const both = this.both && pictures && !form;
       if (both) gl.disable(gl.CULL_FACE);
       gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2, r.n);
