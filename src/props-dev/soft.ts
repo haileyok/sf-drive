@@ -7,10 +7,10 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { sharper, texture } from "../core/net";
 
-/** `of`: where a picture begins in the file and how many bytes it has; `type`: what sort of pictures they are, WebP if it isn't said. */
-export interface SoftIndex { file: string; type?: string; of: Record<string, [number, number]> }
+/** `of`: where a picture begins in the file, how many bytes it has, and the file of the large one if that isn't the picture's own name; `type`: what sort of pictures they are, WebP if it isn't said. */
+export interface SoftIndex { file: string; type?: string; of: Record<string, [number, number, string?]> }
 /** One picture that still is the small one. `d`: how near something with it stands, m; `told`: somebody says so in every round. */
-export interface Soft { t: Texture; d: number; told: boolean; on: boolean }
+export interface Soft { t: Texture; from: string; d: number; told: boolean; on: boolean }
 
 const packs = new Map<string, { of: SoftIndex["of"]; type: string; all: Promise<ArrayBuffer> }>();
 /** those that wait for their large picture, by address */
@@ -29,7 +29,7 @@ export function soft(base: string, url: string, scene: Scene): Texture {
   if (!pack || !at) return texture(name, scene, { invertY: false });
   // without the file the picture itself will do
   const t = texture(name, scene, { invertY: false }, pack.all.then((b) => new Blob([new Uint8Array(b, at[0], at[1])], { type: pack.type }), async () => (await fetch(name)).blob()));
-  if (!small.has(name) && !done.has(name)) small.set(name, { t, d: TREE.test(url) ? 1e9 : 60, told: TREE.test(url), on: false });
+  if (!small.has(name) && !done.has(name)) small.set(name, { t, from: base + (at[2] ?? url), d: TREE.test(url) ? 1e9 : 60, told: TREE.test(url), on: false });
   return t;
 }
 const done = new Set<string>();
@@ -58,7 +58,7 @@ export function nextSoft(): Soft | null {
 export function sharpen(s: Soft): Promise<void> {
   s.on = true;
   busy++;
-  return sharper(s.t).catch((e: Error) => console.error(e.message)).then(() => { small.delete(s.t.name); done.add(s.t.name); busy--; });
+  return sharper(s.t, s.from).catch((e: Error) => console.error(e.message)).then(() => { small.delete(s.t.name); done.add(s.t.name); busy--; });
 }
 /** Pictures that are on their way. */
 export const softBusy = (): number => busy;

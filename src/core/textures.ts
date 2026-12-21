@@ -129,15 +129,15 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
 export async function fillArray(t: LayerTexture, size: number, rgb: string[], fill: Fill = {}, turn?: () => Promise<void>): Promise<void> {
   take(t, await build(t.getScene()!.getEngine() as unknown as Card, size, rgb, fill, turn), size, rgb.length);
 }
-/** Room for pictures that come and go one at a time (`refill`). */
+/** Room for pictures that come and go one at a time (`refill`, finer.ts). */
 export function room(scene: Scene, name: string, size: number, count: number): LayerTexture {
   const t = new LayerTexture(scene, name), engine = scene.getEngine() as unknown as Card, gl = engine._gl;
   gl.activeTexture(gl.TEXTURE0);
   take(t, empty(gl, packing(gl), size, count), size, count);
   return t;
 }
-/** Another picture in one layer of a texture that is in use; whoever draws with that layer sees the change in the making. */
-export async function refill(t: LayerTexture, size: number, layer: number, rgb: string, alpha: string, turn: () => Promise<void>): Promise<void> {
+/** Another picture in one layer of a texture that is in use, all of it at once. */
+export async function refillAtOnce(t: LayerTexture, size: number, layer: number, rgb: string, alpha: string, turn: () => Promise<void>): Promise<void> {
   const engine = t.getScene()!.getEngine() as unknown as Card, store = (t.getInternalTexture()!._hardwareTexture as unknown as { underlyingResource: WebGLTexture }).underlyingResource;
   await build(engine, size, [rgb], { alpha: [alpha] }, turn, { store, layer });
 }

@@ -31,6 +31,9 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
   lies on another print on top of it).
 - `lib/<pack>.sfm`, one per recipes file, only for the tools, not published: named `<kind>.v<n>.l<k>`. Each look and LOD is up to three meshes of the same name: material `item` (closed and solid, opaque,
   one-sided) and `item_cut` (single sheets and torn or cut-out labels: two-sided with the normal flipped on back faces, alpha TEST at 0.5).
+  Which side of a piece is the front needs no care in a recipe: `_face_out` in itemkit.py sends rays out from both sides of whatever isn't closed and turns it, and `_backs` puts the triangles whose back can be seen (cloth,
+  paper, the inside of a cup) into `item_cut`, so nothing is drawn twice. What it can't mend is an inner wall that sticks out of the outer one. `backs.py` looks at all looks and forms from 16 sides and names those
+  through which one could see; run it after a build (15 s for all of them).
   Things that shine at night have a third one in the files, `glow` (lamp glass, bulbs, lit faces): the game draws it with `item`, and at night its colour is
   added as light. Many looks have only one of them. Origin on the ground in the middle, +z front, winding as in the ground files.
   Attributes: `position` f32x3; `normal` i8n x4; `uv` f32x2 (metres on a surface; 0..1 on label sheets and on the layers `leaf`, `blade`, `rug`,
@@ -50,6 +53,8 @@ added when a recipe needs them. Aim: a new kind in 10 to 25 lines.
 | fine `l0` | squares of 16 m within 14 m | more than 60 | by the recipe, 200 to 8000 (`budget=`) |
 | coarse `l1` | squares of 64 m within 45 m | 100 to 30 | 360 a metre of size, 110 to 1300, less than 30 % of the fine form (`coarse=` for less) |
 | far `l2` | things over 0.95 m: squares of 128 m to 330 m; the others: squares of 64 m to 95 m | 30 to 4 | 76 a metre, 28 to 280; plants 10 or 16 |
+
+Things over 2.6 m (lorries, stands, stages) get more: 620 triangles a metre up to 5200 in the coarse form, 125 up to 1150 in the far one (`roomy`), or a lorry at 15 m looks like a box.
 
 Cranes, the frames of new houses, ships and the boats of the harbours are seen from all over town. They aren't in the files of the tiles but in `data/items/tall.json` (x and z of the map), which `items.ts`
 loads with two forms of its own: `tall`, the coarse form, squares of 256 m within 600 m, with a shadow; `sky`, the far form, always there. They have no fine form in the game.
@@ -93,6 +98,7 @@ kinds there are.
 venv/bin/python -I blender/items/surfaces.py      venv/bin/python -I blender/items/labels.py        shared surfaces, label sheets
 venv/bin/python blender/items/build.py [kind ...]                                                   recipes -> lib and catalogue, CPU only
 venv/bin/python blender/items/check.py [--live]                                                     reads everything back
+venv/bin/python blender/items/backs.py <built>/*.npz                                                through what one would see, because only its back is there
 blender -b --factory-startup -P blender/items/look.py -- close out.png kind:look:azimuth ...        pictures; also sheet, wallsheet, looks
 blender/items/publish.sh                                                                            check, then copy to the game
 ```
@@ -143,6 +149,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
 - `pipeline/items_wheels.py`, called by items_sites.py: food trucks at the kerb (`food_truck`, hatch to the walk; near seven or more shops, 360 m apart), on a few large car parks a yard of them with picnic tables,
   cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
+- The lorries of `recipes_trucks.py` stand at the kerb too (`Lorries` in items_wheels.py): what drives there depends on what is around, `LORRIES` = shops, homes, workshops, a building site within 70 m; no look twice within 700 m, no kind twice within
+  330 m (vans of the trades 150 m), cones behind those that work. Fire engines stand before their stations and ambulances at hospitals if there is a free piece of kerb; movers come with a van, its ramp out. Their nose is at -x, the street is at the
+  front. They are in `WHOLE` of check.py (up to 19 thousand triangles near by, 1600 from 14 m on).
+- `SHELVED` in items_place.py: kinds that are in the library but not placed. Dogs, cats, squirrels, raccoons, skunks and coyotes: seen from two metres their coat looks like the grain of wood, and they never move. Cats asleep only behind window panes
+  and on balconies. Of the birds, herons, parrots and the flock of small birds; pigeons, gulls, crows, geese and ducks stay.
 - `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
   (look = 10 x make + figure, 14 makes; one make for a house). Doors without an address keep the old kind.
 - `pipeline/items_poi.py`, called by items_sites.py: what belongs to one kind of address, at the city's own data (OSM): marquees and tall signs of cinemas and theatres (`marquee` and `theatre_blade` with the same
@@ -160,7 +171,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   Heights are spread around what the lidar says, because it sees the mean of a square metre, and most bushes have one or two smaller ones of their kind grown into their side: one ball beside the other looks planted.
   Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
 - `pipeline/items_corner.py`, called by items_sites.py: bags of water and guards round young trees, birthdays and games on lawns, chairs that keep a parking space, open manholes, gardeners and window cleaners at work before homes and
-  shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
+  shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge: the top of the parapet of the part of the house whose wall it is, for a tower often stands back on its podium), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
 - `pipeline/items_busy.py`, called by items_sites.py after items_corner.py: what a day brings. A dozen film crews in the city (`films`), surveyors, compressors, drums of cable and wood chippers behind cones in the
   parking lane (they lean with the road: `rest` of items_wheels.py), movers, the carts of those who sweep, bring the post and collect cans, cages from the vans of supermarkets and bakeries, tacos under a canvas roof
   (streets in `TACOS`), boxes for ballots at libraries and town halls, lockers for bicycles and somebody with drums at stations, barrels before bars, music, volleyball and geese on lawns, herons at ponds, parrots on
@@ -182,16 +193,28 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   above it). `old_appliance`, `camera_trailer`, `trash_compactor` and `farm_table` have weights like others.
 - The plants of recipes_coast.py stand in front yards (`LOW`, `MID`, `TALL` in items_place.py), the beds of street trees, and wild (`TUFTS`, `LIKES` in items_wild.py: only what grows wild here: fennel, wild radish, monkeyflower,
   Douglas iris, naked ladies). `saucers()` there makes round petals for large flowers, `underlay()` the dark cushion under a low plant.
+- Houses with a model of their own (`landmark` in data/buildings, landmarks.json): the plain block isn't drawn, so nothing goes on its walls, ledges and roof (`Place.in_air`, also for what hangs on
+  walls); what stands on the ground there asks landmark_mask.py. What should stand against a model's wall needs that wall's own surface.
+- `forecourts()` in items_place.py: strips that are paved and level with the sidewalk before shops and offices (GROUND's `ground_yards_paved.pkl`) have a row of the same pots, a bench between two pots, a
+  stand for bicycles or tables; no garden.
 - Nothing stands inside a house: `P.put` refuses points inside an outline of a building, also for plants that come with a height of their own (front yards, yards behind). Test: count the rows of `placed/` inside the outlines.
-- `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`.
+- `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`. `kind:0,3` = nothing but these looks. Shops whose name says nothing (`VAGUE`) take a line of `LOCAL` (what a quarter is full of: souvenirs and trinkets in Chinatown, dyed shirts in the Haight, basins and shoes in the Mission) or else of `GOODS`: one line for each shop, so that what stands there belongs together. The racks, bins and barrels of `recipes_walk.py` have the weight 0 for `sidewalk_shop`: only these lists put them out.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
   0.15 in the core and where the backdrop's mesh has it beyond; origin of everything that floats: y = 0 is the water, the bow is the front.
-- `vendors()` in items_sites.py: people who sell things from a blanket or a rack on wide pavements of a few streets (`VENDORS`). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
+- `vendors()` in items_sites.py: people who sell things from a blanket, a rack or a cart (`recipes_hawk.py`) on wide pavements of a few streets (`VENDORS`: nine stretches, what is sold in each, how far apart). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
 - Fire escapes (`fire_escape`): `escapes()` in fixtures.ts finds the decks in the mesh of a house by their front edge. Origin of the things for the rail (`recipes_escape.py`) = the top of the rail, which runs
   along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
+- `pipeline/items_fair.py`, last in items_sites.py: what comes and goes with the day (`recipes_fair.py`): carts, photo booths and a ticket office along the Embarcadero, storage pods and racks full of bicycles at the kerb,
+  bounce houses, small stages and the hurdles of a dog school in parks. `ALONE` in items_place.py says how far apart two of a kind are at least.
+- `pipeline/items_walls.py`: the walls that hold up the gardens (GROUND's `WORK/ground_drops.pkl`; without it nothing happens). `Walls.clash`, asked by `Place.put` for everything that stands on the ground: nothing on a public stair
+  or in a gap of a wall, no foot across a wall, what is longer than 1.2 m keeps half a metre away. `Walls.fill`, after the yards and the hills: what lives on them (`recipes_edge.py`: ivy, bougainvillea, rosemary, ice plant over the
+  edge, ferns and drain pipes in the face, a rail on top; and pots, tools, ladders, compost bins, weeds of the other files at the foot). Each wall has a character, one plant runs along ten metres of it. Close to a street about one
+  thing in 2.5 m, further in one in 6 m; on slopes and in parks only what grows by itself. What hangs has its origin on the upper front edge of the wall; `box` in the catalogue says
+  how far each look reaches down.
+- `pipeline/items_solid.py`, last in items_place.py: `data/items/solid/<tile>.bin`, a box for whatever stands on the ground and is stiff and heavy enough to stop a car (`GROUPS`, `NOT`); `Items.solids()` hands them to whoever drives.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs
   at 2.75 m, lamps under the ceiling; nothing within 1.6 m of the door. A front that lies inside the room of another shop gets nothing (`behind()`). Off with WINDOWS=0. Rows of things in a shop have a tenth number, the byte of the shop's light (`src/buildings/shopLight.ts`):
@@ -199,14 +222,17 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   `SHOWS` in the same file says what the name on a sign promises: a shoe repairer shows shoes and boxes, a wool shop wool. The key is the 16th column of shops.json, the place of the name in `SIGNS`
   (blender/facades/build_textures.py); per name what stands on the floor, on a plinth and along the back, `kind:0,2-4` = only these looks. Without a name the kind of shop decides (`WINDOW`). `paper()` dresses empty
   shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
-  Try another file of rooms with `SHOPS=<file>`.
+  Try another file of rooms with `SHOPS=<file>`. Nothing is put where the furniture of the room itself stands (`pipeline/buildings_furniture.py`, `FURNITURE=` another furniture.bin).
 
+- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper) and `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books). They know one place, `shop_window` with rate 0, so a
+  kind that no row of `SHOWS` or `WINDOW` names is never placed. A shop has each kind in `ONCE` only once; one that stands on its own table or stand must be at most 1.4 m deep, because the painted room begins 3 m behind the glass.
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.
 - What stands before a shop follows what the shop sells (`WORK/shops.json`, `FIRST`, `TABLES` and `OWN` in items_place.py).
 
 - What the ground is under a point says `pipeline/items_ground.py`: `name(p)` is one of paved, road, sidewalk, median, park, soil, water, path, house (no ground there), asphalt (car parks,
   alleys, service ways), lawn, bed (a front yard's soil). `GREEN` kinds stand only on soil or lawn, `HARD` kinds never do; `python items_ground.py <folder>` counts what stands where.
+  It has to say what is drawn, not what was planned: `ground_lots.py` turns some front yards into car park (asphalt), and hollyhocks grew out of the tar until `tarred()` knew.
 - Shop fronts: a look can say something that isn't true of every shop. `fits` in the recipe (`fits={look: (shop kinds, ..., True)}`) goes into the catalogue as `{"for": [kinds], "own": 1}`; a look that isn't
   named suits every shop, `own` ones bear an invented name and hang only where the shop has no sign board. `fitting()` in items_place.py and `suits()` in fixtures.ts read it.
 - Paint (`recipes_paint.py`, drawn by `paint.py` as flat shapes, so it needs no texture): tags, throw-ups, pieces, stencils, painted-over patches, murals. Origin = middle of the work on the wall,
@@ -214,6 +240,13 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   seen from a street, an alley or a lot, no work twice within 45 m (murals 160 m). Everything lettered is invented. Such recipes are `plain=True`: they return the finished arrays for each form.
 - Parklets: `parklets()` in items_sites.py puts them in free stretches of the parking lane before cafes, restaurants and bars. The deck is .33 m above the lowest point of the mesh and lies flush with the
   walk; -y of the recipe is the road's side. Tables and chairs on it are ordinary items with a height of their own.
+- Two sets need no program of their own; `pick()` finds them by the names of the places in the recipe: what people have outgrown (`recipes_outgrown.py`: `kerb_bulk`, `sidewalk_home`, `driveway`, `yard`)
+  and what comes and goes by the back door (`recipes_backdoor.py`: `alley`, `loading_dock`, `restaurant`, `grocery`, `cafe`, `street_work`, `construction`; raccoons and skunks in `alley`, `yard` and `park`).
+- What crews leave in the street (`recipes_crew.py`, `recipes_mates.py`) stands only where `street_works()`, `sites()` and `renovations()` in items_sites.py put it. `JOBS` there says what belongs to one job (a trench for a
+  main, a splice in a tent, a new kerb, trees to be planted, ...): a line is a weight and the names in their order, `name:look` for one look only. `JOB_ROOM` has the room along the kerb, look by look where they differ much.
+- Landmarks are models with rooms and steps of their own: `landmark()` in items_place.py asks `pipeline/landmark_mask.py` for everything that is put down or comes from fixtures.json. Nothing stands inside one, over the edge of
+  its steps or up through its marquee; on its paving and plinths things stand at the height of the model.
+- `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
 the kind had half chosen its look too (tall hedges stood in one look of six). In `put()` a look is a share of all looks (0..1) or a whole number: that look of the recipe or one made of it later.
@@ -227,7 +260,7 @@ neighbourhoods decide which coarse forms share a pack (bundle).
 label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
 
 The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
-- `first.<hash>.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 2.3 MB instead of 33 (one by one, for a page that finds none, they are in `1k/` and
+- `first.<hash>.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 1.9 MB instead of 33 (one by one, for a page that finds none, they are in `1k/` and
   `surf/1k/`); bundle.py makes them, and `first` in packs.json names them;
 - the form `first` of the squares within 60 m (`RING`): things that take up more than .012 radians from where the camera is (`GLANCE`, some twenty pixels at 1440 lines), coarse up to 28 m, far beyond.
   Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `lib/first_0.<hash>.l1.sfm`: the rows of the placement and the coarse forms of just the

@@ -11,12 +11,17 @@ ESC = {"fire_escape": 5}
 CLOTH = dict(wear=0, dirt=.1, var=.05, dust=.1, fade=0)
 
 
-def drape(k, x, W, front, back, m, folds=.022, nf=5.0, tint=None, thick=.004, r=.026, nu=26, nv=16):
+def drape(k, x, W, front, back, m, folds=.022, nf=5.0, tint=None, thick=.004, r=.026, nu=26, nv=16, patch=0):
     """a cloth W wide over the rail, hanging `front` down to the street and `back` behind it, with folds that grow downwards"""
     sd, arc = k.u(0, 99), math.pi * r
     T = front + arc + back
 
+    def sew(x):      # patches sewn together: of the four rows of points on a patch the outer two lie at its seams, so that it has one colour
+        return (np.floor(x * patch + 1e-6) + np.clip((x * patch + 1e-6) % 1 * (4 / 3), .004, .996)) / patch
+
     def fn(u, v):
+        if patch and not k.lod:
+            u, v = sew(u), sew(v)
         s = v * T
         a = np.clip((s - front) / arc, 0, 1) * math.pi
         z = np.where(s < front, s - front, np.where(s > front + arc, front + arc - s, 0)) + r * np.sin(a)
@@ -76,7 +81,7 @@ def rail_towel(k):
             pegs(k, (x - .19, x + .19))
     elif n == 7:
         P = np.array([lin(c) for c in ("#c86a4a", "#e4d9b8", "#6f8a7a", "#d9a84a", "#8aa0b8", "#a85a6a", "#efe8d6", "#5f6f8a")])
-        drape(k, 0, 1.45, .78, .62, Mat("canvas", white, .95, **CLOTH), .034, 2.2, lambda u, v: P[((np.floor(u * 9) * 5 + np.floor(v * 9) * 3 + np.floor(u * 9) * np.floor(v * 9)) % 8).astype(int)], .028, r=.04, nu=45, nv=36)
+        drape(k, 0, 1.45, .78, .62, Mat("canvas", white, .95, **CLOTH), .034, 2.2, lambda u, v: P[((np.floor(u * 9) * 5 + np.floor(v * 9) * 3 + np.floor(u * 9) * np.floor(v * 9)) % 8).astype(int)], .028, r=.04, nu=36, nv=36, patch=9)
     elif n == 8:
         drape(k, 0, .61, .92, .80, Mat("rubber", "#6a4a8a", .85, wear=.05, dirt=.15), .003, 1, None, .006, nu=6, nv=16)
     elif n == 9:

@@ -475,6 +475,7 @@ def play_panel(k):
 @kind("court_hoop", 4, {"playground": 0}, "sport", scale=(1, 1), budget=4500, coarse=520)
 def court_hoop(k):
     """a basket on a bent post set in the ground; the origin is under the board, the court lies towards the front"""
+    k.centre = (0, 0)
     H = 3.05
     m = k.each([GALV, pc("#1f2b3f"), GALV, IRON])
     back = 1.2

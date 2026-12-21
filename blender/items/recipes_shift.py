@@ -731,7 +731,7 @@ def clothes_airer(k):
 
 @kind("moving_pads", 4, {}, "home", scale=(1, 1), budget=8000, coarse=800)
 def moving_pads(k):
-    """moving day: a pile of quilted pads on a board with wheels, a chest under a pad and two belts, cartons with a tall one for clothes, a sofa on end wound in film"""
+    """moving day: a pile of quilted pads on a board with wheels, a chest under a pad and two belts, cartons with a tall one for clothes, a sofa on end with a pad and belts round its middle"""
     n = k.n
     quilt = lambda c: Mat("quilt", c, .95, wear=0, dirt=.35)  # noqa: E731
     strap = Mat("canvas", "#c8641c", .8, wear=0, dirt=.3)
@@ -770,19 +770,22 @@ def moving_pads(k):
         k.pillow((.34, 0, .73), (.40, .34, .08), quilt("#6a6e72"), .035, (6, 5, 1), noise=.02)
     else:
         z = board(.80, .60)
-        so = Mat("canvas", "#8a9a8c", .95, wear=0, dirt=.1)
-        with k.at(0, 0, z):
-            for zz, w, d in ((.10, .80, .80), (1.74, .80, .80)):                      # the arms, at the bottom and on top, look out of the film
-                k.pillow((0, 0, zz), (w, d, .20), so, .07, (6, 5, 2))
-            g, c0, c1 = np.random.default_rng(4), lin("#8a9a8c"), lin("#dfe6e8")
-            a, b, c = g.uniform(0, 6, 3)
+        so, leg = Mat("canvas", "#5c4636", .95, wear=0, dirt=.2), Mat("wood", "#4a3222", .6, wear=.3, dirt=.2)
+        with k.at(0, 0, z):      # a sofa on end: x is its up, z its length; its seat looks to -y
+            L, A = 1.84, .19
+            for zz in (A / 2, L - A / 2):
+                k.pillow((-.06, 0, zz), (.60, .84, A), so, .06, (6, 7, 2), puff=.006)
+            k.pillow((.02, .31, L / 2), (.78, .22, L - 2 * A - .01), so, .06, (6, 2, 12), puff=.004), k.box((-.22, -.03, L / 2), (.28, .74, L - 2 * A - .01), so, .02)
+            for s in (-1, 1):
+                k.pillow((.005, -.10, L / 2 + s * (L - 2 * A) / 4), (.17, .64, (L - 2 * A) / 2 - .012), so.but(tint=so.tint * 1.06), .055, (3, 7, 7), puff=.014, noise=.008), k.pillow((.25, .13, L / 2 + s * (L - 2 * A) / 4), (.34, .20, (L - 2 * A) / 2 - .012), so.but(tint=so.tint * 1.06), .06, (4, 3, 7), puff=.016, noise=.01)
+                for t in (-1, 1):
+                    with k.at(-.355, t * .34, L / 2 + s * (L / 2 - .09), ry=-90):
+                        k.lathe([(.026, 0), (.016, .11), (0, .11)], leg, 10)
 
             def f(u, v):
-                q = around(u, .78, .72)
-                t = 1 - .07 * np.sin(v * math.pi) + .012 * np.sin(v * 46 + 6.283 * u + a) + .008 * np.sin(v * 21 - 6.283 * u * 2 + b)
-                return np.column_stack([q * t[:, None], .16 + 1.55 * v + .02 * np.sin(u * 6.283 + c)])
-
-            def white(u, v):                                                          # more layers, whiter film
-                w = np.clip(.42 + .30 * np.sin(v * 46 + 6.283 * u + a) + .22 * np.sin(v * 21 - 12.566 * u + b) + .10 * np.sin(u * 90 + v * 9), .08, .95)
-                return c0 + (c1 - c0) * w[:, None]
-            k.grid(f, 44, 40, Mat("film", "#ffffff", .16, wear=0, dirt=.12), closed_u=True, thick=.004, tint=white)
+                q = around(u, .815, .875)
+                return np.column_stack([q * (1 + .035 * np.sin(u * 44 + v * 2) * v + .015 * np.sin(u * 19))[:, None] + [.02, 0], 1.24 - (.62 + .07 * np.sin(u * 13)) * v])
+            k.grid(f, 64, 6, quilt("#6a6e72"), closed_u=True, thick=.012)
+            for zz in (.80, 1.10):
+                q = rrect(.865, .925, .06, 3)
+                k.tube(np.column_stack([q + [.02, 0], np.full(len(q), zz)]), .022, strap, 4, closed=True, flat=.12, up=(0, 0, 1), simplify=False)

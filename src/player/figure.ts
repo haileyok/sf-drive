@@ -170,7 +170,7 @@ export class Figure {
     // seen from behind at first: her clothes and hair before her face
     for (const k of ["cloth_n", "hair", "cloth_c"]) await sharper(this.maps[k] as Texture);
     const rest = await file<Rest>(`${this.base}${this.name}_b.bin`), steps = this.whole(rest);
-    if (turning()) await inTurns(steps); else while (!steps.next().done);
+    if (turning()) await inTurns(steps, true); else while (!steps.next().done);
     for (const k of ["skin_n", "skin_c", "skin_m", "eye", "eye_h"]) await sharper(this.maps[k] as Texture);
   }
   private *whole(rest: File<Rest>): Generator<void, void> {

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
+import items_ground
 from common import CORE, WORK
 from ground_wild import grids
 from heightfield import X0, Z0
@@ -29,6 +30,7 @@ LIKES = {
     "fennel": (.05, .5, -.2, -.6, 1.0, -.4),
 }
 KINDS = tuple(LIKES)
+HARD = {"path", "asphalt", "sidewalk", "road", "paved"}      # wild.npy counts what lies under the freeways as untended, and most of it is drawn as asphalt
 
 
 def patches(p, wave, n, seed):
@@ -107,7 +109,7 @@ def bushes(P, cat, near, L):
         m, x, z, t, side = todo.pop()
         q = (int(x // 4), int(z // 4))
         r0 = min(1.2, .30 + .33 * t)
-        if any((x - b[0]) ** 2 + (z - b[1]) ** 2 < ((.76 * b[2] + .46 * r0) if side is None else (.42 * b[2] + .42 * r0)) ** 2 for a in (-1, 0, 1) for d in (-1, 0, 1) for b in grid.get((q[0] + a, q[1] + d), ())) or not np.isfinite(y[m]) or not P.free((x, z), (.35 if side is None else .12) * r0):
+        if any((x - b[0]) ** 2 + (z - b[1]) ** 2 < ((.76 * b[2] + .46 * r0) if side is None else (.42 * b[2] + .42 * r0)) ** 2 for a in (-1, 0, 1) for d in (-1, 0, 1) for b in grid.get((q[0] + a, q[1] + d), ())) or not np.isfinite(y[m]) or not P.free((x, z), (.35 if side is None else .12) * r0) or items_ground.name((x, z)) in HARD:
             continue
         key = (round(float(x), 2), round(float(z), 2))
         fit = [[l for l in range(len(look[k])) if cat[k]["scale"][0] <= t / look[k][l, 2] <= cat[k]["scale"][1]] for k in kinds]
@@ -157,7 +159,7 @@ def place(P, cat, near=None):
         y = ground(p)
         out = ~P.indoors(p, y)
         for (x, z), yy in zip(p[out], y[out]):
-            if near and (x - near[0]) ** 2 + (z - near[1]) ** 2 > near[2] ** 2:
+            if near and (x - near[0]) ** 2 + (z - near[1]) ** 2 > near[2] ** 2 or items_ground.name((x, z)) in HARD:
                 continue
             key = (round(float(x), 2), round(float(z), 2))
             u = rnd("wk", *key)

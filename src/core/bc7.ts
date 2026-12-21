@@ -8,7 +8,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2
 
 const FRAG = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D colour; uniform sampler2D other; uniform ivec3 at; uniform bool two;
+uniform sampler2D colour; uniform sampler2D other; uniform ivec3 at; uniform int row; uniform bool two;
 layout(location = 0) out uvec4 block;
 const float W16[16] = float[16](0.0, 4.0, 9.0, 13.0, 17.0, 21.0, 26.0, 30.0, 34.0, 38.0, 43.0, 47.0, 51.0, 55.0, 60.0, 64.0);
 const float W4[4] = float[4](0.0, 21.0, 43.0, 64.0);
@@ -52,7 +52,7 @@ float line(bool fine) {
   return best;
 }
 void main() {
-  ivec2 b = ivec2(gl_FragCoord.xy) * 4, last = at.yz - 1; vec4 P[16];
+  ivec2 b = (ivec2(gl_FragCoord.xy) + ivec2(0, row)) * 4, last = at.yz - 1; vec4 P[16];
   for (int i = 0; i < 16; i++) {
     ivec2 q = min(b + ivec2(i & 3, i >> 2), last);
     vec4 c = texelFetch(colour, q, at.x); if (two) c.a = texelFetch(other, q, at.x).r;
@@ -115,6 +115,8 @@ export class Packer {
   private readonly pack: WebGLProgram;
   private readonly at: WebGLUniformLocation | null;
   private readonly two: WebGLUniformLocation | null;
+  /** which row of blocks is drawn first */
+  private readonly row: WebGLUniformLocation | null;
   private readonly vao: WebGLVertexArrayObject;
   private readonly fbo: WebGLFramebuffer;
   private readonly buf: WebGLBuffer;
@@ -127,6 +129,7 @@ export class Packer {
     this.pack = this.program(FRAG);
     this.at = gl.getUniformLocation(this.pack, "at");
     this.two = gl.getUniformLocation(this.pack, "two");
+    this.row = gl.getUniformLocation(this.pack, "row");
     gl.useProgram(this.pack);
     gl.uniform1i(gl.getUniformLocation(this.pack, "colour"), 0);
     gl.uniform1i(gl.getUniformLocation(this.pack, "other"), 1);
@@ -235,15 +238,14 @@ export class Packer {
   }
 
   /** Everything as `level` needs it. */
-  private draw(to: WebGLTexture, two: boolean, target: WebGLTexture): void {
+  private draw(to: WebGLTexture, two: boolean): void {
     const gl = this.gl;
     for (const s of [gl.DEPTH_TEST, gl.BLEND, gl.CULL_FACE, gl.SCISSOR_TEST, gl.STENCIL_TEST, gl.POLYGON_OFFSET_FILL]) gl.disable(s);
     gl.colorMask(true, true, true, true);
     gl.bindVertexArray(this.vao);
     gl.useProgram(this.pack);
     gl.uniform1i(this.two, two ? 1 : 0);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, target);
+    gl.uniform1i(this.row, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, to, 0);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
@@ -277,56 +279,64 @@ export class Packer {
    */
   piece(target: WebGLTexture, layer: number, x: number, y: number, side: number, up: number, from: number, to: number, colour: Pixels, alpha: Pixels | null): void {
     const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null, set = this.load(side, colour, alpha);
-    this.draw(set.to, alpha !== null, target);
+    this.draw(set.to, alpha !== null);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, target);
     for (let l = from; l <= to; l++) this.level(side, l - up, target, l, x >> l, y >> l, layer);
     this.rest(was);
   }
 
   /**
-   * A picture that is on the card already, with its smaller copies, as a packed one; sides that four divides. The caller deletes the old one
-   * and says how the new one is read (asking the card how the old one was would wait for everything it has yet to do).
-   * Leaves GL's state in disorder, like `put`.
+   * A picture that is on the card already, with its smaller copies, as a packed one; sides that four divides. A map of the whole city keeps the card busy for longer than a
+   * frame may take, so each step does a quarter of a million pixels. The caller deletes the old one and says how the new one is read (asking the card how the old one was
+   * would wait for everything it has yet to do). Every step leaves GL's state in disorder, like `put`.
    */
-  flat(from: WebGLTexture, w: number, h: number): WebGLTexture {
-    const gl = this.gl, was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null, T = gl.TEXTURE_2D, bw = w >> 2, bh = h >> 2;
+  *flat(from: WebGLTexture, w: number, h: number): Generator<void, WebGLTexture> {
+    const gl = this.gl, T = gl.TEXTURE_2D, STEP = 2 ** 14, bw = w >> 2, bh = h >> 2, rows = Math.min(bh, Math.max(1, Math.floor(STEP / bw))), levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
     const out = gl.createTexture()!, to = gl.createTexture()!, buf = gl.createBuffer()!;
+    let whole = false, had = 0;
     gl.activeTexture(gl.TEXTURE0);
-    const levels = Math.floor(Math.log2(Math.max(w, h))) + 1;
     gl.bindTexture(T, out);
     gl.texStorage2D(T, levels, this.format, w, h);
     gl.bindTexture(T, to);
-    gl.texStorage2D(T, 1, gl.RGBA32UI, bw, bh);
+    gl.texStorage2D(T, 1, gl.RGBA32UI, bw, rows);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, bw * bh * 16, gl.STREAM_COPY);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    for (const s of [gl.DEPTH_TEST, gl.BLEND, gl.CULL_FACE, gl.SCISSOR_TEST, gl.STENCIL_TEST, gl.POLYGON_OFFSET_FILL]) gl.disable(s);
-    gl.colorMask(true, true, true, true);
-    gl.bindVertexArray(this.vao);
-    gl.useProgram(this.pack);
-    gl.uniform1i(this.two, 0);
-    gl.bindSampler(0, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, T, to, 0);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    for (let l = 0; l < levels; l++) {
-      const sw = Math.max(1, w >> l), sh = Math.max(1, h >> l), x = (sw + 3) >> 2, y = (sh + 3) >> 2;
-      gl.bindTexture(T, from);
-      gl.viewport(0, 0, x, y);
-      gl.uniform3i(this.at, l, sw, sh);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
-      gl.readPixels(0, 0, x, y, gl.RGBA_INTEGER, gl.UNSIGNED_INT, 0);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buf);
-      gl.bindTexture(T, out);
-      gl.compressedTexSubImage2D(T, l, 0, 0, sw, sh, this.format, x * y * 16, 0);
-      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    try {
+      for (let l = 0; l < levels; l++) {
+        const sw = Math.max(1, w >> l), sh = Math.max(1, h >> l), x = (sw + 3) >> 2, y = (sh + 3) >> 2;
+        for (let r = 0; r < y; r += rows) {
+          if ((had += x * Math.min(rows, y - r)) > STEP) { had = 0; yield; }
+          const n = Math.min(rows, y - r), was = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+          this.draw(to, false);
+          gl.uniform1i(this.row, r);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindSampler(0, null);
+          gl.bindTexture(T, from);
+          gl.viewport(0, 0, x, n);
+          gl.uniform3i(this.at, l, sw, sh);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buf);
+          gl.readPixels(0, 0, x, n, gl.RGBA_INTEGER, gl.UNSIGNED_INT, r * x * 16);
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          if (r + n === y) {                                              // all of it at once: the browser first blackens what gets only a part
+            gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, buf);
+            gl.bindTexture(T, out);
+            gl.compressedTexSubImage2D(T, l, 0, 0, sw, sh, this.format, x * y * 16, 0);
+            gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+          }
+          gl.bindTexture(T, null);
+          gl.bindVertexArray(null);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, was);
+        }
+      }
+      whole = true;
+      return out;
+    } finally {
+      gl.deleteTexture(to); gl.deleteBuffer(buf);
+      if (!whole) gl.deleteTexture(out);
     }
-    gl.bindVertexArray(null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, was);
-    gl.deleteTexture(to); gl.deleteBuffer(buf);
-    return out;
   }
 
   /** Packs a small picture into the second of two layers and looks at what the card makes of it: the mean difference, 0 .. 255. */

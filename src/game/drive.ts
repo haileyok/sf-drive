@@ -101,7 +101,7 @@ export class Drive {
     const others: Box[] = this.solid.slice();
     for (const o of sim.cars) if (Math.abs(o.x - car.x) < 12 && Math.abs(o.z - car.z) < 12) others.push({ x: o.x, z: o.z, heading: o.heading, length: o.length, width: 1.82, v: o.v });
     car.step(dt, input, others);
-    if (this.traffic.riders?.meet(car.x, car.z, car.yaw, car.u, HALF_LENGTH, HALF_WIDTH, dt)) car.u *= 0.97;
+    if (this.traffic.riders?.meet(car.x, car.z, car.yaw, car.u, HALF_LENGTH, HALF_WIDTH, dt, this.solid)) car.u *= 0.97;
     this.pose();
     g.steer = car.steer; g.brake = input.brake > 0 && car.u > -0.3; g.reverse = car.u < -0.3;
     Object.assign(sim.player!, { x: car.x, z: car.z, heading: car.yaw, v: Math.max(0, car.u) });

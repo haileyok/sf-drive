@@ -10,6 +10,7 @@ import shapely
 
 import buildings_data
 import items_ground
+import landmark_mask
 from common import OUT, WORK
 from items_rnd import rnd
 from streets_base import masks
@@ -161,9 +162,10 @@ def stages(P, fronts, inside):
     """On ropes before the front of a tall house: one in nine of those over 40 m."""
     n, most = 0, P.cat["swing_stage"]["looks"]
     for b, key, a, u, out, L, ya, yb, *_ in fronts:
-        y = max(p["y1"] for p in b["parts"])
+        # the wall may be the podium's, and the tower stands further back
+        y = max((p["y1"] + ((p.get("roof") or {}).get("parapet") or 0) for p in b["parts"] if all(np.abs((e - np.array(p["ring"]).reshape(-1, 2) + 128) % 256 - 128).max(1).min() < .03 for e in (a, a + u * L))), default=-99)
         up = y - min(ya, yb)
-        if up < 40 or L < 9 or not inside(a) or rnd("swing", *key) > .11 or P.lone.get("swing_stage") and min(np.hypot(*(np.array(q) - a)) for q in P.lone["swing_stage"]) < 150:
+        if up < 41 or L < 9 or b.get("landmark") or not inside(a) or landmark_mask.inside(*(a + u * L / 2), 3) or rnd("swing", *key) > .11 or P.lone.get("swing_stage") and min(np.hypot(*(np.array(q) - a)) for q in P.lone["swing_stage"]) < 150:
             continue
         look = int(rnd("sw", *key) * most)
         p = a + u * (L * (.3 + .4 * rnd("sx", *key)))
