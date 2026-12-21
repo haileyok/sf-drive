@@ -1,8 +1,9 @@
 """The crowns of tools/crowns.mjs, each form against LOD1.
 crowns.py <folder> <time> l1 <form>...    brightness y, saturation s, contrast c (fine: f), linear colour, brightness of the darkest fifth, the middle, the brightest fifth and twentieth, share of the
                                           outline covered; by how the sun stands. The first form in numbers, the others in % of it. SUN = azimuth of the sun in degrees for other times than low and noon
-crowns.py <folder> -k <form> [time]...    per kind: linear colour of LOD1 divided by this form's, inside the outline and without the brightest 3 % (sky in the gaps): numbers for TONES in farTrees.ts"""
-import json, math, os, sys
+crowns.py <folder> -k <form> [time]...    per kind: linear colour of LOD1 divided by this form's, inside the outline and without the brightest 3 % (sky in the gaps)
+crowns.py <folder> -w <form> <old farTones.ts> <new farTones.ts or -> [time]...    after LOOKS=0,1,2,3: the same per look, times what the old table held; writes the new one"""
+import json, math, os, re, sys
 from collections import defaultdict
 import numpy as np
 from PIL import Image
@@ -52,26 +53,33 @@ def sun(D, t, forms):
         print(f"{k:14s}{len(rows[k]):3d}  " + " | ".join(o))
 
 
-def kinds(D, form, times):
+def ratios(D, form, times, rounds, key_of):
+    """Linear colour inside the outline, near form and this form: {kind or look: {time: [[near, far], ...]}}"""
     rows = defaultdict(lambda: defaultdict(list))
     for t in times:
         for yaw in YAWS:
-            none, near, far = (load(f"{D}/{t}{yaw}_{q}.png") for q in ("none", "l1", form))
-            inside = minimum_filter((np.abs(near - none).max(-1) > .06) & (np.abs(far - none).max(-1) > .06), 5)
-            for key, d, x, top, b, r, az in json.load(open(f"{D}/{t}{yaw}.json")):
-                if x - r < 0 or x + r > none.shape[1]:
-                    continue
-                s = np.s_[max(0, top):max(1, int(b - .12 * (b - top))), x - r:x + r]
-                w = inside[s]
-                if w.sum() < 80:
-                    continue
-                v = []
-                for p in (near, far):
-                    c = linear(p[s][w])
-                    y = c @ Y
-                    v.append(c[y < np.quantile(y, .97)].mean(0))
-                rows[key.split(".")[0]][t].append(v)
-    total = []
+            none = load(f"{D}/{t}{yaw}_none.png")
+            for b in rounds:
+                near, far = (load(f"{D}/{t}{yaw}{b}_{q}.png") for q in ("l1", form))
+                inside = minimum_filter((np.abs(near - none).max(-1) > .06) & (np.abs(far - none).max(-1) > .06), 5)
+                for key, d, x, top, bottom, r, az in json.load(open(f"{D}/{t}{yaw}{b}.json")):
+                    if x - r < 0 or x + r > none.shape[1]:
+                        continue
+                    s = np.s_[max(0, top):max(1, int(bottom - .12 * (bottom - top))), x - r:x + r]
+                    w = inside[s]
+                    if w.sum() < 80:
+                        continue
+                    v = []
+                    for p in (near, far):
+                        c = linear(p[s][w])
+                        y = c @ Y
+                        v.append(c[y < np.quantile(y, .97)].mean(0))
+                    rows[key_of(key)][t].append(v)
+    return rows
+
+
+def kinds(D, form, times):
+    rows, total = ratios(D, form, times, [""], lambda k: k.split(".")[0]), []
     for k in sorted(rows):
         o, ratio = [], []
         for t in rows[k]:
@@ -80,12 +88,43 @@ def kinds(D, form, times):
             o.append("%s %5.2f %5.2f %5.2f : %.2f %.2f %.2f" % (t, *(a * 100), *(a / c)))
         r = np.exp(np.mean(np.log(ratio), 0))
         total.append(r)
-        print(f"  {k}: [{r[0]:.2f}, {r[1]:.2f}, {r[2]:.2f}],".ljust(46), "//", len(rows[k][times[0]]), " | ".join(o))
+        print(f"{k:18s}{len(next(iter(rows[k].values()))):2d}  %.2f %.2f %.2f  " % tuple(r), " | ".join(o))
     print("mean of the kinds %.2f %.2f %.2f" % tuple(np.exp(np.mean(np.log(total), 0))))
+
+
+def write(D, form, times, old, out):
+    """The table farTones.ts: every look's brightness and its kind's hue, times what the table held when the pictures were taken."""
+    rounds = [f"b{b}" for b in range(9) if os.path.exists(f"{D}/{times[0]}{YAWS[0]}b{b}_l1.png")]
+    rows = ratios(D, form, times, rounds, lambda k: k)
+    was = json.loads(re.search(r"= (\{.*\});", open(old).read(), re.S).group(1)) if os.path.exists(old) else {}
+    light, hue = {}, defaultdict(list)
+    for k, v in rows.items():
+        r = np.exp(np.mean([np.log(np.mean([a for a, _ in q], 0) / np.mean([c for _, c in q], 0)) for q in v.values()], 0))
+        y = np.exp(np.mean([np.log((np.mean([a for a, _ in q], 0) @ Y) / (np.mean([c for _, c in q], 0) @ Y)) for q in v.values()]))
+        light[k] = y
+        hue[k.split(".")[0]].append(r / y)
+    o, spread = {}, []
+    for f in sorted(hue):
+        h = np.exp(np.mean(np.log(hue[f]), 0))
+        h[2] **= .6                                               # part of the blue that is too much is sky in the gaps, not the leaves'
+        n = max(int(k.split(".v")[1]) for k in light if k.startswith(f + ".")) + 1
+        a = was.get(f, {"hue": [1, 1, 1], "looks": []})
+        L = [light.get(f"{f}.v{i}", 1.0) for i in range(n)]
+        spread += [abs(math.log(v)) for v in L]
+        b = (a["looks"] + [1.0] * n)[:n]
+        o[f] = {"hue": [round(float(x * y), 2) for x, y in zip(h, a["hue"])], "looks": [round(float(min(2.2, max(.45, u * v))), 2) for u, v in zip(L, b)]}
+        print(f"{f:18s} hue %.2f %.2f %.2f  " % tuple(h), " ".join("%.2f" % v for v in L))
+    print(len(light), "looks, off by %.0f %% in the middle, %.0f %% for the worst tenth" % ((math.exp(np.median(spread)) - 1) * 100, (math.exp(np.quantile(spread, .9)) - 1) * 100))
+    if out:
+        lines = ",\n".join(f'  "{f}": {json.dumps(v)}' for f, v in o.items())
+        open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue. Written by tools/crowns.py -w, measure again after new trees. */\n"
+                             "export const TONES: Record<string, { hue: number[]; looks: number[] }> = {\n" + lines + "\n};\n")
 
 
 D, t, *rest = sys.argv[1:]
 if t == "-k":
     kinds(D, rest[0], rest[1:] or ["low", "noon"])
+elif t == "-w":
+    write(D, rest[0], rest[3:] or ["low", "noon"], rest[1], None if rest[2] == "-" else rest[2])
 else:
     sun(D, t, rest)

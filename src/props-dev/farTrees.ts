@@ -29,6 +29,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { Gangs, type Hand, Look, type Troop } from "./gang";
 import { soft } from "./soft";
 import { casterLayers } from "../core/shadowCull";
+import { TONES } from "./farTones";
 import type { Manifest } from "./loader";
 import { FRAME_ORDER, LEAVES, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from "./trees";
 
@@ -37,14 +38,16 @@ const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
 export const farLight = [2.0, 0.2, 0.5, 0.5];
 /** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how readily leaves are missing where the crown is thin */
-export const farLeaves = [2.0, 1.25, 1.0, 1.2];
-/** What the far pictures of a kind lack of the colour of its LOD1, measured (tools/crowns.mjs, crowns.py -k). */
-const TONES: Record<string, readonly number[]> = {
-};
+export const farLeaves = [2.0, 1.25, 1.0, 0.75];
 /** The kind's reflectance for its far pictures, near the streets and in the woods. */
 export function toneOf(manifest: Manifest, family: string): number[] {
-  const t = (manifest.materials?.[`impostor_${family}`] as { tone?: number[] } | undefined)?.tone ?? [1, 1, 1], k = TONES[family];
+  const t = (manifest.materials?.[`impostor_${family}`] as { tone?: number[] } | undefined)?.tone ?? [1, 1, 1], k = TONES[family]?.hue;
   return k ? t.map((v, i) => v * k[i]) : t;
+}
+/** ... times this for one of its looks. */
+export function lightOf(look: string): number {
+  const [family, n] = look.split(".v");
+  return TONES[family]?.looks[Number(n)] ?? 1;
 }
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
@@ -199,7 +202,9 @@ float clumps(vec2 p) {
   return clamp((mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5) * 1.5 + 0.5, 0.0, 1.0);
 }
 vec3 farAt = vec3(0.0), farThrough = vec3(1.0), farOwn = vec3(1.0);
-float farThin = 0.42;                                         // how much light a leaf of this kind lets through, as near by
+float farThin = 0.42, farRed = 0.0;                           // how much light a leaf of this kind lets through, as near by, and whether its leaves are red
+/** Leaves are green, or red where the kind says so, and everything else is wood. */
+float leafy(vec3 c, float full) { return max(smoothstep(0.0, full, 1.0 - max(c.r, c.b) / max(c.g, 1e-3)), farRed * smoothstep(1.0 + 2.0 * full, 1.0 + 4.0 * full, c.r / max(c.g, 1e-3))); }
 vec3 farMove = vec3(0.0);                                     // from the picture's plane to the leaf, and on towards the sun to where the crown ends
 #ifdef TREE_WOODS
 varying float vWoodLod;
@@ -209,7 +214,7 @@ varying float vWoodLod;
 // a tree of a few pixels: one of four views as it is, without the way into its depth
 int farI = int(vFarTo.z + 0.5);
 vec4 farA = texelFetch(farTable, ivec2(0, farI), 0), farB = texelFetch(farTable, ivec2(1, farI), 0), farC = texelFetch(farTable, ivec2(2, farI), 0), farT = texelFetch(farTable, ivec2(3, farI), 0);
-farOwn = farC.yzw; farThin = texelFetch(farTable, ivec2(4, farI), 0).x;
+farOwn = farC.yzw; farThin = texelFetch(farTable, ivec2(4, farI), 0).x; farRed = step(farThin, 0.0); farThin = abs(farThin);
 float farD, farK = vFarTo.x * 1.57079633;
 vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125, farT.y + (farA.z + farT.w - vFarPos.y) / farT.w * farT.z);
 {
@@ -218,7 +223,7 @@ vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125
   farT = textureLod(farMap, farUV, vWoodLod);
 #else
 int farI = int(vFarTo.z + 0.5) * 3;
-farOwn = farTone.rgb; farThin = farTone.w;
+farOwn = farTone.rgb * farData[farI + 2].w; farThin = abs(farTone.w); farRed = step(farTone.w, 0.0);
 vec4 farA = farData[farI], farB = farData[farI + 1], farC = farData[farI + 2];
 vec2 farUV, farDx, farDy; vec4 farT;
 float farD, farK;
@@ -299,10 +304,10 @@ albedoTexture.a = albedoTexture.a * 1.05 > fadeNoise(gl_FragCoord.xy + 31.0, far
 #else
 vec4 albedoTexture = textureGrad(albedoSampler, farUV, farDx * 0.6, farDy * 0.6);
 // small gaps in the leaves show the sky: where the crown is thin, whole leaves are missing
-albedoTexture.a = leafCut(albedoTexture.a + (farGrain < 0.0 ? farLeaves.w : 0.5) * farGrain * step(0.04, albedoTexture.a), ${CUT.toFixed(2)}, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
+albedoTexture.a = leafCut(albedoTexture.a + (farGrain < 0.0 ? farLeaves.w : 0.5) * farGrain * step(0.04, albedoTexture.a) * leafy(albedoTexture.rgb, 0.12), ${CUT.toFixed(2)}, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
 #endif`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
-farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
+farLeaf = leafy(surfaceAlbedo, 0.25);
 #ifdef TREE_WOODS
 vec3 farTwigs = vec3(1.055, 1.015, 0.958);                    // the mean of twigTint
 #else
@@ -362,8 +367,9 @@ export function farMaterial(scene: Scene, name: string, woods: Woods | null = nu
   return m;
 }
 export const farPixel = pixel;
-/** How much light the leaves of a family let through: what is said of its leaves near by. */
-export const thinOf = (m: Manifest, family: string): number => (m.materials?.[`leaves_${family}`] as { translucency?: { k: number } } | undefined)?.translucency?.k ?? 0.42;
+const RED = new Set(["tree_plum"]);
+/** How much light the leaves of a family let through: what is said of its leaves near by. Below zero: its leaves are red, and the shader mustn't take them for bark. */
+export const thinOf = (m: Manifest, family: string): number => ((m.materials?.[`leaves_${family}`] as { translucency?: { k: number } } | undefined)?.translucency?.k ?? 0.42) * (RED.has(family) ? -1 : 1);
 
 /** `who` stands at which place: what is still there from the round before isn't written or sent again. */
 interface List extends Troop { mesh: Mesh; hand: Hand | null; look: Float32Array | null; who: (FarThing | null)[]; n: number; held: number; from: number; to: number }
@@ -476,7 +482,7 @@ export class FarTrees {
       const f = e.far as Far | undefined;
       if (e.family !== family || !f || f[0] >= LOOKS) continue;
       const [a, b] = this.limits.get(key) ?? [-2, -1];
-      looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
+      looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, lightOf(key));
     }
     const all = new Float32Array(looks);
     this.looks.set(family as string, all);

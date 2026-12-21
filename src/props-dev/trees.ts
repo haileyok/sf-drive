@@ -121,8 +121,9 @@ void treeDissolve() {
 
 /** The value that Babylon writes into the shader is the same for all, or each species would need programs of its own; the real one goes with the material. */
 export const ONE_CUT = 0.42;
-/** On all `tone` of leaves, near and far: the species' reflectances (trees_tone.py) are those of single leaves in a laboratory at the dark end; in the finished picture a front-lit crown lay at 40 of 255. */
-export const LEAVES = { gain: 1.3 };
+/** On all `tone` of leaves, near and far: the species' reflectances (trees_tone.py) are those of single leaves in a laboratory at the dark end; in the finished picture a front-lit crown lay at 40 of 255.
+ *  `mid`, `cut`: LOD1's cards carry whole twigs that shade each other and close the gaps: its leaves are that much brighter, and cut out that much closer (measured against LOD0 at 16 m, tools/crowns.mjs). */
+export const LEAVES = { gain: 1.3, mid: 1.35, cut: 0.2 };
 
 export class TreePlugin extends MaterialPluginBase {
   private readonly cut: number;
@@ -159,7 +160,7 @@ export class TreePlugin extends MaterialPluginBase {
   numbers(e: Effect): void {
     const g = LEAVES.gain;
     e.setFloat4("treeTone", this.tone[0] * g, this.tone[1] * g, this.tone[2] * g, this.cut);
-    e.setFloat("treeThin", this.thin);
+    e.setFloat4("treeThin", this.thin, LEAVES.mid, LEAVES.cut, 0);
   }
   override getCustomCode(shader: string): Record<string, string> | null {
     if (shader === "vertex") return {
@@ -240,7 +241,7 @@ if (vTreeFade.x <= 0.0 || vTreeFade.y >= 1.0) positionUpdated = vec3(0.0); // no
       // with the sun in one's back. There the light fades with the way through the crown instead; near by the single leaf throws its shadow.
       "!float sunShadow\\(float layer": "varying float vTreeCard;\nfloat sunShadow(float layer",
       "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vTreeCard > 0.5 ? exp(-(h - bias) * mix(14.0, 1.1, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
-      CUSTOM_FRAGMENT_DEFINITIONS: "uniform vec4 treeTone; uniform float treeThin;\nvec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
+      CUSTOM_FRAGMENT_DEFINITIONS: "uniform vec4 treeTone; uniform vec4 treeThin; uniform vec4 treeBand;\n#define treeMid (treeBand.x > 0.0 || treeBand.x < -3.0 ? 1.0 : 0.0)\nvec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 if (treePrev.w > 0.5) {
   // rounding: the same for all pixels of a frame (each one for itself would fray the edges), for the light share one by one
@@ -252,12 +253,12 @@ if (treePrev.w > 0.5) {
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": `
 #ifdef ALPHATEST
 vec4 albedoTexture=texture2D(albedoSampler,vAlbedoUV+uvOffset,-1.0);
-albedoTexture.a = leafCut(albedoTexture.a, treeTone.w, max(fwidth(albedoTexture.a), 0.03), treeFrame);
+albedoTexture.a = leafCut(albedoTexture.a, treeTone.w + treeThin.z * treeMid, max(fwidth(albedoTexture.a), 0.03), treeFrame);
 #else
 vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
 #endif`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
-surfaceAlbedo *= mix(vec3(1.0), vTreeTint * crownTint(vCrownOpen), vTreeCard);
+surfaceAlbedo *= mix(vec3(1.0), vTreeTint * crownTint(vCrownOpen) * mix(1.0, treeThin.y, treeMid), vTreeCard);
 treeThrough = surfaceAlbedo;                                  // what comes through a leaf is brighter and yellower than what it throws back
 surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);
 #if !defined(ALPHATEST) && !defined(TREE_IMPOSTOR) && defined(ALBEDO)
@@ -274,7 +275,7 @@ surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);
   }
 }
 #endif`,
-      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=treeThin*vTreeCard;", // not through wood
+      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=treeThin.x*vTreeCard;", // not through wood
       // Not earlier: textures need the neighbours of a pixel. Twig cards seen from the edge are streaks: fade them out with a dither.
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
 treeDissolve();

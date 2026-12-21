@@ -729,13 +729,13 @@ export class Props {
     return [a, a + f1 - f0];
   }
 
-  /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it. */
+  /** Trees: from where to where each form shows. While LOD0 is on its way, LOD1 stands in for it (-4: the shader knows LOD1 by it, trees.ts). */
   private bands(k: Kind): void {
     if (!k.tree) return;
     const { n0, n1 } = k.tree, [f0, f1] = this.reach(k);
     for (const b of k.lods[0].parts) b.hand.band = new Float32Array([-2, -1, n0, n1]);
     for (const b of k.fringe?.parts ?? []) b.hand.band = new Float32Array([-2, -1, ...TREE_LODS.mid]);
-    for (const b of k.lods[1].parts) b.hand.band = new Float32Array(k.close === "yes" ? [n0, n1, f0, f1] : [-2, -1, f0, f1]);
+    for (const b of k.lods[1].parts) b.hand.band = new Float32Array(k.close === "yes" ? [n0, n1, f0, f1] : [-4, -3, f0, f1]);
   }
 
   private form(k: Kind, meshes: Mesh[], l: number, shade = false): Form {

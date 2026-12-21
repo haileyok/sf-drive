@@ -1,6 +1,7 @@
 // crowns.mjs <out> <url>: two rings of 32 trees of 19 kinds high above the city, in each of their forms and in the same light; crowns.py measures them. Run it with tools/gpu.sh.
-// FORMS "none|l1|far|far:<farLight>:<farLeaves>:<gain>|l0" (none = without trees, needed for the outlines), TIMES "low=16.78;noon=12.5", R metres to the trees, N, KINDS, YAWS, SIZE, SOFT=1 without the sharp pictures.
-// Then: python tools/crowns.py <out> low l1 far s3 ... [-k per kind]; forms with numbers are called s<place in FORMS>.
+// FORMS "none|l1|far|far:<farLight>:<farLeaves>:<gain>|l1:<LEAVES.mid>,<LEAVES.cut>|l0" (none = without trees, needed for the outlines), TIMES "low=16.78;noon=12.5", R metres to the trees, N, KINDS, YAWS, SIZE, SOFT=1 without the sharp pictures.
+// LOOKS=0,1,2,3: instead of kinds, every look of every kind once, 64 at a time in its own size (0..3 = all of them), for crowns.py -w.
+// Then: python tools/crowns.py <out> low l1 far s3 ...; forms with numbers are called s<place in FORMS>.
 import { chromium } from "playwright-core"; import { mkdirSync, writeFileSync } from "node:fs";
 const [out, url] = process.argv.slice(2); mkdirSync(out, { recursive: true }); if (!process.env.GPU_JOB) process.exit(2);
 const pairs = (s) => s.split(";").map((v) => [v.slice(0, v.indexOf("=")), Number(v.slice(v.indexOf("=") + 1))]);
@@ -20,8 +21,8 @@ await p.route(/data\/props\/-?\d+_-?\d+\.json/, (r) => { const k = /props\/(-?\d
 await p.route(/woods\.bin/, (r) => r.abort());
 if (process.env.SOFT) await p.route(/tex\/impostor_/, (r) => r.abort());
 const force = (form) => p.evaluate(async (form) => {
-  const P = window.__game.props, [which, light, leaves, gain] = form.split(":"); P.far.gain.gain = Number(gain || 1.3);
-  P.far.l0 ??= [...P.far.light]; P.far.v0 ??= [...P.far.leaves]; (light ? light.split(",").map(Number) : P.far.l0).forEach((v, i) => P.far.light[i] = v); (leaves ? leaves.split(",").map(Number) : P.far.v0).forEach((v, i) => P.far.leaves[i] = v);
+  const P = window.__game.props, [which, light, leaves, gain] = form.split(":"); P.far.gain.gain = Number(gain || 1.3); P.far.g0 ??= [P.far.gain.mid, P.far.gain.cut]; [P.far.gain.mid, P.far.gain.cut] = which === "l1" && light ? light.split(",").map(Number) : P.far.g0;
+  P.far.l0 ??= [...P.far.light]; P.far.v0 ??= [...P.far.leaves]; (light && which === "far" ? light.split(",").map(Number) : P.far.l0).forEach((v, i) => P.far.light[i] = v); (leaves ? leaves.split(",").map(Number) : P.far.v0).forEach((v, i) => P.far.leaves[i] = v);
   for (const k of P.kinds.values()) if (k.tree) {
     k.t0 ??= k.tree;
     const [n, f] = which === "none" ? [[0.01, 0.02], [0.01, 0.02]] : which === "l1" ? [[0.01, 0.02], [800, 810]] : which === "far" ? [[0.01, 0.02], [0.03, 0.04]] : which === "l0" ? [[390, 400], [800, 810]] : [null, null];
@@ -44,8 +45,32 @@ await p.goto(`${url}?${process.env.Q ?? "noubo"}&people=0&notraffic&hud=0&girl=0
 await p.waitForTimeout(1500); await p.waitForFunction(() => window.__ready === true, null, { timeout: 90000 }).catch(() => console.log("not ready"));
 await p.waitForFunction((n) => { const P = window.__game.props; let k = 0; for (const s of P.sorts?.values?.() ?? []) if (/^tree_/.test(s.key ?? "") && s.state === "waiting") k++; return [...P.kinds.values()].filter((q) => q.tree).length >= Math.min(20, n * 0.6) && !k; }, N, { timeout: 20000 }).catch(() => console.log("forms late"));
 await p.waitForTimeout(3000); console.log("there", T(), await p.evaluate(() => [...window.__game.props.kinds.values()].filter((q) => q.tree).length));
-for (const [t, h] of times) {
-  await p.evaluate((s) => window.__goto(s), `people=0&hud=0&girl=0&x=${X}&z=${Z}&y=${Y}&yaw=0&pitch=-2&t=${h}`); await p.waitForTimeout(1200);
-  for (const [i, f] of forms.entries()) { await force(f); for (const y of YAWS) { await turn(y); if (!i) writeFileSync(`${out}/${t}${y}.json`, JSON.stringify(await trees())); await p.screenshot({ path: `${out}/${t}${y}_${f.includes(":") ? "s" + i : f}.png` }); } console.log(t, f, T()); }
+const round = async (b, tag) => {
+  for (const [t, h] of times) {
+    await p.evaluate((s) => window.__goto(s), `people=0&hud=0&girl=0&x=${X}&z=${Z}&y=${Y}&yaw=0&pitch=-2&t=${h}`); await p.waitForTimeout(1200);
+    for (const [i, f] of forms.entries()) {
+      if (f === "none" && b) continue;                           // the same for all rounds
+      await force(f);
+      for (const y of YAWS) { await turn(y); if (f === "l1" || !i) writeFileSync(`${out}/${t}${y}${tag}.json`, JSON.stringify(await trees())); await p.screenshot({ path: `${out}/${t}${y}${f === "none" ? "" : tag}_${f.includes(":") ? "s" + i : f}.png` }); }
+      console.log(tag, t, f, T());
+    }
+  }
+};
+if (!process.env.LOOKS) await round(0, "");
+else for (const [n, b] of process.env.LOOKS.split(",").map(Number).entries()) {
+  // away, so that the trees of the round before are forgotten, then back to others
+  await p.evaluate((s) => window.__goto(s), `people=0&hud=0&girl=0&x=2300&z=2300&y=${Y}&yaw=0&pitch=-2&t=${times[0][1]}`); await p.waitForTimeout(2500);
+  for (const k of Object.keys(rows)) delete rows[k];
+  const looks = await p.evaluate(() => Object.keys(window.__game.props.manifest.kinds).filter((k) => /^(tree|palm)_/.test(k) && window.__game.props.manifest.kinds[k].far).sort()), want = {};
+  for (let i = 0; i < 64 && b * 64 + i < looks.length; i++) {
+    const key = looks[((b * 64 + i) * 101) % looks.length], a = (((i % 32) + 0.5 * (1 + (i >> 5))) / 32) * 2 * Math.PI, x = X + R * Math.sin(a), z = Z + R * Math.cos(a), ti = Math.floor(x / 256), tj = Math.floor(z / 256), lx = +(x - ti * 256).toFixed(2), lz = +(z - tj * 256).toFixed(2);
+    want[`${Math.round((lx + ti * 256) * 10)}_${Math.round((lz + tj * 256) * 10)}`] = key;
+    ((rows[`${ti}_${tj}`] ??= {})[key.split(".")[0]] ??= []).push([lx, Y - (i < 32 ? 2 : 30), lz, (i * 2.4) % 6.28, 1.0, 0]);
+  }
+  await p.evaluate((want) => { window.__game.props.tree = (kind, x, z) => ({ key: want[`${Math.round(x * 10)}_${Math.round(z * 10)}`] ?? `${kind}.v0`, scale: 1 }); }, want);
+  await p.evaluate((s) => window.__goto(s), `people=0&hud=0&girl=0&x=${X}&z=${Z}&y=${Y}&yaw=0&pitch=-2&t=${times[0][1]}`);
+  await force("l1"); await p.waitForFunction((w) => { const P = window.__game.props; return w.every((k) => P.kinds.get(k)?.tree); }, Object.values(want), { timeout: 30000 }).catch(() => console.log("looks late"));
+  await force("far"); await p.waitForTimeout(2500); console.log("round", b, Object.keys(want).length, T());
+  await round(n, `b${b}`);
 }
 await b.close(); console.log("end", T());
