@@ -143,6 +143,9 @@ where that is nearer than the edge of the outer lane and 0.75 m; bicycles keep 0
 Trees on uneven ground get three more numbers, `[x, y, z, h, s, variant, slope east, slope north, metres to the next wall]`, 0 metres = nothing fits at its foot. `Props.foot` goes by them: a paved bed only on
 ground of less than 15 degrees with room round it, plain earth otherwise, nothing where it is steeper than 32. Afterwards `wires.py`, `nightlight.py`, `buildings_skyline.py` (crowns) and `tools/woods.mjs` (trees far away).
 
+**By hand** (`pipeline/streets_hand.py`, near the end of `streets.py`; alone it puts them into finished tiles): what no list has and everybody knows, so far the four floodlights of Kezar Stadium, `stadium_mast`: 30.6 m, three arms
+with six lamps each that look down to the front (+z), a ladder in a cage behind. 16,800 / 4,200 / 960 triangles, seen up to 1,400 m. The lamps don't burn.
+
 **What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
 of a wall step back onto it; no car on a bed of a front yard, a planted bank or a yard's path; no tree in a playground's patch, a court or beside a tub, a bench or a basin on a square; and nothing grows straight out of
 the pavement: where neither `roadwear.py`'s bed nor the game's own fits, the tree takes a step of up to 1.2 m along or across the sidewalk to where one does, or up to 3 m onto soil, and goes where there is neither (234 of 98,600).

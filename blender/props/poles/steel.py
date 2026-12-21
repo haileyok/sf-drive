@@ -52,7 +52,7 @@ class Steel(Pole):
         """turned pole with radius rf(z)"""
         n, dz, skin = self.seg(*n), self.seg(*dz), skin or self.metal
         t0 = LOW if low else z0
-        cut = [t0 + TILE * i for i in range(12) if z0 < t0 + TILE * i < z1 - .02]
+        cut = [t0 + TILE * i for i in range(20) if z0 < t0 + TILE * i < z1 - .02]
         zs = np.unique(np.round(np.r_[z0, cut, z1, np.arange(z0 + .3, z1, dz), 0 if z0 < 0 else z0, self.k.get("rings", []) if self.lod == 0 else []], 4))
         zs = np.array([q for q in zs if q in np.round(np.r_[z0, cut, z1], 4) or np.abs(np.r_[z0, cut, z1] - q).min() > .05])
         a = np.linspace(0, 2 * np.pi, n + 1)
@@ -397,6 +397,75 @@ def lamp_cobra_tall(m, v, y=3.1, both=False):
             m.out[i] = (o[0], o[1], o[2] * [-1, -1, 1], o[3], o[4] * [-1, -1, 1], *o[5:])
     m.door(.55, 90, rf(.55))
     extras(m, rf)
+
+
+def stadium_mast(m, v, H=30.6):
+    """Floodlights of a playing field: a pole in three flanged lengths, a ladder in a cage at the back, three arms with six lamps each that look down at the field (front)"""
+    rf = lambda z: .40 - .0077 * max(z, 0)
+    m.shaft(.05, H, rf, n=(30, 14, 7), dz=(4, 8, 12)); m.footing("plate", rf(0)); m.ball(H, rf(H), "dome", "grey")
+    m.box("pier", "grey", (0, 0, -.35), (.78, .78, .36), .02, (1.25, 1.22, 1.15), "cast")
+    with_rad(m, rf)
+    if m.lod < 2:
+        for z in (10.8, 20.6):                                    # flanges, bolted
+            r = rf(z)
+            m.spin("flange", "zinc", [(r, .07), (r + .012, .07), (r + .015, .032), (r + .085, .030), (r + .085, -.030), (r + .015, -.032), (r + .012, -.07), (r, -.07)], (0, 0, z), (30, 14, 6))
+            for a in np.arange(12) * np.pi / 6:
+                m.bolt((np.cos(a) * (r + .052), np.sin(a) * (r + .052), z + .031), (0, 0, 1), .015)
+        # ladder: two rails, rungs, hoops
+        rail = lambda sx, z: np.array([sx * .21, rf(z) + .20, z])
+        for sx in (-1, 1):
+            m.rod("ladder", "zinc", [rail(sx, 3.2), rail(sx, 15), rail(sx, H - .6)], .020, n=(6, 4, 3), up_=(1, 0, 0))
+        for z in np.arange(3.4, H - .7, .30) if m.lod == 0 else ():
+            m.rod("rung", "zinc", [rail(-1, z), rail(1, z)], .011, n=(5, 3, 3))
+        for z in np.arange(3.6, H - 1, 2.4 if m.lod == 0 else 4.8):
+            for sx in (-1, 1):
+                m.rod("stay", "zinc", [rail(sx, z), [sx * .10, rf(z) - .03, z]], .014, n=(5, 3, 3))
+        a = np.linspace(-.12 * np.pi, 1.12 * np.pi, m.seg(9, 5, 3))
+        hoop = lambda z: np.stack([.36 * np.cos(a), rf(z) + .34 + .40 * np.sin(a), np.full(len(a), z)], 1)
+        for z in np.arange(5.6, H - .6, 1.2 if m.lod == 0 else 3.6):
+            m.rod("cage", "zinc", hoop(z), .012, n=(4, 3, 3), up_=(0, 0, 1))
+        for i in (0, len(a) // 4, len(a) // 2, 3 * len(a) // 4, len(a) - 1)[::1 if m.lod == 0 else 2]:
+            m.rod("cage", "zinc", [hoop(5.6)[i], hoop(15)[i], hoop(H - 1)[i]], .010, n=(4, 3, 3), up_=(1, 0, 0))
+        m.rod("conduit", "grey", [[.0 + rf(z) * .8, rf(z) * .8, z] for z in (.0, 12, H - 3.4)], .032, n=(8, 4, 3), up_=(1, 0, 0))
+        m.box("switch", "grey", (0, -rf(1.5) - .13, 1.55), (.24, .13, .42), .012, (1.1, 1.12, 1.1))
+        m.door(.75, 180, rf(.75), .16, .32)
+    # the lamps
+    tilt = np.radians(32)
+    look = np.array([0, -np.cos(tilt), -np.sin(tilt)])
+    for j, z in enumerate((H - 3.1, H - 1.85, H - .6)):
+        y = -rf(z) - .10
+        m.box("arm", "zinc", (0, y, z), (2.85, .055, .055), .006, (.95, .96, .97))
+        if m.lod < 2:
+            m.box("arm", "zinc", (0, -rf(z) * .5, z), (.17, rf(z) * .5 + .12, .012), .003)
+            for sx in (-1, 1):
+                m.rod("brace", "zinc", [(sx * 1.35, y, z - .04), (sx * .10, -rf(z) * .8, z - .62)], .022, n=(6, 4, 3))
+        for i in range(6):
+            x = (i - 2.5) * 1.02
+            turn = np.radians(-9 * (i - 2.5))                     # the outer ones look outwards
+            d = np.array([look[0] * np.cos(turn) - look[1] * np.sin(turn), look[0] * np.sin(turn) + look[1] * np.cos(turn), look[2]])
+            c = np.array([x, y - .16, z - .36])
+            e1 = np.cross(d, [0, 0, 1.]); e1 /= np.linalg.norm(e1)
+            e2 = np.cross(d, e1)
+            M = np.stack([e1, e2, d], 1)
+            prof = [(0, -.30), (.075, -.30), (.09, -.27), (.10, -.16), (.17, -.08), (.235, .05), (.262, .16), (.272, .165), (.272, .18), (.250, .18)] if m.lod == 0 else [(0, -.30), (.09, -.28), (.10, -.15), (.235, .05), (.272, .18)] if m.lod == 1 else [(0, -.30), (.10, -.2), (.272, .18)]
+            f_, g_ = lathe(prof, m.seg(18, 9, 5))
+            m.put("flood", "zinc", up(f_) @ M.T + c, g_, 40, (.92, .93, .95))
+            f_, g_ = lathe([(.272 if m.lod else .252, .175), (.15, .186), (0, .190)], m.seg(18, 9, 5))
+            m.put("glass", "grey", up(f_) @ M.T + c, g_, 60, (1.25, 1.3, 1.35))
+            if m.lod < 2:
+                for sx in (-1, 1):
+                    m.rod("yoke", "zinc", [c + e1 * sx * .285, c + e1 * sx * .285 + [0, .05, .25], [x + sx * .12, y, z - .05]], .013, n=(5, 3, 3), up_=(1, 0, 0))
+                if m.lod == 0:
+                    m.box("gear", "grey", (x, y + .13, z + .16), (.13, .10, .11), .008, (.9, .9, .92))
+    if m.lod == 0:
+        m.box("deck", "steel", (0, .02, H - 3.62), (1.5, .52, .016), .003, (.7, .7, .7))
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                m.rod("rail", "zinc", [(sx * 1.46, .02 + sy * .5, H - 3.6), (sx * 1.46, .02 + sy * .5, H - 2.5)], .019, n=(6, 4, 3))
+        for z in (H - 3.05, H - 2.5):
+            m.rod("rail", "zinc", [(-1.46, -.48, z), (-1.46, .52, z), (1.46, .52, z), (1.46, -.48, z)], .019, n=(6, 4, 3), up_=(0, 0, 1))
+    m.stickers(m.k.get("stickers", 2), float(rf(1.5)))
+    m.plateid(2.35, -90)
 
 
 def lamp_wood_arm(m, v):
@@ -747,7 +816,7 @@ for i in range(3):
     RF[f"signal_mast{i}"] = (lambda z, r0=r0, r1=r1: r0 - (r0 - r1) * max(z, 0) / 6.4,)
     RF[f"signal_mast_lamp{i}"] = (lambda z, r0=r0, r1=r1: r0 - (r0 - r1) * max(z, 0) / 6.4 * .85,)
 MAKE = {"lamp_cobra": lamp_cobra, "lamp_cobra_tall": lamp_cobra_tall, "lamp_cobra_double": lambda m, v: lamp_cobra_tall(m, v, 2.6, True), "lamp_wood_arm": lamp_wood_arm, "muni_pole": muni_pole, "signal_post": signal_post, "signal_pole": signal_pole,
-        "signal_mast": signal_mast, "signal_mast_lamp": lambda m, v: signal_mast(m, v, True), "signal_cabinet": signal_cabinet, **HEADS}
+        "signal_mast": signal_mast, "signal_mast_lamp": lambda m, v: signal_mast(m, v, True), "signal_cabinet": signal_cabinet, **HEADS, "stadium_mast": stadium_mast}
 
 W_, G_ = (1, 1, 1), (.90, .92, .93)
 LOOKS = {
@@ -764,6 +833,7 @@ LOOKS = {
     **{("signal_mast_lamp", v): [dict(skin="galv0", stickers=3), dict(skin="galv1", stickers=1, head=1)] for v in range(3)},
     ("signal_cabinet", 0): [dict()], ("signal_cabinet", 1): [dict()], ("signal_cabinet", 2): [dict()],
     ("signal_head_12", 0): [dict(), dict(body="dgreen")], ("signal_head_12bp", 0): [dict()], ("signal_head_8", 0): [dict(), dict(body="dgreen")],
+    ("stadium_mast", 0): [dict(skin="galv1", stickers=2)],
     ("signal_head_arrow", 0): [dict()], ("signal_head_arrow", 1): [dict()], ("signal_head_ped", 0): [dict(), dict(body="dgreen")],
 }
 
