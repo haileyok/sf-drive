@@ -206,9 +206,11 @@ def clear(z, k, look, pieces, folder, rounds=8):
     M = [np.asarray(B[L["body"], P["clips"][c]["first"] + t], float) for c in dict.fromkeys(clips) for t in np.linspace(0, P["clips"][c]["moments"], 25 if c == clips[0] else 7)[:-1].astype(int)]; sums = []
     PT = np.array([[1, 1, 1], [2.2, .4, .4], [.4, 2.2, .4], [.4, .4, 2.2]]) / 3          # the middle alone misses a corner that stands out
     def beyond(v, m, i, o, rest=False):          # a leg looks any way, and hangs a hand behind the back of a coat: it is out where it lies before the nearest place of the cloth
-        if id(o) not in strewn_: strewn_[id(o)] = strewn(V, o, .012)
-        a, b = strewn_[id(o)]; X = (v[o[a]] * b[..., None]).sum(1); mo = norm(m[o].sum(1)); q = v[F[i]]; c = np.einsum("pk,nkj->npj", PT, q).reshape(-1, 3); d, j = cKDTree(X).query(c, distance_upper_bound=.2 if rest else .12); j = np.where(np.isfinite(d), j, 0); t = ((c - X[j]) * mo[a[j]]).sum(1); A = .5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1) * 1e4
-        return (np.isfinite(d) & (t < -.3 * d)).reshape(-1, 4) if rest else (np.zeros((len(i), 4), bool), (np.isfinite(d) & (t > .5 * d) & (t > .001)).reshape(-1, 4), t.reshape(-1, 4), A, a[j].reshape(-1, 4))
+        if id(o) not in strewn_:
+            a, b = strewn(V, o, .012); at = np.unique(np.round(V, 5), axis=0, return_inverse=True)[1].ravel()[o]; e = np.sort(at[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1); w = o[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2); _, j, m_ = np.unique(e, axis=0, return_index=True, return_counts=True); w = V[w[j[m_ == 1]]]; h = np.linspace(0, 1, 12)[:, None, None]
+            strewn_[id(o)] = a, b, cKDTree((w[None, :, 0] * (1 - h) + w[None, :, 1] * h).reshape(-1, 3)).query((V[o[a]] * b[..., None]).sum(1))[0] > .014 if len(w) else np.ones(len(a), bool)          # beside an edge of the cloth, or below its hem, nothing is before or behind it
+        a, b, within = strewn_[id(o)]; X = (v[o[a]] * b[..., None]).sum(1); mo = norm(m[o].sum(1)); q = v[F[i]]; c = np.einsum("pk,nkj->npj", PT, q).reshape(-1, 3); d, j = cKDTree(X).query(c, distance_upper_bound=.2 if rest else .12); j = np.where(np.isfinite(d), j, 0); t = ((c - X[j]) * mo[a[j]]).sum(1); A = .5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1) * 1e4
+        return (np.isfinite(d) & (t < -.3 * d)).reshape(-1, 4) if rest else (np.zeros((len(i), 4), bool), (np.isfinite(d) & (t > .5 * d) & (t > .001) & within[j]).reshape(-1, 4), t.reshape(-1, 4), A, a[j].reshape(-1, 4))
     strewn_ = {}
     def test(v, m, i, o, line=False):
         if line == 2: return beyond(v, m, i, o)
@@ -220,11 +222,11 @@ def clear(z, k, look, pieces, folder, rounds=8):
     if len(i) and len(o):                                                      # and goes where that goes: with turns of its own it came through at every step of a long coat
         S = Scene(V, o); j = np.unique(F[i]); h, a, b, t = S.hit(V[j] + N[j] * 2e-3, -N[j], .035); ok = (h >= 0) & ((norm(N[o].sum(1))[h] * -N[j]).sum(1) > .3); w = np.stack([1 - a - b, a, b], 1)[..., None]; new = (W[o[h]] * w).sum(1); d, m_ = cKDTree(V[np.unique(o)]).query(V[j], 3); m_ = np.unique(o)[m_]; d = 1 / np.maximum(d, 1e-5); near = (W[m_] * d[..., None]).sum(1) / d.sum(1)[:, None]; W = W.copy(); W[j] = np.where((ok & (d.max(1) < 2e4))[:, None], new, near); W[done] = z[f"w{k}"][done]; z[f"w{k}"] = W
     side = np.zeros(len(V)); side[np.unique(F[i])] = 1; u, same = np.unique(np.c_[np.round(V, 5), side], axis=0, return_inverse=True); same = same.ravel(); g = np.zeros((len(u), 3)); np.add.at(g, same, N); way = norm(g)[same] * np.where(side > 0, 1, -1)[:, None]; back = np.zeros(len(u)); best = (back, back)
-    _, at, many = np.unique(u[:, :3], axis=0, return_inverse=True, return_counts=True); most = np.where(many[at.ravel()] > 1, 0., np.where(u[:, 3] > 0, .012, .02 + .022 * smooth(1.34, 1.22, u[:, 1])))          # where the two sides meet at the hem nothing moves: no slit; an inner side has no room, there may be a skirt under it; nor has a collar at the neck
+    _, at, many = np.unique(u[:, :3], axis=0, return_inverse=True, return_counts=True); most = np.where(many[at.ravel()] > 1, 0., np.where(u[:, 3] > 0, .012, .008 + .034 * smooth(1.34, 1.22, u[:, 1])))          # where the two sides meet at the hem nothing moves: no slit; an inner side has no room, there may be a skirt under it; nor has a collar at the neck
     skirt = sides(pieces, V, F, N, (of == 3) & body, True)[1] & ~sides(pieces, V, F, N, (of == 3) & body)[1] & ~inside; coat = (of == 3) & body & ~inside & ~skirt; over = skirt | coat | (of == 2) & body & any(q["kind"] == "dress" for q in pieces); top, legs, skin = ((of == a) & body for a in (2, 4, 0)); skin &= V[F][..., 1].max(1) > .16          # (feet stay as they are)
     pairs = [(np.flatnonzero(a), F[b], False) for a, b in ((top, coat), (top, skirt), (skirt, coat), (skirt, top), (legs, top), (skin, top | legs)) if a.any() and b.any()]; pairs += [(np.flatnonzero(a), F[b], 2) for a, b in ((legs, over), (skin & (V[F][..., 1].max(1) < .95), over)) if a.any() and b.any()]; new = i[~done[F[i]].all(1)]; pairs += [(new, o, True)] if len(new) and len(o) else []; covered = [beyond(V, N, i, o, True) if l == 2 else test(V, N, i, o, l)[0] for i, o, l in pairs]
     link = np.unique(np.sort(same[F][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1), axis=0); reach = np.linalg.norm(u[link[:, 0], :3] - u[link[:, 1], :3], axis=1)
-    leg_ = np.zeros(len(u), bool); leg_[same[F[legs]].ravel()] = True; most = np.where(leg_, np.minimum(most, .026), most)          # trousers keep their form at the opening of a coat
+    leg_ = np.zeros(len(u), bool); leg_[same[F[legs]].ravel()] = True; bare = np.zeros(len(u), bool); bare[same[F[skin]].ravel()] = True; most = np.where(leg_, np.minimum(most, .026), np.where(bare & (most > 0), .016 + .026 * smooth(1.34, 1.22, u[:, 1]), most))          # trousers keep their form at the opening of a coat
     # the cloth over the legs: how far out it is pushed. Its inner side and what sits on it goes with the nearest place of it
     mine = np.unique(same[F[over]]) if over.any() else np.zeros(0, int); free = np.zeros(len(u)); near = np.full(len(u), -1); push = np.zeros(len(u)); away = np.zeros((len(V), 3))
     if len(mine):
@@ -240,12 +242,12 @@ def clear(z, k, look, pieces, folder, rounds=8):
             v, n = go(m, W, shape(back, push), N)
             for (i, o, l), cov in zip(pairs, covered):
                 up, dn, t, A, on = test(v, n, i, o, l); b = cov & ~up & dn; total += (A[:, None] * b)[:, :].sum() / 4
-                if r > 0 and l != 1 and b.any():
+                if r > 0 and l != 1 and (A[:, None] * b).sum() > 8:
                     for c in range(3): np.maximum.at(out, same[o[on[b]][:, c]], .8 * t[b] + .005)
                 d = np.where(b, t + .0025, 0).max(1); b = d > 0
                 for c in range(3): np.maximum.at(add, same[F[i[b]][:, c]], d[b])
-        sums.append(total / len(M)); best = (back, push) if total / len(M) <= min(sums) else best
-        if r == rounds or total == 0: break
+        sums.append(total / len(M)); best = (back, push) if r == 0 or total / len(M) < .8 * min(sums[:-1]) - .3 else best          # (nothing is pushed about for a fingernail)
+        if r == rounds or total < .3 * len(M): break
         wide = add.copy()                                                          # what lies beside it follows by half: no step in the cloth
         for a, b in ((0, 1), (1, 2), (2, 0)): np.maximum.at(wide, same[F[:, a]], .5 * add[same[F[:, b]]]); np.maximum.at(wide, same[F[:, b]], .5 * add[same[F[:, a]]])
         inner = np.zeros(len(u), bool)
@@ -253,7 +255,7 @@ def clear(z, k, look, pieces, folder, rounds=8):
         back = np.minimum(back + wide * inner, most)
         for _ in range(8): slope = back[link] - .6 * reach[:, None]; new = back.copy(); np.maximum.at(new, link[:, 0], slope[:, 1]); np.maximum.at(new, link[:, 1], slope[:, 0]); back = np.minimum(new, most)          # a dent and no step, also where it comes out from under the cloth
         if out.any():
-            push = np.minimum(push + out, free)
+            push = np.minimum(push + np.minimum(out, .02), free)
             for _ in range(12): slope = push[link] - .35 * reach[:, None]; new = push.copy(); np.maximum.at(new, link[:, 0], slope[:, 1]); np.maximum.at(new, link[:, 1], slope[:, 0]); push = np.minimum(new, free)
     X = z[f"v{k}"] = shape(*best); last = min(sums); cloth = skirt.copy()
     if any(q["kind"] == "dress" for q in pieces): cloth |= (of == 2) & body & (X[F][..., 1].max(1) < .95)
