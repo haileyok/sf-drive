@@ -13,6 +13,9 @@ class Defines {
 /** One lux on the scale of core/accents.ts. */
 const LUX = 0.0031;
 
+/** Rooms of `size` metres (width, height, depth) seen with their depth. `layers`: the first picture of up to four rooms (blender/facades/rooms.py); `power`: how bright they are lit. */
+export interface Rooms { size: [number, number, number]; layers: number[]; power: number }
+
 /**
  * Dirt and floodlight of a landmark, both baked (blender/landmarks/weather.py) and laid over its walls by a second set of UVs.
  * `dirt`: 204 = clean, less = soot, rain marks, a damp foot, more = washed. `light`: the root of what falls on the wall at night, with the shadows of
@@ -20,11 +23,13 @@ const LUX = 0.0031;
  * sheets but the strength of what the corner gives off: the hulls of all buildings share one material.
  */
 export class Wear extends MaterialPluginBase {
+  /** this material is glass with rooms behind it */
+  room: Rooms | null = null;
   dirt: BaseTexture;
   light: BaseTexture;
   private lamp = Color3.Black();
 
-  constructor(m: Material, private readonly env: Env, clean: BaseTexture, white: BaseTexture) {
+  constructor(m: Material, private readonly env: Env, clean: BaseTexture, white: BaseTexture, private readonly rooms: BaseTexture) {
     super(m, "LandmarkWear", 220, new Defines() as unknown as Record<string, boolean>);
     this.dirt = clean;
     this.light = white;
@@ -36,23 +41,34 @@ export class Wear extends MaterialPluginBase {
 
   override getClassName() { return "LandmarkWear"; }
   override prepareDefines(d: MaterialDefines): void { (d as unknown as Defines).LANDMARK = true; }
-  override isReadyForSubMesh(): boolean { return this.dirt.isReady() && this.light.isReady(); }
+  override isReadyForSubMesh(): boolean { return this.dirt.isReady() && this.light.isReady() && (!this.room || this.rooms.isReady()); }
   override hasTexture(t: BaseTexture): boolean { return t === this.dirt || t === this.light; }
   override getActiveTextures(a: BaseTexture[]): void { a.push(this.dirt, this.light); }
-  override getSamplers(s: string[]): void { s.push("lmDirt", "lmLight"); }
-  override getUniforms() { return { ubo: [{ name: "lmLamp", size: 4, type: "vec4" }], fragment: "uniform vec4 lmLamp;" }; }
+  override getSamplers(s: string[]): void { s.push("lmDirt", "lmLight", "lmRooms"); }
+  override getUniforms() { return {
+    ubo: ["lmLamp", "lmRoom", "lmPick"].map((name) => ({ name, size: 4, type: "vec4" })),
+    fragment: "uniform vec4 lmLamp; uniform vec4 lmRoom; uniform vec4 lmPick;",
+  }; }
   override bindForSubMesh(u: UniformBuffer): void {
     const n = this.env.night, c = this.lamp;
     u.updateFloat4("lmLamp", c.r * n, c.g * n, c.b * n, 0);
+    const r = this.room, p = r?.layers;
+    u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (0.06 + 0.94 * n) : 0);
+    u.updateFloat4("lmPick", p?.[0] ?? 0, p?.[1] ?? 0, p?.[2] ?? 0, p?.[3] ?? 0);
+    u.setTexture("lmRooms", this.rooms);
     u.setTexture("lmDirt", this.dirt);
     u.setTexture("lmLight", this.light);
   }
   override getCustomCode(type: string): Record<string, string> {
     return type === "vertex"
       ? {
-          CUSTOM_VERTEX_DEFINITIONS: "varying vec3 vWear; varying float vGlow;",
+          CUSTOM_VERTEX_DEFINITIONS: "varying vec3 vWear; varying float vGlow; varying vec2 vRoom;",
           CUSTOM_VERTEX_MAIN_END: `vWear = vec3(0.0, 0.0, 1.0);
           vGlow = 1.0;
+          vRoom = vec2(0.0);
+          #ifdef UV1
+          vRoom = uv;
+          #endif
           #ifdef UV2
           if (uv2.x < 0.0) vGlow = -uv2.x; else vWear.xy = uv2;
           #endif
@@ -61,9 +77,25 @@ export class Wear extends MaterialPluginBase {
           #endif`,
         }
       : {
-          CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vWear; varying float vGlow; uniform sampler2D lmDirt; uniform sampler2D lmLight;",
-          CUSTOM_FRAGMENT_UPDATE_ALPHA: `surfaceAlbedo *= pow(vec3(texture2D(lmDirt, vWear.xy).r * 1.25), vec3(0.90, 1.0, 1.14)); // soot is brown`,
-          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive *= vGlow;
+          CUSTOM_FRAGMENT_DEFINITIONS: `varying vec3 vWear; varying float vGlow; varying vec2 vRoom; uniform sampler2D lmDirt; uniform sampler2D lmLight; uniform highp sampler2DArray lmRooms;
+          vec3 lm_room(vec3 at, float lod) { vec3 c = textureLod(lmRooms, at, lod).rgb; return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }`,
+          CUSTOM_FRAGMENT_UPDATE_ALPHA: `surfaceAlbedo *= pow(vec3(texture2D(lmDirt, vWear.xy).r * 1.25), vec3(0.90, 1.0, 1.14)); // soot is brown
+          vec3 lm_in = vec3(0.0);
+          if (lmRoom.w > 0.0) {
+            // the whole part of u (classic.py, Hall): picture, whether the light is on, turned round, its colour; then where the pane stands before its room, and where the
+            // eye's ray meets floor, wall or ceiling. A point at the depth z lies in the picture where someone sees it who stands as far before the window as the room is deep.
+            float code = floor(vRoom.x), turned = mod(floor(code * 0.125), 2.0) * 2.0 - 1.0, hue = floor(code * 0.0625) / 3.0;
+            vec3 lm_n = normalize(vNormalW), lm_t = normalize(vec3(-lm_n.z, 0.0, lm_n.x)), lm_v = normalize(vEyePosition.xyz - vPositionW);
+            if (dFdx(vRoom.x) * dot(dFdx(vPositionW), lm_t) + dFdy(vRoom.x) * dot(dFdy(vPositionW), lm_t) < 0.0) lm_t = -lm_t; // the other half of a building that is its own mirror image
+            vec2 s = vec2(-dot(lm_v, lm_t), -lm_v.y) / max(dot(lm_v, lm_n), 0.06), p = vec2((vRoom.x - code - 0.5) * lmRoom.x, (1.0 - vRoom.y) * lmRoom.y); // in the files v runs downwards
+            vec2 wall = vec2((s.x > 0.0 ? 0.5 : -0.5) * lmRoom.x, s.y > 0.0 ? lmRoom.y : 0.0) - p, way = abs(wall) / max(abs(s), vec2(1e-3));
+            float z = clamp(min(way.x, way.y), 0.0, lmRoom.z);
+            vec2 hit = p + s * z, at = clamp(vec2(hit.x / lmRoom.x * turned, hit.y / lmRoom.y - 0.5) / (1.0 + z / lmRoom.z) + 0.5, 0.004, 0.996), px = fwidth(vPositionW.xz);
+            float lod = log2(max(max(length(px), fwidth(vPositionW.y)) / lmRoom.x * 512.0, 1.0)), pic = lmPick[int(mod(code, 4.0))];
+            surfaceAlbedo = lm_room(vec3(at, pic), lod) * 0.4;
+            lm_in = lm_room(vec3(at, pic + 1.0), lod) * mod(floor(code * 0.25), 2.0) * mix(vec3(1.0, 0.78, 0.53), vec3(0.94, 0.97, 1.0), hue) * lmRoom.w;
+          }`,
+          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive = finalEmissive * vGlow + lm_in;
           if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
             vec3 lm_root = texture2D(lmLight, vWear.xy).rgb * vWear.z;
             finalDiffuse += baseColor * lm_root * lm_root * lmLamp.rgb;

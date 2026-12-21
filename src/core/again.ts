@@ -15,8 +15,6 @@ const write = (n: Note) => { try { sessionStorage.setItem(KEY, JSON.stringify(n)
 /** How often this page has started again in the last ten minutes. */
 export const starts = (): number => read().times.filter((t) => Date.now() - t < 600e3).length;
 
-/** Where the visitor was when it happened, as long as `back` hasn't been asked. */
-export const again = (): Where | null => read().where;
 /** Where the visitor was when it happened, once. */
 export function back(): Where | null {
   const n = read(), w = n.where;

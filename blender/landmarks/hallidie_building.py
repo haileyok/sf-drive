@@ -26,7 +26,8 @@ GILT = lambda: plain("lm_gold_paint", "#ffffff", .38, .35)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 RM = Rooms(91, .42, -1)
-SHOP = Rooms(92, 1.0, -1)
+OFFICE = Hall("hallidie_rooms_windows", (2 * HW / 6, 4.185, 7.0), (60, 64, 62, 66), 1.5, .45, 91, (0, 1, 2, 3))
+SHOP = Hall("hallidie_shop_rooms_windows", (7.2, 3.45, 8.0), (92, 106, 98), 1.7, 1.0, 92, (1, 2))
 PIER = [ux(p) for p in (160, 317, 780, 997, 1455, 1610)]
 BAYS = [(180, 300, 2), (338, 760, 7), (800, 973, 3), (1016, 1436, 7), (1474, 1592, 2)]
 #   per storey line: head of the cornice, its foot, foot of the fringe
@@ -282,7 +283,7 @@ def glass(B):
     F += [(zy(1680), zy(1550), [zy(1645), zy(1615)])]
     for z0, z1, rows in F:
         for k in range(0, n, 2):
-            w.rect(s * k, s * (k + 2), z0, z1, rooms_mat(), -.06, RM())
+            OFFICE.pane(B, w, s * k, s * (k + 2), z0, z1, -.06, (z0, k // 4), s * (k // 4 * 4 + 2), min(z0, z1 - 2.6))
         with B.paint(BLUE, 0):
             for z in rows + [z0]:
                 if z < z1 - .1:
@@ -366,12 +367,15 @@ def street(B):
         P = [155, 303, 460, 602, 745, 903, 1052, 1205, 1362, 1477]
         for a in P[1:]:
             w.slab(U(a) - .05, U(a) + .05, zb1, zt, -.08, .08, st, "FLR")
-    for a, b in zip(P, P[1:]):
-        w.rect(U(a), U(b), zb1, zt, rooms_mat(), -.05, SHOP(top=0, bottom=.4))
+    unit = lambda px: next((q for q in ((155, 470), (470, 740), (740, 1057), (1057, 1198), (1198, 1362)) if px < q[1] - 5), (1362, 1477))
+    for a, b in zip(P, P[1:]):          # a gallery over the shops
+        c = unit(a)
+        SHOP.pane(B, w, U(a), U(b), zb1, zt, -.05, (c, 1), (U(c[0]) + U(c[1])) / 2, 5.05)
     # below the band
     solid_ = [(155, 303), (303, 470), (740, 903), (903, 1057), (1198, 1362)]
     for a, b in solid_:
-        B.window(w, U(a), U(b), z_ + .28, zb0, -.05, SHOP(top=.3), st, BLUE, (), (), .05, .10)
+        c = unit(a)
+        B.window(w, U(a), U(b), z_ + .28, zb0, -.05, SHOP.uv(c, U(a), U(b), z_ + .28, zb0, (U(c[0]) + U(c[1])) / 2, 1.9), st, BLUE, (), (), .05, .10, SHOP.mat())
     with B.paint(BLUE, .02):
         for a, b in ((155, 470), (740, 1057), (1198, 1362)):
             w.slab(U(a), U(b), zg - .6, z_ + .28, -.1, .07, st, "FT")
@@ -381,22 +385,23 @@ def street(B):
         u0, u1 = U(a) + .05, U(b) - .05
         sp = .55 if k < 2 else 0          # the sides run together towards the doors
         g = Wall(B, w.P(u0 + sp, 0, -dp)[:2], w.P(u1 - sp, 0, -dp)[:2])
-        for p, q in ((w.P(u0, 0, 0)[:2], g.a[:]), (g.b[:], w.P(u1, 0, 0)[:2])):
+        for i, (p, q) in enumerate(((w.P(u0, 0, 0)[:2], g.a[:]), (g.b[:], w.P(u1, 0, 0)[:2]))):
             v = Wall(B, p, q)
-            B.window(v, .05, v.L - .05, zg + .55, zb0, 0, SHOP(top=.3), st, BLUE, (.5,), (), .06, .08)
+            B.window(v, .05, v.L - .05, zg + .55, zb0, 0, SHOP.uv(unit(b if i else a - 20), .05, v.L - .05, zg + .55, zb0, v.L / 2, 1.9), st, BLUE, (.5,), (), .06, .08, SHOP.mat())
             with B.paint(BLUE, .02):
                 v.slab(0, v.L, zg - .4, zg + .55, -.05, .05, st, "FT")
                 v.slab(0, .05, zg, zb0, -.05, .09, st, "FLR")
                 v.slab(v.L - .05, v.L, zg, zb0, -.05, .09, st, "FLR")
         n = 2 * t
         zd = zg + 2.45
+        g.rect(0, g.L, zg - .1, zd, DARK(), -.03)   # the gaps between the leaves are dark
         for i in range(n):
             a_, b_ = g.L * i / n, g.L * (i + 1) / n
-            B.window(g, a_ + .02, b_ - .02, zg + .02, zd, 0, SHOP(top=.3), st, BLUE, (), (.30,), .10, .07)
+            B.window(g, a_ + .02, b_ - .02, zg + .02, zd, 0, SHOP.uv((a, "door"), a_ + .02, b_ - .02, zg + .02, zd, g.L / 2, 1.6), st, BLUE, (), (.30,), .10, .07, SHOP.mat())
             with B.paint(raw("#b9b6ae"), 0):
                 u = b_ - .16 if i % 2 == 0 else a_ + .16
                 B.tube([g.P(u, zg + .85, .12), g.P(u, zg + 1.45, .12)], .016, st, 6)
-        B.window(g, 0, g.L, zd + .1, zb0, 0, SHOP(top=.0, bottom=.3), st, BLUE, (.5,), (), .05, .07)
+        B.window(g, 0, g.L, zd + .1, zb0, 0, SHOP.uv((a, "door"), 0, g.L, zd + .1, zb0, g.L / 2, 1.6), st, BLUE, (.5,), (), .05, .07, SHOP.mat())
         with B.paint(BLUE, .02):
             g.slab(0, g.L, zd, zd + .1, 0, .11, st, "FTB")
         with B.paint(raw("#c9c2b2"), 0):
