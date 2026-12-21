@@ -22,6 +22,8 @@ WIDE, EDGE = 4096, 8
 SHEET, FIRST = "hulls_far_windows", "hulls_first_windows"
 MAPS = dict(color=(1, 75), normal=(2, 82), orm=(4, 80), glow=(1, 74))   # how much smaller than the colour, and webp quality
 LESS, OFF = 4, 1.0      # for the first picture: every sheet once more in a quarter of its size, and hulls that are up to 1 m off
+# windows whose light comes out whiter in the bake than through the rooms of the near form, measured in the game at t=21 just outside of `to`
+WARM = {"embarcadero_": (.985, .95, .885), "st_francis": (.97, .92, .83), "hyatt_regency": (.99, .98, .96)}
 FLAT = dict(color=(255, 255, 255), normal=(128, 128, 255), orm=(255, 204, 0), glow=(0, 0, 0))
 GLOW = .75 / .3                                                         # landmarks.ts: lamps burn at 0.75, windows at 0.3 of their strength
 
@@ -205,6 +207,8 @@ def main(folder):
             else:
                 b = EDGE // less
                 t = np.asarray(pic(v).resize((W_ - 2 * b, H_ - 2 * b), Image.LANCZOS))
+                if kind == "glow":
+                    t = (t * next((np.array(c) for n, c in WARM.items() if s.startswith(n)), 1.0)).round().astype(np.uint8)
                 im[Y:Y + H_, X:X + W_] = np.pad(t, ((b, b), (b, b), (0, 0)), mode="edge")
         im = spread(im, used, less)
         p = folder / f"tex/hulls_{kind[0] if kind != 'orm' else 'm'}.webp"

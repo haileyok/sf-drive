@@ -119,6 +119,18 @@ class Patches:
             c = np.stack([L["c"][i] @ p["u"], L["c"][i] @ p["v"]], 1)
             self.of[i[(c > p["lo"]).all(1) & (c < p["hi"]).all(1)]] = k
         self._pack(weight)
+        from mathutils.bvhtree import BVHTree
+        me = ob.data
+        self.tree = BVHTree.FromPolygons([v.co[:] for v in me.vertices], [q.vertices[:] for q in me.polygons])
+
+    def cover(self, P, k):
+        """how much of a face (its corners P) lies over what is painted on patch k: on a shell a patch is a narrow strip of its rectangle, and the rest of that is black"""
+        c = P.mean(0)
+        q = np.concatenate([c[None], *(c + (P - c) * t for t in (.4, .85)), c + ((P + np.roll(P, -1, 0)) / 2 - c) * .85])
+        p = self.P[k]
+        q = q - np.outer(q @ p["n"] - p["d"], p["n"])       # where the sheet is read
+        hit = [self.tree.find_nearest(x.tolist(), .7)[2] for x in q]
+        return sum(i is not None and self.of[i] == k for i in hit) / len(hit)
 
     @staticmethod
     def _double(f, L, u, v, d):
@@ -256,6 +268,9 @@ class Patches:
             half = np.stack([(np.abs(p["u"]) * (hi[i] - lo[i]) / 2).sum(1), (np.abs(p["v"]) * (hi[i] - lo[i]) / 2).sum(1)], 1)
             q = (d < .5) & (d < best[i]) & (c - half > p["lo"] - .6).all(1) & (c + half < p["hi"] + .6).all(1)
             of[i[q]], best[i[q]] = k, d[q]
+        bad = [f for f in np.nonzero(of >= 0)[0] if self.cover(L["p"][L["start"][f]:L["start"][f] + L["tot"][f]], of[f]) < .6]
+        log(f"weather: {len(bad)} of {(of >= 0).sum()} faces of the middle form ({L['a'][bad].sum():.0f} of {L['a'][of >= 0].sum():.0f} m2) hang over the edge of their patch and take the light of their corners")
+        of[bad] = -1
         return of
 
 

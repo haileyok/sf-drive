@@ -997,6 +997,13 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
     if wear:
         import weather as WE
         P = WE.Patches(l0, wear.get("N", 1024), weight=wear.get("weight"))
+        if flag("cover") and mid:       # only the check of Patches.cover
+            M_ = LM(f"{name}.mid")
+            M_.fine = False
+            build(M_)
+            lm = M_.finish()
+            P._find(WE.loops_of(lm.data), [m.name for m in lm.data.materials])
+            return
         light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
         WE.dress(l0, name, light)
         extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", lux=round(light["lux"], 1), color=light["color"]) if light else {}))}
