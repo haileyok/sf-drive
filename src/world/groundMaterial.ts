@@ -991,7 +991,7 @@ class GroundPlugin extends MaterialPluginBase {
           #ifdef SPECULARTERM
           finalSpecularScaled *= 1.0 - mix(0.9, 0.7, min(1.0, cityWet.x * 1.5)) * g_lawn;
           #endif
-          finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy), g_lawn);
+          finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy, g_albedo), g_lawn);
         }
         #endif
         finalDiffuse += surfaceAlbedo * (lampLight(vPositionW, normalW) * g_ao + g_glow * STATION) + g_beyond * STATION;`,

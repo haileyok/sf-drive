@@ -39,8 +39,11 @@ vec3 wildAt(vec2 p, float n, float t1, float t2) {
   return vec3(smoothstep(-0.25, 0.60, (a.g * 2.0 - a.r - a.b) / max(a.g, 0.02) + (n - 0.5) * 0.8), pow(clamp(dot(a, L) / max(dot(b, L), 0.02), 0.45, 1.8), 0.7), smoothstep(0.34, 0.66, t1 * 0.6 + t2 * 0.4));
 }
 const vec3 LAWN_LUSH = vec3(0.058, 0.080, 0.029), LAWN_DRY = vec3(0.142, 0.122, 0.064), WILD_DRY = vec3(0.225, 0.176, 0.094);
-/** Light that comes through the blades towards the eye when the sun stands behind them; a factor on what the sun gives. */
-vec3 lawnThrough(vec3 toPoint, vec2 toSun) {
+/**
+ * Light that comes through the blades towards the eye when the sun stands behind them; a factor on what the sun gives. c: their colour. Green ones let
+ * through yellow and green; straw is thick and lets through little, of all colours.
+ */
+vec3 lawnThrough(vec3 toPoint, vec2 toSun, vec3 c) {
   float f = max(dot(normalize(toPoint.xz + 1e-5), toSun), 0.0);
-  return vec3(1.0) + vec3(1.15, 1.25, 0.25) * f * f * f;
+  return vec3(1.0) + mix(vec3(1.15, 1.25, 0.25), vec3(0.55, 0.53, 0.48), clamp(4.5 * (c.r - c.g) / max(c.g, 0.01) + 0.25, 0.0, 1.0)) * f * f * f;
 }`;
