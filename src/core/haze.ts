@@ -96,7 +96,11 @@ export class HazePlugin extends MaterialPluginBase {
               #endif
             }
             #endif
-            finalDiffuse += surfaceAlbedo * (hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW)); // what has a mirror of its own is a car`,
+            #ifdef SFCROWD
+            finalDiffuse += surfaceAlbedo * lampShape(vPositionW, normalW, 0.45) * cwOpen;
+            #else
+            finalDiffuse += surfaceAlbedo * (hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW, 0.27)); // what has a mirror of its own is a car
+            #endif`,
         }
       : {};
     return {

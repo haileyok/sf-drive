@@ -78,7 +78,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 8. `occluders.py` + `wires.py` + `skyvis.py` + `billboards.py`.
 9. `node tools/turns.mjs <data> <file> && turns.py <file>`: the curves through the junctions, from the new road graph.
 10. `items_fixtures.py`, then `items_place.py` + `buildings_skyline.py`. New kinds of things need `blender/items/bundle.py` and `publish.sh` before.
-11. `walks.py`: goes round everything that stands on the pavement, so after items and trees.
+11. `walks.py`: goes round everything that stands on the pavement, so after items and trees. It ends with `walk_things.py` (`walks/`, what single people step around); when only things have moved, that one alone is enough, half a minute.
 12. `node tools/halts.mjs <data>`: after turns and walks.
 13. `nightlight.py`: last of all, `streets.py` has written the lamp map without shops and homes.
 14. The player's `shops.bin` whenever `shops.json` has changed; `tools/squeeze.py <data>` on the copy that is played.

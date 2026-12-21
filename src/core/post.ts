@@ -43,8 +43,8 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
-  /** How much wider than in the evening the eye opens in the shade at noon. */
-  wide = 5;
+  /** How much wider than in the evening the eye opens in the shade at noon. A street between towers at one o'clock is 5.3 stops darker than a grey street in the sun: it asks for 13.6 times, a corner that sees more sky for 9. */
+  wide = 11;
   readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
   readonly fog: Fog;
   readonly movers: Movers;
