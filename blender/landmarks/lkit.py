@@ -958,6 +958,9 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             fcntl.flock(lk, fcntl.LOCK_EX)
             manifest(OUT_LANDMARKS, name, {name: e})
             sheets(OUT_LANDMARKS)
+        import subprocess  # all hulls once more in one mesh; its numbers and pictures need more than Blender's own Python
+        py = SCRATCH / "venv/bin/python"
+        log(subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).with_name("atlas.py")), str(OUT_LANDMARKS)], check=True, capture_output=True, text=True).stdout.splitlines()[-1])
     if only is not None and vs:
         idx = [int(k) for k in str(only).split(",")] if only is not True else range(len(vs))
         pictures(l0, LSHEETS / f"{name}.png", [vs[k] for k in idx], size, cols, [j for j, k in enumerate(idx) if k in night])
@@ -1004,7 +1007,7 @@ def sheets(folder):
                             o[k] = o[k].replace("_far_", "_far0_")
                 was = out.setdefault(m["name"], o)
                 assert was == o, f"{g}: {m['name']} differs from the one of another file: {o} / {was}"
-    d["sheets"] = out
+    d["sheets"] = {**out, **{k: v for k, v in d.get("sheets", {}).items() if k.startswith("hulls_")}}
     t = f.with_suffix(".tmp")
     t.write_text(json.dumps(d, separators=(",", ":")))
     t.replace(f)

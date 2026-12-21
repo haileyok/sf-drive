@@ -1003,7 +1003,7 @@ def house(B, F=None):
             else:
                 painted(B, w, 0, w.L, .8, 19.8, SIDE)
         w = Wall(B, (b, y(7.2)), (a, y(7.2)))
-        w.rect(0, w.L, 14, 19.8, st)
+        w.rect(0, w.L, -.3, 19.8, st)
     if not F:
         with p(COP):
             for x, e in ((a, 0), (b, 1)):
@@ -1039,7 +1039,8 @@ def house(B, F=None):
     with p(SIDE):
         for y_, s in ((e, 1), (f, 0)):
             P = [(x, y_, z) for x, z in A]
-            B.raw(P if s else P[::-1], [list(range(len(P)))], [[(q[0], q[2]) for q in (P if s else P[::-1])]], st)
+            P = P[::-1] if s else P
+            B.raw(P, [list(range(len(P)))], [[(q[0], q[2]) for q in P]], st)
     if not F and B.fine:
         with p(raw("#9a968c")):
             for x, yy, s in ((-8, 6, 1.6), (6.5, 9, 2.2), (9.5, 4.5, 1.2)):
