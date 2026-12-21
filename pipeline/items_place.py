@@ -845,7 +845,7 @@ def run(near=None, to=None):
                     if P.put("tree_swing", q, None, h + 1.57, (*key, "swing"), "tree_bed"):
                         P.block(q, .8)
                     break
-        if rnd("bed", *key) < .22:
+        if rnd("bed", *key) < .22 and items_ground.name(p) != "path":                      # a tree on a paved square has an iron grate (ground_plazas.py)
             h = 6.28 * rnd("bh", *key)
             q = p + .55 * np.array([np.sin(h), np.cos(h)])
             k = P.pick("tree_bed", key)

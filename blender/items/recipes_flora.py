@@ -497,7 +497,15 @@ def tree_fern(k):
     g = np.random.default_rng((k.seed, 1))
     ph = k.u(0, 9)
     rad = lambda u, v: .10 + .03 * (1 - v) + .012 * np.sin(u * 9 * TAU + v * 30) + .008 * np.sin(v * 70 + ph)  # noqa: E731
-    k.grid(lambda u, v: (rad(u, v) * np.cos(u * TAU) + .05 * np.sin(v * 2), rad(u, v) * np.sin(u * TAU), v * H), 20, 14 if not k.lod else 4, Mat("wood_grey", "#5a4230", .98, wear=0, dirt=.35), closed_u=True)
+    k.grid(lambda u, v: (rad(u, v) * np.cos(u * TAU) + .05 * np.sin(v * 2), rad(u, v) * np.sin(u * TAU), v * H), 20, 14 if not k.lod else 4, Mat("wood_grey", "#403228", .98, wear=0, dirt=.35), closed_u=True)
+    stub = Mat("wood_grey", "#5f4a38", .95, wear=0, dirt=.2, var=.12)
+    for i in range(int(H * (48 if not k.lod else 10))):                                   # what is left of last years' fronds, in a spiral all the way up
+        v = (i + .5) / int(H * (48 if not k.lod else 10))
+        a = i * 2.39996
+        o = np.array([math.cos(a), math.sin(a), 0])
+        q = np.array([.05 * math.sin(v * 2), 0, v * H]) + o * float(rad(a / TAU % 1, v)) * .93
+        l = g.uniform(.045, .095)
+        k.tube([q, q + o * l * .55 + [0, 0, l * .75], q + o * l * .75 + [0, 0, l * 1.35]], [.014, .011, .004] if not k.lod else [.024, .018, .006], stub, 3)
     top = np.array([.05 * math.sin(2), 0, H])
     m = 17 if not k.lod else 7
     P, D, W, li, up = [], [], [], [], []

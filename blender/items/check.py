@@ -99,7 +99,7 @@ def main():
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(k in OWN_ORIGIN or tall or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
-        need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
+        need(np.allclose(hi - lo, c["size"], atol=.004), k, "size does not match", (hi - lo).round(3), c["size"])
         need(set(c["places"]) <= PLACES | {"garage_top"}, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
     want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}

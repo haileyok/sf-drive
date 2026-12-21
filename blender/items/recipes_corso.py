@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 from itemkit import TAU, Mat, fillet, kind, lin, rrect, spline, vnoise, vnoise3
-from itemparts import blade, caster, leaf, pot, rosette, sprig, wheel
+from itemparts import blade, bush, caster, leaf, pot, rosette, sprig, wheel
 from recipes_corner import BLACK, IRON, PINE, ROPE, RUB, STEEL, ring, rope
 from recipes_fauna import EYE, P3, ball, flesh
 from recipes_goods import words
@@ -429,35 +429,18 @@ def _pad(k, x, y, z, r, rz, flower=False, c="#4f7a3a"):
             ball(k, (r * .4, 0, .02), r * .12, Mat("fleece", "#e0b02a", .9, wear=0, dirt=0), 8)
 
 
-def clipped(k, c, r, n, sh=(1, 1, 1), tone="#a8bd90", low=-.95):
-    """box that shears keep in shape: a green body with a relief of small leaves, single short twigs lying on it"""
-    T = ["twig_box_0", "twig_box_1", "twig_box_2", "twig_box_3"]
-    c, sh = np.asarray(c, float), np.asarray(sh, float) * r
-    sd, g = int(k.r.integers(9999)), lin("#4a5c2e")
-    d = lambda u, v: np.column_stack([np.cos(u * TAU) * np.sin(v * math.pi), np.sin(u * TAU) * np.sin(v * math.pi), np.cos(v * math.pi)])  # noqa: E731
-    m = max(8, int(r * 16.5) * 4) if not k.lod else 8
-    def small(u, v):                                                                       # some leaves in every cell, turned over in the next one: the card can't count far enough for all of them
-        i, j = np.indices(u.shape)
-        a = max(2, round(TAU * r / (u.shape[1] - 1) / .042))
-        return a * (j % 2.), a * (i % 2.)
-    k.grid(lambda u, v: c + d(u, v) * sh * (.93 + .10 * vnoise(d(u, v) * r, .035, sd))[:, None], m, max(6, int(m * .55)), Mat("leaf", "#ffffff", .8, wear=0, dirt=0, var=.05, cut=False), solid=True, closed_u=True, uvfn=small, sharp=180,
-           tint=lambda u, v: g * (.25 + 1.35 * vnoise(d(u, v) * r, .022, sd + 1, 2) ** 1.5)[:, None] * (.62 + .38 * d(u, v)[:, 2:3]))
-    n, L = (int(n * .92), .044) if not k.lod else (n // 5, .09)
-    for i in range(n):
-        z = 1 - (1 - low) * (i + .5) / n
-        a, q = i * 2.39996 + k.u(-.4, .4), math.sqrt(max(0, 1 - z * z))
-        o = np.array([math.cos(a) * q, math.sin(a) * q, z])
-        e = np.cross(o, k.r.normal(0, 1, 3))
-        e = e / np.linalg.norm(e) + o * k.u(.15, .8)
-        sprig(k, T[int(k.r.integers(4))], c + o * sh * .97 - e / np.linalg.norm(e) * L * .4, e, L * k.u(.75, 1.2), o + k.r.normal(0, .3, 3), .05, .2, np.clip(lin(tone) * k.u(.5, 1.1) * (.7 + .3 * z), 0, 1.2), wide=1.15, nv=1)
+def clipped(k, c, r, n, sh=(1, 1, 1), tone="#a8bd90", low=-.95, short=1.0):
+    """box that shears keep in shape: short twigs all over a dark ball, as close as in the ball of box in a pot; n = how full, 1 as a rule"""
+    L = (.052 + .10 * r) * short
+    bush(k, c, r, ["twig_box_0", "twig_box_1", "twig_box_2", "twig_box_3"], max(14, int(n * 48 * r * r / L ** 2)), L, sh, tone, low, .82, .05, .10, "#26331a", .3, .6, nv=1)
 
 
 @kind("topiary", 6, {"front_yard": .8, "yard": .4, "restaurant": .7}, "plants", scale=(.95, 1.08), budget=8000)
 def topiary(k):
-    """box and cypress cut into shape: a spiral in a pot, three plates, a cone, a bear, a high ball on a stem, a bird"""
+    """box and cypress cut into shape: a spiral in a pot, three plates, a cone, a bear, a high ball on a stem, three balls over each other"""
     n = k.n
     tone = k.each(["#a8bd90", "#b9c9a0", "#9fb088", "#aebf94", "#b9c9a0", "#a8bd90"])
-    ball_ = lambda c, r, m, sh=(1, 1, .97): clipped(k, c, r, int(m * 1.25), sh, tone)  # noqa: E731
+    ball_ = lambda c, r, m=1, sh=(1, 1, .97): clipped(k, c, r, m, sh, tone)  # noqa: E731
     bark = Mat("wood", "#6a5a48", .95, wear=0, dirt=.3)
     zs = 0.0
     if n in (0, 1, 4):
@@ -469,28 +452,25 @@ def topiary(k):
             f = i / (m - 1)
             r = .23 * (1 - f * .82)
             a = f * 3.1 * TAU
-            ball_((r * .55 * math.cos(a), r * .55 * math.sin(a), zs + .12 + 1.22 * f), .125 * (1 - .55 * f) + .012, int(70 * (1 - .5 * f)), (1, 1, .72))
+            ball_((r * .55 * math.cos(a), r * .55 * math.sin(a), zs + .12 + 1.22 * f), .125 * (1 - .55 * f) + .012, .48, (1, 1, .72))
     elif n == 1:
         k.tube([(0, 0, zs - .02), (.005, 0, zs + 1.15)], .015, bark, 7)
         for z, r in ((.17, .27), (.56, .21), (.90, .15)):
-            ball_((0, 0, zs + z), r, int(3300 * r * r) + 90, (1, 1, .48))
+            ball_((0, 0, zs + z), r, .9, (1, 1, .48))
     elif n == 2:
         for i in range(7):
             f = i / 6
-            clipped(k, (0, 0, .20 + 1.32 * f), .36 * (1 - f * .84), int(310 * (1 - .74 * f)), (1, 1, .74 + .5 * f), tone, -.75)
+            clipped(k, (0, 0, .20 + 1.24 * f), .36 * (1 - f * .84), .62, (1, 1, .74 + .5 * f), tone, -.75)
     elif n == 3:                                                                           # a bear that sits
-        for c, r, m, sh in (((0, 0, .34), .31, 300, (1, .92, 1.05)), ((0, -.02, .82), .20, 170, (1, .95, .95)), ((0, -.20, .78), .085, 45, (1, 1, .85)), ((-.15, 0, 1.0), .075, 40, (1, .7, 1)), ((.15, 0, 1.0), .075, 40, (1, .7, 1)),
+        for c, r, m, sh in (((0, 0, .34), .31, 300, (1, .92, 1.05)), ((0, -.02, .79), .20, 170, (1, .95, .95)), ((0, -.20, .75), .085, 45, (1, 1, .85)), ((-.16, 0, .97), .075, 40, (1, .7, 1)), ((.16, 0, .97), .075, 40, (1, .7, 1)),
                             ((-.20, -.32, .14), .13, 75, (.9, 1.35, .95)), ((.20, -.32, .14), .13, 75, (.9, 1.35, .95)), ((-.30, -.14, .50), .10, 55, (.85, 1.3, 1)), ((.30, -.14, .50), .10, 55, (.85, 1.3, 1))):
-            ball_(c, r, m, sh)
+            clipped(k, c, r * .97, .52, sh, tone, short=.68)
     elif n == 4:
-        k.tube(spline([(0, 0, zs - .02), (.012, .005, zs + .45), (0, 0, zs + .95)], 5), .017, bark, 8), ball_((0, 0, zs + 1.12), .27, 420)
-    else:                                                                                  # a bird on a plinth
-        k.box((0, 0, .02), (.01, .01, .04), bark, 0)
-        for i in range(5):
-            clipped(k, ((i % 2 - .5) * .22 * (i < 4), (i // 2 - .5) * .22 * (i < 4), .24), .25, 100, (1, 1, 1), tone, -.7)
-        ball_((0, .02, .60), .20, 190, (.85, 1.35, .85)), ball_((0, -.25, .86), .09, 60), ball_((0, -.19, .74), .11, 55, (.8, 1, 1.25)), ball_((0, -.34, .85), .035, 14, (.8, 1.6, .7))
-        for i in range(5):
-            ball_((0, .24 + .068 * i, .66 + .062 * i), .115 - .010 * i, 46, (1.25, .85, .8))
+        k.tube(spline([(0, 0, zs - .02), (.012, .005, zs + .45), (0, 0, zs + .95)], 5), .017, bark, 8), ball_((0, 0, zs + 1.12), .27)
+    else:                                                                                  # three balls on one stem, smaller and smaller
+        k.tube(spline([(0, 0, 0), (.010, .006, .62), (-.006, 0, 1.28)], 5), .022, bark, 8)
+        for z, r in ((.33, .31), (.90, .22), (1.33, .145)):
+            ball_((0, 0, z), r)
 
 
 @kind("dog_house", 4, {"yard": .7}, "garden", scale=(1, 1), budget=5000)
