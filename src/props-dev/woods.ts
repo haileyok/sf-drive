@@ -30,7 +30,7 @@ const NEAR = 590, FULL = 690;
 const SPREAD = 2600, ALL = 9000;
 /** Trees per box, how far one reaches beyond its foot (m), and how many trees out of view are drawn rather than starting anew after them. */
 const BLOCK = 512, REACH = 30, GAP = 1500;
-interface Inner { _gl: WebGL2RenderingContext | undefined; _currentEffect: Effect | null; _uintIndicesCurrentlySet: boolean; _reportDrawCall(n?: number): void; bindArrayBuffer(b: DataBuffer | null): void }
+interface Inner { _gl: WebGL2RenderingContext | undefined; _currentEffect: Effect | null; _uintIndicesCurrentlySet: boolean; _reportDrawCall(n?: number): void; _bindBuffer(b: DataBuffer | null, target: number): void }
 interface Atlas { color: string; normal: string; size: [number, number]; at: Record<string, [number, number, number, number]> }
 
 export class Woods {
@@ -96,7 +96,7 @@ export class Woods {
     for (let k = 1; k < runs.length; k += 2) sum += runs[k];
     if (sum > n * 0.7) { runs.length = 0; runs.push(0, n); }              // from a hill most of the city is seen: one draw is cheaper than a few more trees
     const at = fx.getAttributeLocationByName("woodAt"), look = fx.getAttributeLocationByName("woodLook");
-    e.bindArrayBuffer(this.buffer!.getBuffer());
+    e._bindBuffer(this.buffer!.getBuffer(), gl.ARRAY_BUFFER);               // bindArrayBuffer would let go of the vertex array, and its list of corners with it
     for (let k = 0; k < runs.length; k += 2) {
       gl.vertexAttribPointer(at, 4, gl.UNSIGNED_SHORT, false, 12, runs[k] * 12);
       gl.vertexAttribPointer(look, 4, gl.UNSIGNED_BYTE, false, 12, runs[k] * 12 + 8);
