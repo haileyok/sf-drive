@@ -350,6 +350,25 @@ def mouth(L):
     return tuple((a, min(v, .24) if "lowerlip-volume-incr" in a else v) for a, v in L.get("face", ())) + tuple(o)
 
 
+# grown women, without a doubt: in the crowd these five were taken for girls. They were the shortest, round and big-eyed in the face, thin in the neck, with a beanie over long hair
+# or a bowl cut under headphones. Now a longer lower face and jaw, cheekbones, smaller eyes, a full neck, the body and the skin of their thirties; and no woman is shorter than 1.58 m
+ADULT = (("head/head-age-incr", .85), ("chin/chin-height-incr", .40), ("chin/chin-bones-incr", .35), ("cheek/l-cheek-bones-incr", .45), ("cheek/r-cheek-bones-incr", .45), ("eyes/l-eye-scale-decr", .32), ("eyes/r-eye-scale-decr", .32),
+         ("neck/measure-neck-circ-incr", .50), ("nose/nose-scale-vert-incr", .20), ("mouth/mouth-upperlip-volume-decr", .15), ("forehead/forehead-scale-vert-decr", .15))
+YOUNG = ("cheek-volume-incr", "eye-scale-incr", "head-round", "chin-width-decr", "chin-height-decr", "head-age-decr", "nose-scale-vert-decr", "neck/")
+GROWN = dict(w02=dict(age=34, tall=(1.62, 1.76), mac=dict(age=40, weight=.42)),
+             w11=dict(age=36, tall=(1.62, 1.77), mac=dict(age=40, weight=.45), things=(dict(what="backpack", colour=(.055, .085, .065)), dict(what="phone", colour=(.20, .10, .13))), top=(.36, .26, .17)),
+             w13=dict(age=44, tall=(1.62, 1.75), mac=dict(age=46)),
+             w23=dict(age=33, tall=(1.63, 1.78), mac=dict(age=38, weight=.45), hair=("low", dict(seed=63, part=.02)), things=(dict(what="crossbody", colour=(.40, .37, .31), at=50, wide=.30, high=.26, deep=.06, strap=.024, out=.118),)),
+             w36=dict(age=34, tall=(1.63, 1.78), mac=dict(age=40, weight=.55)))
+for L_ in LOOKS:
+    g = GROWN.get(L_["name"])
+    if g:
+        f = dict((a, v) for a, v in L_.get("face", ()) if not any(y in a for y in YOUNG)); L_["face"] = tuple(f.items()) + tuple((a, v) for a, v in ADULT if a not in f); L_["as"] = dict(L_.get("as", {}), **g["mac"]); L_["lean"], L_["jaw"] = .62, .05
+        L_.update({k: v for k, v in g.items() if k not in ("mac", "top")})
+        if "top" in g: L_["tint"] = dict(L_["tint"], top=[list(g["top"]) if c[0] > .35 and c[2] > .2 and c[0] - c[1] > .12 else c for c in L_["tint"]["top"]])          # pink went with the beanie
+    if L_["body"].startswith("woman") and L_["tall"][0] < 1.58: L_["tall"] = (1.58, max(L_["tall"][1], 1.70))
+
+
 HIDE = dict(boot=((.115, .058, .028), (.026, .025, .025), (.20, .125, .062), (.060, .034, .022)), chelsea=((.024, .023, .023), (.085, .045, .024), (.17, .10, .050)), dress=((.018, .018, .019), (.075, .036, .018), (.105, .030, .022)), loafer=((.028, .026, .026), (.095, .045, .023), (.090, .022, .020), (.16, .10, .055)))
 for L_ in LOOKS:
     if L_.get("shoes") and L_["shoes"][0] in HIDE and any(max(c) > .30 for c in L_["tint"].get("shoes") or [[.5] * 3]): L_["tint"] = dict(L_["tint"], shoes=[list(c) for c in HIDE[L_["shoes"][0]]])          # taken over from somebody in white trainers
