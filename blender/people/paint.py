@@ -231,7 +231,12 @@ def hair_(q, root=.0, tips=.30, even=0., **k):
     if curly and q["piece"]["kind"] != "wisps": z, deep = coils(q["x"], q["n"], *((.0088, .0036) if h["style"] == "afro" else (.0118, .0043))); z = z if h["style"] == "afro" else .28 + .5 * z + .22 * s; g = (.52 + .62 * z)[:, None] * (.62 + .38 * deep)[:, None] * (.90 + .20 * rn)[:, None] * [1., .985, .965]; s = z; high = .0011 * z * deep
     # how much of the hair is there: thin ends come apart into strands, and at the hairline the skin shows between the roots
     if q["piece"]["kind"] == "wisps": return g, strand(q["A"][:, 0], q["A"][:, 1], q["A"][:, 3], q["piece"].get("base", {}).get("style")), ro, 0 * s
-    A = q["A"]; k = smooth(.0090, .0015, A[:, 3]) * (.35 + .65 * smooth(.35, .95, end)); k = np.maximum(k, .92 * smooth(.81, .995, end)) if h.get("style") in ("long", "wavy", "lob", "bob", "bangs", "mid", "tail") else k; o = smooth(-.14, .14, s - (1.20 * k - .30)); l = np.clip(A[:, 1] / .0115, -.3, 1); o = np.minimum(o, np.where(A[:, 0] < .0085, smooth(-.16, .16, s + 1.25 * l - .66), 1)); return g, o, ro, high
+    A = q["A"]; k = smooth(.0090, .0015, A[:, 3]) * (.35 + .65 * smooth(.35, .95, end)); loose = dict(long=.10, wavy=.09, lob=.07, bob=.040, bangs=.035, mid=.045).get(h.get("style")); k = k if loose is None else np.maximum(k * (.25 + .75 * smooth(loose * 1.5, loose * .7, above(q["piece"]["x"], q["x"]))), .92 * smooth(.81, .995, end) * smooth(loose, loose * .5, above(q["piece"]["x"], q["x"]))); o = smooth(-.14, .14, s - (1.20 * k - .30)); l = np.clip(A[:, 1] / .0115, -.3, 1); o = np.minimum(o, np.where(A[:, 0] < .0085, smooth(-.16, .16, s + 1.25 * l - .66), 1)); return g, o, ro, high
+
+
+def above(a, x, n=36):
+    """how high places lie above the lower edge of the hair `a` on their side of the head"""
+    m = np.array([np.median(a[:, 0]), np.median(a[:, 2])]); az = lambda p: np.floor((np.arctan2(p[:, 0] - m[0], p[:, 2] - m[1]) / 2 / np.pi + .5) * n).astype(int) % n; low = np.full(n, a[:, 1].max()); np.minimum.at(low, az(a), a[:, 1]); low = np.median(np.stack([np.roll(low, i) for i in (-1, 0, 1)]), 0); return x[:, 1] - low[az(x)]
 
 
 def coils(x, n, cell, turn):
