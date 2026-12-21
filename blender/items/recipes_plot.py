@@ -367,7 +367,7 @@ def tree(k, C, h, r, pads, green, seed, lean=.0, needle=False, flower=None, droo
             blooms(k, P[:9] + [0, 0, .008], D[:9] + [0, 0, .6], .012, 5, flower, cup=.25, seed=seed * 20 + 60 + i, fine=False)
 
 
-@kind("bonsai_bench", 5, {"yard": 1, "roof": .3, "shop_window": 0}, "plants", scale=(.95, 1.08), budget=9000, coarse=1500, grown=True)
+@kind("bonsai_bench", 5, {"yard": 1, "roof": .3, "shop_window": 0}, "plants", scale=(.95, 1.08), budget=7000, coarse=1100)
 def bonsai_bench(k):
     """a bench of weathered planks with somebody's bonsai on it"""
     g, n = np.random.default_rng((k.seed, 3)), k.n

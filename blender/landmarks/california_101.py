@@ -261,4 +261,4 @@ def far(B):
 V = [(-25, 5, 380, (0, 0, 92), 36), (-20, 4, 75, (2, -14, 14), 75), (-30, 30, 330, (0, 0, 80), 42), (40, 10, 90, (0, 0, 165), 50), (10, 6, 60, (0, -20, 60), 45), (-25, 5, 380, (0, 0, 92), 36)]
 if __name__ == "__main__":
     reset()
-    publish(S, build, far, V, night=(5,), footprint=POD[:4] + [(14.5, 39.6)] + outline(29.0)[NT // 2 * 2:], extrude=2.0, reach=5.0)
+    publish(S, build, far, V, night=(5,), footprint=POD[:4] + [(14.5, 39.6)] + outline(29.0)[NT // 2 * 2:], extrude=2.0, reach=5.0, to=800, far_size=2048)

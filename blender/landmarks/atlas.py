@@ -13,11 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "props"))
 import glbpack as G
 
 # side of a cell in texels, some 3 per metre where the hull takes over. What isn't here has no picture of its own and gets a patch of one colour.
-SIZE = dict(city_hall=1024, ferry_building=768, grace_cathedral=768, salesforce_tower=768, transamerica=768, millennium_tower=640, st_marys_cathedral=640, palace_hotel=640, flood_building=640,
-            war_memorial_opera_house=640, davies_symphony_hall=640, old_mint=512, sfmoma=512, castro_theatre=384, coit_tower=384, hallidie_building=384, emporium_dome=256)
+SIZE = dict(city_hall=1024, ferry_building=768, grace_cathedral=768, st_marys_cathedral=640, palace_hotel=640, flood_building=640,
+            war_memorial_opera_house=640, davies_symphony_hall=640, old_mint=512, sfmoma=512, castro_theatre=384, coit_tower=384, hallidie_building=384, emporium_dome=256,
+            painted_ladies=512, peace_pagoda=384, dewey_monument=256, veterans_building=640, sentinel_building=384, asian_art_museum=640, bill_graham=640, hyatt_regency=640, mission_dolores=512, fairmont=640)
+# towers of 200 to 300 m, and the St. Francis with its thousand rooms: at night all that is to be seen of them is their windows, and rows of those have to be told apart from 800 m, where a pixel is 0.8 m high
+SIZE |= dict.fromkeys(("transamerica_pyramid", "salesforce_tower", "555_california", "101_california", "millennium_tower", "181_fremont", "st_francis"), 1024)
 WIDE, EDGE = 4096, 8
 SHEET, FIRST = "hulls_far_windows", "hulls_first_windows"
-MAPS = dict(color=(1, 80), normal=(2, 84), orm=(4, 80), glow=(2, 82))   # how much smaller than the colour, and webp quality
+MAPS = dict(color=(1, 80), normal=(2, 84), orm=(4, 80), glow=(1, 84))   # how much smaller than the colour, and webp quality
 LESS, OFF = 4, 1.0      # for the first picture: every sheet once more in a quarter of its size, and hulls that are up to 1 m off
 FLAT = dict(color=(255, 255, 255), normal=(128, 128, 255), orm=(255, 204, 0), glow=(0, 0, 0))
 GLOW = .75 / .3                                                         # landmarks.ts: lamps burn at 0.75, windows at 0.3 of their strength
@@ -178,6 +181,9 @@ def main(folder):
     uv, tri = np.concatenate(U) * [WIDE, high], np.concatenate(I).reshape(-1, 3)
     for q in uv[tri].round(1).tolist():
         dr.polygon([tuple(p) for p in q], fill=255, outline=255)
+    for m, (x, y) in at.items():                # one colour all over: every corner lies in its middle, and one texel would be lost in the smaller sheets
+        if cells[m][0] == 32:
+            dr.rectangle([x, y, x + 31, y + 31], fill=255)
     used = np.asarray(im) > 0
     pic = lambda p, mode="RGB": Image.open(folder / p).convert(mode)
     done = []                                   # all files change over together at the end: a new mesh doesn't fit an old sheet
@@ -202,12 +208,12 @@ def main(folder):
                 im[Y:Y + H_, X:X + W_] = np.pad(t, ((b, b), (b, b), (0, 0)), mode="edge")
         im = spread(im, used, less)
         p = folder / f"tex/hulls_{kind[0] if kind != 'orm' else 'm'}.webp"
-        Image.fromarray(im).save(p.with_suffix(".tmp"), "WEBP", quality=q, method=6)
+        Image.fromarray(im).save(p.with_suffix(".tmp"), "WEBP", quality=q, method=6, use_sharp_yuv=True)
         done.append((p.with_suffix(".tmp"), p))
         print(p.name, im.shape[1], "x", im.shape[0], p.with_suffix(".tmp").stat().st_size // 1000, "kB")
         small = Image.fromarray(im).resize((im.shape[1] // LESS, im.shape[0] // LESS), Image.BOX)
         p = p.with_name(p.name.replace("hulls_", "hulls_first_"))
-        small.save(p.with_suffix(".tmp"), "WEBP", quality=q - 4, method=6)
+        small.save(p.with_suffix(".tmp"), "WEBP", quality=q - 4, method=6, use_sharp_yuv=True)
         done.append((p.with_suffix(".tmp"), p))
         print(p.name, *small.size, p.with_suffix(".tmp").stat().st_size // 1000, "kB")
     parts = [np.concatenate(P).astype(np.float32), np.concatenate(N).astype(np.float32), np.concatenate(U).astype(np.float32), np.concatenate(S).astype(np.float32),

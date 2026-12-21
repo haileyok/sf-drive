@@ -1215,14 +1215,14 @@ def night():
     for s in (-1, 1):
         for i in range(9):
             x = -56 + 14 * i
-            L.append(dict(at=(x, s * 55.5, 3.1 if s < 0 else 3.7), to=(x, s * 43, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(x, s * 55.5, 3.1 if s < 0 else 3.7), to=(x, s * 43, 12), cd=9000, cone=108, blend=1.0, size=.3, color=W))
         for i in range(6):
             y = -35 + 14 * i
-            L.append(dict(at=(s * 74.5, y, 3.2), to=(s * 62, y, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(s * 74.5, y, 3.2), to=(s * 62, y, 12), cd=9000, cone=108, blend=1.0, size=.3, color=W))
         for q in (-1, 0, 1):  # on the balcony, behind the giant columns
             L.append(dict(at=(q * 5.5, s * 45.0, 11.4), to=(q * 5.5, s * 44.4, 20), area=(2.4, .3), lm=3600, color="#ffe6c4"))
         for q in (-1, 1):
-            L.append(dict(at=(q * 10, s * 58, 3.2), to=(q * 4, s * 46, 17), cd=15000, cone=84, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(q * 10, s * 58, 3.2), to=(q * 4, s * 46, 17), cd=9000, cone=84, blend=1.0, size=.3, color=W))
     for i in range(12):
         a = math.radians(30 * i + 15)
         p = lambda r, z: (r * math.sin(a), -r * math.cos(a), z)
