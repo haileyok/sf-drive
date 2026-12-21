@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, glass_wall, polished, slabs
 
 S = Site("555_california", 1071.0, 1540.0, 350.5, 14.8, "lidar 2023: fold grid fitted to roof edges; front = plaza on California Street")
 CX, CY, P, D = -1.0, .35, 6.1, 2.1
@@ -17,7 +18,8 @@ ROOF, SCREEN = 226.4 + Y0, 238.0 + Y0
 TOPS = {"f": [ROOF, 200, 200, 200, 200, 180, 180, 188, 188, 188, ROOF], "b": [ROOF, 200, 200, 200, 200, 180, 180, 188, 188, 188, ROOF],
         "l": [ROOF, 200, 192, 192, 200, ROOF], "r": [ROOF, 188, 180, 180, 188, ROOF]}
 TOPS = {k: [t if t == ROOF else t + Y0 for t in v] for k, v in TOPS.items()}
-GR, GR2, BR = col("#523a32"), col("#432f29"), col("#2a2521")
+GR, GR2, BR = col("#40302b"), col("#352824"), col("#2a2521")
+HALL = Lobby("555_rooms_windows", (12.4, 10.0, 13), ("granite",), 1.7, .3)
 GLASS = (.45, .38, .33)
 # spandrel tops (sills) from the lidar; 16.2 is the soffit of the bays
 SILLS = [20.75, 24.75, 28.75, 32.75, 36.75, 40.75, 44.5, 48.5, 52.5, 56.5, 60.5, 64.5, 72.25] + [72.25 + 3.965 * i for i in range(1, 22)] + \
@@ -167,22 +169,16 @@ def base(B, R, far=False):
     inner = rect_ring(CX - HX + 5.5, CY - HY + 5.5, CX + HX - 5.5, CY + HY - 5.5)
     B.flat([ring, inner], SOFFIT, M.smooth if not far else C, up=False)
     if not far:
-        cl = Cells(5)
+        G, br, zl = polished("granite", .1), plain("lm_bronze", "#ffffff", .45, .6), 10.2
         for i in range(4):
             w = Wall(B, inner[i], inner[(i + 1) % 4])
             m = round(w.L / 3.05)
-            for j in range(m):
-                u0, u1 = w.L * j / m, w.L * (j + 1) / m
-                B.tint = (.8, .72, .66)
-                w.rect(u0, u1, 0, 4.4, M.sash_windows, 0, cl.door(4 if j % 5 == 2 else 3))
-                w.rect(u0, u1, 4.7, SOFFIT, M.sash_windows, 0, cl.hall(2, c=(j * 2) % 16))
-                B.tint = BR
-                br = plain("lm_bronze", "#ffffff", .45, .6)
-                w.slab(u0 - .07, u0 + .07, 0, SOFFIT, 0, .22, br, "FLR")
-            for z in (4.4, 8.6, 12.8):
-                w.slab(0, w.L, z, z + .3, 0, .18, br, "FTB")
+            glass_wall(B, w, HALL, 0, w.L, .02, zl, m, br, BR, doors=[j for j in range(m) if j % 5 == 2], rails=(4.4, 7.3), key=i, bar=.12, deep=.2, dh=3.0)
+            B.tint, B.vary = GR2, .07
+            slabs(B, w, 0, w.L, zl, SOFFIT, 3.05, 2.0, G)
+            w.slab(0, w.L, zl - .12, zl, 0, .24, br, "FB")
             B.tint = GR2
-            w.rect(0, w.L, -6, 0, C)
+            w.rect(0, w.L, -6, .02, C)
     B.tint = GR
     for p in ring:
         dx, dy = abs(p[0] - CX), abs(p[1] - CY)
@@ -191,7 +187,16 @@ def base(B, R, far=False):
             s = -1 if dy > HY - .1 else 0
             ox = 0 if s else -math.copysign(.95, p[0] - CX)
             oy = -math.copysign(.95, p[1] - CY) if s else 0
-            B.prism([(x + ox, y + oy) for x, y in q], -6, SOFFIT, C, caps=(False, False))
+            q = [(x + ox, y + oy) for x, y in q]
+            if far:
+                B.prism(q, -6, SOFFIT, C, caps=(False, False))
+                continue
+            for a, b in zip(q, q[1:] + q[:1]):      # polished slabs, one over the other, their joints open
+                w = Wall(B, a, b)
+                B.vary = .08
+                slabs(B, w, 0, w.L, -.35, SOFFIT, w.L, 2.05, G)
+                w.rect(0, w.L, -6, -.35, C)
+    B.vary = 0
 
 
 def top(B, far=False):

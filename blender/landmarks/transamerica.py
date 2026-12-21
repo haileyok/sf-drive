@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, glass_wall
 
 S = Site("transamerica_pyramid", 1156.45, 1880.43, -99.5, 5.45, "lidar 2023, axis and centre fitted to slices at 20..250 m; front = Montgomery Street")
 hw = lambda z: 24.54 - .0894 * z
@@ -18,6 +19,7 @@ DIR = [((1, 0), (0, -1)), ((0, 1), (1, 0)), ((-1, 0), (0, 1)), ((0, -1), (-1, 0)
 WING = {0: 13.55, 2: 13.9}  # front (west, stairs) and back (east, lifts): distance of the outer face
 WW = 3.72
 GRID = 8.8
+HALL = Lobby("transamerica_rooms_windows", (8.6, 4.2, 9), ("club",), 1.7, .3, (0,))
 
 
 def pt(k, u, z, d=0.0, h=hw):
@@ -122,16 +124,15 @@ def base(B, far=False):
         for j in range(n):
             u0, u1 = w.L * j / n, w.L * (j + 1) / n
             c = Cells(j + i * 40)
-            door = j in (7, 8) and i != 2
-            w.rect(u0, u1, -.05, 3.4, M.sash_windows, 0, c.door(4 if door else 3) if j % 3 else c.door(4))
             for z0, z1, t in ((4.4, 8.4, 0), (8.9, 12.9, .1), (13.3, a, .0)):
                 w.rect(u0, u1, z0, z1, M.tower_windows, 0, c.office(r.choice((0, 1, 3, 4)), j, 1))
         B.tint = col("#3a352f")
         br = plain("lm_bronze", "#ffffff", .45, .6)
+        glass_wall(B, w, HALL, 0, w.L, -.05, 3.4, n, br, B.tint, doors=(7, 8) if i != 2 else (), key=i, bar=.1, deep=.16, dh=2.6)
         for z0, z1 in ((3.4, 4.4), (8.4, 8.9), (12.9, 13.3)):
             w.slab(0, w.L, z0, z1, 0, .12, br, "FTB")
         for j in range(n + 1):
-            w.slab(w.L * j / n - .05, w.L * j / n + .05, 0, a, 0, .16, br, "FLR")
+            w.slab(w.L * j / n - .05, w.L * j / n + .05, 3.4, a, 0, .16, br, "FLR")
         w.rect(0, w.L, -3, -.05, C)
         B.tint = (1, 1, 1)
 

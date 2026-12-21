@@ -27,7 +27,7 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 BRONZE = lambda: plain("lm_bronze", "#ffffff", .45, .6)
 SILVER = lambda: plain("lm_letters", "#ffffff", .4, .2)
-HALL = lambda: plain("st_marys_hall_windows", "#39403f", .07, 0, "#ffc58a", .42)
+NAVE = Lobby("st_marys_rooms_windows", (15.2, 10.8, 19), ("nave",), 1.5, .2)
 GLOBE = lambda: plain("st_marys_globe_glow", "#e6e2d6", .25, 0, "#ffe0b0", 5.0)
 FRAME = raw("#4a4336")
 
@@ -189,8 +189,10 @@ def fin(B, u, out, half):
 def glazing(B, a, b, y, z1=21.0):
     """glass wall from the floor to the slab, with bronze posts"""
     w = Wall(B, (a, -y), (b, -y))
-    w.rect(0, w.L, ZF, z1, HALL(), 0)
     n = max(1, round(w.L / 1.52))
+    for i in range(n) if B.fine else (0,):
+        p, q = (w.L * i / n, w.L * (i + 1) / n) if B.fine else (0, w.L)
+        w.rect(p, q, ZF, z1, NAVE.mat(), 0, NAVE.front((p, q), (ZF, z1), w.a[0], ZF, w.L))
     F = "FLR" if B.fine else "F"
     with B.paint(FRAME, 0):
         for i in range(n + 1):
@@ -206,7 +208,7 @@ def glazing(B, a, b, y, z1=21.0):
 def doors(B, w, a, b, n, top):
     """bronze leaves with narrow panes"""
     lw = (b - a) / n
-    w.rect(a, b, ZF, top, HALL(), -.06)
+    w.rect(a, b, ZF, top, NAVE.mat(), -.06, NAVE.front((0, b - a), (ZF, top), "doors", ZF, b - a))
     with B.paint(raw("#6a5636"), .04):
         m = BRONZE()
         F = "FLRTB" if B.fine else "F"
@@ -511,7 +513,7 @@ def terrace(B):
             handrail(B, w, w.L / 2, 6.6, ZP, 0, 7.2)
     # the forecourt runs out into the sidewalk of the street
     with B.paint(col("#a39a88"), 0):
-        yb = -98.5
+        yb = -95.2       # the kerb is at 95.8 (pipeline/landmark_roads.py)
         n = 8 if B.fine else 2
         lev = lambda x: 9.33 + (.35 * (x - 5) / 15 if x < 5 else 0)
         for i in range(n):

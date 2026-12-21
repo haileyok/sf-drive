@@ -52,6 +52,7 @@ sys.argv = [sys.argv[0], "--", OUT]
 exec(compile(src[:src.index("for i in ONLY or range(36)")], "rooms.py", "exec"))
 R0 = Room
 
+shade = lambda k, c: [v * k for v in c]
 LIME, TRAV, CREAM, OAK2, DARK, BRASS, STEEL = (.62, .57, .48), (.5, .43, .33), (.74, .69, .58), (.42, .25, .12), (.045, .036, .032), (.55, .36, .13), (.5, .5, .5)
 
 
@@ -228,7 +229,7 @@ def oak():
         r.box(-W / 2, W / 2, y, D, z - .28, z, (.6, .44, .27), .5); r.box(-W / 2, W / 2, y - .03, y, z - .06, z - .03, (1, .86, .62), .5, 5)
         for x in np.linspace(-W / 2 + .7, W / 2 - .7, 10): r.cyl(x, y + .7, z - .29, z - .278, .06, (1, .95, .85), emit=40, n=14)
         if k % 2: [r.light(x, y + .6, z - .5, 330, .15) for x in (-4, 4)]
-    for k in range(47): x = -4.6 + .2 * k; r.box(x, x + .12, D - .12, D, 0, H - 4.0, [v * r.r.uniform(.8, 1.15) for v in OAK2], .45)
+    for k in range(47): x = -4.6 + .2 * k; r.box(x, x + .12, D - .12, D, 0, H - 4.0, shade(r.r.uniform(.8, 1.15), OAK2), .45)
     r.counter(0, D - 4.4, 6.4, 1.6, 1.12, (.7, .68, .63), (.08, .07, .065))
     for x in (-6.2, -5.3): r.lift(x, STEEL)
     for x in (5.3, 6.2): r.lift(x, STEEL)
@@ -285,9 +286,9 @@ def club():
     """the hall of a house of flats: panels of walnut, a fire, rugs, lamps with shades"""
     r = Lobby("club", (.6, .55, .46), (.36, .31, .25), (.7, .67, .6), joint=30, course=30, slab=1.2, vein=.12, wallrough=.6)
     W, H, D = SIZE["club"]; q = r.r
-    for k in range(9): x = -W / 2 + k; r.box(x + .015, x + .985, D - .05, D, .12, H - .2, [v * q.uniform(.85, 1.15) for v in WALNUT], .35)
+    for k in range(9): x = -W / 2 + k; r.box(x + .015, x + .985, D - .05, D, .12, H - .2, shade(q.uniform(.85, 1.15), WALNUT), .35)
     for s in (-1, 1):
-        for k in range(5): r.box(min(s * W / 2, s * W / 2 - s * .04), max(s * W / 2, s * W / 2 - s * .04), 4.0 + k + .015, 4.985 + k, .12, H - .2, [v * q.uniform(.85, 1.15) for v in WALNUT], .35)
+        for k in range(5): r.box(min(s * W / 2, s * W / 2 - s * .04), max(s * W / 2, s * W / 2 - s * .04), 4.0 + k + .015, 4.985 + k, .12, H - .2, shade(q.uniform(.85, 1.15), WALNUT), .35)
     r.put(-1.9, 1.9, D - .35, D, 0, H - .2, r.stone((.5, .46, .4), .3, 1.9, 1.0, .3)); r.box(-1.0, 1.0, D - .38, D - .3, .45, 1.05, (.02, .018, .016), .2)
     for k in range(40): x = q.uniform(-.9, .9); r.box(x - .02, x + .02, D - .4, D - .385, .5, .5 + q.uniform(.08, .32), (1, .42, .1), .5, 6)
     r.light(0, D - .7, .8, 22, .2, (1, .6, .3)); r.frame(0, 2.4, 2.4, 1.5, y=D - .36)

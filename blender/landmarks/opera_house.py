@@ -21,7 +21,8 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 CLOTH = lambda: plain("lm_cloth", "#ffffff", .82, 0, double=True)
 LAMP = lambda: plain("opera_lamp_glow", "#e4ddc8", .3, 0, "#ffe0b0", 9.0)
 RM = Rooms(41, .35, .5)
-HALL = Rooms(43, 1.0, -1)
+HALL = Lobby("opera_rooms_windows", (9.6, 7.4, 11.5), ("foyer",), 1.7, .22)       # the vestibule behind the arches of the ground floor
+LOGE = Lobby("opera_loge_rooms_windows", (12, 9.4, 13), ("foyer",), 1.7, .12)    # the grand foyer behind the tall windows of the loggia
 P = 6.2                                 # from bay to bay
 ZF, ZP, ZB, ZC, ZE, ZK = 1.55, 2.62, 8.95, 10.25, 18.1, 20.35     # floor, plinth, string course, foot of the columns, entablature, cornice
 UP = [(0, -50.4), (22.85, -50.4), (22.85, -48.8), (24.4, -48.8), (24.4, -46.95), (27.3, -46.95), (27.3, -45.2), (29.6, -43.15), (33.5, -43.15), (34.75, -41.8), (34.75, -30.4), (33.4, -29.1),
@@ -113,11 +114,11 @@ def wall_lamp(B, w, u, z, d=0.0):
         B.lathe([(.235, .10), (.385, .98)], LAMP(), 6, (x, y, z))
 
 
-def tall(B, w, c, ul, ur, z0, zs, h, zt, d=0.0, lit=None):
+def tall(B, w, c, ul, ur, z0, zs, h, zt, d=0.0, lit=None, hall=None):
     """arched window of the upper storey: wall round it, archivolt, bars"""
     f = B.fine
     with B.paint(ST, .03):
-        w.arch(c - h, c + h, z0, zs, A(), .55, (rooms_mat(), RM(lit, w=1)), ul, ur, zt, d=d, n=12 if f else 6)
+        w.arch(c - h, c + h, z0, zs, A(), .55, hall or (rooms_mat(), RM(lit, w=1)), ul, ur, zt, d=d, n=12 if f else 6)
     with B.paint(BLUE, 0):
         t, e = TIN(), d - .55
         for u in (-.33, .33):
@@ -151,16 +152,16 @@ def entrance(B, w, c, ul, ur, d, kind):
         with B.paint(ST2, .03):
             w.slab(c - .82, c + .82, ZF, ZF + 2.75, d - .55, d - .42, m, "FLR")
             w.slab(c - 1.0, c + 1.0, ZF + 2.75, ZF + 3.0, d - .55, d - .22, m, "FLRTB")
-        B.window(w, c - .58, c + .58, ZF + .03, ZF + 2.5, d - .418, HALL(.5, w=.6), t, BRONZE, (.5,), (.35,), .08, .05, None, .06)
+        B.window(w, c - .58, c + .58, ZF + .03, ZF + 2.5, d - .418, HALL.front((c - .58, c + .58), (ZF + .03, ZF + 2.5), "front", ZF), t, BRONZE, (.5,), (.35,), .08, .05, HALL.mat(), .06)
         B.window(w, c - .55, c + .55, ZF + 3.35, ZF + 4.35, d - .53, RM(w=.8), t, BLUE, (.5,), (.5,), .06, .05, None, .05)
         return
     # glass wall: two pairs of doors, a bar, the arch in three lights
     zt = ZF + 2.55
-    g = HALL(1.0, top=.0, bottom=1.0)
+    g = HALL.front((c - h, c + h), (ZF, zs + h), "front", ZF)
     G = lambda x, y: (g[0][0] + (g[1][0] - g[0][0]) * (x - c + h) / (2 * h), g[0][1] + (g[2][1] - g[0][1]) * (y - ZF) / (zs + h - ZF))
-    w.rect(c - h, c + h, ZF, zs, rooms_mat(), dd, [G(c - h, ZF), G(c + h, ZF), G(c + h, zs), G(c - h, zs)])
+    w.rect(c - h, c + h, ZF, zs, HALL.mat(), dd, [G(c - h, ZF), G(c + h, ZF), G(c + h, zs), G(c - h, zs)])
     pts = arc(c, zs, h, 0, 180, 14 if f else 7)
-    B.raw([w.P(x, y, dd) for x, y in pts], [list(range(len(pts)))], [[G(x, y) for x, y in pts]], rooms_mat())
+    B.raw([w.P(x, y, dd) for x, y in pts], [list(range(len(pts)))], [[G(x, y) for x, y in pts]], HALL.mat())
     q = "FLR" if f else "F"
     with B.paint(BLUE, 0):
         for u in (-1, -.52, .52, 1):
@@ -269,7 +270,8 @@ def front(B):
     q = Wall(B, (-22.85, yb), (22.85, yb))
     for i in range(-3, 4):
         c = H + P * i
-        tall(B, q, c, c - P / 2 - (1.15 if i == -3 else 0), c + P / 2 + (1.15 if i == 3 else 0), ZB + .5, 15.0, 1.5, ZE + .05, 0, 1.0)
+        tall(B, q, c, c - P / 2 - (1.15 if i == -3 else 0), c + P / 2 + (1.15 if i == 3 else 0), ZB + .5, 15.0, 1.5, ZE + .05, 0, 1.0,
+             (LOGE.mat(), LOGE.front((c - 1.5 + 1.2, c + 1.5 + 1.2), (ZB + .5, 16.5), "loge", ZB + .2)))
         t = NAMES[abs(i)]
         banner(B, v, c, raw(t[0]), t[1], -.45)
     with B.paint(ST2, .03):
@@ -336,7 +338,7 @@ def side(B):
                 x = h[1]
         for h in low_:
             if h[2] < ZP:
-                B.window(g, h[0], h[1], h[2], h[3], -.48, HALL(.7), TIN(), BRONZE, (.5,), (.7,), .10, .08, None, .08)
+                B.window(g, h[0], h[1], h[2], h[3], -.48, HALL.front(h[:2], h[2:4], str(w.a), h[2]), TIN(), BRONZE, (.5,), (.7,), .10, .08, HALL.mat(), .08)
             else:
                 B.window(g, h[0], h[1], h[2], h[3], -.48, RM(), TIN(), BLUE, (.5,), (.62,), .08, .07, None, .05)
                 with B.paint(ST2, .03):
@@ -518,7 +520,7 @@ def once(B, F=None):
         for i in range(9):
             u = w.L * (i + .5) / 9
             if i % 4 == 2:
-                B.window(w, u - 1.4, u + 1.4, .3, 3.4, .02, HALL(.6), TIN(), BRONZE, (.5,), (.75,), .1, .07, None, .07)
+                B.window(w, u - 1.4, u + 1.4, .3, 3.4, .02, HALL.front((u - 1.4, u + 1.4), (.3, 3.4), i, .3), TIN(), BRONZE, (.5,), (.75,), .1, .07, HALL.mat(), .07)
             else:
                 B.window(w, u - .8, u + .8, 2.0, 4.0, .02, RM(), TIN(), BLUE, (.5,), (.6,), .08, .06, None, .05)
             if B.fine:

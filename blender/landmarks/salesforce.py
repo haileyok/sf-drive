@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, Store, glass_wall
 
 S = Site("salesforce_tower", 1676.32, 1285.68, 315.5, 4.75, "lidar 2023: superellipse fitted to slices at 40..324 m; front = Mission Street")
 AZ = [(-10, 26.97), (120, 26.97), (140, 26.89), (160, 26.74), (180, 26.40), (200, 26.0), (220, 25.36), (240, 24.52), (260, 23.44), (270, 22.65), (280, 21.73), (285, 21.17),
@@ -74,29 +75,36 @@ SLOT = {k * N // 4 + d for k in range(4) for d in (-1, 0)}
 SLOT = {k % N for k in SLOT}
 
 
+HALL = Lobby("salesforce_rooms_windows", (14, 13.4, 14), ("oak",), 1.7, .35)
+TALL = lambda i: 196 < math.degrees((TH[i] + TH[i + 1] if i < N - 1 else TH[i] + 2 * math.pi) / 2) < 334      # the lobby's glass: all of Mission Street and round both of its corners
+COAT = lambda: plain("lm_powder", "#ffffff", .36, 0)       # powder coated aluminium, as clean as it is up there
+
+
 def build(B):
     cells = Cells(415, .5)
+    A = COAT()
     nf = round((ZC - Z0) / FL)
     B.vary = .02
-    for f in range(nf):
+    for f in range(-2, nf):
         z = Z0 + f * FL
+        low = {i for i in range(N) if TALL(i)} if f < 0 else ()     # above the ground floor of First Street and the park two storeys of offices, elsewhere the lobby's height
         row, c0 = cells.floor()
         B.tint = SPAN
-        strip(B, z, 0, z + 1.15, 0, M.alu)
+        strip(B, z, 0, z + 1.15, 0, A, skip=low)
         B.tint = GLASS
         zg = z + 1.15
-        strip(B, zg, -.02, z + FL, -.02, M.tower_windows, lambda i: cells.office(row, (c0 + i * 2) % 16, 1.6))
+        strip(B, zg, -.02, z + FL, -.02, M.tower_windows, lambda i: cells.office(row, (c0 + i * 2) % 16, 1.6), skip=low)
         B.tint = WHITE  # sunshade: sloping top, thin edge, flat underside; and the thinner sill ledge
-        strip(B, z - .12, .02, z - .12, .62, M.alu)
-        strip(B, z - .12, .62, z + .06, .62, M.alu)
-        strip(B, z + .06, .62, z + .3, 0, M.alu)
-        strip(B, z + 1.0, 0, z + 1.12, .26, M.alu)
-        strip(B, z + 1.12, .26, z + 1.2, -.02, M.alu)
+        strip(B, z - .12, .02, z - .12, .62, A, skip=low)
+        strip(B, z - .12, .62, z + .06, .62, A, skip=low)
+        strip(B, z + .06, .62, z + .3, 0, A, skip=low)
+        strip(B, z + 1.0, 0, z + 1.12, .26, A, skip=low)
+        strip(B, z + 1.12, .26, z + 1.2, -.02, A, skip=low)
     B.vary = 0
     B.tint = WHITE
     zs = [Z0 + FL * k for k in (0, 6, 12, 18, 24, 30, 34, 38, 42, 45, 48, 51, 54, 57, 60)]
     for i in range(N):
-        fin(B, i, zs, 0, .3, .24, M.alu)
+        fin(B, i, zs if TALL(i) and TALL((i - 1) % N) else [-.4, 5, *zs], 0, .3, .24, A)
     crown(B)
     lobby(B, cells)
 
@@ -172,39 +180,43 @@ def crown(B, far=False):
 
 
 def lobby(B, cells):
-    """tall glass storey behind the round columns, canopy over the entrance on Mission Street"""
-    B.tint = (.9, 1, 1)
-    r0 = ring(0, -3.2)
-    n = N
-    for i in range(n):
-        j = (i + 1) % n
-        w = Wall(B, r0[i], r0[j])
-        B.tint = (.86, .95, .97)
-        w.rect(0, w.L, 0, 3.4, M.sash_windows, 0, cells.door(4 if i % 16 in (11, 12) else 3))
-        w.rect(0, w.L, 3.6, Z0 - .2, M.sash_windows, 0, cells.hall(2, c=(i * 2) % 16))
-        B.tint = WHITE
-        w.rect(0, w.L, 3.4, 3.6, M.alu, .04)
-        w.slab(-.05, .05, 0, Z0 - .2, 0, .26, M.alu, "FLR")
-        B.tint = col("#77746e")
-        w.rect(0, w.L, -6, 0, M.granite)
+    """Tall clear glass along Mission Street, only joints and thin rails in it, the lobby with its stepped wooden ceiling behind; on First Street and towards the park shops between
+    the fins, which come down to the pavement there. After photos of the finished tower: no canopy, no columns outside."""
+    A, dark = COAT(), plain("lm_bronze", "#ffffff", .45, .6)
+    p, run = ring(0, -.12), 0
+    L = sum(math.dist(p[i], p[(i + 1) % N]) for i in range(N) if TALL(i))
+    first = next(i for i in range(N) if TALL(i))
+    mid = [i for i in range(N) if TALL(i) and abs(math.degrees(TH[i]) - 270) < 9]
+    for i in range(first, first + N):
+        i %= N
+        j = (i + 1) % N
+        w = Wall(B, p[i], p[j])
+        if TALL(i):
+            glass_wall(B, w, HALL, 0, w.L, .06, Z0 - .32, 2, dark, col("#8f8a82"), doors=(0, 1) if i in mid else (), rails=[1.95 * k for k in range(1, 7) if k > 1 or i not in mid], L=L, off=run, bar=.028, deep=.03, dh=2.9)
+            run += w.L
+        else:
+            k = (i - first) // 2
+            c = w.L if (i - first) % 2 == 0 else 0        # one shop behind two bays
+            Store(("s", k), c, .1).panes(B, w, .13, w.L - .13, .35, 3.95, 0)
+            B.tint = WHITE
+            for z0, z1, d in ((.06, .35, .06), (3.95, 4.88, .04)):
+                w.slab(.0, w.L, z0, z1, 0, d, A, "FTB")
+            for z in (4.18, 4.41, 4.64):
+                w.slab(.14, w.L - .14, z - .02, z + .02, .04, .10, A, "FTB")
+            w.slab(w.L / 2 - .03, w.L / 2 + .03, .35, 3.95, 0, .1, dark, "FLR")
+        B.tint = col("#55524d")
+        w.rect(0, w.L, -6, .06, M.granite, .02)
+    B.tint = col("#b99b74")
+    strip(B, Z0 - .32, -.12, Z0 - .32, .62, A, skip=[i for i in range(N) if not TALL(i)])      # the soffit in front of the glass, turned down
     B.tint = WHITE
-    B.flat([ring(Z0 - .2, .62), ring(0, -3.2)], Z0 - .2, M.alu, up=False)
-    strip(B, Z0 - .2, .62, Z0 - .1, .62, M.alu)
-    c = ring(0, -.55)
-    B.tint = col("#c9ccce")
-    for i in range(0, N, 4):
-        p = c[(i + 2) % N]
-        B.cyl((*p, -4), (*p, Z0 - .2), .62, .62, M.alu, 14)
+    strip(B, Z0 - .32, .62, Z0 - .12, .62, A, skip=[i for i in range(N) if not TALL(i)])
+    B.flat([ring(Z0 - .1, .02)], Z0 - .33, A, up=False)
     lamp = plain("salesforce_tower_lamp_glow", "#fff4e4", .4, 0, "#ffe6c4", 3.0)
-    d = ring(0, -1.9)
-    for i in range(0, N, 2):
-        p = d[i]
-        B.poly([(p[0] + .16 * math.cos(-t * math.pi / 3), p[1] + .16 * math.sin(-t * math.pi / 3), Z0 - .24) for t in range(6)], lamp)
-    # canopy
-    B.tint = col("#aeb3b6")
-    B.box((0, -half(0) - 2.0, 5.1), (15, 7.4, .32), M.alu)
-    for x in (-6.6, 0, 6.6):
-        B.box((x, -half(0) - 5.1, 2.5), (.25, .25, 4.9), M.alu, faces="xXyY")
+    d = ring(0, .3)
+    for i in range(N):
+        if TALL(i):
+            q = [(d[i][k] + d[(i + 1) % N][k]) / 2 for k in (0, 1)]
+            B.poly([(q[0] + .07 * math.cos(-t * math.pi / 3), q[1] + .07 * math.sin(-t * math.pi / 3), Z0 - .335) for t in range(6)], lamp)
 
 
 def far(B):
