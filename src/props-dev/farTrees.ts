@@ -47,7 +47,7 @@ export function toneOf(manifest: Manifest, family: string): number[] {
 /** ... times this for one of its looks. */
 export function lightOf(look: string): number {
   const [family, n] = look.split(".v");
-  return TONES[family]?.looks[Number(n)] ?? 1;
+  return TONES[family]?.looks[Number(n)] ?? TONES[family]?.mean ?? 1;
 }
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
