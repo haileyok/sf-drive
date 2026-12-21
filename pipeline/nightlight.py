@@ -9,7 +9,8 @@ with the hour (Env.shops). Row 0 is the north edge.
 
 The corners' alpha says which kind of map it is: 255 without shops, 128 with them and the plain square root, 64 (now) with the top bent upward: a colour q stands for
 32 q^2 (1 + 5 q^8) lux, 192 at most, and below 10 lux nearly the plain root (BENT, cityLight.ts). WORK/landmark_light.npz, if it is there, holds what the landmarks' own lamps throw on
-the ground (blender/landmarks/groundlight.py): canopies, porches, floodlights. It counts as light of the houses.
+the ground (blender/landmarks/groundlight.py): canopies, porches, floodlights. It counts as light of the houses. All other light stays below 64 lux (SOFT): lamps that stand close together, or
+a cell right under a door lamp, would be brighter than any street is.
 
 The shops are those of WORK/shops.json, each with the brightness, colour and hours that the game gives it (src/buildings/shopLight.ts). There is one map
 for all hours: a shop counts for as much of the evening from seven to eleven as it is open.
@@ -29,6 +30,8 @@ from streets_lamps import COLOR, FULL, LENS, lens_rows
 from streets_trees import CLASS
 
 BENT = lambda q: q ** 2 * (1 + 5 * q ** 8)  # noqa: E731
+SOFT = 45.0, 64.0           # lux of street lamps, doors, windows and shops: as it comes up to here, never above this
+soft = lambda x: np.where(x < SOFT[0], x, SOFT[1] - (SOFT[1] - SOFT[0]) * np.exp(-np.maximum(x - SOFT[0], 0) / (SOFT[1] - SOFT[0])))  # noqa: E731
 W, HH = int(CORE[2] - CORE[0]), int(CORE[3] - CORE[1])
 #              candela, linear colour, 1 = only downwards
 LAMPS = {"porch_lamp": (85, (1.0, .70, .40), 0), "flood_light": (260, (1.0, .92, .82), 1), "barn_lamp": (150, (1.0, .74, .45), 1),
@@ -233,6 +236,11 @@ def main():
     street(L, COLOR, globe, y, b.astype(np.uint8), lo, hi, E)
     houses(S, y, b.astype(np.uint8), F)
     houses(shop, y, b.astype(np.uint8), G)
+    top = np.maximum((E + F + G).max(2), 1e-3)
+    log("bent below 64 lux:", int((top > SOFT[0]).sum()), "square metres, brightest", top.max().round())
+    k = (soft(top) / top)[..., None]
+    for A in (E, F, G):
+        A *= k
     if (WORK / "landmark_light.npz").exists():
         z = np.load(WORK / "landmark_light.npz")
         c = z["cell"] - [int(CORE[0]), int(CORE[1])]
