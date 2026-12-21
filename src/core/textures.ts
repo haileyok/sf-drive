@@ -62,18 +62,20 @@ export class LayerTexture extends RawTexture2DArray {
 export interface Fill { alpha?: string[]; /** take the small pictures */ light?: boolean; /** after every layer */ had?: () => void; /** a layer whose picture is missing stays empty */ lenient?: boolean; /** pictures on their way at the same time, 4 if nothing is said */ many?: number; /** where they lie together */ bundle?: Bundle }
 
 type Card = { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
-/** Has the pictures come and puts them into a new texture on the card. */
-async function build(engine: Card, size: number, rgb: string[], { alpha, light = false, had, lenient, many = 4, bundle }: Fill, turn?: () => Promise<void>): Promise<WebGLTexture> {
+const packing = (gl: WebGL2RenderingContext) => (location.search.includes("nopack") ? null : Packer.get(gl));
+function empty(gl: WebGL2RenderingContext, packer: Packer | null, size: number, count: number): WebGLTexture {
+  if (packer) return packer.room(size, count);
+  const t = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, Math.log2(size) + 1, gl.RGBA8, size, size, count);
+  return t;
+}
+/** Has the pictures come and puts them into a new texture on the card, or `into` layers of one that is there. */
+async function build(engine: Card, size: number, rgb: string[], { alpha, light = false, had, lenient, many = 4, bundle }: Fill, turn?: () => Promise<void>, into?: { store: WebGLTexture; layer: number }): Promise<WebGLTexture> {
   loading.textures.want += rgb.length + (alpha?.length ?? 0);
-  const gl = engine._gl, packer = location.search.includes("nopack") ? null : Packer.get(gl), T = gl.TEXTURE_2D_ARRAY;
+  const gl = engine._gl, packer = packing(gl), T = gl.TEXTURE_2D_ARRAY;
   gl.activeTexture(gl.TEXTURE0);
-  let store: WebGLTexture;
-  if (packer) store = packer.room(size, rgb.length);
-  else {
-    store = gl.createTexture()!;
-    gl.bindTexture(T, store);
-    gl.texStorage3D(T, Math.log2(size) + 1, gl.RGBA8, size, size, rgb.length);
-  }
+  const store = into?.store ?? empty(gl, packer, size, rgb.length), first = into?.layer ?? 0;
   engine.wipeCaches(true);
   packer?.begin();
   // whoever is done takes the next one: while a page loads, waiting for the slowest of each handful costs half a second every time
@@ -85,7 +87,7 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
           const [c, a] = await Promise.all([picture(rgb[i], size, light, bundle), alpha ? picture(alpha[i], size, light, bundle) : null]);
           if (dead) return;
           await turn?.();
-          if (packer) packer.put(store, size, i, c, a);
+          if (packer) packer.put(store, size, first + i, c, a);
           else {
             const d = a ? pixels(c, size) : null, h = a ? pixels(a, size) : null;
             if (d && h) for (let q = 3; q < d.length; q += 4) d[q] = h[q - 3];
@@ -94,14 +96,14 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
             gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-            if (d) gl.texSubImage3D(T, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(d.buffer));
-            else gl.texSubImage3D(T, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+            if (d) gl.texSubImage3D(T, 0, 0, 0, first + i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(d.buffer));
+            else gl.texSubImage3D(T, 0, 0, 0, first + i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
           }
           c.close(); a?.close();
           engine.wipeCaches(true);
         } catch (e) {
           if (dead) return;
-          if (!lenient) { dead = true; gl.deleteTexture(store); throw e; }
+          if (!lenient) { dead = true; if (!into) gl.deleteTexture(store); throw e; }
           console.warn("no texture:", e);
         }
         loading.textures.have += alpha ? 2 : 1;
@@ -124,6 +126,18 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
  */
 export async function fillArray(t: LayerTexture, size: number, rgb: string[], fill: Fill = {}, turn?: () => Promise<void>): Promise<void> {
   take(t, await build(t.getScene()!.getEngine() as unknown as Card, size, rgb, fill, turn), size, rgb.length);
+}
+/** Room for pictures that come and go one at a time (`refill`). */
+export function room(scene: Scene, name: string, size: number, count: number): LayerTexture {
+  const t = new LayerTexture(scene, name), engine = scene.getEngine() as unknown as Card, gl = engine._gl;
+  gl.activeTexture(gl.TEXTURE0);
+  take(t, empty(gl, packing(gl), size, count), size, count);
+  return t;
+}
+/** Another picture in one layer of a texture that is in use; whoever draws with that layer sees the change in the making. */
+export async function refill(t: LayerTexture, size: number, layer: number, rgb: string, alpha: string, turn: () => Promise<void>): Promise<void> {
+  const engine = t.getScene()!.getEngine() as unknown as Card, store = (t.getInternalTexture()!._hardwareTexture as unknown as { underlyingResource: WebGLTexture }).underlyingResource;
+  await build(engine, size, [rgb], { alpha: [alpha] }, turn, { store, layer });
 }
 /** Another texture of the card in place of what this one had. */
 export function take(t: LayerTexture, store: WebGLTexture, size: number, depth: number): void {
