@@ -187,20 +187,23 @@ def trail(p):
     return kind[tree.nearest(shapely.points(p))]
 
 
+SQUARE = 10 ** 6         # far above the slabs of trails(), which count from 1000
+
+
 def paving(p):
-    """The same with the squares (ground_plazas.py): 100 + which one."""
+    """The same with the squares (ground_plazas.py): SQUARE + which one."""
     k = trail(p)
     a, b = _g["plazas"][0].query(shapely.points(p), predicate="intersects")
-    k[a] = 100 + b
+    k[a] = SQUARE + b
     return k
 
 
 def numbers(k):
     """A path's two numbers for the shader."""
     two, look = np.column_stack([k, np.zeros(len(k))]), _g["plazas"][1]
-    m = (k >= 100) & (k < 1000)
-    two[m] = look[k[m] - 100]
-    m = k >= 1000
+    m = k >= SQUARE
+    two[m] = look[k[m] - SQUARE]
+    m = (k >= 1000) & (k < SQUARE)
     two[m] = np.column_stack([np.zeros(m.sum()), _g["trails"][2][k[m] - 1000]])
     return two
 
