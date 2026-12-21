@@ -234,6 +234,8 @@ function widen(b: Box, x0: number, y0: number, z0: number, x1: number, y1: numbe
   if (y1 > b.y1) b.y1 = y1;
   if (z1 > b.z1) b.z1 = z1;
 }
+/** Looks that are broken: so often a spot gets one when its turn comes, whatever stands next to it. By the rule for the others every third post in a row was run over. */
+const SELDOM: Record<string, number> = { "delineator.v0.v4": 0.5, "delineator.v0.v5": 0.4 };
 /** `list` without its last `.v<n>`: the looks of one thing. */
 const family = (key: string): string => key.slice(0, Math.max(0, key.lastIndexOf(".v")));
 
@@ -427,6 +429,7 @@ export class Props {
       h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
       const next = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`, share = kinds[next]?.share ?? 1;
       if (share < 1 && (Math.imul(h, 2654435769) >>> 24) / 256 >= share) continue; // a cab, a car under a sheet: few of them
+      if (next in SELDOM && (k || (Math.imul(h, 2654435769) >>> 24) / 256 >= SELDOM[next])) continue;
       key = next;
       if (!near.has(key)) break;
     }
