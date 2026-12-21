@@ -339,7 +339,7 @@ def ceanothus(k):
     """California lilac: small dark leaves under a haze of blue"""
     r, h, n, c = k.each([(.65, 1.0, 85, ("#6077b8", "#7288c4", "#5068a4")), (.9, .7, 110, ("#7a8fc8", "#8c9fd0", "#667cb4")), (.5, 1.4, 75, ("#5063ac", "#6074ba"))])
     g = np.random.default_rng((k.seed, 1))
-    d, f = mound(k, r, h, "ceanothus", 0, "#f0f0ec", "#6c7a5c", .72, 1.0)
+    d, f = mound(k, r, h, ("ceanothus", "box"), 1, "#e6eadc", "#8c9884", .72, 1.55, share=.58)
     n = round(n * 1.7) if not k.lod else n
     d, f = ball(n, .0, g), .84 + .12 * g.random(n)
     C, e = d * [r, r, h] * f[:, None], unit(d + [0, 0, .45] + g.normal(0, .3, (n, 3)))
