@@ -304,4 +304,4 @@ V = [(28, 6, 420, (0, 0, 125), 40), (0, 2, 60, (0, 0, 13), 60), (-50, 25, 330, (
 if __name__ == "__main__":
     reset()
     R = hw(0) + 2.4
-    publish(S, build, far, V, night=(5,), footprint=rect_ring(-27.2, -27.2, 27.2, 27.2), extrude=3.0, reach=7.0)
+    publish(S, build, far, V, night=(5,), footprint=rect_ring(-27.2, -27.2, 27.2, 27.2), extrude=3.0, reach=7.0, to=800, far_size=2048)

@@ -14,7 +14,7 @@ from lkit import _nt
 CLEAN = 204
 LUX = .0031
 R = np.random.default_rng(7)
-SKIP = ("window", "glow", "letters", "hands")
+SKIP = ("window", "glow", "letters", "hands", "precast", "leafage")
 
 
 def loops_of(me):

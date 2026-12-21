@@ -455,11 +455,11 @@ def chinatown(S, F, rooms):
                         break
             if china and r["kind"] == 3 and at is not None and d > 2.6 and rnd("lions", *key) < .10:
                 lions(m + u * at, -side_of(out), out, (*key, "l"))
-            if china and r["kind"] in (0, 7) and d > 2.4 and rnd("dried", *key) < (.5 if r["name"] in (-1, 1, 81, 87) or r["kind"] == 7 else .25):
+            if china and r["kind"] in (0, 7) and r["name"] not in (80, 81, 83, 84, 85, 87) and d > 2.4 and rnd("dried", *key) < (.5 if r["name"] in (-1, 1, 81, 87) or r["kind"] == 7 else .25):
                 look = int(7 * rnd("dl", *key))
                 for k, s in enumerate(sorted(np.arange(-L / 2 + 1.0, L / 2 - .9, .95), key=lambda s: rnd("ds", *key, round(float(s), 2)))[:4]):
                     c = m + u * s + out * .47
-                    if (at is None or abs(s - at) > 1.55) and all(P.free(c + u * e, .3) for e in (-.6, 0, .6)) and S.put("dried_goods", c, np.arctan2(*out), (*key, k), "sidewalk_shop", look + k, size=1):
+                    if (at is None or abs(s - at) > 1.55) and all(P.free(c + u * e, .3) for e in (-.6, 0, .6)) and P.passage(m + u * s, u, out, .9, .87) and S.put("dried_goods", c, np.arctan2(*out), (*key, k), "sidewalk_shop", look + k, size=1):
                         for e in (-.7, 0, .7):
                             P.block(c + u * e, .45)
                         if L < 6 or rnd("two", *key) < .5:

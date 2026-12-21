@@ -916,6 +916,42 @@ def ground_tree(name):
     return BVHTree.FromPolygons(V.tolist(), np.arange(len(V)).reshape(-1, 3).tolist())
 
 
+def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
+    """the ground under a replaced house is open: a floor over `area` (shapely) that has the height of the game's ground at its edge"""
+    from mathutils.geometry import tessellate_polygon
+    from shapely.geometry import box as sbox
+    from shapely.geometry.polygon import orient
+    t = ground_tree(name)
+    Q = []
+    for e in [g.exterior for g in getattr(area, "geoms", [area])]:
+        for i in range(int(e.length / 1.5)):
+            q = e.interpolate(i * 1.5)
+            h = t.ray_cast(Vector((q.x, q.y, top)), Vector((0, 0, -1)))[0]
+            if h:
+                Q.append((q.x, q.y, h.z))
+    Q = np.array(Q)
+    log(f"open ground: {len(Q)} heights at the edge, {Q[:, 2].min():.2f} to {Q[:, 2].max():.2f}")
+
+    def z(x, y):
+        k = 1 / ((Q[:, 0] - x) ** 2 + (Q[:, 1] - y) ** 2 + .05) ** 1.5
+        return float((k * Q[:, 2]).sum() / k.sum()) - .03
+    x0, y0, x1, y1 = area.bounds
+    with B.paint(tint or col("#8a8378"), .02):
+        for i in range(int((x1 - x0) / step) + 1):
+            for j in range(int((y1 - y0) / step) + 1):
+                q = area.intersection(sbox(x0 + i * step, y0 + j * step, x0 + (i + 1) * step, y0 + (j + 1) * step))
+                for g in getattr(q, "geoms", [q]):
+                    if g.geom_type != "Polygon" or g.area < .01:
+                        continue
+                    r = list(orient(g).exterior.coords)[:-1]
+                    for k in tessellate_polygon([[Vector((x, y, 0)) for x, y in r]]):
+                        v = [r[m] for m in k]
+                        if (v[1][0] - v[0][0]) * (v[2][1] - v[0][1]) - (v[2][0] - v[0][0]) * (v[1][1] - v[0][1]) < 0:
+                            v = v[::-1]
+                        B.raw([(x, y, z(x, y)) for x, y in v], [[0, 1, 2]], [[(x, y) for x, y in v]], mat or M.stone)
+    return z
+
+
 def grime(ob, name, k=.42, high=.16, low=.10):
     """splashes and dust at the foot of the walls: darker towards the ground of the game, by corners"""
     me = ob.data
