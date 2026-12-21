@@ -45,7 +45,49 @@ def tone(q, of=PRINT):
     return [min(0.85, max(0.015, v * k * q.uniform(0.92, 1.08))) for v in q.choice(of)]
 
 
+def printed(nt, c, seed):
+    """What is printed on a carton, a tin or a bottle of colour c, for its base colour: a band, a label, a coloured lid or stripes, a name in large letters and rows of small ones.
+    Measured along the thing's own box, so that a stock of one kind looks the same all along; nothing of it is a shape, and pictures from far off don't change."""
+    q = random.Random(seed); L = nt.links; node = lambda t, **k: (n := nt.nodes.new(t), [setattr(n, a, v) for a, v in k.items()])[0]
+    def M(op, a, b=None):
+        n = node("ShaderNodeMath", operation=op)
+        for i, v in enumerate((a, b)):
+            if v is None: continue
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: L.new(v, n.inputs[i])
+        return n.outputs[0]
+    def mix(f, a, b):
+        n = node("ShaderNodeMix", data_type="RGBA"); L.new(f, n.inputs[0]) if not isinstance(f, (int, float)) else setattr(n.inputs[0], "default_value", f)
+        for i, v in ((6, a), (7, b)):
+            if isinstance(v, tuple): n.inputs[i].default_value = (*v, 1)
+            else: L.new(v, n.inputs[i])
+        return n.outputs[2]
+    within = lambda x, lo, hi: M("LESS_THAN", M("ABSOLUTE", M("SUBTRACT", x, (lo + hi) / 2)), (hi - lo) / 2)
+    g = node("ShaderNodeSeparateXYZ"); L.new(node("ShaderNodeTexCoord").outputs["Generated"], g.inputs[0]); nr = node("ShaderNodeSeparateXYZ"); L.new(node("ShaderNodeNewGeometry").outputs["Normal"], nr.inputs[0])
+    aside = M("GREATER_THAN", M("ABSOLUTE", nr.outputs[0]), 0.72); u = M("ADD", M("MULTIPLY", g.outputs[0], M("SUBTRACT", 1.0, aside)), M("MULTIPLY", g.outputs[1], aside)); v = g.outputs[2]
+    def words(lo, hi, n, a=0.16, b=0.84, thick=0.42):
+        """A row of n letters from lo to hi: each has three by three strokes, some of them left out, and a gap behind it."""
+        t = M("MULTIPLY", u, float(n)); w = node("ShaderNodeTexWhiteNoise", noise_dimensions="2D"); at = node("ShaderNodeCombineXYZ")
+        L.new(M("ADD", M("FLOOR", M("MULTIPLY", t, 3.0)), float(q.randrange(500))), at.inputs[0]); L.new(M("FLOOR", M("MULTIPLY", M("SUBTRACT", v, lo), 3.0 / (hi - lo))), at.inputs[1]); L.new(at.outputs[0], w.inputs["Vector"])
+        return M("MULTIPLY", M("MULTIPLY", within(v, lo, hi), within(u, a, b)), M("MULTIPLY", M("GREATER_THAN", w.outputs[0], thick), M("LESS_THAN", M("FRACT", t), 0.8)))
+    light = sum(c) / 3 > 0.33; dark = ((0.5, 0.04, 0.03), (0.03, 0.08, 0.26), (0.04, 0.17, 0.08), (0.05, 0.05, 0.055), (0.62, 0.3, 0.03)); pale = ((0.78, 0.75, 0.66), (0.78, 0.75, 0.66), (0.76, 0.55, 0.1), (0.7, 0.74, 0.76))
+    d = q.choice(dark if light else pale); e = q.choice(pale if light else dark); kind = q.randrange(5); col = tuple(c); n = q.randint(4, 8)
+    if kind == 0: a = q.uniform(0.3, 0.42); f = mix(within(v, a, a + 0.36), col, d); f = mix(words(a + 0.11, a + 0.26, n), f, col); return mix(words(0.12, 0.17, 16), f, d)
+    if kind == 1:
+        paper = (0.76, 0.74, 0.68) if q.random() < 0.7 else d; ink = (0.05, 0.05, 0.06) if sum(paper) > 1.2 else (0.76, 0.74, 0.68); f = mix(M("MULTIPLY", within(v, 0.16, 0.84), within(u, 0.1, 0.9)), col, paper)
+        f = mix(words(0.58, 0.74, n), f, col if abs(sum(col) - sum(paper)) > 0.5 else ink)
+        for k in range(3): f = mix(words(0.42 - 0.09 * k, 0.455 - 0.09 * k, 15, b=q.uniform(0.5, 0.84)), f, ink)
+        return f
+    if kind == 2:
+        f = mix(M("GREATER_THAN", v, 0.6), col, d); f = mix(words(0.68, 0.85, n), f, col); r2 = M("ADD", M("POWER", M("MULTIPLY", M("SUBTRACT", u, 0.5), 1.0), 2.0), M("POWER", M("SUBTRACT", v, 0.33), 2.0))
+        f = mix(M("LESS_THAN", r2, 0.035), f, e); return mix(M("LESS_THAN", r2, 0.012), f, d)
+    if kind == 3: f = mix(M("MULTIPLY", within(v, 0.06, 0.4), M("LESS_THAN", M("FRACT", M("MULTIPLY", M("ADD", u, v), q.choice((2.0, 3.0, 4.0)))), 0.45)), col, d); return mix(words(0.55, 0.78, n), f, d)
+    f = mix(within(v, 0.1, 0.16), col, d); f = mix(within(v, 0.86, 0.92), f, d); f = mix(words(0.46, 0.7, n), f, d); return mix(words(0.28, 0.34, 14), f, d)
+
+
 class Room:
+    pr = False      # what is made now has print on it (`printed`)
+
     def __init__(self, i, W, H, D, wall, floor, ceil=(0.75, 0.74, 0.72)):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.i, self.W, self.H, self.D = i, W, H, D
@@ -61,7 +103,7 @@ class Room:
         self.box(-W / 2 - t, W / 2 + t, D, D + t, -t, H + t, wall)
 
     def mat(self, c, rough=0.7, emit=0.0, wood=False, metal=0.0):
-        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal, self.grp if emit else "")
+        k = (tuple(round(v, 3) for v in c), rough, emit, wood, metal, self.grp if emit else "", self.pr)
         if k in self.mats:
             return self.mats[k]
         m = bpy.data.materials.new("m")
@@ -86,6 +128,7 @@ class Room:
             br.inputs["Color1"].default_value = (*[v * 1.2 for v in c], 1); br.inputs["Color2"].default_value = (*[v * 0.75 for v in c], 1)
             br.inputs["Mortar"].default_value = (*[v * 0.3 for v in c], 1)
             nt.links.new(tc.outputs["Object"], mp.inputs[0]); nt.links.new(mp.outputs[0], br.inputs["Vector"]); nt.links.new(br.outputs["Color"], b.inputs["Base Color"])
+        if self.pr: nt.links.new(printed(nt, c, repr(k[0])), b.inputs["Base Color"])
         self.mats[k] = m
         return m
 
@@ -303,10 +346,11 @@ class Room:
             x = x0 + 0.03; z = z0 + rh * k + 0.012
             while x < x1 - 0.05:
                 if goods:
-                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = tone(r)
+                    w = r.uniform(0.06, 0.13); n = r.randint(2, 6); h = r.uniform(0.45, 0.85) * rh; col = tone(r); self.pr = True
                     for _ in range(n):
                         if x < x1 - w: b(x, x + w * 0.9, 0.05, depth - 0.02, z, z + h, col)
                         x += w
+                    self.pr = False
                 else:
                     if r.random() < 0.12: x += r.uniform(0.05, 0.25); continue
                     w = r.uniform(0.02, 0.055); h = r.uniform(0.55, 0.88) * rh; g = r.uniform(0.02, 0.7); col = [min(0.9, max(0.02, g * r.uniform(0.5, 1.5))) for _ in range(3)]
@@ -632,24 +676,24 @@ def wares(r, x0, x1, z0, z1, rows, depth=0.45, side=None, a0=0, a1=0, c=(0.62, 0
                 while u + rad * 2 < e:
                     for t in range(m if q.random() < 0.85 else 1):
                         cy(u + rad, depth - rad - 0.03, z + h * t, z + h * (t + 1) - 0.004, rad, (0.6, 0.6, 0.6), metal=0.6, rough=0.35)
-                        cy(u + rad, depth - rad - 0.03, z + h * t + 0.015, z + h * (t + 1) - 0.02, rad + 0.002, col if q.random() < 0.8 else col2)
+                        r.pr = True; cy(u + rad, depth - rad - 0.03, z + h * t + 0.015, z + h * (t + 1) - 0.02, rad + 0.002, col if q.random() < 0.8 else col2); r.pr = False
                     u += rad * 2 + 0.012
             elif kind == "cartons":
                 bw = q.uniform(0.13, 0.26); h = q.uniform(0.09, 0.2); m = max(1, int((rh - 0.05) / h))
                 while u + bw < e:
                     for t in range(q.randint(1, m)):
-                        b(u, u + bw - 0.006, 0.05, depth - q.uniform(0.02, 0.06), z + h * t, z + h * (t + 1) - 0.004, col); b(u + bw * 0.2, u + bw * 0.75, depth - 0.02, depth - 0.018, z + h * (t + 0.25), z + h * (t + 0.7), col2)
+                        r.pr = True; b(u, u + bw - 0.006, 0.05, depth - q.uniform(0.02, 0.06), z + h * t, z + h * (t + 1) - 0.004, col); r.pr = False; b(u + bw * 0.2, u + bw * 0.75, depth - 0.02, depth - 0.018, z + h * (t + 0.25), z + h * (t + 0.7), col2)
                     u += bw
             elif kind == "bottles":
                 h = min(rh - 0.06, q.uniform(0.2, 0.3))
-                while u + 0.08 < e: cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
+                while u + 0.08 < e: r.pr = True; cy(u + 0.036, depth - 0.07, z, z + h * 0.72, 0.034, col, rough=0.3); r.pr = False; cy(u + 0.036, depth - 0.07, z + h * 0.72, z + h, 0.03, col2, 0.012); u += 0.078
             elif kind == "jars":
                 while u + 0.12 < e:
                     h = min(rh - 0.05, 0.17); cy(u + 0.055, depth - 0.08, z, z + h, 0.05, tone(q), rough=0.15); cy(u + 0.055, depth - 0.08, z + h, z + h + 0.02, 0.052, (0.55, 0.5, 0.4), metal=0.7); u += 0.125
             elif kind == "bins":
                 while u + 0.24 < e: b(u, u + 0.225, 0.08, depth - 0.02, z, z + 0.13, col); b(u + 0.02, u + 0.205, 0.1, depth - 0.05, z + 0.125, z + 0.16, (0.4, 0.38, 0.34)); u += 0.24
             else:
-                while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); u += bw + q.uniform(0.02, 0.15)
+                while u + 0.3 < e: h = q.uniform(0.55, 0.9) * (rh - 0.03); bw = q.uniform(0.25, 0.4); r.pr = True; b(u, min(e, u + bw), 0.05, depth - 0.05, z, z + h, mute(list(q.choice(paint)), 0.6)); r.pr = False; u += bw + q.uniform(0.02, 0.15)
 
 
 def side(r, s, d0, d1, y0, y1, z0, z1, c, *a, **k):
@@ -748,7 +792,9 @@ def r12():  # hardware, paint, lamps, toys: a bit of everything
     for k in range(5): r.cyl(2.2, 0.95, 0.35 + 0.28 * k, 0.55 + 0.28 * k, 0.17, tone(q), 0.2, n=8)
     r.cyl(2.2, 0.95, 0, 1.75, 0.02, (0.5, 0.5, 0.5), metal=0.9)
     for k in range(6): r.box(-2.75, -2.38, 0.28, 0.72, 0.06 * k, 0.06 * k + 0.05, (0.45, 0.04, 0.03), 0.4)
+    r.pr = True
     for k in range(3): side(r, 1, 0, 0.004, 1.0 + 0.45 * k, 1.36 + 0.45 * k, 1.9, 2.4, [(0.7, 0.62, 0.1), (0.75, 0.74, 0.7), (0.6, 0.08, 0.06)][k])
+    r.pr = False
     return r
 
 
@@ -985,8 +1031,10 @@ def r24():  # a corner store: fruit by the window, coolers at the back
     r.pendant(1.75, 2.4, 2.15, 0.12, 20)
     tiles(r, (0.5, 0.49, 0.45), t=0.305); odds(r, 1, 1.3)
     side(r, -1, 0, 0.5, 0.1, 1.5, 0, 0.95, (0.12, 0.2, 0.42), 0.4); side(r, -1, 0.02, 0.48, 0.12, 1.48, 0.95, 0.99, (0.65, 0.75, 0.8), 0.1)
+    r.pr = True
     for k in range(4): side(r, -1, 0, 0.004, 0.15 + 0.36 * k, 0.45 + 0.36 * k, 1.35 + 0.1 * (k & 1), 1.85 + 0.1 * (k & 1), tone(r.r))
     for k in range(7): side(r, 1, 0, 0.004, 0.12 + 0.2 * k, 0.28 + 0.2 * k, 1.25 + 0.3 * (k % 3), 1.48 + 0.3 * (k % 3), tone(r.r))
+    r.pr = False
     return r
 
 
@@ -1300,7 +1348,7 @@ def r33():  # an apothecary: cabinets with drawers, jars and boxes above them, a
             while u < a1 - 0.1:
                 if q.random() < 0.16: kind = q.randrange(3)
                 if kind == 0: w2, h, c = 0.11, 0.2, q.choice(((0.24, 0.11, 0.03), (0.24, 0.11, 0.03), (0.6, 0.62, 0.58), (0.05, 0.12, 0.25))); at(u, u + 0.09, 0.14, 0.23, z, z + h, c, 0.12); at(u + 0.012, u + 0.078, 0.23, 0.233, z + 0.05, z + 0.13, (0.75, 0.72, 0.6)); at(u + 0.015, u + 0.075, 0.155, 0.215, z + h, z + h + 0.035, brass if q.random() < 0.3 else (0.05, 0.04, 0.03))
-                elif kind == 1: w2, h, c = q.uniform(0.08, 0.14), q.uniform(0.12, 0.24), tone(q); at(u, u + w2 - 0.008, 0.05, 0.24, z, z + h, c); at(u + 0.012, u + w2 - 0.02, 0.24, 0.242, z + h * 0.35, z + h * 0.7, tone(q))
+                elif kind == 1: w2, h, c = q.uniform(0.08, 0.14), q.uniform(0.12, 0.24), tone(q); r.pr = True; at(u, u + w2 - 0.008, 0.05, 0.24, z, z + h, c); r.pr = False; at(u + 0.012, u + w2 - 0.02, 0.24, 0.242, z + h * 0.35, z + h * 0.7, tone(q))
                 else: w2, h = 0.13, 0.16; at(u, u + 0.12, 0.1, 0.22, z, z + h, (0.74, 0.73, 0.69), 0.25); at(u + 0.03, u + 0.09, 0.22, 0.222, z + 0.05, z + 0.1, (0.1, 0.2, 0.3))
                 u += w2
     wall(lambda u0, u1, d0, d1, z0, z1, c, *a, **k: r.box(u0, u1, 7.0 - d1, 7.0 - d0, z0, z1, c, *a, **k), -2.3, 2.3)
