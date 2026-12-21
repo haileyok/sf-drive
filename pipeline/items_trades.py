@@ -105,7 +105,7 @@ def shops(P, F, inside):
     def stand(p, what, key, m=None, far=60, **kw):
         if any(k == what and np.hypot(*(p - q)) < far for k, q in done):
             return
-        if at_wall(P, F, p, what, key, 16, .05, None if m is None else look(P, what, m), 1.25, "sidewalk_shop"):
+        if at_wall(P, F, p, what, key, 16, .05, None if m is None else look(P, what, m), 1.8 if what in ("rice_sacks", "soil_bags") else 1.25, "sidewalk_shop"):
             done.append((what, p))
             n[what] = n.get(what, 0) + 1
     for q in buildings_data.osm()["pois"]:
