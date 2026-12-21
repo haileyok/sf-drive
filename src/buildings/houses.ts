@@ -574,6 +574,8 @@ export class Houses {
   private loose = false;
   /** `pictured` when the change began that is going on */
   private readonly begun = [0, 0];
+  /** for how many updates the change has been waiting for them */
+  private idle = 0;
   private work = 0;
   private worked = -1;
   /** the four sides of the picture, a little wider than they are */
@@ -663,7 +665,7 @@ export class Houses {
     if (this.early) {
       // no picture is drawn yet, so nobody else looks around
       // from inside a house nobody can say what is hidden, and the first picture would wait for all of it for ever
-      if (view.horizon?.blind || view.horizon?.inside) this.release();
+      if (view.horizon?.blind || view.horizon?.inside) this.release(true);
       else if (!this.known) view.horizon?.update(x, y, z);
     }
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);
@@ -698,7 +700,7 @@ export class Houses {
         if (change.some((c) => c[1] < 0)) this.afar++;
         this.swap = change;
         this.begun[0] = this.pictured; this.begun[1] = this.afar;
-        this.t = 0;
+        this.t = this.idle = 0;
         this.setFade();
       }
     }
@@ -717,8 +719,8 @@ export class Houses {
     this.order.sort((a, b) => far[a] - far[b]);
   }
 
-  /** The first picture is there: now all the others may come. */
-  release(): void { this.early = this.rush = false; this.book = null; this.again(); }
+  /** The first picture is there: now all the others may come. `hidden`: nothing is drawn before everything has come, so nothing may dissolve either: that waits for pictures. */
+  release(hidden = false): void { this.early = false; this.rush = hidden; this.book = null; this.again(); }
 
   /** Whoever begins where the file was made for (pipeline/buildings_first.py) has it come before asking for tiles one by one; without it they all come by themselves. */
   begin(url: string): void {
@@ -1038,7 +1040,11 @@ export class Houses {
 
   /** What changes dissolves: each pixel shows the one or the other, more and more of them the new one. */
   private fade(dt: number): void {
-    if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) return;
+    if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) {
+      // lists are made while drawing, which may stop or leave them for later: then the change comes at once, or it would never come
+      if (++this.idle > 60) this.finish();
+      return;
+    }
     this.t += dt / 0.35;
     if (this.t >= 1) this.finish(); else this.setFade();
   }
