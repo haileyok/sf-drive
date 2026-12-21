@@ -189,7 +189,7 @@ def write(D, form, times, old, out):
     o = dict(sorted({**was, **o}.items()))                         # kinds that weren't in the pictures keep theirs
     if out:
         lines = ",\n".join(f'  "{f}": {json.dumps(v)}' for f, v in o.items())
-        open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue; loose: how far its leaves face all ways, see looseOf. Written by tools/crowns.py -w, measure again after new trees. */\n"
+        open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue; loose: how far its leaves face all ways, see looseOf. Written by tools/crowns.py -d, measure again after new trees. */\n"
                              "export const TONES: Record<string, { hue: number[]; mean: number; loose?: number; looks: number[] }> = {\n" + lines + "\n};\n")
 
 

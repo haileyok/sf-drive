@@ -23,7 +23,7 @@ import type { Manifest } from "./loader";
 
 /** The list of all trees and palms, in place of those in manifest.json. blender/props/trees_publish.py writes it, and every file it names, under a
  *  new name each time: a page always gets the files it was made for. */
-const TREE_FILES = "trees.0a869a9f.json";
+const TREE_FILES = "trees.a0b6d7b6.json";
 export async function withTrees(base: string, all: Promise<Manifest>): Promise<Manifest> {
   const list = fetch(base + TREE_FILES).then((r) => (r.ok ? (r.json() as Promise<Manifest>) : Promise.reject(new Error(`HTTP ${r.status}`))))
     .catch((e: Error) => { console.error(`${TREE_FILES}: ${e.message}. The trees of manifest.json stay.`); return null; });

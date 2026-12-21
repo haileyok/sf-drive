@@ -8,7 +8,11 @@ import os
 
 # the four floodlights of Kezar Stadium look at the middle of the field: (kind, x, z, what they face)
 KEZAR = (-3511.0, -1289.0)
-THINGS = [("stadium_mast", x, z, KEZAR) for x, z in ((-3485.0, -1219.0), (-3539.0, -1220.0), (-3537.0, -1358.0), (-3483.0, -1357.0))]
+THINGS = [("stadium_mast", x, z, KEZAR) for x, z in ((-3485.0, -1216.9), (-3539.0, -1218.0), (-3537.0, -1359.6), (-3483.0, -1358.9))]      # each behind its hut
+# trees that stand on the drive and the walk before the Fairmont (ground_sites.py): over onto the lawn
+MOVED = [("tree_elm", (451.0, 1588.0), (450.6, 1603.0)), ("tree_cherry", (461.0, 1584.0), (456.2, 1595.0)), ("tree_pittosporum", (460.0, 1575.0), (453.2, 1610.0))]
+# its two lowered kerbs: nobody parks there (x, z, metres round it)
+FREE = [(448.35, 1583.3, 6.5), (454.3, 1548.9, 6.5)]
 
 
 def put(rows, height, x0=0.0, z0=0.0, size=None):
@@ -23,6 +27,23 @@ def put(rows, height, x0=0.0, z0=0.0, size=None):
     return new
 
 
+def tidy(rows, height, x0, z0):
+    """-> how many trees went over to their new places and how many cars are gone"""
+    moved = 0
+    for k, (x, z), to in MOVED:
+        for r in rows.get(k, []):
+            if math.hypot(r[0] + x0 - x, r[2] + z0 - z) < .7:
+                r[:3] = round(to[0] - x0, 2), round(height(*to), 2), round(to[1] - z0, 2)
+                del r[6:]
+                moved += 1
+    cars = rows.get("parked_car", [])
+    rows["parked_car"] = [r for r in cars if all(math.hypot(r[0] + x0 - x, r[2] + z0 - z) > d for x, z, d in FREE)]
+    gone = len(cars) - len(rows["parked_car"])
+    if not cars:
+        del rows["parked_car"]
+    return moved, gone
+
+
 if __name__ == "__main__":
     import numpy as np
 
@@ -35,12 +56,13 @@ if __name__ == "__main__":
         y = surface(OUT, np.array(ring))
         return float(y[0] if np.isfinite(y[0]) else np.nanmedian(y))
 
-    for i, j in sorted({(math.floor(x / TILE), math.floor(z / TILE)) for _, x, z, _ in THINGS}):
+    for i, j in sorted({(math.floor(x / TILE), math.floor(z / TILE)) for x, z in [*(t[1:3] for t in THINGS), *(m[1] for m in MOVED), *(f[:2] for f in FREE)]}):
         f = OUT / "props" / f"{i}_{j}.json"
         rows = json.loads(f.read_text())
         n = put(rows, ground, i * TILE, j * TILE, TILE)
-        if n:
+        moved, gone = tidy(rows, ground, i * TILE, j * TILE)
+        if n or moved or gone:
             t = f.with_suffix(f".{os.getpid()}.tmp")
             t.write_text(json.dumps(rows, separators=(",", ":")))
             os.replace(t, f)
-        print(f.name, n, "new", [r for k in {k for k, *_ in THINGS} for r in rows.get(k, [])])
+        print(f.name, n, "new,", moved, "moved,", gone, "cars gone", [r for k in {k for k, *_ in THINGS} for r in rows.get(k, [])])
