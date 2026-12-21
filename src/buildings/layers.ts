@@ -104,8 +104,8 @@ export const FURNISHED = 128;
  * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out.
  */
 export const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6 } as const;
-/** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board. */
-export const SPILL = { ground: 0, near: 1, board: 2 } as const;
+/** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board; and what the windows of flats throw on their reveals and sills. */
+export const SPILL = { ground: 0, near: 1, board: 2, home: 3 } as const;
 /** Sash paint, index stored with the trim colour. */
 export const SASH_COLORS: readonly (readonly [number, number, number])[] = [
   [236, 233, 224], [214, 206, 188], [40, 42, 44], [86, 60, 42], [58, 74, 66], [150, 152, 152], [96, 78, 56], [120, 40, 34], [34, 48, 66], [180, 160, 116],

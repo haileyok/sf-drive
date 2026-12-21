@@ -1,5 +1,5 @@
 import type { MeshData } from "../core/sfm";
-import { USE } from "./layers";
+import { SPILL, USE } from "./layers";
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
 export class Frame {
@@ -721,6 +721,21 @@ export class Sink {
       B.win2![i + 3] = USE.spill;
     }
     this.two(B, a);
+  }
+
+  /**
+   * Light from the window `s` on what is right beside its glass, colour `on`: `p` as for spill, `uv` where they lie in the pattern of the window (as in `window`, with the same colour in
+   * use), so that they know which window it is and whether anybody is in.
+   */
+  glow(s: WinSpec, on: Mat, p: readonly number[], uv: readonly number[]) {
+    if (this.grain > 1) return;
+    const a = this.panes?.n ?? 0;
+    this.spill(SPILL.home, p, uv, s.seed, s.use, [s.cw * 2, s.ch, 0]);
+    const B = this.panes!;
+    for (let i = a * 4; i < B.n * 4; i += 4) {
+      B.trim![i] = s.trim[0]; B.trim![i + 1] = s.trim[1]; B.trim![i + 2] = s.trim[2]; B.trim![i + 3] = s.sash;
+      B.win2![i] = on.r; B.win2![i + 1] = on.g; B.win2![i + 2] = on.b;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ for the sun

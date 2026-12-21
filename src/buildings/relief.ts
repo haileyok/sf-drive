@@ -124,6 +124,15 @@ export function windowF(k: Look, F: Frame, o: Op, wall: Mat, w: number, sp: WinS
     // ---- glass, one pane per sash
     if (two) { s.window(F, bare, u0, u1, v0, split, deep, ou, ov, 0.95, 0.85); s.window(F, bare, u0, u1, split, v1, up - 0.016, ou, ov, 0.9, 0.7); }
     else s.window(F, bare, u0, u1, v0, v1, up - 0.016, ou, ov, 0.95, 0.7);
+    // ---- the light of the room on the reveals and on the sill
+    if (rev > 0.03 && (o.kind & 15) !== SASH.curtain && (sp.use === USE.home || sp.use === USE.hotel || sp.use === USE.office)) {
+      const e = 0.004, P = (u: number, d: number, y: number) => [F.x(u, d), y, F.z(u, d)], on = (a: number, b: number, c_: number, d: number, y0: number, y1: number, y2: number, y3: number, d0: number, d1: number, d2: number, d3: number) =>
+        s.glow(sp, inner, [...P(a, d0, y0), ...P(b, d1, y1), ...P(c_, d2, y2), ...P(d, d3, y3)], [a, y0, b, y1, c_, y2, d, y3].map((q_, i) => (i & 1 ? Math.max(q_, v0 + 0.01) - ov : q_ - ou)));
+      on(u0 + e, u0 + e, u0 + e, u0 + e, v0, vs, vs, v0, w, w, back, back);
+      on(u1 - e, u1 - e, u1 - e, u1 - e, v0, vs, vs, v0, back, back, w, w);
+      if (!o.arch) on(u0, u0, u1, u1, v1 - e, v1 - e, v1 - e, v1 - e, back, w, w, back);
+      on(u0, u0, u1, u1, v0 - 0.008, v0 + 0.008, v0 + 0.008, v0 - 0.008, w, back, back, w);
+    }
     // ---- sashes
     if (o.kind !== SASH.curtain) {
       s.use(sm);

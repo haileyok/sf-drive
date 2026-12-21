@@ -111,6 +111,14 @@ float panes(vec2 q, vec2 op, vec4 A, vec4 B, bool top, vec2 fw, out vec2 e, out 
 
 // ------------------------------------------------------------------------------------------------ what is lit
 
+/** Three keys: the window, the room it belongs to (windows of a bay share one) and the household on this floor. id: cell of the pattern, sd: seed. */
+void windowKeys(vec2 id, float wide, float sd, out vec4 h, out vec4 hr, out vec4 hf) {
+  float rk = floor(sd / 8.0) + vFhome.y * 1.7;
+  h = vec4(fh3(vec3(id, sd + vFhome.y * 1.3) + vFhome.x * 61.0), fh3(vec3(id.yx + 17.0, sd + 3.0 + vFhome.y)), fh3(vec3(id + 41.0, sd + 9.0 + vFhome.y * 0.7) + vFhome.x * 37.0), fh3(vec3(id.yx + 73.0, sd + 21.0 + vFhome.y)));
+  hr = vec4(fh3(vec3(id, rk) + vFhome.x * 53.0), fh3(vec3(id.yx + 5.0, rk + 3.0) + vFhome.x * 71.0), fh3(vec3(id + 31.0, rk + 11.0) + vFhome.x * 29.0), fh3(vec3(id.yx + 47.0, rk + 23.0) + vFhome.x * 83.0));
+  float fk = vFhome.y + id.y * 3.0 + (wide * id.x > 0.0 ? floor(id.x / 4.0) * 7.0 : 0.0);
+  hf = vec4(fh3(vec3(vFhome.x * 97.0, fk, 1.0)), fh3(vec3(vFhome.x * 79.0, fk, 5.0)), fh3(vec3(vFhome.x * 67.0, fk, 9.0)), fh3(vec3(vFhome.x * 59.0, fk, 13.0)));
+}
 #ifdef FAC_PANE
 /** Light that shops throw on what is before them (SPILL, Sink.spill), to be added to the picture. */
 vec3 spilled() {
@@ -121,6 +129,13 @@ vec3 spilled() {
     // the letters stand in the middle of their board
     float edge = smoothstep(0.55, 0.12, length(d)), r = length(max(abs(vFuv) - half_ * (box ? vec2(1.0) : vec2(0.62, 0.3)), 0.0));
     return alb * boardLight(mark, vFid.y) * edge * edge * (box ? 0.20 * exp(-r * 6.0) + 0.05 : 0.42 * exp(-r * 3.4));
+  }
+  if (kind == ${SPILL.home}) {
+    // from a flat: as much as its curtains let through
+    int use = int(vFdat.x * 255.0 + 0.5), a1, a2; vec2 cell = vFwin.xy * vec2(0.05, 0.025); vec4 h, hr, home; vec3 l1, l2; windowKeys(floor(vFuv / cell), cell.x, vFid.y, h, hr, home);
+    roomLamps(use, hr, home, use == ${USE.home} ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, a1, l1, a2, l2);
+    float w = h.x < 0.55 ? fract(home.w * 3.7) : fract(h.x * 7.31), through = use != ${USE.home} ? 0.7 : w < 0.13 ? 1.0 : w < 0.54 ? 0.75 : 0.5;
+    return flin(vFwin2.rgb / 255.0) * (l1 + l2) * 0.20 * through;
   }
   vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
   roomLamps(${USE.shop}, hf.wxyz, hf, shopKind(vFid.y), g1, c1, g2, c2);
@@ -410,12 +425,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
   }
   vec2 fw = max(fwidth(vFuv), vec2(1e-4)) * 1.1;
   vec2 id = floor(vFuv / cell), p = vFuv - id * cell, o = vec2((cell.x - op.x) * 0.5, sill), q = p - o;
-  // three keys: the window, the room it belongs to (windows of a bay share one) and the household on this floor
-  float rk = floor(sd / 8.0) + vFhome.y * 1.7;
-  vec4 h = vec4(fh3(vec3(id, sd + vFhome.y * 1.3) + vFhome.x * 61.0), fh3(vec3(id.yx + 17.0, sd + 3.0 + vFhome.y)), fh3(vec3(id + 41.0, sd + 9.0 + vFhome.y * 0.7) + vFhome.x * 37.0), fh3(vec3(id.yx + 73.0, sd + 21.0 + vFhome.y)));
-  vec4 hr = vec4(fh3(vec3(id, rk) + vFhome.x * 53.0), fh3(vec3(id.yx + 5.0, rk + 3.0) + vFhome.x * 71.0), fh3(vec3(id + 31.0, rk + 11.0) + vFhome.x * 29.0), fh3(vec3(id.yx + 47.0, rk + 23.0) + vFhome.x * 83.0));
-  float fk = vFhome.y + id.y * 3.0 + (cell.x * id.x > 0.0 ? floor(id.x / 4.0) * 7.0 : 0.0);
-  vec4 hf = vec4(fh3(vec3(vFhome.x * 97.0, fk, 1.0)), fh3(vec3(vFhome.x * 79.0, fk, 5.0)), fh3(vec3(vFhome.x * 67.0, fk, 9.0)), fh3(vec3(vFhome.x * 59.0, fk, 13.0)));
+  vec4 h, hr, hf; windowKeys(id, cell.x, sd, h, hr, hf);
   // the light of a shop hangs on one byte only, so that whoever places things in it can work it out, too (shopLight.ts)
   if (shop) hf = fract(sd * vec4(0.618034, 0.754878, 0.569840, 0.819173)), hr = hf.wxyz;
   float open = bcov(q.x, 0.0, op.x, fw.x) * bcov(q.y, 0.0, op.y, fw.y), trim = open;
