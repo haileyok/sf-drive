@@ -686,11 +686,13 @@ def column_cactus(k):
         for x, y, r in ((0, 0, .17), (.33, .06, .13), (-.29, .10, .14), (.10, -.27, .11), (-.16, -.24, .09), (.24, .30, .10)):
             rib = lambda u: np.abs(np.cos(u * TAU * 9))  # noqa: E731
             k.grid(lambda u, v, x=x, y=y, r=r: (x + r * (.88 + .12 * rib(u)) * np.sin(v * 2.6) * np.cos(u * TAU), y + r * (.88 + .12 * rib(u)) * np.sin(v * 2.6) * np.sin(u * TAU), r * .86 + r * .95 * np.cos(v * 2.6)), 36 if k.lod < 2 else 18, 9 if k.lod < 2 else 6, m, closed_u=True,
-                   tint=lambda u, v: t0[None] * (.6 + .5 * rib(u))[:, None])
-            if not k.lod:
-                a, v = g.integers(0, 18, 150) * TAU / 18, np.arccos(g.uniform(-.7, 1, 150))
+                   tint=lambda u, v: t0[None] * (.6 + .5 * rib(u))[:, None] + (lin("#c9a94a") - t0[None]) * np.clip(rib(u) * 6 - 5, 0, 1)[:, None] * .75)
+            if not k.lod:                                                              # a star of gold spines every two centimetres along each rib
+                nz = max(5, round(r * 52))
+                a, v = np.repeat(np.arange(18) * TAU / 18, nz), np.tile(np.linspace(.12, 2.2, nz), 18) + g.normal(0, .02, 18 * nz)
+                a, v = np.repeat(a, 2), np.repeat(v, 2)
                 o = np.column_stack([np.cos(a) * np.sin(v), np.sin(a) * np.sin(v), np.cos(v)])
-                fol(k, o * r * .98 + [x, y, r * .86], o + g.normal(0, .5, (150, 3)), .035, .035, ("#e8c84a", "#f0d870"), nt=1, seed=next(serial))
+                fol(k, o * r * .985 + [x, y, r * .90], o * .8 + g.normal(0, .62, (len(a), 3)), .034, .15, ("#f0d870", "#fff4cc"), nt=1, seed=next(serial))
     elif k.n == 2:
         col(np.column_stack([np.zeros(12), np.zeros(12), np.linspace(0, 2.2, 12)]), .11, 11, 160)
         for s, z, h in ((1, .9, .8), (-1, 1.15, .6)):

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, glass_wall
 
 S = Site("millennium_tower", 1740.0, 1357.0, 315.3, 4.1, "lidar 2023: outline of the roof edges; front = Mission Street")
 # (x, y) counter-clockwise from the front left; kind of the wall that starts there: f fins, g glass, r return
@@ -52,6 +53,9 @@ def build(B):
     top(B, ring)
 
 
+HALL = Lobby("millennium_rooms_windows", (9.4, 5.1, 9), ("club",), .62, .7)
+
+
 def base(B, cells, ring):
     """two louvred storeys over a stone and glass ground floor; low block on the left (lobby and garage)"""
     n = len(ring)
@@ -65,8 +69,7 @@ def base(B, cells, ring):
         for j in range(m):
             u0, u1 = w.L * j / m, w.L * (j + 1) / m
             B.tint = (.9, .95, 1)
-            for q in range(2):
-                w.rect(u0 + .5 + q * (u1 - u0 - 1) / 2, u0 + .5 + (q + 1) * (u1 - u0 - 1) / 2, 0, 5.0, M.sash_windows, -.35, cells.door(4 if (i == 2 and j == 1) else 2 + (j + q) % 2))
+            glass_wall(B, w, HALL, u0 + .5, u1 - .5, 0, 5.0, 3, M.metal, col("#8f9296"), doors=(1,) if i == 2 and j == 1 or i != 2 and j == m // 2 else (), rails=(3.1,), key=i, d=-.35, L=w.L, off=0, dh=2.6, bar=.07)
             B.tint = (.6, .62, .64)
             w.rect(u0 + .5, u1 - .5, 5.9, 11.9, M.sash_windows, -.2, cells.door(5))
         B.tint = col("#a9a59c")
@@ -85,10 +88,11 @@ def base(B, cells, ring):
     r = rect_ring(-21.5, -19, -16.02, 19.5)
     w = Wall(B, r[3], r[0])
     us = bays(w.L, 7, 4.2, .6)
-    w.punched(us, [(0, 4.4), (5.6, 9.2)], M.stone, .4, lambda i, j: (M.sash_windows, cells.door(3 if j == 0 else 2)), z0=-5, z1=11.2)
+    pane = lambda w, us, k: lambda i, j: (HALL.mat(), HALL.front(us[i], ((0, 4.4), (5.6, 9.2))[j], (k, j), (0, 5.6)[j], w.L))
+    w.punched(us, [(0, 4.4), (5.6, 9.2)], M.stone, .4, pane(w, us, "low"), z0=-5, z1=11.2)
     for a, b in ((r[0], r[1]), (r[2], r[3])):
         w = Wall(B, a, b)
-        w.punched([(.7, w.L - .7)], [(0, 4.4), (5.6, 9.2)], M.stone, .4, lambda i, j: (M.sash_windows, cells.door(3 if j == 0 else 2)), z0=-5, z1=11.2)
+        w.punched([(.7, w.L - .7)], [(0, 4.4), (5.6, 9.2)], M.stone, .4, pane(w, [(.7, w.L - .7)], a), z0=-5, z1=11.2)
     B.tint = col("#7f7d78")
     B.flat([r], 10.6, M.roof)
     B.band(r[::-1], [(0, 10.6), (0, 11.2)], M.smooth)

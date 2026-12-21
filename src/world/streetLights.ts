@@ -45,6 +45,7 @@ export class StreetLights {
       if (c) c.push(i);
       else this.cells.set(k, [i]);
     }
+    this.lx = 1e9;     // frames have been drawn meanwhile, and found no lamps here
     return this.lamps.length / 4;
   }
 

@@ -1,5 +1,6 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
 import { starts } from "./again";
+import { behind } from "./lag";
 
 export interface Quality {
   tex: number; shadow: number; card: string;
@@ -66,7 +67,9 @@ export class Pace {
     const up = (a: number, b: number) => a - b, m = this.times.sort(up)[25], own = this.works.sort(up)[25];
     this.times.length = this.works.length = 0;
     this.rest = 8;
-    if (m > 17 && own > m * 0.75) { // our own program fills the frame: fewer pixels wouldn't help, they'd only look worse
+    // A card that is more than a frame behind keeps our own program waiting in the middle of its work: that isn't ours, and fewer pixels do help.
+    const late = behind() > m * 1.1;
+    if (m > 17 && own > m * 0.75 && !late) { // our own program fills the frame: fewer pixels wouldn't help, they'd only look worse
       this.before = 0;
       if (this.level > 0) { this.level--; this.rest = 120; this.apply(); }
       return;
@@ -80,7 +83,7 @@ export class Pace {
     }
     this.before = 0;
     // aims at sixty frames per second
-    if (m > 21 && this.level < Math.min(STEPS.length - 1, this.worst)) { this.before = m; this.level++; this.apply(); }
+    if (m > (late ? 18.5 : 21) && this.level < Math.min(STEPS.length - 1, this.worst)) { this.before = m; this.level++; this.apply(); }
     else if (this.level > 0 && m * (STEPS[this.level] / STEPS[this.level - 1]) ** 2 < 15.5) { this.level--; this.rest = 120; this.apply(); }
   }
 }

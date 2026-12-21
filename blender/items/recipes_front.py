@@ -639,7 +639,7 @@ CLIMB = {"bougainvillea": (("twig_lemon_0", "twig_lemon_1", "twig_lemon_2"), .24
          "wisteria": (("twig_nandina_0", "twig_nandina_0", "twig_lemon_1"), .32, "#d8e2a0", 150, "mat_leaf_1"), "jasmine": (("twig_lemon_0", "twig_laurel_0", "twig_laurel_2"), .18, "#bccf9c", 260, "mat_leaf_3"),
          "trumpet": (("twig_nandina_0", "twig_laurel_1", "twig_lemon_0"), .28, "#b8c88e", 170, "mat_leaf_1"), "potato": (("twig_lemon_0", "twig_laurel_2", "twig_lemon_2"), .20, "#c0d09e", 230, "mat_leaf_1"),
          "rose": (("twig_blackberry_0", "twig_laurel_1", "twig_blackberry_1"), .24, "#b8d098", 180, "mat_leaf_1"), "fig": (("twig_lemon_0", "twig_lemon_1", "twig_lemon_2"), .13, "#a4b880", 420, "mat_leaf_3"),
-         "ivy": (("ivyleaf_0", "ivyleaf_1", "ivyleaf_2", "ivyleaf_3"), .10, "#b4c29c", 460, "mat_leaf_2"), "vinca": (("ivyleaf_0", "twig_laurel_2", "ivyleaf_2"), .15, "#b8cc94", 260, "mat_leaf_4")}
+         "ivy": (("ivyleaf_0", "ivyleaf_1", "ivyleaf_2", "ivyleaf_3"), .10, "#b4c29c", 460, "mat_leaf_2"), "vinca": (("ivyleaf_0", "twig_laurel_2", "ivyleaf_2"), .105, "#b8cc94", 380, "mat_leaf_4")}
 
 
 def foliage(k, sp, W, H, f, depth, tint=None, most=780):
@@ -664,7 +664,7 @@ def foliage(k, sp, W, H, f, depth, tint=None, most=780):
         E = np.column_stack([g.uniform(-1, 1, n), -(.25 if flat else .75) * g.uniform(.2, 1.1, n), g.uniform(-1.1, .55 if not flat else .9, n)])
         away = (g.random(n) < .22) & (t < .45)                                             # young shoots at the edge
         E[away] += np.column_stack([np.sign(g.normal(0, 1, n)) * .9, 0 * r - .5, g.uniform(-.2, 1.1, n)])[away]
-        L = long * z * g.uniform(.75, 1.25, n) * (1 + .7 * away)
+        L = long * z * g.uniform(.75, 1.25, n) * (1 + (.7 if sp not in ("ivy", "vinca") else -.15) * away)      # single leaves are no longer out there
         N = np.column_stack([g.normal(0, .35, n), -np.ones(n), .45 + g.normal(0, .3, n)])
         E /= np.linalg.norm(E, axis=1)[:, None]
         B = P[s] + np.column_stack([g.normal(0, .03, n), -.012 - depth * t * r, g.normal(0, .03, n)]) - E * (L * np.where(away, .1, .45))[:, None]     # the middle of a twig is where the plant is, not its foot
@@ -688,13 +688,15 @@ def climber(k, W, H, sp, tint, shape, depth=.12, stem=True):
             for j in range(4):
                 q = P[int(len(P) * (.25 + .18 * j))]
                 k.tube(spline([q, q + [k.u(-.25, .25), 0, .15], q + [k.u(-.5, .5), .005, k.u(.2, .45)]], 4), .004, BARK, 4, detail=True)
-    return foliage(k, sp, W, H, ragged(k, W, shape), depth, tint)
+    return foliage(k, sp, W, H, ragged(k, W, shape, H), depth, tint)
 
 
-def ragged(k, W, shape):
-    """it ends in fingers, not along a line"""
-    top = lambda u: .84 + .30 * (vnoise(np.array([[u * W * 2.2, 0, 7]]), .5, k.seed % 967)[0] - .3)  # noqa: E731
-    return lambda u, v: shape(u, v) if v < top(u) else 0
+def ragged(k, W, shape, H=2.4):
+    """it ends in fingers, not along a line, and its sides aren't plumb either"""
+    n = lambda x, y, e: vnoise(np.array([[x, y, 7]]), e, k.seed % 967)[0]  # noqa: E731
+    top = lambda u: .84 + .30 * (n(u * W * 2.2, 0, .5) - .3)  # noqa: E731
+    side = lambda v, s: .30 * (.62 * n(v * H * .9, 11 + s, .5) + .38 * n(v * H * 3.1, 17 + s, .5) - .22)  # noqa: E731
+    return lambda u, v: shape(u, v) if v < top(u) and u > side(v, 0) and 1 - u > side(v, 5) else 0
 
 
 def blob(k, cx, cz, rx, rz, rag=.35):
@@ -710,7 +712,7 @@ def blob(k, cx, cz, rx, rz, rag=.35):
 def ivy_wall(k):
     """English ivy that has climbed a wall, 1.6 to 3 m high"""
     W, H, n = k.each([(1.8, 2.4, 150), (1.3, 1.7, 100), (2.4, 3.0, 210), (1.5, 2.8, 140)])
-    f = k.each([blob(k, .5, .25, .55, .8), blob(k, .35, .2, .6, .75), blob(k, .55, .3, .55, .75), blob(k, .6, .35, .42, .75)])
+    f = k.each([blob(k, .47, .24, .45, .74, .7), blob(k, .40, .2, .46, .70, .75), blob(k, .54, .28, .46, .70, .65), blob(k, .56, .36, .40, .70, .7)])
     climber(k, W, H, "ivy", k.each(["#b4c29c", "#a2b48a", "#acbc90", "#bcc08c"]), f, .06)
 
 

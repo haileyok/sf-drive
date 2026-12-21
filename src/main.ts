@@ -29,7 +29,8 @@ import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
-import { loaded, pace as reportPace, watchPrograms } from "./core/report";
+import { frameEnd } from "./core/lag";
+import { lap, lapScene, lapStart, loaded, pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
@@ -43,7 +44,7 @@ import "./core/lampReach";
 import { refine } from "./core/finer";
 import { layers, loadSkyMap, openBundle, small } from "./core/textures";
 import { whenIdle } from "./core/turns";
-import { readLinesOnce } from "./core/shaderText";
+import { readLinesOnce, wholeNumbersExact } from "./core/shaderText";
 import { createFacadeMaterial } from "./buildings/material";
 import { Houses } from "./buildings/houses";
 import { loadBackdrop } from "./world/backdrop";
@@ -109,6 +110,7 @@ async function start() {
   if (!picture) watchPrograms(engine, fit.card);
   fineDetail(engine._gl, pace.first);
   readLinesOnce();
+  wholeNumbersExact();
   screen.step = "Reading the map";
   const tables = Sky.tables(), scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
@@ -384,6 +386,7 @@ async function start() {
     other: player?.person ?? null,
   });
   let last = performance.now(), work = 0;
+  lapScene(scene);
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
     const now = performance.now(), gap = now - last, dt = Math.min(0.1, gap / 1000);
@@ -393,9 +396,11 @@ async function start() {
     pace.frame(now - last, work, !settling);
     if (!picture) reportPace(now - last, work, !screen.open, sight.speed, engine, () => ({ tris: Math.round(scene.getActiveIndices() / 3), night: +env.night.toFixed(2), cars: traffic.sim?.cars.length ?? 0 }));
     last = now;
+    lapStart();
     if (!drive.on && !player?.on) camera.step(dt);
     drive.step(dt);
     player?.step(dt);
+    lap("player");
     const p = camera.position, step = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) / Math.max(dt, 1e-3);
     sight.speed = step > 400 ? 0 : sight.speed + (step - sight.speed) * Math.min(1, dt * 6);
     // whoever walks or stands on the road is somebody the cars stop for; a camera that flies over it isn't
@@ -408,6 +413,7 @@ async function start() {
     }
     was.copyFrom(p);
     TilePool.hand(screen.open && !gaze ? 400 : 5, screen.open && !gaze ? 60 : 3);
+    lap("tiles");
     env.update(dt);
     if (env.night > 0) lampMap();
     sky.update(dt);
@@ -417,24 +423,32 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     if (!sun.specular.r) sun.specular.r = 1e-9;                            // the engine makes other programs for a light without any, at sunset, in the middle of a drive
+    lap("sky");
     world.update(camera.position.x, camera.position.y, camera.position.z);
     houses.update(camera.position.x, camera.position.y, camera.position.z, gaze ? aim : camera.yaw);
     signals.update(dt);
+    lap("houses");
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
+    lap("props");
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";
     if ($("speed").textContent !== speed) $("speed").textContent = speed;
     traffic.update(dt, camera.position.x, camera.position.z, camera.yaw, camera.fov, engine.getRenderWidth() / engine.getRenderHeight());
+    lap("traffic");
     crowd?.update(dt, scenery);
+    lap("crowd");
     sound?.frame(dt, pictured);
     lamps.update(camera.position.x, camera.position.z);
     boards.update(camera.position.x, camera.position.z);
     marks.update(camera.position.x, camera.position.y, camera.position.z);
+    lap("lamps");
     items.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
     grass.damp(env.wetness);
     grass.update(camera.position.x, camera.position.y, camera.position.z, heights.at(camera.position.x, camera.position.z));
+    lap("items");
     post.update(dt);
     sunMaps.frame();
-    if (!hidden()) scene.render();
+    lap("before");
+    if (!hidden()) { scene.render(); lap("post"); }
     else if (now > prepared) { scene.isReady(); prepared = performance.now() + 500; } // has the programs prepared meanwhile
     if (settling) {
       if (now > counted) {                                                 // the card has to answer for each program that isn't ready yet
@@ -473,6 +487,7 @@ async function start() {
       }
     }
     work = performance.now() - now;
+    if (!picture) frameEnd(engine._gl as WebGL2RenderingContext);
     if (++frames % 600 === 0) listen(effects());
     if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);

@@ -152,6 +152,14 @@ def _make(name, e, folder):
     foot = np.nonzero(occ[:, k[0]:k[1]].any(1) & ~top[:, k[0]:k[1]].any(1))[0]        # walls go on down into the ground
     low = np.where(occ[foot], np.arange(H), H).min(1)
     occ[foot] |= np.arange(H) < low[:, None]
+    # the ground under the old house may be a pit: a wall whose foot is above its bottom, but not above the ground round it, goes on down too
+    from scipy.ndimage import maximum_filter
+    near = maximum_filter(np.nan_to_num(g, nan=-999).reshape(nz, nx), 13).ravel()
+    low = np.where(occ.any(1), occ.argmax(1), H)
+    q = np.nonzero(low < H - 14)[0]
+    q = q[low[q] <= (np.maximum(near[q], e["base_y"]) - y0) / BIN + 6]
+    q = q[occ[q[:, None], low[q][:, None] + np.arange(2, 14)].sum(1) > 7]
+    occ[q] |= np.arange(H) < low[q][:, None]
     under = np.concatenate([np.zeros((nx * nz, 1), int), np.cumsum(occ, 1)], 1)      # things below a height
     bare = ~occ.any(1).reshape(nz, nx)
     lab, _ = label(bare)
