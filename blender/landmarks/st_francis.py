@@ -1044,4 +1044,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, S.name, EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(XL - .4, YF), (XR, YF), (XR, 35.2), (XL - .4, 38.6)], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=85, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
+    publish(S, build, far, V, footprint=[(XL - .4, YF), (XR, YF), (XR, 35.2), (XL - .4, 38.6)], extrude=2.2, reach=4.5, far_size=2048, size=(900, 700), mid=85, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
