@@ -4,6 +4,7 @@ import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { Effect } from "@babylonjs/core/Materials/effect";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { RawTexture2DArray } from "@babylonjs/core/Materials/Textures/rawTexture2DArray";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
@@ -20,6 +21,8 @@ import { SIZE, STEP, TREAD, type Look, type World } from "./sim";
 
 /** Rows of the table on the card: people at most. */
 const ROOM = 384, MOST = 260, TREADS = 3;
+/** triangles of the largest form there may be: 16,000 by the contract */
+const TRIS = 16384;
 /** So many looks have their finest form on the card at a time, those that are nearest; rows each has in the tables of corners and of triangles; metres from which one is wanted. */
 const SEATS = 12, SEAT_C = 8, SEAT_T = 24, WANTED = 24;
 /** Everybody within the first three rings casts a shadow, all in this form, into the three nearer maps of the sun. */
@@ -50,10 +53,13 @@ export interface Scenery {
  */
 export class Crowd {
   private worker: Worker | null = null;
-  private maps: CrowdMaps | null = null;
-  private who: RawTexture | null = null;
-  private shade: Effect | null = null;
-  private shape: { cwColour: Texture; cwBump: Texture; cwWeave: Texture } | null = null;
+  /** what the programs read. Single texels at first: the programs are asked for with the city's own, long before anything of the people is there */
+  private readonly maps: CrowdMaps;
+  private readonly shape: { cwColour: Texture; cwBump: Texture; cwWeave: Texture };
+  private readonly who: RawTexture;
+  private readonly shade: Effect;
+  /** the people themselves are on the card; before that a triangle nobody sees is drawn, or the card would finish the programs when the first of them walks in */
+  private here = false;
   /** the same four for the finest form: a seat for each of the nearest looks */
   private fine: Record<"cwCorners" | "cwTris" | "cwColour" | "cwBump", Texture> | null = null;
   private looks: LookFile[] = [];
@@ -96,12 +102,21 @@ export class Crowd {
 
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator) {
     this.engine = scene.getEngine() as unknown as Engine;
+    const C = Constants, raw = this.raw, one = () => new RawTexture2DArray(new Uint8Array(4).fill(128), 1, 1, 1, C.TEXTUREFORMAT_RGBA, scene, false, false) as unknown as Texture;
+    this.who = raw("crowd people", new Float32Array(5 * ROOM * 4), 5, ROOM, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT);
+    this.maps = {
+      cwCorners: raw("crowd none", new Uint32Array(4), 1, 1, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), cwTris: raw("crowd none", new Uint16Array(2), 1, 1, C.TEXTUREFORMAT_RED_INTEGER, C.TEXTURETYPE_UNSIGNED_SHORT),
+      cwMoves: raw("crowd none", new Uint16Array(4), 1, 1, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT), cwWho: this.who, cwLooks: raw("crowd none", new Float32Array(LOOK_WIDE * 4), LOOK_WIDE, 1, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT),
+    };
+    this.shape = { cwColour: one(), cwBump: one(), cwWeave: one() };
+    this.shade = this.engine.createEffect({ vertexSource: CROWD_SHADE.vertexSource, fragmentSource: CROWD_SHADE.fragmentSource }, [], ["see", "reach", "cwDraw"], Object.keys(this.maps), "") as Effect;
+    this.mesh();
   }
 
   /** seconds since the step under way began */
   get since(): number { return this.t; }
   get people(): number { return this.count.reduce((a, b) => a + b, 0); }
-  get settled(): boolean { return this.failed || !this.maps || (this.people > 0 || !this.first) && !!this.shape?.cwColour.isReady() && !!this.shape.cwBump.isReady() && !!this.shape.cwWeave.isReady(); }
+  get settled(): boolean { return this.failed || !this.here || this.people > 0 || !this.first; }
 
   /** `turn`: when the next large picture may go to the card */
   async load(turn: () => Promise<void>, dir = "assets/people/", walks = "data/walks.bin"): Promise<void> {
@@ -138,12 +153,11 @@ export class Crowd {
       WOVEN.forEach((p, k) => { table[o + CLOTHS * 4 + k] = 1 + weaves.indexOf(l.cloth?.[p] ?? ""); });
       PARTS.forEach((p, k) => (l.tint[p]?.length ? l.tint[p] : [[0.5, 0.5, 0.5]]).slice(0, 8).forEach((c, j) => table.set(c, o + (PALETTES + k * 8 + j) * 4)));
     });
-    this.who = raw("crowd people", new Float32Array(5 * ROOM * 4), 5, ROOM, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT);
-    this.maps = {
+    const maps: Omit<CrowdMaps, "cwWho"> = {
       cwCorners: raw("crowd corners", corners, WIDE, hc, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER),
       cwTris: raw("crowd triangles", tris, WIDE, ht, C.TEXTUREFORMAT_RED_INTEGER, C.TEXTURETYPE_UNSIGNED_SHORT),
       cwMoves: raw("crowd moves", new Uint16Array(moves), 72, file.bodies * moments, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT),
-      cwWho: this.who, cwLooks: raw("crowd looks", table, LOOK_WIDE, looks.length, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT),
+      cwLooks: raw("crowd looks", table, LOOK_WIDE, looks.length, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT),
     };
     const lost = (e: Error) => { this.failed = true; console.error("no pictures of people:", e); };
     const set = (name: string, size: number, a: "colour" | "bump", b: "tint" | "hollow") => {
@@ -151,12 +165,16 @@ export class Crowd {
       t.anisotropicFilteringLevel = 4;
       return t as unknown as Texture;
     };
-    const threads = Object.values(file.files.cloth ?? {}), woven = threads.length ? layers(this.scene, "crowd cloth", 512, threads.map((t) => dir + t.slope), threads.map((t) => dir + t.rough), false, lost) : new RawTexture2DArray(new Uint8Array(4).fill(128), 1, 1, 1, C.TEXTUREFORMAT_RGBA, this.scene, false, false);
-    this.shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow"), cwWeave: woven as unknown as Texture };
-    this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4), treads: new Float32Array(TREADS * TREAD) };
-    this.shade = this.engine.createEffect({ vertexSource: CROWD_SHADE.vertexSource, fragmentSource: CROWD_SHADE.fragmentSource }, [], ["see", "reach", "cwDraw"], Object.keys(this.maps), "") as Effect;
-    this.mesh(Math.max(...this.most, ...looks.map((l) => l.forms[0]?.tris ?? 0)));
+    const threads = Object.values(file.files.cloth ?? {}), woven = threads.length ? layers(this.scene, "crowd cloth", 512, threads.map((t) => dir + t.slope), threads.map((t) => dir + t.rough), false, lost) : this.shape.cwWeave;
+    const shape = { cwColour: set("crowd colour", 512, "colour", "tint"), cwBump: set("crowd bump", 256, "bump", "hollow"), cwWeave: woven as unknown as Texture };
+    if (looks.some((l) => (l.forms[0]?.tris ?? 0) > TRIS) || Math.max(...this.most) > TRIS) throw new Error(`more than ${TRIS} triangles`);
     this.seats(dir, turn);
+    while (!this.failed && !Object.values(shape).every((t) => t.isReady())) await new Promise((r) => setTimeout(r, 50));
+    if (this.failed) return;
+    // from one picture to the next: the material never learns of it, so nothing is asked for again
+    for (const [to, by] of [[this.maps, maps], [this.shape, shape]] as [Record<string, BaseTexture>, Record<string, BaseTexture>][]) for (const [k, t] of Object.entries(by)) if (to[k] !== t) { to[k].dispose(); to[k] = t; }
+    this.spare = { data: new Float32Array(ROOM * SIZE), road: new Float32Array(24 * 4), treads: new Float32Array(TREADS * TREAD) };
+    this.here = true;
   }
 
   private readonly raw = (name: string, data: ArrayBufferView, w: number, h: number, format: number, type: number): RawTexture => {
@@ -210,7 +228,7 @@ export class Crowd {
     }
     engine.wipeCaches(true);
     table.set([at * WIDE * SEAT_C, at * WIDE * SEAT_T, f.tris * 3, at], i * LOOK_WIDE * 4);
-    (this.maps!.cwLooks as RawTexture).update(table);
+    (this.maps.cwLooks as RawTexture).update(table);
     seated[i] = 1;
   }
 
@@ -222,20 +240,19 @@ export class Crowd {
     this.moving = false; this.place && (this.near = this.near.map(() => 999));
   }
 
-  /** `tris`: triangles of the largest form there will ever be */
-  private mesh(tris: number): void {
+  private mesh(): void {
     const { scene, engine } = this, m = new PBRMaterial("crowd", scene);
     m.metallic = 0; m.roughness = 0.8;
-    new CrowdPlugin(m, this.maps!, this.shape!);
+    new CrowdPlugin(m, this.maps, this.shape);
     // the shader takes its corners from textures, but Babylon wants a place and a direction for each: zeros
-    const mesh = new Mesh("crowd", scene), n = tris * 3, zeros = new VertexBuffer(engine, new Int8Array(n * 4), VertexBuffer.PositionKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true });
+    const mesh = new Mesh("crowd", scene), n = TRIS * 3, zeros = new VertexBuffer(engine, new Int8Array(n * 4), VertexBuffer.PositionKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true });
     mesh.setVerticesBuffer(zeros, false, n);
     mesh.setVerticesBuffer(new VertexBuffer(engine, zeros.getWrapperBuffer(), VertexBuffer.NormalKind, { updatable: false, stride: 4, size: 3, type: VertexBuffer.BYTE, useBytes: true }), false);
     mesh.isUnIndexed = true; mesh.material = m; mesh.alwaysSelectAsActiveMesh = true; mesh.doNotSyncBoundingInfo = true; mesh.isPickable = false; mesh.receiveShadows = true;
     casterLayers.set(mesh, [0, 1, 2, 3].map((i) => i < SHADE_MAPS));
     const self = this;
     byChoice(mesh, {
-      pick: () => (view.pass === "picture" ? this.people > 0 : view.pass === "shadow" && this.count[0] + this.count[1] + this.count[2] > 0 && !!this.shade?.isReady()),
+      pick: () => !this.failed && (view.pass === "picture" ? !this.here || this.people > 0 : view.pass === "shadow" && (!this.here || this.count[0] + this.count[1] + this.count[2] > 0) && this.shade.isReady()),
       draw: () => (view.pass === "picture" ? this.draw() : this.cast()),
       get drawn() { return self.count.reduce((s, c, i) => s + c * self.most[i], 0); },
     });
@@ -246,28 +263,29 @@ export class Crowd {
     const e = this.engine, gl = e._gl, fx = e._currentEffect, t = this.t / STEP;
     e.applyStates();
     e._reportDrawCall();
+    if (!this.here) { fx.setFloat4("cwDraw", 0, 1, 0, 0); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, 1); return; }
     const near = this.count[0] ? this.fine : null;
     if (near) for (const [k, x] of Object.entries(near)) fx.setTexture(k, x);
     for (let i = 0, from = 0; i < 4; from += this.count[i++]) if (this.count[i]) {
       fx.setFloat4("cwDraw", from, i, t, this.moved / STEP);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.most[i] * 3, this.count[i]);
-      if (near && i === 0) for (const [k, x] of Object.entries({ ...this.shape!, cwCorners: this.maps!.cwCorners, cwTris: this.maps!.cwTris })) fx.setTexture(k, x);
+      if (near && i === 0) for (const [k, x] of Object.entries({ ...this.shape, cwCorners: this.maps.cwCorners, cwTris: this.maps.cwTris })) fx.setTexture(k, x);
     }
   }
 
   /** Into the map of the sun that is being drawn, with a program of their own. */
   private cast(): void {
-    const e = this.engine, gl = e._gl, fx = this.shade!, see = this.shadows.getCascadeTransformMatrix(view.map);
+    const e = this.engine, gl = e._gl, fx = this.shade, see = this.shadows.getCascadeTransformMatrix(view.map);
     if (!see) return;
     const m = see.m;
     e.enableEffect(fx);
-    for (const [k, t] of Object.entries(this.maps!)) fx.setTexture(k, t);
+    for (const [k, t] of Object.entries(this.maps)) fx.setTexture(k, t);
     fx.setMatrix("see", see);
     fx.setFloat4("reach", Math.hypot(m[0], m[4], m[8]), Math.hypot(m[1], m[5], m[9]), 0, 0);
     fx.setFloat4("cwDraw", 0, SHADE_FORM, this.t / STEP, 0);
     e.applyStates();
     e._reportDrawCall();
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, this.most[SHADE_FORM] * 3, this.count[0] + this.count[1] + this.count[2]);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, this.here ? this.most[SHADE_FORM] * 3 : 3, this.here ? this.count[0] + this.count[1] + this.count[2] : 1);
   }
 
   /** Once per frame. `look` is only asked when a step begins. */
@@ -278,7 +296,7 @@ export class Crowd {
     let whole = 0;
     if (this.next && (this.t >= STEP || this.first)) {
       const { data, count, road, onRoad, treads, treading, near } = this.next;
-      this.who!.update(data!);
+      this.who.update(data!);
       this.count = count!; this.near = near!;
       if (++this.took >= (this.wait?.step ?? Infinity)) { this.wait!.go(); this.wait = null; }
       for (let i = 0; i < onRoad!; i++) { const r = (this.road[i] ??= { x: 0, z: 0, vx: 0, vz: 0 }); r.x = road![i * 4]; r.z = road![i * 4 + 1]; r.vx = road![i * 4 + 2]; r.vz = road![i * 4 + 3]; }
