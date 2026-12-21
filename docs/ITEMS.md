@@ -205,6 +205,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
 - `pipeline/items_fair.py`, last in items_sites.py: what comes and goes with the day (`recipes_fair.py`): carts, photo booths and a ticket office along the Embarcadero, storage pods and racks full of bicycles at the kerb,
   bounce houses, small stages and the hurdles of a dog school in parks. `ALONE` in items_place.py says how far apart two of a kind are at least.
+- `pipeline/items_walls.py`: the walls that hold up the gardens (GROUND's `WORK/ground_drops.pkl`; without it nothing happens). `Walls.clash`, asked by `Place.put` for everything that stands on the ground: nothing on a public stair
+  or in a gap of a wall, no foot across a wall, what is longer than 1.2 m keeps half a metre away. `Walls.fill`, after the yards and the hills: what lives on them (`recipes_edge.py`: ivy, bougainvillea, rosemary, ice plant over the
+  edge, ferns and drain pipes in the face, a rail on top; and pots, tools, ladders, compost bins, weeds of the other files at the foot). Each wall has a character, one plant runs along ten metres of it. Close to a street about one
+  thing in 2.5 m, further in one in 6 m; on slopes and in parks only what grows by itself. What hangs has its origin on the upper front edge of the wall; `box` in the catalogue says
+  how far each look reaches down.
 - `pipeline/items_solid.py`, last in items_place.py: `data/items/solid/<tile>.bin`, a box for whatever stands on the ground and is stiff and heavy enough to stop a car (`GROUPS`, `NOT`); `Items.solids()` hands them to whoever drives.
 - `pipeline/lots_layout.py` makes `WORK/lots.json`: where the bays of a lot lie. A car stands on a bay if its `taken` is below the `full` of the lot; everybody reads it the same way.
 - `pipeline/items_windows.py`: what stands behind the panes (`WORK/shops.json`): displays .25 to 1.1 m behind the glass, tables of cafes and restaurants at 1.75 m, machines and mirrors with their backs

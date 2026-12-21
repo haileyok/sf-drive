@@ -118,6 +118,8 @@ def pack(names, only=None):
             cat[name]["each"] = [r([np.percentile(np.abs(q[:, 0]), 97), np.percentile(np.abs(q[:, 2]), 97), np.percentile(q[:, 1], 98)]) for i in range(meta["looks"]) for q in [np.concatenate([z[k] for k in z.files if k.startswith(f"{i}.0.") and k.endswith(".position")])]]
         if meta.get("plain"):       # what is painted on a wall has looks of very different sizes: [left, bottom, right, top] of each
             cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [z[f"{i}.0.item.position"]]]
+        if name.startswith("hanging_"):       # the same of what hangs over the edge of a wall: items_walls.py
+            cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [np.concatenate([z[k] for k in z.files if k.startswith(f"{i}.0.") and k.endswith(".position")])]]
     for pk, meshes in packs.items():
         sfm.write(OUT / f"lib/{pk}.sfm", meshes)
         print(f"lib/{pk}.sfm", len(meshes), "meshes", round((OUT / f"lib/{pk}.sfm").stat().st_size / 1e6, 1), "MB")

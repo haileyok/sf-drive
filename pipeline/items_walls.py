@@ -18,13 +18,10 @@ CLEAR = .5
 SOFT = items_ground.SOFT
 WILDS = {"park", "soil", "path", "median"}
 
-# how high a look of what hangs reaches down (metres), at most; recipes_edge.py
-HANG = {"hanging_ivy": (.82, 1.25, .5, .7, .95), "hanging_bloom": (1.3, .65, .85, .95, 1.05, 1.0, .9, 1.1), "hanging_rosemary": (.68, 1.05, .45, .74), "hanging_iceplant": (.5, .84, .63, .38)}
-WIDE = {"hanging_ivy": (1.5, 1.9, 1.2, 1.6, 2.2), "hanging_bloom": (1.7, 1.3, 1.4, 1.4, 2.0, 1.6, 2.3, 1.5), "hanging_rosemary": (1.3, 1.8, 1.0, 2.2), "hanging_iceplant": (1.2, 1.7, 1.5, .9)}
-# one plant: the looks that are the same sort
-SORTS = [("hanging_ivy", (0, 1, 2, 4), 5), ("hanging_ivy", (3,), 1.5), ("hanging_bloom", (0, 6), 2.4), ("hanging_bloom", (3,), 1), ("hanging_bloom", (1, 4), 2.6), ("hanging_bloom", (2,), 1.6), ("hanging_bloom", (5,), 1.2), ("hanging_bloom", (7,), .8),
-         ("hanging_rosemary", (0, 1, 2, 3), 3.2), ("hanging_iceplant", (0, 2, 3), 2.2), ("hanging_iceplant", (1,), 1)]
-WILD_SORTS = [("hanging_ivy", (0, 1, 2, 4), 6), ("hanging_iceplant", (0, 2, 3), 2.4), ("hanging_iceplant", (1,), 1.4), ("hanging_bloom", (1, 4), 2)]
+# one plant: how often, the looks that are the same sort
+SORTS = [("hanging_ivy", 5, (0, 1, 2, 4)), ("hanging_ivy", 1.5, (3,)), ("hanging_bloom", 2.4, (0, 6)), ("hanging_bloom", 1, (3,)), ("hanging_bloom", 2.6, (1, 4)), ("hanging_bloom", 1.6, (2,)), ("hanging_bloom", 1.2, (5,)), ("hanging_bloom", .8, (7,)),
+         ("hanging_rosemary", 3.2, (0, 1, 2, 3)), ("hanging_iceplant", 2.2, (0, 2, 3)), ("hanging_iceplant", 1, (1,))]
+WILD_SORTS = [("hanging_ivy", 6, (0, 1, 2, 4)), ("hanging_iceplant", 2.4, (0, 2, 3)), ("hanging_iceplant", 1.4, (1,)), ("hanging_bloom", 2, (1, 4))]
 
 # (kind, weight, height of the wall it needs)
 FACE = [("wall_pots", 5, 1.75), ("yard_plaque", 4, 2.0), ("garden_tools", 3.2, 1.75), ("hung_ladder", 3, 1.6), ("wall_fountain", 1.1, 1.75), ("trellis", 2, 2.2)]
@@ -35,7 +32,7 @@ FOOT_HARD = ("terracotta_stack 4 geranium_pot 6 lavender_pot 5 citrus_pot 3 fern
 FOOT_SOFT = ("fern_clump 8 agapanthus 6 sourgrass 7 dock_weeds 5 dandelions 3 calla_lily 4 nasturtium 5 hydrangea 3 periwinkle_patch 4 ground_cover 3 grass_clump 3 lavender_bush 3 rose_bush 2 flower_spikes 2 fuchsia 2.4 shrub_round 3 geranium_pot 1.4 terracotta_stack 1 "
              "compost_bin 1.6 firewood 1.2 garden_hose 1.2 stepping_stones .7 river_stones 1 birdbath .7 garden_statue .6 raised_bed 1 daisy_tuft 6 wild_radish 1.4 cranesbill 2 foxglove 1.6 hollyhock 1.4").split()
 FOOT_WILD = "fern_clump 8 sourgrass 6 dock_weeds 7 dandelions 4 daisy_tuft 5 wild_radish 4 nasturtium 4 crack_weeds 2 bunch_grass 5".split()
-CAPS = "geranium_pot 6 succulent_bowl 5 cactus_pot 4 herb_crate 2 terracotta_stack 2 garden_gnome 2 jade_pot 3 agave_pot 2 lavender_pot 3 rosemary_pot 2 broken_pot 1".split()
+CAPS = "geranium_pot 6 succulent_bowl 5 cactus_pot 4 herb_crate 2 terracotta_stack 2 garden_gnome .5 jade_pot 3 agave_pot 2 lavender_pot 3 rosemary_pot 2 broken_pot 1".split()
 
 
 def table(words, cat):
@@ -84,8 +81,10 @@ class Walls:
         if not self.runs or "hanging_ivy" not in cat:
             return 0
         hard, soft, wild, caps = (table(l, cat) for l in (FOOT_HARD, FOOT_SOFT, FOOT_WILD, CAPS))
-        caps = [e for e in caps if max(cat[e[0]]["size"][0], cat[e[0]]["size"][2]) < .46]
+        caps = [e for e in caps if max(cat[e[0]]["size"][0], cat[e[0]]["size"][2]) < .8]
         face, climb = ([e for e in l if e[0] in cat] for l in (FACE, CLIMB))
+        drop = lambda k, l: -cat[k]["box"][l][1]  # noqa: E731                            how far this look reaches down
+        wide = lambda k, l: cat[k]["box"][l][2] - cat[k]["box"][l][0] - .3  # noqa: E731
         n = {}
 
         def count(what, ok):
@@ -152,22 +151,22 @@ class Walls:
             # ---- what hangs over the edge
             sorts = [e for e in (WILD_SORTS if rough else SORTS) if e[0] in cat]
             if char < (.34 if close else .22) and np.mean([t in SOFT or t == "paved" for t in T]) > .6:
-                kind, looks, _ = choose(sorts, *key)
+                kind, _, looks = choose(sorts, *key)
                 thick, s, i = .45 + .5 * rnd("hd", *key), .2 + 1.2 * rnd("h0", *key), 0
                 paved = np.mean([t in SOFT for t in T]) < .4
                 while s < L - .4 and i < 60:
                     i += 1
                     k2 = (*key, "h", i)
-                    fit = [l for l in looks if HANG[kind][l] < h - .06]
+                    fit = [l for l in looks if drop(kind, l) < h - .06]
                     if not fit:
                         break
                     look = fit[int(rnd("hl", *k2) * len(fit))]
-                    w = WIDE[kind][look]
+                    w = wide(kind, look)
                     s += w * .42
                     if rnd("hq", *k2) < thick * (.45 if paved else 1) and s + w * .4 < L and s - w * .4 > 0:
                         a, o, foot, top, _ = at(s)
                         bend, climbs = straight(s, w * .8)
-                        if bend < .07 and climbs < .03 and top - foot > HANG[kind][look] + .05 and T[here(s)] not in ("house", "road", "water") and clear(a, foot) and clear(a + o * .4, top):
+                        if bend < .07 and climbs < .03 and top - foot > drop(kind, look) + .05 and T[here(s)] not in ("house", "road", "water") and clear(a, foot) and clear(a + o * .4, top):
                             if count("hanging", P.put(kind, a - o * (float(np.mean(r["over"])) + .004), top - .012, np.arctan2(*-o) + (rnd("ht", *k2) - .5) * .04, k2, "wall top", look)):
                                 taken.append((s, .5))
                     s += w * (.42 + .25 * rnd("hg", *k2))
@@ -199,7 +198,7 @@ class Walls:
                 a, o, foot, top, _ = at(s)
                 f, high = F[j], top - foot
                 out, turn = -o, np.arctan2(*-o)
-                dense = 1.0 if close else 2.1
+                dense, s0 = 1.0 if close else 2.1, s
                 s += (1.1 + 2.6 * rnd("sg", *k2)) * dense
                 if f in ("house", "road", "water", "asphalt") or not clear(a + out * .3, foot):
                     continue
@@ -208,29 +207,29 @@ class Walls:
                     e = choose(l, *k2, "face") if l else None
                     if e:
                         w = cat[e[0]]["size"][0]
-                        if ok(s, w * .9) and straight(s, w)[0] < .02:
-                            a, o, foot, top, _ = at(s)
+                        if ok(s0, w * .9) and straight(s0, w)[0] < .02:
+                            a, o, foot, top, _ = at(s0)
                             lo, hi = cat[e[0]]["mount"]
                             y = foot + min(lo + (hi - lo) * rnd("fy", *k2), max(lo, top - foot - .35))
                             if clear(a - o * .3, foot) and P.free(a - o * .25, .2) and count("on the face", P.put(e[0], a, y, np.arctan2(*-o), k2, "wall face", size=1.0 if e[0] == "hung_ladder" else None)):
-                                taken.append((s, w)), P.block(a - o * .2, .3)
+                                taken.append((s0, w)), P.block(a - o * .2, .3)
                     continue
                 if v < .34 and climb and high > 1.9 and green < .45 and (f in SOFT or f in ("paved", "path")):
                     l = [e for e in climb if e[2] < high + .05 and not P.seen(e[0], a, 14)]
                     e = choose(l, *key, "climb") if l else None
-                    if e and ok(s, 1.7) and straight(s, 1.6)[0] < .04:
-                        a, o, foot, top, _ = at(s)
+                    if e and ok(s0, 1.7) and straight(s0, 1.6)[0] < .04:
+                        a, o, foot, top, _ = at(s0)
                         if clear(a - o * .3, foot) and count("climbers", P.put(e[0], a, foot - .02, np.arctan2(*-o), k2, "wall face")):
-                            taken.append((s, 1.6))
+                            taken.append((s0, 1.6))
                     continue
-                if v < .42 and lived and caps and high < 2.1 and not railed and T[j] in ("paved", "lawn", "bed"):      # pots on its top
+                if v < .38 and lived and caps and high < 2.1 and not railed and T[j] in ("paved", "lawn", "bed"):      # pots on its top
                     for i in range(1 + int(3 * rnd("cn", *k2))):
-                        e = s + i * (.42 + .3 * rnd("cg", *k2, i))
+                        e = s0 + i * (.42 + .3 * rnd("cg", *k2, i))
                         if e > L - .3 or not ok(e, .3):
                             break
                         a, o, foot, top, _ = at(e)
                         c = a + o * r["thick"] / 2
-                        if clear(c, top) and count("on top", P.put(choose(caps, *k2, i)[0], c, top - .003, 6.28 * rnd("ct", *k2, i), (*k2, i), "wall top")):
+                        if clear(c, top) and count("on top", P.put(choose([q for q in caps if not P.seen(q[0], c, 9)] or caps, *k2, i)[0], c, top - .003, 6.28 * rnd("ct", *k2, i), (*k2, i), "wall top")):
                             taken.append((e, .3))
                     continue
                 l = wild if rough or f == "sidewalk" else soft if f in SOFT else hard
@@ -239,10 +238,12 @@ class Walls:
                 if f == "sidewalk" and max(c["size"][0], c["size"][2]) > .5 or f in items_ground.SOFT and e in items_ground.HARD:
                     continue
                 d = max(.03, -c["min"][2]) + (.02 if c["back"] else .05 + .12 * rnd("fd", *k2)) if e not in ("crack_weeds", "daisy_tuft") else .05
-                b = a - o * d
                 w = max(c["size"][0], c["size"][2])
-                if ok(s, min(w, 1.2)) and P.free(b, min(.4, w * .45)):
-                    if count("at the foot", P.put(e, b, None, turn + (rnd("ft", *k2) - .5) * (.15 if c["back"] or w > .8 else 1.2), k2, "wall foot")):
-                        P.block(b, w * .45), taken.append((s, w * .8))
+                for more in (0, .14, .3):                                                  # here and there the ground climbs a little towards the wall
+                    b = a - o * (d + more)
+                    if ok(s0, min(w, 1.2)) and P.free(b, min(.4, w * .45)):
+                        if count("at the foot", P.put(e, b, None, turn + (rnd("ft", *k2) - .5) * (.15 if c["back"] or w > .8 else 1.2), k2, "wall foot")):
+                            P.block(b, w * .45), taken.append((s0, w * .8))
+                            break
         log("walls", len(self.runs), n, "kept off", self.n)
         return sum(n.values())

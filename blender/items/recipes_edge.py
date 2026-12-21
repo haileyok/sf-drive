@@ -167,7 +167,7 @@ def hanging_iceplant(k):
     q = inner(P, t, W, 9 if k.lod < 2 else 12)
     shell(k, "mat_leaf_4", [(P[i] + N[i] * .010, N[i], .1) for i in q], .17 if not k.lod else .27, "#8fa066", .2, -.03, .5, up=(0, 0, 1), n_=1)
     D = N * g.uniform(.4, 1.1, n)[:, None] + g.normal(0, .55, (n, 3)) + np.column_stack([0 * t, 0 * t, np.where(t > 0, -.45, .1)])
-    fol(k, P + N * (.008 + .03 * g.random(n))[:, None], D, .078, .13, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42") if k.n != 1 else ("#7f9a52", "#93a05a", "#6f8a48"), curl=-.25, fold=.7, shape=lambda s: np.interp(s, [0, 1], [1, .45]), nt=1, seed=3, tip="#a8503a" if k.n in (0, 2) else None, share=.26)
+    fol(k, P + N * (.008 + .03 * g.random(n))[:, None], D, .078, .13, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42") if k.n != 1 else ("#7f9a52", "#93a05a", "#6f8a48"), curl=-.25, fold=.7, shape=lambda s: np.interp(s, [0, 1], [1, .45]), nt=1, seed=3, tip="#86603c" if k.n in (0, 2) else None, share=.26)
     i = g.integers(0, n, f)
     blooms(k, P[i] + N[i] * .07, N[i] + [0, 0, .3] + g.normal(0, .2, (f, 3)), .030 if k.n != 2 else .02, 18 if f < 30 else 12, c, cup=.15, wide=.8, seed=4, share=1, eye="#f0e08a", eye_r=.24)
 
@@ -175,7 +175,7 @@ def hanging_iceplant(k):
 @kind("daisy_tuft", 5, EDGE, "flowers", scale=(.75, 1.25), budget=7000, grown=True)
 def daisy_tuft(k):
     """Santa Barbara daisy, which sows itself into every joint of these walls and steps: a loose cloud of small white daisies that turn pink"""
-    R, h, m, c = k.each([(.26, .16, 80, ("#f2f0ea", "#ecdfe2", "#e6b8c8")), (.36, .20, 120, ("#f2f0ea", "#f2f0ea", "#e8c4d0")), (.18, .12, 44, ("#f2f0ea", "#e2a8bc")), (.30, .14, 60, ("#f2f0ea",)), (.42, .17, 130, ("#f2f0ea", "#eccfd8", "#d89ab2"))])
+    R, h, m, c = k.each([(.26, .16, 110, ("#f2f0ea", "#ecdfe2", "#e6b8c8")), (.36, .20, 170, ("#f2f0ea", "#f2f0ea", "#e8c4d0")), (.18, .12, 44, ("#f2f0ea", "#e2a8bc")), (.30, .14, 90, ("#f2f0ea",)), (.42, .17, 180, ("#f2f0ea", "#eccfd8", "#d89ab2"))])
     g, el = np.random.default_rng((k.seed, 6)), k.each([.8, .6, 1, .7, .55])
     n = int(1050 * (R / .36) ** 1.2)
     a, q = g.uniform(0, TAU, n), np.sqrt(g.random(n))
@@ -183,7 +183,7 @@ def daisy_tuft(k):
     P = np.column_stack([np.cos(a) * q * R, np.sin(a) * q * R * el, dome(q) * g.uniform(.1, .92, n)])
     D = np.column_stack([np.cos(a) * q, np.sin(a) * q, .9 - .3 * q]) + g.normal(0, .35, (n, 3))
     fol(k, P, D, .044, .13, ("#6f8c46", "#829a54", "#5f7c3c"), curl=.2, fold=.2, shape=FLAKE, nt=1, seed=3, share=.2)
-    shell(k, "mat_leaf_4", [((R * .8 * math.cos(t) * q, R * .8 * el * math.sin(t) * q, h * .32 * (1 - q)), (math.cos(t) * q, math.sin(t) * q, 1), .2) for t, q in zip(np.arange(9) * 2.4, np.sqrt(np.arange(9) / 9))], R * .62, "#7f9a5a", .2, -.1, .35, n_=1)
+    shell(k, "mat_leaf_4", [((R * .8 * math.cos(t) * q, R * .8 * el * math.sin(t) * q, h * .12 + h * .3 * (1 - q)), (math.cos(t) * q * .4, math.sin(t) * q * .4, 1), .2) for t, q in zip(np.arange(9) * 2.4, .7 * np.sqrt(np.arange(9) / 9))], R * .5, "#7f9a5a", .2, -.1, .35, n_=1)
     b, w = np.arange(m) * 2.39996 + .3, np.sqrt((np.arange(m) + .5) / m) * 1.04
     C = np.column_stack([np.cos(b) * w * R, np.sin(b) * w * R * el, dome(np.minimum(w, .97)) + g.uniform(.01, .05, m)])
     N = np.column_stack([.55 * np.cos(b) * w, .55 * np.sin(b) * w, np.ones(m)]) + g.normal(0, .25, (m, 3))
@@ -206,19 +206,20 @@ def wall_fern(k):
     """what finds a joint or a weep hole in an old wall: small ferns, ivy-leaved toadflax, a cushion of moss under them"""
     g = np.random.default_rng((k.seed, 6))
     n, L, t = k.each([(15, .20, ("#7f9a4e", "#6c8a42")), (9, .15, ("#8aa456", "#7a9648")), (22, .24, ("#6f8f46", "#5f8040")), (0, .0, ())])
-    liver(k, 0, .02, .035 if n else .02, .11 if n else .04, 90 if n else 40, 77)
+    if not n:
+        liver(k, 0, .02, .02, .04, 40, 77)
     for i in range(n):                                                                    # maidenhair spleenwort: a black rib and small round leaves in two rows
         a = math.pi * (i + .5) / n + g.normal(0, .12)
         l = L * g.uniform(.65, 1.1)
         A = np.array([math.cos(a) * .8, -.75, math.sin(a) * 1.0 - .15])
         Q = spline([(0, -.012, 0), A * l * .5, A * l * .8 - [0, 0, .06 * l], A * l - [0, .0, .30 * l]], 5)
         k.tube(Q, .0012, Mat("straw", "#2c211a", .6, wear=0, dirt=0), 3, detail=True)
-        m = (12, 7, 4)[k.lod]
+        m = (17, 8, 4)[k.lod]
         s = np.linspace(.14, .98, m)
         B = np.column_stack([np.interp(s, np.linspace(0, 1, len(Q)), Q[:, j]) for j in range(3)])
         T = unit(np.gradient(B, axis=0))
         S = unit(np.cross(T, [0, -.7, .7]))
-        w = L * .16 * np.sin(np.clip(s, .1, 1) * 2.6 + .35) + .008
+        w = (L * .105 * np.sin(np.clip(s, .1, 1) * 2.6 + .35) + .007) * (1, 1.3, 1.5)[k.lod]
         for e in (-1, 1):
             fol(k, B, S * e + T * .35, w, .34, t, up=(0, -.7, .7), curl=.15, fold=.1, shape=FLAKE, nt=1, seed=10 + i * 2 + (e > 0), share=1 if k.lod == 0 else .69)
     if not n:                                                                             # toadflax: a mat that hangs, tiny lilac flowers
