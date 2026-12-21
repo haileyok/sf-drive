@@ -29,7 +29,7 @@ import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
-import { frameEnd } from "./core/lag";
+import { frameEnd, given, room } from "./core/lag";
 import { lap, lapScene, lapStart, loaded, pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
@@ -367,7 +367,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { pieces, casterLayers, sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
+  window.__game = { pieces, sunMaps, casterLayers, sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;
@@ -392,6 +392,7 @@ async function start() {
   lapScene(scene);
   const was = camera.position.clone(), me = { x: 0, z: 0, vx: 0, vz: 0 };
   engine.runRenderLoop(() => {
+    if (!picture && !screen.open && !room(engine._gl as WebGL2RenderingContext, work)) return;
     const now = performance.now(), gap = now - last, dt = Math.min(0.1, gap / 1000);
     times.push(now - last);
     if (times.length > 120) times.shift();
@@ -490,7 +491,7 @@ async function start() {
       }
     }
     work = performance.now() - now;
-    if (!picture) frameEnd(engine._gl as WebGL2RenderingContext);
+    if (!picture) { frameEnd(engine._gl as WebGL2RenderingContext); if (!screen.open) given(engine._gl as WebGL2RenderingContext); }
     if (++frames % 600 === 0) listen(effects());
     if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
@@ -507,6 +508,7 @@ async function start() {
   });
   addEventListener("resize", () => engine.resize());
   await settle();
+  if (!picture && /[?&]bench\b/.test(location.search)) await (await import("./core/bench")).bench(window.__game as never, window.__goto);
 }
 
 start().catch((e: Error) => { console.error(e); troubles.push(String(e.stack ?? e)); screen.fail("Loading stopped with an error:"); });
