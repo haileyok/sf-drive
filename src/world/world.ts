@@ -122,22 +122,22 @@ export class World {
   private cast(m: Mesh, t: Tile, d: MeshData): Mesh {
     const T = d.pieces!, rows = T.length / 8, x = t.i * TILE, z = t.j * TILE;
     this.stand(m, t, { ...d, pieces: undefined }, this.hillMaterial, false);
-    const start = new Int32Array(rows), count = new Int32Array(rows), NEAR = 30;
-    let n = 0;
+    // a list for each map, for its crew keeps what it has chosen while the map hardly moves: 2 m for the first one
+    const lists = [0, 1, 2, 3].map((k) => ({ start: new Int32Array(k ? 1 : rows), count: new Int32Array(k ? 1 : rows), n: 0 })), NEAR = 32;
     const seen = (o: number) => T[o + 1] > 0 && view.sees(T[o + 2] + x, T[o + 3], T[o + 4] + z, T[o + 5] + x, T[o + 6], T[o + 7] + z);
     byChoice(m, {
       pick: () => {
-        n = 0;
         if (view.pass !== "shadow") return false;
-        const first = view.map < 2 ? 8 : 0;
+        const l = lists[view.map], { start, count } = l, first = view.map < 2 ? 8 : 0;
+        let n = 0;
         if (seen(first)) { start[n] = T[first]; count[n++] = T[first + 1]; }
         if (view.map === 0 && this.away(t) < NEAR) {
           const ex = this.camX - x, ez = this.camZ - z;
           for (let o = 16; o < T.length; o += 8) if (T[o + 2] - ex < NEAR && ex - T[o + 5] < NEAR && T[o + 4] - ez < NEAR && ez - T[o + 7] < NEAR && seen(o)) { start[n] = T[o]; count[n++] = T[o + 1]; }
         }
-        return n > 0;
+        return (l.n = n) > 0;
       },
-      draw: (e) => drawPieces(e, start, count, n),
+      draw: (e) => { const l = lists[view.map]; if (l) drawPieces(e, l.start, l.count, l.n); },
       drawn: 0,
     });
     enlist("tile casters", m, { shadows: this.shadows });

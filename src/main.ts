@@ -17,7 +17,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Env } from "./core/env";
 import { X0, X1, Z0, Z1 } from "./core/extent";
-import { Horizon, view as sight } from "./core/view";
+import { Horizon, pieces, view as sight } from "./core/view";
 import { Drive } from "./game/drive";
 import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
@@ -36,7 +36,7 @@ import { Sky } from "./core/sky";
 import { SkyField } from "./core/skyField";
 import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
-import { cullCascades } from "./core/shadowCull";
+import { casterLayers, cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import "./core/lampReach";
 import { refine } from "./core/finer";
@@ -344,7 +344,7 @@ async function start() {
     post.reset();
     await settle();
   };
-  window.__game = { sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
+  window.__game = { pieces, casterLayers, sight, scene, engine, env, sky, world, camera, heights, post, shadows, sun, props, signals, lamps, roads, boards, items, grass, traffic, drive, houses, player, crowd, sound, get field() { return field; } };
 
   addEventListener("keydown", (e) => {
     if (e.code === "KeyG" && !player) camera.walking = !camera.walking;

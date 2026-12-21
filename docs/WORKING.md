@@ -45,6 +45,9 @@ about ten times slower there, and then our own program limits the frames, not th
 
 - What runs in every frame must not grow with the number of things in the city. Look things up by square, keep answers until something has moved, spread the rest.
 - Per frame, below 1 ms for each part of the city in that mode. Anything longer (unpacking, sorting, building lists of thousands) belongs into a worker.
+- What can be seen is chosen for a view with some room around it and holds until the eye, or one of the sun's maps, has left that room (`Room` in `core/view.ts`: 3 to 11 degrees,
+  0.5 to 2.5 m). Whoever decides himself what is drawn (`byChoice`) asks `view.enter(phase)` for the room's number, chooses anew only when it is another one, then calls `view.leave()`,
+  and keeps one list for each `view.slot`. If something else changes the choice, count it in a `News`.
 - Nothing may need WebAssembly; `typeof WebAssembly` can be `undefined`.
 - No program is made while moving: whatever a drive may need is prepared while loading. None is thrown away either (`Effect.PersistentMode`), and none depends on
   the hour. `tools/dusk.mjs` runs an evening in 40 s and counts.
@@ -52,7 +55,8 @@ about ten times slower there, and then our own program limits the frames, not th
 
 Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify false`):
 
-    node tools/jitless.mjs <worktree> <out.png> <url>     own work per frame standing, moving and racing; programs made meanwhile; profiles next to the picture
+    node tools/jitless.mjs <worktree> <out.png> <url>     own work per frame standing, moving and racing; programs made meanwhile; profiles next to the picture. The page's clock
+                                                          goes on by 1/60 s per frame, so that a drive covers the same ground as on the player's Mac; STEP=0 for real time
     node tools/under.mjs <out_moving.cpuprofile> <function>     what runs below one function, ms per frame
     node tools/loadprof.mjs <worktree> <out> <url>     what the page's own thread does until the city is there
 
