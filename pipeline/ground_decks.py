@@ -10,6 +10,7 @@ Not there: the lower decks of I-280 and of the Bay Bridge approach, which nobody
 """
 from __future__ import annotations
 
+import copy
 import pickle
 import sys
 from collections import defaultdict
@@ -22,6 +23,7 @@ from scipy.ndimage import binary_closing, distance_transform_edt, gaussian_filte
 from scipy.sparse.csgraph import connected_components
 from shapely.geometry import LineString, Point, Polygon
 
+import ground_sites
 from common import CORE, TILE, WORK
 from ground_io import put
 from ground_surface import fit, rasterize
@@ -182,6 +184,8 @@ def straighten(r, sigma=5.0, step=1.0, most=0.45):
 
 
 class Piece:
+    end = None                                                       # how it leaves its measured height towards a wall that it is joined to
+
     def __init__(self, k0, i0, mk, hh, street=False):
         import contourpy
 
@@ -236,7 +240,26 @@ class Piece:
     def y(self, p):
         q = (np.asarray(p, float) - self.org)[..., ::-1]
         v = map_coordinates(self.h, np.moveaxis(np.atleast_2d(q), -1, 0), order=1, mode="nearest")
+        if self.end:
+            a, n, run, more = self.end
+            v = v + more * np.clip(1 - ((np.atleast_2d(p) - a) @ n) / run, 0, 1)
         return v if q.ndim > 1 else v[0]
+
+    def join(self, J):
+        """Goes on straight to an opening in a wall (ground_sites.JOINS). Returns where the parapet stays open and the piece as its parapets see it, whose top ends at the wall's."""
+        a, b = np.array(J["ends"], float)
+        t = (b - a) / np.hypot(*(b - a))
+        n = np.array([-t[1], t[0]])
+        n *= np.sign((np.array(J["at"]) - a) @ n)
+        c, d = a - t * 30 + n * J["run"], b + t * 30 + n * J["run"]
+        p, q = sorted(np.asarray(self.poly.intersection(LineString([c, d])).coords)[[0, -1]], key=lambda v: v @ t)
+        rest = max(parts(self.poly.difference(Polygon([c, d, d - n * 60, c - n * 60]))), key=lambda g: g.area)
+        self.poly = max(parts(rest.union(Polygon([a - t * RAIL_W, b + t * RAIL_W, q, p]).buffer(0.002, join_style="mitre"))), key=lambda g: g.area)
+        s = (RAIL_W + 0.03) / J["run"]
+        free = Polygon([a - n * 0.1, b - n * 0.1, b + (q - t * RAIL_W - b) * s, a + (p + t * RAIL_W - a) * s])
+        y, rail = float(self.y((a + b) / 2)), copy.copy(self)
+        self.end, rail.end = (a, n, J["run"], J["floor"] - y), (a, n, J["run"], J["top"] - J["rail"] - y)
+        return free, rail
 
     def grad(self, p, e=1.5):
         p = np.asarray(p)
@@ -425,10 +448,14 @@ def build():
                 meet &= across
             ends += [LineString([p, q]) for p, q, f in zip(a, b, meet | other) if f]
         gone = shapely.unary_union(ends).buffer(0.45, cap_style="flat") if ends else shapely.Polygon()
+        rh, by = RAIL if fw else 1.05, pc
+        for J in ground_sites.JOINS:
+            if poly.contains(Point(J["at"])):
+                free, by = pc.join(J | dict(rail=rh))
+                gone, poly = gone.union(free), pc.poly
         rail = poly.difference(poly.buffer(-RAIL_W, join_style="mitre")).difference(gone)
         edge = poly.exterior if not poly.interiors else shapely.unary_union([poly.exterior] + list(poly.interiors))
         shapely.prepare(edge)
-        rh = RAIL if fw else 1.05
         girder = poly.buffer(-over, join_style="mitre")
         for q, seg, tol in ((bag, 4.0, 0.0), (far, 12.0, 0.12)):
             slim = lambda g: g.simplify(tol) if tol else g
@@ -436,8 +463,8 @@ def build():
             if tol:
                 ra = top.difference(top.buffer(-RAIL_W, join_style="mitre")).difference(gone)
             flat(q, "deck", pc, top, 0.0, True, 1.0 if fw else 0.0, seg)
-            flat(q, "parapet", pc, ra, rh, True, 0.0, seg)
-            sides(q, "parapet", pc, ra, 0.0, rh, seg)
+            flat(q, "parapet", by, ra, rh, True, 0.0, seg)
+            sides(q, "parapet", by, ra, 0.0, rh, seg)
             sides(q, "girder", pc, top, -slab, 0.0, seg)
             if not tol:
                 soffit(q, pc, poly.difference(girder), -slab, ways if fw else None, wt)

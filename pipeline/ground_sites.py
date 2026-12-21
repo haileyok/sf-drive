@@ -4,6 +4,8 @@ AREAS   [(polygon, class of the ground)], for ground_classes.py
 COURTS  [(polygon, sign, number)], paving with its own pattern (ground_plazas.py), over whatever lies there
 CUTS    [(x, z, width, heading)], kerbs lowered for drives that end at no garage, for ground_ramps.py: like WORK/driveways.json
 BARE    [polygon], no front yards, no walls and nothing planted: a model's own steps lie there. The ground runs flush with the pavement (ground_sunk.py)
+JOINS   footbridges that run up to an opening in a landmark's parapet, for ground_decks.py: a point on the deck, the opening's two ends on the wall's outer
+        face, the floor's and the parapet's height there, and how far from the wall the deck leaves its measured course
 FLOORS  [outline], floors of models that lie lower than the ground around them: no ground at all inside
 """
 from __future__ import annotations
@@ -50,6 +52,10 @@ CUTS = [(448.35, 1583.3, 5.0, _W), (454.3, 1548.9, 5.0, _W)]
 # ---- Mission Dolores: the steps of the basilica and of the old mission beside it
 BARE = [Polygon([(-943.0, -1533.0), (-919.4, -1531.4), (-913.6, -1561.3), (-920.9, -1561.8), (-942.6, -1542.5)])]
 FLOORS = [[(-914.9, -1561.1), (-917.0, -1535.3), (-922.2, -1535.7), (-942.3, -1534.6), (-941.7, -1542.2), (-921.1, -1561.6)]]
+
+
+# ---- over Clay Street to the promenade of Embarcadero One; at the south side it ends at one of the map's houses and stays closed
+JOINS = [dict(at=(1427.2, 1875.0), ends=((1426.76, 1863.11), (1429.82, 1863.62)), floor=11.10, top=12.10, run=8.6)]
 
 
 def replaced():
