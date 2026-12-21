@@ -116,11 +116,11 @@ class Runs {
    * Of the triangles that begin at `start` those of the groups `see` has from place `at` on (how many numbers, then pairs). C: where in them each group begins, from place `o` on, `step`
    * numbers for each. What looks away and lies between two pieces of one tile or house is drawn as well where that is cheaper than one piece more.
    */
-  faces(start: number, C: Uint32Array, o: number, step: number, see: Uint8Array, at: number): void {
+  faces(start: number, C: Uint32Array, o: number, step: number, see: Uint8Array, at: number, bridge: number): void {
     for (let i = at + 1, n = see[at] + at; i <= n; i += 2) {
       const a = C[o + see[i] * step], b = C[o + see[i + 1] * step], gap = start + a - this.end;
       if (a === b) continue;
-      if (gap > 0 && gap <= BRIDGE && !this.apart) { this.count[this.n - 1] += gap; this.all += gap; this.end += gap; }
+      if (gap > 0 && gap <= bridge && !this.apart) { this.count[this.n - 1] += gap; this.all += gap; this.end += gap; }
       this.add(start + a, b - a);
     }
   }
@@ -256,8 +256,6 @@ class Shifter {
   }
 }
 
-/** So many indices are drawn for nothing rather than begin another piece: on a Mac each is a call of its own, and that costs as much as some hundred triangles. */
-const BRIDGE = 3 * Number(new URLSearchParams(location.search).get("bridge") ?? 150);
 
 /** Where a tile or a house lies in the buffers. `faces`, `shade`: where in its indices each group of triangles begins, for the picture and for the maps of the sun (sink.ts). */
 interface Span { page: Page; v: number; nv: number; start: number; count: number; faces: Uint32Array; shade: Uint32Array | null }
@@ -332,6 +330,12 @@ const AHEAD = 0.8;
 const KEEP = [1.3, 1.25, 1.25, 1];
 /** How far, in metres, the sun's maps and the mirror may move before they get new lists; and how long a mere change of what is hidden waits for new lists, in frames. */
 const DRIFT = [2, 4, 12, 60, 5], PATIENCE = 8;
+/** The sun has gone two degrees (cosine). */
+const MORNING = 0.9994;
+/** From this part of its room on a list is made anew if nothing else is in this frame, or little: pieces of all lists together, and so many more for looking at the tiles, whatever comes of it. */
+const SOON = 0.6, ENOUGH = 1250, LOOK = 400;
+/** The list of the picture for what lies far away. */
+const FAR = 6;
 /** Questions to the horizon in one frame. */
 const QUESTIONS = 24;
 
@@ -359,6 +363,9 @@ export class Houses {
   private readonly thick = new URLSearchParams(location.search).has("thick");
   /** ?allfaces: what looks away gets drawn as well, for the same purpose. */
   private every = new URLSearchParams(location.search).has("allfaces");
+  /** So many indices are drawn for nothing rather than begin another piece, in the picture and in the maps of the sun: on a Mac each is a call of its own, and that costs as much as some hundred triangles. ?bridge=150,600 */
+  private bridged = 3 * 150;
+  private shaded = 3 * 600;
   /** Tiles farther away than this aren't loaded at all: for tests. */
   limit = Infinity;
 
@@ -401,6 +408,9 @@ export class Houses {
   /** by group and kind */
   private readonly pages: Page[][];
   private readonly flat: Page[];
+  /** those with levels 0 and 1, and those with 2 and 3 */
+  private readonly inner: Page[];
+  private readonly outer: Page[];
   /** share of its reach that each group has room for, and when that was last cut down */
   private readonly fits = [1, 1, 1, 1];
   private cut = 0;
@@ -427,19 +437,29 @@ export class Houses {
   private readonly sure = new Set<Mesh>();
   private readonly changers: Mesh[];
 
-  /** Counts what a list depends on: forms in the picture, forms alone, what is hidden. */
+  /** Counts what a list depends on: forms in the picture, those of whole tiles, forms alone, what is hidden. */
   private pictured = 0;
+  private afar = 0;
   private formed = 0;
   private veiled = 0;
-  /** By list (the picture, four maps, the mirror): for which of these it was made, in which frame, and the view it was made for. */
-  private readonly made = Array.from({ length: 6 }, () => ({ forms: -1, veil: -1, frame: -1, for: new Float64Array(12) }));
+  /** By list (the picture up to level 1, four maps, the mirror, the picture from level 2 on): for which of these it was made, in which frame, how much work it was, how wide, and the view it was made for. */
+  private readonly made = Array.from({ length: 7 }, () => ({ forms: -1, veil: -1, frame: -1, work: 0, wide: 0.035, for: new Float64Array(12) }));
+  /** From which count of `pictured`, `formed` and `afar` on a list has to be, or it draws what is no longer there; how much has been made anew in which frame. */
+  private readonly must = [0, 0, 0];
+  /** something has been given back since, or everything is to be drawn otherwise */
+  private loose = false;
+  /** `pictured` when the change began that is going on */
+  private readonly begun = [0, 0];
+  private work = 0;
+  private worked = -1;
   /** the four sides of the picture, a little wider than they are */
   private readonly sides = new Float64Array(16);
   private readonly open = new Int32Array(16);
   private opens = 0;
-  private wide = 0.035;
-  /** metres that the eye has gone from one list of the picture to the next */
+  /** metres that the eye has gone from one list of the picture to the next, where it was then, and how far it may go until the one that is being made now is made anew */
   private path = 0;
+  private readonly eye = new Vector3();
+  private room = 0;
   /** where the sun stood when everybody was asked last what it lights: direction, then the way to it and the tangent of its height; and how often they have been asked */
   private readonly sun = [0, 0, 0, 0, 0];
   private day = 0;
@@ -456,10 +476,15 @@ export class Houses {
     this.due = new Float64Array(n);
     this.ask_ = new Float64Array(n);
     this.order = this.tiles.map((_, k) => k);
+    const asked = new URLSearchParams(location.search);
+    const gap = asked.get("bridge")?.split(",").map(Number);
+    if (gap) this.bridge = [gap[0], gap[1] ?? gap[0]];
     // ?room=0.4, ?roomfar=0.4: smaller buffers, to see what happens when they are full
-    const asked = new URLSearchParams(location.search), space = Math.min(1, 0.25 + 0.75 * detail) * Number(asked.get("room") ?? 1), afar = Number(asked.get("roomfar") ?? 1);
+    const space = Math.min(1, 0.25 + 0.75 * detail) * Number(asked.get("room") ?? 1), afar = Number(asked.get("roomfar") ?? 1);
     this.pages = ROOM.map((kinds, group) => kinds.map((n, kind) => this.page(group, kind, n * (group < 3 ? space : afar))));
     this.flat = this.pages.flat();
+    this.inner = this.pages.slice(0, 2).flat();
+    this.outer = this.pages.slice(2).flat();
     this.changers = this.flat.flatMap((p) => p.meshes.slice(1));
   }
 
@@ -491,7 +516,10 @@ export class Houses {
     return this.calm;
   }
   get allFaces(): boolean { return this.every; }
-  set allFaces(v: boolean) { this.every = v; this.pictured++; this.formed++; }
+  set allFaces(v: boolean) { this.every = v; this.pictured++; this.afar++; this.formed++; this.loose = true; }
+  /** Triangles in the largest gap that is drawn across: one number, or one for the picture and one for the maps of the sun. */
+  get bridge(): number | [number, number] { return [this.bridged / 3, this.shaded / 3]; }
+  set bridge(v: number | [number, number]) { [this.bridged, this.shaded] = (typeof v === "number" ? [v, v] : v).map((n) => n * 3); this.pictured++; this.afar++; this.formed++; this.loose = true; }
 
   /** `yaw`: where the first picture looks, in radians from north to the east. */
   update(x: number, y: number, z: number, yaw = -Infinity): void {
@@ -541,7 +569,9 @@ export class Houses {
       if (change.length) {
         for (const t of new Set(change.map((c) => c[0]))) this.special(t);
         this.pictured++;
+        if (change.some((c) => c[1] < 0)) this.afar++;
         this.swap = change;
+        this.begun[0] = this.pictured; this.begun[1] = this.afar;
         this.t = 0;
         this.setFade();
       }
@@ -598,7 +628,7 @@ export class Houses {
         if (best !== n) {
           ok = false;
           const S = n === 1 ? t.street : null, plain = !S || S.now.every((f) => f === TILED);
-          if (n === NOTHING || jump) { twice = true; S?.now.fill(TILED); t.now = best; this.special(t); this.pictured++; this.formed++; }
+          if (n === NOTHING || jump) { twice = true; S?.now.fill(TILED); t.now = best; this.special(t); this.pictured++; this.afar++; this.formed++; }
           // its houses first go back to the form that they have in the tile
           else if (still && !plain) S!.now.forEach((f, h) => { if (f !== TILED) { S!.next[h] = TILED; change.push([t, h]); } });
           else if (still) { t.next = best; change.push([t, -1]); }
@@ -744,6 +774,7 @@ export class Houses {
     this.box.set([b[0] - 2, b[1] - 1, b[2] - 2, b[3] + 2, b[4] + 4, b[5] + 2], k * 6);
     this.far[k] = Math.sqrt(away2(this.box, k * 6, this.at.x, this.at.y, this.at.z));
     this.pictured++;
+    this.afar++;
     this.formed++;
   }
 
@@ -758,7 +789,9 @@ export class Houses {
   // ------------------------------------------------------------------------------------------------ buffers
 
   private free(b: Body | null): void {
-    for (const s of b?.spans ?? []) if (s) { s.page.verts.give(s.v, s.nv); s.page.index.give(s.start, s.count); }
+    if (!b) return;
+    for (const s of b.spans) if (s) { s.page.verts.give(s.v, s.nv); s.page.index.give(s.start, s.count); }
+    this.loose = true;
   }
 
   /** Room for all meshes of a job, or for none. */
@@ -871,7 +904,7 @@ export class Houses {
 
   /** What changes dissolves: each pixel shows the one or the other, more and more of them the new one. */
   private fade(dt: number): void {
-    if (this.t === 0 && this.sure.size < this.changers.length) return;
+    if (this.t === 0 && (this.sure.size < this.changers.length || this.made[0].forms < this.begun[0] || this.made[FAR].forms < this.begun[1])) return;
     this.t += dt / 0.35;
     if (this.t >= 1) this.finish(); else this.setFade();
   }
@@ -884,9 +917,10 @@ export class Houses {
       if (S && S.next[h] !== NONE) { S.now[h] = S.next[h]; S.next[h] = NONE; }
     }
     for (const t of new Set(this.swap.map((c) => c[0]))) this.special(t);
+    if (this.swap.some((c) => c[1] < 0)) this.must[2] = ++this.afar;
     this.swap = [];
     this.stir = true;
-    this.pictured++;
+    this.must[0] = ++this.pictured;
     this.formed++;
     for (const k of [COMING, GOING]) this.changing(k, (m) => m.setEnabled(false));
   }
@@ -965,58 +999,83 @@ export class Houses {
     return true;
   }
 
-  /** The lists of the pass that begins now, unless those of last time still hold. */
+  /**
+   * The lists of the pass that begins now, unless those of last time still hold. Without a compiler each takes a millisecond or two, so what can wait does: until nothing else is made
+   * anew in a frame, or until it no longer holds. What has changed its form or is hidden now may be drawn a little longer as it was; but not where its buffers are free for others (`must`).
+   */
   private lists(): void {
     if (view.turn === this.turn) return;
     this.turn = view.turn;
-    const q = view.pass === "picture" ? 0 : view.map < 0 ? 5 : 1 + view.map, M = this.made[q], veil = M.veil !== this.veiled && (this.rush || this.frame - M.frame >= PATIENCE), gone = this.moved(q);
+    const q = view.pass === "picture" ? 0 : view.map < 0 ? 5 : 1 + view.map;
     if (q && q < 5) this.noon();
-    const forms = q ? this.formed : this.pictured;
-    if (M.forms === forms && !veil && !gone) return;
-    if (q) this.others(q); else this.picture();
+    if (this.loose) { this.loose = false; this.must[0] = this.pictured; this.must[1] = this.formed; this.must[2] = this.afar; }
+    this.list(q);
+    if (!q) this.list(FAR);
+  }
+
+  private list(q: number): void {
+    const M = this.made[q], kind = q === FAR ? 2 : q ? 1 : 0, forms = kind === 2 ? this.afar : kind ? this.formed : this.pictured, used = this.moved(q);
+    if (this.worked !== this.frame) { this.worked = this.frame; this.work = 0; }
+    if (!(used >= 1 || M.forms < this.must[kind] || this.rush)) {
+      if (M.forms === forms && !(M.veil !== this.veiled && this.frame - M.frame >= PATIENCE) && used < SOON) return;
+      if (this.work && this.work + M.work > ENOUGH) return;
+    } else if (M.forms === forms && M.veil === this.veiled && used < 1) return;
+    this.aim(q, used);
+    M.work = LOOK + (kind === 1 ? this.others(q) : this.picture(q === FAR));
+    this.work += M.work;
     M.forms = forms;
     M.veil = this.veiled;
     M.frame = this.frame;
   }
 
-  /** Has the view left what its list was made for? Then `made[q].for` is the new view. */
-  private moved(q: number): boolean {
-    const K = this.made[q].for, { x, y, z } = this.at;
-    if (q === 5) {
-      if (Math.hypot(x - K[0], y - K[1], z - K[2]) < DRIFT[4] && this.made[q].frame >= 0) return false;
-      K[0] = x; K[1] = y; K[2] = z;
-      return true;
-    }
-    if (q) {
+  /** How much of the room that the list of this view was made with is used up: from 1 on it no longer holds. */
+  private moved(q: number): number {
+    const M = this.made[q], K = M.for, { x, y, z } = this.at;
+    if (M.frame < 0) return 1;
+    if (q === 5) return Math.hypot(x - K[0], y - K[1], z - K[2]) / DRIFT[4];
+    if (q && q !== FAR) {
       const T = this.shadows?.getCascadeTransformMatrix(q - 1)?.m;
-      if (!T) return true;
-      const near = DRIFT[q - 1];
+      if (!T) return 1;
+      const near = DRIFT[q - 1], sun = this.shadows!.getLight().getShadowDirection();
+      if (sun.x * K[8] + sun.y * K[9] + sun.z * K[10] < NOON) return 1;
       let off = 0;
       for (let r = 0; r < 2; r++) {
         const a = T[r], b = T[4 + r], c = T[8 + r], o = r * 4, size = Math.hypot(a, b, c), turned = Math.abs(a - K[o]) + Math.abs(b - K[o + 1]) + Math.abs(c - K[o + 2]);
         // in metres: how far the map has moved over the eye, and what its turning makes of 300 m
         off = Math.max(off, (Math.abs((a - K[o]) * x + (b - K[o + 1]) * y + (c - K[o + 2]) * z + T[12 + r] - K[o + 3]) + turned * 300) / size);
       }
-      if (off < near) return false;
-      for (let r = 0; r < 2; r++) { K[r * 4] = T[r]; K[r * 4 + 1] = T[4 + r]; K[r * 4 + 2] = T[8 + r]; K[r * 4 + 3] = T[12 + r]; }
-      return true;
+      return off / near;
     }
     // the picture: right, up and forward are the columns of the view's matrix
-    const V = this.scene.getViewMatrix().m, P = this.scene.getProjectionMatrix().m, e = this.scene.activeCamera!.globalPosition, S = this.sides, room = Math.min(4, Math.max(0.5, view.speed * 0.12));
-    const same = V[2] * K[0] + V[6] * K[1] + V[10] * K[2], level = V[1] * K[3] + V[5] * K[4] + V[9] * K[5], went = Math.hypot(e.x - K[6], e.y - K[7], e.z - K[8]);
-    if (same > K[11] && level > K[11] && went < K[10] && P[0] + P[5] * 100 === K[9]) return false;
+    const V = this.scene.getViewMatrix().m, P = this.scene.getProjectionMatrix().m, e = this.scene.activeCamera!.globalPosition, same = V[2] * K[0] + V[6] * K[1] + V[10] * K[2], level = V[1] * K[3] + V[5] * K[4] + V[9] * K[5];
+    if (P[0] + P[5] * 100 !== K[9]) return 9;
+    return Math.max(Math.sqrt(Math.max(0, 1 - Math.min(same, level)) / (1 - K[11])), Math.hypot(e.x - K[6], e.y - K[7], e.z - K[8]) / K[10]);
+  }
+
+  /** From now on the list is for the view as it is; `used`: how much of its room the last one had used up. */
+  private aim(q: number, used: number): void {
+    const M = this.made[q], K = M.for;
+    if (q === 5) { K[0] = this.at.x; K[1] = this.at.y; K[2] = this.at.z; return; }
+    if (q && q !== FAR) {
+      const T = this.shadows?.getCascadeTransformMatrix(q - 1)?.m;
+      for (let k = 0; k < 3; k++) K[8 + k] = this.sun[k];
+      if (T) for (let r = 0; r < 2; r++) { K[r * 4] = T[r]; K[r * 4 + 1] = T[4 + r]; K[r * 4 + 2] = T[8 + r]; K[r * 4 + 3] = T[12 + r]; }
+      return;
+    }
+    const V = this.scene.getViewMatrix().m, P = this.scene.getProjectionMatrix().m, e = this.scene.activeCamera!.globalPosition, S = this.sides, room = (this.room = q ? 12 : Math.min(4, Math.max(0.5, view.speed * 0.12)));
+    const same = V[2] * K[0] + V[6] * K[1] + V[10] * K[2], went = Math.hypot(e.x - K[6], e.y - K[7], e.z - K[8]);
     // whoever turns quickly gets more room, so that not every frame needs new lists
-    this.wide = same > 0.5 && same < K[11] && this.frame - this.made[0].frame < 5 ? Math.min(0.2, this.wide * 1.6) : Math.max(0.035, this.wide * 0.8);
-    const c = Math.cos(this.wide), s = Math.sin(this.wide), lx = Math.hypot(P[0], 1), ly = Math.hypot(P[5], 1);
+    M.wide = same > 0.5 && used >= SOON && went < K[10] * SOON && this.frame - M.frame < 6 ? Math.min(0.2, M.wide * 1.6) : Math.max(0.035, M.wide * 0.8);
+    const c = Math.cos(M.wide), s = Math.sin(M.wide), lx = Math.hypot(P[0], 1), ly = Math.hypot(P[5], 1);
     for (let i = 0; i < 4; i++) {
       // left, right, below, above: the plane through the eye, turned outwards
       const sign = i & 1 ? -1 : 1, up = i > 1 ? 1 : 0, f = (up ? P[5] : P[0]) * sign, l = up ? ly : lx, o = i * 4;
       for (let k = 0; k < 3; k++) S[o + k] = ((f * V[k * 4 + up] + V[k * 4 + 2]) / l) * c + V[k * 4 + 2] * s;
       S[o + 3] = room - (S[o] * e.x + S[o + 1] * e.y + S[o + 2] * e.z);
     }
-    this.path += went;
+    this.path += Math.hypot(e.x - this.eye.x, e.y - this.eye.y, e.z - this.eye.z);
+    this.eye.copyFrom(e);
     K.set([V[2], V[6], V[10], V[1], V[5], V[9], e.x, e.y, e.z, P[0] + P[5] * 100, room, c]);
-    return true;
   }
 
   /** Is the box of a tile, at place o, in the picture? Leaves in `open` which sides of the picture go through it: only those are asked for its houses. */
@@ -1036,10 +1095,10 @@ export class Houses {
     return true;
   }
 
-  /** Has the sun gone farther than what is known of its light allows? */
+  /** Asks everybody again before the sun has gone farther than what is known of its light allows. (A list made before that holds a little longer, see `moved`.) */
   private noon(): void {
     const d = this.shadows!.getLight().getShadowDirection(), S = this.sun;
-    if (d.x * S[0] + d.y * S[1] + d.z * S[2] > NOON) return;
+    if (d.x * S[0] + d.y * S[1] + d.z * S[2] > MORNING) return;
     const l = Math.hypot(d.x, d.y, d.z) || 1, flat = Math.hypot(d.x, d.z);
     S[0] = d.x / l; S[1] = d.y / l; S[2] = d.z / l;
     S[3] = Math.atan2(-d.z, -d.x); S[4] = Math.min(1e3, Math.max(0, -d.y) / Math.max(flat, 1e-6));
@@ -1049,10 +1108,10 @@ export class Houses {
 
   /** Where in `seen` it says which groups of this unit the eye may see until the next lists are made. */
   private faces(b: Body, unit: number): number {
-    const at = unit * SEEN, K = this.made[0].for, room = K[10];
+    const at = unit * SEEN, { eye, room } = this;
     if (this.path + room <= b.good[unit]) return at;
-    const o = unit * UNIT, U = b.units, d = Math.hypot(K[6] - U[o], K[8] - U[o + 1]) - U[o + 4] - U[o + 5], slack = room + Math.max(3, d * 0.04);
-    b.seen[at] = facing(U, o, K[6], K[7], K[8], slack, b.seen, at + 1);
+    const o = unit * UNIT, U = b.units, d = Math.hypot(eye.x - U[o], eye.z - U[o + 1]) - U[o + 4] - U[o + 5], slack = room + Math.max(3, d * 0.04);
+    b.seen[at] = facing(U, o, eye.x, eye.y, eye.z, slack, b.seen, at + 1);
     b.good[unit] = this.path + slack;
     return at;
   }
@@ -1070,12 +1129,12 @@ export class Houses {
   /** All that the eye sees of a tile or of a house. */
   private show(b: Body | null | undefined, to: number): void {
     if (!b) return;
-    const every = this.every, see = every ? ALL : b.seen, step = b.step;
+    const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = this.bridged;
     for (const s of b.spans) s?.page.runs[to].part();
     for (let u = 0; u < b.n; u++) {
       if (b.n > 1 && !view.off && !this.holds(b.units, u * UNIT)) continue;
       const at = every ? 0 : this.faces(b, u);
-      for (let i = 0; i < 3; i++) { const s = b.spans[i]; if (s) s.page.runs[to].faces(s.start, s.faces, u * GROUPS * step, step, see, at); }
+      for (let i = 0; i < 3; i++) { const s = b.spans[i]; if (s) s.page.runs[to].faces(s.start, s.faces, u * GROUPS * step, step, see, at, bridge); }
     }
   }
 
@@ -1089,7 +1148,7 @@ export class Houses {
       // a single house has two lists for the sun, the first of them for the finest map alone
       const two = C === s.shade && step === 1, R = s.page.runs[to];
       R.part();
-      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0);
+      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.shaded);
     }
   }
   /** Says for each unit which groups the sun may light. */
@@ -1098,14 +1157,16 @@ export class Houses {
     return b.lit;
   }
 
-  private picture(): void {
-    for (const p of this.flat) for (let i = 0; i < 3; i++) p.runs[i].clear();
-    const all = view.off, box = this.box, every = this.every;
+  /** The lists of the picture for what is of level 0 and 1, or `far`: 2 and 3. Returns how many pieces it is. */
+  private picture(far: boolean): number {
+    const pages = far ? this.outer : this.inner;
+    for (const p of pages) for (let i = 0; i < 3; i++) p.runs[i].clear();
+    const all = view.off, box = this.box, every = this.every, bridge = this.bridged;
     for (const k of this.order) {
       const t = this.tiles[k];
-      if (t.now === NOTHING || (this.hid[k] && !all)) continue;
+      if (t.now === NOTHING || (this.hid[k] && !all) || (far ? t.now === 1 && t.next < 2 : t.now !== 1 && t.next !== 1)) continue;
       if (!all && !this.through(box, k * 6)) continue;
-      if (t.next >= 0) { this.show(t.body[t.now], GOING); this.show(t.body[t.next], COMING); continue; }
+      if (t.next >= 0) { if (far === t.now > 1) this.show(t.body[t.now], GOING); if (far === t.next > 1) this.show(t.body[t.next], COMING); continue; }
       const one = t.now === 1 ? t.body[1] : null, S = t.street;
       if (!one || !S) { this.show(t.body[t.now], STEADY); continue; }
       const [walls, glass] = one.spans, W = walls?.page.runs, G = glass?.page.runs, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = walls?.faces as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = every ? ALL : one.seen;
@@ -1113,7 +1174,7 @@ export class Houses {
       for (let b = 0, q = 0; b < S.hid.length; b++, q += BLOCK) {
         if ((S.hid[b] && !all) || (!all && !this.inside(B, q))) continue;
         const at = every ? 0 : this.faces(one, b), o = b * SIZE;
-        if (!S.own[b]) { W?.[STEADY].faces(ws, wf, o, HOUSES, see, at); G?.[STEADY].faces(gs, gf, o, HOUSES, see, at); continue; }
+        if (!S.own[b]) { W?.[STEADY].faces(ws, wf, o, HOUSES, see, at, bridge); G?.[STEADY].faces(gs, gf, o, HOUSES, see, at, bridge); continue; }
         // neighbours that are part of the tile go together, and nothing that lies between them
         W?.[STEADY].part(); G?.[STEADY].part();
         const first = B[q + 6], n = B[q + 7];
@@ -1131,11 +1192,14 @@ export class Houses {
         W?.[STEADY].part(); G?.[STEADY].part();
       }
     }
+    let n = 0;
+    for (const p of pages) for (let i = 0; i < 3; i++) n += p.runs[i].n;
+    return n;
   }
 
   /** The lists of a map of the sun (1 to 4), or of the mirror (5). */
-  private others(q: number): void {
-    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every;
+  private others(q: number): number {
+    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.shaded;
     for (const p of this.flat) p.runs[to].clear();
     // half the width of what the map covers, and how much wider it is taken
     const u = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[0], K[1], K[2]), v = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[4], K[5], K[6]), a = Math.abs(K[0]), b = Math.abs(K[1]), c = Math.abs(K[2]), d = Math.abs(K[4]), e = Math.abs(K[5]), f = Math.abs(K[6]);
@@ -1157,7 +1221,7 @@ export class Houses {
       for (let r = 0, p = 0; r < S.dark.length; r++, p += BLOCK) {
         if (!all && ((S.dark[r] && !mirror) || !sees(B, p))) continue;
         const o = r * SIZE, at = some ? r * SEEN : 0;
-        if (!S.own[r] || map === 2) { W?.faces(ws, wf, o, HOUSES, see, at); G?.faces(gs, gf, o, HOUSES, see, at); continue; }
+        if (!S.own[r] || map === 2) { W?.faces(ws, wf, o, HOUSES, see, at, bridge); G?.faces(gs, gf, o, HOUSES, see, at, bridge); continue; }
         const first = B[p + 6], n = B[p + 7];
         for (let i = 0, from = -1; i <= n; i++) {
           if (i < n && S.now[first + i] === TILED) { if (from < 0) from = i; continue; }
@@ -1172,5 +1236,8 @@ export class Houses {
         W?.part(); G?.part();
       }
     }
+    let n = 0;
+    for (const p of this.flat) n += p.runs[to].n;
+    return n;
   }
 }

@@ -1,6 +1,7 @@
 /**
  * node [--jitless] cost.js <public/data> <solid.raw> [cache dir] [x z yaw speed seconds]: what houses.ts costs the page's own thread, without a graphics card: a ride of so many seconds after
  * three of standing still, at 60 pictures a second. QUERY=?early: with everything there from the start. --jitless: as in a browser that doesn't compile. solid.raw: data/solid.png as plain bytes. With a cache dir the houses are built once.
+ * PIECES=1: only what is drawn when standing, by buffer. WHY=1: which lists were made anew and why.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { deserialize, serialize } from "node:v8";
@@ -90,13 +91,17 @@ async function main(): Promise<void> {
     const t0 = now(); houses.update(x, camera.position.y, z); const t1 = now();
     let lists = 0;
     const pass = (n: number) => { const a = now(); for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; };
-    view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
     for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); sent.drawn = sent.runs = 0; pass(i + 1); shade[i] = [sent.drawn, sent.runs]; }
+    // the picture comes last, as in the game
+    view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
     performance.now = wall;
     frame++;
     for (const f of soon.splice(0)) f();
     return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, drawn, runs, sun: shade.reduce((a, s) => a + s[0], 0), sunRuns: shade.reduce((a, s) => a + s[1], 0) };
   };
+  // WHY=1: which lists were made anew, for what reason, and what each cost
+  const made: { frame: number; q: number; why: string; ms: number }[] = [], O = houses as unknown as { made: { forms: number; veil: number }[]; pictured: number; afar: number; formed: number; veiled: number } & Record<"picture" | "others", (v: number | boolean) => number>;
+  if (process.env.WHY) for (const f of ["picture", "others"] as const) { const own = O[f].bind(houses); O[f] = (v) => { const q = f === "others" ? v as number : v ? 6 : 0, M = O.made[q], why = M.forms !== (q === 6 ? O.afar : q ? O.formed : O.pictured) ? "forms" : M.veil !== O.veiled ? "veil" : "view", t = now(), work = own(v); made.push({ frame, q, why, ms: now() - t }); return work; }; }
   const t0 = now();
   let n = 0;
   // SLOW=n: so many answers from the workers per picture
@@ -116,12 +121,26 @@ async function main(): Promise<void> {
     console.log(`jump to ${x}, ${z}: ${houses.settled ? "settled" : "NOT SETTLED"} after ${k} pictures, ${JSON.stringify(houses.stats)}`);
   }
   const some = async (name: string, v: number, s: number) => {
-    const L: ReturnType<typeof one>[] = [];
+    const L: ReturnType<typeof one>[] = [], from = frame; made.length = 0;
     for (let i = 0; i < s * 60; i++) { L.push(one(v)); serve(1); await new Promise((r) => setImmediate(r)); }
     say(name, L);
+    if (process.env.WHY) {
+      const T: Record<string, number[]> = {}; for (const m of made) (T[`${["picture", "map 0", "map 1", "map 2", "map 3", "mirror", "far"][m.q]} ${m.why}`] ??= []).push(m.ms);
+      for (const [k, v] of Object.entries(T).sort()) { v.sort((a, b) => a - b); console.log(`  ${k.padEnd(16)} ${String(v.length).padStart(4)} times, ${(v.reduce((a, b) => a + b, 0) / v.length).toFixed(2)} ms, most ${v.at(-1)!.toFixed(2)}`); }
+      for (const [i, r] of L.map((r, i) => [i, r] as const).sort((a, b) => b[1].lists - a[1].lists).slice(0, 6)) console.log(`  frame ${i}: ${r.lists.toFixed(2)} ms:`, made.filter((m) => m.frame === from + i).map((m) => `${m.q} ${m.why} ${m.ms.toFixed(2)}`).join(", "));
+    }
     if (process.env.EACH) console.log(L.map((r) => `${r.update.toFixed(1)}+${r.lists.toFixed(1)}/${(r.bytes / 1e6).toFixed(1)}`).join(" "));
   };
   await some("standing", 0, 3);
+  if (process.env.PIECES) {
+    // what is drawn of each buffer in the picture and in each map: pieces, thousands of triangles, how many pieces are smaller than 50 and 200 triangles, how many gaps up to 200 and 600 there are, and how far away
+    const H = houses as unknown as { flat: { name: string; runs: { n: number; at: Int32Array; count: Int32Array }[] }[] };
+    for (const [k, what] of [[0, "picture"], [3, "map 0"], [4, "map 1"], [5, "map 2"], [6, "map 3"]] as const) for (const p of H.flat) {
+      const { n, at, count } = p.runs[k], P = Array.from({ length: n }, (_, i) => [at[i] / 12, count[i] / 3]).sort((a, b) => a[0] - b[0]), gaps = P.slice(1).map((q, i) => q[0] - P[i][0] - P[i][1]), less = (l: number[], m: number) => l.filter((v) => v <= m).length;
+      if (n) console.log(`${what} ${p.name.padEnd(20)} ${String(n).padStart(4)} pieces ${(P.reduce((s, q) => s + q[1], 0) / 1e3).toFixed(1).padStart(7)} k; pieces <50 ${less(P.map((q) => q[1]), 50)} <200 ${less(P.map((q) => q[1]), 200)}; gaps <=200 ${less(gaps, 200)} <=600 ${less(gaps, 600)}`);
+    }
+    return;
+  }
   await some(`${speed} m/s`, speed, Number(SECS));
   await some("standing again", 0, 3);
   turn = 2;
