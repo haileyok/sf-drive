@@ -29,7 +29,7 @@ SURF = json.loads((A / "surf/layers.json").read_text())
 CAT = json.loads((A / "catalogue.json").read_text())
 ARG = sys.argv[sys.argv.index("--") + 1:]
 OPT = {}
-for o in ("lod", "spp", "size", "hdri", "exposure", "fov", "sun"):
+for o in ("lod", "spp", "size", "hdri", "exposure", "fov", "sun", "dist", "eye"):
     if f"--{o}" in ARG:
         i = ARG.index(f"--{o}")
         OPT[o] = ARG.pop(i + 1)
@@ -568,7 +568,11 @@ def main():
             if hung:
                 lo, hi = bounds(o)
                 t, e = Vector((lo + hi) / 2), math.radians(14 if over else 4 if CAT[k].get("mount", [3])[0] < 2.5 else -16)
-            camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
+            if "dist" in OPT and not hung:                                                    # --dist 2 --eye 1.6: as one stands before it
+                dist, f = float(OPT["dist"]), fov
+                camera(Vector((math.sin(a) * dist, -math.cos(a) * dist, float(OPT.get("eye", 1.6)))), t, f)
+            else:
+                camera(t + Vector((math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e))) * dist, t, f)
             p = out.with_name(f".{out.stem}_{i}.png")
             render(p)
             tris = len(o.data.polygons)
