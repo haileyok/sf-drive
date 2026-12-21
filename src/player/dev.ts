@@ -66,7 +66,7 @@ const lamp = new PointLight("lamp", new Vector3(1.6, 5.2, -1.4), scene); lamp.di
 
 const post = new Post(scene, camera, env, sky);
 post.warm = num("warm", 24);
-const her = await Figure.load(scene, "/assets/player/", "girl", post.movers);
+const her = await Figure.load(scene, "/assets/player/", "girl", post.movers); await her.finer();
 her.casts(shadows);
 const slope = () => num("slope", 0), stairs = () => num("stairs", 0);
 // a street of any steepness, or steps of 16 cm, along +z
