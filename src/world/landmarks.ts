@@ -7,7 +7,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
-import { texture } from "../core/net";
+import { sharper, texture } from "../core/net";
 import { LayerTexture } from "../core/textures";
 import { whenIdle } from "../core/turns";
 import { byChoice, type News, Pieces, view } from "../core/view";
@@ -28,7 +28,7 @@ interface Clock { faces: Dial[]; hands: [number, number, number, number][] }
 type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number }; rooms?: Rooms }>;
 /**
  * All hulls in one mesh with one material, where they stand in the city (blender/landmarks/atlas.py). `rows`: each one's run of indices, and its box.
- * `first`: the same buildings in the same order, coarser and with small sheets, for the first picture; the good ones come after it.
+ * `first`: the same buildings in the same order, coarser, for the first picture; its sheets are small copies of the good ones, which come after it.
  */
 interface Hulls { glb: string; lods: ManifestEntry["lods"]; rows: { name: string; first: number; count: number; box: number[] }[]; first?: Hulls }
 
@@ -61,6 +61,9 @@ export class Landmarks {
   /** fetches the good hulls, once the first picture is there */
   private better: (() => Promise<void>) | null = null;
   private bettering = false;
+  /** small copies some pictures begin with, by the picture's address, and the textures that still have one */
+  private readonly small = new Map<string, string>();
+  private readonly blurred: Texture[] = [];
   /** update() has looked for what is near since the hulls came */
   private looked = false;
   /** whether each hull is in the picture, and whether it throws the shadow of its building */
@@ -109,21 +112,44 @@ export class Landmarks {
     if (!h) throw new Error("the manifest has no hulls: blender/landmarks/atlas.py");
     this.seen = new Uint8Array(h.rows.length).fill(1);
     this.casts = this.seen.slice();
-    const first = await this.far(h.first ?? h);
+    const good = h.lods[0].slots[0], small = h.first && this.sheets[h.first.lods[0].slots[0]], { color, normal, orm, glow } = this.sheets[good];
+    if (small) for (const [k, v] of [[color, small.color], [normal, small.normal], [orm, small.orm], [glow?.map, small.glow?.map]]) if (k && v) this.small.set(k, v);
+    const coat = new PBRMaterial(good, this.scene);
+    coat.transparencyMode = PBRMaterial.PBRMATERIAL_OPAQUE;
+    coat.enableSpecularAntiAliasing = true;
+    coat.albedoTexture = this.sheet(color, true);
+    coat.bumpTexture = this.sheet(normal!, false);
+    coat.metallicTexture = this.sheet(orm!, false);
+    coat.metallic = coat.roughness = 1;
+    coat.invertNormalMapX = !this.scene.useRightHandedSystem;
+    coat.invertNormalMapY = this.scene.useRightHandedSystem;
+    const first = await this.far(h.first ?? h, coat);
     first.setEnabled(true);
     this.shadows?.addShadowCaster(first);
-    if (h.first) this.better = () => this.swap(first, h);
+    if (h.first) this.better = () => this.swap(first, h, coat);
     for (const { name } of h.rows) {
       const e = manifest.kinds[name] as Entry, forms = e.forms ?? [];
       this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: forms.map(() => null), coming: new Set(), shown: -1, hands: [], tick: -1 });
     }
   }
 
-  /** The mesh of the hulls, not shown yet. */
-  private async far(h: Hulls): Promise<Mesh> {
-    const [[m]] = await this.load("hulls", h.glb, h.lods);
+  /** One of the pictures the manifest names; one with a small copy begins with that (`swap`). */
+  private sheet(url: string, srgb: boolean): Texture {
+    const s = this.small.get(url), get = async (u: string) => { const r = await fetch(this.base + u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.blob(); };
+    const t = texture(this.base + url, this.scene, { invertY: false }, s ? get(s).catch(() => get(url)) : undefined);
+    t.gammaSpace = srgb;
+    t.anisotropicFilteringLevel = 8;
+    if (s) this.blurred.push(t);
+    return t;
+  }
+
+  /** The mesh of the hulls, not shown yet. `coat`: their one material, the same for the first ones and the good ones. */
+  private async far(h: Hulls, coat: PBRMaterial): Promise<Mesh> {
+    const bare = Object.fromEntries(h.lods[0].slots.map((s) => [s, { color: "#ffffff" }])); // or the loader would fetch the sheets
+    const [[m]] = await this.load("hulls", h.glb, h.lods, bare);
     m.name = "landmark hulls";
     m.setEnabled(false);
+    m.material = coat;
     this.put("hulls", { x: 0, z: 0, heading: 0, base_y: 0 }, [m]);
     const table = new Float32Array(h.rows.length * 9);
     h.rows.forEach((r, i) => table.set([r.first, r.count, ...r.box, i], i * 9));
@@ -133,27 +159,25 @@ export class Landmarks {
     return m;
   }
 
-  /** The good hulls instead of those for the first picture, between two pictures. */
-  private async swap(was: Mesh, h: Hulls): Promise<void> {
+  /**
+   * The good hulls instead of those for the first picture: the mesh between two pictures, its sheets one after the other in the place of their small copies.
+   * The material stays. A texture that gets a new picture in Babylon's way costs a frame of 80 ms, in which every material of the city is asked for its program.
+   */
+  private async swap(was: Mesh, h: Hulls, coat: PBRMaterial): Promise<void> {
     await whenIdle()();
-    const now = await this.far(h);
+    const now = await this.far(h, coat);
     for (let i = 0; i < 1200 && !now.isReady(true); i++) await new Promise((r) => requestAnimationFrame(r));
     now.setEnabled(true);
     this.shadows?.addShadowCaster(now);
     this.shadows?.removeShadowCaster(was);
-    const m = was.material as PBRMaterial, shared = this.pixel && Object.values(this.pixel);
-    this.lit.delete(m);
-    this.one.forEach((v, k) => { if (v === m) this.one.delete(k); });
-    const maps = [m.albedoTexture, m.bumpTexture, m.metallicTexture, m.emissiveTexture];
     was.dispose();
-    m.dispose();
-    for (const t of new Set(maps)) if (t && !shared?.includes(t as Texture)) t.dispose();
+    for (const t of this.blurred.splice(0)) await sharper(t);
   }
 
   /** The meshes of one file. With all of its materials in `sheets` a worker unpacks it, and the page makes every material once. */
-  private async load(name: string, glb: string, lods: ManifestEntry["lods"]): Promise<Mesh[][]> {
+  private async load(name: string, glb: string, lods: ManifestEntry["lods"], materials: Sheets = this.sheets): Promise<Mesh[][]> {
     const kinds = { [name]: { family: name, glb, lods, size: [], min: [], max: [] } };
-    return (await loadProps(this.scene, this.base, { kinds, materials: this.sheets }, [name])).get(name)?.lods ?? [];
+    return (await loadProps(this.scene, this.base, { kinds, materials }, [name])).get(name)?.lods ?? [];
   }
 
   /** Puts meshes where the building stands. */
@@ -204,8 +228,7 @@ export class Landmarks {
     m.emissiveColor = Color3.Black();
     if (g && /_(windows|glow)$/.test(slot)) {
       if (g.map) {
-        const t = m.emissiveTexture = texture(this.base + g.map, this.scene, { invertY: false });
-        t.anisotropicFilteringLevel = 8;
+        m.emissiveTexture = this.sheet(g.map, true);
       }
       m.emissiveColor = g.color ? Color3.FromHexString(g.color).toLinearSpace() : Color3.White();
       this.lit.set(m, g.strength);

@@ -28,9 +28,9 @@ Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below t
 | hallidie_building | hallidie_building.py | 1139.59 | 1328.16 | 170.5 | 11.09 | Sutter Street | 36.5 | 91845 / 13449 / 150 | 2.24 + 0.39 | 85 / 420 |
 | millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 196.4 | 19946 / - / 128 | 0.46 | 350 |
 | old_mint | old_mint.py | 773.55 | 497.94 | 44.8 | 8.95 | Fifth Street | 32.7 | 59590 / 18356 / 902 | 1.54 + 0.53 | 85 / 420 |
-| palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118865 / 29104 / 280 | 3.12 + 0.78 | 85 / 420 |
+| palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118865 / 29104 / 280 | 3.13 + 0.79 | 85 / 420 |
 | salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 327.0 | 69544 / - / 782 | 1.85 | 350 |
-| sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 40296 / 9609 / 342 | 1.02 + 0.28 | 85 / 420 |
+| sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 42696 / 10089 / 342 | 1.08 + 0.29 | 85 / 420 |
 | st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52512 / 7144 / 498 | 1.46 + 0.23 | 85 / 420 |
 | sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0.0 | 254.90 | none (three legs) | 298.3 | 44068 / - / 4383 | 1.09 | 900 |
 | transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.8 | 51478 / - / 1080 | 1.56 | 450 |
@@ -44,7 +44,8 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   `atlas.py` from the single `<name>.glb` after every publish: one binding for all of them in the picture and one in each shadow map. `hulls` in the manifest
   says which run of indices is whose, and its box in the world; `src/core/view.ts` (`Pieces`) leaves out what lies outside the picture or behind the
   horizon, `src/world/landmarks.ts` what shows a finer form. Glow strength and lamps are in the second UV (below zero, landmarkWear.ts).
-  Before the first picture only `hulls_first.glb` and its sheets in a quarter of the size are fetched (0.4 MB instead of 1.5); once it stands, the good ones take their place.
+  Before the first picture only `hulls_first.glb` and its sheets in a quarter of the size are fetched (0.4 MB instead of 1.5); once it stands, the good ones take their place: the mesh is exchanged, the material stays and
+  gets the good sheets in the place of the small ones (`sharper`, src/core/net.ts), because new textures would cost a frame of 80 ms.
 - `forms` = `<name>_near.glb` and `<name>_mid.glb` with the distance `to` which each is seen. `src/world/landmarks.ts` fetches them 250 m before they are
   needed (before the first picture: only within that distance) and compiles them hidden; until a form is ready the coarser one stays. The middle form also throws
   the shadows of the near one. Nothing is asked per frame while no such edge can have been reached. `B.fine = False` in a script is the middle form: leave out
