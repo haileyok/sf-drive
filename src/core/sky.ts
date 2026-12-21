@@ -158,8 +158,14 @@ void main() {
 const domeVert = (half: boolean) => /* glsl */ `
 precision highp float; attribute vec3 position; uniform mat4 world; uniform mat4 viewProjection; varying vec3 vDir;
 void main() { vDir = position; gl_Position = viewProjection * world * vec4(position, 1.0); gl_Position.z = ${half ? "0.0" : "gl_Position.w"}; }`;
+/** In the mirror for the cars (withDisc = 0) the street ends some way off, and under it stood the glow of the evening sky: a bright strip along the sill of every car. */
 const DOME_FRAG = /* glsl */ `precision highp float; varying vec3 vDir; ${SKY_GLSL}
-void main() { gl_FragColor = vec4(skyColor(normalize(vDir)), 1.0); }`;
+uniform vec3 groundCol;
+void main() {
+  vec3 d = normalize(vDir), c = skyColor(d);
+  if (withDisc < 0.5) c = mix(groundCol, c, smoothstep(-0.05, 0.01, d.y));
+  gl_FragColor = vec4(c, 1.0);
+}`;
 /** Lower half of the reflection cube: a dim street rather than a void. */
 const CUBE_FRAG = /* glsl */ `precision highp float; varying vec3 direction; ${SKY_GLSL}
 uniform vec3 groundCol;
@@ -170,7 +176,7 @@ void main() {
 }`;
 
 const SAMPLERS = ["skyLut", "noiseTex"];
-const UNIFORMS = ["lightDir", "sunDir", "moonDir", "lightCol", "lightTop", "cloud", "glow", "nightSky", "withDisc"];
+const UNIFORMS = ["lightDir", "sunDir", "moonDir", "lightCol", "lightTop", "cloud", "glow", "nightSky", "withDisc", "groundCol"];
 const CUBE = 128;
 // Same face frames as Babylon's HDRFiltering, so the cube is oriented like any other environment texture.
 const FACES = [
@@ -262,7 +268,7 @@ export class Sky {
     const fx = (name: string, fragment: string, uniforms: string[], samplers: string[], defines: string[] = []) =>
       new EffectWrapper({ engine, name, vertexShader: "hdrFiltering", fragmentShader: fragment, useShaderStore: true, uniformNames: ["up", "right", "front", ...uniforms], samplerNames: samplers, defines });
     Effect.ShadersStore["sfCubeFragmentShader"] = CUBE_FRAG;
-    this.cubeFx = fx("sfCube", "sfCube", [...UNIFORMS, "groundCol"], SAMPLERS);
+    this.cubeFx = fx("sfCube", "sfCube", UNIFORMS, SAMPLERS);
     this.filterFx = fx("sfFilter", "hdrFiltering", ["vFilteringInfo", "hdrScale", "alphaG"], ["inputTexture"], ["#define NUM_SAMPLES 64u"]);
     const cube = () => {
       const rt = engine.createRenderTargetCubeTexture(CUBE, {
@@ -356,7 +362,7 @@ export class Sky {
 
     const m = this.mat;
     m.setVector3("lightDir", dir).setVector3("sunDir", env.sunDir).setVector3("moonDir", env.moonDir);
-    m.setColor3("lightCol", this.lightColor).setColor3("lightTop", this.lightTop).setColor3("glow", this.glow).setColor3("nightSky", this.night);
+    m.setColor3("lightCol", this.lightColor).setColor3("lightTop", this.lightTop).setColor3("glow", this.glow).setColor3("nightSky", this.night).setColor3("groundCol", this.ground);
     m.setVector4("cloud", this.cloudVec.set(this.clouds, this.cirrus, this.time, env.night));
     m.setFloat("withDisc", 1);
     // the sun creeps: its light on the shady sides is worked out again when it has moved by a tenth of its width

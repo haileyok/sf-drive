@@ -1,7 +1,7 @@
 """Pits beside the landmarks: building sites of 2023 and the insides of older blocks that the lidar took for ground, and that reach out past the model's walls.
 
   python ground_fills.py [--dry]     after ground_drops.py, before ground_mesh.py
-  -> WORK/ground_h_*.npy, WORK/ground_drops.pkl (walls that held a pit's edge go), OUT/height.bin; WORK/ground_fills.npz: x, z, old, new of every cell that moved
+  -> WORK/ground_h_*.npy, WORK/ground_drops.pkl (walls that held a pit's edge go), WORK/ground_yards.pkl (yards that were laid out on its floor), OUT/height.bin; WORK/ground_fills.npz: x, z, old, new of every cell that moved
 
 Only lots are filled, and only what no water would run out of: a pit is filled to its rim, a slope stays as it is.
 """
@@ -93,6 +93,33 @@ def clear(x, z, log=print):
     put(WORK / "ground_walls.pkl", keep)
 
 
+def yards(x, z, log=print):
+    """Front yards that were laid out on the floor of a pit are level with the pavement in front of them, like the filled ground behind."""
+    from ground_yards import bil
+
+    Y, h = pickle.load(open(WORK / "ground_yards.pkl", "rb")), np.load(WORK / "ground_h_final.npy", mmap_mode="r")
+    pit, own, n = shapely.STRtree(shapely.points(x, z)), {}, 0
+    for f in Y["faces"]:
+        own.setdefault(f["yard"], []).append(f)
+    for k, F in own.items():
+        y = Y["yards"][k]
+        if not len(pit.query(shapely.union_all([f["poly"] for f in F]), predicate="dwithin", distance=0.7)):
+            continue
+        u = np.arange(0.25, y["len"], 0.5)
+        wall = float(bil(h, y["o"] + y["t"] * u[:, None] + y["n"] * y["D"]).mean()) + CURB
+        if wall - y["L"] < 0.4 or y["kind"] == "flush":
+            continue
+        log(f"  yard {k} at ({y['o'][0]:.0f}, {y['o'][1]:.0f}): {y['kind']}, {y['T']:.2f} m, now level with the pavement at {y['a']:.2f}")
+        y.update(kind="flush", nt=1, bank=0.0, L=wall, T=y["a"] - 0.02 * y["D"], by=y["b"])
+        for f in F:
+            f.pop("rim", None)
+            f.update(kind="flush" if f["kind"] == "bed" else f["kind"], k=0, coef=(y["a"], y["b"], -0.02, 0.0))
+        n += 1
+    log(f"{n} front yards laid level")
+    if n:
+        put(WORK / "ground_yards.pkl", Y)
+
+
 def main(log=print, dry=False):
     from scipy.ndimage import distance_transform_edt, label
 
@@ -137,7 +164,8 @@ def main(log=print, dry=False):
         return
     if (WORK / "ground_fills.npz").exists():
         f = np.load(WORK / "ground_fills.npz")
-        log("filled before: only the walls are looked at again")
+        log("filled before: only the yards and walls are looked at again")
+        yards(f["x"], f["z"], log)
         return clear(f["x"].astype(float), f["z"].astype(float), log)
     for f in ("lot", "final"):
         q = np.load(WORK / f"ground_h_{f}.npy")
@@ -153,6 +181,7 @@ def main(log=print, dry=False):
     D["walls"], D["runs"] = [w for w, g in zip(D["walls"], go) if not g], [r for r, g in zip(D["runs"], stay) if g]
     put(WORK / "ground_drops.pkl", D)
     clear((i + X0).astype(float), (k + Z0).astype(float), log)
+    yards((i + X0).astype(float), (k + Z0).astype(float), log)
     J = json.loads((OUT / "height.json").read_text())
     q = np.frombuffer((OUT / "height.bin").read_bytes(), "<u2").reshape(J["nz"], J["nx"]).copy()
     a, b = k + Z0 - J["z0"], i + X0 - J["x0"]

@@ -507,14 +507,14 @@ export class Items {
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
     const near = q.form === "fine" || q.form === "coarse" || q.form === "first";
-    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
+    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near && q.form !== "fine", false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
       sky: () => q.shows,
       tall: () => true,
       fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
-      coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
+      coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && (view.pass === "shadow" && view.map ? c.fine !== 0 : !((c.fine >> tag) & 1)); }, // the second map's texels are too wide for what the fine form adds
       first: () => cells.get(own)?.shows === "first" && (view.pass !== "shadow" || view.map === 0),
       small: () => cells.get(own)?.shows === "small",
       // beyond the reach of small things there is nothing that casts a shadow either
