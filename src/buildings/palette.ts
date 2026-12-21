@@ -53,6 +53,10 @@ export interface Scheme {
   trim: Mat;
   accent: Mat;
   base: Mat;
+  /** Walls that don't face the street: what was cheap, or what was there before the front was done anew. */
+  side: Mat;
+  /** Side walls of concrete posts and beams, filled in with `side`. */
+  frame: Mat | null;
   roof: Mat;
   trimRgb: RGB;
   accentRgb: RGB;
@@ -86,6 +90,42 @@ const light = (c: RGB): number => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
 function sashFor(t: RGB[], r: number): number {
   if (light(t[1]) < 160) return light(t[0]) < 130 || r < 0.35 ? 2 : r < 0.8 ? 1 : 0;
   return r < 0.44 ? 0 : r < 0.56 ? 7 : r < 0.68 ? 8 : r < 0.8 ? 4 : r < 0.92 ? 2 : 6;
+}
+
+/** Paint that is bought by the bucket for walls that nobody looks at. */
+const DRAB = list("e3dcc9 d6cfc0 c9c6bc e9e6dc bfb9a8 cfd1cb d8c7b0 b7b9b5 c2b39c dcd9d0 a9aba4 e6dcc0 c8b8a4 b3bcbd d9c2b2");
+/** Asbestos shingles, as they were nailed over old boards in the forties: white, grey, green, pink. */
+const SHINGLE = list("d9d8d0 bfc1ba aab3a6 c9b2a8 b5aa98 cfcab8");
+const BRICKS = [L.brickred, L.brickdark, L.brickbuff, L.brickpaint] as number[];
+
+/** Material of the walls towards the neighbours and the yard. */
+function sideOf(b: Building, body: Mat): { side: Mat; frame: Mat | null } {
+  const q = (k: number) => rnd(b.seed, 2100 + k), st = b.style, k = q(0), wear = Math.min(0.8, body.wear + 0.16), old = !b.year || b.year < 1945;
+  const c: RGB = [body.r, body.g, body.b], g = light(c), dull: RGB = q(1) < 0.45 ? [c[0] * 0.62 + g * 0.36, c[1] * 0.62 + g * 0.35, c[2] * 0.62 + g * 0.33] : pick(DRAB, q(2)), t = 0.86 + 0.16 * q(3);
+  const same = { side: { ...body, wear }, frame: null }, of = (layer: number, rgb: RGB = dull, w = wear) => ({ side: mat(layer, mul(rgb, t), w), frame: null }), red: RGB = [232, 222, 214];
+  if (b.wood || b.landmark) return same;
+  if (st === "victorian" || st === "edwardian") {
+    if (k < 0.40) return same;
+    if (k < 0.66) return of(q(4) < 0.6 ? L.lap : L.drop);
+    if (k < 0.80) return of(L.stucco);
+    if (k < 0.93) return of(L.shake, pick(SHINGLE, q(5)), 0.5);
+    return of(L.drop, [142, 124, 104], 0.8);       // boards that were never painted
+  }
+  if (st === "marina" || st === "midcentury") return k < 0.52 ? same : k < 0.80 ? of(q(4) < 0.7 ? L.lap : L.drop) : k < 0.92 ? of(L.stucco) : of(L.shake, pick(SHINGLE, q(5)), 0.5);
+  if (st === "modern_res") return k < 0.6 ? same : of(L.stucco, q(4) < 0.5 ? dull : [196, 195, 190], body.wear);
+  if (st === "apartment_old" || st === "commercial_old") {
+    const large = b.stories >= 4 || st === "commercial_old", brick = BRICKS.includes(body.layer);
+    if (!large) return k < 0.42 ? same : k < 0.72 ? of(q(4) < 0.6 ? L.lap : L.drop) : k < 0.88 ? of(L.stucco) : of(L.shake, pick(SHINGLE, q(5)), 0.5);
+    if (k < (body.layer === L.stucco ? 0.34 : brick && body.layer !== L.brickbuff ? 0.3 : 0)) return same;
+    const m = q(4);
+    if (m < 0.36) return { side: mat(L.brickred, mul(red, t), wear), frame: old && q(6) < 0.5 ? mat(L.concrete, pick(CONCRETE, q(7)), wear) : null };
+    if (m < 0.56) return of(L.brickpaint, pick(DRAB, q(2)));
+    if (m < 0.80) return of(q(5) < 0.6 ? L.concrete : L.boardform, pick(CONCRETE, q(7)));
+    return of(L.stucco);
+  }
+  if (st === "warehouse") return k < 0.6 ? same : k < 0.8 ? of(q(4) < 0.5 ? L.concrete : L.boardform, pick(CONCRETE, q(7))) : { side: mat(L.brickred, mul(red, t), wear), frame: q(6) < 0.6 ? mat(L.concrete, pick(CONCRETE, q(7)), wear) : null };
+  if (st === "storefront") return k < 0.34 ? same : k < 0.56 ? of(L.stucco) : k < 0.74 ? of(L.lap) : k < 0.88 ? of(L.brickpaint, pick(DRAB, q(2))) : of(L.concrete, pick(CONCRETE, q(7)));
+  return same;
 }
 
 export function scheme(b: Building): Scheme {
@@ -189,7 +229,7 @@ export function scheme(b: Building): Scheme {
     base = q(15) < 0.42 ? mat(L.ashlar, mul(c, 0.8 + 0.18 * q(16)), wear + 0.1) : mat(L.stucco, mul(c, 0.62 + 0.28 * q(16)), wear + 0.1);
   } else if ((st === "victorian" || st === "edwardian") && q(15) < 0.3) base = { ...body, ...(() => { const c = mul(q(15) < 0.12 ? trio[2] : [body.r, body.g, body.b], 0.72 + 0.2 * q(16)); return { r: c[0], g: c[1], b: c[2] }; })(), wear: wear + 0.08 };
   return {
-    body, body2, trim: mat(trimLayer, trio[1], wear * 0.6), accent: mat(L.trim, trio[2], wear * 0.6), base: base ?? body, roof,
+    body, body2, trim: mat(trimLayer, trio[1], wear * 0.6), accent: mat(L.trim, trio[2], wear * 0.6), base: base ?? body, ...sideOf(b, body), roof,
     trimRgb: trio[1], accentRgb: trio[2], door: q(13) < 0.35 ? trio[2] : pick(DOORS, q(14)), sash,
   };
 }

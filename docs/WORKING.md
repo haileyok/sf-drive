@@ -13,6 +13,10 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
   Pictures: `tools/gpu.sh node tools/shot.mjs --url http://127.0.0.1:5180/ --size 1600x900 --out shots/a.png --shots "name:query;..."`.
   Don't restart the server on 5180; start your own on another port if you need one and stop only what you started.
 
+- **`work/` is the one folder that data runs start from, and each file in it is the one that the live tiles were made from.** A run works on a copy of its own (`SF_WORK`, `SF_OUT`). When its
+  tiles go live, whoever ran it copies the files that it changed into `work/` in the same hour, and the ones that were there go to `work/backup/<day_time>/` first; nothing is deleted. Before that,
+  look whether anybody's run is reading them (`lsof`), and afterwards tell the others the time. A run whose tiles don't go live leaves `work/` alone.
+
 ## Traps
 - Babylon keeps shader programs by their defines. Two versions of one plugin with different code need different defines, or both get the first one's program.
 - The scene may be drawn with fewer pixels than the finished picture: `view.share` of its width and height (`&share=0.65` to try it). A Mac starts at about 0.65. Whatever counts pixels of the scene takes `getRenderHeight(true) * view.share`; motion written for the averaging is in pixels of the finished picture. Textures and derivatives are corrected for it (`src/core/detail.ts`).
