@@ -20,10 +20,12 @@ export function quality(engine: Engine, q: URLSearchParams): Quality {
 
 /** Each step draws the scene with pixels this much larger. */
 const STEPS = [1, 1.15, 1.32, 1.52, 1.75];
+/** And the finished picture: smoothing it over time, its glare and its last touches cost a card as much as all the houses, however few pixels the scene has. */
+const PICTURE = [1, 1, 1.1, 1.2, 1.3];
 
 /**
  * A screen with small pixels asks for more of them than one can tell apart, so the picture has a limit, and the scene is drawn with fewer still.
- * When frames take too long the scene gets fewer pixels, and more again when there's time; the picture keeps its size. When fewer pixels don't help
+ * When frames take too long the scene gets fewer pixels, from the third step on the picture too, and more again when there's time. When fewer pixels don't help
  * (the processor is what's slow, ours or that of the browser's own process that talks to the card), it takes them back and waits, longer each time, before it tries again.
  */
 export class Pace {
@@ -54,7 +56,7 @@ export class Pace {
 
   private apply(): void {
     const dense = 1 / (window.devicePixelRatio || 1), area = innerWidth * innerHeight;
-    const s = Math.max(dense, Math.sqrt(area / this.most));
+    const s = Math.max(dense, Math.sqrt(area / this.most)) * PICTURE[this.level];
     if (Math.abs(s - this.engine.getHardwareScalingLevel()) > 1e-3) this.engine.setHardwareScalingLevel(s);
     const full = Math.min(1, Math.sqrt(this.scene / (area / (s * s))));
     if (this.post) this.post.share = this.fixed || Math.max(0.4, full / STEPS[this.level]);
