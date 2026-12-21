@@ -515,7 +515,9 @@ def work_sign(k):
         for sy in (-1, 1):
             k.tube([(sx * .03, .012 + sy * .025, .28), (sx * .42, sy * .42, .015)], .012, ALU, 7), k.box((sx * .42, sy * .42, .012), (.05, .05, .024), RUB, .006)
     if n % 2 == 0:
-        k.pillow((.30, .30, .07), (.44, .24, .12), Mat("canvas", "#c9b48a", .95, wear=0, dirt=.5), .045, (6, 4, 2), puff=.012, noise=.025), k.pillow((-.28, -.26, .065), (.42, .24, .11), Mat("canvas", "#b8a47c", .95, wear=0, dirt=.5), .045, (6, 4, 2), puff=.012, noise=.03)
+        from recipes_shop import sack
+        for x, y, r, c in ((.30, .29, 20 + n * 9, "#8f8468"), (-.29, -.27, 200 - n * 13, "#7d7a6a" if n != 2 else "#a8602c")):
+            sack(k, Mat("canvas", c, .95, wear=0, dirt=.8, var=.2, scale=1.3), x, y, .004, r, n * 3 + 5, .46, .26, .115, (16, 11))
     else:      # small flags at its top
         for s in (-1, 1):
             k.tube([(0, .014, z0 + S - .01), (s * .16, .014, z0 + S + .34)], .005, PINE, 5)
