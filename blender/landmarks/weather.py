@@ -9,6 +9,7 @@ import math
 from classic import *
 from mathutils.bvhtree import BVHTree
 import lkit
+from lighthue import one_hue
 from lkit import _nt
 
 CLEAN = 204
@@ -406,6 +407,23 @@ def lamps(spec, site_z=None):
     return out
 
 
+def paved(rects):
+    """the pavement under a canopy, x0, y0, x1, y1, z, which throws the light of its lamps back at the lining; only there while the lamps are"""
+    out = []
+    for x0, y0, x1, y1, z in rects:
+        me = bpy.data.meshes.new("_floor")
+        me.from_pydata([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], [], [(0, 1, 2, 3)])
+        m = bpy.data.materials.new("_floor")
+        m.use_nodes = True
+        b = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs
+        b["Base Color"].default_value, b["Roughness"].default_value = (.36, .34, .31, 1), 1
+        me.materials.append(m)
+        o = bpy.data.objects.new("_floor", me)
+        bpy.context.scene.collection.objects.link(o)
+        out.append(o)
+    return out
+
+
 def street(p, lo=13.0, up=.5):
     """weight of a patch for who stands in the street: walls that begin below lo count full, those higher up less, roofs and soffits little"""
     z = (p["lo"][1] * p["v"] + p["d"] * p["n"])[2]
@@ -608,7 +626,7 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     names = [m.name for m in me.materials]
     pane = np.array([any(q in n for q in SKIP) for n in names])[L["mi"]][L["of"]]
     has = (of >= 0)[L["of"]]
-    lights = lamps(floods["lamps"]) if floods else []
+    lights = [*lamps(floods["lamps"]), *paved(floods.get("floor", ()))] if floods else []
     C = Corners(ob, ~has)
     flat = sunk(ob, L)                  # letters cut into a wall lie on it and must not shade it
     if flat is not None:                # nor may they be painted into its place on the sheet while they are inside it
@@ -723,6 +741,8 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
             zones(P, l)
             light = dict(top=top, lux=top * math.pi, color=floods.get("color", "#ffffff"))
             lt = np.sqrt(np.clip(l / top, 0, 1))
+            h = one_hue(lt.astype(float) ** 2)       # what the game multiplies the picture with; everything here goes on in full colour
+            light["game"] = dict(lux=round(light["lux"] * h["scale"], 1), color=h["color"], one=True) if h["one"] else dict(lux=round(light["lux"], 1), color=light["color"])
             pal = hues(g[stone])
             light["pal"] = pal
             for i, q in enumerate(pal):

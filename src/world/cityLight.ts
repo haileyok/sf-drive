@@ -59,9 +59,11 @@ vec2 lampHouses(float a) {
   float s = a * 2.0 - 1.004;
   return vec2(min(abs(s), 1.0), mix(1.0, cityLamp.y, clamp(s, 0.0, 1.0)));
 }
+/** A colour of the lamp map as light, in units of 32 lux: its square, and in the newer kind of map with the top bent up to 192 lux, for the lamps that hang low over an entrance. */
+vec3 lampLux(vec3 q) { vec3 e = q * q, t = e * e; return cityLamp.z > 1.5 ? e * (1.0 + 5.0 * t * t) : e; }
 /** The light of the lamp map's spot q at the height h over the street. */
 vec3 lampFall(vec4 q, float h, vec3 N) {
-  vec3 e = q.rgb * q.rgb; vec2 w = lampHouses(q.a); h = max(0.0, h);
+  vec3 e = lampLux(q.rgb); vec2 w = lampHouses(q.a); h = max(0.0, h);
   e *= mix(1.0, exp(-h * 0.5), w.x) * w.y;   // what falls out of shops and porches stays low
   return e * exp(-max(0.0, h - 4.5) * 0.24) * mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
 }
@@ -96,7 +98,7 @@ vec3 lampShape(vec3 P, vec3 N) {
   vec4 s = texture2D(citySkyMap, uv);
   vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y)) * (1.0 - fieldTrust(P));
   if (cityLamp.x < 0.001) return sum;
-  vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec2 w = lampHouses(q.a); vec3 e = q.rgb * q.rgb * w.y, here = o.rgb * o.rgb * lampHouses(o.a).y;
+  vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec2 w = lampHouses(q.a); vec3 e = lampLux(q.rgb) * w.y, here = lampLux(o.rgb) * lampHouses(o.a).y;
   float h = max(0.0, P.y - s.b), lean = clamp(log((e.g + 0.02) / (here.g + 0.02)), -1.0, 1.0);
   vec3 low = e * exp(-h * 0.5);                                         // shops and porches: from the side
   float down = N.y > 0.0 ? mix(0.27, 1.0, N.y) : mix(0.27, 0.05, -N.y);
@@ -107,7 +109,7 @@ vec3 lampShape(vec3 P, vec3 N) {
 export function bindCityLight(u: UniformBuffer, env: Env): void {
   const [x0, z0, x1, z1] = env.lampRect;
   u.updateFloat4("cityRect", x0, z0, 1 / (x1 - x0), 1 / (z1 - z0));
-  u.updateFloat4("cityLamp", env.lampMap ? LAMP_E * env.night : 0, env.shops, env.shopMap ? 1 : 0, env.skyMap ? 1 : 0);
+  u.updateFloat4("cityLamp", env.lampMap ? LAMP_E * env.night : 0, env.shops, env.shopMap ? (env.lampBent ? 2 : 1) : 0, env.skyMap ? 1 : 0);
   u.updateFloat4("cityWet", env.wetness, 0, 0, 0);
   u.updateFloat4("cityBounce", env.bounce.r, env.bounce.g, env.bounce.b, 0);
   const f = env.field;

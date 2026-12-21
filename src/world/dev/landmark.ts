@@ -19,7 +19,7 @@ if (q.has("noubo")) engine.disableUniformBuffers = true;
 const scene = new Scene(engine), night = +(q.get("night") ?? 0), env = { night, hours: 10.15 } as unknown as Env;
 scene.clearColor = night ? new Color4(0.01, 0.012, 0.02, 1) : new Color4(0.45, 0.6, 0.8, 1);
 scene.imageProcessingConfiguration.toneMappingEnabled = true;
-scene.imageProcessingConfiguration.exposure = night ? 3 : 1;
+scene.imageProcessingConfiguration.exposure = +(q.get("exp") ?? (night ? 3 : 1));
 const cam = new UniversalCamera("c", Vector3.Zero(), scene);
 cam.fov = +(q.get("fov") ?? 0.9);
 const sky = new HemisphericLight("h", Vector3.Up(), scene);

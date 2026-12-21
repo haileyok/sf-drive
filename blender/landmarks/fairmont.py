@@ -1043,11 +1043,11 @@ def night():
         L.append(dict(at=(XC + x, YP + .4, 24.8), to=(XC + x, YP - 2, G), lm=1800, size=.3, color="#ffd49a"))
     for t in (-.62, 0, .62):
         for y in (-62.6, -65.0, -67.4):
-            L.append(dict(at=(XC + 4.15 * t, y, 24.95), to=(XC + 4.15 * t, y, 20), lm=1500, size=.3, color="#ffd9a4"))
+            L.append(dict(at=(XC + 4.15 * t, y, 24.95), to=(XC + 4.15 * t, y, 20), cd=780, cone=112, blend=1.0, size=.12, color="#ffd9a4"))   # 150 to 200 lux on the drive
     for s in LR:
         L.append(dict(at=(XC + s * 9.0, YF - .75, G + 2.86), to=(XC + s * 9.0, YF, G + 3), lm=900, size=.27, color="#ffdcae", cone=170))
         L.append(dict(at=(XC + s * 5.7, YF - 2.6, G + .5), to=(XC + s * 5.7, YP, 28), cd=1300, cone=90, blend=1.0, size=.1, color="#ffdcae"))
-    return dict(lamps=L)
+    return dict(lamps=L, floor=[(XC - 7.5, -70.4, XC + 7.5, -63.5, G - .01)])
 
 
 def heed(p):

@@ -31,6 +31,7 @@ export class Wear extends MaterialPluginBase {
   dirt: BaseTexture;
   light: BaseTexture;
   private lamp = Color3.Black();
+  private one = 0;
 
   constructor(m: Material, private readonly env: Env, clean: BaseTexture, white: BaseTexture, private readonly rooms: BaseTexture) {
     super(m, "LandmarkWear", 220, new Defines() as unknown as Record<string, boolean>);
@@ -39,8 +40,11 @@ export class Wear extends MaterialPluginBase {
     this._enable(true);
   }
 
-  /** `lux` where the map is white */
-  shine(lux: number, color: string): void { this.lamp = Color3.FromHexString(color).toLinearSpace().scale(lux * LUX); }
+  /** `lux` where the map is white; `one`: all its light has the hue `color`, and the map only says how bright it is (blender/landmarks/lighthue.py) */
+  shine(lux: number, color: string, one = false): void {
+    this.lamp = Color3.FromHexString(color).toLinearSpace().scale(lux * LUX);
+    this.one = one ? 1 : 0;
+  }
 
   override getClassName() { return "LandmarkWear"; }
   override prepareDefines(d: MaterialDefines): void { (d as unknown as Defines).LANDMARK = true; }
@@ -54,7 +58,7 @@ export class Wear extends MaterialPluginBase {
   }; }
   override bindForSubMesh(u: UniformBuffer): void {
     const n = this.env.night, c = this.lamp;
-    u.updateFloat4("lmLamp", c.r * n, c.g * n, c.b * n, 0);
+    u.updateFloat4("lmLamp", c.r * n, c.g * n, c.b * n, this.one);
     const r = this.room, p = r?.layers;
     u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (n + (1 - n) * (r.day ?? 0.06)) : 0);
     u.updateFloat4("lmPick", p?.[0] ?? 0, p?.[1] ?? 0, p?.[2] ?? 0, p?.[3] ?? 0);
@@ -100,7 +104,11 @@ export class Wear extends MaterialPluginBase {
           }`,
           CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive = finalEmissive * vGlow + lm_in;
           if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
-            vec3 lm_root = texture2D(lmLight, vWear.xy).rgb * vWear.z;
+            vec3 lm_root = texture2D(lmLight, vWear.xy).rgb;
+            // a small picture packed twice keeps no hue in the dark, it makes red and green blotches there: below two or three lux only its brightness counts, and all over where the light has one hue
+            float lm_grey = dot(lm_root, vec3(0.30, 0.59, 0.11));
+            lm_root = lmLamp.w > 0.5 ? vec3(lm_grey) : mix(lm_grey * vec3(1.04, 1.0, 0.93), lm_root, smoothstep(0.04, 0.16, lm_grey));
+            lm_root *= vWear.z;
             finalDiffuse += baseColor * lm_root * lm_root * lmLamp.rgb;
           }`,
         };

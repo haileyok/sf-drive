@@ -41,6 +41,8 @@ export class Env {
   /** Light from the shops at this hour, times what the lamp map has of it; and whether the map tells shops from porches (nightlight.py; older ones don't). */
   shops = 1;
   shopMap = false;
+  /** its brightest colours stand for up to 192 lux instead of 32 (nightlight.py) */
+  lampBent = false;
   /** 0 dry .. 1 soaked. */
   wetness = 0;
   /** The evenings bring damp air from the sea and some of them drizzle: the streets get wet after sunset and dry in the morning. Off when a wetness is asked for. */

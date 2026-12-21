@@ -247,7 +247,7 @@ async function start() {
     if (lampsWanted) return;
     lampsWanted = true;
     // the pixel in its corner says how alpha is meant: 255 in maps that don't tell shops from porches
-    const t = cityPicture(["data/lampmap.webp", "data/lampmap.png"], scene, {}, (corner) => { env.shopMap = corner[3] < 200; env.lampMap = t; });
+    const t = cityPicture(["data/lampmap.webp", "data/lampmap.png"], scene, {}, (corner) => { env.shopMap = corner[3] < 200; env.lampBent = corner[3] < 96; env.lampMap = t; });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
   void after.then(lampMap);
