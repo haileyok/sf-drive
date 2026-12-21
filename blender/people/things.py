@@ -40,9 +40,12 @@ def pressed(h, g, hats, line=.003):
     q = hats[0]; o = np.flatnonzero(q["A"][:, 2] == 0); t = cKDTree(q["x"][o])
     def push(x): d, i = t.query(x, workers=8); i = o[i]; a = ((x - q["x"][i]) * q["n"][i]).sum(1); m = np.maximum(a + .0065, 0) * smooth(line - .004, line + .006, q["A"][i, 1]) * (d < .10); return x - q["n"][i] * m[:, None], m
     def close(x, H=q["over"]): r = -q["plane"](x); d = H.far(x); return x - H.out(x) * (np.maximum(d - .009 - .42 * np.maximum(r, 0), 0) * smooth(-.012, .004, r) * smooth(.10, .05, r))[:, None]      # just below the rim it lies close
-    h["x"] = close(push(h["x"])[0]); h["n"] = normals(h["x"], h["f"])
+    brow = lambda x: (x[:, 2] > q["over"].zc + .062) & (x[:, 1] > q["over"].ey + .026) & any(b["kind"] == "peak" for b in hats)          # nor does any come out between the crown of a cap and its peak
+    def bare(x, f): i = o[t.query(x, workers=8)[1]]; up = q["A"][i, 1] - line - .009 * smooth(q["over"].zc + .055, q["over"].zc + .035, x[:, 2]); return f[~((up > 0) | brow(x))[f].all(1)]          # what lies deep below the hat goes: coarse triangles of it would come through, at the forehead most of all
+    h["f"] = bare(h["x"], h["f"]); h["x"] = close(push(h["x"])[0]); h["n"] = normals(h["x"], h["f"])
+    if "cloud" in h: c, f = h["cloud"]; h["cloud"] = (close(push(c)[0]), bare(c, f))
     if g:
-        m = push(g["x"])[1]; bad = np.unique(g["strip"][m > .001]); k = ~np.isin(g["strip"], bad); new = np.cumsum(k) - 1; f = g["f"][k[g["f"]].all(1)]
+        m = push(g["x"])[1]; bad = np.unique(g["strip"][(m > .001) | brow(g["x"])]); k = ~np.isin(g["strip"], bad); new = np.cumsum(k) - 1; f = g["f"][k[g["f"]].all(1)]
         if k.sum() < 12: return None
         g["f"] = new[f]; g["strip"] = np.unique(g["strip"][k], return_inverse=True)[1]
         g["x"] = close(g["x"])

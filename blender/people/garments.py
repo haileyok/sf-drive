@@ -5,7 +5,7 @@ import time
 import numpy as np
 from scipy.spatial import cKDTree
 from forms import *
-from cloth3 import Sheet, Moving, run, sleeved
+from cloth3 import Sheet, Moving, ZUP, run, sleeved
 from mh import BI, BONES, norm, normals, Person
 
 H = .0105
@@ -62,23 +62,24 @@ def above(g, inner, gap, reach=.014, rounds=6):
     return many
 
 
-def settle(w, g, A, bend, weight, inner=(), thick=.003, give=0, fine=1, down=150, still=50, mu=.35, pin=None, quiet=False, hide=None, flex=None, rate=.3, press=1., slack=.99, cleft=False, **k):
+def settle(w, g, A, bend, weight, inner=(), thick=.003, give=0, fine=1, down=150, still=50, mu=.35, pin=None, quiet=False, hide=None, flex=None, rate=.3, press=1., slack=.99, cleft=False, ring=None, **k):
     """arms go from the pose of the form into the resting pose, a few movements crease the cloth, then it hangs still. What is worn below (inner) has both shapes too and moves with the body"""
     ends = () if not flex else (("farmL", "handL"), ("farmR", "handR")) if "farmL" in flex else (("shinL", "footL"), ("shinR", "footR")); m = Moving(w, (w.hand["L"] + w.hand["R"] > .35) if hide is None else hide, inner, ends if flex and "farmL" in flex else (), cleft)
     way_ = m if not flex or "farmL" in flex else Moving(w, ((w.hand["L"] + w.hand["R"] > .35) if hide is None else hide) | (w.W[:, [BI[a + S] for a in ("foot", "toe") for S in "LR"]].sum(1) > .5) & ("shinL" in flex), inner, ends); all_ = Moving(w, (w.hand["L"] + w.hand["R"] > .35) if hide is None else hide, [dict(q, x1=q["x"], n1=q["n"], arm1=sleeved(w, q)[cKDTree(q["x1"]).query(q["x"], workers=8)[1]]) for q in inner], ends if flex and "farmL" in flex else (), cleft); t0 = time.time();     # hands would catch the cloth on their way down
-    loose = [q for q in inner if q.get("free")]; lay = [(q["x0"], q["n0"]) for q in loose]; lay1 = [(q["x1"], q["n1"]) for q in loose]; kw = dict(weight=weight, thick=thick, mu=mu, own=True, press=press, slack=slack, **k); pn = lambda: None if pin is None else pin(g)
-    run(g, m.at(0, lay), 30, bend, sub=14, pin=pn(), **kw); S = dict(x0=g.x.copy(), n0=normals(g.x, g.f))
+    loose = [q for q in inner if q.get("free")]; lay = [(q["x0"], q["n0"]) for q in loose]; lay1 = [(q["x1"], q["n1"]) for q in loose]; kw = dict(weight=weight, thick=thick, mu=mu, own=True, press=press, slack=slack, **k); pn = lambda: None if pin is None else pin(g); rn = lambda: None if ring is None else ring(g)
+    run(g, m.at(0, lay), 30, bend, sub=14, pin=pn(), wind=rn(), **kw); S = dict(x0=g.x.copy(), n0=normals(g.x, g.f))
     def way(s):
         t = smooth(0, 1, (s + 1) / down); b_ = np.sin(np.pi * min((s + 1) / down, 1)) ** 2; return way_.at(t, [(a * (1 - t) + b * t, na) for (a, na), (b, nb) in zip(lay, lay1)], flex and {j: (ax, d * b_) for j, (ax, d) in flex.items()})
-    run(g, way, down, bend, sub=18, give=give, rate=rate, pin=pn(), **kw); run(g, m.at(1, lay1), still, bend, sub=18, give=give, rate=.05, damp=.86, pin=pn(), **kw); run(g, all_.at(1, lay1), 16, bend, sub=18, damp=.8, pin=pn(), **kw); S |= dict(x1=g.x.copy(), n1=normals(g.x, g.f))
-    for i in range(fine): g.keep = .7; A = g.finer(A); run(g, all_.at(1, [(q["x"], q["n"]) for q in loose]), 34, bend, sub=40, give=give * 1.5, damp=.84, pin=pn(), **kw)
+    run(g, way, down, bend, sub=18, give=give, rate=rate, pin=pn(), wind=rn(), **kw); run(g, m.at(1, lay1), still, bend, sub=18, give=give, rate=.05, damp=.86, pin=pn(), wind=rn(), **kw); run(g, all_.at(1, lay1), 16, bend, sub=18, damp=.8, pin=pn(), wind=rn(), **kw); S |= dict(x1=g.x.copy(), n1=normals(g.x, g.f))
+    for i in range(fine): g.keep = .7; A = g.finer(A); run(g, all_.at(1, [(q["x"], q["n"]) for q in loose]), 34, bend, sub=40, give=give * 1.5, damp=.84, pin=pn(), wind=rn(), **kw)
     if inner: above(g, inner, thick * .8)
     if not quiet: print("      %d corners, %.0f s" % (len(g.x), time.time() - t0), flush=True)
     return A, S
 
 
-def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, elbow=.012, cuff=.006, drape=.35, bridge=.10, neck=(.030, -.052), wide=.082, front=None, bend=2e-5, weight=.2, inner=(), thick=.003, give=0, kind="tee", part=2, h=H, cuffed=0., long=1.02, tight=None, band=0., high=None, fine=1, stiffer=5., flare=None, full=0., hole=.012, bent=60, **k):
-    """shirts, sweaters, jackets, coats, dresses above the waist. hem: height of its lower edge; sleeve: 0 shoulder, 1 elbow, 2 wrist; neck: height of the opening behind and in front, from the root of the neck;
+def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, elbow=.012, cuff=.006, drape=.35, bridge=.10, neck=(.030, -.060), wide=.082, front=None, bend=2e-5, weight=.2, inner=(), thick=.003, give=0, kind="tee", part=2, h=H, cuffed=0., long=1.02, tight=None, band=0., high=None, fine=1, stiffer=5., flare=None, full=0., hole=.012, bent=60, snug=None, rise=None, **k):
+    """snug: the opening follows the neck itself, that many metres from it, instead of a circle `wide` across: what carries a collar has to sit close. rise: how high it may go in front, at the side and behind, from the root of the neck: a collar that begins half way up the neck ends at the cheeks.
+    shirts, sweaters, jackets, coats, dresses above the waist. hem: height of its lower edge; sleeve: 0 shoulder, 1 elbow, 2 wrist; neck: height of the opening behind and in front, from the root of the neck;
     front: how far an open front gapes (metres to each side) or None; drape: how much it follows the waist (0: hangs straight from the widest); cuffed / band: how much narrower the last centimetres are;
     front as dict(y=(..), gap=(..)): an opening that changes with the height; sleeve 0: armholes, `hole` away from the arm; flare: metres it widens per metre below the waist; full: more cloth round the hem than the form has"""
     if isinstance(front, dict): ys, gs = front["y"], front["gap"]; front = lambda y: np.interp(y, ys, gs)
@@ -86,9 +87,10 @@ def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, e
     legs = w.leg["L"] + w.leg["R"]; G = Grid(lo, hi, .0085); trunk = (w.trunk + w.neck * 0 + legs * (w.p[:, 1] > y0 - .05) > .5) & (w.p[:, 1] < T + .075)
     if hem < w.crotch: trunk |= (legs > .5) & (w.p[:, 1] > y0 - .05)
     yc, yw, yh = J["uarmL"][1] - .10, J["spine"][1] + .02, J["thighL"][1]; ey = lambda p, n: np.interp(p[:, 1], [yh - .3, yh, yw, yc, J["uarmL"][1] + .02, T + .02], [hip, hip, waist, chest, chest * .55, .003])
-    F = w.field(G, trunk, ey); bridge = min(bridge, hi[2] - w.p[trunk, 2].max() - .03, w.p[trunk, 2].min() - lo[2] - .03)      # wider than the room before the body the closing would run out of the grid: a beak at the hem
+    F = F0 = w.field(G, trunk, ey); bridge = min(bridge, hi[2] - w.p[trunk, 2].max() - .03, w.p[trunk, 2].min() - lo[2] - .03)      # wider than the room before the body the closing would run out of the grid: a beak at the hem
     try:
         F1 = closing(G, F, min(bridge, .10)); up = smooth(yc - .10, yc + .0, G.ax[1])[None, :, None]; F = F1 if bridge <= .10 else F1 * up + closing(G, F, bridge) * (1 - up)      # over the shoulders only narrow hollows are bridged, or the cloth makes a tent to the neck
+        X_, Z_ = G.ax[0][:, None, None], G.ax[2][None, None]; k_ = smooth(.18, .11, np.hypot(X_, Z_ - J["neck"][2])) * smooth(T - .075, T - .030, G.ax[1])[None, :, None]; F = F * (1 - k_) + closing(G, F0, .025) * k_          # beside the neck it lies on the shoulder: a tent there would carry the collar out and up
     except ValueError: pass
     kd = 2.5 + (drape - 2.5) * smooth(yc + .02, yc - .12, G.ax[1])
     if flare is not None: kd = kd + (-flare - kd) * smooth(yw - .02, yw - .12, G.ax[1])
@@ -107,11 +109,20 @@ def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, e
     # the openings
     s = np.where(arm, (sleeve - t) * .27, v[:, 1] - hem); v, f, A = clip(v, f, A, s)
     if sleeve <= 0: v, f, A = clip(v, f, A, G.at(A_, v)); v, f, A = biggest(v, f, A)
-    around = (w.neck > .5) & (np.abs(w.p[:, 1] - T - .015) < .02); zc = (w.p[around, 2].max() + w.p[around, 2].min()) / 2; r = np.hypot(v[:, 0], v[:, 2] - zc); ny = T + neck[0] + (neck[1] - neck[0]) * smooth(-.06, .105 if front is None else .07, v[:, 2] - zc); s = np.where(r < .19, np.minimum(np.maximum(ny - v[:, 1], (r - wide) * .9 if high is None else -1), T + max(.045, neck[0] + .012) - v[:, 1] if high is None else 1), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
-    if front is not None: gap = front if callable(front) else (lambda y: np.full(len(y), front)); s = np.where((v[:, 2] > J["chest"][2] + .02) & (A[:, 2] == 0), np.abs(v[:, 0]) - gap(v[:, 1]), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
+    around = (w.neck > .5) & (np.abs(w.p[:, 1] - T - .015) < .02); zc = (w.p[around, 2].max() + w.p[around, 2].min()) / 2; r = np.hypot(v[:, 0], v[:, 2] - zc); ny = T + neck[0] + (neck[1] - neck[0]) * smooth(-.06, .105 if front is None else .07, v[:, 2] - zc); 
+    if snug is not None and high is None:
+        u = np.unique(w0.f); c = w0.P.v0[u]; c = c[(np.abs(c[:, 1] - T - .016) < .016) & (np.hypot(c[:, 0], c[:, 2] - zc) < .105) & (np.abs(c[:, 0]) < .1)]; ca, cr = np.arctan2(c[:, 0], c[:, 2] - zc), np.hypot(c[:, 0], c[:, 2] - zc); t_ = np.linspace(-np.pi, np.pi, 73); da = (t_[:, None] - ca[None] + np.pi) % (2 * np.pi) - np.pi; k_ = np.exp(-(da / .22) ** 2); R = (k_ * cr).sum(1) / k_.sum(1); wide = np.interp(np.arctan2(v[:, 0], v[:, 2] - zc), t_, R) + snug
+    s = np.where(r < .19, np.minimum(np.maximum(ny - v[:, 1], (r - wide) * .9 if high is None else -1), T + max(.045, neck[0] + .012) - v[:, 1] if high is None else 1), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
+    if rise is not None and high is None: t_ = np.abs(np.degrees(np.arctan2(v[:, 0], v[:, 2] - zc))); s = np.where(np.hypot(v[:, 0], v[:, 2] - zc) < .19, T + np.interp(t_, [0, 38, 80, 110, 180], [rise[0], rise[0] * .8 + rise[1] * .2, rise[1], rise[1], rise[2]]) - v[:, 1], 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
+    if front is not None: gap = front if callable(front) else (lambda y: np.full(len(y), front)); wide_ = (lambda y: np.minimum(gap(y), .062 + .42 * np.maximum(T + .005 - y, 0))) if snug is not None else gap; s = np.where((v[:, 2] > J["chest"][2] + .02) & (A[:, 2] == 0), np.abs(v[:, 0]) - wide_(v[:, 1]), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)          # an open coat hangs from the sides of the neck, not from the shoulders
     # the neck holds a garment up: its opening keeps its height
     nk = np.concatenate([v[r] for r in loops(f)]); nk = nk[(np.hypot(nk[:, 0], nk[:, 2] - zc) < .17) & (nk[:, 1] > T - (.12 if front is None else .035)) & (np.abs(nk[:, 0]) < .17)]; tn = cKDTree(nk) if len(nk) else None
     def held(g): i = np.flatnonzero(tn.query(g.r)[0] < .011); return i, g.r[i, 1] - .002
+    def ringed(g):
+        """an open coat does not slide off the shoulders: what carries its collar stays as wide as it was cut"""
+        on = np.flatnonzero(g.used); r0 = g.r[on]; k_ = (tn.query(r0)[0] < .012) * 2500.; l0 = np.hypot(r0[:, 0], r0[:, 2] - zc) + .003; c = np.array([0, 0, zc + w0.P.J["neck"][2] - J["neck"][2]])
+        def pull(x, s): e = (x @ ZUP - c) * [1, 0, 1]; l = np.linalg.norm(e, axis=1); return (-e * (np.minimum(np.maximum(l - l0, 0) * k_, 300) / np.maximum(l, 1e-6))[:, None]) @ ZUP.T
+        return pull
     W = hanging(w, v, evened(carried(w, v), f, len(v), 6), hem)
     def longer(a, b):
         k = np.ones(len(a)); m = (a + b) / 2; d = norm(b - a); y = m[:, 1]
@@ -123,7 +134,7 @@ def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, e
         return k
     st = np.ones(len(v)) if front is None else 1 + stiffer * smooth(.13, .05, np.abs(v[:, 0]) - (0 if callable(front) else front)) * (v[:, 2] > J["chest"][2]) * (A[:, 2] == 0); A_0 = np.hstack([A, W])
     for tries in range(4):
-        g = Sheet(v, f, h, st, longer); A, S = settle(w0, g, A_0, bend, weight, inner, thick, give, fine, pin=held if tn is not None else None, flex=dict(farmL=([1, 0, 0], -bent), farmR=([1, 0, 0], -bent)) if sleeve > 1.2 else None, cleft=True, **k); bad = escaped(w0, g, sleeve, inner) if sleeve > 1.2 else 0
+        g = Sheet(v, f, h, st, longer); A, S = settle(w0, g, A_0, bend, weight, inner, thick, give, fine, pin=held if tn is not None else None, ring=ringed if tn is not None and front is not None and snug is not None else None, flex=dict(farmL=([1, 0, 0], -bent), farmR=([1, 0, 0], -bent)) if sleeve > 1.2 else None, cleft=True, **k); bad = escaped(w0, g, sleeve, inner) if sleeve > 1.2 else 0
         if bad < .02: break
         print("      %.0f %% of the forearms are outside: slower, less bent" % (100 * bad), flush=True); bent *= .55; k["down"] = k.get("down", 150) + 60; k["slack"] = .96 - .02 * tries; k["press"] = .7
     return finish(g, A[:, :7], A[:, 7:], S, kind, part)

@@ -135,8 +135,8 @@ def lycra(q, shorts=False, **k):
 
 def nylon(q, step=.068, zip_=True, rough=.54, **k):
     """down jackets: lines of stitching, small creases that run away from them, a zip"""
-    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = A[:, 1] + .004 * np.sin(A[:, 0] * 21 + 3) * (wh == 0); d = np.where(wh < 3, np.abs(v / step - np.round(v / step)) * step, 9); d = d if step < 1 else d * 0 + 9; cr = fbm(np.stack([A[:, 0], v * .22, wh], 1), 130, 3, 4) - .5; near = np.exp(-(d / .014) ** 2) * (wh < 3); c = 1 + .10 * (fbm(p, 14, 3, 2) - .5) + .20 * cr * near; c = c * (1 - .30 * line(d, .0014)); h = .0016 * cr * near - .0008 * line(d, .0016); J = q["w"].J; f = (wh == 0) & (p[:, 2] > J["chest"][2]); z = np.where(f, np.abs(p[:, 0]), 9); h += .0018 * smooth(.012, .009, z); c = c * (1 - .35 * line(z - .012, .0016)); a = np.where(f & (p[:, 1] < J["spine"][1] + .03) & (p[:, 1] > J["spine"][1] - .12), np.abs(np.abs(p[:, 0]) - .125 - .25 * (p[:, 1] - J["spine"][1])), 9); c = c * (1 - .45 * line(a, .0026)); h -= .001 * line(a, .003); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .25 * line(s, .0018)); col = c[:, None] * ALL; t = np.ones(len(c)); ro = rough + .10 * (fbm(p, 60, 2, 5) - .5)
-    if zip_: m = z < .0030; col[m] = np.array([.05, .05, .05]) * (.6 + .8 * smooth(.3, .6, np.abs((p[m, 1] / .003) % 1 - .5) * 2))[:, None]; t = np.where(m, 0, t); ro = np.where(m, .4, ro)
+    A, p = q["A"], q["A"][:, 4:7]; r = q["rim"]; wh = A[:, 2]; v = A[:, 1] + .004 * np.sin(A[:, 0] * 21 + 3) * (wh == 0); d = np.where(wh < 3, np.abs(v / step - np.round(v / step)) * step, 9); d = d if step < 1 else d * 0 + 9; cr = fbm(np.stack([A[:, 0], v * .22, wh], 1), 130, 3, 4) - .5; near = np.exp(-(d / .014) ** 2) * (wh < 3); c = 1 + .10 * (fbm(p, 14, 3, 2) - .5) + .20 * cr * near; c = c * (1 - .30 * line(d, .0014)); h = .0016 * cr * near - .0008 * line(d, .0016); J = q["w"].J; f = ((wh == 0) | (wh == 5)) & (p[:, 2] > np.where(p[:, 1] > J["neck"][1] - .06, J["neck"][2], J["chest"][2])); z = np.where(f, np.abs(p[:, 0]), 9); h += .0018 * smooth(.012, .009, z); c = c * (1 - .35 * line(z - .012, .0016)); a = np.where(f & (p[:, 1] < J["spine"][1] + .03) & (p[:, 1] > J["spine"][1] - .12), np.abs(np.abs(p[:, 0]) - .125 - .25 * (p[:, 1] - J["spine"][1])), 9); c = c * (1 - .45 * line(a, .0026)); h -= .001 * line(a, .003); s = np.where(wh < 3, np.abs(A[:, 3]), 9); c = c * (1 - .25 * line(s, .0018)); col = c[:, None] * ALL; t = np.ones(len(c)); ro = rough + .10 * (fbm(p, 60, 2, 5) - .5)
+    if zip_: m = z < .0030; col[m] = np.array([.05, .05, .05]) * (.6 + .8 * smooth(.3, .6, np.abs((np.where(wh == 5, A[:, 1], p[:, 1])[m] / .003) % 1 - .5) * 2))[:, None]; t = np.where(m, 0, t); ro = np.where(m, .4, ro)
     return col, t, ro, h
 
 
@@ -187,27 +187,30 @@ def lips():
     return np.clip(o, 0, 1)
 
 
-def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=(.84, .47, .46), freckles=0., **k):
+def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=None, freckles=0., vary=1, root=.45, **k):
     """x: places in the resting pose; the landmarks come from the corners of the base mesh"""
-    x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00016 * po + .00010 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
+    x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00010 * po + .00007 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
     def ball(p, r): return np.exp(-(((np.stack([lx, x[:, 1], x[:, 2]], 1) - p) / r) ** 2).sum(1))
-    red += blush * .55 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.021, .017, .03]) * hd + .75 * ball(H["tip"], [.013, .013, .016]) * hd + .40 * ball(H["chin"], [.014, .012, .02]) * hd + .75 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
-    red += hand * (.35 + .5 * smooth(.45, .62, fbm(x, 70, 2, 6))); red *= .7 + .6 * fbm(x, 45, 3, 4); c *= 1 + .16 * m[:, None] * [.5, 1, 1.1]; c *= 1 + np.minimum(red, 1.1)[:, None] * [.07, -.27, -.24]
+    red += blush * .55 * ball([H["ex"] + .014, H["ey"] - .034 * H["k"], H["ez"]], [.021, .017, .03]) * hd + .50 * ball(H["tip"], [.013, .013, .016]) * hd + .40 * ball(H["chin"], [.014, .012, .02]) * hd + .75 * smooth(H["xe"] - .004, H["xe"] + .004, lx) * hd
+    red += hand * (.35 + .5 * smooth(.45, .62, fbm(x, 70, 2, 6))); red += hd * .22 * smooth(.42, .70, fbm(x, 85, 3, 15)); red *= .55 + .9 * fbm(x, 55, 4, 4); c *= 1 + .20 * m[:, None] * [.5, 1, 1.1]; c *= 1 + (.05 * f * smooth(.028, .050, y))[:, None] * [.2, .1, -1.2]; c *= 1 + np.minimum(red, 1.1)[:, None] * [.07, -.27, -.24]
     # shaved beard: cooler and darker
     jaw = smooth(H["tip"][1] - .012, H["tip"][1] - .024, x[:, 1]) * smooth(H["ez"] - .115, H["ez"] - .07, x[:, 2]) * hd; jaw = jaw * smooth(H["chin"][1] - .045, H["chin"][1] - .02, x[:, 1])
     if man: st = .55 + .45 * smooth(.45, .75, noise(x, 1300, 9)); c *= 1 - (.16 + .5 * beard) * (jaw * st)[:, None] * [1.05, .95, .80]
     # round the eyes
     d = np.sqrt((ex / .021) ** 2 + ((y + .008) / .013) ** 2); c *= 1 - .13 * (np.exp(-d ** 2) * f)[:, None] * [.95, 1.02, .98] * (1 + age / 80); e = np.linalg.norm(np.stack([lx - H["ex"], x[:, 1] - H["ey"], x[:, 2] - H["ez"]], 1), axis=1) - H["er"]; rim = smooth(.0050, .0022, e) * hd; upper = smooth(-.004, .002, x[:, 1] - H["ey"]); c *= 1 - rim[:, None] * (.35 + .60 * upper)[:, None] * [1, 1, .98]
-    # brows: hairs that lean outwards
-    a = (lx - (H["ex"] - .019)) / .047; mid = .0235 + .0042 * np.sin(np.clip(a, 0, 1) * 2.35) - .004 * smooth(.6, 1.05, a); th = .0046 * smooth(-.04, .12, a) * (1 - .72 * smooth(.45, 1.05, a)) * (1.25 if man else .85) * brow; d = np.abs(y - mid) / np.maximum(th, 1e-5); hr = noise(np.stack([lx * 1.0 - y * .9, y * 1.0, x[:, 2] * 0], 1), [1500, 260, 1], 21); b = smooth(1.25, .55, d + .5 * (hr - .5)) * smooth(-.05, .03, a) * smooth(1.06, .92, a) * f * (.62 + .5 * hr); c *= 1 - np.clip(b * 1.15, 0, .95)[:, None] * np.array([.86, .88, .90]) * (browtone or (1. if age < 62 else .55))
-    # lips
-    L = np.clip(q["lips"], 0, 1); L = smooth(.30, .62, L + .10 * m); c = c * (1 - L[:, None]) + c * L[:, None] * np.array(lip) * (1 + .15 * (noise(x, [900, 60, 900], 5) - .5))[:, None]; li = np.flatnonzero(q["lips"] > .5); h -= L * .0002 * noise(x, [1100, 60, 60], 7)
+    # brows: hairs that lean outwards, thin where they begin and end, no two people the same
+    own = np.random.default_rng(vary); v0, v1, v2, v3, v4 = own.uniform(-1, 1, 5); a = (lx - (H["ex"] - .0185 - .0015 * v0)) / (.0465 + .002 * v1); mid = .0232 + (.0040 + .0012 * v2) * np.sin(np.clip(a, 0, 1) * 2.35) - (.0045 + .0010 * v3) * smooth(.58, 1.05, a); th = (.0056 if man else .0043) * brow * (1 + .18 * v4) * (.55 + .45 * smooth(-.05, .22, a)) * (1 - .62 * smooth(.45, 1.05, a)); d = (y - mid) / np.maximum(th, 1e-5); lean = np.where(a < .3, .5, -.7); hr = .6 * noise(np.stack([lx + lean * y, y * .22, 0 * y], 1), 1050, 21) + .4 * noise(np.stack([lx + lean * y, y * .4, 0 * y], 1), 520, 22)
+    b = np.where(d > 0, smooth(1.45, .05, d + .7 * (hr - .5)), smooth(1.25, .30, -d + .5 * (hr - .5))) * smooth(-.12, .26, a + .25 * (hr - .5)) * smooth(1.10, .72, a) * f * (.40 + 1.0 * smooth(.25, .75, hr)); c *= 1 - np.clip(b * (1.02 if man else .92), 0, .88)[:, None] * np.array([.82, .87, .91]) * (browtone or (1. if age < 62 else .5)); h += b * .00010
+    # roots of the hair in the skin, before the hair itself begins
+    if q.get("scalp") is not None: sc = q["scalp"]; g = smooth(-.0045, .0095, sc + .0030 * (noise(x, [420, 160, 420], 17) - .5) + .0025 * (noise(x, 1100, 18) - .5)); c *= 1 - (root * g)[:, None] * [.90, .96, 1.]; red = red * (1 - g)
+    # lips: soft edges, the upper one darker, the line between them
+    lp = q["lips"]; li = np.flatnonzero(lp > .5); L = smooth(.34, .74, lp + .16 * m); wide = lx[li].max() if len(li) else .02; mouth = x[li, 1].mean() if len(li) else 0; cy = x[li[lx[li] > wide * .82], 1].mean() if len(li) else 0; L = np.maximum(L, .8 * smooth(wide * 1.30, wide * .96, lx) * smooth(wide * .7, wide * .9, lx) * smooth(.0036, .0014, np.abs(x[:, 1] - cy)) * f); tone = np.array(lip if lip is not None else (.93, .70, .66) if man else (.80, .40, .40) if own.random() < .16 else (.90, .60, .575)) * (1 + .05 * own.uniform(-1, 1, 3)); upper = smooth(-.0015, .0015, x[:, 1] - mouth); c = c * (1 - L[:, None]) + c * L[:, None] * tone * (1 - .10 * upper + .13 * (noise(x, [900, 60, 900], 5) - .5))[:, None]; h -= L * .0002 * noise(x, [1100, 60, 60], 7)
     if len(li) > 5:                                                            # behind the lips it is dark
-        mo = np.flatnonzero(hd & (q["lips"] < .45) & (lx < .032)); T_ = cKDTree(x[li][:, :2]); dd, j = T_.query(x[mo][:, :2]); back_ = smooth(.0025, .0065, x[li][j, 2] - x[mo, 2]) * smooth(.008, .004, dd); c[mo] = c[mo] * (1 - back_[:, None] * [.80, .90, .90])
+        mo = np.flatnonzero(hd & (q["lips"] < .45) & (lx < wide * .84) & (np.abs(x[:, 1] - mouth) < .0045)); T_ = cKDTree(x[li][:, :2]); dd, j = T_.query(x[mo][:, :2]); back_ = smooth(.0025, .0065, x[li][j, 2] - x[mo, 2]) * smooth(.008, .004, dd); c[mo] = c[mo] * (1 - back_[:, None] * [.80, .90, .90])
     if freckles: s = smooth(.70, .80, noise(x, 420, 31)) * smooth(.35, .6, fbm(x, 40, 2, 33)) * (ball([H["ex"] * .8, H["ey"] - .03, H["ez"]], [.04, .03, .06]) + .15); c *= 1 - freckles * s[:, None] * [.25, .42, .52]
     if age > 45: s = smooth(.74, .80, noise(x, 190, 41)) * (.5 + hand); a_ = (age - 45) / 35; c *= 1 - .30 * a_ * s[:, None] * [.6, 1, 1.1]; fo = f * smooth(.030, .040, y) * smooth(.075, .06, y) * smooth(.045, .03, lx); h -= fo * .0011 * a_ * np.clip(np.sin((y + .004 * np.sin(lx * 60)) * 760), 0, 1) ** 3; cf = f * smooth(.014, .022, ex) * smooth(.045, .03, ex) * smooth(.022, .010, np.abs(y)); h -= cf * .0008 * a_ * np.clip(np.sin(np.arctan2(y, ex) * 26), 0, 1) ** 2
     # nails
-    tz = f * np.clip(smooth(.034, .012, lx) * smooth(H["tip"][1] - .02, H["tip"][1], x[:, 1]) + smooth(.050, .030, lx) * smooth(.028, .045, y), 0, 1); ro = .65 - .15 * tz - .18 * L + .10 * m + .06 * po
+    tz = f * np.clip(smooth(.034, .012, lx) * smooth(H["tip"][1] - .02, H["tip"][1], x[:, 1]) + smooth(.050, .030, lx) * smooth(.028, .045, y), 0, 1); ro = .64 - .21 * tz - .16 * L + .12 * m + .08 * po; ro = np.where(hd, ro, ro + .06)
     far = k.get("far")
     if far is not None:                                                        # at 40 m a face is skin with two darker spots and a hint of a mouth
         fa = far & hd; u = .82 * np.exp(-((ex / .017) ** 2 + ((y - .006) / .015) ** 2)) * f; mo = .34 * np.clip(q["lips"], 0, 1) * f; b_ = np.ones((len(x), 3)) * (1 - .10 * smooth(H["tip"][1] - .02, H["chin"][1] - .02, x[:, 1]))[:, None]; b_ = b_ * (1 - u[:, None] * [.55, .62, .66]) * (1 - mo[:, None] * [.35, .75, .75]); 
@@ -218,13 +221,39 @@ def skin(q, age=30, man=False, beard=0., brow=1., browtone=None, blush=1., lip=(
 
 def eye(q, iris=(.09, .05, .025), far=None, **k):
     """A: where on the ball: 4..6 = direction from its middle"""
-    d = norm(q["A"][:, 4:7]); a = np.degrees(np.arccos(np.clip(d[:, 2], -1, 1))); an = np.arctan2(d[:, 1], d[:, 0]); c = np.array([.60, .57, .54]) * (1 - .25 * smooth(35, 75, a))[:, None] * (1 - np.array([.0, .10, .10]) * smooth(25, 60, a)[:, None]); f = .7 + .6 * noise(np.stack([np.cos(an), np.sin(an), a * .02], 1), 9, 3); ir = np.array(iris) * f[:, None] * (1 + .9 * smooth(16, 9, a))[:, None]; m = smooth(23.0, 21.4, a)[:, None]; ir = ir * (1 - .65 * smooth(18.5, 22, a))[:, None]; c = c * (1 - m) + ir * m; c = c * (1 - smooth(9.2, 8.2, a))[:, None] + .004; up = smooth(.05, .42, d[:, 1]); c = c * (1 - .55 * up)[:, None]; c = c if far is None else np.where(far[:, None], [.10, .068, .052], c); return c, np.zeros(len(a)), np.where(far, .6, .10) if far is not None else np.full(len(a), .10), np.zeros(len(a))
+    d = norm(q["A"][:, 4:7]); a = np.degrees(np.arccos(np.clip(d[:, 2], -1, 1))); an = np.arctan2(d[:, 1], d[:, 0]); c = np.array([.50, .47, .445]) * (1 - .25 * smooth(35, 75, a))[:, None] * (1 - np.array([.0, .10, .10]) * smooth(25, 60, a)[:, None]); f = .7 + .6 * noise(np.stack([np.cos(an), np.sin(an), a * .02], 1), 9, 3); ir = np.array(iris) * f[:, None] * (1 + .9 * smooth(16, 9, a))[:, None]; m = smooth(23.0, 21.4, a)[:, None]; ir = ir * (1 - .65 * smooth(18.5, 22, a))[:, None]; c = c * (1 - m) + ir * m; c = c * (1 - smooth(9.2, 8.2, a))[:, None] + .004; up = smooth(.05, .42, d[:, 1]); c = c * (1 - .55 * up)[:, None]; c = c if far is None else np.where(far[:, None], [.10, .068, .052], c); return c, np.zeros(len(a)), np.where(far, .6, .10) if far is not None else np.full(len(a), .10), np.zeros(len(a))
 
 
 def hair_(q, root=.0, tips=.30, even=0., **k):
     """single hairs along the locks, every lock with its own tone, dark where it comes out of the head, lighter where it ends"""
     from hair import strands
-    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.72 + .46 * s + .34 * (rn - .5)) * (1 - .24 * np.clip(ac, 0, 1.3) ** 2) * (.72 + .28 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); c = c * (1 - even) + even * (.86 + .22 * (c - .9)); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); return g, np.ones(len(c)), .62 + .10 * (1 - s), .00035 * s
+    h = q["piece"]; h = h.get("base", h); s, sl, rn, tg, end, ac = strands(h, q["x"], q["n"]); s = smooth(.12, .88, s); c = (.72 + .46 * s + .34 * (rn - .5)) * (1 - .24 * np.clip(ac, 0, 1.3) ** 2) * (.72 + .28 * smooth(0, .30, end) + tips * smooth(.45, 1, end)) + root * 0; c = np.maximum(c, .10); c = c * (1 - even) + even * (.86 + .22 * (c - .9)); g = np.stack([c * 1.0, c * (.985 + .03 * rn), c * (.96 + .06 * rn)], 1); curly = h.get("style") in ("afro", "curly"); ro = (.90 if curly else .66) + .08 * (1 - s); high = .00035 * s
+    if curly and q["piece"]["kind"] != "wisps": z, deep = coils(q["x"], q["n"], *((.0088, .0036) if h["style"] == "afro" else (.0118, .0043))); z = z if h["style"] == "afro" else .28 + .5 * z + .22 * s; g = (.52 + .62 * z)[:, None] * (.62 + .38 * deep)[:, None] * (.90 + .20 * rn)[:, None] * [1., .985, .965]; s = z; high = .0011 * z * deep
+    # how much of the hair is there: thin ends come apart into strands, and at the hairline the skin shows between the roots
+    if q["piece"]["kind"] == "wisps": return g, strand(q["A"][:, 0], q["A"][:, 1], q["A"][:, 3], q["piece"].get("base", {}).get("style")), ro, 0 * s
+    A = q["A"]; k = smooth(.0090, .0015, A[:, 3]) * (.35 + .65 * smooth(.35, .95, end)); o = smooth(-.14, .14, s - (1.20 * k - .30)); l = np.clip(A[:, 1] / .0115, -.3, 1); o = np.minimum(o, np.where(A[:, 0] < .0085, smooth(-.16, .16, s + 1.25 * l - .66), 1)); return g, o, ro, high
+
+
+def coils(x, n, cell, turn):
+    """small curls over a surface: each is a spiral about `cell` across whose hairs are `turn` apart, one lying over the next. Gives how high the hair is (0..1) and how deep the place between them"""
+    k = np.floor(x / (cell * .62)).astype(np.int64); _, i = np.unique(k @ [73856093, 19349663, 83492791], return_index=True); c, m = x[i], n[i]; rg = np.random.default_rng(5); r = rg.random((len(c), 5)); a = norm(np.cross(m, norm(r[:, :3] - .5))); b = np.cross(m, a); d, j = cKDTree(c).query(x, 7, workers=8); e = x[:, None] - c[j]; u, v = (e * a[j]).sum(-1), (e * b[j]).sum(-1) * (1 + .5 * r[j, 4]); l = np.hypot(u, v); w_ = .9 * r[j, 3] - 1.3 * (l / cell) ** 2 - .6 * (np.abs((e * m[j]).sum(-1)) / cell); q = w_.argmax(1); t = np.arange(len(x)); l, u, v, h = l[t, q], u[t, q], v[t, q], r[j[t, q]]; ring = .5 + .5 * np.sin(6.283 * (l / turn + h[:, 0]) + np.sign(h[:, 1] - .5) * np.arctan2(v, u)); top = np.sort(w_, 1); return np.clip(ring * (1 - .35 * smooth(cell * .35, cell * .8, l)) + .16 * (h[:, 2] - .5), 0, 1), smooth(.0, .22, top[:, -1] - top[:, -2]) * smooth(cell * 1.1, cell * .5, l)
+
+
+def strand(u, v, i, style=None):
+    """a lock (across -1..1, along 0..1) that comes apart into single strands towards its end"""
+    from hair import rnd
+    i = np.floor(i) % 14; k = u * 2.6 + rnd(i, 3) * 9 + .5 * np.sin(v * 5 + rnd(i, 5) * 6); c = np.floor(k); f = k - c; a, b = rnd(c + 13 * i, 7), rnd(c + 1 + 13 * i, 7); n = a + (b - a) * f * f * (3 - 2 * f); fine = noise(np.stack([u * 9 + i * 7, v * 2.2 + i, i], 1), [1, 1, 1], 5); e = smooth(.0, .22, v); return smooth(-.10, .10, .62 * n + .38 * fine - (.05 + .80 * smooth(.25, 1.02, v)) + .12 - .45 * smooth(.62, 1., np.abs(u))) * e
+
+
+def curls(q, **k):
+    """small coils on a card, seen from the side: turns in front lighter than those behind. A: across, along, 5, which picture"""
+    A = q["A"]; c, o, ao = np.full(len(A), .5), np.zeros(len(A)), np.ones(len(A)); style = q["piece"].get("style", "curly"); afro = style == "afro"
+    for i in np.unique(np.round(A[:, 3])):
+        m = np.flatnonzero(np.round(A[:, 3]) == i); rg = np.random.default_rng(int(i) + 11); P, Z, S, R = [], [], [], []
+        for j in range(9 if afro else 6):
+            s = np.linspace(0, 1, 420); r = rg.uniform(.10, .17) if afro else rg.uniform(.15, .25); turns = rg.uniform(3.2, 5.2) if afro else rg.uniform(1.8, 3.2); f = 2 * np.pi * (turns * s + rg.random()); x0 = rg.uniform(-.72, .72); y1 = rg.uniform(.25, .82); x1 = x0 * 1.05 + rg.uniform(-.28, .28); r = r * (1 - .35 * s); P.append(np.stack([x0 + (x1 - x0) * s + r * np.cos(f), -1.05 + (y1 + 1.05) * s + .62 * r * np.sin(f)], 1)); Z.append(np.sin(f) + rg.uniform(-.8, .8)); S.append(s); R.append(np.full(len(s), rg.uniform(.045, .075)) * (1 - .55 * s ** 3))
+        P, Z, S, R = np.vstack(P), np.concatenate(Z), np.concatenate(S), np.concatenate(R); d, j = cKDTree(P).query(A[m, :2], 14, workers=8); cov = smooth(1.25, .55, d / R[j]); z = np.where(cov > .3, Z[j], -9); b = z.argmax(1); a = np.arange(len(m)); o[m] = cov.max(1); jj = j[a, b]; c[m] = (.50 + .20 * np.clip(Z[jj], -1.4, 1.4)) * (.80 + .30 * S[jj]); root = smooth(-.35, -.95, A[m, 1]); o[m] = np.maximum(o[m], root * smooth(1., .75, np.abs(A[m, 0]))); ao[m] = .50 + .50 * smooth(-1., .1, A[m, 1])
+    q["ao"] = ao; c = np.maximum(c * 1.25, .18); return np.stack([c] * 3, 1), o, np.full(len(c), .92), 0 * c
 
 
 def plain(q, colour=(.02, .02, .02), rough=.5, tint=0., **k): return np.tile(np.array(colour, float), (len(q["x"]), 1)), np.full(len(q["x"]), float(tint)), np.full(len(q["x"]), rough), np.zeros(len(q["x"]))
@@ -261,4 +290,4 @@ def sack(q, colour=(.36, .22, .12), paper=True, **k):
     return np.array(colour) * c[:, None], np.zeros(len(c)), ro, h
 
 
-KIND = dict(sack=sack, hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, plain=plain)
+KIND = dict(sack=sack, hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, curls=curls, plain=plain)

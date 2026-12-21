@@ -116,13 +116,13 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
-    cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cw_c.a * step(cwKind, 5.5));
+    cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cwKind > 0.5 && cwKind < 1.5 ? 1.0 : cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
-      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair grows thin towards its outline: the pictures before this one make a soft edge of it
+      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
         float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW))), cw_h = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(cwDraw.z * 61.0), vec2(0.06711056, 0.00583715))));
-        if (cw_h > 0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r)) discard;
+        if (cw_h >= smoothstep(0.22, 0.72, cw_c.a) * (0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r))) discard;
       }
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
@@ -159,7 +159,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo));",
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
 #ifdef REFLECTION
-    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo;  // lids and brows stand before the street, only the sky from above gets in
+    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };
