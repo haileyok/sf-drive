@@ -131,9 +131,9 @@ def whole(v, f, r):
     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]; _, i = np.unique(np.sort(f, 1), axis=0, return_index=True); f = f[np.sort(i)]; u, inv = np.unique(f, return_inverse=True); return v[u], inv.reshape(-1, 3)
 
 
-def biggest(v, f, A=None, keep=1):
+def biggest(v, f, A=None, keep=1, least=0.):
     import scipy.sparse as sp, scipy.sparse.csgraph as cg
-    n = len(v); A_ = sp.coo_matrix((np.ones(3 * len(f)), (np.r_[f[:, 0], f[:, 1], f[:, 2]], np.r_[f[:, 1], f[:, 2], f[:, 0]])), (n, n)); c, l = cg.connected_components(A_, False); k = np.argsort(-np.bincount(l[f[:, 0]], minlength=c))[:keep]; f = f[np.isin(l[f[:, 0]], k)]; u, i = np.unique(f, return_inverse=True); return v[u], i.reshape(-1, 3), (A[u] if A is not None else None)
+    n = len(v); A_ = sp.coo_matrix((np.ones(3 * len(f)), (np.r_[f[:, 0], f[:, 1], f[:, 2]], np.r_[f[:, 1], f[:, 2], f[:, 0]])), (n, n)); c, l = cg.connected_components(A_, False); z = np.bincount(l[f[:, 0]], minlength=c); k = np.argsort(-z)[:keep]; k = k[z[k] >= least * z.max()]; f = f[np.isin(l[f[:, 0]], k)]; u, i = np.unique(f, return_inverse=True); return v[u], i.reshape(-1, 3), (A[u] if A is not None else None)
 
 
 def loops(f):
