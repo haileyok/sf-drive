@@ -57,9 +57,10 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 
 Large files that are read in a worker have a small form (`pipeline/sfm_small.py`, `src/core/sfmSmall.ts`; `sfm.read` in Python unfolds it as well):
 corners in the order of their first use, only differences are written, folded (zigzag) and with the low bytes before the high ones. It packs to a
-quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from`, `up` normals that never point down (x and z, y follows), `stretch`
+quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from` (`z24` where the jumps are longer), `z8` bytes, `same` one value for all corners, `up` normals that never point down (x and z, y follows), `stretch`
 the backdrop's UVs, worked out from x and z; index `z16` = distance behind the highest corner so far. A mesh with `blocks` instead of attributes holds
 outlines of houses with foot and top, from which the reader builds walls and roofs.
+The ground's tiles, paint and wear stay plain in `public/data`; `tools/squeeze_ground.py` gives them this form in every play copy (`tools/play.sh`), 4 mm exact, 2 mm in height.
 
 ## Outputs
 

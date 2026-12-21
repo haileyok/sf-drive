@@ -146,7 +146,8 @@ void asphaltSurf(vec2 p, vec4 road) {
   }
   // a 30 m scan from above carries what no close-up has: tyre marks, spills, uneven laying
   // (read coarsely: its own grain is a stone of 5 cm)
-  vec3 far = textureLod(gColor, vec3(rot(p, 0.35) / 30.0, 2.0), max(log2(max(length(dFdx(p)), length(dFdy(p))) * 68.0), 3.6)).rgb;
+  float side = float(textureSize(gColor, 0).x);
+  vec3 far = textureLod(gColor, vec3(rot(p, 0.35) / 30.0, 2.0), max(log2(max(length(dFdx(p)), length(dFdy(p))) * side / 30.0), log2(side) - 7.4)).rgb;
   float fl = pow(dot(far, vec3(0.333)), 2.2) / 0.3;
   vec3 c = s.c * vec3(0.985, 1.000, 1.005) * mix(1.0, clamp(fl, 0.4, 1.7), 0.75) * (0.88 + 0.24 * big) * (0.95 + 0.10 * fine);
   // drops of oil and tar, spills, droppings; most where cars stand, along the kerb

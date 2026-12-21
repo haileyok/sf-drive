@@ -10,8 +10,11 @@ import { CROWD_GLSL } from "../../core/movers";
 
 /** width of the textures that hold corners and triangles */
 export const WIDE = 2048;
-/** places in a look's row: three numbers for each of its four forms, then six palettes of eight colours */
-export const LOOK_WIDE = 64, PALETTES = 8;
+/** places in a look's row: three numbers for each of its four forms, the kind of cloth of top, jacket, legs, shoes and bag (from place 4 on, 0: none), then six palettes of eight colours */
+export const LOOK_WIDE = 64, CLOTHS = 4, PALETTES = 8;
+
+/** the tile of threads (blender/people/weave.py) is 96 mm wide */
+const THREADS = "10.417";
 
 /**
  * A corner of a person, worked out from textures alone: which person by `gl_InstanceID`, which corner by `gl_VertexID`. Nothing about a person ever passes
@@ -21,7 +24,7 @@ export const LOOK_WIDE = 64, PALETTES = 8;
 export const CROWD_VERTEX = /* glsl */ `
 uniform highp usampler2D cwCorners; uniform highp usampler2D cwTris; uniform highp sampler2D cwMoves; uniform highp sampler2D cwWho; uniform highp sampler2D cwLooks;
 uniform highp vec4 cwDraw;
-vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); bool cwDead = true;
+vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; float cwLayer = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); vec3 cwAt = vec3(0.0); float cwCloth = 0.0; bool cwDead = true;
 vec4 cwR0 = vec4(0.0); vec4 cwR1 = vec4(0.0); vec4 cwR2 = vec4(0.0);
 void cwBones(float row, uint bones, vec3 w, float k) {
   for (int i = 0; i < 3; i++) {
@@ -59,7 +62,8 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
   int who = int(cwDraw.x + 0.5) + gl_InstanceID, form = int(cwDraw.y + 0.5), v = gl_VertexID;
   vec4 look4 = texelFetch(cwWho, ivec2(4, who), 0);
   cwLook = look4.z;
-  vec3 f = texelFetch(cwLooks, ivec2(form, int(cwLook)), 0).xyz;                 // first corner, first number of the triangle list, how many numbers
+  vec4 f = texelFetch(cwLooks, ivec2(form, int(cwLook)), 0);                     // first corner, first number of the triangle list, how many numbers, layer of its pictures
+  cwLayer = f.w;
   if (float(v) >= f.z) return;
   float t = cwDraw.z;
   vec4 a = texelFetch(cwWho, ivec2(0, who), 0), b = texelFetch(cwWho, ivec2(1, who), 0), p = mix(a, b, t);
@@ -84,12 +88,14 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
   cwN = normalize(m);
   cwWas = old ? cwPose(t - cwDraw.w, a, b, k, g, look4, q.w, ws, fine, r, n0) : cwP;
   int pal = int(cwPart);
+  cwAt = r;
+  if (pal > 1 && pal < 7) { vec4 h = texelFetch(cwLooks, ivec2(pal < 6 ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook)), 0); cwCloth = pal < 6 ? h[pal - 2] : h.x; }
   if (pal < 6) { int pick = int(floor(look4.w / exp2(3.0 * float(pal)))) & 7; cwTint = texelFetch(cwLooks, ivec2(${PALETTES} + pal * 8 + pick, int(cwLook)), 0).rgb; }
 }`;
 
 const VERTEX = {
   CUSTOM_VERTEX_DEFINITIONS: `${CROWD_VERTEX}
-varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;`,
+varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;`,
   CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w), true); positionUpdated = cwP;",
   CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
   // in the shadow maps they are coarser: a point asks for its shade a little outside, or the difference draws lines on it
@@ -97,16 +103,16 @@ varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying 
   CUSTOM_VERTEX_MAIN_END: /* glsl */ `
     vec4 cw_a = viewProjection * vec4(cwP, 1.0), cw_b = viewProjection * vec4(cwWas, 1.0);
     vCwGo = min(cw_a.w, cw_b.w) > 0.1 ? (cw_a.xy / cw_a.w - cw_b.xy / cw_b.w) * vec2(960.0, 540.0) : vec2(0.0);
-    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec2(cwLook, cwDraw.y); gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
+    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec3(cwLayer, cwDraw.y, cwCloth); vCwAt = cwAt; gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
 };
 
 export const CROWD_FRAGMENT = {
   CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
 precision highp sampler2DArray;
-uniform sampler2DArray cwColour; uniform sampler2DArray cwBump;
-varying vec2 vCwUv; varying vec2 vCwGo; flat varying vec4 vCwTint; flat varying vec2 vCwOf;
+uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
+varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
 ${CROWD_GLSL}
-vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0;`,
+vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0;`,
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
@@ -114,12 +120,30 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
+      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair grows thin towards its outline: the pictures before this one make a soft edge of it
+        float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW))), cw_h = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(cwDraw.z * 61.0), vec2(0.06711056, 0.00583715))));
+        if (cw_h > 0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r)) discard;
+      }
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
       vec3 cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d), cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
       vec2 cw_n = cw_b.xy * 2.0 - 1.0;
       cwNor = normalize(cwNor + cw_t / max(length(cw_t), 1e-9) * cw_n.x - cw_s / max(length(cw_s), 1e-9) * cw_n.y);
-    }`,
+      if (vCwOf.z > 0.5) {                                                        // threads, laid on the body as it was made, from the side it looks to
+        vec3 cw_f = dFdx(vCwAt) * ${THREADS}, cw_g = dFdy(vCwAt) * ${THREADS}, cw_a = abs(cross(cw_f, cw_g)), cw_p = vCwAt * ${THREADS};
+        vec2 cw_q = cw_p.xy; cw_u = cw_f.xy; cw_v = cw_g.xy;
+        if (cw_a.y > 1.4 * max(cw_a.x, cw_a.z)) { cw_q = cw_p.xz; cw_u = cw_f.xz; cw_v = cw_g.xz; } else if (cw_a.x > cw_a.z) { cw_q = cw_p.zy; cw_u = cw_f.zy; cw_v = cw_g.zy; }
+        vec4 cw_w = textureGrad(cwWeave, vec3(cw_q, vCwOf.z - 1.0), cw_u, cw_v);
+        cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
+        cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d); cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
+        cw_n = (cw_w.xy * 2.0 - 1.0) * 0.8;
+        cwNor = normalize(cwNor + cw_t / max(length(cw_t), 1e-9) * cw_n.x + cw_s / max(length(cw_s), 1e-9) * cw_n.y);
+        cwAlb *= cw_w.b * 2.0; cwRough = clamp(cwRough + cw_w.a - 0.5, 0.08, 1.0);
+      }
+    }
+    cwWet = cwKind > 6.5 && cwKind < 7.5;                                        // an eye mirrors the sky and the sun whatever shades the socket
+    if (cwWet) cwRough = 0.09;
+    if (cwKind > 0.5 && cwKind < 1.5) cwRough = max(cwRough, 0.5);`,
   CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = cwAlb;",
   CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(cwKind > 7.5 ? 0.6 : 0.0, cwRough);",
   CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = cwNor;",
@@ -132,10 +156,10 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0
       diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * diffuse0.rgb * 0.3183;
     } else diffuseBase += info.diffuse * shadow * cwAo * cwAo;
     cwLight++;`,
-  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * mix(0.35, 1.0, cwAo);",
+  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo));",
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
 #ifdef REFLECTION
-    finalIrradiance *= cwAo; finalRadianceScaled *= cwAo * cwAo;
+    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo;  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };
@@ -143,14 +167,14 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; int cwLight = 0
 export type CrowdMaps = Record<"cwCorners" | "cwTris" | "cwMoves" | "cwWho" | "cwLooks", BaseTexture>;
 
 export class CrowdPlugin extends MaterialPluginBase {
-  constructor(m: PBRMaterial, private readonly shape: CrowdMaps, private readonly look: { cwColour: BaseTexture; cwBump: BaseTexture }) {
+  constructor(m: PBRMaterial, private readonly shape: CrowdMaps, private readonly look: { cwColour: BaseTexture; cwBump: BaseTexture; cwWeave: BaseTexture }) {
     super(m, "Crowd", 190, { SFCROWD: false }, false);
     this._pluginManager._addPlugin(this);
     this._enable(true);
   }
   override getClassName() { return "CrowdPlugin"; }
   override prepareDefines(d: MaterialDefines) { (d as unknown as { SFCROWD: boolean }).SFCROWD = true; }
-  override isReadyForSubMesh() { return this.look.cwColour.isReady() && this.look.cwBump.isReady(); }
+  override isReadyForSubMesh() { return this.look.cwColour.isReady() && this.look.cwBump.isReady() && this.look.cwWeave.isReady(); }
   override getSamplers(s: string[]) { s.push(...Object.keys(this.shape), ...Object.keys(this.look)); }
   override getUniforms() { return { ubo: [{ name: "cwSun", size: 4, type: "vec4" }], vertex: "uniform highp vec4 cwSun;", externalUniforms: ["cwDraw"] }; }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, _e: AbstractEngine) {
