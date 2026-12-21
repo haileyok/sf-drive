@@ -71,6 +71,9 @@ def _within(q, p):
     return bool((c & (a[:, 0] - a[:, 1] * (b[:, 0] - a[:, 0]) / np.where(c, b[:, 1] - a[:, 1], 1) > 0)).sum() % 2)
 
 
+# two cafes that stand alone on a square: nobody lives there
+PAVILIONS = [(686, 1041, 713, 1069), (778, 1080, 806, 1108)]
+AT_HOME = {"tv_antenna", "laundry_line", "flue_pipe", "chimney_brick", "chimney_stucco", "ride_mower", "car_tyre", "old_tub", "toilet", "kids_bike", "yard_games", "big_dish", "sat_dish"}
 # clipped hedges along the back of a pavement, from here to there: beside the Fairmont's drive in Mason Street
 HEDGES = [((444.32, 1610.27), (447.50, 1591.74)), ((455.82, 1543.25), (458.21, 1529.25))]
 MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
@@ -194,6 +197,8 @@ class Place:
     def landmark(self, kind, p, heading, k, y=None):
         """What the models of the landmarks (landmark_mask.py) say to a thing there: False, or how high it stands if that is on paving or a plinth of theirs, else None.
         False: in a wall or a room of theirs, over an edge of their steps, or it would reach up through a marquee."""
+        if kind in AT_HOME and any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in PAVILIONS):
+            return False
         near = [q for q, (x0, z0, x1, z1) in KEEP if x0 < p[0] < x1 and z0 < p[1] < z1]
         if not near and not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
             return None
