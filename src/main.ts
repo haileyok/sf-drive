@@ -29,7 +29,7 @@ import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
 import { Pace, quality } from "./core/quality";
-import { lap, lapScene, lapStart, loaded, pace as reportPace, watchPrograms } from "./core/report";
+import { frameEnd, lap, lapScene, lapStart, loaded, pace as reportPace, watchPrograms } from "./core/report";
 import { LoadingScreen } from "./ui/loading";
 import { Heights } from "./core/heights";
 import { Post } from "./core/post";
@@ -486,6 +486,7 @@ async function start() {
       }
     }
     work = performance.now() - now;
+    if (!picture) frameEnd(engine._gl as WebGL2RenderingContext);
     if (++frames % 600 === 0) listen(effects());
     if (frames % 20 === 0) {
       const h = Math.floor(env.hours), m = Math.floor((env.hours % 1) * 60);
