@@ -66,9 +66,14 @@ export interface Manifest {
 /** meshes[lod] = one Mesh per material, transform-free, disabled until it gets thin instances. `shade`: those asked for that only throw a shadow. */
 export interface Prop { entry: ManifestEntry; lods: Mesh[][]; shade: (Mesh | null)[] }
 
-export async function loadManifest(base: string): Promise<Manifest> {
-  return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
+/** Street, traffic and landmarks read the same lists: one request for all. Nobody writes into them. */
+const lists = new Map<string, Promise<unknown>>();
+function list<T>(url: string, how?: RequestInit): Promise<T> {
+  let l = lists.get(url);
+  if (!l) lists.set(url, (l = fetch(url, how).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${url}: HTTP ${r.status}`))))));
+  return l as Promise<T>;
 }
+export const loadManifest = (base: string): Promise<Manifest> => list(base + "manifest.json", { cache: "no-cache" });
 
 /** Smaller portions of the same forms and small copies of the same pictures: what a street needs comes first and takes a third of the bytes. blender/props/first.py makes
  *  them and this list, under a new name each time. */
@@ -76,9 +81,8 @@ const FIRST_FILES = "first.e0a8bc41.json";
 interface First { kinds: Record<string, { was: string; glb?: string; light?: string; mid?: string; near?: string }>; soft: SoftIndex }
 /** The manifest with those files in place of its own, wherever a kind still is what it was when they were made. */
 export async function withFirst(base: string, all: Promise<Manifest>): Promise<Manifest> {
-  const list = /[?&]nofirst\b/.test(location.search) ? null : fetch(base + FIRST_FILES).then((r) => (r.ok ? (r.json() as Promise<First>) : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .catch((e: Error) => { console.error(`${FIRST_FILES}: ${e.message}. The files of manifest.json stay.`); return null; });
-  const [m, f] = await Promise.all([all, list]);
+  const first = /[?&]nofirst\b/.test(location.search) ? null : list<First>(base + FIRST_FILES).catch((e: Error) => { console.error(`${e.message}. The files of manifest.json stay.`); return null; });
+  const [m, f] = await Promise.all([all, first]);
   if (!f) return m;
   const kinds = { ...m.kinds };
   for (const [key, { was, ...files }] of Object.entries(f.kinds)) {
