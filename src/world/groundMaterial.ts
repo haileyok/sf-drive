@@ -540,7 +540,7 @@ void lotWear(vec2 p, float code) {
 // that it doesn't slide about.
 vec2 bankAt(vec3 P, vec3 gx, vec3 gy) {
   vec3 n = cross(gx, gy);
-  if (abs(n.y) >= 0.58 * length(n)) return P.xz;
+  if (abs(n.y) >= 0.71 * length(n)) return P.xz;
   float a = floor(atan(n.z, n.x) * 2.546479 + 0.5) * 0.392699;
   return vec2(P.z * cos(a) - P.x * sin(a), P.y);
 }
@@ -646,9 +646,11 @@ void wallSurf(vec3 P, vec3 N, vec2 uv) {
     c = a.c * (seed < 2.5 ? vec3(0.225, 0.215, 0.20) : seed < 5.5 ? vec3(0.27, 0.225, 0.165) : vec3(0.17, 0.165, 0.16)); n = a.n * 1.1; ao = 0.55 + 0.45 * smoothstep(0.1, 0.6, a.h);
   }
   c *= clamp(1.0 + (m.b - 0.5) * 2.2, 0.4, 1.2); c *= 1.0 - 0.7 * m.g * (of < 2.5 ? 1.0 : 0.0);
-  if (of < 2.5 && k > 0.5) {                                         // a joint every 8 ft, steps have none
-    float w = width2(q).x, d = (0.5 - abs(fract(q.x / 2.44 + hs) - 0.5)) * 2.44;
-    c *= 1.0 - 0.75 * cover(d, 0.005, w); n.x += sign(fract(q.x / 2.44 + hs) - 0.5) * 0.3 * (1.0 - smoothstep(0.004, 0.014, d)) * (1.0 - smoothstep(0.003, 0.012, w));
+  // quays stand three metres deep in the bay (ground_mesh.py steps()), and nothing else has its foot there
+  bool quay = !top && P.y - v < -2.0 && P.y - v > -3.1;
+  if (of < 2.5 && (k > 0.5 || quay)) {                               // a joint every 8 ft, on quays every 20, steps have none
+    float bay = quay ? 6.1 : 2.44, w = width2(q).x, d = (0.5 - abs(fract(q.x / bay + hs) - 0.5)) * bay;
+    c *= 1.0 - 0.75 * cover(d, 0.005, w); n.x += sign(fract(q.x / bay + hs) - 0.5) * 0.3 * (1.0 - smoothstep(0.004, 0.014, d)) * (1.0 - smoothstep(0.003, 0.012, w));
   }
   float grime = clamp((1.0 - smoothstep(0.36, 0.70, dirt)) * (top ? 0.85 : 0.5) + 0.6 * streak + 0.55 * foot, 0.0, 1.0);
   c *= mix(vec3(1.05), vec3(0.42, 0.40, 0.355), grime * 0.85);
@@ -656,7 +658,22 @@ void wallSurf(vec3 P, vec3 N, vec2 uv) {
   float north = clamp(0.5 + 0.5 * N.z, 0.0, 1.0), wet = (0.65 * foot + (top ? 0.55 : 0.0) + 0.35 * streak) * (0.35 + 0.65 * north);
   float moss = smoothstep(0.52, 0.74, wet * 0.50 + noiseF(pw * 0.09 + 0.3, -3.47) * 0.50 + fine * 0.20);
   c = mix(c, mix(vec3(0.050, 0.060, 0.022), vec3(0.085, 0.090, 0.040), fine), moss * 0.65);
-  g_albedo = c; g_rough = mix(r, 0.96, max(moss, grime * 0.5)); g_ao = ao * (1.0 - 0.35 * foot * (1.0 - smoothstep(0.0, 0.12, v))); g_normal = vec3(n * 0.8, 0.0); g_spec = 0.6;
+  r = mix(r, 0.96, max(moss, grime * 0.5));
+  if (quay && P.y < 2.2) {
+    // what the tide leaves, by the height above the water: wet and black with weed, then barnacles, then a dark stain that runs out
+    float h = P.y + (mid - 0.5) * 0.55 + (fine - 0.5) * 0.30, clump = noiseF(s * 2.7 + 0.2, 1.43), grain = noiseF(s * 11.0, 3.46);
+    float weed = 1.0 - smoothstep(0.30, 0.62, h + (clump - 0.5) * 0.35), shell = smoothstep(0.22, 0.50, h) * (1.0 - smoothstep(0.80, 1.40, h + (clump - 0.5) * 0.7));
+    c *= mix(1.0, 0.50, 1.0 - smoothstep(0.9, 1.7, h));
+    shell *= smoothstep(0.38, 0.60, clump * 0.6 + grain * 0.4 + 0.12 * shell);
+    // each a small crater of two to four centimetres; from further off only their mean is left
+    vec2 cell = s * 30.0 + (vec2(clump, grain) - 0.5) * 2.2, at = floor(cell), e = cell - at - 0.5; float a = hash2(at + 3.1), b = hash2(at + 7.7), seen = 1.0 - smoothstep(0.35, 0.9, max(width2(cell).x, width2(cell).y));
+    float o = length(e + (vec2(a, fract(b * 7.3)) - 0.5) * (0.8 - 0.6 * b)) / (0.16 + 0.34 * b), one = step(fract(a * 5.7), 0.40 + 0.6 * shell) * (1.0 - smoothstep(0.75, 1.0, o)) * (0.35 + 0.65 * smoothstep(0.18, 0.42, o));
+    one = mix(0.38, one, seen);
+    c = mix(c * (1.0 - 0.35 * shell), vec3(0.40, 0.385, 0.34) * (0.70 + 0.45 * grain), shell * one); n += (vec2(grain, clump) - 0.5) * 1.6 * shell;
+    c = mix(c, mix(vec3(0.007, 0.010, 0.006), vec3(0.026, 0.034, 0.013), clump * clump), 0.94 * weed); n += (vec2(clump, fine) - 0.5) * 1.2 * weed;
+    r = mix(mix(r, 0.85, shell), 0.38, 1.0 - smoothstep(0.15, 0.50, h));
+  }
+  g_albedo = c; g_rough = r; g_ao = ao * (1.0 - 0.35 * foot * (1.0 - smoothstep(0.0, 0.12, v))); g_normal = vec3(n * 0.8, 0.0); g_spec = 0.6;
 }
 
 // Freeways and footbridges (pipeline/ground_decks.py). uv.x metres along; uv.y height on parapets, 4 + height on girders, -1 - height on columns,
