@@ -1,14 +1,12 @@
 """The pictures of the looks once more, as AVIF, beside the WebPs that export.py wrote:  py finer.py <folder> [at once] [one look …]
-Made from the baked picture and not from the WebP. The first quality that reaches 41 dB against it (skin and hair lie in the same picture as the cloth), and at least what the WebP has less
-half a decibel; what saves less than 15 % is left out. Nothing refers to them: avif.json says which file stands for which WebP. `py finer.py <folder> --use` puts their names into people.json."""
+Made from the baked picture and not from the WebP. The first quality that is as near to it as the WebP is, in colour at least 40 dB (41 dB everywhere saved an eighth only: these WebPs
+are small already); what saves less than 15 % is left out. Nothing refers to them: avif.json says which file stands for which WebP. `py finer.py <folder> --use` puts their names into people.json."""
 import io, json, os, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from PIL import Image
 from export import half, put, srgb
 from mh import WORK
-
-WANT = 41.
 
 
 def decibel(a, b): return 10 * np.log10(255 ** 2 / max(1e-9, float(np.mean(np.square(a.astype(np.float32) - b)))))
@@ -17,8 +15,8 @@ def decibel(a, b): return 10 * np.log10(255 ** 2 / max(1e-9, float(np.mean(np.sq
 def finer(folder, name, pictures, k):
     z = np.load(WORK + f"baked/{name}/baked.npz"); o = []
     for what, at in pictures.items():
-        a = z[f"{what}{k}"]; a = srgb(a) if what == "colour" else half(a) if k and what in ("bump", "hollow") else a; a = np.asarray(Image.fromarray(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)).convert("RGB")); im = Image.fromarray(a); had = os.path.getsize(f"{folder}/{at}"); was = decibel(np.asarray(Image.open(f"{folder}/{at}").convert("RGB")), a); want = max(min(WANT, was + 6), was - .5)
-        for q in (50, 58, 66, 74, 82, 88):
+        a = z[f"{what}{k}"]; a = srgb(a) if what == "colour" else half(a) if k and what in ("bump", "hollow") else a; a = np.asarray(Image.fromarray(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)).convert("RGB")); im = Image.fromarray(a); had = os.path.getsize(f"{folder}/{at}"); was = decibel(np.asarray(Image.open(f"{folder}/{at}").convert("RGB")), a); want = max(was, 40.) if what == "colour" else was
+        for q in (26, 32, 38, 44, 50, 58, 66, 74, 82):
             b = io.BytesIO(); im.save(b, "AVIF", quality=q, subsampling="4:4:4", speed=4); e = decibel(np.asarray(Image.open(io.BytesIO(b.getvalue())).convert("RGB")), a)
             if e >= want: break
         d = b.getvalue(); f = None
