@@ -27,7 +27,7 @@ LAWN = Polygon([(443.63, 1610.76), (447.01, 1591.04), (451.94, 1592.50), (454.90
 # up to the drive
 LAWN = shapely.union_all([LAWN, Polygon([(447.45, 1588.48), (447.01, 1591.04), (451.94, 1592.50), (454.90, 1590.57), (460.29, 1577.49), (460.71, 1575.03), (452.83, 1590.22)])], grid_size=0.001)
 # the walk ends at the wall over Sacramento Street, and goes in under the house in front of its north wing
-WALK = Polygon([(457.10, 1606.05), (460.62, 1606.10), (461.60, 1605.80), (464.20, 1590.90), (462.65, 1589.20), (464.95, 1575.76), (460.71, 1575.03), (459.63, 1591.38)])
+WALK = Polygon([(457.10, 1606.05), (460.62, 1606.10), (461.60, 1606.27), (462.60, 1606.44), (464.20, 1590.90), (462.65, 1589.20), (464.95, 1575.76), (460.71, 1575.03), (459.63, 1591.38)])
 # the other lawn runs up to the wall over California Street and to the house
 LAWN_S = Polygon([(461.42, 1521.36), (464.86, 1521.93), (471.24, 1522.98), (474.20, 1523.47), (474.50, 1524.95), (475.30, 1525.20), (474.70, 1528.80), (470.27, 1528.91), (468.52, 1530.10), (461.60, 1525.45)])
 ALONG = float(np.arctan2(1588.48 - 1543.83, 447.45 - 455.11)) - np.pi / 2          # across the street, so that the long joints run along it
@@ -79,14 +79,14 @@ STRAIGHT = [((448.2, 1604.61), (445.9, 1603.71))]
 # ---- the Fairmont stands on a terrace, level at 88.2 m up to the walls over both side streets, as the lidar has it; hedges grow along them. Each wall runs up to the corner of
 # the house. walls: line (the terrace on its left), level of the ground behind it; `after`: from this point on the old wall's own line. old: a point on the wall that goes.
 # core: where the ground is set to between low and high, plus `soft` metres round it
-CORNER_N, CORNER_S = [(460.62, 1606.10), (453.13, 1605.78)], [(464.86, 1521.93), (471.24, 1522.98), (474.20, 1523.47), (474.50, 1524.95)]
+CORNER_N, CORNER_S = [(462.60, 1606.44), (461.60, 1606.27), (460.62, 1606.10), (453.13, 1605.78)], [(464.86, 1521.93), (471.24, 1522.98), (474.20, 1523.47), (474.50, 1524.95)]
 TERRACES = [
     dict(name="Fairmont, Sacramento Street", old=(453.13, 1605.78), walls=[dict(line=CORNER_N, after=(453.13, 1605.78), level=88.15)], low=88.15, high=88.30, soft=3.5,
          core=[(460.62, 1606.10), (453.13, 1605.78), (449.45, 1605.02), (445.90, 1603.71), (445.60, 1601.50), (459.00, 1601.50), (460.80, 1589.40), (466.30, 1590.30), (463.50, 1606.60)]),
     dict(name="Fairmont, California Street", old=(468.29, 1522.50), walls=[dict(line=[(461.42, 1521.36), (464.86, 1521.93)], level=87.60), dict(line=CORNER_S, level=88.15)], low=88.15, high=88.30, soft=3.0,
          core=[(465.30, 1522.00), (471.24, 1522.98), (474.20, 1523.47), (474.50, 1524.95), (477.40, 1525.40), (474.70, 1541.70), (468.90, 1540.50), (470.40, 1531.00), (465.30, 1526.50)]),
 ]
-PAVED = [Polygon([(453.13, 1605.78), (460.62, 1606.10), (461.60, 1605.80), (461.60, 1609.85), (453.13, 1608.50)]),
+PAVED = [Polygon([(453.13, 1605.78), (460.62, 1606.10), (461.60, 1606.27), (461.60, 1609.85), (453.13, 1608.50)]),
          Polygon([(474.20, 1523.47), (474.50, 1524.95), (474.70, 1526.05), (537.80, 1536.50), (538.20, 1534.03)]),
          Polygon([(-942.6, -1533.5), (-917.9, -1531.4), (-917.6, -1537.9), (-922.1, -1538.3), (-928.6, -1538.8), (-942.4, -1539.8)])]
 
