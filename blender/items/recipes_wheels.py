@@ -2,9 +2,10 @@
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, fillet, kind, lin, rrect, spline, vnoise
+from itemkit import LABELS, TAU, Mat, fillet, kind, lin, rrect, spline, vnoise
 from itemparts import lump
 from recipes_goods import words
+from recipes_scrub import cards
 from recipes_ship import deck, hull
 from recipes_street import netting
 from recipes_works import CHROME, GALV, GLASS, STEEL, TYRE, lamp, road_wheel, side_words
@@ -274,9 +275,13 @@ def utility_trailer(k):
             d = np.array([k.u(-.8, .8), k.u(-.35, .35), k.u(-.05, .45)])
             a = np.array([x, y, z + k.u(.08, .5)])
             k.tube(spline([a, a + d * .5 + [0, 0, .05], a + d], 3), np.linspace(.013, .004, 7) if not k.lod else .010, bark, 5, least=3)
-            for j in range(4 if not k.lod else 3):
-                k.pillow(a + d * (.5 + .16 * j) + [k.u(-.08, .08), k.u(-.06, .06), k.u(0, .08)], (.26, .20, .10), Mat("leaf", leaf[(i + j) % 3], .7, wear=0, cut=False), .05, (3, 3, 1), puff=.02, noise=.03) if (i + j) % 3 == 0 else None
-        k.pillow((0, 0, z + .22), (2.4, 1.25, .40), Mat("leaf", "#55642f", .85, wear=0, dirt=.3, cut=False), .16, (10, 7, 3), puff=.06, noise=.05)
+        top = lambda x, y: z + .10 + .36 * (1 - (x / 1.3) ** 4) * (1 - (y / .72) ** 4) + .10 * (vnoise(np.column_stack([x, y, 0 * x]), .4, 5, 2) - .5)
+        k.grid(lambda u, v: np.column_stack([(u - .5) * 2.6, (v - .5) * 1.36, top((u - .5) * 2.6, (v - .5) * 1.36)]), 12, 7, Mat("straw", "#4a5030", .95, wear=0, dirt=.3, cut=False), solid=True)
+        g = np.random.default_rng((k.seed, 7))
+        for l, n in zip(("twig_coffeeberry_0", "twig_coffeeberry_1", "twig_toyon_0", "twig_coyote_1"), (150, 130, 110, 90) if not k.lod else (26, 22, 18, 14)):      # what was cut off lies crosswise, and hangs over the sides
+            x, y = g.uniform(-1.25, 1.2, n), g.uniform(-.68, .68, n)
+            E = np.column_stack([g.normal(0, 1, n), g.normal(0, .6, n) + y, g.uniform(-.15, .45, n)])
+            cards(k, l, np.column_stack([x, y, top(x, y) - .04 + g.uniform(-.06, .08, n)]), E, np.column_stack([g.normal(0, .5, (n, 2)), np.ones(n)]), LABELS[l]["m"][1] * g.uniform(.7, 1.1, n) * (1 if not k.lod else 1.7), np.ones((n, 3)) * g.uniform(.6, 1.0, (n, 1)), 2 if not k.lod else 1, .25)
         for i in range(3):      # rakes and a shovel
             k.tube([(-1.35, -.45 + i * .12, z + .55), (.55, -.35 + i * .2, z + .72 + .04 * i)], .014, Mat("wood", "#b08a58", .7), 6)
         k.lathe(fillet([(0, 0), (.21, 0), (.26, .55), (.27, .56), (.25, .56), (.20, .02), (0, .02)], .008), Mat("plastic", "#2a4a34", .6, wear=.3, dirt=.6), 18, c=(1.05, .35, z + .02))
