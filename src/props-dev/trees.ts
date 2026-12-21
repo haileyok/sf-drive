@@ -5,6 +5,7 @@
 // Forms of a tree: LOD0 (own file per look), LOD1, and from a distance that depends on the height the pictures of farTrees.ts. Round each
 // limit both forms are drawn and dissolve into one another (setBand). Palms still have a LOD2 of crossed quads (material "impostor_*"): blue
 // marks the quad (0, 1/4, 2/4, 3/4); the plugin keeps quad 0, turns it to the camera and picks one of the eight views of the atlas.
+import { Constants } from "@babylonjs/core/Engines/constants";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import { treeForm } from "./shadeForms";
 import { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase";
@@ -124,15 +125,16 @@ export const ONE_CUT = 0.42;
 
 export class TreePlugin extends MaterialPluginBase {
   private readonly cut: number;
-  constructor(material: PBRMaterial, private readonly impostor: boolean, private readonly tone: readonly number[] = [1, 1, 1], private readonly thin = 0.42) {
-    super(material, "Tree", 180, { TREE: false, TREE_IMPOSTOR: false });
+  /** `part`: leaves are drawn twice, first (1) nothing but the depth of what alpha and fading leave of them, then (2) the light where that depth is the pixel's: whatever hides behind another leaf costs next to nothing. 0: all in one. */
+  constructor(material: PBRMaterial, private readonly impostor: boolean, private readonly tone: readonly number[] = [1, 1, 1], private readonly thin = 0.42, private readonly part: 0 | 1 | 2 = 0) {
+    super(material, "Tree", 180, { TREE: false, TREE_IMPOSTOR: false, TREE_DEPTH: false, TREE_SEEN: false });
     this.cut = material.alphaCutOff;
     material.alphaCutOff = ONE_CUT;
     this.registerForExtraEvents = true;                        // or hardBindForSubMesh is never called
     this._enable(true);
   }
   override getClassName() { return "TreePlugin"; }
-  override prepareDefines(d: MaterialDefines) { d.TREE = true; d.TREE_IMPOSTOR = this.impostor; }
+  override prepareDefines(d: MaterialDefines) { d.TREE = true; d.TREE_IMPOSTOR = this.impostor; d.TREE_DEPTH = this.part === 1; d.TREE_SEEN = this.part === 2; }
   override getAttributes(a: string[]) { if (!a.includes("color")) a.push("color"); }
   override getUniforms() {
     return {
@@ -163,6 +165,9 @@ export class TreePlugin extends MaterialPluginBase {
       CUSTOM_VERTEX_DEFINITIONS: `
 #ifndef VERTEXCOLOR
 attribute vec4 color;
+#endif
+#if defined(TREE_DEPTH) || defined(TREE_SEEN)
+invariant gl_Position;                                        // two programs have to agree to the last bit
 #endif
 varying float vCrownOpen;
 varying float vTreeCard;
@@ -249,7 +254,11 @@ if (treePrev.w > 0.5) {
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": `
 #ifdef ALPHATEST
 vec4 albedoTexture=texture2D(albedoSampler,vAlbedoUV+uvOffset,-1.0);
+#ifdef TREE_SEEN
+albedoTexture.a = 1.0;
+#else
 albedoTexture.a = leafCut(albedoTexture.a, treeTone.w, max(fwidth(albedoTexture.a), 0.03), treeFrame);
+#endif
 #else
 vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
 #endif`,
@@ -274,13 +283,19 @@ surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);
       "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=treeThin*vTreeCard;", // not through wood
       // Not earlier: textures need the neighbours of a pixel. Twig cards seen from the edge are streaks: fade them out with a dither.
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
+#ifndef TREE_SEEN
 treeDissolve();
-#if defined(ALPHATEST) && !defined(TREE_IMPOSTOR)
+#endif
+#if defined(ALPHATEST) && !defined(TREE_IMPOSTOR) && !defined(TREE_SEEN)
 if (vTreeCard > 0.02) {
   vec3 fn = normalize(cross(dFdx(vPositionW), dFdy(vPositionW)));
   float facing = abs(dot(fn, normalize(vEyePosition.xyz - vPositionW)));
   if (facing < 0.06 + 0.12 * fadeNoise(gl_FragCoord.xy + 19.0, treeFrame)) discard;
 }
+#endif
+#ifdef TREE_DEPTH
+gl_FragColor = vec4(0.0);
+if (true) return;
 #endif`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
 #ifdef SS_TRANSLUCENCY
@@ -340,7 +355,7 @@ export function setupTree(m: Mesh, plugin = true, light?: { k: number }, tone?: 
 }
 
 /** The same for a material without a mesh; null if it had that before, or without a plugin. */
-function treeMaterial(material: PBRMaterial, plugin = true, light?: { k: number }, tone?: number[]): TreePlugin | null {
+function treeMaterial(material: PBRMaterial, plugin = true, light?: { k: number }, tone?: number[], part: 0 | 1 | 2 = 0): TreePlugin | null {
   const mat = material as PBRMaterial & { _tree?: boolean };
   if (mat._tree) return null;
   mat._tree = true;
@@ -357,13 +372,13 @@ function treeMaterial(material: PBRMaterial, plugin = true, light?: { k: number 
     s.translucencyIntensity = k;
     s.tintColor.set(1.5, 1.6, 0.6);
   }
-  return plugin ? new TreePlugin(mat, mat.name.startsWith("impostor"), tone, k) : null;
+  return plugin ? new TreePlugin(mat, mat.name.startsWith("impostor"), tone, k, part) : null;
 }
 
 /** The leaves of one kind of tree, or its bark: the same material as all others', with other pictures and another tone. */
 class TreeLook extends Look {
-  constructor(lead: PBRMaterial, of: PBRMaterial, private readonly own: TreePlugin) {
-    super(lead, `tree_any ${lead.name}`, [["albedoSampler", of.albedoTexture!], ["bumpSampler", of.bumpTexture!], ["reflectivitySampler", of.metallicTexture!]], of.transparencyMode === 1 ? of.albedoTexture : null);
+  constructor(lead: PBRMaterial, of: PBRMaterial, private readonly own: TreePlugin, fore: PBRMaterial | null) {
+    super(lead, `tree_any ${lead.name}`, [["albedoSampler", of.albedoTexture!], ["bumpSampler", of.bumpTexture!], ["reflectivitySampler", of.metallicTexture!]], of.transparencyMode === 1 ? of.albedoTexture : null, false, fore);
   }
   protected numbers(e: Effect): void { this.own.numbers(e); }
 }
@@ -375,9 +390,14 @@ class TreeLook extends Look {
 export function oneForAll(mat: PBRMaterial, make: (name: string, leaves: boolean) => PBRMaterial): void {
   const slot = /^(leaves|bark)_/.exec(mat.name)?.[1], own = mat.pluginManager?.getPlugin<TreePlugin>("Tree");
   if (!slot || !own || looks.has(mat) || !mat.albedoTexture || !mat.bumpTexture || !mat.metallicTexture || location.search.includes("nolooks")) return;
-  const lead = make(`${slot}_all`, slot === "leaves");
-  treeMaterial(lead);
-  lead.maxSimultaneousLights = mat.maxSimultaneousLights;
-  lead.zOffset = mat.zOffset;
-  looks.set(mat, new TreeLook(lead, mat, own));
+  const twice = slot === "leaves" && mat.transparencyMode === 1 && !location.search.includes("nofore"), lead = make(`${slot}_all`, slot === "leaves"), fore = twice ? make(`${slot}_fore`, true) : null;
+  treeMaterial(lead, true, undefined, undefined, twice ? 2 : 0);
+  for (const m of [lead, fore]) if (m) { m.maxSimultaneousLights = mat.maxSimultaneousLights; m.zOffset = mat.zOffset; }
+  if (fore) {
+    treeMaterial(fore, true, undefined, undefined, 1);
+    fore.disableColorWrite = true;
+    lead.depthFunction = Constants.EQUAL;
+    lead.disableDepthWrite = true;
+  }
+  looks.set(mat, new TreeLook(lead, mat, own, fore));
 }
