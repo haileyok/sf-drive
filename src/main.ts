@@ -112,6 +112,9 @@ async function start() {
   scene.skipPointerMovePicking = true;
   scene.autoClear = true;
 
+  /** called when the first picture can be seen: `streets` is some seconds sooner, while the programs are still being prepared */
+  let show = () => {};
+  const seen = new Promise<void>((r) => { show = r; });
   // Whatever comes over the network is asked for here, all at once, and what needs it isn't drawn until it is there. One after the other the first street began after 24 s.
   const heightsCome = track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
@@ -119,10 +122,10 @@ async function start() {
   // the small pictures first, a quarter of the megabytes; the large ones take their place once one looks around already
   const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(1024, texels);
   const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround);
-  const aerial = cityPicture(["data/aerial.jpg"], scene);
+  const aerial = cityPicture(["data/aerial.jpg"], scene, {}, undefined, { small: "data/aerial_small.webp", then: seen });
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
-  const road = cityPicture(["data/roadmap.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
+  const road = cityPicture(["data/roadplanes.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
   road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
   road.gammaSpace = false;
 
@@ -139,9 +142,6 @@ async function start() {
   /** called when the streets around are there */
   let open = () => {}, begun = false;
   const streets = new Promise<void>((r) => { open = () => { begun = true; if (picture || !screen.open) show(); r(); }; });
-  /** called when the first picture can be seen: `streets` is some seconds sooner, while the programs are still being prepared */
-  let show = () => {};
-  const seen = new Promise<void>((r) => { show = r; });
   let pictured = false;
   void seen.then(() => { pictured = true; });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
@@ -210,7 +210,7 @@ async function start() {
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   part(first, "street lights", lamps.init());
   part(first, "street names", track("streets", roads.init()));
-  part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky)));
+  part(first, "hills and bay", track("streets", loadBackdrop(scene, water, env, sky, seen)));
   part(rest, "billboards", streets.then(() => boards.init()));
   void seen.then(() => props.later());
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
