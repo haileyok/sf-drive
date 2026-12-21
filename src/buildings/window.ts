@@ -327,7 +327,9 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
       // a house since the last step. Its wall stands where the map is half way up, so that it is a plane however high the ray meets it
       float lo = tp, hi = t, hm; vec4 r = s, r2 = textureLod(fSky, cityUv(p + d * 2.5), 0.0); if (r2.r > r.r) r = r2;
       hm = (r.r - r.a) * 0.5;
-      for (int j = 0; j < 6; j++) { float c = (lo + hi) * 0.5; vec4 v = textureLod(fSky, cityUv(P.xz + d * c), 0.0); if (v.r - v.a > hm) hi = c; else lo = c; }
+      float under = -1.0, over = 1.0;
+      for (int j = 0; j < 6; j++) { float c = (lo + hi) * 0.5; vec4 v = textureLod(fSky, cityUv(P.xz + d * c), 0.0); float o = v.r - v.a - hm; if (o > 0.0) { hi = c; over = o; } else { lo = c; under = o; } }
+      hi = mix(lo, hi, clamp(under / (under - over), 0.0, 1.0));   // or the wall jumps by a hand from pixel to pixel
       // over the wall, but not over a higher part further back
       float c = (P.y + m * hi - r.r) / hi; if (c > px && y < s.r) { hi = t; c = (y - s.r) / t; r = s; }
       if (c < best) { best = c; b = hi; w = r; if (c < -px) break; }
@@ -356,13 +358,17 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     vec3 G = vec3(P.x + d.x * t, s.a, P.z + d.y * t), g = streetFloor(a0 + a1 * t, t * across_, 0.01 + t * blurK / max(-m, 0.05) * 0.5) * (amb * 0.85 + fSunCol.rgb * max(fSunDir.y, 0.0) * (left > 0.03 ? sunOnStreet(G) : 0.0) + (fClock.y > 0.02 ? lampLight(G, vec3(0.0, 1.0, 0.0)) : vec3(0.0)));
     return vec4(col + left * g, 0.0);
   }
-  if (house > 0.003 && left > 0.01) {
+  if (!floor_ && best < 0.3 && left > 0.01) {
     // houses run along our street or across it, whichever way the roofs drop here: else windows on a side wall smear into bows
     vec2 p = P.xz + d * b, G = vec2(textureLod(fSky, cityUv(p + T * 2.5), 0.0).r - textureLod(fSky, cityUv(p - T * 2.5), 0.0).r, textureLod(fSky, cityUv(p + N.xz * 2.5), 0.0).r - textureLod(fSky, cityUv(p - N.xz * 2.5), 0.0).r);
     bool across = abs(G.x) > abs(G.y) * 1.5; vec2 W = across ? N.xz : T; vec3 wn = across ? vec3(T.x, 0.0, T.y) * -sign(dot(d, T)) : -N;
-    float foot = textureLod(fSky, cityUv(p), 0.0).a, y = P.y + m * b, own = textureLod(fSky, cityUv(P.xz - N.xz * 3.0), 0.0).r, el = fSunDir.y / max(length(fSunDir.xz), 0.05);
+    // the map's cells melt the roofs of neighbours into one curve: each house has one height, that of its middle
+    float at = dot(p, W), y = P.y + m * b; vec2 mid = p + W * ((floor(at / 7.6) + 0.5) * 7.6 - at) - wn.xz * 4.0;
+    float foot = textureLod(fSky, cityUv(p), 0.0).a, H = textureLod(fSky, cityUv(mid), 0.0).r; if (H - foot < 3.0) H = w.r;
+    house = 1.0 - smoothstep(-px, px, (y - H) / b);
+    float own = textureLod(fSky, cityUv(P.xz - N.xz * 3.0), 0.0).r, el = fSunDir.y / max(length(fSunDir.xz), 0.05);
     float sun = max(dot(wn, fSunDir.xyz), 0.0) * smoothstep(-2.5, 2.5, y - own + b * off * max(el, 0.0));
-    col += left * house * houseAcross(dot(p, W), y - foot, max(w.r, y) - w.a, floor(dot(p, vec2(-W.y, W.x)) / 30.0), 0.03 + b * (0.004 + dist * 0.00005), amb, sun, fClock.y > 0.02 ? lampLight(vec3(p.x, y, p.y), wn) : vec3(0.0));
+    col += left * house * houseAcross(at, y - foot, max(H, y) - foot, floor(dot(p, vec2(-W.y, W.x)) / 30.0), 0.03 + b * (0.004 + dist * 0.00005), amb, sun, fClock.y > 0.02 ? lampLight(vec3(p.x, y, p.y), wn) : vec3(0.0));
     left *= 1.0 - house;
   }
   return vec4(col, left);
@@ -446,12 +452,12 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       float g = bare ? 1.0 : panes(q2, op, A, Bk, top, fw, e, pid);
       vec2 q3 = q2 + s * 0.022;
       float g2 = panes(q3, op, A, Bk, top, fw, e2, pid2);
-      if (bare) g2 = 1.0;
+      if (bare) { g2 = 1.0; pid2 = vec2(0.0); }   // one pane
       vec3 sash = curtain ? trimC : F_SASH[int(vFtrim.a)] * 0.8;
       vec3 gn = N; float old = 0.0;
       #ifndef FAC_ROOM
       // ---- glass: each sash hangs a little differently, old panes are drawn glass with long waves, new ones bulge
-      old = (k >= 1 && k <= 3) || k == 6 || k == 12 ? 1.0 : 0.3; float half1 = top ? 1.0 : 0.0, nearK = 1.0 - smoothstep(40.0, 160.0, dist);
+      old = (k >= 1 && k <= 3) || k == 6 || k == 12 ? 1.0 : 0.3; float half1 = top && !bare && k > 0 && k < 7 ? 1.0 : 0.0, nearK = 1.0 - smoothstep(40.0, 160.0, dist);
       vec2 tl = (vec2(fh3(vec3(id * 3.0 + half1, sd + ps + 5.0) + vFhome.x * 41.0), fh3(vec3(id * 3.0 + half1 + 9.0, sd + ps + 8.0) + vFhome.x * 23.0)) - 0.5) * vec2(0.020, 0.026) * (0.4 + 0.6 * old);
       tl += (vec2(fh3(vec3(id * 3.0 + pid2, sd + 5.0)), fh3(vec3(id * 3.0 + pid2 + 9.0, sd + 8.0))) - 0.5) * 0.008;
       if (old > 0.5) tl += ((texture(fNoise, q3 * vec2(0.31, 0.07) + h.xy * 7.0).rg - 0.5) * vec2(0.014, 0.006) + (texture(fNoise, q3 * vec2(1.3, 0.3) + h.zw * 5.0).rg - 0.5) * vec2(0.0032, 0.0014)) * nearK * (h.w < 0.2 ? 2.2 : 0.55 + h.w);
