@@ -297,7 +297,8 @@ class Page {
       // the nearest first
       for (const s of m.subMeshes) Object.defineProperty(s, "_distanceToCamera", { get: () => (glass ? 1e4 : rank), set: () => {} });
       const now = () => (view.pass === "picture" ? k : view.map < 0 ? MIRROR : MAP + view.map);
-      byChoice(m, { pick: () => { lists(); return this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
+      // the maps and the mirror have one list for all: only what stays draws it
+      byChoice(m, { pick: () => { lists(); return (!k || view.pass === "picture") && this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
       this.meshes.push(m);
     }
   }
