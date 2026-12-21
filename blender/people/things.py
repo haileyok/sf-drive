@@ -74,7 +74,7 @@ class Cloth:
         o = [p for p in P if p["part"] in (2, 3, 4) and p["kind"] not in ("plain", "lining", "sill")]; x, n, W = (np.vstack([p[a][(p["A"][:, 2] == 0) | (p["A"][:, 2] == 3) | (p["A"][:, 2] == 4)] for p in o]) for a in ("x", "n", "W")); s.x, s.n, s.W = x, n, W; s.t = cKDTree(x)
 
     def out(s, p, off):
-        d, i = s.t.query(p, 32, workers=8); m = s.n[i]; n = norm(m.mean(1)); n = norm((m * ((m * n[:, None]).sum(-1) > .3)[..., None]).sum(1)); g = ((p[:, None] - s.x[i]) * m).sum(-1); near = (d < d[:, :1] + .012) & ((m * n[:, None]).sum(-1) > .4); g = np.where(near, g, 9).min(1); return p + n * np.clip(off - g, 0, .08)[:, None], n          # what is folded over there and looks another way doesn't count
+        d, i = s.t.query(p, 32, workers=8); m = s.n[i]; n = norm(m.mean(1)); n = norm((m * ((m * n[:, None]).sum(-1) > .3)[..., None]).sum(1)); g = ((p[:, None] - s.x[i]) * m).sum(-1); near = (d < d[:, :1] + .008) & ((m * n[:, None]).sum(-1) > .4) & (np.arange(32) < 12); g = np.where(near, g, 9).min(1); return p + n * (np.clip(off - g, 0, .08) * ((d[:, 0] < .02) | (((p - s.x[i[:, 0]]) * n).sum(1) < 0)))[:, None], n          # what is folded over there and looks another way doesn't count
 
     def taut(s, C, off, m=70, hold=.06, rounds=160):
         """a strap through the places C: pulled tight, outside of the cloth"""
