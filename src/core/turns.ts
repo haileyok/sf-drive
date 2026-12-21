@@ -77,7 +77,7 @@ function serve(): void {
   if (!turning()) steps = 0;                                              // no pictures at all: a page that nobody looks at
   else if (steps >= share()) return void requestAnimationFrame(ask);       // this picture has had its share
   asking = false;
-  until = performance.now() + (hidden ? 8 : fast() ? 0.5 : 1.5);
+  until = performance.now() + (hidden ? 8 : pace * (fast() ? 0.7 : 1.5));      // a tenth of the time, however long the pictures take
   steps++;
   queue.shift()!();
   if (queue.length) ask();
