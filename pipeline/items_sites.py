@@ -14,6 +14,7 @@ import items_busy
 import items_city
 import items_corner
 import items_courts
+import items_fair
 import items_ground
 import items_over
 import items_poi
@@ -510,8 +511,12 @@ def flower_stands(P, near, fronts):
 
 
 # where people sell on the sidewalk: x0, z0, x1, z1, how many shop fronts of a hundred have somebody before them, what they have
-VENDORS = ((-420, -2300, 60, -1250, 13, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart"), (300, 350, 900, 900, 6, "vendor_blanket"), (-2560, -1006, -1850, -500, 5, "print_rack vendor_blanket"),
-           (1500, 1700, 2200, 2300, 7, "print_rack"), (650, 1300, 950, 2100, 6, "vendor_blanket print_rack"), (100, 2200, 700, 2560, 6, "print_rack"))
+VENDORS = ((-420, -2300, 60, -1250, 17, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart fruit_cart corn_cart corn_cart candy_cart tshirt_stand book_table"),
+           (300, 350, 900, 900, 10, "vendor_blanket hotdog_cart hotdog_cart souvenir_cart jewelry_table bucket_drums caricature_stand"),
+           (-2560, -1006, -1850, -500, 11, "print_rack vendor_blanket tarot_table incense_table tshirt_stand jewelry_table book_table"),
+           (1500, 1700, 2200, 2300, 15, "print_rack caricature_stand souvenir_cart souvenir_cart jewelry_table hotdog_cart candy_cart bucket_drums tshirt_stand"),
+           (650, 1300, 950, 2100, 9, "vendor_blanket print_rack fruit_cart souvenir_cart incense_table"), (100, 2200, 700, 2560, 10, "print_rack caricature_stand souvenir_cart hotdog_cart"))
+SHADE = {"hotdog_cart", "fruit_cart", "corn_cart", "souvenir_cart", "tarot_table"}      # with a parasol: two metres deep
 
 
 def vendors(P, fronts):
@@ -524,9 +529,13 @@ def vendors(P, fronts):
         for x0, z0, x1, z1, many, kinds in VENDORS:
             if x0 < c[0] < x1 and z0 < c[1] < z1 and rnd("vendor", *k) * 100 < many:
                 kind = kinds.split()[int(rnd("vk", *k) * len(kinds.split()))]
-                S = Scene(P, c + nn * (d - 1.15), -nn, ("vendor", *k), "market")
+                if kind in SHADE and d < 4.1:
+                    break
+                S = Scene(P, c + nn * (d - (1.35 if kind in SHADE else 1.15)), -nn, ("vendor", *k), "market")
                 if kind in P.cat and S.put(kind, 0, 0, jitter=.05):
                     n += 1
+                    if kind not in ("vendor_blanket", "print_rack"):                   # the others have their own seat
+                        break
                     S.put("milk_crate" if rnd("vc", *k) < .6 else "folding_chair", 1.5, -.1)
                 break
     return n
@@ -787,4 +796,5 @@ def run(P, near, fronts, polys, backs, rooms, trees):
         ray = shapely.LineString([o + out * .4, o + out * 9])
         return min([9.0] + [polys[i].distance(shapely.Point(o + out * .4)) + .4 for i in tree.query(ray, predicate="intersects")])
     done["rear"] = rear_yards(P, near, backs, behind)
+    done["fair"] = items_fair.run(P, near, runs, rooms, Scene)                       # last, so that all the others stay where they were
     return done

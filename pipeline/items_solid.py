@@ -18,12 +18,12 @@ from streets_base import ground as on_ground
 
 GROUPS = {"art", "bikes", "bins", "building material", "bulk", "cabinet", "carts", "counter", "food", "food trucks", "furniture", "harbour", "household", "market", "ornament", "park", "parking", "petrol", "planter", "post", "roadwork",
           "rock", "seating", "shed", "shop front", "shop goods", "site", "stall", "store", "street", "trade", "transit", "trash", "trucks", "wheels", "wood", "work", "yard", "yard goods", "café", "playground", "sport", "electronics", "laundry",
-          "church", "entrance", "deliveries", "garden", "music", "film"}
+          "church", "entrance", "deliveries", "garden", "music", "film", "play"}
 NOT = {"market_tent", "patio_umbrella", "pergola", "garden_arch", "covered_walk", "scaffold", "caution_tape", "park_swing", "monkey_bars", "climbing_dome", "rope_pyramid", "play_tower", "balance_posts", "basketball_hoop", "court_hoop", "court_fence",
        "tennis_net", "volleyball_net", "soccer_goal", "backstop", "skate_ramp", "traffic_cone", "gate_arm", "height_bar", "lot_lamp", "canopy_post", "price_sign", "folding_chair", "monobloc_chair", "cafe_chair", "bar_stool", "hammock", "prayer_flags",
        "umbrella", "crew_break", "grade_stakes", "orange_net", "hand_truck", "grocery_bag", "bird_feeder", "bird_house", "flamingo", "yard_art", "tree_bag", "tree_guard", "koi_pond", "sod_pallet", "gardener_kit", "tarp_heap", "work_sign", "sandwich_board",
        "rope_stanchion", "moored_sail", "cormorant", "pelican", "sea_lion", "pile_cluster", "dinghy", "buoy", "fishing_rods", "life_ring", "disc_basket", "golf_bag", "wetsuit_rail", "crowd_barrier", "survey_tripod", "film_light", "manhole_work", "gutter_ramp",
-       "bread_trays", "cardboard_bundle", "yard_waste", "dugout", "xmas_tree", "paddling_pool", "parklet", "picnic_blanket", "spinner", "splice_tent"}
+       "bread_trays", "cardboard_bundle", "yard_waste", "dugout", "agility_set", "swing_seat", "xmas_tree", "paddling_pool", "parklet", "picnic_blanket", "spinner", "splice_tent"}
 
 
 def boxes(folder, log=print):

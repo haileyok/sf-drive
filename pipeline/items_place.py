@@ -43,7 +43,7 @@ FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), 
         "tree_magnolia": ("magnolia_litter", 1), "tree_ficus": ("ficus_litter", 4), "tree_cherry": ("cherry_litter", 3), "tree_plum": ("plum_litter", 7), "tree_olive": ("olive_litter", 4), "tree_elm": ("elm_litter", 6),
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
 ROOMY = {"koi_pond"}
-SHELVED = {"dog", "coyote", "cat", "squirrel", "raccoon", "skunk"}      # seen in the game from two metres their coat is grain of wood and they never move: not placed until there are better ones
+SHELVED = {"dog", "coyote", "cat", "squirrel", "raccoon", "skunk", "heron", "parrots", "small_birds"}      # seen in the game from two or three metres they are toys (a coat of grained wood, no feathers) and never move: not placed until there are better ones
 MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
