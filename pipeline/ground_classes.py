@@ -384,6 +384,10 @@ def _block(k):
         else:
             out += [(p, g or "median", -2) for p in parts(rest)]
     else:
+        for g in ground_sites.PAVED:
+            if g.intersects(rest):
+                out += [(p, "sidewalk", -2) for p in parts(both(rest, g)) if p.area > 0.01]
+                rest = less(rest, g)
         # below a freeway: car parks and bare ground, no gardens. The sidewalk runs on.
         fw = [_g["fw"][i] for i in _g["fwt"].query(rest, predicate="intersects")]
         if fw:

@@ -226,9 +226,10 @@ def under_houses():
                 n = gone.get(str(b["id"]))
                 if n and Q:                            # a landmark stands there: open is what its own floors and walls cover, and the ground goes on where they don't
                     left = shapely.union_all(shapely.make_valid(np.array(Q, dtype=object))).difference(models[n]).buffer(-0.5).buffer(0.9)
+                    left = left.union(ground_sites.keep(n))
                     Q = [g for q in Q for g in shapely.get_parts(shapely.make_valid(q).difference(left)) if g.geom_type == "Polygon"]
                 P += Q
-    P += [shapely.Polygon(r).buffer(RIM, join_style="mitre") for r in ground_sites.FLOORS]            # these have no rim of ground inside
+    P += [g for n, r in ground_sites.FLOORS.items() for g in shapely.get_parts(shapely.Polygon(r).buffer(RIM, join_style="mitre").difference(ground_sites.keep(n)))]      # these have no rim of ground inside
     for rows in json.loads((WORK / "shops.json").read_text()).values():
         for _, _, x0, z0, x1, z1, *_ in rows:
             a, b = np.array([x0, z0]), np.array([x1, z1])

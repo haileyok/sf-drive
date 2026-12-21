@@ -196,6 +196,67 @@ def street_wall(q, runs):
         r["deep"] = 1.2
 
 
+def flush(places, R, F, cls, street, moved, log=print):
+    """No walls inside these places, and the ground as high as the pavement beside them. -> the walls, `moved` gets the cells"""
+    for g in places:
+        R = [r for r in R if not shapely.contains_xy(g.buffer(1.0), *np.asarray(r["fp"]).T).all()]
+        x0, z0, x1, z1 = np.floor(g.bounds).astype(int)
+        zz, xx = (v.ravel() for v in np.meshgrid(np.arange(z0, z1 + 2), np.arange(x0, x1 + 2), indexing="ij"))
+        m = shapely.contains_xy(g.buffer(0.5), xx, zz)
+        x, z = xx[m], zz[m]
+        k, i = z - int(Z0), x - int(X0)
+        F["lot"][k, i] = street[k, i]
+        m = np.isin(cls[k, i], (0, 4, 5, 7, 8))
+        k, i = k[m], i[m]
+        moved.append(np.column_stack([x[m], z[m], F["final"][k, i] + CURB, street[k, i] + CURB]))
+        F["final"][k, i] = street[k, i]
+        log("bare ground:", int(m.sum()), "cells of 1 m,", len(R), "walls at the streets left")
+    return R
+
+
+def terraces(R, F, cls, street, moved, log=print):
+    """ground_sites.TERRACES: the walls anew, level along their tops, and the ground behind them up to that level. -> the walls, `moved` gets the cells"""
+    for q in ground_sites.TERRACES:
+        old = min(R, key=lambda r: np.hypot(*(np.asarray(r["fp"]) - q["old"]).T).min())
+        assert np.hypot(*(np.asarray(old["fp"]) - q["old"]).T).min() < 0.3, q["name"]
+        new = []
+        for w in q["walls"]:
+            line = np.array(w["line"], float)
+            if "after" in w:
+                p = np.asarray(old["fp"], float)
+                line = np.concatenate([line, p[np.hypot(*(p - w["after"]).T).argmin() + 1:]])
+            p, n, corner = gw.sample_line(line, False)
+            s = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
+            r = gw.piece(dict(p=p, n=n, corner=corner, foot=gw.bil(street, p) + CURB, up=True, wild=old["wild"]), np.arange(len(p)), s, np.full(len(p), w["level"]),
+                         (old["cap"], old["over"], old["thick"], 0.09 - old["cap"], 0.0), old["look"])
+            r["top"] = np.full(len(r["top"]), w["level"] + 0.10 - old["cap"])            # a hand's breadth over the ground, level all along
+            r["deep"] = 0.6
+            new.append(r)
+        R = [r for r in R if r is not old] + new
+        # the ground: the lots' field a little beyond the walls too, so that it is level right up to them
+        core = shapely.Polygon(q["core"])
+        ahead = shapely.union_all([shapely.LineString(w["line"]).buffer(-2.6, single_sided=True) for w in q["walls"]] + [shapely.LineString(new[0]["fp"]).buffer(-2.6, single_sided=True)])
+        x0, z0, x1, z1 = np.floor(np.array(core.buffer(q["soft"] + 3).bounds)).astype(int)
+        zz, xx = (v.ravel() for v in np.meshgrid(np.arange(z0, z1 + 2), np.arange(x0, x1 + 2), indexing="ij"))
+        k, i, pt = zz - int(Z0), xx - int(X0), shapely.points(xx, zz)
+        front = shapely.contains(ahead, pt) & ~shapely.contains(core, pt)
+        w = np.where(front & (shapely.distance(core, pt) < 2.7), 1.0, 1 - gd.ease(shapely.distance(core, pt) / q["soft"]))
+        lot = np.isin(cls[k, i], (0, 4, 5, 7, 8)) & ~front
+        y = F["lot"][k, i] + CURB
+        if len(q["walls"]) > 1:                                                          # where the wall is lower the ground runs down to that
+            s = q["walls"][0]
+            m = front & (shapely.distance(shapely.LineString(s["line"]), pt) < shapely.distance(shapely.LineString(q["walls"][1]["line"]), pt))
+            w[m] = 0
+        new = y + (np.clip(y, q["low"], q["high"]) - y) * w
+        go = (np.abs(new - y) > 0.01) & (lot | front)
+        F["lot"][k[go], i[go]] = new[go] - CURB
+        go &= lot
+        moved.append(np.column_stack([xx[go], zz[go], F["final"][k[go], i[go]] + CURB, new[go]]))
+        F["final"][k[go], i[go]] = new[go] - CURB
+        log(f"{q['name']}: walls of {', '.join('%.1f' % r['s'][-1] for r in R[-len(q['walls']):])} m, up to {max(float((r['top'] - r['foot']).max()) for r in R[-len(q['walls']):]):.2f} m high; {int(go.sum())} cells of 1 m, {(new - y)[go].min():+.2f} .. {(new - y)[go].max():+.2f} m")
+    return R
+
+
 def main(log=print, dry=False):
     D = pickle.load(open(WORK / "ground_drops.pkl", "rb"))
     R = pickle.load(open(WORK / "ground_walls.pkl", "rb"))
@@ -212,17 +273,9 @@ def main(log=print, dry=False):
         street_wall(q, R)
     # where a model's own steps lie there is no wall of ours, and the ground goes on from the pavement
     street = np.load(WORK / "ground_h_street.npy", mmap_mode="r")
-    for g in ground_sites.BARE:
-        R = [r for r in R if not shapely.contains_xy(g.buffer(1.0), *np.asarray(r["fp"]).T).all()]
-        x0, z0, x1, z1 = np.floor(g.bounds).astype(int)
-        zz, xx = (v.ravel() for v in np.meshgrid(np.arange(z0, z1 + 2), np.arange(x0, x1 + 2), indexing="ij"))
-        k, i = zz - int(Z0), xx - int(X0)
-        m = shapely.contains_xy(g.buffer(0.5), xx, zz) & np.isin(cls[k, i], (0, 4, 5, 7, 8))
-        k, i = k[m], i[m]
-        moved.append(np.column_stack([xx[m], zz[m], F["final"][k, i] + CURB, street[k, i] + CURB]))
-        F["lot"][k, i] = F["final"][k, i] = street[k, i]
-        log("bare ground:", int(m.sum()), "cells of 1 m,", len(R), "walls at the streets left")
+    R = flush((*ground_sites.BARE, *ground_sites.PAVED), R, F, cls, street, moved, log)
     log("walls drawn straight, moved by", round(ground_sites.straighten(R), 2), "m at most")
+    R = terraces(R, F, cls, street, moved, log)
     base = {k: v for k, v in D["walls"][0].items()}
     for a, b, hi, lo, wall in lines():
         n = np.array([-(b - a)[1], (b - a)[0]]) / np.hypot(*(b - a))
