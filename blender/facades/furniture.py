@@ -292,6 +292,8 @@ if __name__ == "__main__":
         solid = (np.array([t.lo for t in T if t.kind == "box"]), np.array([t.hi for t in T if t.kind == "box"])); parts = []
         # right behind the pane stand the things of pipeline/items_windows.py; an optician has his own there
         gone = np.array(sorted(a for g in G for a in g)); G = [g for g in G if i == 30 or max(T[a].hi[1] for a in g) > 1.35]
+        # what is left out for them neither hides lamps nor lies in the dark itself
+        drop = np.setdiff1d(gone, [a for g in G for a in g]); np.save(out / f"drop_{i:02d}.npy", drop); there = types.SimpleNamespace(things=[t for a, t in enumerate(T) if a not in set(drop.tolist())], lamps=r.lamps)
         for q, g in enumerate(G):
             for a in g:
                 V, N, F = drawn(T[a], solid, no[a:a + 1] if T[a].kind == "box" else [], r.D)
@@ -303,7 +305,7 @@ if __name__ == "__main__":
                 parts.append((V, N, F, np.full(len(V), q), np.full(len(V), a), Q))
         at = np.cumsum([0] + [len(p[0]) for p in parts]); V, N, group, of, Q = (np.concatenate([p[c] for p in parts]) for c in (0, 1, 3, 4, 5)); F = np.concatenate([p[2] + o for p, o in zip(parts, at)])
         N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9); m = [T[a].m for a in of]; light = {}
-        for grp in ("day", "ceil"): light[grp] = Light(r, grp).at_(Q, N); print(i, grp, "mean", light[grp].mean().round(4), flush=True)
+        for grp in ("day", "ceil"): light[grp] = Light(there, grp).at_(Q, N); print(i, grp, "mean", light[grp].mean().round(4), flush=True)
         np.savez(out / f"room_{i:02d}.npz", V=V, N=N, F=F, group=group, of=of, c=np.array([q.c for q in m]), rough=np.array([q.rough for q in m]), metal=np.array([q.metal for q in m]), glow=np.array([q.emit if q.grp == "ceil" else 0 for q in m]), day=light["day"], ceil=light["ceil"], box=np.array([r.W, r.H, r.D]), gone=gone, taken=np.array(sorted(a for g in G for a in g)))
         np.save(out / f"gone_{i:02d}.npy", gone); np.save(out / f"far_{i:02d}.npy", far(r, set(gone.tolist())).astype(np.float32))
         print(i, "things", len(T), "taken", sum(map(len, G)), "corners", len(V), "triangles", len(F), flush=True)

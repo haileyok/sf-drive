@@ -194,14 +194,26 @@ class Room:
         full = (x - w / 2, x + w / 2, z - h / 2, z + h / 2); b = 0.03; put(*full, r.choice([(0.03, 0.03, 0.03), (0.03, 0.03, 0.03), (0.5, 0.38, 0.16), (0.3, 0.18, 0.09), (0.78, 0.78, 0.76)]), 0.03)
         if r.random() < 0.45: put(full[0] + b, full[1] - b, full[2] + b, full[3] - b, (0.78, 0.77, 0.73), 0.0325); b += 0.13 * min(w, h)
         a0, a1, z0, z1 = full[0] + b, full[1] - b, full[2] + b, full[3] - b; W, H, k = a1 - a0, z1 - z0, r.randrange(4); f = lambda u0, u1, v0, v1, c, d: put(a0 + W * max(0, u0), a0 + W * min(1, u1), z0 + H * max(0, v0), z0 + H * min(1, v1), c, 0.033 + 0.0004 * d)
-        if k == 0:    # land and sky: a few bands, hills made of steps
+        q = random.Random(round(x * 100) * 31 + round(z * 100) * 7919 + round(w * 100) + self.i)
+        def shape(pts, c, d):
+            """A flat outline in the picture, places from 0 to 1 on it; cut off at its edges."""
+            d = 0.033 + 0.0004 * d; P = [(a0 + W * min(1, max(0, u)), z0 + H * min(1, max(0, v))) for u, v in pts]; X = (side or 0) * self.W / 2
+            self.add([(a, self.D - d, b) if side is None else (X - side * d, a, b) for a, b in P], [tuple(range(len(P)))], self.mat(c))
+        def ridge(f_, c, d, n=48): shape([(0, 0), (1, 0)] + [(1 - i / n, f_(1 - i / n)) for i in range(n + 1)], c, d)
+        if k == 0:    # land and sky: a few bands, one range of hills behind the other
             sky, land = r.choice(((0.55, 0.62, 0.66), (0.72, 0.5, 0.3), (0.3, 0.36, 0.42), (0.75, 0.7, 0.58))), r.choice(((0.12, 0.16, 0.07), (0.3, 0.22, 0.1), (0.06, 0.12, 0.17))); hz = r.uniform(0.3, 0.6); f(0, 1, 0, 1, sky, 0)
             for j in range(5): f(0, 1, hz + (1 - hz) * j / 5, hz + (1 - hz) * (j + 1) / 5, [v * (1.12 - 0.09 * j) for v in sky], 1)
-            for j in range(24): u = j / 24; f(u, u + 0.043, 0, hz + 0.13 * math.sin(u * r.uniform(4, 4.4) + self.i) * math.sin(u * 9), [v * 1.4 for v in land], 2)
-            for j in range(6): f(0, 1, hz * j / 6 * 0.8, hz * (j + 1) / 6 * 0.8, [v * r.uniform(0.7, 1.3) for v in land], 3)
+            for j in range(42): r.random()      # what was drawn by lot here before
+            waves = [[(q.uniform(0.3, 1), 2.2 * 1.9 ** o * q.uniform(0.8, 1.2), q.uniform(0, 6.3), 0.5 ** o) for o in range(4)] for _ in range(4)]
+            if q.random() < 0.4: a, b, e = q.uniform(0.2, 0.8), hz + (1 - hz) * q.uniform(0.35, 0.75), q.uniform(0.04, 0.08); shape([(a + e * math.cos(t * 0.3927) * H / W, b + e * math.sin(t * 0.3927)) for t in range(16)], [min(1, v * 1.5) for v in sky], 2)
+            for j, wave in enumerate(waves):
+                far_ = 1 - j / 3; top = hz * (0.25 + 0.75 * far_); amp = 0.13 * (0.4 + 0.6 * far_); mix = [land[i] * (0.9 + 0.35 * (j & 1)) * (1 - 0.55 * far_) + sky[i] * 0.55 * far_ for i in range(3)]
+                ridge(lambda u, wave=wave, top=top, amp=amp: top + amp * sum(g * w_ * math.sin(u * fr + ph) for g, fr, ph, w_ in wave), mix, 3 + j)
         elif k == 1:  # broad strokes one over the other
             f(0, 1, 0, 1, tone(r), 0); two = [tone(r) for _ in range(3)]
-            for j in range(26): u, v = r.uniform(-0.1, 0.95), r.uniform(-0.05, 0.95); f(u, u + r.uniform(0.05, 0.4), v, v + r.uniform(0.02, 0.09), [q * r.uniform(0.75, 1.25) for q in r.choice(two)], 1 + j)
+            for j in range(26):
+                u, v = r.uniform(-0.1, 0.95), r.uniform(-0.05, 0.95); l, t = r.uniform(0.05, 0.4), r.uniform(0.02, 0.09); c = [g * r.uniform(0.75, 1.25) for g in r.choice(two)]; lean, bow = q.uniform(-0.35, 0.35), q.uniform(-0.05, 0.05)
+                edge = [(u + l * i / 6, v + lean * l * i / 6 + bow * math.sin(math.pi * i / 6)) for i in range(7)]; shape(edge + [(a - 0.012 * q.random(), b + t * (0.75 + 0.5 * q.random())) for a, b in edge[::-1]], c, 1 + j)
         elif k == 2:  # two or three soft fields
             c = tone(r); f(0, 1, 0, 1, c, 0); m = r.choice((2, 3))
             for j in range(m): g = tone(r); [f(0.08 - 0.012 * e, 0.92 + 0.012 * e, (j + 0.12) / m - 0.012 * e, (j + 0.88) / m + 0.012 * e, [g[q] * (1 - e / 5) + c[q] * e / 5 for q in range(3)], 6 - e) for e in (4, 3, 2, 1, 0)]
@@ -209,20 +221,69 @@ class Room:
             f(0, 1, 0, 1, (0.4, 0.4, 0.39), 0)
             for j in range(8): f(0, 1, j / 8, (j + 1) / 8, [0.16 + 0.06 * j * r.uniform(0.8, 1.2)] * 3, 1)
             u = r.uniform(0.25, 0.6)
-            for j in range(7): e = 0.16 * math.sin(math.pi * (j + 1) / 8) ** 0.5 * r.uniform(0.8, 1.2); f(u - e, u + e, 0.09 * j, 0.09 * (j + 1), (0.05, 0.05, 0.052), 3)
+            for j in range(7): r.random()
+            ink, g = (0.045, 0.045, 0.047), W / H; ring = lambda a, b, ra, rb, n=20, t0=0.0: [(a + ra / g * math.cos(t0 + 2 * math.pi * i / n), b + rb * math.sin(t0 + 2 * math.pi * i / n)) for i in range(n)]; what = q.randrange(4)
+            if what == 0:      # somebody, from the chest up
+                shape([(u - 0.34 / g, 0), (u + 0.34 / g, 0), (u + 0.31 / g, 0.2), (u + 0.2 / g, 0.31), (u + 0.07 / g, 0.36), (u + 0.065 / g, 0.46), (u - 0.065 / g, 0.46), (u - 0.07 / g, 0.36), (u - 0.2 / g, 0.31), (u - 0.31 / g, 0.2)], ink, 3); shape(ring(u, 0.58, 0.135, 0.175), (0.3, 0.3, 0.3), 4); shape(ring(u - 0.02 / g, 0.65, 0.155, 0.14), ink, 5); shape(ring(u + 0.02 / g, 0.55, 0.115, 0.13), (0.34, 0.34, 0.335), 6)
+            elif what == 1:    # a tree by itself
+                ridge(lambda t: 0.2 + 0.04 * math.sin(t * 3 + u), (0.09, 0.09, 0.09), 3); shape([(u - 0.02 / g, 0.18), (u + 0.02 / g, 0.18), (u + 0.012 / g, 0.5), (u - 0.012 / g, 0.5)], ink, 4)
+                for i in range(13): shape(ring(u + q.gauss(0, 0.13) / g, 0.6 + q.gauss(0, 0.08), q.uniform(0.06, 0.12), q.uniform(0.05, 0.09), 11, i), [v * q.uniform(0.9, 1.6) for v in ink], 5 + i)
+            elif what == 2:    # a bridge in the fog
+                ridge(lambda t: 0.17 + 0.05 * math.sin(t * 2.2 + u * 5), (0.12, 0.12, 0.12), 3); deck = lambda t: 0.33 - 0.03 * t; shape([(0, deck(0)), (1, deck(1)), (1, deck(1) + 0.018), (0, deck(0) + 0.018)], ink, 4); T_ = (0.28, 0.78)
+                for t in T_: shape([(t - 0.012 / g, 0.12), (t + 0.012 / g, 0.12), (t + 0.012 / g, 0.8), (t - 0.012 / g, 0.8)], ink, 5)
+                cable = lambda t: 0.4 + 0.4 * ((t - 0.53) / 0.25) ** 2 if 0.28 <= t <= 0.78 else 0.8 - 0.42 * (abs(t - 0.53) - 0.25) / 0.28; ts = [i / 60 for i in range(61)]; shape([(t, cable(t)) for t in ts] + [(t, cable(t) + 0.009) for t in ts[::-1]], ink, 6)
+                for i in range(1, 30): t = i / 30; shape([(t, deck(t)), (t + 0.003, deck(t)), (t + 0.003, cable(t)), (t, cable(t))], ink, 4)
+            else:              # a house on a hill
+                ridge(lambda t: 0.16 + 0.1 * math.sin(t * 2.4 + u), (0.1, 0.1, 0.1), 3); e = 0.17 / g; shape([(u - e, 0.15), (u + e, 0.15), (u + e, 0.5), (u, 0.68), (u - e, 0.5)], (0.26, 0.26, 0.26), 4); shape([(u + e, 0.15), (u + e * 2.1, 0.17), (u + e * 2.1, 0.47), (u + e, 0.5)], ink, 4); shape([(u - e * 1.15, 0.48), (u, 0.665), (u + e * 1.15, 0.48), (u + e * 1.15, 0.52), (u, 0.71), (u - e * 1.15, 0.52)], ink, 5)
+                for a, b in ((-0.5, 0.36), (0.5, 0.36), (0.5, 0.2)): shape([(u + e * (a - 0.2), b), (u + e * (a + 0.2), b), (u + e * (a + 0.2), b + 0.1), (u + e * (a - 0.2), b + 0.1)], ink, 5)
+                shape([(u - e * 0.7, 0.15), (u - e * 0.3, 0.15), (u - e * 0.3, 0.32), (u - e * 0.7, 0.32)], ink, 5)
+
+    def leaf(self, o, d, length, wide, droop, k=3, at=0.45, fold=0.35):
+        """A leaf from o towards d: narrow at both ends, widest at `at`, folded along its rib, bent down by `droop`."""
+        d = np.array(d, float); d /= np.linalg.norm(d); side = np.cross(d, (0, 0, 1)) if abs(d[2]) < 0.98 else np.array((1.0, 0, 0)); side /= np.linalg.norm(side); up = np.cross(side, d); p = np.array(o, float); v, f = [tuple(p)], []
+        for q in range(1, k + 1):
+            t = q / (k + 1) + 0.05; w = wide / 2 * (t / at if t < at else ((1 - t) / (1 - at)) ** 0.7); c = p + d * length * t + np.array((0, 0, -droop * length * t * t)); n = up * w * fold; v += [tuple(c - side * w + n), tuple(c), tuple(c + side * w + n)]
+        v.append(tuple(p + d * length + np.array((0, 0, -droop * length)))); e = len(v) - 1; f = [(0, 2, 1), (0, 3, 2)]
+        for q in range(k - 1): a = 1 + 3 * q; f += [(a, a + 1, a + 4, a + 3), (a + 1, a + 2, a + 5, a + 4)]
+        return v, f + [(e - 3, e - 2, e), (e - 2, e - 1, e)]
 
     def plant(self, x, y, h=1.3, base=0.0):
-        r = self.r
-        self.cyl(x, y, base, base + 0.28, 0.11, (0.55, 0.3, 0.2), 0.15)
-        v, f = [], []
-        for k in range(70):
-            a, e, l = r.uniform(0, 6.28), r.uniform(0.2, 1.45), r.uniform(0.35, 1) * (h - 0.28)
-            z0 = base + 0.28
-            d = (math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e))
-            s = (-math.sin(a) * 0.05, math.cos(a) * 0.05, 0)
-            m = (x + d[0] * l * 0.6, y + d[1] * l * 0.6, z0 + d[2] * l * 0.8); t = (x + d[0] * l, y + d[1] * l, z0 + d[2] * l * 0.8 - 0.08)
-            n = len(v); v += [(x, y, z0), (m[0] - s[0], m[1] - s[1], m[2]), t, (m[0] + s[0], m[1] + s[1], m[2])]; f.append((n, n + 1, n + 2, n + 3))
-        self.add(v, f, self.mat((0.05, 0.14, 0.035), 0.5))
+        """A plant in a pot, one of four sorts. What a room draws by lot after it stays as it was with the plants of old: 210 throws."""
+        for _ in range(210): self.r.random()
+        q = random.Random(round(x * 100) * 7919 + round(y * 100) * 31 + self.i); u = q.uniform; big = h - 0.28; z0 = base + 0.26
+        pot = q.choice(((0.55, 0.3, 0.2), (0.62, 0.6, 0.55), (0.16, 0.17, 0.18), (0.3, 0.36, 0.34))); self.cyl(x, y, base, base + 0.28, 0.105, pot, 0.145); self.cyl(x, y, base + 0.27, base + 0.283, 0.128, (0.05, 0.035, 0.025))
+        kind = q.choice((0, 1, 2)) if h > 0.8 else q.choice((2, 2, 3)); parts, stalks = [], []
+        if kind == 0:        # a rubber tree: broad leaves all the way up a few stems
+            for k in range(3):
+                a = k * 2.1 + u(0, 1); lean = u(0.05, 0.16); top = big * u(0.72, 0.95); foot = np.array((x + 0.03 * math.cos(a), y + 0.03 * math.sin(a), z0)); d = np.array((lean * math.cos(a), lean * math.sin(a), 1.0)); stalks.append((foot, foot + d * top, 0.011))
+                for j in range(13):
+                    t = 0.18 + 0.82 * j / 12; b = a + j * 2.4 + u(-0.3, 0.3); e = 0.15 + 0.9 * t * t; l = u(0.22, 0.32) * min(1, big); parts.append(self.leaf(foot + d * top * t, (math.cos(b) * math.cos(e), math.sin(b) * math.cos(e), math.sin(e)), l, l * 0.52, u(0.15, 0.5) * (1.1 - t)))
+        elif kind == 1:      # a dragon tree: tufts of long narrow leaves on canes
+            for k in range(2 if big > 0.8 else 1):
+                a = k * 2.8 + u(0, 1); top = big * ((0.42, 0.7)[k] if big > 0.8 else 0.3); foot = np.array((x + 0.05 * math.cos(a), y + 0.05 * math.sin(a), z0)); end = foot + (0.04 * math.cos(a), 0.04 * math.sin(a), top); stalks.append((foot, end, 0.017))
+                for j in range(17): b = j * 2.4 + u(-0.2, 0.2); e = 1.35 - 1.25 * j / 16; l = u(0.42, 0.58) * min(1, big * 0.9); parts.append(self.leaf(end - (0, 0, 0.004 * j), (math.cos(b) * math.cos(e), math.sin(b) * math.cos(e), math.sin(e)), l, 0.042, u(0.35, 0.6) * (0.4 + j / 26), 4, 0.35, 0.5))
+        elif kind == 2:      # a snake plant: blades that stand up
+            for j in range(14): b, d = j * 2.4, 0.075 * (j / 14) ** 0.5; e = u(1.28, 1.52); l = big * u(0.6, 1.0) * (1.1 - 0.4 * j / 14); parts.append(self.leaf((x + d * math.cos(b), y + d * math.sin(b), z0), (math.cos(b) * math.cos(e), math.sin(b) * math.cos(e), math.sin(e)), l, 0.062, 0.02, 3, 0.4, 0.3))
+        else:                # something with round leaves on thin stalks
+            for j in range(16):
+                b, e = j * 2.4 + u(-0.2, 0.2), u(0.5, 1.35); l = big * u(0.45, 0.8); foot = np.array((x, y, z0)); d = np.array((math.cos(b) * math.cos(e), math.sin(b) * math.cos(e), math.sin(e))); end = foot + d * l; stalks.append((foot, end, 0.004)); w = u(0.07, 0.11); parts.append(self.leaf(end - d * w * 0.2, (d[0], d[1], d[2] * 0.2), w * 1.15, w, 0.35, 2, 0.5, 0.15))
+        def joined(parts, c, smooth):
+            v, f = [], []
+            for a, b in parts: n = len(v); v += a; f += [tuple(n + i for i in g) for g in b]
+            if v: self.add(v, f, self.mat(c, 0.45), smooth)
+        green = ((0.035, 0.1, 0.03), (0.06, 0.15, 0.04), (0.055, 0.12, 0.05), (0.07, 0.19, 0.05))[kind]; half = len(parts) // 2; joined(parts[:half], green, True); joined(parts[half:], [v * 1.35 for v in green], True)
+        def stalk(a, b, r):
+            d = (b - a) / np.linalg.norm(b - a); s = np.cross(d, (1, 0, 0.1)); s /= np.linalg.norm(s); t = np.cross(d, s); o = [s * r, (-s * 0.5 + t * 0.87) * r, (-s * 0.5 - t * 0.87) * r]; return [tuple(a + k) for k in o] + [tuple(b + k) for k in o], [(i, (i + 1) % 3, 3 + (i + 1) % 3, 3 + i) for i in range(3)]
+        joined([stalk(*q_) for q_ in stalks], (0.13, 0.1, 0.06) if kind < 2 else [v * 1.2 for v in green], True)
+
+    def cloth(self, x, y, w, d, z0, z1, c=(0.8, 0.79, 0.76)):
+        """A cloth over a table: its corners hang lowest, and between them it falls in folds."""
+        q = random.Random(round(x * 100) * 7919 + round(y * 100)); up, down = [], []; W, D = w / 2, d / 2; corner = [(-W, -D), (W, -D), (W, D), (-W, D)]
+        for k in range(4):
+            (ax, ay), (bx, by) = corner[k], corner[(k + 1) % 4]; nx, ny = ((0, -1), (1, 0), (0, 1), (-1, 0))[k]; px, py = ((-1, 0), (0, -1), (1, 0), (0, 1))[k]
+            for t, out, low in ((0, 0.055, 1.0), (0.12, 0.012, 0.8), (0.27, 0.036 + q.uniform(-0.01, 0.012), 0.45), (0.42, 0.010, 0.25), (0.58, 0.032 + q.uniform(-0.01, 0.012), 0.25), (0.74, 0.010, 0.45), (0.88, 0.04, 0.8)):
+                u, v = ax + (bx - ax) * t, ay + (by - ay) * t; up.append((x + u, y + v, z1)); down.append((x + u + nx * out + (px * out if t == 0 else 0), y + v + ny * out + (py * out if t == 0 else 0), z0 - 0.09 * low + 0.03))
+        n = len(up); self.add(up + down, [(k, n + k, n + (k + 1) % n, (k + 1) % n) for k in range(n)] + [tuple(range(n)), tuple(range(n, 2 * n))[::-1]], self.mat(c, 0.9), True)
 
     def shelf(self, x0, x1, z0, z1, rows, depth=0.3, side=None, c=(0.35, 0.22, 0.12), a0=0, a1=0, goods=False):
         """Bookcase on the back wall, or on a side wall between the depths a0 and a1."""
@@ -266,7 +327,8 @@ class Room:
 
     def chair(self, x, y, c, face=1, h=0.45):
         self.box(x - 0.22, x + 0.22, y - 0.22, y + 0.22, h - 0.04, h, c); yb = y + face * 0.2
-        self.box(x - 0.22, x + 0.22, yb - 0.02, yb + 0.02, h, h + 0.45, c)
+        self.box(x - 0.21, x + 0.21, yb - 0.012, yb + 0.012, h + 0.27, h + 0.43, c, bevel=0.01); self.box(x - 0.18, x + 0.18, yb - 0.01, yb + 0.01, h + 0.13, h + 0.18, c)
+        for sx in (-1, 1): self.box(x + sx * 0.19 - 0.015, x + sx * 0.19 + 0.015, yb - 0.015, yb + 0.015, h, h + 0.45, c)
         for sx in (-1, 1):
             for sy in (-1, 1): self.box(x + sx * 0.19 - 0.015, x + sx * 0.19 + 0.015, y + sy * 0.19 - 0.015, y + sy * 0.19 + 0.015, 0, h, c)
 
@@ -327,6 +389,7 @@ class Room:
         if SHELL:
             mesh = [o for o in sc.collection.objects if o.type == "MESH"]
             for k in np.load(f"{OUT}/gone_{self.i:02d}.npy"): mesh[k].visible_camera = False
+            for k in np.load(f"{OUT}/drop_{self.i:02d}.npy"): mesh[k].hide_render = True
             for g in HOME[:2]:
                 for s, e, q in self.emit: s.default_value = e if q == g else 0
                 for l, e, q in self.lit: l.energy = e if q == g else 0
@@ -793,7 +856,7 @@ def r20():  # a restaurant with white cloths and a bench along the wall
     r = Room(20, 5.6, 3.6, 7.0, (0.3, 0.095, 0.065), WALNUT, (0.3, 0.27, 0.23)); r.box(-2.8, 2.8, 6.95, 7, 0, 1.1, (0.2, 0.11, 0.06)); r.box(-2.75, -2.15, 1.0, 6.5, 0, 0.46, (0.22, 0.06, 0.05), 0.6, bevel=0.03); r.box(-2.78, -2.62, 1.0, 6.5, 0.46, 1.05, (0.22, 0.06, 0.05), 0.6, bevel=0.03)
     for k, y in enumerate((1.3, 2.6, 3.9, 5.2)):
         for x in (-1.75, 1.7) + ((0.0,) if k & 1 else ()):
-            r.box(x - 0.4, x + 0.4, y - 0.38, y + 0.38, 0.45, 0.76, (0.8, 0.79, 0.76), 0.9); r.cyl(x, y, 0, 0.5, 0.04, (0.05, 0.05, 0.05)); r.cyl(x + 0.1, y + 0.1, 0.76, 0.86, 0.03, (0.95, 0.7, 0.35), emit=6); r.cyl(x - 0.15, y - 0.1, 0.76, 0.93, 0.03, (0.6, 0.62, 0.62), 0.045, 0.1); r.cyl(x + 0.2, y - 0.15, 0.76, 0.775, 0.12, (0.85, 0.85, 0.83), rough=0.2)
+            r.cloth(x, y, 0.8, 0.76, 0.48, 0.76); r.cyl(x, y, 0.02, 0.5, 0.04, (0.05, 0.05, 0.05)); r.cyl(x, y, 0, 0.025, 0.22, (0.05, 0.05, 0.05), 0.2); r.cyl(x + 0.1, y + 0.1, 0.76, 0.86, 0.03, (0.95, 0.7, 0.35), emit=6); r.cyl(x - 0.15, y - 0.1, 0.76, 0.93, 0.03, (0.6, 0.62, 0.62), 0.045, 0.1); r.cyl(x + 0.2, y - 0.15, 0.76, 0.775, 0.12, (0.85, 0.85, 0.83), rough=0.2)
             r.chair(x + 0.62, y, (0.12, 0.07, 0.04), 0.2)
     r.box(0.6, 2.6, 6.3, 6.6, 0, 1.12, (0.18, 0.1, 0.05)); rack(r, 0.6, 2.6, 1.4, 2.6, 3); r.frame(2.6, 1.9, 0.9, 0.7, side=1); r.frame(4.4, 1.9, 0.9, 0.7, side=1); r.frame(3.6, 1.9, 1.4, 0.8, side=-1); r.door(-0.6)
     for x, y in ((-1.7, 1.9), (-1.7, 4.5), (1.7, 1.9), (1.7, 4.5), (0, 3.2)): r.pendant(x, y, 2.15, 0.15, 9, (0.95, 0.75, 0.45), 12)
