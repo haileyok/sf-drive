@@ -1,5 +1,7 @@
 import type { MeshData } from "../core/sfm";
+import { GROUPS, type Kinds, kinds, split, UNIT, unit } from "./facing";
 import { USE } from "./layers";
+import { BLOCK, HOUSES } from "./types";
 
 /** A vertical wall plane: origin, direction T along the wall (to the right seen from outside) and outward normal N. */
 export class Frame {
@@ -105,8 +107,9 @@ class Buf {
   idx: Uint32Array;
   /** where in the index list a new sort of triangles begins: place, sort, place, sort ... */
   readonly sorts: number[] = [];
-  /** where each house ends: place in the index list, length of `sorts` */
+  /** where each house ends: place in the index list, and number of vertices */
   readonly cuts: number[] = [];
+  readonly full: number[] = [];
   constructor(cap: number, glass: boolean) {
     this.cap = cap;
     this.icap = (cap * 3) >> 1;
@@ -129,31 +132,53 @@ class Buf {
     if (n && S[n - 2] === this.m) { S[n - 1] = c; if (n > 2 && S[n - 3] === c) S.length -= 2; } else S.push(this.m, c);
   }
   /** A house ends here. */
-  cut() { this.cuts.push(this.m, this.sorts.length); }
+  cut() { this.cuts.push(this.m); this.full.push(this.n); }
+  /** Has anything been made since the last one ended? */
+  get more(): boolean { return this.m > (this.cuts[this.cuts.length - 1] ?? 0); }
+  /** What each triangle is for, what it is and where it looks (facing.ts). */
+  look(): Kinds {
+    const S = this.sorts, m = this.m, K: Kinds = { sort: new Uint8Array(m / 3), kind: new Uint8Array(m / 3), way: new Float32Array(m / 3) };
+    if (!S.length) kinds({ pos: this.pos, idx: this.idx, from: 0, to: m }, K, true, this.dat, this.uv);
+    for (let i = 0; i < S.length; i += 2) { const from = S[i], to = S[i + 2] ?? m; K.sort.fill(S[i + 1], from / 3, to / 3); kinds({ pos: this.pos, idx: this.idx, from, to }, K, S[i + 1] !== SEEN, this.dat, this.uv); }
+    return K;
+  }
+  /** Brings the triangles into the order of the `n` parts they lie in; returns where in the index list each part ends. */
+  gather(K: Kinds, cell: Uint8Array, n: number): number[] {
+    const next = new Uint32Array(n + 1), was = this.idx.slice(0, this.m), I = this.idx, { sort, kind, way } = K, s = sort.slice(), k = kind.slice(), w = way.slice();
+    for (let t = 0; t < cell.length; t++) next[cell[t] + 1]++;
+    for (let i = 1; i <= n; i++) next[i] += next[i - 1];
+    const ends = Array.from(next.subarray(1), (e) => e * 3);
+    for (let t = 0; t < cell.length; t++) { const p = next[cell[t]]++; sort[p] = s[t]; kind[p] = k[t]; way[p] = w[t]; I[p * 3] = was[t * 3]; I[p * 3 + 1] = was[t * 3 + 1]; I[p * 3 + 2] = was[t * 3 + 2]; }
+    return ends;
+  }
   /**
-   * The index list as houses.ts wants it, and `uses`: first index and count for the picture, for the finest map, and for the others. A single house has each triangle
-   * once, sorted so that each use is one piece of the list; of many, all houses for the picture come first, one after the other, then all once more for the sun.
-   * `rows`: the same pieces for each of them.
+   * The index list as houses.ts wants it: first all for the picture, then the walls once more for the maps of the sun, each unit by unit, group by group (`K.kind`), and in a tile house by
+   * house. `faces` and `shade` say where each group of each unit begins, `step` numbers per group: HOUSES of them in a tile, where a unit is a block. For a single house there are two such lists for
+   * the sun: what only the finest map gets, then what it shares with the others. What is far away (`plain`) is the same for all, and glass near by throws no shadow of its own.
+   * `ends`: where each unit ends, or for a tile each house; `blocks`: BLOCK numbers for each block. `uses`: first index and count for the picture, for the finest map, and for the others.
    */
-  sorted(): { index: Uint32Array; uses: number[]; rows: number[] } {
-    const S = this.sorts, C = this.cuts, out: Uint32Array[] = [], rows: number[] = [];
-    let n = 0;
-    const take = (c: number, a: number, b: number, from = 0, to = S.length) => {
-      for (let i = from; i < to; i += 2) if (S[i + 1] === c) { const p = Math.max(a, S[i]), q = Math.min(b, S[i + 2] ?? this.m); if (q > p) { out.push(this.idx.subarray(p, q)); n += q - p; } }
-      return n;
-    };
-    const join = () => { const I = new Uint32Array(n); let at = 0; for (const o of out) { I.set(o, at); at += o.length; } return I; };
-    if (!C.length) {
-      const [a, b, c, d, e] = [SEEN, NEAR, CAST, SHADE, SHADE_NEAR].map((k) => take(k, 0, this.m));
-      return { index: join(), uses: [0, c, a, e - a, b, d - b], rows };
+  sorted(K: Kinds, plain: boolean, ends: readonly number[], blocks?: readonly number[]): { index: Uint32Array; uses: number[]; faces: Uint32Array; shade: Uint32Array | null } {
+    const I = this.idx, { sort, kind } = K, n = this.m / 3, step = blocks ? HOUSES : 1, many = blocks ? blocks.length / BLOCK : ends.length, key = new Uint32Array(n);
+    for (let u = 0, t = 0; u < many; u++) for (let h = blocks ? blocks[u * BLOCK + 6] : u, i = 0, e = blocks ? h + blocks[u * BLOCK + 7] : u + 1; h < e; h++, i++) for (const z = ends[h] / 3; t < z; t++) key[t] = (u * GROUPS + kind[t]) * step + i;
+    const size = many * GROUPS * step, faces = new Uint32Array(size + 1), sun = !plain && !this.win, shade = sun ? new Uint32Array(size * (blocks ? 1 : 2) + 1) : null;
+    // where in `shade` a sort is counted; -1: nowhere
+    const at = [-1, blocks ? -1 : 0, blocks ? 0 : size, blocks ? 0 : size, blocks ? -1 : 0];
+    for (let t = 0; t < n; t++) {
+      const s = plain ? SEEN : sort[t], k = key[t];
+      if (s < SHADE) faces[k + 1] += 3;
+      if (s !== SEEN && shade && at[s] >= 0) shade[at[s] + k + 1] += 3;
     }
-    const each = (kinds: number[], f: (h: number, at: number, count: number) => void) => {
-      for (let h = 0; h < C.length; h += 2) { const at = n; for (const k of kinds) take(k, C[h - 2] ?? 0, C[h], Math.max(0, (C[h - 1] ?? 0) - 2), C[h + 1]); f(h * 2, at, n - at); }
-    };
-    each([SEEN, NEAR, CAST], (_, at, count) => rows.push(at, count, 0, 0));
-    const p = n;
-    each([CAST, SHADE], (h, at, count) => { rows[h + 2] = at; rows[h + 3] = count; });
-    return { index: join(), uses: [0, p, p, n - p, p, n - p], rows };
+    for (let i = 1; i <= size; i++) faces[i] += faces[i - 1];
+    const a = faces[size];
+    let p = a, b = a;
+    if (shade) { shade[0] = a; for (let i = 1; i < shade.length; i++) shade[i] += shade[i - 1]; p = shade[shade.length - 1]; if (!blocks) b = shade[size]; }
+    const index = new Uint32Array(p), next = faces.slice(), dark = shade?.slice();
+    for (let t = 0; t < n; t++) {
+      const s = plain ? SEEN : sort[t], k = key[t], i = t * 3, x = I[i], y = I[i + 1], z = I[i + 2];
+      if (s < SHADE) { const q = next[k]; index[q] = x; index[q + 1] = y; index[q + 2] = z; next[k] = q + 3; }
+      if (s !== SEEN && dark && at[s] >= 0) { const o = at[s] + k, q = dark[o]; index[q] = x; index[q + 1] = y; index[q + 2] = z; dark[o] = q + 3; }
+    }
+    return { index, uses: plain ? [0, a, 0, a, 0, a] : [0, a, a, p - a, b, p - b], faces, shade };
   }
   room(v: number, i: number) {
     if (this.n + v > this.cap) {
@@ -175,8 +200,8 @@ class Buf {
   }
 }
 
-/** `uses`, `rows`: what of the index list is for the picture and for the maps of the sun, all in all and by house (Buf.sorted). */
-export interface HouseMesh extends MeshData { uses: number[]; rows: number[] }
+/** `uses`: what of the index list is for the picture and for the maps of the sun; `faces`, `shade`: where each group of triangles that look the same way begins in it (Buf.sorted); `units`: UNIT numbers (facing.ts) for each block of a tile, each part of a house, or for all of it, the same for all meshes of a tile or a house. */
+export interface HouseMesh extends MeshData { uses: number[]; faces: Uint32Array; shade: Uint32Array | null; units: Float32Array }
 
 /** Rectangles in one plane, for the sun: along (tx, tz), at the distance d from the origin; each with its first vertex or -1. */
 interface Plane { tx: number; tz: number; d: number; r: number[]; glazed: boolean }
@@ -824,17 +849,26 @@ export class Sink {
   }
 
   /** A house is complete. */
-  end() {
+  end(): boolean {
     if (this.planes.size) this.plain();
+    if (!this.solid.more && !this.glass.more) return false;
     this.solid.cut();
     this.glass.cut();
+    return true;
   }
 
-  finish(): HouseMesh[] {
+  /** `blocks`: BLOCK numbers for each block of a tile (index.ts); without them all is one house or one tile. `at`: where the tile lies. */
+  finish(blocks?: readonly number[], at: readonly [number, number] = [0, 0]): HouseMesh[] {
     if (this.planes.size) this.plain();
-    const out: HouseMesh[] = [];
-    for (const [name, B] of [["facade", this.solid], ["facade_glass", this.glass], ["facade_panes", this.panes]] as const) {
-      if (!B?.m) continue;
+    const out: HouseMesh[] = [], all = ([["facade", this.solid], ["facade_glass", this.glass], ["facade_panes", this.panes]] as const).filter((e): e is ["facade", Buf] => !!e[1]?.m), near = !!GRAIN[this.grain], K = all.map(([, B]) => B.look()), whole = all.map(([, B]) => ({ pos: B.pos, idx: B.idx, from: 0, to: B.m, v0: 0, v1: B.n }));
+    // where in each index list the houses end, or the parts of one house, or all of it
+    const parts = blocks || !near ? null : split(whole, K), ends = all.map(([, B], i) => (blocks ? B.cuts : parts ? B.gather(K[i], parts.cell[i], parts.n) : [B.m]));
+    const many = blocks ? blocks.length / BLOCK : (parts?.n ?? 1), units = new Float32Array(many * UNIT);
+    for (let u = 0; u < many; u++) {
+      const first = blocks ? blocks[u * BLOCK + 6] : u, last = blocks ? first + blocks[u * BLOCK + 7] : u + 1;
+      unit(parts || blocks ? all.map(([, B], i) => ({ pos: B.pos, idx: B.idx, from: first ? ends[i][first - 1] : 0, to: ends[i][last - 1], v0: parts ? undefined : first ? B.full[first - 1] : 0, v1: parts ? undefined : B.full[last - 1] })) : whole, K, units, u * UNIT, at[0], at[1], parts?.turn);
+    }
+    all.forEach(([name, B], i) => {
       const attributes: MeshData["attributes"] = {
         position: { data: B.pos.slice(0, B.n * 3), size: 3, normalized: false },
         normal: { data: B.nor.slice(0, B.n * 4), size: 4, normalized: true },
@@ -847,8 +881,8 @@ export class Sink {
         attributes.fwin = { data: B.win!.slice(0, B.n * 4), size: 4, normalized: true };
         attributes.fwin2 = { data: B.win2!.slice(0, B.n * 4), size: 4, normalized: true };
       }
-      out.push({ name, material: name, vertexCount: B.n, attributes, ...(GRAIN[this.grain] ? B.sorted() : { index: B.idx.slice(0, B.m), uses: [0, B.m, 0, B.m, 0, B.m], rows: [] }) });
-    }
+      out.push({ name, material: name, vertexCount: B.n, attributes, ...B.sorted(K[i], !near, ends[i], blocks), units });
+    });
     return out;
   }
 }

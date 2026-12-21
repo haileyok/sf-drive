@@ -33,14 +33,18 @@ export abstract class Look {
   private there = false;
   /**
    * `lead`: the material that Babylon binds for all of them; `name`: what the leader is called; `maps`: its own pictures by sampler;
-   * `cut`: the one that cuts its outline out of the shadow; `far`: in the mirror from any distance.
+   * `cut`: the one that cuts its outline out of the shadow; `far`: in the mirror from any distance; `fore`: the material that draws nothing but their depth, earlier on,
+   * so that only what shows gets its light worked out (`lead` then has to draw where the depth is the same).
    */
-  constructor(readonly lead: Material, readonly name: string, private readonly maps: readonly [string, BaseTexture][], private readonly cut: BaseTexture | null, readonly far = false) {}
+  constructor(readonly lead: Material, readonly name: string, private readonly maps: readonly [string, BaseTexture][], private readonly cut: BaseTexture | null, readonly far = false, readonly fore: Material | null = null) {}
   /** Are its pictures there? Its forms aren't drawn before. */
   ready(): boolean { return (this.there ||= this.maps.every(([, t]) => t.isReady())); }
-  /** Puts them on, for the picture or for a shadow map. */
-  wear(effect: Effect, shadow: boolean): void {
-    if (!shadow) {
+  /** Puts them on, for the picture, for its depth alone or for a shadow map. */
+  wear(effect: Effect, shadow: boolean, fore = false): void {
+    if (fore) {
+      effect.setTexture("albedoSampler", this.cut);
+      this.numbers(effect);
+    } else if (!shadow) {
       for (const [sampler, t] of this.maps) effect.setTexture(sampler, t);
       this.numbers(effect);
     } else if (this.cut) effect.setTexture("diffuseSampler", this.cut);
@@ -87,6 +91,8 @@ const PICTURE = 0, MAP = 1, MIRROR = 5, NEAR = 42 * 42, NEAR_LAMP = 80 * 80;
 /** All meshes of one material with the same kinds of vertex data. */
 export class Gang implements Choosy {
   readonly leader: Mesh;
+  /** draws the same things' depth before */
+  private readonly fore: Mesh | null = null;
   /** who has something to draw: in the picture, in the sun's four maps, in the mirror */
   private readonly lists: Hand[][] = [[], [], [], [], [], []];
   /** those of the list that the pass being drawn sees; the picture takes all */
@@ -105,8 +111,14 @@ export class Gang implements Choosy {
   drawn = 0;
 
   constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null, private readonly look: Look | null) {
-    const mat = look?.lead ?? like.material!, L = (this.leader = new Mesh(look?.name ?? `${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
+    const mat = look?.lead ?? like.material!, L = (this.leader = this.lead(look?.name ?? `${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, mat, like, extra));
     this.lamp = /^props lamp_glow/.test(L.name);
+    if (look?.fore) pieces.set((this.fore = this.lead(`${look.name} fore`, look.fore, like, extra, true)), this);
+    pieces.set(L, this);
+  }
+  /** The mesh that Babylon knows. */
+  private lead(name: string, mat: Material, like: Mesh, extra: readonly string[], fore = false): Mesh {
+    const { scene, look } = this, L = new Mesh(name, scene) as Leader;
     // vertices nobody draws; which kinds there are decides about the shader
     const engine = scene.getEngine(), none = new Buffer(engine, new Uint8Array(192), false, 0, false, false, true);
     for (const [kind, b] of Object.entries(like.geometry!.getVertexBuffers()!)) if (!/^world\d$/.test(kind)) L.setVerticesBuffer(new VertexBuffer(engine, none, kind, false, false, 64, b.getIsInstanced(), 0, b.getSize(), b.type, b.normalized, true, 1), false, 3);
@@ -122,11 +134,11 @@ export class Gang implements Choosy {
     L.alwaysSelectAsActiveMesh = true;                         // Babylon asks nothing: `pick` says
     L.freezeWorldMatrix();
     L._thinInstanceDataStorage.instancesCount = 1;             // or it would take this for a plain mesh
-    L._renderWithThinInstances = (_sub, _fill, effect, e) => this.draw(e, effect);
+    L._renderWithThinInstances = (_sub, _fill, effect, e) => this.draw(e, effect, fore);
     if (look) { const ready = L.isReady.bind(L); L.isReady = (all, force) => ready(all, force) && this.lists.every((l) => l.every((h) => h.look!.ready())); } // the loading screen waits for the pictures of all
     L.setBoundingInfo(this.box);
     L.setEnabled(false);
-    pieces.set(L, this);
+    return L;
   }
 
   /** Before a round. */
@@ -158,14 +170,14 @@ export class Gang implements Choosy {
       for (const { troop: t } of P) { x0 = Math.min(x0, t.x0); y0 = Math.min(y0, t.y0); z0 = Math.min(z0, t.z0); x1 = Math.max(x1, t.x1); y1 = Math.max(y1, t.y1); z1 = Math.max(z1, t.z1); }
       this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
     }
-    if (on !== this.on) this.leader.setEnabled((this.on = on));
+    if (on !== this.on) { this.leader.setEnabled((this.on = on)); this.fore?.setEnabled(on); }
   }
   /** One of its meshes throws a shadow: that takes a program more. */
   shades(): void { if (!this.dark) { this.dark = true; this.known = false; } }
   /** Has the graphics card make its programs before anything of it is to be seen; true once they are there. */
   warm(): boolean {
     if (this.known) return true;
-    const { leader } = this, m = leader.material!, sub = leader.subMeshes[0], own = m.isReadyForSubMesh(leader, sub, true);
+    const { leader, fore } = this, m = leader.material!, sub = leader.subMeshes[0], first = !fore || fore.material!.isReadyForSubMesh(fore, fore.subMeshes[0], true), own = m.isReadyForSubMesh(leader, sub, true) && first;
     return (this.known = (!this.dark || !this.shadows || this.shadows.isReady(sub, true, m.needAlphaBlendingForMesh(leader))) && own);
   }
 
@@ -196,7 +208,7 @@ export class Gang implements Choosy {
     return yes;
   }
 
-  draw(engine: AbstractEngine, effect?: Effect): void {
+  draw(engine: AbstractEngine, effect?: Effect, fore = false): void {
     const e = engine as unknown as Inner & AbstractEngine, gl = e._gl, pass = view.pass, picture = pass === "picture", map = view.map, list = picture ? this.lists[PICTURE] : this.now;
     if (!gl || !effect) return;
     let sum = 0, draws = 0, worn: Look | null = null;
@@ -204,7 +216,7 @@ export class Gang implements Choosy {
       const h = list[i], t = h.troop, n = picture ? t.picture : map >= 0 ? t.maps[map] : t.mirror, sub = h.mesh.subMeshes[0], count = sub.indexCount, look = h.look;
       if (look && look !== worn) {
         if (!look.ready()) continue;
-        look.wear(effect, map >= 0);
+        look.wear(effect, map >= 0, fore);
         worn = look;
       }
       if (h.band && map < 0) effect.setFloat4("treeBand", h.band[0], h.band[1], h.band[2], h.band[3]);
@@ -221,7 +233,7 @@ export class Gang implements Choosy {
     }
     if (draws > 1) e._reportDrawCall(draws - 1);
     this.scene._activeIndices.addCount(sum, false);
-    if (picture) this.drawn = sum / 3;
+    if (picture && !fore) this.drawn = sum / 3;
   }
 }
 
