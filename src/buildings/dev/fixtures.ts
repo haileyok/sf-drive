@@ -250,7 +250,8 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     // ---- pipes, meters and what installers leave
     const edge = r() < 0.5 ? 0.13 : len - 0.13;
-    if (has("downspout") && r() < (res() ? 0.42 : 0.3)) { const look = r(); for (const u of [edge, len - edge]) if (fix("downspout", u, groundAt(w, u, len), look)) break; }
+    // these pipes are one storey high: only where the wall is no higher. The fronts of higher houses have rain pipes of their own (relief.ts)
+    if (has("downspout") && r() < 0.36 && tall < 5.2) { const look = r(); for (const u of [edge, len - edge]) if (fix("downspout", u, groundAt(w, u, len), look)) break; }
     const n = Math.max(1, Math.round(len / 9));
     for (let q = 0; q < n; q++) {
       const a = (len * q) / n + 0.1, e = (len * (q + 1)) / n - 0.1;
@@ -511,10 +512,6 @@ function building(b: Building, rows: Row[], tile: string): void {
       if (rows.length === before) { if (wild < 0.05) overgrown(F, face, run, 0.1, len - 0.1); else for (let t = 0; t < n; t++) if (r() < 0.6) climb(F, face, run, (len * t) / n + 0.05, (len * (t + 1)) / n - 0.05); }
     }
     key = kept;
-  }
-
-  function res(): boolean {
-    return home;
   }
 
   function roof(part: Building["parts"][number]): void {

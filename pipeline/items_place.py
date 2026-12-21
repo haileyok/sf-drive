@@ -42,6 +42,9 @@ ALONE = {"small_stage": 700, "bounce_house": 450, "photo_booth": 260, "security_
          "souvenir_cart": 60, "corn_cart": 60, "wrapped_piano": 900, "bottle_tree": 90, "swing_seat": 60, "camera_trailer": 420, "street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
          "tree_swing": 110, "roofing_job": 240, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
+# two doors side by side share these: of a family only one thing within so many metres on the same wall
+SHARED = {k: v for v in (("lamp", 1.35, "porch_lamp porch_globe porch_lantern porch_shade porch_sconce barn_lamp flood_light"), ("bell", 1.2, "doorbell intercom"), ("camera", .95, "camera"), ("inlet", 1.2, "fire_connection"),
+                         ("gong", 1.2, "sprinkler_bell"), ("pipe", .95, "downspout"), ("blade", 1.1, "blade_board blade_box blade_round")) for k in v[2].split()}
 LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil
 
 # what lies under each kind of tree, and which of the looks of gutter_leaves (every eighth is alike) has the colour of it
@@ -868,7 +871,15 @@ def run(near=None, to=None):
         rows = [q for n, r in enumerate(rows) if not bare or not covered(bare, r, o) for q in number(tile, n, r)]
         t = P.tiles.setdefault(tuple(map(int, tile.split("_"))), ([], []))
         at = {k: i for i, k in enumerate(t[0])}
+        hung = {}
         for r in rows:
+            if r[0] in SHARED:
+                what, far, _ = SHARED[r[0]]
+                l = hung.setdefault((what, round(r[2]) // 4, round(r[4]) // 4), [])
+                if any(np.hypot(q[2] - r[2], q[4] - r[4]) < far and abs(q[3] - r[3]) < 1.0 and np.cos(q[5] - r[5]) > .9 for i in (-1, 0, 1) for j in (-1, 0, 1) for q in hung.get((what, round(r[2]) // 4 + i, round(r[4]) // 4 + j), ())):
+                    P.n["shared"] = P.n.get("shared", 0) + 1
+                    continue
+                l.append(r)
             if r[0] in SWAP:
                 l = [(k, w) for k, w in SWAP[r[0]] if k in CAT]
                 key = ("swap", tile, round(r[2], 1), round(r[4], 1))
@@ -889,7 +900,7 @@ def run(near=None, to=None):
     gone = P.thin()
     P.write(to)
     items_solid.boxes(to or OUT / "items", log)
-    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark", "shared")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":
