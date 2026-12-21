@@ -609,29 +609,10 @@ def streets(g, age):
 RING = np.array([-1.18, -1.15, -1.0, -.97, -.5, 0, .5, .97, 1.0, 1.15, 1.18])
 
 
-def roots(kind, scale):
-    """The game puts a model's bed with broken slabs over ours where the flare of the roots is wider than 42 cm (Props.foot in src/world/props.ts). Which look of a tree it
-    takes hangs on the trees around, so: 0 surely not, 1 maybe, 2 surely. As Props.tree sizes them."""
-    global LOOKS
-    if LOOKS is None:
-        LOOKS, f = defaultdict(list), sorted((OUT.parent / "assets/props").glob("trees.*.json"), key=lambda q: q.stat().st_mtime)
-        for k, v in (json.loads(f[-1].read_text())["kinds"] if f else {}).items():
-            if v.get("foot") and v.get("height"):
-                LOOKS[k.rsplit(".", 1)[0]].append((v["height"], v["foot"], v.get("ref") or 0))
-        if not f:
-            log("no assets/props beside the data: the beds don't know which of them lie under a model's")
-    if kind not in LOOKS:
-        return 0
-    own, foot, ref = np.array(LOOKS[kind], float).T
-    want, high = scale * ref[0], 14 if any(q in kind for q in ("eucal", "cypress", "pine", "redwood")) else 12
-    want = want if want <= high else high + (want - high) * .25
-    want = max(want, 4.8) if kind.startswith("tree_") and kind != "tree_young" else want
-    off = np.abs(np.log(want / own))
-    r = (foot * np.clip(want / own, .8, 1.25))[off <= max(.223, off.min() + .02)]
-    return int(r.max() >= .42) + int(r.min() >= .42)
-
-
-LOOKS = None
+def under_model(row):
+    """Half the width that the game's own bed of soil and broken slabs has over this tree's (0: it lays none). Those trees have a row of ten and more numbers in props/
+    (feet/lay.py, Props.foot in src/world/props.ts): the ninth is the room to the next wall, the twelfth the room where a wide one wouldn't lie flat."""
+    return 0 if len(row) < 10 else min(.6, row[8] - .1, row[11] - .1 if len(row) > 11 else .6)
 
 
 def beds():
@@ -643,8 +624,8 @@ def beds():
             continue
         for kind, q in json.loads(f.read_text()).items():
             if kind.startswith(("tree_", "palm_")):
-                rows += [(r[0] + i * TILE, r[2] + j * TILE, roots(kind, r[4])) for r in q]
-    c, under = np.array(rows)[:, :2], np.array(rows)[:, 2].astype(int)
+                rows += [(r[0] + i * TILE, r[2] + j * TILE, under_model(r)) for r in q]
+    c, under = np.array(rows)[:, :2], np.array(rows)[:, 2]
     on = ~np.isnan(surface(c, True)[0])
     c, under = c[on], under[on]
     gx, gz = m.grad(c[:, 0], c[:, 1], 1.0)
@@ -654,20 +635,19 @@ def beds():
     P = ground_plazas.load()                                         # on a square: with its paving, and mostly under a grate
     a, b = shapely.STRtree([p for p, *_ in P]).query(shapely.points(c), predicate="intersects")
     square = np.zeros(len(c), bool)
-    square[a] = True
+    square[a] = under[a] == 0                                        # a bed of the game's own lies on some squares too
     turn = np.array([v % 4 for *_, v in P])[b]
     u[a], t[a] = np.c_[-np.sin(turn), np.cos(turn)], np.c_[np.cos(turn), np.sin(turn)]
     r = np.array([rnd("bed", *np.round(p, 1)) for p in c])
     r2 = np.array([rnd("bed2", *np.round(p, 1)) for p in c])
     half = np.minimum(np.array([.48, .55, .61, .61, .68, .76])[(r * 5.99).astype(int)] / 1.18 * 1.12, (room - .17) / 1.18)
     half[square] = .62
-    under[square] = 0
-    half = np.where(under > 0, np.minimum(half, np.where(under == 2, .5, .56)), half)      # nothing of it looks out beside the model's
+    half = np.where(under > 0, np.minimum(half, under - .1), half)     # nothing of it looks out beside the model's
     good = half > .3
     c, u, t, half, r, r2, square, under = (v[good] for v in (c, u, t, half, r, r2, square, under))
     along = half * (1 + .5 * (r2 > .8) * ~square * (under == 0))     # some are longer than wide
     edge = np.searchsorted([.46, .62, .76, .86], r2 * .999)          # none, concrete, brick, timber, steel
-    edge[under > 0] = 0                                              # the model's soil lies 2 cm over the pavement: no edging and no mound comes through it
+    edge[under > 0] = 0                                              # nor comes an edging or a mound through the model's soil and slabs, 1 to 5 cm over the pavement
     fill = np.searchsorted([.55, .88], np.array([rnd("fill", *np.round(p, 1)) for p in c]))
     edge[square], fill[square] = 4, 3
     K = len(RING)
@@ -685,14 +665,14 @@ def beds():
         p[at[ok]], y[at[ok]] = q[ok], yy[ok]
         keep[at[ok]] = True
     log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
-    log("under a model's bed", int((under[keep] == 2).sum()), "maybe", int((under[keep] == 1).sum()))
+    log("under a model's bed", int((under[keep] > 0).sum()), "of", sum(q[2] > 0 for q in rows))
     p, y, edge, fill, r, c, under = (v[keep] for v in (p, y, edge, fill, r, c, under))
     r = np.where(fill == 3, 0, r)
     q = np.maximum(np.abs(A), np.abs(B))
     rng = np.random.default_rng(5)
     rim = np.where(fill == 3, .003, np.array([.0, .045, .03, .06, .035])[edge])[:, None]
     mound = ((.02 + .07 * r) * (fill < 3))[:, None] * (1 - np.minimum(q, 1) ** 2)[None] + rng.normal(0, .008, y.shape) * (q < .95) * (fill < 3)[:, None]
-    mound = np.where(under[:, None] > 0, np.clip(mound, 0, .008), mound)
+    mound[under > 0] = 0
     h = np.where((q > 1.16) & (edge[:, None] > 0), .0, np.where(q > .98, rim, mound))
     y = y + h + LIFT["bed"]
     k = np.arange((K - 1) * K).reshape(K - 1, K)[:, :-1].ravel()
