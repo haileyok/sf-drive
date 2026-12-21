@@ -448,6 +448,98 @@ def cells():
     return C
 
 
+def doors():
+    """the ironwork of City Hall's doors, after photos: the crest before the lunette, one panel beside the doors, the links of the frame. A sheet of its own, `door`"""
+    C = {}
+    W = 2.4
+    p = Pad(W, 1.46, 620)
+    cos, sin = (lambda a: math.cos(math.radians(a))), (lambda a: math.sin(math.radians(a)))
+    # the wreath: laurel round a ring, a rose in it
+    p.ring(1.2, .60, .215, .255, .020, z=.03)
+    p.ring(1.2, .60, .145, .180, .010, z=.03)
+    for i in range(30):
+        a = 12 * i
+        p.ell(1.2 + .215 * cos(a), .60 + .255 * sin(a), .034, .018, .030, a + 58, z=.045)
+        p.ell(1.2 + .215 * cos(a + 6), .60 + .255 * sin(a + 6), .032, .016, .026, a + 128, z=.045)
+    p.rosette(1.2, .60, .115, 8, .40, z=.03, a=22)
+    # under it: a shell with drops
+    for i in range(7):
+        t = (i - 3) / 3
+        p.stroke([(1.2 + t * .05, .30), (1.2 + t * .19, .13 + .05 * abs(t))], .012, .034, z=.03)
+    p.stroke([(.98, .335), (1.42, .335)], .022, z=.03)
+    for q in (0, 1):
+        m = (lambda x: x) if not q else (lambda x: W - x)
+        d = 1 if not q else -1
+        A = lambda a: a if not q else 180 - a
+        def lf(x, y, a, L, w, z=.012, curl=0.0, lobes=5): p.leaf(m(x), y, A(a), L, w, rz=.42, lobes=lobes, z=z, curl=curl * d)
+        # two great leaves rise from the wreath and roll over towards the cup
+        S = [(.96, .72), (.93, .90), (1.00, 1.05), (1.10, 1.10)]
+        p.stroke([(m(x), y) for x, y in S], .042, .026, z=.035, rz=1.1)
+        p.spiral(m(1.085), 1.02, .082, 1.35, 90, -d, .026, .012, z=.04)
+        for x, y, a, L, w, c in ((.95, .78, 118, .19, .12, 40), (.93, .90, 92, .20, .12, 30), (.985, 1.03, 72, .17, .10, 30), (.96, .74, 160, .17, .10, 50), (1.10, 1.10, 60, .12, .07, 0)):
+            lf(x, y, a, L, w, .03, -c)
+        # the long scroll down to the side, its big volute and the leaf that ends it
+        S = [(.97, .52), (.86, .50), (.76, .40), (.64, .44), (.52, .50), (.40, .47)]
+        p.stroke([(m(x), y) for x, y in S], .032, .030, z=.02)
+        p.spiral(m(.40), .265, .205, 1.85, 90, d, .034, .014, z=.018)
+        p.rosette(m(.40), .265, .052, 7, .5, z=.03)
+        p.spiral(m(.76), .215, .125, 1.6, 100, -d, .026, .012, z=.018)
+        p.spiral(m(.135), .30, .085, 1.4, 80, -d, .024, .011, z=.018)
+        S = [(.30, .455), (.20, .46), (.10, .41), (.05, .32)]
+        p.stroke([(m(x), y) for x, y in S], .026, .02, z=.018)
+        for x, y, a, L, w, c in ((.62, .45, 150, .17, .10, 45), (.50, .50, 125, .15, .09, -30), (.80, .43, 100, .16, .09, 40), (.88, .50, 142, .16, .10, 30), (.60, .40, 232, .14, .08, 40), (.27, .47, 150, .15, .09, 40),
+                                 (.12, .42, 165, .11, .07, 40), (.21, .16, 205, .16, .09, -40), (.58, .13, 340, .14, .08, 40), (.93, .40, 205, .14, .08, -40), (.90, .13, 20, .12, .07, 0), (.64, .30, 260, .13, .07, 30), (.05, .22, 262, .12, .07, 0)):
+            lf(x, y, a, L, w, .012, c, 4)
+        # the flame on its stem
+        x = m(.50)
+        p.stroke([(x, .52), (x, .92)], .012, .008, z=.02)
+        for y, r, h in ((.555, .050, .016), (.60, .030, .02), (.655, .055, .026), (.71, .026, .014), (.755, .042, .022), (.805, .020, .012), (.845, .030, .018), (.90, .014, .03)):
+            p.ell(x, y, r, h, r * .9, z=.012)
+        for s in (-1, 1): p.leaf(x, .64, 90 + s * 40, .075, .045, z=.02)
+        # little fillers: buds on thin stems
+        for x, y, a in ((.70, .56, 95), (.30, .60, 110), (.17, .56, 120), (.88, .24, 60)):
+            p.stroke([(m(x), y - .10), (m(x + .02 * cos(a)), y)], .010, .007, z=.012); p.ell(m(x), y + .015, .016, .026, .018, z=.012)
+    # the cup at the top
+    p.stroke([(1.2, .88), (1.2, 1.18)], .020, .016, z=.04)
+    for y, rx, ry in ((1.13, .042, .016), (1.17, .024, .016), (1.215, .060, .036), (1.255, .078, .018)): p.ell(1.2, y, rx, ry, rx * .9, z=.04)
+    for a, L in ((90, .17), (66, .15), (114, .15), (40, .13), (140, .13)): p.leaf(1.2 + .05 * cos(a), 1.25, a, L, .075, rz=.5, z=.05)
+    p.ell(1.2, .90, .034, .034, .05, z=.04)
+    C["door_crest"] = (p.soft(.7), 1500, "door")
+    # a panel beside the doors: two rods with beads, leaves at the head, a star of leaves, a shell at the foot; the field between them is open
+    w, h = .46, 3.30
+    p = Pad(w, h, 400)
+    c = w / 2
+    for q in (-1, 1):
+        p.stroke([(c + q * .055, .16), (c + q * .055, 1.02), (c + q * .02, 1.16), (c + q * .06, 1.40), (c + q * .06, 2.62)], .0085, .0085, z=.004)
+        p.stroke([(c + q * .175, .10), (c + q * .175, h - .30)], .0065, .0065, z=.003)
+        for y in (1.62, 1.95, 2.28): p.ell(c + q * .06, y, .017, .034, .018, z=.004)
+        for y in (.34, 1.42): p.ell(c + q * .175, y, .014, .03, .014, z=.003)
+        p.spiral(c + q * .115, .115, .070, 1.35, 90, q, .016, .008, z=.008)
+        p.spiral(c + q * .12, 3.17, .075, 1.35, 270, -q, .018, .009, z=.008)
+        p.spiral(c + q * .10, 2.70, .055, 1.3, 90, q, .014, .007, z=.008)
+        for y, a, L, ww in ((2.94, 90 - q * 38, .20, .10), (2.88, 270 + q * 48, .19, .10), (2.74, 90 - q * 60, .13, .07), (.20, 90 - q * 40, .16, .085)): p.leaf(c + q * .03, y, a, L, ww, z=.008)
+        for y, a in ((1.09, 90 - q * 55), (1.09, 270 + q * 55)): p.leaf(c, y, a, .17, .085, z=.006)
+    for a, y, L, ww in ((90, 2.90, .34, .14), (270, 2.94, .40, .13), (270, 2.62, .30, .06), (90, .10, .28, .12), (90, 1.10, .22, .09), (270, 1.08, .22, .09)): p.leaf(c, y, a, L, ww, rz=.45, z=.010, lobes=5)
+    p.rosette(c, 1.09, .055, 8, .5, z=.02)
+    p.rosette(c, 2.92, .055, 8, .5, z=.02)
+    for y in (2.27, 2.20, 2.14): p.ell(c, y, .02 - .004 * (2.27 - y) * 10, .024, .02, z=.006)
+    p.stroke([(c, 2.35), (c, 2.10)], .006, .004, z=.004)
+    for q in (-1, 1): p.stroke([(c + q * .02, .05), (c + q * .20, .06)], .014, .010, z=.006)
+    C["door_side"] = (p.soft(.6), 760, "door")
+    # links of the frame: an oval ring, a rose, a knot between two of them; 0.21 m, laid on their side over the doors
+    p = Pad(.125, .21, 900)
+    p.ring(.0625, .105, .036, .066, .0095, z=.004)
+    p.rosette(.0625, .105, .024, 6, rz=.5, z=.004)
+    for y in (0, .21):
+        p.ell(.0625, y, .024, .020, .017)
+        for q in (-1, 1): p.ell(.0625 + q * .034, y, .016, .011, .012)
+    C["door_link"] = (p.soft(.6), 46, "door")
+    q = Pad(.21, .125, 900)
+    q.a = p.a.T.copy()
+    C["door_linkh"] = (q, 46, "door")
+    return C
+
+
 # ------------------------------------------------------------------ mesh that follows the outline
 
 def mesh(p, want):
@@ -534,14 +626,16 @@ def lay(C, sheet, N):
     return out
 
 
-LOW = dict(rail=90, crest=60, bull=24, tympanum=260, giant=130,
+LOW = dict(door_crest=110, door_side=70, rail=90, crest=60, bull=24, tympanum=260, giant=130,
            cs_band=170, cs_orn=170, cs_drop=60, cs_col=70, cs_cart=90, cs_oval=100, cs_aed=130, cs_vol=40, cs_frieze=60, cs_leaf=16)  # second net for the middle form
 
 
 def main():
-    C = {**cells(), **stucco.cells(Pad, face)}
-    data = {}
-    for sheet, N in (("relief", 2048), ("gilt", 2048), ("castro", 2048)):
+    only = "--door" in sys.argv     # that sheet alone; the others stay as they are
+    C = {**({} if only else {**cells(), **stucco.cells(Pad, face)}), **doors()}
+    f = WORK / "reliefs.npz"
+    data = dict(np.load(f)) if f.exists() else {}       # grace_sheets.py puts its own there, too
+    for sheet, N in (("relief", 2048), ("gilt", 2048), ("castro", 2048), ("door", 2048))[3 if only else 0:]:
         at = lay(C, sheet, N)
         nrm = np.zeros((N, N, 3), np.float32)
         nrm[..., 2] = 1
@@ -569,7 +663,7 @@ def main():
                     v, f = mesh(p, want)
                     data[k + "_v"], data[k + "_f"] = v, f
                     data[k + "_u"] = np.column_stack([(x + v[:, 0] * p.s) / N, (y + v[:, 1] * p.s) / N]).astype(np.float32)
-                    data[k + "_s"] = np.array([p.w, p.h, 1 if sheet == "gilt" else 0], np.float32)
+                    data[k + "_s"] = np.array([p.w, p.h, 1 if sheet in ("gilt", "door") else 0], np.float32)
             print(f"{n}: {p.W}x{p.H} px, {len(f)} triangles")
         grain = nd.gaussian_filter(R.standard_normal((N, N)), .8, mode="wrap")
         grain /= grain.std()
@@ -585,6 +679,9 @@ def main():
             c = .75 * (1 + .05 * grain + .05 * blot) * (.35 + .65 * ao ** 1.3)
             c = np.stack([c, c * (.985 + .015 * ao), c * (.95 + .05 * ao)], -1)
             m = np.stack([ao, .80 + .02 * grain, 0 * ao], -1)
+        elif sheet == "door":  # leaf of a pale old gold, dull, brown in the hollows
+            c = (.90 - .05 * np.clip(blot, -2, 2) * .5)[..., None] * (np.array([.20, .13, .06]) + np.array([.80, .87, .94]) * ao[..., None] ** 1.6)
+            m = np.stack([ao, .36 + .30 * (1 - ao) + .04 * np.clip(blot, -1, 1), np.clip(1.15 * ao, .2, .95)], -1)
         else:  # leaf over red ground: worn on what stands out, dull in the hollows
             wear = np.clip(.5 * blot + .5 * grain - 1.35, 0, 1) * .5
             c = np.stack([np.full((N, N), .92), np.full((N, N), .92), np.full((N, N), .92)], -1) * (.30 + .70 * ao)[..., None]
@@ -597,12 +694,12 @@ def main():
     np.savez(WORK / "reliefs.npz", **data)
     if "--look" in sys.argv:
         ims = []
-        for sheet in ("relief", "gilt", "castro"):
+        for sheet in ("door",) if only else ("relief", "gilt", "castro", "door"):
             n = np.asarray(Image.open(TEX / f"{sheet}_n.webp"), float) / 127.5 - 1
             c = np.asarray(Image.open(TEX / f"{sheet}_c.webp"), float) / 255
             l = np.array([-.5, .62, .6])
             s = np.clip((n * l).sum(-1), 0, 1)[..., None] * .85 + .12
-            ims.append(Image.fromarray(to(c * s * (1.25 if sheet != "gilt" else np.array([1.5, 1.2, .55])))).resize((1000, 1000), Image.LANCZOS))
+            ims.append(Image.fromarray(to(c * s * (1.25 if sheet not in ("gilt", "door") else np.array([1.5, 1.2, .55])))).resize((1000, 1000), Image.LANCZOS))
         s = Image.new("RGB", (1000 * len(ims), 1000))
         for i, im in enumerate(ims):
             s.paste(im, (1000 * i, 0))
