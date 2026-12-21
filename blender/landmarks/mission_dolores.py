@@ -798,7 +798,7 @@ def portal(B, w, c):
     with B.paint(W1, .03):
         w.arch(c - h, c + h, z0, zs, A(), .8, None, c - 2.35, c + 2.35, 7.2, d=.35, n=12 if f else 6, sill=False)
         for s in LR:
-            w.slab(c + s * 2.35 - .01, c + s * 2.35 + .01, z0 - 1, 7.2, 0, .35, A(), "R" if s > 0 else "L")
+            w.slab(c + s * 2.345 - .005, c + s * 2.345 + .005, z0 - 1, 7.2, -.02, .35, A(), "R" if s > 0 else "L")
         T = [(2.35, 7.2), (2.35, 8.35), (1.75, 8.6), (1.62, 9.3), (1.15, 9.55), (.95, 10.1), (.5, 10.5), (0, 10.62)]
         g = Poly([(c + x, z) for x, z in T] + [(c - x, z) for x, z in T[::-1]])
         cut = [sbox(c + q - .36, 8.0, c + q + .36, zt) for q, zt in ((-1.05, 9.0), (0, 9.9), (1.05, 9.0))]
@@ -820,6 +820,9 @@ def portal(B, w, c):
         orn(B, w, "md_drop", c + s * 1.75, 6.7, .6, 1.1, .5, 1.2)
     orn(B, w, "md_cart", c, 6.2, 1.9, 1.75, .38, 1.2)
     leaves(B, w, c, h, z0, zs, -.40, 1)
+    with B.paint(raw("#8f8b82"), .03):                   # threshold and a step: the pavement lies half a metre lower
+        w.slab(c - 1.36, c + 1.36, z0 - 1.4, z0, -.75, .36, M.granite, "FT")
+        w.slab(c - 1.36, c + 1.36, z0 - 1.4, z0 - .22, .36, .72, M.granite, "FT")
 
 
 def nave(B):
