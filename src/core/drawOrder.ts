@@ -6,10 +6,25 @@ import type { Scene } from "@babylonjs/core/scene";
 import { pieces, view } from "./view";
 
 /**
+ * What usually stands before what: the card works out no pixel that something nearer has covered already. Before, materials came in the order they were made in, the sky and the
+ * land far away first: a tenth of the picture's time in a narrow street (order.mjs: 4.2 against 3.7 ms, with the far things first 4.7).
+ */
+const ROWS = [/^(figure|crowd|rider)/, /^props/, /^houses near/, /^items/, /^houses/, /^landmark|primitive/, /^far trees|impostor/, /^(tree|palm)/, /^grass|ivy/, /^ground/, /^(far|backdrop|bridge|hills)/, /^sky/];
+/** Those that come after their place in the list: pictures of far trees, before the land behind them. And whatever has no place: wires, rails, boards. */
+const LATE = 9.5, rows = new WeakMap<AbstractMesh, number>();
+function row(m: AbstractMesh): number {
+  let r = rows.get(m);
+  if (r === undefined) { const i = ROWS.findIndex((k) => k.test(m.name)); rows.set(m, (r = i < 0 || i === 6 ? LATE : i)); }
+  return r;
+}
+
+/**
  * Things of one material and one shader right after each other, the nearest first. Babylon sorts by material only: walls and windows
  * share a material but not a shader, took turns, and every one of them had all its textures bound again.
  */
 const order = (a: SubMesh, b: SubMesh): number => {
+  const w = row(a.getRenderingMesh()) - row(b.getRenderingMesh());
+  if (w) return w;
   const m = (a.getMaterial()?.uniqueId ?? 0) - (b.getMaterial()?.uniqueId ?? 0);
   if (m) return m;
   const e = (a.effect?.uniqueId ?? 0) - (b.effect?.uniqueId ?? 0);
