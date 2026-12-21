@@ -1,4 +1,5 @@
 """People on bicycles for the traffic: python rider.py <folder> [v ...]  writes cyclist.v<n>.l<k>.npz and the parts that move, cyclist.v<n>.<part>.l<k>.npz
+python rider.py <folder> --fit  writes where hands, feet and seat go, and the bicycles alone, for whoever poses other bodies on them (fit())
 python rider.py <folder> --pack <file>  joins them to the one file that src/world/traffic/ridersShade.ts draws from (pack()).
 Built in the bicycle's frame (front +x) and turned at the end (front -Y). Wheels and the pieces of the legs (LIMBS) are parts of their own, which the graphics card turns:
 they pedal, coast and put a foot down."""
@@ -305,6 +306,39 @@ def rig(k, x0):
                 hubs=[q(f, b["front"] - x0, f), q(b["R"], b["rear"] - x0, b["R"])], top=round(float(p.head[2] + .15), 2))
 
 
+def fit(dst):
+    """What somebody who poses other bodies on these bicycles has to know (track PLAYER): contacts.json in the game's frame, and each bicycle alone, cranks level with the right one
+    behind, as an .obj in Blender's frame (front -Y, z up, their right at -X)."""
+    from kerb_export import part
+    q = lambda v, x0: [round(float(x), 4) for x in (-v[1], v[2], v[0] - x0)]
+    out = {}
+    for i, k in enumerate(LOOKS):
+        b, B = KINDS[k["bike"]["kind"]], k["bike"]; x0 = (b["rear"] + b["front"]) / 2
+        bb, st = (A(q_[0], 0, q_[1]) for q_ in (b["bb"], b["seat"]))
+        w = (st - bb) / np.linalg.norm(st - bb); top = st + w * (b["post"] + B.get("up", 0)); c = grips(b)[1]
+        hands = []
+        for s in (-1, 1):  # the right one first
+            if b["bar"] == "drop":
+                at, along, r = c + [.105, s * .212, .030], A(1, 0, 0), .012
+            else:
+                sweep, half = (.0, .31) if b["bar"] == "flat" else (.17, .28)
+                q2, q3 = c + [-sweep * .35, s * (half - .09), .020], c + [-sweep, s * half, .008]
+                along = (q3 - q2) / np.linalg.norm(q3 - q2); at, r = q3 - along * .045, .0165
+            hands.append(dict(at=q(at, x0), along=q(along, 0), radius=r))
+        out[f"cyclist.v{i}"] = dict(kind=B["kind"], sit=q(top + [-.075, 0, .040], x0), saddle=dict(front=q(top + [.140, 0, .034], x0), rear=q(top + [-.135, 0, .044], x0), wide=.14 if b["bar"] == "drop" else .184, post=q(w, 0), room=[-.08, .10]),
+                                    hands=hands, bar=b["bar"], axle=q(bb, x0), crank=.170, pedal=dict(side=.116, half=[.042, .010, .045], sole=.012), hubs=rig(k, x0)["hubs"],
+                                    box=[q(A(.455, .30, .335), x0), q(A(1.16, -.30, .735), x0)] if b.get("load") else None)
+        m = Kerb(dict(seed=600 + i, h=2., lean=0), 0)
+        bicycle(m, dict(B, crank=0)); m.out = [(*z[:2], rot(np.asarray(z[2], float) - A(x0, 0, 0), "z", -90), *z[3:]) for z in m.out]
+        m.save(dst / f"bike.v{i}.npz")
+        with open(dst / f"bike.v{i}.obj", "w") as f:
+            n = 1
+            for v, t, *_ in part(dst / f"bike.v{i}.npz").values():
+                f.writelines("v %.5f %.5f %.5f\n" % tuple(p) for p in v); f.writelines("f %d %d %d\n" % tuple(p + n) for p in np.asarray(t)); n += len(v)
+        (dst / f"bike.v{i}.npz").unlink()
+    (dst / "contacts.json").write_text(json.dumps(out, indent=1))
+
+
 def smooth(p, n):
     """a soft curve through points"""
     p = np.array(p, float)
@@ -400,6 +434,8 @@ if __name__ == "__main__":
     if "--pack" in sys.argv:
         sys.exit(pack(Path(sys.argv[1]), Path(sys.argv[3])))
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+    if "--fit" in sys.argv:
+        sys.exit(fit(out))
     for i, k in enumerate(LOOKS):
         if len(sys.argv) > 2 and str(i) not in sys.argv[2:]:
             continue
