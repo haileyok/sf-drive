@@ -77,6 +77,13 @@ export class Player {
     }, 250);
   }
 
+  /** what the first picture does without: her full form, the pictures for close by, the shop windows that light her at night */
+  async finer(): Promise<void> {
+    if (!this.figure) return;
+    const [shops] = await Promise.all([Shops.load("assets/player/shops.bin"), this.figure.finer()]);
+    this.shops = shops;
+  }
+
   /** without her */
   private leave(e: unknown): void {
     console.warn("no girl:", e);
@@ -88,8 +95,8 @@ export class Player {
   }
 
   private async come(): Promise<void> {
-    const [figure, moves, shops] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin"), Shops.load("assets/player/shops.bin")]);
-    this.figure = figure; this.shops = shops;
+    const [figure, moves] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin")]);
+    this.figure = figure;
     figure.casts(this.shadows);
     const h = this.heights, walls = this.walls, slope = { x: 0, y: 1, z: 0 };
     const ground: Ground = {
