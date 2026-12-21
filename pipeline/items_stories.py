@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 
 import items_ground
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_base import masks
 
 FREE, HIGH = 1.8, 9.0

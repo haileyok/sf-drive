@@ -30,7 +30,7 @@ import items_windows
 import landmark_mask
 from common import CORE, OUT, WORK
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_base import log
 
 CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json").read_text())      # ITEMS_OUT and FIXTURES: to try things that are not live yet

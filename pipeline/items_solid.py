@@ -14,7 +14,7 @@ import numpy as np
 
 import items_ground
 from common import OUT
-from streets_base import ground as on_ground
+from items_ground import on_ground
 
 GROUPS = {"art", "bikes", "bins", "building material", "bulk", "cabinet", "carts", "counter", "food", "food trucks", "furniture", "harbour", "household", "market", "ornament", "park", "parking", "petrol", "planter", "post", "roadwork",
           "rock", "seating", "shed", "shop front", "shop goods", "site", "stall", "store", "street", "trade", "transit", "trash", "trucks", "wheels", "wood", "work", "yard", "yard goods", "café", "playground", "sport", "electronics", "laundry",

@@ -13,7 +13,7 @@ import items_ground
 from items_windows import street
 from common import OUT, WORK
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_base import masks
 
 OPEN = {"path", "paved", "park", "lawn", "soil", "bed", "median", "asphalt"}
