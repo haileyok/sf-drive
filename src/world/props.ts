@@ -201,7 +201,7 @@ const LAMPS = /^(lamp_|signal_mast_lamp)/;
 export const SLOTS: Record<string, [number, number, number]> = {
   lens_red: [1.0, 0.035, 0.02], lens_yellow: [1.0, 0.42, 0.02], lens_green: [0.05, 1.0, 0.42],
   ped_hand: [1.0, 0.24, 0.02], ped_walk: [0.9, 0.95, 1.0], ped_count: [1.0, 0.24, 0.02],
-  lamp_glow: [1.0, 0.86, 0.68], head_light: [1, 0.96, 0.9], tail_light: [1.0, 0.03, 0.02],
+  lamp_glow: [1.0, 0.86, 0.68], head_light: [1, 0.87, 0.66], tail_light: [1.0, 0.03, 0.02], // the last two: a cable car's, with a bulb behind its large lens
 };
 
 /** Side of a cell, m. */
@@ -687,7 +687,7 @@ export class Props {
     if (mat && glows && !mat.pluginManager?.getPlugin("InstanceGlow")) {
       mat.emissiveColor = Color3.Black();
       mat.emissiveTexture = null;
-      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night, slot === "lamp_glow" ? NIGHT.streetLamp : slot === "tail_light" ? NIGHT.tail : slot === "head_light" ? NIGHT.head : NIGHT.signal);
+      new InstanceGlowPlugin(mat, SLOTS[slot], () => this.env.night, slot === "lamp_glow" ? NIGHT.streetLamp : slot === "tail_light" ? NIGHT.tail : slot === "head_light" ? NIGHT.head / 4 : NIGHT.signal);
     }
     const face = slot === "blade_face" || slot === "blade_text";
     if (mat && face && !mat.pluginManager?.getPlugin("SfBlade")) new BladePlugin(mat, this.names);
@@ -1288,7 +1288,7 @@ export class Props {
   private glow(f: Form): void {
     for (const { mesh, slot, glow: g, glowAt } of f.parts) {
       if (!g) continue;
-      const none = slot === "lamp_glow" ? -1 : 0;
+      const none = slot === "lamp_glow" || slot === "head_light" || slot === "tail_light" ? -1 : 0; // the last two: a cable car's
       let changed = false;
       for (let i = 0; i < f.n; i++) {
         const w = f.who[i]!.glow, v = w ? w[Math.min(w.length - 1, glowAt)] : none;

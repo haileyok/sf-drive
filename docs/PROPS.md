@@ -399,7 +399,7 @@ The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the loo
 ## Cable cars
 
 `cable_car.v<n>`: `v0` to `v2` single-ended, 8.4 m (maroon 15, green 3, blue and yellow 22), `v3` double-ended, 9.2 m (maroon 52). `cable_table`: the wooden turntable. The railway is an invented one, the boards name the streets.
-Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head` and `tail`.
+Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head_light` and `tail_light`, which burn at night.
 
 | Node | Triangles (`v0` to `v2` / `v3`) |
 | --- | --- |
