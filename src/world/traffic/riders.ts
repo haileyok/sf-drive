@@ -4,6 +4,7 @@ import type { Heights } from "../../core/heights";
 import { track } from "../../core/progress";
 import { view } from "../../core/view";
 import { type Approach, at, type Graph, type GraphEdge, Network, type Path } from "./network";
+import { BODIES, type Body, type Clip, NUMBERS, RiderBodies } from "./riderBodies";
 import { FIELDS, LEAN, type LookFile, RidersShade, ROOM } from "./ridersShade";
 import { type Car, halfWide, type Lights, Sim, type Walker } from "./sim";
 
@@ -24,12 +25,18 @@ interface Ride {
   crank: number; turns: number; foot: number;
   /** seconds since somebody ran into it, -1: never; to which side it falls, 1 = right; how far it has been pushed off its way, and how fast it slides, m and m/s */
   fell: number; side: number; ox: number; oz: number; vx: number; vz: number; tip: number;
+  /** who sits on it, if not the plain figure, and its numbers in the last picture (riderBodies.ts) */
+  body: Body | null; last: Float32Array;
 }
 
 /** Metres up to which the finest and the middle form are drawn, and up to which anything is. */
 const NEAR = 13, MIDDLE = 42, REACH = 260;
 /** Somebody who fell: seconds until they lie, how long they do, and how long they take to get up; how far the bicycle tips, radians. */
 const DROP = 0.55, LIE = 4.2, RISE = 1.5, FLAT = 1.27;
+/** Seconds in which somebody lets go of the bars, and takes them again. Nobody's body changes while one looks, unless from farther than this, m. */
+const LOOSE = 0.25, UNSEEN = 25;
+/** The folder with riders.json, if there are people for the bicycles. */
+const PEOPLE = new URLSearchParams(location.search).get("riders") ?? "";
 /** What they wear on top, linear. */
 const WEAR = [0x23262b, 0x2d3f5e, 0x8c2f2a, 0xc9c6bd, 0x4d6b57, 0xd8b52a, 0x6f7f8c, 0x1f5a6e, 0xb9592b, 0x5b4a66, 0x9aa39a, 0xd7e04a].map((c) => Float32Array.of(((c >> 16) / 255) ** 2.2 * 1.33, (((c >> 8) & 255) / 255) ** 2.2 * 1.33, ((c & 255) / 255) ** 2.2 * 1.33, 1));
 /** Riders for each 100 m of bicycle lane within 300 m, by hour of the day. */
@@ -53,6 +60,12 @@ export function* bikeways(g: Graph, edges: GraphEdge[]): Generator<void> {
 }
 const OFF = new Set(["busway", "service", "motorway", "motorway_link", "trunk_link"]);
 
+/** Two rows of a clip and how far it is from the one to the other. */
+function moment(W: Float32Array, o: number, c: Clip, at: number, closed: boolean): void {
+  const n = c.moments, t = closed ? at % n : Math.min(at, n - 1), a = Math.min(n - 1, Math.floor(t));
+  W[o] = c.first + a; W[o + 1] = c.first + (closed ? (a + 1) % n : Math.min(a + 1, n - 1)); W[o + 2] = t - a;
+}
+
 export class Riders {
   readonly sim: Sim;
   private readonly rides = new Map<Car, Ride>();
@@ -66,11 +79,13 @@ export class Riders {
 
   constructor(scene: Scene, shadows: CascadedShadowGenerator | null, night: () => number, private readonly graph: Graph, approaches: Approach[], lights: Lights, private readonly heights: Heights) {
     this.shade = new RidersShade(scene, shadows, night);
+    this.people = PEOPLE ? new RiderBodies(scene, shadows) : null;
     this.net = new Network({ nodes: graph.nodes, edges: this.edges }, approaches, {}, true);
     this.sim = new Sim(this.net, lights, this.bodies);
     Object.assign(this.sim.reach, { near: 80, far: 220, open: 170 });    // nobody can tell them from further away
   }
   private readonly shade: RidersShade;
+  private readonly people: RiderBodies | null;
   private readonly bodies: { length: number; base: number; share: number }[] = [];
   private readonly net: Network;
   private readonly edges: GraphEdge[] = [];
@@ -114,6 +129,8 @@ export class Riders {
     for (const l of looks) this.bodies.push({ length: l.length, base: l.hubs[0][1] - l.hubs[1][1], share: 1 });
     this.ready = this.bodies.length > 0;
   }
+  /** The people who take the place of the plain figures close by. `turn`: when the next picture may go to the card. */
+  async dress(turn: () => Promise<void>): Promise<void> { await this.people?.load(PEOPLE, turn); }
 
   /** How many belong around the viewer now. */
   private want(x: number, z: number, hours: number): number {
@@ -227,14 +244,14 @@ export class Riders {
 
   private readonly shown: Ride[] = [];
   draw(dt: number, x: number, z: number, fx: number, fz: number, cut: number, night: number): void {
-    const frame = ++this.frame, horizon = view.off ? null : view.horizon, { shown, shade } = this;
-    shade.clear();
-    if (!this.ready) return shade.done();
+    const frame = ++this.frame, horizon = view.off ? null : view.horizon, { shown, shade, people } = this;
+    shade.clear(); people?.clear();
+    if (!this.ready) { people?.done(); return shade.done(); }
     shown.length = 0;
     for (const c of this.sim.cars) {
       const dx = c.x - x, dz = c.z - z, d = Math.sqrt(dx * dx + dz * dz);
       let r = this.rides.get(c);
-      if (!r) this.rides.set(c, (r = { car: c, seen: 0, asked: -9, hidden: false, posed: -9, key: 0, form: 0, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, way: c.tint % 7, v: c.v, ground: 0, slope: 0, crank: c.tint % 6, turns: 5, foot: 0, fell: -1, side: 1, ox: 0, oz: 0, vx: 0, vz: 0, tip: 0 }));
+      if (!r) this.rides.set(c, (r = { car: c, seen: 0, asked: -9, hidden: false, posed: -9, key: 0, form: 0, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, way: c.tint % 7, v: c.v, ground: 0, slope: 0, crank: c.tint % 6, turns: 5, foot: 0, fell: -1, side: 1, ox: 0, oz: 0, vx: 0, vz: 0, tip: 0, body: null, last: new Float32Array(16).fill(-1) }));
       r.seen = frame;
       if (d > REACH || (d > 30 && (dx * fx + dz * fz) / d < cut)) { c.shown = false; continue; }
       if (d > 25 && horizon) {
@@ -244,13 +261,16 @@ export class Riders {
       if (!c.shown) { c.shown = true; this.sim.place(c); }
       r.form = d < NEAR ? 0 : d < MIDDLE ? 1 : 2;
       r.key = c.body * 3 + r.form;
+      const on = people?.on[c.body];
+      if (!on) r.body = null;
+      else if (!r.body && (d > UNSEEN || r.posed < frame - 1)) r.body = on[c.tint % on.length];
       // in the order of their looks, as the card wants them
       let i = shown.length;
       while (i > 0 && shown[i - 1].key > r.key) { shown[i] = shown[i - 1]; i--; }
       shown[i] = r;
     }
     for (let i = 0; i < shown.length && shade.n < ROOM; i++) this.pose(shown[i], dt, night);
-    shade.done();
+    shade.done(); people?.done();
     if (frame % 30 === 0) for (const [c, r] of this.rides) if (r.seen !== frame) this.rides.delete(c);
   }
 
@@ -268,6 +288,10 @@ export class Riders {
     r.foot += ((still && !(r.fell >= 0 && r.fell < DROP + LIE) ? 1 : 0) - r.foot) * (born ? 1 : 1 - Math.exp(-dt * (still ? 6 : 9)));
     r.turns += (push * Math.min(9.2, Math.max(4.2, 3.2 + c.v * 0.95)) - r.turns) * (born ? 1 : 1 - Math.exp(-dt * 5));
     r.crank -= r.turns * dt;                                              // against the sense in which the angle grows: the upper pedal goes ahead
+    if (still) {                                                          // whoever stands has the left pedal down
+      const e = r.crank + 1.5708, off = e - 6.283185 * Math.round(e / 6.283185);
+      r.crank -= off * (born ? 1 : 1 - Math.exp(-dt * 5));
+    }
     const bend = Math.max(-0.42, Math.min(0.42, (c.v * c.v * c.steer) / c.base / 9.81)), sway = 0.018 * Math.sin(r.crank) * Math.min(1, r.turns / 5) * (slope > 0.03 ? 2.2 : 1);
     const pitch = -Math.atan(slope), up = 1 - r.foot, roll = (sway - bend) * up - LEAN * r.foot, was = r.roll + r.tip, way = c.v * dt;
     if (born) { r.pitch = pitch; r.roll = roll; r.y = r.ground; r.x = x; r.z = z; r.heading = c.heading; }
@@ -281,6 +305,8 @@ export class Riders {
     r.way += way;
     if (r.way > 500) r.way -= 500;                                        // or the wheels would turn in steps
     if (r.crank < -628) r.crank += 628.3185;
+    const body = this.people && r.form < 2 && this.people.n < BODIES ? r.body : null;
+    if (body) this.sit(this.people!, r, body, x, y, z, born); else r.last[7] = -1;
     let turn = c.heading - r.heading;
     if (turn > 3.1416) turn -= 6.2832; else if (turn < -3.1416) turn += 6.2832;
     W[o] = x; W[o + 1] = y; W[o + 2] = z; W[o + 3] = c.heading;
@@ -291,6 +317,30 @@ export class Riders {
     W[o + 15] = lit ? Math.round(255 * night) + (c.tint % 4 && Math.sin((this.sim.time + c.id * 0.41) * 13) < 0 ? 0 : night * 0.99) : 0;
     W[o + 16] = x - r.x; W[o + 17] = y - r.y; W[o + 18] = z - r.z; W[o + 19] = born ? 0 : r.roll + r.tip - was;
     r.x = x; r.y = y; r.z = z; r.heading = c.heading;
-    shade.put(c.body, r.form, x, y, z);
+    shade.put(c.body, r.form, !!body, x, y, z);
+  }
+
+  /** Two poses at most, each between two moments of its clip: on the saddle, with a foot down, off the bicycle. They lean with it, except whoever has fallen. */
+  private sit(people: RiderBodies, r: Ride, b: Body, x: number, y: number, z: number, born: boolean): void {
+    const W = people.who, o = people.n * NUMBERS, down = r.foot * r.foot * (3 - 2 * r.foot), end = DROP + LIE + RISE, roll = r.roll + r.tip, time = this.sim.time + r.car.id * 1.7;
+    W[o] = x; W[o + 1] = y; W[o + 2] = z; W[o + 3] = r.car.heading; W[o + 4] = r.pitch; W[o + 5] = W[o + 6] = roll; W[o + 7] = b.look;
+    const turned = -r.crank / 6.283185, ride = (turned - Math.floor(turned)) * b.ride.moments;
+    if (r.fell >= 0 && r.fell < end) {
+      if (down > 0.5) moment(W, o + 8, b.stop, (time / b.stop.seconds) * b.stop.moments, true); else moment(W, o + 8, b.ride, ride, true);
+      const f = r.side > 0 ? b.right : b.left;
+      moment(W, o + 12, f, (r.fell / f.seconds) * f.moments, false);
+      W[o + 6] = 0; W[o + 11] = Math.max(0, 1 - r.fell / LOOSE, 1 - (end - r.fell) / LOOSE);
+    } else {
+      moment(W, o + 8, b.ride, ride, true);
+      moment(W, o + 12, b.stop, (time / b.stop.seconds) * b.stop.moments, true);
+      W[o + 11] = 1 - down;
+    }
+    let tint = 0;
+    for (let k = 0, q = (r.car.tint * 7919) % 100003; k < b.choices.length; k++) { tint += (q % b.choices[k]) * 8 ** k; q = (q * 31 + 17) % 100003; }
+    W[o + 15] = tint;
+    const { last } = r;
+    if (born || last[7] !== b.look) for (let i = 0; i < 16; i++) last[i] = W[o + i];
+    for (let i = 0; i < 16; i++) { W[o + 16 + i] = last[i]; last[i] = W[o + i]; }
+    people.put(b.look, r.form, x, y, z);
   }
 }

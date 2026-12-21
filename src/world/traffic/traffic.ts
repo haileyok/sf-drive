@@ -12,6 +12,7 @@ import type { Env } from "../../core/env";
 import type { Heights } from "../../core/heights";
 import { MoverPlugin, type Movers } from "../../core/movers";
 import { track } from "../../core/progress";
+import { whenIdle } from "../../core/turns";
 import { view } from "../../core/view";
 import { farFile, type Manifest, loadManifest, loadProps, withFirst } from "../../props-dev/loader";
 import { Gangs, type Hand, looks, placesOf, storeOf, type Troop } from "../../props-dev/gang";
@@ -145,7 +146,7 @@ export class Traffic {
     this.sim.lines(halts);
     const riders = new Riders(this.scene, this.shadows, () => this.env.night, graph, approaches, this.signals, this.heights);
     this.riders = riders;
-    void shown.then(() => riders.load()).then(() => { this.came = true; }).catch((e) => console.error("riders:", e));
+    void shown.then(() => riders.load()).then(() => { this.came = true; return riders.dress(whenIdle()); }).catch((e) => console.error("riders:", e));
   }
 
   private early = true;

@@ -34,7 +34,7 @@ export const LEAN = 0.21;
 /** One look in riders.bin (blender/props/kerb/rider.py), measures of the bicycle in metres, places as [y up, z ahead]. */
 export interface LookFile {
   key: string; axle: number[]; hip: number[]; thigh: number; shin: number; crank: number; foot: number; hubs: number[][]; top: number; length: number;
-  /** first byte and how many of its corners, and of its triangles' numbers; for each of the three forms the first number and how many */
+  /** first byte and how many of its corners, and of its triangles' numbers; for each of the three forms the first number, how many, and how many of them are the bicycle alone */
   corners: number[]; tris: number[]; forms: number[][];
 }
 
@@ -167,7 +167,7 @@ const LAYOUT: [string, number, number, boolean, number][] = [
 ], CORNER = 20, SCALE = 2.2;
 
 /** Some riders with the same look and form, which stand one after the other in `RidersShade.who`. */
-interface Run { look: number; form: number; first: number; n: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
+interface Run { look: number; form: number; alone: boolean; first: number; n: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 
 export class RidersShade {
   /** numbers of all that are drawn now, those with the same look and form one after the other */
@@ -225,13 +225,13 @@ export class RidersShade {
     })());
   }
 
-  /** The next rider of `who` has this look and form. */
-  put(look: number, form: number, x: number, y: number, z: number): void {
+  /** The next rider of `who` has this look and form. `alone`: only the bicycle, somebody else sits on it (riderBodies.ts). */
+  put(look: number, form: number, alone: boolean, x: number, y: number, z: number): void {
     let r = this.many ? this.runs[this.many - 1] : null;
-    if (!r || r.look !== look || r.form !== form) {
+    if (!r || r.look !== look || r.form !== form || r.alone !== alone) {
       r = this.runs[this.many] ??= {} as Run;
       this.many++;
-      r.look = look; r.form = form; r.first = this.n; r.n = 0;
+      r.look = look; r.form = form; r.alone = alone; r.first = this.n; r.n = 0;
       r.x0 = r.y0 = r.z0 = 1e9; r.x1 = r.y1 = r.z1 = -1e9;
     }
     r.n++;
@@ -274,7 +274,7 @@ export class RidersShade {
     fx.setFloatArray4("rdWho", this.who);
     e.applyStates();
     for (const r of seen) {
-      const s = this.shapes[r.look], shape = s.mesh.geometry as unknown as Shape, [at, count] = s.forms[Math.max(coarse, r.form)];
+      const s = this.shapes[r.look], shape = s.mesh.geometry as unknown as Shape, [at, all, bare] = s.forms[Math.max(coarse, r.form)], count = r.alone ? bare : all;
       let vao = s.bound.get(fx);
       if (!vao) { shape._bind(fx); s.bound.set(fx, (vao = shape._vertexArrayObjects![fx.key])); }
       e.bindVertexArrayObject(vao, shape.getIndexBuffer());               // through Babylon, so that it knows what is bound

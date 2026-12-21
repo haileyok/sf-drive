@@ -360,6 +360,7 @@ def turned(m, x0):
 
 
 BONES = ("body", "front", "rear", "thigh", "thigh", "shin", "shin", "shoe", "shoe", "crank", "pedal", "pedal")  # of two the right one first
+OF_PERSON = ("thigh", "shin", "shoe")
 KIND = dict(rider=0, rider_top=1, rider_head=2, rider_tail=3)  # 4: other cloth, 5: skin
 SCALE = 2.2
 
@@ -392,20 +393,27 @@ def pack(src, dst):
         J = json.loads((src / f"{n}.json").read_text())
         for lod in (0, 1, 2):
             cols, idx, base = [], [], 0
-            parts = [("lamps", 0), *((w, b) for b, w in enumerate(BONES))]
+            # the bicycle first, then who sits on it: somebody else can sit there
+            parts = [("lamps", 0), *((w, b) for b, w in enumerate(BONES) if w not in OF_PERSON), ("person", 0), *((w, b) for b, w in enumerate(BONES) if w in OF_PERSON)]
             for w, bone in parts:
-                f = src / (f"{n}.l{lod}.npz" if w == "body" else f"{n}.{w}.l{lod}.npz")
-                P = part(f)
+                if w == "person":
+                    alone = sum(len(t) for t in idx) * 3
+                P = part(src / (f"{n}.l{lod}.npz" if w == "body" else f"{n}.{w}.l{lod}.npz"))
                 V, F, k = [], [], 0
                 for v, t, *_ in P.values():
                     V.append(v); F.append(np.asarray(t) + k); k += len(v)
                 V, F = np.concatenate(V), np.concatenate(F)
+                if w == "body":  # it stands in the shade of the person and the other way round
+                    Q = part(src / f"{n}.person.l{lod}.npz"); whole, k = [[V], [F]], len(V)
+                    for v, t, *_ in Q.values():
+                        whole[0].append(v); whole[1].append(np.asarray(t) + k); k += len(v)
+                    whole = [np.concatenate(z) for z in whole]
                 for slot, (v, t, nn, uv, c) in P.items():
                     kind = np.full(len(v), KIND[slot])
                     if slot == "rider":
                         kind[np.abs(uv - cloth).max(1) < 1e-4] = 4
                         kind[np.abs(uv - skin).max(1) < 1e-4] = 5
-                    ao = shade_of(v, nn, V, F) if w == "body" and lod < 2 else np.ones(len(v))
+                    ao = shade_of(v, nn, *whole) if w in ("body", "person") and lod < 2 else np.ones(len(v))
                     if w == "thigh":
                         ao = np.interp(v[:, 2], (-.22, -.02), (1, .72))
                     g = lambda q: np.stack([-q[:, 0], q[:, 2], -q[:, 1]], 1)  # to the game's frame
@@ -417,7 +425,7 @@ def pack(src, dst):
                     (a,), f2 = glb.weld([a], np.asarray(t))
                     cols.append(a); idx.append(f2 + base); base += len(a)
             f = np.concatenate(idx)
-            forms.append([sum(len(t) for t in tris) * 3, len(f) * 3])
+            forms.append([sum(len(t) for t in tris) * 3, len(f) * 3, alone])
             verts.append(np.concatenate(cols)); tris.append(f + at); at += base
         assert at < 65536
         v, t = np.concatenate(verts).tobytes(), np.concatenate(tris).astype("<u2").tobytes()
@@ -444,8 +452,8 @@ if __name__ == "__main__":
         for lod in (0, 1, 2):
             new = lambda: Kerb(dict(seed=600 + i, h=2., lean=0), lod)
             save = lambda m, w: sum(a for a, _ in m.save(out / f"cyclist.v{i}{w}.l{lod}.npz").values())
-            m = new(); bicycle(m, dict(k["bike"], nowheels=1, nocrank=1)); rider(m, k); turned(m, x0)
-            n.append(save(m, ""))
+            m = new(); bicycle(m, dict(k["bike"], nowheels=1, nocrank=1)); turned(m, x0); n.append(save(m, ""))
+            m = new(); rider(m, k); turned(m, x0); n.append(save(m, ".person"))
             m = new(); lamps(m, k); turned(m, x0); save(m, ".lamps")
             for w, R, hub, motor in (("front", Rf, .028, 0), ("rear", b["R"], .032, b.get("motor", 0))):
                 m = new(); wheel(m, 0, R, b["tyre"], k["bike"]["rim"], hub, 0, motor)
