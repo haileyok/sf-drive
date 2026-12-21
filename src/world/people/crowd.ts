@@ -28,14 +28,14 @@ const TRIS = 16384;
 const SEATS = 12, SEAT_C = 8, SEAT_T = 24, WANTED = 24;
 /** Everybody within the first three rings casts a shadow, all in this form, into the three nearer maps of the sun. */
 const SHADE_FORM = 2, SHADE_MAPS = 3;
-const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag"] as const;
+const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag", "skin"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number }
 type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** the finest form lies in a file of its own and has pictures of its own */
 interface Fine extends Range { file: string; pictures?: Pictures }
 interface LookFile { name: string; body: number; /** kind of shoe, blender/people/shoes.py */ shoes?: string; /** kind of cloth of what is worn, a name of files.cloth */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>; pictures: Pictures; tall: [number, number]; kind: string[]; share: number; pace: number; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; clips: { walk: string; stand: string[]; /** talking, and listening */ talk?: [string, string] }; forms: [Fine | null, Range, Range, Range] }
-interface PeopleFile { files: { crowd: string; moves: string; /** tiles of threads */ cloth?: Record<string, { slope: string; rough: string }> }; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
+interface PeopleFile { files: { crowd: string; moves: string; /** tiles of threads */ cloth?: Record<string, { slope: string; rough: string }> }; /** 2: hair and lashes of the closest forms have no triangles back to back and are drawn from both sides */ sides?: number; bodies: number; moments: number; clips: Record<string, { first: number; moments: number; seconds: number; stride: number }>; looks: LookFile[] }
 type Engine = AbstractEngine & { _gl: WebGL2RenderingContext; _currentEffect: Effect; applyStates(): void; _reportDrawCall(): void };
 
 const get = async (url: string) => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; };
@@ -100,6 +100,7 @@ export class Crowd {
   treading = 0;
   trod = 0;
   shoes: (string | undefined)[] = [];
+  private both = false;
 
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator) {
     this.engine = scene.getEngine() as unknown as Engine;
@@ -126,7 +127,7 @@ export class Crowd {
 
   private async fetch(dir: string, walks: string, turn: () => Promise<void>): Promise<void> {
     const file = await track("props", get(dir + "people.json").then((r) => r.json() as Promise<PeopleFile>)), { looks, clips, moments } = file;
-    this.shoes = looks.map((l) => l.shoes); this.looks = looks; this.seated = new Uint8Array(looks.length);
+    this.both = file.sides === 2; this.shoes = looks.map((l) => l.shoes); this.looks = looks; this.seated = new Uint8Array(looks.length);
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
       const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds }; };
@@ -269,7 +270,9 @@ export class Crowd {
     if (near) for (const [k, x] of Object.entries(near)) fx.setTexture(k, x);
     for (let i = 0, from = 0; i < 4; from += this.count[i++]) if (this.count[i]) {
       fx.setFloat4("cwDraw", from, i, t, this.moved / STEP);
+      if (i === 0 && this.both) gl.disable(gl.CULL_FACE);                     // hair is a shell with ragged edges: who looks in there sees its inside, not the street behind the head
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.most[i] * 3, this.count[i]);
+      if (i === 0 && this.both) gl.enable(gl.CULL_FACE);
       if (near && i === 0) for (const [k, x] of Object.entries({ ...this.shape, cwCorners: this.maps.cwCorners, cwTris: this.maps.cwTris })) fx.setTexture(k, x);
     }
   }

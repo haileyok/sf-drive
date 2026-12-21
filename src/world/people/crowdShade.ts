@@ -10,7 +10,7 @@ import { CROWD_GLSL } from "../../core/movers";
 
 /** width of the textures that hold corners and triangles */
 export const WIDE = 2048;
-/** places in a look's row: three numbers for each of its four forms, the kind of cloth of top, jacket, legs, shoes and bag (from place 4 on, 0: none), then six palettes of eight colours */
+/** places in a look's row: three numbers for each of its four forms, the kind of cloth of top, jacket, legs, shoes, bag and skin (from place 4 on, 0: none), then six palettes of eight colours */
 export const LOOK_WIDE = 64, CLOTHS = 4, PALETTES = 8;
 
 /** the tile of threads (blender/people/weave.py) is 96 mm wide */
@@ -89,7 +89,7 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
   cwWas = old ? cwPose(t - cwDraw.w, a, b, k, g, look4, q.w, ws, fine, r, n0) : cwP;
   int pal = int(cwPart);
   cwAt = r;
-  if (pal > 1 && pal < 7) { vec4 h = texelFetch(cwLooks, ivec2(pal < 6 ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook)), 0); cwCloth = pal < 6 ? h[pal - 2] : h.x; }
+  if (pal != 1 && pal < 7) { bool own = pal > 1 && pal < 6; vec4 h = texelFetch(cwLooks, ivec2(own ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook)), 0); cwCloth = own ? h[pal - 2] : pal == 6 ? h.x : h.y; }
   if (pal < 6) { int pick = int(floor(look4.w / exp2(3.0 * float(pal)))) & 7; cwTint = texelFetch(cwLooks, ivec2(${PALETTES} + pal * 8 + pick, int(cwLook)), 0).rgb; }
 }`;
 
@@ -116,13 +116,14 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
-    cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cw_c.a * step(cwKind, 5.5));
+    cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cwKind > 0.5 && cwKind < 1.5 ? 1.0 : cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
+    if (!gl_FrontFacing) { if (abs(cwKind - 1.0) > 0.5 && abs(cwKind - 7.0) > 0.5) discard; cwAo *= 0.45; }          // the inside of hair is dark, and cloth that folds over itself shows no back
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
-      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair grows thin towards its outline: the pictures before this one make a soft edge of it
+      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
         float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW))), cw_h = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(cwDraw.z * 61.0), vec2(0.06711056, 0.00583715))));
-        if (cw_h > 0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r)) discard;
+        if (cw_h >= smoothstep(0.22, 0.72, cw_c.a) * (0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r))) discard;
       }
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
@@ -159,7 +160,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo));",
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
 #ifdef REFLECTION
-    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo;  // lids and brows stand before the street, only the sky from above gets in
+    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };

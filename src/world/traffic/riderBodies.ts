@@ -33,7 +33,7 @@ import { CLOTHS, CROWD_FRAGMENT, LOOK_WIDE, PALETTES, WIDE } from "../people/cro
 /** People on the card at once, and numbers for each: twice (now, and in the last picture) x, y, z, heading;  pitch, roll of the first pose, roll of the second, look;
  *  first pose: two rows of the clips, how far from one to the other, its share;  second pose: the same, but colours in place of the share. */
 export const BODIES = 12, NUMBERS = 32;
-const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes", "helmet"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag"] as const;
+const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes", "helmet"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag", "skin"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number; file: string }
 export interface Clip { first: number; moments: number; seconds: number }
@@ -43,7 +43,7 @@ export interface BodyFile {
   name: string; bike: number; /** metres that its saddle is pulled out */ saddle?: number; /** 1024 for the finer form, 512 for the other */ pictures: Files; far: Files; tint: Partial<Record<(typeof PARTS)[number], number[][]>>; /** kind of cloth, a name of the list in the file */ cloth?: Partial<Record<(typeof WOVEN)[number], string>>;
   clips: Record<"ride" | "stop" | "right" | "left", string>; forms: [Range, Range];
 }
-interface BodiesFile { moves: string; rows: number; clips: Record<string, Clip>; looks: BodyFile[]; /** pictures of threads, as in people.json */ cloth?: Record<string, { slope: string; rough: string }> }
+interface BodiesFile { moves: string; rows: number; clips: Record<string, Clip>; looks: BodyFile[]; /** pictures of threads, as in people.json */ cloth?: Record<string, { slope: string; rough: string }>; /** 2: hair and lashes of the finer form are drawn from both sides, as in people.json */ sides?: number }
 export interface Body { look: number; saddle: number; ride: Clip; stop: Clip; right: Clip; left: Clip; choices: number[] }
 
 const VERTEX = /* glsl */ `
@@ -88,7 +88,7 @@ void rbCorner(bool old) {
   cwPart = part == 9 ? 5.0 : float(part);                                          // a helmet has a colour of its own and shines like a shoe
   cwLook = rbWho[o + 1].w;
   cwAt = r.xyz;
-  if (part > 1 && part < 7) { vec4 h = texelFetch(rbLooks, ivec2(part < 6 ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook + 0.5)), 0); cwCloth = part < 6 ? h[part - 2] : h.x; }
+  if (part != 1 && part < 7) { bool own = part > 1 && part < 6; vec4 h = texelFetch(rbLooks, ivec2(own ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook + 0.5)), 0); cwCloth = own ? h[part - 2] : part == 6 ? h.x : h.y; }
   vec3 n = m;
   cwP = rbPlace(o, q.w, ws, r, n); cwN = normalize(n);
   cwWas = old ? rbPlace(o + 4, q.w, ws, r, m) : cwP;
@@ -166,6 +166,7 @@ export class RiderBodies {
   private readonly bound = new Map<Effect, WebGLVertexArrayObject>();
   private mesh: Mesh;
   private known = false;
+  private both = false;
 
   /** Made while the loading screen is there, so that both programs are; the people come later (`load`). */
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator | null) {
@@ -212,12 +213,13 @@ export class RiderBodies {
 
   /** Everybody, one after the other, each when `turn` says so. */
   async load(dir: string, turn: () => Promise<void>): Promise<void> {
-    const { moves, rows, clips, looks, cloth = {} } = await track("props", get(dir + "riders.json").then((r) => r.json() as Promise<BodiesFile>)), C = Constants;
+    const { moves, rows, clips, looks, cloth = {}, sides } = await track("props", get(dir + "riders.json").then((r) => r.json() as Promise<BodiesFile>)), C = Constants;
     const rowsOf = new Uint16Array(await track<ArrayBuffer>("props", get(dir + moves).then((r) => r.arrayBuffer()))), files = new Map<string, ArrayBuffer>();
     for (const { file } of looks.flatMap((l) => l.forms)) if (!files.has(file)) { await turn(); files.set(file, await track("props", get(dir + file).then((r) => r.arrayBuffer()))); }
     const all = looks.flatMap((l) => l.forms), nc = all.reduce((n, f) => n + f.corners, 0), nt = all.reduce((n, f) => n + f.tris * 3, 0), h = Math.ceil(nc / WIDE), most = Math.max(...all.map((f) => f.corners));
     const corners = new Uint32Array(h * WIDE * 4), tris = new Uint16Array(nt), table = new Float32Array(LOOK_WIDE * looks.length * 4);
     const threads = Object.keys(cloth);
+    this.both = sides === 2;
     let c = 0, t = 0;
     looks.forEach((l, i) => {
       this.forms.push(l.forms.map((f) => {
@@ -309,7 +311,10 @@ export class RiderBodies {
       const { corner, at, count } = this.forms[r.look][form];
       fx.setFloat3("rbDraw", r.first, corner, form);
       if (pictures) fx.setFloat4("cwDraw", 0, form, this.scene.getRenderId() % 61 / 61, 0);   // hair has another grain in every picture
+      const both = this.both && pictures && !form;
+      if (both) gl.disable(gl.CULL_FACE);
       gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2, r.n);
+      if (both) gl.enable(gl.CULL_FACE);
       this.scene._activeIndices.addCount(count * r.n, false);
     }
     if (on) for (const [k, t] of Object.entries(pictures![0])) fx.setTexture(k, t);
