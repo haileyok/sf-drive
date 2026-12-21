@@ -65,6 +65,9 @@ How a coarse form is made (`_coarser`, `_crush` in itemkit.py), after looking at
 - Tyres, rims and round tops from 28 cm on are made with as many corners as keep the edge within half a pixel (`corners`) and are not thinned: the collapse tears rings to ribbons.
 - Fruit in trays, pebbles, sweets: fewer and larger ones spread over the same place (`heap`), and between them the recipe lays a bed of their colour (`if k.lod`): an empty tray is what one sees first.
 - What is written on stays as long as the writing (`sign`), and `detail=True` (gone in the coarse forms) is not for prints that give a box its colours.
+- Flowers (`blooms` in recipes_flora.py) are smaller than any leaf and would be the first to go: of every flower of the fine form there is also a star of five triangles, and the coarse form takes at least two
+  in five of those, half as large again (`_stars`). A bunch without its colour is no bunch.
+- A print that is cut out (`alpha` in labels.json: a tear, a stain, a sticker) hides nothing of what is under it; else the face under it was taken for one that nobody sees, and left a black hole.
 - Rows laid piece by piece (bricks round a tree, stones, logs) are laid again in larger pieces by the recipe for `k.lod`; with `own=1` nothing is left out of them.
 - `ITEMS_COARSE=1 build.py …` keeps the fine forms and makes only the other two again. `work/items/pairs.sh prefix kind:look …` puts both forms side by side.
 
@@ -229,6 +232,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   thing in a story either while there are others. `Teller.spot` keeps 1.8 m of the pavement free, nothing stands before doors, garages and stops, tables (`!`) only where it is level.
   Before that, `borders` puts `tree_border` round street trees (the trunk comes up through its middle; none where the walk would be narrower than 1.8 m), `bin_day` the bins of all houses at the kerb in one quarter out of nine, and
   `sleeves` knitted sleeves on the posts of a face here and there. The kinds are in `recipes_doorstep.py` and `recipes_pastime.py`; most have no `places`, for only the stories know where they go.
+  `recipes_nook.py` has what stands on roofs and behind houses (walks, steps and rails over the roof, patches, weather stations, airers that turn, bean poles, corn, vegetable rows, sails against the sun, trees on wires, parts of cars).
   `cables` lays `ev_cable` (six lengths) from a house to its kerb. `recipes_steps.py` has what comes to a door and what a block keeps together, `recipes_sills.py` window boxes (`window_garden`: looks 2 i and 2 i + 1 are one
   sort of box, planted in two ways, and hang side by side on one house) and the signs beside doors and garages; those stand in `fixtures.ts`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
@@ -258,7 +262,8 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
   Try another file of rooms with `SHOPS=<file>`. Nothing is put where the furniture of the room itself stands (`pipeline/buildings_furniture.py`, `FURNITURE=` another furniture.bin).
 
-- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper) and `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books). They know one place, `shop_window` with rate 0, so a
+- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper), `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books) and `recipes_craft.py`
+  (pizza oven, soft ice, bubble tea, meat and fish counters, spices, flowers behind glass, chairs of dentists and nail salons, potters, tailors, weavers, instruments, models of houses). They know one place, `shop_window` with rate 0, so a
   kind that no row of `SHOWS` or `WINDOW` names is never placed. A shop has each kind in `ONCE` only once; one that stands on its own table or stand must be at most 1.4 m deep, because the painted room begins 3 m behind the glass.
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.

@@ -86,6 +86,25 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
 
 
 def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, eye_r=.22, dark=.8, fine=True):
+    """flowers of m petals at C, facing N, radius r (`blooms_`). The coarse forms of what is no plant of its own are made of the leaves of the fine form (itemkit._leaves): there every flower goes as
+    the star that it is from 14 m on, not as petals that would be the smallest leaves and the first to go"""
+    at = len(k.parts)
+    blooms_(k, C, N, r, m, tints, cup, wide, share, seed, eye, eye_r, dark, fine)
+    if k.lod:
+        return
+    for p in k.parts[at:]:
+        p["petal"] = True
+    at, was = len(k.parts), k.serial
+    k.lod = 1
+    try:
+        blooms_(k, C, N, r, m, tints, cup, wide, 1, seed, eye, eye_r, dark, fine)
+    finally:
+        k.lod, k.serial = 0, was
+    k.stars += [dict(p, star=True) for p in k.parts[at:]]
+    del k.parts[at:]
+
+
+def blooms_(k, C, N, r, m, tints, cup, wide, share, seed, eye, eye_r, dark, fine):
     """flowers of m petals at C, facing N, radius r; eye: colour of the middle. In the coarse form a star of five, far away a square"""
     g = np.random.default_rng((k.seed, seed))
     C, N = np.asarray(C, float), unit(np.asarray(N, float))

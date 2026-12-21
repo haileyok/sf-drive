@@ -272,6 +272,7 @@ class Look:
         s.r = np.random.default_rng(s.seed)
         s.ops, s.parts, s.touches, s.serial, s.round, s.mirrored, s.paint = [], [], [], 0, None, False, None
         s.cache = cache if cache is not None else {}
+        s.stars = []  # the flowers as they are in the coarse form (recipes_flora.blooms)
         s.sheets = []  # prints laid so far: one that comes to lie on another goes on top of it
         s.centre = True
         s.ground, s.wall, s.flat = True, False, False  # flat: lies in the paving, keeps its height above it
@@ -1615,7 +1616,7 @@ def _seen(parts, ground, wall):
     off = np.cumsum([0, *(len(p["V"]) for p in parts)])
     A, B = np.concatenate([p["V"] for p in parts]), np.concatenate([p["T"] + o for p, o in zip(parts, off)])
     lo, hi = A.min(0) - 3, A.max(0) + 3
-    P, F = [tuple(v) for v in A], [tuple(int(i) for i in t) for t in B]
+    P, F = [tuple(v) for v in A], [tuple(int(i) for i in t) for p, o in zip(parts, off) if not LABELS.get(p["mat"].label or "", {}).get("alpha") for t in p["T"] + o]      # a print that is cut out hides nothing: one sees what is under it round its edge
     for on, q in ((ground, [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]),
                   (wall, [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])])):
         if on:
@@ -1670,7 +1671,13 @@ def _strip(P, uv, rows):
 def _leaves(cards, room, rng, form, lo, hi):
     """of the leaves a part goes while the others grow by what is lost, so that the plant stays as dense and as large (lo, hi: its box).
     Short ones become flat cards, long ones strips that keep their bend."""
-    at, rows = [], 3 if form == 1 else 2
+    at, rows, res = [], 3 if form == 1 else 2, []
+    if stars := [p for p in cards if p.get("star")]:
+        cards = [p for p in cards if not p.get("star")]
+        res = _stars(stars, room if not cards else room * .5, rng, form)
+        if not cards:
+            return res
+        room = max(room * .5, room - sum(len(p["T"]) for p in res))
     for i, p in enumerate(cards):
         isl = _islands(p["T"], len(p["V"]))
         for t in np.split(np.argsort(isl, kind="stable"), np.cumsum(np.bincount(isl))[:-1]):
@@ -1692,7 +1699,7 @@ def _leaves(cards, room, rng, form, lo, hi):
             if area > 1e-7:
                 at.append((i, P, C, T, long, area))
     if not at:
-        return []
+        return res
     want = sum(a[5] for a in at)
     # what is large stays more often
     w = np.array([a[5] for a in at]) ** .3 * rng.uniform(.4, 1, len(at))
@@ -1727,13 +1734,32 @@ def _leaves(cards, room, rng, form, lo, hi):
             got += area * g * g
         by.setdefault(i, []).append((P, T, C[T]))
     COVER.append(got / want)
-    res = []
     for i, l in by.items():
         o = np.cumsum([0, *(len(P) for P, _, _ in l)])
         q = _carry(cards[i], dict(cards[i], V=np.concatenate([P for P, _, _ in l]), T=np.concatenate([T + a for (_, T, _), a in zip(l, o)]), uv=np.concatenate([c for _, _, c in l])))
         if q["out"] is None:
             q["sharp"] = 180
         res.append(q)
+    return res
+
+
+def _stars(parts, room, rng, form):
+    """flowers as stars of five triangles round a middle (recipes_flora.blooms), far away of three without it: as many as there is room for out of every part, larger by what is lost"""
+    n = [len(p["T"]) // 5 for p in parts]
+    f, res = min(1, max(room, min((420, 60)[form - 1], sum(n) * (2.2, .5)[form - 1])) / (sum(n) * (5, 3)[form - 1])), []       # what blooms is what one sees of a bunch
+    for p, m in zip(parts, n):
+        q = np.sort(rng.permutation(m)[:max(1, min(3, m), round(m * f))])
+        V, g = p["V"].reshape(m, 6, 3)[q], min((1.5, 2)[form - 1], math.sqrt(m / len(q)))
+        V = V[:, :1] + (V - V[:, :1]) * g
+        T, C = p["T"].reshape(m, 5, 3)[q] - (q * 6)[:, None, None], p["uv"].reshape(m, 5, 3, 2)[q]
+        T = T + (np.arange(len(q)) * 6)[:, None, None]
+        r = {k: p[k].reshape(m, 6, 3)[q].reshape(-1, 3) for k in ("out", "tint") if isinstance(p[k], np.ndarray) and p[k].ndim == 2}
+        V, T, C = V.reshape(-1, 3), T.reshape(-1, 3), C.reshape(-1, 3, 2)
+        if form == 2:
+            o = np.arange(len(q))[:, None, None] * 6
+            T = (np.array([[1, 2, 3], [1, 3, 4], [1, 4, 5]])[None] + o).reshape(-1, 3)
+            C = np.broadcast_to(C.reshape(-1, 5, 3, 2)[:, 0, 1][:, None, None], (len(q), 3, 3, 2)).reshape(-1, 3, 2)
+        res.append(dict(p, V=V, T=T, uv=C, **r))
     return res
 
 
@@ -1956,7 +1982,7 @@ def build(name, n, lod, cache, kept=None):
     k.flat, k.grown = "sidewalk_flat" in d["places"], d["grown"]
     d["fn"](k)
     if lod == 0:
-        cache["leaves"] = [dict(p) for p in k.parts if _leafy(p)]
+        cache["leaves"] = [dict(p) for p in k.parts if _leafy(p) and not p.get("petal")] + k.stars
     elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
     if kept and lod == 0:
