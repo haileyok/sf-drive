@@ -6,7 +6,7 @@ import { gzip } from "node:zlib";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
-  ".jpg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm",
+  ".jpg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm",
 };
 const PACK = new Set([".sfm", ".bin", ".z", ".json", ".js", ".html", ".css", ".wasm", ".glb"]);
 const zip = promisify(gzip);

@@ -815,7 +815,7 @@ export class Props {
       const all = k.pictures;
       if (k.at < 1e8) for (let i = all.length - 1; i >= 0; i--) if (k.at < all[i][1] && !nearSoft(all[i][0], k.at)) all.splice(i, 1); // it is the large one already
     }
-    this.far.pictures((name) => nearSoft(name, 90));
+    this.far.pictures((name) => nearSoft(name, 45));                       // half a metre is one texel of the small ones: that shows more than what a pole nearby lacks
   }
   /** kinds whose close-up model is here */
   private readonly close: Kind[] = [];
