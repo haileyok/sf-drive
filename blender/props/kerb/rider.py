@@ -133,11 +133,15 @@ def rider(m, k):
             d = smin(d, cap(P, h + A(.036, -s * .028, -.004), h + A(.012, s * .026, -.030), .013, .011), .010)
         return d
 
+    # from the forehead back over the ears, and down behind them
+    strand = lambda Q: np.sin(300 * Q[..., 2] + 150 * Q[..., 0] + 5 * np.sin(31 * Q[..., 1] + 17 * Q[..., 0])) * (.6 + .4 * np.sin(90 * Q[..., 2] - 40 * Q[..., 1] + 1))
+    tuft = lambda v: white(k["hair"]) * (1 + .38 * strand((v - hd) / F))[:, None]
+
     def hair(P):
         Q = (P - hd) / F
         d = ell(Q, (-.014, 0, .026), (.106, .086, .106))
         d = smax(d, (Q[..., 0] - .050) + .75 * np.clip(.055 - Q[..., 2], -.1, .3), .02)
-        d = d + .0025 * np.sin(120 * Q[..., 1] + 30 * Q[..., 2]) * np.sin(23 * Q[..., 0] + 5)
+        d = d + .0025 * np.sin(120 * Q[..., 1] + 30 * Q[..., 2]) * np.sin(23 * Q[..., 0] + 5) + .0016 * strand(Q)
         if k.get("long"):
             d = smin(d, cap(Q, A(-.075, 0, -.02), A(-.120, 0, -.200), .062, .030), .05)
             d = smin(d, cap(Q, A(-.050, 0, -.06), A(-.080, 0, -.15), .070, .040), .04)
@@ -159,7 +163,8 @@ def rider(m, k):
     m.solid("legs", None, legs_, L.min(0) - [.16, .16, .16], L.max(0) + [.24, .16, .16], .0125, .0011, sw="cloth", col=white(k["legs"]), nw=.02)
     K = np.array([hd, p.neck, *p.hand])
     m.solid("skin", None, skin_, K.min(0) - [.24, .10, .10], K.max(0) + [.16, .10, .17], .0075 if m.lod == 0 else .0085, .0007, sw="skin", col=white(k["skin"]), nw=.03)
-    m.solid("hair", None, hair, hd - [.22, .12, .30], hd + [.14, .12, .16], .0065, .0007, sw="cloth", col=white(k["hair"]), nw=.02)
+    m.solid("hair", None, hair, hd - [.22, .12, .30], hd + [.14, .12, .16], .0065 if k["helmet"] or m.lod else .0050, .0007 if k["helmet"] else .0005, sw="cloth", col=tuft, nw=.02)
+    face(m, k, hd, F, skin_)
     if k["helmet"]:
         m.solid("helmet", None, lid, hd - [.17, .13, .05], hd + [.16, .13, .19], .0046, .0005, sw="white", col=white(k["helmet"]), nw=.03)
         if m.lod == 0:
@@ -200,6 +205,33 @@ def rider(m, k):
     if k.get("band") and m.lod == 0:  # a reflecting stripe round the chest
         z0 = .62
         m.solid("band", None, lambda P: smax(top_(P) - .0022, np.abs((P - H) @ D - .475 * u * z0) - .024, .001), lo, hi, .0065, .0007, sw="mirror", col=white(k["band"]) * .8, nw=.02)
+
+
+def face(m, k, hd, F, skin_):
+    """what is told apart at five metres: eyes with lids, brows, a mouth"""
+    white = lambda c: np.asarray(c, float) / .75
+    skin, dark = np.asarray(k["skin"], float), np.minimum(np.asarray(k["hair"], float), .10) * .75
+    if m.lod > 1:
+        return
+    for s in (-1, 1):
+        y0, near = s * .030, m.lod == 0
+        almond = lambda Q: np.abs(Q[..., 2] - .0080) - .0058 * (1 - ((Q[..., 1] - y0) / .0138) ** 2)
+        box = (hd + A(.066, y0 - .017, -.006) * F, hd + A(.094, y0 + .017, .022) * F)
+        if near and not k.get("glasses"):
+            m.solid("eye", None, lambda P: np.maximum(ell((P - hd) / F, (.0752, y0, .0080), (.0126, .0134, .0108)), almond((P - hd) / F)) * F, *box, .0017, .00018, sw="white", col=white((.50, .46, .43)), nw=0.)
+            disc = lambda Q: np.hypot(Q[..., 1] - y0 * .985, Q[..., 2] - .0084) - .0057
+            m.solid("eye", None, lambda P: np.maximum(np.maximum(ell((P - hd) / F, (.0757, y0, .0080), (.0127, .0136, .0110)), almond((P - hd) / F) + .0002), disc((P - hd) / F)) * F, *box, .0015, .00018, sw="white", col=white(k.get("iris", (.045, .024, .013))), nw=0.)
+            y = np.linspace(-.0128, .0128, 7); z = .0058 * (1 - (y / .0138) ** 2)
+            x = .0752 + .0126 * np.sqrt(np.clip(1 - (y / .0134) ** 2 - (z / .0108) ** 2, 0, 1))
+            m.tube("lash", hd + np.stack([x + .0004, y0 + y, .0080 + z + .0003], 1) * F, .0011, (4, 3, 3), sw="black")
+        if k.get("cap"):
+            continue                                             # it covers them
+        brow = lambda Q: np.abs(Q[..., 2] - .0322 - .0032 * np.sin(np.clip((np.abs(Q[..., 1]) - .012) / .040, 0, 1) * 2.7)) - .0036 * np.clip(1.15 - (np.abs(Q[..., 1]) - .012) / .042, .1, 1)
+        m.solid("brow", None, lambda P: np.maximum(np.maximum(skin_(P) - .0016, brow((P - hd) / F) * F), (np.abs(np.abs((P - hd)[..., 1]) / F - .031) - .020) * F),
+                hd + A(.055, min(s * .008, s * .056), .015) * F, hd + A(.110, max(s * .008, s * .056), .050) * F, .0024 if near else .0030, .0003, sw="cloth", col=white(dark), nw=0.)
+    if m.lod == 0:
+        lip = lambda Q: np.abs(Q[..., 2] + .0585) - .0088 * (1 - (Q[..., 1] / .0225) ** 2) - .0016 * np.cos(Q[..., 1] * 300) * (Q[..., 2] > -.0585)
+        m.solid("lips", None, lambda P: np.maximum(skin_(P) - .0006, lip((P - hd) / F) * F), hd + A(.060, -.028, -.075) * F, hd + A(.100, .028, -.042) * F, .0024, .0002, sw="skin", col=white(skin * (.94, .68, .66)), nw=0.)
 
 
 LIMBS = ("thigh", "shin", "shoe", "crank", "pedal")
