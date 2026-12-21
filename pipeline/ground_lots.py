@@ -24,6 +24,7 @@ LARGE = 120               # m2 from which on a yard for trucks and cars is aspha
 BAY = 5.5                 # m, how long a parked car's place is
 STEEP = 0.28              # no one paves a slope like this
 BANK = 25                 # degrees from which on a piece of a lot is a planted bank, never paving
+BEDS = ("ivy", "weeds", "mulch", "meadow")
 STRIP = 3.0               # m, what is narrower between public stairs and the next house is a bed as well
 
 
@@ -93,8 +94,41 @@ def grown(X0, Z0, shape, road):
     return g - 0.25 * t * t * (3 - 2 * t) > 0.325
 
 
+def doors():
+    """Ground in front of garages, gates and house doors, which has to stay clear: 2.5 m out and as wide as the opening."""
+    import json
+
+    out = []
+    for d in json.loads((WORK / "doors.json").read_text()):
+        _, kind, x, z, nx, nz, w = d[:7]
+        w, out_ = max(float(w), 1.0) / 2 + 0.3, 6.0 if kind == "garage" else 2.5
+        out.append(shapely.Polygon([(x - nz * a * w + nx * o, z + nx * a * w + nz * o) for a, o in ((-1, -0.3), (1, -0.3), (1, out_), (-1, out_))]))
+    for l in json.loads((WORK / "lots.json").read_text()):
+        if l.get("gate"):
+            out.append(shapely.Point(l["gate"][:2]).buffer(4.0))
+    return out
+
+
+def growth(g, near, houses, years, shade, crown, at):
+    """What grows on a bank: bare soil under trees, ivy where it is shady or the house is old, bark with shrubs beside newer houses, dry grass on open slopes."""
+    k, i = at(g)
+    if crown[k, i].mean() > 0.5:
+        return "weeds"
+    n = houses.query(g.buffer(9), predicate="intersects")
+    if not len(n):
+        return "meadow" if shade[k, i].mean() < 0.15 else "ivy"
+    y = [years[a] for a in n if years[a] > 1800]
+    if y and np.median(y) >= 1975:
+        return "mulch"
+    if shade[k, i].mean() > 0.0 or near:
+        return "ivy"
+    # sunny and old: by the place, the same for one plot
+    h = int(abs(g.centroid.x) * 7 + abs(g.centroid.y) * 13) % 10
+    return "ivy" if h < 3 else "weeds" if h < 6 else "mulch" if h < 8 else "meadow"
+
+
 def banks(log=print):
-    """[(polygon, "ivy" or "weeds", 0 or 1 beside public stairs)]: the steep pieces of the lots, the narrow or steep strips beside public stairs, also where the
+    """[(polygon, what grows there (growth), 0 or 1 beside public stairs)]: the steep pieces of the lots, the narrow or steep strips beside public stairs, also where the
     map's footway is wider than the stairs, and sloping strips between a wall and the pavement. Left out is where the shader draws a lawn already."""
     from rasterio.features import shapes
     from rasterio.transform import Affine
@@ -128,8 +162,24 @@ def banks(log=print):
     apron = np.isin(k, 1 + np.nonzero(np.bincount(k.ravel(), minlength=n + 1)[1:] >= 15)[0])
     m = nd.binary_opening(lot & ~way & ~wall & (slope > BANK), np.ones((2, 2)))
     m = nd.binary_closing(m, np.ones((3, 3))) & lot & ~way | thin | by & (slope > BANK) | apron
+    free = rasterize(doors()) > 0
+    log("in front of doors, garages and gates:", int((m & free).sum()), "m2 left as they are")
+    m = nd.binary_opening(m & ~free, np.ones((2, 2))) | thin & ~free
+    # how far a slope turns away from the sun, which stands in the south: 1 = straight to the north. +z is north
+    shade = np.where(slope > 8, -gz / np.maximum(np.hypot(gx, gz), 1e-6), 0)
+    crown = np.load(WORK / "canopy.npy", mmap_mode="r") > 3
+    R = [b for b in pickle.load(open(WORK / "bld_final.pkl", "rb")) if b.get("poly") is not None]
+    houses, years = shapely.STRtree([b["poly"] for b in R]), np.array([b.get("year") or 0 for b in R])
+
+    def at(g):
+        x0, z0, x1, z1 = g.bounds
+        x, z = (v.ravel() for v in np.meshgrid(np.arange(np.floor(x0), x1 + 1), np.arange(np.floor(z0), z1 + 1)))
+        q = shapely.contains_xy(g, x, z)
+        x, z = (x[q], z[q]) if q.any() else (np.array([g.centroid.x]), np.array([g.centroid.y]))
+        return np.clip((z - Z0 + 0.5).astype(int), 0, m.shape[0] - 1), np.clip((x - X0 + 0.5).astype(int), 0, m.shape[1] - 1)
+
     lawn = grown(X0, Z0, m.shape, rasterize([f[2] for f in F if f[3] == "road"]) > 0)
-    out, n = [], dict(ivy=0.0, weeds=0.0, green=0.0, small=0.0)
+    out, n = [], dict(ivy=0.0, weeds=0.0, mulch=0.0, meadow=0.0, green=0.0, small=0.0)
     log("steep or narrow", int(m.sum()), "m2, of these drawn as paving so far", int((m & ~lawn).sum()))
     part, _ = nd.label(m)
     size = np.maximum(np.bincount(part.ravel()), 1)
@@ -146,7 +196,7 @@ def banks(log=print):
             continue
         # the staircase of the cells becomes a soft line; up to a house or a wall it may reach a little under it, the lot's own border cuts it
         g = g.simplify(0.75).buffer(0.9, quad_segs=3).buffer(-0.5, quad_segs=3).simplify(0.12)
-        c = "ivy" if near or int(abs(g.centroid.x) * 7 + abs(g.centroid.y) * 13) % 10 < 6 else "weeds"
+        c = growth(g, near, houses, years, shade, crown, at)
         for q in shapely.get_parts(g):
             if q.geom_type == "Polygon" and q.area > 3:
                 out.append((q, c, float(near)))
@@ -169,7 +219,7 @@ def split(tiles):
             todo = [f[0]]
             for k in sorted(tree.query(f[0], predicate="intersects")) if f[1] == "path" or f[1] == "lot" and f[3] > -10 else ():     # the banks come first              # a front yard (ground_yards.py) stays one
                 p, c, v = P[k]
-                if f[1] == "path" and (c not in ("ivy", "weeds") or v == 0):               # of the paths only what lies beside public stairs
+                if f[1] == "path" and (c not in BEDS or v == 0):               # of the paths only what lies beside public stairs
                     continue
                 rest = []
                 for q in todo:
