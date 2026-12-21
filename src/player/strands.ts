@@ -66,6 +66,9 @@ export class Tail {
       for (let round = 0; round < 2; round++) for (let i = 1; i <= n; i++) {
         const o = i * 3;
         for (let e = 0; e < 8; e += 4) { const ex = p[o] - BALL[e], ey = p[o + 1] - BALL[e + 1], ez = p[o + 2] - BALL[e + 2], r = BALL[e + 3], l = ex * ex + ey * ey + ez * ez; if (l < r * r) { const u = r / Math.sqrt(l); p[o] = BALL[e] + ex * u; p[o + 1] = BALL[e + 1] + ey * u; p[o + 2] = BALL[e + 2] + ez * u; } }
+        // It swings behind the head: it doesn't come round the neck to the front, and to the side only so far.
+        const fx = p[o] - p[0], fz = p[o + 2] - p[2], on = fx * s + fz * c, by = fx * c - fz * s, far = 0.05 * i, over = Math.max(0, on + 0.022 * i - 0.008), wide = by > far ? by - far : by < -far ? by + far : 0;
+        p[o] -= (s * over + c * wide) * 0.6; p[o + 2] -= (c * over - s * wide) * 0.6;
         const ex = p[o] - p[o - 3], ey = p[o + 1] - p[o - 2], ez = p[o + 2] - p[o - 1], u = long[i - 1] / Math.sqrt(ex * ex + ey * ey + ez * ez + 1e-9);
         p[o] = p[o - 3] + ex * u; p[o + 1] = p[o - 2] + ey * u; p[o + 2] = p[o - 1] + ez * u;
       }

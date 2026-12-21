@@ -1,6 +1,6 @@
 /**
  * node [--jitless] cost.js <public/data> <solid.raw> [cache dir] [x z yaw speed seconds]: what houses.ts costs the page's own thread, without a graphics card: a ride of so many seconds after
- * three of standing still, at 60 pictures a second. --jitless: as in a browser that doesn't compile. solid.raw: data/solid.png as plain bytes. With a cache dir the houses are built once.
+ * three of standing still, at 60 pictures a second. QUERY=?early: with everything there from the start. --jitless: as in a browser that doesn't compile. solid.raw: data/solid.png as plain bytes. With a cache dir the houses are built once.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { deserialize, serialize } from "node:v8";
@@ -15,7 +15,7 @@ import type { HeightMeta } from "../../core/heights";
 import type { MeshData } from "../../core/sfm";
 import { Horizon, pieces, view } from "../../core/view";
 import type { TilePool } from "../../world/tilePool";
-import { type Ask, buildTile } from "../index";
+import { type Ask, buildTile, furnish } from "../index";
 import type { FacadeMaterial } from "../material";
 import type { Lod } from "../types";
 
@@ -40,6 +40,8 @@ async function main(): Promise<void> {
   view.horizon = new (Horizon as unknown as new (w: unknown) => Horizon)(guard);
   const high = (x: number, z: number) => meta.base + meta.scale * ground[Math.round((z - meta.z0) / meta.step) * meta.nx + Math.round((x - meta.x0) / meta.step)] + 1.7;
 
+  // GOODS=furniture.bin: what stands in the shops as well
+  if (process.env.GOODS) await furnish(`data:;base64,${readFileSync(process.env.GOODS).toString("base64")}`);
   // tiles, two pictures after they were asked for
   const queue: { q: { url: string; lod: Lod; ask: Ask }; far: () => number; done: (m: MeshData[] | null) => void }[] = [], files = new Map<string, unknown>();
   const build = (url: string, lod: Lod, ask: Ask): MeshData[] => {
@@ -63,10 +65,13 @@ async function main(): Promise<void> {
   // nothing is compiled here
   for (const m of meshes) m.isReady = () => true;
 
+  /** by map of the sun: triangles and runs */
+  const shade = [[0, 0], [0, 0], [0, 0], [0, 0]];
   let yaw = (Number(YAW) * Math.PI) / 180, turn = 0;
   const step = 1 / 60, speed = Number(SPEED);
   let x = Number(X), z = Number(Z), frame = 0, clock = 0;
-  const now = performance.now.bind(performance);
+  // CPU=1: the time this thread had the processor, for when others are at work as well
+  const thread = (process as unknown as { threadCpuUsage(): { user: number; system: number } }).threadCpuUsage?.bind(process), wall = performance.now.bind(performance), now = process.env.CPU && thread ? () => { const u = thread(); return (u.user + u.system) / 1000; } : wall;
   const one = (v: number) => {
     yaw += turn * step;
     x += Math.sin(yaw) * v * step; z += Math.cos(yaw) * v * step;
@@ -86,11 +91,11 @@ async function main(): Promise<void> {
     let lists = 0;
     const pass = (n: number) => { const a = now(); for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; };
     view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
-    for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); pass(i + 1); }
-    performance.now = now;
+    for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); sent.drawn = sent.runs = 0; pass(i + 1); shade[i] = [sent.drawn, sent.runs]; }
+    performance.now = wall;
     frame++;
     for (const f of soon.splice(0)) f();
-    return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, drawn, runs };
+    return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, drawn, runs, sun: shade.reduce((a, s) => a + s[0], 0), sunRuns: shade.reduce((a, s) => a + s[1], 0) };
   };
   const t0 = now();
   let n = 0;
@@ -101,7 +106,7 @@ async function main(): Promise<void> {
   sent.made = 0;
   const say = (name: string, L: ReturnType<typeof one>[]) => {
     const of = (f: (r: (typeof L)[number]) => number) => { const a = L.map(f).sort((p, q) => p - q); return `${(a.reduce((p, q) => p + q, 0) / a.length).toFixed(2)} avg, ${a[a.length >> 1].toFixed(2)} median, ${a[Math.floor(a.length * 0.95)].toFixed(2)} 95 %, ${a[a.length - 1].toFixed(2)} most`; };
-    console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
+    console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\ntriangles in the four maps ${of((r) => r.sun / 1e6)} M, runs ${of((r) => r.sunRuns)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
   };
   // JUMPS="x,z;x,z": leaps across town first, each until all is there
   for (const [a, b] of (process.env.JUMPS ?? "").split(";").filter(Boolean).map((j) => j.split(",").map(Number))) {

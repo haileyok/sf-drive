@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
-from classic import Lobby, glass_wall
+from classic import Lobby, built, glass_wall, look
 
 S = Site("millennium_tower", 1740.0, 1357.0, 315.3, 4.1, "lidar 2023: outline of the roof edges; front = Mission Street")
 # (x, y) counter-clockwise from the front left; kind of the wall that starts there: f fins, g glass, r return
@@ -66,10 +66,14 @@ def base(B, cells, ring):
             w.rect(0, w.L, -5, Z0, M.stone)
             continue
         m = max(1, round(w.L / 5.4))
+        f0 = .36 if i in (0, 2, 5) else 0  # the pavements of Mission and Fremont Street lie higher than the yards behind
         for j in range(m):
+            if f0:
+                B.tint = col("#a9a59c")
+                w.slab(w.L * j / m + .5, w.L * (j + 1) / m - .5, -5, f0, -.4, -.02, M.stone, "FT")
             u0, u1 = w.L * j / m, w.L * (j + 1) / m
             B.tint = (.9, .95, 1)
-            glass_wall(B, w, HALL, u0 + .5, u1 - .5, 0, 5.0, 3, M.metal, col("#8f9296"), doors=(1,) if i == 2 and j == 1 or i != 2 and j == m // 2 else (), rails=(3.1,), key=i, d=-.35, L=w.L, off=0, dh=2.6, bar=.07)
+            glass_wall(B, w, HALL, u0 + .5, u1 - .5, f0, 5.0, 3, M.metal, col("#8f9296"), doors=(1,) if i == 2 and j == 1 or i != 2 and j == m // 2 else (), rails=(3.1,), key=i, d=-.35, L=w.L, off=0, dh=2.6, bar=.07)
             B.tint = (.6, .62, .64)
             w.rect(u0 + .5, u1 - .5, 5.9, 11.9, M.sash_windows, -.2, cells.door(5))
         B.tint = col("#a9a59c")
@@ -158,6 +162,11 @@ def far(B):
 
 
 V = [(35, 5, 380, (0, 0, 98), 36), (20, 4, 60, (4, -22, 12), 70), (60, 22, 120, (0, 0, 180), 42), (-60, 8, 380, (0, 0, 98), 36), (20, 6, 45, (0, -20, 70), 50), (35, 5, 380, (0, 0, 98), 36)]
+EYES = [((6, -31, 1.7), (1, -22, 4.5), 74, 0), ((25, -4, 1.7), (14, 2, 5), 74, 0), ((6, -31, 1.7), (1, -22, 4.5), 74, 1)]
 if __name__ == "__main__":
     reset()
+    if flag("look"):
+        k = flag("look")
+        look(built(S, build, ao=not flag("fast")), "millennium_tower", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
+        sys.exit()
     publish(S, build, far, V, night=(5,), footprint=[p for p, _ in RING], extrude=1.6, reach=4.0, to=800, far_size=2048)
