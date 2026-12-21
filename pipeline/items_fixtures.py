@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+import items_lots
 from common import OUT, REPO, TILE, WORK, ll_to_xz
 
 SHARDS = 14
@@ -36,7 +37,7 @@ def open_walls(only=()):
     seen, rings, todo = shapely.STRtree(seen), [], []
     for f in sorted((OUT / "buildings").glob("*.json")):
         i, j = (int(v) * TILE for v in f.stem.split("_"))
-        for b in json.loads(f.read_text())["buildings"]:
+        for b in items_lots.mark(json.loads(f.read_text())["buildings"]):
             for p in b["parts"]:
                 R = np.array(p["ring"]).reshape(-1, 2) + (i, j)
                 rings.append(shapely.Polygon(R).buffer(0))

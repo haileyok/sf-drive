@@ -152,6 +152,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 - The lorries of `recipes_trucks.py` stand at the kerb too (`Lorries` in items_wheels.py): what drives there depends on what is around, `LORRIES` = shops, homes, workshops, a building site within 70 m; no look twice within 700 m, no kind twice within
   330 m (vans of the trades 150 m), cones behind those that work. Fire engines stand before their stations and ambulances at hospitals if there is a free piece of kerb; movers come with a van, its ramp out. Their nose is at -x, the street is at the
   front. They are in `WHOLE` of check.py (up to 19 thousand triangles near by, 1600 from 14 m on).
+- `recipes_buses.py` adds buses and big machines to the same table: `school_bus` before every second or third school (`calls()`), `tour_bus` and rows of up to five `scoot_car` at the sights (`SIGHTS` in items_wheels.py: x, z, how many of each;
+  `visitors()`), `shuttle_coach`, `service_bus` (a library, a surgery, a dogs' bath, a donors' bus, showers), `backhoe`, `mobile_crane`, `pump_truck`, `asphalt_paver`. What a service bus opens towards the walk (`OVER`, metres per look) needs a walk
+  that is free there, and blocks it. Look 2 of `mobile_crane` has its feet out on timber and is for sites only: nothing puts it down yet. An arch over a wheel is `hoop()`: a side that ends higher than the axle must not go down to the axle first, or the lip becomes a spike.
 - `SHELVED` in items_place.py: kinds that are in the library but not placed. Dogs, cats, squirrels, raccoons, skunks and coyotes: seen from two metres their coat looks like the grain of wood, and they never move. Cats asleep only behind window panes
   and on balconies. Of the birds, herons, parrots and the flock of small birds; pigeons, gulls, crows, geese and ducks stay.
 - `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
@@ -194,8 +197,9 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   above it). `old_appliance`, `camera_trailer`, `trash_compactor` and `farm_table` have weights like others.
 - The plants of recipes_coast.py stand in front yards (`LOW`, `MID`, `TALL` in items_place.py), the beds of street trees, and wild (`TUFTS`, `LIKES` in items_wild.py: only what grows wild here: fennel, wild radish, monkeyflower,
   Douglas iris, naked ladies). `saucers()` there makes round petals for large flowers, `underlay()` the dark cushion under a low plant.
-- Houses with a model of their own (`landmark` in data/buildings, landmarks.json): the plain block isn't drawn, so nothing goes on its walls, ledges and roof (`Place.in_air`, also for what hangs on
-  walls); what stands on the ground there asks landmark_mask.py. What should stand against a model's wall needs that wall's own surface.
+- Houses with a model of their own: `pipeline/items_lots.py` knows them from `replaces` in landmarks.json and in the manifest of the models, so a new model needs no data run. Nothing hangs on their walls (up to 1.6 m before them), stands on their
+  plot between wall and pavement, on a step of the model (paving that rises more than 7 cm within 0.6 m) or on paving of the model with a roof over it (`Place.in_air`). What stands on the pavement stays. What should stand against a model's wall
+  needs that wall's own surface.
 - `forecourts()` in items_place.py: strips that are paved and level with the sidewalk before shops and offices (GROUND's `ground_yards_paved.pkl`) have a row of the same pots, a bench between two pots, a
   stand for bicycles or tables; no garden.
 - Nothing stands inside a house: `P.put` refuses points inside an outline of a building, also for plants that come with a height of their own (front yards, yards behind). Test: count the rows of `placed/` inside the outlines.
@@ -205,6 +209,8 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
   0.15 in the core and where the backdrop's mesh has it beyond; origin of everything that floats: y = 0 is the water, the bow is the front.
+- `fleet()` in items_over.py (`recipes_fleet.py`): the map has the outlines of two old ships at the Embarcadero, which the buildings leave out (`building=ship`): `old_ferry` lies on that of the Santa Rosa, `paddle_boat` on that of the San Francisco Belle
+  (made after what such ships look like, under invented names). `harbour_boat` (two tugs, the fire brigade's, the pilots', three for fish and crabs) ties up along the piers of `WORKBOATS`, 0.7 to 1.8 m from the pier's edge.
 - `vendors()` in items_sites.py: people who sell things from a blanket, a rack or a cart (`recipes_hawk.py`) on wide pavements of a few streets (`VENDORS`: nine stretches, what is sold in each, how far apart). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
 - Fire escapes (`fire_escape`): `escapes()` in fixtures.ts finds the decks in the mesh of a house by their front edge. Origin of the things for the rail (`recipes_escape.py`) = the top of the rail, which runs
   along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
