@@ -217,6 +217,8 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   thing in a story either while there are others. `Teller.spot` keeps 1.8 m of the pavement free, nothing stands before doors, garages and stops, tables (`!`) only where it is level.
   Before that, `borders` puts `tree_border` round street trees (the trunk comes up through its middle; none where the walk would be narrower than 1.8 m), `bin_day` the bins of all houses at the kerb in one quarter out of nine, and
   `sleeves` knitted sleeves on the posts of a face here and there. The kinds are in `recipes_doorstep.py` and `recipes_pastime.py`; most have no `places`, for only the stories know where they go.
+  `cables` lays `ev_cable` (six lengths) from a house to its kerb. `recipes_steps.py` has what comes to a door and what a block keeps together, `recipes_sills.py` window boxes (`window_garden`: looks 2 i and 2 i + 1 are one
+  sort of box, planted in two ways, and hang side by side on one house) and the signs beside doors and garages; those stand in `fixtures.ts`.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container

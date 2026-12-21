@@ -3,7 +3,7 @@ mirrors at garages. Where the loose ones stand: pipeline/items_stories.py."""
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, fillet, kind, lin, spline, vnoise
+from itemkit import TAU, Mat, fillet, kind, lin, spline
 from itemparts import carton, lump
 from recipes_doorstep import BAR
 from recipes_flora import blooms, fol
@@ -239,7 +239,7 @@ def day_board(k):
     n = k.n
     W, H = k.each([(.46, .62), (.50, .56), (.44, .66), (.60, .48), (.46, .60), (.52, .58), (.44, .60), (.56, .50)])
     f = [PINE, OLD, paint("#c4553a"), PINE, paint("#3f7f8a"), OLD, paint("#e0d6c0"), paint("#d8a83a")][n]
-    t = [("word of the day", "PETRICHOR", "smell of rain", "on dry ground"), ("TODAY", "fog, then fog,", "then a surprise", "at 3 pm"), ("QUESTION", "is a hot dog", "a sandwich?", "|||| |||  yes", "|||| ||||  no"), ("you look nice today", "(yes, you)"),
+    t = [("word of the day", "PETRICHOR", "smell of rain", "on dry ground"), ("TODAY", "fog, then fog,", "then a surprise", "at 3 pm"), ("QUESTION", "is a hot dog", "a sandwich?", "|||| |||  yes", "|||| ||||  no"), ("you look nice today", "yes, you"),
          ("FOUND", "one grey sock", "one small key", "ring no. 4"), ("days since a raccoon", "opened our bin", "0"), ("HILL AHEAD", "you can do it", "(or turn left)"), ("CHESS, all welcome", "Sundays at 10", "bring a hat")][n]
     c = "#22292a" if n % 2 else "#263630"
     with k.at(0, .10, 0, rx=9):                                                              # it leans on a strut
@@ -297,7 +297,7 @@ def ev_cable(k):
 
 @kind("garage_mirror", 4, {"driveway": 3}, "wall", mount=(1.9, 2.3), scale=(.95, 1.05), budget=2600, coarse=260)
 def garage_mirror(k):
-    """a round mirror on an arm, so that whoever drives out sees who walks by; the glass shows a painted sky and street, for want of a real one"""
+    """a round mirror on an arm, so that whoever drives out sees who walks by"""
     n = k.n
     r = k.each([.20, .24, .17, .22])
     s = 1 if n % 2 else -1
@@ -305,12 +305,5 @@ def garage_mirror(k):
     k.box((0, -.004, 0), (.07, .008, .12), DARK, .002), k.tube(spline([(0, -.006, 0), (0, -.09, .01), (s * .05, -.16, .02), (s * .07, -.20, .02)], 4), .011, DARK, 8)
     with k.at(s * .08, -.225, .02, rx=90 + 16, rz=s * 24):
         k.lathe(fillet([(0, -.045), (r * .75, -.035), (r * 1.02, -.004), (r * 1.06, .006), (r * 1.02, .013), (r * .97, .006)], .004), c, 30)
-        sd = k.seed % 50
-
-        def sight(V):
-            h = V[:, 1] / r
-            sky, wall, road = lin("#b9cfe0"), lin("#c9b9a0"), lin("#6a6a68")
-            q = np.where((h > .05)[:, None], sky * (1 + .25 * h[:, None]), np.where((h > -.35)[:, None], wall * (.55 + .8 * vnoise(V, r * .22, sd)[:, None]), road))
-            return q
-        k.lathe([(0, .030), (r * .35, .026), (r * .65, .018), (r * .85, .011), (r * .97, .006)], Mat("ceramic", "#ffffff", .04, wear=0, dirt=.1, dust=.1), 30, sharp=100, tint=sight)
+        k.lathe([(0, .030), (r * .35, .026), (r * .65, .018), (r * .85, .011), (r * .97, .006)], Mat("steel", "#eef1f2", .05, wear=0, dirt=.04, dust=.03), 30, sharp=100)
         k.box((0, r * 1.03, .02), (r * 1.1, .010, .07), c, .003)                              # a small roof against the rain

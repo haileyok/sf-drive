@@ -191,7 +191,7 @@ function building(b: Building, rows: Row[], tile: string): void {
       };
       if (o.kind === "garage") {
         beside(has("garage_sign") && rnd(b.seed, 90300) < 0.7 ? "garage_sign" : "wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1); beside("exit_warning", home && b.units < 4 ? 0.02 : 0.26);
-        if (has("garage_mirror") && rnd(b.seed, 90310) < 0.07) beside("garage_mirror", 1);
+        if (has("garage_mirror") && rnd(b.seed, 90310) < 0.025) beside("garage_mirror", 1);
         continue;
       }
       const side = r() < 0.5 ? -1 : 1, lamp = r();

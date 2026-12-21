@@ -447,8 +447,8 @@ def shop_front(P, r, n, d):
                 P.block(q, .3)
     if d > 3.2 and rnd("board", *key) < (.55 if kind in (2, 3, 8) else .35):
         look, q = fitting("sandwich_board", kind, key), m + u * (rnd("kp", *key) - .5) * L * .7 + n * (d - .75)
-        if look is not None and P.free(q, .4) and P.put("sandwich_board", q, None, np.arctan2(*u) + (0 if rnd("bt", *key) < .7 else np.pi / 2) + (rnd("ba", *key) - .5) * .3, (*key, "board"), "sidewalk_shop", look):
-            P.block(q, .5)
+        if look is not None and P.free(q, .4) and P.passage(q, u, -n, .35, .35, keep=False) and P.put("sandwich_board", q, None, np.arctan2(*u) + (0 if rnd("bt", *key) < .7 else np.pi / 2) + (rnd("ba", *key) - .5) * .3, (*key, "board"), "sidewalk_shop", look):
+            P.block(q, .5), P.passage(q, u, -n, .35, .35)
     if d > 3.0 and rnd("kerb", *key) < .12:                                                # locked to something at the kerb
         q = m + u * (rnd("kq", *key) - .5) * L * .8 + n * (d - .8)
         k = "bicycle bicycle news_box rental_scooter moped news_box bike_stand".split()[int(rnd("kk", *key) * 7)]
