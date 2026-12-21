@@ -145,7 +145,8 @@ def overlays():
             c = "grass" if su in ("grass", "artificial_turf") or (su is None and t.get("sport", "") in ("soccer", "baseball", "softball", "american_football", "rugby")) else "pitch"
         elif le in ("park", "garden", "dog_park", "common", "bowling_alley") or lu in ("grass", "flowerbed", "recreation_ground", "forest", "allotments", "garden") \
                 or na in ("wood", "scrub", "shrubbery", "grassland", "grass"):
-            c = "grass" if su not in ("concrete", "asphalt", "paved", "paving_stones", "brick", "bricks") else "path"
+            c = "grass" if su not in ground_plazas.HARD else "path"
+            g = g if c == "grass" else ground_plazas.paved_park(g, t, areas) or g
         elif na in ("sand", "beach") or lu in ("brownfield",):
             c = "dirt"
         elif na == "bare_rock":

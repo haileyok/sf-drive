@@ -117,9 +117,9 @@ def hanging_bloom(k):
     P, N, t = leaves(k, "bougainvillea" if sp == "coral" else sp, W, d, back, L, .13, None, 640 if sp in ("bougainvillea", "coral") else 740)
     runners(k, W, L, 5, .009)
     if sp in ("bougainvillea", "coral"):
-        for i in range(k.each([500, 0, 0, 430, 0, 0, 520, 0]) // (1, 6, 14)[k.lod]):
+        for i in range(k.each([900, 0, 0, 760, 0, 0, 960, 0]) // (1, 8, 19)[k.lod]):
             j = g.integers(0, len(P))
-            sprig(k, "bract_0" if sp != "coral" else "bract_1", P[j] + N[j] * g.uniform(0, .04) + g.normal(0, .04, 3), unit(N[j] + g.normal(0, .5, 3) - [0, 0, .3 * (t[j] > 0)]), g.uniform(.11, .19) * far, unit(N[j] + [0, -.2, .5] + g.normal(0, .3, 3)), .35, .2, np.clip(g.uniform(.65, 1.15) * np.ones(3), 0, 1.2),
+            sprig(k, "bract_0" if sp != "coral" else "bract_1", P[j] + N[j] * g.uniform(0, .04) + g.normal(0, .04, 3), unit(N[j] + g.normal(0, .5, 3) - [0, 0, .3 * (t[j] > 0)]), g.uniform(.075, .125) * far * (1, 1.2, 1.2)[k.lod], unit(N[j] + [0, -.2, .5] + g.normal(0, .3, 3)), .35, .2, np.clip(g.uniform(.65, 1.15) * np.ones(3), 0, 1.2),
                   2 if k.lod < 2 else 1, rough=.7)
         return
     r, c, cup, wide, eye, m = {"jasmine": (.012, ("#f4f2ea", "#ece8e0"), .05, .7, "#e8e0b0", 230), "trumpet": (.034, ("#d8381c", "#e8562c"), .5, .8, "#f0a83a", 70), "potato": (.017, ("#f0eef2", "#e4e0ec"), .05, .8, "#e8c83a", 190)}[sp]
@@ -214,21 +214,22 @@ def wall_fern(k):
         A = np.array([math.cos(a) * .8, -.75, math.sin(a) * 1.0 - .15])
         Q = spline([(0, -.012, 0), A * l * .5, A * l * .8 - [0, 0, .06 * l], A * l - [0, .0, .30 * l]], 5)
         k.tube(Q, .0012, Mat("straw", "#2c211a", .6, wear=0, dirt=0), 3, detail=True)
-        m = (17, 8, 4)[k.lod]
+        m = (17 if n < 20 else 12, 8, 4)[k.lod]
         s = np.linspace(.14, .98, m)
         B = np.column_stack([np.interp(s, np.linspace(0, 1, len(Q)), Q[:, j]) for j in range(3)])
         T = unit(np.gradient(B, axis=0))
         S = unit(np.cross(T, [0, -.7, .7]))
         w = (L * .105 * np.sin(np.clip(s, .1, 1) * 2.6 + .35) + .007) * (1, 1.3, 1.5)[k.lod]
         for e in (-1, 1):
-            fol(k, B, S * e + T * .35, w, .34, t, up=(0, -.7, .7), curl=.15, fold=.1, shape=FLAKE, nt=1, seed=10 + i * 2 + (e > 0), share=1 if k.lod == 0 else .69)
+            fol(k, B, S * e + T * .35, w * 1.1, .23, t, up=(0, -.7, .7), curl=.2, fold=.12, nt=2, seed=10 + i * 2 + (e > 0), share=1 if k.lod == 0 else .69)
     if not n:                                                                             # toadflax: a mat that hangs, tiny lilac flowers
-        m = 170
-        U = g.random((m, 2))
-        P = np.column_stack([g.normal(0, .07 + .06 * U[:, 1], m), -.012 - .05 * U[:, 0], .05 - .34 * U[:, 1] ** 1.2])
-        discs(k, P, np.column_stack([g.normal(0, .3, m), -np.ones(m), .4 + g.normal(0, .3, m)]), .014, ("#7f9a52", "#8fa85c", "#6a8a44"), "#a8bc7c", seed=5, share=.45)
-        for x in g.normal(0, .07, 7):
-            k.tube(spline([(x * .2, -.01, .03), (x, -.03, -.10), (x * 1.6, -.03, -.24)], 4), .0009, GREEN, 3, detail=True)
+        m, E = 190, g.normal(0, .075, 13)                                                  # along threads out of one joint, every leaf on a stalk of its own
+        Q = [spline([(0, -.008, .03), (x * .55, -.030, .035 + g.uniform(-.02, .03)), (x, -.040, -.07), (x * 1.25, -.028, -.30 * math.exp(-(x / .11) ** 2) - g.uniform(.02, .08))], 8) for x in E]
+        for q in Q:
+            k.tube(q, .0009, GREEN, 3, detail=True)
+        a, b = g.integers(0, len(Q), m), g.random(m) ** .8
+        P = np.array([Q[i][int(u * (len(Q[i]) - 1))] for i, u in zip(a, b)]) + np.column_stack([g.normal(0, .011, m), -g.uniform(0, .016, m), g.normal(0, .010, m)])
+        discs(k, P, np.column_stack([g.normal(0, .3, m), -np.ones(m), .4 + g.normal(0, .3, m)]), .0125, ("#7f9a52", "#8fa85c", "#6a8a44"), "#a8bc7c", seed=5, share=.45)
         i = g.integers(0, m, 26)
         blooms(k, P[i] + [0, -.012, 0], np.column_stack([g.normal(0, .4, 26), -np.ones(26), .3 + 0 * i]), .006, 4, ("#b8a4d8", "#cabcE4"), cup=.3, wide=1, seed=4, share=.5, eye="#f0e8c0")
 

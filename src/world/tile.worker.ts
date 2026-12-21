@@ -99,11 +99,11 @@ export type TileRequest =
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   /** `page`: the text behind `url`, if it is there already */
-  | { id: number; type: "buildings"; url: string; page?: Uint8Array; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
+  | { id: number; type: "buildings"; url: string; page?: Uint8Array; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number]; eye?: [number, number] } }
   | ({ id: number } & ItemRequest)
   | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean; wide: number };
 
-type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[] };
+type Build = { buildTile(json: unknown, lod: 0 | 1 | 2 | 3, ask?: object): MeshData[]; furnish(url: string): Promise<void> };
 const modules = import.meta.glob<Build>("../buildings/index.ts");
 let buildings: Promise<Build> | null = null;
 
@@ -253,7 +253,9 @@ async function run(q: TileRequest): Promise<MeshData[]> {
     const load = modules["../buildings/index.ts"];
     if (!load) return [];
     buildings ??= load().catch((e) => { buildings = null; throw e; });
-    const { buildTile } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url, q.page));
+    const { buildTile, furnish } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url, q.page));
+    // what stands in the shops comes with the first house that one gets that near to
+    if (q.ask?.fine) await furnish(new URL("../../assets/facades/furniture.bin", q.url).href);
     return d ? buildTile(d, q.lod, q.ask) : [];
   }
   const r = await fetch(q.url);

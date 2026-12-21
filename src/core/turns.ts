@@ -73,12 +73,16 @@ function ask(): void {
   asking = true;
   if (typeof requestIdleCallback === "function") requestIdleCallback(serve, { timeout: 16 }); else requestAnimationFrame(serve);
 }
-function serve(): void {
+/** Whoever waits, one after the other, until this picture's share or its time is used up: a busy page has a single idle moment between two pictures, and often none. */
+async function serve(): Promise<void> {
   if (!turning()) steps = 0;                                              // no pictures at all: a page that nobody looks at
   else if (steps >= share()) return void requestAnimationFrame(ask);       // this picture has had its share
+  until = performance.now() + (hidden ? 8 : pace * (fast() ? 0.7 : 1.5));      // a tenth of the time, however long the pictures take
+  do {
+    steps++;
+    queue.shift()!();
+    for (let i = 0; i < 4; i++) await null;                                // the step is done here, and whoever took it has asked for the next one
+  } while (queue.length && steps < share() && performance.now() < until);
   asking = false;
-  until = performance.now() + (hidden ? 8 : fast() ? 0.5 : 1.5);
-  steps++;
-  queue.shift()!();
   if (queue.length) ask();
 }

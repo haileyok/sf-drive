@@ -368,7 +368,7 @@ def lattice_screen(k):
 @kind("garden_statue", 8, {"yard": 2, "front_yard": 2, "tree_bed": 1}, "ornament", scale=(.92, 1.08), budget=6500, coarse=520)
 def garden_statue(k):
     """cast stone and bronze among the plants: 0 one who sits and thinks nothing, 1 a heron, 2 a hare that stands, 3 a ball on a column, 4 a face as tall as a child, 5 an owl on a stump, 6 a whale's tail, 7 a tower of stones with a hole"""
-    from recipes_fauna import P3, flesh
+    from recipes_fauna import P3, ball, flesh
     n, sd = k.n, k.seed % 991
     st = Mat("concrete", "#ffffff", .93, wear=0, dirt=.3, var=.05, scale=.7)
     c = lin(k.each(["#a8a294", "#5a5a48", "#9a9488", "#b3aa98", "#8f8d86", "#a09a8c", "#5f6a66", "#8a8880"]))
@@ -381,11 +381,32 @@ def garden_statue(k):
         return (c * (.62 + .7 * q)[:, None]) * (1 - .5 * up[:, None]) + lin("#5a6a34") * .5 * up[:, None]
     if n == 0:
         k.lathe(fillet([(0, 0), (.24, 0), (.26, .03), (.24, .07), (.20, .085), (0, .085)], .012), st, 30, tint=moss, sy=.8)
-        add((0, .16), (0, .34), .125, .110, (1, 1.25)), add((0, .34), (0, .43), .115, .085, (1, 1.2)), add((0, .47), (0, .50), .045, .042), add((.005, .575), (.0, .62), .072, .068), add((-.005, .68), (-.005, .70), .030, .024)
+        add((0, .16), (0, .34), .125, .110, (1, 1.25)), add((0, .34), (0, .43), .115, .085, (1, 1.2)), add((0, .46), (0, .52), .046, .040), add((.05, .16), (.12, .15), .070, .055, (1, 1.7))
         for s in (-1, 1):
-            add((0, .15, s * .08), (.12, .135, s * .19), .07, .055), add((.12, .13, s * .19), (.17, .125, s * -.02), .05, .036), add((0, .42, s * .12), (.03, .28, s * .16), .045, .036), add((.03, .28, s * .16), (.13, .20, s * .04), .034, .028), add((-.005, .59, s * .072), (-.005, .545, s * .072), .014, .017)
-        add((.10, .195), (.14, .195), .036, .034, (2, 1.5)), add((.068, .585), (.074, .565), .010, .012)
-        flesh(k, J, st, moss, cell=.0168, melt=.018, seed=n)
+            add((0, .15, s * .08), (.12, .135, s * .19), .07, .055), add((.12, .13, s * .19), (.17, .125, s * -.02), .05, .036), add((0, .42, s * .12), (.03, .28, s * .16), .045, .036), add((.03, .28, s * .16), (.13, .20, s * .04), .034, .028)
+        add((.10, .195), (.14, .195), .036, .034, (2, 1.5))
+        flesh(k, J, st, moss, cell=.0178, melt=.018, seed=n)
+
+        def parts(u, v):
+            a, p = u * TAU, v * math.pi
+            x, f, z = np.sin(p) * np.sin(a), np.sin(p) * np.cos(a), -np.cos(p)
+            g = lambda cx, cz, w, h: np.exp(-(((np.abs(x) - cx) / w) ** 2 + ((z - cz) / h) ** 2)) * (f > 0)  # noqa: E731
+            hair = np.clip((z - (.50 - 1.05 * (1 - f) / 2)) / .05, 0, 1)
+            return a, p, x, f, z, g, hair
+
+        def head(u, v):      # lids closed, a small smile, hair in curls and gathered on the crown
+            a, p, x, f, z, g, hair = parts(u, v)
+            d = .021 * np.exp(-((x / (.10 + .10 * np.clip(-z + .1, 0, .3))) ** 2 + ((z + .04) / .20) ** 2)) * (f > 0) - .009 * g(.34, .10, .20, .10) + .006 * g(.35, .03, .17, .055) + .005 * g(.36, .27, .26, .045)
+            d = d + .008 * g(0, -.38, .19, .045) + .008 * g(0, -.50, .15, .05) - .003 * g(0, -.44, .26, .015) + .007 * g(0, -.76, .22, .13)
+            d = d + hair * (.006 + .0035 * np.sin(a * 15) * np.sin(p * 21)) + .030 * np.exp(-((1 - z) / .15) ** 2.2)
+            return np.column_stack([x * (.064 + d), -.006 - f * (.074 + d), .588 + z * (.086 + d)])
+
+        def skin(u, v):
+            a, p, x, f, z, g, hair = parts(u, v)
+            return moss(head(u, v)) * (1 - .55 * np.exp(-((z + .015) / .022) ** 2) * (np.abs(np.abs(x) - .35) < .19) * (f > 0) - .25 * hair - .35 * np.exp(-((z + .44) / .02) ** 2) * (np.abs(x) < .22) * (f > 0))[:, None]
+        k.grid(head, 44, 34, st, closed_u=True, solid=True, sharp=120, tint=skin)
+        for s in (-1, 1):
+            ball(k, P3(-.004, .572, s * .068), .017, st.but(tint=c * .9), 9, sy=.62, sz=2.3)
     elif n == 1:
         br = Mat("steel", "#ffffff", .5, wear=.1, dirt=.4)
         add((.06, .62), (-.16, .56), .085, .06), add((-.16, .56), (-.34, .46), .055, .015)
