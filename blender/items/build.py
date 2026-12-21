@@ -106,9 +106,11 @@ def pack(names):
         r = lambda v: [round(float(x), 3) for x in v]
         cat[name] = {"pack": pk, "looks": meta["looks"], "size": r(hi - lo), "min": r(lo), "max": r(hi), "lods": [round(sum(l) / len(l)) for l in lods],
                      "places": meta["places"], "group": meta["group"], "stack": meta["stack"], "lit": meta["lit"] or any(k.split(".")[2] == "glow" for k in z.files if k != "meta"), "back": meta["back"], "scale": meta["scale"], "half": half} | ({"mount": meta["mount"]} if meta.get("mount") else {})
+        if meta.get("base", meta["looks"]) < meta["looks"]:     # look n and look n + base are the same thing made once more
+            cat[name]["base"] = meta["base"]
         if meta.get("fits"):
             cat[name]["fits"] = {i: {"for": [v for v in f if v is not True]} | ({"own": 1} if True in f else {}) for i, f in meta["fits"].items()}
-        if meta["group"] == "scrub":  # half width, half depth and height of each look without the longest twigs: items_wild.py plants by them
+        if meta["group"] == "scrub" or name == "fennel":  # half width, half depth and height of each look without the longest twigs: items_wild.py plants by them
             cat[name]["each"] = [r([np.percentile(np.abs(q[:, 0]), 97), np.percentile(np.abs(q[:, 2]), 97), np.percentile(q[:, 1], 98)]) for i in range(meta["looks"]) for q in [np.concatenate([z[k] for k in z.files if k.startswith(f"{i}.0.") and k.endswith(".position")])]]
         if meta.get("plain"):       # what is painted on a wall has looks of very different sizes: [left, bottom, right, top] of each
             cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [z[f"{i}.0.item.position"]]]

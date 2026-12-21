@@ -21,6 +21,21 @@ export interface ItemMesh {
   index: Uint16Array;
 }
 
+/** Small files that come as one (blender/items/bundle.py): "SFP1", uint32 length, JSON with where each lies behind it. */
+export interface Pack { bytes: ArrayBuffer; from: number; files: Record<string, [at: number, size: number]> }
+export async function openPack(url: string): Promise<Pack | null> {
+  const r = await fetch(url);
+  if (!r.ok || r.headers.get("content-type")?.includes("html")) return null;
+  const bytes = await r.arrayBuffer(), d = new DataView(bytes);
+  if (bytes.byteLength < 8 || d.getUint32(0, true) !== 0x31504653) return null;
+  const n = d.getUint32(4, true);
+  return { bytes, from: 8 + n, files: (JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, n))) as Pick<Pack, "files">).files };
+}
+export function fromPack(p: Pack | null | undefined, name: string): Uint8Array<ArrayBuffer> | null {
+  const at = p?.files[name];
+  return p && at ? new Uint8Array(p.bytes, p.from + at[0], at[1]) : null;
+}
+
 interface Head { step: number; meshes: { name: string; material: string; v: number; i: number; min: [number, number, number]; pal: number[][] }[] }
 
 /** Undoes the differences: `size` planes of low bytes, then as many of high bytes. */

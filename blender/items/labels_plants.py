@@ -207,7 +207,7 @@ def horsetail(c, i):
         z = y - top
         near = np.abs(z - joint[np.abs(z[:, :1] - joint).argmin(1)][:, None])
         ribs = 1 + .10 * np.sin(np.arcsin(np.clip(d, -1, 1)) * 14)
-        col = np.array([.33, .40, .20]) * c.r.uniform(.80, 1.18) * [c.r.uniform(.94, 1.1), 1, c.r.uniform(.85, 1.1)] * (.62 + .5 * np.sqrt(np.clip(1 - d * d, 0, 1)) - .10 * d)[..., None] * ribs[..., None]
+        col = np.array([.27, .37, .21]) * c.r.uniform(.80, 1.18) * [c.r.uniform(.94, 1.1), 1, c.r.uniform(.85, 1.1)] * (.62 + .5 * np.sqrt(np.clip(1 - d * d, 0, 1)) - .10 * d)[..., None] * ribs[..., None]
         col = col * (1.12 - .42 * np.clip(y / 1000, 0, 1) ** 2)[..., None]     # darker down where they stand close
         col = np.where((near < 5.5)[..., None], np.array([.58, .56, .42]) * (.7 + .3 * np.sqrt(np.clip(1 - d * d, 0, 1)))[..., None], col)
         col = np.where((near < 2.6)[..., None] | (z < 11)[..., None], [.10, .09, .06], col)

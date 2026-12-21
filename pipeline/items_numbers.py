@@ -8,7 +8,7 @@ import numpy as np
 import shapely
 
 from common import WORK
-from streets_base import rnd
+from items_rnd import rnd
 
 STEP = [.074, .075, .080, .098, .066, .084, .080, .080, .070, .084, .108, .056, .080, .072]      # as in blender/items/recipes_number.py
 
