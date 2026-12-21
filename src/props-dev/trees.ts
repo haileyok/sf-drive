@@ -122,7 +122,7 @@ void treeDissolve() {
 /** The value that Babylon writes into the shader is the same for all, or each species would need programs of its own; the real one goes with the material. */
 export const ONE_CUT = 0.42;
 /** On all `tone` of leaves, near and far: the species' reflectances (trees_tone.py) are those of single leaves in a laboratory at the dark end; in the finished picture a front-lit crown lay at 40 of 255.
- *  `mid`, `cut`: LOD1's cards carry whole twigs that shade each other and close the gaps: its leaves are that much brighter, and cut out that much closer (measured against LOD0 at 16 m, tools/crowns.mjs). */
+ *  `mid`, `cut`: LOD1's cards carry whole twigs that shade each other and close the gaps: its leaves are that much brighter, and near by cut out that much closer (further away alpha is the mean of many leaves, and crowns would vanish; measured against LOD0 at 16 m, tools/crowns.mjs). */
 export const LEAVES = { gain: 1.3, mid: 1.35, cut: 0.2 };
 
 export class TreePlugin extends MaterialPluginBase {
@@ -253,7 +253,7 @@ if (treePrev.w > 0.5) {
       "!vec4 albedoTexture=TEXRD\\(albedoSampler,vAlbedoUV\\+uvOffset\\);": `
 #ifdef ALPHATEST
 vec4 albedoTexture=texture2D(albedoSampler,vAlbedoUV+uvOffset,-1.0);
-albedoTexture.a = leafCut(albedoTexture.a, treeTone.w + treeThin.z * treeMid, max(fwidth(albedoTexture.a), 0.03), treeFrame);
+albedoTexture.a = leafCut(albedoTexture.a, treeTone.w + treeThin.z * treeMid * (1.0 - smoothstep(18.0, 45.0, distance(vEyePosition.xyz, vPositionW))), max(fwidth(albedoTexture.a), 0.03), treeFrame);
 #else
 vec4 albedoTexture=TEXRD(albedoSampler,vAlbedoUV+uvOffset);
 #endif`,

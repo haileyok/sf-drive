@@ -69,7 +69,7 @@ else for (const [n, b] of process.env.LOOKS.split(",").map(Number).entries()) {
   }
   await p.evaluate((want) => { window.__game.props.tree = (kind, x, z) => ({ key: want[`${Math.round(x * 10)}_${Math.round(z * 10)}`] ?? `${kind}.v0`, scale: 1 }); }, want);
   await p.evaluate((s) => window.__goto(s), `people=0&hud=0&girl=0&x=${X}&z=${Z}&y=${Y}&yaw=0&pitch=-2&t=${times[0][1]}`);
-  await force("l1"); await p.waitForFunction((w) => { const P = window.__game.props; return w.every((k) => P.kinds.get(k)?.tree); }, Object.values(want), { timeout: 30000 }).catch(() => console.log("looks late"));
+  await force("l1"); await p.waitForFunction((w) => { const P = window.__game.props; return w.every((k) => P.kinds.get(k)?.tree); }, Object.values(want), { timeout: 9000 }).catch(() => p.evaluate((w) => w.filter((k) => !window.__game.props.kinds.get(k)?.tree), Object.values(want)).then((l) => console.log("late", l.join(" "))));
   await force("far"); await p.waitForTimeout(2500); console.log("round", b, Object.keys(want).length, T());
   await round(n, `b${b}`);
 }

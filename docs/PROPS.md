@@ -314,12 +314,15 @@ leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigT
 Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views and moves it by its depth, so the
 tree turns without a jump: each clump of the crown (`clumps`) shows one of them, and on the way from one to the next they change over one after the other. By chance for each pixel, half of the crown was half transparent. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
 Of two views a place takes the one that sees its side of the crown (each knows its own limb; the other one's is guessed), in the middle by clumps. How much sun reaches a leaf: five steps through the picture's depth towards the sun, each asks whether there is
-crown in front of it (`thick`); for the trees of the whole city the way through the crown's ellipsoid. `farLight` and `farLeaves` hold the measured strengths, `TONES` (farTrees.ts) what the pictures of a kind lack of the colour of its LOD1.
-**Before changing them, or after new pictures, measure:** `tools/gpu.sh node tools/crowns.mjs <folder> <url>`, then `python tools/crowns.py <folder> low l1 far`: two rings of 32 trees, 19 kinds, high above the city,
-each kind with the sun from four sides, in every form and in the same light. It prints mean, colour and contrast of the crowns against LOD1; `-k` prints for each kind the numbers for `TONES`
-(near divided by far, inside the outline, all times of day together; multiply them into what stands there).
+crown in front of it (`thick`); for the trees of the whole city the way through the crown's ellipsoid. `farLight` and `farLeaves` hold the measured strengths, `farTones.ts` what each look's pictures lack of the light of its LOD1, and each kind of its hue.
+**Before changing them, or after new trees, measure** with `tools/crowns.mjs` (runs under `tools/gpu.sh`) and `tools/crowns.py`: two rings of 32 trees high above the city, in every form and in the same light.
+From near to far, because each form is matched to the one before it:
+1. LOD1 against LOD0 at 16 m: `R=16 N=8 KINDS=... FORMS="none|l0|l1" node tools/crowns.mjs <folder> <url>`, `python tools/crowns.py <folder> low l0 l1`. Set `LEAVES.mid` and `LEAVES.cut` (trees.ts).
+2. The far form against LOD1, all kinds: `node tools/crowns.mjs <folder> <url>`, `python tools/crowns.py <folder> low l1 far`. Set `farLight` and `farLeaves` for the mean, back to front light, contrast.
+3. Every look: `LOOKS=0,1,2,3 TIMES="low=16.78;noon=12.5;morning=8.4" node tools/crowns.mjs <folder> <url>` (`LOOKS=0,1` and `2,3` in two jobs), then `python tools/crowns.py <folder> -w far src/props-dev/farTones.ts src/props-dev/farTones.ts low noon morning`.
+
 Three things made far crowns look wrong while their mean was right: every leaf lit alike (now few in the sun among many in the shade, `leafGrain` with a skewed spread), gaps closed (now whole leaves are missing
-where the crown is thin, and the sky shows as small sharp holes; a half-transparent veil turns the whole crown blue), and one light for all kinds.
+where the crown is thin, and the sky shows as small sharp holes; a half-transparent veil turns the whole crown blue), and one light for all looks.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
 A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
 
