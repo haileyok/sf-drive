@@ -30,6 +30,7 @@ import items_windows
 import landmark_mask
 from common import CORE, OUT, WORK
 from items_rnd import rnd
+from ground_height import deck_y, ground_y
 from items_ground import on_ground
 from streets_base import log
 
@@ -44,7 +45,7 @@ ALONE = {"small_stage": 700, "bounce_house": 450, "photo_booth": 260, "security_
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 # two doors side by side share these: of a family only one thing within so many metres on the same wall
 SHARED = {k: v for v in (("lamp", 1.35, "porch_lamp porch_globe porch_lantern porch_shade porch_sconce barn_lamp flood_light"), ("bell", 1.2, "doorbell intercom"), ("camera", .95, "camera"), ("inlet", 1.2, "fire_connection"),
-                         ("gong", 1.2, "sprinkler_bell"), ("pipe", .95, "downspout"), ("blade", 1.1, "blade_board blade_box blade_round")) for k in v[2].split()}
+                         ("gong", 1.2, "sprinkler_bell"), ("pipe", .95, "downspout"), ("blade", 1.1, "blade_board blade_box blade_round"), ("awning", .9, "awning_slope awning_dome")) for k in v[2].split()}
 LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil
 
 # what lies under each kind of tree, and which of the looks of gutter_leaves (every eighth is alike) has the colour of it
@@ -248,6 +249,9 @@ class Place:
             at = (own, 0, 0) if own else self.stand(kind, p, heading, k)
             if at is None or not self.belongs(kind, p, place):
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
+                return False
+            if not own and shop is None and (m := float(ground_y(p[0], p[1]))) < at[0] - .3 and not abs(float(deck_y(p[0], p[1])) - at[0]) < .5:      # the heights know nothing of the stairs down to a station: leaves hung over them
+                self.n["over a hole"] = self.n.get("over a hole", 0) + 1
                 return False
             if shop is None and self.indoors(p, at[0])[0]:
                 self.n["in a house"] = self.n.get("in a house", 0) + 1
