@@ -1822,6 +1822,39 @@ def hair(c, i):
             c.line([a, b], (v, v, v, 255), max(.55, wd * (1 - t ** 2.2) * min(1, .35 + 3 * t)))
 
 
+@label("pelt", 100, 110, 1.9, 3, alpha=True)
+def pelt(c, i):
+    """a piece of a coat with ragged edges, roots at the bottom: long hair in pointed locks, curls, short hair; white, the coat gives it its colour"""
+    r = c.r
+    many, long, thick = [(1700, (44, 80), .62), (1700, (44, 76), .62), (4200, (9, 16), .60)][i]
+    tips = np.sort(r.uniform(2, 98, 15 if i == 0 else 11))
+    tone, reach = r.uniform(.74, 1, len(tips)), r.uniform(.72, 1.05, len(tips))
+    H = []
+    for q in range(many):
+        x = r.uniform(5, 95)
+        edge = min(1, min(x, 100 - x) / 22)                                             # an oval outline
+        root = (108 - 26 * (1 - edge) * r.random()) - (30 if i < 2 else 92) * r.random() ** (1.3 if i < 2 else 1)
+        if i == 2 and ((x - 50) / 46) ** 2 + ((root - 60) / 50) ** 2 > 1 + .15 * r.normal():
+            continue
+        H.append((root, x, r.uniform(*long) * (.45 + .55 * edge) if i < 2 else r.uniform(*long), r.random(), r.uniform(0, 6.3), r.normal()))
+    for root, x, L, g, ph, lean in sorted(H):                                          # what grows further ahead lies on top of what comes behind it
+        j = int(np.argmin(np.abs(tips - x)))
+        pull = (tips[j] - x) * (.75 if i == 0 else .5 if i == 1 else 0)
+        L = min(L * (reach[j] if i < 2 else 1), root - 1)
+        P = []
+        for t in np.linspace(0, 1, 13 if i < 2 else 4):
+            wave = (3.4 * math.sin(t * 11 + j * 1.7 + .5 * lean) if i == 1 else .8 * math.sin(t * 3 + ph)) * min(1, t * 3)
+            P.append((x + pull * t ** 1.6 + lean * (1.6 if i < 2 else 1.4) * t + wave, root - L * t))
+        lit = (tone[j] if i < 2 else .94) * (.86 + .14 * g)
+        for n, (a, b) in enumerate(zip(P, P[1:])):
+            t = (n + .5) / (len(P) - 1)
+            v = lit * ((.50 + .50 * min(1, t * 1.7)) if i < 2 else (.74 + .26 * t))
+            if i == 1:
+                v *= .86 + .14 * math.cos(t * 11 + j * 1.7)
+            v = int(255 * min(1, v))
+            c.line([a, b], (v, v, v, 255), max(.34, thick * (1 - t ** 3 * .7)))
+
+
 # ------------------------------------------------------------------ wire nets
 @label("chainlink", 400, 400, 1.3, alpha=True)
 def chainlink(c, i):

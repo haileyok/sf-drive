@@ -1033,8 +1033,11 @@ class Look:
             _thin(parts, budget / total)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
         out = {}
+        airy = getattr(s, "airy", 0)      # cards count as closed sheets when the light is measured; where they stand so close that this makes them black, a recipe gives some of it back
         for p, ao in zip(parts, occ):
             m, V, T = p["mat"], p["V"], p["T"]
+            if airy and p["out"] is not None and _leafy(p):
+                ao = airy + (1 - airy) * ao
             nr = _smooth(V, T, p["sharp"])
             if p["out"] is not None:
                 nr = nr * (1 - p["amount"]) + p["out"][T] * p["amount"]

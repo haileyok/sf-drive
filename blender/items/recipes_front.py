@@ -175,14 +175,14 @@ def calathea_clump(k):
 # ------------------------------------------------------------------ hedges, one metre each: they tile along x
 def hedge(k, H, D, label, twigs, tint, tw, ntw, size=.26):
     """a clipped hedge 1 m long: a dark core, patches of leaves over it, twigs that break the outline"""
-    sd = k.seed % 991
+    sd, k.airy = k.seed % 991, .26
     side, top = D * .33, H * .87                                                       # the core wears the picture of twig over twig: it shows between the patches
     pic = LABELS["scrub_mass_0"]["m"][0]
     m = Mat(label=f"scrub_mass_{0 if len(twigs) == 4 else 1}", rough=.9, wear=0, dirt=0, var=.08, dust=0, cut=True)
     path = np.array([(-side * .92, 0), (-side, .12 * top), (-side, top - .06), (-side + .05, top), (side - .05, top), (side, top - .06), (side, .12 * top), (side * .92, 0)])
     run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
     turn = lambda x: 1 - np.abs(1 - x % 2)
-    dark = lin(tint) * .62
+    dark = lin(tint) * [.62, .80, .48]
     lie = lambda u, v: np.column_stack([u - .5, np.interp(v * run[-1], run, path[:, 0]), np.interp(v * run[-1], run, path[:, 1])])
     with k.rounded(lambda P: P / [1e9, D / 2, H / 2] + [0, 0, -.6], .6):
         k.grid(lie, 1, 14, m, sharp=85, uvfn=lambda u, v: (turn(u * 2), turn(v * run[-1] / pic + sd * .37)), tint=lambda u, v: dark[None] * (.35 + .65 * lie(u, v)[:, 2:] / top))
