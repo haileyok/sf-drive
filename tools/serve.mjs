@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { appendFile, stat } from "node:fs/promises";
 import { files } from "./static.mjs";
 const [root, port = "5190"] = process.argv.slice(2), KEY = process.env.SF_KEY ?? "";
-const send = files(root);
+const send = files(root, { fresh: 60 });
 const sum = (s) => createHash("sha256").update(s).digest(), right = (s) => !!s && timingSafeEqual(sum(s), sum(KEY));
 
 /** True when the request may go on; otherwise it has been answered. */

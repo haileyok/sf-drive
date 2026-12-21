@@ -60,6 +60,63 @@ class Rooms:
         return [(a, u), (b, u), (b, t), (a, t)]
 
 
+class Hall:
+    """rooms with depth behind the glass (lkit.room_mat). One room lies behind several panes: `uv` gives the corners of a pane between u0 and u1, z0 and z1 for the room whose
+    middle is at `u` along the wall and whose floor is at `z`; `key`: panes with the same key look into the same room."""
+
+    def __init__(self, name, size, layers, power=1.5, lit=1.0, seed=1, warm=(0, 1, 2)):
+        self.name, self.size, self.layers, self.power, self.lit, self.warm = name, size, layers, power, lit, warm
+        self.r, self.of = random.Random(seed), {}
+
+    def mat(self):
+        return room_mat(self.name, self.size, self.layers, self.power)
+
+    def uv(self, key, u0, u1, z0, z1, u, z, lit=None, look=None):
+        if key not in self.of:
+            r = self.r
+            self.of[key] = (r.randrange(len(self.layers)) if look is None else look) + 4 * (r.random() < (self.lit if lit is None else lit)) + 8 * r.randrange(2) + 16 * r.choice(self.warm)
+        W, H, _ = self.size
+        k = self.of[key]
+        a, b = (k + min(.998, max(.002, (q - u) / W + .5)) for q in (u0, u1))
+        c, d = ((q - z) / H for q in (z0, z1))
+        return [(a, c), (b, c), (b, d), (a, d)]
+
+    def pane(self, B, w, u0, u1, z0, z1, d, key, u, z, **k):
+        w.rect(u0, u1, z0, z1, self.mat(), d, self.uv(key, u0, u1, z0, z1, u, z, **k))
+
+
+class Store:
+    """the room behind one shop front: `u` its middle along the wall, `z` its floor. By its name, or one of the eight by the key."""
+    HALLS = (Hall("lm_shops_rooms_windows", (6.4, 4.0, 7.5), (92, 96, 98, 106), 1.7, 1.0, 7, (0, 1, 2)), Hall("lm_shops2_rooms_windows", (6.4, 4.0, 7.5), (100, 110, 72, 86), 1.7, 1.0, 8, (0, 1, 2)))
+    # 0: books, flowers, pots and lamps, shelves; 1: optician, wine, coffee, pictures
+    OF = {"OPTICIAN": 4, "WATCHES": 4, "CAMERAS": 4, "FLORIST": 1, "COURT FLORIST": 1, "TEA ROOM": 6, "THE SMALL TEA ROOM": 6, "STATIONERS": 0, "UNION PENS": 0, "RECORDS": 0, "TOY TRAINS": 0, "LUGGAGE": 3, "SHOEMAKER": 3,
+          "LEATHER GOODS": 3, "HATTER": 2, "UMBRELLAS": 2, "PERFUMES": 5, "CABLE CAR CANDIES": 5}
+
+    def __init__(self, key, u, z, name=None, lit=None, hall=None):
+        """`hall`: another set of rooms than the shops, its first picture"""
+        k = self.OF.get(name)
+        k = random.Random(repr(key)).randrange(8) if k is None else k
+        self.hall, self.look, self.key, self.u, self.z, self.lit = hall or self.HALLS[k // 4], 0 if hall else k % 4, key, u, z, lit
+
+    def mat(self):
+        return self.hall.mat()
+
+    def uv(self, a, b, z0, z1, storey=0):
+        W, H, _ = self.hall.size
+        n = round(((a + b) / 2 - self.u) / W)       # a wide shop goes on in the next room
+        return self.hall.uv((self.key, storey, n), a, b, z0, z1, self.u + n * W, max(self.z, z1 - H), self.lit, self.look)
+
+    def panes(self, B, w, a, b, z0, z1, d):
+        """glass alone; higher than a room is, it has two storeys behind it"""
+        H = self.hall.size[1]
+        if z1 - z0 > H + .5:
+            m = z0 + H - .2
+            w.rect(a, b, m, m + .26, plain("lm_dark", "#ffffff", .8, 0), d)
+            w.rect(a, b, m + .26, z1, self.mat(), d, self.uv(a, b, m + .26, z1, 1))
+            z1 = m
+        w.rect(a, b, z0, z1, self.mat(), d, self.uv(a, b, z0, z1))
+
+
 class CM(LM):
     still = False  # True: clocks show a time, for pictures from Blender
 
@@ -359,7 +416,10 @@ class CM(LM):
 
     def window(self, w, u0, u1, z0, z1, d, uv, frame, tint, bars=(), rails=(), fw=.07, deep=.07, glass=None, bar=.045):
         """frame, muntins at u fractions, rails at z fractions, and the pane behind them, d = plane of the pane"""
-        w.rect(u0, u1, z0, z1, glass or rooms_mat(), d, uv)
+        if isinstance(uv, Store):
+            uv.panes(self, w, u0, u1, z0, z1, d)
+        else:
+            w.rect(u0, u1, z0, z1, glass or rooms_mat(), d, uv)
         t, vr = self.tint, self.vary
         self.tint, self.vary = tint, 0
         e = d + deep

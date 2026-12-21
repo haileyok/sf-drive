@@ -29,6 +29,7 @@ from heightfield import X0, Z0
 RISE, CHEEK, STEP = 0.165, 0.16, 0.05
 FOOT, LEAN = 7.4, 0.14                 # the tallest side in metres; ground flatter than this at either end of a line is a path, not stairs
 DRIVE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"}
+MODELS = [(-374.1, 39.1)]                 # stairs that are part of a landmark's model already (docs/LANDMARKS.md): the front steps of the Opera House
 MADE = {"dirt", "ground", "wood", "gravel", "earth", "unpaved", "woodchips"}
 
 
@@ -61,7 +62,7 @@ def width(t):
         return 1.5 if t.get("surface") in MADE else 1.9
 
 
-def profile(line, w):
+def profile(line, w, ground_y=ground_y):
     """Distance along the line, places, unit vectors to the left, and the ground's highest point across the stairs; uphill."""
     n = max(int(np.ceil(line.length / STEP)), 2)
     s = np.linspace(0, line.length, n + 1)
@@ -83,23 +84,51 @@ def profile(line, w):
     return s, p, left, np.maximum.accumulate(y)
 
 
-def stairs(line, t, tread, wall, rail):
-    w = width(t)
-    f = profile(line, w)
+def steep(line, w, ground_y=ground_y):
+    """The part of a line that gets steps, as profile() gives it, or None."""
+    f = profile(line, w, ground_y)
     if f is None:
-        return 0
+        return None
     s, p, left, y = f
     m = min(int(1.0 / STEP), len(s) - 1)
     up = np.flatnonzero(y[m:] - y[:-m] > LEAN * m * STEP)
     if not len(up):
-        return 0
+        return None
     a, b = up[0], up[-1] + m + 1
     s, p, left, y = s[a:b] - s[a], p[a:b], left[a:b], y[a:b]
-    if s[-1] < 0.3:
-        return 0
     H = y[-1] - y[0]
-    if H < 0.35 or H / s[-1] < 0.1 or H / s[-1] > 1.2:
+    if s[-1] < 0.3 or H < 0.35 or H / s[-1] < 0.1 or H / s[-1] > 1.2:
+        return None
+    return s, p, left, y
+
+
+def footprints(final):
+    """[area]: where the public stairs stand, cheeks and all. final: the ground's heights before there is a mesh (ground_h_final.npy)."""
+    from ground_yards import bil
+
+    under = shapely.union_all(pickle.load(open(WORK / "ground_wells.pkl", "rb"))["under"])
+    out = []
+    for g, t in lines():
+        if t.get("surface") in MADE or under.contains(g.interpolate(0.5, normalized=True)):
+            continue
+        w = width(t)
+        f = steep(g, w, lambda x, z: bil(final, np.column_stack([x, z])))
+        if f is not None:
+            _, p, left, _ = f
+            o = w / 2 + CHEEK
+            k = np.unique(np.r_[0:len(p):10, len(p) - 1])
+            q = shapely.make_valid(shapely.Polygon(np.concatenate([p[k] + left[k] * o, (p[k] - left[k] * o)[::-1]])).simplify(0.02))
+            out += [a for a in shapely.get_parts(q) if a.geom_type == "Polygon" and a.area > 0.2]
+    return out
+
+
+def stairs(line, t, tread, wall, rail):
+    w = width(t)
+    f = steep(line, w)
+    if f is None:
         return 0
+    s, p, left, y = f
+    H = y[-1] - y[0]
     n = max(int(round(H / RISE)), 1)
     r = H / n
     at = np.array([0] + [int(np.argmax(y > y[0] + r * k + 1e-4)) for k in range(1, n)] + [len(s) - 1])       # sample where each riser stands
@@ -109,11 +138,18 @@ def stairs(line, t, tread, wall, rail):
     bend = [i for i in range(1, len(s) - 1) if abs(left[i] @ left[i - 1]) < 1 - 1e-6]
     for k in range(n):
         a, b, h = at[k], at[k + 1], y[0] + r * (k + 1)
-        if b <= a:
-            continue
         fwd = np.array([left[a, 1], -left[a, 0]])
-        wall.quad(P(a, -w / 2, h - r - 0.03), P(a, w / 2, h - r - 0.03), P(a, w / 2, h), P(a, -w / 2, h), np.array([-fwd[0], 0, -fwd[1]]),
-                  [[0, code + 0.4], [w, code + 0.4], [w, code + 0.4 + r], [0, code + 0.4 + r]])
+        l = m = h - r - 0.03
+        if k == 0:                               # the lowest step reaches down to the ground in front of it, also where that falls to one side or ends at a wall
+            o = np.linspace(-w / 2, w / 2, 7)
+            low = np.array([ground_y(*(p[a] + left[a] * v - fwd * np.array([[-0.02], [0.02], [0.1], [0.25]])).T) for v in o])
+            low = np.minimum(np.where(np.isfinite(low), low, np.inf).min(1) - 0.05, h - r - 0.03)
+            line = low[0] + (low[-1] - low[0]) * np.linspace(0, 1, 7)
+            l, m = np.maximum(line[[0, -1]] - max(float((line - low).max()), 0.0), h - r - 3.0)
+        wall.quad(P(a, -w / 2, l), P(a, w / 2, m), P(a, w / 2, h), P(a, -w / 2, h), np.array([-fwd[0], 0, -fwd[1]]),
+                  [[0, code + 0.4], [w, code + 0.4], [w, code + 0.4 + h - m], [0, code + 0.4 + h - l]])
+        if b <= a:                               # the ground makes a jump here: one riser on the other
+            continue
         cut = [a] + [i for i in bend[::3] if a < i < b] + [b]
         for i, j in zip(cut[:-1], cut[1:]):
             tread.quad(P(i, -w / 2, h), P(j, -w / 2, h), P(j, w / 2, h), P(i, w / 2, h), np.array([0, 1.0, 0]), [[0, 0]] * 4)
@@ -183,6 +219,8 @@ def lines():
     for g, t in load()[0]:
         if t.get("highway") != "steps" or t.get("closed") or t.get("indoor") or t.get("layer", "0") != "0" or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" \
                 or t.get("covered", "no") != "no" or g.length < 1.2 or not core.contains(g):
+            continue
+        if any(g.distance(shapely.Point(p)) < 3 for p in MODELS):
             continue
         near = [bl[i] for i in st.query(g.buffer(1.1), predicate="intersects")]
         if near and g.buffer(0.8).intersection(shapely.unary_union(near)).area > 0.12 * g.length * 1.6:

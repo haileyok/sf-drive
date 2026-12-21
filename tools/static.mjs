@@ -15,7 +15,8 @@ let held = 0;
 const MAX = 600e6;
 
 /** @returns (req, res, next) handler for files under `root`; calls next() when there's no such file. */
-export function files(root, { prefixes = null, spa = false } = {}) {
+/** `fresh`: so many seconds nobody asks again about files that may change. A page that has asked for something early and needs it now finds it then without a question. */
+export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
   const base = resolve(root);
   return async (req, res, next) => {
     try {
@@ -35,7 +36,7 @@ export function files(root, { prefixes = null, spa = false } = {}) {
       res.setHeader("Content-Type", TYPES[ext] ?? "application/octet-stream");
       res.setHeader("ETag", tag);
       // a name with a sum of its content never means anything else: such files are not even asked for again
-      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : "no-cache");
+      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : fresh && ext !== ".html" ? `private, max-age=${fresh}` : "no-cache");
       if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
       if (PACK.has(ext) && /\bbr\b/.test(req.headers["accept-encoding"] ?? "")) {              // packed beforehand (tools/brotli.mjs)
         const br = await fs.stat(file + ".br").catch(() => null);

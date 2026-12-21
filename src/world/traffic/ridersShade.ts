@@ -28,13 +28,14 @@ import { slotMaterial } from "../../props-dev/loader";
 
 /** Riders on the card at once, and numbers for each: `FIELDS` below. */
 export const ROOM = 18, FIELDS = 20;
+export const NONE = 1e9;
 /** Radians that a bicycle leans when a foot is on the ground. */
 export const LEAN = 0.21;
 
 /** One look in riders.bin (blender/props/kerb/rider.py), measures of the bicycle in metres, places as [y up, z ahead]. */
 export interface LookFile {
-  key: string; axle: number[]; hip: number[]; thigh: number; shin: number; crank: number; foot: number; hubs: number[][]; top: number; length: number;
-  /** first byte and how many of its corners, and of its triangles' numbers; for each of the three forms the first number and how many */
+  key: string; axle: number[]; hip: number[]; thigh: number; shin: number; crank: number; foot: number; post: number[]; hubs: number[][]; top: number; length: number;
+  /** first byte and how many of its corners, and of its triangles' numbers; for each of the three forms the first number, how many, and how many of them are the bicycle alone */
   corners: number[]; tris: number[]; forms: number[][];
 }
 
@@ -45,13 +46,14 @@ export interface LookFile {
  */
 const VERTEX = /* glsl */ `
 attribute vec2 rdPart; attribute float rdSky;
-uniform highp vec4 rdWho[${ROOM * 5}]; uniform highp vec4 rdRig[4]; uniform highp float rdFirst;
+uniform highp vec4 rdWho[${ROOM * 5}]; uniform highp vec4 rdRig[4]; uniform highp vec3 rdRun;
 vec3 rdP = vec3(0.0); vec3 rdN = vec3(0.0, 1.0, 0.0); vec3 rdWas = vec3(0.0); vec4 rdTint = vec4(1.0);
 /** turned in the plane one rides in: what is ahead goes up */
 vec3 rdTurn(vec3 p, float a) { float c = cos(a), s = sin(a); return vec3(p.x, c * p.y + s * p.z, c * p.z - s * p.y); }
 /** a corner of part b, in the frame of the bicycle */
 void rdLimb(int b, float crank, float foot, float way, inout vec3 p, inout vec3 n) {
   if (b == 0) return;
+  if (b == 12) { p.yz += rdRun.yz; return; }                         // the saddle, for longer legs
   if (b < 3) { vec3 h = b == 1 ? rdRig[2].yzw : rdRig[3].xyz; float a = -way / h.z; p = rdTurn(p, a) + vec3(0.0, h.xy); n = rdTurn(n, a); return; }
   if (b == 9) { p = rdTurn(p, crank) + vec3(0.0, rdRig[0].xy); n = rdTurn(n, crank); return; }
   float side = (b & 1) == (b > 9 ? 0 : 1) ? 1.0 : -1.0, s = sin(crank) * side, c = cos(crank) * side, tilt = 0.1 + 0.3 * max(0.0, s);
@@ -80,7 +82,7 @@ vec3 rdBody(vec3 p, float heading, float pitch, float roll) {
   c = cos(heading); s = sin(heading); return vec3(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
 }
 void rdCorner(vec3 at, vec3 dir, bool old) {
-  int i = (int(rdFirst + 0.5) + gl_InstanceID) * 5, b = int(rdPart.x + 0.5);
+  int i = (int(rdRun.x + 0.5) + gl_InstanceID) * 5, b = int(rdPart.x + 0.5);
   vec4 a = rdWho[i], r = rdWho[i + 1], w = rdWho[i + 2];
   rdTint = rdWho[i + 3];
   vec3 p = at * SCALE, n = dir;
@@ -122,7 +124,7 @@ const FRAGMENT = {
 #endif
     if (vRdOf.x > 1.5 && vRdOf.x < 3.5) {
       float rd_to = pow(clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 6.0);
-      finalEmissive += vRdOf.x < 2.5 ? vec3(0.9, 0.95, 1.0) * vRdOf.y * rdGlow.x * (1.0 + rdGlow.y * rd_to) : vec3(1.0, 0.03, 0.02) * vRdOf.z * rdGlow.z;
+      finalEmissive += vRdOf.x < 2.5 ? vec3(2.2, 2.3, 2.4) * vRdOf.y * rdGlow.x * (1.0 + rdGlow.y * rd_to) : vec3(1.0, 0.03, 0.02) * vRdOf.z * rdGlow.z;
     }`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vRdGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };
@@ -137,7 +139,7 @@ class RidersPlugin extends MaterialPluginBase {
   override getClassName() { return "RidersPlugin"; }
   override prepareDefines(d: MaterialDefines) { (d as unknown as { SFRIDERS: boolean }).SFRIDERS = true; }
   override getAttributes(a: string[]) { a.push("rdPart", "rdSky"); }
-  override getUniforms() { return { ubo: [{ name: "rdGlow", size: 4, type: "vec4" }], fragment: "uniform vec4 rdGlow;", externalUniforms: ["rdWho", "rdRig", "rdFirst"] }; }
+  override getUniforms() { return { ubo: [{ name: "rdGlow", size: 4, type: "vec4" }], fragment: "uniform vec4 rdGlow;", externalUniforms: ["rdWho", "rdRig", "rdRun"] }; }
   override bindForSubMesh(u: UniformBuffer) { const n = this.night(); u.updateFloat4("rdGlow", 5 + (NIGHT.head - 5) * n, NIGHT.beam * 0.5 * n, 5 + (NIGHT.tail - 5) * n, 0); }
   override getCustomCode(type: string): Record<string, string> {
     return type === "vertex" ? { CUSTOM_VERTEX_DEFINITIONS: `${vertex(this.scale)}\nvarying vec2 vRdGo; varying float vRdSky; flat varying vec3 vRdOf;`, ...CODE } : FRAGMENT;
@@ -167,7 +169,7 @@ const LAYOUT: [string, number, number, boolean, number][] = [
 ], CORNER = 20, SCALE = 2.2;
 
 /** Some riders with the same look and form, which stand one after the other in `RidersShade.who`. */
-interface Run { look: number; form: number; first: number; n: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
+interface Run { look: number; form: number; alone: number; first: number; n: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number }
 
 export class RidersShade {
   /** numbers of all that are drawn now, those with the same look and form one after the other */
@@ -177,7 +179,7 @@ export class RidersShade {
   private readonly runs: Run[] = [];
   private many = 0;
   private readonly seen: Run[] = [];
-  private readonly shapes: { mesh: Mesh; rig: Float32Array; forms: number[][]; bound: Map<Effect, WebGLVertexArrayObject> }[] = [];
+  private readonly shapes: { mesh: Mesh; rig: Float32Array; post: number[]; forms: number[][]; bound: Map<Effect, WebGLVertexArrayObject> }[] = [];
   private readonly shade: Effect;
   private readonly engine: Engine;
   private readonly mesh: Mesh;
@@ -188,7 +190,7 @@ export class RidersShade {
     const engine = (this.engine = scene.getEngine() as unknown as Engine), m = slotMaterial(scene, "assets/props/", { kinds: {}, materials: { rider: { color: "tex/kerb_c.webp", normal: "tex/kerb_n.webp", orm: "tex/kerb_orm.webp" } } }, "rider")!;
     m.maxSimultaneousLights = 4;
     new RidersPlugin(m, SCALE, night);
-    this.shade = engine.createEffect(shadeProgram(SCALE), ["position", "normal", "rdPart", "rdSky"], ["see", "thin", "rdWho", "rdRig", "rdFirst"], [], "") as Effect;
+    this.shade = engine.createEffect(shadeProgram(SCALE), ["position", "normal", "rdPart", "rdSky"], ["see", "thin", "rdWho", "rdRig", "rdRun"], [], "") as Effect;
     const mesh = (this.mesh = this.body("riders", new Uint8Array(CORNER * 3), 3, new Uint16Array([0, 1, 2]), 2));
     mesh.material = m;
     mesh.receiveShadows = true; mesh.alwaysSelectAsActiveMesh = true; mesh.doNotSyncBoundingInfo = true;
@@ -219,19 +221,19 @@ export class RidersShade {
         const mesh = self.body(l.key, new Uint8Array(file, at + l.corners[0], l.corners[1] * CORNER), l.corners[1], new Uint16Array(file, at + l.tris[0], l.tris[1]), 2);
         self.scene.removeMesh(mesh);
         const [f, r] = l.hubs;
-        self.shapes.push({ mesh, forms: l.forms, bound: new Map(), rig: Float32Array.of(l.axle[0], l.axle[1], l.crank, l.foot, l.hip[0], l.hip[1], l.hip[2], l.thigh, l.shin, f[0], f[1], f[2], r[0], r[1], r[2], 0) });
+        self.shapes.push({ mesh, forms: l.forms, bound: new Map(), post: l.post, rig: Float32Array.of(l.axle[0], l.axle[1], l.crank, l.foot, l.hip[0], l.hip[1], l.hip[2], l.thigh, l.shin, f[0], f[1], f[2], r[0], r[1], r[2], 0) });
         yield;
       }
     })());
   }
 
-  /** The next rider of `who` has this look and form. */
-  put(look: number, form: number, x: number, y: number, z: number): void {
+  /** The next rider of `who` has this look and form. `alone`: only the bicycle, for somebody else sits on it (riderBodies.ts), and so many metres they pulled the saddle out; NONE: all of it. */
+  put(look: number, form: number, alone: number, x: number, y: number, z: number): void {
     let r = this.many ? this.runs[this.many - 1] : null;
-    if (!r || r.look !== look || r.form !== form) {
+    if (!r || r.look !== look || r.form !== form || r.alone !== alone) {
       r = this.runs[this.many] ??= {} as Run;
       this.many++;
-      r.look = look; r.form = form; r.first = this.n; r.n = 0;
+      r.look = look; r.form = form; r.alone = alone; r.first = this.n; r.n = 0;
       r.x0 = r.y0 = r.z0 = 1e9; r.x1 = r.y1 = r.z1 = -1e9;
     }
     r.n++;
@@ -274,12 +276,12 @@ export class RidersShade {
     fx.setFloatArray4("rdWho", this.who);
     e.applyStates();
     for (const r of seen) {
-      const s = this.shapes[r.look], shape = s.mesh.geometry as unknown as Shape, [at, count] = s.forms[Math.max(coarse, r.form)];
+      const s = this.shapes[r.look], shape = s.mesh.geometry as unknown as Shape, [at, all, bare] = s.forms[Math.max(coarse, r.form)], own = r.alone === NONE, count = own ? all : bare, up = own ? 0 : r.alone;
       let vao = s.bound.get(fx);
       if (!vao) { shape._bind(fx); s.bound.set(fx, (vao = shape._vertexArrayObjects![fx.key])); }
       e.bindVertexArrayObject(vao, shape.getIndexBuffer());               // through Babylon, so that it knows what is bound
       fx.setFloatArray4("rdRig", s.rig);
-      fx.setFloat("rdFirst", r.first);
+      fx.setFloat3("rdRun", r.first, up * s.post[0], up * s.post[1]);
       gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2, r.n);
       this.scene._activeIndices.addCount(count * r.n, false);
     }

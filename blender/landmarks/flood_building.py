@@ -311,7 +311,7 @@ def pavilion(B, w, u0, u1, z0, name, left):
         key(B, w, c, zs + h - .05, 1.5, .34, d + .10)
     dd = d - .60
     r = Rooms(int(abs(u0 * 7 + w.L)) + 5, .92, -1)
-    shop(B, w, c, h - .02, z0 + .04, 4.0, dd, r, 1, tint=BRONZE)
+    shop(B, w, c, h - .02, z0 + .04, 4.0, dd, Store((w.L, c), c, z0, name), 1, tint=BRONZE)
     pts = arc(c, zs, h, 0, 180, 14 if f else 7)
     with B.paint(BLACK, 0):
         w.slab(c - h, c + h, 4.0, 4.75, dd, dd + .16, TIN(), "FTB")
@@ -418,13 +418,13 @@ def storefront(B, w, a, b, z0, kind, name):
     for i in range(n):
         p, q = u0 + (u1 - u0) * i / n, u0 + (u1 - u0) * (i + 1) / n
         k = kind == i
-        shop(B, w, (p + q) / 2, (q - p) / 2 - .10, z0 + (.05 if k else .40), 3.95, dd + .02, r, 1 if k else 0, tint=BRONZE)
+        shop(B, w, (p + q) / 2, (q - p) / 2 - .10, z0 + (.05 if k else .40), 3.95, dd + .02, Store((w.L, a), (u0 + u1) / 2, z0, name), 1 if k else 0, tint=BRONZE)
     t = TIN()
     n = 3
     for i in range(n):  # upper glass in green painted iron
         p, q = u0 + (u1 - u0) * i / n, u0 + (u1 - u0) * (i + 1) / n
-        B.window(w, p + .05, q - .05, 4.95, 7.35, dd + .02, r(.75, top=.02, bottom=.6), t, BRONZE, (.5,), (.72,), .06, .07, None, .045)
-        B.window(w, p + .05, q - .05, 7.95, zt - .05, dd + .02, r(.55, top=.02, bottom=.6), t, BRONZE, (.5,), (.68,), .06, .07, None, .045)
+        B.window(w, p + .05, q - .05, 4.95, 7.35, dd + .02, Store((w.L, a, 1), (u0 + u1) / 2, 4.4, name, .75), t, BRONZE, (.5,), (.72,), .06, .07, None, .045)
+        B.window(w, p + .05, q - .05, 7.95, zt - .05, dd + .02, Store((w.L, a, 2), (u0 + u1) / 2, 7.4, name, .55), t, BRONZE, (.5,), (.68,), .06, .07, None, .045)
     with B.paint(BRONZE, 0):
         w.slab(u0, u1, 3.95, 4.95, dd, dd + .16, t, "FTB")
         w.slab(u0, u1, 7.35, 7.95, dd, dd + .14, t, "FTB")
@@ -435,6 +435,8 @@ def storefront(B, w, a, b, z0, kind, name):
             u = u0 + (u1 - u0) * i / n
             w.slab(u - .08, u + .08, 4.95, zt, dd, dd + .17, t, "FLR" if f else "F")
         w.slab((u0 + u1) / 2 - .11, (u0 + u1) / 2 + .11, z0, 3.95, dd, dd + .17, t, "FLR")
+        for u in (u0, u1 - .12):        # the glass stops 10 cm short of the stone
+            w.slab(u, u + .12, z0, 3.95, dd, dd + .10, t, "FLR")
     if name:
         awning(B, w, u0 + .1, u1 - .1, 4.0, 3.02, 1.25, raw("#6a2024"), dd + .1)
         if f:
@@ -514,7 +516,7 @@ def tower(B):
         o.slab(0, L, 3.7, 4.35, -.34, -.10, t, "FTB")
         for z in (6.14, 6.86):
             o.slab(0, L, z, z + .08, .02, .08, t, "FTB")
-    r = Rooms(9, .95, -1)
+    r = [Store((L, k), L / 2, z, "LUGGAGE", q) for k, z, q in ((0, z0, 1), (1, 4.3, .8), (2, 6.95, .8))]   # one shop on three floors
     e = [0] + [U(MID + k) for k in (-61, -36, -13.5, 13.5, 36, 61)] + [L]
     for i, (a, b) in enumerate(zip(e, e[1:])):
         k = i in (1, 5)
@@ -526,9 +528,9 @@ def tower(B):
         for j in range(n):
             u, v = p + (q - p) * j / n, p + (q - p) * (j + 1) / n
             dr = i == 3 and 0 < j < n - 1
-            B.window(o, u, v, z0 + (.03 if dr else .42), 3.7, -.30, r(.95, w=.6, top=.03, bottom=.98), t, BRONZE, (.5,) if dr else (), (.72, .30) if dr else (.80,), .06, .07, None, .045)
-            B.window(o, u, v, 4.35, 6.1, -.30, r(.9, w=.6, top=.02, bottom=.6), t, BRONZE, (.5,), (), .05, .07, None, .04)
-            B.window(o, u, v, 7.0, 10.72, -.30, r(.9, w=.55, top=.02, bottom=.9), t, BRONZE, (), (.30,), .06, .07, None, .045)
+            B.window(o, u, v, z0 + (.03 if dr else .42), 3.7, -.30, r[0], t, BRONZE, (.5,) if dr else (), (.72, .30) if dr else (.80,), .06, .07, None, .045)
+            B.window(o, u, v, 4.35, 6.1, -.30, r[1], t, BRONZE, (.5,), (), .05, .07, None, .04)
+            B.window(o, u, v, 7.0, 10.72, -.30, r[2], t, BRONZE, (), (.30,), .06, .07, None, .045)
     with B.paint(raw("#c9c7bf"), 0):  # the light canopy over the sidewalk
         g = Round(B, *C, R, MID - 66, MID + 66, 1.1)
         g.slab(0, g.L, 3.86, 4.16, 0, 1.45, ALU(), "FTBLR")
