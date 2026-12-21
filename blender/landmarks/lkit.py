@@ -75,6 +75,39 @@ def plain(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, d
     return _tinted(m)
 
 
+def room_mat(name, size, layers, power):
+    """glass with a room of `size` = width, height, depth in metres behind it: up to four pictures of the houses' rooms (first layer of each: blender/facades/rooms.py), drawn with
+    depth by src/world/landmarkWear.ts. The whole part of u says which picture, whether it is lit, turned round, and the colour of its light (classic.py, Hall)."""
+    if name in MATS and SLOTS.get(name) and SLOTS[name].name in bpy.data.materials:
+        return SLOTS[name]
+    m = plain(name, "#0b0c0e", .05, 0)
+    bsdf(m).inputs["IOR"].default_value = 2.0
+    MATS[name]["rooms"] = dict(size=[round(v, 3) for v in size], layers=list(layers), power=power)
+    nt = m.node_tree        # here a lit room is one colour, its mean; the hull is baked from it
+
+    def add(op, a, v):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        nt.links.new(a, n.inputs[0])
+        n.inputs[1].default_value = v
+        return n.outputs[0]
+    u = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(nt.nodes.new("ShaderNodeUVMap").outputs[0], u.inputs[0])
+    on = add("MODULO", add("FLOOR", add("DIVIDE", u.outputs[0], 4), 0), 2)
+    on = add("GREATER_THAN", on, .5)
+    c = nt.nodes.new("ShaderNodeMix")
+    c.data_type = "RGBA"
+    nt.links.new(on, c.inputs[0])
+    c.inputs[6].default_value = (0, 0, 0, 1)
+    c.inputs[7].default_value = (*(power * ROOM_MEAN / .3 * v for v in (1.0, .84, .66)), 1)      # the hull burns at .3 (src/world/landmarks.ts)
+    nt.links.new(c.outputs[2], bsdf(m).inputs["Emission Color"])
+    bsdf(m).inputs["Emission Strength"].default_value = 1
+    return m
+
+
+ROOM_MEAN = .085            # of the pictures with the ceiling light on, linear
+
+
 class Lib:
     """the shared sheets, made when first used"""
     T = dict(stone=3.6, smooth=3.0, granite=2.0, brick=1.6, metal=4.0, alu=2.0, roof=6.0)
@@ -751,6 +784,8 @@ def write_glb(path, objs):
                     j["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": round(k, 4)}}
         if d.get("double"):
             j["doubleSided"] = True
+        if "rooms" in d:
+            j["extras"] = {"rooms": d["rooms"]}
         mats.append(j)
         mat_ids[name] = len(mats) - 1
         return mat_ids[name]
@@ -995,6 +1030,8 @@ def sheets(folder):
                     o["glow"] = dict(map=tex(m["emissiveTexture"]), strength=k) if "emissiveTexture" in m else dict(color=srgb(m["emissiveFactor"]), strength=k)
                 if m.get("doubleSided"):
                     o["twoSided"] = True
+                if "rooms" in m.get("extras", {}):
+                    o["rooms"] = m["extras"]["rooms"]
                 if m.get("alphaMode") == "MASK":
                     o["cutoff"] = m.get("alphaCutoff", .5)
                 if "_far_c." in str(o["color"]) and (folder / o["color"].replace("_far_", "_far0_")).exists():  # small maps first (thin.py), these later

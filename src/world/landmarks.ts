@@ -3,13 +3,16 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { texture } from "../core/net";
-import { byChoice, Pieces, view } from "../core/view";
+import { LayerTexture } from "../core/textures";
+import { whenIdle } from "../core/turns";
+import { byChoice, type News, Pieces, view } from "../core/view";
 import { loadManifest, loadProps, type Manifest, type ManifestEntry, type SharedMaterial } from "../props-dev/loader";
-import { Wear } from "./landmarkWear";
+import { type Rooms, Wear } from "./landmarkWear";
 
 /** A form in a file of its own, and up to which distance it shows. */
 type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
@@ -20,9 +23,12 @@ interface Worn { dirt: string; light?: string; lux?: number; color?: string }
 /** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
 type Dial = [number, number, number, number, number];
 /** `glow`: what a material gives off after dark, a map or "#rrggbb" */
-type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number } }>;
-/** All hulls in one mesh with one material, where they stand in the city (blender/landmarks/atlas.py). `rows`: each one's run of indices, and its box. */
-interface Hulls { glb: string; lods: ManifestEntry["lods"]; rows: { name: string; first: number; count: number; box: number[] }[] }
+type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number }; rooms?: Rooms }>;
+/**
+ * All hulls in one mesh with one material, where they stand in the city (blender/landmarks/atlas.py). `rows`: each one's run of indices, and its box.
+ * `first`: the same buildings in the same order, coarser and with small sheets, for the first picture; the good ones come after it.
+ */
+interface Hulls { glb: string; lods: ManifestEntry["lods"]; rows: { name: string; first: number; count: number; box: number[] }[]; first?: Hulls }
 
 interface Mark {
   name: string; entry: Entry; x: number; y: number; z: number; forms: Form[];
@@ -50,11 +56,16 @@ export class Landmarks {
   private night = -1;
   private asked = false;
   private hulls = false;
+  /** fetches the good hulls, once the first picture is there */
+  private better: (() => Promise<void>) | null = null;
+  private bettering = false;
   /** update() has looked for what is near since the hulls came */
   private looked = false;
   /** whether each hull is in the picture, and whether it throws the shadow of its building */
   private seen = new Uint8Array(0);
   private casts = new Uint8Array(0);
+  /** counts whenever `seen` or `casts` change */
+  private readonly news: News = { n: 0 };
   /** those with clocks */
   private readonly clocks: Mark[] = [];
   private open = false;
@@ -65,14 +76,21 @@ export class Landmarks {
   private free = 0;
   /** the materials of each building, by its name and the slot: they differ in their dirt and light */
   private readonly one = new Map<string, PBRMaterial>();
+  /** the pictures of rooms that the houses have (src/buildings/material.ts), no second copy of them */
+  private readonly rooms: BaseTexture;
+  private readonly furnished: boolean;
   private pixel: { clean: Texture; white: Texture } | null = null;
   private sheets: Sheets = {};
   private base = "";
 
-  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
+    const have = scene.textures.find((t) => t.name === "facade rooms");
+    this.rooms = have ?? new LayerTexture(scene, "no rooms");
+    this.furnished = !!have;
+  }
 
   /** All hulls are there, and the finer forms of what stands near the camera. */
-  get settled(): boolean { return this.looked && this.all.every((a) => !a.coming.size); }
+  get settled(): boolean { return this.looked && !this.bettering && this.all.every((a) => !a.coming.size); }
 
   /** Has them loaded, the first time it is called. */
   start(): void {
@@ -87,22 +105,47 @@ export class Landmarks {
     this.sheets = manifest.sheets ?? {};
     const h = manifest.hulls;
     if (!h) throw new Error("the manifest has no hulls: blender/landmarks/atlas.py");
-    const [[m]] = await this.load("hulls", h.glb, h.lods);
-    m.name = "landmark hulls";
-    m.setEnabled(true);
-    this.put("hulls", { x: 0, z: 0, heading: 0, base_y: 0 }, [m]);
     this.seen = new Uint8Array(h.rows.length).fill(1);
     this.casts = this.seen.slice();
-    const table = new Float32Array(h.rows.length * 9);
-    h.rows.forEach((r, i) => table.set([r.first, r.count, ...r.box, i], i * 9));
-    byChoice(m, new Pieces(table, 0, 0, 0, (i) => (view.pass === "shadow" ? this.casts : this.seen)[i] > 0));
-    m.alwaysSelectAsActiveMesh = true;                                    // the pieces say what is in sight
-    m.metadata = { names: h.rows.map((r) => r.name), seen: this.seen, casts: this.casts }; // for tools/landmarks.mjs
-    this.shadows?.addShadowCaster(m);
+    const first = await this.far(h.first ?? h);
+    first.setEnabled(true);
+    this.shadows?.addShadowCaster(first);
+    if (h.first) this.better = () => this.swap(first, h);
     for (const { name } of h.rows) {
       const e = manifest.kinds[name] as Entry, forms = e.forms ?? [];
       this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: forms.map(() => null), coming: new Set(), shown: -1, hands: [], tick: -1 });
     }
+  }
+
+  /** The mesh of the hulls, not shown yet. */
+  private async far(h: Hulls): Promise<Mesh> {
+    const [[m]] = await this.load("hulls", h.glb, h.lods);
+    m.name = "landmark hulls";
+    m.setEnabled(false);
+    this.put("hulls", { x: 0, z: 0, heading: 0, base_y: 0 }, [m]);
+    const table = new Float32Array(h.rows.length * 9);
+    h.rows.forEach((r, i) => table.set([r.first, r.count, ...r.box, i], i * 9));
+    byChoice(m, new Pieces(table, 0, 0, 0, (i) => (view.pass === "shadow" ? this.casts : this.seen)[i] > 0, this.news));
+    m.alwaysSelectAsActiveMesh = true;                                    // the pieces say what is in sight
+    m.metadata = { names: h.rows.map((r) => r.name), seen: this.seen, casts: this.casts }; // for tools/landmarks.mjs
+    return m;
+  }
+
+  /** The good hulls instead of those for the first picture, between two pictures. */
+  private async swap(was: Mesh, h: Hulls): Promise<void> {
+    await whenIdle()();
+    const now = await this.far(h);
+    for (let i = 0; i < 1200 && !now.isReady(true); i++) await new Promise((r) => requestAnimationFrame(r));
+    now.setEnabled(true);
+    this.shadows?.addShadowCaster(now);
+    this.shadows?.removeShadowCaster(was);
+    const m = was.material as PBRMaterial, shared = [this.pixel?.white, this.pixel?.clean];
+    this.lit.delete(m);
+    this.one.forEach((v, k) => { if (v === m) this.one.delete(k); });
+    const maps = [m.albedoTexture, m.bumpTexture, m.metallicTexture, m.emissiveTexture];
+    was.dispose();
+    m.dispose();
+    for (const t of new Set(maps)) if (t && !shared.includes(t as Texture)) t.dispose();
   }
 
   /** The meshes of one file. With all of its materials in `sheets` a worker unpacks it, and the page makes every material once. */
@@ -165,7 +208,8 @@ export class Landmarks {
       this.lit.set(m, g.strength);
       this.night = -1;
     }
-    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white);
+    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white, this.rooms);
+    if (this.furnished) wear.room = this.sheets[slot]?.rooms ?? null;
     if (w) {
       const map = (url: string, srgb: boolean) => {
         const t = this.maps.get(url) ?? texture(this.base + url, this.scene, { invertY: false });
@@ -255,6 +299,7 @@ export class Landmarks {
     a.shown = want;
     this.seen[i] = want > last ? 1 : 0;
     this.casts[i] = close ? 0 : 1;
+    this.news.n++;
     a.lods.forEach((ms, l) => ms?.forEach((m) => {
       if (this.shadows && l === last) m.layerMask = want === l ? 0x0fffffff : 0; // hidden from the camera, but it throws the shadow
       m.setEnabled(want === l || (!!this.shadows && l === last && close));
@@ -290,6 +335,12 @@ export class Landmarks {
     }
     for (const a of this.clocks) this.tell(a);
     this.looked = this.hulls;
+    if (open && this.better) {
+      const go = this.better;
+      this.better = null;
+      this.bettering = true;
+      go().catch((e) => console.error("the good hulls:", e)).finally(() => { this.bettering = false; }); // else the coarse ones stay
+    }
     const n = this.env.night;
     if (Math.abs(n - this.night) < 0.004) return;
     this.night = n;

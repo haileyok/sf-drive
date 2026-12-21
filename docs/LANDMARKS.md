@@ -44,15 +44,21 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   `atlas.py` from the single `<name>.glb` after every publish: one binding for all of them in the picture and one in each shadow map. `hulls` in the manifest
   says which run of indices is whose, and its box in the world; `src/core/view.ts` (`Pieces`) leaves out what lies outside the picture or behind the
   horizon, `src/world/landmarks.ts` what shows a finer form. Glow strength and lamps are in the second UV (below zero, landmarkWear.ts).
+  Before the first picture only `hulls_first.glb` and its sheets in a quarter of the size are fetched (0.4 MB instead of 1.5); once it stands, the good ones take their place.
 - `forms` = `<name>_near.glb` and `<name>_mid.glb` with the distance `to` which each is seen. `src/world/landmarks.ts` fetches them 250 m before they are
   needed (before the first picture: only within that distance) and compiles them hidden; until a form is ready the coarser one stays. The middle form also throws
   the shadows of the near one. Nothing is asked per frame while no such edge can have been reached. `B.fine = False` in a script is the middle form: leave out
   what nobody sees from 80 m on.
+  Every change of form counts up `news`, so the hulls and near pieces keep their choice while the view stays in its room (docs/WORKING.md, "Room").
 - The GLBs do not contain textures. They refer to `tex/*.webp` next to them, so load them by URL (not from a blob) and keep the folder together.
   Materials called `lm_*` have the same maps in every building (`sheets` in the manifest names them), but each building has its own copies because of its
   dirt sheet. All of them run on **one** shader program.
 - `COLOR_0`: rgb = tint of the neutral sheets, baked occlusion and the dirt of small pieces; alpha = root of the floodlight on small pieces.
 - `*_windows`: emissive texture of lit rooms, 0 by day to 1 at night. `*_glow`: lamps, neon, dials, beacons, the same way.
+- `*_rooms_windows`: glass at eye height with a room behind it that has depth. The pictures are those of the houses (`facades/rooms.bin`, the scene's texture "facade
+  rooms"), so they cost nothing more; `rooms` in the manifest's `sheets` gives size, four pictures and strength, and `landmarkWear.ts` draws them in the program all
+  landmarks share. The whole part of u says which picture, lit or not, turned or not, and the colour of the light. In a script: `Hall` (offices, foyers) and
+  `Store` (shops) in `classic.py`. The hull gets the mean colour. Windows higher up keep their painted rooms.
 - `clock` in the manifest: centres and directions of the dials; `lm_hands` go by the hour of the game.
 
 ## Dirt and floodlight (`weather.py`)
@@ -83,6 +89,16 @@ For the next common build of buildings, ground and lamp map (heights in the city
 3. **Castro Theatre.** Light of the neon sign on the pavement, for the lamp map, after dark only: red #ff2e1c round (-1658.3, -1811.3) and pink #ff5a6a round
    (-1657.9, -1817.1) under the marquee; 40 lux in the middle on the ground, half of it at 3 m, nothing beyond 9 m, and nothing behind the front
    of the theatre. The lamps hang at 46.4 (marquee) and 51.3 to 62.1 (sign).
+4. **Emporium.** Round the dome (846.7, 685.6; radius 16.4 m) lies an open well with its floor at 42.3 m, out to about 20 m. Building 3705050 (845 Market Street)
+   fills it with higher roofs, and its part of 55.47 m is the dome itself as a box: leave that part out and cut the well out of the others.
+
+5. **Ferry Building.** Building ow1189071405 (387 m2, 11.2 to 12.0 m) stands inside the model: into `replaces` with it.
+
+## Putting things near a landmark: `pipeline/landmark_mask.py`
+
+`inside(x, z, margin)` names the landmark whose walls, rooms or fences are at a spot; `floor(x, z)` is the height of its own steps, plinth or paving there; `over(x, z)` of
+what hangs above. Everything that places trees, props, lamps or items asks it. Steps, the plinth of St. Mary's, passages and the yard of the Old Mint are not inside. The answers lie
+in `landmark_mask.npz`; make it again when a landmark or the ground round it has changed (the first lines of the script say how).
 
 ## Shared code
 

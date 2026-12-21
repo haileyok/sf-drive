@@ -311,7 +311,7 @@ def pavilion(B, w, u0, u1, z0, name, left):
         key(B, w, c, zs + h - .05, 1.5, .34, d + .10)
     dd = d - .60
     r = Rooms(int(abs(u0 * 7 + w.L)) + 5, .92, -1)
-    shop(B, w, c, h - .02, z0 + .04, 4.0, dd, r, 1, tint=BRONZE)
+    shop(B, w, c, h - .02, z0 + .04, 4.0, dd, Store((w.L, c), c, z0, name), 1, tint=BRONZE)
     pts = arc(c, zs, h, 0, 180, 14 if f else 7)
     with B.paint(BLACK, 0):
         w.slab(c - h, c + h, 4.0, 4.75, dd, dd + .16, TIN(), "FTB")
@@ -418,13 +418,13 @@ def storefront(B, w, a, b, z0, kind, name):
     for i in range(n):
         p, q = u0 + (u1 - u0) * i / n, u0 + (u1 - u0) * (i + 1) / n
         k = kind == i
-        shop(B, w, (p + q) / 2, (q - p) / 2 - .10, z0 + (.05 if k else .40), 3.95, dd + .02, r, 1 if k else 0, tint=BRONZE)
+        shop(B, w, (p + q) / 2, (q - p) / 2 - .10, z0 + (.05 if k else .40), 3.95, dd + .02, Store((w.L, a), (u0 + u1) / 2, z0, name), 1 if k else 0, tint=BRONZE)
     t = TIN()
     n = 3
     for i in range(n):  # upper glass in green painted iron
         p, q = u0 + (u1 - u0) * i / n, u0 + (u1 - u0) * (i + 1) / n
-        B.window(w, p + .05, q - .05, 4.95, 7.35, dd + .02, r(.75, top=.02, bottom=.6), t, BRONZE, (.5,), (.72,), .06, .07, None, .045)
-        B.window(w, p + .05, q - .05, 7.95, zt - .05, dd + .02, r(.55, top=.02, bottom=.6), t, BRONZE, (.5,), (.68,), .06, .07, None, .045)
+        B.window(w, p + .05, q - .05, 4.95, 7.35, dd + .02, Store((w.L, a, 1), (u0 + u1) / 2, 4.4, name, .75), t, BRONZE, (.5,), (.72,), .06, .07, None, .045)
+        B.window(w, p + .05, q - .05, 7.95, zt - .05, dd + .02, Store((w.L, a, 2), (u0 + u1) / 2, 7.4, name, .55), t, BRONZE, (.5,), (.68,), .06, .07, None, .045)
     with B.paint(BRONZE, 0):
         w.slab(u0, u1, 3.95, 4.95, dd, dd + .16, t, "FTB")
         w.slab(u0, u1, 7.35, 7.95, dd, dd + .14, t, "FTB")
@@ -435,6 +435,8 @@ def storefront(B, w, a, b, z0, kind, name):
             u = u0 + (u1 - u0) * i / n
             w.slab(u - .08, u + .08, 4.95, zt, dd, dd + .17, t, "FLR" if f else "F")
         w.slab((u0 + u1) / 2 - .11, (u0 + u1) / 2 + .11, z0, 3.95, dd, dd + .17, t, "FLR")
+        for u in (u0, u1 - .12):        # the glass stops 10 cm short of the stone
+            w.slab(u, u + .12, z0, 3.95, dd, dd + .10, t, "FLR")
     if name:
         awning(B, w, u0 + .1, u1 - .1, 4.0, 3.02, 1.25, raw("#6a2024"), dd + .1)
         if f:

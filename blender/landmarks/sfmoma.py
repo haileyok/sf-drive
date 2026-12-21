@@ -23,7 +23,7 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 CLOTH = lambda: plain("lm_cloth", "#ffffff", .82, 0, double=True)
 SKY = lambda: plain("sfmoma_light_glow", "#8b9c97", .12, 0, "#fff2d6", 1.6)
 CEIL = lambda: plain("sfmoma_ceiling_glow", "#e9e2d2", .4, 0, "#ffe4b8", 7.0)
-HALL = Rooms(61, 1.0, -2)
+HALL = Hall("sfmoma_rooms_windows", (4.7, 4.6, 7.5), (86, 74, 92), 1.7, 1.0, 61, (1, 2, 3))    # gallery, foyer, the shop with the books
 OFF = Rooms(62, .35, .3)
 ZG, ZS, Z1, Z2, Z3 = 2.25, 6.8, 16.1, 26.2, 40.3   # pavement, soffit, tops of the three steps
 HW = 31.4                               # half width
@@ -102,7 +102,8 @@ def shopfront(B, w, u0, u1, z0, z1, uv=1):
     k = 0
     while k < n:
         q = min(3, n - k)
-        B.window(w, u0 + s * k, u0 + s * (k + q), z0 + .15, z1, 0, HALL(1.0), TIN(), FR, [], (), .001, .001, None, .05)
+        a, b = u0 + s * k, u0 + s * (k + q)
+        B.window(w, a, b, z0 + .15, z1, 0, HALL.uv((w.a[0], w.a[1], w.b[0], k), a, b, z0 + .15, z1, (a + b) / 2, z0), TIN(), FR, [], (), .001, .001, HALL.mat(), .05)
         k += q
     with B.paint(FR, 0):
         for i in range(n + 1):
@@ -395,9 +396,9 @@ def entrance(B):
     steel = plain("lm_tin", "#ffffff", .42, 0)
     zt = ZG + 2.7
     for a, b in ((0, 2.05), (2.05, 6.15), (6.15, L)):
-        B.window(g, a, b, zt + .5, ZS, 0, HALL(1.0), steel, FR, (.5,), (), .05, .08)
+        B.window(g, a, b, zt + .5, ZS, 0, HALL.uv("drum" if a == 2.05 else ("e", a > 4), a, b, zt + .5, ZS, L / 2 if a == 2.05 else L * (.25 + .5 * (a > 4)), ZG, look=1), steel, FR, (.5,), (), .05, .08, HALL.mat())
     for a, b in ((0, 1.5), (1.5, 2.95), (5.25, 6.7), (6.7, L)):
-        B.window(g, a, b, ZG, zt, 0, HALL(1.0), steel, FR, (.5,), (), .06, .08)
+        B.window(g, a, b, ZG, zt, 0, HALL.uv(("e", a > 4), a, b, ZG, zt, L * (.25 + .5 * (a > 4)), ZG, look=1), steel, FR, (.5,), (), .06, .08, HALL.mat())
         with B.paint(raw("#b9b6ae"), 0):
             for s in (-.1, .1):
                 u = (a + b) / 2 + s
@@ -416,7 +417,7 @@ def entrance(B):
             x, y = 1.05 * math.cos(math.radians(a)), 1.05 * math.sin(math.radians(a))
             for z in (ZG + .12, ZG + 1.05, zt - .16):
                 B.tube([(x, y + c[1], z), (-x, -y + c[1], z)], .03, steel, 4)
-    g.rect(2.95, 5.25, ZG, zt, rooms_mat(), -.02, HALL(1.0))
+    HALL.pane(B, g, 2.95, 5.25, ZG, zt, -.02, "drum", L / 2, ZG, look=1)
     # floor
     with B.paint(col("#8f8b83"), .03):
         B.flat([[(-21.9, -41.9), (21.9, -41.9), (21.9, -38.0), (4.1, -38.0), (4.1, -34.0), (-4.1, -34.0), (-4.1, -38.0), (-21.9, -38.0)]], ZG + .02, M.pavers if 0 else M.granite)
@@ -622,10 +623,10 @@ def skin(B, F=None):
             B.box(((x0 + x1) / 2, (y0 + y1) / 2, z + h / 2), (x1 - x0, y1 - y0, h), F or M.stucco, faces="xXyYZ")
     if not F:                           # what joins the two houses, and the ground floor to the south
         with B.paint(BRK, .03):
-            B.box((-22.7, 5.4, 10), (62.6, 4.4, 16.2), BR(), faces="xXZ")
+            B.box((-22.7, 5.55, 13.9), (62.6, 4.7, 24), BR(), faces="xXYZ")
         w = Wall(B, (54.02, 12), (54.02, 34))
         for i in range(5):
-            B.window(w, .4 + 4.2 * i, 4.4 + 4.2 * i, 2.4, 9.4, .02, HALL(1.0), TIN(), FR, (.333, .667), (.42,), .07, .08)
+            B.window(w, .4 + 4.2 * i, 4.4 + 4.2 * i, 2.4, 9.4, .02, HALL.uv(("s", i), .4 + 4.2 * i, 4.4 + 4.2 * i, 2.4, 6.98, 2.4 + 4.2 * i, 2.4), TIN(), FR, (.333, .667), (.42,), .07, .08, HALL.mat())
 
 
 def build(B):
