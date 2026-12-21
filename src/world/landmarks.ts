@@ -17,11 +17,13 @@ import { type Rooms, Wear } from "./landmarkWear";
 /** A form in a file of its own, and up to which distance it shows. */
 type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
 /** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `forms`: finest first; its hull is one of `Hulls`. */
-interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Dial[]; wear?: Worn }
+interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Clock; wear?: Worn }
 /** Dirt, and what the building's floodlights and lamps throw on it at night: `lux` where `light` is white (blender/landmarks/weather.py). */
 interface Worn { dirt: string; light?: string; lux?: number; color?: string }
 /** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
 type Dial = [number, number, number, number, number];
+/** `hands`: hour and minute hand, each its length, width, metres before the wall, and tail. */
+interface Clock { faces: Dial[]; hands: [number, number, number, number][] }
 /** `glow`: what a material gives off after dark, a map or "#rrggbb" */
 type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number }; rooms?: Rooms }>;
 /**
@@ -38,8 +40,8 @@ interface Mark {
   coming: Set<number>;
   /** the form that shows; as many as there are forms: the hull; -1: to be decided */
   shown: number;
-  /** the hands of its clocks: each corner's place when they point to twelve, as metres to the right of the dial's middle, above it, and from the wall */
-  hands: { mesh: Mesh; at: Dial[]; from: Float32Array; now: Float32Array }[];
+  /** the hands of its clocks; `from`: for each corner the middle it turns round, the direction to the right, how far right and up it is at twelve, 0 hour or 1 minute hand */
+  hands: { mesh: Mesh; from: Float32Array; now: Float32Array }[];
   /** half minute the hands show */
   tick: number;
 }
@@ -79,7 +81,7 @@ export class Landmarks {
   /** the pictures of rooms that the houses have (src/buildings/material.ts), no second copy of them */
   private readonly rooms: BaseTexture;
   private readonly furnished: boolean;
-  private pixel: { clean: Texture; white: Texture } | null = null;
+  private pixel: { clean: Texture; white: Texture; glow: Texture } | null = null;
   private sheets: Sheets = {};
   private base = "";
 
@@ -139,13 +141,13 @@ export class Landmarks {
     now.setEnabled(true);
     this.shadows?.addShadowCaster(now);
     this.shadows?.removeShadowCaster(was);
-    const m = was.material as PBRMaterial, shared = [this.pixel?.white, this.pixel?.clean];
+    const m = was.material as PBRMaterial, shared = this.pixel && Object.values(this.pixel);
     this.lit.delete(m);
     this.one.forEach((v, k) => { if (v === m) this.one.delete(k); });
     const maps = [m.albedoTexture, m.bumpTexture, m.metallicTexture, m.emissiveTexture];
     was.dispose();
     m.dispose();
-    for (const t of new Set(maps)) if (t && !shared.includes(t as Texture)) t.dispose();
+    for (const t of new Set(maps)) if (t && !shared?.includes(t as Texture)) t.dispose();
   }
 
   /** The meshes of one file. With all of its materials in `sheets` a worker unpacks it, and the page makes every material once. */
@@ -180,7 +182,10 @@ export class Landmarks {
       t.gammaSpace = false;
       return t;
     };
-    this.pixel ??= { clean: px(204), white: px(255) };
+    if (!this.pixel) {
+      this.pixel = { clean: px(204), white: px(255), glow: px(255) };
+      this.pixel.glow.gammaSpace = true;       // as the maps of the windows are; white is white either way
+    }
     const m = new PBRMaterial(slot, this.scene), g = this.sheets[slot]?.glow, w = at.wear;
     m.transparencyMode = from.transparencyMode;
     m.enableSpecularAntiAliasing = from.enableSpecularAntiAliasing;
@@ -192,12 +197,10 @@ export class Landmarks {
     m.metallicTexture = from.metallicTexture;
     m.useAmbientOcclusionFromMetallicTextureRed = m.useRoughnessFromMetallicTextureGreen = m.useMetallnessFromMetallicTextureBlue = true;
     m.useRoughnessFromMetallicTextureAlpha = false;
-    m.backFaceCulling = from.backFaceCulling;
-    m.twoSidedLighting = from.twoSidedLighting;
     m.invertNormalMapX = from.invertNormalMapX;
     m.invertNormalMapY = from.invertNormalMapY;
     if (/rooms_windows$/.test(slot)) m.indexOfRefraction = 2; // two panes, each with two sides that throw light back: 11 %, not 4
-    m.emissiveTexture = this.pixel.white;
+    m.emissiveTexture = this.pixel.glow;
     m.emissiveColor = Color3.Black();
     if (g && /_(windows|glow)$/.test(slot)) {
       if (g.map) {
@@ -229,40 +232,51 @@ export class Landmarks {
     return m;
   }
 
-  /** Takes the hands of the clocks apart, all of them in the mesh with the material lm_hands. */
-  private wind(a: Mark, at: Dial[], meshes: Mesh[]): void {
+  /** Makes the hands of the clocks once more, in the mesh with the material lm_hands: what came with the file only the card has, and it points to twelve. */
+  private wind(a: Mark, { faces, hands }: Clock, meshes: Mesh[]): void {
     for (const mesh of meshes) {
-      const p = mesh.material?.name.startsWith("lm_hands") && mesh.getVerticesData("position");
-      if (!p) continue;
-      const from = new Float32Array(p.length), now = Float32Array.from(p);
-      for (let i = 0; i < p.length; i += 3) {
-        const d = at.reduce((b, c) => Math.hypot(p[i] - c[0], p[i + 2] - c[2]) < Math.hypot(p[i] - b[0], p[i + 2] - b[2]) ? c : b);
-        const x = p[i] - d[0], z = p[i + 2] - d[2];
-        from[i] = x * d[3] + z * d[4];
-        from[i + 1] = p[i + 1] - d[1];
-        from[i + 2] = Math.abs(x * d[4] - z * d[3]);
-      }
-      mesh.setVerticesData("position", now, true);
-      a.hands.push({ mesh, at, from, now });
+      if (!mesh.material?.name.startsWith("lm_hands")) continue;
+      const from: number[] = [], normal: number[] = [], index: number[] = [];
+      for (const [x, y, z, rx, rz] of faces) hands.forEach(([long, wide, out, tail], k) => {
+        const ring = [[-tail, -0.42], [0.3 * long, -0.32], [0.62 * long, -0.3], [0.74 * long, -0.85], [long, 0], [0.74 * long, 0.85], [0.62 * long, 0.3], [0.3 * long, 0.32], [-tail, 0.42]];
+        const put = (up: number, side: number, d: number, n: number[]) => {   // rz, -rx is the way to whoever looks at the dial
+          from.push(x + rz * d, y, z - rx * d, rx, rz, side * wide, up, k);
+          normal.push(n[0] * rx + n[2] * rz, n[1], n[0] * rz - n[2] * rx);
+          return from.length / 8 - 1;
+        };
+        const mid = put(0.7 * long, 0, out, [0, 0, 1]), rim = ring.map(([u, s]) => put(u, s, out, [0, 0, 1]));
+        ring.forEach(([u, s], i) => {
+          const j = (i + 1) % ring.length, [v, w] = ring[j], l = Math.hypot(v - u, (w - s) * wide), n = [(v - u) / l, (s - w) * wide / l, 0];
+          const p = put(u, s, out, n), q = put(v, w, out, n), o = put(u, s, out - 0.06, n), e = put(v, w, out - 0.06, n);
+          index.push(mid, rim[i], rim[j], p, o, q, q, o, e);
+        });
+      });
+      const n = from.length / 8, now = new Float32Array(n * 3), black = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) black.set([0.006, 0.007, 0.007, 0], i * 4);
+      mesh.setVerticesData("position", now, true, 3);
+      mesh.setVerticesData("normal", normal, false, 3);
+      mesh.setVerticesData("color", black, false, 4);
+      for (const kind of ["uv", "uv2"]) mesh.setVerticesData(kind, new Float32Array(n * 2), false, 2);
+      mesh.setIndices(index, n);
+      mesh.material = this.dress(`${a.name} hands`, {}, mesh.material as PBRMaterial);
+      mesh.alwaysSelectAsActiveMesh = true;                               // four dials round a tower, and only near the building
+      a.hands.push({ mesh, from: Float32Array.from(from), now });
       a.tick = -1;
     }
   }
 
-  /** Sets the clocks: a small upload of about 400 corners every half minute of the game's day, and only where the building shows a form that has hands. */
+  /** Sets the clocks: a small upload of some 400 corners every half minute of the game's day, and only where the building shows a form that has hands. */
   private tell(a: Mark): void {
     const t = Math.floor(this.env.hours * 120);
     if (t === a.tick || a.shown === a.forms.length) return;
     a.tick = t;
-    const hour = (t / 120) % 12 / 12 * 2 * Math.PI, minute = (t / 120) % 1 * 2 * Math.PI;
-    const ch = Math.cos(hour), sh = Math.sin(hour), cm = Math.cos(minute), sm = Math.sin(minute);
-    for (const { mesh, at, from, now } of a.hands) {
-      for (let i = 0; i < from.length; i += 3) {
-        const d = at.reduce((b, c) => Math.hypot(now[i] - c[0], now[i + 2] - c[2]) < Math.hypot(now[i] - b[0], now[i + 2] - b[2]) ? c : b);
-        const low = from[i + 2] < 0.41, c = low ? ch : cm, s = low ? sh : sm; // the hour hand lies under the other
-        const x = now[i] - d[0], z = now[i + 2] - d[2], was = x * d[3] + z * d[4], to = from[i] * c + from[i + 1] * s;
-        now[i] += (to - was) * d[3];
-        now[i + 2] += (to - was) * d[4];
-        now[i + 1] = d[1] - from[i] * s + from[i + 1] * c;
+    const turn = [(t / 120) % 12 / 12, (t / 120) % 1].map((v) => v * 2 * Math.PI), c = turn.map(Math.cos), s = turn.map(Math.sin);
+    for (const { mesh, from, now } of a.hands) {
+      for (let i = 0, j = 0; j < now.length; i += 8, j += 3) {
+        const k = from[i + 7], right = from[i + 5] * c[k] + from[i + 6] * s[k];
+        now[j] = from[i] + right * from[i + 3];
+        now[j + 1] = from[i + 1] - from[i + 5] * s[k] + from[i + 6] * c[k];
+        now[j + 2] = from[i + 2] + right * from[i + 4];
       }
       mesh.updateVerticesData("position", now);
     }

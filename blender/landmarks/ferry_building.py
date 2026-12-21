@@ -759,14 +759,14 @@ def clock(B, w, c, z):
 
 
 HANDS = lambda: plain("lm_hands", "#ffffff", .5, 0)
+BOTH = ((1.75, .30, .36, .35), (2.85, .20, .52, .75))   # hour, minute: length, width, how far before the wall, tail
 
 
 def hands(B, w, c, z, hour, minute):
-    """black hands. In the files they point to twelve; src/world/landmarks.ts turns them by `clock` of the manifest and tells the two apart by their
-    depth: the hour hand lies under .41, the other above"""
+    """black hands. In the files they point to twelve; src/world/landmarks.ts makes them once more from `clock` of the manifest and turns them"""
     with B.paint(raw("#121414"), 0):
-        for a, L, wd, d, tail in ((hour * 30, 1.75, .30, .36, .35), (minute * 6, 2.85, .20, .52, .75)):
-            hand(B, Tilt(w, c, z, 90 - a), L, wd, d, tail)
+        for a, q in zip((hour * 30, minute * 6), BOTH):
+            hand(B, Tilt(w, c, z, 90 - a), *q)
         B.cyl(w.P(c, z, .1), w.P(c, z, .58), .14, .11, IRON(), 12 if B.fine else 6, cap1=True)
 
 
@@ -1081,4 +1081,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, "ferry_building", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
+    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, extra=dict(clock=dict(faces=clock_faces(), hands=BOTH)), wear=dict(**WEAR, floods=dict(night(), size=1024)))

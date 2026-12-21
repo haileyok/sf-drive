@@ -782,8 +782,6 @@ def write_glb(path, objs):
                 j["emissiveFactor"] = [round(c / max(k, 1), 5) for c in d["emit"]]
                 if k > 1:
                     j["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": round(k, 4)}}
-        if d.get("double"):
-            j["doubleSided"] = True
         if "rooms" in d:
             j["extras"] = {"rooms": d["rooms"]}
         mats.append(j)
@@ -839,11 +837,15 @@ def write_glb(path, objs):
             rank = np.empty_like(order)
             rank[order] = np.arange(len(order))
             idx, src = rank[inv.ravel()], t.ravel()[first[order]]
+            N_ = ni[src]
+            if MATS.get(me.materials[k].name, {}).get("double"):    # cloth: its back has corners of its own, a material lit from both sides would need a program of its own
+                idx = np.concatenate([idx, idx.reshape(-1, 3)[:, ::-1].ravel() + len(src)])
+                src, N_ = np.concatenate([src, src]), np.concatenate([N_, -N_])
             n = len(src)
             nv += n
             P = pos[src].astype(np.float32)
             a = {"POSITION": acc(view(P.tobytes(), 34962), 5126, n, "VEC3", min=P.min(0).tolist(), max=P.max(0).tolist()),
-                 "NORMAL": acc(view(ni[src].tobytes(), 34962, 4), 5120, n, "VEC3", normalized=True),
+                 "NORMAL": acc(view(N_.tobytes(), 34962, 4), 5120, n, "VEC3", normalized=True),
                  "TEXCOORD_0": acc(view(uv[src].astype(np.float32).tobytes(), 34962), 5126, n, "VEC2"),
                  "COLOR_0": acc(view(c[src].tobytes(), 34962), 5121, n, "VEC4", normalized=True)}
             if wear:
