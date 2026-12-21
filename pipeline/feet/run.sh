@@ -5,6 +5,7 @@
 #   beds, bare, room, soft   no tree straight out of the pavement: a step of up to 1.2 m gives it room for a bed, or 3 m bring it onto soil, or it goes
 #   canopies   no crown through the marquee or cornice of a landmark: a step along the sidewalk, or it goes
 #   no_grate   on squares, where no grate fits, the game's own bed
+#   road       nothing of all this, nor of streets_hand.py, put a tree onto the asphalt: ends with 1 if so. Run it alone after a change by hand
 #   lay        the plane of each open bed, so that the pavement meets its slabs all round. All of it goes by the drawn ground: run it when ground_mesh.py is through
 # Then: walks.py, roadwear.py --beds. data/woods.bin is made here.
 H=$(cd "$(dirname "$0")" && pwd); P="${PY:-python} -W ignore -u"; set -e; T=$(realpath "$2"); mkdir -p "$1"; cd "$1"
@@ -14,3 +15,4 @@ $P -c "import json; json.dump([[*q[:3], 9, 2, .5] for q in json.load(open('bare_
 woods() { (cd $H/../.. && node tools/woods.mjs "$SF_OUT" "$T"); }                # which look each tree has, as the game picks it
 woods; $P $H/canopies.py "$T" --write; woods; $P $H/canopies.py "$T"
 $P $H/yards.py --write; $P $H/beds.py; $P $H/no_grate.py --write; $P $H/lay.py "$T" --write; woods
+$P $H/road.py
