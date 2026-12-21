@@ -131,7 +131,7 @@ export class Crowd {
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
       const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds, still: /phone|talk|listen/.test(n) }; };
-      return { share: l.share, tall: l.tall, kind: l.kind, stride: clips[l.clips.walk].stride, walk: clip(l.clips.walk), stands: [...l.clips.stand, ...(l.clips.talk ?? [])].map(clip), talk: l.clips.talk ? l.clips.stand.length : 0, pace: l.pace, choices: PARTS.map((p) => Math.min(PALETTES, l.tint[p]?.length || 1)) };
+      return { share: l.share, tall: l.tall, kind: l.kind, stride: clips[l.clips.walk].stride, walk: clip(l.clips.walk), stands: [...l.clips.stand, ...(l.clips.talk ?? [])].map(clip), talk: l.clips.talk ? l.clips.stand.length : 0, pace: l.pace, choices: PARTS.map((p) => Math.min(PALETTES, l.tint[p]?.length || 1)), slow: l.pace >= 2 && clips.walk_m?.moments === clips[l.clips.walk].moments ? { walk: clip("walk_m"), stride: clips.walk_m.stride } : undefined };
     });
     const begun = new Promise<void>((done, fail) => {
       worker.onerror = (e) => fail(new Error(e.message));
@@ -269,7 +269,7 @@ export class Crowd {
     const near = this.count[0] ? this.fine : null;
     if (near) for (const [k, x] of Object.entries(near)) fx.setTexture(k, x);
     for (let i = 0, from = 0; i < 4; from += this.count[i++]) if (this.count[i]) {
-      fx.setFloat4("cwDraw", from, i, t, this.moved / STEP);
+      fx.setFloat4("cwDraw", from, i + (e.frameId % 64) / 256, t, this.moved / STEP);
       if (i === 0 && this.both) gl.disable(gl.CULL_FACE);                     // hair is a shell with ragged edges: who looks in there sees its inside, not the street behind the head
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.most[i] * 3, this.count[i]);
       if (i === 0 && this.both) gl.enable(gl.CULL_FACE);

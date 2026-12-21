@@ -497,6 +497,8 @@ export class Houses {
   private readonly far: Float64Array;
   private readonly hid: Uint8Array;
   private readonly dark: Uint8Array;
+  /** the heights these answers are from (Horizon.map) */
+  private map = 0;
   /** The nearest first. */
   private readonly order: number[];
   /**
@@ -1081,7 +1083,7 @@ export class Houses {
     }
     // is there a look around at all? Then what lies deep below is hidden. Whatever was asked without one has to be asked again
     const { x, y, z } = this.at, known = H.hides(x + 40, y - 500, z, x + 41, y - 499, z + 1, 0);
-    if (known && !this.known) this.ask_.fill(this.firstAsk = 0);
+    if ((known && !this.known) || H.map !== this.map) { this.map = H.map; this.ask_.fill(this.firstAsk = 0); }
     // before a tile has come it is as high as the map says
     if (!this.roofs && H.roofs) { this.roofs = true; this.tiles.forEach((t, k) => { if (t.state[3] !== "there") this.box[k * 6 + 4] = Math.min(420, H.roofs![k] + 6); }); }
     if (known !== this.known && this.early) this.again();

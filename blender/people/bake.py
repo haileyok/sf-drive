@@ -577,7 +577,8 @@ def lift(p, L, others=()):
     m = smile(p, L); x = p["x"].copy()
     for q in others:
         if q["kind"] == "beard":
-            for k in ("x", "x0", "x1"): q[k] = q[k] + carried(x, m, q[k])
+            for k in ("x", "x0", "x1"):
+                if k in q: q[k] = q[k] + carried(x, m, q[k])
             if q.get("locks") is not None: q["locks"]["c"] = q["locks"]["c"] + carried(x, m, q["locks"]["c"])
     for k in ("x", "x0", "x1", "bare"):
         if k in p: p[k] = p[k] + m
@@ -640,7 +641,7 @@ def main(name):
         for i in np.unique(I): u = np.unique(F[I == i]); part[u] = by[i]["part"]; W[u] = skinning(by[i], V[u])
         if d["look"].get("suit"): part = np.where(part == 3, 4, part)          # jacket and trousers of one cloth take one colour
         forms |= {f"v{k}": V, f"f{k}": F, f"u{k}": U, f"n{k}": N, f"p{k}": part, f"w{k}": W}
-    np.savez(out + "baked.npz", **R, **forms, mouth=2); say("done"); return d
+    np.savez(out + "baked.npz", **R, **forms, mouth=2); import touch; say(touch.one((name, True, ""))); say("done"); return d
 
 
 if __name__ == "__main__":

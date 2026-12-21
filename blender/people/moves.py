@@ -110,8 +110,8 @@ def two(a, b, la, lb, pole):
     d = b - a; r = np.linalg.norm(d, axis=-1, keepdims=True); r1 = np.minimum(r, (la + lb) * .9985); u = d / r; k = (la * la - lb * lb + r1 * r1) / (2 * r1); h = np.sqrt(np.maximum(la * la - k * k, 0)); p = norm(pole - u * (u * pole).sum(-1, keepdims=True)); return a + u * k + p * h, a + u * r1
 
 
-def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=None, chin=None, feet=None, shift=None, apart=.045, run=False):
-    """M on a body: (moments, 24, 3, 4). wide: degrees the arms keep away from the hips; arms: f(pose so far) -> hands; shift: (moments, x) of the hips; nod: (moments, 3) degrees the head goes down, to its left and over; apart: metres between the soles and the middle; run: both feet leave the ground"""
+def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=None, chin=None, feet=None, shift=None, apart=.045, run=False, bent=0.):
+    """M on a body: (moments, 24, 3, 4). wide: degrees the arms keep away from the hips; arms: f(pose so far) -> hands; shift: (moments, x) of the hips; nod: (moments, 3) degrees the head goes down, to its left and over; apart: metres between the soles and the middle; run: both feet leave the ground; bent: how much more the knees stay bent (radians)"""
     J = B.J; n = len(M["@hips"]); s = (np.linalg.norm(J["shinL"] - J["thighL"]) + np.linalg.norm(J["footL"] - J["shinL"])) / M["leg"]; T = M["T"]; I = M["i"]; R = {}
     for k in UP: R[k] = mats(M[k])
     for S, d in (("L", -1), ("R", 1)):
@@ -150,6 +150,11 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=None, chin=Non
     for S in "LR":
         la, lb = np.linalg.norm(J["shin" + S] - J["thigh" + S]), np.linalg.norm(J["foot" + S] - J["shin" + S]); t0 = P + np.einsum("nij,j->ni", R["hips"], J["thigh" + S] - J["hips"]); d = T2[S][0] - t0; flatd = np.hypot(d[:, 0], d[:, 2]); m = (la + lb) * .9965; can = np.sqrt(np.maximum(m * m - flatd ** 2, .01)); drop = np.maximum(drop, -d[:, 1] - can)
     drop = np.maximum(drop, 0); k = 7; dd = np.concatenate([drop] * 3); dd = np.array([dd[max(0, i - 2):i + 3].max() for i in range(len(dd))]); dd = smooth(dd[:, None], k)[:, 0][n:2 * n]; P[:, 1] -= dd
+    if walk and not run:                                                          # and they rise again over the leg they stand on: its knee gives by 18 degrees when it takes the weight and is nearly straight at half way. With more of it people creep
+        want = np.full(n, 1.)
+        for S in "LR":
+            la, lb = np.linalg.norm(J["shin" + S] - J["thigh" + S]), np.linalg.norm(J["foot" + S] - J["shin" + S]); t0 = P + np.einsum("nij,j->ni", R["hips"], J["thigh" + S] - J["hips"]); d = T2[S][0] - t0; ph = foot[S][5]; f = np.radians(np.interp(ph, [0, .10, .20, .32, .45, .55], [6, 18, 16, 10, 6, 3])) + bent; l2 = np.where(ph < off[S], la * la + lb * lb + 2 * la * lb * np.cos(f), ((la + lb) * .9965) ** 2); want = np.minimum(want, np.sqrt(np.maximum(l2 - d[:, 0] ** 2 - d[:, 2] ** 2, .01)) + d[:, 1])
+        up = np.clip(np.concatenate([want] * 3), 0, .024); up = np.array([up[max(0, i - 1):i + 2].min() for i in range(len(up))]); P[:, 1] += smooth(up[:, None], 6)[:, 0][n:2 * n]
     for S in "LR":
         la, lb = np.linalg.norm(J["shin" + S] - J["thigh" + S]), np.linalg.norm(J["foot" + S] - J["shin" + S]); t0 = P + np.einsum("nij,j->ni", R["hips"], J["thigh" + S] - J["hips"]); ankle, kn = T2[S]; pole = np.stack([np.sin(kn) * .6, np.zeros(n), np.cos(kn)], 1); knee, _ = two(t0, ankle, la, lb, pole); r0 = lambda a, b: frame(J[b + S] - J[a + S], Z[None] * 1.)
         R["thigh" + S] = frame(knee - t0, pole) @ frame((J["shin" + S] - J["thigh" + S])[None], Z[None])[0].T; R["shin" + S] = frame(ankle - knee, pole) @ frame((J["foot" + S] - J["shin" + S])[None], Z[None])[0].T
@@ -239,10 +244,10 @@ def girth(B, y, a):
 
 
 def pocket(B, S="R", y=.075, a=70, b=34):
-    """a hand in the pocket of a jacket: the wrist at the side where the cloth is, the fingers under it along the belly. It goes with the hips"""
+    """a hand in the pocket of a jacket: the wrist a hand deep under the cloth at the side, so that only the cuff is seen, the fingers along the belly. It goes with the hips"""
     d = 1 if S == "R" else -1; h = B.J["thighL"][1] + y
     def spot(a, h, more): r = girth(B, h, a) + more; q = np.radians(a); return np.array([d * r * np.sin(q), h, B.J["hips"][2] + r * np.cos(q)])
-    at, tip = spot(a, h, -.016), spot(b, h - .085, -.060); go = tip - at; out = norm(np.array([d * np.sin(np.radians(a - 18)), .1, np.cos(np.radians(a - 18))]))
+    at, tip = spot(a, h, -.078), spot(b, h - .085, -.118); go = tip - at; out = norm(np.array([d * np.sin(np.radians(a - 18)), .1, np.cos(np.radians(a - 18))]))
     def f(J, R, P, n):
         w = np.einsum("nij,j->ni", R["hips"], at - J["hips"]) + P; O = {"hips": P}
         for k in ("spine", "chest"): O[k] = O[PARENT[k]] + np.einsum("nij,j->ni", R[PARENT[k]], J[k] - J[PARENT[k]])
@@ -301,7 +306,7 @@ def clips(B, same=None):
     few = lambda c: (c[0][::2], c[1])                                            # slow ones need no more than four pictures a second
     K = "walk_w"; C[K] = lay(B, SRC("walk_w", lambda: cycles(get("cmu/16_58"), many=3, straight=15)), True, wide, st(K))
     K = "walk_m"; C[K] = lay(B, SRC("walk_m", lambda: cycles(get("cmu/35_01"), many=3, straight=15)), True, wide, st(K))
-    K = "walk_old"; C[K] = lay(B, SRC("walk_w", None), True, wide + 1, 1.04, lean=5, chin=9)              # shorter steps, a little bent (the recording of an old walk is an actor's shuffle)
+    K = "walk_old"; C[K] = lay(B, SRC("walk_w", None), True, wide + 1, 1.04, lean=5, chin=9, bent=.10)              # shorter steps, a little bent (the recording of an old walk is an actor's shuffle)
     K = "walk_rush"; C[K] = lay(B, SRC(K, lambda: cycles(get("Rushed_FW"), half=True)), True, wide, st(K))
     q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = few(lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh))
     q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = few(lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2))

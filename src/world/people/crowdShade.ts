@@ -20,7 +20,7 @@ const THREADS = "10.417";
 /**
  * A corner of a person, worked out from textures alone: which person by `gl_InstanceID`, which corner by `gl_VertexID`. Nothing about a person ever passes
  * through the page's own thread. `cwDraw`: first person, form, how far between the last step and this one (0..1), how much of a step
- * the last picture lies back.
+ * the last picture lies back. The form's fraction is the number of the picture / 256, for noise that the averaging of pictures takes away.
  */
 export const CROWD_VERTEX = /* glsl */ `
 uniform highp usampler2D cwCorners; uniform highp usampler2D cwTris; uniform highp sampler2D cwMoves; uniform highp sampler2D cwWho; uniform highp sampler2D cwLooks;
@@ -105,7 +105,7 @@ varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vC
   CUSTOM_VERTEX_UPDATE_POSITION: "cwCorner(viewProjection, vec2(cwSun.w), true); positionUpdated = cwP;",
   CUSTOM_VERTEX_UPDATE_NORMAL: "normalUpdated = cwN;",
   // in the shadow maps they are coarser: a point asks for its shade a little outside, or the difference draws lines on it
-  CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.012 - cwSun.xyz * mix(0.24, 0.03, smoothstep(0.12, 0.40, -dot(cwN, cwSun.xyz)));",
+  CUSTOM_VERTEX_UPDATE_WORLDPOS: "worldPos.xyz += cwN * 0.018 - cwSun.xyz * mix(0.26, 0.055, smoothstep(0.12, 0.40, -dot(cwN, cwSun.xyz)));",
   CUSTOM_VERTEX_MAIN_END: /* glsl */ `
     vec4 cw_a = viewProjection * vec4(cwP, 1.0), cw_b = viewProjection * vec4(cwWas, 1.0);
     vCwGo = min(cw_a.w, cw_b.w) > 0.1 ? (cw_a.xy / cw_a.w - cw_b.xy / cw_b.w) * vec2(960.0, 540.0) : vec2(0.0);
@@ -118,18 +118,19 @@ precision highp sampler2DArray;
 uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
 varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
 ${CROWD_GLSL}
-vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0; vec3 cwOpen = vec3(1.0);`,
+vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0; float cwSunny = 0.0; float cwGrain = 0.0; vec3 cwOpen = vec3(1.0);`,
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
+    cwGrain = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(fract(cwDraw.y) * 256.0 + 0.5), vec2(0.06711056, 0.00583715))));                       // another one in each picture, or it stays on them as dots
     cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cwKind > 0.5 && cwKind < 1.5 ? 1.0 : cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     if (!gl_FrontFacing) { if (abs(cwKind - 1.0) > 0.5 && abs(cwKind - 7.0) > 0.5) discard; cwAo *= 0.45; }          // the inside of hair is dark, and cloth that folds over itself shows no back
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
       if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
-        float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW))), cw_h = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(cwDraw.z * 61.0), vec2(0.06711056, 0.00583715))));
-        if (cw_h >= smoothstep(0.22, 0.72, cw_c.a) * (0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r))) discard;
+        float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW)));
+        if (cwGrain >= smoothstep(0.22, 0.72, cw_c.a) * (0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r))) discard;
       }
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
@@ -150,7 +151,8 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
     }
     cwWet = cwKind > 6.5 && cwKind < 7.5;                                        // an eye mirrors the sky and the sun whatever shades the socket
     if (cwWet) cwRough = 0.09;
-    if (cwKind > 0.5 && cwKind < 1.5) cwRough = max(cwRough, 0.5);`,
+    if (cwKind > 0.5 && cwKind < 1.5) cwRough = max(cwRough, 0.5);
+    if (cwKind < 0.5) { cwAlb /= 1.0 + 0.55 * cwAlb.g; cwRough = max(cwRough, 0.5); }                                 // the palest skin sends a third of the light back, with more of it a face in the sun is paper`,
   CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = cwAlb;",
   CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(cwKind > 7.5 ? 0.6 : 0.0, cwRough);",
   CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = cwNor;",
@@ -158,19 +160,26 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   "!diffuseBase\\+=info\\.diffuse\\*shadow;": /* glsl */ `
     if (cwLight == 0) {
       float bl = dot(normalW, preInfo.L);
-      vec3 w = cwKind < 0.5 ? vec3(0.22, 0.09, 0.06) : cwKind < 1.5 ? vec3(0.25) : vec3(0.0), d = clamp((bl + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0);
+      vec3 w = cwKind < 0.5 ? vec3(0.16, 0.07, 0.05) : cwKind < 1.5 ? vec3(0.25) : vec3(0.0), d = clamp((bl + w) / ((1.0 + w) * (1.0 + w)), 0.0, 1.0);
       if (cwKind > 1.5 && cwKind < 4.5) d += pow(1.0 - clamp(NdotV, 0.0, 1.0), 4.0) * 0.3 * clamp((bl + 0.3) / 1.3, 0.0, 1.0);
-      diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * diffuse0.rgb * 0.3183;
+      cwSunny = clamp(bl * 1.4, 0.0, 1.0) * shadow;
+      diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * (cwKind < 0.5 ? 0.42 : cwKind < 1.5 ? 0.6 : 1.0) * diffuse0.rgb * 0.3183;
     } else diffuseBase += info.diffuse * shadow * cwAo * cwAo;
     cwLight++;`,
-  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo) * (cwKind > 0.5 && cwKind < 1.5 ? 0.6 : 1.0));",
+  // hair shines in a narrow band across its strands, which hang down: white from its surface, in its own colour a little lower from within. Anything broader makes black hair grey
+  "!specularBase\\+=info\\.specular\\*shadow;": /* glsl */ `
+    if (cwKind > 0.5 && cwKind < 1.5 && cwLight == 1) {
+      vec3 cw_k = normalize(vec3(0.0, -1.0, 0.0) + normalW * (normalW.y + 0.0001) + vec3(0.0, 0.0, 0.0002)), cw_h1 = normalize(cw_k + normalW * 0.13), cw_h2 = normalize(cw_k - normalW * 0.12);
+      float cw_1 = dot(cw_h1, preInfo.H), cw_2 = dot(cw_h2, preInfo.H);
+      specularBase += diffuse0.rgb * 0.3183 * shadow * mix(0.2, 1.0, cwAo) * clamp(dot(normalW, preInfo.L) * 1.3 + 0.2, 0.0, 1.0) * (0.018 * pow(max(1.0 - cw_1 * cw_1, 0.0), 130.0) + 0.3 * surfaceAlbedo * pow(max(1.0 - cw_2 * cw_2, 0.0), 14.0));
+    } else specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo) * (cwKind < 0.5 ? 0.45 : cwKind < 1.5 ? 0.2 : 1.0));`,
   // what a spot sees of the sky and the street: folds take more away than they hide, the light has to come in past their edges; skin passes some red on; the ground at one's own feet lies in one's own shade
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
     cwOpen = pow(vec3(cwAo), cwKind < 0.5 ? vec3(1.1, 1.4, 1.5) : vec3(1.5));
 #ifdef REFLECTION
-    finalIrradiance *= cwOpen * 1.06 * mix(0.5, 1.0, smoothstep(-1.0, 0.35, normalW.y)); finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
+    finalIrradiance *= cwOpen * (cwKind < 0.5 ? mix(1.8, 0.9, cwSunny) : cwKind < 1.5 ? 1.0 : mix(1.42, 1.0, cwSunny)) * mix(0.5, 1.0, smoothstep(-1.0, 0.35, normalW.y)); finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.3 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
-  CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
+  CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, cwGrain);",
 };
 
 export type CrowdMaps = Record<"cwCorners" | "cwTris" | "cwMoves" | "cwWho" | "cwLooks", BaseTexture>;
