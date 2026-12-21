@@ -151,12 +151,42 @@ def ground():
     banks = WORK / "ground_lot_banks.pkl"                         # planted slopes of the lots; the stairs beside them aren't among them
     if banks.exists():
         rasterize([(q[0], 1) for q in pickle.loads(banks.read_bytes())], out=b, transform=AT)
+    if play():                                                    # no step over the border of a playground
+        rasterize([(q.buffer(.2), 1) for q in play()], out=b, transform=AT)
     b[houses(land)] = 1
     walk &= b == 0
     trail = (t == 1) & (b == 0)
     if keep:
         np.save(keep, np.where(walk, 1 + 3 * trail, np.where(m == 2, 2, 3 * trail)).astype(np.uint8))
     return walk, m == 2, s, trail
+
+
+def play():
+    """The patches of rubber, sand and chips under play equipment; each has a border 12 cm high (WORK/play_ground.json)."""
+    f = WORK / "play_ground.json"
+    return [shapely.Polygon(q["ring"]).buffer(0) for q in json.loads(f.read_text())] if f.exists() else []
+
+
+def around(g, patches, tree, air=.9):
+    """A path that the map leads across a patch goes along its edge instead, the shorter way."""
+    for k in tree.query(g, "intersects"):
+        ring = shapely.Polygon(patches[k].buffer(air).exterior)
+        parts = [q for q in shapely.get_parts(g.difference(ring)) if q.length > .5]
+        if not parts:
+            return None
+        if len(parts) > 1:
+            parts.sort(key=lambda q: g.project(q.interpolate(.5, True)))
+            e, C = ring.exterior, [shapely.get_coordinates(parts[0])]
+            for q in parts[1:]:
+                D = shapely.get_coordinates(q)
+                u, v = (e.project(shapely.Point(o)) for o in (C[-1][-1], D[0]))
+                way = (v - u) % e.length
+                n = max(2, int(min(way, e.length - way)) + 1)
+                turn = np.linspace(0, way if way < e.length / 2 else way - e.length, n)
+                C += [shapely.get_coordinates(shapely.line_interpolate_point(e, (u + turn) % e.length)), D]
+            parts = [shapely.LineString(np.vstack(C))]
+        g = parts[0]
+    return g
 
 
 def look(m, x, z):
@@ -330,6 +360,10 @@ def park_paths(trail, pts):
                 or t.get("tunnel", "no") != "no" or t.get("covered", "no") != "no" or t.get("indoor") or t.get("layer", "0") != "0" or t.get("access") in ("private", "no"):
             continue
         W.append(g)
+    patches = play()
+    if patches:
+        tree = shapely.STRtree(patches)
+        W = [q for q in (around(g, patches, tree) for g in W) if q is not None]
     T, out = cKDTree(pts), []
     for g in shapely.get_parts(shapely.line_merge(shapely.unary_union(W))):
         n = max(2, int(round(g.length)) + 1)
