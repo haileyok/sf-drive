@@ -171,7 +171,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   Heights are spread around what the lidar says, because it sees the mean of a square metre, and most bushes have one or two smaller ones of their kind grown into their side: one ball beside the other looks planted.
   Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
 - `pipeline/items_corner.py`, called by items_sites.py: bags of water and guards round young trees, birthdays and games on lawns, chairs that keep a parking space, open manholes, gardeners and window cleaners at work before homes and
-  shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
+  shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge: the top of the parapet of the part of the house whose wall it is, for a tower often stands back on its podium), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
 - `pipeline/items_busy.py`, called by items_sites.py after items_corner.py: what a day brings. A dozen film crews in the city (`films`), surveyors, compressors, drums of cable and wood chippers behind cones in the
   parking lane (they lean with the road: `rest` of items_wheels.py), movers, the carts of those who sweep, bring the post and collect cans, cages from the vans of supermarkets and bakeries, tacos under a canvas roof
   (streets in `TACOS`), boxes for ballots at libraries and town halls, lockers for bicycles and somebody with drums at stations, barrels before bars, music, volleyball and geese on lawns, herons at ponds, parrots on
@@ -193,6 +193,10 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   above it). `old_appliance`, `camera_trailer`, `trash_compactor` and `farm_table` have weights like others.
 - The plants of recipes_coast.py stand in front yards (`LOW`, `MID`, `TALL` in items_place.py), the beds of street trees, and wild (`TUFTS`, `LIKES` in items_wild.py: only what grows wild here: fennel, wild radish, monkeyflower,
   Douglas iris, naked ladies). `saucers()` there makes round petals for large flowers, `underlay()` the dark cushion under a low plant.
+- Houses with a model of their own (`landmark` in data/buildings, landmarks.json): the plain block isn't drawn, so nothing goes on its walls, ledges and roof (`Place.in_air`, also for what hangs on
+  walls); what stands on the ground there asks landmark_mask.py. What should stand against a model's wall needs that wall's own surface.
+- `forecourts()` in items_place.py: strips that are paved and level with the sidewalk before shops and offices (GROUND's `ground_yards_paved.pkl`) have a row of the same pots, a bench between two pots, a
+  stand for bicycles or tables; no garden.
 - Nothing stands inside a house: `P.put` refuses points inside an outline of a building, also for plants that come with a height of their own (front yards, yards behind). Test: count the rows of `placed/` inside the outlines.
 - `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`. `kind:0,3` = nothing but these looks. Shops whose name says nothing (`VAGUE`) take a line of `LOCAL` (what a quarter is full of: souvenirs and trinkets in Chinatown, dyed shirts in the Haight, basins and shoes in the Mission) or else of `GOODS`: one line for each shop, so that what stands there belongs together. The racks, bins and barrels of `recipes_walk.py` have the weight 0 for `sidewalk_shop`: only these lists put them out.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
@@ -228,6 +232,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
 
 - What the ground is under a point says `pipeline/items_ground.py`: `name(p)` is one of paved, road, sidewalk, median, park, soil, water, path, house (no ground there), asphalt (car parks,
   alleys, service ways), lawn, bed (a front yard's soil). `GREEN` kinds stand only on soil or lawn, `HARD` kinds never do; `python items_ground.py <folder>` counts what stands where.
+  It has to say what is drawn, not what was planned: `ground_lots.py` turns some front yards into car park (asphalt), and hollyhocks grew out of the tar until `tarred()` knew.
 - Shop fronts: a look can say something that isn't true of every shop. `fits` in the recipe (`fits={look: (shop kinds, ..., True)}`) goes into the catalogue as `{"for": [kinds], "own": 1}`; a look that isn't
   named suits every shop, `own` ones bear an invented name and hang only where the shop has no sign board. `fitting()` in items_place.py and `suits()` in fixtures.ts read it.
 - Paint (`recipes_paint.py`, drawn by `paint.py` as flat shapes, so it needs no texture): tags, throw-ups, pieces, stencils, painted-over patches, murals. Origin = middle of the work on the wall,
@@ -255,7 +260,7 @@ neighbourhoods decide which coarse forms share a pack (bundle).
 label sheets there are. The packs are cut by a placement (`ITEMS_PLACED`), so `bundle.py` runs once more when the whole map has been placed anew.
 
 The first load must not grow. So, before the loading screen goes (`Items.early`), the game asks only for
-- `first.<hash>.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 2.3 MB instead of 33 (one by one, for a page that finds none, they are in `1k/` and
+- `first.<hash>.sfm`: all pictures small and in one file, the labels with 1024 px and the surfaces with 256 px, 1.9 MB instead of 33 (one by one, for a page that finds none, they are in `1k/` and
   `surf/1k/`); bundle.py makes them, and `first` in packs.json names them;
 - the form `first` of the squares within 60 m (`RING`): things that take up more than .012 radians from where the camera is (`GLANCE`, some twenty pixels at 1440 lines), coarse up to 28 m, far beyond.
   Where a visit starts when the address says nothing (`STARTS` in bundle.py, the same place as in main.ts) all of it is one file, `lib/first_0.<hash>.l1.sfm`: the rows of the placement and the coarse forms of just the
