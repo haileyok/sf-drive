@@ -31,9 +31,11 @@ def kerbs(P, runs, rooms, Scene):
         g = (int(c[0] // 24), int(c[1] // 24))
         shops = sum(len(rooms.get((g[0] + i, g[1] + j), ())) for i in range(-2, 3) for j in range(-2, 3))
         S = Scene(P, c, r["out"], key, "kerb")
-        if shops <= 2 and rnd("pod", *key) < .05 and r["L"] > 7 and not any(np.hypot(*(c - q)) < 240 for q, _ in pods):
+        if shops <= 2 and rnd("pod", *key) < .11 and r["L"] > 7 and not any(np.hypot(*(c - q)) < 240 for q, _ in pods):
             look = look_of(P, "storage_pod", pods, c, key, 900)
             deep = (2.13, 2.35, 1.52, 2.35)[int(look * 4)]
+            n["pod tries"] = n.get("pod tries", 0) + 1
+            n["too deep"] = n.get("too deep", 0) + (deep >= r["kerb"] + r["road"] + .1)
             if deep < r["kerb"] + r["road"] + .1 and S.put("storage_pod", 0, deep / 2 + .16 - r["kerb"], np.pi if rnd("pt", *key) < .5 else 0, look, jitter=.015):
                 n["pods"] += 1
                 for i, u in enumerate((-1, 1)):

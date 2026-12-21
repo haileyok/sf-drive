@@ -10,7 +10,7 @@ STEEL = Mat("steel", "#b4b7b8", .3, wear=.2, dirt=.35)
 BLACK = Mat("paint", "#17181a", .45, wear=.4, dirt=.4)
 CONCRETE = Mat("concrete", "#a09c94", .9, wear=.3, dirt=.6)
 RUBBER = Mat("rubber", "#1c1c1d", .85, wear=.4, dirt=.7)
-GLASS = Mat("ceramic", "#0d1113", .08, wear=0, dirt=.25)
+GLASS = Mat("plastic", "#0d1113", .06, wear=0, dirt=.07)      # the smoothest surface there is: what mirrors shows every wave
 
 
 def pc(c, rough=.4, wear=.35, fade=.2):

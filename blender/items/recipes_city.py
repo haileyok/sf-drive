@@ -12,7 +12,7 @@ from recipes_flora import blooms, fol
 from recipes_scrub import cards
 from recipes_works import CHROME, GALV, TYRE, lamp, road_wheel
 
-GLASS = Mat("ceramic", "#141c1f", .07, wear=0, dirt=.15, cut=False)
+GLASS = Mat("plastic", "#141c1f", .06, wear=0, dirt=.07)      # the smoothest surface there is: what mirrors shows every wave
 DARK = Mat("rubber", "#0c0c0d", 1, wear=0, dirt=0)
 
 

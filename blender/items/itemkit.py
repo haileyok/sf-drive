@@ -344,12 +344,13 @@ class Look:
     def letters(s, text, font, size, depth, mat, x=0, y=0, z=0, bev=0.0, width=None, detail=False, **kw):
         """raised lettering in the x-y plane, readable from +z, centred on x, y; size = height of a capital, width = squeeze it to this"""
         flat = depth <= .004      # painted on: only its face, with fewer points on the curves
-        key = (text, font, s.lod, flat, size < .05)
+        near = s.lod == 0 or s.lod == 1 and size >= .09      # large words are read from across the street
+        key = (text, font, s.lod, flat, size < .05, near)
         if key not in s.cache:
             c = bpy.data.curves.new("t", "FONT")
             f = next(d / f"{font}{e}.ttf" for d in (SCRATCH / "raw/items/fonts", SCRATCH / "raw/facades/fonts") for e in ("", "-Regular") if (d / f"{font}{e}.ttf").exists())
             c.font = bpy.data.fonts.load(str(f), check_existing=True)
-            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if s.lod else 2 if flat and size < .05 else 3, 0 if flat else .5, "BOTH"
+            c.body, c.resolution_u, c.extrude, c.fill_mode = text, 1 if not near else 2 if s.lod or flat and size < .05 else 3, 0 if flat else .5, "BOTH"
             o = bpy.data.objects.new("t", c)
             bpy.context.scene.collection.objects.link(o)
             me = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
@@ -357,8 +358,8 @@ class Look:
             b.from_mesh(me)
             if flat:
                 w = np.ptp([v.co[:2] for v in b.verts], 0)
-                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if s.lod else .01 if size < .05 else .006))
-                bmesh.ops.dissolve_limit(b, angle_limit=math.radians(32 if s.lod else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if not near else .01 if size < .05 else .006))
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
                 bmesh.ops.triangulate(b, faces=b.faces)
                 b.normal_update()
                 for q in b.faces:
@@ -594,16 +595,18 @@ class Look:
                     U += [(R.max() * math.cos(q), R.max() * math.sin(q)) for q in a]
         s.add(V, F, mat, U, sharp=sharp, detail=detail, **kw)
 
-    def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, **kw):
-        """outline (x, y) with holes, extruded along z with bevelled rims; use k.at to turn it"""
+    def prism(s, pts, z0, z1, mat, bev=.0, holes=(), detail=False, grain=None, sharp=42.0, steps=1, **kw):
+        """outline (x, y) with holes, extruded along z with bevelled rims, round ones with more steps; use k.at to turn it"""
         from mapbox_earcut import triangulate_float64
         rings = [np.asarray(pts, float)[:, :2]] + [np.asarray(h, float)[:, :2] for h in holes]
         area = lambda p: .5 * np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1])
         rings = [p if (area(p) > 0) == (i == 0) else p[::-1] for i, p in enumerate(rings)]
-        b = 0 if s.lod else min(bev, (z1 - z0) * .45)
+        b = 0 if s.lod > (steps > 1) else min(bev, (z1 - z0) * .45)
+        steps = 1 if s.lod else steps
         V, F = [], []
         n = sum(map(len, rings))
-        levels = [(z0, b), (z0 + b, 0), (z1 - b, 0), (z1, b)] if b else [(z0, 0), (z1, 0)]
+        turn = [(b * (1 - math.cos(a)), b * (1 - math.sin(a))) for a in np.linspace(0, math.pi / 2, steps + 1)]
+        levels = [(z0 + d, o) for d, o in turn] + [(z1 - d, o) for d, o in turn[::-1]] if b else [(z0, 0), (z1, 0)]
         ins = []
         for p in rings:
             d = np.roll(p, -1, 0) - p
@@ -1530,18 +1533,10 @@ def _backs(parts, ground, wall, form):
         o, T = len(P), p["T"]
         P += [tuple(v) for v in p["V"]]
         F += [tuple(int(i) + o for i in t) for t in T]
-        if p["mat"].cut or p["mat"].glow or not len(T):
+        if p["mat"].cut or not len(T):
             continue
-        _, W = np.unique(np.rint(p["V"] * 1e5).astype(np.int64), axis=0, return_inverse=True)
-        W = W.ravel()[T]
-        isl = _islands(W, int(W.max()) + 1)
-        e = np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]])
-        way = np.where(e[:, 0] < e[:, 1], 1, -1)
-        q, inv = np.unique(np.sort(e, 1), axis=0, return_inverse=True)
-        hole = np.bincount(inv.ravel(), weights=way)[inv.ravel()] != 0                     # an edge that nobody runs back
-        rim = np.bincount(np.tile(isl, 3), weights=hole, minlength=isl.max() + 1) > 0
-        todo.append((p, np.arange(len(T)) if form else np.nonzero(rim[isl])[0]))          # the coarse forms bend closed tubes into themselves: look at all of them
-    if not any(len(t) for _, t in todo):
+        todo.append(p)
+    if not todo:
         return
     A = np.array(P)
     lo, hi = A.min(0) - 3, A.max(0) + 3
@@ -1554,23 +1549,29 @@ def _backs(parts, ground, wall, form):
     k = np.arange(17) + .5
     ct, ph = np.sqrt(1 - k / 17), k * 2.399963
     H = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
-    for p, ts in todo:
+    bary = lambda n: np.array([(1 - r, r * (1 - v), r * v) for r, v in ((math.sqrt((i + .5) / n), i * .618034 % 1) for i in range(n))])  # noqa: E731
+    few, some, many = np.full((4, 3), .1) + np.vstack([np.full((1, 3), .7 / 3), np.eye(3) * .7]), bary(12), bary(40)
+    for p in todo:
         p["back"] = np.zeros(len(p["T"]), bool)
         N = -face_normals(p["V"], p["T"])
-        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-15)
-        for t in ts:
+        size = np.linalg.norm(N, axis=1)
+        N /= np.maximum(size[:, None], 1e-15)
+        for t in range(len(N)):
             n, C = N[t], p["V"][p["T"][t]]
             x = np.cross((0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0), n)
             x /= max(np.linalg.norm(x), 1e-9)
-            D, m, got = H @ np.stack([x, np.cross(n, x), n]), C.mean(0), 0
+            D, got = H @ np.stack([x, np.cross(n, x), n]), 0
             if ground:
                 D = D[D[:, 2] > -.2]                                                       # eyes are above most things
-            for q in (m, *(m * .3 + C * .7)):
-                o = Vector(q + n * .0012)
+            for q in few @ C if size[t] < .0004 or not form and size[t] < .002 else some @ C if size[t] < .02 else many @ C:
+                o = Vector(q + n * .0003)
                 got += sum(cast(o, Vector(d))[0] is None for d in D)
                 if got > (not form):
                     p["back"][t] = True
                     break
+        if p["mat"].glow:                                                                  # what shines has no form with two sides: a second one, turned round
+            t = p.pop("back")
+            p["T"], p["uv"] = np.concatenate([p["T"], p["T"][t][:, ::-1]]), np.concatenate([p["uv"], p["uv"][t][:, ::-1]])
 
 
 def _seen(parts, ground, wall):
@@ -1725,16 +1726,23 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
             vol, area = abs(np.einsum("ij,ij->i", C[:, 0] - C[0, 0], np.cross(C[:, 1], C[:, 2])).sum()) / 6, sz[t].sum() / 2
             ext = np.ptp(C.reshape(-1, 3), axis=0)
             if seen[t].any() and np.linalg.norm(ext) >= small:
-                P.append(dict(i=i, t=t[seen[t]], n=int(seen[t].sum()), a=sz[t[seen[t]]].sum() / 2, thick=vol / max(area, 1e-9), all=t, c=C.reshape(-1, 3).mean(0), grow=0.0, row=False, lo=C.min((0, 1)), hi=C.max((0, 1))))
+                v = t if form == 1 and whole > 2400 and p.get("text") else t[seen[t]]                          # of a letter nothing is left out
+                P.append(dict(i=i, t=v, n=len(v), a=sz[v].sum() / 2, thick=vol / max(area, 1e-9), all=t, c=C.reshape(-1, 3).mean(0), grow=0.0, row=False, lo=C.min((0, 1)), hi=C.max((0, 1))))
     if not P:
         return res or parts
     least = lambda q: min(q["n"], 10 if q["n"] < 40 else 16)  # noqa: E731
+    for q in P:
+        q["read"] = False
+    big = [q for q in P if solid[q["i"]].get("text")]
+    if form == 1 and want > 2200 and sum(q["n"] for q in big) < .3 * want:      # what is painted on a lorry can still be read across the street
+        for q in big:
+            q["read"] = True
 
     def cost():
         r = np.array([math.sqrt(q["a"]) for q in P])
         r /= r.sum()
         for q, w in zip(P, r):
-            q["to"] = q["n"] if q["n"] <= 12 else int(min(q["n"], max(least(q), want * w)))
+            q["to"] = q["n"] if q["n"] <= 12 or q["read"] else int(min(q["n"], max(least(q), want * w)))
         return sum(q["to"] for q in P)
     if cost() > want * (1.5 if form == 1 else 1.2):         # rows of the same thing
         rows = {}

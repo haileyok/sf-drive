@@ -26,6 +26,16 @@ def slab(k, P, y0, y1, m, bev=.0, **kw):
         k.prism(P, -y1, -y0, m, bev, **kw)
 
 
+def cab(k, P, W, m, r=.075):
+    """pressed steel: the outline's corners and both rims are round"""
+    P = np.asarray(P, float)
+    a, b = P - np.roll(P, 1, 0), np.roll(P, -1, 0) - P
+    c = (a * b).sum(1) / np.maximum(np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1), 1e-9)
+    if k.lod < 2:
+        P = np.array(fillet(P, np.where(c < .88, r, 0), 3 if not k.lod else 1, closed=True))
+    slab(k, P, -W, W, m, r, steps=3)
+
+
 def both(k, fn):
     """the street side as it is, the kerb side by a half turn: fn(sign of x)"""
     for s in (1, -1):
@@ -88,15 +98,30 @@ def well(k, x, R, W, z0, f=1.28):
         k.tube([(a, s * (W + .006), b) for a, b in P], .024, BLACK, 5)
 
 
-def pane(k, P, W, s, m=GLASS):
+def pane(k, P, W, s, m=GLASS, wheel=False):
+    """a side window; what one makes out behind it (P goes round from the sill's front end): the back of a seat with its headrest and, where somebody drives, the upper half of the wheel"""
     slab(k, P, *((W + .001, W + .006) if s > 0 else (-W - .006, -W - .001)), m)
+    if m is not GLASS:
+        return
+    (a, z), b, top = P[0], P[1][0], P[2][1]
+    dim = lambda d: (W + .006, W + .006 + d) if s > 0 else (-W - .006 - d, -W - .006)  # noqa: E731
+    seat, x, h = Mat("plastic", "#1c2225", .2, wear=0, dirt=.05), b - .10 - .20 * (b - a), top - z
+    if b - a > .5:
+        slab(k, [(x - .15, z + .004), (x + .17, z + .004), (x + .19, z + h * .44), (x + .14, z + h * .56), (x - .06, z + h * .56), (x - .12, z + h * .46)], *dim(.0006), seat)
+        slab(k, [(x - .05, z + h * .60), (x + .12, z + h * .60), (x + .13, z + h * .80), (x + .09, z + h * .86), (x - .01, z + h * .86), (x - .05, z + h * .80)], *dim(.0006), seat)
+    if wheel:
+        o, r = a + .30, .19
+        A = np.linspace(.15, math.pi - .15, 11)
+        ring = [(o + (r * math.cos(t)) * .62 + r * math.sin(t) * .30, z + .006 + r * math.sin(t)) for t in A]
+        inner = [(o + ((r - .026) * math.cos(t)) * .62 + (r - .026) * math.sin(t) * .30, z + .006 + (r - .026) * math.sin(t)) for t in A]
+        slab(k, ring + inner[::-1], *dim(.0006), seat)
 
 
 def cabover(k, xf, W, R, m, H=2.28, L=1.72, z0=.48, ax=1.0, bumper=BLACK, crew=False, visor=None, marks=3):
     """a cab over its engine: flat face, large pane, doors behind the wheels' arch"""
     X = lambda x: xf + x  # noqa: E731
     b = z0 + (H - z0) * .53                      # the sill
-    slab(k, [(X(.06), z0)] + arch(X(ax), z0, R * 1.26, 11) + [(X(L), z0), (X(L), H), (X(.50), H), (X(.30), H - .05), (X(.05), b), (X(0), b - .12), (X(0), z0 + .12)], -W, W, m, .03)
+    cab(k, [(X(.06), z0)] + arch(X(ax), z0, R * 1.26, 11) + [(X(L), z0), (X(L), H), (X(.50), H), (X(.30), H - .05), (X(.05), b), (X(0), b - .12), (X(0), z0 + .12)], W, m)
     for s in (-1, 1):                            # lips of the arches, steps
         k.tube([(x, s * (W + .004), z) for x, z in arch(X(ax), z0, R * 1.27, 11)], .022, BLACK, 5)
         k.box((X(ax + R * 1.45 + .12), s * (W - .06), z0 - .06), (.34, .14, .03), GALV, .003) if L > ax + R * 1.26 + .3 else None
@@ -106,7 +131,7 @@ def cabover(k, xf, W, R, m, H=2.28, L=1.72, z0=.48, ax=1.0, bumper=BLACK, crew=F
     for y in (-.42, .36):                        # wipers
         k.beam(p + [0, y + .20, .02] + n * .014, p + (q - p) * .16 + [0, y - .30, 0] + n * .014, .014, .012, BLACK, (1, 0, 0), 0, detail=True)
     for s in (-1, 1):
-        pane(k, [(X(.20), b + .04), (X(1.16), b + .04), (X(1.16), H - .13), (X(.41), H - .13)], W, s)
+        pane(k, [(X(.20), b + .04), (X(1.16), b + .04), (X(1.16), H - .13), (X(.41), H - .13)], W, s, wheel=True)
         if crew:
             pane(k, [(X(1.36), b + .04), (X(L - .18), b + .04), (X(L - .18), H - .13), (X(1.36), H - .13)], W, s)
         k.box((X(1.06), s * (W + .014), b - .10), (.16, .022, .035), BLACK, .006, detail=True)
@@ -132,11 +157,11 @@ def hooded(k, xf, W, R, m, H=2.55, hood=1.35, L=2.95, z0=.62, ax=1.05, bumper=CH
     hz = z0 + .98 - low
     slab(k, [(X(.05), z0 + .08), (X(hood + .1), z0 + .08), (X(hood + .1), hz + .03), (X(hood * .55), hz - .02), (X(.22), hz - .10), (X(.06), hz - .22)], -W * .72, W * .72, m, .05)
     for s in (-1, 1):
-        P = [(X(.10), z0 - .06)] + arch(X(ax), z0 - .06, R * 1.18, 11) + [(X(hood + .16), z0 - .06), (X(hood + .16), z0 + .40), (X(ax + R * 1.0), z0 + .56 - low * .5), (X(.34), z0 + .58 - low * .5), (X(.10), z0 + .42 - low * .5)]
+        P = [(X(.10), z0 - .06)] + arch(X(ax), z0 - .06, R * 1.18, 11) + [(X(hood + .16), z0 - .06), (X(hood + .16), z0 + .50), (X(ax + R * 1.0), z0 + .72 - low * .5), (X(.38), z0 + .74 - low * .5), (X(.12), z0 + .56 - low * .5)]
         slab(k, P, *sorted((s * W * .66, s * W * .985)), m, .04)
         k.box((X(.085), s * W * .83, z0 + .30), (.05, W * .24, .17), CHROME, .02), k.box((X(.055), s * W * .83, z0 + .30), (.012, W * .19, .12), WHITE, .006), k.box((X(.10), s * W * .965, z0 + .30), (.06, .05, .14), AMBER, .008)
         k.box((X(hood + .55), s * (W - .10), z0 - .10), (.70, .22, .03), GALV, .003), k.box((X(hood + .55), s * (W - .06), z0 - .36), (.60, .20, .03), GALV, .003), k.box((X(hood + .55), s * (W - .20), z0 - .22), (.66, .04, .30), FRAME, .003)
-    slab(k, [(X(hood), z0), (X(L), z0), (X(L), H), (X(hood + .62), H), (X(hood + .42), H - .05), (X(hood + .06), hz + .05), (X(hood), hz)], -W, W, m, .035)
+    cab(k, [(X(hood), z0), (X(L), z0), (X(L), H), (X(hood + .62), H), (X(hood + .42), H - .05), (X(hood + .06), hz + .05), (X(hood), hz)], W, m)
     p, q = np.array([X(hood + .070), 0, hz + .09]), np.array([X(hood + .405), 0, H - .085])
     k.beam(p, q, 2 * W - .20, .014, GLASS, (1, 0, 0), .004)
     n = np.array([-(q - p)[2], 0, (q - p)[0]]) / np.linalg.norm(q - p)
@@ -144,7 +169,7 @@ def hooded(k, xf, W, R, m, H=2.55, hood=1.35, L=2.95, z0=.62, ax=1.05, bumper=CH
         k.beam(p + [0, y + .20, .0] + n * .014, p + (q - p) * .16 + [0, y - .30, 0] + n * .014, .014, .012, BLACK, (1, 0, 0), 0, detail=True)
     e = X(hood + 1.30) if crew else X(L - .26)
     for s in (-1, 1):
-        pane(k, [(X(hood + .20), hz + .10), (e, hz + .10), (e, H - .14), (X(hood + .51), H - .14)], W, s)
+        pane(k, [(X(hood + .20), hz + .10), (e, hz + .10), (e, H - .14), (X(hood + .51), H - .14)], W, s, wheel=True)
         if crew:
             pane(k, [(e + .18, hz + .10), (X(L - .20), hz + .10), (X(L - .20), H - .14), (e + .18, H - .14)], W, s)
         k.box((e - .10, s * (W + .014), hz - .02), (.16, .022, .035), BLACK, .006, detail=True)
@@ -385,7 +410,7 @@ def dump_truck(k):
                 bed()
     else:
         bed()
-    side_words(k, L, 1.40 if not small else 1.12, W, ("STEEP STREET PAVING", "HARDPAN & SONS", "O. QUILL TRUCKING", "BIG DUST DEMOLITION", "SLOPE & SHOVEL")[n], ("Oswald", "AlfaSlabOne", "Rye", "Anton", "Oswald")[n], .115 if not small else .085, "#e9e6da" if n in (2, 4) else "#24282c", .95 if not small else .8, xf + (2.05 if not small else .72))
+    side_words(k, L, 1.40 if not small else 1.12, W, ("STEEP STREET PAVING", "HARDPAN & SONS", "O. QUILL TRUCKING", "BIG DUST DEMOLITION", "SLOPE & SHOVEL")[n], ("Oswald", "AlfaSlabOne", "Rye", "Anton", "Oswald")[n], .125 if not small else .11, "#e9e6da" if n in (2, 4) else "#24282c", 1.0 if not small else .92, xf + (2.05 if not small else .72))
     beacon(k, xc - .35, 0, 2.62 if not small else 2.20)
 
 
@@ -553,7 +578,7 @@ def refuse_truck(k):
     t, f = (("FOG CITY SANITARY", "Oswald"), ("PAPER GLASS TIN", "RobotoCondensed"), ("OLD REEK REFUSE", "Rye"), ("FOG CITY SANITARY", "Oswald"))[n]
     side_words(k, L, z + (top - z) * .56, B + .043, t, f, .26 if small else .40, "#efeade" if n != 2 else "#3a4a40", (x1 - x0) - .9, (x0 + x1) / 2)
     side_words(k, L, z + (top - z) * .56 - (.30 if small else .46), B + .043, ("FOOD SCRAPS & GARDEN", "KEEP IT DRY, PLEASE", "SINCE BEFORE THE FIRE", "NARROW STREETS CREW")[n], "BarlowCondensed-Bold", .13 if small else .18, "#efeade" if n != 2 else "#3a4a40", (x1 - x0) - 1.2, (x0 + x1) / 2)
-    side_words(k, L, 1.35 if small else 1.75, W, ("614", "227", "9", "38")[n], "BarlowCondensed-Bold", .15, "#24282c" if n != 3 else "#efeade", .4, xf + .75)
+    side_words(k, L, 1.30 if small else 1.58, W, ("614", "227", "9", "38")[n], "BarlowCondensed-Bold", .15, "#24282c" if n != 3 else "#efeade", .4, xf + .75)
 
 
 @kind("fire_engine", 3, {}, "trucks", scale=(1, 1), budget=18500, coarse=1750)
@@ -570,13 +595,13 @@ def fire_engine(k):
     H, z0, Lc = 2.72, .60, 3.35
     X = lambda x: xf + x  # noqa: E731
     low = [(X(.25), z0)] + arch(X(2.25), z0, R * 1.28, 13)
-    slab(k, low + [(X(Lc), z0), (X(Lc), 1.72), (X(.22), 1.72), (X(.18), z0 + .4)], -W, W, red, .03)
-    slab(k, [(X(.22), 1.70), (X(Lc), 1.70), (X(Lc), H + (.18 if n != 2 else 0)), (X(1.75), H + (.18 if n != 2 else 0)), (X(1.55), H), (X(.62), H), (X(.40), H - .08)], -W, W, top_, .04)
+    slab(k, low + [(X(Lc), z0), (X(Lc), 1.72), (X(.22), 1.72), (X(.18), z0 + .4)], -W, W, red, .06, steps=3)
+    cab(k, [(X(.22), 1.70), (X(Lc), 1.70), (X(Lc), H + (.18 if n != 2 else 0)), (X(1.75), H + (.18 if n != 2 else 0)), (X(1.55), H), (X(.62), H), (X(.40), H - .08)], W, top_, .07)
     p, q = np.array([X(.243), 0, 1.76]), np.array([X(.395), 0, H - .13])
     for y in (-.56, .56):
         k.beam(p + [0, y, 0], q + [0, y, 0], 1.06, .014, GLASS, (1, 0, 0), .004)
     for s in (-1, 1):
-        pane(k, [(X(.40), 1.76), (X(1.38), 1.76), (X(1.38), H - .14), (X(.56), H - .14)], W, s), pane(k, [(X(1.62), 1.76), (X(1.95), 1.76), (X(1.95), H - .14), (X(1.62), H - .14)], W, s), pane(k, [(X(2.42), 1.76), (X(3.12), 1.76), (X(3.12), H - .14), (X(2.42), H - .14)], W, s)
+        pane(k, [(X(.40), 1.76), (X(1.38), 1.76), (X(1.38), H - .14), (X(.56), H - .14)], W, s, wheel=True), pane(k, [(X(1.62), 1.76), (X(1.95), 1.76), (X(1.95), H - .14), (X(1.62), H - .14)], W, s), pane(k, [(X(2.42), 1.76), (X(3.12), 1.76), (X(3.12), H - .14), (X(2.42), H - .14)], W, s)
         k.tube([(x, s * (W + .004), zz) for x, zz in arch(X(2.25), z0, R * 1.29, 13)], .030, CHROME, 6)
         for x in (1.48, 3.20):
             k.tube([(X(x), s * (W + .03), 1.05), (X(x), s * (W + .05), 2.30)], .016, CHROME, 7)
@@ -1007,16 +1032,16 @@ def parking_cart(k):
         k.tube([(X(.75), s * W, 1.10), (X(.66), s * (W + .16), 1.18)], .010, BLACK, 5), k.box((X(.65), s * (W + .20), 1.22), (.04, .15, .11), BLACK, .012)
         # doors: only panes in a frame, one slid open
         op = .55 if s < 0 and n != 1 else 0
-        pane(k, [(X(.80) + op, .52), (X(1.68) + op * .3, .52), (X(1.68) + op * .3, 1.60), (X(1.02) + op, 1.60), (X(.80) + op, 1.02)], W - .035, s, Mat("ceramic", "#3a4a50", .05, wear=0, dirt=.2)) if not op else None
+        pane(k, [(X(.80) + op, .52), (X(1.68) + op * .3, .52), (X(1.68) + op * .3, 1.60), (X(1.02) + op, 1.60), (X(.80) + op, 1.02)], W - .035, s, Mat("plastic", "#2c3a40", .05, wear=0, dirt=.08)) if not op else None
     k.pillow((X(1.45), 0, .62), (.40, .80, .14), BLACK, .04, (3, 4, 1)), k.pillow((X(1.66), 0, .98), (.12, .78, .58), BLACK, .04, (2, 4, 3))
     k.tube([(X(.98), -.02, .80), (X(1.10), -.02, .98)], .02, BLACK, 7), k.tube([(X(1.12) + .06 * math.cos(a), -.02 + .17 * math.sin(a), 1.00 + .14 * math.cos(a)) for a in np.linspace(0, TAU, 17)[:-1]], .012, BLACK, 6, closed=True)
     p, q = np.array([X(.585), 0, .90]), np.array([X(.935), 0, 1.62])
-    k.beam(p, q, 2 * W - .18, .012, Mat("ceramic", "#3a4a50", .05, wear=0, dirt=.2), (1, 0, 0), .002)
+    k.beam(p, q, 2 * W - .18, .012, Mat("plastic", "#2c3a40", .05, wear=0, dirt=.08), (1, 0, 0), .002)
     k.loft([np.column_stack([rrect(.86 * f, 2 * W * f, .10, 3) + [X(1.38), 0], np.full(16, h)]) for h, f in ((1.68, .97), (1.72, 1.0), (1.76, .92))], m, sharp=50)
     beacon(k, X(1.40), 0, 1.76, AMBER, .055)
     k.box((X(.02), 0, zz + .12), (.10, .8, .12), BLACK, .02)
     if n < 2:
-        k.box((X(2.32), 0, 1.02), (1.18, 2 * W - .06, .22), m, .04), k.box((X(2.32), 0, 1.36), (1.12, 2 * W - .10, .48), Mat("ceramic", "#3a4a50", .06, wear=0, dirt=.25), .05), k.box((X(2.32), 0, 1.62), (1.20, 2 * W - .06, .08), m, .03)
+        k.box((X(2.32), 0, 1.02), (1.18, 2 * W - .06, .22), m, .04), k.box((X(2.32), 0, 1.36), (1.12, 2 * W - .10, .48), Mat("plastic", "#2c3a40", .06, wear=0, dirt=.08), .05), k.box((X(2.32), 0, 1.62), (1.20, 2 * W - .06, .08), m, .03)
         for s in (-1, 1):
             k.box((X(2.32), s * (W + .004), .74), (1.1, .006, .10), Mat("plastic", ("#2f5f9a", "#3f7a4a")[n], .3, wear=0), 0)
         side_words(k, L, .74, W + .007, ("PARKING CONTROL", "METERS & CURBS")[n], "BarlowCondensed-Bold", .085, "#f2f0e8", .95, X(2.32))
