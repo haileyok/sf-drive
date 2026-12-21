@@ -535,6 +535,24 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
     return np.clip(b, .18, 1.22)
 
 
+def sunk(ob, L):
+    """moves the faces of `lm_engraved` 4 cm behind their wall for the time of the bake; returns where everything was, or None"""
+    me = ob.data
+    k = [i for i, m in enumerate(me.materials) if m.name.startswith("lm_engraved")]
+    if not k:
+        return None
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    new = co.reshape(-1, 3).copy()
+    for p in me.polygons:
+        if p.material_index in k:
+            for v in p.vertices:
+                new[v] = co.reshape(-1, 3)[v] - np.array(p.normal) * .04
+    me.vertices.foreach_set("co", new.ravel())
+    me.update()
+    return co
+
+
 def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     """puts dirt and light on a form. The near one (own) makes the two sheets as well. W: what the near form's call returned, for the middle form"""
     s = bpy.context.scene
@@ -549,6 +567,7 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     has = (of >= 0)[L["of"]]
     lights = lamps(floods["lamps"]) if floods else []
     C = Corners(ob, ~has)
+    flat = sunk(ob, L)                  # letters cut into a wall lie on it and must not shade it
     hid = _alone(ob, (C.ob, *lights))
     lkit.glow(False)
     for o in lights:
@@ -680,6 +699,8 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     else:
         c[:, 3] = 1
     ca.foreach_set("color", c.ravel())
+    if flat is not None:
+        me.vertices.foreach_set("co", flat)
     me.update()
     log(f"{ob.name}: {has.mean():.2f} of the corners lie in patches, AO {got['ao'][~has].mean():.2f}, rain {rain[~has].mean():.2f}")
     return light
