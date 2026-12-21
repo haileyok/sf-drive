@@ -19,6 +19,8 @@ export interface Wall {
   lo: number;
   /** projections found in the footprint, in metres along the wall */
   bays: { u0: number; u1: number; p: number }[];
+  /** joins two pieces of one front that stand one behind the other */
+  jog?: true;
 }
 
 interface E {
@@ -120,7 +122,7 @@ function front(run: E[], wantBays: boolean): Wall[] {
   const out: Wall[] = [];
   const X = (u: number, w: number) => ox + tx * u + tz * w, Z = (u: number, w: number) => oz + tz * u - tx * w;
   ps.forEach((p, i) => {
-    if (i) { const q = ps[i - 1], y = G(p.u0); out.push({ x0: X(p.u0, q.w), z0: Z(p.u0, q.w), x1: X(p.u0, p.w), z1: Z(p.u0, p.w), k: "side", shop: false, d: 99, ga: y, gb: y, gp: [], lo, bays: [] }); }
+    if (i) { const q = ps[i - 1], y = G(p.u0); out.push({ x0: X(p.u0, q.w), z0: Z(p.u0, q.w), x1: X(p.u0, p.w), z1: Z(p.u0, p.w), k: "side", shop: false, d: 99, ga: y, gb: y, gp: [], lo, bays: [], jog: true }); }
     out.push({
       x0: X(p.u0, p.w), z0: Z(p.u0, p.w), x1: X(p.u1, p.w), z1: Z(p.u1, p.w), k: "street", shop, d: dl ? d / dl - p.w : 99, ga: G(p.u0), gb: G(p.u1), gp: g.filter((q) => q[0] > p.u0 + 0.01 && q[0] < p.u1 - 0.01).flatMap((q) => [q[0] - p.u0, q[1]]), lo,
       bays: bays.filter((b) => (b.u0 + b.u1) / 2 > p.u0 && (b.u0 + b.u1) / 2 < p.u1).map((b) => ({ u0: Math.max(0.05, b.u0 - p.u0), u1: Math.min(p.u1 - p.u0 - 0.05, b.u1 - p.u0), p: b.p })).sort((a, b) => a.u0 - b.u0),
