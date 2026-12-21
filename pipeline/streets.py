@@ -80,7 +80,9 @@ def gather(sig):
     import streets_furniture
     import streets_landmarks
     import streets_lamps
+    import streets_lanes
     import streets_signs
+    import streets_tidy
     import streets_trees
     P = Props()
     P.merge(sig)
@@ -102,6 +104,10 @@ def gather(sig):
     P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
     P.merge(streets_cable.run())
     log("two at one place", singles(P.rows))
+    log("one pole", dict(streets_tidy.tidy(P.rows)))
+    g = json.loads((OUT / "roadgraph.json").read_text())
+    log("lanes", dict(streets_lanes.free(P.rows, g["edges"])))
+    streets_lanes.put(OUT / "roadgraph.json", g)
     log("landmarks", streets_landmarks.clear(P.rows))
     return P
 

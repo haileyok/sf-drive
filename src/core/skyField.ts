@@ -10,6 +10,7 @@ import { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
 import type { HeightMeta } from "./heights";
+import { renew } from "./net";
 import type { Sky } from "./sky";
 
 /**
@@ -188,7 +189,7 @@ export class SkyField {
   /** milliseconds are up to the card; this counts squares worked out */
   done = 0;
 
-  constructor(scene: Scene, private readonly env: Env, private readonly sky: Sky, private readonly aerial: BaseTexture, private readonly land: Tops) {
+  constructor(private readonly scene: Scene, private readonly env: Env, private readonly sky: Sky, private readonly aerial: BaseTexture, private readonly land: Tops) {
     const engine = (this.engine = scene.getEngine() as Card), gl = engine._gl, C = Constants, { nx, nz } = land.meta;
     this.quad = new EffectRenderer(engine);
     this.trace = new EffectWrapper({ engine, name: "skyField", fragmentShader: TRACE, uniformNames: ["land", "most", "square", "sunDir", "sunE", "rect"], samplerNames: ["tops", "shade", "field", "skyCube", "aerial"] });
@@ -220,6 +221,13 @@ export class SkyField {
     land.levels.forEach((d, i) => gl.texSubImage2D(gl.TEXTURE_2D, i, 0, 0, nx >> i, nz >> i, gl.RG_INTEGER, gl.UNSIGNED_SHORT, d));
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
     land.levels.length = 0;                                               // it's on the card now
+  }
+
+  /** The heights of the whole map, when it began with coarser ones (firstMaps.ts). */
+  async renew(levels: Uint16Array<ArrayBuffer>[]): Promise<void> {
+    const { nx, nz } = this.land.meta, gl = this.engine._gl;
+    for (const [i, d] of levels.entries()) await renew(this.scene, this.tops, i, nx >> i, nz >> i, gl.RG_INTEGER, gl.UNSIGNED_SHORT, 2, d);
+    this.calm = 0;                                                        // all of it once more
   }
 
   private common(e: Effect): void {

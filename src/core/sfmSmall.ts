@@ -5,22 +5,50 @@ import type { MeshData } from "./sfm";
  * small ones of either sign are small, all low bytes first and then all high bytes. For a worker: the player's browser may have no compiler, so
  * every loop does as little as it can.
  */
-export interface Small { type: "z16" | "up" | "stretch"; offset: number; size: number; from?: number[]; step?: number; middle?: [number, number]; near?: number; far?: number; share?: number }
+export interface Small {
+  type: "z16" | "z24" | "z8" | "same" | "up" | "stretch"; offset: number; size: number; from?: number[]; step?: number | number[];
+  /** `z8` and `same`: what it is, how many of its columns are written, or the one value that every corner has */
+  of?: "f32" | "i8n" | "u8n"; given?: number; value?: number[];
+  middle?: [number, number]; near?: number; far?: number; share?: number;
+}
 /** `cells`: houses in each square, and where the first corner is. How many corners, outlines and roof triangles there are in all. */
 export interface Blocks { cells: [number, number, number][]; points: number; rings: number; tris: number; step: number; data: Record<string, number> }
 
-/** Whole numbers in steps, a running sum for each of `size` columns. */
+/** Whole numbers in steps, a running sum for each of `size` columns; of two or three bytes. */
 export function positions(b: Uint8Array, at: number, n: number, a: Small): Float32Array {
-  const size = a.size, step = a.step!, out = new Float32Array(n * size);
+  const size = a.size, wide = a.type === "z24", bytes = wide ? 3 : 2, out = new Float32Array(n * size);
   for (let k = 0; k < size; k++) {
-    const lo = at + 2 * k * n, hi = lo + n;
+    const lo = at + bytes * k * n, hi = lo + n, top = hi + n, step = typeof a.step === "number" ? a.step : a.step![k];
     let v = a.from![k];
-    for (let i = 0, o = k; i < n; i++, o += size) {
-      const z = b[lo + i] | (b[hi + i] << 8);
-      v += (z >>> 1) ^ -(z & 1);
-      out[o] = v * step;
-    }
+    if (wide)
+      for (let i = 0, o = k; i < n; i++, o += size) {
+        const z = b[lo + i] | (b[hi + i] << 8) | (b[top + i] << 16);
+        v += (z >>> 1) ^ -(z & 1);
+        out[o] = v * step;
+      }
+    else
+      for (let i = 0, o = k; i < n; i++, o += size) {
+        const z = b[lo + i] | (b[hi + i] << 8);
+        v += (z >>> 1) ^ -(z & 1);
+        out[o] = v * step;
+      }
   }
+  return out;
+}
+
+/** Whole bytes, a running sum for each of the columns that are written; the others stay 0. */
+export function bytes(b: Uint8Array, at: number, n: number, a: Small): Int8Array | Uint8Array {
+  const { size } = a, out = new Uint8Array(n * size);
+  for (let k = 0, p = at; k < a.given!; k++)
+    for (let i = 0, o = k, v = 0; i < n; i++, o += size) { const z = b[p++]; out[o] = v += (z >>> 1) ^ -(z & 1); }
+  return a.of === "i8n" ? new Int8Array(out.buffer) : out;
+}
+
+/** The same value for every corner. */
+export function same(n: number, a: Small): Float32Array | Int8Array | Uint8Array {
+  const { size } = a, v = a.value!, out = a.of === "f32" ? new Float32Array(n * size) : a.of === "i8n" ? new Int8Array(n * size) : new Uint8Array(n * size);
+  if (size === 1) return out.fill(v[0]);
+  if (n && v.some((x) => x !== 0)) { out.set(v); for (let have = size; have < out.length; have *= 2) out.copyWithin(have, 0, have); }
   return out;
 }
 
@@ -37,13 +65,13 @@ export function upward(b: Uint8Array, at: number, n: number): Int8Array {
   return out;
 }
 
-/** Corners as their distance behind the highest one so far, 0: a new one. */
-export function corners(b: Uint8Array, at: number, n: number): Uint32Array {
-  const out = new Uint32Array(n), m = n / 3;
+/** Corners as their distance behind the highest one so far, 0: a new one. `wide`: of three bytes. */
+export function corners(b: Uint8Array, at: number, n: number, wide = false): Uint32Array {
+  const out = new Uint32Array(n), m = n / 3, two = 2 * n;
   let next = 0;
   for (let t = 0, o = 0; t < m; t++)
     for (let k = 0, p = at + t; k < 3; k++, p += m) {
-      const z = b[p] | (b[p + n] << 8);
+      const z = wide ? b[p] | (b[p + n] << 8) | (b[p + two] << 16) : b[p] | (b[p + n] << 8);
       out[o++] = z ? next - z : next++;
     }
   return out;
