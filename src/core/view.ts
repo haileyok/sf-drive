@@ -38,6 +38,9 @@ export class Horizon {
   known = false;
   /** goes up by one with every look, and whenever `known` changes */
   round = 0;
+  /** goes up by one with the first look by other heights: what the old ones hid has to be asked again */
+  map = 0;
+  private other = false;
   /** heights of the ground and the houses, for skyField.ts; whoever takes them sets this to null */
   tops: Uint16Array<ArrayBuffer>[] | null = null;
   /** how high the highest of each tile of the map stands, in metres, row by row */
@@ -60,6 +63,7 @@ export class Horizon {
       this.seen = m.known;
       this.cost = m.cost;
       this.round++;
+      if (this.other) { this.other = false; this.map++; }
     };
   }
 
@@ -72,6 +76,7 @@ export class Horizon {
     this.worker = h.worker;
     this.spare = new Float32Array(AROUND * STEPS);
     this.asked.x = NaN;
+    this.other = true;
     this.tops = h.tops;
     this.roofs = h.roofs;
     this.listen();
