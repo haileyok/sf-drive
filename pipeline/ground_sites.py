@@ -18,6 +18,8 @@ from shapely.geometry import Polygon
 DRIVE = Polygon([(447.45, 1588.48), (452.83, 1590.22), (460.71, 1575.03), (461.62, 1571.53), (466.15, 1572.31), (468.86, 1556.54), (463.63, 1555.64), (463.44, 1554.39), (460.54, 1544.66),
                  (455.11, 1543.83)])
 LAWN = Polygon([(443.63, 1610.76), (447.01, 1591.04), (451.94, 1592.50), (454.90, 1590.57), (460.29, 1577.49), (459.63, 1591.38), (455.95, 1612.87)])
+# up to the drive
+LAWN = shapely.union_all([LAWN, Polygon([(447.45, 1588.48), (447.01, 1591.04), (451.94, 1592.50), (454.90, 1590.57), (460.29, 1577.49), (460.71, 1575.03), (452.83, 1590.22)])], grid_size=0.001)
 WALK = Polygon([(458.51, 1613.31), (462.20, 1591.82), (464.95, 1575.76), (460.71, 1575.03), (459.63, 1591.38), (455.95, 1612.87)])
 ALONG = float(np.arctan2(1588.48 - 1543.83, 447.45 - 455.11)) - np.pi / 2          # across the street, so that the long joints run along it
 STONE, BORDER, COURSE = 2, 3, 0.30
@@ -45,7 +47,9 @@ def courts():
     return _border(DRIVE, STRIPES) + [(DRIVE, STRIPES, t + 4.0 * STONE), (WALK, STRIPES, t + 4.0 * STONE)]
 
 
-AREAS = [(DRIVE, "path"), (WALK, "path"), (LAWN, "grass")]
+# ---- the Peace Plaza: paving from the sidewalk of Geary Boulevard to the foot of the stair
+FOOT = Polygon([(-1201.3, 728.5), (-1201.3, 736.05), (-1192.6, 737.6), (-1190.4, 737.5), (-1190.4, 729.0)])
+AREAS = [(DRIVE, "path"), (WALK, "path"), (LAWN, "grass"), (FOOT, "path")]
 _W = float(np.arctan2(-np.cos(ALONG), -np.sin(ALONG)) % (2 * np.pi))                # out into the street
 CUTS = [(448.35, 1583.3, 5.0, _W), (454.3, 1548.9, 5.0, _W)]
 

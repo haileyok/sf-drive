@@ -189,6 +189,10 @@ def overlays():
         c = "dirt" if t.get("surface") in ("dirt", "ground", "unpaved", "compacted", "gravel", "fine_gravel", "earth") or hw == "path" and not t.get("surface") else "path"
         g = g.simplify(0.15).buffer(min(w, 6) / 2, quad_segs=2, cap_style="flat").intersection(wide)
         out[c].append((shapely.unary_union([g.intersection(green)] + [g.intersection(lots[i]) for i in lst.query(g, predicate="intersects")]), t))
+    # what is set by hand goes before all that lies there on the map
+    own, there = [g for g, _ in ground_sites.AREAS], shapely.union_all([g for g, _ in ground_sites.AREAS])
+    for c, l in out.items():
+        out[c] = [(g if any(g is q for q in own) or not g.intersects(there) else g.difference(there), t) for g, t in l]
     return out
 
 
