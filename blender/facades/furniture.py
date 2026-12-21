@@ -275,6 +275,28 @@ class Light:
         return out
 
 
+def girdled(T, of, V, N, F):
+    """Corners half way up something round that lie in what is wrapped around it, a barrel's under its hoop: no light comes there, and it is dark as far as the next corner."""
+    P = V + N * 0.004; bad = np.zeros(len(V), bool)
+    for a in set(of.tolist()):
+        if T[a].kind != "cyl": continue
+        z0, z1 = T[a].p[2:4]; own = np.flatnonzero((of == a) & (V[:, 2] > z0 + 0.01) & (V[:, 2] < z1 - 0.01))
+        for b, t in enumerate(T):
+            if b == a or t.kind != "cyl" or not len(own): continue
+            x, y, w0, w1, r0, r1, _ = t.p; q = P[own]; bad[own] |= (q[:, 2] > w0) & (q[:, 2] < w1) & (np.hypot(q[:, 0] - x, q[:, 1] - y) < r0 + (r1 - r0) * (q[:, 2] - w0) / max(w1 - w0, 1e-6))
+    return bad
+
+
+def passed_on(L, bad, F):
+    """The light of the corners around them for those that are `bad`."""
+    L, left = L.copy(), bad.copy(); E = np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]]); E = np.concatenate([E, E[:, ::-1]])
+    while left.any():
+        e = E[left[E[:, 0]] & ~left[E[:, 1]]]
+        if not len(e): break
+        n = np.bincount(e[:, 0], minlength=len(L)); got = n > 0; L[got] = np.bincount(e[:, 0], L[e[:, 1]], len(L))[got] / n[got]; left &= ~got
+    return L
+
+
 def far(r, gone, n=1024, m=640):
     """How far what stays in the pictures is from their camera, along the view (metres), one ray in the middle of each pixel. The first row is the floor."""
     from embreex import rtcore_scene
@@ -306,6 +328,9 @@ if __name__ == "__main__":
         at = np.cumsum([0] + [len(p[0]) for p in parts]); V, N, group, of, Q = (np.concatenate([p[c] for p in parts]) for c in (0, 1, 3, 4, 5)); F = np.concatenate([p[2] + o for p, o in zip(parts, at)])
         N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9); m = [T[a].m for a in of]; light = {}
         for grp in ("day", "ceil"): light[grp] = Light(there, grp).at_(Q, N); print(i, grp, "mean", light[grp].mean().round(4), flush=True)
+        hidden = girdled(T, of, V, N, F)
+        for grp in light: light[grp] = passed_on(light[grp], hidden, F)
+        if hidden.any(): print(i, "corners under a hoop", hidden.sum(), "on", len(set(of[hidden].tolist())), flush=True)
         np.savez(out / f"room_{i:02d}.npz", V=V, N=N, F=F, group=group, of=of, c=np.array([q.c for q in m]), rough=np.array([q.rough for q in m]), metal=np.array([q.metal for q in m]), glow=np.array([q.emit if q.grp == "ceil" else 0 for q in m]), day=light["day"], ceil=light["ceil"], box=np.array([r.W, r.H, r.D]), gone=gone, taken=np.array(sorted(a for g in G for a in g)))
         np.save(out / f"gone_{i:02d}.npy", gone); np.save(out / f"far_{i:02d}.npy", far(r, set(gone.tolist())).astype(np.float32))
         print(i, "things", len(T), "taken", sum(map(len, G)), "corners", len(V), "triangles", len(F), flush=True)
