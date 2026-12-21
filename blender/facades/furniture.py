@@ -229,10 +229,12 @@ def drawn(t, solid, own, D):
 
 
 # strokes of letters in a cell one wide and one high (x0, x1, y0, y1): T H M W, then I O A U. Every second shop is the mirror image of its room, so there are only letters that stay
-# themselves in a mirror
+# themselves in a mirror, and names that are nothing real read from either end (never put them together at random: words come out that nobody wants on a box)
+NAMES = "TAMIWO WUMATI MUTIHA TOMAWI HITUMA OWATIM MITOWA WATUHI AMIWUT TIWOMA UMATOH IWATOM TAWO MITU WIMA HUMI UTAWI MIHUT".split()
 LETTERS = (((0, 1, 0.74, 1), (0.36, 0.64, 0, 0.74)), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.38, 0.62)), ((0, 0.24, 0, 1), (0.76, 1, 0, 1), (0.24, 0.76, 0.78, 1), (0.4, 0.6, 0.36, 0.78)),
            ((0, 0.24, 0, 1), (0.76, 1, 0, 1), (0.24, 0.76, 0, 0.22), (0.4, 0.6, 0.22, 0.64)), ((0.36, 0.64, 0, 1),), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.76, 1), (0.28, 0.72, 0, 0.24)),
            ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0.76, 1), (0.28, 0.72, 0.34, 0.54)), ((0, 0.28, 0, 1), (0.72, 1, 0, 1), (0.28, 0.72, 0, 0.24)))
+STROKES = dict(zip("THMWIOAU", LETTERS))
 
 
 def printed(t, solid, own):
@@ -240,7 +242,7 @@ def printed(t, solid, own):
     triangles, colour of each corner]. On the sides, which one only sees aslant, there are no letters, just where they would be."""
     lo, hi, c = np.array(t.p[0:6:2]), np.array(t.p[1:6:2]), t.m.c; size = hi - lo; but = np.ones(len(solid[0]), bool); but[own] = False; V, N, F, C = [], [], [], []
     q = np.random.default_rng([int(v * 1000) for v in c]); pick = lambda a: np.array(a[q.integers(len(a))]); light = c.mean() > 0.33
-    dark = ((0.5, 0.04, 0.03), (0.03, 0.08, 0.26), (0.04, 0.17, 0.08), (0.05, 0.05, 0.055), (0.62, 0.3, 0.03)); pale = ((0.78, 0.75, 0.66), (0.78, 0.75, 0.66), (0.76, 0.55, 0.1), (0.7, 0.74, 0.76)); d, e = pick(dark if light else pale), pick(pale if light else dark); kind, first = q.integers(5), q.integers(2); word = [q.integers(4) + 4 * ((i + first) % 2) for i in range(q.integers(4, 7))]
+    dark = ((0.5, 0.04, 0.03), (0.03, 0.08, 0.26), (0.04, 0.17, 0.08), (0.05, 0.05, 0.055), (0.62, 0.3, 0.03)); pale = ((0.78, 0.75, 0.66), (0.78, 0.75, 0.66), (0.76, 0.55, 0.1), (0.7, 0.74, 0.76)); d, e = pick(dark if light else pale), pick(pale if light else dark); kind, word = q.integers(5), NAMES[q.integers(len(NAMES))]
     for ax, s in ((1, -1), (0, -1), (0, 1)):
         o = 1 - ax; w, h = size[o], size[2]; g = np.array([[(lo + hi)[o] / 2 + a * w * 0.4, lo[2] + h * b] for a in (-1, 0, 1) for b in (0.15, 0.85)]); P = np.zeros((6, 3)); P[:, ax] = (hi if s > 0 else lo)[ax] + s * 0.024; P[:, o], P[:, 2] = g[:, 0], g[:, 1]
         if min(w, h) < 0.07 or buried(P, solid, but).all(): continue
@@ -252,7 +254,7 @@ def printed(t, solid, own):
             k = len(word); W = (b - a) / k
             if ax == 0: piece(a, b - W * 0.4, y0 + (y1 - y0) * 0.15, y1 - (y1 - y0) * 0.15, col, up); return
             for i, l in enumerate(word):
-                for x0, x1, z0, z1 in LETTERS[l]: piece(a + W * (i + x0 * 0.76), a + W * (i + x1 * 0.76), y0 + (y1 - y0) * z0, y0 + (y1 - y0) * z1, col, up)
+                for x0, x1, z0, z1 in STROKES[l]: piece(a + W * (i + x0 * 0.76), a + W * (i + x1 * 0.76), y0 + (y1 - y0) * z0, y0 + (y1 - y0) * z1, col, up)
         ink = np.array((0.05, 0.05, 0.06))
         for pack in range(many):
             if kind == 0: piece(0, 1, 0.33, 0.69, d); name(0.42, 0.6, c); piece(0.16, 0.7, 0.12, 0.16, d)
