@@ -29,7 +29,7 @@ import ground_yards
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id
 from ground_io import put, tile_file
-from ground_surface import CURB_H
+from ground_surface import CURB_H, shore
 from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
@@ -99,16 +99,6 @@ def _init(far=False):
     _g["portals"] = shapely.union_all(W["portals"]) if W["portals"] and not far else None
     for ij, l in W["meshes"].items():
         _g["extra"][ij] = _g["extra"].get(ij, []) + l
-
-
-def shore():
-    """Cells of the bay within three metres of land, and for each the cell of land next to it: (2, n) places in the height fields."""
-    from scipy.ndimage import distance_transform_edt
-
-    bay = (np.load(WORK / "ground_class0.npy", mmap_mode="r") == 6) & (np.load(WORK / "ground_h_street.npy", mmap_mode="r") == 0)
-    d, (r, c) = distance_transform_edt(bay, return_indices=True)
-    a = np.flatnonzero(bay & (d < 3.5))
-    return np.array([a, (r * bay.shape[1] + c).ravel()[a]])
 
 
 def open_up(tiles, wells):

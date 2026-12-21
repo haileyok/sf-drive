@@ -603,6 +603,14 @@ def class0():
     return cls
 
 
+def shore():
+    """Cells of the bay within three metres of land, and for each the cell of land next to it: (2, n) places in the height fields."""
+    bay = (np.load(WORK / "ground_class0.npy", mmap_mode="r") == 6) & (np.load(WORK / "ground_h_street.npy", mmap_mode="r") == 0)
+    d, (r, c) = distance_transform_edt(bay, return_indices=True)
+    a = np.flatnonzero(bay & (d < 3.5))
+    return np.array([a, (r * bay.shape[1] + c).ravel()[a]])
+
+
 def write_height_bin(H):
     """2 m grid, uint16, over the core plus 64 m."""
     m, st = 64, 2
@@ -730,7 +738,10 @@ def walls():
     street = np.load(WORK / "ground_h_top.npy")
     put(WORK / "ground_h_final.npy", np.where(behind >= 1.0, lot, street).astype(np.float32))
     # the game's coarse grid would smear a wall over the sidewalk: there the paving wins
-    write_height_bin(np.where(behind >= 2.9, lot, street))
+    grid = np.where(behind >= 2.9, lot, street)
+    to, of = shore()
+    grid.ravel()[to] = grid.ravel()[of]                          # or it falls towards the bay in front of a quay's edge
+    write_height_bin(grid)
 
 
 if __name__ == "__main__":
