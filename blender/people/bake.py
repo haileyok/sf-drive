@@ -577,7 +577,8 @@ def lift(p, L, others=()):
     m = smile(p, L); x = p["x"].copy()
     for q in others:
         if q["kind"] == "beard":
-            for k in ("x", "x0", "x1"): q[k] = q[k] + carried(x, m, q[k])
+            for k in ("x", "x0", "x1"):
+                if k in q: q[k] = q[k] + carried(x, m, q[k])
             if q.get("locks") is not None: q["locks"]["c"] = q["locks"]["c"] + carried(x, m, q["locks"]["c"])
     for k in ("x", "x0", "x1", "bare"):
         if k in p: p[k] = p[k] + m
