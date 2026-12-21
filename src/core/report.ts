@@ -109,6 +109,25 @@ export function loaded(what: "street" | "all", mb: number): void {
   send("loaded", { which: what, mb: Math.round(mb), wasm: head?.wasm, sums: head?.sums, page_ms: n ? Math.round(n.responseEnd) : 0 });
 }
 
+/**
+ * How long the card itself takes for a frame, every fiftieth one, where the browser tells (EXT_disjoint_timer_query_webgl2): it says whether the card or this program holds up
+ * the pictures. The answer is fetched some frames later, when it is there.
+ */
+interface Timer { TIME_ELAPSED_EXT: number }
+let timer: Timer | null | undefined, running: WebGLQuery | null = null, frame = 0;
+const pending: WebGLQuery[] = [], cards: number[] = [];
+function time(gl: WebGL2RenderingContext): void {
+  if (timer === undefined) timer = gl.getExtension("EXT_disjoint_timer_query_webgl2") as Timer | null;
+  if (!timer) return;
+  if (running) { gl.endQuery(timer.TIME_ELAPSED_EXT); pending.push(running); running = null; }
+  if (++frame % 50 === 0 && pending.length < 3 && (running = gl.createQuery())) gl.beginQuery(timer.TIME_ELAPSED_EXT, running);
+  if (frame % 50 === 25 && pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
+    const q = pending.shift()!, ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) / 1e6;
+    if (ms > 0 && ms < 1000) cards.push(ms);
+    gl.deleteQuery(q);
+  }
+}
+
 const times: number[] = [], works: number[] = [];
 let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it
@@ -116,13 +135,14 @@ const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } 
 export function pace(ms: number, work: number, calm: boolean, speed: number, engine: Engine, more: () => Record<string, unknown>): void {
   if (!calm || document.hidden) { times.length = works.length = 0; since = 0; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
   if (!times.length) drawn = draws(engine);
+  time(engine._gl as WebGL2RenderingContext);
   times.push(ms); works.push(work);
   weigh(ms, work);
   fast = Math.max(fast, speed);
   since += ms;
   if (since < 20000) return;
-  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
-  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
+  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), c = cards.splice(0).sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
+  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), ...(c.length ? { gpu: +c[c.length >> 1].toFixed(1), gpu95: +c[Math.floor(c.length * 0.95)].toFixed(1) } : {}), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
   const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
   const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
   if (slow.length) send("slow", { frames: slow.map((f) => ({ ...f, end: undefined, busy: busy(f), who: who(f) })) });
