@@ -112,7 +112,10 @@ def _within(q, p):
 PAVILIONS = [(686, 1041, 713, 1069), (778, 1080, 806, 1108)]
 AT_HOME = {"tv_antenna", "laundry_line", "flue_pipe", "chimney_brick", "chimney_stucco", "ride_mower", "car_tyre", "old_tub", "toilet", "kids_bike", "yard_games", "big_dish", "sat_dish"}
 # clipped hedges along the back of a pavement, from here to there: beside the Fairmont's drive in Mason Street
-HEDGES = [((444.32, 1610.27), (447.50, 1591.74)), ((455.82, 1543.25), (458.21, 1529.25))]
+# (the line of their middles, the height of the terrace they stand on or None: on the ground). On the wall at the corner of Sacramento Street, behind its top, round into Mason Street, and over the end of the walk;
+# on the wall in California Street, its lower piece on the lawn as it slopes
+HEDGES = [([(460.40, 1605.54), (453.19, 1605.23), (449.60, 1604.49), (448.11, 1603.93), (446.14, 1603.21), (445.55, 1602.78), (446.19, 1598.98)], 88.15), ([(446.19, 1598.98), (447.50, 1591.74)], None),
+          ([(455.82, 1543.25), (458.21, 1529.25)], None), ([(461.33, 1521.90), (464.77, 1522.47)], None), ([(464.77, 1522.47), (473.74, 1523.95), (473.96, 1525.06)], 88.15)]
 MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
@@ -759,13 +762,21 @@ def gutter(P, p, n, u, key, tone, what="gutter_leaves"):
 def hedges(P):
     """HEDGES: a metre each, all of one plant, turned about so that no two neighbours are alike; set before all else, for the rest keeps away from them"""
     n = 0
-    for a, b in np.array(HEDGES):
-        L = float(np.hypot(*(b - a)))
-        u, m = (b - a) / L, int(round(L))
-        for i in range(m):
-            p = a + u * (i + .5) * L / m
-            how = np.arctan2(-u[1], u[0]) + np.pi * (rnd("ht", *a, i) < .5), ("row", *a, i), "hedge", 2.5 / CAT["hedge_low"]["looks"]
-            if items_ground.name(p) in items_ground.SOFT and (P.put("hedge_low", p, None, *how, size=1.06) or P.put("hedge_low", p, float(on_ground([p - u * .45, p, p + u * .45]).min()), *how, size=1.06)):    # or over a step in the soil
+    for line, floor in HEDGES:
+        Q = np.array(line, float)
+        d = np.r_[0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+        m = max(1, int(round(d[-1])))
+        for i in range(m):                                                             # a metre each along the whole line, round its bends
+            t = (i + .5) * d[-1] / m
+            j = min(int(np.searchsorted(d, t, side="right")) - 1, len(Q) - 2)
+            u = (Q[j + 1] - Q[j]) / (d[j + 1] - d[j])
+            p = Q[j] + u * (t - d[j])
+            how = np.arctan2(-u[1], u[0]) + np.pi * (rnd("ht", *Q[0], i) < .5), ("row", *Q[0], i), "hedge", 2.5 / CAT["hedge_low"]["looks"]
+            if floor is not None:
+                ok = P.put("hedge_low", p, max(float(ground_y(*p)), floor), *how, size=1.06)
+            else:
+                ok = items_ground.name(p) in items_ground.SOFT and (P.put("hedge_low", p, None, *how, size=1.06) or P.put("hedge_low", p, float(on_ground([p - u * .45, p, p + u * .45]).min()), *how, size=1.06))    # or over a step in the soil
+            if ok:
                 P.block(p, .5)
                 n += 1
     return n
