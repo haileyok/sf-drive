@@ -217,7 +217,8 @@ async function start() {
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
-  part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
+  part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(turn, whenIdle())));
+  void seen.then(() => houses.release());
   if (texels > soon) part(rest, "finer ground", seen.then(async () => { const idle = whenIdle(); await refine(color, texels, map("c"), map("h"), idle); await refine(detail, texels, map("d"), undefined, idle); }));
   /** where the street lights shine from afar: nine megabytes nobody needs by day */
   let lampsWanted = false;

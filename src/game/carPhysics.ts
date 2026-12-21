@@ -63,6 +63,7 @@ export class CarPhysics {
 
   step(dt: number, i: Input, others: Iterable<Box> = []): void {
     this.crash = 0;
+    if (!(dt > 0)) return;     // some browsers round their clock: two frames can carry the same time, and the springs divide by it
     const n = Math.max(1, Math.ceil(dt * 240));
     for (let k = 0; k < n; k++) this.sub(dt / n, i);
     this.walls();

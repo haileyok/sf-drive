@@ -126,8 +126,8 @@ def low(B):
     a = .47                              # half of the slot
     with B.paint(BRK, .03):
         w.rect(a, HW, 8.42, 14.98, m, 0) if not B.fine else None
-        w.slab(a, HW, 14.98, Z1, -.4, .02, m, "FL")
-        w.slab(a, HW, ZS, 8.42, -.4, .02, m, "FLT")
+        w.slab(a, HW + .02, 14.98, Z1, -.4, .02, m, "FL")
+        w.slab(a, HW + .02, ZS, 8.42, -.4, .02, m, "FLT")
         w.rect(0, a, ZS, 8.2, m, 0)
         # eight lifts, each with its strip of standing bricks, stepping towards the slot from top to bottom
         h = (14.98 - 8.42) / 8
@@ -148,9 +148,9 @@ def low(B):
         for p, q in (((HW, y), (HW, -33.1)),):
             v = Wall(B, p, q)
             stripes(B, v, 0, v.L, ZG - 1.5, ZS)
-            v.rect(0, v.L, ZS, 8.42, m, .02)
+            v.rect(-.02, v.L, ZS, 8.42, m, .02)
             courses(B, v, 0, v.L, 8.42, 14.98, .82)
-            v.rect(0, v.L, 14.98, Z1, m, .02)
+            v.rect(-.02, v.L, 14.98, Z1, m, .02)
     for u in (4.75, 14.3, 23.9):
         flush_joint(B, w, u, ZS, Z1, .02)
     if B.fine:                          # upright courses at the head and the foot
@@ -211,6 +211,10 @@ def upper(B):
             if i == 2:
                 q.rect(0, q.L, ZS, 14.9, m, 0)
                 stripes(B, q, 0, q.L, ZG - 1.5, ZS)
+    with B.paint(BRK, .03):              # the upper house stands 5 cm out at the sides
+        k = Wall(B, (HW - .2, y), (HW + .05, y))
+        k.rect(0, k.L, ZS, Z1, m, 0)
+        stripes(B, k, 0, k.L, ZG - 1.5, ZS)
     for u in (9.4, 18.6):
         flush_joint(B, w, u, 16.0, Z2, .02)
     if B.fine:

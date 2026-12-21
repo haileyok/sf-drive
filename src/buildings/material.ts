@@ -24,6 +24,11 @@ import { loadSkyline } from "./skyline";
 
 const DIR = "assets/facades/";
 
+/**
+ * In which order the walls' pictures get their full size once the first look at the street is there: what most fronts are made of, what one stands before, the rest; the roofs last.
+ */
+const SHARP = ["trim", "stucco", "drop", "lap", "ornament", "doors", "garage", "fish", "brickdark", "ashlar", "concrete", "names0", "names1", "names2", "brickred", "brickbuff", "brickpaint", "granite", "slat", "shake", "boardform", "corr", "clay", "asphshingle", "tar", "membrane"].map((n) => LAYERS.findIndex((l) => l.name === n));
+
 /** Meshes that are coming or going (houses.ts): 0 to 1 is the share of the pixels a new one gets already, -1 to 0 the same less one for the old one. */
 export const nearFade = new WeakMap<AbstractMesh, number>();
 
@@ -33,7 +38,7 @@ export const roomSeen = new WeakSet<AbstractMesh>();
 /** The facades' texture arrays (core/textures.ts); `left`: how many layers are still to come. */
 class LayerArray extends LayerTexture {
   left: number;
-  constructor(scene: Scene, name: string, private readonly size: number, private readonly urls: string[], aniso: number, later = false, private readonly bundle?: Bundle) {
+  constructor(scene: Scene, name: string, readonly size: number, readonly urls: string[], aniso: number, later = false, private readonly bundle?: Bundle) {
     super(scene, name);
     this.wrapU = this.wrapV = Texture.WRAP_ADDRESSMODE;
     this.anisotropicFilteringLevel = aniso;
@@ -65,25 +70,36 @@ export class FacadePlugin extends MaterialPluginBase {
   /** Brightness of lit windows. */
   glow = 1;
   private readonly t0 = performance.now();
+  /** begins with small pictures (?sharp: with the large ones, to compare) */
+  private readonly small = !new URLSearchParams(location.search).has("sharp");
 
   constructor(m: PBRMaterial, scene: Scene, private readonly env: Env, private readonly sky: Sky, private readonly walls: FacadePlugin | null = null) {
     super(m, "SfFacade", 200, new Defines() as unknown as Record<string, boolean>);
     if (walls) { this._enable(true); return; }
-    this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
-    this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
-    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1, false, openBundle(`${DIR}rooms.bin`));
+    // all of them small, in one file: nearest to where a visit begins stands a wall 48 m away
+    const small = this.small ? openBundle(`${DIR}first.bin`) : Promise.resolve(null);
+    this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12, false, small);
+    this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8, false, small);
+    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1, false, small.then((s) => s ?? openBundle(`${DIR}rooms.bin`)));
     this.shops = new LayerTexture(scene, "facade shops");
     this.shops.wrapU = this.shops.wrapV = Texture.CLAMP_ADDRESSMODE;
     this.shops.anisotropicFilteringLevel = 2;
     this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}e_${i}.webp`));
     this._enable(true);
   }
-  /** Has the pictures come that the first look at a street can do without. `turn`: one at a time, each when this says so. */
-  async later(turn?: () => Promise<void>): Promise<void> {
+  /**
+   * Has the pictures come that the first look at a street can do without: the walls and rooms in full size, then the shops from close by. `turn`: one at a time, each when this
+   * says so; `idle`: the same for the small steps of core/finer.ts.
+   */
+  async later(turn: () => Promise<void>, idle: () => Promise<void>): Promise<void> {
     const scene = this._material.getScene(), of = (c: string) => Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}${c}_${i}.webp`), size = quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 1024 : 2048;
+    if (this.small) {
+      const { albedo, detail, rooms } = this;
+      for (const t of [albedo, detail]) await refine(t, t.size, t.urls, undefined, idle, { order: SHARP });
+      await refine(rooms, rooms.size, rooms.urls, undefined, idle, { order: [...rooms.urls.keys()], bundle: openBundle(`${DIR}rooms.bin`) });
+    }
     await this.far.fill(turn);
-    // in pieces of a few tenths of a millisecond, one in a frame
-    await refine(this.shops, size, of("s"), of("t"), () => new Promise((r) => requestAnimationFrame(() => r())));
+    await refine(this.shops, size, of("s"), of("t"), idle);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
