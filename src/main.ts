@@ -38,6 +38,7 @@ import { bindCascadesOnce, onlyShown, sortDraws } from "./core/drawOrder";
 import { readyOnce, sameShader, shadowsReadyOnce } from "./core/readyOnce";
 import { cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
+import "./core/lampReach";
 import { refine } from "./core/finer";
 import { layers, loadSkyMap } from "./core/textures";
 import { whenIdle } from "./core/turns";
