@@ -43,6 +43,8 @@ const bell = (h: number, at: number, w: number) => { let d = Math.abs(h - at); d
 /** Metres around the eye in which there are people, and out of sight of which they come and go. */
 export const FAR = 170, SOON = 75;
 const CELL = 2.5;
+/** Metres from one friend to the other, side by side. */
+const BESIDE = 0.64;
 /** Metres within which nobody should look like somebody else; how much it shows when two have the same skin, hair, top, jacket, trousers, shoes. */
 const ALIKE = 30, SHOWS = [0.3, 1, 1.5, 2.5, 1.5, 0.3];
 
@@ -247,6 +249,32 @@ export class Sim {
     p.x = o.x - o.dz * p.off; p.z = o.z + o.dx * p.off; p.y = o.y + o.tilt * p.off; p.yaw = p.face; p.v = 0; p.mix = 0; this.keepStill(p);
   }
 
+  /** Who has to wait at the kerb takes a free place there: beside those who stand already, or in a row behind them. */
+  private queue(p: Person): void {
+    const n = this.net, len = n.len[p.e], done = p.dir > 0 ? p.s : len - p.s, taken: number[] = [], o = this.q, with_ = this.people.find((q) => q.friend === p);
+    for (const q of this.people) if (q !== p && q.friend !== p && q.does !== WALKS && Math.abs(q.x - p.x) < 6 && Math.abs(q.z - p.z) < 6) {
+      if (q.friend || q.does === STANDS) { taken.push(q.x, q.z); continue; }                    // stands beside the friend, wherever that is
+      n.spot(q.e, q.s, o); taken.push(o.x - o.dz * q.off, o.z + o.dx * q.off);
+    }
+    let best = Infinity, at = done, off = p.off;
+    for (let row = 0; row < 5; row++) {
+      const back = done - row * 0.62 - 0.12 * p.keep;
+      if (back < 0 && row) break;
+      n.spot(p.e, clamp(p.dir > 0 ? back : len - back, 0, len), o);
+      for (let k = 0; k < 9; k++) {
+        const y = clamp(p.off + (k & 1 ? 1 : -1) * ((k + 1) >> 1) * 0.36, -o.lo, o.hi), x = o.x - o.dz * y, z = o.z + o.dx * y;
+        let v = 0.9 * row + 0.5 * Math.abs(y - p.off);
+        const fx = x + o.dz * p.dir * BESIDE * (with_?.side ?? 0), fz = z - o.dx * p.dir * BESIDE * (with_?.side ?? 0);
+        for (let i = 0; i < taken.length; i += 2) {
+          const d = Math.min(Math.hypot(taken[i] - x, taken[i + 1] - z), Math.hypot(taken[i] - fx, taken[i + 1] - fz));
+          if (d < 0.76) v += 6 * (0.76 - d) + 1;
+        }
+        if (v < best) { best = v; at = back; off = y; }
+      }
+    }
+    p.does = WAITS; p.s = clamp(p.dir > 0 ? at : len - at, 0, len); p.waitAt = p.s; p.off = off;
+  }
+
   /** The way on at the end of an edge. */
   private choose(p: Person, hour: number): number {
     const n = this.net, node = p.dir > 0 ? n.b[p.e] : n.a[p.e], o = this.q;
@@ -301,14 +329,14 @@ export class Sim {
     const f = p.friend;
     if (f && f.does !== STANDS && p.does !== STANDS) {
       // beside the friend where there is room, behind where there isn't
-      const o = n.spot(f.e, clamp(n.nearest(f.e, f.x, f.z, f.s, 4), 0, n.len[f.e]), this.p), room = o.lo + o.hi > 0.75, sx = Math.cos(f.yaw), sz = -Math.sin(f.yaw), k = room ? 0.62 * p.side : 0, b = room ? 0.05 : -0.85;
+      const o = n.spot(f.e, clamp(n.nearest(f.e, f.x, f.z, f.s, 4), 0, n.len[f.e]), this.p), room = o.lo + o.hi > 0.75, sx = Math.cos(f.yaw), sz = -Math.sin(f.yaw), k = room ? BESIDE * p.side : 0, b = room ? 0.05 : -0.85;
       tx = f.x + sx * k + Math.sin(f.yaw) * b; tz = f.z + sz * k + Math.cos(f.yaw) * b;
       const X = tx - p.x, Z = tz - p.z, d = Math.hypot(X, Z), ahead = X * Math.sin(f.yaw) + Z * Math.cos(f.yaw);
       p.e = f.e; p.dir = f.dir; p.s = f.s; p.off = f.off; p.does = f.does; p.waitAt = f.waitAt;
       want = clamp(f.v + ahead * 1.3, 0, 2.4);
       if (d > 14) p.friend = null;
       tx += Math.sin(f.yaw) * 0.9; tz += Math.cos(f.yaw) * 0.9;
-      if (f.v < 0.15 && d < 0.35) stop = true; else if (f.v < 0.15) { tx = p.x + X; tz = p.z + Z; want = Math.min(0.9, d * 1.6); }
+      if (f.v < 0.15 && d < (p.v < 0.05 ? 0.25 : 0.1)) stop = true; else if (f.v < 0.15) { tx = p.x + X; tz = p.z + Z; want = Math.min(0.9, d * 1.6); }
       if (stop) p.face = Math.atan2(f.x - p.x, f.z - p.z) * 0.6 + f.yaw * 0.4;
     } else {
       if (p.does === STANDS) {
@@ -329,7 +357,7 @@ export class Sim {
             if (done < kerb && done + 0.16 > kerb - 0.35 && p.next !== -2) {
               if (!p.until) p.until = this.time;
               if (this.may(p, p.e, w, whole - kerb)) { p.next = -2; p.until = 0; this.told.crossings++; }
-              else { p.does = WAITS; p.waitAt = p.s; break; }
+              else { this.queue(p); break; }
             }
           }
           if (end < 0.16) {
@@ -346,7 +374,7 @@ export class Sim {
         tx ??= p.x; tz ??= p.z;
         if (p.does === WAITS) {
           const d = Math.hypot(tx - p.x, tz - p.z);
-          if (d < 0.3) stop = true; else want = Math.min(want, 0.25 + d);
+          if (d < (p.v < 0.05 ? 0.2 : 0.09)) stop = true; else want = Math.min(want, 0.25 + d);
           const kerb = (p.dir > 0 ? n.shops[p.e] : n.desks[p.e]) / 10;
           if (this.may(p, p.e, w, n.len[p.e] - kerb)) { p.does = WALKS; p.next = -2; p.until = 0; this.told.crossings++; }
           const o = n.spot(p.e, n.len[p.e] / 2, this.p); p.face = Math.atan2(o.dx * p.dir, o.dz * p.dir);
@@ -366,6 +394,7 @@ export class Sim {
       if (friend || stop) return;
       const ahead = rx * hs + rz * hc, left = -rx * hc + rz * hs, close = p.v - (vx * hs + vz * hc);
       if (ahead < 0 || ahead > 3.4) return;
+      if (r < 0.8 && Math.abs(left) < 0.35 && vx * hs + vz * hc > 0.2) slow = Math.min(slow, 0.7);         // too close behind somebody who goes the same way: fall back
       const t = close > 0.15 ? ahead / close : 9, miss = left + (-vx * hc + vz * hs) * Math.min(t, 2.5);
       if (t > 2.6 || Math.abs(miss) > wide + 0.18) return;
       const k = (1 - Math.abs(miss) / (wide + 0.18)) * (1.3 - t / 2.6);
@@ -397,7 +426,11 @@ export class Sim {
       const m = Math.hypot(X, Z) || 1; X /= m; Z /= m;
     }
     p.held = stop || p.v > 0.25 ? (p.held < 0 ? p.held + STEP : 0) : p.held < 0 ? p.held + STEP : p.held > 2.2 ? -1.6 : p.held + STEP;
-    if (p.held < 0) slow = Math.max(slow, 0.6);
+    if (p.held < 0) {
+      slow = Math.max(slow, 0.6);
+      const o = n.spot(p.e, clamp(p.s, 0, n.len[p.e]), this.p);
+      if (o.lo + o.hi < 0.5) { hx = 0.025 * hc; hz = -0.025 * hs; }            // no room to step aside: both turn a shoulder and pass
+    }
     const goal = stop ? 0 : want * slow, a = goal > p.v ? 1.5 : p.flee > 0 ? 9 : 2.6;
     p.v = p.flee > 0 ? Math.max(p.v, Math.min(goal, p.v + 0.8)) : p.v + clamp(goal - p.v, -a * STEP, a * STEP);
     // turn: quickly on the spot, in a curve while walking
