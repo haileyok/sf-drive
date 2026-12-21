@@ -86,7 +86,7 @@ def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, e
     legs = w.leg["L"] + w.leg["R"]; G = Grid(lo, hi, .0085); trunk = (w.trunk + w.neck * 0 + legs * (w.p[:, 1] > y0 - .05) > .5) & (w.p[:, 1] < T + .075)
     if hem < w.crotch: trunk |= (legs > .5) & (w.p[:, 1] > y0 - .05)
     yc, yw, yh = J["uarmL"][1] - .10, J["spine"][1] + .02, J["thighL"][1]; ey = lambda p, n: np.interp(p[:, 1], [yh - .3, yh, yw, yc, J["uarmL"][1] + .02, T + .02], [hip, hip, waist, chest, chest * .55, .003])
-    F = w.field(G, trunk, ey); 
+    F = w.field(G, trunk, ey); bridge = min(bridge, hi[2] - w.p[trunk, 2].max() - .03, w.p[trunk, 2].min() - lo[2] - .03)      # wider than the room before the body the closing would run out of the grid: a beak at the hem
     try:
         F1 = closing(G, F, min(bridge, .10)); up = smooth(yc - .10, yc + .0, G.ax[1])[None, :, None]; F = F1 if bridge <= .10 else F1 * up + closing(G, F, bridge) * (1 - up)      # over the shoulders only narrow hollows are bridged, or the cloth makes a tent to the neck
     except ValueError: pass
