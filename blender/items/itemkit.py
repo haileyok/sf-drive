@@ -358,8 +358,8 @@ class Look:
             b.from_mesh(me)
             if flat:
                 w = np.ptp([v.co[:2] for v in b.verts], 0)
-                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if not near else .01 if size < .05 else .006))
-                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 22 if size < .05 else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
+                bmesh.ops.remove_doubles(b, verts=b.verts, dist=w[1] * (.02 if not near else .01 if size < .05 else .010 if s.lod else .006))
+                bmesh.ops.dissolve_limit(b, angle_limit=math.radians((24, 32)[s.lod - 1] if not near else 22 if size < .05 else 19 if s.lod else 14), use_dissolve_boundaries=False, verts=b.verts, edges=b.edges)
                 bmesh.ops.triangulate(b, faces=b.faces)
                 b.normal_update()
                 for q in b.faces:
@@ -1734,7 +1734,8 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False):
     for q in P:
         q["read"] = False
     big = [q for q in P if solid[q["i"]].get("text")]
-    if form == 1 and want > 2200 and sum(q["n"] for q in big) < .3 * want:      # what is painted on a lorry can still be read across the street
+    if form == 1 and want > 2200 and sum(q["n"] for q in big) < 3400:           # what is painted on a lorry can still be read across the street
+        want += sum(q["n"] for q in big)
         for q in big:
             q["read"] = True
 

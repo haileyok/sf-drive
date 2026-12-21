@@ -20,6 +20,7 @@ import items_numbers
 import items_over
 import items_sites
 import items_solid
+import items_walls
 import items_wild
 import items_windows
 import landmark_mask
@@ -55,6 +56,7 @@ class Place:
         self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.lone, self.rooms_ = {}, None
+        self.edges = items_walls.Walls(CAT)
         self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
             for p, w in c["places"].items():
@@ -186,9 +188,13 @@ class Place:
             if shop is None and self.indoors(p, at[0])[0]:
                 self.n["in a house"] = self.n.get("in a house", 0) + 1
                 return False
+            if shop is None and self.edges.clash(kind, p, heading, k, place == "wall foot"):
+                return False
             y, slope = at[0] + up + (LIFT.get(kind, 0) if items_ground.name(p) in items_ground.SOFT else 0), at[1:]
         elif place in ("yard_edge", "front_yard") and self.indoors(p, y)[0]:          # a yard as it was planned, and by now there is a house
             self.n["in a house"] = self.n.get("in a house", 0) + 1
+            return False
+        elif place in ("yard_edge", "front_yard") and self.edges.clash(kind, p, heading, k):
             return False
         if not np.isfinite([p[0], p[1], y, heading]).all():      # one NaN and the page can't read the tile
             self.n[f"no height: {kind}"] = self.n.get(f"no height: {kind}", 0) + 1
@@ -706,6 +712,7 @@ def run(near=None, to=None):
                     gutter(P, p, n, u, (*key, "u", m), FALL.get(over[1], (0, int(rnd("uk", *key, m) * 8)))[1])
     yards(P, near)
     items_wild.place(P, CAT, near)
+    P.edges.fill(P, near)
     # banners of a neighbourhood's merchants: a few areas have them, there on every other lamp and all of one kind
     for p, y, h in lamps:
         area = (int(p[0] // 340), int(p[1] // 340))
