@@ -15,7 +15,7 @@ await Promise.all(Array.from({ length: 24 }, async () => {
     used.add(key);
     if (!(await fs.stat(at).catch(() => null))) {
       const z = await pack(b, { params: { [C.BROTLI_PARAM_QUALITY]: 11, [C.BROTLI_PARAM_LGWIN]: 24, [C.BROTLI_PARAM_SIZE_HINT]: b.length } });
-      await fs.writeFile(at + ".new", z); await fs.rename(at + ".new", at); fresh++;
+      const t = `${at}.${process.pid}.${n}.new`; await fs.writeFile(t, z); await fs.rename(t, at); fresh++;     // two files can be the same
     }
     const { size } = await fs.stat(at);
     await fs.rm(file + ".br", { force: true });
