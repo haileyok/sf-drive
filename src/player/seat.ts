@@ -2,7 +2,7 @@ import { fingers } from "./moves";
 import { chain, type Rig } from "./rig";
 
 /** The coupe's inside in its own axes (x to the right, y up, z ahead, metres): middle between the hip joints, the steering wheel, the pedals. */
-const HIP = [-0.355, 0.375, -0.135], WHEEL = [-0.355, 0.78, 0.205], RIM = 0.178, LEAN = (22 * Math.PI) / 180, HEEL = [0.165, 0.5];
+export const HIP = [-0.355, 0.375, -0.135], WHEEL = [-0.355, 0.78, 0.205], RIM = 0.178, LEAN = (22 * Math.PI) / 180, HEEL = [0.165, 0.5];
 
 /** Sits at the wheel: the back against the rest, feet at the pedals, hands on the rim. The arms and legs are bent to where hands and feet have to be. */
 export class Seat {
@@ -51,10 +51,10 @@ export class Seat {
     }
   }
 
-  private readonly end: [number, number, number] = [0, 0, 0];
+  readonly end: [number, number, number] = [0, 0, 0];
 
   /** two bones from their joint to x, y, z; the middle joint goes towards kx, ky, kz */
-  private bend(a: string, b: string, c: string, x: number, y: number, z: number, kx: number, ky: number, kz: number): void {
+  bend(a: string, b: string, c: string, x: number, y: number, z: number, kx: number, ky: number, kz: number): void {
     const { rig } = this, at = rig.at, i = rig.index(a), j = rig.index(b), k = rig.index(c), P = rig.parent[i] * 16, m = rig.m, v = (n: number) => [at[n * 3], at[n * 3 + 1], at[n * 3 + 2]], A = v(i), B = v(j), C = v(k);
     const h = [0, 1, 2].map((r) => A[0] * m[P + r] + A[1] * m[P + 4 + r] + A[2] * m[P + 8 + r] + m[P + 12 + r]);
     const l1 = Math.hypot(...sub(B, A)), l2 = Math.hypot(...sub(C, B)), d = sub([x, y, z], h), far = Math.hypot(...d), l = Math.min(far, (l1 + l2) * 0.998), e = d.map((q) => q / far);
@@ -68,22 +68,27 @@ export class Seat {
     if (a.startsWith("uarm")) { this.follow(a, "utw" + a.slice(-1)); this.follow(b, "ftw" + b.slice(-1)); }
   }
 
-  private shaft(i: number, p: number[], u0: number[], n0: number[], u: number[], n: number[]): void {
+  shaft(i: number, p: number[], u0: number[], n0: number[], u: number[], n: number[]): void {
     const w0 = cross(n0, u0), w = cross(n, u), r = [0, 1, 2].map((k) => [0, 1, 2].map((c) => n0[k] * n[c] + u0[k] * u[c] + w0[k] * w[c]));
     this.rig.limb(i, p[0], p[1], p[2], r[0][0], r[0][1], r[0][2], r[1][0], r[1][1], r[1][2], r[2][0], r[2][1], r[2][2]);
   }
 
   /** the hand round the rim: fingers over the top, palm to the middle */
   private hand(S: string, s: number, g: number): void {
+    const c = Math.cos(-g), n = Math.sin(-g), roll = (q: number[]) => [q[0] * c - q[1] * n, q[0] * n + q[1] * c, q[2]];
+    this.grasp(S, roll([-s * 0.42, 0.28, 0.86]), roll([-s * 0.1, 1, -0.35]));
+  }
+
+  /** the hand at `end`: `f` the way the fingers go, `t` the side of the thumb */
+  grasp(S: string, f: number[], t: number[]): void {
     const { rig } = this, at = rig.at, i = rig.index("hand" + S), k = rig.index("middle1" + S), a = rig.index("index1" + S), b = rig.index("pinky1" + S), v = (n: number) => [at[n * 3], at[n * 3 + 1], at[n * 3 + 2]];
     const f0 = unit(sub(v(k), v(i))), t0 = sub(v(a), v(b)), d = t0[0] * f0[0] + t0[1] * f0[1] + t0[2] * f0[2], u0 = unit(t0.map((q, r) => q - f0[r] * d));
-    const c = Math.cos(-g), n = Math.sin(-g), roll = (q: number[]) => [q[0] * c - q[1] * n, q[0] * n + q[1] * c, q[2]];
-    const f = unit(roll([-s * 0.42, 0.28, 0.86])), t = roll([-s * 0.1, 1, -0.35]), e = t[0] * f[0] + t[1] * f[1] + t[2] * f[2], u = unit(t.map((q, r) => q - f[r] * e));
+    f = unit(f); const e = t[0] * f[0] + t[1] * f[1] + t[2] * f[2], u = unit(t.map((q, r) => q - f[r] * e));
     this.shaft(i, this.end, f0, u0, f, u);
   }
 
   /** a bone that goes with another one */
-  private follow(a: string, b: string): void {
+  follow(a: string, b: string): void {
     const m = this.rig.m, i = this.rig.index(a) * 16;
     m.copyWithin(this.rig.index(b) * 16, i, i + 16);
   }
