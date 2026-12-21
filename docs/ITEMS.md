@@ -122,7 +122,7 @@ On a slope only the foot of a bush follows the ground, its crown leans a third a
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
 left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
 `k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
-recipe is over its budget the heaviest other parts give way first. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
+recipe is over 1.6 times its budget (1.3 times for more than 9000) the heaviest other parts give way first, down to a third of their triangles at most; until 21 December everything over the budget was cut, and pots and plinths had five corners. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out

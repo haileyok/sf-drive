@@ -96,7 +96,7 @@ def hanging_ivy(k):
         blooms(k, P[i] + N[i] * .015, N[i] + g.normal(0, .3, (len(i), 3)), .019, 5, ("#7a78d8", "#8f8ce6"), cup=.1, wide=1.1, share=.7, eye="#e8e6f4", eye_r=.16)
 
 
-@kind("hanging_bloom", 8, EDGE, "flowers", scale=(.9, 1.12), budget=10500, grown=True, mount=(0, 0))
+@kind("hanging_bloom", 8, EDGE, "flowers", scale=(.9, 1.12), budget=8200, grown=True, mount=(0, 0))
 def hanging_bloom(k):
     """a cascade in flower over the edge of a wall: magenta and coral bougainvillea, star jasmine, white potato vine, nasturtiums, trumpet vine"""
     k.wall = False
@@ -214,7 +214,7 @@ def wall_fern(k):
         A = np.array([math.cos(a) * .8, -.75, math.sin(a) * 1.0 - .15])
         Q = spline([(0, -.012, 0), A * l * .5, A * l * .8 - [0, 0, .06 * l], A * l - [0, .0, .30 * l]], 5)
         k.tube(Q, .0012, Mat("straw", "#2c211a", .6, wear=0, dirt=0), 3, detail=True)
-        m = (17, 8, 4)[k.lod]
+        m = (17 if n < 20 else 12, 8, 4)[k.lod]
         s = np.linspace(.14, .98, m)
         B = np.column_stack([np.interp(s, np.linspace(0, 1, len(Q)), Q[:, j]) for j in range(3)])
         T = unit(np.gradient(B, axis=0))
@@ -427,7 +427,7 @@ def garden_tools(k):
                     k.box((0, 0, .115), (.30, .055, .078), b, .006, (8, 2, 3), grain=2, taper=1.12)
 
 
-@kind("wall_pots", 6, EDGE, "plants", scale=(.95, 1.08), budget=13500, grown=True, mount=(1.0, 1.5))
+@kind("wall_pots", 6, EDGE, "plants", scale=(.95, 1.08), budget=8300, grown=True, mount=(1.0, 1.5))
 def wall_pots(k):
     """pots in iron rings on a garden wall: geraniums, succulents, blue and white ones, herbs in tins"""
     g = np.random.default_rng((k.seed, 6))
