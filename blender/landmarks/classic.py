@@ -985,8 +985,18 @@ def built(site, build, ao=5.0, k=.55, fine=True, wear=None):
     log(ob.name, tris(ob))
     if ao and wear and not flag("plain"):
         import weather as WE
-        P = WE.Patches(ob, wear.get("N", 1024), weight=wear.get("weight"))
-        light = WE.weather(ob, P, site.name, True, wear.get("dirt", {}), wear.get("floods"))
+        near = ob
+        if not fine:                    # the middle form takes its light from the near one's sheet, as when it is published
+            F = CM(f"{site.name}.near")
+            build(F)
+            near = F.finish()
+        P = WE.Patches(near, wear.get("N", 1024), weight=wear.get("weight"))
+        ob.hide_render = not fine
+        light = WE.weather(near, P, site.name, True, wear.get("dirt", {}), wear.get("floods"))
+        if not fine:
+            ob.hide_render = False
+            bpy.data.objects.remove(near)
+            WE.weather(ob, P, site.name, False, wear.get("dirt", {}), wear.get("floods"), light)
         WE.dress(ob, site.name, light)
         return ob
     if ao:
