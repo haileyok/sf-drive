@@ -75,14 +75,14 @@ def plain(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, d
     return _tinted(m)
 
 
-def room_mat(name, size, layers, power):
+def room_mat(name, size, layers, power, **more):
     """glass with a room of `size` = width, height, depth in metres behind it: up to four pictures of the houses' rooms (first layer of each: blender/facades/rooms.py), drawn with
     depth by src/world/landmarkWear.ts. The whole part of u says which picture, whether it is lit, turned round, and the colour of its light (classic.py, Hall)."""
     if name in MATS and SLOTS.get(name) and SLOTS[name].name in bpy.data.materials:
         return SLOTS[name]
     m = plain(name, "#0b0c0e", .05, 0)
     bsdf(m).inputs["IOR"].default_value = 2.0
-    MATS[name]["rooms"] = dict(size=[round(v, 3) for v in size], layers=list(layers), power=power)
+    MATS[name]["rooms"] = dict(size=[round(v, 3) for v in size], layers=list(layers), power=power, **more)
     nt = m.node_tree        # here a lit room is one colour, its mean; the hull is baked from it
 
     def add(op, a, v):
@@ -180,8 +180,9 @@ class Cells:
 # ------------------------------------------------------------------ geometry
 
 class Site:
-    def __init__(self, name, x, z, heading, base_y, source):
-        self.name, self.x, self.z, self.h, self.y, self.source = name, x, z, math.radians(heading), base_y, source
+    def __init__(self, name, x, z, heading, base_y, source, lots=()):
+        """`lots`: ids of the generated buildings (data/buildings) that stand here now; the page leaves them out (`replaces` of the manifest)"""
+        self.name, self.x, self.z, self.h, self.y, self.source, self.lots = name, x, z, math.radians(heading), base_y, source, [str(i) for i in lots]
 
     def world(self, x, z):
         dx, dz = x - self.x, z - self.z
@@ -768,7 +769,9 @@ def write_glb(path, objs):
         if name in mat_ids:
             return mat_ids[name]
         d = MATS[name]
-        if "base" in d:
+        if "polished" in d:
+            j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": texture(f"tex/{d['base']}_c.webp"), "roughnessFactor": d["polished"], "metallicFactor": 0.0}}
+        elif "base" in d:
             t = lambda k: texture(f"tex/{d['base']}_{k}.webp")
             j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": t("c"), "metallicRoughnessTexture": t("m")}, "normalTexture": t("n"), "occlusionTexture": t("m")}
             if d["emissive"]:
@@ -990,6 +993,8 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             e["forms"].append(dict(glb=g.name, to=d, **entry("", [o])["lods"][0]))
         if notes:
             e["notes"] = notes
+        if site.lots:
+            e["lots"] = site.lots
         import fcntl
         with open(LW / "manifest.lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
@@ -1048,8 +1053,13 @@ def sheets(folder):
                 assert was == o, f"{g}: {m['name']} differs from the one of another file: {o} / {was}"
     d["sheets"] = {**out, **{k: v for k, v in d.get("sheets", {}).items() if k.startswith("hulls_")}}
     t = f.with_suffix(".tmp")
-    t.write_text(json.dumps(d, separators=(",", ":")))
+    t.write_text(json.dumps(replaces(d), separators=(",", ":")))
     t.replace(f)
+
+
+def replaces(d):
+    """`replaces` at the top of the manifest: which generated buildings the page leaves out, and for which landmark"""
+    return {"replaces": {i: n for n, e in d["kinds"].items() for i in e.get("lots", ())}, **{k: v for k, v in d.items() if k != "replaces"}}
 
 
 def pack(f):
