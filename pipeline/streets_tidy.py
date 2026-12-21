@@ -5,7 +5,7 @@
 
   1. of rows that are the same in every number one stays
   2. a sign post within 0.55 m of a lamp, a mast, a signal or another sign post goes; its signs and names hang on that one
-  3. of two lamps of a kind within 4.5 m that light the same street one goes, its signs hang on the other
+  3. of two lamps of a kind within 9 m that light the same side of a street one goes, its signs hang on the other: each sign in the city's list has its own reading of where its pole is
   4. every sign and name hangs in front of its pole and not inside it, and none hangs over another
   5. a lamp that stands in a signal or a mast steps aside along the kerb, and so does what stands low there (meters, hydrants, bins ...) where a pole goes through it"""
 from __future__ import annotations
@@ -24,7 +24,8 @@ R = {"signal_post": .057, "signal_pole": .068, "signal_mast": .135, "signal_mast
      "lamp_golden_triangle": .08, "lamp_dragon": .145, "lamp_path_of_gold": .16, "muni_pole": .136, "utility_pole": .20, "sign_post": .031}
 FOOT = {"lamp_path_of_gold": .45, "lamp_golden_triangle": .30, "lamp_dragon": .28, "signal_mast": .26, "signal_mast_lamp": .26, "utility_pole": .20, "lamp_cobra_tall": .24, "signal_pole": .19}
 LOW = {"meter": .12, "hydrant": .17, "hydrant_awss": .20, "bin": .32, "bike_rack": .10, "paystation": .22, "bus_stop_pole": .06, "fire_alarm_box": .12, "bollard": .10, "mailbox": .30}
-NEAR, TWIN = .55, 4.5
+NEAR, TWIN = .55, 9.0
+ALIKE = {"lamp_cobra_tall": "lamp_cobra", "lamp_cobra_double": "lamp_cobra", "lamp_wood_arm": "lamp_cobra"}
 
 
 def turn(a):
@@ -71,10 +72,22 @@ def tidy(rows):
     lamps = [n for n, (k, _) in enumerate(poles) if k.startswith("lamp_")]
     for i, j in sorted(cKDTree(xz[lamps]).query_pairs(TWIN), key=lambda t: float(np.hypot(*(xz[lamps[t[0]]] - xz[lamps[t[1]]])))) if lamps else ():
         n, m = sorted((lamps[i], lamps[j]), key=lambda n: (load_[n], -n))
-        if n in to or m in to or poles[n][0] != poles[m][0] or turn(poles[n][1][3] - poles[m][1][3]) > .6 and np.hypot(*(xz[n] - xz[m])) > 3:
+        if n in to or m in to or ALIKE.get(poles[n][0], poles[n][0]) != ALIKE.get(poles[m][0], poles[m][0]):
+            continue
+        v, h = xz[n] - xz[m], poles[m][1][3]
+        d, bend, across = np.hypot(*v), turn(poles[n][1][3] - h), abs(v @ np.array([np.sin(h), np.cos(h)]))  # its arm points across the street
+        if not (d < 3 or bend < 1.3 and d < 6 or bend < .6 and across < 2.5):
             continue
         to[n] = m; load_[m] += load_[n]
         said["lamps that stood there twice", poles[n][0]] += 1
+    # and nowhere more than three within 12 m, whatever way they face
+    near = cKDTree(xz[lamps]).query_ball_point(xz[lamps], 12) if lamps else []
+    for i in sorted(range(len(lamps)), key=lambda i: (load_[lamps[i]], i)):
+        l = [lamps[j] for j in near[i] if j != i and lamps[j] not in to]
+        if lamps[i] not in to and len(l) > 2:
+            m = min(l, key=lambda m: float(np.hypot(*(xz[m] - xz[lamps[i]]))))
+            to[lamps[i]] = m; load_[m] += load_[lamps[i]]
+            said["lamps in a crowd", poles[lamps[i]][0]] += 1
     gone = {id(poles[n][1]) for n in to}
     for k in {poles[n][0] for n in to}:
         rows[k] = [r for r in rows[k] if id(r) not in gone]

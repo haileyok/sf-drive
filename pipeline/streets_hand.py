@@ -13,6 +13,8 @@ THINGS = [("stadium_mast", x, z, KEZAR) for x, z in ((-3485.0, -1216.9), (-3539.
 MOVED = [("tree_elm", (451.0, 1588.0), (450.6, 1603.0)), ("tree_cherry", (461.0, 1584.0), (456.2, 1595.0)), ("tree_pittosporum", (460.0, 1575.0), (453.2, 1610.0))]
 # its two lowered kerbs: nobody parks there (x, z, metres round it)
 FREE = [(448.35, 1583.3, 6.5), (454.3, 1548.9, 6.5)]
+# lamps at the edge of a pier whose deck the heights don't have: they stood in the bay
+SUNK = [("lamp_acorn", 2217.2, 1534.5), ("lamp_acorn", 2225.2, 1510.5), ("lamp_acorn", 2230.2, 1497.0)]
 
 
 def put(rows, height, x0=0.0, z0=0.0, size=None):
@@ -36,6 +38,9 @@ def tidy(rows, height, x0, z0):
                 r[:3] = round(to[0] - x0, 2), round(height(*to), 2), round(to[1] - z0, 2)
                 del r[6:]
                 moved += 1
+    for k, x, z in SUNK:
+        if k in rows:
+            rows[k] = [r for r in rows[k] if math.hypot(r[0] + x0 - x, r[2] + z0 - z) > 1]
     cars = rows.get("parked_car", [])
     rows["parked_car"] = [r for r in cars if all(math.hypot(r[0] + x0 - x, r[2] + z0 - z) > d for x, z, d in FREE)]
     gone = len(cars) - len(rows["parked_car"])
@@ -56,12 +61,13 @@ if __name__ == "__main__":
         y = surface(OUT, np.array(ring))
         return float(y[0] if np.isfinite(y[0]) else np.nanmedian(y))
 
-    for i, j in sorted({(math.floor(x / TILE), math.floor(z / TILE)) for x, z in [*(t[1:3] for t in THINGS), *(m[1] for m in MOVED), *(f[:2] for f in FREE)]}):
+    for i, j in sorted({(math.floor(x / TILE), math.floor(z / TILE)) for x, z in [*(t[1:3] for t in THINGS), *(m[1] for m in MOVED), *(f[:2] for f in FREE), *(s[1:] for s in SUNK)]}):
         f = OUT / "props" / f"{i}_{j}.json"
-        rows = json.loads(f.read_text())
+        was = f.read_text()
+        rows = json.loads(was)
         n = put(rows, ground, i * TILE, j * TILE, TILE)
         moved, gone = tidy(rows, ground, i * TILE, j * TILE)
-        if n or moved or gone:
+        if json.dumps(rows, separators=(",", ":")) != was:
             t = f.with_suffix(f".{os.getpid()}.tmp")
             t.write_text(json.dumps(rows, separators=(",", ":")))
             os.replace(t, f)
