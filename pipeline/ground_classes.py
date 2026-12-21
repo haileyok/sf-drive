@@ -32,6 +32,7 @@ import ground_decks
 import ground_lawn
 import ground_levels as gl
 import ground_plazas
+import ground_sites
 import ground_profile as gp
 import ground_ramps
 import ground_wild
@@ -164,6 +165,8 @@ def overlays():
             c = "path"
         if c and g.area > 6 and (cover or not on_roof(g)):
             out[c].append((g, t))
+    for g, c in ground_sites.AREAS:
+        out[c].append((g, {}))
     out["parking"] = [(g, {}) for g in drives()["parking"]]
     # paths: only where there is green around them, and plazas' own areas come from the polygons above
     green = shapely.unary_union([g for g, _ in out["grass"]]).buffer(1.0)

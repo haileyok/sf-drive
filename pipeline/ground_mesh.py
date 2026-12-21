@@ -27,6 +27,7 @@ import ground_lawn
 import ground_levels as gl
 import ground_lots
 import ground_profile as gp
+import ground_sites
 import ground_ways
 import ground_yards
 import sfm
@@ -208,28 +209,40 @@ def numbers(k):
     return two
 
 
-# floors of models that lie lower than the ground around them, as outlines: the old Mission Dolores beside its basilica (landmarks' model)
-MODEL_FLOORS = [[(-914.9, -1561.1), (-917.0, -1535.3), (-922.2, -1535.7), (-942.3, -1534.6), (-941.7, -1542.2), (-921.1, -1561.6)]]
-
-
 def under_houses():
     """Where no one sees the ground, or shops have their floors: {(i, j): (areas inside the houses, those of them that are shops)}, as the last run
     of the buildings set them (public/data/buildings, WORK/shops.json). Landmarks keep their ground, and so does what hangs over a street."""
     P, S = [], []
+    gone = ground_sites.replaced()
+    models = {n: ground_sites.covered({n}).buffer(0.4) for n in sorted(set(gone.values()))}
     for f in sorted((OUT / "buildings").glob("*.json")):
         if len(f.stem.split("_")) != 2:
             continue
         o = np.array([int(k) for k in f.stem.split("_")]) * TILE
         for b in json.loads(f.read_text())["buildings"]:
             if not b.get("landmark"):
-                P += [shapely.Polygon(np.reshape(p["ring"], (-1, 2)) + o, [np.reshape(h, (-1, 2)) + o for h in p.get("holes", [])])
-                      for p in b["parts"] if p["y0"] <= b["base"] + 0.5]
-    P += [shapely.Polygon(r).buffer(RIM, join_style="mitre") for r in MODEL_FLOORS]            # these have no rim of ground inside
+                Q = [shapely.Polygon(np.reshape(p["ring"], (-1, 2)) + o, [np.reshape(h, (-1, 2)) + o for h in p.get("holes", [])])
+                     for p in b["parts"] if p["y0"] <= b["base"] + 0.5]
+                n = gone.get(str(b["id"]))
+                if n and Q:                            # a landmark stands there: open is what its own floors and walls cover, and the ground goes on where they don't
+                    left = shapely.union_all(shapely.make_valid(np.array(Q, dtype=object))).difference(models[n]).buffer(-0.5).buffer(0.9)
+                    Q = [g for q in Q for g in shapely.get_parts(shapely.make_valid(q).difference(left)) if g.geom_type == "Polygon"]
+                P += Q
+    P += [shapely.Polygon(r).buffer(RIM, join_style="mitre") for r in ground_sites.FLOORS]            # these have no rim of ground inside
     for rows in json.loads((WORK / "shops.json").read_text()).values():
         for _, _, x0, z0, x1, z1, *_ in rows:
             a, b = np.array([x0, z0]), np.array([x1, z1])
             d = (b - a) / max(np.hypot(*(b - a)), 0.01)
             S.append((a, b, np.array([-d[1], d[0]])))
+    # a neighbour's slope that runs under the wall would come up inside a door set back in it: no ground there either
+    lot, n = np.load(WORK / "ground_h_lot.npy", mmap_mode="r"), len(S)
+    from ground_yards import bil
+    for d in json.loads((WORK / "doors.json").read_text()):
+        c, out, w = np.array(d[2:4]), np.array(d[4:6]), d[6] / 2
+        t = np.array([-out[1], out[0]])
+        if (bil(lot, np.array([c - out * 0.3 + t * w * k for k in (-1, 0, 1)])) + CURB_H).max() > d[7] + 0.01:
+            S.append((c - t * w, c + t * w, t[[1, 0]] * [-1, 1]))
+    print(len(S) - n, "doors with the ground above their sill")
     # neighbours count as one house: their walls stand on each other's ground
     U = shapely.union_all(shapely.make_valid(np.array(P, dtype=object)), grid_size=0.001)
     inner = shapely.simplify(shapely.buffer(U, -RIM, join_style="mitre", mitre_limit=2), 0.05)

@@ -27,6 +27,7 @@ import shapely
 from shapely.geometry import Polygon
 
 from common import CORE, OUT, WORK
+import ground_sites
 from ground_curbs import parcels, parts
 from ground_io import put
 from heightfield import NX, NZ, X0, Z0
@@ -115,6 +116,8 @@ def _parcel(k):
     shapely.prepare(house)
     for o, t, L in _fronts(P, others):
         n = np.array([-t[1], t[0]])
+        if any(b.buffer(1.5).contains(shapely.Point(*(o + t * L / 2))) for b in ground_sites.BARE):
+            continue
         # paving outside, up to a kerb
         q = shapely.Point(*(o + t * L / 2 - n * 0.8))
         if not any(b.contains(q) and b.exterior.distance(q) < 14 for b in blk):
