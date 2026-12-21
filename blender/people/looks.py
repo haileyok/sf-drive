@@ -333,6 +333,11 @@ LOOKS += [
 ]
 
 
+def flesh(c):
+    """fair skin as it measures: a light one gives back about .55 .32 .23 of red, green and blue; the tables above were mixed on a grey screen and are paler than that"""
+    s = min(1.15, max(0., (c[1] - .12) / .28)); s = s * s * (3 - 2 * min(s, 1.)); return [round(v * (1 - s * k), 4) for v, k in zip(c, (.13, .21, .26))]
+
+
 def mouth(L):
     """a mouth of their own: how wide, how full, how its corners lie; what the line itself says about the mouth stays"""
     import random
@@ -349,4 +354,5 @@ HIDE = dict(boot=((.115, .058, .028), (.026, .025, .025), (.20, .125, .062), (.0
 for L_ in LOOKS:
     if L_.get("shoes") and L_["shoes"][0] in HIDE and any(max(c) > .30 for c in L_["tint"].get("shoes") or [[.5] * 3]): L_["tint"] = dict(L_["tint"], shoes=[list(c) for c in HIDE[L_["shoes"][0]]])          # taken over from somebody in white trainers
     L_["face"] = mouth(L_)
-    if L_.get("hair") and L_["hair"][0] in ("afro", "curly", "locs", "braids"): L_["tint"] = dict(L_["tint"], hair=[[c * .72 + a for c, a in zip(t, (.021, .016, .0125))] for t in L_["tint"]["hair"]])      # light gets between coils: from outside black ones are a warm dark brown
+    if L_["tint"].get("skin"): L_["tint"] = dict(L_["tint"], skin=[flesh(t) for t in L_["tint"]["skin"]])
+    if L_.get("hair") and L_["hair"][0] in ("afro", "curly", "locs", "braids"): L_["tint"] = dict(L_["tint"], hair=[[c * .72 + a for c, a in zip(t, (.012, .009, .007))] for t in L_["tint"]["hair"]])      # light gets between coils: from outside black ones are a warm dark brown

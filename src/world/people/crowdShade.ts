@@ -112,7 +112,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
 varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
 ${CROWD_GLSL}
-vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0;`,
+vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0; vec3 cwOpen = vec3(1.0);`,
   CUSTOM_FRAGMENT_MAIN_BEGIN: /* glsl */ `
     vec4 cw_c = texture(cwColour, vec3(vCwUv, vCwOf.x), -0.5), cw_b = texture(cwBump, vec3(vCwUv, vCwOf.x), -0.5);
     cwKind = vCwTint.a;
@@ -157,10 +157,12 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
       diffuseBase += d * shadow * mix(0.55, 1.0, cwAo) * diffuse0.rgb * 0.3183;
     } else diffuseBase += info.diffuse * shadow * cwAo * cwAo;
     cwLight++;`,
-  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo));",
+  "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo) * (cwKind > 0.5 && cwKind < 1.5 ? 0.6 : 1.0));",
+  // what a spot sees of the sky and the street: folds take more away than they hide, the light has to come in past their edges; skin passes some red on; the ground at one's own feet lies in one's own shade
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
+    cwOpen = pow(vec3(cwAo), cwKind < 0.5 ? vec3(1.1, 1.4, 1.5) : vec3(1.5));
 #ifdef REFLECTION
-    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
+    finalIrradiance *= cwOpen * 1.06 * mix(0.5, 1.0, smoothstep(-1.0, 0.35, normalW.y)); finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo * (cwKind < 0.5 ? mix(0.2, 1.0, smoothstep(0.02, 0.55, NdotV)) : 1.0);  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };

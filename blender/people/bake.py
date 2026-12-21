@@ -556,6 +556,15 @@ def upright(p, x):
     R, o, j = p["lifted"]; return (x - o) @ R + j
 
 
+def lift(p, L):
+    """a face at rest looks glum under a sky: the corners of the mouth a millimetre or two higher"""
+    from mh import target
+    a = {"smile": .06, "stern": .12}.get(L.get("mood"), .22); i, D = target("mouth/mouth-angles-up"); D = D * a * .1 * p["face"]["k"]
+    if "lifted" in p: D = D @ p["lifted"][0].T
+    for k in ("x", "x0", "x1", "bare"):
+        if k in p: p[k] = p[k].copy(); p[k][i] += D
+
+
 def shapes(P, k):
     """the pieces as form k has them: reduced to its triangles, everything under what lies over it"""
     bud, part, most, gap, reach = ((BUD0, PART0, 15700, .004, .03), (BUD1, PART1, 2950, .009, .03), (BUD2, PART2, 590, .014, .03))[k]; big = [p for p in P if p["kind"] not in ("plain", "wisps", "curls", "frame", "lens")]
@@ -585,6 +594,7 @@ def shapes(P, k):
 
 def main(name):
     t0 = time.time(); say = lambda s: print("   %5.0f s  %s" % (time.time() - t0, s), flush=True); d = pickle.load(open(WORK + f"made/{name}.pkl", "rb")); P = unsilled([p for p in d["pieces"] if len(p["f"])]); d["pieces"] = P; J = d["J"]; out = WORK + f"baked/{name}/"; os.makedirs(out, exist_ok=True)
+    lift(P[0], d["look"])
     # from the outside inwards: nothing comes through the cloth above it
     for i in reversed(range(len(P))):
         q = P[i]; ov = worn_over(P, i)
