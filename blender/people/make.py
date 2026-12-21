@@ -8,9 +8,10 @@ from forms import Wearer, smooth
 from hair import beard, hair, wisps
 from looks import LOOKS, MOODS, TYPES
 from mh import Person, WORK, norm, normals
-from shoes import shoes
+from shoes import barefoot, shoes
 import things
 from swing import fitted
+import wraps
 
 
 def finished(w, q, line):
@@ -37,20 +38,26 @@ def head(w, L, P):
     if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=300, width=.0017, over=.006, rng=(.45, .8), loose=160) if L["hair"][0] == "afro" else dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
     hats = [q for t in L.get("things", ()) if t["what"] in ("cap", "beanie", "hard") for q in things.hat(w, t["what"], **{k: v for k, v in t.items() if k != "what"})]
     if hats and L.get("hair"): g = things.pressed(h, g, hats)
-    if L.get("beard"): q = beard(w, P[0], **L["beard"]); q["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(q)
+    if L.get("beard"): q = beard(w, P[0], **L["beard"]); q["paint"] = ("hair", L["hair"][2] if len(L.get("hair") or ()) > 2 else {}); P.append(q)
     if L.get("hair") and g: g["paint"] = ("wisps", h["paint"][1]); P.append(g)
     if h: x = P[0]["x"]; H = h["head"]; up = x[:, 1] > H.ey - .11; o = np.full(len(x), -.05); o[up] = np.where(H.scalp(x[up]) > .3, H.scalp(x[up], far=True), np.minimum(H.scalp(x[up], far=True), -.001)); P[0]["scalp"] = o; c = np.mean(L["tint"].get("hair") or [[.1] * 3]); P[0]["paint"]["root"] = float(.62 * np.clip(1 - c / .42, .12, 1))
     return h, hats
 
 
+def socks(L):
+    """dark ones in leather shoes, light or grey ones in the others; (colour, how high)"""
+    k = sum(ord(c) * 7 ** i for i, c in enumerate(L["name"])); return ((.030, .031, .038), .25) if L["shoes"][0] in ("dress", "loafer", "chelsea", "boot") else (((.56, .55, .53), (.045, .046, .050), (.56, .55, .53), (.24, .24, .25))[k % 4], (.150, .205)[k // 4 % 2])
+
+
 def make(L):
     t0 = time.time(); T = next(t for t in TYPES if t["name"] == L["body"]); w = Wearer(Person(more=tuple(T.get("more", ())) + MOODS[L.get("mood", "calm")] + tuple(L.get("face", ())), **(T["body"] | L.get("as", {})))); P = [body(w), eyes(w)]; P[0]["paint"] = dict(L.get("skin", {}), man=T["body"]["sex"] > .5, age=L.get("age", 30), vary=sum(ord(c) * 31 ** i for i, c in enumerate(L["name"]))); inner = []
     if L.get("shoes"):
-        for s in shoes(w, L["shoes"][0]): note(s); s["paint"] = ("shoe", L["shoes"][1]); P.append(s); inner.append({k: s[k] for k in ("x", "n", "x0", "n0", "x1", "n1")})
+        on = shoes(w, L["shoes"][0]); barefoot(P[0], on); P[0]["paint"]["sock"] = L.get("socks") or socks(L)
+        for s in on: note(s); s["paint"] = ("shoe", L["shoes"][1]); P.append(s); inner.append({k: s[k] for k in ("x", "n", "x0", "n0", "x1", "n1")})
     for g in L["wear"]:
         below = any(p.get("tall") for p in P); close = next((v for k, v in (("collar", (.011 + .009 * below, (.060, .030, .020))), ("shirt", (.005, (-.012, .014, .017))), ("roll", (.004, (-.016, .012, .016))), ("hood", (.013 + .006 * below, (-.045, .008, .012))), ("stand", (.010 + .008 * below, (-.020, .012, .015)))) if g.get(k) is not None), None)      # what stands round the neck sits close to it, with room for a collar worn below
         q = getattr(G, g["cut"])(w, inner=inner, **(({} if close is None or g["cut"] != "top" else dict(snug=close[0], rise=close[1])) | g["fit"])); q["tall"] = any(g.get(k) is not None for k in ("shirt", "roll", "hood", "stand")); w.below = below
-        if g["cut"] == "top": q = fitted(w, L, q, [p for p in P if p["part"] in (0, 2, 4)])
+        if g["cut"] in ("top", "skirt"): q = fitted(w, L, q, [p for p in P if p["part"] in (0, 2, 4)])
         if g.get("puff"): q = puffed(q, **g["puff"])
         inner.append({k: q[k].copy() for k in ("x", "n", "x0", "n0", "x1", "n1")} | dict(free=g.get("free", False))); q = finished(w, q, g); q["paint"] = (g["cloth"], g.get("look", {})); q["part"] = g.get("part", q["part"])
         if g.get("lined", g["fit"].get("front") is not None): l = lining(q, g.get("edge", .004)); l["paint"] = g.get("inside", q["paint"]); P.append(l)
@@ -68,7 +75,7 @@ def make(L):
     h, hats = head(w, L, P)
     for t in L.get("things", ()):
         r = {k: v for k, v in t.items() if k != "what"}
-        P += hats if t["what"] in ("cap", "beanie", "hard") else things.headphones(w, h, **r) if t["what"] == "headphones" else things.KIND[t["what"]](w, P, **r)
+        P += hats if t["what"] in ("cap", "beanie", "hard") else things.headphones(w, h, **r) if t["what"] == "headphones" else (wraps.KIND | things.KIND)[t["what"]](w, P, **r)
     if L.get("glasses"):
         g, l = glasses(w, P[0], **L["glasses"]); b = solid(g, "frame", 8); b["paint"] = ("plain", dict(colour=L["glasses"].get("colour", (.03, .022, .018)), rough=.32)); P.append(b)
         if l: b = solid(l, "lens", 8); b["paint"] = ("plain", dict(colour=(.012, .012, .013), rough=.12)); P.append(b)

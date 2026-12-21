@@ -7,14 +7,15 @@ from embreex import rtcore_scene as rs
 from embreex.mesh_construction import TriangleMesh
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
-from forms import smooth
+from forms import loops, smooth
 from garments import evened
 from mh import BI, BONES, PARENT, WORK, norm, normals, turn
 from paint import KIND
+from wraps import coarser
 
-BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=420, frame=470, lens=96, straps=460, peak=150, phones=300, held=230, beard=620); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
-BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10, held=12, beard=12); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
-BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44, held=44, beard=80); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
+BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=420, frame=470, lens=96, straps=460, peak=150, phones=300, held=230, beard=620, scarf=1300, scarfend=700, tie=210, knot=130, turban=1500, headscarf=2300); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
+BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10, held=12, beard=12, scarf=40, scarfend=24, tie=12, knot=4, turban=46, headscarf=80); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
+BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44, held=44, beard=80, scarf=190, scarfend=90, tie=28, knot=12, turban=210, headscarf=380); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
 
 
 class Scene:
@@ -179,6 +180,7 @@ def low(P, vis, bud, part, extra=1., form=0):
             if form == 0: o.append((p, p["x"], p["f"])); continue
             m = 2 * p["stations"] - 1; k = np.flatnonzero((np.bincount(p["strip"]) == m) & (p["sort"][np.unique(p["strip"], return_index=True)[1]] == 0))[::4]; at = np.searchsorted(p["strip"], k); h = p["stations"] - 1; pick = np.array([0, 2, h, h + 2, 2 * h]); T = np.array([[0, 1, 2], [2, 1, 3], [1, 4, 3]]); V = p["x"][(at[:, None] + pick)].reshape(-1, 3); f = np.vstack([T + 5 * i for i in range(len(k))]); g = np.cross(V[f[:, 1]] - V[f[:, 0]], V[f[:, 2]] - V[f[:, 0]]); wr = (g * p["n"][(at[:, None] + pick)].reshape(-1, 3)[f[:, 0]]).sum(1) < 0; f[wr] = f[wr][:, ::-1]; o.append((p, V, f)); continue
         if form and p["kind"] == "eye": o.append((p, *domes(p, 8 if form == 1 else 4))); continue
+        if "sheet" in p: o.append((p, *coarser(p, form))); continue
         if p["kind"] == "sill": o.append((p, *ledge(p, (26, 14, 7)[form]))); continue
         n = bud.get(p["kind"], part.get(p["part"], 300)); n = int(n * extra); u, i = np.unique(f, return_inverse=True); v = p["x"][u]; f = i.reshape(-1, 3)
         if form and p["kind"] == "skin": f = shut(v, f, .0045); u2, i = np.unique(f, return_inverse=True); u, v = u[u2], v[u2]; f = i.reshape(-1, 3)
@@ -196,6 +198,7 @@ def low(P, vis, bud, part, extra=1., form=0):
             size = fast = None
             if form < 2 and p["part"] in (2, 3) and p["kind"] not in ("sill", "lining"):          # the rim round the neck is seen against the skin: round, not square
                 t = v[:, 1].max(); z = v[v[:, 1] > t - .02, 2].mean(); r = np.hypot(v[:, 0], v[:, 2] - z); k = smooth(.15, .07, r) * smooth(t - .15, t - .07, v[:, 1]); size = v + (k * (1.9, .8)[form])[:, None] * (v - [0, t - .03, z]); m = (32, 12)[form]; h = np.flatnonzero((r < .135) & (v[:, 1] > t - .15)); b = np.floor((np.arctan2(v[h, 0], v[h, 2] - z) / 2 / np.pi + .5) * m).astype(int) % m; q = h[np.lexsort((-v[h, 1], b))]; fast = q[np.unique(np.sort(b), return_index=True)[1]]
+            if form < 2 and p["part"] == 5: r = [q for q in loops(f) if len(q) > 24]; fast = np.concatenate([q[np.round(np.linspace(0, len(q), (22, 10)[form], endpoint=False)).astype(int)] for q in r]) if r else None          # the opening of a shoe is a clean line
             v, f = reduced(v, f, n, .10 if plainer else .35, p["kind"] != "eye", size=size, fast=fast)
         o.append((p, v, f))
     for i, (p, v, f) in enumerate(o):                                            # without the thickness between them the lining ends at the edge of the cloth, or one sees through the gap
@@ -503,7 +506,7 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         if "collar" in q: c5 = A[:, 2] == 5; r[c5] = q.setdefault("_rc", cKDTree(q["collar"]["rim"])).query(X[c5], workers=8)[0]
         kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face"))
         if "lifted" in q: hd = (Wt[:, BI["head"]] > .4)[:, None]; info["x"], info["n"] = np.where(hd, upright(q, X), X), np.where(hd, M @ q["lifted"][0], M)
-        look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); look = dict(look, **(dict(root=.12, dusk=0.) if d["look"]["hair"][0] == "fringe" else dict(dusk=float(np.interp(np.max(np.mean(d["look"]["tint"]["hair"], 1)), [.08, .30], [.93, .45]))))) if q["part"] == 0 and d.get("look", {}).get("tint", {}).get("hair") else look; info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; info["scalp"] = (q["scalp"][f] * w[..., 0]).sum(1) if "scalp" in q else None; c, t, ro, h = KIND[kd](info, **look); M = norm(.5 * M + .5 * n[k]) if q["kind"] in ("hair", "beard") else M; M = norm(.45 * M + .55 * n[k]) if "cloud" in q else M; col[k], tint[k], rough[k], high[k] = c * (.5 if q["part"] == 1 else 1 - .5 * t[:, None]), t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt          # hair has all its colour from the palette, and its second picture says how much of it is there
+        look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); look = dict(look, **(dict(root=.12, dusk=0.) if (d["look"].get("hair") or [""])[0] == "fringe" else dict(dusk=float(np.interp(np.max(np.mean(d["look"]["tint"]["hair"], 1)), [.08, .30], [.93, .45]))))) if q["part"] == 0 and d.get("look", {}).get("tint", {}).get("hair") else look; info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; info["scalp"] = (q["scalp"][f] * w[..., 0]).sum(1) if "scalp" in q else None; c, t, ro, h = KIND[kd](info, **look); M = norm(.5 * M + .5 * n[k]) if q["kind"] in ("hair", "beard") else M; M = norm(.45 * M + .55 * n[k]) if "cloud" in q else M; col[k], tint[k], rough[k], high[k] = c * (.5 if q["part"] == 1 else 1 - .5 * t[:, None]), t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt          # hair has all its colour from the palette, and its second picture says how much of it is there
     # directions of the picture on the low form
     a, b, c = F[:, 0], F[:, 1], F[:, 2]; e1, e2 = V[b] - V[a], V[c] - V[a]; u1, u2 = U[b] - U[a], U[c] - U[a]; dt = u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1]; dt = np.where(np.abs(dt) < 1e-12, 1e-12, dt); Tu = (e1 * u2[:, 1:2] - e2 * u1[:, 1:2]) / dt[:, None]; Tv = (e2 * u1[:, 0:1] - e1 * u2[:, 0:1]) / dt[:, None]; mu, mv = np.linalg.norm(Tu, axis=1)[T] / R, np.linalg.norm(Tv, axis=1)[T] / R; tu, tv = norm(Tu[T]), norm(Tv[T]); H = np.full((R, R), np.nan); H[on] = high
     def slope(ax):
@@ -514,10 +517,15 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
     # sky: from the fine surface, at rest and with the arms away
     keep = np.zeros((R, R), bool); st = ss; keep[st // 2::st, st // 2::st] = True; kk = keep[on]; X = np.vstack([q["x"] for q in P]); W = np.vstack([q["W"] for q in P]); o = np.cumsum([0] + [len(q["x"]) for q in P]); Fh = np.vstack([q["f"][v[0]] + a for q, a, v in zip(P, o, vis)]); sky = np.zeros(kk.sum()); xs, ns, ws = xh[kk], nh[kk], wh[kk]; ws = ws / np.maximum(ws.sum(1, keepdims=True), 1e-6); D = spots(rays)
     arms = [BI[k + s] for k in ("uarm", "farm", "hand") for s in "LR"]; af = W[Fh][:, :, arms].sum(2).mean(1) > .4; ap = ws[:, arms].sum(1) > .3
-    for M, share in zip(poses(d["J"])[:2], (.4, .6)):
+    # what lies below cloth comes through it by a millimetre here and there and would make it black: a coat is not shaded by the legs in it
+    Ph = np.concatenate([np.full(int(v[0].sum()), q["part"]) for q, v in zip(P, vis)]); legs = (Ph == 4) | (Ph == 0) & (W[Fh][:, :, [BI[k + s] for k in ("thigh", "shin") for s in "LR"]].sum(2).mean(1) > .5); io = I[T][kk]; cl = np.zeros(len(io), int)
+    for q in P: cl[io == id(q)] = q["part"] - 1 if q["part"] in (2, 3) and q["kind"] not in ("lining", "sill", "plain") else 0
+    low_ = (cl > 0) & (ws[:, [BI[k] for k in ("thighL", "thighR", "shinL", "shinR", "spare")]].sum(1) > .15)          # with the legs apart a skirt or a coat runs into itself: there the resting pose alone counts
+    for M, share in zip(poses(d["J"])[:2], (np.where(low_, 1., .4), np.where(low_, 0., .6))):
         Y = move(M, X, W); y, q = move(M, xs, ws, ns); t, b = frame(q)
-        for S, g in ((Scene(Y, Fh[af]), ap), (Scene(Y, Fh[~af]), ~ap)):               # arms swing: their shade is the sun's business, not the picture's
-            for r in D: sky[g] += share * ~S.dark(y[g] + q[g] * .0016, t[g] * r[0] + b[g] * r[1] + q[g] * r[2], .75)
+        for S, g in ((Scene(Y, Fh[af]), ap), *((Scene(Y, Fh[~af & m_]), ~ap & (cl == i)) for i, m_ in enumerate((~af, ~legs, ~legs & (Ph != 2))))):               # arms swing: their shade is the sun's business, not the picture's
+            if not g.any(): continue
+            for r in D: sky[g] += share[g] * ~S.dark(y[g] + q[g] * .0016, t[g] * r[0] + b[g] * r[1] + q[g] * r[2], .75)
     sky /= rays; hr = np.isin(I[T][kk], [id(q) for q in P if q["part"] == 1]); sky[hr] = sky[hr] ** .7; mine = own[kk]; sky = np.where(np.isfinite(mine), mine, sky)
     if dim: sky = np.maximum(sky, np.where(np.isin(I[T][kk], [id(q) for q in P if q["part"] == 0]), .55, dim))
     def down(x, k=None):
@@ -602,6 +610,7 @@ def main(name):
     for k, (V, F, U, N, I) in enumerate(A0 + A1):
         part = np.zeros(len(V), int); W = np.zeros((len(V), 24))
         for i in np.unique(I): u = np.unique(F[I == i]); part[u] = by[i]["part"]; W[u] = skinning(by[i], V[u])
+        if d["look"].get("suit"): part = np.where(part == 3, 4, part)          # jacket and trousers of one cloth take one colour
         forms |= {f"v{k}": V, f"f{k}": F, f"u{k}": U, f"n{k}": N, f"p{k}": part, f"w{k}": W}
     np.savez(out + "baked.npz", **R, **forms); say("done"); return d
 

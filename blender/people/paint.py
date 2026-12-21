@@ -161,7 +161,7 @@ def leather(q, grain=1., **k):
 # ---------------------------------------------------------------- shoes
 
 def shoe(q, **k):
-    A, p = q["A"], q["A"][:, 4:7]; kd = q["piece"]["kind"]; up, so, la = A[:, 2] == 0, A[:, 2] == 1, A[:, 2] == 2; x, y, z = p.T; z1 = z[up].max() if up.any() else .2; ax = np.abs(x + .004); h = np.zeros(len(x)); c = 1 + .08 * (fbm(p, 90, 3, 1) - .5); col = c[:, None] * ALL; t = np.ones(len(x)); ro = np.full(len(x), .52)
+    A, p, n = q["A"], q["A"][:, 4:7], q["n"]; kd = q["piece"]["kind"]; la, so = np.abs(A[:, 2] - 2) < .5, (A[:, 3] < 0) & (A[:, 2] < 1.5); up = ~la & ~so & (A[:, 2] < 4); x, y, z = p.T; z1 = z[up].max() if up.any() else .2; ax = np.abs(x + .004); h = np.zeros(len(x)); c = 1 + .08 * (fbm(p, 90, 3, 1) - .5); col = c[:, None] * ALL; t = np.ones(len(x)); ro = np.full(len(x), .52)
     if kd in ("sneaker", "canvas", "runner"):
         cap = z - (z1 - .058 - 9 * x * x); stay = np.maximum(ax - (.020 + .010 * smooth(.12, .05, z)), z - .128); heel = -.012 + .35 * (y - .03) - z; foxing = y - (.036 + .012 * smooth(.02, -.03, z) + .010 * smooth(z1 - .06, z1, z)); lines = [cap, np.where(stay > -.02, stay, 9), heel] + ([foxing] if kd != "canvas" else [])
         for d in lines: h += .0011 * smooth(-.001, .001, d) * (d < 1) - .0007 * line(d, .0012); col = col * (1 - .30 * line(d, .0014))[:, None]; s = stitches(d - .0025, x + y + z, .0006, .0028) + stitches(d - .0050, x + y + z, .0006, .0028); h -= .0003 * s
@@ -174,8 +174,12 @@ def shoe(q, **k):
         cap = z - (z1 - .062 - 6 * x * x); ln = [cap] if kd in ("boot", "dress") else []; ln += [np.where(ax < .05, np.maximum(ax - .024, z - .115), 9)] if kd in ("boot", "dress") else []
         if kd == "chelsea": g = np.abs(z - .008 - .1 * (y - .07)) - .018 * smooth(.06, .13, y); el = up & (g < 0) & (y > .07) & (np.abs(x) > .018); h -= .001 * smooth(.001, -.001, g) * (y > .07); h += el * .0006 * (np.abs((z / .0025) % 1 - .5) * 2); col[el] *= .75; ro[el] = .9
         for d in ln: h += .0009 * smooth(-.001, .001, d) * (d < 1); col = col * (1 - .3 * line(d, .0013))[:, None]; h -= .0003 * stitches(d - .0022, x + y + z, .0006)
-        cr = up & (z > .06) & (z < .13); h -= cr * .0009 * np.clip(np.sin(z * 420 + 5 * fbm(p, 30, 2, 9)), 0, 1) ** 4 * smooth(.03, .06, y); scuff = smooth(.62, .8, fbm(p, 70, 3, 12)) * smooth(.06, .02, y); col = col * (1 + .5 * scuff)[:, None]; ro = np.where(up, (.34 if kd in ("dress", "loafer") else .50) + .25 * scuff + .1 * (fbm(p, 200, 2, 3) - .5), ro); dark = np.array([.030, .024, .020]) * (1 + 1.2 * smooth(.010, 0, y) * fbm(p, 50, 2, 4))[:, None]; col = np.where(so[:, None], dark, col); t = np.where(so, 0, t); ro = np.where(so, .6, ro); col = np.where(la[:, None], np.array([.05, .04, .032]), col); t = np.where(la, 0, t)
-    ins = A[:, 2] == 8; col[ins] = np.array([.10, .09, .08]); t = np.where(ins, 0, t); return col, t, ro, h
+        cr = up & (z > .06) & (z < .13); h -= cr * .0009 * np.clip(np.sin(z * 420 + 5 * fbm(p, 30, 2, 9)), 0, 1) ** 4 * smooth(.03, .06, y); scuff = smooth(.62, .8, fbm(p, 70, 3, 12)) * smooth(.06, .02, y); col = col * (1 + .5 * scuff)[:, None]; ro = np.where(up, (.34 if kd in ("dress", "loafer") else .50) + .25 * scuff + .1 * (fbm(p, 200, 2, 3) - .5), ro); dark = (.40 * (1 + .9 * smooth(.010, 0, y) * fbm(p, 50, 2, 4)))[:, None]; col = np.where(so[:, None], dark, col); ro = np.where(so, .6, ro); col = np.where(la[:, None], .62 - .2 * (np.abs((A[:, 1:2] / .0022) % 1 - .5) * 2), col)          # sole and laces too have their colour from the palette: between a place that does and a dark one that does not lies a pale line
+    seam = line(A[:, 3], .0011) * ~la * (A[:, 2] < 4); col = col * (1 - .55 * seam)[:, None]; h -= .0006 * seam
+    if kd in ("boot", "dress"): s = stitches(A[:, 3] + (.0022 if kd == "boot" else .0016), z + x, .0007, .0042) * so * (np.abs(n[:, 1]) > .3); col = col * (1 - s[:, None]) + s[:, None] * ([.30, .24, .13] if kd == "boot" else [.10, .085, .06])
+    if kd == "loafer":                                                         # the raised seam round the vamp, and the strap over it
+        zt = z1 - .040; v = np.where(z > zt, np.hypot(x * 1.05, (z - zt) * .92), ax) - .026; ap = up & (z > .062) & (y > .03); h += ap * .0011 * line(v, .0022) - ap * .0004 * line(np.abs(v) - .0030, .0009); col = col * (1 - .28 * ap * line(np.abs(v) - .0028, .0010))[:, None]; b = np.abs(z - .083 + .10 * ax) - .0105; h += up * .0016 * smooth(.0008, -.0008, b); col = col * (1 - .35 * up * line(b, .0012))[:, None]; slot = up & (np.abs(z - .083 + .1 * ax) < .0022) & (ax < .011); col[slot] *= .35; h -= slot * .0012
+    ins = A[:, 2] == 8; col[ins] = .3; return col, t, ro, h
 
 
 # ---------------------------------------------------------------- skin
@@ -187,7 +191,7 @@ def lips():
     return np.clip(o, 0, 1)
 
 
-def skin(q, age=30, dusk=.9, man=False, beard=0., brow=1., browtone=None, blush=1., lip=None, freckles=0., vary=1, root=.45, **k):
+def skin(q, age=30, dusk=.9, man=False, beard=0., brow=1., browtone=None, blush=1., lip=None, freckles=0., vary=1, root=.45, sock=None, **k):
     """x: places in the resting pose; the landmarks come from the corners of the base mesh"""
     x, n = q["x"], q["n"]; w = q["w"]; H = q["face"]; hd = q["W"][:, BI["head"]] > .4; hand = q["W"][:, BI["handL"]] + q["W"][:, BI["handR"]] > .5; lx = np.abs(x[:, 0]); y = (x[:, 1] - H["ey"]) / H["k"]; ex = lx - H["ex"]; f = hd & (n[:, 2] > -.2); m = fbm(x, 60, 4, 1) - .5; c = np.ones((len(x), 3)); red = np.zeros(len(x)); po = smooth(.60, .86, noise(x, 1150, 3)); h = (-.00010 * po + .00007 * (fbm(x, 700, 2, 13) - .5)) * (.45 + .55 * hd); c = c * (1 - .07 * po * hd)[:, None]
     def ball(p, r): return np.exp(-(((np.stack([lx, x[:, 1], x[:, 2]], 1) - p) / r) ** 2).sum(1))
@@ -216,7 +220,10 @@ def skin(q, age=30, dusk=.9, man=False, beard=0., brow=1., browtone=None, blush=
         fa = far & hd; u = .82 * np.exp(-((ex / .017) ** 2 + ((y - .006) / .015) ** 2)) * f; mo = .34 * np.clip(q["lips"], 0, 1) * f; b_ = np.ones((len(x), 3)) * (1 - .10 * smooth(H["tip"][1] - .02, H["chin"][1] - .02, x[:, 1]))[:, None]; b_ = b_ * (1 - u[:, None] * [.55, .62, .66]) * (1 - mo[:, None] * [.35, .75, .75]); 
         if man: b_ = b_ * (1 - (.12 + .4 * beard) * jaw[:, None])
         c[fa] = b_[fa]; ro[fa] = .62; h[fa] = 0
-    return c, np.ones(len(x)), ro, h
+    t = np.ones(len(x))
+    if sock is not None:                                                       # knitted, ribbed lengthwise, with a hem
+        d = sock[1] - x[:, 1] + .0015 * np.sin(lx * 90); on = (d > 0) & ~hd & (q["W"][:, [BI[a + S] for a in ("shin", "foot", "toe") for S in "LR"]].sum(1) > .5); g = np.sin(np.arctan2(lx - .1, x[:, 2] + .02) * 70); k_ = (1 + .10 * g + .16 * (fbm(x, 90, 3, 5) - .5)) * (1 - .30 * line(d - .018, .0012)); c[on] = np.array(sock[0]) * k_[on][:, None]; t[on] = 0; ro[on] = .93; h[on] = (.0010 * smooth(0, .0012, d) + .00025 * g)[on]
+    return c, t, ro, h
 
 
 def eye(q, iris=(.09, .05, .025), far=None, **k):
@@ -295,4 +302,19 @@ def sack(q, colour=(.36, .22, .12), paper=True, **k):
     return np.array(colour) * c[:, None], np.zeros(len(c)), ro, h
 
 
-KIND = dict(sack=sack, hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, curls=curls, plain=plain)
+def wrap(q, colour=(.30, .07, .06), second=None, stripe=.018, wool=False, silk=False, wound=False, end=False, seed=1, **k):
+    """scarves, headscarves, turbans, ties: thin cloth with its own colour, a second one in checks or slanting stripes"""
+    A, p = q["A"], q["A"][:, 4:7]; col = np.tile(np.array(colour, float), (len(p), 1)); u, v = A[:, 0], A[:, 1]; c = 1 + .10 * (fbm(p, 14, 3, seed) - .5); h = np.zeros(len(p)); ro = np.full(len(p), .92)
+    if silk:
+        if second is not None: a = ((u * .8 + v) / stripe) % 1; m = smooth(.06, .0, np.abs(a - .5) - .16) ; col = col * (1 - m[:, None]) + np.array(second) * m[:, None]
+        rib = np.sin((u * .8 + v) * 2 * np.pi / .0011); h += .00005 * rib; c = c * (1 + .05 * rib); ro[:] = .46
+    elif wool:
+        if second is not None: a, b = np.abs((u / .046) % 1 - .5) * 2, np.abs((v / .046) % 1 - .5) * 2; m = .5 * smooth(.42, .52, a) + .5 * smooth(.42, .52, b); col = col * (1 - m[:, None]) + np.array(second) * m[:, None]
+        f = fbm(p, 520, 3, 2) - .5; tw = np.sin((u + v) * 2 * np.pi / .0032); c = c * (1 + .30 * f + .08 * tw); h += .00022 * tw + .00035 * f; ro[:] = .95
+    else:
+        g = np.sin(u * 5200) * np.sin(v * 5200); c = c * (1 + .04 * g); h += .00005 * g; ro[:] = .86 if not wound else .90
+        if second is not None: j = np.floor(v / .017); a, b = ((u / .019 + .5 * (j % 2)) % 1 - .5) * .019, ((v / .017) % 1 - .5) * .017; d = np.hypot(a, b); e = np.arctan2(b, a); m = smooth(.0009, -.0002, d - .0034 * (1 + .30 * np.cos(5 * e + j))) * smooth(.0004, .0013, d); col = col * (1 - m[:, None]) + np.array(second) * m[:, None]
+    return col * c[:, None], np.zeros(len(p)), ro, h
+
+
+KIND = dict(wrap=wrap, sack=sack, hat=hat, bag=bag, fleece=fleece, shirting=shirting, lycra=lycra, nylon=nylon, hivis=hivis, flowers=flowers, denim=denim, knit=knit, jersey=jersey, wool=wool, twill=twill, leather=leather, shoe=shoe, skin=skin, eye=eye, hair=hair_, wisps=hair_, curls=curls, plain=plain)
