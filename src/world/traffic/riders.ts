@@ -60,7 +60,7 @@ export function* bikeways(g: Graph, edges: GraphEdge[]): Generator<void> {
         lanes.push({ ...bike, offset: over > 0 && over < 1.3 ? dir * (room - 0.6) : bike.offset, kind: "drive" }); own = true;
       }
       else if (drive) {                             // between those who drive and those who park, out of reach of the parked cars
-        const mid = drive.offset * dir, out = mid + (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.45);
+        const mid = drive.offset * dir, out = mid + (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.6);
         lanes.push({ dir, offset: dir * Math.max(mid, Math.min(out, room - 0.6)), width: 1.2, kind: "drive" });
       }
     }
