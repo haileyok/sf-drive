@@ -54,7 +54,7 @@ async function picture(urls: string[]): Promise<Blob> {
   let why = "";
   for (const url of urls) {
     const r = await fetch(url), type = r.headers.get("content-type") ?? "";
-    if (r.ok && type.startsWith("image/")) return r.blob();
+    if (r.ok && !type.startsWith("text/")) return r.blob();        // a page in its place means that there is no such file
     why = `${url}: HTTP ${r.status} ${type}`;
   }
   throw new Error(why);
@@ -194,8 +194,8 @@ function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray)
  * The picture itself takes the place of the small copy that a texture began with. All textures with this picture share one on the card, and that is what is
  * exchanged: no material learns of it, or Babylon would ask every material of the scene which program it needs.
  */
-export async function sharper(t: Texture): Promise<void> {
-  const b = await picture([t.name]);
+export async function sharper(t: Texture, from = t.name): Promise<void> {
+  const b = await picture([from]);
   while (t.getScene() && !t.isReady()) await new Promise((r) => setTimeout(r, 50)); // the small one is still on its way to the card
   const it = t.getInternalTexture();
   if (!it || !t.getScene()) return;
