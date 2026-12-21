@@ -1228,10 +1228,16 @@ LIVING = {"laurel": (.50, .72), "serrate": (.48, .72), "heart": (.55, .75), "wil
           "mat_leaf_3": (.72, .75), "mat_leaf_4": (.95, .7), "frond": (.70, .72)}         # how much light a leaf in the sun really sends back, how strong its colour is
 
 
+# drawn once, but no thing wears them (any more): they get no place, so that the five sheets hold what is seen. A recipe that wants one takes it off this list
+RETIRED = {"board_4", "scan_2", "scan_4", "scan_6", "scan_7", "scan_9", "gum_0", "gum_1", "droppings_0", "droppings_1", "oil_0", "oil_1", "sack_0", "sack_2", "aw_5", "mark_11", "gingham_0", "gingham_1", "thanks", "splat_5",
+           "water_1", "ink_stencil_2", "price_4", "frond_1", "frond_2", "frond_3"}
+
+
 def main():
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(12) as ex:
         art = {n: (a, cut) for n, a, cut in ex.map(draw, list(LAB), chunksize=4)}
+    art = {n: v for n, v in art.items() if n not in RETIRED}
     for n, (a, cut) in art.items():                                                        # leaves that were scanned with a light behind them
         if n.rsplit("_", 1)[0] in LIVING or n in LIVING:
             q, sat = LIVING.get(n) or LIVING[n.rsplit("_", 1)[0]]
@@ -1768,6 +1774,85 @@ def cstamp(c, i):
         P = [(210 + 78 * math.sin(f) ** 3, 72 - 4.4 * (13 * math.cos(f) - 5 * math.cos(2 * f) - 2 * math.cos(3 * f) - math.cos(4 * f))) for f in np.linspace(0, 2 * math.pi, 60)]
         c.line(P, k, 8), c.text(210, 66, "M+J", "GochiHand", 46, k, "mm", 105)
     eaten(c, .24, 40)
+
+
+# ------------------------------------------------------------------ magazines: invented ones, their covers are pictures of this city and of things out of this library
+MAG = [("TIDE", "ArchivoBlack", "s0", "#f4f1e8", ["The long view", "Six parks before noon", "Fog, explained"]), ("Corner", "PlayfairDisplay", "s1", "#f4f1e8", ["Kiosks we love", "Tulips in winter", "A street a day"]),
+       ("SOIL", "ArchivoBlack", "s2", "#22301f", ["Hollyhocks, at last", "Compost for cynics", "The lazy border"]), ("GRID", "Oswald", "s3", "#f6d23a", ["Under the brick ring", "Who paints the lines?", "87 lids, ranked"]),
+       ("Spoke", "Syne", "q0", "#1f4f5a", ["Baskets are back", "Hills: a love story", "True your own wheel"]), ("MRROW", "ArchivoBlack", "q1", "#f0e4c8", ["He sat there all day", "Window sills, tested", "Naps"]),
+       ("good dog", "Fredoka", "q2", "#ffffff", ["Tied up outside", "The 40 best corners", "Is it a stick?"]), ("Allotment", "PlayfairDisplay", "q3", "#f6e6a0", ["Taller than you", "Seeds to swap", "Soup from the plot"]),
+       ("CREMA", "Oswald", "q4", "#f3e7d3", ["Pull it yourself", "Cups on top: why", "The quiet cafe"]), ("spike", "Syne", "q5", "#f7f3ea", ["Water less", "In bloom, once", "Pots with feet"]),
+       ("PATIO", "ArchivoBlack", "q6", "#f4f1e8", ["Paint what you have", "Sit down", "A deck in a day"]), ("Zest", "PlayfairDisplay", "q7", "#f2d23c", ["Lemons from the yard", "Marmalade weekend", "Eleven salads"])]
+
+
+@label("cover", 210, 275, .8, 12)
+def cover(c, i):
+    n, f, pic, fg, ls = MAG[i]
+    im = Image.open(RAW / f"items/covers/{pic}.jpg").convert("RGB")
+    im = im.crop((0, 30, 420, 540)) if pic[0] == "q" else im                               # without the caption of the test picture
+    q = c.im.height / c.im.width
+    w, h = im.size
+    im = im.crop((0, 0, w, int(w * q))) if h > w * q else im.crop((int((w - h / q) / 2), 0, int((w + h / q) / 2), h))
+    c.im.paste(im.resize(c.im.size, Image.LANCZOS), (0, 0))
+    c.d = ImageDraw.Draw(c.im)
+    c.text(105, 33, n, f, 52, fg, "mm", 192)
+    c.text(12, 64, f"no. {41 + i * 13}   $" + ["9", "12", "8", "14"][i % 4], "Inter", 7, fg)
+    left = i % 2 == 0
+    for j, l in enumerate(ls):
+        y = 268 - (len(ls) - j) * (17 if j else 19)
+        c.text(12 if left else 198, y, l, "Oswald" if j == 0 else "Inter", 15 if j == 0 else 9.5, fg if j == 0 else "#ffffff" if fg != "#22301f" else fg, "la" if left else "ra", 150)
+    if i % 3 != 1:
+        c.rect(158 if left else 12, 238, 40, 26, "#ffffff"), c.bars(161 if left else 15, 241, 34, 17)
+    c.rect(0, 0, 2.2, 275, "#ffffff30")
+
+
+# ------------------------------------------------------------------ a coat
+@label("hair", 60, 100, .85, 2, alpha=True)
+def hair(c, i):
+    """a lock of hair, root at the bottom: straight, or in waves; white, the coat gives it its colour"""
+    r = c.r
+    for q in range(40):
+        x = 30 + 24 * r.uniform(-1, 1)
+        s = abs(x - 30) / 24
+        low, top, lean = 100 - (6 + 34 * s) * r.uniform(.2, 1), 4 + 40 * s + 34 * r.random() ** 1.6, r.normal(0, 8)      # a lens: no straight edge where it grows out
+        g, wd, ph = r.uniform(.80, 1), r.uniform(2.0, 3.2), r.uniform(0, 6.3)
+        P = [(x + lean * t ** 1.6 - (x - 30) * .35 * t ** 2 + ((5.5 * math.sin(t * 9 + ph)) if i else 1.2 * math.sin(t * 3 + ph)) * t, low - (low - top) * t) for t in np.linspace(0, 1, 15)]
+        for (a, b), (e, t) in zip(zip(P, P[1:]), enumerate(np.linspace(0, 1, 14))):
+            v = int(255 * g * (.86 + .14 * t))
+            c.line([a, b], (v, v, v, 255), max(.55, wd * (1 - t ** 2.2) * min(1, .35 + 3 * t)))
+
+
+@label("pelt", 100, 110, 1.9, 3, alpha=True)
+def pelt(c, i):
+    """a piece of a coat with ragged edges, roots at the bottom: long hair in pointed locks, curls, short hair; white, the coat gives it its colour"""
+    r = c.r
+    many, long, thick = [(1700, (44, 80), .62), (1700, (44, 76), .62), (4200, (9, 16), .60)][i]
+    tips = np.sort(r.uniform(2, 98, 15 if i == 0 else 11))
+    tone, reach = r.uniform(.74, 1, len(tips)), r.uniform(.72, 1.05, len(tips))
+    H = []
+    for q in range(many):
+        x = r.uniform(5, 95)
+        edge = min(1, min(x, 100 - x) / 22)                                             # an oval outline
+        root = (108 - 26 * (1 - edge) * r.random()) - (30 if i < 2 else 92) * r.random() ** (1.3 if i < 2 else 1)
+        if i == 2 and ((x - 50) / 46) ** 2 + ((root - 60) / 50) ** 2 > 1 + .15 * r.normal():
+            continue
+        H.append((root, x, r.uniform(*long) * (.45 + .55 * edge) if i < 2 else r.uniform(*long), r.random(), r.uniform(0, 6.3), r.normal()))
+    for root, x, L, g, ph, lean in sorted(H):                                          # what grows further ahead lies on top of what comes behind it
+        j = int(np.argmin(np.abs(tips - x)))
+        pull = (tips[j] - x) * (.75 if i == 0 else .5 if i == 1 else 0)
+        L = min(L * (reach[j] if i < 2 else 1), root - 1)
+        P = []
+        for t in np.linspace(0, 1, 13 if i < 2 else 4):
+            wave = (3.4 * math.sin(t * 11 + j * 1.7 + .5 * lean) if i == 1 else .8 * math.sin(t * 3 + ph)) * min(1, t * 3)
+            P.append((x + pull * t ** 1.6 + lean * (1.6 if i < 2 else 1.4) * t + wave, root - L * t))
+        lit = (tone[j] if i < 2 else .94) * (.86 + .14 * g)
+        for n, (a, b) in enumerate(zip(P, P[1:])):
+            t = (n + .5) / (len(P) - 1)
+            v = lit * ((.50 + .50 * min(1, t * 1.7)) if i < 2 else (.74 + .26 * t))
+            if i == 1:
+                v *= .86 + .14 * math.cos(t * 11 + j * 1.7)
+            v = int(255 * min(1, v))
+            c.line([a, b], (v, v, v, 255), max(.34, thick * (1 - t ** 3 * .7)))
 
 
 # ------------------------------------------------------------------ wire nets

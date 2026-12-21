@@ -116,6 +116,7 @@ def fish(k, c):
 @kind("fishing_rods", 5, {}, "harbour", scale=(1, 1), budget=5200, coarse=420)
 def fishing_rods(k):
     """rods in a stand at the edge of a pier, their lines in the water beyond y = 0, with a bucket, a box of tackle, a folding seat; the person has gone for coffee"""
+    k.centre = (0, 0)
     n = k.n
     for i in range(k.each([2, 3, 1, 4, 2])):
         x = (i - (k.each([2, 3, 1, 4, 2]) - 1) / 2) * .34 + k.u(-.05, .05)

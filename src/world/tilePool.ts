@@ -1,7 +1,7 @@
 import { receive, type Stage, track, troubles } from "../core/progress";
 import type { MeshData } from "../core/sfm";
 import { waitFor } from "../core/steady";
-import { takeTurns } from "../core/turns";
+import { takePictures, takeTurns } from "../core/turns";
 import type { TileRequest } from "./tile.worker";
 
 /** A worker and the number of what it is doing. */
@@ -35,13 +35,13 @@ export class TilePool {
     TilePool.room = mb;
     const t0 = performance.now();
     let bytes = 0;
-    if (takeTurns(ms)) return;
-    for (const p of TilePool.all)
+    if (!takeTurns(ms, mb > 100 ? mb : 0)) for (const p of TilePool.all)
       while (p.back.length && bytes < mb * 1e6 && performance.now() - t0 < ms) {
         const { done, meshes } = p.back.shift()!;
         for (const m of meshes ?? []) bytes += m.index.byteLength + (m.packed?.bytes.byteLength ?? 0);
         done(meshes);
       }
+    takePictures();
   }
   readonly errors: string[] = [];
 

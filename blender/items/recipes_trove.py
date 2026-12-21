@@ -71,16 +71,15 @@ def shop_shelf(k):
                 k.lathe(fillet([(r * .42, h * .92), (r * .42, h * 1.10), (0, h * 1.10)], .001, 1), BLACK if j % 2 else BRASS, 6, detail=True)
             row(k, z, W - .04, -.07, .072, one), row(k, z, W - .04, .03, .072, one, .35)
         elif n == 4:
-            def ball(j):
-                q = Mat("fleece", SOFT[(i * 3 + j // 2) % len(SOFT)], .95, wear=0, dirt=.05, scale=.5)
-                r = .058
-                t = np.linspace(-math.pi / 2, math.pi / 2, 7)
-                with k.warp(lump(.006, .05, i * 9 + j)):
-                    k.lathe([(max(r * math.cos(a), 0), r + r * .85 * math.sin(a)) for a in t], q, 11, sharp=120)
-                for a in range(2):
-                    with k.at(0, 0, r, rx=k.u(-50, 50), ry=k.u(-50, 50)):
-                        k.tube([(x, y, 0) for x, y in np.array(circle(r * 1.0, 10))[:, :2]], .003, q, 3, closed=True, simplify=False, detail=True)
-            row(k, z, W - .05, -.06, .125, ball, 0), row(k, z + .095, W - .16, -.02, .125, ball, .35)
+            def skein(j):                                                                 # wound in the works: long, hollow at both ends, with a band of paper; every third one a ball
+                q = Mat("fleece", SOFT[(i * 3 + j // 2) % len(SOFT)], .95, wear=0, dirt=.05, scale=.35)
+                r = .054 if (i + j // 2) % 3 else .058
+                e = 1.0 if (i + j // 2) % 3 == 0 else 1.75
+                with k.at(0, 0, r, rx=90 + k.u(-7, 7), rz=k.u(-12, 12)):
+                    k.lathe([(0, -.62 * r * e), (.34 * r, -.80 * r * e), (.78 * r, -.58 * r * e), (r, 0), (.78 * r, .58 * r * e), (.34 * r, .80 * r * e), (0, .62 * r * e)], q, 11, sharp=150)
+                    if e > 1:
+                        k.lathe([(r * .985, -.024), (r * 1.015, -.022), (r * 1.015, .022), (r * .985, .024)], Mat("paper", ["#efe9da", "#d8c8a8", "#e4e0dc"][(i + j // 2) % 3], .7, wear=0, dirt=.05), 11, detail=True)
+            row(k, z, W - .05, -.05, .122, skein, 0), row(k, z + .098, W - .16, -.03, .122, skein, .3)
         elif n == 5:
             def pan(j):
                 q = [Mat("steel", "#b9784a", .25, wear=.1), CHROME, Mat("ceramic", c, .15, wear=0, dirt=.05), Mat("rust", "#1c1c1e", .6, .5, wear=0)][(i + j) % 4]
@@ -799,9 +798,8 @@ def donut_trays(k):
 
 @kind("magazine_rack", 4, WIN | {"sidewalk_shop": 1}, "shelf", scale=(1, 1), budget=5500, coarse=520)
 def magazine_rack(k):
-    """papers and magazines: invented titles, plain covers"""
+    """papers and magazines, invented ones"""
     m = k.each([Mat("plastic", "#26282b", .45, .2, wear=.03, dirt=.05), OAK, CHROME, Mat("plastic", "#8a1f1c", .45, wear=.03, dirt=.05)])
-    T = ["TIDE", "NORTH", "FOG", "GRAIN", "RADIO", "HULL", "PATIO", "VOLT", "MOTH", "OUTER", "SALT", "KNIT"]
     W, rows = 1.0, k.each([5, 4, 5, 4])
     for s in (-1, 1):
         k.beam((s * W / 2, -.16, 0), (s * W / 2, -.16, .30), .03, .03, m), k.beam((s * W / 2, .16, 0), (s * W / 2, .16, 1.60), .03, .03, m), k.beam((s * W / 2, -.17, .28), (s * W / 2, .15, 1.56), .03, .02, m, (1, 0, 0)), k.box((s * W / 2, 0, .015), (.04, .40, .03), m, .003)
@@ -810,11 +808,11 @@ def magazine_rack(k):
         z, y, n = .30 + t * 1.22, -.165 + t * .32, 5 if r % 2 else 4
         k.box((0, y - .012, z), (W, .045, .012), m, .002, (3, 1, 1), grain=0), k.box((0, y - .034, z + .025), (W, .005, .05), m, .001, (3, 1, 1), grain=0)
         for i in range(n):
-            c, c2 = OBJ[(i * 7 + r * 4 + k.n * 3) % 15], OBJ[(i * 3 + r * 5 + 6 + k.n) % 15]
+            c = OBJ[(i * 7 + r * 4 + k.n * 3) % 15]
             with k.at((i - (n - 1) / 2) * (W - .04) / n, y - .006, z + .010, rx=-14):
                 for q in range(2 if k.n != 2 else 1):
-                    k.box((q * .006, .006 * q, .13), (.19, .005, .26), Mat("paper", c, .3, wear=.05, dirt=.03), 0)
-                k.box((.01, -.0032, .10), (.11, .0006, .11), Mat("paper", c2, .3, wear=0), 0), words(k, T[(i * 5 + r * 3 + k.n) % 12], "ArchivoBlack", .042, "#f3efe4" if c not in ("#e9e6de", "#d9c9a2", "#e8b52a") else "#1b1b1c", 0, -.0034, .225, .16, deep=.0005)
+                    k.box((q * .006, .006 * q, .13), (.195, .005, .255), Mat("paper", c, .3, wear=.05, dirt=.03), 0)
+                k.decal(f"cover_{(i * 5 + r * 3 + k.n * 7) % 12}", (0, -.0028, .13), (0, -1, 0), w=.194, h=.254, flat=True, rough=.28, wear=0, dirt=0, off=.0004)
 
 
 @kind("gown", 4, WIN, "window", scale=(.98, 1.02), budget=7000, coarse=560)

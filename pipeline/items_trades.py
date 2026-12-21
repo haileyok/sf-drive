@@ -186,13 +186,17 @@ def churchyard(P, inside):
         L, D = np.hypot(*u), np.hypot(*v)
         u, v, room = u / L, v / D, g.buffer(-.5)
         shapely.prepare(room)
+        stones = []
         for i in range(int(D / 2.1)):
             for j in range(int(L / 1.35)):
                 key = ("grave", i, j)
                 p = r[1] - (r[1] - r[0] if np.hypot(*a) > np.hypot(*b) else 0) + u * (1.35 * (j + .5) + .5 * (rnd("ju", *key) - .5)) + v * (2.1 * (i + .5) + .5 * (rnd("jv", *key) - .5))
                 if not shapely.contains_xy(room, *p) or rnd("is", *key) > .72 or not P.free(p, .45) or items_ground.name(p) in ("house", "sidewalk", "road"):
                     continue
-                if P.put("gravestone", p, None, float(np.arctan2(*v)) + .12 * (rnd("h", *key) - .5), key, "park"):
+                looks = P.cat["gravestone"]["looks"]      # as far as can be from the next one of its sort, and no name twice in sight
+                best = max(range(looks), key=lambda m: min([np.hypot(*(p - q)) for q, o in stones if o % 9 == m % 9] + [3.4]) + .4 * min([np.hypot(*(p - q)) for q, o in stones if o == m] + [16]) + .8 * rnd("gl", *key, m))
+                if P.put("gravestone", p, None, float(np.arctan2(*v)) + .12 * (rnd("h", *key) - .5), key, "park", (best + .5) / looks):
+                    stones.append((p, best))
                     P.block(p, .5)
                     n += 1
         c = np.array(g.centroid.coords[0])

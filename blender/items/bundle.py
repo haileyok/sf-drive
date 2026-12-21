@@ -105,7 +105,7 @@ def first(tiles, cat):
     for files, size in ((sorted(OUT.glob("labels*.webp")), 1024), (sorted((OUT / "surf").glob("*_[cdh].webp")), 256)):
         for f in files:
             b = io.BytesIO()
-            Image.open(f).resize((size, size), Image.LANCZOS).save(b, "WEBP", quality=75, alpha_quality=60, method=5, exact=True)
+            Image.open(f).resize((size, size), Image.LANCZOS).save(b, "WEBP", quality=56, alpha_quality=35, method=6, exact=True)
             pics[str(f.relative_to(OUT))] = b.getvalue()
     js = {"pictures": write("first", pics, mark=True) + ".sfm", "starts": []}
     print("first:", len(pics), "pictures", round(sum(map(len, pics.values())) / 1e3), "kB")

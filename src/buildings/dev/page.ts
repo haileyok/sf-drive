@@ -85,7 +85,7 @@ async function start() {
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road: aerial });
   const facade = createFacadeMaterial(scene, env, sky);
   const next = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
-  void facade.facade.later(next, next);
+  void facade.facade.later(next);
   let mirrors = false;
   void facade.facade.mirrors(scene).catch((e) => console.warn("no skyline map", e)).then(() => { mirrors = true; });
   const world = new World(scene, heights, { ground, water, wear: water, wires: null, rail: paint.rail }, shadows);

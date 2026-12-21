@@ -168,14 +168,14 @@ def save(out, rows, keep):
     for k, l in rows.items():
         for q in l:
             i, j, r, _ = where[id(q)]
-            if abs(q[0] - r[0] - i * TILE) > .001 or abs(q[2] - r[2] - j * TILE) > .001 or abs(q[1] - r[1]) > .001 or q[3] != r[3] or q[5] != r[5]:
+            if abs(q[0] - r[0] - i * TILE) > .001 or abs(q[2] - r[2] - j * TILE) > .001 or abs(q[1] - r[1]) > .001 or q[3:] != r[3:]:
                 i, j = int(np.floor(q[0] / TILE)), int(np.floor(q[2] / TILE))
                 r = [round(q[0] - i * TILE, 2), round(q[1], 2), round(q[2] - j * TILE, 2), *q[3:]]
-            new[i, j].setdefault(k, []).append(r)
+            new.setdefault((i, j), {}).setdefault(k, []).append(r)
     n = 0
     for (i, j), d in new.items():
-        d = {k: l for k, l in d.items() if l or k in old[i, j] and not old[i, j][k]}
-        if d != old[i, j]:
+        d = {k: l for k, l in d.items() if l or k in old.get((i, j), {}) and not old[i, j][k]}
+        if d != old.get((i, j)):
             f = out / "props" / f"{i}_{j}.json"; t = f.with_suffix(f".{os.getpid()}.tmp")
             t.write_text(json.dumps(d, separators=(",", ":"))); os.replace(t, f); n += 1
     return n
