@@ -640,8 +640,8 @@ def cafe(B, w):
         n = 3
         for i in range(n):
             p, q = e + .1 + (Z - e - .1) * i / n, e + .1 + (Z - e - .1) * (i + 1) / n
-            w.rect(p, q, zs, 5.12, rooms_mat(), d - .06, r(w=1, top=.30, bottom=.98))
-        w.rect(A, e, G(-12.6) + .05, 5.12, rooms_mat(), d - .5, r(w=.8, top=.08, bottom=.98))
+            Store("blue", (e + Z) / 2, 2.8).panes(B, w, p, q, zs, 5.12, d - .06)
+        Store("blue", (e + Z) / 2, 2.8).panes(B, w, A, e, G(-12.6) + .05, 5.12, d - .5)
     dado(B, w, e, Z, g(-8), zs - .12, d)
     with B.paint(WH, 0):
         w.slab(e, Z, zs - .12, zs, d - .06, .06, f)
@@ -688,8 +688,8 @@ def nails(B, w):
     dado(B, w, x1, Z, g(b), zs - .20, d)
     with B.paint((1, 1, 1), 0):
         for p, q in ((A, (A + x0) / 2), ((A + x0) / 2, x0), (x1, (x1 + Z) / 2), ((x1 + Z) / 2, Z)):
-            w.rect(p, q, zs - .1, 5.05, rooms_mat(), d - .04, r(w=.72, top=.02, bottom=.98))
-        w.rect(x0, x1, G(10.6) + .02, 5.05, rooms_mat(), d - .7, r(w=.8, top=.0, bottom=.98))
+            Store("grey", (A + Z) / 2, 1.65).panes(B, w, p, q, zs - .1, 5.05, d - .04)
+        Store("grey", (A + Z) / 2, 1.65).panes(B, w, x0, x1, G(10.6) + .02, 5.05, d - .7)
     with B.paint(MT, 0):
         for u in (A, x0 - .07, x1, Z - .07, (A + x0) / 2 - .03, (x1 + Z) / 2 - .03):
             w.slab(u, u + .07, zs - .1, 5.05, d - .04, d + .062, f, "FLR")
