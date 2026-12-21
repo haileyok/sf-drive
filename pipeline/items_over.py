@@ -10,8 +10,8 @@ import shapely
 import shapely.ops
 
 from common import CORE, OUT, WORK
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import rnd
 
 # street, part of it (x0, z0, x1, z1), metres from one to the next, chance, looks, height over the road
 OVER = (("Grant Avenue", (700, 1330, 1000, 2135), 19, .92, (0, 0, 1), 7.2), ("Waverly Place", None, 24, .8, (0, 1), 6.8), ("Ross Alley", None, 15, .8, (0,), 5.0), ("Spofford Street", None, 26, .6, (0,), 5.2),
@@ -190,7 +190,7 @@ def harbours(P, near, at):
                     c = a + u * (L * (q + .5) / m)
                     y = at(c)
                     if y is not None:
-                        tall(P, "float_dock", int(rnd("box", h, i, q) < .5 and 1), c, y, float(np.arctan2(-u[1], u[0])), L / m / 24)
+                        tall(P, "float_dock", int(rnd("box", h, i, q) < .5 and "shore_power" not in P.cat), c, y, float(np.arctan2(-u[1], u[0])), L / m / 24)
                         if rnd("pile", h, i, q) < .7:
                             tall(P, "float_dock", 3, c + np.array([-u[1], u[0]]) * 1.5, y, 0)
         halves = []
@@ -201,7 +201,15 @@ def harbours(P, near, at):
                 continue
             s = float(np.clip(g.project(shapely.ops.nearest_points(g, c[0])[0]), 0, g.length))
             r = a + (b - a) * s / g.length
+            foot = np.array(c[0].interpolate(c[0].project(shapely.Point(r))).coords[0])
             halves += [(r, e) for e in (a, b) if np.hypot(*(e - r)) > 5]
+            for m, e in enumerate((a, b)):                                             # a pedestal at the head of each pair of berths, on the walk beside the finger
+                w, y = e - r, at(foot)
+                if np.hypot(*w) > 5 and y is not None and "shore_power" in P.cat:
+                    w = w / np.hypot(*w)
+                    k = ("power", h, round(float(r[0]), 1), round(float(r[1]), 1), m)
+                    if rnd("is", *k) < .86:
+                        P.put("shore_power", foot + w * .92 + np.array([-w[1], w[0]]) * .95, y + .545, float(np.arctan2(*(-w))) + .06 * (rnd("t", *k) - .5), k, "waterfront", size=1)
         full += [shapely.LineString(f).buffer(.6) for f in halves]
         for i, (r, e) in enumerate(halves):
             L = float(np.hypot(*(e - r)))

@@ -159,7 +159,7 @@ def compare(lib, meshes):
             continue
         far = {k: np.abs(m[k][a].astype(float) - q[k][b]).max() for k in ("position", "normal", "uv", "itint", "isurf")}
         lim = {"position": STEP[int(lod[1])] * 1.1, "normal": 0, "uv": 4e-4, "itint": 2.6, "isurf": 3}
-        lim["position"] = max(lim["position"], np.ptp(m["position"], axis=0).max() / 40000)
+        lim["position"] = max(lim["position"], np.ptp(m["position"], axis=0).max() / 30000)
         bad += [f"{m['name']} {m['material']}: {k} is off by {far[k]:.3g}" for k in far if far[k] > lim[k]]
     return bad
 

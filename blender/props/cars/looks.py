@@ -13,6 +13,9 @@ WALK_IN = {"step1": "parcel", "step2": "ice"}
 DRIVE = VARIANT[:-1] + ["sport"] + list(MOVING) + ["bus"] + list(WALK_IN) + ["coupe"]  # car.v<n> in the traffic
 # the look that stands for all of its body in the distance: nothing on the roof, silver wheels, nothing behind the windscreen
 PLAIN = dict(sedan=2, compact=1, crossover=1, suv=3, ev=1, wedge=1, pickup=2, van=1, city=1, boxy=1, minivan=1)
+BARE = {("sedan", 1)}  # one roof box is enough for a body
+# how many of the parked cars that fall on such a look keep it (`share` in the manifest, props.ts): a street has few of them
+SHARE = dict(livery=.07, box=.12, cover=.14, sport=.25, coupe=.5)
 FINISH = ["silverpaint", "silverpaint", "alloy", "gunmetal", "blackrim"]
 
 
@@ -76,7 +79,15 @@ def look(body, i):
         for q in ("shade", "box", "bars", "ladder", "tint", "patch", "dent"):
             k.pop(q, None)
         k["rim_finish"], k["dirt"] = "silverpaint", round(.25 + .3 * k["dirt"], 2)
+    if (body, i) in BARE:
+        k.pop("box", None), k.pop("bars", None)
     return company(body, k, COMPANY[body, i]) if (body, i) in COMPANY else k
+
+
+def share(body, info):
+    """1 for an ordinary car; vans of companies are ordinary"""
+    k = info["look"]
+    return next((v for q, v in SHARE.items() if k.get(q) or info["body"] == q), 1) if body != "van" else 1
 
 
 def company(body, k, name):

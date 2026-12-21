@@ -17,7 +17,7 @@ function sums(): number {
   return x === 1 ? 0 : +t.toFixed(1);
 }
 
-let head: Record<string, unknown> | null = null, left = 60, wait = 0;
+let head: Record<string, unknown> | null = null, left = 90, wait = 0;
 
 function send(what: string, more: Record<string, unknown>): void {
   if (left-- <= 0 || !head) return;
@@ -38,11 +38,67 @@ function note(gl: WebGL2RenderingContext, log: string | null, source: string | n
 
 const limits = (gl: WebGL2RenderingContext) => Object.fromEntries((["MAX_TEXTURE_IMAGE_UNITS", "MAX_VARYING_VECTORS", "MAX_FRAGMENT_UNIFORM_VECTORS", "MAX_VERTEX_UNIFORM_VECTORS", "MAX_UNIFORM_BUFFER_BINDINGS", "MAX_ARRAY_TEXTURE_LAYERS", "MAX_TEXTURE_SIZE"] as const).map((k) => [k, gl.getParameter(gl[k])]));
 
+/**
+ * What a frame asked of the card that may hold it up: programs drawn with for the first time (Metal and Direct3D finish them only then), megabytes sent, pictures
+ * made smaller, room taken for new pictures; and how long the page's own thread was busy with something else. Counted all the time, sent for the slowest frames.
+ */
+const asked = { fresh: [] as string[], mb: 0, mips: 0, room: 0 };
+/** Long tasks of the page's own thread: when each began and how long it took. The browser tells of them a while later. */
+let tasks: [number, number][] = [];
+/** The same for each script that a long frame ran: who called it (`FrameRequestCallback`, `Worker.onmessage`, `IMG.onload`). */
+let scripts: [number, number, string][] = [];
+interface Slow { s: number; end: number; ms: number; work: number; fresh?: string[]; mb?: number; mips?: number; room?: number; busy?: number }
+let slow: Slow[] = [], before = { ...asked };
+
+function nameOf(gl: WebGL2RenderingContext, p: WebGLProgram): string {
+  const text = (gl.getAttachedShaders(p) ?? []).map((s) => gl.getShaderSource(s) ?? "").join("\n"), after = (key: string) => { const i = text.indexOf(key); return i < 0 ? "" : text.slice(i + key.length, i + key.length + 40).split(/\s/)[0]; };
+  return [after("#define SHADER_NAME ").replace("fragment:", "").replace("vertex:", ""), after("#define SF"), text.includes("#define THIN_INSTANCES") ? "many" : "", text.includes("SM_FLOAT") || text.includes("#define SHADOWDEPTH") ? "shade" : ""].filter(Boolean).join(" ");
+}
+
+function watchCard(gl: WebGL2RenderingContext): void {
+  const known = new WeakSet<WebGLProgram>(), G = gl as unknown as Record<string, (...a: unknown[]) => unknown>, use = gl.useProgram.bind(gl);
+  gl.useProgram = (p) => { if (p && !known.has(p)) { known.add(p); asked.fresh.push(nameOf(gl, p)); } use(p); };
+  const wrap = (name: string, count: (a: unknown[]) => void) => { const f = G[name].bind(gl); G[name] = (...a) => { count(a); return f(...a); }; };
+  // a picture that goes up strip by strip counts with the strip's rows, not each time as a whole
+  const bytes = (n: string, a: unknown[]) => { for (const v of a) { if (ArrayBuffer.isView(v)) return v.byteLength; const o = v as { width?: number; height?: number } | null; if (o && typeof o === "object" && o.width) { const k = n === "texSubImage2D" && a.length > 7 ? 4 : n === "texSubImage3D" ? 5 : 0; return k ? (a[k] as number) * (a[k + 1] as number) * 4 : o.width * (o.height ?? 1) * 4; } } return 0; };
+  for (const n of ["texImage2D", "texSubImage2D", "texImage3D", "texSubImage3D", "compressedTexImage2D", "compressedTexSubImage2D", "compressedTexSubImage3D"]) wrap(n, (a) => { asked.mb += bytes(n, a) / 1e6; });
+  wrap("bufferData", (a) => { if (ArrayBuffer.isView(a[1])) asked.mb += a[1].byteLength / 1e6; });
+  wrap("generateMipmap", () => { asked.mips++; });
+  wrap("texStorage2D", (a) => { asked.room += (a[3] as number) * (a[4] as number) * 4 / 1e6; });
+  wrap("texStorage3D", (a) => { asked.room += (a[3] as number) * (a[4] as number) * (a[5] as number) * 4 / 1e6; });
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) tasks.push([e.startTime, e.duration]); }).observe({ type: "longtask" }); } catch { /* not every browser counts them */ }
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) for (const q of (e as unknown as { scripts?: { startTime: number; duration: number; invoker: string }[] }).scripts ?? []) if (q.duration > 15) scripts.push([q.startTime, q.duration, q.invoker.replace(/https?:\S*\//, "")]); }).observe({ type: "long-animation-frame" }); } catch { /* nor these */ }
+}
+
+/** Remembers the slowest frames with what this one and the one before had asked for: the card answers late. */
+function weigh(ms: number, work: number): void {
+  const now = { ...asked };
+  asked.fresh = []; asked.mb = asked.mips = asked.room = 0;
+  if (ms > 50 && (slow.length < 6 || ms > slow[slow.length - 1].ms)) {
+    const both = (k: "mb" | "mips" | "room") => Math.round(now[k] + before[k]) || undefined, fresh = [...before.fresh, ...now.fresh];
+    slow.push({ s: +(performance.now() / 1000).toFixed(1), end: performance.now(), ms: Math.round(ms), work: Math.round(work), fresh: fresh.length ? [`${fresh.length}`, ...new Set(fresh)].slice(0, 9) : undefined, mb: both("mb"), mips: both("mips"), room: both("room") });
+    slow = slow.sort((a, b) => b.ms - a.ms).slice(0, 6);
+  }
+  before = now;
+}
+
 export function watchPrograms(engine: Engine, card: string): void {
   const gl = engine._gl as WebGL2RenderingContext, shader = gl.getShaderInfoLog.bind(gl), program = gl.getProgramInfoLog.bind(gl);
   head = { card, browser: navigator.userAgent, cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, page: [innerWidth, innerHeight], ubo: engine.supportsUniformBuffers, wasm: typeof WebAssembly === "object", sums: sums() };
+  watchCard(gl);
   gl.getShaderInfoLog = (s) => { const log = shader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) note(gl, log, gl.getShaderSource(s)); return log; };
   gl.getProgramInfoLog = (p) => { const log = program(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && (gl.getAttachedShaders(p) ?? []).every((s) => gl.getShaderParameter(s, gl.COMPILE_STATUS))) note(gl, log, null); return log; };
+}
+
+const counts = new Map<string, number>();
+let told = 0;
+/** Something is missing in the picture: whoever looks at the page is told once, the server how often. */
+export function trouble(what: string): void {
+  const n = (counts.get(what) ?? 0) + 1;
+  counts.set(what, n);
+  if (n === 1) { troubles.push(what); console.error(what); }
+  clearTimeout(told);
+  told = window.setTimeout(() => send("trouble", { list: Object.fromEntries(counts) }), 3000);
 }
 
 /** `what`: "street" when the loading screen goes away, "all" when nothing is on its way any more. Seconds since the page was opened, megabytes that came. */
@@ -56,14 +112,20 @@ let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it
 /** `ms`: the last frame, `work`: how much of it our own program took; `calm`: the street is there and nothing hides it; `speed`: of the eye in m/s */
 export function pace(ms: number, work: number, calm: boolean, speed: number, engine: Engine, more: () => Record<string, unknown>): void {
-  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; return; }
+  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
   if (!times.length) drawn = draws(engine);
   times.push(ms); works.push(work);
+  weigh(ms, work);
   fast = Math.max(fast, speed);
   since += ms;
   if (since < 20000) return;
   const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
   send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
+  const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
+  const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
+  if (slow.length) send("slow", { frames: slow.map((f) => ({ ...f, end: undefined, busy: busy(f), who: who(f) })) });
+  tasks = []; scripts = [];
+  slow = [];
   first = false;
   times.length = works.length = 0; since = 0; fast = 0;
 }

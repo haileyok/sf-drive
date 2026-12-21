@@ -56,5 +56,5 @@ export function onlyShown(scene: Scene): void {
     shown.data.length = shown.length = n;
     return shown as unknown as ReturnType<Scene["getActiveMeshCandidates"]>;
   };
-  scene.onBeforeDrawPhaseObservable.add(() => { view.pass = "picture"; view.map = -1; }); // the sun's maps and the mirror were drawn before
+  scene.onBeforeDrawPhaseObservable.add(() => view.picture()); // the sun's maps and the mirror were drawn before
 }

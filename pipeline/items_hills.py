@@ -15,7 +15,8 @@ import items_over
 from common import CORE, OUT, WORK
 from items_courts import OPEN, frame
 from items_poi import Fronts
-from streets_base import base, masks, on_sidewalk, rnd
+from items_rnd import rnd
+from streets_base import base, masks, on_sidewalk
 from streets_base import ground as on_ground
 from streets_data import layer
 

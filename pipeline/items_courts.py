@@ -12,8 +12,9 @@ import shapely
 import items_ground
 from items_windows import street
 from common import OUT, WORK
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import masks, rnd
+from streets_base import masks
 
 OPEN = {"path", "paved", "park", "lawn", "soil", "bed", "median", "asphalt"}
 MAIN = "play_tower play_tower play_tower rope_pyramid climbing_dome".split()

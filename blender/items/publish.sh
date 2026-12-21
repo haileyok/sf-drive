@@ -8,7 +8,7 @@ ITEMS_OUT="$STAGE" "$HOME/scratch-ref/sf-drive/venv/bin/python" "$HERE/check.py"
 ITEMS_OUT="$STAGE" "$HOME/scratch-ref/sf-drive/venv/bin/python" "$HERE/bundle.py"
 mkdir -p "$LIVE/1k" "$LIVE/surf/1k"
 put() { cmp -s "$1" "$2" || { cp "$1" "$2.new" && mv "$2.new" "$2" && echo "live: $(basename "$2")"; }; }
-for f in "$STAGE"/labels*.webp "$STAGE"/1k/*.webp "$STAGE"/surf/*.* "$STAGE"/surf/1k/*.webp; do put "$f" "$LIVE/${f#"$STAGE"/}"; done
+for f in "$STAGE"/labels*.webp "$STAGE"/1k/*.webp "$STAGE"/surf/*.* "$STAGE"/surf/1k/*.webp "$STAGE"/first.*.sfm; do put "$f" "$LIVE/${f#"$STAGE"/}"; done
 for f in "$STAGE"/lib/*.l[012].sfm; do put "$f" "$LIVE/lib/$(basename "$f")"; done
 put "$STAGE/labels.json" "$LIVE/labels.json"
 put "$STAGE/packs.json" "$LIVE/packs.json"

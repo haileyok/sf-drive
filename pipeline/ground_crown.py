@@ -55,7 +55,8 @@ def junctions():
 
 
 def _init():
-    _g["B"] = np.load(WORK / "ground_h_street.npy", mmap_mode="r")
+    _g["B"] = gp.two(np.load(WORK / "ground_h_street.npy", mmap_mode="r"))
+    _g["own"] = np.load(WORK / "ground_two_own.npy", mmap_mode="r")
     _g["c"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
     _g["kerbs"] = gp.Kerbs(pickle.load(open(WORK / "surfaces.pkl", "rb"))["kerbs"][0])
     J = junctions()
@@ -97,6 +98,9 @@ def _chunk(job):
     foot = P - g * dist[:, None]
     m = fixed[kk, ii]
     E[kk[m], ii[m]] = gp.bil(_g["B"], foot[m])
+    E = np.where(~road & (np.abs(E - B) > 0.6), B, E)               # that kerb belongs to a street on another level
+    own = np.array(_g["own"][a:b, c:d_])
+    own = np.where(own > 2, own - 2, own)
     free = road & ~fixed
     idx = np.full(B.shape, -1)
     n = int(free.sum())
@@ -107,6 +111,7 @@ def _chunk(job):
         for s0, s1 in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))), ((slice(None), slice(1, None)), (slice(None), slice(None, -1)))):
             for p, q in ((s0, s1), (s1, s0)):
                 m = free[p] & known[q]
+                m &= ~(own[p] + own[q] == 3)
                 me, ot, v = idx[p][m], idx[q][m], E[q][m]
                 np.add.at(diag, me, 1.0)
                 h = ot >= 0

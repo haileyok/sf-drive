@@ -9,13 +9,14 @@ import numpy as np
 from common import CORE, WORK
 from ground_wild import grids
 from heightfield import X0, Z0
-from streets_base import ground, log, rnd
+from items_rnd import rnd
+from streets_base import ground, log
 
 # kind: share, for each sort of ground
 TUFTS = {
-    1: (("bunch_grass", .74), ("dock_weeds", .11), ("sourgrass", .04), ("dandelions", .11)),
-    2: (("bunch_grass", .72), ("dock_weeds", .14), ("sourgrass", .05), ("dandelions", .09)),
-    3: (("fern_clump", .34), ("ground_cover", .24), ("periwinkle_patch", .20), ("sourgrass", .14), ("calla_lily", .08)),
+    1: (("bunch_grass", .67), ("dock_weeds", .10), ("sourgrass", .04), ("dandelions", .10), ("wild_radish", .06), ("naked_ladies", .015), ("douglas_iris", .015)),
+    2: (("bunch_grass", .62), ("dock_weeds", .12), ("sourgrass", .04), ("dandelions", .08), ("wild_radish", .05), ("monkeyflower", .06), ("douglas_iris", .03)),
+    3: (("fern_clump", .40), ("ground_cover", .27), ("periwinkle_patch", .18), ("sourgrass", .15)),
 }
 ROOM = {1: 15.0, 2: 13.0, 3: 15.0}      # square metres for each
 EDGE = 24.0                              # so far into a wood; nobody sees the ferns behind
@@ -25,6 +26,7 @@ LIKES = {
     "coyote_low": (1.0, .2, -.3, -.6, 0, 1.0), "coyote_brush": (2.4, .3, .3, -.4, .2, -.4), "coyote_tall": (1.6, 0, .5, .2, 0, -1.2),
     "sagebrush": (.55, 1.3, -.4, -.5, 0, .2), "bush_lupine": (.35, .5, -.2, -.4, .1, .7), "toyon": (.55, -.2, .7, 1.4, .2, -.6), "coffeeberry": (.45, -.3, 1.0, 1.0, 0, -.5),
     "french_broom": (.15, .1, 0, .5, .9, -.3), "poison_oak": (-.25, -.1, .45, .55, .2, -.3), "blackberry": (.10, -.3, 1.6, .9, .3, -.4), "dead_brush": (.06, .15, 0, .05, 0, 0),
+    "fennel": (.05, .5, -.2, -.6, 1.0, -.4),
 }
 KINDS = tuple(LIKES)
 
@@ -61,13 +63,14 @@ def land():
 
 def bushes(P, cat, near, L):
     x0, z0 = CORE[:2]
-    kinds = [k for k in KINDS if k in cat]
+    kinds = [k for k in KINDS if "each" in cat.get(k, ())]
     look = {k: np.array(cat[k]["each"]) for k in kinds}                       # half width, half depth, height
     w, tall = L["w"], L["tall"]
     g = np.random.default_rng(77)
     # where the lidar has one; a single low spot in the grass may as well be a tussock
     k, i = np.where((w > 0) & (w != 3) & (tall > LOW) & (tall < HIGH) & (L["inside"] > 1.0))
     t = tall[k, i] * 1.06
+    t = np.where(t > .7, np.clip(t * np.exp(g.normal(0, .24, len(t)) - .02), .42, HIGH), t)      # the lidar sees the mean of a square metre: bushes side by side differ more
     ok = (L["much"][k, i] > .1) | (t > .8) | (g.random(len(k)) < .5)
     ok &= ~(L["line"][k, i] & (t > .95)) & ((w[k, i] != 4) | (t > .9))                # trails stay clear
     ok &= g.random(len(k)) > .75 * L["top"][k, i] * (t < 1.3)
@@ -87,6 +90,8 @@ def bushes(P, cat, near, L):
     if near:
         m = ((p - near[:2]) ** 2).sum(1) < near[2] ** 2
         A, p = A[m], p[m]
+    m = ~P.indoors(p, ground(p))
+    A, p = A[m], p[m]
     c = (A[:, 1].astype(int), A[:, 0].astype(int))
     F = np.column_stack([np.ones(len(p)), L["sun"][c], L["hollow"][c], np.clip(1 - L["tree"][c] / 7, 0, 1), np.clip(1 - L["inside"][c] / 7, 0, 1), L["top"][c]])
     W = np.maximum(F @ np.array([LIKES[k] for k in kinds]).T, .02) * np.exp(4.2 * (patches(p, 38, len(kinds), 9) - .5))
@@ -95,16 +100,18 @@ def bushes(P, cat, near, L):
     S = np.clip(np.nan_to_num(np.column_stack([yx, yz]) / (2 * e)), -.7, .7)
     order = np.argsort(-A[:, 2] + 6 * (A[:, 3] > 0) + g.uniform(-.25, .25, len(A)))       # tall ones first, what I add last
     grid, n = {}, {}
-    for m in order:
-        x, z = p[m]
-        t = A[m, 2]
+    # most bushes have one or two smaller ones grown into their side, of their own kind where one has the size
+    todo = [(m, *p[m], A[m, 2], None) for m in order]
+    todo.reverse()
+    while todo:
+        m, x, z, t, side = todo.pop()
         q = (int(x // 4), int(z // 4))
         r0 = min(1.2, .30 + .33 * t)
-        if any((x - b[0]) ** 2 + (z - b[1]) ** 2 < (.70 * b[2] + .42 * r0) ** 2 for a in (-1, 0, 1) for d in (-1, 0, 1) for b in grid.get((q[0] + a, q[1] + d), ())) or not np.isfinite(y[m]) or not P.free((x, z), .35 * r0):
+        if any((x - b[0]) ** 2 + (z - b[1]) ** 2 < ((.76 * b[2] + .46 * r0) if side is None else (.42 * b[2] + .42 * r0)) ** 2 for a in (-1, 0, 1) for d in (-1, 0, 1) for b in grid.get((q[0] + a, q[1] + d), ())) or not np.isfinite(y[m]) or not P.free((x, z), (.35 if side is None else .12) * r0):
             continue
         key = (round(float(x), 2), round(float(z), 2))
         fit = [[l for l in range(len(look[k])) if cat[k]["scale"][0] <= t / look[k][l, 2] <= cat[k]["scale"][1]] for k in kinds]
-        s = np.array([W[m, i] if f else 0 for i, f in enumerate(fit)])
+        s = np.array([W[m, i] * (1 if side is None or kinds[i].split("_")[0] == side else .04) if f else 0 for i, f in enumerate(fit)])
         if not s.any():
             fit, s = [[int(np.abs(look[k][:, 2] - t).argmin())] for k in kinds], np.array([W[m, i] if k in ("coyote_low", "toyon") and (k == "toyon") == (t > 1.5) else 0 for i, k in enumerate(kinds)])
         i = int(np.searchsorted(np.cumsum(s) / s.sum(), rnd("sk", *key)))
@@ -117,10 +124,18 @@ def bushes(P, cat, near, L):
         r = size * (look[kind][l, 0] + look[kind][l, 1]) / 2
         if L["inside"][c[0][m], c[1][m]] < .62 * r:                              # nothing hangs over a road
             continue
-        P.put(kind, np.array([x, z]), float(y[m]) - .04, 6.28 * rnd("wh", *key), key, "wild", (l + .5) / cat[kind]["looks"], slope=S[m], size=size)
+        P.put(kind, np.array([x, z]), float(y[m] if side is None else ground(np.array([[x, z]]))[0]) - .04, 6.28 * rnd("wh", *key), key, "wild", (l + .5) / cat[kind]["looks"], slope=S[m], size=size)
         grid.setdefault(q, []).append((x, z, r))
         P.block((x, z), .5 * r)
         n[kind] = n.get(kind, 0) + 1
+        if side is None and t > .7 and kind not in ("dead_brush", "french_broom"):
+            u, a = rnd("sn", *key), 6.28 * rnd("sa", *key)
+            for q in range(2 if u < .26 else 1 if u < .74 else 0):
+                t2 = max(.42, t * (.36 + .42 * rnd("st", q, *key)))
+                e, a = .74 * r + .20 * min(1.2, .30 + .33 * t2), a + 1.7 + 1.6 * rnd("sb", q, *key)
+                x2, z2 = x + e * np.cos(a), z + e * np.sin(a)
+                if 0 <= int(x2 - x0) < w.shape[1] and 0 <= int(z2 - z0) < w.shape[0] and w[int(z2 - z0), int(x2 - x0)] > 0 and not P.indoors((x2, z2), y[m])[0]:
+                    todo.append((m, x2, z2, t2, kind.split("_")[0]))
     log("scrub on the hills", n)
 
 
@@ -140,7 +155,8 @@ def place(P, cat, near=None):
         pick = r.random(len(k)) < 1 / ROOM[c]
         p = np.column_stack([i[pick] + x0, k[pick] + z0]) + r.random((pick.sum(), 2)) - .5
         y = ground(p)
-        for (x, z), yy in zip(p, y):
+        out = ~P.indoors(p, y)
+        for (x, z), yy in zip(p[out], y[out]):
             if near and (x - near[0]) ** 2 + (z - near[1]) ** 2 > near[2] ** 2:
                 continue
             key = (round(float(x), 2), round(float(z), 2))

@@ -124,7 +124,7 @@ def build() -> list[dict]:
             if c.pop("guess"):               # nothing to see and no tag: like the other crossings of the junction
                 near = [out[j]["style"] for j in tr.query_ball_point(c["c"], 26) if out[j]["score"] > 9 and out[j]["style"]]
                 if near:
-                    c["style"] = max(set(near), key=near.count)
+                    c["style"] = max(sorted(set(near)), key=near.count)
         log("crosswalk bands", len(out), "placed by the aerial", len(shifts), "shift percentiles",
             np.percentile(shifts, [5, 25, 50, 75, 95]).round(1))
         return out

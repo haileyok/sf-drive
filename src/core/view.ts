@@ -83,8 +83,11 @@ export class Horizon {
     const slope = this.spare;
     this.spare = null;
     // higher for whoever moves: the way may go up until the next answer
-    this.worker.postMessage({ x, y, z, lift: 0.3 + Math.min(1, view.speed * 0.04), slope }, [slope.buffer]);
+    this.worker.postMessage({ x, y, z, lift: 0.3 + Math.min(1, view.speed * 0.04), roam: view.speed > 12 ? 1 : 0, slope }, [slope.buffer]);
   }
+
+  /** How many metres higher the eye may still go before what this look hides doesn't count any more. */
+  above(y: number): number { return this.y + this.lift + 0.05 - y; }
 
   /** Is all of this box behind houses or hills? `slack`: metres it may be off, or the eye may move before the next question. */
   hides(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, slack = 0.5): boolean {
@@ -99,6 +102,38 @@ export class Horizon {
   }
 }
 
+/**
+ * A view with some room around it. What it sees holds until the eye or the map has left that room, so nobody has to ask again in every frame:
+ * where the browser compiles nothing, asking a few thousand pieces took a third of the time of a picture.
+ */
+class Room {
+  /** another number whenever the view has left it and it was made anew */
+  turn = 0;
+  readonly P = new Float64Array(20);
+  readonly L = new Float64Array(8);
+  /** half the width and height of one of the sun's maps with its room; 1 without */
+  u = 1;
+  v = 1;
+  /** metres the eye may move, and how many of them upwards: what is hidden is so only up to some height */
+  far = 0;
+  rise = 0;
+  /** what it was made for: the picture: forward, up, eye, both scales; a map: its first two rows */
+  readonly K = new Float64Array(12).fill(NaN);
+  /** cosine of the angle the eye may turn, and that angle */
+  cos = 1;
+  wide = 0.06;
+  frame = -1e9;
+  round = -1;
+  known = false;
+}
+/**
+ * Not everybody asks in the same frame: there are three rooms for each view, each a little smaller than the one before. In metres: how far the sun's maps may move.
+ */
+const SIZES = [1, 0.8, 0.64], DRIFT = [2, 4, 12, 60];
+let phases = 0;
+/** Which of the rooms the next one who asks uses. */
+export const phase = (): number => phases++ % SIZES.length;
+
 /** The pass that is being drawn right now, and what it can see. */
 class View {
   pass: "picture" | "shadow" | "mirror" = "picture";
@@ -107,13 +142,31 @@ class View {
   /** goes up by one with every pass */
   turn = 0;
   horizon: Horizon | null = null;
+  /** which list belongs to this pass: 0 the picture, 1..4 the sun's maps, 5 the mirror */
+  slot = 0;
+  /** the room whose planes count right now; null: the exact ones */
+  room: Room | null = null;
+  private readonly rooms = [0, 1, 2, 3, 4].map(() => SIZES.map(() => new Room()));
+  /** the picture's: what was found out about each room in this pass */
+  private readonly checked = new Int32Array(5 * SIZES.length);
+  private frames = 0;
+  private made = 0;
+  private readonly eye = { x: 0, y: 0, z: 0 };
+  /** forward and up, across and upwards per metre ahead: the picture's */
+  private readonly now = new Float64Array(8);
   /** the planes (a, b, c, d) that bound what this pass sees; the picture: left, right, bottom, top, near; one of the sun's maps: its four sides */
-  private readonly P = new Float64Array(20);
+  private readonly exact = new Float64Array(20);
+  private P = this.exact;
   private planes = 0;
   /** what `cut` found: the planes that go through the box, in the mesh's own frame, and which corner of a box to ask for each (places in its row of the table) */
   readonly Q = new Float64Array(20);
   readonly K = new Int32Array(20);
-  private readonly L = new Float64Array(8);
+  private readonly exactL = new Float64Array(8);
+  private L = this.exactL;
+  private u = 1;
+  private v = 1;
+  /** metres the eye may move while what is hidden stays so */
+  slack = 0.5;
   private texels = 0;
   private mx = 0;
   private my = 0;
@@ -131,7 +184,10 @@ class View {
   /** Before the picture is drawn. */
   look(camera: Camera, viewProjection: Matrix): void {
     this.begin("picture");
-    const m = viewProjection.m, P = this.P, e = camera.globalPosition;
+    this.frames++;
+    const m = viewProjection.m, P = this.P, e = camera.globalPosition, N = this.now, sx = Math.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]), sy = Math.sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]);
+    N[0] = m[3]; N[1] = m[7]; N[2] = m[11]; N[3] = m[1] / sy; N[4] = m[5] / sy; N[5] = m[9] / sy; N[6] = sx; N[7] = sy;
+    this.eye.x = e.x; this.eye.y = e.y; this.eye.z = e.z;
     // column 3 plus or minus column 0 and 1; the near plane is the eye's own
     for (let i = 0; i < 4; i++) {
       const x = m[i * 4], y = m[i * 4 + 1], w = m[i * 4 + 3];
@@ -144,7 +200,84 @@ class View {
   private begin(pass: View["pass"], map = -1): void {
     this.pass = pass;
     this.map = map;
+    this.slot = pass === "picture" ? 0 : pass === "mirror" ? 5 : 1 + map;
     this.turn++;
+    this.leave();
+  }
+
+  /** The picture is drawn after the sun's maps and the mirror; what it sees was chosen before them. */
+  picture(): void {
+    this.pass = "picture";
+    this.map = -1;
+    this.slot = 0;
+  }
+
+  /**
+   * From now on, until `leave`, the pass sees what one of its rooms sees. Returns that room's number: whoever has chosen with the same number before
+   * needn't choose again. 0: this pass has no rooms, and what was chosen before doesn't count.
+   */
+  enter(phase: number): number {
+    if (this.room) return this.room.turn;
+    if (this.slot > 4 || this.off) return 0;
+    const r = this.rooms[this.slot][phase], i = this.slot * SIZES.length + phase;
+    if (this.checked[i] !== this.turn) {
+      this.checked[i] = this.turn;
+      if (this.slot ? this.leftMap(r, phase) : this.left(r, phase)) r.turn = ++this.made;
+    }
+    this.room = r;
+    this.P = r.P; this.L = r.L; this.u = r.u; this.v = r.v;
+    this.slack = 0.5 + r.far;
+    return r.turn;
+  }
+
+  leave(): void {
+    this.room = null;
+    this.P = this.exact; this.L = this.exactL; this.u = this.v = 1;
+    this.slack = 0.5;
+  }
+
+  /** Has the eye left this room? Then it is made anew around where the eye is now. */
+  private left(r: Room, phase: number): boolean {
+    const { K, P } = r, { now: N, eye: e, horizon: H, exact: E } = this, known = !!H?.known;
+    const same = N[0] * K[0] + N[1] * K[1] + N[2] * K[2], level = N[3] * K[3] + N[4] * K[4] + N[5] * K[5], dx = e.x - K[6], dy = e.y - K[7], dz = e.z - K[8];
+    const age = this.frames - r.frame;
+    // what a new look around hides may wait a little
+    if (same > r.cos && level > r.cos && dx * dx + dy * dy + dz * dz < r.far * r.far && dy <= r.rise && Math.abs(N[6] - K[9]) < 0.01 * N[6] && Math.abs(N[7] - K[10]) < 0.01 * N[7] && known === r.known && (age < 24 || !H || H.round === r.round)) return false;
+    // whoever turns quickly gets more room, so that not every frame asks again
+    const wide = (r.wide = same > 0.5 && !(same > r.cos && level > r.cos) && age < 5 ? Math.min(0.2, r.wide * 1.6) : Math.max(0.06, r.wide * 0.8)) * SIZES[phase];
+    const far = Math.min(2.5, Math.max(0.75, this.speed * 0.1)) * SIZES[phase];
+    const x = Math.tan(Math.min(1.45, Math.atan(1 / N[6]) + 1.25 * wide)) * N[6], y = Math.tan(Math.min(1.45, Math.atan(1 / N[7]) + 1.25 * wide)) * N[7];
+    const lx = Math.sqrt(x * x + N[6] * N[6]) * far, ly = Math.sqrt(y * y + N[7] * N[7]) * far;
+    for (let i = 0; i < 4; i++) {
+      const w = E[16 + i], a = E[i] - w, b = E[8 + i] - w;
+      P[i] = w * x + a; P[4 + i] = w * x - a; P[8 + i] = w * y + b; P[12 + i] = w * y - b; P[16 + i] = w;
+    }
+    P[3] += lx; P[7] += lx; P[11] += ly; P[15] += ly; P[19] += far;
+    for (let i = 0; i < 6; i++) K[i] = N[i];
+    K[6] = e.x; K[7] = e.y; K[8] = e.z; K[9] = N[6]; K[10] = N[7];
+    r.cos = Math.cos(wide); r.far = far; r.rise = known ? H!.above(e.y) : Infinity; r.frame = this.frames; r.round = H?.round ?? -1; r.known = known;
+    return true;
+  }
+
+  /** Has one of the sun's maps left this room? */
+  private leftMap(r: Room, phase: number): boolean {
+    const { K, L, P } = r, E = this.exactL, { x, y, z } = this.eye, room = DRIFT[this.map] * SIZES[phase];
+    let off = 0;
+    for (let o = 0; o < 8; o += 4) {
+      const a = E[o] - K[o], b = E[o + 1] - K[o + 1], c = E[o + 2] - K[o + 2], size = Math.sqrt(E[o] * E[o] + E[o + 1] * E[o + 1] + E[o + 2] * E[o + 2]);
+      // in metres: how far the map has moved over the eye, and what its turning makes of 300 m
+      off = Math.max(off, (Math.abs(a * x + b * y + c * z + E[o + 3] - K[o + 3]) + (Math.abs(a) + Math.abs(b) + Math.abs(c)) * 300) / size);
+    }
+    if (off < room) return false;                                          // not a number at first: then neither
+    for (let i = 0; i < 8; i++) K[i] = L[i] = E[i];
+    r.u = 1 + room * Math.sqrt(L[0] * L[0] + L[1] * L[1] + L[2] * L[2]); r.v = 1 + room * Math.sqrt(L[4] * L[4] + L[5] * L[5] + L[6] * L[6]);
+    this.sides(P, L, r.u, r.v);
+    return true;
+  }
+
+  private sides(P: Float64Array, L: Float64Array, u: number, v: number): void {
+    for (let i = 0; i < 4; i++) { P[i] = L[i]; P[4 + i] = -L[i]; P[8 + i] = L[4 + i]; P[12 + i] = -L[4 + i]; }
+    P[3] += u; P[7] += u; P[11] += v; P[15] += v;
   }
 
   /** Before one of the sun's maps is drawn: `m` maps the world into it, `size` pixels wide, `map` is its number. */
@@ -152,8 +285,7 @@ class View {
     this.begin("shadow", map);
     const L = this.L;
     L[0] = m[0]; L[1] = m[4]; L[2] = m[8]; L[3] = m[12]; L[4] = m[1]; L[5] = m[5]; L[6] = m[9]; L[7] = m[13];
-    const P = this.P;
-    for (let i = 0; i < 4; i++) { const w = i === 3 ? 1 : 0; P[i] = w + L[i]; P[4 + i] = w - L[i]; P[8 + i] = w + L[4 + i]; P[12 + i] = w - L[4 + i]; }
+    this.sides(this.P, L, 1, 1);
     this.planes = 16;
     this.texels = size;
   }
@@ -199,14 +331,14 @@ class View {
     if (this.pass === "picture") {
       const P = this.P;
       for (let i = 0; i < 20; i += 4) if (P[i] * (P[i] > 0 ? x1 : x0) + P[i + 1] * (P[i + 1] > 0 ? y1 : y0) + P[i + 2] * (P[i + 2] > 0 ? z1 : z0) + P[i + 3] < 0) return false;
-      return !this.horizon?.hides(x0, y0, z0, x1, y1, z1);
+      return !this.horizon?.hides(x0, y0, z0, x1, y1, z1, this.slack);
     }
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2, ex = x1 - cx, ey = y1 - cy, ez = z1 - cz;
     if (this.pass === "shadow") {
       const L = this.L;
       const rx = Math.abs(L[0]) * ex + Math.abs(L[1]) * ey + Math.abs(L[2]) * ez, ry = Math.abs(L[4]) * ex + Math.abs(L[5]) * ey + Math.abs(L[6]) * ez;
       if (Math.max(rx, ry) * this.texels < 3) return false;
-      return Math.abs(L[0] * cx + L[1] * cy + L[2] * cz + L[3]) - rx <= 1 && Math.abs(L[4] * cx + L[5] * cy + L[6] * cz + L[7]) - ry <= 1;
+      return Math.abs(L[0] * cx + L[1] * cy + L[2] * cz + L[3]) - rx <= this.u && Math.abs(L[4] * cx + L[5] * cy + L[6] * cz + L[7]) - ry <= this.v;
     }
     // a mirror this small shows nothing of what is far and small
     const d = Math.hypot(cx - this.mx, cy - this.my, cz - this.mz), r = Math.hypot(ex, ey, ez);
@@ -244,49 +376,59 @@ export interface Choosy {
   readonly drawn: number;
 }
 
-/** The pieces of one mesh, with a choice for the picture and one for whatever else is being drawn. */
+interface Choice { start: Int32Array; count: Int32Array; n: number; triangles: number; room: number; news: number }
+/** Whoever decides what of a mesh may show counts his changes here: then what was chosen before doesn't hold any more. */
+export interface News { n: number }
+
+/** The pieces of one mesh, with a choice for the picture, each of the sun's maps and the mirror. */
 export class Pieces implements Choosy {
   readonly n: number;
   private readonly row: number;
-  private readonly choice = [0, 1].map(() => ({ start: new Int32Array(0), count: new Int32Array(0), n: 0, triangles: 0 }));
+  private readonly choice: (Choice | null)[] = [null, null, null, null, null, null];
+  private readonly phase = phase();
   /** around all pieces */
   private readonly box = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
-  /** which of the horizon's rounds each piece was last asked about, and whether it was hidden then */
-  private readonly round: Uint32Array;
+  /** what the horizon said about each piece: 0 never asked, 1 in sight, 2 hidden */
   private readonly hidden: Uint8Array;
 
   /**
    * `table`: first index, count, and the box in the mesh's own frame, eight numbers each (`splitPieces`). `x`, `y`, `z`: where the mesh stands.
-   * With `shows` each piece has a ninth number, its tag, and only those are drawn for whose tag it says yes.
+   * With `shows` each piece has a ninth number, its tag, and only those are drawn for whose tag it says yes; `news` counts whenever its answers change.
    */
-  constructor(private readonly table: Float32Array, private readonly x: number, private readonly y: number, private readonly z: number, private readonly shows: ((tag: number) => boolean) | null = null) {
+  constructor(private readonly table: Float32Array, private readonly x: number, private readonly y: number, private readonly z: number, private readonly shows: ((tag: number) => boolean) | null = null, private readonly news: News | null = null) {
     const row = (this.row = shows ? 9 : 8);
     this.n = table.length / row;
-    this.round = new Uint32Array(this.n);
     this.hidden = new Uint8Array(this.n);
-    for (const c of this.choice) { c.start = new Int32Array(this.n); c.count = new Int32Array(this.n); }
     const B = this.box;
     for (let o = 0; o < table.length; o += row) for (let k = 0; k < 3; k++) { B[k] = Math.min(B[k], table[o + 2 + k]); B[3 + k] = Math.max(B[3 + k], table[o + 5 + k]); }
   }
 
   pick(): boolean {
-    const picture = view.pass === "picture", c = this.choice[picture ? 0 : 1], T = this.table, { x, y, z, n, row, shows, round, hidden } = this, all = view.off, mirror = view.pass === "mirror";
+    const c = (this.choice[view.slot] ??= { start: new Int32Array(this.n), count: new Int32Array(this.n), n: 0, triangles: 0, room: 0, news: -1 }), news = this.news, own = !view.room, room = !this.shows || news ? view.enter(this.phase) : 0;
+    if (!room || c.room !== room || (news && c.news !== news.n)) {
+      c.room = room;
+      if (news) c.news = news.n;
+      this.choose(c, room);
+    }
+    if (own) view.leave();
+    return c.n > 0;
+  }
+
+  private choose(c: Choice, turn: number): void {
+    const T = this.table, { x, y, z, n, row, shows, hidden } = this, all = view.off, mirror = view.pass === "mirror";
     c.n = 0;
     c.triangles = 0;
     const m = all || mirror ? 0 : view.cut(this.box, x, y, z);
-    if (m < 0) return false;
-    const { Q, K } = view, horizon = picture && !all && view.horizon?.known ? view.horizon : null, now = horizon ? horizon.round + 1 : 0, starts = c.start, counts = c.count;
+    if (m < 0) return;
+    const { Q, K } = view, horizon = view.pass === "picture" && !all && view.horizon?.known ? view.horizon : null, slack = view.slack, starts = c.start, counts = c.count;
     let end = -1, runs = 0, sum = 0;
     pieces: for (let i = 0, o = 0; i < n; i++, o += row) {
       for (let k = 0; k < m; k += 4) if (Q[k] * T[o + K[k]] + Q[k + 1] * T[o + K[k + 1]] + Q[k + 2] * T[o + K[k + 2]] + Q[k + 3] < 0) continue pieces;
       if (shows && !shows(T[o + 8])) continue;
       if (horizon) {
-        // what was in sight may stay so for two more looks around: that only draws too much
-        if (round[i] !== now && (hidden[i] || !round[i] || now - round[i] > 2)) {
-          round[i] = now;
-          hidden[i] = horizon.hides(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z) ? 1 : 0;
-        }
-        if (hidden[i]) continue;
+        // what was in sight may stay so for two more times: that only draws too much
+        if (hidden[i] !== 1 || (i + turn) % 3 === 0) hidden[i] = horizon.hides(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z, slack) ? 2 : 1;
+        if (hidden[i] === 2) continue;
       } else if (mirror && !view.sees(T[o + 2] + x, T[o + 3] + y, T[o + 4] + z, T[o + 5] + x, T[o + 6] + y, T[o + 7] + z)) continue;
       const first = T[o], len = T[o + 1];
       if (first === end) counts[runs - 1] += len;
@@ -296,14 +438,13 @@ export class Pieces implements Choosy {
     }
     c.n = runs;
     c.triangles = sum / 3;
-    return runs > 0;
   }
 
-  get drawn(): number { return this.choice[0].triangles; }
+  get drawn(): number { return this.choice[0]?.triangles ?? 0; }
 
   draw(engine: AbstractEngine): void {
-    const c = this.choice[view.pass === "picture" ? 0 : 1];
-    drawPieces(engine, c.start, c.count, c.n);
+    const c = this.choice[view.slot];
+    if (c) drawPieces(engine, c.start, c.count, c.n);
   }
 }
 

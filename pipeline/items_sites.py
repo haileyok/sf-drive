@@ -10,15 +10,19 @@ import pickle
 import numpy as np
 import shapely
 
+import items_busy
+import items_city
 import items_corner
 import items_courts
 import items_ground
 import items_over
 import items_poi
+import items_trades
 import items_wheels
 import items_hills
 from common import OUT, WORK
-from streets_base import base, masks, rnd, tree_of
+from items_rnd import rnd
+from streets_base import base, masks, tree_of
 from streets_base import ground as on_ground
 from streets_data import right_of
 
@@ -106,7 +110,7 @@ def free_kerb(P, clear, near):
 
 def cone_look(key, i):
     """The cones of one row are alike, one in eight has been run over (look 3)."""
-    return .875 if rnd("bent", *key, i) < .12 else .125 + .25 * int(3 * rnd("cone", *key))
+    return 3 if rnd("bent", *key, i) < .12 else int(3 * rnd("cone", *key))
 
 
 def street_works(P, runs):
@@ -137,8 +141,10 @@ def street_works(P, runs):
         for i in range(int((b - a) / step)):
             put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
         kind = rnd("kd", *key)
-        rest = [("mini_digger", 3.4), ("spoil_heap", 2.8), ("pipe_stack", 3.3), ("tool_chest", 1.7), ("light_tower", 2.5)] if kind < .4 else \
-            [("steel_plate", 3.0), ("steel_plate", 3.0), ("generator", 3.0), ("jackhammer", 1.9), ("work_light", 1.3), ("sandbag", .8)] if kind < .7 else \
+        rest = [("mini_digger", 3.4), ("spoil_heap", 2.8), ("pipe_stack", 3.3), ("tool_chest", 1.7), ("light_tower", 2.5)] if kind < .34 else \
+            [("steel_plate", 3.0), ("steel_plate", 3.0), ("generator", 3.0), ("jackhammer", 1.9), ("work_light", 1.3), ("sandbag", .8)] if kind < .58 else \
+            [("skid_steer", 4.3), ("broken_slabs", 2.4), ("broken_slabs", 2.4), ("jackhammer", 1.9), ("traffic_drum", .8)] if kind < .72 else \
+            [("road_roller", 3.0), ("spoil_heap", 2.8), ("plate_compactor", 1.3), ("wheelbarrow", 1.6), ("tool_chest", 1.7)] if kind < .84 else \
             [("paver_stack", 1.4), ("plate_compactor", 1.3), ("spoil_heap", 2.8), ("cement_bags", 1.4), ("wheelbarrow", 1.6), ("cable_drum", 1.7), ("rebar_bundle", 3.5)]
         at = a + .3
         for i, (what, w) in enumerate(rest):
@@ -347,7 +353,7 @@ def lots(P, near, houses):
                 out = np.array([u[1], -u[0]])
                 o = a + u * L * (.25 + .5 * rnd("o", *key))
                 if inner.contains(shapely.Point(o + out * 1.6)):
-                    P.group("loading_dock" if rnd("k", *key) < .5 else "alley", 2 + int(3 * rnd("n", *key)), key, o + out * .02, u, out, min(6, L * .5), True, "dumpster" if rnd("f", *key) < .3 else None, .4)
+                    P.group("loading_dock" if rnd("k", *key) < .5 else "alley", 2 + int(3 * rnd("n", *key)), key, o + out * .02, u, out, min(6, L * .5), True, "trash_compactor" if L > 16 and rnd("tc", *key) < .14 and "trash_compactor" in P.cat else "dumpster" if rnd("f", *key) < .3 else None, .4)
                     n += 1
         # cones that keep a bay or two free
         if rnd("cones", t["osm"]) < .3:
@@ -456,7 +462,7 @@ def flower_stands(P, near, fronts):
 
 
 # where people sell on the sidewalk: x0, z0, x1, z1, how many shop fronts of a hundred have somebody before them, what they have
-VENDORS = ((-420, -2300, 60, -1250, 13, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets"), (300, 350, 900, 900, 6, "vendor_blanket"), (-2560, -1006, -1850, -500, 5, "print_rack vendor_blanket"),
+VENDORS = ((-420, -2300, 60, -1250, 13, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart"), (300, 350, 900, 900, 6, "vendor_blanket"), (-2560, -1006, -1850, -500, 5, "print_rack vendor_blanket"),
            (1500, 1700, 2200, 2300, 7, "print_rack"), (650, 1300, 950, 2100, 6, "vendor_blanket print_rack"), (100, 2200, 700, 2560, 6, "print_rack"))
 
 
@@ -521,6 +527,8 @@ def markets(P, near, houses):
                 n += 1
                 if rnd("x", *k) < .45:                                                # what found no room under it
                     S.put(S.some("produce_crate banana_box flower_buckets melon_bin fruit_stand sandwich_board herb_crate", 1), 1.2 * (rnd("xu", *k) - .5), 2.0)
+                elif rnd("x", *k) < .8 and "farm_table" in P.cat:                       # honey, eggs, soap: a table of its own before the crates
+                    S.put("farm_table", .5 * (rnd("xu", *k) - .5), 2.1)
     return n
 
 
@@ -638,10 +646,10 @@ def rear_yards(P, near, backs, behind):
         if deep > 5 and rnd("tb", *k) < .62:
             S = Scene(P, o, out, (*k, "t"), "yard")
             soft = items_ground.name(o + out * 4) in items_ground.SOFT
-            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath pergola garden_arch paddling_pool cornhole" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain pergola patio_sofa patio_set patio_set barrel_sauna sun_lounger"
+            big = "trampoline swing_set playhouse garden_shed greenhouse chicken_coop picnic_table hammock laundry_line fire_pit birdbath pergola garden_arch paddling_pool cornhole koi_pond koi_pond dog_house garden_oven garden_oven sundial" if soft else "garden_shed garden_shed hot_tub basketball_hoop playhouse firewood picnic_table patio_umbrella bistro_set fire_pit laundry_line adirondack garden_fountain pergola patio_sofa patio_set patio_set barrel_sauna sun_lounger"
             what = S.some(big, 0)
             if what in P.cat:
-                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "basketball_hoop", "firewood", "barrel_sauna")      # these face the house from the end of the yard
+                back = what in ("garden_shed", "playhouse", "greenhouse", "chicken_coop", "dog_house", "garden_oven", "basketball_hoop", "firewood", "barrel_sauna")      # these face the house from the end of the yard
                 d = P.cat[what]["size"][2] / 2
                 v = min(deep - d - .5, 7.6 - d) if back else 2.6 + min(2.5, (deep - 5) * .5)
                 S.put(what, (rnd("tu", *k) - .5) * L * .5, v, np.pi if back else 6.28 * rnd("tt", *k), jitter=.05 if back else .06)
@@ -662,7 +670,7 @@ def run(P, near, fronts, polys, backs, rooms, trees):
         by[want] = shapely.STRtree(g)
     del S
     on = lambda name, p, r=0: len(by[name].query(shapely.Point(p) if not r else shapely.Point(p).buffer(r), predicate="intersects")) > 0  # noqa: E731
-    P.on = on
+    P.on, P.rooms = on, rooms
     clear = []
     for f in (OUT / "props").glob("*.json"):
         i, j = map(int, f.stem.split("_"))
@@ -679,6 +687,9 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     done["wheels"] = items_wheels.kerb(P, runs, rooms)
     runs = [r for r in runs if P.free(r["c"], 1.0)]
     done["corner"] = items_corner.run(P, near, fronts, runs, items_poi.Fronts(fronts), Scene, right_of)
+    done["busy"] = items_busy.run(P, near, fronts, [r for r in runs if P.free(r["c"], 1.0)], items_poi.Fronts(fronts), Scene, trees)
+    done["trades"] = items_trades.run(P, near, fronts, [r for r in runs if P.free(r["c"], 1.0)], items_poi.Fronts(fronts), Scene)
+    done["city"] = items_city.run(P, near)
     done["flowers"] = flower_stands(P, near, fronts)
     done["markets"] = markets(P, near, houses)
     done["vendors"] = vendors(P, fronts)

@@ -27,9 +27,11 @@ import shapely
 from PIL import Image
 from shapely.geometry import LineString, Polygon, box
 
+import ground_banks
 import ground_decks
 import ground_lawn
 import ground_levels as gl
+import ground_plazas
 import ground_profile as gp
 import ground_ramps
 import ground_wild
@@ -154,7 +156,10 @@ def overlays():
             c = "path"
         elif hw in ("pedestrian", "footway") and t.get("footway") != "sidewalk":
             c = "path"
-        if c and g.area > 6 and not on_roof(g):
+        cover = ground_plazas.lid(g, t)
+        if cover:
+            c = "path"
+        if c and g.area > 6 and (cover or not on_roof(g)):
             out[c].append((g, t))
     out["parking"] = [(g, {}) for g in drives()["parking"]]
     # paths: only where there is green around them, and plazas' own areas come from the polygons above
@@ -270,25 +275,13 @@ def flares(got, rest, out, own, front):
     return got, rest
 
 
-def bank(p, B, k):
-    """Public ground on a slope, more than a sidewalk's width from the kerb: beside a flight of stairs or below a wall nobody paves it. (polygon, class)"""
-    q = less(p, B.exterior.buffer(4.6, quad_segs=2)) if p.area > 60 else None
-    q = both(q.buffer(-1.5).buffer(1.5, quad_segs=3), p) if q is not None else None
-    out = []
-    for g in parts(q) if q is not None else []:
-        if g.area < 40:
-            continue
-        a = g.bounds
-        x, z = (v.ravel() for v in np.meshgrid(np.arange(a[0], a[2], 2.0), np.arange(a[1], a[3], 2.0)))
-        m = shapely.contains_xy(g, x, z)
-        if m.sum() < 6:
-            continue
-        x, z = x[m], z[m]
-        h = np.asarray(_g["h"])[np.clip(np.rint(z - Z0).astype(int), 0, NZ - 1), np.clip(np.rint(x - X0).astype(int), 0, NX - 1)]
-        s = np.linalg.lstsq(np.column_stack([x - x.mean(), z - z.mean(), np.ones(len(x))]), h, rcond=None)[0]
-        if np.hypot(*s[:2]) > 0.22:
-            out.append((g, ("ivy", "meadow", "ivy", "ivy", "meadow")[(k * 7919 + int(x[0])) % 5]))
-    return out
+def bank(p, k):
+    """Public ground on a slope behind the sidewalk, beside a flight of stairs, below a wall: nobody paves it (ground_banks.py). (polygon, class)"""
+    st, geo = _g["banks"]
+    hit = [geo[i] for i in st.query(p, predicate="intersects")]
+    if not hit:
+        return []
+    return [(q, _g["planted"](q)) for q in parts(both(shapely.unary_union(hit), p)) if q.area > 3]
 
 
 SOFT = ("rock", "dirt", "pitch", "ivy", "weeds", "meadow", "grass")
@@ -356,11 +349,14 @@ def _block(k):
     if plates is not None and not plates.is_empty:
         out += [(p, "tactile", -1) for p in parts(plates)]
         rest = less(rest, plates)
-    paved = trodden(rest, mine, kind == "island" and _g["green"](B) is not None) if mine else []
+    paved = trodden(rest, mine, kind == "bank" or kind == "island" and _g["green"](B) is not None) if mine else []
     if paved:
         out += [(p, c, -2) for p, c in paved]
         rest = less(rest, shapely.unary_union([p for p, _ in paved]))
-    if kind == "island":
+    if kind == "bank":
+        g = _g["planted"](B)
+        out += [(p, g, -1) for p in parts(rest)]
+    elif kind == "island":
         g = _g["green"](B)
         # some are hillsides that nobody tends
         whole = B.area
@@ -460,7 +456,7 @@ def _block(k):
         for s, cs in sides:
             for q, n in cs:
                 cuts.append(LineString([q - n * 0.5, q + n * 9.0]))
-        got = [g for p in parts(rest) for g in bank(p, B, k)]
+        got = [g for p in parts(rest) for g in bank(p, k)]
         if got:
             out += [(p, c, -1) for p, c in got]
             rest = less(rest, shapely.unary_union([p for p, _ in got]))
@@ -541,7 +537,20 @@ def green_test():
         i, k = (x - X0).round().astype(int), (z - Z0).round().astype(int)
         steep = float(np.median(np.hypot(lid[k, i + 1] - lid[k, i - 1], lid[k + 1, i] - lid[k - 1, i]))) / 2 > 0.3
         return "grass" if green > (0.15 if steep else 0.45) else "dirt" if steep else None
-    return f
+
+    def planted(p):
+        """What grows on a bank: ivy where the photo is green, or in shadow, dry grass and weeds where it is pale."""
+        x0, z0, x1, z1 = p.bounds
+        xs, zs = np.meshgrid(np.arange(x0, x1, 0.6), np.arange(z0, z1, 0.6))
+        m = shapely.contains_xy(p, xs.ravel(), zs.ravel())
+        i, k = ((xs.ravel()[m] - CORE[0]) / s).astype(int), ((zs.ravel()[m] - CORE[1]) / s).astype(int)
+        ok = (i >= 0) & (k >= 0) & (i < a.shape[1]) & (k < a.shape[0])
+        if ok.sum() < 4:
+            return "ivy"
+        c = a[k[ok], i[ok]].astype(float)
+        leaf = float((((2 * c[:, 1] - c[:, 0] - c[:, 2]) > 6) | (c.mean(1) < 60)).mean())
+        return "ivy" if leaf > 0.35 else "weeds" if p.area < 25 and int(p.area) % 2 else "meadow"      # weeds are half bare soil
+    return f, planted
 
 
 def crevices(solid):
@@ -581,9 +590,10 @@ def build():
             if kind == "path":
                 under_path.append(g)
     road = dom.difference(shapely.unary_union([solid, water] + islands))
-    road_b = road.buffer(0.02)
+    # where the terrain steps up inside the kerb lines there is planted ground
+    banks, _g["banks"], islands = ground_banks.strips(road, solid, water, islands)
     blocks = []
-    for kind, ps in (("block", parts(solid)), ("island", islands)):
+    for kind, ps in (("block", parts(solid)), ("island", islands), ("bank", banks)):
         for p in ps:
             if p.area < 0.3 or not p.intersects(dom):
                 continue
@@ -628,7 +638,9 @@ def build():
     _g["park_walk"] = 2.4
     _g["fw"] = np.array(parts(ground_decks.footprint()), dtype=object)
     _g["fwt"] = shapely.STRtree(_g["fw"])
-    _g["green"] = green_test()
+    _g["green"], _g["planted"] = green_test()
+    geo = np.array(_g["banks"], dtype=object)
+    _g["banks"] = (shapely.STRtree(geo), geo)
     f = WORK / "ground_yards_plan.pkl"
     ya = pickle.load(open(f, "rb"))["faces"] if f.exists() else []
     geo = shapely.set_precision(np.array([y["poly"] for y in ya], dtype=object), G)
@@ -694,7 +706,8 @@ def build():
     kerbs = {lv: kerb_segments([f for f, l in zip(out, level) if l == lv]) for lv in (0, 1)}
     kerbs["deck"] = kerb_segments(decks)
     print(f"kerb lines: {sum(np.hypot(*(s[:, 2:] - s[:, :2]).T).sum() for s in kerbs.values()) / 1000:.0f} km in {sum(map(len, kerbs.values()))} segments")
-    put(WORK / "surfaces.pkl", dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings, kerbs=kerbs))
+    put(WORK / "surfaces.pkl", dict(faces=out, level=level, decks=decks, sides=np.array(sides), blocks=rings, kerbs=kerbs,
+                                 banks=[q for q, kind, _ in bl if kind == "bank"]))
     # without the gutter's lines in it
     roads = shapely.unary_union([f for _, _, f, c, _, _ in out if c == "road"]).simplify(0.004)
     put(WORK / "road_polygons.pkl", parts(roads))
