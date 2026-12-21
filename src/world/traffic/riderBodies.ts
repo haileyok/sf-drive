@@ -192,7 +192,7 @@ export class RiderBodies {
     const { scene, engine } = this, mesh = new Mesh("rider bodies", scene), box = new BoundingInfo(new Vector3(-2, 0, -2), new Vector3(2, 2, 2));
     this.fill(mesh, tris, corners, box, engine);
     mesh.setBoundingInfo(box);
-    mesh.sideOrientation = Material.ClockWiseSideOrientation;
+    mesh.sideOrientation = Material.CounterClockWiseSideOrientation;     // as the pedestrians' triangles run
     mesh.isPickable = false; mesh.receiveShadows = true; mesh.alwaysSelectAsActiveMesh = true; mesh.doNotSyncBoundingInfo = true;
     casterLayers.set(mesh, [true, true, true, false]);
     return mesh;
@@ -209,14 +209,14 @@ export class RiderBodies {
   /** Everybody, one after the other, each when `turn` says so. */
   async load(dir: string, turn: () => Promise<void>): Promise<void> {
     const { moves, rows, clips, looks } = await track("props", get(dir + "riders.json").then((r) => r.json() as Promise<BodiesFile>)), C = Constants;
-    const rowsOf = new Uint16Array(await track<ArrayBuffer>("props", get(dir + moves).then((r) => r.arrayBuffer()))), files: ArrayBuffer[] = [];
-    for (const l of looks) { await turn(); files.push(await track("props", get(dir + l.forms[0].file).then((r) => r.arrayBuffer()))); }
+    const rowsOf = new Uint16Array(await track<ArrayBuffer>("props", get(dir + moves).then((r) => r.arrayBuffer()))), files = new Map<string, ArrayBuffer>();
+    for (const { file } of looks.flatMap((l) => l.forms)) if (!files.has(file)) { await turn(); files.set(file, await track("props", get(dir + file).then((r) => r.arrayBuffer()))); }
     const all = looks.flatMap((l) => l.forms), nc = all.reduce((n, f) => n + f.corners, 0), nt = all.reduce((n, f) => n + f.tris * 3, 0), h = Math.ceil(nc / WIDE), most = Math.max(...all.map((f) => f.corners));
     const corners = new Uint32Array(h * WIDE * 4), tris = new Uint16Array(nt), table = new Float32Array(LOOK_WIDE * looks.length * 4);
     let c = 0, t = 0;
     looks.forEach((l, i) => {
-      const file = files[i], many = new Uint32Array(file, 0, 1)[0];
       this.forms.push(l.forms.map((f) => {
+        const file = files.get(f.file)!, many = new Uint32Array(file, 0, 1)[0];
         corners.set(new Uint32Array(file, 8 + f.corner * 16, f.corners * 4), c * 4); tris.set(new Uint16Array(file, 8 + many * 16 + f.tri * 6, f.tris * 3), t);
         const o = { corner: c, at: t, count: f.tris * 3 };
         c += f.corners; t += f.tris * 3;
