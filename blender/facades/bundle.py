@@ -1,6 +1,6 @@
 """The facade pictures in files of many, because a hundred requests take their time even when they bring next to nothing: python bundle.py <folder of the pictures> [out]
 
-rooms.bin   the 112 pictures of rooms, w_{i}.webp as they are
+rooms.bin   the 118 pictures of rooms, w_{i}.webp as they are
 first.bin   every picture of the walls and rooms with 256 pixels a side: what the first look at the start needs, where no wall is nearer than 48 m (src/buildings/dev/near.ts
             tells how near, and how much of the view would need more). The large ones take their place once somebody plays (material.ts, core/finer.ts).
 

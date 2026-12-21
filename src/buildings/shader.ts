@@ -1,4 +1,4 @@
-import { BOARD, FURNITURE, LAYERS, L, METAL, SHOP_KINDS, USE } from "./layers";
+import { BOARD, FURNITURE, LAYERS, L, METAL, USE } from "./layers";
 import { LAMPS_GLSL, WINDOW_GLSL } from "./window";
 import { NIGHT } from "../core/accents";
 
@@ -163,7 +163,7 @@ void facadeSurface(vec3 P, vec3 N, vec3 V, float dist) {
   if (l == ${FURNITURE}) {
     // it has its light with it, that of the sky and that of the lamps; only the sun comes in as it does everywhere. Behind glass
     vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
-    roomLamps(${USE.shop}, hf.wxyz, hf, min(floor(vFid.y / 23.0), ${f(SHOP_KINDS - 1)}), g1, c1, g2, c2);
+    roomLamps(${USE.shop}, hf.wxyz, hf, shopKind(vFid.y), g1, c1, g2, c2);
     f_alb = flin(vFtint.rgb); f_nrm = N; f_rough = 0.6; f_ao = 0.0; f_sun = 0.8;
     f_emit = f_alb * mix(vec3(1.0), vec3(0.78 + 0.34 * hf.w, 0.96, 1.16 - 0.34 * hf.w), 0.6) * (vFdat.x * vFdat.x * vec3(0.95, 1.0, 1.05) * fSunDir.w * 0.8 + vFdat.y * vFdat.y * 4.0 * c1) * 0.84;
     return;

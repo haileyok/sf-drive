@@ -21,10 +21,11 @@ from mathutils import Vector
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
 SHELL = "shell" in argv      # only what stays of the shops when their furniture is geometry (furniture.py), larger
-ONLY = [int(a) for a in argv[1:] if a != "shell"] or ([12, 13, 14, *range(20, 36)] if SHELL else [])
+ONLY = [int(a) for a in argv[1:] if a != "shell"] or ([12, 13, 14, *range(20, 39)] if SHELL else [])
 RES = 512
 WINDOWS = {12: 40, 13: 34, 14: 14, 20: 9, 21: 16, 22: 16, 23: 20, 24: 40, 25: 5, 26: 26, 28: 46, 29: 18, 30: 24, 31: 14, 32: 4, 33: 24, 34: 30, 35: 26}
-SHOPS = {27, *WINDOWS}
+LOBBIES = (36, 37, 38)      # no lamps behind the pane, but looked into from as near as the shops
+SHOPS = {27, *WINDOWS, *LOBBIES}
 HOME = ("day", "ceil", "lamp", "tv", "hall")
 
 
@@ -1399,5 +1400,134 @@ def r35():  # wine and spirits: walls of bottles, cases stacked on the floor
     return r
 
 
-for i in ONLY or range(36):
+# ---- halls behind the doors of offices, hotels and old blocks of flats
+
+def lift(r, x, c, frame, w=1.0, h=2.15, side_=None, lit=(1.0, 0.72, 0.4)):
+    """Doors of a lift in the back wall: two leaves, a frame, an arrow and a button that glow."""
+    D = r.D; r.box(x - w / 2 - 0.09, x + w / 2 + 0.09, D - 0.05, D, 0, h + 0.09, frame, 0.3, metal=0.9)
+    for s in (-1, 1): r.box(x + (0.004 if s > 0 else -w / 2), x + (w / 2 if s > 0 else -0.004), D - 0.055, D - 0.045, 0.01, h, c, 0.28, metal=0.9)
+    r.box(x - 0.07, x + 0.07, D - 0.06, D, h + 0.16, h + 0.24, (0.03, 0.03, 0.03), 0.3); r.box(x - 0.03, x + 0.03, D - 0.064, D - 0.06, h + 0.18, h + 0.22, lit, 0.5, 5)
+    r.box(x + w / 2 + 0.16, x + w / 2 + 0.24, D - 0.02, D, 1.0, 1.18, frame, 0.3, metal=0.9); r.ball(x + w / 2 + 0.2, D - 0.022, 1.13, 0.012, lit, 5)
+
+
+def armchair(r, x, y, c, turn=1, legs=(0.12, 0.07, 0.04)):
+    """An easy chair that looks along the hall (turn 1: away from the window, -1: towards it)."""
+    b = lambda x0, x1, y0, y1, z0, z1, bv=0.05: r.box(x + x0, x + x1, y + min(turn * y0, turn * y1), y + max(turn * y0, turn * y1), z0, z1, c, 0.85, bevel=bv)
+    b(-0.3, 0.3, -0.3, 0.38, 0.18, 0.44); b(-0.38, 0.38, -0.42, -0.24, 0.18, 0.88); b(-0.4, -0.28, -0.4, 0.36, 0.18, 0.62, 0.04); b(0.28, 0.4, -0.4, 0.36, 0.18, 0.62, 0.04)
+    for sx in (-1, 1):
+        for sy in (-1, 1): r.cyl(x + sx * 0.32, y + sy * 0.32, 0, 0.18, 0.015, legs, 0.022)
+
+
+def urn(r, x, y, z, h, c, top=None):
+    """A large vase with branches in it."""
+    turned(r, x, y, z, [(0.42 * h * u, h * v) for u, v in ((0.55, 0), (0.6, 0.05), (0.45, 0.1), (0.95, 0.5), (1.0, 0.7), (0.62, 0.92), (0.72, 1.0))], c, 0.2)
+    q = r.r; v, f = [], []
+    for k in range(26):
+        a, e = k * 2.4, q.uniform(0.5, 1.45); a_ = r.leaf((x, y, z + h * 0.95), (math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e)), h * q.uniform(0.9, 1.7), 0.05, q.uniform(0.1, 0.5), 3, 0.4, 0.3); n = len(v); v += a_[0]; f += [tuple(n + i for i in g) for g in a_[1]]
+    r.add(v, f, r.mat(top or (0.06, 0.14, 0.05), 0.5), True)
+
+
+def r36():  # an old block of flats or a hotel: marble to the height of a hand rail, a chessboard on the floor, brass boxes for the post, two lifts, a palm
+    r = Room(36, 5.0, 3.8, 7.0, (0.66, 0.58, 0.42), (0.5, 0.47, 0.42), (0.78, 0.74, 0.64)); W, D, H = r.W, r.D, r.H; brass, stone, dark = (0.62, 0.42, 0.16), (0.68, 0.64, 0.56), (0.07, 0.075, 0.07)
+    tiles(r, (0.62, 0.59, 0.52), (0.06, 0.065, 0.06), 0.4)
+    for s in (-1, 1):
+        for k in range(7): c = [v * (0.92 + 0.05 * ((k * 5 + (s > 0) * 3) % 4)) for v in stone]; side(r, s, 0, 0.03, k * 1.0 + 0.004, k * 1.0 + 0.996, 0.18, 1.28, c, 0.18)
+        side(r, s, 0, 0.045, 0, D, 0, 0.18, dark, 0.15); side(r, s, 0, 0.055, 0, D, 1.28, 1.35, dark, 0.15)
+        for y in (0.5, 2.6, 4.7): side(r, s, 0, 0.02, y, y + 1.75, 1.55, 3.0, (0.6, 0.52, 0.36)); side(r, s, 0, 0.03, y + 0.05, y + 1.7, 1.6, 2.95, (0.72, 0.64, 0.48))
+        side(r, s, 0, 0.1, 0, D, H - 0.2, H - 0.1, (0.74, 0.7, 0.6)); side(r, s, 0, 0.2, 0, D, H - 0.1, H, (0.8, 0.76, 0.66))
+    r.box(-W / 2, W / 2, D - 0.03, D, 0.18, 2.6, stone, 0.18); r.box(-W / 2, W / 2, D - 0.045, D, 0, 0.18, dark, 0.15); r.box(-W / 2, W / 2, D - 0.06, D, 2.6, 2.68, dark, 0.15); r.box(-W / 2, W / 2, D - 0.2, D, H - 0.1, H, (0.8, 0.76, 0.66))
+    for x in (-1.0, 0.55): lift(r, x, brass, dark)
+    r.cyl(-0.22, D - 0.06, 2.95, 2.955, 0.2, brass, n=32, metal=0.9)
+    # a clock over the lifts
+    o = r.cyl; ring = [(-0.22 + 0.24 * math.cos(a * math.pi / 16), D - 0.05, 3.1 + 0.24 * math.sin(a * math.pi / 16)) for a in range(32)]; r.add(ring, [tuple(range(32))], r.mat((0.9, 0.87, 0.78), 0.4, 0.5)); r.box(-0.227, -0.213, D - 0.06, D - 0.054, 3.1, 3.29, (0.03, 0.03, 0.03)); r.box(-0.22, -0.09, D - 0.06, D - 0.054, 3.093, 3.107, (0.03, 0.03, 0.03))
+    # beams under the ceiling, three lamps of glass between them
+    for y in (1.6, 3.4, 5.2): r.box(-W / 2, W / 2, y - 0.14, y + 0.14, H - 0.22, H, (0.76, 0.71, 0.6))
+    for y in (0.75, 2.5, 4.3, 6.1): r.rose(0, y, 0.3); r.cyl(0, y, H - 0.62, H, 0.012, brass, metal=0.9); turned(r, 0, y, H - 0.92, ((0.03, 0), (0.19, 0.08), (0.24, 0.2), (0.2, 0.31), (0.04, 0.33)), (1, 0.9, 0.72), 0.4, 6); r.light(0, y, H - 1.05, 62, 0.14)
+    # boxes for the post, a shelf below them
+    side(r, -1, 0, 0.09, 3.3, 5.1, 0.95, 1.95, [v * 0.8 for v in brass], 0.3, metal=0.9)
+    for a in range(9):
+        for b in range(5): side(r, -1, 0.09, 0.098, 3.33 + 0.194 * a, 3.33 + 0.194 * a + 0.18, 0.98 + 0.19 * b, 0.98 + 0.19 * b + 0.175, brass, 0.25, metal=0.9); side(r, -1, 0.098, 0.103, 3.38 + 0.194 * a, 3.38 + 0.194 * a + 0.08, 1.1 + 0.19 * b, 1.12 + 0.19 * b, (0.05, 0.05, 0.05)); side(r, -1, 0.098, 0.106, 3.47 + 0.194 * a, 3.48 + 0.194 * a, 1.03 + 0.19 * b, 1.045 + 0.19 * b, (0.1, 0.1, 0.1))
+    side(r, -1, 0, 0.3, 3.25, 5.15, 0.82, 0.86, dark, 0.15)
+    # a table with lamp and mirror opposite, two chairs, a rug, the palm
+    X = W / 2 - 0.24; r.box(X - 0.22, X + 0.2, 3.3, 4.7, 0.78, 0.82, WALNUT, 0.25)
+    for y in (3.36, 4.64):
+        for x in (X - 0.17, X + 0.15): r.cyl(x, y, 0, 0.78, 0.018, WALNUT, 0.03)
+    r.lamp(X, 3.55, floor=False, base=0.82, p=0); r.emit = [(a, b, "ceil") for a, b, _ in r.emit]; r.lit = [(a, b, "ceil") for a, b, _ in r.lit]; r.light(X, 3.55, 1.5, 14, 0.1); r.light(X, 3.55, 1.0, 10, 0.1)
+    urn(r, X, 4.35, 0.82, 0.34, (0.1, 0.16, 0.3)); side(r, 1, 0.03, 0.06, 3.35, 4.65, 1.5, 2.75, brass, 0.3, metal=0.9); side(r, 1, 0.06, 0.066, 3.42, 4.58, 1.57, 2.68, (0.75, 0.78, 0.78), 0.03, metal=1.0)
+    r.box(-0.95, 0.95, 1.7, 5.0, 0.006, 0.02, (0.25, 0.04, 0.04), 0.95); r.box(-0.85, 0.85, 1.8, 4.9, 0.02, 0.022, (0.42, 0.28, 0.12), 0.95); r.box(-0.8, 0.8, 1.85, 4.85, 0.022, 0.024, (0.28, 0.05, 0.045), 0.95)
+    for k in range(7): r.box(-0.16, 0.16, 2.05 + 0.41 * k, 2.25 + 0.41 * k, 0.024, 0.026, (0.45, 0.32, 0.15), 0.95)
+    armchair(r, X - 0.3, 2.45, (0.2, 0.06, 0.05)); armchair(r, X - 0.3, 5.55, (0.2, 0.06, 0.05), -1); r.plant(-1.95, 2.35, 1.9); r.plant(-1.95, 6.2, 1.6); r.cyl(1.95, 1.62, 0, 0.55, 0.13, brass, metal=0.9)
+    for s in (-1, 1): wall_lamp(r, s, 2.45 if s < 0 else 5.6, 2.1, 10)
+    return r
+
+
+def r37():  # an office building: a counter of stone with a screen, gates of glass, steel lifts, lines of light in a dark ceiling, one large painting
+    r = Room(37, 5.0, 3.8, 7.0, (0.6, 0.6, 0.58), (0.45, 0.44, 0.42), (0.12, 0.12, 0.12)); W, D, H = r.W, r.D, r.H; steel, q = (0.55, 0.56, 0.57), r.r
+    tiles(r, (0.5, 0.49, 0.47), t=0.8, joint=(0.25, 0.25, 0.24))
+    for k in range(9): side(r, -1, 0, 0.03, k * 0.8 + 0.003, k * 0.8 + 0.797, 0, H, [v * q.uniform(0.94, 1.05) for v in (0.34, 0.33, 0.32)], 0.25)
+    # slats of oak on the right wall
+    for k in range(64): side(r, 1, 0, 0.05, 0.05 + 0.108 * k, 0.05 + 0.108 * k + 0.07, 0, H, [v * q.uniform(0.85, 1.15) for v in (0.36, 0.22, 0.11)], 0.5)
+    r.box(-W / 2, W / 2, D - 0.04, D, 0, H, (0.5, 0.49, 0.47), 0.2)
+    for x in (-1.55, -0.2, 1.15): lift(r, x, steel, (0.3, 0.3, 0.31), 1.05, 2.3, lit=(0.8, 0.9, 1.0))
+    r.box(-W / 2, W / 2, D - 0.05, D, 2.62, 2.66, (1, 1, 1), 0.5, 4)
+    # lines of light
+    for k, x in enumerate((-1.9, -0.95, 0.0, 0.95, 1.9)): r.box(x - 0.09, x + 0.09, 0.2, D - 0.2, H - 0.1, H - 0.04, (0.05, 0.05, 0.05)); r.box(x - 0.035, x + 0.035, 0.25, D - 0.25, H - 0.105, H - 0.1, (1, 1, 1), 0.5, 26)
+    # the counter
+    r.box(-2.3, -0.65, 3.0, 3.75, 0, 1.08, (0.62, 0.6, 0.56), 0.15); r.box(-2.36, -0.59, 2.93, 3.3, 1.08, 1.14, (0.1, 0.1, 0.1), 0.12); r.box(-2.2, -0.75, 2.985, 3.0, 0.1, 0.16, (1, 0.9, 0.75), 0.5, 6)
+    r.box(-2.27, -0.68, 2.988, 3.0, 0.22, 1.05, (0.04, 0.035, 0.03), 0.6)
+    for k in range(12): r.box(-2.24 + 0.128 * k, -2.24 + 0.128 * k + 0.09, 2.975, 3.0, 0.24, 1.02, (0.3, 0.18, 0.09), 0.4)
+    r.box(-1.75, -1.25, 3.42, 3.45, 1.12, 1.45, (0.03, 0.03, 0.035), 0.3); r.box(-1.52, -1.48, 3.44, 3.47, 1.0, 1.2, (0.05, 0.05, 0.05)); r.box(-1.1, -0.95, 3.05, 3.2, 1.14, 1.17, (0.7, 0.7, 0.7), 0.3); urn(r, -2.05, 3.1, 1.14, 0.24, (0.75, 0.74, 0.7), (0.1, 0.2, 0.06))
+    # gates before the lifts
+    for x in (-0.35, 0.55, 1.45, 2.3):
+        r.box(x - 0.09, x + 0.09, 4.45, 5.65, 0, 0.95, steel, 0.3, metal=0.9, bevel=0.02); r.box(x - 0.092, x + 0.092, 4.44, 5.66, 0.95, 0.98, (0.04, 0.04, 0.045), 0.15); r.box(x - 0.03, x + 0.03, 4.52, 4.62, 0.98, 0.985, (0.2, 0.9, 0.4), 0.5, 3)
+        if x < 2: r.box(x + 0.09, x + 0.43, 5.04, 5.055, 0.25, 1.35, (0.55, 0.66, 0.66), 0.05); r.box(x + 0.47, x + 0.81, 5.04, 5.055, 0.25, 1.35, (0.55, 0.66, 0.66), 0.05)
+    # the painting, chairs and a low table under it
+    X = -W / 2 + 0.03; r.box(X, X + 0.05, 0.75, 2.65, 1.25, 2.75, (0.8, 0.79, 0.75))
+    for k in range(34):
+        y, z, l, h = q.uniform(0.78, 2.3), q.uniform(1.28, 2.6), q.uniform(0.12, 0.6), q.uniform(0.03, 0.2); r.box(X + 0.05, X + 0.051 + 0.0003 * k, y, min(2.62, y + l), z, min(2.72, z + h), q.choice(((0.08, 0.2, 0.32), (0.75, 0.32, 0.08), (0.12, 0.13, 0.14), (0.7, 0.66, 0.55), (0.3, 0.45, 0.5), (0.8, 0.6, 0.2))))
+    for y in (1.2, 2.2): r.spot(-1.2, y, H - 0.12, (-2.45, y, 2.0), 20, 50)
+    armchair(r, 1.75, 1.75, (0.13, 0.15, 0.17)); armchair(r, 1.75, 3.45, (0.13, 0.15, 0.17), -1); r.cyl(1.75, 2.6, 0.36, 0.39, 0.34, (0.6, 0.58, 0.54), n=32, rough=0.15); r.cyl(1.75, 2.6, 0, 0.36, 0.03, (0.1, 0.1, 0.1)); r.cyl(1.75, 2.6, 0, 0.015, 0.2, (0.1, 0.1, 0.1))
+    for k in range(3): r.box(1.6 + 0.012 * k, 1.82 + 0.012 * k, 2.52 + 0.01 * k, 2.8 + 0.01 * k, 0.39 + 0.012 * k, 0.4 + 0.012 * k, tone(q))
+    r.box(2.0, 2.42, 0.6, 1.02, 0, 0.5, (0.14, 0.14, 0.14), 0.5); r.plant(2.2, 0.8, 1.9, 0.24); r.box(0.75, 2.3, 4.0, 4.03, 0, 0.0, (0, 0, 0)) if False else None
+    r.box(-0.95, 0.95, 0.35, 1.9, 0.006, 0.02, (0.06, 0.06, 0.065), 0.95)
+    return r
+
+
+def r38():  # new flats: a wall of boards with light along it, a bench, parcels in a rack, a cloud of small lamps, a bicycle somebody has left
+    r = Room(38, 5.0, 3.6, 7.0, (0.72, 0.7, 0.66), (0.42, 0.29, 0.17), (0.8, 0.79, 0.77)); W, D, H = r.W, r.D, r.H; q = r.r; oak, green = (0.44, 0.29, 0.15), (0.1, 0.2, 0.17)
+    for k in range(47): side(r, -1, 0, 0.035, 0.04 + 0.148 * k, 0.04 + 0.148 * k + 0.14, 0.1, 2.75, [v * q.uniform(0.82, 1.12) for v in oak], 0.45)
+    side(r, -1, 0, 0.07, 0, D, 2.75, 2.8, oak, 0.4); side(r, -1, 0.035, 0.06, 0.1, D - 0.1, 2.8, 2.815, (1, 0.93, 0.8), 0.5, 9); side(r, -1, 0, 0.04, 0, D, 0, 0.1, (0.05, 0.05, 0.05))
+    r.box(-W / 2, W / 2, D - 0.02, D, 0, H, green, 0.6); lift(r, 1.2, (0.42, 0.42, 0.42), (0.08, 0.08, 0.08), 1.0, 2.2); r.door(-1.55, c=(0.12, 0.22, 0.19)); r.box(-1.7, -1.4, D - 0.03, D, 2.35, 2.5, (0.2, 0.9, 0.4), 0.5, 2.5)
+    r.frame(-0.2, 1.75, 1.15, 0.9)
+    # the bench and its cushions
+    side(r, -1, 0.02, 0.52, 1.5, 4.0, 0.36, 0.44, oak, 0.4); side(r, -1, 0.1, 0.44, 1.6, 1.68, 0, 0.36, (0.05, 0.05, 0.05)); side(r, -1, 0.1, 0.44, 3.82, 3.9, 0, 0.36, (0.05, 0.05, 0.05)); side(r, -1, 0.04, 0.5, 1.52, 3.98, 0.44, 0.52, (0.3, 0.28, 0.24), 0.95, bevel=0.03)
+    for y, c in ((1.75, (0.55, 0.25, 0.08)), (2.2, (0.7, 0.67, 0.6)), (3.55, (0.1, 0.22, 0.24))): side(r, -1, 0.06, 0.2, y - 0.21, y + 0.21, 0.52, 0.92, c, 0.95, bevel=0.05)
+    # the rack for parcels
+    for z in (0.08, 0.55, 1.02, 1.49, 1.96): side(r, 1, 0.02, 0.5, 3.4, 5.6, z - 0.03, z, (0.06, 0.06, 0.06), 0.4)
+    for y in (3.4, 4.5, 5.57): side(r, 1, 0.02, 0.05, y, y + 0.03, 0, 2.0, (0.06, 0.06, 0.06)); side(r, 1, 0.47, 0.5, y, y + 0.03, 0, 2.0, (0.06, 0.06, 0.06))
+    for z in (0.08, 0.55, 1.02, 1.49):
+        y = 3.5
+        while y < 5.4:
+            w, h, d = q.uniform(0.18, 0.5), q.uniform(0.1, 0.36), q.uniform(0.22, 0.4)
+            if q.random() < 0.82 and y + w < 5.52: c = q.choice(((0.46, 0.31, 0.18), (0.46, 0.31, 0.18), (0.5, 0.35, 0.21), (0.78, 0.77, 0.74), (0.12, 0.14, 0.2))); side(r, 1, 0.06, 0.06 + d, y, y + w, z, z + h, c, 0.85); side(r, 1, 0.06, 0.0605 + d, y + w * 0.44, y + w * 0.56, z, z + h + 0.001, [v * 1.25 for v in c], 0.4); side(r, 1, 0.06, 0.061 + d, y + 0.02, y + min(0.14, w * 0.5), z + h * 0.45, z + h * 0.85, (0.82, 0.81, 0.78))
+            y += w + 0.03
+    # a small desk with a screen, somebody's coffee
+    r.box(0.55, 1.95, 2.5, 3.0, 0, 1.0, oak, 0.4); r.box(0.5, 2.0, 2.45, 3.05, 1.0, 1.05, (0.78, 0.77, 0.74), 0.15); r.box(1.0, 1.5, 2.8, 2.825, 1.12, 1.44, (0.03, 0.03, 0.035), 0.3); r.box(1.23, 1.27, 2.82, 2.85, 1.05, 1.2, (0.05, 0.05, 0.05)); r.cyl(0.75, 2.65, 1.05, 1.15, 0.035, (0.8, 0.79, 0.75), 0.042); r.plant(1.8, 2.72, 0.55, 1.05)
+    # lamps of different height
+    for k, (x, y, z) in enumerate(((-0.55, 1.2, 2.5), (-0.15, 1.65, 2.8), (0.3, 1.15, 2.35), (0.05, 2.2, 2.6), (-0.6, 2.35, 2.75), (-0.3, 3.0, 2.45), (0.35, 2.75, 2.85), (-0.75, 4.2, 2.6), (0.1, 4.4, 2.75), (-0.35, 5.2, 2.5))): r.pendant(x, y, z, 0.085 + 0.02 * (k % 3), 17, (1, 0.93, 0.8), 16)
+    for x, y in ((1.6, 1.2), (1.6, 4.4), (-1.7, 5.6)): r.spot(x, y, H - 0.02, (x + 0.2, y + 0.2, 0), 26, 62, (0.75, 0.75, 0.74))
+    r.box(-0.85, 1.1, 0.7, 3.4, 0.006, 0.018, (0.5, 0.46, 0.38), 0.95)
+    for k in range(9): r.box(-0.85, 1.1, 0.95 + 0.27 * k, 1.0 + 0.27 * k, 0.018, 0.019, (0.25, 0.22, 0.18), 0.95)
+    r.box(-2.35, -1.9, 0.7, 1.15, 0, 0.42, (0.7, 0.68, 0.63), 0.6); r.plant(-2.12, 0.92, 2.0, 0.16); r.plant(-2.05, 4.75, 1.4)
+    # the bicycle leans on the right wall
+    for y in (1.35, 2.35 - 0.0):
+        X = W / 2 - 0.2; n = 28; ring = lambda a, rr: [(X + a, y + rr * math.cos(2 * math.pi * k / n), 0.34 + rr * math.sin(2 * math.pi * k / n)) for k in range(n)]; v = ring(-0.015, 0.33) + ring(0.015, 0.33) + ring(0.015, 0.3) + ring(-0.015, 0.3); r.add(v, [(m * n + k, m * n + (k + 1) % n, ((m + 1) % 4) * n + (k + 1) % n, ((m + 1) % 4) * n + k) for m in range(4) for k in range(n)], r.mat((0.03, 0.03, 0.03), 0.6), True)
+        for k in range(9): a = k * math.pi / 9; r.bar3((X, y + 0.3 * math.cos(a), 0.34 + 0.3 * math.sin(a)), (X + 0.001, y - 0.3 * math.cos(a), 0.34 - 0.3 * math.sin(a)), 0.004, (0.5, 0.5, 0.5))
+    X = W / 2 - 0.2; col = (0.12, 0.3, 0.32)
+    for a, b, w in (((X, 1.35, 0.34), (X + 0.001, 1.8, 0.3), 0.016), ((X, 1.35, 0.34), (X + 0.001, 1.68, 0.78), 0.016), ((X, 1.8, 0.3), (X + 0.001, 1.66, 0.86), 0.03), ((X, 1.8, 0.3), (X + 0.001, 2.2, 0.8), 0.034), ((X, 1.68, 0.78), (X + 0.001, 2.18, 0.84), 0.03), ((X, 2.35, 0.34), (X + 0.001, 2.16, 0.92), 0.024)): r.bar3(a, b, w, col)
+    r.box(X - 0.06, X + 0.06, 1.52, 1.78, 0.86, 0.91, (0.05, 0.04, 0.035), 0.6, bevel=0.02); r.box(X - 0.27, X + 0.08, 2.14, 2.17, 0.95, 0.975, (0.05, 0.05, 0.05)); r.cyl(X, 1.8, 0.29, 0.31, 0.09, (0.3, 0.3, 0.3), metal=0.8)
+    return r
+
+
+for i in ONLY or range(39):
     globals()[f"r{i}"]().render()

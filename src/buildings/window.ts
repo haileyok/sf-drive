@@ -1,4 +1,4 @@
-import { BOARD, FURNISHED, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { BOARD, FURNISHED, HALL, HALL_ROOMS, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
 import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
@@ -6,6 +6,8 @@ const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map(
 
 /** Also for what stands in the shops (furniture.ts). */
 export const LAMPS_GLSL = /* glsl */ `
+/** What a shop sells, from its light byte, 11 for a hall (HALL). */
+float shopKind(float b) { return b > ${f(HALL - 0.5)} ? 11.0 : min(floor(b / 23.0), ${f(SHOP_KINDS - 1)}); }
 /** Lights of a room at this hour. Two groups of the room's pictures (1 ceiling, 2 lamps, 3 television, 4 hall) and their colours. h: room, H: household. */
 void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out int g2, out vec3 c2) {
   g1 = 1; g2 = 0; c1 = vec3(0.0); c2 = vec3(0.0);
@@ -37,9 +39,10 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
     c1 = mix(vec3(1.0, 0.82, 0.60), vec3(0.93, 0.97, 1.0), h.w * h.w) * step(mix(H.x, h.x, 0.55), busy) * ${f(0.30 * NIGHT.office)} * exp2(-1.6 * h.z) * scale;
   } else if (use == ${USE.shop}) {
     // bars until two, laundromats, corner stores and restaurants until eleven or so, the others until seven to nine; then a light at the back in one of eight, a glimmer in two more
-    int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7;
+    int k = int(room); bool dim = k == 8 || k == 3, cool = k == 0 || k == 4 || k == 7 || k == 11 && H.x > 0.9;
     float close = k == 8 ? 25.6 + 0.5 * H.x : k == 3 || k == 4 || k == 7 ? 21.8 + 1.8 * H.x : k == 2 ? 18.5 + 3.0 * H.x : 18.6 + 2.6 * H.x * H.x, open = (t < close || t > (k == 8 ? 39.0 : 31.5) + 2.0 * H.y) ? 1.0 : H.z >= 0.88 ? 0.03 : 0.006 * step(0.7, H.z);
     if (k == 10) open = 0.02 * step(0.88, H.z);
+    if (k == 11) open = t > 23.5 && t < 30.0 ? 0.5 : 1.0;   // halls are never dark
     c1 = (cool ? mix(vec3(1.0, 0.90, 0.74), vec3(0.94, 0.98, 1.0), H.w) : dim ? mix(vec3(1.0, 0.63, 0.34), vec3(1.0, 0.74, 0.48), H.w) : mix(vec3(1.0, 0.70, 0.42), vec3(1.0, 0.86, 0.68), H.w))
       * open * (dim ? 0.06 : cool ? 0.12 : 0.13) * exp2(-1.3 * fract(H.z * 7.0)) * fClock.z * mix(0.3, ${f(NIGHT.shop)}, fClock.y);
   } else if (use == ${USE.church}) c1 = vec3(1.0, 0.66, 0.34) * step(17.5, t) * step(t, 21.5) * 0.10 * step(h.z, 0.7) * scale;
@@ -111,7 +114,7 @@ vec3 spilled() {
     return alb * boardLight(mark, vFid.y) * edge * edge * (box ? 0.20 * exp(-r * 6.0) + 0.05 : 0.42 * exp(-r * 3.4));
   }
   vec4 hf = fract(vFid.y * vec4(0.618034, 0.754878, 0.569840, 0.819173)); int g1, g2; vec3 c1, c2;
-  roomLamps(${USE.shop}, hf.wxyz, hf, min(floor(vFid.y / 23.0), ${f(SHOP_KINDS - 1)}), g1, c1, g2, c2);
+  roomLamps(${USE.shop}, hf.wxyz, hf, shopKind(vFid.y), g1, c1, g2, c2);
   if (kind == ${SPILL.near}) return alb * c1 * 0.20 * vFtint.a;
   // what a spot on the ground sees of the glass: a rectangle upright on the same plane, less the part below the riser
   float w = vFwin.x * 0.05, y = max(vFuv.y, 0.04), x0 = -w - vFuv.x, x1 = w - vFuv.x, lo = length(vec2(vFwin.y * 0.025, y)), hi = length(vec2(vFwin.z * 0.025, y));
@@ -487,9 +490,10 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       vec2 buv = clamp(vec2(pr.x / (RW * 0.5) * flip, pr.y / RH * 2.0 - 1.0) / 1.45 * 0.5 + 0.5, 0.02, 0.98);
       float room = hotel ? (hr.x < 0.8 ? 2.0 : 0.0) : home ? floor(hr.x * ${f(HOME_ROOMS - 0.01)}) : 0.0, rest = off ? floor(hr.x * 3.99) : 7.0;
       if (use == ${USE.service}) room = 10.0;
-      if (shop) room = min(floor(sd / 23.0), ${f(SHOP_KINDS - 1)});
+      if (shop) room = shopKind(sd);
       float base = home || use == ${USE.service} ? room * 5.0 : shop ? (room < 3.0 ? ${f(HOME_ROOMS * 5 + 8)} + room * 2.0 : ${f(MORE_SHOPS)} + (room - 3.0) * 2.0) : ${f(HOME_ROOMS * 5)} + rest * 2.0;
-      if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
+      if (room > 10.5 && shop) base = ${f(HALL_ROOMS)} + (sd - ${f(HALL)}) * 2.0;
+      else if (shop) { int k = int(room), what = clamp(int(floor((sd - room * 23.0 - 3.0) * 0.2)), 0, 3); if (F_LOOKS[k * 4 + what] >= 0.0) base = ${f(MORE_ROOMS)} + F_LOOKS[k * 4 + what] * 2.0; }
       float lod = log2(max(max(fw.x, fw.y) / RW * 512.0, 1.0)), sat = home ? 0.45 + 0.4 * hf.y : 1.0;
       bool thing = false; float edge = 1.0;
       #ifdef FAC_ROOM

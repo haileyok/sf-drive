@@ -286,7 +286,7 @@ def far(r, gone, n=1024, m=640):
 
 
 if __name__ == "__main__":
-    out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); ns = rooms(); only = [int(a) for a in sys.argv[2:]] or [12, 13, 14, *range(20, 36)]
+    out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True); ns = rooms(); only = [int(a) for a in sys.argv[2:]] or [12, 13, 14, *range(20, 39)]
     for i in only:
         r = make(ns, i); G, fw = standing(r, 0.85 if i == 33 else 0.6); T = r.things; no = np.cumsum([t.kind == "box" for t in T]) - 1
         solid = (np.array([t.lo for t in T if t.kind == "box"]), np.array([t.hi for t in T if t.kind == "box"])); parts = []

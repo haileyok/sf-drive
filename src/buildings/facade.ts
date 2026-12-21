@@ -4,6 +4,7 @@ import { inside } from "./clutter";
 import { L, SASH, USE } from "./layers";
 import { type Wall, groundAt, wallLength } from "./outline";
 import { canopy, courses, guard, plinth, quoins } from "./masonry";
+import { type Hall, hallDoor, hallFrame, hallOf, marqueeF } from "./hall";
 import { GOLD, pick } from "./palette";
 import { BEHIND, type Bay, type Look, type Op, type Trim, bayPlan, beltOf, waterOf, brackets, dentils, door, fireEscape, garageDoor, lookAt, panel, pediment, q, rail, railAlong, shopFront, steps, strip, upright, windowIn, world } from "./parts";
 import { FRAME, bracketsF, cheek, colonetteF, columnF, crownF, crownOver, finial, friezeF, lining, newel, pedimentF, pipeF, railF, ring, shell, sidelight, stepsF, stoopKind, surfaceWindow, transomF } from "./relief";
@@ -218,6 +219,8 @@ interface Entry {
   plain?: boolean;
   /** opens on the roof of a wing */
   wing?: boolean;
+  /** the way into a big house of flats: a glass wall with a hall behind it */
+  hall?: boolean;
 }
 
 function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top: number): void {
@@ -289,7 +292,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       const low = n < 1 && st !== "shed";
       const stoop = !low && !apt && rise > 0.05 && (rise <= 2.3 || (r(42) < z.stoop && inn < 3.0)) && gap > dw + 0.1;
       if (stoop) entries.push(fitted({ u0: uc - dw / 2, u1: uc + dw / 2, y: f0, g, head: f0 + Math.min(2.85, fhOf(0) - 0.35), out, inn, land: inn > 0.2 ? 1.1 : 1.25, porch: st === "victorian" && out >= R - 0.01 && w.d > R + 3.4 && r(43) < 0.6, doors: st === "edwardian" && dw > 1.7 ? 2 : 1, bottom: g - 1.2 }));
-      else if (rise > (low ? 2.05 : 2.3)) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + (low ? 0.1 : 0.17), g, head: Math.min(f0 - (low ? 0.03 : 0.2), g + (apt ? 3.1 : 2.65)), out: 0.0, inn: 0.32, land: apt ? 1.4 : 1.3, porch: false, doors: dw > 1.75 ? 2 : 1, bottom: g - 1.2 });
+      else if (rise > (low ? 2.05 : 2.3)) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + (low ? 0.1 : 0.17), g, head: Math.min(f0 - (low ? 0.03 : 0.2), g + (apt ? 3.1 : 2.65)), out: 0.0, inn: 0.32, land: apt ? 1.4 : 1.3, porch: false, doors: dw > 1.75 ? 2 : 1, bottom: g - 1.2, hall: apt && dw > 1.45 && r(105) < 0.72 });
       else if (!low && rise <= 0.05) entries.push({ u0: uc - dw / 2, u1: uc + dw / 2, y: g + 0.05, g, head: Math.min(f0 + 2.6, floors[Math.min(1, n)] - 0.3), out: 0, inn: 0.1, land: 0.6, porch: false, doors: 1, bottom: g - 1.2 });
       const E = entries[entries.length - 1];
       if (E && E.u1 > a && !E.wing) {
@@ -574,20 +577,23 @@ function entry(x: Ctx, k: Look, f: Front, e: Entry, wall: Mat, st: Style): void 
     lining(k, F.sub(e.u1, -D, e.u1, 0), 0, D - e.inn - 0.04, e.y, e.head, c.trim, paint);
   }
   // ---- back wall with the doors
-  const wide = e.u1 - e.u0, dw = e.doors > 1 ? 0.88 : Math.min(1.0, wide - 0.2), dh = Math.min(2.2, e.head - e.y - 0.1), kind = Math.floor(r(72) * (st === "midcentury" || st === "modern_res" ? 8 : 6)), vm = e.y + dh;
-  const span = e.doors * dw + (e.doors - 1) * 0.12, a = (e.u0 + e.u1) / 2 - span / 2;
-  s.use(c.trim);
-  s.front(F, e.u0, e.u1, e.y, e.head, -D, 0.6, 0.4);
-  const room = a - e.u0;
-  if (k.fine && room > 0.3) for (const u of [e.u0 + 0.05, e.u1 - room + 0.09]) sidelight(k, F, u, u + room - 0.14, e.y, vm, -D);
-  for (let i = 0; i < e.doors; i++) {
-    const uc = a + dw / 2 + i * (dw + 0.12);
-    door(k, F, uc, e.y + 0.01, -D + 0.03, kind, c.door, dw, dh, 0.75);
-    if (e.head - vm > 0.42) {
-      // transom: the hall light shows through it
-      const sp: WinSpec = { kind: SASH.fixed, use: USE.lobby, cw: 3, ch: 3.2, ww: q(dw - 0.08), wh: q(Math.min(0.7, e.head - vm - 0.12)), sill: 2.3, casing: 0, reveal: 0, seed: Math.floor(r(73) * 255), trim: c.trimRgb, sash: c.sash };
-      if (k.fine) transomF(k, F, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.075, vm + 0.06 + sp.wh, -D, sp, r(79));
-      else s.window(F, sp, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.06, vm + 0.06 + sp.wh, -D + 0.035, uc - 1.5, vm + 0.06 - 2.3, 0.7, 0.6);
+  if (e.hall) hallDoor(k, F, { u0: e.u0, u1: e.u1, y: e.y + 0.01, hd: e.head, D, g: e.g, inn: e.inn, ...hallOf(b, r(106)) });
+  else {
+    const wide = e.u1 - e.u0, dw = e.doors > 1 ? 0.88 : Math.min(1.0, wide - 0.2), dh = Math.min(2.2, e.head - e.y - 0.1), kind = Math.floor(r(72) * (st === "midcentury" || st === "modern_res" ? 8 : 6)), vm = e.y + dh;
+    const span = e.doors * dw + (e.doors - 1) * 0.12, a = (e.u0 + e.u1) / 2 - span / 2;
+    s.use(c.trim);
+    s.front(F, e.u0, e.u1, e.y, e.head, -D, 0.6, 0.4);
+    const room = a - e.u0;
+    if (k.fine && room > 0.3) for (const u of [e.u0 + 0.05, e.u1 - room + 0.09]) sidelight(k, F, u, u + room - 0.14, e.y, vm, -D);
+    for (let i = 0; i < e.doors; i++) {
+      const uc = a + dw / 2 + i * (dw + 0.12);
+      door(k, F, uc, e.y + 0.01, -D + 0.03, kind, c.door, dw, dh, 0.75);
+      if (e.head - vm > 0.42) {
+        // transom: the hall light shows through it
+        const sp: WinSpec = { kind: SASH.fixed, use: USE.lobby, cw: 3, ch: 3.2, ww: q(dw - 0.08), wh: q(Math.min(0.7, e.head - vm - 0.12)), sill: 2.3, casing: 0, reveal: 0, seed: Math.floor(r(73) * 255), trim: c.trimRgb, sash: c.sash };
+        if (k.fine) transomF(k, F, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.075, vm + 0.06 + sp.wh, -D, sp, r(79));
+        else s.window(F, sp, uc - sp.ww / 2, uc + sp.ww / 2, vm + 0.06, vm + 0.06 + sp.wh, -D + 0.035, uc - 1.5, vm + 0.06 - 2.3, 0.7, 0.6);
+      }
     }
   }
   // ---- stairs
@@ -1113,8 +1119,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
 
 /** Main door of an office, hotel or public building: glass and bronze in a deep opening. */
 function lobbyDoor(x: Ctx, k: Look, f: Front, u0: number, u1: number, g: number, hd: number): void {
-  const { s, c, b, r } = x, { F } = f, D = 0.9, y = g + 0.02, fr = b.style === "tower_glass" || b.style === "office_mid" ? [150, 152, 152] : [104, 80, 48];
-  const m: Mat = { layer: L.trim, r: fr[0], g: fr[1], b: fr[2], wear: 0.15 }, w = u1 - u0;
+  const { s, c, b, r } = x, { F } = f, D = 0.9, y = g + 0.02, hall: Hall = { u0, u1, y, hd, D, g, inn: 0, ...hallOf(b, r(97)) };
   probe.on?.({ kind: "path", F, u0, u1, y, out: 0, foot: g, bottom: g, kerb: f.w.d, steps: false, porch: false });
   s.use(c.base);
   s.front(F, u0, u1, Math.min(f.gnd(u0), f.gnd(u1)) - 0.6, y, 0, 0.8);
@@ -1123,20 +1128,18 @@ function lobbyDoor(x: Ctx, k: Look, f: Front, u0: number, u1: number, g: number,
   s.flat(F, u0, u1, -D, 0, hd, false, 0.5);
   s.layer = L.granite; s.r = 150; s.g = 146; s.b = 140;
   s.flat(F, u0, u1, -D, 0, y, true, 0.8);
-  const n = Math.max(2, Math.round(w / 1.05)), cw = w / n, sp: WinSpec = { kind: SASH.transom, use: USE.lobby, cw: q(cw, 0.05), ch: Math.min(6.35, q(hd - y + 0.3)), ww: q(cw - 0.03), wh: Math.min(6.2, q(hd - y - 0.02)), sill: 0, casing: 0, reveal: 0, seed: Math.floor(r(95) * 255), trim: fr, sash: fr[0] > 140 ? 5 : 6 };
-  s.use(m);
-  for (let i = 0; i < n; i++) s.window(F, { ...sp }, u0 + i * cw, u0 + (i + 1) * cw, y, hd, -D, u0 + i * cw + cw / 2 - sp.cw / 2, y, 0.9, 0.6);
+  const marquee = b.use === "hotel" || (b.style === "commercial_old" && r(96) < 0.35), framed = !marquee && b.style !== "tower_glass" && b.style !== "office_mid", v = Math.min(hd - 0.2, y + 3.2);
+  hallDoor(k, F, hall);
+  if (k.fine) {
+    if (marquee) marqueeF(k, F, u0, u1, v, 2.0, c.accent);
+    else if (framed) hallFrame(k, F, u0, u1, y, hd);
+    return;
+  }
   if (!k.hi) return;
-  s.use(m);
-  for (let i = 0; i <= n; i++) s.box(F, clamp(u0 + i * cw - 0.03, u0, u1), clamp(u0 + i * cw + 0.03, u0, u1), y, hd, -D, -D + 0.07, SIDES);
-  s.box(F, u0, u1, y + 2.35, y + 2.47, -D, -D + 0.07, F_FRONT | F_TOP | F_BOTTOM);
-  for (let i = 0; i < n; i++) if (n < 4 || (i > 0 && i < n - 1)) { const u = u0 + (i + (i % 2 ? 0.12 : 0.88)) * cw; s.box(F, u - 0.018, u + 0.018, y + 0.7, y + 1.6, -D + 0.04, -D + 0.1, SIDES); }
-  if (b.use === "hotel" || (b.style === "commercial_old" && r(96) < 0.35)) {
-    // marquee
-    const v = Math.min(hd - 0.2, y + 3.2);
+  if (marquee) {
     s.use(c.accent);
     s.box(F, u0 - 0.4, u1 + 0.4, v, v + 0.42, 0, 2.0, ALL);
-  } else if (b.style !== "tower_glass" && b.style !== "office_mid") {
+  } else if (framed) {
     s.use(c.trim);
     for (const u of [u0 - 0.28, u1]) s.box(F, u, u + 0.28, y, hd + 0.1, 0, 0.13, SIDES);
     s.box(F, u0 - 0.36, u1 + 0.36, hd + 0.1, hd + 0.36, 0, 0.24, ALL);

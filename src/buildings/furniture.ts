@@ -1,9 +1,9 @@
-import { DEEP_ROOMS, FURNITURE, LOOKS, SHOP_KINDS } from "./layers";
+import { DEEP_ROOMS, FURNITURE, HALL, LOOKS, SHOP_KINDS } from "./layers";
 import type { Frame, Sink } from "./sink";
 
 /*
  * What stands and hangs in the shops one looks into from close by, as geometry (assets/facades/furniture.bin, made by blender/facades/furniture.py and pack_rooms.py): some
- * thousand corners for each of the 19 rooms, with the light of the day and of the lamps in them. The panes show the bare room behind it (`F_SHELL`, window.ts).
+ * thousand corners for each of the 22 rooms, with the light of the day and of the lamps in them. The panes show the bare room behind it (`F_SHELL`, window.ts).
  */
 
 interface Group { v: number; nv: number; i: number; ni: number; lo: [number, number, number]; hi: [number, number, number] }
@@ -32,8 +32,9 @@ export function parse(buf: ArrayBuffer): Room[] {
   return out;
 }
 
-/** Which of the 19 rooms a shop has, from the byte of its light: as in the shader (`F_LOOKS`). */
+/** Which of the 22 rooms a shop or hall has, from the byte of its light: as in the shader (`F_LOOKS`). */
 export function roomOf(byte: number): number {
+  if (byte >= HALL) return DEEP_ROOMS - 3 + byte - HALL;
   const k = Math.min(SHOP_KINDS - 1, Math.floor(byte / 23)), what = Math.max(0, Math.min(3, Math.floor((byte - k * 23 - 3) * 0.2))), look = what ? LOOKS[k]?.[what - 1] : undefined;
   return look === undefined ? k : 11 + look;
 }
@@ -59,14 +60,14 @@ vec3 furnitureAt(vec2 uv, vec3 P, vec3 eye) {
 
 /**
  * Puts the furniture of a shop behind its front: `u` is the middle of the front, w and h how wide and high the room is, `door` the stretch where the recess before the door comes in,
- * `inn` how far. What is small keeps its size in a wide or high room and stands farther from the next thing, for the rest the room is stretched like its picture.
+ * `inn` how far; `gap`: the opening, where the room is wider than that. What is small keeps its size in a wide or high room and stands farther from the next thing, for the rest the room is stretched like its picture.
  * False when there is none.
  */
-export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: number, w: number, h: number, door: [number, number] | null, inn: number): boolean {
+export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: number, w: number, h: number, door: [number, number] | null, inn: number, gap?: readonly [number, number]): boolean {
   const R = rooms?.[roomOf(byte)];
   if (!R) return false;
   // where each corner lies before its front, and which front that is: they show only through that one (`FURNITURE_GLSL`)
-  const broad = Math.min(1000, Math.round(w * 10)) * 128, turn = (Math.round((Math.atan2(F.tz, F.tx) / (2 * Math.PI)) * 4096) & 4095) * 16, left = u - w / 2 - 16;
+  const broad = Math.min(1000, Math.round((gap ? gap[1] - gap[0] : w) * 10)) * 128, turn = (Math.round((Math.atan2(F.tz, F.tx) / (2 * Math.PI)) * 4096) & 4095) * 16, left = (gap ? gap[0] : u - w / 2) - 16;
   // as the shader mirrors the picture
   const y = Math.fround(byte) * 0.754878, flip = y - Math.floor(y) > 0.5 ? 1 : -1, sx = w / R.W, sy = h / R.H, sz = DEEP / R.D, B = s.solid, { tx, tz, nx, nz } = F, half = R.W / 2;
   for (const g of R.groups) {
