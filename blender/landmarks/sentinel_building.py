@@ -478,6 +478,10 @@ def front(B, w, u0, u1, z0, key, door=False):
     else:
         B.window(w, a, b, zs + .05, zh, -.09, st, m, BLACK, (.5,), (), .08, .07, None, .06)
     B.window(w, a, b, zh + .13, zh + .80, -.09, st, m, BLACK, (.2, .4, .6, .8), (), .05, .06, None, .035)
+    if f:
+        with B.paint(BLACK, .02):       # the frames stand back from the wood round them
+            w.reveal(a, b, z0 if door else zs + .05, zh, 0, -.10, m, "LRT" if door else "LRTB")
+            w.reveal(a, b, zh + .13, zh + .80, 0, -.10, m, "LRTB")
 
 
 def board(B, w, c, z0):

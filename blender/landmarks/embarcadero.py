@@ -192,28 +192,25 @@ def vines(B, w, u0, u1, z, d, seed, drop=1.5):
 G = [.30]           # the floor of the shops, set by block()
 
 
-def apron(B, ring, name, out=1.6, step=4.0, whole=None):
-    """paving from the glass out to the sidewalk: the ground under a replaced building is open. It has the height of the game's ground at its edge and lies a little below it further out"""
-    from classic import ground_tree
+def apron(B, ring, name, out=8.0, step=4.0, whole=None):
+    """paving from the glass out to the sidewalk: the ground under a replaced building is open, also in front of the new walls. It has the height of the game's ground at its edge and lies a little below"""
+    from classic import ground_gaps, ground_tree
     t = ground_tree(name)
     P = orient(ring)
+    W = whole.union(P) if whole else P
+    A = ground_gaps(name, W.buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2)))
     S = []
-    e = (whole.union(P) if whole else P).buffer(1.2, join_style=2).exterior
-    for i in range(int(e.length / 1.5)):
-        q = e.interpolate(i * 1.5)
-        h = t.ray_cast(Vector((q.x, q.y, 3.0)), Vector((0, 0, -1)))[0]
-        if h and h.z < 1.6:
-            S.append((q.x, q.y, h.z))
+    for e in [r for g in getattr(A, "geoms", [A]) for r in (g.exterior, *g.interiors)]:
+        for i in range(int(e.length / .7)):
+            q = e.interpolate(i * .7)
+            h = t.ray_cast(Vector((q.x, q.y, 3.0)), Vector((0, 0, -1)))[0]
+            if h and h.z < 1.6:
+                S.append((q.x, q.y, h.z))
     S = np.array(S)
 
     def z(x, y):
         w = 1 / ((S[:, 0] - x) ** 2 + (S[:, 1] - y) ** 2 + .05) ** 1.5
-        return float((w * S[:, 2]).sum() / w.sum()) - .03
-    A = (whole.union(P) if whole else P).buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2))
-    road = np.load(SCRATCH / f"work/landmarks/ctx/{name}.npz")["road"].reshape(-1, 3, 3)[:, :, :2]
-    b = A.bounds
-    near = [q for q in road if q[:, 0].max() > b[0] and q[:, 0].min() < b[2] and q[:, 1].max() > b[1] and q[:, 1].min() < b[3]]
-    A = A.difference(unary_union([Polygon(q).buffer(.01) for q in near]))          # no paving on a roadway
+        return float((w * S[:, 2]).sum() / w.sum()) - .02
     x0, y0, x1, y1 = A.bounds
     with B.paint(col("#7f766b"), .02):
         for i in range(int((x1 - x0) / step) + 1):

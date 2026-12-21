@@ -923,6 +923,29 @@ def ground_tree(name):
     return BVHTree.FromPolygons(V.tolist(), np.arange(len(V)).reshape(-1, 3).tolist())
 
 
+def ground_gaps(name, near, lap=.3):
+    """where a person beside the house `near` (shapely) would see no ground: neither the game's (work/landmarks/ctx) nor another house (work/landmarks/nb);
+    it reaches `lap` under the ground at its edge, but never under a roadway"""
+    import json
+    from shapely import make_valid
+    from shapely.geometry import Polygon, box as sbox
+    from shapely.ops import unary_union
+    z = np.load(SCRATCH / f"work/landmarks/ctx/{name}.npz")
+    x0, y0, x1, y1 = near.bounds
+
+    def flat(k):
+        q = z[k].reshape(-1, 3, 3)[:, :, :2]
+        q = q[(q[:, :, 0].max(1) > x0 - 1) & (q[:, :, 0].min(1) < x1 + 1) & (q[:, :, 1].max(1) > y0 - 1) & (q[:, :, 1].min(1) < y1 + 1)]
+        d, e = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+        return unary_union([Polygon(t).buffer(.002) for t in q[abs(d[:, 0] * e[:, 1] - d[:, 1] * e[:, 0]) > 1e-3]])
+    g = unary_union([flat(k) for k in z.files])
+    h = [make_valid(Polygon(r)) for r in json.load(open(SCRATCH / f"work/landmarks/nb/{name}.json")) if len(r) > 3]
+    A = near.intersection(sbox(x0, y0, x1, y1)).difference(g.buffer(.03).buffer(-.03 - lap)).difference(unary_union(h))
+    if "road" in z.files:
+        A = A.difference(flat("road"))
+    return A.buffer(-.05, join_style=2).buffer(.05, join_style=2)
+
+
 def open_ground(B, name, area, top=4.0, tint=None, step=4.0, mat=None):
     """the ground under a replaced house is open: a floor over `area` (shapely) that has the height of the game's ground at its edge"""
     from mathutils.geometry import tessellate_polygon

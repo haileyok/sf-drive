@@ -191,6 +191,10 @@ def build(B):
         O.front(B, own=False)
         balusters_(B)
     if f:
+        # the lot was a little larger than the house: half a metre without ground along its foot
+        from shapely.geometry import Polygon
+        p = Polygon([(x, y) for x, y in UP] + [(-x, y) for x, y in UP[::-1]]).buffer(0)
+        classic.open_ground(B, S.name, classic.ground_gaps(S.name, p.buffer(7).difference(p.buffer(-2))), step=6)
         w = Wall(B, (-23.1, -50.65 + DY), (23.1, -50.65 + DY))
         dk = plain("lm_letters", "#ffffff", .4, .2)
         with B.paint(raw("#4a4840"), 0):
