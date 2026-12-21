@@ -5,7 +5,8 @@ import type { InternalTexture } from "@babylonjs/core/Materials/Textures/interna
 import type { ITextureCreationOptions } from "@babylonjs/core/Materials/Textures/texture";
 import type { Scene } from "@babylonjs/core/scene";
 import { steady, waitFor } from "./steady";
-import { troubles } from "./progress";
+import { receive, troubles } from "./progress";
+import type { Strips } from "./city.worker";
 import { Packer } from "./bc7";
 import { view } from "./view";
 import { inTurns, turning } from "./turns";
@@ -118,6 +119,48 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
     if (turning()) return inTurns(bits && bits.width * bits.height > 2 * STRIP ? strips(t, at, bits, put) : (function* () { put(bits); })());
     put(bits);
   }).catch((e: Error) => { pictures.delete(url); console.error(e.message); onError?.(e.message, e); });
+  return t;
+}
+
+/**
+ * A map of the whole city: 5120 pixels a side and more. The browser unpacks a picture of an `<img>` when it goes to the card, on the page's own thread: one second for
+ * the street lights' map, in which nothing moved. So another thread unpacks it, and it goes to the card strip by strip. `had` gets the pixel at 0, 0 of the texture.
+ */
+export function cityPicture(urls: string[], scene: Scene, options: ITextureCreationOptions = {}, had?: (corner: Uint8ClampedArray) => void): Texture {
+  const t = new Texture(null, scene, options);
+  t.name = urls[0];
+  const worker = new Worker(new URL("./city.worker.ts", import.meta.url), { type: "module" });
+  const fail = (why: string) => { worker.terminate(); const what = `${urls[0]} didn't come: ${why}`; console.error(what); if (!troubles.includes(what)) troubles.push(what); };
+  worker.onerror = (e) => fail(e.message);
+  worker.onmessage = (e: MessageEvent<Strips | { error: string }>) => {
+    if ("error" in e.data) return fail(e.data.error);
+    worker.terminate();
+    const { w, h, rows, strips, corner, bytes } = e.data;
+    receive(bytes);
+    const steps = function* (): Generator<void, void> {
+      const engine = scene.getEngine() as unknown as Inner, gl = engine._gl, T = gl.TEXTURE_2D, it = RawTexture.CreateRGBATexture(null, w, h, scene, false, t.invertY, t.samplingMode), raw = it.getInternalTexture()!;
+      yield;
+      for (const [i, s] of strips.entries()) {
+        engine._bindTextureDirectly(T, raw, true);
+        gl.texSubImage2D(T, 0, 0, i * rows, s.width, s.height, gl.RGBA, gl.UNSIGNED_BYTE, s);
+        engine._bindTextureDirectly(T, null);
+        s.close();
+        yield;
+      }
+      if (!t.noMipmap) {
+        engine._bindTextureDirectly(T, raw, true);
+        gl.generateMipmap(T);
+        engine._bindTextureDirectly(T, null);
+        raw.generateMipMaps = true;
+        engine.updateTextureSamplingMode(t.samplingMode, raw);
+      }
+      raw.url = `city ${urls[0]}`;                               // Babylon finds it under this name
+      t.updateURL(raw.url, null, () => had?.(corner));
+      it.dispose();                                               // t holds it now
+    };
+    void inTurns(steps());
+  };
+  worker.postMessage({ urls: urls.map((u) => new URL(u, document.baseURI).href), texels: STRIP, flip: t.invertY });
   return t;
 }
 

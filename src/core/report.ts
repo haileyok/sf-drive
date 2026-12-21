@@ -42,8 +42,12 @@ const limits = (gl: WebGL2RenderingContext) => Object.fromEntries((["MAX_TEXTURE
  * What a frame asked of the card that may hold it up: programs drawn with for the first time (Metal and Direct3D finish them only then), megabytes sent, pictures
  * made smaller, room taken for new pictures; and how long the page's own thread was busy with something else. Counted all the time, sent for the slowest frames.
  */
-const asked = { fresh: [] as string[], mb: 0, mips: 0, room: 0, busy: 0 };
-interface Slow { s: number; ms: number; work: number; fresh?: string[]; mb?: number; mips?: number; room?: number; busy?: number }
+const asked = { fresh: [] as string[], mb: 0, mips: 0, room: 0 };
+/** Long tasks of the page's own thread: when each began and how long it took. The browser tells of them a while later. */
+let tasks: [number, number][] = [];
+/** The same for each script that a long frame ran: who called it (`FrameRequestCallback`, `Worker.onmessage`, `IMG.onload`). */
+let scripts: [number, number, string][] = [];
+interface Slow { s: number; end: number; ms: number; work: number; fresh?: string[]; mb?: number; mips?: number; room?: number; busy?: number }
 let slow: Slow[] = [], before = { ...asked };
 
 function nameOf(gl: WebGL2RenderingContext, p: WebGLProgram): string {
@@ -62,16 +66,17 @@ function watchCard(gl: WebGL2RenderingContext): void {
   wrap("generateMipmap", () => { asked.mips++; });
   wrap("texStorage2D", (a) => { asked.room += (a[3] as number) * (a[4] as number) * 4 / 1e6; });
   wrap("texStorage3D", (a) => { asked.room += (a[3] as number) * (a[4] as number) * (a[5] as number) * 4 / 1e6; });
-  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) asked.busy += e.duration; }).observe({ type: "longtask" }); } catch { /* not every browser counts them */ }
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) tasks.push([e.startTime, e.duration]); }).observe({ type: "longtask" }); } catch { /* not every browser counts them */ }
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) for (const q of (e as unknown as { scripts?: { startTime: number; duration: number; invoker: string }[] }).scripts ?? []) if (q.duration > 15) scripts.push([q.startTime, q.duration, q.invoker.replace(/https?:\S*\//, "")]); }).observe({ type: "long-animation-frame" }); } catch { /* nor these */ }
 }
 
 /** Remembers the slowest frames with what this one and the one before had asked for: the card answers late. */
 function weigh(ms: number, work: number): void {
   const now = { ...asked };
-  asked.fresh = []; asked.mb = asked.mips = asked.room = asked.busy = 0;
+  asked.fresh = []; asked.mb = asked.mips = asked.room = 0;
   if (ms > 50 && (slow.length < 6 || ms > slow[slow.length - 1].ms)) {
-    const both = (k: "mb" | "mips" | "room" | "busy") => Math.round(now[k] + before[k]) || undefined, fresh = [...before.fresh, ...now.fresh];
-    slow.push({ s: +(performance.now() / 1000).toFixed(1), ms: Math.round(ms), work: Math.round(work), fresh: fresh.length ? [`${fresh.length}`, ...new Set(fresh)].slice(0, 9) : undefined, mb: both("mb"), mips: both("mips"), room: both("room"), busy: both("busy") });
+    const both = (k: "mb" | "mips" | "room") => Math.round(now[k] + before[k]) || undefined, fresh = [...before.fresh, ...now.fresh];
+    slow.push({ s: +(performance.now() / 1000).toFixed(1), end: performance.now(), ms: Math.round(ms), work: Math.round(work), fresh: fresh.length ? [`${fresh.length}`, ...new Set(fresh)].slice(0, 9) : undefined, mb: both("mb"), mips: both("mips"), room: both("room") });
     slow = slow.sort((a, b) => b.ms - a.ms).slice(0, 6);
   }
   before = now;
@@ -96,7 +101,7 @@ let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it
 /** `ms`: the last frame, `work`: how much of it our own program took; `calm`: the street is there and nothing hides it; `speed`: of the eye in m/s */
 export function pace(ms: number, work: number, calm: boolean, speed: number, engine: Engine, more: () => Record<string, unknown>): void {
-  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = asked.busy = 0; return; }
+  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
   if (!times.length) drawn = draws(engine);
   times.push(ms); works.push(work);
   weigh(ms, work);
@@ -105,7 +110,10 @@ export function pace(ms: number, work: number, calm: boolean, speed: number, eng
   if (since < 20000) return;
   const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
   send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
-  if (slow.length) send("slow", { frames: slow });
+  const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
+  const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
+  if (slow.length) send("slow", { frames: slow.map((f) => ({ ...f, end: undefined, busy: busy(f), who: who(f) })) });
+  tasks = []; scripts = [];
   slow = [];
   first = false;
   times.length = works.length = 0; since = 0; fast = 0;
