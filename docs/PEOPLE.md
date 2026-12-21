@@ -47,7 +47,7 @@ Same silhouette, same place for a colour in all forms: nobody may notice the cha
 
 `forms` = l0 to l3; `corner` and `tri` count corners and triangles from the start of their file's two lists. `crowd.bin`: u32 number of corners, u32 number of triangles, all corners (16 bytes each), all triangles
 (3 u16 each, numbers within their own form). `l0` files the same, and `forms[0]` has `pictures` of its own: `{ "file", "corner", "corners", "tri", "tris", "pictures": { "colour", "tint", "bump", "hollow" } }`, all under `look/`. In a triangle (a, b, c)
-`cross(b - a, c - a)`, worked out with these numbers, points INTO the body; the other way round it is not drawn. The four `pictures` of a look are
+`cross(b - a, c - a)`, worked out with these numbers, points INTO the body; the other way round it is not drawn, except hair and lashes in `l0` when the file says `"sides": 2`: there they have no triangles back to back and are drawn from both sides, the inside dark (hair is a shell with ragged edges). The four `pictures` of a look are
 files of their own (WebP): `layers()` in `src/core/textures.ts` packs them on the card, the number of the look is its layer.
 `moves.bin` has no head: `bodies` x `moments` rows of 24 bones x 3 rows of 4 half floats. A corner in the resting pose, `v = (x, y, z, 1)`, goes to `(dot(row0, v), dot(row1, v), dot(row2, v))`, in metres for somebody 1.72 m tall;
 the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72 m, with the proportions of a smaller person.

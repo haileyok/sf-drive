@@ -68,10 +68,15 @@ def main(folder, names):
         for k in range(4):
             v, f, u, n, p, w = tidy(z[f"v{k}"], z[f"f{k}"], z[f"u{k}"], z[f"n{k}"], z[f"p{k}"], z[f"w{k}"])[:6]; q = corners(v, n, u, p, w, k == 3)
             f = f[:, ::-1] if inside(v, f, n) else f
-            if k == 0: d = np.array([len(q), len(f)], "<u4").tobytes() + q.tobytes() + f.astype("<u2").tobytes(); forms.append(dict(file="look/" + put(folder + "/look", name, "bin", d), corner=0, corners=len(q), tri=0, tris=len(f), pictures={a: "look/" + b for a, b in pictures(z, 0, folder + "/look", name).items()}))
+            if k == 0: f = once(f, p); d = np.array([len(q), len(f)], "<u4").tobytes() + q.tobytes() + f.astype("<u2").tobytes(); forms.append(dict(file="look/" + put(folder + "/look", name, "bin", d), corner=0, corners=len(q), tri=0, tris=len(f), pictures={a: "look/" + b for a, b in pictures(z, 0, folder + "/look", name).items()}))
             else: forms.append(dict(corner=nc, corners=len(q), tri=nt, tris=len(f))); C.append(q); T.append(f.astype("<u2")); nc += len(q); nt += len(f)
         looks.append(dict(name=name, body=body, pictures=pictures(z, 1, folder, name), tall=list(L["tall"]), kind=list(L["kind"]), share=L["share"], pace=L["pace"], shoes=L["shoes"][0] if L.get("shoes") else "none", cloth=cloths(L), tint=L["tint"] | {k: [[.5] * 3] for k in ("skin", "hair", "top", "jacket", "legs", "shoes") if k not in L["tint"]}, clips=moving(L), forms=forms))
-    crowd = put(folder, "crowd", "bin", np.array([nc, nt], "<u4").tobytes() + np.concatenate(C).tobytes() + np.concatenate(T).tobytes()); json.dump(dict(files=dict(crowd=crowd, moves=mv["file"], cloth=threads(folder)), bodies=mv["bodies"], moments=mv["moments"], clips=mv["clips"], looks=looks), open(folder + "/people.json", "w")); used = [crowd, mv["file"]] + [x for q in w.values() for x in q.values()] + [x for l in looks for x in l["pictures"].values()]; far = sum(os.path.getsize(folder + "/" + x) for x in used); near = [os.path.getsize(folder + "/" + l["forms"][0]["file"]) + sum(os.path.getsize(folder + "/" + x) for x in l["forms"][0]["pictures"].values()) for l in looks]; print("%d looks, %.0f kB before the first is seen, closest forms %s kB each" % (len(looks), far / 1e3, [round(x / 1e3) for x in near]))
+    crowd = put(folder, "crowd", "bin", np.array([nc, nt], "<u4").tobytes() + np.concatenate(C).tobytes() + np.concatenate(T).tobytes()); cloth = threads(folder); json.dump(dict(files=dict(crowd=crowd, moves=mv["file"], cloth=cloth), sides=2, bodies=mv["bodies"], moments=mv["moments"], clips=mv["clips"], looks=looks), open(folder + "/people.json", "w")); used = [crowd, mv["file"]] + [x for q in cloth.values() for x in q.values()] + [x for l in looks for x in l["pictures"].values()]; far = sum(os.path.getsize(folder + "/" + x) for x in used); near = [os.path.getsize(folder + "/" + l["forms"][0]["file"]) + sum(os.path.getsize(folder + "/" + x) for x in l["forms"][0]["pictures"].values()) for l in looks]; print("%d looks, %.0f kB before the first is seen, closest forms %s kB each" % (len(looks), far / 1e3, [round(x / 1e3) for x in near]))
+
+
+def once(f, p):
+    """hair and lashes without the second of two triangles that lie back to back: in the closest form they are drawn from both sides ("sides": 2)"""
+    k = np.isin(p[f[:, 0]], (1, 7)); first = np.zeros(len(f), bool); first[np.unique(np.sort(f, 1), axis=0, return_index=True)[1]] = True; return f[first | ~k]
 
 
 def inside(v, f, n):

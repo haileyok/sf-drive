@@ -45,7 +45,7 @@ if __name__ == "__main__":
     for l in d["looks"]:
         if only and l["name"] not in only: continue
         jobs.append((l["name"], l["pictures"], 1)); jobs += [(l["name"], l["forms"][0]["pictures"], 0)] if l["forms"][0] and "pictures" in l["forms"][0] else []
-    of = {}; a = b = 0
+    of = json.load(open(folder + "/avif.json")) if only and os.path.exists(folder + "/avif.json") else {}; a = b = 0          # the names are made of the contents: what was found for the other looks still holds
     with ProcessPoolExecutor(int(sys.argv[2]) if len(sys.argv) > 2 else 6) as pool:
         for r in pool.map(finer, [folder] * len(jobs), *zip(*jobs)):
             for at, f, had, now, q, was, e, l0, l1 in r:
