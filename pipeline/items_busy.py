@@ -206,7 +206,7 @@ def at_wall(P, F, p, what, key, far=30, back=.04, look=None, deep=1.4, place="at
     (_, _, a, u, out, L, _, _, _, _), s = hit
     for e in (0, 1.6, -1.6, 2.6, -2.6, 3.8, -3.8, 5.2, -5.2, 7, -7):
         q = a + u * (s + e) + out * (back + d / 2)
-        if w + .1 < s + e < L - w - .1 and all(P.free(q + u * w * t, max(.25, d / 2)) for t in (-.8, 0, .8)) and P.put(what, q, None, float(np.arctan2(*out)), (*key, e), place, look):
+        if w + .1 < s + e < L - w - .1 and all(P.free(q + u * w * t, max(.25, d / 2)) for t in (-.8, 0, .8)) and (deep < 1.8 or P.passage(a + u * (s + e), u, out, w, back + d)) and P.put(what, q, None, float(np.arctan2(*out)), (*key, e), place, look):
             for t in np.linspace(-w, w, max(2, int(2 * w / .8))):
                 P.block(q + u * t, d / 2 + .05)
             return True

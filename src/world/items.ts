@@ -199,7 +199,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         finalIrradiance *= vItint.a; finalRadianceScaled *= vItint.a;
         #endif
         finalEmissive += i_albedo * vIshop.rgb;
-        ${glow ? `finalEmissive += vItint.rgb * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.0, ${f(GLOW_IN)}, iHour.y) : iHour.y * ${f(GLOW * 1.2)}) * (0.45 + 0.55 * abs(dot(normalW, viewDirectionW))) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
+        ${glow ? `finalEmissive += (vIsurf.x > 31.5 ? i_albedo * (vIshop.a > 0.5 ? 0.6 : ${f((NIGHT.billboard * 1.2) / (GLOW * 1.2))}) : vItint.rgb) * (vIshop.a > 0.5 ? (vIshop.a - 1.0) * mix(1.0, ${f(GLOW_IN)}, iHour.y) : iHour.y * ${f(GLOW * 1.2)}) * (0.45 + 0.55 * abs(dot(normalW, viewDirectionW))) * step(0.12, vIsurf.x - floor(vIsurf.x + 0.5));` : ""}`,
       // a wet lid lies in the wet road: it mirrors the same lamps (postShaders.ts)
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: cut ? "" : "if (i_wet > 0.2) finalColor.a = packGround(finalColor.a, i_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
     },
@@ -269,6 +269,7 @@ const FAR_TINT = 1;
 const FAR_LEAN = 1.1, FAR_DEEP = 0.8;
 /** Radiance of a lit porch lamp at night. */
 const GLOW = NIGHT.item;
+// A picture that shines (the front of a vending machine, a dial, a screen) shows itself and no more than a billboard does: as bright as a lamp it would be one white patch.
 /** And of a lamp in a shop: about 3.5 times the mean brightness of the room, so that it keeps its tone. Both are darker towards their rim, or a globe would look like a disc. */
 const GLOW_IN = 2.4;
 
@@ -506,14 +507,14 @@ export class Items {
     m.material = d.material === "item" ? this.solid : this.cut;
     m.receiveShadows = true;
     const near = q.form === "fine" || q.form === "coarse" || q.form === "first";
-    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near, false, false]); }
+    if (this.shadows && q.form !== "sky") { casterLayers.set(m, high ? [true, true, true, true] : [true, near && q.form !== "fine", false, false]); }
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
       sky: () => q.shows,
       tall: () => true,
       fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
-      coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
+      coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && (view.pass === "shadow" && view.map ? c.fine !== 0 : !((c.fine >> tag) & 1)); }, // the second map's texels are too wide for what the fine form adds
       first: () => cells.get(own)?.shows === "first" && (view.pass !== "shadow" || view.map === 0),
       small: () => cells.get(own)?.shows === "small",
       // beyond the reach of small things there is nothing that casts a shadow either

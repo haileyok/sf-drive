@@ -92,7 +92,7 @@ def awning_slope(k):
     canvas(k, W, lambda v: (-.015 - D * v, -H * v), cols, st, 7, ribs, .028)
     for s in (-1, 1):  # closed sides
         k.grid(lambda u, v, s=s: np.column_stack([np.full(len(u), s * (W / 2 - .002)) + .008 * np.sin(u * 5) * v, -.02 - (D - .02) * u, -H * u - v * (H * (1 - u)) * .96]), 6, 4, Mat("canvas", cols[0], .85, wear=0, dirt=.6, fade=.3, scale=1.6), thick=.003)
-    valance(k, W, -D - .012, -H + .004, .2, cols, st, tx, "#f4f1e6" if k.n not in (7, 21, 24, 26) else "#5a2a20" if k.n != 26 else "#1d1d1f", wave)
+    valance(k, W, -D - .012, -H + .004, .2, cols if tx is None else cols[:1], st, tx, "#f4f1e6" if k.n not in (7, 21, 24, 26) else "#5a2a20" if k.n != 26 else "#1d1d1f", wave)
     r = .011
     for y, z in ((-.02, -.012), (-D, -H - .014), (-.02, -H - .014)):
         k.tube([(-W / 2, y, z), (W / 2, y, z)], r, GALV, 7)

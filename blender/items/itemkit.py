@@ -1034,8 +1034,8 @@ class Look:
         if form:
             parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
             _face_out(parts, s.ground, s.wall, s.seed)          # what is taken off and drawn together leaves open pieces
-        elif total > budget:
-            _thin(parts, budget / total)
+        elif total > (most := budget * (1.6 if budget <= 9000 else 1.3)):      # what is only a little over it stays whole: to save the rest the pots, posts and plinths would lose their roundness
+            _thin(parts, most / total)
         _backs(parts, s.ground, s.wall, form)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
         out = {}
@@ -1389,6 +1389,7 @@ def _thin(parts, ratio):
             break
     if r >= 1:
         return
+    r = max(r, .3)                                                                         # five corners are no pot any more
     for p, b in zip(parts, big):
         if b:
             V, T, C = _decimate(p["V"], p["T"], p["uv"].reshape(-1, 2), r)
@@ -1846,7 +1847,7 @@ def build(name, n, lod, cache):
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
     out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else max(min(budget(cache, lod), d["coarse"]), 0 if d["grown"] or d["group"] in SOFT else roomy(cache, lod)), 0 if own else lod)
     if lod == 0:
-        cache["tris"] = sum(len(a["index"]) for _, a in out)
+        cache["tris"] = min(d["budget"], sum(len(a["index"]) for _, a in out))
         cache["size"] = max(np.max([a["position"].max(0) for _, a in out], 0) - np.min([a["position"].min(0) for _, a in out], 0))
     return out
 

@@ -14,6 +14,7 @@ import math
 import random
 import struct
 import sys
+import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "props"))
 from kit import *  # noqa
@@ -75,14 +76,14 @@ def plain(name, color="#ffffff", rough=.5, metal=0.0, emit=None, strength=1.0, d
     return _tinted(m)
 
 
-def room_mat(name, size, layers, power):
+def room_mat(name, size, layers, power, **more):
     """glass with a room of `size` = width, height, depth in metres behind it: up to four pictures of the houses' rooms (first layer of each: blender/facades/rooms.py), drawn with
     depth by src/world/landmarkWear.ts. The whole part of u says which picture, whether it is lit, turned round, and the colour of its light (classic.py, Hall)."""
     if name in MATS and SLOTS.get(name) and SLOTS[name].name in bpy.data.materials:
         return SLOTS[name]
     m = plain(name, "#0b0c0e", .05, 0)
     bsdf(m).inputs["IOR"].default_value = 2.0
-    MATS[name]["rooms"] = dict(size=[round(v, 3) for v in size], layers=list(layers), power=power)
+    MATS[name]["rooms"] = dict(size=[round(v, 3) for v in size], layers=list(layers), power=power, **more)
     nt = m.node_tree        # here a lit room is one colour, its mean; the hull is baked from it
 
     def add(op, a, v):
@@ -93,19 +94,37 @@ def room_mat(name, size, layers, power):
         return n.outputs[0]
     u = nt.nodes.new("ShaderNodeSeparateXYZ")
     nt.links.new(nt.nodes.new("ShaderNodeUVMap").outputs[0], u.inputs[0])
-    on = add("MODULO", add("FLOOR", add("DIVIDE", u.outputs[0], 4), 0), 2)
-    on = add("GREATER_THAN", on, .5)
-    c = nt.nodes.new("ShaderNodeMix")
-    c.data_type = "RGBA"
-    nt.links.new(on, c.inputs[0])
-    c.inputs[6].default_value = (0, 0, 0, 1)
-    c.inputs[7].default_value = (*(power * ROOM_MEAN / .3 * v for v in (1.0, .84, .66)), 1)      # the hull burns at .3 (src/world/landmarks.ts)
-    nt.links.new(c.outputs[2], bsdf(m).inputs["Emission Color"])
+    code = add("FLOOR", u.outputs[0], 0)
+    on = add("MODULO", add("FLOOR", add("DIVIDE", code, 4), 0), 2)
+    which = nt.nodes.new("ShaderNodeValToRGB")                                        # the picture's mean
+    which.color_ramp.interpolation = "CONSTANT"
+    means = [HALL_MEAN[k // 2] if "halls" in more else ROOM_MEAN for k in layers]
+    ramp = which.color_ramp.elements
+    while len(ramp) < 4:
+        ramp.new(1)
+    for i, e in enumerate(ramp):
+        e.position, e.color = i / 4, (*means[min(i, len(means) - 1)], 1)
+    nt.links.new(add("ADD", add("DIVIDE", add("MODULO", code, 4), 4), .1), which.inputs[0])
+    tint = nt.nodes.new("ShaderNodeMix")                                              # from lamplight to daylight tubes, as in landmarkWear.ts
+    tint.data_type = "RGBA"
+    nt.links.new(add("DIVIDE", add("FLOOR", add("DIVIDE", code, 16), 0), 3), tint.inputs[0])
+    tint.inputs[6].default_value, tint.inputs[7].default_value = (1, .78, .53, 1), (.94, .97, 1, 1)
+    c = nt.nodes.new("ShaderNodeVectorMath")
+    c.operation = "MULTIPLY"
+    nt.links.new(which.outputs[0], c.inputs[0])
+    nt.links.new(tint.outputs[2], c.inputs[1])
+    k = nt.nodes.new("ShaderNodeVectorMath")
+    k.operation = "SCALE"
+    nt.links.new(c.outputs[0], k.inputs[0])
+    nt.links.new(add("MULTIPLY", on, power / .3), k.inputs["Scale"])                   # the hull burns at .3 (src/world/landmarks.ts)
+    nt.links.new(k.outputs[0], bsdf(m).inputs["Emission Color"])
     bsdf(m).inputs["Emission Strength"].default_value = 1
     return m
 
 
-ROOM_MEAN = .085            # of the pictures with the ceiling light on, linear
+# linear means of the pictures by lamplight: of the houses' rooms, and of halls.py in the order of its NAMES
+ROOM_MEAN = (.088, .079, .070)
+HALL_MEAN = [(.111, .090, .065), (.105, .085, .068), (.089, .087, .082), (.108, .093, .076), (.106, .080, .054), (.091, .078, .066), (.112, .081, .050), (.094, .078, .058)]
 
 
 class Lib:
@@ -180,8 +199,9 @@ class Cells:
 # ------------------------------------------------------------------ geometry
 
 class Site:
-    def __init__(self, name, x, z, heading, base_y, source):
-        self.name, self.x, self.z, self.h, self.y, self.source = name, x, z, math.radians(heading), base_y, source
+    def __init__(self, name, x, z, heading, base_y, source, lots=()):
+        """`lots`: ids of the generated buildings (data/buildings) that stand here now; the page leaves them out (`replaces` of the manifest)"""
+        self.name, self.x, self.z, self.h, self.y, self.source, self.lots = name, x, z, math.radians(heading), base_y, source, [str(i) for i in lots]
 
     def world(self, x, z):
         dx, dz = x - self.x, z - self.z
@@ -513,7 +533,7 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
     items = [(text, 0, 0)] if not vertical else [(c, 0, -i * height * step) for i, c in enumerate(text)]
     for txt, du, dz in items:
         g, wd = text_shapes(txt, height, stroke=stroke)
-        if serif and height < .5:  # nobody is near enough to see the corners of so small a curve
+        if height < (.5 if serif else .34):  # nobody is near enough to see the corners of so small a curve
             g = g.simplify(height * .026)
         k = width / wd if width and not vertical else 1.0
         off = -wd / 2 if vertical else 0
@@ -534,7 +554,7 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
                     if abs(s) > 1e-9:
                         F.append(list(t) if (s > 0) != fl else list(t)[::-1])
                 B.raw([w.P(x, y, d) for x, y in pts], F, [[pts[i] for i in f] for f in F], m)
-            for q, r in enumerate(rings):
+            for q, r in enumerate(rings if d1 - d0 > .006 else ()):         # painted letters have no sides
                 ar = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
                 if (ar < 0) != (q > 0):
                     r = r[::-1]
@@ -622,11 +642,39 @@ def vertex_ao(ob, dist=5.0, strength=.55, samples=96):
 
 # ------------------------------------------------------------------ LOD1 from LOD0
 
+def flat_uv(ob):
+    """faces of a hull whose picture coordinates are missing, or squeezed or stretched to nothing, get those of their own plane in metres: without them they show the colour of a neighbour"""
+    me = ob.data
+    uvl = me.uv_layers.active.data
+    slots = [bool(m.get("slot")) for m in me.materials]
+    n = 0
+    for p in me.polygons:
+        if slots[p.material_index] or p.area < .5:
+            continue
+        li = list(p.loop_indices)
+        q = [uvl[i].uv for i in li]
+        a = abs(sum(q[i].x * q[(i + 1) % len(q)].y - q[(i + 1) % len(q)].x * q[i].y for i in range(len(q)))) / 2
+        if .3 < a / p.area < 3:
+            continue
+        nv = p.normal
+        t = Vector((0, 0, 1)).cross(nv)
+        t = t.normalized() if t.length > .05 else Vector((1, 0, 0))
+        s = nv.cross(t)
+        off = Vector((round(nv.x * 7) * 1000, round(nv.y * 7) * 1000 + round(nv.dot(p.center) * 2) * 400))     # faces of one plane stay together, others go elsewhere
+        for i in li:
+            v = me.vertices[me.loops[i].vertex_index].co
+            uvl[i].uv = Vector((v.dot(t), v.dot(s))) + off
+        n += 1
+    if n:
+        log(f"{ob.name}: {n} faces without a picture of their own mended")
+
+
 def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_uv=False, light=False):
     """bake colour, roughness, metal, normal and emission of l0 on the atlas of l1; material <name>_far_windows"""
     import PIL.Image as PI
     s = bpy.context.scene
     if not keep_uv:
+        flat_uv(l1)
         pack_atlas([l1], margin=.003)
         log(f"{name}: far atlas use {uv_use([l1]):.2f}")
     s.render.bake.use_selected_to_active = True
@@ -703,7 +751,7 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
     c = channel("Base Color")
     r, mt = channel("Roughness")[..., 0], channel("Metallic")[..., 0]
     e = channel(None)
-    peak = min(12.0, max(1.0, float(np.percentile(e.max(-1)[e.max(-1) > 0], 99.9)))) if e.max() > 0 else 1.0
+    peak = min(6.0, max(1.0, float(np.percentile(e.max(-1)[e.max(-1) > 0], 99.9)))) if e.max() > 0 else 1.0
     e = e / peak
     nr = run("NORMAL")
     for m, t in tn:
@@ -717,11 +765,12 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
         f = TEX / f"{name}_far_{k}.webp"
         im = PI.fromarray(to8(a))
         if light:  # loads before the first picture: about 90 kB with the hull
-            n, q = dict(c=(size, 66), n=(size // 2, 62), m=(size // 4, 60), e=(size // 2, 66))[k]
+            n = min(size, 1024)     # lit windows are told apart from 800 m, and webp keeps their colour only at half the size: they get the full 1024
+            n, q = dict(c=(n, 82), n=(n // 2, 78), m=(n // 4, 75), e=(n, 92))[k]
             im = im.resize((n, n), PI.BOX)
         elif k in "mn":
             im = im.resize((size // 2, size // 2), PI.BOX)
-        im.save(f, quality=q, method=6)
+        im.save(f, quality=q, method=6, use_sharp_yuv=True)
         kb += f.stat().st_size / 1024
     old = bpy.data.materials.get(f"{name}_far_windows")
     if old:
@@ -768,7 +817,9 @@ def write_glb(path, objs):
         if name in mat_ids:
             return mat_ids[name]
         d = MATS[name]
-        if "base" in d:
+        if "polished" in d:
+            j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": texture(f"tex/{d['base']}_c.webp"), "roughnessFactor": d["polished"], "metallicFactor": 0.0}}
+        elif "base" in d:
             t = lambda k: texture(f"tex/{d['base']}_{k}.webp")
             j = {"name": name, "pbrMetallicRoughness": {"baseColorTexture": t("c"), "metallicRoughnessTexture": t("m")}, "normalTexture": t("n"), "occlusionTexture": t("m")}
             if d["emissive"]:
@@ -821,6 +872,10 @@ def write_glb(path, objs):
         tl, tm = np.empty(nt * 3, np.int32), np.empty(nt, np.int32)
         me.loop_triangles.foreach_get("loops", tl)
         me.loop_triangles.foreach_get("material_index", tm)
+        bare = np.isin(tm, [k for k, m in enumerate(me.materials) if m and m.name in MATS and not {"base", "polished", "rooms"} & set(MATS[m.name])])
+        q = tl.reshape(-1, 3)[bare].ravel()                      # no texture: no coordinates, and colours in steps of 4, so that corners fall together
+        uv[q] = 0
+        c[q] = np.minimum(255, (c[q].astype(int) + 2) // 4 * 4)
         tl = tl.reshape(-1, 3)
         prims = []
         for k in np.unique(tm):
@@ -943,6 +998,17 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
     if wear:
         import weather as WE
         P = WE.Patches(l0, wear.get("N", 1024), weight=wear.get("weight"))
+        if flag("cover") and mid:       # only the check of Patches.cover
+            M_ = LM(f"{name}.mid")
+            M_.fine = False
+            build(M_)
+            lm = M_.finish()
+            P._find(WE.loops_of(lm.data), [m.name for m in lm.data.materials])
+            for o in (l0, lm):
+                L = WE.loops_of(o.data)
+                k = WE.warped(L) > .015
+                log(f"{o.name}: {k.sum()} warped faces, {L['a'][k].sum():.0f} m2")
+            return
         light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
         WE.dress(l0, name, light)
         extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", lux=round(light["lux"], 1), color=light["color"]) if light else {}))}
@@ -990,6 +1056,8 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             e["forms"].append(dict(glb=g.name, to=d, **entry("", [o])["lods"][0]))
         if notes:
             e["notes"] = notes
+        if site.lots:
+            e["lots"] = site.lots
         import fcntl
         with open(LW / "manifest.lock", "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
@@ -997,7 +1065,15 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             sheets(OUT_LANDMARKS)
         import subprocess  # all hulls once more in one mesh; its numbers and pictures need more than Blender's own Python
         py = SCRATCH / "venv/bin/python"
-        log(subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).with_name("atlas.py")), str(OUT_LANDMARKS)], check=True, capture_output=True, text=True).stdout.splitlines()[-1])
+        for left in (2, 1, 0):          # another building may just be writing one of its pictures
+            r = subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).with_name("atlas.py")), str(OUT_LANDMARKS)], capture_output=True, text=True)
+            if r.returncode == 0:
+                log(r.stdout.splitlines()[-1])
+                break
+            log("hulls:", *r.stderr.splitlines()[-1:])
+            if not left:
+                r.check_returncode()
+            time.sleep(8)
     if only is not None and vs:
         idx = [int(k) for k in str(only).split(",")] if only is not True else range(len(vs))
         pictures(l0, LSHEETS / f"{name}.png", [vs[k] for k in idx], size, cols, [j for j, k in enumerate(idx) if k in night])
@@ -1048,8 +1124,13 @@ def sheets(folder):
                 assert was == o, f"{g}: {m['name']} differs from the one of another file: {o} / {was}"
     d["sheets"] = {**out, **{k: v for k, v in d.get("sheets", {}).items() if k.startswith("hulls_")}}
     t = f.with_suffix(".tmp")
-    t.write_text(json.dumps(d, separators=(",", ":")))
+    t.write_text(json.dumps(replaces(d), separators=(",", ":")))
     t.replace(f)
+
+
+def replaces(d):
+    """`replaces` at the top of the manifest: which generated buildings the page leaves out, and for which landmark"""
+    return {"replaces": {i: n for n, e in d["kinds"].items() for i in e.get("lots", ())}, **{k: v for k, v in d.items() if k != "replaces"}}
 
 
 def pack(f):

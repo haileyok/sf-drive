@@ -9,7 +9,7 @@ import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
-import { EXPOSE, METER, METER_H, METER_W } from "./meter";
+import { BINS, EXPOSE, METER, METER_H, METER_W, SORT } from "./meter";
 import type { Sky } from "./sky";
 import { view as sight } from "./view";
 import { keepAlphaUnderGlass, Movers } from "./movers";
@@ -43,17 +43,18 @@ export class Post {
   /** Extra stops chosen by the player. */
   bias = 0;
   /** Switches for comparing. */
-  /** How much wider than in the evening the eye opens in the shade at noon. */
-  wide = 5;
+  /** How much wider than in the evening the eye opens in the shade at noon. A street between towers at one o'clock is 5.3 stops darker than a grey street in the sun: it asks for 13.6 times, a corner that sees more sky for 9. */
+  wide = 11;
   readonly on = { ao: true, taa: true, bloom: true, contact: true, sheen: true, fog: true };
   readonly fog: Fog;
   readonly movers: Movers;
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
   private readonly quad: EffectRenderer;
-  private readonly fx: Record<"ao" | "blur" | "sheen" | "light" | "taa" | "down" | "up" | "meter" | "expose" | "final", EffectWrapper>;
-  /** the scene in 48 x 27 cells, and the exposure of this frame and the last as one pixel each */
+  private readonly fx: Record<"ao" | "blur" | "sheen" | "light" | "taa" | "down" | "up" | "meter" | "sort" | "expose" | "final", EffectWrapper>;
+  /** the scene in 48 x 27 cells, those sorted by brightness, and the exposure of this frame and the last as one pixel each */
   private readonly cells: RenderTargetWrapper;
+  private readonly bins: RenderTargetWrapper;
   private readonly exposed: [RenderTargetWrapper, RenderTargetWrapper];
   private rt!: { ao: RenderTargetWrapper; ao2: RenderTargetWrapper; sheen: RenderTargetWrapper; lit: RenderTargetWrapper; hist: [RenderTargetWrapper, RenderTargetWrapper]; bloom: RenderTargetWrapper[] };
   /** the scene as it is drawn, and the picture that is made of it */
@@ -98,17 +99,19 @@ export class Post {
     const view = ["proj", "size", "jitter"];
     this.fx = {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
-      blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
+      blur: make("aoBlur", glsl.AO_BLUR, [...view, "black"], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
       taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "bright", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
-      expose: make("expose", EXPOSE, ["rule", "ease", "cool"], ["cells", "last"]),
+      sort: make("sort", SORT, ["cool"], ["cells"]),
+      expose: make("expose", EXPOSE, ["rule", "ease", "cool"], ["bins", "last"]),
       final: make("film", glsl.FINAL, ["size", "glare", "seed", "night", "even"], ["sceneMap", "bloomMap", "exposureMap", "cells"]),
     };
     this.cells = engine.createRenderTargetTexture({ width: METER_W, height: METER_H }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
+    this.bins = engine.createRenderTargetTexture({ width: BINS, height: 2 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
     this.exposed = [0, 1].map(() => engine.createRenderTargetTexture({ width: 1, height: 1 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false })) as [RenderTargetWrapper, RenderTargetWrapper];
     engine.onResizeObservable.add(() => this.resize());
     // not earlier: the cascaded shadows recompute the camera's projection, which would undo the shift
@@ -150,7 +153,7 @@ export class Post {
       e.createRenderTargetTexture({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) }, { type, format: RGBA, samplingMode, generateDepthBuffer: false, generateMipMaps: false });
     this.fog.resize(w, h);
     this.rt = {
-      ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), sheen: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
+      ao: make(Math.ceil(w / 2), h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), sheen: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
       bloom: grown ? Array.from({ length: BLOOM_LEVELS }, (_, i) => make(W / 2 ** (i + 1), H / 2 ** (i + 1))) : this.rt.bloom,
     };
   }
@@ -196,13 +199,14 @@ export class Post {
       view(e);
       e._bindTexture("depthMap", depth);
       e.setFloat4("sun", this.sunView.x, this.sunView.y, this.sunView.z, this.sky.lightDir.y > 0 ? 1 : 0);
-      e.setFloat2("noise", this.on.taa ? this.frame % 64 : 0, 0);
+      e.setFloat2("noise", this.on.taa ? this.frame % 64 : 0, this.frame & 1);
       e.setFloat2("use", this.on.ao ? 1 : 0, this.on.contact ? 1 : 0);
     });
     this.pass(fx.blur, rt.ao2, (e) => {
       view(e);
       e._bindTexture("aoMap", rt.ao.texture);
       e._bindTexture("depthMap", depth);
+      e.setFloat("black", this.frame & 1);
     });
     const { night, wetness: wet } = this.env, shine = this.on.sheen ? Math.max(night, Math.min(1, wet * 3)) : 0, seed = this.on.taa ? this.frame % 64 : 0;
     if (shine > 0) this.pass(fx.sheen, rt.sheen, (e) => {
@@ -280,8 +284,13 @@ export class Post {
     }
     if (!this.on.bloom) this.look(foggy ? rt.lit.texture : color);
     const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
-    this.pass(fx.expose, now, (e) => {
+    // the eye takes its time: what lies in the picture is sorted anew every fourth frame
+    if (this.jump || !this.readings || (this.frame & 3) === 3) this.pass(fx.sort, this.bins, (e) => {
       e._bindTexture("cells", this.cells.texture);
+      e.setFloat("cool", 0.6 * (1 - this.env.night));
+    });
+    this.pass(fx.expose, now, (e) => {
+      e._bindTexture("bins", this.bins.texture);
       e._bindTexture("last", last.texture);
       e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + this.wide * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
       e.setFloat("cool", 0.6 * (1 - this.env.night));

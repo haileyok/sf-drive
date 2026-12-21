@@ -8,8 +8,8 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { sharper, texture } from "../core/net";
-import { LayerTexture } from "../core/textures";
-import { whenIdle } from "../core/turns";
+import { fillArray, LayerTexture, openBundle } from "../core/textures";
+import { turning, whenIdle } from "../core/turns";
 import { byChoice, type News, Pieces, view } from "../core/view";
 import { loadManifest, loadProps, type Manifest, type ManifestEntry, type SharedMaterial } from "../props-dev/loader";
 import { type Rooms, Wear } from "./landmarkWear";
@@ -48,6 +48,11 @@ interface Mark {
 
 /** Forms are fetched this many metres before they show, but only once the first picture is there. */
 const AHEAD = 250;
+/** pictures of halls: eight of them, by day and by lamplight (blender/landmarks/halls.py, NAMES) */
+const HALLS = 16;
+
+/** `hud=0`, a picture is being taken: there is no loading screen that ends (`__street`), and it waits until all is there, the good hulls as well. */
+const PICTURE = new URLSearchParams(location.search).get("hud") === "0";
 
 /** Single buildings with a model of their own (docs/LANDMARKS.md). The generated houses in their place are left out by src/buildings. */
 export class Landmarks {
@@ -84,6 +89,8 @@ export class Landmarks {
   /** the pictures of rooms that the houses have (src/buildings/material.ts), no second copy of them */
   private readonly rooms: BaseTexture;
   private readonly furnished: boolean;
+  /** halls of the landmarks' own, by their file; they come with the first building that has one, which waits for them (`fetch`) */
+  private readonly halls = new Map<string, LayerTexture>();
   private pixel: { clean: Texture; white: Texture; glow: Texture } | null = null;
   private sheets: Sheets = {};
   private base = "";
@@ -234,8 +241,8 @@ export class Landmarks {
       this.lit.set(m, g.strength);
       this.night = -1;
     }
-    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white, this.rooms);
-    if (this.furnished) wear.room = this.sheets[slot]?.rooms ?? null;
+    const room = this.furnished ? this.sheets[slot]?.rooms ?? null : null, wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white, room?.halls ? this.hall(room.halls) : this.rooms);
+    wear.room = room;
     if (w) {
       const map = (url: string, srgb: boolean) => {
         const t = this.maps.get(url) ?? texture(this.base + url, this.scene, { invertY: false });
@@ -253,6 +260,16 @@ export class Landmarks {
     }
     this.one.set(key, m);
     return m;
+  }
+
+  private hall(file: string): LayerTexture {
+    const have = this.halls.get(file);
+    if (have) return have;
+    const t = new LayerTexture(this.scene, `landmark halls ${file}`), bundle = openBundle(this.base + file);
+    t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+    this.halls.set(file, t);
+    fillArray(t, 1024, Array.from({ length: HALLS }, (_, i) => `${this.base}h_${i}.webp`), { bundle, lenient: true }, turning() ? whenIdle() : undefined).catch((e) => console.error("the halls:", e));
+    return t;
   }
 
   /** Makes the hands of the clocks once more, in the mesh with the material lm_hands: what came with the file only the card has, and it points to twelve. */
@@ -351,7 +368,7 @@ export class Landmarks {
   }
 
   update(x: number, y: number, z: number): void {
-    const open = window.__street !== undefined; // before the first picture only what it needs
+    const open = window.__street !== undefined || PICTURE; // before the first picture only what it needs
     this.free -= Math.hypot(x - this.x, y - this.y, z - this.z);
     this.x = x; this.y = y; this.z = z;
     if (this.free <= 0 || open !== this.open) {

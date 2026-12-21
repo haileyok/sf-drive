@@ -100,6 +100,9 @@ def vine_column(k):
         z = v * H
         e = (vnoise(np.array([[u * W * 1.8, z * 1.6, 0]]), .5, sd)[0] - .5) * 1.2
         w = .92 if low < 0 else .55 + .45 * min(1, max(0, (z - low) / 1.1))                # wider where it gets the sun
+        if low < 0:                                                                        # no strip with plumb sides
+            a, b = vnoise(np.array([[0, z * .8, 5], [0, z * .7, 31]]), .5, sd)[:2]
+            w, u = w * (.52 + .62 * a), u - .34 * (b - .5)
         top = min(1, (H - z) / (.5 if low >= 0 else .9))
         return (1 - abs(u - .5) * 2 / w + e * .6) * min(1, max(0, (z - low) * 1.5)) * (.35 + .65 * top) if z > low else 0
     if sp == "jasmine":

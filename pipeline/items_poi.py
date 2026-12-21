@@ -7,6 +7,7 @@ import numpy as np
 import shapely
 
 import buildings_data
+import items_ground
 from common import OUT, WORK
 from ground_height import ground_y, walk_y
 from items_rnd import rnd
@@ -277,7 +278,7 @@ def run(P, fronts, near):
             for r in D[k]:
                 p = np.array([r[0] + i * 256, r[2] + j * 256])
                 key = ("grate", round(p[0], 1), round(p[1], 1))
-                if rnd("street", int(p[0] // 150), int(p[1] // 150)) < .4 and len(shops.query(shapely.Point(p).buffer(30))) and (hit := F.at(p, 9, lambda f: f[8] > 2.5 and f[0]["use"] not in ("house", "flats"))):
+                if rnd("street", int(p[0] // 150), int(p[1] // 150)) < .4 and len(shops.query(shapely.Point(p).buffer(30))) and items_ground.name(p) != "path" and (hit := F.at(p, 9, lambda f: f[8] > 2.5 and f[0]["use"] not in ("house", "flats"))):
                     if put("tree_grate", p, None, np.arctan2(*hit[0][4]), key, "sidewalk_flat", (int(rnd("gl", int(p[0] // 150), int(p[1] // 150)) * 3) + .5) / 3, .003):
                         P.block(p, .7)
         for r in D.get("utility_pole", ()):      # paper on poles of wood: much of it where there are shops

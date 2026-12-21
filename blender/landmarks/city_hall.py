@@ -12,6 +12,8 @@ from classic import *  # noqa
 _F = 1.45  # the middle of the building lies so far in front of the middle of the outline
 S = Site("city_hall", -281.67 + _F * math.sin(1.4054), 107.96 + _F * math.cos(1.4054), math.degrees(1.4054), 17.41, "lidar 2023; front = Polk Street")
 ST, ST2, ST3 = col("#b7b3a8"), col("#aeaaa0"), col("#a29e95")  # granite, a little warmer than grey
+BLUE, OLD = raw("#1c364c"), raw("#dcbf88")      # the iron of the doors; their gilding, which is old and pale
+STAIR = Lobby("city_hall_rooms_windows", (10.4, 7.2, 13), ("museum",), .62, .6)
 LEAD, TEAL, DK = col("#62625f"), raw("#2b4b57"), raw("#4a4a45")
 A = lambda: M.ashlar
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
@@ -571,40 +573,41 @@ def door(B, w, c, W, z0, zs, arched, title):
         w.slab(c + h, c + h + .32, z0 + 1.7, top + .3, 0, .07, A(), "FLR")
         w.slab(c - h - .32, c + h + .32, top, top + .34, 0, .08, A())
     d = -D
-    P, G, BZ = IRON(), M.gilt, plain("lm_door", "#ffffff", .38, .35)
-    dw, dt, zb = .86, z0 + 2.62, z0 + 3.38   # half width of the pair of doors, their height, top of the sign field
-    zo = zb + .42                             # top of the inner frame, where the crest stands
-    glass = rooms_mat()
-    lob = lambda a, b, y0, y1, s=1.0: RM(lit=1, col=None, top=y0, bottom=y1, w=s)
+    P, G, BZ = IRON(), sheet_mat("lm_doorgilt", 1.0, base="door"), plain("lm_door", "#ffffff", .38, .35)
+    GP = plain("lm_leaf", "#ffffff", .42, .85)
+    dw, dt, zb = .75, z0 + 2.20, z0 + 2.76   # half width of the pair of doors, their height, top of the sign field
+    zo = zb + .30                             # top of the inner frame, where the crest stands
+    glass = STAIR.mat()
+    see = lambda a, b, y0, y1: STAIR.front((a, b), (y0, y1), "doors", z0)
     with B.paint(raw("#171512"), 0):  # nothing of the sky through the joints of the frame
         w.rect(c - h - .2, c + h + .2, z0 - .1, top + .2, DARK(), d - .3)
     # panes: sides, sign field, doors, lunette
-    ow = dw + .34
+    ow = dw + .30
     for q in (-1, 1):
         a, b = sorted((c + q * ow, c + q * (h - .09)))
-        w.rect(a, b, z0 + .25, zo, glass, d - .02, lob(0, 0, .1, 1, .4))
-    w.rect(c - dw, c, z0 + .1, dt, glass, d - .10, lob(0, 0, .2, 1))
-    w.rect(c, c + dw, z0 + .1, dt, glass, d - .10, lob(0, 0, .2, 1))
-    with B.paint(raw("#1f3f50"), 0):
+        w.rect(a, b, z0 + .25, zo, glass, d - .02, see(a, b, z0 + .25, zo))
+    w.rect(c - dw, c, z0 + .1, dt, glass, d - .10, see(c - dw, c, z0 + .1, dt))
+    w.rect(c, c + dw, z0 + .1, dt, glass, d - .10, see(c, c + dw, z0 + .1, dt))
+    with B.paint(raw("#1d3b56"), 0):
         w.rect(c - dw, c + dw, dt + .05, zb, plain("lm_enamel", "#ffffff", .16, 0), d - .02)
     if arched:
         n = 18
         A0 = [(c - (h - .05) * math.cos(math.pi * i / n), max(zo, zs + (h - .05) * math.sin(math.pi * i / n))) for i in range(n + 1)]
-        uv = lob(0, 0, 0, .6)
+        uv = see(c - h, c + h, zo, top)
         pts = [(c + h - .05, zo)] + A0[::-1] + [(c - h + .05, zo)]
         pts = [p for i, p in enumerate(pts) if i == 0 or math.dist(p, pts[i - 1]) > 1e-3]
         g = lambda x, y: (uv[0][0] + (uv[1][0] - uv[0][0]) * (x - c + h) / W, uv[0][1] + (uv[2][1] - uv[0][1]) * (y - zo) / (top - zo))
         B.raw([w.P(x, y, d - .02) for x, y in pts], [list(range(len(pts)))], [[g(x, y) for x, y in pts]], glass)
     else:
-        w.rect(c - h, c + h, zo, top, glass, d - .02, lob(0, 0, 0, .5))
+        w.rect(c - h, c + h, zo, top, glass, d - .02, see(c - h, c + h, zo, top))
     bar = lambda a, b, y0, y1, e0=-.05, e1=.08, m=P, f="FLRTB": w.slab(a, b, y0, y1, d + e0, d + e1, m, f if B.fine else "F")
-    with B.paint(TEAL, 0):
+    with B.paint(BLUE, .10):
         for q in (-1, 1):
             x = lambda a, b: sorted((c + q * a, c + q * b))
             bar(*x(h - .10, h), z0, zs if arched else top)
-            bar(*x(ow - .16, ow), z0, zo)                 # posts beside the chain
+            bar(*x(ow - .11, ow), z0, zo)                 # posts beside the chain
             bar(*x(dw, dw + .06), z0, zo)
-            w.rect(*x(dw + .04, ow - .14), z0, zo, P, d - .035)  # bottom of the channel in which the chain lies
+            w.rect(*x(dw + .04, ow - .09), z0, zo, P, d - .035)  # bottom of the channel in which the chain lies
             bar(*x(ow, h), z0, z0 + .28, -.05, .12)       # foot
             for k in range(3):                            # bars before the side lights
                 u = ow + (h - .10 - ow) * (k + 1) / 4
@@ -625,7 +628,9 @@ def door(B, w, c, W, z0, zs, arched, title):
                     B.quad(f(rb, a0, .07), f(ra, a0, .07), f(ra, a1, .07), f(rb, a1, .07), P)
                     B.quad(f(ra, a0, .07), f(ra, a0, -.03), f(ra, a1, -.03), f(ra, a1, .07), P)
                     B.quad(f(rb, a1, .07), f(rb, a1, -.03), f(rb, a0, -.03), f(rb, a0, .07), P)
-            for a in (36, 66, 90, 114, 144):
+            for q in (-1, 1):                          # the inner ring stands on posts, the crest between them
+                bar(*sorted((c + q * (h * .62 - .045), c + q * (h * .62 + .045))), zo + .12, zs, -.03, .07)
+            for a in (42, 138):
                 t = math.radians(a)
                 f = lambda r, s: (c - r * math.cos(t) + s * math.sin(t), zs + r * math.sin(t) + s * math.cos(t))
                 q = [f(h * .62, -.025), f(h * .62, .025), f(h - .1, .025), f(h - .1, -.025)]
@@ -645,31 +650,33 @@ def door(B, w, c, W, z0, zs, arched, title):
             bar(*x(.085, dw - .09), z0 + 1.02, z0 + 1.12, **e)
             hx = c + q * .11
             B.tube([w.P(hx, z0 + .92, d - .03), w.P(hx, z0 + .94, d + .04), w.P(hx, z0 + 1.30, d + .04), w.P(hx, z0 + 1.32, d - .03)], .016, BZ, 6)
-    with B.paint(GOLD, 0):
-        L = .30 if B.fine else 1.5
+    with B.paint(OLD, .05):
+        L = .225 if B.fine else 1.5
         for q in (-1, 1):
-            u = c + q * (dw + .19)
-            k = int((zo - z0 - .3) / L)
+            x = lambda a, b: sorted((c + q * a, c + q * b))
+            u = c + q * (dw + .125)
+            k = max(1, int((zo - z0 - .30) / L))
             for i in range(k):
-                B.carve(w, "chain", u, z0 + .3 + (zo - z0 - .34) * i / k, .155, d + .005, height=(zo - z0 - .34) / k)
-            for r0, r1 in ((dw + .015, dw + .05), (ow - .145, ow - .115), (h - .09, h - .06)):
-                a, b = sorted((c + q * r0, c + q * r1))
-                w.slab(a, b, z0 + .3, zo, d + .07, d + .10, G, "FLR")
-            s = c + q * (ow + h - .1) / 2
-            B.carve(w, "spray", s, zo - .82, .44, d + .055, height=.72)
-            B.carve(w, "spray", s, z0 + .34, .44, d + .055, height=.62)
-            B.carve(w, "cross", s, z0 + 1.35, .36, d + .055)
-        for i in range(6):
-            with B.put():
-                pass
-        nk = 6
-        cw = 2 * (dw + .1) / nk
-        for i in range(nk):
-            B.carve(w, "sunflower", c - dw - .1 + cw * (i + .5), zb + .10, .22, d + .04)
-        w.slab(c - ow, c + ow, zo + .06, zo + .12, d + .10, d + .15, G, "FTB")
-        w.slab(c - dw, c + dw, zb - .035, zb + .02, d - .02, d + .06, G, "FTB")
-        w.slab(c - dw, c + dw, dt, dt + .05, d - .02, d + .03, G, "FTB")
-        B.carve(w, "crest", c, zo + .12, 2 * ow * .96, d + .05, height=1.32 * .96 * 2 * ow / 2.4)
+                B.carve(w, "door_link", u, z0 + .28 + (zo - z0 - .30) * i / k, .122, d - .02, height=(zo - z0 - .30) / k, mat=G)
+            for r0, r1 in ((ow - .075, ow - .058), (h - .085, h - .066)):
+                w.slab(*x(r0, r1), z0 + .28, zo, d + .07, d + .10, GP, "FLR")
+            for r0, r1, e in ((dw - .005, dw + .052, .105), (dw + .052, dw + .072, .085)):       # the gilt frame round sign and doors, in two steps
+                w.slab(*x(r0, r1), z0 + .02, zb + .03, d - .04, d + e, GP, "FLR")
+            a, b = x(ow + .015, h - .11)
+            B.carve(w, "door_side", (a + b) / 2, z0 + .28, b - a, d + .035, height=zo - .06 - z0 - .28, mat=G)
+        n = max(2, round(2 * (dw + .06) / L))       # links on their side over the sign, a rose at each corner
+        if B.fine:
+            for i in range(n):
+                B.carve(w, "door_linkh", c - dw - .06 + 2 * (dw + .06) * (i + .5) / n, zb + .090, 2 * (dw + .06) / n, d + .035, height=.145, mat=G)
+        for q in (-1, 1):
+            B.carve(w, "sunflower", c + q * (dw + .125), zb + .085, .16, d + .035)
+        w.slab(c - ow - .05, c + ow + .05, zo + .05, zo + .125, d + .10, d + .19, GP, "FTB")
+        w.slab(c - ow, c + ow, zo - .035, zo - .01, d + .05, d + .10, GP, "FTB")
+        w.slab(c - dw - .07, c + dw + .07, zb - .02, zb + .045, d - .02, d + .105, GP, "FTB")
+        w.slab(c - dw - .07, c + dw + .07, zb + .045, zb + .065, d - .02, d + .085, GP, "FTB")
+        w.slab(c - dw, c + dw, dt, dt + .05, d - .02, d + .05, GP, "FTB")
+        cw = min(2 * ow * .97, (top - zo - .30) * 2.4 / 1.46)
+        B.carve(w, "door_crest", c, zo + .125, cw, d + .06, height=cw * 1.46 / 2.4, mat=G)
         if arched:
             k = 24 if B.fine else 7
             for r0 in (h - .012, h * .62 - .055):
@@ -678,9 +685,9 @@ def door(B, w, c, W, z0, zs, arched, title):
                     if r0 * math.sin(a0 if i < k / 2 else a1) + zs < zo + .1:
                         continue
                     f = lambda r, a: w.P(c - r * math.cos(a), zs + r * math.sin(a), d + .085)
-                    B.quad(f(r0 + .012, a0), f(r0 - .018, a0), f(r0 - .018, a1), f(r0 + .012, a1), G)
+                    B.quad(f(r0 + .012, a0), f(r0 - .018, a0), f(r0 - .018, a1), f(r0 + .012, a1), GP)
         if title and B.fine:
-            letters(B, w, "CITY HALL", c - .60, dt + .235, .205, d - .02, d - .005, plain("lm_letters", "#ffffff", .4, .2), plain("lm_letters", "#ffffff", .4, .2), width=1.20, back=False, serif=True)
+            letters(B, w, "CITY HALL", c - .60, dt + .185, .20, d - .02, d - .005, plain("lm_letters", "#ffffff", .4, .2), plain("lm_letters", "#ffffff", .4, .2), width=1.20, back=False, serif=True)
 
 
 def console(B, w, c, z0, z1, W):
@@ -1208,14 +1215,14 @@ def night():
     for s in (-1, 1):
         for i in range(9):
             x = -56 + 14 * i
-            L.append(dict(at=(x, s * 55.5, 3.1 if s < 0 else 3.7), to=(x, s * 43, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(x, s * 55.5, 3.1 if s < 0 else 3.7), to=(x, s * 43, 12), cd=9000, cone=108, blend=1.0, size=.3, color=W))
         for i in range(6):
             y = -35 + 14 * i
-            L.append(dict(at=(s * 74.5, y, 3.2), to=(s * 62, y, 12), cd=15000, cone=108, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(s * 74.5, y, 3.2), to=(s * 62, y, 12), cd=9000, cone=108, blend=1.0, size=.3, color=W))
         for q in (-1, 0, 1):  # on the balcony, behind the giant columns
             L.append(dict(at=(q * 5.5, s * 45.0, 11.4), to=(q * 5.5, s * 44.4, 20), area=(2.4, .3), lm=3600, color="#ffe6c4"))
         for q in (-1, 1):
-            L.append(dict(at=(q * 10, s * 58, 3.2), to=(q * 4, s * 46, 17), cd=15000, cone=84, blend=1.0, size=.3, color=W))
+            L.append(dict(at=(q * 10, s * 58, 3.2), to=(q * 4, s * 46, 17), cd=9000, cone=84, blend=1.0, size=.3, color=W))
     for i in range(12):
         a = math.radians(30 * i + 15)
         p = lambda r, z: (r * math.sin(a), -r * math.cos(a), z)
@@ -1230,6 +1237,10 @@ def heed(p):
     """weight on the sheet: the two temple fronts and the ground floor first"""
     import weather as WE
     k = WE.street(p, 12, .46)
+    a, b = (p["lo"][0] * p["u"] + p["lo"][1] * p["v"] + p["d"] * p["n"]), (p["hi"][0] * p["u"] + p["hi"][1] * p["v"] + p["d"] * p["n"])
+    m = [(v + w) / 2 for v, w in zip(a, b)]
+    if abs(m[0]) < 14 and 43 < abs(m[1]) < 62 and m[2] < 8.5:       # doors and steps, where one stands before them: also the shadows of the lamps there need it
+        return 1.7
     return k * (1.0 if abs(p["n"][1]) > .7 else .7)
 
 
@@ -1260,8 +1271,8 @@ if __name__ == "__main__":
                 o = p + Vector((0, .001, 0))
         sys.exit()
     if flag("look"):
-        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"), wear=dict(**WEAR, floods=dict(night(), size=1024)))
+        ob = built(S, build, ao=not flag("fast"), fine=not flag("mid"), wear=dict(**WEAR, floods=dict(night(), size=2048)))
         k = flag("look")
         look(ob, "city_hall", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=95, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
+    publish(S, build, far, V, night=(7,), footprint=[(x, -y) for x, y in GW[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=95, to=420, wear=dict(**WEAR, floods=dict(night(), size=2048)))

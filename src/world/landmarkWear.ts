@@ -13,8 +13,11 @@ class Defines {
 /** One lux on the scale of core/accents.ts. */
 const LUX = 0.0031;
 
-/** Rooms of `size` metres (width, height, depth) seen with their depth. `layers`: the first picture of up to four rooms (blender/facades/rooms.py); `power`: how bright they are lit. */
-export interface Rooms { size: [number, number, number]; layers: number[]; power: number }
+/**
+ * Rooms of `size` metres (width, height, depth) seen with their depth. `layers`: the first picture of up to four rooms, of the houses (blender/facades/rooms.py) or, with a file
+ * `halls`, of the halls in it (blender/landmarks/halls.py); `power`: how bright they are lit; `day`: the part of it that burns by day, too.
+ */
+export interface Rooms { size: [number, number, number]; layers: number[]; power: number; halls?: string; day?: number }
 
 /**
  * Dirt and floodlight of a landmark, both baked (blender/landmarks/weather.py) and laid over its walls by a second set of UVs.
@@ -53,7 +56,7 @@ export class Wear extends MaterialPluginBase {
     const n = this.env.night, c = this.lamp;
     u.updateFloat4("lmLamp", c.r * n, c.g * n, c.b * n, 0);
     const r = this.room, p = r?.layers;
-    u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (0.06 + 0.94 * n) : 0);
+    u.updateFloat4("lmRoom", r?.size[0] ?? 0, r?.size[1] ?? 1, r?.size[2] ?? 1, r ? r.power * (n + (1 - n) * (r.day ?? 0.06)) : 0);
     u.updateFloat4("lmPick", p?.[0] ?? 0, p?.[1] ?? 0, p?.[2] ?? 0, p?.[3] ?? 0);
     u.setTexture("lmRooms", this.rooms);
     u.setTexture("lmDirt", this.dirt);
@@ -91,7 +94,7 @@ export class Wear extends MaterialPluginBase {
             vec2 wall = vec2((s.x > 0.0 ? 0.5 : -0.5) * lmRoom.x, s.y > 0.0 ? lmRoom.y : 0.0) - p, way = abs(wall) / max(abs(s), vec2(1e-3));
             float z = clamp(min(way.x, way.y), 0.0, lmRoom.z);
             vec2 hit = p + s * z, at = clamp(vec2(hit.x / lmRoom.x * turned, hit.y / lmRoom.y - 0.5) / (1.0 + z / lmRoom.z) + 0.5, 0.004, 0.996), px = fwidth(vPositionW.xz);
-            float lod = log2(max(max(length(px), fwidth(vPositionW.y)) / lmRoom.x * 512.0, 1.0)), pic = lmPick[int(mod(code, 4.0))];
+            float lod = log2(max(max(length(px), fwidth(vPositionW.y)) / lmRoom.x * float(textureSize(lmRooms, 0).x), 1.0)), pic = lmPick[int(mod(code, 4.0))];
             surfaceAlbedo = lm_room(vec3(at, pic), lod) * 0.4;
             lm_in = lm_room(vec3(at, pic + 1.0), lod) * mod(floor(code * 0.25), 2.0) * mix(vec3(1.0, 0.78, 0.53), vec3(0.94, 0.97, 1.0), hue) * lmRoom.w;
           }`,

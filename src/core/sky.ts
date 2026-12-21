@@ -154,11 +154,18 @@ void main() {
   gl_FragColor = vec4(skyScatter(vec3(h.x * cos(el), sin(el), h.y * cos(el)), lightDir, mieK) * lightE, 1.0);
 }`;
 
-const DOME_VERT = /* glsl */ `
+/** As far as anything can be: so it may be drawn after all the rest, and is worked out only where nothing stands before it (drawOrder.ts). `half`: depth runs from 0 to 1 and backwards. */
+const domeVert = (half: boolean) => /* glsl */ `
 precision highp float; attribute vec3 position; uniform mat4 world; uniform mat4 viewProjection; varying vec3 vDir;
-void main() { vDir = position; gl_Position = viewProjection * world * vec4(position, 1.0); }`;
+void main() { vDir = position; gl_Position = viewProjection * world * vec4(position, 1.0); gl_Position.z = ${half ? "0.0" : "gl_Position.w"}; }`;
+/** In the mirror for the cars (withDisc = 0) the street ends some way off, and under it stood the glow of the evening sky: a bright strip along the sill of every car. */
 const DOME_FRAG = /* glsl */ `precision highp float; varying vec3 vDir; ${SKY_GLSL}
-void main() { gl_FragColor = vec4(skyColor(normalize(vDir)), 1.0); }`;
+uniform vec3 groundCol;
+void main() {
+  vec3 d = normalize(vDir), c = skyColor(d);
+  if (withDisc < 0.5) c = mix(groundCol, c, smoothstep(-0.05, 0.01, d.y));
+  gl_FragColor = vec4(c, 1.0);
+}`;
 /** Lower half of the reflection cube: a dim street rather than a void. */
 const CUBE_FRAG = /* glsl */ `precision highp float; varying vec3 direction; ${SKY_GLSL}
 uniform vec3 groundCol;
@@ -169,7 +176,7 @@ void main() {
 }`;
 
 const SAMPLERS = ["skyLut", "noiseTex"];
-const UNIFORMS = ["lightDir", "sunDir", "moonDir", "lightCol", "lightTop", "cloud", "glow", "nightSky", "withDisc"];
+const UNIFORMS = ["lightDir", "sunDir", "moonDir", "lightCol", "lightTop", "cloud", "glow", "nightSky", "withDisc", "groundCol"];
 const CUBE = 128;
 // Same face frames as Babylon's HDRFiltering, so the cube is oriented like any other environment texture.
 const FACES = [
@@ -242,7 +249,7 @@ export class Sky {
     this.lut.refreshRate = 1;
     this.lut.onGeneratedObservable.add(() => void this.wait--);
 
-    Effect.ShadersStore["sfDomeVertexShader"] = DOME_VERT;
+    Effect.ShadersStore["sfDomeVertexShader"] = domeVert(engine.useReverseDepthBuffer);
     Effect.ShadersStore["sfDomeFragmentShader"] = DOME_FRAG;
     const mat = (this.mat = new ShaderMaterial("sky", scene, "sfDome", {
       attributes: ["position"], uniforms: ["world", "viewProjection", ...UNIFORMS], samplers: SAMPLERS,
@@ -261,7 +268,7 @@ export class Sky {
     const fx = (name: string, fragment: string, uniforms: string[], samplers: string[], defines: string[] = []) =>
       new EffectWrapper({ engine, name, vertexShader: "hdrFiltering", fragmentShader: fragment, useShaderStore: true, uniformNames: ["up", "right", "front", ...uniforms], samplerNames: samplers, defines });
     Effect.ShadersStore["sfCubeFragmentShader"] = CUBE_FRAG;
-    this.cubeFx = fx("sfCube", "sfCube", [...UNIFORMS, "groundCol"], SAMPLERS);
+    this.cubeFx = fx("sfCube", "sfCube", UNIFORMS, SAMPLERS);
     this.filterFx = fx("sfFilter", "hdrFiltering", ["vFilteringInfo", "hdrScale", "alphaG"], ["inputTexture"], ["#define NUM_SAMPLES 64u"]);
     const cube = () => {
       const rt = engine.createRenderTargetCubeTexture(CUBE, {
@@ -355,15 +362,22 @@ export class Sky {
 
     const m = this.mat;
     m.setVector3("lightDir", dir).setVector3("sunDir", env.sunDir).setVector3("moonDir", env.moonDir);
-    m.setColor3("lightCol", this.lightColor).setColor3("lightTop", this.lightTop).setColor3("glow", this.glow).setColor3("nightSky", this.night);
+    m.setColor3("lightCol", this.lightColor).setColor3("lightTop", this.lightTop).setColor3("glow", this.glow).setColor3("nightSky", this.night).setColor3("groundCol", this.ground);
     m.setVector4("cloud", this.cloudVec.set(this.clouds, this.cirrus, this.time, env.night));
     m.setFloat("withDisc", 1);
     // the sun creeps: its light on the shady sides is worked out again when it has moved by a tenth of its width
-    const k = this.known, n = env.night, dx = dir.x - k[0], dy = dir.y - k[1], dz = dir.z - k[2];
-    if (dx * dx + dy * dy + dz * dz < 8e-7 && Math.abs(n - k[3]) < 0.004 && env.fog === k[4] && this.clouds === k[5]) return;
+    const k = this.known, n = env.night, dx = dir.x - k[0], dy = dir.y - k[1], dz = dir.z - k[2], way = dx * dx + dy * dy + dz * dz, off = Math.max(Math.abs(n - k[3]), Math.abs(env.fog - k[4]), Math.abs(this.clouds - k[5]));
+    const jump = !this.primed || way > 1e-4 || off > 0.05;
+    if (!jump) {
+      if (this.gather) { if (this.gather.next().done) this.gather = null; return; }
+      if (way < 8e-7 && off < 0.004) return;
+    }
     k[0] = dir.x; k[1] = dir.y; k[2] = dir.z; k[3] = n; k[4] = env.fog; k[5] = this.clouds;
-    this.updateHarmonics(E);
+    this.gather = this.harmonics(E, dir.clone());
+    if (jump) { while (!this.gather.next().done); this.gather = null; }
   }
+  /** the light from the sky while it is being worked out, a quarter with each picture: all of it at once took two milliseconds of one picture and none of the next */
+  private gather: Generator<void, void> | null = null;
 
   private drawSource(): void {
     const e = this.engine, fx = this.cubeFx;
@@ -420,14 +434,15 @@ export class Sky {
   private poly = new SphericalPolynomial();
 
   /** Ambient light: projects the clear sky, clouds as a mild whitening, and the lit ground onto harmonics. */
-  private updateHarmonics(E: number): void {
+  private *harmonics(E: number, L: Vector3): Generator<void, void> {
     const sh = new SphericalHarmonics();
     const c: [number, number, number] = [0, 0, 0];
-    const L = this.lightDir, col = new Color3(), dir = new Vector3();
+    const col = new Color3(), dir = new Vector3();
     const N = 48;
     let skyR = 0, skyG = 0, skyB = 0;
     const up: [Vector3, Color3][] = [];
     for (let i = 0; i < N; i++) {
+      if (i && i % 16 === 0) yield;
       const y = 1 - (i + 0.5) / N, r = Math.sqrt(1 - y * y), a = i * 2.399963;
       this.model.radiance(r * Math.cos(a), y, r * Math.sin(a), L.x, L.y, L.z, c, 10);
       const low = 0.16 + Math.exp(-y * 5);
@@ -441,6 +456,7 @@ export class Sky {
       up.push([new Vector3(r * Math.cos(a), y, r * Math.sin(a)), k]);
       skyR += (k.r * y * 2) / N; skyG += (k.g * y * 2) / N; skyB += (k.b * y * 2) / N;
     }
+    yield;
     // Radiance of the street and facades below: asphalt and stucco lit by sun and sky.
     const s = Math.max(0, L.y) / Math.PI;
     const n = this.env.night;

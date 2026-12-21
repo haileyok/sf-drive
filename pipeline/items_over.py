@@ -323,11 +323,66 @@ def buoys(P, near, at):
     return n
 
 
+# who ties up at which pier (a point near its middle): the looks of harbour_boat
+WORKBOATS = ((1619, 2598, (0, 1)), (1564, 2665, (1, 5)), (1796, 2360, (3,)), (2468, 1356, (2,)), (2785, -901, (4, 6, 5)), (2684, -748, (6, 4)), (2635, -268, (0, 3)), (2605, 500, (6,)), (2780, -3456, (1, 0)), (1302, 3001, (4, 5)), (2805, -1657, (5,)))
+BOAT = ((27, 9.2), (22, 7.8), (26, 7.0), (19, 5.4), (13.5, 4.5), (15.5, 5.0), (11.0, 3.7))      # length and width of each
+OLD = {"Santa Rosa": ("old_ferry", 76.0), "San Francisco Belle": ("paddle_boat", 80.0)}
+
+
+def fleet(P, near, at):
+    """The two old ships at the Embarcadero, where the map has their outlines, and working boats along the sides of the piers."""
+    if near or "harbour_boat" not in P.cat:
+        return 0
+    _, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+    n, full = 0, []
+    for g, t in areas:
+        if t.get("building") == "ship" and t.get("name") in OLD:
+            kind, L = OLD[t["name"]]
+            q = np.array(g.minimum_rotated_rectangle.exterior.coords)
+            u = max((q[1] - q[0], q[2] - q[1]), key=lambda d: np.hypot(*d))
+            u, c = u / np.hypot(*u), np.array(g.minimum_rotated_rectangle.centroid.coords[0])
+            u = u if u @ (.6, .8) > 0 else -u                                          # the bow towards the bay
+            y = at(c)
+            c = c + u * 4.25 if kind == "paddle_boat" else c                            # its wheel is behind the hull
+            tall(P, kind, 0, c, .15 if y is None else y, float(np.arctan2(*u)), 1.0)
+            full.append(g.buffer(5))
+            n += 1
+    piers = [g for g, t in areas if t.get("man_made") == "pier" and g.area > 1200]
+    solid = shapely.unary_union(piers)
+    for x, z, looks in WORKBOATS:
+        near_ = [g for g in piers if g.centroid.distance(shapely.Point(x, z)) < 25]
+        if not near_:
+            continue
+        q = np.array(near_[0].minimum_rotated_rectangle.exterior.coords)
+        e = sorted((q[1] - q[0], q[2] - q[1]), key=lambda d: -np.hypot(*d))
+        L, W, u, v, c = np.hypot(*e[0]), np.hypot(*e[1]), e[0] / np.hypot(*e[0]), e[1] / np.hypot(*e[1]), np.array(near_[0].minimum_rotated_rectangle.centroid.coords[0])
+        for j, look in enumerate(looks):
+            l, w = BOAT[look]
+            spots = sorted(((s, a) for s in (-1, 1) for a in np.arange(-L / 2 + l * .6, L / 2 - l * .5, 7.0)), key=lambda q: rnd("berth", x, z, j, q[0], round(float(q[1]))))
+            done = False
+            for s, a in spots:
+                for out in np.arange(-W / 2 + w, 16, 1.0) if not done else ():          # from the middle outwards until it is free of the pier: they are not all as straight as their frame
+                    p = c + u * a + v * s * (W / 2 + w / 2 + out)
+                    o = shapely.Polygon([p + u * i * l / 2 + v * k * w / 2 for i, k in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+                    d = o.distance(solid)
+                    if d < .7:
+                        continue
+                    if d > 1.8 or any(o.intersects(f) for f in full) or any(at(p + u * i * l / 2 + v * k * w / 2) is None for i, k in ((-1, -1), (1, -1), (1, 1), (-1, 1), (0, 0), (-1.5, 0), (1.5, 0))):
+                        break
+                    full.append(o.buffer(3))
+                    tall(P, "harbour_boat", look, p, at(p), float(np.arctan2(*(u if rnd("bow", x, z, j) < .5 else -u))), 1.0)
+                    n, done = n + 1, True
+                    break
+                if done:
+                    break
+    return n
+
+
 def water(P, near):
     if "container_ship" not in P.cat:
         return {}
     at = sea()
-    return {"boats": harbours(P, near, at), "bay": bay(P, near, at), "buoys": buoys(P, near, at)}
+    return {"boats": harbours(P, near, at), "bay": bay(P, near, at), "buoys": buoys(P, near, at), "fleet": fleet(P, near, at)}
 
 
 def write(P, folder):

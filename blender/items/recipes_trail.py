@@ -3,7 +3,7 @@ hives and potting benches. What is written on them is invented."""
 import math
 
 import numpy as np
-from itemkit import TAU, Mat, circle, kind, lin, rrect, spline, vnoise, vnoise3
+from itemkit import TAU, Mat, _decimate, circle, kind, lin, rrect, spline, vnoise, vnoise3
 from itemparts import screw
 from recipes_goods import BLACK, CHROME, OAK, words
 
@@ -287,46 +287,84 @@ def trail_sign(k):
                     routed(k, t, "BarlowCondensed-Bold", .085, .04, -.0012, .002, .60)
 
 
-def rock(k, size, seed, tones, bands=0.0, tilt=0.0, sharp=52, n=26, crack=.5):
-    """a boulder: a ball cut by planes, then split and rubbed; bands of the bedding when it is chert"""
+SPHERE = {}
+
+
+def sphere(n):
+    """a ball of 20 n n triangles that are all about as large"""
+    if n not in SPHERE:
+        g = (1 + 5 ** .5) / 2
+        P = np.array([(-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1)])
+        T = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)]
+        V, F = [], []
+        ix = {(i, j): i * (n + 1) - i * (i - 1) // 2 + j for i in range(n + 1) for j in range(n + 1 - i)}
+        for t in T:
+            o = len(V) * len(ix)
+            V.append(np.array([(P[t[0]] * (n - i - j) + P[t[1]] * i + P[t[2]] * j) / n for i, j in ix]))
+            F += [(o + ix[i, j], o + ix[i + 1, j], o + ix[i, j + 1]) for i in range(n) for j in range(n - i)]
+            F += [(o + ix[i + 1, j], o + ix[i + 1, j + 1], o + ix[i, j + 1]) for i in range(n - 1) for j in range(n - 1 - i)]
+        V = np.concatenate(V)
+        V /= np.linalg.norm(V, axis=1, keepdims=True)
+        _, one, all_ = np.unique(np.round(V, 5), axis=0, return_index=True, return_inverse=True)
+        SPHERE[n] = V[one], all_.reshape(-1)[np.array(F)]
+    return SPHERE[n]
+
+
+def rock(k, size, seed, tones, beds=0.0, tilt=0.0, sharp=40, tris=1500, worn=0.0, layer="soil"):
+    """a rock: a lump that broke along flat faces, each of them again in steps, and then weathered; a third of it lies in the ground.
+    beds: how thick the layers of a chert are, in metres; worn: 1 = rolled round by a river"""
     r = np.random.default_rng(seed)
-    N = r.normal(0, 1, (11, 3))
-    N[:, 2] = np.abs(N[:, 2]) * .8 + .1
-    N /= np.linalg.norm(N, axis=1, keepdims=True)
-    dist = r.uniform(.62, .92, 11)
-    bed = np.array([math.sin(math.radians(tilt)), .18, math.cos(math.radians(tilt))])
     size = np.asarray(size, float)
+    N = r.normal(0, 1, (22, 3))
+    N[:, 2] = N[:, 2] * .7 + .25
+    N /= np.linalg.norm(N, axis=1, keepdims=True)
+    far = r.uniform(.60, .95, 22) + .25 * worn
+    ti, az = math.radians(tilt), r.uniform(0, TAU)
+    bed = np.array([math.sin(ti) * math.cos(az), math.sin(ti) * math.sin(az), math.cos(ti)])
+    D, F = sphere(26 if k.lod else 52 if tris > 2500 else 36)
+    warp = D + .22 * vnoise3(D, .9, seed + 3, 2)
+    q = np.maximum(warp @ N.T, 1e-6)
+    step = np.stack([np.floor(4 * vnoise(D + 9 * i, .55, seed + 40 + i, 2)) for i in range(4)], -1)[:, np.arange(22) % 4]      # a face is a flight of low steps
+    R = np.minimum(1.0, (far * (1 + (1 - worn) * (.055 if beds else .028) * (step - 1.5)) / q).min(1))
+    P = D * R[:, None] * size / 2
+    m = size.max()
 
-    def fn(u, v):
-        t, p = u * TAU, np.clip(v, .0, 1) * math.pi
-        d = np.column_stack([np.sin(p) * np.cos(t), np.sin(p) * np.sin(t), -np.cos(p)])
-        q = np.maximum(d @ N.T, 1e-6)
-        R = np.minimum(1.0, (dist / q).min(1))
-        P = d * R[:, None] * (.86 + .26 * vnoise(d, .7, seed, 3))[:, None]
-        if bands:      # beds stand out by turns
-            s = P @ bed
-            P = P * (1 + .06 * np.sign(np.sin(s * bands + 2.2 * vnoise(P, .6, seed + 5))) * np.clip(np.abs(np.sin(s * bands)), .3, 1))[:, None]
-        else:
-            P = P * (1 - crack * .10 * np.exp(-((vnoise(P, .5, seed + 2, 2) - .5) / .035) ** 2))[:, None]
-        P = P * size / 2
-        P[:, 2] += size[2] * .33
-        return P + (vnoise3(P, .09, seed + 7) - .0) * .010
-    T = [lin(c) for c in tones]
+    def layers(P):
+        """number of the bed, and how far into it 0..1"""
+        s = (P @ bed) / max(beds, 1e-3) + .9 * vnoise(P, m * .45, seed + 5, 2) * m * .2 / max(beds, 1e-3)
+        i = np.floor(s)
+        return i, s - i
+    if beds:       # some layers are harder than others: they stand out, with a joint between them
+        i, f = layers(P)
+        w = vnoise(np.column_stack([i * 3.7, i * 0, P @ np.cross(bed, [0, 1, .2]) * 1.4]), 1.0, seed + 8, 1)
+        P = P * (1 + (.11 * (w - .5) - .035 * np.exp(-(np.minimum(f, 1 - f) / .10) ** 2)) * np.minimum(1, .9 / m))[:, None]
+    P += D * ((vnoise(P, .30, seed + 6, 3) - .5) * .075 * (1 - .6 * worn) * m ** .5 + (vnoise(P, .07, seed + 7, 2) - .5) * .022 * (1 - .8 * worn))[:, None]
+    P[:, 2] += size[2] * .20
+    flat = P[:, 2] > -.12 * size[2] - .06                                                                                   # what lies deeper nobody sees
+    F = F[flat[F].any(1)]
+    use = np.unique(F)
+    ix = np.zeros(len(P), int)
+    ix[use] = np.arange(len(use))
+    P, F = P[use], ix[F]
+    n = tris if not k.lod else max(120, tris // 6)
+    V, T, _ = _decimate(P, F, None, min(1.0, n / len(F)))
+    C = [lin(c) for c in tones]
 
-    def tint(u, v):
-        P = fn(u, v)
-        s = (P / size * 2) @ bed
-        a = vnoise(P, size.max() * .3, seed + 11, 3)
-        if bands:
-            f = (np.sin(s * bands + 2.2 * vnoise(P / size * 2, .6, seed + 5)) > .1).astype(float)
+    def tint(V):
+        a, b = vnoise(V, m * .3, seed + 11, 3), vnoise(V, .09, seed + 12, 2)
+        if beds:
+            i, f = layers(V - [0, 0, size[2] * .20])
+            h = np.modf(np.abs(np.sin(i * 12.9898 + seed % 97) * 43758.5453))[0]
+            c = C[0] * (1 - h[:, None]) + C[1] * h[:, None]
+            c = c * (1 - .45 * np.exp(-(np.minimum(f, 1 - f) / .14) ** 2))[:, None]
         else:
-            f = np.clip((a - .42) * 4, 0, 1)
-        c = T[0] * (1 - f[:, None]) + T[1] * f[:, None]
-        li = np.clip((vnoise(P, .06, seed + 21, 3) - .60) * 12, 0, 1) * np.clip(P[:, 2] / size[2] * 3 - .4, 0, 1)      # lichen, on top
-        c = c * (1 - li[:, None] * .5) + T[2] * li[:, None] * .5
-        low = np.clip(1 - P[:, 2] / (.10 * size[2] + .03), 0, 1)[:, None]
-        return (c * (.8 + .4 * a[:, None])) * (1 - low * .5) + lin("#4a3f30") * low * .5
-    k.grid(fn, n, int(n * .62), Mat("concrete", "#ffffff", .92, wear=0, dirt=.25, var=.04, scale=1.6), closed_u=True, solid=True, sharp=sharp, tint=tint)
+            h = np.clip((a - .40) * 4, 0, 1)[:, None]
+            c = C[0] * (1 - h) + C[1] * h
+        li = (np.clip((vnoise(V, .11, seed + 21, 3) - .56) * 14, 0, 1) * np.clip(V[:, 2] / size[2] * 3 - .3, 0, 1) * (vnoise(V, m * .4, seed + 23) > .42) * (1 - .7 * worn))[:, None]      # lichen, on top
+        c = c * (.70 + .5 * a + .22 * b)[:, None] * (1 - li * .7) + C[2] * li * .7
+        low = np.clip(1 - V[:, 2] / (.09 * size[2] + .03), 0, 1)[:, None] * .6
+        return c * (1 - low) + lin("#4a3f30") * low
+    k.add(V, T, Mat(layer, "#ffffff", .92, wear=0, dirt=.2, var=.04, scale=1.5), sharp=sharp, tint=tint)
 
 
 @kind("boulder", 12, {}, "rock", scale=(.8, 1.25), budget=6500, coarse=620)
@@ -341,7 +379,8 @@ def boulder(k):
         d = 0 if i == 0 else s * 1.25 + .35 * i
         with k.at(d * math.cos(a), d * math.sin(a), 0, rz=r.uniform(0, 360)):
             f = k.each([.75, .7, .62, .8, .7, .8, .62, .66, .8, .7, .72, .34])
-            rock(k, (s, s * r.uniform(.62, .85), s * f), int(r.integers(1 << 20)), tones, (11 if kindof == 0 else 0), r.uniform(12, 55), 48 if kindof < 3 else 95, (46 if kindof == 0 else 34) if i == 0 else 18, .5 if kindof < 3 else .0)
+            rock(k, (s, s * r.uniform(.62, .85), s * f), int(r.integers(1 << 20)), tones, k.each([.09, .06, .11, .07, 0, 0, 0, 0, 0, 0, 0, 0]), r.uniform(12, 65), 34 if kindof < 3 else 80,
+                 5200 // (1, 2, 3)[k.each([1, 2, 1, 3, 1, 2, 1, 1, 3, 2, 3, 1]) - 1] if i == 0 else 1300, 0 if kindof < 3 else .9 if n % 12 == 10 else .45, "concrete" if n % 12 == 10 else "soil")
 
 
 @kind("tree_stump", 6, {}, "wood", scale=(.85, 1.15), budget=5200, coarse=420)
@@ -399,10 +438,10 @@ def fallen_log(k):
         a, i = u * TAU, v * (len(P) - 1)
         c = np.column_stack([np.interp(i, np.arange(len(P)), P[:, j]) for j in range(3)])
         q = np.column_stack([np.cos(a) * 1.0, v * L * 2.0, np.sin(a)])
-        rr = R * (1 - .16 * v) * (.92 + .16 * vnoise(q, .8, sd, 2) + (0 if bare else .045) * np.sin(a * 19 + 5 * vnoise(q, .6, sd + 1)))
+        rr = R * (1 - .16 * v) * (.92 + .16 * vnoise(q, .8, sd, 2) + (0 if bare else .05) * np.abs(np.sin(a * 9.5 + 5 * vnoise(q, .6, sd + 1))) + (0 if bare else .05) * (vnoise(q * [1, .25, 1], .16, sd + 6, 2) - .5) + (.10 * np.exp(-((np.angle(np.exp(1j * (a - sd))) / .5) ** 2 + ((v - .35 - .3 * (sd % 2)) * L / .16) ** 2))))
         z = rr * np.sin(a)
         return c + np.column_stack([0 * a, rr * np.cos(a), np.maximum(z, -R * .82) + R * .82])
-    k.grid(body, 26, 16, Mat("wood_grey" if not bare else "wood", "#ffffff", .92 if not bare else .7, wear=0, dirt=.35, var=.04), closed_u=True, solid=True, sharp=75,
+    k.grid(body, 66 if not bare else 40, 26, Mat("wood_grey" if not bare else "wood", "#ffffff", .92 if not bare else .7, wear=0, dirt=.35, var=.04), closed_u=True, solid=True, sharp=75,
            tint=lambda u, v: bark * (.62 + .7 * vnoise(body(u, v) * [.35, 1, 1], .08, sd + 3, 2))[:, None])
     pale = lin(k.each(["#b8925f", "#a08a72", "#b89a70", "#8a6a48", "#94836c", "#b0905f", "#6a5038"]))
     for e in (0, 1):
@@ -410,9 +449,9 @@ def fallen_log(k):
             p = body(u, np.full_like(u, float(e)))
             c = p.mean(0)
             q = c + (p - c) * v[:, None] * .99
-            q[:, 0] += (1 if e else -1) * (.006 - (.10 * (1 - v) ** 2 if n == 6 else 0))
+            q[:, 0] += (1 if e else -1) * (.006 * np.sqrt(1 - v) - (.10 * (1 - v) ** 2 if n == 6 else 0))
             return q
-        k.grid(end, 24, 9, Mat("wood_grey", "#ffffff", .9, wear=0, dirt=.35, var=.03), closed_u=True, solid=True, tint=lambda u, v, end=end: pale * (.70 + .22 * (.5 + .5 * np.sin(v * R * 330 + 4 * vnoise(end(u, v), .12, sd))) + .25 * vnoise(end(u, v), .1, sd + 9))[:, None])
+        k.grid(end, 66 if not bare else 40, 6, Mat("wood_grey", "#ffffff", .9, wear=0, dirt=.35, var=.03), closed_u=True, solid=True, tint=lambda u, v, end=end: pale * (.70 + .22 * (.5 + .5 * np.sin(v * R * 330 + 4 * vnoise(end(u, v), .12, sd))) + .25 * vnoise(end(u, v), .1, sd + 9))[:, None])
     for i in range(k.each([2, 3, 0, 3, 2, 0, 1])):      # stubs of branches
         x, a = k.u(-.35, .35) * L, k.u(.3, 2.6)
         c = np.array([x, R * math.cos(a) * .8, R * .82 + R * math.sin(a) * .8])

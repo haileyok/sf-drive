@@ -1,4 +1,6 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
+import type { Scene } from "@babylonjs/core/scene";
+import { lags } from "./lag";
 import { troubles } from "./progress";
 import { sent } from "./turns";
 import { view } from "./view";
@@ -24,6 +26,9 @@ function send(what: string, more: Record<string, unknown>): void {
   if (left-- <= 0 || !head) return;
   navigator.sendBeacon?.("report", JSON.stringify({ what, page, s: Math.round(performance.now() / 1000), ...more }));
 }
+
+/** Something measured on purpose (bench.ts). */
+export const tell = (what: string, more: Record<string, unknown>): void => send(what, more);
 
 /** Notes the first reason why a program doesn't compile. Babylon then tries simpler forms of it and keeps only the last one's error, which often means nothing. */
 function note(gl: WebGL2RenderingContext, log: string | null, source: string | null): void {
@@ -109,25 +114,65 @@ export function loaded(what: "street" | "all", mb: number): void {
   send("loaded", { which: what, mb: Math.round(mb), wasm: head?.wasm, sums: head?.sums, page_ms: n ? Math.round(n.responseEnd) : 0 });
 }
 
+/**
+ * How long the card itself takes for a frame, every fiftieth one, where the browser tells (EXT_disjoint_timer_query_webgl2): it says whether the card or this program holds up
+ * the pictures. The answer is fetched some frames later, when it is there.
+ */
+interface Timer { TIME_ELAPSED_EXT: number }
+let timer: Timer | null | undefined, running: WebGLQuery | null = null, frame = 0;
+const pending: WebGLQuery[] = [], cards: number[] = [];
+function time(gl: WebGL2RenderingContext): void {
+  if (timer === undefined) timer = gl.getExtension("EXT_disjoint_timer_query_webgl2") as Timer | null;
+  if (!timer) return;
+  if (running) { gl.endQuery(timer.TIME_ELAPSED_EXT); pending.push(running); running = null; }
+  if (++frame % 50 === 0 && pending.length < 3 && (running = gl.createQuery())) gl.beginQuery(timer.TIME_ELAPSED_EXT, running);
+  if (frame % 50 === 25 && pending.length && gl.getQueryParameter(pending[0], gl.QUERY_RESULT_AVAILABLE)) {
+    const q = pending.shift()!, ms = (gl.getQueryParameter(q, gl.QUERY_RESULT) as number) / 1e6;
+    if (ms > 0 && ms < 1000) cards.push(ms);
+    gl.deleteQuery(q);
+  }
+}
+
+/** milliseconds spent since the last report in each part of a frame, and since when the part that runs now does */
+let laps: Record<string, number> = {}, since0 = 0;
+/** A frame begins. */
+export const lapStart = (): void => { since0 = performance.now(); };
+/** What has been done since the last call belongs to `part`. The clock may be coarse: over a thousand frames that evens out. */
+export function lap(part: string): void {
+  const now = performance.now();
+  laps[part] = (laps[part] ?? 0) + now - since0;
+  since0 = now;
+}
+/** The same inside scene.render(). */
+export function lapScene(s: Scene): void {
+  s.onBeforeActiveMeshesEvaluationObservable.add(() => lap("before"));
+  s.onAfterActiveMeshesEvaluationObservable.add(() => lap("sight"));
+  s.onBeforeRenderTargetsRenderObservable.add(() => lap("before"));
+  s.onAfterRenderTargetsRenderObservable.add(() => lap("shadows"));
+  s.onBeforeDrawPhaseObservable.add(() => lap("before"));
+  s.onAfterDrawPhaseObservable.add(() => lap("draw"));
+}
+
 const times: number[] = [], works: number[] = [];
 let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it
 /** `ms`: the last frame, `work`: how much of it our own program took; `calm`: the street is there and nothing hides it; `speed`: of the eye in m/s */
 export function pace(ms: number, work: number, calm: boolean, speed: number, engine: Engine, more: () => Record<string, unknown>): void {
-  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
+  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; laps = {}; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
   if (!times.length) drawn = draws(engine);
+  time(engine._gl as WebGL2RenderingContext);
   times.push(ms); works.push(work);
   weigh(ms, work);
   fast = Math.max(fast, speed);
   since += ms;
   if (since < 20000) return;
-  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
-  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
+  const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), c = cards.splice(0).sort((a, b) => a - b), l = lags().sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
+  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), ...(c.length ? { gpu: +c[c.length >> 1].toFixed(1), gpu95: +c[Math.floor(c.length * 0.95)].toFixed(1) } : {}), ...(l.length ? { lag: +l[l.length >> 1].toFixed(1), lag95: +l[Math.floor(l.length * 0.95)].toFixed(1) } : {}), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, parts: Object.fromEntries(Object.entries(laps).map(([k, v]) => [k, +(v / s.length).toFixed(2)])), ...more() });
   const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
   const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
   if (slow.length) send("slow", { frames: slow.map((f) => ({ ...f, end: undefined, busy: busy(f), who: who(f) })) });
   tasks = []; scripts = [];
   slow = [];
   first = false;
-  times.length = works.length = 0; since = 0; fast = 0;
+  times.length = works.length = 0; since = 0; fast = 0; laps = {};
 }

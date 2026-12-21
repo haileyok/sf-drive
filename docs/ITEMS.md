@@ -122,7 +122,7 @@ On a slope only the foot of a bush follows the ground, its crown leans a third a
 `AGAIN` in itemkit.py gives a kind further looks from the same recipe, with other random numbers and proportions; they come after the first ones, whose numbers never change. `with k.mirror()` swaps
 left and right (put letters outside of it). `mat.but(fixed=True)` keeps a colour in the further looks (skin, enamel).
 `k.letters()` with a depth of 4 mm or less gives flat single faces with simplified curves: far fewer triangles than solid letters, and good for everything that is painted on. Letters are never thinned; when a
-recipe is over its budget the heaviest other parts give way first. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
+recipe is over 1.6 times its budget (1.3 times for more than 9000) the heaviest other parts give way first, down to a third of their triangles at most; until 21 December everything over the budget was cut, and pots and plinths had five corners. A sign on a slope or a curved wall: write it inside `k.warp`, or give it 5 mm of air, else it sinks in.
 
 ## Places
 Things lie where they belong, not at random: `stoop`, `sidewalk_home`, `sidewalk_shop`, `cafe`, `restaurant`, `grocery`, `kerb_bulk` (left out
@@ -147,11 +147,16 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   look twice within 30 m if the kind has others. `ALONE` names kinds that are rare in the whole city, with the metres to the next one (street pianos: 900).
 - `pipeline/items_courts.py`, called by items_sites.py: playgrounds, courts and fields with their fences, parking lots (`WORK/lots.json`: bays, which of them are taken, the way in), pens for the carts of
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
+- `pipeline/items_banks.py`: plants on the steep pieces and strips of the lots that GROUND planted (`WORK/ground_lot_banks.pkl`: mulch = two shrubs in drifts and a low one, ivy = ferns and weeds that come through, weeds, meadow); for
+  items_ground.py these pieces are soil, so nothing on wheels stands there. `tubs()`: a plant in a tub on each `man_made=planter` of up to 3 m2. The openings in the edges round play equipment (`WORK/play_edges.json`) stay free (items_courts.py).
 - `pipeline/items_wheels.py`, called by items_sites.py: food trucks at the kerb (`food_truck`, hatch to the walk; near seven or more shops, 360 m apart), on a few large car parks a yard of them with picnic tables,
   cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
 - The lorries of `recipes_trucks.py` stand at the kerb too (`Lorries` in items_wheels.py): what drives there depends on what is around, `LORRIES` = shops, homes, workshops, a building site within 70 m; no look twice within 700 m, no kind twice within
   330 m (vans of the trades 150 m), cones behind those that work. Fire engines stand before their stations and ambulances at hospitals if there is a free piece of kerb; movers come with a van, its ramp out. Their nose is at -x, the street is at the
   front. They are in `WHOLE` of check.py (up to 19 thousand triangles near by, 1600 from 14 m on).
+- `recipes_buses.py` adds buses and big machines to the same table: `school_bus` before every second or third school (`calls()`), `tour_bus` and rows of up to five `scoot_car` at the sights (`SIGHTS` in items_wheels.py: x, z, how many of each;
+  `visitors()`), `shuttle_coach`, `service_bus` (a library, a surgery, a dogs' bath, a donors' bus, showers), `backhoe`, `mobile_crane`, `pump_truck`, `asphalt_paver`. What a service bus opens towards the walk (`OVER`, metres per look) needs a walk
+  that is free there, and blocks it. Look 2 of `mobile_crane` has its feet out on timber and is for sites only: nothing puts it down yet. An arch over a wheel is `hoop()`: a side that ends higher than the axle must not go down to the axle first, or the lip becomes a spike.
 - `SHELVED` in items_place.py: kinds that are in the library but not placed. Dogs, cats, squirrels, raccoons, skunks and coyotes: seen from two metres their coat looks like the grain of wood, and they never move. Cats asleep only behind window panes
   and on balconies. Of the birds, herons, parrots and the flock of small birds; pigeons, gulls, crows, geese and ducks stay.
 - `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
@@ -170,6 +175,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   clear. The kinds of the group `scrub` have no `places`: nobody else picks them. The catalogue gives `each` = half width, half depth and height of every look, so that a bush is never scaled by more than .8 to 1.25.
   Heights are spread around what the lidar says, because it sees the mean of a square metre, and most bushes have one or two smaller ones of their kind grown into their side: one ball beside the other looks planted.
   Between them stand tufts of `bunch_grass` (wild oats, needlegrass, fescue, melic, rye). `grass_clump` and everything else that a nursery sells (blue, red, with plumes) belongs into gardens only.
+  Nothing of it on paths, asphalt or pavement (`HARD` in items_wild.py): wild.npy counts what lies under the freeways as untended, and the ground draws most of that as asphalt.
 - `pipeline/items_corner.py`, called by items_sites.py: bags of water and guards round young trees, birthdays and games on lawns, chairs that keep a parking space, open manholes, gardeners and window cleaners at work before homes and
   shops, tyres and engines before garages, platforms on ropes that hang from the edge of the roof of tall houses (`swing_stage`, origin = that edge: the top of the parapet of the part of the house whose wall it is, for a tower often stands back on its podium), a few coyotes. `roofing_job` lies on flat roofs (items_place.py).
 - `pipeline/items_busy.py`, called by items_sites.py after items_corner.py: what a day brings. A dozen film crews in the city (`films`), surveyors, compressors, drums of cable and wood chippers behind cones in the
@@ -193,17 +199,25 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   above it). `old_appliance`, `camera_trailer`, `trash_compactor` and `farm_table` have weights like others.
 - The plants of recipes_coast.py stand in front yards (`LOW`, `MID`, `TALL` in items_place.py), the beds of street trees, and wild (`TUFTS`, `LIKES` in items_wild.py: only what grows wild here: fennel, wild radish, monkeyflower,
   Douglas iris, naked ladies). `saucers()` there makes round petals for large flowers, `underlay()` the dark cushion under a low plant.
-- Houses with a model of their own (`landmark` in data/buildings, landmarks.json): the plain block isn't drawn, so nothing goes on its walls, ledges and roof (`Place.in_air`, also for what hangs on
-  walls); what stands on the ground there asks landmark_mask.py. What should stand against a model's wall needs that wall's own surface.
+- Houses with a model of their own: `pipeline/items_lots.py` knows them from `replaces` in landmarks.json and in the manifest of the models, so a new model needs no data run. Nothing hangs on their walls (up to 1.6 m before them), stands on their
+  plot between wall and pavement, on a step of the model (paving that rises more than 7 cm within 0.6 m) or on paving of the model with a roof over it (`Place.in_air`). What stands on the pavement stays. What should stand against a model's wall
+  needs that wall's own surface.
 - `forecourts()` in items_place.py: strips that are paved and level with the sidewalk before shops and offices (GROUND's `ground_yards_paved.pkl`) have a row of the same pots, a bench between two pots, a
   stand for bicycles or tables; no garden.
 - Nothing stands inside a house: `P.put` refuses points inside an outline of a building, also for plants that come with a height of their own (front yards, yards behind). Test: count the rows of `placed/` inside the outlines.
 - `OUTSIDE` in items_place.py: what a shop puts on the walk if its name says what it sells, by the same numbers as `SHOWS`. `kind:0,3` = nothing but these looks. Shops whose name says nothing (`VAGUE`) take a line of `LOCAL` (what a quarter is full of: souvenirs and trinkets in Chinatown, dyed shirts in the Haight, basins and shoes in the Mission) or else of `GOODS`: one line for each shop, so that what stands there belongs together. The racks, bins and barrels of `recipes_walk.py` have the weight 0 for `sidewalk_shop`: only these lists put them out.
+- `pipeline/items_stalls.py`: rows along a front. `gaps()` = the stretches of a shop front that are free of doors and of what stands there already; `shop_front` puts its groups into those, never across the door. Grocers
+  (`GROCER`, by the number of the name) fill every such stretch side by side with `WARES` (weights for Chinatown, the Mission and elsewhere), the herbalist of Chinatown with `DRY`, a baker has `pink_boxes` beside the door. Nothing is deeper than
+  the pavement less 1.8 m for people and .4 m for what stands at the kerb; on a front that slopes by more than 8 % only narrow things, by more than 17 % none. `often()`: in Chinatown and the Mission more shops have something outside. On Stockton Street two in three general stores (`ANY` names) are markets with such rows as well. On Grant Avenue (`grant()`) every shop whose name allows it (`GIFTS`) has a row of `SOUVENIRS`: tins of umbrellas, trinkets, cards, parasols. `P.passage()`
+  sees to it that no post, tree or bicycle narrows the walk to less than 1.75 m before such a thing, and keeps later things out of there; where a post stands, something flatter takes its place.
+  The things are in `recipes_stalls.py`: `produce_tiers` and `produce_boxes` (cartons with greens, roots, fruit; `GOODS` = what there is, its price, how it is drawn), `pink_boxes`, `souvenir_tins`. They have rate 0 and are placed only from here.
 - `SWAP` in items_place.py: a lamp beside a door (`porch_lamp` in the fixtures) becomes one of the five kinds of porch lamp. All of them have their origin in the middle of the plate on the wall.
 - `pipeline/items_over.py`, called by items_sites.py: garlands from house to house (`OVER`: which street, how far apart, which looks, how high; both houses must be higher and no tree in between), and on
   building sites with room the frames of new houses (at most three) with a crane beside the first. `water()`: the four harbours of `HARBOURS` with docks and fingers as the map has them, a boat on both sides of each finger, container
   ships at anchor in the south bay, sails north of the city, the floats and bridges of the Ferry Building's gates (`ferry_gate`, one look for each gate, because the bridges differ), ferries. The water lies at
   0.15 in the core and where the backdrop's mesh has it beyond; origin of everything that floats: y = 0 is the water, the bow is the front.
+- `fleet()` in items_over.py (`recipes_fleet.py`): the map has the outlines of two old ships at the Embarcadero, which the buildings leave out (`building=ship`): `old_ferry` lies on that of the Santa Rosa, `paddle_boat` on that of the San Francisco Belle
+  (made after what such ships look like, under invented names). `harbour_boat` (two tugs, the fire brigade's, the pilots', three for fish and crabs) ties up along the piers of `WORKBOATS`, 0.7 to 1.8 m from the pier's edge.
 - `vendors()` in items_sites.py: people who sell things from a blanket, a rack or a cart (`recipes_hawk.py`) on wide pavements of a few streets (`VENDORS`: nine stretches, what is sold in each, how far apart). Bars before windows on the ground floor of homes (`window_bars`): fixtures.ts, `BARS`.
 - Fire escapes (`fire_escape`): `escapes()` in fixtures.ts finds the decks in the mesh of a house by their front edge. Origin of the things for the rail (`recipes_escape.py`) = the top of the rail, which runs
   along x, the street is at -y. Pots stand where the deck is free (cells of 5 cm, marked with everything of the mesh above it). More of it in Chinatown.
@@ -246,6 +260,7 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   main, a splice in a tent, a new kerb, trees to be planted, ...): a line is a weight and the names in their order, `name:look` for one look only. `JOB_ROOM` has the room along the kerb, look by look where they differ much.
 - Landmarks are models with rooms and steps of their own: `landmark()` in items_place.py asks `pipeline/landmark_mask.py` for everything that is put down or comes from fixtures.json. Nothing stands inside one, over the edge of
   its steps or up through its marquee; on its paving and plinths things stand at the height of the model.
+  Things that hang on a wall or come with a height of their own are asked, too: not under the paving of a model that was put there later.
 - `ROOMY` in items_place.py: let into the ground, so level soil all round it, no wall of a raised bed and no trunk close by. Wide doors without steps keep their place free, too.
 
 Random numbers come from `rnd()` in `pipeline/items_rnd.py`, not from the one in streets_base.py: that is a bare checksum, whose draws for keys with the same end know of each other, so that whatever had chosen
