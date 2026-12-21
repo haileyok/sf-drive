@@ -100,7 +100,12 @@ def _init(far=False):
     D = pickle.load(open(WORK / "ground_drops.pkl", "rb"))
     _g["near"] = np.load(WORK / "ground_drops_near.npy", mmap_mode="r")
     _g["drops"] = ground_drops.Lines(D, np.array(_g["H"]["lot"], np.float32)) if not far else None
-    _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"])
+    rim = []
+    if not far:
+        lot = _g["H"]["lot"]
+        rim, gaps = ground_plazas.edges(lambda p: ground_walls.bil(lot, p) + CURB_H, [f[2] for f in S["faces"] if f[3] in ("path", "sidewalk") and f[2].area > 4])
+        put(WORK / "play_edges.json", json.dumps(gaps))
+    _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"] + rim)
     _g["gaps"] = shapely.STRtree(D["gaps"])
     _g["ways"] = np.array([w["corridor"] for w in D["ways"]], dtype=object)
     # nothing grows under the public stairs: what lies there is paving
