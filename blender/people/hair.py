@@ -2,7 +2,7 @@
 A piece as in garments.py, with `locks`: dict(c: places along all locks, r: how thick there, t: which way, s: metres from the root, i: which lock, end: how near its end 0..1)"""
 import numpy as np
 from scipy.spatial import cKDTree
-from forms import Grid, biggest, even, smooth
+from forms import Grid, biggest, closing, even, smooth
 from mh import BI, base, norm, normals
 
 rnd = lambda i, k=0: np.modf(np.sin(np.asarray(i, float) * 12.9898 + k * 78.233 + 4.1) * 43758.5453)[0] % 1
@@ -32,9 +32,9 @@ class Head:
 
 STYLES = dict(
     # len: metres on top, sides, back; cut: ends at this height below the eyes; part: where the parting runs (metres to the right), None: combed back; vol: how high it stands; wave: (how far, how long, how much it turns), fall: how soon it leaves the skull
-    bob=dict(soft=1.9, n=850, len=(.30, .26, .24), cut=-.088, part=.022, vol=.020, wave=(.0035, .11, .4), r=.0054, even=.8, side=1., back=.25, end=.35),
-    long=dict(soft=1.9, n=950, len=(.50, .46, .42), cut=-.30, part=.0, vol=.018, wave=(.0065, .15, .6), r=.0056, even=1., side=1., back=.30, end=.6),
-    wavy=dict(soft=1.9, n=900, len=(.38, .34, .33), cut=-.175, part=-.012, vol=.026, wave=(.0085, .092, .8), r=.0058, even=1., side=1.4, back=.25, end=.7),
+    bob=dict(soft=2.3, n=850, len=(.30, .26, .24), cut=-.088, ragged=.050, part=.022, vol=.020, wave=(.0035, .11, .4), r=.0054, even=.8, side=1., back=.25, end=.35),
+    long=dict(soft=2.3, n=950, len=(.50, .46, .42), cut=-.30, ragged=.12, part=.0, vol=.018, wave=(.0065, .15, .6), r=.0056, even=1., side=1., back=.30, end=.6),
+    wavy=dict(soft=2.3, n=900, len=(.38, .34, .33), cut=-.175, ragged=.095, part=-.012, vol=.026, wave=(.0085, .092, .8), r=.0058, even=1., side=1.4, back=.25, end=.7),
     curly=dict(soft=.8, n=1500, len=(.26, .24, .22), cut=-.16, part=.01, vol=.045, wave=(.011, .034, 1.), r=.0043, side=.8, back=.1, end=.6),
     afro=dict(soft=.6, n=1700, len=(.050, .052, .045), part=None, vol=.045, wave=(.006, .014, 1.), r=.0056, side=0, back=0, end=.3, stand=1.),
     short=dict(soft=1.1, n=900, len=(.062, .024, .022), part=.030, vol=.017, wave=(.003, .06, .4), r=.0042, side=.9, back=.45, end=.6, rise=.35),
@@ -43,13 +43,13 @@ STYLES = dict(
     pixie=dict(soft=1.1, n=950, len=(.085, .055, .045), part=-.03, vol=.017, wave=(.004, .06, .5), r=.0046, side=1., back=.0, end=.6, rise=.2, fwd=.3),
     tail=dict(n=620, len=(.34, .34, .30), part=None, vol=.010, wave=(.003, .12, .4), r=.0062, side=0, back=1., end=.4, tie=(0, .030, -.052), tail=.24),
     bun=dict(n=560, len=(.34, .34, .30), part=None, vol=.011, wave=(.002, .12, .4), r=.0062, side=0, back=1., end=.3, tie=(0, .050, -.050), bun=.036),
-    bangs=dict(soft=1.9, n=900, len=(.26, .27, .25), cut=-.075, part=None, vol=.016, wave=(.0025, .12, .4), r=.0054, even=.8, side=.55, back=-.15, end=.3, fwd=1.5, brow=.016),
-    lob=dict(soft=1.9, n=900, len=(.36, .32, .31), cut=-.150, part=-.026, vol=.021, wave=(.0050, .13, .6), r=.0056, even=.9, side=1.1, back=.25, end=.5),
+    bangs=dict(soft=2.3, n=900, len=(.26, .27, .25), cut=-.075, part=None, vol=.016, wave=(.0025, .12, .4), r=.0054, even=.8, side=.55, back=-.15, end=.3, fwd=1.5, brow=.016),
+    lob=dict(soft=2.3, n=900, len=(.36, .32, .31), cut=-.150, ragged=.075, part=-.026, vol=.021, wave=(.0050, .13, .6), r=.0056, even=.9, side=1.1, back=.25, end=.5),
     locs=dict(soft=.5, n=135, len=(.30, .27, .26), cut=-.150, part=None, vol=.030, wave=(.0045, .10, .5), r=.0088, even=.2, side=.45, back=.75, end=.2, lock=1),
     braids=dict(soft=.4, n=230, len=(.48, .45, .42), cut=-.27, part=.0, vol=.022, wave=(.0030, .14, .5), r=.0062, even=.3, side=1., back=.35, end=.2, lock=1),
     low=dict(n=620, len=(.36, .34, .28), part=.018, vol=.008, wave=(.003, .12, .4), r=.0060, side=0, back=1., end=.4, tie=(0, -.030, -.040), tail=.20),
     quiff=dict(soft=1., n=1000, len=(.072, .012, .010), part=None, vol=.026, wave=(.003, .06, .4), r=.0044, side=.1, back=1., end=.5, rise=.55),
-    mid=dict(soft=1.9, n=900, len=(.17, .15, .14), cut=-.085, part=None, vol=.020, wave=(.006, .085, .6), r=.0052, even=.8, side=.25, back=1., end=.6, rise=.3),
+    mid=dict(soft=2.3, n=900, len=(.17, .15, .14), cut=-.085, part=None, vol=.020, wave=(.006, .085, .6), r=.0052, even=.8, side=.25, back=1., end=.6, rise=.3),
     fringe=dict(soft=.8, n=1500, len=(.012, .013, .012), part=None, vol=.004, wave=(.0015, .03, .4), r=.0034, side=.1, back=-.8, end=.5, rise=.4, bald=.040),
     buzz=dict(n=0, len=(0, 0, 0), part=None, vol=.0, wave=(0, 1, 0), r=.003, cap=.0032),
 )
@@ -84,7 +84,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
             tg = want - o * ((want * o).sum(1) * near * (1 - k.get("stand", 0)))[:, None]; free = np.array([0, -1., 0]) + np.array([0, 0, .9]) * (np.where(root[:, 2] > H.zc - .005, 1, -1) * smooth(H.ey - .09, H.ey - .15, p[:, 1]) * smooth(.05, .02, f))[:, None]; g = norm(tg) * near[:, None] + free * (1 - near)[:, None] * (1 - k.get("stand", 0)) + (o * (1 - near)[:, None] if k.get("stand") else 0); d = norm(d * (.62 if s < .02 else .50) + norm(g) * .40); q = p + d * ds; f = H.far(q); o = H.out(q); need = .0035 + layer * vol * smooth(0, .035, s) + .001; low_ = np.maximum(need - f, 0); q += o * np.minimum(low_, .006)[:, None]
             if not k.get("stand"): q -= o * (np.clip(f - need, 0, .004) * near * .5 * smooth(H.ey - .045, H.ey - .01, q[:, 1]))[:, None]
             alive &= (s < L);
-            if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * .045
+            if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * k.get("ragged", .045)
             if "brow" in k: alive &= (q[:, 1] > H.ey + k["brow"] + (fr[:, 3] - .5) * .009) | (q[:, 2] < H.zc + .048) | (np.abs(q[:, 0]) > .056 + (fr[:, 5] - .5) * .008)
             stop = np.where(alive, a + 2, np.minimum(stop, a + 1)); p = np.where(alive[:, None], q, p); path.append(p.copy())
         path = np.stack(path, 1); A, lam, turn_ = k["wave"]; clump = cKDTree(root[rg.choice(n, max(4, n // 7), False)]).query(root)[1]; ph = rnd(clump, 1) * 6.28 + fr[:, 4] * 1.3; lm = lam * (.8 + .4 * rnd(clump, 2)); az = np.arctan2(root[:, 0], root[:, 2] - H.zc); co = k.get("even", 0)          # `even`: neighbours wave together
@@ -103,6 +103,8 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
         d, i = cKDTree(c).query(g, 6, distance_upper_bound=.026, workers=8); rr = np.r_[r, 0][i]; e = np.where(np.isfinite(d), d - rr, .03); q = .0019; F = np.minimum(F, -q * np.log(np.exp(-np.clip(e, -.03, .03) / q).sum(1)))
     # below the locks the scalp itself is covered
     in_ = np.flatnonzero((g[:, 1] > H.ey - .07) & (np.abs(g[:, 0]) < .11)); d, i = cKDTree(H.skull).query(g[in_], 3, workers=8); wt = 1 / np.maximum(d, 1e-4) ** 2; m = (M[i] * wt).sum(1) / wt.sum(1); f = (((g[in_][:, None] - H.skull[i]) * H.sn[i]).sum(-1) * wt).sum(1) / wt.sum(1); m = m if xp is None else m * (1 - smooth(.0042, .0026, np.abs(g[in_][:, 0] - xp - .0015 * np.sin(g[in_][:, 2] * 90))) * smooth(H.zc + .0, H.zc + .02, g[in_][:, 2]) * smooth(H.ey + .05, H.ey + .06, g[in_][:, 1])); F[in_] = np.minimum(F[in_], f - (k.get("cap", .0042) + .004) * m + .004 + .02 * (d[:, 0] > .05)); F = F.reshape(G.n)
+    if "cut" in k and style != "curly":          # between the hair and the skull is hair: no hollow one could look through, and neighbouring locks lie together
+        up = smooth(H.ey - .045, H.ey - .005, G.ax[1])[None, :, None]; F = F * (1 - up) + np.minimum(F, closing(G, F, .013)) * up; F = np.minimum(F, closing(G, F, .005))
     from scipy.ndimage import gaussian_filter
     v, f = G.surface(gaussian_filter(F, k.get("soft", 1.5))); v, f, _ = biggest(v, f, keep=3); n_ = normals(v, f); cloud = None
     if style in ("afro", "curly"):                                              # the soft body of curly hair, without its curls
@@ -147,7 +149,8 @@ def strands(h, x, n):
     if L is None: s = rnd(np.floor(x[:, 0] * 900) + np.floor(x[:, 1] * 900) * 57 + np.floor(x[:, 2] * 900) * 131); return s, 0 * s, 0 * s, np.tile([0, -1., 0], (len(x), 1)), 0 * s, 0 * s
     t = h.get("_t"); t = t or h.setdefault("_t", cKDTree(L["c"])); d, i = t.query(x, 3, workers=8); e = d - L["r"][i]; j = i[np.arange(len(x)), e.argmin(1)]; tg = L["t"][j]; b = norm(np.cross(tg, n)); a = ((x - L["c"][j]) * b).sum(1); lk = L["i"][j]; s = L["s"][j]
     def wave(fr, k): u = a * fr + rnd(lk, k) * 97 + .35 * np.sin(s * 55 + rnd(lk, k + 1) * 6); c = np.floor(u); q = u - c; w0, w1 = rnd(c + lk * 13.7, k + 2), rnd(c + 1 + lk * 13.7, k + 2); return w0 + (w1 - w0) * q * q * (3 - 2 * q), (w1 - w0) * 6 * q * (1 - q) * fr
-    s0, g0 = wave(480, 10); s1, g1 = wave(1050, 20); return .35 * s0 + .65 * s1, (.4 * g0 + .6 * g1) * .00030, rnd(lk, 3), tg, L["end"][j], np.abs(a) / np.maximum(L["r"][j], 1e-4)
+    s0, g0 = wave(480, 10); s1, g1 = wave(1050, 20); w3 = np.maximum(L["r"][j], 6e-4) * .7; tone = rnd(np.floor(a / w3 + rnd(lk, 5)) + lk * 7.3, 6)          # every lock is several thin ones, each with its own tone
+    return .35 * s0 + .65 * s1, (.4 * g0 + .6 * g1) * .00030, .35 * rnd(lk, 3) + .65 * tone, tg, L["end"][j], np.abs(a) / np.maximum(L["r"][j], 1e-4)
 
 
 def curls(v, f, n, style="curly", many=620, size=.0155, seed=3):
@@ -163,11 +166,15 @@ def curls(v, f, n, style="curly", many=620, size=.0155, seed=3):
     nn = norm(m[:, None] + .35 * norm(X - p[:, None])); return X.reshape(-1, 3), F.reshape(-1, 3), nn.reshape(-1, 3), A.reshape(-1, 7)
 
 
+LOOSE = ("long", "wavy", "lob")
+
+
 def wisps(h, wide=150, loose=36, seed=2, stations=5, width=.0036, over=.016, rng=(.35, .75)):
     """flat locks that lie on the hair and end in points beyond it, and single hairs that stand off: what breaks the outline. The same number of corners each, so that they can share a picture.
     strip: which one a corner belongs to; kind 0 wide, 1 loose"""
     L = h["locks"]
     if L is None: return None
+    if h["style"] in LOOSE and (wide, over) == (150, .016): wide, over, width, rng = 210, .030, .0042, (.45, .85)          # long hair ends in many points
     rg = np.random.default_rng(seed); H = h["head"]; T = cKDTree(h["x"]); ids = np.unique(L["i"]); at = {k: np.flatnonzero(L["i"] == k) for k in ids}; good = []
     for k in ids:
         c = L["c"][at[k]]; q = c[int(len(c) * .7)]; d, j = T.query(q); top = ((h["x"][j] - q) * h["n"][j]).sum(); good.append((top < L["r"][at[k]][len(c) // 2] * 1.9) and len(c) > 7)
