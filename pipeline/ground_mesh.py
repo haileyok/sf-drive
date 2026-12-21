@@ -606,7 +606,8 @@ def layer(i, j, F, levs, quad, cuts=None):
         return n / np.linalg.norm(n, axis=1)[:, None]
 
     # how near a lawn is on the paving: 1 at its edge, 0 from SPILL on
-    turf = [p for p, c in zip(polys, names) if c == "grass"]
+    # a sliver left over between two outlines is no lawn: nothing drew a line for its soil on the paving, which would run across whole triangles
+    turf = [p for p, c in zip(polys, names) if c == "grass" and p.area > 0.3 and 2 * p.area > 0.06 * p.length]
     turf = shapely.STRtree(turf) if turf and not deck else None
 
     def emit(name, s, attr=None, uv=None, mat=None):
