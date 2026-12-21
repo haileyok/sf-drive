@@ -38,8 +38,8 @@ const LOOSE = 0.25, UNSEEN = 25;
 /** Bicycles and plain figures: blender/props/kerb/rider.py. */
 const FILE = "assets/props/riders.eacd3165.bin";
 type Stand = { x: number; z: number; heading: number; length: number; width: number };
-/** The folder with riders.json, if there are people for the bicycles. */
-const PEOPLE = new URLSearchParams(location.search).get("riders") ?? "";
+/** The folder with riders.json: people for the bicycles. Without it, or with &riders=, plain figures stay on them. */
+const PEOPLE = new URLSearchParams(location.search).get("riders") ?? "assets/people/";
 /** What they wear on top, linear. */
 const WEAR = [0x23262b, 0x2d3f5e, 0x8c2f2a, 0xc9c6bd, 0x4d6b57, 0xd8b52a, 0x6f7f8c, 0x1f5a6e, 0xb9592b, 0x5b4a66, 0x9aa39a, 0xd7e04a].map((c) => Float32Array.of(((c >> 16) / 255) ** 2.2 * 1.33, (((c >> 8) & 255) / 255) ** 2.2 * 1.33, ((c & 255) / 255) ** 2.2 * 1.33, 1));
 /** Riders for each 100 m of bicycle lane within 300 m, by hour of the day. */
