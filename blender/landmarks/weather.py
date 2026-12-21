@@ -261,17 +261,14 @@ class Patches:
         skip = np.array([any(s in n for s in SKIP) for n in names])
         of = np.full(len(L["a"]), -1, np.int32)
         best = np.full(len(of), 9.0)
-        lo = np.stack([np.minimum.reduceat(L["p"][:, k], L["start"]) for k in range(3)], 1)
-        hi = np.stack([np.maximum.reduceat(L["p"][:, k], L["start"]) for k in range(3)], 1)
         for k, p in enumerate(self.P):
             m = (L["n"] @ p["n"] > .996) & (L["a"] > .12) & ~skip[L["mi"]]
             if not m.any():
                 continue
             i = np.nonzero(m)[0]
             d = np.abs(L["c"][i] @ p["n"] - p["d"])
-            c = np.stack([L["c"][i] @ p["u"], L["c"][i] @ p["v"]], 1)
-            half = np.stack([(np.abs(p["u"]) * (hi[i] - lo[i]) / 2).sum(1), (np.abs(p["v"]) * (hi[i] - lo[i]) / 2).sum(1)], 1)
-            q = (d < .5) & (d < best[i]) & (c - half > p["lo"] - .6).all(1) & (c + half < p["hi"] + .6).all(1)
+            lo, hi = (np.stack([f.reduceat(L["p"] @ p[x], L["start"])[i] for x in "uv"], 1) for f in (np.minimum, np.maximum))
+            q = (d < .5) & (d < best[i]) & (lo > p["lo"] - .6).all(1) & (hi < p["hi"] + .6).all(1)
             of[i[q]], best[i[q]] = k, d[q]
         bad = [f for f in np.nonzero(of >= 0)[0] if self.cover(L["p"][L["start"][f]:L["start"][f] + L["tot"][f]], of[f]) < .6]
         log(f"weather: {len(bad)} of {(of >= 0).sum()} faces of the middle form ({L['a'][bad].sum():.0f} of {L['a'][of >= 0].sum():.0f} m2) hang over the edge of their patch and take the light of their corners")
@@ -557,21 +554,46 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
 
 
 def sunk(ob, L):
-    """moves the faces of `lm_engraved` 4 cm behind their wall for the time of the bake; returns where everything was, or None"""
+    """moves the letters of `lm_engraved` 4 cm behind their wall for the time of the bake, sides and all: an edge left standing out would smear the wall round
+    every letter. Returns where everything was, or None"""
     me = ob.data
     k = [i for i, m in enumerate(me.materials) if m.name.startswith("lm_engraved")]
     if not k:
         return None
     co = np.empty(len(me.vertices) * 3, np.float32)
     me.vertices.foreach_get("co", co)
-    new = co.reshape(-1, 3).copy()
-    for p in me.polygons:
-        if p.material_index in k:
-            for v in p.vertices:
-                new[v] = co.reshape(-1, 3)[v] - np.array(p.normal) * .04
+    co = co.reshape(-1, 3)
+    f = np.nonzero(np.isin(L["mi"], k))[0]
+    new, c, n = co.copy(), L["c"][f], L["n"][f]
+    for i, q in enumerate(f):       # the fronts have by far the most area of what stands within 1.2 m and looks to no side of this face
+        near = np.abs(c - c[i]).max(1) < 1.2
+        d = np.unique(n[near].round(1), axis=0, return_inverse=True)
+        w = np.bincount(d[1].ravel(), L["a"][f][near])
+        t = d[0][w.argmax()]
+        for v in me.polygons[int(q)].vertices:
+            new[v] = co[v] - t / np.linalg.norm(t) * .04
     me.vertices.foreach_set("co", new.ravel())
     me.update()
-    return co
+    return co.ravel()
+
+
+def joined(L, has, light, lo=.8):
+    """corners without a patch that meet in one place and look nearly the same way get one light: a shell or a rippled wall would show every face otherwise"""
+    i = np.nonzero(~has)[0]
+    if not len(i):
+        return light
+    _, g = np.unique((L["p"][i] / .02).round().astype(np.int64), axis=0, return_inverse=True)
+    g = g.ravel()
+    o = np.argsort(g, kind="stable")
+    n, a, out = L["n"][L["of"]][i][o], np.sqrt(L["a"][L["of"]][i][o]), light.copy()
+    ends = np.cumsum(np.bincount(g))
+    val, res = light[i][o], light[i][o].copy()
+    for b, e in zip(np.r_[0, ends[:-1]], ends):
+        if e - b > 1:
+            w = np.clip(n[b:e] @ n[b:e].T - lo, 0, None) * a[b:e]
+            res[b:e] = w @ val[b:e] / np.maximum(w.sum(1, keepdims=True), 1e-9)
+    out[i[o]] = res
+    return out
 
 
 def weather(ob, P, name, own=True, w={}, floods=None, W=None):
@@ -589,6 +611,11 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
     lights = lamps(floods["lamps"]) if floods else []
     C = Corners(ob, ~has)
     flat = sunk(ob, L)                  # letters cut into a wall lie on it and must not shade it
+    if flat is not None:                # nor may they be painted into its place on the sheet while they are inside it
+        cut = np.array(["lm_engraved" in n for n in names])[L["mi"]][L["of"]]
+        lay = np.empty(len(cut) * 2, np.float32)
+        me.uv_layers["wear"].data.foreach_get("uv", lay)
+        me.uv_layers["wear"].data.foreach_set("uv", np.where(cut[:, None], 8 / P.N, lay.reshape(-1, 2)).astype(np.float32).ravel())
     hid = _alone(ob, (C.ob, *lights))
     lkit.glow(False)
     for o in lights:
@@ -622,7 +649,7 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
         next(n for n in dk.node_tree.nodes if n.type == "BACKGROUND").inputs["Strength"].default_value = 0
         s.world = dk
         s.cycles.diffuse_bounces = 3
-        got["light"] = C.bake("DIFFUSE", 200, fill=0.0, pass_filter={"DIRECT", "INDIRECT"})
+        got["light"] = joined(L, has, C.bake("DIFFUSE", 200, fill=0.0, pass_filter={"DIRECT", "INDIRECT"}))
         if own:
             C.ob.hide_render = True
             sheet["light"] = bake_sheet(ob, N, "DIFFUSE", int(260 * few), pass_filter={"DIRECT", "INDIRECT"})
@@ -630,6 +657,8 @@ def weather(ob, P, name, own=True, w={}, floods=None, W=None):
         bpy.data.worlds.remove(dk)
     lkit.glow(True)
     C.free()
+    if flat is not None:
+        me.uv_layers["wear"].data.foreach_set("uv", lay)
     for o in lights:
         bpy.data.objects.remove(o)
     for o in hid:
