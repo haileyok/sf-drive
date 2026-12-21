@@ -35,6 +35,17 @@ def _turn(g):
     return float(np.arctan2(d[1], d[0]) % np.pi)
 
 
+HARD = ("concrete", "asphalt", "paved", "paving_stones", "brick", "bricks", "sett", "cobblestone", "unhewn_cobblestone", "stone", "tiles")
+
+
+def paved_park(g, t, areas):
+    """What is paved of a park that the map calls paved as a whole, or None: all but the beds that are drawn in it. Planters are things, not ground."""
+    if t.get("leisure") not in ("park", "garden", "common") or t.get("surface") not in HARD:
+        return None
+    beds = [q for q, u in areas if u.get("leisure") == "garden" and u.get("surface") not in HARD and q.area > 6 and q.area < 0.5 * g.area and q.intersects(g)]
+    return g.difference(shapely.union_all(beds)) if beds else g
+
+
 @lru_cache
 def load():
     _, areas = pickle.load(open(WORK / "ground_osm.pkl", "rb"))
@@ -47,6 +58,13 @@ def load():
             m = shapely.contains_xy(g, x, z)
             c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float).mean(1)
             rows.append((len(HAND), g.area, g, LID, _turn(g), int(np.clip(round((np.median(c) - 125) / 10), 0, 7))))
+            continue
+        park = paved_park(g, t, areas)
+        if park is not None and core.contains(g):
+            x, z = (v.ravel() for v in np.meshgrid(np.arange(g.bounds[0], g.bounds[2], 0.7), np.arange(g.bounds[1], g.bounds[3], 0.7)))
+            m = shapely.contains_xy(park, x, z)
+            c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float).mean()
+            rows.append((len(HAND), g.area, park, BRICK if t["surface"].startswith("brick") else SLABS, _turn(g), int(np.clip(round((c - 125) / 10), 0, 7))))
             continue
         if not (t.get("highway") == "pedestrian" or t.get("place") == "square" or t.get("highway") == "footway" and t.get("area") == "yes"):
             continue
