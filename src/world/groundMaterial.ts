@@ -794,13 +794,10 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
     vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
-    // a wide bank on a lot is dry grass like the hills. The tiles say where one is (1, pipeline/ground_lots.py), the slope alone also finds drives and piers
-    float bank = kind == 4 && vGuv.y > 0.5 && vGuv.y < 3.5 ? smoothstep(0.93, 0.84, N.y + (m - 0.5) * 0.08) : 0.0;
     vec3 hill = vec3(0.0, 1.0, 0.5); vec2 lean = vec2(0.0);
-    if (kind != 4 || bank > 0.0) {
+    if (kind != 4) {
       float n = noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22;
-      if (kind != 4) { bare = bareAt(road.xz, kind == 6, kind == 6 || untended, n); speck = n; }
-      else { bare.y = bank * (1.0 - lawn.y); lawn = vec2(mix(0.22, lawn.x, lawn.y), max(lawn.y, bank)); }
+      bare = bareAt(road.xz, kind == 6, kind == 6 || untended, n); speck = n;
       if (bare.y > 0.0 && bare.x < 1.0) {
         // tussocks of half a metre to two, with shadow between them
         vec2 q = p * 0.17 + 0.13; float t1 = noiseF(q, -2.56);
