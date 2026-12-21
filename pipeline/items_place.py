@@ -287,7 +287,7 @@ class Place:
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
         own = self.landmark(kind, p, heading, k, y)
-        if own is False or place != "lamp_post" and self.in_air(p, y):
+        if own is False or place not in ("lamp_post", "hedge") and self.in_air(p, y):      # the hedges were drawn by hand along the walls of the model
             self.n["in a landmark"] = self.n.get("in a landmark", 0) + 1
             return False
         if y is None:
