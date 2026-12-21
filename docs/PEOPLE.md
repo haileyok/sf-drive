@@ -5,6 +5,7 @@ Hundreds of people on foot around the viewer, all different, none of them costin
 | Part | Where | Who |
 | --- | --- | --- |
 | The net they walk on | `pipeline/walks.py` -> `data/walks.bin`; read by `src/world/people/net.ts` | lead |
+| What they go round: every pole, bin, table and trunk beside the lines | `pipeline/walk_things.py` -> `data/walks/{tile}.bin` (`walks.py` calls it at its end); read by `src/world/people/things.ts` | PLAYER |
 | What they do: a worker, ten steps a second | `src/world/people/sim.ts` (no Babylon, runs in Node), `people.worker.ts` | lead |
 | Drawing them: one instance buffer, a few draws | `src/world/people/crowd.ts`, `crowdShade.ts` | lead |
 | Bodies, clothes, faces, hair, their pictures, and the clips of motion | `blender/people/` -> `assets/people/` | PLAYER |

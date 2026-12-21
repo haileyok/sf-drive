@@ -1,4 +1,5 @@
 import { Net } from "./net";
+import { Things } from "./things";
 import { Sim, SIZE, type Look, type Person, type World } from "./sim";
 
 /** People come from here: ten times a second the page says how things stand and gets back what the card needs of everybody, see crowd.ts. */
@@ -8,6 +9,8 @@ export interface Answer { ready?: boolean; why?: string; data?: Float32Array<Arr
 
 /** Metres up to which each form is used; whoever is a little past a border keeps the form they have. */
 const ENDS = [9, 38, 120, 215], SLACK = 1.06;
+/** Metres around the eye within which people go round what stands on the pavement; so long the first step waits for it, ms. */
+const CLOSE = 120, PATIENCE = 3000;
 /** as far as somebody's steps are heard */
 const HEARD = 19;
 let sim: Sim | null = null, near = new Float32Array(0);
@@ -20,13 +23,16 @@ onmessage = async (e: MessageEvent<Begin | Ask>) => {
       const r = await fetch(m.walks);
       if (!r.ok) throw new Error(`${m.walks}: ${r.status}`);
       near = new Float32Array(m.looks.length);
-      sim = new Sim(new Net(await r.arrayBuffer()), m.looks, m.most);
+      const net = new Net(await r.arrayBuffer()), dir = m.walks.replace(/\.bin$/, "/");
+      sim = new Sim(net, m.looks, m.most, new Things(net.x.length, async (t) => { const f = await fetch(`${dir}${t}.bin`); return f.ok && !/html/.test(f.headers.get("content-type") ?? "") ? f.arrayBuffer() : null; }));
       postMessage({ ready: true } satisfies Answer);
     } catch (e) { postMessage({ ready: false, why: String(e) } satisfies Answer); }
     return;
   }
   if (!sim) return;
-  const t = performance.now(), { world: w, data, road, treads } = m;
+  const { world: w, data, road, treads } = m, there = sim.things.around(w.x, w.z, CLOSE);
+  if (m.first) await Promise.race([there, new Promise((r) => setTimeout(r, PATIENCE))]);
+  const t = performance.now();
   sim.step(w, m.first);
   const high = data.length / SIZE;
   const aside = Math.cos(Math.min(Math.PI, Math.acos(Math.min(1, w.wide)) + 0.3));
