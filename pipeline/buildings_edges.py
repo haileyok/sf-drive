@@ -5,12 +5,14 @@ import numpy as np
 import shapely
 from shapely.geometry.polygon import orient
 
+from common import CORE
 from heightfield import H
 
 REACH = 16.0      # a wall within this distance of a curb, with nothing in between, is a street front
 PARTY_GAP = 0.55  # neighbours closer than this share a party wall
 SLIT = 0.05       # a wall is left out only where the neighbour is closer than this: one can look into a wider gap, and through the house
 STEP = 0.7        # spacing of the probes along a wall
+OPEN = 0.06       # a stretch of a hidden wall that stands out past the neighbour by more than this is a wall of its own
 
 
 def edge_arrays(ring):
@@ -26,12 +28,14 @@ class Surroundings:
 
     def __init__(self, recs, curb_lines):
         self.parts, self.top, self.rec, self.up = [], [], [], []
+        core = shapely.box(*CORE)
         for k, r in enumerate(recs):
+            out = not core.contains(r["poly"].centroid)   # beyond the edge of the map: it isn't drawn (buildings.emit)
             for p in r["parts"]:
                 self.parts.append(p["poly"])
                 self.top.append(p["y1"])
                 self.rec.append(k)
-                self.up.append(bool(r.get("canopy")) or p.get("y0", -99) > r["ground"] + 2.5)  # hangs in the air: hides nothing
+                self.up.append(out or bool(r.get("canopy")) or p.get("y0", -99) > r["ground"] + 2.5)  # hangs in the air: hides nothing
         self.parts, self.top, self.rec = np.array(self.parts, object), np.array(self.top), np.array(self.rec)
         self.up = np.array(self.up)
         self.tree = shapely.STRtree(self.parts)
@@ -88,7 +92,56 @@ class Surroundings:
                 if y1 - 0.02 < lo < cap - 0.05:
                     lo = y1 - 0.02  # a gable still shows above this neighbour
                 info.append((lo, bool(o[c:d].mean() >= 0.5), bool(g[c:d].mean() >= 0.8)))
-        return np.array(R), info
+        return self._cut(np.array(R), info, me, y1)
+
+    def _cut(self, R, info, me, y1):
+        """The probes stand too far apart to see where a hidden wall comes out from behind the neighbour (a house that stands a little
+        further forward, a slab that sticks out): there the wall was missing and one looked through the house. Cuts at the exact place."""
+        a, b, ln, n = edge_arrays(R)
+        cand = np.array([k for k, i in enumerate(info) if np.isfinite(i[0]) and i[2] and ln[k] > 2 * OPEN], int)
+        if not len(cand):
+            return R, info
+        lines = shapely.linestrings(np.stack([a[cand] + n[cand] * SLIT, b[cand] + n[cand] * SLIT], 1))
+        r, g = self.tree.query(lines, predicate="intersects")
+        m = (g != me) & ~self.up[g]
+        r, g = r[m], g[m]
+        pieces, at = shapely.get_parts(shapely.intersection(lines[r], self.parts[g]), return_index=True)
+        ends = [np.empty((0, 3))] * len(cand)
+        for q, p in zip(at, pieces):
+            if p.geom_type != "LineString":
+                continue
+            k = cand[r[q]]
+            t = (np.asarray(p.coords)[:, :2] - a[k]) @ (b[k] - a[k]) / ln[k]
+            ends[r[q]] = np.vstack([ends[r[q]], [t.min(), t.max(), self.top[g[q]]]])
+        out, res, ends = [], [], dict(zip(cand.tolist(), ends))
+        for k in range(len(R)):
+            stretches = [(0.0, ln[k], info[k])]
+            if k in ends:
+                cov, lo = ends[k], min(info[k][0], y1)
+                full = cov[cov[:, 2] > lo - 0.6]
+                x, gaps = 0.0, []
+                for s, e in sorted((s, e) for s, e, _ in full):
+                    if s > x + OPEN:
+                        gaps.append((x, s))
+                    x = max(x, e)
+                if ln[k] > x + OPEN:
+                    gaps.append((x, ln[k]))
+                if gaps:
+                    stretches, x = [], 0.0
+                    for s, e in gaps:
+                        if s - x > OPEN:
+                            stretches.append((x, s, info[k]))
+                        else:
+                            s = x
+                        low = cov[(cov[:, 0] < s + OPEN) & (cov[:, 1] > e - OPEN)]  # something lower stands along all of it
+                        stretches.append((s, e, (float(low[:, 2].max()), info[k][1], True) if len(low) else (-np.inf, False, False)))
+                        x = e
+                    if ln[k] - x > OPEN:
+                        stretches.append((x, ln[k], info[k]))
+            for s, _, i in stretches:
+                out.append(a[k] + (b[k] - a[k]) * (s / ln[k] if ln[k] else 0))
+                res.append(i)
+        return np.array(out), res
 
     def curb_distance(self, a, b, n, rec):
         """Distance straight out to the first curb, inf when a building of someone else comes first or it is far."""
@@ -157,7 +210,7 @@ def classify(sur: Surroundings, parts, first, ground):
                 e = {"k": "party"}
             else:
                 e = {"k": "side" if f is not None and N[k] @ f > -0.7 else "rear", "w": gm[k]}
-            if np.isfinite(lo[k]) and lo[k] > gm[k] + 0.5 and (shut[k] or not party[k]):
+            if np.isfinite(lo[k]) and lo[k] > gm[k] + 0.5 and shut[k]:
                 e["lo"] = min(lo[k], y1[k])
             e["_l"], e["_n"], e["_m"] = L[k], N[k], mid[k]
             es.append(e)

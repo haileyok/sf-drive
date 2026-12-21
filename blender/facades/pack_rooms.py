@@ -53,8 +53,21 @@ def thickness(h, far, D, W=5.6):
     _, part = connected_components(coo_matrix((np.ones(len(a), np.int8), (a, b)), (m * n, m * n)), directed=False); part = part.reshape(m, n)
     y = (((np.arange(m) + 0.5) / m * 2 - 1)[:, None] * (1 + far) + 1) / 2 * H; k = part[free]
     low = np.full(part.max() + 1, 9.0); np.minimum.at(low, k, y[free]); rim = np.zeros(part.max() + 1); np.maximum.at(rim, k, far[free])
-    hangs = free & (low[part] > 1.75); t = np.where(hangs, (2 * (rim[part] - far) * D + 0.02).clip(0.03, 0.35), t)
+    hangs = free & (low[part] > 1.75); t = np.where(hangs, np.minimum(2 * (rim[part] - far) * D + 0.02, 1.1 * runs(right) * px * W / 2).clip(0.02, 0.35), t)
     return np.where(free, t, 0)
+
+
+def globes(a, k, far, D, most=1.1):
+    """Lamps that hang in the room, less glaring and darker towards the rim, or they would be white discs. How far they are tells how a globe turns away from us."""
+    m, n = far.shape; e = np.maximum(np.abs((np.arange(n) + 0.5) / n * 2 - 1)[None], np.abs((np.arange(m) + 0.5) / m * 2 - 1)[:, None]); h = np.minimum(1 / np.maximum(e, 1e-3) - 1, 1) - far
+    lit = (a.max(-1) * k > most) & (h * D > 0.1); right, up = lit[:, 1:] & lit[:, :-1] & (np.abs(np.diff(far, axis=1)) * D < 0.12), lit[1:] & lit[:-1] & (np.abs(np.diff(far, axis=0)) * D < 0.12)
+    i = np.arange(m * n).reshape(m, n); p, q = np.concatenate([i[:, :-1][right], i[:-1][up]]), np.concatenate([i[:, 1:][right], i[1:][up]])
+    _, part = connected_components(coo_matrix((np.ones(len(p), np.int8), (p, q)), (m * n, m * n)), directed=False); part = part.reshape(m, n); c = part[lit]
+    near, rim = np.full(part.max() + 1, 9.0), np.zeros(part.max() + 1); np.minimum.at(near, c, far[lit]); np.maximum.at(rim, c, far[lit]); deep = (rim - near)[part] * D
+    ball = lit & (deep > 0.04) & (deep < 0.3); turn = np.clip((rim[part] - far) * D / np.maximum(deep, 1e-3), 0, 1)
+    v = most / k * (0.45 + 0.55 * turn); gap, at = distance_transform_edt(~ball, return_indices=True); near_ = (gap > 0) & (gap < 4) & (a.max(-1) > 0.4 * most / k)      # its rim, half wall
+    v = np.where(near_, np.minimum(v[at[0], at[1]], a.max(-1)), v)
+    return np.where((ball | near_)[..., None], a / np.maximum(a.max(-1, keepdims=True), 1e-6) * v[..., None], a)
 
 
 def filled(a, full):
@@ -80,20 +93,24 @@ for i, o in enumerate(order):
     k = 10.0 if g == "day" else LEVEL.get(r, 0.30) / np.minimum(a, 4 * np.median(a.mean(-1)) + 1).mean()
     if "-v" in sys.argv:
         print(i, r, g, "mean", (a.mean() * k).round(3), "p5", np.percentile(a.mean(-1) * k, 5).round(3), "p95", np.percentile(a.mean(-1) * k, 95).round(2), "k", round(float(k), 2))
+    at, n, late = SHOPS.index(r) * 5 if r in SHOPS else 0, 1024, g != "day"
+    if r in SHOPS:
+        D = float(np.load(f"{src}/room_{r:02d}_deep.npy")); far = np.load(f"{src}/room_{r:02d}_far.npy")[..., 0] / D - 1; full = np.load(f"{src}/room_{r:02d}_{g}.npy")
+        if late:
+            full = globes(full * np.minimum(1, 4 / k / np.maximum(full.max(-1, keepdims=True), 1e-6)), k, far, D); a = np.maximum(small(full), 0)
     save(a * k, f"w_{i}", 92 if r in LEVEL else 84)
     if r not in SHOPS:
         continue
-    at, n, late = SHOPS.index(r) * 5, 1024, g != "day"
-    save(np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}.npy"), n), 0) * k, f"r_{at + late}", 90 if r in LEVEL else 82)
+    save(np.maximum(small(full, n), 0) * k, f"r_{at + late}", 90 if r in LEVEL else 82)
     if not late:
-        D = float(np.load(f"{src}/room_{r:02d}_deep.npy")); far = np.load(f"{src}/room_{r:02d}_far.npy")[..., 0] / D - 1; SIZE = far.shape
+        SIZE = far.shape
         m = n * 5 // 8; y, x = np.meshgrid(*[np.minimum(((np.arange(q) + 0.5) * e / q).astype(int), e - 1) for q, e in zip((m, n), far.shape)], indexing="ij"); far = far[y, x]
         cy, cx = (np.abs((np.arange(q) + 0.5) / q * 2 - 1) for q in (m, n)); e = np.maximum(cx[None], cy[:, None]); h = np.minimum(1 / np.maximum(e, 1e-3) - 1, 1) - far
         print(r, "nearest", far.min().round(3), "behind the shell", h.min().round(4), "free", (h > 0.02).mean().round(3))
         h = np.where(h < 0.004, 0, h); t = np.sqrt(thickness(h, far, D) / 0.5); free = h * D > 0.03; rim = ~free & binary_dilation(h * D > 0.15, iterations=4)
         a_, b_ = (h.clip(0, 1) * 2047 + 0.5).astype(int), (t.clip(0, 1) * 31 + 0.5).astype(int); a_[rim] = 0; b_[rim] = 31
         Image.fromarray(np.dstack([a_ >> 3, (a_ & 7) << 5 | b_, a_ * 0]).astype(np.uint8)).save(f"{out}/d_{at // 5}.webp", lossless=True, method=6)
-    save(filled(np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}_behind.npy"), n), 0) * k, np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}.npy"), n), 0) * k), f"r_{at + 2 + late}", 70)
+    save(filled(np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}_behind.npy"), n), 0) * k, np.maximum(small(full, n), 0) * k), f"r_{at + 2 + late}", 70)
 for n in range(4 if os.path.exists(f"{src}/sill_0.npy") else 0):
     a = np.load(f"{src}/sill_{n}.npy"); al = np.clip(small(a[..., 3:]), 0, 1)
     c = small(a[..., :3]) / np.maximum(al, 0.02)

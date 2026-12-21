@@ -5,6 +5,7 @@ bent junctions some of them cut across. Here each such curve gets other handles 
     node tools/turns.mjs public/data /tmp/turns.json && python pipeline/turns.py /tmp/turns.json
 """
 import json
+import os
 import pickle
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -83,7 +84,7 @@ def _one(t):
 
 def main():
     T = json.loads(open(sys.argv[1]).read())
-    with ProcessPoolExecutor(16, initializer=_init) as ex:
+    with ProcessPoolExecutor(int(os.environ.get("SF_PROCS", 16)), initializer=_init) as ex:
         R = [r for r in ex.map(_one, T, chunksize=64) if r]
     out, left, gone = {}, {}, 0
     for key, was, now, ends, p, way, ways in sorted(R, key=lambda r: -r[2]):
