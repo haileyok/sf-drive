@@ -284,7 +284,8 @@ export class Post {
     }
     if (!this.on.bloom) this.look(foggy ? rt.lit.texture : color);
     const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
-    this.pass(fx.sort, this.bins, (e) => {
+    // the eye takes its time: what lies in the picture is sorted anew every fourth frame
+    if (this.jump || !this.readings || (this.frame & 3) === 3) this.pass(fx.sort, this.bins, (e) => {
       e._bindTexture("cells", this.cells.texture);
       e.setFloat("cool", 0.6 * (1 - this.env.night));
     });

@@ -17,7 +17,8 @@ A = lambda: M.ashlar
 ST, ST2, ST3 = col("#9d9b94"), col("#a5a39b"), col("#8c8a82")
 BRICK = raw("#b3a184")                  # buff brick of the sides
 GREEN = raw("#4a5a52")                  # bronze gone green, of the great windows
-MARQ = raw("#505c54")
+MARQ = raw("#58665d")
+FIELD = raw("#36403a")                  # soot between the crosses of its edge
 DKBR = raw("#4a4236")
 WHITE = raw("#d8d6cc")
 TIN = lambda: plain("lm_tin", "#ffffff", .42, 0)
@@ -357,6 +358,8 @@ def marquee(B):
             p = w.L / n
             z0, z1 = zb + .21, zt - .24
             zm, hz = (z0 + z1) / 2, (z1 - z0) / 2
+            with B.paint(FIELD if f else raw("#475249"), 0):
+                w.rect(0, w.L, z0, z1, t, .004)
             for i in range(n):
                 c = p * (i + .5)
                 k = .045
@@ -364,10 +367,10 @@ def marquee(B):
                     w.slab(p * i - .03, p * i + .03, z0, z1, 0, .03, t, "FLR")
                     for s in (-1, 1):
                         v = [(c - s * .40 - k * 1.2, zm - hz), (c - s * .40 + k * 1.2, zm - hz), (c + s * .40 + k * 1.2, zm + hz), (c + s * .40 - k * 1.2, zm + hz)]
-                        o = .036 + .004 * s
+                        o = .052 + .006 * s
                         B.raw([w.P(u, z, o) for u, z in v] + [w.P(u, z, 0) for u, z in v], [[0, 1, 2, 3], [0, 3, 7, 4], [1, 5, 6, 2]], [v, v, v], t)
                     q = [(c - .15, zm), (c, zm - .11), (c + .15, zm), (c, zm + .11)]
-                    B.raw([w.P(u, z, .055) for u, z in q] + [w.P(u, z, 0) for u, z in q], [[0, 1, 2, 3], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]], [q] * 5, t)
+                    B.raw([w.P(u, z, .082) for u, z in q] + [w.P(u, z, 0) for u, z in q], [[0, 1, 2, 3], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]], [q] * 5, t)
                 elif i % 2 == 0:
                     v = [(c - .4, zm), (c, zm - hz), (c + .4, zm), (c, zm + hz)]
                     B.raw([w.P(u, z, .03) for u, z in v], [[0, 1, 2, 3]], [v], t)
@@ -740,7 +743,7 @@ def crown(B):
         q = Wall(B, (30.0, -36.05), (-30.0, -36.05))
         q.rect(0, q.L, 22.2, 24.95, M.stucco)
     if f:
-        with B.paint(raw("#8b887e"), 0):
+        with B.paint(raw("#5b574e"), 0):
             g = sheet_mat("lm_engraved", .8, base="granite")
             letters(B, w, "EXPOSITION AUDITORIUM", H - 5.1, 22.35, .74, .003, .007, g, g, width=10.2, back=False, serif=True)
     # over the wings

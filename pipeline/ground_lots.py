@@ -134,6 +134,7 @@ def banks(log=print):
     from rasterio.transform import Affine
     from scipy import ndimage as nd
 
+    import ground_hand
     from ground_surface import rasterize
     from heightfield import X0, Z0
 
@@ -146,7 +147,7 @@ def banks(log=print):
     h = np.load(WORK / "ground_h_lot.npy").astype(np.float32)
     gz, gx = np.gradient(h)
     slope = np.degrees(np.arctan(np.hypot(gx, gz)))
-    way = rasterize([w["corridor"] for w in D["ways"]]) > 0
+    way = rasterize([w["corridor"] for w in D["ways"]] + ground_hand.ways()) > 0
     house = rasterize(H) > 0
     open_ = lot | (rasterize([f[2] for f in F if f[3] == "path"]) > 0) & ~house
     by = (rasterize([w["corridor"].buffer(6) for w in D["ways"]]) > 0) & ~way & open_

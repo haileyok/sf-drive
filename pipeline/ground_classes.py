@@ -136,6 +136,7 @@ def overlays():
         hit = bst.query(g, predicate="intersects")
         return len(hit) > 0 and sum(bl[i].intersection(g).area for i in hit) > 0.5 * g.area
 
+    paved = [q for q in (ground_plazas.paved_park(g, t) for g, t in areas) if q is not None]
     for g, t in areas:
         if t.get("layer", "0") not in ("0", "-1") or t.get("level", "0") not in ("0",) or t.get("indoor", "no") != "no":
             continue
@@ -146,7 +147,8 @@ def overlays():
         elif le in ("park", "garden", "dog_park", "common", "bowling_alley") or lu in ("grass", "flowerbed", "recreation_ground", "forest", "allotments", "garden") \
                 or na in ("wood", "scrub", "shrubbery", "grassland", "grass"):
             c = "grass" if su not in ground_plazas.HARD else "path"
-            g = g if c == "grass" else ground_plazas.paved_park(g, t, areas) or g
+            if c == "grass" and any(q.intersection(g).area > 0.5 * g.area for q in paved):
+                continue                                                    # a row of trees on a square
         elif na in ("sand", "beach") or lu in ("brownfield",):
             c = "dirt"
         elif na == "bare_rock":

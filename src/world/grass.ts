@@ -118,7 +118,7 @@ class GrassPlugin extends MaterialPluginBase {
         #ifdef SPECULARTERM
         finalSpecularScaled *= 0.35 * vBlade.a;               // a little gleam on the tips
         #endif
-        finalDiffuse *= lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy);`,
+        finalDiffuse *= lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy, vBlade.rgb);`,
     };
   }
 }
