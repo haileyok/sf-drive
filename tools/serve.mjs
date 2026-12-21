@@ -1,6 +1,6 @@
 // node tools/serve.mjs <folder> [port]: serves a built copy of the game on this machine only (127.0.0.1).
 // With SF_REPORTS=<file> it also writes down what the page reports about itself (POST /report).
-// With SF_KEY set, for use behind a tunnel: only a link with ?key=<SF_KEY> gets in; a cookie remembers it, and the key leaves the address bar.
+// Search engines are asked to leave it out. With SF_KEY set only a link with ?key=<SF_KEY> gets in; a cookie remembers it, and the key leaves the address bar.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { appendFile, stat } from "node:fs/promises";
@@ -47,6 +47,6 @@ createServer((req, res) => {
     if (!allowed(req, res)) return;
   } catch { res.statusCode = 400; return res.end(); }
   if (req.method === "POST") return report(req, res);
-  if (KEY) res.setHeader("X-Robots-Tag", "noindex");
+  res.setHeader("X-Robots-Tag", "noindex");
   void send(req, res, (e) => { res.statusCode = e ? 500 : 404; res.end(e ? "error" : "not found"); if (e) console.error(req.url, e.message); });
 }).listen(Number(port), "127.0.0.1", () => console.log(`http://127.0.0.1:${port}/`));
