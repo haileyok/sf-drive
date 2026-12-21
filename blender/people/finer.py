@@ -1,0 +1,47 @@
+"""The pictures of the looks once more, as AVIF, beside the WebPs that export.py wrote:  py finer.py <folder> [at once] [one look …]
+Made from the baked picture and not from the WebP. The first quality that reaches 41 dB against it (skin and hair lie in the same picture as the cloth), and at least what the WebP has less
+half a decibel; what saves less than 15 % is left out. Nothing refers to them: avif.json says which file stands for which WebP. `py finer.py <folder> --use` puts their names into people.json."""
+import io, json, os, sys
+from concurrent.futures import ProcessPoolExecutor
+import numpy as np
+from PIL import Image
+from export import half, put, srgb
+from mh import WORK
+
+WANT = 41.
+
+
+def decibel(a, b): return 10 * np.log10(255 ** 2 / max(1e-9, float(np.mean(np.square(a.astype(np.float32) - b)))))
+
+
+def finer(folder, name, pictures, k):
+    z = np.load(WORK + f"baked/{name}/baked.npz"); o = []
+    for what, at in pictures.items():
+        a = z[f"{what}{k}"]; a = srgb(a) if what == "colour" else half(a) if k and what in ("bump", "hollow") else a; a = np.asarray(Image.fromarray(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)).convert("RGB")); im = Image.fromarray(a); had = os.path.getsize(f"{folder}/{at}"); was = decibel(np.asarray(Image.open(f"{folder}/{at}").convert("RGB")), a); want = max(min(WANT, was + 6), was - .5)
+        for q in (50, 58, 66, 74, 82, 88):
+            b = io.BytesIO(); im.save(b, "AVIF", quality=q, subsampling="4:4:4", speed=4); e = decibel(np.asarray(Image.open(io.BytesIO(b.getvalue())).convert("RGB")), a)
+            if e >= want: break
+        d = b.getvalue(); f = None
+        if len(d) < .85 * had: h = put(folder, at.rsplit(".", 2)[0], "avif", d); f = h
+        o.append((at, f, had, len(d), q, was, e))
+    return o
+
+
+if __name__ == "__main__":
+    folder = sys.argv[1]; d = json.load(open(folder + "/people.json"))
+    if "--use" in sys.argv:
+        of = json.load(open(folder + "/avif.json"))
+        for p in [l["pictures"] for l in d["looks"]] + [f["pictures"] for l in d["looks"] for f in l["forms"] if f and "pictures" in f]:
+            for k in p: p[k] = of.get(p[k], p[k])
+        json.dump(d, open(folder + "/people.json.part", "w"), separators=(",", ":")); os.replace(folder + "/people.json.part", folder + "/people.json"); sys.exit()
+    only = sys.argv[3:]; jobs = []
+    for l in d["looks"]:
+        if only and l["name"] not in only: continue
+        jobs.append((l["name"], l["pictures"], 1)); jobs += [(l["name"], l["forms"][0]["pictures"], 0)] if l["forms"][0] and "pictures" in l["forms"][0] else []
+    of = {}; a = b = 0
+    with ProcessPoolExecutor(int(sys.argv[2]) if len(sys.argv) > 2 else 6) as pool:
+        for r in pool.map(finer, [folder] * len(jobs), *zip(*jobs)):
+            for at, f, had, now, q, was, e in r:
+                a += had; b += now if f else had; print(f"{at} {had} -> {now if f else 'stays'} q{q} webp {was:.1f} dB, avif {e:.1f} dB", flush=True)
+                if f: of[at] = f
+    json.dump(of, open(folder + "/avif.json", "w"), separators=(",", ":")); print(f"{len(of)} pictures, {a / 1e6:.1f} MB -> {b / 1e6:.1f} MB")
