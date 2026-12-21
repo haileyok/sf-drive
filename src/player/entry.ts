@@ -35,6 +35,8 @@ const BODY: Track = [
 const TRUNK: Track = [
   [0, 3, 0, 4, 0], [0.4, 9, 2, 9, 3], [0.75, 7, 2, 7, 2], [1.36, 8, 3, 8, -1], [1.7, 25, 10, 14, 1], [1.95, 27, 12, 16, -12], [2.14, 20, 12, 15, -8], [2.38, -2, 9, 8, 0], [2.6, -11, 5, 2, 9], [2.84, -14, 4, 1, 7], [SPAN, -16, 3, 3, 0],
 ];
+/** degrees the head turns to the right: a look back along the street before the door goes out into it, from beside the car and from the seat */
+const GLANCE_IN: Track = [[0, 34], [0.2, 66], [0.4, 66], [0.86, 0], [SPAN, 0]], GLANCE_OUT: Track = [[0, 0], [2.28, 0], [2.6, -66], [2.94, -68], [SPAN, -56]];
 /** heel on the ground: x, height above the ground outside or the floor of the car, z, turn, toe up */
 const RIGHT: Track = [
   [0, -1.31, 0, -0.94, 1.5, 0], [0.92, -1.31, 0, -0.94, 1.5, 0], [1.14, -1.15, 0.1, -0.6, 1.0, -0.25], [1.36, -1.0, 0, -0.21, 0.55, 0], [1.46, -0.98, 0.02, -0.2, 0.52, -0.2], [1.72, -0.72, 0.43, 0.16, 0.3, -0.15], [1.92, -0.42, 0.33, 0.3, 0.1, 0.1],
@@ -63,8 +65,8 @@ export class Entry {
 
   constructor(private readonly rig: Rig, private readonly seat: Seat) { this.from[5] = this.from[15] = 1; }
 
-  /** Sets her bones for the moment `t`; `ground`: height of the road beside the car in the car's axes. Gives her matrix in the world. */
-  pose(t: number, ground: number, car: Float32Array, wheel: number): Float32Array {
+  /** Sets her bones for the moment `t`; `ground`: height of the road beside the car in the car's axes. `leaves`: she gets out. Gives her matrix in the world. */
+  pose(t: number, ground: number, car: Float32Array, wheel: number, leaves = false): Float32Array {
     const { rig, seat, from, hip } = this, q = rig.q, at = rig.at, out = Math.max(0, Math.min(1, (2.0 - t) / 0.6)), low = ground * out * out * (3 - 2 * out);
     this.t = t; this.door = track(DOOR, t, 1);
     const yaw = track(BODY, t, 4), c = Math.cos(yaw), s = Math.sin(yaw);
@@ -79,8 +81,8 @@ export class Entry {
     const set = (n: string, x: number, y = 0, z = 0) => {
       const i = rig.index(n) * 4, a = x * D * 0.5, b = y * D * 0.5, d = z * D * 0.5; q[i] = Math.sin(a); q[i + 1] = Math.sin(b); q[i + 2] = Math.sin(d); q[i + 3] = Math.sqrt(Math.max(0, 1 - q[i] ** 2 - q[i + 1] ** 2 - q[i + 2] ** 2));
     };
-    const [bow, bend, nod, side] = [1, 2, 3, 4].map((k) => track(TRUNK, t, k));
-    set("hips", bow, 0, side * 0.4); set("spine1", bend * 0.8, 0, side * 0.6); set("spine2", bend, 0, side * 0.6); set("chest", bend, 0, side * 0.5); set("neck", nod * 0.6, 0, -side * 0.4); set("head", nod * 0.5, 0, -side * 0.4);
+    const [bow, bend, nod, side] = [1, 2, 3, 4].map((k) => track(TRUNK, t, k)), look = track(leaves ? GLANCE_OUT : GLANCE_IN, t, 1);
+    set("hips", bow, 0, side * 0.4); set("spine1", bend * 0.8, 0, side * 0.6); set("spine2", bend, 0, side * 0.6); set("chest", bend, look * 0.12, side * 0.5); set("neck", nod * 0.6, look * 0.38, -side * 0.4); set("head", nod * 0.5, look * 0.5, -side * 0.4);
     set("tail2", Math.max(-24, 6 - Math.max(0, bow + bend * 2.8 + nod - 12) * 0.5)); set("tail3", 4);
     fingers(rig, 0.3 + 0.35 * Math.max(track(LEFT_HOLD, t, 1), track(LEFT_HOLD, t, 2), track(LEFT_HOLD, t, 3)));
     rig.shift.fill(0);

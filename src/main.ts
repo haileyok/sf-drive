@@ -236,7 +236,7 @@ async function start() {
   const drive = new Drive(camera, heights, traffic, props);
   // the player on foot: girl=0 leaves her out, pictures (hud=0) only have her when they ask for her
   const player = /[?&]girl=0/.test(location.search) || (picture && !/[?&]girl\b/.test(location.search)) ? null : new Player(scene, camera, heights, props, traffic, drive, post.movers, shadows, env, lamps);
-  if (player) part(rest, "player", streets.then(() => player.load()));
+  if (player) { const girl = streets.then(() => player.load()); part(rest, "player", girl); part(rest, "player from close by", Promise.all([girl, seen]).then(() => player.finer())); }
   // everybody else on foot: people=0 leaves them out, people=<folder>/ takes other figures
   const who = new URLSearchParams(location.search).get("people"), crowd = who === "0" ? null : new Crowd(scene, shadows);
   if (crowd) part(rest, "people", poles.catch(() => {}).then(() => seen).then(() => crowd.load(turn, who || undefined)));
