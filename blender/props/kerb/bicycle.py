@@ -7,9 +7,9 @@ from surf import smax, smin
 
 COLOURS = [(.42, .03, .03), (.03, .03, .035), (.05, .16, .28), (.55, .56, .57), (.04, .17, .11), (.70, .36, .03), (.60, .60, .54), (.10, .03, .14), (.02, .20, .24)]
 KINDS = dict(  # tyre: half its width; bb, seat: where the tubes meet (x, z); head: top and bottom of the head tube; axles
-    road=dict(R=.335, tyre=.0135, rear=-.41, front=.585, bb=(0, .270), seat=(-.150, .790), head=((.385, .795), (.420, .665)), post=.17, bar="drop", tube=.0165),
+    road=dict(R=.335, tyre=.0135, rear=-.41, front=.585, bb=(0, .270), seat=(-.150, .790), head=((.385, .795), (.420, .665)), post=.17, bar="drop", stem=.050, tube=.0165),
     city=dict(R=.340, tyre=.0195, rear=-.46, front=.640, bb=(0, .285), seat=(-.175, .740), head=((.395, .890), (.452, .720)), post=.13, bar="swept", tube=.0165, fenders=1, rack=1),
-    mtb=dict(R=.345, tyre=.0270, rear=-.435, front=.660, bb=(0, .310), seat=(-.150, .720), head=((.420, .830), (.462, .720)), post=.20, bar="flat", tube=.0195, shocks=1),
+    mtb=dict(R=.345, tyre=.0270, rear=-.435, front=.660, bb=(0, .310), seat=(-.150, .720), head=((.420, .830), (.462, .720)), post=.20, bar="flat", stem=.035, rise=.028, sweep=.045, tube=.0195, shocks=1),
     share=dict(R=.330, tyre=.0230, rear=-.48, front=.660, bb=(0, .285), seat=(-.170, .620), head=((.380, .880), (.452, .660)), post=.22, bar="swept", tube=.030, fenders=1, low=1, basket=1),
     # with a motor in the rear wheel and a battery on the lower tube
     ebike=dict(R=.345, tyre=.0260, rear=-.48, front=.670, bb=(0, .290), seat=(-.175, .665), head=((.385, .910), (.450, .715)), post=.20, bar="swept", tube=.024, fenders=1, rack=1, low=1, motor=.105, battery=1),
@@ -24,7 +24,12 @@ def grips(k):
     """where the stem leaves the head tube, and the middle of the handlebar"""
     ht, hb = (np.array([q[0], 0, q[1]], float) for q in k["head"])
     s0 = ht + (ht - hb) / np.linalg.norm(ht - hb) * ((.055 if k["bar"] != "swept" else .10) + k.get("rise", 0))
-    return s0, s0 + [{"drop": .095, "flat": .060, "swept": .035}[k["bar"]], 0, .010]
+    return s0, s0 + [k.get("stem", {"drop": .095, "flat": .060, "swept": .035}[k["bar"]]), 0, .010]
+
+
+def bars(k):
+    """a handlebar that isn't a racing one: how far its ends lie back, and half its width"""
+    return (k.get("sweep", .0), .31) if k["bar"] == "flat" else (.17, .28)
 
 
 def wheel(m, x, R, t, rim="steel", hub=.030, rotor=0., motor=0.):
@@ -126,19 +131,7 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
             m.tube("chain", [bb + nrm * s * ring + [0, y, 0], ra + nrm * s * cog * .95 + [0, y, 0]], .0036, (4, 3, 3), sw="dark")
         if k["bar"] != "swept" and not b.get("single"):
             m.box("mech", "black", tuple(ra + [.012, y - .008, -.075]), (.010, .006, .045), .003)
-    # seat
-    u = (st - bb) / np.linalg.norm(st - bb)
-    top = st + u * (k["post"] + b.get("up", 0))
-    if not b.get("stripped"):
-        m.tube("post", [st, top], .0135, (10, 6, 3), sw="steel" if g.random() < .5 else "black")
-        w = .070 if k["bar"] == "drop" else .092
-
-        def saddle(Q):
-            x, y_, z = Q[..., 0] - top[0], Q[..., 1], Q[..., 2] - top[2]
-            h = np.interp(x, (-.13, -.06, .05, .14), (w, w * .88, w * .36, .020))
-            e = smax(np.abs(y_) - h, np.maximum(-.135 - x, x - .140), .030)
-            return smax(e, np.abs(z - .018 + (y_ / .10) ** 2 * .018 - .010 * np.clip(-x / .13, 0, 1)) - .016, .014)
-        m.solid("saddle", "rubber", saddle, top - [.16, .12, .05], top + [.17, .12, .07], .0085, .0007, .2, (.6, .6, .62) if g.random() < .7 else (1.6, .75, .35), nw=.08)
+    under = None if b.get("noseat") else seat(m, k, b, st, bb, g)
     # handlebar
     s0, c = grips(k)
     m.tube("stem", [ht, s0, c], .0145, (8, 5, 3), sw="black" if k["bar"] != "swept" else "steel")
@@ -152,7 +145,7 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
                 m.box("lever", "black", tuple(c + [.120, s * .21, .012]), (.022, .012, .020), .006)
                 m.tube("lever", [c + [.135, s * .21, 0], c + [.152, s * .212, -.050], c + [.140, s * .213, -.10]], .0050, (6, 4, 3), sw="steel")
     else:
-        sweep_, half = (.0, .31) if k["bar"] == "flat" else (.17, .28)
+        sweep_, half = bars(k)
         for s in (-1, 1):
             q = c + np.array([[0, 0, 0], [.01, s * .10, .012], [-sweep_ * .35, s * (half - .09), .020], [-sweep_, s * half, .008]])
             m.tube("bar", q, .0110, (8, 5, 3), sw="steel" if k["bar"] == "swept" else "black")
@@ -171,7 +164,8 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
                 mid = (a_ + b_) / 2 + [.13, s * .02, .03]
                 m.tube("cable", (1 - t) ** 2 * a_ + 2 * t * (1 - t) * mid + t ** 2 * b_, .0024, (4, 3, 3), sw="black")
         if g.random() < .8 or k.get("rack"):
-            m.box("lamp", "red", tuple(top - u * .07 + [-.030, 0, 0]), (.012, .017, .020), .005)
+            if under is not None:
+                m.box("lamp", "red", tuple(under), (.012, .017, .020), .005)
             m.box("lamp", "lens", tuple(c + [.030, .045, .018]), (.022, .016, .016), .006)
     if k.get("fenders") and m.lod < 2:
         for x, a0, a1, R in ((k["rear"], .25, 2.9, R), (k["front"], .75, 2.7, Rf)):
@@ -220,6 +214,23 @@ def bicycle(m, b, at=(0, 0, 0), lean=0., yaw=0.):
         q = m.out[i]
         v, n = (rot(rot(np.asarray(z, float), "x", lean), "z", yaw) for z in (q[2], q[4]))
         m.out[i] = (*q[:2], v + np.asarray(at, float), q[3], n, *q[5:])
+
+
+def seat(m, k, b, st, bb, g):
+    """the saddle on its post, which goes down into the tube so far that it can be pulled out. Returns where a lamp hangs."""
+    u = (st - bb) / np.linalg.norm(st - bb)
+    top = st + u * (k["post"] + b.get("up", 0))
+    if not b.get("stripped"):
+        m.tube("post", [st - u * .10, top], .0135, (10, 6, 3), sw="steel" if g.random() < .5 else "black")
+        w = .070 if k["bar"] == "drop" else .092
+
+        def saddle(Q):
+            x, y_, z = Q[..., 0] - top[0], Q[..., 1], Q[..., 2] - top[2]
+            h = np.interp(x, (-.13, -.06, .05, .14), (w, w * .88, w * .36, .020))
+            e = smax(np.abs(y_) - h, np.maximum(-.135 - x, x - .140), .030)
+            return smax(e, np.abs(z - .018 + (y_ / .10) ** 2 * .018 - .010 * np.clip(-x / .13, 0, 1)) - .016, .014)
+        m.solid("saddle", "rubber", saddle, top - [.16, .12, .05], top + [.17, .12, .07], .0085, .0007, .2, (.6, .6, .62) if g.random() < .7 else (1.6, .75, .35), nw=.08)
+    return top - u * .07 + [-.030, 0, 0]
 
 
 def haul(m, k, T, P, hb, fa, col, b):

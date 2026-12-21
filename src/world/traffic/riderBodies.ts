@@ -37,13 +37,14 @@ const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes", "helmet"] as co
 
 interface Range { corner: number; corners: number; tri: number; tris: number; file: string }
 export interface Clip { first: number; moments: number; seconds: number }
+type Files = Record<"colour" | "tint" | "bump" | "hollow", string>;
 /** One look in riders.json. `bike`: which of the ten bicycles it sits on (contacts.json, blender/props/kerb/rider.py --fit); `clips`: names in the list of clips. */
 export interface BodyFile {
-  name: string; bike: number; pictures: Record<"colour" | "tint" | "bump" | "hollow", string>; tint: Partial<Record<(typeof PARTS)[number], number[][]>>;
+  name: string; bike: number; /** metres that its saddle is pulled out */ saddle?: number; /** 1024 for the finer form, 512 for the other */ pictures: Files; far: Files; tint: Partial<Record<(typeof PARTS)[number], number[][]>>;
   clips: Record<"ride" | "stop" | "right" | "left", string>; forms: [Range, Range];
 }
 interface BodiesFile { moves: string; rows: number; clips: Record<string, Clip>; looks: BodyFile[] }
-export interface Body { look: number; ride: Clip; stop: Clip; right: Clip; left: Clip; choices: number[] }
+export interface Body { look: number; saddle: number; ride: Clip; stop: Clip; right: Clip; left: Clip; choices: number[] }
 
 const VERTEX = /* glsl */ `
 uniform highp usampler2D rbCorners; uniform highp sampler2D rbMoves; uniform highp sampler2D rbLooks;
@@ -155,7 +156,8 @@ export class RiderBodies {
   /** for each look the first corner of its two forms, and the first index and how many */
   private readonly forms: { corner: number; at: number; count: number }[][] = [];
   private shapes: Shapes;
-  private pictures: Pictures;
+  /** for the finer form and for the other */
+  private pictures: [Pictures, Pictures];
   private readonly engine: Engine;
   private readonly shade: Effect;
   private readonly bound = new Map<Effect, WebGLVertexArrayObject>();
@@ -169,9 +171,9 @@ export class RiderBodies {
     this.shapes = {
       rbCorners: this.raw("rider corners", new Uint32Array(4), 1, 1, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), rbMoves: this.raw("rider moves", new Uint16Array(4), 1, 1, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT),
       rbLooks: this.raw("rider looks", new Float32Array(4), 1, 1, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT) };
-    this.pictures = { cwColour: none(), cwBump: none() };
+    this.pictures = [{ cwColour: none(), cwBump: none() }, { cwColour: none(), cwBump: none() }];
     m.metallic = 0; m.roughness = 0.8; m.maxSimultaneousLights = 4;
-    new BodiesPlugin(m, () => [this.shapes, this.pictures]);
+    new BodiesPlugin(m, () => [this.shapes, this.pictures[0]]);
     this.shade = engine.createEffect(SHADE, [], ["see", "thin", "rbWho", "rbDraw"], Object.keys(this.shapes), "") as Effect;
     this.mesh = this.build(new Uint16Array([0, 1, 2]), 3);
     this.mesh.material = m;
@@ -222,25 +224,26 @@ export class RiderBodies {
       }));
       PARTS.forEach((p, k) => (l.tint[p]?.length ? l.tint[p] : [[0.5, 0.5, 0.5]]).slice(0, 8).forEach((q, j) => table.set(q, (i * LOOK_WIDE + PALETTES + k * 8 + j) * 4)));
     });
-    const picture = async (name: string, size: number, a: "colour" | "bump", b: "tint" | "hollow") => {
+    const picture = async (name: string, size: number, set: "pictures" | "far", a: "colour" | "bump", b: "tint" | "hollow") => {
       const p = new LayerTexture(this.scene, name);
       p.wrapU = p.wrapV = Texture.CLAMP_ADDRESSMODE; p.anisotropicFilteringLevel = 8;
-      await fillArray(p, size, looks.map((l) => dir + l.pictures[a]), { alpha: looks.map((l) => dir + l.pictures[b]) }, turn);
+      await fillArray(p, size, looks.map((l) => dir + l[set][a]), { alpha: looks.map((l) => dir + l[set][b]) }, turn);
       return p as unknown as BaseTexture;
     };
-    const pictures = { cwColour: await picture("rider colour", 1024, "colour", "tint"), cwBump: await picture("rider bump", 1024, "bump", "hollow") };
+    const set = async (size: number, of: "pictures" | "far"): Promise<Pictures> => ({ cwColour: await picture(`rider colour ${size}`, size, of, "colour", "tint"), cwBump: await picture(`rider bump ${size}`, size, of, "bump", "hollow") });
+    const far = await set(512, "far"), near = await set(1024, "pictures");
     await turn();
-    const old = [...Object.values(this.shapes), ...Object.values(this.pictures)];
+    const old = [this.shapes, ...this.pictures].flatMap((o) => Object.values(o));
     this.shapes = {
       rbCorners: this.raw("rider corners", corners, WIDE, h, C.TEXTUREFORMAT_RGBA_INTEGER, C.TEXTURETYPE_UNSIGNED_INTEGER), rbMoves: this.raw("rider moves", rowsOf, 72, rows, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_HALF_FLOAT),
       rbLooks: this.raw("rider looks", table, LOOK_WIDE, looks.length, C.TEXTUREFORMAT_RGBA, C.TEXTURETYPE_FLOAT) };
-    this.pictures = pictures;
+    this.pictures = [near, far];
     for (const o of old) o.dispose();
     this.bound.clear();
     this.fill(this.mesh, tris, most, this.mesh.getBoundingInfo(), this.engine);
     looks.forEach((l, look) => {
       const of = (k: keyof BodyFile["clips"]) => { const e = clips[l.clips[k]]; if (!e) throw new Error(`riders.json: ${l.name} has no clip ${k}`); return e; };
-      (this.on[l.bike] ??= []).push({ look, ride: of("ride"), stop: of("stop"), right: of("right"), left: of("left"), choices: PARTS.map((p) => Math.min(8, l.tint[p]?.length || 1)) });
+      (this.on[l.bike] ??= []).push({ look, saddle: l.saddle ?? 0, ride: of("ride"), stop: of("stop"), right: of("right"), left: of("left"), choices: PARTS.map((p) => Math.min(8, l.tint[p]?.length || 1)) });
     });
   }
 
@@ -267,7 +270,7 @@ export class RiderBodies {
   }
   private draw(): void {
     this.known = true;
-    this.pass(this.engine._currentEffect, 0);
+    this.pass(this.engine._currentEffect, 0, this.pictures);
   }
   private cast(): void {
     const see = this.shadows!.getCascadeTransformMatrix(view.map), fx = this.shade;
@@ -278,8 +281,8 @@ export class RiderBodies {
     fx.setFloat("thin", 0.006);
     this.pass(fx, 1);
   }
-  /** `coarse`: no finer form than this. */
-  private pass(fx: Effect, coarse: number): void {
+  /** `coarse`: no finer form than this; `pictures`: of each form, those of the first are on. */
+  private pass(fx: Effect, coarse: number, pictures?: [Pictures, Pictures]): void {
     const e = this.engine, gl = e._gl, { seen } = this;
     if (!seen.length) return;
     const shape = this.mesh.geometry as unknown as Shape;
@@ -288,12 +291,16 @@ export class RiderBodies {
     e.bindVertexArrayObject(vao, shape.getIndexBuffer());                 // through Babylon, so that it knows what is bound
     fx.setFloatArray4("rbWho", this.who);
     e.applyStates();
+    let on = 0;
     for (const r of seen) {
-      const form = Math.max(coarse, r.form), { corner, at, count } = this.forms[r.look][form];
+      const form = Math.max(coarse, r.form);
+      if (pictures && form !== on) for (const [k, t] of Object.entries(pictures[(on = form)])) fx.setTexture(k, t);
+      const { corner, at, count } = this.forms[r.look][form];
       fx.setFloat3("rbDraw", r.first, corner, form);
       gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, at * 2, r.n);
       this.scene._activeIndices.addCount(count * r.n, false);
     }
+    if (on) for (const [k, t] of Object.entries(pictures![0])) fx.setTexture(k, t);
     e._reportDrawCall(seen.length);
   }
 }
