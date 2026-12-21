@@ -400,7 +400,7 @@ async function start() {
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
     world.update(camera.position.x, camera.position.y, camera.position.z);
-    houses.update(camera.position.x, camera.position.y, camera.position.z);
+    houses.update(camera.position.x, camera.position.y, camera.position.z, gaze ? aim : camera.yaw);
     signals.update(dt);
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";

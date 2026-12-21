@@ -133,8 +133,9 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
     // paint lifts where water stands and where the sun bakes, in a few spots and mostly along the lower edges of boards: grey wood and old primer under it. About one per cent of a neglected wall, nothing on a kept one
     float need = clamp(wear * 0.9 + splash * 0.5 + min(shade, 0.5) * 0.3 + bake * 0.35 - 0.30, 0.0, 0.8);
     vec2 g = vec2(texture(fNoise, uvm * vec2(0.071, 0.093) + sd * 0.23).r, texture(fNoise, uvm * vec2(0.23, 0.19) + sd * vec2(0.7, 0.2)).r) - 0.5;
-    float spot = smoothstep(0.44, 0.70, texture(fNoise, uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), edge = boards ? exp(-5.0 * fract(uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}))) : 0.3;
-    float v = texture(fNoise, uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6)).r * 0.78 + texture(fNoise, uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
+    float spot = smoothstep(0.44, 0.70, texture(fNoise, uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), at = uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}), edge = boards ? exp(-5.0 * fract(at)) : 0.3;
+    // each board peels for itself
+    float v = texture(fNoise, uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6) + (boards ? fh1(floor(at) * 0.73 + sd) : 0.0)).r * 0.78 + texture(fNoise, uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
     float th = 0.80 - need * (0.04 + 0.25 * spot) - 0.24 * edge * need * (0.1 + 0.9 * spot), fl = smoothstep(th, th + 0.02, v) * close, rim = smoothstep(th - 0.03, th, v) * close - fl;
     c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * texture(fNoise, uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
   }
