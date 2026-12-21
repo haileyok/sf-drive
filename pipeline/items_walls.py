@@ -222,7 +222,7 @@ class Walls:
                         if clear(a - o * .3, foot) and count("climbers", P.put(e[0], a, foot - .02, np.arctan2(*-o), k2, "wall face")):
                             taken.append((s0, 1.6))
                     continue
-                if v < .38 and lived and caps and high < 2.1 and not railed and T[j] in ("paved", "lawn", "bed"):      # pots on its top
+                if v < .36 and lived and caps and high < 2.1 and not railed and T[j] in ("paved", "lawn", "bed"):      # pots on its top
                     for i in range(1 + int(3 * rnd("cn", *k2))):
                         e = s0 + i * (.42 + .3 * rnd("cg", *k2, i))
                         if e > L - .3 or not ok(e, .3):
