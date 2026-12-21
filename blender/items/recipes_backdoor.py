@@ -317,7 +317,7 @@ def chained_tables(k):
     k.box(A[-1] + [0, 0, -.045], (.05, .022, .045), Mat("steel", "#b8963a", .3, wear=.2, dirt=.3), .005), k.tube([A[-1] + [-.015, 0, -.024], A[-1] + [-.015, 0, .008], A[-1] + [.015, 0, .008], A[-1] + [.015, 0, -.024]], .0045, STEEL, 6)
 
 
-@kind("egg_cases", 3, {"grocery": 1.5, "restaurant": 1.5, "market": 1}, "food", scale=(1, 1), budget=8000, coarse=900)
+@kind("egg_cases", 3, {"grocery": 1.5, "restaurant": 1.5, "market": 1}, "food", scale=(1, 1), budget=8000, coarse=1900, own=True)
 def egg_cases(k):
     """eggs on trays of grey pulp: in their case, in a tower, with a few eggs still in the topmost"""
     n = k.n
@@ -332,10 +332,10 @@ def egg_cases(k):
         k.grid(f, m, m, pulp, thick=.002 if near else 0, sharp=75)
         for i in range(N if eggs else 0):
             for j in range(N):
-                if eggs(i, j) and (near or (i + j) % 2 == 0):
+                if eggs(i, j):
                     c = ["#c98f66", "#d8a882", "#e9e0d0", "#b87a52"][(i * 3 + j * 5 + n) % 4] if n != 1 else "#ece6da"
                     with k.at((i - 2.5) * s, (j - 2.5) * s, z + .036, k.u(-7, 7), k.u(-7, 7)):
-                        k.lathe([(.0195, -.006), (.0212, .004), (.0185, .015), (.0105, .0232), (0, .026)] if near else [(.021, 0), (.013, .02), (0, .026)], Mat("ceramic", c, .55, wear=0, dirt=.04, var=.05), 9 if near else 5, sharp=180)
+                        k.lathe([(.0195, -.006), (.0212, .004), (.0185, .015), (.0105, .0232), (0, .026)] if near else [(.0215, .002), (.0125, .021), (0, .025)], Mat("ceramic", c, .55, wear=0, dirt=.04, var=.05), 9 if near else 5, sharp=180)
     if n == 0:
         k.box((0, 0, .15), (.64, .33, .30), KRAFT, .004, (4, 3, 3)), k.box((0, -.1665, .17), (.30, .001, .12), Mat("paper", "#c8402c", .8, wear=0, dirt=.1), 0)
         words(k, "FRESH EGGS", "ArchivoBlack", .040, "#f0ece0", 0, -.168, .19, .26, deep=.001), words(k, "30 DOZEN", "ArchivoBlack", .024, "#f0ece0", 0, -.168, .14, .16, deep=.001)
@@ -350,6 +350,8 @@ def egg_cases(k):
                 tray(0, lambda a, b, i=i: a in (0, 5) or b in (0, 5) or i == 4, i == 4)
     else:
         for x, m in ((-.17, 13), (.17, 8)):
+            if not near:
+                k.box((x, 0, .0145 * m / 2 + .012), (W * .97, W * .97, .0145 * m + .006), pulp, 0)
             for i in range(m):
                 with k.at(x + k.u(-.004, .004), k.u(-.004, .004), .0145 * i, rz=k.u(-1, 1)):
                     if i in (0, m - 1):

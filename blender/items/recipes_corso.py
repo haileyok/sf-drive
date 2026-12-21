@@ -304,7 +304,7 @@ def giant_food(k):
         k.lathe([(0, .40), (.20, .44), (.25, .62), (.20, .84), (.10, 1.0), (0, 1.06)], P("#6a7a3a"), 24)
 
 
-@kind("seedling_table", 3, {}, "garden", scale=(1, 1), budget=16000, coarse=2000)
+@kind("seedling_table", 3, {}, "garden", scale=(1, 1), budget=16000, coarse=3400, own=True, grown=True)
 def seedling_table(k):
     """a table before a garden shop or on the market with young plants in trays: herbs, lettuce, tomatoes, succulents in small pots, with their prices"""
     n = k.n
@@ -333,26 +333,31 @@ def seedling_table(k):
             for j in range(3):
                 x, y = tx - .185 + .0925 * i, ty - .10 + .10 * j
                 p = (x, y, top + .012)
+                if k.lod == 2 and (i + j) % 2:
+                    continue
                 if n == 1 or what == 5:
                     k.lathe([(0, 0), (.028, 0), (.038, .062), (.034, .062), (.032, .054)], Mat("terracotta", "#a8623e", .9, wear=.2, dirt=.3), 12, c=p), k.lathe([(0, .056), (.033, .054)][::-1], earth, 9, c=p)
-                    rosette(k, (x, y, p[2] + .056), .036 * g.uniform(.8, 1.15), ["#8aa088", "#9a8a90", "#a8b48a", "#6f8a7a"][(i + j + t) % 4], 9 if not k.lod else 4, .5, "#b86a6a" if (i + t) % 3 == 0 else None, 60, 2)
+                    rosette(k, (x, y, p[2] + .056), .036 * g.uniform(.8, 1.15), ["#8aa088", "#9a8a90", "#a8b48a", "#6f8a7a"][(i + j + t) % 4], (9, 4, 2)[k.lod], .5, "#b86a6a" if (i + t) % 3 == 0 else None, 60, 2)
                     continue
-                k.box((x, y, p[2] + .028), (.082, .082, .056), tray, .004, taper=1.12), k.box((x, y, p[2] + .055), (.078, .078, .003), earth, 0)
+                if not k.lod:
+                    k.box((x, y, p[2] + .028), (.082, .082, .056), tray, .004, taper=1.12), k.box((x, y, p[2] + .055), (.078, .078, .003), earth, 0)
+                elif i + j == 0:
+                    k.box((tx, ty, p[2] + .042), (.45, .29, .030), earth, 0)
                 if g.random() < .06:
                     continue
                 q = (x + g.normal(0, .006), y + g.normal(0, .006), p[2] + .056)
-                m = 5 if not k.lod else 2
+                m = (5, 2, 0)[k.lod]
                 if what in (0, 3):                                                         # lettuce, green and red
                     for a in range(m + 2):
                         leaf(k, q, (math.cos(a * 1.05 + i), math.sin(a * 1.05 + i), .8), .062 * g.uniform(.8, 1.2), .05, lf(["#8fae4a", "#7a3a3a"][what == 3]), curl=.35, nv=3, fold=.2)
                 else:
                     h = (.0, .10, .17, 0, .08)[what] * g.uniform(.8, 1.2)
                     k.tube([q, (q[0] + g.normal(0, .008), q[1] + g.normal(0, .008), q[2] + h)], .0022, lf("#6a8a3a"), 4)
-                    for a in range(m + 3 if not k.lod else 3):
+                    for a in range((m + 3, 3, 2)[k.lod]):
                         z = q[2] + h * (.35 + .65 * a / (m + 2))
                         leaf(k, (q[0], q[1], z), (math.cos(a * 2.4), math.sin(a * 2.4), .35), (.036, .040, .055, 0, .045)[what] * (1.25 - .5 * a / 8) * (1.6 if k.lod else 1), (.022, .026, .03, 0, .012)[what] * (1.6 if k.lod else 1), lf(["#5a8a3a", "#4f7a34", "#5a7f3a", "#5a8a3a", "#8a9a8a"][what]), curl=.25, nv=2, fold=.2)
         with k.at(tx, ty - .172, top + .075, rx=-8):                                      # a card for each tray
-            k.box((0, 0, 0), (.11, .002, .075), Mat("paper", "#f3efe2", .8, wear=0, dirt=.05), 0), words(k, [("LETTUCE", "SUCCULENT", "TOMATO")[n] if t == 0 else "BASIL", "MINT", "CHARD", "RED LEAF", "SAGE", "SEDUM"][what] if n != 1 else ["SEDUM", "AEONIUM", "HAWORTHIA"][t % 3], "CaveatBrush", .024, "#1b1b1b", 0, -.0012, .014, .10, deep=.0003), words(k, ["3.50", "4 for 12", "2.95"][t % 3], "PermanentMarker", .022, "#b8261e", 0, -.0012, -.016, .08, deep=.0003)
+            k.box((0, 0, 0), (.11, .002, .075), Mat("paper", "#f3efe2", .8, wear=0, dirt=.05), 0), k.lod or words(k, [("LETTUCE", "SUCCULENT", "TOMATO")[n] if t == 0 else "BASIL", "MINT", "CHARD", "RED LEAF", "SAGE", "SEDUM"][what] if n != 1 else ["SEDUM", "AEONIUM", "HAWORTHIA"][t % 3], "CaveatBrush", .024, "#1b1b1b", 0, -.0012, .014, .10, deep=.0003), k.lod or words(k, ["3.50", "4 for 12", "2.95"][t % 3], "PermanentMarker", .022, "#b8261e", 0, -.0012, -.016, .08, deep=.0003)
 
 
 # ------------------------------------------------------------------ gardens

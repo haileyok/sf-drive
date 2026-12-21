@@ -291,7 +291,7 @@ def bush(k, c, r, labels, n, L, shape=(1, 1, 1), tint="#ffffff", low=-.35, start
 
 def rosette(k, c, r, tint, n=18, w=.42, tip=None, flat=66, nv=3):
     m = Mat("blade", tint, .55, wear=.1, dirt=.1, var=.12, dust=.15)
-    n, w = (n, w) if k.lod == 0 else (n // 2, w * 1.4)
+    n, w, nv = (n, w, nv) if k.lod == 0 else (n // 2, w * 1.4, min(nv, 2))
     for j in range(n):
         q = (j + 1) / n
         t = None if tip is None else (lambda u, v, a=lin(tint), b=lin(tip): a * (1 - np.clip(v * 1.8 - .9, 0, 1))[:, None] + b * np.clip(v * 1.8 - .9, 0, 1)[:, None])

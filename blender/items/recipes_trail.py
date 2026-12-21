@@ -727,11 +727,11 @@ def lunch_table(k):
             k.tube(spline([d * .04 + [0, 0, .22], d * .5 + [0, 0, .20], d * .80 + [0, 0, .24], d * .82 + [0, 0, .42]], 5), .021, leg, 8)
             with k.at(*(d * .82), .425):
                 k.lathe([(0, 0), (.16, 0), (.17, .012), (.16, .026), (0, .03)], c, 18)
-        for i in range(8):
+        for i in range(8 if not k.lod else 0):
             for j in range(8):
                 if (i + j) % 2 == 0:
                     k.box((-.175 + i * .05, -.175 + j * .05, .7565 if n == 4 else .7560), (.05, .05, .0016), Mat("paint", "#e9e6dc", .5, wear=.3, dirt=.3), 0, detail=i > 0)
-        k.box((0, 0, .7552 if n == 3 else .7556), (.42, .42, .0014), Mat("paint", "#1b1c1e", .5, wear=.3, dirt=.3), 0)
+        k.box((0, 0, .7552 if n == 3 else .7556), (.42, .42, .0014), Mat("paint", "#1b1c1e" if not k.lod else "#94928c", .5, wear=.3, dirt=.3), 0)
 
 
 @kind("yard_games", 9, {}, "school", scale=(1, 1), back=True, budget=6500, coarse=900, own=True)

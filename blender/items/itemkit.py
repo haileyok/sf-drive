@@ -690,7 +690,13 @@ class Look:
         P = np.asarray(fn(u.ravel(), v.ravel()), float)
         P = P if P.shape[-1] == 3 and P.ndim == 2 else np.stack(np.broadcast_arrays(*P), -1)
         if callable(kw.get("tint")):  # a colour for every point, from (u, v)
-            t = np.asarray(kw["tint"](u.ravel() if not s.lod or mat.layer not in ("leaf", "blade") else .5 + .6 * (u.ravel() - .5), v.ravel()), float)      # a coarse leaf has points at its margin only
+            f, a, b = kw["tint"], u.ravel(), v.ravel()
+            if not s.lod:
+                t = np.asarray(f(a, b), float)
+            elif mat.layer in ("leaf", "blade"):
+                t = np.asarray(f(.5 + .6 * (a - .5), b), float)      # a coarse leaf has points at its margin only
+            else:       # the mean of what is round each point: of four stripes half as many points would see two
+                t = np.mean([np.asarray(f(np.clip(a + i / 3 / nu, 0, 1), np.clip(b + j / 3 / nv, 0, 1)), float) for i in (-1, 0, 1) for j in (-1, 0, 1)], 0)
             kw["tint"] = np.concatenate([t, t]) if thick > 0 else t
         G = P.reshape(nv + 1, nu + 1, 3)
         uv01 = bool(mat.label or mat.layer in ("leaf", "blade", "rug")) if uv01 is None else uv01
@@ -2025,7 +2031,9 @@ def build(name, n, lod, cache, kept=None):
     if d["mount"]:
         k.ground, k.wall, k.centre = False, True, (0, 0)
     k.flat, k.grown = "sidewalk_flat" in d["places"], d["grown"]
+    cache["soft"] = d["group"] in SOFT
     d["fn"](k)
+    alone = d["own"] if not isinstance(d["own"], (tuple, set)) else n % d["base"] in d["own"]      # (0, 3): only these looks
     if lod == 0:
         cache["leaves"] = [dict(p) for p in k.parts if _leafy(p) and not p.get("petal")] + k.stars
     elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
@@ -2035,7 +2043,7 @@ def build(name, n, lod, cache, kept=None):
         cache["tris"] = min(d["budget"], sum(len(a["index"]) for _, a in kept))
         cache["size"] = max(np.max([a["position"].max(0) for _, a in kept], 0) - np.min([a["position"].min(0) for _, a in kept], 0))
         return kept
-    own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
+    own = lod == 1 and alone or lod == 2 and alone == 2      # simplifying would take the painting off
     out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else max(min(budget(cache, lod), d["coarse"]), 0 if d["grown"] or d["group"] in SOFT else roomy(cache, lod)), 0 if own else lod)
     if lod == 0:
         cache["tris"] = min(d["budget"], sum(len(a["index"]) for _, a in out))
@@ -2054,5 +2062,5 @@ def roomy(cache, lod):
 def budget(cache, lod):
     """triangles of the coarse form (14 to 45 m away: a metre is 100 to 30 pixels at 1440 lines) and of the far one (from 45 m on)"""
     if lod == 1:
-        return min(max(110, 360 * cache["size"]), 1300, max(110, cache["tris"] * .3))
+        return min(max(110, (360 if not cache.get("soft") else 500) * cache["size"]), 1300, max(110, cache["tris"] * .3))
     return min(max(28, 76 * cache["size"]), 280, max(28, cache["tris"] * .09))

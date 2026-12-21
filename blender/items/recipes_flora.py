@@ -209,19 +209,21 @@ def discs(k, C, N, r, tints, middle, seed=2, share=.5):
     k.add(np.concatenate([C[:, None], E], 1).reshape(-1, 3), (f[None] + (np.arange(n) * (s + 1))[:, None, None]).reshape(-1, 3), LEAF, np.tile(uv[f].reshape(-1, 2), (n, 1)), tint=T.reshape(-1, 3), sharp=80)
 
 
-def double(k, c, n, r, tints, rings=((1, 11, 82), (.72, 9, 58), (.45, 6, 32)), w=.36, seed=3, tip=None):
-    """a full flower: rings of petals (length, how many, degrees from the axis)"""
+def double(k, c, n, r, tints, rings=((1, 11, 82), (.72, 9, 58), (.45, 6, 32)), w=.36, seed=3, tip=None, leaves=False):
+    """a full flower: rings of petals (length, how many, degrees from the axis); leaves: a rosette of leaves, in the coarse form a star with eight points"""
     n = unit(np.asarray(n, float))
     e1 = unit(np.cross(n, (.3, .2, 1) if abs(n[2]) < .9 else (1, .2, 0)))
     e2 = np.cross(n, e1)
     if k.lod:                                                                              # a low cone
-        s = 6 if k.lod == 1 else 4
+        s = (6 if not leaves else 16) if k.lod == 1 else 4
         a, g = np.arange(s) / s * TAU, np.random.default_rng((k.seed, seed))
-        V = np.concatenate([[np.asarray(c, float) + n * r * .5], np.asarray(c, float) + (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2) * r * .88 + n * r * .1])
+        q = (r * .88 if not leaves or k.lod > 1 else r * np.where(np.arange(s) % 2, .60, 1.08))
+        V = np.concatenate([[np.asarray(c, float) + n * r * (.5 if not leaves else .16)], np.asarray(c, float) + (np.cos(a)[:, None] * e1 + np.sin(a)[:, None] * e2) * np.broadcast_to(q, s)[:, None] + n * (r * .1 if not leaves or k.lod > 1 else r * np.where(np.arange(s) % 2, .02, .30))[..., None]])
         F = np.array([[0, 1 + i, 1 + (i + 1) % s] for i in range(s)])
         uv = np.concatenate([[[.5, .5]], np.column_stack([.5 + .4 * np.cos(a), .5 + .4 * np.sin(a)])])
         t = lin(tints[int(g.integers(0, len(tints)))])
-        k.add(V, F, PETAL, uv[F].reshape(-1, 2), tint=np.concatenate([[t * .8], np.tile(t if tip is None else t * .55 + lin(tip) * .45, (s, 1))]), sharp=90)
+        w = np.ones((s, 1)) if not leaves or k.lod > 1 else np.where(np.arange(s) % 2, .38, .92)[:, None]           # dark between the leaves
+        k.add(V, F, PETAL, uv[F].reshape(-1, 2), tint=np.concatenate([[t * (.8 if not leaves else .7)], np.tile(t if tip is None else t * .55 + lin(tip) * .45, (s, 1)) * w]), sharp=90)
         return
     P, D, L = [], [], []
     for q, (l, m, a) in enumerate(rings):
@@ -790,7 +792,7 @@ def aeonium(k):
         t = np.array([q * math.cos(a), q * math.sin(a), h])
         k.tube([(t[0] * .25, t[1] * .25, 0), (t[0] * .8, t[1] * .8, h * .55), t], [.010, .006, .007], Mat("wood_grey", "#75695a", .95, wear=0, dirt=.2), 6)
         N = unit(np.array([t[0], t[1], .55]))
-        double(k, t, N, r, (c[i % len(c)],) if k.n == 4 else c, ((1, 12, 80), (.80, 10, 58), (.55, 7, 32)), w=.30, seed=20 + i, tip=tip)
+        double(k, t, N, r, (c[i % len(c)],) if k.n == 4 else c, ((1, 12, 80), (.80, 10, 58), (.55, 7, 32)), w=.30, seed=20 + i, tip=tip, leaves=True)
         if k.n == 3 and i % 3 == 0:
             m = 40
             z, b = np.linspace(0, 1, m), np.arange(m) * 2.39996
