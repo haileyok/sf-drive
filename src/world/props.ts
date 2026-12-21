@@ -19,6 +19,7 @@ import { track } from "../core/progress";
 import { inTurns, turning } from "../core/turns";
 import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
+import { Woods } from "../props-dev/woods";
 import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
 import { plainLook } from "../props-dev/plain";
@@ -269,6 +270,8 @@ export class Props {
   /** in the last round nobody could say what houses hide */
   private blind = false;
   private readonly far: FarTrees;
+  /** all trees of the city, for those beyond the tiles in reach */
+  readonly woods: Woods;
   private readonly looks = new Map<string, Grown[]>();
   private readonly beds: { key: string; size: number; bark: number }[] = [];
   /** what kerb() was asked last */
@@ -281,6 +284,7 @@ export class Props {
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {
     this.names = new BladeText(scene);
     this.far = new FarTrees(scene, "assets/props/", () => this.manifest, shadows);
+    this.woods = new Woods(scene, "assets/props/", () => this.manifest);
     this.gangs = new Gangs(scene, shadows);
   }
 
@@ -360,9 +364,12 @@ export class Props {
     return best;
   }
   private flying = 0;
+  /** the trees of the whole city are on their way: once what stands near has been fetched */
+  private asked = false;
   /** Begins what is next, a few files at a time once somebody looks around, so that what comes into sight doesn't wait behind what is far away. */
   private pump(): void {
     const most = TilePool.room > 50 ? 24 : 3;
+    if (!this.early && !this.asked && !((this.orders.get(this.next() ?? "")?.d ?? 1e9) < 200)) { this.asked = true; void this.woods.load(); }
     while (this.flying + softBusy() < most) {
       const file = this.next(), picture = this.early ? null : nextSoft(), o = file ? this.orders.get(file)! : null;
       if (picture && (!o || picture.d < o.d)) { void sharpen(picture); continue; }
@@ -884,9 +891,7 @@ export class Props {
             const tree = tall ? this.tree(kind, wx, wz, n[4], out) : null;
             const key = tree?.key ?? this.look(`${kind}.v${n[5] ?? 0}`, wx, wz, out) ?? this.look(kind, wx, wz, out) ?? this.resolve(kind, n[5] ?? 0);
             if (!key) continue;
-            // the list has some trees in lawns and yards at the height of the road; the ground there lies a kerb higher. Those that say how their ground lies stand right
-            const lie = tall && n.length > 8, top = tall && !lie && this.heights ? this.heights.walkAt(wx, wz) - n[1] : 0;
-            const p = this.make(key, wx, n[1] + (top > 0 && top < 0.4 ? top : 0), wz, tree?.heading ?? n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out.cars(wx, wz)) : n[6]) : -1, lamp ? this.lampGlow : null);
+            const p = this.make(key, wx, tall ? this.root(n, wx, wz) : n[1], wz, tree?.heading ?? n[3], tree?.scale ?? n[4], car ? (n[7] ?? 0) : 0, car ? (n[8] ?? 0) : 0, car ? (kind === "parked_car" ? paintFor(key, n[6], wx, wz, out.cars(wx, wz)) : n[6]) : -1, lamp ? this.lampGlow : null);
             if (kind === "street_blade") {
               p.text = [String(q[6] ?? ""), Number(q[7] ?? 0), n[5] === 1];
               const long = BladeText.length(p.text[0], p.text[2]);
@@ -895,7 +900,7 @@ export class Props {
             }
             out.add(p);
             if (kind === "cable_car") this.cable.set(`${Math.round(wx)},${Math.round(wz)}`, p);
-            const foot = tall ? this.foot(key, p, out, lie ? n : null) : null;
+            const foot = tall ? this.foot(key, p, out, n.length > 8 ? n : null) : null;
             if (foot) out.add(foot);
           }
         }
@@ -910,6 +915,12 @@ export class Props {
     if (this.tiles.get(id) !== "loading") return; // it has been left behind meanwhile
     this.tiles.set(id, tile);
     this.dirty = true;
+  }
+
+  /** The height a tree stands at. The list has some in lawns and yards at the height of the road; the ground there lies a kerb higher. Those that say how their ground lies stand right. */
+  private root(n: number[], x: number, z: number): number {
+    const top = n.length < 9 && this.heights ? this.heights.walkAt(x, z) - n[1] : 0;
+    return n[1] + (top > 0 && top < 0.4 ? top : 0);
   }
 
   /** Sorts things into cells, and in there by how far they are drawn, the farthest first. */
@@ -979,6 +990,7 @@ export class Props {
     // the usual breeze from the ocean, west to east
     wind.x = 0.09; wind.z = 0.03; wind.flutter = 0.022; wind.time = performance.now() / 1000; wind.motion = true;
     if (this.growing.length) this.spread();
+    this.woods.update();
     const lamp = Math.round(Math.min(1, Math.max(0, (this.env.night - 0.25) * 4)) * 20) / 20;
     if (lamp !== this.lampGlow[0]) {
       this.lampGlow[0] = lamp;
@@ -1159,7 +1171,7 @@ export class Props {
   /** Is anything in this circle near enough, and not wholly behind the viewer, beyond the reach of shadows? */
   private reaches(b: Box, range: number): boolean {
     const dx = b.cx - this.job.x, dz = b.cz - this.job.z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
-    if (away > Math.max(400, range)) return false;
+    if (away > Math.max(400, Math.min(range, this.woods.reach))) return false;
     if (away <= 70) return true;
     const along = dx * this.fx + dz * this.fz, side = Math.abs(dx * this.fz - dz * this.fx);
     return along * this.cut + side * this.cutSin > 0 && side * this.cut - along * this.cutSin <= b.r;
@@ -1169,14 +1181,14 @@ export class Props {
   private cell(c: Cell, horizon: typeof view.horizon): boolean {
     const { x, y, z } = this.job, { fx, fz, half, halfCos: hc, halfSin: hs } = this, b = c.box;
     let dx = b.cx - x, dz = b.cz - z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
-    if (away > (c.wait && c.range < 400 ? 400 : c.range) || !this.reaches(b, c.range)) return false;
+    if (away > (c.wait && c.range < 400 ? 400 : Math.min(c.range, this.woods.reach)) || !this.reaches(b, c.range)) return false;
     if (c.wait) this.want(c, x, z);
     if (horizon && (away > 120 || (away > 25 && c.high < 3)) && horizon.hides(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, 3.5)) return true;
     for (let k = 0; k < c.groups.length; k++) {
       const g = c.groups[k], q = g.box;
       dx = q.cx - x; dz = q.cz - z;
       away = Math.sqrt(dx * dx + dz * dz) - q.r;
-      if (away > (g.wait && g.range < 400 ? 400 : g.range)) continue;
+      if (away > (g.wait && g.range < 400 ? 400 : Math.min(g.range, this.woods.reach))) continue;
       // a cell's low things often hide where its trees don't
       if (horizon && g.things.length > 2 && g.high < c.high * 0.7 && (away > 120 || (away > 25 && g.high < 3)) && horizon.hides(q.x0, q.y0, q.z0, q.x1, q.y1, q.z1, 3.5)) continue;
       let all = half > 3, none = false;
@@ -1215,11 +1227,11 @@ export class Props {
 
   /** The things of a cell that may be seen or throw a shadow that is. `all`, `none`: whether the picture holds them, where that is known for the whole group. */
   private group(things: Placed[], x: number, y: number, z: number, horizon: typeof view.horizon, all: boolean, none: boolean): void {
-    const { fx, fz, cut, halfCos: hc, halfSin: hs } = this;
+    const { fx, fz, cut, halfCos: hc, halfSin: hs } = this, { reach } = this.woods;
     for (let i = 0; i < things.length; i++) {
       const p = things[i], dx = p.x - x, dz = p.z - z, dy = p.y - y, flat2 = dx * dx + dz * dz, d = Math.sqrt(flat2 + dy * dy);
       const sort = d > SHARED ? p.sort.plain : p.sort, k = sort.kind;
-      if (d > (k || p.far ? sort.range : 400)) continue; // what isn't here yet is asked for within 400 m
+      if (d > (k || p.far ? Math.min(sort.range, reach) : 400)) continue; // what isn't here yet is asked for within 400 m
       const along = dx * fx + dz * fz;
       if (d > 70 && along < cut * d) continue; // behind the camera, beyond the reach of its shadow
       if (!k) {
@@ -1388,7 +1400,7 @@ const KEEP = RANGE[0][1] + 60;
 const at = (i: number, j: number): number => ((j + 128) << 8) | (i + 128);
 
 /** What already stands in a tile that is being filled, so that nobody has to go through all of it for every new thing. */
-class Neighbours {
+export class Neighbours {
   readonly all: Placed[] = [];
   private readonly looks = new Map<string, Placed[]>();
   private readonly parked = new Map<number, Placed[]>();

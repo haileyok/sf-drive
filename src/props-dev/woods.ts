@@ -1,0 +1,103 @@
+// Every tree of the city beyond those that the lists of the streets near by hold (props.ts): some hundred thousand quads in one draw, no script.
+//
+// data/woods.bin (tools/woods.mjs) says what stands where, twelve bytes per tree, as the graphics card takes them. The pictures are those of farTrees.ts, a third as
+// large and all in one file (blender/props/woods.py), and light and colour come from the same lines of shader. Trees within `NEAR` fold up in the vertex shader;
+// round that distance both are drawn and dissolve into one another. All of it is fetched after the first picture; then the trees spread outwards.
+import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import { Constants } from "@babylonjs/core/Engines/constants";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture";
+import { Texture } from "@babylonjs/core/Materials/Textures/texture";
+import { Mesh } from "@babylonjs/core/Meshes/mesh";
+import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
+import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
+import type { Scene } from "@babylonjs/core/scene";
+import { texture } from "../core/net";
+import { farEnd, farMaterial, farPixel, type Woods as Pictures } from "./farTrees";
+import type { Manifest } from "./loader";
+
+/** blender/props/woods.py prints it */
+const WOODS = "woods.c12f76b0.json";
+/** From so far on they take over, m: the lists of the streets reach to 700 m. */
+const NEAR = 590, FULL = 690;
+/** So fast they spread, m per s, and how far the last of them stand from anywhere. */
+const SPREAD = 2600, ALL = 9000;
+interface Atlas { color: string; normal: string; size: [number, number]; at: Record<string, [number, number, number, number]> }
+
+export class Woods {
+  private readonly pictures: Pictures;
+  private readonly mesh: Mesh;
+  private born = 0;
+  private drawn = 0;
+  /** The lists of the streets need not hold trees farther away than this. */
+  reach = Infinity;
+  count = 0;
+
+  constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest) {
+    this.pictures = { color: farPixel(scene, true), map: farPixel(scene, false), table: this.table(new Float32Array(16), 1) };
+    const mesh = (this.mesh = new Mesh("trees of the city", scene)), v = new VertexData();
+    v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];
+    v.normals = [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1];
+    v.uvs = [0, 0, 1, 0, 1, 1, 0, 1];
+    v.indices = [0, 1, 2, 0, 2, 3];
+    v.applyToMesh(mesh);
+    mesh.material = farMaterial(scene, "impostor_woods", this.pictures);
+    mesh.receiveShadows = true;
+    mesh.isPickable = false;
+    mesh.alwaysSelectAsActiveMesh = true;
+    mesh.doNotSyncBoundingInfo = true;
+    mesh.freezeWorldMatrix();
+    // Babylon's own instances want a matrix each
+    (mesh as unknown as { _draw(sub: SubMesh, fill: number): void })._draw = (sub, fill) => scene.getEngine().drawElementsType(fill, sub.indexStart, sub.indexCount, this.drawn);
+    this.fill(new Uint8Array(12), 1);                                     // one that never shows, so that the program is made behind the loading screen
+  }
+
+  private table(data: Float32Array, rows: number): RawTexture {
+    return new RawTexture(data, 4, rows, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Texture.NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+  }
+  private fill(bytes: Uint8Array, n: number): void {
+    const engine = this.scene.getEngine(), b = new Buffer(engine, bytes, false, 12, false, true, true);
+    this.mesh.setVerticesBuffer(new VertexBuffer(engine, b, "woodAt", false, false, 12, true, 0, 4, VertexBuffer.UNSIGNED_SHORT, false, true));
+    this.mesh.setVerticesBuffer(new VertexBuffer(engine, b, "woodLook", false, false, 12, true, 8, 4, VertexBuffer.UNSIGNED_BYTE, false, true));
+    this.drawn = n;
+  }
+
+  /** After the first picture. Without its files the trees within the lists' reach stay all there are. */
+  async load(): Promise<void> {
+    try {
+      const get = async (url: string) => { const r = await fetch(url); if (!r.ok || /html/.test(r.headers.get("content-type") ?? "")) throw new Error(`${url}: HTTP ${r.status}`); return r; };
+      const [atlas, bytes] = await Promise.all([get(this.base + WOODS).then((r) => r.json() as Promise<Atlas>), get("data/woods.bin").then((r) => r.arrayBuffer())]);
+      const long = new DataView(bytes).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, long))) as { n: number; looks: string[] };
+      const { kinds, materials } = this.manifest(), rows = new Float32Array(head.looks.length * 16), [w, h] = atlas.size;
+      head.looks.forEach((key, i) => {
+        const e = kinds[key], f = e?.far as number[] | undefined, at = atlas.at[key], d = materials?.[`impostor_${e?.family}`] as { cell: number[]; tone?: number[] } | undefined;
+        if (!f || !at || !d) return;                                      // a look that is gone: no size, nothing to see
+        const [, half, hw, z0, z1, x, y, z, across, up] = f, tone = d.tone ?? [1, 1, 1];
+        rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0], tone[1], tone[2], at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0]], i * 16);
+      });
+      const picture = (url: string, srgb: boolean) => new Promise<Texture>((done, fail) => {
+        const t = texture(this.base + url, this.scene, { invertY: false, onLoad: () => done(t), onError: (m) => fail(new Error(m)) });
+        t.gammaSpace = srgb;
+        t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
+      });
+      const [color, map] = await Promise.all([picture(atlas.color, true), picture(atlas.normal, false)]);
+      this.pictures.color = color;
+      this.pictures.map = map;
+      this.pictures.table = this.table(rows, head.looks.length);
+      this.fill(new Uint8Array(bytes, 4 + long, head.n * 12), head.n);
+      this.count = head.n;
+      farEnd.from = NEAR;
+      farEnd.to = FULL;
+      this.born = performance.now();
+    } catch (e) { console.error("the trees of the far city:", e); }
+  }
+
+  /** Once a frame. */
+  update(): void {
+    if (!this.born) return;
+    farEnd.front = NEAR + ((performance.now() - this.born) / 1000) * SPREAD;
+    if (farEnd.front < ALL) return;
+    farEnd.front = 1e9;
+    this.reach = FULL + 6;
+    this.born = 0;
+  }
+}
