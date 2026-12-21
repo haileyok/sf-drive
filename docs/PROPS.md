@@ -145,6 +145,8 @@ ground of less than 15 degrees with room round it, plain earth otherwise, nothin
 
 **By hand** (`pipeline/streets_hand.py`, near the end of `streets.py`; alone it puts them into finished tiles): what no list has and everybody knows, so far the four floodlights of Kezar Stadium, `stadium_mast`: 30.6 m, three arms
 with six lamps each that look down to the front (+z), a ladder in a cage behind. 16,800 / 4,200 / 960 triangles, seen up to 1,400 m. The lamps don't burn.
+Trees named there move to a place typed by hand; it is looked up first, and the script stops if that place is on the roadway or in a wall. `pipeline/feet/road.py` looks at all trees of the finished tiles
+and ends with 1 if one stands on the asphalt: run it last, after every change by hand.
 
 **What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists> <trees.<hash>.json>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
 of a wall step back onto it; no car on a bed of a front yard, a planted bank or a yard's path; no tree in a playground's patch, a court or beside a tub, a bench or a basin on a square; and nothing grows straight out of
@@ -307,6 +309,8 @@ It does the four things below and adds `TreePlugin` to the material (once per ma
 | G | flutter of the leaf card: 0 on wood, up to 1 at the tip of a twig |
 | B | phase: random per main limb (per frond on palms).  |
 | A | crown occlusion: 1 = open sky, near 0 = deep inside the crown |
+
+Where the bark of two limbs meets, corners are double. Both must have the same R and B, or the wind opens a gap there (up to 37 mm high in a redwood). `trees_publish.py` sees to it (`trees_seams.py`).
 
 1. `mesh.useVertexColors = false` and `mesh.hasVertexAlpha = false`. Babylon otherwise multiplies them into albedo and alpha: G is 0 on wood, so **trunks turn blue and
    purple**, and the occlusion in A eats holes into the leaves' alpha test.
