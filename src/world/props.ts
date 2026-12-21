@@ -379,6 +379,9 @@ export class Props {
     while (!steps.next().done);
   }
 
+  /** others who know of something that stands there: the items */
+  also: ((x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number }[]) => void) | null = null;
+
   /** What stands on the ground around x, z, as boxes a car can run into; crown: how far a tree reaches from its trunk. */
   solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number; crown?: number }[]): void {
     out.length = 0;
@@ -397,6 +400,7 @@ export class Props {
     };
     for (let j = Math.floor((z - r) / TILE); j <= Math.floor((z + r) / TILE); j++)
       for (let i = Math.floor((x - r) / TILE); i <= Math.floor((x + r) / TILE); i++) { from(this.tiles.get(at(i, j))); from(this.fixed.get(at(i, j))?.tile); }
+    this.also?.(x, z, r, out);
   }
 
   /** Things placed by code rather than by tile files (signal heads). Returns handles whose `glow` may be changed. */

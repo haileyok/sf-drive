@@ -216,6 +216,7 @@ async function start() {
   const roads = new Roads();
   const boards = new Billboards(scene, env, shadows);
   const items = new Items(scene, env, shadows);
+  props.also = (x, z, r, out) => items.solids(x, z, r, out);
   const grass = new Grass(scene, { color, detail, aerial, road }, sky.noise);
   part(first, "street lights", lamps.init());
   part(first, "street names", track("streets", roads.init()));
