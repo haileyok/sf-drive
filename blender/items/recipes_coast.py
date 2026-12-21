@@ -490,13 +490,15 @@ def ground_mat(k):
     m, R = k.each([(520, .36), (620, .38), (640, .34), (420, .34), (560, .34), (262, .36)])
     g = np.random.default_rng((k.seed, 1))
     a, q = np.arange(m) * 2.39996 + g.uniform(-.4, .4, m), np.sqrt((np.arange(m) + .5) / m)
-    edge = .80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)
+    rim = lambda a: .74 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991) + .22 * vnoise(ring(a) * .9, .13, k.seed % 977)      # it creeps out in tongues, no cut edge  # noqa: E731
+    edge = rim(a)
+    q = np.where(q > .90, q + .22 * g.random(m) ** 2, q)                                  # and a few shoots are ahead of the rest
     P = ring(a, q * R * edge)
-    P[:, 2] = .006 + k.each([.012, .022, .026, .05, .016, .05]) * (vnoise(P, .09, k.seed % 983) * (1 - q ** 4))
+    P[:, 2] = .006 + k.each([.012, .022, .026, .05, .016, .05]) * (vnoise(P, .09, k.seed % 983) * (1 - np.minimum(q, 1) ** 4))
     b = g.uniform(0, TAU, m)
     top = k.each([.012, .022, .026, .05, .016, .05])
-    cushion(k, lambda V: .004 + top * 1.25 * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * (.80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)),
-            ("#66705e", "#5c6b50", "#527034", "#546e36", "#4f6e34", "#466232")[n], n % 2)
+    cushion(k, lambda V: .004 + top * 1.25 * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * rim(a),
+            ("#66705e", "#5c6b50", "#527034", "#546e36", "#4f6e34", "#466232")[n], n % 2, n=15)
     if n == 0:
         fol(k, P, ring(b) + [0, 0, .25], .036, .10, ("#8f9f86", "#a8b4a0", "#7f9076", "#c0c8bc"), curl=.12, fold=.4, shape=LANCE, nt=2, seed=2, share=.35), blooms(k, P[g.permutation(m)[:7]] + [0, 0, .006], np.tile([0, 0, 1.0], (7, 1)), .015, 10, ("#e8c83a",), cup=.05, wide=.8, seed=3, share=1, eye="#d8a82c")
     elif n in (1, 2):

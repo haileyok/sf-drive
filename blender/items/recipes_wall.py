@@ -233,9 +233,9 @@ def mail_slot(k):
         k.tube([(-W * .42, -.002, 0), (W * .42, -.002, 0)], .0035, m, 8)
     if k.n in (1, 3):
         with k.at(.02, -.01, 0, rx=70, ry=0, rz=4):
-            k.box((0, 0, .06), (.16, .003, .17), Mat("paper", "#ebe7dc", .85, dirt=.1), 0, (3, 1, 3))
+            k.box((0, 0, .026), (.16, .003, .10), Mat("paper", "#ebe7dc", .85, dirt=.1), 0, (3, 1, 3))
         with k.at(-.01, -.014, -.004, rx=78, rz=-5):
-            k.box((0, 0, .05), (.19, .002, .15), Mat("paper", "#b9574a", .5, wear=.2, dirt=.1), 0)
+            k.box((0, 0, .018), (.19, .002, .08), Mat("paper", "#b9574a", .5, wear=.2, dirt=.1), 0)
     for x in (-1, 1):
         screw(k, (x * W * .455, -.005, 0), (0, -1, 0), .004, m)
 
@@ -532,9 +532,8 @@ def crawl_vent(k):
     for x in (-1, 1):
         for z in (-1, 1):
             screw(k, (x * (W / 2 - .012), -.010, z * (H / 2 - .012)), (0, -1, 0), .004, Mat("rust", "#7a5a44", .8, .4))
-    for i in range(5):  # what the wind left in front
-        x = k.u(-W / 2, W / 2)
-        sprig(k, "litter_0", (x, -.012, -H / 2 + k.u(.02, .06)), (k.u(-1, 1), -.05, k.u(-.3, .6)), .04, (0, -1, .2), 0) if k.n != 3 else None
+    if k.n == 2:  # one leaf that the wind has pushed between two louvres; five of them on the face of every vent looked stuck on
+        sprig(k, "litter_0", (k.u(-W / 4, W / 4), -.004, -H / 2 + .055), (.5, -.55, .4), .022, (0, -1, .5), 0)
 
 
 @kind("fire_connection", 3, {"wall_low": 4, "wall_door": 1}, "fire", mount=(.85, 1.05))
@@ -735,7 +734,9 @@ def camera(k):
             for i in range(8):
                 a = i * TAU / 8
                 k.lathe([(.0028, .0885), (0, .0892)], Mat("ceramic", "#3a1518", .1, wear=0), 6, c=(.019 * math.cos(a), .019 * math.sin(a), 0), detail=True)
-        k.tube(spline([(0, -.045, -.004), (.02, -.03, -.05), (.03, -.004, -.1), (.03, .003, -.14)], 5), .003, w, 5)
+        k.tube(spline([(.012, -.045, -.006), (.040, -.044, -.040), (.056, -.034, -.078), (.052, -.016, -.092), (.050, .004, -.086)], 5), .0026, w, 6)      # its cable hangs in a loop and goes into the wall
+        with k.at(.050, 0, -.086):
+            disc(k, fillet([(.009, 0), (.009, .004), (.006, .006), (0, .006)], .001), w, 12)
     elif k.n in (1, 4):  # dome under an arm or on a plate
         with k.at(0, -.1 if k.n == 1 else 0, 0, rx=0 if k.n == 1 else 90):
             if k.n == 1:
@@ -851,8 +852,10 @@ def window_ac(k):
         # accordion to both sides of the sash
         ac = Mat("plastic", "#d8d4c6", .6, wear=.1, dirt=.7)
         for s in (-1, 1):
-            q = [(s * (W / 2 + .006 + .022 * j), .008 * (1 if j % 2 else -1) - .005) for j in range(9)]
-            k.loft([[(x, y, z) for x, y in q + [(a, b + .003) for a, b in q[::-1]]] for z in (-H / 2 + .01, H / 2 - .01)], ac, sharp=15)
+            q = [(s * (W / 2 + .004 + .0145 * j), .0045 * (1 if j % 2 else -1) - .012) for j in range(13)]
+            k.loft([[(x, y, z) for x, y in q + [(a, b + .003) for a, b in q[::-1]]] for z in (-H / 2 + .012, H / 2)], ac, sharp=15)
+            k.box((s * (W / 2 + .185), -.010, 0), (.016, .024, H - .002), ac, .002)                      # the frame that holds the pleats: without it they hung like icicles
+        k.box((0, -.010, -H / 2 + .008), (W + .386, .024, .016), ac, .002)
         k.box((0, -.008, H / 2 + .014), (W + .42, .03, .026), Mat("wood_paint", "#d9d3c4", .5, wear=.8, dirt=.5), .003)
     if k.n != 1:  # stays under it
         st = Mat("paint", "#5d6264", .5, wear=.8, dirt=.6)
@@ -1012,12 +1015,10 @@ def vent_hood(k):
         W, H = .55, .45
         with k.at(ry=90):
             k.prism([(-.25, 0), (.24, 0), (.24, -.2), (.2, -.36), (-.02, -.33), (-.23, -.08)], -W / 2, W / 2, m, .004)
-        k.box((0, -.27, -.222), (W * .9, .17, .004), dark, 0)
-        for i in range(9):
-            k.box((-W * .4 + W * .1 * i, -.27, -.228), (.004, .17, .006), m, 0, detail=True)
-        for i in range(6):
-            x = k.u(-.2, .2)
-            k.tube([(x, -.355, -.2), (x + .003, -.35, -.2 - k.u(.03, .1))], [.004, .0015], Mat("ceramic", "#2a1d10", .15, wear=0), 5, detail=True)
+        with k.at(0, -.28, -.2205, rx=-14):      # the opening below, with its filter
+            k.box((0, 0, 0), (W * .9, .13, .004), dark, 0)
+            for i in range(10):
+                k.box((-W * .405 + W * .09 * i, 0, -.004), (.012, .13, .005), m, 0, detail=True)
         k.touch((0, -.35, -.2), .3, 1, dirt=True)
 
 
