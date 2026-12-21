@@ -394,7 +394,8 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
     float r = op.x * 0.5; vec2 c = q - vec2(r, op.y - r);
     if (c.y > 0.0) { float a = length(c); open *= clamp((r - a) / fw.x + 0.5, 0.0, 1.0); trim *= clamp((r + cas - a) / fw.x + 0.5, 0.0, 1.0); }
   }
-  if (sparse && h.x < 0.22) { open = 0.0; trim = 0.0; }
+  bool none = sparse && h.x < 0.22;   // a cell of a side wall that has no window
+  if (none) { open = 0.0; trim = 0.0; }
   if (shop && bare) open = trim = 1.0;   // glass to its edges, also below the riser of the windows beside it: a door
 
   // wall around the window
@@ -406,7 +407,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       // opaque spandrel glass between the floors
       c = tint * 0.55; r = 0.09; f0 = 2.6; glass = 0.55;
     } else wallSurf(layer, vFuv, tint, P, dist, c, n, r);
-    if (cas == 0.0 && !curtain) ao *= 1.0 - 0.35 * bcov(q.x, -0.05, op.x + 0.05, fw.x) * smoothstep(-0.7, 0.0, q.y) * step(q.y, 0.0);
+    if (cas == 0.0 && !curtain && !none) ao *= 1.0 - 0.35 * bcov(q.x, -0.05, op.x + 0.05, fw.x) * smoothstep(-0.7, 0.0, q.y) * step(q.y, 0.0);
     nw = normalize(N * sqrt(max(0.0, 1.0 - dot(n, n))) + T * n.x + B * n.y);
   }
   if (trim > 0.001 && cas > 0.0 && open < 0.999) {
