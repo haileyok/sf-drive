@@ -46,7 +46,7 @@ def build(B, F=None):
     fine = B.fine and not F
     g = F or M.stucco
     with B.paint(WALL if not F else raw("#8f897c"), .03):
-        B.lathe([(R + .25, -.6), (R + .25, .9), (R, 1.0), (R, 6.0), (R + .12, 6.05), (R + .12, 6.2), (R + .45, 6.45), (R + .45, 6.75), (R + .30, 6.85), (R - .2, 7.0)], g, 48 if not F else 24, (CX, CY, 0))
+        B.lathe([(R + .25, -.6), (R + .25, .9), (R, 1.0), (R, 6.0), (R + .12, 6.05), (R + .12, 6.2), (R + .45, 6.45), (R + .45, 6.75), (R + .30, 6.85), (R - .2, 7.0), (15.64, 7.0), (15.64, 7.33), (15.2, 7.4)], g, 48 if not F else 24, (CX, CY, 0))
     N = 24
     n = 24 if F else 48
     with B.paint((1, 1, 1) if not F else raw("#7d8a90"), 0):

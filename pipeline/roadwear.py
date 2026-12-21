@@ -1,11 +1,14 @@
 """How streets wear: age of the asphalt, tar seams and open cracks, utility patches, tracks and oil per lane, soil beds round trees.
 
   python roadwear.py [--near x,z,r]      # needs the streets' data and GROUND's tiles; run again when the roads change
+  python roadwear.py --streets           # tracks, cracks and patches of the streets alone, into the files that are there
   python roadwear.py --bays              # the lines and the oil of the car parks alone (WORK/lots.json, lots_layout.py), into the files that are there
 
 Writes public/data/wear/{tile}.sfm with the materials
   patch  uv = metres along and across, + 64 * tone (0..7) on v
-  tar    uv = metres along, -1..1 across; + 4 on v for an open crack
+  tar    uv = metres along, -1..1 across; + 4 on v for an open crack, + 8 for a patch where the road has gone to pieces, + 12 + 4 * tone for the
+         joint of a patch (which lies on the side of positive v), + 44 + 4 * tone for a sealed crack that runs over a patch. The strips are wider than
+         what is drawn on them (tarSurf in groundMaterial.ts): the ragged line is the shader's, the strip only gives the way it takes
   bed    uv = -1..1 inside the bed, up to 1.18 for its edge; + 4 * (edge + 5 * fill) on v; edge: none, concrete, brick, timber, steel;
          fill: soil, mulch, gravel, a grate of iron over it
   wear   multiplies what is under it: uv = metres from the middle of the lane (+ 16 for parking), metres along;
@@ -27,17 +30,19 @@ from functools import lru_cache
 import numpy as np
 import shapely
 from PIL import Image
+from scipy.interpolate import PchipInterpolator, make_interp_spline
 from scipy.spatial import cKDTree
 
 import ground_plazas
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id, tiles
 from drape import drape
+from heightfield import H
 from streets_base import base, layer, log, masks, rnd, xz
 from streets_cross import Aerial
 from streets_data import right_of, unit
 
-LIFT = {"patch": .006, "tar": .010, "wear": .012, "bed": .004}
+LIFT = {"patch": .008, "tar": .012, "wear": .014, "bed": .004}      # paint lies at 3 to 5 mm, rails at 6: a trench has cut the paint away
 DRY = .25
 NEAR = None
 
@@ -64,9 +69,11 @@ def _faces(i, j):
 
 
 def surface(p, walk: bool):
-    """Heights and normals of the road (or sidewalk) mesh at points; NaN where there is none."""
+    """Heights and normals of the road (or sidewalk) mesh at points; NaN where there is none. Where one lies above another it is the one that the
+    streets of the map run on, as in drape.py: everything here belongs to them, nothing to a bridge."""
     p = np.asarray(p, float).reshape(-1, 2)
-    y, n = np.full(len(p), np.nan), np.zeros((len(p), 3))
+    y, n, off = np.full(len(p), np.nan), np.zeros((len(p), 3)), np.full(len(p), np.inf)
+    level = H.sample(p[:, 0], p[:, 1])
     ij = np.floor(p / TILE).astype(int)
     for i, j in np.unique(ij, axis=0):
         q = _faces(int(i), int(j))
@@ -82,9 +89,20 @@ def surface(p, walk: bool):
         nn *= np.where(nn[:, 1] < 0, -1, 1)[:, None]
         good = nn[:, 1] > 1e-7
         a, t, nn = a[good], t[good], nn[good]
-        y[a] = t[:, 0, 1] - ((p[a, 0] - t[:, 0, 0]) * nn[:, 0] + (p[a, 1] - t[:, 0, 2]) * nn[:, 2]) / nn[:, 1]
-        n[a] = unit(nn)
+        # inside its corners' heights: the plane of a sliver on edge says anything
+        h = np.clip(t[:, 0, 1] - ((p[a, 0] - t[:, 0, 0]) * nn[:, 0] + (p[a, 1] - t[:, 0, 2]) * nn[:, 2]) / nn[:, 1], t[:, :, 1].min(1), t[:, :, 1].max(1))
+        d = np.abs(h - level[a])
+        o = np.argsort(-d, kind="stable")                            # the nearest one is written last
+        a, h, nn, d = a[o], h[o], nn[o], d[o]
+        y[a], n[a], off[a] = h, unit(nn), d
+    y[off > 4] = np.nan
     return y, n
+
+
+def even(q):
+    """Which triangles (n, 3, 3) lie like a street: none climbs by half of its length. The others hang between two levels."""
+    d = q[:, [1, 2, 0]] - q
+    return np.ptp(q[:, :, 1], axis=1) < .06 + .5 * np.hypot(d[:, :, 0], d[:, :, 2]).max(1)
 
 
 # ---------------------------------------------------------------- age
@@ -245,6 +263,10 @@ class Sheet:
             y, nrm = surface(p, False)
             ok = ~np.isnan(y) & (m.curb(p[:, 0], p[:, 1]) > (.02 if mat != "wear" else -.2))
             idx = idx[ok[idx].all(1)]
+            on = even(np.c_[p[:, 0], y, p[:, 1]][idx])
+            if not on.all():
+                log(mat, int((~on).sum()), "triangles between two levels left out")
+            idx = idx[on]
             t = p[idx]
             flip = cross2(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) < 0
             idx[flip] = idx[flip][:, ::-1]                           # counter-clockwise from above
@@ -266,44 +288,229 @@ class Sheet:
         return out
 
 
-def crack(S, rng, e, s0, o0, s1, o1, width, wander, opened, depth=0):
-    """A crack along an edge from (s0, o0) to (s1, o1), both in metres along and across it; it wanders, swells and may fork."""
-    L = float(np.hypot(s1 - s0, o1 - o0))
-    n = max(3, int(L / (.16 if opened else .22)) + 1)
+SEALED, OPEN, CRAZED, JOINT, OVER = 0.0, 4.0, 8.0, 12.0, 44.0
+
+
+class Cuts:
+    """The patches of one street, as rectangles (from, to along it, from, to across it): whoever digs later cuts away what was there."""
+
+    def __init__(self, skew, rail=None):
+        self.skew, self.all = skew, []                               # cut with a saw, so straight, but never quite square to the street
+        self.rail = rail                                             # the slab under tram and cable tracks: nobody digs there and no crack crosses it
+
+    def free(self, e, s0, s1, o0, o1):
+        if self.rail is None:
+            return True
+        s, o = np.array([s0, s1, s1, s0]), np.array([o0, o0, o1, o1])
+        return not self.rail.intersects(shapely.Polygon(e.at(s + self.skew * o, o)))
+
+    def add(self, s0, s1, o0, o1, tone, glued, cracked):
+        self.all.append((s0, s1, o0, o1, tone, glued, cracked))
+
+    def rest(self, k):
+        """What the later ones have left of number k."""
+        out = [self.all[k][:4]]
+        for a, b, c, d, *_ in self.all[k + 1:]:
+            new = []
+            for s0, s1, o0, o1 in out:
+                if a >= s1 or b <= s0 or c >= o1 or d <= o0:
+                    new.append((s0, s1, o0, o1))
+                    continue
+                new += [q for q in ((s0, min(a, s1), o0, o1), (max(b, s0), s1, o0, o1), (max(a, s0), min(b, s1), o0, min(c, o1)),
+                                    (max(a, s0), min(b, s1), max(d, o0), o1)) if q[1] - q[0] > .02 and q[3] - q[2] > .02]
+            out = new
+        return out
+
+    def top(self, q, start=0):
+        """Which patch lies uppermost at these points, both (along, across); -1: none."""
+        out = np.full(len(q), -1)
+        s = q[:, 0] - self.skew * q[:, 1]
+        for k in range(start, len(self.all)):
+            a, b, c, d = self.all[k][:4]
+            out[(s > a) & (s < b) & (q[:, 1] > c) & (q[:, 1] < d)] = k
+        return out
+
+
+NONE = Cuts(0.0)
+
+
+@lru_cache(1)
+def tracks():
+    from streets_data import osm
+
+    out = [shapely.LineString(w["p"]).buffer(1.05, cap_style="flat") for w in osm()["rail"] if len(w["p"]) > 1 and w["t"]["railway"] != "rail" and
+           w["t"].get("tunnel") in (None, "no") and w["t"].get("bridge") != "yes" and not str(w["t"].get("layer", "0")).startswith("-")]
+    return shapely.STRtree(out)
+
+
+def tracks_on(e):
+    """The slabs of the tracks that lie in this street, None if there are none."""
+    way = shapely.LineString(e.at(np.linspace(0, e.line.len, max(2, int(e.line.len / 3) + 1)), 0 * np.linspace(0, 1, max(2, int(e.line.len / 3) + 1)) + e.shift))
+    q = tracks().query(way.buffer(e.width / 2 + 1), predicate="intersects")
+    if not len(q):
+        return None
+    g = shapely.union_all(tracks().geometries[q])
+    shapely.prepare(g)
+    return g
+
+
+def bend(rng, a, b, wander, every):
+    """A way from a to b, both (along, across) an edge: every few metres it leaves the straight line, with round bends between. Points 5 cm apart."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    L = float(np.hypot(*(b - a)))
+    n = max(3, int(round(L / every)) + 1)
     t = np.linspace(0, 1, n)
-    off = np.zeros(n)
-    for k, amp in ((3, 1.0), (7, .45), (17, .2), (41, .09)):          # slow bends, then smaller ones
-        if n > k / 2:
-            off += np.interp(t * k * max(1, L / 9), np.arange(int(k * max(1, L / 9)) + 2), rng.normal(0, amp, int(k * max(1, L / 9)) + 2))
-    off = (off - off[0] * (1 - t) - off[-1] * t) * wander
-    d = np.array([s1 - s0, o1 - o0]) / max(L, 1e-6)
-    s, o = s0 + (s1 - s0) * t - d[1] * off, o0 + (o1 - o0) * t + d[0] * off
-    w = width * np.clip(1 + rng.normal(0, .22, n) + .5 * np.interp(t * 5, np.arange(7), rng.normal(0, .5, 7)), .35, 2.0) * np.minimum(1, np.minimum(t, 1 - t) * L / .5 + .15)
-    c = e.at(np.clip(s, 0, e.line.len), o)
-    r = right_of(unit(np.gradient(c, axis=0)))
+    t[1:-1] += rng.uniform(-.32, .32, n - 2) / (n - 1)
+    off = rng.normal(0, wander, n)
+    off[[0, -1]] = 0
+    d = (b - a) / max(L, 1e-6)
+    u = np.linspace(0, 1, max(3, int(L / .05) + 1))
+    o = make_interp_spline(t, off, k=min(3, n - 1))(u)
+    return a + (b - a) * u[:, None] + np.array([-d[1], d[0]]) * o[:, None]
+
+
+def stray(rng, a, head, L, curl):
+    """A way that starts at a with this heading and turns softly, now left, now right."""
+    n = max(3, int(L / .05) + 1)
+    k = max(2, int(L / .7) + 2)
+    turn = make_interp_spline(np.linspace(0, 1, k), np.cumsum(rng.normal(0, curl, k)), k=min(3, k - 1))(np.linspace(0, 1, n))
+    h = head + turn - turn[0]
+    return np.asarray(a, float) + np.r_[[[0.0, 0.0]], np.cumsum(np.c_[np.cos(h), np.sin(h)][:-1] * L / (n - 1), axis=0)]
+
+
+def lay(S, rng, e, way, half, kind, ends=(.5, .5), cuts=NONE, own=None):
+    """A strip along a way, half as wide as `half` says in metres (at 0 .. 1 of its length); it thins out towards its ends over `ends` metres (0: cut off).
+    New patches cut it away. `own`: the number of the patch whose joint it is."""
+    way = way[(way[:, 0] > 0) & (way[:, 0] < e.line.len)]
+    if len(way) < 3:
+        return
+    c = e.at(way[:, 0], way[:, 1])
     a = np.r_[0, np.cumsum(np.hypot(*np.diff(c, axis=0).T))]
-    v = 4.0 if opened else 0.0
-    S.strip("tar", c - r * w[:, None] / 2, c + r * w[:, None] / 2, np.c_[a, np.full(n, v - 1)], np.c_[a, np.full(n, v + 1)])
+    if a[-1] < .15:
+        return
+    # as few points as the bends allow, though never more than 80 cm apart: the road isn't flat either
+    keep = np.isin(shapely.points(c), shapely.points(shapely.get_coordinates(shapely.simplify(shapely.linestrings(c), .004))))
+    keep |= np.r_[True, np.floor(a[1:] / .8) != np.floor(a[:-1] / .8)]
+    keep[-1] = True
+    for i, z in enumerate(ends):                                        # the thin end needs a point where it begins
+        if z:
+            keep[int(np.argmin(np.abs(a - (z if i == 0 else a[-1] - z))))] = True
+    r = right_of(unit(np.gradient(c, axis=0)))
+    w = half(a / a[-1])
+    for d, z in ((a, ends[0]), (a[-1] - a, ends[1])):
+        if z:
+            q = np.clip(d / min(z, a[-1] * .5), 0, 1)
+            w = w * (.04 + .96 * q * (2 - q))
+    at = float(rng.uniform(0, 900)) + a                                 # no two alike
+    code, f = np.full(len(a), kind), np.ones((2, len(a)))
+    if own is not None:
+        code[:] = JOINT + 4 * cuts.all[own][4]
+        code[cuts.top(way, own + 1) > own] = -1
+    elif cuts.all:
+        t = cuts.top(way)
+        for k in np.unique(t[t >= 0]):
+            code[t == k] = OVER + 4 * cuts.all[k][4] if kind == SEALED and cuts.all[k][6] else -1
+        if kind == CRAZED:                                              # it ends at the patch's edge
+            d = unit(np.gradient(way, axis=0))
+            for i, z in enumerate((-1, 1)):
+                on = np.stack([cuts.top(way + z * v * np.c_[-d[:, 1], d[:, 0]] * w[:, None]) >= 0 for v in np.arange(.1, 1.01, .1)])
+                f[i] = np.where(on.any(0), .1 * on.argmax(0), 1)
+            if e.at(way[:1, 0] - .1 * d[0, 1], way[:1, 1] + .1 * d[0, 0])[0] @ r[0] < c[0] @ r[0]:      # which of them is the right one
+                f = f[::-1]
+            f = np.minimum.reduce([f, np.roll(f, 1, 1), np.roll(f, -1, 1)])
+            keep |= np.r_[False, np.floor(a[1:] / .3) != np.floor(a[:-1] / .3)]
+    if cuts.rail is not None:
+        code[shapely.contains_xy(cuts.rail, c)] = -1
+    change = np.flatnonzero(np.diff(code)) + 1
+    for i, j in zip(np.r_[0, change], np.r_[change, len(a)]):
+        if code[i] < 0 or j - i < 6:                                    # 5 cm each: no crumbs
+            continue
+        q = np.arange(i, min(j + 1, len(a)))
+        q = q[keep[q] | (q == q[0]) | (q == q[-1])]
+        u, v, x = w[q, None], at[q], code[i]
+        S.strip("tar", c[q] - r[q] * u * f[0, q, None], c[q] + r[q] * u * f[1, q, None], np.c_[v, x - f[0, q]], np.c_[v, x + f[1, q]])
+
+
+def swell(rng, L, lo, hi):
+    """Half width along a strip, between lo and hi, changing over a metre or so."""
+    k = max(3, int(L / .9) + 2)
+    return PchipInterpolator(np.linspace(0, 1, k), lo + (hi - lo) * rng.beta(1.6, 2.2, k))
+
+
+def sealed(S, rng, e, way, depth=0, cuts=NONE):
+    """What the city has filled: a band of rubber and bitumen, 1 to 6 cm wide. It forks, now and then two bands part and meet again; the crack goes on
+    where they stopped pouring."""
+    L = float(np.hypot(*np.diff(way, axis=0).T).sum())
+    if L < .5:
+        return
+    fat = rng.uniform(.85, 1.15) * .8 ** depth
+    lay(S, rng, e, way, swell(rng, L, .017 * fat, .046 * fat), SEALED, ends=(rng.uniform(.12, .7) if depth == 0 else 0, rng.uniform(.15, .9)), cuts=cuts)
+    d = unit(np.gradient(way, axis=0))
+    head = np.arctan2(d[:, 1], d[:, 0])
+    n = len(way)
+    if depth == 0 and L > 3 and rng.random() < .30:                     # beside itself for a while
+        b = min(int(rng.uniform(1.5, 5) / .05), n - 2)
+        i = int(rng.integers(0, n - b))
+        u = np.linspace(0, 1, b)
+        o = rng.choice([-1, 1]) * rng.uniform(.10, .45) * np.sin(np.pi * u) ** .8
+        lay(S, rng, e, way[i:i + b] + np.c_[-d[i:i + b, 1], d[i:i + b, 0]] * o[:, None], swell(rng, b * .05, .016, .034), SEALED, ends=(0, 0), cuts=cuts)
     if depth < 2:
-        for _ in range(rng.poisson(L / (7 if opened else 16))):
-            k = int(rng.integers(1, n - 1))
-            b = float(rng.uniform(.4, 1.0 + .25 * min(L, 8)))
-            h = np.arctan2(d[1], d[0]) + rng.choice([-1, 1]) * rng.uniform(.5, 1.3)
-            crack(S, rng, e, s[k], o[k], s[k] + np.cos(h) * b, o[k] + np.sin(h) * b, width * .75, wander * .6, opened, depth + 1)
+        for _ in range(rng.poisson(L / 6.5)):
+            i = int(rng.integers(1, n - 1))
+            sealed(S, rng, e, stray(rng, way[i], head[i] + rng.choice([-1, 1]) * rng.uniform(.25, 1.35), rng.uniform(.5, 1.0 + .3 * min(L, 7)), .22), depth + 1, cuts)
+    if rng.random() < .6 - .2 * depth:
+        torn(S, rng, e, stray(rng, way[-1] - d[-1] * .15, head[-1], rng.uniform(.6, 3.5), .16), 1, cuts)
 
 
-def patch(S, rng, e, s0, s1, o0, o1, sealed):
-    tone = int(rng.integers(0, 8))
-    n = max(2, int((s1 - s0) / 1.0) + 2)
-    m = max(2, int((o1 - o0) / 1.0) + 2)
-    s, oo = np.linspace(s0, s1, n), np.linspace(o0, o1, m)
-    # cut with a saw, so straight, but never quite square to the street
-    sk = rng.normal(0, .012)
-    for a, b in zip(oo[:-1], oo[1:]):
-        S.strip("patch", e.at(s + sk * a, np.full(n, a)), e.at(s + sk * b, np.full(n, b)), np.c_[s, np.full(n, a - o0 + 64 * tone + 1)], np.c_[s, np.full(n, b - o0 + 64 * tone + 1)])
-    if sealed:
-        for a, b, c, d in ((s0, o0, s1, o0), (s0, o1, s1, o1), (s0, o0, s0, o1), (s1, o0, s1, o1)):
-            crack(S, rng, e, a, b, c, d, .065, .006, False, 9)
+def torn(S, rng, e, way, depth=0, cuts=NONE):
+    """An open crack, a few millimetres wide."""
+    L = float(np.hypot(*np.diff(way, axis=0).T).sum())
+    if L < .4:
+        return
+    lay(S, rng, e, way, swell(rng, L, .030, .048), OPEN, ends=(.5 if depth == 0 else .1, 1.0), cuts=cuts)
+    if depth < 2:
+        d = unit(np.gradient(way, axis=0))
+        for _ in range(rng.poisson(L / 4.5)):
+            i = int(rng.integers(1, len(way) - 1))
+            h = np.arctan2(d[i, 1], d[i, 0]) + rng.choice([-1, 1]) * rng.uniform(.35, 1.4)
+            torn(S, rng, e, stray(rng, way[i], h, rng.uniform(.4, .8 + .2 * min(L, 7)), .28), depth + 1, cuts)
+
+
+def crazed(S, rng, e, a, b, half, cuts=NONE):
+    """Where the road has broken into pieces a hand wide: a strip along the wheels' way or beside a trench."""
+    way = bend(rng, a, b, half * .12, 1.6)
+    L = float(np.hypot(*np.diff(way, axis=0).T).sum())
+    lay(S, rng, e, way, swell(rng, L, half * .7, half * 1.25), CRAZED, ends=(min(1.2, L / 3),) * 2, cuts=cuts)
+
+
+def reach(e, s0, s1, a, b):
+    """How far across the street, from a towards b, both corners of a trench stay on the asphalt."""
+    o = np.append(np.arange(a, b, .1 if b > a else -.1), b)
+    ok = np.ones(len(o), bool)
+    for s in (s0, s1):
+        p = e.at(np.full(len(o), s), o)
+        ok &= masks().curb(p[:, 0], p[:, 1]) > .06
+    return o[max(int(np.argmin(ok)) - 1, 0) if not ok.all() else -1]
+
+
+def patches(S, rng, e, cuts):
+    at = lambda s, o: e.at(s + cuts.skew * o, np.full(len(s), o))
+    for k, (s0, s1, o0, o1, tone, glued, _) in enumerate(cuts.all):
+        for a, b, c, d in cuts.rest(k):
+            s = np.linspace(a, b, max(2, int(b - a) + 2))
+            oo = np.linspace(c, d, max(2, int(d - c) + 2))
+            for u, v in zip(oo[:-1], oo[1:]):
+                S.strip("patch", at(s, u), at(s, v), np.c_[s, np.full(len(s), u - o0 + 64 * tone + 1)], np.c_[s, np.full(len(s), v - o0 + 64 * tone + 1)])
+        if glued:                                                       # the joint is sealed too; the patch lies on its right
+            for a, b, c, d in ((s1, o0, s0, o0), (s0, o1, s1, o1), (s0, o0, s0, o1), (s1, o1, s1, o0)):
+                L = np.hypot(c - a, d - b)
+                way = bend(rng, (a + cuts.skew * b, b), (c + cuts.skew * d, d), .004, 1.2)
+                m = len(way) // 2
+                g = e.at(way[m - 1:m + 2, 0], way[m - 1:m + 2, 1])
+                x = e.at(np.array([(s0 + s1) / 2 + cuts.skew * (o0 + o1) / 2]), np.array([(o0 + o1) / 2]))[0]
+                if (x - g[1]) @ right_of(unit(g[2:] - g[:1]))[0] < 0:
+                    way = way[::-1]
+                lay(S, rng, e, way, swell(rng, L, .026, .042), SEALED, ends=(0, 0), cuts=cuts, own=k)
 
 
 def streets(g, age):
@@ -333,31 +540,8 @@ def streets(g, age):
             S.strip("wear", e.at(s, np.full(len(s), ln.offset - half)), e.at(s, np.full(len(s), ln.offset + half)),
                     np.c_[np.full(len(s), u - half), s], np.c_[np.full(len(s), u + half), s], col)
 
-        # ---- cracks: tar where the city sealed them, open where it hasn't been yet
-        if a > .12 and s1 - s0 > 5:
-            sealer = rng.random() < .55
-            bad = np.clip((a - .12) / .7, 0, 1.2)
-            seams = sorted({round(ln.offset + ln.width / 2, 2) for ln in e.lanes[:-1]} | ({round(e.shift, 2)} if len(e.lanes) < 3 else set()))
-            for o in seams:                                         # where two passes of the paver met
-                if lo + .8 < o < hi - .8 and rng.random() < .35 + .6 * bad:
-                    x = s0 - rng.uniform(0, 6)
-                    while x < s1:
-                        run = rng.uniform(6, 45)
-                        opened = not sealer or rng.random() < .25
-                        o2 = o + rng.normal(0, .1)
-                        crack(S, rng, e, max(x, 0), o2, min(x + run, L), o2 + rng.normal(0, .12), .022 if opened else .07, .035, opened)
-                        x += run + rng.exponential(10 * (1.3 - min(bad, 1)))
-            x = s0 + rng.uniform(0, 12)
-            while x < s1:                                           # across the street, from the sun and the cold
-                o0, o1 = (lo, rng.uniform(e.shift - 1, hi)) if rng.random() < .5 else (rng.uniform(lo, e.shift + 1), hi)
-                opened = not sealer or rng.random() < .4
-                crack(S, rng, e, x, o0, x + rng.normal(0, .8), o1, .016 if opened else .06, .16, opened)
-                x += rng.exponential(5 + 34 * (1.1 - min(bad, 1.05)))
-            for _ in range(rng.poisson((s1 - s0) * bad * .06)):     # short ones anywhere
-                p, q, h, b = rng.uniform(s0, s1), rng.uniform(lo + .5, hi - .5), rng.uniform(0, np.pi), rng.uniform(.8, 4)
-                crack(S, rng, e, p, q, p + np.cos(h) * b, q + np.sin(h) * b, .014, .12, True)
-
         # ---- where gas, water and cables were dug up
+        cuts, give = Cuts(rng.normal(0, .012), tracks_on(e)), []
         if s1 - s0 > 10 and e.cls != "service":
             span = s1 - s0
             for _ in range(rng.poisson(span / 100 * (.35 + .9 * a))):
@@ -365,17 +549,57 @@ def streets(g, age):
                 if e.width < w + 2.4:                               # an alley: no room for a trench along it
                     continue
                 p, q = rng.uniform(s0, max(s0, s1 - b)), rng.uniform(lo + 1, hi - 1 - w)
-                patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
+                if not cuts.free(e, p, p + b, q, q + w):
+                    continue
+                tone = int(rng.integers(0, 8))
+                cuts.add(p, p + b, q, q + w, tone, rng.random() < .5, rng.random() < .4)
+                if rng.random() < .8 * a:                           # the ground beside a trench gives way
+                    k, o = rng.uniform(1.5, min(6, b * .7)), (q - .16 if rng.random() < .5 else q + w + .16)
+                    x = p + rng.uniform(0, b - k)
+                    give.append(((x, o), (x + k, o), rng.uniform(.20, .34)))
                 for _ in range(rng.poisson(b / 14)):                # house connections off the trench
                     c = p + rng.uniform(0, b - .8)
                     side = rng.random() < .5
-                    patch(S, rng, e, c, c + rng.uniform(.5, .9), lo + .1 if side else q + w, q if side else hi - .1, rng.random() < .4)
+                    d, glued = c + rng.uniform(.5, .9), rng.random() < .4
+                    o = reach(e, c, d, q if side else q + w, lo + .1 if side else hi - .1)
+                    if abs(o - (q if side else q + w)) > .3 and cuts.free(e, c, d, *sorted((o, q if side else q + w))):
+                        cuts.add(c, d, o if side else q + w, q if side else o, tone, glued, False)
             for _ in range(rng.poisson(span / 100 * (.8 + 1.6 * a))):
                 b, w = rng.uniform(.8, 3.2), rng.uniform(.8, 2.4)
                 p, q = rng.uniform(s0, max(s0 + .1, s1 - b)), rng.uniform(lo + .3, max(lo + .4, hi - w - .3))
-                if p + b > s1 or q + w > hi:
+                if p + b > s1 or q + w > hi or not cuts.free(e, p, p + b, q, q + w):
                     continue
-                patch(S, rng, e, p, p + b, q, q + w, rng.random() < .5)
+                cuts.add(p, p + b, q, q + w, int(rng.integers(0, 8)), rng.random() < .5, rng.random() < .3)
+        patches(S, rng, e, cuts)
+        for p, q, w in give:
+            crazed(S, rng, e, p, q, w, cuts)
+
+        # ---- cracks: filled where the city has been, open where it hasn't yet
+        if a > .12 and s1 - s0 > 5:
+            sealer = rng.random() < .5
+            bad = np.clip((a - .12) / .7, 0, 1.2)
+            fill = sealed if sealer else torn
+            seams = sorted({round(ln.offset + ln.width / 2, 2) for ln in e.lanes[:-1]} | ({round(e.shift, 2)} if len(e.lanes) < 3 else set()))
+            for o in seams:                                         # where two passes of the paver met
+                if lo + .8 < o < hi - .8 and rng.random() < .15 + .40 * bad:
+                    x = s0 + rng.uniform(-4, 14)
+                    while x < s1:
+                        run = rng.uniform(4, 24)
+                        p, q = (max(x, 0), o + rng.normal(0, .06)), (min(x + run, L), o + rng.normal(0, .06))
+                        if q[0] - p[0] > 1:
+                            fill(S, rng, e, bend(rng, p, q, .035, 2.6), cuts=cuts)
+                        x += run + rng.exponential(9 + 22 * (1.2 - min(bad, 1)))
+            x = s0 + rng.uniform(0, 26)
+            while x < s1:                                           # across the street, from the sun and the cold
+                o0, o1 = (lo, rng.uniform(e.shift - 1, hi)) if rng.random() < .5 else (hi, rng.uniform(lo, e.shift + 1))
+                (fill if rng.random() < .75 else torn)(S, rng, e, bend(rng, (x, o0), (x + rng.normal(0, 1.1), o1), .15, 1.7), cuts=cuts)
+                x += rng.exponential(13 + 42 * (1.1 - min(bad, 1.05)))
+            for ln in e.lanes:                                      # wheels bend the road until it breaks
+                if ln.kind in ("drive", "bus", "turn", "left", "right"):
+                    for _ in range(rng.poisson((s1 - s0) / 100 * .9 * bad ** 1.6 * (1.6 if ln.kind == "bus" else 1))):
+                        p, b = rng.uniform(s0, s1), rng.uniform(1.6, 7)
+                        o = ln.offset + rng.choice([-1, 1]) * .8 + rng.normal(0, .12)
+                        crazed(S, rng, e, (max(p, 0), o), (min(p + b, L), o + rng.normal(0, .1)), rng.uniform(.28, .55), cuts)
     return S.tiles()
 
 
@@ -428,6 +652,7 @@ def beds():
         q = c[at, None] + u[at, None] * b_[..., None] + t[at, None] * a_[..., None]
         yy = surface(q.reshape(-1, 2), True)[0].reshape(len(at), -1)
         ok = ~np.isnan(yy).any(1)
+        ok[ok] = np.ptp(yy[ok], axis=1) < .06 + .5 * 2 * along[at[ok]] * shrink       # nor over a wall or steps
         p[at[ok]], y[at[ok]] = q[ok], yy[ok]
         keep[at[ok]] = True
     log("trees", len(rows), "on sidewalks", int(on.sum()), "with room", len(keep), "beds", int(keep.sum()))
@@ -527,9 +752,11 @@ def bays():
     out = defaultdict(list)
     for mat, t in T.items():
         for ij, (pos, nrm, idx) in drape(np.array(t), .005, lots=True):
+            idx = idx[even(pos[idx])]
             out[ij].append({"name": "bays", "material": mat, "position": pos, "normal": nrm, "uv": np.tile([1.0, 0.0], (len(pos), 1)), "index": idx})
     tree, own = cKDTree(np.concatenate(seen)), np.concatenate(own)
     for (i, j), (pos, nrm, idx) in drape(np.array(wear), LIFT["wear"], lots=True):
+        idx = idx[even(pos[idx])]
         p = pos[:, [0, 2]] + [i * TILE, j * TILE]
         k = tree.query(pos[idx].mean(1)[:, [0, 2]] + [i * TILE, j * TILE])[1]         # each triangle belongs to one bay
         at = np.zeros(len(pos), int)
@@ -561,6 +788,23 @@ def only_bays():
     log("wear: bays in", n, "tiles")
 
 
+def only_streets(g, age):
+    """The same for what lies on the streets; beds and car parks stay as they are."""
+    new, size = streets(g, age), 0
+    for i, j in tiles():
+        f = OUT / "wear" / f"{tile_id(i, j)}.sfm"
+        old = [m for m in (sfm.read(f) if f.exists() else []) if m["name"] in ("bays", "bed")]
+        if NEAR is not None and (i, j) not in new:
+            continue
+        for m in old:
+            if "normal" in m:
+                m["normal"] = m["normal"][:, :3] / 127
+        sfm.write(f.with_suffix(".tmp"), new.get((i, j), []) + old)
+        f.with_suffix(".tmp").replace(f)
+        size += f.stat().st_size
+    log("wear of the streets:", round(size / 1e6, 1), "MB")
+
+
 def run():
     global NEAR
     if "--bays" in sys.argv:
@@ -569,6 +813,8 @@ def run():
         NEAR = np.array([float(v) for v in sys.argv[sys.argv.index("--near") + 1].split(",")])
     g, _ = base()
     age = ages(g)
+    if "--streets" in sys.argv:
+        return only_streets(g, age)
     for name in ("Hayes Street", "Steiner Street", "Grove Street", "Fulton Street"):
         q = [round(age[e.id], 2) for e in g.edges if e.name == name and np.hypot(*(e.at(e.line.len / 2) - [-1540, -290])) < 200]
         log("age", name, q)

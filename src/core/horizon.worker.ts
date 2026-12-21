@@ -3,13 +3,18 @@ import type { HeightMeta } from "./heights";
 
 /** Looks around for view.ts, on a core of its own: a thousand samples in each of hundreds of directions are too much for the time of a picture. */
 let meta: HeightMeta, top: Uint16Array | null = null;
+/**
+ * The same, but every house and hill narrower by one cell of the map, and by two. What such a house hides from one place stays hidden from all places within
+ * that distance; the corner of a real one nearby may let something appear after two steps. There a moment after the start.
+ */
+const narrow: Uint16Array[] = [];
 
 interface Start { meta: HeightMeta; ground: Uint16Array; url: string }
-interface Look { x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer> }
+interface Look { x: number; y: number; z: number; lift: number; roam: number; slope: Float32Array<ArrayBuffer> }
 
 async function start(m: Start): Promise<void> {
   meta = m.meta;
-  const { nx, nz, scale } = meta, r = await fetch(m.url);
+  const { nx, nz, scale } = meta, small = await fetch(m.url).catch(() => null), r = small?.ok && small.headers.get("content-type")?.includes("webp") ? small : await fetch(m.url.replace(".webp", ".png"));
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
   if (bmp.width !== nx || bmp.height !== nz) throw new Error(`${bmp.width} x ${bmp.height}`);
@@ -19,6 +24,20 @@ async function start(m: Start): Promise<void> {
   for (let i = 0; i < T.length; i++) { const t = T[i] - low + (px[i] & 255) * per; T[i] = t < 0 ? 0 : t > 65535 ? 65535 : t; }
   top = T;
   postMessage({ ready: true, levels: tops(G, px, nx, nz, per) }, { transfer: [] });
+}
+
+/** The lowest of 3 x 3 cells, some rows at a time: questions come in between. */
+async function narrower(T: Uint16Array, nx: number, nz: number): Promise<Uint16Array> {
+  const A = new Uint16Array(T.length), B = new Uint16Array(T.length), pause = () => new Promise((go) => setTimeout(go));
+  for (let j = 0; j < nz; j++) {
+    if (j % 64 === 63) await pause();
+    for (let i = 0, o = j * nx; i < nx; i++, o++) { let t = T[o]; if (i > 0 && T[o - 1] < t) t = T[o - 1]; if (i < nx - 1 && T[o + 1] < t) t = T[o + 1]; A[o] = t; }
+  }
+  for (let j = 0; j < nz; j++) {
+    if (j % 64 === 63) await pause();
+    for (let i = 0, o = j * nx; i < nx; i++, o++) { let t = A[o]; if (j > 0 && A[o - nx] < t) t = A[o - nx]; if (j < nz - 1 && A[o + nx] < t) t = A[o + nx]; B[o] = t; }
+  }
+  return B;
 }
 
 /** For the light of the sky (skyField.ts): height of the ground and of the houses in pairs, then the highest of 2 x 2, 4 x 4 ... of them. */
@@ -41,9 +60,11 @@ function tops(G: Uint16Array, px: Uint32Array, nx: number, nz: number, per: numb
 onmessage = async (e: MessageEvent<Start | Look>) => {
   const m = e.data;
   if ("ground" in m) {
-    try { await start(m); } catch (x) { postMessage({ ready: false, why: String(x) }); }
+    try { await start(m); } catch (x) { postMessage({ ready: false, why: String(x) }); return; }
+    narrow[0] = await narrower(top!, meta.nx, meta.nz);
+    narrow[1] = await narrower(narrow[0], meta.nx, meta.nz);
     return;
   }
-  const t0 = performance.now(), known = lookAround(top!, meta, m.x, m.y, m.z, m.lift, m.slope);
+  const t0 = performance.now(), known = lookAround(top!, narrow[m.roam] ?? narrow[0] ?? top!, meta, m.x, m.y, m.z, m.lift, m.slope);
   postMessage({ ...m, known, cost: performance.now() - t0 }, { transfer: [m.slope.buffer] });
 };

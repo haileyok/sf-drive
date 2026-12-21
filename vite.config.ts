@@ -13,7 +13,7 @@ export default defineConfig({
       },
     },
   ],
-  optimizeDeps: { entries: ["index.html", "src/**/*.ts"] },
+  optimizeDeps: { entries: ["index.html", "src/**/*.ts", "!src/**/*.d.ts"] },
   // several people edit at once: a reload in the middle of a screenshot helps nobody, so no hot updates
   server: { hmr: false, host: "127.0.0.1", port: 5173, strictPort: false, watch: { ignored: ["**/public/**", "**/pipeline/**", "**/blender/**"] } },
   // One file for the page and one for the workers: Babylon asks for its shaders in dozens of small ones, and a single one that doesn't come stops the game.

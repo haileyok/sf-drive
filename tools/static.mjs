@@ -34,7 +34,8 @@ export function files(root, { prefixes = null, spa = false } = {}) {
       const ext = extname(file), tag = `"${file.length}-${st.size}-${Math.round(st.mtimeMs)}"`;
       res.setHeader("Content-Type", TYPES[ext] ?? "application/octet-stream");
       res.setHeader("ETag", tag);
-      res.setHeader("Cache-Control", "no-cache");
+      // a name with a sum of its content never means anything else: such files are not even asked for again
+      res.setHeader("Cache-Control", /[.-][0-9a-f]{8}\.(?:l\d\.)?\w+$|^\/assets\/[\w.]+-[\w-]{8}\.(?:js|css|bin)$/.test(path) ? "private, max-age=31536000, immutable" : "no-cache");
       if (req.headers["if-none-match"] === tag) { res.statusCode = 304; return res.end(); }
       if (PACK.has(ext) && /\bbr\b/.test(req.headers["accept-encoding"] ?? "")) {              // packed beforehand (tools/brotli.mjs)
         const br = await fs.stat(file + ".br").catch(() => null);

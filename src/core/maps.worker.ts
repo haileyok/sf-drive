@@ -82,26 +82,16 @@ async function surface(): Promise<Table<Uint8Array<ArrayBuffer>>> {
   return { data: out, w, h };
 }
 
-/** data/skyvis.bin, two bytes per cell, with the height of the ground: four half floats each. */
+/** data/skyvis.bin, two bytes per cell, with the height of the ground: four half floats each. The smaller copy is a grey picture: how much sky, and north of it how high the roofs. */
 async function sky(): Promise<Table<Uint16Array<ArrayBuffer>> | null> {
-  const w = (X1 - X0) / 2, h = (Z1 - Z0) / 2, z = await bytes("data/skyvis.z"), b = z ?? (await bytes("data/skyvis.bin")), n = w * h;
-  if (b?.length !== n * 2) return null;
+  const w = (X1 - X0) / 2, h = (Z1 - Z0) / 2, n = w * h, small = await pixels("data/skyvis.webp").catch(() => null), b = small ? null : await bytes("data/skyvis.bin");
+  if (small ? small.w !== w || small.h !== 2 * h : b?.length !== n * 2) return null;
   const table = (f: number) => { const t = new Uint16Array(256 * 4); halves(new Uint32Array(Float32Array.from({ length: 256 }, (_, i) => i * f).buffer), 256, t, 0); return t; };
-  const out = new Uint16Array(n * 4), T = [table(1 / 255), table(1)], line = new Float32Array(w), bits = new Uint32Array(line.buffer), at = await rows(w), above = new Uint8Array(w);
+  const out = new Uint16Array(n * 4), T = [table(1 / 255), table(1)], line = new Float32Array(w), bits = new Uint32Array(line.buffer), at = await rows(w);
   for (let c = 0; c < 2; c++) {
     const t = T[c];
-    above.fill(0);
-    for (let k = 0, i = 0; k < h; k++) {
-      if (!z) { for (let x = 0; x < w; x++, i++) out[i * 4 + c] = t[b[i * 2 + c] << 2]; continue; }
-      let left = 0, corner = 0;
-      for (let x = 0; x < w; x++, i++) {
-        const up = above[x];
-        left = (z[c * n + i] + left + up - corner) & 255;
-        above[x] = left;
-        corner = up;
-        out[i * 4 + c] = t[left << 2];
-      }
-    }
+    if (small) { const px = small.data, from = c * n; for (let i = 0; i < n; i++) out[i * 4 + c] = t[(px[from + i] & 255) << 2]; }
+    else for (let i = 0; i < n; i++) out[i * 4 + c] = t[b![i * 2 + c] << 2];
   }
   for (let k = 0; k < h; k++) { at(k, line); halves(bits, w, out, k * w * 4 + 2); }
   return { data: out, w, h };
