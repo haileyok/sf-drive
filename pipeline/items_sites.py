@@ -14,6 +14,7 @@ import items_busy
 import items_city
 import items_corner
 import items_courts
+import items_fair
 import items_ground
 import items_over
 import items_poi
@@ -113,6 +114,39 @@ def cone_look(key, i):
     return 3 if rnd("bent", *key, i) < .12 else int(3 * rnd("cone", *key))
 
 
+# What stands behind the row of drums, by the job that is done there: a name, or name:look. The room along the kerb comes from the catalogue, or from JOB_ROOM.
+JOBS = [(3, "mini_digger spoil_heap pipe_stack tool_chest light_tower crew_break"),
+        (2, "steel_plate steel_plate generator jackhammer work_light sandbag tool_barrel"),
+        (2, "skid_steer broken_slabs broken_slabs jackhammer traffic_drum tool_barrel crew_break"),
+        (2, "road_roller spoil_heap plate_compactor wheelbarrow tool_chest asphalt_heap:0"),
+        (3, "paver_stack plate_compactor spoil_heap cement_bags wheelbarrow cable_drum rebar_bundle"),
+        (4, "splice_tent cable_drum vent_blower tool_chest crew_break cable_drum"),
+        (4, "trench_shield pipe_stack trash_pump spoil_heap hydrant_meter mini_digger tool_barrel"),
+        (3, "asphalt_heap concrete_saw plate_compactor broken_slabs tool_barrel crew_break generator"),
+        (3, "form_panels:2 kerb_stones mortar_tub cement_bags concrete_saw kerb_stones tool_barrel broken_slabs"),
+        (2, "pole_stored cable_drum tool_barrel broken_slabs mortar_tub"),
+        (3, "boxed_tree boxed_tree bulk_bag:2 boxed_tree tool_barrel boxed_tree wheelbarrow crew_break"),
+        (1, "line_striper line_striper:2 traffic_cone generator crew_break"),
+        (2, "hydrant_meter bulk_bag trash_pump pipe_stack steel_plate steel_plate tool_barrel")]
+JOB_ROOM = dict(mini_digger=3.4, spoil_heap=2.8, pipe_stack=3.3, tool_chest=1.7, light_tower=2.5, steel_plate=3.0, generator=3.0, jackhammer=1.9, work_light=1.3, sandbag=.8, skid_steer=4.3, broken_slabs=2.4, traffic_drum=.8,
+                road_roller=3.0, plate_compactor=1.3, wheelbarrow=1.6, paver_stack=1.4, cement_bags=1.4, cable_drum=1.7, rebar_bundle=3.5,
+                hydrant_meter=(4.4, 1.7, 1.2, 1.2), trash_pump=(3.2, 3.2, 3.2, 1.2), pole_stored=(6.3, 4.7, 7.0, 1.4), asphalt_heap=(2.6, 1.8, 2.2), line_striper=(2.4, 2.7, 1.2), tool_barrel=(.8, .7, 1.8, 1.7),
+                crew_break=(1.2, 2.1, 1.4, 1.4, 1.8, .9), vent_blower=(3.4, 2.4, 2.5), concrete_saw=(2.0, 1.7, 2.1, 1.7), block_pallet=(1.4, 1.4, 1.4, 2.0, 1.4), kerb_stones=(2.0, 1.6, 1.6, 1.6, 1.4))      # look by look
+FACE = {"splice_tent", "crew_break", "line_striper", "form_panels", "fuel_cube"}      # shown from the road
+
+
+def pick_job(P, key, room):
+    """The job of this place, its things in an order of their own behind the first; a long place has more of them."""
+    t = rnd("kd", *key) * sum(w for w, _ in JOBS)
+    for w, l in JOBS:
+        t -= w
+        if t <= 0:
+            break
+    l = l.split()
+    rest = sorted(range(1, len(l)), key=lambda i: rnd("ord", *key, i) + i * .12)
+    return [l[0], *(l[i] for i in rest), *(["crew_break"] if room > 15 and "crew_break" not in l else [])]
+
+
 def street_works(P, runs):
     """A trench in the parking lane: signs and drums against the traffic first, then the hole with what digs it, then the store."""
     best = {}
@@ -134,27 +168,38 @@ def street_works(P, runs):
         for i in range(3):                                                           # a taper from the kerb to the lane
             put(cone, .4 + i * 1.3, -.7 + (edge + .7) * i / 2, 6.28 * rnd("ct", *key, i), look=look if cone == "traffic_drum" else cone_look(key, i))
         if r["L"] > 18:                                                              # it points away from the kerb: look 0 to the right, look 1 to the left
-            put("arrow_board", 4.5, -.2, -k * np.pi / 2, look=.75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
+            say = "message_board" if rnd("mb", *key) < .35 and "message_board" in P.cat else "arrow_board"
+            put(say, 4.5, -.2, -k * np.pi / 2, look=rnd("mbl", *key) if say == "message_board" else .75 if r["out"] @ right_of(r["go"]) < 0 else .25, clear=False, jitter=.03)
         a, b = (6.0 if r["L"] > 18 else 3.6), L - .6
         fence = S.some("water_barrier orange_net barricade traffic_drum k_rail", 1)
         step = {"water_barrier": 3.9, "orange_net": 2.0, "barricade": 1.9, "traffic_drum": 2.4, "k_rail": 3.05}[fence]
         for i in range(int((b - a) / step)):
             put(fence, a + (i + .5) * step, edge, look=look, clear=False, jitter=.02)
-        kind = rnd("kd", *key)
-        rest = [("mini_digger", 3.4), ("spoil_heap", 2.8), ("pipe_stack", 3.3), ("tool_chest", 1.7), ("light_tower", 2.5)] if kind < .34 else \
-            [("steel_plate", 3.0), ("steel_plate", 3.0), ("generator", 3.0), ("jackhammer", 1.9), ("work_light", 1.3), ("sandbag", .8)] if kind < .58 else \
-            [("skid_steer", 4.3), ("broken_slabs", 2.4), ("broken_slabs", 2.4), ("jackhammer", 1.9), ("traffic_drum", .8)] if kind < .72 else \
-            [("road_roller", 3.0), ("spoil_heap", 2.8), ("plate_compactor", 1.3), ("wheelbarrow", 1.6), ("tool_chest", 1.7)] if kind < .84 else \
-            [("paver_stack", 1.4), ("plate_compactor", 1.3), ("spoil_heap", 2.8), ("cement_bags", 1.4), ("wheelbarrow", 1.6), ("cable_drum", 1.7), ("rebar_bundle", 3.5)]
+        rest = pick_job(P, key, b - a)
         at = a + .3
-        for i, (what, w) in enumerate(rest):
+        for i, what in enumerate(rest):
+            what, _, own = what.partition(":")
+            if what not in P.cat:
+                continue
+            c, turn = P.cat[what], np.pi if rnd("tn", *key, i) < .5 and what not in FACE else 0
+            m = int(own) if own else int(rnd("jl", *key, i) * c["looks"])
+            w = JOB_ROOM.get(what) or c["size"][0] + .15
+            w = w[m % len(w)] if isinstance(w, tuple) else w
             if at + w > b:
                 continue
-            put(what, at + w / 2, -.42, np.pi if rnd("tn", *key, i) < .5 else 0, up=.004 if what == "steel_plate" else 0, jitter=.05)
+            put(what, at + w / 2, -.42, turn, up=.004 if what == "steel_plate" else 0, jitter=.05, look=(m + .5) / c["looks"])
             at += w + .35
+        if rnd("dw", *key) < .55:                                                    # straw round the drain, against the kerb
+            m = int(5 * rnd("dwl", *key))
+            put("drain_wattle", 2.4, -r["kerb"] + (.36, .38, .36, .16, .33)[m], look=(m + .5) / 5, jitter=.02)
         put("barricade", L - .1, 0, np.pi / 2, look=look)
         S2 = Scene(P, r["c"] - r["out"] * (r["kerb"] + .55), r["out"], (*key, "s"), "street_work")
         S2.put("temp_sign", -k * (L / 2 + 1.2), 0, -k * np.pi / 2)                   # on the sidewalk, for those who walk
+        for i, a in enumerate((9.5, 7.5, 12, 14.5)):                                 # the big one of cloth for those who drive, some way before
+            if P.on("sidewalk", S2.at(-k * (L / 2 + a), -.35), .3) and S2.put("work_sign", -k * (L / 2 + a), -.35, -k * np.pi / 2, look=rnd("ws", *key)):
+                break
+        if rnd("sst", *key) < .4:                                                    # signs of yesterday's job wait against each other at the end
+            put("sign_stack", L - 1.3, -.5, look=rnd("ssl", *key))
         n += 1
     return n
 
@@ -195,7 +240,7 @@ def renovations(P, runs, fronts):
         w = r["L"]
         T.put("debris_box" if rnd("db", *k) < .7 else "dumpster", -w / 2 + 2.6, -.12, 0, jitter=.02)
         at = -w / 2 + 5.3
-        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags", 1), 3.3), (T.some("mixer cable_drum tool_chest", 2), 1.8), (T.some("generator light_tower pipe_stack", 3), 3.3))):
+        for i, (what, s) in enumerate((("portable_toilet", 1.5), ("hand_wash" if rnd("hw", *k) < .4 and "hand_wash" in P.cat else "traffic_drum", 1.0), (T.some("lumber_stack sheet_stack cement_bags old_beams form_panels steel_beams window_crate", 1), 3.6), (T.some("mixer cable_drum tool_chest bulk_bag block_pallet mortar_tub", 2), 1.9), (T.some("generator light_tower pipe_stack", 3), 3.3))):
             if at + s > w / 2 - .3:
                 break
             T.put(what, at + s / 2, -.3, np.pi if what in ("portable_toilet", "hand_wash") else 0)
@@ -203,6 +248,7 @@ def renovations(P, runs, fronts):
         for i, x in enumerate((-w / 2 + .1, 0, w / 2 - .1)):
             cone = rnd("tc", *k) < .6
             T.put("traffic_cone" if cone else "traffic_drum", x, .78 if i % 2 == 0 else .95, look=cone_look(k, i) if cone else rnd("tl", *k))
+        S.put("crowd_barrier", -end - 1.3, .75, np.pi / 2 if rnd("cb", *k) < .4 else 0, look=(3.5 if rnd("cl", *k) < .6 else .5) / 5)      # "please keep off": beside the covered walk, on the other side from the board
         done += 1
     return done
 
@@ -263,7 +309,10 @@ def sites(P, near, houses, walk):
             items_over.frames(P, room, key)
         want = ["excavator", "site_trailer", "shipping_container", "mini_digger", "spoil_heap", "dumpster", "portable_toilet", "hand_wash", "generator", "lumber_stack", "sheet_stack", "rebar_bundle", "pipe_stack", "cable_drum", "light_tower",
                 "cement_bags", "mixer", "tool_chest", "paver_stack", "work_light", "debris_box", "spoil_heap", "tarp_heap", "wheelbarrow", "barricade", "pallet", "old_door", "extension_ladder",
-                "scissor_lift", "boom_lift", "forklift", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
+                "scissor_lift", "boom_lift", "forklift", "sign_stack", "crowd_barrier", "gas_cylinders", "ibc_tote", "oil_drums", "cargo_trailer", "k_rail", "k_rail"]
+        want = ["steel_beams", "trench_shield", "rebar_cage", "block_pallet", "form_panels", *want[:12], "window_crate", "washout_pit", "bulk_bag", "old_beams", "wood_mats", "crane_weights", "fuel_cube", *want[12:],
+                "block_pallet", "form_panels", "steel_beams", "bulk_bag", "tool_barrel", "crew_break", "mortar_tub", "trash_pump", "kerb_stones", "grade_stakes", "grade_stakes", "concrete_saw", "boxed_tree", "crew_break"]
+        want = [w for i, w in enumerate(want) if rnd("has", *key, i) < A / 1500]      # a small one hasn't got everything
         if t["landuse"] == "brownfield":
             want = ["spoil_heap", "tarp_heap", "pallet", "cinder_block", "dock_weeds", "sourgrass", "dock_weeds", "car_tyre", "dandelions", "shopping_cart", "cable_drum", "dock_weeds"]
         want = want * (1 if A < 2500 else 2 if A < 9000 else 4)
@@ -462,8 +511,14 @@ def flower_stands(P, near, fronts):
 
 
 # where people sell on the sidewalk: x0, z0, x1, z1, how many shop fronts of a hundred have somebody before them, what they have
-VENDORS = ((-420, -2300, 60, -1250, 13, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart"), (300, 350, 900, 900, 6, "vendor_blanket"), (-2560, -1006, -1850, -500, 5, "print_rack vendor_blanket"),
-           (1500, 1700, 2200, 2300, 7, "print_rack"), (650, 1300, 950, 2100, 6, "vendor_blanket print_rack"), (100, 2200, 700, 2560, 6, "print_rack"))
+VENDORS = ((-420, -2300, 60, -1250, 17, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart fruit_cart corn_cart corn_cart candy_cart tshirt_stand book_table"),
+           (-600, -3050, 300, -2750, 11, "vendor_blanket fruit_cart corn_cart paleta_cart fruit_stand"), (-620, -2420, -420, -1250, 8, "book_table jewelry_table print_rack vendor_blanket tarot_table"),
+           (-1800, -2100, -1450, -1700, 10, "jewelry_table print_rack tshirt_stand incense_table"),
+           (300, 350, 1000, 1250, 13, "vendor_blanket hotdog_cart hotdog_cart souvenir_cart souvenir_cart jewelry_table bucket_drums caricature_stand"),
+           (-3300, -1150, -1850, -500, 13, "print_rack vendor_blanket tarot_table incense_table tshirt_stand jewelry_table book_table"),
+           (1500, 1700, 2200, 2300, 18, "print_rack caricature_stand souvenir_cart souvenir_cart jewelry_table hotdog_cart candy_cart bucket_drums tshirt_stand"),
+           (650, 1300, 950, 2100, 11, "vendor_blanket print_rack fruit_cart fruit_cart souvenir_cart incense_table"), (100, 2100, 1000, 2560, 11, "print_rack caricature_stand souvenir_cart hotdog_cart tarot_table"))
+SHADE = {"hotdog_cart", "fruit_cart", "corn_cart", "souvenir_cart", "tarot_table"}      # with a parasol: two metres deep
 
 
 def vendors(P, fronts):
@@ -476,9 +531,13 @@ def vendors(P, fronts):
         for x0, z0, x1, z1, many, kinds in VENDORS:
             if x0 < c[0] < x1 and z0 < c[1] < z1 and rnd("vendor", *k) * 100 < many:
                 kind = kinds.split()[int(rnd("vk", *k) * len(kinds.split()))]
-                S = Scene(P, c + nn * (d - 1.15), -nn, ("vendor", *k), "market")
+                if kind in SHADE and d < 4.1:
+                    break
+                S = Scene(P, c + nn * (d - (1.35 if kind in SHADE else 1.15)), -nn, ("vendor", *k), "market")
                 if kind in P.cat and S.put(kind, 0, 0, jitter=.05):
                     n += 1
+                    if kind not in ("vendor_blanket", "print_rack"):                   # the others have their own seat
+                        break
                     S.put("milk_crate" if rnd("vc", *k) < .6 else "folding_chair", 1.5, -.1)
                 break
     return n
@@ -671,13 +730,15 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     del S
     on = lambda name, p, r=0: len(by[name].query(shapely.Point(p) if not r else shapely.Point(p).buffer(r), predicate="intersects")) > 0  # noqa: E731
     P.on, P.rooms = on, rooms
-    clear = []
+    clear, halts = [], []
     for f in (OUT / "props").glob("*.json"):
         i, j = map(int, f.stem.split("_"))
         for k, rows in json.loads(f.read_text()).items():
             if k in ("hydrant", "hydrant_awss", "bus_stop_pole", "bus_shelter", "parklet", "bikeshare"):
                 clear += [(r[0] + i * 256, r[2] + j * 256) for r in rows]
+                halts += [(r[0] + i * 256, r[2] + j * 256) for r in rows if k in ("bus_stop_pole", "bus_shelter")]
     runs = free_kerb(P, clear, near)
+    P.halts = [np.array(q) for q in halts]
     done = dict(kerb=len(runs), reno=renovations(P, runs, fronts))
     runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
     done["parklets"] = parklets(P, near, runs, rooms)
@@ -737,4 +798,5 @@ def run(P, near, fronts, polys, backs, rooms, trees):
         ray = shapely.LineString([o + out * .4, o + out * 9])
         return min([9.0] + [polys[i].distance(shapely.Point(o + out * .4)) + .4 for i in tree.query(ray, predicate="intersects")])
     done["rear"] = rear_yards(P, near, backs, behind)
+    done["fair"] = items_fair.run(P, near, runs, rooms, Scene)                       # last, so that all the others stay where they were
     return done

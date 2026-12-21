@@ -86,17 +86,16 @@ export class FacadePlugin extends MaterialPluginBase {
     this._enable(true);
   }
   /**
-   * Has the pictures come that the first look at a street can do without: the walls and rooms in full size, then the shops from close by. `turn`: one at a time, each when this
-   * says so; `idle`: the same for the small steps of core/finer.ts.
+   * Has the pictures come that the first look at a street can do without: the walls and rooms in full size, then the shops from close by; `idle`: when the next small step may be.
    */
-  async later(turn: () => Promise<void>, idle: () => Promise<void>): Promise<void> {
+  async later(idle: () => Promise<void>): Promise<void> {
     if (this.small) {
       const { albedo, detail, rooms } = this;
       for (const t of [albedo, detail]) await refine(t, t.size, t.urls, undefined, idle, { order: SHARP });
       await refine(rooms, rooms.size, rooms.urls, undefined, idle, { order: [...rooms.urls.keys()], bundle: openBundle(`${DIR}rooms.bin`) });
     }
-    await this.shops.fill(turn);
-    await this.far.fill(turn);
+    await refine(this.shops, this.shops.size, this.shops.urls, undefined, idle, { lenient: true });
+    await this.far.fill(idle);
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
@@ -104,8 +103,8 @@ export class FacadePlugin extends MaterialPluginBase {
     return this.albedo.left + this.detail.left + this.rooms.left === 0;
   }
   /** What stands opposite, for the panes to mirror: four megabytes, asked for once the first street is there. Until then they mirror the bare sky. */
-  async mirrors(scene: Scene, turn?: () => Promise<void>): Promise<void> {
-    this.skyline = await loadSkyline(scene, turn);
+  async mirrors(scene: Scene): Promise<void> {
+    this.skyline = await loadSkyline(scene);
   }
   override getClassName() {
     return "SfFacadePlugin";

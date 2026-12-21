@@ -413,7 +413,7 @@ export class Traffic {
     r.v = c.v;
     // No street is steeper than this. On a step in the ground, such as a wall beside the road, a car would lie on its side.
     const slope = clamp(Math.atan2((fl + fr - rl - rr) / 2, c.base), 0.42), lean = clamp(Math.atan2((fl + rl - fr - rr) / 2, 2 * w), 0.26), k = 1 - Math.exp(-dt * 9), side = (c.v * c.v * Math.tan(c.steer)) / c.base;
-    const pitch = -slope - 0.0065 * a, roll = -lean + 0.006 * side, mean = (fl + fr + rl + rr) / 4;
+    const pitch = -slope - 0.0065 * a, roll = -lean + 0.006 * Math.min(6, Math.max(-6, side)), mean = (fl + fr + rl + rr) / 4;
     if (born) { r.pitch = pitch; r.roll = roll; r.y = mean; }
     r.pitch += (pitch - r.pitch) * k; r.roll += (roll - r.roll) * k; r.y += (mean - r.y) * (1 - Math.exp(-dt * 22));
     r.spin = (r.spin + (c.v * dt) / this.bodies[c.body].radius) % 6.283185;

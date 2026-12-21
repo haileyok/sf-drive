@@ -4,6 +4,7 @@ import math
 import numpy as np
 from itemkit import LABELS, TAU, Mat, kind, lin, spline, vnoise
 from itemparts import blade, bush, card, flower_ball, leaf, rosette, sprig
+from recipes_scrub import cards
 from scans import plant
 
 YARD = {"front_yard": 5, "yard": 2, "tree_bed": 1}
@@ -173,10 +174,21 @@ def calathea_clump(k):
 
 
 # ------------------------------------------------------------------ hedges, one metre each: they tile along x
-def hedge(k, H, D, label, twigs, tint, tw, ntw, core="#141b0d", size=.26):
+def hedge(k, H, D, label, twigs, tint, tw, ntw, size=.26):
     """a clipped hedge 1 m long: a dark core, patches of leaves over it, twigs that break the outline"""
-    k.box((0, 0, H * .46), (.98, D * .60, H * .8), Mat("soil", core, dirt=0, wear=0, cut=False), .02)
-    sd = k.seed % 991
+    sd, k.airy = k.seed % 991, .26
+    side, top = D * .33, H * .87                                                       # the core wears the picture of twig over twig: it shows between the patches
+    pic = LABELS["scrub_mass_0"]["m"][0]
+    m = Mat(label=f"scrub_mass_{0 if len(twigs) == 4 else 1}", rough=.9, wear=0, dirt=0, var=.08, dust=0, cut=True)
+    path = np.array([(-side * .92, 0), (-side, .12 * top), (-side, top - .06), (-side + .05, top), (side - .05, top), (side, top - .06), (side, .12 * top), (side * .92, 0)])
+    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    turn = lambda x: 1 - np.abs(1 - x % 2)
+    dark = lin(tint) * [.62, .80, .48]
+    lie = lambda u, v: np.column_stack([u - .5, np.interp(v * run[-1], run, path[:, 0]), np.interp(v * run[-1], run, path[:, 1])])
+    with k.rounded(lambda P: P / [1e9, D / 2, H / 2] + [0, 0, -.6], .6):
+        k.grid(lie, 1, 14, m, sharp=85, uvfn=lambda u, v: (turn(u * 2), turn(v * run[-1] / pic + sd * .37)), tint=lambda u, v: dark[None] * (.35 + .65 * lie(u, v)[:, 2:] / top))
+        for s in (-1, 1):
+            k.grid(lambda u, v, s=s: np.column_stack([np.full(len(u), s * .42), (u - .5) * 2 * side * s, v * (top - .02)]), 1, 2, m, sharp=85, uvfn=lambda u, v: (turn(u * 2 * side / pic), turn(v * top / pic)), tint=lambda u, v: dark[None] * (.35 + .65 * v)[:, None])
     near = k.lod == 0
     at = []
     step = size * (.56 if near else .85)
@@ -622,9 +634,52 @@ def agave(k):
 WALLS = {"wall_climb": 6}
 
 
-def climber(k, W, H, label, twigs, tint, n, nt, tw, shape, size=.36, depth=.09, stem=True, hang=.7):
-    """leaves over a wall: shape(x 0..1, z 0..1) -> how thick they are there, <= 0 for bare wall"""
+#        twigs, how long they are drawn, tint, how many per m2, dark leaves close to the wall
+CLIMB = {"bougainvillea": (("twig_lemon_0", "twig_lemon_1", "twig_lemon_2"), .24, "#c0d49a", 190, "mat_leaf_1"),
+         "wisteria": (("twig_nandina_0", "twig_nandina_0", "twig_lemon_1"), .32, "#d8e2a0", 150, "mat_leaf_1"), "jasmine": (("twig_lemon_0", "twig_laurel_0", "twig_laurel_2"), .18, "#bccf9c", 260, "mat_leaf_3"),
+         "trumpet": (("twig_nandina_0", "twig_laurel_1", "twig_lemon_0"), .28, "#b8c88e", 170, "mat_leaf_1"), "potato": (("twig_lemon_0", "twig_laurel_2", "twig_lemon_2"), .20, "#c0d09e", 230, "mat_leaf_1"),
+         "rose": (("twig_blackberry_0", "twig_laurel_1", "twig_blackberry_1"), .24, "#b8d098", 180, "mat_leaf_1"), "fig": (("twig_lemon_0", "twig_lemon_1", "twig_lemon_2"), .13, "#a4b880", 420, "mat_leaf_3"),
+         "ivy": (("ivyleaf_0", "ivyleaf_1", "ivyleaf_2", "ivyleaf_3"), .10, "#b4c29c", 460, "mat_leaf_2"), "vinca": (("ivyleaf_0", "twig_laurel_2", "ivyleaf_2"), .15, "#b8cc94", 260, "mat_leaf_4")}
+
+
+def foliage(k, sp, W, H, f, depth, tint=None, most=780):
+    """leaves of one sort over a wall as deep as f(x 0..1, z 0..1) says, nothing where it is 0; a few shoots reach out of it. -> where they are: [(x, z, how deep), ...]"""
+    from recipes_flora import few
+    twigs, long, own, m, under = CLIMB[sp]
+    tint, flat = tint or own, sp in ("fig", "ivy")
     k.ops.append(lambda P: np.column_stack([P[:, 0], np.minimum(P[:, 1], -.003), P[:, 2]]))  # nothing grows into the wall; stays on for the flowers
+    g = np.random.default_rng((k.seed, 2))
+    U = (np.arange(1, 2401)[:, None] * [.7548777, .5698403]) % 1                           # evenly strewn
+    D = np.array([f(u, v) for u, v in U])
+    hit = np.flatnonzero(D > 0)
+    m = int(min(most * (1.5 if flat else 1), m * W * H * len(hit) / len(U)))
+    j = hit[np.arange(m) % len(hit)]
+    Q, thick, r = U[j] + (np.arange(m) >= len(hit))[:, None] * g.normal(0, .02, (m, 2)), np.clip(D[j], 0, 1), g.random(m) ** .7
+    P = np.column_stack([(Q[:, 0] - .5) * W, 0 * r, np.clip(Q[:, 1], 0, 1) * H])
+    with k.rounded(lambda V: np.tile([0, -1.0, .35], (len(V), 1)), .5):
+        q = np.flatnonzero(thick > .3)[::6 if k.lod < 2 else 9]                            # what one sees between the leaves
+        shell(k, under, [((P[i, 0], -.012 - .25 * depth * thick[i], P[i, 2]), (0, -1, .1), .1) for i in q], .24 if k.lod == 0 else .34, tint, .21, -.03, .30, up=(0, 0, 1), n_=1)
+        s, z = few(k, g, m, .22) if k.lod else (np.arange(m), 1)
+        n, r, t = len(s), r[s], thick[s]
+        E = np.column_stack([g.uniform(-1, 1, n), -(.25 if flat else .75) * g.uniform(.2, 1.1, n), g.uniform(-1.1, .55 if not flat else .9, n)])
+        away = (g.random(n) < .22) & (t < .45)                                             # young shoots at the edge
+        E[away] += np.column_stack([np.sign(g.normal(0, 1, n)) * .9, 0 * r - .5, g.uniform(-.2, 1.1, n)])[away]
+        L = long * z * g.uniform(.75, 1.25, n) * (1 + .7 * away)
+        N = np.column_stack([g.normal(0, .35, n), -np.ones(n), .45 + g.normal(0, .3, n)])
+        E /= np.linalg.norm(E, axis=1)[:, None]
+        B = P[s] + np.column_stack([g.normal(0, .03, n), -.012 - depth * t * r, g.normal(0, .03, n)]) - E * (L * np.where(away, .1, .45))[:, None]     # the middle of a twig is where the plant is, not its foot
+        B[:, 2] = np.maximum(B[:, 2], .03)
+        col = lin(tint) * (1.38 * g.uniform(.72, 1.18, n) * (.45 + .55 * r))[:, None] * g.uniform(.94, 1.06, (n, 3)) * np.where(away[:, None], [1.2, 1.15, .9], 1)
+        w = g.integers(0, len(twigs), n)
+        for i, name in enumerate(twigs):
+            c = np.flatnonzero(w == i)
+            if len(c):
+                cards(k, name, B[c], E[c], N[c], L[c], np.clip(col[c], 0, 1.25), 2 if k.lod == 0 and not flat else 1, .18 if not flat else .05)
+    return [(a, b, d) for (a, b), d in zip(Q, thick)]
+
+
+def climber(k, W, H, sp, tint, shape, depth=.12, stem=True):
+    """leaves of one sort over a wall: shape(x 0..1, z 0..1) -> how thick they are there, <= 0 for bare wall"""
     if stem:
         for i in range(k.each([3, 2, 4, 3])):
             x = k.u(-.3, .3) * W
@@ -633,30 +688,13 @@ def climber(k, W, H, label, twigs, tint, n, nt, tw, shape, size=.36, depth=.09, 
             for j in range(4):
                 q = P[int(len(P) * (.25 + .18 * j))]
                 k.tube(spline([q, q + [k.u(-.25, .25), 0, .15], q + [k.u(-.5, .5), .005, k.u(.2, .45)]], 4), .004, BARK, 4, detail=True)
-    at = []
-    n = n if k.lod == 0 else int(n * .42)
-    i = c = 0
-    pts = []
-    while c < n and i < n * 12:
-        i += 1
-        u, v = (i * .7548777) % 1, (i * .5698403) % 1  # evenly strewn
-        d = shape(u, v)
-        if d <= 0:
-            continue
-        c += 1
-        at.append((((u - .5) * W, -.02 - depth * d * k.u(.5, 1), v * H), (k.u(-.2, .2), -1, .25), .35 + .65 * min(1, d)))
-        pts.append((u, v, d))
-    k.round = (lambda P: np.column_stack([0 * P[:, 0], 0 * P[:, 0] - 1, 0 * P[:, 0] + .3]), .55)
-    shell(k, label, at, size * (1 if k.lod == 0 else 1.5), tint, .22, -.12, .5, up=(0, 0, 1))
-    t0 = lin(tint)
-    m = nt if k.lod == 0 else int(nt * .14)
-    for i in range(m):
-        u, v, d = pts[i % len(pts)]
-        p = ((u - .5) * W + k.u(-.11, .11), -.03 - depth * d * k.u(.6, 1.2), max(.02, v * H + k.u(-.11, .11)))
-        e = np.array([k.u(-.9, .9), -k.u(.2, .9), k.u(-1, .5) if hang > .5 else k.u(-.2, 1)])
-        sprig(k, twigs[i % len(twigs)], p, e, tw * k.u(.7, 1.3) * (1 if k.lod == 0 else 2), (0, -1, .5) + k.r.normal(0, .3, 3), .2, .2, np.clip(t0 * k.u(.6, 1.2), 0, 1.3), 1 if tw < .09 else 2)
-    k.round = None
-    return pts
+    return foliage(k, sp, W, H, ragged(k, W, shape), depth, tint)
+
+
+def ragged(k, W, shape):
+    """it ends in fingers, not along a line"""
+    top = lambda u: .84 + .30 * (vnoise(np.array([[u * W * 2.2, 0, 7]]), .5, k.seed % 967)[0] - .3)  # noqa: E731
+    return lambda u, v: shape(u, v) if v < top(u) else 0
 
 
 def blob(k, cx, cz, rx, rz, rag=.35):
@@ -668,15 +706,15 @@ def blob(k, cx, cz, rx, rz, rag=.35):
     return f
 
 
-@kind("ivy_wall", 4, WALLS, "greens", scale=(.9, 1.15), budget=8000, mount=(0, 0))
+@kind("ivy_wall", 4, WALLS, "greens", scale=(.9, 1.15), budget=8000, grown=True, mount=(0, 0))
 def ivy_wall(k):
     """English ivy that has climbed a wall, 1.6 to 3 m high"""
     W, H, n = k.each([(1.8, 2.4, 150), (1.3, 1.7, 100), (2.4, 3.0, 210), (1.5, 2.8, 140)])
     f = k.each([blob(k, .5, .25, .55, .8), blob(k, .35, .2, .6, .75), blob(k, .55, .3, .55, .75), blob(k, .6, .35, .42, .75)])
-    climber(k, W, H, "mat_leaf_2", ["ivyleaf_0", "ivyleaf_1", "ivyleaf_2", "ivyleaf_3"], k.each(["#dfe6d2", "#cdd9bf", "#d6dec6", "#e2dfc0"]), n, 330, .07, f, .34)
+    climber(k, W, H, "ivy", k.each(["#b4c29c", "#a2b48a", "#acbc90", "#bcc08c"]), f, .06)
 
 
-@kind("jasmine_wall", 3, WALLS, "flowers", scale=(.9, 1.15), budget=8000, mount=(0, 0))
+@kind("jasmine_wall", 3, WALLS, "flowers", scale=(.9, 1.15), budget=8000, grown=True, mount=(0, 0))
 def jasmine_wall(k):
     """star jasmine on a trellis, white stars"""
     W, H, n = k.each([(1.4, 2.1, 130), (1.0, 1.6, 90), (1.9, 2.3, 170)])
@@ -685,24 +723,24 @@ def jasmine_wall(k):
     for i in range(7):
         k.box(((i / 6 - .5) * W * .8, -.012, H * .46), (.022, .010, H * .86), lat, .001, grain=2)
         k.box((0, -.022, .1 + i / 6 * H * .76), (W * .84, .010, .022), lat, .001, grain=0)
-    climber(k, W, H, "mat_leaf_3", ["laurel_0", "laurel_1", "laurel_2"], k.each(["#dbe3c6", "#cfdab6", "#e2e6cc"]), n, 220, .09, f, .34, .08, hang=.3)
+    climber(k, W, H, "jasmine", k.each(["#bccf9c", "#aec490", "#c4d2a4"]), f, .09)
 
 
-@kind("bougainvillea", 5, WALLS, "flowers", scale=(.9, 1.2), budget=8000, mount=(0, 0))
+@kind("bougainvillea", 5, WALLS, "flowers", scale=(.9, 1.2), budget=8000, grown=True, mount=(0, 0))
 def bougainvillea(k):
     """a cascade of magenta, coral or white over a wall or a garage door"""
     W, H, n, c = k.each([(1.9, 2.6, 60, 0), (2.6, 2.9, 90, 0), (1.5, 2.2, 46, 1), (2.0, 2.8, 64, 2), (3.0, 3.2, 110, 0)])
     f = k.each([blob(k, .5, .7, .52, .42), blob(k, .45, .72, .55, .36), blob(k, .5, .62, .5, .5), blob(k, .55, .7, .5, .4), blob(k, .5, .78, .55, .3)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#cfdab4", n, 60, .11, f, .36, .12)
-    m = k.each([520, 640, 430, 520, 680]) if k.lod == 0 else 80
+    pts = climber(k, W, H, "bougainvillea", "#c0d49a", f, .14)
+    m = (k.each([500, 580, 430, 500, 580]), 80, 34)[k.lod]
     for i in range(m):
         u, v, d = pts[(i * 7) % len(pts)]
         p = ((u - .5) * W + k.u(-.2, .2), -.05 - .16 * max(0, d) * k.u(.3, 1), v * H + k.u(-.2, .2))
         e = np.array([k.u(-.8, .8), -k.u(.3, 1), k.u(-.9, .7)])
-        sprig(k, f"bract_{c}", p, e, k.u(.11, .19) * (1 if k.lod == 0 else 2.2), (0, -1, .6) + k.r.normal(0, .3, 3), .35, .2, np.clip(k.u(.65, 1.15) * np.array([1, 1, 1]), 0, 1.2), 2, rough=.7)
+        sprig(k, f"bract_{c}", p, e, k.u(.11, .19) * (1, 2.2, 3.2)[k.lod], (0, -1, .6) + k.r.normal(0, .3, 3), .35, .2, np.clip(k.u(.65, 1.15) * np.array([1, 1, 1]), 0, 1.2), 2 if k.lod < 2 else 1, rough=.7)
 
 
-@kind("vine_fence", 3, WALLS | {"yard_edge": 1}, "greens", scale=(.95, 1.1), budget=8000, mount=(0, 0))
+@kind("vine_fence", 3, WALLS | {"yard_edge": 1}, "greens", scale=(.95, 1.1), budget=8000, grown=True, mount=(0, 0))
 def vine_fence(k):
     """potato vine and passion flower hanging over the top of a fence, 0.6 m deep at 1.6 m"""
     W, H, l, fl, c = k.each([(1.8, 1.75, 1, "floret_1", "#8a6fd0"), (1.4, 1.6, 4, "floret_1", "#f0eef4"), (2.2, 1.85, 1, "floret_2", "#e8a02c")])
@@ -711,7 +749,7 @@ def vine_fence(k):
     def f(u, v):
         edge = .45 + .28 * (vnoise(np.array([[u * W, 0, 0]]), .35, sd)[0] - .5) * 2
         return (v - edge) * 3 * min(1, 5 * u, 5 * (1 - u)) + .1 if v > edge else 0
-    pts = climber(k, W, H, f"mat_leaf_{l}", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#d4deba", "#dde6c6", "#c8d4ac"]), 110, 190, .11, f, .34, .16, False)
+    pts = climber(k, W, H, "potato", k.each(["#bccc9a", "#c6d4a8", "#b0c28c"]), f, .17, False)
     for i in range(110 if k.lod == 0 else 26):
         u, v, d = pts[(i * 5) % len(pts)]
         card(k, fl, ((u - .5) * W + k.u(-.12, .12), -.10 - .17 * max(0, d) * k.u(.7, 1), v * H + k.u(-.1, .1)), (k.u(-.4, .4), -1, k.u(0, .6)), k.u(.026, .036) * (1 if k.lod == 0 else 2), cup=.25, tint=np.clip(lin(c) * k.u(.8, 1.15), 0, 1.2), n_=1)

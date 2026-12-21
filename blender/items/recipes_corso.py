@@ -852,12 +852,14 @@ def anchor(k):
         words(k, "TO THOSE WHO", "ArchivoBlack", .032, "#c8b88a", 0, -.288, .295, .36, deep=.0008), words(k, "WENT DOWN TO THE SEA", "ArchivoBlack", .026, "#c8b88a", 0, -.288, .245, .38, deep=.0008), words(k, "1906", "ArchivoBlack", .026, "#c8b88a", 0, -.288, .20, .10, deep=.0008)
 
 
-@kind("gravestone", 9, {}, "ornament", scale=(.9, 1.12), budget=2600)
+@kind("gravestone", 27, {}, "ornament", scale=(.9, 1.12), budget=2600)
 def gravestone(k):
     """stones of an old churchyard, names nobody bore: round heads, a cross, an obelisk, a small lying one, a gothic one, a broken one on the ground, a slab with a kerb of stone, wood"""
-    n = k.n
+    n, who = k.n % 9, k.n // 9      # nine sorts, each for three people
     m = k.each([MARBLE, STONE, MARBLE.but(tint=lin("#b8b4a6")), STONE.but(tint=lin("#83807a")), MARBLE, MARBLE.but(tint=lin("#a8a090")), MARBLE.but(tint=lin("#aaa698")), STONE, Mat("wood_grey", "#8a8070", .95, wear=.5, dirt=.6)])
-    names = [("JOHN DERWENT", "1822 - 1859"), ("MARIA L. SOTOVAL", "1831 - 1866"), ("HANNAH", "1851 - 1853"), ("T. O'BRANNIG", "1819 - 1871"), ("ELLEN KIRKHAUGH", "1840 - 1862"), ("P. J. LAMOREUX", "1815 - 1858"), ("CHARLES VENN", "1829 - 1856"), ("JOSEFA ARMENDARO", "1808 - 1849"), ("", "")][n]
+    names = [("JOHN DERWENT", "1822 - 1859"), ("MARIA L. SOTOVAL", "1831 - 1866"), ("HANNAH", "1851 - 1853"), ("T. O'BRANNIG", "1819 - 1871"), ("ELLEN KIRKHAUGH", "1840 - 1862"), ("P. J. LAMOREUX", "1815 - 1858"), ("CHARLES VENN", "1829 - 1856"), ("JOSEFA ARMENDARO", "1808 - 1849"), ("UNKNOWN", ""),
+             ("PATRICK DUNLEAVITT", "1826 - 1855"), ("CATHERINE HOLLOWEN", "1799 - 1861"), ("LITTLE ROSE", "1856 - 1857"), ("CAPT. A. MARCHETTO", "1804 - 1868"), ("IGNACIO BELTRANO", "1788 - 1846"), ("SARAH ANN PELLOW", "1833 - 1854"), ("M. FITZGARRON", "1820 - 1857"), ("LOUISE DELACROY", "1812 - 1853"), ("J. M.", ""),
+             ("BRIDGET O'SHANNON", "1837 - 1859"), ("SAMUEL T. WICKERS", "1810 - 1858"), ("WILLIE", "1849 - 1852"), ("THE FAMILY GARRISOL", "1847 - 1870"), ("TOMAS DE LA VEGUA", "1795 - 1851"), ("ANNIE CORRIGAM", "1843 - 1862"), ("H. STROMBERK", "1824 - 1860"), ("MANUEL QUINTERRA", "1801 - 1855"), ("AT REST", "")][k.n]
     ink = "#4f4b42"
 
     def head(W, H, T, prof, z=0.0):
@@ -869,7 +871,7 @@ def gravestone(k):
         words(k, "SACRED TO THE MEMORY OF", "ArchivoBlack", .016 * s, ink, 0, y, z + .10 * s, w * .8, deep=.0004), words(k, names[0], "ArchivoBlack", .034 * s, ink, 0, y, z + .03 * s, w, deep=.0004), words(k, names[1], "ArchivoBlack", .024 * s, ink, 0, y, z - .04 * s, w * .7, deep=.0004)
         for i in range(3):
             k.box((0, y, z - .10 * s - .035 * i * s), (w * (.8 - .15 * i), .0008, .006), Mat("paint", ink, .8, wear=.3, dirt=.3), 0)
-    lean = k.u(-3.5, 3.5) if n not in (3, 6, 7) else 0
+    lean = k.u(-3.5, 3.5) * (1 + .6 * who) if n not in (3, 6, 7) else 0
     with k.at(0, 0, -.02, rx=lean, ry=k.u(-2.5, 2.5) if n not in (3, 6, 7) else 0):
         if n == 0:
             head(.52, 1.05, .07, dome), text(-.0355, .66)
@@ -904,7 +906,7 @@ def gravestone(k):
             with k.at(0, .82, .16):
                 head(.56, .72, .09, dome), text(-.0455, .46, .95, .42)
         else:
-            k.box((0, 0, .48), (.10, .035, .98), m, .004, grain=2), k.box((0, -.02, .72), (.52, .025, .10), m, .004, grain=0), words(k, "UNKNOWN", "ArchivoBlack", .045, "#3a362e", 0, -.0335, .72, .34, deep=.0004)
+            k.box((0, 0, .48), (.10, .035, .98), m, .004, grain=2), k.box((0, -.02, .72), (.52, .025, .10), m, .004, grain=0), words(k, names[0], "ArchivoBlack", .045, "#3a362e", 0, -.0335, .72, .05 * len(names[0]), deep=.0004)
     for i in range(9 if not k.lod else 0):                                                 # grass at its foot
         blade(k, (k.u(-.30, .30), k.u(-.10, .06), 0), k.u(0, 360), k.u(8, 40), k.u(.08, .20), .006, Mat("blade", k.pick("#6f7f42 #8a8a52 #5f7038"), .6, wear=0, dirt=.1), 0, .4, .1, 3)
 

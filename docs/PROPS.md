@@ -133,9 +133,15 @@ half a step away. Such posts go, their signs and names hang on that pole, in fro
 that light the same street (1136 of 18,851: the city's list of signs has their pole twice) one goes.
 
 **Lanes are free** (`pipeline/streets_lanes.py`, after that step, alone too): what stands on the road came from other lists than the lanes. Bicycle docks in a lane move onto the sidewalk, a station at a time,
+as near to the kerb as most of them find room and 1.1 m stay free between the bicycles and the wall behind them (258 docks of 16 stations; two stations find no such place and go, as do docks with a tree or a pole in the way),
 parklets into the parking lane, parked cars that reach into a lane go (1142 of 71,552). An edge of `roadgraph.json` gets `clear: [right, left]`, the metres from its line to what stands along that side,
-where that is nearer than the edge of the outer lane and 0.75 m; bicycles without a lane of their own keep 0.6 m from it (`riders.ts`). After either: `wires.py` (wires hang on those poles) and
+where that is nearer than the edge of the outer lane and 0.75 m; bicycles keep 0.6 m from it (`riders.ts`), in a painted lane where the thing reaches into that from outside. After either: `wires.py` (wires hang on those poles) and
 `nightlight.py` (lamps).
+
+**On new ground** (`pipeline/streets_walls.py <ground folder the rows were made on>`, whenever `data/ground` has new heights or walls): everything takes the height of the ground it stands on now. No trunk stands within
+0.6 m of a retaining wall (`WORK/ground_drops.pkl`) or on stairs: it moves to the nearest free place of its lot, and goes where there is none (39 of 98,651). The cars of the parking lots are parked anew from `lots.json`.
+Trees on uneven ground get three more numbers, `[x, y, z, h, s, variant, slope east, slope north, metres to the next wall]`, 0 metres = nothing fits at its foot. `Props.foot` goes by them: a paved bed only on
+ground of less than 15 degrees with room round it, plain earth otherwise, nothing where it is steeper than 32. Afterwards `wires.py`, `nightlight.py`, `buildings_skyline.py` (crowns) and `tools/woods.mjs` (trees far away).
 
 ## Street lamps
 
@@ -305,8 +311,8 @@ box-filtered mips would thin the crown out: don't change the cutoff. The plugin 
 leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigTint`) and tree to tree (`treeTint`), by the same rule near and far.
 
 **Far form** (`src/props-dev/farTrees.ts`): one upright quad per tree, all trees of a kind in one draw. The atlas has one row per look and a column per 45 degrees. Colour picture: albedo, alpha.
-Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views, by chance in proportion to the angle, and moves it by its depth, so the
-tree turns without a jump. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
+Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views and moves it by its depth, so the
+tree turns without a jump: each clump of the crown (`clumps`) shows one of them, and on the way from one to the next they change over one after the other. By chance for each pixel, half of the crown was half transparent. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
 The sun's way through the crown is worked out from the crown's ellipsoid; `farLight` and `farLeaves` hold the measured strengths. Compare both forms at one place and sun before changing them: means of a crown's upper and lower half within 20 %.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
 
@@ -402,6 +408,11 @@ Its paint comes from `src/game/drive.ts`.
 
 The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the look's `seed`: tone, shirt with collar, band or hood, hair or cap. Their hair lies on the strands of the area `hair` of the car sheet (`tex.py`).
 
+**Ways across a junction** (`network.ts`): the lanes on both sides are seldom in line, by up to several metres. A car follows its lane with both axles, so a short curve from one end to the other threw it to the side
+(3,200 of 13,400 straight crossings with more than 10 m/s²). Where that is so the way begins before the junction and ends behind it (`Turn.lead`, `trail`: metres to the right of the lane's line, one number per metre;
+`skip`: so much of the next lane belongs to the turn; at a stop line at most a third of it lies before the line). Lanes are smoothed (`smooth`, `round`) and have a speed for each bend that is still sharp (`Path.bends`),
+2.2 m/s² to the side. Neighbours look at where a car really is (`Sim.spot`), not at the middle of its lane.
+
 ### People on bicycles
 
 Ten looks (`LOOKS` in `kerb/rider.py`) on seven kinds of bicycle (`KINDS` in `kerb/bicycle.py`): road, city, mountain, share, e-bike, folding, cargo with its box. Seven of them wear helmets, two bring dinner in a box on the back. What they wear on top is white in the
@@ -456,14 +467,14 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
    refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
 
 5. After new pictures: `python soft.py <folder>`; after new parked cars: `python bundle.py <folder> cars`. Both only add files and keys that an older page doesn't look at.
-6. `python first.py <folder>` last, and its new name into `FIRST_FILES` (`loader.ts`). Until then what was published anew comes from the files of the manifest, larger but right.
+6. `python first.py <folder>` last, then `python finer.py <folder> <folder>/<that list>` (the large pictures as AVIF, 57 -> 41 MB; about 15 minutes), and the name of its list into `FIRST_FILES` (`loader.ts`). Until then what was published anew comes from the files of the manifest, larger but right.
 
 **What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
 Measured on a fast line until the street shows, packed: 11 MB in 35 files instead of 34 MB where the game starts, 13 instead of 32 MB between parked cars.
 - `first.<hash>.json` (`first.py`) names smaller portions of the same forms and is laid over the manifest (`withFirst` in `loader.ts`; `?nofirst` leaves it out), kind by kind, as long as the kind is still what it was: far forms of trees
   one look a file, furniture as `light` (LOD2 of everything), `mid` (LOD1 by sort of thing) and `near` (LOD0 of each), all with fewer bits (`coarser.py`: 4 mm for what is 20 m away).
-- `soft.<hash>.bin` holds every picture of the props small (3 MB instead of 58), as AVIF. Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
-  it off). The exchange happens inside the engine's texture, so no material changes and no program is made. At this size AVIF needs half the bytes of WebP for the same error.
+- `soft.<hash>.bin` holds every picture of the props small (3 MB instead of 58), as AVIF. Everything is drawn with these first; the large ones take their places later, the nearest first and those of far trees among them (`src/props-dev/soft.ts`; `?nosoft` switches
+  it off), from the AVIF files that `finer.py` names behind the small copy, if there are such. The exchange happens inside the engine's texture, so no material changes and no program is made. At this size AVIF needs half the bytes of WebP for the same error.
 - The forms of a tree are fetched when it stands within its LOD1's reach and 45 m more. If they come while somebody looks they spread outwards from the eye within 1.2 s, dissolving into the far pictures as they always do (`spread()` in `props.ts`).
 - Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
 - Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.

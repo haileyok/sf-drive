@@ -77,12 +77,16 @@ def stale(name, lab):
     return m is None or any(n not in lab or [lab[n]["sheet"], *lab[n]["uv"]] != v for n, v in m.items())
 
 
-def pack(names):
-    """all built kinds -> one .sfm per pack, the small files of the game and the catalogue"""
+def pack(names, only=None):
+    """all built kinds -> one .sfm per pack, the small files of the game and the catalogue; only: just the packs with these kinds, the rest of the catalogue stays (for trying things out)"""
     import numpy as np
     import itemlib
     import sfm
     cat, packs = {}, {}
+    if only:
+        mine = {names[k] for k in only}
+        cat = json.loads((OUT / "catalogue.json").read_text())
+        names = {k: p for k, p in names.items() if p in mine}
     for name, pk in sorted(names.items()):
         f = BUILT / f"{name}.npz"
         if not f.exists():
@@ -110,17 +114,19 @@ def pack(names):
             cat[name]["base"] = meta["base"]
         if meta.get("fits"):
             cat[name]["fits"] = {i: {"for": [v for v in f if v is not True]} | ({"own": 1} if True in f else {}) for i, f in meta["fits"].items()}
-        if meta["group"] == "scrub" or name == "fennel":  # half width, half depth and height of each look without the longest twigs: items_wild.py plants by them
+        if meta["group"] == "scrub" or name == "fennel" or {"wall_climb", "garage_top"} & set(meta["places"]):  # half width, half depth and height of each look without the longest twigs: items_wild.py and fixtures.ts plant by them
             cat[name]["each"] = [r([np.percentile(np.abs(q[:, 0]), 97), np.percentile(np.abs(q[:, 2]), 97), np.percentile(q[:, 1], 98)]) for i in range(meta["looks"]) for q in [np.concatenate([z[k] for k in z.files if k.startswith(f"{i}.0.") and k.endswith(".position")])]]
         if meta.get("plain"):       # what is painted on a wall has looks of very different sizes: [left, bottom, right, top] of each
             cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [z[f"{i}.0.item.position"]]]
+        if name.startswith("hanging_"):       # the same of what hangs over the edge of a wall: items_walls.py
+            cat[name]["box"] = [r([*np.min(q, 0)[:2], *np.max(q, 0)[:2]]) for i in range(meta["looks"]) for q in [np.concatenate([z[k] for k in z.files if k.startswith(f"{i}.0.") and k.endswith(".position")])]]
     for pk, meshes in packs.items():
         sfm.write(OUT / f"lib/{pk}.sfm", meshes)
         print(f"lib/{pk}.sfm", len(meshes), "meshes", round((OUT / f"lib/{pk}.sfm").stat().st_size / 1e6, 1), "MB")
-    size, n = itemlib.split(OUT / "lib", [m for ms in packs.values() for m in ms])
+    size, n = itemlib.split(OUT / "lib", [m for ms in packs.values() for m in ms], part=bool(only))
     print(f"lib/<kind>...: {n} small files, {size / 1e6:.1f} MB")
     tmp = OUT / ".catalogue.tmp"
-    tmp.write_text("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in cat.items()) + "\n}\n")
+    tmp.write_text("{\n" + ",\n".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in sorted(cat.items())) + "\n}\n")
     os.replace(tmp, OUT / "catalogue.json")
 
 
@@ -128,6 +134,7 @@ def main():
     a = sys.argv[1:]
     jobs = int(a.pop(a.index("--jobs") + 1)) if "--jobs" in a else 10
     only = a.pop(a.index("--pack") + 1) if "--pack" in a else None
+    quick = "--quick" in a
     a = [x for x in a if not x.startswith("--")]
     BUILT.mkdir(parents=True, exist_ok=True)
     p = blender(["list"])
@@ -158,7 +165,7 @@ def main():
     lost = [k for k in todo if json.loads(str(__import__("numpy").load(BUILT / f"{k}.npz")["meta"])).get("run") != RUN] if not bad else []
     if lost:
         sys.exit(f"Blender died on the way, not built: {lost}")
-    pack(kinds)
+    pack(kinds, todo if quick else None)
     print(f"{len(todo)} kinds in {time.time() - t0:.0f} s, {bad} failed")
 
 

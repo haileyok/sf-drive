@@ -502,32 +502,34 @@ def hand_truck(k):
                     z += h + .0065
 
 
+def sack(k, m, x, y, z, rz, sd, l=.52, w=.3, h=.13, fine=(22, 16)):
+    """a bag of sand, tied at one end, sagging over what lies under it"""
+    with k.at(x, y, z, rz=rz):
+        with k.warp(lambda P: P + (vnoise3(P, .11, sd, 3) * [.03, .03, .04] - np.array([0, 0, .016]) * ((1 - np.abs(vnoise(P * [.5, 1, 1] + 4, .06, sd + 3, 2) * 2 - 1)) ** 5)[:, None]) * np.clip(P[:, 2:3] / .05, 0, 1)):
+            def f(P):
+                q = np.abs(P[:, 0]) / l * 2
+                Q = P.copy()
+                Q[:, 2] *= 1 - .55 * q ** 4
+                Q[:, 1] *= 1 - .12 * q ** 3 * (P[:, 0] > 0)
+                g = np.clip((P[:, 0] / l - .12) / .38, 0, 1) ** 1.5  # folds that run to the tie
+                Q[:, 2] *= 1 + .3 * g * np.sin(P[:, 1] / w * 34 + sd) * (P[:, 2] > h * .5)
+                return Q
+            with k.warp(f):
+                k.pillow((0, 0, h / 2), (l, w, h), m, h * .47, (*fine, 1), puff=.012)
+            # the tied end
+            k.grid(lambda u, v: (l / 2 - .025 + v * .085, (u - .5) * (.16 + .1 * v) * (1 - .5 * np.sin(v * 3)), .05 + .03 * np.sin(u * 9 + sd) * v - .02 * v), 10, 4, m, thick=.005)
+            k.tube([(l / 2 - .0, .05 * math.cos(a), .052 + .03 * math.sin(a)) for a in np.linspace(0, TAU, 10)], .004, Mat("canvas", "#d9d3c2"), 5, detail=True)
+
+
 @kind("sandbag", 3, {"construction": 4, "street_work": 6, "sidewalk_shop": 1}, "roadwork", stack=False)
 def sandbag(k):
     m = Mat("canvas", k.each(["#b9a684", "#c8701f", "#8f8a78"]), .92, wear=0, dirt=.8, var=.2, scale=1.3)
-
-    def sack(x, y, z, rz, sd, l=.52, w=.3, h=.13):
-        with k.at(x, y, z, rz=rz):
-            with k.warp(lambda P: P + (vnoise3(P, .11, sd, 3) * [.03, .03, .04] - np.array([0, 0, .016]) * ((1 - np.abs(vnoise(P * [.5, 1, 1] + 4, .06, sd + 3, 2) * 2 - 1)) ** 5)[:, None]) * np.clip(P[:, 2:3] / .05, 0, 1)):
-                def f(P):
-                    q = np.abs(P[:, 0]) / l * 2
-                    Q = P.copy()
-                    Q[:, 2] *= 1 - .55 * q ** 4
-                    Q[:, 1] *= 1 - .12 * q ** 3 * (P[:, 0] > 0)
-                    g = np.clip((P[:, 0] / l - .12) / .38, 0, 1) ** 1.5  # folds that run to the tie
-                    Q[:, 2] *= 1 + .3 * g * np.sin(P[:, 1] / w * 34 + sd) * (P[:, 2] > h * .5)
-                    return Q
-                with k.warp(f):
-                    k.pillow((0, 0, h / 2), (l, w, h), m, h * .47, (22, 16, 1), puff=.012)
-                # the tied end
-                k.grid(lambda u, v: (l / 2 - .025 + v * .085, (u - .5) * (.16 + .1 * v) * (1 - .5 * np.sin(v * 3)), .05 + .03 * np.sin(u * 9 + sd) * v - .02 * v), 10, 4, m, thick=.005)
-                k.tube([(l / 2 - .0, .05 * math.cos(a), .052 + .03 * math.sin(a)) for a in np.linspace(0, TAU, 10)], .004, Mat("canvas", "#d9d3c2"), 5, detail=True)
     if k.n == 0:
-        sack(0, 0, 0, k.u(-10, 10), 3)
+        sack(k, m, 0, 0, 0, k.u(-10, 10), 3)
     elif k.n == 1:
-        sack(-.02, -.02, 0, 5, 11), sack(.03, .02, .1, 96, 12)
+        sack(k, m, -.02, -.02, 0, 5, 11), sack(k, m, .03, .02, .1, 96, 12)
     else:
-        sack(-.16, 0, 0, 86, 21), sack(.16, .01, 0, 95, 22), sack(0, 0, .105, 8, 23)
+        sack(k, m, -.16, 0, 0, 86, 21), sack(k, m, .16, .01, 0, 95, 22), sack(k, m, 0, 0, .105, 8, 23)
 
 
 def _cut(P, lim, sg):
