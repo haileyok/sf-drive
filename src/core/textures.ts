@@ -8,14 +8,30 @@ import type { Scene } from "@babylonjs/core/scene";
 import { Packer } from "./bc7";
 import { loading } from "./progress";
 
+/** Many small pictures in one file: a hundred requests take their time even when they bring next to nothing. Null for a picture that isn't in it. */
+export type Bundle = Promise<((url: string) => Blob | null) | null>;
+/** The file: how long the list is (u32), the list {name: [from, bytes]}, the pictures one after the other (blender/facades/bundle.py). */
+export async function openBundle(url: string): Bundle {
+  try {
+    const r = await fetch(url);
+    if (!r.ok || /html/.test(r.headers.get("content-type") ?? "")) return null;
+    const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true), of = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Record<string, [number, number]>;
+    return (u) => { const at = of[u.slice(u.lastIndexOf("/") + 1)]; return at ? new Blob([new Uint8Array(b, 4 + n + at[0], at[1])], { type: "image/webp" }) : null; };
+  } catch (e) { console.warn(`no bundle, the pictures come one by one: ${url}`, e); return null; }
+}
+
 /** `small`: the same pictures with 1024 pixels a side in a folder of their own (tools/small_textures.py), a quarter of the download. */
 const small = (url: string) => url.replace(/([^/]+)$/, "1k/$1");
-async function picture(url: string, size: number, light: boolean): Promise<ImageBitmap> {
-  let r = light ? await fetch(small(url)) : null;
-  if (!r?.ok || !r.headers.get("content-type")?.startsWith("image/")) r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+async function picture(url: string, size: number, light: boolean, bundle?: Bundle): Promise<ImageBitmap> {
+  let blob = (await bundle)?.(url) ?? null;
+  if (!blob) {
+    let r = light ? await fetch(small(url)) : null;
+    if (!r?.ok || !r.headers.get("content-type")?.startsWith("image/")) r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    blob = await r.blob();
+  }
   const plain: ImageBitmapOptions = { colorSpaceConversion: "none", premultiplyAlpha: "none" };
-  let bmp = await createImageBitmap(await r.blob(), plain);
+  let bmp = await createImageBitmap(blob, plain);
   if (bmp.width !== size || bmp.height !== size) {
     const other = await createImageBitmap(bmp, { ...plain, resizeWidth: size, resizeHeight: size, resizeQuality: "high" });
     bmp.close();
@@ -43,11 +59,11 @@ export class LayerTexture extends RawTexture2DArray {
   }
 }
 
-export interface Fill { alpha?: string[]; /** take the small pictures */ light?: boolean; /** after every layer */ had?: () => void; /** a layer whose picture is missing stays empty */ lenient?: boolean }
+export interface Fill { alpha?: string[]; /** take the small pictures */ light?: boolean; /** after every layer */ had?: () => void; /** a layer whose picture is missing stays empty */ lenient?: boolean; /** pictures on their way at the same time, 4 if nothing is said */ many?: number; /** where they lie together */ bundle?: Bundle }
 
 type Card = { _gl: WebGL2RenderingContext; wipeCaches(all?: boolean): void };
 /** Has the pictures come and puts them into a new texture on the card. */
-async function build(engine: Card, size: number, rgb: string[], { alpha, light = false, had, lenient }: Fill, turn?: () => Promise<void>): Promise<WebGLTexture> {
+async function build(engine: Card, size: number, rgb: string[], { alpha, light = false, had, lenient, many = 4, bundle }: Fill, turn?: () => Promise<void>): Promise<WebGLTexture> {
   loading.textures.want += rgb.length + (alpha?.length ?? 0);
   const gl = engine._gl, packer = location.search.includes("nopack") ? null : Packer.get(gl), T = gl.TEXTURE_2D_ARRAY;
   gl.activeTexture(gl.TEXTURE0);
@@ -60,14 +76,16 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
   }
   engine.wipeCaches(true);
   packer?.begin();
-  const step = turn ? 1 : 4;
+  // whoever is done takes the next one: while a page loads, waiting for the slowest of each handful costs half a second every time
+  let next = 0, dead = false;
   try {
-    for (let i = 0; i < rgb.length; i += step)
-      await Promise.all(rgb.slice(i, i + step).map(async (url, k) => {
+    await Promise.all(Array.from({ length: turn ? 1 : many }, async () => {
+      for (let i = next++; i < rgb.length && !dead; i = next++) {
         try {
-          const [c, a] = await Promise.all([picture(url, size, light), alpha ? picture(alpha[i + k], size, light) : null]);
+          const [c, a] = await Promise.all([picture(rgb[i], size, light, bundle), alpha ? picture(alpha[i], size, light, bundle) : null]);
+          if (dead) return;
           await turn?.();
-          if (packer) packer.put(store, size, i + k, c, a);
+          if (packer) packer.put(store, size, i, c, a);
           else {
             const d = a ? pixels(c, size) : null, h = a ? pixels(a, size) : null;
             if (d && h) for (let q = 3; q < d.length; q += 4) d[q] = h[q - 3];
@@ -76,18 +94,20 @@ async function build(engine: Card, size: number, rgb: string[], { alpha, light =
             gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
             gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
             gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-            if (d) gl.texSubImage3D(T, 0, 0, 0, i + k, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(d.buffer));
-            else gl.texSubImage3D(T, 0, 0, 0, i + k, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+            if (d) gl.texSubImage3D(T, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(d.buffer));
+            else gl.texSubImage3D(T, 0, 0, 0, i, size, size, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
           }
           c.close(); a?.close();
           engine.wipeCaches(true);
         } catch (e) {
-          if (!lenient) { gl.deleteTexture(store); throw e; }
+          if (dead) return;
+          if (!lenient) { dead = true; gl.deleteTexture(store); throw e; }
           console.warn("no texture:", e);
         }
         loading.textures.have += alpha ? 2 : 1;
         had?.();
-      }));
+      }
+    }));
   } finally { packer?.end(); }
   if (!packer) {
     gl.activeTexture(gl.TEXTURE0);

@@ -388,7 +388,7 @@ def run(poles: np.ndarray, sig_poles: list) -> tuple[Props, dict, dict]:
     for its in grp.values():
         p = np.mean([i[0] for i in its], axis=0)
         sup = [i[2].get("sign_support") or "" for i in its]
-        holder = max(set(sup), key=sup.count)
+        holder = max(sorted(set(sup)), key=lambda s: (sup.count(s), "POLE" in s))    # as many of each: the pole that stands there anyway (never by the order of a set, which changes from run to run)
         off, top = 0.045, 2.95
         d, k = sig.query(p)
         if holder in ("SIGNAL POLE", "OVERHEAD MAST ARM", "2 POST ALUMINUM", "LIGHT POLE") and d < (7 if "SIGNAL" in holder or "MAST" in holder else 1.5):

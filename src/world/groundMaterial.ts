@@ -122,8 +122,9 @@ void litter(vec2 p, float much) {
 }
 
 // what stands for the road's data (roadAt) on asphalt that no street has: old, never swept. w below zero: paint is older there as well
-const vec3 LOT_TINT = vec3(0.96, 0.93, 0.88);
-vec4 lotRoad(vec2 p) { return vec4(9.0, 9.0, 0.36 + 0.5 * noiseF(p * 0.013 + 0.8, -6.27), -1.0); }
+// some lots have been given a black coat in the last years. x: 1.65 m from a kerb is where cars drip
+const vec3 LOT_TINT = vec3(0.93, 0.925, 0.905);
+vec4 lotRoad(vec2 p) { return vec4(1.65, 9.0, mix(0.10, 0.62, smoothstep(0.42, 0.50, noiseF(p * 0.0052 + 0.8, -7.59))) + 0.36 * (noiseF(p * 0.027 + 0.3, -5.21) - 0.5), -1.0); }
 
 void asphaltSurf(vec2 p, vec4 road) {
   float big = noiseF(p * 0.0137, -6.19), mid = noiseF(p * 0.071 + 0.37, -3.82), fine = noiseF(p * 0.43 + 0.11, -1.22);
@@ -198,28 +199,69 @@ void patchSurf(vec2 uv, vec2 p, vec4 road) {
   g_hollow = 0.05 + 0.16 * (0.5 - s.h); g_soak = 0.55; g_film = 0.25;              // the trench has settled
 }
 
-// Sealed and open cracks. The strip repeats the asphalt under it, so that its rim is as ragged as we like without a hard edge.
+// Cells of a worn out road: x how far to the nearest crack, y how far to the one after that (both in cells), z a number for the cell.
+// Some of the walls between two cells have not cracked yet: they are left out.
+vec3 cells(vec2 q) {
+  vec2 i = floor(q), f = q - i, near = vec2(0.0), to = vec2(0.0); float m = 9.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 o = vec2(float(x), float(y)); float h = hash2(i + o); vec2 r = o + 0.12 + 0.76 * vec2(h, fract(h * 57.31)) - f; float d = dot(r, r);
+    if (d < m) { m = d; near = o; to = r; }
+  }
+  vec2 e = vec2(1.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    if (x == 0 && y == 0) continue;
+    vec2 o = near + vec2(float(x), float(y)); float h = hash2(i + o); vec2 r = o + 0.12 + 0.76 * vec2(h, fract(h * 57.31)) - f;
+    if (fract(h * 13.7 + hash2(i + near) * 13.7) < 0.24) continue;
+    float d = dot(0.5 * (to + r), normalize(r - to)); if (d < e.x) e = vec2(d, e.x); else e.y = min(e.y, d);
+  }
+  return vec3(e, hash2(i + near + 7.7));
+}
+
+// Cracks, on strips that repeat the asphalt under them, so that the crack can be as ragged as we like without a hard edge. uv.x: metres along the strip,
+// uv.y: -1 .. 1 across it, plus 0 for a crack that the city has sealed, 4 for an open one, 8 for a patch where the road has gone to pieces,
+// 12 + 4 * tone for the joint of a refilled trench (which lies where v is positive), 44 + 4 * tone for a sealed crack across such a trench.
 void tarSurf(vec2 uv, vec2 p, vec4 road) {
-  asphaltSurf(p, road);
-  bool opened = uv.y > 2.0;
-  float v = abs(uv.y - (opened ? 4.0 : 0.0));
-  float n = noiseF(p * 1.9, 0.93) * 0.6 + noiseF(p * 5.3 + 0.3, 2.41) * 0.4;
-  if (opened) {
-    float k = 1.0 - smoothstep(0.35, 0.95, v + (n - 0.5) * 1.1);
-    g_albedo = mix(g_albedo * (1.0 - 0.35 * (1.0 - v)), vec3(0.013, 0.012, 0.011), k * 0.9);
-    g_ao = 1.0 - 0.7 * k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.22 * k;
+  float code = floor((uv.y + 2.0) * 0.25), v = uv.y - 4.0 * code, s = uv.x;
+  if (code > 2.5) code = 0.0;
+  // which way across is, how many metres half the strip measures there, and how many a pixel
+  vec2 px = dFdx(p), py = dFdy(p), dv = vec2(dFdx(uv.y), dFdy(uv.y));
+  float det = px.x * py.y - px.y * py.x; det = abs(det) < 1e-12 ? 1e-12 : det;
+  vec2 side = vec2(dv.x * py.y - dv.y * px.y, dv.y * px.x - dv.x * py.x) / det; float W = 1.0 / max(length(side), 0.5); side *= W;
+  float w = max(length(dv) * W, 0.0012), close = 1.0 - smoothstep(0.003, 0.012, w), n = noiseF(p * 5.3 + 0.3, 2.41);
+  if (code < 0.5) {
+    // rubber and bitumen, poured from a wand by somebody who walks along: it swells and thins out, runs into the stones at its rim, stands up a little,
+    // shines when the sun is low; tyres rub it off the highest stones and dust greys it
+    float one = v > 0.0 ? 0.17 : 0.63, e = 0.66 + 0.55 * (noiseF(vec2(s * 0.42, one), -1.25) - 0.5) + 0.0045 / W * (n - 0.5) * 2.0;
+    float k = cover(v * W, e * W, w), x = min(abs(v) / max(e, 0.05), 1.0);
+    float old = smoothstep(0.35, 0.70, noiseF(p * 0.047 + 0.4, -4.41)), worn = smoothstep(0.44, 0.66, noiseF(p * 0.9 + 0.7, -0.15) * 0.6 + 0.4 * n) * (0.25 + 0.5 * old);
+    vec3 tar = mix(vec3(0.0125, 0.0125, 0.0135), vec3(0.036, 0.035, 0.034), old) * (0.8 + 0.4 * n);
+    g_albedo = mix(g_albedo * (1.0 - 0.18 * (1.0 - abs(v))), mix(tar, g_albedo, worn * 0.55), k);
+    g_normal = mix(g_normal, g_normal * 0.35 * (1.0 + worn) + vec3(side.x, 0.0, side.y) * (sign(v) * x * x * x * 0.32 * close + (noiseF(p * 1.7 + 0.2, 0.77) - 0.5) * 0.24), k);
+    g_rough = mix(g_rough, 0.52 + 0.14 * old + 0.14 * worn, k); g_spec = mix(g_spec, 0.42 - 0.2 * worn, k); g_ao = mix(g_ao, 1.0, k * (1.0 - worn));
+    g_soak = mix(g_soak, 0.92, k); g_film = mix(g_film, 0.15, k); g_hollow -= 0.07 * k;
+  } else if (code < 1.5) {
+    // the road has torn: a jagged line, a few millimetres wide, its rims broken away here and there
+    float c = clamp((noiseF(vec2(s * 0.37, 0.23), -1.43) - 0.5) * 1.6 + (noiseF(vec2(s * 2.3, 0.71), 1.20) - 0.5) * 1.1, -0.72, 0.72);
+    float d = abs(v - c) * W, thin = clamp(W * 25.0, 0.3, 1.0), hw = (0.0009 + 0.0062 * smoothstep(0.36, 0.72, noiseF(vec2(s * 0.8, 0.47), -0.32) * 0.65 + 0.35 * n)) * thin;
+    float k = cover(d, hw, w), rim = (1.0 - smoothstep(hw, hw + 0.013, d)) * smoothstep(0.35, 0.65, n + 0.12) * thin;
+    g_albedo = mix(g_albedo * (1.0 - 0.42 * rim), vec3(0.012, 0.011, 0.010), k * 0.95);
+    g_normal += vec3(side.x, 0.0, side.y) * sign(c - v) * rim * 0.22 * close;
+    g_ao = min(g_ao, 1.0 - 0.75 * k); g_spec *= 1.0 - k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.10 * rim + 0.18 * k;
   } else {
-    float k = 1.0 - smoothstep(0.62, 0.95, v + (n - 0.5) * 0.75);
-    float worn = smoothstep(0.5, 0.75, noiseF(p * 0.21 + 0.4, -2.25)) * 0.45;
-    g_albedo = mix(g_albedo, vec3(0.017, 0.017, 0.018), k * (0.93 - worn));
-    g_rough = mix(g_rough, 0.42 + 0.3 * n, k); g_normal *= 1.0 - 0.75 * k; g_film = mix(g_film, 0.20, k); g_hollow -= 0.06 * k;
+    // where wheels have bent a tired road too often it breaks into pieces a hand wide, the more the nearer the middle
+    float much = (1.0 - smoothstep(0.30, 0.98, abs(v) + (noiseF(p * 0.33 + 0.1, -1.60) - 0.5) * 1.1)); if (much < 0.01) return;
+    vec2 q = p / 0.155 + vec2(noiseF(p * 0.83, -0.27), noiseF(p * 0.83 + 0.51, -0.27)) * 1.5 + vec2(n, noiseF(p * 5.3 + 0.81, 2.41)) * 0.34;
+    vec3 b = cells(q); float d = b.x * 0.155, more = smoothstep(0.35, 0.65, noiseF(p * 0.71 + 0.33, -0.49)) * much, hw = 0.0007 + 0.0038 * more;
+    float k = cover(d, hw, w) * smoothstep(0.02, 0.30, much), rim = (1.0 - smoothstep(hw, hw + 0.006 + 0.016 * more, d)) * much;
+    g_albedo *= 1.0 + (b.z - 0.5) * 0.16 * much; g_albedo = mix(g_albedo, vec3(0.036, 0.033, 0.029), rim * (0.30 + 0.45 * more)); g_albedo = mix(g_albedo, vec3(0.012, 0.011, 0.010), k * 0.92);
+    g_normal += vec3(b.z - 0.5, 0.0, fract(b.z * 31.7) - 0.5) * 0.09 * much * close;
+    g_ao = min(g_ao, 1.0 - 0.7 * k); g_spec *= 1.0 - k; g_rough = mix(g_rough, 1.0, k); g_hollow += 0.06 * much + 0.12 * rim;
   }
 }
 
 // Lines, crossings and coloured lanes. Tyres take the paint off the stones that stand up, water and grit take the rest;
 // what is left is grey with rubber. How far that has gone differs from street to street.
 void paintSurf(int kind, vec2 p, vec4 road, float dist) {
-  asphaltSurf(p, road);
   vec3 stone = g_albedo;
   float px = max(length(dFdx(p)), length(dFdy(p))), h1 = 0.5, h2 = 0.7, grit = 0.5;
   float big = noiseF(p * 0.0061 + 0.13, -7.36), mid = noiseF(p * 0.083 + 0.51, -3.59), fine = noiseF(p * 0.61 + 0.27, -0.71);
@@ -414,6 +456,14 @@ void plazaSurf(vec2 p, vec2 uv) {
       vec2 e = abs(fract(q / 6.1) - 0.5) * 6.1; float b = min(e.x, e.y);
       if (b < 0.24) { c = mix(vec3(0.285, 0.272, 0.245), vec3(0.33, 0.32, 0.295), hash2(floor(q / 0.61))); n = vec2(0.0); ao = 1.0; dj = vec2((0.5 - abs(fract((e.x < e.y ? q.y : q.x) / 0.61) - 0.5)) * 0.61, 0.24 - b); }
     }
+  } else if (uv.x > 8.5) {
+    // a reservoir's lid: big panels of concrete with sealed joints, rain has drawn dark runs and pale lime
+    vec2 g = q / vec2(7.32, 6.1), id = floor(g); vec2 e = (0.5 - abs(fract(g) - 0.5)) * vec2(7.32, 6.1);
+    float h1 = hash2(id), run = noiseF(vec2(q.x * 0.9, q.y * 0.06), -0.2), seal = max(cover(e.x, 0.016, w.x), cover(e.y, 0.016, w.y)) * smoothstep(0.22, 0.42, fine + 0.15 * h1);
+    c = mix(0.165, 0.345, v / 7.0) * vec3(1.0, 0.985, 0.95) * (0.92 + 0.16 * h1) * mix(0.80, 1.08, smoothstep(0.30, 0.66, run));
+    Surf a = Surf(vec3(0.97), vec2(0.0), 0.7, 0.5); if (g_near > 0.0) a = mixS(a, layer(14.0, q / 1.9, 0.0), g_near);
+    c *= mix(vec3(0.97), a.c, 0.8) * (1.0 - 0.22 * smoothstep(0.22, 0.0, min(e.x, e.y)) * smoothstep(0.35, 0.6, mid));
+    c = mix(c, vec3(0.034, 0.033, 0.034), seal * 0.9); n = a.n * 0.5 + (vec2(h1, hash2(id + 41.9)) - 0.5) * 0.02;
   } else {
     vec2 id; bool band = false;
     if (uv.x < 6.5) {
@@ -437,6 +487,52 @@ void plazaSurf(vec2 p, vec2 uv) {
   c = mix(c, vec3(0.040, 0.037, 0.033), j * 0.85);
   n = rot(n, turn); g_albedo = c; g_normal = vec3(n.x, 0.0, n.y) * 0.7; g_rough = 0.84; g_ao = ao * (1.0 - 0.4 * j); g_spec = 0.6;
   g_hollow = 0.10 * (h - 0.5) + 0.24 * j + 0.5 * (1.0 - ao); g_soak = 0.56; g_film = 0.32;
+}
+
+// Concrete poured in fields, over what is in c: joints, no two slabs alike, some poured again, some mended with asphalt, dark ways where cars turn in and spots
+// of oil where they stand. code: the slabs' direction in radians + 4 * their size (pipeline/ground_lots.py), below 4 there are none.
+void slabs(vec2 p, float code, inout vec3 c, inout vec2 n) {
+  float v = floor(code / 4.0 + 0.01); if (v < 0.5) return;
+  float size = v < 1.5 ? 1.52 : v < 2.5 ? 3.05 : v < 3.5 ? 3.96 : 4.88;
+  vec2 q = rot(p, 4.0 * v - code), w = width2(q), g = q / size, id = floor(g), e = (0.5 - abs(fract(g) - 0.5)) * size;
+  float h1 = hash2(id), h2 = hash2(id + 41.9), rim = min(e.x, e.y), fine = noiseF(p * 1.1, 0.14);
+  c *= 0.87 + 0.24 * h1;
+  if (v > 1.5) {
+    // whole fields of the yard were poured in other years
+    float big = noiseF(p * 0.043 + 0.41, -4.54), bend = noiseF(p * 0.071 + 0.17, -3.82), mid = noiseF(p * 0.31 + 0.23, -1.69);
+    c *= mix(vec3(0.86, 0.85, 0.83), vec3(1.08), smoothstep(0.40, 0.56, big));
+    if (h2 > 0.93) c = c * 0.45 + vec3(0.150, 0.146, 0.135) * (0.8 + 0.4 * fine);
+    else if (h2 < 0.035) { c = vec3(0.062, 0.060, 0.057) * (0.7 + 0.7 * fine); }
+    float way = noiseF(vec2(q.x * 0.05 + bend * 0.5, q.y * 0.62 + bend * 1.9), -0.69) * 0.7 + noiseF(vec2(q.x * 0.09, q.y * 2.9 + bend * 6.0), 1.54) * 0.3;
+    c *= 1.0 - 0.36 * smoothstep(0.50, 0.66, way) * smoothstep(0.34, 0.56, bend * 0.6 + big * 0.4);
+    c = mix(c, vec3(0.050, 0.046, 0.041), 0.62 * smoothstep(0.69, 0.78, mid * 0.62 + fine * 0.38));
+  }
+  float j = max(cover(e.x, 0.006, w.x), cover(e.y, 0.006, w.y)) * mix(0.85, 0.6 + 0.4 * smoothstep(0.35, 0.6, fine), g_near);
+  c *= 1.0 - 0.24 * smoothstep(0.16, 0.0, rim) * smoothstep(0.35, 0.60, fine);
+  c = mix(c, vec3(0.042, 0.040, 0.034), j * 0.88); g_hollow = 0.30 * j;
+  n += (vec2(h1, h2) - 0.5) * 0.016;
+}
+
+// Asphalt that no street crew looks after: cracks wander across it, most of them sealed with a black line some year, squares have been cut out and filled,
+// and the ways where cars turn in are rubbed dark. code: direction in radians + 4, 0 on the path of a park.
+void lotWear(vec2 p, float code) {
+  float w = max(length(dFdx(p)), length(dFdy(p))), n = noiseF(p * 5.3 + 0.3, 2.41), a = noiseF(p * 0.061 + 0.27, -4.04) + 0.045 * noiseF(p * 0.47 + 0.1, -1.09) + 0.007 * n, big = noiseF(p * 0.017 + 0.55, -5.88);
+  // the line where a slow noise passes a value: how far away it is in pixels
+  float b = noiseF(p * 0.043 + 0.71, -4.54) + 0.045 * noiseF(p * 0.52 + 0.4, -0.94) + 0.007 * n;
+  float da = abs(a - 0.52) / max(length(vec2(dFdx(a), dFdy(a))), 1e-5) * w, db = abs(b - 0.50) / max(length(vec2(dFdx(b), dFdy(b))), 1e-5) * w;
+  if (code > 3.5) {
+    vec2 q = rot(p, 4.0 - code), g = q / vec2(5.3, 3.4), id = floor(g), f = (g - id) * vec2(5.3, 3.4); float h1 = hash2(id), h2 = hash2(id + 17.3), h3 = hash2(id + 41.9);
+    if (h1 > 0.86) {
+      vec2 size = vec2(1.0 + 3.4 * h2, 0.8 + 2.1 * h3), e = min(f - 0.2, 0.2 + size - f); float k = min(e.x, e.y) + 0.02 * (n - 0.5), in_ = smoothstep(-0.5 * w - 0.004, 0.5 * w + 0.004, k);
+      g_albedo = mix(g_albedo, vec3(0.043 + 0.060 * h3) * (0.85 + 0.3 * n), in_ * 0.9); g_albedo *= 1.0 - 0.55 * cover(k, 0.015, w);
+      da = mix(da, 1.0, in_); db = mix(db, 1.0, in_);
+    }
+    float bend = noiseF(p * 0.071 + 0.17, -3.82), way = noiseF(vec2(q.x * 0.05 + bend * 0.5, q.y * 0.62 + bend * 1.9), -0.69) * 0.7 + noiseF(vec2(q.x * 0.09, q.y * 2.9 + bend * 6.0), 1.54) * 0.3;
+    g_albedo *= 1.0 - 0.26 * smoothstep(0.50, 0.66, way) * smoothstep(0.34, 0.56, bend * 0.6 + big * 0.4);
+  }
+  float seal = cover(da, 0.030 + 0.022 * n, w) * smoothstep(0.38, 0.50, big), open = cover(db, 0.004, w) * smoothstep(0.36, 0.44, 1.0 - big);
+  g_albedo = mix(g_albedo, vec3(0.017, 0.017, 0.018) * (0.8 + 0.4 * n), seal * 0.88); g_rough = mix(g_rough, 0.62, seal); g_normal *= 1.0 - 0.6 * seal;
+  g_albedo = mix(g_albedo * (1.0 - 0.25 * (1.0 - smoothstep(0.004, 0.03, db)) * smoothstep(0.36, 0.44, 1.0 - big)), vec3(0.012), open * 0.9);
 }
 
 // What grows in front of the houses: 2 bark mulch, 3 ivy, 4 gravel, 5 soil and weeds (pipeline/ground_yards.py; 1, lawn, is kind 5).
@@ -648,16 +744,27 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   // the road's mesh knows the distance to the kerb exactly, the map only to 5 cm
   if (kind == 0 && vGuv.y > 0.5) road.x = mix(vGuv.y - 1.0, road.x, smoothstep(2.5, 4.0, vGuv.y - 1.0));
   if (kind == 3 || (road.x < 0.8 && road.x > -0.45 && kind != 1 && kind < 18 && kind != 4 && kind != 5)) road.w = kerbCode(p);
-  if (kind == 0) { asphaltSurf(p, road); leaves = gutterLeaves(p, road); }
-  else if (kind == 11) { patchSurf(vGuv, p, road); leaves = gutterLeaves(p, road); }
-  else if (kind == 12) { tarSurf(vGuv, p, road); leaves = gutterLeaves(p, road); }
+  // Everything that is asphalt or lies on it goes through one place: each call of asphaltSurf is one more copy of it in the program, and a program too
+  // long for the card's memory of instructions costs time on every pixel. The same goes for the leaves.
+  bool paint = kind > 13 && kind < 18, wall = kind == 9 && vGuv.y > 14.0 && (N.y > -0.5 || vGuv.y > 80.0), deck = kind == 9 && !wall && N.y > 0.9 && vGuv.x > 0.5;
+  bool lot = (paint && vGuv.x > 0.5) || (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5), filled = kind == 11, road_ = kind == 0 || kind == 12 || paint || lot || deck; float walk = 0.0;
+  if (filled || road_) {
+    vec4 r = lot ? lotRoad(p) : deck ? vec4(9.0, 9.0, 0.6, 0.0) : road; vec2 trench = vGuv;
+    if (kind == 12) {
+      float code = floor((vGuv.y + 2.0) * 0.25);
+      if (code > 10.5 || (code > 2.5 && vGuv.y > 4.0 * code)) { filled = true; trench = vec2(0.0, 64.0 * (code - (code > 10.5 ? 11.0 : 3.0)) + 1.0); }
+    }
+    if (filled) patchSurf(trench, p, r); else asphaltSurf(p, r);
+    if (kind == 12) tarSurf(vGuv, p, r); else if (paint) paintSurf(kind, p, r, dist); else if (lot) lotWear(p, vGuv.y);
+    if (lot) g_albedo *= LOT_TINT; else if (!deck) leaves = gutterLeaves(p, road) * (paint ? 0.8 : 1.0);
+    // the paths of a park: laid thin, old, never swept
+    if (lot && !paint) leaves = clamp(0.12 + 0.5 * smoothstep(0.42, 0.72, noiseF(p * 0.09 + 0.3, -3.47)), 0.0, 0.6);
+  }
   else if (kind == 13) bedSurf(vGuv, p, dist);
   else if (kind == 18) { tactileSurf(vGuv, p); uvFrame = true; }
-  else if (kind == 19) { rampSurf(p, road); leaves = walkLeaves(p, road); }
-  else if (kind > 13 && vGuv.x > 0.5) { paintSurf(kind, p, lotRoad(p), dist); g_albedo *= LOT_TINT; }             // the bays of a car park
-  else if (kind > 13) { paintSurf(kind, p, road, dist); leaves = gutterLeaves(p, road) * 0.8; }
-  else if (kind == 1) { sidewalkSurf(vGuv, p, dist, road); uvFrame = true; leaves = walkLeaves(p, road); }
-  else if (kind == 2) { brickSurf(vGuv, p); uvFrame = true; leaves = walkLeaves(p, road) * 0.8; }
+  else if (kind == 19) { rampSurf(p, road); walk = 1.0; }
+  else if (kind == 1) { sidewalkSurf(vGuv, p, dist, road); uvFrame = true; walk = 1.0; }
+  else if (kind == 2) { brickSurf(vGuv, p); uvFrame = true; walk = 0.8; }
   else if (kind == 3) {
     Surf a = layer(14.0, vGuv / 2.12, 0.0);
     float stone = floor(vGuv.x / 3.05 + 0.5), h = hash1(stone + 0.3), face = 1.0 - smoothstep(0.35, 0.8, N.y);
@@ -681,7 +788,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c = mix(c, a.c * vec3(0.33, 0.315, 0.28), chip * 0.7);
     c = mix(c, vec3(0.047, 0.045, 0.043), face * smoothstep(0.40, 0.70, m2) * 0.72);       // rubber from parking
     c *= 1.0 - 0.42 * face * (1.0 - smoothstep(0.0, 0.07, vGuv.y)); c = mix(c, vec3(0.035), joint * 0.85);
-    g_albedo = c; g_ao = 1.0 - 0.25 * face; g_normal = vec3(a.n * 0.7, 0.0); g_spec = 0.6; uvFrame = true; leaves = walkLeaves(p, road) * 0.7 * (1.0 - face);
+    g_albedo = c; g_ao = 1.0 - 0.25 * face; g_normal = vec3(a.n * 0.7, 0.0); g_spec = 0.6; uvFrame = true; walk = 0.7 * (1.0 - face);
   } else if (kind >= 4 && kind <= 7) {
     // rock (7) is a hill like the untended grass (5.4): one rule for both says where the stone shows, so the shapes on the map have no edge
     bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
@@ -714,9 +821,14 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       g_albedo = mix(brown, lush, k) * mix(1.0, hill.y * mix(0.58, 1.32, hill.z), bare.y); g_normal = vec3(n.x + lean.x, 0.0, n.y + lean.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
     }
     if (lawn.y < 1.0) {                                                 // the lot's own paving, as bright as in the picture from the air
-      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(3.0, p * 0.27, 0.0), g_near);
-      float lum = clamp(dot(pow(aerialAt(p), vec3(2.2)), vec3(0.3, 0.6, 0.1)) * 0.6, 0.08, 0.24);
-      g_albedo = mix(con.c * lum * vec3(1.0, 0.95, 0.87) * (0.6 + 0.7 * m), g_albedo, lawn.y);
+      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(14.0, rot(p, 0.35) / 2.12, 0.0), g_near);
+      float lum = clamp(dot(pow(aerialAt(p), vec3(2.2)), vec3(0.3, 0.6, 0.1)) * 0.62, 0.10, 0.225);
+      float dirt = texture2D(gColor, vec3(rot(p, 0.8) / 2.3, 15.0), -0.5).g * 0.5 + texture2D(gColor, vec3(rot(p, 2.0) / 7.9, 15.0), -0.3).g * 0.5;
+      vec4 mk = texture2D(gColor, vec3(rot(p, 0.35) / 3.656, 19.0), -0.6);
+      vec3 pave = con.c * lum * vec3(1.0, 0.965, 0.89) * mix(vec3(0.60, 0.58, 0.54), vec3(1.10), smoothstep(0.34, 0.70, dirt + (m - 0.5) * 0.45));
+      pave *= clamp(1.0 + (mk.b - 0.5) * 2.2, 0.4, 1.2) * (1.0 - 0.75 * mk.g);
+      if (N.y > 0.93) slabs(p, vGuv.y, pave, con.n);
+      g_albedo = mix(pave, g_albedo, lawn.y);
       g_normal = mix(vec3(con.n.x, 0.0, con.n.y) * 0.5, g_normal, lawn.y); g_rough = 0.9; g_ao = 1.0;
     }
     if (bare.x > 0.0) {
@@ -732,12 +844,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       float stone = steep > 0.0 ? smoothstep(0.46, 0.58, steep * 0.56 + (speck - 0.5) * 1.15 + (noiseF(p * 1.7 + P.y * 0.6, 0.77) - 0.5) * 0.55 + (kind == 7 ? 0.09 : 0.0) - hill.x * 0.20) : 0.0;
       if (stone > 0.0) { chert(P, N, stone); g_lawn *= 1.0 - stone; }
     }
-  } else if (kind == 8 && vGuv.x > 0.5 && vGuv.x < 1.5) {
-    // the paths of a park: asphalt laid thin, old, never swept
-    asphaltSurf(p, lotRoad(p)); g_albedo *= LOT_TINT;
-    leaves = clamp(0.12 + 0.5 * smoothstep(0.42, 0.72, noiseF(p * 0.09 + 0.3, -3.47)), 0.0, 0.6);
   } else if (kind == 8 && vGuv.x > 5.5) {
-    plazaSurf(p, vGuv); leaves = walkLeaves(p, road) * 0.6;
+    plazaSurf(p, vGuv); walk = 0.6;
   } else if (kind == 8 && vGuv.x > 1.5) {
     yardSurf(p, N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);
   } else if (kind == 8) {
@@ -753,15 +861,15 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c *= clamp(1.0 + (m.b - 0.5) * 2.2, 0.4, 1.2) * (1.0 - 0.75 * m.g * flat_);
     c = mix(c, vec3(0.055), smoothstep(0.62, 0.75, m.r) * 0.8 * flat_);
     c *= mix(0.80, 1.0, flat_);                                                          // the front of a step gets the kicks and the splashes
+    if (flat_ > 0.5) slabs(p, vGuv.y, c, a.n);
     if (earth > 0.0) { Surf b = layer(7.0, p * 0.4, 0.0); c = mix(c, b.c * vec3(0.30, 0.22, 0.15) * (0.75 + 0.5 * mid), earth); a.n = mix(a.n, b.n, earth); }
     g_albedo = c; g_normal = N.y > 0.7 ? vec3(a.n.x, 0.0, a.n.y) * 0.6 : vec3(0.0); g_rough = 0.9; g_ao = 1.0; g_spec = 0.6;
-    leaves = walkLeaves(p, road) * 0.85 * flat_;
-  } else if (kind == 9 && vGuv.y > 14.0 && (N.y > -0.5 || vGuv.y > 80.0)) {
+    walk = 0.85 * flat_;
+  } else if (wall) {
     if (mod(floor((vGuv.y + 1.0) / 16.0), 8.0) > 6.5) tileSurf(P, N, vGuv);
     else { wallSurf(P, N, vGuv); uvFrame = true; }
   } else if (kind == 9) {
-    if (N.y > 0.9 && vGuv.x > 0.5) asphaltSurf(p, vec4(9.0, 9.0, 0.6, 0.0));
-    else deckSurf(P, N, vGuv);
+    deckSurf(P, N, vGuv);
   } else {
     vec3 air = pow(aerialAt(p), vec3(2.2));
     g_albedo = air * 0.62; g_normal = vec3(0.0); g_rough = 0.95; g_ao = 1.0;
@@ -774,6 +882,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     T = T / max(length(T), 1e-9); B = B / max(length(B), 1e-9);
     g_normal = T * g_normal.x + B * g_normal.y;
   }
+  if (walk > 0.0) leaves = walkLeaves(p, road) * walk;
   // the tile worker adds 0.4 x "how near a lawn is" to the kind, on grass 0.4 where nobody tends it
   float edge = vKind - float(kind);
   if (edge > 0.004 && kind != 5) { spill(p, min(edge * 2.5, 1.0)); leaves = max(leaves, 0.55 * edge * 2.5); }

@@ -163,14 +163,14 @@ def dash(m, y, s, name="dash", lamp=True, glass=True):
     if lamp:
         lamp_y = yf - s * .165
         m.turned_("lamp", None, [(r_, s * z_) for r_, z_ in ((.0, .16), (.050, .155), (.092, .12), (.118, .05), (.122, .0), (.112, .0))], (0, lamp_y, 1.06), n=(28, 14, 8), axis="y", sw="brass", col=BRASS)
-        disc(m, "head", (0, lamp_y - s * .004, 1.06), .110, s)
+        disc(m, "head_light", (0, lamp_y - s * .004, 1.06), .110, s)
         m.turned_("lamprim", None, [(r_, s * z_) for r_, z_ in ((.108, -.014), (.120, -.014), (.126, -.004), (.126, .012), (.108, .012))], (0, lamp_y, 1.06), n=(28, 14, 0), axis="y", sw="brass", col=BRASS) if m.lod < 2 else None
         m.box("lampfoot", "black", (0, yf - .06 * s, .93), (.03, .05, .03), .004, (1, 1, 1)) if m.lod == 0 else None
     else:
         for x in (-.78, .78):
             yy = bow(x, y, s) - s * .03
             m.turned_("tailcup", None, [(0, s * .03), (.052, s * .03), (.056, 0), (.056, -s * .03)], (x, yy, 1.18), n=(18, 9, 0), axis="y", sw="chrome") if m.lod < 2 else None
-            disc(m, "tail", (x, yy - s * .036, 1.18), .046, s)
+            disc(m, "tail_light", (x, yy - s * .036, 1.18), .046, s)
     # sign on the edge of the roof
     w, h = 1.16, .186
     if m.lod < 2:
@@ -196,7 +196,7 @@ def disc(m, slot, c, r, s):
     N = np.concatenate([[[0, -s, 0.]], np.stack([np.cos(a) * .3, np.full(n, -s * .95), np.sin(a) * .3], 1)])
     if np.cross(V[1] - V[0], V[2] - V[0])[1] * -s < 0:
         F = F[:, ::-1]
-    m.add("lens", slot, V, F, N, tex.swatch("bulb" if slot == "head" else "redlens", len(V)), (.62, .62, .62) if slot == "head" else None)
+    m.add("lens", slot, V, F, N, tex.swatch("bulb" if slot == "head_light" else "redlens", len(V)), (.62, .62, .62) if slot == "head_light" else None)
 
 
 def benches(m, y0, y1, s, fore=True):

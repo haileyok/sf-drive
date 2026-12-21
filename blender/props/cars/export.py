@@ -8,7 +8,7 @@ from PIL import Image
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 import glb
 import tex as sheet
-from looks import DRIVE, PLAIN, VARIANT, WALK_IN
+from looks import DRIVE, PLAIN, VARIANT, WALK_IN, share
 
 LODS = (("", 0), (".l1", 1), (".m", "mid"), (".l2", 2))  # file, form: near by, from 32 m, from 45 m (3 to 4 k triangles), from 120 m (1 to 2 k)
 TEX = Path(os.environ.get("CAR_TEX") or Path.home() / "scratch-ref/sf-drive/work/props/cars/tex")
@@ -117,7 +117,7 @@ if __name__ == "__main__":
             l = [(f"{key}.v{i}.l{j}", fewer(part(f"{s}{e}.npz", info["length"] / 2, info["look"].get("dirt", .5)), k)) for j, (e, k) in enumerate(LODS)]
             size, gz = glb.write(a.out / f"{key}.v{i}.glb", l[:1])
             far += l[1:]
-            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") or info["body"] != b else {}))  # own: keeps its own form in the distance, where the others share one
+            ents[f"{key}.v{i}"] = glb.entry(f"{key}.far.glb", l, near=f"{key}.v{i}.glb", **({"own": True} if info["look"].get("cover") or info["body"] != b else {}), **({"share": share(b, info)} if share(b, info) < 1 else {}))  # own: keeps its own form in the distance, where the others share one
             print(f"{key}.v{i} {s.name}: {[x['tris'] for x in ents[f'{key}.v{i}']['lods']]} triangles, near {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB", flush=True)
         size, gz = glb.write(a.out / f"{key}.far.glb", far)
         print(f"{key}.far.glb: {size / 1e6:.2f} MB, gzipped {gz / 1e6:.2f} MB")

@@ -365,7 +365,7 @@ The distances are in `src/world/props.ts` and `traffic.ts`. Driving bodies keep 
 
 ### Where they stand
 
-`pipeline/streets_cars.py`: along the kerbs, and in the bays of the parking lots (`WORK/lots.json` from `lots_layout.py`; a car stands where `taken` is below `full`). In the lots 21 % have backed in, 6 to 46 % by lot; all stand up to
+`pipeline/streets_cars.py`: along the kerbs (`Kerbs`: 16 to 33 cm from the edge of `road_polygons.pkl` and parallel to it, 6.1 m from painted crosswalks; `all --out DIR` places all cars again and leaves the other rows), and in the bays of the parking lots (`WORK/lots.json` from `lots_layout.py`; a car stands where `taken` is below `full`). In the lots 21 % have backed in, 6 to 46 % by lot; all stand up to
 0.26 m off centre and 5° off angle. Left out: cars whose outline touches a kerb, a wall, a lawn or another car, and bays on ground that is not even. `python streets_cars.py lots` renews the cars of the lots alone.
 
 ### In the traffic
@@ -399,7 +399,7 @@ The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the loo
 ## Cable cars
 
 `cable_car.v<n>`: `v0` to `v2` single-ended, 8.4 m (maroon 15, green 3, blue and yellow 22), `v3` double-ended, 9.2 m (maroon 52). `cable_table`: the wooden turntable. The railway is an invented one, the boards name the streets.
-Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head` and `tail`.
+Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, front = +z, origin on the street between the two trucks. The trucks are part of the body (no `wheels` entry); lamps `head_light` and `tail_light`, which burn at night.
 
 | Node | Triangles (`v0` to `v2` / `v3`) |
 | --- | --- |
@@ -409,6 +409,7 @@ Row like a parked car's: `[x, y, z, heading, 1, variant, -1, pitch, roll]`, fron
 
 `rail/cable.py` builds them, `rail/cable_sheet.py` paints the panels and boards (one sheet, 2048 x 1024), `rail/cable_export.py` writes the files. `pipeline/streets_cable.py` puts them on the 1067 mm tracks of
 OpenStreetMap: one on the turntable at Powell and Market, two that wait behind it, one at the end of California Street. They are drawn to 420 m, and are solid.
+At night four lamps in the grid of the street lamps (`props.lights`, `CABIN`) light the benches of the two nearest.
 
 ## How the props get into the game
 
@@ -436,11 +437,14 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
 - Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
 - Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.
 
-**Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb. Far away all looks of a kind are
+**Looks:** `looks: {"<kind>.v<n>": count}`, entries `<kind>.v<n>.v<i>`. `src/world/props.ts` picks one by place, never the same as its neighbours at the kerb.
+`share` in an entry says how many of those that fall on this look keep it (cabs .07, roof boxes .12, covers .14: `SHARE` in `cars/looks.py`); without it a row of cars has every look equally often. Far away all looks of a kind are
 drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` is the most ordinary one.
 
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
+
+**Programs.** After the first picture `Gangs.warm()` has the program of every gang made that nobody has seen yet, one every twelve pictures, so that none is made when somebody drives up to the first of its things.
 
 **Spread over pictures.** Which props are drawn at which form is worked out in rounds: `props.ts` begins one, goes on for about a millisecond per picture (`go`), and shows the result all at once (`commit`). Buffers are filled in place;
 new ones are only made when a kind outgrows its own.

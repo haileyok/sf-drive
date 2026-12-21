@@ -22,7 +22,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
-import { texture } from "../core/net";
+import { soft } from "./soft";
 import { casterLayers } from "../core/shadowCull";
 import type { Manifest } from "./loader";
 import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
@@ -291,7 +291,7 @@ export class FarTrees {
     const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cutoff: number; cell: number[]; tone?: number[] } | undefined;
     if (!d?.cell) { this.kinds.set(family, null); return null; }
     const tex = (url: string, srgb: boolean) => {
-      const t = texture(this.base + url, this.scene, { invertY: false });
+      const t = soft(this.base, url, this.scene);
       t.gammaSpace = srgb;
       t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
       t.anisotropicFilteringLevel = 4;
@@ -318,10 +318,12 @@ export class FarTrees {
     for (const e of Object.values(this.manifest().kinds)) {
       const f = e.far as Far | undefined;
       if (e.family !== family || !f || f[0] >= LOOKS) continue;
-      const [a, b] = TREE_LODS.far(e.height as number);
+      const [a, b] = this.here.has(family as string) ? TREE_LODS.far(e.height as number) : [-2, -1];
       looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
     }
-    new FarPlugin(m, tex(d.normal, false), new Float32Array(looks), d.cell, d.tone ?? [1, 1, 1], d.cutoff);
+    const all = new Float32Array(looks);
+    this.looks.set(family as string, all);
+    new FarPlugin(m, tex(d.normal, false), all, d.cell, d.tone ?? [1, 1, 1], d.cutoff);
     const mesh = new Mesh(`far ${family}`, this.scene);
     const v = new VertexData();
     v.positions = [-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0];
@@ -335,6 +337,27 @@ export class FarTrees {
     this.kinds.set(family, l);
     this.lists.push(l);
     return l;
+  }
+
+  /** Families whose own forms are here. The others stand as their far pictures from the first metre on. */
+  private readonly here = new Set<string>();
+  /** what the shaders know about the looks of a family, twelve numbers each */
+  private readonly looks = new Map<string, Float32Array>();
+  grew(family: string): void {
+    this.here.add(family);
+    const all = this.looks.get(family);
+    if (all) for (const e of Object.values(this.manifest().kinds)) {
+      const f = e.far as Far | undefined;
+      if (e.family === family && f && f[0] < LOOKS) [all[f[0] * 12 + 9], all[f[0] * 12 + 10]] = TREE_LODS.far(e.height as number);
+    }
+  }
+  /** The pictures of the families that stand somewhere in this round. */
+  pictures(tell: (name: string) => void): void {
+    for (const [family, l] of this.kinds) if (l?.n) {
+      const d = this.manifest().materials![`impostor_${family}`] as unknown as { color: string; normal: string };
+      tell(this.base + d.color);
+      tell(this.base + d.normal);
+    }
   }
 
   /** A tree for `put`, made once; null if this look has no far pictures. `m` = its matrix: upright, one scale. */

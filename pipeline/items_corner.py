@@ -11,7 +11,8 @@ import shapely
 import buildings_data
 import items_ground
 from common import OUT, WORK
-from streets_base import masks, rnd
+from items_rnd import rnd
+from streets_base import masks
 
 WILD = {"Twin Peaks", "Bernal Heights Park", "Corona Heights Park", "Glen Canyon Park", "Mount Davidson Park", "Golden Gate Park", "Buena Vista Park", "Mount Sutro Open Space Reserve", "John McLaren Park"}
 
@@ -78,7 +79,7 @@ def kerb(P, runs, Scene, right_of):
             if S.put("manhole_work", 0, -.10, look=rnd("hl", *cell)):
                 n += 1
                 for i in range(3):
-                    S.put("traffic_cone", -k * (2.2 + 1.1 * i), .75 - .55 * i, 6.28 * rnd("hc", *cell, i), look=.375)
+                    S.put("traffic_cone", -k * (2.2 + 1.1 * i), .75 - .55 * i, 6.28 * rnd("hc", *cell, i), look=1)
     return n
 
 
@@ -123,6 +124,8 @@ def garages(P, fronts, inside, F):
             for s in np.argsort([rnd("wx", *key, i, m) for m in range(9)]):
                 c = P.cat[what]["size"]
                 e = a + u * (c[0] / 2 + .2 + (L - c[0] - .4) * s / 8) + out * (.06 if what == "tyre_rack" else c[2] / 2 + .25)
+                if any(r["kind"] not in (0, 10) and np.hypot(*(r["m"] - e)) < r["L"] / 2 + c[0] / 2 for g in ((int(e[0] // 24) + i_, int(e[1] // 24) + j_) for i_ in (-1, 0, 1) for j_ in (-1, 0, 1)) for r in P.rooms.get(g, ())):
+                    continue                                                          # that is the window of a barber or a cafe
                 if L > c[0] + .6 and P.free(e + out * c[2] * .5, c[0] * .42) and P.put(what, e, None, float(np.arctan2(*out)), (*key, i), "workshop", rnd("wl", *key, i)):
                     P.block(e + out * c[2] * .5, c[0] * .5)
                     n += 1
@@ -196,10 +199,15 @@ def coyotes(P, inside):
     return n
 
 
+def quiet(P):
+    """A test for streets where people live: no shop within 45 m, neither one of OpenStreetMap nor a room behind a shop window."""
+    shop = shapely.STRtree([shapely.Point(q["geom"].centroid) for q in buildings_data.osm()["pois"] if q["tags"].get("shop") and not q["geom"].is_empty] + [shapely.Point(r["m"]) for l in P.rooms.values() for r in l])
+    return lambda p: not len(shop.query(shapely.Point(*p), predicate="dwithin", distance=45))
+
+
 def run(P, near, fronts, runs, F, Scene, right_of):
     if "swing_stage" not in P.cat:
         return 0
     inside = lambda p: not near or np.hypot(p[0] - near[0], p[1] - near[1]) < near[2]  # noqa: E731
-    shop = shapely.STRtree([shapely.Point(q["geom"].centroid) for q in buildings_data.osm()["pois"] if q["tags"].get("shop") and not q["geom"].is_empty])
-    away = lambda p: not len(shop.query(shapely.Point(*p), predicate="dwithin", distance=45))  # noqa: E731
+    away = quiet(P)
     return dict(gardens=gardeners(P, runs, Scene, away), trees=trees(P, inside), lawns=lawns(P, inside, Scene, P.on), kerb=kerb(P, runs, Scene, right_of), workshops=garages(P, fronts, inside, F), stages=stages(P, fronts, inside), washers=washers(P, inside, F), coyotes=coyotes(P, inside))

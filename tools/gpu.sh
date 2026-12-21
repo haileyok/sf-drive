@@ -7,6 +7,8 @@
 W="$HOME/scratch-ref/sf-drive/work"
 LOCK="$W/gpu.lock"
 LOG="$W/gpu.log"
+# started as `flock … gpu.lock tools/gpu.sh …`: the lock is ours already, and asking for it again would wait for ourselves (2026-12-20: an hour's queue behind it)
+case "$(tr '\0' ' ' </proc/$PPID/cmdline 2>/dev/null)" in flock*"$LOCK"*) export GPU_JOB=1 ;; esac
 if [ -z "$GPU_JOB" ]; then
   # `taskset` and `nice` in front of the command are dropped, the cores are set here
   while :; do

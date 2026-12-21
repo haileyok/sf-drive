@@ -117,7 +117,7 @@ def door_wreath(k):
         for i in range(17):
             t = i / 17 * TAU
             with k.at(R * math.cos(t) * k.u(.92, 1.12), -.032, R * math.sin(t) * k.u(.92, 1.12), rx=90 + k.u(-14, 14), ry=k.u(-14, 14)):
-                rosette(k, (0, 0, 0), k.u(.026, .044), k.pick("#8fa88f #7f9f5a #5a3a48 #a8b58a #9ab0a8"), 14, .44, k.pick("#b8737a #c96a4a #c08a98"))
+                rosette(k, (0, 0, 0), k.u(.026, .044), k.pick("#8fa88f #7f9f5a #5a3a48 #a8b58a #9ab0a8"), 7 if k.lod else 14, .44, k.pick("#b8737a #c96a4a #c08a98"))
     else:
         fol(k, P, D, .085, .16, ("#5d7a48", "#6f8a58", "#4d6a3c"), (0, -1, 0), seed=3, share=.5)
         for i in range(7):
@@ -267,7 +267,7 @@ def gardener_kit(k):
         _blower(k, "#d8601c", 12), _rake(k, (-.55, .55, .02), (-.75, -.55, .03))
     elif n == 1:                                                                           # trimmer on a long tube, can, gloves
         o = Mat("plastic", "#c8781c", .45, wear=.4, dirt=.5)
-        k.tube([(-.85, .05, .10), (.62, -.05, .06)], .013, ALU, 8), k.pillow((-.98, .06, .13), (.26, .20, .22), o, .05, (5, 4, 4), puff=.01), k.box((-.98, .06, .02), (.2, .14, .04), BLACK, .008)
+        k.tube([(-.85, .05, .10), (.62, -.05, .06)], .013, ALU, 8), k.pillow((-.955, .06, .125), (.17, .15, .15), o, .035, (4, 4, 4), puff=.005), k.box((-.95, .06, .038), (.15, .12, .055), Mat("plastic", "#d9d6cc", .4, wear=.2, dirt=.5), .015), k.lathe([(0, 0), (.040, 0), (.040, .035), (.030, .045), (0, .045)], BLACK, 16, c=(-.955, -.035, .10)), k.box((-1.045, .06, .125), (.05, .10, .10), BLACK, .012), k.tube([(-.93, .10, .19), (-.93, .145, .19)], .016, STEEL, 8)
         k.tube(fillet([(-.40, .02, .09), (-.36, -.16, .16), (-.28, -.16, .16), (-.26, .01, .085)], .05), .012, BLACK, 8)
         with k.at(.68, -.055, .03):
             k.lathe([(0, .0), (.045, .0), (.055, .03), (.03, .06), (0, .06)], BLACK, 18), k.grid(lambda u, v: ((.06 + .11 * v) * np.cos(2.2 + u * 2.6), (.06 + .11 * v) * np.sin(2.2 + u * 2.6), .055 - .03 * v ** 2), 14, 3, o, thick=.004)
@@ -316,9 +316,16 @@ def leaf_pile(k):
     A, B, H = k.each([(.85, .55, .26), (.62, .56, .30), (.75, .60, .24), (1.05, .45, .22)])
     under = lin(("#4a3420", "#8a7424", "#4a2018", "#4a4226")[n])
     top = lambda x, y: H * np.exp(-1.5 * ((x / A) ** 2 + (y / B) ** 2)) * (1 + .25 * vnoise(np.column_stack([x, y, 0 * x]), .28, k.seed % 90)) - .035  # noqa: E731
-    k.grid(lambda u, v: (A * 1.25 * v * np.cos(u * TAU), B * 1.25 * v * np.sin(u * TAU), np.maximum(top(A * 1.25 * v * np.cos(u * TAU), B * 1.25 * v * np.sin(u * TAU)), -.002)), 26, 9, Mat("leaf", "#ffffff", .95, wear=0, dirt=.2), closed_u=True, tint=lambda u, v: np.repeat(under[None], len(u), 0))
-    m = 560
+    rim = lambda u: 1.0 + .13 * np.sin(5 * u * TAU + n) + .09 * np.sin(11 * u * TAU + 2 * n)  # noqa: E731   ragged, and inside the outermost leaves
+
+    def heap(u, v):
+        x, y = A * .80 * rim(u) * v * np.cos(u * TAU), B * .80 * rim(u) * v * np.sin(u * TAU)
+        return x, y, np.maximum(top(x, y) - .012, .003) * (v < .99)
+    k.grid(heap, 44, 14, Mat("leaf", "#ffffff", .95, wear=0, dirt=.2), closed_u=True, tint=lambda u, v: under[None] * g.uniform(.35, 1.25, (len(u), 1)))      # nothing of it shows between the leaves
+    m = 790
     P = g.normal(0, 1, (m, 2)) * [A * .46, B * .46]
+    q, a = 1.18 * g.random(m // 2) ** .30, g.uniform(0, TAU, m // 2)                 # as many at the rim as in the middle, and some that the rake has missed
+    P[:m // 2] = np.column_stack([A * q * np.cos(a), B * q * np.sin(a)]) * (1 + .25 * (g.random((m // 2, 1)) < .12))
     z = np.maximum(top(P[:, 0], P[:, 1]), 0) + g.uniform(.004, .022, m)
     e = .04
     N = unit(np.column_stack([-(top(P[:, 0] + e, P[:, 1]) - top(P[:, 0] - e, P[:, 1])) / (2 * e), -(top(P[:, 0], P[:, 1] + e) - top(P[:, 0], P[:, 1] - e)) / (2 * e), np.ones(m)]))
@@ -326,7 +333,7 @@ def leaf_pile(k):
     D = g.normal(0, 1, (m, 3))
     D = unit(D - (D * N).sum(1, keepdims=True) * N + N * g.uniform(-.05, .5, (m, 1)))
     fan = lambda t: np.clip(t * 1.6, .05, 1) * np.where(t > .92, .8, 1)  # noqa: E731
-    fol(k, np.column_stack([P, z]), D, (.115, .070, .075, .085)[n], (.42, .55, .34, .30)[n], FALLEN[n], N, curl=.5, fold=.15, shape=(OVAL, fan, OVAL, OVAL)[n], seed=8, share=.4, nt=4)
+    fol(k, np.column_stack([P, z]), D, (.115, .070, .075, .085)[n], (.42, .55, .34, .30)[n], FALLEN[n], N, curl=.5, fold=.15, shape=(OVAL, fan, OVAL, OVAL)[n], seed=8, share=.4, nt=2)
     if n == 3:
         rods(k, g.normal(0, 1, (22, 2)) * [A * .5, B * .5], g.uniform(.15, .4, 22), g.uniform(0, TAU, 22), .006, lin("#5a4a38"), z=.05)
     if n == 1:

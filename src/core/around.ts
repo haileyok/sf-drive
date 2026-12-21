@@ -10,11 +10,11 @@ export const before = (d: number): number => (d < 102 ? Math.floor((d - 4) / 2) 
 
 /**
  * How high everything in `T` (heights of hills and houses, in steps) reaches in every direction up to every distance, as a slope seen from the eye.
- * false: the eye is inside a house.
+ * false: the eye is inside a house, going by `real`.
  */
-export function lookAround(T: Uint16Array, meta: HeightMeta, x: number, y: number, z: number, lift: number, S: Float32Array): boolean {
+export function lookAround(real: Uint16Array, T: Uint16Array, meta: HeightMeta, x: number, y: number, z: number, lift: number, S: Float32Array): boolean {
   const { nx, nz, x0, z0, step, base, scale } = meta, i0 = Math.round((x - x0) / step), k0 = Math.round((z - z0) / step);
-  if (i0 >= 0 && k0 >= 0 && i0 < nx && k0 < nz && base + scale * T[k0 * nx + i0] >= y) return false;
+  if (i0 >= 0 && k0 >= 0 && i0 < nx && k0 < nz && base + scale * real[k0 * nx + i0] >= y) return false;
   const eye = (y + lift - base) / scale, fx = (x - x0) / step + 0.5, fz = (z - z0) / step + 0.5;
   for (let a = 0, o = 0; a < AROUND; a++) {
     const w = (a / AROUND) * 2 * Math.PI, dx = Math.sin(w) / step, dz = Math.cos(w) / step;
