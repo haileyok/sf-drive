@@ -4,6 +4,8 @@ export interface GraphEdge {
   id: number; a: number; b: number; name: string; cls: string; oneway: boolean; speed: number; level: number; width: number;
   trim: [number, number]; ctl: { type: "none" | "stop" | "signal"; group?: string }[];
   lanes: { dir: number; offset: number; width: number; kind: string }[]; points: [number, number][];
+  /** metres from the line to what stands along its right and its left side, where that is little (pipeline/streets_lanes.py) */
+  clear?: [number | null, number | null];
 }
 export interface Approach { group: string; edge: number; end: number; stop: number; left: string | null }
 export interface Graph { nodes: GraphNode[]; edges: GraphEdge[] }

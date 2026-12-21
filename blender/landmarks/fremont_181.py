@@ -184,6 +184,9 @@ def lobby(B, cells):
         a, b = at(f, g, 0, 9.8, 0), at(f, g, 1, 9.8, 0)
         v = Wall(B, a, b)
         v.slab(-.3, v.L + .3, 9.6, 10.3, -1, .25, M.alu, "FTB")
+    # the inner corner has no column: the two walls stop short of each other there
+    p, q = at(BR_, W1, 1, 0, -.9), at(W1, W2, 0, 0, -.9)
+    Wall(B, p, q).rect(0, (V2(q) - V2(p)).length, -5, 9.8, M.granite)
     B.tint = WH
     w = Wall(B, FL_(0), FR_(0))
     w.slab(12.5, 24.5, 4.6, 4.85, -.9, 3.2, M.alu, "FLRTB")

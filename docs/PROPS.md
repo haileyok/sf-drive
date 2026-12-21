@@ -128,6 +128,15 @@ stop sign with two street blades on top), `v2` 2.4 m. Front does not matter.
 A **stop sign** is therefore: `sign_post` v1, `sign` v0 with its centre 2.55 m above the sidewalk, facing the driver it controls, `sign` v1 0.48 m
 below that at all-way stops, and two `street_blade` near 3.4 and 3.62 m, at right angles.
 
+**One pole, not two** (`pipeline/streets_tidy.py`, near the end of `streets.py`; alone it does the same to finished tiles): the sources give a sign its own post although it hangs on the lamp
+half a step away. Such posts go, their signs and names hang on that pole, in front of it and not inside it, none over another; rows that are there several times stay once. Of two lamps of a kind within 4.5 m
+that light the same street (1136 of 18,851: the city's list of signs has their pole twice) one goes.
+
+**Lanes are free** (`pipeline/streets_lanes.py`, after that step, alone too): what stands on the road came from other lists than the lanes. Bicycle docks in a lane move onto the sidewalk, a station at a time,
+parklets into the parking lane, parked cars that reach into a lane go (1142 of 71,552). An edge of `roadgraph.json` gets `clear: [right, left]`, the metres from its line to what stands along that side,
+where that is nearer than the edge of the outer lane and 0.75 m; bicycles without a lane of their own keep 0.6 m from it (`riders.ts`). After either: `wires.py` (wires hang on those poles) and
+`nightlight.py` (lamps).
+
 ## Street lamps
 
 `heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
@@ -396,15 +405,18 @@ The drivers (`driver()` in `build.py`, about 12,000 triangles) come from the loo
 ### People on bicycles
 
 Ten looks (`LOOKS` in `kerb/rider.py`) on seven kinds of bicycle (`KINDS` in `kerb/bicycle.py`): road, city, mountain, share, e-bike, folding, cargo with its box. Seven of them wear helmets, two bring dinner in a box on the back. What they wear on top is white in the
-file and gets its colour in the game. They are not in the manifest: all are in one file, `assets/props/riders.bin` (9 MB, packed on the wire 4 MB), which `src/world/traffic/riders.ts` gets after the first picture.
+file and gets its colour in the game. They are not in the manifest: all are in one file, `assets/props/riders.<hash>.bin` (9 MB, packed on the wire 4 MB), which `src/world/traffic/riders.ts` names and gets after the first picture.
 
-- **The file** (`pack()` in `rider.py`): the length of a JSON text (uint32), the text, then corners of 20 bytes and triangles of each look. A corner says to which bone it belongs: body with frame, front wheel, rear wheel, thigh, shin and shoe of each side, cranks, pedal of each side. The
-  text holds the measures of each look for the game (`axle` of the cranks, `hip`, `thigh`, `shin`, `crank`, `foot`, `hubs`) and three forms.
+- **The file** (`pack()` in `rider.py`): the length of a JSON text (uint32), the text, then corners of 20 bytes and triangles of each look. A corner says to which bone it belongs: body with frame, front wheel, rear wheel, thigh, shin and shoe of each side, cranks, pedal of each side, saddle with its post. The
+  text holds the measures of each look for the game (`axle` of the cranks, `hip`, `thigh`, `shin`, `crank`, `foot`, `hubs`, `post`: the way the saddle slides) and three forms, each with the
+  bicycle first and then who sits on it.
 - **The picture** (`ridersShade.ts`): the card turns wheels and cranks, puts the feet on the pedals and finds the knees between hip and foot, leans the bicycle in curves, puts a foot on the ground at a red light, and lays down whoever fell. One draw for each look in each form; the script only says where each of
   them is and how the cranks stand (0.13 ms for 18 without the just-in-time compiler). The programs are made while the loading screen is there.
+- **Better people** (`riderBodies.ts`, track PLAYER's make: 24 bones, clips, pictures, `docs/PEOPLE.md`): with `?riders=<folder>` that folder's `riders.json` says who sits on which bicycle; the plain figure then only
+  shows beyond 42 m. `python rider.py <folder> --fit` writes for whoever poses them where seat, hands and feet go (`contacts.json`, the game's frame) and each bicycle alone as an `.obj`.
 - **Triangles**: 27 to 37 k up to 13 m, 7 to 10 k up to 42 m, 1.5 to 2 k up to 260 m.
 - **Lamps**: white in front, red behind, lit at night.
-- `python rider.py <npz folder> [number of a look …]`, then `python rider.py <npz folder> --pack <staging folder>/riders.bin`. A leg must reach its pedal: `up` in a look raises the saddle, metres.
+- `python rider.py <npz folder> [number of a look …]`, then `python rider.py <npz folder> --pack <staging folder>` and the new name into `riders.ts`. A leg must reach its pedal: `up` in a look raises the saddle, metres.
 
 They drive in a simulation of their own (`sim.ts` on a network of their lanes): in the painted bicycle lanes of `streets.json`, elsewhere between the cars that drive and those that park. At most 18 at once, fewer at night. Cars stay behind them until the way past is free, then keep a metre between
 their side and the elbow (`keepAway()` in `sim.ts`), and wait for those who cross a junction. Whoever is run into falls over, sits up after some seconds and rides on (`meet()` in `riders.ts`, called by `src/game/drive.ts`); the car loses 3 % of its speed. Their network is made after the first picture, a little in each frame.
@@ -444,10 +456,15 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
    refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
 
 5. After new pictures: `python soft.py <folder>`; after new parked cars: `python bundle.py <folder> cars`. Both only add files and keys that an older page doesn't look at.
+6. `python first.py <folder>` last, and its new name into `FIRST_FILES` (`loader.ts`). Until then what was published anew comes from the files of the manifest, larger but right.
 
 **What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
-- `soft.<hash>.bin` holds every picture of the props small (7 MB instead of 58). Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
-  it off). The exchange happens inside the engine's texture, so no material changes and no program is made.
+Measured on a fast line until the street shows, packed: 11 MB in 35 files instead of 34 MB where the game starts, 13 instead of 32 MB between parked cars.
+- `first.<hash>.json` (`first.py`) names smaller portions of the same forms and is laid over the manifest (`withFirst` in `loader.ts`; `?nofirst` leaves it out), kind by kind, as long as the kind is still what it was: far forms of trees
+  one look a file, furniture as `light` (LOD2 of everything), `mid` (LOD1 by sort of thing) and `near` (LOD0 of each), all with fewer bits (`coarser.py`: 4 mm for what is 20 m away).
+- `soft.<hash>.bin` holds every picture of the props small (3 MB instead of 58), as AVIF. Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
+  it off). The exchange happens inside the engine's texture, so no material changes and no program is made. At this size AVIF needs half the bytes of WebP for the same error.
+- The forms of a tree are fetched when it stands within its LOD1's reach and 45 m more. If they come while somebody looks they spread outwards from the eye within 1.2 s, dissolving into the far pictures as they always do (`spread()` in `props.ts`).
 - Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
 - Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.
 
@@ -457,15 +474,18 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
+On Market Street that leaves 67 meshes for the engine to walk over instead of 119, and 68 binds of a material instead of 120 (props 15, trees 3).
+Without the compiler the script of a picture there takes a quarter less time than before (0.75 of it both standing and moving).
 
-**Few materials.** Binding a material costs Babylon about a hundred calls and, without the compiler, some tenths of a millisecond per hundred uniforms. Materials that differ
+**Few materials.** Each material that is bound costs the processor some time, much more without the compiler. Materials that differ
 only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
 material's block, and the leader puts it on between two draws. Leaves and bark of all trees (`TreeLook` in `trees.ts`), all far trees (`FarLook` in `farTrees.ts`), and the
 materials of the manifest by their flags: plain, mirroring, paint, glass, lamps (`PlainLook` in `plain.ts`). A material with something else of its own (a cut-out, `emissive`,
 the street names) stays alone. Not a texture array: that would hold every picture twice while the large ones arrive, and in one size only. `?nolooks` turns leaves, bark and the
 plain ones back, for comparing.
 
-**Programs.** After the first picture `Gangs.warm()` has the program of every gang made that nobody has seen yet, one every twelve pictures, so that none is made when somebody drives up to the first of its things.
+**Programs.** While the loading screen is up `Gangs.ready()` asks for the programs of every gang, for the picture and for the maps of the sun, those of kinds in `LATE` too, and the screen waits for them. So none is made when somebody
+drives up to the first of its things: `late.mjs` (lead's) names every program that comes later.
 
 **Spread over pictures.** Which props are drawn at which form is worked out in rounds: `props.ts` begins one, goes on for about a millisecond per picture (`go`), and shows the result all at once (`commit`). Buffers are filled in place;
 new ones are only made when a kind outgrows its own.
@@ -473,7 +493,8 @@ new ones are only made when a kind outgrows its own.
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
 rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
-## Wires (bonus)
+## Wires
 
-`public/data/wires.bin`, if present: Float32 `x0,y0,z0, x1,y1,z1, sag, kind` per span in world coordinates (kind 0 trolley contact wire pair,
-1 span wire, 2 utility cables). Drawn by the engine as thin camera-facing ribbons.
+`pipeline/wires.py` (after `streets.py`: it hangs the wires on the poles that stand there) writes `public/data/wires/<tile>.sfm`, material `wire`: ribbons a radius wide that the shader turns to the
+camera. The contact wires of the trolley buses are one line from end to end: straight from span to span as a taut wire is, unless the street bends; where two blocks meet, one point; in a turn a bend
+with a wire to the pole outside it; where the line ends, both wires run up to a pole or to a house. Of 77 ends, ten find neither (408 km of wire, two for each direction). Run it again when heights or poles change.

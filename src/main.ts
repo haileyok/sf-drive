@@ -23,7 +23,8 @@ import { Player } from "./player/player";
 import { FlyCamera } from "./core/flyCamera";
 import { installHaze } from "./core/haze";
 import { back, startAgain, type Where } from "./core/again";
-import { cityPicture, steadyPage } from "./core/net";
+import { firstMaps, START } from "./core/firstMaps";
+import { beginningCity, cityPicture, steadyPage } from "./core/net";
 import { paceUploads } from "./core/uploads";
 import { loading, received, track, troubles } from "./core/progress";
 import { fineDetail } from "./core/detail";
@@ -67,6 +68,8 @@ import { World } from "./world/world";
 declare global {
   interface Window {
     __ready: boolean;
+    /** what index.html has asked for before there was a program (steady.ts takes it from there) */
+    __early?: Map<string, unknown>;
     /** milliseconds after the start: the loading screen went away; everything was there */
     __street?: number;
     __loaded?: number;
@@ -116,16 +119,18 @@ async function start() {
   let show = () => {};
   const seen = new Promise<void>((r) => { show = r; });
   // Whatever comes over the network is asked for here, all at once, and what needs it isn't drawn until it is there. One after the other the first street began after 24 s.
-  const heightsCome = track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
+  const heightsCome = track("streets", Heights.load(seen)), whole = heightsCome.then((h) => h.whole), skyMap = track("streets", loadSkyMap(scene, whole));
+  /** the exact maps first, before the megabytes that only make things finer: whoever drives off needs the heights */
+  const after = seen.then(() => whole);
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
   const noGround = (e: Error) => { console.error(e); troubles.push(e.message); screen.fail("The ground's textures didn't come:"); };
   // the small pictures first, all in one file of three megabytes (tools/small_textures.py); those of 1024 pixels and then the large ones take their place once one looks around already
   const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(512, texels), bundle = openBundle(`${dir}first.bin`);
   const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround, bundle), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround, bundle);
-  const aerial = cityPicture(["data/aerial.jpg"], scene, {}, undefined, { small: "data/aerial_small.webp", then: seen });
+  const aerial = cityPicture(["data/aerial.jpg"], scene, {}, undefined, { small: "data/aerial_small.webp", then: after });
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
-  const road = cityPicture(["data/roadplanes.webp", "data/roadmap.png"], scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
+  const road = beginningCity(["data/roadplanes.webp", "data/roadmap.png"], firstMaps(), whole, scene, { noMipmap: true, invertY: false, samplingMode: Texture.BILINEAR_SAMPLINGMODE });
   road.wrapU = road.wrapV = Texture.CLAMP_ADDRESSMODE;
   road.gammaSpace = false;
 
@@ -143,15 +148,19 @@ async function start() {
   let open = () => {}, begun = false;
   const streets = new Promise<void>((r) => { open = () => { begun = true; if (picture || !screen.open) show(); r(); }; });
   let pictured = false;
-  void seen.then(() => { pictured = true; });
+  void seen.then(() => { pictured = true; window.__early?.clear(); });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
-  part(first, "horizon", track("streets", Horizon.load(heights)).then((h) => {
+  const lookout = track("streets", Horizon.load(heights)).then((h) => {
     sight.horizon = h;
     if (h.tops && !location.search.includes("field=0")) field = new SkyField(scene, env, sky, aerial, { meta: heights.meta, levels: h.tops });
     h.tops = null;
-  }));
+    return h;
+  });
+  part(first, "horizon", lookout);
+  part(rest, "the exact maps", after);
+  if (!heights.exact(X0, Z0, X1, Z1)) part(rest, "the exact horizon", after.then(() => lookout).then((h) => h.again(heights).then(() => { const levels = h.tops; h.tops = null; if (levels) return field?.renew(levels); })));
   sight.off = location.search.includes("all=1");
   const camera = new FlyCamera(scene, canvas, (x, z) => heights.walkAt(x, z));
 
@@ -215,11 +224,11 @@ async function start() {
   void seen.then(() => props.later());
   /** a few megabytes for the card cost a few milliseconds: not while somebody drives, unless they never stop */
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
-  part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
+  part(rest, "what windows mirror", after.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
   part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(turn, whenIdle())));
   void seen.then(() => houses.release());
-  if (texels > soon) part(rest, "finer ground", seen.then(async () => {
+  if (texels > soon) part(rest, "finer ground", after.then(async () => {
     const idle = whenIdle();
     for (const size of [1024, 2048].filter((s) => s <= texels)) {
       const of = (kind: string) => (size > 1024 ? map(kind) : map(kind).map(small));
@@ -236,7 +245,7 @@ async function start() {
     const t = cityPicture(["data/lampmap.webp", "data/lampmap.png"], scene, {}, (corner) => { env.shopMap = corner[3] < 200; env.lampMap = t; });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
-  void seen.then(lampMap);
+  void after.then(lampMap);
   void seen.then(() => world.widen());
   const post = new Post(scene, camera, env, sky);
   pace.use(post);
@@ -261,7 +270,7 @@ async function start() {
 
   const q = new URLSearchParams(location.search);
   // nothing said about where: she stands on Alamo Square late in the afternoon, before the Painted Ladies
-  if (player && !["x", "z", "drive", "her", "walk"].some((k) => q.has(k))) { q.set("x", "-1560"); q.set("z", "-250"); q.set("yaw", "80"); q.set("walk", ""); }
+  if (player && !["x", "z", "drive", "her", "walk"].some((k) => q.has(k))) { for (const k of ["x", "z", "yaw"] as const) q.set(k, String(START[k])); q.set("walk", ""); }
   const view = (p: URLSearchParams) => {
     const n = (k: string, d: number) => (p.has(k) ? Number(p.get(k)) : d);
     const x = n("x", -1990), z = n("z", -1450);
@@ -295,7 +304,7 @@ async function start() {
   if (Math.hypot(camera.position.x + 1560, camera.position.z + 250) < 40 && Math.abs(camera.yaw - (80 * Math.PI) / 180) < 0.2) houses.begin("data/buildings/first.bin");
   here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
-  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0;
+  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0, held = 0;
   const made = new WeakSet<object>();
   /** Can the ground be drawn? It needs two pictures of the whole map and the largest program of all. */
   const floor = () => {
@@ -408,6 +417,7 @@ async function start() {
     sun.direction.copyFrom(sky.lightDir).scaleInPlace(-1);
     sun.diffuse.copyFrom(sky.lightColor);
     sun.specular.copyFrom(sky.lightColor);
+    if (!sun.specular.r) sun.specular.r = 1e-9;                            // the engine makes other programs for a light without any, at sunset, in the middle of a drive
     world.update(camera.position.x, camera.position.y, camera.position.z);
     houses.update(camera.position.x, camera.position.y, camera.position.z, gaze ? aim : camera.yaw);
     signals.update(dt);
@@ -448,8 +458,12 @@ async function start() {
         if (note("ground", floor())) {
           // The card answers the first pictures late: it finishes a program when something is drawn with it for the first time, and up to two seconds went by with the
           // street in view and nothing moving. So the screen stays while we look round once, and until pictures come evenly.
+          // It looks on when everything in that direction has its program and has been drawn: a billboard behind one's back was a frame of 80 ms at the first turn.
           if (!gaze) { aim = camera.yaw; limit = now + 9000; }
-          if (++gaze < 8) camera.yaw = aim + (Math.ceil((gaze % 7) / 2) * Math.PI) / 2;
+          if (gaze >= 8 || complete() || now > held) {
+            held = now + 700;
+            if (++gaze < 8) camera.yaw = aim + (Math.ceil((gaze % 7) / 2) * Math.PI) / 2;
+          }
           even = gaze > 8 && note("everything in view", complete()) && gap < 90 ? even + 1 : 0;
           if (even >= 6 || (gaze > 8 && now > limit)) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
         }

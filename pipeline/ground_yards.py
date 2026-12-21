@@ -409,10 +409,43 @@ def plant(Y, k):
     if f["name"] != "lot":
         return 0
     y = Y["yards"][f["yard"]]
+    if f["yard"] in Y.get("paved", ()):
+        return 0
     r = np.random.default_rng(int(y["k"]) * 6151 + 5).random()
     r = 0.2 + 0.68 * r if y["bank"] else r                                # neither gravel nor much of a lawn on a slope
     q = int(np.searchsorted(np.cumsum(PLANTS), r * 0.9999)) + 1
     return 5 if q == 1 and f.get("rim") else q
+
+
+def wall_look(Y, k):
+    """What the walls of the yard are made of that face k belongs to, as ground_walls.mesh numbers it."""
+    import ground_walls as gw
+
+    made, tone = gw.look(Y["yards"][Y["faces"][k]["yard"]]["k"], "yard")
+    return 1 + made + 8 * tone
+
+
+def paved():
+    """Strips level with the sidewalk in front of shops and offices, where nobody lives and the picture from the air shows nothing green: more paving."""
+    import ground_lots
+    from ground_curbs import _layer
+
+    Y = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
+    G, K = [], []
+    for g, p in _layer("land_use", ("resunits", "retail", "pdr", "mips", "cie", "visitor", "med"), True):
+        G.append(g)
+        K.append((float(p.get("resunits") or 0), sum(float(p.get(k) or 0) for k in ("retail", "pdr", "mips", "cie", "visitor", "med"))))
+    K = np.array(K)
+    a, b = shapely.STRtree(G).query(shapely.points([y["o"] + y["t"] * y["len"] / 2 + y["n"] * min(y["D"], 3) / 2 for y in Y["yards"]]), predicate="intersects")
+    home, work = np.bincount(a, K[b, 0], len(Y["yards"])), np.bincount(a, K[b, 1], len(Y["yards"]))
+    air, out, m2 = ground_lots.Air(), set(), 0.0
+    for f in Y["faces"]:
+        k = f["yard"]
+        if f["name"] == "lot" and f["kind"] == "flush" and home[k] == 0 and work[k] > 0 and air.of(f["poly"])[1] < 0.35:
+            out.add(k)
+            m2 += f["poly"].area
+    print(f"paved strips before shops and offices: {len(out)}, {m2:.0f} m2")
+    return out
 
 
 def levels(street):

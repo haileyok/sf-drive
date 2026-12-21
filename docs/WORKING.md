@@ -53,6 +53,7 @@ about ten times slower there, and then our own program limits the frames, not th
   0.5 to 2.5 m). Whoever decides himself what is drawn (`byChoice`) asks `view.enter(phase)` for the room's number, chooses anew only when it is another one, then calls `view.leave()`,
   and keeps one list for each `view.slot`. If something else changes the choice, count it in a `News`.
 - Nothing may need WebAssembly; `typeof WebAssembly` can be `undefined`.
+- The start is limited by the line (3.5 MB/s at a Mac behind the tunnel) and by the order. `tools/play.sh` writes into each copy's `index.html` which files the first picture needs (`tools/first_files.mjs`), and the page asks for them before the program is there, the maps of `first_maps.bin` first. So: what isn't needed for the first picture waits for `seen`, and what is should be asked for by a plain `fetch(url)` without options, or the file comes twice. `&noearly` and `&nofirst` switch the two off.
 - No program is made while moving: whatever a drive may need is prepared while loading. None is thrown away either (`Effect.PersistentMode`), and none depends on
   the hour. `tools/dusk.mjs` runs an evening in 40 s and counts.
 - Don't ask the card anything in a frame (`getTexParameter`, `getProgramParameter`, `readPixels` into memory): it waits for all it has yet to do.

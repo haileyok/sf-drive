@@ -10,6 +10,9 @@ wild       hills, woods and scrub: rock, bare soil, dry grass, floor of a wood  
 yards      front yards (needs WORK/lotline.json from BUILDINGS)              WORK/ground_yards_plan.pkl
 classes    the partition of the ground, kerb ramps                           WORK/surfaces.pkl, road_polygons.pkl, surface.png
 surface    heights, retaining walls, yards' levels, crown of the roads       WORK/ground_h_*.npy, public/data/height.bin
+points     the lidar's points on the ground in cells of 0.5 m                WORK/ground05_*.npy
+drops      upright walls inside the lots, openings for public stairs,        WORK/ground_drops.pkl, the same fields again, public/data/height.bin,
+           quays, podiums; what moved                                        WORK/ground_changed.npz
 decks      elevated freeways and footbridges                                 WORK/ground_structures.pkl
 wells      stairs down to the stations, Hallidie Plaza, mouths of tunnels    WORK/ground_wells.pkl
 mesh       public/data/ground/{id}.sfm
@@ -17,7 +20,7 @@ far        public/data/ground/{id}_far.sfm
 backdrop   public/data/far_land.sfm, backdrop.jpg
 bridge     public/data/bridge.sfm, the Bay Bridge
 
-About 13 minutes on 18 processes. $SF_GROUND: another folder for the tiles, for trying things out.
+About 20 minutes on 18 processes. $SF_GROUND: another folder for the tiles, for trying things out.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ import sys
 import time
 from pathlib import Path
 
-STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "decks", "wells", "mesh", "far", "backdrop", "bridge")
+STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "points", "drops", "decks", "wells", "mesh", "far", "backdrop", "bridge")
 
 
 def main(args):
