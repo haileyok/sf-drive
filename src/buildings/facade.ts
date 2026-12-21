@@ -101,6 +101,7 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
   // the main front first: a corner shop has its door there
   for (const f of [...fronts].sort((p, o) => Number(o.main) - Number(p.main))) {
     done.add(f.w);
+    k.fine = x.fine && !beyond(x, f.F, 0, f.F.len);
     k.low = f.gmax + x.low;
     k.high = f.gmax + x.high;
     if (st === "church") church(x, k, f, part, shape);
@@ -108,6 +109,7 @@ export function buildFronts(x: Ctx, part: Part, walls: Wall[], shape: RoofShape,
     else commercial(x, k, f, floors, n, top);
     if (shape.pitched && st !== "church") gable(x, k, f, part, shape);
   }
+  k.fine = x.fine;
   k.low = Math.max(...fronts.map((f) => f.gmax), x.lv.g) + x.low;
   if (n >= 0 && !(shape.pitched && st === "church")) crown(x, lookAt(k, floors[Math.max(0, n)]), walls, fronts, floors[n], shape.pitched ? part.y1 : top, part.y1, shape.pitched);
   return done;
@@ -349,7 +351,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
           if (inner) { if (inner > 1) ops.push({ u0: u0 - (j ? 0.2 : 0), u1: u1 + (j < m - 1 ? 0.2 : 0), v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true }); continue; }
           const side = corner(x, F, u0, u1), key = side ?? f.key + i * 13 + j;
           (x.shops ??= []).push({ F, u0, u1, key });
-          shopFront(k, F, { u0, u1, g0, g1, top: t, key, sign: true, side: side !== null }, baseM, c.accent);
+          shopFront(beyond(x, F, u0, u1) ? { ...k, fine: false } : k, F, { u0, u1, g0, g1, top: t, key, sign: true, side: side !== null }, baseM, c.accent);
           ops.push({ u0, u1, v0: Math.min(g0, g1) - 0.5, v1: t, kind: 0, trim: "none", rev: 0, key: 0, hole: true });
         }
       });
@@ -1042,6 +1044,13 @@ function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
   return found;
 }
 
+/** A house too large to have its joinery everywhere has it only around whoever looks (`buildTile`): is this piece of a wall farther away than that? */
+function beyond(x: Ctx, F: Frame, u0: number, u1: number): boolean {
+  if (!x.eye) return false;
+  const u = clamp((x.eye[0] - F.ox) * F.tx + (x.eye[1] - F.oz) * F.tz, u0, u1);
+  return Math.hypot(F.x(u, 0) - x.eye[0], F.z(u, 0) - x.eye[1]) > x.eye[2];
+}
+
 /** A garage that no drive could reach (pipeline/buildings_doors.py). */
 const isShut = (b: Ctx["b"], F: Frame, u: number): boolean => !!b.shut?.some((p) => Math.abs(p[0] - F.x(u, 0)) < 0.3 && Math.abs(p[1] - F.z(u, 0)) < 0.3);
 
@@ -1082,7 +1091,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
         // two fronts at a corner are one shop
         const side = corner(x, F, u0, u1), key = side ?? f.key + i;
         (x.shops ??= []).push({ F, u0, u1, key });
-        shopFront(k, F, { u0, u1, g0, g1, top: topV, key, sign: retail, side: side !== null }, baseM, st === "storefront" ? c.accent : baseM);
+        shopFront(beyond(x, F, u0, u1) ? { ...k, fine: false } : k, F, { u0, u1, g0, g1, top: topV, key, sign: retail, side: side !== null }, baseM, st === "storefront" ? c.accent : baseM);
       }
     } else {
       const ww = Math.min(u1 - u0 - 0.3, st === "warehouse" ? 3.4 : st === "civic" ? 1.6 : 2.4), uc = (u0 + u1) / 2, v0 = g + 1.15, v1 = Math.min(topV - 0.2, v0 + 2.8);

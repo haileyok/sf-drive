@@ -43,8 +43,8 @@ export const MORE_SHOPS = SILL_LAYER + 4;
 export const MORE_ROOMS = MORE_SHOPS + 8 * 2;
 export const ROOMS = MORE_ROOMS + 8 * 2;
 /**
- * Textures of their own for shops that one looks into from close by, for each of the 19: day, ceiling and both without what stands free in the room, and in another one (far.ts)
- * how far everything is from the wall, floor or ceiling behind it. With these there is furniture with a front and sides instead of a picture on the walls (`roomFar`, window.ts).
+ * Shops that one looks into from close by have their furniture as geometry (furniture.ts), and the bare room behind it from textures of their own, for each of the 19: its light, and
+ * in another one (far.ts) how far what is on its walls stands before them (`roomFar`, window.ts).
  */
 export const DEEP_ROOMS = 19;
 /** What is behind each of the 96 names on the sign boards (SIGNS in blender/facades/build_textures.py): how many of them have which room, 0 shelves, 1 clothes, 2 cafe, 3 restaurant, 4 laundromat, 5 barber, 6 gallery, 7 corner store, 8 bar, 9 records and books, 10 empty. */
@@ -89,6 +89,10 @@ export const ARCHED = 16;
 export const BARE = 64;
 /** Not a texture: bare metal in the given colour, `wear` is its roughness. */
 export const METAL = 100;
+/** Not a texture either: something in a shop. Colour, and how much light of the day and of the lamps it has, in the bytes of height and wear. */
+export const FURNITURE = 101;
+/** Set when what stands in the shop behind this pane is geometry. */
+export const FURNISHED = 128;
 /**
  * What makes the board over a shop shine. Letters, boards and lenses say it in the byte where walls have their height above the ground:
  * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out.

@@ -266,6 +266,10 @@ falls only on what is hidden from the eye is left out (`Houses.shade`). `?thick`
 large made of many small pieces, wrap it in `s.only(SEEN, ...)` and give the sun a `wedge`, a `plate` or a coarse box.
 Shops with joinery can be looked into: each pane is drawn twice, first the room, a picture that writes the depth of its walls and floor, then the glass over
 everything that stands in the room (`facade_panes`, `createFacadeMaterial().panes`). Things behind the glass must be opaque.
+What stands in a shop is geometry (`src/buildings/furniture.ts`, `public/assets/facades/furniture.bin`, all 19 rooms), its light by day and of the lamps baked into its corners; the room itself
+is a picture without it (`s_{n}.webp`, `t_{n}.webp` the lamps' share, `e_{n}.webp` how far away). To make them again: `blender/facades/furniture.py` (light in the corners, what is left out
+because it would touch the pane), `rooms.py <out> shell` (the bare rooms, on the card), `pack_rooms.py <rooms> <out> furniture <furniture.py's folder>`. `pipeline/buildings_furniture.py` tells ITEMS where it stands.
+When the buffers are full the farthest houses go back to the plainer form, and their furniture with them (`Houses.full`); try it with `?room=0.4`.
 Tools for node in `src/buildings/dev/`: `budget.ts` (triangles per house and level), `fine.ts` (sanity of the joinery), `holes.ts` (gaps in a front that show the sky), `room.ts`, `cost.ts`, `doors.ts`, `shops.ts`; `facades.html` is a page with houses only.
 Windows (`window.ts`): glass with a slope of its own per sash, behind it curtains, blinds or shutters, things on the sill and one of 36 rendered rooms (all panes of a shop look into one room), each with separate
 layers for daylight, ceiling light, lamps, television and the hall (`blender/facades/rooms.py`, `sill.py`, `pack_rooms.py` -> `public/assets/facades/w_{i}.webp`; 19 rooms of shops as `r_{i}.webp`, five layers each, with distance and thickness of every thing in them: `roomFar()` walks through

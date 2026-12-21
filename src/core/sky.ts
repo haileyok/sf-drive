@@ -154,9 +154,10 @@ void main() {
   gl_FragColor = vec4(skyScatter(vec3(h.x * cos(el), sin(el), h.y * cos(el)), lightDir, mieK) * lightE, 1.0);
 }`;
 
-const DOME_VERT = /* glsl */ `
+/** As far as anything can be: so it may be drawn after all the rest, and is worked out only where nothing stands before it (drawOrder.ts). `half`: depth runs from 0 to 1 and backwards. */
+const domeVert = (half: boolean) => /* glsl */ `
 precision highp float; attribute vec3 position; uniform mat4 world; uniform mat4 viewProjection; varying vec3 vDir;
-void main() { vDir = position; gl_Position = viewProjection * world * vec4(position, 1.0); }`;
+void main() { vDir = position; gl_Position = viewProjection * world * vec4(position, 1.0); gl_Position.z = ${half ? "0.0" : "gl_Position.w"}; }`;
 const DOME_FRAG = /* glsl */ `precision highp float; varying vec3 vDir; ${SKY_GLSL}
 void main() { gl_FragColor = vec4(skyColor(normalize(vDir)), 1.0); }`;
 /** Lower half of the reflection cube: a dim street rather than a void. */
@@ -242,7 +243,7 @@ export class Sky {
     this.lut.refreshRate = 1;
     this.lut.onGeneratedObservable.add(() => void this.wait--);
 
-    Effect.ShadersStore["sfDomeVertexShader"] = DOME_VERT;
+    Effect.ShadersStore["sfDomeVertexShader"] = domeVert(engine.useReverseDepthBuffer);
     Effect.ShadersStore["sfDomeFragmentShader"] = DOME_FRAG;
     const mat = (this.mat = new ShaderMaterial("sky", scene, "sfDome", {
       attributes: ["position"], uniforms: ["world", "viewProjection", ...UNIFORMS], samplers: SAMPLERS,
