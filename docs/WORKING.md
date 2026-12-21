@@ -74,6 +74,10 @@ A browser on a Mac draws through ANGLE on Metal (its source: `src/libANGLE/rende
   (`bufferData`) or before their first draw.
 - **Never write into an index buffer at all.** The next draw waits until the card has finished everything that lies in line (a tenth of a second), and then goes through the whole list,
   looking for the number that begins a strip anew. An index buffer is written once with `bufferData`, and stays under half a million numbers.
+- **What has to change in a large buffer** goes into a small one that the card is done with, and from there with `copyBufferSubData`: the card copies just those bytes, without waiting.
+  That is `Ferry` in houses.ts. An index list that grows is kept on our side and sent whole, one a frame (`Bundle`, same file). Never `copyBufferSubData` into an index buffer.
+- **Every piece of an index list that is drawn for the first time** is read through once by the processor (its smallest and largest number, remembered until the buffer is written). Pieces
+  that keep their limits from frame to frame are cheaper than ones that always change.
 - **`flat varying`** makes it turn the corners of every run of triangles round before each draw, unless the first corner counts. That is set in `flatFromFirst` (uploads.ts), so a flat
   value has to be the same at all three corners.
 
