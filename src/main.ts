@@ -40,7 +40,7 @@ import { casterLayers, cullCascades } from "./core/shadowCull";
 import { sunShadows } from "./core/sunShadow";
 import "./core/lampReach";
 import { refine } from "./core/finer";
-import { layers, loadSkyMap } from "./core/textures";
+import { layers, loadSkyMap, openBundle, small } from "./core/textures";
 import { whenIdle } from "./core/turns";
 import { readLinesOnce } from "./core/shaderText";
 import { createFacadeMaterial } from "./buildings/material";
@@ -119,9 +119,9 @@ async function start() {
   const heightsCome = track("streets", Heights.load()), skyMap = track("streets", loadSkyMap(scene));
   const L = Array.from({ length: GROUND_LAYERS }, (_, n) => n), dir = "assets/ground/", texels = fit.tex;
   const noGround = (e: Error) => { console.error(e); troubles.push(e.message); screen.fail("The ground's textures didn't come:"); };
-  // the small pictures first, a quarter of the megabytes; the large ones take their place once one looks around already
-  const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(1024, texels);
-  const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround);
+  // the small pictures first, all in one file of three megabytes (tools/small_textures.py); those of 1024 pixels and then the large ones take their place once one looks around already
+  const map = (kind: string) => L.map((n) => `${dir}${n}_${kind}.webp`), soon = Math.min(512, texels), bundle = openBundle(`${dir}first.bin`);
+  const color = layers(scene, "ground colour", soon, map("c"), map("h"), true, noGround, bundle), detail = layers(scene, "ground detail", soon, map("d"), undefined, true, noGround, bundle);
   const aerial = cityPicture(["data/aerial.jpg"], scene, {}, undefined, { small: "data/aerial_small.webp", then: seen });
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
   aerial.anisotropicFilteringLevel = 8;
@@ -192,7 +192,7 @@ async function start() {
   const water = createWater(scene, sky);
   const ground = createGroundMaterial(scene, env, sky, { color, detail, aerial, road });
 
-  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows);
+  const world = new World(scene, heights, { ground, water, wear: createRoadWear(scene, sky), wires: createWires(scene, sky, env), rail }, shadows, true);
   const fronts = createFacadeMaterial(scene, env, sky), houses = new Houses(scene, world.pool, fronts, shadows, fit.pixels < 2e6 ? 0.6 : 1);
   const props = new Props(scene, env, shadows);
   props.heights = heights;
@@ -218,7 +218,14 @@ async function start() {
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
   part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
-  if (texels > soon) part(rest, "finer ground", seen.then(async () => { const idle = whenIdle(); await refine(color, texels, map("c"), map("h"), idle); await refine(detail, texels, map("d"), undefined, idle); }));
+  if (texels > soon) part(rest, "finer ground", seen.then(async () => {
+    const idle = whenIdle();
+    for (const size of [1024, 2048].filter((s) => s <= texels)) {
+      const of = (kind: string) => (size > 1024 ? map(kind) : map(kind).map(small));
+      await refine(color, size, of("c"), of("h"), idle);
+      await refine(detail, size, of("d"), undefined, idle);
+    }
+  }));
   /** where the street lights shine from afar: nine megabytes nobody needs by day */
   let lampsWanted = false;
   const lampMap = () => {
@@ -229,6 +236,7 @@ async function start() {
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
   };
   void seen.then(lampMap);
+  void seen.then(() => world.widen());
   const post = new Post(scene, camera, env, sky);
   pace.use(post);
   if (!picture) post.warm = 5;

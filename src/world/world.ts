@@ -55,6 +55,8 @@ export class World {
   /** paint and wires */
   groundRadius = 620;
   wearRadius = 340;
+  /** false: until the first picture is there (`widen`) */
+  private wide = true;
   private readonly hillMaterial: StandardMaterial;
   /** the ground with the aerial photo, all tiles in one mesh */
   private readonly farGround: FarLand;
@@ -68,7 +70,12 @@ export class World {
   /** which tiles to look at after which step: a tile 100 m away from where anything about it changes needs no look for 100 m */
   private readonly due: Tile[][] = Array.from({ length: AHEAD }, () => []);
 
-  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null) {
+  /**
+   * `soon`: until the first picture is there the streets come only as far as one can tell the difference, for each megabyte costs a third of a second; `widen` asks for the
+   * rest. Beyond them the coarse ground of the whole map shows, as it does for every tile that is on its way.
+   */
+  constructor(private readonly scene: Scene, private readonly heights: Heights, private readonly mats: WorldMaterials, private readonly shadows: CascadedShadowGenerator | null, soon = false) {
+    if (soon) { this.wide = false; this.nearRadius = 140; this.midRadius = 700; this.groundRadius = 160; this.wearRadius = 110; }
     this.hillMaterial = new StandardMaterial("hill casters", scene);
     this.hillMaterial.backFaceCulling = false;
     this.farGround = new FarLand(scene, mats.ground);
@@ -192,6 +199,14 @@ export class World {
     for (const t of list) if (t.look <= now) this.check(t);
   }
 
+  /** The first picture is there: now all the rest. */
+  widen(): void {
+    if (this.wide) return;
+    this.wide = true;
+    this.nearRadius = 280; this.midRadius = 1500; this.groundRadius = 620; this.wearRadius = 340;
+    for (const t of this.tiles) this.check(t);
+  }
+
   /** What of this tile has to come and what may go, and how far the eye can move until that has to be asked again. */
   private check(t: Tile): void {
     const { ground, water, wear, wires, rail } = this.mats, { groundRadius, midRadius, wearRadius } = this, d = this.away(t);
@@ -239,7 +254,7 @@ export class World {
 
   /** True when everything wanted around the camera is on screen. What lies on the very edge is only asked for after a step or two (update). */
   get settled(): boolean {
-    return this.pool.pending === 0 && turnsLeft() === 0 && this.farGround.settled && this.tiles.every((t) => this.away(t) >= this.nearRadius - 2 * STEP || t.near.state === "ready")
+    return this.wide && this.pool.pending === 0 && turnsLeft() === 0 && this.farGround.settled && this.tiles.every((t) => this.away(t) >= this.nearRadius - 2 * STEP || t.near.state === "ready")
       && this.tiles.every((t) => this.away(t) >= this.wearRadius - 2 * STEP || t.wear.state === "ready");
   }
 
