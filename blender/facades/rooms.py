@@ -1,6 +1,7 @@
 """Rooms behind the windows: 36 interiors rendered for pre-projected interior mapping, one picture per group of lights.
 
   blender -b -P blender/facades/rooms.py -- <outdir> [index ...]     then   python blender/facades/pack_rooms.py <outdir>
+  python blender/facades/furniture.py <outdir>     and   blender -b -P blender/facades/rooms.py -- <outdir> shell [index ...]     for what is behind panes near by
 
 Groups: day (a window of radiance 1), ceil (what hangs from the ceiling), lamp (table and floor lamps), tv (a screen), hall (light through
 an open door). Light adds up, so the shader mixes them per room and hour. Offices, shops and the lobby have day and ceil only.
@@ -19,7 +20,8 @@ from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT = argv[0]
-ONLY = [int(a) for a in argv[1:]]
+SHELL = "shell" in argv      # only what stays of the shops when their furniture is geometry (furniture.py), larger
+ONLY = [int(a) for a in argv[1:] if a != "shell"] or ([12, 13, 14, *range(20, 36)] if SHELL else [])
 RES = 512
 WINDOWS = {12: 40, 13: 34, 14: 14, 20: 9, 21: 16, 22: 16, 23: 20, 24: 40, 25: 5, 26: 26, 28: 46, 29: 18, 30: 24, 31: 14, 32: 4, 33: 24, 34: 30, 35: 26}
 SHOPS = {27, *WINDOWS}
@@ -311,7 +313,7 @@ class Room:
         cam = bpy.data.cameras.new("c"); co = bpy.data.objects.new("c", cam); sc.collection.objects.link(co); sc.camera = co
         co.location = (0, -self.D, self.H / 2); co.rotation_euler = (math.pi / 2, 0, 0)
         cam.sensor_fit = "HORIZONTAL"; cam.angle = 2 * math.atan(self.W / 2 / self.D)
-        n = RES * (3 if self.i in SHOPS else 2); sc.render.resolution_x = n; sc.render.resolution_y = max(4, round(n * self.H / self.W)); sc.render.resolution_percentage = 100
+        n = RES * (4 if SHELL else 3 if self.i in SHOPS else 2); sc.render.resolution_x = n; sc.render.resolution_y = max(4, round(n * self.H / self.W)); sc.render.resolution_percentage = 100
         w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[1].default_value = 0
         ww, z0, z1 = (min(1.5, self.W * 0.42), 0.7, self.H - 0.35) if self.home else (self.W * 0.9, 0.7 if self.i < 12 else 0.4, self.H - 0.3)
         self.sheet([(-ww / 2, 0.02, z0), (ww / 2, 0.02, z0), (ww / 2, 0.02, z1), (-ww / 2, 0.02, z1)], 1.0, "day")
@@ -322,6 +324,14 @@ class Room:
         sc.render.use_persistent_data = True
         sc.view_settings.view_transform = "Raw"
         sc.render.image_settings.file_format = "OPEN_EXR"; sc.render.image_settings.color_depth = "32"
+        if SHELL:
+            mesh = [o for o in sc.collection.objects if o.type == "MESH"]
+            for k in np.load(f"{OUT}/gone_{self.i:02d}.npy"): mesh[k].visible_camera = False
+            for g in HOME[:2]:
+                for s, e, q in self.emit: s.default_value = e if q == g else 0
+                for l, e, q in self.lit: l.energy = e if q == g else 0
+                self.shot(sc, f"{g}_shell")
+            return
         for g in HOME if self.home else HOME[:2]:
             for s, e, q in self.emit: s.default_value = e if q == g else 0
             for l, e, q in self.lit: l.energy = e if q == g else 0

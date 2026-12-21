@@ -1,58 +1,11 @@
-import { BOARD, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
+import { BOARD, FURNISHED, HOME_ROOMS, L, LOOKS, MORE_ROOMS, MORE_SHOPS, SASH, SASH_COLORS, SASH_TABLE, SHOP_KINDS, SILL_LAYER, SPILL, USE } from "./layers";
 import { NIGHT } from "../core/accents";
 
 const f = (v: number) => (Number.isInteger(v) ? `${v}.0` : String(+v.toFixed(5)));
 const v3arr = (a: readonly (readonly number[])[]) => `vec3[${a.length}](${a.map((c) => `vec3(${c.map((v) => f((v / 255) ** 2.2)).join(",")})`).join(",")})`;
 
-/**
- * The window shader. From the front to the back: reveal, sash (unless it is geometry), glass, things on the sill, curtain or blind, room.
- * Rooms are boxes seen through pictures with one layer per group of lights (blender/facades/rooms.py), mixed here by household and hour.
- * What the glass mirrors comes from \`mirrorCity\`: a march through the height map of roofs and tree crowns, the sky cube beyond.
- */
-export const WINDOW_GLSL = /* glsl */ `
-const vec4 F_SA[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(0, 4).map(f).join(",")})`).join(",")});
-const vec4 F_SB[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(4, 8).map(f).join(",")})`).join(",")});
-const vec3 F_SASH[${SASH_COLORS.length}] = ${v3arr(SASH_COLORS)};
-/** Which of the later rooms a shop of a kind has, by its look (LOOKS), -1: the usual one of its kind. */
-const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({ length: SHOP_KINDS * 4 }, (_, i) => f(i % 4 ? (LOOKS[i >> 2]?.[(i % 4) - 1] ?? -1) : -1)).join(",")});
-
-/** A picture of a room, with its colours as strong as sat says. */
-vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
-#ifdef FAC_ROOM
-uniform highp sampler2DArray fFar;
-/** How far from the window the first thing is that the picture of a room shows at c (-1..1), and how thick it is, both 0..1 of the depth of the room. */
-vec2 roomFar(vec2 c, float at) {
-  // one texel, not the mean of four: between a lamp and the wall behind it there is nothing. 11 bits for the distance to the wall, 5 for how thick (pack_rooms.py)
-  ivec2 n = textureSize(fFar, 0).xy; uvec2 v = uvec2(texelFetch(fFar, ivec3(clamp(ivec2((c * 0.5 + 0.5) * vec2(n)), ivec2(0), n - 1), int(at)), 0).rg * 255.0 + 0.5);
-  float t = float(v.y & 31u) / 31.0; return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - float((v.x << 3u) | (v.y >> 5u)) / 2047.0, t * t * (0.5 / 6.0));
-}
-/** The same close up, where a texel is larger than a pixel: the outline runs between the texels, along the line where what stands in front weighs as much as what is behind it. */
-vec2 roomEdge(vec2 c, float at) {
-  ivec2 n = textureSize(fFar, 0).xy; vec2 p = (c * 0.5 + 0.5) * vec2(n) - 0.5, f = fract(p); ivec2 i = ivec2(floor(p)); vec4 far, thick, w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
-  for (int k = 0; k < 4; k++) { uvec2 v = uvec2(texelFetch(fFar, ivec3(clamp(i + ivec2(k & 1, k >> 1), ivec2(0), n - 1), int(at)), 0).rg * 255.0 + 0.5); far[k] = float((v.x << 3u) | (v.y >> 5u)) / 2047.0; thick[k] = float(v.y & 31u) / 31.0; }
-  float m = max(max(far.x, far.y), max(far.z, far.w)); vec4 g = step(vec4(m - 0.02), far);
-  if (dot(w, g) < 0.5) { vec4 r = far * (1.0 - g) - g; m = max(max(r.x, r.y), max(r.z, r.w)); g = step(vec4(m - 0.02), r); }
-  w *= g; w /= max(dot(w, vec4(1.0)), 1e-4); float t = dot(w, thick);
-  return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - dot(w, far), t * t * (0.5 / 6.0));
-}
-#endif
-float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
-float faa(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }
-
-/** Share of the pixel that is glass at q in an opening of size op; e: distance to the nearest bar, id: pane. */
-float panes(vec2 q, vec2 op, vec4 A, vec4 B, bool top, vec2 fw, out vec2 e, out vec2 id) {
-  float y0 = top ? B.x * op.y : 0.0, y1 = top ? op.y : B.x * op.y, fr = B.y, mw = B.z;
-  vec2 n = top ? A.xy : A.zw;
-  float fb = (top && B.x > 0.0) ? fr * 0.38 : fr, ft = (!top && B.x < 1.0) ? fr * 0.38 : fr;
-  vec2 lo = vec2(fr, y0 + fb), hi = vec2(op.x - fr, y1 - ft), sz = (hi - lo + mw) / n;
-  vec2 g = (q - lo + mw * 0.5) / sz; id = clamp(floor(g), vec2(0.0), n - 1.0);
-  vec2 c = q - lo - id * sz, s = sz - mw;
-  e = min(c, s - c); id += top ? 7.0 : 0.0;
-  return bcov(c.x, 0.0, s.x, fw.x) * bcov(c.y, 0.0, s.y, fw.y);
-}
-
-// ------------------------------------------------------------------------------------------------ what is lit
-
+/** Also for what stands in the shops (furniture.ts). */
+export const LAMPS_GLSL = /* glsl */ `
 /** Lights of a room at this hour. Two groups of the room's pictures (1 ceiling, 2 lamps, 3 television, 4 hall) and their colours. h: room, H: household. */
 void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out int g2, out vec3 c2) {
   g1 = 1; g2 = 0; c1 = vec3(0.0); c2 = vec3(0.0);
@@ -93,6 +46,58 @@ void roomLamps(int use, vec4 h, vec4 H, float room, out int g1, out vec3 c1, out
   else if (use == ${USE.service}) c1 = warm * step(17.5, t) * step(t, 23.0 + 1.5 * h.y) * step(h.x, 0.13) * 0.14 * exp2(-3.0 * h.z) * scale;
   else c1 = vec3(1.0, 0.74, 0.48) * step(17.0, t) * step(t, 31.0 + h.x) * step(H.z, 0.9) * 0.16 * exp2(-1.8 * H.w) * scale;
 }
+`;
+
+/**
+ * The window shader. From the front to the back: reveal, sash (unless it is geometry), glass, things on the sill, curtain or blind, room.
+ * Rooms are boxes seen through pictures with one layer per group of lights (blender/facades/rooms.py), mixed here by household and hour.
+ * What the glass mirrors comes from \`mirrorCity\`: a march through the height map of roofs and tree crowns, the sky cube beyond.
+ */
+export const WINDOW_GLSL = /* glsl */ `
+const vec4 F_SA[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(0, 4).map(f).join(",")})`).join(",")});
+const vec4 F_SB[${SASH_TABLE.length}] = vec4[${SASH_TABLE.length}](${SASH_TABLE.map((s) => `vec4(${s.slice(4, 8).map(f).join(",")})`).join(",")});
+const vec3 F_SASH[${SASH_COLORS.length}] = ${v3arr(SASH_COLORS)};
+/** Which of the later rooms a shop of a kind has, by its look (LOOKS), -1: the usual one of its kind. */
+const float F_LOOKS[${SHOP_KINDS * 4}] = float[${SHOP_KINDS * 4}](${Array.from({ length: SHOP_KINDS * 4 }, (_, i) => f(i % 4 ? (LOOKS[i >> 2]?.[(i % 4) - 1] ?? -1) : -1)).join(",")});
+
+/** A picture of a room, with its colours as strong as sat says. */
+vec3 froom(vec3 at, float lod, float sat) { vec3 c = flin(textureLod(fRooms, at, lod).rgb); return mix(vec3(dot(c, vec3(0.3, 0.59, 0.11))), c, sat); }
+#ifdef FAC_ROOM
+uniform highp sampler2DArray fFar;
+/** The same for the bare room of a shop, whose day (g 0) and lamps (1) are one picture: their sum, and in its fourth channel the lamps' share (pack_rooms.py). */
+vec3 fshell(vec3 at, float g, float lod) { vec4 q = textureLod(fRooms, at, lod); float t = pow(q.a, 2.2); return flin(q.rgb) * (g < 0.5 ? (1.0 - t) / 0.3 : t); }
+/** How far from the window the first thing is that the picture of a room shows at c (-1..1), and how thick it is, both 0..1 of the depth of the room. */
+vec2 roomFar(vec2 c, float at) {
+  // one texel, not the mean of four: between a lamp and the wall behind it there is nothing. 11 bits for the distance to the wall, 5 for how thick (pack_rooms.py)
+  ivec2 n = textureSize(fFar, 0).xy; uvec2 v = uvec2(texelFetch(fFar, ivec3(clamp(ivec2((c * 0.5 + 0.5) * vec2(n)), ivec2(0), n - 1), int(at)), 0).rg * 255.0 + 0.5);
+  float t = float(v.y & 31u) / 31.0; return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - float((v.x << 3u) | (v.y >> 5u)) / 2047.0, t * t * (0.5 / 6.0));
+}
+/** The same close up, where a texel is larger than a pixel: the outline runs between the texels, along the line where what stands in front weighs as much as what is behind it. */
+vec2 roomEdge(vec2 c, float at) {
+  ivec2 n = textureSize(fFar, 0).xy; vec2 p = (c * 0.5 + 0.5) * vec2(n) - 0.5, f = fract(p); ivec2 i = ivec2(floor(p)); vec4 far, thick, w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+  for (int k = 0; k < 4; k++) { uvec2 v = uvec2(texelFetch(fFar, ivec3(clamp(i + ivec2(k & 1, k >> 1), ivec2(0), n - 1), int(at)), 0).rg * 255.0 + 0.5); far[k] = float((v.x << 3u) | (v.y >> 5u)) / 2047.0; thick[k] = float(v.y & 31u) / 31.0; }
+  float m = max(max(far.x, far.y), max(far.z, far.w)); vec4 g = step(vec4(m - 0.02), far);
+  if (dot(w, g) < 0.5) { vec4 r = far * (1.0 - g) - g; m = max(max(r.x, r.y), max(r.z, r.w)); g = step(vec4(m - 0.02), r); }
+  w *= g; w /= max(dot(w, vec4(1.0)), 1e-4); float t = dot(w, thick);
+  return vec2(min(1.0 / max(max(abs(c.x), abs(c.y)), 1e-3) - 1.0, 1.0) - dot(w, far), t * t * (0.5 / 6.0));
+}
+#endif
+float bcov(float x, float lo, float hi, float w) { return clamp((x - lo) / w + 0.5, 0.0, 1.0) - clamp((x - hi) / w + 0.5, 0.0, 1.0); }
+float faa(float x, float lo, float hi, float w) { return smoothstep(lo - w, lo + w, x) - smoothstep(hi - w, hi + w, x); }
+
+/** Share of the pixel that is glass at q in an opening of size op; e: distance to the nearest bar, id: pane. */
+float panes(vec2 q, vec2 op, vec4 A, vec4 B, bool top, vec2 fw, out vec2 e, out vec2 id) {
+  float y0 = top ? B.x * op.y : 0.0, y1 = top ? op.y : B.x * op.y, fr = B.y, mw = B.z;
+  vec2 n = top ? A.xy : A.zw;
+  float fb = (top && B.x > 0.0) ? fr * 0.38 : fr, ft = (!top && B.x < 1.0) ? fr * 0.38 : fr;
+  vec2 lo = vec2(fr, y0 + fb), hi = vec2(op.x - fr, y1 - ft), sz = (hi - lo + mw) / n;
+  vec2 g = (q - lo + mw * 0.5) / sz; id = clamp(floor(g), vec2(0.0), n - 1.0);
+  vec2 c = q - lo - id * sz, s = sz - mw;
+  e = min(c, s - c); id += top ? 7.0 : 0.0;
+  return bcov(c.x, 0.0, s.x, fw.x) * bcov(c.y, 0.0, s.y, fw.y);
+}
+
+// ------------------------------------------------------------------------------------------------ what is lit
 
 #ifdef FAC_PANE
 /** Light that shops throw on what is before them (SPILL, Sink.spill), to be added to the picture. */
@@ -367,6 +372,11 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
 
 // ------------------------------------------------------------------------------------------------ the window
 
+#ifdef FAC_ROOM
+#define F_ROOM(at, g, lod) (fDeep > 0.5 ? fshell(vec3(at, base), g, lod) : froom(vec3(at, base + (g)), lod, sat))
+#else
+#define F_ROOM(at, g, lod) froom(vec3(at, base + (g)), lod, sat)
+#endif
 void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
   int layer = int(vFid.x), kb = int(vFid.z), k = kb & 15, use = int(vFwin2.w);
   bool arch = (kb & 16) != 0, sparse = (kb & 32) != 0, bare = (kb & 64) != 0;
@@ -477,10 +487,9 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       bool thing = false; float edge = 1.0;
       #ifdef FAC_ROOM
       if (shop && fDeep > 0.5) {
-        // what stands in the room has a place there: the ray goes along the picture until it is behind something, no further than that is thick; who looks past the
-        // things sees the room as it is without them
-        base = base > ${f(MORE_SHOPS - 0.5)} ? 12.0 + (base - ${f(MORE_SHOPS)}) * 2.0 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 2.0; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
-        float deepAt = floor(base * 0.25 + 0.5); vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
+        // what is on the walls of the bare room has a place there: the ray goes along the picture until it is behind something, no further than that is thick
+        base = base > ${f(MORE_SHOPS - 0.5)} ? 3.0 + (base - ${f(MORE_SHOPS)}) * 0.5 : (base - ${f(HOME_ROOMS * 5 + 8)}) * 0.5; lod = log2(max(max(fw.x, fw.y) / RW * float(textureSize(fRooms, 0).x), 1.0));
+        float deepAt = floor(base + 0.5); vec2 k0 = vec2(2.0 * flip / RW, 2.0 / RH), X0 = pr * k0 - vec2(0.0, 1.0), X1 = hit * k0 - vec2(0.0, 1.0);
         float w0 = 1.0 + z0 / RD, w1 = 1.0 + d, was = 0.0; vec2 c0 = X0 / w0, c5 = X1 / w1, at5;
         float n5 = clamp(ceil(length((c5 - c0) * vec2(256.0, 256.0 * RH / RW)) / 5.0), 3.0, 40.0), jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fClock.w * 23.0); bool past = false;
         bool close = lod < 0.8;
@@ -495,8 +504,6 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
           if (far < max(at5.y, 0.006)) { thing = true; edge = 1.0 - 0.4 * smoothstep(0.008, 0.03, far); z *= a5; hit = pr + s0 * z; d = (z + z0) / RD; ruv = clamp(mix(c0, c5, t5) * 0.5 + 0.5, 0.004, 0.996); break; }
           past = true;
         }
-        // a thing stands before the wall here, or its rim colours it
-        vec2 q5 = roomFar(c5, deepAt); if (!thing && (w1 - 1.0 - q5.x > 0.03 || q5.y > 0.08)) base += 2.0;
       }
       #endif
       int g1, gb; vec3 c1, cb; roomLamps(use, hr, hf, room, g1, c1, gb, cb);
@@ -520,7 +527,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       // after dark the street's lamps shine in
       if (fClock.y > 0.02 && dist < 140.0) out_ += lampLight(P, N) * 0.55;
       if (fClock.y < 0.995 || dist < 140.0) {
-        float dl = ca > 0.98 ? max(lod, 4.0) : lod; vec3 rd = froom(vec3(ruv, base), dl, sat) * 0.4 * wall_ * edge;
+        float dl = ca > 0.98 ? max(lod, 4.0) : lod; vec3 rd = F_ROOM(ruv, 0.0, dl) * 0.4 * wall_ * edge;
         in_ += rd * (use == ${USE.service} ? 0.5 : 1.0) * (out_ + fSunCol.rgb * sunny * 0.10);
         if (sunny > 0.03 && ca < 0.98) {
           vec2 w = hit - pr + q1 + ls * (z + rev); vec2 pen = vec2(0.012 + 0.009 * z);
@@ -528,7 +535,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
           if (shop) w = hit + ls0 * (z + z0);
           float in1 = shop ? bcov(w.x, 0.1 - RW * 0.5, RW * 0.5 - 0.1, pen.x + 0.02) * bcov(w.y, sill, sill + op.y, pen.y + 0.02) : bcov(w.x, 0.0, op.x, pen.x + 0.02) * bcov(w.y, 0.0, op.y, pen.y + 0.02) * (Bk.x > 0.05 && Bk.x < 0.95 ? 1.0 - bcov(w.y, Bk.x * op.y - 0.025, Bk.x * op.y + 0.025, pen.y) : 1.0);
           if (in1 > 0.01) {
-            vec3 al = rd / max(froom(vec3(ruv, base), 6.0, sat) * 0.4 * wall_, vec3(0.004));
+            vec3 al = rd / max(F_ROOM(ruv, 0.0, 6.0) * 0.4 * wall_, vec3(0.004));
             float cosf = thing ? 0.6 * max(L0.z, L.y) : z > RD - z0 - 0.01 ? L0.z : abs(tz.x) < abs(tz.y) ? abs(L0.x) : (s0.y < 0.0 ? max(L.y, 0.0) : 0.0);
             sunIn = clamp(al, 0.2, 2.2) * vec3(0.36, 0.31, 0.25) * fSunCol.rgb * cosf * in1 * 0.75;
           }
@@ -538,8 +545,8 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
         vec3 y1 = c1 * 4.0 * wall_ * edge, y2 = cb * 4.0 * wall_;
         // a screen stands low and to one side of the room: a curtain before it is bright down there and fades upwards
         float side_ = qc.x / op.x - 0.25 - 0.5 * hr.y, flick = 1.9 * exp(-1.9 * max(qc.y / op.y - 0.12, 0.0) - 1.4 * side_ * side_);
-        if (ca < 0.98) { in_ += froom(vec3(ruv, base + float(g1)), lod, sat) * y1; if (gb > 0) in_ += froom(vec3(ruv, base + float(gb)), lod, sat) * y2; }
-        if (ca > 0.02 || home) { blur = froom(vec3(buv, base + float(g1)), 5.2, sat) * y1; if (g1 == 3) blur *= flick; if (gb > 0) blur += froom(vec3(buv, base + float(gb)), 5.2, sat) * y2 * (gb == 3 ? flick : 1.0); }
+        if (ca < 0.98) { in_ += F_ROOM(ruv, float(g1), lod) * y1; if (gb > 0) in_ += F_ROOM(ruv, float(gb), lod) * y2; }
+        if (ca > 0.02 || home) { blur = F_ROOM(buv, float(g1), 5.2) * y1; if (g1 == 3) blur *= flick; if (gb > 0) blur += F_ROOM(buv, float(gb), 5.2) * y2 * (gb == 3 ? flick : 1.0); }
       }
       in_ = mix(in_, cc * blur * ctr * 2.2, ca); sunIn *= 1.0 - ca;
       ga = cc * ca * 0.80; ws = mix(1.0, csun, ca);
@@ -576,7 +583,7 @@ void windowSurface(vec3 P, vec3 N, vec3 V, vec3 T, vec3 B, float dist) {
       shy = 0.42 + 0.58 * smoothstep(-0.02, 0.36, op.y - qc.y); shx = 0.72 + 0.28 * smoothstep(0.0, 0.16, min(qc.x, op.x - qc.x));
       #ifdef FAC_ROOM
       // not deeper than the last things that stand in a shop: walls of the house that are nearer than the back of the room would show black
-      f_hit = P - V * (ca > 0.5 ? 0.01 : min(z, 3.05) / dz0);
+      f_hit = P - V * (ca > 0.5 ? 0.01 : ((kb & ${FURNISHED}) != 0 ? z : min(z, 3.05)) / dz0);
       #endif
       #endif
       // ---- dust on the glass, washed down by rain, thicker towards the corners

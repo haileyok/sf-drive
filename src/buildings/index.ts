@@ -6,6 +6,7 @@ import { paintStreet } from "./palette";
 import { Sink } from "./sink";
 import { BLOCK, type Building, type Lod, ROW, type TileJson } from "./types";
 
+export { furnish } from "./furniture";
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
 
 const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1) => {

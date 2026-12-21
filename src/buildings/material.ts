@@ -13,6 +13,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
 import { quality } from "../core/quality";
+import { refine } from "../core/finer";
 import { type Bundle, fillArray, LayerTexture, openBundle } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { FarArray } from "./far";
@@ -56,8 +57,8 @@ export class FacadePlugin extends MaterialPluginBase {
   readonly albedo!: LayerArray;
   readonly detail!: LayerArray;
   readonly rooms!: LayerArray;
-  /** the same shops larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
-  readonly shops!: LayerArray;
+  /** the bare rooms of the shops, larger and with depth, for the panes of `roomSeen`; until `later` has been called and they are there, those take `rooms`, too */
+  readonly shops!: LayerTexture;
   readonly far!: FarArray;
   /** Roofs and tree crowns for the reflections; null while it loads or when there is none. */
   skyline: BaseTexture | null = null;
@@ -71,14 +72,18 @@ export class FacadePlugin extends MaterialPluginBase {
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
     this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1, false, openBundle(`${DIR}rooms.bin`));
-    this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
-    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
+    this.shops = new LayerTexture(scene, "facade shops");
+    this.shops.wrapU = this.shops.wrapV = Texture.CLAMP_ADDRESSMODE;
+    this.shops.anisotropicFilteringLevel = 2;
+    this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}e_${i}.webp`));
     this._enable(true);
   }
   /** Has the pictures come that the first look at a street can do without. `turn`: one at a time, each when this says so. */
   async later(turn?: () => Promise<void>): Promise<void> {
-    await this.shops.fill(turn);
+    const scene = this._material.getScene(), of = (c: string) => Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}${c}_${i}.webp`), size = quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 1024 : 2048;
     await this.far.fill(turn);
+    // in pieces of a few tenths of a millisecond, one in a frame
+    await refine(this.shops, size, of("s"), of("t"), () => new Promise((r) => requestAnimationFrame(() => r())));
   }
   /** False while textures are still coming in. */
   get loaded(): boolean {
@@ -132,7 +137,7 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    const deep = own.far.full && roomSeen.has(sub.getMesh());
+    const deep = own.shops.full && roomSeen.has(sub.getMesh());
     u.updateFloat("fDeep", deep ? 1 : 0);
     u.setTexture("fRooms", deep ? own.shops : own.rooms);
     if (roomSeen.has(sub.getMesh())) u.setTexture("fFar", own.far);

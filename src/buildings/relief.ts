@@ -3,7 +3,8 @@
  * Same places and outer sizes as the plain versions in parts.ts, so the change between the two is a matter of centimetres.
  * w is always the distance from the wall plane towards the street, u along the wall, v up.
  */
-import { BARE, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
+import { furniture } from "./furniture";
+import { BARE, FURNISHED, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
 import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
@@ -622,7 +623,9 @@ const TILE_Q: Prof = [0, 0, 0.0025, 0.004];
 export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   const plan = shopPlan(k, o), { s } = k, { r, dw, dc, floor, sill, head, bh, frame, name, entry, inside } = plan, shop = inside(0).seed;
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
-  const rev = 0.16, D = 1.0;
+  const rev = 0.16, D = 1.0, way = dw / 2 + 0.44;
+  // before anything is made of it: the panes have to know
+  const furnished = furniture(s, F, shop, (o.u0 + o.u1) / 2, floor, Math.max(3, Math.round((o.u1 - o.u0) * 10) / 10), Math.max(3, head - floor + 0.35), dc > 0 ? [Math.max(o.u0 + 0.5, dc - way) - 0.08, Math.min(o.u1 - 0.5, dc + way) + 0.08] : null, rev + D + 0.14);
   s.use(bulk);
   s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
   s.use(wall);
@@ -639,7 +642,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
   const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou, deep = 0.14, turn = 0) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
-    const sp: WinSpec = { kind: SASH.shop | BARE, use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(at), trim: frame, sash: sash_, turn, deep };
+    const sp: WinSpec = { kind: SASH.shop | BARE | (furnished ? FURNISHED : 0), use: USE.shop, cw: Math.min(12.7, q(Math.max(cw, 0.2), 0.05)), ch: Math.min(6.35, q(head - floor + 0.4)), ww: Math.min(6.35, q(cw)), wh: Math.min(6.35, q(head - floor - bh)), sill: q(bh), ...inside(at), trim: frame, sash: sash_, turn, deep };
     s.window(G, sp, a, b, v0, v1, d, ou - sp.cw / 2, floor, 0.95, 0.75);
   };
   const glass = (a: number, b: number) => {
