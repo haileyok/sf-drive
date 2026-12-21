@@ -271,7 +271,8 @@ export class Sim {
 
   /** How far a car can move to the left of the middle of this lane: onto the lane beside it, else up to its edge. */
   private room(p: Path): number {
-    const l = p.lane!;
+    const l = p.lane;
+    if (!l) return 0;                                                     // across a junction everybody keeps to the line
     if (l.room === undefined) {
       const { lanes } = l.edge, own = lanes.filter((o) => o.kind === "drive")[+l.name.split(":")[2]], left = own && lanes.some((o) => o.kind === "drive" && o !== own && (own.offset - o.offset) * l.dir > 0 && (own.offset - o.offset) * l.dir < own.width + 2);
       l.room = left ? ACROSS : Math.max(0, (own?.width ?? 3) / 2 - 1.05);
@@ -291,14 +292,19 @@ export class Sim {
       const { path, q } = this.follow(c, r.x, r.z);
       if (!path) continue;
       const ahead = this.u - c.s, off = (r.x - q.x) * q.dz - (r.z - q.z) * q.dx, need = off - half - ELBOW - BESIDE, g = ahead - back;
-      if (ahead < -back - 0.6 || Math.abs(off) > 4 || need > 0.12 - c.side) continue;
+      if (ahead < -back - 0.6 || Math.abs(off) > 4 || need > 0.12 - c.side || off < -half - ELBOW - BESIDE) continue;
       const to = Math.max(-this.room(c.path), need) - Math.max(0, c.side);
       // one at the kerb, and there is room, or the car is at it already
       if (off > 0 && need > -this.room(c.path) - 0.25 && (g < 0 || this.free(c, r, ahead, to))) {
         want = Math.min(want, to);
         if (g < 0 || c.pass < to + 0.35) continue;                        // over there: past them
         if (g > 5) continue;
-      } else if (g < -0.4) continue;                                      // beside each other in a narrow street: neither can do anything
+      } else if (g < -0.4) {
+        // beside each other: in a street neither can do anything, where their ways across a junction meet the car lets go first whoever is level with its front
+        if (c.path.lane || Math.abs(off) > half + ELBOW + 0.35 || ahead < (c.length > BUS ? 0.42 : 0.3) * c.length - 0.45) continue;
+        if (this.gap > 0.3) { this.gap = 0.3; this.lead = r.v * 0.6; }
+        continue;
+      }
       if (g < this.gap) { this.gap = Math.max(0.3, g); this.lead = r.v; }
     }
     this.wish = want;
@@ -308,7 +314,7 @@ export class Sim {
   /** Is the left free for as long as it takes car `c` to pass `r`, `ahead` metres before it? */
   private free(c: Car, r: Rider, ahead: number, to: number): boolean {
     const T = Math.min(9, (ahead + c.length / 2 + 4) / Math.max(1.5, Math.min(c.path.speed, c.v + 2) - r.v)), { hx, hz } = c;
-    if (c.path.len - c.s < ahead + 6 && c.path.lane!.ctl !== "none") return false;     // not before a stop line
+    if (!c.path.lane || (c.path.len - c.s < ahead + 6 && c.path.lane.ctl !== "none")) return false;     // not before a stop line
     const clash = (o: { x: number; z: number; v: number; length: number }, ox: number, oz: number): boolean => {
       const dx = o.x - c.x, dz = o.z - c.z, f = dx * hx + dz * hz, s = dx * hz - dz * hx;
       if (f < -26 || f > 130 || s > -1.2 || s < to - 2.3) return false;
@@ -361,7 +367,7 @@ export class Sim {
     if (this.player) this.beside(c, this.player);
     for (const w of this.walkers) this.yieldTo(c, w);
     this.wish = 0;
-    if (p.lane && this.marked && this.ridden[(Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1))]) this.keepAway(c);
+    if (this.marked && this.ridden[(Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1))]) this.keepAway(c);
     c.pass += Math.max(-1, Math.min(1, (this.wish - c.pass) * 2)) * Math.min(1.3, c.v * 0.3) * dt;
     const { cars, first, after } = this, i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o = cars[n]; if (o.path !== p) this.beside(c, o); }

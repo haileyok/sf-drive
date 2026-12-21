@@ -94,6 +94,8 @@ export class Gang implements Choosy {
   private casts = false;
   private on = false;
   private known = false;
+  /** some of its meshes throw a shadow */
+  private dark = false;
   private readonly lamp: boolean;
   private turn = -1;
   private readonly close = new Map<Troop, boolean>();
@@ -157,15 +159,14 @@ export class Gang implements Choosy {
       this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
     }
     if (on !== this.on) this.leader.setEnabled((this.on = on));
-    if (on) this.known = true;
   }
-  /** Has the graphics card make its program before anything of it is to be seen; false if that has been done. */
+  /** One of its meshes throws a shadow: that takes a program more. */
+  shades(): void { if (!this.dark) { this.dark = true; this.known = false; } }
+  /** Has the graphics card make its programs before anything of it is to be seen; true once they are there. */
   warm(): boolean {
-    if (this.known) return false;
-    this.known = true;
-    const { leader } = this;
-    leader.material!.isReadyForSubMesh(leader, leader.subMeshes[0], true);
-    return true;
+    if (this.known) return true;
+    const { leader } = this, m = leader.material!, sub = leader.subMeshes[0], own = m.isReadyForSubMesh(leader, sub, true);
+    return (this.known = (!this.dark || !this.shadows || this.shadows.isReady(sub, true, m.needAlphaBlendingForMesh(leader))) && own);
   }
 
   /** The troops that the pass being drawn sees. */
@@ -259,11 +260,15 @@ export class Gangs {
       this.all.set(key, (gang = new Gang(this.scene, mesh, [...kinds], this.shadows, look)));
       this.list.push(gang);
     }
+    if (casts) gang.shades();
     this.scene.removeMesh(mesh);
     return { mesh, troop, gang, look, casts, band, bound: new Map() };
   }
   clear(): void { for (const g of this.list) g.clear(); }
   sort(): void { for (const g of this.list) g.sort(); }
-  /** One gang that nobody has seen yet gets its program, so that it isn't made when somebody drives up to the first of its things. */
-  warm(): void { for (let i = 0; i < this.list.length; i++) if (this.list[i].warm()) return; }
+  /** The next gang gets its programs, so that they aren't made when somebody drives up to the first of its things. */
+  warm(): void { if (this.list.length) this.list[this.next++ % this.list.length].warm(); }
+  private next = 0;
+  /** Asks for the programs of all of them; true once they are there. */
+  ready(): boolean { let all = true; for (const g of this.list) all = g.warm() && all; return all; }
 }

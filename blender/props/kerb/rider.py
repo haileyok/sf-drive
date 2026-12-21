@@ -1,12 +1,13 @@
 """People on bicycles for the traffic: python rider.py <folder> [v ...]  writes cyclist.v<n>.l<k>.npz and the parts that move, cyclist.v<n>.<part>.l<k>.npz
-python rider.py <folder> --pack <file>  joins them to the one file that src/world/traffic/ridersShade.ts draws from (pack()).
+python rider.py <folder> --fit  writes where hands, feet and seat go, and the bicycles alone, for whoever poses other bodies on them (fit())
+python rider.py <folder> --pack <folder>  joins them to the one file that src/world/traffic/riders.ts names and ridersShade.ts draws from (pack()).
 Built in the bicycle's frame (front +x) and turned at the end (front -Y). Wheels and the pieces of the legs (LIMBS) are parts of their own, which the graphics card turns:
 they pedal, coast and put a foot down."""
-import json, sys
+import hashlib, json, sys
 from pathlib import Path
 import numpy as np
 from kerb import Kerb, ell  # first: it sets the paths
-from bicycle import KINDS, bicycle, grips, wheel
+from bicycle import KINDS, bars, bicycle, grips, seat, wheel
 from parts import rbox, rot
 from surf import smax, smin
 
@@ -46,7 +47,7 @@ class Pose:
         top = st + w * (b["post"] + k["bike"].get("up", 0))
         self.hips = top + [-.035, 0, .125]
         c = grips(b)[1]
-        self.hand = [c + dict(drop=A(.105, s * .212, .030), flat=A(-.015, s * .265, .032), swept=A(-.145, s * .262, .040))[b["bar"]] for s in (-1, 1)]
+        self.hand = [c + dict(drop=A(.105, s * .212, .030), flat=A(-.015 - bars(b)[0] * .75, s * .265, .032), swept=A(-.145, s * .262, .040))[b["bar"]] for s in (-1, 1)]
         T, l1, l2 = .475 * u, .290 * u, .255 * u
         want = .93 * (l1 + l2)
         best = min(np.radians(np.arange(4, 62, 1.)), key=lambda a: abs(np.linalg.norm(self.hips + T * A(np.sin(a), 0, np.cos(a)) + [0, .185 * u, 0] - self.hand[1]) - want))
@@ -300,9 +301,42 @@ def rig(k, x0):
     p, b = Pose(k), KINDS[k["bike"]["kind"]]
     hj = p.legs[0][0]  # the right one
     q = lambda *v: [round(float(x), 4) for x in v]
-    f = b.get("Rf", b["R"])
+    f = b.get("Rf", b["R"]); post = np.subtract((b["seat"][0], 0, b["seat"][1]), (b["bb"][0], 0, b["bb"][1])); post /= np.linalg.norm(post)
     return dict(axle=q(b["bb"][1], b["bb"][0] - x0), hip=q(-hj[1], hj[2], hj[0] - x0), thigh=round(.440 * p.u, 4), shin=round(.430 * p.u, 4), crank=.170, foot=.116,
-                hubs=[q(f, b["front"] - x0, f), q(b["R"], b["rear"] - x0, b["R"])], top=round(float(p.head[2] + .15), 2))
+                post=[round(float(x), 4) for x in post[[2, 0]]], hubs=[q(f, b["front"] - x0, f), q(b["R"], b["rear"] - x0, b["R"])], top=round(float(p.head[2] + .15), 2))
+
+
+def fit(dst):
+    """What somebody who poses other bodies on these bicycles has to know (track PLAYER): contacts.json in the game's frame, and each bicycle alone, cranks level with the right one
+    behind, as an .obj in Blender's frame (front -Y, z up, their right at -X)."""
+    from kerb_export import part
+    q = lambda v, x0: [round(float(x), 4) for x in (-v[1], v[2], v[0] - x0)]
+    out = {}
+    for i, k in enumerate(LOOKS):
+        b, B = KINDS[k["bike"]["kind"]], k["bike"]; x0 = (b["rear"] + b["front"]) / 2
+        bb, st = (A(q_[0], 0, q_[1]) for q_ in (b["bb"], b["seat"]))
+        w = (st - bb) / np.linalg.norm(st - bb); top = st + w * (b["post"] + B.get("up", 0)); c = grips(b)[1]
+        hands = []
+        for s in (-1, 1):  # the right one first
+            if b["bar"] == "drop":
+                at, along, r = c + [.105, s * .212, .030], A(1, 0, 0), .012
+            else:
+                sweep, half = bars(b)
+                q2, q3 = c + [-sweep * .35, s * (half - .09), .020], c + [-sweep, s * half, .008]
+                along = (q3 - q2) / np.linalg.norm(q3 - q2); at, r = q3 - along * .045, .0165
+            hands.append(dict(at=q(at, x0), along=q(along, 0), radius=r))
+        out[f"cyclist.v{i}"] = dict(kind=B["kind"], sit=q(top + [-.075, 0, .040], x0), saddle=dict(front=q(top + [.140, 0, .034], x0), rear=q(top + [-.135, 0, .044], x0), wide=.14 if b["bar"] == "drop" else .184, post=q(w, 0), room=[-.08, .10]),
+                                    hands=hands, bar=b["bar"], axle=q(bb, x0), crank=.170, pedal=dict(side=.116, half=[.042, .010, .045], sole=.012), hubs=rig(k, x0)["hubs"],
+                                    box=[q(A(.455, .30, .335), x0), q(A(1.16, -.30, .735), x0)] if b.get("load") else None)
+        m = Kerb(dict(seed=600 + i, h=2., lean=0), 0)
+        bicycle(m, dict(B, crank=0)); m.out = [(*z[:2], rot(np.asarray(z[2], float) - A(x0, 0, 0), "z", -90), *z[3:]) for z in m.out]
+        m.save(dst / f"bike.v{i}.npz")
+        with open(dst / f"bike.v{i}.obj", "w") as f:
+            n = 1
+            for v, t, *_ in part(dst / f"bike.v{i}.npz").values():
+                f.writelines("v %.5f %.5f %.5f\n" % tuple(p) for p in v); f.writelines("f %d %d %d\n" % tuple(p + n) for p in np.asarray(t)); n += len(v)
+        (dst / f"bike.v{i}.npz").unlink()
+    (dst / "contacts.json").write_text(json.dumps(out, indent=1))
 
 
 def smooth(p, n):
@@ -325,7 +359,8 @@ def turned(m, x0):
         m.out[i] = (*q[:2], v, q[3], n, *q[5:])
 
 
-BONES = ("body", "front", "rear", "thigh", "thigh", "shin", "shin", "shoe", "shoe", "crank", "pedal", "pedal")  # of two the right one first
+BONES = ("body", "front", "rear", "thigh", "thigh", "shin", "shin", "shoe", "shoe", "crank", "pedal", "pedal", "seat")  # of two the right one first
+OF_PERSON = ("thigh", "shin", "shoe")
 KIND = dict(rider=0, rider_top=1, rider_head=2, rider_tail=3)  # 4: other cloth, 5: skin
 SCALE = 2.2
 
@@ -358,20 +393,27 @@ def pack(src, dst):
         J = json.loads((src / f"{n}.json").read_text())
         for lod in (0, 1, 2):
             cols, idx, base = [], [], 0
-            parts = [("lamps", 0), *((w, b) for b, w in enumerate(BONES))]
+            # the bicycle first, then who sits on it: somebody else can sit there
+            parts = [("lamps", 0), *((w, b) for b, w in enumerate(BONES) if w not in OF_PERSON), ("person", 0), *((w, b) for b, w in enumerate(BONES) if w in OF_PERSON)]
             for w, bone in parts:
-                f = src / (f"{n}.l{lod}.npz" if w == "body" else f"{n}.{w}.l{lod}.npz")
-                P = part(f)
+                if w == "person":
+                    alone = sum(len(t) for t in idx) * 3
+                P = part(src / (f"{n}.l{lod}.npz" if w == "body" else f"{n}.{w}.l{lod}.npz"))
                 V, F, k = [], [], 0
                 for v, t, *_ in P.values():
                     V.append(v); F.append(np.asarray(t) + k); k += len(v)
                 V, F = np.concatenate(V), np.concatenate(F)
+                if w == "body":  # it stands in the shade of the person and the other way round
+                    Q = part(src / f"{n}.person.l{lod}.npz"); whole, k = [[V], [F]], len(V)
+                    for v, t, *_ in Q.values():
+                        whole[0].append(v); whole[1].append(np.asarray(t) + k); k += len(v)
+                    whole = [np.concatenate(z) for z in whole]
                 for slot, (v, t, nn, uv, c) in P.items():
                     kind = np.full(len(v), KIND[slot])
                     if slot == "rider":
                         kind[np.abs(uv - cloth).max(1) < 1e-4] = 4
                         kind[np.abs(uv - skin).max(1) < 1e-4] = 5
-                    ao = shade_of(v, nn, V, F) if w == "body" and lod < 2 else np.ones(len(v))
+                    ao = shade_of(v, nn, *whole) if w in ("body", "person") and lod < 2 else np.ones(len(v))
                     if w == "thigh":
                         ao = np.interp(v[:, 2], (-.22, -.02), (1, .72))
                     g = lambda q: np.stack([-q[:, 0], q[:, 2], -q[:, 1]], 1)  # to the game's frame
@@ -383,7 +425,7 @@ def pack(src, dst):
                     (a,), f2 = glb.weld([a], np.asarray(t))
                     cols.append(a); idx.append(f2 + base); base += len(a)
             f = np.concatenate(idx)
-            forms.append([sum(len(t) for t in tris) * 3, len(f) * 3])
+            forms.append([sum(len(t) for t in tris) * 3, len(f) * 3, alone])
             verts.append(np.concatenate(cols)); tris.append(f + at); at += base
         assert at < 65536
         v, t = np.concatenate(verts).tobytes(), np.concatenate(tris).astype("<u2").tobytes()
@@ -392,6 +434,7 @@ def pack(src, dst):
         print(n, [f[1] // 3 for f in forms], at, flush=True)
     head = json.dumps(dict(scale=SCALE, looks=looks), separators=(",", ":")).encode(); head += b" " * (-len(head) % 4)
     data = len(head).to_bytes(4, "little") + head + blob
+    dst = dst / f"riders.{hashlib.sha256(data).hexdigest()[:8]}.bin"
     t = dst.with_name(f".{dst.name}.tmp"); t.write_bytes(data); t.replace(dst)
     print(dst, f"{len(data) / 1e6:.2f} MB")
 
@@ -400,6 +443,8 @@ if __name__ == "__main__":
     if "--pack" in sys.argv:
         sys.exit(pack(Path(sys.argv[1]), Path(sys.argv[3])))
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+    if "--fit" in sys.argv:
+        sys.exit(fit(out))
     for i, k in enumerate(LOOKS):
         if len(sys.argv) > 2 and str(i) not in sys.argv[2:]:
             continue
@@ -408,8 +453,9 @@ if __name__ == "__main__":
         for lod in (0, 1, 2):
             new = lambda: Kerb(dict(seed=600 + i, h=2., lean=0), lod)
             save = lambda m, w: sum(a for a, _ in m.save(out / f"cyclist.v{i}{w}.l{lod}.npz").values())
-            m = new(); bicycle(m, dict(k["bike"], nowheels=1, nocrank=1)); rider(m, k); turned(m, x0)
-            n.append(save(m, ""))
+            m = new(); bicycle(m, dict(k["bike"], nowheels=1, nocrank=1, noseat=1)); turned(m, x0); n.append(save(m, ""))
+            m = new(); seat(m, b, k["bike"], *(A(q[0], 0, q[1]) for q in (b["seat"], b["bb"])), np.random.default_rng(k["bike"]["seed"] + 40)); turned(m, x0); n.append(save(m, ".seat"))
+            m = new(); rider(m, k); turned(m, x0); n.append(save(m, ".person"))
             m = new(); lamps(m, k); turned(m, x0); save(m, ".lamps")
             for w, R, hub, motor in (("front", Rf, .028, 0), ("rear", b["R"], .032, b.get("motor", 0))):
                 m = new(); wheel(m, 0, R, b["tyre"], k["bike"]["rim"], hub, 0, motor)
