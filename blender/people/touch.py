@@ -1,13 +1,13 @@
 """The last strokes on a face, laid on the baked pictures and not on the fine surface, so that they fit the mouth as it is after it was widened, and can be changed without a new bake:
 the line between the lips is the darkest of a face (the lower lip's upper side looks at the sky, and in the sun it stood there white), the red of the lips goes on into the corners, a forehead
-is not wet, and men wear no eyeliner.   py touch.py <folder with people.json and moves/> <name> …   Then nothing comes through
+is not wet, and men wear no eyeliner; what the face says and its jaw come from face.py.   py touch.py <folder with people.json and moves/> <name> …   Then nothing comes through
 the cloth above it in the clips a look has. What has had it is left alone; `--again` starts from the pictures and places as they were before (touch.npz)."""
 import os, pickle, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter1d
 from mh import WORK, norm
-VERSION = 3; PICTURES = ("colour", "bump", "hollow", "v", "w", "f", "u", "n", "p")
+VERSION = 4; PICTURES = ("colour", "bump", "hollow", "v", "w", "f", "u", "n", "p")
 
 
 def smooth(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
@@ -73,6 +73,14 @@ def sides(pieces, V, F, N, on, skirts=False):
     g = np.unique(np.round(V, 5), axis=0, return_inverse=True)[1].ravel()[F[i]]; isle = connected_components(coo_matrix((np.ones(len(g) * 2), (g[:, [0, 1]].ravel("F"), g[:, [1, 2]].ravel("F"))), (len(V), len(V))), False)[1][g[:, 0]]; A = np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1); vote = np.stack([np.bincount(isle, A * (what == a), isle.max() + 1) for a in range(4)], 1); what = vote.argmax(1)[isle]; inner[i], outer[i] = what == 1, (what == 2) | (what == 3) & skirts; return inner, outer
 
 
+def bands(V, F, N, on):
+    """the cloth turned in at a hem or behind a front edge is cut like the outer side and counted with it, but looks at the body"""
+    from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components
+    o = np.zeros(len(F), bool); G = F[on]; isle = connected_components(coo_matrix((np.ones(len(G) * 2), (G[:, [0, 1]].ravel("F"), G[:, [1, 2]].ravel("F"))), (len(V), len(V))), False)[1][G[:, 0]]; q = V[G]; c = q.mean(1); f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); f *= np.sign((f * N[G].sum(1)).sum(1))[:, None]; r = np.zeros((len(G), 2)); h = np.round(c[:, 1] / .03)
+    for a in np.unique(h): x = c[np.abs(c[:, 1] - a * .03) < .04][:, [0, 2]]; r[h == a] = c[h == a][:, [0, 2]] - (x.max(0) + x.min(0)) / 2
+    A = np.linalg.norm(f, axis=1); d = (f[:, [0, 2]] * r).sum(1) / np.maximum(np.linalg.norm(r, axis=1), 1e-9); o[on] = (np.bincount(isle, d) < -.3 * np.bincount(isle, A))[isle] & (d < 0); return o
+
+
 def strips(pieces, V, F, p):
     """the narrow strip along the edge of a jacket: fifty long triangles, which stand off it as soon as it bends"""
     from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components; from scipy.spatial import cKDTree
@@ -94,7 +102,7 @@ def trimmed(z, k, pieces):
         top = np.percentile(np.repeat(y.mean(1), np.maximum(1, (way * 1e3).astype(int))), 88); F = F[~(leg & (x[:, 1] < top))]; x = V[F].mean(1); leg = (p[F[:, 0]] == 4) & (x[:, 0] * s > 0) & (V[F][..., 1].min(1) < .3); e = np.unique(rim(leg)); e = e[u[e, 1] < top + .03]; on = np.isin(at, e) & (p == 4); V = V.copy(); V[on, 1] = top; z[f"v{k}"], z[f"f{k}"] = V, F
 
 
-def calmed(z, k, pieces, far=.16):
+def calmed(z, k, pieces, far=.24):
     """below the hips the turns of a coat pass from one bone to the next over a hand and more: where the left leg's cloth lay beside the right leg's, its front turned over at every step. What sits
     on the cloth (buttons, the strip along its edge) goes where the cloth goes"""
     from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components; from scipy.spatial import cKDTree
@@ -131,21 +139,44 @@ def narrow(z, k, pieces):
 
 def swing(z, k, pieces):
     """a wide skirt that hangs down to the calves is pushed by the calves, not by the thighs alone: at the end of a step the lower leg stood out behind it. Its lower half goes with the shin of its
-    side, the rest stretches between the two; a fifth wider at the hem, for a leg is as thick as it is"""
+    side, the rest stretches between the two; a quarter wider at the hem, for a leg is as thick as it is"""
     from mh import BI
     if not any(q["kind"] == "skirt" for q in pieces): return
     V, F, N, p, w = (z[f"{q}{k}"] for q in "vfnpw"); on = p[F[:, 0]] == 3; j = np.unique(F[sides(pieces, V, F, N, on, True)[1] & ~sides(pieces, V, F, N, on)[1]]); low = V[j, 1].min()
     if low > .35 or np.ptp(V[j[V[j, 1] < low + .06], 0]) <= .44: return
     w = w / w.sum(1, keepdims=True); x, y = V[j, 0], V[j, 1]; a = smooth(-.08, .08, x); g = smooth(.80, .40, y); t = smooth(.62, .40, y); new = np.zeros((len(j), w.shape[1])); new[:, BI["spare"]] = .3
     for S, e in (("L", 1 - a), ("R", a)): new[:, BI["thigh" + S]] = .7 * (1 - t) * e; new[:, BI["shin" + S]] = .7 * t * e
-    w[j] = w[j] * (1 - g[:, None]) + new * g[:, None]; V = V.copy(); V[j] += (V[j] - [0, 0, V[j, 2].mean()]) * [1, 0, 1] * (.20 * smooth(.70, .30, y))[:, None]; z[f"v{k}"], z[f"w{k}"] = V, w
+    w[j] = w[j] * (1 - g[:, None]) + new * g[:, None]; V = V.copy(); V[j] += (V[j] - [0, 0, V[j, 2].mean()]) * [1, 0, 1] * (.26 * smooth(.70, .30, y))[:, None]
+    leg = np.isin(p, (0, 4)) & (V[:, 1] < .75)                                    # and the calves under it are thinner than those one sees
+    for d in (-1, 1):
+        i = np.flatnonzero(leg & (V[:, 0] * d > 0)); h = V[i, 1]; b = np.round(h / .02).astype(int); c = np.zeros((len(i), 2))
+        for q in np.unique(b): m = V[i[np.abs(h - q * .02) < .02]][:, [0, 2]]; c[b == q] = (m.max(0) + m.min(0)) / 2
+        V[i[:, None], [0, 2]] += (c - V[i][:, [0, 2]]) * (.25 * smooth(low - .05, low + .01, h) * smooth(.72, .55, h))[:, None]
+    z[f"v{k}"], z[f"w{k}"] = V, w
+
+
+def evened(z, k, pieces, far=.24):
+    """a wide skirt or a dress: where the middle went forward with one leg and the side back with the other within two fingers' breadth, the cloth between them turned inside out at every step. Below
+    the hips the turns pass on over a hand and more, measured along the cloth"""
+    from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import dijkstra; from mh import BI
+    V, F, N, p, W = (z[f"{a}{k}"] for a in "vfnpw"); W = W / W.sum(1, keepdims=True); of = p[F[:, 0]]; low = V[F][..., 1].min(1) < 1.02; arm = W[:, [BI[a + b] for a in ("uarm", "farm", "hand") for b in "LR"]].sum(1)[F].max(1) > .05; on = np.zeros(len(F), bool)
+    if any(q["kind"] == "skirt" for q in pieces):
+        skirt = sides(pieces, V, F, N, of == 3, True)[1] & ~sides(pieces, V, F, N, of == 3)[1]; x = V[np.unique(F[skirt])] if skirt.any() else np.zeros((1, 3))
+        if np.ptp(x[x[:, 1] < x[:, 1].min() + .06, 0]) > .44: on |= skirt          # (a narrow one is `narrow`'s)
+    if any(q["kind"] == "dress" for q in pieces): on |= of == 2
+    on &= low & ~arm
+    if not on.any(): return
+    u, at = np.unique(np.round(V, 5), axis=0, return_inverse=True); at = at.ravel(); T = at[F[on]]; mine = np.unique(T); back = np.full(len(u), -1); back[mine] = np.arange(len(mine)); w = np.zeros((len(u), W.shape[1])); np.add.at(w, at, W); w /= w.sum(1, keepdims=True)
+    e = np.unique(np.sort(T[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1), axis=0); D = dijkstra(coo_matrix((np.linalg.norm(u[e[:, 0]] - u[e[:, 1]], axis=1), back[e].T), (len(mine),) * 2).tocsr(), False, limit=2.5 * far); g = np.where(np.isfinite(D), np.exp(-(np.minimum(D, 1) / far) ** 2), 0); area = np.zeros(len(u)); q = u[T]; np.add.at(area, T, (.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1))[:, None])
+    g = g * area[mine]; w[mine] += (g @ w[mine] / np.maximum(g.sum(1), 1e-12)[:, None] - w[mine]) * np.clip((1 - u[mine, 1]) / .12, 0, 1)[:, None]; W = W.copy(); i = np.unique(F[on]); W[i] = w[at[i]]; z[f"w{k}"] = W
 
 
 def relined(z, k, pieces):
     """below the hips the inner side of a coat is, from here on, the outer one's own triangles turned round, half a centimetre behind it: with large triangles of its own it came through at every
     step, for these bend where the outer ones don't. It keeps its place in the picture"""
     from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components; from scipy.spatial import cKDTree; from bake import Scene, strewn
-    most = (15950, 2990)[k]; V, F, U, N, p, W = (z[f"{a}{k}"] for a in "vfunpw"); inner, outer = sides(pieces, V, F, N, p[F[:, 0]] == 3); c = V[F].mean(1)
+    most = (15950, 2990)[k]; V, F, U, N, p, W = (z[f"{a}{k}"] for a in "vfunpw"); inner, outer = sides(pieces, V, F, N, p[F[:, 0]] == 3, True); c = V[F].mean(1); band = np.zeros(len(F), bool)
+    if outer.any(): band = bands(V, F, N, outer) & (c[:, 1] < 1.02); inner, outer = inner | band, outer & ~band
     z.pop(f"_behind{k}", None)
     edge = strips(pieces, V, F, p)
     if inner.sum() < 8 or not outer.any(): return ""
@@ -166,34 +197,54 @@ def relined(z, k, pieces):
     z[f"_behind{k}"] = keep >= len(V) - len(v); return f"l{k} the inner side below %.2f m new, %d triangles for %d, now %d" % (low, take.sum(), gone.sum(), len(F))
 
 
-def clear(z, k, look, pieces, folder, rounds=5):
+def clear(z, k, look, pieces, folder, rounds=8):
     """in its own clips an under layer comes through what lies over it, a few square centimetres of a shirt at the hem of a cardigan or a knee through a coat: there, where it is covered when they
-    stand at rest, it draws back by as much as it stood out. Gives the square centimetres before and after"""
-    import json; from scipy.spatial import cKDTree; from bake import Scene; from mh import BI; from saddle import go
+    stand at rest, it draws back by as much as it stood out; and what of a leg is not under it then pushes the coat or the skirt out. Gives the square centimetres before and after"""
+    import json; from scipy.spatial import cKDTree; from bake import Scene, strewn; from mh import BI; from saddle import go
     P = json.load(open(folder + "people.json")); B = np.memmap(folder + P["files"]["moves"], "<f2", mode="r").reshape(P["bodies"], P["moments"], 24, 3, 4); L = next(l for l in P["looks"] if l["name"] == look["name"]); V, F, N, W, p = z[f"v{k}"], z[f"f{k}"], z[f"n{k}"], z[f"w{k}"], z[f"p{k}"]; W = W / W.sum(1, keepdims=True)
     of = p[F[:, 0]]; body = W[:, [BI[a + b] for a in ("uarm", "farm", "hand") for b in "LR"]].sum(1)[F].mean(1) < .4; clips = [L["clips"]["walk"], *L["clips"].get("stand", []), *L["clips"].get("talk", [])]
-    M = [np.asarray(B[L["body"], P["clips"][c]["first"] + t], float) for c in dict.fromkeys(clips) for t in np.linspace(0, P["clips"][c]["moments"], 17 if c == clips[0] else 7)[:-1].astype(int)]; pairs = [(i, F[j]) for lo, hi in ((2, (3,)), (4, (2, 3)), (0, (2, 3, 4))) for i, j in [(np.flatnonzero((of == lo) & body), np.flatnonzero(np.isin(of, hi) & body))] if len(i) and len(j)]; sums = []
+    M = [np.asarray(B[L["body"], P["clips"][c]["first"] + t], float) for c in dict.fromkeys(clips) for t in np.linspace(0, P["clips"][c]["moments"], 25 if c == clips[0] else 7)[:-1].astype(int)]; sums = []
     PT = np.array([[1, 1, 1], [2.2, .4, .4], [.4, 2.2, .4], [.4, .4, 2.2]]) / 3          # the middle alone misses a corner that stands out
+    def beyond(v, m, i, o, rest=False):          # a leg looks any way, and hangs a hand behind the back of a coat: it is out where it lies before the nearest place of the cloth
+        if id(o) not in strewn_: strewn_[id(o)] = strewn(V, o, .012)
+        a, b = strewn_[id(o)]; X = (v[o[a]] * b[..., None]).sum(1); mo = norm(m[o].sum(1)); q = v[F[i]]; c = np.einsum("pk,nkj->npj", PT, q).reshape(-1, 3); d, j = cKDTree(X).query(c, distance_upper_bound=.2 if rest else .12); j = np.where(np.isfinite(d), j, 0); t = ((c - X[j]) * mo[a[j]]).sum(1); A = .5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1) * 1e4
+        return (np.isfinite(d) & (t < -.3 * d)).reshape(-1, 4) if rest else (np.zeros((len(i), 4), bool), (np.isfinite(d) & (t > .5 * d) & (t > .001)).reshape(-1, 4), t.reshape(-1, 4), A, a[j].reshape(-1, 4))
+    strewn_ = {}
     def test(v, m, i, o, line=False):
-        S = Scene(v, o); q = v[F[i]]; f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); A = .5 * np.linalg.norm(f, axis=1) * 1e4; f = norm(f) * np.sign((f * m[F[i]].sum(1)).sum(1))[:, None]; c = np.einsum("pk,nkj->npj", PT, q).reshape(-1, 3); f = np.repeat(-f if line else f, 4, 0); mo = norm(m[o].sum(1)); far = .012 if line else .04
-        def meets(d, t_): j, _, _, t = S.hit(c + d * 1e-4, d, t_); return ((j >= 0) & ((mo[j] * f).sum(1) > .5)).reshape(-1, 4), t.reshape(-1, 4)          # the side of it that looks the same way: not the other leg, nor the far side of a fold
-        up = S.hit(c + f * 1e-4, f, far)[0].reshape(-1, 4) >= 0 if not line else meets(f, far)[0]; dn, t = meets(-f, .025 if not line else far); return up, dn, t, A
+        if line == 2: return beyond(v, m, i, o)
+        S = Scene(v, o); q = v[F[i]]; f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); A = .5 * np.linalg.norm(f, axis=1) * 1e4; f = norm(f) * np.sign((f * m[F[i]].sum(1)).sum(1))[:, None]; c = np.einsum("pk,nkj->npj", PT, q).reshape(-1, 3); f = np.repeat(-f if line else f, 4, 0); mo = norm(m[o].sum(1)); far = .012 if line else .15 if of[i[0]] > 2 else .04          # (trousers hang a hand behind the back of a coat)
+        def meets(d, t_): j, _, _, t = S.hit(c + d * 1e-4, d, t_); return ((j >= 0) & ((mo[j] * f).sum(1) > .5)).reshape(-1, 4), t.reshape(-1, 4), j.reshape(-1, 4)          # the side of it that looks the same way: not the other leg, nor the far side of a fold
+        up = S.hit(c + f * 1e-4, f, far)[0].reshape(-1, 4) >= 0 if not line else meets(f, far)[0]; dn, t, on = meets(-f, .012 if line else (.06, 0, .025, .10, .10)[of[i[0]]]); dn &= (t < .025) | (V[F[i]][..., 1].mean(1) < 1.25)[:, None]; return up, dn, t, A, on
     # the inner side of a jacket is a cloth of its own, looks at the body and has the outer one behind it
     q = V[F]; f = norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])); f *= np.sign((f * N[F].sum(1)).sum(1))[:, None]; c = q.mean(1); done = z.pop(f"_behind{k}", np.zeros(len(V), bool)); inside = sides(pieces, V, F, N, (of == 3) & body)[0] | done[F].all(1); i = np.flatnonzero(inside); o = F[(of == 3) & body & ~inside]
     if len(i) and len(o):                                                      # and goes where that goes: with turns of its own it came through at every step of a long coat
         S = Scene(V, o); j = np.unique(F[i]); h, a, b, t = S.hit(V[j] + N[j] * 2e-3, -N[j], .035); ok = (h >= 0) & ((norm(N[o].sum(1))[h] * -N[j]).sum(1) > .3); w = np.stack([1 - a - b, a, b], 1)[..., None]; new = (W[o[h]] * w).sum(1); d, m_ = cKDTree(V[np.unique(o)]).query(V[j], 3); m_ = np.unique(o)[m_]; d = 1 / np.maximum(d, 1e-5); near = (W[m_] * d[..., None]).sum(1) / d.sum(1)[:, None]; W = W.copy(); W[j] = np.where((ok & (d.max(1) < 2e4))[:, None], new, near); W[done] = z[f"w{k}"][done]; z[f"w{k}"] = W
-    side = np.zeros(len(V)); side[np.unique(F[i])] = 1; u, same = np.unique(np.c_[np.round(V, 5), side], axis=0, return_inverse=True); same = same.ravel(); g = np.zeros((len(u), 3)); np.add.at(g, same, N); way = norm(g)[same] * np.where(side > 0, 1, -1)[:, None]; back = best = np.zeros(len(u))
-    _, at, many = np.unique(u[:, :3], axis=0, return_inverse=True, return_counts=True); most = np.where(many[at.ravel()] > 1, 0., .042)          # where the two sides meet at the hem nothing moves: no slit
-    pairs = [(i, o, False) for i, o in pairs]; pairs += [(i, o, True)] if len(i) and len(o) else []; covered = [test(V, N, i, o, l)[0] for i, o, l in pairs]
+    side = np.zeros(len(V)); side[np.unique(F[i])] = 1; u, same = np.unique(np.c_[np.round(V, 5), side], axis=0, return_inverse=True); same = same.ravel(); g = np.zeros((len(u), 3)); np.add.at(g, same, N); way = norm(g)[same] * np.where(side > 0, 1, -1)[:, None]; back = np.zeros(len(u)); best = (back, back)
+    _, at, many = np.unique(u[:, :3], axis=0, return_inverse=True, return_counts=True); most = np.where(many[at.ravel()] > 1, 0., np.where(u[:, 3] > 0, .012, .02 + .022 * smooth(1.34, 1.22, u[:, 1])))          # where the two sides meet at the hem nothing moves: no slit; an inner side has no room, there may be a skirt under it; nor has a collar at the neck
+    skirt = sides(pieces, V, F, N, (of == 3) & body, True)[1] & ~sides(pieces, V, F, N, (of == 3) & body)[1] & ~inside; coat = (of == 3) & body & ~inside & ~skirt; over = skirt | coat | (of == 2) & body & any(q["kind"] == "dress" for q in pieces); top, legs, skin = ((of == a) & body for a in (2, 4, 0)); skin &= V[F][..., 1].max(1) > .16          # (feet stay as they are)
+    pairs = [(np.flatnonzero(a), F[b], False) for a, b in ((top, coat), (top, skirt), (skirt, coat), (skirt, top), (legs, top), (skin, top | legs)) if a.any() and b.any()]; pairs += [(np.flatnonzero(a), F[b], 2) for a, b in ((legs, over), (skin & (V[F][..., 1].max(1) < .95), over)) if a.any() and b.any()]; new = i[~done[F[i]].all(1)]; pairs += [(new, o, True)] if len(new) and len(o) else []; covered = [beyond(V, N, i, o, True) if l == 2 else test(V, N, i, o, l)[0] for i, o, l in pairs]
     link = np.unique(np.sort(same[F][:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), 1), axis=0); reach = np.linalg.norm(u[link[:, 0], :3] - u[link[:, 1], :3], axis=1)
+    leg_ = np.zeros(len(u), bool); leg_[same[F[legs]].ravel()] = True; most = np.where(leg_, np.minimum(most, .026), most)          # trousers keep their form at the opening of a coat
+    # the cloth over the legs: how far out it is pushed. Its inner side and what sits on it goes with the nearest place of it
+    mine = np.unique(same[F[over]]) if over.any() else np.zeros(0, int); free = np.zeros(len(u)); near = np.full(len(u), -1); push = np.zeros(len(u)); away = np.zeros((len(V), 3))
+    if len(mine):
+        free[mine] = .07 * smooth(.98, .74, u[mine, 1]); on = np.unique(same[F[(of == 3) | over]]); near[on] = mine[cKDTree(u[mine, :3]).query(u[on, :3])[1]]; g_ = norm(g * [1, 0, 1] + 1e-12); hold = near[same]
+        # which way is out is the same for a hand's breadth of it: at a front edge each corner looked elsewhere
+        a_ = np.zeros(len(u), bool); a_[mine] = True; l_ = link[a_[link].all(1)]
+        for _ in range(25): n_ = g_ * .5; np.add.at(n_, l_[:, 0], g_[l_[:, 1]]); np.add.at(n_, l_[:, 1], g_[l_[:, 0]]); g_ = norm(n_ + 1e-12)
+        away = np.where((hold >= 0)[:, None], g_[hold], 0)
+    def shape(back, push): return V + way * back[same][:, None] + away * push[hold][:, None] if len(mine) else V + way * back[same][:, None]
     for r in range(rounds + 1):
-        add = np.zeros(len(u)); total = 0
+        add, out = np.zeros(len(u)), np.zeros(len(u)); total = 0
         for m in M:
-            v, n = go(m, W, V + way * back[same][:, None], N)
+            v, n = go(m, W, shape(back, push), N)
             for (i, o, l), cov in zip(pairs, covered):
-                up, dn, t, A = test(v, n, i, o, l); b = cov & ~up & dn; total += (A[:, None] * b)[:, :].sum() / 4; d = np.where(b, t + .0025, 0).max(1); b = d > 0
+                up, dn, t, A, on = test(v, n, i, o, l); b = cov & ~up & dn; total += (A[:, None] * b)[:, :].sum() / 4
+                if r > 0 and l != 1 and b.any():
+                    for c in range(3): np.maximum.at(out, same[o[on[b]][:, c]], .8 * t[b] + .005)
+                d = np.where(b, t + .0025, 0).max(1); b = d > 0
                 for c in range(3): np.maximum.at(add, same[F[i[b]][:, c]], d[b])
-        sums.append(total / len(M)); best = back if total / len(M) <= min(sums) else best
+        sums.append(total / len(M)); best = (back, push) if total / len(M) <= min(sums) else best
         if r == rounds or total == 0: break
         wide = add.copy()                                                          # what lies beside it follows by half: no step in the cloth
         for a, b in ((0, 1), (1, 2), (2, 0)): np.maximum.at(wide, same[F[:, a]], .5 * add[same[F[:, b]]]); np.maximum.at(wide, same[F[:, b]], .5 * add[same[F[:, a]]])
@@ -201,29 +252,32 @@ def clear(z, k, look, pieces, folder, rounds=5):
         for (i, _, _), cov in zip(pairs, covered): inner[same[F[i[cov.any(1)]]].ravel()] = True
         back = np.minimum(back + wide * inner, most)
         for _ in range(8): slope = back[link] - .6 * reach[:, None]; new = back.copy(); np.maximum.at(new, link[:, 0], slope[:, 1]); np.maximum.at(new, link[:, 1], slope[:, 0]); back = np.minimum(new, most)          # a dent and no step, also where it comes out from under the cloth
-    X = z[f"v{k}"] = V + way * best[same][:, None]; last = min(sums); cloth = sides(pieces, V, F, N, (of == 3) & body, True)[1] & ~sides(pieces, V, F, N, (of == 3) & body)[1]
+        if out.any():
+            push = np.minimum(push + out, free)
+            for _ in range(12): slope = push[link] - .35 * reach[:, None]; new = push.copy(); np.maximum.at(new, link[:, 0], slope[:, 1]); np.maximum.at(new, link[:, 1], slope[:, 0]); push = np.minimum(new, free)
+    X = z[f"v{k}"] = shape(*best); last = min(sums); cloth = skirt.copy()
     if any(q["kind"] == "dress" for q in pieces): cloth |= (of == 2) & body & (X[F][..., 1].max(1) < .95)
     if cloth.any():
         # a skirt is closed all round, and what of the leg comes out through it at a long step is not missed inside: that much of the leg is left out, unless it is seen under the hem at another moment
-        hem = X[F[cloth]][..., 1].min() + .06; i = np.flatnonzero(np.isin(of, (0, 4)) & body & (X[F][..., 1].max(1) < .9) & (X[F][..., 1].min(1) > hem)); out, free = np.zeros(len(i), bool), np.zeros(len(i), bool); T = [np.asarray(B[L["body"], P["clips"][clips[0]]["first"] + t], float) for t in range(P["clips"][clips[0]]["moments"])]
+        hem = X[F[cloth]][..., 1].min() + .06; i = np.flatnonzero(np.isin(of, (0, 4)) & body & (X[F][..., 1].max(1) < .9) & (X[F][..., 1].min(1) > hem)); out, seen = np.zeros(len(i), bool), np.zeros(len(i), bool); T = [np.asarray(B[L["body"], P["clips"][clips[0]]["first"] + t], float) for t in range(P["clips"][clips[0]]["moments"])]
         for m in T:
-            v, n = go(m, W, X, N); S = Scene(v, F[cloth]); mo = norm(n[F[cloth]].sum(1)); q = v[F[i]]; f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); f = f * np.sign((f * n[F[i]].sum(1)).sum(1))[:, None]; h = norm(f * [1, 0, 1] + 1e-12); c = q.mean(1); a = S.hit(c + h * 1e-4, h, .6)[0] < 0; b = S.hit(c - h * 1e-4, -h, .25)[0]; out |= a & (b >= 0) & ((mo[b] * h).sum(1) > .4); free |= a & (b < 0)
-        keep = np.ones(len(F), bool); keep[i[out & ~free]] = False; z[f"f{k}"] = F[keep]; last = 0
+            v, n = go(m, W, X, N); S = Scene(v, F[cloth]); mo = norm(n[F[cloth]].sum(1)); q = v[F[i]]; f = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]); f = f * np.sign((f * n[F[i]].sum(1)).sum(1))[:, None]; h = norm(f * [1, 0, 1] + 1e-12); c = q.mean(1); a = S.hit(c + h * 1e-4, h, .6)[0] < 0; b = S.hit(c - h * 1e-4, -h, .25)[0]; out |= a & (b >= 0) & ((mo[b] * h).sum(1) > .4); seen |= a & (b < 0)
+        keep = np.ones(len(F), bool); keep[i[out & ~seen]] = False; z[f"f{k}"] = F[keep]; last = 0
         for m in M:
             v, n = go(m, W, X, N)
-            for (i, o, l), cov in zip(pairs, covered): up, dn, t, A = test(v, n, i, o, l); last += (A[:, None] * (cov & ~up & dn) * keep[i][:, None]).sum() / 4 / len(M)
+            for (i, o, l), cov in zip(pairs, covered): up, dn, t, A, _ = test(v, n, i, o, l); last += (A[:, None] * (cov & ~up & dn) * keep[i][:, None]).sum() / 4 / len(M)
     return sums[0], last
 
 
 def one(a):
-    n, again, folder = a; from bake import lift; from looks import LOOKS; from riders import RIDERS
+    n, again, folder = a; from bake import lift; from face import faces; from looks import LOOKS; from riders import RIDERS
     f = WORK + f"baked/{n}/baked.npz"; g = WORK + f"baked/{n}/touch.npz"; z = dict(np.load(f)); names = [q + k for q in PICTURES for k in "01"]; o = []
     if again and "touch" in z: z |= dict(np.load(g)); z.pop("touch"); z.pop("clear", None)
     look = next(l for l in LOOKS + list(RIDERS) if l["name"] == n)
     P = pickle.load(open(WORK + f"made/{n}.pkl", "rb"))["pieces"]
     if "touch" not in z:
-        np.savez(g + ".new.npz", **{q: z[q] for q in names}); os.replace(g + ".new.npz", g); lift(P[0], look); was = z["colour0"]; touch(z, P[0], look); o.append("%.2f %% of the picture" % (100 * (np.abs(z["colour0"] - was).max(-1) > .01).mean()))
-    if folder and "clear" not in z: [(trimmed(z, k, P), calmed(z, k, P), narrow(z, k, P), swing(z, k, P)) for k in (0, 1)]; o += [relined(z, k, P) for k in (0, 1)]; o.append("through the cloth, cm2 a moment: " + ", ".join("%.1f -> %.1f" % clear(z, k, look, P, folder) for k in (0, 1))); z["clear"] = 1
+        np.savez(g + ".new.npz", **{q: z[q] for q in names}); os.replace(g + ".new.npz", g); lift(P[0], look); was = z["colour0"]; touch(z, P[0], look); o.append(" and ".join({q for q in (faces(z, k, P, look) for k in (0, 1)) if q}) + ", "); o.append("%.2f %% of the picture" % (100 * (np.abs(z["colour0"] - was).max(-1) > .01).mean()))
+    if folder and "clear" not in z: [(trimmed(z, k, P), calmed(z, k, P), narrow(z, k, P), swing(z, k, P), evened(z, k, P)) for k in (0, 1)]; o += [relined(z, k, P) for k in (0, 1)]; o.append("through the cloth, cm2 a moment: " + ", ".join("%.1f -> %.1f" % clear(z, k, look, P, folder) for k in (0, 1))); z["clear"] = 1
     for k in "01": z.pop("_behind" + k, None)
     if o: np.savez(f + ".new.npz", **z); os.replace(f + ".new.npz", f)
     return n + ": " + ("; ".join(q for q in o if q) or "has it")
@@ -231,5 +285,5 @@ def one(a):
 
 if __name__ == "__main__":
     a = [n for n in sys.argv[1:] if not n.startswith("-") and not n.endswith("/")]
-    with ProcessPoolExecutor(min(6, len(a))) as e:
+    with ProcessPoolExecutor(min(int(os.environ.get("N", 6)), len(a))) as e:
         for r in e.map(one, [(n, "--again" in sys.argv, next((n for n in sys.argv[1:] if n.endswith("/")), "")) for n in a]): print(r, flush=True)
