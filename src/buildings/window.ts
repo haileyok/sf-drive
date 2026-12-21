@@ -327,6 +327,9 @@ vec4 parkedCar(float a, float y, float row, float soft, vec3 amb, vec3 sun) {
   return vec4(mix(col, amb * 0.008, under), max(max(max(body, cabin), wheel), under));
 }
 
+/** Where to ask the map for the height of a roof: it stays level across nearly all of a cell and changes between two, or the gap between two houses opens like a V and roofs of different height melt into each other. */
+vec2 roofUv(vec2 p) { vec2 z = vec2(textureSize(fSky, 0)), q = cityUv(p) * z - 0.5, i = floor(q); return (i + 0.5 + smoothstep(0.38, 0.62, q - i)) / z; }
+
 /** Houses, trees, parked cars and ground along the ray R. rgb: their light times their share, a: share of the sky left. */
 vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
   if (cityLamp.w < 0.5 || fSunCol.w < 0.5) return vec4(0.0, 0.0, 0.0, 1.0);
@@ -356,9 +359,9 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     }
     // the map's own house reaches up to 3.5 m into the street: nothing counts before the ray has left it, or has gone where it must have
     if (s.r <= s.a + 2.0) away = true;
-    else if ((away || t * off > 5.0) && min(y, yp) < s.r + px * t) {
+    else if ((away || t * off > 5.0) && min(y, yp) < s.r + 2.5) {
       // a house since the last step. Its wall stands where the map is half way up, so that it is a plane however high the ray meets it
-      float lo = tp, hi = t, hm; vec4 r = s, r2 = textureLod(fSky, cityUv(p + d * 2.5), 0.0); if (r2.r > r.r) r = r2;
+      float lo = tp, hi = t, hm; vec4 r = textureLod(fSky, roofUv(p), 0.0), r2 = textureLod(fSky, roofUv(p + d * 2.5), 0.0); if (r2.r > r.r) r = r2;
       hm = (r.r - r.a) * 0.5;
       float under = -1.0, over = 1.0;
       for (int j = 0; j < 6; j++) { float c = (lo + hi) * 0.5; vec4 v = textureLod(fSky, cityUv(P.xz + d * c), 0.0); float o = v.r - v.a - hm; if (o > 0.0) { hi = c; over = o; } else { lo = c; under = o; } }
