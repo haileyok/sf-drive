@@ -26,7 +26,7 @@ CLAY = lambda: sheet_mat("lm_clay", 1.0, base="clay")
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 GLAZE = lambda: plain("lm_glaze", "#ffffff", .22, 0)
-GOLD = lambda: plain("lm_goldleaf", "#c9a14a", .38, .8)
+GOLD = lambda: plain("lm_goldleaf", "#d2a23e", .32, .8)
 GL = lambda: sheet_mat("lm_stained_windows", 2.0, emissive=True, base="stained", strength=.9)
 LAMP = lambda: plain("lm_lantern_glow", "#d8c8a0", .4, 0, "#ffc983", 5.0)
 LR = (-1, 1)
@@ -52,7 +52,8 @@ def orn(B, w, cell, u, z, width=None, height=None, d=0.0, depth=1.0, flip=False,
         cell += "_lo"
     with B.paint(tint or OR, .02):
         t = len(B.f)
-        B.carve(w, cell, u, z, width, d, depth, height, flip, R_())
+        flat = cell in ("md_strip", "md_corner", "md_frieze", "md_med", "md_dia") if not B.fine else q.z > 26 and n.y > -.5 and cell.startswith(("md_strip", "md_corner"))
+        (B.plate(w, cell.removesuffix("_lo"), u, z, width, d, height, flip, R_()) if flat else B.carve(w, cell, u, z, width, d, depth, height, flip, R_()))
     CNT[cell] = CNT.get(cell, 0) + len(B.f) - t
 
 
@@ -89,12 +90,14 @@ def beam(B, a, b, w, h, tint):
             B.raw(c if k > 0 else c[::-1], [[0, 1, 2, 3]], [[(.55, 0), (.6, 0), (.6, .05), (.55, .05)]], CLAY())
 
 
-def tiled(B, P, lo, hi, over=.0, tint=(1, 1, 1), step=.26, clip=None):
+def tiled(B, P, lo, hi, over=.0, tint=(1, 1, 1), step=.26, clip=None, high=False):
     """a slope of barrel tiles: P(u, t) -> point (t = metres up the slope, 0 at the eaves), d = height over it by the normal; u from lo to hi; clip(u) = how far up"""
     n = max(1, round((hi - lo) / step))
     s = (hi - lo) / n
     r = B.rng
     pr = [(-.5, 0), (-.36, .012), (-.20, .085), (0, .115), (.20, .085), (.36, .012), (.5, 0)] if B.fine else [(-.5, .04), (.5, .04)]
+    if high and B.fine:                                 # roofs nobody comes near
+        pr = [(-.5, 0), (-.24, .075), (0, .115), (.24, .075), (.5, 0)]
     m = CLAY()
     if not B.fine:
         n, s = max(1, n // 6), (hi - lo) / max(1, n // 6)
@@ -118,7 +121,7 @@ def tiled(B, P, lo, hi, over=.0, tint=(1, 1, 1), step=.26, clip=None):
                 a, b = k + wd * (pr[j][0] + .5), k + wd * (pr[j + 1][0] + .5)
                 U.append([(a, o), (b, o), (b, o + (L1 + over) / 4.16), (a, o + (L0 + over) / 4.16)])
             B.raw(V, F, U, m)
-            if B.fine:                       # the open end of the tile at the eaves
+            if B.fine and not high:          # the open end of the tile at the eaves
                 e = [P(c + q * s, -over, h) for q, h in pr[1:-1]]
                 g = [P(c + q * s, -over, max(0, h - .02) * .8) for q, h in pr[1:-1]]
                 B.raw(e + g, [[j, j + 5, j + 6, j + 1] for j in range(4)], [[(k, 0), (k, .01), (k + .02, .01), (k + .02, 0)]] * 4, m)
@@ -953,7 +956,7 @@ def drum(B):
             p, q = ring_(r1)[i], ring_(r1)[(i + 1) % n]
             s = Slope((*a, z0), (*b, z0), ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, z1))
             d = (s.W - math.dist(p, q)) / 2
-            tiled(B, s, 0, s.W, .10 if z0 in (20.60, 16.05) else .05, (1, 1, 1), .30, clip=lambda u, s=s, d=d: s.L * min(1, u / max(d, 1e-4), (s.W - u) / max(d, 1e-4)))
+            tiled(B, s, 0, s.W, .10 if z0 in (20.60, 16.05) else .05, (1, 1, 1), .30, high=True, clip=lambda u, s=s, d=d: s.L * min(1, u / max(d, 1e-4), (s.W - u) / max(d, 1e-4)))
         if f:                                         # ridge tiles
             with B.paint((.95, .92, .9), .05):
                 pts = [(*ring_(r)[i], z + .10) for r, z in prof]
@@ -981,7 +984,7 @@ def roofs(B):
         # the drum stands in the middle
         for p, q in ((y0, 2.2), (18.6, y1)):
             u0, u1 = (p - y0, q - y0) if s > 0 else (y1 - q, y1 - p)
-            tiled(B, t, u0, u1, 0, (1, 1, 1), .30)
+            tiled(B, t, u0, u1, 0, (1, 1, 1), .30, high=True)
         for q in LR:                                    # side arms
             yc, x0, x1 = 10.4, 6.4, 12.25
             a, b = (x0 * s, yc + q * 6.6, ze), (x1 * s, yc + q * 6.6, ze)
@@ -994,13 +997,13 @@ def roofs(B):
             else:
                 a, b = (max(a[0], b[0]), a[1], ze), (min(a[0], b[0]), a[1], ze)
             t2 = Slope(a, b, ((x0 + x1) / 2 * s, yc, zr))
-            tiled(B, t2, 0, t2.W, 0, (1, 1, 1), .30)
+            tiled(B, t2, 0, t2.W, 0, (1, 1, 1), .30, high=True)
     n = 10                                              # the apse
     for i in range(n):
         a0, a1 = math.pi * i / n, math.pi * (i + 1) / n
         p, q = (6.4 * math.cos(a0), 24.0 + 6.4 * math.sin(a0), ze), (6.4 * math.cos(a1), 24.0 + 6.4 * math.sin(a1), ze)
         t = Slope(p, q, (0, 24.0, zr))
-        tiled(B, t, 0, t.W, 0, (1, 1, 1), .30, clip=lambda u, t=t: t.L * min(1, 2 * u / t.W, 2 * (t.W - u) / t.W))
+        tiled(B, t, 0, t.W, 0, (1, 1, 1), .30, high=True, clip=lambda u, t=t: t.L * min(1, 2 * u / t.W, 2 * (t.W - u) / t.W))
     with B.paint(col("#8d887e"), 0):
         for s in LR:
             B.flat([[(s * x, y) for x, y in ((6.3, 0), (10.4, 3.6), (10.4, 20.9), (6.3, 20.9))][::s]], 14.05, M.roof)

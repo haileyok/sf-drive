@@ -89,12 +89,18 @@ def houses(land):
     return out > 0
 
 
+def catalogue():
+    """Sizes of the items."""
+    f = OUT.parent / "assets/items/catalogue.json"
+    if not f.exists():
+        from common import REPO
+        f = REPO / "public/assets/items/catalogue.json"
+    return json.loads(f.read_text())
+
+
 def obstacles(land):
     G, n = [], Counter()
-    cat = json.loads((OUT.parent / "assets/items/catalogue.json").read_text()) if (OUT.parent / "assets/items").exists() else {}
-    if not cat:
-        from common import REPO
-        cat = json.loads((REPO / "public/assets/items/catalogue.json").read_text())
+    cat = catalogue()
     for f in sorted((OUT / "props").glob("*.json")):
         i, j = map(int, f.stem.split("_"))
         for k, rows in json.loads(f.read_text()).items():
@@ -685,3 +691,6 @@ if __name__ == "__main__":
         check(sys.argv[k + 1], *map(float, sys.argv[k + 2:k + 5]))
     else:
         main()
+        import walk_things
+
+        walk_things.main()

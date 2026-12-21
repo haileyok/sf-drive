@@ -36,7 +36,7 @@ eye height, 1 to 15 m away, against what a photo of the real thing looks like. B
 - **Publishing**: build into a staging folder, look at it in the game, then copy files first and the manifest or catalogue last. Others use the live files.
 - **Edits**: only the files of your own track. For a change elsewhere, tell the lead (SendMessage to `main`). Type-check with `npx tsc --noEmit`: an error in
   `src/` breaks the page for everybody.
-- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- **Git**: commit your own paths by name, author as configured, last line `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Only the lead pushes.
 - **Downloads**: free licences only (CC0, CC BY, public domain, MIT with its notice in CREDITS.md), noted in `CREDITS.md`. They are untrusted: own empty folder, Python with `-I`. Requests carry
   no name, address or project detail (User-Agent `asset-fetch/1.0`).
 - Everything printed (signs, posters, packaging, plates) uses invented companies.
@@ -64,6 +64,25 @@ Tools, all through `tools/gpu.sh` and on a readable build (`vite build --minify 
                                                           goes on by 1/60 s per frame, so that a drive covers the same ground as on the player's Mac; STEP=0 for real time
     node tools/under.mjs <out_moving.cpuprofile> <function>     what runs below one function, ms per frame
     node tools/loadprof.mjs <worktree> <out> <url>     what the page's own thread does until the city is there
+
+## What is dear on a Mac
+
+A browser on a Mac draws through ANGLE on Metal (its source: `src/libANGLE/renderer/metal/`, BufferMtl, VertexArrayMtl). Three things that cost nothing here cost whole frames there:
+
+- **Never write a part of a buffer that has been drawn from** (`bufferSubData`, `updateDirectly`). While the card still uses it, each such write makes a new buffer of the whole size
+  and has the card copy all the rest. 59 MB written in 1308 pieces into a page of 48 MB were 62 GB of copies. Small buffers (under a megabyte) may, large ones are written whole
+  (`bufferData`) or before their first draw.
+- **Never write into an index buffer at all.** The next draw waits until the card has finished everything that lies in line (a tenth of a second), and then goes through the whole list,
+  looking for the number that begins a strip anew. An index buffer is written once with `bufferData`, and stays under half a million numbers.
+- **What has to change in a large buffer** goes into a small one that the card is done with, and from there with `copyBufferSubData`: the card copies just those bytes, without waiting.
+  That is `Ferry` in houses.ts. An index list that grows is kept on our side and sent whole, one a frame (`Bundle`, same file). Never `copyBufferSubData` into an index buffer.
+- **Every piece of an index list that is drawn for the first time** is read through once by the processor (its smallest and largest number, remembered until the buffer is written). Pieces
+  that keep their limits from frame to frame are cheaper than ones that always change.
+- **`flat varying`** makes it turn the corners of every run of triangles round before each draw, unless the first corner counts. That is set in `flatFromFirst` (uploads.ts), so a flat
+  value has to be the same at all three corners.
+
+`tools/metal.mjs` flies a kilometre at 25 m/s and counts what a Mac would have to copy and how often it would wait. A Mac also takes four or five frames ahead of its card:
+`room()` in lag.ts begins a frame only when the card will be ready for it. `&bench` in the address measures on the player's own computer what each part of the picture costs.
 
 ## Light at night
 

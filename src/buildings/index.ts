@@ -4,7 +4,7 @@ import { buildBuilding } from "./building";
 import { packHouses } from "./pack";
 import { paintStreet } from "./palette";
 import { Sink } from "./sink";
-import { BLOCK, type Building, type Lod, ROW, type TileJson } from "./types";
+import { BLOCK, type Building, HOUSES, type Lod, ROW, type TileJson } from "./types";
 
 export { furnish } from "./furniture";
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
@@ -20,7 +20,7 @@ const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1, eye?: reado
 
 /** What `buildTile` is asked for besides a whole tile. */
 export interface Ask {
-  /** adds the meshes `table` and `blocks`: ROW numbers per building and BLOCK numbers per eight neighbours, see below */
+  /** adds the meshes `table` and `blocks`: ROW numbers per building and BLOCK numbers per block of neighbours, see below */
   rows?: boolean;
   /** only these buildings (places in the file), two meshes each, named after the place */
   ids?: number[];
@@ -36,9 +36,8 @@ export interface Ask {
  * Meshes of one tile, in tile-local coordinates: `facade` (walls, trim, roofs) and `facade_glass` (everything with windows).
  * Both use the one material from `createFacadeMaterial`. Single houses with joinery have a third, `facade_panes`: the glass of their shops (houses.ts).
  *
- * A row of the table: place in the file, box around the street fronts (x0, y0, z0, x1, y1, z1; empty without any), box around all of it,
- * and where its triangles lie in the index of the two meshes (start and count each), then in that of the first mesh those that throw its shadow (sink.ts).
- * Neighbours follow each other in the table and in the meshes, so that a block of them is one piece of each.
+ * A row of the table: place in the file, box around the street fronts (x0, y0, z0, x1, y1, z1; empty without any), box around all of it.
+ * Neighbours follow each other in the table, so that a block of them is one piece of it and of each mesh. Where in the meshes their triangles lie: Buf.sorted in sink.ts.
  */
 export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   const list = json.buildings ?? [], out: MeshData[] = [];
@@ -51,7 +50,7 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
         if (reach === Infinity && eye && b && large.has(b)) continue;
         const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
         if (b) put(s, b, lod, ask.fine, less, eye && reach < Infinity ? [...eye, reach] : undefined);
-        const made = s.finish();
+        const made = s.finish(undefined, ask.at);
         if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > (reach === NEXT_TO ? 1.4 : 1) * MOST) { if (b && eye) large.add(b); continue; }
         for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
         if (reach < Infinity) out.push(numbers(`cut:${i}`, 1, []));
@@ -60,26 +59,16 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
     }
   else {
     const s = new Sink(lod === 0 ? list.length * 5000 + 1000 : lod === 1 ? list.length * 700 + 500 : list.length * 90 + 200, lod + 1);
-    const rows: number[] = [];
+    const rows: number[] = [], [ax, az] = ask.at ?? [0, 0];
     for (const i of ask.rows ? neighbours(list) : list.keys()) {
       const b = list[i], n0 = s.solid.n, w0 = s.glass.n;
       put(s, b, lod);
-      s.end();
-      if (ask.rows) rows.push(i, ...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n]), 0, 0, 0, 0, 0, 0);
+      // the city's coordinates, or the tile's
+      if (s.end() && ask.rows) rows.push(i, ...[...frontBox(b), ...boxOf([s.solid.pos, n0, s.solid.n], [s.glass.pos, w0, s.glass.n])].map((v, k) => v + (k % 3 === 0 ? ax : k % 3 === 2 ? az : 0)));
     }
-    const made = s.finish();
-    out.push(...made);
-    for (const m of made) for (let i = 0; i < m.rows.length / 4 && ask.rows; i++) {
-      const [at, n, sun, shade] = m.rows.slice(i * 4, i * 4 + 4), o = i * ROW + 13;
-      if (m.name === "facade") { rows[o] = at; rows[o + 1] = n; rows[o + 4] = sun; rows[o + 5] = shade; } else { rows[o + 2] = at; rows[o + 3] = n; }
-    }
-    if (ask.rows) {
-      // the city's coordinates, or the tile's; what has no box has no triangles either
-      const [ax, az] = ask.at ?? [0, 0], all: number[] = [];
-      for (let o = 0; o < rows.length; o += ROW) if (rows[o + 10] > rows[o + 7]) for (let k = 0; k < ROW; k++) all.push(rows[o + k] + (k === 1 || k === 4 || k === 7 || k === 10 ? ax : k === 3 || k === 6 || k === 9 || k === 12 ? az : 0));
-      out.push(numbers("table", ROW, all));
-      out.push(numbers("blocks", BLOCK, blocks(all)));
-    }
+    const together = ask.rows ? blocks(rows) : undefined;
+    out.push(...s.finish(together, [ax, az]));
+    if (together) out.push(numbers("table", ROW, rows), numbers("blocks", BLOCK, together));
   }
   const at = ask.at;
   return at ? out.map((m) => (m.attributes.position ? packHouses(m, lod > 0, at[0], at[1]) : m)) : out;
@@ -110,20 +99,19 @@ function neighbours(list: Building[]): number[] {
   return [...list.keys()].sort((a, b) => at[a] - at[b] || a - b);
 }
 
-/** Up to eight houses that follow each other in the table, no farther apart than 60 m. */
+/** Some houses that follow each other in the table, no farther apart than 60 m. */
 function blocks(T: number[]): number[] {
   const out: number[] = [];
   let o = -1;
   for (let r = 0; r < T.length; r += ROW) {
     const box = o < 0 ? [] : [0, 1, 2, 3, 4, 5].map((k) => (k < 3 ? Math.min(out[o + k], T[r + 7 + k]) : Math.max(out[o + k], T[r + 7 + k])));
-    if (o < 0 || out[o + 13] >= 8 || box[3] - box[0] > 60 || box[5] - box[2] > 60) {
+    if (o < 0 || out[o + 7] >= HOUSES || box[3] - box[0] > 60 || box[5] - box[2] > 60) {
       o = out.length;
-      out.push(...T.slice(r + 7, r + 13), T[r + 13], T[r + 14], T[r + 15], T[r + 16], T[r + 17], T[r + 18], r / ROW, 1);
+      out.push(...T.slice(r + 7, r + 13), r / ROW, 1);
       continue;
     }
     for (let k = 0; k < 6; k++) out[o + k] = box[k];
-    for (const k of [0, 2, 4]) out[o + 7 + k] = T[r + 13 + k] + T[r + 14 + k] - out[o + 6 + k];
-    out[o + 13]++;
+    out[o + 7]++;
   }
   return out;
 }

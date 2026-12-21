@@ -11,6 +11,7 @@ import lkit
 from lkit import *  # noqa
 from shapely.geometry import Polygon, box as sbox          # kit.py has put it on the path
 from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 from mathutils.geometry import tessellate_polygon
 from classic import CM, Hall, Lobby, Rooms, Store, built, counted, glass_wall, look, raw
 
@@ -23,7 +24,7 @@ IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 LAMP = lambda: plain("lm_can_glow", "#e8e0cc", .3, 0, "#ffd9a0", 6.0)
 GREENS = lambda: plain("lm_leafage", "#ffffff", .62, 0)
-K1, K2, K3, KP = col("#aba393"), col("#b6ae9e"), col("#968e7f"), col("#a29a8c")
+K1, K2, K3, KP = col("#a0988a"), col("#aaa294"), col("#8c8476"), col("#978f82")
 BRONZE = raw("#2b2723")
 SHOPS = Rooms(71, .9, -1)
 LOBBY = Lobby("ec_rooms_windows", (11.0, 6.6, 12), ("granite", "white"), 1.5, .5)
@@ -209,6 +210,10 @@ def apron(B, ring, name, out=1.6, step=4.0, whole=None):
         w = 1 / ((S[:, 0] - x) ** 2 + (S[:, 1] - y) ** 2 + .05) ** 1.5
         return float((w * S[:, 2]).sum() / w.sum()) - .03
     A = (whole.union(P) if whole else P).buffer(out, join_style=2).difference(P.buffer(-3.2, join_style=2))
+    road = np.load(SCRATCH / f"work/landmarks/ctx/{name}.npz")["road"].reshape(-1, 3, 3)[:, :, :2]
+    b = A.bounds
+    near = [q for q in road if q[:, 0].max() > b[0] and q[:, 0].min() < b[2] and q[:, 1].max() > b[1] and q[:, 1].min() < b[3]]
+    A = A.difference(unary_union([Polygon(q).buffer(.01) for q in near]))          # no paving on a roadway
     x0, y0, x1, y1 = A.bounds
     with B.paint(col("#7f766b"), .02):
         for i in range(int((x1 - x0) / step) + 1):
