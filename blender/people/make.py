@@ -3,7 +3,7 @@
 import copy, os, pickle, sys, time
 import numpy as np
 import garments as G
-from extras import add, around, body, button, clear, collar, cord, eyes, glasses, hood, lining, lip, neckband, note, puffed, rollneck, rows, shirtcollar, sill, solid, which
+from extras import add, around, body, button, clear, collar, cord, even, eyes, glasses, hood, lining, lip, neckband, note, puffed, rollneck, rows, shirtcollar, sill, solid, which
 from forms import Wearer, smooth
 from hair import beard, hair, wisps
 from looks import LOOKS, MOODS, TYPES
@@ -15,15 +15,18 @@ from swing import fitted
 
 def finished(w, q, line):
     """rims, bands, collars, thickness"""
-    note(q); q["top"], q["low"] = q["A"][:, 5].max(), q["A"][:, 5].min(); names = [which(q, r, w) for r in q["rims"]]; q["rimnames"] = names; q["sill"] = sill(q, w); th = line.get("edge", .004)
+    note(q); q["top"], q["low"] = q["A"][:, 5].max(), q["A"][:, 5].min(); names = [which(q, r, w) for r in q["rims"]]; q["rimnames"] = names; th = line.get("edge", .004)
+    for r, nm in zip(q["rims"], names):
+        if nm == "neck" and any(line.get(k) is not None for k in ("neckband", "roll", "shirt", "stand")): print("      neck opening evened out by up to %.0f mm" % (even(q, r, w) * 1e3))
+    q["sill"] = sill(q, w)
     for r, nm in zip(q["rims"], names):
         k0 = len(q["x"])
         if nm == "neck" and line.get("neckband"): neckband(q, r, **line["neckband"]); clear(q, w, k0, line["neckband"].get("thick", .0022))
         elif nm == "neck" and line.get("roll"): rollneck(q, r, w, **line["roll"]); clear(q, w, k0, .001)
         elif nm == "neck" and line.get("hood"): hood(q, r, **line["hood"]); clear(q, w, k0, .001)
-        elif nm == "neck" and line.get("shirt") is not None: shirtcollar(q, r, **line["shirt"]); clear(q, w, k0, .0008)
+        elif nm == "neck" and line.get("shirt") is not None: shirtcollar(q, r, w, **line["shirt"]); clear(q, w, k0, .0008)
         elif nm == "front" and line.get("collar"): collar(q, r, w, **line["collar"]); lip(q, r, th, .03); clear(q, w, k0, .001)
-        elif nm == "neck" and line.get("stand"): neckband(q, r, **line["stand"]); clear(q, w, k0, line["stand"].get("thick", .0022))
+        elif nm == "neck" and line.get("stand"): neckband(q, r, w=w, **line["stand"]); clear(q, w, k0, line["stand"].get("thick", .0022))
         else: lip(q, r, th, .035 if nm in ("hem", "front") else .022)
     return q
 

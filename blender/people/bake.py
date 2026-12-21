@@ -11,7 +11,7 @@ from forms import smooth
 from mh import BI, BONES, PARENT, WORK, norm, normals, turn
 from paint import KIND
 
-BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=300, frame=470, lens=96, straps=460, peak=150, phones=300, held=230, beard=620); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
+BUD0 = dict(skin=4300, eye=240, hair=2600, plain=160, lining=420, frame=470, lens=96, straps=460, peak=150, phones=300, held=230, beard=620); PART0 = {2: 1700, 3: 2600, 4: 1700, 5: 700, 6: 700}
 BUD2 = dict(skin=110, hair=76, eye=10, plain=0, lining=26, straps=20, peak=6, phones=10, held=12, beard=12); PART2 = {2: 56, 3: 190, 4: 110, 5: 24, 6: 40}
 BUD1 = dict(skin=820, eye=40, hair=430, plain=20, lining=80, frame=0, lens=24, straps=96, peak=30, phones=44, held=44, beard=80); PART1 = {2: 300, 3: 620, 4: 460, 5: 110, 6: 130}
 
@@ -194,7 +194,7 @@ def low(P, vis, bud, part, extra=1., form=0):
             v, f = reduced(v, f, n, .10 if plainer else .35, p["kind"] != "eye", size=size, fast=fast)
         o.append((p, v, f))
     for i, (p, v, f) in enumerate(o):                                            # without the thickness between them the lining ends at the edge of the cloth, or one sees through the gap
-        up = next((q for q in reversed(o[:i]) if q[0]["part"] == p["part"] and q[0]["kind"] not in ("lining", "sill")), None) if form and p["kind"] == "lining" else None
+        up = next((q for q in reversed(o[:i]) if q[0]["part"] == p["part"] and q[0]["kind"] not in ("lining", "sill")), None) if p["kind"] == "lining" else None
         if up is None: continue
         e, g = rims(up[2]), np.unique(rims(f))
         if not len(e) or not len(g): continue
@@ -207,15 +207,43 @@ def rims(f):
     e = np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1); u, c = np.unique(e, axis=0, return_counts=True); return u[c == 1]
 
 
+def unsilled(P):
+    """an open jacket over a top needs no ledge round the neck: one looks at its lining and at the top. The ledge would only cut through that"""
+    lined_ = any(p["kind"] == "lining" and p["part"] == 3 for p in P)
+    for p in P if lined_ else []:                                                # its hems turned in are too thin to be seen, and come through
+        if p["part"] == 2 and p["kind"] not in ("lining", "sill", "plain"): p["f"] = p["f"][(p["A"][p["f"], 2] != 8).all(1)]
+    return [p for p in P if not (p["kind"] == "sill" and p["part"] == 3 and lined_ and any(q["part"] == 2 for q in P))]
+
+
+def hidden(P):
+    """a lining, and the turned-in side of a jacket, only where one can see it: what lies deeper than the top below would come through that in spikes"""
+    tops = [p for p in P if p["part"] == 2 and p["kind"] not in ("lining", "sill", "plain")]
+    if not tops: return
+    X, N = (np.vstack([p[k][o] for p, o in zip(tops, [np.unique(p["f"][(p["A"][p["f"], 2] != 8).all(1)]) for p in tops])]) for k in "xn"); T = cKDTree(X)
+    for q in P:
+        if q["part"] != 3 or q["kind"] in ("sill", "plain"): continue
+        if q["kind"] == "lining":                                                 # where the cloth is folded sharply, single corners of its inside stand out
+            f, x = q["f"], q["x"]; e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); u, v = np.vstack([e, e[:, ::-1]]).T; n = np.maximum(np.bincount(u, minlength=len(x)), 1)[:, None]; b = np.zeros(len(x), bool); b[rims(f).ravel()] = True
+            for _ in range(6): m = np.stack([np.bincount(u, x[v, j], len(x)) for j in range(3)], 1) / n - x; x = x + m * (.6 * smooth(.0012, .0035, np.linalg.norm(m, axis=1)) * ~b)[:, None]
+            q["x"] = x; q["n"] = normals(x, f)
+        f = q["f"]; k = np.ones(len(f), bool) if q["kind"] == "lining" else (q["A"][f, 2] == 8).all(1)
+        if not k.any(): continue
+        c = q["x"][f[k]].mean(1); d, i = T.query(c, 4, workers=8); g = ((c[:, None] - X[i]) * N[i]).sum(-1); beside = np.sqrt(np.maximum(d ** 2 - g ** 2, 0)).min(1); gone = np.zeros(len(f), bool); gone[k] = (d[:, 0] < .035) & (g.max(1) < -.0015) & (beside < .005); q["f"] = f[~gone]
+
+
 def worn_over(P, i):
-    """what lies over the piece i"""
+    """what lies over the piece i; a top gives way to the cloth of a jacket and not to its lining"""
+    o = worn_over_(P, i); return [q for q in o if q["kind"] != "lining"] if P[i]["part"] == 2 and P[i]["kind"] != "lining" else o
+
+
+def worn_over_(P, i):
     p = P[i]; return [q for q in P[i + 1:] if q["part"] in (2, 3, 4) and q["kind"] not in ("plain", "hair", "beard", "sill") and not (p["kind"] == "lining" == q["kind"])] if p["kind"] == "lining" or p["part"] in (0, 2, 4, 5) and p["kind"] != "sill" else []
 
 
 def settled(P, J, more=.005, n=48, h=.008):
     """the collar of a shirt lies in the collar of the jacket: behind and at the sides it is narrower than that at every height, and shows by `more` and no farther"""
     from scipy.ndimage import distance_transform_edt, gaussian_filter, minimum_filter
-    over = [q for q in P if q["part"] == 3 and q["kind"] not in ("sill", "plain")]
+    shirt_ = next((i for i, p in enumerate(P) if p["kind"] == "shirt"), len(P)); over = [q for q in P[shirt_ + 1:] if q["part"] in (2, 3) and q["kind"] not in ("sill", "plain", "shirt")]
     if not over: return
     a, b = J["neck"], J["head"]; y0 = a[1] - .035; mid = lambda y: (a + (b - a) * ((y - a[1]) / (b[1] - a[1]))[:, None])[:, [0, 2]]
     def polar(x): d = x[:, [0, 2]] - mid(x[:, 1]); return np.hypot(*d.T), np.arctan2(d[:, 0], d[:, 1])
@@ -230,16 +258,36 @@ def settled(P, J, more=.005, n=48, h=.008):
         for q in ("_kd", "_kt", "_out"): p.pop(q, None)
 
 
-def calm(P, J, times=90):
+def mended(p, on, most=.45):
+    """holes in the cloth where `on` holds (a collar grown on a neckline that folded over) are closed; `most`: metres round a hole. The neck opening is longer"""
+    f, x = p["f"], p["x"]; d = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); _, i, c = np.unique(np.sort(d, 1), axis=0, return_index=True, return_counts=True); d = d[i[c == 1]]; d = d[on[d].all(1)]; to = {}
+    for a, b in d: to.setdefault(int(a), []).append(int(b))
+    new, tri, N, seen_ = [], [], len(x), set()
+    for a in list(to):
+        if a in seen_: continue
+        l = [a]
+        while l[-1] in to and len(l) < 400:
+            b = next((b for b in to[l[-1]] if b == a or b not in seen_ and b not in l), None)
+            if b is None or b == a: break
+            l.append(b)
+        shut_ = len(l) > 2 and a in to.get(l[-1], []); seen_.update(l)
+        if shut_ and np.linalg.norm(x[l] - x[l[1:] + l[:1]], axis=1).sum() < most: k = N + len(new); new.append(l); tri += [(b, a_, k) for a_, b in zip(l, l[1:] + l[:1])]
+    if not new: return
+    for q, z in list(p.items()):
+        if isinstance(z, np.ndarray) and len(z) == N and q != "f": m = np.array([z[l].mean(0) if z.dtype.kind == "f" else z[l[0]] for l in new]); m = np.array([np.r_[u[:2], z[l[0], 2], u[3:]] for u, l in zip(m, new)]) if q == "A" else m; p[q] = np.concatenate([z, m.astype(z.dtype)])
+    p["f"] = np.vstack([f, np.array(tri, f.dtype)]); p["n"] = normals(p["x"], p["f"]); print("      %s: %d holes in the collar closed" % (p["kind"], len(new)))
+
+
+def calm(P, J, times=160):
     """a collar that stands is stiff: the ripples of the simulation go out of it, more towards its edge"""
     for p in P:
         if p["kind"] not in ("down", "blouson", "gilet"): continue
-        x, f = p["x"], p["f"]; a = J["neck"]; w = smooth(a[1] - .03, a[1] + .015, x[:, 1]) * (np.hypot(x[:, 0] - a[0], x[:, 2] - a[2]) < .16) * .6
+        a = J["neck"]; x = p["x"]; mended(p, (x[:, 1] > a[1] - .04) & (np.hypot(x[:, 0] - a[0], x[:, 2] - a[2]) < .16)); x, f = p["x"], p["f"]; w = smooth(a[1] - .03, a[1] + .015, x[:, 1]) * (np.hypot(x[:, 0] - a[0], x[:, 2] - a[2]) < .16) * .6
         if (w > 0).sum() < 30: continue
         e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); b = np.zeros(len(x), bool); g, c = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0, return_counts=True); g = g[c == 1]; b[g.ravel()] = True; e = np.vstack([e[~(b[e[:, 0]] | b[e[:, 1]])], g]); u, v = np.vstack([e, e[:, ::-1]]).T; m = ~(b[u] & ~b[v]); u, v = u[m], v[m]
         i, j = np.vstack([np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)]).T; k = b[i] ^ b[j]; q, r = np.where(b[i[k]], j[k], i[k]), np.where(b[i[k]], i[k], j[k]); u, v = np.r_[u, q], np.r_[v, r]; n = np.maximum(np.bincount(u, minlength=len(x)), 1)[:, None]; y = x.copy()
         mean = lambda z: np.stack([np.bincount(u, z[v, k], len(z)) for k in range(3)], 1) / n
-        for _ in range(times): y += w[:, None] * (mean(y) - y); y -= w[:, None] * .98 * (mean(y) - y) if _ % 6 == 5 else 0
+        for _ in range(times): y += w[:, None] * (mean(y) - y); y -= w[:, None] * 1.035 * (mean(y) - y)          # and it keeps its height
         p["x"] = y; p["n"] = normals(y, f); [p.pop(q, None) for q in ("_kd", "_kt", "_out")]
         # its inner side goes on down to the shoulders, or one looks through between the turned-in edge and the body
         d = np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]); _, i, c = np.unique(np.sort(d, 1), axis=0, return_index=True, return_counts=True); d = d[i[c == 1]]; d = d[(w[d] > 0).all(1) & (p["A"][d, 2] == 8).all(1)]; o, N = np.unique(d), len(y)
@@ -271,7 +319,7 @@ def outside(P, J, deep=.11):
         if p["part"] != 2 or p["kind"] == "sill": continue
         c = p["x"][p["f"]].mean(1); k = np.flatnonzero(c[:, 1] > a[1] - deep)
         if not len(k): continue
-        o = a + (b - a) * ((c[k, 1] - a[1]) / (b[1] - a[1]))[:, None]; o[:, 1] = c[k, 1]; d = c[k] - o; l = np.linalg.norm(d, axis=1); hit = S.hit(o, d / l[:, None], 1.)[3] < l - .0012; keep = np.ones(len(p["f"]), bool); keep[k[hit & (l < (.10 if any(q["kind"] in ("gilet", "vest") for q in over) else .22))]] = False; p["f"] = p["f"][keep]; print("      %s: %d triangles round the neck lay outside" % (p["kind"], (~keep).sum()))
+        o = a + (b - a) * ((c[k, 1] - a[1]) / (b[1] - a[1]))[:, None]; o[:, 1] = c[k, 1]; d = c[k] - o; l = np.linalg.norm(d, axis=1); hit = S.hit(o, d / l[:, None], 1.)[3] < l - (.010 if p["kind"] != "shirt" and any(q["kind"] == "lining" for q in over) else .0012); keep = np.ones(len(p["f"]), bool); keep[k[hit & (l < (.10 if any(q["kind"] in ("gilet", "vest") for q in over) else .22))]] = False; p["f"] = p["f"][keep]; print("      %s: %d triangles round the neck lay outside" % (p["kind"], (~keep).sum()))
 
 
 def bare(W): return W[:, [BI["head"], BI["handL"], BI["handR"]]].sum(1) > .4
@@ -322,8 +370,10 @@ def under(p, v, f, over, gap, rounds=6, arm=None, free=None):
     if not over or not len(f): return v, f
     X, N, A = [], [], []
     for q, V, F, a in over:
+        if not len(F): continue
         t, b = strewn(V, F, .004); g = norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]))[t]; x = (V[F[t]] * b[..., None]).sum(1); flip = -1 if q["kind"] == "lining" else 1
         o = np.flatnonzero((q["A"][:, 2] != 8) & (q["A"][:, 2] != 5)); d, i = cKDTree(q["x"][o]).query(x, workers=8); k = (d < .015) & ((q["n"][o[i]] * g).sum(1) > .4); X.append(x[k]); N.append(g[k] * flip); A.append((a[F[t]] * b).sum(1)[k])
+    if not X: return v, f
     X, N, A = np.vstack(X), np.vstack(N), np.concatenate(A); v0, v = v, v.copy(); arm = np.zeros(len(v)) if arm is None else arm; T_ = [cKDTree(X[k]) if k.any() else None for k in (A < .65, A > .35)]; I_ = [np.flatnonzero(A < .65), np.flatnonzero(A > .35)]
     o = np.flatnonzero(p["A"][:, 2] != 8); t, b = strewn(v, f, .006); M = p["n"][o][cKDTree(p["x"][o]).query((v[f[t]] * b[..., None]).sum(1), workers=8)[1]] * (-1 if p["kind"] == "lining" else 1)
     def out(v):
@@ -339,6 +389,14 @@ def under(p, v, f, over, gap, rounds=6, arm=None, free=None):
         if free is not None: need = need * ~free
         v -= to * np.minimum(need, .012)[:, None]; m = v - v0; r = np.linalg.norm(m, axis=1); v = v0 + m * np.minimum(1, .026 / np.maximum(r, 1e-9))[:, None]
     t, b, g, n = out(v); bad = np.bincount(t, g > .0008, len(f)) / np.maximum(np.bincount(t, minlength=len(f)), 1); edge = np.zeros(len(v), bool); edge[rims(f).ravel()] = True; gone = (bad >= .34) & edge[f].any(1); gone &= True if free is None else ~free[f].any(1); return v, f[~gone]       # only at an edge: a hole is worse
+
+
+def within(p, v, f, gap=.003):
+    """the turned-in side of coarse cloth stays behind the cloth it belongs to: else it shows through in slits"""
+    k = p["A"][p.setdefault("_kd", cKDTree(p["x"])).query(v, workers=8)[1], 2] == 8; i = k[f].sum(1) >= 2; own = np.setdiff1d(np.unique(f[i]), np.unique(f[~i]))
+    if len(own) < 6 or i.all(): return v
+    a = limb(skinning(p, v)); free = np.ones(len(v), bool); free[own] = False; w = tuck(v, [{q: z for q, z in p.items() if q not in ("_out", "_kt")}], gap, .008, 1, free, a); w = np.where(free[:, None], v, w)
+    z = below(w, f[i][:, ::-1], [(w, f[~i], a)], gap, 2, a); return np.where(free[:, None], v, z)
 
 
 def skinning(p, v):
@@ -467,21 +525,22 @@ def shapes(P, k):
         ov = worn_over(P, next(i for i, q in enumerate(P) if q is p))
         if ov: free = bare(skinning(p, v)) if p["part"] == 0 else None; am = F_[id(p)][2]; v0 = tuck(v, ov, gap, reach, 2, free, am); v1 = below(v0, f, [(F_[id(q)][0], F_[id(q)][1][:, ::-1], F_[id(q)][2]) if q["kind"] == "lining" else F_[id(q)] for q in ov if id(q) in F_], (.0025, .004, .006)[k], arm=am) if p["kind"] != "lining" else v0; v = v1 if free is None else np.where((free & (skinning(p, v)[:, BI["neck"]] < .2))[:, None], v0, v1); 
         if ov: m = len(f); v, f = under(p, v, f, [(q, *F_[id(q)]) for q in ov if id(q) in F_], (.010, .010, .008)[k] if p["part"] == 4 else (.0015, .003, .004)[k], arm=am, free=free); lost = m - len(f); lost and print("      l%d %s: %d triangles outside" % (k, p["kind"], lost))
-        if ov: F_[id(p)] = (v, f, am)
+        if k == 0 and p["part"] in (2, 3, 4) and p["kind"] not in ("lining", "sill", "plain") and "A" in p: v = within(p, v, f)
+        if ov or k == 0: F_[id(p)] = (v, f, F_[id(p)][2])
         o.append((p, v, f))
     o.reverse()
     return o
 
 
 def main(name):
-    t0 = time.time(); say = lambda s: print("   %5.0f s  %s" % (time.time() - t0, s), flush=True); d = pickle.load(open(WORK + f"made/{name}.pkl", "rb")); P = [p for p in d["pieces"] if len(p["f"])]; d["pieces"] = P; J = d["J"]; out = WORK + f"baked/{name}/"; os.makedirs(out, exist_ok=True)
+    t0 = time.time(); say = lambda s: print("   %5.0f s  %s" % (time.time() - t0, s), flush=True); d = pickle.load(open(WORK + f"made/{name}.pkl", "rb")); P = unsilled([p for p in d["pieces"] if len(p["f"])]); d["pieces"] = P; J = d["J"]; out = WORK + f"baked/{name}/"; os.makedirs(out, exist_ok=True)
     # from the outside inwards: nothing comes through the cloth above it
     for i in reversed(range(len(P))):
         q = P[i]; ov = worn_over(P, i)
         if ov:
             q["x"] = tuck(q["x"], ov, .0022, free=bare(q["W"]) if q["part"] == 0 else None, arm=limb(q["W"])); q["n"] = normals(q["x"], q["f"])
             for k in ("_kd", "_kt", "_out"): q.pop(k, None)
-    rolled(P, J); calm(P, J); settled(P, J); outside(P, J)
+    rolled(P, J); calm(P, J); settled(P, J); outside(P, J); hidden(P)
     for p in P:                                                                  # round curls no long points stand out
         if p["kind"] == "wisps" and p["base"]["style"] in ("afro", "curly"):
             q = next(q for q in P if q["kind"] == "hair"); t = cKDTree(q["x"]); away, i = t.query(p["x"], workers=8); k = np.where(p["sort"][p["strip"]] == 0, .004, .010) if len(p["sort"]) != len(p["x"]) else np.where(p["sort"] == 0, .004, .010); far = away > k; p["x"] = np.where(far[:, None], q["x"][i] + (p["x"] - q["x"][i]) * (k / np.maximum(away, 1e-6))[:, None], p["x"])

@@ -141,9 +141,9 @@ def lay(B, M, walk, wide=0., stride=None, arms=None, lean=0., nod=None, chin=Non
         else: m = np.median(a, 0); spot[:] = m; h = np.zeros(n); yw = np.full(n, np.median(yw)); bend = np.zeros(n)
         if feet is not None and S in feet: spot[:, 0], spot[:, 2] = feet[S][0], feet[S][1]; yw = np.full(n, np.radians(feet[S][2]) * d)
         Ry_ = np.stack([turn(Y, np.degrees(t - yaw0)) @ np.eye(3) for t in yw]); Yq = np.stack([turn(Y, np.degrees(t)) for t in yw]); F = np.einsum("nij,njk,nkl->nil", Yq, Rx, np.stack([turn(Z, np.degrees(t)) for t in rl])); swing = np.einsum("nij,nj->ni", Yq, np.einsum("nij,nj->ni", Rx, piv) - piv); ankle = spot - swing; ankle[:, 1] = ank[1] + h - swing[:, 1]; un = turn(Y, np.degrees(-yaw0)); R["foot" + S] = F @ un; R["toe" + S] = np.einsum("nij,njk,nkl->nil", Yq, np.stack([turn(X, np.degrees(t)) for t in pit - bend]), np.stack([turn(Z, np.degrees(t)) for t in rl])) @ un
-        if walk:                                                                  # neither heel nor ball nor the tip of the toes goes into the ground
+        if walk:                                                                  # neither heel nor ball nor the tip of the toes goes into the ground, and in the swing they pass 13 mm over it
             u = norm(toe * [1, 0, 1]); knuckle = ankle + np.einsum("nij,j->ni", R["foot" + S], toe); pts = [ankle + np.einsum("nij,j->ni", R["foot" + S], np.array([0, -ank[1], 0]) + u * z) for z in (-.055, long)] + [knuckle + np.einsum("nij,j->ni", R["toe" + S], np.array([0, .006 - J["toe" + S][1], 0]) + u * z) for z in (.0, .085)]
-            up = np.maximum(-np.min([p[:, 1] for p in pts], 0), 0); up = np.maximum(up, smooth(np.concatenate([up] * 3)[:, None], 3)[n:2 * n, 0]) * (ph > end - .1); ankle[:, 1] += up
+            over = .013 * np.clip((ph - end - .06) / .1, 0, 1) * np.clip((.96 - ph) / .1, 0, 1) * (not run); up = np.maximum(over - np.min([p[:, 1] for p in pts], 0), 0); up = np.maximum(up, smooth(np.concatenate([up] * 3)[:, None], 3)[n:2 * n, 0]) * (ph > end - .1); ankle[:, 1] += up
         T2[S] = (ankle, kn)
     # nobody's legs are pulled longer than they are: the hips come down a little where they would be
     drop = 0

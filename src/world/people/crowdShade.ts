@@ -24,7 +24,7 @@ const THREADS = "10.417";
 export const CROWD_VERTEX = /* glsl */ `
 uniform highp usampler2D cwCorners; uniform highp usampler2D cwTris; uniform highp sampler2D cwMoves; uniform highp sampler2D cwWho; uniform highp sampler2D cwLooks;
 uniform highp vec4 cwDraw;
-vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); vec3 cwAt = vec3(0.0); float cwCloth = 0.0; bool cwDead = true;
+vec3 cwP = vec3(0.0); vec3 cwN = vec3(0.0, 1.0, 0.0); vec2 cwUV = vec2(0.0); float cwPart = 0.0; float cwLook = 0.0; float cwLayer = 0.0; vec3 cwWas = vec3(0.0); vec3 cwTint = vec3(0.5); vec3 cwAt = vec3(0.0); float cwCloth = 0.0; bool cwDead = true;
 vec4 cwR0 = vec4(0.0); vec4 cwR1 = vec4(0.0); vec4 cwR2 = vec4(0.0);
 void cwBones(float row, uint bones, vec3 w, float k) {
   for (int i = 0; i < 3; i++) {
@@ -62,7 +62,8 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
   int who = int(cwDraw.x + 0.5) + gl_InstanceID, form = int(cwDraw.y + 0.5), v = gl_VertexID;
   vec4 look4 = texelFetch(cwWho, ivec2(4, who), 0);
   cwLook = look4.z;
-  vec3 f = texelFetch(cwLooks, ivec2(form, int(cwLook)), 0).xyz;                 // first corner, first number of the triangle list, how many numbers
+  vec4 f = texelFetch(cwLooks, ivec2(form, int(cwLook)), 0);                     // first corner, first number of the triangle list, how many numbers, layer of its pictures
+  cwLayer = f.w;
   if (float(v) >= f.z) return;
   float t = cwDraw.z;
   vec4 a = texelFetch(cwWho, ivec2(0, who), 0), b = texelFetch(cwWho, ivec2(1, who), 0), p = mix(a, b, t);
@@ -102,7 +103,7 @@ varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vC
   CUSTOM_VERTEX_MAIN_END: /* glsl */ `
     vec4 cw_a = viewProjection * vec4(cwP, 1.0), cw_b = viewProjection * vec4(cwWas, 1.0);
     vCwGo = min(cw_a.w, cw_b.w) > 0.1 ? (cw_a.xy / cw_a.w - cw_b.xy / cw_b.w) * vec2(960.0, 540.0) : vec2(0.0);
-    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec3(cwLook, cwDraw.y, cwCloth); vCwAt = cwAt; gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
+    vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec3(cwLayer, cwDraw.y, cwCloth); vCwAt = cwAt; gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
 };
 
 const FRAGMENT = {

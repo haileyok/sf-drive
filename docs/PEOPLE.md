@@ -56,6 +56,8 @@ the game scales to `tall` afterwards. Whoever is 1.60 m tall is modelled at 1.72
 For `l1` to `l3`, a set for each look: `colour` 512 x 512, sRGB, **without** what the palette gives (grey folds and weave for cloth that is tinted, real colour for prints and skin's
 reds); `tint` 512, grey: how much the palette colours here (the colour is `colour * mix(1, palette * 2, tint)`, so half grey under full tint is the palette's own colour); `bump` 256: normal's x and y and the
 roughness; `hollow` 256, grey: how much sky it sees. `l0` brings the four at 1024 with an unwrapping of its own; `l1` to `l3` share one. No picture with alpha (browsers multiply it in). All people together at most 70 MB on the card and 14 MB to load before the first one is seen.
+The finest form is on the card for the 12 nearest looks only (`SEATS` in crowd.ts: 12 layers of 1024, 16,384 corners and 49,152 list numbers each, about 38 MB packed): it is fetched when somebody with that look comes within 24 m, one look
+at a time, and whoever has no seat is drawn as `l1`. So a new look costs its `l1` to `l3` and their pictures (about 0.45 MB on the card, 0.15 MB to load), and as many draws and binds as before: none. For pictures, `crowd.show([looks])` seats those looks.
 
 ## Colours
 `people.json` lists for each look what may be combined: `{ "name", "body", "tall": [m, m], "kind": ["office","street","tourist","home","sport","night","old"], "tint": { "skin": [[r,g,b],..], "hair": [..],

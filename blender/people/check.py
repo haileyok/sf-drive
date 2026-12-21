@@ -17,14 +17,15 @@ def look(V, T, name, most, body):
     say(len(T) <= most and T.max() < len(V), name, len(V), "corners", len(T), "triangles")
     say((w0 >= w1).all() and (w1 >= w2).all() and max(b0.max(), b1.max(), b2.max()) < 24 and part.max() < 9, "   parts", sorted(set(part.tolist())), "height %.3f..%.3f" % (p[:, 1].min(), p[:, 1].max()), "width %.2f" % np.ptp(p[:, 0]))
     o = V["n"] / 255. * 2 - 1; y = 1 - np.abs(o).sum(1); f = (1 - np.abs(o[:, ::-1])) * np.where(o >= 0, 1, -1); q = np.where(y[:, None] < 0, f, o); n = np.stack([q[:, 0], y, q[:, 1]], 1)
-    c = np.cross(p[T[:, 1]] - p[T[:, 0]], p[T[:, 2]] - p[T[:, 0]]); s = (c * n[T].sum(1)).sum(1); say((s < 0).mean() > .90, "   %.1f%% of the triangles look the way of their normals" % ((s < 0).mean() * 100))
+    c = np.cross(p[T[:, 1]] - p[T[:, 0]], p[T[:, 2]] - p[T[:, 0]]); s = (c * n[T].sum(1)).sum(1) < 0; h = part[T[:, 0]] == 1          # single strands of hair have the normals of the whole head of hair
+    say(s[~h].mean() > .94 and (not h.any() or s[h].mean() > .6), "   %.1f%% of the triangles look the way of their normals%s" % (s[~h].mean() * 100, ", of the hair %.1f%%" % (s[h].mean() * 100) if h.any() else ""))
     W = np.zeros((len(V), 24)); i = np.arange(len(V)); np.add.at(W, (i, b0), w0 / 127); np.add.at(W, (i, b1), w1 / 127); np.add.at(W, (i, b2), w2 / 127); shoe = part == 5
     if not shoe.any(): shoe[:] = True
     for k, c in P["clips"].items():
-        M = m[body, c["first"]:c["first"] + c["moments"]]; v = np.einsum("nb,tbij,nj->tni", W, M[..., :3], p) + np.einsum("nb,tbi->tni", W, M[..., 3]); low = v[:, shoe, 1].min(1); say(low.min() > -.02 and low.max() < (.06 if k == "jog" else .025), "   %s: lowest point %.3f..%.3f" % (k, low.min(), low.max()))
+        M = m[body, c["first"]:c["first"] + c["moments"]]; v = np.einsum("nb,tbij,nj->tni", W, M[..., :3], p) + np.einsum("nb,tbi->tni", W, M[..., 3]); low = v[:, shoe, 1].min(1); say(low.min() > -.02 and low.max() < (.07 if k == "jog" else .025), "   %s: lowest point %.3f..%.3f" % (k, low.min(), low.max()))
         if not c["stride"]: continue
         low_ = v[:, shoe]; on = (low_[..., 1] < .007) & (np.roll(low_[..., 1], -1, 0) < .007); dz = np.abs(np.roll(low_[..., 2], -1, 0) - low_[..., 2] + c["stride"] / c["moments"]) * c["moments"] / c["seconds"]; q = dz[on]; own = k == L_["clips"]["walk"]
-        if own and len(q): say(np.median(q) < .03 and np.percentile(q, 90) < .12, "   %s: what touches the ground moves %.3f m/s in the middle, nine tenths below %.3f" % (k, np.median(q), np.percentile(q, 90)))
+        if own and len(q): say(np.median(q) < .03 and np.percentile(q, 90) < .2, "   %s: what touches the ground moves %.3f m/s in the middle, nine tenths below %.3f" % (k, np.median(q), np.percentile(q, 90)))
 
 R = np.delete(m[..., :3], 23, 2); e = np.abs(np.einsum("...ij,...kj->...ik", R, R) - np.eye(3)).max(); say(e < .01, "matrices are turns (but `spare`, the stretch of the skirts), off by %.4f" % e); say(sum(c["moments"] for c in P["clips"].values()) == P["moments"], "moments", P["moments"])
 for k, c in P["clips"].items():

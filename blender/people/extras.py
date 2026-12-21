@@ -1,6 +1,6 @@
 """What finishes a garment: edges with thickness, bands, collars and lapels, buttons; and the body itself as pieces. Everything hangs on the rims of a mesh."""
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, minimum_filter1d
 from scipy.spatial import cKDTree
 from forms import loops, smooth
 from mh import BI, base, norm, normals
@@ -82,10 +82,24 @@ def clear(q, w, k0, thick, margin=.0015):
     q["x"][k0:] = x; q["n"] = normals(q["x"], q["f"]); return q
 
 
-def neckband(q, r, wide=.020, thick=.0022, up=.22, inwards=.42):
-    """the ribbed band of a tee or a sweater"""
-    p, i, n, s = around(q, r, 5.); c = p.mean(0); d = norm(-i + np.array([0, up, 0]) + norm((c - p) * [1, 0, 1]) * inwards); a = q["A"][r].copy(); a[:, 0] = s; a[:, 2] = 5; X, A = [], []
-    for k, h in ((0., 1.), (.33, 1.35), (.66, 1.3), (1., .9)): b = a.copy(); b[:, 1] = k * wide; X.append(p + d * wide * k + n * thick * h); A.append(b)
+def even(q, r, w, reach=.055, soft=13.):
+    """a neck opening is sewn to a band or a collar that keeps its form: the ripples and folds of the simulation go out of the rim, and the cloth beside it comes along"""
+    J = w.J; c = J["neck"]; rest = q["A"][:, 4:7]; t = np.degrees(np.arctan2(rest[r, 0] - c[0], rest[r, 2] - c[2])); p = q["x"][r]; k = np.exp(-(((t[:, None] - t[None] + 180) % 360 - 180) / soft) ** 2 / 2); L = np.linalg.norm(np.roll(p, -1, 0) - p, axis=1); k = k * (L + np.roll(L, 1))[None].clip(1e-4, .008); k /= k.sum(1)[:, None]; m = k @ p; m = m.mean(0) + (m - m.mean(0)) * (1 + np.radians(soft) ** 2 / 2); d = m - p
+    on = np.flatnonzero(np.hypot(rest[:, 0] - c[0], rest[:, 2] - c[2]) < .2); dist, i = cKDTree(rest[r]).query(rest[on], 3); h = np.clip(1 - dist[:, 0] / reach, 0, 1); q["x"] = q["x"].copy(); q["x"][on] += (d[i].mean(1)) * (h * h * (3 - 2 * h))[:, None]; q["x"][r] = m
+    P = w.P; v = P.v; n = normals(v, w.f); u = np.unique(w.f); dist, i = cKDTree(v[u]).query(q["x"][on], 4); i = u[i]; g = ((q["x"][on][:, None] - v[i]) * n[i]).sum(-1).mean(1); q["x"][on] += norm(n[i].mean(1)) * (np.clip(.0035 - g, 0, .012) * (dist[:, 0] < .03))[:, None]; q["n"] = normals(q["x"], q["f"]); return float(np.linalg.norm(d, axis=1).max())
+
+
+def room(w, p, d, most, give=.006, gap=.003, closed=True):
+    """how far each place of a rim can go up along d before it is under the jaw: what is higher would be pushed off the neck. give: metres it may stand off"""
+    P = w.P; v = P.v; n = normals(v, w.f); u = np.unique(w.f); T = cKDTree(v[u]); a, b = P.J["neck"], P.J["head"]; top = np.full(len(p), most); o = norm((p - (a + (b - a) * ((p[:, 1:2] - a[1]) / (b[1] - a[1])))) * [1, 0, 1])
+    for h in np.arange(most, .003, -.003): x = p + d * h + o * give; t, i = T.query(x, 4); i = u[i]; g = ((x[:, None] - v[i]) * n[i]).sum(-1).mean(1); top = np.where((g < gap) & (t[:, 0] < .03), h, top)
+    k = max(2, int(len(p) * .035)); md = "wrap" if closed else "nearest"; return gaussian_filter1d(minimum_filter1d(top, 2 * k + 1, mode=md), k, mode=md)
+
+
+def neckband(q, r, wide=.020, thick=.0022, up=.22, inwards=.42, w=None):
+    """the ribbed band of a tee or a sweater; with the wearer it ends below the jaw"""
+    p, i, n, s = around(q, r, 5.); c = p.mean(0); d = norm(-i + np.array([0, up, 0]) + norm((c - p) * [1, 0, 1]) * inwards); wide = np.maximum(room(w, p, d, wide + .006) - .006, .012)[:, None] if w is not None and wide > .025 else wide; a = q["A"][r].copy(); a[:, 0] = s; a[:, 2] = 5; X, A = [], []
+    for k, h in ((0., 1.), (.33, 1.35), (.66, 1.3), (1., .9)): b = a.copy(); b[:, 1] = k * np.max(wide); X.append(p + d * wide * k + n * thick * h); A.append(b)
     r = rows(q, r, X, A); lip(q, r, .004, .034); return q
 
 
@@ -96,7 +110,7 @@ def rollneck(q, r, w, high=.044, off=.006, thick=.004, fall=1.05, seed=2):
     def neck(y):
         da = np.abs((ang[None] - mine[:, None] + np.pi) % (2 * np.pi) - np.pi); k = np.exp(-(da / .16) ** 2 - ((h[None] - y[:, None]) / .010) ** 2) + 1e-9; g = (k * rad[None]).sum(1) / k.sum(1); return gaussian_filter1d(g, m * .02, mode="wrap")
     wave = lambda k, f: .0011 * np.sin(s / S * 2 * np.pi * f + k * 2.1 + seed) + .0008 * np.sin(s / S * 2 * np.pi * (f * 2 + 1) - k * 1.3); X, A = [], []; R0 = np.linalg.norm((p - axis(y0)) * [1, 0, 1], axis=1); base_ = q["A"][r].copy(); base_[:, 0] = s; base_[:, 2] = 5; run = 0.; prev = p; low = neck(top)
-    y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0))
+    y1 = gaussian_filter1d(y0, m * .05, mode="wrap"); top = np.median(y0) + high + .25 * (y1 - np.median(y0)); top = np.minimum(top, y1 + np.maximum(room(w, p, np.tile([0, 1., 0], (m, 1)), high + .03) - .008, .018))
     for k, t in enumerate((.16, .34, .54, .78, 1., 1.05, .98, .80, .60, .35, 1 - fall)):
         out = k > 4; y = (y1 if t > .3 or out else .5 * y0 + .5 * y1); y = y + (top - y) * min(t, 1.05) + (.0015 * np.sin(s / S * 12.6 + 1) if k > 7 else 0); g = np.maximum(neck(y), low * .97) + off; g = g + (R0 - g) * (max(1 - t / .50, 0) ** 1.7 if not out else .28 * max(1 - (t + .1) / .5, 0) ** 1.5); g = g + wave(k if not out else k * .5, 5) + (thick * (0, .9, 2.0, 2.5, 2.8, 2.9, 2.7)[k - 4] if k > 4 else 0); x = axis(y) + d * g[:, None]; x[:, 1] = y; run += np.linalg.norm(x - prev, axis=1).mean(); prev = x; c = base_.copy(); c[:, 1] = run; X.append(x); A.append(c)
     e = A[-1].copy(); e[:, 2] = 8; o = d * thick; X += [X[-1] - o * .5 - [0, .0014, 0], X[-1] - o + [0, .001, 0]]; A += [e, e]; own = add(q, q["x"][r].copy(), np.zeros((0, 3), int), q["A"][r].copy(), q["W"][r].copy()); rows(q, own, X, A, W=q["W"][r], back=True); return q
@@ -136,9 +150,9 @@ def begin(q, r, front=True):
     a = q["A"][r]; z = a[:, 6] - 9 * np.abs(a[:, 4]); r = np.roll(r, -int(np.argmax(z))); r = np.r_[r, r[:1]]; r = r[1:-1]; p, i, n, s = around(q, r, 6., False); return r, p, i, n, q["A"][r], s
 
 
-def shirtcollar(q, r, stand=.030, wide=.043, point=.072, gap=.004, thick=.0022, lift=.0035):
+def shirtcollar(q, r, w, stand=.024, wide=.040, point=.068, gap=.004, thick=.0022, lift=.0035):
     """stand and fall of a buttoned shirt: points in front"""
-    r, p, i, n, a, s = begin(q, r); S = s[-1]; f = np.minimum(s, S - s); h = stand * smooth(-.004, .05, f) * (1 - .18 * smooth(.06, 0, f)) + .010; wd = wide + (point - wide) * smooth(.075, .006, f) * smooth(-.002, .012, f + .006); U = norm(np.array([0, 1., 0]) - i * .15 + norm((p.mean(0) - p) * [1, 0, 1]) * .22); fold = p + U * h[:, None] + n * .0015; return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .008 + .25 * h)
+    r, p, i, n, a, s = begin(q, r); S = s[-1]; f = np.minimum(s, S - s); h = stand * smooth(-.004, .05, f) * (1 - .18 * smooth(.06, 0, f)) + .008; wd = wide + (point - wide) * smooth(.075, .006, f) * smooth(-.002, .012, f + .006); U = norm(np.array([0, 1., 0]) - i * .15 + norm((p.mean(0) - p) * [1, 0, 1]) * .22); h = np.minimum(h, np.maximum(room(w, p, U, .050, closed=False) - .008, .010)); fold = p + U * h[:, None] + n * .0015; return over(q, r, p, i, n, a, s, h, wd, fold, U, lift, thick, .008 + .25 * h)
 
 
 def hood(q, r, deep=.235, stand=.034, thick=.004, seed=1):
