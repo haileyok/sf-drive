@@ -292,6 +292,7 @@ async function start() {
     player?.toggle(!!then.walk);
     drives(then.drive);
   }
+  if (Math.hypot(camera.position.x + 1560, camera.position.z + 250) < 40 && Math.abs(camera.yaw - (80 * Math.PI) / 180) < 0.2) houses.begin("data/buildings/first.bin");
   here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
   let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0;
