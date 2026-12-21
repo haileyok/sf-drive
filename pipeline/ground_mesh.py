@@ -208,6 +208,10 @@ def numbers(k):
     return two
 
 
+# floors of models that lie lower than the ground around them, as outlines: the old Mission Dolores beside its basilica (landmarks' model)
+MODEL_FLOORS = [[(-914.9, -1561.1), (-917.0, -1535.3), (-922.2, -1535.7), (-942.3, -1534.6), (-941.7, -1542.2), (-921.1, -1561.6)]]
+
+
 def under_houses():
     """Where no one sees the ground, or shops have their floors: {(i, j): (areas inside the houses, those of them that are shops)}, as the last run
     of the buildings set them (public/data/buildings, WORK/shops.json). Landmarks keep their ground, and so does what hangs over a street."""
@@ -220,6 +224,7 @@ def under_houses():
             if not b.get("landmark"):
                 P += [shapely.Polygon(np.reshape(p["ring"], (-1, 2)) + o, [np.reshape(h, (-1, 2)) + o for h in p.get("holes", [])])
                       for p in b["parts"] if p["y0"] <= b["base"] + 0.5]
+    P += [shapely.Polygon(r).buffer(RIM, join_style="mitre") for r in MODEL_FLOORS]            # these have no rim of ground inside
     for rows in json.loads((WORK / "shops.json").read_text()).values():
         for _, _, x0, z0, x1, z1, *_ in rows:
             a, b = np.array([x0, z0]), np.array([x1, z1])
