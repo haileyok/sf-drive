@@ -59,9 +59,20 @@ class WaterPlugin extends MaterialPluginBase {
             float up = (s.b > 1.2 ? s.b + 0.7 * s.g : 0.0) - P.y - rise * d, k = (1.0 - hid) * clamp(up / (0.6 + 0.08 * d), 0.0, 1.0);
             if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.07 * cityLamp.x * q * q); hid += k; }
           }
-          // a lamp hangs nine metres over the water; the middle of the pool it throws on the quay says where
-          vec2 g = P.xz + to * min(8.0 / max(rise, 0.02), 160.0), u = cityUv(g);
-          if (cityLamp.x > 0.001 && min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; float w = dot(q, vec3(0.3333)); c += (1.0 - 0.7 * hid) * mix(q, vec3(w), 0.4) * w * w * 12.0 * cityLamp.x; }
+          // A lamp hangs nine metres over the water. The waves tilt far more along the line of sight than one sees across it, so it is drawn out into one column
+          // towards the eye: the sum over all places on that line, each as bright as the share of waves that are tilted just right for it. The ripples only
+          // push the line aside and make it a little lighter and darker, there is no threshold that could cut it into flakes.
+          if (cityLamp.x > 0.001) {
+            vec3 v = P - vEyePosition.xyz; float vl = max(length(v.xz), 0.05), vr = max(-v.y, 0.0) / vl; vec2 vt = v.xz / vl, va = vec2(-vt.y, vt.x);
+            vec2 fr = texture2D(wNoise, vec2(dot(P.xz, va) * 0.33, dot(P.xz, vt) * 1.5) + vec2(wTime * 0.05, -wTime * 0.07)).rb - 0.5;
+            float side = (dot(R.xz / flat_, va) * 0.10 + fr.y * 0.10) * (1.0 - smoothstep(40.0, 160.0, vl)); vec3 sum = vec3(0.0);
+            for (float d = 4.0 * (1.0 + 0.12 * fr.x); d < 90.0; d *= 1.17) {
+              float t = (8.0 / d - vr) * 0.5 / 0.17;                                   // the tilt it takes, in units of the waves' usual one
+              vec2 u = cityUv(P.xz + (vt + va * side) * d);
+              if (min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; float w = dot(q, vec3(0.3333)); w *= w; sum += q * w * w * exp(-t * t) / d; }   // the map holds the pool on the ground, eight metres wide: only its middle is the lamp
+            }
+            c += (1.0 - 0.5 * hid) * sum * (1.0 + 0.7 * fr.x) * 150.0 * cityLamp.x;
+          }
           return vec4(c, hid);
         }`,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: /* glsl */ `
