@@ -20,11 +20,13 @@ import shapely
 import triangle as trilib
 
 import ground_decks
+import ground_drops
 import ground_plazas
 import ground_lawn
 import ground_levels as gl
 import ground_lots
 import ground_profile as gp
+import ground_ways
 import ground_yards
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id
@@ -92,8 +94,13 @@ def _init(far=False):
     _g["tiles"], _g["decks"] = t, d
     _g["green"] = greenness()
     import ground_walls
-    _g["walls"] = ground_walls.tiles(pickle.load(open(WORK / "ground_walls.pkl", "rb")))
-    _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb"))
+    D = pickle.load(open(WORK / "ground_drops.pkl", "rb"))
+    _g["near"] = np.load(WORK / "ground_drops_near.npy", mmap_mode="r")
+    _g["drops"] = ground_drops.Lines(D, np.array(_g["H"]["lot"], np.float32)) if not far else None
+    _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"])
+    _g["gaps"] = shapely.STRtree(D["gaps"])
+    _g["ways"] = np.array([w["corridor"] for w in D["ways"]], dtype=object)
+    _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb")) | dict(paved=pickle.load(open(WORK / "ground_yards_paved.pkl", "rb")))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
     _g["portals"] = shapely.union_all(W["portals"]) if W["portals"] and not far else None
@@ -228,25 +235,41 @@ def under_houses():
 
 def empty(i, j, F):
     """The tile's faces and retaining walls without what is inside the houses. Streets stay but for the shops, and so does what passes below."""
-    walls, got = _g["walls"].get((i, j)), _g["houses"].get((i, j))
-    if not got:
-        return F, walls
-    hole, room = (shapely.union_all(np.array(g, dtype=object)) for g in got)
+    walls, got, drops = _g["walls"].get((i, j)), _g["houses"].get((i, j)), [g for _, g in _g["drops"].tiles.get((i, j), [])]
     box = shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
+    gaps = _g["gaps"].geometries[_g["gaps"].query(box, predicate="intersects")]            # front yards that a public stair goes through
+    if not got and not drops and not len(gaps):
+        return F, walls, None
+    hole, room = (shapely.union_all(np.array(g, dtype=object)) for g in got or ([], []))
     # one arrangement with common corners for all; the faces have theirs on the millimetre grid already
-    lines = [f[0].boundary for f in F] + [h.boundary.intersection(box) for h in (hole, room) if not h.is_empty]
-    cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(shapely.union_all(np.array(lines, dtype=object), grid_size=0.001))))
+    lines = [f[0].boundary for f in F] + [h.boundary.intersection(box) for h in (hole, room, *gaps) if not h.is_empty] + drops
+    net = shapely.get_parts(shapely.union_all(np.array(lines, dtype=object), grid_size=0.001))
+    cells = shapely.get_parts(shapely.polygonize(net))
     cells = cells[shapely.area(cells) > 1e-5]
     rep = shapely.point_on_surface(cells)
     out = [shapely.contains_xy(h, *shapely.get_coordinates(rep).T) for h in (hole, room)]
     a, b = shapely.STRtree([f[0] for f in F]).query(rep, predicate="within")
-    F = [(cells[c], *F[k][1:]) for c, k in dict(zip(a, b)).items() if F[k][4] or F[k][1] == "water" or not out[F[k][1] == "road"][c]]
+    way = np.zeros(len(cells), bool)
+    way[shapely.STRtree(rep).query(_g["ways"], predicate="dwithin", distance=0.06)[1]] = True             # slivers beside them as well
+    F = [(cells[c], *(("path", -1, 0, F[k][4]) if way[c] and F[k][3] <= -10 else F[k][1:]))
+         for c, k in dict(zip(a, b)).items() if F[k][4] or F[k][1] == "water" or not out[F[k][1] == "road"][c]]
     if walls:
         t = walls["index"]
         s = ~shapely.contains_xy(hole, *(walls["position"][:, [0, 2]] + [i * TILE, j * TILE]).T)[t].all(1)
         u, ix = np.unique(t[s], return_inverse=True)
         walls = {**walls, "index": ix.reshape(-1, 3), **{k: walls[k][u] for k in ("position", "normal", "uv")}} if s.any() else None
-    return F, walls
+    if not drops:
+        return F, walls, None
+    # which of the net's lines are walls inside a lot
+    c, own = shapely.get_coordinates(net, return_index=True)
+    s = np.nonzero(own[1:] == own[:-1])[0]
+    s = s[np.isin(own[s], shapely.STRtree(net).query(np.array(drops, dtype=object), predicate="dwithin", distance=0.002)[1])]
+    a, b = c[s], c[s + 1]
+    tree = shapely.STRtree(drops)
+    p, q = tree.query(shapely.points(a), predicate="dwithin", distance=0.0025)
+    r, t = tree.query(shapely.points(b), predicate="dwithin", distance=0.0025)
+    s = np.unique(np.intersect1d(p * len(drops) + q, r * len(drops) + t) // len(drops))
+    return F, walls, np.round(np.column_stack([a[s], b[s]]) * 1000).astype(np.int64)
 
 
 def greenness():
@@ -313,7 +336,7 @@ def split_edges(a, b, tol, minlen, kind, levs, kerbs, maxlen=24.0):
         m = np.nonzero((k != 0) & long)[0]
         if len(m):
             err[m] = np.maximum(err[m], errors(a[m], b[m], lambda p: road(p, levs[0], kerbs)[0]))
-        sp = ((err > tol[owner]) & long) | (L > maxlen)
+        sp = ((err > tol[owner]) & long) | (L > (maxlen if np.isscalar(maxlen) else maxlen[owner]))
         done.append((owner[~sp], par[~sp], a[~sp], b[~sp]))
         m = np.round((a[sp] + b[sp]) / 2, 4)
         pm = par[sp].mean(1)
@@ -334,15 +357,20 @@ def interior(i, j, names, faces, lev, TOL=TOL, MINSTEP=MINSTEP, least=2):
 
     n = int(TILE)
     x0, z0 = int(i * TILE - X0), int(j * TILE - Z0)
-    h = np.array(_g["H"][lev][z0:z0 + n + 1, x0:x0 + n + 1], float)
+    s = np.s_[z0:z0 + n + 1, x0:x0 + n + 1]
+    h = np.array(_g["H"][lev][s], float)
     T = Affine(1, 0, i * TILE - 0.5, 0, 1, j * TILE - 0.5)
     tolv = np.array([TOL[c] for c in names])
     mins = np.array([MINSTEP.get(c, least) for c in names])
     ids = rasterize([(f, k + 1) for k, f in enumerate(faces)], (n + 1, n + 1), transform=T, dtype=np.int32)
     tol = np.concatenate([[9.0], tolv])[ids]
     mn = np.concatenate([[64], mins])[ids]
+    if lev == "road":                 # beside a wall inside a lot there are two levels, each of them smooth
+        open_ = np.concatenate([[False], np.isin(names, LOTS)])[ids] & (np.array(_g["near"][s]) > 0)
+        h[open_] = np.array(_g["H"]["lot"][s])[open_]
+        tol[open_ & (np.array(_g["near"][s]) == 2)] = 9.0
     if lev != "deck":
-        tol[np.array(_g["bld"][z0:z0 + n + 1, x0:x0 + n + 1]) == 8] = 9.0
+        tol[np.array(_g["bld"][s]) == 8] = 9.0
     pts = {}
     active = np.ones((8, 8), bool)      # cells of 32 m
     s = 32
@@ -376,10 +404,10 @@ def tile(ij):
     F = _g["tiles"].get((i, j))
     if not F:
         return None
-    F, walls = empty(i, j, F)
+    F, walls, cuts = empty(i, j, F)
     two = any(w.intersects(shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)) for w in _g["windows"])
     # streets, lots behind their walls, and the lower level where there is one
-    meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "road")
+    meshes, lost, extra = layer(i, j, F, ("upper", "lot", "lower") if two else ("street", "lot"), "road", cuts)
     D = _g["decks"].get((i, j))
     if D:
         more, *_ = layer(i, j, D, ("deck",), "deck")
@@ -397,8 +425,9 @@ def tile(ij):
     return tile_id(i, j), sum(len(q["index"]) for q in meshes), path.stat().st_size, lost, extra, cnt
 
 
-def layer(i, j, F, levs, quad):
-    """Meshes of the faces F. levs: the height fields of streets, lots (and level 1); quad: the one the interior points come from."""
+def layer(i, j, F, levs, quad, cuts=None):
+    """Meshes of the faces F. levs: the height fields of streets, lots (and level 1); quad: the one the interior points come from.
+    cuts: walls inside the lots (ground_drops.py) as pieces of the faces' net, millimetres (n, 4): the ground has two heights along them."""
     org = np.array([i * TILE, j * TILE])
     polys, names = [f[0] for f in F], [f[1] for f in F]
     side, block, level = np.array([f[2] for f in F]), np.array([f[3] for f in F]), np.array([f[4] for f in F])
@@ -417,8 +446,14 @@ def layer(i, j, F, levs, quad):
     segs[flip] = segs[flip][:, [2, 3, 0, 1]]
     ok = (segs[:, :2] != segs[:, 2:]).any(1)
     segs, own = segs[ok], own[ok]
-    ue, inv = np.unique(segs, axis=0, return_inverse=True)
-    inv = inv.ravel()
+    if cuts is None or deck:
+        cuts = np.zeros((0, 4), np.int64)
+    flip = (cuts[:, 0] > cuts[:, 2]) | ((cuts[:, 0] == cuts[:, 2]) & (cuts[:, 1] > cuts[:, 3]))
+    cuts[flip] = cuts[flip][:, [2, 3, 0, 1]]
+    ue, inv = np.unique(np.concatenate([segs, cuts]), axis=0, return_inverse=True)
+    inv, incut = inv.ravel(), np.zeros(len(ue), bool)
+    incut[inv[len(segs):]] = True
+    inv = inv[:len(segs)]
     yard = np.where(block <= -10, -10 - block, -1)          # these are planes and need no more points
     tol = np.full(len(ue), 9.0)
     np.minimum.at(tol, inv, np.where(yard >= 0, 9.0, [TOL[c] for c in names])[own])
@@ -431,7 +466,9 @@ def layer(i, j, F, levs, quad):
     tol[border] = 0.005                       # a rule the neighbour can repeat without knowing our classes
     ml[border] = 1.0
     kind[border] = 2
-    _, A, B = split_edges(a, b, tol, ml, kind, levs, kerbs[0])
+    incut &= ~border
+    tol[incut], ml[incut], kind[incut] = 9.0, 1.0, 0
+    of, A, B = split_edges(a, b, tol, ml, kind, levs, kerbs[0], np.where(incut, 3.0, 24.0))
     key, vinv = np.unique(np.round(np.concatenate([A, B]) * 10000).astype(np.int64), axis=0, return_inverse=True)
     vinv = vinv.ravel()
     V = key / 10000.0
@@ -465,8 +502,10 @@ def layer(i, j, F, levs, quad):
     ar = (p1[:, 0] - p0[:, 0]) * (p2[:, 1] - p0[:, 1]) - (p1[:, 1] - p0[:, 1]) * (p2[:, 0] - p0[:, 0])
     T[ar < 0] = T[ar < 0][:, [0, 2, 1]]
     # every group has heights of its own; where two agree they are welded, elsewhere a wall joins them
-    nw = len(W)
     grp = 3 * (0 if deck else level[fid]) + knd[fid]
+    # along a wall inside a lot the lot's own corners are there twice, once above and once below
+    T, W, base, double = sectors(T, W, (grp == LOT) & (yard[fid] < 0), E[incut[of]])
+    nw = len(W)
     yids, y = np.unique(yard[fid], return_inverse=True)
     grp = np.where(yard[fid] >= 0, 6 + y, grp)
     ng = 6 + len(yids)
@@ -497,6 +536,14 @@ def layer(i, j, F, levs, quad):
         else:
             lev = levs[1] if lv == 0 and not deck else lev
             H[q, u], G[q, u] = height(W[u], lev) + CURB_H, gp.slope(_g["H"][lev], W[u])
+            if q == LOT and _g["drops"] is not None and not deck:
+                beside(u, W, H[q], G[q], double)
+    for v, w in zip(range(len(base) - 1, -1, -1), base[::-1]):          # what else meets at a doubled corner
+        if v == w:
+            break
+        for q in np.nonzero(used[:, w])[0]:
+            if q != LOT:
+                used[q, v], H[q, v], G[q, v], dip[v] = True, H[q, w], G[q, w], dip[w]
     for q in (0, 3):                          # one height for the foot of the kerb
         m = used[q + ROAD] & used[q + PAVE]
         H[q + ROAD, m] = H[q + PAVE, m]
@@ -516,7 +563,8 @@ def layer(i, j, F, levs, quad):
                 m &= np.abs(H[q] - H[lo]) < 0.06
                 H[q, m] = H[lo, m]
     meshes = []
-    steps(meshes, W, T, grp, cls, H, org)
+    looks = np.array([1] * 6 + [ground_yards.wall_look(_g["yards"], k) if k >= 0 else 1 for k in yids])
+    steps(meshes, W, T, grp, cls, H, org, base, looks)
     code = np.full(len(T), -1)
     m = (grp == PAVE) & (not deck)
     if m.any():
@@ -658,6 +706,97 @@ def layer(i, j, F, levs, quad):
     return meshes, lost, extra
 
 
+def sectors(T, W, lot, E):
+    """The mesh with a vertex of its own for every side of the walls E (pairs of vertices) that the lots' triangles have around it.
+    -> T, W, the vertex each one was, and for the vertices on walls [(vertex, a direction into its side, walls' other ends that bound the side)]"""
+    nw = len(W)
+    base = np.arange(nw)
+    if not len(E):
+        return T, W, base, []
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    wall = np.unique(np.concatenate([E[:, 0] * nw + E[:, 1], E[:, 1] * nw + E[:, 0]]))
+    t = np.nonzero(lot)[0]
+    c = np.concatenate([t * 3, t * 3 + 1, t * 3 + 2])                       # corners: 3 * triangle + place; the edge from there to the next
+    f = T.ravel()
+    nxt = (c // 3) * 3 + (c % 3 + 1) % 3
+    code, rev = f[c] * nw + f[nxt], f[nxt] * nw + f[c]
+    o = np.argsort(code)
+    k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
+    hit = code[o][k] == rev
+    # a wall counts only with lots on both sides
+    ok = hit & ~np.isin(code, wall)
+    c0, c1 = c[ok], c[o][k][ok]                                              # c0: v -> u here, c1: u -> v there
+    n0, n1 = (c0 // 3) * 3 + (c0 % 3 + 1) % 3, (c1 // 3) * 3 + (c1 % 3 + 1) % 3
+    a, b = np.concatenate([c0, n0]), np.concatenate([n1, c1])
+    _, lab = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(3 * len(T), 3 * len(T))), directed=False)
+    on = np.isin(f[c], np.unique(E))
+    c = c[on]
+    key, ix = np.unique(np.column_stack([f[c], lab[c]]), axis=0, return_inverse=True)
+    ix = ix.ravel()
+    first = np.r_[True, key[1:, 0] != key[:-1, 0]]
+    new = key[:, 0].copy()
+    new[~first] = nw + np.arange((~first).sum())
+    many = np.bincount(key[:, 0], minlength=nw)[key[:, 0]] > 1
+    # a direction into each side: the mean over its triangles, by their angle at the corner
+    p, q, r = W[f[c]], W[f[(c // 3) * 3 + (c % 3 + 1) % 3]], W[f[(c // 3) * 3 + (c % 3 + 2) % 3]]
+    u, v = q - p, r - p
+    u, v = u / np.maximum(np.hypot(*u.T), 1e-9)[:, None], v / np.maximum(np.hypot(*v.T), 1e-9)[:, None]
+    ang = np.arccos(np.clip((u * v).sum(1), -1, 1))
+    d = np.zeros((len(key), 2))
+    np.add.at(d, ix, (u + v) / np.maximum(np.hypot(*(u + v).T), 1e-9)[:, None] * ang[:, None])
+    # and the walls along its two borders
+    rim = [[] for _ in key]
+    for m, far in ((np.isin(f[c] * nw + f[(c // 3) * 3 + (c % 3 + 1) % 3], wall), 1), (np.isin(f[c] * nw + f[(c // 3) * 3 + (c % 3 + 2) % 3], wall), 2)):
+        for e in np.nonzero(m)[0]:
+            rim[ix[e]].append(int(f[(c[e] // 3) * 3 + (c[e] % 3 + far) % 3]))
+    T = T.copy()
+    T.ravel()[c] = new[ix]
+    base = np.concatenate([base, key[~first, 0]])
+    return T, np.concatenate([W, W[key[~first, 0]]]), base, [(int(new[k]), d[k], rim[k], bool(many[k])) for k in range(len(key))]
+
+
+def beside(u, W, H, G, double):
+    """Heights of the lots' vertices u near walls: as they are seen from there, and on a wall by its side."""
+    L = _g["drops"]
+    n = np.rint(W[u] - [X0, Z0]).astype(int)
+    u = u[_g["near"][np.clip(n[:, 1], 0, NZ - 1), np.clip(n[:, 0], 0, NX - 1)] == 2]
+    if not len(u):
+        return
+    at, two = {int(v): k for k, v in enumerate(u)}, [q for q in double if q[3]]
+    p = W[u].copy()
+    for v, d, _, _ in two:
+        if v in at:
+            p[at[v]] += d / max(np.hypot(*d), 1e-9) * 0.05
+    r = L.ground(p)
+    ok = np.isfinite(r[:, 0])
+    H[u[ok]], G[u[ok]] = r[ok, 0] + CURB_H, r[ok, 1:]
+    # the walls' own levels, which their tops go by
+    if not two:
+        return
+    box = W[u].min(0) - 1, W[u].max(0) + 1
+    k = [q for q, w in enumerate(L.W) if (np.minimum(w["a"], w["b"]) < box[1]).all() and (np.maximum(w["a"], w["b"]) > box[0]).all()]
+    tree = shapely.STRtree([shapely.LineString([L.W[q]["a"], L.W[q]["b"]]) for q in k])
+    for v, d, rim, _ in two:
+        got = []
+        for o in dict.fromkeys(rim):
+            mid = (W[v] + W[o]) / 2
+            for q in tree.query(shapely.Point(mid), predicate="dwithin", distance=0.004):
+                w = L.W[k[q]]
+                e = mid - W[v]
+                side = 1 if w["n"] @ d > 0 else -1
+                # an end says more than a place along the way, where another wall comes in
+                end = min(np.hypot(*(W[v] - w["a"])), np.hypot(*(W[v] - w["b"]))) < 0.01
+                if abs(e @ w["n"]) < 0.01:
+                    got.append((end, side, L.beside(k[q], W[v][None], side)[0]))
+        if got:
+            got = [g for g in got if g[0]] or got
+            # never above the top of a wall it lies behind, nor below the foot of one it lies before
+            hi, lo = [y for _, s, y in got if s > 0], [y for _, s, y in got if s < 0]
+            H[v] = min(hi + ([max(lo)] if lo else [])) + CURB_H
+
+
 def lawns(W, T, cls, grp, H):
     """Lift the turf in H. Returns the slope of its lip at the outline (n, 2)."""
     nw = len(W)
@@ -681,27 +820,31 @@ def lawns(W, T, cls, grp, H):
     return -0.7 * lean
 
 
-def steps(meshes, W, T, grp, cls, H, org):
-    """Vertical faces where two groups meet at different heights, and down into the water."""
+def steps(meshes, W, T, grp, cls, H, org, base=None, looks=None):
+    """Vertical faces where two groups meet at different heights, and down into the water. base: which vertices are one and the same in the plan;
+    looks: what each group's faces are made of (ground_walls.mesh), plain concrete without."""
     nw = len(W)
+    base = np.arange(nw) if base is None else base
     e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
     tid = np.tile(np.arange(len(T)), 3)
-    code, rev = e[:, 0] * nw + e[:, 1], e[:, 1] * nw + e[:, 0]
+    f = base[e]
+    code, rev = f[:, 0] * nw + f[:, 1], f[:, 1] * nw + f[:, 0]
     o = np.argsort(code)
     k = np.clip(np.searchsorted(code[o], rev), 0, len(o) - 1)
     hit = code[o][k] == rev
     t0, t1 = tid, np.where(hit, tid[o][k], 0)
+    there = e[o[k]][:, ::-1]                     # the same edge as the neighbour has it
     wet = cls == "water"
 
-    def quads(name, mat, a, b, la, lb, ta, tb):
+    def quads(name, mat, a, b, la, lb, ta, tb, look=1):
         # a -> b has the upper ground on its left, the face looks to the right
         d = W[b] - W[a]
         ln = np.maximum(np.hypot(*d.T), 1e-6)
         nn = np.column_stack([d[:, 1] / ln, np.zeros(len(a)), -d[:, 0] / ln])
         P, Q, z0, u = W[a] - org, W[b] - org, np.zeros(len(a)), along(a, b, d / ln[:, None], ln, W)
         pos = np.stack([np.column_stack(c) for c in ((P[:, 0], la, P[:, 1]), (Q[:, 0], lb, Q[:, 1]), (Q[:, 0], tb, Q[:, 1]), (P[:, 0], ta, P[:, 1]))], 1)
-        # as on ground_walls.py's walls, plain concrete
-        h = lambda y: np.minimum(y, 7.4) + 16
+        # as on ground_walls.py's walls
+        h = lambda y: np.minimum(y, 7.4) + 16 * look
         uv = np.stack([np.column_stack(c) for c in ((u, h(z0)), (u + ln, h(z0)), (u + ln, h(tb - lb)), (u, h(ta - la)))], 1)
         ix = (np.arange(len(a))[:, None, None] * 4 + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
         meshes.append(dict(name=name, material=mat, position=pos.reshape(-1, 3), normal=np.repeat(nn, 4, 0), uv=uv.reshape(-1, 2), index=ix))
@@ -712,18 +855,21 @@ def steps(meshes, W, T, grp, cls, H, org):
         sea = np.full(s.sum(), -3.0)
         quads("seawall", "structure", a, b, sea, sea, H[g, a], H[g, b])
     s = hit & ~wet[t0] & ~wet[t1] & (grp[t0] != grp[t1])
-    a, b, g, h = e[s, 0], e[s, 1], grp[t0[s]], grp[t1[s]]
-    ya, yb, za, zb = H[g, a], H[g, b], H[h, a], H[h, b]
+    a, b, g, h = f[s, 0], f[s, 1], grp[t0[s]], grp[t1[s]]
+    ya, yb, za, zb = H[g, e[s, 0]], H[g, e[s, 1]], H[h, there[s, 0]], H[h, there[s, 1]]
     m = (np.maximum(ya - za, yb - zb) > np.where((g >= 6) | (h >= 6), 0.003, 0.02)) & ((ya - za + yb - zb > 0) | (g >= 6) | (h >= 6))
     if _g["portals"] is not None:                 # ground_wells.py builds the walls over tunnels
         m &= (shapely.distance(shapely.points(W[a]), _g["portals"]) > 0.05) | (shapely.distance(shapely.points(W[b]), _g["portals"]) > 0.05)
     if m.any():
         a, b, za, zb = a[m], b[m], za[m], zb[m]
         ya, yb = np.maximum(ya[m], za), np.maximum(yb[m], zb)
-        low = (h[m] < 6) & (h[m] % 3 == ROAD) & (np.maximum(ya - za, yb - zb) < 0.25)          # a lot right at the street
+        g, h, look = g[m], h[m], np.ones(m.sum(), int)
+        if looks is not None:                     # the higher side's owner built it, or else the lower one's
+            look = np.where(g >= 6, looks[g], looks[h])
+        low = (h < 6) & (h % 3 == ROAD) & (np.maximum(ya - za, yb - zb) < 0.25)          # a lot right at the street
         for q, name, mat in ((low, "kerb", "curb"), (~low, "retaining", "structure")):
             if q.any():
-                quads(name, mat, a[q], b[q], za[q], zb[q], ya[q], yb[q])
+                quads(name, mat, a[q], b[q], za[q], zb[q], ya[q], yb[q], look[q])
 
 
 def along(a, b, d, ln, W):
@@ -774,6 +920,7 @@ def main(only=None):
     put(WORK / "ground_trails.pkl", trails())
     put(WORK / "ground_lots.pkl", ground_lots.plan())
     put(WORK / "ground_shore.npy", shore())
+    put(WORK / "ground_yards_paved.pkl", ground_yards.paved())
     with Pool(min(PROCS, len(jobs)), _init) as pool:
         res = [r for r in pool.imap_unordered(tile, jobs, chunksize=2) if r]
     n = np.array([r[1] for r in res])

@@ -29,6 +29,7 @@ from heightfield import X0, Z0
 RISE, CHEEK, STEP = 0.165, 0.16, 0.05
 FOOT, LEAN = 7.4, 0.14                 # the tallest side in metres; ground flatter than this at either end of a line is a path, not stairs
 DRIVE = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service"}
+MODELS = [(-374.1, 39.1)]                 # stairs that are part of a landmark's model already (docs/LANDMARKS.md): the front steps of the Opera House
 MADE = {"dirt", "ground", "wood", "gravel", "earth", "unpaved", "woodchips"}
 
 
@@ -109,11 +110,11 @@ def stairs(line, t, tread, wall, rail):
     bend = [i for i in range(1, len(s) - 1) if abs(left[i] @ left[i - 1]) < 1 - 1e-6]
     for k in range(n):
         a, b, h = at[k], at[k + 1], y[0] + r * (k + 1)
-        if b <= a:
-            continue
         fwd = np.array([left[a, 1], -left[a, 0]])
         wall.quad(P(a, -w / 2, h - r - 0.03), P(a, w / 2, h - r - 0.03), P(a, w / 2, h), P(a, -w / 2, h), np.array([-fwd[0], 0, -fwd[1]]),
                   [[0, code + 0.4], [w, code + 0.4], [w, code + 0.4 + r], [0, code + 0.4 + r]])
+        if b <= a:                               # the ground makes a jump here: one riser on the other
+            continue
         cut = [a] + [i for i in bend[::3] if a < i < b] + [b]
         for i, j in zip(cut[:-1], cut[1:]):
             tread.quad(P(i, -w / 2, h), P(j, -w / 2, h), P(j, w / 2, h), P(i, w / 2, h), np.array([0, 1.0, 0]), [[0, 0]] * 4)
@@ -183,6 +184,8 @@ def lines():
     for g, t in load()[0]:
         if t.get("highway") != "steps" or t.get("closed") or t.get("indoor") or t.get("layer", "0") != "0" or t.get("bridge", "no") != "no" or t.get("tunnel", "no") != "no" \
                 or t.get("covered", "no") != "no" or g.length < 1.2 or not core.contains(g):
+            continue
+        if any(g.distance(shapely.Point(p)) < 3 for p in MODELS):
             continue
         near = [bl[i] for i in st.query(g.buffer(1.1), predicate="intersects")]
         if near and g.buffer(0.8).intersection(shapely.unary_union(near)).area > 0.12 * g.length * 1.6:
