@@ -311,12 +311,15 @@ function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
   const lu = u1 - u0, small = Math.min(lu, d1) < 7, e = Math.min(1.8, lu * 0.18, d1 * 0.22), nu = Math.max(1, Math.round((lu - 2 * e) / 8)), nd = small && d1 < 7 ? 0 : Math.max(1, Math.round((d1 - 2 * e) / 8));
   const m = h > 6 ? 0.28 : h > 3.4 ? 0.2 : 0.07;
   s.use(r(21) < 0.5 ? skin : { ...skin, r: 176, g: 178, b: 178, wear: 0.3 });
-  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) {
-    const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2, X = F.x(u, -d), Z = F.z(u, -d);
-    if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) continue;
-    const G = new Frame(X, Z, F.tx, F.tz, 1);
-    s.box(G, -m, m, b.base - 0.6, y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
-  }
+  const posts: number[] = [], post = (X: number, Z: number) => {
+    if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) return;
+    posts.push(X, Z);
+    s.box(new Frame(X, Z, F.tx, F.tz, 1), -m, m, b.base - 0.6, y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
+  };
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) { const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2; post(F.x(u, -d), F.z(u, -d)); }
+  // one of angular shape would hang in the air where the grid misses it
+  const inner = offsetRing(simplify(walls, 1.2), () => -0.7);
+  for (let i = 0; i < inner.length; i += 2) { const X = inner[i], Z = inner[i + 1]; let near = Infinity; for (let j = 0; j < posts.length; j += 2) near = Math.min(near, Math.hypot(posts[j] - X, posts[j + 1] - Z)); if (near > 4) post(X, Z); }
 }
 
 function buildPart(x: Ctx, part: Part): void {
