@@ -250,6 +250,24 @@ def pocket(B, S="R", y=.075, a=70, b=34):
     return f
 
 
+def clasp(B, over=.052):
+    """both hands before the belly, the left one round the wrist of the right; over: how thick the cloth there is"""
+    y = B.J["thighL"][1] + .075; z = B.J["hips"][2] + girth(B, y, 12) + over
+    def f(J, R, P, n):
+        for S, x, up, o in (("R", .062, .0, 0.), ("L", -.050, .018, .026)):
+            d = 1 if S == "R" else -1; w = np.einsum("nij,j->ni", R["hips"], np.array([x, y + up, z + o]) - J["hips"]) + P; O = {"hips": P}
+            for k in ("spine", "chest"): O[k] = O[PARENT[k]] + np.einsum("nij,j->ni", R[PARENT[k]], J[k] - J[PARENT[k]])
+            reach(J, R, P, n, S, np.einsum("nji,nj->ni", R["chest"], w - O["chest"]), (d * .10, -.12, -1.), (-d * .80, -.58, .08), .55)
+    return f
+
+
+def rest(M, n, side=1, amount=.058):
+    """all the weight on one leg, the hip out over it and the other knee loose; a slow breath of movement, no more"""
+    t = np.arange(n) / n * 2 * np.pi; s = side * (1 + .10 * np.sin(t) + .05 * np.sin(2 * t + 1)); tip = 5.6 * s
+    for k, a in (("hips", 1.), ("spine", .30), ("chest", -.55), ("neck", -.15), ("clavL", -.55), ("clavR", -.55), ("uarmL", .1), ("uarmR", .1), ("farmL", .1), ("farmR", .1), ("handL", .1), ("handR", .1), ("head", -.25)): M[k] = qmul(axis(Z, np.radians(-tip * a)), M[k])
+    return amount * s
+
+
 def both(*fs):
     def f(J, R, P, n):
         for g in fs: g(J, R, P, n)
@@ -280,25 +298,29 @@ def says(S):
 def clips(B, same=None):
     """same: the strides of the first body, so that one number per clip holds for all"""
     C = {}; get = lambda n: Clip(n); wide = B.wide; st = lambda k: same[k] if same else None
+    few = lambda c: (c[0][::2], c[1])                                            # slow ones need no more than four pictures a second
     K = "walk_w"; C[K] = lay(B, SRC("walk_w", lambda: cycles(get("cmu/16_58"), many=3, straight=15)), True, wide, st(K))
     K = "walk_m"; C[K] = lay(B, SRC("walk_m", lambda: cycles(get("cmu/35_01"), many=3, straight=15)), True, wide, st(K))
     K = "walk_old"; C[K] = lay(B, SRC("walk_w", None), True, wide + 1, 1.04, lean=5, chin=9)              # shorter steps, a little bent (the recording of an old walk is an actor's shuffle)
     K = "walk_rush"; C[K] = lay(B, SRC(K, lambda: cycles(get("Rushed_FW"), half=True)), True, wide, st(K))
-    q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh)
-    q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2)
-    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=10, lean=6)       # a little bent (the recording of an old stance is an actor's stoop)
+    q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = few(lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh))
+    q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = few(lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = few(lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=10, lean=6))       # a little bent (the recording of an old stance is an actor's stoop)
     K = "walk_phone"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K) or 1.18, arms=phone(low=-.05), chin=24, lean=2)
     K = "walk_cup"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=cup())
     K = "walk_carry"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=carry())
     K = "walk_strap"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K), arms=strap())
-    q = {k: v for k, v in SRC("stand_cup", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96, -1, .036); C["stand_cup"] = lay(B, q, False, wide, feet=dict(L=(-.12, .04, 16), R=(.12, -.02, 12)), shift=sh, arms=cup())
+    q = {k: v for k, v in SRC("stand_cup", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96, -1, .036); C["stand_cup"] = few(lay(B, q, False, wide, feet=dict(L=(-.12, .04, 16), R=(.12, -.02, 12)), shift=sh, arms=cup()))
     # at the end, so that what is there keeps its place. Talking and listening are standing with something added that is nothing at both ends: one follows on the other without a jump
     K = "jog"; C[K] = lay(B, SRC(K, lambda: landed(cycles(get("cmu/35_17"), least=.4, many=3, straight=15))), True, wide + 2, st(K), run=True, apart=.035)
     K = "walk_pocket"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=pocket(B))
     q = {k: (v * 1 if isinstance(v, np.ndarray) else v) for k, v in SRC("walk_m", None).items()}; q["hips"] = qmul(axis(Z, np.radians(2.6 * np.sin(2 * np.pi * (np.arange(32) / 32 - .02)))), q["hips"]); K = "walk_heavy"; C[K] = lay(B, q, True, wide + 2, 1.17, lean=-2, apart=.078)
-    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, -1, .036); C["stand_pocket"] = lay(B, q, False, wide, feet=dict(L=(-.125, -.02, 15), R=(.12, .03, 13)), shift=sh, arms=both(pocket(B, "L"), pocket(B, "R")))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, -1, .036); C["stand_pocket"] = few(lay(B, q, False, wide, feet=dict(L=(-.125, -.02, 15), R=(.12, .03, 13)), shift=sh, arms=both(pocket(B, "L"), pocket(B, "R"))))
     q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96); F = dict(L=(-.125, .02, 14), R=(.125, -.03, 17)); C["stand_talk"] = lay(B, q, False, wide, feet=F, shift=sh, arms=both(says("L"), says("R")), nod=keys(96, [(0, 0, 0, 0), (.10, 0, 0, 0), (.14, 5, 2, 1), (.18, -1, 3, 2), (.24, 4, -4, -2), (.33, 0, -5, -3), (.40, 6, 1, 0), (.50, 2, 16, 3), (.57, 2, 14, 2), (.62, 5, 0, 0), (.67, -2, -2, -4), (.74, 3, -3, -4), (.85, 0, 0, 0), (1, 0, 0, 0)]))
     q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96); C["stand_listen"] = lay(B, q, False, wide, feet=F, shift=sh, nod=keys(96, [(0, 0, 0, 0), (.10, 1, 0, 4), (.16, 7, 0, 4), (.19, 0, 0, 4), (.22, 6, 0, 4), (.26, 0, 0, 4), (.40, 1, 3, 5), (.47, 2, -34, 0), (.56, 1, -36, 0), (.63, 1, 0, -3), (.70, 7, 0, -4), (.74, 0, 0, -4), (.86, 1, 1, -3), (1, 0, 0, 0)]))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = rest(q, 96); C["stand_b"] = few(lay(B, q, False, wide, feet=dict(L=(-.150, .085, 24), R=(.092, -.025, 9)), shift=sh, chin=7))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = rest(q, 96, -1, .040); C["stand_clasp"] = few(lay(B, q, False, wide, feet=dict(L=(-.100, -.01, 12), R=(.140, .035, 18)), shift=sh, arms=clasp(B)))
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = rest(q, 96, 1, .046); C["stand_strap"] = few(lay(B, q, False, wide, feet=dict(L=(-.140, .05, 20), R=(.098, -.02, 10)), shift=sh, arms=strap()))
     return C
 
 

@@ -57,6 +57,7 @@ def moving(L):
     """its clips: what the line says, else what goes with the body and with what it holds"""
     T = next(t for t in TYPES if t["name"] == L["body"]); has = {t["what"] for t in L.get("things", ())}; C = dict(L.get("clips", {}))
     C.setdefault("walk", "walk_heavy" if "heavy" in T["name"] else "walk_m" if T["body"]["sex"] > .5 else "walk_w"); C.setdefault("stand", ["stand_a", "stand_phone"] if "phone" in has else ["stand_a"])
+    held = has & {"cup", "carrier", "phone"}; C["stand"] = list(C["stand"]) + ["stand_b"] * ("cup" not in has) + (["stand_clasp"] if not held else []) + (["stand_strap"] if has & {"backpack", "crossbody"} and not held else [])          # ways to stand about: nobody at a kerb like the next one
     if not has & {"cup", "carrier"} and C["walk"] != "jog": C["talk"] = ["stand_talk", "stand_listen"]
     return C
 

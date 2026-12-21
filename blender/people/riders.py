@@ -1,5 +1,5 @@
 """The table of those who ride: a line as in looks.py, with the bicycle (number in the bicycles' contacts.json), their size and how they sit. Adults only, nobody real, no real company."""
-from looks import ASH, BROWN, CHESTNUT, DARK, INK, LIGHT, OLIVE, ROSY, SABLE, SILVER, anyone, as_, like, mouth
+from looks import ASH, BROWN, CHESTNUT, DARK, INK, LIGHT, OLIVE, ROSY, SABLE, SILVER, anyone, as_, flesh, like, mouth
 
 STREET = ("street",)
 JEANS = dict(knee=.012, calf=.008, ankle=.006, long=1.06, hem=.062)
@@ -35,5 +35,5 @@ RIDERS = [
          things=(dict(what="hard", model="town", colour=(.56, .55, .52), rim=(.09, .055, .03)), dict(what="straps")), ride=dict(bike=9, size=1.77),
          tint=dict(skin=(ROSY, LIGHT), hair=(SILVER,), top=((.07, .085, .10), (.28, .20, .10)), jacket=((.17, .10, .045), (.055, .075, .055), (.10, .13, .18)), legs=((.10, .085, .065), (.040, .045, .055)))),
 ]
-for L_ in RIDERS: L_["face"] = mouth(L_)
+for L_ in RIDERS: L_["face"] = mouth(L_); L_["tint"] = dict(L_["tint"], skin=[flesh(t) for t in L_["tint"]["skin"]])
 
