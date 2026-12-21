@@ -62,7 +62,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
         if d[-1] < .004: return
         m = max(3, int(d[-1] / .0022)); s = np.linspace(0, d[-1], m); q = np.stack([np.interp(s, d, P[:, a]) for a in range(3)], 1); e = s / d[-1]; C.append(q); T.append(norm(np.gradient(q, axis=0))); S.append(s); I.append(np.full(m, len(C))); E.append(e); R.append(r * (root + (1 - root) * smooth(0, .15, e)) * (1 - (1 - .12) * smooth(1 - taper, 1.02, e)))
-    n = int(k["n"] * 3.4); fat = .44; xp = k["part"]
+    n = int(k["n"] * 3.4); fat = .44; xp = k["part"]; ragged = min(k.get("ragged", .045), .5 * abs(k.get("cut", 0)))
     if n:
         ar = rg.permutation(len(H.skull)); ar = ar[(M[ar] > .5) & (True if xp is None else (np.abs(H.skull[ar, 0] - xp) > .0040) | (H.skull[ar, 2] < H.zc + .005) | (H.skull[ar, 1] < H.ey + .05))]; t = cKDTree(H.skull[ar]); keep = []; dead = np.zeros(len(ar), bool); rad = np.sqrt(.062 / n) * .66
         for i in range(len(ar)):
@@ -84,7 +84,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
             tg = want - o * ((want * o).sum(1) * near * (1 - k.get("stand", 0)))[:, None]; free = np.array([0, -1., 0]) + np.array([0, 0, .9]) * (np.where(root[:, 2] > H.zc - .005, 1, -1) * smooth(H.ey - .09, H.ey - .15, p[:, 1]) * smooth(.05, .02, f))[:, None]; g = norm(tg) * near[:, None] + free * (1 - near)[:, None] * (1 - k.get("stand", 0)) + (o * (1 - near)[:, None] if k.get("stand") else 0); d = norm(d * (.62 if s < .02 else .50) + norm(g) * .40); q = p + d * ds; f = H.far(q); o = H.out(q); need = .0035 + layer * vol * smooth(0, .035, s) + .001; low_ = np.maximum(need - f, 0); q += o * np.minimum(low_, .006)[:, None]
             if not k.get("stand"): q -= o * (np.clip(f - need, 0, .004) * near * .5 * smooth(H.ey - .045, H.ey - .01, q[:, 1]))[:, None]
             alive &= (s < L);
-            if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * k.get("ragged", .045)
+            if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * ragged
             if "brow" in k: alive &= (q[:, 1] > H.ey + k["brow"] + (fr[:, 3] - .5) * .009) | (q[:, 2] < H.zc + .048) | (np.abs(q[:, 0]) > .056 + (fr[:, 5] - .5) * .008)
             stop = np.where(alive, a + 2, np.minimum(stop, a + 1)); p = np.where(alive[:, None], q, p); path.append(p.copy())
         path = np.stack(path, 1); A, lam, turn_ = k["wave"]; clump = cKDTree(root[rg.choice(n, max(4, n // 7), False)]).query(root)[1]; ph = rnd(clump, 1) * 6.28 + fr[:, 4] * 1.3; lm = lam * (.8 + .4 * rnd(clump, 2)); az = np.arctan2(root[:, 0], root[:, 2] - H.zc); co = k.get("even", 0)          # `even`: neighbours wave together
@@ -113,7 +113,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
     W = np.zeros((len(v), 24)); W[:, BI["head"]] = 1; long = smooth(H.ey - .10, H.ey - .20, v[:, 1]); d, i = cKDTree(w.pr).query(v, 12, workers=8); wb = w.W[i].mean(1); W = W * (1 - long[:, None]) + wb * long[:, None]
     if "tail" in k: on = smooth(tie[2] - .010, tie[2] - .030, v[:, 2]) ; W = W * (1 - on[:, None]) ; W[:, BI["tail"]] += on
     A = np.zeros((len(v), 7)); A[:, 4:] = v; A[:, 0], A[:, 1], A[:, 3] = H.far(v), H.scalp(v, far=True), .03 if style in ("afro", "curly") else thin(v, n_, f)
-    return dict(x=v, n=n_, f=f, A=A, W=W, kind="hair", part=1, x0=v, n0=n_, x1=v, n1=n_, locks=dict(c=c, r=r, t=np.vstack(T) if T else c, s=np.concatenate(S) if S else r, i=np.concatenate(I) if I else r.astype(int), end=np.concatenate(E) if E else r) if C else None, head=H, style=style, **({} if cloud is None else dict(cloud=cloud)))
+    return dict(x=v, n=n_, f=f, A=A, W=W, kind="hair", part=1, ragged=ragged, x0=v, n0=n_, x1=v, n1=n_, locks=dict(c=c, r=r, t=np.vstack(T) if T else c, s=np.concatenate(S) if S else r, i=np.concatenate(I) if I else r.astype(int), end=np.concatenate(E) if E else r) if C else None, head=H, style=style, **({} if cloud is None else dict(cloud=cloud)))
 
 
 def thin(v, n, f, most=.03):
@@ -127,9 +127,9 @@ def thin(v, n, f, most=.03):
 
 def beard(w, b, long=.016, low=.0, tash=1., cheek=0., seed=1, grid=.0017):
     """a beard: short locks on jaw, chin and lip that lean downwards; b: the body piece (its landmarks and lips). cheek: how much higher it grows on the cheeks"""
-    H = Head(w); F = b["face"]; q, m_ = H.skull, H.sn; rg = np.random.default_rng(seed); u = np.unique(b["f"]); lp = b["x"][u][b["lips"][u] > .25]; mouth = lp[:, 1].mean(); wide = np.abs(lp[:, 0]).max(); T = cKDTree(lp)
+    H = Head(w); F = b["face"]; q, m_ = H.skull, H.sn; rg = np.random.default_rng(seed); u = np.unique(b["f"]); lp = b["x"][u][b["lips"][u] > .25]; mouth = lp[:, 1].mean(); wide = np.abs(lp[:, 0]).max(); T = cKDTree(lp); mid = lp[np.abs(lp[:, 0]) < .006]; mid = mid[mid[:, 1].argmax()]; room = F["tip"][1] - mid[1]; nose = min(.0125, .55 * room)          # from the tip of the nose down to where the lip begins to be hairy
     def grows(p):
-        lx = np.abs(p[:, 0]); wob = .0015 * np.sin(p[:, 0] * 500 + 1) + .0012 * np.sin(p[:, 1] * 900 + p[:, 2] * 400); top = np.interp(lx, [0, wide * .75, wide + .004, wide + .016, F["xe"] - .016, F["xe"] - .006], [F["tip"][1] - .0125, F["tip"][1] - .014, mouth + .006, mouth + .007 + cheek, F["ey"] - .040 + cheek, F["ey"] - .004]); g = smooth(.002, -.002, p[:, 1] - top + wob) * smooth(H.zc + .002, H.zc + .010, p[:, 2]) * smooth(F["chin"][1] - .030 - low, F["chin"][1] - .018 - low, p[:, 1] + (F["chin"][2] - p[:, 2]) * -.22); up = p[:, 1] > mouth; dl = T.query(p)[0]; g = g * np.where(up, smooth(.0022, .0044, dl), smooth(.0030, .0056, dl)); return g * np.where(up & (lx < wide + .002), tash, 1)
+        lx = np.abs(p[:, 0]); wob = .0015 * np.sin(p[:, 0] * 500 + 1) + .0012 * np.sin(p[:, 1] * 900 + p[:, 2] * 400); top = np.interp(lx, [0, wide * .75, wide + .004, wide + .016, F["xe"] - .016, F["xe"] - .006], [F["tip"][1] - nose, F["tip"][1] - nose - .0012, mouth + .006, mouth + .007 + cheek, F["ey"] - .040 + cheek, F["ey"] - .004]); g = smooth(.002, -.002, p[:, 1] - top + wob) * smooth(H.zc + .002, H.zc + .010, p[:, 2]) * smooth(F["chin"][1] - .030 - low, F["chin"][1] - .018 - low, p[:, 1] + (F["chin"][2] - p[:, 2]) * -.22); up = p[:, 1] > mouth; dl = T.query(p)[0]; g = g * np.where(up, smooth(.0016, .0034, dl), smooth(.0030, .0056, dl)) * np.where(up & (lx < wide * .7), smooth(.0095, .0055, p[:, 2] - mid[2]), 1); return g * np.where(up & (lx < wide + .002), tash, 1)
     M = grows(q); ar = rg.permutation(np.flatnonzero(M > .5)); t = cKDTree(q[ar]); keep = []; dead = np.zeros(len(ar), bool)
     for i in range(len(ar)):
         if not dead[i]: keep.append(ar[i]); dead[t.query_ball_point(q[ar[i]], .0024)] = True
