@@ -36,7 +36,7 @@ export interface Part {
 
 export type Style =
   | "victorian" | "edwardian" | "marina" | "midcentury" | "modern_res" | "apartment_old" | "commercial_old" | "warehouse"
-  | "storefront" | "office_mid" | "tower_glass" | "tower_stone" | "civic" | "church" | "shed";
+  | "storefront" | "office_mid" | "tower_glass" | "tower_stone" | "civic" | "church" | "shed" | "pavilion";
 
 export interface Building {
   id?: string;

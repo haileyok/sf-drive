@@ -170,6 +170,8 @@ def attributes(recs):
         kn = A.known(t.get("name", ""), f["addr"] if area > 60 else "")
         style = kn.get("style", style)
         yr = kn.get("year", yr)
+        if A.cafe_pavilion(t):
+            use, style = "retail", "pavilion"
         hint = f["stories"]
         lv = str(t.get("building:levels", "")).split(";")[0]
         if lv.replace(".", "", 1).isdigit():
@@ -211,7 +213,7 @@ def afloat(recs, deck=0.55):
 def _shop_edges(r):
     """Shop fronts: where OSM has a shop, and along the main front of buildings with shops by the books."""
     es = [e for x in r["edges"] for e in x[1] if e["k"] == "street" and "lo" not in e and e["_l"] > 2.2]
-    if not es or r["style"] in ("church", "shed"):
+    if not es or r["style"] in ("church", "shed", "pavilion"):
         return
     pos = [s for s in r["shops"] if s[2] not in ("clinic", "community_centre", "arts_centre", "childcare", "kindergarten")]
     zone = bool(A.SHOP_ZONES.search(r["zoning"]))

@@ -379,6 +379,8 @@ export interface Shop {
   sign: boolean;
   /** the shop has its door round the corner */
   side?: boolean;
+  /** one side of a glass pavilion: the colour of its frames; no awning, and nothing for tools to hang on it */
+  steel?: readonly number[];
 }
 
 export const AWNINGS = [[44, 74, 60], [120, 34, 32], [36, 44, 66], [210, 200, 178], [30, 30, 32], [86, 60, 40], [146, 96, 38], [70, 88, 98]];
@@ -410,7 +412,7 @@ export function shopPlan(k: Look, o: Shop) {
   const r = (i: number) => rnd(k.seed, o.key * 31 + i), w = o.u1 - o.u0, dw = 1.05, up = o.g1 - o.g0, at = Math.abs(up) > 0.1 ? (up > 0 ? 0.78 : 0.22) : r(3) < 0.5 ? 0.5 : r(3) < 0.75 ? 0.22 : 0.78;
   const dc = w > 3.2 && !o.side ? o.u0 + w * at : -1, ground = (u: number) => o.g0 + (up * (u - o.u0)) / w, floor = (dc > 0 ? Math.max(ground(Math.max(o.u0, dc - dw / 2 - 0.44)), ground(Math.min(o.u1, dc + dw / 2 + 0.44))) : Math.max(o.g0, o.g1)) + 0.02;
   const name = shopName(k.seed, o.key, k.signs), { kind, byte } = shopTrade(k.seed, o.key, name);
-  return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
+  return { r, w, dw, dc, floor, sill: floor + 0.055, name, kind, bh: 0.38 + 0.25 * r(2), head: Math.min(o.top - (o.sign ? 0.62 : 0), floor + 3.7), frame: o.steel ?? FRAMES[Math.floor(r(1) * FRAMES.length)], entry: r(16) < 0.2 ? TILES : ENTRY[Math.floor(r(17) * ENTRY.length)],
     /** All panes of a shop show one room: where the middle of a pane (at u) stands in it, how wide it is and what is sold there, in the bytes that shop windows don't need. */
     inside: (u: number) => ({ casing: (128 + Math.round((u - (o.u0 + o.u1) / 2) * 10)) * 0.005, reveal: Math.min(255, Math.round(w * 10)) * 0.005, seed: byte }) };
 }
@@ -508,8 +510,8 @@ export function shopFront(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): voi
     glass(o.u0, o.u1);
     s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.75);
   }
-  const awning = r(7) < 0.38;
-  shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
+  const awning = !o.steel && r(7) < 0.38;
+  if (!o.steel) shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, sign: o.sign, awning, floor, glass: floor + bh, kind, name, byte: inside(0).seed, key: o.key });
   if (!k.hi && !o.sign) return;
   if (o.sign) {
     const { col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan);

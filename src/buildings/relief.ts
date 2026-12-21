@@ -638,7 +638,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   lit([...P(o.u0 + e, 0, floor + bh), ...P(o.u0 + e, 0, head), ...P(o.u0 + e, g0, head), ...P(o.u0 + e, g0, floor + bh)], 0.42);
   lit([...P(o.u1 - e, g0, floor + bh), ...P(o.u1 - e, g0, head), ...P(o.u1 - e, 0, head), ...P(o.u1 - e, 0, floor + bh)], 0.42);
   lit([...P(o.u0, g0, head - e), ...P(o.u0, 0, head - e), ...P(o.u1, 0, head - e), ...P(o.u1, g0, head - e)], 0.42);
-  const sort = Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
+  const sort = o.steel ? 3 : Math.floor(r(9) * 4), light = head - floor > 3.0 ? Math.max(0.45, (head - floor) * 0.2) : 0;
   const sash_ = frame[0] > 200 ? 0 : frame[0] > 100 ? 5 : 2;
   const pane = (G: Frame, a: number, b: number, v0: number, v1: number, d: number, ou: number, cw: number, at = ou, deep = 0.14, turn = 0) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
