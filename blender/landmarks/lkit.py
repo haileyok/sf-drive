@@ -718,7 +718,8 @@ def bake_far(l0, l1, name, size=1024, extrude=2.5, reach=6.0, samples=16, keep_u
         f = TEX / f"{name}_far_{k}.webp"
         im = PI.fromarray(to8(a))
         if light:  # loads before the first picture: about 90 kB with the hull
-            n, q = dict(c=(size, 66), n=(size // 2, 62), m=(size // 4, 60), e=(size // 2, 66))[k]
+            n = min(size, 1024)     # a larger bake is for the lit windows of a tower alone: they are told apart from 800 m
+            n, q = dict(c=(n, 66), n=(n // 2, 62), m=(n // 4, 60), e=(size // 2, 66 if size < 2048 else 84))[k]
             im = im.resize((n, n), PI.BOX)
         elif k in "mn":
             im = im.resize((size // 2, size // 2), PI.BOX)

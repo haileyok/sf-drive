@@ -51,6 +51,9 @@ const AHEAD = 250;
 /** pictures of halls: eight of them, by day and by lamplight (blender/landmarks/halls.py, NAMES) */
 const HALLS = 16;
 
+/** `hud=0`, a picture is being taken: there is no loading screen that ends (`__street`), and it waits until all is there, the good hulls as well. */
+const PICTURE = new URLSearchParams(location.search).get("hud") === "0";
+
 /** Single buildings with a model of their own (docs/LANDMARKS.md). The generated houses in their place are left out by src/buildings. */
 export class Landmarks {
   private readonly all: Mark[] = [];
@@ -365,7 +368,7 @@ export class Landmarks {
   }
 
   update(x: number, y: number, z: number): void {
-    const open = window.__street !== undefined; // before the first picture only what it needs
+    const open = window.__street !== undefined || PICTURE; // before the first picture only what it needs
     this.free -= Math.hypot(x - this.x, y - this.y, z - this.z);
     this.x = x; this.y = y; this.z = z;
     if (this.free <= 0 || open !== this.open) {

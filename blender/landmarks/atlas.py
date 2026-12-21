@@ -13,11 +13,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "props"))
 import glbpack as G
 
 # side of a cell in texels, some 3 per metre where the hull takes over. What isn't here has no picture of its own and gets a patch of one colour.
-SIZE = dict(city_hall=1024, ferry_building=768, grace_cathedral=768, salesforce_tower=768, transamerica=768, millennium_tower=640, st_marys_cathedral=640, palace_hotel=640, flood_building=640,
+SIZE = dict(city_hall=1024, ferry_building=768, grace_cathedral=768, st_marys_cathedral=640, palace_hotel=640, flood_building=640,
             war_memorial_opera_house=640, davies_symphony_hall=640, old_mint=512, sfmoma=512, castro_theatre=384, coit_tower=384, hallidie_building=384, emporium_dome=256)
+# towers of 200 to 300 m, and the St. Francis with its thousand rooms: at night all that is to be seen of them is their windows, and rows of those have to be told apart from 800 m, where a pixel is 0.8 m high
+SIZE |= dict.fromkeys(("transamerica_pyramid", "salesforce_tower", "555_california", "101_california", "millennium_tower", "181_fremont", "st_francis"), 1024)
 WIDE, EDGE = 4096, 8
 SHEET, FIRST = "hulls_far_windows", "hulls_first_windows"
-MAPS = dict(color=(1, 80), normal=(2, 84), orm=(4, 80), glow=(2, 82))   # how much smaller than the colour, and webp quality
+MAPS = dict(color=(1, 80), normal=(2, 84), orm=(4, 80), glow=(2, 88))   # how much smaller than the colour, and webp quality
 LESS, OFF = 4, 1.0      # for the first picture: every sheet once more in a quarter of its size, and hulls that are up to 1 m off
 FLAT = dict(color=(255, 255, 255), normal=(128, 128, 255), orm=(255, 204, 0), glow=(0, 0, 0))
 GLOW = .75 / .3                                                         # landmarks.ts: lamps burn at 0.75, windows at 0.3 of their strength
