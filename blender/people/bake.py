@@ -556,11 +556,15 @@ def upright(p, x):
     R, o, j = p["lifted"]; return (x - o) @ R + j
 
 
-def smile(p, L):
-    """how far each corner of the body moves so that the face is no doll's: the mouth three quarters as wide as the eyes are apart (the modeller's own are a fifth too narrow and look pursed), its corners a millimetre or two higher, for a face at rest looks glum under a sky"""
+def smile(p, L, wide=.71, lids=True):
+    """how far each corner of the body moves so that the face is no doll's: the red of the mouth .7 as wide as the eyes are apart (the modeller's own is a tenth too narrow and looks pursed), its corners a millimetre or two higher, for a face at rest looks glum under a sky, and the lids a little down: round eyes stare"""
+    import random
     from mh import target
-    F = p["face"]; m = np.zeros((len(p["x"]), 3)); l = upright(p, p["x"][p["lips"] > .5])[:, 0]; has = (l.max() - l.min()) / (2 * F["ex"]); i, D = target("mouth/mouth-scale-horiz-decr"); m[i] += D * .1 * F["k"]; q = upright(p, p["x"][p["lips"] > .5] + m[p["lips"] > .5])[:, 0]; more = (q.max() - q.min()) / (2 * F["ex"]) - has; m *= np.clip((.76 + .7 * (has - .64) - has) / more, 0, 1.6)
+    F = p["face"]; m = np.zeros((len(p["x"]), 3)); l = upright(p, p["x"][p["lips"] > .5])[:, 0]; has = (l.max() - l.min()) / (2 * F["ex"]); i, D = target("mouth/mouth-scale-horiz-decr"); m[i] += D * .1 * F["k"]; q = upright(p, p["x"][p["lips"] > .5] + m[p["lips"] > .5])[:, 0]; more = (q.max() - q.min()) / (2 * F["ex"]) - has; m *= np.clip((wide + .7 * (has - .64) - has) / more, 0, 1.6)
     i, D = target("mouth/mouth-angles-up"); m[i] += D * {"smile": .06, "stern": .12}.get(L.get("mood"), .22) * .1 * F["k"]
+    if lids:
+        r = L.get("as", {}).get("race") or (0, 0, 1); a = (.09 if "man" in L["body"].split("_") else .14) - .05 * r[1] + random.Random(L["name"] + "lids").uniform(-.04, .05); k = ("african", "asian", "caucasian")[int(np.argmax(r))]
+        for s in ("left", "right"): i, D = target(f"expression/units/{k}/eye-{s}-closure"); m[i] += D * a * .1 * F["k"]
     return m @ p["lifted"][0].T if "lifted" in p else m
 
 
@@ -636,7 +640,7 @@ def main(name):
         for i in np.unique(I): u = np.unique(F[I == i]); part[u] = by[i]["part"]; W[u] = skinning(by[i], V[u])
         if d["look"].get("suit"): part = np.where(part == 3, 4, part)          # jacket and trousers of one cloth take one colour
         forms |= {f"v{k}": V, f"f{k}": F, f"u{k}": U, f"n{k}": N, f"p{k}": part, f"w{k}": W}
-    np.savez(out + "baked.npz", **R, **forms, mouth=1); say("done"); return d
+    np.savez(out + "baked.npz", **R, **forms, mouth=2); say("done"); return d
 
 
 if __name__ == "__main__":
