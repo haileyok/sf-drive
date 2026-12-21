@@ -536,6 +536,15 @@ void lotWear(vec2 p, float code) {
   g_albedo = mix(g_albedo * (1.0 - 0.25 * (1.0 - smoothstep(0.004, 0.03, db)) * smoothstep(0.36, 0.44, 1.0 - big)), vec3(0.012), open * 0.9);
 }
 
+// Where a picture lies on a lot. Seen from above it would be drawn out long on a steep bank: there it lies along the bank, in one of 16 directions so
+// that it doesn't slide about.
+vec2 bankAt(vec3 P, vec3 gx, vec3 gy) {
+  vec3 n = cross(gx, gy);
+  if (abs(n.y) >= 0.58 * length(n)) return P.xz;
+  float a = floor(atan(n.z, n.x) * 2.546479 + 0.5) * 0.392699;
+  return vec2(P.z * cos(a) - P.x * sin(a), P.y);
+}
+
 // What grows in front of the houses: 2 bark mulch, 3 ivy, 4 gravel, 5 soil and weeds (pipeline/ground_yards.py; 1, lawn, is kind 5).
 void yardSurf(vec2 p, vec3 N, float plant) {
   float big = noiseF(p * 0.071 + 0.4, -3.82), mid = noiseF(p * 0.37 + 0.2, -1.43), fine = noiseF(p * 1.7, 0.77);
@@ -791,6 +800,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     c *= 1.0 - 0.42 * face * (1.0 - smoothstep(0.0, 0.07, vGuv.y)); c = mix(c, vec3(0.035), joint * 0.85);
     g_albedo = c; g_ao = 1.0 - 0.25 * face; g_normal = vec3(a.n * 0.7, 0.0); g_spec = 0.6; uvFrame = true; walk = 0.7 * (1.0 - face);
   } else if (kind >= 4 && kind <= 7) {
+    vec2 s = bankAt(P, gx, gy);
     // rock (7) is a hill like the untended grass (5.4): one rule for both says where the stone shows, so the shapes on the map have no edge
     bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
@@ -812,20 +822,20 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       float k = lawn.x;
       Surf g1 = Surf(vec3(0.91, 0.93, 0.80), vec2(0.0), 0.3, 0.38), dry = Surf(vec3(0.94, 0.93, 0.80), vec2(0.0), 0.5, 0.5);
       if (g_near > 0.0) {
-        g1 = mixS(g1, layer(5.0, p * 0.45, 0.0), g_near);
-        if (k < 0.99) dry = mixS(dry, layer(6.0, p * 0.3, 0.0), g_near);
+        g1 = mixS(g1, layer(5.0, s * 0.45, 0.0), g_near);
+        if (k < 0.99) dry = mixS(dry, layer(6.0, s * 0.3, 0.0), g_near);
       }
       // the scan is of a meadow, its leaves from yellow to blue: a mown lawn is of one kind of green
-      g1.c = mix(vec3(dot(g1.c, vec3(0.25, 0.60, 0.15))), g1.c, 0.38);
-      vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(p, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * mix(LAWN_DRY * 1.15, WILD_DRY, bare.y);
+      g1.c = mix(vec3(dot(g1.c, vec3(0.25, 0.60, 0.15))), g1.c, 0.38); dry.c = mix(vec3(dot(dry.c, vec3(0.25, 0.60, 0.15))) * vec3(1.01, 1.0, 0.86), dry.c, 0.5);
+      vec3 lush = g1.c * (0.55 + 0.45 * tone(5.0, rot(s, 1.1) * 0.13, 0.0)) * LAWN_LUSH * 1.05, brown = dry.c * mix(LAWN_DRY * 1.15, WILD_DRY, bare.y);
       vec2 n = kind != 4 ? mix(dry.n, g1.n, k) : g1.n;
       g_albedo = mix(brown, lush, k) * mix(1.0, hill.y * mix(0.58, 1.32, hill.z), bare.y); g_normal = vec3(n.x + lean.x, 0.0, n.y + lean.y); g_ao = kind != 4 ? 0.6 + 0.4 * g1.h : 1.0;
     }
     if (lawn.y < 1.0) {                                                 // the lot's own paving, as bright as in the picture from the air
-      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(14.0, rot(p, 0.35) / 2.12, 0.0), g_near);
+      Surf con = Surf(vec3(0.97), vec2(0.0), 0.6, 0.5); if (g_near > 0.0) con = mixS(con, layer(14.0, rot(s, 0.35) / 2.12, 0.0), g_near);
       float lum = clamp(dot(pow(aerialAt(p), vec3(2.2)), vec3(0.3, 0.6, 0.1)) * 0.62, 0.10, 0.225);
-      float dirt = texture2D(gColor, vec3(rot(p, 0.8) / 2.3, 15.0), -0.5).g * 0.5 + texture2D(gColor, vec3(rot(p, 2.0) / 7.9, 15.0), -0.3).g * 0.5;
-      vec4 mk = texture2D(gColor, vec3(rot(p, 0.35) / 3.656, 19.0), -0.6);
+      float dirt = texture2D(gColor, vec3(rot(s, 0.8) / 2.3, 15.0), -0.5).g * 0.5 + texture2D(gColor, vec3(rot(s, 2.0) / 7.9, 15.0), -0.3).g * 0.5;
+      vec4 mk = texture2D(gColor, vec3(rot(s, 0.35) / 3.656, 19.0), -0.6);
       vec3 pave = con.c * lum * vec3(1.0, 0.965, 0.89) * mix(vec3(0.60, 0.58, 0.54), vec3(1.10), smoothstep(0.34, 0.70, dirt + (m - 0.5) * 0.45));
       pave *= clamp(1.0 + (mk.b - 0.5) * 2.2, 0.4, 1.2) * (1.0 - 0.75 * mk.g);
       if (N.y > 0.93) slabs(p, vGuv.y, pave, con.n);
@@ -833,11 +843,11 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       g_normal = mix(vec3(con.n.x, 0.0, con.n.y) * 0.5, g_normal, lawn.y); g_rough = 0.9; g_ao = 1.0;
     }
     if (bare.x > 0.0) {
-      Surf a = layer(7.0, p * 0.34, 0.0), b = layer(6.0, rot(p, 0.6) * 0.27, 0.0);
-      float s = smoothstep(0.42, 0.62, noiseF(p * 0.06, -4.06) * 0.6 + noiseF(p * 0.4, -1.32) * 0.4);
+      Surf a = layer(7.0, s * 0.34, 0.0), b = layer(6.0, rot(s, 0.6) * 0.27, 0.0);
+      float loam = smoothstep(0.42, 0.62, noiseF(p * 0.06, -4.06) * 0.6 + noiseF(p * 0.4, -1.32) * 0.4);
       vec3 air = pow(aerialAt(p), vec3(2.2)); air /= max(dot(air, vec3(0.333)), 0.03);
-      g_albedo = mix(g_albedo, mix(a.c * vec3(0.27, 0.19, 0.125), b.c * vec3(0.24, 0.19, 0.105), s) * mix(vec3(1.0), air, 0.4), bare.x);
-      vec2 n = mix(a.n, unrot(b.n, 0.6), s);
+      g_albedo = mix(g_albedo, mix(a.c * vec3(0.27, 0.19, 0.125), b.c * vec3(0.24, 0.19, 0.105), loam) * mix(vec3(1.0), air, 0.4), bare.x);
+      vec2 n = mix(a.n, unrot(b.n, 0.6), loam);
       g_normal = mix(g_normal, vec3(n.x, 0.0, n.y), bare.x); g_rough = mix(g_rough, 0.95, bare.x); g_ao = mix(g_ao, 0.7 + 0.3 * a.h, bare.x); g_spec = mix(g_spec, 0.3, bare.x);
     }
     if (untended) {
@@ -848,7 +858,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   } else if (kind == 8 && vGuv.x > 5.5) {
     plazaSurf(p, vGuv); walk = 0.6;
   } else if (kind == 8 && vGuv.x > 1.5) {
-    yardSurf(p, N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);
+    yardSurf(bankAt(P, gx, gy), N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);
   } else if (kind == 8) {
     // walks, steps and drives of the lots, paths of the parks: old concrete, or trodden earth where the air photo is brown
     vec3 air = pow(aerialAt(p), vec3(2.2)); float lum = dot(air, vec3(0.333));
