@@ -85,8 +85,9 @@ def main():
             big = 19000 if k in WHOLE or tall else 8500
             need((12 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
-            need(t[1] <= max(400, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
-            need(t[2] <= (4500 if tall else 760 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
+            huge = 2.55 < max(c["size"]) and not tall       # itemkit.roomy
+            need(t[1] <= max(400, min(5700, t[0] * .4) if huge else 0, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need(t[2] <= (4500 if tall else 760 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1350 if huge else 460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need((-1.2 if k == "swing_stage" else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
                      f"is {a[2]:.3f} m away from its wall")

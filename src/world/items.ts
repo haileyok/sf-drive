@@ -107,7 +107,9 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
         }
         vec2 i_uv = i_l < 32 ? iuv * ${f(REACH)} : iuv;                                // v is up in the models and down in the pictures
         if (i_l < ${N}) { vIuv = vec4(i_uv.x / I_METRES[i_l], -i_uv.y / I_METRES[i_l], i_uv / 0.65); vIunder = I_UNDER[i_l]; vIdirt = I_DIRT[i_l]; }
-        else { vIuv = vec4(i_uv.x, 1.0 - i_uv.y, i_uv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }`,
+        else { vIuv = vec4(i_uv.x, 1.0 - i_uv.y, i_uv * 0.9); vIunder = vec4(0.6, 0.57, 0.52, 0.0); vIdirt = vec4(0.09, 0.078, 0.062, 0.95); }${cut ? "" : `
+        vec3 i_ray = vPositionW - vEyePosition.xyz;                                  // what turns its back lies a little deeper, or the back of a thin sign would come through its front
+        if (dot(vNormalW, i_ray) > 0.0) gl_Position = viewProjection * vec4(vEyePosition.xyz + i_ray * (1.00004 + 0.003 / max(length(i_ray), 0.1)), 1.0);`}`,
     },
     fragment: {
       CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
@@ -160,6 +162,7 @@ function shader(layers: Layer[], grime: number, cut: boolean, glow: boolean): Re
             i_albedo *= ${f(FAR_TINT)};
           }
           if (i_leaf > 0.5) N = normalize(N + vec3(0.0, (vIsurf.y > 0.11 ? ${f(FAR_LEAN)} : 0.45) * smoothstep(25.0, 110.0, length(eye - P)), 0.0));   // bushes that stand close become one cover from afar, not a heap of balls` : ""}
+          ${cut ? "" : "if (dot(cross(dx, dy), eye - P) * dot(cross(dx, dy), N) < 0.0) N = -N;             // the inside of a bin, the back of a cloth: whatever has one side only shows it from both"}
           i_normal = N;
           if (!label) {
             float det_ = ux.x * uy.y - ux.y * uy.x;
@@ -362,7 +365,7 @@ export class Items {
     iLabel.wrapU = iLabel.wrapV = 0;
     const make = (name: "item" | "item_cut") => {
       const cut = name === "item_cut", m = new PBRMaterial(name, this.scene);
-      m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = !cut;
+      m.metallic = 0; m.roughness = 1; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
       if (cut) letThrough(m, 0.42);
       new ItemPlugin(m, { iColor, iDetail, iLabel }, shader(surf.layers, surf.grime, cut, !cut), this.env, cut);
       return m;

@@ -1026,9 +1026,11 @@ class Look:
         for p in parts:
             p["V"] = p["V"] + shift
         touches = [(c + shift, r, a, d) for c, r, a, d in s.touches]
+        _face_out(parts, s.ground, s.wall, s.seed)
         total = sum(len(p["T"]) for p in parts)
         if form:
             parts = _crush(parts, budget, (.012, .03)[form - 1], np.random.default_rng((s.seed, 77)), s.ground, s.wall, form, getattr(s, "grown", False))
+            _face_out(parts, s.ground, s.wall, s.seed)          # what is taken off and drawn together leaves open pieces
         elif total > budget:
             _thin(parts, budget / total)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
@@ -1427,6 +1429,95 @@ def _sheet(P, uv):
     return np.column_stack([R * k, np.ones(4)]) @ M, R @ ax.T + c
 
 
+def _agree(p, W, isl, edge, n):
+    """turns triangles so that neighbours lie the same way round, where a recipe has mixed them up -> the part's triangles"""
+    T, m = p["T"], len(W)
+    way = np.concatenate([W[:, 0] < W[:, 1], W[:, 1] < W[:, 2], W[:, 2] < W[:, 0]])
+    k = np.nonzero(n[edge] == 2)[0]
+    k = k[np.argsort(edge[k], kind="stable")]
+    a, b = k[0::2], k[1::2]
+    odd = way[a] == way[b]              # both run along their edge the same way: one of them is wrong
+    sick = np.unique(isl[a[odd] % m])
+    if not len(sick):
+        return T
+    near = {}
+    for i, j, o in zip(a % m, b % m, odd):
+        if isl[i] in sick:
+            near.setdefault(i, []).append((j, o)), near.setdefault(j, []).append((i, o))
+    turn = {}
+    for i in near:
+        if i in turn:
+            continue
+        turn[i], todo = False, [i]
+        while todo:
+            c = todo.pop()
+            for j, o in near[c]:
+                if j not in turn:
+                    turn[j] = turn[c] ^ bool(o)
+                    todo.append(j)
+    t = np.array([i for i, v in turn.items() if v], int)
+    p["T"], p["uv"] = T.copy(), p["uv"].copy()
+    p["T"][t], p["uv"][t] = p["T"][t][:, ::-1], p["uv"][t][:, ::-1]
+    return p["T"]
+
+
+def _face_out(parts, ground, wall, seed):
+    """Turns the pieces that lie with their back to the world. `add` turns what is closed by its volume; a dish, a disc, a sheet has none, and what it says there is by chance:
+    from a few places on such a piece rays go out on both sides, and the side from which more of them get away is its front."""
+    todo = []
+    for p in parts:
+        if p["mat"].cut or p.get("text") or p["out"] is not None:
+            continue
+        T = p["T"]
+        _, W = np.unique(np.rint(p["V"] * 1e5).astype(np.int64), axis=0, return_inverse=True)
+        W = W.ravel()[T]
+        isl = _islands(W, int(W.max()) + 1)
+        e = np.sort(np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]]), 1)
+        q, inv, n = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+        T = _agree(p, W, isl, inv.ravel(), n)
+        rim = np.bincount(np.tile(isl, 3), weights=n[inv.ravel()] == 1, minlength=isl.max() + 1) > 0
+        N = face_normals(p["V"], T)
+        C = p["V"][T]
+        mid = np.zeros((isl.max() + 1, 3))
+        np.add.at(mid, isl, C.mean(1))
+        mid /= np.maximum(np.bincount(isl), 1)[:, None]
+        vol = np.bincount(isl, weights=((C[:, 0] - mid[isl]) * N).sum(1))
+        for i in np.nonzero(rim | (vol < 0))[0]:
+            todo.append((p, np.nonzero(isl == i)[0], N))
+    if not todo:
+        return
+    off, P, F = 0, [], []
+    for p in parts:
+        P += [tuple(v) for v in p["V"]]
+        F += [tuple(int(i) + off for i in t) for t in p["T"]]
+        off += len(p["V"])
+    A = np.array(P)
+    lo, hi = A.min(0) - 3, A.max(0) + 3
+    for on, q in ((ground, [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]),
+                  (wall, [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])])):
+        if on:
+            F.append(tuple(range(len(P), len(P) + 4)))
+            P += q
+    cast, g = BVHTree.FromPolygons(P, F).ray_cast, np.random.default_rng((seed, 5))
+    for p, t, N in todo:
+        a = np.linalg.norm(N[t], axis=1)
+        if a.sum() < 1e-12:
+            continue
+        got = np.zeros(2)
+        for i in g.choice(t, 14, p=a / a.sum()):
+            n = N[i] / np.linalg.norm(N[i])
+            w = g.dirichlet((1, 1, 1))
+            c = w @ p["V"][p["T"][i]]
+            D = g.normal(0, 1, (7, 3))
+            D = D / np.linalg.norm(D, axis=1, keepdims=True) + n
+            for d in D / np.maximum(np.linalg.norm(D, axis=1, keepdims=True), 1e-6):
+                for j, s in enumerate((1, -1)):
+                    got[j] += cast(Vector(c + s * n * .0012), Vector(s * d))[0] is None
+        if got[1] > 1.4 * got[0] + 2:
+            p["T"], p["uv"] = p["T"].copy(), p["uv"].copy()
+            p["T"][t], p["uv"][t] = p["T"][t][:, ::-1], p["uv"][t][:, ::-1]
+
+
 def _seen(parts, ground, wall):
     """for every triangle of the solid parts: can it be seen from anywhere outside?"""
     off = np.cumsum([0, *(len(p["V"]) for p in parts)])
@@ -1689,11 +1780,19 @@ def build(name, n, lod, cache):
     elif cache["leaves"] and not d["grown"]:       # the coarse forms of a plant are made of the leaves of the fine one
         k.parts = [p for p in k.parts if not _leafy(p)] + [dict(p) for p in cache["leaves"]]
     own = lod == 1 and d["own"] or lod == 2 and d["own"] == 2      # simplifying would take the painting off
-    out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else min(budget(cache, lod), d["coarse"]), 0 if own else lod)
+    out = k.finish(d["budget"] if lod == 0 else (1600 if d["group"] == "skyline" else 640) if own and lod == 2 else d["coarse"] if own else max(min(budget(cache, lod), d["coarse"]), 0 if d["grown"] or d["group"] in SOFT else roomy(cache, lod)), 0 if own else lod)
     if lod == 0:
         cache["tris"] = sum(len(a["index"]) for _, a in out)
         cache["size"] = max(np.max([a["position"].max(0) for _, a in out], 0) - np.min([a["position"].min(0) for _, a in out], 0))
     return out
+
+
+SOFT = {"skyline", "paint", "flowers", "greens", "plants", "bush", "scrub", "nature"}
+
+
+def roomy(cache, lod):
+    """what is as large as a lorry fills the picture from 14 m still, and few such things stand in the city"""
+    return 0 if cache["size"] < 2.6 else min(620 * cache["size"], 5200, cache["tris"] * .32) if lod == 1 else min(125 * cache["size"], 1150, cache["tris"] * .075)
 
 
 def budget(cache, lod):
