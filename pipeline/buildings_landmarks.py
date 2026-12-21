@@ -43,6 +43,9 @@ TABLE = [
     ("flood_building", "Flood Building", r"^Flood Building", (-122.40755, 37.78480), 135, "Market Street"),
 ]
 
+# what the map draws by itself and the model has too: the roof along the bay side of the Ferry Building
+TOO = {"ferry_building": ["ow1189071405"]}
+
 
 def local_axes(heading):
     s, c = np.sin(heading), np.cos(heading)
@@ -209,7 +212,9 @@ def build(recs):
             print("landmark not found:", name)
             continue
         out.append(measure(name, title, recs, ids, rough, front))
-        for k in ids:
+        too = [k for k, r in enumerate(recs) if r["id"] in TOO.get(name, ())]
+        out[-1]["replaces"] += [recs[k]["id"] for k in too]
+        for k in ids + too:
             marks[k] = name
     d = dome(recs)
     if d:
