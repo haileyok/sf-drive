@@ -217,7 +217,8 @@ async function start() {
   const turn = async () => { for (let i = 0; i < 6 || (sight.speed > 3 && i < 600); i++) await new Promise((r) => requestAnimationFrame(r)); };
   part(rest, "what windows mirror", seen.then(() => fronts.facade.mirrors(scene, turn)));
   part(rest, "items", items.init(texels));
-  part(rest, "shops from close by", streets.then(() => fronts.facade.later(turn)));
+  part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(turn, whenIdle())));
+  void seen.then(() => houses.release());
   if (texels > soon) part(rest, "finer ground", seen.then(async () => {
     const idle = whenIdle();
     for (const size of [1024, 2048].filter((s) => s <= texels)) {
@@ -291,6 +292,7 @@ async function start() {
     player?.toggle(!!then.walk);
     drives(then.drive);
   }
+  if (Math.hypot(camera.position.x + 1560, camera.position.z + 250) < 40 && Math.abs(camera.yaw - (80 * Math.PI) / 180) < 0.2) houses.begin("data/buildings/first.bin");
   here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
   let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0;
@@ -408,7 +410,7 @@ async function start() {
     sun.specular.copyFrom(sky.lightColor);
     if (!sun.specular.r) sun.specular.r = 1e-9;                            // the engine makes other programs for a light without any, at sunset, in the middle of a drive
     world.update(camera.position.x, camera.position.y, camera.position.z);
-    houses.update(camera.position.x, camera.position.y, camera.position.z);
+    houses.update(camera.position.x, camera.position.y, camera.position.z, gaze ? aim : camera.yaw);
     signals.update(dt);
     if (stocked) props.update(camera.position.x, camera.position.y, camera.position.z, camera.yaw, camera.fov);
     const speed = drive.on ? `${Math.round(Math.abs(drive.car.u) * 2.237)} mph · ${drive.car.u < -0.3 ? "R" : Math.abs(sound?.gear ?? drive.car.gear)}` : "";

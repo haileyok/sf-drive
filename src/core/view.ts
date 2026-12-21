@@ -40,8 +40,13 @@ export class Horizon {
   round = 0;
   /** heights of the ground and the houses, for skyField.ts; whoever takes them sets this to null */
   tops: Uint16Array<ArrayBuffer>[] | null = null;
+  /** how high the highest of each tile of the map stands, in metres, row by row */
+  roofs: Float32Array | null = null;
   /** milliseconds the last look around took the worker */
   cost = 0;
+
+  /** nobody will ever look around: the map of the houses didn't come */
+  get blind(): boolean { return !this.worker; }
 
   private constructor(private readonly worker: Worker | null) {
     if (worker) worker.onmessage = (e: MessageEvent<{ x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer>; known: boolean; cost: number }>) => {
@@ -58,12 +63,13 @@ export class Horizon {
   static async load(heights: Heights): Promise<Horizon> {
     try {
       const worker = new Worker(new URL("./horizon.worker.ts", import.meta.url), { type: "module" }), ground = heights.data.slice();
-      const got = new Promise<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>((done, fail) => { worker.onmessage = (e: MessageEvent<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
+      const got = new Promise<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[]; roofs?: Float32Array }>((done, fail) => { worker.onmessage = (e) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
       worker.postMessage({ meta: heights.meta, ground, url: new URL("data/solid.webp", location.href).href }, [ground.buffer]);
-      const { ready, why, levels } = await got;
+      const { ready, why, levels, roofs } = await got;
       if (!ready) { worker.terminate(); throw new Error(why); }
       const h = new Horizon(worker);
       h.tops = levels ?? null;
+      h.roofs = roofs ?? null;
       return h;
     } catch (e) {
       console.warn("nothing hides anything: no solid.webp or .png,", e);
