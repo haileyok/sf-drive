@@ -243,6 +243,7 @@ def layer(i, j, F, lv, street, lot, quad):
             o["uv"] = np.tile([1.0, 0.0], (len(P), 1))
         elif c == "path":                          # one kind for a whole triangle
             kind = np.repeat(gm.paving(P[I].mean(1)[:, [0, 2]] + org), 3)
+            kind[kind >= 1000] = 0                 # joints are too thin from here
             k_, ix = np.unique(np.column_stack([I.ravel(), kind]), axis=0, return_inverse=True)
             o.update(index=ix.reshape(-1, 3), position=P[k_[:, 0]], normal=N[k_[:, 0]], uv=gm.numbers(k_[:, 1]))
         meshes.append(o)

@@ -23,12 +23,13 @@ import ground_decks
 import ground_plazas
 import ground_lawn
 import ground_levels as gl
+import ground_lots
 import ground_profile as gp
 import ground_yards
 import sfm
 from common import CORE, OUT, TILE, WORK, tile_id
 from ground_io import put, tile_file
-from ground_surface import CURB_H
+from ground_surface import CURB_H, shore
 from heightfield import NX, NZ, X0, Z0
 
 PROCS = int(os.environ.get("SF_PROCS", 18))
@@ -50,7 +51,11 @@ _g = {}
 
 def _init(far=False):
     """far: the coarse tiles, whose holes and tunnels nobody sees."""
-    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="r") for k in ("street", "road", "lot", "lower", "upper", "deck")}
+    _g["H"] = {k: np.load(WORK / f"ground_h_{k}.npy", mmap_mode="c") for k in ("street", "road", "lot", "lower", "upper", "deck")}
+    # the bay has the height 0: a quay's edge between two cells would hang down to it like a row of teeth
+    to, of = np.load(WORK / "ground_shore.npy")
+    for k in ("street", "road", "lot"):
+        _g["H"][k].ravel()[to] = _g["H"][k].ravel()[of]
     _g["windows"] = [shapely.box(*b).buffer(4) for b, _ in gl.windows()]
     _g["bld"] = np.load(WORK / "surface_class.npy", mmap_mode="r")
     S = pickle.load(open(WORK / "surfaces.pkl", "rb"))
@@ -59,8 +64,8 @@ def _init(far=False):
     _g["H"] |= {k: gp.two(_g["H"][k]) for k in ("street", "road")}
     _g["crown"] = np.load(WORK / "ground_crown.npy", mmap_mode="r")
     _g["ramps"] = gp.load_ramps()
-    P, kind = pickle.load(open(WORK / "ground_trails.pkl", "rb"))
-    _g["trails"] = shapely.STRtree(P), np.array(kind)
+    P, kind, look = pickle.load(open(WORK / "ground_trails.pkl", "rb"))
+    _g["trails"] = shapely.STRtree(P), np.array(kind), np.array(look)
     _g["c0"] = np.load(WORK / "ground_class0.npy", mmap_mode="r")
     _g["fw"] = ground_decks.footprint().buffer(0.05)
     shapely.prepare(_g["fw"])
@@ -82,6 +87,7 @@ def _init(far=False):
     W = pickle.load(open(WORK / "ground_wells.pkl", "rb"))
     _g["houses"] = pickle.load(open(WORK / "ground_houses.pkl", "rb"))
     _g["plazas"] = ground_plazas.split(t, list({g.wkb: g for a, _ in _g["houses"].values() for g in a}.values()))
+    _g["slabs"], _g["asphalt"] = ground_lots.split(t)
     open_up(t, W if not far else dict(cut=[], under=W["under"]))
     _g["tiles"], _g["decks"] = t, d
     _g["green"] = greenness()
@@ -152,12 +158,15 @@ def trails():
                     k = 5 if (np.hypot(H.sample(x + 1, z) - H.sample(x - 1, z), H.sample(x, z + 1) - H.sample(x, z - 1)) / 2 > (0.12 if b in hills else 0.3)).mean() > 0.5 else 1
             P.append(g)
             kind.append(k)
-    return P, kind
+    # concrete lies in slabs along the walk's or the yard's own borders
+    look = sorted({v for g, k in zip(P, kind) if k == 0 for v in [ground_lots.slabs(g)] if v})
+    at = {v: 1000 + i for i, v in enumerate(look)}
+    return P, [at.get(ground_lots.slabs(g), 0) if k == 0 else k for g, k in zip(P, kind)], look
 
 
 def trail(p):
-    """What the path at the points p is made of (see trails)."""
-    tree, kind = _g["trails"]
+    """What the path at the points p is made of (see trails), 1000 + which slabs on concrete that has some."""
+    tree, kind, _ = _g["trails"]
     return kind[tree.nearest(shapely.points(p))]
 
 
@@ -172,8 +181,10 @@ def paving(p):
 def numbers(k):
     """A path's two numbers for the shader."""
     two, look = np.column_stack([k, np.zeros(len(k))]), _g["plazas"][1]
-    m = k >= 100
+    m = (k >= 100) & (k < 1000)
     two[m] = look[k[m] - 100]
+    m = k >= 1000
+    two[m] = np.column_stack([np.zeros(m.sum()), _g["trails"][2][k[m] - 1000]])
     return two
 
 
@@ -564,7 +575,10 @@ def layer(i, j, F, levs, quad):
         elif c in ("ivy", "weeds"):
             emit("yard", s, np.full(len(T), 3 if c == "ivy" else 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
         elif c == "parking":
-            emit("path", s, np.ones(len(T), int), lambda v, k: np.column_stack([k, np.zeros(len(v))]))
+            m = np.nonzero(s)[0]
+            field, tree = np.zeros(len(T), int), _g["asphalt"]
+            fields, field[m] = np.unique(tree[1][tree[0].nearest(shapely.points(W[T[m]].mean(1)))], return_inverse=True)
+            emit("path", s, field, lambda v, k: np.column_stack([np.ones(len(v)), fields[k]]))
         elif c in ("lot", "grass") and (s & verge).any():
             emit("yard", s & verge, np.where(block[fid] * 7919 % 10 < 4, 3, 5), lambda v, k: np.column_stack([k, np.zeros(len(v))]), "path")
             if (s & ~verge).any():
@@ -572,9 +586,19 @@ def layer(i, j, F, levs, quad):
         elif c == "lot":                     # front yards say what grows there; their lawns are lawns for the blades of grass as well
             # no blades (tile.worker.ts looks for the name) where the shader draws no lawn either
             bare = (plant == 0) & ~leafy(W[T])
+            fields, field = [0.0], np.zeros(len(T), int)
+            if len(_g["slabs"][1]):
+                m = np.nonzero(s & (yard[fid] < 0))[0]
+                a, b = _g["slabs"][0].query(shapely.points(W[T[m]].mean(1)), predicate="within")
+                fields, ix = np.unique(np.append(_g["slabs"][1][b], 0.0), return_inverse=True)
+                field[:] = ix[-1]
+                field[m[a]] = ix[:-1]
             for name, q, mat in ((c, (plant == 0) & ~bare, "lot"), ("yard", bare, "lot"), (c, plant == 1, "grass"), ("yard", plant > 1, "path")):
                 if (s & q).any():
-                    emit(name, s & q, plant, lambda v, k: np.column_stack([k, np.zeros(len(v))]) if mat == "path" else np.zeros((len(v), 2)), mat)
+                    if mat == "lot":         # its paving lies in slabs
+                        emit(name, s & q, field, lambda v, k: np.column_stack([np.zeros(len(v)), fields[k]]), mat)
+                    else:
+                        emit(name, s & q, plant, lambda v, k: np.column_stack([k, np.zeros(len(v))]) if mat == "path" else np.zeros((len(v), 2)), mat)
         else:
             emit(c, s)
 
@@ -748,6 +772,8 @@ def main(only=None):
     tile_file("").mkdir(parents=True, exist_ok=True)
     put(WORK / "ground_houses.pkl", under_houses())
     put(WORK / "ground_trails.pkl", trails())
+    put(WORK / "ground_lots.pkl", ground_lots.plan())
+    put(WORK / "ground_shore.npy", shore())
     with Pool(min(PROCS, len(jobs)), _init) as pool:
         res = [r for r in pool.imap_unordered(tile, jobs, chunksize=2) if r]
     n = np.array([r[1] for r in res])
