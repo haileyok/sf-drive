@@ -320,19 +320,23 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
   vec2 d = R.xz / hz; float m = R.y / hz, off = max(dot(normalize(N.xz + 1e-5), d), 0.12);
   int n = dist < 45.0 ? 17 : dist < 120.0 ? 12 : dist < 350.0 ? 8 : 5;
   float t0 = min(3.4 / off, 12.0), t = t0, q = pow(170.0 / t0, 1.0 / float(n - 1)), best = 1e3, tp = t0 * 0.6, yp = P.y + m * tp, b = 0.0, left = 1.0, px = 0.004 + dist * 0.00012;
-  vec3 col = vec3(0.0); bool floor_ = false, away = false; vec4 s = vec4(0.0), w = s;
+  vec3 col = vec3(0.0); bool floor_ = false, away = false; vec4 s = textureLod(fSky, cityUv(P.xz + d), 0.0), w = s;
+  // the last step that was still above the ground, and how high the ground was there
+  float tl = 0.0, low = s.a;
   vec2 T = vec2(-N.z, N.x);
   for (int i = 0; i < n; i++) {
     vec2 p = P.xz + d * t; float y = P.y + m * t;
     s = textureLod(fSky, cityUv(p), 0.0);
     if (y < s.a) { floor_ = true; break; }
+    tl = t; low = s.a;
     // a crown: a flattened ball whose edge is leaves
     float half_ = s.g - s.b;
     if (half_ > 0.25 && left > 0.05) {
-      // boughs, sprays and leaves, smooth where a pixel is as wide as they are; between them the sky
-      vec2 lv = vec2(dot(p, T), y); float lod = 10.0 + log2(px * t); vec2 n1 = textureLod(fNoise, lv * 0.19 + s.b, lod - 2.4).rg, n2 = textureLod(fNoise, lv * 0.83 + 3.7, lod - 0.3).rg; float n3 = textureLod(fNoise, lv * 2.9 + 1.7, lod + 1.5).g - 0.46;
+      // boughs, sprays and leaves, smooth where a pixel is as wide as they are; between them the sky. Every step of the march has its own, and none where the crown gets thin at its
+      // rim: with the crown's height in the noise they ran down in streaks, and ended in a straight cut at the edge of a cell of the map
+      vec2 lv = vec2(dot(p, T), y) + float(i) * vec2(1.7, 3.1); float lod = 10.0 + log2(px * t); vec2 n1 = textureLod(fNoise, lv * 0.19, lod - 2.4).rg, n2 = textureLod(fNoise, lv * 0.83 + 3.7, lod - 0.3).rg; float n3 = textureLod(fNoise, lv * 2.9 + 1.7, lod + 1.5).g - 0.46;
       float e = min(half_ - abs(y - s.b), 1.8) / 1.8, lf = (n1.x - 0.5) * 2.3 + (n2.y - 0.46) * 1.1 + n3 * 0.8, soft_ = 0.06 + min(px * t, 0.2);
-      float k = smoothstep(0.4 - soft_, 0.4 + soft_, e * 0.55 + lf * 1.5 + 0.13) * 0.96, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0), sunny = smoothstep(0.35, 0.75, 0.5 + (n1.y - 0.46) * 1.5 + (n2.x - 0.5) * 1.5 + (hf - 0.5) * 0.5);
+      float k = smoothstep(0.4 - soft_, 0.4 + soft_, e * 0.55 + lf * 1.5 + 0.13 - (1.0 - smoothstep(0.2, 0.9, half_)) * 1.4) * 0.96, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0), sunny = smoothstep(0.35, 0.75, 0.5 + (n1.y - 0.46) * 1.5 + (n2.x - 0.5) * 1.5 + (hf - 0.5) * 0.5);
       col += left * k * mix(vec3(0.034, 0.052, 0.018), vec3(0.075, 0.105, 0.034), clamp(n2.x * 2.0 - 0.5, 0.0, 1.0)) * (0.25 + 1.2 * n2.y + 1.1 * n3) * (amb * (0.3 + 0.7 * hf) + fSunCol.rgb * (0.05 + 0.95 * sunny)); left *= 1.0 - k;
     }
     // the map's own house reaches up to 3.5 m into the street: nothing counts before the ray has left it, or has gone where it must have
@@ -351,7 +355,13 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     tp = t; yp = y; t *= q;
   }
   float house = floor_ ? 0.0 : 1.0 - smoothstep(-px, px, best), across_ = max(dot(normalize(N.xz + 1e-5), d), 0.02), a0 = dot(P.xz, T), a1 = dot(d, T), blurK = 0.0035 + dist * 0.00005;
-  if (floor_) t = m < -1e-3 ? clamp((s.a - P.y) / m, 0.3, t) : t;
+  if (floor_) {
+    // where the ray meets the ground, which slopes: at the step behind it the ground is higher or lower, and the street would jump with every step of the march
+    float lo = 0.0, hi = t, above = max(P.y - low, 0.05), below = P.y + m * t - s.a;
+    if (tl > 0.0) { lo = tl; above = max(P.y + m * tl - low, 1e-3); }
+    for (int j = 0; j < 4; j++) { t = mix(lo, hi, clamp(above / (above - below), 0.02, 0.98)); s = textureLod(fSky, cityUv(P.xz + d * t), 0.0); float o = P.y + m * t - s.a; if (o > 0.0) { lo = t; above = o; } else { hi = t; below = o; } }
+    t = max(t, 0.3);
+  }
   float end = floor_ ? t : house > 0.5 ? b : 1e3;
   if (dist < 110.0 && left > 0.05) {
     // cars at both kerbs, if there is a street

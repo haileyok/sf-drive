@@ -625,7 +625,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
   const alu = frame[0] === 150, fm: Mat = alu ? metal(168, 170, 170, 0.38) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.15 };
   const rev = 0.16, D = 1.0, way = dw / 2 + 0.44;
   // before anything is made of it: the panes have to know
-  const furnished = furniture(s, F, shop, (o.u0 + o.u1) / 2, floor, Math.max(3, Math.round((o.u1 - o.u0) * 10) / 10), Math.max(3, head - floor + 0.35), dc > 0 ? [Math.max(o.u0 + 0.5, dc - way) - 0.08, Math.min(o.u1 - 0.5, dc + way) + 0.08] : null, rev + D + 0.14);
+  const furnished = furniture(s, F, shop, (o.u0 + o.u1) / 2, floor, Math.max(3, Math.round((o.u1 - o.u0) * 10) / 10), Math.max(3, head - floor + 0.35), dc > 0 ? [Math.max(o.u0 + 0.5, dc - way) - 0.08, Math.min(o.u1 - 0.5, dc + way) + 0.08] : null, rev + D + 0.14, rev + 0.04);
   s.use(bulk);
   s.front(F, o.u0, o.u1, Math.min(o.g0, o.g1) - 0.5, floor + 0.02, -0.02, 0.7, 0.9);
   s.use(wall);

@@ -60,10 +60,10 @@ vec3 furnitureAt(vec2 uv, vec3 P, vec3 eye) {
 
 /**
  * Puts the furniture of a shop behind its front: `u` is the middle of the front, w and h how wide and high the room is, `door` the stretch where the recess before the door comes in,
- * `inn` how far; `gap`: the opening, where the room is wider than that. What is small keeps its size in a wide or high room and stands farther from the next thing, for the rest the room is stretched like its picture.
+ * `inn` how far; `front`: how far behind the wall the inner side of the glass is; `gap`: the opening, where the room is wider than that. What is small keeps its size in a wide or high room and stands farther from the next thing, for the rest the room is stretched like its picture.
  * False when there is none.
  */
-export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: number, w: number, h: number, door: [number, number] | null, inn: number, gap?: readonly [number, number]): boolean {
+export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: number, w: number, h: number, door: [number, number] | null, inn: number, front: number, gap?: readonly [number, number]): boolean {
   const R = rooms?.[roomOf(byte)];
   if (!R) return false;
   // where each corner lies before its front, and which front that is: they show only through that one (`FURNITURE_GLSL`)
@@ -79,11 +79,13 @@ export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: num
       const a = u + flip * at(lo[0]), b = u + flip * at(hi[0]);
       if (Math.max(a, b) > door[0] && Math.min(a, b) < door[1] && lo[1] * sz < inn) continue;
     }
+    // nothing stands in the glass or in the wall below it: what would do so moves back, or gets shorter if it reaches far into the room
+    const near = lo[1] * sz, end = hi[1] * sz, squeeze = near < front && end - near > 3 ? (end - front) / (end - near) : 1, back = near < front ? (squeeze < 1 ? end * (1 - squeeze) : front - near) : 0;
     B.room(g.nv, g.ni);
     B.sort(0);
     const first = B.n, { pos, nor, uv, tint, dat, idx } = B, P = R.pos, N = R.nor, C = R.tint, L = R.light;
     for (let q = g.v, e = q + g.nv, i = first; q < e; q++, i++) {
-      const q3 = q * 3, i3 = i * 3, i4 = i * 4, x = u + flip * (ax * sx + (P[q3] * 0.001 - ax) * fx), d = -P[q3 + 1] * 0.001 * sz, a = N[q3] * flip, b = -N[q3 + 1];
+      const q3 = q * 3, i3 = i * 3, i4 = i * 4, x = u + flip * (ax * sx + (P[q3] * 0.001 - ax) * fx), d = -P[q3 + 1] * 0.001 * sz * squeeze - back, a = N[q3] * flip, b = -N[q3 + 1];
       pos[i3] = F.ox + tx * x + nx * d; pos[i3 + 1] = floor + az * sy + (P[q3 + 2] * 0.001 - az) * fz; pos[i3 + 2] = F.oz + tz * x + nz * d;
       nor[i4] = tx * a + nx * b; nor[i4 + 1] = N[q3 + 2]; nor[i4 + 2] = tz * a + nz * b;
       uv[i * 2] = broad + Math.max(0, Math.min(127.9, x - left)); uv[i * 2 + 1] = turn + Math.max(0, Math.min(15.9, -d));
