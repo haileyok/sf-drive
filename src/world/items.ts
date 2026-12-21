@@ -26,6 +26,7 @@ import { type Form, type Library, REACH, STRIDE } from "./itemBuild";
 import { fromPack, openPack } from "./itemFile";
 import { TilePool } from "./tilePool";
 import { NIGHT } from "../core/accents";
+import { inside } from "../core/extent";
 
 /**
  * Items: the thousands of small things of docs/ITEMS.md. A worker (itemBuild.ts) copies all that lie in a square of the map into a few meshes, so a square costs a
@@ -307,7 +308,34 @@ export class Items {
   /** packs that hold what is needed where a visit starts */
   private starts: NonNullable<Library["first"]>["starts"] = [];
 
+  /** what stands on the ground and doesn't give way, by tile: five numbers each, see pipeline/items_solid.py */
+  private readonly boxes = new Map<number, Int16Array | null>();
+
   constructor(private readonly scene: Scene, private readonly env: Env, private readonly shadows: CascadedShadowGenerator | null) {}
+
+  /** Adds to `out` what stands within r of a place and doesn't give way, as boxes that a car or somebody on foot runs into; the heading goes along their length. */
+  solids(x: number, z: number, r: number, out: { x: number; z: number; heading: number; length: number; width: number; v: number }[]): void {
+    for (let j = Math.floor((z - r) / TILE); j <= Math.floor((z + r) / TILE); j++) for (let i = Math.floor((x - r) / TILE); i <= Math.floor((x + r) / TILE); i++) {
+      const b = this.boxes.get(key(i, j));
+      if (!b) continue;
+      const ox = i * TILE, oz = j * TILE;
+      for (let k = 0; k < b.length; k += 5) {
+        const bx = ox + b[k] / 100, bz = oz + b[k + 1] / 100;
+        if (Math.abs(bx - x) < r && Math.abs(bz - z) < r) out.push({ x: bx, z: bz, heading: b[k + 2] / 1e4, length: b[k + 3] / 100, width: b[k + 4] / 100, v: 0 });
+      }
+    }
+  }
+
+  /** The boxes of the tiles within 90 m, a few kilobytes each. */
+  private fence(x: number, z: number): void {
+    for (let j = Math.floor((z - 90) / TILE); j <= Math.floor((z + 90) / TILE); j++) for (let i = Math.floor((x - 90) / TILE); i <= Math.floor((x + 90) / TILE); i++) {
+      const k = key(i, j);
+      if (this.boxes.has(k) || !inside(i, j)) continue;
+      this.boxes.set(k, null);
+      void fetch(`data/items/solid/${i}_${j}.bin`).then((r) => (r.ok && !r.headers.get("content-type")?.includes("html") ? r.arrayBuffer() : null), () => null).then((b) => { if (b) this.boxes.set(k, new Int16Array(b, 0, Math.floor(b.byteLength / 10) * 5)); });
+      if (this.boxes.size > 40) this.boxes.delete(this.boxes.keys().next().value!);
+    }
+  }
 
   async init(texels: number): Promise<void> {
     const dir = "assets/items/", json = async (u: string) => { const r = await fetch(u); return r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : null; };
@@ -377,6 +405,7 @@ export class Items {
     const up = Math.max(0, y - ground - 10);
     for (const form of ["first", "coarse", "fine", "small", "large", "tall", "sky"] as const) this.look(form, x, z, up);
     this.show(x, z, up);
+    if (!this.early) this.fence(x, z);
   }
 
   private away(size: number, i: number, j: number, x: number, z: number, up: number): number {

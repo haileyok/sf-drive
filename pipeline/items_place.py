@@ -19,6 +19,7 @@ import items_ground
 import items_numbers
 import items_over
 import items_sites
+import items_solid
 import items_wild
 import items_windows
 import landmark_mask
@@ -776,6 +777,7 @@ def run(near=None, to=None):
     log("behind the panes", items_windows.run(P, near))
     gone = P.thin()
     P.write(to)
+    items_solid.boxes(to or OUT / "items", log)
     log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
