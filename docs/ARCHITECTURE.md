@@ -146,6 +146,12 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 - Blades of grass and leaves of ivy (`src/world/scatter.ts`; `grass.ts`, `ivy.ts`): the tile worker spreads them per cell of 16 m, sorted into plots and
   by a number of their own; the buffer of a cell (24 bytes a plant) is written once. Drawn are only the plots in sight (asked again when the eye has moved 0.7 m or
   turned three degrees; from some distance on 2 x 2 plots at once), with the first n plants, n by distance; turning, size and growth are computed in the vertex shader. Rows along edges carry `4 + number` and the way out instead of the slope.
+- Upright walls inside the lots (`pipeline/ground_drops.py`, steps `points` and `drops`): the survey's terrain of 1 m turns a wall into a ramp of three or
+  four metres. The lidar's own points in cells of 0.5 m say where the ground makes a step; plots' borders are tried first, then straight pieces of
+  the step itself. Each wall holds the ground's height above and below it (`WORK/ground_drops.pkl`: `walls` with `a`, `b`, `hi`, `lo`, `fence`), the ground
+  runs flat up to it on both sides, and the mesh has its corners twice along the line. Streets keep their heights; only quays' pavements beside the piers are
+  raised to the deck. Where a public stair goes through a wall beside the sidewalk (`pipeline/ground_ways.py`) wall and front yard have an opening.
+  `WORK/ground_changed.npz` lists the cells of 1 m that moved by more than 5 cm (x, z, old, new, kind of ground): what stands on those has to be placed again.
 - Front yards (`pipeline/ground_yards.py`): between a set-back house and the sidewalk the ground is level (at most 6 % along the street) or terraced
   behind `retaining` walls, flush where the ground is within 25 cm of the sidewalk. No wall is planned higher than 1.25 m: above it comes a second
   terrace or a planted bank. Doors, steps and garages of `WORK/lotline.json` get a walk with steps up to 17 cm below the sill, a gap for the house's

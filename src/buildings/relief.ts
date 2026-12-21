@@ -694,13 +694,16 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     // door: a glass leaf in its frame with a pull and a transom above
     const u0 = dc - dw / 2, u1 = dc + dw / 2, dh = 2.15, g = back + 0.03, st = alu ? 0.055 : 0.1;
     s.use(fm);
-    s.front(F, a, u0, v, head, back, 0.55, 0.45); s.front(F, u1, b, v, head, back, 0.55, 0.45);
+    s.front(F, a - 0.02, u0, v, head, back, 0.55, 0.45); s.front(F, u1, b + 0.02, v, head, back, 0.55, 0.45);
     if (head - v - dh <= 0.3) s.front(F, u0, u1, v + dh, head, back, 0.55, 0.45);
     pane(F, u0 + st, u1 - st, v + (alu ? 0.12 : 0.28), v + dh - st, g, dc, dw, dc, -g);
     s.use(fm);
     s.bevel(F, u0, u0 + st, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8); s.bevel(F, u1 - st, u1, v, v + dh, back, g + 0.03, 0.005, SIDES, 0.8);
-    s.bevel(F, u0 + st, u1 - st, v, v + (alu ? 0.12 : 0.28), back, g + 0.03, 0.005, F_FRONT | F_TOP, 0.75); s.bevel(F, u0 + st, u1 - st, v + dh - st, v + dh, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.75);
-    if (head - v - dh > 0.3) { pane(F, u0, u1, v + dh + 0.06, head - 0.05, g, dc, dw, dc, -g); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, F_FRONT | F_BOTTOM | F_TOP, 0.75); s.bevel(F, u0, u1, head - 0.052, head, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.6); }
+    // the rails reach into the blunt edges of the stiles, or daylight shows between them
+    const e0 = u0 + st - 0.008, e1 = u1 - st + 0.008;
+    s.bevel(F, e0, e1, v, v + (alu ? 0.12 : 0.28), back, g + 0.03, 0.005, F_FRONT | F_TOP, 0.75); s.bevel(F, e0, e1, v + dh - st, v + dh, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.75);
+    if (head - v - dh > 0.3) { pane(F, u0 + 0.03, u1 - 0.03, v + dh + 0.06, head - 0.05, g, dc, dw, dc, -g); s.use(fm); s.bevel(F, u0, u1, v + dh, v + dh + 0.06, back, g + 0.045, 0.006, ALL, 0.75);
+      for (const p of [u0, u1 - 0.035]) s.bevel(F, p, p + 0.035, v + dh + 0.055, head, back, g + 0.03, 0.005, SIDES, 0.7); s.bevel(F, u0, u1, head - 0.052, head, back, g + 0.03, 0.005, F_FRONT | F_BOTTOM, 0.6); }
     s.use(r(11) < 0.5 ? STEEL : BRASS);
     const hx = r(12) < 0.5 ? u0 + st + 0.06 : u1 - st - 0.06;
     s.shaft(F.x(hx, g + 0.075), F.z(hx, g + 0.075), 0.012, 0.012, v + 0.8, v + 1.25, 10, true);

@@ -457,7 +457,8 @@ export class Houses {
     if (leap || this.way - this.measured > 3) this.measure(leap);
     if (this.early) {
       // no picture is drawn yet, so nobody else looks around
-      if (view.horizon?.blind) this.release();
+      // from inside a house nobody can say what is hidden, and the first picture would wait for all of it for ever
+      if (view.horizon?.blind || view.horizon?.inside) this.release();
       else if (!this.known) view.horizon?.update(x, y, z);
     }
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);

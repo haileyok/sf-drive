@@ -139,6 +139,7 @@ def tower(B):
     belfry(B, s, m)
     b = Wall(B, (X1, Y1), (X0, Y1))            # back, over the roofs
     with B.paint(C1):
+        b.rect(0, X1 - 14.0, 1.5, 24, a)       # where it stands out beside the aisle, down to the ground
         b.rect(0, b.L, 24, 27, a)
         for q0, q1 in ((0, b.L - c - 2.8), (b.L - c + 2.8, b.L)):
             b.rect(q0, q1, 27, 49.9, a)
@@ -635,6 +636,9 @@ def annexes(B):
         o = [(6.6, 45.5), (6.6, 49), (3, 51), (-3, 51), (-6.6, 49), (-6.6, 45.5)]
         B.band(o, [(0, 5), (0, 18.9), (.12, 19.0), (.12, 19.3), (-.3, 19.4)], a)
         B.flat([o], 19.2, M.roof)
+        for p, q in (((8, 46), (6.5, 46)), ((-6.5, 46), (-8, 46))):    # between it and the vestries
+            Wall(B, p, q).rect(0, 1.5, 5, 19.4, a)
+            B.flat([rect_ring(min(p[0], q[0]), 45, max(p[0], q[0]), 46)], 19.4, M.roof)
 
 
 def steps(B):
@@ -743,9 +747,9 @@ def night():
     """floodlights before the west front, lower ones along the sides, a warm lamp in the porch"""
     L, W = [], "#ffe8cb"
     for x in (-31, -20, -9.4, 1.5, 12):
-        L.append(dict(at=(x, -59, 6.3), to=(AX + (x - AX) * .85, -46, 22), cd=25000, cone=104, blend=1.0, size=.4, color=W))
+        L.append(dict(at=(x, -57, 6.3), to=(AX + (x - AX) * .85, -46, 13), cd=19000, cone=104, blend=1.0, size=.4, color=W))
     for x in (-30, -14, -5, 11):  # narrow ones for the towers
-        L.append(dict(at=(x, -61, 6.0), to=(AX + (12 if x > AX else -12), -44, 42), cd=105000, cone=52, blend=1.0, size=.4, color=W))
+        L.append(dict(at=(x, -61, 6.0), to=(AX + (12 if x > AX else -12), -44, 42), cd=42000, cone=52, blend=1.0, size=.4, color=W))
     for s in (-1, 1):
         for y in (-26, -2, 22):
             L.append(dict(at=(AX + s * 32, y, 8), to=(AX + s * 13, y, 23), cd=24000, cone=104, blend=1.0, size=.4, color=W))

@@ -16,8 +16,9 @@ import glbpack as G
 SIZE = dict(city_hall=1024, ferry_building=768, grace_cathedral=768, salesforce_tower=768, transamerica=768, millennium_tower=640, st_marys_cathedral=640, palace_hotel=640, flood_building=640,
             war_memorial_opera_house=640, davies_symphony_hall=640, old_mint=512, sfmoma=512, castro_theatre=384, coit_tower=384, hallidie_building=384, emporium_dome=256)
 WIDE, EDGE = 4096, 8
-SHEET = "hulls_far_windows"
+SHEET, FIRST = "hulls_far_windows", "hulls_first_windows"
 MAPS = dict(color=(1, 80), normal=(2, 84), orm=(4, 80), glow=(2, 82))   # how much smaller than the colour, and webp quality
+LESS, OFF = 4, 1.0      # for the first picture: every sheet once more in a quarter of its size, and hulls that are up to 1 m off
 FLAT = dict(color=(255, 255, 255), normal=(128, 128, 255), orm=(255, 204, 0), glow=(0, 0, 0))
 GLOW = .75 / .3                                                         # landmarks.ts: lamps burn at 0.75, windows at 0.3 of their strength
 
@@ -67,6 +68,47 @@ def spread(im, used, less):
 
 def rgb(c):
     return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def coarser(parts, rows):
+    """the same buildings one after the other with fewer triangles"""
+    P, I = parts[0], parts[5]
+    out, new, n = [], [], 0
+    for r in rows:
+        q = I[r["first"]:r["first"] + r["count"]]
+        u, k = np.unique(q, return_inverse=True)
+        p = P[u] - P[u].mean(0)                 # near zero floats are finer
+        o = np.empty(len(q), np.uint32)
+        c = G.mo.simplify(o, k.astype(np.uint32), p.astype(np.float32), len(q), len(u), target_index_count=0, target_error=OFF, options=G.mo.SIMPLIFY_ERROR_ABSOLUTE | G.mo.SIMPLIFY_PRUNE)
+        o = u[o[:c]]
+        new.append({**r, "first": n, "count": int(c)})
+        out.append(o)
+        n += c
+    u, k = np.unique(np.concatenate(out), return_inverse=True)
+    order = np.full(len(u), len(k))             # corners in the order of their first use, as the packer likes them
+    np.minimum.at(order, k, np.arange(len(k)))
+    rank = np.argsort(np.argsort(order, kind="stable"), kind="stable")
+    u = u[np.argsort(order, kind="stable")]
+    return [a[u] for a in parts[:5]] + [rank[k].astype(np.uint32)], new
+
+
+def pack(slot, arrays, grid, bits):
+    """one mesh with one material as a packed GLB; places in steps of 1 / grid metres, normals in octahedra of so many bits: what nobody sees takes room"""
+    arrays = [(arrays[0] * grid).round() / grid, G.oct_encode(arrays[1].astype(float), bits), *arrays[2:]]
+    blob, V, A = b"", [], []
+    for a, (t, k) in zip(arrays, (("VEC3", 5126), ("VEC3", 5122), ("VEC2", 5126), ("VEC2", 5126), ("VEC4", 5123), ("SCALAR", 5125))):
+        V.append(dict(buffer=0, byteOffset=len(blob), byteLength=a.nbytes, **({"byteStride": 8} if k == 5122 else {})))
+        A.append(dict(bufferView=len(V) - 1, componentType=k, count=len(a), type=t, **({"normalized": True} if k in (5122, 5123) else {})))
+        blob += a.tobytes()
+    A[0].update(min=arrays[0].min(0).tolist(), max=arrays[0].max(0).tolist())
+    J = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, name="landmark hulls")], buffers=[dict(byteLength=len(blob))], bufferViews=V, accessors=A, materials=[dict(name=slot)],
+             meshes=[dict(name="landmark hulls", primitives=[dict(attributes=dict(POSITION=0, NORMAL=1, TEXCOORD_0=2, TEXCOORD_1=3, COLOR_0=4), indices=5, material=0)])])
+    was = G.mo.optimize_vertex_cache
+    G.mo.optimize_vertex_cache = lambda out, idx, *_: out.__setitem__(slice(None), idx)  # the buildings stay one after the other
+    try:
+        return G.pack(G.join(J, blob), [1])
+    finally:
+        G.mo.optimize_vertex_cache = was
 
 
 def main(folder):
@@ -163,29 +205,28 @@ def main(folder):
         Image.fromarray(im).save(p.with_suffix(".tmp"), "WEBP", quality=q, method=6)
         done.append((p.with_suffix(".tmp"), p))
         print(p.name, im.shape[1], "x", im.shape[0], p.with_suffix(".tmp").stat().st_size // 1000, "kB")
-    parts = [(np.concatenate(P).astype(np.float32), "VEC3", 5126), (np.concatenate(N).astype(np.float32), "VEC3", 5126), (np.concatenate(U).astype(np.float32), "VEC2", 5126),
-             (np.concatenate(S).astype(np.float32), "VEC2", 5126), ((np.concatenate(C) * 65535).round().astype(np.uint16), "VEC4", 5123), (np.concatenate(I).astype(np.uint32), "SCALAR", 5125)]
-    blob, V, A = b"", [], []
-    for a, t, k in parts:
-        V.append(dict(buffer=0, byteOffset=len(blob), byteLength=a.nbytes))
-        A.append(dict(bufferView=len(V) - 1, componentType=k, count=len(a), type=t, **({"normalized": True} if k == 5123 else {})))
-        blob += a.tobytes()
-    A[0].update(min=parts[0][0].min(0).tolist(), max=parts[0][0].max(0).tolist())
-    J = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(mesh=0, name="landmark hulls")], buffers=[dict(byteLength=len(blob))], bufferViews=V, accessors=A, materials=[dict(name=SHEET)],
-             meshes=[dict(name="landmark hulls", primitives=[dict(attributes=dict(POSITION=0, NORMAL=1, TEXCOORD_0=2, TEXCOORD_1=3, COLOR_0=4), indices=5, material=0)])])
-    was = G.mo.optimize_vertex_cache
-    G.mo.optimize_vertex_cache = lambda out, idx, *_: out.__setitem__(slice(None), idx)  # the buildings stay one after the other
-    packed = G.pack(G.join(J, blob))
-    G.mo.optimize_vertex_cache = was
-    t = folder / "hulls.tmp"
-    t.write_bytes(packed)
-    done.append((t, folder / "hulls.glb"))
-    d["hulls"] = dict(glb="hulls.glb", lods=[dict(node="landmark hulls", tris=i0 // 3, slots=[SHEET])], rows=rows)
-    sheets[SHEET] = dict(color="tex/hulls_c.webp", normal="tex/hulls_n.webp", orm="tex/hulls_m.webp", glow=dict(map="tex/hulls_g.webp", strength=1))
+        small = Image.fromarray(im).resize((im.shape[1] // LESS, im.shape[0] // LESS), Image.BOX)
+        p = p.with_name(p.name.replace("hulls_", "hulls_first_"))
+        small.save(p.with_suffix(".tmp"), "WEBP", quality=q - 4, method=6)
+        done.append((p.with_suffix(".tmp"), p))
+        print(p.name, *small.size, p.with_suffix(".tmp").stat().st_size // 1000, "kB")
+    parts = [np.concatenate(P).astype(np.float32), np.concatenate(N).astype(np.float32), np.concatenate(U).astype(np.float32), np.concatenate(S).astype(np.float32),
+             (np.concatenate(C) * 65535).round().astype(np.uint16), np.concatenate(I).astype(np.uint32)]
+
+    def write(name, slot, parts, rows, *fine):
+        packed = pack(slot, parts, *fine)
+        t = folder / f"{name}.tmp"
+        t.write_bytes(packed)
+        done.append((t, folder / f"{name}.glb"))
+        n = len(parts[5]) // 3
+        print(f"{name}.glb", len(parts[0]), "corners", n, "triangles", len(packed) // 1000, "kB,", len(rows), "buildings")
+        return dict(glb=f"{name}.glb", lods=[dict(node="landmark hulls", tris=n, slots=[slot])], rows=rows)
+    d["hulls"] = {**write("hulls", SHEET, parts, rows, 128, 11), "first": write("hulls_first", FIRST, *coarser(parts, rows), 16, 8)}
+    for s, k in ((SHEET, "hulls"), (FIRST, "hulls_first")):
+        sheets[s] = dict(color=f"tex/{k}_c.webp", normal=f"tex/{k}_n.webp", orm=f"tex/{k}_m.webp", glow=dict(map=f"tex/{k}_g.webp", strength=1))
     f.with_suffix(".tmp").write_text(json.dumps(d, separators=(",", ":")))
     for a, b in [*done, (f.with_suffix(".tmp"), f)]:
         os.replace(a, b)
-    print("hulls.glb", n0, "corners", i0 // 3, "triangles", len(packed) // 1000, "kB,", len(rows), "buildings")
 
 
 if __name__ == "__main__":

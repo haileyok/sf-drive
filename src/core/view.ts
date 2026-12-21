@@ -47,9 +47,12 @@ export class Horizon {
 
   /** nobody will ever look around: the map of the houses didn't come */
   get blind(): boolean { return !this.worker; }
+  /** it has looked, and the eye is inside a house */
+  get inside(): boolean { return this.round > 0 && !this.seen; }
 
-  private constructor(private readonly worker: Worker | null) {
-    if (worker) worker.onmessage = (e: MessageEvent<{ x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer>; known: boolean; cost: number }>) => {
+  private constructor(private worker: Worker | null) { this.listen(); }
+  private listen(): void {
+    if (this.worker) this.worker.onmessage = (e: MessageEvent<{ x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer>; known: boolean; cost: number }>) => {
       const m = e.data;
       this.spare = this.slope as Float32Array<ArrayBuffer>;
       this.slope = m.slope;
@@ -58,6 +61,20 @@ export class Horizon {
       this.cost = m.cost;
       this.round++;
     };
+  }
+
+  /** Other heights than it began with: another worker takes over as soon as it has them. */
+  async again(heights: Heights): Promise<void> {
+    if (!this.worker) return;
+    const h = await Horizon.load(heights);
+    if (!h.worker) return;                                 // the old ones will do
+    this.worker.terminate();
+    this.worker = h.worker;
+    this.spare = new Float32Array(AROUND * STEPS);
+    this.asked.x = NaN;
+    this.tops = h.tops;
+    this.roofs = h.roofs;
+    this.listen();
   }
 
   static async load(heights: Heights): Promise<Horizon> {

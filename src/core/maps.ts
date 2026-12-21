@@ -1,3 +1,4 @@
+import { type FirstMaps, partsOf } from "./firstMaps";
 import type { Ask, Table } from "./maps.worker";
 import type { MeshData } from "./sfm";
 
@@ -9,8 +10,11 @@ interface Hand { worker: Worker | null; left: number; open: Map<number, { done: 
 const hands: Hand[] = [{ worker: null, left: 4, open: new Map() }, { worker: null, left: 1, open: new Map() }];
 let last = 0;
 
-/** One of the tables of the whole map, unpacked by a worker (maps.worker.ts). The kinds of ground need no heights and have a worker of their own: both are waited for at the start. */
-export function mapTable<K extends keyof Kinds>(what: K): Promise<Kinds[K] extends Land ? Land : null extends Kinds[K] ? Table<NonNullable<Kinds[K]>> | null : Table<Kinds[K]>> {
+/**
+ * One of the tables of the whole map, unpacked by a worker (maps.worker.ts). The kinds of ground need no heights and have a worker of their own: both are waited for at the start.
+ * `first`: the table as a visit begins with it; the table itself is still to be asked for.
+ */
+export function mapTable<K extends keyof Kinds>(what: K, first: FirstMaps | null = null): Promise<Kinds[K] extends Land ? Land : null extends Kinds[K] ? Table<NonNullable<Kinds[K]>> | null : Table<Kinds[K]>> {
   const hand = hands[what === "surface" ? 1 : 0], { open } = hand;
   if (!hand.worker) {
     const w = (hand.worker = new Worker(new URL("./maps.worker.ts", import.meta.url), { type: "module" }));
@@ -22,9 +26,9 @@ export function mapTable<K extends keyof Kinds>(what: K): Promise<Kinds[K] exten
     };
     w.onerror = (e) => { for (const o of open.values()) o.fail(new Error(e.message)); open.clear(); };
   }
-  hand.left--;
+  if (!first) hand.left--;
   return new Promise((done, fail) => {
     open.set(++last, { done: done as (t: never) => void, fail });
-    hand.worker!.postMessage({ id: last, what, base: location.href } satisfies Ask);
+    hand.worker!.postMessage({ id: last, what, base: location.href, first: first && partsOf(first, ...(what === "surface" ? ["surface" as const] : ["height" as const, "sky" as const])) } satisfies Ask);
   });
 }

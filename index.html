@@ -41,6 +41,25 @@
     <div id="speed"></div>
     <div id="credit">© OpenStreetMap contributors · City and County of San Francisco · USGS · USDA</div>
     <div id="load">Loading San Francisco. If this line stays, the browser could not start the program.</div>
+    <script type="application/json" id="first-files">[]</script>
+    <script>
+      // What the first picture needs is asked for even before the program is here, in the order in which it is needed, and only as much at once as keeps the line busy:
+      // found out one after the other it left the line idle for seconds, asked for all at once the map everything waits for came last.
+      // tools/first_files.mjs writes the list into each copy; without one everything comes as the program asks for it.
+      (() => {
+        const q = new URLSearchParams(location.search), early = (window.__early = new Map()), start = [], get = window.fetch.bind(window); // the browser's own: the program's (steady.ts) waits for what is asked for here
+        let w = null, next = 0, open = 0, most = 700; // kilobytes on their way at once: little until the map everything waits for is here, then plenty, because what the workers have fetched meanwhile passes through here once more
+        try { w = JSON.parse(sessionStorage.getItem("sf-again") ?? "null")?.where; } catch { /* private window */ }
+        // does this visit begin at the usual place (START in src/core/firstMaps.ts)?
+        window.__usual = w ? Math.hypot(w.x + 1560, w.z + 250) < 200 : !["x", "z", "drive", "her", "walk", "nofirst"].some((k) => q.has(k)) && q.get("girl") !== "0" && q.get("hud") !== "0";
+        const list = window.__usual && !q.has("noearly") ? JSON.parse(document.getElementById("first-files").textContent) : [];
+        const go = () => { while (next < list.length && open < most) { const [u, kb] = list[next]; open += kb + 8; start[next++](u, kb + 8); } };
+        for (const [u] of list) early.set(u, new Promise((done) => start.push((u, kb) => {
+          void get(u).then(async (r) => (r.ok ? { body: await r.arrayBuffer(), headers: r.headers } : null)).catch(() => null).then((x) => { done(x); open -= kb; if (u.endsWith("first_maps.bin")) most = 3000; go(); });
+        })));
+        go();
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
