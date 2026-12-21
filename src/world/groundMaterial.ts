@@ -32,7 +32,7 @@ precision highp sampler2DArray;
 uniform sampler2DArray gColor; uniform sampler2DArray gDetail; uniform sampler2D gAerial; uniform sampler2D gNoise; uniform sampler2D gRoad;
 varying vec2 vGuv; varying float vKind;
 ${CITY_LIGHT_GLSL}
-vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_wet = 0.0; float g_glow = 0.0; vec3 g_beyond = vec3(0.0);
+vec3 g_albedo; vec3 g_normal; float g_rough; float g_ao; float g_spec; float g_lawn = 0.0; float g_leafy = 0.0; float g_wet = 0.0; float g_glow = 0.0; vec3 g_beyond = vec3(0.0);
 const vec3 STATION = vec3(0.150, 0.140, 0.118);
 // what a drizzle does to the spot (wetSurf), said by each surface: how much lower it lies than what is around it, in the noise's unit; what is left of its
 // colour when it is soaked, and its roughness under a film of water
@@ -567,7 +567,7 @@ void yardSurf(vec2 p, vec3 N, float plant) {
     vec4 a = texture2D(gColor, vec3(q, 20.0), -0.6); vec3 d = texture2D(gDetail, vec3(q, 20.0), -0.4).rgb;
     float leaf = k * smoothstep(0.05, 0.12, a.a);
     vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * vec3(0.62, 0.64, 0.58) * (0.75 + 0.5 * mid);
-    c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, 0.35 + 0.65 * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf);
+    c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, 0.35 + 0.65 * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf); g_leafy = leaf;
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec; g_hollow = -0.06; g_soak = 0.55; g_film = 0.66;
 }
@@ -1011,6 +1011,14 @@ class GroundPlugin extends MaterialPluginBase {
         finalSpecularScaled *= g_shine;
         #endif
         #ifdef SFGROUND_FULL
+        if (g_leafy > 0.0) {                                 // nor do the leaves of ivy, each one lies its own way
+          #ifdef REFLECTION
+          finalRadianceScaled *= 1.0 - 0.6 * g_leafy * (1.0 - g_wet);
+          #endif
+          #ifdef SPECULARTERM
+          finalSpecularScaled *= 1.0 - 0.5 * g_leafy * (1.0 - g_wet);
+          #endif
+        }
         if (g_lawn > 0.0) {                                  // blades have no common surface that could shine
           #ifdef REFLECTION
           finalRadianceScaled *= 1.0 - mix(0.85, 0.65, min(1.0, cityWet.x * 1.5)) * g_lawn;

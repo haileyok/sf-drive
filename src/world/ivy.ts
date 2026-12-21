@@ -57,7 +57,7 @@ class IvyPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION                                    // the city's own light comes from haze.ts
-        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.6 * mix(0.35, 1.0, vLeaf.y);
+        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.5 * mix(0.35, 1.0, vLeaf.y);
         #endif`,
     };
   }
@@ -107,7 +107,7 @@ export class Ivy extends Scatter {
     const m = new PBRMaterial("ivy", scene), t = texture("assets/ground/ivy_leaves.webp", scene, { noMipmap: false, invertY: true, samplingMode: Texture.TRILINEAR_SAMPLINGMODE });
     t.hasAlpha = true; t.anisotropicFilteringLevel = 4; t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
     m.albedoTexture = t; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; m.alphaCutOff = 0.45;
-    m.metallic = 0; m.roughness = 0.55; m.specularIntensity = 0.45; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
+    m.metallic = 0; m.roughness = 0.55; m.specularIntensity = 0.22; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
     new IvyPlugin(m);
     super(scene, {
       plant: "ivy", material: m, perM2: PER_M2, cell: 16, plots: 2, wide: 0, far: FAR, reach: [0.6, 0.3], split: true, share,
