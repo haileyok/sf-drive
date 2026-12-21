@@ -17,13 +17,13 @@ mix = lambda a, b, t: a + (b - a) * t[..., None]
 
 
 def patina(n=1024):
-    run = noise(n, 1.7, 2, .06, 1.0)                              # streaks down the wall
+    run = noise(n, 2.1, 2, .10, 1.0)                              # streaks down the wall
     fine = noise(n, 1.4, 12, .08, 1.0)
     cloud, spot, grain = noise(n, 2.4, 1), noise(n, 1.6, 10), noise(n, .9, 40)
-    pale, mid, dark, brown = (np.array(v, float) for v in ((.62, .80, .70), (.36, .60, .48), (.13, .30, .23), (.20, .17, .11)))
-    k = .55 * run + .25 * cloud + .20 * fine
-    c = mix(np.broadcast_to(dark, (n, n, 3)), mid, smooth(k, .27, .50))
-    c = mix(c, pale, smooth(k, .50, .74) * (.75 + .25 * spot))
+    pale, mid, dark, brown = (np.array(v, float) for v in ((.60, .73, .66), (.37, .54, .455), (.17, .30, .245), (.20, .18, .13)))
+    k = .52 * run + .38 * cloud + .10 * fine
+    c = mix(np.broadcast_to(dark, (n, n, 3)), mid, smooth(k, .20, .52))
+    c = mix(c, pale, smooth(k, .48, .84) * (.75 + .25 * spot))
     c = mix(c, brown, .60 * smooth(.6 * fine + .4 * spot, .74, .98) + .35 * smooth(1 - k, .66, .92))
     c = c * (1 + .10 * (grain - .5))[..., None]
     y = np.arange(n)[:, None] / n
@@ -37,7 +37,7 @@ def patina(n=1024):
         seam = np.maximum(seam, np.exp(-((x - s) * n / 1.8) ** 2) * ((y < .02) | (y > .52)))
     c = c * (1 - .28 * seam)[..., None]
     H = (cloud - .5) * .0030 + (spot - .5) * .0007 + (fine - .5) * .0004 - seam * .0006
-    c = np.clip(c, 0, 1) ** 2.2 * 1.12
+    c = np.clip(c, 0, 1) ** 2.2
     TX.save("patina", c, 1 - .25 * seam, np.clip(.62 - .16 * smooth(k, .5, .9) + .10 * grain, .3, .95), 0, normal(H, n / 2.4 / 2), q=78, nq=80)
 
 
