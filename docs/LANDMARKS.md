@@ -139,11 +139,16 @@ For the next common build of buildings, ground and lamp map (heights in the city
    fills it with higher roofs, and its part of 55.47 m is the dome itself as a box: leave that part out and cut the well out of the others.
 
 5. **Ferry Building.** Building ow1189071405 (387 m2, 11.2 to 12.0 m) stands inside the model: into `replaces` with it.
-6. **Mission Dolores.** The ground has two terraces with walls (tops 1.1 and 1.9 m above 23.5) where the twelve steps of the basilica are: leave ground and walls out inside
-   the model's outline, it brings its own floor.
+6. **Mission Dolores, Fairmont.** They bring no floor: the ground reaches their walls (`pipeline/ground_keep.json`). At Mission Dolores the twelve steps of the basilica are the
+   model's, so no terraces there; its door on 16th Street has a step for a pavement at 24.5.
 7. **Embarcadero Center.** Building 734 stands inside number four, 477 is the Hyatt Regency.
 
-The ground under a replaced house is open. A model brings a floor that has the height of the street at its edge: `open_ground` in `classic.py`.
+The ground under a replaced house is open, and the old outline is seldom the new one. Either the ground is filled up to the new walls, or the model brings paving:
+`ground_gaps(name, area)` in `classic.py` finds the pieces of an area that have neither ground nor a neighbour's house, `open_ground` lays a floor over them that has the height of the
+ground at its edge (Veterans Building; the Embarcadero and the Hyatt have their own, `apron`). It reads the ground round the site, `ctx/<name>.npz`, so build again when the ground changed.
+
+Walls go at least 0.5 m below the lowest ground at their foot. A base that stands out of its wall needs its top and its corners (`plinth(..., back, ends)`), and what stands under a
+window sill must not be cut with the window (`rustic(..., fill=True)`): backs of faces aren't drawn, so through a slit of 2 cm one sees the sky.
 
 ## Putting things near a landmark: `pipeline/landmark_mask.py`
 
@@ -160,7 +165,8 @@ in `landmark_mask.npz`; make it again when a landmark or the ground round it has
 
 ## Looking at them
 
-- `<script>.py -- --look 0,3 [--fast] [--night] [--mid]`: the views in `EYES` in Cycles on the processor, with the game's ground around the site. `--mid`: the middle form, with the sheet of the near one.
+- `<script>.py -- --look 0,3 [--fast] [--night] [--mid]`: the views in `EYES` in Cycles on the processor, with the game's ground around the site. `--mid`: the middle form, with the sheet of the near one. `--at
+  "x,y,1.7:tx,ty,1.0:75 ..."` instead: other eyes, places in metres of the model, 1.7 m above the ground, looking at a point, angle of view.
 - `node tools/landmark-look.mjs "name=...&eye=...&at=..."`: the published files with the game's materials, on the processor.
 - `node tools/landmark-writes.mjs <url> name,name`: what is written to the card after its first draw (dear on a Mac, WORKING.md). Meshes and index lists go there once and whole; only the
   hands of the clocks are written again, 4 kB every half minute of the game. The longest index list is City Hall's stone with 333,000 numbers; keep each material below 500,000.
