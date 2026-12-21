@@ -291,7 +291,9 @@ float farD, farK;
   }
   way = thick * vFarTo.w;
   #endif
-  farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
+  // Seen from the side a real crown shows more of its own shadows than one picture with its depth can: measured with tools/crowns.mjs
+  float facing = dot(vec3(L.x * vFarTurn.x - L.z * vFarTurn.y, 0.0, L.x * vFarTurn.y + L.z * vFarTurn.x), T) / max(length(L.xz), 1e-3);
+  farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z * (0.87 + (0.26 * facing - 0.1) * facing);
   // Shadows of houses and of other trees reach far trees, but a tree must not stand in the shade of its own blob: the shadow maps are asked from where the sun
   // enters the crown (sunShadow.ts).
   vec3 o = farAt - R * vFarPos.x - vec3(0.0, vFarPos.y, 0.0);
