@@ -42,11 +42,11 @@ export function hallDoor(k: Look, F: Frame, o: Hall): void {
   if (!k.hi) return;
   s.use(m);
   for (let i = 0; i <= n; i++) s.box(F, clamp(u0 + i * cw - 0.03, u0, u1), clamp(u0 + i * cw + 0.03, u0, u1), y, hd, -D, -D + 0.07, SIDES);
-  if (hd - y > OVER) s.box(F, u0, u1, y + 2.35, y + 2.47, -D, -D + 0.07, F_FRONT | F_TOP | F_BOTTOM);
+  if (hd - y > OVER) s.box(F, u0, u1, y + leafTop(o), y + leafTop(o) + 0.11, -D, -D + 0.07, F_FRONT | F_TOP | F_BOTTOM);
   for (let i = 0; i < n; i++) if (n < 4 || (i > 0 && i < n - 1)) { const u = u0 + (i + (i % 2 ? 0.12 : 0.88)) * cw; s.box(F, u - 0.018, u + 0.018, y + 0.7, y + 1.6, -D + 0.04, -D + 0.1, SIDES); }
 }
 /** An opening higher than that has a row of panes above the door. */
-const OVER = 2.72;
+const OVER = 2.5, leafTop = (o: Hall): number => { const h = o.hd - o.y; return h > OVER ? Math.min(o.byte === HALL ? 2.4 : 2.32, h - 0.48) : h - 0.06; };
 
 function hallF(k: Look, F: Frame, o: Hall): void {
   const { s } = k, { u0, u1, y, hd, D, byte, frame, g: low0 } = o, W = u1 - u0, H = hd - y, uc = (u0 + u1) / 2, old = byte === HALL, G = F.sub(u0, -D, u1, -D);
@@ -58,7 +58,7 @@ function hallF(k: Look, F: Frame, o: Hall): void {
     s.window(G, sp, a, b, v0, v1, g, at - sp.cw / 2, y, 0.85, 0.6);
   };
   // one leaf or two in the middle, fixed panes beside them, a row of panes above
-  const post = old ? 0.07 : 0.05, two = W > 1.75, lw = clamp((W - 2 * post) / (two ? 2 : 1), 0.7, old ? 1.0 : 0.95), zone = (two ? 2 : 1) * lw, z0 = (W - zone) / 2, z1 = z0 + zone, over = H > OVER, dh = over ? Math.min(old ? 2.4 : 2.32, H - 0.48) : H - 0.06, bar = old ? 0.13 : 0.08, side = z0 > 0.3;
+  const post = old ? 0.07 : 0.05, two = W > 1.75, lw = clamp((W - 2 * post) / (two ? 2 : 1), 0.7, old ? 1.0 : 0.95), zone = (two ? 2 : 1) * lw, z0 = (W - zone) / 2, z1 = z0 + zone, over = H > OVER, dh = leafTop(o), bar = old ? 0.13 : 0.08, side = z0 > 0.3;
   const cuts = [0];
   if (side) { const n = Math.max(1, Math.round((z0 - post) / 1.25)); for (let i = 1; i <= n; i++) cuts.push(((z0 - post / 2) * i) / n); for (let i = 0; i <= n; i++) cuts.push(W - ((z0 - post / 2) * (n - i)) / n); } else cuts.push(W);
   s.use(m);
