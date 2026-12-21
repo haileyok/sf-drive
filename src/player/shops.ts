@@ -12,6 +12,8 @@ export const SHOP_FLOATS = MANY * 8 + 4;
 export class Shops {
   private readonly near: number[] = []; private readonly got = new Int32Array(MANY); private readonly e = new Float32Array(MANY);
   private x = 1e9; private z = 1e9;
+  /** the table comes when she stands there already: its light fades in */
+  private share = 0;
   private readonly rows: DataView; private readonly first: Uint16Array; private readonly n: number;
 
   private constructor(data: ArrayBuffer) {
@@ -37,6 +39,7 @@ export class Shops {
   /** Writes the three that light a place the most. */
   at(x: number, z: number, hours: number, night: number, out: Float32Array): void {
     out.fill(0);
+    this.share = Math.min(1, this.share + 0.02);
     if (night < 0.02) return;
     if (Math.hypot(x - this.x, z - this.z) > 2.5) this.look(x, z);
     const { near, got, e } = this; got.fill(-1); e.fill(0);
@@ -47,7 +50,7 @@ export class Shops {
     }
     for (let j = 0; j < MANY; j++) {
       const k = got[j], o = j * 8; if (k < 0 || e[j] < 1e-4) break;
-      const c = shopLight(near[k + 6], hours, night), fade = night * SHARE * Math.min(1, Math.max(0, (REACH - gap(x, z, near[k], near[k + 1], near[k + 2], near[k + 3])) / 3));
+      const c = shopLight(near[k + 6], hours, night), fade = this.share * night * SHARE * Math.min(1, Math.max(0, (REACH - gap(x, z, near[k], near[k + 1], near[k + 2], near[k + 3])) / 3));
       for (let q = 0; q < 4; q++) out[o + q] = near[k + q];
       for (let q = 0; q < 3; q++) out[o + 4 + q] = c[q] * fade;
       out[o + 7] = near[k + 4]; out[MANY * 8 + j] = near[k + 5];
