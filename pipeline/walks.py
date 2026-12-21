@@ -91,12 +91,16 @@ def houses(land):
     return out > 0
 
 
-def things(land, air=BODY * .8):
-    """What ITEMS placed and what one would run into: (kind, outlines with some air) per tile. The library is that of ITEMS_OUT, or the one beside the data, or the live one."""
+def catalogue():
+    """Sizes of the items: the library of ITEMS_OUT, or the one beside the data, or the live one."""
     from common import REPO
     at = [Path(os.environ["ITEMS_OUT"])] if "ITEMS_OUT" in os.environ else [OUT.parent / "assets/items", REPO / "public/assets/items"]
-    cat = json.loads(next(q for q in at if q.exists()).joinpath("catalogue.json").read_text())
-    lost = set()
+    return json.loads(next(q for q in at if q.exists()).joinpath("catalogue.json").read_text())
+
+
+def things(land, air=BODY * .8):
+    """What ITEMS placed and what one would run into: (kind, outlines with some air) per tile."""
+    cat, lost = catalogue(), set()
     for f in sorted((OUT / "items").glob("*.json")):
         try:
             i, j = map(int, f.stem.split("_"))
@@ -779,3 +783,6 @@ if __name__ == "__main__":
         check(sys.argv[k + 1], *map(float, sys.argv[k + 2:k + 5]))
     else:
         main()
+        import walk_things
+
+        walk_things.main()
