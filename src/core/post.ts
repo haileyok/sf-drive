@@ -99,7 +99,7 @@ export class Post {
     const view = ["proj", "size", "jitter"];
     this.fx = {
       ao: make("ao", glsl.AO, [...view, "sun", "noise", "use"], ["depthMap"]),
-      blur: make("aoBlur", glsl.AO_BLUR, [...view], ["aoMap", "depthMap"]),
+      blur: make("aoBlur", glsl.AO_BLUR, [...view, "black"], ["aoMap", "depthMap"]),
       sheen: make("sheen", glsl.SHEEN, [...view, "sheen", "up"], ["sceneMap", "depthMap"]),
       light: make("aoApply", glsl.APPLY, [...view, "sheen", "fogUse", "fogArea", "fogSun", "right", "up", "ahead", "eye"], ["sceneMap", "aoMap", "sheenMap", "fogMap", "shadeMap"]),
       taa: make("taa", glsl.TAA, [...view, "invRotProj", "prevRotProj", "moved", "blend", "settle", "bright", "full"], ["sceneMap", "depthMap", "historyMap", "moverMap", "rawMap"]),
@@ -153,7 +153,7 @@ export class Post {
       e.createRenderTargetTexture({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) }, { type, format: RGBA, samplingMode, generateDepthBuffer: false, generateMipMaps: false });
     this.fog.resize(w, h);
     this.rt = {
-      ao: make(w, h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), sheen: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
+      ao: make(Math.ceil(w / 2), h, HALF, NEAREST), ao2: make(w, h, HALF, NEAREST), sheen: make(w, h, HALF, NEAREST), lit: make(w, h), hist: grown ? [make(W, H), make(W, H)] : this.rt.hist,
       bloom: grown ? Array.from({ length: BLOOM_LEVELS }, (_, i) => make(W / 2 ** (i + 1), H / 2 ** (i + 1))) : this.rt.bloom,
     };
   }
@@ -199,13 +199,14 @@ export class Post {
       view(e);
       e._bindTexture("depthMap", depth);
       e.setFloat4("sun", this.sunView.x, this.sunView.y, this.sunView.z, this.sky.lightDir.y > 0 ? 1 : 0);
-      e.setFloat2("noise", this.on.taa ? this.frame % 64 : 0, 0);
+      e.setFloat2("noise", this.on.taa ? this.frame % 64 : 0, this.frame & 1);
       e.setFloat2("use", this.on.ao ? 1 : 0, this.on.contact ? 1 : 0);
     });
     this.pass(fx.blur, rt.ao2, (e) => {
       view(e);
       e._bindTexture("aoMap", rt.ao.texture);
       e._bindTexture("depthMap", depth);
+      e.setFloat("black", this.frame & 1);
     });
     const { night, wetness: wet } = this.env, shine = this.on.sheen ? Math.max(night, Math.min(1, wet * 3)) : 0, seed = this.on.taa ? this.frame % 64 : 0;
     if (shine > 0) this.pass(fx.sheen, rt.sheen, (e) => {
