@@ -232,7 +232,7 @@ async function start() {
   part(rest, "what windows mirror", after.then(() => fronts.facade.mirrors(scene)));
   part(rest, "items", items.init(texels));
   part(rest, "walls and shops from close by", seen.then(() => fronts.facade.later(whenIdle())));
-  void seen.then(() => houses.release());
+  void seen.then(() => houses.release(picture));
   if (texels > soon) part(rest, "finer ground", after.then(async () => {
     const idle = whenIdle();
     for (const size of [1024, 2048].filter((s) => s <= texels)) {
