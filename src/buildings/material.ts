@@ -152,7 +152,7 @@ export class FacadePlugin extends MaterialPluginBase {
     u.updateFloat("fFade", this.walls && fade < 0 ? -fade : fade);
     u.setTexture("fAlb", own.albedo);
     u.setTexture("fNrm", own.detail);
-    const deep = own.shops.full && roomSeen.has(sub.getMesh());
+    const deep = own.shops.full && own.far.full && roomSeen.has(sub.getMesh());
     u.updateFloat("fDeep", deep ? 1 : 0);
     u.setTexture("fRooms", deep ? own.shops : own.rooms);
     if (roomSeen.has(sub.getMesh())) u.setTexture("fFar", own.far);
