@@ -637,7 +637,7 @@ def roofs(B, F=None):
         B.flat([COURT], 13.0, m)
     # party walls and the court
     g = F or M.stucco
-    W = [((XR, YM + .1), (XR, -17.2)), ((XR, -17.2), (19.41, -17.21)), ((19.41, -17.21), (27.4, -4.9)), ((27.4, -4.9), (39.42, 11.9)), ((39.42, 11.9), tuple(EE + PO * nE))]
+    W = [((XR, YM - PO), (XR, -17.2)), ((XR, -17.2), (19.41, -17.21)), ((19.41, -17.21), (27.4, -4.9)), ((27.4, -4.9), (39.42, 11.9)), ((39.42, 11.9), tuple(EE + PO * nE))]
     with B.paint(raw("#a79f8e"), .02):
         for a, b in W:
             w = Wall(B, a, b)
@@ -661,6 +661,12 @@ def roofs(B, F=None):
                         w.rect(u - .75, u + .75, z, z + 1.95, rooms_mat(), .014, RM(w=.9))
             w.slab(0, w.L, 53.0, 53.6, -.3, .05, g, "FT")
             Wall(B, a, b).rect(0, w.L, 53.0, 53.6, g, .3) if B.fine and not F else None
+    for prof in (BELT1, BALC, ENT, BELT2, TOP, PARA) if not F else ():   # where the cornices end at the neighbours
+        for o, out, to in ((np.array((XR + .01, YM)), np.array((0, -1.0)), np.array((1.0, 0))), (EE - .01 * e_, nE, -e_)):
+            q = [(*(o + (PO + d) * out), z) for d, z in prof] + [(*(o - .1 * out), prof[-1][1]), (*(o - .1 * out), prof[0][1])]
+            n = sum((Vector(a).cross(Vector(b)) for a, b in zip(q, q[1:] + q[:1])), Vector((0, 0, 0)))
+            with B.paint(raw("#a79f8e"), .02):
+                B.poly(q if n.x * to[0] + n.y * to[1] > 0 else q[::-1], M.stucco)
     ang = math.degrees(math.atan2(d_[1], d_[0]))
     with B.paint(raw("#a39a8a"), .02):  # houses on the roof, from the lidar
         with B.put(23.6, .4, ang):

@@ -50,7 +50,7 @@ try {
     console.log("the largest:", big.map(([n, s]) => `${n} ${(s / 1e3).toFixed(0)}`).join(", "));
     page.off("response", listen);
   }
-  const forms = (name) => page.evaluate((n) => __game.scene.meshes.filter((m) => m.name.startsWith(n + ".") || m.name.startsWith(n + "_")).map((m) => `${m.name.replace(/_primitive\d+/, "")} ${m.isEnabled() && m.layerMask ? "seen" : "hidden"}`).filter((v, i, l) => l.indexOf(v) === i).join(", "), name);
+  const forms = (name) => page.evaluate((n) => __game.scene.meshes.filter((m) => m.name.startsWith(n + ".") || m.name.startsWith(n + "_")).map((m) => `${m.name.replace(/_primitive\d+/, "")} ${m.isEnabled() && m.layerMask ? "seen" : "hidden"}`).filter((v, i, l) => l.indexOf(v) === i).concat((({ names, seen }) => `hull ${seen[names.indexOf(n)] ? "seen" : "hidden"}`)(__game.scene.getMeshByName("landmark hulls").metadata)).join(", "), name);
   for (const [name, q] of shots) { await go(q); await snap(name); }
   if (a.same) {
     const [name, q] = split(a.same);
@@ -125,7 +125,8 @@ try {
         const x = X + 0.8 * d, z = Z + 0.6 * d;
         camera.position.set(x, heights.walkAt(x, z) + 14, z);
         camera.yaw = Math.atan2(X - x, Z - z); camera.pitch = -Math.atan2(top * 0.45, d);
-        const seen = {}; let n = 0;
+        const seen = {}, hulls = scene.getMeshByName("landmark hulls").metadata; let n = 0;
+        hulls.names.forEach((k, i) => { if (hulls.seen[i]) (seen[k] ??= new Set()).add("hull"); });
         for (const q of scene.meshes) { const k = kindOf(q); if (!k) continue; n++; if (q.isEnabled() && q.layerMask) (seen[k] ??= new Set()).add(q.name.replace(/^.*?\.(\w+?)(_primitive\d+)?$/, "$1")); }
         let changed = n !== count; count = n;
         for (const k of kinds) {
