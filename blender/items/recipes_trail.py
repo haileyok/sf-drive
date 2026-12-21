@@ -1003,6 +1003,7 @@ def crash_barrels(k):
 @kind("flex_posts", 5, {}, "road", scale=(1, 1), budget=3200, coarse=320)
 def flex_posts(k):
     """posts of plastic between the lane of the bicycles and the cars: a run of three, 0 and 1 white, 2 green, 3 one flattened, 4 with a low kerb of rubber"""
+    k.centre = (0, 0)
     n = k.n
     for i in range(3):
         c = Mat("plastic", ("#e6e4dc", "#e6e4dc", "#2f8a4a", "#e6e4dc", "#e6e4dc")[n], .5, wear=.4, dirt=.6)

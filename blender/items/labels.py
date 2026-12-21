@@ -1776,6 +1776,36 @@ def cstamp(c, i):
     eaten(c, .24, 40)
 
 
+# ------------------------------------------------------------------ magazines: invented ones, their covers are pictures of this city and of things out of this library
+MAG = [("TIDE", "ArchivoBlack", "s0", "#f4f1e8", ["The long view", "Six parks before noon", "Fog, explained"]), ("Corner", "PlayfairDisplay", "s1", "#f4f1e8", ["Kiosks we love", "Tulips in winter", "A street a day"]),
+       ("SOIL", "ArchivoBlack", "s2", "#22301f", ["Hollyhocks, at last", "Compost for cynics", "The lazy border"]), ("GRID", "Oswald", "s3", "#f6d23a", ["Under the brick ring", "Who paints the lines?", "87 lids, ranked"]),
+       ("Spoke", "Syne", "q0", "#1f4f5a", ["Baskets are back", "Hills: a love story", "True your own wheel"]), ("MRROW", "ArchivoBlack", "q1", "#f0e4c8", ["He sat there all day", "Window sills, tested", "Naps"]),
+       ("good dog", "Fredoka", "q2", "#ffffff", ["Tied up outside", "The 40 best corners", "Is it a stick?"]), ("Allotment", "PlayfairDisplay", "q3", "#f6e6a0", ["Taller than you", "Seeds to swap", "Soup from the plot"]),
+       ("CREMA", "Oswald", "q4", "#f3e7d3", ["Pull it yourself", "Cups on top: why", "The quiet cafe"]), ("spike", "Syne", "q5", "#f7f3ea", ["Water less", "In bloom, once", "Pots with feet"]),
+       ("PATIO", "ArchivoBlack", "q6", "#f4f1e8", ["Paint what you have", "Sit down", "A deck in a day"]), ("Zest", "PlayfairDisplay", "q7", "#f2d23c", ["Lemons from the yard", "Marmalade weekend", "Eleven salads"])]
+
+
+@label("cover", 210, 275, .8, 12)
+def cover(c, i):
+    n, f, pic, fg, ls = MAG[i]
+    im = Image.open(RAW / f"items/covers/{pic}.jpg").convert("RGB")
+    im = im.crop((0, 30, 420, 540)) if pic[0] == "q" else im                               # without the caption of the test picture
+    q = c.im.height / c.im.width
+    w, h = im.size
+    im = im.crop((0, 0, w, int(w * q))) if h > w * q else im.crop((int((w - h / q) / 2), 0, int((w + h / q) / 2), h))
+    c.im.paste(im.resize(c.im.size, Image.LANCZOS), (0, 0))
+    c.d = ImageDraw.Draw(c.im)
+    c.text(105, 33, n, f, 52, fg, "mm", 192)
+    c.text(12, 64, f"no. {41 + i * 13}   $" + ["9", "12", "8", "14"][i % 4], "Inter", 7, fg)
+    left = i % 2 == 0
+    for j, l in enumerate(ls):
+        y = 268 - (len(ls) - j) * (17 if j else 19)
+        c.text(12 if left else 198, y, l, "Oswald" if j == 0 else "Inter", 15 if j == 0 else 9.5, fg if j == 0 else "#ffffff" if fg != "#22301f" else fg, "la" if left else "ra", 150)
+    if i % 3 != 1:
+        c.rect(158 if left else 12, 238, 40, 26, "#ffffff"), c.bars(161 if left else 15, 241, 34, 17)
+    c.rect(0, 0, 2.2, 275, "#ffffff30")
+
+
 # ------------------------------------------------------------------ a coat
 @label("hair", 60, 100, .85, 2, alpha=True)
 def hair(c, i):

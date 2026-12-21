@@ -215,6 +215,7 @@ def pay_station(k):
 @kind("gate_arm", 3, {}, "parking", scale=(1, 1), budget=2600, coarse=320)
 def gate_arm(k):
     """a barrier across the way in: the arm goes to the right of the box; 0 down, 1 up, 2 broken off"""
+    k.centre = (0, 0)
     c = pc(k.each(["#c9a21c", "#d9d6cc", "#c9a21c"]))
     k.box((0, 0, .05), (.5, .5, .1), CONCRETE, .012), k.box((0, 0, .60), (.32, .34, 1.0), c, .025, (2, 2, 4)), k.box((0, 0, 1.12), (.34, .36, .05), BLACK, .012)
     words(k, "MOVES BY ITSELF", "Inter", .026, "#a02a22", 0, -.1715, .85, .26, detail=True)
@@ -300,6 +301,7 @@ def pipe_bollard(k):
 @kind("lot_lamp", 3, {}, "parking", scale=(1, 1), budget=2400, coarse=300, lit=True)
 def lot_lamp(k):
     """light over a lot: 0 one flat head, 1 two, 2 an old one with a bowl; the foot is a drum of concrete that cars know"""
+    k.centre = (0, 0)
     H = k.each([6.5, 7.5, 6.0])
     k.lathe(fillet([(0, 0), (.29, 0), (.29, .74), (.27, .76), (0, .76)], .015), CONCRETE if k.n != 1 else Mat("paint", "#c79a1e", .7, wear=.9, dirt=.6), 22)
     p = pc(k.each(["#3a3126", "#8b8f90", "#5a6a62"]))

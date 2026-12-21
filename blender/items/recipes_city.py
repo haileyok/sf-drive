@@ -295,8 +295,7 @@ def street_kiosk(k):
                         for j in range(4):
                             c = ["#b8302a", "#2f5a8a", "#e0b83a", "#3f7a4a", "#d8d2c4", "#7a3a7a", "#e07a2c", "#1f2a33"][int(g.integers(8))]
                             with k.at((j - 1.5) * w / 4, .22 - .09 * (2 - r), 1.24 + .21 * r, rx=-14):
-                                k.box((0, 0, 0), (w / 4 - .02, .008, .255), Mat("paper", c, .35, wear=0, dirt=.05), .001), k.box((0, -.0046, .085), (w / 4 - .05, .001, .045), Mat("paper", "#f0ece0", .4, wear=0, dirt=0), 0)
-                                k.box((0, -.0046, -.02), ((w / 4 - .05) * .7, .001, .11), Mat("paper", ["#e8c8a8", "#8ab0c8", "#c8b8a0", "#6a4a3a"][int(g.integers(4))], .4, wear=0, dirt=0), 0, detail=True)
+                                k.box((0, 0, 0), (w / 4 - .02, .008, .255), Mat("paper", c, .35, wear=0, dirt=.05), .001), k.decal(f"cover_{(i * 5 + r * 4 + j * 3) % 12}", (0, -.0044, 0), (0, -1, 0), w=w / 4 - .022, h=.253, flat=True, rough=.3, wear=0, dirt=0)
                     for j in range(5):
                         with k.at((j - 2) * w / 5.4, -.12, 1.10, rz=g.uniform(-4, 4)):
                             k.box((0, 0, .02 + .01 * (j % 3)), (.115, .17, .04 + .02 * (j % 3)), Mat("paper" if j % 2 else "plastic", ["#d8d4c8", "#c8302a", "#e0b83a", "#d8d4c8", "#2f7a5a"][j], .6, wear=.1, dirt=.1), .004)

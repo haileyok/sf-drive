@@ -798,9 +798,8 @@ def donut_trays(k):
 
 @kind("magazine_rack", 4, WIN | {"sidewalk_shop": 1}, "shelf", scale=(1, 1), budget=5500, coarse=520)
 def magazine_rack(k):
-    """papers and magazines: invented titles, plain covers"""
+    """papers and magazines, invented ones"""
     m = k.each([Mat("plastic", "#26282b", .45, .2, wear=.03, dirt=.05), OAK, CHROME, Mat("plastic", "#8a1f1c", .45, wear=.03, dirt=.05)])
-    T = ["TIDE", "NORTH", "FOG", "GRAIN", "RADIO", "HULL", "PATIO", "VOLT", "MOTH", "OUTER", "SALT", "KNIT"]
     W, rows = 1.0, k.each([5, 4, 5, 4])
     for s in (-1, 1):
         k.beam((s * W / 2, -.16, 0), (s * W / 2, -.16, .30), .03, .03, m), k.beam((s * W / 2, .16, 0), (s * W / 2, .16, 1.60), .03, .03, m), k.beam((s * W / 2, -.17, .28), (s * W / 2, .15, 1.56), .03, .02, m, (1, 0, 0)), k.box((s * W / 2, 0, .015), (.04, .40, .03), m, .003)
@@ -809,11 +808,11 @@ def magazine_rack(k):
         z, y, n = .30 + t * 1.22, -.165 + t * .32, 5 if r % 2 else 4
         k.box((0, y - .012, z), (W, .045, .012), m, .002, (3, 1, 1), grain=0), k.box((0, y - .034, z + .025), (W, .005, .05), m, .001, (3, 1, 1), grain=0)
         for i in range(n):
-            c, c2 = OBJ[(i * 7 + r * 4 + k.n * 3) % 15], OBJ[(i * 3 + r * 5 + 6 + k.n) % 15]
+            c = OBJ[(i * 7 + r * 4 + k.n * 3) % 15]
             with k.at((i - (n - 1) / 2) * (W - .04) / n, y - .006, z + .010, rx=-14):
                 for q in range(2 if k.n != 2 else 1):
-                    k.box((q * .006, .006 * q, .13), (.19, .005, .26), Mat("paper", c, .3, wear=.05, dirt=.03), 0)
-                k.box((.01, -.0032, .10), (.11, .0006, .11), Mat("paper", c2, .3, wear=0), 0), words(k, T[(i * 5 + r * 3 + k.n) % 12], "ArchivoBlack", .042, "#f3efe4" if c not in ("#e9e6de", "#d9c9a2", "#e8b52a") else "#1b1b1c", 0, -.0034, .225, .16, deep=.0005)
+                    k.box((q * .006, .006 * q, .13), (.195, .005, .255), Mat("paper", c, .3, wear=.05, dirt=.03), 0)
+                k.decal(f"cover_{(i * 5 + r * 3 + k.n * 7) % 12}", (0, -.0028, .13), (0, -1, 0), w=.194, h=.254, flat=True, rough=.28, wear=0, dirt=0, off=.0004)
 
 
 @kind("gown", 4, WIN, "window", scale=(.98, 1.02), budget=7000, coarse=560)

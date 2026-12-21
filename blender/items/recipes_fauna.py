@@ -306,6 +306,7 @@ def _dog(k, d):
     strands(1400, grown, eyes, int(d["n"] in ("poodle", "mop", "terrier")))
     if "leash" not in d:
         return
+    k.centre = (0, 0)      # items_hills.py puts the dog so that the loop comes round the post
     # collar and lead
     nn, hh = P3(*neck) * H, hc
     ax = (hh - nn) / np.linalg.norm(hh - nn)
