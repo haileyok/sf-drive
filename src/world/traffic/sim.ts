@@ -27,8 +27,8 @@ export interface Car {
 }
 /** Somebody on a bicycle: where, which way, how fast. */
 export interface Rider { x: number; z: number; hx: number; hz: number; v: number }
-/** Somebody on foot: where, and how fast they walk, m/s. */
-export interface Walker { x: number; z: number; vx: number; vz: number }
+/** Somebody on foot: where, and how fast they walk, m/s. `room`: how far beside them there is enough of it, for what isn't a person. */
+export interface Walker { x: number; z: number; vx: number; vz: number; room?: number }
 export interface Lights { state(group: string): { light: Light; left: number } }
 
 /** Every car looks around so often, seconds: half of them each time. In between they roll on. */
@@ -37,6 +37,8 @@ const THINK = 1 / 15;
 const CELL = 32, ROW = 64;
 /** Longer than this is a bus, metres. It stands so many seconds at a stop, and moves over by so much for it where nobody parks. */
 const BUS = 9, STAND = 9, OVER = 0.55;
+/** Half its width: a bus, a van, a car. */
+export const halfWide = (c: { length: number }): number => (c.length > BUS ? 1.27 : c.length > 5.4 ? 1.0 : 0.92);
 /** Metres that a car leaves between its side and somebody on a bicycle, half as wide as `ELBOW`; how far it moves over for that at most. */
 const BESIDE = 1, ELBOW = 0.32, ACROSS = 1.9;
 const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25, NEAR = 130, FAR = 400;
@@ -279,7 +281,7 @@ export class Sim {
 
   /** Whoever rides ahead or alongside, the same way: a metre from the car's side to the elbow. Past them on the other half of the street, if nobody comes there; until then behind them. */
   private keepAway(c: Car): void {
-    const half = c.length > BUS ? 1.27 : c.length > 5.4 ? 1.0 : 0.92, back = c.length / 2 + 0.9;
+    const half = halfWide(c), back = c.length / 2 + 0.9;
     let want = 0;
     for (const r of this.riders) {
       const dx = r.x - c.x, dz = r.z - c.z;
@@ -398,8 +400,9 @@ export class Sim {
     if (g < -0.8 || g > 45) return;
     const off = (w.x - q.x) * q.dz - (w.z - q.z) * q.dx, across = w.vx * q.dz - w.vz * q.dx, then = off + across * Math.min(2.2, g / Math.max(2.5, c.v) + 0.6);
     // half a car and an elbow; whoever has just passed is no longer waited for
-    if (Math.abs(off) > 1.55 && Math.abs(then) > 1.7 && off * then > 0) return;
-    if (Math.abs(off) > 1.25 && off * across > 0.3) return;
+    const room = w.room ?? 1.55;
+    if (Math.abs(off) > room && Math.abs(then) > room + 0.15 && off * then > 0) return;
+    if (Math.abs(off) > room - 0.3 && off * across > 0.3) return;
     if (g < this.gap) { this.gap = Math.max(0.2, g); this.lead = 0; }
   }
 

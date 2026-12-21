@@ -5,7 +5,7 @@ import { track } from "../../core/progress";
 import { view } from "../../core/view";
 import { type Approach, at, type Graph, type GraphEdge, Network, type Path } from "./network";
 import { FIELDS, LEAN, type LookFile, RidersShade, ROOM } from "./ridersShade";
-import { type Car, type Lights, Sim, type Walker } from "./sim";
+import { type Car, halfWide, type Lights, Sim, type Walker } from "./sim";
 
 /*
  * People on bicycles. They keep to the painted bicycle lanes, and where there is none to the right edge of the street, along the parked cars. They drive in a
@@ -136,6 +136,7 @@ export class Riders {
     for (const w of cars.walkers) walkers.push(w);
     // whatever stands or crosses in a junction, and buses at the kerb, which are in the way of the lane beside it
     for (const c of cars.cars) {
+      if (c.path.lane && c.v < 3 && Math.abs(c.x - x) + Math.abs(c.z - z) < 180) this.behind(c);
       if (!(c.path.turn || c.wait > 0) || Math.abs(c.x - x) + Math.abs(c.z - z) > 180) continue;
       for (const k of c.length > 8 ? [-0.42, -0.14, 0.14, 0.42] : [-0.3, 0.3]) walkers.push({ x: c.x + c.hx * k * c.length, z: c.z + c.hz * k * c.length, vx: c.hx * c.v, vz: c.hz * c.v });
     }
@@ -150,6 +151,18 @@ export class Riders {
     const list = cars.riders;
     list.length = 0;
     for (const c of sim.cars) { const r = this.rides.get(c); if (!r || r.fell < 0) list.push(c); }
+  }
+
+  /** A car that stands in the lane, or creeps: whoever comes up behind it stays there, unless there is room between its side and the kerb. */
+  private behind(c: Car): void {
+    for (const r of this.sim.cars) {
+      const dx = r.x - c.x, dz = r.z - c.z;
+      if (dx > 26 || dx < -26 || dz > 26 || dz < -26) continue;
+      const tail = c.length / 2, f = dx * c.hx + dz * c.hz, s = dx * c.hz - dz * c.hx;
+      if (f > -tail - 0.5 || f < -tail - 18 || s > 3 || s < -3 || r.hx * c.hx + r.hz * c.hz < 0.75) continue;
+      const half = halfWide(c), a = Math.max(-half, Math.min(half, s));
+      this.sim.walkers.push({ x: c.x - c.hx * tail + c.hz * a, z: c.z - c.hz * tail - c.hx * a, vx: 0, vz: 0, room: 0.4 });
+    }
   }
 
   /** Those who were run into: slide a little, lie there, get up, and go back to where they rode. */
