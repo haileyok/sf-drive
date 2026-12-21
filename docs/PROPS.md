@@ -459,6 +459,7 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
 6. `python first.py <folder>` last, and its new name into `FIRST_FILES` (`loader.ts`). Until then what was published anew comes from the files of the manifest, larger but right.
 
 **What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
+Measured on a fast line until the street shows, packed: 11 MB in 35 files instead of 34 MB where the game starts, 13 instead of 32 MB between parked cars.
 - `first.<hash>.json` (`first.py`) names smaller portions of the same forms and is laid over the manifest (`withFirst` in `loader.ts`; `?nofirst` leaves it out), kind by kind, as long as the kind is still what it was: far forms of trees
   one look a file, furniture as `light` (LOD2 of everything), `mid` (LOD1 by sort of thing) and `near` (LOD0 of each), all with fewer bits (`coarser.py`: 4 mm for what is 20 m away).
 - `soft.<hash>.bin` holds every picture of the props small (3 MB instead of 58), as AVIF. Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
@@ -474,6 +475,7 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
 On Market Street that leaves 67 meshes for the engine to walk over instead of 119, and 68 binds of a material instead of 120 (props 15, trees 3).
+Without the compiler the script of a picture there takes a quarter less time than before (0.75 of it both standing and moving).
 
 **Few materials.** Each material that is bound costs the processor some time, much more without the compiler. Materials that differ
 only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
@@ -482,7 +484,8 @@ materials of the manifest by their flags: plain, mirroring, paint, glass, lamps 
 the street names) stays alone. Not a texture array: that would hold every picture twice while the large ones arrive, and in one size only. `?nolooks` turns leaves, bark and the
 plain ones back, for comparing.
 
-**Programs.** After the first picture `Gangs.warm()` has the program of every gang made that nobody has seen yet, one every twelve pictures, so that none is made when somebody drives up to the first of its things.
+**Programs.** While the loading screen is up `Gangs.ready()` asks for the programs of every gang, for the picture and for the maps of the sun, those of kinds in `LATE` too, and the screen waits for them. So none is made when somebody
+drives up to the first of its things: `late.mjs` (lead's) names every program that comes later.
 
 **Spread over pictures.** Which props are drawn at which form is worked out in rounds: `props.ts` begins one, goes on for about a millisecond per picture (`go`), and shows the result all at once (`commit`). Buffers are filled in place;
 new ones are only made when a kind outgrows its own.
