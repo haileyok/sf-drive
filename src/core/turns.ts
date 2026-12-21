@@ -20,11 +20,11 @@ export const turning = (): boolean => performance.now() - asked < 500;
 export const sent = { mb: 0 };
 /**
  * What the jobs may send with one picture. A browser keeps some 16 MB on their way to the card; when more come at once the page stands still until the card has fetched
- * them, 40 to 90 ms on a Mac, and even without that a megabyte costs two to four milliseconds there.
+ * them, 40 to 90 ms on a Mac. This much is for a picture that took 14 ms; one that took longer may send more, or a slow machine would wait for its pictures for minutes.
  */
 const MB = 1.5;
 /** Small steps taken since the last picture (`whenIdle`); whether the jobs have used up what it may send; whether a loading screen hides the pictures. */
-let steps = 0, much = false, hidden = true;
+let steps = 0, much = false, hidden = true, pace = 1;
 
 let end = 0, from = 0, most = MB;
 /** As many steps as fit into what is left of this picture's share, one at least. True when that is used up. */
@@ -41,10 +41,12 @@ function run(row: Job[]): boolean {
   return false;
 }
 /** Once per picture. Returns true when there was more to do than it has time for. */
-export function takeTurns(ms: number, mb = MB): boolean {
+export function takeTurns(ms: number, mb = 0): boolean {
+  const was = asked;
   end = (asked = performance.now()) + ms;
+  pace = Math.min(3, Math.max(1, (asked - was) / 14));
   from = sent.mb;
-  most = mb;
+  most = mb || MB * pace;
   steps = 0;
   much = false;
   hidden = mb > 100;
@@ -62,7 +64,7 @@ export const turnsLeft = (): number => jobs.length + pictures.length;
 export const whenIdle = (): (() => Promise<void>) => idle;
 const queue: (() => void)[] = [];
 let asking = false, until = 0;
-const fast = () => view.speed > 3, share = () => (hidden ? 16 : much ? 1 : fast() ? 2 : 3);
+const fast = () => view.speed > 3, share = () => (hidden ? 16 : Math.ceil(pace * (fast() ? 2 : 4) * (much ? 0.5 : 1)));
 function idle(): Promise<void> {
   if (!queue.length && steps < share() && performance.now() < until) { steps++; return Promise.resolve(); }
   return new Promise((go) => { queue.push(go); if (!asking) ask(); });
