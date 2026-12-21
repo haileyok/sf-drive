@@ -19,6 +19,7 @@ mesh       public/data/ground/{id}.sfm
 far        public/data/ground/{id}_far.sfm
 backdrop   public/data/far_land.sfm, backdrop.jpg
 bridge     public/data/bridge.sfm, the Bay Bridge
+landmarks  the models' own steps and podiums in the grid one walks on        public/data/height.bin, WORK/height_landmarks.npz
 
 About 20 minutes on 18 processes. $SF_GROUND: another folder for the tiles, for trying things out.
 """
@@ -29,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "points", "drops", "decks", "wells", "mesh", "far", "backdrop", "bridge")
+STEPS = ("aerial", "curbs", "wild", "yards", "classes", "surface", "points", "drops", "decks", "wells", "mesh", "far", "backdrop", "bridge", "landmarks")
 
 
 def main(args):
