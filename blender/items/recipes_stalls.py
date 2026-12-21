@@ -19,7 +19,7 @@ GOODS = {
     "longbean": ("LONG BEAN", "2.49", "bundle", ("#6f9a48", "#5c8a3c", .30, .0050)), "chive": ("CHIVES", "2/$3", "bundle", ("#c6d49a", "#3c7434", .30, .0032)), "bitter": ("BITTER MELON", "1.99", "long", ("#7fae4a", .20, .029, "bumps")),
     "daikon": ("DAIKON", "79c", "long", ("#ecebdf", .28, .033, "tail")), "eggplant": ("EGGPLANT", "1.89", "long", ("#54285e", .24, .021, "bend")), "cucumber": ("CUCUMBER", "3/$2", "long", ("#3c6a30", .24, .022, "bumps")),
     "luffa": ("SILK SQUASH", "1.69", "long", ("#5f8a40", .30, .026, "ribs")), "corn": ("CORN", "4/$2", "long", ("#a9bd6a", .21, .030, "husk")), "ginger": ("GINGER", "1.99", "knobs", ("#b98e58", .030)), "taro": ("TARO", "1.59", "ball", ("#6f5140", .046, 1.75, "hair")),
-    "lotus": ("LOTUS ROOT", "2.99", "links", ("#d3bd97", .030)), "lychee": ("LYCHEE", "4.99", "small", ("#a83a34", .0180)), "longan": ("LONGAN", "3.99", "small", ("#a98a5a", .0155)), "chili": ("THAI CHILI", "5.99", "long", ("#b0201a", .082, .0080, "bend")),
+    "lotus": ("LOTUS ROOT", "2.99", "links", ("#d3bd97", .030)), "lychee": ("LYCHEE", "4.99", "small", ("#a83a34", .0180)), "longan": ("LONGAN", "3.99", "small", ("#a98a5a", .0155)), "chili": ("THAI CHILI", "5.99", "long", ("#b0201a", .092, .0092, "bend")),
     "persimmon": ("PERSIMMON", "1.99", "ball", ("#d9701c", .038, .72, "cap")), "dragon": ("DRAGON FRUIT", "3.49", "ball", ("#c42a62", .052, 1.25, "scales")), "pomelo": ("POMELO", "3.99 EA", "ball", ("#c9bf52", .078, .95, "")),
     "pear": ("ASIAN PEAR", "1.79", "ball", ("#c0954f", .043, .92, "")), "durian": ("DURIAN", "2.99", "ball", ("#8f8a42", .098, 1.25, "spikes")), "tangerine": ("TANGERINES", "1.29", "ball", ("#dd7212", .032, .82, "leaf")), "papaya": ("PAPAYA", "1.49", "ball", ("#c79a35", .056, 1.75, "")),
     "guava": ("GUAVA", "2.49", "ball", ("#a9bd5a", .036, 1.05, "")), "orange": ("NAVEL ORANGE", "5/$4", "fruit", ()), "mango": ("MANGO", "3/$5", "fruit", ()), "tomato": ("TOMATO", "1.49", "fruit", ()), "avocado": ("AVOCADO", "2/$3", "fruit", ()), "sweet_potato": ("YAMS", "99c", "fruit", ()),
@@ -85,11 +85,11 @@ def piece(k, what, n):
         w = Mat("leather", "#ffffff", .6, wear=0, dirt=.25, dust=0)
         P = [np.array([u(-.008, .008), (i - 1.5) * .026, .016 + u(0, .004)]) for i in range(4)]
         skin = lambda V: col * (.70 + .30 * (np.sin((V[:, 0] * .5 + V[:, 1]) * 620) > -.6) + .30 * (vnoise(V, .014, sd) - .3))[:, None]  # noqa: E731
-        k.tube(P, [.010, .0175, .0165, .009], w, 7 if not k.lod else 5, least=4, sharp=100, tint=skin)
-        for i in range(4 if not k.lod else 1):      # fingers to both sides
+        k.tube(P, [.010, .0175, .0165, .009], w, 6 if not k.lod else 5, least=4, sharp=100, tint=skin)
+        for i in range(3 if not k.lod else 1):      # fingers to both sides
             a, q = (i % 2) * math.pi + u(-.6, .6), P[i // 2 + 1]
             e = q + np.array([math.cos(a) * .024, math.sin(a) * .024, u(-.002, .012)])
-            k.tube([q, e, e + [math.cos(a) * .014, math.sin(a) * .010, u(-.004, .008)]], [.013, .0145, .006], w, 6 if not k.lod else 4, least=4, sharp=100, tint=skin, caps=False)
+            k.tube([q, e, e + [math.cos(a) * .014, math.sin(a) * .010, u(-.004, .008)]], [.013, .0145, .006], w, 5 if not k.lod else 4, least=4, sharp=100, tint=skin, caps=False)
         return .085, .115, .034
     if how == "links":
         col, r = c
@@ -120,7 +120,7 @@ def piece(k, what, n):
         w = Mat("ceramic" if more in ("cap", "leaf", "") and r < .07 else "leather", "#ffffff", .38 if more in ("cap", "leaf", "") else .75, wear=0, dirt=.08, dust=0)
         lie = 90 if sq > 1.2 else u(-35, 35)
         with k.at(0, 0, q * (1 if sq > 1 else sq), rx=lie + u(-8, 8), rz=u(0, 360) if sq <= 1.2 else u(-14, 14)), k.warp((lambda V: V + vnoise3(V, r * .9, sd, 1) * r * .16) if more == "hair" else (lambda V: V)):
-            k.lathe(np.column_stack([q * np.cos(t), q * sq * np.sin(t) * (1 - .12 * np.exp(-((t - math.pi / 2) / .4) ** 2))]), w, (11 if r > .045 else 7) if not k.lod else 6, least=5, sharp=100,
+            k.lathe(np.column_stack([q * np.cos(t), q * sq * np.sin(t) * (1 - .12 * np.exp(-((t - math.pi / 2) / .4) ** 2))]), w, (11 if r > .045 else 9 if r > .034 else 7) if not k.lod else 6, least=5, sharp=100,
                     tint=lambda V: col * ((.80 + .36 * vnoise(V, r * .5, sd, 2)) * (1 if more != "hair" else .72 + .5 * (np.sin(V[:, 2] / r * 9 + 2 * vnoise(V, r, sd)) > -.2)))[:, None])
             if not k.lod and more == "cap":
                 for i in range(3):
@@ -145,7 +145,7 @@ def piece(k, what, n):
             banana_hand(k, 6 if not k.lod else 5, k.pick([0, 0, .3]))
         return .13, .17, .06
     r, sq = FRUIT[what][:2]
-    fruit(k, what, 0, 0, r, 7)
+    fruit(k, what, 0, 0, r, 8 if not k.lod else 6)
     return r * 2.08, r * 2.08 * min(sq, 1.25), r * 1.5
 
 

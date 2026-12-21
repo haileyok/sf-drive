@@ -13,6 +13,7 @@ from streets_base import ground as on_ground
 CHINATOWN, MISSION = (560, 1300, 990, 2180), (-900, -3200, 120, -1150)               # x0, z0, x1, z1
 # numbers of the names of shops, as in OUTSIDE of items_place.py
 GROCER, BAKER, HERBS = {80, 81, 83, 84, 85, 87}, {27, 29, 32, 37}, {1}
+STOCKTON, ANY = (785, 1480, 885, 2200), {-1, 5, 6, 9, 10, 16, 17, 20}      # the street of the markets; names that fit any shop (VAGUE)
 WALK, KERB = 1.8, .4          # metres that people keep, and what poles and meters take beside the kerb
 # weights: in Chinatown, in the Mission, elsewhere
 WARES = {"produce_tiers": (13, 9, 5), "produce_boxes": (6, 5, 3), "dried_goods": (1.6, 0, 0), "rice_sacks": (.9, .7, 0), "fruit_stand": (.8, 1.6, 2), "banana_box": (.8, 1.2, 1.2), "mesh_sacks": (.5, .9, .5), "melon_bin": (.8, 1.0, .8),
@@ -79,6 +80,16 @@ def row(P, m, u, n, d, c, G, key, wares, share=1.0):
         back = P.cat[k]["back"]
         p = m + u * (at + w / 2) + n * (-P.cat[k]["min"][2] + .02 if back else t / 2 + .05 + .05 * rnd("in", *key, i))
         at += w + between
+        out = float((p - m) @ n) + P.cat[k]["max"][2]
+        if d - out < WALK or not P.passage(m + u * (at - between - w / 2), u, n, w / 2, out):      # a post or a tree stands there: something flatter
+            k = next((q for q in ("produce_boxes", "banana_box", "produce_crate", "flower_buckets") if q in size and size[q][0] <= w and size[q][1] < t - .1), None)
+            if not k:
+                continue
+            c_ = at - between - w / 2
+            w, t = size[k]
+            p = m + u * c_ + n * (-P.cat[k]["min"][2] + .02 if P.cat[k]["back"] else t / 2 + .05)
+            if not P.passage(m + u * c_, u, n, w / 2, float((p - m) @ n) + P.cat[k]["max"][2]):
+                continue
         if all(P.free(p + u * e, .2) for e in np.linspace(-w / 2 + .1, w / 2 - .1, max(2, round(w / .4)))) and P.put(k, p, None, np.arctan2(*n) + (rnd("tw", *key, i) - .5) * .05, (*key, i), "grocery"):
             stood += [(p + u * e, min(.45, t / 2 + .05)) for e in np.linspace(-w / 2 + .3, w / 2 - .3, max(1, round(w / .5)))]
             num += 1
@@ -96,12 +107,13 @@ def front(P, r, m, u, n, L, d, key):
             at = (r["door"] - m) @ u if r["door"] is not None else -L / 2
             for s in ((1, -1) if rnd("ps", *key) < .5 else (-1, 1)):
                 q = m + u * (at + s * 1.12) + n * .32
-                if abs(at + s * 1.12) < L / 2 - .2 and P.free(q, .22) and slope(q, u, .6) < .12 and P.put("pink_boxes", q, None, np.arctan2(*n) + (rnd("pt", *key) - .5) * .3, (*key, "pink"), "cafe"):
-                    P.block(q, .34)
+                if abs(at + s * 1.12) < L / 2 - .2 and P.free(q, .22) and P.passage(m + u * (at + s * 1.12), u, n, .2, .58) and slope(q, u, .6) < .12 and P.put("pink_boxes", q, None, np.arctan2(*n) + (rnd("pt", *key) - .5) * .3, (*key, "pink"), "cafe"):
+                    P.block(q, .6)
                     break
         return False                                                                      # and its tables as well
     herbs = r["name"] in HERBS and zone == 0
-    if r["name"] not in GROCER and not herbs or rnd("rows", *key) > (.97, .92, .72)[zone]:
+    market = zone == 0 and r["kind"] == 0 and r["name"] in ANY and rnd("turns", *key) < (.65 if within(m, STOCKTON) else .12)
+    if r["name"] not in GROCER and not herbs and not market or rnd("rows", *key) > (.97, .92, .72)[zone]:
         return False
     l = gaps(P, m, u, n, L)
     if r["door"] is None and len(l) == 1 and l[0][1] > L - .3 and L > 2.4:              # where its door is we don't know: one end stays open
