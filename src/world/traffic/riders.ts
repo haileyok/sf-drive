@@ -37,6 +37,7 @@ const DROP = 0.55, LIE = 4.2, RISE = 1.5, FLAT = 1.27;
 const LOOSE = 0.25, UNSEEN = 25;
 /** Bicycles and plain figures: blender/props/kerb/rider.py. */
 const FILE = "assets/props/riders.eacd3165.bin";
+type Stand = { x: number; z: number; heading: number; length: number; width: number };
 /** The folder with riders.json, if there are people for the bicycles. */
 const PEOPLE = new URLSearchParams(location.search).get("riders") ?? "";
 /** What they wear on top, linear. */
@@ -53,10 +54,13 @@ export function* bikeways(g: Graph, edges: GraphEdge[]): Generator<void> {
     let own = false;
     for (const dir of [1, -1]) {
       const last = (kind: string) => e.lanes.filter((l) => l.dir === dir && l.kind === kind).sort((a, b) => dir * (b.offset - a.offset))[0];
-      const bike = last("bike"), drive = last("drive");
-      if (bike) { lanes.push({ ...bike, kind: "drive" }); own = true; }
+      const bike = last("bike"), drive = last("drive"), room = e.clear?.[dir > 0 ? 0 : 1] ?? 99;
+      if (bike) {                                   // round docks and cars that reach into it from outside; those farther in stand between it and the traffic
+        const at = bike.offset * dir, over = at - (room - 0.6);
+        lanes.push({ ...bike, offset: over > 0 && over < 1.3 ? dir * (room - 0.6) : bike.offset, kind: "drive" }); own = true;
+      }
       else if (drive) {                             // between those who drive and those who park, out of reach of the parked cars
-        const mid = drive.offset * dir, out = mid + (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.45), room = e.clear?.[dir > 0 ? 0 : 1] ?? 99;
+        const mid = drive.offset * dir, out = mid + (last("parking") ? Math.max(1.45, drive.width / 2 - 0.1) : drive.width / 2 - 0.45);
         lanes.push({ dir, offset: dir * Math.max(mid, Math.min(out, room - 0.6)), width: 1.2, kind: "drive" });
       }
     }
@@ -197,9 +201,14 @@ export class Riders {
         r.fell += dt;
         const v = Math.hypot(r.vx, r.vz), k = v > 0.01 ? Math.max(0, v - 7 * dt) / v : 0;
         r.ox += r.vx * dt; r.oz += r.vz * dt; r.vx *= k; r.vz *= k;
-        // not into the cars that are parked beside the lane
-        const { car: c } = r, lane = c.path.lane, far = lane && lane.edge.clear?.[lane.dir > 0 ? 0 : 1] != null ? 0.55 : 2.2, s = r.ox * c.hz - r.oz * c.hx;
-        if (s > far) { r.ox -= c.hz * (s - far); r.oz += c.hx * (s - far); }
+        for (const o of this.stands) {                                     // not into what stands there: parked cars, poles, trees
+          const dx = r.car.x + r.ox - o.x, dz = r.car.z + r.oz - o.z;
+          if (Math.abs(dx) > 6 || Math.abs(dz) > 6) continue;
+          const sh = Math.sin(o.heading), ch = Math.cos(o.heading), f = dx * sh + dz * ch, s = dx * ch - dz * sh, wide = r.fell < DROP + LIE ? 0.7 : 0.35;
+          const F = o.length / 2 + wide - Math.abs(f), S = o.width / 2 + wide - Math.abs(s);
+          if (F <= 0 || S <= 0) continue;
+          if (S < F) { r.ox += ch * Math.sign(s) * S; r.oz -= sh * Math.sign(s) * S; } else { r.ox += sh * Math.sign(f) * F; r.oz += ch * Math.sign(f) * F; }
+        }
         if (r.fell > DROP + LIE + RISE + 0.8) {                          // riding again, back into the lane
           const o = Math.hypot(r.ox, r.oz), b = o > 0.02 ? Math.max(0, o - 0.7 * dt) / o : 0;
           r.ox *= b; r.oz *= b;
@@ -209,13 +218,16 @@ export class Riders {
     }
   }
   private down = false;
+  /** boxes of what stands around whoever drives */
+  private stands: Stand[] = [];
 
   /**
    * A car somebody drives, at x, z, `u` m/s ahead, `half` its half length and `wide` its half width: whoever it runs into falls over and is pushed out of its way.
-   * True for each new one.
+   * True for each new one. `stands`: what else is there, for those who are pushed.
    */
-  meet(x: number, z: number, heading: number, u: number, half: number, wide: number, dt: number): boolean {
+  meet(x: number, z: number, heading: number, u: number, half: number, wide: number, dt: number, stands: Stand[]): boolean {
     if (!this.ready) return false;
+    this.stands = stands;
     const sh = Math.sin(heading), ch = Math.cos(heading), fast = Math.abs(u) > 1.3;
     let hit = false;
     for (const c of this.sim.cars) {
