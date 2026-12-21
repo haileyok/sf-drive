@@ -28,6 +28,8 @@ import { StreetMirror } from "./streetMirror";
 export abstract class Look {
   private static made = 0;
   readonly id = Look.made++;
+  /** the nearest level among its forms in the picture */
+  first = 0;
   private there = false;
   /**
    * `lead`: the material that Babylon binds for all of them; `name`: what the leader is called; `maps`: its own pictures by sampler;
@@ -145,7 +147,11 @@ export class Gang implements Choosy {
     const L = this.lists, on = L.some((l) => l.length > 0), P = L[PICTURE], back = this.leader.material!.needAlphaBlending() ? -1 : 1;
     if (this.look) for (const l of L) l.sort(alike);
     if (P.length) {
-      P.sort((a, b) => (a.troop.l - b.troop.l) * back);          // keeps those with one look together
+      if (this.look && back > 0) {                             // each look once, that with the nearest forms first
+        for (const h of P) h.look!.first = 9;
+        for (const h of P) h.look!.first = Math.min(h.look!.first, h.troop.l);
+        P.sort((a, b) => a.look!.first - b.look!.first || a.look!.id - b.look!.id || a.troop.l - b.troop.l);
+      } else P.sort((a, b) => (a.troop.l - b.troop.l) * back);
       let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
       for (const { troop: t } of P) { x0 = Math.min(x0, t.x0); y0 = Math.min(y0, t.y0); z0 = Math.min(z0, t.z0); x1 = Math.max(x1, t.x1); y1 = Math.max(y1, t.y1); z1 = Math.max(z1, t.z1); }
       this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
