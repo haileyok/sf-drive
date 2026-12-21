@@ -29,6 +29,11 @@ def loops_of(me):
     return dict(p=co.reshape(-1, 3)[no], n=nr.reshape(-1, 3), c=ce.reshape(-1, 3), a=ar, start=st, tot=tot, mi=mi, of=np.repeat(np.arange(m), tot))
 
 
+def warped(L):
+    """how far the corners of each face lie from the plane through its middle"""
+    return np.maximum.reduceat(np.abs(((L["p"] - L["c"][L["of"]]) * L["n"][L["of"]]).sum(1)), L["start"])
+
+
 def smooth(x, a, b):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
@@ -334,7 +339,8 @@ class Corners:
         self.want = np.nonzero(want)[0]
         ctr, nrm = L["c"][L["of"]][self.want], L["n"][L["of"]][self.want]
         p = L["p"][self.want]
-        p = p + (ctr - p) * .22 + nrm * .02
+        # a warped face lies above or below the plane of its middle: a point 2 cm over that plane would be inside the wall and dark
+        p = p + (ctr - p) * .22 + nrm * (.02 + warped(L)[L["of"]][self.want])[:, None]
         self.p, self.nrm = p, nrm
         n = len(p)
         self.side = side = int(math.ceil(math.sqrt(max(n, 1))))

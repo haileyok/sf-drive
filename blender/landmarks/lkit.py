@@ -1003,6 +1003,10 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             build(M_)
             lm = M_.finish()
             P._find(WE.loops_of(lm.data), [m.name for m in lm.data.materials])
+            for o in (l0, lm):
+                L = WE.loops_of(o.data)
+                k = WE.warped(L) > .015
+                log(f"{o.name}: {k.sum()} warped faces, {L['a'][k].sum():.0f} m2")
             return
         light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
         WE.dress(l0, name, light)
