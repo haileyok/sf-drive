@@ -963,7 +963,7 @@ def wisteria_wall(k):
     """ropes of stems and hanging grapes of lilac"""
     W, H, n, c = k.each([(2.0, 2.7, 34, ("#8a78d0", "#a090e0", "#7060b8")), (2.8, 2.9, 50, ("#9a88d8", "#b8a8e8")), (1.7, 2.5, 26, ("#ece8f0", "#d8d0ec"))])
     f = k.each([blob(k, .5, .85, .6, .30), blob(k, .5, .85, .6, .28), blob(k, .45, .82, .6, .32)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_1"], "#a29c84", 60, 90, .10, f, .34, .13)
+    pts = climber(k, W, H, "wisteria", None, f, .15)
     g = np.random.default_rng((k.seed, 1))
     for i in range(n if not k.lod else n // 2):
         u, v, d = pts[(i * 5) % len(pts)]
@@ -979,7 +979,7 @@ def trumpet_vine(k):
     """over a garage or a fence: blood-red trumpets, passion flowers, morning glories, yellow jasmine"""
     W, H, n, c, eye = k.each([(2.2, 2.6, 70, ("#d8381c", "#e8562c"), "#f0a83a"), (2.6, 2.5, 60, ("#d86a9a", "#e88ab0"), "#f0ece0"), (1.8, 2.2, 90, ("#3a4fc8", "#5a5ad8"), "#ece4f4"), (2.4, 2.8, 110, ("#f0c838", "#f0d458"), "#e8a41c")])
     f = k.each([blob(k, .5, .75, .58, .40), blob(k, .5, .7, .6, .42), blob(k, .45, .6, .55, .52), blob(k, .5, .75, .6, .38)])
-    pts = climber(k, W, H, "mat_leaf_1" if k.n != 2 else "mat_leaf_4", ["laurel_0", "twig_broad_0", "laurel_2"], k.each(["#949078", "#9e9880", "#a09c86", "#9a947a"]), 90, 130, .10, f, .34, .14)
+    pts = climber(k, W, H, "trumpet" if k.n != 2 else "vinca", k.each(["#b8c88e", "#aec488", None, "#bccb90"]), f, .16)
     g = np.random.default_rng((k.seed, 1))
     P, N = [], []
     for i in range(n):

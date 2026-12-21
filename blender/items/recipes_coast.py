@@ -635,7 +635,7 @@ def potato_vine(k):
     """over fences and garages in every quarter: clouds of white stars, violet ones, bower vine with pink throats, honeysuckle, a white one that hides everything"""
     W, H, F, c, ey = k.each([(2.0, 2.3, 130, ("#f0eef2", "#e4e0ec"), "#e8c83a"), (2.3, 2.5, 120, ("#8a7ad0", "#9a8ada"), "#e8c83a"), (1.9, 2.4, 70, ("#f0d8e0", "#f4e8ec"), "#b83a6a"), (2.2, 2.1, 110, ("#f0e8c0", "#f0d88a", "#f0ecdc"), None), (2.9, 2.7, 200, ("#f0eef2", "#ece8f0"), "#e8c83a")])
     f = k.each([blob(k, .5, .7, .58, .44), blob(k, .5, .72, .6, .42), blob(k, .48, .6, .5, .52), blob(k, .5, .6, .62, .50), blob(k, .5, .66, .62, .50)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_0", "twig_vinca_0"], k.each(["#98a47c", "#94a078", "#84986c", "#a0a880", "#94a078"]), 80, 130, .09, f, .32, .15)
+    pts = climber(k, W, H, "potato", k.each(["#c0d09e", "#bacb98", "#a8c08a", "#c8d2a2", "#bacb98"]), f, .17)
     g = np.random.default_rng((k.seed, 1))
     P, N = [], []
     for i in range(F // 4):                                                                # they come in clusters
@@ -658,8 +658,7 @@ def creeping_fig(k):
             x = g.uniform(-.32, .32) * W
             S = spline([(x * .8, -.012, 0), (x, -.014, H * .28), (x + g.uniform(-.2, .2), -.014, H * .55)], 6)
             k.tube(S, np.linspace(.015, .007, len(S)), Mat("wood_grey", "#7a6a58", .95, wear=0, dirt=.2), 5)
-    area = (4.6, 4.4, 4.2, 4.0, 1.5)[n]
-    climber(k, W, H, "mat_leaf_1", ["twig_box_0", "twig_vinca_0"], ("#8fa070", "#889a6c", "#94a274", "#7f9064", "#a4b47c")[n], int(48 * area), int(26 * area), .045, f, .25, .022, stem=False, hang=.3)
+    climber(k, W, H, "fig", ("#a4b880", "#9cb07a", "#a8ba84", "#92a672", "#b8c88e")[n], f, .035, False)
     P = []
     i = 0
     while len(P) < m and i < m * 12:
