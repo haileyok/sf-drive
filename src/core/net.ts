@@ -88,7 +88,7 @@ function* strips(t: Texture, at: string, bits: ImageBitmap, put: (b: null) => vo
 }
 
 /**
- * A texture from a picture file. More than one address: the first that is there (a smaller copy, squeezed.ts). An `<img>`, which Babylon would use, is asked for once: if the answer is "too many requests", the texture never
+ * A texture from a picture file. More than one address: the first that is there (a smaller copy, tools/squeeze.py). An `<img>`, which Babylon would use, is asked for once: if the answer is "too many requests", the texture never
  * comes, and whatever needs it is never drawn. Not ready until the picture is there.
  * `small`: a small copy to begin with; `sharper` puts the picture itself in its place.
  */
@@ -125,11 +125,17 @@ export function texture(from: string | string[], scene: Scene, options: ITexture
 /**
  * A map of the whole city: 5120 pixels a side and more. The browser unpacks a picture of an `<img>` when it goes to the card, on the page's own thread: one second for
  * the street lights' map, in which nothing moved. So another thread unpacks it, and it goes to the card strip by strip. `had` gets the pixel at 0, 0 of the texture.
+ * `first`: a small copy to begin with (tools/squeeze.py; without one the picture itself), and when the picture itself may come: megabytes that the first street need not wait for.
  */
-export function cityPicture(urls: string[], scene: Scene, options: ITextureCreationOptions = {}, had?: (corner: Uint8ClampedArray) => void): Texture {
-  const t = new Texture(null, scene, options);
+export function cityPicture(urls: string[], scene: Scene, options: ITextureCreationOptions = {}, had?: (corner: Uint8ClampedArray) => void, first?: { small: string; then: Promise<unknown> }): Texture {
+  const t = first ? texture(urls[0], scene, options, picture([first.small, ...urls])) : new Texture(null, scene, options);
   t.name = urls[0];
-  const worker = new Worker(new URL("./city.worker.ts", import.meta.url), { type: "module" });
+  if (first) void first.then.then(() => fetchCity(t, urls, had, true));
+  else fetchCity(t, urls, had, false);
+  return t;
+}
+function fetchCity(t: Texture, urls: string[], had: ((corner: Uint8ClampedArray) => void) | undefined, instead: boolean): void {
+  const scene = t.getScene()!, worker = new Worker(new URL("./city.worker.ts", import.meta.url), { type: "module" });
   const fail = (why: string) => { worker.terminate(); const what = `${urls[0]} didn't come: ${why}`; console.error(what); if (!troubles.includes(what)) troubles.push(what); };
   worker.onerror = (e) => fail(e.message);
   worker.onmessage = (e: MessageEvent<Strips | { error: string }>) => {
@@ -138,6 +144,7 @@ export function cityPicture(urls: string[], scene: Scene, options: ITextureCreat
     const { w, h, rows, strips, corner, bytes } = e.data;
     receive(bytes);
     const steps = function* (): Generator<void, void> {
+      while (instead && !t.isReady()) yield;                     // the small one is still on its way to the card
       const engine = scene.getEngine() as unknown as Inner, gl = engine._gl, T = gl.TEXTURE_2D, it = RawTexture.CreateRGBATexture(null, w, h, scene, false, t.invertY, t.samplingMode), raw = it.getInternalTexture()!;
       yield;
       for (const [i, s] of strips.entries()) {
@@ -154,6 +161,12 @@ export function cityPicture(urls: string[], scene: Scene, options: ITextureCreat
         raw.generateMipMaps = true;
         engine.updateTextureSamplingMode(t.samplingMode, raw);
       }
+      if (instead) {
+        exchange(engine, t.getInternalTexture()!, raw, w, h);
+        it.dispose();                                             // with the small copy
+        had?.(corner);
+        return pack(t);
+      }
       raw.url = `city ${urls[0]}`;                               // Babylon finds it under this name
       t.updateURL(raw.url, null, () => had?.(corner));
       it.dispose();                                               // t holds it now
@@ -161,7 +174,6 @@ export function cityPicture(urls: string[], scene: Scene, options: ITextureCreat
     void inTurns(steps());
   };
   worker.postMessage({ urls: urls.map((u) => new URL(u, document.baseURI).href), texels: STRIP, flip: t.invertY });
-  return t;
 }
 
 /**
@@ -192,6 +204,11 @@ function* larger(t: Texture, it: InternalTexture, bits: ImageBitmap): Generator<
     gl.generateMipmap(T);
     engine._bindTextureDirectly(T, null);
   }
+  exchange(engine, it, raw, w, h);
+  fresh.dispose();                                       // with the small copy
+}
+/** What `raw` has on the card goes to `it`, of which all the materials know, and the other way round. */
+function exchange(engine: Inner, it: InternalTexture, raw: InternalTexture, w: number, h: number): void {
   const a = it._hardwareTexture as unknown as Hold, c = raw._hardwareTexture as unknown as Hold, old = a.underlyingResource;
   a.set(c.underlyingResource);
   c.set(old);
@@ -200,5 +217,4 @@ function* larger(t: Texture, it: InternalTexture, bits: ImageBitmap): Generator<
   it._cachedAnisotropicFilteringLevel = it._cachedWrapU = it._cachedWrapV = null;
   engine.wipeCaches(true);
   engine.updateTextureSamplingMode(it.samplingMode, it);
-  fresh.dispose();                                       // with the small copy
 }

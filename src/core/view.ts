@@ -59,14 +59,14 @@ export class Horizon {
     try {
       const worker = new Worker(new URL("./horizon.worker.ts", import.meta.url), { type: "module" }), ground = heights.data.slice();
       const got = new Promise<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>((done, fail) => { worker.onmessage = (e: MessageEvent<{ ready: boolean; why?: string; levels?: Uint16Array<ArrayBuffer>[] }>) => done(e.data); worker.onerror = (e) => fail(new Error(e.message)); });
-      worker.postMessage({ meta: heights.meta, ground, url: new URL("data/solid.png", location.href).href }, [ground.buffer]);
+      worker.postMessage({ meta: heights.meta, ground, url: new URL("data/solid.webp", location.href).href }, [ground.buffer]);
       const { ready, why, levels } = await got;
       if (!ready) { worker.terminate(); throw new Error(why); }
       const h = new Horizon(worker);
       h.tops = levels ?? null;
       return h;
     } catch (e) {
-      console.warn("nothing hides anything: no solid.png,", e);
+      console.warn("nothing hides anything: no solid.webp or .png,", e);
       return new Horizon(null);
     }
   }
