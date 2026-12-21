@@ -53,15 +53,16 @@ class IvyPlugin extends MaterialPluginBase {
       return { CUSTOM_VERTEX_DEFINITIONS: "attribute vec4 gtuft; attribute vec2 gslope; varying vec3 vLeaf;\n#ifndef UV2\nattribute vec2 uv2;\n#endif\n", CUSTOM_VERTEX_UPDATE_POSITION: MOVE };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vLeaf;",
-      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= vec3(0.34, 0.38, 0.36) * mix(0.55, 1.35, vLeaf.x) * mix(vec3(1.0), vec3(1.55, 1.40, 0.90), step(0.93, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
+      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= vec3(0.21, 0.34, 0.17) * mix(0.55, 1.35, vLeaf.x) * mix(vec3(1.0), vec3(1.55, 1.40, 0.90), step(0.93, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION                                    // after haze.ts (500), which puts the light of the sky in here
-        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.28 * mix(0.35, 1.0, vLeaf.y);
+        finalIrradiance *= 1.2 * mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.14 * mix(0.35, 1.0, vLeaf.y);
         #endif
         #ifdef SPECULARTERM                                  // wax gives a soft gloss. All of them lie nearly flat and would turn white together towards the sun, a few shine more
-        finalSpecularScaled *= mix(0.07, 0.30, vLeaf.z * vLeaf.z) * vLeaf.y;
-        #endif`,
+        finalSpecularScaled *= mix(0.04, 0.18, vLeaf.z * vLeaf.z) * vLeaf.y;
+        #endif
+        finalDiffuse *= 0.30;                                // the film shows dark things lighter than they are: with all of the sun they were sage beside white concrete`,
     };
   }
 }
