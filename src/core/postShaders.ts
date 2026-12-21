@@ -15,29 +15,34 @@ float toZ(float d) { return proj.w / (d - proj.z); }
 vec3 viewAt(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0 - jitter) / proj.xy * z, z); }
 `;
 
-/** Horizon-based ambient occlusion (r) and short shadows towards the sun (g); b = view depth for the blur. */
+/**
+ * Horizon-based ambient occlusion (r) and short shadows towards the sun (g); b = view depth for the blur. For every second pixel, like the white fields of a chessboard and in the
+ * next frame the black ones, packed into a picture half as wide: the blur and the averaging of frames fill in the rest, and it costs a card half as much.
+ */
 export const AO = VIEW + /* glsl */ `
 uniform sampler2D depthMap;
 uniform vec4 sun;
-uniform vec2 noise;
+uniform vec2 noise;  // number of the frame, and 1 when it is the turn of the black fields
 uniform vec2 use;
 const float PI = 3.14159265;
 float depthAt(vec2 uv) { return texture2DLodEXT(depthMap, uv, 0.0).r; }
 vec3 P(vec2 uv) { return viewAt(uv, toZ(max(depthAt(uv), 1e-7))); }
 float ign(vec2 p, float n) { p += 5.588238 * n; return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 void main() {
-  float d = depthAt(vUV);
+  ivec2 own = min(ivec2(int(gl_FragCoord.x) * 2 + (int(gl_FragCoord.y) + int(noise.y) & 1), int(gl_FragCoord.y)), ivec2(size.xy) - 1);
+  vec2 spot = vec2(own) + 0.5, here = spot * size.zw;
+  float d = depthAt(here);
   if (d <= 1e-6) { gl_FragColor = vec4(1.0, 1.0, 60000.0, 1.0); return; }
-  vec3 p = viewAt(vUV, toZ(d));
+  vec3 p = viewAt(here, toZ(d));
   vec2 px = size.zw;
   // the flatter neighbour on each axis belongs to the same surface
-  vec3 l = p - P(vUV - vec2(px.x, 0.0)), r = P(vUV + vec2(px.x, 0.0)) - p;
-  vec3 b = p - P(vUV - vec2(0.0, px.y)), t = P(vUV + vec2(0.0, px.y)) - p;
+  vec3 l = p - P(here - vec2(px.x, 0.0)), r = P(here + vec2(px.x, 0.0)) - p;
+  vec3 b = p - P(here - vec2(0.0, px.y)), t = P(here + vec2(0.0, px.y)) - p;
   vec3 dx = abs(l.z) < abs(r.z) ? l : r, dy = abs(b.z) < abs(t.z) ? b : t;
   vec3 n = normalize(cross(dy, dx));
   vec3 v = normalize(-p);
   if (dot(n, v) < 0.0) n = -n;
-  float n1 = ign(gl_FragCoord.xy, noise.x), n2 = ign(gl_FragCoord.yx + 37.0, noise.x + 11.0);
+  float n1 = ign(spot, noise.x), n2 = ign(spot.yx + 37.0, noise.x + 11.0);
   float ao = 1.0;
   if (use.x > 0.5) {
     const float R = 2.4;
@@ -57,7 +62,7 @@ void main() {
           for (int j = 0; j < 5; j++) {
             float q = (float(j) + n2) / 5.0;
             q = q * q + 1.3 / (reach * size.y);
-            vec2 uv = vUV + side * o * q * reach * vec2(size.y * size.z, 1.0);
+            vec2 uv = here + side * o * q * reach * vec2(size.y * size.z, 1.0);
             vec3 e = P(uv) - p;
             float len = length(e);
             float w = clamp(1.6 - 1.6 * len / R, 0.0, 1.0);
@@ -91,16 +96,23 @@ void main() {
 
 export const AO_BLUR = VIEW + /* glsl */ `
 uniform sampler2D aoMap; uniform sampler2D depthMap;
+uniform float black; // 1: this time the black fields are there
 void main() {
-  vec4 c = texture2D(aoMap, vUV);
-  vec2 sum = c.rg; float w = 1.0, z = c.b;
-  float dz = max(fwidth(z), z * 0.0015);
-  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
-    if (i == 0 && j == 0) continue;
-    vec2 o = vec2(float(i), float(j));
-    vec4 s = texture2D(aoMap, vUV + o * size.zw);
-    float k = exp(-dot(o, o) * 0.22) * exp(-abs(s.b - z) / (dz * (1.0 + length(o)) + 0.004));
-    sum += s.rg * k; w += k;
+  ivec2 t = ivec2(gl_FragCoord.xy), last = textureSize(aoMap, 0) - 1;
+  float d = texelFetch(depthMap, t, 0).r, z = d <= 1e-6 ? 60000.0 : toZ(d), dz = max(fwidth(z), z * 0.0015), w = 1e-5;
+  vec2 sum = vec2(1e-5);
+  if (d <= 1e-6) { gl_FragColor = vec4(1.0, 1.0, z, 1.0); return; }
+  for (int j = -2; j <= 2; j++) {
+    int y = t.y + j, odd = y + int(black) & 1, first = (t.x - odd >> 1) - 1;
+    if (y < 0 || y > last.y) continue;
+    for (int i = first; i < first + 4; i++) {
+      if (i < 0 || i > last.x) continue;
+      vec2 o = vec2(float(i * 2 + odd - t.x), float(j));
+      vec4 s = texelFetch(aoMap, ivec2(i, y), 0);
+      // a leaf or a wire may have no neighbour of its own depth: then all of them count a little
+      float k = exp(-dot(o, o) * 0.22) * (exp(-abs(s.b - z) / (dz * (1.0 + length(o)) + 0.004)) + 1e-3);
+      sum += s.rg * k; w += k;
+    }
   }
   gl_FragColor = vec4(sum / w, z, 1.0);
 }`;

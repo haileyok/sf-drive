@@ -198,7 +198,7 @@ def tower(B):
                 a = math.radians(45 * j)
                 e = lambda r_, z: (C[0] + r_ * math.cos(a), C[1] + r_ * math.sin(a), z)
                 B.tube([e(2.20, 29.24), e(2.42, 29.52)], .016, IRON(), 5)
-                B.cyl(e(2.50, 29.50), e(2.34, 29.66), .085, .075, IRON(), 8, caps="both") if False else B.sphere(e(2.42, 29.58), .09, IRON(), 8, 5)
+                floodlight(B, Vector(e(2.42, 29.60)), (math.cos(a), math.sin(a), 0), .8)
 
 
 def rect_bay(B, w, s0, s1, pr, rows=5):
@@ -576,7 +576,17 @@ def awning(B, k, l):
                 q = Vector(p) + Vector(d) * .0
                 r = Vector(p) - Vector((d[0], d[1], 0)) * .5
                 B.tube([r, (p[0], p[1], p[2] - .05)], .014, IRON(), 5)
-                B.sphere(q, .085, IRON(), 8, 5)
+                floodlight(B, q, (d[0], d[1], 0))
+
+
+def floodlight(B, q, out, k=1.0):
+    """a round housing that looks up at the wall; `out` points away from the wall"""
+    t = (Vector((0, 0, .92)) - Vector(out) * .40).normalized()
+    s = 16 if B.fine else 5
+    B.cyl(q - t * .10 * k, q + t * .06 * k, .062 * k, .082 * k, IRON(), s, True, True)
+    if B.fine:
+        B.cyl(q + t * .055 * k, q + t * .085 * k, .096 * k, .096 * k, IRON(), s, True, True)
+        B.cyl(q - t * .135 * k, q - t * .10 * k, .034 * k, .050 * k, IRON(), 12, True, True)
 
 
 def floods(k, l):

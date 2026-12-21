@@ -1266,7 +1266,7 @@ HOUSES = {
     0: (dict(P=6.05, F2=9.42, E=13.05, R=16.50, Rr=16.75, back=.5, chimney=(6.55, 3.0, 16.2, .62, "#7b4234"), flues=((.13, 1.5),)),                 # 716, yellow and red
         colours("#ebd48c", "#efeadd", sash="#efeadd", acc="#b8433a", tri="#b8433a", dado="#ebd48c", pfield="#b8433a", pframe="#efeadd", frz="#c9ad62", dent="#efeadd", ceil="#efe6cc", fan="#e9d79c", rboard="#e9d490", steps="#9b968e", cheek="#96352c",
                 cope="#96352c", floor="#8d857a", drapes=(1, 2, 1, 0, 2, 2), porch="lattice", spin="knots", bal2=None, mod=.34, leaded=2, panels=(5, 1), garage="#ece3cc", garage2="#cfb768", gate="#e8dcb8", door="#8e2f28", door2="#b0483d", roof="#7a4636",
-                base="#96352c", column="turned", knob="#efeadd", side_="plain", inner=.78)),
+                base="#96352c", column="turned", knob="#efeadd", side_="plain", inner=.78, gl=0)),
     1: (dict(P=6.60, F2=10.06, E=13.66, R=17.10, Rr=17.35, back=2.5, chimney=(6.5, 3.1, 15.9, .5, "#8b8b88"), flues=((.16, .55), (.10, .8)), rear=((4.32, W, 17.07, 10.5),)),      # 714, rose and tan
         colours("#d9c2b2", "#dcc692", sash="#4d4438", acc="#7f3029", acc2="#7f3029", frz="#c2b6aa", carve="#d8cec0", rboard="#e4d3c4", rtrim="#8a3a31", dent="#8a3a31", ceil="#dcc692", fan="#dcc692", knob="#8e3b32", tri="#dcc49a", pframe="#8a3a31", bal="#9c5148",
                 steps="#8f8a80", cheek="#cfc0b2", cope="#b9b0b4", floor="#8a8378", drapes=(None, None, 1, None, None, None), porch="spindle", spin="knots", bal2="turned", bal1="turned", mod=.12, frieze="la_gar", garage="#cdbcae", door="#5a2a22",

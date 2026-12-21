@@ -983,6 +983,9 @@ def build(B):
 
 def far(B):
     F = far_mat()
+    for txt, a, b in (("PORT OF", 31.0, 13.9), ("SAN FRANCISCO", -13.6, -48.0)):       # red at night, from the hills too
+        w = Wall(B, (a - AX, 4.6), (b - AX, 4.6))
+        letters(B, w, txt, 0, 20.0, 2.25, -.002, .002, SIGN(), SIGN(), width=w.L, stroke=.17)
     with B.put(AX, 0):
         X = R1
         w = Wall(B, (-X, -VF), (X, -VF))

@@ -575,6 +575,12 @@ def far(B):
         roofs(B, F)
     both(B, half)
     once(B, F)
+    w = Wall(B, (-22.85, -50.4), (22.85, -50.4))        # the amber wall of the loggia shows past the banners, seen from anywhere but straight in front
+    g = lkit.plain("opera_loggia_glow", "#8f8879", .8, 0, emit="#ff9a4a", strength=.22)
+    for i in range(-3, 4):
+        c = 22.85 + P * i
+        for a, b, z0, z1 in ((-2.05, -1.45, 11.2, 18.0), (1.45, 2.05, 11.2, 18.0), (-1.45, 1.45, 17.6, 18.0), (-1.45, 1.45, 10.7, 11.6)):
+            w.rect(c + a, c + b, z0, z1, g, .08)
 
 
 def note(s):
@@ -632,4 +638,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, S.name, EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(x, y) for x, y in UP] + [(-x, y) for x, y in UP[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=85, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
+    publish(S, build, far, V, footprint=[(x, y) for x, y in UP] + [(-x, y) for x, y in UP[::-1]], extrude=2.2, reach=6.3, far_size=1024, size=(900, 700), mid=85, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))

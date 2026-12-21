@@ -260,4 +260,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, S.name, EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(x, y) for x, y in UP] + [(-x, y) for x, y in UP[::-1]], extrude=2.2, reach=4.5, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)
+    publish(S, build, far, V, footprint=[(x, y) for x, y in UP] + [(-x, y) for x, y in UP[::-1]], extrude=2.2, reach=6.3, far_size=1024, size=(900, 700), mid=85, to=420, wear=wear)
