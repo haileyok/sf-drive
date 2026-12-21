@@ -1324,20 +1324,9 @@ def wing(B):
             B.tube([(x, y0 - 1.5, 0), (x, y0 - 1.5, .95), (x, y0 - .2, zf + .92), (x, y0 - .08, zf + .92)], .020, IRON(), 5)
 
 
-# ------------------------------------------------------------------ ground, all together
-
-FOOT = [(-13.4, 29.9), (-13.4, 19.3), (-6.4, 19.3), (-6.4, -6.0), (-7.0, -31.0), (18.7, -31.0), (18.7, -26.0), (21.4, -6.0), (21.4, 30.0), (12.4, 30.2), (8.0, 32.4), (3.6, 32.4), (0.1, 30.0)]
-
-
-def ground(B):
-    """the old ground under both houses is open: a floor that has the height of the street at its edge"""
-    c, s = math.cos(math.radians(OA)), math.sin(math.radians(OA))
-    o = Poly([(OX + x * c - y * s, OY + x * s + y * c) for x, y in ((-16.2, -.2), (-5.4, -1.8), (5.4, -1.8), (5.4, 44.4), (-9.8, 44.4), (-9.8, 10.2), (-16.2, 1.0))])
-    open_ground(B, "mission_dolores", Poly(FOOT).union(o).buffer(1.1, join_style=2))
-
+# ------------------------------------------------------------------ all together
 
 def build(B):
-    ground(B)
     with B.put(AX):
         lower(B)
         upper(B)

@@ -63,10 +63,11 @@ def base_wall(B, w, holes=(), low=LOW):
     """plinth, eleven or twelve courses, up to the string course"""
     L = w.L
     with B.paint(ST3, .03):
-        x = 0
-        for a, b in sorted((h[0], h[1]) for h in holes if h[2] < ZP - .2) + [(L, L)]:
+        o = d_(L)                       # at a corner it goes on as far as it stands out, to meet its neighbour
+        x = -o
+        for a, b in sorted((h[0], h[1]) for h in holes if h[2] < ZP - .2) + [(L + o, L + o)]:
             if a - x > .02:
-                B.plinth(w, x, a, low, [-.55, .45, ZP] if B.fine else [ZP], d_(L), A(), 2.2)
+                B.plinth(w, x, a, low, [-.55, .45, ZP] if B.fine else [ZP], o, A(), 2.2, .20, ("L" if x > 0 else "") + ("R" if a < L else ""))
             x = b
     with B.paint(ST, .04):
         if L > 1.0:
@@ -281,7 +282,7 @@ def lobby_front(B, w):
         c = (a + b) / 2
         poster = 0 < i < len(edges)
         with B.paint(ST3, .03):
-            B.plinth(w, a, b, LOW, [ZP] if not f else [.55, ZP], dp + .08, m, 2.2)
+            B.plinth(w, a, b, LOW, [ZP] if not f else [.55, ZP], dp + .08, m, 2.2, .20, "LR")
         hs = [(c - .72, c + .72, 1.45, 3.475)] if poster else []
         with B.paint(ST, .04):
             rusticated(B, w, a, b, ZP, 5.5, hs, dp, 6)

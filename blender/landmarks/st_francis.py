@@ -40,6 +40,9 @@ C = .444                                # a course
 B0, B1, B2, B3, TOP = 11.95, 15.95, 43.75, 50.9, 53.4       # tops of the belts, foot of the cornice
 
 
+LOW = 1.1            # everything that stands on the pavement goes so far below it
+
+
 def pave(x, y):
     """pavement at the foot of the walls"""
     if y < -30:
@@ -449,7 +452,7 @@ def arch_bay(B, w, c, two, name):
         B.wedges(w, c, r, ZS, .92, n, a, .0, .055, .055, 1.0, .07) if B.fine else rim(B, w, arc(c, ZS, r, 0, 180, 8), [(0, 0), (0, .05), (-.92, .05), (-.92, 0)], a)
     D = -.55
     with B.paint(ST3, .03):
-        w.reveal(c - r, c + r, z - .3, ZS, 0, D, a, "LR")
+        w.reveal(c - r, c + r, z - LOW, ZS, 0, D, a, "LR")
         q = arc(c, ZS, r, 0, 180, 10 if B.fine else 6)
         for (xa, ya), (xb, yb) in zip(q, q[1:]):
             B.raw([w.P(xb, yb, .055), w.P(xb, yb, D), w.P(xa, ya, D), w.P(xa, ya, .055)], [[0, 1, 2, 3]], [[(0, xb), (.6, xb), (.6, xa), (0, xa)]], a)
@@ -457,7 +460,7 @@ def arch_bay(B, w, c, two, name):
     if B.fine:
         w.glazing(q[::-1], c - r, c + r, ZS - .02, ZS, ZS + r, (rooms_mat(), RM(.7)), D)
     with B.paint(raw("#4a474299"[:7]), 0):
-        w.slab(c - r, c + r, z - .3, zb, D - .02, D + .2, M.granite, "FT")
+        w.slab(c - r, c + r, z - LOW, zb, D - .02, D + .2, M.granite, "FT")
     st = Store((w.L, c), c, z, name)
     if two:
         zt = z + 3.55
@@ -485,15 +488,15 @@ def bay_rect(B, w, u0, u1, name=None, door=False, top=8.35):
     z = at(w, c)
     D = -.55
     with B.paint(ST3, .03):
-        w.reveal(u0, u1, z - .4, top, 0, D, a, "LRT")
+        w.reveal(u0, u1, z - LOW, top, 0, D, a, "LRT")
         if B.fine:
             rim(B, w, [(u0, z + 1.0), (u0, top), (u1, top), (u1, z + 1.0)], [(0, 0), (0, .05), (-.10, .08), (-.22, .08), (-.26, 0)], a)
     zb = z + (.04 if door else .55)
     with B.paint(raw("#4a4742"), 0):
-        w.slab(u0, u1, z - .4, zb, D - .02, D + .2 if not door else D + .02, M.granite, "FT")
+        w.slab(u0, u1, z - LOW, zb, D - .02, D + .2 if not door else D + .02, M.granite, "FT")
         if door:
             B.raw([w.P(u0, zb, .02), w.P(u1, zb, .02), w.P(u1, zb, D), w.P(u0, zb, D)], [[0, 1, 2, 3]], [[(u0, 0), (u1, 0), (u1, .5), (u0, .5)]], M.granite)
-            w.rect(u0, u1, z - .4, zb, M.granite, .02)
+            w.rect(u0, u1, z - LOW, zb, M.granite, .02)
     zt = top - 1.0
     shop(B, w, c, (u1 - u0) / 2 - .02, zb, zt, D, Store((w.L, c, 1), c, z, name), 1 if door else 0, tint=FRAME)
     with B.paint(FRAME if door else RED2, 0):
@@ -504,7 +507,7 @@ def bay_rect(B, w, u0, u1, name=None, door=False, top=8.35):
 
 def ground(B, w, u0, u1, arches, rects, two, names):
     """the rustic wall of the ground floor between its openings; it follows the pavement"""
-    zlo = min(at(w, 0), at(w, w.L)) - .5       # the courses run through the whole front
+    zlo = min(at(w, 0), at(w, w.L)) - LOW     # the courses run through the whole front
     zt = 10.35
     r, ro = RA, RA + .55
     H = []

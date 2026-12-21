@@ -383,10 +383,14 @@ class CM(LM):
             self.baluster(q[0], q[1], z0 + rail, h - 2 * rail, r, mat, seg)
 
     # ---------------- walls
-    def rustic(self, w, u0, u1, z0, z1, mat, holes=(), n=9, gap=.05, deep=.05, d=0.0, top=False, vert=0.0):
+    def rustic(self, w, u0, u1, z0, z1, mat, holes=(), n=9, gap=.05, deep=.05, d=0.0, top=False, vert=0.0, fill=False):
         """blocks in n courses with sunk joints; holes = (ua, ub, za, zb); top: rain marks on the uppermost course
-        vert: length of a block, joints between them"""
+        vert: length of a block, joints between them; fill: a hole that ends within a course leaves the rest of that course standing"""
         H = (z1 - z0) / n
+        for q in holes if fill and self.fine else ():
+            for a, b in ((q[2] - (q[2] - z0) % H, q[2]), (q[3], q[3] + (z0 - q[3]) % H)):
+                if z0 - 1e-3 < a and b < z1 + 1e-3 and .02 < b - a < H - .02:
+                    w.rect(q[0], q[1], a, b, mat, d)
         for i in range(n):
             a, b = z0 + H * i, z0 + H * (i + 1)
             cut = sorted((q[0], q[1]) for q in holes if q[2] < b - .02 and q[3] > a + .02)
@@ -430,9 +434,12 @@ class CM(LM):
                         self.raw([P(s, a, d - deep), P(s + l, lo, d), P(s + l, hi, d), P(s, b, d - deep)], [[0, 1, 2, 3]], [[(0, a), (.06, a), (.06, b), (0, b)]], mat)
                 self.tint = tone
 
-    def plinth(self, w, u0, u1, z0, zs, d, mat, L=2.0, back=0.0):
-        """plain base of big blocks in rows zs (from z0 up), each block its own tone; more rows near the ground take the dirt of the street"""
+    def plinth(self, w, u0, u1, z0, zs, d, mat, L=2.0, back=0.0, ends=""):
+        """plain base of big blocks in rows zs (from z0 up), each block its own tone; more rows near the ground take the dirt of the street
+        back: depth of its top, ends: "L", "R" for an end that is seen; without them a base that stands out of its wall is open behind"""
         z = z0
+        if back and self.fine:
+            w.slab(u0, u1, z0, zs[-1], d - back, d, mat, "T" + ends)
         for r, zt in enumerate(zs if self.fine else zs[-1:]):
             k = max(1, round((u1 - u0) / L)) if self.fine else 1
             s = (u1 - u0) / k
@@ -1026,6 +1033,8 @@ GROUND = dict(road="#4a4a4c", sidewalk="#9a978f", curb="#a5a29a", grass="#4d5a2c
 def look(ob, name, eyes, size=tuple(int(v) for v in str(flag('size') or '1100x720').split('x')), samples=40, sun=(-35, 34), only=None, cols=2):
     """ob on the game's own ground ($SF_SCRATCH/work/landmarks/ctx/<name>.npz). eyes: (eye x, y, z above the ground there or None, target, fov, night)
     sun = (azimuth seen from the front, height); writes sheets/<name>_<n>.png and one sheet of all"""
+    if flag("at"):                                     # --at "x,y,above:tx,ty,tz:fov ...": other places than those of the script
+        eyes, only = [(*(tuple(float(k) for k in q.split(",")) for q in v.split(":")[:2]), float(v.split(":")[2]), int(bool(flag("night")))) for v in str(flag("at")).split()], None
     s = bpy.context.scene
     cull(ob)
     W = SCRATCH / "work/landmarks"

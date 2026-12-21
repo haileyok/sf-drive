@@ -227,11 +227,14 @@ def base_wall(B, w, holes=(), low=LOW_, d=0.0):
     L = w.L
     f = B.fine
     with B.paint(ST3, .03):
-        cut = sorted((h[0], h[1]) for h in holes if h[2] < ZP)
-        x = 0
-        for a, b in cut + [(L, L)]:
+        o = .10                         # it stands that far out: at a corner it goes on as far to meet its neighbour
+        x = -o
+        for h in sorted(h for h in holes if h[2] < ZP) + [(L + o, L + o, 0)]:
+            a, b, z = h[:3]
             if a - x > .02:
-                B.plinth(w, x, a, low, [-2.2, -1.1, -.2, .55, ZP] if f else [ZP], d + .10, m, 1.9)
+                B.plinth(w, x, a, low, [-2.2, -1.1, -.2, .55, ZP] if f else [ZP], d + o, m, 1.9, .14, ("L" if x > 0 else "") + ("R" if a < L else ""))
+            if z > .1:                  # on under a high threshold
+                B.plinth(w, a, b, low, [q for q in (-2.2, -1.1, -.2) if f] + [z], d + o, m, 1.9, .54)
             x = b
     with B.paint(ST, .05):
         if L < 1:
@@ -240,7 +243,7 @@ def base_wall(B, w, holes=(), low=LOW_, d=0.0):
                 w.slab(0, L, z + .02, z + .41, d - .04, d, m, "FTB")
             w.rect(0, L, 1.4, ZS, m, d - .04 if f else d)
         elif f:
-            B.rustic(w, 0, L, 1.42, ZS, m, holes, 10, .038, .035, d, vert=1.16)
+            B.rustic(w, 0, L, 1.42, ZS, m, holes, 10, .038, .035, d, vert=1.16, fill=True)
         else:
             B.opening(w, (0, L), (1.42, ZS), holes, m, d, .40)
         if f:
@@ -254,10 +257,13 @@ def base_wall(B, w, holes=(), low=LOW_, d=0.0):
 
 # ------------------------------------------------------------------ the street faces
 
+DEEP = {16: .62, 20: .62, 25: .9}       # openings of the pavilions that cut the moulding of the plinth
+
+
 def pavilion(B, w, i):
     L, c = w.L, w.L / 2
     f = B.fine
-    hs = {2: (1.74, 4.23), 16: (.62, 4.23), 20: (.62, 4.23), 25: (.9, 4.23)}.get(i, (1.74, 4.23))
+    hs = (DEEP.get(i, 1.74), 4.23)
     h = (c - .80, c + .80, *hs)
     base_wall(B, w, [h])
     low_window(B, w, c, *hs, door=i in (16, 20))
@@ -477,14 +483,21 @@ def bands(B):
     with B.paint(ST2, .03):
         doors = [P * k for k in (-1, 0, 1)]
         pl = [(.10, ZP), (.17, ZP + .03), (.21, ZP + .12), (.17, ZP + .22), (.06, ZP + .27), (.0, ZP + .35)]
-        # the moulding of the plinth stops at the doors
-        i = OUT.index((-XB, -47.1))
-        x = -XB
-        parts = [OUT[:i + 1]]
-        for c in doors:
-            parts[-1] = parts[-1] + [(c - 1.63, -47.1)]
-            parts.append([(c + 1.63, -47.1)])
-        parts[-1] += OUT[i + 1:]
+        # the moulding of the plinth stops at the doors and at the deep windows
+        stops = {OUT.index((-XB, -47.1)): [(XB + c, 1.63) for c in doors]}
+        for i in DEEP:
+            stops[i] = [(math.dist(OUT[i], OUT[i + 1]) / 2, .80 + .33)]
+        parts = [[]]
+        for i, (a, b) in enumerate(zip(OUT, OUT[1:])):
+            parts[-1].append(a)
+            w = Wall(B, a, b)
+            for u, h in stops.get(i, ()):
+                parts[-1].append(tuple(w.P(u - h, 0, 0))[:2])
+                parts.append([tuple(w.P(u + h, 0, 0))[:2]])
+                if i in DEEP:
+                    for k in (-1, 1):
+                        w.slab(u + k * h - .06, u + k * h + .06, ZP, ZP + .30, 0, .22, m, "FLRTB" if f else "F")
+        parts[-1].append(OUT[-1])
         for q in parts:
             B.band(q, pl, m, closed=False)
         B.band(OUT, [(0, 5.62), (.05, 5.66), (.05, 5.78), (0, 5.80)], m, closed=False)

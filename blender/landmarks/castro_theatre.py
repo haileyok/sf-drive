@@ -1112,6 +1112,10 @@ def night():
         L.append(dict(at=(x, y, 15.6), to=(x + s, y, 15.6), area=(.25, 10.8), lm=lm, color=c))
     for s in (-1, 1):
         L.append(dict(at=(U0 + s * 4.2, -V0 - 3.2, 8.1), to=(U0 + s * .8, -V0, 16.5), cd=3000, cone=120, blend=1.0, color="#ffe2b8"))
+    # the boards with the programme (250 cd/m2) and the red tubes over them, front and sides: they light the pavement and half of the street
+    for (x, y), (nx, ny), w, k in (((0, -3.86), (0, -1), 9.0, 1.0), ((-5.65, -2.0), (-.893, -.45), 4.0, .45), ((5.65, -2.0), (.893, -.45), 4.0, .45)):
+        for z, h, lm, c in ((6.3, .9, 6800, "#fff0dc"), (7.5, .7, 4200, "#ff3a22")):
+            L.append(dict(at=(U0 + x, -V0 + y, z), to=(U0 + x + 5 * nx, -V0 + y + 5 * ny, z - .6), area=(w, h), lm=lm * k, color=c))
     return dict(lamps=L)
 
 
