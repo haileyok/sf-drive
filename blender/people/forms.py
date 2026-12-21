@@ -19,15 +19,29 @@ class Grid:
     def at(g, F, p, order=1): return map_coordinates(F, ((p - g.lo) / g.h).T, order=order, mode="nearest")
 
 
+def beyond(w, q, sg, d, near):
+    """no place outside the convex outline of the trunk and legs at its height is inside, whatever the directions of the nearest points say: a single wrong one would throw a slab of cloth out behind her"""
+    from mh import BI
+    if len(w.W) != len(w.p): return sg                                          # a foot by itself
+    arm = w.W[:, [BI[a + s] for a in ("clav", "uarm", "farm", "hand") for s in "LR"]].sum(1); p = w.p[arm < .3]; i = np.flatnonzero((sg < 0) & (d > .008) & (arm[near] < .3)); a = np.arange(64) / 64 * 2 * np.pi; D = np.stack([np.sin(a), np.cos(a)]); lv = np.round(q[i, 1] / .01).astype(int); o = np.argsort(p[:, 1]); y = p[o, 1]; S = p[o][:, [0, 2]] @ D; sg = sg.copy()
+    for l in np.unique(lv):
+        m, n = np.searchsorted(y, [l * .01 - .016, l * .01 + .016])
+        if n - m < 12: continue
+        j = i[lv == l]; out = ((q[j][:, [0, 2]] @ D) > S[m:n].max(0) + .003).any(1); sg[j[out]] = d[j[out]]
+    return sg
+
+
 class Wearer:
     """the body as points close together, with what each belongs to"""
     def __init__(w, P):
         w.P = P; f = tris(P.f); f = f[:, ::-1]; J = P.J0; W = P.W24
         import scipy.sparse as sp
-        # under clothes the trunk is even: what stands out is held by what is worn below
-        e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); N = len(P.v); A = sp.coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (N, N)).tocsr(); A = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A; k = smooth(.5, .9, W[:, [BI["hips"], BI["spine"], BI["chest"], BI["thighL"], BI["thighR"]]].sum(1))[:, None] * .6
-        for q in (P.v, P.v0):
-            for _ in range(14): q += k * (A @ q - q)
+        # under clothes the trunk is even: small things are held by what is worn below. A mean over the skin near by keeps the girth, whatever the mesh is like there
+        v = P.v0; u = np.unique(f); on = W[:, [BI["hips"], BI["spine"], BI["chest"]]].sum(1); ar = np.zeros(len(v)); np.add.at(ar, f.ravel(), np.repeat(np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1), 3)); own = u[(on + W[:, [BI["thighL"], BI["thighR"]]].sum(1))[u] > .3]; to = u[on[u] > .3]; t = cKDTree(v[own]); k = smooth(.3, .7, on[to])[:, None]
+        band = smooth(J["spine"][1] + .02, J["spine"][1] + .08, v[to, 1]) * smooth(J["uarmL"][1] + .02, J["uarmL"][1] - .04, v[to, 1]) * smooth(.01, .05, v[to, 2] - J["chest"][2])
+        for size, share in ((.016, k), (.016, k), (.030 if P.sex > .5 else .020, k * band[:, None])):
+            m = t.sparse_distance_matrix(cKDTree(v[to]), size * 2.4, output_type="coo_matrix"); w_ = np.exp(-.5 * (m.data / size) ** 2) * ar[own][m.row]; M = sp.coo_matrix((w_, (m.col, m.row)), (len(to), len(own))).tocsr(); M = sp.diags(1 / np.asarray(M.sum(1)).ravel()) @ M
+            for q in (P.v, P.v0): q[to] += share * (M @ q[own] - q[to])
         v = P.v0; n = normals(v, f)
         if (n[np.unique(f)] * (v[np.unique(f)] - v[np.unique(f)].mean(0))).sum() < 0: f = f[:, ::-1]; n = -n
         w.f = f; e = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0); u = np.unique(f); m = f.mean(1).astype(int) * 0
@@ -38,6 +52,17 @@ class Wearer:
         # how far along an arm: 0 shoulder, 1 elbow, 2 wrist; along a leg: 0 hip, 1 knee, 2 ankle
         w.crotch = J["thighL"][1] - .055; w.top = J["neck"][1]
 
+    def reaching(w, far=6, step=.012):
+        """the same body with forearms that go on beyond the wrist: a sleeve has to end somewhere on an arm, not on the round end of one"""
+        import copy
+        b = copy.copy(w); P, N, V, S_ = [w.p], [w.n], [w.W], []
+        for S in "LR":
+            i = BI["farm" + S]; t = w.arm_t(w.p, S); k = np.flatnonzero((w.W[:, i] > .45) & (t > 1.84) & (t < 2.02)); ax = norm(w.J["hand" + S] - w.J["farm" + S]); q = np.zeros((len(k), w.W.shape[1])); q[:, i] = 1
+            for a in range(1, far + 1): P.append(w.p[k] + ax * step * a); N.append(norm(w.n[k] - ax * (w.n[k] @ ax)[:, None])); V.append(q); S_.append((S, len(k)))
+        b.p, b.n, b.W = np.vstack(P), np.vstack(N), np.vstack(V); m = sum(n for _, n in S_); own = np.concatenate([np.full(n, S) for S, n in S_]); z = np.zeros(m); b.arm = {S: np.r_[w.arm[S], (own == S) * 1.] for S in "LR"}; b.leg = {S: np.r_[w.leg[S], z] for S in "LR"}; b.hand = {S: np.r_[w.hand[S], z] for S in "LR"}
+        for k in ("head", "neck", "trunk"): setattr(b, k, np.r_[getattr(w, k), z])
+        b.t = cKDTree(b.p); b._g = None; return b
+
     def along(w, p, a, b, c):
         J = w.J; q = lambda x, y: ((p - J[x]) @ (J[y] - J[x])) / ((J[y] - J[x]) @ (J[y] - J[x])); s, t = q(a, b), q(b, c); return np.where(s + t * 0 < 1, np.where(t > 0, np.maximum(s, 1 + t * (s > .9)), s), 1 + np.maximum(t, 0))
 
@@ -47,14 +72,17 @@ class Wearer:
     def solid(w, G):
         """for the places of a grid: way to the skin, whether inside the body, which point of it is nearest"""
         if getattr(w, "_g", None) is not G:
-            q = G.points(); d, k = w.t.query(q, 3, workers=8); g = ((q[:, None] - w.p[k]) * w.n[k]).sum(-1); wt = 1 / np.maximum(d, 1e-4) ** 2; sg = (g * wt).sum(1) / wt.sum(1); w._g, w._s = G, (d[:, 0], sg, k[:, 0], q)
+            q = G.points(); d, k = w.t.query(q, 3, workers=8); g = ((q[:, None] - w.p[k]) * w.n[k]).sum(-1); wt = 1 / np.maximum(d, 1e-4) ** 2; sg = beyond(w, q, (g * wt).sum(1) / wt.sum(1), d[:, 0], k[:, 0]); w._g, w._s = G, (d[:, 0], sg, k[:, 0], q)
         return w._s
 
     def field(w, G, pick, ease, soft=1.):
         """distance to the picked part of the body less its looseness: ease(points of the body, normals) -> metres.
         Inside or outside is asked of the whole body: a part alone is open at its ends and has no inside there"""
         i = np.flatnonzero(pick); p, n = w.p[i], w.n[i]; da, sg, ka, q = w.solid(G); d, k = cKDTree(p).query(q, 3, workers=8); wt = 1 / np.maximum(d, 1e-4) ** 2; e = np.asarray(ease(p, n), float) * np.ones(len(p)); E = (e[k] * wt).sum(1) / wt.sum(1)
-        own = pick[ka]; s = np.where((sg < 0) & own, -da, d[:, 0]); m = own & (da < .02) & (np.abs(sg) < da); s[m] = sg[m]; F = (s - E).reshape(G.n); return gaussian_filter(F, soft) if soft else F
+        own = pick[ka]; s = np.where((sg < 0) & own & (da < .16), -da, d[:, 0]); m = own & (da < .02) & (np.abs(sg) < da); s[m] = sg[m]; F = (s - E).reshape(G.n); return gaussian_filter(F, soft) if soft else F
+
+
+PERIOD = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])        # column 0 of A starts again after once round the body, an arm, a leg
 
 
 def closing(G, F, r):
@@ -74,7 +102,7 @@ def clip(v, f, A, s):
     s = np.where(np.abs(s) < 1e-7, 1e-7, s); X = np.hstack([v, A]); pos = s > 0; k = pos[f].sum(1); out = [f[k == 3]]; new, at = [], {}; n = len(v); ids = []
     def cut(a, b):
         key = (a, b) if a < b else (b, a)
-        if key not in at: t = s[a] / (s[a] - s[b]); new.append(X[a] * (1 - t) + X[b] * t); at[key] = n + len(new) - 1; ids.append(key)
+        if key not in at: t = s[a] / (s[a] - s[b]); xb = X[b].copy(); r = PERIOD[min(max(int(X[a, 5]), 0), 9)] if X.shape[1] > 5 else 0; xb[3] = X[a, 3] + (X[b, 3] - X[a, 3] + r / 2) % r - r / 2 if r else xb[3]; new.append(X[a] * (1 - t) + xb * t); at[key] = n + len(new) - 1; ids.append(key)
         return at[key]
     T = []
     for t in f[(k == 1) | (k == 2)]:
