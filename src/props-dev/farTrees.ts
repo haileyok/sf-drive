@@ -35,9 +35,17 @@ import { FRAME_ORDER, LEAVES, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from 
 const LOOKS = 20;
 const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
-export const farLight = [2.0, 0.3, 0.55, 0.5];
-/** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how much of the sky they mirror */
-export const farLeaves = [1.5, 1.25, 1.0, 0.6];
+export const farLight = [2.0, 0.2, 0.5, 0.5];
+/** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how readily leaves are missing where the crown is thin */
+export const farLeaves = [2.0, 1.25, 1.0, 1.2];
+/** What the far pictures of a kind lack of the colour of its LOD1, measured (tools/crowns.mjs, crowns.py -k). */
+const TONES: Record<string, readonly number[]> = {
+};
+/** The kind's reflectance for its far pictures, near the streets and in the woods. */
+export function toneOf(manifest: Manifest, family: string): number[] {
+  const t = (manifest.materials?.[`impostor_${family}`] as { tone?: number[] } | undefined)?.tone ?? [1, 1, 1], k = TONES[family];
+  return k ? t.map((v, i) => v * k[i]) : t;
+}
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
@@ -290,11 +298,8 @@ vec4 albedoTexture = textureLod(albedoSampler, farUV, vWoodLod);  // here alpha 
 albedoTexture.a = albedoTexture.a * 1.05 > fadeNoise(gl_FragCoord.xy + 31.0, farTime.x) ? 1.0 : 0.0;
 #else
 vec4 albedoTexture = textureGrad(albedoSampler, farUV, farDx * 0.6, farDy * 0.6);
-{
-  // near by an edge; where a pixel is larger than a texel, alpha says how much of it the leaves cover, and the sky shows through the small gaps
-  float h = smoothstep(0.7, 1.7, length(max(abs(farDx), abs(farDy)) * vec2(textureSize(albedoSampler, 0))));
-  albedoTexture.a = leafCut(albedoTexture.a + farGrain * mix(0.5, 0.3, h) * step(0.04, albedoTexture.a), mix(${CUT.toFixed(2)}, 0.5, h), mix(clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), 1.0, h), farTime.x);
-}
+// small gaps in the leaves show the sky: where the crown is thin, whole leaves are missing
+albedoTexture.a = leafCut(albedoTexture.a + (farGrain < 0.0 ? farLeaves.w : 0.5) * farGrain * step(0.04, albedoTexture.a), ${CUT.toFixed(2)}, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
 #endif`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
@@ -318,7 +323,7 @@ farSun = mix(farSunWood, farSun * exp(farLeaves.x * (farGrain - 0.5 * farLeaves.
 finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
 #ifdef REFLECTION
 finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, farOpen), farLeaf) * shade * farLight.w;
-finalRadianceScaled *= shade * mix(0.3, farLeaves.w * farOpen, farLeaf);
+finalRadianceScaled *= shade * mix(0.3, 0.6 * farOpen, farLeaf);
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
@@ -457,7 +462,7 @@ export class FarTrees {
     const family = this.manifest().kinds[key].family;
     const have = this.kinds.get(family);
     if (have !== undefined) return have;
-    const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cell: number[]; tone?: number[] } | undefined;
+    const d = this.manifest().materials?.[`impostor_${family}`] as { color: string; normal: string; cell: number[] } | undefined;
     if (!d?.cell) { this.kinds.set(family, null); return null; }
     const tex = (url: string, srgb: boolean) => {
       const t = soft(this.base, url, this.scene);
@@ -488,7 +493,7 @@ export class FarTrees {
     l.mesh.thinInstanceSetBuffer("matrix", l.matrix, 16, false);
     l.mesh.thinInstanceSetBuffer("farLook", l.look, 1, false);
     l.held = l.matrix.length;
-    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, d.tone ?? [1, 1, 1], thinOf(this.manifest(), family)));
+    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, toneOf(this.manifest(), family as string), thinOf(this.manifest(), family)));
     this.kinds.set(family, l);
     this.lists.push(l);
     return l;

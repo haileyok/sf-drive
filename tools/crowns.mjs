@@ -1,15 +1,16 @@
-// crowns.mjs <out> <url>: a ring of 32 trees of 16 kinds high above the city, in each of their forms and in the same light; crowns.py measures them. Run it with tools/gpu.sh.
+// crowns.mjs <out> <url>: two rings of 32 trees of 19 kinds high above the city, in each of their forms and in the same light; crowns.py measures them. Run it with tools/gpu.sh.
 // FORMS "none|l1|far|far:<farLight>:<farLeaves>:<gain>|l0" (none = without trees, needed for the outlines), TIMES "low=16.78;noon=12.5", R metres to the trees, N, KINDS, YAWS, SIZE, SOFT=1 without the sharp pictures.
 // Then: python tools/crowns.py <out> low l1 far s3 ... [-k per kind]; forms with numbers are called s<place in FORMS>.
 import { chromium } from "playwright-core"; import { mkdirSync, writeFileSync } from "node:fs";
 const [out, url] = process.argv.slice(2); mkdirSync(out, { recursive: true }); if (!process.env.GPU_JOB) process.exit(2);
 const pairs = (s) => s.split(";").map((v) => [v.slice(0, v.indexOf("=")), Number(v.slice(v.indexOf("=") + 1))]);
 const times = pairs(process.env.TIMES ?? "low=16.78;noon=12.5"), forms = (process.env.FORMS ?? "none|l1|far").split("|"), R = Number(process.env.R ?? 90), YAWS = (process.env.YAWS ?? "0,90,180,270").split(",").map(Number), [W, H] = (process.env.SIZE ?? "1600x900").split("x").map(Number);
-const kinds = (process.env.KINDS ?? "ficus,plane,olive,pine,magnolia,cypress,cherry,eucalyptus,elm,redwood,plum,brisbane,metrosideros,young,pittosporum,ginkgo").split(","), X = -1563, Z = -251, Y = 210, rows = {};
-const N = Number(process.env.N ?? 32);
-for (let i = 0; i < N; i++) {                                    // the second half of the ring has the same kinds a quarter turned
-  const k = kinds[(i + (i >= N / 2 ? kinds.length / 2 : 0)) % kinds.length], a = ((i + 0.5) / N) * 2 * Math.PI, x = X + R * Math.sin(a), z = Z + R * Math.cos(a), ti = Math.floor(x / 256), tj = Math.floor(z / 256);
-  ((rows[`${ti}_${tj}`] ??= {})[`tree_${k}`] ??= []).push([+(x - ti * 256).toFixed(2), Y - 2, +(z - tj * 256).toFixed(2), (i * 2.4) % 6.28, 1.0, i % 3]);
+const kinds = (process.env.KINDS ?? "ficus,plane,olive,pine,magnolia,cypress,cherry,eucalyptus,elm,redwood,plum,brisbane,metrosideros,young,pittosporum,ginkgo,palm_canary,palm_fan,palm_queen,ficus").split(","), X = -1563, Z = -251, Y = 210, rows = {};
+const N = Number(process.env.N ?? 64);
+const M = Math.min(N, 32);
+for (let i = 0; i < N; i++) {                                    // two rings one below the other, and every kind a quarter turned from half ring to half ring: it is seen with the sun from all sides
+  const k = kinds[(i + [0, 2, 1, 3][Math.floor(i / 16) % 4] * Math.floor(kinds.length / 4)) % kinds.length], a = (((i % M) + 0.5) / M) * 2 * Math.PI, x = X + R * Math.sin(a), z = Z + R * Math.cos(a), ti = Math.floor(x / 256), tj = Math.floor(z / 256);
+  ((rows[`${ti}_${tj}`] ??= {})[/^palm/.test(k) ? k : `tree_${k}`] ??= []).push([+(x - ti * 256).toFixed(2), Y - (i < M ? 2 : 30), +(z - tj * 256).toFixed(2), (i * 2.4) % 6.28, 1.0, i % 3]);
 }
 const b = await chromium.launch({ channel: "chromium", headless: true, args: ["--use-angle=vulkan", "--enable-angle-features=preferDeviceLocalMemoryHostVisible", "--enable-features=Vulkan", "--ignore-gpu-blocklist", "--enable-gpu"] });
 const warm = await b.newPage(); await warm.goto("data:text/html,<canvas id=c></canvas><script>const g=c.getContext('webgl2');g.clear(16384)</script>"); await warm.waitForTimeout(1500); await warm.close();

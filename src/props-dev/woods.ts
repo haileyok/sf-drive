@@ -13,7 +13,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
 import { inTurns, sent, turning } from "../core/turns";
-import { farEnd, farMaterial, farPixel, thinOf, type Woods as Pictures } from "./farTrees";
+import { farEnd, farMaterial, farPixel, thinOf, toneOf, type Woods as Pictures } from "./farTrees";
 import type { Manifest } from "./loader";
 import { LEAVES } from "./trees";
 
@@ -73,9 +73,9 @@ export class Woods {
       const long = new DataView(bytes).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, long))) as { n: number; looks: string[] };
       const { kinds, materials } = this.manifest(), rows = new Float32Array(head.looks.length * 20), [w, h] = atlas.size;
       head.looks.forEach((key, i) => {
-        const e = kinds[key], f = e?.far as number[] | undefined, at = atlas.at[key], d = materials?.[`impostor_${e?.family}`] as { cell: number[]; tone?: number[] } | undefined;
+        const e = kinds[key], f = e?.far as number[] | undefined, at = atlas.at[key], d = materials?.[`impostor_${e?.family}`] as { cell: number[] } | undefined;
         if (!f || !at || !d) return;                                      // a look that is gone: no size, nothing to see
-        const [, half, hw, z0, z1, x, y, z, across, up] = f, tone = d.tone ?? [1, 1, 1];
+        const [, half, hw, z0, z1, x, y, z, across, up] = f, tone = toneOf(this.manifest(), e.family as string);
         rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0] * LEAVES.gain, tone[1] * LEAVES.gain, tone[2] * LEAVES.gain, at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0], thinOf(this.manifest(), e.family as string)], i * 20);
       });
       const picture = (url: string, srgb: boolean) => new Promise<Texture>((done, fail) => {
