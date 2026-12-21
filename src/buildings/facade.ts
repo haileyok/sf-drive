@@ -1096,7 +1096,7 @@ function commercial(x: Ctx, k: Look, f: Front, floors: number[], n: number, top:
       probe.on?.({ kind: "garage", F, u0: uc - rw / 2, u1: uc + rw / 2, y: g, out: 0, foot: g, bottom: g, kerb: f.w.d, steps: false, porch: false });
       garageDoor(k, F, uc - rw / 2, uc + rw / 2, g, v1, 0.35, 3, [120, 122, 120], c.trim);
       s.layer = L.concrete; s.r = 150; s.g = 148; s.b = 142;
-      s.flat(F, uc - rw / 2, uc + rw / 2, -0.35, 0, g, true, 0.7);
+      s.flat(F, uc - rw / 2, uc + rw / 2, -0.38, 0, g, true, 0.7);
     } else if (retail || (st === "tower_glass" || st === "office_mid") && r(26) < 0.75) {
       const inner = lost(u0) || lost(u1) ? 2 : within(b, F, u0, u1);
       if (inner !== 1) hole(Math.min(g0, g1) - 0.5, topV);
