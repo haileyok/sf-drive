@@ -6,11 +6,16 @@
 // for all of a material: Babylon binds the material for it once, and then each form is two calls to the graphics card: its buffers, and how often.
 //
 // The forms are meshes with thin instances; they keep their buffers, but aren't in the scene. Shaders, textures and vertices are the same as without this.
+//
+// Materials that differ in nothing but their pictures and a few numbers (the leaves of all trees) go one step further: they share a leader too, whose own
+// pictures are one pixel each, and every form puts on what is its own (Look): two or three textures, where a whole material takes a hundred calls.
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
 import type { DataBuffer } from "@babylonjs/core/Buffers/dataBuffer";
 import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
 import type { Effect } from "@babylonjs/core/Materials/effect";
+import type { Material } from "@babylonjs/core/Materials/material";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Mesh } from "@babylonjs/core/Meshes/mesh";
@@ -18,6 +23,31 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { type Choosy, pieces, view } from "../core/view";
 import { StreetMirror } from "./streetMirror";
+
+/** What is a material's own among those that share a leader. */
+export abstract class Look {
+  private static made = 0;
+  readonly id = Look.made++;
+  private there = false;
+  /**
+   * `lead`: the material that Babylon binds for all of them; `name`: what the leader is called; `maps`: its own pictures by sampler;
+   * `cut`: the one that cuts its outline out of the shadow; `far`: in the mirror from any distance.
+   */
+  constructor(readonly lead: Material, readonly name: string, private readonly maps: readonly [string, BaseTexture][], private readonly cut: BaseTexture | null, readonly far = false) {}
+  /** Are its pictures there? Its forms aren't drawn before. */
+  ready(): boolean { return (this.there ||= this.maps.every(([, t]) => t.isReady())); }
+  /** Puts them on, for the picture or for a shadow map. */
+  wear(effect: Effect, shadow: boolean): void {
+    if (!shadow) {
+      for (const [sampler, t] of this.maps) effect.setTexture(sampler, t);
+      this.numbers(effect);
+    } else if (this.cut) effect.setTexture("diffuseSampler", this.cut);
+  }
+  /** Its own numbers, uniforms outside of the material's block. */
+  protected abstract numbers(effect: Effect): void;
+}
+/** The looks of those materials that have one. */
+export const looks = new WeakMap<Material, Look>();
 
 /** What all meshes of one form have in common: how many of its instances each pass wants. They are sorted so that every pass takes the first n. */
 export interface Troop {
@@ -37,6 +67,7 @@ export interface Hand {
   readonly mesh: Mesh;
   readonly troop: Troop;
   readonly gang: Gang;
+  readonly look: Look | null;
   /** throws a shadow (into those maps where its troop has a number) */
   readonly casts: boolean;
   /** value of the uniform `treeBand` (trees.ts), if its material has one */
@@ -69,8 +100,8 @@ export class Gang implements Choosy {
   private readonly hi = new Vector3();
   drawn = 0;
 
-  constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null) {
-    const mat = like.material!, L = (this.leader = new Mesh(`${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
+  constructor(private readonly scene: Scene, like: Mesh, extra: readonly string[], private readonly shadows: CascadedShadowGenerator | null, private readonly look: Look | null) {
+    const mat = look?.lead ?? like.material!, L = (this.leader = new Mesh(look?.name ?? `${/^(tree|palm)_/.test(like.name) ? like.name.replace(/\..*/, "") : "props"} ${mat.name} all`, scene)) as Leader;
     this.lamp = mat.name === "lamp_glow";
     // vertices nobody draws; which kinds there are decides about the shader
     const engine = scene.getEngine(), none = new Buffer(engine, new Uint8Array(192), false, 0, false, false, true);
@@ -88,6 +119,7 @@ export class Gang implements Choosy {
     L.freezeWorldMatrix();
     L._thinInstanceDataStorage.instancesCount = 1;             // or it would take this for a plain mesh
     L._renderWithThinInstances = (_sub, _fill, effect, e) => this.draw(e, effect);
+    if (look) { const ready = L.isReady.bind(L); L.isReady = (all, force) => ready(all, force) && this.lists.every((l) => l.every((h) => h.look!.ready())); } // the loading screen waits for the pictures of all
     L.setBoundingInfo(this.box);
     L.setEnabled(false);
     pieces.set(L, this);
@@ -111,8 +143,9 @@ export class Gang implements Choosy {
   /** After a round. */
   sort(): void {
     const L = this.lists, on = L.some((l) => l.length > 0), P = L[PICTURE], back = this.leader.material!.needAlphaBlending() ? -1 : 1;
+    if (this.look) for (const l of L) l.sort(alike);
     if (P.length) {
-      P.sort((a, b) => (a.troop.l - b.troop.l) * back);
+      P.sort((a, b) => (a.troop.l - b.troop.l) * back);          // keeps those with one look together
       let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
       for (const { troop: t } of P) { x0 = Math.min(x0, t.x0); y0 = Math.min(y0, t.y0); z0 = Math.min(z0, t.z0); x1 = Math.max(x1, t.x1); y1 = Math.max(y1, t.y1); z1 = Math.max(z1, t.z1); }
       this.box.reConstruct(this.lo.set(x0, y0, z0), this.hi.set(x1, y1, z1));
@@ -143,6 +176,7 @@ export class Gang implements Choosy {
 
   /** Is one of them so near the mirror that its leaves can be told apart? Behind that the flat trees are enough. A lamp shines further. */
   private near(t: Troop): boolean {
+    if (this.look?.far) return true;
     if (this.turn !== view.turn) { this.turn = view.turn; this.close.clear(); }
     let yes = this.close.get(t);
     const near = this.lamp ? NEAR_LAMP : NEAR;
@@ -158,9 +192,14 @@ export class Gang implements Choosy {
   draw(engine: AbstractEngine, effect?: Effect): void {
     const e = engine as unknown as Inner & AbstractEngine, gl = e._gl, pass = view.pass, picture = pass === "picture", map = view.map, list = picture ? this.lists[PICTURE] : this.now;
     if (!gl || !effect) return;
-    let sum = 0;
+    let sum = 0, draws = 0, worn: Look | null = null;
     for (let i = 0; i < list.length; i++) {
-      const h = list[i], t = h.troop, n = picture ? t.picture : map >= 0 ? t.maps[map] : t.mirror, sub = h.mesh.subMeshes[0], count = sub.indexCount;
+      const h = list[i], t = h.troop, n = picture ? t.picture : map >= 0 ? t.maps[map] : t.mirror, sub = h.mesh.subMeshes[0], count = sub.indexCount, look = h.look;
+      if (look && look !== worn) {
+        if (!look.ready()) continue;
+        look.wear(effect, map >= 0);
+        worn = look;
+      }
       if (h.band && map < 0) effect.setFloat4("treeBand", h.band[0], h.band[1], h.band[2], h.band[3]);
       const shape = h.mesh.geometry as unknown as Shape;
       let vao = h.bound.get(effect);
@@ -169,15 +208,17 @@ export class Gang implements Choosy {
         h.bound.set(effect, (vao = shape._vertexArrayObjects![effect.key]));
       }
       e.bindVertexArrayObject(vao, shape.getIndexBuffer());    // through Babylon, so that it knows what is bound
-      if (i === 0) e.drawElementsType(0, 0, count, n);         // sets the states that wait for a draw
+      if (draws++ === 0) e.drawElementsType(0, 0, count, n);   // sets the states that wait for a draw
       else gl.drawElementsInstanced(gl.TRIANGLES, count, e._uintIndicesCurrentlySet ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0, n);
       sum += count * n;
     }
-    if (list.length > 1) e._reportDrawCall(list.length - 1);
+    if (draws > 1) e._reportDrawCall(draws - 1);
     this.scene._activeIndices.addCount(sum, false);
     if (picture) this.drawn = sum / 3;
   }
 }
+
+const alike = (a: Hand, b: Hand): number => a.look!.id - b.look!.id;
 
 /** One buffer on the graphics card with the places of all meshes of a troop. Whoever calls it again for the same meshes empties `bound` of their hands. */
 export function placesOf(engine: AbstractEngine, matrix: Float32Array, meshes: readonly Mesh[]): Buffer {
@@ -204,16 +245,16 @@ export class Gangs {
   constructor(private readonly scene: Scene, private readonly shadows: CascadedShadowGenerator | null) {}
 
   /** Takes a mesh out of the scene and into the gang of its material. `extra`: the kinds of instance data it will get. */
-  join(mesh: Mesh, troop: Troop, casts: boolean, extra: readonly string[], band: Float32Array | null = null): Hand {
+  join(mesh: Mesh, troop: Troop, casts: boolean, extra: readonly string[], band: Float32Array | null = null, look: Look | null = looks.get(mesh.material!) ?? null): Hand {
     const kinds = new Set([...Object.keys(mesh.geometry!.getVertexBuffers()!), "world0", "world1", "world2", "world3", ...extra]);
-    const key = [mesh.material!.uniqueId, [...kinds].sort().join(), mesh.useVertexColors, mesh.hasVertexAlpha, mesh.sideOrientation, mesh.receiveShadows].join(" ");
+    const key = [(look?.lead ?? mesh.material!).uniqueId, [...kinds].sort().join(), mesh.useVertexColors, mesh.hasVertexAlpha, mesh.sideOrientation, mesh.receiveShadows].join(" ");
     let gang = this.all.get(key);
     if (!gang) {
-      this.all.set(key, (gang = new Gang(this.scene, mesh, [...kinds], this.shadows)));
+      this.all.set(key, (gang = new Gang(this.scene, mesh, [...kinds], this.shadows, look)));
       this.list.push(gang);
     }
     this.scene.removeMesh(mesh);
-    return { mesh, troop, gang, casts, band, bound: new Map() };
+    return { mesh, troop, gang, look, casts, band, bound: new Map() };
   }
   clear(): void { for (const g of this.list) g.clear(); }
   sort(): void { for (const g of this.list) g.sort(); }
