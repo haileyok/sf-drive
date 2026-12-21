@@ -108,7 +108,7 @@ varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vC
 const FRAGMENT = {
   CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
 precision highp sampler2DArray;
-uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave;
+uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
 varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vCwTint; flat varying vec3 vCwOf;
 ${CROWD_GLSL}
 vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = false; int cwLight = 0;`,
@@ -119,6 +119,10 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
+      if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair grows thin towards its outline: the pictures before this one make a soft edge of it
+        float cw_r = abs(dot(cwNor, normalize(vEyePosition.xyz - vPositionW))), cw_h = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * floor(cwDraw.z * 61.0), vec2(0.06711056, 0.00583715))));
+        if (cw_h > 0.3 + 0.7 * smoothstep(0.0, 0.36, cw_r)) discard;
+      }
       vec3 cw_x = dFdx(vPositionW), cw_y = dFdy(vPositionW); vec2 cw_u = dFdx(vCwUv), cw_v = dFdy(vCwUv);
       float cw_d = cw_u.x * cw_v.y - cw_u.y * cw_v.x;
       vec3 cw_t = (cw_x * cw_v.y - cw_y * cw_u.y) * sign(cw_d), cw_s = (cw_y * cw_u.x - cw_x * cw_v.x) * sign(cw_d);
@@ -137,7 +141,8 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
       }
     }
     cwWet = cwKind > 6.5 && cwKind < 7.5;                                        // an eye mirrors the sky and the sun whatever shades the socket
-    if (cwWet) cwRough = 0.09;`,
+    if (cwWet) cwRough = 0.09;
+    if (cwKind > 0.5 && cwKind < 1.5) cwRough = max(cwRough, 0.5);`,
   CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo = cwAlb;",
   CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: "metallicRoughness = vec2(cwKind > 7.5 ? 0.6 : 0.0, cwRough);",
   CUSTOM_FRAGMENT_BEFORE_LIGHTS: "normalW = cwNor;",
@@ -153,7 +158,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
   "!specularBase\\+=info\\.specular\\*shadow;": "specularBase += info.specular * shadow * (cwWet ? 1.5 : mix(0.35, 1.0, cwAo));",
   CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
 #ifdef REFLECTION
-    finalIrradiance *= cwAo; finalRadianceScaled *= cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo;  // lids and brows stand before the street, only the sky from above gets in
+    finalIrradiance *= cwAo; finalRadianceScaled *= cwKind > 0.5 && cwKind < 1.5 ? 0.45 * cwAo * cwAo : cwWet ? 0.06 + 0.5 * smoothstep(0.1, 0.75, reflect(-viewDirectionW, normalW).y) : cwAo * cwAo;  // lids and brows stand before the street, only the sky from above gets in
 #endif`,
   CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "finalColor = packCrowd(vCwGo, finalColor, fract(sin(dot(gl_FragCoord.xy, vec2(73.156, 52.235))) * 43758.5453));",
 };

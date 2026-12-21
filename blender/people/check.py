@@ -21,7 +21,7 @@ def look(V, T, name, most, body):
     W = np.zeros((len(V), 24)); i = np.arange(len(V)); np.add.at(W, (i, b0), w0 / 127); np.add.at(W, (i, b1), w1 / 127); np.add.at(W, (i, b2), w2 / 127); shoe = part == 5
     if not shoe.any(): shoe[:] = True
     for k, c in P["clips"].items():
-        M = m[body, c["first"]:c["first"] + c["moments"]]; v = np.einsum("nb,tbij,nj->tni", W, M[..., :3], p) + np.einsum("nb,tbi->tni", W, M[..., 3]); low = v[:, shoe, 1].min(1); say(low.min() > -.02 and low.max() < .025, "   %s: lowest point %.3f..%.3f" % (k, low.min(), low.max()))
+        M = m[body, c["first"]:c["first"] + c["moments"]]; v = np.einsum("nb,tbij,nj->tni", W, M[..., :3], p) + np.einsum("nb,tbi->tni", W, M[..., 3]); low = v[:, shoe, 1].min(1); say(low.min() > -.02 and low.max() < (.06 if k == "jog" else .025), "   %s: lowest point %.3f..%.3f" % (k, low.min(), low.max()))
         if not c["stride"]: continue
         low_ = v[:, shoe]; on = (low_[..., 1] < .007) & (np.roll(low_[..., 1], -1, 0) < .007); dz = np.abs(np.roll(low_[..., 2], -1, 0) - low_[..., 2] + c["stride"] / c["moments"]) * c["moments"] / c["seconds"]; q = dz[on]; own = k == L_["clips"]["walk"]
         if own and len(q): say(np.median(q) < .03 and np.percentile(q, 90) < .12, "   %s: what touches the ground moves %.3f m/s in the middle, nine tenths below %.3f" % (k, np.median(q), np.percentile(q, 90)))

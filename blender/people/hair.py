@@ -24,7 +24,9 @@ class Head:
     def scalp(s, p, soft=.004):
         """1 where hair grows, 0 where not"""
         az = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] - s.zc)); y = (p[:, 1] - s.ey) / s.k; xs = [0, 18, 32, 44, 54, 63, 71, 78, 92, 102, 116, 132, 180]; r = s.rec; ys = [.072 + r * .25, .071 + r * .5, .064 + r, .050 + r * .9, .030 + r * .3, .004, -.012 - s.low, .014, .016, -.004, -.034, -.052, -.056]; wob = .0022 * np.sin(p[:, 0] * 310 + 1) + .0016 * np.sin(p[:, 0] * 730 + p[:, 2] * 400); line = np.interp(az, xs, ys) + wob; m = smooth(-soft, soft, y - line)
-        ear = (az > 66) & (az < 112) & (y < .024) & (y > -.05) & (np.abs(p[:, 0]) > s.xe * .87); m[ear] = 0; return m
+        ear = (az > 66) & (az < 112) & (y < .024) & (y > -.05) & (np.abs(p[:, 0]) > s.xe * .87); m[ear] = 0
+        if getattr(s, "bald", None) is not None: m = m * smooth(s.bald + .010, s.bald - .004, y + .10 * smooth(.02, -.07, p[:, 2] - s.zc) * 0 + 2.4 * np.maximum(p[:, 2] - s.zc - .045, 0) / s.k + wob * 2)          # a crown without hair, a wreath round it
+        return m
 
 
 STYLES = dict(
@@ -40,12 +42,20 @@ STYLES = dict(
     pixie=dict(soft=1.1, n=950, len=(.085, .055, .045), part=-.03, vol=.017, wave=(.004, .06, .5), r=.0046, side=1., back=.0, end=.6, rise=.2, fwd=.3),
     tail=dict(n=620, len=(.34, .34, .30), part=None, vol=.010, wave=(.003, .12, .4), r=.0062, side=0, back=1., end=.4, tie=(0, .030, -.052), tail=.24),
     bun=dict(n=560, len=(.34, .34, .30), part=None, vol=.011, wave=(.002, .12, .4), r=.0062, side=0, back=1., end=.3, tie=(0, .050, -.050), bun=.036),
+    bangs=dict(soft=1.1, n=900, len=(.26, .27, .25), cut=-.075, part=None, vol=.016, wave=(.0025, .12, .4), r=.0054, even=.8, side=.55, back=-.15, end=.3, fwd=1.5, brow=.016),
+    lob=dict(soft=1.1, n=900, len=(.36, .32, .31), cut=-.150, part=-.026, vol=.021, wave=(.0050, .13, .6), r=.0056, even=.9, side=1.1, back=.25, end=.5),
+    locs=dict(soft=.5, n=135, len=(.30, .27, .26), cut=-.150, part=None, vol=.030, wave=(.0045, .10, .5), r=.0088, even=.2, side=.45, back=.75, end=.2, lock=1),
+    braids=dict(soft=.4, n=230, len=(.48, .45, .42), cut=-.27, part=.0, vol=.022, wave=(.0030, .14, .5), r=.0062, even=.3, side=1., back=.35, end=.2, lock=1),
+    low=dict(n=620, len=(.36, .34, .28), part=.018, vol=.008, wave=(.003, .12, .4), r=.0060, side=0, back=1., end=.4, tie=(0, -.030, -.040), tail=.20),
+    quiff=dict(soft=1., n=1000, len=(.072, .012, .010), part=None, vol=.026, wave=(.003, .06, .4), r=.0044, side=.1, back=1., end=.5, rise=.55),
+    mid=dict(soft=1.1, n=900, len=(.17, .15, .14), cut=-.085, part=None, vol=.020, wave=(.006, .085, .6), r=.0052, even=.8, side=.25, back=1., end=.6, rise=.3),
+    fringe=dict(soft=.8, n=1500, len=(.012, .013, .012), part=None, vol=.004, wave=(.0015, .03, .4), r=.0034, side=.1, back=-.8, end=.5, rise=.4, bald=.040),
     buzz=dict(n=0, len=(0, 0, 0), part=None, vol=.0, wave=(0, 1, 0), r=.003, cap=.0032),
 )
 
 
 def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
-    k = STYLES[style] | more; H = Head(w, over, rec); rg = np.random.default_rng(seed); M = H.scalp(H.skull); C, R, T, S, I, E = [], [], [], [], [], []
+    k = STYLES[style] | more; H = Head(w, over, rec); H.bald = k.get("bald"); rg = np.random.default_rng(seed); M = H.scalp(H.skull); C, R, T, S, I, E = [], [], [], [], [], []
     def add(P, r, taper=.35, root=.6):
         """a path of places becomes one lock"""
         d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
@@ -73,6 +83,7 @@ def hair(w, style="bob", over=(), seed=1, rec=0., grid=.0021, **more):
             if not k.get("stand"): q -= o * (np.clip(f - need, 0, .004) * near * .5 * smooth(H.ey - .045, H.ey - .01, q[:, 1]))[:, None]
             alive &= (s < L);
             if "cut" in k: alive &= q[:, 1] > H.ey + k["cut"] + (fr[:, 3] - .35) * .045
+            if "brow" in k: alive &= (q[:, 1] > H.ey + k["brow"] + (fr[:, 3] - .5) * .009) | (q[:, 2] < H.zc + .048) | (np.abs(q[:, 0]) > .056 + (fr[:, 5] - .5) * .008)
             stop = np.where(alive, a + 2, np.minimum(stop, a + 1)); p = np.where(alive[:, None], q, p); path.append(p.copy())
         path = np.stack(path, 1); A, lam, turn_ = k["wave"]; clump = cKDTree(root[rg.choice(n, max(4, n // 7), False)]).query(root)[1]; ph = rnd(clump, 1) * 6.28 + fr[:, 4] * 1.3; lm = lam * (.8 + .4 * rnd(clump, 2)); az = np.arctan2(root[:, 0], root[:, 2] - H.zc); co = k.get("even", 0)          # `even`: neighbours wave together
         ph = ph * (1 - co) + co * (2.2 * np.sin(2 * az + seed) + 1.5 * np.sin(5 * az + 1.7 * seed) + 20 * root[:, 1] + 1.1 * (fr[:, 4] - .5) + 1.0 * (rnd(clump, 1) - .5)); lm = lm * (1 - co) + co * lam * (.94 + .12 * rnd(clump, 2))

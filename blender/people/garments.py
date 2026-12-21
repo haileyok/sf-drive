@@ -107,7 +107,7 @@ def top(w, chest=.012, waist=.018, hip=.016, hem=.86, sleeve=1.95, upper=.012, e
     # the openings
     s = np.where(arm, (sleeve - t) * .27, v[:, 1] - hem); v, f, A = clip(v, f, A, s)
     if sleeve <= 0: v, f, A = clip(v, f, A, G.at(A_, v)); v, f, A = biggest(v, f, A)
-    around = (w.neck > .5) & (np.abs(w.p[:, 1] - T - .015) < .02); zc = (w.p[around, 2].max() + w.p[around, 2].min()) / 2; r = np.hypot(v[:, 0], v[:, 2] - zc); ny = T + neck[0] + (neck[1] - neck[0]) * smooth(-.05, .07, v[:, 2] - zc); s = np.where(r < .19, np.minimum(np.maximum(ny - v[:, 1], (r - wide) * .9 if high is None else -1), T + max(.045, neck[0] + .012) - v[:, 1] if high is None else 1), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
+    around = (w.neck > .5) & (np.abs(w.p[:, 1] - T - .015) < .02); zc = (w.p[around, 2].max() + w.p[around, 2].min()) / 2; r = np.hypot(v[:, 0], v[:, 2] - zc); ny = T + neck[0] + (neck[1] - neck[0]) * smooth(-.06, .105 if front is None else .07, v[:, 2] - zc); s = np.where(r < .19, np.minimum(np.maximum(ny - v[:, 1], (r - wide) * .9 if high is None else -1), T + max(.045, neck[0] + .012) - v[:, 1] if high is None else 1), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
     if front is not None: gap = front if callable(front) else (lambda y: np.full(len(y), front)); s = np.where((v[:, 2] > J["chest"][2] + .02) & (A[:, 2] == 0), np.abs(v[:, 0]) - gap(v[:, 1]), 1.); v, f, A = clip(v, f, A, s); v, f, A = biggest(v, f, A)
     # the neck holds a garment up: its opening keeps its height
     nk = np.concatenate([v[r] for r in loops(f)]); nk = nk[(np.hypot(nk[:, 0], nk[:, 2] - zc) < .17) & (nk[:, 1] > T - (.12 if front is None else .035)) & (np.abs(nk[:, 0]) < .17)]; tn = cKDTree(nk) if len(nk) else None

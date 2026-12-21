@@ -286,7 +286,7 @@ def clips(B, same=None):
     K = "walk_rush"; C[K] = lay(B, SRC(K, lambda: cycles(get("Rushed_FW"), half=True)), True, wide, st(K))
     q = {k: v for k, v in SRC("stand_a", lambda: standing(get("Neutral_ID"), 12)).items()}; sh = sway(q, 96); C["stand_a"] = lay(B, q, False, wide, feet=dict(L=(-.125, .02, 14), R=(.125, -.03, 17)), shift=sh)
     q = {k: v for k, v in SRC("stand_phone", lambda: standing(get("OnPhoneRight_ID"), 12)).items()}; sh = sway(q, 96, -1, .034); C["stand_phone"] = lay(B, q, False, wide, feet=dict(L=(-.12, .05, 11), R=(.115, -.03, 14)), shift=sh, arms=phone(), chin=27, lean=2)
-    q = {k: v for k, v in SRC("stand_old", lambda: standing(get("Old_ID"), 12)).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=8)
+    q = {k: v for k, v in SRC("stand_a", None).items()}; sh = sway(q, 96, 1, .026); C["stand_old"] = lay(B, q, False, wide + 1, feet=dict(L=(-.115, .015, 12), R=(.115, -.02, 14)), shift=sh, chin=10, lean=6)       # a little bent (the recording of an old stance is an actor's stoop)
     K = "walk_phone"; C[K] = lay(B, SRC("walk_w", None), True, wide, st(K) or 1.18, arms=phone(low=-.05), chin=24, lean=2)
     K = "walk_cup"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=cup())
     K = "walk_carry"; C[K] = lay(B, SRC("walk_m", None), True, wide, st(K), arms=carry())
