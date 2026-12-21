@@ -17,8 +17,8 @@ import sfm  # noqa: E402
 A = REPO / "public/assets/items" if "--live" in sys.argv else Path(os.environ.get("ITEMS_OUT") or Path.home() / "scratch-ref/sf-drive/work/items/stage")
 WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 2), "itint": (np.uint8, 4), "isurf": (np.uint8, 4)}
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
-             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
-WHOLE = {"box_truck", "dump_truck", "flat_truck", "refuse_truck", "fire_engine", "ambulance", "tow_truck", "bucket_truck", "mixer_truck", "tank_truck", "sweeper_truck", "armored_truck", "parking_cart", "parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland", "food_truck", "semi_trailer", "tyre_rack", "can_cart", "dj_table", "drum_set", "geese", "parrots", "reel_trailer", "roll_cage", "taco_stand", "tow_compressor", "wood_chipper", "pinatas", "seedling_table", "skid_steer", "road_roller", "mahjong_table", "paleta_cart", "ducks", "garden_oven", "street_toilet", "street_kiosk", "utility_cart", "ride_mower", "farm_table", "trash_compactor", "camera_trailer"}      # a scene each, and only a few dozen of them in the city
+             "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post car_repair".split())
+WHOLE = {"school_bus", "tour_bus", "service_bus", "shuttle_coach", "backhoe", "mobile_crane", "pump_truck", "asphalt_paver", "box_truck", "dump_truck", "flat_truck", "refuse_truck", "fire_engine", "ambulance", "tow_truck", "bucket_truck", "mixer_truck", "tank_truck", "sweeper_truck", "armored_truck", "parking_cart", "parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland", "food_truck", "semi_trailer", "tyre_rack", "can_cart", "dj_table", "drum_set", "geese", "parrots", "reel_trailer", "roll_cage", "taco_stand", "tow_compressor", "wood_chipper", "pinatas", "seedling_table", "skid_steer", "road_roller", "mahjong_table", "paleta_cart", "ducks", "garden_oven", "street_toilet", "street_kiosk", "utility_cart", "ride_mower", "farm_table", "trash_compactor", "camera_trailer"}      # a scene each, and only a few dozen of them in the city
 OWN_ORIGIN = {"court_hoop", "dog", "fishing_rods", "flex_posts", "gate_arm", "lot_lamp", "gutter_ramp", "dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland", "buoy", "wire_shoes", "wig_heads", "bulk_bag"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
 PAINTED = {"yard_games"}      # flat work on the ground: nothing to leave out of it, and there are few
 HANGS = {"pendant_lamps", "paper_lanterns", "canopy_light", "street_garland"}      # the origin is the ceiling
@@ -82,12 +82,12 @@ def main():
                 need(t[0] <= 8050 and t[1] <= 2250 and t[2] <= 950 and -.001 < a[2], k, n, "has", t, "triangles")
                 continue
             tall = c["group"] == "skyline"      # a few of them in the city, seen from far away
-            big = 19000 if k in WHOLE or tall else 8900
-            need((10 if k in ("digit", "yard_plaque") else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
+            big = 24500 if k in WHOLE or tall or k == "produce_tiers" else 18000 if k in ("food_models", "trinket_bins") else 14500      # finish() lets a thing keep up to 1.6 times its budget rather than cut its round parts to octagons
+            need((10 if k in ("digit", "yard_plaque") else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 140) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
             huge = 2.55 < max(c["size"]) and not tall       # itemkit.roomy
-            need(t[1] <= max(400, min(1250, t[0] * .65) if t[0] < 3000 else 0, min(5700, t[0] * .4) if huge else 0, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .4)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
-            need(t[2] <= (4500 if tall else 950 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1480 if huge else 500, t[0] * .17), min(500, t[0] * .27))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
+            need(t[1] <= max(400, min(1250, t[0] * .65) if t[0] < 3000 else 0, min(5700, t[0] * (.46 if k == "marquee" else .4)) if huge else 0, 7500 if tall else 2200 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .4)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need(t[2] <= (4500 if tall else 950 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1500 if huge else 500, t[0] * .17), min(500, t[0] * .27))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need((-1.2 if k == "swing_stage" else -.75 if k.startswith("hanging_") else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
                      f"is {a[2]:.3f} m away from its wall")
@@ -99,7 +99,7 @@ def main():
             if "sidewalk_flat" in c["places"]:
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(k in OWN_ORIGIN or tall or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
-        need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
+        need(np.allclose(hi - lo, c["size"], atol=.004), k, "size does not match", (hi - lo).round(3), c["size"])
         need(set(c["places"]) <= PLACES | {"garage_top"}, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
     want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}

@@ -6,12 +6,13 @@ import { paintStreet } from "./palette";
 import { Sink } from "./sink";
 import { BLOCK, type Building, type Lod, ROW, type TileJson } from "./types";
 
+export { furnish } from "./furniture";
 export type { Building, Edge, Lod, Part, TileJson } from "./types";
 
-const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1) => {
+const put = (s: Sink, b: Building, lod: Lod, fine = false, less = 1, eye?: readonly [number, number, number]) => {
   if (b.landmark) return;
   try {
-    buildBuilding(s, b, lod, fine, less);
+    buildBuilding(s, b, lod, fine, less, eye);
   } catch (e) {
     console.warn("building", b.id, e);
   }
@@ -25,6 +26,8 @@ export interface Ask {
   ids?: number[];
   /** those with their joinery as geometry (relief.ts) */
   fine?: boolean;
+  /** where somebody looks at them from, in the tile's coordinates: those that are too large with everything have their shops as geometry only around that place. An empty mesh named `cut:` and the place in the file says so */
+  eye?: [number, number];
   /** where the tile lies: the meshes are in the city's coordinates then, and packed (pack.ts) */
   at?: [number, number];
 }
@@ -43,12 +46,15 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   if (ask.ids)
     for (const i of ask.ids) {
       // a whole block of flats gets less where nobody comes near, or stays at the level before this one
-      for (let less = 1; less < 9; less *= 2) {
+      const b = list[i], eye = ask.fine && ask.eye;
+      for (const [less, reach] of eye ? AROUND : ALL) {
+        if (reach === Infinity && eye && b && large.has(b)) continue;
         const s = new Sink(ask.fine ? 40000 : 9000, ask.fine ? 0 : 1);
-        if (list[i]) put(s, list[i], lod, ask.fine, less);
+        if (b) put(s, b, lod, ask.fine, less, eye && reach < Infinity ? [...eye, reach] : undefined);
         const made = s.finish();
-        if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > MOST) continue;
+        if (ask.at && made.reduce((a, m) => a + m.vertexCount, 0) > (reach === NEXT_TO ? 1.4 : 1) * MOST) { if (b && eye) large.add(b); continue; }
         for (const m of made) out.push({ ...m, name: `${m.name} ${i}` });
+        if (reach < Infinity) out.push(numbers(`cut:${i}`, 1, []));
         break;
       }
     }
@@ -81,6 +87,12 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
 
 /** Vertices of a single house next to the camera, at the most. */
 const MOST = 250e3;
+/** The last try may be larger: a handful of blocks have as much without any joinery. */
+const NEXT_TO = 14;
+/** How much less relief there is above, and how far from the eye shops have theirs, one try after the other. */
+const ALL = [[1, Infinity], [2, Infinity], [4, Infinity], [8, Infinity]], AROUND = [[1, Infinity], [1, 36], [2, 36], [4, 36], [8, 36], [8, 24], [8, NEXT_TO]];
+/** Those that have been found to be too large with everything. */
+const large = new WeakSet<Building>();
 
 const numbers = (name: string, size: number, a: number[]): MeshData => ({ name, material: "", vertexCount: a.length / size, index: new Uint32Array(0), attributes: { [name]: { data: new Float32Array(a), size, normalized: false } } });
 

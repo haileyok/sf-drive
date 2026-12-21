@@ -8,8 +8,17 @@ is from the wall, floor or ceiling behind it along the ray of the camera (11 bit
 and the upper three bits of green, and the lower five of green. A wall that shows something else's rim in the pictures has the distance 0 and the thickness 31.
 
   python blender/facades/pack_rooms.py <indir> [outdir]
+
+What panes near by show instead of r_ and d_, whose furniture is geometry (furniture.py): s_{shop}.webp, 2048 px, the bare room with 0.3 times the day and the lamps added up, t_{shop}.webp
+the lamps' share of that ^(1/2.2), e_{shop}.webp like d_ for the bare room, and furniture.bin (src/buildings/furniture.ts): u32 length of the list, the list (for each room its size, how
+many corners and indices, and its groups), then for each room places (3 int16, mm), normals (3 int8), colours (3 bytes ^(1/2.2)), light of the day and of the lamps (2 bytes, sqrt, of 1 and
+of 4), and indices (u16).
+
+  python blender/facades/pack_rooms.py <indir> <outdir> furniture <outdir of furniture.py>
 """
+import json
 import os
+import struct
 import sys
 
 import numpy as np
@@ -79,9 +88,47 @@ def filled(a, full):
     return a * (1 - w) + soft * w
 
 
+def lamps_of(r):
+    """How much brighter than Blender's lamps a room is in the game."""
+    a = np.maximum(small(np.load(f"{src}/room_{r:02d}_ceil.npy")), 0); return LEVEL.get(r, 0.30) / np.minimum(a, 4 * np.median(a.mean(-1)) + 1).mean()
+
+
+def depths(far, D):
+    """Two bytes: how far everything stands before the shell of the room, and how thick it is."""
+    m, n = far.shape; cy, cx = (np.abs((np.arange(q) + 0.5) / q * 2 - 1) for q in (m, n)); e = np.maximum(cx[None], cy[:, None]); h = np.minimum(1 / np.maximum(e, 1e-3) - 1, 1) - far
+    h = np.where(h < 0.004, 0, h); t = np.sqrt(thickness(h, far, D) / 0.5); free = h * D > 0.03; rim = ~free & binary_dilation(h * D > 0.15, iterations=4)
+    a, b = (h.clip(0, 1) * 2047 + 0.5).astype(int), (t.clip(0, 1) * 31 + 0.5).astype(int); a[rim] = 0; b[rim] = 31
+    return np.dstack([a >> 3, (a & 7) << 5 | b, a * 0]).astype(np.uint8)
+
+
+def furniture(shops, frm):
+    global SIZE
+    lum = np.array([0.2126, 0.7152, 0.0722]); heads, blobs = [], []
+    for at, r in enumerate(shops):
+        q = np.load(f"{frm}/room_{r:02d}.npz"); k = lamps_of(r); W, H, D = (float(v) for v in q["box"]); V, N, F, G = q["V"], q["N"], q["F"], q["group"]
+        # what glows does so no more than the globes in the pictures
+        glow = np.minimum(q["glow"] * k, 1.1); lamp = np.where(glow > 0, glow, q["ceil"] * k); day = q["day"] * np.where(glow > 0, 0.6, 1)
+        order = np.argsort(G[F[:, 0]], kind="stable"); F = F[order]; gf = G[F[:, 0]]; groups = []
+        for g in np.unique(G):
+            v, f = np.flatnonzero(G == g), np.flatnonzero(gf == g); assert v[-1] - v[0] == len(v) - 1 and f[-1] - f[0] == len(f) - 1; lo, hi = V[v].min(0), V[v].max(0)
+            groups.append([int(v[0]), len(v), int(f[0]) * 3, len(f) * 3, *(round(float(x), 3) for p in zip(lo, hi) for x in p)])
+        assert len(V) < 65536; heads.append({"box": [W, H, D], "n": len(V), "m": len(F) * 3, "groups": groups})
+        blobs += [np.round(V * 1000).astype("<i2").tobytes(), np.round(N * 127).astype("i1").tobytes(), (np.clip(q["c"], 0, 1) ** (1 / 2.2) * 255 + 0.5).astype("u1").tobytes(), (np.sqrt(np.clip(np.stack([day, lamp / 4], 1), 0, 1)) * 255 + 0.5).astype("u1").tobytes(), F.astype("<u2").tobytes()]
+        d, c = (np.maximum(small(np.load(f"{frm}/room_{r:02d}_{g}_shell.npy"), 2048), 0) * e for g, e in (("day", 3.0), ("ceil", k))); full = [np.maximum(small(np.load(f"{src}/room_{r:02d}_{g}.npy"), 2048), 0) * e for g, e in (("day", 3.0), ("ceil", k))]
+        d, c = filled(d, full[0]), np.minimum(filled(c, full[1]), 4); s = d + c; t = (c @ lum) / np.maximum(s @ lum, 1e-6)
+        save(s, f"s_{at}", 80); Image.fromarray((np.clip(t, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)).save(f"{out}/t_{at}.webp", quality=80, method=6)
+        far = np.load(f"{frm}/far_{r:02d}.npy") / D - 1; SIZE = far.shape; Image.fromarray(depths(far, D)).save(f"{out}/e_{at}.webp", lossless=True, method=6)
+        print(r, "lamps", round(float(k), 2), "corners", len(V), "bytes", *(os.path.getsize(f"{out}/{c}_{at}.webp") for c in "ste"), flush=True)
+    head = json.dumps(heads, separators=(",", ":")).encode(); head += b" " * (-len(head) % 4)
+    # every array begins at a multiple of four
+    open(f"{out}/furniture.bin", "wb").write(struct.pack("<I", len(head)) + head + b"".join(b + bytes(-len(b) % 4) for b in blobs)); print("furniture.bin", os.path.getsize(f"{out}/furniture.bin"))
+
+
 # the sills keep their place, the shops that came later stand behind them
 order += [None] * 4 + [(r, g) for r in range(20, 36) for g in ("day", "ceil")]
 SHOPS = (12, 13, 14, *range(20, 36))
+if "furniture" in sys.argv:
+    furniture(SHOPS, sys.argv[sys.argv.index("furniture") + 1]); sys.exit()
 
 for i, o in enumerate(order):
     if not o or not os.path.exists(f"{src}/room_{o[0]:02d}_{o[1]}.npy"):

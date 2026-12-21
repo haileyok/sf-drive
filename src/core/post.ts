@@ -9,7 +9,7 @@ import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Camera } from "@babylonjs/core/Cameras/camera";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "./env";
-import { EXPOSE, METER, METER_H, METER_W } from "./meter";
+import { BINS, EXPOSE, METER, METER_H, METER_W, SORT } from "./meter";
 import type { Sky } from "./sky";
 import { view as sight } from "./view";
 import { keepAlphaUnderGlass, Movers } from "./movers";
@@ -51,9 +51,10 @@ export class Post {
   readonly target: RenderTargetTexture;
   private readonly engine: Engine;
   private readonly quad: EffectRenderer;
-  private readonly fx: Record<"ao" | "blur" | "sheen" | "light" | "taa" | "down" | "up" | "meter" | "expose" | "final", EffectWrapper>;
-  /** the scene in 48 x 27 cells, and the exposure of this frame and the last as one pixel each */
+  private readonly fx: Record<"ao" | "blur" | "sheen" | "light" | "taa" | "down" | "up" | "meter" | "sort" | "expose" | "final", EffectWrapper>;
+  /** the scene in 48 x 27 cells, those sorted by brightness, and the exposure of this frame and the last as one pixel each */
   private readonly cells: RenderTargetWrapper;
+  private readonly bins: RenderTargetWrapper;
   private readonly exposed: [RenderTargetWrapper, RenderTargetWrapper];
   private rt!: { ao: RenderTargetWrapper; ao2: RenderTargetWrapper; sheen: RenderTargetWrapper; lit: RenderTargetWrapper; hist: [RenderTargetWrapper, RenderTargetWrapper]; bloom: RenderTargetWrapper[] };
   /** the scene as it is drawn, and the picture that is made of it */
@@ -105,10 +106,12 @@ export class Post {
       down: make("glareDown", glsl.DOWN, ["texel", "first"], ["src"]),
       up: make("glareUp", glsl.UP, ["texel", "amount"], ["src", "base"]),
       meter: make("meter", METER, ["cell"], ["sceneMap"]),
-      expose: make("expose", EXPOSE, ["rule", "ease", "cool"], ["cells", "last"]),
+      sort: make("sort", SORT, ["cool"], ["cells"]),
+      expose: make("expose", EXPOSE, ["rule", "ease", "cool"], ["bins", "last"]),
       final: make("film", glsl.FINAL, ["size", "glare", "seed", "night", "even"], ["sceneMap", "bloomMap", "exposureMap", "cells"]),
     };
     this.cells = engine.createRenderTargetTexture({ width: METER_W, height: METER_H }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
+    this.bins = engine.createRenderTargetTexture({ width: BINS, height: 2 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false });
     this.exposed = [0, 1].map(() => engine.createRenderTargetTexture({ width: 1, height: 1 }, { type: HALF, format: RGBA, samplingMode: NEAREST, generateDepthBuffer: false, generateMipMaps: false })) as [RenderTargetWrapper, RenderTargetWrapper];
     engine.onResizeObservable.add(() => this.resize());
     // not earlier: the cascaded shadows recompute the camera's projection, which would undo the shift
@@ -280,8 +283,12 @@ export class Post {
     }
     if (!this.on.bloom) this.look(foggy ? rt.lit.texture : color);
     const now = this.exposed[this.frame & 1], last = this.exposed[(this.frame + 1) & 1];
-    this.pass(fx.expose, now, (e) => {
+    this.pass(fx.sort, this.bins, (e) => {
       e._bindTexture("cells", this.cells.texture);
+      e.setFloat("cool", 0.6 * (1 - this.env.night));
+    });
+    this.pass(fx.expose, now, (e) => {
+      e._bindTexture("bins", this.bins.texture);
       e._bindTexture("last", last.texture);
       e.setFloat4("rule", this.exposure, this.grey, 1.9 + (1 - this.env.night) * (1.7 + this.wide * Math.min(1, Math.max(0, (2.4 - this.exposure) / 1.4))), 0.55); // at noon the eye opens wide in the shade, evenings stay evenings
       e.setFloat("cool", 0.6 * (1 - this.env.night));
