@@ -658,7 +658,7 @@ def block(B, D):
         w = Wall(B, a, b)
         m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
         if any(x0 <= m[0] <= x1 and y0 <= m[1] <= y1 for x0, y0, x1, y1 in lob):
-            tall(B, w, i)
+            tall(B, w, i, D.get("gates", ()))
         else:
             street(B, w, i, names)
     # the promenade, less all that is open or stands on it
@@ -702,7 +702,7 @@ def block(B, D):
         D["extra"](B, D)
 
 
-def tall(B, w, key):
+def tall(B, w, key, gates=()):
     """the way into the tower: glass two storeys high between piers"""
     c = CON()
     n, p = bays_(w.L, 5.6)
@@ -719,7 +719,18 @@ def tall(B, w, key):
         for i in range(n + 1):
             u = p * i
             w.slab(max(0, u - .4), min(w.L, u + .4), -1, 6.72, -.62, .1, c, "FLR")
-        w.slab(0, w.L, 6.72, Z0 + 1.0, -.62, .02, c, "FTB")
+        x = lambda p: (Vector(p) - Vector(w.P(0, 0, 0)[:2])).dot(Vector(w.P(1, 0, 0)[:2]) - Vector(w.P(0, 0, 0)[:2]))
+        g = sorted(sorted((x(p), x(q))) for p, q in gates)
+        g = [(a, b) for a, b in g if 0 < a and b < w.L and abs(w.P(a, 0, 0)[1] - gates[0][0][1]) < .1]
+        u = 0
+        for a, b in g:                      # a way out onto a footbridge: the parapet ends left and right of it
+            w.slab(u, a, 6.72, Z0 + 1.0, -.62, .02, c, "FTBLR")
+            w.slab(a, b, 6.72, Z0 + .008, -.62, .02, c, "FTB")
+            u = b
+        w.slab(u, w.L, 6.72, Z0 + 1.0, -.62, .02, c, "FTBLR" if g else "FTB")
+    for a, b in g:                          # the joint between the house and the bridge under a plate of steel, worn bright
+        with B.paint(col("#6d6b67"), .03):
+            w.slab(a, b, Z0 + .008, Z0 + .02, -.16, .10, TIN(), "FTB")
 
 
 def hull(B, D):

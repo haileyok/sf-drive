@@ -601,7 +601,9 @@ def night():
         c, s = math.cos(math.radians(90 * k)), math.sin(math.radians(90 * k))
         p = lambda x, y, z: (CX + x * c - y * s, CY + x * s + y * c, z)
         for x in (-1, 1):
-            L.append(dict(at=p(x * 20, -33.5, 23.0), to=p(x * 7, -13, 46), cd=62000, cone=78, blend=1.0, size=.3, color="#fff1de"))
+            # one low and near for the foot of each half shell, one narrower up its middle: 40 lux at the foot, 15 half way up, 2 at the top, the edges in half shade
+            L.append(dict(at=p(x * 15, -34, 22.9), to=p(x * 9, -22, 30.5), cd=15000, cone=74, blend=1.0, size=.3, color="#fff1de"))
+            L.append(dict(at=p(x * 12, -34, 22.9), to=p(x * 5, -8, 64), cd=30000, cone=54, blend=1.0, size=.3, color="#fff1de"))
             for u in (9, 16.7, 26):
                 L.append(dict(at=p(x * u, -34.6, 21.2), to=p(x * u, -33.6, 10), area=(1.2, .3), lm=2600, color="#ffd7a2"))
         L.append(dict(at=p(0, -33.6, 21.2), to=p(0, -32.4, 14), area=(3.4 if k else 7.5, .3), lm=3400 if k else 7500, color="#ffd7a2"))
