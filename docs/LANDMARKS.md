@@ -20,38 +20,38 @@ Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below t
 | 101_california | california_101.py | 1572.00 | 1636.00 | 350.0 | 3.70 | California St | 188.0 | 44433 / - / 703 | 1.11 | 800 |
 | 181_fremont | fremont_181.py | 1817.00 | 1287.00 | 224.6 | 4.30 | Fremont St | 249.0 | 23802 / - / 209 | 0.60 | 800 |
 | 555_california | california_555.py | 1071.00 | 1540.00 | 350.5 | 14.80 | California St | 237.2 | 36888 / - / 860 | 0.83 | 800 |
-| asian_art_museum | asian_art_museum.py | -1.18 | 220.56 | 260.7 | 19.70 | Larkin Street | 33.6 | 118686 / 19839 / 520 | 3.18 + 0.54 | 85 / 420 |
-| bill_graham | bill_graham.py | -112.30 | -24.40 | 350.6 | 18.75 | Grove Street | 36.6 | 83355 / 14356 / 632 | 1.98 + 0.41 | 85 / 350 |
-| castro_theatre | castro_theatre.py | -1633.24 | -1816.58 | 265.4 | 41.11 | Castro Street | 24.2 | 62981 / 16330 / 248 | 1.65 + 0.44 | 70 / 350 |
+| asian_art_museum | asian_art_museum.py | -1.18 | 220.56 | 260.7 | 19.70 | Larkin Street | 33.6 | 119072 / 19869 / 520 | 3.20 + 0.54 | 85 / 420 |
+| bill_graham | bill_graham.py | -112.30 | -24.40 | 350.6 | 18.75 | Grove Street | 36.6 | 83729 / 14356 / 632 | 2.00 + 0.41 | 85 / 350 |
+| castro_theatre | castro_theatre.py | -1633.24 | -1816.58 | 265.4 | 41.11 | Castro Street | 24.2 | 62981 / 16330 / 248 | 1.66 + 0.44 | 70 / 350 |
 | city_hall | city_hall.py | -280.24 | 108.20 | 80.5 | 17.41 | Polk Street | 93.3 | 217614 / 65948 / 3394 | 6.36 + 1.92 | 95 / 420 |
 | coit_tower | coit_tower.py | 883.04 | 2678.62 | 346.0 | 85.60 | the steps from the parking circle | 57.6 | 9007 / - / 796 | 0.26 | 600 |
 | davies_symphony_hall | davies_hall.py | -405.41 | -71.85 | 80.6 | 17.98 | Van Ness Avenue | 41.5 | 28505 / 6392 / 822 | 0.68 + 0.16 | 85 / 420 |
 | dewey_monument | dewey_monument.py | 744.92 | 1075.80 | 170.5 | 23.75 |  | 30.2 | 45711 / 5185 / 458 | 1.20 + 0.16 | 70 / 360 |
-| embarcadero_four | embarcadero_four.py | 1747.47 | 1873.63 | 350.6 | 3.20 | Clay Street | 173.7 | 111313 / 27637 / 264 | 2.31 + 0.73 | 60 / 800 |
-| embarcadero_one | embarcadero_one.py | 1431.06 | 1828.14 | 350.6 | 3.40 | Clay Street | 173.7 | 121982 / 29334 / 333 | 2.53 + 0.76 | 60 / 800 |
-| embarcadero_three | embarcadero_three.py | 1639.99 | 1857.10 | 350.6 | 3.20 | Clay Street | 126.1 | 121538 / 24348 / 217 | 2.53 + 0.64 | 60 / 800 |
-| embarcadero_two | embarcadero_two.py | 1535.82 | 1841.98 | 350.6 | 3.30 | Clay Street | 126.1 | 131686 / 25556 / 265 | 2.68 + 0.66 | 60 / 800 |
+| embarcadero_four | embarcadero_four.py | 1747.47 | 1873.63 | 350.6 | 3.20 | Clay Street | 173.7 | 112109 / 28431 / 264 | 2.33 + 0.76 | 60 / 800 |
+| embarcadero_one | embarcadero_one.py | 1431.06 | 1828.14 | 350.6 | 3.40 | Clay Street | 173.7 | 123004 / 30356 / 333 | 2.54 + 0.79 | 60 / 800 |
+| embarcadero_three | embarcadero_three.py | 1639.99 | 1857.10 | 350.6 | 3.20 | Clay Street | 126.1 | 122884 / 25694 / 217 | 2.55 + 0.68 | 60 / 800 |
+| embarcadero_two | embarcadero_two.py | 1535.82 | 1841.98 | 350.6 | 3.30 | Clay Street | 126.1 | 132875 / 26745 / 265 | 2.71 + 0.70 | 60 / 800 |
 | emporium_dome | emporium_dome.py | 847.90 | 685.80 | 314.8 | 42.39 | Market Street | 19.3 | 9714 / - / 1332 | 0.21 | 300 |
-| fairmont | fairmont.py | 520.71 | 1573.65 | 260.3 | 66.50 | Mason Street | 102.1 | 144704 / 48388 / 1220 | 3.75 + 1.24 | 110 / 600 |
+| fairmont | fairmont.py | 520.71 | 1573.65 | 260.3 | 66.50 | Mason Street | 102.1 | 147455 / 47975 / 1220 | 3.85 + 1.23 | 110 / 600 |
 | ferry_building | ferry_building.py | 1976.22 | 1923.85 | 233.4 | 2.80 | The Embarcadero | 79.9 | 117253 / 32853 / 1883 | 2.80 + 0.77 | 80 / 420 |
 | flood_building | flood_building.py | 749.22 | 766.51 | 134.8 | 11.60 | Market Street | 68.3 | 123918 / 32669 / 1049 | 3.01 + 0.86 | 85 / 420 |
 | grace_cathedral | grace_cathedral.py | 213.28 | 1514.98 | 80.4 | 87.13 | Taylor Street | 81.0 | 100618 / 31340 / 914 | 2.53 + 0.91 | 85 / 420 |
 | hallidie_building | hallidie_building.py | 1139.59 | 1328.16 | 170.5 | 11.09 | Sutter Street | 36.5 | 90166 / 11770 / 150 | 1.50 + 0.25 | 85 / 420 |
-| hyatt_regency | hyatt_regency.py | 1769.58 | 1794.82 | 350.6 | 3.30 | the plaza side | 77.8 | 87780 / 36676 / 205 | 1.89 + 0.80 | 70 / 450 |
+| hyatt_regency | hyatt_regency.py | 1769.58 | 1794.82 | 350.6 | 3.30 | the plaza side | 77.8 | 89693 / 38589 / 205 | 1.94 + 0.85 | 70 / 450 |
 | millennium_tower | millennium.py | 1740.00 | 1357.00 | 315.3 | 4.10 | Mission St | 195.7 | 23034 / - / 128 | 0.54 | 800 |
-| mission_dolores | mission_dolores.py | -946.55 | -1556.66 | 85.4 | 23.50 | Dolores Street | 41.5 | 141605 / 24882 / 1019 | 4.34 + 0.81 | 80 / 420 |
+| mission_dolores | mission_dolores.py | -946.55 | -1556.66 | 85.4 | 23.50 | Dolores Street | 41.5 | 141176 / 24453 / 1019 | 4.32 + 0.79 | 80 / 420 |
 | old_mint | old_mint.py | 773.55 | 497.94 | 44.8 | 8.95 | Fifth Street | 32.7 | 59590 / 18356 / 902 | 1.45 + 0.50 | 85 / 420 |
 | painted_ladies | painted_ladies.py | -1477.40 | -232.19 | 260.5 | 60.00 |  | 18.2 | 175767 / 22076 / 433 | 4.35 + 0.50 | 62 / 380 |
 | palace_hotel | palace_hotel.py | 1236.75 | 1080.58 | 314.8 | 6.17 | Market Street | 55.4 | 118865 / 29104 / 280 | 2.69 + 0.70 | 85 / 420 |
 | peace_pagoda | peace_pagoda.py | -1220.56 | 745.65 | 80.5 | 46.90 |  | 30.6 | 30070 / 9790 / 1512 | 0.85 + 0.30 | 90 / 420 |
 | salesforce_tower | salesforce.py | 1676.32 | 1285.68 | 315.5 | 4.75 | Mission St | 326.0 | 74514 / - / 782 | 1.43 | 800 |
-| sentinel_building | sentinel_building.py | 958.20 | 2030.55 | 0.0 | 9.80 | the round tower | 36.4 | 77355 / 10688 / 818 | 2.05 + 0.34 | 85 / 420 |
+| sentinel_building | sentinel_building.py | 958.20 | 2030.55 | 0.0 | 9.80 | the round tower | 36.4 | 77808 / 10688 / 818 | 2.06 + 0.33 | 85 / 420 |
 | sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 41901 / 10089 / 342 | 0.98 + 0.27 | 85 / 420 |
-| st_francis | st_francis.py | 629.39 | 1056.25 | 80.5 | 21.00 | Powell Street | 66.8 | 158029 / 56374 / 468 | 3.86 + 1.44 | 85 / 420 |
+| st_francis | st_francis.py | 629.39 | 1056.25 | 80.5 | 21.00 | Powell Street | 66.8 | 159098 / 56478 / 468 | 3.91 + 1.44 | 85 / 420 |
 | st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52608 / 7144 / 498 | 1.18 + 0.20 | 85 / 420 |
 | sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0.0 | 254.90 | none (three legs) | 298.3 | 44068 / - / 4383 | 1.09 | 900 |
 | transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.4 | 53078 / - / 1080 | 1.56 | 800 |
-| veterans_building | veterans_building.py | -436.87 | 137.37 | 80.7 | 19.25 | Van Ness Avenue | 34.5 | 84957 / 14789 / 1096 | 2.20 + 0.43 | 85 / 420 |
+| veterans_building | veterans_building.py | -436.87 | 137.37 | 80.7 | 19.25 | Van Ness Avenue | 34.5 | 85760 / 14789 / 1096 | 2.23 + 0.43 | 85 / 420 |
 | war_memorial_opera_house | opera_house.py | -428.44 | 28.85 | 80.7 | 19.25 | Van Ness Avenue | 48.0 | 88947 / 14049 / 1120 | 2.27 + 0.41 | 85 / 420 |
 
 Position, heading and size come from the USGS lidar of 2023 (each script says what was fitted). Heights are above `base_y`, without lamps.
