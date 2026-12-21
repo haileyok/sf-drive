@@ -488,6 +488,7 @@ def night():
     for a in (45, 135, 225, 315):
         L.append(dict(at=pol(9.5, a, .4), to=pol(0, a, 18.5), cd=15000, cone=44, blend=1.0, color="#ffe2b8"))
         L.append(dict(at=pol(4.2, a, .4), to=pol(0, a, 4.2), cd=420, cone=70, blend=1.0, color="#ffe2b8"))
+        L.append(dict(at=pol(1.42, a, 4.72), to=pol(.75, a, 11), cd=620, cone=80, blend=1.0, color="#ffe2b8"))    # on the cornice of the pedestal: its shadow falls on the foot of the shaft
         L.append(dict(at=pol(1.45, a, Z3 + .25), to=(0, 0, 28.2), cd=1100, cone=80, blend=.8, color="#fff0d8"))
     return dict(lamps=L)
 
