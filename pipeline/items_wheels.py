@@ -90,9 +90,13 @@ class Lorries:
             a = C["half"][m]
             if 2 * a + 1.5 > r["L"] or any(k == kind and i == m and d < 700 for k, i, d in near):
                 continue
-            wide = min(1.42, C["max"][2] + .06)
+            wide = min(1.32, C["max"][2] - .07)                                        # its side is 8 cm from the kerb, a mirror hangs over the walk
+            if wide + C["max"][2] - r["kerb"] > r["road"] + .55:                       # what stands out into the lane beside it
+                continue
+            if any(np.hypot(*(c - q)) < r["L"] / 2 + 9 and abs((q - c) @ r["go"]) < a + 14 for q in getattr(P, "halts", ())):      # where buses halt
+                continue
             p = c - r["out"] * (r["kerb"] - wide) + r["go"] * (r["L"] / 2 - a - .7) * (2 * rnd("lu", *key) - 1) * .8
-            if not rest(P, kind, p, r["go"], key, place, m, (a, wide - .2), .07):
+            if not rest(P, kind, p, r["go"], key, place, m, (a, wide - .12), .07):
                 continue
             self.there.append((kind, m, c))
             self.n[kind] = self.n.get(kind, 0) + 1

@@ -719,13 +719,15 @@ def run(P, near, fronts, polys, backs, rooms, trees):
     del S
     on = lambda name, p, r=0: len(by[name].query(shapely.Point(p) if not r else shapely.Point(p).buffer(r), predicate="intersects")) > 0  # noqa: E731
     P.on, P.rooms = on, rooms
-    clear = []
+    clear, halts = [], []
     for f in (OUT / "props").glob("*.json"):
         i, j = map(int, f.stem.split("_"))
         for k, rows in json.loads(f.read_text()).items():
             if k in ("hydrant", "hydrant_awss", "bus_stop_pole", "bus_shelter", "parklet", "bikeshare"):
                 clear += [(r[0] + i * 256, r[2] + j * 256) for r in rows]
+                halts += [(r[0] + i * 256, r[2] + j * 256) for r in rows if k in ("bus_stop_pole", "bus_shelter")]
     runs = free_kerb(P, clear, near)
+    P.halts = [np.array(q) for q in halts]
     done = dict(kerb=len(runs), reno=renovations(P, runs, fronts))
     runs = [r for r in runs if P.free(r["c"], 1.0) and P.free(r["c"] + r["go"] * r["L"] * .3, 1.0) and P.free(r["c"] - r["go"] * r["L"] * .3, 1.0)]
     done["parklets"] = parklets(P, near, runs, rooms)
