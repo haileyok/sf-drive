@@ -647,7 +647,7 @@ def cold_frame(k):
         for q in range(9):
             t, r = q * 2.4, .05 + .008 * q
             with k.at(x, y, .20, rz=math.degrees(t)):
-                k.grid(lambda u, v: np.column_stack([.01 + r * v * 1.5, (u - .5) * .075 * np.sin(np.clip(v, .08, 1) * 2.6) * (1 + .1 * np.sin(v * 20)), .012 + r * (1.1 - q * .06) * v ** .7 + .006 * np.sin(u * 18 + v * 9)]), 3, 3, Mat("leaf", c, .55, wear=0, dirt=.02), detail=q > 5)
+                k.grid(lambda u, v: np.column_stack([.01 + r * v * 1.5, (u - .5) * .075 * np.sin(np.clip(v, .08, 1) * 2.6) * (1 + .1 * np.sin(v * 20)), .012 + r * (1.1 - q * .06) * v ** .7 + .006 * np.sin(u * 18 + v * 9)]), 5, 4, Mat("leaf", "#ffffff", .55, wear=0, dirt=.02, cut=True), sharp=180, tint=lambda u, v: c * (.45 + .65 * v - .18 * np.exp(-((u - .5) * 14) ** 2))[:, None])
     th = math.degrees(math.atan2(b - a, D))
     for j in range(2):
         w = W / 2 - .01

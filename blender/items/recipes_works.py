@@ -435,7 +435,7 @@ def boom_lift(k):
     k.box((1.15, 0, 1.05), (.55, 1.5, .62), m, .08)
     for s in (-1, 1):
         with k.at(rz=0 if s < 0 else 180):
-            words(k, k.each(["OXBOW 45", "MARL 45", "KESTER"]), "ArchivoBlack", .115, "#26282a" if k.n != 2 else "#2a4a86", s * .35, -.892, 1.335, .9)
+            words(k, k.each(["OXBOW 45", "MARL 45", "KESTER"]), "ArchivoBlack", .115, "#26282a" if k.n != 2 else "#2a4a86", -s * .35, -.892, 1.335, .9)
     # the arms
     A = np.array([.9, 0, 1.45])
     B, C, D = k.each([((-.95, 0, 1.62), (.95, 0, 1.95), (-2.15, 0, 1.75)), ((-.75, 0, 4.4), (.35, 0, 6.6), (-5.2, 0, 9.3)), ((-.9, 0, 3.0), (.7, 0, 4.1), (-4.0, 0, 5.4))])

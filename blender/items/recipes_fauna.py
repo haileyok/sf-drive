@@ -399,7 +399,7 @@ def cat(k):
 def squirrel(k):
     """a grey or a fox squirrel: sitting up with something in its hands, or on all fours with its nose down"""
     n = k.n
-    base, pale, dark = [lin(c) for c in k.each([("#7a7468", "#d9d3c6", "#5a544a"), ("#8a5a34", "#c8925a", "#5f3c20"), ("#6f6a62", "#cfc9bc", "#4a463f"), ("#94653a", "#d0a068", "#6a4424")])]
+    base, pale, dark = [lin(c) for c in k.each([("#6d665b", "#c9c2b4", "#524c43"), ("#8a5a34", "#c8925a", "#5f3c20"), ("#6f6a62", "#cfc9bc", "#4a463f"), ("#94653a", "#d0a068", "#6a4424")])]
     H = .19
     J = []
     add = lambda a, b, r, s: J.append((P3(*a) * H, P3(*b) * H, r * H, s * H))  # noqa: E731
@@ -420,18 +420,18 @@ def squirrel(k):
     def coat(V):
         f, u = -V[:, 1] / H, V[:, 2] / H
         q = vnoise(V, .012, n, 2)[:, None]
-        w = np.clip((f - .10) * 7 if n % 2 == 0 else (.24 - u) * 8, 0, 1)[:, None] * (.6 if n % 2 else 1)
+        w = np.clip(np.minimum((f - .10) * 7, (.70 - u) * 7) if n % 2 == 0 else (.24 - u) * 8, 0, 1)[:, None] * (.6 if n % 2 else .85)      # only the belly is pale
         o = base * (1 - w) + pale * w
         t = (np.min([np.linalg.norm(V / H - P3(*p), axis=1) for p in tl[1:]], 0) < .22)[:, None]
         e = np.min([np.linalg.norm(V / H - P3(*p), axis=1) for p in tl[1:]], 0)[:, None]
         o = np.where(t, dark * (1 - .5 * np.clip(e * 7 - .5, 0, 1)) + pale * .5 * np.clip(e * 7 - .5, 0, 1), o)
-        return o * (.7 + .6 * q)
+        return o * (.86 + .28 * q)
     skin, strands = flesh(k, J, FUR.but(scale=.3), coat, cell=.0074, melt=.010, rough=.007, grain=.012, floor=0, seed=n)
     eyes = []
     for s in (-1, 1):
         ball(k, P3(hd[0] - .02, hd[1] + .13, s * .075) * H, .0085, FUR.but(tint=base), 8, sz=1.4)
-        eyes.append((skin(P3(hd[0] + .05, hd[1] + .02, s * .02) * H, (s, -.45, .15), .0046), .007))
-        ball(k, eyes[-1][0], .0046, EYE, 8)
+        eyes.append((skin(P3(hd[0] + .05, hd[1] + .02, s * .02) * H, (s, -.45, .15), .0052), .0105))
+        ball(k, eyes[-1][0], .0056, EYE, 8)
     strands(1300, lambda P: .009 + .020 * np.clip((P[:, 1] - .055) * 30, 0, 1), eyes)
     if n % 2 == 0:
         ball(k, P3(.27, .62, 0) * H, .0095, Mat("wood", "#8a5a2c", .5, wear=0, dirt=.1), 9)

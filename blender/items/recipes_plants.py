@@ -47,7 +47,7 @@ def lavender_pot(k):
         p = np.array([math.cos(a), math.sin(a), 0]) * R * .55 * q + [0, 0, zs + R * .35]
         L = k.u(.26, .38) * r / .15
         for t in (0, 1.57):  # two crossed cards make a round spike
-            sprig(k, f"lavender_{i % 2}", p, d, L, (math.cos(t + i), math.sin(t + i), .1), .06, 0, k.pick(["#ffffff", "#f0e6ff", "#d8d0e8"]), 3)
+            sprig(k, f"lavender_{i % 2}", p, d, L, (math.cos(t + i), math.sin(t + i), .1), .06, 0, k.pick(["#ffffff", "#f0e6ff", "#d8d0e8"]), 3, wide=.56 if k.lod == 0 else 1.0)
             if k.lod:
                 break
 

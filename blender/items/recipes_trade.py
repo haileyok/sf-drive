@@ -922,8 +922,8 @@ def sale_table(k):
                 paper_cup(k, "cup_2", lid=False)
         for i in range(6):
             fruit(k, "lemon", .32 + .062 * (i % 3), .06 + .062 * (i // 3) + .02 * (i % 3), z + .03, 9)
-        with k.at(0, -D / 2 - .03, H - .2):
-            k.box((0, 0, 0), (.56, .004, .32), Mat("cardboard", "#e3dfd2", .9, wear=0), .001), [(k.at(0, -.0026, y_, rx=90).__enter__(), k.letters(t, f, s_, .0006, Mat("paper", c_, .9, wear=0)), k.ops.pop()) for t, f, s_, y_, c_ in (("LEMONADE", "Chango", .060, .055, "#c23a2a"), ("50c · or advice, free", "Kalam-Bold", .030, -.06, "#23415a"))]
+        with k.at(0, -D / 2 - .058, H - .2):
+            k.box((0, 0, 0), (.56, .004, .32), Mat("cardboard", "#e3dfd2", .9, wear=0), .001), [(k.at(0, -.0026, y_, rx=90).__enter__(), k.letters(t, f, s_, .0006, Mat("paper", c_, .9, wear=0)), k.ops.pop()) for t, f, s_, y_, c_ in (("LEMONADE", "Chango", .050, .055, "#c23a2a"), ("50c · or advice, free", "Kalam-Bold", .030, -.06, "#23415a"))]
     if k.n == 2:  # toys and odds
         with k.at(-.6, 0, z):
             for i in range(5):

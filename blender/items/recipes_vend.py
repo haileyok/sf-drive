@@ -389,7 +389,10 @@ def print_rack(k):
                         continue
                     pw, ph = ((.30, .38), (.36, .28), (.33, .42))[(j0 + r) % 3]
                     cx, cz = (c - .5) * .41, .47 + r * .50
+                    if f < 0:                                                              # the sheet is as wide as its picture asks, with a margin
+                        ph = max(ph, .36)
+                        pw = (ph - .05) / 1.28 + .05
                     k.box((cx, f * .020, cz), (pw, .012, ph), Mat("paper", "#f2eee4", .7, wear=0, dirt=.1), .001)
                     k.box((cx, f * .0265, cz), (pw * .8, .0012, ph * .8), Mat("paper", ("#c8622a", "#2f6a8a", "#d8b43c", "#5a7a4a", "#8a3a5a", "#2a3a5a")[j0 % 6], .6, wear=0, dirt=.05), 0)
                     if f < 0:
-                        k.decal(art[j0 % 8], (cx, -.0272, cz), (0, -1, 0), h=ph * .8, flat=True, off=.0008)
+                        k.decal(art[j0 % 8], (cx, -.0272, cz), (0, -1, 0), w=pw - .05, h=ph - .05, flat=True, off=.0008)

@@ -187,7 +187,7 @@ def double(k, c, n, r, tints, rings=((1, 11, 82), (.72, 9, 58), (.45, 6, 32)), w
 CLIPPED = ("twig_coyote_0", "twig_coyote_1", "twig_coyote_2")
 
 
-def mound(k, r, h, twig, mass, tone, dark, size=.8, m=1.0, z0=0.0, low=-.05, up=.55, out=.7, lobes=4, n=180, seed=11, hang=False, droop=.15, reach=.42, top=.8, share=.72):
+def mound(k, r, h, twig, mass, tone, dark, size=.8, m=1.0, z0=0.0, low=-.05, up=.55, out=.7, lobes=4, n=180, seed=11, hang=False, droop=.15, reach=.42, top=.8, share=.66):
     """a shrub or, with `hang`, the crown of a small tree, made like the scrub of the hills (recipes_scrub.py): lobes with a solid inside and modelled twigs on them.
     -> n directions and how far out the leaves are there, for flowers and fruit"""
     g = np.random.default_rng((k.seed, seed))
@@ -198,7 +198,7 @@ def mound(k, r, h, twig, mass, tone, dark, size=.8, m=1.0, z0=0.0, low=-.05, up=
     card = np.mean([LABELS[q]["m"][0] * LABELS[q]["m"][1] for q in names]) * size ** 2
     first = len(k.parts)
     body(k, L, mass, share, dark, None if hang else -.05)
-    twigs(k, L, names, int(min(1300, max(110, m * 6.5 * math.pi * r * (r + 1.7 * h) / card))), size, up=up, out=out, tint=tone, low=-.8 if hang else -.92, deep=.3, droop=droop, reach=reach, hang=hang)
+    twigs(k, L, names, int(min(1300, max(110, m * 9 * math.pi * r * (r + 1.7 * h) / card))), size, up=up, out=out, tint=tone, low=-.8 if hang else -.92, deep=.3, droop=droop, reach=reach, hang=hang, spread=.46, keep=.29, grow=1.65)
     d = ball(n, low, g)
     V = (np.concatenate([p["V"] for p in k.parts[first:]]) - [0, 0, z0 if hang else 0]) / [r, r, h]
     q = np.linalg.norm(V, axis=1)
@@ -230,16 +230,28 @@ def echium(k):
     g = np.random.default_rng((k.seed, 1))
     mound(k, r, h, "salvia", 2, "#d8dccc", "#687062", 1.05, 1.35, up=.8, out=.6, share=.56)
     d = ball(n, .25, g)
-    lab = ["twig_echium_2"] if k.n == 3 else [["twig_echium_0"], ["twig_echium_1"], ["twig_echium_0", "twig_echium_1"]][k.n]
-    W, H = LABELS[lab[0]]["m"]
-    for i in range(n):                                                                     # each cone three photographs that cross
+    blue, violet, dry = ("#7280bd", "#8f94cc", "#6070aa", "#a6a4d6"), ("#8d79b6", "#a593c8", "#7867a2", "#bba9d6"), ("#8a7658", "#a08c6a", "#6e5c44", "#77694e")
+    for i in range(n):
         e, l = unit(d[i] * [.8, .8, 1] + [0, 0, .55] + g.normal(0, .06, 3)), g.uniform(.34, .52)
-        a, x = d[i] * [r, r, h] * .84, unit(np.cross(e, (.2, .3, 1)))
-        y = np.cross(e, x)
-        with k.rounded(lambda V, a=a, e=e: (V - a) - np.outer((V - a) @ e, e) + .3 * W * e, .8):
-            for q in range(3 if not k.lod else 2):
-                b = q * math.pi / (3 if not k.lod else 2)
-                cards(k, lab[i % len(lab)], a[None], e[None], (x * math.cos(b) + y * math.sin(b))[None], l * np.ones(1), np.full((1, 3), .95), 1, 0)
+        c = dry if k.n == 3 else (blue, violet, (blue, violet)[i % 2])[k.n]
+        spire(k, d[i] * [r, r, h] * .84, e, l, .12 * l * g.uniform(.9, 1.15), c, g)
+
+
+def spire(k, a, e, l, R, tints, g, n=170, size=.034):
+    """a cone of small flowers: a dark body, and the flowers that stand out of it in rows round and round, smaller towards the tip"""
+    x = unit(np.cross(e, (.2, .3, 1)))
+    y = np.cross(e, x)
+    w = lambda t: R * np.minimum(1, t * 7 + .5) * (1 - t) ** .62
+    n, size = (n, size) if not k.lod else (max(8, n // 8), size * 2.5)
+    t = 1 - (1 - (np.arange(n) + g.random(n)) / n * .99) ** .62
+    c = np.arange(n) * 2.39996 + g.normal(0, .15, n)
+    o = np.outer(np.cos(c), x) + np.outer(np.sin(c), y)
+    s = size * g.uniform(.8, 1.2, n) * (1 - .5 * t)
+    T = np.array([lin(q) for q in tints])[g.integers(0, len(tints), n)] * (g.uniform(.75, 1.2, n) * (.8 + .25 * t))[:, None]
+    with k.rounded(lambda V: (V - a) - np.outer((V - a) @ e, e) + .25 * R * e, .75):
+        k.grid(lambda u, v: a + np.outer(v * l, e) + (np.outer(np.cos(u * TAU), x) + np.outer(np.sin(u * TAU), y)) * (w(v) * .66)[:, None], 7, 5, Mat("leaf", "#ffffff", .8, wear=0, dirt=0, var=.25, cut=True), closed_u=True, sharp=180,
+               tint=lambda u, v: np.tile(lin(tints[2]) * .16 + lin("#4a5240") * .2, (len(u), 1)))
+        cards(k, "floret_1", a + np.outer(t * l, e) + o * (w(t) * g.uniform(.78, 1.08, n))[:, None] - unit(e + o * .4) * (s * .3)[:, None], unit(e * .75 + o * g.uniform(.35, 1.0, (n, 1))), o * .8 + e * .25 + g.normal(0, .3, (n, 3)), s, T, 1, 0)
 
 
 @kind("nasturtium", 5, YARD | {"tree_bed": 5, "alley": 1}, "flowers", scale=(.8, 1.3), budget=6500, grown=True)
@@ -328,10 +340,14 @@ def ceanothus(k):
     r, h, n, c = k.each([(.65, 1.0, 85, ("#6077b8", "#7288c4", "#5068a4")), (.9, .7, 110, ("#7a8fc8", "#8c9fd0", "#667cb4")), (.5, 1.4, 75, ("#5063ac", "#6074ba"))])
     g = np.random.default_rng((k.seed, 1))
     d, f = mound(k, r, h, "ceanothus", 0, "#f0f0ec", "#6c7a5c", .72, 1.0)
-    d, f = ball(n, .0, g), .94 + .1 * g.random(n)
-    C, i = d * [r, r, h] * f[:, None], np.arange(n)
-    for q in range(2):
-        blooms(k, C + d[i] * (.012 * q) + g.normal(0, .010, (n, 3)), d[i] + g.normal(0, .5, (n, 3)), .021, 3, c, cup=.3, wide=1.1, seed=5 + q, share=.35)
+    n = round(n * 2.6) if not k.lod else n
+    d, f = ball(n, .0, g), .86 + .12 * g.random(n)
+    C, e = d * [r, r, h] * f[:, None], unit(d + [0, 0, .45] + g.normal(0, .3, (n, 3)))
+    x = unit(np.cross(e, g.normal(0, 1, (n, 3))))
+    T, L = np.array([lin(q) for q in c])[g.integers(0, len(c), n)] * g.uniform(5.2, 7.2, (n, 1)), g.uniform(.07, .125, n) * (1 if not k.lod else 1.5)
+    with k.rounded(lambda V: V / np.array([r, r, h]) ** 2, .7):
+        for q in range(2):                                                                 # panicles as long as a finger, two pictures that cross
+            cards(k, "twig_echium_0", C, e, x if q else np.cross(e, x), L, np.clip(T, 0, 1.6), 1, 0)
 
 
 @kind("mexican_sage", 3, YARD | {"tree_bed": 2}, "flowers", scale=(.85, 1.25), budget=7500, grown=True)
