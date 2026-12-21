@@ -46,6 +46,7 @@ type Rows = Record<string, (number | string)[][]>;
 const RANGE: [RegExp, number, number][] = [
   [/^tree_|^palm_/, 1400, 45],
   [/^lamp_|^signal_(mast|pole|post)|^utility_pole|^muni_pole/, 700, 45],
+  [/^stadium_mast/, 1400, 60],
   [/^signal_head/, 500, 40],
   [/^parked_car/, 420, 16],
   [/^treefoot/, 130, 25],
@@ -68,7 +69,7 @@ const GROW = 1.2;
 const BEHIND = 2.5;
 
 /** What stands in the street but isn't missed for a second: its files, some nine megabytes, are fetched after the first picture (blender/props/bundle.py keeps them apart). */
-const LATE = /^(delineator|paystation|news_rack|bollard|lamp_(acorn|dragon|golden_triangle|path_of_gold)|bus_shelter|ad_column|street_toilet|flagpole|parklet|scooter|cyclist|cable_)/;
+const LATE = /^(delineator|paystation|news_rack|bollard|lamp_(acorn|dragon|golden_triangle|path_of_gold)|bus_shelter|ad_column|street_toilet|flagpole|stadium_mast|parklet|scooter|cyclist|cable_)/;
 
 /** From here on all looks of a car or a pole share the form of the first: paint and place tell them apart, and every look less is a handful of draws less. */
 const SHARED = 70;

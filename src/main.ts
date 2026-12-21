@@ -49,6 +49,7 @@ import { createFacadeMaterial } from "./buildings/material";
 import { Houses } from "./buildings/houses";
 import { loadBackdrop } from "./world/backdrop";
 import { createGroundMaterial, GROUND_LAYERS } from "./world/groundMaterial";
+import { treeDetail } from "./props-dev/trees";
 import { Props } from "./world/props";
 import { Roads } from "./world/roads";
 import { Signals } from "./world/signals";
@@ -108,6 +109,7 @@ async function start() {
   engine.useReverseDepthBuffer = engine.isNDCHalfZRange;
   const fit = quality(engine, new URLSearchParams(location.search)), share = Number(new URLSearchParams(location.search).get("share")), pace = new Pace(engine, !picture && !share && !location.search.includes("fixed"), picture ? 1e9 : fit.pixels, picture ? 1e9 : fit.scene, share);
   if (!picture) watchPrograms(engine, fit.card);
+  treeDetail(Number(new URLSearchParams(location.search).get("trees")) || Math.sqrt(fit.scene / 3.7e6));
   fineDetail(engine._gl, pace.first);
   readLinesOnce();
   wholeNumbersExact();
@@ -183,7 +185,8 @@ async function start() {
   shadows.filter = ShadowGenerator.FILTER_PCF;
   shadows.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
   shadows.transparencyShadow = true;
-  const sunMaps = sunShadows(shadows, [1, 1, 2, 4]);
+  // the first map reaches 20 m; what lies further off keeps its shadow for a frame, the second and third map taking turns
+  const sunMaps = sunShadows(shadows, [1, 2, 2, 4]);
   cullCascades(shadows);
   bindCascadesOnce(scene, shadows);
   sortDraws(scene);
