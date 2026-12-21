@@ -1,4 +1,5 @@
 import type { Engine } from "@babylonjs/core/Engines/engine";
+import type { Scene } from "@babylonjs/core/scene";
 import { troubles } from "./progress";
 import { sent } from "./turns";
 import { view } from "./view";
@@ -128,12 +129,32 @@ function time(gl: WebGL2RenderingContext): void {
   }
 }
 
+/** milliseconds spent since the last report in each part of a frame, and since when the part that runs now does */
+let laps: Record<string, number> = {}, since0 = 0;
+/** A frame begins. */
+export const lapStart = (): void => { since0 = performance.now(); };
+/** What has been done since the last call belongs to `part`. The clock may be coarse: over a thousand frames that evens out. */
+export function lap(part: string): void {
+  const now = performance.now();
+  laps[part] = (laps[part] ?? 0) + now - since0;
+  since0 = now;
+}
+/** The same inside scene.render(). */
+export function lapScene(s: Scene): void {
+  s.onBeforeActiveMeshesEvaluationObservable.add(() => lap("before"));
+  s.onAfterActiveMeshesEvaluationObservable.add(() => lap("sight"));
+  s.onBeforeRenderTargetsRenderObservable.add(() => lap("before"));
+  s.onAfterRenderTargetsRenderObservable.add(() => lap("shadows"));
+  s.onBeforeDrawPhaseObservable.add(() => lap("before"));
+  s.onAfterDrawPhaseObservable.add(() => lap("draw"));
+}
+
 const times: number[] = [], works: number[] = [];
 let since = 0, fast = 0, first = true, drawn = 0;
 const draws = (e: Engine) => (e as unknown as { _drawCalls: { current: number } })._drawCalls.current;            // since the start, nobody resets it
 /** `ms`: the last frame, `work`: how much of it our own program took; `calm`: the street is there and nothing hides it; `speed`: of the eye in m/s */
 export function pace(ms: number, work: number, calm: boolean, speed: number, engine: Engine, more: () => Record<string, unknown>): void {
-  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
+  if (!calm || document.hidden) { times.length = works.length = 0; since = 0; laps = {}; tasks.length = scripts.length = 0; asked.fresh = []; asked.mb = asked.mips = asked.room = 0; return; }
   if (!times.length) drawn = draws(engine);
   time(engine._gl as WebGL2RenderingContext);
   times.push(ms); works.push(work);
@@ -142,12 +163,12 @@ export function pace(ms: number, work: number, calm: boolean, speed: number, eng
   since += ms;
   if (since < 20000) return;
   const s = [...times].sort((a, b) => a - b), w = [...works].sort((a, b) => a - b), c = cards.splice(0).sort((a, b) => a - b), q = (f: number) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(1);
-  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), ...(c.length ? { gpu: +c[c.length >> 1].toFixed(1), gpu95: +c[Math.floor(c.length * 0.95)].toFixed(1) } : {}), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, ...more() });
+  send("pace", { ...(first ? { head, limits: limits(engine._gl as WebGL2RenderingContext), parallel: !!engine.getCaps().parallelShaderCompile } : {}), n: s.length, median: q(0.5), p95: q(0.95), p99: q(0.99), worst: q(1), work: +w[w.length >> 1].toFixed(1), work95: +w[Math.floor(w.length * 0.95)].toFixed(1), ...(c.length ? { gpu: +c[c.length >> 1].toFixed(1), gpu95: +c[Math.floor(c.length * 0.95)].toFixed(1) } : {}), draws: Math.round((draws(engine) - drawn) / s.length), fast: Math.round(fast), size: [engine.getRenderWidth(), engine.getRenderHeight()], share: +view.share.toFixed(2), troubles: troubles.length, parts: Object.fromEntries(Object.entries(laps).map(([k, v]) => [k, +(v / s.length).toFixed(2)])), ...more() });
   const busy = (f: Slow) => Math.round(tasks.reduce((n, [t, d]) => n + Math.max(0, Math.min(f.end, t + d) - Math.max(f.end - f.ms, t)), 0)) || undefined;
   const who = (f: Slow) => scripts.filter(([t, d]) => t < f.end && t + d > f.end - f.ms).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([, d, n]) => `${n} ${Math.round(d)}`);
   if (slow.length) send("slow", { frames: slow.map((f) => ({ ...f, end: undefined, busy: busy(f), who: who(f) })) });
   tasks = []; scripts = [];
   slow = [];
   first = false;
-  times.length = works.length = 0; since = 0; fast = 0;
+  times.length = works.length = 0; since = 0; fast = 0; laps = {};
 }
