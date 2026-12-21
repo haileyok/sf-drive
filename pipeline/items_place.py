@@ -199,6 +199,8 @@ class Place:
         if look is None:                                                              # another look than its neighbours
             there = self.seen(kind, p)
             n = next((m for m in ((n + q) % c["looks"] for q in range(c["looks"])) if m not in there), n)
+        if kind == "granny_cart" and n == 3 and place != "sidewalk_shop":              # those have a price on them
+            n = 1
         if kind == "wood_chair":                                                      # one has fallen over, one has a hole in its seat, one a note saying it is free: for the kerb
             n = (0, 4, 8)[n % 3] if place in ("shop_window", "cafe") else n - 3 if n in (3, 7) and place not in ("kerb_bulk", "alley") else n
         self.used.setdefault((kind, int(p[0] // 30), int(p[1] // 30)), []).append((p[0], p[1], n))
@@ -213,11 +215,11 @@ class Place:
 
     def group(self, place, n, key, o, along, out, room, against, first=None, same=.75, only=()):
         """A few things side by side. o: middle of the spot, along/out: unit vectors, room: length there is, against: they stand at a wall.
-        first: the kind to begin with, same: chance that the next thing is of the same group. only: nothing but these kinds."""
+        first: the kind to begin with, same: chance that the next thing is of the same group. only: nothing but these kinds (`kind:0,3`: nothing but these looks of it)."""
         deny = self.deny
         self.deny = {*deny, *(items_ground.HARD if items_ground.name(o + out * .5) in items_ground.SOFT else items_ground.GREEN)}
         try:
-            self._group(place, n, key, o, along, out, room, against, first if first not in self.deny else None, same, [k for k in only if k not in self.deny])
+            self._group(place, n, key, o, along, out, room, against, first if first not in self.deny else None, same, [k for k in only if k.partition(":")[0] not in self.deny])
         finally:
             self.deny = deny
 
@@ -228,8 +230,13 @@ class Place:
         at = -room / 2
         for i in range(n):
             k2 = (*key, i)
-            fresh = [k for k in only if k in OFTEN or not self.seen(k, o)] or only
+            fresh = [k for k in only if k in OFTEN or not self.seen(k.partition(":")[0], o)] or only
             kind = first if i == 0 else fresh[int(rnd("only", *k2) * len(fresh))] if only else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
+            kind, _, look = kind.partition(":")
+            if look:                             # one of those named, and not one that stands near already
+                l = [int(q) for q in look.split(",")]
+                l = [q for q in l if q not in self.seen(kind, o)] or l
+                look = l[int(rnd("which", *k2) * len(l))]
             c = CAT[kind]
             w, d = c["max"][0] - c["min"][0], c["max"][2] - c["min"][2]
             at += w / 2 + .04 + .5 * rnd("gap", *k2) ** 2
@@ -239,7 +246,7 @@ class Place:
             deep = -c["min"][2] + .015 if against and c["back"] else d / 2 + .06 + .22 * rnd("deep", *k2) if against else (rnd("deep", *k2) - .5) * .35
             p = o + along * at + out * deep
             at += w / 2
-            if self.free(p, min(w, d) * .5) and self.put(kind, p, None, np.arctan2(*out) + turn, k2, place):
+            if self.free(p, min(w, d) * .5) and self.put(kind, p, None, np.arctan2(*out) + turn, k2, place, look if look != "" else None):
                 self.block(p, max(w, d) * .5)
 
     def tables(self, n, key, o, along, out, room):
@@ -308,14 +315,26 @@ FIRST = {0: (.4, "sidewalk_shop", "flower_buckets flower_buckets basket_stack po
          7: (.7, "grocery", "produce_crate produce_crate fruit_stand fruit_stand ice_freezer banana_box vending_machine flower_buckets"), 8: (.3, "restaurant", "rope_stanchion half_barrel planter_barrier"),
          9: (.55, "sidewalk_shop", "book_cart book_cart book_cart record_bin postcard_rack"), 10: (.35, "sidewalk_shop", "flyers newspaper trash_bags pallet milk_crate")}
 TABLES = {2: .62, 3: .42, 8: .16}
+# Shops whose name says nothing: one of these lines each, so that what stands there belongs together.
+GOODS = {0: (.45, ("flower_buckets basket_stack wood_trough lucky_bamboo", "basin_stack broom_barrel:0,2,4 basket_stack basin_stack", "postcard_rack toy_tiers:2,3 tote_rack:0 magnet_board", "phone_rack cap_spinner:3 luggage_stack tote_rack:1",
+                   "ball_net trinket_bins:0,2 gumball_machine toy_tiers:1", "gumball_machine postcard_rack broom sale_table", "granny_cart:3 basin_stack trinket_bins:4,5 paper_parasols:3")),
+         1: (.5, ("clothes_rail clothes_rail tee_wall:3,5 cap_spinner:1", "clothes_rail scarf_ladder:0,1,2 tote_rack:2", "clothes_rail rubber_plant", "shoe_boxes:0,1 clothes_rail cap_spinner:0,3", "tote_rack:2,3,4 scarf_ladder:1,2 clothes_rail"))}
+# What a quarter is full of, whatever the shop is called: x0, z0, x1, z1, how likely, one of these lines each.
+LOCAL = ((640, 1300, 990, 2180, .78, ("trinket_bins trinket_bins paper_parasols:0,1 toy_tiers:4 lucky_bamboo", "tee_wall:0,2,4 magnet_board cap_spinner toy_tiers:0,1,2,3", "trinket_bins:1,3,4 lucky_bamboo scarf_ladder:1,2 postcard_rack", "basin_stack:0,1,3 shoe_boxes:2 trinket_bins broom_barrel:3",
+                                      "luggage_stack tote_rack:1,2 tee_wall:0,2 cap_spinner:0,3,4", "granny_cart:3 basin_stack trinket_bins:4,5 paper_parasols:3")),
+         (480, 640, 1010, 1270, .5, ("tee_wall:0,2,4 magnet_board cap_spinner toy_tiers:0,1,2,3", "luggage_stack tote_rack:1,2 cap_spinner:3", "postcard_rack tee_wall:0,2,5 cap_spinner:0,1", "scarf_ladder:0,1 tote_rack:2 cap_spinner:1,2", "phone_rack cap_spinner:3 luggage_stack")),
+         (-2560, -1006, -1850, -500, .75, ("tee_wall:1,3 cap_spinner:1,3 scarf_ladder:2,3", "scarf_ladder:1,3 tote_rack:3,4 clothes_rail trinket_bins:1", "clothes_rail tee_wall:1,5 shoe_boxes:1 sale_table", "tee_wall:1,3 postcard_rack magnet_board:1,3")),
+         (-420, -2300, 60, -1250, .6, ("shoe_boxes tote_rack:1 cap_spinner:0", "basin_stack trinket_bins:0,2,5 broom_barrel granny_cart:3", "phone_rack cap_spinner:3 tote_rack:1 luggage_stack", "ball_net toy_tiers:2 trinket_bins:0", "clothes_rail clothes_rail tee_wall:3,5 shoe_boxes:1", "scarf_ladder:3,4 basin_stack tote_rack:3")),
+         (100, 2200, 700, 2560, .5, ("tee_wall:0,2 magnet_board postcard_rack", "tote_rack:0,3 postcard_rack toy_tiers:2,3", "clothes_rail scarf_ladder:0,1 cap_spinner:2")))
+VAGUE = {-1, 5, 6, 9, 10, 16, 17, 20}      # names that fit any of it
 # What a shop puts out if its name says what it sells (the number of the name as in SHOWS of items_windows.py): how likely, and nothing but these kinds.
-OUTSIDE = {0: (.8, "step_ladder broom bucket terracotta_stack wheelbarrow garden_hose hand_truck bucket"), 1: (.6, "herb_crate herb_crate lavender_pot rosemary_pot basket_stack"), 2: (.2, "sale_table"), 3: (.5, "paint_tins step_ladder bucket"),
-           4: (0, ""), 5: (.35, "sale_table basket_stack"), 6: (.6, "postcard_rack magazine_rack"), 7: (.6, "kids_bike kids_scooter play_ball sale_table"), 8: (0, ""), 9: (0, ""), 10: (0, ""), 11: (.2, "umbrella_stand gumball_machine"),
-           12: (.85, "bicycle bicycle kids_bike bicycle bike_stand"), 13: (0, ""), 14: (.5, "dog_bowl pet_carrier"), 15: (.25, "bookshelf wood_chair"), 18: (.4, "shoe_rack sale_table"), 19: (.3, "hat_stand"), 20: (.2, "sale_table"), 21: (.15, "olive_pot"),
-           22: (.75, "clothes_rail nightstand wood_chair bookshelf floor_lamp picture_stack sale_table shoe_rack"), 23: (.65, "clothes_rail clothes_rail shoe_rack sale_table luggage_stack"), 24: (0, ""), 25: (0, ""),
+OUTSIDE = {0: (.85, "broom_barrel:0,1,2 broom_barrel:0,1 step_ladder broom bucket terracotta_stack wheelbarrow garden_hose hand_truck bucket"), 1: (.6, "herb_crate herb_crate lavender_pot rosemary_pot basket_stack"), 2: (.2, "sale_table"), 3: (.5, "paint_tins step_ladder bucket"),
+           4: (0, ""), 5: (.6, "basin_stack:0,1,3 basin_stack:0,1,3 sale_table basket_stack broom_barrel:0,2"), 6: (.65, "postcard_rack magazine_rack trinket_bins:2 broom_barrel:3 paper_parasols:0,1"), 7: (.75, "kids_bike kids_scooter ball_net ball_net toy_tiers:0,3 trinket_bins:0 paper_parasols:2 sale_table"), 8: (0, ""), 9: (.6, "basin_stack:0,2,4 basin_stack:0,2,4 broom_barrel:0,2,4 trinket_bins:5 granny_cart:3"), 10: (.35, "tote_rack:0,3 scarf_ladder:0,3 basket_stack"), 11: (.3, "umbrella_stand gumball_machine cap_spinner:3 paper_parasols:3"),
+           12: (.85, "bicycle bicycle kids_bike bicycle bike_stand"), 13: (0, ""), 14: (.5, "dog_bowl pet_carrier"), 15: (.25, "bookshelf wood_chair"), 16: (.4, "clothes_rail tote_rack:2 scarf_ladder:1,2"), 17: (.3, "scarf_ladder:0,2 tote_rack:4"), 18: (.65, "shoe_boxes shoe_boxes shoe_rack sale_table"), 19: (.55, "cap_spinner:0,1,2 cap_spinner:0,1,2 hat_stand"), 20: (.35, "sale_table shoe_boxes:2 cap_spinner:1"), 21: (.15, "olive_pot"),
+           22: (.75, "clothes_rail tote_rack:2,4 shoe_boxes:1 nightstand wood_chair bookshelf floor_lamp picture_stack sale_table shoe_rack"), 23: (.65, "clothes_rail clothes_rail tee_wall:5 tote_rack:2 shoe_boxes:1 shoe_rack sale_table luggage_stack"), 24: (0, ""), 25: (0, ""),
            71: (.95, "flower_buckets flower_buckets flower_buckets hydrangea_pot lavender_pot wood_trough citrus_pot"), 72: (.15, "olive_pot big_planter"), 73: (.5, "picture_stack wall_mirror"), 74: (.4, "terracotta_stack sale_table"), 75: (.1, "rubber_plant"),
-           77: (.95, "olive_pot rubber_plant cactus_pot fern_pot succulent_bowl plant_stand terracotta_stack agave_pot jade_pot citrus_pot"), 78: (0, ""), 79: (.5, "ice_freezer milk_crate vending_machine"), 82: (.5, "ice_freezer vending_machine milk_crate banana_box"),
-           86: (.65, "news_box magazine_rack gumball_machine postcard_rack vending_machine")}
+           77: (.95, "lucky_bamboo olive_pot rubber_plant cactus_pot fern_pot succulent_bowl plant_stand terracotta_stack agave_pot jade_pot citrus_pot"), 78: (0, ""), 79: (.5, "ice_freezer milk_crate vending_machine"), 82: (.5, "ice_freezer vending_machine milk_crate banana_box"),
+           86: (.65, "cap_spinner:3,4 phone_rack:1 news_box magazine_rack gumball_machine postcard_rack vending_machine")}
 
 
 def fitting(kind, shop, key):
@@ -347,7 +366,11 @@ def shop_front(P, r, n, d):
                     P.block(q, .45)
     p, place, first = FIRST[kind]
     p, only = OUTSIDE.get(r["name"], (p, ""))
-    if only := [k for k in only.split() if k in CAT]:
+    if kind in (0, 1) and (r["name"] in VAGUE or r["name"] not in OUTSIDE):
+        here = next((q for q in LOCAL if q[0] < m[0] < q[2] and q[1] < m[1] < q[3]), None) if d > 2.3 else None
+        p, lines = here[4:] if here else GOODS[kind] if not only else (p, (only,))
+        only = lines[int(rnd("line", *key) * len(lines))]
+    if only := [k for k in only.split() if k.partition(":")[0] in CAT]:
         if rnd("what", *key) < p:
             deny, P.deny = P.deny, ()
             P.group(place, 2 + int(rnd("ng", *key) * (5 if p > .7 else 3)), (*key, "g"), m + u * (rnd("pp", *key) - .5) * L * .2 + n * .04, u, n, L * .92, True, only=only)

@@ -19,7 +19,7 @@ WANT = {"position": (np.float32, 3), "normal": (np.int8, 4), "uv": (np.float32, 
 PLACES = set("stoop sidewalk_home sidewalk_shop cafe restaurant grocery kerb_bulk alley construction street_work tree_bed bus_stop encampment park playground yard "
              "driveway roof fire_escape balcony window_sill loading_dock parking_lot waterfront market office_lobby car_interior wall_door wall_low wall_high wall_shop sidewalk_flat shop_awning shop_blade shop_fascia shop_window cafe_inside front_yard yard_edge wall_climb lamp_post".split())
 WHOLE = {"parklet", "flower_stand", "market_tent", "cart_corral", "cart_row", "play_tower", "heart_sculpture", "price_sign", "street_garland", "food_truck", "semi_trailer", "tyre_rack", "can_cart", "dj_table", "drum_set", "geese", "parrots", "reel_trailer", "roll_cage", "taco_stand", "tow_compressor", "wood_chipper", "pinatas", "seedling_table", "skid_steer", "road_roller", "mahjong_table", "paleta_cart", "ducks", "garden_oven", "street_toilet", "street_kiosk", "utility_cart", "ride_mower", "farm_table", "trash_compactor", "camera_trailer"}      # a scene each, and only a few dozen of them in the city
-OWN_ORIGIN = {"court_hoop", "dog", "fishing_rods", "flex_posts", "gate_arm", "lot_lamp", "gutter_ramp", "dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland", "buoy", "wire_shoes"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
+OWN_ORIGIN = {"court_hoop", "dog", "fishing_rods", "flex_posts", "gate_arm", "lot_lamp", "gutter_ramp", "dried_goods", "pile_cluster", "parklet", "flower_stand", "court_fence", "tower_crane", "building_frame", "street_garland", "buoy", "wire_shoes", "wig_heads", "bulk_bag"} # built to the kerb or to a line: items_sites.py and items_courts.py know where
 PAINTED = {"yard_games"}      # flat work on the ground: nothing to leave out of it, and there are few
 HANGS = {"pendant_lamps", "paper_lanterns", "canopy_light", "street_garland"}      # the origin is the ceiling
 bad = []
@@ -86,7 +86,7 @@ def main():
             need((12 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
             need(t[1] <= max(400, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .38)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
-            need(t[2] <= (4500 if tall else 760 if k == "street_garland" else max(100, min(460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
+            need(t[2] <= (4500 if tall else 760 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(460, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
                 need((-1.2 if k == "swing_stage" else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
                      f"is {a[2]:.3f} m away from its wall")

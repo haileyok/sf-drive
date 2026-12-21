@@ -101,7 +101,7 @@ def mesh_sacks(k):
     """onions, potatoes, oranges, lemons, shallots and cabbages in sacks of net, tied at the ear"""
     n = k.n
     fruit, net, r = k.each([(["#c98a3a", "#a8662a", "#d8a65a"], "#c8402c", .040), (["#a88a5c", "#8a6f46", "#bfa070"], "#c9a84a", .044), (["#e08a26", "#d2741c", "#e89a34"], "#d8402a", .039),
-                            (["#d8b83a", "#e0c44a", "#bfa42c"], "#d8c03a", .034), (["#8a3a4a", "#6a2a3a", "#a2606a"], "#7a4a9a", .027), (["#8fae6a", "#a9c086", "#76965a"], "#4a8a4a", .078)])
+                            (["#d8b83a", "#e0c44a", "#bfa42c"], "#d8c03a", .040), (["#8a3a4a", "#6a2a3a", "#a2606a"], "#7a4a9a", .027), (["#8fae6a", "#a9c086", "#76965a"], "#4a8a4a", .078)])
     m = Mat("canvas", net, .7, wear=0, dirt=.2)
     near = k.lod == 0
 
