@@ -39,8 +39,9 @@ def nets(D, lo, cell):
     return lo + acc.reshape(-1, 3)[ix] / cnt.ravel()[ix, None] * cell, back[np.concatenate(quads)]
 
 
-def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor=None, seed=0, hair=None):
-    """limbs: (a, b, radius at a, radius at b[, flat = (axis, factor)]); melt: how far they run into each other; rough: height of tufts of the coat; hair: (how many, length, width) of the single hairs that lie on it, towards the tail and down"""
+def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor=None, seed=0):
+    """limbs: (a, b, radius at a, radius at b[, flat = (axis, factor)]); melt: how far they run into each other; rough: height of tufts of the coat
+    -> skin(point, direction, radius) finds the place of an eye, strands(...) lays the coat on"""
     cell = cell * (1.5 if k.lod else 1)
     A = np.array([[*q[0]] for q in limbs], float)
     B = np.array([[*q[1]] for q in limbs], float)
@@ -72,27 +73,39 @@ def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor
         g = np.stack([dist(V + e) - dist(V - e) for e in np.eye(3) * cell * .2], -1) / (cell * .4)
         V = V - g * (dist(V) / np.maximum((g * g).sum(1), .2))[:, None]
     k.add(V, F, mat, sharp=180, tint=tint)
-    if hair and not k.lod:      # slivers that lie on the skin and are lit like it, so that the coat has a grain and the outline is not a smooth one
-        rg, (many, long, wide) = np.random.default_rng((seed, 91)), hair
+    def strands(many, long, bare=(), curl=0):
+        """Locks of hair on small cards that lie on the skin and are lit like it: a coat with a grain, and an outline that isn't a smooth one. long: how long, in metres, at a place; bare: (point, radius) without any"""
+        if k.lod:
+            return
+        rg = np.random.default_rng((seed, 91))
         T = np.concatenate([F[:, :3], F[:, [0, 2, 3]]]) if F.shape[1] == 4 else F
         area = np.linalg.norm(np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]), axis=1)
         w = rg.dirichlet((1, 1, 1), many)
         P = (V[T[rg.choice(len(T), many, p=area / area.sum())]] * w[:, :, None]).sum(1)
+        for c, r in bare:
+            P = P[np.linalg.norm(P - c, axis=1) > r]
+        P = P[P[:, 2] > .006]
+        m = len(P)
         N = np.stack([dist(P + e) - dist(P - e) for e in np.eye(3) * cell * .3], -1)
         N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
-        d = np.array([0, .75, -.65]) + rg.normal(0, .28, (many, 3))
+        d = np.array([0, .75, -.65]) + rg.normal(0, .20, (m, 3))
         d -= (d * N).sum(1, keepdims=True) * N
         d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
-        s, L = np.cross(d, N), (long(P) if callable(long) else np.full(many, float(long))) * rg.uniform(.6, 1.3, many)
-        half = wide * rg.uniform(.7, 1.3, many) / 2
-        tip = P + d * (L * .95)[:, None] + N * (L * rg.uniform(.10, .38, many))[:, None]
-        q = np.concatenate([P + s * half[:, None] + N * .0004, P - s * half[:, None] + N * .0004, tip])
-        c = tint(P) * rg.uniform(.80, 1.18, many)[:, None]
-        i = np.arange(many)
-        f = np.stack([i, i + many, i + 2 * many], -1)
-        f = np.where(((np.cross(q[f[:, 1]] - q[f[:, 0]], q[f[:, 2]] - q[f[:, 0]]) * N).sum(1) < 0)[:, None], f[:, ::-1], f)
-        k.add(q, f, mat, sharp=180, solid=False, tint=np.concatenate([c * .82, c * .82, c * 1.14]))
-        k.parts[-1]["out"], k.parts[-1]["amount"] = k.place(q + np.concatenate([N] * 3)) - k.place(q), .9
+        s, L = np.cross(d, N), long(P) * rg.uniform(.75, 1.25, m)
+        half, lift = .34 * L, L * rg.uniform(.10, .30, m)
+        up = N * .0006
+        q = np.stack([P - s * half[:, None] + up, P + s * half[:, None] + up, P + s * half[:, None] + d * L[:, None] + N * lift[:, None], P - s * half[:, None] + d * L[:, None] + N * lift[:, None]], 1).reshape(-1, 3)
+        q[:, 2] = np.maximum(q[:, 2], .002)
+        c = np.repeat(np.clip(tint(P) * rg.uniform(.95, 1.45, m)[:, None], 0, .95), 4, 0)
+        half_ = rg.random(m) < .5
+        for one in (0, 1):      # both pictures of a lock, or both ways round
+            i = np.flatnonzero(half_ == bool(one))
+            f = i[:, None] * 4 + np.arange(4)
+            uv = np.tile([[0, 0], [1, 0], [1, 1], [0, 1]] if one else [[1, 0], [0, 0], [0, 1], [1, 1]], (len(i), 1))
+            pick = f.reshape(-1)
+            k.add(q[pick], np.arange(len(pick)).reshape(-1, 4), Mat("fleece", label=f"hair_{curl}", rough=.88, wear=0, dirt=.05, var=.02, dust=0), uv=uv, sharp=180, solid=False, tint=c[pick])
+            n4 = np.repeat(N[i], 4, 0)
+            k.parts[-1].update(out=k.place(q[pick] + n4) - k.place(q[pick]), amount=1.0, coat=True)
 
     def skin(p, d, r):
         """a ball of radius r that looks out of the body by a third: from p along d to the surface"""
@@ -101,7 +114,7 @@ def flesh(k, limbs, mat, tint, cell=.014, melt=.035, rough=0.0, grain=.05, floor
         P = np.asarray(p, float) + t[:, None] * d
         out = dist(P) > 0
         return P[int(np.argmax(out))] - d * r * .35 if out.any() else np.asarray(p, float)
-    return skin
+    return skin, strands
 
 
 FUR = Mat("fleece", "#ffffff", .92, wear=0, dirt=.05, var=.02, scale=.5, dust=0)
@@ -119,7 +132,7 @@ def P3(f, u, s=0.0):
 
 
 DOGS = [dict(n="retriever", H=.56, c=("#c08a4e", "#e2bd84", "#8f5f30"), pose="sit", ear="flop", snout=1.0, fat=1.05, tuft=.018, leash="#a8281e"),
-        dict(n="shepherd", H=.62, c=("#8a6238", "#c49a66", "#1c1815"), pose="stand", ear="up", snout=1.15, fat=.98, tuft=.014, saddle=1, leash="#2a2c2e"),
+        dict(n="shepherd", H=.62, c=("#8a6238", "#c49a66", "#1c1815"), pose="stand", ear="up", snout=.98, fat=1.0, tuft=.014, saddle=1, leash="#2a2c2e"),
         dict(n="frenchie", H=.31, c=("#6f6a66", "#8a8580", "#4a4643"), pose="sit", ear="bat", snout=.30, fat=1.45, tuft=0, leash="#c8842a", chest="#d9d3c8"),
         dict(n="corgi", H=.30, c=("#bd7a3a", "#d99a58", "#8f5526"), pose="stand", ear="up", snout=.85, fat=1.35, tuft=.010, long=1.35, short=.62, chest="#eee6d8", leash="#23508a"),
         dict(n="terrier", H=.38, c=("#d8cbb0", "#e9dfca", "#a08860"), pose="stand", ear="tip", snout=.95, fat=1.05, tuft=.020, beard=1, leash="#7a2a24"),
@@ -146,7 +159,7 @@ COYOTES = [dict(c=("#75644e", "#a39276", "#3a332c"), pose="stand"), dict(c=("#7f
 @kind("coyote", len(COYOTES), {}, "animals", scale=(.94, 1.06), budget=7800, coarse=760)
 def coyote(k):
     """the wild ones of the hills and the large parks: lean, grey and sand, black along the back, brush hanging"""
-    _dog(k, {**COYOTES[k.n], **dict(n="coyote", H=.55, ear="up", snout=1.30, fat=1.0, tuft=.012, saddle=1, long=1.06)})
+    _dog(k, {**COYOTES[k.n], **dict(n="coyote", H=.55, ear="up", snout=1.05, fat=1.0, tuft=.014, saddle=1, long=1.06, eye="#9a6a24")})
 
 
 def _dog(k, d):
@@ -182,7 +195,7 @@ def _dog(k, d):
             add((.24, .20, s * .13), (.14, .07, s * .17), .080, .056), add((.14, .07, s * .17), (.48, .05, s * .13), .052, .040), add((.48, .05, s * .13), (.58, .04, s * .13), .040, .046)
             add((-.44, .20, s * .13), (-.20, .16, s * .24), .150 * fat ** .5, .080), add((-.20, .14, s * .24), (-.40, .05, s * .25), .062, .040), add((-.40, .05, s * .25), (-.16, .04, s * .27), .038, .044)
         tail = [(-.62, .10), (-.82, .05), (-.98, .045)]
-    nk = .115 * fat ** .6
+    nk = (.115 + 1.4 * max(0, d["tuft"] - .004)) * fat ** .6
     add(neck, head, nk * 1.12, nk * .92), add((neck[0] - .12, neck[1] - .16), neck, nk * 1.35, nk * 1.12)
     for a, b, r, s in zip(tail, tail[1:], (.045, .036), (.036, .020)):
         add(a, b, r * (2.1 if d["n"] == "coyote" else 1.5 if d["tuft"] > .012 else .8), s * (2.3 if d["n"] == "coyote" else 1.5 if d["tuft"] > .012 else .7))
@@ -190,13 +203,15 @@ def _dog(k, d):
     big = 1.28 if H < .34 else 1.0
     c, sn_ = math.cos(turn), math.sin(turn)
     look = lambda f, u, s: (head[0] + big * (f * c - s * sn_), head[1] + big * u, big * (s * c + f * sn_))  # noqa: E731
-    w = .112 * (1.1 if fat > 1.2 else 1.0)
+    w = .119 * (1.1 if fat > 1.2 else 1.0)
     add(look(.0, .03, 0), look(.06, .035, 0), w * big, w * .92 * big)
     tip = .06 + .22 * sn
-    add(look(.08, -.005, 0), look(tip, -.028, 0), .066 * big * (1.15 if sn < .6 else 1), .044 * big * (1.35 if sn < .6 else 1))
+    add(look(.08, -.005, 0), look(tip, -.028, 0), .066 * big * (1.15 if sn < .6 else 1), .048 * big * (1.35 if sn < .6 else 1))
     add(look(.05, -.045, 0), look(tip - .03, -.066, 0), .050 * big, .026 * big)
     for s in (-1, 1):
         add(look(.03, -.03, s * .055), look(.07, -.03, s * .05), .046 * big, .036 * big)
+        add(look(.055, .062, s * .040), look(.085, .040, s * .040), .034 * big, .022 * big)      # brow, then the flap of the lip
+        add(look(tip * .62, -.050, s * .030), look(tip - .045, -.052, s * .020), .034 * big, .026 * big)
     if d.get("beard"):
         add(look(tip - .06, -.07, 0), look(tip - .03, -.13, 0), .045, .022)
     hc = P3(*head) * H
@@ -224,25 +239,26 @@ def _dog(k, d):
             t = (vnoise(V, .032, 5, 1) > .71).astype(float)[:, None]
             q = q * (1 - t) + lin("#1a1817") * t
         return q * (.78 + .44 * vnoise(V * [1, 1, .5], .018, 3 + k.n, 2))[:, None]
-    skin = flesh(k, J, FUR, coat, cell=.0200 * (H / .5) ** .8, melt=.055 * H, rough=d["tuft"], grain=.05 if d["n"] != "poodle" else .028, floor=0, seed=k.n,
-                 hair=(2200, (.015 + 1.5 * d["tuft"]) * (H / .5) ** .5, (.0036 + .10 * d["tuft"]) * (H / .5) ** .5))
+    skin, strands = flesh(k, J, FUR, coat, cell=.0262 * (H / .5) ** .8 * (1.1 if d["n"] == "mop" else 1), melt=.040 * H, rough=d["tuft"], grain=.05 if d["n"] != "poodle" else .028, floor=0, seed=k.n)
 
     # ears
     at = lambda f, u, s: P3(*look(f, u, s)) * H  # noqa: E731
+    eyes = []
     for s in (-1, 1):
         kindof = d["ear"]
         if kindof in ("up", "bat"):
-            r, h = (.055, .135) if kindof == "up" else (.062, .15)
+            r, h = (.066, .165) if d["n"] == "coyote" else (.055, .135) if kindof == "up" else (.062, .15)
             o, t = at(-.01, .085, s * .068), at(-.02, .085 + h, s * (.085 if kindof == "up" else .13))
             side = at(0, 0, s * 1) - at(0, 0, 0)
             side /= np.linalg.norm(side)
             fr = at(1, 0, 0) - at(0, 0, 0)
             fr /= np.linalg.norm(fr)
+            side, fr = side * .80 - fr * .60, fr * .80 + side * .60      # they listen half to the side
 
             def ear(u, v, o=o, t=t, side=side, fr=fr, r=r):
                 w_ = r * big * H * np.sqrt(np.clip(1 - v ** (1.6 if kindof == "up" else 3), 0, 1)) * 1.1
                 a = (u - .5) * 2
-                return o + np.outer(v, t - o) + np.outer(a * w_, side * .75 - fr * .1 * 1) + np.outer(-(1 - a ** 2) * r * .5 * big * H * (1 - v * .5), fr)
+                return o + np.outer(v, t - o) + np.outer(a * w_, side) + np.outer(-(1 - a ** 2) * r * .5 * big * H * (1 - v * .5), fr)
             k.grid(ear, 6, 6, FUR, thick=.010 * H + .002, tint=lambda u, v: (base if d["n"] != "corgi" else base) * (.85 + .2 * u)[:, None])
         else:
             drop = {"flop": .17, "tip": .085}[kindof]
@@ -255,9 +271,39 @@ def _dog(k, d):
                 q = np.stack([look(f_, u_, s_) for f_, u_, s_ in zip(-.005 + a * wd + .02 * v, .072 - drop * np.clip(v, 0, 1) ** 1.2 + (.030 * np.sin(v * 3) if kindof == "tip" else .012 * np.sin(v * 3)), s * (.083 + out))])
                 return np.column_stack([q[:, 2], -q[:, 0], q[:, 1]]) * H
             k.grid(ear, 5, 7, FUR, thick=.012 * H + .002 + d["tuft"] * .5, tint=lambda u, v: (dark if d["n"] in ("retriever", "spotted", "terrier") else base) * (.8 + .3 * v)[:, None])
-        r = .0165 * H * big + .001
-        ball(k, skin(at(.03, .030, s * .030), (at(1, .12, s * .62) - at(0, 0, 0)), r), r, EYE, 9)
-    ball(k, skin(at(tip - .06, -.012, 0), at(1, .1, 0) - at(0, 0, 0), .023 * H * big), .023 * H * big, NOSE, 10, sz=.8)
+        # an eye: brown and wet, black in its middle, in a dark rim that hides half of it
+        r = .0150 * H * big + .001
+        to = at(1, .06, s * .62) - at(0, 0, 0)
+        to /= np.linalg.norm(to)
+        q = skin(at(.03, .026, s * .030), to, r)
+        eyes.append((q, r * 1.9))
+        ball(k, q, r, EYE.but(tint=lin(d.get("eye", "#2c1609"))), 9), ball(k, q + to * r * .34, r * .74, EYE, 8)
+        side = np.cross(to, [0, 0, 1])
+        side /= np.linalg.norm(side)
+        up_ = np.cross(side, to)
+        lid = Mat("leather", "#191412", .6, wear=0, dirt=0)
+        a = np.linspace(0, TAU, 12)[:-1]
+        k.tube([q + to * r * .30 + r * (1.06 * math.cos(z) * side + .80 * math.sin(z) * up_) for z in a], .24 * r, lid, 5, closed=True, up=to, simplify=False)
+    # nose: broad, with two holes; and the line of the mouth
+    fwd, across = at(1, 0, 0) - at(0, 0, 0), at(0, 0, 1) - at(0, 0, 0)
+    fwd, across = fwd / np.linalg.norm(fwd), across / np.linalg.norm(across)
+    r = .021 * H * big
+    q = skin(at(tip - .06, -.014, 0), at(1, .1, 0) - at(0, 0, 0), r)
+    for s in (-1, 1):
+        ball(k, q + across * s * r * .42, r * .86, NOSE, 9, sz=.86), ball(k, q + across * s * r * .62 + fwd * r * .62 - [0, 0, r * .12], r * .30, NOSE.but(tint=lin("#050404")), 6)
+        line = [skin(at(tip - .050 - f, -.052 - .10 * f, 0), across * s + [0, 0, -.22] + fwd * max(0, .9 - 14 * f), .0016 * H) for f in np.linspace(0, .075 + .06 * sn, 6)]
+        k.tube(line, .0042 * H * big, Mat("leather", "#17100e", .7, wear=0, dirt=0), 4, simplify=False)
+    eyes += [(q, r * 1.8)]
+    face, long = at(tip * .5, -.01, 0), (.013 + 1.25 * d["tuft"]) * (H / .5) ** .5
+
+    def grown(P):
+        """short on the face and the legs, longest at the neck, the back of the thighs and the tail"""
+        f, u = -P[:, 1] / H, P[:, 2] / H
+        n = np.clip(1.6 - np.linalg.norm(P - P3(neck[0], neck[1] - .08) * H, axis=1) / (.22 * H), 0, 1) + (f < -.45) * (.9 if d["tuft"] > .008 else 0)
+        n = long * (.85 + .55 * np.minimum(n, 1) * (d["tuft"] > .008))
+        n = np.where(np.linalg.norm(P - face, axis=1) < .17 * H * big, np.minimum(n, .42 * long + .004 * H), n)
+        return np.where(u < .30 * sh if pose == "stand" else (u < .14), .6 * n, n)
+    strands(1400, grown, eyes, int(d["n"] in ("poodle", "mop", "terrier")))
     if "leash" not in d:
         return
     # collar and lead
@@ -327,20 +373,25 @@ def cat(k):
             p = np.maximum(p, np.clip((.085 - np.linalg.norm(V / H - face / H, axis=1)) * 22, 0, 1))[:, None]
             o = o * (1 - p) + c[2] * p
         return o * (.78 + .44 * vnoise(V * [1, 1, .5], .010, 9, 2))[:, None]
-    skin = flesh(k, J, FUR.but(scale=.35), coat, cell=.0104, melt=.016, rough=.004, grain=.02, floor=0, seed=n, hair=(2400, .017, .0030))
+    skin, strands = flesh(k, J, FUR.but(scale=.35), coat, cell=.0125, melt=.016, rough=.004, grain=.02, floor=0, seed=n)
+    eyes = []
     at = lambda f, u, s: P3(*look(f, u, s)) * H  # noqa: E731
     fr, side = at(1, 0, 0) - at(0, 0, 0), at(0, 0, 1) - at(0, 0, 0)
     fr, side = fr / np.linalg.norm(fr), side / np.linalg.norm(side)
     for s in (-1, 1):
         o, t_ = at(-.01, .075, s * .070), at(-.005, .195, s * .098)
         k.grid(lambda u, v, o=o, t_=t_: o + np.outer(v, t_ - o) + np.outer((u - .5) * 2 * .052 * H * (1 - v) ** .8, side) + np.outer((1 - (2 * u - 1) ** 2) * -.026 * H * (1 - v), fr), 4, 4, FUR, thick=.003, tint=lambda u, v: np.repeat((c[1] if mode in ("point",) else c[0])[None], len(u), 0))
-        q = skin(at(.02, .016, s * .030), fr + side * s * .42 + [0, 0, .10], .0078)
-        ball(k, q, .0078, Mat("ceramic", k.each(["#b8a23a", "#c8a828", "#c88a28", "#7aa05a", "#a8b83a", "#c8a828", "#5a90c0", "#c8982a", "#8aa85a"]), .05, wear=0, dirt=0), 9)
-        k.box(tuple(q + (fr + side * s * .3) * .0068), (.0026, .0026, .0100), EYE, .0005)
+        q = skin(at(.02, .016, s * .030), fr + side * s * .42 + [0, 0, .10], .0070)
+        ball(k, q, .0070, Mat("ceramic", k.each(["#8a7a2c", "#94801f", "#8f6420", "#5c7a44", "#7c8a30", "#94801f", "#47718f", "#8f6f22", "#67804a"]), .05, wear=0, dirt=0), 9)
+        eyes.append((q, .0125))
+        ball(k, q + (fr + side * s * .3) * .0040, .0033, EYE, 7, sz=1.7)
+        k.tube([q + fr * .0022 + side * .0074 * math.cos(z) + np.array([0, 0, .0056 * math.sin(z)]) for z in np.linspace(0, TAU, 11)[:-1]], .0016, Mat("leather", "#241c18", .6, wear=0, dirt=0), 4, closed=True, up=fr, simplify=False)
         for i in range(3):      # whiskers
             a = at(.13, -.045 + .008 * i, s * .035)
             k.tube([a, a + side * s * .035 + fr * .004 + [0, 0, .004 * (i - 1)]], .0003, Mat("plastic", "#e9e6de", .4, wear=0, dirt=0), 3, detail=True)
     ball(k, skin(at(.05, -.030, 0), fr, .0045), .0045, Mat("leather", "#8a4a46" if mode not in ("plain",) else "#1b1718", .5, wear=0, dirt=0), 7, sz=.7)
+    head_ = at(.03, 0, 0)
+    strands(1300, lambda P: np.where(np.linalg.norm(P - head_, axis=1) < .15 * H, .011, np.where(P[:, 2] < .10 * H, .010, .019)), [*eyes, (at(.12, -.035, 0), .011)])
 
 
 @kind("squirrel", 4, {"park": 3, "tree_bed": 1, "yard": 1}, "animals", scale=(.92, 1.08), budget=5200, coarse=380)
@@ -374,9 +425,13 @@ def squirrel(k):
         e = np.min([np.linalg.norm(V / H - P3(*p), axis=1) for p in tl[1:]], 0)[:, None]
         o = np.where(t, dark * (1 - .5 * np.clip(e * 7 - .5, 0, 1)) + pale * .5 * np.clip(e * 7 - .5, 0, 1), o)
         return o * (.7 + .6 * q)
-    skin = flesh(k, J, FUR.but(scale=.3), coat, cell=.0074, melt=.010, rough=.007, grain=.012, floor=0, seed=n, hair=(2300, lambda P: .011 + .022 * np.clip((P[:, 1] - .055) * 30, 0, 1), .0028))
+    skin, strands = flesh(k, J, FUR.but(scale=.3), coat, cell=.0074, melt=.010, rough=.007, grain=.012, floor=0, seed=n)
+    eyes = []
     for s in (-1, 1):
-        ball(k, P3(hd[0] - .02, hd[1] + .13, s * .075) * H, .0085, FUR.but(tint=base), 8, sz=1.4), ball(k, skin(P3(hd[0] + .05, hd[1] + .02, s * .02) * H, (s, -.45, .15), .0046), .0046, EYE, 8)
+        ball(k, P3(hd[0] - .02, hd[1] + .13, s * .075) * H, .0085, FUR.but(tint=base), 8, sz=1.4)
+        eyes.append((skin(P3(hd[0] + .05, hd[1] + .02, s * .02) * H, (s, -.45, .15), .0046), .007))
+        ball(k, eyes[-1][0], .0046, EYE, 8)
+    strands(1300, lambda P: .009 + .020 * np.clip((P[:, 1] - .055) * 30, 0, 1), eyes)
     if n % 2 == 0:
         ball(k, P3(.27, .62, 0) * H, .0095, Mat("wood", "#8a5a2c", .5, wear=0, dirt=.1), 9)
 

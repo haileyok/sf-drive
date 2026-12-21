@@ -127,14 +127,14 @@ def read(path):
     return out
 
 
-def split(lib, meshes):
-    """every mesh of the library -> the small files; what is no longer in it goes. -> bytes, files"""
+def split(lib, meshes, part=False):
+    """every mesh of the library -> the small files; what is no longer in it goes (not if it is only a part of the library). -> bytes, files"""
     files = {}
     for m in meshes:
         kind, look, lod = m["name"].rsplit(".", 2)
         files.setdefault(f"{kind}.{look}.l0.sfm" if lod == "l0" else f"{kind}.{lod}.sfm", []).append(m)
     for f in lib.glob("*.l[012].sfm"):
-        if f.name not in files:
+        if f.name not in files and not part:
             f.unlink()
     return sum(write(lib / f, ms, int(f[-5])) for f, ms in files.items()), len(files)
 

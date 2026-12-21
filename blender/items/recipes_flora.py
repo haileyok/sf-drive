@@ -85,7 +85,7 @@ def fol(k, P, D, L, w, tints, up=(0, 0, 1), curl=.3, fold=.2, shape=OVAL, nt=3, 
     k.add(V.reshape(-1, 3), (F[None] + (np.arange(n) * len(t))[:, None, None]).reshape(-1, F.shape[1]), mat, np.tile(uv[F].reshape(-1, 2), (n, 1)), tint=T.reshape(-1, 3), sharp=70)
 
 
-def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, eye_r=.22, dark=.8):
+def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, eye_r=.22, dark=.8, fine=True):
     """flowers of m petals at C, facing N, radius r; eye: colour of the middle. Far away each is a square"""
     g = np.random.default_rng((k.seed, seed))
     C, N = np.asarray(C, float), unit(np.asarray(N, float))
@@ -109,16 +109,33 @@ def blooms(k, C, N, r, m, tints, cup=.3, wide=.55, share=.5, seed=2, eye=None, e
     q = math.pi / m * wide * 1.6
     ray = lambda ang, s: (np.cos(ang)[..., None] * e1[:, None] + np.sin(ang)[..., None] * e2[:, None]) * (r[:, None, None] * s)  # noqa: E731
     lift = lambda s: N[:, None] * (r[:, None, None] * s)  # noqa: E731
+    if fine and np.mean(r) > .028 and n * m <= 480:                                                 # large ones that are looked at: petals with a round outline, hollow along the middle, tips bent back
+        s = g.uniform(.9, 1.1, (n, m))[..., None]
+        V = np.stack([C[:, None] + 0 * ray(a, 1), C[:, None] + ray(a - q * .92, .50) + lift(cup * .42), C[:, None] + ray(a, .52) + lift(cup * .30), C[:, None] + ray(a + q * .92, .50) + lift(cup * .42),
+                      C[:, None] + ray(a - q * .55, .86) * s + lift(cup * .90), C[:, None] + ray(a, .88) * s + lift(cup * .80), C[:, None] + ray(a + q * .55, .86) * s + lift(cup * .90), C[:, None] + ray(a, 1.02) * s + lift(cup * .93)], 2)
+        F = np.array([[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2], [2, 5, 6], [2, 6, 3], [4, 7, 5], [5, 7, 6]])
+        uv = np.array([[.5, .02], [.15, .45], [.5, .5], [.85, .45], [.22, .82], [.5, .85], [.78, .82], [.5, .99]])
+        T = col[:, None, None] * np.array([dark, .97, .88, .97, 1.08, 1.0, 1.08, 1.1])[None, None, :, None]
+        k.add(V.reshape(-1, 3), (F[None] + (np.arange(n * m) * 8)[:, None, None]).reshape(-1, 3), PETAL, np.tile(uv[F].reshape(-1, 2), (n * m, 1)), tint=np.broadcast_to(T, (n, m, 8, 3)).reshape(-1, 3), sharp=75)
+    else:
+        blooms_small(k, C, n, m, ray, lift, a, q, cup, dark, col)
+    if eye:
+        blooms_eye(k, C, N, n, r, cup, eye, eye_r, ray, lift)
+
+
+def blooms_small(k, C, n, m, ray, lift, a, q, cup, dark, col):
     V = np.stack([C[:, None] + 0 * ray(a, 1), C[:, None] + ray(a - q, .66) + lift(cup * .5), C[:, None] + ray(a, 1) + lift(cup), C[:, None] + ray(a + q, .66) + lift(cup * .5)], 2)
     T = col[:, None, None] * np.array([dark, 1, 1.08, 1])[None, None, :, None]
     k.add(V.reshape(-1, 3), np.arange(n * m * 4).reshape(-1, 4), PETAL, np.tile([[.5, .1], [.1, .5], [.5, .9], [.9, .5]], (n * m, 1)), tint=np.broadcast_to(T, (n, m, 4, 3)).reshape(-1, 3), sharp=60)
-    if eye:
-        s = 5
-        b = (np.arange(s) / s * TAU)[None] + 0 * r[:, None]
-        E = np.concatenate([(C + N * (r * (max(0, cup) * .25 + .10))[:, None])[:, None], C[:, None] + ray(b, eye_r) + lift(max(0, cup) * .2 + .03)], 1)
-        f = np.stack([np.zeros(s, int), 1 + np.arange(s), 1 + (np.arange(s) + 1) % s], -1)
-        uv = np.concatenate([[[.5, .5]], np.column_stack([.5 + .3 * np.cos(b[0]), .5 + .3 * np.sin(b[0])])])
-        k.add(E.reshape(-1, 3), (f[None] + (np.arange(n) * (s + 1))[:, None, None]).reshape(-1, 3), PETAL.but(tint=lin(eye)), np.tile(uv[f].reshape(-1, 2), (n, 1)), sharp=60)
+
+
+def blooms_eye(k, C, N, n, r, cup, eye, eye_r, ray, lift):
+    s = 5 if np.mean(r) < .028 else 8
+    b = (np.arange(s) / s * TAU)[None] + 0 * r[:, None]
+    E = np.concatenate([(C + N * (r * (max(0, cup) * .25 + .10))[:, None])[:, None], C[:, None] + ray(b, eye_r) + lift(max(0, cup) * .2 + .03)], 1)
+    f = np.stack([np.zeros(s, int), 1 + np.arange(s), 1 + (np.arange(s) + 1) % s], -1)
+    uv = np.concatenate([[[.5, .5]], np.column_stack([.5 + .3 * np.cos(b[0]), .5 + .3 * np.sin(b[0])])])
+    k.add(E.reshape(-1, 3), (f[None] + (np.arange(n) * (s + 1))[:, None, None]).reshape(-1, 3), PETAL.but(tint=lin(eye)), np.tile(uv[f].reshape(-1, 2), (n, 1)), sharp=60)
 
 
 def discs(k, C, N, r, tints, middle, seed=2, share=.5):
@@ -301,7 +318,7 @@ def rhododendron(k):
     d, f = mound(k, r, h, "laurel", 1, "#f4f6e4", "#a0a890", .85, 1.0, n=64)
     for i in g.permutation(44)[:n]:
         c0 = d[i] * [r, r, h] * f[i] * 1.0
-        b = unit(ball(11, .0, g) + d[i] * .5)
+        b = unit(ball(11 if n < 19 else 8, .0, g) + d[i] * .5)
         blooms(k, c0 + b * .045, b, .030, 5, c, cup=.5, wide=.95, seed=40 + int(i), share=.6)
 
 
@@ -402,7 +419,15 @@ def sunflowers(k):
         k.tube(P, np.linspace(.015, .009, len(P)), Mat("straw", "#7f9a4a" if not old else "#9a8a50", .85, wear=0), 7)
         m = 15
         t, a = np.linspace(.08, .92, m), np.arange(m) * 2.39996
-        fol(k, along(P, t), np.column_stack([np.cos(a), np.sin(a), .55 - .5 * t]), (.30 - .13 * t) * h / 1.7, .43, ("#5a8a3a", "#6a9a46", "#4d7a32") if not old else ("#8a8a4a", "#7a7038"), shape=EGG, curl=.45, nt=3, seed=20 + i, share=.7)
+        if k.lod:
+            fol(k, along(P, t), np.column_stack([np.cos(a), np.sin(a), .55 - .5 * t]), (.30 - .13 * t) * h / 1.7, .43, ("#5a8a3a", "#6a9a46", "#4d7a32") if not old else ("#8a8a4a", "#7a7038"), shape=EGG, curl=.45, nt=3, seed=20 + i, share=.7)
+        else:                                                                              # rough hearts on long stalks, the lower ones hang and turn yellow
+            for j, (p, u, b) in enumerate(zip(along(P, t), t, a)):
+                L = (.29 - .15 * u) * h / 1.7 * g.uniform(.85, 1.15)
+                d = np.array([math.cos(b), math.sin(b), .75 - .35 * u])
+                e = p + unit(d) * L * .42
+                k.tube([p, p + unit(d + [0, 0, .25]) * L * .24, e], [.0042, .0034, .0028], GREEN.but(tint=lin("#7f9a4a" if not old else "#8a7f48")), 4, simplify=False)
+                sprig(k, f"heart_{j % 3}", e - unit(d) * L * .02, d * [1, 1, 0] + [0, 0, .12 - .5 * (1 - u) * (1.6 if old else 1)], L, (g.normal(0, .3), g.normal(0, .3), 1), .30 + .25 * (1 - u), .22, lin("#a9c47e" if not old else "#b8a060") * g.uniform(.70, 1.05) if j > 1 or old else lin("#d8cc6a") * .9, 4, wide=1.3)
         c = P[-1]
         r = R * g.uniform(.85, 1.1)
         e1 = unit(np.cross(face, (0, 0, 1)))

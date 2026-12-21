@@ -1228,10 +1228,16 @@ LIVING = {"laurel": (.50, .72), "serrate": (.48, .72), "heart": (.55, .75), "wil
           "mat_leaf_3": (.72, .75), "mat_leaf_4": (.95, .7), "frond": (.70, .72)}         # how much light a leaf in the sun really sends back, how strong its colour is
 
 
+# drawn once, but no thing wears them (any more): they get no place, so that the five sheets hold what is seen. A recipe that wants one takes it off this list
+RETIRED = {"board_4", "scan_2", "scan_4", "scan_6", "scan_7", "scan_9", "gum_0", "gum_1", "droppings_0", "droppings_1", "oil_0", "oil_1", "sack_0", "sack_2", "aw_5", "mark_11", "gingham_0", "gingham_1", "thanks", "splat_5",
+           "water_1", "ink_stencil_2", "price_4", "frond_1", "frond_2", "frond_3"}
+
+
 def main():
     from concurrent.futures import ProcessPoolExecutor
     with ProcessPoolExecutor(12) as ex:
         art = {n: (a, cut) for n, a, cut in ex.map(draw, list(LAB), chunksize=4)}
+    art = {n: v for n, v in art.items() if n not in RETIRED}
     for n, (a, cut) in art.items():                                                        # leaves that were scanned with a light behind them
         if n.rsplit("_", 1)[0] in LIVING or n in LIVING:
             q, sat = LIVING.get(n) or LIVING[n.rsplit("_", 1)[0]]
@@ -1768,6 +1774,22 @@ def cstamp(c, i):
         P = [(210 + 78 * math.sin(f) ** 3, 72 - 4.4 * (13 * math.cos(f) - 5 * math.cos(2 * f) - 2 * math.cos(3 * f) - math.cos(4 * f))) for f in np.linspace(0, 2 * math.pi, 60)]
         c.line(P, k, 8), c.text(210, 66, "M+J", "GochiHand", 46, k, "mm", 105)
     eaten(c, .24, 40)
+
+
+# ------------------------------------------------------------------ a coat
+@label("hair", 60, 100, .85, 2, alpha=True)
+def hair(c, i):
+    """a lock of hair, root at the bottom: straight, or in waves; white, the coat gives it its colour"""
+    r = c.r
+    for q in range(40):
+        x = 30 + 24 * r.uniform(-1, 1)
+        s = abs(x - 30) / 24
+        low, top, lean = 100 - (6 + 34 * s) * r.uniform(.2, 1), 4 + 40 * s + 34 * r.random() ** 1.6, r.normal(0, 8)      # a lens: no straight edge where it grows out
+        g, wd, ph = r.uniform(.80, 1), r.uniform(2.0, 3.2), r.uniform(0, 6.3)
+        P = [(x + lean * t ** 1.6 - (x - 30) * .35 * t ** 2 + ((5.5 * math.sin(t * 9 + ph)) if i else 1.2 * math.sin(t * 3 + ph)) * t, low - (low - top) * t) for t in np.linspace(0, 1, 15)]
+        for (a, b), (e, t) in zip(zip(P, P[1:]), enumerate(np.linspace(0, 1, 14))):
+            v = int(255 * g * (.86 + .14 * t))
+            c.line([a, b], (v, v, v, 255), max(.55, wd * (1 - t ** 2.2) * min(1, .35 + 3 * t)))
 
 
 # ------------------------------------------------------------------ wire nets

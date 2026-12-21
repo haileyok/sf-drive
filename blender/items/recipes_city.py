@@ -8,6 +8,7 @@ from itemkit import TAU, Mat, fillet, kind, lin, rrect, spline, vnoise
 from itemparts import bag, note, wheel
 from recipes_corner import ALU, BLACK, IRON, PINE, RUB, STEEL, WHITE, ring
 from recipes_goods import tag, words
+from recipes_flora import blooms, fol
 from recipes_scrub import cards
 from recipes_works import CHROME, GALV, TYRE, lamp, road_wheel
 
@@ -48,7 +49,8 @@ def cistern_ring(k):
             if n == 5 and g.random() < .14:
                 continue
             p, h, w = out(RING + row * .108, a), g.uniform(.0050, .0085), RING * A / q - .010
-            tone = lin(c) * g.uniform(.45, .85) * g.uniform(.94, 1.06, 3)
+            tone = lin(c) * g.uniform(.42, .78) * g.uniform(.94, 1.06, 3)
+            tone = tone * .68 + .32 * (tone @ [.2126, .7152, .0722]) * np.array([1.05, 1.0, .93])      # tyres and dust have been over them for a hundred years
             with k.at(p[0], p[1], 0, rx=g.normal(0, .25), ry=g.normal(0, .25), rz=math.degrees(a)):
                 k.box((0, 0, h / 2), (w * g.uniform(.94, 1.0), .205, h), Mat("terracotta", c, .9, wear=0, dirt=.3, var=.06).but(tint=tone), .003 if not k.lod else 0)
     if n == 3:                                                                             # somebody has dug here
@@ -162,7 +164,7 @@ def street_toilet(k):
         return
     if n in (1, 2):
         W, D, H = ((2.6, 1.9, 2.65), (2.5, 1.7, 2.75))[n - 1]
-        S = Mat("steel", "#b4b9bb" if n == 1 else "#8f9698", .30 if n == 1 else .42, wear=.15, dirt=.45)
+        S = Mat("steel", "#b4b9bb" if n == 1 else "#8f9698", .30 if n == 1 else .42, wear=.15, dirt=.45, scale=2.7)
         if n == 1:                                                                         # rounded ends, a skin of bent plates, a planted roof
             k.prism(rrect(W + .06, D + .06, D * .5, 10), 0, .10, Mat("concrete", "#85827a", .9, wear=.3, dirt=.6), .006), k.prism(rrect(W, D, D * .49, 10), .10, H, S, .006)
             for z in (.72, 1.34, 1.96):
@@ -220,6 +222,34 @@ def street_toilet(k):
         k.box((0, 0, .45), (.24, .24, .90), Mat("paint", "#b0261e", .4, wear=.4, dirt=.4), .01), words(k, "SHARPS", "ArchivoBlack", .05, "#f0eee6", 0, -.1215, .68, .2), k.box((0, -.122, .56), (.14, .006, .03), DARK, 0)
 
 
+def bunch(k, c, r, h, q, seed, back=False):
+    """cut flowers of one sort in a bucket whose rim is at c, r wide, their heads h above it: daisies, roses, small carnations, sprays, lilies; back: those that stand inside, simpler"""
+    if back and k.lod == 2:
+        return
+    g = np.random.default_rng((seed, 5))
+    s = seed % 5
+    a, d = np.arange(q) * 2.39996, np.sqrt((np.arange(q) + .5) / q)
+    P = np.asarray(c, float) + np.column_stack([np.cos(a) * d * r * 1.25, np.sin(a) * d * r * 1.25, h * (1.08 - .42 * d ** 2) * g.uniform(.88, 1.1, q)])
+    N = np.column_stack([np.cos(a) * d * .8, np.sin(a) * d * .8 - .25, 0 * a + .8])
+    if not k.lod and not back:
+        for p, b, e in zip(P, a, d):
+            k.tube([np.asarray(c) + [math.cos(b) * e * r * .4, math.sin(b) * e * r * .4, -.02], p - [0, 0, .006]], .0022, Mat("straw", "#5f7f42", .8, wear=0, dirt=0), 3, detail=True)
+    m = 2 * q if not back else q
+    b = np.arange(m) * 2.39996 + .7
+    f = np.sqrt((np.arange(m) + .5) / m)
+    if not k.lod:
+        fol(k, np.asarray(c) + np.column_stack([np.cos(b) * f * r * .9, np.sin(b) * f * r * .9, h * .30 * g.uniform(.2, 1.4, m)]), np.column_stack([np.cos(b) * f, np.sin(b) * f, 0 * b + .9]), h * .55, .17, ("#4d7a3a", "#5f8a46", "#3f6a34"), nt=2, seed=seed, share=.4)
+    pal = [[("#f0ece4",), "#d8a01c"], [("#c8243a", "#b01c30"), None], [("#e8a0b8", "#d87a9c", "#f0c4d0"), None], [("#8a5ab0", "#7a4aa0", "#a880c8"), "#e0d8b0"], [("#f0c83a", "#e8762c", "#f0a040"), "#8a4a1c"], [("#f0b8a0", "#e89a80"), None], [("#f0ece4", "#f4f0dc"), None]][(seed * 3 + seed // 5) % 7]
+    big = min(1.0, r / .11)
+    if s in (1, 2):                                                                        # full ones: petals round petals
+        for i, (o, w) in enumerate([(.036, .35), (.029, .85), (.018, 1.5)][back:] if not k.lod else [(.040, .5)]):
+            blooms(k, P + N * .004 * i, N, o * (1 if s == 1 else .85) * (.7 + .3 * big), 6 - i, pal[0], cup=w, wide=.95, seed=seed + i, share=.6, dark=.62, fine=False)
+    elif s == 3:
+        blooms(k, np.repeat(P, 2, 0) + g.normal(0, .02, (2 * q, 3)), np.repeat(N, 2, 0) + g.normal(0, .3, (2 * q, 3)), .017, 5, pal[0], cup=.25, wide=.8, seed=seed, share=.5, eye=pal[1] or "#c8b060")
+    else:
+        blooms(k, P, N, (.040 if s == 0 else .050) * (.7 + .3 * big), (11 if not back else 7) if s == 0 else 6, pal[0], cup=.12 if s == 0 else .55, wide=.72, seed=seed, share=.6, eye=pal[1] or "#7a8a3a", eye_r=.26 if s == 0 else .14, fine=not back)
+
+
 @kind("street_kiosk", 5, {}, "street", scale=(1, 1), budget=14000, coarse=1200)
 def street_kiosk(k):
     """green kiosks with a dome at the wide sidewalks: open with papers and sweets, shut with a roller, turned into one for coffee, one for flowers, one that is let to nobody. The counter is at -y"""
@@ -247,7 +277,17 @@ def street_kiosk(k):
                 for z in np.arange(1.06, 2.06, .072):
                     k.box((0, .004, z + .034), (w, .022, .066), Mat("galv" if n == 1 else "paint", "#9aa09c" if n == 1 else "#3a5a4a", .5, wear=.5, dirt=.6), .006)
             else:                                                                           # open: counter, inside, awning
-                k.box((0, -.10, 1.08), (w + .02, .30, .035), Mat("wood_finish", "#6a4a30", .4, wear=.3, dirt=.3), .006), k.box((0, .30, 1.55), (w * .9, .02, 1.0), DARK.but(tint=lin("#1c1a18")), 0)
+                k.box((0, -.10, 1.08), (w + .02, .30, .035), Mat("wood_finish", "#6a4a30", .4, wear=.3, dirt=.3), .006), k.box((0, .30, 1.55), (w * .9, .02, 1.0), DARK.but(tint=lin("#1c1a18")) if n != 3 else Mat("wood", "#8a8468", .8, wear=.2, dirt=.4), 0)
+                if n == 3:                                                                  # two steps with buckets, bunches in paper that hang under a lamp
+                    k.box((0, .10, 1.05), (w - .06, .34, .03), G, .004), k.box((0, .20, 1.36), (w - .06, .20, .03), G, .004)
+                    for j in range(6):
+                        x, y, z = (j % 3 - 1) * w * .29 + (.05 if j > 2 else 0), .02 + .17 * (j // 3), 1.10 + .275 * (j // 3)
+                        k.lathe(fillet([(0, 0), (.055, 0), (.075, .17), (.079, .17), (.07, .16), (0, .15)], .003), Mat("galv" if (i + j) % 3 else "plastic", ["#2f3a34", "#a3a7a8", "#9aa09c"][(i + j) % 3], .45, wear=.2, dirt=.3), 12, c=(x, y, z))
+                        bunch(k, (x, y, z + .165), .085, .15, 7, i * 6 + j, back=True)
+                    for j in range(4):
+                        x = (j - 1.5) * w * .22
+                        k.lathe([(0, -.13), (.012, -.13), (.060, .06), (.052, .06), (0, -.02)], Mat("paper", ["#d8c8a0", "#f0ece0", "#c8a87a", "#e0d0c8"][(i + j) % 4], .8, wear=0, dirt=.05), 10, c=(x, .16, 1.80)), bunch(k, (x, .16, 1.85), .05, .05, 5, i * 4 + j + 50, back=True)
+                    k.box((0, .02, 2.03), (w * .5, .05, .03), Mat("ceramic", "#ffe6bc", .3, wear=0, dirt=0, glow=True), .004)
                 with k.at(0, -.03, 2.08, rx=28):
                     k.box((0, -.30, 0), (w, .62, .012), Mat("canvas", ["#a82a24", "", "#e6e0d0", "#d87a94"][n], .8, wear=.1, dirt=.35), .002), k.box((0, -.61, -.035), (w, .006, .08), Mat("canvas", ["#e6e0d0", "", "#23303a", "#e6e0d0"][n], .8, wear=.1, dirt=.35), .001)
                 if n == 0:                                                                  # magazines and papers in rows, sweets
@@ -272,17 +312,11 @@ def street_kiosk(k):
             k.lathe([(0, 0), (.028, 0), (.040, .10), (0, .10)], Mat("paper", "#f0ece4", .6, wear=0, dirt=.05), 12, c=(-.36 + .085 * (j % 3), yf + .10 - .09 * (j // 3), 1.10))
         tag(k, "Drip", "3.00", .38, yf - .12, 1.17, .17, "#262a2d")
     if n == 3:                                                                             # flowers in buckets round the front
-        cols = ["#d83a5a", "#f0c83a", "#e8a0b8", "#f0ece4", "#8a5ab0", "#e8762c", "#c8243a"]
         for j in range(9):
             t, r = -math.pi / 2 + (j - 4) * .27, R + .30 + .16 * (j % 2)
             x, y = r * math.cos(t), r * math.sin(t)
             k.lathe(fillet([(0, 0), (.095, 0), (.125, .30), (.13, .30), (.118, .29), (.09, .02), (0, .02)], .003), Mat("galv", "#a3a7a8", .45, wear=.2, dirt=.3), 16, c=(x, y, 0))
-            q = 13 if not k.lod else 5
-            for i in range(q):
-                b, s = i * 2.39996, .13 * math.sqrt((i + .5) / q)
-                p = np.array([x + s * math.cos(b) * 1.3, y + s * math.sin(b) * 1.3, .52 + .05 * math.cos(i * 1.7) - s * .5])
-                k.tube([(x + s * .4 * math.cos(b), y + s * .4 * math.sin(b), .24), p], .003, Mat("straw", "#5f7f42", .8, wear=0, dirt=0), 3, detail=True)
-                k.lathe([(0, -.022), (.020, -.012), (.032 if not k.lod else .05, .010), (.020, .020), (0, .012)], Mat("leaf", cols[(j * 3 + i // 5) % 7], .7, wear=0, dirt=0), 8, c=tuple(p), sharp=80, least=5)
+            bunch(k, (x, y, .30), .135, .22, 13 if j % 3 else 19, j)
     if n == 4:
         k.box((0, yf + .013, 1.60), (.62, .006, .44), WHITE, .002), words(k, "FOR LEASE", "ArchivoBlack", .09, "#b0201c", 0, yf + .0098, 1.68, .52, deep=.0006), words(k, "555-0148", "ArchivoBlack", .08, "#1d1f20", 0, yf + .0098, 1.53, .46, deep=.0006), note(k, 1, (-.24, yf + .012, 1.27), (0, -1, 0), w=.2, rot=8)
     k.prism(cor * 1.10, H, H + .08, G, .012), k.prism(cor * 1.20, H + .08, H + .16, G, .016)

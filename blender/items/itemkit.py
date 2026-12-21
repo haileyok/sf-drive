@@ -1205,6 +1205,8 @@ def _edges(V, T):
 def _occlusion(parts, rays, seed, ground, wall=False):
     V, T, o = [], [], 0
     for p in parts:
+        if p.get("coat"):      # hair lies on a skin and has its light
+            continue
         V.append(p["V"])
         T.append(p["T"] + o)
         o += len(p["V"])
@@ -1235,7 +1237,9 @@ def _occlusion(parts, rays, seed, ground, wall=False):
         for c in range(3):
             np.add.at(vn, t[:, c], fn)
         vn /= np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
-        if p["mat"].cut:
+        if p.get("coat"):
+            W, vn = W + p["out"] * .008, p["out"]
+        elif p["mat"].cut:
             vn = np.where(vn[:, 2:3] < 0, -vn, vn)
         ref = np.where(np.abs(vn[:, 2:3]) < .9, np.array([[0, 0, 1.0]]), np.array([[1.0, 0, 0]]))
         x = np.cross(ref, vn)
