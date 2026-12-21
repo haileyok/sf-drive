@@ -427,6 +427,9 @@ def glass():
     TX.save("ladyglass", A, 1, .06 + .3 * W, 0, np.broadcast_to(np.array([.5, .5, 1.0], np.float32), (64, 64, 3)), E, q=66, nq=60)
     im = Image.open(OUT / "ladyglass_m.webp").resize((512, 256), Image.BOX)
     im.save(OUT / "ladyglass_m.webp", quality=60)
+    for k, q in (("c", 62), ("m", 60), ("n", 60), ("e", 62)):      # for the middle form, which the first picture loads
+        im = Image.open(OUT / f"ladyglass_{k}.webp")
+        im.resize((max(64, im.width // 2), max(64, im.height // 2)), Image.BOX).save(OUT / f"ladyglass0_{k}.webp", quality=q, method=6)
     print("ladyglass", [(k, (OUT / f"ladyglass_{k}.webp").stat().st_size // 1024) for k in "cmne"])
 
 

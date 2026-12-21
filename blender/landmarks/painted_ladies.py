@@ -21,7 +21,7 @@ W = 7.085
 G = lambda X, Y=0: 3.69 + .0925 * X          # the pavement along the houses
 PAINT = lambda B: sheet_mat("lm_ladywood", 1.6, base="ladywood") if B.fine else plain("lm_ladypaint", "#e1e1e1", .55, 0)
 LADY = lambda B: sheet_mat("lm_lady", 1.0, base="lady") if B.fine else sheet_mat("lm_lady0", 1.0, base="lady0")
-DRAPE = lambda: sheet_mat("lm_ladyglass_windows", 1.0, emissive=True, base="ladyglass", strength=.62)
+DRAPE = lambda: sheet_mat("lm_ladyglass0_windows" if MID[0] else "lm_ladyglass_windows", 1.0, emissive=True, base="ladyglass0" if MID[0] else "ladyglass", strength=.62)
 MID = [False]           # the middle form has one paint for all that is plain: fewer draws in the first picture
 PLAIN = lambda name, rough: plain("lm_ladypaint", "#e1e1e1", .55, 0) if MID[0] else plain(name, "#ffffff", rough, 0)
 IRON = lambda: PLAIN("lm_iron", .42)

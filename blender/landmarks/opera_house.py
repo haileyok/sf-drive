@@ -136,7 +136,7 @@ def tall(B, w, c, ul, ur, z0, zs, h, zt, d=0.0, lit=None, hall=None):
 
 
 def entrance(B, w, c, ul, ur, d, kind):
-    """arch of the ground floor. kind 0: bronze and glass doors; 1: the walled end arch with a small door"""
+    """arch of the ground floor. kind 0: bronze and glass doors; 1: the walled end arch with a small door; 2: a window over the plinth"""
     f = B.fine
     h, zs = 1.37, 5.72
     m = A()
@@ -146,7 +146,7 @@ def entrance(B, w, c, ul, ur, d, kind):
         B.wedges(w, c, h, zs, .95, 13, m, d, .06, .10, 1.10, .02)
     lion(B, w, c, zs + h + .02, d + .04)
     t = TIN()
-    if kind:
+    if kind == 1:
         with B.paint(ST, .03):
             w.rect(c - h, c + h, ZF - .3, zs + h, m, d - .55)
         with B.paint(ST2, .03):
@@ -172,6 +172,10 @@ def entrance(B, w, c, ul, ur, d, kind):
             w.slab(c - h, c + h, z, z + .11, dd, dd + .13, t, "FTB" if f else "F")
         if f:
             rim(B, w, arc(c, zs, h, 180, 0, 14), [(0, dd + .12), (-.10, dd + .11), (-.10, dd)], t)
+    if kind == 2:
+        with B.paint(ST2, .03):
+            w.slab(c - h, c + h, ZF - .3, ZP + .1, dd, dd + .5, m, "FT")
+        return
     with B.paint(BRONZE, 0):
         for a, b in ((c - .5 * h, c), (c, c + .5 * h)):
             w.slab(a + .01, a + .10, ZF + .02, zt, dd, dd + .09, t, q)
@@ -211,7 +215,8 @@ def banner(B, w, c, tint, txt, d):
 NAMES = {0: ("#6e1f28", "OPERA"), 1: ("#1d2f4d", "BALLET"), 2: ("#8a5a1e", "SEASON"), 3: ("#24463c", "MUSIC")}
 
 
-def front(B):
+def front(B, own=True):
+    """`own`: with the names, banners and steps of the Opera House; without, it is the front of its twin, the Veterans Building"""
     f = B.fine
     m = A()
     # ground floor: one wall over the whole width, so that nothing has to be mirrored
@@ -220,7 +225,7 @@ def front(B):
     cs = [L / 2 + P * i for i in range(-3, 4)]
     e = [0] + [L / 2 + P * (i - 3) + P / 2 for i in range(6)] + [L]
     for i, (c, a, b) in enumerate(zip(cs, e, e[1:])):
-        entrance(B, w, c, a, b, 0, i in (0, 6))
+        entrance(B, w, c, a, b, 0, (1 if own else 2) if i in (0, 6) else 0)
     with B.paint(ST, .03):
         blocks(B, w, 0, L, ZP, ZB - .12, 11, [(c, 1.37, 5.72) for c in cs])
         x = 0
@@ -230,7 +235,7 @@ def front(B):
     for i in range(8):
         u = L / 2 + P * (i - 3.5) if 0 < i < 7 else (.95 if i == 0 else L - .95)
         wall_lamp(B, w, u, 4.75, .06)
-    if f:
+    if f and own:
         dk = plain("lm_letters", "#ffffff", .4, .2)
         with B.paint(raw("#4a4840"), 0):
             for u in (1.62, L - 1.62):
@@ -273,7 +278,10 @@ def front(B):
         tall(B, q, c, c - P / 2 - (1.15 if i == -3 else 0), c + P / 2 + (1.15 if i == 3 else 0), ZB + .5, 15.0, 1.5, ZE + .05, 0, 1.0,
              (LOGE.mat(), LOGE.front((c - 1.5 + 1.2, c + 1.5 + 1.2), (ZB + .5, 16.5), "loge", ZB + .2)))
         t = NAMES[abs(i)]
-        banner(B, v, c, raw(t[0]), t[1], -.45)
+        if own:
+            banner(B, v, c, raw(t[0]), t[1], -.45)
+    with B.paint(ST, .03):
+        q.rect(0, q.L, ZB, ZB + .52, m)      # under the windows
     with B.paint(ST2, .03):
         for i in range(8):
             c = H + P * (i - 3.5)
@@ -283,6 +291,8 @@ def front(B):
         for s in (-1, 1):
             r = Wall(B, (s * 22.85, y0 + 1.1), (s * 22.85, yb)) if s < 0 else Wall(B, (s * 22.85, yb), (s * 22.85, y0 + 1.1))
             r.rect(0, r.L, ZB, ZE, m)
+    if not own:
+        return
     # steps with a walk before the doors
     with B.paint(ST3, .04):
         B.flat([[(-23.6, -52.6), (23.6, -52.6), (23.6, -49.4), (-23.6, -49.4)]], ZF + .03, M.granite)
@@ -365,7 +375,7 @@ def side(B):
                     B.balustrade(w, L / 2 - 2.4, L / 2 + 2.4, ZB + .35, .95, m, n=12 if f else 6, r=.10, d=.75, posts=(.3, .3), seg=5)
                     for s in (-1, 1):
                         bracket(B, w, L / 2 + s * 2.0, 7.2, ZB, .5, m, .95)
-        else:
+        elif i > 1:          # beside the outermost column the loggia is open
             with B.paint(ST, .03):
                 B.opening(w, (0, L), (ZB, ZE + .05), holes, m, 0, .4)
             for h in holes:

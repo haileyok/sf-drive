@@ -824,6 +824,10 @@ def write_glb(path, objs):
         tl, tm = np.empty(nt * 3, np.int32), np.empty(nt, np.int32)
         me.loop_triangles.foreach_get("loops", tl)
         me.loop_triangles.foreach_get("material_index", tm)
+        bare = np.isin(tm, [k for k, m in enumerate(me.materials) if m and m.name in MATS and not {"base", "polished", "rooms"} & set(MATS[m.name])])
+        q = tl.reshape(-1, 3)[bare].ravel()                      # no texture: no coordinates, and colours in steps of 4, so that corners fall together
+        uv[q] = 0
+        c[q] = np.minimum(255, (c[q].astype(int) + 2) // 4 * 4)
         tl = tl.reshape(-1, 3)
         prims = []
         for k in np.unique(tm):

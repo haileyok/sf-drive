@@ -983,27 +983,31 @@ def night():
     side = [(W((XL, 16.6), (XL, YF)), [3.5, 7.55, 11.6, 38.4, 42.45, 46.5]), (W((XR, YR), (XR, 8.2)), [16.6, 20.65, 24.7])]
     for w, us in front + side:
         for u in (1.2, w.L - 1.2):
-            L.append(dict(at=w.P(u, 16.3, .62), to=w.P(u, 27, .1), cd=5600, cone=52, blend=1.0, size=.08, color="#ffd49a"))
+            L.append(dict(at=w.P(u, 16.3, .62), to=w.P(u, 27, .1), cd=9000, cone=56, blend=1.0, size=.08, color="#ffd49a"))
+        n = max(1, round((w.L - 6) / 4.05))
+        for i in range(n + 1):      # softer between the windows
+            u = 3 + (w.L - 6) * i / n
+            L.append(dict(at=w.P(u, 16.3, .75), to=w.P(u, 24, .1), cd=1700, cone=84, blend=1.0, size=.1, color="#ffd9a8"))
         for c in us:
             z = at(w, c)
-            L.append(dict(at=w.P(c, z + 3.4, -.2), to=w.P(c, z, 1.2), area=(2.2, .25), lm=1100, color="#ffdcae"))
-            L.append(dict(at=w.P(c, ZS + .55, .45), to=w.P(c, ZS - 3, .6), lm=260, size=.2, color="#ffd49a"))
+            L.append(dict(at=w.P(c, z + 3.4, -.2), to=w.P(c, z, 1.2), area=(2.2, .25), lm=2600, color="#ffdcae"))
+            L.append(dict(at=w.P(c, ZS + .55, .45), to=w.P(c, ZS - 3, .6), lm=800, size=.2, color="#ffd49a"))
     for w, r in ((W((24.8, YR), (XR, YR)), ((1.7, 6.3), (10.9, 15.5))), (side[0][0], ((17, 21.4), (22.8, 27.2), (28.6, 33))), (side[1][0], ((1.9, 6.4), (7.8, 11.9), (29.6, 33.9), (35.3, 39.6)))):
         for a, b in r:
             c = (a + b) / 2
-            L.append(dict(at=w.P(c, at(w, c) + 3.6, -.2), to=w.P(c, at(w, c), 1.3), area=(3.8, .25), lm=1500, color="#ffdcae"))
+            L.append(dict(at=w.P(c, at(w, c) + 3.6, -.2), to=w.P(c, at(w, c), 1.3), area=(3.8, .25), lm=3400, color="#ffdcae"))
     for x0, x1, zf, can in COURTS:
         for i in range(5):
             x = min(max(x0 + (x1 - x0) * i / 4, x0 + .46), x1 - .46)
-            L.append(dict(at=(x, YF + .28, 15.4), to=(x, YF - 1, 10), lm=900, size=.25, color="#ffdcae"))
+            L.append(dict(at=(x, YF + .28, 15.4), to=(x, YF - 1, 10), lm=2400, size=.25, color="#ffdcae"))
         for i in range(3):
             x = x0 + (x1 - x0) * (i + .5) / 3
-            L.append(dict(at=(x, YF + 2.0, 7.6), to=(x, YF + 2.0, 1), lm=1900, size=.3, color="#ffd49a"))
-            L.append(dict(at=(x, YB_ - .5, 5), to=(x, YF, 3), area=(3, 2.4), lm=1300, color="#ffd9a4"))
+            L.append(dict(at=(x, YF + 2.0, 7.6), to=(x, YF + 2.0, 1), lm=4200, size=.3, color="#ffd49a"))
+            L.append(dict(at=(x, YB_ - .5, 5), to=(x, YF, 3), area=(3, 2.4), lm=2600, color="#ffd9a4"))
         if can:
             L.append(dict(at=((x0 + x1) / 2, YF - 1.9, 5.0), to=((x0 + x1) / 2, YF - 1.9, 1), area=(6, 2.4), lm=5200, color="#ffd9a4"))
         w = W((x0, -16.8), (x1, -16.8))
-        L.append(dict(at=w.P(w.L / 2, 12.6, 6), to=w.P(w.L / 2, 26, 0), cd=3000, cone=70, blend=1.0, size=.1, color="#ffd49a"))
+        L.append(dict(at=w.P(w.L / 2, 12.6, 6), to=w.P(w.L / 2, 26, 0), cd=6000, cone=74, blend=1.0, size=.1, color="#ffd49a"))
     return dict(lamps=L)
 
 
