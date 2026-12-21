@@ -200,7 +200,7 @@ def like(name, base, wear=None, fit=None, **k):
 
 F = lambda **k: tuple((a.replace("__", "/").replace("_", "-"), v) for a, v in k.items())
 DARK, BROWN, OLIVE, LIGHT, ROSY = (.13, .072, .046), (.23, .135, .088), (.44, .28, .195), (.60, .41, .31), (.68, .47, .38)
-INK, SABLE, CHESTNUT, ASH, GOLD, SILVER = (.012, .010, .009), (.035, .022, .015), (.12, .055, .028), (.20, .165, .13), (.42, .30, .16), (.42, .41, .39)
+INK, SABLE, CHESTNUT, ASH, GOLD, SILVER = (.012, .010, .009), (.035, .022, .015), (.086, .049, .029), (.20, .165, .13), (.42, .30, .16), (.42, .41, .39)
 as_ = lambda *r, **k: {"as": dict(race=r) | k}
 
 # ---- the fourth row: other people in clothes that are there already, put together anew
