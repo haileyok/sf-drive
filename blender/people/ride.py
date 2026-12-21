@@ -5,7 +5,7 @@
     py ride.py look <name>       pictures of them on their bicycle"""
 import copy, os, pickle, sys, time
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d
 from scipy.spatial import cKDTree
 import gear, bake, make
 from cloth3 import ZUP, Sheet, run, steady
@@ -125,7 +125,19 @@ def laid(p, done, M):
     X0, X1, W = np.vstack([q[1] for q in done if q[0]["part"] != 4]), np.vstack([q[2] for q in done if q[0]["part"] != 4]), np.vstack([q[0]["W"][:len(q[1])] for q in done if q[0]["part"] != 4]); x = go(M, p["W"], p["x"]); d, i = cKDTree(X0).query(p["x"], 10, workers=8); D = (X1[i] - go(M, W[i].reshape(-1, 24), X0[i].reshape(-1, 3)).reshape(-1, 10, 3)).mean(1) * smooth(.05, .02, d[:, :1]); k = 6; m = len(x) // k * k
     if m == len(x) and p["paint"][1].get("strap"):
         s = D.reshape(-1, k, 3).mean(1); c = p["x"].reshape(-1, k, 3).mean(1); cut = np.flatnonzero(np.linalg.norm(np.diff(c, axis=0), axis=1) > .06) + 1; D = np.repeat(np.vstack([gaussian_filter1d(a, 4, axis=0, mode="nearest") for a in np.split(s, cut)]), k, 0)
-    return x + D
+    x = x + D
+    if m == len(x) and p["paint"][1].get("strap"):                               # where the cloth bulges higher than the strap, the strap goes over it
+        S = []
+        for q in done:
+            if q[0]["part"] != 4: t = (q[0]["A"][q[3], 2] == 0).all(1); S += [(bake.Scene(q[2], q[3][z]), far) for z, far in ((t, .045), (~t, .020)) if z.any()]          # a sleeve is no hill to climb, but its pleats are
+        c = x.reshape(-1, k, 3).mean(1); parts = np.split(np.arange(len(c)), cut); n = normals(x, p["f"]).reshape(-1, k, 3).mean(1)
+        for i in parts: n[i] = norm(gaussian_filter1d(n[i], 3, axis=0, mode="nearest"))
+        N = np.repeat(n, k, 0); high = np.zeros(len(x))
+        for s, far in S: r = s.hit(x + N * far, -N, far); high = np.maximum(high, np.where(r[0] >= 0, far - r[3] + .0015, 0))
+        h = np.minimum(high.reshape(-1, k).max(1), .034)
+        for i in parts: h[i] = gaussian_filter1d(maximum_filter1d(h[i], 7, mode="nearest"), 1.6, mode="nearest")
+        x = x + N * np.repeat(h, k)[:, None]; print("      straps go up to %.0f mm over bulging cloth" % (h.max() * 1e3))
+    return x
 
 
 def under(p, over, M):
