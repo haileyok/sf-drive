@@ -74,7 +74,7 @@ class Air:
 
 
 def split(tiles):
-    """Cuts the lots of {tile: [(polygon, class, side, ...)]} along the pieces' borders. -> (tree over the pieces of concrete, their numbers for the shader),
+    """Cuts the lots of {tile: [(polygon, class, side, block, ...)]} along the pieces' borders. -> (tree over the pieces of concrete, their numbers for the shader),
     the same for asphalt"""
     P = pickle.load(open(WORK / "ground_lots.pkl", "rb"))
     tree, parts, look = shapely.STRtree([p for p, *_ in P]), [], []
@@ -82,7 +82,7 @@ def split(tiles):
         new = []
         for f in F:
             todo = [f[0]]
-            for k in tree.query(f[0], predicate="intersects") if f[1] == "lot" and f[2] > -10 else ():
+            for k in tree.query(f[0], predicate="intersects") if f[1] == "lot" and f[3] > -10 else ():              # a front yard (ground_yards.py) stays one
                 p, c, v = P[k]
                 rest = []
                 for q in todo:
@@ -147,7 +147,7 @@ def pieces():
 
     F = pickle.load(open(WORK / "surfaces.pkl", "rb"))["faces"]
     H = list({g.wkb: g for a, _ in pickle.load(open(WORK / "ground_houses.pkl", "rb")).values() for g in a}.values())
-    of = lambda *c: [f[2] for f in F if f[3] in c and f[4] > -10]
+    of = lambda *c: [f[2] for f in F if f[3] in c]                                 # front yards too: a lot reaches the pavement through them
     lot, park, walk = of("lot"), of("parking"), of("sidewalk", "brick", "curbtop", "road")
     lt, pt, ht = (shapely.STRtree(v) for v in (lot, park, H))
     P = list({(round(g.area, 1), *np.round(g.bounds, 1)): g for g, _ in parcels() if g.area > 60}.values())
