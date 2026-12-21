@@ -1,20 +1,25 @@
 import "@babylonjs/core/Meshes/thinInstanceMesh";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer";
+import { PointLight } from "@babylonjs/core/Lights/pointLight";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial";
 import { Color3 } from "@babylonjs/core/Maths/math.color";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Buffer } from "@babylonjs/core/Buffers/buffer";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { inside, TILE } from "../core/extent";
 import type { Heights } from "../core/heights";
-import { type Manifest, type ManifestEntry, loadManifest, loadProps, type Prop } from "../props-dev/loader";
+import { farFile, type Manifest, type ManifestEntry, loadManifest, loadProps, type Prop } from "../props-dev/loader";
 import { paintFor } from "../props-dev/carPaint";
 import { track } from "../core/progress";
+import { inTurns, turning } from "../core/turns";
 import { view } from "../core/view";
 import { FarTrees, type FarThing } from "../props-dev/farTrees";
 import { Gangs, type Hand, placesOf, type Store, storeOf, type Troop } from "../props-dev/gang";
 import type { ShadeWish } from "../props-dev/glb";
+import { near as nearSoft, nextSoft, sharpen, softBusy, softly, toldAnew } from "../props-dev/soft";
 import { StreetMirror } from "../props-dev/streetMirror";
 import { setupTree, TREE_LODS, wind, withTrees } from "../props-dev/trees";
 import { BladePlugin, BladeText } from "./bladeText";
@@ -46,6 +51,16 @@ const RANGE: [RegExp, number, number][] = [
   [/./, 170, 18],
 ];
 
+/** A file that waits for its turn. `d`: how near something that needs it stands; `first`: so near it has to be there before anybody sees the street. */
+interface Order { d: number; first: number; go: () => Promise<void> }
+/** Trees whose own forms aren't here yet stand as their far pictures (FarTrees), which is good enough from so far on. */
+const FLAT = 45;
+/** So far ahead the forms of a tree are fetched; what stands farther away only needs its far pictures. */
+const AHEAD = 230;
+
+/** What stands behind somebody waits as if it were so many times as far away. */
+const BEHIND = 2.5;
+
 /** What stands in the street but isn't missed for a second: its files, some nine megabytes, are fetched after the first picture (blender/props/bundle.py keeps them apart). */
 const LATE = /^(delineator|paystation|news_rack|bollard|lamp_(acorn|dragon|golden_triangle|path_of_gold)|bus_shelter|ad_column|street_toilet|flagpole|parklet|scooter|cyclist|cable_)/;
 
@@ -56,6 +71,8 @@ const SHARES = /^(parked_car|lamp_|signal_|muni_pole|utility_pole|meter|hydrant|
 /** From where on LOD2 and LOD3 stand in, as multiples of `near`. Cars have a middle form (LOD2 of four) of some 3,000 triangles from 45 m on; at 90 m a car is 60 pixels long. */
 const steps = (key: string, forms: number): [number, number] => (!/^parked_car/.test(key) ? [5, Infinity] : forms > 3 ? [2.8, 7.4] : [5.75, Infinity]);
 /** Shadows of cars come from meshes of their own (shade.ts): the finer one within so many metres, for the two sharpest maps, the coarse one for the third. */
+/** candela of the lamps of one end of a cable car, on the scale of accents.ts: about 100 lux on the benches */
+const CABIN = 1.2;
 const SHADE = 60, SHADE_FAR = 240, CARS = /^parked_car/;
 /** A tree so far away may still shade what stands before the viewer: with a low sun its shadow is ten times as long as the tree is tall. */
 const TREE_SHADE = 180;
@@ -122,6 +139,9 @@ interface Sort {
   side: number;
   /** what a car runs into: 0 nothing, 1 a post, 2 a box, 3 a car */
   solid: number;
+  /** the file with its far forms, and whether that waits for the first picture (LATE) */
+  file: string;
+  late: boolean;
 }
 interface Kind {
   key: string;
@@ -144,6 +164,11 @@ interface Kind {
   tree: { n0: number; n1: number; f0: number; f1: number } | null;
   /** the LOD0 file: not asked for, on its way, there (or no such file) */
   close: "no" | "loading" | "yes";
+  /** the same for LOD1, where that has a file of its own: until it is there LOD2 stands in */
+  mid: "no" | "loading" | "yes";
+  /** how near one of them stands in this round, m; its pictures, and up to where the large ones make a difference */
+  at: number;
+  pictures: [string, number][];
   /** the LOD that throws the shadow into the finest map: cars have 70 to 90 k triangles near by, there LOD1 does it */
   fine: number;
   /** last time somebody stood near enough to need it, ms */
@@ -246,12 +271,81 @@ export class Props {
     this.gangs = new Gangs(scene, shadows);
   }
 
-  async init(): Promise<void> {
-    this.manifest = await track("props", withTrees("assets/props/", loadManifest("assets/props/")));
+  /** Four lamps in the grid of the street lamps, for the two cable cars that stand nearest at night: their globes light benches, floor and running boards. */
+  lights(grid: ClusteredLightContainer): void {
+    for (let i = 0; i < 4; i++) {
+      const l = new PointLight(`cabin${i}`, new Vector3(0, -1000, 0), this.scene, true);
+      l.diffuse = l.specular = new Color3(1, 0.82, 0.58);
+      l.range = 7;
+      l.intensity = 0;
+      l.isEnabled = () => l.intensity > 0; // see byIntensity in streetLights.ts
+      this.cabins.push(l);
+      grid.addLight(l);
+    }
+  }
+  private readonly cabins: PointLight[] = [];
+  private readonly cable = new Map<string, Placed>();
+  private light(): void {
+    if (!this.cable.size) return;
+    const on = this.lampGlow[0], near = on ? [...this.cable.values()].map((p) => ({ p, d: Math.hypot(p.x - this.lx, p.z - this.lz) })).filter((q) => q.d < 160).sort((a, b) => a.d - b.d) : [];
+    this.cabins.forEach((l, i) => {
+      const m = near[i >> 1]?.p.m, o = i & 1 ? 1.9 : -1.9;
+      l.intensity = m ? CABIN * on : 0;
+      if (m) l.position.set(m[4] * 2.15 + m[8] * o + m[12], m[5] * 2.15 + m[9] * o + m[13], m[6] * 2.15 + m[10] * o + m[14]);
+    });
   }
 
+  async init(): Promise<void> {
+    this.manifest = await track("props", withTrees("assets/props/", loadManifest("assets/props/")));
+    softly("assets/props/", this.manifest.soft);
+  }
+
+  /** Is all here that is to be seen? Before the first picture (`later`) that is only what stands near, after it everything within reach with its large pictures. */
   get settled(): boolean {
-    return this.loads === 0 && !this.dirty && !this.job.on;
+    return this.loads === 0 && !this.dirty && !this.job.on && !this.next() && (this.early || (!nextSoft() && !softBusy()));
+  }
+
+  private readonly orders = new Map<string, Order>();
+  private early = true;
+  /** The first picture is there: now for the rest. */
+  later(): void {
+    this.early = false;
+    this.dirty = true;
+  }
+  /** Puts a file on the list, or moves it up. */
+  private order(file: string, d: number, first: number, go: () => Promise<void>): void {
+    const o = this.orders.get(file);
+    if (!o) this.orders.set(file, { d, first, go });
+    else if (d < o.d) o.d = d;
+  }
+  /** The file whose turn it is. */
+  private next(): string | null {
+    let best: string | null = null, least = 1e9;
+    for (const [file, o] of this.orders) if (o.d < least && (!this.early || o.d <= o.first)) [best, least] = [file, o.d];
+    return best;
+  }
+  private flying = 0;
+  /** Begins what is next, a few files at a time once somebody looks around, so that what comes into sight doesn't wait behind what is far away. */
+  private pump(): void {
+    const most = TilePool.room > 50 ? 24 : 3;
+    while (this.flying + softBusy() < most) {
+      const file = this.next(), picture = this.early ? null : nextSoft(), o = file ? this.orders.get(file)! : null;
+      if (picture && (!o || picture.d < o.d)) { void sharpen(picture); continue; }
+      if (!o) return;
+      this.orders.delete(file!);
+      this.flying++;
+      this.loads++;
+      void o.go().finally(() => {
+        this.flying--;
+        this.loads--;
+        this.dirty = true;
+      });
+    }
+  }
+  /** Work that would hold up a picture, in pieces; at once while there is none. */
+  private async pieces(steps: Generator<void, void>): Promise<void> {
+    if (turning()) return inTurns(steps);
+    while (!steps.next().done);
   }
 
   /** What stands on the ground around x, z, as boxes a car can run into; crown: how far a tree reaches from its trunk. */
@@ -296,14 +390,16 @@ export class Props {
     const n = this.manifest.looks?.[kind] ?? 0;
     if (n < 2) return null;
     let h = (Math.imul(Math.round(x * 10), 73856093) ^ Math.imul(Math.round(z * 10), 19349663)) >>> 0;
-    const near = out.alike(kind, x, z);
-    let key = "";
+    const near = out.alike(kind, x, z), { kinds } = this.manifest;
+    let key = `${kind}.v0`;
     for (let k = 0; k < 8; k++) {
       h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
-      key = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`;
+      const next = `${kind}.v${((h ^ (h >>> 13)) >>> 0) % n}`, share = kinds[next]?.share ?? 1;
+      if (share < 1 && (Math.imul(h, 2654435769) >>> 24) / 256 >= share) continue; // a cab, a car under a sheet: few of them
+      key = next;
       if (!near.has(key)) break;
     }
-    return key in this.manifest.kinds ? key : null;
+    return key in kinds ? key : null;
   }
 
   /** A tree of about the wanted height (scale x the kind's reference height). A look is drawn between 0.8 and 1.25 times its own size, so that leaves
@@ -472,7 +568,9 @@ export class Props {
     const box = /^(bus_shelter|signal_cab|cable_car)/.test(key);
     const s: Sort = {
       key, entry, plain: null!, kind: null, state: "open", range, high: entry.max[1], half: 0.5 * long, side: 0.6 * long,
-      solid: key.startsWith("parked_car") ? 3 : box ? 2 : /^(tree_|palm_|lamp_|signal_(pole|post)|muni_pole|utility_pole|hydrant|mailbox)/.test(key) ? 1 : 0 };
+      solid: key.startsWith("parked_car") ? 3 : box ? 2 : /^(tree_|palm_|lamp_|signal_(pole|post)|muni_pole|utility_pole|hydrant|mailbox)/.test(key) ? 1 : 0, file: "", late: false };
+    s.file = farFile(entry);
+    s.late = LATE.test(key);
     this.sorts.set(key, s);
     const c = this.common(key);
     s.plain = c === key ? s : this.sort(c);
@@ -499,37 +597,32 @@ export class Props {
     return { key, sort: this.sort(key), m, x, y, z, s, sy: s, tint, r: Math.pow(((c >> 16) & 255) / 255, 2.2), g: Math.pow(((c >> 8) & 255) / 255, 2.2), b: Math.pow((c & 255) / 255, 2.2), glow, far: this.far.thing(key, m) };
   }
 
-  private early = true;
-  /** The first picture is there: now for the rest. */
-  later(): void {
-    this.early = false;
-    this.dirty = true;
+  /** Something of this sort stands `d` metres away and its file isn't here. */
+  private ensure(s: Sort, d: number): void {
+    if (s.state !== "open" || (this.early && s.late)) return;
+    this.order(s.file, d, s.entry.far && s.entry.near ? FLAT : 1e8, () => this.come(s.file));
   }
-
-  private ensure(s: Sort): void {
-    if (s.state !== "open" || (this.early && LATE.test(s.key))) return;
-    // everything in the same file comes along, so that it's fetched once
-    const glb = s.entry.glb;
-    const all = Object.keys(this.manifest.kinds).filter((n) => this.manifest.kinds[n].glb === glb).map((n) => this.sort(n));
+  /** Everything in the same file comes along, so that it's fetched once. */
+  private async come(file: string): Promise<void> {
+    const all = Object.keys(this.manifest.kinds).filter((n) => farFile(this.manifest.kinds[n]) === file).map((n) => this.sort(n));
     for (const q of all) q.state = "waiting";
-    this.loads++;
-    track("props", loadProps(this.scene, "assets/props/", this.manifest, all.map((q) => q.key), "far", (n) => this.shades(n)))
-      .then((map) => {
-        for (const q of all) {
-          q.kind = this.prepare(q, map.get(q.key)!);
-          q.state = "there";
-          this.kinds.set(q.key, q.kind);
-        }
-      })
-      .catch((e) => {
-        console.error(`props ${glb}:`, e);
-        for (const q of all) q.state = "missing";
-      })
-      .finally(() => {
-        this.loads--;
-        this.dirty = true;
+    try {
+      const map = await track("props", loadProps(this.scene, "assets/props/", this.manifest, all.map((q) => q.key), "far", (n) => this.shades(n))), made: Kind[] = [], self = this;
+      await this.pieces((function* () { for (const q of all) { made.push(self.prepare(q, map.get(q.key)!)); yield; } })());
+      all.forEach((q, i) => {
+        q.kind = made[i];
+        q.state = "there";
+        this.kinds.set(q.key, made[i]);
+        if (made[i].tree) this.grew.add(q.entry.family as string);
       });
+    } catch (e) {
+      console.error(`props ${file}:`, e);
+      for (const q of all) q.state = "missing";
+    }
   }
+  /** Families of trees whose own forms came: from the next round on their far pictures stand only where they belong. */
+  private readonly grew = new Set<string>();
+  private readonly ripe: string[] = [];
 
   /** The meshes a kind needs for its shadow alone. Cars: a finer and a coarse one, for all looks of a body together; trees: a light one. */
   private shades(key: string): ShadeWish[] {
@@ -546,7 +639,7 @@ export class Props {
     const top = prop.lods.length - 1, [coarse, rough] = steps(key, top + 1), [n0, n1] = TREE_LODS.near, [f0, f1] = entry.far && entry.near ? TREE_LODS.far(entry.height as number) : [0, 0];
     const k: Kind = {
       key, sort, prop, range, near, lods: [], fringe: null, shade: [], own, stand: null, coarse: near * coarse, rough: near * rough, tree: entry.far !== undefined && entry.near !== undefined ? { n0, n1, f0, f1 } : null,
-      close: entry.near ? "no" : "yes", fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
+      close: entry.near ? "no" : "yes", mid: entry.light && entry.mid ? "no" : "yes", at: 1e9, pictures: this.pictures(key, entry), fine: /^parked_car/.test(key) && prop.lods.length > 1 ? 1 : 0, used: 0 };
     k.lods = prop.lods.map((meshes, l) => this.form(k, meshes, l));
     k.shade = shade.map((mesh, i) => this.form(k, [mesh], i, true));
     if (k.tree && own) {
@@ -617,33 +710,61 @@ export class Props {
   }
 
   /** Fetches the close-up model of a kind that keeps it in a file of its own. */
-  private approach(k: Kind): void {
-    k.close = "loading";
-    this.loads++;
-    track("props", loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near"))
-      .then((map) => {
-        this.came.push([k, map.get(k.key)!.lods[0]]);
-      })
-      .catch((e) => console.error(`props ${k.key} (near):`, e)) // stays "loading": not asked for again
-      .finally(() => {
-        this.loads--;
-        this.dirty = true;
-      });
+  private approach(k: Kind, d: number): void {
+    this.order(k.prop.entry.near!, d, k.tree ? 26 : CARS.test(k.key) ? 20 : 12, async () => {
+      k.close = "loading"; // stays so if it doesn't come: not asked for again
+      try {
+        const all = (await track("props", loadProps(this.scene, "assets/props/", this.manifest, [k.key], "near"))).get(k.key)!.lods[0], leaves = k.tree ? all.filter((m) => m.material?.name.startsWith("leaves_")) : [];
+        const outer = leaves.length > 1 ? leaves.pop() : undefined; // the last ones in the file (blender/props/trees_outer.py)
+        this.came.push([k, 0, this.form(k, all.filter((m) => m !== outer), 0), outer ? this.form(k, [outer], FRINGE) : null]);
+      } catch (e) { console.error(`props ${k.key} (near):`, e); }
+    });
   }
-  /** Close-up models that came since the last round. They join at the start of one, and the other forms make room at its end: in between a tree would be nowhere. */
-  private readonly came: [Kind, Mesh[]][] = [];
+  /** Fetches LOD1 of all kinds that have it in the same file as this one. */
+  private middle(k: Kind, d: number): void {
+    const file = k.prop.entry.mid!;
+    this.order(file, d, -1, async () => {
+      const all = [...this.kinds.values()].filter((q) => q.prop.entry.mid === file && q.mid === "no"), self = this;
+      for (const q of all) q.mid = "loading";
+      try {
+        const map = await track("props", loadProps(this.scene, "assets/props/", this.manifest, all.map((q) => q.key), "mid")), made: [Kind, number, Form, null][] = [];
+        await this.pieces((function* () { for (const q of all) { made.push([q, 1, self.form(q, map.get(q.key)!.lods[1], 1), null]); yield; } })());
+        this.came.push(...made);
+      } catch (e) { console.error(`props ${file}:`, e); }
+    });
+  }
+  /** Forms that came since the last round. They join at the start of one, and the other forms make room at its end: in between a tree would be nowhere. */
+  private readonly came: [Kind, number, Form, Form | null][] = [];
   private readonly fresh: Kind[] = [];
   private arrive(): void {
-    for (const [k, all] of this.came) {
-      const leaves = k.tree ? all.filter((m) => m.material?.name.startsWith("leaves_")) : [];
-      const outer = leaves.length > 1 ? leaves.pop() : undefined; // the last ones in the file (blender/props/trees_outer.py)
-      k.lods[0] = this.form(k, all.filter((m) => m !== outer), 0);
-      k.fringe = outer ? this.form(k, [outer], FRINGE) : null;
+    for (const [k, l, form, fringe] of this.came) {
+      k.lods[l] = form;
+      if (l) { k.mid = "yes"; continue; }
+      k.fringe = fringe;
       k.close = "yes";
       this.close.push(k);
       this.fresh.push(k);
     }
     this.came.length = 0;
+  }
+  /** The pictures of a kind, and how near it has to stand for the large ones to show: bark is only on LOD0, single leaves are smaller than a pixel from LOD1's end on. */
+  private pictures(key: string, e: ManifestEntry): [string, number][] {
+    const out = new Map<string, number>(), tree = TREES.test(key);
+    for (const l of e.lods) for (const slot of l.slots) {
+      const far = !tree ? 1e8 : slot.startsWith("bark_") ? 32 : 150;
+      for (const v of Object.values(this.manifest.materials?.[slot] ?? {})) if (typeof v === "string" && v.startsWith("tex/")) out.set("assets/props/" + v, far);
+    }
+    return [...out];
+  }
+  /** After a round: how near which pictures are, and files nobody asked for in it are taken off the list. */
+  private tell(): void {
+    for (const [file, o] of this.orders) if (o.d > 1e8) this.orders.delete(file);
+    if (this.early || !toldAnew()) return;
+    for (const k of this.kinds.values()) {
+      const all = k.pictures;
+      if (k.at < 1e8) for (let i = all.length - 1; i >= 0; i--) if (k.at < all[i][1] && !nearSoft(all[i][0], k.at)) all.splice(i, 1); // it is the large one already
+    }
+    this.far.pictures((name) => nearSoft(name, 90));
   }
   /** kinds whose close-up model is here */
   private readonly close: Kind[] = [];
@@ -706,6 +827,7 @@ export class Props {
               p.s *= long;
             }
             out.add(p);
+            if (kind === "cable_car") this.cable.set(`${Math.round(wx)},${Math.round(wz)}`, p);
             const foot = tall ? this.foot(key, p, out) : null;
             if (foot) out.add(foot);
           }
@@ -801,6 +923,8 @@ export class Props {
     const rate = Math.abs(yaw - this.yaw), { job } = this;
     this.yaw = yaw;
     this.names.flush(view.speed > 16 ? 2 : 64);
+    if (!this.early && !job.on && ++this.pause % 12 === 0) this.gangs.warm();
+    if (!job.on) this.pump();
     if (job.on) { // whoever turns or jumps needs the rest at once
       if (this.go(Math.abs(yaw - job.yaw) > 0.08 || Math.abs(x - job.x) + Math.abs(z - job.z) > Math.max(6, view.speed * 0.4) ? 1e9 : job.share)) this.commit();
       return;
@@ -849,6 +973,7 @@ export class Props {
       for (const { color: c } of f.parts) if (c) { const o = n * 4; c[o] = p.r; c[o + 1] = p.g; c[o + 2] = p.b; c[o + 3] = 1; }
   }
 
+  private pause = 0;
   private yaw = 0;
   /** the forms of the last round, while the next one is under way */
   private last: Form[] = [];
@@ -869,6 +994,10 @@ export class Props {
     const { job } = this;
     job.on = true;
     if (this.came.length) this.arrive();
+    this.ripe.push(...this.grew);
+    this.grew.clear();
+    for (const o of this.orders.values()) o.d = 1e9;
+    for (const k of this.kinds.values()) k.at = 1e9;
     job.x = x; job.y = y; job.z = z; job.yaw = yaw;
     job.tile = job.cell = job.coarse = job.ms = 0;
     job.aside = -1;
@@ -932,9 +1061,12 @@ export class Props {
     const { live, last } = this;
     this.job.on = false;
     this.count = this.sum;
+    for (const f of this.ripe) this.far.grew(f);
+    this.ripe.length = 0;
     this.far.end();
     this.lamps = false;
     this.lit = [];
+    this.light();
     this.gangs.clear();
     for (let i = 0; i < live.length; i++) this.finish(live[i]);
     this.gangs.sort();
@@ -948,6 +1080,7 @@ export class Props {
     }
     this.last = [];
     StreetMirror.late = true;
+    this.tell();
     this.leave(this.now); // after the round, or everything is thrown away and fetched again whenever somebody has stood still
   }
 
@@ -965,7 +1098,7 @@ export class Props {
     const { x, y, z } = this.job, { fx, fz, half, halfCos: hc, halfSin: hs } = this, b = c.box;
     let dx = b.cx - x, dz = b.cz - z, away = Math.sqrt(dx * dx + dz * dz) - b.r;
     if (away > (c.wait && c.range < 400 ? 400 : c.range) || !this.reaches(b, c.range)) return false;
-    if (c.wait) this.want(c, x, y, z);
+    if (c.wait) this.want(c, x, z);
     if (horizon && (away > 120 || (away > 25 && c.high < 3)) && horizon.hides(b.x0, b.y0, b.z0, b.x1, b.y1, b.z1, 3.5)) return true;
     for (let k = 0; k < c.groups.length; k++) {
       const g = c.groups[k], q = g.box;
@@ -994,19 +1127,17 @@ export class Props {
   private halfSin = 0;
   private now = -1e9;
 
-  /** Asks for the kinds of a cell that aren't here yet, also where houses hide it: others of them may stand in sight farther away. */
-  private want(c: Cell, x: number, y: number, z: number): void {
+  /** Asks for the kinds of a cell that aren't here yet, also where houses hide it: others of them may stand in sight farther away. What stands in sight says itself how near it is (`group`). */
+  private want(c: Cell, x: number, z: number): void {
     c.wait = false;
     for (const g of c.groups) {
       if (!g.wait) continue;
       if (!(g.wait = g.sorts.some((s) => s.state === "open" || s.state === "waiting"))) continue;
       c.wait = true;
-      if (!g.sorts.some((s) => s.plain.state === "open")) continue;
-      for (const p of g.things) {
-        if (p.sort.plain.state !== "open") continue;
-        const dx = p.x - x, dz = p.z - z, dy = p.y - y, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (d < 400 && (d < 70 || dx * this.fx + dz * this.fz > this.cut * d)) this.ensure(p.sort.plain);
-      }
+      if (this.early) continue;
+      const dx = g.box.cx - x, dz = g.box.cz - z, away = Math.sqrt(dx * dx + dz * dz), d = away - g.box.r;
+      if (d > 400 || (d > 70 && dx * this.fx + dz * this.fz + g.box.r < this.cut * away)) continue;
+      for (const { plain: s } of g.sorts) if (s.state === "open" && (d < AHEAD || !s.entry.far)) this.ensure(s, Math.max(d, 150));
     }
   }
 
@@ -1016,10 +1147,13 @@ export class Props {
     for (let i = 0; i < things.length; i++) {
       const p = things[i], dx = p.x - x, dz = p.z - z, dy = p.y - y, flat2 = dx * dx + dz * dz, d = Math.sqrt(flat2 + dy * dy);
       const sort = d > SHARED ? p.sort.plain : p.sort, k = sort.kind;
-      if (d > (k ? k.range : 400)) continue; // what isn't here yet is asked for within 400 m
+      if (d > (k || p.far ? sort.range : 400)) continue; // what isn't here yet is asked for within 400 m
       const along = dx * fx + dz * fz;
       if (d > 70 && along < cut * d) continue; // behind the camera, beyond the reach of its shadow
-      if (!k) { this.ensure(sort); continue; }
+      if (!k) {
+        if (!p.far || d < AHEAD) this.ensure(sort, along < cut * d ? d * BEHIND : d);
+        if (!p.far) continue;
+      }
       if (d > 25 && horizon) {
         // Behind houses or a hill. What is tall may still throw its shadow around the corner, unless it's far away.
         const h = sort.high * p.sy;
@@ -1028,6 +1162,7 @@ export class Props {
           if (horizon.hides(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r, 3.5)) continue;
         }
       }
+      if (!k) { this.far.put(p.far!); continue; } // its far pictures stand in
       let seen = all;
       if (!all && !none) {
         const wide = sort.side * p.s, side = Math.abs(dx * fz - dz * fx), out = side * hc - along * hs;
@@ -1042,17 +1177,22 @@ export class Props {
     // things out of the picture only matter for their shadow; LOD2 has none, and LOD0 only where the finest map wants it
     if (own && !tree && d < SHADE_FAR) {
       const c = k.sort.plain, s = c.kind?.shade;
-      if (!s) this.ensure(c);
+      if (!s) this.ensure(c, d);
       else if (s.length) {
         if (d < SHADE) d < 25 ? this.aside(s[0], p) : this.coarse(s[0], p);
         this.coarse(s[1], p);
       }
     }
+    if (d < k.at) k.at = d;
     let l = d < k.near || top === 0 ? 0 : d < k.coarse || top === 1 ? 1 : d < k.rough || top === 2 ? 2 : 3;
     if (k.prop.entry.near && d < k.near * (k.fine ? 1.9 : 1.6)) {
       k.used = this.now;
-      if (k.close === "no" && view.speed < 20) this.approach(k);
+      if (k.close === "no" && view.speed < 20) this.approach(k, seen ? d : d * BEHIND);
       if (l === 0 && k.close !== "yes") l = 1;
+    }
+    if (l === 1 && k.mid !== "yes") {
+      if (k.mid === "no") this.middle(k, d);
+      l = 2;
     }
     this.sum++;
     if (!tree) {
@@ -1159,6 +1299,7 @@ export class Props {
   }
   private shine(): void {
     this.lamps = false;
+    this.light();
     for (const f of this.lit) this.glow(f);
   }
 

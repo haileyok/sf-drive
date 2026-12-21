@@ -19,6 +19,7 @@ import { FRAME_ORDER, ONE_CUT } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { cost, refine } from "../core/finer";
 import { loadArray } from "../core/textures";
+import { whenIdle } from "../core/turns";
 import { enlist } from "../core/crew";
 import { byChoice, Pieces, view } from "../core/view";
 import { type Form, type Library, REACH, STRIDE } from "./itemBuild";
@@ -339,15 +340,10 @@ export class Items {
     return this.solid !== null && this.x < 1e9 && !this.stir && this.settled;
   }
 
-  /** What can wait until the first picture is there: small steps in what a frame leaves over, at most four in one, and one while somebody drives. */
+  /** What can wait until the first picture is there. */
   private async later(work: (turn: () => Promise<void>) => Promise<void>): Promise<void> {
     while (this.early) await new Promise((go) => setTimeout(go, 500));
-    let left: IdleDeadline | null = null, had = 0;
-    await work(async () => {
-      if (left && ++had < 4 && view.speed <= 3 && left.timeRemaining() > 3) return;
-      left = await new Promise<IdleDeadline | null>((go) => (typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 120 }) : requestAnimationFrame(() => go(null))));
-      had = 0;
-    }).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
+    await work(whenIdle()).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
   }
 
   /** The coarse and fine forms around the camera are there. */
