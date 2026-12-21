@@ -234,13 +234,13 @@ def under_houses():
             a, b = np.array([x0, z0]), np.array([x1, z1])
             d = (b - a) / max(np.hypot(*(b - a)), 0.01)
             S.append((a, b, np.array([-d[1], d[0]])))
-    # a neighbour's slope that runs under the wall would come up inside a door set back in it: no ground there either
+    # a neighbour's slope that runs under the wall would come up inside a door set back in it: no ground there either. A door has a floor of its own, a garage has the ground
     lot, n = np.load(WORK / "ground_h_lot.npy", mmap_mode="r"), len(S)
     from ground_yards import bil
     for d in json.loads((WORK / "doors.json").read_text()):
         c, out, w = np.array(d[2:4]), np.array(d[4:6]), d[6] / 2
         t = np.array([-out[1], out[0]])
-        if (bil(lot, np.array([c - out * 0.3 + t * w * k for k in (-1, 0, 1)])) + CURB_H).max() > d[7] + 0.01:
+        if d[1] != "garage" and (bil(lot, np.array([c - out * 0.3 + t * w * k for k in (-1, 0, 1)])) + CURB_H).max() > d[7] + 0.05:
             S.append((c - t * w, c + t * w, t[[1, 0]] * [-1, 1]))
     print(len(S) - n, "doors with the ground above their sill")
     # neighbours count as one house: their walls stand on each other's ground
