@@ -71,16 +71,15 @@ def shop_shelf(k):
                 k.lathe(fillet([(r * .42, h * .92), (r * .42, h * 1.10), (0, h * 1.10)], .001, 1), BLACK if j % 2 else BRASS, 6, detail=True)
             row(k, z, W - .04, -.07, .072, one), row(k, z, W - .04, .03, .072, one, .35)
         elif n == 4:
-            def ball(j):
-                q = Mat("fleece", SOFT[(i * 3 + j // 2) % len(SOFT)], .95, wear=0, dirt=.05, scale=.5)
-                r = .058
-                t = np.linspace(-math.pi / 2, math.pi / 2, 7)
-                with k.warp(lump(.006, .05, i * 9 + j)):
-                    k.lathe([(max(r * math.cos(a), 0), r + r * .85 * math.sin(a)) for a in t], q, 11, sharp=120)
-                for a in range(2):
-                    with k.at(0, 0, r, rx=k.u(-50, 50), ry=k.u(-50, 50)):
-                        k.tube([(x, y, 0) for x, y in np.array(circle(r * 1.0, 10))[:, :2]], .003, q, 3, closed=True, simplify=False, detail=True)
-            row(k, z, W - .05, -.06, .125, ball, 0), row(k, z + .095, W - .16, -.02, .125, ball, .35)
+            def skein(j):                                                                 # wound in the works: long, hollow at both ends, with a band of paper; every third one a ball
+                q = Mat("fleece", SOFT[(i * 3 + j // 2) % len(SOFT)], .95, wear=0, dirt=.05, scale=.35)
+                r = .054 if (i + j // 2) % 3 else .058
+                e = 1.0 if (i + j // 2) % 3 == 0 else 1.75
+                with k.at(0, 0, r, rx=90 + k.u(-7, 7), rz=k.u(-12, 12)):
+                    k.lathe([(0, -.62 * r * e), (.34 * r, -.80 * r * e), (.78 * r, -.58 * r * e), (r, 0), (.78 * r, .58 * r * e), (.34 * r, .80 * r * e), (0, .62 * r * e)], q, 11, sharp=150)
+                    if e > 1:
+                        k.lathe([(r * .985, -.024), (r * 1.015, -.022), (r * 1.015, .022), (r * .985, .024)], Mat("paper", ["#efe9da", "#d8c8a8", "#e4e0dc"][(i + j // 2) % 3], .7, wear=0, dirt=.05), 11, detail=True)
+            row(k, z, W - .05, -.05, .122, skein, 0), row(k, z + .098, W - .16, -.03, .122, skein, .3)
         elif n == 5:
             def pan(j):
                 q = [Mat("steel", "#b9784a", .25, wear=.1), CHROME, Mat("ceramic", c, .15, wear=0, dirt=.05), Mat("rust", "#1c1c1e", .6, .5, wear=0)][(i + j) % 4]
