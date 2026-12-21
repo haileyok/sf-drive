@@ -5,20 +5,29 @@ the cloth above it in the clips a look has. What has had it is left alone; `--ag
 import os, pickle, sys
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
-from scipy.ndimage import distance_transform_edt, gaussian_filter1d
+from scipy.ndimage import binary_dilation, distance_transform_edt, gaussian_filter1d
 from mh import WORK, norm
-VERSION = 4; PICTURES = ("colour", "bump", "hollow", "v", "w", "f", "u", "n", "p")
+VERSION = 5; PICTURES = ("colour", "tint", "bump", "hollow", "v", "w", "f", "u", "n", "p")
 
 
 def smooth(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
 
 
-def seen(z, k, p, R, middle, reach):
-    """places, normals and pixels of the skin round a place, from the form's own triangles"""
+def seen(z, k, p, R, middle, reach, part=0):
+    """places, normals and pixels of the skin (or of another part) round a place, from the form's own triangles"""
     from bake import raster, upright
-    F, U, V, N = z[f"f{k}"], z[f"u{k}"], z[f"v{k}"], z[f"n{k}"]; V = upright(p, V); N = N @ p["lifted"][0] if "lifted" in p else N; F = F[(np.abs(V[F].mean(1) - middle) < reach).all(1) & (z[f"p{k}"][F[:, 0]] == 0)]
+    F, U, V, N = z[f"f{k}"], z[f"u{k}"], z[f"v{k}"], z[f"n{k}"]; V = upright(p, V); N = N @ p["lifted"][0] if "lifted" in p else N; F = F[(np.abs(V[F].mean(1) - middle) < reach).all(1) & (z[f"p{k}"][F[:, 0]] == part)]
     tri, bar = np.full((R, R), -1, np.int64), np.zeros((R, R, 3)); raster(U.astype(np.float64), F.astype(np.int64), R, tri, bar, 0., False); raster(U.astype(np.float64), F.astype(np.int64), R, tri, bar, -.02, True); on = tri >= 0; B = bar[on][..., None]; f = F[tri[on]]
     return (V[f] * B).sum(1), norm((N[f] * B).sum(1)), on
+
+
+def foreign(z, k, p, R, middle, reach, part=0):
+    """texels of everything else on the same picture: the rim a stroke is carried on over must not run into them, a scrap of a shirt beside the mouth had the red of the lips on it"""
+    from bake import raster, upright
+    tri, bar = np.full((R, R), -1, np.int64), np.zeros((R, R, 3))
+    for j in ((0,), (1, 2, 3))[k]:
+        F, V = z[f"f{j}"], upright(p, z[f"v{j}"]); F = F[~((np.abs(V[F].mean(1) - middle) < reach).all(1) & (z[f"p{j}"][F[:, 0]] == part))] if j == k else F; raster(z[f"u{j}"].astype(np.float64), F.astype(np.int64), R, tri, bar, 0., False)
+    return binary_dilation(tri >= 0, np.ones((3, 3)))
 
 
 def line(x, n, lip, H):
@@ -34,7 +43,7 @@ def touch(z, p, look):
     H = p["face"]; from bake import upright
     q = upright(p, p["x"]); lip = q[p["lips"] > .5].mean(0); man = "man" in look["body"].split("_"); L0 = None
     for k, R, ss in ((0, 1024, 2), (1, 512, 3)):
-        x, n, on = seen(z, k, p, R * ss, np.array([0, H["ey"] - .02, H["ez"] - .02]), np.array([.10, .13, .10])); ax = np.abs(x[:, 0])
+        x, n, on = seen(z, k, p, R * ss, np.array([0, H["ey"] - .02, H["ez"] - .02]), np.array([.10, .13, .10])); no = foreign(z, k, p, R, np.array([0, H["ey"] - .02, H["ez"] - .02]), np.array([.10, .13, .10])); ax = np.abs(x[:, 0])
         if k == 0: L0 = line(x, n, lip, H)
         m = len(x); dark, red, dry, lid = np.zeros(m), np.zeros(m), np.zeros(m), np.ones(m)
         if L0 is not None:
@@ -48,12 +57,67 @@ def touch(z, p, look):
         lum = z[f"colour{k}"].repeat(ss, 0).repeat(ss, 1)[on] @ np.array([.3, .6, .1]); up = x[:, 1] - H["ey"]; where = smooth(.010, .015, up) * smooth(.052, .044, up) * smooth(.006, .012, ax) * smooth(.082, .074, ax) * (x[:, 2] > H["ez"] - .045); skin_ = np.median(lum[(up > .028) & (up < .05) & (ax < .03) & (x[:, 2] > H["ez"])]); brow = where * smooth(.90, .50, lum / skin_)
         hair = np.exp(np.mean(np.log(np.array(look["tint"].get("hair") or [[.03] * 3]) @ np.array([.3, .6, .1]) + 1e-3))); tone_ = np.minimum(np.interp(np.log(hair), np.log([.015, .06, .2, .42]), [.36, .50, .78, 1.]) * np.array([1., 1.08, 1.2]), 1.)
         def down(a):
-            c = np.zeros((R * ss, R * ss)); c[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); c = c.reshape(R, ss, R, ss).sum((1, 3)) / np.maximum(w, 1); d, i = distance_transform_edt(w == 0, return_indices=True); return np.where(d < 7, c[i[0], i[1]], 0)          # the rim round each island goes along, the coarser pictures mix it in
+            c = np.zeros((R * ss, R * ss)); c[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); c = c.reshape(R, ss, R, ss).sum((1, 3)) / np.maximum(w, 1); d, i = distance_transform_edt(w == 0, return_indices=True); return np.where((d < 1) | (d < 7) & ~no, c[i[0], i[1]], 0)          # the rim round each island goes along, the coarser pictures mix it in
         d, r, w, li, br = down(dark), down(red), down(dry), down(lid - 1) + 1, down(brow); c, b, h = z[f"colour{k}"], z[f"bump{k}"], z[f"hollow{k}"]
         tone = np.array([.92, .69, .66] if man else [.88, .56, .54]); had = down(np.asarray(LIP(x, p, H, lip)))          # where red lies already, no more
         c = c * li[..., None] * (1 - br[..., None] * (1 - tone_)) * (1 - (np.maximum(r - had, 0) * .85)[..., None] * (1 - tone)) * (1 - d[..., None] * [.78, .86, .86]); b = b.copy(); ro = b[..., 2]; ro = ro + w * np.maximum(.56 - ro, 0) * .55 * (1 - had); b[..., 2] = ro + d * np.maximum(.85 - ro, 0); b[..., :2] = .5 + (b[..., :2] - .5) * (1 - .6 * d[..., None]); h = h * (1 - .62 * d)
         z[f"colour{k}"], z[f"bump{k}"], z[f"hollow{k}"] = c.astype(np.float32), b.astype(np.float32), h.astype(np.float32)
     z["touch"] = VERSION; return z
+
+
+def irises(look):
+    """the colour of the eyes: a look is worn with several skins and hairs, only where all of them are fair may the eyes be light. Most of the city has brown ones"""
+    r = np.random.default_rng(sum(ord(c) * 131 ** i for i, c in enumerate(look["name"] + "iris")) % 2 ** 32); skin, hair = (np.array(look["tint"].get(q) or [[.2] * 3]) @ np.array([.3, .6, .1]) for q in ("skin", "hair"))
+    fair = skin.min() > .26 and hair.min() > .02 and np.mean(hair > .09) >= .5; o = [(.055, .082, .115), (.066, .080, .092), (.066, .076, .038), (.088, .060, .025)] if fair else [(.034, .017, .009), (.045, .022, .010), (.062, .031, .013), (.075, .042, .017)][:2 if skin.min() < .1 else 4]
+    return np.array(o[r.integers(len(o))]), np.radians(r.uniform(-5.5, 5.5)), np.radians(r.uniform(-4., .5))
+
+
+def eyes(z, k, p, look):
+    """after the lids have their places: the ball lies in the shade of its lids, most of all of the upper one with its lashes, and is no lamp in the face; irises differ, and nobody stares straight ahead"""
+    H = p["face"]; R, ss = ((1024, 3), (512, 4))[k]; mid = np.array([0, H["ey"], H["ez"] + .5 * H["er"]]); x, n, on = seen(z, k, p, R * ss, mid, np.array([.062, .026, .030])); b, _, at = seen(z, k, p, R * ss, mid, np.array([.062, .030, .034]), 7); no, no_ = foreign(z, k, p, R, mid, np.array([.062, .026, .030])), foreign(z, k, p, R, mid, np.array([.062, .030, .034]), 7)
+    if not len(x) or not len(b): return
+    lids = x if k == 0 else seen(z, 0, p, 2048, mid, np.array([.062, .026, .030]))[0]          # the coarse form has the same opening, but too few corners to tell where
+    iris, side, down_ = irises(look); go = np.array([np.sin(side), np.sin(down_), 0]); go[2] = np.sqrt(1 - go[0] ** 2 - go[1] ** 2); step = .0010; lash, ball = np.zeros(len(x)), np.zeros((len(b), 3)); old = np.random.default_rng(7).random(256)
+    for s in (-1, 1):
+        o = np.array([s * H["ex"], H["ey"], H["ez"]]); q = x - o; near = (np.linalg.norm(q, axis=1) < H["er"] + .0045) & (q[:, 2] > .45 * H["er"]); u = lids - o; u = u[(np.linalg.norm(u, axis=1) < H["er"] + .0045) & (u[:, 2] > .45 * H["er"])]; col = np.arange(-.017, .01701, step); up, lo = np.full(len(col), np.nan), np.full(len(col), np.nan)
+        for i, c in enumerate(col):                                            # the opening is the widest gap between places of the skin one above the other
+            y = np.sort(u[np.abs(u[:, 0] - c) < step, 1]); y = y[np.abs(y) < .014]
+            if len(y) > 3 and (g := np.diff(y)).max() > .0016: j = g.argmax(); lo[i], up[i] = y[j], y[j + 1]
+        ok = np.isfinite(up)
+        if ok.sum() < 8: continue
+        l, r = col[ok][0], col[ok][-1]; hi, bo = gaussian_filter1d(np.interp(col, col[ok], up[ok]), 1.), gaussian_filter1d(np.interp(col, col[ok], lo[ok]), 1.)
+        m = b[:, 0] * s > 0; e = b[m] - o; d = norm(e); du, dl = np.interp(e[:, 0], col, hi) - e[:, 1], e[:, 1] - np.interp(e[:, 0], col, bo); dc = np.minimum(e[:, 0] - l, r - e[:, 0])
+        a = np.degrees(np.arccos(np.clip(d @ go, -1, 1))); w = d - (d @ go)[:, None] * go; an = np.arctan2(w[:, 1], w[:, 0]); ray = old[np.floor((an / 2 / np.pi + .5) * 90).astype(int) % 256]
+        c = np.array([.46, .425, .395]) * (1 - np.array([.10, .26, .28]) * smooth(.007, .001, dc)[:, None]); ir = iris * (.72 + .5 * ray)[:, None] * (1 + .45 * smooth(15, 9.5, a) - .62 * smooth(18.5, 22, a))[:, None]; t = smooth(23.2, 21.2, a)[:, None]; c = c * (1 - t) + ir * t; c = c * (1 - smooth(9.0, 7.8, a))[:, None] + .003
+        ball[m] = c * ((1 - .80 * smooth(.0050, .0002, du) ** 1.3) * (1 - .32 * smooth(.0022, .0, dl)) * (1 - .30 * smooth(.0045, .0005, dc)))[:, None]
+        v = near & (q[:, 0] > l - .002) & (q[:, 0] < r + .002); f = q[v, 1] - np.interp(q[v, 0], col, hi); out = np.clip((q[v, 0] * s - .002) / .010, 0, 1); man = "man" in look["body"].split("_"); lash[v] = np.maximum(lash[v], smooth(.0017 + .0006 * out, .0006, f) * smooth(-.0030, -.0012, f) * (.62 + .2 * out if man else .86) * smooth(l - .002, l + .002, q[v, 0]) * smooth(r + .002, r - .001, q[v, 0]))
+    def down(a, on):
+        c = np.zeros((R * ss, R * ss) + a.shape[1:]); c[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); c = c.reshape((R, ss, R, ss) + a.shape[1:]).sum((1, 3)); d, i = distance_transform_edt(w == 0, return_indices=True); c = c / np.maximum(w, 1).reshape(w.shape + (1,) * (c.ndim - 2)); return c[i[0], i[1]], d
+    c = z[f"colour{k}"].copy(); v, d = down(lash, on); c *= (1 - np.where((d < 1) | (d < 4) & ~no, v, 0))[..., None]; v, d = down(ball, at); c = np.where(((d < 1) | (d < 4) & ~no_)[..., None], v, c); z[f"colour{k}"] = c.astype(np.float32); h = z[f"hollow{k}"].copy(); h[d < 1] = np.maximum(h[d < 1], .85); z[f"hollow{k}"] = h
+
+
+def edged(z, k, pieces):
+    """short hair and hair that is drawn back ends at the forehead in single hairs with the skin between them, and not like the rim of a cap: it stood there in a few big teeth"""
+    from bake import upright; from paint import noise
+    q = next((q for q in pieces if q["kind"] == "hair"), None); short = q is not None and q.get("style") in ("crop", "buzz", "swept", "quiff", "fringe", "tail", "bun", "low", "mid")
+    if q is None or q.get("style") in ("afro", "curly"): return
+    from scipy.spatial import cKDTree
+    H = pieces[0]["face"]; R, ss = ((1024, 2), (512, 3))[k]; mid = np.array([0, H["ey"] + .03, H["ez"] - .05]); x, n, on = seen(z, k, pieces[0], R * ss, mid, np.array([.12, .16 if short else .26, .16]), 1); no = foreign(z, k, pieces[0], R, mid, np.array([.12, .16 if short else .26, .16]), 1); d, i = cKDTree(q["x"]).query(x, 3, workers=4); w = 1 / np.maximum(d, 1e-5); far, y = ((q["A"][i, c] * w).sum(1) / w.sum(1) for c in (0, 1)); thin_ = [g["x"] for g in pieces if g["kind"] == "wisps"]; loose = cKDTree(np.vstack(thin_)).query(x, workers=4)[0] < d[:, 0] if thin_ else d[:, 0] > .003; side = smooth(.030, .055, np.abs(x[:, 0])); reach = .010 - .003 * side
+    hairs = .65 * noise(x, [1500, 170, 1100], 41) + .35 * noise(x, [620, 90, 620], 42); a = smooth(-.13, .13, hairs - .5 + 1.15 * ((y + .3 * reach) / reach) - .45); a = np.where((far < .040) & short & ~loose, a, 1); f = (x[:, 2] > H["ez"] - .075) & (np.abs(x[:, 0]) < (.2 if k == 0 else .046)); a = np.where(f & (y > -.030), a, 1); a = a * (1 - ~loose * smooth(.066, .054, np.abs(x[:, 0]) + .012 * (hairs - .5)) * smooth(H["ez"] - .095, H["ez"] - .075, x[:, 2]) * smooth(H["ey"] - .112, H["ey"] - .126, x[:, 1]) * smooth(.024, .018, far))          # ends that turned in under the chin lay on the neck like a drawing
+    if short and thin_:                                                        # single locks that hung over that edge would now float before the forehead (they share their pictures: no paint, they go)
+        from scipy.sparse import coo_matrix; from scipy.sparse.csgraph import connected_components
+        V, F = upright(pieces[0], z[f"v{k}"]), z[f"f{k}"]; h = np.flatnonzero(z[f"p{k}"][F[:, 0]] == 1); g = F[h]; card = connected_components(coo_matrix((np.ones(len(g) * 2), (g[:, [0, 1]].ravel("F"), g[:, [1, 2]].ravel("F"))), (len(V), len(V))), False)[1][g[:, 0]]; v = V[g].reshape(-1, 3); dh, i_ = cKDTree(q["x"]).query(v, workers=4); wisp = (cKDTree(np.vstack(thin_)).query(v, workers=4)[0] < dh).reshape(-1, 3).mean(1) > .6; low = ((q["A"][i_, 1] < .004) & (v[:, 2] > H["ez"] - .045) & (np.abs(v[:, 0]) < .058) & (v[:, 1] > H["ey"])).reshape(-1, 3).any(1)
+        n_ = card.max() + 1; all_, bad = np.bincount(card, wisp, n_) / np.maximum(np.bincount(card, minlength=n_), 1) > .6, np.bincount(card, low, n_) > 0; keep = np.ones(len(F), bool); keep[h[(all_ & bad)[card]]] = False; z[f"f{k}"] = F[keep]
+    c = np.zeros((R * ss, R * ss)); c[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); c = c.reshape(R, ss, R, ss).sum((1, 3)); d, i = distance_transform_edt(w == 0, return_indices=True); c = (c / np.maximum(w, 1))[i[0], i[1]]; t = z[f"tint{k}"]; z[f"tint{k}"] = np.where((d < 1) | (d < 4) & ~no, t * c, t).astype(t.dtype)
+
+
+def under(z, k, pieces):
+    """below the rim of a polo neck it is dark: between its roll and the pullover one looked through a slit at a bright neck"""
+    q = next((q for q in pieces if q["kind"] == "polo neck"), None)
+    if q is None: return
+    H = pieces[0]["face"]; R, ss = ((1024, 2), (512, 3))[k]; mid, reach = np.array([0, H["ey"] - .15, H["ez"] - .07]), np.array([.12, .11, .14]); x, n, on = seen(z, k, pieces[0], R * ss, mid, reach); no = foreign(z, k, pieces[0], R, mid, reach); v = q["x"][q["x"][:, 1] > H["ey"] - .19]; c = np.median(v[v[:, 1] > np.percentile(v[:, 1], 80)], 0); az = lambda p: np.arctan2(p[:, 0] - c[0], p[:, 2] - c[2]); b = np.floor((az(v) / 2 / np.pi + .5) * 40).astype(int) % 40; rim = np.full(40, -1.); np.maximum.at(rim, b, v[:, 1]); rim = np.where(rim < 0, np.median(rim), rim)
+    if not len(x): return
+    y = np.interp((az(x) / 2 / np.pi + .5) * 40 - .5, np.arange(-1, 41), np.r_[rim[-1], rim, rim[0]]) - x[:, 1]; a = smooth(.012, .020, y); m = np.zeros((R * ss, R * ss)); m[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); m = m.reshape(R, ss, R, ss).sum((1, 3)) / np.maximum(w, 1); d, i = distance_transform_edt(w == 0, return_indices=True); m = np.where((d < 1) | (d < 4) & ~no, m[i[0], i[1]], 0); z[f"colour{k}"] = (z[f"colour{k}"] * (1 - .93 * m[..., None])).astype(np.float32); z[f"hollow{k}"] = (z[f"hollow{k}"] * (1 - .8 * m)).astype(np.float32)
 
 
 def LIP(x, p, H, lip):
@@ -257,7 +321,22 @@ def clear(z, k, look, pieces, folder, rounds=8):
         if out.any():
             push = np.minimum(push + np.minimum(out, .02), free)
             for _ in range(12): slope = push[link] - .35 * reach[:, None]; new = push.copy(); np.maximum.at(new, link[:, 0], slope[:, 1]); np.maximum.at(new, link[:, 1], slope[:, 0]); push = np.minimum(new, free)
+    # where a shirt was drawn back from under a coat the skin has to follow, or it shows in a few brown specks: only that pair once more, and to the end
+    two = [(q_, c) for q_, c in zip(pairs, covered) if len(q_[0]) and skin[q_[0][0]] and q_[2] is False]; back, push = best; spots = []
+    if two:
+        from scipy.spatial import cKDTree; (i, o, _), cov = two[0]; co = np.unique(same[o]); room = np.where(bare & (many[at.ravel()] < 2), np.maximum(most, back[co[cKDTree(u[co, :3]).query(u[:, :3])[1]]] + .010), 0); held = back.copy(); least = 1e9
+        for r in range(7):
+            add = np.zeros(len(u)); total = 0
+            for m in M: v, n = go(m, W, shape(held, push), N); up, dn, t, A, _ = test(v, n, i, o); b = cov & ~up & dn; total += (A[:, None] * b).sum() / 4; d = np.where(b, t + .0025, 0).max(1); b = d > 0; [np.maximum.at(add, same[F[i[b]][:, c]], d[b]) for c in range(3)]
+            spots.append(total / len(M))
+            if spots[-1] < least: least = spots[-1]; back = held.copy()
+            if spots[-1] < .02: break
+            wide = add.copy()
+            for a, b in ((0, 1), (1, 2), (2, 0)): np.maximum.at(wide, same[F[:, a]], .5 * add[same[F[:, b]]]); np.maximum.at(wide, same[F[:, b]], .5 * add[same[F[:, a]]])
+            only = np.zeros(len(u), bool); only[same[F[i[cov.any(1)]]].ravel()] = True; held = np.maximum(held, np.minimum(held + wide * only, room))
+        best = (back, push)
     X = z[f"v{k}"] = shape(*best); last = min(sums); cloth = skirt.copy()
+    if os.environ.get("SPOTS"): print(look["name"], k, "skin through the shirt", np.round(spots, 2), flush=True)
     if any(q["kind"] == "dress" for q in pieces): cloth |= (of == 2) & body & (X[F][..., 1].max(1) < .95)
     if cloth.any():
         # a skirt is closed all round, and what of the leg comes out through it at a long step is not missed inside: that much of the leg is left out, unless it is seen under the hem at another moment
@@ -278,7 +357,7 @@ def one(a):
     look = next(l for l in LOOKS + list(RIDERS) if l["name"] == n)
     P = pickle.load(open(WORK + f"made/{n}.pkl", "rb"))["pieces"]
     if "touch" not in z:
-        np.savez(g + ".new.npz", **{q: z[q] for q in names}); os.replace(g + ".new.npz", g); lift(P[0], look); was = z["colour0"]; touch(z, P[0], look); o.append(" and ".join({q for q in (faces(z, k, P, look) for k in (0, 1)) if q}) + ", "); o.append("%.2f %% of the picture" % (100 * (np.abs(z["colour0"] - was).max(-1) > .01).mean()))
+        np.savez(g + ".new.npz", **{q: z[q] for q in names}); os.replace(g + ".new.npz", g); lift(P[0], look); was = z["colour0"]; touch(z, P[0], look); o.append(" and ".join({q for q in (faces(z, k, P, look) for k in (0, 1)) if q}) + ", "); [(eyes(z, k, P[0], look), edged(z, k, P), under(z, k, P)) for k in (0, 1)]; o.append("%.2f %% of the picture" % (100 * (np.abs(z["colour0"] - was).max(-1) > .01).mean()))
     if folder and "clear" not in z: [(trimmed(z, k, P), calmed(z, k, P), narrow(z, k, P), swing(z, k, P), evened(z, k, P)) for k in (0, 1)]; o += [relined(z, k, P) for k in (0, 1)]; o.append("through the cloth, cm2 a moment: " + ", ".join("%.1f -> %.1f" % clear(z, k, look, P, folder) for k in (0, 1))); z["clear"] = 1
     for k in "01": z.pop("_behind" + k, None)
     if o: np.savez(f + ".new.npz", **z); os.replace(f + ".new.npz", f)
