@@ -201,6 +201,8 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   shops: `window_paper` on the inside of the panes, origin = middle of the sheet's lower edge, and what was left behind. `TILL`: how often a counter with a till stands at the back; cafes get a bar with a machine.
   Try another file of rooms with `SHOPS=<file>`.
 
+- What only a window shows is in `recipes_panes.py` (hardware, wool, toys, kitchen, chemist, paper) and `recipes_counters.py` (cleaners, bakers, restaurants, salons, bars, books). They know one place, `shop_window` with rate 0, so a
+  kind that no row of `SHOWS` or `WINDOW` names is never placed. A shop has each kind in `ONCE` only once; one that stands on its own table or stand must be at most 1.4 m deep, because the painted room begins 3 m behind the glass.
 - Everything stands on the ground as it is drawn (`stand()` in items_place.py, five samples under its foot): low things follow the slope, tall ones stay upright with the lowest corner
   on the ground, and what would hang over a step or an edge isn't placed.
 - What stands before a shop follows what the shop sells (`WORK/shops.json`, `FIRST`, `TABLES` and `OWN` in items_place.py).
