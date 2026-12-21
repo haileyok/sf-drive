@@ -152,6 +152,17 @@ function posts(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], 
   for (const f of floors) if (f > bottom + 0.4 && f < top - 0.3) slab(0, len, f - 0.24, f + 0.16);
 }
 
+/** What lies between the posts was laid field by field: each has a shade of its own, and some were mended with other bricks. `closed`: those with a walled-up window. */
+function fields(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], closed: Set<number>, key: number): void {
+  const { s, r } = x, m = x.c.side, cells = Math.max(1, Math.round(F.len / 5.4)), cw = F.len / cells, rows = [bottom, ...floors.filter((f) => f > bottom + 0.4 && f < top - 0.3), top], low = floors.indexOf(rows[1]);
+  for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j < cells; j++) {
+    const q = r(2600 + key * 5 + i * 19 + j), t = 0.93 + 0.14 * r(2700 + key * 5 + i * 19 + j), v0 = rows[i], v1 = rows[i + 1];
+    if (Math.abs(t - 1) < 0.015 || closed.has((low + i - 1) * 64 + j)) continue;
+    s.use(q < 0.1 ? { ...m, r: m.r * 0.86, g: m.g * 0.9, b: m.b * 0.95 } : { ...m, r: m.r * t, g: m.g * t, b: m.b * t });
+    s.front(F, j * cw + 0.1, (j + 1) * cw - 0.1, v0, q < 0.1 && v1 - v0 > 2 ? v0 + (v1 - v0) * (0.35 + 3 * q) : v1, 0.007, i ? 1 : 0.8, 1);
+  }
+}
+
 /** Plates on the ends of the rods that hold the floors of a brick house to its walls, as the city wants it since the earthquakes. */
 function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], key: number): void {
   const { s, r } = x, sort = r(2210), n = Math.max(1, Math.round((F.len - 0.8) / (1.7 + 0.7 * r(2211)))), step = F.len / n;
@@ -174,7 +185,7 @@ function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[]
  */
 function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): void {
   const { s, b, c, r, lod, lv } = x, m = c.side, brick = BRICKS.includes(m.layer), len = F.len, old = !b.year || b.year < 1942;
-  const floors = storeys(lv, top);
+  const floors = storeys(lv, top), closed = new Set<number>();
   s.use(m);
   let y = bottom, ao = 0.8;
   if (old && len > 4.5 && top - bottom > 2.6 && (brick || m.layer === L.concrete || m.layer === L.stucco) && r(2230 + key) < 0.55) {
@@ -184,7 +195,7 @@ function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): v
       const v0 = floors[i] + 0.85, v1 = v0 + high;
       if (v0 < y + 0.3 || v1 > top - 0.5) continue;
       const at: number[] = [];
-      for (let j = 0; j < n; j++) if (r(2240 + key + j) < 0.5 && r(2300 + key * 3 + i * 17 + j) < 0.86) at.push((j + 0.5) * cw);
+      for (let j = 0; j < n; j++) if (r(2240 + key + j) < 0.5 && r(2300 + key * 3 + i * 17 + j) < 0.86) { at.push((j + 0.5) * cw); closed.add(i * 64 + j); }
       if (!at.length) continue;
       s.use(m);
       s.front(F, 0, len, y, v0, 0, ao, 1);
@@ -206,7 +217,7 @@ function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): v
   }
   s.use(m);
   s.front(F, 0, len, y, top, 0, ao, 1);
-  if (c.frame) posts(x, F, bottom, top, floors, 0);
+  if (c.frame) { if (brick) fields(x, F, bottom, top, floors, closed, key); posts(x, F, bottom, top, floors, 0); }
   else if (brick && old && !lod && len > 3 && r(2234) < 0.6) anchors(x, F, bottom, top, floors, key);
 }
 
