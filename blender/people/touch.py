@@ -7,7 +7,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter1d
 from mh import WORK, norm
-VERSION = 2; PICTURES = ("colour", "bump", "hollow", "v", "w", "f", "u", "n", "p")
+VERSION = 3; PICTURES = ("colour", "bump", "hollow", "v", "w", "f", "u", "n", "p")
 
 
 def smooth(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
@@ -44,11 +44,14 @@ def touch(z, p, look):
         dry = smooth(H["tip"][1] - .030, H["tip"][1] - .012, x[:, 1]) * (x[:, 2] > H["ez"] - .06)
         if man:
             e = np.linalg.norm(np.stack([ax - H["ex"], x[:, 1] - H["ey"], x[:, 2] - H["ez"]], 1), axis=1) - H["er"]; r = smooth(.0050, .0022, e); u = smooth(-.004, .002, x[:, 1] - H["ey"]); lid = np.minimum((1 - r * (.24 + .40 * u)) / (1 - r * (.35 + .60 * u)), 3.)
+        # brows: painted as hairs over the skin they came out in the skin's own hue, a light brown on everybody; dark hair has dark brows, white hair keeps them
+        lum = z[f"colour{k}"].repeat(ss, 0).repeat(ss, 1)[on] @ np.array([.3, .6, .1]); up = x[:, 1] - H["ey"]; where = smooth(.010, .015, up) * smooth(.052, .044, up) * smooth(.006, .012, ax) * smooth(.082, .074, ax) * (x[:, 2] > H["ez"] - .045); skin_ = np.median(lum[(up > .028) & (up < .05) & (ax < .03) & (x[:, 2] > H["ez"])]); brow = where * smooth(.90, .50, lum / skin_)
+        hair = np.exp(np.mean(np.log(np.array(look["tint"].get("hair") or [[.03] * 3]) @ np.array([.3, .6, .1]) + 1e-3))); tone_ = np.minimum(np.interp(np.log(hair), np.log([.015, .06, .2, .42]), [.36, .50, .78, 1.]) * np.array([1., 1.08, 1.2]), 1.)
         def down(a):
             c = np.zeros((R * ss, R * ss)); c[on] = a; w = on.reshape(R, ss, R, ss).sum((1, 3)); c = c.reshape(R, ss, R, ss).sum((1, 3)) / np.maximum(w, 1); d, i = distance_transform_edt(w == 0, return_indices=True); return np.where(d < 7, c[i[0], i[1]], 0)          # the rim round each island goes along, the coarser pictures mix it in
-        d, r, w, li = down(dark), down(red), down(dry), down(lid - 1) + 1; c, b, h = z[f"colour{k}"], z[f"bump{k}"], z[f"hollow{k}"]
+        d, r, w, li, br = down(dark), down(red), down(dry), down(lid - 1) + 1, down(brow); c, b, h = z[f"colour{k}"], z[f"bump{k}"], z[f"hollow{k}"]
         tone = np.array([.92, .69, .66] if man else [.88, .56, .54]); had = down(np.asarray(LIP(x, p, H, lip)))          # where red lies already, no more
-        c = c * li[..., None] * (1 - (np.maximum(r - had, 0) * .85)[..., None] * (1 - tone)) * (1 - d[..., None] * [.78, .86, .86]); b = b.copy(); ro = b[..., 2]; ro = ro + w * np.maximum(.56 - ro, 0) * .55 * (1 - had); b[..., 2] = ro + d * np.maximum(.85 - ro, 0); b[..., :2] = .5 + (b[..., :2] - .5) * (1 - .6 * d[..., None]); h = h * (1 - .62 * d)
+        c = c * li[..., None] * (1 - br[..., None] * (1 - tone_)) * (1 - (np.maximum(r - had, 0) * .85)[..., None] * (1 - tone)) * (1 - d[..., None] * [.78, .86, .86]); b = b.copy(); ro = b[..., 2]; ro = ro + w * np.maximum(.56 - ro, 0) * .55 * (1 - had); b[..., 2] = ro + d * np.maximum(.85 - ro, 0); b[..., :2] = .5 + (b[..., :2] - .5) * (1 - .6 * d[..., None]); h = h * (1 - .62 * d)
         z[f"colour{k}"], z[f"bump{k}"], z[f"hollow{k}"] = c.astype(np.float32), b.astype(np.float32), h.astype(np.float32)
     z["touch"] = VERSION; return z
 
