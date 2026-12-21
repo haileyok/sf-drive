@@ -794,8 +794,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
     bool untended = kind == 7 || (kind == 5 && vKind > 5.2); float speck = 0.5;
     float m = noiseF(p * 0.05, -4.32) * 0.5 + noiseF(p * 0.33, -1.60) * 0.5;
     vec2 lawn = kind == 6 ? vec2(0.7, 1.0) : lawnAt(p, kind == 4, m, road.x), bare = vec2(0.0);
-    // nobody paves a slope: what is too steep on a lot is dry grass
-    if (kind == 4) { float bank = smoothstep(0.93, 0.84, N.y + (m - 0.5) * 0.08); lawn = vec2(mix(0.22, lawn.x, max(lawn.y, 1.0 - bank)), max(lawn.y, bank)); }
+    // nobody paves a slope: what is too steep on a lot is dry grass, but not on the piers and quays, a few metres above the bay
+    if (kind == 4) { float bank = smoothstep(0.93, 0.84, N.y + (m - 0.5) * 0.08) * smoothstep(4.5, 6.0, P.y); lawn = vec2(mix(0.22, lawn.x, max(lawn.y, 1.0 - bank)), max(lawn.y, bank)); }
     vec3 hill = vec3(0.0, 1.0, 0.5); vec2 lean = vec2(0.0);
     if (kind != 4) {
       float n = noiseF(p * 0.13 + 0.61, -2.94) * 0.40 + noiseF(p * 0.71 + 0.23, -0.49) * 0.38 + noiseF(p * 2.9, 1.54) * 0.22;
