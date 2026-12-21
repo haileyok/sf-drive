@@ -943,6 +943,7 @@ def main(only=None):
     put(WORK / "ground_houses.pkl", under_houses())
     put(WORK / "ground_trails.pkl", trails())
     put(WORK / "ground_lots.pkl", ground_lots.plan())
+    put(WORK / "ground_lot_banks.pkl", ground_lots.banks())
     put(WORK / "ground_shore.npy", shore())
     put(WORK / "ground_yards_paved.pkl", ground_yards.paved())
     with Pool(min(PROCS, len(jobs)), _init) as pool:
