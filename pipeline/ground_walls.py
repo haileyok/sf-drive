@@ -373,7 +373,8 @@ def mesh(r):
     low = np.minimum(foot, r["back"]) if not r["up"] else foot
     s = s + float(np.abs(p[0] @ [0.37, 0.71]) % 24.0)          # so that the joints of two walls are not in step
     o0, o1, cap, ov = -0.02, r["thick"], r["cap"], r["over"]
-    low_b = np.minimum(r["back"], foot) - 0.30 if not r["up"] else r["back"] - 0.30
+    deep = r.get("deep", 0.25)                                # how far it goes on below the ground
+    low_b = (np.minimum(r["back"], foot) if not r["up"] else r["back"]) - deep - 0.05
     n = len(p)
     d = np.gradient(p, axis=0)
     d /= np.maximum(np.hypot(*d.T), 1e-9)[:, None]
@@ -382,7 +383,7 @@ def mesh(r):
     f = lambda o, y: (np.full(n, o), y)
     # the edge above the sidewalk is worn round
     w = 0.012
-    sec = [f(o0, foot - 0.25), f(o0, top), f(o0 - ov, top), f(o0 - ov, top + cap - w), f(o0 - ov + w, top + cap), f(o1 + ov, top + cap), f(o1 + ov, top), f(o1, top), f(o1, low_b)]
+    sec = [f(o0, foot - deep), f(o0, top), f(o0 - ov, top), f(o0 - ov, top + cap - w), f(o0 - ov + w, top + cap), f(o1 + ov, top + cap), f(o1 + ov, top), f(o1, top), f(o1, low_b)]
     P, N, U, T = [], [], [], []
     m = 0
     rise = lambda y, num, e=slice(None): np.clip(y - low[e], -0.95, 7.4) + num
