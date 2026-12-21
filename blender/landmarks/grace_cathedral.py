@@ -403,6 +403,9 @@ def porch(B, c):
         string(B, w, c - 1.7, c + 1.7, 12.1, -.12, .8)
     with B.paint((1, 1, 1), 0):
         w.rect(c - 1.5, c + 1.5, 7.24, 12.1, DOOR(), -.48, [(0, 0), (1, 0), (1, 1), (0, 1)])
+        if B.fine:                      # the ten reliefs stand out of the leaves; what the sheet shows of them lies behind
+            for i in range(10):
+                B.carve(w, f"grace_{i}", c - 1.5 + .24 + 1.5 * (i % 2) + .51, 7.24 + (.22 + (4 - i // 2) * .905) * 4.86 / 4.8, 1.02, -.476, 1.25, height=.80 * 4.86 / 4.8, mat=DOOR())
         B.box((0, -47.5, 17.2), (.34, .34, .5), LAMP(), faces="xXyYz")
     with B.paint(raw("#2a2620"), 0):
         B.cyl((0, -47.5, 17.45), (0, -47.5, 18.8), .02, .02, IRON(), 4)

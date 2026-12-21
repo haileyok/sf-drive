@@ -1,5 +1,6 @@
 """What stands on wheels: food trucks at the kerb and on parking lots, cars under a cover, trailers, caravans, semi-trailers in the streets of the workshops, machines on closed lots, and the lorries of those who
-work here: movers, builders, the city's own, fire engines before their stations, ambulances at hospitals.
+work here: movers, builders, the city's own, fire engines before their stations, ambulances at hospitals; school buses at schools, open double-deckers and rows of three-wheelers at the sights, coaches of commuters, buses that
+bring a library, a doctor or showers.
 
 items_sites.py calls `kerb(P, runs, rooms)` with what is left of the free stretches of the parking lane, and `lots(P, near)` after the bays are laid out.
 A recipe's +x is (-cos h, sin h) in the map, its front (sin h, cos h). A food truck's nose is at +x, its hatch on the front, towards the kerb; the nose or tongue of all else is at -x.
@@ -18,12 +19,20 @@ from streets_data import right_of
 HALF = {"food_truck": (3.6, 1.15), "car_cover": (2.3, .9), "cargo_trailer": (1.9, .95), "utility_trailer": (1.7, .85), "boat_trailer": (2.6, .9), "camper": (2.2, .95)}      # half length and width of its foot
 # the lorries at the kerb by what is around: (kind, or kind:looks, how often)
 LORRIES = dict(
-    shops=(("box_truck", 9), ("refuse_truck", 1.2), ("armored_truck", 1.1), ("bucket_truck:0,2,3", .8), ("tank_truck:2", .7), ("tow_truck", .8), ("parking_cart:0,1,3", 1.6), ("flat_truck:3,4,5", .7), ("ambulance", .3), ("sweeper_truck", .3)),
-    homes=(("box_truck:0,2,4,6", 4), ("flat_truck", 2.6), ("dump_truck:0,2,3,4", 1.3), ("bucket_truck", 1.5), ("refuse_truck", 1.2), ("tow_truck", .7), ("tank_truck:0,1", .5), ("parking_cart", .9), ("mixer_truck", .4), ("sweeper_truck", .35), ("ambulance", .2)),
-    works=(("box_truck", 4), ("flat_truck", 2), ("dump_truck", 2.5), ("mixer_truck", 1.6), ("tank_truck", 1), ("refuse_truck", 1), ("tow_truck", 1), ("bucket_truck", .6)),
-    site=(("dump_truck", 4), ("flat_truck:0,3,4", 3), ("mixer_truck", 3), ("tank_truck:0", .6)))
+    shops=(("box_truck", 9), ("refuse_truck", 1.2), ("armored_truck", 1.1), ("bucket_truck:0,2,3", .8), ("tank_truck:2", .7), ("tow_truck", .8), ("parking_cart:0,1,3", 1.6), ("flat_truck:3,4,5", .7), ("ambulance", .3), ("sweeper_truck", .3),
+           ("shuttle_coach:0,1,2", .8), ("shuttle_coach:3", .5), ("service_bus", 1.8), ("pump_truck", .2), ("mobile_crane:0,1", .3)),
+    homes=(("box_truck:0,2,4,6", 4), ("flat_truck", 2.6), ("dump_truck:0,2,3,4", 1.3), ("bucket_truck", 1.5), ("refuse_truck", 1.2), ("tow_truck", .7), ("tank_truck:0,1", .5), ("parking_cart", .9), ("mixer_truck", .4), ("sweeper_truck", .35), ("ambulance", .2),
+           ("shuttle_coach:0,1,2", .7), ("service_bus:0,1,2,4", 1.3), ("school_bus:3", .25), ("school_bus:1", .3), ("backhoe:0,2", .5), ("pump_truck", .35)),
+    works=(("box_truck", 4), ("flat_truck", 2), ("dump_truck", 2.5), ("mixer_truck", 1.6), ("tank_truck", 1), ("refuse_truck", 1), ("tow_truck", 1), ("bucket_truck", .6), ("school_bus", 1.6), ("shuttle_coach:0,1,2", 1.2),
+           ("tour_bus", .6), ("mobile_crane:0,1", .8), ("pump_truck", .6), ("backhoe", .8), ("asphalt_paver", .4)),
+    site=(("dump_truck", 4), ("flat_truck:0,3,4", 3), ("mixer_truck", 3), ("tank_truck:0", .6), ("backhoe", 1.8), ("mobile_crane:0,1", 1.6), ("pump_truck", 1.8), ("asphalt_paver", .8)))
 CHANCE = dict(shops=.24, homes=.13, works=.30, site=.60)
-CONES = {"dump_truck", "flat_truck", "bucket_truck", "mixer_truck", "tank_truck", "tow_truck"}
+# where those go who came to look: x, z, how many open buses, how many rows of three-wheelers
+SIGHTS = ((-69, 3312, 2, 3), (430, 3400, 1, 2), (-560, 3090, 1, 2), (1940, 1900, 1, 0), (746, 1083, 1, 1), (905, 1370, 1, 0), (830, 2150, 1, 1), (-1560, -230, 1, 1), (-2790, 2716, 1, 1), (-252, 2643, 0, 1), (882, 2640, 0, 1),
+          (-2690, -930, 1, 1), (-1690, -1800, 1, 0), (-4560, -850, 1, 1), (-5180, 3200, 1, 1), (150, 240, 1, 0), (-2679, -2607, 1, 1), (353, 1838, 0, 1), (1330, 860, 1, 0), (-8290, -1000, 0, 1), (-1190, 760, 1, 0))
+# what the catalogue only knows for a whole kind: how far each look of a service_bus stands out over the walk, how wide a crane is that has its feet drawn in
+OVER, WIDE = (1.15, 2.15, 0, .65, .85), {"mobile_crane": 1.52}
+CONES = {"backhoe", "mobile_crane", "pump_truck", "asphalt_paver", "dump_truck", "flat_truck", "bucket_truck", "mixer_truck", "tank_truck", "tow_truck"}
 KERB = (("car_cover", .60), ("camper", .13), ("cargo_trailer", .11), ("utility_trailer", .09), ("boat_trailer", .07))
 
 
@@ -90,14 +99,21 @@ class Lorries:
             a = C["half"][m]
             if 2 * a + 1.5 > r["L"] or any(k == kind and i == m and d < 700 for k, i, d in near):
                 continue
-            wide = min(1.32, C["max"][2] - .07)                                        # its side is 8 cm from the kerb, a mirror hangs over the walk
-            if wide + C["max"][2] - r["kerb"] > r["road"] + .55:                       # what stands out into the lane beside it
+            street = WIDE.get(kind, C["max"][2])
+            wide = min(1.32, street - .07)                                        # its side is 8 cm from the kerb, a mirror hangs over the walk
+            if wide + street - r["kerb"] > r["road"] + .55:                       # what stands out into the lane beside it
                 continue
             if any(np.hypot(*(c - q)) < r["L"] / 2 + 9 and abs((q - c) @ r["go"]) < a + 14 for q in getattr(P, "halts", ())):      # where buses halt
                 continue
             p = c - r["out"] * (r["kerb"] - wide) + r["go"] * (r["L"] / 2 - a - .7) * (2 * rnd("lu", *key) - 1) * .8
+            over = OVER[m] if kind == "service_bus" else 0                             # steps, an awning, a flap over the walk: only where nothing stands
+            walk = [p + r["go"] * e - r["out"] * (wide + max(.5, over / 2)) for e in np.linspace(-a + 1.2, a - 1.2, 6)] if over > .3 else []
+            if not all(P.free(q, max(.45, over / 2 - .1)) for q in walk):
+                continue
             if not rest(P, kind, p, r["go"], key, place, m, (a, wide - .12), .07):
                 continue
+            for q in walk:
+                P.block(q, max(.45, over / 2))
             self.there.append((kind, m, c))
             self.n[kind] = self.n.get(kind, 0) + 1
             if kind in CONES and rnd("lc", *key) < .55:
@@ -107,7 +123,7 @@ class Lorries:
         return False
 
     def calls(self, runs):
-        """Fire engines before their stations, ambulances at hospitals. Returns the runs that are left."""
+        """Fire engines before their stations, ambulances at hospitals, school buses at schools. Returns the runs that are left."""
         from buildings_data import osm
         taken = set()
         all_ = [(t.get("amenity") or t.get("building"), g) for t, g in ((q["tags"], q.get("geom", q.get("poly"))) for l in ("pois", "buildings") for q in osm()[l]) if g is not None and not g.is_empty]
@@ -124,6 +140,42 @@ class Lorries:
                 if got < (1 if fire else 2) and self.put(runs[i], "fire_engine" if fire else "ambulance", (*key, i), apart=False):
                     taken.add(i)
                     got += 1
+        seen = []
+        for g in sorted((g for t, g in all_ if t == "school" and g.area > 900), key=lambda g: (-g.area, *np.round(g.centroid.coords[0], 1))):
+            p, size = np.array(g.centroid.coords[0]), np.sqrt(g.area) / 2
+            key = ("school", round(p[0]), round(p[1]))
+            if any(np.hypot(*(p - q)) < 150 for q in seen) or rnd("bus", *key) > .62:
+                continue
+            seen.append(p)
+            look = ("school_bus:0,2", "school_bus:0,2", "school_bus:1")[int(3 * rnd("bl", *key))]
+            for d, i in sorted((float(np.hypot(*(r["c"] - p))), i) for i, r in enumerate(runs) if i not in taken and np.hypot(*(r["c"] - p)) < size + 70):
+                if self.put(runs[i], look, (*key, i), "school buses", apart=False):
+                    taken.add(i)
+                    break
+        return [r for i, r in enumerate(runs) if i not in taken]
+
+    def visitors(self, runs):
+        """Open buses and rows of three-wheelers at the sights. Returns the runs that are left."""
+        P, taken = self.P, set()
+        for x, z, buses, rows_ in SIGHTS:
+            l = [i for _, i in sorted((float(np.hypot(*(r["c"] - (x, z)))), i) for i, r in enumerate(runs) if i not in taken and np.hypot(*(r["c"] - (x, z))) < 210)]
+            for i in l:
+                if buses and self.put(runs[i], "tour_bus", ("tour", x, z, i), "for visitors", apart=False):
+                    taken.add(i)
+                    buses -= 1
+            for i in l:
+                r = runs[i]
+                if not rows_ or i in taken or r["L"] < 9 or "scoot_car" not in P.cat:
+                    continue
+                key = ("scoot", x, z, i)
+                m, k, got = int(5 * rnd("sl", *key)), int(min(5, (r["L"] - 1.2) // 2.95)), 0
+                for j in range(k):
+                    p = r["c"] - r["out"] * (r["kerb"] - .82) + r["go"] * ((j - (k - 1) / 2) * 2.95 + .2 * (rnd("so", *key, j) - .5))
+                    got += rest(P, "scoot_car", p, r["go"], (*key, j), "for visitors", (m, m, 3 if m == 0 else m, (m + 1) % 5, m)[j], (1.25, .62), .07)
+                if got:
+                    taken.add(i)
+                    rows_ -= 1
+                    self.n["scoot_car"] = self.n.get("scoot_car", 0) + got
         return [r for i, r in enumerate(runs) if i not in taken]
 
 
@@ -134,7 +186,7 @@ def kerb(P, runs, rooms):
     zone = works()
     looks = P.cat["food_truck"]["looks"] if "food_truck" in P.cat else 0
     lorries = P.lorries = Lorries(P)
-    runs = lorries.calls(runs)
+    runs = lorries.visitors(lorries.calls(runs))
     for r in sorted(runs, key=lambda r: rnd("wh", *r["key"])):
         key, go, c = ("wheels", *r["key"]), r["go"], r["c"]
         right = float(-r["out"] @ right_of(go)) > .9                                  # the kerb is on the right of the traffic
@@ -204,7 +256,7 @@ def lots(P, near):
                         continue
                     b = B[r[i + 1]]
                     p, fr = np.array(b[:2]), np.array([np.sin(b[2]), np.cos(b[2])])
-                    what = picks(k, (("shipping_container", 5), ("scissor_lift", 2), ("boom_lift", 1.5), ("forklift", 1), ("ibc_tote", 1), ("cargo_trailer", 1), ("oil_drums", 1), ("k_rail", 2)))
+                    what = picks(k, (("shipping_container", 5), ("scissor_lift", 2), ("boom_lift", 1.5), ("forklift", 1), ("ibc_tote", 1), ("cargo_trailer", 1), ("oil_drums", 1), ("k_rail", 2), ("backhoe", 1.2), ("asphalt_paver", .4)))
                     c_ = P.cat.get(what)
                     if c_ and P.free(p, 1.2) and P.put(what, p, None, float(np.arctan2(*-fr)) + (rnd("tu", *k) - .5) * .1, k, "parking_lot"):
                         for e in np.linspace(c_["min"][0], c_["max"][0], 5):

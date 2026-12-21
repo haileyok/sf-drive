@@ -16,6 +16,7 @@ import numpy as np
 import shapely
 
 import items_ground
+import items_lots
 import items_numbers
 import items_over
 import items_sites
@@ -55,7 +56,7 @@ class Place:
     def __init__(self):
         self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
-        self.lone, self.rooms_, self.gone = {}, None, None
+        self.lone, self.rooms_, self.gone, self.lots = {}, None, None, None
         self.edges = items_walls.Walls(CAT)
         self.by, self.drop, self.tall = {}, {}, []                                                    # tall: what is seen from all over town (items_over.py)
         for k, c in CAT.items():
@@ -88,12 +89,14 @@ class Place:
         self.gone = [shapely.STRtree(l) for l in (gone, rest)] + [[g.bounds for g in gone]] if gone else None
 
     def in_air(self, p, y):
-        """On a wall, a ledge or the roof of a block that isn't drawn: the model there has other walls."""
+        """On a wall, a ledge or the roof of a block that isn't drawn: the model there has other walls. On the plot of such a house: its steps, pots and bins are the model's."""
+        if self.lots and self.lots.at(p) or any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS) and items_lots.porch(p):
+            return True
         if self.gone is None or y is None or not any(a - 1.6 < p[0] < c + 1.6 and b - 1.6 < p[1] < d + 1.6 for a, b, c, d in self.gone[2]):
             return False
         p = shapely.Point(*p)
         d, e = (min((g.distance(p) for g in t.geometries[t.query(p.buffer(1.6))]), default=9) for t in self.gone[:2])
-        return d < 1.6 and d < e and y > on_ground([(p.x, p.y)])[0] + 1.2
+        return d < 1.6 and d < e
 
     def free(self, p, r, flat=False):
         """flat: it lies in the paving, so it may be in front of a door"""
@@ -155,8 +158,9 @@ class Place:
         if landmark_mask.inside(*o, min(2.5, .8 * min(a, b))) or any(landmark_mask.inside(*(o + x * a * i + z * b * j)) for i, j in ((-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))):
             return False
         lid = landmark_mask.over(*o)
-        if y is not None:
-            return False if lid and y < lid < y + c["max"][1] * k else None
+        if y is not None:                                                                  # at a wall that was there before the model: not under its paving either
+            low = landmark_mask.floor(*o)
+            return False if lid and y < lid < y + c["max"][1] * k or low and y < low - .04 else None
         f = [landmark_mask.floor(*(o + x * a * i + z * b * j)) for i, j in ((0, 0), (-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))]
         if not any(f):
             return False if lid and on_ground([o])[0] + c["max"][1] * k > lid else None
@@ -682,7 +686,7 @@ def run(near=None, to=None):
         for t in np.arange(min(w / 2 - .1, end - .1), end, .7):                       # a wide door without steps counts, too
             q = p + n * t
             P.door.setdefault((int(q[0] // 4), int(q[1] // 4)), []).append((q[0], q[1], w / 2))
-    shops, front, polys, boxes, back, rooms, gone, rest = {}, [], [], [], [], {}, [], []
+    shops, front, polys, boxes, back, rooms, gone, rest, own = {}, [], [], [], [], {}, [], [], []
     f = Path(os.environ.get("SHOPS") or WORK / "shops.json")
     for l in json.loads(f.read_text()).values() if f.exists() else ():
         for r in l:
@@ -691,8 +695,10 @@ def run(near=None, to=None):
             rooms.setdefault((int(m[0] // 24), int(m[1] // 24)), []).append(dict(kind=r[1], m=m, L=L, door=a + (b - a) / L * r[11] if r[11] >= 0 and L > .1 else None, sign=r[12], name=r[15] if len(r) > 15 else -1, key=(r[0], round(m[0], 1), round(m[1], 1))))
     for i, j in tiles:
         f = OUT / f"buildings/{i}_{j}.json"
-        for b in json.loads(f.read_text())["buildings"] if f.exists() else []:
+        for b in items_lots.mark(json.loads(f.read_text())["buildings"]) if f.exists() else []:
             o = np.array([i * 256., j * 256.])
+            if b.get("landmark"):
+                own.append((b, o, list(fronts(b, o))))
             for q, (a, c, u, n, L, ya, yb, d) in enumerate(fronts(b, o)):
                 front.append((b, (b["id"], q), a, u, n, L, ya, yb, d, any(m @ n > .9 and abs((p - (a + c) / 2) @ u) < L / 2 + 1 for p, m, _ in garage.get(b["id"], ()))))
             had = len(polys)
@@ -702,6 +708,7 @@ def run(near=None, to=None):
             back += rears(b, o)
     P.walls(boxes)
     P.modelled(gone, rest)
+    P.lots = items_lots.Lots(own) if own else None
     log("around the houses", items_sites.run(P, near, front, polys, back, rooms, [t[:2] for t in trees]))
     for b, key, a, u, n, L, ya, yb, d, drive in front:
         if d > 9 or d < 2.2:
