@@ -137,6 +137,11 @@ def solve(x, v, act, sub, dt, grav, damp, push, e, el, ke, b, bk, bs, bt, kb, se
                     if t < 0: t = max(t, d); p[j, 0] -= t * nx; p[j, 1] -= t * ny; p[j, 2] -= t * nz
                 x[j, 0] -= d * nx; x[j, 1] -= d * ny; x[j, 2] -= d * nz; mx, my, mz = x[j, 0] - p[j, 0], x[j, 1] - p[j, 1], x[j, 2] - p[j, 2]; t = mx * nx + my * ny + mz * nz; mx -= t * nx; my -= t * ny; mz -= t * nz; m = np.sqrt(mx * mx + my * my + mz * mz) + 1e-12; s = min(1., mu * -d / m); x[j, 0] -= mx * s; x[j, 1] -= my * s; x[j, 2] -= mz * s
         for i in range(len(pin)): x[pin[i], 2] = pz[i]
+        if calm and len(pin) > 8:                                             # and what is held doesn't slide off to one side: a neck opening stays over the neck
+            m = 0.
+            for i in range(len(pin)): m += x[pin[i], 0]
+            m /= len(pin); m = m - .005 if m > .005 else m + .005 if m < -.005 else 0.
+            for i in range(len(pin)): x[pin[i], 0] -= .1 * m
         for i in range(len(act)):
             j = act[i]
             for k in range(3): v[j, k] = (x[j, k] - p[j, k]) / dt
@@ -165,8 +170,8 @@ class Body:
     def near(s, x): d, i = s.t.query(x, workers=24); return s.p[i], s.n[i], d
 
 
-def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05, calm=False, rounds=1):
-    """body: Body or f(step) -> Body. bend: N m (denim 1e-4, jersey 5e-6), weight: kg/m2, damp: what is left of the speed after a step of dt"""
+def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90, ks=0., thick=.0015, mu=.4, own=True, stretch=1., press=.5, slack=.93, wind=None, say="", every=4, pin=None, give=0., rate=.05, calm=False, rounds=1, carry=None):
+    """body: Body or f(step) -> Body. carry: f(places, step) -> places, what the body under them does in this step: the cloth goes with it and only what is left over is for the springs. bend: N m (denim 1e-4, jersey 5e-6), weight: kg/m2, damp: what is left of the speed after a step of dt"""
     one = g.one; act = np.flatnonzero(g.used & (one == np.arange(len(one)))); x, v = g.x.copy(), g.v.copy(); r = g.h * .62; pairs = np.zeros((0, 2), np.int64); sew = g.sew if ks > 0 else g.sew[:0]; B = body; h = dt / sub; kb = bend * h * h / (weight * g.h ** 2 * .866)
     pi, pz = (np.asarray(pin[0], np.int64), np.broadcast_to(np.asarray(pin[1], float), (len(pin[0]),)).copy()) if pin is not None else (np.zeros(0, np.int64), np.zeros(0))
     if getattr(g, 'mem', None) is None or len(g.mem) != len(g.b): g.mem = np.zeros(len(g.b)); g.fresh = True
@@ -180,6 +185,7 @@ def run(g, body, steps, bend, weight=.4, sub=15, dt=1 / 60, grav=9.81, damp=.90,
         n = len(x); A = sp.coo_matrix((np.ones(len(g.e)), (g.e[:, 0], g.e[:, 1])), (n, n)).tocsr(); A = A + A.T; ring = (A + A @ A).tocsr(); ring.data[:] = 1
     for s in range(steps):
         if callable(body): B = body(s)
+        if carry is not None: x[act] = carry(x[act], s)
         q, qn, d = B.near(x[act]); near = d < .035; w = wind(x[act], s) if wind is not None else np.zeros((len(act), 3))
         if own and s % every == 0: t = cKDTree(x[act]); pr = t.query_pairs(r * 1.35, output_type="ndarray"); pr = act[pr]; far = np.asarray(ring[pr[:, 0], pr[:, 1]]).ravel() == 0; pairs = pr[far].astype(np.int64)
         if give or g.mem.any(): crease(x, g.b, g.bk, g.mem, bt, give * g.h if give else 1e9, rate)

@@ -91,8 +91,9 @@ void cityAround(vec3 P, vec3 N, vec3 R, vec3 env, out float vis, out vec3 sky, o
   }
   if (known && cityLamp.x > 0.001) lamp += lampFall(texture2D(cityLampMap, uv), P.y - s.b, N) * cityLamp.x;
 }
-// For cars and other round things, which show at once whether light has a direction: from above, and from where the pool on the road grows brighter.
-vec3 lampShape(vec3 P, vec3 N) {
+// For cars, people and other round things, which show at once whether light has a direction: from above, and from where the pool on the road grows brighter.
+// side: what a surface gets that stands upright, of the light that falls on the road.
+vec3 lampShape(vec3 P, vec3 N, float side) {
   vec2 at = cityUv(P.xz), uv = cityUv(P.xz + N.xz * 2.2);
   if (cityLamp.w < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec3(0.0);
   vec4 s = texture2D(citySkyMap, uv);
@@ -101,7 +102,7 @@ vec3 lampShape(vec3 P, vec3 N) {
   vec4 q = texture2D(cityLampMap, uv), o = texture2D(cityLampMap, at); vec2 w = lampHouses(q.a); vec3 e = lampLux(q.rgb) * w.y, here = lampLux(o.rgb) * lampHouses(o.a).y;
   float h = max(0.0, P.y - s.b), lean = clamp(log((e.g + 0.02) / (here.g + 0.02)), -1.0, 1.0);
   vec3 low = e * exp(-h * 0.5);                                         // shops and porches: from the side
-  float down = N.y > 0.0 ? mix(0.27, 1.0, N.y) : mix(0.27, 0.05, -N.y);
+  float down = N.y > 0.0 ? mix(side, 1.0, N.y) : mix(side, side * 0.2, -N.y);
   float face = clamp(down + 0.7 * lean, 0.05, 1.1);
   return sum + mix(mix(here, e, 0.5) * face, low * mix(0.75, 0.3, abs(N.y)), w.x) * exp(-max(0.0, h - 4.5) * 0.24) * cityLamp.x;
 }`;

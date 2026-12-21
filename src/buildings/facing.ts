@@ -2,7 +2,8 @@
  * Half of a house looks away from whoever looks at it, and what looks away costs the graphics card its corners for nothing. So the triangles of each unit (a block of neighbours, a far
  * tile, a house near the camera or a part of a large one) are sorted by where they face, and houses.ts leaves out those that nobody can see from about here.
  *
- * In this order, so that what is seen at once is few pieces: tops from high to low, walls once around, what is always drawn, undersides from high to low, and slopes once around.
+ * In this order, so that what is seen at once is few pieces: walls once around, undersides from low to high, slopes once around, what is always drawn, and tops from low to high. From below
+ * one sees the high undersides, from above the low tops, so both join what is always drawn; and the walls of the next unit follow, so that one piece often goes on from unit to unit.
  * The walls begin with the direction in which most of the unit's walls look, whatever way the street runs: groups with even numbers are narrow and hold the walls that look exactly
  * along the street or across it, or halfway between; those with odd numbers hold all between them.
  *
@@ -13,9 +14,9 @@
 import { FURNITURE } from "./layers";
 
 const TOPS = 4, RING = 16, UNDER = 4, SLOPES = 8;
-const WALLS = TOPS, ALWAYS = WALLS + RING, DOWNS = ALWAYS + 1, SLOPE = DOWNS + UNDER;
+const WALLS = 0, DOWNS = WALLS + RING, SLOPE = DOWNS + UNDER, ALWAYS = SLOPE + SLOPES, HIGH = ALWAYS + 1;
 /** How many groups there are. */
-export const GROUPS = SLOPE + SLOPES;
+export const GROUPS = HIGH + TOPS;
 /** Numbers per unit: middle of its box and its axes (x, z, cos, sin), half its length and width, its foot and its head, its lowest slope, the lowest point of each group of tops, the highest of each group of undersides, and the heading of its axes. */
 export const UNIT = 18;
 /** Pairs of numbers that `facing` answers with, at the most. */
@@ -138,8 +139,8 @@ export function unit(parts: readonly Part[], K: readonly Kinds[], U: Float32Arra
       if (what === ANY) kind[t] = ALWAYS;
       else if (what === TOP || what === DOWN) {
         const a = pos[idx[k] * 3 + 1], b = pos[idx[k + 1] * 3 + 1], d = pos[idx[k + 2] * 3 + 1];
-        if (what === TOP) { const y = Math.min(a, b, d), i = TOPS - 1 - Math.floor((y - t0) / tops); kind[t] = i; if (y < U[o + 9 + i]) U[o + 9 + i] = y; }
-        else { const y = Math.max(a, b, d), i = UNDER - 1 - Math.floor((y - d0) / downs); kind[t] = DOWNS + i; if (y > U[o + 13 + i]) U[o + 13 + i] = y; }
+        if (what === TOP) { const y = Math.min(a, b, d), i = Math.floor((y - t0) / tops); kind[t] = HIGH + i; if (y < U[o + 9 + i]) U[o + 9 + i] = y; }
+        else { const y = Math.max(a, b, d), i = Math.floor((y - d0) / downs); kind[t] = DOWNS + i; if (y > U[o + 13 + i]) U[o + 13 + i] = y; }
       } else {
         const w = (way[t] - turn) / EIGHTH + 16;
         if (what === UP) { kind[t] = SLOPE + (((w + 0.5) | 0) % SLOPES); continue; }
@@ -164,13 +165,13 @@ function walls(L: number, H: number): void {
   const low = j * 2 + (a - j < 2 * NARROW ? 0 : 1);
   a = H / EIGHTH + NARROW; j = Math.floor(a);
   const m = j * 2 + (a - j < 2 * NARROW ? 0 : 1) - low + 1, first = ((low % RING) + RING) % RING;
-  if (m >= RING) { put(WALLS, ALWAYS); return; }
-  if (first + m > RING) { put(WALLS, WALLS + first + m - RING); put(WALLS + first, ALWAYS); } else put(WALLS + first, WALLS + first + m);
+  if (m >= RING) { put(WALLS, DOWNS); return; }
+  if (first + m > RING) { put(WALLS, WALLS + first + m - RING); put(WALLS + first, DOWNS); } else put(WALLS + first, WALLS + first + m);
 }
 function slopes(L: number, H: number): void {
   const low = Math.floor(L / EIGHTH + 0.5), m = Math.floor(H / EIGHTH + 0.5) - low + 1, first = ((low % SLOPES) + SLOPES) % SLOPES;
-  if (m >= SLOPES) { put(SLOPE, GROUPS); return; }
-  if (first + m > SLOPES) { put(SLOPE, SLOPE + first + m - SLOPES); put(SLOPE + first, GROUPS); } else put(SLOPE + first, SLOPE + first + m);
+  if (m >= SLOPES) { put(SLOPE, ALWAYS); return; }
+  if (first + m > SLOPES) { put(SLOPE, SLOPE + first + m - SLOPES); put(SLOPE + first, ALWAYS); } else put(SLOPE + first, SLOPE + first + m);
 }
 
 /**
@@ -182,13 +183,10 @@ export function facing(U: Float32Array, o: number, x: number, y: number, z: numb
   // walls lean a little, tops slope a little
   const off = slack + LEAN * ((foot > head ? foot : head) + slack), far = (u < 0 ? -u : u) + (v < 0 ? -v : v) + U[o + 4] + U[o + 5], up = slack + FLAT * 1.1 * far, hu = U[o + 4] + off, hv = U[o + 5] + off;
   R = into; n = first = at;
-  let i = 0;
-  while (i < TOPS && U[o + 9 + i] > y + up) i++;
-  put(i, TOPS);
   // from the corners of the box to the eye: x0..x1, z0..z1. The two that lie farthest to the right and to the left bound what can be seen
   const x0 = u - hu, x1 = u + hu, z0 = v - hv, z1 = v + hv, all = x0 <= 0 && x1 >= 0 && z0 <= 0 && z1 >= 0;
   let L = 0, H = 0;
-  if (all) put(WALLS, ALWAYS);
+  if (all) put(WALLS, DOWNS);
   else {
     if (x0 > 0) { L = Math.atan2(z0, z0 >= 0 ? x1 : x0); H = Math.atan2(z1, z1 >= 0 ? x0 : x1); }
     else if (x1 < 0) { L = Math.atan2(z1, z1 <= 0 ? x0 : x1); H = Math.atan2(z0, z0 <= 0 ? x1 : x0); }
@@ -198,21 +196,23 @@ export function facing(U: Float32Array, o: number, x: number, y: number, z: numb
     L -= Math.PI / 2; H += Math.PI / 2;
     walls(L, H);
   }
-  i = UNDER;
-  while (i > 0 && U[o + 12 + i] < y - up) i--;
-  put(ALWAYS, DOWNS + i);
+  let i = 0;
+  while (i < UNDER && U[o + 13 + i] < y - up) i++;
+  put(DOWNS + i, SLOPE);
   // a slope that lies higher than the eye is seen only from where it looks to; from above, from anywhere
-  if (U[o + 8] < 1e8) { if (all || U[o + 8] < y + slack) put(SLOPE, GROUPS); else slopes(L, H); }
+  if (U[o + 8] < 1e8) { if (all || U[o + 8] < y + slack) put(SLOPE, ALWAYS); else slopes(L, H); }
+  i = TOPS;
+  while (i > 0 && U[o + 8 + i] > y + up) i--;
+  put(ALWAYS, HIGH + i);
   return n - at;
 }
 
 /** The same for the sun, and wherever it may be until it is asked again (NOON). `way`: where it stands (radians from east to north), `high`: tangent of its height. What slopes upwards may always be lit. */
 export function lit(U: Float32Array, o: number, way: number, high: number, into: Uint8Array, at: number): number {
   R = into; n = first = at;
-  put(0, TOPS);
   const lean = WANDER * Math.sqrt(1 + high * high) + LEAN * high, wide = Math.PI / 2 + (lean < 1 ? Math.asin(lean) : Math.PI / 2);
   walls(way - wide - U[o + 17], way + wide - U[o + 17]);
-  put(ALWAYS, high > 0.14 ? DOWNS : DOWNS + UNDER);
-  if (U[o + 8] < 1e8) put(SLOPE, GROUPS);
+  if (high <= 0.14) put(DOWNS, SLOPE);
+  put(U[o + 8] < 1e8 ? SLOPE : ALWAYS, GROUPS);
   return n - at;
 }

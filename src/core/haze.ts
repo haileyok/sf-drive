@@ -96,10 +96,14 @@ export class HazePlugin extends MaterialPluginBase {
               #endif
             }
             #endif
-            vec3 hz_lamp = hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW); // what has a mirror of its own is a car
+            #ifdef SFCROWD
+            finalDiffuse += surfaceAlbedo * lampShape(vPositionW, normalW, 0.45) * cwOpen;
+            #else
+            vec3 hz_lamp = hazeLight.z > 0.5 ? lampLight(vPositionW, normalW) : lampShape(vPositionW, normalW, 0.27); // what has a mirror of its own is a car
             // a landmark has the light of its own lamps in its walls already: from the map it takes only that of the street
             if (hazeLight.w > 0.5 && cityLamp.x > 0.001) hz_lamp *= 1.0 - lampHouses(texture2D(cityLampMap, cityUv(vPositionW.xz + normalW.xz * 2.2)).a).x;
-            finalDiffuse += surfaceAlbedo * hz_lamp;`,
+            finalDiffuse += surfaceAlbedo * hz_lamp;
+            #endif`,
         }
       : {};
     return {

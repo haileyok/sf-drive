@@ -256,7 +256,7 @@ export class Landmarks {
       if (w.light) {
         wear.light = map(w.light, false);
         wear.shine(w.lux ?? 0, w.color ?? "#ffffff", w.one);
-        m.metadata = { ownLight: true };         // haze.ts
+        m.metadata = { ...m.metadata, ownLight: true };         // haze.ts
       }
     }
     this.one.set(key, m);

@@ -1,5 +1,5 @@
 """Puts what people.json of one folder names into another, people.json last:  py stage.py <from> <to> [clean]
-clean: pictures and forms in <to> that are no longer named go, each by its name (only files that end in .<hash>.webp or .<hash>.bin)."""
+clean: pictures and forms in <to> that are no longer named go, each by its name (only files that end in .<hash>.webp, .avif or .bin)."""
 import json, os, re, shutil, sys
 
 
@@ -11,7 +11,7 @@ if __name__ == "__main__":
     for n in names:
         if not os.path.exists(f"{b}/{n}"): shutil.copyfile(f"{a}/{n}", f"{b}/{n}.part"); os.replace(f"{b}/{n}.part", f"{b}/{n}")
     for n in ("moves.json", "people.json"): shutil.copyfile(f"{a}/{n}", f"{b}/{n}.part"); os.replace(f"{b}/{n}.part", f"{b}/{n}")
-    old = [n for s in ("", "look/") for n in (s + f for f in os.listdir(b + "/" + s)) if re.search(r"\.[0-9a-f]{10}\.(webp|bin)$", n) and n not in names]
+    old = [n for s in ("", "look/") for n in (s + f for f in os.listdir(b + "/" + s)) if re.search(r"\.[0-9a-f]{10}\.(webp|avif|bin)$", n) and n not in names]
     if "clean" in sys.argv[3:]:
         for n in old: os.remove(f"{b}/{n}")
     print(len(names), "files,", sum(os.path.getsize(f"{b}/{n}") for n in names) // 1000, "kB;", len(old), "old ones", "gone" if "clean" in sys.argv[3:] else "left")

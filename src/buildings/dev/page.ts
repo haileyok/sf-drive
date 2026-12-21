@@ -78,6 +78,7 @@ async function start() {
   env.skyMap = await loadSkyMap(scene);
   const aerial = new Texture("data/aerial.jpg", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE);
   aerial.wrapU = aerial.wrapV = Texture.CLAMP_ADDRESSMODE;
+  // env.lampBent stays off here: with a map of the newer kind the pools of light look flatter on this page than in the game
   const lampMap = new Texture("data/lampmap.png", scene, false, true, Texture.TRILINEAR_SAMPLINGMODE, () => (env.lampMap = lampMap), () => console.log("no lamp map"));
   const water = new PBRMaterial("water", scene);
   water.albedoColor = new Color3(0.012, 0.03, 0.035);
