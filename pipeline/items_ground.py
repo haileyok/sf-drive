@@ -69,7 +69,7 @@ def on_ground(p):
     y = ground(p)
     m = ground_y(p[:, 0], p[:, 1])
     far = np.isfinite(m) & (np.abs(m - H.sample(p[:, 0], p[:, 1])) >= 1.5)
-    k = np.flatnonzero(far & (np.abs(m - y) < 6))
+    k = np.flatnonzero(far & (np.abs(m - y) < 8))
     if len(k):
         k = k[np.isin(code(p[k]), [4, 5, 10, 11])]
         y[k] = m[k]
