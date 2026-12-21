@@ -1,10 +1,11 @@
 import { type Wall, outline, simplify, wallLength } from "./outline";
-import { SASH, USE } from "./layers";
+import { L, SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
 import { buildFronts, gridWall, inShop, shutIn } from "./facade";
-import { F_BACK, F_FRONT, F_LEFT, F_RIGHT, Frame, SEEN, type Sink, type WinSpec } from "./sink";
+import { boss } from "./relief";
+import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, type Sink, type WinSpec } from "./sink";
 import type { Building, Lod, Part, Style } from "./types";
 
 /** Heights of the floors, common to all walls of a building. */
@@ -131,10 +132,102 @@ function wideGrid(x: Ctx, F: Frame, len: number, y0: number, y1: number, floor0:
   }
 }
 
+const BRICKS: number[] = [L.brickred, L.brickdark, L.brickbuff, L.brickpaint], BOARDS: number[] = [L.lap, L.drop, L.shake];
+const PLATE: Mat = { layer: L.trim, r: 62, g: 58, b: 55, wear: 0.7 };
+
+/** Floor lines up to the top of a part that is taller than the first, whose floors the levels are. */
+function storeys(lv: Levels, top: number): number[] {
+  const f = lv.floors.slice();
+  while (lv.fh > 2 && f.length && f[f.length - 1] + lv.fh < top - 1.5) f.push(f[f.length - 1] + lv.fh);
+  return f;
+}
+
+/** Posts and beams of a house of concrete, in the plane of a wall that is filled in between them. n: windows side by side, or none. */
+function posts(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], n: number): void {
+  const { s, lod } = x, m = x.c.frame!, len = F.len, k = n ? Math.max(1, Math.round((5.4 * n) / len)) : 1, cells = n ? n : Math.max(1, Math.round(len / 5.4)), cw = len / cells;
+  const slab = (u0: number, u1: number, v0: number, v1: number) => { if (lod) s.front(F, u0, u1, v0, v1, 0.014); else s.box(F, u0, u1, v0, v1, 0, 0.014, F_FRONT | F_LEFT | F_RIGHT | F_TOP | F_BOTTOM); };
+  s.use(m);
+  for (let i = 0; i <= cells; i += k) { const u = Math.min(len - 0.21, Math.max(0.21, i * cw)); slab(u - 0.21, u + 0.21, bottom, top); }
+  if (cells % k) slab(len - 0.42, len, bottom, top);
+  for (const f of floors) if (f > bottom + 0.4 && f < top - 0.3) slab(0, len, f - 0.24, f + 0.16);
+}
+
+/** Plates on the ends of the rods that hold the floors of a brick house to its walls, as the city wants it since the earthquakes. */
+function anchors(x: Ctx, F: Frame, bottom: number, top: number, floors: number[], key: number): void {
+  const { s, r } = x, sort = r(2210), n = Math.max(1, Math.round((F.len - 0.8) / (1.7 + 0.7 * r(2211)))), step = F.len / n;
+  s.use(r(2212) < 0.45 ? PLATE : { ...x.c.side, layer: L.trim, r: x.c.side.r * 0.8, g: x.c.side.g * 0.78, b: x.c.side.b * 0.75, wear: 0.7 });
+  if (x.c.side.layer !== L.brickpaint) s.use(PLATE);
+  for (const f of floors) {
+    const v = f - 0.12;
+    if (v < bottom + 0.35 || v > top - 0.3) continue;
+    for (let i = 0; i < n; i++) {
+      const u = (i + 0.5) * step + 0.12 * (r(2220 + key + i) - 0.5);
+      if (sort < 0.4) s.box(F, u - 0.09, u + 0.09, v - 0.09, v + 0.09, 0, 0.012);
+      boss(s, F, u, v, sort < 0.4 ? 0.012 : 0, sort < 0.4 ? [0.026, 0, 0.026, 0.024, 0, 0.026] : [0.125, 0, 0.12, 0.012, 0.028, 0.016, 0.026, 0.04, 0, 0.042], sort < 0.4 ? 6 : sort < 0.72 ? 4 : 10);
+    }
+  }
+}
+
+/**
+ * Wall towards a neighbour that is seen over his roof or across a lot. Before he built there were windows in some of them: they are
+ * walled up, a hand deep in the wall, with their sills and lintels.
+ */
+function bareWall(x: Ctx, F: Frame, bottom: number, top: number, key: number): void {
+  const { s, b, c, r, lod, lv } = x, m = c.side, brick = BRICKS.includes(m.layer), len = F.len, old = !b.year || b.year < 1942;
+  const floors = storeys(lv, top);
+  s.use(m);
+  let y = bottom, ao = 0.8;
+  if (old && len > 4.5 && top - bottom > 2.6 && (brick || m.layer === L.concrete || m.layer === L.stucco) && r(2230 + key) < 0.55) {
+    const n = Math.max(1, Math.round(len / (c.frame ? 5.4 : 3.3))), cw = len / n, wide = 1.0 + 0.5 * r(2231), high = Math.min(1.95, lv.fh - 1.35), q = r(2232), conc: Mat = c.frame ?? { layer: L.concrete, r: 176, g: 171, b: 161, wear: 0.5 };
+    const fill: Mat = !brick ? { ...m, r: m.r * 0.93, g: m.g * 0.94, b: m.b * 0.95 } : m.layer === L.brickpaint ? (q < 0.6 ? { ...m, layer: L.stucco } : m) : q < 0.45 ? { ...m, r: m.r * 0.78, g: m.g * 0.80, b: m.b * 0.84 } : q < 0.75 ? { layer: L.brickpaint, r: 158, g: 154, b: 146, wear: 0.5 } : { layer: L.stucco, r: 168, g: 160, b: 148, wear: 0.6 };
+    if (high > 1) for (let i = 0; i + 1 < floors.length; i++) {
+      const v0 = floors[i] + 0.85, v1 = v0 + high;
+      if (v0 < y + 0.3 || v1 > top - 0.5) continue;
+      const at: number[] = [];
+      for (let j = 0; j < n; j++) if (r(2240 + key + j) < 0.5 && r(2300 + key * 3 + i * 17 + j) < 0.86) at.push((j + 0.5) * cw);
+      if (!at.length) continue;
+      s.use(m);
+      s.front(F, 0, len, y, v0, 0, ao, 1);
+      let u = 0;
+      for (const c0 of at) { s.front(F, u, c0 - wide / 2, v0, v1); u = c0 + wide / 2; }
+      s.front(F, u, len, v0, v1);
+      for (const c0 of at) {
+        const a = c0 - wide / 2, e = c0 + wide / 2, d = lod ? 0 : 0.06;
+        if (d) s.only(SEEN, () => { s.use(m); s.cross(F, a, v0, v1, -d, 0, 1, 0.6, 0.9); s.cross(F, e, v0, v1, -d, 0, -1, 0.6, 0.9); s.flat(F, a, e, -d, 0, v1, false, 0.55); });
+        s.use(fill);
+        s.front(F, a, e, v0, v1, -d, 0.95, 0.8);
+        if (lod) continue;
+        s.use(conc);
+        s.box(F, a - 0.07, e + 0.07, v0 - 0.1, v0, -d, 0.035);
+        if (r(2233) < 0.7) s.box(F, a - 0.14, e + 0.14, v1, v1 + 0.2, 0, 0.007);
+      }
+      y = v1; ao = 1;
+    }
+  }
+  s.use(m);
+  s.front(F, 0, len, y, top, 0, ao, 1);
+  if (c.frame) posts(x, F, bottom, top, floors, 0);
+  else if (brick && old && !lod && len > 3 && r(2234) < 0.6) anchors(x, F, bottom, top, floors, key);
+}
+
+/** Where a street front ends, its stone, brick or plaster goes a little way round the corner, and boards end at a post. */
+function turnCorner(x: Ctx, F: Frame, start: boolean, bottom: number, top: number): void {
+  const { s, c, b } = x, wood = BOARDS.includes(c.body.layer) || (BOARDS.includes(c.side.layer) && c.body.layer === L.stucco), vic = b.style === "victorian" || b.style === "edwardian";
+  if (c.side.layer === c.body.layer && c.side.r === c.body.r && !(wood && vic)) return;
+  const d = wood ? 0.13 : c.body.layer === L.stucco ? 0.22 : 0.46, t = wood ? 0.028 : 0.012;
+  if (F.len < d + 0.3 || top - bottom < 0.5) return;
+  s.use(wood && vic ? c.trim : c.body);
+  s.box(F, start ? 0 : F.len - d, start ? d : F.len, bottom, top, 0, t, F_FRONT | (start ? F_RIGHT : F_LEFT), 0.95);
+}
+
 /** Wall without windows, following the roof under a gable. */
 function plainWall(x: Ctx, w: Wall, bottom: number, extra: number, shape: RoofShape): void {
   const F = Frame.between(w.x0, w.z0, w.x1, w.z1), top = (u: number) => Math.max(bottom, shape.at(F.x(u, 0), F.z(u, 0)) + extra);
-  if (!shape.pitched) { if (top(0) > bottom) x.s.front(F, 0, F.len, bottom, top(0), 0, 0.8, 1); return; }
+  if (!shape.pitched) {
+    if (top(0) <= bottom) return;
+    if (x.lod < 2 && w.k !== "street" && !w.jog && F.len > 1.8) bareWall(x, F, bottom, top(0), 7 + (Math.round(Math.abs(w.x0) * 3 + Math.abs(w.z0) * 5) % 50)); else x.s.front(F, 0, F.len, bottom, top(0), 0, 0.8, 1);
+    return;
+  }
   const us = [0, F.len];
   for (const f of shape.fold) { const a = f(w.x0, w.z0), b = f(w.x1, w.z1); if (a * b < 0) us.splice(1, 0, (F.len * a) / (a - b)); }
   for (let i = 0; i + 1 < us.length; i++) x.s.frontSlant(F, us[i], us[i + 1], bottom, top(us[i]), bottom, top(us[i + 1]));
@@ -150,7 +243,7 @@ function hiddenEnds(x: Ctx, part: Part, walls: Wall[], i: number, bottom: number
   const seen = (q: Wall) => q.lo < top - 1, a = seen(walls[(i + n - 1) % n]), b = seen(walls[(i + 1) % n]);
   if (!a && !b) return;
   const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
-  x.s.use(x.c.body);
+  x.s.use(x.c.side);
   if (a && b && len < 1.8) { x.s.front(F, 0, len, bottom, top, 0, 0.8, 1); return; }
   if (a) x.s.front(F, 0, d, bottom, top, 0, 0.8, 1);
   if (b) x.s.front(F, len - d, len, bottom, top, 0, 0.8, 1);
@@ -227,8 +320,13 @@ function buildPart(x: Ctx, part: Part): void {
     if (len < 0.05 || w.lo >= part.y1) continue;
     const ground = Math.min(w.ga, w.gb), bottom = Math.max(w.lo, up ? part.y0 : Math.min(part.y0, ground) - 0.5, !x.far && !up ? behindShop(b, w, lv.floors[0], part.y1) : -Infinity);
     const over = w.k === "street" ? pf : ps, top = part.y1 + over;
-    const F = Frame.between(w.x0, w.z0, w.x1, w.z1);
-    s.use(c.body);
+    const F = Frame.between(w.x0, w.z0, w.x1, w.z1), skin = w.k === "street" || w.jog || (tower && lod < 2) ? c.body : c.side;
+    if (lod < 2 && w.k !== "street" && !w.jog && !tower && b.style !== "church") {
+      const front = (q: Wall) => q.k === "street" && q.lo < top - 1, end = shape.pitched ? part.y1 - 0.1 : top;
+      if (front(walls[(i + walls.length - 1) % walls.length])) turnCorner(x, F, true, bottom, end);
+      if (front(walls[(i + 1) % walls.length])) turnCorner(x, F, false, bottom, end);
+    }
+    s.use(skin);
     if (!shape.pitched && lod < 2 && over > 0.05) {
       s.box(F, -0.02, len + 0.02, part.y1 - 0.05, top, -0.2, 0, F_BACK, 0.9);
       s.only(SEEN, () => s.flat(F, -0.02, len + 0.02, -0.2, 0, top, true, 0.9));
@@ -247,7 +345,14 @@ function buildPart(x: Ctx, part: Part): void {
     if (n < 1) { plainWall(x, w, bottom, over, shape); continue; }
     const end = Math.min(part.y1, f0 + n * lv.fh);
     if (x.far && !shape.pitched) { wideGrid(x, F, len, bottom, top, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street")); continue; }
-    wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, gridSpec(x, len, (end - f0) / n, w.k === "street"));
+    const grid = gridSpec(x, len, (end - f0) / n, w.k === "street");
+    wideGrid(x, F, len, bottom, end, f0, (end - f0) / n, grid);
+    if (lod < 2 && w.k !== "street" && !w.jog && len > 3) {
+      const lines = Array.from({ length: n + 1 }, (_, j) => f0 + (j * (end - f0)) / n);
+      if (c.frame) posts(x, F, bottom, shape.pitched ? end : top, lines, grid.n);
+      else if (!lod && BRICKS.includes(c.side.layer) && (!b.year || b.year < 1942) && r(2234) < 0.6) anchors(x, F, bottom, top, lines, 3 + i);
+      s.use(skin);
+    }
     if (shape.pitched) plainWall(x, w, end, 0, shape); else s.front(F, 0, len, end, top);
   }
   // courtyards
@@ -261,7 +366,7 @@ function buildPart(x: Ctx, part: Part): void {
       if (F.len < 0.05) continue;
       const lo = part.holeEdges?.[hi]?.[a > 0 ? e : p]?.lo ?? -Infinity, bottom = Math.max(lo, part.y0 - 0.5), n = Math.round((part.y1 - lv.floors[0]) / lv.fh);
       if (bottom >= part.y1) continue;
-      s.use(c.body);
+      s.use(c.side);
       if (F.len > 2.2 && n > 0 && bottom < lv.floors[0] + 0.1) { const end = Math.min(part.y1, lv.floors[0] + n * lv.fh); wideGrid(x, F, F.len, bottom, end, lv.floors[0], (end - lv.floors[0]) / n, gridSpec(x, F.len, (end - lv.floors[0]) / n, false)); s.front(F, 0, F.len, end, part.y1 + ps); }
       else s.front(F, 0, F.len, bottom, part.y1 + ps, 0, 0.6, 1);
     }

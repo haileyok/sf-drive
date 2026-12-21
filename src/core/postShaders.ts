@@ -354,9 +354,12 @@ vec3 agx(vec3 c) {
   c = pow(max(c, 0.0), vec3(1.22));
   c = l + (c - l) * 1.0;
   float l2 = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = max(l2 + (c - l2) * 1.22, 0.0);
-  c = OUT * c;
-  return clamp(c, 0.0, 1.0); // already encoded for the display
+  c = max(l2 + (c - l2) * mix(1.08, 1.2, night), 0.0);  // the print below adds colour of its own
+  c = clamp(OUT * c, 0.0002, 0.9998); // already encoded for the display
+  // The curve keeps room for light six stops above grey. A street in the sun has two and a half: white walls came out as grey 200 of 255, the deepest shade as 35,
+  // and everything lay behind a veil. So the print is steeper around the middle and runs out softly at both ends; less at night, when lamps use the room.
+  c = pow(c / (1.0 - c), vec3(mix(1.5, 1.25, night))) * mix(1.33, 1.227, night);
+  return c / (1.0 + c);
 }
 vec3 at(vec2 o) { return max(texture2D(sceneMap, vUV + o * size.zw).rgb, 0.0); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }

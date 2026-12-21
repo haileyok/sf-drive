@@ -47,6 +47,8 @@ export class Horizon {
 
   /** nobody will ever look around: the map of the houses didn't come */
   get blind(): boolean { return !this.worker; }
+  /** it has looked, and the eye is inside a house */
+  get inside(): boolean { return this.round > 0 && !this.seen; }
 
   private constructor(private worker: Worker | null) { this.listen(); }
   private listen(): void {

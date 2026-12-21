@@ -107,7 +107,7 @@ def shop(B, w, c, h, z0, z1, d, r, k, lit=.9, tint=None):
     u0, u1 = c - h, c + h
     for i in range(n):
         a, b = u0 + 2 * h * i / n, u0 + 2 * h * (i + 1) / n
-        B.window(w, a, b, z0, z1, d, r(lit, w=min(1, (b - a) / (z1 - z0) * 1.9), top=.03, bottom=.98), TINW(), tint or FR, (.5,) if k and i == n // 2 else (), (.72, .30) if k else (.74, .10), .06, .07, None, .05)
+        B.window(w, a, b, z0, z1, d, r if isinstance(r, Store) else r(lit, w=min(1, (b - a) / (z1 - z0) * 1.9), top=.03, bottom=.98), TINW(), tint or FR, (.5,) if k and i == n // 2 else (), (.72, .30) if k else (.74, .10), .06, .07, None, .05)
     if k and B.fine:
         with B.paint(raw("#a59a84"), 0):
             m = u0 + 2 * h * (n // 2 + .5) / n
@@ -169,7 +169,7 @@ def arcade(B, w, c, r, k, h=1.42, D=1.3):
             B.raw([w.P(xb, yb, 0), w.P(xb, yb, -D), w.P(xa, ya, -D), w.P(xa, ya, 0)], [[0, 1, 2, 3]], [[(0, xb), (D, xb), (D, xa), (0, xa)]], A())
     with B.paint(ST2):
         B.wedges(w, c, h, zs, .56, 11, A(), 0, .016, .07, 1.25)
-    shop(B, w, c, h, .45, 4.3, -D, r, k)
+    shop(B, w, c, h, .45, 4.3, -D, Store((w.a[0], w.a[1], c), c, .4), k)
 
 
 def pier(B, w, u, h0=.75):
@@ -220,7 +220,7 @@ def wing(B, left):
             w.reveal(c - h, c + h, .1, 4.15, -1.0, -D, t, "LRT")
             for k in range(3):
                 w.slab(c - h, c + h, 3.85, 4.15, -2.2 - 1.6 * k, -1.95 - 1.6 * k, t, "FB")
-        shop(B, w, c, h, .5, 4.1, -D, r, 1)
+        shop(B, w, c, h, .5, 4.1, -D, Store(("wing", left, c), c, .4), 1)
     with B.paint(ST):
         path = [w.P(u, 0, 0)[:2] for u in (P0 - .3, R1)] + [(R1, -VF + .9)]
         B.band(path, STRING, A(), closed=False)
@@ -405,7 +405,7 @@ def entry(B, w, c, h, r, top, k):
         w.reveal(c - h, c + h, .1, top, -.9, -D, t, "LRT")
         for i in range(3):
             w.slab(c - h, c + h, top - .22, top, -1.9 - i * .95, -1.65 - i * .95, t, "FB")
-    shop(B, w, c, h, .42, 3.55, -D, r, 1, 1)
+    shop(B, w, c, h, .42, 3.55, -D, Store((w.a[0], w.a[1], c), c, .4), 1, 1)
     with B.paint(raw("#3e484d"), 0):
         w.slab(c - h, c + h, 3.55, top, -D, -D + .12, t, "FB")
     if k:
@@ -448,7 +448,7 @@ def end(B):
         B.window(w, a, a + 2 * h / 3, 6.2, 8.9, -.45, r(w=.6), t, FR2, (), (.55,), .07, .06)
     with B.paint(FR, 0):
         lattice(B, w, c, h, 10.0, 10.15, -.45, .775, .055, .07)
-    shop(B, w, c, h, .5, 4.4, -.8, r, 1)
+    shop(B, w, c, h, .5, 4.4, -.8, Store((w.a[0], w.a[1], c), c, .4), 1)
     openings = [(c, h, 6.2, 10.15, .45, 0), (c, h, .1, 2.85, .8, 0)]
     # gables
     for u0, u1, d, eave, ap, ztop, c, h, z0, zs in ((8.95, 23.55, d1, 16.75, 16.25, 19.2, 16.3, 3.45, .11, 10.4), (23.55, 37.65, d2, 14.1, 30.65, 17.0, 30.75, 3.5, 6.4, 9.5), (37.65, L, d1, 14.2, 42.65, 15.85, 42.65, 2.6, 6.4, 9.5)):
@@ -497,10 +497,10 @@ def end(B):
                     w.slab(u - .02, u + .02, 4.6, zb - .14, d + .02, d + .04, t, "FLR")
             with B.paint(raw("#d8d2bd"), 0):
                 word(B, w, "MARKETPLACE", c, 5.15, .46, d + .02, d + .06, 4.8)
-            shop(B, w, c, h, .55, 4.6, g, r, 1, 1)
+            shop(B, w, c, h, .55, 4.6, g, Store((w.a[0], w.a[1], c), c, .5), 1, 1)
         else:
             openings.append((c, h, .1, 4.2, .5, d, 1))
-            shop(B, w, c, h, .55, 4.2, g, r, 1, 1)
+            shop(B, w, c, h, .55, 4.2, g, Store((w.a[0], w.a[1], c), c, .5), 1, 1)
             awning(B, w, c - h - .35, c + h + .35, 6.0, 4.35, 1.35, raw("#4c3428"), d)
     for q in openings:  # sides and soffits
         c, h, z0, zs, D, d = q[:6]
@@ -759,14 +759,14 @@ def clock(B, w, c, z):
 
 
 HANDS = lambda: plain("lm_hands", "#ffffff", .5, 0)
+BOTH = ((1.75, .30, .36, .35), (2.85, .20, .52, .75))   # hour, minute: length, width, how far before the wall, tail
 
 
 def hands(B, w, c, z, hour, minute):
-    """black hands. In the files they point to twelve; src/world/landmarks.ts turns them by `clock` of the manifest and tells the two apart by their
-    depth: the hour hand lies under .41, the other above"""
+    """black hands. In the files they point to twelve; src/world/landmarks.ts makes them once more from `clock` of the manifest and turns them"""
     with B.paint(raw("#121414"), 0):
-        for a, L, wd, d, tail in ((hour * 30, 1.75, .30, .36, .35), (minute * 6, 2.85, .20, .52, .75)):
-            hand(B, Tilt(w, c, z, 90 - a), L, wd, d, tail)
+        for a, q in zip((hour * 30, minute * 6), BOTH):
+            hand(B, Tilt(w, c, z, 90 - a), *q)
         B.cyl(w.P(c, z, .1), w.P(c, z, .58), .14, .11, IRON(), 12 if B.fine else 6, cap1=True)
 
 
@@ -1081,4 +1081,4 @@ if __name__ == "__main__":
         k = flag("look")
         look(ob, "ferry_building", EYES, only=None if k is True else [int(v) for v in str(k).split(",")], samples=int(flag("spp", 40)))
         sys.exit()
-    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, wear=dict(**WEAR, floods=dict(night(), size=1024)))
+    publish(S, build, far, V, footprint=[(AX - R1, -VF), (AX - RP, -VF), (AX - RP, -VP - 1), (AX + RP, -VP - 1), (AX + RP, -VF), (AX + R1, -VF), (AX + R1, 32), (AX - R1, 32)], extrude=2.0, reach=4.5, far_size=1024, size=(900, 700), mid=80, to=420, extra=dict(clock=dict(faces=clock_faces(), hands=BOTH)), wear=dict(**WEAR, floods=dict(night(), size=1024)))
