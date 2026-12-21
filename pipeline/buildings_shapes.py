@@ -6,11 +6,13 @@ in the frame of the parcels and curbs.
 """
 from __future__ import annotations
 
+import json
 import os
 import pickle
 import time
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
+from pathlib import Path
 
 import numpy as np
 import rasterio.features as rf
@@ -441,11 +443,26 @@ def _hand_over(parts):
     return out
 
 
+WELLS = [w | {"poly": orient(shapely.Polygon(w["ring"]), 1)} for w in json.loads(Path(__file__).with_name("buildings_wells.json").read_text())]
+
+
+def _wells(r, parts):
+    """Holes that the lidar can't tell from a roof, because something stands in them (buildings_wells.json): cut out of every part, with a flat roof on their floor."""
+    for w in WELLS:
+        if r["mbl"] != w["mbl"] or not r["poly"].intersects(w["poly"]):
+            continue
+        out = [p | {"poly": q} for p in parts for q in shapely.get_parts(shapely.difference(_areas(p["poly"]), w["poly"], grid_size=0.01)) if q.geom_type == "Polygon" and q.area > max(2.0, 0.02 * p["poly"].area)]
+        floor = _biggest(shapely.intersection(_areas(r["poly"]), w["poly"], grid_size=0.01))
+        log(f"well in {r['id']}: {floor.area:.0f} m2 at {w['floor']} m, parts {len(parts)} -> {len(out) + 1}")
+        parts = [p | {"poly": orient(p["poly"], 1)} for p in out] + [{"poly": orient(floor, 1), "kind": "flat", "y1": w["floor"], "ridge": None, "dir": None}]
+    return parts
+
+
 def _parts(k):
     k, parts, err, ground = _parts_of(k)
     if parts and "span" in G["recs"][k]:
         parts = _lift(parts, G["recs"][k]["span"], ground)
-    parts = _hand_over(parts)
+    parts = _wells(G["recs"][k], _hand_over(parts))
     for p in parts:
         # rounding must not break a ring
         p["poly"] = _biggest(shapely.make_valid(shapely.simplify(shapely.set_precision(p["poly"], 0.01), 0.04)))
