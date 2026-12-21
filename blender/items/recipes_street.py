@@ -481,10 +481,9 @@ def fence_panel(k):
             if k.n in (0, 2) or j:
                 k.decal(("caution_0", "caution_1", "potty", "caution_2")[k.n], (.5, -.03, 1.25), (0, -1, 0), w=.42, flat=True, wear=.3)
     if k.n == 0:
-        from recipes_shop import sandbag
+        from recipes_shop import sack
         for s in (-1, 1):
-            with k.at(s * (W / 2 - .02), .16, .03, rz=90 + k.u(-15, 15)):
-                k.pillow((0, 0, .06), (.42, .24, .12), Mat("canvas", "#b5a888", .95, wear=0, dirt=.5, scale=.5), .05, (7, 5, 1), puff=.02, noise=.03)
+            sack(k, Mat("canvas", "#8f8468", .95, wear=0, dirt=.8, var=.2, scale=1.3), s * (W / 2 - .02), .16, .03, 90 + k.u(-15, 15), 7 + s, .46, .26, .115, (14, 9))
 
 
 @kind("steel_plate", 3, {"street_work": 5}, "roadwork", scale=(1, 1), far=False)

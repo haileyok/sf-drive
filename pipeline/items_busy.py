@@ -131,6 +131,8 @@ def movers(P, runs, Scene, away):
         S, k, i0 = Scene(P, r["c"], r["out"], key, "sidewalk_home"), 1 if rnd("mk", *c) < .5 else -1, int(4 * rnd("ml", *c))
         for i in range(2 + (rnd("mn", *c) < .5)):
             n += S.put("moving_pads", k * 1.75 * i, -r["kerb"] - .62 - .2 * rnd("my", *c, i), np.pi + .5 * (rnd("mt", *c, i) - .5), look=one(P, "moving_pads", (i0 + i) % 4, *c, i))
+        if hasattr(P, "lorries"):                                                      # what they came with
+            P.lorries.put(r, "box_truck:6,0,4" if rnd("mb", *c) < .7 else "box_truck:0,4", (*key, "van"), "lorries", False)
         S.put("hand_truck", k * -1.3, -r["kerb"] - .6, 6.28 * rnd("mh", *c))
         S.put("sofa" if "sofa" in P.cat else "wood_chair", k * 5.9, -r["kerb"] - .75, np.pi)
     return n

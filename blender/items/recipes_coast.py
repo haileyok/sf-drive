@@ -6,7 +6,7 @@ import math
 import numpy as np
 from itemkit import TAU, Mat, kind, lin, spline, vnoise
 from recipes_flora import BLADE, GREEN, LEAF, PETAL, YARD, YARDS, along, ball, blooms, discs, double, few, fol, mound, on, unit
-from recipes_front import WALLS, blob, climber
+from recipes_front import WALLS, blob, climber, ragged
 from recipes_litter import EGG, LANCE, OVAL, SPOON
 from recipes_scrub import cards
 
@@ -49,6 +49,23 @@ def underlay(k, z, edge, c, layer="coir", rows=(.35, .65, .88, 1.0), seg=16):
     F = [[0, 1 + i, 1 + (i + 1) % seg] for i in range(seg)]
     Q = [[1 + j * seg + i, 1 + (j + 1) * seg + i, 1 + (j + 1) * seg + (i + 1) % seg, 1 + j * seg + (i + 1) % seg] for j in range(len(rows) - 1) for i in range(seg)]
     k.add(V, np.array([f + [f[2]] for f in F] + Q), Mat(layer, c, .95, wear=0, dirt=0, cut=False), None, sharp=180, solid=False)
+
+
+def cushion(k, z, edge, c, pic=0, tile=.19, n=8):
+    """like underlay(), for mats of tiny leaves: it wears the picture of twig over twig, made small enough to be a mat; `c` is the colour that a leaf in the light has"""
+    n = n if not k.lod else 4
+    P, Q = np.meshgrid(np.linspace(-1, 1, n + 1), np.linspace(-1, 1, n + 1))
+    X, Y = (P * np.sqrt(1 - Q ** 2 / 2)).ravel(), (Q * np.sqrt(1 - P ** 2 / 2)).ravel()      # a square net drawn onto a round piece, its lines stay lines
+    a, q = np.arctan2(Y, X), np.hypot(X, Y)
+    V = ring(a, q * edge(a))
+    V[:, 2] = np.where(q > .999, -.004, z(V))
+    i = np.arange(n * (n + 1)).reshape(n, n + 1)[:, :n].reshape(-1, 1)
+    F = i + np.array([[0, 1, n + 2, n + 1]])
+    fold = lambda t: 1 - np.abs(1 - t % 2)      # the picture and its mirror image in turn
+    uv = np.column_stack([fold((P.ravel() + 1) * n / 4), fold((Q.ravel() + 1) * n / 4)])
+    mean = np.array([(.106, .122, .052), (.072, .090, .036)][pic])
+    with k.rounded(lambda V: V * [1, 1, 0] * .8 + [0, 0, .6], .5):
+        k.add(V, F, Mat(label=f"scrub_mass_{pic}", rough=.9, wear=0, dirt=0, var=.08, dust=0, cut=True), uv=uv[F.reshape(-1)], sharp=180, solid=False, tint=np.tile(np.clip(lin(c) * .62 / mean, 0, 1)[None], (len(V), 1)))
 
 
 def saucers(k, C, N, r, m, tints, cup=.3, wide=1.0, share=.5, seed=2, eye=None, eye_r=.22, dark=.8, notch=.0):
@@ -478,26 +495,27 @@ def ground_mat(k):
     P[:, 2] = .006 + k.each([.012, .022, .026, .05, .016, .05]) * (vnoise(P, .09, k.seed % 983) * (1 - q ** 4))
     b = g.uniform(0, TAU, m)
     top = k.each([.012, .022, .026, .05, .016, .05])
-    underlay(k, lambda V: .003 + top * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * (.80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)), ("#6f7a68", "#55644a", "#48682a", "#4c662c", "#46642a", "#34501f")[n], "coir", (.3, .55, .8, 1.0), 20)
+    cushion(k, lambda V: .004 + top * 1.25 * vnoise(V * [1, 1, 0] + [0, 0, .006], .09, k.seed % 983) * (1 - np.clip(np.hypot(V[:, 0], V[:, 1]) / R, 0, 1) ** 4), lambda a: R * .97 * (.80 + .30 * vnoise(ring(a) * .9, .5, k.seed % 991)),
+            ("#66705e", "#5c6b50", "#527034", "#546e36", "#4f6e34", "#466232")[n], n % 2)
     if n == 0:
         fol(k, P, ring(b) + [0, 0, .25], .036, .10, ("#8f9f86", "#a8b4a0", "#7f9076", "#c0c8bc"), curl=.12, fold=.4, shape=LANCE, nt=2, seed=2, share=.35), blooms(k, P[g.permutation(m)[:7]] + [0, 0, .006], np.tile([0, 0, 1.0], (7, 1)), .015, 10, ("#e8c83a",), cup=.05, wide=.8, seed=3, share=1, eye="#d8a82c")
     elif n in (1, 2):
-        c = ("#7f9478", "#8fa286", "#a0b094") if n == 1 else ("#5f9a34", "#6fa83e", "#7fb44c")
+        c = ("#6f8268", "#7d8f74", "#8c9c80") if n == 1 else ("#547a36", "#60883e", "#6e944a")
         fol(k, P, ring(b) + [0, 0, .9], .017 if n == 1 else .015, .26 if n == 1 else .12, c, curl=.1, nt=1, seed=2, share=.45, shape=lambda t: .7 + .3 * (1 - t))
         f = g.permutation(m)[:(70 if n == 1 else 60)]
         blooms(k, P[f] + [0, 0, .011], g.normal(0, .2, (len(f), 3)) + [0, 0, 1], .0072 if n == 1 else .0058, 4 if n == 1 else 5, ("#d8a0c4", "#c88ab4", "#e4bcd4") if n == 1 else ("#f4f4f0",), cup=.1, wide=1.0, seed=3, share=.3)
     elif n == 3:
         for s in (-.7, 0, .7):
-            fol(k, P, ring(b + s) + [0, 0, .75], .030, .05, ("#7fa04c", "#8fae5a", "#6f923e"), curl=.2, nt=1, seed=2, share=.27, shape=lambda t: 1 - .6 * t)
+            fol(k, P, ring(b + s) + [0, 0, .75], .030, .05, ("#6a8644", "#78944e", "#5e7a38"), curl=.2, nt=1, seed=2, share=.27, shape=lambda t: 1 - .6 * t)
         f = g.permutation(m)[:20]
         for p in P[f][:20 if not k.lod else 0]:
             k.tube([p, p + [0, 0, .07]], .0008, STEM, 3, detail=True)
         blooms(k, P[f] + [0, 0, .072], g.normal(0, .2, (20, 3)) + [0, 0, 1], .0115, 9, ("#f4f2ea",), cup=-.1, wide=.85, seed=3, share=.6, eye="#e8c02c", eye_r=.4)
     elif n == 4:
-        discs(k, P + [0, 0, .004], g.normal(0, .35, (m, 3)) + [0, 0, 1], .0095, ("#7fae4a", "#8fba58", "#6f9e3e"), "#a8c878", seed=2, share=.4)
+        discs(k, P + [0, 0, .004], g.normal(0, .35, (m, 3)) + [0, 0, 1], .0095, ("#64883e", "#72964a", "#587a34"), "#90ac68", seed=2, share=.4)
     else:
         for s in range(3):
-            fol(k, P + [0, 0, .012], ring(b + s * TAU / 3) + [0, 0, .22], .0175, .42, ("#5f8a3a", "#6f9a46", "#7fa652"), curl=.1, fold=.1, shape=SPOON, nt=2, seed=2, share=.3)
+            fol(k, P + [0, 0, .012], ring(b + s * TAU / 3) + [0, 0, .22], .0175, .42, ("#527636", "#5e823e", "#6c8e48"), curl=.1, fold=.1, shape=SPOON, nt=2, seed=2, share=.3)
         f = g.permutation(m)[:21]
         for j, p in enumerate(P[f]):
             e = unit(ball(12, -.1, g))
@@ -617,7 +635,7 @@ def potato_vine(k):
     """over fences and garages in every quarter: clouds of white stars, violet ones, bower vine with pink throats, honeysuckle, a white one that hides everything"""
     W, H, F, c, ey = k.each([(2.0, 2.3, 130, ("#f0eef2", "#e4e0ec"), "#e8c83a"), (2.3, 2.5, 120, ("#8a7ad0", "#9a8ada"), "#e8c83a"), (1.9, 2.4, 70, ("#f0d8e0", "#f4e8ec"), "#b83a6a"), (2.2, 2.1, 110, ("#f0e8c0", "#f0d88a", "#f0ecdc"), None), (2.9, 2.7, 200, ("#f0eef2", "#ece8f0"), "#e8c83a")])
     f = k.each([blob(k, .5, .7, .58, .44), blob(k, .5, .72, .6, .42), blob(k, .48, .6, .5, .52), blob(k, .5, .6, .62, .50), blob(k, .5, .66, .62, .50)])
-    pts = climber(k, W, H, "mat_leaf_1", ["laurel_0", "twig_broad_0", "twig_vinca_0"], k.each(["#98a47c", "#94a078", "#84986c", "#a0a880", "#94a078"]), 80, 130, .09, f, .32, .15)
+    pts = climber(k, W, H, "potato", k.each(["#c0d09e", "#bacb98", "#a8c08a", "#c8d2a2", "#bacb98"]), f, .17)
     g = np.random.default_rng((k.seed, 1))
     P, N = [], []
     for i in range(F // 4):                                                                # they come in clusters
@@ -633,22 +651,22 @@ def creeping_fig(k):
     """small leaves flat on the wall like a green plaster, with fingers at the edge where it still climbs; look 3 with bare old stems below, look 4 young"""
     n = k.n
     W, H, m = k.each([(2.2, 2.4, 620), (3.0, 1.7, 620), (1.6, 3.2, 620), (2.4, 2.9, 560), (1.3, 1.5, 320)])
-    f = k.each([blob(k, .5, .30, .56, .60, .55), blob(k, .5, .25, .56, .66, .6), blob(k, .5, .4, .55, .6, .6), blob(k, .5, .72, .6, .42, .55), blob(k, .5, .2, .45, .75, .8)])
+    f = k.each([blob(k, .5, .30, .56, .60, .55), blob(k, .5, .25, .56, .66, .6), blob(k, .5, .4, .55, .6, .6), blob(k, .5, .56, .6, .58, .5), blob(k, .5, .2, .45, .75, .8)])
+    f = ragged(k, W, f)
     g = np.random.default_rng((k.seed, 1))
     if n == 3:                                                                             # an old one with a bare foot
         for i in range(9):
             x = g.uniform(-.32, .32) * W
-            S = spline([(x * .8, -.012, 0), (x, -.014, H * .28), (x + g.uniform(-.2, .2), -.014, H * .55)], 6)
+            S = spline([(x * .8, -.012, 0), (x + g.uniform(-.06, .06), -.014, H * .12), (x * 1.1, -.014, H * .24), (x * 1.2 + g.uniform(-.2, .2), -.014, H * .5)], 6)
             k.tube(S, np.linspace(.015, .007, len(S)), Mat("wood_grey", "#7a6a58", .95, wear=0, dirt=.2), 5)
-    area = (4.6, 4.4, 4.2, 4.0, 1.5)[n]
-    climber(k, W, H, "mat_leaf_1", ["twig_box_0", "twig_vinca_0"], ("#8fa070", "#889a6c", "#94a274", "#7f9064", "#a4b47c")[n], int(48 * area), int(26 * area), .045, f, .25, .022, stem=False, hang=.3)
+    climber(k, W, H, "fig", ("#a4b880", "#9cb07a", "#a8ba84", "#92a672", "#b8c88e")[n], f, .035, False)
     P = []
     i = 0
     while len(P) < m and i < m * 12:
         i += 1
         u, v = (i * .7548777) % 1, (i * .5698403) % 1
         d = f(u, v)
-        if -.06 < d < .30:                                                                 # single leaves only where it thins out
+        if 0 < d < .30:                                                                 # single leaves only where it thins out
             P.append(((u - .5) * W + g.normal(0, .012), -.008 - .030 * min(1, max(0, d) * 1.6) * g.random() ** .7, max(.01, v * H + g.normal(0, .012))))
     P = np.array(P)
     if k.lod:                                                                              # from afar one sees the green, not the leaves

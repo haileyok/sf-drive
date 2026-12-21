@@ -128,9 +128,9 @@ def pull_box(k):
 def cleanout(k):
     r = k.each([.055, .075, .10, .05, .09])
     b = [Mat("steel", "#8f7440", .4, wear=.4, dirt=.6), IRON, IRON, Mat("plastic", "#d9d5c8", .5, wear=.5, dirt=.8), STEEL][k.n]
-    q = circle(1, 18)
-    a = np.arange(18) / 18 * TAU
-    w = (r + .05) * (1 + .12 * (vnoise(np.column_stack([np.cos(a), np.sin(a), 0 * a]), .6, k.n) - .5) * 2)
+    q = circle(1, 44)
+    a = np.arange(44) / 44 * TAU
+    w = (r + .05) * (1 + .07 * (vnoise(np.column_stack([np.cos(a), np.sin(a), 0 * a]), .6, k.n) - .5) * 2)
     k.prism(q[:, :2] * w[:, None], 0, .0022, CONC.but(tint=lin("#b5aea2")), .0005)
     rim(k, r + .002, r + .012, b, .0055, 30)
     k.lathe([(r + .003, .0025), (0, .0025)], GAP, 20)
