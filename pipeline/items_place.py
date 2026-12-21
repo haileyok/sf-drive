@@ -274,8 +274,10 @@ class Place:
         first = first if first in CAT else only[int(rnd("only", *key) * len(only))] if only else self.pick(place, key, None, against, o)
         if not first:
             return
-        at = -room / 2
-        for i in range(n):
+        at, stood = -room / 2, 0
+        for i in range(2 * n + 2 if only else n):
+            if stood == n:
+                break
             k2 = (*key, i)
             fresh = [k for k in only if k in OFTEN or not self.seen(k.partition(":")[0], o)] or only
             kind = first if i == 0 else fresh[int(rnd("only", *k2) * len(fresh))] if only else ((rnd("same", *k2) < same and self.pick(place, k2, CAT[first]["group"], against, o, True)) or self.pick(place, k2, None, against, o))
@@ -298,6 +300,7 @@ class Place:
             at += w / 2
             if self.free(p, min(w, d) * .5) and self.put(kind, p, None, np.arctan2(*out) + turn, k2, place, look if look != "" else None):
                 self.block(p, max(w, d) * .5)
+                stood += 1
 
     def tables(self, n, key, o, along, out, room):
         """Tables of one kind along a café's front, two chairs of one kind at each."""

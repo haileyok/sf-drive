@@ -13,7 +13,7 @@ from streets_base import ground as on_ground
 CHINATOWN, MISSION = (560, 1300, 990, 2180), (-900, -3200, 120, -1150)               # x0, z0, x1, z1
 # numbers of the names of shops, as in OUTSIDE of items_place.py
 GROCER, BAKER, HERBS = {80, 81, 83, 84, 85, 87}, {27, 29, 32, 37}, {1}
-STOCKTON, ANY = (785, 1480, 885, 2200), {-1, 5, 6, 9, 10, 16, 17, 20}      # the street of the markets; names that fit any shop (VAGUE)
+ANY = {-1, 5, 6, 9, 10, 16, 17, 20}      # names that fit any shop (VAGUE)
 WALK, KERB = 1.8, .4          # metres that people keep, and what poles and meters take beside the kerb
 # weights: in Chinatown, in the Mission, elsewhere
 WARES = {"produce_tiers": (13, 9, 5), "produce_boxes": (6, 5, 3), "dried_goods": (1.6, 0, 0), "rice_sacks": (.9, .7, 0), "fruit_stand": (.8, 1.6, 2), "banana_box": (.8, 1.2, 1.2), "mesh_sacks": (.5, .9, .5), "melon_bin": (.8, 1.0, .8),
@@ -29,6 +29,11 @@ def often(p, m):
 
 def within(p, b):
     return b[0] < p[0] < b[2] and b[1] < p[1] < b[3]
+
+
+def stockton(p):
+    """on Stockton Street between Sacramento Street and Broadway, where the markets are"""
+    return abs(p[0] - (781 - .167 * (p[1] - 1301))) < 18 and 1440 < p[1] < 2110
 
 
 def gaps(P, m, u, n, L, r=.20, out=.42, least=.6):
@@ -112,7 +117,7 @@ def front(P, r, m, u, n, L, d, key):
                     break
         return False                                                                      # and its tables as well
     herbs = r["name"] in HERBS and zone == 0
-    market = zone == 0 and r["kind"] == 0 and r["name"] in ANY and rnd("turns", *key) < (.65 if within(m, STOCKTON) else .12)
+    market = zone == 0 and r["name"] in ANY and (r["kind"] == 0 and rnd("turns", *key) < .12 or r["kind"] in (0, 1) and stockton(m) and rnd("turns", *key) < .85)
     if r["name"] not in GROCER and not herbs and not market or rnd("rows", *key) > (.97, .92, .72)[zone]:
         return False
     l = gaps(P, m, u, n, L)
