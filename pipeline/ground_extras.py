@@ -139,13 +139,15 @@ def stairs(line, t, tread, wall, rail):
     for k in range(n):
         a, b, h = at[k], at[k + 1], y[0] + r * (k + 1)
         fwd = np.array([left[a, 1], -left[a, 0]])
-        # the lowest step reaches down to the ground on the lower side too
         l = m = h - r - 0.03
-        if k == 0:
-            low = np.array([ground_y(*(p[a] + left[a] * o - fwd * np.array([[0.02], [0.2]])).T) for o in (-w / 2, w / 2)])
-            l, m = np.clip(np.where(np.isfinite(low), low, np.inf).min(1) - 0.05, h - r - 0.6, h - r - 0.03)
+        if k == 0:                               # the lowest step reaches down to the ground in front of it, also where that falls to one side or ends at a wall
+            o = np.linspace(-w / 2, w / 2, 7)
+            low = np.array([ground_y(*(p[a] + left[a] * v - fwd * np.array([[-0.02], [0.02], [0.1], [0.25]])).T) for v in o])
+            low = np.minimum(np.where(np.isfinite(low), low, np.inf).min(1) - 0.05, h - r - 0.03)
+            line = low[0] + (low[-1] - low[0]) * np.linspace(0, 1, 7)
+            l, m = np.maximum(line[[0, -1]] - max(float((line - low).max()), 0.0), h - r - 3.0)
         wall.quad(P(a, -w / 2, l), P(a, w / 2, m), P(a, w / 2, h), P(a, -w / 2, h), np.array([-fwd[0], 0, -fwd[1]]),
-                  [[0, code + 0.4], [w, code + 0.4], [w, code + 0.4 + r], [0, code + 0.4 + r]])
+                  [[0, code + 0.4], [w, code + 0.4], [w, code + 0.4 + h - m], [0, code + 0.4 + h - l]])
         if b <= a:                               # the ground makes a jump here: one riser on the other
             continue
         cut = [a] + [i for i in bend[::3] if a < i < b] + [b]
