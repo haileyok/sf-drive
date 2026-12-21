@@ -69,6 +69,9 @@ How a coarse form is made (`_coarser`, `_crush` in itemkit.py), after looking at
   in five of those, half as large again (`_stars`). A bunch without its colour is no bunch.
 - A print that is cut out (`alpha` in labels.json: a tear, a stain, a sticker) hides nothing of what is under it; else the face under it was taken for one that nobody sees, and left a black hole.
 - Rows laid piece by piece (bricks round a tree, stones, logs) are laid again in larger pieces by the recipe for `k.lod`; with `own=1` nothing is left out of them.
+- `own=(0, 3)`: only these looks. What is painted point by point (rings of a paper parasol, stripes of a hammock) needs it, for simplifying takes no notice of colours. In a coarse grid a point gets the mean of what
+  is round it: with half as many points as before, four stripes in turn showed as two. Many small things of the same sort (houses on a stand, eggs, seedlings) are drawn simpler and all of them: larger ones in their place is
+  what one sees change at 14 m. A recipe that draws fewer things for `k.lod` gives each its own `k.r`, or the ones after it come out as others.
 - Flowers and leaves on cards go in turns, two flowers for a leaf, and each grow by what their own kind has lost; or the larger leaves would push all flowers out. What has no picture counts as a flower by its colour
   (`_bloomy`). A frond of a photographed plant keeps its bend (`_strip`): as a flat card it is a sword.
 - A blade ends in one point, and that point is both of its edges there (`_strip`). Taken for one edge only, every tussock in the city wore a skirt of slanted boards.
