@@ -69,19 +69,27 @@ float hash2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.54
 ${LAWN_GLSL}
 vec3 aerialAt(vec2 p) { return texture2D(gAerial, ${mapUv("p")}).rgb; }
 
+// A read with gradients of one's own costs the card several times a plain one (0.2 ms of a street at noon). Where all four pixels it works on together
+// see one piece of a picture both give the same. o: what is the same all over a piece
+bool whole(vec2 o) {
+  vec2 e = abs(dFdx(o)) + abs(dFdy(o)); float u = e.x + e.y > 0.0 ? 1.0 : 0.0;
+  u = max(u, abs(dFdx(u))); u = max(u, abs(dFdy(u)));                       // the pixel across the corner as well
+  return u < 0.5;
+}
 // A scan without its repeat: two copies shifted by amounts that change from place to place, blended where the picture allows it.
 Surf wide(float l, vec2 uv, float where) {
   float k = where * 9.0, i = floor(k), f = fract(k);
   vec2 dx = dFdx(uv) * 0.66, dy = dFdy(uv) * 0.66;
-  vec2 a = uv + vec2(hash1(i + l * 7.0), hash1(i + 31.7 + l)), b = uv + vec2(hash1(i + 1.0 + l * 7.0), hash1(i + 32.7 + l));
+  vec2 a = vec2(hash1(i + l * 7.0), hash1(i + 31.7 + l)), b = vec2(hash1(i + 1.0 + l * 7.0), hash1(i + 32.7 + l));
   // the nearer of the two first: where it covers all of the other whatever that shows, the other is not read (a third of the ground)
   if (f > 0.5) { vec2 t = a; a = b; b = t; f = 1.0 - f; }
-  vec4 ca = textureGrad(gColor, vec3(a, l), dx, dy), cb = ca; float m = 0.0;
-  if (f + 0.22 * (1.0 - ca.a) > 0.3) { cb = textureGrad(gColor, vec3(b, l), dx, dy); m = smoothstep(0.3, 0.7, f + 0.22 * (cb.a - ca.a)); }
+  bool one = whole(a); a += uv; b += uv;
+  vec4 ca = one ? texture2D(gColor, vec3(a, l), -0.6) : textureGrad(gColor, vec3(a, l), dx, dy), cb = ca; float m = 0.0;
+  if (f + 0.22 * (1.0 - ca.a) > 0.3) { cb = one ? texture2D(gColor, vec3(b, l), -0.6) : textureGrad(gColor, vec3(b, l), dx, dy); m = smoothstep(0.3, 0.7, f + 0.22 * (cb.a - ca.a)); }
   vec4 d = vec4(0.5, 0.5, ROUGH[int(l)], 0.5);
   if (g_fine > 0.0) {
-    vec4 e = m < 0.98 ? textureGrad(gDetail, vec3(a, l), dx, dy) : vec4(0.0);
-    if (m > 0.02) { vec4 g = textureGrad(gDetail, vec3(b, l), dx, dy); e = m < 0.98 ? mix(e, g, m) : g; }
+    vec4 e = m >= 0.98 ? vec4(0.0) : one ? texture2D(gDetail, vec3(a, l), -0.6) : textureGrad(gDetail, vec3(a, l), dx, dy);
+    if (m > 0.02) { vec4 g = one ? texture2D(gDetail, vec3(b, l), -0.6) : textureGrad(gDetail, vec3(b, l), dx, dy); e = m < 0.98 ? mix(e, g, m) : g; }
     d = mix(d, e, g_fine);
   }
   return mixS(unpack(ca, d), unpack(cb, d), m);
@@ -103,19 +111,18 @@ float cover(float d, float hw, float w) { return clamp((min(d + 0.5 * w, hw) - m
 vec2 width2(vec2 uv) { vec2 x = dFdx(uv), y = dFdy(uv); return max(sqrt(x * x + y * y) * 0.8, vec2(1e-4)); }
 
 // Gum, cracks, stains and light specks (pipeline/ground_marks.py) at 1/4 m of the picture per slab. x gum, y crack, z stain, w light speck.
-vec4 marks(vec2 q, vec2 dx, vec2 dy) { return textureGrad(gColor, vec3(q, 19.0), dx * 0.66, dy * 0.66); }
+vec4 marks(vec2 q, vec2 dx, vec2 dy, bool one) { return one ? texture2D(gColor, vec3(q, 19.0), -0.6) : textureGrad(gColor, vec3(q, 19.0), dx * 0.66, dy * 0.66); }
 
 // Leaves, crumbs and twigs: the picture's alpha says from which amount on a thing is there. much: 0 swept .. 1 a drift.
 void litter(vec2 p, float much) {
+  vec2 q = rot(p, 0.6) / 2.4;                                                          // before the way out: the card needs it from all four pixels
   if (much < 0.03) return;
-  vec2 q = rot(p, 0.6) / 2.4;
   float t = 1.0 - much, w = max(length(dFdx(p)), length(dFdy(p)));
   float near = 1.0 - smoothstep(0.004, 0.022, w), k = 0.42 * much * much * much;      // beyond that a leaf is smaller than a pixel: use the average
   if (near <= 0.0) { g_wet *= 1.0 - k; g_albedo = mix(g_albedo, vec3(0.168, 0.122, 0.0635), k); g_rough = mix(g_rough, 0.78, k); g_ao = mix(g_ao, 1.0, k); return; }
-  vec2 dx = dFdx(q), dy = dFdy(q);
-  vec4 c = textureGrad(gColor, vec3(q, 18.0), dx * 0.62, dy * 0.62);
+  vec4 c = texture2D(gColor, vec3(q, 18.0), -0.69);
   if (c.a < t - 0.35 && near >= 1.0) return;                                          // nothing here, and nothing close enough to shade it
-  vec3 d = textureGrad(gDetail, vec3(q, 18.0), dx * 0.71, dy * 0.71).rgb;
+  vec3 d = texture2D(gDetail, vec3(q, 18.0), -0.49).rgb;
   k = mix(k, smoothstep(t - 0.04, t + 0.04, c.a), near);
   g_albedo *= 1.0 - 0.6 * smoothstep(t - 0.05, t + 0.22, d.z) * near;
   vec3 leaf = pow(c.rgb, vec3(2.2)); leaf = mix(leaf, vec3(dot(leaf, vec3(0.33))) * vec3(1.05, 0.98, 0.86), 0.32) * mix(0.95, 0.60, min(1.0, cityWet.x * 2.0)) * (1.0 - 0.74 * g_leafy); g_wet *= 1.0 - k;    // between ivy they lie in its shade
@@ -322,7 +329,7 @@ void sidewalkSurf(vec2 uv, vec2 p, float dist, vec4 road) {
   vec2 q = turn > 3.5 ? vec2(-f.x, f.y) : f, e = turn > 3.5 ? vec2(-1.0, 1.0) : vec2(1.0);
   float t4 = mod(turn, 4.0); mat2 R = t4 < 0.5 ? mat2(1.0, 0.0, 0.0, 1.0) : t4 < 1.5 ? mat2(0.0, 1.0, -1.0, 0.0) : t4 < 2.5 ? mat2(-1.0, 0.0, 0.0, -1.0) : mat2(0.0, -1.0, 1.0, 0.0);
   vec2 mq = (vec2(mod(cell, 4.0), floor(cell / 4.0)) + 0.5 + R * q) * 0.25, gx = R * (dFdx(g) * e) * 0.25, gy = R * (dFdy(g) * e) * 0.25;
-  vec4 m = marks(mq, gx, gy);
+  bool one = whole(id); vec4 m = marks(mq, gx, gy, one);
   float gum = 0.0; if (g_near > 0.0) { float crowd = clamp(0.03 + 0.62 * smoothstep(0.42, 0.72, noiseF(p * 0.045 + 0.15, -4.47)) + 0.16 * (h5 - 0.5), 0.0, 0.75) * (fresh ? 0.3 : 1.0);
   gum = smoothstep(1.0 - crowd - 0.07, 1.0 - crowd + 0.07, m.r); }
   c *= clamp(1.0 + (m.b - 0.5) * (fresh ? 0.8 : 2.0), 0.35, 1.25);
@@ -352,7 +359,7 @@ void sidewalkSurf(vec2 uv, vec2 p, float dist, vec4 road) {
   c *= 1.0 - (0.10 + 0.20 * age) * band;
   c = mix(c, mix(vec3(0.036, 0.033, 0.029), vec3(0.050, 0.066, 0.020), moss), min(1.0, j * (1.0 + 0.5 * moss)) * 0.88 * kept);
   c = mix(c, vec3(0.105, 0.097, 0.084) * (0.7 + 0.6 * fine), broken * 0.5 * (fresh ? 0.0 : 1.0));
-  vec2 md = g_fine > 0.0 ? (textureGrad(gDetail, vec3(mq, 19.0), gx, gy).xy * 2.0 - 1.0) * g_fine : vec2(0.0);
+  vec2 md = g_fine > 0.0 ? ((one ? texture2D(gDetail, vec3(mq, 19.0)) : textureGrad(gDetail, vec3(mq, 19.0), gx, gy)).xy * 2.0 - 1.0) * g_fine : vec2(0.0);
   vec2 n = a.n * (old ? 0.42 : 0.75) + (transpose(R) * md) * e * 0.6 + (vec2(h1, h4) - 0.5) * 0.028;
   n += sign(f) * (1.0 - smoothstep(hw, hw + 0.012, dj)) * 0.24 * (1.0 - j) * (1.0 - smoothstep(vec2(0.003), vec2(0.012), w));
   g_albedo = c; g_rough = clamp(a.r * 0.4 + 0.55 - 0.12 * gum, 0.6, 0.96); g_ao = (1.0 - 0.45 * j) * (1.0 - 0.5 * m.g); g_spec = 0.6;
