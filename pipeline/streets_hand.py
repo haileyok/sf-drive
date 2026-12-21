@@ -6,9 +6,11 @@ import json
 import math
 import os
 
-# the four floodlights of Kezar Stadium look at the middle of the field: (kind, x, z, what they face)
+# (kind, x, z, what they face[, look]); the four floodlights of Kezar Stadium look at the middle of the field
 KEZAR = (-3511.0, -1289.0)
 THINGS = [("stadium_mast", x, z, KEZAR) for x, z in ((-3485.0, -1216.9), (-3539.0, -1218.0), (-3537.0, -1359.6), (-3483.0, -1358.9))]      # each behind its hut
+# post lamps along the edges of the Peace Plaza, which was black at night: 1.8 m free all round, not before the pagoda's steps. Plain globes (v1); which lamps the real square has isn't known
+THINGS += [("lamp_acorn", x, z, (-1212.0, 757.0), 1) for x, z in ((-1235.35, 766.0), (-1232.65, 749.5), (-1192.6, 777.5), (-1189.5, 760.0), (-1189.5, 744.0), (-1204.0, 738.0))]
 # trees that stand on the drive and the walk before the Fairmont (ground_sites.py): over onto the lawn
 MOVED = [("tree_elm", (451.0, 1588.0), (450.6, 1603.0)), ("tree_cherry", (461.0, 1584.0), (456.2, 1595.0))]
 # and one more there, for which the lawn has no room: it goes (the second place is where an older list had put it, in the roadway of Sacramento Street)
@@ -23,11 +25,11 @@ SUNK = [("lamp_acorn", 2217.2, 1534.5), ("lamp_acorn", 2225.2, 1510.5), ("lamp_a
 def put(rows, height, x0=0.0, z0=0.0, size=None):
     """-> how many are new. rows: {kind: [row]} in metres from (x0, z0); size: only what lies in that square"""
     new = 0
-    for k, x, z, at in THINGS:
+    for k, x, z, at, *look in THINGS:
         a, b = x - x0, z - z0
         if size and not (0 <= a < size and 0 <= b < size) or any(math.hypot(r[0] - a, r[2] - b) < 1 for r in rows.get(k, [])):
             continue
-        rows.setdefault(k, []).append([round(a, 2), round(height(x, z), 2), round(b, 2), round(math.atan2(at[0] - x, at[1] - z), 3), 1.0, 0])
+        rows.setdefault(k, []).append([round(a, 2), round(height(x, z), 2), round(b, 2), round(math.atan2(at[0] - x, at[1] - z), 3), 1.0, *(look or [0])])
         new += 1
     return new
 
