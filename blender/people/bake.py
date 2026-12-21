@@ -557,6 +557,8 @@ def shapes(P, k):
         ov = worn_over(P, next(i for i, q in enumerate(P) if q is p))
         if ov: free = bare(skinning(p, v)) if p["part"] == 0 else None; am = F_[id(p)][2]; v0 = tuck(v, ov, gap, reach, 2, free, am); v1 = below(v0, f, [(F_[id(q)][0], F_[id(q)][1][:, ::-1], F_[id(q)][2]) if q["kind"] == "lining" else F_[id(q)] for q in ov if id(q) in F_], (.0025, .004, .006)[k], arm=am) if p["kind"] != "lining" else v0; v = v1 if free is None else np.where((free & (skinning(p, v)[:, BI["neck"]] < .2))[:, None], v0, v1); 
         if ov: m = len(f); v, f = under(p, v, f, [(q, *F_[id(q)]) for q in ov if id(q) in F_], (.010, .010, .008)[k] if p["part"] == 4 else (.0015, .003, .004)[k], arm=am, free=free); lost = m - len(f); lost and print("      l%d %s: %d triangles outside" % (k, p["kind"], lost))
+        if ov and p["kind"] == "polo neck":                                        # a roll neck gives way as a whole and not corner by corner: else it is torn paper
+            _, v_, f_ = next(a for a in l if a[0] is p); on = p["A"][p.setdefault("_kd", cKDTree(p["x"])).query(v_, workers=8)[1], 2] == 5; m = evened(v0 * 0 + (np.where((np.linalg.norm(v1 - v_, axis=1) < 1)[:, None], v1 - v_, 0)), f_, len(v_), 8); m *= np.minimum(1, .007 / np.maximum(np.linalg.norm(m, axis=1), 1e-9))[:, None]; g = f_[on[f_].all(1)]; keep = ~on[f].all(1); v = np.where(on[:, None], v_ + m, v); f = np.vstack([f[keep], g])
         if k == 0 and p["part"] in (2, 3, 4) and p["kind"] not in ("lining", "sill", "plain") and "A" in p: v = within(p, v, f)
         if ov or k == 0: F_[id(p)] = (v, f, F_[id(p)][2])
         o.append((p, v, f))
