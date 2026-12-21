@@ -35,9 +35,9 @@ import { FRAME_ORDER, LEAVES, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from 
 const LOOKS = 20;
 const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
-export const farLight = [1.2, 0.2, 0.65, 0.9];
-/** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how much they fray the outline */
-export const farLeaves = [1.4, 1.0, 0.9, 0.25];
+export const farLight = [2.0, 0.3, 0.55, 0.5];
+/** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how much of the sky they mirror */
+export const farLeaves = [1.5, 1.25, 1.0, 0.6];
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
@@ -174,13 +174,15 @@ ${TREE_GLSL.fragment}
 #undef treeFrame
 ${TREE_MOTION_GLSL}
 vec3 farN = vec3(0.0, 1.0, 0.0);                              // normal in the world
-float farOpen = 1.0, farSun = 1.0, farSunWood = 1.0, farLeaf = 1.0, farGrain = 0.0;
+float farOpen = 1.0, farSun = 1.0, farSunWood = 1.0, farLeaf = 1.0, farGrain = 0.0, farSpread = 0.0;
 /** The pictures are too small for single leaves: leaves and twigs of 11 and 24 cm by chance, -1 to 1, gone where a pixel is larger than they are. */
-float leafGrain(vec2 p, float seed, float px) {
+float leafGrain(vec2 p, float seed, float px, out float spread) {
   vec2 q = p + 0.035 * sin(p.yx * vec2(31.0, 27.0) + seed * 40.0);
   vec2 a = floor(q * 9.0), b = floor(vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8) * 4.2);
   float h = fract(sin(dot(a, vec2(12.9898, 78.233)) + seed * 91.0) * 43758.5453), g = fract(sin(dot(b, vec2(39.346, 11.135)) + seed * 57.0) * 24634.6345);
-  return (h * 2.0 - 1.0) * 0.65 * smoothstep(0.16, 0.06, px) + (g * 2.0 - 1.0) * 0.55 * smoothstep(0.40, 0.14, px);
+  vec2 w = vec2(0.65 * smoothstep(0.16, 0.06, px), 0.55 * smoothstep(0.40, 0.14, px));
+  spread = dot(w, w) / 3.0;
+  return (h * 2.0 - 1.0) * w.x + (g * 2.0 - 1.0) * w.y;
 }
 /** Clumps of a crown, 0 to 1, about four of them across it. */
 float clumps(vec2 p) {
@@ -237,7 +239,7 @@ float farD, farK;
     farD = (textureGrad(farMap, farUV, farDx, farDy).a * 2.0 - 1.0) * farA.x;
   }
   farT = textureGrad(farMap, farUV, farDx, farDy);
-  farGrain = leafGrain(q, vFarSeed + farK, length(fwidth(vFarPos)) * vFarTo.w * 0.7);
+  farGrain = leafGrain(q, vFarSeed + farK, length(fwidth(vFarPos)) * vFarTo.w * 0.7, farSpread);
 #endif
   farOpen = farT.b;
   farD = (farT.a * 2.0 - 1.0) * farA.x;
@@ -288,7 +290,11 @@ vec4 albedoTexture = textureLod(albedoSampler, farUV, vWoodLod);  // here alpha 
 albedoTexture.a = albedoTexture.a * 1.05 > fadeNoise(gl_FragCoord.xy + 31.0, farTime.x) ? 1.0 : 0.0;
 #else
 vec4 albedoTexture = textureGrad(albedoSampler, farUV, farDx * 0.6, farDy * 0.6);
-albedoTexture.a = leafCut(albedoTexture.a + farGrain * farLeaves.w * step(0.04, albedoTexture.a), ${CUT.toFixed(2)}, clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), farTime.x);
+{
+  // near by an edge; where a pixel is larger than a texel, alpha says how much of it the leaves cover, and the sky shows through the small gaps
+  float h = smoothstep(0.7, 1.7, length(max(abs(farDx), abs(farDy)) * vec2(textureSize(albedoSampler, 0))));
+  albedoTexture.a = leafCut(albedoTexture.a + farGrain * mix(0.5, 0.3, h) * step(0.04, albedoTexture.a), mix(${CUT.toFixed(2)}, 0.5, h), mix(clamp(1.4 * fwidth(albedoTexture.a), 0.06, 0.3), 1.0, h), farTime.x);
+}
 #endif`,
       CUSTOM_FRAGMENT_UPDATE_ALBEDO: `
 farLeaf = smoothstep(0.0, 0.25, 1.0 - max(surfaceAlbedo.r, surfaceAlbedo.b) / max(surfaceAlbedo.g, 1e-3));   // bark isn't green
@@ -307,11 +313,12 @@ surfaceAlbedo *= mix(vec3(1.0), farOwn, farLeaf);`,
 finalDiffuse += diffuseTransmissionBase * (farThrough - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
 #endif
 float shade = crownShade(farOpen);
-farSun = mix(farSunWood, farSun * max(0.0, 1.0 + farGrain * farLeaves.x), farLeaf);
+// few leaves in the sun among many in the shade of others: skewed, the mean stays
+farSun = mix(farSunWood, farSun * exp(farLeaves.x * (farGrain - 0.5 * farLeaves.x * farSpread)), farLeaf);
 finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
 #ifdef REFLECTION
 finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, farOpen), farLeaf) * shade * farLight.w;
-finalRadianceScaled *= shade * mix(0.3, 0.35 * farOpen, farLeaf);
+finalRadianceScaled *= shade * mix(0.3, farLeaves.w * farOpen, farLeaf);
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
