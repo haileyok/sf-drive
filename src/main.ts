@@ -68,6 +68,8 @@ import { World } from "./world/world";
 declare global {
   interface Window {
     __ready: boolean;
+    /** what index.html has asked for before there was a program (steady.ts takes it from there) */
+    __early?: Map<string, unknown>;
     /** milliseconds after the start: the loading screen went away; everything was there */
     __street?: number;
     __loaded?: number;
@@ -146,7 +148,7 @@ async function start() {
   let open = () => {}, begun = false;
   const streets = new Promise<void>((r) => { open = () => { begun = true; if (picture || !screen.open) show(); r(); }; });
   let pictured = false;
-  void seen.then(() => { pictured = true; });
+  void seen.then(() => { pictured = true; window.__early?.clear(); });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
