@@ -130,7 +130,7 @@ export class Crowd {
     this.both = file.sides === 2; this.shoes = looks.map((l) => l.shoes); this.looks = looks; this.seated = new Uint8Array(looks.length);
     const worker = (this.worker = new Worker(new URL("./people.worker.ts", import.meta.url), { type: "module" }));
     const known: Look[] = looks.map((l) => {
-      const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds }; };
+      const clip = (n: string) => { const c = clips[n]; return { first: l.body * moments + c.first, moments: c.moments, seconds: c.seconds, still: /phone|talk|listen/.test(n) }; };
       return { share: l.share, tall: l.tall, kind: l.kind, stride: clips[l.clips.walk].stride, walk: clip(l.clips.walk), stands: [...l.clips.stand, ...(l.clips.talk ?? [])].map(clip), talk: l.clips.talk ? l.clips.stand.length : 0, pace: l.pace, choices: PARTS.map((p) => Math.min(PALETTES, l.tint[p]?.length || 1)) };
     });
     const begun = new Promise<void>((done, fail) => {

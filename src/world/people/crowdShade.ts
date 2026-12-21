@@ -7,6 +7,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Scene } from "@babylonjs/core/scene";
 import { CROWD_GLSL } from "../../core/movers";
+import { GAZE } from "./sim";
 
 /** width of the textures that hold corners and triangles */
 export const WIDE = 2048;
@@ -48,6 +49,11 @@ vec3 cwPose(float t, vec4 a, vec4 b, vec4 k, vec4 g, vec4 look4, uint bones, vec
   float walk = clamp(mix(g.x, g.y, t), 0.0, 1.0);
   cwR0 = cwR1 = cwR2 = vec4(0.0);
   cwClip(look4.x, mix(k.x, k.y, t), bones, ws, walk, fine); cwClip(look4.y, mix(k.z, k.w, t), bones, ws, 1.0 - walk, fine);
+  if (fine) {                                                                    // the head turns on the neck to what they look at: before the clip moves it, round its own joint
+    float turned = 0.0, e = fract(look4.z) * 65536.0, e0 = floor(e / 256.0), g1 = (mix(e0, e - 256.0 * e0, t) / 127.5 - 1.0) * ${GAZE.toFixed(2)}, sg = sin(g1), cg = 1.0 - cos(g1);
+    for (int i = 0; i < 3; i++) { uint x = (bones >> (5u * uint(i))) & 31u; turned += ws[i] * (x == 4u || x == 22u ? 1.0 : x == 3u ? 0.4 : 0.0); }
+    if (turned > 0.0) { vec2 h = vec2(r.x, r.z - 0.045); r.xz += turned * vec2(h.y * sg - h.x * cg, -h.x * sg - h.y * cg); m.xz += turned * vec2(m.z * sg - m.x * cg, -m.x * sg - m.z * cg); }
+  }
   vec4 r4 = vec4(r, 1.0);
   vec3 s = vec3(dot(cwR0, r4), dot(cwR1, r4), dot(cwR2, r4));
   m = vec3(dot(cwR0.xyz, m), dot(cwR1.xyz, m), dot(cwR2.xyz, m));

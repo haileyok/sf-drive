@@ -80,11 +80,15 @@ the left heel on the ground.
 | --- | --- |
 | Walking, 32 moments | `walk_w` a woman calm, `walk_m` a man calm, `walk_rush` in a hurry, `walk_old`, `walk_phone` looking at it, `walk_cup`, `walk_carry`, `walk_strap` a hand at the strap of a bag, `walk_heavy`, `walk_pocket` a hand in the jacket |
 | Running, 32 | `jog`, a stride of 2.18 m |
-| Standing, 12 s at 8 a second | `stand_a` weight on one leg and then on the other, `stand_phone`, `stand_old`, `stand_cup`, `stand_pocket` both hands in the jacket, `stand_talk` and `stand_listen` |
+| Standing, 12 s at 4 a second | `stand_a` weight on one leg and then on the other, `stand_b` hip out over one leg, `stand_clasp` hands together before the belly, `stand_strap` a hand at the strap of the bag, `stand_phone`, `stand_old`, `stand_cup`, `stand_pocket` both hands in the jacket |
+| Standing, 12 s at 8 a second | `stand_talk` and `stand_listen` |
 | Not made yet | arms crossed, waiting at a kerb and looking left and right, sitting (seat 0.45 m) |
 
 `stand_talk` and `stand_listen` are `stand_a` with hands and head added, nothing at the beginning and at the end: they follow on each other without a jump. A look with `clips.talk = [talking, listening]` uses them when
-it stands with a friend, and the two take turns; whoever has no such field (a cup or a bag in the hand) stands as always. Eight bodies times 1024 moments are 8192 rows, as many as every card can take: new clips need a shorter old one.
+it stands with a friend, and the two take turns; whoever has no such field (a cup or a bag in the hand) stands as always. Eight bodies times 1024 moments are 8192 rows, as many as every card can take: new clips need a shorter old one (928 moments are taken).
+
+Where they look is not in the clips: the worker says for everybody how far the head is turned (`Sim.look`: a friend, somebody who comes along, the cars while they wait), and the card turns head and neck round the head's joint
+before the clip moves them, up to 63 degrees. The turn at the last step and at this one lie behind the point of the look's number in `cwWho` (value 18: look + (a * 256 + b) / 65536, 128 = straight ahead).
 
 ## On bicycles
 `blender/people/riders.py` lists ten who ride, made by the same factory as everybody else, in files of their own (`riders.json`, read by `src/world/traffic/riderBodies.ts` with `?riders=<folder>`; which bicycle is which and how they are
