@@ -1,6 +1,6 @@
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer";
 import type { Env } from "../core/env";
-import { FIELD_END, FIELD_FADE, FIELD_GLSL, SKY_CALM } from "../core/skyField";
+import { FIELD_CELL, FIELD_END, FIELD_FADE, FIELD_GLSL, FIELD_LAYERS, FIELD_N, SKY_CALM } from "../core/skyField";
 
 /**
  * Light that belongs to places rather than to objects, shared by every city material:
@@ -59,6 +59,12 @@ vec2 lampHouses(float a) {
   float s = a * 2.0 - 1.004;
   return vec2(min(abs(s), 1.0), mix(1.0, cityLamp.y, clamp(s, 0.0, 1.0)));
 }
+/** The light of the lamp map's spot q at the height h over the street. */
+vec3 lampFall(vec4 q, float h, vec3 N) {
+  vec3 e = q.rgb * q.rgb; vec2 w = lampHouses(q.a); h = max(0.0, h);
+  e *= mix(1.0, exp(-h * 0.5), w.x) * w.y;   // what falls out of shops and porches stays low
+  return e * exp(-max(0.0, h - 4.5) * 0.24) * mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
+}
 vec3 lampLight(vec3 P, vec3 N) {
   // a wall is lit by the pool in front of it, less so towards the lamp head and above it
   vec2 uv = cityUv(P.xz + N.xz * 2.2);
@@ -66,12 +72,22 @@ vec3 lampLight(vec3 P, vec3 N) {
   vec4 s = texture2D(citySkyMap, uv);
   vec3 sum = cityBounce.rgb * (1.0 - skyShare(s, P.y)) * (1.0 - fieldTrust(P));
   if (cityLamp.x < 0.001) return sum;
-  vec4 q = texture2D(cityLampMap, uv); vec3 e = q.rgb * q.rgb;
-  float h = max(0.0, P.y - s.b); vec2 w = lampHouses(q.a);
-  e *= mix(1.0, exp(-h * 0.5), w.x) * w.y;   // what falls out of shops and porches stays low
-  float up = exp(-max(0.0, h - 4.5) * 0.24);
-  float face = mix(0.75, 1.0, clamp(N.y, 0.0, 1.0)) * (0.35 + 0.65 * clamp(1.0 + N.y, 0.0, 1.0));
-  return sum + e * up * face * cityLamp.x;
+  return sum + lampFall(texture2D(cityLampMap, uv), P.y - s.b, N) * cityLamp.x;
+}
+/** skyVisibility, skyFactor, fieldMirror and lampLight for one spot in one go: they all look up the same place, which is read once here instead of ten times. */
+void cityAround(vec3 P, vec3 N, vec3 R, vec3 env, out float vis, out vec3 sky, out vec4 mirror, out vec3 lamp) {
+  vec2 at = P.xz + N.xz * 2.5, uv = cityUv(at); vec4 s = texture2D(citySkyMap, uv);
+  bool known = cityLamp.w > 0.5 && uv.x > 0.0 && uv.y > 0.0 && uv.x < 1.0 && uv.y < 1.0; float k = fieldTrust(P);
+  vis = known ? skyShare(s, P.y) : 1.0; mirror = vec4(0.0);
+  sky = k < 0.999 ? vis * skyCalm(env, cityNear.w) / max(env, vec3(1e-4)) : vec3(1.0);
+  lamp = known ? cityBounce.rgb * (1.0 - vis) * (1.0 - k) : vec3(0.0);
+  if (k > 0.001) {
+    vec3 q = vec3(at / ${(FIELD_CELL * FIELD_N).toFixed(1)}, (fieldLayer(P.y + max(N.y, 0.0) * 0.5 - s.b) + 0.5) / ${(FIELD_LAYERS * 3).toFixed(1)});
+    vec4 a = textureLod(cityField, q, 0.0), b = textureLod(cityField, q + vec3(0.0, 0.0, 1.0 / 3.0), 0.0), c = textureLod(cityField, q + vec3(0.0, 0.0, 2.0 / 3.0), 0.0);
+    sky = mix(sky, vec3(fieldShare(a, N), fieldShare(b, N), fieldShare(c, N)) / max(env, vec3(1e-4)), k);
+    mirror = vec4(fieldShare(a, R), fieldShare(b, R), fieldShare(c, R), k);
+  }
+  if (known && cityLamp.x > 0.001) lamp += lampFall(texture2D(cityLampMap, uv), P.y - s.b, N) * cityLamp.x;
 }
 // For cars, people and other round things, which show at once whether light has a direction: from above, and from where the pool on the road grows brighter.
 // side: what a surface gets that stands upright, of the light that falls on the road.

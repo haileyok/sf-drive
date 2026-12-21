@@ -31,14 +31,29 @@ export class Moves {
     return new Moves(data, h.up, Object.fromEntries(h.gaits.map((g) => [g.name, g])));
   }
 
-  /** adds `share` of a gait at `phase` (in cycles) to a row; `s`: longer or shorter steps than recorded */
-  add(g: Gait, phase: number, share: number, s: number, out: Float32Array): void {
-    const d = this.data, all = g.cycles * g.frames, f = (phase - Math.floor(phase / g.cycles) * g.cycles) * g.frames, i = Math.floor(f), u = (f - i) * share, v = share - u;
-    const a = g.at + (i % all) * ROW, b = g.at + ((i + 1) % all) * ROW;
-    for (let k = 0; k < ROW; k++) out[k] += d[a + k] * v + d[b + k] * u;
-    const k = FEET + FZ, more = s - 1;
-    out[k] += (d[a + k] * v + d[b + k] * u) * more;
-    out[k + 8] += (d[a + k + 8] * v + d[b + k + 8] * u) * more;
+  /**
+   * Adds `share` of a gait at `phase` (in cycles) to a row; `s`: longer or shorter steps than recorded; `off`: share of a cycle the feet are on the ground now, `offs`: that
+   * of each foot in this step. Whoever runs faster than the recording lifts them sooner: the recorded moments are moved so that every foot leaves and comes down when it does, and the
+   * body rides over it.
+   */
+  add(g: Gait, phase: number, share: number, s: number, off: number, offs: readonly number[], out: Float32Array): void {
+    const whole = Math.floor(phase), ph = phase - whole;
+    // the body is led to those moments and back without a jolt
+    const w = Math.sin(2 * Math.PI * ph), body = off < g.off && g.off < 0.5 ? ph + (g.off - off) * w * w : ph;
+    this.lay(g, whole + body, share, 0, FEET, out);
+    for (let k = 0; k < 2; k++) {
+      const t = phase + k * 0.5, from = Math.floor(t), p = t - from, lift = offs[k], own = from - k * 0.5 + (p < lift ? (p * g.off) / lift : g.off + ((p - lift) * (1 - g.off)) / (1 - lift)), o = FEET + k * 8;
+      const z = out[o + FZ];
+      this.lay(g, own, share, o, o + 8, out);
+      out[o + FZ] = z + (out[o + FZ] - z) * s;
+    }
+  }
+  /** the row at a moment: a curve through the four rows around it, for between two of them she moves on for several frames */
+  private lay(g: Gait, phase: number, share: number, from: number, to: number, out: Float32Array): void {
+    const d = this.data, all = g.cycles * g.frames, f = (phase - Math.floor(phase / g.cycles) * g.cycles) * g.frames, i = Math.floor(f), u = f - i, u2 = u * u, u3 = u2 * u;
+    const a = g.at + ((i + all - 1) % all) * ROW, b = g.at + (i % all) * ROW, c = g.at + ((i + 1) % all) * ROW, e = g.at + ((i + 2) % all) * ROW;
+    const A = share * 0.5 * (2 * u2 - u - u3), B = share * 0.5 * (3 * u3 - 5 * u2 + 2), C = share * 0.5 * (4 * u2 + u - 3 * u3), E = share * 0.5 * (u3 - u2);
+    for (let k = from; k < to; k++) out[k] += d[a + k] * A + d[b + k] * B + d[c + k] * C + d[e + k] * E;
   }
 }
 
