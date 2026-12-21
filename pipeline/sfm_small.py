@@ -3,6 +3,7 @@ differences are written, low and high bytes apart. That makes a third of what gz
 in a worker.
 
   sfm.write(path, [small(m) for m in meshes])         # any mesh: positions to 10 cm, normals that point up, first-used order of the vertices
+  sfm.write(path, [tight(m) for m in meshes])         # any mesh with whatever else it has: nothing moves by more than a few millimetres
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ def zigzag(a, bits=16, starts=()):
     assert z.max(initial=0) < 1 << bits, f"a step of {np.abs(d).max()} does not fit"
     if bits == 8:
         return z.T.astype(np.uint8).tobytes()
-    return b"".join((z[:, k] & 255).astype(np.uint8).tobytes() + (z[:, k] >> 8).astype(np.uint8).tobytes() for k in range(a.shape[1]))
+    return b"".join(((z[:, k] >> s) & 255).astype(np.uint8).tobytes() for k in range(a.shape[1]) for s in range(0, bits, 8))
 
 
 def in_order(index, n, cache=32):
@@ -82,13 +83,13 @@ def renumber(T):
     return T, order
 
 
-def corners(index):
+def corners(index, bits=16):
     """How far each corner lies behind the highest one so far (0: a new one). The vertices must be in the order of their first use."""
     i = np.asarray(index, np.int64).ravel()
     top = np.maximum.accumulate(np.concatenate([[-1], i]))[:-1]
     z = top + 1 - i
-    assert z.min() >= 0 and z.max() < 1 << 16, "vertices are not in the order of their use"
-    return b"".join((z[k::3] & 255).astype(np.uint8).tobytes() for k in range(3)) + b"".join((z[k::3] >> 8).astype(np.uint8).tobytes() for k in range(3))
+    assert z.min() >= 0 and z.max() < 1 << bits, "vertices are not in the order of their use"
+    return b"".join(((z[k::3] >> s) & 255).astype(np.uint8).tobytes() for s in range(0, bits, 8) for k in range(3))
 
 
 def small(m, step=0.1, keep=()):
@@ -104,6 +105,103 @@ def small(m, step=0.1, keep=()):
             "box": (p.min(0) * step, p.max(0) * step), "index": ({"type": "z16"}, corners(T)),
             "attributes": {"position": ({"type": "z16", "size": 3, "from": p[0].tolist(), "step": step}, zigzag(p, 16, [0])),
                            "normal": ({"type": "up", "size": 4}, zigzag(q, 8)), **{k: (v, b"") for k, v in dict(keep).items()}}}
+
+
+def _chain():
+    """`in_order` as machine code, for whole maps: the same rule, the last corners kept in a ring."""
+    import numba
+
+    @numba.njit(cache=True)
+    def run(T, n, cache):
+        m = len(T)
+        ends = np.zeros(n + 1, np.int64)
+        for v in T.ravel():
+            ends[v + 1] += 1
+        ends = np.cumsum(ends)
+        fill, around = ends[:-1].copy(), np.empty(m * 3, np.int64)
+        for t in range(m):
+            for v in T[t]:
+                around[fill[v]] = t
+                fill[v] += 1
+        live, stamp, done = ends[1:] - ends[:-1], np.zeros(n, np.int64), np.zeros(m, np.bool_)
+        out, ring, at, held, size = np.empty(m, np.int64), np.empty(4 * cache, np.int64), 0, 0, 4 * cache
+        now, cursor, f, k, near = cache + 1, 0, 0, 0, np.empty(3 * m + 3, np.int64)
+        while f >= 0:
+            c = 0
+            for t in around[ends[f]:ends[f + 1]]:
+                if done[t]:
+                    continue
+                done[t] = True
+                out[k] = t
+                k += 1
+                for v in T[t]:
+                    ring[at] = v
+                    at = (at + 1) % size
+                    held = min(held + 1, size)
+                    near[c] = v
+                    c += 1
+                    live[v] -= 1
+                    if now - stamp[v] > cache:
+                        stamp[v] = now
+                        now += 1
+            best, f = -1, -1
+            for v in near[:c]:
+                if live[v] > 0:
+                    p = now - stamp[v] if now - stamp[v] + 2 * live[v] <= cache else 0
+                    if p > best:
+                        best, f = p, v
+            while f < 0 and held:
+                at = (at - 1) % size
+                held -= 1
+                if live[ring[at]] > 0:
+                    f = ring[at]
+            while f < 0 and cursor < n:
+                if live[cursor] > 0:
+                    f = cursor
+                cursor += 1
+        return out
+    return run
+
+
+_run = None
+
+
+def tight(m, xz=1 / 256, y=1 / 512, rest=1 / 256, sort=True):
+    """A mesh in its small form with all its attributes. `xz`, `y`, `rest`: steps of the positions and of everything that isn't bytes. `sort`: triangles in
+    another order, not for what is laid over each other and lets something through."""
+    global _run
+    T, keys = np.asarray(m["index"]).reshape(-1, 3).astype(np.int64), [k for k in m if k not in ("name", "material", "index")]
+    step = {"position": np.array([xz, y, xz])}
+    A = {}
+    for k in keys:
+        a = np.asarray(m[k])
+        a = a[:, None] if a.ndim == 1 else a
+        A[k] = a[:, :3].astype(np.int64) if k == "normal" and a.dtype == np.int8 else a.astype(np.int64) if a.dtype == np.uint8 else np.rint(a / step.get(k, rest)).astype(np.int64)
+    # corners that have become the same one
+    _, first, same = np.unique(np.concatenate([A[k] for k in keys], axis=1), axis=0, return_index=True, return_inverse=True)
+    T = first[same.ravel()][T]
+    if sort:
+        _run = _run or _chain()
+        T = T[_run(T, len(A["position"]), 32)]
+    T, order = renumber(T)
+    out, n = {}, len(order)
+    for k in keys:
+        a, plain = A[k][order], np.asarray(m[k])
+        size = 4 if k == "normal" else a.shape[1]
+        kind, by = ("i8n" if plain.dtype == np.int8 else "u8n" if plain.dtype == np.uint8 else "f32"), step.get(k, rest)
+        if (a == a[0]).all():
+            v = a[0].tolist() + [0] * (size - a.shape[1]) if kind != "f32" else (a[0] * by).tolist()
+            out[k] = ({"type": "same", "size": size, "of": kind, "value": v}, b"")
+        elif k == "normal" and kind == "i8n" and a[:, 1].min() >= 64:      # y comes out of x and z, where that is exact enough
+            out[k] = ({"type": "up", "size": 4}, zigzag(a[:, [0, 2]], 8))
+        elif kind != "f32":
+            out[k] = ({"type": "z8", "size": size, "of": kind, "given": a.shape[1]}, zigzag(a, 8))
+        else:
+            wide = int(np.abs(np.diff(a, axis=0)).max(initial=0)) >= 1 << 15
+            out[k] = ({"type": "z24" if wide else "z16", "size": size, "from": a[0].tolist(), "step": by.tolist() if k == "position" else by}, zigzag(a, 24 if wide else 16, [0]))
+    p = A["position"][order] * step["position"]
+    return {"name": m["name"], "material": m["material"], "vertices": n, "indices": T.size, "box": (p.min(0), p.max(0)), "attributes": out,
+            "index": ({"type": "z16"}, corners(T)) if n < 1 << 16 else ({"type": "z24"}, corners(T, 24))}
 
 
 def flat(a, bits=16):
@@ -135,9 +233,9 @@ def blocks(name, material, cells, step=0.1):
 
 def _sums(b, n, k, bits=16):
     a = np.frombuffer(b, np.uint8, n * k * bits // 8).reshape(k, bits // 8, n).astype(np.int64)
-    z = a[:, 0] | (a[:, 1] << 8) if bits == 16 else a[:, 0]
+    z = sum(a[:, i] << (8 * i) for i in range(bits // 8))
     s = np.cumsum((z >> 1) ^ -(z & 1), 1).T
-    return s if bits == 16 else (s + 128) % 256 - 128
+    return s if bits > 8 else (s + 128) % 256 - 128
 
 
 def unfold(m, raw, base):
@@ -145,8 +243,13 @@ def unfold(m, raw, base):
     n, out = m["vertices"], {"name": m["name"], "material": m["material"]}
     for k, a in m["attributes"].items():
         b = raw[base + a["offset"]:]
-        if a["type"] == "z16":
-            out[k] = ((_sums(b, n, a["size"]) + a["from"]) * a["step"]).astype(np.float32)
+        if a["type"] in ("z16", "z24"):
+            out[k] = ((_sums(b, n, a["size"], int(a["type"][1:])) + a["from"]) * a["step"]).astype(np.float32)
+        elif a["type"] == "same":
+            out[k] = np.tile(np.array(a["value"], {"f32": np.float32, "i8n": np.int8, "u8n": np.uint8}[a["of"]]), (n, 1))
+        elif a["type"] == "z8":
+            q = _sums(b, n, a["given"], 8)
+            out[k] = np.column_stack([q] + [0 * q[:, 0]] * (a["size"] - a["given"])).astype(np.int8 if a["of"] == "i8n" else np.uint8)
         elif a["type"] == "up":
             q = _sums(b, n, 2, 8)
             out[k] = np.column_stack([q[:, 0], np.sqrt(16129 - (q * q).sum(1)), q[:, 1], 0 * q[:, 0]]).astype(np.int8)
@@ -155,8 +258,9 @@ def unfold(m, raw, base):
             s = a["share"] / 2
             out[k] = (0.5 + np.where(np.abs(d) <= a["near"], d / a["near"] * s, np.sign(d) * (s + (np.abs(d) - a["near"]) * (0.5 - s) / (a["far"] - a["near"])))).astype(np.float32)
     t = m["indices"] // 3
-    z = np.frombuffer(raw, np.uint8, 6 * t, base + m["index"]["offset"]).reshape(2, 3, t).astype(np.int64)
-    z = (z[0] | (z[1] << 8)).T.ravel()
+    k = int(m["index"]["type"][1:]) // 8
+    z = np.frombuffer(raw, np.uint8, 3 * k * t, base + m["index"]["offset"]).reshape(k, 3, t).astype(np.int64)
+    z = sum(z[i] << (8 * i) for i in range(k)).T.ravel()
     fresh = np.cumsum(z == 0)
     out["index"] = np.where(z == 0, fresh - 1, fresh - z).astype(np.uint32).reshape(-1, 3)
     return out

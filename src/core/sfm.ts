@@ -1,5 +1,5 @@
 /** Reader for the SFM1 mesh container (docs/ARCHITECTURE.md). No Babylon imports: also used in workers and Node. */
-import { corners, houses, positions, stretched, upward, type Blocks, type Small } from "./sfmSmall";
+import { bytes as whole, corners, houses, positions, same, stretched, upward, type Blocks, type Small } from "./sfmSmall";
 
 export type TypedAttr = Float32Array | Int8Array | Uint8Array | Int16Array | Uint16Array;
 
@@ -38,7 +38,7 @@ interface Header {
     vertices: number;
     indices: number;
     attributes: Record<string, { offset: number; type: "f32" | "i8n" | "u8n"; size: number } | Small>;
-    index: { offset: number; type: "u32" | "z16" };
+    index: { offset: number; type: "u32" | "z16" | "z24" };
     blocks?: Blocks;
   }[];
   bounds: [number, number, number, number, number, number];
@@ -58,7 +58,9 @@ export function parseSfm(buf: ArrayBuffer): { meshes: MeshData[]; bounds: Header
       for (const [k, a] of Object.entries(m.attributes)) {
         const len = m.vertices * a.size;
         const at = base + a.offset;
-        if (a.type === "z16") { attributes[k] = { data: positions(bytes, at, m.vertices, a), size: a.size, normalized: false }; continue; }
+        if (a.type === "same") { attributes[k] = { data: same(m.vertices, a), size: a.size, normalized: a.of !== "f32" }; continue; }
+        if (a.type === "z8") { attributes[k] = { data: whole(bytes, at, m.vertices, a), size: a.size, normalized: true }; continue; }
+        if (a.type === "z16" || a.type === "z24") { attributes[k] = { data: positions(bytes, at, m.vertices, a), size: a.size, normalized: false }; continue; }
         if (a.type === "up") { attributes[k] = { data: upward(bytes, at, m.vertices), size: 4, normalized: true }; continue; }
         if (a.type === "stretch") { attributes[k] = { data: stretched(attributes.position.data as Float32Array, a), size: 2, normalized: false }; continue; }
         attributes[k] = {
@@ -67,7 +69,7 @@ export function parseSfm(buf: ArrayBuffer): { meshes: MeshData[]; bounds: Header
           normalized: a.type !== "f32",
         };
       }
-      return { name: m.name, material: m.material, vertexCount: m.vertices, attributes, index: m.index.type === "z16" ? corners(bytes, base + m.index.offset, m.indices) : new Uint32Array(buf, base + m.index.offset, m.indices) };
+      return { name: m.name, material: m.material, vertexCount: m.vertices, attributes, index: m.index.type !== "u32" ? corners(bytes, base + m.index.offset, m.indices, m.index.type === "z24") : new Uint32Array(buf, base + m.index.offset, m.indices) };
     }),
   };
 }
