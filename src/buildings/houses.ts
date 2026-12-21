@@ -1,9 +1,12 @@
 import { Buffer, VertexBuffer } from "@babylonjs/core/Buffers/buffer";
+import type { DataBuffer } from "@babylonjs/core/Buffers/dataBuffer";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Constants } from "@babylonjs/core/Engines/constants";
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { ThinEngine } from "@babylonjs/core/Engines/thinEngine";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator";
+import type { Effect } from "@babylonjs/core/Materials/effect";
 import type { Material } from "@babylonjs/core/Materials/material";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import type { Geometry } from "@babylonjs/core/Meshes/geometry";
@@ -20,11 +23,11 @@ import { byChoice, view } from "../core/view";
 import type { TilePool } from "../world/tilePool";
 import { type FacadeMaterial, nearFade, roomSeen } from "./material";
 import { PLACE_GLSL } from "./pack";
-import { PER, ROOM } from "./space";
+import { LIST, PER, ROOM } from "./space";
 import { BLOCK, HOUSES, ROW } from "./types";
 
 /*
- * All houses lie in a few large buffers, whatever their level of detail, and one call per buffer draws those that a pass sees: some twenty
+ * The vertices of all houses lie in a few large buffers, whatever their level of detail, their indices in a few lists for each, and one call per list draws those that a pass sees: some twenty
  * calls for the city. What is drawn is a matter of lists, so every house near the camera can have its own level.
  *
  * Tiles far away are drawn as a whole, at level 3 or 2. A tile at level 1 knows where in its triangles each house lies; a house next to the
@@ -130,12 +133,8 @@ class Runs {
     for (let i = at + 1; i <= n; i += 2)
       for (let q = o + see[i] * HOUSES, e = o + see[i + 1] * HOUSES; q < e; q += HOUSES) this.add(start + C[q + h0], C[q + h1] - C[q + h0]);
   }
-  draw(e: AbstractEngine): void {
-    const E = e as unknown as { _gl: WebGL2RenderingContext; applyStates(): void; _reportDrawCall(): void }, gl = E._gl;
-    if (!this.n) return;
+  draw(gl: WebGL2RenderingContext): void {
     if (multi === undefined) multi = gl.getExtension("WEBGL_multi_draw") as MultiDraw | null;
-    E.applyStates();
-    E._reportDrawCall();
     if (multi) multi.multiDrawElementsWEBGL(gl.TRIANGLES, this.count, 0, gl.UNSIGNED_INT, this.at, 0, this.n);
     else for (let i = 0; i < this.n; i++) gl.drawElements(gl.TRIANGLES, this.count[i], gl.UNSIGNED_INT, this.at[i]);
   }
@@ -155,37 +154,125 @@ function overlay(engine: AbstractEngine, draw: () => void): void {
   gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 }
 
-/** One pair of buffers. */
+/** Bytes of a buffer in `Ferry`, and after how many frames the card is done with one. */
+const BOAT = 1 << 20, LINE = 8;
+/**
+ * What is written into a large buffer goes through a small one: collected here, written there while the graphics card has nothing to do with it, then copied over by the card itself, just those bytes. Writing
+ * into a buffer that pictures on their way still draw from makes a browser on a Mac (ANGLE's BufferMtl::setSubDataImpl) set up another one of its full size and have all the rest copied, for every single write.
+ */
+class Ferry {
+  private readonly boats: { b: WebGLBuffer; used: number }[] = [];
+  private readonly hold = new Uint8Array(BOAT);
+  private full = 0;
+  /** to which buffer, to which byte, from which, how many */
+  private readonly load: [WebGLBuffer, number, number, number][] = [];
+  constructor(private readonly gl: WebGL2RenderingContext) {}
+
+  /** Takes on up to `most` bytes of `a` from byte `from` on, for byte `at` of a buffer; returns how many that were. */
+  take(to: WebGLBuffer, at: number, a: ArrayBufferView, from: number, most: number, frame: number): number {
+    if (this.full === BOAT) this.leave(frame);
+    const n = Math.min(a.byteLength - from, most & ~3, BOAT - this.full);
+    this.hold.set(new Uint8Array(a.buffer, a.byteOffset + from, n), this.full);
+    this.load.push([to, at, this.full, n]);
+    this.full += n;
+    return n;
+  }
+
+  /** All of it goes to the card. */
+  leave(frame: number): void {
+    if (!this.full) return;
+    const { gl, boats } = this, R = gl.COPY_READ_BUFFER, W = gl.COPY_WRITE_BUFFER;
+    // in one that the card is done with
+    let boat = boats[0];
+    if (boat && boat.used <= frame - LINE) { boats.shift(); gl.bindBuffer(R, boat.b); }
+    else { boat = { b: gl.createBuffer()!, used: 0 }; gl.bindBuffer(R, boat.b); gl.bufferData(R, BOAT, gl.STREAM_DRAW); }
+    gl.bufferSubData(R, 0, this.hold, 0, this.full);
+    for (const [to, at, from, n] of this.load) { gl.bindBuffer(W, to); gl.copyBufferSubData(R, W, from, at, n); }
+    gl.bindBuffer(R, null); gl.bindBuffer(W, null);
+    this.load.length = this.full = 0;
+    boat.used = frame;
+    boats.push(boat);
+  }
+
+  /** While a place was loading there were many. */
+  rest(): void { if (this.boats.length > LINE * 2) this.gl.deleteBuffer(this.boats.shift()!.b); }
+}
+
+/** By program: where it has its attributes. */
+const places = new WeakMap<Effect, string>();
+/**
+ * An index buffer for a few tiles or for many houses. We keep the list as well, and when something has been added to it, all of it is sent once more, into fresh memory. For after every change a browser on a
+ * Mac goes through a whole index buffer, number by number, before it draws from it; and if it was the card that wrote it, it first waits until the card has nothing left to do: four or five pictures.
+ */
+class Bundle {
+  readonly gaps: Gaps;
+  readonly list: Uint32Array;
+  /** by what a pass draws, see STEADY to MIRROR */
+  readonly runs = Array.from({ length: 8 }, () => new Runs());
+  /** how often something was added, and how often that had been when it was sent last */
+  added = 0;
+  sent = 0;
+  private readonly buffer: DataBuffer;
+  /** by where a program has its attributes */
+  private readonly arrays = new Map<string, WebGLVertexArrayObject>();
+
+  constructor(private readonly engine: ThinEngine, size: number) {
+    this.gaps = new Gaps(size);
+    this.list = new Uint32Array(size);
+    this.buffer = engine.createIndexBuffer(this.list);
+  }
+
+  send(gl: WebGL2RenderingContext): void {
+    const T = gl.COPY_WRITE_BUFFER;
+    gl.bindBuffer(T, this.buffer.underlyingResource as WebGLBuffer);
+    gl.bufferData(T, this.list, gl.STATIC_DRAW);
+    gl.bindBuffer(T, null);
+    this.sent = this.added;
+  }
+
+  /** From now on the engine draws from this list, with the vertices of `m`. */
+  bind(effect: Effect, where: string, m: Mesh): void {
+    const e = this.engine;
+    let a = this.arrays.get(where);
+    if (!a) {
+      this.arrays.set(where, (a = e.recordVertexArrayObject(m.geometry!.getVertexBuffers()!, this.buffer, effect)));
+      // that leaves none bound, without saying so
+      (e as unknown as { _cachedVertexArrayObject: null })._cachedVertexArrayObject = null;
+    }
+    e.bindVertexArrayObject(a, this.buffer);
+  }
+}
+
+/** One buffer of vertices, and the index lists for it. */
 class Page {
   readonly verts: Gaps;
-  readonly index: Gaps;
+  readonly bundles: Bundle[] = [];
   /** steady, coming, going; for panes then the same three with the glass over them */
   readonly meshes: Mesh[] = [];
-  readonly runs = Array.from({ length: 8 }, () => new Runs());
+  /** by what is drawn: how many pieces, and how many indices */
+  private readonly n = new Int32Array(8);
+  private readonly all = new Int32Array(8);
   private readonly at: number[] = [];
   private readonly gl: WebGL2RenderingContext;
   private readonly vb: WebGLBuffer;
-  private readonly ib: WebGLBuffer;
-  readonly bytes: number;
+  private readonly size: number;
   /** whether it is in the maps of the sun */
   casts = false;
 
-  constructor(readonly name: string, scene: Scene, material: Material, over: Material | null, readonly layout: Attribute[], nv: number, ni: number, rank: number, lists: () => void) {
+  /** `ni`: indices there is room for in all, `one`: in one list. */
+  constructor(readonly name: string, scene: Scene, material: Material, over: Material | null, readonly layout: Attribute[], nv: number, private readonly ni: number, private readonly one: number, rank: number, lists: () => void) {
     const engine = scene.getEngine(), gl = (this.gl = (engine as unknown as { _gl: WebGL2RenderingContext })._gl), T = gl.COPY_WRITE_BUFFER;
     this.verts = new Gaps(nv);
-    this.index = new Gaps(ni);
     let bytes = 0;
     for (const a of layout) { this.at.push(bytes); bytes += a[2] * nv; }
-    this.bytes = bytes + ni * 4;
+    this.size = bytes;
     this.vb = gl.createBuffer()!;
     gl.bindBuffer(T, this.vb); gl.bufferData(T, bytes, gl.STATIC_DRAW);
     gl.bindBuffer(T, null);
-    // WebGL wants to know from the start that a buffer is for indices; Babylon leaves no vertex array bound after this
-    const list = engine.createIndexBuffer(new Uint32Array(1)), own = new WebGLDataBuffer(this.vb), buf = new Buffer(engine, own, false, 0, false, false, true);
-    this.ib = list.underlyingResource as WebGLBuffer;
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ni * 4, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    // Babylon wants an index list, but what is drawn is in the bundles
+    const list = engine.createIndexBuffer(new Uint32Array(3)), own = new WebGLDataBuffer(this.vb), buf = new Buffer(engine, own, false, 0, false, false, true);
     own.references = 1;
-    const city = new BoundingInfo(new Vector3(X0 - 200, -60, Z0 - 200), new Vector3(X1 + 200, 420, Z1 + 200));
+    const city = new BoundingInfo(new Vector3(X0 - 200, -60, Z0 - 200), new Vector3(X1 + 200, 420, Z1 + 200)), { all } = this;
     for (let n = 0; n < (over ? 6 : 3); n++) {
       const k = n % 3, glass = n > 2, m = new Mesh(`houses ${name}${glass ? " over" : ""}${["", " coming", " going"][k]}`, scene);
       if (!n) {
@@ -208,25 +295,59 @@ class Page {
       m.setEnabled(k === STEADY);
       // the nearest first
       for (const s of m.subMeshes) Object.defineProperty(s, "_distanceToCamera", { get: () => (glass ? 1e4 : rank), set: () => {} });
-      const mine = () => this.runs[view.pass === "picture" ? k : view.map < 0 ? MIRROR : MAP + view.map];
-      byChoice(m, { pick: () => { lists(); return mine().n > 0; }, draw: (e) => { const r = mine(); if (glass) overlay(e, () => r.draw(e)); else r.draw(e); }, get drawn() { return mine().all / 3; } });
+      const now = () => (view.pass === "picture" ? k : view.map < 0 ? MIRROR : MAP + view.map);
+      byChoice(m, { pick: () => { lists(); return this.n[now()] > 0; }, draw: (e) => { const to = now(); if (glass) overlay(e, () => this.draw(e, to)); else this.draw(e, to); }, get drawn() { return all[now()] / 3; } });
       this.meshes.push(m);
     }
   }
 
-  /** Writes one attribute of `d`, or its index list, to its place, from byte `from` on and at most `most` bytes; returns how many bytes that were. */
-  write(d: MeshData, part: number, v: number, start: number, from: number, most: number): number {
-    const { gl } = this, T = gl.COPY_WRITE_BUFFER, index = part === this.layout.length, a = this.part(d, part), one = a.BYTES_PER_ELEMENT, n = Math.min(a.byteLength - from, most & ~3);
-    gl.bindBuffer(T, index ? this.ib : this.vb);
-    gl.bufferSubData(T, (index ? start * 4 : this.at[part] + v * this.layout[part][2]) + from, a, from / one, n / one);
-    gl.bindBuffer(T, null);
-    return n;
+  /** One call for each list that this pass sees anything of. */
+  private draw(engine: AbstractEngine, to: number): void {
+    const e = engine as unknown as { applyStates(): void; _reportDrawCall(): void; _currentEffect: Effect | null }, effect = e._currentEffect;
+    if (!effect || !this.n[to]) return;
+    let where = places.get(effect);
+    if (where === undefined) places.set(effect, (where = this.layout.map((a) => effect.getAttributeLocationByName(a[0])).join()));
+    e.applyStates();
+    for (const b of this.bundles) {
+      if (!b.runs[to].n) continue;
+      b.bind(effect, where, this.meshes[0]);
+      e._reportDrawCall();
+      b.runs[to].draw(this.gl);
+    }
   }
 
-  /** The attributes in the order of the layout, then the index list. */
-  part(d: MeshData, part: number) {
-    return part === this.layout.length ? d.index : d.attributes[this.layout[part][0]].data;
+  clear(to: number): void { for (const b of this.bundles) b.runs[to].clear(); }
+  /** Whoever has made the lists says so; returns how many pieces they are. */
+  count(to: number): number {
+    let n = 0, all = 0;
+    for (const b of this.bundles) { n += b.runs[to].n; all += b.runs[to].all; }
+    this.all[to] = all;
+    return (this.n[to] = n);
   }
+
+  /** Room for so many indices in one of the lists, the first ones first. */
+  room(n: number): [Bundle, number] | null {
+    let size = 0;
+    for (const b of this.bundles) { const at = b.gaps.take(n); if (at >= 0) return [b, at]; size += b.list.length; }
+    // what is lost at the end of each is made up for
+    if (size >= this.ni * 1.5 + this.one) return null;
+    const b = new Bundle(this.meshes[0].getEngine() as unknown as ThinEngine, Math.max(this.one, Math.ceil(n / 65536) * 65536));
+    this.bundles.push(b);
+    return [b, b.gaps.take(n)];
+  }
+
+  get bytes(): number { return this.size + this.bundles.reduce((a, b) => a + b.list.byteLength, 0); }
+  /** In percent of what the page was made for: vertices, indices. Then how many lists, and how full those are. */
+  get used(): string {
+    const n = this.bundles.reduce((a, b) => a + b.gaps.used * b.list.length, 0);
+    return `${Math.round(this.verts.used * 100)}% ${Math.round((n / this.ni) * 100)}% ${this.bundles.length}x${Math.round((400 * n) / Math.max(1, this.bytes - this.size))}%`;
+  }
+
+  /** Has one attribute of `d` written to its place, from byte `from` on and at most `most` bytes; returns how many bytes that were. */
+  write(ferry: Ferry, d: MeshData, part: number, v: number, from: number, most: number, frame: number): number {
+    return ferry.take(this.vb, this.at[part] + v * this.layout[part][2] + from, this.part(d, part), from, most, frame);
+  }
+  part(d: MeshData, part: number) { return d.attributes[this.layout[part][0]].data; }
 }
 
 /**
@@ -257,8 +378,8 @@ class Shifter {
 }
 
 
-/** Where a tile or a house lies in the buffers. `faces`, `shade`: where in its indices each group of triangles begins, for the picture and for the maps of the sun (sink.ts). */
-interface Span { page: Page; v: number; nv: number; start: number; count: number; faces: Uint32Array; shade: Uint32Array | null }
+/** Where a tile or a house lies in the buffers. The card has its indices once `bundle.sent` has reached `added`. `faces`, `shade`: where in its indices each group of triangles begins, for the picture and for the maps of the sun (sink.ts). */
+interface Span { page: Page; v: number; nv: number; bundle: Bundle; start: number; count: number; added: number; faces: Uint32Array; shade: Uint32Array | null }
 /** Numbers for each unit in `seen`, and for each block in the tables of a tile. */
 const SEEN = 1 + PAIRS * 2, SIZE = GROUPS * HOUSES;
 /** All groups. */
@@ -312,8 +433,8 @@ interface Tile {
   ok: boolean;
 }
 
-/** What is on its way to the graphics card: which mesh, which of its attributes, how many bytes of that. `dist` is Infinity once nobody needs it any more. */
-interface Job { meshes: MeshData[]; group: number; body: Body | null; dist: () => number; shifted: boolean; mesh: number; part: number; from: number; done: (b: Body | null) => void }
+/** What is on its way to the graphics card: which mesh, which of its attributes, how many bytes of that; then whether its indices are in their lists. `dist` is Infinity once nobody needs it any more. */
+interface Job { meshes: MeshData[]; group: number; body: Body | null; dist: () => number; shifted: boolean; mesh: number; part: number; from: number; listed: boolean; done: (b: Body | null) => void }
 
 const NOTHING = 4;
 /** Whoever is faster than this, in metres per second, gets no new joinery, and level 0 only for what is as near as RACE. */
@@ -415,6 +536,8 @@ export class Houses {
   private readonly fits = [1, 1, 1, 1];
   private cut = 0;
   private readonly shifter = new Shifter();
+  private readonly gl: WebGL2RenderingContext;
+  private readonly ferry: Ferry;
   private readonly jobs: Job[] = [];
   private unsorted = 0;
   /** what is changing right now, all together: tile, and house in it or -1 */
@@ -476,6 +599,8 @@ export class Houses {
     this.due = new Float64Array(n);
     this.ask_ = new Float64Array(n);
     this.order = this.tiles.map((_, k) => k);
+    this.gl = (scene.getEngine() as unknown as { _gl: WebGL2RenderingContext })._gl;
+    this.ferry = new Ferry(this.gl);
     const asked = new URLSearchParams(location.search);
     const gap = asked.get("bridge")?.split(",").map(Number);
     if (gap) this.bridge = [gap[0], gap[1] ?? gap[0]];
@@ -497,7 +622,7 @@ export class Houses {
   /** Buffers in use, their size in megabytes, and how full each is. */
   get stats(): { pages: number; mb: number; jobs: number; full: string[]; fits: number[] } {
     const p = this.flat;
-    return { pages: p.length, mb: Math.round(p.reduce((a, q) => a + q.bytes, 0) / 1e6), jobs: this.jobs.length, full: p.map((q) => `${q.name} ${Math.round(q.verts.used * 100)}% ${Math.round(q.index.used * 100)}%`), fits: this.fits.map((f) => +f.toFixed(2)) };
+    return { pages: p.length, mb: Math.round(p.reduce((a, q) => a + q.bytes, 0) / 1e6), jobs: this.jobs.length, full: p.map((q) => `${q.name} ${q.used}`), fits: this.fits.map((f) => +f.toFixed(2)) };
   }
   /** The houses along the street are there, and before the first picture whatever else can be seen from it, in its plainest form at least: no town without its towers. */
   get around(): boolean {
@@ -551,7 +676,7 @@ export class Houses {
       this.patience = view.horizon && !view.off && !this.thick ? now + 400 : 0;
     }
     this.shade();
-    if (this.jobs.length) this.upload();
+    if (this.jobs.length) this.upload(); else this.ferry.rest();
     this.prepare();
     if (this.swap.length) this.fade(dt);
 
@@ -790,7 +915,7 @@ export class Houses {
 
   private free(b: Body | null): void {
     if (!b) return;
-    for (const s of b.spans) if (s) { s.page.verts.give(s.v, s.nv); s.page.index.give(s.start, s.count); }
+    for (const s of b.spans) if (s) { s.page.verts.give(s.v, s.nv); s.bundle.gaps.give(s.start, s.count); }
     this.loose = true;
   }
 
@@ -798,10 +923,10 @@ export class Houses {
   private place(j: Job): boolean {
     const units = (j.meshes[0] as HouseMesh | undefined)?.units ?? new Float32Array(0), n = units.length / UNIT, b: Body = { spans: [null, null, null], units, n, step: j.group === 1 ? HOUSES : 1, seen: new Uint8Array(n * SEEN), good: new Float64Array(n).fill(-1), lit: new Uint8Array(n * SEEN), day: 0 }, by: number[] = [];
     for (const d of j.meshes) {
-      const kind = kindOf(d), page = this.pages[j.group][kind], nv = d.vertexCount, count = d.index.length, v = page.verts.take(nv), start = v < 0 ? -1 : page.index.take(count);
-      if (start < 0) { if (v >= 0) page.verts.give(v, nv); this.free(b); return false; }
+      const kind = kindOf(d), page = this.pages[j.group][kind], nv = d.vertexCount, count = d.index.length, v = page.verts.take(nv), room = v < 0 ? null : page.room(count);
+      if (!room) { if (v >= 0) page.verts.give(v, nv); this.free(b); return false; }
       const { faces, shade } = d as HouseMesh;
-      b.spans[kind] = { page, v, nv, start, count, faces, shade };
+      b.spans[kind] = { page, v, nv, bundle: room[0], start: room[1], count, added: 0, faces, shade };
       by.push(v);
     }
     j.body = b;
@@ -828,14 +953,14 @@ export class Houses {
   }
 
   private page(group: number, kind: number, size: number): Page {
-    const page = new Page(`${["near", "1", "2", "3"][group]} ${NAMES[kind]}`, this.scene, this.material, kind === PANES ? this.material.panes : null, kind ? [...base(group > 0), ...GLASS] : base(group > 0), Math.ceil(size), Math.ceil(size * PER[group]), group * 10 + kind, () => this.lists());
+    const page = new Page(`${["near", "1", "2", "3"][group]} ${NAMES[kind]}`, this.scene, this.material, kind === PANES ? this.material.panes : null, kind ? [...base(group > 0), ...GLASS] : base(group > 0), Math.ceil(size), Math.ceil(size * PER[group]), LIST[group][kind], group * 10 + kind, () => this.lists());
     // near by, the walls' plain forms close the windows as well
     if ((page.casts = kind === 0 || group > 1 || (this.thick && kind !== PANES))) this.shadows?.addShadowCaster(page.meshes[STEADY]);
     return page;
   }
 
   private put(meshes: MeshData[], group: number, dist: () => number, done: (b: Body | null) => void): void {
-    this.jobs.push({ meshes, group, dist, body: null, shifted: false, mesh: 0, part: 0, from: 0, done });
+    this.jobs.push({ meshes, group, dist, body: null, shifted: false, mesh: 0, part: 0, from: 0, listed: false, done });
     this.unsorted = 0;
   }
 
@@ -861,18 +986,26 @@ export class Houses {
           continue;
         }
       }
-      begun++;
+      if (j.mesh < j.meshes.length) begun++;
       while (left > 3 && j.mesh < j.meshes.length) {
-        const d = j.meshes[j.mesh], { page, v, start } = j.body!.spans[kindOf(d)]!, last = page.layout.length;
-        if (j.part === last && !j.shifted) break;
-        const n = page.write(d, j.part, v, start, j.from, left);
+        const d = j.meshes[j.mesh], { page, v } = j.body!.spans[kindOf(d)]!, n = page.write(this.ferry, d, j.part, v, j.from, left, this.frame);
         left -= n;
         if ((j.from += n) < page.part(d, j.part).byteLength) continue;
         j.from = 0;
-        if (++j.part > last) { j.mesh++; j.part = 0; }
+        if (++j.part === page.layout.length) { j.mesh++; j.part = 0; }
       }
-      if (j.mesh < j.meshes.length) i++; else gone(i, j.body);
+      i++;
     }
+    this.ferry.leave(this.frame);
+    // then its indices, all at once. One list a frame goes to the card, with whatever has been added to it until now
+    let most = this.rush ? Infinity : 1;
+    for (const j of J) {
+      if (j.listed || !j.body || !j.shifted || j.mesh < j.meshes.length) continue;
+      for (const d of j.meshes) { const s = j.body.spans[kindOf(d)]!; s.bundle.list.set(d.index, s.start); s.added = ++s.bundle.added; }
+      j.listed = true;
+    }
+    for (const j of J) if (j.listed) for (const s of j.body!.spans) if (s && s.bundle.sent < s.added && most-- > 0) s.bundle.send(this.gl);
+    for (let i = 0; i < J.length; ) if (J[i].listed && J[i].body!.spans.every((s) => !s || s.bundle.sent >= s.added)) gone(i, J[i].body); else i++;
   }
 
   // ------------------------------------------------------------------------------------------------ from one form to the next
@@ -1130,11 +1263,11 @@ export class Houses {
   private show(b: Body | null | undefined, to: number): void {
     if (!b) return;
     const every = this.every, see = every ? ALL : b.seen, step = b.step, bridge = this.bridged;
-    for (const s of b.spans) s?.page.runs[to].part();
+    for (const s of b.spans) s?.bundle.runs[to].part();
     for (let u = 0; u < b.n; u++) {
       if (b.n > 1 && !view.off && !this.holds(b.units, u * UNIT)) continue;
       const at = every ? 0 : this.faces(b, u);
-      for (let i = 0; i < 3; i++) { const s = b.spans[i]; if (s) s.page.runs[to].faces(s.start, s.faces, u * GROUPS * step, step, see, at, bridge); }
+      for (let i = 0; i < 3; i++) { const s = b.spans[i]; if (s) s.bundle.runs[to].faces(s.start, s.faces, u * GROUPS * step, step, see, at, bridge); }
     }
   }
 
@@ -1146,7 +1279,7 @@ export class Houses {
       const s = b.spans[i], C = !s ? null : whole || (!s.shade && s.page.casts) ? s.faces : s.shade;
       if (!s || !C) continue;
       // a single house has two lists for the sun, the first of them for the finest map alone
-      const two = C === s.shade && step === 1, R = s.page.runs[to];
+      const two = C === s.shade && step === 1, R = s.bundle.runs[to];
       R.part();
       for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0, this.shaded);
     }
@@ -1160,7 +1293,7 @@ export class Houses {
   /** The lists of the picture for what is of level 0 and 1, or `far`: 2 and 3. Returns how many pieces it is. */
   private picture(far: boolean): number {
     const pages = far ? this.outer : this.inner;
-    for (const p of pages) for (let i = 0; i < 3; i++) p.runs[i].clear();
+    for (const p of pages) for (let i = 0; i < 3; i++) p.clear(i);
     const all = view.off, box = this.box, every = this.every, bridge = this.bridged;
     for (const k of this.order) {
       const t = this.tiles[k];
@@ -1169,7 +1302,7 @@ export class Houses {
       if (t.next >= 0) { if (far === t.now > 1) this.show(t.body[t.now], GOING); if (far === t.next > 1) this.show(t.body[t.next], COMING); continue; }
       const one = t.now === 1 ? t.body[1] : null, S = t.street;
       if (!one || !S) { this.show(t.body[t.now], STEADY); continue; }
-      const [walls, glass] = one.spans, W = walls?.page.runs, G = glass?.page.runs, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = walls?.faces as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = every ? ALL : one.seen;
+      const [walls, glass] = one.spans, W = walls?.bundle.runs, G = glass?.bundle.runs, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = walls?.faces as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = every ? ALL : one.seen;
       W?.[STEADY].part(); G?.[STEADY].part();
       for (let b = 0, q = 0; b < S.hid.length; b++, q += BLOCK) {
         if ((S.hid[b] && !all) || (!all && !this.inside(B, q))) continue;
@@ -1193,14 +1326,14 @@ export class Houses {
       }
     }
     let n = 0;
-    for (const p of pages) for (let i = 0; i < 3; i++) n += p.runs[i].n;
+    for (const p of pages) for (let i = 0; i < 3; i++) n += p.count(i);
     return n;
   }
 
   /** The lists of a map of the sun (1 to 4), or of the mirror (5). */
   private others(q: number): number {
     const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every, bridge = this.shaded;
-    for (const p of this.flat) p.runs[to].clear();
+    for (const p of this.flat) p.clear(to);
     // half the width of what the map covers, and how much wider it is taken
     const u = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[0], K[1], K[2]), v = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[4], K[5], K[6]), a = Math.abs(K[0]), b = Math.abs(K[1]), c = Math.abs(K[2]), d = Math.abs(K[4]), e = Math.abs(K[5]), f = Math.abs(K[6]);
     const sees = (Q: ArrayLike<number>, o: number): boolean => {
@@ -1216,7 +1349,7 @@ export class Houses {
       if ((mirror || map === 3) && t.state[3] === "there") { this.cast(t.body[3], to, whole, false); continue; }
       const one = t.now === 1 ? t.body[1] : null, S = t.street;
       if (!one || !S) { this.cast(t.body[t.now], to, whole, false); continue; }
-      const [walls, glass] = one.spans, W = walls?.page.runs[to], G = whole ? glass?.page.runs[to] : undefined, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = (whole ? walls?.faces : walls?.shade) as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = some ? this.sunlit(one) : ALL;
+      const [walls, glass] = one.spans, W = walls?.bundle.runs[to], G = whole ? glass?.bundle.runs[to] : undefined, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = (whole ? walls?.faces : walls?.shade) as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = some ? this.sunlit(one) : ALL;
       W?.part(); G?.part();
       for (let r = 0, p = 0; r < S.dark.length; r++, p += BLOCK) {
         if (!all && ((S.dark[r] && !mirror) || !sees(B, p))) continue;
@@ -1237,7 +1370,7 @@ export class Houses {
       }
     }
     let n = 0;
-    for (const p of this.flat) n += p.runs[to].n;
+    for (const p of this.flat) n += p.count(to);
     return n;
   }
 }

@@ -30,10 +30,11 @@ async function main(): Promise<void> {
   const { Houses } = await import("../houses");
   const engine = new NullEngine({ renderWidth: 2560, renderHeight: 1440, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 1 }), scene = new Scene(engine), camera = new TargetCamera("eye", Vector3.Zero(), scene);
   // a card that only counts
-  const sent = { bytes: 0, calls: 0, made: 0, drawn: 0, runs: 0 };
+  const sent = { lists: 0, copies: 0, bytes: 0, calls: 0, made: 0, drawn: 0, runs: 0 };
   const gl = new Proxy({} as Record<string, unknown>, { get: (o, k) => (o[k as string] ??= /^[A-Z_0-9]+$/.test(String(k)) ? 1 : k === "getExtension" ? () => ({ multiDrawElementsWEBGL: (_m: number, c: Int32Array, _a: number, _t: number, _o: Int32Array, _b: number, n: number) => { sent.runs += n; for (let i = 0; i < n; i++) sent.drawn += c[i] / 3; } })
-    : k === "bufferData" ? () => { sent.made++; } : k === "bufferSubData" ? (_t: number, _at: number, a: ArrayBufferView & { BYTES_PER_ELEMENT: number }, _o: number, n: number) => { sent.bytes += n * a.BYTES_PER_ELEMENT; sent.calls++; } : () => ({})) });
-  Object.assign(engine, { _gl: gl, applyStates() {}, _reportDrawCall() {} });
+    : k === "bufferData" ? (_t: number, a: number | ArrayBufferView) => { if (typeof a === "number") sent.made++; else { sent.lists++; sent.bytes += a.byteLength; } } : k === "copyBufferSubData" ? () => { sent.copies++; } : k === "bufferSubData" ? (_t: number, _at: number, a: ArrayBufferView & { BYTES_PER_ELEMENT: number }, _o: number, n: number) => { sent.bytes += n * a.BYTES_PER_ELEMENT; sent.calls++; } : () => ({})) });
+  let draws = 0, dearest = 0;
+  Object.assign(engine, { _gl: gl, applyStates() {}, _reportDrawCall() { draws++; }, _currentEffect: { getAttributeLocationByName: () => 0 }, recordVertexArrayObject: () => ({}), bindVertexArrayObject() {} });
 
   const meta = JSON.parse(readFileSync(`${data}/height.json`, "utf8")) as HeightMeta, raw = readFileSync(`${data}/height.bin`), T = new Uint16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer), ground = T.slice(), top = readFileSync(solid);
   for (let i = 0; i < T.length; i++) T[i] = Math.max(0, Math.min(65535, T[i] - Math.round(0.4 / meta.scale) + (top[i] * 0.5) / meta.scale));
@@ -85,19 +86,19 @@ async function main(): Promise<void> {
       V.addAtIndex(12, -Math.round(c.x / texel) * texel); V.addAtIndex(13, -Math.round(c.y / texel) * texel);
       if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) V.multiplyToRef(W, maps[i]);
     }
-    sent.bytes = sent.calls = 0;
+    sent.bytes = sent.calls = sent.lists = sent.copies = draws = dearest = 0;
     // the clock of the game: pictures come at 60 a second however long this takes
     clock += 1000 / 60; const fake = clock; performance.now = () => fake;
     const t0 = now(); houses.update(x, camera.position.y, z); const t1 = now();
     let lists = 0;
-    const pass = (n: number) => { const a = now(); for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; };
+    const pass = (n: number) => { const a = now(), was = draws; for (const m of meshes) if (m.isEnabled() && pieces.get(m)!.pick()) pieces.get(m)!.draw(engine); lists += now() - a; dearest = Math.max(dearest, draws - was); };
     for (let i = 0; i < 4; i++) if (i < 2 || frame % (i === 2 ? 2 : 4) === 0) { view.shine(maps[i].m, 2048, i); sent.drawn = sent.runs = 0; pass(i + 1); shade[i] = [sent.drawn, sent.runs]; }
     // the picture comes last, as in the game
     view.look(camera, scene.getTransformMatrix()); sent.drawn = sent.runs = 0; pass(0); const { drawn, runs } = sent;
     performance.now = wall;
     frame++;
     for (const f of soon.splice(0)) f();
-    return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, drawn, runs, sun: shade.reduce((a, s) => a + s[0], 0), sunRuns: shade.reduce((a, s) => a + s[1], 0) };
+    return { update: t1 - t0, lists, bytes: sent.bytes, calls: sent.calls, sent: sent.lists, copies: sent.copies, draws, dearest, drawn, runs, sun: shade.reduce((a, s) => a + s[0], 0), sunRuns: shade.reduce((a, s) => a + s[1], 0) };
   };
   // WHY=1: which lists were made anew, for what reason, and what each cost
   const made: { frame: number; q: number; why: string; ms: number }[] = [], O = houses as unknown as { made: { forms: number; veil: number }[]; pictured: number; afar: number; formed: number; veiled: number } & Record<"picture" | "others", (v: number | boolean) => number>;
@@ -111,7 +112,7 @@ async function main(): Promise<void> {
   sent.made = 0;
   const say = (name: string, L: ReturnType<typeof one>[]) => {
     const of = (f: (r: (typeof L)[number]) => number) => { const a = L.map(f).sort((p, q) => p - q); return `${(a.reduce((p, q) => p + q, 0) / a.length).toFixed(2)} avg, ${a[a.length >> 1].toFixed(2)} median, ${a[Math.floor(a.length * 0.95)].toFixed(2)} 95 %, ${a[a.length - 1].toFixed(2)} most`; };
-    console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\ntriangles in the four maps ${of((r) => r.sun / 1e6)} M, runs ${of((r) => r.sunRuns)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
+    console.log(`=== ${name}: ${L.length} pictures\nupdate ${of((r) => r.update)}\nlists  ${of((r) => r.lists)}\nboth   ${of((r) => r.update + r.lists)}\nMB     ${of((r) => r.bytes / 1e6)}; all ${(L.reduce((a, r) => a + r.bytes, 0) / 1e6).toFixed(1)}, calls ${L.reduce((a, r) => a + r.calls, 0)}, copies ${L.reduce((a, r) => a + r.copies, 0)}, index lists ${L.reduce((a, r) => a + r.sent, 0)}, most in a frame ${Math.max(...L.map((r) => r.sent))}\ndraws, all passes ${of((r) => r.draws)}; most in one pass ${Math.max(...L.map((r) => r.dearest))}\ntriangles in the picture ${of((r) => r.drawn / 1e6)} M, runs ${of((r) => r.runs)}\ntriangles in the four maps ${of((r) => r.sun / 1e6)} M, runs ${of((r) => r.sunRuns)}\nbuffers made ${sent.made}, houses ${houses.count}, ${JSON.stringify(houses.stats)}`);
   };
   // JUMPS="x,z;x,z": leaps across town first, each until all is there
   for (const [a, b] of (process.env.JUMPS ?? "").split(";").filter(Boolean).map((j) => j.split(",").map(Number))) {
@@ -134,10 +135,11 @@ async function main(): Promise<void> {
   await some("standing", 0, 3);
   if (process.env.PIECES) {
     // what is drawn of each buffer in the picture and in each map: pieces, thousands of triangles, how many pieces are smaller than 50 and 200 triangles, how many gaps up to 200 and 600 there are, and how far away
-    const H = houses as unknown as { flat: { name: string; runs: { n: number; at: Int32Array; count: Int32Array }[] }[] };
+    const H = houses as unknown as { flat: { name: string; bundles: { runs: { n: number; at: Int32Array; count: Int32Array }[] }[] }[] };
     for (const [k, what] of [[0, "picture"], [3, "map 0"], [4, "map 1"], [5, "map 2"], [6, "map 3"]] as const) for (const p of H.flat) {
-      const { n, at, count } = p.runs[k], P = Array.from({ length: n }, (_, i) => [at[i] / 12, count[i] / 3]).sort((a, b) => a[0] - b[0]), gaps = P.slice(1).map((q, i) => q[0] - P[i][0] - P[i][1]), less = (l: number[], m: number) => l.filter((v) => v <= m).length;
-      if (n) console.log(`${what} ${p.name.padEnd(20)} ${String(n).padStart(4)} pieces ${(P.reduce((s, q) => s + q[1], 0) / 1e3).toFixed(1).padStart(7)} k; pieces <50 ${less(P.map((q) => q[1]), 50)} <200 ${less(P.map((q) => q[1]), 200)}; gaps <=200 ${less(gaps, 200)} <=600 ${less(gaps, 600)}`);
+      // each list by itself, far from the next one
+      const P = p.bundles.flatMap(({ runs }, b) => Array.from({ length: runs[k].n }, (_, i) => [b * 1e7 + runs[k].at[i] / 12, runs[k].count[i] / 3])).sort((a, b) => a[0] - b[0]), n = P.length, lists = p.bundles.filter((b) => b.runs[k].n).length, gaps = P.slice(1).map((q, i) => q[0] - P[i][0] - P[i][1]), less = (l: number[], m: number) => l.filter((v) => v <= m).length;
+      if (n) console.log(`${what} ${p.name.padEnd(20)} ${String(n).padStart(4)} pieces in ${lists} lists ${(P.reduce((s, q) => s + q[1], 0) / 1e3).toFixed(1).padStart(7)} k; pieces <50 ${less(P.map((q) => q[1]), 50)} <200 ${less(P.map((q) => q[1]), 200)}; gaps <=200 ${less(gaps, 200)} <=600 ${less(gaps, 600)}`);
     }
     return;
   }
