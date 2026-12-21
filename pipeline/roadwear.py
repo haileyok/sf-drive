@@ -2,7 +2,8 @@
 
   python roadwear.py [--near x,z,r]      # needs the streets' data and GROUND's tiles; run again when the roads change
   python roadwear.py --streets           # tracks, cracks and patches of the streets alone, into the files that are there
-  python roadwear.py --bays              # the lines and the oil of the car parks alone (WORK/lots.json, lots_layout.py), into the files that are there
+  python roadwear.py --bays --beds --map # any of these alone, into the files that are there: the lines and the oil of the car parks (WORK/lots.json,
+                                         # lots_layout.py); the soil round the trees (props/); roadmap.png (kerb colours by props/, distance to houses)
 
 Writes public/data/wear/{tile}.sfm with the materials
   patch  uv = metres along and across, + 64 * tone (0..7) on v
@@ -771,21 +772,21 @@ def bays():
     return out
 
 
-def only_bays():
-    """Puts them into the files that the last full run has written."""
-    new, n = bays(), 0
+def only(names, *made):
+    """Puts the meshes of these names into the files that the last full run has written."""
+    n = 0
     for i, j in tiles():
         f = OUT / "wear" / f"{tile_id(i, j)}.sfm"
-        old = sfm.read(f) if f.exists() else []
-        if (i, j) not in new and not any(m["name"] == "bays" for m in old):
+        old, new = sfm.read(f) if f.exists() else [], [m for q in made for m in q.get((i, j), [])]
+        if not new and not any(m["name"] in names for m in old):
             continue
         for m in old:
             if "normal" in m:
                 m["normal"] = m["normal"][:, :3] / 127
-        sfm.write(f.with_suffix(".tmp"), [m for m in old if m["name"] != "bays"] + new.get((i, j), []))
+        sfm.write(f.with_suffix(".tmp"), [m for m in old if m["name"] not in names] + new)
         f.with_suffix(".tmp").replace(f)
         n += 1
-    log("wear: bays in", n, "tiles")
+    log("wear:", *names, "in", n, "tiles")
 
 
 def only_streets(g, age):
@@ -807,10 +808,15 @@ def only_streets(g, age):
 
 def run():
     global NEAR
-    if "--bays" in sys.argv:
-        return only_bays()
     if "--near" in sys.argv:
         NEAR = np.array([float(v) for v in sys.argv[sys.argv.index("--near") + 1].split(",")])
+    if parts := {"--bays", "--beds", "--map"} & set(sys.argv):
+        if parts != {"--map"}:
+            only([{"--bays": "bays", "--beds": "bed"}[q] for q in sorted(parts - {"--map"})], *({"--bays": bays, "--beds": beds}[q]() for q in sorted(parts - {"--map"})))
+        if "--map" in parts:
+            g, _ = base()
+            roadmap(g, ages(g))
+        return
     g, _ = base()
     age = ages(g)
     if "--streets" in sys.argv:

@@ -11,10 +11,12 @@ import { pieces, view } from "./view";
  */
 const ROWS = [/^(figure|crowd|rider)/, /^props/, /^houses near/, /^items/, /^houses/, /^landmark|primitive/, /^far trees|impostor/, /^(tree|palm)/, /^grass|ivy/, /^ground/, /^(far|backdrop|bridge|hills)/, /^sky/];
 /** Those that come after their place in the list: pictures of far trees, before the land behind them. And whatever has no place: wires, rails, boards. */
-const LATE = 9.5, rows = new WeakMap<AbstractMesh, number>();
+const LATE = 9.5;
+/** The depth of leaves costs little and hides much: after the houses near by, before all that may stand behind a crown. */
+const FORE = 2.5, rows = new WeakMap<AbstractMesh, number>();
 function row(m: AbstractMesh): number {
   let r = rows.get(m);
-  if (r === undefined) { const i = ROWS.findIndex((k) => k.test(m.name)); rows.set(m, (r = i < 0 || i === 6 ? LATE : i)); }
+  if (r === undefined) { const i = ROWS.findIndex((k) => k.test(m.name)); rows.set(m, (r = / fore$/.test(m.name) ? FORE : i < 0 || i === 6 ? LATE : i)); }
   return r;
 }
 
@@ -71,5 +73,9 @@ export function onlyShown(scene: Scene): void {
     shown.data.length = shown.length = n;
     return shown as unknown as ReturnType<Scene["getActiveMeshCandidates"]>;
   };
-  scene.onBeforeDrawPhaseObservable.add(() => view.picture()); // the sun's maps and the mirror were drawn before
+  scene.onBeforeDrawPhaseObservable.add(() => {
+    view.picture(); // the sun's maps and the mirror were drawn before
+    // Babylon empties the picture only at its own first draw call. What draws past it (the crowd, first in line) would be wiped away again.
+    (scene.getEngine() as unknown as { _flushLazyClear(): void })._flushLazyClear();
+  });
 }

@@ -1,5 +1,7 @@
 // The player by herself, under the game's own sky, sun, haze and picture: player.html?t=16&az=0&el=8&dist=3.5&ty=0.95&fov=35
 //   az: 0 = from the front, 180 = from behind; t: hour; frames=n: ready after n pictures; lamp: a street lamp at night
+import { RawTexture3D } from "@babylonjs/core/Materials/Textures/rawTexture3D";
+import { Constants } from "@babylonjs/core/Engines/constants";
 import "@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent";
 import { BoundingInfo } from "@babylonjs/core/Culling/boundingInfo";
 import { Engine } from "@babylonjs/core/Engines/engine";
@@ -42,6 +44,7 @@ scene.clearColor = new Color4(0, 0, 0, 1);
 const env = new Env();
 env.hours = num("t", 16); env.paused = true;
 env.blackTexture = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false);
+env.blackBlock = new RawTexture3D(new Uint8Array(4), 1, 1, 1, Constants.TEXTUREFORMAT_RGBA, scene, false, false);
 const sky = new Sky(scene, env, await Sky.tables());
 scene.environmentTexture = sky.environment;
 installHaze(scene, env, sky);

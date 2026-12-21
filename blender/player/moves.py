@@ -12,7 +12,7 @@ FROM = dict(hips="Hips", spine1="LowerBack", spine2="Spine", chest="Spine1", nec
 FOOT = ["x", "z", "h", "pitch", "yaw", "roll", "toe", "knee"]
 X, Y, Z = np.eye(3)
 # clips one after the other (a cycle that ends in * is the first half and its mirror picture), frames of a cycle
-GAITS = dict(walk=(["39_12", "39_01"], 32), jog=(["35_17", "35_19"], 32), run=(["16_46*"], 32))
+GAITS = dict(walk=(["39_12", "39_01"], 32), jog=(["35_17", "35_19"], 32), run=(["09_01*"], 32))
 MIRROR = np.array([1, -1, -1, 1.])
 
 
@@ -42,6 +42,29 @@ def crossings(f, dt, least):
     return out
 
 
+def other(b): return b[:-1] + {"L": "R", "R": "L"}.get(b[-1], b[-1])
+
+
+def sample(c, t):
+    """a recording (or a dict or a list of them) at any moments; the last four numbers of turns belong together"""
+    if isinstance(c, dict): return {k: sample(v, t) for k, v in c.items()}
+    if isinstance(c, list): return [sample(v, t) for v in c]
+    t = np.minimum(t, len(c) - 1.001); i = np.floor(t).astype(int); u = t - i; a, b = c[i], c[i + 1]
+    if c.ndim > 1: u = u[:, None]
+    if c.ndim > 1 and c.shape[1] == 4: return between_turns(a, b, u)
+    return a * (1 - u) + b * u
+
+
+def even(c):
+    """every step half of itself and half of the step after it in the mirror: she limps a little less than the man in the recording"""
+    d = c["data"]; n = len(d); k = c["frames"] // 2; Q = len(UP) * 4; e = np.roll(d, -k, 0); m = np.empty_like(d)
+    for j, b in enumerate(UP): i = UP.index(other(b)) * 4; m[:, j * 4:j * 4 + 4] = e[:, i:i + 4] * MIRROR
+    m[:, Q:Q + 3] = e[:, Q:Q + 3] * [-1, 1, 1]; flip = np.array([-1, 1, 1, 1, -1, -1, 1, -1.]); m[:, Q + 3:Q + 11] = e[:, Q + 11:Q + 19] * flip; m[:, Q + 11:Q + 19] = e[:, Q + 3:Q + 11] * flip
+    o = d * .5 + m * .5
+    for j in range(0, Q, 4): o[:, j:j + 4] = between_turns(d[:, j:j + 4], m[:, j:j + 4], .5)
+    return dict(c, data=o)
+
+
 def gait(me, path, frames, name):
     half = path.endswith("*"); B = Bvh(path.rstrip("*") + ".bvh"); g, p = B.world(); n = B.names; T = g[0]; tp = p[0]; g, p = g[1:], p[1:]; J = n.index
     rel = lambda k: qmul(g[:, J(k)], np.broadcast_to(qinv(T[J(k)]), g[:, 0].shape))
@@ -68,7 +91,9 @@ def gait(me, path, frames, name):
     sway = rot(back, (p[:, J("LeftUpLeg")] + p[:, J("RightUpLeg")]) / 2 - ref); sway[:, 1] = (p[:, J("LeftUpLeg"), 1] + p[:, J("RightUpLeg"), 1]) / 2
     for S, N in (("L", "Left"), ("R", "Right")):
         F = qmul(back, rel(N + "Foot")); f = rot(F, np.broadcast_to(Z, back.shape[:1] + (3,))); r = rot(F, np.broadcast_to(X, back.shape[:1] + (3,)))
-        pitch = -np.arcsin(f[:, 1]); fy = np.arctan2(f[:, 0], f[:, 2]); roll = np.arcsin(np.clip(r[:, 1], -1, 1)); a = rot(back, feet[S] - ref); a[:, 1] = feet[S][:, 1]
+        # A heel that swings up behind passes the vertical: from there on the foot's heading is the opposite one, and an arcsine would fold back. So the heading is taken from
+        # the moments in which the foot has one, and the pitch as an angle all the way round.
+        fine = np.flatnonzero(f[:, 2] > .5); fy = np.interp(np.arange(len(f)), fine, np.arctan2(f[fine, 0], f[fine, 2])); fy = smooth(fy, .05 / B.dt); pitch = np.unwrap(np.arctan2(-f[:, 1], f[:, 0] * np.sin(fy) + f[:, 2] * np.cos(fy))); pitch -= 2 * np.pi * round(float(np.median(pitch)) / (2 * np.pi)); roll = np.arcsin(np.clip(r[:, 1], -1, 1)); a = rot(back, feet[S] - ref); a[:, 1] = feet[S][:, 1]
         th = rot(qmul(back, rel(N + "UpLeg")), np.broadcast_to(Z, f.shape)); knee = np.arctan2(th[:, 0], th[:, 2])
         foot[S] = [a, pitch, fy, roll, knee]
     hs = {k: np.array(hs[k]) for k in "LR"}; cyc = []
@@ -86,20 +111,58 @@ def gait(me, path, frames, name):
     i = np.floor(t).astype(int); u = (t - i)[:, None]
     at = lambda c: (c[i] * (1 - u) + c[np.minimum(i + 1, len(c) - 1)] * u) if c.ndim > 1 else (c[i] * (1 - u[:, 0]) + c[np.minimum(i + 1, len(c) - 1)] * u[:, 0])
     def atq(q): a, b = q[i], q[np.minimum(i + 1, len(q) - 1)]; b = b * np.sign((a * b).sum(-1, keepdims=True)); c = a * (1 - u) + b * u; return c / np.linalg.norm(c, axis=-1, keepdims=True)
+    all_g, all_sway, all_foot = G, sway, foot
     G = {k: atq(q) for k, q in G.items()}; sway = at(sway); foot = {k: [at(c) for c in f] for k, f in foot.items()}; secs = (run[-1][2] - run[0][0]) * B.dt; v = speed[run[0][0]:ends].mean()
     if half:
-        # the second half is the first one in the mirror
-        k = frames // 2; other = lambda b: b[:-1] + {"L": "R", "R": "L"}.get(b[-1], b[-1]); G = {b: np.concatenate([G[b][:k], G[other(b)][:k + 1] * MIRROR]) for b in G}; sway = np.concatenate([sway[:k], sway[:k + 1] * [-1, 1, 1]])
-        flip = [np.array([-1, 1, 1.]), 1, -1, -1, -1]; foot = {S: [np.concatenate([foot[S][j][:k], foot[other("x" + S)[-1]][j][:k + 1] * flip[j]]) for j in range(5)] for S in "LR"}
+        # The second half is the first one in the mirror. No two steps are alike, so the first moments are led over from what followed the second heel strike, in the mirror: no jump at the seam.
+        k = frames // 2; flip = [np.array([-1, 1, 1.]), 1, -1, -1, -1]; a, m = run[0][:2]; later = [sample(c, a + (m - a) * (1 + np.arange(k) / k)) for c in (all_g, all_sway, all_foot)]; n = min(int(k * .4), int((len(speed) - 1 - m) / (m - a) * k)); w = np.clip(np.arange(k) / max(n, 1), 0, 1); w = w * w * (3 - 2 * w); print("  led over", n, "of", k, "frames")
+        blend = lambda x, y: x * (w if x.ndim == 1 else w[:, None]) + y * (1 - w if x.ndim == 1 else (1 - w)[:, None])
+        H = {b: between_turns(later[0][other(b)] * MIRROR, G[b][:k], w[:, None]) for b in G}; sh = blend(sway[:k], later[1] * [-1, 1, 1]); fh = {S: [blend(foot[S][j][:k], later[2][other("x" + S)[-1]][j] * flip[j]) for j in range(5)] for S in "LR"}
+        G = {b: np.concatenate([H[b], H[other(b)] * MIRROR, H[b][:1]]) for b in G}; sway = np.concatenate([sh, sh * [-1, 1, 1], sh[:1]])
+        foot = {S: [np.concatenate([fh[S][j], fh[other("x" + S)[-1]][j] * flip[j], fh[S][j][:1]]) for j in range(5)] for S in "LR"}
     return dict(name=name, G=G, sway=sway, foot=foot, cycles=len(run), frames=frames, speed=v, period=secs / len(run))
+
+
+# How a body carries itself: degrees, the mean lean of the hips and of the chest, how much is left of the recorded turning and tipping sideways (of the hips, the chest, the head), and of
+# the bending of the elbows. Recorded markers slide on shirts and caps: taken as they are the trunk writhes and the head rolls at every step, and she looked like a rag doll when she ran
+# (2026-12-21). Whoever runs holds the head still and the back firm; what turns are hips and shoulders, against each other and by some ten degrees.
+CARRY = dict(walk=(6, 2, .8, .8, .5, 1), jog=(6, 9, .75, .62, .3, .8), run=(7, 12, 1, .85, .35, .7))
+
+
+def angles(q):
+    """turn to the right, lean forward, left side down, of a quaternion that is mostly upright"""
+    f = rot(q, np.broadcast_to(Z, q.shape[:-1] + (3,))); yaw = np.arctan2(f[..., 0], f[..., 2]); u = rot(qmul(axis(Y, -yaw), q), np.broadcast_to(Y, q.shape[:-1] + (3,)))
+    return yaw, np.arctan2(u[..., 2], np.hypot(u[..., 0], u[..., 1])), np.arctan2(-u[..., 0], u[..., 1])
+
+
+def between_turns(a, b, k):
+    """the turn k of the way from a to b"""
+    b = b * np.sign((a * b).sum(-1, keepdims=True)); c = a * (1 - k) + b * k; return c / np.linalg.norm(c, axis=-1, keepdims=True)
+
+
+def carry(me, G, name, N):
+    par = {b: me.names[me.parent[me.names.index(b)]] for b in UP if b != "hips"}; arms = [b for b in UP if b[:-1] in ("clav", "uarm", "farm", "hand")]; own = {b: qmul(qinv(G[par[b]]), G[b]) for b in arms}
+    hips, chest, kh, kc, khead, kelbow = CARRY[name]
+    def firm(b, lean, k, kt):
+        yaw, tip, side = angles(G[b]); mean = lambda v: v[:N].mean(); G[b] = qmul(axis(Y, (yaw - mean(yaw)) * k), qmul(axis(Z, (side - mean(side)) * k), axis(X, np.radians(lean) + (tip - mean(tip)) * kt)))
+    firm("hips", hips, kh, .8); firm("chest", chest, kc, .6); firm("head", 3, khead, .4)
+    G["spine1"] = between_turns(G["hips"], G["chest"], .36); G["spine2"] = between_turns(G["hips"], G["chest"], .7); G["neck"] = between_turns(G["chest"], G["head"], .55)
+    for b in arms:
+        q = own[b] * np.sign(own[b][:, 3:])
+        if b[:-1] == "farm" and kelbow < 1:
+            m = q[:N].mean(0); m /= np.linalg.norm(m); q = between_turns(np.broadcast_to(m, q.shape), q, kelbow)
+        G[b] = qmul(G[par[b]], q)
+
+
+# A cycle is cut where the foot is furthest ahead. Who walks puts the heel down there; who runs draws the foot back before it lands, by so many frames: taken for the landing, the furthest
+# point put a foot on the ground that was still 7 cm up, under hips as high as in mid flight, on a leg as straight as a pole.
+LANDS = dict(walk=0, jog=2, run=2)
 
 
 def finish(me, c):
     """to what the page needs; the loop is closed; the feet are put on the ground"""
-    N = c["cycles"] * c["frames"]; G = c["G"]; name = c["name"]
-    # her own way to carry herself: the camera of a clip knows no zero for the head
-    level = lambda k, to: (lambda f: axis(X, np.full(N + 1, to + np.arcsin(f[:, 1].mean()))))(rot(G[k], np.broadcast_to(Z, (N + 1, 3))))
-    G["head"] = qmul(level("head", np.radians(3)), G["head"]); G["neck"] = qmul(level("neck", np.radians(1)), G["neck"])
+    N = c["cycles"] * c["frames"]; G = c["G"]; name = c["name"]; late = LANDS[name] / c["frames"]
+    carry(me, G, name, N)
     out = np.zeros((N + 1, len(UP) * 4 + 3 + 16))
     par = {b: me.names[me.parent[me.names.index(b)]] for b in UP if b != "hips"}
     for j, b in enumerate(UP):
@@ -120,10 +183,10 @@ def finish(me, c):
     # contact: the sole near the ground and hardly moving over it
     v = c["speed"]; dt = c["period"] / c["frames"]; on = []
     for S in "LR":
-        spot, h, pitch, yaw, roll, knee, ph, still = c["foot"][S]; vz = np.gradient(spot[:, 2]) / dt + v; k = (np.abs(vz) < .45 * v) & (h < .045); on.append([ph[k & (ph < .8)].max() if k.any() else 0, (h[still]).std(), vz[still].mean(), [round(float(x), 3) for x in np.quantile(h, [0, .5, 1])]])
+        spot, h, pitch, yaw, roll, knee, ph, still = c["foot"][S]; vz = np.gradient(spot[:, 2]) / dt + v; k = (np.abs(vz) < .45 * v) & (h < (.055 if late else .045)); on.append([ph[k & (ph < .8)].max() - late if k.any() else 0, (h[still]).std(), vz[still].mean(), [round(float(x), 3) for x in np.quantile(h, [0, .5, 1])]])
     off = float(np.median([x[0] for x in on])); print("  on the ground until", [round(x[0], 3) for x in on], "sole height spread", [round(x[1], 4) for x in on], "slip m/s", [round(x[2], 3) for x in on], [x[3] for x in on])
     for n, S in enumerate("LR"):
-        spot, h, pitch, yaw, roll, knee, ph, still = c["foot"][S]; f = np.zeros((N + 1, 8)); mid = np.median(spot[still][:, 0]); f[:, 0] = spot[:, 0]; f[:, 1] = spot[:, 2]; down = np.clip((off - ph) / .05, 0, 1) * (ph < .8); near = np.clip((1 - ph) / .05, 0, 1); f[:, 2] = np.maximum(h, 0) * (1 - down) * near ** .5; f[:, 3] = pitch; f[:, 4] = yaw; f[:, 5] = roll * (1 - down); f[:, 7] = knee
+        spot, h, pitch, yaw, roll, knee, ph, still = c["foot"][S]; ph = (ph - late) % 1; f = np.zeros((N + 1, 8)); mid = np.median(spot[still][:, 0]); f[:, 0] = spot[:, 0]; f[:, 1] = spot[:, 2]; down = np.clip((off + .07 - ph) / .07, 0, 1) * (ph < .8); near = np.clip((1 - ph) / (.09 if late else .05), 0, 1); f[:, 2] = np.maximum(h, 0) * (1 - down) * (near if late else near ** .5); f[:, 3] = pitch; f[:, 4] = yaw; f[:, 5] = roll * (1 - down); f[:, 7] = knee
         rise = np.clip(pitch, 0, 1.); f[:, 6] = rise * np.clip((off + .10 - ph) / .10, 0, 1) * (ph < .85)
         out[:, o + 3 + n * 8:o + 11 + n * 8] = f
         print("  hips", (sway[:, 1].min()).round(3), sway[:, 1].max().round(3), "along %.3f" % sway[:, 2].mean(), "\n  foot", S, "x %.3f" % mid, "reach %.2f … %.2f" % (f[:, 1].max(), f[:, 1].min()), "pitch", np.degrees([pitch.min(), pitch.max()]).round(0), "yaw %.0f" % np.degrees(np.median(yaw[still])), "knee", np.degrees([knee.min(), knee.max()]).round(0), "lift %.3f" % f[:, 2].max())
@@ -143,7 +206,9 @@ def join(cs):
 
 
 def bake(me, folder):
-    return [join([finish(me, gait(me, os.path.join(folder, f), fr, k)) for f in fs]) for k, (fs, fr) in GAITS.items()]
+    gs = [join([finish(me, gait(me, os.path.join(folder, f), fr, k)) for f in fs]) for k, (fs, fr) in GAITS.items()]
+    for g in gs: g["data"] = np.roll(g["data"], -LANDS[g["name"]], axis=0)
+    return [even(g) if g["name"] == "jog" else g for g in gs]
 
 
 if __name__ == "__main__":
