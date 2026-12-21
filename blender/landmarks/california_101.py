@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, glass_wall
 
 S = Site("101_california", 1572.0, 1636.0, 350.0, 3.7, "lidar 2023: circle and notch fitted to the roof edge; front = plaza on California Street")
 CX, CY = -10.2, 10.5
@@ -133,22 +134,15 @@ def legs(B, cells):
     # lobby: glass drum with a fine white grid
     n = 36
     R = ngon(n, 22.2, CX, CY)
+    p = sum(math.dist(R[i], R[(i + 1) % n]) for i in range(n)) / n
     for i in range(n):
         w = Wall(B, R[i], R[(i + 1) % n])
-        B.tint = (.85, .92, .95)
-        w.rect(0, w.L, 0, 3.6, M.sash_windows, 0, cells.door(4 if i % 6 == 3 else 3))
-        for z0, z1 in ((3.9, 11.4), (11.4, 18.9), (18.9, SOF)):
-            w.rect(0, w.L, z0, z1, M.sash_windows, 0, cells.hall(1.5, c=i % 14))
-        B.tint = col("#d9dbd8")
-        w.rect(0, w.L, 3.6, 3.9, M.metal, .02)
-        for z in (6.4, 8.9, 11.4, 13.9, 16.4, 18.9, 21.4, 23.9):
-            w.slab(0, w.L, z - .05, z + .05, 0, .1, M.metal, "FTB")
-        for u in (0, w.L / 2):
-            w.slab(u - .05, u + .05, 0, SOF, 0, .12, M.metal, "FLR")
+        glass_wall(B, w, HALL, 0, w.L, 0, SOF, 2, M.metal, col("#d9dbd8"), doors=(0, 1) if i % 6 == 3 else (), rails=(3.75, 6.4, 8.9, 11.4, 13.9, 16.4, 18.9, 21.4, 23.9), L=p * n, off=p * i, bar=.09, deep=.12, dh=2.8)
         B.tint = STONE2
         w.rect(0, w.L, -4, 0, M.granite)
 
 
+HALL = Lobby("101_rooms_windows", (12.2, 9.6, 12), ("white",), .62, .93)
 POD = [(9.6, -9.6), (42, -43), (44.6, -25), (44.6, 39.6), (14.5, 39.6), (14.5, 27.0), (19.3, 18.4), (30.0, 18.4), (30.0, -2.0), (22.0, -2.0), (19.2, 5.0)]
 PT = 28.2
 
@@ -267,4 +261,4 @@ def far(B):
 V = [(-25, 5, 380, (0, 0, 92), 36), (-20, 4, 75, (2, -14, 14), 75), (-30, 30, 330, (0, 0, 80), 42), (40, 10, 90, (0, 0, 165), 50), (10, 6, 60, (0, -20, 60), 45), (-25, 5, 380, (0, 0, 92), 36)]
 if __name__ == "__main__":
     reset()
-    publish(S, build, far, V, night=(5,), footprint=POD[:4] + [(14.5, 39.6)] + outline(29.0)[NT // 2 * 2:], extrude=2.0, reach=5.0)
+    publish(S, build, far, V, night=(5,), footprint=POD[:4] + [(14.5, 39.6)] + outline(29.0)[NT // 2 * 2:], extrude=2.0, reach=5.0, to=800, far_size=2048)

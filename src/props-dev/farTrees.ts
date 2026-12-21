@@ -47,13 +47,15 @@ export function toneOf(manifest: Manifest, family: string): number[] {
 /** ... times this for one of its looks. */
 export function lightOf(look: string): number {
   const [family, n] = look.split(".v");
-  return TONES[family]?.looks[Number(n)] ?? 1;
+  return TONES[family]?.looks[Number(n)] ?? TONES[family]?.mean ?? 1;
 }
+/** How much of the sun a metre of its crown swallows, 1 = as farLight says: thin crowns glow against the sun. */
+export const closedOf = (family: string): number => TONES[family]?.closed ?? 1;
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
 /** What a kind has for itself, besides its two pictures. The trees of the whole city (woods.ts) have it in a table instead, five texels per look: half, hw, z0, z1 |
- *  crown x, y, z, half axis across | half axis up, tone | left, top and height of the first view in the picture, height of a cell in metres | thin. */
+ *  crown x, y, z, half axis across | half axis up, tone | left, top and height of the first view in the picture, height of a cell in metres | thin, closed. */
 const OWN = `
 #ifdef TREE_WOODS
 uniform highp sampler2D farTable;
@@ -65,13 +67,13 @@ const CUT = 0.4;
 /** Where the trees of the whole city take over from the pictures here: from x to y metres; how far from the viewer they have come by now. */
 export const farEnd = { from: 1e8, to: 2e8, front: 0 };
 class FarLook extends Look {
-  constructor(lead: PBRMaterial, color: BaseTexture, map: BaseTexture, private readonly rows: Float32Array, private readonly cell: number[], private readonly tone: number[], private readonly thin: number) {
+  constructor(lead: PBRMaterial, color: BaseTexture, map: BaseTexture, private readonly rows: Float32Array, private readonly cell: number[], private readonly tone: number[], private readonly thin: number, private readonly closed: number) {
     super(lead, "far trees", [["albedoSampler", color], ["farMap", map]], null, true);
   }
   protected numbers(e: Effect): void {
     const { cell: c, tone: t } = this;
     e.setFloatArray4("farData", this.rows);
-    e.setFloat4("farCell", c[0], c[1], c[2], c[3]);
+    e.setFloat4("farCell", c[0], c[1], this.closed, c[3]);
     e.setFloat4("farTone", t[0] * LEAVES.gain, t[1] * LEAVES.gain, t[2] * LEAVES.gain, this.thin);
   }
 }
@@ -202,7 +204,7 @@ float clumps(vec2 p) {
   return clamp((mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5) * 1.5 + 0.5, 0.0, 1.0);
 }
 vec3 farAt = vec3(0.0), farThrough = vec3(1.0), farOwn = vec3(1.0);
-float farThin = 0.42, farRed = 0.0;                           // how much light a leaf of this kind lets through, as near by, and whether its leaves are red
+float farThin = 0.42, farRed = 0.0, farClosed = 1.0;                           // how much light a leaf of this kind lets through, as near by, whether its leaves are red, how much sun a metre of its crown swallows
 /** Leaves are green, or red where the kind says so, and everything else is wood. */
 float leafy(vec3 c, float full) { return max(smoothstep(0.0, full, 1.0 - max(c.r, c.b) / max(c.g, 1e-3)), farRed * smoothstep(1.0 + 2.0 * full, 1.0 + 4.0 * full, c.r / max(c.g, 1e-3))); }
 vec3 farMove = vec3(0.0);                                     // from the picture's plane to the leaf, and on towards the sun to where the crown ends
@@ -214,7 +216,7 @@ varying float vWoodLod;
 // a tree of a few pixels: one of four views as it is, without the way into its depth
 int farI = int(vFarTo.z + 0.5);
 vec4 farA = texelFetch(farTable, ivec2(0, farI), 0), farB = texelFetch(farTable, ivec2(1, farI), 0), farC = texelFetch(farTable, ivec2(2, farI), 0), farT = texelFetch(farTable, ivec2(3, farI), 0);
-farOwn = farC.yzw; farThin = texelFetch(farTable, ivec2(4, farI), 0).x; farRed = step(farThin, 0.0); farThin = abs(farThin);
+farOwn = farC.yzw; vec4 farE = texelFetch(farTable, ivec2(4, farI), 0); farThin = farE.x; farClosed = farE.y * farLight.x; farRed = step(farThin, 0.0); farThin = abs(farThin);
 float farD, farK = vFarTo.x * 1.57079633;
 vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125, farT.y + (farA.z + farT.w - vFarPos.y) / farT.w * farT.z);
 {
@@ -223,7 +225,7 @@ vec2 farUV = vec2(farT.x + (vFarTo.x + 0.5 + 0.5 * vFarPos.x / farA.x) * 0.03125
   farT = textureLod(farMap, farUV, vWoodLod);
 #else
 int farI = int(vFarTo.z + 0.5) * 3;
-farOwn = farTone.rgb * farData[farI + 2].w; farThin = abs(farTone.w); farRed = step(farTone.w, 0.0);
+farOwn = farTone.rgb * farData[farI + 2].w; farThin = abs(farTone.w); farRed = step(farTone.w, 0.0); farClosed = farCell.z * farLight.x;
 vec4 farA = farData[farI], farB = farData[farI + 1], farC = farData[farI + 2];
 vec2 farUV, farDx, farDy; vec4 farT;
 float farD, farK;
@@ -270,7 +272,7 @@ float farD, farK;
   S /= r;
   // the trunk stands below the crown: the sun reaches it past the crown, or through all of it
   float a2 = dot(S, S), b = dot(P, S), e = b * b - a2 * (dot(P, P) - 1.0), way = e < 0.0 ? 0.0 : max(0.0, -b + sqrt(e) - max(0.0, -b - sqrt(e))) / a2 * vFarTo.w;
-  farSunWood = mix(farLight.y, 1.0, exp(-way * farLight.x));
+  farSunWood = mix(farLight.y, 1.0, exp(-way * farClosed));
   P *= min(1.0, 0.97 / max(length(P), 1e-3));
   b = dot(P, S); way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
   float leave = way;
@@ -288,7 +290,7 @@ float farD, farK;
   }
   way = thick * vFarTo.w;
   #endif
-  farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
+  farSun = mix(farLight.y, 1.0, exp(-way * farClosed)) * farLight.z;
   // Shadows of houses and of other trees reach far trees, but a tree must not stand in the shade of its own blob: the shadow maps are asked from where the sun
   // enters the crown (sunShadow.ts).
   vec3 o = farAt - R * vFarPos.x - vec3(0.0, vFarPos.y, 0.0);
@@ -499,7 +501,7 @@ export class FarTrees {
     l.mesh.thinInstanceSetBuffer("matrix", l.matrix, 16, false);
     l.mesh.thinInstanceSetBuffer("farLook", l.look, 1, false);
     l.held = l.matrix.length;
-    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, toneOf(this.manifest(), family as string), thinOf(this.manifest(), family)));
+    l.hand = this.gangs.join(mesh, l, false, ["farLook"], null, new FarLook(this.lead(), tex(d.color, true), tex(d.normal, false), all, d.cell, toneOf(this.manifest(), family as string), thinOf(this.manifest(), family), closedOf(family as string)));
     this.kinds.set(family, l);
     this.lists.push(l);
     return l;

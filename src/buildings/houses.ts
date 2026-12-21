@@ -249,6 +249,8 @@ interface Street {
   hidden: Uint8Array;
   /** by form and house */
   body: (Body | null)[][];
+  /** by house, for those whose shops are geometry only around where they were looked at from: x, z of that place */
+  cut: Map<number, [number, number]>;
   /** some of its houses have triangles of their own */
   held: boolean;
   /** by block: nothing of it can be seen, its shadow falls on nothing that can be seen, one of its houses isn't TILED or is changing */
@@ -280,6 +282,8 @@ interface Job { meshes: MeshData[]; group: number; body: Body | null; dist: () =
 const NOTHING = 4;
 /** Whoever is faster than this, in metres per second, gets no new joinery, and level 0 only for what is as near as RACE. */
 const CALM = 12, RACE = 70;
+/** That far from where they were looked at from, houses of which only a part has its joinery are made again. */
+const AGAIN = 9;
 /** A tile that lies wholly behind others needs level 1 only this near, where its houses still throw shadows. */
 const BEHIND = 180;
 /** Before the first picture nobody asks for tiles farther than this until it is known what they are hidden by. */
@@ -578,7 +582,7 @@ export class Houses {
       const d = away2(T, o + 7, x, y, z), e = d < close2 ? away2(T, o + 1, x, y, z) : Infinity;
       const want = f === TILED && hidden[h] ? TILED : e < (f === FINE ? fineHeld2 : fine2) ? FINE : d < (f === TILED ? own2 : held2) ? OWN : TILED;
       if (want >= OWN && !body[OWN][h] && !(asked[h] & 2)) own.push([d, h]);
-      if (want === FINE && !body[FINE][h] && !(asked[h] & 4)) fine.push([e, h]);
+      if (want === FINE && !(asked[h] & 4) && (!body[FINE][h] || S.cut.size && this.past(S.cut.get(h)))) fine.push([e, h]);
       if (next[h] === NONE) {
         const best = body[want]?.[h] ? want : want && body[OWN][h] ? OWN : TILED;
         if (best !== f && jump) { now[h] = best; this.pictured++; this.formed++; }
@@ -599,9 +603,15 @@ export class Houses {
     return calm;
   }
 
+  /** Whoever looks has gone so far from there that the shops around him have to be made again. */
+  private past(c: [number, number] | undefined): boolean {
+    return !!c && (this.at.x - c[0]) ** 2 + (this.at.z - c[1]) ** 2 > AGAIN * AGAIN;
+  }
+
   /** Nobody shows these houses one by one any more. */
   private empty(S: Street): void {
     for (const f of S.body) for (let h = 0; h < f.length; h++) { this.free(f[h]); f[h] = null; }
+    S.cut.clear();
     S.held = false;
   }
 
@@ -648,12 +658,12 @@ export class Houses {
   }
 
   private askHouses(k: number, S: Street, list: [number, number][], form: number, most: number): void {
-    const t = this.tiles[k], some = list.sort((a, b) => a[0] - b[0]).slice(0, most).map((e) => e[1]), first = Math.sqrt(list[0][0]), bit = 1 << form;
+    const t = this.tiles[k], some = list.sort((a, b) => a[0] - b[0]).slice(0, most).map((e) => e[1]), first = Math.sqrt(list[0][0]), bit = 1 << form, eye: [number, number] = [this.at.x, this.at.z];
     for (const h of some) S.asked[h] |= bit;
     this.busy++;
     this.waiting++;
     const there = () => t.street === S;
-    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: 0, ask: { ids: some.map((h) => S.T[h * ROW]), fine: form === FINE, at: [t.i * TILE, t.j * TILE] } }, () => (there() && this.far[k] < this.reach.own * 1.4 ? first : Infinity)).then((d) => {
+    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: 0, ask: { ids: some.map((h) => S.T[h * ROW]), fine: form === FINE, at: [t.i * TILE, t.j * TILE], eye: [eye[0] - t.i * TILE, eye[1] - t.j * TILE] } }, () => (there() && this.far[k] < this.reach.own * 1.4 ? first : Infinity)).then((d) => {
       this.busy--;
       this.waiting--;
       // now somebody can ask for more
@@ -662,8 +672,12 @@ export class Houses {
         const mine = d?.filter((m) => m.name.endsWith(` ${S.T[h * ROW]}`));
         // nothing came for a house that is there: don't ask again, and don't wait for it either
         if (!mine?.length || !there()) { if (d && !mine?.length) S.asked[h] |= 8; else S.asked[h] &= ~bit; continue; }
-        const dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
-        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; this.news(k); if (there()) { S.body[form][h] = b; S.held = true; } else this.free(b); });
+        const cut = d!.some((m) => m.name === `cut:${S.T[h * ROW]}`), dist = () => { const { x, y, z } = this.at, a = Math.sqrt(away2(S.T, h * ROW + 7, x, y, z)); return there() && a < this.reach.own * this.fits[0] * KEEP[0] && (form === OWN || !this.fast) ? a : Infinity; };
+        this.put(mine, 0, dist, (b) => { S.asked[h] &= ~bit; this.news(k); if (!there()) { this.free(b); return; }
+          // it takes the place of the one that was made for another place, if it has found room
+          if (b || !S.body[form][h]) { this.free(S.body[form][h]); S.body[form][h] = b; }
+          if (form === FINE && cut) S.cut.set(h, eye);
+          S.held = true; });
       }
     });
   }
@@ -672,7 +686,7 @@ export class Houses {
     if (!T?.length || !B) return null;
     const n = T.length / ROW, m = B.length / BLOCK, veil = view.horizon && !view.off && !this.thick ? 1 : 0;
     // until somebody has looked, nothing can be seen of them one by one, but all together
-    return { T, B, n, now: new Uint8Array(n), next: new Uint8Array(n).fill(NONE), asked: new Uint8Array(n), hidden: new Uint8Array(n).fill(veil), body: [[], Array<Body | null>(n).fill(null), Array<Body | null>(n).fill(null)], held: false, hid: new Uint8Array(m), dark: new Uint8Array(m), own: new Uint8Array(m) };
+    return { T, B, n, now: new Uint8Array(n), next: new Uint8Array(n).fill(NONE), asked: new Uint8Array(n), hidden: new Uint8Array(n).fill(veil), body: [[], Array<Body | null>(n).fill(null), Array<Body | null>(n).fill(null)], cut: new Map(), held: false, hid: new Uint8Array(m), dark: new Uint8Array(m), own: new Uint8Array(m) };
   }
 
   /** The box around a tile, with room for what the finer levels add. */

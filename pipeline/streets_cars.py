@@ -235,6 +235,23 @@ def outline(x, z, h, k, grow=0.0):
     return shapely.Polygon([[x, z] + f * a * (L0 / 2 + grow) + r * b * (W0 / 2 + grow) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
 
 
+def on_beds(boxes) -> np.ndarray:
+    """Which of these outlines stand on the paths and beds of front yards, or on planted banks (WORK/ground_yards_plan.pkl, ground_lot_banks.pkl)."""
+    import shapely
+
+    bad, soil = np.zeros(len(boxes), bool), []
+    f, b = WORK / "ground_yards_plan.pkl", WORK / "ground_lot_banks.pkl"
+    if f.exists():
+        soil += [y["poly"] for y in pickle.loads(f.read_bytes())["faces"]]
+    if b.exists():
+        soil += [q[0] for q in pickle.loads(b.read_bytes())]
+    if soil and len(boxes):
+        i, k = shapely.STRtree(soil).query(boxes, predicate="intersects")
+        a = np.bincount(i, shapely.area(shapely.intersection(np.array(boxes, object)[i], np.array(soil, object)[k])), len(boxes))
+        bad = a > .3
+    return bad
+
+
 def lots(others=(), crowd=()) -> Props:
     """Cars in the bays of the parking lots (WORK/lots.json). `others`: rows of the cars that stand in the streets, `crowd`: (x, z) of trees, posts and all else."""
     import shapely
@@ -283,7 +300,7 @@ def lots(others=(), crowd=()) -> Props:
     under = ground(pt.reshape(-1, 2)).reshape(9, -1)
     curb = masks().curb(pt[:, :, 0].ravel(), pt[:, :, 1].ravel()).reshape(9, -1).max(0)
     boxes, last = [outline(*c[0], c[1], c[2]) for c in cars], []
-    dead = np.zeros(len(cars), bool)
+    dead, beds = np.zeros(len(cars), bool), on_beds(boxes)
     tree = shapely.STRtree(boxes)
     for n, (c, a, k, key, behind) in enumerate(cars):
         L0, W0, _ = BODY[k]
@@ -292,7 +309,7 @@ def lots(others=(), crowd=()) -> Props:
         roll = float(np.arctan2(y[[0, 2]].mean() - y[[1, 3]].mean(), W0 * .84))
         warp = abs(y[0] - y[1] - y[2] + y[3]) / 4
         plane = np.array([y.mean() + (y[:2].mean() - y[2:].mean()) / (L0 * .6) * L0 / 2 * i + (y[[0, 2]].mean() - y[[1, 3]].mean()) / (W0 * .84) * W0 / 2 * j for i, j in uv])
-        why = ("on a kerb or in the street" if curb[n] > -.05 else "ground is something else" if not soil[n]
+        why = ("on a kerb or in the street" if curb[n] > -.05 else "ground is something else" if not soil[n] or beds[n]
                else "tree or post" if len(posts.query(boxes[n].buffer(.35), predicate="intersects"))
                else "wall" if len(walls.query(boxes[n].buffer(.08), predicate="intersects"))
                else "ground not even" if warp > .05 or np.abs(under[:, n] - plane).max() > .14 or abs(pitch) > .16 or abs(roll) > .16
