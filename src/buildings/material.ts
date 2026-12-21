@@ -17,7 +17,8 @@ import { refine } from "../core/finer";
 import { type Bundle, fillArray, LayerTexture, openBundle } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { FarArray } from "./far";
-import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
+import { FURNITURE_GLSL } from "./furniture";
+import { DEEP_ROOMS, FURNITURE, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
 import { loadSkyline } from "./skyline";
@@ -189,6 +190,8 @@ export class FacadePlugin extends MaterialPluginBase {
           const bool F_HIDE = false;
           #endif
           flat varying vec4 vFtrim; flat varying vec4 vFwin; flat varying vec4 vFwin2; flat varying vec2 vFhome;
+          #else
+          ${FURNITURE_GLSL}
           #endif`,
         CUSTOM_VERTEX_MAIN_END: /* glsl */ `
           vFtint = ftint; vFdat = fdat.zw; vFid = floor(fdat.xyw * 255.0 + 0.5); vFuv = houseUv(fuv, position.w, int(vFid.x));
@@ -200,6 +203,8 @@ export class FacadePlugin extends MaterialPluginBase {
           // light on the pavement is no room, and by day there is none
           if (vFwin2.w > ${USE.spill - 0.5} && (F_HIDE || fClock.y <= 0.0)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           #endif
+          #else
+          if (int(vFid.x) == ${FURNITURE}) { vPositionW = furnitureAt(fuv, vPositionW, vEyePosition.xyz); gl_Position = vPositionW.y < -1e5 ? vec4(2.0, 2.0, 2.0, 1.0) : viewProjection * vec4(vPositionW, 1.0); }
           #endif`,
       };
     return {

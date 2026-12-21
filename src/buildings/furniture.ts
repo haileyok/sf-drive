@@ -42,6 +42,22 @@ export function roomOf(byte: number): number {
 const DEEP = 6;
 
 /**
+ * For the vertices. The rooms behind the two fronts of a corner shop lie one in the other, and so do those of shops that turn their backs to each other: each front's furniture is there
+ * only for who stands before it, or in the recess of its door, and shows only through that front. A corner that would be seen past the end of the front goes along the front to the line
+ * of sight that just meets the end: so the thing is cut off there, behind the post. `uv`: metres along the front (16 at its left end) and 128 for every tenth of a metre of its width;
+ * metres behind it and 16 for every 4096th of a turn from east to its direction. The answer is far below the ground for what isn't drawn at all.
+ */
+export const FURNITURE_GLSL = /* glsl */ `
+vec3 furnitureAt(vec2 uv, vec3 P, vec3 eye) {
+  float w = floor(uv.x / 128.0), k = floor(uv.y / 16.0), a = k * 0.00153398079, u = uv.x - w * 128.0 - 16.0, d = uv.y - k * 16.0;
+  vec2 t = vec2(cos(a), sin(a)), e = eye.xz - P.xz; w *= 0.1;
+  float along = u + dot(e, t), before = dot(e, vec2(t.y, -t.x)) - d;
+  if (before < 0.05) return before > -1.5 && along > 0.0 && along < w ? P : vec3(0.0, -1e6, 0.0);
+  float c = along * d + u * before, slide = c < 0.0 ? -along * d / before - u : c > w * (d + before) ? w + (w - along) * d / before - u : 0.0;
+  return vec3(P.x + t.x * slide, P.y, P.z + t.y * slide);
+}`;
+
+/**
  * Puts the furniture of a shop behind its front: `u` is the middle of the front, w and h how wide and high the room is, `door` the stretch where the recess before the door comes in,
  * `inn` how far. What is small keeps its size in a wide or high room and stands farther from the next thing, for the rest the room is stretched like its picture.
  * False when there is none.
@@ -49,6 +65,8 @@ const DEEP = 6;
 export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: number, w: number, h: number, door: [number, number] | null, inn: number): boolean {
   const R = rooms?.[roomOf(byte)];
   if (!R) return false;
+  // where each corner lies before its front, and which front that is: they show only through that one (`FURNITURE_GLSL`)
+  const broad = Math.min(1000, Math.round(w * 10)) * 128, turn = (Math.round((Math.atan2(F.tz, F.tx) / (2 * Math.PI)) * 4096) & 4095) * 16, left = u - w / 2 - 16;
   // as the shader mirrors the picture
   const y = Math.fround(byte) * 0.754878, flip = y - Math.floor(y) > 0.5 ? 1 : -1, sx = w / R.W, sy = h / R.H, sz = DEEP / R.D, B = s.solid, { tx, tz, nx, nz } = F, half = R.W / 2;
   for (const g of R.groups) {
@@ -67,7 +85,7 @@ export function furniture(s: Sink, F: Frame, byte: number, u: number, floor: num
       const q3 = q * 3, i3 = i * 3, i4 = i * 4, x = u + flip * (ax * sx + (P[q3] * 0.001 - ax) * fx), d = -P[q3 + 1] * 0.001 * sz, a = N[q3] * flip, b = -N[q3 + 1];
       pos[i3] = F.ox + tx * x + nx * d; pos[i3 + 1] = floor + az * sy + (P[q3 + 2] * 0.001 - az) * fz; pos[i3 + 2] = F.oz + tz * x + nz * d;
       nor[i4] = tx * a + nx * b; nor[i4 + 1] = N[q3 + 2]; nor[i4 + 2] = tz * a + nz * b;
-      uv[i * 2] = uv[i * 2 + 1] = 0;
+      uv[i * 2] = broad + Math.max(0, Math.min(127.9, x - left)); uv[i * 2 + 1] = turn + Math.max(0, Math.min(15.9, -d));
       tint[i4] = C[q3]; tint[i4 + 1] = C[q3 + 1]; tint[i4 + 2] = C[q3 + 2]; tint[i4 + 3] = 255;
       dat[i4] = FURNITURE; dat[i4 + 1] = byte; dat[i4 + 2] = L[q * 2]; dat[i4 + 3] = L[q * 2 + 1];
     }
