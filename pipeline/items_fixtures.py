@@ -1,6 +1,6 @@
 """What is fixed to walls and stands on roofs: runs src/buildings/dev/fixtures.ts over all building tiles.
 
-  python items_fixtures.py [tile ...]      -> WORK/fixtures.json {tile: [[kind, look, x, y, z, heading, scale], ...]}
+  python items_fixtures.py [tile ...]      -> $FIXTURES or WORK/fixtures.json {tile: [[kind, look, x, y, z, heading, scale], ...]}
 
 Run after the buildings and whenever the item catalogue has grown, then items_place.py, which adds the rows to public/data/items.
 """
@@ -77,6 +77,7 @@ def open_walls(only=()):
 
 
 def run(only=()):
+    assert not only or os.environ.get("FIXTURES"), "a few tiles only: name a file of your own in FIXTURES"
     b = REPO / f"node_modules/.sf-fixtures-{os.getpid()}"          # in node_modules, so that the bundle finds its packages; several worktrees share those, so each run has its own
     subprocess.run(["npx", "vite", "build", "--configLoader", "native", "--ssr", "src/buildings/dev/fixtures.ts", "--outDir", str(b), "--emptyOutDir", "--logLevel", "error"],
                    cwd=REPO, check=True, env=dict(os.environ, NODE_ENV="production"))

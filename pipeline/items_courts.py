@@ -227,7 +227,7 @@ def bays(P, near):
             n["gates"] += put(P, "pay_station", g + inn * 1.6 + s * 4.1, -s, (*key, "pay"), clear=.4, place="parking_lot")
         yard = all(items_ground.name(g + inn * 3 + s * e) in ("asphalt", "paved") for e in (-1.6, 0, 1.6))      # the gate of some lots is the middle of a street
         if yard and len(b) > 9 and rnd("arm", *key) < (.4 if private else .2):
-            n["gates"] += put(P, "gate_arm", g + inn * 2.6 + s * 1.7, -inn, (*key, "arm"), 1 if rnd("up", *key) < .45 else 0, place="parking_lot")
+            n["gates"] += put(P, "gate_arm", g + inn * 2.6 - s * 1.6, -inn, (*key, "arm"), 1 if rnd("up", *key) < .45 else 0, place="parking_lot")
         elif yard and rnd("bump", *key) < .3:
             n["gates"] += put(P, "speed_bump", g + inn * 3.0, -inn, (*key, "bump"), place="parking_lot")
         if rnd("pipes", *key) < .35:                                                   # where the water comes onto the lot

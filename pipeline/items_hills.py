@@ -376,7 +376,7 @@ def dogs(S, F):
             done = False
             for s in ((1, -1) if rnd("s", *key) < .5 else (-1, 1)):      # it looks at the house or at the street
                 c = posts[i] + u * s * .62
-                if P.free(c, .19) and P.free(c + u * s * .3, .25) and S.put("dog", c, turned(u * s) + (rnd("h", *key) - .5) * .3, key, "animals", n * 5 + int(3 * rnd("l", *key)), size=1, ground={"sidewalk", "paved", "path"}):
+                if P.free(c, .19) and P.free(c + u * s * .3, .25) and S.put("dog", c, turned(u * s) + (rnd("h", *key) - .5) * .08, key, "animals", n * 5 + int(3 * rnd("l", *key)), size=1, ground={"sidewalk", "paved", "path"}):
                     P.block(c, .5)
                     n, done = n + 1, True
                     break
