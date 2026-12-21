@@ -32,9 +32,9 @@ export interface Ctx {
   shops?: { F: Frame; u0: number; u1: number; key: number }[];
   /** next to the camera: joinery as geometry */
   fine?: boolean;
-  /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
   /** x, z, distance: fronts and shops farther from there than that have none */
   eye?: readonly [number, number, number];
+  /** how high above the pavement its windows have joinery: a whole block of flats would have more than a million corners, and nobody stands close to its fifth floor */
   low: number;
   /** and how high they are more than a picture on the wall */
   high: number;
