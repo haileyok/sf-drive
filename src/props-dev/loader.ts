@@ -73,9 +73,9 @@ export async function loadManifest(base: string): Promise<Manifest> {
 /** The file with the forms that everything needs. */
 export const farFile = (e: ManifestEntry): string => e.light ?? e.glb;
 
-const pixels = new WeakMap<Scene, { white: Texture; flat: Texture; orm: Texture }>();
+const pixels = new WeakMap<Scene, { white: Texture; cut: Texture; flat: Texture; orm: Texture }>();
 /** Maps of one pixel that change nothing. */
-function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
+function plain(scene: Scene): { white: Texture; cut: Texture; flat: Texture; orm: Texture } {
   const have = pixels.get(scene);
   if (have) return have;
   const px = (r: number, g: number, b: number, srgb: boolean) => {
@@ -83,14 +83,14 @@ function plain(scene: Scene): { white: Texture; flat: Texture; orm: Texture } {
     t.gammaSpace = srgb;
     return t;
   };
-  const all = { white: px(255, 255, 255, true), flat: px(128, 128, 255, false), orm: px(255, 255, 255, false) };
+  const all = { white: px(255, 255, 255, true), cut: px(255, 255, 255, true), flat: px(128, 128, 255, false), orm: px(255, 255, 255, false) };
   pixels.set(scene, all);
   return all;
 }
 
 const shared = new WeakMap<Scene, Map<string, PBRMaterial>>();
 /** The one material of this slot, if the manifest lists it; made on first use. */
-function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
+export function slotMaterial(scene: Scene, base: string, manifest: Manifest, slot: string): PBRMaterial | null {
   const d = manifest.materials?.[slot];
   if (!d) return null;
   const all = shared.get(scene) ?? shared.set(scene, new Map()).get(scene)!;
@@ -111,7 +111,7 @@ function sharedMaterial(scene: Scene, base: string, manifest: Manifest, slot: st
   // stops the picture for 50 to 200 ms when its first prop comes into view.
   const one = plain(scene);
   if (d.color.startsWith("#")) m.albedoColor = Color3.FromHexString(d.color).toLinearSpace();
-  m.albedoTexture = d.color.startsWith("#") ? one.white : tex(d.color, true);
+  m.albedoTexture = d.color.startsWith("#") ? (d.cutoff === undefined ? one.white : one.cut) : tex(d.color, true);
   m.bumpTexture = d.normal ? tex(d.normal, false) : one.flat;
   m.metallic = d.metallic ?? (d.orm ? 1 : 0);
   m.roughness = d.roughness ?? (d.orm ? 1 : 0.8);
@@ -167,7 +167,7 @@ async function fromWorker(scene: Scene, base: string, manifest: Manifest, file: 
     await turn(d.index.byteLength + (d.packed?.bytes.byteLength ?? 0));
     const m = toMesh(d.name, d, scene);
     if (d.material !== "shade") {
-      const mat = (m.material = sharedMaterial(scene, base, manifest, d.material)!);
+      const mat = (m.material = slotMaterial(scene, base, manifest, d.material)!);
       m.sideOrientation = Material.ClockWiseSideOrientation;      // as Babylon's loader says for a left-handed scene
       m.hasVertexAlpha = d.attributes.color?.size === 4;
       if (mat.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
@@ -198,7 +198,7 @@ async function fromBabylon(scene: Scene, base: string, manifest: Manifest, file:
     vd.transform(w);
     vd.applyToMesh(m, false);
     m.computeWorldMatrix(true);
-    const own = m.material, one = own && sharedMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
+    const own = m.material, one = own && slotMaterial(scene, base, manifest, own.name.replace(/\.\d+$/, ""));
     if (one) m.material = one;
     if (one?.name.startsWith("paint")) StreetMirror.for(scene).watch(m);
     m.setEnabled(false);

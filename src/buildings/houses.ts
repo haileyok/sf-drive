@@ -343,7 +343,7 @@ export class Houses {
   /** tiles whose houses are still to be asked about one by one */
   private readonly rest: number[] = [];
   /** until the first picture is there (`release`) tiles that nobody can see from where it is taken aren't asked for */
-  private early = !view.off && !new URLSearchParams(location.search).has("early");
+  private early = !view.off && !/[?&](early|thick)\b/.test(location.search);
   private roofs = false;
   /** something has come or gone: whoever isn't as he should be looks again */
   private stir = true;
@@ -420,9 +420,9 @@ export class Houses {
     const p = this.flat;
     return { pages: p.length, mb: Math.round(p.reduce((a, q) => a + q.bytes, 0) / 1e6), jobs: this.jobs.length, full: p.map((q) => `${q.name} ${Math.round(q.verts.used * 100)}% ${Math.round(q.index.used * 100)}%`), fits: this.fits.map((f) => +f.toFixed(2)) };
   }
-  /** The houses along the street are there. */
+  /** The houses along the street are there, and before the first picture whatever else can be seen from it, in its plainest form at least: no town without its towers. */
   get around(): boolean {
-    return this.tiles.every((t, k) => this.far[k] > 110 || t.now === 1 || t.fails > 2);
+    return this.tiles.every((t, k) => t.fails > 2 || (this.far[k] > 110 ? !this.early || t.now !== NOTHING || (this.known && this.hid[k] === 1) : t.now === 1));
   }
   get settled(): boolean {
     return this.calm;
@@ -439,6 +439,7 @@ export class Houses {
     // elsewhere there may be room again
     if (step) for (let g = 0; g < 3; g++) if (F[g] < 1) F[g] = leap ? 1 : Math.min(1, F[g] + step / 700);
     if (leap || this.way - this.measured > 3) this.measure(leap);
+    if (this.early && view.horizon?.blind) this.release();
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);
     if (leap || fast !== this.fast) { this.fast = fast; this.again(); }
     if (leap) {
