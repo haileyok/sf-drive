@@ -148,6 +148,9 @@ def ground():
     b = np.zeros_like(m)
     land = heights()
     rasterize([(g, 1) for g in obstacles(land)], out=b, transform=AT)
+    banks = WORK / "ground_lot_banks.pkl"                         # planted slopes of the lots; the stairs beside them aren't among them
+    if banks.exists():
+        rasterize([(q[0], 1) for q in pickle.loads(banks.read_bytes())], out=b, transform=AT)
     b[houses(land)] = 1
     walk &= b == 0
     trail = (t == 1) & (b == 0)
