@@ -347,6 +347,8 @@ export class Houses {
   /** until the first picture is there (`release`) tiles that nobody can see from where it is taken aren't asked for */
   private early = !view.off && !/[?&](early|thick)\b/.test(location.search);
   private facing = -Infinity;
+  /** the pages of far tiles in the first picture, all in one file (`begin`) */
+  private book: Promise<((id: string) => Uint8Array | undefined) | null> | null = null;
   private roofs = false;
   /** something has come or gone: whoever isn't as he should be looks again */
   private stir = true;
@@ -508,7 +510,18 @@ export class Houses {
   }
 
   /** The first picture is there: now all the others may come. */
-  release(): void { this.early = false; this.again(); }
+  release(): void { this.early = false; this.book = null; this.again(); }
+
+  /** Whoever begins where the file was made for (pipeline/buildings_first.py) has it come before asking for tiles one by one; without it they all come by themselves. */
+  begin(url: string): void {
+    if (!this.early) return;
+    this.book = (async () => {
+      const r = await fetch(url);
+      if (!r.ok || /html/.test(r.headers.get("content-type") ?? "")) return null;
+      const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true), of = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Record<string, [number, number] | undefined>;
+      return (id: string) => { const at = of[id]; return at && new Uint8Array(b, 4 + n + at[0], at[1]).slice(); };
+    })().catch((e) => { console.warn(`the far houses come one by one: ${url}`, e); return null; });
+  }
 
   /** All tiles look again. */
   private again(): void { this.due.fill(this.firstDue = 0); }
@@ -611,7 +624,8 @@ export class Houses {
     // how high its houses are is known with level 3, and with that whether anything of it can be seen
     const later = () => (this.far[k] > BEHIND && t.state[3] !== "there" ? 500 : 40 * (level - 1));
     const wanted = level === 3 ? () => this.far[k] + 300 : () => (t.want <= level && this.far[k] < (level === 1 ? this.reach.one : this.reach.two) * 1.2 ? this.far[k] + later() : Infinity);
-    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: level as 1 | 2 | 3, ask: { rows: level === 1, at: [t.i * TILE, t.j * TILE] } }, wanted).then((d) => {
+    const go = (page?: Uint8Array) => this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, page, lod: level as 1 | 2 | 3, ask: { rows: level === 1, at: [t.i * TILE, t.j * TILE] } }, wanted);
+    void (this.book && level === 3 && this.far[k] > this.reach.two ? this.book.then((of) => go(of?.(t.id))) : go()).then((d) => {
       this.waiting--;
       this.news(k);
       if (!d) { t.state[level] = "none"; if (wanted() < Infinity) t.fails++; return; }

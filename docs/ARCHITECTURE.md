@@ -57,9 +57,10 @@ Offsets are relative to the first byte after the JSON and are multiples of 4. At
 
 Large files that are read in a worker have a small form (`pipeline/sfm_small.py`, `src/core/sfmSmall.ts`; `sfm.read` in Python unfolds it as well):
 corners in the order of their first use, only differences are written, folded (zigzag) and with the low bytes before the high ones. It packs to a
-quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from`, `up` normals that never point down (x and z, y follows), `stretch`
+quarter to a half of the plain form. Types: `z16` positions in steps of `step` metres after `from` (`z24` where the jumps are longer), `z8` bytes, `same` one value for all corners, `up` normals that never point down (x and z, y follows), `stretch`
 the backdrop's UVs, worked out from x and z; index `z16` = distance behind the highest corner so far. A mesh with `blocks` instead of attributes holds
 outlines of houses with foot and top, from which the reader builds walls and roofs.
+The ground's tiles, paint and wear stay plain in `public/data`; `tools/squeeze_ground.py` gives them this form in every play copy (`tools/play.sh`), 4 mm exact, 2 mm in height.
 
 ## Outputs
 
@@ -237,6 +238,8 @@ runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a fram
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 9 MB for the whole city, the nearest first; the workers build the rest.
 Before the first picture only the tiles come that it shows: near ones, and farther away those ahead that the horizon doesn't hide, whose height `solid.webp` tells beforehand (`Horizon.roofs`,
 `Houses.first`); the street waits for them (`around`), so the skyline stands in the first picture. `Houses.release()` lets the others come. `?early` asks for all at once, as before.
+Where a visit begins when nothing is said about it, the far ones of them come in one file, `data/buildings/first.bin` (`pipeline/buildings_first.py`; `tools/play.sh` makes it in every copy): two hundred
+round trips less.
 The pictures: `first.bin` holds every one of the walls and rooms with 256 pixels a side (0.9 MB); the large ones take their places one by one while one plays, walls first (`SHARP` in `material.ts`,
 `core/finer.ts`), rooms out of `rooms.bin`. Run `blender/facades/bundle.py <folder>` whenever one of `a_`, `n_` or `w_` has changed; `?sharp` starts with the large ones. `dev/near.ts` tells how many
 pixels a start at another place would need.

@@ -98,7 +98,8 @@ export type TileRequest =
   | { id: number; type: "sfm"; url: string; join?: number }
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
-  | { id: number; type: "buildings"; url: string; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
+  /** `page`: the text behind `url`, if it is there already */
+  | { id: number; type: "buildings"; url: string; page?: Uint8Array; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
   | ({ id: number } & ItemRequest)
   | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean; wide: number };
 
@@ -116,8 +117,9 @@ function remember<K, V>(m: Map<K, V>, k: K, n: number, make: () => V): V {
 
 // ---- houses: the descriptions used last; near the camera they are built one by one ----
 const houses = new Map<string, Promise<unknown>>();
-async function plan(url: string): Promise<unknown> {
+async function plan(url: string, page?: Uint8Array): Promise<unknown> {
   try {
+    if (page) return JSON.parse(new TextDecoder().decode(page));
     const r = await fetch(url);
     if (r.status === 404) return null; // no such tile
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -234,7 +236,7 @@ async function run(q: TileRequest): Promise<MeshData[]> {
     const load = modules["../buildings/index.ts"];
     if (!load) return [];
     buildings ??= load().catch((e) => { buildings = null; throw e; });
-    const { buildTile, furnish } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url));
+    const { buildTile, furnish } = await buildings, d = await remember(houses, q.url, 10, () => plan(q.url, q.page));
     // what stands in the shops comes with the first house that one gets that near to
     if (q.ask?.fine) await furnish(new URL("../../assets/facades/furniture.bin", q.url).href);
     return d ? buildTile(d, q.lod, q.ask) : [];
