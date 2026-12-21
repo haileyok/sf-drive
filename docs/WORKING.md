@@ -79,6 +79,8 @@ A browser on a Mac draws through ANGLE on Metal (its source: `src/libANGLE/rende
 
 `tools/metal.mjs` flies a kilometre at 25 m/s and counts what a Mac would have to copy and how often it would wait. A Mac also takes four or five frames ahead of its card:
 `room()` in lag.ts begins a frame only when the card will be ready for it. `&bench` in the address measures on the player's own computer what each part of the picture costs.
+`node tools/landmark-writes.mjs <url> name,name` needs no graphics card: it lists what of a landmark is written to the card after its first draw, and the longest index list. Nothing should
+be on its list but the packer's scratch picture (writes into pictures don't wait) and the hands of the clocks (4 kB).
 
 ## Light at night
 
