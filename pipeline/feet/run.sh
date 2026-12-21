@@ -12,4 +12,4 @@ $P $H/beds.py; $P $H/bare.py; HALF=.52 ROOM=.75 $P $H/room.py bare.json --write
 $P -c "import json; json.dump([[*q[:3], 9, 2, .5] for q in json.load(open('bare_left.json'))], open('left.json', 'w'))"; $P $H/under.py left.json; $P $H/soft.py left_c.json --write
 woods() { (cd $H/../.. && node tools/woods.mjs "$SF_OUT" "$T"); }                # which look each tree has, as the game picks it
 woods; $P $H/canopies.py "$T" --write; woods; $P $H/canopies.py "$T"
-$P $H/yards.py --write; $P $H/beds.py; $P $H/no_grate.py --write
+$P $H/yards.py --write; $P $H/beds.py; $P $H/no_grate.py --write; woods
