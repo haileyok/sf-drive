@@ -352,7 +352,7 @@ def lots(P, near, houses):
                 out = np.array([u[1], -u[0]])
                 o = a + u * L * (.25 + .5 * rnd("o", *key))
                 if inner.contains(shapely.Point(o + out * 1.6)):
-                    P.group("loading_dock" if rnd("k", *key) < .5 else "alley", 2 + int(3 * rnd("n", *key)), key, o + out * .02, u, out, min(6, L * .5), True, "dumpster" if rnd("f", *key) < .3 else None, .4)
+                    P.group("loading_dock" if rnd("k", *key) < .5 else "alley", 2 + int(3 * rnd("n", *key)), key, o + out * .02, u, out, min(6, L * .5), True, "trash_compactor" if L > 16 and rnd("tc", *key) < .14 and "trash_compactor" in P.cat else "dumpster" if rnd("f", *key) < .3 else None, .4)
                     n += 1
         # cones that keep a bay or two free
         if rnd("cones", t["osm"]) < .3:
@@ -526,6 +526,8 @@ def markets(P, near, houses):
                 n += 1
                 if rnd("x", *k) < .45:                                                # what found no room under it
                     S.put(S.some("produce_crate banana_box flower_buckets melon_bin fruit_stand sandwich_board herb_crate", 1), 1.2 * (rnd("xu", *k) - .5), 2.0)
+                elif rnd("x", *k) < .8 and "farm_table" in P.cat:                       # honey, eggs, soap: a table of its own before the crates
+                    S.put("farm_table", .5 * (rnd("xu", *k) - .5), 2.1)
     return n
 
 
