@@ -20,6 +20,7 @@ taskset -c 0-11,24-35 nice -n 19 "$HOME/scratch-ref/sf-drive/venv/bin/python" -B
 taskset -c 0-11,24-35 nice -n 19 "$HOME/scratch-ref/sf-drive/venv/bin/python" "$REPO/tools/squeeze_ground.py" "$D/data"      # the ground's tiles: half as large
 UV_THREADPOOL_SIZE=24 taskset -c 0-11,24-35 nice -n 19 node "$REPO/tools/brotli.mjs" "$D"
 [ -f "$D/index.html" ] && [ -d "$D/data/ground" ]
+( cd "$REPO" && [ "$(nice)" -le 5 ] && tools/gpu.sh node tools/first_files.mjs "$D" ) || echo "play.sh: no list of the first files, the first picture comes later" >&2      # what index.html asks for at once
 [ -n "$STAY" ] && { echo "$D (not switched over: STAY is set)"; exit; }
 ln -sfn "$D" "$P/next" && mv -Tf "$P/next" "$P/current"
 ls -1dt "$P"/[0-9]* | tail -n +3 | xargs -r rm -rf      # the last two stay

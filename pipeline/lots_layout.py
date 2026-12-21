@@ -95,6 +95,8 @@ def run():
             if k != "parked_car" and k != "scooter":
                 stands += [(r[0] + i * 256, r[2] + j * 256) for r in rows]
     st = shapely.STRtree(shapely.points(stands))
+    walls = [shapely.LineString([w["a"], w["b"]]).buffer(.25) for w in pickle.loads((WORK / "ground_drops.pkl").read_bytes())["walls"]]
+    wt = shapely.STRtree(walls)                                                    # a car park on two levels has a wall between them
     m, lots, taken = masks(), [], []
     for g, t in areas:
         if t.get("amenity") != "parking" or t.get("parking") in ("underground", "multi-storey", "street_side", "lane", "rooftop") or t.get("building") or t.get("covered") == "yes":
@@ -102,7 +104,7 @@ def run():
         for part, g1 in enumerate(shapely.get_parts(g.buffer(0))):
             if g1.area < 120 or g1.geom_type != "Polygon":
                 continue
-            block = [houses[i].buffer(.5) for i in ht.query(g1, predicate="intersects")] + [green.geometries[i] for i in green.query(g1, predicate="intersects")]
+            block = [houses[i].buffer(.5) for i in ht.query(g1, predicate="intersects")] + [green.geometries[i] for i in green.query(g1, predicate="intersects")] + [walls[i] for i in wt.query(g1, predicate="intersects")]
             free = g1.buffer(-.15).difference(shapely.union_all(block)) if block else g1.buffer(-.15)
             if free.area < 100:
                 continue

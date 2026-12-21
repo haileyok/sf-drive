@@ -25,6 +25,7 @@ CLOTH = lambda: plain("lm_cloth", "#ffffff", .82, 0, double=True)
 LET = lambda: plain("davies_letters_glow", "#c79a45", .3, .85, "#ffcf86", 1.6)
 LAMP = lambda: plain("davies_lamp_glow", "#e8e0cc", .3, 0, "#ffd9a0", 6.0)
 HALL = Rooms(61, .97, -2)
+FOYER = Hall("davies_rooms_windows", (4 * 2.005, 3.42, 8.5), (74, 86, 72), 1.7, .97, 61, (0, 1))   # two storeys behind each of the two bands of glass
 Z1, Z2, Z3, Z4, Z5 = 3.0, 9.8, 11.9, 18.7, 24.3                 # foot of the lower glass, its head, foot and head of the upper glass, edge of the roof
 D1, D2 = -.62, -1.15                    # planes of the two glass walls
 PIT = 2.005
@@ -54,6 +55,17 @@ WORDS = ["SYMPHONY", "STRINGS", "CHORUS", "BRASS", "ORGAN", "WINDS", "CELLO"]
 TINTS = ["#7a2530", "#1f4a5c", "#8a6418", "#3c3a63", "#2c5a45", "#7a4420", "#51283f"]
 
 
+def foyer(B, w, i, j, a, b, n, z0, z1, d):
+    """a pane before two storeys and the edge of the floor between them; one room behind four panes"""
+    m, h = z0 + 3.3, FOYER.size[1]
+    k = j // 4
+    c = w.L * min(k * 4 + 2, n - 2) / n
+    for q, (p, e) in enumerate(((z0, m), (m + .22, z1))):
+        FOYER.pane(B, w, a, b, p, e, d, (i, k, z0, q), c, p - .02 if q else m + .12 - h)
+    with B.paint(raw("#55514a"), 0):
+        w.rect(a, b, m, m + .22, CON(), d)
+
+
 def front(B):
     f = B.fine
     W = walls(B)
@@ -73,6 +85,7 @@ def front(B):
                         P = [w.P(u, -.6, -.12), w.P(u, -.6, -1.0), w.P(u, 2.72, -1.0), w.P(u, 2.72, -.12)]
                         B.raw(P if q else P[::-1], [[0, 1, 2, 3]], [[(0, 0), (.9, 0), (.9, 3), (0, 3)][:: 1 if q else -1]], g)
             shop(B, w, (a + b) / 2, (b - a) / 2 - .03, ground(w, a) + .03, 2.70, -.98, HALL, 1, 1.0, tint=ALU_)
+            w.rect(a, b, ground(w, a) - .1, 2.72, DARK(), -1.01)
             with B.paint(raw("#5a5850"), 0):
                 B.raw([w.P(a, ground(w, a) + .015, .3), w.P(b, ground(w, a) + .015, .3), w.P(b, ground(w, a) + .015, -1.0), w.P(a, ground(w, a) + .015, -1.0)], [[0, 1, 2, 3]], [[(a, 0), (b, 0), (b, 1), (a, 1)]], M.granite)
             if f:
@@ -86,16 +99,14 @@ def front(B):
                         w.slab(a, b, z + .03, z + .77, -.12, -.06, g, "FTB")
         # lower glass
         with B.paint(ALU_, 0):
-            u = HALL(.97, w=.62, top=.02, bottom=.95)
-            w.rect(a, b, Z1, Z2, rooms_mat(), D1, u)
+            foyer(B, w, i, j, a, b, n, Z1, Z2, D1)
             q = "FLR" if f else "F"
             w.slab(a - (.045 if j else 0), a + .045, Z1, Z2, D1, D1 + .16, t, q)
             for z, h in ((Z1, .10), (5.75, .07), (Z2 - .08, .08)):
                 w.slab(a, b, z, z + h, D1, D1 + .13, t, "FTB" if f else "F")
         # upper glass with its concrete fins
         with B.paint(ALU_, 0):
-            u = HALL(.95, w=.62, top=.02, bottom=.95)
-            w.rect(a, b, Z3 + .05, Z4, rooms_mat(), D2, u)
+            foyer(B, w, i, j, a, b, n, Z3 + .05, Z4, D2)
             for z, h in ((Z3 + .05, .10), (13.6, .06), (Z4 - .08, .08)):
                 w.slab(a, b, z, z + h, D2, D2 + .11, t, "FTB" if f else "F")
         if j or i:

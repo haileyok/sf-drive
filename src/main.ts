@@ -68,6 +68,8 @@ import { World } from "./world/world";
 declare global {
   interface Window {
     __ready: boolean;
+    /** what index.html has asked for before there was a program (steady.ts takes it from there) */
+    __early?: Map<string, unknown>;
     /** milliseconds after the start: the loading screen went away; everything was there */
     __street?: number;
     __loaded?: number;
@@ -146,7 +148,7 @@ async function start() {
   let open = () => {}, begun = false;
   const streets = new Promise<void>((r) => { open = () => { begun = true; if (picture || !screen.open) show(); r(); }; });
   let pictured = false;
-  void seen.then(() => { pictured = true; });
+  void seen.then(() => { pictured = true; window.__early?.clear(); });
   const part = (to: Promise<unknown>[], name: string, p: Promise<unknown>) => void to.push(p.catch((e) => console.error(`no ${name}:`, e)).then(() => { performance.mark(name); }));
   part(first, "map of the sky", skyMap.then((t) => { env.skyMap = t; }));
   let field: SkyField | null = null;
@@ -302,7 +304,7 @@ async function start() {
   if (Math.hypot(camera.position.x + 1560, camera.position.z + 250) < 40 && Math.abs(camera.yaw - (80 * Math.PI) / 180) < 0.2) houses.begin("data/buildings/first.bin");
   here = () => ({ walk: !!player?.on, x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: camera.yaw, pitch: camera.pitch, hours: env.hours, paused: env.paused, drive: drive.on });
 
-  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0;
+  let frames = 0, settling = true, street = 0, around = 0, prepared = 0, counted = 0, gaze = 0, aim = 0, even = 0, limit = 0, held = 0;
   const made = new WeakSet<object>();
   /** Can the ground be drawn? It needs two pictures of the whole map and the largest program of all. */
   const floor = () => {
@@ -456,8 +458,12 @@ async function start() {
         if (note("ground", floor())) {
           // The card answers the first pictures late: it finishes a program when something is drawn with it for the first time, and up to two seconds went by with the
           // street in view and nothing moving. So the screen stays while we look round once, and until pictures come evenly.
+          // It looks on when everything in that direction has its program and has been drawn: a billboard behind one's back was a frame of 80 ms at the first turn.
           if (!gaze) { aim = camera.yaw; limit = now + 9000; }
-          if (++gaze < 8) camera.yaw = aim + (Math.ceil((gaze % 7) / 2) * Math.PI) / 2;
+          if (gaze >= 8 || complete() || now > held) {
+            held = now + 700;
+            if (++gaze < 8) camera.yaw = aim + (Math.ceil((gaze % 7) / 2) * Math.PI) / 2;
+          }
           even = gaze > 8 && note("everything in view", complete()) && gap < 90 ? even + 1 : 0;
           if (even >= 6 || (gaze > 8 && now > limit)) { screen.close(); window.__street ??= now; loaded("street", received() / 1e6); show(); }
         }

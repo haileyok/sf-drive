@@ -9,6 +9,8 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import "@babylonjs/core/Materials/standardMaterial";
 import type { Env } from "../../core/env";
 import { onlyShown } from "../../core/drawOrder";
+import { fillArray, LayerTexture, openBundle } from "../../core/textures";
+import { ROOMS } from "../../buildings/layers";
 import { Landmarks } from "../landmarks";
 
 const q = new URLSearchParams(location.search), num = (k: string, d: string) => (q.get(k) ?? d).split(",").map(Number);
@@ -23,8 +25,10 @@ cam.fov = +(q.get("fov") ?? 0.9);
 const sky = new HemisphericLight("h", Vector3.Up(), scene);
 sky.intensity = night ? 0.01 : 0.9;
 onlyShown(scene);
+const rooms = new LayerTexture(scene, "facade rooms"), dir = "assets/facades/"; // as src/buildings/material.ts has them
+void fillArray(rooms, 512, Array.from({ length: ROOMS }, (_, i) => `${dir}w_${i}.webp`), { lenient: true, many: 16, bundle: openBundle(`${dir}rooms.bin`) });
 const marks = new Landmarks(scene, env, null);
-window.__street = 0; // all that is near, at once
+if (!q.has("first")) window.__street = 0; // all that is near, at once, and the good hulls
 marks.start();
 const kind = (await (await fetch("assets/landmarks/manifest.json")).json()).kinds[q.get("name") ?? "castro_theatre"];
 const W = ([x, y, z]: number[]) => { const c = Math.cos(kind.heading), s = Math.sin(kind.heading); return new Vector3(kind.x + x * c + z * s, kind.base_y + y, kind.z - x * s + z * c); };
