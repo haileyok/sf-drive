@@ -401,6 +401,9 @@ def borders(T, key, l, trees, at):
             if i in done or not -.3 < s < f[5] + .3 or not .5 < v < f[8] + .4 or not T.paved(p + f[3] * 1.3):
                 continue
             done.add(i)
+            if P.bed(p):
+                T.why["a bed of its own"] = T.why.get("a bed of its own", 0) + 1
+                continue
             k = (*key, "tree", i if False else round(float(p[0]), 1), round(float(p[1]), 1))
             out = -f[4]
             if rnd("border", *k) >= care:

@@ -56,6 +56,7 @@ SHELVED = {"dog", "coyote", "cat", "squirrel", "raccoon", "skunk", "heron", "par
 # places at a landmark where nothing of ours may stand (x, z): the way under the Fairmont's marquee with its four posts, and its drive
 KEEP = [((450.42, 1568.19), (452.23, 1557.65), (459.13, 1558.83), (457.32, 1569.38)),
         ((448.9, 1577), (453.8, 1549.6), (460.3, 1550.7), (455.4, 1578)),                 # and the pavement before it
+        ((445.9, 1580.8), (450.9, 1580.8), (450.9, 1585.8), (445.9, 1585.8)), ((451.8, 1546.4), (456.8, 1546.4), (456.8, 1551.4), (451.8, 1551.4)),       # its two lowered kerbs
         ((447.45, 1588.48), (452.83, 1590.22), (460.71, 1575.03), (461.62, 1571.53), (463.44, 1554.39), (460.54, 1544.66), (455.11, 1543.83)),
         # the steps of Mission Dolores; the paving at the foot of the stair from Geary up to the Peace Plaza
         ((-941, -1562), (-917, -1562), (-917, -1534), (-941, -1534)), ((-1201, 728), (-1190, 728), (-1190, 738), (-1201, 738))]
@@ -78,7 +79,7 @@ FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}       
 
 class Place:
     def __init__(self):
-        self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks = CAT, {}, {}, {}, {}, {}, {}
+        self.cat, self.tiles, self.disc, self.door, self.used, self.n, self.trunks, self.beds = CAT, {}, {}, {}, {}, {}, {}, {}
         self.deny, self.on = (), lambda name, p, r=0: False                            # kinds that don't belong to this shop; what the ground is (items_sites.run)
         self.lone, self.rooms_, self.gone, self.lots = {}, None, None, None
         self.edges = items_walls.Walls(CAT)
@@ -126,7 +127,11 @@ class Place:
         """flat: it lies in the paving, so it may be in front of a door"""
         i, j = int(p[0] // 4), int(p[1] // 4)
         return all((q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 > (q[2] + r) ** 2 for a in (-1, 0, 1) for b in (-1, 0, 1)
-                   for q in (*self.disc.get((i + a, j + b), ()), *(() if flat else self.door.get((i + a, j + b), ()))))
+                   for q in (*self.disc.get((i + a, j + b), ()), *self.beds.get((i + a, j + b), ()), *(() if flat else self.door.get((i + a, j + b), ()))))
+
+    def bed(self, p):
+        """the tree there has an open bed of its own, with slabs that its roots have lifted (`treebed` in docs/PROPS.md): no border, no grate, nothing on it"""
+        return any(abs(q[0] - p[0]) + abs(q[1] - p[1]) < .1 for a in (-1, 0, 1) for b in (-1, 0, 1) for q in self.beds.get((int(p[0] // 4) + a, int(p[1] // 4) + b), ()))
 
     def block(self, p, r):
         self.disc.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], r))
@@ -734,7 +739,9 @@ def run(near=None, to=None):
                     for t in (-1.6, 0, 1.6):
                         P.block(p + f * t, 1.0)
                 else:
-                    P.block(p, .32 if tree else .4)
+                    P.block(p, .32 if tree else 2.0 if k == "stadium_mast" else .4)
+                    if tree and len(r) > 9:                                            # people walk over it, but nothing stands on it
+                        P.beds.setdefault((int(p[0] // 4), int(p[1] // 4)), []).append((p[0], p[1], .62))
                     if k in ("bench", "bus_shelter", "bike_rack"):                    # longer than wide
                         for t in (-1, 1):
                             P.block(p + np.array([np.cos(r[3]), -np.sin(r[3])]) * t * (1.3 if k == "bus_shelter" else .6), .5)
