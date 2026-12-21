@@ -222,6 +222,7 @@ def main(log=print, dry=False):
         moved.append(np.column_stack([xx[m], zz[m], F["final"][k, i] + CURB, street[k, i] + CURB]))
         F["lot"][k, i] = F["final"][k, i] = street[k, i]
         log("bare ground:", int(m.sum()), "cells of 1 m,", len(R), "walls at the streets left")
+    log("walls drawn straight, moved by", round(ground_sites.straighten(R), 2), "m at most")
     base = {k: v for k, v in D["walls"][0].items()}
     for a, b, hi, lo, wall in lines():
         n = np.array([-(b - a)[1], (b - a)[0]]) / np.hypot(*(b - a))
