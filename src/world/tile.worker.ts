@@ -99,7 +99,7 @@ export type TileRequest =
   /** models of cars, trees and street furniture (props-dev/glb.ts) */
   | { id: number; type: "props"; url: string; nodes: string[]; shades: ShadeWish[] }
   /** `page`: the text behind `url`, if it is there already */
-  | { id: number; type: "buildings"; url: string; page?: Uint8Array; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number] } }
+  | { id: number; type: "buildings"; url: string; page?: Uint8Array; lod: 0 | 1 | 2 | 3; ask?: { rows?: boolean; ids?: number[]; fine?: boolean; at?: [number, number]; eye?: [number, number] } }
   | ({ id: number } & ItemRequest)
   | { id: number; type: "grass"; plant: "lawn" | "ivy"; url: string; cell: [number, number, number]; tile: [number, number]; density: number; plots: number; split: boolean; wide: number };
 
