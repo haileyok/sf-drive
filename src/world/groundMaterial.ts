@@ -490,6 +490,25 @@ void plazaSurf(vec2 p, vec2 uv) {
   g_hollow = 0.10 * (h - 0.5) + 0.24 * j + 0.5 * (1.0 - ao); g_soak = 0.56; g_film = 0.32;
 }
 
+// Under play equipment (pipeline/ground_plazas.py, play): 10 rubber poured on the spot, granules of two colours, trodden pale where children land, 11 sand,
+// raked and full of footprints, darker where it is damp. uv.y: which colours.
+void playSurf(vec2 p, vec2 uv) {
+  float big = noiseF(p * 0.09 + 0.3, -3.4), mid = noiseF(p * 0.61 + 0.7, -0.7), fine = noiseF(p * 2.9, 0.9);
+  vec3 c; vec2 n = vec2(0.0);
+  if (uv.x < 10.5) {
+    float v = floor(uv.y + 0.5), grain = mix(0.5, hash2(floor(p * 330.0)), g_fine);
+    vec3 a = v < 0.5 ? vec3(0.175, 0.062, 0.040) : v < 1.5 ? vec3(0.052, 0.088, 0.128) : v < 2.5 ? vec3(0.060, 0.098, 0.056) : vec3(0.165, 0.118, 0.066);
+    c = mix(a, vec3(0.022, 0.022, 0.023), step(0.68, grain) * 0.75) * (0.86 + 0.28 * hash2(floor(p * 330.0) + 7.3) * g_fine);
+    c = mix(c, vec3(dot(c, vec3(0.333))) * 1.5 + 0.02, 0.32 * smoothstep(0.45, 0.72, big * 0.6 + mid * 0.4)); c *= 0.84 + 0.3 * fine;
+    n = (vec2(grain, hash2(floor(p * 330.0) + 19.1)) - 0.5) * 0.22 * g_fine; g_rough = 0.93; g_ao = 0.95; g_soak = 0.7; g_film = 0.35;
+  } else {
+    Surf d = layer(12.0, rot(p, 0.6) / 1.3, 0.0); float step_ = smoothstep(0.40, 0.62, mid * 0.55 + fine * 0.45);
+    c = mix(vec3(0.400, 0.330, 0.235), vec3(0.300, 0.240, 0.165), smoothstep(0.35, 0.7, big)) * mix(vec3(1.0), d.c / max(dot(d.c, vec3(0.333)), 0.05), 0.12) * mix(0.80, 1.06, step_) * (0.90 + 0.20 * d.h);
+    n = d.n * 0.7; g_rough = 0.97; g_ao = mix(0.72, 1.0, step_) * (0.8 + 0.2 * d.h); g_soak = 0.62; g_film = 0.5;
+  }
+  g_albedo = c; g_normal = vec3(n.x, 0.0, n.y); g_spec = 0.3; g_hollow = 0.06 * (mid - 0.5);
+}
+
 // Concrete poured in fields, over what is in c: joints, no two slabs alike, some poured again, some mended with asphalt, dark ways where cars turn in and spots
 // of oil where they stand. code: the slabs' direction in radians + 4 * their size (pipeline/ground_lots.py), below 4 there are none.
 void slabs(vec2 p, float code, inout vec3 c, inout vec2 n) {
@@ -872,6 +891,8 @@ void groundSurf(vec3 P, vec3 N, float dist) {
       float stone = steep > 0.0 ? smoothstep(0.46, 0.58, steep * 0.56 + (speck - 0.5) * 1.15 + (noiseF(p * 1.7 + P.y * 0.6, 0.77) - 0.5) * 0.55 + (kind == 7 ? 0.09 : 0.0) - hill.x * 0.20) : 0.0;
       if (stone > 0.0) { chert(P, N, stone); g_lawn *= 1.0 - stone; }
     }
+  } else if (kind == 8 && vGuv.x > 9.5) {
+    playSurf(p, vGuv);
   } else if (kind == 8 && vGuv.x > 5.5) {
     plazaSurf(p, vGuv); walk = 0.6;
   } else if (kind == 8 && vGuv.x > 1.5) {
