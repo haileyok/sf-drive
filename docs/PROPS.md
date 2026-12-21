@@ -146,9 +146,10 @@ ground of less than 15 degrees with room round it, plain earth otherwise, nothin
 **By hand** (`pipeline/streets_hand.py`, near the end of `streets.py`; alone it puts them into finished tiles): what no list has and everybody knows, so far the four floodlights of Kezar Stadium, `stadium_mast`: 30.6 m, three arms
 with six lamps each that look down to the front (+z), a ladder in a cage behind. 16,800 / 4,200 / 960 triangles, seen up to 1,400 m. The lamps don't burn.
 
-**What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
+**What stands wrongly on its ground** (`pipeline/feet/run.sh <folder for lists> <trees.<hash>.json>`, after `streets_walls.py`, before `walks.py`; needs GROUND's finished tiles, `ITEMS_OUT` and about 20 minutes): things over the edge
 of a wall step back onto it; no car on a bed of a front yard, a planted bank or a yard's path; no tree in a playground's patch, a court or beside a tub, a bench or a basin on a square; and nothing grows straight out of
-the pavement: where neither `roadwear.py`'s bed nor the game's own fits, the tree takes a step of up to 1.2 m along or across the sidewalk to where one does, or up to 3 m onto soil, and goes where there is neither (234 of 98,600).
+the pavement: where neither `roadwear.py`'s bed nor the game's own fits, the tree takes a step of up to 1.2 m along or across the sidewalk to where one does, or up to 3 m onto soil, and goes where there is neither (234 of 98,600). No crown
+reaches into the marquee or the cornice of a landmark (`canopies.py` asks `landmark_mask.over` for the whole crown of the look that the game picks, from `woods.bin`).
 **Trees on squares** have the three numbers of uneven ground with 0 metres: the game lays nothing at their foot, and `roadwear.py --beds` a steel grate in the paving. Where no grate fits (`no_grate.py`: uneven, or a sunken floor)
 the last number is 3 and the game's bed lies there. Afterwards `walks.py`, `tools/woods.mjs`, `roadwear.py --beds`.
 
