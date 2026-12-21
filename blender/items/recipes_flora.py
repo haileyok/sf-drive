@@ -340,14 +340,23 @@ def ceanothus(k):
     r, h, n, c = k.each([(.65, 1.0, 85, ("#6077b8", "#7288c4", "#5068a4")), (.9, .7, 110, ("#7a8fc8", "#8c9fd0", "#667cb4")), (.5, 1.4, 75, ("#5063ac", "#6074ba"))])
     g = np.random.default_rng((k.seed, 1))
     d, f = mound(k, r, h, "ceanothus", 0, "#f0f0ec", "#6c7a5c", .72, 1.0)
-    n = round(n * 2.6) if not k.lod else n
-    d, f = ball(n, .0, g), .86 + .12 * g.random(n)
+    n = round(n * 1.7) if not k.lod else n
+    d, f = ball(n, .0, g), .84 + .12 * g.random(n)
     C, e = d * [r, r, h] * f[:, None], unit(d + [0, 0, .45] + g.normal(0, .3, (n, 3)))
     x = unit(np.cross(e, g.normal(0, 1, (n, 3))))
-    T, L = np.array([lin(q) for q in c])[g.integers(0, len(c), n)] * g.uniform(5.2, 7.2, (n, 1)), g.uniform(.07, .125, n) * (1 if not k.lod else 1.5)
+    y, L = np.cross(e, x), g.uniform(.06, .11, n)
+    T = np.array([lin(q) for q in c])[g.integers(0, len(c), n)] * g.uniform(.95, 1.35, (n, 1))
     with k.rounded(lambda V: V / np.array([r, r, h]) ** 2, .7):
-        for q in range(2):                                                                 # panicles as long as a finger, two pictures that cross
-            cards(k, "twig_echium_0", C, e, x if q else np.cross(e, x), L, np.clip(T, 0, 1.6), 1, 0)
+        if k.lod:
+            for q in (x, y):
+                cards(k, "twig_echium_0", C, e, q, L * 1.7, np.clip(T * 5, 0, 1.6), 1, 0)
+        else:                                                                              # each panicle a dozen tufts round its stalk, narrower towards the tip
+            m = 12
+            s, a = (np.arange(m) + g.random((n, m))) / m, g.uniform(0, TAU, (n, m))
+            o = np.cos(a)[..., None] * x[:, None] + np.sin(a)[..., None] * y[:, None]
+            P = C[:, None] + e[:, None] * (s * L[:, None])[..., None] + o * (.017 * (1 - .75 * s))[..., None]
+            w, up = g.uniform(.013, .021, n * m), unit((e[:, None] * .6 + o * g.uniform(.2, 1, (n, m, 1))).reshape(-1, 3))
+            cards(k, "floret_0", P.reshape(-1, 3) - up * (w / 2)[:, None], up, o.reshape(-1, 3) + g.normal(0, .4, (n * m, 3)), w, (T[:, None] * g.uniform(.75, 1.25, (n, m, 1))).reshape(-1, 3), 1, 0)
 
 
 @kind("mexican_sage", 3, YARD | {"tree_bed": 2}, "flowers", scale=(.85, 1.25), budget=7500, grown=True)
