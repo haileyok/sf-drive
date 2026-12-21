@@ -128,6 +128,15 @@ stop sign with two street blades on top), `v2` 2.4 m. Front does not matter.
 A **stop sign** is therefore: `sign_post` v1, `sign` v0 with its centre 2.55 m above the sidewalk, facing the driver it controls, `sign` v1 0.48 m
 below that at all-way stops, and two `street_blade` near 3.4 and 3.62 m, at right angles.
 
+**One pole, not two** (`pipeline/streets_tidy.py`, near the end of `streets.py`; alone it does the same to finished tiles): the sources give a sign its own post although it hangs on the lamp
+half a step away. Such posts go, their signs and names hang on that pole, in front of it and not inside it, none over another; rows that are there several times stay once. Of two lamps of a kind within 4.5 m
+that light the same street (1136 of 18,851: the city's list of signs has their pole twice) one goes.
+
+**Lanes are free** (`pipeline/streets_lanes.py`, after that step, alone too): what stands on the road came from other lists than the lanes. Bicycle docks in a lane move onto the sidewalk, a station at a time,
+parklets into the parking lane, parked cars that reach into a lane go (1142 of 71,552). An edge of `roadgraph.json` gets `clear: [right, left]`, the metres from its line to what stands along that side,
+where that is nearer than the edge of the outer lane and 0.75 m; bicycles without a lane of their own keep 0.6 m from it (`riders.ts`). After either: `wires.py` (wires hang on those poles) and
+`nightlight.py` (lamps).
+
 ## Street lamps
 
 `heading` = across the road from the pole: the arm reaches along **+z**. Lens material `lamp_glow` (emissive, driven by `night`).
@@ -464,6 +473,7 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
+On Market Street that leaves 67 meshes for the engine to walk over instead of 119, and 68 binds of a material instead of 120 (props 15, trees 3).
 
 **Few materials.** Each material that is bound costs the processor some time, much more without the compiler. Materials that differ
 only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
@@ -480,7 +490,8 @@ new ones are only made when a kind outgrows its own.
 **No new shader while driving.** A shader program depends on which textures a material has, so all materials of the props have colour, normal and ORM; `loader.ts` binds one white, flat or
 rough pixel where a file has none. `mirror: true` in the manifest (paint, glass, kerb furniture) makes a material mirror the street instead of the open sky (`streetMirror.ts`); at night the lenses of the street lamps within 80 m are in that mirror too. A material with another set of flags costs a freeze of 50 to 200 ms in the middle of a drive.
 
-## Wires (bonus)
+## Wires
 
-`public/data/wires.bin`, if present: Float32 `x0,y0,z0, x1,y1,z1, sag, kind` per span in world coordinates (kind 0 trolley contact wire pair,
-1 span wire, 2 utility cables). Drawn by the engine as thin camera-facing ribbons.
+`pipeline/wires.py` (after `streets.py`: it hangs the wires on the poles that stand there) writes `public/data/wires/<tile>.sfm`, material `wire`: ribbons a radius wide that the shader turns to the
+camera. The contact wires of the trolley buses are one line from end to end: straight from span to span as a taut wire is, unless the street bends; where two blocks meet, one point; in a turn a bend
+with a wire to the pole outside it; where the line ends, both wires run up to a pole or to a house. Of 77 ends, ten find neither (408 km of wire, two for each direction). Run it again when heights or poles change.

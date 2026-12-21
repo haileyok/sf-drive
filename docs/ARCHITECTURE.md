@@ -177,7 +177,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 - `public/data/markings/{id}.sfm`: paint as geometry 1-2 cm above the road, materials `paint_white`,
   `paint_yellow`, `paint_red` (transit lanes), `paint_green` (bike lanes), `rail` (tram tracks and cable slot).
 - `public/data/roadgraph.json`: `{nodes:[{id,x,z,control:"signal|stop|none",...}], edges:[{id,a,b,name,oneway,
-  lanes:[{dir,offset,width,kind}],speed,points:[[x,z],...]}]}` for traffic and for the HUD street name.
+  lanes:[{dir,offset,width,kind}],speed,points:[[x,z],...],clear?}]}` for traffic and for the HUD street name (`clear`: room beside the line up to what stands there, docs/PROPS.md).
 - `public/data/signals.json`: per signalised intersection `{id,x,z,cycle,offset,phases:[{green,yellow,allred,
   approaches:[headGroup...]}]}` and `heads:[{group,x,y,z,heading,kind,mount}]`.
 - `public/data/props/{id}.json`: `{ "<prop kind>": [[x,y,z,heading,scale,variant,...extra], ...] }` in tile-local
