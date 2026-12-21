@@ -121,6 +121,8 @@ void treeDissolve() {
 
 /** The value that Babylon writes into the shader is the same for all, or each species would need programs of its own; the real one goes with the material. */
 export const ONE_CUT = 0.42;
+/** On all `tone` of leaves, near and far: the species' reflectances (trees_tone.py) are those of single leaves in a laboratory at the dark end; in the finished picture a front-lit crown lay at 40 of 255. */
+export const LEAVES = { gain: 1.3 };
 
 export class TreePlugin extends MaterialPluginBase {
   private readonly cut: number;
@@ -155,7 +157,8 @@ export class TreePlugin extends MaterialPluginBase {
   }
   /** What one kind of tree has for itself, besides its pictures (TreeLook). */
   numbers(e: Effect): void {
-    e.setFloat4("treeTone", this.tone[0], this.tone[1], this.tone[2], this.cut);
+    const g = LEAVES.gain;
+    e.setFloat4("treeTone", this.tone[0] * g, this.tone[1] * g, this.tone[2] * g, this.cut);
     e.setFloat("treeThin", this.thin);
   }
   override getCustomCode(shader: string): Record<string, string> | null {
@@ -236,7 +239,7 @@ if (vTreeFade.x <= 0.0 || vTreeFade.y >= 1.0) positionUpdated = vec3(0.0); // no
       // Far away one texel of a shadow map holds many leaves, and each leaf a hand behind the next would lie in full shade: whole crowns turn black
       // with the sun in one's back. There the light fades with the way through the crown instead; near by the single leaf throws its shadow.
       "!float sunShadow\\(float layer": "varying float vTreeCard;\nfloat sunShadow(float layer",
-      "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vTreeCard > 0.5 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
+      "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vTreeCard > 0.5 ? exp(-(h - bias) * mix(14.0, 1.1, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
       CUSTOM_FRAGMENT_DEFINITIONS: "uniform vec4 treeTone; uniform float treeThin;\nvec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 if (treePrev.w > 0.5) {

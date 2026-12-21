@@ -313,7 +313,9 @@ leaf keeps the atlas' colour. Hue and lightness differ from twig to twig (`twigT
 **Far form** (`src/props-dev/farTrees.ts`): one upright quad per tree, all trees of a kind in one draw. The atlas has one row per look and a column per 45 degrees. Colour picture: albedo, alpha.
 Second picture: the normal in the plane of the view (r, g), openness of the crown (b), depth (a). A pixel takes one of the two nearest views and moves it by its depth, so the
 tree turns without a jump: each clump of the crown (`clumps`) shows one of them, and on the way from one to the next they change over one after the other. By chance for each pixel, half of the crown was half transparent. Light, shadow and light through leaves are computed as for the near tree. `far` in the manifest: `[row, half width of the cell, half width, z0, z1, centre x, y, z, crown radius across, up]`.
-The sun's way through the crown is worked out from the crown's ellipsoid; `farLight` and `farLeaves` hold the measured strengths. Compare both forms at one place and sun before changing them: means of a crown's upper and lower half within 20 %.
+Of two views a place takes the one that sees its side of the crown (each knows its own limb; the other one's is guessed), in the middle by clumps. How much sun reaches a leaf: five steps through the picture's depth towards the sun, each asks whether there is
+crown in front of it (`thick`); for the trees of the whole city the way through the crown's ellipsoid. `farLight` and `farLeaves` hold the measured strengths. **Before changing them measure** (`node tools/crowns.mjs`, then `tools/crowns.py`): a ring of 32 trees of 16 kinds
+high above the city, in every form and in the same light, morning to back light; mean, colour and contrast of the crowns against LOD1.
 All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in the two outer shadow maps. The pictures are too small for single leaves: `leafGrain` adds them by chance.
 A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
 

@@ -14,6 +14,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
 import { farEnd, farMaterial, farPixel, thinOf, type Woods as Pictures } from "./farTrees";
 import type { Manifest } from "./loader";
+import { LEAVES } from "./trees";
 
 /** blender/props/woods.py prints it */
 const WOODS = "woods.c12f76b0.json";
@@ -30,6 +31,8 @@ export class Woods {
   private drawn = 0;
   /** The lists of the streets need not hold trees farther away than this. */
   reach = Infinity;
+  /** for tools that compare the forms of a tree */
+  readonly end = farEnd;
   count = 0;
 
   constructor(private readonly scene: Scene, private readonly base: string, private readonly manifest: () => Manifest) {
@@ -72,7 +75,7 @@ export class Woods {
         const e = kinds[key], f = e?.far as number[] | undefined, at = atlas.at[key], d = materials?.[`impostor_${e?.family}`] as { cell: number[]; tone?: number[] } | undefined;
         if (!f || !at || !d) return;                                      // a look that is gone: no size, nothing to see
         const [, half, hw, z0, z1, x, y, z, across, up] = f, tone = d.tone ?? [1, 1, 1];
-        rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0], tone[1], tone[2], at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0], thinOf(this.manifest(), e.family as string)], i * 20);
+        rows.set([half, hw, z0, z1, x, y, z, across, up, tone[0] * LEAVES.gain, tone[1] * LEAVES.gain, tone[2] * LEAVES.gain, at[0] / w, at[1] / h, at[3] / h, (2 * half * d.cell[1]) / d.cell[0], thinOf(this.manifest(), e.family as string)], i * 20);
       });
       const picture = (url: string, srgb: boolean) => new Promise<Texture>((done, fail) => {
         const t = texture(this.base + url, this.scene, { invertY: false, onLoad: () => done(t), onError: (m) => fail(new Error(m)) });

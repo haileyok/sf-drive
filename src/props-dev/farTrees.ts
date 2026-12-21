@@ -30,14 +30,14 @@ import { Gangs, type Hand, Look, type Troop } from "./gang";
 import { soft } from "./soft";
 import { casterLayers } from "../core/shadowCull";
 import type { Manifest } from "./loader";
-import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from "./trees";
+import { FRAME_ORDER, LEAVES, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from "./trees";
 
 const LOOKS = 20;
 const CLOSE = 320;
 /** measured against LOD1: how fast the crown swallows sunlight (per metre), what always comes through, strength of sun and sky light */
-export const farLight = [1.8, 0.16, 0.86, 0.57];
-/** sky mirrored in the leaves, light that comes through them, how much single leaves differ in brightness, how much they fray the outline */
-export const farLeaves = [0.32, 1.0, 0.65, 0.25];
+export const farLight = [1.2, 0.2, 0.65, 0.9];
+/** how much single leaves differ in the sun they get, light that comes through them, how much they differ in colour, how much they fray the outline */
+export const farLeaves = [1.4, 1.0, 0.9, 0.25];
 /** what one look needs: row, half, hw, z0, z1, crown x, y, z, half axes across and up */
 type Far = number[];
 
@@ -61,7 +61,7 @@ class FarLook extends Look {
     const { cell: c, tone: t } = this;
     e.setFloatArray4("farData", this.rows);
     e.setFloat4("farCell", c[0], c[1], c[2], c[3]);
-    e.setFloat4("farTone", t[0], t[1], t[2], this.thin);
+    e.setFloat4("farTone", t[0] * LEAVES.gain, t[1] * LEAVES.gain, t[2] * LEAVES.gain, this.thin);
   }
 }
 
@@ -213,8 +213,12 @@ vec4 farA = farData[farI], farB = farData[farI + 1], farC = farData[farI + 2];
 vec2 farUV, farDx, farDy; vec4 farT;
 float farD, farK;
 {
-  float turn = vFarTo.x / 0.78539816 + 8.0, k = floor(turn), w = clamp((turn - k - 0.5) * 1.5 + 0.5, 0.0, 1.0);
-  if (w > 0.0) w = clamp((w * 1.12 - clumps((vFarPos + 9.0 * vFarSeed) * 2.2 / farA.x)) / 0.12, 0.0, 1.0);
+  float ca = -cos(vFarTo.x), sa = -sin(vFarTo.x), turn = vFarTo.x / 0.78539816 + 8.0, k = floor(turn), w = clamp((turn - k - 0.5) * 1.5 + 0.5, 0.0, 1.0);
+  // each view knows the limb on its own side of the crown; what it shows of the other one is guessed
+  if (w > 0.0) {
+    w += 2.0 * min(w, 1.0 - w) * clamp((vFarPos.x - farB.x * ca - farB.z * sa) / farB.w, -1.0, 1.0);
+    w = clamp((w * 1.12 - clumps((vFarPos + 9.0 * vFarSeed) * 2.2 / farA.x)) / 0.12, 0.0, 1.0);
+  }
   if (fadeNoise(gl_FragCoord.xy + 47.0, farTime.x) < w) k += 1.0;
   farK = k * 0.78539816;
   float da = (turn - k) * 0.78539816, c = cos(da), s = sin(da), t = s / c;
@@ -254,11 +258,27 @@ float farD, farK;
   farSunWood = mix(farLight.y, 1.0, exp(-way * farLight.x));
   P *= min(1.0, 0.97 / max(length(P), 1e-3));
   b = dot(P, S); way = (-b + sqrt(max(b * b - a2 * (dot(P, P) - 1.0), 0.0))) / a2 * vFarTo.w;
+  float leave = way;
+  #ifndef TREE_WOODS
+  // the crown isn't an egg: along the way to the sun, how often is there crown in front of the light? The picture's depth says where its surface lies
+  vec3 V = vec3(L.x * vFarTurn.x - L.z * vFarTurn.y, L.y, L.x * vFarTurn.y + L.z * vFarTurn.x);
+  V = vec3(dot(V, R), V.y, dot(V, T));
+  float out1 = way / vFarTo.w + 0.4, thick = 0.0;
+  for (int i = 0; i < 5; i++) {
+    float t = 0.22 * exp2(float(i)) * (0.8 + 0.4 * vFarSeed);
+    vec2 e = q + V.xy * t;
+    if (t > out1 || abs(e.x) >= farA.x * 0.99 || e.y >= top - 0.02 || e.y < farA.z) break;
+    float d = (textureGrad(farMap, vec2(col + e.x * per.x, row + (e.y - top) * per.y), farDx, farDy).a * 2.0 - 1.0) * farA.x;
+    thick += 0.22 * exp2(float(i)) * 0.75 * smoothstep(0.05, 0.45, d - farD - V.z * t);
+  }
+  way = thick * vFarTo.w;
+  #endif
   farSun = mix(farLight.y, 1.0, exp(-way * farLight.x)) * farLight.z;
   // Shadows of houses and of other trees reach far trees, but a tree must not stand in the shade of its own blob: the shadow maps are asked from where the sun
   // enters the crown (sunShadow.ts).
   vec3 o = farAt - R * vFarPos.x - vec3(0.0, vFarPos.y, 0.0);
-  farMove = vec3(o.x * vFarTurn.x + o.z * vFarTurn.y, o.y, -o.x * vFarTurn.y + o.z * vFarTurn.x) * vFarTo.w + L * (way * 1.08 + 0.15 * r.x * vFarTo.w + 0.4);
+  // the shadow is looked up over an area half a metre wide, hence the root: so much higher does a ball stand there
+  farMove = vec3(o.x * vFarTurn.x + o.z * vFarTurn.y, o.y, -o.x * vFarTurn.y + o.z * vFarTurn.x) * vFarTo.w + L * (leave * 1.06 + sqrt(1.4 * max(r.x, r.y) * vFarTo.w));
   #endif
 }`,
       "!lightMatrix0\\[index0\\], vPositionW, sf_normal": `lightMatrix0[index0], vPositionW + farMove, -normalize(${sunName(this._material)}.xyz)`,
@@ -287,11 +307,11 @@ surfaceAlbedo *= mix(vec3(1.0), farOwn, farLeaf);`,
 finalDiffuse += diffuseTransmissionBase * (farThrough - 1.0) * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
 #endif
 float shade = crownShade(farOpen);
-farSun = mix(farSunWood, farSun, farLeaf);
+farSun = mix(farSunWood, farSun * max(0.0, 1.0 + farGrain * farLeaves.x), farLeaf);
 finalDiffuse *= farSun * mix(0.4, 1.0, farOpen);
 #ifdef REFLECTION
 finalIrradiance = mix(finalIrradiance, leafSky(finalIrradiance, surfaceAlbedo, farOpen), farLeaf) * shade * farLight.w;
-finalRadianceScaled *= shade * mix(0.3, farLeaves.x * farOpen, farLeaf);
+finalRadianceScaled *= shade * mix(0.3, 0.35 * farOpen, farLeaf);
 #endif
 #ifdef SPECULARTERM
 finalSpecularScaled *= 0.2 * farSun;
@@ -360,6 +380,7 @@ export class FarTrees {
   /** for tools that compare the forms of a tree */
   readonly light = farLight;
   readonly leaves = farLeaves;
+  readonly gain = LEAVES;
   private readonly kinds = new Map<string, List | null>();
   /** shadows: within CLOSE for the two outer maps, beyond it coarser ones for the outermost, which has one texel for half a metre or more */
   private readonly blobs: List;
