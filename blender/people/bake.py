@@ -556,13 +556,27 @@ def upright(p, x):
     R, o, j = p["lifted"]; return (x - o) @ R + j
 
 
-def lift(p, L):
-    """a face at rest looks glum under a sky: the corners of the mouth a millimetre or two higher"""
+def smile(p, L):
+    """how far each corner of the body moves so that the face is no doll's: the mouth three quarters as wide as the eyes are apart (the modeller's own are a fifth too narrow and look pursed), its corners a millimetre or two higher, for a face at rest looks glum under a sky"""
     from mh import target
-    a = {"smile": .06, "stern": .12}.get(L.get("mood"), .22); i, D = target("mouth/mouth-angles-up"); D = D * a * .1 * p["face"]["k"]
-    if "lifted" in p: D = D @ p["lifted"][0].T
+    F = p["face"]; m = np.zeros((len(p["x"]), 3)); l = upright(p, p["x"][p["lips"] > .5])[:, 0]; has = (l.max() - l.min()) / (2 * F["ex"]); i, D = target("mouth/mouth-scale-horiz-decr"); m[i] += D * .1 * F["k"]; q = upright(p, p["x"][p["lips"] > .5] + m[p["lips"] > .5])[:, 0]; more = (q.max() - q.min()) / (2 * F["ex"]) - has; m *= np.clip((.76 + .7 * (has - .64) - has) / more, 0, 1.6)
+    i, D = target("mouth/mouth-angles-up"); m[i] += D * {"smile": .06, "stern": .12}.get(L.get("mood"), .22) * .1 * F["k"]
+    return m @ p["lifted"][0].T if "lifted" in p else m
+
+
+def carried(x, m, v):
+    """what the places v near the body's corners x move when those move by m: a beard goes with the lip"""
+    d, i = cKDTree(x).query(v, 4, workers=8); w = 1 / np.maximum(d, 1e-5) ** 2; return (m[i] * w[..., None]).sum(1) / w.sum(1)[:, None] * np.clip(1.6 - d[:, :1] / .025, 0, 1)
+
+
+def lift(p, L, others=()):
+    m = smile(p, L); x = p["x"].copy()
+    for q in others:
+        if q["kind"] == "beard":
+            for k in ("x", "x0", "x1"): q[k] = q[k] + carried(x, m, q[k])
+            if q.get("locks") is not None: q["locks"]["c"] = q["locks"]["c"] + carried(x, m, q["locks"]["c"])
     for k in ("x", "x0", "x1", "bare"):
-        if k in p: p[k] = p[k].copy(); p[k][i] += D
+        if k in p: p[k] = p[k] + m
 
 
 def shapes(P, k):
@@ -594,7 +608,7 @@ def shapes(P, k):
 
 def main(name):
     t0 = time.time(); say = lambda s: print("   %5.0f s  %s" % (time.time() - t0, s), flush=True); d = pickle.load(open(WORK + f"made/{name}.pkl", "rb")); P = unsilled([p for p in d["pieces"] if len(p["f"])]); d["pieces"] = P; J = d["J"]; out = WORK + f"baked/{name}/"; os.makedirs(out, exist_ok=True)
-    lift(P[0], d["look"])
+    lift(P[0], d["look"], P)
     # from the outside inwards: nothing comes through the cloth above it
     for i in reversed(range(len(P))):
         q = P[i]; ov = worn_over(P, i)
@@ -622,7 +636,7 @@ def main(name):
         for i in np.unique(I): u = np.unique(F[I == i]); part[u] = by[i]["part"]; W[u] = skinning(by[i], V[u])
         if d["look"].get("suit"): part = np.where(part == 3, 4, part)          # jacket and trousers of one cloth take one colour
         forms |= {f"v{k}": V, f"f{k}": F, f"u{k}": U, f"n{k}": N, f"p{k}": part, f"w{k}": W}
-    np.savez(out + "baked.npz", **R, **forms); say("done"); return d
+    np.savez(out + "baked.npz", **R, **forms, mouth=1); say("done"); return d
 
 
 if __name__ == "__main__":

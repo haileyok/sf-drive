@@ -35,7 +35,7 @@ def finished(w, q, line):
 def head(w, L, P):
     """hair, beard and what the head wears; the skin learns where hair grows out of it. Gives back the hair and the hats"""
     h = g = None
-    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=300, width=.0017, over=.006, rng=(.45, .8), loose=160) if L["hair"][0] == "afro" else dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
+    if L.get("hair"): h = hair(w, L["hair"][0], over=[p for p in P[2:] if p["part"] in (2, 3) and p["kind"] != "lining" and L["hair"][0] in ("long", "wavy", "curly", "tail", "lob", "braids", "locs")], **L["hair"][1]); h["paint"] = ("hair", L["hair"][2] if len(L["hair"]) > 2 else {}); P.append(h); short = L["hair"][0] in ("short", "crop", "swept", "pixie", "afro"); g = wisps(h, **(dict(wide=300, width=.0017, over=.006, rng=(.45, .8), loose=160) if L["hair"][0] == "afro" else dict(wide=190, width=.0024, over=.007, rng=(.25, .6), loose=26) if short else {}))
     hats = [q for t in L.get("things", ()) if t["what"] in ("cap", "beanie", "hard") for q in things.hat(w, t["what"], **{k: v for k, v in t.items() if k != "what"})]
     if hats and L.get("hair"): g = things.pressed(h, g, hats)
     if L.get("beard"): q = beard(w, P[0], **L["beard"]); q["paint"] = ("hair", L["hair"][2] if len(L.get("hair") or ()) > 2 else {}); P.append(q)
