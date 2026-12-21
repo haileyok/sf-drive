@@ -1,4 +1,5 @@
-"""What stands on wheels for days: food trucks at the kerb and on parking lots, cars under a cover, trailers, caravans, semi-trailers in the streets of the workshops, machines on closed lots.
+"""What stands on wheels: food trucks at the kerb and on parking lots, cars under a cover, trailers, caravans, semi-trailers in the streets of the workshops, machines on closed lots, and the lorries of those who
+work here: movers, builders, the city's own, fire engines before their stations, ambulances at hospitals.
 
 items_sites.py calls `kerb(P, runs, rooms)` with what is left of the free stretches of the parking lane, and `lots(P, near)` after the bays are laid out.
 A recipe's +x is (-cos h, sin h) in the map, its front (sin h, cos h). A food truck's nose is at +x, its hatch on the front, towards the kerb; the nose or tongue of all else is at -x.
@@ -15,6 +16,14 @@ from streets_base import ground as on_ground
 from streets_data import right_of
 
 HALF = {"food_truck": (3.6, 1.15), "car_cover": (2.3, .9), "cargo_trailer": (1.9, .95), "utility_trailer": (1.7, .85), "boat_trailer": (2.6, .9), "camper": (2.2, .95)}      # half length and width of its foot
+# the lorries at the kerb by what is around: (kind, or kind:looks, how often)
+LORRIES = dict(
+    shops=(("box_truck", 9), ("refuse_truck", 1.2), ("armored_truck", 1.1), ("bucket_truck:0,2,3", .8), ("tank_truck:2", .7), ("tow_truck", .8), ("parking_cart:0,1,3", 1.6), ("flat_truck:3,4,5", .7), ("ambulance", .3), ("sweeper_truck", .3)),
+    homes=(("box_truck:0,2,4,6", 4), ("flat_truck", 2.6), ("dump_truck:0,2,3,4", 1.3), ("bucket_truck", 1.5), ("refuse_truck", 1.2), ("tow_truck", .7), ("tank_truck:0,1", .5), ("parking_cart", .9), ("mixer_truck", .4), ("sweeper_truck", .35), ("ambulance", .2)),
+    works=(("box_truck", 4), ("flat_truck", 2), ("dump_truck", 2.5), ("mixer_truck", 1.6), ("tank_truck", 1), ("refuse_truck", 1), ("tow_truck", 1), ("bucket_truck", .6)),
+    site=(("dump_truck", 4), ("flat_truck:0,3,4", 3), ("mixer_truck", 3), ("tank_truck:0", .6)))
+CHANCE = dict(shops=.24, homes=.13, works=.30, site=.60)
+CONES = {"dump_truck", "flat_truck", "bucket_truck", "mixer_truck", "tank_truck", "tow_truck"}
 KERB = (("car_cover", .60), ("camper", .13), ("cargo_trailer", .11), ("utility_trailer", .09), ("boat_trailer", .07))
 
 
@@ -59,12 +68,69 @@ def works():
     return shapely.union_all([g.buffer(180) for g, t in areas if t.get("landuse") in ("industrial", "railway", "depot") and g.area > 3000])
 
 
+class Lorries:
+    """Puts them at the kerb: none like it (the same look) within 700 m, none of its kind within 330 m, or 150 m for the vans of the trades."""
+
+    def __init__(self, P):
+        self.P, self.there, self.n = P, [], {}
+        _, areas = pickle.loads((WORK / "ground_osm.pkl").read_bytes())
+        self.sites = shapely.union_all([g.buffer(70) for g, t in areas if t.get("landuse") == "construction" and g.area > 220])
+
+    def put(self, r, what, key, place="lorries", apart=True):
+        P, (kind, _, some) = self.P, what.partition(":")
+        if kind not in P.cat:
+            return False
+        c, C = r["c"], P.cat[kind]
+        some = [int(e) for e in some.split(",")] if some else list(range(C["looks"]))
+        some.sort(key=lambda m: rnd("ll", *key, m))
+        near = [(k, m, np.hypot(*(c - q))) for k, m, q in self.there]
+        if apart and any(k == kind and d < (150 if kind == "box_truck" else 330) for k, _, d in near):
+            return False
+        for m in some:
+            a = C["half"][m]
+            if 2 * a + 1.5 > r["L"] or any(k == kind and i == m and d < 700 for k, i, d in near):
+                continue
+            wide = min(1.42, C["max"][2] + .06)
+            p = c - r["out"] * (r["kerb"] - wide) + r["go"] * (r["L"] / 2 - a - .7) * (2 * rnd("lu", *key) - 1) * .8
+            if not rest(P, kind, p, r["go"], key, place, m, (a, wide - .2), .07):
+                continue
+            self.there.append((kind, m, c))
+            self.n[kind] = self.n.get(kind, 0) + 1
+            if kind in CONES and rnd("lc", *key) < .55:
+                for i in range(3):
+                    P.put("traffic_cone", p - r["go"] * (a + 1.0 + 1.1 * i) + r["out"] * (.95 - .55 * i), None, 0.0, (*key, "c", i), "street_work", 1)
+            return True
+        return False
+
+    def calls(self, runs):
+        """Fire engines before their stations, ambulances at hospitals. Returns the runs that are left."""
+        from buildings_data import osm
+        taken = set()
+        all_ = [(t.get("amenity") or t.get("building"), g) for t, g in ((q["tags"], q.get("geom", q.get("poly"))) for l in ("pois", "buildings") for q in osm()[l]) if g is not None and not g.is_empty]
+        seen = []
+        for sort, g in sorted(((t, g) for t, g in all_ if t in ("fire_station", "hospital")), key=lambda q: (-q[1].area, *np.round(q[1].centroid.coords[0], 1))):
+            fire, p, size = sort == "fire_station", np.array(g.centroid.coords[0]), np.sqrt(g.area) / 2
+            key = ("call", round(p[0]), round(p[1]))
+            if any(np.hypot(*(p - q)) < 90 for q in seen):                             # drawn as a house and as a point
+                continue
+            seen.append(p)
+            l = sorted((float(np.hypot(*(r["c"] - p))), i) for i, r in enumerate(runs) if i not in taken and np.hypot(*(r["c"] - p)) < size + (75 if fire else 95))
+            got = 0
+            for d, i in l:
+                if got < (1 if fire else 2) and self.put(runs[i], "fire_engine" if fire else "ambulance", (*key, i), apart=False):
+                    taken.add(i)
+                    got += 1
+        return [r for i, r in enumerate(runs) if i not in taken]
+
+
 def kerb(P, runs, rooms):
     """runs: free_kerb() of items_sites.py, without those that are taken."""
     n = dict(food=0, semi=0, home=0)
     trucks, semis = [], []
     zone = works()
     looks = P.cat["food_truck"]["looks"] if "food_truck" in P.cat else 0
+    lorries = P.lorries = Lorries(P)
+    runs = lorries.calls(runs)
     for r in sorted(runs, key=lambda r: rnd("wh", *r["key"])):
         key, go, c = ("wheels", *r["key"]), r["go"], r["c"]
         right = float(-r["out"] @ right_of(go)) > .9                                  # the kerb is on the right of the traffic
@@ -91,11 +157,14 @@ def kerb(P, runs, rooms):
                 semis.append(c)
                 n["semi"] += 1
                 continue
+        what = "site" if lorries.sites.contains(shapely.Point(c)) else "works" if zone.contains(shapely.Point(c)) else "shops" if shops >= 5 else "homes"
+        if rnd("lorry", *key) < CHANCE[what] and lorries.put(r, picks((*key, "lk"), LORRIES[what]), (*key, "l")):
+            continue
         if rnd("home", *key) < .28:                                                    # what somebody left there weeks ago
             k = picks(key, KERB)
             p = c - r["out"] * (r["kerb"] - HALF[k][1] - .22) + go * (r["L"] / 2 - HALF[k][0] - .9) * (2 * rnd("hu", *key) - 1)
             n["home"] += rest(P, k, p, go, key, "left at the kerb")
-    return n
+    return n | lorries.n
 
 
 def rows(l):

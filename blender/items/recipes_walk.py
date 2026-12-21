@@ -220,7 +220,7 @@ def tee_wall(k):
     price(k, k.each(["3 / $25", "DYED HERE", "WARM! $29", "TOUR LEFTOVERS", "KIDS $9", ""]), W * .30, -.035, .32, .27, .15)
 
 
-@kind("cap_spinner", 5, OUT, "shop goods", scale=(1, 1), budget=8400, coarse=1000)
+@kind("cap_spinner", 5, OUT, "shop goods", scale=(1, 1), budget=8100, coarse=1000)
 def cap_spinner(k):
     """0 caps on a turning stand, 1 knitted hats, 2 sun hats and visors, 3 sunglasses on four sides with a mirror, 4 keyrings and pins"""
     n = k.n
@@ -304,7 +304,7 @@ def cap_spinner(k):
                 for r in range(7):
                     for q in range(4):
                         for sd in (-1, 1):
-                            if k.chance(.14):
+                            if k.chance(.17):
                                 continue
                             x, z = .045 + q * .078, H - .10 - r * .148
                             c = k.pick(["#c8452c", "#e3a83c", "#2f6a9a", "#5a8f5a", "#d9d4c4", "#25272b", "#d06a9a", "#8a5a34"])
@@ -931,7 +931,7 @@ def shoe_boxes(k):
             price(k, "BEACH SANDALS  $3", 0, -D / 2 - .012, .43, .46, .13)
 
 
-@kind("trinket_bins", 6, OUT, "shop goods", scale=(1, 1), budget=8500, coarse=1100, back=True)
+@kind("trinket_bins", 6, OUT, "shop goods", scale=(1, 1), budget=8150, coarse=1100, back=True)
 def trinket_bins(k):
     """a stand in two steps with bins of small things, as before the shops of Grant Avenue: 0 toys and balls, 1 bracelets, beads and jade, 2 paper boxes and pencils, 3 back scratchers, chopsticks and fans, 4 cups and bowls, 5 soaps, sponges and brushes"""
     n = k.n
@@ -1011,7 +1011,7 @@ def trinket_bins(k):
                             else:
                                 k.lathe([(0, -.03), (.014, -.03), (.014, .02), (.006, .026), (.006, .036), (0, .037)], P(c, .2), 6)
                 if n == 3:                       # upright bundles in tubs
-                    for j in range(20):
+                    for j in range(19):
                         a, r = j * 2.4, math.sqrt((j + .5) / 20)
                         px, py, L = r * math.cos(a) * w * .30, r * math.sin(a) * d * .30, (.36, .22, .30, .24, .32)[what] * k.u(.92, 1.05)
                         e = (px * 1.5, py * 1.35, L)

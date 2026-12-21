@@ -143,6 +143,11 @@ fences along the pavement), `wall_climb` (climbers, `mount` [0, 0]). On street l
   supermarkets, petrol stations (under the roofs that are there; pumps between the posts, which `roof_posts` finds the way `canopy()` in building.ts sets them), works of art and park signs. The kinds for these places have no `places` in their recipes: nobody else picks them.
 - `pipeline/items_wheels.py`, called by items_sites.py: food trucks at the kerb (`food_truck`, hatch to the walk; near seven or more shops, 360 m apart), on a few large car parks a yard of them with picnic tables,
   cars under covers, trailers and campers in stretches of the kerb that are left over and on free bays, trailers of lorries in streets of works and depots, closed lots with containers and machines.
+- The lorries of `recipes_trucks.py` stand at the kerb too (`Lorries` in items_wheels.py): what drives there depends on what is around, `LORRIES` = shops, homes, workshops, a building site within 70 m; no look twice within 700 m, no kind twice within
+  330 m (vans of the trades 150 m), cones behind those that work. Fire engines stand before their stations and ambulances at hospitals if there is a free piece of kerb; movers come with a van, its ramp out. Their nose is at -x, the street is at the
+  front. They are in `WHOLE` of check.py (up to 19 thousand triangles near by, 1600 from 14 m on).
+- `SHELVED` in items_place.py: kinds that are in the library but not placed. Dogs, cats, squirrels, raccoons, skunks and coyotes: seen from two metres their coat looks like the grain of wood, and they never move. Cats asleep only behind window panes
+  and on balconies.
 - `pipeline/items_numbers.py`: the numbers beside the doors are the real addresses of the city's parcels. fixtures.ts hangs up a `house_number`, this puts one `digit` for each figure in its place
   (look = 10 x make + figure, 14 makes; one make for a house). Doors without an address keep the old kind.
 - `pipeline/items_poi.py`, called by items_sites.py: what belongs to one kind of address, at the city's own data (OSM): marquees and tall signs of cinemas and theatres (`marquee` and `theatre_blade` with the same
