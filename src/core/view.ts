@@ -47,6 +47,8 @@ export class Horizon {
 
   /** nobody will ever look around: the map of the houses didn't come */
   get blind(): boolean { return !this.worker; }
+  /** it has looked, and the eye is inside a house */
+  get inside(): boolean { return this.round > 0 && !this.seen; }
 
   private constructor(private readonly worker: Worker | null) {
     if (worker) worker.onmessage = (e: MessageEvent<{ x: number; y: number; z: number; lift: number; slope: Float32Array<ArrayBuffer>; known: boolean; cost: number }>) => {
