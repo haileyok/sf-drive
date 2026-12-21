@@ -1,6 +1,7 @@
-// node tools/woods.mjs <data folder> <trees.<hash>.json>
+// node tools/woods.mjs <data folder> <trees.<hash>.json> [beds.json]
 // Writes <data>/woods.bin: every tree of the city as the page would place it (Props.tree in src/world/props.ts), for those that stand too far away for their
 // lists to be loaded (src/props-dev/woods.ts). Run it whenever trees in data/props move, change or go, and when the list of looks does.
+// beds.json: with a third name, the open beds as the page would lay them instead, [tile, kind, row in it, look of the bed, height of the tree, matrix (16)], for pipeline/feet/lay.py; woods.bin stays as it is.
 //
 // woods.bin   u32 length of the head, the head {n, looks: [key of each look]} as JSON filled up to a multiple of 4, then 12 bytes per tree, as the graphics card takes them:
 //             u16 x, z in 1/8 m from the south-west corner of the map; u16 y in cm from 10 m below the sea; u8 size in 1/100, u8 heading in 1/256 of a turn; u8 look; 3 empty
@@ -8,7 +9,7 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { createServer } from "vite";
 
-const [data, list] = process.argv.slice(2);
+const [data, list, beds] = process.argv.slice(2);
 globalThis.location ??= { search: "", href: "http://localhost/" };
 
 /** An 8-bit picture with one channel, as pipeline/ground.py writes surface.png. */
@@ -31,9 +32,9 @@ const vite = await createServer({ configFile: false, appType: "custom", logLevel
 const { Props, Neighbours } = await vite.ssrLoadModule("/src/world/props.ts"), { Heights } = await vite.ssrLoadModule("/src/core/heights.ts"), { TILE, X0, Z0 } = await vite.ssrLoadModule("/src/core/extent.ts");
 const b = readFileSync(`${data}/height.bin`), s = grey(`${data}/surface.png`), manifest = JSON.parse(readFileSync(list));
 const heights = new Heights(JSON.parse(readFileSync(`${data}/height.json`)), new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), s.out, s.w, s.h);
-const props = Object.assign(Object.create(Props.prototype), { manifest, heights, looks: new Map(), edge: { x: NaN, z: NaN, is: null } });
+const props = Object.assign(Object.create(Props.prototype), { manifest, heights, looks: new Map(), beds: [], sort: () => ({}), far: { thing: () => null }, edge: { x: NaN, z: NaN, is: null } });
 
-const keys = Object.keys(manifest.kinds).filter((k) => manifest.kinds[k].far), row = new Map(keys.map((k, i) => [k, i])), all = [];
+const keys = Object.keys(manifest.kinds).filter((k) => manifest.kinds[k].far), row = new Map(keys.map((k, i) => [k, i])), all = [], laid = [];
 if (keys.length > 256) throw new Error("more looks than a byte can tell apart");
 let without = 0;
 for (const f of readdirSync(`${data}/props`)) {
@@ -42,8 +43,16 @@ for (const f of readdirSync(`${data}/props`)) {
   const [i, j] = [+m[1], +m[2]], out = new Neighbours();
   for (const [kind, rows] of Object.entries(JSON.parse(readFileSync(`${data}/props/${f}`)))) {
     if (!/^(tree|palm)_/.test(kind)) continue;
-    for (const n of rows) {
+    for (const [r, n] of rows.entries()) {
       const x = n[0] + i * TILE, z = n[2] + j * TILE, t = props.tree(kind, x, z, n[4], out), key = t?.key ?? `${kind}.v0`, y = props.root(n, x, z);
+      if (beds) {
+        const p = props.make(key, x, y, z, t?.heading ?? n[3], t?.scale ?? n[4], 0, 0, 0, null);
+        out.add(p);
+        const b = row.has(key) && props.foot(key, p, out, n.length > 8 ? n : null);
+        if (b) out.add(b);
+        if (b?.key.startsWith("treebed")) laid.push([f.slice(0, -5), kind, r, b.key, y, ...b.m]);
+        continue;
+      }
       out.add({ key, x, z });
       if (!row.has(key)) { without++; continue; }
       all.push([x, y, z, t?.heading ?? n[3], t?.scale ?? n[4], row.get(key)]);
@@ -51,6 +60,10 @@ for (const f of readdirSync(`${data}/props`)) {
   }
 }
 await vite.close();
+if (beds) {
+  writeFileSync(beds, JSON.stringify(laid));
+  process.exit(0);
+}
 // neighbours lie next to each other: that packs best, and the card meets them in turn
 const morton = (x, z) => { let o = 0; for (let k = 0; k < 10; k++) o |= (((x >> k) & 1) << (2 * k)) | (((z >> k) & 1) << (2 * k + 1)); return o; };
 for (const t of all) t.push(morton(Math.floor((t[0] - X0) / 16), Math.floor((t[2] - Z0) / 16)));
