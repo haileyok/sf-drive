@@ -35,7 +35,7 @@ export class TilePool {
     TilePool.room = mb;
     const t0 = performance.now();
     let bytes = 0;
-    if (!takeTurns(ms, mb > 100 ? mb : undefined)) for (const p of TilePool.all)
+    if (!takeTurns(ms, mb > 100 ? mb : 0)) for (const p of TilePool.all)
       while (p.back.length && bytes < mb * 1e6 && performance.now() - t0 < ms) {
         const { done, meshes } = p.back.shift()!;
         for (const m of meshes ?? []) bytes += m.index.byteLength + (m.packed?.bytes.byteLength ?? 0);

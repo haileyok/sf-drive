@@ -117,14 +117,31 @@ function remember<K, V>(m: Map<K, V>, k: K, n: number, make: () => V): V {
 
 // ---- houses: the descriptions used last; near the camera they are built one by one ----
 const houses = new Map<string, Promise<unknown>>();
-async function plan(url: string, page?: Uint8Array): Promise<unknown> {
+interface Plan { buildings: { id: string; landmark?: string }[] }
+async function plan(url: string, page?: Uint8Array): Promise<Plan | null> {
   try {
-    if (page) return JSON.parse(new TextDecoder().decode(page));
-    const r = await fetch(url);
-    if (r.status === 404) return null; // no such tile
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return await r.json();
+    const read = async (): Promise<Plan | null> => {
+      if (page) return JSON.parse(new TextDecoder().decode(page));
+      const r = await fetch(url);
+      if (r.status === 404) return null; // no such tile
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    };
+    const [d, gone] = await Promise.all([read(), (instead ??= landmarks(url))]);
+    for (const b of d?.buildings ?? []) if (gone[b.id]) b.landmark = gone[b.id];
+    return d;
   } catch (e) { houses.delete(url); throw e; }
+}
+/**
+ * Houses that a landmark took the place of since the tiles were made: `replaces` in its manifest, {id of the house: name of the landmark}. The next data run writes the same
+ * into the tiles, and takes away what else belongs to them. Without the list the ordinary houses stay.
+ */
+let instead: Promise<Record<string, string>> | null = null;
+async function landmarks(url: string): Promise<Record<string, string>> {
+  try {
+    const r = await fetch(url.replace(/data\/buildings\/.*$/, "assets/landmarks/manifest.json"));
+    return (r.ok && ((await r.json()) as { replaces?: Record<string, string> }).replaces) || {};
+  } catch { return {}; }
 }
 
 // ---- tufts on a jittered grid over the lawns (grass.ts) and the beds of ivy (ivy.ts), and a row of them along their edges ----
