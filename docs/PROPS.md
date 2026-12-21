@@ -461,6 +461,9 @@ file and gets its colour in the game. They are not in the manifest: all are in o
   them is and how the cranks stand (0.13 ms for 18 without the just-in-time compiler). The programs are made while the loading screen is there.
 - **Better people** (`riderBodies.ts`, track PLAYER's make: 24 bones, clips, pictures, `docs/PEOPLE.md`): with `?riders=<folder>` that folder's `riders.json` says who sits on which bicycle; the plain figure then only
   shows beyond 42 m. `python rider.py <folder> --fit` writes for whoever poses them where seat, hands and feet go (`contacts.json`, the game's frame) and each bicycle alone as an `.obj`.
+- **One look at a time**: a look is fetched when somebody with it comes nearer than 80 m, first its coarse form with pictures of 512 and its clips (0.27 MB), nearer than 32 m the fine form with pictures of 1,024
+  (0.7 MB) and the cloths it wears. Until then the simple rider stands in. Two minutes at the busiest bicycle street fetch 93 files, 6.2 MB on the wire, 3.7 of them in the first seconds; it was all of them at once,
+  110 files and 10.7 MB. `python blender/props/kerb/riders_split.py <people folder> <out folder>` makes the files for that from a `riders.json` whose looks share files; both kinds work.
 - **Triangles**: 27 to 37 k up to 13 m, 7 to 10 k up to 42 m, 1.5 to 2 k up to 260 m.
 - **Lamps**: white in front, red behind, lit at night.
 - `python rider.py <npz folder> [number of a look …]`, then `python rider.py <npz folder> --pack <staging folder>` and the new name into `riders.ts`. A leg must reach its pedal: `up` in a look raises the saddle, metres.

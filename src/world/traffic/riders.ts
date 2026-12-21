@@ -138,7 +138,7 @@ export class Riders {
     for (const l of looks) this.bodies.push({ length: l.length, base: l.hubs[0][1] - l.hubs[1][1], share: 1 });
     this.ready = this.bodies.length > 0;
   }
-  /** The people who take the place of the plain figures close by. `turn`: when the next picture may go to the card. */
+  /** Who there is to take the place of the plain figures close by; each comes when needed. `turn`: when the next part of them may go to the card. */
   async dress(turn: () => Promise<void>): Promise<void> { await this.people?.load(PEOPLE, turn); }
 
   /** How many belong around the viewer now. */
@@ -273,6 +273,8 @@ export class Riders {
       let r = this.rides.get(c);
       if (!r) this.rides.set(c, (r = { car: c, seen: 0, asked: -9, hidden: false, posed: -9, key: 0, form: 0, x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0, way: c.tint % 7, v: c.v, ground: 0, slope: 0, crank: c.tint % 6, turns: 5, foot: 0, fell: -1, side: 1, ox: 0, oz: 0, vx: 0, vz: 0, tip: 0, body: null, last: new Float32Array(16).fill(-1) }));
       r.seen = frame;
+      const all = people?.on[c.body], look = all ? all[c.tint % all.length] : null;
+      if (look) people!.wish(look, d);
       if (d > REACH || (d > 30 && (dx * fx + dz * fz) / d < cut)) { c.shown = false; continue; }
       if (d > 25 && horizon) {
         if (!r.hidden || frame - r.asked > 3) { r.hidden = horizon.hides(c.x - 1, r.y, c.z - 1, c.x + 1, r.y + 1.8, c.z + 1, 3); r.asked = frame; }
@@ -281,9 +283,8 @@ export class Riders {
       if (!c.shown) { c.shown = true; this.sim.place(c); }
       r.form = d < NEAR ? 0 : d < MIDDLE ? 1 : 2;
       r.key = c.body * 3 + r.form;
-      const on = people?.on[c.body];
-      if (!on) r.body = null;
-      else if (!r.body && (d > UNSEEN || r.posed < frame - 1)) r.body = on[c.tint % on.length];
+      if (!look) r.body = null;
+      else if (!r.body && look.body && (d > UNSEEN || r.posed < frame - 1)) r.body = look.body;
       // in the order of their looks, as the card wants them
       let i = shown.length;
       while (i > 0 && shown[i - 1].key > r.key) { shown[i] = shown[i - 1]; i--; }
