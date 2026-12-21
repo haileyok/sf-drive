@@ -658,7 +658,7 @@ def foliage(k, sp, W, H, f, depth, tint=None, most=780):
     P = np.column_stack([(Q[:, 0] - .5) * W, 0 * r, np.clip(Q[:, 1], 0, 1) * H])
     with k.rounded(lambda V: np.tile([0, -1.0, .35], (len(V), 1)), .5):
         q = np.flatnonzero(thick > .3)[::6 if k.lod < 2 else 9]                            # what one sees between the leaves
-        shell(k, under, [((P[i, 0], -.012 - .25 * depth * thick[i], P[i, 2]), (0, -1, .1), .1) for i in q], .24 if k.lod == 0 else .34, tint, .10, -.03, .30, up=(0, 0, 1), n_=1)
+        shell(k, under, [((P[i, 0], -.012 - .25 * depth * thick[i], P[i, 2]), (0, -1, .1), .1) for i in q], .24 if k.lod == 0 else .34, tint, .21, -.03, .30, up=(0, 0, 1), n_=1)
         s, z = few(k, g, m, .22) if k.lod else (np.arange(m), 1)
         n, r, t = len(s), r[s], thick[s]
         E = np.column_stack([g.uniform(-1, 1, n), -(.25 if flat else .75) * g.uniform(.2, 1.1, n), g.uniform(-1.1, .55 if not flat else .9, n)])
@@ -669,7 +669,7 @@ def foliage(k, sp, W, H, f, depth, tint=None, most=780):
         E /= np.linalg.norm(E, axis=1)[:, None]
         B = P[s] + np.column_stack([g.normal(0, .03, n), -.012 - depth * t * r, g.normal(0, .03, n)]) - E * (L * np.where(away, .1, .45))[:, None]     # the middle of a twig is where the plant is, not its foot
         B[:, 2] = np.maximum(B[:, 2], .03)
-        col = lin(tint) * (1.22 * g.uniform(.72, 1.18, n) * (.45 + .55 * r))[:, None] * g.uniform(.94, 1.06, (n, 3)) * np.where(away[:, None], [1.2, 1.15, .9], 1)
+        col = lin(tint) * (1.38 * g.uniform(.72, 1.18, n) * (.45 + .55 * r))[:, None] * g.uniform(.94, 1.06, (n, 3)) * np.where(away[:, None], [1.2, 1.15, .9], 1)
         w = g.integers(0, len(twigs), n)
         for i, name in enumerate(twigs):
             c = np.flatnonzero(w == i)
@@ -688,8 +688,13 @@ def climber(k, W, H, sp, tint, shape, depth=.12, stem=True):
             for j in range(4):
                 q = P[int(len(P) * (.25 + .18 * j))]
                 k.tube(spline([q, q + [k.u(-.25, .25), 0, .15], q + [k.u(-.5, .5), .005, k.u(.2, .45)]], 4), .004, BARK, 4, detail=True)
+    return foliage(k, sp, W, H, ragged(k, W, shape), depth, tint)
+
+
+def ragged(k, W, shape):
+    """it ends in fingers, not along a line"""
     top = lambda u: .84 + .30 * (vnoise(np.array([[u * W * 2.2, 0, 7]]), .5, k.seed % 967)[0] - .3)  # noqa: E731
-    return foliage(k, sp, W, H, lambda u, v: shape(u, v) if v < top(u) else 0, depth, tint)      # it ends in fingers, not along a line
+    return lambda u, v: shape(u, v) if v < top(u) else 0
 
 
 def blob(k, cx, cz, rx, rz, rag=.35):

@@ -33,7 +33,8 @@ CELL_TRIS = 250_000
 HOMES, SHOPS = {"flats", "apartments", "house"}, {"mixed", "retail"}
 
 
-ALONE = {"camera_trailer": 420, "street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
+ALONE = {"small_stage": 700, "bounce_house": 450, "photo_booth": 260, "security_robot": 380, "emergency_phone": 110, "tarot_table": 130, "caricature_stand": 60, "bucket_drums": 220, "hotdog_cart": 70, "candy_cart": 110,
+         "souvenir_cart": 60, "corn_cart": 60, "wrapped_piano": 900, "bottle_tree": 90, "swing_seat": 60, "camera_trailer": 420, "street_piano": 900, "ghost_bike": 1100, "community_fridge": 700, "shoeshine_stand": 420, "pedicab": 150, "claw_machine": 140, "kiddie_ride": 120, "atm": 70, "busker_kit": 110, "wheelchair": 170, "mobility_scooter": 150,
          "tree_swing": 110, "roofing_job": 240, "prayer_flags": 60, "tube_man": 35, "wire_shoes": 160, "delivery_bike": 14, "odd_planter": 34, "yard_art": 26}      # metres to the next one of its kind
 SWAP = {"porch_lamp": [("porch_lamp", 6), ("porch_globe", 5), ("porch_lantern", 8), ("porch_shade", 4), ("porch_sconce", 6)]}      # fixtures.ts hangs up the first one, one of these takes its place
 LIFT = {"picnic_blanket": .06, "yoga_mats": .05, "kite": .04}      # lies on the blades of the grass, not on the soil

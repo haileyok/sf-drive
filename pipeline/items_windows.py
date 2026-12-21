@@ -10,8 +10,13 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from common import WORK
+from common import REPO, WORK
 from items_rnd import rnd
+
+try:
+    from buildings_furniture import Furniture
+except ImportError:
+    Furniture = None
 
 OPEN = os.environ.get("WINDOWS", "1") == "1"
 # shop kinds of src/buildings/layers.ts (SHOP_ROOMS): what stands on the floor behind the glass, and what on a plinth
@@ -164,6 +169,9 @@ def run(P, near=None):
         if what in P.cat and corners.clash(i_, P.cat[what], p, h):
             n["left out at corners"] = n.get("left out at corners", 0) + 1
             return False
+        if stands and what in P.cat and stands.clash(i_, P.cat[what], p, y, h, size or 1):
+            n["left out, furniture stands there"] = n.get("left out, furniture stands there", 0) + 1
+            return False
         if what in P.cat and P.put(what, p, y, h, key, "shop_window", look, shop=shop, size=size):
             n[what] = n.get(what, 0) + 1
             return True
@@ -171,6 +179,9 @@ def run(P, near=None):
 
     rooms = [r for rows in json.loads(f.read_text()).values() for r in rows]
     hidden, corners = behind(rooms), Corners(rooms)
+    f = Path(os.environ.get("FURNITURE") or REPO / "public/assets/facades/furniture.bin")
+    stands = Furniture(rooms, f) if Furniture and f.exists() else None               # counters, shelves and tables that the rooms bring themselves
+    n["furniture known"] = int(stands is not None)
     n["left out, behind another front"] = len(hidden)
     for i_, r in enumerate(rooms):
         if i_ in hidden:

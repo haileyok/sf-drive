@@ -4,13 +4,15 @@ import pickle
 import numpy as np
 import shapely
 
+import items_ground
 from items_city import broad, kerb_side
 from common import WORK, ll_to_xz
 from items_rnd import rnd
 
 # along the water, where people come for the boats: from, to in lat/lon, metres from one cabin to the next
-PIERS = (((37.79520, -122.39420), (37.80790, -122.41600), 420), ((37.80800, -122.41300), (37.80640, -122.42330), 190))
-CARTS = "hotdog_cart hotdog_cart candy_cart corn_cart fruit_cart"
+PIERS = (((37.79520, -122.39420), (37.80790, -122.41600), 110), ((37.79370, -122.39250), (37.78200, -122.38850), 130))
+BOATS = "ticket_booth souvenir_cart caricature_stand hotdog_cart jewelry_table ticket_booth candy_cart bucket_drums souvenir_cart"
+CARTS = "hotdog_cart hotdog_cart candy_cart corn_cart fruit_cart souvenir_cart caricature_stand"
 
 
 def look_of(P, kind, there, p, key, far):
@@ -66,7 +68,7 @@ def greens(P, inside, Scene):
         shapely.prepare(g)
         x0, z0, x1, z1 = g.bounds
         lawn, hard = (lambda p, r: P.on("grass", p) and broad(p, r, ("lawn", "park"))), (lambda p, r: broad(p, r, ("path", "paved", "sidewalk")))
-        for what, per, most, room, on, least in (("bounce_house", 90000, 2, 3.1, lawn, 9000), ("small_stage", 150000, 1, 3.6, lawn, 30000), ("small_stage", 9000, 1, 3.6, hard, 2500), ("agility_set", 6000 if dogs else 1e9, 3, 2.1, lawn, 0), (CARTS, 26000, 4, 1.35, hard, 2500)):
+        for what, per, most, room, on, least in (("bounce_house", 90000, 2, 3.1, lawn, 9000), ("small_stage", 150000, 1, 3.6, lawn, 30000), ("small_stage", 9000, 1, 3.6, hard, 2500), ("agility_set", 6000 if dogs else 1e9, 3, 2.1, lawn, 0), (CARTS, 11000 if square else 26000, 4, 1.35, hard, 2500)):
             many = min(most, g.area / per) if g.area > least else 0
             for i in range(int(many) + (rnd("fm", what, t["osm"]) < many % 1)):
                 key = ("fair", what[:6], t["osm"], i)
@@ -88,7 +90,8 @@ def greens(P, inside, Scene):
 
 
 def piers(P, inside):
-    n, there = 0, []
+    n, there, j = {}, {}, 0
+    kinds = BOATS.split()
     for i, (a, b, step) in enumerate(PIERS):
         a, b = (np.array(ll_to_xz(lo, la), float).ravel()[:2] for la, lo in (a, b))
         L = np.hypot(*(b - a))
@@ -96,15 +99,17 @@ def piers(P, inside):
         v = np.array([u[1], -u[0]])
         for m in range(max(1, int(L / step))):
             key = ("tickets", i, m)
-            c = a + u * step * (m + .2 + .6 * rnd("s", *key))
+            c, j = a + u * step * (m + .2 + .6 * rnd("s", *key)), j + 1
             if not inside(c):
                 continue
-            for q in range(40):
-                p = c + u * 3 * (q // 2) * (-1) ** (q // 4) + v * (1 if q % 2 else -1) * 15
-                at = next((at for back in (1.6, 2.1, 2.6, 3.4) if (at := kerb_side(p, back, 9)) and P.free(at[0], 1.4) and broad(at[0], 1.35)), None)
-                if at and P.put("ticket_booth", at[0], None, float(np.arctan2(*(-at[1]))), key, "waterfront", look_of(P, "ticket_booth", there, at[0], key, 900)):
-                    P.block(at[0], 1.6)
-                    n += 1
+            kind = kinds[j % len(kinds)]
+            r = 1.35 if kind in ("ticket_booth", "souvenir_cart", "hotdog_cart") else 1.1
+            for q in range(44):
+                p = c + u * 3 * (q // 2) * (-1) ** (q // 4) + v * (1 if (q + (rnd("side", *key) < .5)) % 2 else -1) * 15
+                at = next((at for back in (1.7, 2.2, 2.8, 3.6, 4.6, 6) if (at := kerb_side(p, back, 10)) and P.free(at[0], r) and broad(at[0], r) and items_ground.name(at[0] - at[1] * (r + 1.5)) in ("sidewalk", "paved")), None)
+                if at and P.put(kind, at[0], None, float(np.arctan2(*(-at[1]))), key, "waterfront", look_of(P, kind, there.setdefault(kind, []), at[0], key, 900)):
+                    P.block(at[0], r + .1)
+                    n[kind] = n.get(kind, 0) + 1
                     break
     return n
 

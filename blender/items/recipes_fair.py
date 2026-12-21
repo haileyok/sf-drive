@@ -140,7 +140,7 @@ def insect_hotel(k):
         what = ("canes", "log", "cones", "straw", "log", "canes", "bark", "canes", "bricks")[(q * 2 + n) % 9]
         a, b = cw - t * 1.4, ch - t * 1.4
         if what == "canes":
-            rr = (.0085, .0125, .0085)[n] if not k.lod else .019
+            rr = (.0085, .0150, .0085)[n] if not k.lod else .019
             for i in range(int(a / (2.1 * rr))):
                 for j in range(int(b / (2.0 * rr))):
                     p = (x0 - a / 2 + rr * (1.1 + 2.1 * i), z1 - b / 2 + rr * (1 + 2 * j))

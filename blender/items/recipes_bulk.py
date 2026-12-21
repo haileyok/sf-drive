@@ -675,7 +675,7 @@ def storage_tubs(k):
             op = i == n - 1 and k.n in (0, 3)
             with k.warp(lump(.006, .25, 3 + i)):
                 rings = [o(.86, 0), o(.87, .004), o(.95, H * .8), o(.955, H * .81), o(.975, H * .82), o(.985, H - .012), o(1.0, H - .01), o(1.0, H)]
-                k.loft(rings + ([o(.965, H), o(.93, H * .5), o(.85, .008)] if op else [o(.9, H)]), m, sharp=40)
+                k.loft(rings + ([o(.965, H), o(.935, H * .8), o(.895, H * .5), o(.84, .008)] if op else [o(.9, H)]), m, sharp=40)
                 for s in (-1, 1):
                     for q in range(5):
                         k.box((s * W * .465, (q - 2) * .055, H * .4), (.012, .016, H * .66), m, .004, detail=True)

@@ -512,10 +512,12 @@ def flower_stands(P, near, fronts):
 
 # where people sell on the sidewalk: x0, z0, x1, z1, how many shop fronts of a hundred have somebody before them, what they have
 VENDORS = ((-420, -2300, 60, -1250, 17, "vendor_blanket vendor_blanket vendor_blanket fruit_stand flower_buckets paleta_cart fruit_cart corn_cart corn_cart candy_cart tshirt_stand book_table"),
-           (300, 350, 900, 900, 10, "vendor_blanket hotdog_cart hotdog_cart souvenir_cart jewelry_table bucket_drums caricature_stand"),
-           (-2560, -1006, -1850, -500, 11, "print_rack vendor_blanket tarot_table incense_table tshirt_stand jewelry_table book_table"),
-           (1500, 1700, 2200, 2300, 15, "print_rack caricature_stand souvenir_cart souvenir_cart jewelry_table hotdog_cart candy_cart bucket_drums tshirt_stand"),
-           (650, 1300, 950, 2100, 9, "vendor_blanket print_rack fruit_cart souvenir_cart incense_table"), (100, 2200, 700, 2560, 10, "print_rack caricature_stand souvenir_cart hotdog_cart"))
+           (-600, -3050, 300, -2750, 11, "vendor_blanket fruit_cart corn_cart paleta_cart fruit_stand"), (-620, -2420, -420, -1250, 8, "book_table jewelry_table print_rack vendor_blanket tarot_table"),
+           (-1800, -2100, -1450, -1700, 10, "jewelry_table print_rack tshirt_stand incense_table"),
+           (300, 350, 1000, 1250, 13, "vendor_blanket hotdog_cart hotdog_cart souvenir_cart souvenir_cart jewelry_table bucket_drums caricature_stand"),
+           (-3300, -1150, -1850, -500, 13, "print_rack vendor_blanket tarot_table incense_table tshirt_stand jewelry_table book_table"),
+           (1500, 1700, 2200, 2300, 18, "print_rack caricature_stand souvenir_cart souvenir_cart jewelry_table hotdog_cart candy_cart bucket_drums tshirt_stand"),
+           (650, 1300, 950, 2100, 11, "vendor_blanket print_rack fruit_cart fruit_cart souvenir_cart incense_table"), (100, 2100, 1000, 2560, 11, "print_rack caricature_stand souvenir_cart hotdog_cart tarot_table"))
 SHADE = {"hotdog_cart", "fruit_cart", "corn_cart", "souvenir_cart", "tarot_table"}      # with a parasol: two metres deep
 
 

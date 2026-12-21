@@ -6,7 +6,7 @@ import math
 import numpy as np
 from itemkit import TAU, Mat, kind, lin, spline, vnoise
 from recipes_flora import BLADE, GREEN, LEAF, PETAL, YARD, YARDS, along, ball, blooms, discs, double, few, fol, mound, on, unit
-from recipes_front import WALLS, blob, climber
+from recipes_front import WALLS, blob, climber, ragged
 from recipes_litter import EGG, LANCE, OVAL, SPOON
 from recipes_scrub import cards
 
@@ -651,12 +651,13 @@ def creeping_fig(k):
     """small leaves flat on the wall like a green plaster, with fingers at the edge where it still climbs; look 3 with bare old stems below, look 4 young"""
     n = k.n
     W, H, m = k.each([(2.2, 2.4, 620), (3.0, 1.7, 620), (1.6, 3.2, 620), (2.4, 2.9, 560), (1.3, 1.5, 320)])
-    f = k.each([blob(k, .5, .30, .56, .60, .55), blob(k, .5, .25, .56, .66, .6), blob(k, .5, .4, .55, .6, .6), blob(k, .5, .72, .6, .42, .55), blob(k, .5, .2, .45, .75, .8)])
+    f = k.each([blob(k, .5, .30, .56, .60, .55), blob(k, .5, .25, .56, .66, .6), blob(k, .5, .4, .55, .6, .6), blob(k, .5, .56, .6, .58, .5), blob(k, .5, .2, .45, .75, .8)])
+    f = ragged(k, W, f)
     g = np.random.default_rng((k.seed, 1))
     if n == 3:                                                                             # an old one with a bare foot
         for i in range(9):
             x = g.uniform(-.32, .32) * W
-            S = spline([(x * .8, -.012, 0), (x, -.014, H * .28), (x + g.uniform(-.2, .2), -.014, H * .55)], 6)
+            S = spline([(x * .8, -.012, 0), (x + g.uniform(-.06, .06), -.014, H * .12), (x * 1.1, -.014, H * .24), (x * 1.2 + g.uniform(-.2, .2), -.014, H * .5)], 6)
             k.tube(S, np.linspace(.015, .007, len(S)), Mat("wood_grey", "#7a6a58", .95, wear=0, dirt=.2), 5)
     climber(k, W, H, "fig", ("#a4b880", "#9cb07a", "#a8ba84", "#92a672", "#b8c88e")[n], f, .035, False)
     P = []
@@ -665,7 +666,7 @@ def creeping_fig(k):
         i += 1
         u, v = (i * .7548777) % 1, (i * .5698403) % 1
         d = f(u, v)
-        if -.06 < d < .30:                                                                 # single leaves only where it thins out
+        if 0 < d < .30:                                                                 # single leaves only where it thins out
             P.append(((u - .5) * W + g.normal(0, .012), -.008 - .030 * min(1, max(0, d) * 1.6) * g.random() ** .7, max(.01, v * H + g.normal(0, .012))))
     P = np.array(P)
     if k.lod:                                                                              # from afar one sees the green, not the leaves

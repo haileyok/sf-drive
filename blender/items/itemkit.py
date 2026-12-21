@@ -1033,6 +1033,7 @@ class Look:
             _face_out(parts, s.ground, s.wall, s.seed)          # what is taken off and drawn together leaves open pieces
         elif total > budget:
             _thin(parts, budget / total)
+        _backs(parts, s.ground, s.wall, form)
         occ = _occlusion(parts, 40 if s.lod == 0 else 24, s.seed, s.ground, s.wall)
         out = {}
         airy = getattr(s, "airy", 0)      # cards count as closed sheets when the light is measured; where they stand so close that this makes them black, a recipe gives some of it back
@@ -1078,15 +1079,19 @@ class Look:
             layer = 255 - LABELS[m.label].get("sheet", 0) if m.label else LAYER[m.layer]
             q = np.column_stack([np.full(len(V), layer / 255), np.full(len(V), (2 if m.label.startswith("far_") else 1) / 15 if m.label and p["out"] is not None and _leafy(p) else m.metal),      # a fifteenth of metal on a label: a twig on a round bush (items.ts)
                                   np.full(len(V), m.rough), (128 + sgn) / 255])
-            o = out.setdefault("glow" if m.glow else "item_cut" if m.cut else "item", dict(position=[], normal=[], uv=[], itint=[], isurf=[]))
-            i = T.reshape(-1)
-            o["position"].append(np.column_stack([-V[i, 0], V[i, 2], -V[i, 1]]))
             n = nr.reshape(-1, 3)
+            i = T.reshape(-1)
             n = np.where(np.linalg.norm(n, axis=1, keepdims=True) < .5, vn[i] + (np.linalg.norm(vn[i], axis=1, keepdims=True) < .5) * np.array([0, 0, 1.0]), n)
-            o["normal"].append(np.column_stack([-n[:, 0], n[:, 2], -n[:, 1]]))
-            o["uv"].append(p["uv"].reshape(-1, 2))
-            o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[i])
-            o["isurf"].append(np.rint(np.clip(q, 0, 1) * 255).astype(np.uint8)[i])
+            back = np.repeat(p["back"], 3) if "back" in p else np.zeros(len(i), bool)
+            for on, name in ((~back, "glow" if m.glow else "item_cut" if m.cut else "item"), (back, "item_cut")):      # item_cut is drawn from both sides
+                if not on.any():
+                    continue
+                o, j = out.setdefault(name, dict(position=[], normal=[], uv=[], itint=[], isurf=[])), i[on]
+                o["position"].append(np.column_stack([-V[j, 0], V[j, 2], -V[j, 1]]))
+                o["normal"].append(np.column_stack([-n[on, 0], n[on, 2], -n[on, 1]]))
+                o["uv"].append(p["uv"].reshape(-1, 2)[on])
+                o["itint"].append(np.rint(np.clip(a, 0, 1) * 255).astype(np.uint8)[j])
+                o["isurf"].append(np.rint(np.clip(q, 0, 1) * 255).astype(np.uint8)[j])
         res = []
         for name in sorted(out):
             a = {k: np.concatenate(v) for k, v in out[name].items()}
@@ -1516,6 +1521,56 @@ def _face_out(parts, ground, wall, seed):
         if got[1] > 1.4 * got[0] + 2:
             p["T"], p["uv"] = p["T"].copy(), p["uv"].copy()
             p["T"][t], p["uv"][t] = p["T"][t][:, ::-1], p["uv"][t][:, ::-1]
+
+
+def _backs(parts, ground, wall, form):
+    """p["back"]: the triangles whose back somebody can see: cloth, paper, the inside of a cup, what the coarse forms have lost a side of. They are drawn from both sides"""
+    P, F, todo = [], [], []
+    for p in parts:
+        o, T = len(P), p["T"]
+        P += [tuple(v) for v in p["V"]]
+        F += [tuple(int(i) + o for i in t) for t in T]
+        if p["mat"].cut or p["mat"].glow or not len(T):
+            continue
+        _, W = np.unique(np.rint(p["V"] * 1e5).astype(np.int64), axis=0, return_inverse=True)
+        W = W.ravel()[T]
+        isl = _islands(W, int(W.max()) + 1)
+        e = np.concatenate([W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]])
+        way = np.where(e[:, 0] < e[:, 1], 1, -1)
+        q, inv = np.unique(np.sort(e, 1), axis=0, return_inverse=True)
+        hole = np.bincount(inv.ravel(), weights=way)[inv.ravel()] != 0                     # an edge that nobody runs back
+        rim = np.bincount(np.tile(isl, 3), weights=hole, minlength=isl.max() + 1) > 0
+        todo.append((p, np.arange(len(T)) if form else np.nonzero(rim[isl])[0]))          # the coarse forms bend closed tubes into themselves: look at all of them
+    if not any(len(t) for _, t in todo):
+        return
+    A = np.array(P)
+    lo, hi = A.min(0) - 3, A.max(0) + 3
+    for on, q in ((ground, [(lo[0], lo[1], -.002), (hi[0], lo[1], -.002), (hi[0], hi[1], -.002), (lo[0], hi[1], -.002)]),
+                  (wall, [(lo[0], .002, lo[2]), (hi[0], .002, lo[2]), (hi[0], .002, hi[2]), (lo[0], .002, hi[2])])):
+        if on:
+            F.append(tuple(range(len(P), len(P) + 4)))
+            P += q
+    cast = BVHTree.FromPolygons(P, F).ray_cast
+    k = np.arange(17) + .5
+    ct, ph = np.sqrt(1 - k / 17), k * 2.399963
+    H = np.column_stack([np.cos(ph) * np.sqrt(1 - ct ** 2), np.sin(ph) * np.sqrt(1 - ct ** 2), ct])
+    for p, ts in todo:
+        p["back"] = np.zeros(len(p["T"]), bool)
+        N = -face_normals(p["V"], p["T"])
+        N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-15)
+        for t in ts:
+            n, C = N[t], p["V"][p["T"][t]]
+            x = np.cross((0, 0, 1.0) if abs(n[2]) < .9 else (1.0, 0, 0), n)
+            x /= max(np.linalg.norm(x), 1e-9)
+            D, m, got = H @ np.stack([x, np.cross(n, x), n]), C.mean(0), 0
+            if ground:
+                D = D[D[:, 2] > -.2]                                                       # eyes are above most things
+            for q in (m, *(m * .3 + C * .7)):
+                o = Vector(q + n * .0012)
+                got += sum(cast(o, Vector(d))[0] is None for d in D)
+                if got > (not form):
+                    p["back"][t] = True
+                    break
 
 
 def _seen(parts, ground, wall):
