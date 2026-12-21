@@ -37,7 +37,7 @@ interface Mark {
   tick: number;
 }
 
-/** Forms are fetched this many metres before they show; within SHARP metres a hull gets its large maps. */
+/** Forms are fetched this many metres before they show; within SHARP metres a hull gets its large maps. Both only once the first picture is there. */
 const AHEAD = 250, SHARP = 1600;
 
 /** Single buildings with a model of their own (docs/LANDMARKS.md). The generated houses in their place are left out by src/buildings. */
@@ -275,15 +275,16 @@ export class Landmarks {
   }
 
   update(x: number, y: number, z: number): void {
+    const shown = window.__street !== undefined; // before the first picture only what it needs
     for (const a of this.all) {
       const d = this.away(a, x, y, z);
       let want = a.lods.length - 1;
       for (let l = want - 1; l >= 0; l--) {
         const to = a.forms[l].to;
-        if (d < to + AHEAD && !a.lods[l] && !a.coming.has(l)) this.fetch(a, l).catch((e) => { console.error(`${a.name}, form ${l}:`, e); a.lods[l] = []; });
+        if (d < to + (shown ? AHEAD : 0) && !a.lods[l] && !a.coming.has(l)) this.fetch(a, l).catch((e) => { console.error(`${a.name}, form ${l}:`, e); a.lods[l] = []; });
         if (d < to * (a.shown === l ? 1.08 : 1) && a.lods[l]?.length) want = l;
       }
-      if (!a.sharp && this.looked && d < SHARP) {
+      if (!a.sharp && shown && d < SHARP) {
         a.sharp = true;
         this.sharpen(a).catch((e) => console.error(`${a.name}, large maps:`, e));
       }

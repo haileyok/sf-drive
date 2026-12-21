@@ -22,6 +22,7 @@ cam.fov = +(q.get("fov") ?? 0.9);
 const sky = new HemisphericLight("h", Vector3.Up(), scene);
 sky.intensity = night ? 0.01 : 0.9;
 const marks = new Landmarks(scene, env, null);
+window.__street = 0; // all that is near, at once
 marks.start();
 const kind = (await (await fetch("assets/landmarks/manifest.json")).json()).kinds[q.get("name") ?? "castro_theatre"];
 const W = ([x, y, z]: number[]) => { const c = Math.cos(kind.heading), s = Math.sin(kind.heading); return new Vector3(kind.x + x * c + z * s, kind.base_y + y, kind.z - x * s + z * c); };
