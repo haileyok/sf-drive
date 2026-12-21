@@ -460,7 +460,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
   if (k.hi && (st === "victorian" || st === "edwardian" || st === "midcentury")) {
     s.use(c.trim);
     if (st !== "midcentury") for (const u of [0, len - 0.13]) s.box(F, u, u + 0.13, Math.max(f0, f.bottom), top - 0.5, 0, 0.03, SIDES, 0.95);
-    if (r(51) < 0.7 && f.grounded) { const u = r(52) < 0.5 ? 0.24 : len - 0.24; if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.4, r(77) < 0.6 ? wall : c.trim); else s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.4, 6); }
+    if (r(51) < 0.7 && f.grounded) { const u = r(52) < 0.5 ? 0.24 : len - 0.24; if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.4, pipeMat(wall, c.trim, r(77) < 0.6)); else s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.4, 6); }
   }
   if (apt && k.hi) {
     const room = Math.min(len, ...bays.map((y) => Math.min(y.u0, len - y.u1))), v0 = Math.max(f0 + 0.2, f.bottom);
@@ -473,7 +473,7 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
       for (let i = 0; i < Math.min(want, spots.length); i++) {
         const u = spots[Math.floor(((i + r(52)) / want) * spots.length) % spots.length];
         if (ops.some((o) => u > o.u0 - 0.27 && u < o.u1 + 0.27)) continue;
-        if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.6, r(77) < 0.75 ? wall : c.trim); else { s.use(r(77) < 0.75 ? wall : c.trim); s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.6, 6); }
+        if (k.fine) pipeF(k, F, u, f.gnd(u), top - 0.6, pipeMat(wall, c.trim, r(77) < 0.75)); else { s.use(pipeMat(wall, c.trim, r(77) < 0.75)); s.shaft(F.x(u, 0.09), F.z(u, 0.09), 0.045, 0.045, f.gnd(u), top - 0.6, 6); }
       }
     }
   }
@@ -1055,6 +1055,13 @@ function beyond(x: Ctx, F: Frame, u0: number, u1: number): boolean {
   if (!x.eye) return false;
   const u = clamp((x.eye[0] - F.ox) * F.tx + (x.eye[1] - F.oz) * F.tz, u0, u1);
   return Math.hypot(F.x(u, 0) - x.eye[0], F.z(u, 0) - x.eye[1]) > x.eye[2];
+}
+
+/** A rain pipe is painted like the trim or like the wall it runs down, never made of what the wall is made of. */
+function pipeMat(wall: Mat, trim: Mat, like: boolean): Mat {
+  if (!like) return trim;
+  const bare: Partial<Record<number, readonly number[]>> = { [L.brickred]: [118, 66, 50], [L.brickdark]: [74, 52, 45], [L.brickbuff]: [172, 148, 114] }, c = bare[wall.layer] ?? [wall.r, wall.g, wall.b];
+  return { layer: L.trim, r: c[0], g: c[1], b: c[2], wear: 0.25 };
 }
 
 /** A garage that no drive could reach (pipeline/buildings_doors.py). */

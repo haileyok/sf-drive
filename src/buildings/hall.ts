@@ -51,7 +51,7 @@ const OVER = 2.5, leafTop = (o: Hall): number => { const h = o.hd - o.y; return 
 function hallF(k: Look, F: Frame, o: Hall): void {
   const { s } = k, { u0, u1, y, hd, D, byte, frame, g: low0 } = o, W = u1 - u0, H = hd - y, uc = (u0 + u1) / 2, old = byte === HALL, G = F.sub(u0, -D, u1, -D);
   const m: Mat = o.bare ? metal(frame[0] * 1.12, frame[1] * 1.12, frame[2] * 1.12, old ? 0.36 : 0.4) : { layer: L.trim, r: frame[0], g: frame[1], b: frame[2], wear: 0.12 };
-  const furnished = furniture(s, G, byte, W / 2, y, Math.round(wide(o) * 10) / 10, Math.max(3, H + 0.35), null, 0, [0, W]), g = 0.035;
+  const furnished = furniture(s, G, byte, W / 2, y, Math.round(wide(o) * 10) / 10, Math.max(3, H + 0.35), null, 0, 0.05, [0, W]), g = 0.035;
   const pane = (a: number, b: number, v0: number, v1: number) => {
     if (b - a < 0.05 || v1 - v0 < 0.05) return;
     const at = (a + b) / 2, sp: WinSpec = { ...hallPane(o, u0 + at, b - a), kind: SASH.shop | BARE | (furnished ? FURNISHED : 0), trim: frame, sash: 5, turn: 0, deep: 0.02 };
@@ -88,6 +88,9 @@ function hallF(k: Look, F: Frame, o: Hall): void {
   }
   // the leaves
   const st = old ? 0.105 : 0.055, low = old ? 0.3 : 0.1, gap = 0.004;
+  // what the leaves close against: without it the day shines through the slits round them
+  s.use({ layer: L.trim, r: 22, g: 21, b: 20, wear: 0.2 });
+  for (const [a, b, v0, v1] of [[z0 - 0.002, z0 + 0.018, y, y + dh], [z1 - 0.018, z1 + 0.002, y, y + dh], [z0, z1, y + dh - 0.018, y + dh + 0.002], ...(two ? [[z0 + lw - 0.018, z0 + lw + 0.018, y, y + dh]] : [])]) s.box(G, a, b, v0, v1, 0, 0.01, F_FRONT);
   for (let i = 0; i < (two ? 2 : 1); i++) {
     const a = z0 + i * lw + gap, b = a + lw - 2 * gap, v0 = y + 0.012, v1 = y + dh - gap, w0 = 0.012, w1 = 0.062, meet = i ? a : b, turn = two && i ? 1 : -1;
     pane(a + st - 0.008, b - st + 0.008, v0 + low - 0.008, v1 - st + 0.008);
