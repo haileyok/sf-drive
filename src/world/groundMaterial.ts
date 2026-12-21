@@ -116,7 +116,7 @@ void litter(vec2 p, float much) {
   vec3 d = textureGrad(gDetail, vec3(q, 18.0), dx * 0.71, dy * 0.71).rgb;
   k = mix(k, smoothstep(t - 0.04, t + 0.04, c.a), near);
   g_albedo *= 1.0 - 0.6 * smoothstep(t - 0.05, t + 0.22, d.z) * near;
-  vec3 leaf = pow(c.rgb, vec3(2.2)); leaf = mix(leaf, vec3(dot(leaf, vec3(0.33))) * vec3(1.05, 0.98, 0.86), 0.32) * mix(0.95, 0.60, min(1.0, cityWet.x * 2.0)); g_wet *= 1.0 - k;
+  vec3 leaf = pow(c.rgb, vec3(2.2)); leaf = mix(leaf, vec3(dot(leaf, vec3(0.33))) * vec3(1.05, 0.98, 0.86), 0.32) * mix(0.95, 0.60, min(1.0, cityWet.x * 2.0)) * (1.0 - 0.74 * g_leafy); g_wet *= 1.0 - k;    // between ivy they lie in its shade
   g_albedo = mix(g_albedo, leaf, k); g_rough = mix(g_rough, 0.78, k); g_ao = mix(g_ao, 1.0, k);
   vec2 n = unrot(d.xy * 2.0 - 1.0, 0.6) * near; g_normal = mix(g_normal, vec3(n.x, 0.0, n.y) * 0.8, k);
 }
@@ -606,13 +606,13 @@ void yardSurf(vec2 p, vec3 N, float plant) {
       vec2 s = v.xz * (0.30 * away / max(-dot(v, N), 0.04)); float y = ivyRelief(p, s); at -= s * y;
       deep = mix(1.0, (0.12 + 1.30 * y) * clamp(1.0 + 0.9 * (y - ivyHeap(at + 0.35 * hazeLight.xy)), 0.55, 1.4), away);
     }
-    float scale = hangs ? 3.1 : 1.8; vec2 w = normalize(v.xz + 1e-5), q = at / scale + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
+    float scale = hangs ? 3.1 : 1.8; vec2 w = normalize(v.xz + 1e-5), q = at / scale + (vec2(textureLod(gNoise, p * 0.017, 5.0).r, textureLod(gNoise, p * 0.017 + 0.5, 5.0).r) - 0.5) * 1.4;        // only its widest waves, the finer ones would pull the leaves long
     gx = (gx - w * (dot(gx, w) * 0.7 * away)) / scale; gy = (gy - w * (dot(gy, w) * 0.7 * away)) / scale;        // one looks at the fronts of the heaps, not along them
     vec4 a = textureGrad(gColor, vec3(q, 20.0), gx * 0.66, gy * 0.66); vec3 d = textureGrad(gDetail, vec3(q, 20.0), gx * 0.76, gy * 0.76).rgb;
     float leaf = k * smoothstep(0.05, 0.12, a.a);
     vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * vec3(0.62, 0.64, 0.58) * (0.75 + 0.5 * mid);
     if (hangs) i *= 0.72 * mix(0.30, 1.12, smoothstep(0.25, 0.75, a.a)) * mix(0.70, 1.15, fine) * (0.40 + 0.85 * ivyHeap(p * vec2(1.6, 0.9)));
-    else i *= mix(vec3(0.46, 0.48, 0.58), vec3(0.78, 0.84, 1.10), smoothstep(4.0, 16.0, off)) * deep;
+    else i *= mix(vec3(0.38, 0.41, 0.52), vec3(0.44, 0.50, 0.72), smoothstep(4.0, 16.0, off)) * deep;
     c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, (hangs ? 0.12 : 0.35) + (hangs ? 0.88 : 0.65) * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf); g_leafy = leaf;
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec; g_hollow = -0.06; g_soak = 0.55; g_film = 0.66;
@@ -923,7 +923,7 @@ void groundSurf(vec3 P, vec3 N, float dist) {
   } else if (kind == 8 && vGuv.x > 5.5) {
     plazaSurf(p, vGuv); walk = 0.6;
   } else if (kind == 8 && vGuv.x > 1.5) {
-    yardSurf(bankAt(P, gx, gy), N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7);
+    yardSurf(bankAt(P, gx, gy), N, floor(vGuv.x + 0.5)); leaves = clamp(0.35 + 0.5 * (noiseF(p * 0.11 + 0.7, -3.18) - 0.4), 0.05, 0.7) * (1.0 - 0.3 * g_leafy);
   } else if (kind == 8) {
     // walks, steps and drives of the lots, paths of the parks: old concrete, or trodden earth where the air photo is brown
     vec3 air = pow(aerialAt(p), vec3(2.2)); float lum = dot(air, vec3(0.333));
