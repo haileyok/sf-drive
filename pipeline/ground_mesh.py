@@ -21,6 +21,7 @@ import triangle as trilib
 
 import ground_decks
 import ground_drops
+import ground_extras
 import ground_plazas
 import ground_lawn
 import ground_levels as gl
@@ -39,6 +40,7 @@ MAT = dict(road="asphalt", curbtop="curb", sidewalk="sidewalk", brick="sidewalk_
            lot="lot", grass="grass", meadow="grass", dirt="dirt", rock="rock", ivy="path", weeds="path", path="path", pitch="path", parking="path", water="water")
 LOTS = ("lot", "grass", "meadow", "dirt", "rock", "ivy", "weeds", "path", "pitch", "parking")
 PAVED = ("curbtop", "sidewalk", "brick", "median", "tactile")
+GROWS = ("lot", "grass", "meadow", "weeds", "ivy")          # kinds of ground with plants on them
 ROAD, PAVE, LOT = 0, 1, 2      # kinds of surface; a vertex belongs to a group 3 * level + kind, or 6 + number of a front yard's face
 # largest vertical error of the mesh against the height functions, metres
 TOL = dict(road=0.004, curbtop=0.005, sidewalk=0.008, brick=0.008, median=0.008, tactile=0.008, lot=0.07, grass=0.045, dirt=0.05, rock=0.07,
@@ -100,6 +102,8 @@ def _init(far=False):
     _g["walls"] = ground_walls.tiles(ground_ways.clip(pickle.load(open(WORK / "ground_walls.pkl", "rb")), D["ways"])[0] + D["runs"])
     _g["gaps"] = shapely.STRtree(D["gaps"])
     _g["ways"] = np.array([w["corridor"] for w in D["ways"]], dtype=object)
+    # nothing grows under the public stairs: what lies there is paving
+    _g["treads"] = shapely.STRtree(ground_extras.footprints(np.load(WORK / "ground_h_final.npy", mmap_mode="r")) if not far else [])
     _g["yards"] = pickle.load(open(WORK / "ground_yards.pkl", "rb")) | dict(paved=pickle.load(open(WORK / "ground_yards_paved.pkl", "rb")))
     r = WORK / "ground_structures.pkl"
     _g["extra"] = pickle.load(open(r, "rb")) if r.exists() else {}
@@ -233,16 +237,31 @@ def under_houses():
     return got
 
 
+def treads(box, F):
+    """The tile's areas under public stairs where something would grow, without slivers beside the paths that lie there already."""
+    T = _g["treads"].geometries[_g["treads"].query(box, predicate="intersects")]
+    if not len(T):
+        return []
+    G = [f[0] for f in F if f[1] in GROWS]
+    out = []
+    for f in (G[k] for k in np.unique(shapely.STRtree(G).query(T, predicate="intersects")[1])) if G else ():
+        q = shapely.intersection(f, shapely.union_all(T))
+        q = q.buffer(-0.07, join_style="mitre").buffer(0.07, join_style="mitre")
+        out += [a for a in shapely.get_parts(shapely.set_precision(q, 0.001)) if a.geom_type == "Polygon" and a.area > 0.05]
+    return out
+
+
 def empty(i, j, F):
     """The tile's faces and retaining walls without what is inside the houses. Streets stay but for the shops, and so does what passes below."""
     walls, got, drops = _g["walls"].get((i, j)), _g["houses"].get((i, j)), [g for _, g in _g["drops"].tiles.get((i, j), [])]
     box = shapely.box(i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
     gaps = _g["gaps"].geometries[_g["gaps"].query(box, predicate="intersects")]            # front yards that a public stair goes through
-    if not got and not drops and not len(gaps):
+    under = treads(box, F)
+    if not got and not drops and not len(gaps) and not under:
         return F, walls, None
     hole, room = (shapely.union_all(np.array(g, dtype=object)) for g in got or ([], []))
     # one arrangement with common corners for all; the faces have theirs on the millimetre grid already
-    lines = [f[0].boundary for f in F] + [h.boundary.intersection(box) for h in (hole, room, *gaps) if not h.is_empty] + drops
+    lines = [f[0].boundary for f in F] + [h.boundary.intersection(box) for h in (hole, room, *gaps, *under) if not h.is_empty] + drops
     net = shapely.get_parts(shapely.union_all(np.array(lines, dtype=object), grid_size=0.001))
     cells = shapely.get_parts(shapely.polygonize(net))
     cells = cells[shapely.area(cells) > 1e-5]
@@ -251,8 +270,10 @@ def empty(i, j, F):
     a, b = shapely.STRtree([f[0] for f in F]).query(rep, predicate="within")
     way = np.zeros(len(cells), bool)
     way[shapely.STRtree(rep).query(_g["ways"], predicate="dwithin", distance=0.06)[1]] = True             # slivers beside them as well
-    F = [(cells[c], *(("path", -1, 0, F[k][4]) if way[c] and F[k][3] <= -10 else F[k][1:]))
-         for c, k in dict(zip(a, b)).items() if F[k][4] or F[k][1] == "water" or not out[F[k][1] == "road"][c]]
+    at = dict(zip(a, b))
+    step = {c for c in np.unique(shapely.STRtree(rep).query(under, predicate="contains")[1]).tolist() if c in at and F[at[c]][1] in GROWS} if under else ()
+    F = [(cells[c], "path", *F[k][2:]) if c in step and not (way[c] and F[k][3] <= -10) else (cells[c], *(("path", -1, 0, F[k][4]) if way[c] and F[k][3] <= -10 else F[k][1:]))
+         for c, k in at.items() if F[k][4] or F[k][1] == "water" or not out[F[k][1] == "road"][c]]
     if walls:
         t = walls["index"]
         s = ~shapely.contains_xy(hole, *(walls["position"][:, [0, 2]] + [i * TILE, j * TILE]).T)[t].all(1)
@@ -780,7 +801,10 @@ def beside(u, W, H, G, double):
     tree = shapely.STRtree([shapely.LineString([L.W[q]["a"], L.W[q]["b"]]) for q in k])
     for v, d, rim, _ in two:
         got = []
-        for o in dict.fromkeys(rim):
+        rim = list(dict.fromkeys(rim))
+        # where three walls miss each other by a hand's breadth the stub between them is none of the side's walls
+        rim = [o for o in rim if np.hypot(*(W[o] - W[v])) > 0.2] or rim
+        for o in rim:
             mid = (W[v] + W[o]) / 2
             for q in tree.query(shapely.Point(mid), predicate="dwithin", distance=0.004):
                 w = L.W[k[q]]
