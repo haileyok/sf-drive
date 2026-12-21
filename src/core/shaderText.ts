@@ -1,4 +1,5 @@
 import { ShaderCodeCursor } from "@babylonjs/core/Engines/Processors/shaderCodeCursor";
+import { WebGL2ShaderProcessor } from "@babylonjs/core/Engines/WebGL/webGL2ShaderProcessors";
 
 interface Scan { parenthesisDepth: number; inBlockComment: boolean; inLineComment: boolean }
 
@@ -18,5 +19,16 @@ export function readLinesOnce(): void {
       return;
     }
     scan.parenthesisDepth = is >> 2; scan.inBlockComment = (is & 2) > 0; scan.inLineComment = (is & 1) > 0;
+  };
+}
+
+/**
+ * Whole numbers in a fragment shader have 16 bits unless it says otherwise, and what is worked out from them is rounded to half precision too: right of pixel 1024
+ * "vec2(ivec2(gl_FragCoord.xy)) + 0.5" fell on the next pixel, so half of the reflections on a road were missing there, with a hard edge down the picture.
+ */
+export function wholeNumbersExact(): void {
+  const P = WebGL2ShaderProcessor.prototype, was = P.postProcessor;
+  P.postProcessor = function (code, defines, isFragment) {
+    return was.call(this, isFragment ? code.replace("precision highp float;", "precision highp float; precision highp int;") : code, defines, isFragment);
   };
 }

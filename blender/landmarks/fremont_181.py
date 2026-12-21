@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from lkit import *  # noqa
+from classic import Lobby, glass_wall
 
 S = Site("181_fremont", 1817.0, 1287.0, 224.6, 4.3, "lidar 2023: corner columns fitted on both elevations; front = Fremont Street")
 T = lambda *p: (lambda z: float(np.interp(z, *zip(*p))))
@@ -166,18 +167,13 @@ def build(B):
     lobby(B, cells)
 
 
+HALL = Lobby("181_rooms_windows", (12, 9.6, 12), ("white",), .62, .82)
+
+
 def lobby(B, cells):
     for f, g, nb in ((FL_, FR_, 8), (FR_, BR_, 6), (BR_, W1, 3), (W1, W2, 2), (W2, W3, 5), (W3, FL_, 8)):
         w = Wall(B, at(f, g, 0, 0, -.9), at(f, g, 1, 0, -.9))
-        for i in range(nb):
-            u0, u1 = w.L * i / nb, w.L * (i + 1) / nb
-            B.tint = (.8, .95, .92)
-            door = f is FL_ and i in (3, 4)
-            w.rect(u0, u1, 0, 3.8, M.sash_windows, 0, cells.door(4 if door else 3))
-            w.rect(u0, u1, 4.1, 9.8, M.sash_windows, 0, cells.hall(2, c=(i * 2) % 16))
-            B.tint = WH
-            w.rect(u0, u1, 3.8, 4.1, M.alu, .03)
-            w.slab(u0 - .09, u0 + .09, 0, 9.8, 0, .3, M.alu, "FLR")
+        glass_wall(B, w, HALL, 0, w.L, 0, 9.8, nb, M.alu, WH, doors=(3, 4) if f is FL_ else (), rails=(4.0, 7.0), key=f"{f}{g}", bar=.14, deep=.24, dh=3.0)
         B.tint = col("#8d8a84")
         w.rect(0, w.L, -5, 0, M.granite)
         B.tint = WH

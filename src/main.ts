@@ -43,7 +43,7 @@ import "./core/lampReach";
 import { refine } from "./core/finer";
 import { layers, loadSkyMap, openBundle, small } from "./core/textures";
 import { whenIdle } from "./core/turns";
-import { readLinesOnce } from "./core/shaderText";
+import { readLinesOnce, wholeNumbersExact } from "./core/shaderText";
 import { createFacadeMaterial } from "./buildings/material";
 import { Houses } from "./buildings/houses";
 import { loadBackdrop } from "./world/backdrop";
@@ -109,6 +109,7 @@ async function start() {
   if (!picture) watchPrograms(engine, fit.card);
   fineDetail(engine._gl, pace.first);
   readLinesOnce();
+  wholeNumbersExact();
   screen.step = "Reading the map";
   const tables = Sky.tables(), scene = new Scene(engine);
   scene.clearColor = new Color4(0, 0, 0, 1);
