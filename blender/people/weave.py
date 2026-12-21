@@ -24,7 +24,7 @@ def denim():
 
 
 def wool():
-    fib = sum(soft(10 + i, .25, 2.6, i * np.pi / 7 + .3) for i in range(7)) / 7 ** .5; lump = soft(20, 2.2); h = .10 * fib + .22 * lump * .6 + .05 * soft(21, .4); return h, 1 + .12 * fib + .10 * lump + .06 * soft(22, .6), .02 * lump
+    fib = sum(soft(10 + i, .25, 2.6, i * np.pi / 7 + .3) for i in range(7)) / 7 ** .5; lump = soft(20, 2.2); h = .075 * fib + .09 * lump + .03 * soft(21, .4); return h, 1 + .12 * fib + .10 * lump + .06 * soft(22, .6), .02 * lump
 
 
 def knit():
@@ -36,11 +36,11 @@ def jersey():
 
 
 def fleece():
-    h = .08 * soft(50, .8) + .12 * soft(51, 2.4) + .04 * wave(40, 0, soft(52, 4)); return h, 1 + .055 * soft(53, .8) + .045 * soft(54, 2.6) + .03 * soft(55, .35), 0 * h
+    h = .045 * soft(50, .7) + .022 * soft(56, .32) + .035 * soft(51, 2.6) + .012 * wave(40, 0, soft(52, 4)); return h, 1 + .055 * soft(53, .8) + .045 * soft(54, 2.6) + .03 * soft(55, .35), 0 * h
 
 
 def nylon():
-    g = np.maximum(np.abs(wave(12, 0)) < .10, np.abs(wave(0, 12)) < .10) * 1.; cr = np.hypot(soft(60, 7, 12, .5), .15) + np.hypot(soft(61, 10, 6, -.6), .15); h = .42 * 1.8 * np.tanh(cr / 1.8) + .05 * g + .02 * wave(120) * wave(0, 120); return h, 1 + .04 * g + .02 * soft(62, .5) - .03 * np.exp(-(cr / .18) ** 2), -.06 * np.clip(cr - .8, -1, 1)
+    g = np.maximum(np.abs(wave(12, 0)) < .10, np.abs(wave(0, 12)) < .10) * 1.; cr = np.hypot(soft(60, 11, 24, .5), .3) + np.hypot(soft(61, 22, 12, -.6), .3); h = .22 * 1.8 * np.tanh(cr / 1.8) + .05 * g + .02 * wave(120) * wave(0, 120); return h, 1 + .04 * g + .02 * soft(62, .5) - .03 * np.exp(-(cr / .18) ** 2), -.06 * np.clip(cr - .8, -1, 1)
 
 
 def twill():
@@ -70,4 +70,4 @@ if __name__ == "__main__":
     L = np.array([.5, .6, .62]); o = []
     for k in KINDS:
         a, r = pictures(k); n = np.stack([a[..., 0] * 2 - 1, a[..., 1] * 2 - 1, np.ones((N, N))], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True); o.append(np.clip((n @ L).clip(0) * a[..., 2] * 2 * .42, 0, 1) ** (1 / 2.2)); print(k, "slope %.2f" % np.hypot(a[..., 0] * 2 - 1, a[..., 1] * 2 - 1).mean(), "shade %.3f" % a[..., 2].std())
-    Image.fromarray((np.vstack([np.hstack(o[:4]), np.hstack(o[4:])])[::-1] * 255).astype(np.uint8)).save(sys.argv[1])
+    Image.fromarray((np.vstack([np.hstack(o[k:k + 3]) for k in (0, 3, 6)])[::-1] * 255).astype(np.uint8)).save(sys.argv[1])

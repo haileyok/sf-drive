@@ -83,7 +83,9 @@ def cloth(w2, q, inner, mats, J, T, steps=130):
     def along(x, s): a, b = now; x = np.linalg.solve(a[:, :, :3], (x @ ZUP - a[:, :, 3])[..., None])[..., 0]; return ahead(b, x) @ ZUP.T
     run(g, way, steps, bend * 6, sub=18, wind=pull, carry=along, **(kw | dict(mu=.06, give=0))); base_[0] = 9.; run(g, m.at(1), 46, bend * 2.5, sub=20, damp=.86, wind=pull, **(kw | dict(rate=.10, mu=.12))); run(g, m.at(1), 14, bend, sub=34, damp=.8, wind=pull, **(kw | dict(rate=.05)))
     if os.environ.get("RAW"): np.savez(WORK + "sat_" + q["kind"] + ".npz", x=g.x, f=f)
-    if inner: above(g, inner, kw["thick"] * .8, .034, 10)
+    if inner:
+        was = g.x.copy(); above(g, inner, kw["thick"] * .8, .034, 10); far = lambda x: np.linalg.norm(x[g.e[:, 0]] - x[g.e[:, 1]], axis=1); torn = np.zeros(n); k = far(g.x) > 1.45 * np.maximum(far(was), g.el * .8); np.maximum.at(torn, g.e[k].ravel(), 1.)
+        if k.any(): torn = np.clip(evened(torn, f, n, 12) * 6, 0, 1)[:, None]; g.x = was * torn + g.x * (1 - torn); print("      %d edges would have been torn" % k.sum())          # in the fold of the lap cloth lies on cloth: what cannot be lifted without tearing stays, the bake puts the inner one below it
     if os.environ.get("RAW"): np.savez(WORK + "sat2_" + q["kind"] + ".npz", x=g.x, f=f)
     e = np.linalg.norm(g.x[g.e[:, 0]] - g.x[g.e[:, 1]], axis=1) / g.el; print("   %s: %d corners, %.0f s, edges %.2f .. %.2f, moves %.0f mm/s" % (q["kind"], n, time.time() - t0, *np.percentile(e, (1, 99)), 1e3 * np.linalg.norm(g.v, axis=1).mean()), flush=True); return g.x
 
@@ -94,7 +96,7 @@ def sit(name):
     inner, done = [], []; T_ = d["wearer"]["J"]["neck"][1]
     for p in P:
         if p["part"] == 5 and p["kind"] not in ("straps", "plain"): x = go(M, p["W"], p["x"]); inner.append(dict(x=x, n=normals(x, p["f"]), x0=p["x"], n0=p["n"], x1=x, n1=normals(x, p["f"]))); p["to"] = x
-        elif p["kind"] == "skin": p["to"] = V
+        elif p["kind"] == "skin": p["to"] = V; p["lifted"] = (T["head"], Q["head"], J["head"])
         elif "sim" in p:
             if an and p["part"] == 4: p["cinch"] = (an.get("side", "R"), an.get("at", .155))
             n, f = p["sim"]; X0 = p["x"][:n].copy(); X1 = cloth(w2, p, inner, M, d["wearer"]["J"], T_); n0, n1 = normals(X0, f), normals(X1, f); inner.append(dict(x=X1, n=n1, x0=X0, n0=n0, x1=X1, n1=n1)); done.append((p, X0, X1, f)); y = np.empty_like(p["x"]); y[:n] = X1

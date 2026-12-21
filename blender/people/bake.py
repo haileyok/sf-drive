@@ -184,14 +184,14 @@ def low(P, vis, bud, part, extra=1., form=0):
         if form and p["kind"] == "skin": f = shut(v, f, .0045); u2, i = np.unique(f, return_inverse=True); u, v = u[u2], v[u2]; f = i.reshape(-1, 3)
         if "cloud" in p: v, f = p["cloud"]                                          # the curls themselves are for the picture: the form is the soft cloud round them
         if p["kind"] == "skin":                                                     # face and hands get their own share
-            W = p["W"][u]; big_ = v.copy(); big_ += (W[:, BI["head"]] * ((2.6, 3.0, 3.4)[form] - 1))[:, None] * (v - v[W[:, BI["head"]] > .9].mean(0))
+            W = p["W"][u]; v0 = v; v = upright(p, v); big_ = v.copy(); big_ += (W[:, BI["head"]] * ((2.6, 3.0, 3.4)[form] - 1))[:, None] * (v - v[W[:, BI["head"]] > .9].mean(0))
             if form < 2 and "face" in p:                                        # and in the face mouth, eyes and nose: a lip of one row of triangles is no lip
-                q_ = p["face"]; lp = p["x"][p["lips"] > .5].mean(0); lx = np.stack([np.abs(v[:, 0]), v[:, 1], v[:, 2]], 1)
+                q_ = p["face"]; lp = upright(p, p["x"][p["lips"] > .5]).mean(0); lx = np.stack([np.abs(v[:, 0]), v[:, 1], v[:, 2]], 1)
                 for c, r_, s_ in ((lp, (.032, .017, .03), 2.6), (np.array([q_["ex"], q_["ey"], q_["ez"]]), (.022, .014, .03), 1.6), (q_["tip"], (.018, .018, .03), 1.0)): m_ = c[0] < .01; d_ = (v if m_ else lx) - c; big_ += (s_ * (1, .6)[form] * np.exp(-((d_ / r_) ** 2).sum(1)))[:, None] * np.where([True, True, True], v - (c if m_ else np.stack([np.sign(v[:, 0]) * c[0], 0 * v[:, 0] + c[1], 0 * v[:, 0] + c[2]], 1)), 0)
             for s in "LR":                                                      # one mesh, no seams: seen larger, head and hands keep more
                 k = W[:, BI["hand" + s]]
                 if (k > .9).any(): big_ += (k * .9)[:, None] * (v - v[k > .9].mean(0))
-            v, f = reduced(v, f, n, .12 if plainer else .5, size=big_)
+            v, f = reduced(v0, f, n, .12 if plainer else .5, size=big_)
         else:
             size = fast = None
             if form < 2 and p["part"] in (2, 3) and p["kind"] not in ("sill", "lining"):          # the rim round the neck is seen against the skin: round, not square
@@ -501,7 +501,9 @@ def bake(d, forms, size, ss, vis, rays=56, dim=0., lips=True):
         w = np.stack([1 - uu - vv, uu, vv], 1)[..., None]; f = hf[pr]; X = (q["x"][f] * w).sum(1); M = norm((q["n"][f] * w).sum(1)); Q = q["A"][f]; pr_ = 2 * np.pi * np.array([.165, .055, .055, .08, .08, 1e3, 1e3, 1e3, 1e3, 1e3])[np.clip(Q[:, 0, 2].astype(int), 0, 9)][:, None]; Q[:, :, 0] = Q[:, :1, 0] + (Q[:, :, 0] - Q[:, :1, 0] + pr_ / 2) % pr_ - pr_ / 2; A = (Q * w).sum(1); A[:, 2] = q["A"][f[:, 0], 2]; Wt = (q["W"][f] * w).sum(1); r = np.full(len(k), 9.)
         if "rimpts" in q: r = q.setdefault("_rt", cKDTree(q["rimpts"])).query(A[:, 4:7], workers=8)[0]; r = np.where((A[:, 2] == 5) | (A[:, 2] == 8), 9., r)
         if "collar" in q: c5 = A[:, 2] == 5; r[c5] = q.setdefault("_rc", cKDTree(q["collar"]["rim"])).query(X[c5], workers=8)[0]
-        kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face")); look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); look = dict(look, **(dict(root=.12, dusk=0.) if d["look"]["hair"][0] == "fringe" else dict(dusk=float(np.interp(np.max(np.mean(d["look"]["tint"]["hair"], 1)), [.08, .30], [.93, .45]))))) if q["part"] == 0 and d.get("look", {}).get("tint", {}).get("hair") else look; info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; info["scalp"] = (q["scalp"][f] * w[..., 0]).sum(1) if "scalp" in q else None; c, t, ro, h = KIND[kd](info, **look); M = norm(.5 * M + .5 * n[k]) if q["kind"] in ("hair", "beard") else M; M = norm(.45 * M + .55 * n[k]) if "cloud" in q else M; col[k], tint[k], rough[k], high[k] = c * (.5 if q["part"] == 1 else 1 - .5 * t[:, None]), t, ro, h          # hair has all its colour from the palette, and its second picture says how much of it is there; nh[k], xh[k], wh[k] = M, X, Wt
+        kd, look = q["paint"] if isinstance(q.get("paint"), tuple) else (q["kind"], q.get("paint", {})); info = dict(x=X, n=M, A=A, W=Wt, rim=r, piece=q, w=Jw, face=q.get("face"))
+        if "lifted" in q: hd = (Wt[:, BI["head"]] > .4)[:, None]; info["x"], info["n"] = np.where(hd, upright(q, X), X), np.where(hd, M @ q["lifted"][0], M)
+        look = look if lips or q["part"] not in (0, 7) else dict(look, far=form[T][k] == 1); look = dict(look, **(dict(root=.12, dusk=0.) if d["look"]["hair"][0] == "fringe" else dict(dusk=float(np.interp(np.max(np.mean(d["look"]["tint"]["hair"], 1)), [.08, .30], [.93, .45]))))) if q["part"] == 0 and d.get("look", {}).get("tint", {}).get("hair") else look; info["lips"] = (q["lips"][f] * w[..., 0]).sum(1) if "lips" in q else None; info["scalp"] = (q["scalp"][f] * w[..., 0]).sum(1) if "scalp" in q else None; c, t, ro, h = KIND[kd](info, **look); M = norm(.5 * M + .5 * n[k]) if q["kind"] in ("hair", "beard") else M; M = norm(.45 * M + .55 * n[k]) if "cloud" in q else M; col[k], tint[k], rough[k], high[k] = c * (.5 if q["part"] == 1 else 1 - .5 * t[:, None]), t, ro, h; nh[k], xh[k], wh[k] = M, X, Wt          # hair has all its colour from the palette, and its second picture says how much of it is there
     # directions of the picture on the low form
     a, b, c = F[:, 0], F[:, 1], F[:, 2]; e1, e2 = V[b] - V[a], V[c] - V[a]; u1, u2 = U[b] - U[a], U[c] - U[a]; dt = u1[:, 0] * u2[:, 1] - u2[:, 0] * u1[:, 1]; dt = np.where(np.abs(dt) < 1e-12, 1e-12, dt); Tu = (e1 * u2[:, 1:2] - e2 * u1[:, 1:2]) / dt[:, None]; Tv = (e2 * u1[:, 0:1] - e1 * u2[:, 0:1]) / dt[:, None]; mu, mv = np.linalg.norm(Tu, axis=1)[T] / R, np.linalg.norm(Tv, axis=1)[T] / R; tu, tv = norm(Tu[T]), norm(Tv[T]); H = np.full((R, R), np.nan); H[on] = high
     def slope(ax):
@@ -538,6 +540,12 @@ def curly(q, P):
     afro = q["style"] == "afro"; v, f = q["cloud"]; k = P[0]; o = np.unique(k["f"]); c = v[f].mean(1); d, i = cKDTree(k["x"][o]).query(c, 4, workers=8); i = o[i]; g = ((c[:, None] - k["x"][i]) * k["n"][i]).sum(-1).mean(1); f = f[~((g < .0012) & (d[:, 0] < .025))]; u, i = np.unique(f, return_inverse=True); v, f = v[u], i.reshape(-1, 3); q["cloud"] = (v, f); x, f2, n, A = hair.curls(v, f, normals(v, f), q["style"], *((760, .0125) if afro else (640, .0155))); hats = [p["x"] for p in P if p["kind"] in ("cap", "peak", "beanie", "hard", "phones", "helmet")]
     if hats: d = cKDTree(np.vstack(hats)).query(x, workers=8)[0].reshape(-1, 4).min(1); k = np.flatnonzero(d > .010); x, n, A = (a.reshape(-1, 4, a.shape[1])[k].reshape(-1, a.shape[1]) for a in (x, n, A)); f2 = (f2.reshape(-1, 2, 3)[k] + 4 * (np.arange(len(k)) - k)[:, None, None]).reshape(-1, 3)
     W = np.zeros((len(x), 24)); W[:, BI["head"]] = 1; W = q["W"][cKDTree(q["x"]).query(x, workers=8)[1]]; return [dict(x=x, n=n, f=f2, A=A, W=W, kind="curls", part=1, x0=x, n0=n, x1=x, n1=n, style=q["style"], paint=("curls", {}))]
+
+
+def upright(p, x):
+    """whoever sits on a bicycle holds the head up: places as they are on a head that looks straight ahead, which is how the landmarks of the face are given"""
+    if "lifted" not in p: return x
+    R, o, j = p["lifted"]; return (x - o) @ R + j
 
 
 def shapes(P, k):
