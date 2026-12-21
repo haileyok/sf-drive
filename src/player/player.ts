@@ -276,7 +276,7 @@ export class Player {
     const done = a.way > 0 ? a.t >= SPAN : a.t <= 0, m = g.m, [ox, oz] = this.beside(-1.2, -0.3);
     // the road beside the car, seen from the car
     const ground = (this.walls.step(ox, oz, this.heights.walkAt(ox, oz)) - m[13]) / Math.max(0.5, m[5]) - (m[1] * -1.2 + m[9] * -0.3);
-    const world = e.pose(Math.max(0, Math.min(SPAN, a.t)), Math.max(-0.2, Math.min(0.25, ground)), m, g.turn ?? 0);
+    const world = e.pose(Math.max(0, Math.min(SPAN, a.t)), Math.max(-0.2, Math.min(0.25, ground)), m, g.turn ?? 0, a.way < 0);
     figure!.hang(world);
     g.door = { left: e.door, right: 0 };
     this.blend!.mix(world, dt);
