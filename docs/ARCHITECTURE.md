@@ -80,7 +80,7 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 10. `items_fixtures.py`, then `items_place.py` + `buildings_skyline.py`. New kinds of things need `blender/items/bundle.py` and `publish.sh` before.
 11. `walks.py`: goes round everything that stands on the pavement, so after items and trees. It ends with `walk_things.py` (`walks/`, what single people step around); when only things have moved, that one alone is enough, half a minute.
 12. `node tools/halts.mjs <data>`: after turns and walks.
-13. `nightlight.py`: last of all, `streets.py` has written the lamp map without shops and homes.
+13. `landmark_light.py`, `nightlight.py`: last of all, `streets.py` has written the lamp map without shops, homes and landmarks.
 14. The player's `shops.bin` whenever `shops.json` has changed; `tools/squeeze.py <data>` on the copy that is played.
 
 `billboards.py`, `buildings_skyline.py` and `walks.py` look for `assets` beside the data folder: put links there. The same input must give the same output on every run: no step may depend on the order of a `set`.
@@ -192,7 +192,8 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
 - `public/data/lamps.bin`: Float32 x,y,z,kind per street-light head, world coordinates, and
   `public/data/lampmap.png`: 1 m/px over the core, illuminance on the ground at night (RGB = light, A = the share that falls out of shops, above 128, or homes, below,
   and stays low; the shops' share follows the hour, `SHOPS` in `src/core/env.ts`). `pipeline/nightlight.py` writes it from lamps, tree crowns, porch lamps, the shops of `WORK/shops.json` (as bright, as white and as
-  late as the game shows them) and windows. `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
+  late as the game shows them), windows and the landmarks' own lamps (`landmark_light.py`). A value q (0 to 1) is 32 q^2 (1 + 5 q^8) lux, up to 192: only `lampLux` in `cityLight.ts` may
+  turn it into light. The alpha of the four corner pixels says so (64; 128: the plain root up to 32 lux, with shops; 255: without). `streets.py lamps` overwrites the file with street lamps only, so run `nightlight.py` after it, and after
   `buildings_doors.py`, new items or trees; `tools/squeeze.py` then makes the `.webp` that the page takes first.
 
 ### BUILDINGS

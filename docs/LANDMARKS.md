@@ -104,6 +104,12 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
   rendered once in Cycles with the real shadows of cornices and columns. In the game: albedo x light x `env.night`, 1 lux = 0.0031 (`accents.ts`). No light sources.
   Floodlights stand low and near (10 to 15 m before a front), so that a wall is brightest near its foot and dim at the cornice; `under` (0.45) takes light off
   the undersides. The log lists the mean lux by side and height. City Hall 20-30 at the foot, 50 on the dome; Ferry tower 25; Grace 20.
+  `floor=[(x0, y0, x1, y1, z)]` in what `night()` returns is a pale plane that throws the light of a canopy back up (Fairmont).
+- **One hue** (`lighthue.py`). The dark parts of such a sheet lose their hue in the small packed picture and turn blotchy, green and red. So `lkit` measures whether all lamps of a building have
+  about the same hue (`spread` below 0.2, 14 landmarks); then `one` and `color` stand under `wear` in the manifest, the shader takes only the brightness from the sheet, and `lux` is scaled to fit.
+- **On the ground** (`groundlight.py`). The same lamps, the light of open shops and what comes through glass, thrown on the pavement cell by cell with the building's own shadows: `<script>.py -- --ground`
+  writes `ground/<name>.npz`, `pipeline/landmark_light.py` puts all of them into one file, `pipeline/nightlight.py` adds it to the lamp map as light of houses. A landmark's own walls take from the
+  map only the light of the street (`ownLight` in `landmarks.ts`, `haze.ts`): their own lamps are in the sheet already.
 
 `src/world/landmarkWear.ts` is the material plugin that reads both. A building without `wear` runs on the same program with two white pixels.
 
@@ -128,9 +134,7 @@ For the next common build of buildings, ground and lamp map (heights in the city
    70.6 m under the slab. The first two corners are the edge toward Geary Boulevard.
 2. **War Memorial Opera House.** The mapped stair (surface `stairs`) with the corners (-371.3, 38.3) (-371.6, 40.5) (-376.9, 39.6) (-376.5, 37.4), from 18.88 up
    to 20.71, lies on top of the front steps of the model: leave it out, sidewalk instead. The steps are part of the model (top at 20.83).
-3. **Castro Theatre.** Light of the neon sign on the pavement, for the lamp map, after dark only: red #ff2e1c round (-1658.3, -1811.3) and pink #ff5a6a round
-   (-1657.9, -1817.1) under the marquee; 40 lux in the middle on the ground, half of it at 3 m, nothing beyond 9 m, and nothing behind the front
-   of the theatre. The lamps hang at 46.4 (marquee) and 51.3 to 62.1 (sign).
+3. **Castro Theatre.** The light of the neon sign on the pavement comes from `groundlight.py` now (202 lux under the marquee); nothing of it by hand.
 4. **Emporium.** Round the dome (846.7, 685.6; radius 16.4 m) lies an open well with its floor at 42.3 m, out to about 20 m. Building 3705050 (845 Market Street)
    fills it with higher roofs, and its part of 55.47 m is the dome itself as a box: leave that part out and cut the well out of the others.
 
