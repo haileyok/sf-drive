@@ -21,6 +21,7 @@ import items_over
 import items_sites
 import items_wild
 import items_windows
+import landmark_mask
 from common import CORE, OUT, WORK
 from items_rnd import rnd
 from streets_base import ground as on_ground
@@ -41,6 +42,7 @@ FALL = {"tree_pine": ("pine_litter", 5), "tree_cypress": ("cypress_litter", 5), 
         "tree_magnolia": ("magnolia_litter", 1), "tree_ficus": ("ficus_litter", 4), "tree_cherry": ("cherry_litter", 3), "tree_plum": ("plum_litter", 7), "tree_olive": ("olive_litter", 4), "tree_elm": ("elm_litter", 6),
         "tree_brisbane": ("brisbane_litter", 3), "tree_metrosideros": ("pohutukawa_litter", 1), "tree_pittosporum": ("pittosporum_litter", 2), "palm_fan": ("palm_boots", 1), "palm_canary": ("palm_boots", 1), "palm_queen": ("palm_boots", 1)}
 ROOMY = {"koi_pond"}
+MODELS = [(x0, z0, x0 + m.shape[1] * landmark_mask.CELL, z0 + m.shape[0] * landmark_mask.CELL) for _, x0, z0, _, m, *_ in landmark_mask._load()]
 BOUGHS = {"tree_plane", "tree_ficus", "tree_elm", "tree_magnolia", "tree_pine", "tree_cypress", "tree_eucalyptus", "tree_metrosideros"}      # strong enough for a swing
 FROND = {"palm_fan": (0, 3), "palm_canary": (3, 6), "palm_queen": (6, 9)}               # looks of palm_frond
 
@@ -121,6 +123,26 @@ class Place:
         sx, sz = x * gx + z * gz
         return (h[4] + mid) / 2 - (o - p) @ (sx, sz), sx, sz
 
+    def landmark(self, kind, p, heading, k, y=None):
+        """What the models of the landmarks (landmark_mask.py) say to a thing there: False, or how high it stands if that is on paving or a plinth of theirs, else None.
+        False: in a wall or a room of theirs, over an edge of their steps, or it would reach up through a marquee."""
+        if not any(x0 < p[0] < x1 and z0 < p[1] < z1 for x0, z0, x1, z1 in MODELS):
+            return None
+        c = CAT[kind]
+        a, b = ((c["max"][i] - c["min"][i]) * k / 2 for i in (0, 2))
+        s, t = np.sin(heading), np.cos(heading)
+        x, z = np.array([t, -s]), np.array([s, t])
+        o = np.asarray(p, float) + (x * (c["max"][0] + c["min"][0]) + z * (c["max"][2] + c["min"][2])) * k / 2
+        if landmark_mask.inside(*o, min(2.5, .8 * min(a, b))) or any(landmark_mask.inside(*(o + x * a * i + z * b * j)) for i, j in ((-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))):
+            return False
+        lid = landmark_mask.over(*o)
+        if y is not None:
+            return False if lid and y < lid < y + c["max"][1] * k else None
+        f = [landmark_mask.floor(*(o + x * a * i + z * b * j)) for i, j in ((0, 0), (-.8, -.8), (.8, -.8), (-.8, .8), (.8, .8))]
+        if not any(f):
+            return False if lid and on_ground([o])[0] + c["max"][1] * k > lid else None
+        return f[0] if all(f) and max(f) - min(f) < .03 and not (lid and f[0] + c["max"][1] * k > lid) else False
+
     def belongs(self, kind, p, place=None):
         """Not in water or where there is no ground, garden things not on paving, what rolls or is let into paving not on a lawn."""
         g = items_ground.name(p)
@@ -145,8 +167,12 @@ class Place:
         c = CAT[kind]
         lo, hi = c.get("scale", [1, 1])
         k = size or lo + (hi - lo) * rnd("size", *key)
+        own = self.landmark(kind, p, heading, k, y)
+        if own is False:
+            self.n["in a landmark"] = self.n.get("in a landmark", 0) + 1
+            return False
         if y is None:
-            at = self.stand(kind, p, heading, k)
+            at = (own, 0, 0) if own else self.stand(kind, p, heading, k)
             if at is None or not self.belongs(kind, p, place):
                 self.n["no foot" if at is None else "wrong ground"] = self.n.get("no foot" if at is None else "wrong ground", 0) + 1
                 return False
@@ -711,6 +737,9 @@ def run(near=None, to=None):
                 r = r if k == r[0] else [k, int(CAT[k]["looks"] * rnd("sl", *key)), *r[2:]]
             if r[0] not in CAT:
                 continue
+            if P.landmark(r[0], (r[2] + o[0], r[4] + o[1]), r[5], r[6] if len(r) > 6 else 1, r[3]) is False:      # the house there is a model now
+                P.n["in a landmark"] = P.n.get("in a landmark", 0) + 1
+                continue
             if r[0] not in at:
                 at[r[0]] = len(t[0])
                 t[0].append(r[0])
@@ -719,7 +748,7 @@ def run(near=None, to=None):
     log("behind the panes", items_windows.run(P, near))
     gone = P.thin()
     P.write(to)
-    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
+    log("items", sum(v for k, v in P.n.items() if k not in ("no foot", "wrong ground", "in a house", "in a landmark")), P.n, "thinned", gone, "tiles", len(P.tiles), "kinds", len(CAT))
 
 
 if __name__ == "__main__":

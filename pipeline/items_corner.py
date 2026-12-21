@@ -10,6 +10,7 @@ import shapely
 
 import buildings_data
 import items_ground
+import landmark_mask
 from common import OUT, WORK
 from items_rnd import rnd
 from streets_base import masks
@@ -163,7 +164,7 @@ def stages(P, fronts, inside):
     for b, key, a, u, out, L, ya, yb, *_ in fronts:
         y = max(p["y1"] for p in b["parts"])
         up = y - min(ya, yb)
-        if up < 40 or L < 9 or not inside(a) or rnd("swing", *key) > .11 or P.lone.get("swing_stage") and min(np.hypot(*(np.array(q) - a)) for q in P.lone["swing_stage"]) < 150:
+        if up < 40 or L < 9 or not inside(a) or landmark_mask.inside(*(a + u * L / 2), 3) or rnd("swing", *key) > .11 or P.lone.get("swing_stage") and min(np.hypot(*(np.array(q) - a)) for q in P.lone["swing_stage"]) < 150:
             continue
         look = int(rnd("sw", *key) * most)
         p = a + u * (L * (.3 + .4 * rnd("sx", *key)))
