@@ -16,6 +16,8 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine";
+import type { Effect } from "@babylonjs/core/Materials/effect";
+import { Look, looks } from "./gang";
 import type { Manifest } from "./loader";
 
 /** The list of all trees and palms, in place of those in manifest.json. blender/props/trees_publish.py writes it, and every file it names, under a
@@ -122,7 +124,7 @@ export const ONE_CUT = 0.42;
 
 export class TreePlugin extends MaterialPluginBase {
   private readonly cut: number;
-  constructor(material: PBRMaterial, private readonly impostor: boolean, private readonly tone: readonly number[] = [1, 1, 1]) {
+  constructor(material: PBRMaterial, private readonly impostor: boolean, private readonly tone: readonly number[] = [1, 1, 1], private readonly thin = 0.42) {
     super(material, "Tree", 180, { TREE: false, TREE_IMPOSTOR: false });
     this.cut = material.alphaCutOff;
     material.alphaCutOff = ONE_CUT;
@@ -134,22 +136,27 @@ export class TreePlugin extends MaterialPluginBase {
   override getAttributes(a: string[]) { if (!a.includes("color")) a.push("color"); }
   override getUniforms() {
     return {
-      ubo: [{ name: "treeWind", size: 4, type: "vec4" }, { name: "treePrev", size: 4, type: "vec4" }, { name: "treeTone", size: 4, type: "vec4" }, { name: "treeFrame", size: 1, type: "float" }],
-      vertex: "#ifdef TREE\nuniform vec4 treeWind; uniform vec4 treePrev; uniform vec4 treeTone; uniform float treeFrame;\n#endif",
-      fragment: "#ifdef TREE\nuniform vec4 treePrev; uniform vec4 treeTone; uniform float treeFrame;\n#endif",
-      externalUniforms: ["treeBand"],
+      ubo: [{ name: "treeWind", size: 4, type: "vec4" }, { name: "treePrev", size: 4, type: "vec4" }, { name: "treeFrame", size: 1, type: "float" }],
+      vertex: "#ifdef TREE\nuniform vec4 treeWind; uniform vec4 treePrev; uniform float treeFrame;\n#endif",
+      fragment: "#ifdef TREE\nuniform vec4 treePrev; uniform float treeFrame;\n#endif",
+      externalUniforms: ["treeBand", "treeTone", "treeThin"],
     };
   }
   override bindForSubMesh(u: UniformBuffer, scene: Scene, engine: AbstractEngine) {
     if (scene.getFrameId() !== frame) { frame = scene.getFrameId(); before = now || wind.time; now = wind.time; }
     u.updateFloat4("treeWind", wind.x, wind.z, wind.flutter, now);
     u.updateFloat4("treePrev", before, engine.getRenderWidth(true), engine.getRenderHeight(true), wind.motion ? 1 : 0);
-    u.updateFloat4("treeTone", this.tone[0], this.tone[1], this.tone[2], this.cut);
     u.updateFloat("treeFrame", FRAME_ORDER[scene.getFrameId() % 16]);
   }
   override hardBindForSubMesh(_u: UniformBuffer, _s: Scene, _e: AbstractEngine, sub: SubMesh) {
     const b = bands.get(sub.getMesh()) ?? ALWAYS;
     sub.effect?.setFloat4("treeBand", b[0], b[1], b[2], b[3]); // materials are shared by both forms, so this goes with the mesh
+    if (sub.effect) this.numbers(sub.effect);
+  }
+  /** What one kind of tree has for itself, besides its pictures (TreeLook). */
+  numbers(e: Effect): void {
+    e.setFloat4("treeTone", this.tone[0], this.tone[1], this.tone[2], this.cut);
+    e.setFloat("treeThin", this.thin);
   }
   override getCustomCode(shader: string): Record<string, string> | null {
     if (shader === "vertex") return {
@@ -230,7 +237,7 @@ if (vTreeFade.x <= 0.0 || vTreeFade.y >= 1.0) positionUpdated = vec3(0.0); // no
       // with the sun in one's back. There the light fades with the way through the crown instead; near by the single leaf throws its shadow.
       "!float sunShadow\\(float layer": "varying float vTreeCard;\nfloat sunShadow(float layer",
       "!lit \\+= h > bias \\? 0\\.0 : 1\\.0;": "lit += h > bias ? (vTreeCard > 0.5 ? exp(-(h - bias) * mix(16.0, 2.0, smoothstep(0.015, 0.10, texel))) : 0.0) : 1.0;",
-      CUSTOM_FRAGMENT_DEFINITIONS: "vec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
+      CUSTOM_FRAGMENT_DEFINITIONS: "uniform vec4 treeTone; uniform float treeThin;\nvec3 treeThrough = vec3(1.0);\nvarying float vCrownOpen;\n#ifndef SHADOWS\nvarying float vTreeCard;\n#endif\nvarying vec2 vTreeMove;" + TREE_GLSL.fragment + TREE_MOTION_GLSL,
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: `
 if (treePrev.w > 0.5) {
   // rounding: the same for all pixels of a frame (each one for itself would fray the edges), for the light share one by one
@@ -264,7 +271,7 @@ surfaceAlbedo *= mix(vec3(1.0), treeTone.rgb, vTreeCard);
   }
 }
 #endif`,
-      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=vSubSurfaceIntensity.y*vTreeCard;", // not through wood
+      "!float translucencyIntensity=vSubSurfaceIntensity\\.y;": "float translucencyIntensity=treeThin*vTreeCard;", // not through wood
       // Not earlier: textures need the neighbours of a pixel. Twig cards seen from the edge are streaks: fade them out with a dither.
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
 treeDissolve();
@@ -327,23 +334,50 @@ export function treeShadow(lod1: Mesh[]): Mesh | null {
 /** call once per mesh that comes out of loadProps() for a tree_* or palm_* kind; `light` = `translucency` of its material in the manifest, `tone` = its
  *  `tone`: a factor on the colour of the leaves that brings their mean to what the species has in life */
 export function setupTree(m: Mesh, plugin = true, light?: { k: number }, tone?: number[]) {
-  const mat = m.material as PBRMaterial & { _tree?: boolean };
   m.useVertexColors = false;
   m.hasVertexAlpha = false;
-  if (mat._tree) return;
+  treeMaterial(m.material as PBRMaterial, plugin, light, tone);
+}
+
+/** The same for a material without a mesh; null if it had that before, or without a plugin. */
+function treeMaterial(material: PBRMaterial, plugin = true, light?: { k: number }, tone?: number[]): TreePlugin | null {
+  const mat = material as PBRMaterial & { _tree?: boolean };
+  if (mat._tree) return null;
   mat._tree = true;
   // The crown normals point out of the crown on both sides of a card: never flip them.
   mat.twoSidedLighting = false;
   // Leaves let light through. Same settings as Babylon's loader gives KHR_materials_diffuse_transmission; tint times the leaf's own colour.
-  const s = mat.subSurface;
+  const s = mat.subSurface, k = light?.k ?? (mat.name.startsWith("leaves") ? 0.42 : 0.3);
   if (/^(leaves|impostor)_/.test(mat.name) && !s.isTranslucencyEnabled) {
     s.useGltfStyleTextures = true;
     s.volumeIndexOfRefraction = 1;
     s.minimumThickness = s.maximumThickness = 0;
     s.useAlbedoToTintTranslucency = true;
     s.isTranslucencyEnabled = true;
-    s.translucencyIntensity = light?.k ?? (mat.name.startsWith("leaves") ? 0.42 : 0.3);
+    s.translucencyIntensity = k;
     s.tintColor.set(1.5, 1.6, 0.6);
   }
-  if (plugin) new TreePlugin(mat, mat.name.startsWith("impostor"), tone);
+  return plugin ? new TreePlugin(mat, mat.name.startsWith("impostor"), tone, k) : null;
+}
+
+/** The leaves of one kind of tree, or its bark: the same material as all others', with other pictures and another tone. */
+class TreeLook extends Look {
+  constructor(lead: PBRMaterial, of: PBRMaterial, private readonly own: TreePlugin) {
+    super(lead, `tree_any ${lead.name}`, [["albedoSampler", of.albedoTexture!], ["bumpSampler", of.bumpTexture!], ["reflectivitySampler", of.metallicTexture!]], of.transparencyMode === 1 ? of.albedoTexture : null);
+  }
+  protected numbers(e: Effect): void { this.own.numbers(e); }
+}
+
+/**
+ * Has the leaves of every kind of tree drawn as one material, and its bark as another (Look in gang.ts). `make` gives the leader's: like the others, with pictures of one pixel.
+ * Call it before the first mesh with `mat` joins a gang; those with other flags, or of Babylon's own loader, stay as they are.
+ */
+export function oneForAll(mat: PBRMaterial, make: (name: string, leaves: boolean) => PBRMaterial): void {
+  const slot = /^(leaves|bark)_/.exec(mat.name)?.[1], own = mat.pluginManager?.getPlugin<TreePlugin>("Tree");
+  if (!slot || !own || looks.has(mat) || !mat.albedoTexture || !mat.bumpTexture || !mat.metallicTexture || location.search.includes("nolooks")) return;
+  const lead = make(`${slot}_all`, slot === "leaves");
+  treeMaterial(lead);
+  lead.maxSimultaneousLights = mat.maxSimultaneousLights;
+  lead.zOffset = mat.zOffset;
+  looks.set(mat, new TreeLook(lead, mat, own));
 }

@@ -83,7 +83,7 @@ class Kerb(Steel):
         k = self.lod
         h, err = (h, h * 1.6, h * 2.6)[k], (err, err * 4, err * 14)[k]
         v, f, n = iso(fn, lo, hi, h, err, nw=(nw, .03, .01)[k])
-        return self.mesh(tag, area, v, f, n, size, col, sw, cut)
+        return self.mesh(tag, area, v, f, n, size, col(v) if callable(col) else col, sw, cut)
 
     def mesh(self, tag, area, v, f, n, size=.5, col=None, sw=None, cut=None):
         if cut:
