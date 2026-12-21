@@ -57,7 +57,7 @@ class IvyPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION                                    // after haze.ts (500), which puts the light of the sky in here
-        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.42 * mix(0.35, 1.0, vLeaf.y);
+        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.28 * mix(0.35, 1.0, vLeaf.y);
         #endif
         #ifdef SPECULARTERM                                  // wax gives a soft gloss. All of them lie nearly flat and would turn white together towards the sun, a few shine more
         finalSpecularScaled *= mix(0.07, 0.30, vLeaf.z * vLeaf.z) * vLeaf.y;
