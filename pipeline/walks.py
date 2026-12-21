@@ -16,6 +16,7 @@ import os
 import pickle
 import sys
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -90,22 +91,12 @@ def houses(land):
     return out > 0
 
 
-def obstacles(land):
-    G, n = [], Counter()
-    cat = json.loads((OUT.parent / "assets/items/catalogue.json").read_text()) if (OUT.parent / "assets/items").exists() else {}
-    if not cat:
-        from common import REPO
-        cat = json.loads((REPO / "public/assets/items/catalogue.json").read_text())
-    for f in sorted((OUT / "props").glob("*.json")):
-        i, j = map(int, f.stem.split("_"))
-        for k, rows in json.loads(f.read_text()).items():
-            r = TREE if k.startswith("tree_") else PALM if k.startswith("palm_") else SIZE.get(k)
-            if r is None or not rows:
-                continue
-            a = np.array([q[:4] for q in rows], float)
-            x, z = a[:, 0] + i * TILE, a[:, 2] + j * TILE
-            G.append(boxes(x, z, a[:, 3], r[0] + BODY, r[1] + BODY) if isinstance(r, tuple) else shapely.buffer(shapely.points(x, z), r + BODY, quad_segs=3))
-            n[k] += len(a)
+def things(land, air=BODY * .8):
+    """What ITEMS placed and what one would run into: (kind, outlines with some air) per tile. The library is that of ITEMS_OUT, or the one beside the data, or the live one."""
+    from common import REPO
+    at = [Path(os.environ["ITEMS_OUT"])] if "ITEMS_OUT" in os.environ else [OUT.parent / "assets/items", REPO / "public/assets/items"]
+    cat = json.loads(next(q for q in at if q.exists()).joinpath("catalogue.json").read_text())
+    lost = set()
     for f in sorted((OUT / "items").glob("*.json")):
         try:
             i, j = map(int, f.stem.split("_"))
@@ -118,6 +109,8 @@ def obstacles(land):
             name = d["kinds"][k]
             c = cat.get(name)
             a = np.array([q[2:7] for q in d["rows"] if q[0] == k], float)
+            if c is None:
+                lost.add(name)
             if c is None or not len(a) or name in THROUGH:
                 continue
             x, z, y, s = a[:, 0] + i * TILE, a[:, 2] + j * TILE, a[:, 1], a[:, 4]
@@ -127,8 +120,26 @@ def obstacles(land):
                 continue
             x, z, t, s = x[ok], z[ok], a[ok, 3], s[ok]
             mx, mz = (c["min"][0] + c["max"][0]) / 2 * s, (c["min"][2] + c["max"][2]) / 2 * s
-            G.append(boxes(x + mx * np.cos(t) + mz * np.sin(t), z - mx * np.sin(t) + mz * np.cos(t), t, c["size"][0] / 2 * s + BODY * .8, c["size"][2] / 2 * s + BODY * .8))
-            n["items"] += len(x)
+            yield name, boxes(x + mx * np.cos(t) + mz * np.sin(t), z - mx * np.sin(t) + mz * np.cos(t), t, c["size"][0] / 2 * s + air, c["size"][2] / 2 * s + air)
+    if lost:
+        print("NOT IN THE LIBRARY, so nobody walks round them:", sorted(lost))
+
+
+def obstacles(land):
+    G, n = [], Counter()
+    for f in sorted((OUT / "props").glob("*.json")):
+        i, j = map(int, f.stem.split("_"))
+        for k, rows in json.loads(f.read_text()).items():
+            r = TREE if k.startswith("tree_") else PALM if k.startswith("palm_") else SIZE.get(k)
+            if r is None or not rows:
+                continue
+            a = np.array([q[:4] for q in rows], float)
+            x, z = a[:, 0] + i * TILE, a[:, 2] + j * TILE
+            G.append(boxes(x, z, a[:, 3], r[0] + BODY, r[1] + BODY) if isinstance(r, tuple) else shapely.buffer(shapely.points(x, z), r + BODY, quad_segs=3))
+            n[k] += len(a)
+    g = [b for _, b in things(land)]
+    n["items"] = sum(map(len, g))
+    G += g
     print("things in the way:", sum(n.values()), "of them items", n["items"])
     return np.concatenate(G)
 
