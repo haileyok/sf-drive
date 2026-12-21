@@ -9,7 +9,8 @@ import numpy as np
 from common import CORE, WORK
 from ground_wild import grids
 from heightfield import X0, Z0
-from streets_base import ground, log, rnd
+from items_rnd import rnd
+from streets_base import ground, log
 
 # kind: share, for each sort of ground
 TUFTS = {

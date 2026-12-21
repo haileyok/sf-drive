@@ -10,8 +10,8 @@ import shapely
 import shapely.ops
 
 from common import CORE, OUT, WORK
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import rnd
 
 # street, part of it (x0, z0, x1, z1), metres from one to the next, chance, looks, height over the road
 OVER = (("Grant Avenue", (700, 1330, 1000, 2135), 19, .92, (0, 0, 1), 7.2), ("Waverly Place", None, 24, .8, (0, 1), 6.8), ("Ross Alley", None, 15, .8, (0,), 5.0), ("Spofford Street", None, 26, .6, (0,), 5.2),

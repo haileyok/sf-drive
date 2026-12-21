@@ -359,6 +359,8 @@ export class Houses {
   private waiting = 0;
   private busy = 0;
   private calm = false;
+  /** Since the last jump all questions have had an answer once. (While the sun moves they are asked again and again, and where frames are few there is always one left.) */
+  private answered = false;
   private rush = true;
   private fast = false;
   private turn = -1;
@@ -437,6 +439,7 @@ export class Houses {
     if (leap) {
       this.finish();
       this.ask_.fill(this.firstAsk = 0);
+      this.answered = false;
       // before anything is asked for: what lies behind something can do with less. Whoever looks around answers a few frames later
       view.horizon?.update(x, y, z);
       this.patience = view.horizon && !view.off && !this.thick ? now + 400 : 0;
@@ -446,6 +449,7 @@ export class Houses {
     this.prepare();
     if (this.swap.length) this.fade(dt);
 
+    if (!this.asking) this.answered = true;
     if (!this.known && now < this.patience) this.calm = false;
     else if (this.stir || this.way >= this.firstDue) {
       const change: [Tile, number][] = [], still = !this.swap.length, stir = this.stir;
@@ -464,7 +468,7 @@ export class Houses {
         this.setFade();
       }
     }
-    if (this.known || now >= this.patience) this.calm = !this.wrong && !this.swap.length && !this.jobs.length && !this.waiting && !this.asking && this.sure.size === this.changers.length;
+    if (this.known || now >= this.patience) this.calm = !this.wrong && !this.swap.length && !this.jobs.length && !this.waiting && this.answered && this.sure.size === this.changers.length;
     // what comes last lies far away: whoever drives off already gets it in small pieces
     if (this.rush && (this.calm || (view.speed > 1 && this.around))) this.rush = false;
   }

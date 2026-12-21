@@ -11,8 +11,9 @@ import shapely
 
 import items_ground
 from common import RAW, WORK, ll_to_xz
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import masks, rnd
+from streets_base import masks
 
 RING, PIECES = 4.45, 24                                                                # as in recipes_city.py
 SPIRAL = [np.zeros(2)] + [.32 * np.sqrt(q) * np.array([np.cos(2.4 * q), np.sin(2.4 * q)]) for q in range(1, 900)]

@@ -22,8 +22,9 @@ import items_sites
 import items_wild
 import items_windows
 from common import CORE, OUT, WORK
+from items_rnd import rnd
 from streets_base import ground as on_ground
-from streets_base import log, rnd
+from streets_base import log
 
 CAT = json.loads((Path(os.environ.get("ITEMS_OUT") or OUT.parent / "assets/items") / "catalogue.json").read_text())      # ITEMS_OUT and FIXTURES: to try things that are not live yet
 CELL_TRIS = 250_000
@@ -130,7 +131,8 @@ class Place:
         return g not in items_ground.SOFT if kind in items_ground.HARD else g in items_ground.SOFT or place in ("tree_bed", "litter") if kind in items_ground.GREEN else True
 
     def put(self, kind, p, y, heading, key, place, look=None, up=0.0, slope=None, size=None, shop=None):
-        """y None: it stands on the ground (False if it can't there), up: so much above it. shop: it stands in a shop with this light."""
+        """y None: it stands on the ground (False if it can't there), up: so much above it. shop: it stands in a shop with this light.
+        look: 0..1 of all there are, or a whole number: that look of the recipe or one of those that were made of it later (`base`)"""
         if kind in ALONE:
             if any(np.hypot(p[0] - q[0], p[1] - q[1]) < ALONE[kind] for q in self.lone.setdefault(kind, [])):
                 return False
@@ -157,7 +159,11 @@ class Place:
         t = self.tiles.setdefault((int(p[0] // 256), int(p[1] // 256)), ([], []))
         if kind not in t[0]:
             t[0].append(kind)
-        n = int((rnd("look", *key) if look is None else look) * c["looks"])
+        if isinstance(look, int):
+            again = range(look, c["looks"], c.get("base", c["looks"]))
+            n = again[int(rnd("again", *key) * len(again))]
+        else:
+            n = int((rnd("look", *key) if look is None else look) * c["looks"])
         if look is None:                                                              # another look than its neighbours
             there = self.seen(kind, p)
             n = next((m for m in ((n + q) % c["looks"] for q in range(c["looks"])) if m not in there), n)

@@ -33,14 +33,15 @@ export function takeTurns(ms: number): boolean {
 export const turnsLeft = (): number => jobs.length;
 
 /**
- * Turns for steps of some tenths of a millisecond that nobody waits for: in what a frame leaves over, at most four in one, and one while somebody moves fast.
- * Where frames leave nothing over (a browser that doesn't compile), one per frame all the same: the ground alone is 1,800 steps.
+ * Turns for steps of some tenths of a millisecond that nobody waits for: in what a frame leaves over, at most four in one; and where frames leave nothing over (a browser
+ * that doesn't compile) for one and a half milliseconds of each all the same, half a one while somebody moves fast: ground and items together are 5,000 steps.
  */
 export function whenIdle(): () => Promise<void> {
-  let left: IdleDeadline | null = null, had = 0;
+  let left: IdleDeadline | null = null, had = 0, t0 = 0;
   return async () => {
-    if (left && ++had < 4 && view.speed <= 3 && left.timeRemaining() > 3) return;
+    const spent = performance.now() - t0, quick = view.speed > 3;
+    if (left && (spent < (quick ? 0.5 : 1.5) || (!quick && ++had < 4 && left.timeRemaining() > 3))) return;
     left = await new Promise<IdleDeadline | null>((go) => (typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 16 }) : requestAnimationFrame(() => go(null))));
-    had = 0;
+    had = 0; t0 = performance.now();
   };
 }
