@@ -577,11 +577,12 @@ export class Props {
   /** The ground at the foot of a tree, turned to the slope: a mound of soil with leaves or needles in a lawn, in paving an open bed as wide as the roots
    *  need, with broken and lifted slabs round it (blender/props/trees_foot.py, trees_bed.py). Thin trees on a sidewalk have theirs in the ground itself.
    *  A bed belongs to even paving: on a slope a tree stands in earth. `lie`: the tree's own row, which knows better than the heights here how the ground rises
-   *  (6: to the east, 7: to the north) and how far it is to the next wall (8; 0: nothing fits); pipeline/streets_walls.py. */
+   *  (6: to the east, 7: to the north) and how far it is to the next wall (8; 0: nothing fits); pipeline/streets_walls.py. With a bed also how far its plane is raised (9),
+   *  the metres to the line of the kerb (10; 0: as reckoned here) and the room for the bed where a wide one wouldn't lie flat (11); pipeline/feet/lay.py. */
   private foot(key: string, t: Placed, out: Neighbours, lie: number[] | null): Placed | null {
     const g = this.heights, { looks, kinds } = this.manifest, palm = key.startsWith("palm"), c = g?.surfaceAt(t.x, t.z), own = (kinds[key].height as number | undefined) ?? 8;
     if (!g || c === 6) return null;
-    const free = lie ? lie[8] : 9;
+    const free = lie ? Math.min(lie[8], lie[11] ?? 9) : 9;
     if (free < 0.5) return null;
     let paved = looks?.treebed ? this.paving(t.x, t.z) : 0;
     const dice = (Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233)) * 43758.5453) % 1, n = { x: 0, y: 1, z: 0 };
@@ -612,8 +613,8 @@ export class Props {
     }
     // towards the kerb it ends before the kerb's top: moved away from it, and narrower if that isn't enough
     const [, half, , front] = kinds[look].bed as number[], s = Math.min(1.3, Math.max(0.8, need / half), (free - 0.1) / half), k = this.kerb(t.x, t.z), h = k?.heading ?? t.x * 0.7;
-    const over = k ? Math.max(0, front * s + 0.2 - k.far) : 0, back = Math.min(over, half * s * 0.3), thin = Math.max(0.6, 1 - (over - back) / (front * s));
-    const x = t.x - Math.sin(h) * back, z = t.z - Math.cos(h) * back, p = put(look, x, t.y - (n.x * (x - t.x) + n.z * (z - t.z)) / n.y, z, h, s);
+    const over = k ? Math.max(0, front * s + 0.2 - (lie?.[10] || k.far)) : 0, back = Math.min(over, half * s * 0.3), thin = Math.max(0.6, 1 - (over - back) / (front * s));
+    const x = t.x - Math.sin(h) * back, z = t.z - Math.cos(h) * back, p = put(look, x, t.y + (lie?.[9] ?? 0) - (n.x * (x - t.x) + n.z * (z - t.z)) / n.y, z, h, s);
     for (let a = 8; a < 11; a++) p.m[a] *= thin;
     return p;
   }

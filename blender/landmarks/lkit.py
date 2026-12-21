@@ -14,6 +14,7 @@ import math
 import random
 import struct
 import sys
+import time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1] / "props"))
 from kit import *  # noqa
@@ -997,6 +998,17 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
     if wear:
         import weather as WE
         P = WE.Patches(l0, wear.get("N", 1024), weight=wear.get("weight"))
+        if flag("cover") and mid:       # only the check of Patches.cover
+            M_ = LM(f"{name}.mid")
+            M_.fine = False
+            build(M_)
+            lm = M_.finish()
+            P._find(WE.loops_of(lm.data), [m.name for m in lm.data.materials])
+            for o in (l0, lm):
+                L = WE.loops_of(o.data)
+                k = WE.warped(L) > .015
+                log(f"{o.name}: {k.sum()} warped faces, {L['a'][k].sum():.0f} m2")
+            return
         light = WE.weather(l0, P, name, True, wear.get("dirt", {}), wear.get("floods"))
         WE.dress(l0, name, light)
         extra = {**(extra or {}), "wear": dict(dirt=f"tex/{name}_w.webp", **(dict(light=f"tex/{name}_l.webp", lux=round(light["lux"], 1), color=light["color"]) if light else {}))}
@@ -1053,7 +1065,15 @@ def publish(site, build, far, views=None, night=(), far_size=1024, extrude=2.5, 
             sheets(OUT_LANDMARKS)
         import subprocess  # all hulls once more in one mesh; its numbers and pictures need more than Blender's own Python
         py = SCRATCH / "venv/bin/python"
-        log(subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).with_name("atlas.py")), str(OUT_LANDMARKS)], check=True, capture_output=True, text=True).stdout.splitlines()[-1])
+        for left in (2, 1, 0):          # another building may just be writing one of its pictures
+            r = subprocess.run([str(py) if py.exists() else "python3", str(Path(__file__).with_name("atlas.py")), str(OUT_LANDMARKS)], capture_output=True, text=True)
+            if r.returncode == 0:
+                log(r.stdout.splitlines()[-1])
+                break
+            log("hulls:", *r.stderr.splitlines()[-1:])
+            if not left:
+                r.check_returncode()
+            time.sleep(8)
     if only is not None and vs:
         idx = [int(k) for k in str(only).split(",")] if only is not True else range(len(vs))
         pictures(l0, LSHEETS / f"{name}.png", [vs[k] for k in idx], size, cols, [j for j, k in enumerate(idx) if k in night])

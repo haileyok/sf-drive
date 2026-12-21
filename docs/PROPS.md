@@ -278,7 +278,12 @@ one along the limb that LOD0 has there. Before, a third of the looks had clumps 
 **`treebed`** (10 looks, `trees_bed.py`): the open bed of a tree in paving, soil with leaves or bark, broken concrete round it and slabs that the roots have lifted. In its entry `bed` = half length along the kerb,
 half width across, reach along, reach towards the kerb (+z), reach towards the house; `bark` 1 = bark litter. Trees have `foot` (radius of the root flare) and `wide` (thickness at 1.3 m) at scale 1.
 `Props.foot()` takes the bed that fits `foot`, turns it to the kerb and ends it 20 cm before the kerb. On a sidewalk only trees with a flare over 42 cm get one, the ground has small pits of its own; in plazas,
-paths, car parks and the strip before the houses every tree does.
+paths, car parks and the strip before the houses every tree does. The game's own heights (one for 2 m) don't say how the pavement lies at the slabs' edge, so each such tree carries its bed's plane in its row:
+`pipeline/feet/lay.py <trees.<hash>.json> --write` fits it to the drawn ground along the outline (`[.., rise east, rise north, metres free, raised by, metres to the kerb line or 0, room for the bed]`). The outer edge
+lies 1 cm over the paving and has a skirt that goes 10 cm down. Run it after everything that moves trees, last in `feet/run.sh`.
+**Palms** (`trees_palms.py`): what is left of cut leaves clasps the trunk (`boots`), each base broad and flat over the feet of those above it, one turn of the golden angle after the other. Low down they are bark, close to the
+trunk; the last ones under the head are longer, stand off and are brown (`fresh`: from where on). A date palm's trunk is one lattice of diamonds in the bark's own picture (`scars` round and up, the bases take single
+diamonds of it), a fan palm's is smooth and ringed with a short jacket at the head (`split_base`). LOD1 has only the brown ones, two triangles each.
 **Street trees are pruned** (`street` in the looks and in the entries). `clear()` in `trees_grow.py` is the surface below which nothing hangs: about 2.6 m over the walk, up to 5 m over the roadway, which lies at the
 model's +z; no leaf is set below it, `prune` takes out low twigs and limbs and leaves up to three sawn wounds, `trim` drops or lifts what still hangs through. Trunks at 1.3 m are 30 to 45 cm thick in a tree of 9 m (`STREET`
 in `trees_looks_species.py`), 2 to 4 limbs carry the crown. Bushy, many-stemmed and veteran looks, and the low conifers, stay as they are and belong in parks. Staked young trees have a small crown of their own from about 1.9 m.
@@ -337,11 +342,12 @@ All far trees share one lumpy ellipsoid with holes (40 %) for their shadows in t
 A far tree asks the shadow maps from where the sun enters its crown, so that its own blob doesn't shade it, but the house and the tree next to it do.
 
 **Far crowns as bright as near ones:** `farTones.ts` is measured, not set. `tools/crowns.mjs` hangs every look of every kind in a ring above the city, once as LOD1 and once as the far form, in evening, noon and morning light;
-`tools/crowns.py -w` writes what each look lacks, `-d` first how much of the sun a kind's crown swallows (`closed`): olives and young trees are thin, so the light comes through and they glow against the sun.
+`tools/crowns.py -w` writes what each look lacks, `-d` first how far a kind's leaves face all ways (`loose`). The far picture has one normal for a whole twig, so the half of a crown that looks away from the sun went black at a stroke; near by, some leaf of every twig
+faces the sun. With `loose` above 0 the angle between sun and leaf is bent towards that (`farTurned` in `farTrees.ts`), not the normal itself: turned away from the eye, that would shine like water at a flat angle.
 Only what is all leaf counts: in a thin crown half the pixels are part sky, and their mean says the crown is brighter than any of its leaves.
 
-**Trees of the whole city** (`src/props-dev/woods.ts`): from 590 m on (dissolving until 690 m) every tree in `data/props/*.json` is a quad of one single draw, up to the horizon; the props' own lists of trees end there. `data/woods.bin` holds twelve bytes
-per tree (place to 12 cm, height to 1 cm, heading, scale, look) and goes to the card as it is. The vertex shader folds up those within 590 m, so there is no script per frame and no list to fill. The pictures are those of the far form at a third of the size and
+**Trees of the whole city** (`src/props-dev/woods.ts`): from 590 m on (dissolving until 690 m) every tree in `data/props/*.json` is a quad, up to the horizon; the props' own lists of trees end there. `data/woods.bin` holds twelve bytes
+per tree (place to 12 cm, height to 1 cm, heading, scale, look) and goes to the card as it is. The vertex shader folds up those within 590 m, so there is no list to fill. The trees lie in blocks of 512 neighbours, and blocks beside the view are left out: a few draws of the same buffer, one of everything when more than 70 % is in view. The pictures are those of the far form at a third of the size and
 with four views, all kinds in one atlas (`blender/props/woods.py`); light and colour are the same lines of shader (`TREE_WOODS` in `farTrees.ts`), and what a look has for itself lies in a small table of numbers. No depth, no single leaves, no wind: a tree is under 20 pixels high there.
 All of it is fetched after the first picture, when nothing nearer than 200 m waits any more: 1.7 MB. **New trees or new places:** first `python blender/props/woods.py <folder with trees.<hash>.json> <out folder>` (only when the trees' own files changed; the name it prints goes into
 `WOODS`), then `node tools/woods.mjs <data folder> <trees.<hash>.json>` (three seconds; whenever `data/props` changed), which picks looks and sizes with the game's own `Props.tree()`.

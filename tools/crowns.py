@@ -3,8 +3,8 @@ crowns.py <folder> <time> l1 <form>...    brightness y, saturation s, contrast c
                                           outline covered; by how the sun stands. The first form in numbers, the others in % of it. SUN = azimuth of the sun in degrees for other times than low and noon
 crowns.py <folder> -k <form> [time]...    per kind: linear colour of LOD1 divided by this form's, inside the outline, only where no sky shows through
 crowns.py <folder> -w <form> <old farTones.ts> <new farTones.ts or -> [time]...    after LOOKS=0,1,2,3: the same per look, times what the old table held; writes the new one
-crowns.py <folder> -d <old farTones.ts> <new farTones.ts or -> [time]...    the same with FORMS="none|l1|far|far:0.7,.2,.5,.5|far:0.2,.2,.5,.5": first how much sun each kind's crown swallows
-                                          (closed), so that it is as far off against the sun as with the sun behind the viewer, then every look's brightness"""
+crowns.py <folder> -d <old farTones.ts> <new farTones.ts or -> [time]...    the same with LOOKS=0,1,2,3 FORMS="none|l1|far:2,.2,.5,.5,0|far:2,.2,.5,.5,1|far:2,.2,.5,.5,3": first how far each
+                                          kind's leaves face all ways (loose), so that the light lies on the crown as it does near by, then every look's brightness with that"""
 import json, math, os, re, sys
 from collections import defaultdict
 import numpy as np
@@ -73,8 +73,8 @@ def leaves(p, ground):
 AZIMUTH = {"low": 240, "noon": 186, "morning": 130}
 
 
-def ratios(D, form, times, rounds, key_of, angles=False):
-    """Linear colour inside the outline, near form and this form: {kind or look: {time: [[near, far], ...]}}; with angles also 0 .. 1, how far the tree stands towards the sun"""
+def ratios(D, form, times, rounds, key_of):
+    """Linear colour inside the outline, near form and this form: {kind or look: {time: [[near, far], ...]}}"""
     rows = defaultdict(lambda: defaultdict(list))
     for t in times:
         for yaw in YAWS:
@@ -91,7 +91,7 @@ def ratios(D, form, times, rounds, key_of, angles=False):
                         continue
                     v = [leaves(linear(p[s][w]), linear(none[s][w])) for p in (near, far)]
                     if v[0] is not None and v[1] is not None:
-                        rows[key_of(key)][t].append([*v, .5 + .5 * math.cos(az - math.radians(AZIMUTH[t]))] if angles else v)
+                        rows[key_of(key)][t].append(v)
     return rows
 
 
@@ -109,24 +109,52 @@ def kinds(D, form, times):
     print("mean of the kinds %.2f %.2f %.2f" % tuple(np.exp(np.mean(np.log(total), 0))))
 
 
-def closed(D, times, was, rounds):
-    """-> {kind: how closed its crown is}, and the rows as if the pictures had been taken with that"""
-    steps, R = [1, .35, .1], [ratios(D, f, times, rounds, lambda k: k, True) for f in ("far", "s3", "s4")]
-    got, rows = {}, defaultdict(dict)
-    for kind in sorted({k.split(".")[0] for k in R[0]}):
-        looks, tilt = [k for k in R[0] if k.split(".")[0] == kind], []
-        for q in R:
-            v = np.array([(c, math.log(a @ Y) - math.log(b @ Y)) for k in looks for l in q.get(k, {}).values() for a, b, c in l])
-            tilt.append(np.polyfit(v[:, 0], v[:, 1], 1)[0] if len(v) > 5 and np.ptp(v[:, 0]) > .4 else 0)
-        # against the sun too dark = tilt above 0: less of the sun is swallowed until there is none
-        x = 0 if tilt[0] <= .03 else float(np.interp(0, [-t for t in tilt], [0, 1, 2])) if tilt[2] < 0 else 2
+def unlike(D, t, yaw, b, forms):
+    """How unlike LOD1 the light lies on each crown: (look, form, rms of the log ratio inside it, blurred to an eighth of it; how far it stands towards the sun; the ratio's mean)"""
+    none, near = load(f"{D}/{t}{yaw}_none.png"), load(f"{D}/{t}{yaw}{b}_l1.png")
+    F = [load(f"{D}/{t}{yaw}{b}_{f}.png") for f in forms]
+    m = minimum_filter(np.all([np.abs(v - none).max(-1) > .06 for v in (near, *F)], 0), 3)
+    a, F = linear(near) @ Y, [linear(v) @ Y for v in F]
+    for key, d, x, top, bottom, r, az in json.load(open(f"{D}/{t}{yaw}{b}.json")):
+        if x - r < 0 or x + r > none.shape[1]:
+            continue
+        s = np.s_[max(0, top):max(1, int(bottom - .12 * (bottom - top))), x - r:x + r]
+        w = m[s].astype(float)
+        if w.sum() < 150:
+            continue
+        g, k = max(1.5, r / 4), w > 0
+        den = gaussian_filter(w, g)
+        soft = lambda v: np.log(np.maximum(gaussian_filter(v[s] * w, g)[k] / den[k], 1e-5))
+        u = soft(a)
+        for f, v in enumerate(F):
+            q = u - soft(v)
+            yield key, f, q.std(), .5 + .5 * math.cos(az - math.radians(AZIMUTH[t])), q.mean()
+
+
+def loose(D, times, rounds):
+    """-> {kind: how far its leaves face all ways}, and the rows as if the pictures had been taken with that"""
+    forms, R = ["s2", "s3", "s4"], defaultdict(list)
+    for t in times:
+        for yaw in YAWS:
+            for b in rounds:
+                for key, f, *v in unlike(D, t, yaw, b, forms):
+                    R[key.split(".")[0], f].append(v)
+    P, got, rows = [ratios(D, f, times, rounds, lambda k: k) for f in forms], {}, defaultdict(dict)
+    for kind in sorted({k for k, _ in R}):
+        e = []
+        for f in range(3):
+            v = np.array(R[kind, f])
+            slope = np.polyfit(v[:, 1], v[:, 2], 1)[0] if len(v) > 5 and np.ptp(v[:, 1]) > .4 else 0
+            e.append((v[:, 0] ** 2).mean() + (slope * v[:, 1].std()) ** 2)
+        a, b = (e[0] + e[2]) / 2 - e[1], (e[2] - e[0]) / 2            # the least of a parabola through the three
+        x = float(np.clip(1 - b / (2 * a), 0, 2)) if a > 1e-6 else float(2 * np.argmin(e[::2]))
         i, w = min(int(x), 1), x - min(int(x), 1)
-        got[kind] = round(was.get(kind, {}).get("closed", 1) * float(np.exp(np.interp(x, [0, 1, 2], np.log(steps)))), 2)
-        print(f"{kind:18s} against the sun %+.2f %+.2f %+.2f with 1, .35, .1 of it -> {got[kind]}" % tuple(tilt))
-        for k in looks:
-            for t in R[0][k]:
-                if all(t in q.get(k, {}) and len(q[k][t]) == len(R[0][k][t]) for q in R):
-                    rows[k][t] = [[a[0], np.exp((1 - w) * np.log(np.maximum(b[1], 1e-6)) + w * np.log(np.maximum(c[1], 1e-6)))] for a, b, c in zip(R[0][k][t], R[i][k][t], R[i + 1][k][t])]
+        got[kind] = round(float(np.interp(x, [0, 1, 2], [0, 1, 3])), 2)
+        print(f"{kind:18s} unlike by %.3f %.3f %.3f with 0, 1, 3 -> {got[kind]}" % tuple(np.sqrt(e)))
+        for k in [k for k in P[0] if k.split(".")[0] == kind]:
+            for t in P[0][k]:
+                if all(t in q.get(k, {}) and len(q[k][t]) == len(P[0][k][t]) for q in P):
+                    rows[k][t] = [[a_[0], np.exp((1 - w) * np.log(np.maximum(b_[1], 1e-6)) + w * np.log(np.maximum(c_[1], 1e-6)))] for a_, b_, c_ in zip(P[0][k][t], P[i][k][t], P[i + 1][k][t])]
     return got, rows
 
 
@@ -134,7 +162,7 @@ def write(D, form, times, old, out):
     """The table farTones.ts: every look's brightness and its kind's hue, times what the table held when the pictures were taken."""
     rounds = [f"b{b}" for b in range(9) if os.path.exists(f"{D}/{times[0]}{YAWS[0]}b{b}_l1.png")]
     was = json.loads(re.search(r"= (\{.*\});", open(old).read(), re.S).group(1)) if os.path.exists(old) else {}
-    shut, rows = closed(D, times, was, rounds) if form is None else ({f: q.get("closed", 1) for f, q in was.items()}, ratios(D, form, times, rounds, lambda k: k))
+    turn, rows = loose(D, times, rounds) if form is None else ({f: q.get("loose", 0) for f, q in was.items()}, ratios(D, form, times, rounds, lambda k: k))
     light, hue = {}, defaultdict(list)
     for k, v in rows.items():
         r = np.exp(np.mean([np.log(np.mean([a for a, _ in q], 0) / np.mean([c for _, c in q], 0)) for q in v.values()], 0))
@@ -155,14 +183,14 @@ def write(D, form, times, old, out):
         spread += [abs(math.log(v)) for v in L if v]
         b = a["looks"] + [None] * (n - len(a["looks"]))
         clip = lambda v: round(float(min(2.6, max(.45, v))), 2)
-        o[f] = {"hue": [round(float(x * y), 2) for x, y in zip(h, a["hue"])], "mean": clip(mean), "closed": shut.get(f, 1), "looks": [clip((v or again) * w if w else v * a["mean"] if v else mean) for v, w in zip(L, b)]}
+        o[f] = {"hue": [round(float(x * y), 2) for x, y in zip(h, a["hue"])], "mean": clip(mean), "loose": turn.get(f, 0), "looks": [clip((v or again) * w if w else v * a["mean"] if v else mean) for v, w in zip(L, b)]}
         print(f"{f:18s} hue %.2f %.2f %.2f  " % tuple(h), " ".join("%.2f" % v if v else "-" for v in L))
     print(len(light), "looks, off by %.0f %% in the middle, %.0f %% for the worst tenth" % ((math.exp(np.median(spread)) - 1) * 100, (math.exp(np.quantile(spread, .9)) - 1) * 100))
     o = dict(sorted({**was, **o}.items()))                         # kinds that weren't in the pictures keep theirs
     if out:
         lines = ",\n".join(f'  "{f}": {json.dumps(v)}' for f, v in o.items())
-        open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue; closed: how much of the sun its crown swallows, see farLight. Written by tools/crowns.py -w, measure again after new trees. */\n"
-                             "export const TONES: Record<string, { hue: number[]; mean: number; closed?: number; looks: number[] }> = {\n" + lines + "\n};\n")
+        open(out, "w").write("/** What the far pictures of each look (v0, v1, ...) lack of the light of its LOD1, and each kind of its hue; loose: how far its leaves face all ways, see looseOf. Written by tools/crowns.py -d, measure again after new trees. */\n"
+                             "export const TONES: Record<string, { hue: number[]; mean: number; loose?: number; looks: number[] }> = {\n" + lines + "\n};\n")
 
 
 D, t, *rest = sys.argv[1:]
