@@ -93,7 +93,7 @@ def name(p):
 
 
 # what only stands on soil or a lawn, and what never does
-GREEN = set("agapanthus agave calla_lily canna calathea_clump cordyline elephant_ear fern_clump flax grass_clump bunch_grass ground_cover flower_spikes gazania_patch hydrangea lavender_bush periwinkle_patch rose_bush succulent_bed shrub_round bed_edging "
+GREEN = set("mushrooms marker_flags lawn_sprinkler tiki_torches shepherd_hook wind_spinner garden_obelisk agapanthus agave calla_lily canna calathea_clump cordyline elephant_ear fern_clump flax grass_clump bunch_grass ground_cover flower_spikes gazania_patch hydrangea lavender_bush periwinkle_patch rose_bush succulent_bed shrub_round bed_edging "
             "echium nasturtium poppies fuchsia camellia rhododendron ceanothus mexican_sage princess_flower angel_trumpet dahlias sunflowers strelitzia tree_fern banana_plant pampas_grass bamboo_clump horsetail prickly_pear "
             "column_cactus yucca aeonium ice_plant blue_fescue euphorbia protea lemon_tree japanese_maple pompon_tree spreading_juniper artichoke stepping_stones river_stones lawn_mower lawn_sign flamingo pinwheel solar_light hedge_low hedge_mid hedge_tall picket_fence picnic_blanket chicken_coop koi_pond gopher_mounds cattails "
             "wild_radish naked_ladies monkeyflower douglas_iris matilija_poppy kangaroo_paw lomandra hot_poker foxglove hollyhock cosmos cranesbill sea_thrift ground_mat grevillea rockrose lantana nandina breath_of_heaven variegated_shrub".split())
