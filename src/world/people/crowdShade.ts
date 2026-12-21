@@ -106,7 +106,7 @@ varying vec2 vCwUv; varying vec2 vCwGo; varying vec3 vCwAt; flat varying vec4 vC
     vCwUv = cwUV; vCwTint = vec4(cwTint, cwPart); vCwOf = vec3(cwLayer, cwDraw.y, cwCloth); vCwAt = cwAt; gl_Position = cwDead ? vec4(2.0, 2.0, 2.0, 1.0) : cw_a;`,
 };
 
-const FRAGMENT = {
+export const CROWD_FRAGMENT = {
   CUSTOM_FRAGMENT_DEFINITIONS: /* glsl */ `
 precision highp sampler2DArray;
 uniform sampler2DArray cwColour; uniform sampler2DArray cwBump; uniform sampler2DArray cwWeave; uniform highp vec4 cwDraw;
@@ -183,7 +183,7 @@ export class CrowdPlugin extends MaterialPluginBase {
     for (const [k, t] of Object.entries(this.shape)) u.setTexture(k, t);
     for (const [k, t] of Object.entries(this.look)) u.setTexture(k, t);
   }
-  override getCustomCode(type: string): Record<string, string> { return type === "vertex" ? VERTEX : FRAGMENT; }
+  override getCustomCode(type: string): Record<string, string> { return type === "vertex" ? VERTEX : CROWD_FRAGMENT; }
 }
 
 /** The same people in one of the sun's maps, in their coarse form and without anything that only shows by its colour. */

@@ -282,6 +282,10 @@ const NOTHING = 4;
 const CALM = 12, RACE = 70;
 /** A tile that lies wholly behind others needs level 1 only this near, where its houses still throw shadows. */
 const BEHIND = 180;
+/** Before the first picture nobody asks for tiles farther than this until it is known what they are hidden by. */
+const FIRST = 450;
+/** half of what a wide screen shows from left to right, in radians, with some room */
+const AHEAD = 0.8;
 /** How far beyond its reach each group is kept, as a share of it. */
 const KEEP = [1.3, 1.25, 1.25, 1];
 /** How far, in metres, the sun's maps and the mirror may move before they get new lists; and how long a mere change of what is hidden waits for new lists, in frames. */
@@ -340,6 +344,12 @@ export class Houses {
   private asking = false;
   /** tiles whose houses are still to be asked about one by one */
   private readonly rest: number[] = [];
+  /** until the first picture is there (`release`) tiles that nobody can see from where it is taken aren't asked for */
+  private early = !view.off && !/[?&](early|thick)\b/.test(location.search);
+  private facing = -Infinity;
+  /** the pages of far tiles in the first picture, all in one file (`begin`) */
+  private book: Promise<((id: string) => Uint8Array | undefined) | null> | null = null;
+  private roofs = false;
   /** something has come or gone: whoever isn't as he should be looks again */
   private stir = true;
   private wrong: number;
@@ -415,15 +425,26 @@ export class Houses {
     const p = this.flat;
     return { pages: p.length, mb: Math.round(p.reduce((a, q) => a + q.bytes, 0) / 1e6), jobs: this.jobs.length, full: p.map((q) => `${q.name} ${Math.round(q.verts.used * 100)}% ${Math.round(q.index.used * 100)}%`), fits: this.fits.map((f) => +f.toFixed(2)) };
   }
-  /** The houses along the street are there. */
+  /** The houses along the street are there, and before the first picture whatever else can be seen from it, in its plainest form at least: no town without its towers. */
   get around(): boolean {
-    return this.tiles.every((t, k) => this.far[k] > 110 || t.now === 1 || t.fails > 2);
+    return this.tiles.every((t, k) => t.fails > 2 || (this.far[k] > 110 ? !this.early || t.now !== NOTHING || (this.known && (this.hid[k] === 1 || !this.first(k))) : t.now === 1));
+  }
+  /** Does the first picture show this tile, or its shadow? Those near by come whatever way one looks. */
+  private first(k: number): boolean {
+    const d = this.far[k];
+    if (d <= BEHIND) return true;
+    if (!this.known || this.hid[k] === 1) return d <= FIRST && !(this.known && this.dark[k]);
+    if (d <= FIRST || !(this.facing > -Infinity)) return true;
+    const o = k * 6, B = this.box, x = (B[o] + B[o + 3]) / 2 - this.at.x, z = (B[o + 2] + B[o + 5]) / 2 - this.at.z, off = Math.abs(((Math.atan2(x, z) - this.facing) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+    return off < AHEAD + Math.asin(Math.min(1, (0.71 * TILE) / Math.hypot(x, z)));
   }
   get settled(): boolean {
     return this.calm;
   }
 
-  update(x: number, y: number, z: number): void {
+  /** `yaw`: where the first picture looks, in radians from north to the east. */
+  update(x: number, y: number, z: number, yaw = -Infinity): void {
+    if (this.early && Math.abs(yaw - this.facing) > 0.1) { this.facing = yaw; this.again(); }
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000), F = this.fits, step = Math.hypot(x - this.at.x, y - this.at.y, z - this.at.z);
     this.last = now;
     this.frame++;
@@ -434,6 +455,11 @@ export class Houses {
     // elsewhere there may be room again
     if (step) for (let g = 0; g < 3; g++) if (F[g] < 1) F[g] = leap ? 1 : Math.min(1, F[g] + step / 700);
     if (leap || this.way - this.measured > 3) this.measure(leap);
+    if (this.early) {
+      // no picture is drawn yet, so nobody else looks around
+      if (view.horizon?.blind) this.release();
+      else if (!this.known) view.horizon?.update(x, y, z);
+    }
     const fast = view.speed > (this.fast ? CALM - 1 : CALM);
     if (leap || fast !== this.fast) { this.fast = fast; this.again(); }
     if (leap) {
@@ -483,6 +509,20 @@ export class Houses {
     this.order.sort((a, b) => far[a] - far[b]);
   }
 
+  /** The first picture is there: now all the others may come. */
+  release(): void { this.early = false; this.book = null; this.again(); }
+
+  /** Whoever begins where the file was made for (pipeline/buildings_first.py) has it come before asking for tiles one by one; without it they all come by themselves. */
+  begin(url: string): void {
+    if (!this.early) return;
+    this.book = (async () => {
+      const r = await fetch(url);
+      if (!r.ok || /html/.test(r.headers.get("content-type") ?? "")) return null;
+      const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true), of = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Record<string, [number, number] | undefined>;
+      return (id: string) => { const at = of[id]; return at && new Uint8Array(b, 4 + n + at[0], at[1]).slice(); };
+    })().catch((e) => { console.warn(`the far houses come one by one: ${url}`, e); return null; });
+  }
+
   /** All tiles look again. */
   private again(): void { this.due.fill(this.firstDue = 0); }
 
@@ -493,7 +533,7 @@ export class Houses {
   private look(k: number, jump: boolean, still: boolean, change: [Tile, number][]): void {
     const t = this.tiles[k], d = this.far[k], n = t.now, hid = this.hid[k] === 1, one = this.reach.one * this.fits[1], two = this.reach.two * this.fits[2], own = this.reach.own * 1.4;
     let ok = true, twice = false;
-    if (d <= this.limit) {
+    if (d <= this.limit && !(this.early && t.state[3] === "none" && !this.first(k))) {
       const want = (t.want = d < (n === 1 ? one * 1.12 : hid ? Math.min(BEHIND, one) : one) ? 1 : d < two * (n < 3 ? 1.1 : 1) && !(hid && n > 2) ? 2 : 3);
       if (t.fails < 3) {
         // the coarse one always stays
@@ -584,7 +624,8 @@ export class Houses {
     // how high its houses are is known with level 3, and with that whether anything of it can be seen
     const later = () => (this.far[k] > BEHIND && t.state[3] !== "there" ? 500 : 40 * (level - 1));
     const wanted = level === 3 ? () => this.far[k] + 300 : () => (t.want <= level && this.far[k] < (level === 1 ? this.reach.one : this.reach.two) * 1.2 ? this.far[k] + later() : Infinity);
-    void this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, lod: level as 1 | 2 | 3, ask: { rows: level === 1, at: [t.i * TILE, t.j * TILE] } }, wanted).then((d) => {
+    const go = (page?: Uint8Array) => this.pool.request({ type: "buildings", url: `data/buildings/${t.id}.json`, page, lod: level as 1 | 2 | 3, ask: { rows: level === 1, at: [t.i * TILE, t.j * TILE] } }, wanted);
+    void (this.book && level === 3 && this.far[k] > this.reach.two ? this.book.then((of) => go(of?.(t.id))) : go()).then((d) => {
       this.waiting--;
       this.news(k);
       if (!d) { t.state[level] = "none"; if (wanted() < Infinity) t.fails++; return; }
@@ -804,6 +845,9 @@ export class Houses {
     // is there a look around at all? Then what lies deep below is hidden. Whatever was asked without one has to be asked again
     const { x, y, z } = this.at, known = H.hides(x + 40, y - 500, z, x + 41, y - 499, z + 1, 0);
     if (known && !this.known) this.ask_.fill(this.firstAsk = 0);
+    // before a tile has come it is as high as the map says
+    if (!this.roofs && H.roofs) { this.roofs = true; this.tiles.forEach((t, k) => { if (t.state[3] !== "there") this.box[k * 6 + 4] = Math.min(420, H.roofs![k] + 6); }); }
+    if (known !== this.known && this.early) this.again();
     this.known = known;
     let left = this.rush ? Infinity : QUESTIONS;
     while (left > 0 && this.rest.length) left -= this.single(this.rest.pop()!);
@@ -816,7 +860,7 @@ export class Houses {
       left -= 3;
       this.ask_[k] = this.way + step;
       if (hid !== this.hid[k]) { this.hid[k] = hid; this.due[k] = this.firstDue = 0; this.veiled++; }
-      if (dark !== this.dark[k]) { this.dark[k] = dark; this.veiled++; }
+      if (dark !== this.dark[k]) { this.dark[k] = dark; if (this.early) this.due[k] = this.firstDue = 0; this.veiled++; }
       const S = this.tiles[k].street;
       if (!S || d > 500) continue;
       for (let b = 0, q = 0; b < S.hid.length; b++, q += BLOCK) {

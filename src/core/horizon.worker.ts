@@ -1,4 +1,5 @@
 import { lookAround } from "./around";
+import { I0, I1, J0, J1, TILE } from "./extent";
 import type { HeightMeta } from "./heights";
 
 /** Looks around for view.ts, on a core of its own: a thousand samples in each of hundreds of directions are too much for the time of a picture. */
@@ -14,7 +15,7 @@ interface Look { x: number; y: number; z: number; lift: number; roam: number; sl
 
 async function start(m: Start): Promise<void> {
   meta = m.meta;
-  const { nx, nz, scale } = meta, r = await fetch(m.url);
+  const { nx, nz, scale } = meta, small = await fetch(m.url).catch(() => null), r = small?.ok && small.headers.get("content-type")?.includes("webp") ? small : await fetch(m.url.replace(".webp", ".png"));
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
   if (bmp.width !== nx || bmp.height !== nz) throw new Error(`${bmp.width} x ${bmp.height}`);
@@ -23,7 +24,21 @@ async function start(m: Start): Promise<void> {
   const px = new Uint32Array(c.getImageData(0, 0, nx, nz).data.buffer), T = m.ground, G = T.slice(), low = Math.round(0.4 / scale), per = 0.5 / scale;
   for (let i = 0; i < T.length; i++) { const t = T[i] - low + (px[i] & 255) * per; T[i] = t < 0 ? 0 : t > 65535 ? 65535 : t; }
   top = T;
-  postMessage({ ready: true, levels: tops(G, px, nx, nz, per) }, { transfer: [] });
+  postMessage({ ready: true, levels: tops(G, px, nx, nz, per), roofs: roofs(G, px) }, { transfer: [] });
+}
+
+/** How high the highest of each tile of the map stands, in metres, row by row. The map of the houses ends at 127 m: whatever reaches that far may be higher. */
+function roofs(G: Uint16Array, px: Uint32Array): Float32Array {
+  const { nx, nz, x0, z0, step, base, scale } = meta, W = I1 - I0, out = new Float32Array(W * (J1 - J0)).fill(-1e3);
+  for (let j = 0, o = 0; j < nz; j++) {
+    const r = Math.floor((z0 + j * step) / TILE) - J0;
+    if (r < 0 || r >= J1 - J0) { o += nx; continue; }
+    for (let i = 0; i < nx; i++, o++) {
+      const c = Math.floor((x0 + i * step) / TILE) - I0, h = px[o] & 255, y = h === 255 ? 1e3 : base + G[o] * scale + h * 0.5;
+      if (c >= 0 && c < W && y > out[r * W + c]) out[r * W + c] = y;
+    }
+  }
+  return out;
 }
 
 /** The lowest of 3 x 3 cells, some rows at a time: questions come in between. */

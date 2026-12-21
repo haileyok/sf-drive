@@ -21,7 +21,7 @@ export async function openBundle(url: string): Bundle {
 }
 
 /** `small`: the same pictures with 1024 pixels a side in a folder of their own (tools/small_textures.py), a quarter of the download. */
-const small = (url: string) => url.replace(/([^/]+)$/, "1k/$1");
+export const small = (url: string) => url.replace(/([^/]+)$/, "1k/$1");
 async function picture(url: string, size: number, light: boolean, bundle?: Bundle): Promise<ImageBitmap> {
   let blob = (await bundle)?.(url) ?? null;
   if (!blob) {
@@ -154,9 +154,9 @@ export function take(t: LayerTexture, store: WebGLTexture, size: number, depth: 
 }
 
 /** A tiling texture array that isn't ready until all its layers have come. `failed` hears of it if one doesn't. */
-export function layers(scene: Scene, name: string, size: number, rgb: string[], alpha: string[] | undefined, light: boolean, failed: (e: Error) => void): LayerTexture {
+export function layers(scene: Scene, name: string, size: number, rgb: string[], alpha: string[] | undefined, light: boolean, failed: (e: Error) => void, bundle?: Bundle): LayerTexture {
   const t = tiling(scene, name);
-  fillArray(t, size, rgb, { alpha, light }).catch(failed);
+  fillArray(t, size, rgb, { alpha, light, bundle }).catch(failed);
   return t;
 }
 function tiling(scene: Scene, name: string): LayerTexture {

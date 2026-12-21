@@ -5,14 +5,14 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { toMesh } from "../core/meshes";
-import { texture } from "../core/net";
+import { cityPicture } from "../core/net";
 import type { Sky } from "../core/sky";
 import { inPieces } from "../core/view";
 import { makeBridge } from "./bridge";
 import { TilePool } from "./tilePool";
 
 /** Everything beyond the playable core: hills, bay, plain blocks for the rest of the city, and the bridge. One mesh each for land, water and blocks. */
-export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky: Sky): Promise<void> {
+export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky: Sky, seen: Promise<void>): Promise<void> {
   const pool = new TilePool(1, true), sfm = (url: string, join: number) => pool.request({ type: "sfm", url, join }, () => 0).then((m) => m ?? []);
   const land = new PBRMaterial("backdrop", scene);
   land.metallic = 0;
@@ -21,7 +21,7 @@ export async function loadBackdrop(scene: Scene, water: Material, env: Env, sky:
   const [terrain, city, bridge] = await Promise.all([sfm("data/far_land.sfm", 1000), sfm("data/far_city.sfm", 500), sfm("data/bridge.sfm", 0)]);
   pool.close();
   if (terrain.length) {
-    const t = texture("data/backdrop.jpg", scene);
+    const t = cityPicture(["data/backdrop.jpg"], scene, {}, undefined, { small: "data/backdrop_small.webp", then: seen });
     t.wrapU = t.wrapV = Texture.CLAMP_ADDRESSMODE;
     t.anisotropicFilteringLevel = 8;
     land.albedoTexture = t;
