@@ -7,29 +7,30 @@ import { Color3 } from "@babylonjs/core/Maths/math.color";
 import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import { texture } from "../core/net";
-import { casterLayers } from "../core/shadowCull";
+import { byChoice, Pieces, view } from "../core/view";
 import { loadManifest, loadProps, type Manifest, type ManifestEntry, type SharedMaterial } from "../props-dev/loader";
 import { Wear } from "./landmarkWear";
 
 /** A form in a file of its own, and up to which distance it shows. */
 type Form = ManifestEntry["lods"][0] & { glb: string; to: number };
-/** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `glb` holds the hull alone; `forms`: finest first. */
+/** What the manifest says of a landmark besides the usual (blender/landmarks/lkit.py, publish). `forms`: finest first; its hull is one of `Hulls`. */
 interface Entry extends ManifestEntry { x: number; z: number; heading: number; base_y: number; forms?: Form[]; clock?: Dial[]; wear?: Worn }
 /** Dirt, and what the building's floodlights and lamps throw on it at night: `lux` where `light` is white (blender/landmarks/weather.py). */
 interface Worn { dirt: string; light?: string; lux?: number; color?: string }
 /** A clock face of the model: its middle x, y, z and the direction x, z to the right for someone who looks at it, in the frame of the file. */
 type Dial = [number, number, number, number, number];
-/** `glow`: what a material gives off after dark, a map or "#rrggbb"; `later`: larger maps of a hull, for when the building is near enough to need them */
-type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number }; later?: { color: string; normal?: string; orm?: string; glow?: string } }>;
+/** `glow`: what a material gives off after dark, a map or "#rrggbb" */
+type Sheets = Record<string, SharedMaterial & { glow?: { map?: string; color?: string; strength: number } }>;
+/** All hulls in one mesh with one material, where they stand in the city (blender/landmarks/atlas.py). `rows`: each one's run of indices, and its box. */
+interface Hulls { glb: string; lods: ManifestEntry["lods"]; rows: { name: string; first: number; count: number; box: number[] }[] }
 
 interface Mark {
   name: string; entry: Entry; x: number; y: number; z: number; forms: Form[];
-  /** the meshes of each form, null until they are asked for; the hull comes last */
+  /** the meshes of each form, null until they are there */
   lods: (Mesh[] | null)[];
   /** which forms are on their way */
   coming: Set<number>;
-  /** the hull has its large maps, or they are on their way */
-  sharp: boolean;
+  /** the form that shows; as many as there are forms: the hull; -1: to be decided */
   shown: number;
   /** the hands of its clocks: each corner's place when they point to twelve, as metres to the right of the dial's middle, above it, and from the wall */
   hands: { mesh: Mesh; at: Dial[]; from: Float32Array; now: Float32Array }[];
@@ -37,8 +38,8 @@ interface Mark {
   tick: number;
 }
 
-/** Forms are fetched this many metres before they show; within SHARP metres a hull gets its large maps. Both only once the first picture is there. */
-const AHEAD = 250, SHARP = 1600;
+/** Forms are fetched this many metres before they show, but only once the first picture is there. */
+const AHEAD = 250;
 
 /** Single buildings with a model of their own (docs/LANDMARKS.md). The generated houses in their place are left out by src/buildings. */
 export class Landmarks {
@@ -51,6 +52,17 @@ export class Landmarks {
   private hulls = false;
   /** update() has looked for what is near since the hulls came */
   private looked = false;
+  /** whether each hull is in the picture, and whether it throws the shadow of its building */
+  private seen = new Uint8Array(0);
+  private casts = new Uint8Array(0);
+  /** those with clocks */
+  private readonly clocks: Mark[] = [];
+  private open = false;
+  private x = 0;
+  private y = 0;
+  private z = 0;
+  /** metres to go until the next form can be due: nothing is asked before */
+  private free = 0;
   /** the materials of each building, by its name and the slot: they differ in their dirt and light */
   private readonly one = new Map<string, PBRMaterial>();
   private pixel: { clean: Texture; white: Texture } | null = null;
@@ -70,13 +82,27 @@ export class Landmarks {
   }
 
   private async init(base = "assets/landmarks/"): Promise<void> {
-    const manifest = await loadManifest(base) as Manifest & { sheets?: Sheets };
+    const manifest = await loadManifest(base) as Manifest & { sheets?: Sheets; hulls?: Hulls };
     this.base = base;
     this.sheets = manifest.sheets ?? {};
-    await Promise.all(Object.entries(manifest.kinds).map(async ([name, e]) => {
-      const [hull] = await this.load(name, e.glb, e.lods.slice(-1));
-      if (hull?.length) this.place(name, e as Entry, hull);
-    }));
+    const h = manifest.hulls;
+    if (!h) throw new Error("the manifest has no hulls: blender/landmarks/atlas.py");
+    const [[m]] = await this.load("hulls", h.glb, h.lods);
+    m.name = "landmark hulls";
+    m.setEnabled(true);
+    this.put("hulls", { x: 0, z: 0, heading: 0, base_y: 0 }, [m]);
+    this.seen = new Uint8Array(h.rows.length).fill(1);
+    this.casts = this.seen.slice();
+    const table = new Float32Array(h.rows.length * 9);
+    h.rows.forEach((r, i) => table.set([r.first, r.count, ...r.box, i], i * 9));
+    byChoice(m, new Pieces(table, 0, 0, 0, (i) => (view.pass === "shadow" ? this.casts : this.seen)[i] > 0));
+    m.alwaysSelectAsActiveMesh = true;                                    // the pieces say what is in sight
+    m.metadata = { names: h.rows.map((r) => r.name), seen: this.seen, casts: this.casts }; // for tools/landmarks.mjs
+    this.shadows?.addShadowCaster(m);
+    for (const { name } of h.rows) {
+      const e = manifest.kinds[name] as Entry, forms = e.forms ?? [];
+      this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: forms.map(() => null), coming: new Set(), shown: -1, hands: [], tick: -1 });
+    }
   }
 
   /** The meshes of one file. With all of its materials in `sheets` a worker unpacks it, and the page makes every material once. */
@@ -86,7 +112,7 @@ export class Landmarks {
   }
 
   /** Puts meshes where the building stands. */
-  private put(name: string, at: Entry, meshes: Mesh[]): void {
+  private put(name: string, at: Pick<Entry, "x" | "z" | "heading" | "base_y" | "wear">, meshes: Mesh[]): void {
     for (const m of meshes) {
       m.position.set(at.x, at.base_y, at.z);
       m.rotation.y = at.heading;
@@ -103,7 +129,7 @@ export class Landmarks {
    * A building's own copy of a material all of them share. Every one has the same maps, if need be as one pixel, so that all landmarks are drawn by one
    * program, and that one is there with the hulls, before the first picture.
    */
-  private dress(name: string, at: Entry, from: PBRMaterial): PBRMaterial {
+  private dress(name: string, at: Pick<Entry, "wear">, from: PBRMaterial): PBRMaterial {
     const slot = from.name.replace(/\.\d+$/, ""), key = `${name}/${slot}`, have = this.one.get(key);
     if (have) return have;
     const px = (v: number) => {
@@ -139,8 +165,8 @@ export class Landmarks {
       this.lit.set(m, g.strength);
       this.night = -1;
     }
-    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white), far = /_far_windows$/.test(slot); // a hull has both in its own sheets
-    if (w && !far) {
+    const wear = new Wear(m, this.env, this.pixel.clean, this.pixel.white);
+    if (w) {
       const map = (url: string, srgb: boolean) => {
         const t = this.maps.get(url) ?? texture(this.base + url, this.scene, { invertY: false });
         this.maps.set(url, t);
@@ -157,44 +183,6 @@ export class Landmarks {
     }
     this.one.set(key, m);
     return m;
-  }
-
-  private place(name: string, e: Entry, hull: Mesh[]): void {
-    this.put(name, e, hull);
-    this.cast(hull);
-    const forms = e.forms ?? [];
-    this.all.push({ name, entry: e, x: e.x, y: e.base_y, z: e.z, forms, lods: [...forms.map(() => null), hull], coming: new Set(), sharp: false, shown: -1, hands: [], tick: -1 });
-  }
-
-  /** Meshes that throw a shadow are always enabled; `show` hides them from the camera by their layer. */
-  private cast(meshes: Mesh[]): void {
-    if (!this.shadows) return;
-    for (const m of meshes) {
-      this.shadows.addShadowCaster(m);
-      m.layerMask = 0;
-      m.setEnabled(true);
-    }
-  }
-
-  /** The large maps of a hull take the place of the small ones, all at once and only when they are on the card. */
-  private async sharpen(a: Mark): Promise<void> {
-    for (const m of a.lods[a.lods.length - 1]!) {
-      const mat = m.material as PBRMaterial, big = this.sheets[mat.name]?.later;
-      if (!big) continue;
-      const get = (url: string | undefined, was: Texture | null) => new Promise<Texture | null>((done, fail) => {
-        if (!url || !was) return done(null);
-        const t = texture(this.base + url, this.scene, { invertY: false, onLoad: () => done(t), onError: (e) => fail(new Error(e)) });
-        t.gammaSpace = was.gammaSpace;
-        t.anisotropicFilteringLevel = was.anisotropicFilteringLevel;
-      });
-      const old = [mat.albedoTexture, mat.bumpTexture, mat.metallicTexture, mat.emissiveTexture] as (Texture | null)[];
-      const [c, n, o, e] = await Promise.all([get(big.color, old[0]), get(big.normal, old[1]), get(big.orm, old[2]), get(big.glow, old[3])]);
-      if (c) mat.albedoTexture = c;
-      if (n) mat.bumpTexture = n;
-      if (o) mat.metallicTexture = o;
-      if (e) mat.emissiveTexture = e;
-      [c, n, o, e].forEach((t, i) => { if (t) old[i]?.dispose(); });
-    }
   }
 
   /** Takes the hands of the clocks apart, all of them in the mesh with the material lm_hands. */
@@ -219,7 +207,7 @@ export class Landmarks {
   /** Sets the clocks: a small upload of about 400 corners every half minute of the game's day, and only where the building shows a form that has hands. */
   private tell(a: Mark): void {
     const t = Math.floor(this.env.hours * 120);
-    if (t === a.tick || a.shown === a.lods.length - 1) return;
+    if (t === a.tick || a.shown === a.forms.length) return;
     a.tick = t;
     const hour = (t / 120) % 12 / 12 * 2 * Math.PI, minute = (t / 120) % 1 * 2 * Math.PI;
     const ch = Math.cos(hour), sh = Math.sin(hour), cm = Math.cos(minute), sm = Math.sin(minute);
@@ -244,10 +232,17 @@ export class Landmarks {
       this.put(a.name, a.entry, meshes);
       // shown only when all of it is on the card: what isn't would be a hole in the wall
       for (let i = 0; i < 1200 && !meshes.every((m) => m.isReady(true)); i++) await new Promise((r) => requestAnimationFrame(r));
-      if (l === a.forms.length - 1) this.cast(meshes);
-      if (a.entry.clock) this.wind(a, a.entry.clock, meshes);
+      for (const m of meshes) {
+        m.setEnabled(false);
+        if (l === a.forms.length - 1) this.shadows?.addShadowCaster(m);
+      }
+      if (a.entry.clock) {
+        this.wind(a, a.entry.clock, meshes);
+        if (a.hands.length && !this.clocks.includes(a)) this.clocks.push(a);
+      }
       a.lods[l] = meshes;
       a.shown = -1;
+      this.free = 0;
     } finally { a.coming.delete(l); }
   }
 
@@ -255,15 +250,14 @@ export class Landmarks {
    * Shows form `want`. Far off the shadow maps take the hull, near a building its middle form (the finer one if there is no other), so that columns and
    * cornices shade the wall behind them. All four maps take the same: the flat front of the hull would darken every wall that lies behind its plane.
    */
-  private show(a: Mark, want: number): void {
-    const last = a.lods.length - 1, close = want < last && !!a.lods[last - 1];
+  private show(i: number, want: number): void {
+    const a = this.all[i], last = a.forms.length - 1, close = want <= last && !!a.lods[last]?.length;
     a.shown = want;
+    this.seen[i] = want > last ? 1 : 0;
+    this.casts[i] = close ? 0 : 1;
     a.lods.forEach((ms, l) => ms?.forEach((m) => {
-      if (this.shadows && l >= last - 1) {
-        m.layerMask = want === l ? 0x0fffffff : 0;
-        if (l < last) m.setEnabled(close);
-        casterLayers.set(m, Array(4).fill(l < last || !close));
-      } else m.setEnabled(want === l);
+      if (this.shadows && l === last) m.layerMask = want === l ? 0x0fffffff : 0; // hidden from the camera, but it throws the shadow
+      m.setEnabled(want === l || (!!this.shadows && l === last && close));
     }));
   }
 
@@ -275,22 +269,26 @@ export class Landmarks {
   }
 
   update(x: number, y: number, z: number): void {
-    const shown = window.__street !== undefined; // before the first picture only what it needs
-    for (const a of this.all) {
-      const d = this.away(a, x, y, z);
-      let want = a.lods.length - 1;
-      for (let l = want - 1; l >= 0; l--) {
-        const to = a.forms[l].to;
-        if (d < to + (shown ? AHEAD : 0) && !a.lods[l] && !a.coming.has(l)) this.fetch(a, l).catch((e) => { console.error(`${a.name}, form ${l}:`, e); a.lods[l] = []; });
-        if (d < to * (a.shown === l ? 1.08 : 1) && a.lods[l]?.length) want = l;
+    const open = window.__street !== undefined; // before the first picture only what it needs
+    this.free -= Math.hypot(x - this.x, y - this.y, z - this.z);
+    this.x = x; this.y = y; this.z = z;
+    if (this.free <= 0 || open !== this.open) {
+      this.open = open;
+      this.free = this.all.length ? 1e4 : 0;
+      for (let i = 0; i < this.all.length; i++) {
+        const a = this.all[i], d = this.away(a, x, y, z);
+        let want = a.forms.length;
+        for (let l = want - 1; l >= 0; l--) {
+          const { to } = a.forms[l], ahead = to + (open ? AHEAD : 0), there = a.lods[l] !== null;
+          if (d < ahead && !there && !a.coming.has(l)) this.fetch(a, l).catch((e) => { console.error(`${a.name}, form ${l}:`, e); a.lods[l] = []; });
+          const edge = to * (a.shown === l ? 1.08 : 1);
+          if (d < edge && a.lods[l]?.length) want = l;
+          this.free = Math.min(this.free, Math.max(0.1, Math.abs(d - edge)), there ? 1e4 : Math.max(0.1, Math.abs(d - ahead)));
+        }
+        if (want !== a.shown) { this.show(i, want); this.free = 0; }      // its edges have moved
       }
-      if (!a.sharp && shown && d < SHARP) {
-        a.sharp = true;
-        this.sharpen(a).catch((e) => console.error(`${a.name}, large maps:`, e));
-      }
-      if (want !== a.shown) this.show(a, want);
-      if (a.hands.length) this.tell(a);
     }
+    for (const a of this.clocks) this.tell(a);
     this.looked = this.hulls;
     const n = this.env.night;
     if (Math.abs(n - this.night) < 0.004) return;
