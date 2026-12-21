@@ -51,13 +51,13 @@ class WaterPlugin extends MaterialPluginBase {
           float flat_ = max(length(R.xz), 0.05), rise = R.y / flat_, hid = 0.0; vec2 to = R.xz / flat_;
           // near the viewer the field of light knows how bright it is over there; else a wall is lit by half the sky, and a little by the sun if that stands on this side
           vec4 near = fieldMirror(P, vec3(0.0, 1.0, 0.0), vec3(to.x, 0.0, to.y));
-          vec3 c = vec3(0.0), wall = mix(0.15 * sky + (0.14 * max(-dot(to, sun), 0.0)) * cityBounce.rgb, 0.5 * near.rgb, near.a);
+          vec3 c = vec3(0.0), wall = mix(0.12 * sky + (0.10 * max(-dot(to, sun), 0.0)) * cityBounce.rgb, 0.34 * near.rgb, near.a);
           vec2 e = cityUv(P.xz + to * 45.0), f = cityUv(P.xz);
           if (cityLamp.w < 0.5 || min(min(e.x, e.y), min(f.x, f.y)) < 0.0 || max(max(e.x, e.y), max(f.x, f.y)) > 1.0) return vec4(0.0);
           for (float d = 2.5; d < 45.0; d *= 1.9) {
             vec4 s = texture2D(citySkyMap, cityUv(P.xz + to * d));
             float up = (s.b > 1.2 ? s.b + 0.7 * s.g : 0.0) - P.y - rise * d, k = (1.0 - hid) * clamp(up / (0.6 + 0.08 * d), 0.0, 1.0);
-            if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.13 * cityLamp.x * q * q); hid += k; }
+            if (k > 0.0) { vec3 q = texture2D(cityLampMap, cityUv(P.xz + to * d)).rgb; c += k * (wall + 0.07 * cityLamp.x * q * q); hid += k; }
           }
           // a lamp hangs nine metres over the water; the pool it throws on the quay says where
           vec2 g = P.xz + to * min(8.0 / max(rise, 0.02), 160.0), u = cityUv(g);
@@ -69,8 +69,8 @@ class WaterPlugin extends MaterialPluginBase {
         float e = 0.35 + wd * 0.0025;
         float h0 = wH(vPositionW.xz);
         vec2 wg = vec2(wH(vPositionW.xz + vec2(e, 0.0)) - h0, wH(vPositionW.xz + vec2(0.0, e)) - h0) / e;
-        // ripples of a hand's breadth, which break up what the water mirrors; from further off the picture's small copies leave none of them
-        wg += (texture2D(wNoise, vPositionW.xz * 0.53 + vec2(wTime * 0.037, -wTime * 0.029)).rb + texture2D(wNoise, vPositionW.zx * 0.81 - vec2(wTime * 0.044, wTime * 0.021)).gr - 1.0) * 0.30;
+        // ripples of a hand's breadth, which break up what the water mirrors; gone at 60 m, or one would see that the picture repeats every two metres
+        wg += (1.0 - smoothstep(12.0, 60.0, wd)) * (texture2D(wNoise, vPositionW.xz * 0.53 + vec2(wTime * 0.037, -wTime * 0.029)).rb + texture2D(wNoise, vec2(0.62 * vPositionW.x - 0.47 * vPositionW.z, 0.47 * vPositionW.x + 0.62 * vPositionW.z) - vec2(wTime * 0.044, wTime * 0.021)).gr - 1.0) * 0.30;
         normalW = normalize(vec3(-wg.x, 1.0 / mix(0.75, 0.22, smoothstep(300.0, 6000.0, wd)), -wg.y));
         // The back of a wave would mirror what is under the horizon, a flat brown. In truth one sees the next wave there, and in that the sky again.
         vec3 wv = normalize(vEyePosition.xyz - vPositionW), wr = reflect(-wv, normalW);
@@ -89,7 +89,7 @@ class WaterPlugin extends MaterialPluginBase {
 
 export function createWater(scene: Scene, sky: Sky): PBRMaterial {
   const m = new PBRMaterial("water", scene);
-  m.albedoColor = new Color3(0.0095, 0.0145, 0.0115);
+  m.albedoColor = new Color3(0.0066, 0.0102, 0.0082);
   m.metallic = 0;
   m.roughness = 0.1;
   m.indexOfRefraction = 1.33;

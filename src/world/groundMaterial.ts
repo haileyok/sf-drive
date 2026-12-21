@@ -304,7 +304,7 @@ void sidewalkSurf(vec2 uv, vec2 p, float dist, vec4 road) {
   bool old = age > 0.42;
   Surf a = Surf(vec3(0.97), vec2(0.0), old ? 0.76 : 0.57, 0.5);
   if (g_near > 0.0) a = mixS(a, layer(old ? 14.0 : 3.0, rot(uv, h3 > 0.5 ? 0.0 : 1.5708) / (old ? 2.12 : 3.0) + hl * 7.0, 0.0), g_near);
-  vec3 tint = mix(vec3(0.352, 0.347, 0.318), vec3(0.262, 0.255, 0.228), smoothstep(0.1, 0.9, age)) * (0.90 + 0.20 * hl) * (0.90 + 0.19 * h5);
+  vec3 tint = mix(vec3(0.312, 0.307, 0.282), vec3(0.250, 0.244, 0.219), smoothstep(0.1, 0.9, age)) * (0.90 + 0.20 * hl) * (0.90 + 0.19 * h5);
   if (hash1(lot * 2.3 + 9.1) > 0.90 && !fresh) tint = vec3(0.158, 0.156, 0.150);         // lampblack in the mix
   vec3 c = tint * a.c;
 
@@ -426,7 +426,7 @@ void rampSurf(vec2 p, vec4 road) {
   Surf a = layer(14.0, rot(p, 0.4) / 2.12, 0.0);
   float mid = noiseF(p * 0.23 + 0.7, -2.12), fine = noiseF(p * 1.1, 0.14), big = noiseF(p * 0.05 + 0.3, -4.32), hue = noise0(floor(p / 9.0) * 0.137);
   float grime = smoothstep(0.28, 0.75, big * 0.35 + mid * 0.45 + fine * 0.2);
-  g_albedo = a.c * mix(vec3(0.255, 0.249, 0.224), vec3(0.335, 0.329, 0.300), smoothstep(0.3, 0.7, hue)) * mix(vec3(1.08), vec3(0.60, 0.585, 0.545), grime);
+  g_albedo = a.c * mix(vec3(0.255, 0.249, 0.224), vec3(0.302, 0.297, 0.271), smoothstep(0.3, 0.7, hue)) * mix(vec3(1.08), vec3(0.60, 0.585, 0.545), grime);
   g_albedo *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.7, -road.x + (mid - 0.5) * 0.5));
   vec4 m = texture2D(gColor, vec3(rot(p, 0.4) / 3.656, 19.0), -0.6);
   g_albedo *= clamp(1.0 + (m.b - 0.5) * 2.2, 0.4, 1.2); g_albedo = mix(g_albedo, vec3(0.055), smoothstep(0.55, 0.7, m.r) * 0.8);
@@ -670,7 +670,7 @@ void wallSurf(vec3 P, vec3 N, vec2 uv) {
     float o = length(e + (vec2(a, fract(b * 7.3)) - 0.5) * (0.8 - 0.6 * b)) / (0.16 + 0.34 * b), one = step(fract(a * 5.7), 0.40 + 0.6 * shell) * (1.0 - smoothstep(0.75, 1.0, o)) * (0.35 + 0.65 * smoothstep(0.18, 0.42, o));
     one = mix(0.38, one, seen);
     c = mix(c * (1.0 - 0.35 * shell), vec3(0.40, 0.385, 0.34) * (0.70 + 0.45 * grain), shell * one); n += (vec2(grain, clump) - 0.5) * 1.6 * shell;
-    c = mix(c, mix(vec3(0.007, 0.010, 0.006), vec3(0.026, 0.034, 0.013), clump * clump), 0.94 * weed); n += (vec2(clump, fine) - 0.5) * 1.2 * weed;
+    c = mix(c, mix(vec3(0.004, 0.006, 0.0035), vec3(0.016, 0.021, 0.009), clump * clump), 0.94 * weed); n += (vec2(clump, fine) - 0.5) * 1.2 * weed;
     r = mix(mix(r, 0.85, shell), 0.38, 1.0 - smoothstep(0.15, 0.50, h));
   }
   g_albedo = c; g_rough = r; g_ao = ao * (1.0 - 0.35 * foot * (1.0 - smoothstep(0.0, 0.12, v))); g_normal = vec3(n * 0.8, 0.0); g_spec = 0.6;
