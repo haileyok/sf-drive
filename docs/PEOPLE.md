@@ -86,6 +86,18 @@ the left heel on the ground.
 `stand_talk` and `stand_listen` are `stand_a` with hands and head added, nothing at the beginning and at the end: they follow on each other without a jump. A look with `clips.talk = [talking, listening]` uses them when
 it stands with a friend, and the two take turns; whoever has no such field (a cup or a bag in the hand) stands as always. Eight bodies times 1024 moments are 8192 rows, as many as every card can take: new clips need a shorter old one.
 
+## On bicycles
+`blender/people/riders.py` lists ten who ride, made by the same factory as everybody else, in files of their own (`riders.json`, read by `src/world/traffic/riderBodies.ts` with `?riders=<folder>`; which bicycle is which and how they are
+drawn: `docs/PROPS.md`). `ride` in a line: the number of the bicycle, their size in metres, how far they lean, bend their arms, look up, and the seconds for one turn of the cranks.
+
+- `python rider.py <folder> --fit` (track PROPS) says where saddle, grips and pedals are (`work/props/ride/fit/contacts.json`). `saddle.py` finds the body for it: the saddle is raised or lowered on its post until the leg reaches the
+  pedal with a little bend, hands closed round the grips.
+- `ride.py stand+sit+bake+look <name>`: dressed standing, then the clothes are lowered into the saddle in the simulation, so every fold follows bent hips, knees and elbows. The resting pose of a rider is that of riding with both legs half way,
+  not standing: a corner's `bones` count from there.
+- `acts.py`: clips of each rider's own, since everybody is of another size on another bicycle: `ride` 32 moments for one turn (at 0 the right pedal is behind, at a quarter on top), `stop` 48 moments of waiting with the right foot on the ground, `right` and `left` 63 moments of falling to that
+  side, sitting up and getting on again. `ride` and `stop` are in the bicycle's frame, the falls in that of the ground. The matrices carry the real size: nothing is scaled afterwards.
+- `saddled.py <folder> <name> ...` writes the files. Two forms: up to 16,000 triangles with pictures of 1024, up to 3,000 with pictures of 512. `part` 9 is the helmet; `cloth` as in `people.json`.
+
 ## Who they are
 The city's people: grown-ups of every age, eighteen to eighty-five (no children: cars can hit people here), every skin and hair, thin and heavy, 1.50 to 1.95 m, about half women. Dressed for San Francisco: layers, hoodies, puffer vests, denim, fleece,
 wool coats, leggings, office shirts, scrubs, a hi-vis vest, a chef's jacket, dresses with a jacket over them, beanies and caps, backpacks, totes, a rolling suitcase, coffee cups, headphones, canes. No logos, no
