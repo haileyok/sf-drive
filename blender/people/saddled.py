@@ -18,7 +18,7 @@ def main(folder, names):
         L = line(name); w = person(L); r, T, Q = seat(w, L); z = np.load(WORK + f"baked/{name}/baked.npz"); k = L["ride"]["size"] / 1.72; own = {}
         def lay(key, M, seconds):
             nonlocal at
-            n = f"{name}_{key}"; rows.append((M * k).reshape(len(M), 72)); clips[n] = dict(first=at, moments=len(M), seconds=round(float(seconds), 3)); at += len(M); own[key] = n
+            n = f"{name}_{key}"; rows.append((M * k).reshape(len(M), 72, 4)); clips[n] = dict(first=at, moments=len(M), seconds=round(float(seconds), 3)); at += len(M); own[key] = n
         lay("ride", ride(r, 32), L["ride"].get("turn", .85)); lay("stop", stop(r, 48), 6.)
         for s, key in ((1, "right"), (-1, "left")): M, ts = fall(r, s); lay(key, grounded(M, z["v1"], z["w1"])[0], ts[-1])
         C, F, forms = [], [], []; nc = nt = 0

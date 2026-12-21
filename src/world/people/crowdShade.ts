@@ -118,7 +118,7 @@ vec3 cwAlb; vec3 cwNor; float cwRough; float cwAo; float cwKind; bool cwWet = fa
     cwKind = vCwTint.a;
     cwAlb = pow(cw_c.rgb, vec3(2.2)) * mix(vec3(1.0), vCwTint.rgb * 2.0, cwKind > 0.5 && cwKind < 1.5 ? 1.0 : cw_c.a * step(cwKind, 5.5));
     cwRough = clamp(cw_b.b, 0.08, 1.0); cwAo = cw_b.a;
-    if (!gl_FrontFacing) { if (abs(cwKind - 1.0) > 0.5 && abs(cwKind - 7.0) > 0.5) discard; cwAo *= 0.45; }          // the inside of hair; cloth that folds over itself shows no back
+    if (!gl_FrontFacing) { if (abs(cwKind - 1.0) > 0.5 && abs(cwKind - 7.0) > 0.5) discard; cwAo *= 0.45; }          // the inside of hair is dark, and cloth that folds over itself shows no back
     cwNor = normalize(vNormalW);
     if (vCwOf.y < 1.5) {
       if (cwKind > 0.5 && cwKind < 1.5) {                                         // hair: its picture says how much of it is there (thin ends, the hairline, coils on cards), and it grows thin towards its outline: the pictures before this one make a soft edge of it
