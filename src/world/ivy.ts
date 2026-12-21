@@ -59,7 +59,7 @@ class IvyPlugin extends MaterialPluginBase {
         #ifdef REFLECTION                                    // the city's own light comes from haze.ts
         finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.25 * mix(0.35, 1.0, vLeaf.y);
         #endif
-        #ifdef SPECULARTERM                                  // wax gives a soft gloss; they all lie nearly flat and would turn white together towards the sun. A few shine more
+        #ifdef SPECULARTERM                                  // wax gives a soft gloss. All of them lie nearly flat and would turn white together towards the sun, a few shine more
         finalSpecularScaled *= mix(0.07, 0.30, vLeaf.z * vLeaf.z) * vLeaf.y;
         #endif`,
     };
