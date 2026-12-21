@@ -74,8 +74,10 @@ Surf wide(float l, vec2 uv, float where) {
   float k = where * 9.0, i = floor(k), f = fract(k);
   vec2 dx = dFdx(uv) * 0.66, dy = dFdy(uv) * 0.66;
   vec2 a = uv + vec2(hash1(i + l * 7.0), hash1(i + 31.7 + l)), b = uv + vec2(hash1(i + 1.0 + l * 7.0), hash1(i + 32.7 + l));
-  vec4 ca = textureGrad(gColor, vec3(a, l), dx, dy), cb = textureGrad(gColor, vec3(b, l), dx, dy);
-  float m = smoothstep(0.3, 0.7, f + 0.22 * (cb.a - ca.a));
+  // the nearer of the two first: where it covers all of the other whatever that shows, the other is not read (a third of the ground)
+  if (f > 0.5) { vec2 t = a; a = b; b = t; f = 1.0 - f; }
+  vec4 ca = textureGrad(gColor, vec3(a, l), dx, dy), cb = ca; float m = 0.0;
+  if (f + 0.22 * (1.0 - ca.a) > 0.3) { cb = textureGrad(gColor, vec3(b, l), dx, dy); m = smoothstep(0.3, 0.7, f + 0.22 * (cb.a - ca.a)); }
   vec4 d = vec4(0.5, 0.5, ROUGH[int(l)], 0.5);
   if (g_fine > 0.0) {
     vec4 e = m < 0.98 ? textureGrad(gDetail, vec3(a, l), dx, dy) : vec4(0.0);
@@ -1043,7 +1045,13 @@ class GroundPlugin extends MaterialPluginBase {
         #endif
         normalW = g_normal;`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
-        float g_vis = skyVisibility(vPositionW, normalW) * g_ao;
+        float g_vis; vec3 g_sky, g_lamp; vec4 g_soft;
+        #ifdef REFLECTION
+        cityAround(vPositionW, normalW, reflect(-viewDirectionW, normalW), reflectionOut.environmentIrradiance, g_vis, g_sky, g_soft, g_lamp);
+        #else
+        cityAround(vPositionW, normalW, normalW, vec3(1.0), g_vis, g_sky, g_soft, g_lamp);
+        #endif
+        g_vis *= g_ao;
         // stones and pores shade each other: a rough street shines far less at a flat angle than the smooth surface of the model; water fills them
         float g_shine = mix(g_spec, 1.0, g_wet);
         #ifdef REFLECTION
@@ -1051,8 +1059,8 @@ class GroundPlugin extends MaterialPluginBase {
         // sky's reflection comes back as light that the street and the walls throw about; a wet one keeps the mirror
         float g_keep = mix(g_vis * g_vis * g_shine, g_vis, g_wet);
         vec3 g_low = mix(cityBounce.rgb, vec3(dot(cityBounce.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.65);
-        vec4 g_soft = fieldMirror(vPositionW, normalW, reflect(-viewDirectionW, normalW)); g_low = mix(g_low, g_soft.rgb, g_soft.a);
-        finalIrradiance *= skyFactor(vPositionW, normalW, reflectionOut.environmentIrradiance) * g_ao;
+        g_low = mix(g_low, g_soft.rgb, g_soft.a);
+        finalIrradiance *= g_sky * g_ao;
         finalRadianceScaled = finalRadianceScaled * g_keep + g_low * colorSpecularEnvironmentReflectance * vLightingIntensity.z * 0.8 * (g_vis - g_keep);
         #endif
         #ifdef SPECULARTERM
@@ -1077,7 +1085,7 @@ class GroundPlugin extends MaterialPluginBase {
           finalDiffuse *= mix(vec3(1.0), lawnThrough(vPositionW - vEyePosition.xyz, hazeLight.xy, g_albedo), g_lawn);
         }
         #endif
-        finalDiffuse += surfaceAlbedo * (lampLight(vPositionW, normalW) * g_ao + g_glow * STATION) + g_beyond * STATION;`,
+        finalDiffuse += surfaceAlbedo * (g_lamp * g_ao + g_glow * STATION) + g_beyond * STATION;`,
       // tells the pass that adds the reflections of the street (APPLY in postShaders.ts) that this is ground, and how rough
       CUSTOM_FRAGMENT_BEFORE_FRAGCOLOR: "if (g_lawn < 0.5 && max(cityWet.x, cityLamp.x) > 0.001) finalColor.a = packGround(finalColor.a, g_rough, fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453));",
     };
