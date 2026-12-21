@@ -12,6 +12,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh";
 import type { Scene } from "@babylonjs/core/scene";
 import { texture } from "../core/net";
+import { inTurns, sent, turning } from "../core/turns";
 import { farEnd, farMaterial, farPixel, thinOf, type Woods as Pictures } from "./farTrees";
 import type { Manifest } from "./loader";
 import { LEAVES } from "./trees";
@@ -86,7 +87,8 @@ export class Woods {
       this.pictures.color = color;
       this.pictures.map = map;
       this.pictures.table = this.table(rows, head.looks.length);
-      this.fill(new Uint8Array(bytes, 4 + long, head.n * 12), head.n);
+      const all = new Uint8Array(bytes, 4 + long, head.n * 12), send = () => { this.fill(all, head.n); sent.mb += all.length / 1048576; };
+      if (turning()) await inTurns((function* () { send(); })()); else send();
       this.count = head.n;
       farEnd.from = NEAR;
       farEnd.to = FULL;
