@@ -48,6 +48,7 @@ def cloths(L):
     """the kind of cloth of each part: what is worn outermost there"""
     c = {{2: "top", 3: "jacket", 4: "legs"}[g.get("part", 4 if g["cut"] == "trousers" else 2)]: weave.OF[g["cloth"]] for g in L["wear"]}; bag = next((t for t in L.get("things", ()) if t["what"] in ("backpack", "crossbody", "carrier")), None)
     if L.get("shoes") and L["shoes"][0] in ("boot", "chelsea", "dress", "loafer"): c["shoes"] = "leather"
+    c["skin"] = "skin"
     if bag: c["bag"] = "leather" if bag.get("leather") else "twill"
     return c
 

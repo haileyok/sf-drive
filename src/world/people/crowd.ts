@@ -27,7 +27,7 @@ const TRIS = 16384;
 const SEATS = 12, SEAT_C = 8, SEAT_T = 24, WANTED = 24;
 /** Everybody within the first three rings casts a shadow, all in this form, into the three nearer maps of the sun. */
 const SHADE_FORM = 2, SHADE_MAPS = 3;
-const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag"] as const;
+const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag", "skin"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number }
 type Pictures = Record<"colour" | "tint" | "bump" | "hollow", string>;

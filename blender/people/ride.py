@@ -84,6 +84,7 @@ def cloth(w2, q, inner, mats, J, T, steps=130):
     run(g, way, steps, bend * 6, sub=18, wind=pull, carry=along, **(kw | dict(mu=.06, give=0))); base_[0] = 9.; run(g, m.at(1), 46, bend * 2.5, sub=20, damp=.86, wind=pull, **(kw | dict(rate=.10, mu=.12))); run(g, m.at(1), 14, bend, sub=34, damp=.8, wind=pull, **(kw | dict(rate=.05)))
     if os.environ.get("RAW"): np.savez(WORK + "sat_" + q["kind"] + ".npz", x=g.x, f=f)
     if inner: above(g, inner, kw["thick"] * .8, .034, 10)
+    if os.environ.get("RAW"): np.savez(WORK + "sat2_" + q["kind"] + ".npz", x=g.x, f=f)
     e = np.linalg.norm(g.x[g.e[:, 0]] - g.x[g.e[:, 1]], axis=1) / g.el; print("   %s: %d corners, %.0f s, edges %.2f .. %.2f, moves %.0f mm/s" % (q["kind"], n, time.time() - t0, *np.percentile(e, (1, 99)), 1e3 * np.linalg.norm(g.v, axis=1).mean()), flush=True); return g.x
 
 
@@ -126,14 +127,15 @@ def laid(p, done, M):
 
 
 def under(p, over, M):
-    """cloth gives way to a strap or a bag that presses on it"""
-    x = p["x"]
+    """cloth gives way to a strap or a bag that presses on it: in a few steps, each of them smooth, so that it is pressed down as a whole. What bulges far over the strap stays above it"""
+    x = p["x"]; e = p["f"]; out = norm(evened(p["n"], e, len(x), 30))
     for q in over:
-        f = q["f"]; n, X = q["n"], q["x"]; t = cKDTree(X); d, i = t.query(x, 3, workers=8); k = np.flatnonzero(d[:, 0] < .045)
+        X = q["x"]; S = bake.Scene(X, q["f"]); k = np.flatnonzero(cKDTree(X).query(x, workers=8)[0] < .06)
         if not len(k): continue
-        a = bake.Scene(X, f); m = norm(p["n"][k]); r = a.hit(x[k] - m * .030, m, .060); hit = r[0] >= 0; deep = np.where(hit, .030 - r[3] + .0025, 0); go_ = np.maximum(deep, 0) * (deep < .034); D = np.zeros(len(x)); D[k] = go_; e = p["f"]; c = np.maximum(np.bincount(e.ravel(), minlength=len(x)), 1); S = D.copy()
-        for _ in range(6): s = np.zeros(len(x)); np.add.at(s, e.ravel(), np.repeat(S[e].mean(1), 3)); S = np.maximum(s / c, D)
-        x = x - p["n"] * S[:, None]
+        for i in range(7):
+            m = out[k]; r = S.hit(x[k] - m * .030, m, .060); deep = np.where(r[0] >= 0, .030 - r[3] + .0025, 0); deep = np.maximum(deep, 0) * smooth(.034, .024, deep); D = np.zeros(len(x)); D[k] = deep
+            if deep.max() < 5e-4: break
+            x = x - out * (evened(D, e, len(x), 14 - 2 * i) * (1.5 if i < 4 else 1.))[:, None]
     p["x"], p["n"] = x, normals(x, p["f"])
 
 

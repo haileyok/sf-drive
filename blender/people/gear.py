@@ -61,7 +61,9 @@ def straps(w, P, colour=(.022, .022, .024), **k):
 
 def words(text, font, size, wide, high):
     """letters as a picture of shares, to be looked up"""
-    im = Image.new("L", (wide, high), 0); d = ImageDraw.Draw(im); f = ImageFont.truetype(FONTS + font, size) if os.path.exists(FONTS + font) else ImageFont.load_default(); b = d.multiline_textbbox((0, 0), text, font=f, align="center", spacing=size * .12); d.multiline_text(((wide - b[0] - b[2]) / 2, (high - b[1] - b[3]) / 2), text, font=f, fill=255, align="center", spacing=size * .12); return np.asarray(im, float) / 255
+    im = Image.new("L", (wide, high), 0); d = ImageDraw.Draw(im); face = lambda: ImageFont.truetype(FONTS + font, size) if os.path.exists(FONTS + font) else ImageFont.load_default(); room = lambda: d.multiline_textbbox((0, 0), text, font=face(), align="center", spacing=size * .12)
+    while size > 40 and room()[2] - room()[0] > wide * .96: size -= 4
+    f, b = face(), room(); d.multiline_text(((wide - b[0] - b[2]) / 2, (high - b[1] - b[3]) / 2), text, font=f, fill=255, align="center", spacing=size * .12); return np.asarray(im, float) / 255
 
 
 def crate(w, P, colour=(.035, .20, .17), trim=(.02, .02, .022), text="BAO\nBOLT", font="ArchivoBlack-Regular.ttf", ink=(.80, .76, .62), wide=.41, high=.41, deep=.36, seed=5, **k):
@@ -84,7 +86,7 @@ def helmet_(q, colour=(.6, .6, .58), rim=(.02, .02, .022), road=True, second=Non
 
 
 def crate_(q, colour=(.035, .20, .17), trim=(.02, .02, .022), text="BAO\nBOLT", font="", ink=(.8, .76, .62), **k):
-    p, n = q["A"][:, 4:7], q["n"]; w, h, d = q["piece"]["size"]; m = np.abs(p) / [w / 2, h / 2, d / 2]; face = np.argmax(m + [0, .02, 0], 1); col = np.tile(np.array(colour, float), (len(p), 1)); weave = np.sin(p[:, 0] * 2900) * np.sin((p[:, 1] + p[:, 2]) * 2900); cr = 1 - np.abs(fbm(p, 21, 4, 3) - .5) * 2; cr = smooth(.90, .99, cr); c = 1 + .13 * (fbm(p, 9, 3, 2) - .5) + .05 * weave - .10 * cr; H = .00010 * weave - .0008 * cr; ro = np.full(len(p), .60); lid = h / 2 - .052
+    p, n = q["A"][:, 4:7], q["n"]; w, h, d = q["piece"]["size"]; m = np.abs(p) / [w / 2, h / 2, d / 2]; face = np.argmax(m + [0, .02, 0], 1); col = np.tile(np.array(colour, float), (len(p), 1)); weave = np.sin(p[:, 0] * 2900) * np.sin((p[:, 1] + p[:, 2]) * 2900); cr = 1 - np.abs(fbm(p, 10, 2, 3) - .5) * 2; cr = smooth(.72, 1., cr); c = 1 + .13 * (fbm(p, 9, 3, 2) - .5) + .05 * weave - .03 * cr; H = .00010 * weave - .0007 * cr; ro = np.full(len(p), .60); lid = h / 2 - .052
     s = np.sort(np.stack([w / 2 - np.abs(p[:, 0]), h / 2 - np.abs(p[:, 1]), d / 2 - np.abs(p[:, 2])], 1), 1); e = np.hypot(np.maximum(s[:, 0], 0), np.maximum(s[:, 1], 0)); e = np.where(s[:, 1] < .03, s[:, 1], 9); b = smooth(.0085, .0072, e); col = col * (1 - b[:, None]) + np.array(trim) * b[:, None]; H += .0014 * b; st = stitches(e - .0105, p.sum(1), .0009, .0042); c = c * (1 + .25 * st)       # its edges are bound with tape
     z = np.where(face != 1, np.abs(p[:, 1] - lid), 9); t = z < .0062; col[t] = np.array(trim) * .7; tee = z < .0019; along = np.where(face == 0, p[:, 2], p[:, 0]); col[tee] = np.array([.20, .20, .20]) * (.5 + .8 * smooth(.3, .6, np.abs((along[tee] / .0034) % 1 - .5) * 2))[:, None]; H += .0012 * smooth(.0068, .0055, z); c = c * (1 - .35 * line(z - .0075, .0014))
     y = np.where(face != 1, np.abs(p[:, 1] + h * .335), 9); r = smooth(.0168, .0160, y); g = .52 + .06 * (((p[:, 0] + p[:, 1] + p[:, 2]) / .005 % 1 > .5) ^ ((p[:, 0] + p[:, 2] - p[:, 1]) / .005 % 1 > .5)); col = col * (1 - r[:, None]) + (g[:, None] * [1, 1.01, 1.03]) * r[:, None]; ro = np.where(r > .5, .36, ro); H += .0005 * r; c = c * (1 - .3 * line(y - .0172, .0012))

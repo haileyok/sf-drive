@@ -4,7 +4,7 @@ import sys
 import numpy as np
 
 N, WIDE = 512, .096
-KINDS = ("denim", "wool", "knit", "jersey", "fleece", "nylon", "twill", "leather")
+KINDS = ("denim", "wool", "knit", "jersey", "fleece", "nylon", "twill", "leather", "skin")
 #: which of them a cloth of the wardrobe takes
 OF = dict(denim="denim", wool="wool", knit="knit", jersey="jersey", lycra="jersey", fleece="fleece", nylon="nylon", hivis="nylon", twill="twill", shirting="twill", flowers="twill", leather="leather")
 Y, X = np.mgrid[0:N, 0:N] / N                                                   # x to the side, y upwards, 0..1 over the tile
@@ -50,6 +50,14 @@ def twill():
 def leather():
     from scipy.spatial import cKDTree
     rg = np.random.default_rng(80); p = rg.random((1500, 2)); q = np.vstack([p + [i, j] for i in (-1, 0, 1) for j in (-1, 0, 1)]); d = cKDTree(q).query(np.c_[X.ravel() + .004 * soft(81, 3).ravel(), Y.ravel() + .004 * soft(82, 3).ravel()], 2)[0]; e = ((d[:, 1] - d[:, 0]) * WIDE * 1e3).reshape(N, N); b = np.clip(e / .8, 0, 1) ** .6; h = .20 * b + .10 * soft(83, 5); return h, .93 + .09 * b + .03 * soft(84, 6), .05 * (1 - b) - .02 * soft(85, 6)
+
+
+def skin():
+    """fine lines that cross, a pore where they meet here and there: what breaks the shine of a forehead up into many small ones"""
+    from scipy.spatial import cKDTree
+    rg = np.random.default_rng(90); round_ = lambda p: np.vstack([p + [i, j] for i in (-1, 0, 1) for j in (-1, 0, 1)]); g = 88; p = (np.stack(np.meshgrid(np.arange(g), np.arange(g)), -1).reshape(-1, 2) + .5 + rg.uniform(-.46, .46, (g * g, 2))) / g; at = np.c_[X.ravel() + .0025 * soft(91, 2.5).ravel(), Y.ravel() + .0025 * soft(92, 2.5).ravel()]
+    d = cKDTree(round_(p)).query(at, 2, workers=8)[0]; e = ((d[:, 1] - d[:, 0]) * WIDE * 1e3).reshape(N, N); line = 1 - np.clip(e / .42, 0, 1) ** .8; q = rg.random((2600, 2)); s = np.tile(rg.uniform(.16, .36, len(q)), 9); d, i = cKDTree(round_(q)).query(at, workers=8); pore = np.exp(-(d * WIDE * 1e3 / s[i]) ** 2).reshape(N, N)
+    h = -.034 * line - .060 * pore + .045 * soft(93, 1.6) + .05 * soft(94, 5); return h, 1 - .05 * line - .13 * pore + .020 * soft(95, 4) + .012 * soft(96, 1.2), .05 * line + .09 * pore - .035 * soft(97, 1.4) - .03 * soft(98, 6)
 
 
 def pictures(k):

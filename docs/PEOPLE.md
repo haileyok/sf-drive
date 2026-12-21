@@ -64,8 +64,8 @@ at a time, and whoever has no seat is drawn as `l1`. So a new look costs its `l1
 "top": [..], "jacket": [..], "legs": [..], "shoes": [..] }, "clips": { "walk": "walk_b", "stand": ["stand_a","stand_phone"] }, "share": 1 }`. Linear colours. The worker draws one of each per person.
 `"shoes"` is the kind of shoe by its name in the table of looks, for the sound of the steps. Hard soles: boot, chelsea, dress, loafer. Soft: sneaker, runner, canvas, and every name the game does not know
 (tell SOUND of new ones); "none" without shoes. A file without the field works.
-`"cloth": { "top": "knit", "jacket": "wool", "legs": "denim", "shoes": "leather", "bag": "nylon" }` names what each part is woven of (left out: smooth). The pictures of a look are too coarse for threads, so the
-structure of the cloth is one tiling picture for everybody: `files.cloth` = `{ "denim": { "slope", "rough" }, "wool", "knit", "jersey", "fleece", "nylon", "twill", "leather" }`, 512, 96 mm wide, slope = normal's x
+`"cloth": { "top": "knit", "jacket": "wool", "legs": "denim", "shoes": "leather", "bag": "nylon", "skin": "skin" }` names what each part is woven of (left out: smooth). The pictures of a look are too coarse for threads, so the
+structure of the cloth is one tiling picture for everybody: `files.cloth` = `{ "denim": { "slope", "rough" }, "wool", "knit", "jersey", "fleece", "nylon", "twill", "leather", "skin" }`, 512, 96 mm wide, slope = normal's x
 and y, rough = roughness around .5 (WebP, about 0.5 MB for all). The shader lays it on from the side that a place faces, in the axes of the body as made, for l0 and l1 only. A file without the field draws no threads.
 
 ## Bones and clips

@@ -33,7 +33,7 @@ import { CLOTHS, CROWD_FRAGMENT, LOOK_WIDE, PALETTES, WIDE } from "../people/cro
 /** People on the card at once, and numbers for each: twice (now, and in the last picture) x, y, z, heading;  pitch, roll of the first pose, roll of the second, look;
  *  first pose: two rows of the clips, how far from one to the other, its share;  second pose: the same, but colours in place of the share. */
 export const BODIES = 12, NUMBERS = 32;
-const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes", "helmet"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag"] as const;
+const PARTS = ["skin", "hair", "top", "jacket", "legs", "shoes", "helmet"] as const, WOVEN = ["top", "jacket", "legs", "shoes", "bag", "skin"] as const;
 
 interface Range { corner: number; corners: number; tri: number; tris: number; file: string }
 export interface Clip { first: number; moments: number; seconds: number }
@@ -88,7 +88,7 @@ void rbCorner(bool old) {
   cwPart = part == 9 ? 5.0 : float(part);                                          // a helmet has a colour of its own and shines like a shoe
   cwLook = rbWho[o + 1].w;
   cwAt = r.xyz;
-  if (part > 1 && part < 7) { vec4 h = texelFetch(rbLooks, ivec2(part < 6 ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook + 0.5)), 0); cwCloth = part < 6 ? h[part - 2] : h.x; }
+  if (part != 1 && part < 7) { bool own = part > 1 && part < 6; vec4 h = texelFetch(rbLooks, ivec2(own ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook + 0.5)), 0); cwCloth = own ? h[part - 2] : part == 6 ? h.x : h.y; }
   vec3 n = m;
   cwP = rbPlace(o, q.w, ws, r, n); cwN = normalize(n);
   cwWas = old ? rbPlace(o + 4, q.w, ws, r, m) : cwP;

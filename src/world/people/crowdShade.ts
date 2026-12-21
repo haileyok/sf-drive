@@ -10,7 +10,7 @@ import { CROWD_GLSL } from "../../core/movers";
 
 /** width of the textures that hold corners and triangles */
 export const WIDE = 2048;
-/** places in a look's row: three numbers for each of its four forms, the kind of cloth of top, jacket, legs, shoes and bag (from place 4 on, 0: none), then six palettes of eight colours */
+/** places in a look's row: three numbers for each of its four forms, the kind of cloth of top, jacket, legs, shoes, bag and skin (from place 4 on, 0: none), then six palettes of eight colours */
 export const LOOK_WIDE = 64, CLOTHS = 4, PALETTES = 8;
 
 /** the tile of threads (blender/people/weave.py) is 96 mm wide */
@@ -89,7 +89,7 @@ void cwCorner(mat4 see, vec2 reach, bool old) {
   cwWas = old ? cwPose(t - cwDraw.w, a, b, k, g, look4, q.w, ws, fine, r, n0) : cwP;
   int pal = int(cwPart);
   cwAt = r;
-  if (pal > 1 && pal < 7) { vec4 h = texelFetch(cwLooks, ivec2(pal < 6 ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook)), 0); cwCloth = pal < 6 ? h[pal - 2] : h.x; }
+  if (pal != 1 && pal < 7) { bool own = pal > 1 && pal < 6; vec4 h = texelFetch(cwLooks, ivec2(own ? ${CLOTHS} : ${CLOTHS + 1}, int(cwLook)), 0); cwCloth = own ? h[pal - 2] : pal == 6 ? h.x : h.y; }
   if (pal < 6) { int pick = int(floor(look4.w / exp2(3.0 * float(pal)))) & 7; cwTint = texelFetch(cwLooks, ivec2(${PALETTES} + pal * 8 + pick, int(cwLook)), 0).rgb; }
 }`;
 
