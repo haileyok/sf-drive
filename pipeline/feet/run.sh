@@ -3,10 +3,10 @@
 #   floating   what stands over the edge of a wall steps back onto it
 #   yards      no car on a bed, no tree in a playground, trees on squares clear of tubs and benches and with a grate
 #   beds, bare, room, soft   no tree straight out of the pavement: a step of up to 1.2 m gives it room for a bed, or 3 m bring it onto soil, or it goes
-#   no_grate   on squares, where no grate fits, the game's own bed
+#   no_grate   on squares, where no grate fits, the game's own bed. All of it goes by the drawn ground: run it when ground_mesh.py is through
 # Then: walks.py, node tools/woods.mjs, roadwear.py --beds.
 H=$(cd "$(dirname "$0")" && pwd); P="${PY:-python} -W ignore -u"; set -e; mkdir -p "$1"; cd "$1"
 $P $H/floating.py --write; $P $H/yards.py --write
 $P $H/beds.py; $P $H/bare.py; HALF=.52 ROOM=.75 $P $H/room.py bare.json --write
 $P -c "import json; json.dump([[*q[:3], 9, 2, .5] for q in json.load(open('bare_left.json'))], open('left.json', 'w'))"; $P $H/under.py left.json; $P $H/soft.py left_c.json --write
-$P $H/yards.py --write; $P $H/beds.py; $P $H/bare.py; $P $H/under.py bare.json; $P $H/no_grate.py bare_c.json --write
+$P $H/yards.py --write; $P $H/beds.py; $P $H/no_grate.py --write
