@@ -24,6 +24,7 @@ import buildings_edges as E
 import buildings_ground as GR
 import buildings_landmarks as LM
 import buildings_shapes as S
+import buildings_trees as TR
 from common import CORE, OUT, TILE, WORK, tile_id, tile_of, tiles
 from heightfield import NX, NZ, X0, Z0
 
@@ -331,6 +332,7 @@ def main():
     f = WORK / "bld_shapes.pkl"
     recs = pickle.loads(f.read_bytes()) if "--reuse" in sys.argv and f.exists() else S.build()
     recs = [r for r in recs if r["id"] not in GONE]
+    low = TR.lower(recs, log)
     first, n = [], 0
     for r in recs:
         first.append(n)
@@ -344,6 +346,7 @@ def main():
     log("attributes ...")
     attributes(recs)
     afloat(recs)
+    TR.blank(recs, low, log=log)
     roof_colours(recs)
     marks, _ = LM.build(recs)
     emit(recs, marks)
