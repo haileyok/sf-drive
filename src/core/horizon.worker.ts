@@ -15,7 +15,7 @@ interface Look { x: number; y: number; z: number; lift: number; roam: number; sl
 
 async function start(m: Start): Promise<void> {
   meta = m.meta;
-  const { nx, nz, scale } = meta, r = await fetch(m.url);
+  const { nx, nz, scale } = meta, small = await fetch(m.url).catch(() => null), r = small?.ok && small.headers.get("content-type")?.includes("webp") ? small : await fetch(m.url.replace(".webp", ".png"));
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none" });
   if (bmp.width !== nx || bmp.height !== nz) throw new Error(`${bmp.width} x ${bmp.height}`);

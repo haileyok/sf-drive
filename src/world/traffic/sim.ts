@@ -20,11 +20,15 @@ export interface Car {
   halt: number; wait: number;
   /** metres it has drawn over to the kerb */
   over: number;
+  /** metres it keeps to the left of its lane to pass somebody on a bicycle (below zero) */
+  pass: number;
   /** somebody sees it, so its place has to be right in every frame and not only when it thinks; set by whoever draws */
   shown: boolean;
 }
-/** Somebody on foot: where, and how fast they walk, m/s. */
-export interface Walker { x: number; z: number; vx: number; vz: number }
+/** Somebody on a bicycle: where, which way, how fast. */
+export interface Rider { x: number; z: number; hx: number; hz: number; v: number }
+/** Somebody on foot: where, and how fast they walk, m/s. `room`: how far beside them there is enough of it, for what isn't a person. */
+export interface Walker { x: number; z: number; vx: number; vz: number; room?: number }
 export interface Lights { state(group: string): { light: Light; left: number } }
 
 /** Every car looks around so often, seconds: half of them each time. In between they roll on. */
@@ -33,6 +37,10 @@ const THINK = 1 / 15;
 const CELL = 32, ROW = 64;
 /** Longer than this is a bus, metres. It stands so many seconds at a stop, and moves over by so much for it where nobody parks. */
 const BUS = 9, STAND = 9, OVER = 0.55;
+/** Half its width: a bus, a van, a car. */
+export const halfWide = (c: { length: number }): number => (c.length > BUS ? 1.27 : c.length > 5.4 ? 1.0 : 0.92);
+/** Metres that a car leaves between its side and somebody on a bicycle, half as wide as `ELBOW`; how far it moves over for that at most. */
+const BESIDE = 1, ELBOW = 0.32, ACROSS = 1.9;
 const ACC = 1.7, DEC = 2.3, GAP = 2.1, HEAD = 1.25, NEAR = 130, FAR = 400;
 
 /** How much of its strength a car that drives `v` wants to brake with, `g` metres behind something that drives `vl`. */
@@ -60,6 +68,10 @@ export class Sim {
   player: { id: -1; path: null; x: number; z: number; heading: number; length: number; v: number } | null = null;
   /** People near a road, or on it: cars stop for whoever is in their way or about to walk into it. */
   readonly walkers: Walker[] = [];
+  /** People on bicycles: cars keep away from their sides, and stay behind them until the way past is free. */
+  readonly riders: Rider[] = [];
+  /** squares of `first` with one of them close by */
+  private readonly ridden = new Uint8Array(ROW * ROW);
 
   constructor(readonly net: Network, private readonly lights: Lights, private readonly bodies: Body[]) {
     const p = { x: 0, z: 0, dx: 0, dz: 0 };
@@ -73,22 +85,26 @@ export class Sim {
   private rnd(): number { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
   private list(p: Path): Car[] { let l = this.on.get(p); if (!l) this.on.set(p, (l = [])); return l; }
 
+  /** New ones come between `near` and `far` metres away, in plain sight only beyond `open`. */
+  readonly reach = { near: NEAR, far: FAR, open: 260 };
+
   /** Keeps about `want` cars around the viewer. `sees` says whether a spot is in the picture. */
   populate(x: number, z: number, want: number, sees: (x: number, z: number) => boolean, first = false): void {
+    const { near, far, open } = this.reach;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i], d = Math.hypot(c.x - x, c.z - z);
       c.still = c.v < 0.3 ? c.still : this.time;
-      if (d > FAR + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
+      if (d > far + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
     }
     for (let tries = first ? want * 6 : this.cars.length < want * 0.8 ? 30 : 6; tries > 0 && this.cars.length < want; tries--) {
-      const r = first ? FAR * Math.sqrt(this.rnd()) : NEAR + (FAR - NEAR) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
+      const r = first ? far * Math.sqrt(this.rnd()) : near + (far - near) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
       if (!cell) continue;
       const lane = cell[Math.floor(this.rnd() * cell.length)];
       if (this.rnd() * 3 > lane.lane!.busy || lane.len < 14) continue;
       const s = 5 + this.rnd() * (lane.len - 10), p = { x: 0, z: 0, dx: 0, dz: 0 };
       at(lane, s, p);
       const d = Math.hypot(p.x - x, p.z - z);
-      if (!first && (d < NEAR || (d < 260 && sees(p.x, p.z)))) continue;
+      if (!first && (d < near || (d < open && sees(p.x, p.z)))) continue;
       if (this.list(lane).some((c) => Math.abs(c.s - s) < 13)) continue;
       this.add(lane, s);
     }
@@ -139,7 +155,7 @@ export class Sim {
     const body = this.draw(lane), b = this.bodies[body];
     const c: Car = {
       id: this.count++, body, tint: Math.floor(this.rnd() * 16777216), path: lane, s, v: lane.speed * 0.6, a: 0, length: b.length, base: b.base, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [],
-      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0, hx: 0, hz: 1, thought: this.time, shown: false, halt: 0, wait: 0, over: 0,
+      bold: 0.82 + 0.3 * this.rnd(), side: (this.rnd() - 0.5) * 0.35, still: this.time, x: 0, z: 0, heading: 0, steer: 0, roll: 0, brake: false, blink: 0, hx: 0, hz: 1, thought: this.time, shown: false, halt: 0, wait: 0, over: 0, pass: 0,
     };
     const at0 = this.stops(c);
     while (at0 && c.halt < at0.length && at0[c.halt] < s + c.length / 2) c.halt++;       // it has been there already
@@ -229,6 +245,7 @@ export class Sim {
       this.thought = both ? this.time : this.thought + THINK / 2;
       for (const c of cars) if (!c.shown) this.place(c);
       this.sort();
+      this.mark();
       for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (both || ((c.id & 1) === this.half)) { this.think(c, this.time - c.thought); c.thought = this.time; } }
       this.half ^= 1;
     }
@@ -240,6 +257,66 @@ export class Sim {
     const { cars, first, after } = this;
     first.fill(-1);
     for (let i = 0; i < cars.length; i++) { const c = cars[i], k = (Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1)); after[i] = first[k]; first[k] = i; }
+  }
+
+  /** Marks the squares from which a car may meet one of the riders. */
+  private mark(): void {
+    const { riders, ridden } = this;
+    if (!riders.length && !this.marked) return;
+    ridden.fill(0);
+    this.marked = riders.length > 0;
+    for (const r of riders) { const i = Math.floor(r.x / CELL), k = Math.floor(r.z / CELL); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) ridden[((k + a) & (ROW - 1)) * ROW + ((i + b) & (ROW - 1))] = 1; }
+  }
+  private marked = false;
+
+  /** How far a car can move to the left of the middle of this lane: onto the lane beside it, else up to its edge. */
+  private room(p: Path): number {
+    const l = p.lane!;
+    if (l.room === undefined) {
+      const { lanes } = l.edge, own = lanes.filter((o) => o.kind === "drive")[+l.name.split(":")[2]], left = own && lanes.some((o) => o.kind === "drive" && o !== own && (own.offset - o.offset) * l.dir > 0 && (own.offset - o.offset) * l.dir < own.width + 2);
+      l.room = left ? ACROSS : Math.max(0, (own?.width ?? 3) / 2 - 1.05);
+    }
+    return l.room;
+  }
+
+  /** Whoever rides ahead or alongside, the same way: a metre from the car's side to the elbow. Past them on the other half of the street, if nobody comes there; until then behind them. */
+  private keepAway(c: Car): void {
+    const half = halfWide(c), back = c.length / 2 + 0.9;
+    let want = 0;
+    for (const r of this.riders) {
+      const dx = r.x - c.x, dz = r.z - c.z;
+      if (dx > 30 || dx < -30 || dz > 30 || dz < -30) continue;
+      const f = dx * c.hx + dz * c.hz, s = dx * c.hz - dz * c.hx;
+      if (f < -back - 1 || f > back + 22 || s > 7 || s < -7 || r.hx * c.hx + r.hz * c.hz < 0.75) continue;
+      const { path, q } = this.follow(c, r.x, r.z);
+      if (!path) continue;
+      const ahead = this.u - c.s, off = (r.x - q.x) * q.dz - (r.z - q.z) * q.dx, need = off - half - ELBOW - BESIDE, g = ahead - back;
+      if (ahead < -back - 0.6 || Math.abs(off) > 4 || need > 0.12 - c.side) continue;
+      const to = Math.max(-this.room(c.path), need) - Math.max(0, c.side);
+      // one at the kerb, and there is room, or the car is at it already
+      if (off > 0 && need > -this.room(c.path) - 0.25 && (g < 0 || this.free(c, r, ahead, to))) {
+        want = Math.min(want, to);
+        if (g < 0 || c.pass < to + 0.35) continue;                        // over there: past them
+        if (g > 5) continue;
+      } else if (g < -0.4) continue;                                      // beside each other in a narrow street: neither can do anything
+      if (g < this.gap) { this.gap = Math.max(0.3, g); this.lead = r.v; }
+    }
+    this.wish = want;
+  }
+  private wish = 0;
+
+  /** Is the left free for as long as it takes car `c` to pass `r`, `ahead` metres before it? */
+  private free(c: Car, r: Rider, ahead: number, to: number): boolean {
+    const T = Math.min(9, (ahead + c.length / 2 + 4) / Math.max(1.5, Math.min(c.path.speed, c.v + 2) - r.v)), { hx, hz } = c;
+    if (c.path.len - c.s < ahead + 6 && c.path.lane!.ctl !== "none") return false;     // not before a stop line
+    const clash = (o: { x: number; z: number; v: number; length: number }, ox: number, oz: number): boolean => {
+      const dx = o.x - c.x, dz = o.z - c.z, f = dx * hx + dz * hz, s = dx * hz - dz * hx;
+      if (f < -26 || f > 130 || s > -1.2 || s < to - 2.3) return false;
+      return ox * hx + oz * hz > 0 ? f > -c.length - Math.max(0, o.v - c.v) * T && f < ahead + c.length : f > -4 && f < ahead + 8 + (c.v + o.v) * T;
+    };
+    for (const o of this.cars) if (o !== c && clash(o, o.hx, o.hz)) return false;
+    const p = this.player;
+    return !p || !clash(p, Math.sin(p.heading), Math.cos(p.heading));
   }
 
   private think(c: Car, dt: number): void {
@@ -283,6 +360,9 @@ export class Sim {
     this.gap = gap; this.lead = lead;
     if (this.player) this.beside(c, this.player);
     for (const w of this.walkers) this.yieldTo(c, w);
+    this.wish = 0;
+    if (p.lane && this.marked && this.ridden[(Math.floor(c.z / CELL) & (ROW - 1)) * ROW + (Math.floor(c.x / CELL) & (ROW - 1))]) this.keepAway(c);
+    c.pass += Math.max(-1, Math.min(1, (this.wish - c.pass) * 2)) * Math.min(1.3, c.v * 0.3) * dt;
     const { cars, first, after } = this, i0 = Math.floor((c.x - 20) / CELL), i1 = Math.floor((c.x + 20) / CELL), k0 = Math.floor((c.z - 20) / CELL), k1 = Math.floor((c.z + 20) / CELL);
     for (let k = k0; k <= k1; k++) for (let j = i0; j <= i1; j++) for (let n = first[(k & (ROW - 1)) * ROW + (j & (ROW - 1))]; n >= 0; n = after[n]) { const o = cars[n]; if (o.path !== p) this.beside(c, o); }
     gap = this.gap; lead = this.lead;
@@ -320,8 +400,9 @@ export class Sim {
     if (g < -0.8 || g > 45) return;
     const off = (w.x - q.x) * q.dz - (w.z - q.z) * q.dx, across = w.vx * q.dz - w.vz * q.dx, then = off + across * Math.min(2.2, g / Math.max(2.5, c.v) + 0.6);
     // half a car and an elbow; whoever has just passed is no longer waited for
-    if (Math.abs(off) > 1.55 && Math.abs(then) > 1.7 && off * then > 0) return;
-    if (Math.abs(off) > 1.25 && off * across > 0.3) return;
+    const room = w.room ?? 1.55;
+    if (Math.abs(off) > room && Math.abs(then) > room + 0.15 && off * then > 0) return;
+    if (Math.abs(off) > room - 0.3 && off * across > 0.3) return;
     if (g < this.gap) { this.gap = Math.max(0.2, g); this.lead = 0; }
   }
 
@@ -385,7 +466,7 @@ export class Sim {
     if (c.s + h > c.path.len && (c.path.turn || c.next)) at(c.path.turn ? c.path.turn.to : c.next!, c.s + h - c.path.len, f); else at(c.path, c.s + h, f);
     if (c.s - h < 0 && c.prev) at(c.prev, c.prev.len + c.s - h, r); else at(c.path, c.s - h, r);
     const dx = f.x - r.x, dz = f.z - r.z, l = Math.hypot(dx, dz) || 1, turn = Math.atan2(f.dx * dz - f.dz * dx, f.dx * dx + f.dz * dz);
-    const side = c.side + c.over;
+    const side = c.side + c.over + c.pass;
     c.x = (f.x + r.x) / 2 + (dz / l) * side; c.z = (f.z + r.z) / 2 - (dx / l) * side;
     c.heading = Math.atan2(dx, dz); c.hx = dx / l; c.hz = dz / l;
     c.steer = -turn;

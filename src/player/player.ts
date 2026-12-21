@@ -77,6 +77,13 @@ export class Player {
     }, 250);
   }
 
+  /** what the first picture does without: her full form, the pictures for close by, the shop windows that light her at night */
+  async finer(): Promise<void> {
+    if (!this.figure) return;
+    const [shops] = await Promise.all([Shops.load("assets/player/shops.bin"), this.figure.finer()]);
+    this.shops = shops;
+  }
+
   /** without her */
   private leave(e: unknown): void {
     console.warn("no girl:", e);
@@ -88,8 +95,8 @@ export class Player {
   }
 
   private async come(): Promise<void> {
-    const [figure, moves, shops] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin"), Shops.load("assets/player/shops.bin")]);
-    this.figure = figure; this.shops = shops;
+    const [figure, moves] = await Promise.all([Figure.load(this.scene, "assets/player/", "girl", this.movers), Moves.load("assets/player/moves.bin")]);
+    this.figure = figure;
     figure.casts(this.shadows);
     const h = this.heights, walls = this.walls, slope = { x: 0, y: 1, z: 0 };
     const ground: Ground = {
@@ -276,7 +283,7 @@ export class Player {
     const done = a.way > 0 ? a.t >= SPAN : a.t <= 0, m = g.m, [ox, oz] = this.beside(-1.2, -0.3);
     // the road beside the car, seen from the car
     const ground = (this.walls.step(ox, oz, this.heights.walkAt(ox, oz)) - m[13]) / Math.max(0.5, m[5]) - (m[1] * -1.2 + m[9] * -0.3);
-    const world = e.pose(Math.max(0, Math.min(SPAN, a.t)), Math.max(-0.2, Math.min(0.25, ground)), m, g.turn ?? 0);
+    const world = e.pose(Math.max(0, Math.min(SPAN, a.t)), Math.max(-0.2, Math.min(0.25, ground)), m, g.turn ?? 0, a.way < 0);
     figure!.hang(world);
     g.door = { left: e.door, right: 0 };
     this.blend!.mix(world, dt);

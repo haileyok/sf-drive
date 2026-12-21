@@ -23,6 +23,8 @@ export const GROUND = 0.25;
  * with them each face of this cube was a larger picture than the one on the screen. The number: smaller than this share of a face is left out.
  */
 const KEEP: [RegExp, number][] = [[/^(sky|houses)/, 0.03], [/^(ground|hill|far ground)/, GROUND], [/^backdrop/, 0.03], [/^far city/, 0.1], [/^far (tree|palm)/, 0], [/^(tree|palm)_/, 0], [/^props lamp_glow/, 0]]; // of the last only those near by (gang.ts)
+/** The cube stands a metre above the street: straight up it sees no ground and nothing far away, straight down two metres of ground and nothing else. */
+const UP = /^(sky|houses|far city|(tree|palm)_|props lamp_glow)/, DOWN = /^(ground|hill|far ground)/;
 const AXES = [new Vector3(1, 0, 0), new Vector3(-1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, -1, 0), new Vector3(0, 0, 1), new Vector3(0, 0, -1)];
 
 interface Rtt {
@@ -100,16 +102,16 @@ export class StreetMirror {
   /** pictures since the last face */
   private since = 0;
   private readonly shown: AbstractMesh[] = [];
-  /** the material each mesh had when it was last asked for, and how large it must look to be in the mirror; 9: never */
-  private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; small: number }>();
-  private fit(m: AbstractMesh): number {
+  /** the material each mesh had when it was last asked for, and how large it must look to be in the mirror (9: never), above and below too */
+  private readonly fits = new WeakMap<AbstractMesh, { mat: unknown; small: number; up: boolean; down: boolean }>();
+  private fit(m: AbstractMesh, up: number): number {
     const mat = m.material as PBRMaterial | null;
     let f = this.fits.get(m);
     if (!f || f.mat !== mat) {
       const small = !mat || mat.reflectionTexture === this.probe.cubeTexture /* copies of the materials too */ || /^far tree shadows/.test(m.name) ? 9 : (KEEP.find(([k]) => k.test(m.name))?.[1] ?? 9);
-      this.fits.set(m, (f = { mat, small }));
+      this.fits.set(m, (f = { mat, small, up: UP.test(m.name), down: DOWN.test(m.name) }));
     }
-    return f.small;
+    return up > 0 && !f.up ? 9 : up < 0 && !f.down ? 9 : f.small;
   }
   private seen(_list: AbstractMesh[] | null, _n: number): AbstractMesh[] {
     const out = this.shown, P = this.probe.position, a = AXES[this.face];
@@ -118,7 +120,7 @@ export class StreetMirror {
     view.reflect(P.x, P.y, P.z, a.x, a.y, a.z);
     for (const m of this.scene.meshes) {
       if (!m.isEnabled() || !m.isVisible || !m.subMeshes?.length || m.getTotalVertices() === 0) continue;
-      const small = this.fit(m);
+      const small = this.fit(m, a.y);
       if (small > 1 || (fast && FINE.test(m.name)) || (!StreetMirror.lit && LAMP.test(m.name))) continue;
       if (m.name !== "sky" && !m.alwaysSelectAsActiveMesh) {
         const s = m.getBoundingInfo().boundingSphere, c = s.centerWorld;

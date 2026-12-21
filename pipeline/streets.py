@@ -78,6 +78,7 @@ def gather(sig):
     import streets_cable
     import streets_cars
     import streets_furniture
+    import streets_landmarks
     import streets_lamps
     import streets_signs
     import streets_trees
@@ -101,6 +102,7 @@ def gather(sig):
     P.merge(streets_cars.run(nopark, [(r[0], r[2]) for rows in P.rows.values() for r in rows]))
     P.merge(streets_cable.run())
     log("two at one place", singles(P.rows))
+    log("landmarks", streets_landmarks.clear(P.rows))
     return P
 
 
