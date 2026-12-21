@@ -29,7 +29,9 @@ const float F_GAIN[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.gain === 2 ? 
 float fh1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
 float fh2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float fh3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-float fnoise(vec2 p) { return texture(fNoise, p).r; }
+/** Noise needs no reading along the slant of a wall: one level, from the shorter side of the pixel. */
+vec4 fnoise4(vec2 p) { vec2 a = dFdx(p), b = dFdy(p); float u = dot(a, a), v = dot(b, b); return textureLod(fNoise, p, 0.5 * log2(max(min(u, v), 0.09 * max(u, v)) * 1048576.0 + 1e-12)); }
+float fnoise(vec2 p) { return fnoise4(p).r; }
 vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 
 /**
@@ -119,7 +121,7 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
     }
     if (l != ${L.concrete} && dist < 35.0) {
       // hair cracks, in some spots only
-      vec2 cp = uvm * vec2(0.034, 0.021) + (texture(fNoise, uvm * 0.17).rg - 0.5) * 0.012 + sd * 0.17; float cr = abs(textureLod(fNoise, cp, 4.5).r - 0.5), w = fwidth(cr) + 1e-5;
+      vec2 cp = uvm * vec2(0.034, 0.021) + (fnoise4(uvm * 0.17).rg - 0.5) * 0.012 + sd * 0.17; float cr = abs(textureLod(fNoise, cp, 4.5).r - 0.5), w = fwidth(cr) + 1e-5;
       float some = smoothstep(0.52, 0.62, fnoise(uvm * 0.043 + sd * 0.53)) * (0.3 + wear) * (1.0 - smoothstep(10.0, 35.0, dist));
       c *= 1.0 - 0.45 * (1.0 - smoothstep(w * 0.3, w * 1.2, cr)) * some;
     }
@@ -129,15 +131,15 @@ void wallSurf(int l, vec2 uvm, vec3 tint, vec3 P, float dist, out vec3 c, out ve
   float shade = clamp((1.0 - vFtint.a) * 1.15, 0.0, 1.0) * (0.25 + 1.5 * smoothstep(0.30, 0.72, fine * 0.6 + fine2 * 0.4));
   float grime = clamp(streak * 0.42 + splash + shade * (0.42 + wear), 0.0, 0.85);
   c *= 0.86 + 0.28 * blotch;
-  if (wood && close > 0.0) {
+  float need = clamp(wear * 0.9 + splash * 0.5 + min(shade, 0.5) * 0.3 + bake * 0.35 - 0.30, 0.0, 0.8);
+  if (wood && close > 0.0 && need > 0.0) {
     // paint lifts where water stands and where the sun bakes, in a few spots and mostly along the lower edges of boards: grey wood and old primer under it. About one per cent of a neglected wall, nothing on a kept one
-    float need = clamp(wear * 0.9 + splash * 0.5 + min(shade, 0.5) * 0.3 + bake * 0.35 - 0.30, 0.0, 0.8);
-    vec2 g = vec2(texture(fNoise, uvm * vec2(0.071, 0.093) + sd * 0.23).r, texture(fNoise, uvm * vec2(0.23, 0.19) + sd * vec2(0.7, 0.2)).r) - 0.5;
-    float spot = smoothstep(0.44, 0.70, texture(fNoise, uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), at = uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}), edge = boards ? exp(-5.0 * fract(at)) : 0.3;
+    vec2 g = vec2(fnoise4(uvm * vec2(0.071, 0.093) + sd * 0.23).r, fnoise4(uvm * vec2(0.23, 0.19) + sd * vec2(0.7, 0.2)).r) - 0.5;
+    float spot = smoothstep(0.44, 0.70, fnoise4(uvm * vec2(0.13, 0.21) + sd * 0.41 + g * vec2(0.8, 0.4)).r), at = uvm.y / (l == ${L.lap} ? ${f(1.6 / 14)} : ${f(1.6 / 9)}), edge = boards ? exp(-5.0 * fract(at)) : 0.3;
     // each board peels for itself
-    float v = texture(fNoise, uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6) + (boards ? fh1(floor(at) * 0.73 + sd) : 0.0)).r * 0.78 + texture(fNoise, uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
+    float v = fnoise4(uvm * vec2(0.37, 1.07) + sd * vec2(0.3, 0.7) + g.yx * vec2(1.1, 1.6) + (boards ? fh1(floor(at) * 0.73 + sd) : 0.0)).r * 0.78 + fnoise4(uvm * vec2(0.71, 1.3) + g.yx * vec2(1.3, 1.7)).b * 0.22;
     float th = 0.80 - need * (0.04 + 0.25 * spot) - 0.24 * edge * need * (0.1 + 0.9 * spot), fl = smoothstep(th, th + 0.02, v) * close, rim = smoothstep(th - 0.03, th, v) * close - fl;
-    c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * texture(fNoise, uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
+    c = mix(c, mix(vec3(0.30, 0.255, 0.20), vec3(0.42, 0.40, 0.36), smoothstep(0.4, 0.6, fine2)) * (0.7 + 0.6 * fnoise4(uvm * vec2(0.7, 9.0)).r), fl * 0.9); c *= 1.0 - 0.22 * max(rim, 0.0); r = mix(r, 0.85, fl);
   }
   c = mix(c, c * vec3(0.42, 0.38, 0.33) + vec3(0.004, 0.0035, 0.003), grime);
   r = clamp(r + grime * 0.2, 0.0, 1.0);
