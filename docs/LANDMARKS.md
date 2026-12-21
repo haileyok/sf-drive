@@ -28,11 +28,11 @@ Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below t
 | davies_symphony_hall | davies_hall.py | -405.41 | -71.85 | 80.6 | 17.98 | Van Ness Avenue | 41.5 | 28505 / 6392 / 822 | 0.68 + 0.16 | 85 / 420 |
 | dewey_monument | dewey_monument.py | 744.92 | 1075.80 | 170.5 | 23.75 |  | 30.2 | 45711 / 5185 / 458 | 1.20 + 0.16 | 70 / 360 |
 | embarcadero_four | embarcadero_four.py | 1747.47 | 1873.63 | 350.6 | 3.20 | Clay Street | 173.7 | 111313 / 27637 / 264 | 2.31 + 0.73 | 60 / 800 |
-| embarcadero_one | embarcadero_one.py | 1431.06 | 1828.14 | 350.6 | 3.40 | Clay Street | 173.7 | 121956 / 29308 / 333 | 2.53 + 0.76 | 60 / 800 |
+| embarcadero_one | embarcadero_one.py | 1431.06 | 1828.14 | 350.6 | 3.40 | Clay Street | 173.7 | 121982 / 29334 / 333 | 2.53 + 0.76 | 60 / 800 |
 | embarcadero_three | embarcadero_three.py | 1639.99 | 1857.10 | 350.6 | 3.20 | Clay Street | 126.1 | 121538 / 24348 / 217 | 2.53 + 0.64 | 60 / 800 |
 | embarcadero_two | embarcadero_two.py | 1535.82 | 1841.98 | 350.6 | 3.30 | Clay Street | 126.1 | 131686 / 25556 / 265 | 2.68 + 0.66 | 60 / 800 |
 | emporium_dome | emporium_dome.py | 847.90 | 685.80 | 314.8 | 42.39 | Market Street | 19.3 | 9714 / - / 1332 | 0.21 | 300 |
-| fairmont | fairmont.py | 520.71 | 1573.65 | 260.3 | 66.50 | Mason Street | 102.1 | 144704 / 48388 / 1220 | 3.74 + 1.24 | 110 / 600 |
+| fairmont | fairmont.py | 520.71 | 1573.65 | 260.3 | 66.50 | Mason Street | 102.1 | 144704 / 48388 / 1220 | 3.75 + 1.24 | 110 / 600 |
 | ferry_building | ferry_building.py | 1976.22 | 1923.85 | 233.4 | 2.80 | The Embarcadero | 79.9 | 117253 / 32853 / 1883 | 2.80 + 0.77 | 80 / 420 |
 | flood_building | flood_building.py | 749.22 | 766.51 | 134.8 | 11.60 | Market Street | 68.3 | 123918 / 32669 / 1049 | 3.01 + 0.86 | 85 / 420 |
 | grace_cathedral | grace_cathedral.py | 213.28 | 1514.98 | 80.4 | 87.13 | Taylor Street | 81.0 | 100618 / 31340 / 914 | 2.53 + 0.91 | 85 / 420 |
@@ -48,7 +48,7 @@ Heading 0 = the front (+z) looks north, clockwise. Walls go at least 3 m below t
 | sentinel_building | sentinel_building.py | 958.20 | 2030.55 | 0.0 | 9.80 | the round tower | 36.4 | 77355 / 10688 / 818 | 2.05 + 0.34 | 85 / 420 |
 | sfmoma | sfmoma.py | 1356.23 | 841.17 | 225.7 | 6.62 | Third Street | 67.5 | 41901 / 10089 / 342 | 0.98 + 0.27 | 85 / 420 |
 | st_francis | st_francis.py | 629.39 | 1056.25 | 80.5 | 21.00 | Powell Street | 66.8 | 158029 / 56374 / 468 | 3.86 + 1.44 | 85 / 420 |
-| st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52608 / 7144 / 498 | 1.17 + 0.20 | 85 / 420 |
+| st_marys_cathedral | st_marys_cathedral.py | -823.92 | 655.21 | 350.5 | 57.06 | Geary Boulevard | 85.2 | 52608 / 7144 / 498 | 1.18 + 0.20 | 85 / 420 |
 | sutro_tower | sutro_tower.py | -3224.20 | -2577.00 | 0.0 | 254.90 | none (three legs) | 298.3 | 44068 / - / 4383 | 1.09 | 900 |
 | transamerica_pyramid | transamerica.py | 1156.45 | 1880.43 | 260.5 | 5.45 | Montgomery St | 259.4 | 53078 / - / 1080 | 1.56 | 800 |
 | veterans_building | veterans_building.py | -436.87 | 137.37 | 80.7 | 19.25 | Van Ness Avenue | 34.5 | 84957 / 14789 / 1096 | 2.20 + 0.43 | 85 / 420 |
