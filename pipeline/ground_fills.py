@@ -74,6 +74,25 @@ def between(h, free, rounds=3000):
     return y
 
 
+def clear(x, z, log=print):
+    """Takes away the walls beside the pavement (WORK/ground_walls.pkl) that held the edge of a pit: both sides are level now."""
+    at = shapely.union_all(shapely.box(x - 0.5, z - 0.5, x + 0.5, z + 0.5)).buffer(2.6)
+    shapely.prepare(at)
+    W = pickle.load(open(WORK / "ground_walls.pkl", "rb"))
+    keep, n = [], 0.0
+    for w in W:
+        p = np.asarray(w["p"])
+        inside = shapely.contains_xy(at, p[:, 0], p[:, 1])
+        tall = float(np.max(np.asarray(w["top"]) - np.asarray(w["foot"])))
+        if inside.mean() > 0.6:
+            n += float(np.hypot(*np.diff(p, axis=0).T).sum())
+            log(f"  wall at ({p[:, 0].mean():.0f}, {p[:, 1].mean():.0f}), {np.hypot(*np.diff(p, axis=0).T).sum():.0f} m, {tall:.1f} m high")
+        else:
+            keep.append(w)
+    log(f"{len(W) - len(keep)} walls beside the pavement taken away, {n:.0f} m")
+    put(WORK / "ground_walls.pkl", keep)
+
+
 def main(log=print, dry=False):
     from scipy.ndimage import distance_transform_edt, label
 
@@ -117,8 +136,9 @@ def main(log=print, dry=False):
     if dry:
         return
     if (WORK / "ground_fills.npz").exists():
-        log("filled before: nothing done")
-        return
+        f = np.load(WORK / "ground_fills.npz")
+        log("filled before: only the walls are looked at again")
+        return clear(f["x"].astype(float), f["z"].astype(float), log)
     for f in ("lot", "final"):
         q = np.load(WORK / f"ground_h_{f}.npy")
         q[moved] = new[moved]
@@ -132,6 +152,7 @@ def main(log=print, dry=False):
     log(sum(go), "walls and", len(stay) - sum(stay), "runs taken away")
     D["walls"], D["runs"] = [w for w, g in zip(D["walls"], go) if not g], [r for r, g in zip(D["runs"], stay) if g]
     put(WORK / "ground_drops.pkl", D)
+    clear((i + X0).astype(float), (k + Z0).astype(float), log)
     J = json.loads((OUT / "height.json").read_text())
     q = np.frombuffer((OUT / "height.bin").read_bytes(), "<u2").reshape(J["nz"], J["nx"]).copy()
     a, b = k + Z0 - J["z0"], i + X0 - J["x0"]
