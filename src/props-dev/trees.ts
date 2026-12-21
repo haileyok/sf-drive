@@ -58,7 +58,7 @@ const OUT = 2.3;
 /** Limits in metres: LOD0 gives way to LOD1 (near), which wears the outermost leaves of LOD0 up to `mid`, LOD1 to the pictures. `slack` = how far the camera may move before the lists are filled again. */
 export const TREE_LODS = { near: [19, 25] as readonly [number, number], mid: [19 * OUT, 25 * OUT] as readonly [number, number], far: (height: number): readonly [number, number] => { const f = Math.max(115, height * 12) * share; return [f, f * 1.14]; }, slack: 5 };
 let share = 1;
-/** Fewer pixels show less of a tree: all limits come nearer by this factor (the root of the picture's pixels to 6 million; not under 0.6). Call it before the first tree is there. */
+/** Fewer pixels show less of a tree: all limits come nearer by this factor (the root of the scene's pixels to those of a strong card, main.ts). At 0.65 a tree looks as it did, at 0.45 its far picture is seen to be one. Call it before the first tree is there. */
 export function treeDetail(k: number): void {
   share = Math.min(1, Math.max(0.6, k));
   TREE_LODS.near = [19 * share, 25 * share];
