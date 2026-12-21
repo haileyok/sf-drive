@@ -167,6 +167,8 @@ On its own data: `SF_RAW`, `SF_WORK`, `SF_OUT` (and `ITEMS_OUT`) name the folder
   where a model's own steps lie: no front yard, no wall, nothing planted, flush with the sidewalk.
 - After the step `drops`, before `decks`, three more scripts work on the same heights, in this order: `ground_fills.py`, `ground_hand.py`, `ground_sunk.py` (the sunken floor of
   the Peace Plaza with its walls and steps, and `BARE`). `drops` starts from the survey each time, so all three belong after it.
+- After every new run of heights: `ground_compare.py <older round>` lists each place that was set by hand (is it still as it was set?), the largest changes of
+  streets and lots, and the tiles' triangles. Read it before the tiles are built.
 - Lots (`pipeline/ground_lots.py`, run by `ground_mesh.py`): OpenStreetMap draws many car parks smaller than their plot, often only the way between the cars. A plot that
   is mostly car park is asphalt as a whole; beside a service way the asphalt goes one bay (5.5 m) further on both sides; yards of workshops and shops (the city's land use
   map) are asphalt too. Other wide yards are concrete in slabs along the plot's borders, nothing on slopes over 28 %. Only what the ground is made of changes, never its
