@@ -53,7 +53,7 @@ def build(B):
     top(B, ring)
 
 
-HALL = Lobby("millennium_rooms_windows", (9.4, 5.1, 9), ("club",), 1.7, .3)
+HALL = Lobby("millennium_rooms_windows", (9.4, 5.1, 9), ("club",), .62, .7)
 
 
 def base(B, cells, ring):

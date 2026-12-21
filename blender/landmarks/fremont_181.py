@@ -167,7 +167,7 @@ def build(B):
     lobby(B, cells)
 
 
-HALL = Lobby("181_rooms_windows", (12, 9.6, 12), ("white",), 1.7, .35)
+HALL = Lobby("181_rooms_windows", (12, 9.6, 12), ("white",), .62, .82)
 
 
 def lobby(B, cells):

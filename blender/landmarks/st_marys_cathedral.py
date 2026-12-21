@@ -27,7 +27,7 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 BRONZE = lambda: plain("lm_bronze", "#ffffff", .45, .6)
 SILVER = lambda: plain("lm_letters", "#ffffff", .4, .2)
-NAVE = Lobby("st_marys_rooms_windows", (15.2, 10.8, 19), ("nave",), 1.5, .2)
+NAVE = Lobby("st_marys_rooms_windows", (15.2, 10.8, 19), ("nave",), .62, .48)
 GLOBE = lambda: plain("st_marys_globe_glow", "#e6e2d6", .25, 0, "#ffe0b0", 5.0)
 FRAME = raw("#4a4336")
 

@@ -299,25 +299,32 @@ def wood(n=1024):
     TX.save("ladywood", c, 1 - .4 * crack, .47 + .10 * d + .06 * (1 - b) + .3 * peel, 0, normal(H, n / 1.6 / 2), q=76, nq=82)
 
 
-def glass(M=1024):
-    """what hangs behind the panes. Cells of 204 x 430 px (0.95 x 2.0 m): lace, voile drawn aside, a half curtain, louvres, a roller blind; under them three leaded lights 341 x 72"""
-    A = np.zeros((M // 2, M, 3), np.float32)
-    E, W = np.zeros_like(A), np.zeros((M // 2, M), np.float32)
+def glass():
+    """what hangs behind the panes. Cells of 204 x 430 px (0.95 x 2.0 m), ten in a row. Upper row, lit in different ways: lace with a lamp behind one side, with a dim one at the back, with the
+    light of the hall only; voile with a lamp, from the hall; a half curtain; brown louvres; off-white slats; slats half up; a roller blind. Lower row, dark: lace, voile, a half curtain, brown
+    louvres, walnut louvres, off-white slats, slats half up, a roller blind, cream lace, linen drawn shut. Between them six leaded lights 341 x 72, three lit and three dark"""
+    A = np.zeros((1024, 2048, 3), np.float32)
+    E, W = np.zeros_like(A), np.zeros((1024, 2048), np.float32)
     w, h = 204, 430
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     u, v = x / w, y / h                                          # v = 0 at the top
     folds = lambda n, k=.5, s=0: .5 + .5 * np.sin((u * n + .25 * np.sin(v * 2.4 + s) + s) * 2 * np.pi + k * np.sin(u * n * 7 + s))
     dark = np.array([.020, .019, .020])
     white = np.array([.78, .76, .70])
+    warm, dim, cool = np.array([1.0, .66, .34]), np.array([1.0, .60, .28]), np.array([1.0, .74, .48])
+    glow = lambda cx, cy, r: np.exp(-(((u - cx) * .95) ** 2 + ((v - cy) * 2.0) ** 2) / (2 * r * r))
+    lamp = lambda cx=.12, cy=.56: .07 + .80 * glow(cx, cy, .34) + .16 * glow(cx, cy, .9)      # a shaded lamp close behind the cloth
+    back = .11 + .12 * glow(.6, .35, .8)                                                      # one far back in the room
+    hall = .035 + .10 * np.clip(1 - np.abs(u - .74) / .22, 0, 1) ** .6 * (.6 + .4 * v)        # an open door behind
 
-    def put(i, col, em):
-        s = np.s_[4:4 + h, i * w + 2:(i + 1) * w - 2]
-        A[s], E[s] = col[:, 2:-2], em[:, 2:-2]
-    warm = np.array([1.0, .70, .40])
+    def put(i, col, em=None, row=0):
+        s = np.s_[row * 512 + 4:row * 512 + 4 + h, i * w + 2:(i + 1) * w - 2]
+        for T, q in ((A, col), (E, em)):
+            if q is not None:
+                T[s] = np.broadcast_to(q, (h, w, 3))[:, 2:-2]
     # lace
     f = folds(9)
     pat = np.zeros((h, w), np.float32)
-    rg = np.random.default_rng(5)
     for q in range(3):
         for j in range(12):
             cx, cy = w * (.18 + .32 * q) + 9 * math.sin(j * 1.3), 20 + j * 36
@@ -329,28 +336,58 @@ def glass(M=1024):
     net = .60 + .10 * ((x % 4 < 2) ^ (y % 4 < 2))
     o = np.clip(net + .35 * nd.gaussian_filter(pat, .8), 0, 1)
     k = (.62 + .38 * f) * o
-    put(0, white * k[..., None] * .82, warm * (.34 * (.55 + .45 * f) * (1.25 - .5 * o))[..., None])
+    c = white * k[..., None] * .82
+    thru = (.30 + .70 * f ** 1.5) * (1.30 - .62 * o)              # the folds stand one behind the other: dark where the cloth is double
+    for i, (l, t) in enumerate(((lamp(), warm), (back, dim), (hall, cool))):
+        put(i, c, t * (l * thru)[..., None])
+    put(0, c, None, 1)
+    put(8, c * np.array([.96, .84, .64]), None, 1)
     # voile, drawn aside to the left and right
     q = .5 - np.abs(u - .5)
     op = q > .16 + .20 * np.sin(np.clip(v * 1.15, 0, 1) * np.pi / 2) ** 2
     f = folds(13, .3, 1.7)
-    k = (.55 + .45 * f)
-    put(1, np.where(op[..., None], dark, white * k[..., None] * .86), np.where(op[..., None], warm * .62 * (.75 + .5 * (1 - v))[..., None], warm * (.30 * (.5 + .5 * f))[..., None]))
+    c = np.where(op[..., None], dark, white * (.55 + .45 * f)[..., None] * .86)
+    room = .10 + .34 * glow(.42, .60, .30) + .12 * (v < .18)      # what one sees between them: a lamp on a table, the wall over it
+    put(3, c, np.where(op[..., None], warm * room[..., None], warm * (lamp(.5, .6) * .55 * (.25 + .75 * f))[..., None]))
+    put(4, c, np.where(op[..., None], cool * (hall * 1.3)[..., None], cool * (hall * .8 * (.4 + .6 * f))[..., None]))
+    put(1, c, None, 1)
     # half curtain
     f = folds(11, .5, .4)
     t = v < .46
     rod = np.abs(v - .462) < .006
-    put(2, np.where(rod[..., None], np.array([.35, .26, .12]), np.where(t[..., None], dark, white * ((.6 + .4 * f))[..., None] * .88)),
-        np.where(rod[..., None], 0, np.where(t[..., None], warm * .66, warm * (.30 * (.55 + .45 * f))[..., None])))
-    # wooden louvres
-    s = (y % 14) / 14
-    st = (np.abs(u - .5) < .035) | (u < .05) | (u > .95) | (v < .03) | (v > .97) | (np.abs(v - .52) < .02)
-    kk = np.where(st, .9, .35 + .65 * np.clip(1.25 - s, 0, 1)) * (.92 + .16 * noise(w, 1.6, 2, .3, 1, h))
-    put(3, np.array([.42, .235, .10]) * kk[..., None], np.where(st[..., None], 0, warm * (.55 * (s > .80))[..., None]))
+    c = np.where(rod[..., None], np.array([.35, .26, .12]), np.where(t[..., None], dark, white * ((.6 + .4 * f))[..., None] * .88))
+    put(5, c, np.where(rod[..., None], 0, np.where(t[..., None], warm * (.16 + .42 * glow(.7, .12, .4))[..., None], warm * ((.10 + .22 * glow(.7, .3, .5)) * (.35 + .65 * f))[..., None])))
+    put(2, c, None, 1)
+
+    def slats(colour, n, lit, up=1.0, frame=True):
+        """a blind of slats, or louvres in a frame; up: how far down it hangs"""
+        s = (y % n) / n
+        st = ((np.abs(u - .5) < .035) | (u < .05) | (u > .95) | (v < .03) | (v > .97) | (np.abs(v - .52) < .02)) if frame else (v < .035) | (np.abs(v - up) < .012) | (np.abs(np.abs(u - .5) - .3) < .006)
+        kk = np.where(st, .9, .35 + .65 * np.clip(1.25 - s, 0, 1)) * (.88 + .24 * noise(w, 1.6, 2, .3, 1, h))
+        open_ = v > up + .012
+        c = np.where(open_[..., None], dark, np.array(colour) * kk[..., None])
+        room = .07 + .30 * glow(.3, .85, .4)
+        e = np.where(open_[..., None], warm * room[..., None], np.where(st[..., None], 0, warm * (lit * (.10 * (s <= .80) + (s > .80) * .9))[..., None]))
+        return c, e
+    c, e = slats([.245, .175, .10], 14, .16 + .40 * glow(.8, .5, .5))
+    put(6, c, e)
+    put(3, c, None, 1)
+    put(4, slats([.125, .082, .048], 14, back)[0], None, 1)
+    c, e = slats([.70, .67, .58], 9, back * 1.4, 1.1, False)
+    put(7, c, e * np.array([1, .95, .85]))
+    put(5, c, None, 1)
+    c, e = slats([.30, .225, .14], 9, back * 1.6, .50, False)
+    put(8, c, e)
+    put(6, c, None, 1)
     # roller blind
     t = v < .58
     kk = .86 + .06 * noise(w, 2.2, 1, m=h) - .5 * (np.abs(v - .575) < .010)
-    put(4, np.where(t[..., None], np.array([.74, .69, .56]) * kk[..., None], dark), np.where(t[..., None], warm * .26, warm * .60 * (1.1 - .4 * v)[..., None]))
+    c = np.where(t[..., None], np.array([.74, .69, .56]) * kk[..., None], dark)
+    put(9, c, np.where(t[..., None], dim * (back * .8)[..., None], warm * (.10 + .40 * glow(.65, .8, .3))[..., None]))
+    put(7, c, None, 1)
+    # linen, shut
+    f = folds(6, .25, .9)
+    put(9, np.array([.47, .42, .33]) * (.45 + .55 * f)[..., None], None, 1)
     # leaded lights
     k = 4
     for i in range(3):
@@ -382,14 +419,13 @@ def glass(M=1024):
         col[lead] = .035
         a = np.stack([np.asarray(Image.fromarray(col[..., j]).resize((ww, hh), Image.BOX)) for j in range(3)], -1)
         le = np.asarray(Image.fromarray(lead.astype(np.float32)).resize((ww, hh), Image.BOX))
-        s_ = np.s_[438:438 + hh, i * ww:(i + 1) * ww]
-        A[s_] = a * .55
-        E[s_] = a * (1 - le)[..., None] * np.array([1.0, .82, .60]) * .95
-        W[s_] = le
-    c = np.concatenate([A, A])
-    e = np.concatenate([E, np.zeros_like(E)])
-    TX.save("ladyglass", c, 1, .06 + .3 * np.concatenate([W, W]), 0, np.broadcast_to(np.array([.5, .5, 1.0], np.float32), (64, 64, 3)), e, q=66, nq=60)
-    im = Image.open(OUT / "ladyglass_m.webp").resize((256, 256), Image.BOX)
+        for j in (0, 3):
+            s_ = np.s_[438:438 + hh, (i + j) * ww:(i + j + 1) * ww]
+            A[s_] = a * .55
+            E[s_] = 0 if j else a * (1 - le)[..., None] * np.array([1.0, .74, .46]) * .55
+            W[s_] = le
+    TX.save("ladyglass", A, 1, .06 + .3 * W, 0, np.broadcast_to(np.array([.5, .5, 1.0], np.float32), (64, 64, 3)), E, q=66, nq=60)
+    im = Image.open(OUT / "ladyglass_m.webp").resize((512, 256), Image.BOX)
     im.save(OUT / "ladyglass_m.webp", quality=60)
     print("ladyglass", [(k, (OUT / f"ladyglass_{k}.webp").stat().st_size // 1024) for k in "cmne"])
 
@@ -408,6 +444,6 @@ if __name__ == "__main__":
         t = Image.new("RGB", (1950, 1300))
         t.paste(ims[0], (0, 0))
         t.paste(ims[1], (1300, 0))
-        t.paste(Image.open(OUT / "ladyglass_c.webp").crop((0, 0, 1024, 512)).resize((650, 325)), (1300, 650))
-        t.paste(Image.open(OUT / "ladyglass_e.webp").crop((0, 0, 1024, 512)).resize((650, 325)), (1300, 975))
+        t.paste(Image.open(OUT / "ladyglass_c.webp").crop((0, 0, 2048, 512)).resize((1300, 325)), (0, 650))
+        t.paste(Image.open(OUT / "ladyglass_e.webp").crop((0, 0, 2048, 512)).resize((1300, 325)), (0, 975))
         t.save(WORK / "sheets/lady.png")

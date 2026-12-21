@@ -21,8 +21,8 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 CLOTH = lambda: plain("lm_cloth", "#ffffff", .82, 0, double=True)
 LAMP = lambda: plain("opera_lamp_glow", "#e4ddc8", .3, 0, "#ffe0b0", 9.0)
 RM = Rooms(41, .35, .5)
-HALL = Lobby("opera_rooms_windows", (9.6, 7.4, 11.5), ("foyer",), 1.7, .22)       # the vestibule behind the arches of the ground floor
-LOGE = Lobby("opera_loge_rooms_windows", (12, 9.4, 13), ("foyer",), 1.7, .12)    # the grand foyer behind the tall windows of the loggia
+HALL = Lobby("opera_rooms_windows", (9.6, 7.4, 11.5), ("foyer",), .75, .5)       # the vestibule behind the arches of the ground floor
+LOGE = Lobby("opera_loge_rooms_windows", (12, 9.4, 13), ("foyer",), .75, .27)    # the grand foyer behind the tall windows of the loggia
 P = 6.2                                 # from bay to bay
 ZF, ZP, ZB, ZC, ZE, ZK = 1.55, 2.62, 8.95, 10.25, 18.1, 20.35     # floor, plinth, string course, foot of the columns, entablature, cornice
 UP = [(0, -50.4), (22.85, -50.4), (22.85, -48.8), (24.4, -48.8), (24.4, -46.95), (27.3, -46.95), (27.3, -45.2), (29.6, -43.15), (33.5, -43.15), (34.75, -41.8), (34.75, -30.4), (33.4, -29.1),

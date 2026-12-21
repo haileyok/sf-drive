@@ -75,7 +75,7 @@ SLOT = {k * N // 4 + d for k in range(4) for d in (-1, 0)}
 SLOT = {k % N for k in SLOT}
 
 
-HALL = Lobby("salesforce_rooms_windows", (14, 13.4, 14), ("oak",), 1.7, .35)
+HALL = Lobby("salesforce_rooms_windows", (14, 13.4, 14), ("oak",), .62, .82)
 TALL = lambda i: 196 < math.degrees((TH[i] + TH[i + 1] if i < N - 1 else TH[i] + 2 * math.pi) / 2) < 334      # the lobby's glass: all of Mission Street and round both of its corners
 COAT = lambda: plain("lm_powder", "#ffffff", .36, 0)       # powder coated aluminium, as clean as it is up there
 

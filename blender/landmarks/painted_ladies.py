@@ -21,13 +21,13 @@ W = 7.085
 G = lambda X, Y=0: 3.69 + .0925 * X          # the pavement along the houses
 PAINT = lambda B: sheet_mat("lm_ladywood", 1.6, base="ladywood") if B.fine else plain("lm_ladypaint", "#e1e1e1", .55, 0)
 LADY = lambda B: sheet_mat("lm_lady", 1.0, base="lady") if B.fine else sheet_mat("lm_lady0", 1.0, base="lady0")
-DRAPE = lambda: sheet_mat("lm_ladyglass_windows", 1.0, emissive=True, base="ladyglass", strength=1.0)
+DRAPE = lambda: sheet_mat("lm_ladyglass_windows", 1.0, emissive=True, base="ladyglass", strength=.62)
 MID = [False]           # the middle form has one paint for all that is plain: fewer draws in the first picture
 PLAIN = lambda name, rough: plain("lm_ladypaint", "#e1e1e1", .55, 0) if MID[0] else plain(name, "#ffffff", rough, 0)
 IRON = lambda: PLAIN("lm_iron", .42)
 DARK = lambda: PLAIN("lm_dark", .8)
 LAMP = lambda: plain("lm_lantern_glow", "#d8c8a0", .4, 0, "#ffc983", 5.0)
-ROOM = Hall("lm_lady_rooms_windows", (3.6, 3.1, 4.4), (0, 15, 25, 40), 1.5, .5, 17, (0, 1, 2))
+ROOM = Hall("lm_lady_rooms_windows", (3.6, 3.1, 4.4), (0, 15, 25, 40), .70, .5, 17, (0, 1, 2))
 STRIP = dict(siding=(0, 512, .8), scale=(512, 448, .7), roof=(960, 448, .7))        # rows of the sheet, height in metres
 WHITE = "#e6e2d6"
 
@@ -97,16 +97,24 @@ def panel(B, w, u0, u1, z0, z1, frame, field, d=0.0, b=.05, out=.03):
         w.rect(u0 + b, u1 - b, z0 + b, z1 - b, m, d + .006)
 
 
-def drape(i, lit):
-    x0, x1, y0, y1 = i * 204 + 4, i * 204 + 200, 6, 432
+LIT = {0: (0, 1, 2), 1: (3, 4), 2: (5,), 3: (6,), 4: (6,), 5: (7,), 6: (8,), 7: (9,)}         # look -> cells of the sheet (lady_sheets.py), upper row; 0 lace, 1 voile, 2 half curtain,
+UNLIT = {0: (0, 0, 8), 1: (1,), 2: (2,), 3: (3,), 4: (4,), 5: (5,), 6: (6,), 7: (7,)}         # 3 brown louvres, 4 walnut, 5 off-white slats, 6 half up, 7 a roller blind; lower row
+
+
+def drape(i, lit, r=None, n=0):
+    """corners of a cell: the n-th of those that show the look, so that no two windows of a bay are alike; r: one in two is turned round"""
+    c = (LIT if lit else UNLIT)[i]
+    c = c[n % len(c)] if r else c[-1]
+    x0, x1, y0, y1 = c * 204 + 4, c * 204 + 200, 6, 432
+    if r and r.random() < .5:
+        x0, x1 = x1, x0
     o = 0 if lit else 512
-    return [(x0 / 1024, 1 - (y1 + o) / 1024), (x1 / 1024, 1 - (y1 + o) / 1024), (x1 / 1024, 1 - (y0 + o) / 1024), (x0 / 1024, 1 - (y0 + o) / 1024)]
+    return [(x0 / 2048, 1 - (y1 + o) / 1024), (x1 / 2048, 1 - (y1 + o) / 1024), (x1 / 2048, 1 - (y0 + o) / 1024), (x0 / 2048, 1 - (y0 + o) / 1024)]
 
 
 def leaded(i, lit):
-    x0, x1, y0, y1 = i * 341 + 1, i * 341 + 340, 439, 509
-    o = 0 if lit else 512
-    return [(x0 / 1024, 1 - (y1 + o) / 1024), (x1 / 1024, 1 - (y1 + o) / 1024), (x1 / 1024, 1 - (y0 + o) / 1024), (x0 / 1024, 1 - (y0 + o) / 1024)]
+    x0, x1, y0, y1 = (i + (0 if lit else 3)) * 341 + 1, (i + (0 if lit else 3)) * 341 + 340, 439, 509
+    return [(x0 / 2048, 1 - y1 / 1024), (x1 / 2048, 1 - y1 / 1024), (x1 / 2048, 1 - y0 / 1024), (x0 / 2048, 1 - y0 / 1024)]
 
 
 def sash(B, w, u0, u1, z0, z1, C, key, look=None, top=0.0, d=0.0, case=.10, sill=True, head=True, room=None, mid=.52, lit=None):
@@ -154,7 +162,7 @@ def sash(B, w, u0, u1, z0, z1, C, key, look=None, top=0.0, d=0.0, case=.10, sill
             if look is None:
                 w.rect(u0, u1, a, b, ROOM.mat(), g0 + o, ROOM.uv(room[0], u0, u1, a, b, room[1], room[2], lit))
             else:
-                q = drape(look, lit)
+                q = drape(look, lit, r, sum(int(v) for v in key if isinstance(v, (int, bool))) if isinstance(key, tuple) else 0)
                 v = lambda z: q[0][1] + (q[2][1] - q[0][1]) * (z - z0) / (zt - z0)
                 w.rect(u0, u1, a, b, DRAPE(), g0 + o, [(q[0][0], v(a)), (q[1][0], v(a)), (q[1][0], v(b)), (q[0][0], v(b))])
         if top:
@@ -957,7 +965,7 @@ def door(B, k, H, C, x0, x1, y, z0, z1):
         for s in (0, 1):
             a, b = c - h + s * h + .11, c + s * h - .11
             with B.paint((1, 1, 1), 0):
-                w.rect(a, b, z0 + .98, z0 + 1.92, DRAPE(), q + .008, [(p[0], p[1]) for p in drape(0, k % 2 == 0)])
+                w.rect(a, b, z0 + .98, z0 + 1.92, DRAPE(), q + .008, drape(0, k % 2 == 0))
             if B.fine:
                 with B.paint(C["door2"], 0):
                     rim(B, w, [(a, z0 + .98), (b, z0 + .98), (b, z0 + 1.92), (a, z0 + 1.92)], [(-.035, q), (-.035, q + .03), (.012, q + .03), (.02, q + .01)], m, closed=True)
@@ -1250,8 +1258,8 @@ def colours(body, trim, **k):
 
 HOUSES = {
     -2: (dict(P=4.95, F2=8.35, E=11.72, R=15.15, Rr=15.50, back=0.0, chimney=(6.35, 5.9, 14.9, .55, "#8c5a48"), flues=((.12, 1.0),)),      # 720, olive
-         colours("#b5a873", "#cfc290", sash="#4a4433", dado="#b0a26c", acc2="#8d8153", frz="#a4965f", ceil="#c3b47c", fan="#c9bb83", rtrim="#c2b47c", steps="#9d978a", cheek="#ada169", floor="#867f6b", drapes=(3, 3, 3, 0, 3, 3), porch="arch", spin="knots",
-                 bal2="rings", bal1="turned", mod=.34, frieze=None, column="square", door="#4b3a26", door2="#6b5638", roof="#6d655b", ends=True, gl=3, inner=.78, hatch=True, garage="#a89c69", gate="#9a8e5e")),
+         colours("#b5a873", "#cfc290", sash="#4a4433", dado="#b0a26c", acc2="#8d8153", frz="#a4965f", ceil="#c3b47c", fan="#c9bb83", rtrim="#c2b47c", steps="#9d978a", cheek="#ada169", floor="#867f6b", drapes=(3, 6, 4, 4, 5, 3), porch="arch", spin="knots",
+                 bal2="rings", bal1="turned", mod=.34, frieze=None, column="square", door="#4b3a26", door2="#6b5638", roof="#6d655b", ends=True, gl=4, inner=.78, hatch=True, garage="#a89c69", gate="#9a8e5e")),
     -1: (dict(P=5.45, F2=8.82, E=12.33, R=15.75, Rr=16.05, back=0.0, chimney=(.95, 9.6, 16.3, .5, "#7d7a74"), flues=((.13, .8), (.13, .8))),        # 718, sage
          colours("#a9ab8c", "#dddccb", sash="#33372f", acc2="#8e8b5c", frz="#5f6658", carve="#d5d5c2", dent="#dad9c6", ceil="#bdbda6", fan="#d2ceaa", steps="#aaa498", cheek="#a7a88c", floor="#8e8c80", drapes=(0, 0, 0, 1, 0, 0), porch="spindle",
                  spin="knots", bal2="fret", bal1="turned", mod=.12, frieze="la_arc", garage="#b9baa2", garage2="#cfcfbe", door="#2f3228", door2="#4a4d3e", roof="#6b655d", topf="lattice", inner=.78, panels=(1, 1))),
@@ -1284,6 +1292,64 @@ X0C, X1C, Y0C, Y1C = -23.62, -15.80, 1.15, 16.05
 
 def octa(r, n0=-90, i0=-2, i1=2):
     return [(TX + r * math.cos(math.radians(n0 + 45 * i)), TY + r * math.sin(math.radians(n0 + 45 * i))) for i in range(i0, i1 + 1)]
+
+
+def footing(B, w, z0, z1, C, wins=(), vents=(), d=0.0):
+    """the plastered base under a bay: a water table with its joint, courses scored below it, small cellar windows behind bars (u, z, width, height), vents (u, z), rain marks under the sill"""
+    L, m = w.L, PAINT(B)
+    zw = z1 - 1.42
+    if not B.fine:
+        with B.paint(C["cheek"], 0):
+            w.rect(0, L, z0, z1, m, d)
+            w.rect(0, L, zw - .05, zw + .04, m, d + .05)
+        with B.paint(raw("#1a1b1d"), 0):
+            for u, z, ww, h in wins:
+                w.rect(u - ww / 2, u + ww / 2, z, z + h, DARK(), d + .01)
+        return
+    H = [(u - ww / 2, u + ww / 2, z, z + h) for u, z, ww, h in wins] + [(u - .19, u + .19, z, z + .17) for u, z in vents]
+    o = B.rng.uniform(0, 3)
+    with B.paint(C["cheek"], 0):
+        us = sorted({0, L, *[h[0] for h in H], *[h[1] for h in H]})
+        for a, b in zip(us, us[1:]):
+            z = zw
+            for p in [h for h in H if h[0] < b - 1e-5 and h[1] > a + 1e-5] + [(0, 0, z1, z1)]:
+                lo, hi = 3.2 - 2 * (z1 - z), 3.2 - 2 * (z1 - p[2])
+                w.rect(a, b, z, p[2], M.stucco_rain, d, [(a + o, lo), (b + o, lo), (b + o, hi), (a + o, hi)])
+                z = p[3]
+        n = max(1, round((zw - z0) / .40))
+        s_ = (zw - z0) / n
+        for i in range(n):                      # scored to look like stone
+            a, b = z0 + s_ * i, z0 + s_ * (i + 1)
+            with B.paint(tuple(v * B.rng.uniform(.95, 1.02) for v in C["cheek"]), 0):
+                w.rect(0, L, a + .012, b, M.stucco, d + .035)
+                w.rect(0, L, a, a + .012, M.stucco, d + .022)
+        k = Wall(B, w.a, w.b)
+        path_band(B, [w.P(0, 0, d)[:2], w.P(L, 0, d)[:2]], [(.035, zw - .03), (.075, zw - .025), (.085, zw + .02), (.075, zw + .045), (0, zw + .085)], C["cheek"])
+    for u, z, ww, h in wins:
+        with B.paint(C["cheek"], 0):
+            w.reveal(u - ww / 2, u + ww / 2, z, z + h, d, d - .16, M.stucco)
+        with B.paint(C["trim"], 0):
+            w.slab(u - ww / 2 - .06, u + ww / 2 + .06, z - .055, z, d - .16, d + .05, m)
+            rim(B, w, [(u - ww / 2, z), (u - ww / 2, z + h), (u + ww / 2, z + h), (u + ww / 2, z)], [(0, d + .02), (-.055, d + .02), (-.06, d)], m)
+        with B.paint(raw("#0d0e10"), 0):
+            w.rect(u - ww / 2, u + ww / 2, z, z + h, ROOM.mat(), d - .15, ROOM.uv("cellar", u - ww / 2, u + ww / 2, z, z + h, u, z - 1.2, False))
+        with B.paint(raw("#2a2b2c"), 0):
+            n = max(2, round(ww / .105))
+            for i in range(1, n):
+                x = u - ww / 2 + ww * i / n
+                B.cyl(w.P(x, z, d - .035), w.P(x, z + h, d - .035), .0085, .0085, IRON(), 5)
+            for t in (.12, .88):
+                w.slab(u - ww / 2, u + ww / 2, z + h * t - .009, z + h * t + .009, d - .044, d - .026, IRON(), "FTB")
+    for u, z in vents:
+        with B.paint(C["cheek"], 0):
+            w.reveal(u - .19, u + .19, z, z + .17, d, d - .07, M.stucco)
+        with B.paint(raw("#101113"), 0):
+            w.rect(u - .19, u + .19, z, z + .17, DARK(), d - .06)
+        with B.paint(C["trim"], 0):
+            for i in range(5):
+                zz = z + .17 * (i + .15) / 5
+                B.raw([w.P(u - .19, zz, d + .002), w.P(u + .19, zz, d + .002), w.P(u + .19, zz + .034, d - .045), w.P(u - .19, zz + .034, d - .045)], [[0, 1, 2, 3]], [[(0, 0), (.3, 0), (.3, .04), (0, .04)]], m)
+            rim(B, w, [(u - .19, z), (u - .19, z + .17), (u + .19, z + .17), (u + .19, z)], [(0, d + .014), (-.03, d + .014), (-.035, d)], m, True)
 
 
 def corner_house(B):
@@ -1339,7 +1405,7 @@ def corner_house(B):
     sash(B, front, *small, C, "small", None, case=.0, sill=False, head=False, lit=True)
     with B.paint((1, 1, 1), 0):
         q = leaded(1, True)
-        a, b = q[0][0] + .13, q[1][0] - .13
+        a, b = q[0][0] + .065, q[1][0] - .065
         front.rect(small[0] + .05, small[1] - .05, small[2] + .05, small[3] - .05, DRAPE(), -.03, [(a, q[0][1]), (b, q[0][1]), (b, q[2][1]), (a, q[2][1])])
     with B.paint(C["trim"], 0):
         rim(B, front, [(small[0], small[2]), (small[1], small[2]), (small[1], small[3]), (small[0], small[3])], [(-.13, 0), (-.13, .05), (-.02, .06), (.0, .02)], m, closed=True)
@@ -1366,10 +1432,9 @@ def corner_house(B):
                     with B.paint(C["trim"], 0):
                         bracket(B, w, c, z1 - .55, z1 - .30, .13, m, .13)
         path_band(B, TP, [(0, zs - .09), (.03, zs - .075), (.035, zs - .045), (.09, zs - .03), (.10, zs + .012), (.02, zs + .03)], C["trim"])
-    with B.paint(C["cheek"], 0):
-        for a, b in zip(TP, TP[1:]):
-            w = Wall(B, a, b)
-            w.rect(0, w.L, 1.0, P_ - .3, m, -.12)
+    for i, (a, b) in enumerate(zip(TP, TP[1:])):
+        w = Wall(B, a, b)
+        footing(B, w, 1.0, P_ - .32, C, [(w.L / 2, 3.06, .62, .42)] if i == 2 else (), [(w.L / 2, 3.1)] if i == 1 else (), -.12)
     path_band(B, TP, [(-.14, P_ - .34), (.02, P_ - .34), (.05, P_ - .28), (.05, P_ - .20), (.10, P_ - .14), (.10, P_ - .02), (0, P_ + .06)], C["trim"])
     # ---- the glazed porch
     qx0, qx1, qy = -23.35, -20.40, -.22
@@ -1377,8 +1442,7 @@ def corner_house(B):
     z1 = F2 - .74
     for i, (a, b) in enumerate(zip(PP, PP[1:])):
         w = Wall(B, a, b)
-        with B.paint(C["cheek"], 0):
-            w.rect(0, w.L, 1.2, P_ - .1, m)
+        footing(B, w, 1.0, P_ - .24, C, [(w.L * .36, 3.12, .74, .44)] if i == 1 else (), [(w.L * .80, 3.2)] if i == 1 else ())
         if i == 2:              # the door looks to the stairs
             d0, d1 = .30, w.L - .16
             with B.paint(C["trim"], 0):

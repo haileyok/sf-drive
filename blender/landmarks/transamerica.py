@@ -19,7 +19,7 @@ DIR = [((1, 0), (0, -1)), ((0, 1), (1, 0)), ((-1, 0), (0, 1)), ((0, -1), (-1, 0)
 WING = {0: 13.55, 2: 13.9}  # front (west, stairs) and back (east, lifts): distance of the outer face
 WW = 3.72
 GRID = 8.8
-HALL = Lobby("transamerica_rooms_windows", (8.6, 4.2, 9), ("club",), 1.7, .3, (0,))
+HALL = Lobby("transamerica_rooms_windows", (8.6, 4.2, 9), ("club",), .62, .7, (0,))
 
 
 def pt(k, u, z, d=0.0, h=hw):

@@ -535,7 +535,7 @@ def letters(B, w, text, u0, z0, height, d0, d1, face, side, width=None, back=Tru
                     if abs(s) > 1e-9:
                         F.append(list(t) if (s > 0) != fl else list(t)[::-1])
                 B.raw([w.P(x, y, d) for x, y in pts], F, [[pts[i] for i in f] for f in F], m)
-            for q, r in enumerate(rings):
+            for q, r in enumerate(rings if d1 - d0 > .006 else ()):         # painted letters have no sides
                 ar = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1]))
                 if (ar < 0) != (q > 0):
                     r = r[::-1]

@@ -19,7 +19,7 @@ TOPS = {"f": [ROOF, 200, 200, 200, 200, 180, 180, 188, 188, 188, ROOF], "b": [RO
         "l": [ROOF, 200, 192, 192, 200, ROOF], "r": [ROOF, 188, 180, 180, 188, ROOF]}
 TOPS = {k: [t if t == ROOF else t + Y0 for t in v] for k, v in TOPS.items()}
 GR, GR2, BR = col("#40302b"), col("#352824"), col("#2a2521")
-HALL = Lobby("555_rooms_windows", (12.4, 10.0, 13), ("granite",), 1.7, .3)
+HALL = Lobby("555_rooms_windows", (12.4, 10.0, 13), ("granite",), .62, .7)
 GLASS = (.45, .38, .33)
 # spandrel tops (sills) from the lidar; 16.2 is the soffit of the bays
 SILLS = [20.75, 24.75, 28.75, 32.75, 36.75, 40.75, 44.5, 48.5, 52.5, 56.5, 60.5, 64.5, 72.25] + [72.25 + 3.965 * i for i in range(1, 22)] + \

@@ -13,7 +13,7 @@ _F = 1.45  # the middle of the building lies so far in front of the middle of th
 S = Site("city_hall", -281.67 + _F * math.sin(1.4054), 107.96 + _F * math.cos(1.4054), math.degrees(1.4054), 17.41, "lidar 2023; front = Polk Street")
 ST, ST2, ST3 = col("#b7b3a8"), col("#aeaaa0"), col("#a29e95")  # granite, a little warmer than grey
 BLUE, OLD = raw("#1c364c"), raw("#dcbf88")      # the iron of the doors; their gilding, which is old and pale
-STAIR = Lobby("city_hall_rooms_windows", (10.4, 7.2, 13), ("museum",), 1.6, .25)
+STAIR = Lobby("city_hall_rooms_windows", (10.4, 7.2, 13), ("museum",), .62, .6)
 LEAD, TEAL, DK = col("#62625f"), raw("#2b4b57"), raw("#4a4a45")
 A = lambda: M.ashlar
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
