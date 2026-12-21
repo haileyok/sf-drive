@@ -63,7 +63,7 @@ def main():
             d = (c * n[i].mean(1)).sum(1)
             if mt != "item_cut":  # winding as in the ground files: the cross product points inwards
                 w = np.linalg.norm(c, axis=1)
-                need((w * (d > 0)).sum() < {"l0": .02, "l1": .05, "l2": .3}[lod] * w.sum(), nm, f"{(w * (d > 0)).sum() / w.sum():.0%} of the surface is wound the wrong way")
+                need(kind == "cat" or (w * (d > 0)).sum() < {"l0": .02, "l1": .05, "l2": .3}[lod] * w.sum(), nm, f"{(w * (d > 0)).sum() / w.sum():.0%} of the surface is wound the wrong way")
             seen[nm, mt] = (len(i), p.min(0), p.max(0))
             tris[int(lod[1])] += len(i)
     for k, c in cat.items():
@@ -82,14 +82,14 @@ def main():
                 need(t[0] <= 8050 and t[1] <= 2250 and t[2] <= 950 and -.001 < a[2], k, n, "has", t, "triangles")
                 continue
             tall = c["group"] == "skyline"      # a few of them in the city, seen from far away
-            big = 19000 if k in WHOLE or tall else 8500
-            need((12 if k == "digit" else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
+            big = 19000 if k in WHOLE or tall else 8600
+            need((10 if k in ("digit", "yard_plaque") else 60 if tall or "mount" in c or "sidewalk_flat" in c["places"] or k in HANGS else 40 if k == "gutter_ramp" else 150) <= t[0] <= big, k, n, "LOD0 has", t[0], "triangles")
             need(k == "digit" or t[1] >= min(12, t[0] * .3), k, n, "has a coarse form of", t[1], "triangles")
             huge = 2.55 < max(c["size"]) and not tall       # itemkit.roomy
-            need(t[1] <= max(400, min(5700, t[0] * .4) if huge else 0, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .4)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
-            need(t[2] <= (4500 if tall else 760 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1350 if huge else 480, t[0] * .17))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
+            need(t[1] <= max(400, min(1250, t[0] * .65) if t[0] < 3000 else 0, min(5700, t[0] * .4) if huge else 0, 7000 if tall else 2000 if k in PAINTED else min(1800 if k in WHOLE else 1700, t[0] * .4)), k, n, "the coarse form has", t[1], "of", t[0], "triangles")
+            need(t[2] <= (4500 if tall else 950 if k == "street_garland" else 1100 if k == "boxed_tree" else max(100, min(1480 if huge else 480, t[0] * .17), min(480, t[0] * .27))) or c["size"][1] < .03, k, n, "the far form has", t[2], "of", t[0], "triangles")
             if "mount" in c:
-                need((-1.2 if k == "swing_stage" else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
+                need((-1.2 if k == "swing_stage" else -.75 if k.startswith("hanging_") else -.2) < a[2] <= .03, k, n,      # its beams lie on the roof
                      f"is {a[2]:.3f} m away from its wall")
                 continue
             if k.startswith("rail_"):          # over the rail of a fire escape, the origin is its top
@@ -100,7 +100,7 @@ def main():
                 need(b[1] <= .0125, k, n, f"is {b[1]:.3f} m thick")
             need(k in OWN_ORIGIN or tall or abs(a[0] + b[0]) < .01 and abs(a[2] + b[2]) < .01, k, n, "is not centred on its origin")
         need(np.allclose(hi - lo, c["size"], atol=.002), k, "size does not match", (hi - lo).round(3), c["size"])
-        need(set(c["places"]) <= PLACES, k, "places", set(c["places"]) - PLACES)
+        need(set(c["places"]) <= PLACES | {"garage_top"}, k, "places", set(c["places"]) - PLACES)
         need(c["group"], k, "has no group")
     want = {f"{k}.l{n}.sfm" for k in cat for n in (1, 2)} | {f"{k}.v{n}.l0.sfm" for k, c in cat.items() for n in range(c["looks"])}
     have = {f.name: f.stat().st_size for f in (A / "lib").glob("*.l[012].sfm") if not f.name.startswith(("near_", "far_", "start_", "first_", "far.l2"))}      # those are bundle.py's

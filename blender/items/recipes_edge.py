@@ -133,7 +133,7 @@ def hanging_rosemary(k):
     k.wall = False
     W, d, back, fl = k.each([(1.3, .60, .34, 90), (1.8, .95, .4, 60), (1.0, .38, .28, 130), (2.2, .65, .4, 100)])
     g, L = np.random.default_rng((k.seed, 6)), fall(k, W, d, .6)
-    P, t, N = curtain(k, W, d, back, int(min(1150, 700 * W * (back + .62 * d))), L)
+    P, t, N = curtain(k, W, d, back, int(min(1100, 700 * W * (back + .62 * d))), L)
     n = len(P)
     q = inner(P, t, W, 7 if k.lod < 2 else 11)
     shell(k, "mat_leaf_4", [(P[i] + N[i] * .012, N[i], .1) for i in q], .17 if not k.lod else .28, "#8a9a80", .22, -.03, .32, up=(0, 0, 1), n_=1)
@@ -162,12 +162,12 @@ def hanging_iceplant(k):
     k.wall = False
     W, d, back, f, c = k.each([(1.2, .42, .3, 14, ("#c83a9a", "#d84fa8")), (1.7, .75, .36, 24, ("#d8c43a", "#e8d458")), (1.5, .55, .3, 60, ("#b82a8a", "#d84fa8", "#c83a9a")), (.9, .3, .26, 5, ("#e06ab0",))])
     g, L = np.random.default_rng((k.seed, 6)), fall(k, W, d, .45)
-    P, t, N = curtain(k, W, d, back, int(min(1650, 1900 * W * (back + .62 * d))), L)
+    P, t, N = curtain(k, W, d, back, int(min(1280, 1750 * W * (back + .62 * d))), L)
     n = len(P)
     q = inner(P, t, W, 9 if k.lod < 2 else 12)
     shell(k, "mat_leaf_4", [(P[i] + N[i] * .010, N[i], .1) for i in q], .17 if not k.lod else .27, "#8fa066", .2, -.03, .5, up=(0, 0, 1), n_=1)
     D = N * g.uniform(.4, 1.1, n)[:, None] + g.normal(0, .55, (n, 3)) + np.column_stack([0 * t, 0 * t, np.where(t > 0, -.45, .1)])
-    fol(k, P + N * (.008 + .03 * g.random(n))[:, None], D, .078, .13, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42") if k.n != 1 else ("#7f9a52", "#93a05a", "#6f8a48"), curl=-.25, fold=.7, shape=lambda s: np.interp(s, [0, 1], [1, .45]), nt=1, seed=3, tip="#86603c" if k.n in (0, 2) else None, share=.26)
+    fol(k, P + N * (.008 + .03 * g.random(n))[:, None], D, .078, .13, ("#6f9a4a", "#7faa58", "#8a9a4a", "#5f8a42", "#7f9a50", "#9a7444") if k.n != 1 else ("#7f9a52", "#93a05a", "#6f8a48"), curl=-.25, fold=.7, shape=lambda s: np.interp(s, [0, 1], [1, .45]), nt=1, seed=3, share=.21)
     i = g.integers(0, n, f)
     blooms(k, P[i] + N[i] * .07, N[i] + [0, 0, .3] + g.normal(0, .2, (f, 3)), .030 if k.n != 2 else .02, 18 if f < 30 else 12, c, cup=.15, wide=.8, seed=4, share=1, eye="#f0e08a", eye_r=.24)
 
@@ -175,9 +175,9 @@ def hanging_iceplant(k):
 @kind("daisy_tuft", 5, EDGE, "flowers", scale=(.75, 1.25), budget=7000, grown=True)
 def daisy_tuft(k):
     """Santa Barbara daisy, which sows itself into every joint of these walls and steps: a loose cloud of small white daisies that turn pink"""
-    R, h, m, c = k.each([(.26, .16, 110, ("#f2f0ea", "#ecdfe2", "#e6b8c8")), (.36, .20, 170, ("#f2f0ea", "#f2f0ea", "#e8c4d0")), (.18, .12, 44, ("#f2f0ea", "#e2a8bc")), (.30, .14, 90, ("#f2f0ea",)), (.42, .17, 180, ("#f2f0ea", "#eccfd8", "#d89ab2"))])
+    R, h, m, c = k.each([(.26, .16, 110, ("#f2f0ea", "#ecdfe2", "#e6b8c8")), (.36, .20, 170, ("#f2f0ea", "#f2f0ea", "#e8c4d0")), (.18, .12, 44, ("#f2f0ea", "#e2a8bc")), (.30, .14, 90, ("#f2f0ea",)), (.42, .17, 160, ("#f2f0ea", "#eccfd8", "#d89ab2"))])
     g, el = np.random.default_rng((k.seed, 6)), k.each([.8, .6, 1, .7, .55])
-    n = int(1050 * (R / .36) ** 1.2)
+    n = int(min(1050, 1050 * (R / .36) ** 1.2))
     a, q = g.uniform(0, TAU, n), np.sqrt(g.random(n))
     dome = lambda s: h * (1 - s ** 2.4)  # noqa: E731
     P = np.column_stack([np.cos(a) * q * R, np.sin(a) * q * R * el, dome(q) * g.uniform(.1, .92, n)])
@@ -464,7 +464,7 @@ def wall_pots(k):
         O = np.array([x, y, z + h - .015])
         kind_ = k.each([0, 1, 0, 2, 3, 4])
         if kind_ in (0, 4):                                                               # geraniums: round leaves, heads of small flowers
-            m = 46 if kind_ == 0 else 120
+            m = (46 if k.n == 0 else 36) if kind_ == 0 else 120
             R = r * (2.0 if kind_ == 0 else 2.3)
             a, w = np.arange(m) * 2.39996, np.sqrt((np.arange(m) + .5) / m)
             C = O + np.column_stack([np.cos(a) * w * R, np.sin(a) * w * R, .06 + (.09 if kind_ == 0 else .14) * (1 - w ** 2) * g.uniform(.5, 1.1, m) - .05 * w ** 3])
