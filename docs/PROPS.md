@@ -458,6 +458,13 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
 
+**Few materials.** Binding a material costs Babylon about a hundred calls and, without the compiler, some tenths of a millisecond per hundred uniforms. Materials that differ
+only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
+material's block, and the leader puts it on between two draws. Leaves and bark of all trees (`TreeLook` in `trees.ts`), all far trees (`FarLook` in `farTrees.ts`), and the
+materials of the manifest by their flags: plain, mirroring, paint, glass, lamps (`PlainLook` in `plain.ts`). A material with something else of its own (a cut-out, `emissive`,
+the street names) stays alone. Not a texture array: that would hold every picture twice while the large ones arrive, and in one size only. `?nolooks` turns leaves, bark and the
+plain ones back, for comparing.
+
 **Programs.** After the first picture `Gangs.warm()` has the program of every gang made that nobody has seen yet, one every twelve pictures, so that none is made when somebody drives up to the first of its things.
 
 **Spread over pictures.** Which props are drawn at which form is worked out in rounds: `props.ts` begins one, goes on for about a millisecond per picture (`go`), and shows the result all at once (`commit`). Buffers are filled in place;

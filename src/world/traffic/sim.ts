@@ -83,22 +83,26 @@ export class Sim {
   private rnd(): number { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
   private list(p: Path): Car[] { let l = this.on.get(p); if (!l) this.on.set(p, (l = [])); return l; }
 
+  /** New ones come between `near` and `far` metres away, in plain sight only beyond `open`. */
+  readonly reach = { near: NEAR, far: FAR, open: 260 };
+
   /** Keeps about `want` cars around the viewer. `sees` says whether a spot is in the picture. */
   populate(x: number, z: number, want: number, sees: (x: number, z: number) => boolean, first = false): void {
+    const { near, far, open } = this.reach;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i], d = Math.hypot(c.x - x, c.z - z);
       c.still = c.v < 0.3 ? c.still : this.time;
-      if (d > FAR + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
+      if (d > far + 60 || (this.time - c.still > 90 && d > 120 && !sees(c.x, c.z))) this.remove(c);  // left the area, or part of a jam nobody sees
     }
     for (let tries = first ? want * 6 : this.cars.length < want * 0.8 ? 30 : 6; tries > 0 && this.cars.length < want; tries--) {
-      const r = first ? FAR * Math.sqrt(this.rnd()) : NEAR + (FAR - NEAR) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
+      const r = first ? far * Math.sqrt(this.rnd()) : near + (far - near) * Math.sqrt(this.rnd()), t = this.rnd() * 6.2832, cell = this.grid.get(this.key(x + r * Math.cos(t), z + r * Math.sin(t)));
       if (!cell) continue;
       const lane = cell[Math.floor(this.rnd() * cell.length)];
       if (this.rnd() * 3 > lane.lane!.busy || lane.len < 14) continue;
       const s = 5 + this.rnd() * (lane.len - 10), p = { x: 0, z: 0, dx: 0, dz: 0 };
       at(lane, s, p);
       const d = Math.hypot(p.x - x, p.z - z);
-      if (!first && (d < NEAR || (d < 260 && sees(p.x, p.z)))) continue;
+      if (!first && (d < near || (d < open && sees(p.x, p.z)))) continue;
       if (this.list(lane).some((c) => Math.abs(c.s - s) < 13)) continue;
       this.add(lane, s);
     }

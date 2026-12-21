@@ -14,7 +14,8 @@ import { MoverPlugin, type Movers } from "../../core/movers";
 import { track } from "../../core/progress";
 import { view } from "../../core/view";
 import { farFile, type Manifest, loadManifest, loadProps } from "../../props-dev/loader";
-import { Gangs, type Hand, placesOf, storeOf, type Troop } from "../../props-dev/gang";
+import { Gangs, type Hand, looks, placesOf, storeOf, type Troop } from "../../props-dev/gang";
+import { plainLook } from "../../props-dev/plain";
 import type { ShadeWish } from "../../props-dev/glb";
 import { InstanceGlowPlugin } from "../instanceGlow";
 import { SLOTS } from "../props";
@@ -226,6 +227,9 @@ export class Traffic {
       }
       MoverPlugin.on(mat);
       mat.maxSimultaneousLights = 4;
+      plainLook(mat);
+      const lead = looks.get(mat)?.lead;
+      if (lead) MoverPlugin.on(lead as PBRMaterial);
       mesh.isPickable = false;
       mesh.receiveShadows = true;
       const paint = slot === "paint" ? new Float32Array(MOST * 4) : null, glow = lamp ? new Float32Array(MOST) : null;

@@ -68,6 +68,7 @@ export class Riders {
     this.shade = new RidersShade(scene, shadows, night);
     this.net = new Network({ nodes: graph.nodes, edges: this.edges }, approaches, {}, true);
     this.sim = new Sim(this.net, lights, this.bodies);
+    Object.assign(this.sim.reach, { near: 80, far: 220, open: 170 });    // nobody can tell them from further away
   }
   private readonly shade: RidersShade;
   private readonly bodies: { length: number; base: number; share: number }[] = [];
