@@ -564,8 +564,24 @@ vec2 bankAt(vec3 P, vec3 gx, vec3 gy) {
   return vec2(P.z * cos(a) - P.x * sin(a), P.y);
 }
 
+// Ivy from afar: heaps half a metre to two metres wide. One looks across them at a flat angle and sees their fronts one behind the other,
+// so the line of sight is followed down through them. s: metres it goes on from the top of the thicket to the ground. Returns how high it ends, 0 .. 1.
+float ivyHeap(vec2 p) {
+  return clamp((textureLod(gNoise, p * 0.17, g_noise - 3.6).g * 0.62 + textureLod(gNoise, vec2(dot(p, vec2(0.071, 0.045)), dot(p, vec2(-0.045, 0.071))) + vec2(0.3, 0.6), g_noise - 4.6).g * 0.38 - 0.40) * 2.94, 0.0, 1.0);
+}
+float ivyRelief(vec2 p, vec2 s) {
+  float y0 = 1.0, h0 = 0.0;
+  for (int k = 1; k <= 6; k++) {
+    float y = 1.0 - float(k) / 6.0, h = ivyHeap(p - s * y);
+    if (h >= y) return y0 - (y0 - y) * clamp((y0 - h0) / max(y0 - h0 + h - y, 1e-4), 0.0, 1.0);
+    y0 = y; h0 = h;
+  }
+  return 0.0;
+}
+
 // What grows in front of the houses: 2 bark mulch, 3 ivy, 4 gravel, 5 soil and weeds (pipeline/ground_yards.py; 1, lawn, is kind 5).
 void yardSurf(vec2 p, vec3 N, float plant) {
+  vec2 gx = dFdx(p), gy = dFdy(p);
   float big = noiseF(p * 0.071 + 0.4, -3.82), mid = noiseF(p * 0.37 + 0.2, -1.43), fine = noiseF(p * 1.7, 0.77);
   Surf s = layer(12.0, rot(p, 0.8) / 3.0, 0.0);
   vec3 c = mix(s.c, vec3(dot(s.c, vec3(0.33))), 0.4) * vec3(0.098, 0.074, 0.052) * mix(1.0, 0.6, smoothstep(0.35, 0.7, fine * 0.4 + mid * 0.6));
@@ -584,11 +600,19 @@ void yardSurf(vec2 p, vec3 N, float plant) {
   if (k > 0.01) {
     // on a face steeper than about 45 degrees it hangs: larger leaves, darker, with deep shade between them, or it looks like a mown carpet
     bool hangs = N.y + (mid - 0.5) * 0.16 < 0.72;
-    vec2 q = p / (hangs ? 3.1 : 1.8) + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
-    vec4 a = texture2D(gColor, vec3(q, 20.0), -0.6); vec3 d = texture2D(gDetail, vec3(q, 20.0), -0.4).rgb;
+    // Single leaves stand on it to 16 m (ivy.ts), with their shade under them. From there on heaps and hollows have to show that it is no lawn.
+    vec3 v = vPositionW - vEyePosition.xyz; float off = length(v), away = hangs ? 0.0 : smoothstep(6.0, 16.0, off) * smoothstep(0.74, 0.80, N.y), deep = 1.0; vec2 at = p; v /= off;
+    if (away > 0.01) {
+      vec2 s = v.xz * (0.30 * away / max(-dot(v, N), 0.04)); float y = ivyRelief(p, s); at -= s * y;
+      deep = mix(1.0, (0.12 + 1.30 * y) * clamp(1.0 + 0.9 * (y - ivyHeap(at + 0.35 * hazeLight.xy)), 0.55, 1.4), away);
+    }
+    float scale = hangs ? 3.1 : 1.8; vec2 w = normalize(v.xz + 1e-5), q = at / scale + (vec2(noiseF(p * 0.045, -4.47), noiseF(p * 0.045 + 0.5, -4.47)) - 0.5) * 1.4;
+    gx = (gx - w * (dot(gx, w) * 0.7 * away)) / scale; gy = (gy - w * (dot(gy, w) * 0.7 * away)) / scale;        // one looks at the fronts of the heaps, not along them
+    vec4 a = textureGrad(gColor, vec3(q, 20.0), gx * 0.66, gy * 0.66); vec3 d = textureGrad(gDetail, vec3(q, 20.0), gx * 0.76, gy * 0.76).rgb;
     float leaf = k * smoothstep(0.05, 0.12, a.a);
     vec3 i = pow(a.rgb, vec3(2.2)); i = mix(i, vec3(dot(i, vec3(0.3, 0.6, 0.1))) * vec3(0.92, 1.10, 0.62), 0.35) * vec3(0.62, 0.64, 0.58) * (0.75 + 0.5 * mid);
-    if (hangs) i *= 0.72 * mix(0.30, 1.12, smoothstep(0.25, 0.75, a.a)) * mix(0.70, 1.15, fine);
+    if (hangs) i *= 0.72 * mix(0.30, 1.12, smoothstep(0.25, 0.75, a.a)) * mix(0.70, 1.15, fine) * (0.40 + 0.85 * ivyHeap(p * vec2(1.6, 0.9)));
+    else i *= mix(vec3(0.46, 0.48, 0.58), vec3(0.78, 0.84, 1.10), smoothstep(4.0, 16.0, off)) * deep;
     c = mix(c * (1.0 - 0.55 * k), i, leaf); s.n = mix(s.n, (d.xy * 2.0 - 1.0) * 0.9, leaf); r = mix(r, 0.6 + 0.4 * d.z, leaf); ao = mix(ao, (hangs ? 0.12 : 0.35) + (hangs ? 0.88 : 0.65) * smoothstep(0.2, 0.8, a.a), leaf); spec = mix(spec, 0.16, leaf); g_leafy = leaf;
   }
   g_albedo = c; g_rough = r; g_ao = ao; g_normal = vec3(s.n.x, 0.0, s.n.y); g_spec = spec; g_hollow = -0.06; g_soak = 0.55; g_film = 0.66;

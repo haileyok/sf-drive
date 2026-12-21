@@ -57,7 +57,10 @@ class IvyPlugin extends MaterialPluginBase {
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
         #ifdef REFLECTION                                    // the city's own light comes from haze.ts
-        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.5 * mix(0.35, 1.0, vLeaf.y);
+        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.25 * mix(0.35, 1.0, vLeaf.y);
+        #endif
+        #ifdef SPECULARTERM                                  // wax gives a soft gloss; they all lie nearly flat and would turn white together towards the sun. A few shine more
+        finalSpecularScaled *= mix(0.07, 0.30, vLeaf.z * vLeaf.z) * vLeaf.y;
         #endif`,
     };
   }

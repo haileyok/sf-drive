@@ -66,9 +66,11 @@ class WaterPlugin extends MaterialPluginBase {
             vec3 v = P - vEyePosition.xyz; float vl = max(length(v.xz), 0.05), vr = max(-v.y, 0.0) / vl; vec2 vt = v.xz / vl, va = vec2(-vt.y, vt.x);
             vec2 fr = texture2D(wNoise, vec2(dot(P.xz, va) * 0.33, dot(P.xz, vt) * 1.5) + vec2(wTime * 0.05, -wTime * 0.07)).rb - 0.5;
             float side = (dot(R.xz / flat_, va) * 0.10 + fr.y * 0.10) * (1.0 - smoothstep(40.0, 160.0, vl)); vec3 sum = vec3(0.0);
+            // the card reads between two points of the map in 256 steps, and the tenth power below makes stripes of them: another few centimetres aside for every pixel and place
+            float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
             for (float d = 4.0 * (1.0 + 0.12 * fr.x); d < 90.0; d *= 1.17) {
               float t = (8.0 / d - vr) * 0.5 / 0.17;                                   // the tilt it takes, in units of the waves' usual one
-              vec2 u = cityUv(P.xz + (vt + va * side) * d);
+              jit = fract(jit + 0.618034); vec2 u = cityUv(P.xz + (vt + va * side) * d + (jit - 0.5) * 0.12 * (va + vt));
               if (min(u.x, u.y) > 0.0 && max(u.x, u.y) < 1.0) { vec3 q = texture2D(cityLampMap, u).rgb; q *= q; float w = dot(q, vec3(0.3333)); w *= w; sum += q * w * w * exp(-t * t) / d; }   // the map holds the pool on the ground, eight metres wide: only its middle is the lamp
             }
             c += (1.0 - 0.5 * hid) * sum * (1.0 + 0.7 * fr.x) * 150.0 * cityLamp.x;
