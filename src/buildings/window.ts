@@ -329,9 +329,11 @@ vec4 mirrorCity(vec3 P, vec3 N, vec3 R, vec3 amb, float dist) {
     // a crown: a flattened ball whose edge is leaves
     float half_ = s.g - s.b;
     if (half_ > 0.25 && left > 0.05) {
-      float e = half_ - abs(y - s.b), an = atan(d.x, d.y) * 9.0, lf = fnoise(vec2(an, m * 9.0) * 0.37) * 0.6 + fnoise(vec2(an, m * 9.0) * 1.9) * 0.4;
-      float k = smoothstep(0.0, 0.5, min(e, 1.6) / 1.6 + (lf - 0.52) * 1.5) * 0.93, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0);
-      col += left * k * vec3(0.05, 0.075, 0.026) * (0.45 + 1.1 * lf) * (amb * (0.35 + 0.65 * hf) + fSunCol.rgb * (0.12 + 0.75 * hf * hf)); left *= 1.0 - k;
+      // boughs, sprays and leaves, smooth where a pixel is as wide as they are; between them the sky
+      vec2 lv = vec2(dot(p, T), y); float lod = 10.0 + log2(px * t); vec2 n1 = textureLod(fNoise, lv * 0.19 + s.b, lod - 2.4).rg, n2 = textureLod(fNoise, lv * 0.83 + 3.7, lod - 0.3).rg; float n3 = textureLod(fNoise, lv * 2.9 + 1.7, lod + 1.5).g - 0.46;
+      float e = min(half_ - abs(y - s.b), 1.8) / 1.8, lf = (n1.x - 0.5) * 2.3 + (n2.y - 0.46) * 1.1 + n3 * 0.8, soft_ = 0.06 + min(px * t, 0.2);
+      float k = smoothstep(0.4 - soft_, 0.4 + soft_, e * 0.55 + lf * 1.5 + 0.13) * 0.96, hf = clamp((y - s.b) / half_ * 0.5 + 0.5, 0.0, 1.0), sunny = smoothstep(0.35, 0.75, 0.5 + (n1.y - 0.46) * 1.5 + (n2.x - 0.5) * 1.5 + (hf - 0.5) * 0.5);
+      col += left * k * mix(vec3(0.034, 0.052, 0.018), vec3(0.075, 0.105, 0.034), clamp(n2.x * 2.0 - 0.5, 0.0, 1.0)) * (0.25 + 1.2 * n2.y + 1.1 * n3) * (amb * (0.3 + 0.7 * hf) + fSunCol.rgb * (0.05 + 0.95 * sunny)); left *= 1.0 - k;
     }
     // the map's own house reaches up to 3.5 m into the street: nothing counts before the ray has left it, or has gone where it must have
     if (s.r <= s.a + 2.0) away = true;
