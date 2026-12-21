@@ -195,7 +195,17 @@ def pay_station(k):
     f = -.151
     k.box((0, f, .08 + H * .70), (w - .06, .012, H * .42), pc("#d8d6ce") if k.n != 1 else BLACK, .008)
     k.box((0, f - .03, .08 + H * .905), (w - .04, .07, .012), A, .003)                     # a peak over the screen against the sun
-    screen(k, 0, .08 + H * .80, .17, .10, f - .006, "#b8cf9a")
+    sz = .08 + H * .80                                                                     # the screen: a dim page of the lot's own, or asleep and dark in daylight
+    k.box((0, f - .010, sz), (.215, .01, .145), Mat("plastic", "#0c0d0e", .3, wear=.15, dirt=.35), .004)
+    if k.n in (1, 2):
+        k.box((0, f - .0155, sz), (.17, .002, .10), Mat("plastic", "#0b0d0f", .06, wear=0, dirt=.25), 0)
+    else:
+        bg, ink = k.each([("#8fa886", "#16201a"), None, None, ("#9eb2c4", "#131a24")])
+        k.box((0, f - .0155, sz), (.17, .002, .10), Mat("ceramic", lin(bg) * .16, .08, wear=0, dirt=.2, glow=True), 0)
+        k.box((0, f - .0167, sz + .039), (.17, .0004, .022), Mat("plastic", ink, .3, wear=0, dirt=0), 0, detail=True)          # a bar along the top
+        words(k, "ZONE 4172", "Inter", .0085, bg, -.045, f - .0171, sz + .038, .07, detail=True, deep=.0003)
+        words(k, "ENTER PLATE", "Inter", .016, ink, 0, f - .0167, sz + .005, .15, detail=True, deep=.0003)
+        words(k, "$3.50 / HOUR   MAX 4 HRS", "Inter", .0085, ink, 0, f - .0167, sz - .026, .15, detail=True, deep=.0003)
     for i in range(4):
         for j in range(3):
             k.box(((j - 1) * .034 - .04, f - .012, .08 + H * .70 - i * .03), (.025, .01, .021), STEEL, .003)
@@ -223,7 +233,7 @@ def pay_station(k):
         for s in (-1, 1):
             k.box((s * .13, .05, H + .152), (.03, .04, .125), GALV, .004)
         with k.at(0, .05, H + .24, rx=22):                                                   # its cells to the front, where one stands
-            W, L = .56, .38
+            W, L = .38, .27                                                          # a little narrower than the hood
             fr = Mat("steel", "#b0b2b2", .4, wear=.2, dirt=.4)
             for s in (-1, 1):
                 k.box((s * (W / 2 - .012), 0, 0), (.024, L, .032), fr, .002, grain=1), k.box((0, s * (L / 2 - .012), 0), (W - .048, .024, .032), fr, .002, grain=0)
