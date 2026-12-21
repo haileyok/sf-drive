@@ -55,6 +55,8 @@ ZONES = {
     # the streetcars' way down to their tunnel in the middle of Duboce Avenue
     "duboce": [(-1099.7, -986.9, "w"), (-1064.0, -985.1, "w"), (-1040.0, -982.9, "w"), (-1016.0, -980.9, "w"), (-995.0, -979.6, "w"), (-981.5, -978.8, "p"),
                (-982.0, -969.1, "w"), (-1052.5, -975.0, "w"), (-1052.2, -978.4, "w"), (-1100.0, -982.4, "o")],
+    # the T line's way down to its tunnel in the middle of 4th Street
+    "t_line": [(*_sd(1728.4, 1297.0), "w"), (*_sd(1728.4, 1384.0), "o"), (*_sd(1739.2, 1384.0), "w"), (*_sd(1739.2, 1297.0), "p")],
     # the streets under 20th Street's viaduct
     "t20": [(2058.2, -1998.5, "o"), (2320.0, -1981.4, "o"), (2319.0, -1964.6, "o"), (2057.0, -1981.7, "w")],
 }
@@ -77,9 +79,10 @@ _BEALE = [Polygon([_sd(3198, 1118), _sd(3198, 1182), _sd(3227.2, 1182), _sd(3227
 # Where the survey shows neither of the two levels: Duboce's second track lies on a shelf half way down; it goes on the floor of the first.
 VOID = {"duboce": Polygon([(-1056.1, -979.1), (-966.5, -971.6), (-967.1, -964.3), (-1056.8, -971.7)])}
 # Where it sinks over a tunnel's mouth as if the street above were a slope: says nothing about the upper level.
-BLUR = {"duboce": Polygon([(-985.0, -988.0), (-970.5, -988.0), (-970.5, -964.0), (-985.0, -964.0)])}
+BLUR = {"t_line": Polygon([_sd(1725.0, 1270.0), _sd(1725.0, 1297.0), _sd(1742.0, 1297.0), _sd(1742.0, 1270.0)]),
+        "duboce": Polygon([(-985.0, -988.0), (-970.5, -988.0), (-970.5, -964.0), (-985.0, -964.0)])}
 UNDER = {
-    "geary": [("road", None)], "duboce": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
+    "geary": [("road", None)], "duboce": [("road", None)], "t_line": [("road", None)], "geary_w": [("road", None)], "geary_e": [("road", None)],
     "t23": [("road", Polygon([(1141.5, -2643), (1180.5, -2643), (1180.5, -2621), (1141.5, -2621)])), ("path", None)],
     "broadway": [("road", None)], "bryant": [("road", "deck")],
     "fourth": [("water", None)], "third": [("water", None)],

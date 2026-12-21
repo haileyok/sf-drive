@@ -8,6 +8,7 @@ import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import "@babylonjs/core/Materials/standardMaterial";
 import type { Env } from "../../core/env";
+import { onlyShown } from "../../core/drawOrder";
 import { Landmarks } from "../landmarks";
 
 const q = new URLSearchParams(location.search), num = (k: string, d: string) => (q.get(k) ?? d).split(",").map(Number);
@@ -21,7 +22,9 @@ const cam = new UniversalCamera("c", Vector3.Zero(), scene);
 cam.fov = +(q.get("fov") ?? 0.9);
 const sky = new HemisphericLight("h", Vector3.Up(), scene);
 sky.intensity = night ? 0.01 : 0.9;
+onlyShown(scene);
 const marks = new Landmarks(scene, env, null);
+window.__street = 0; // all that is near, at once
 marks.start();
 const kind = (await (await fetch("assets/landmarks/manifest.json")).json()).kinds[q.get("name") ?? "castro_theatre"];
 const W = ([x, y, z]: number[]) => { const c = Math.cos(kind.heading), s = Math.sin(kind.heading); return new Vector3(kind.x + x * c + z * s, kind.base_y + y, kind.z - x * s + z * c); };

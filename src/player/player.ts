@@ -9,6 +9,7 @@ import type { Drive } from "../game/drive";
 import type { Props } from "../world/props";
 import type { StreetLights } from "../world/streetLights";
 import type { Traffic } from "../world/traffic/traffic";
+import { BESIDE, Entry, FACING, Fade, SPAN } from "./entry";
 import { Figure } from "./figure";
 import { LampShade } from "./lampShade";
 import { Shops } from "./shops";
@@ -41,6 +42,13 @@ export class Player {
   private wished = false;
   private stands = false;
   private inCar = false;
+  private entry: Entry | null = null; private blend: Fade | null = null;
+  /** getting in (1) or out (-1) of the car, or on the way to its door; what is to happen then */
+  private act: { way: 1 | -1; walks: number; t: number; go: () => void; via: number[][]; /** how near she came to the next place, and for how long she has come no nearer */ near: number; stuck: number } | null = null;
+  /** the car has been brought: she gets in as soon as it stands where it belongs */
+  private soon: { n: number; go: () => void } | null = null;
+  /** the camera's place and look of before, for going over from one view to the other */
+  private readonly view = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 0.87, left: 0, span: 1 };
   private readonly solid: (Box & { crown?: number })[] = [];
   private readonly trees: { x: number; y: number; z: number; r: number }[] = [];
   private readonly close: { x: number; z: number; hx: number; hz: number; a: number; b: number; v: number }[] = [];
@@ -56,8 +64,8 @@ export class Player {
     this.dark = document.createElement("div");
     this.dark.style.cssText = "position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .22s;z-index:3";
     document.body.append(this.dark);
-    addEventListener("keydown", (e) => { if (e.code === "KeyG" && !e.repeat && !drive.on) { if (this.lost) camera.walking = !camera.walking; else this.toggle(); } });
-    drive.enter = (go) => this.fade(go);
+    addEventListener("keydown", (e) => { if (e.code === "KeyG" && !e.repeat && !drive.on && !this.act) { if (this.lost) camera.walking = !camera.walking; else this.toggle(); } });
+    drive.enter = (go) => { if (!this.steps(go)) this.fade(() => { const walks = this.on; go(); if (walks && drive.on) this.soon = { n: 3, go }; }); };
   }
 
   async load(): Promise<void> {
@@ -75,7 +83,7 @@ export class Player {
     this.lampShade?.dispose(); this.figure?.dispose();
     this.camera.walking = this.on || (this.wished && !this.drive.on);
     this.figure = this.walker = this.lampShade = this.person = null;
-    this.on = this.stands = this.wished = this.inCar = false; this.lost = true;
+    this.on = this.stands = this.wished = this.inCar = false; this.lost = true; this.act = null;
     if (this.traffic.guest) this.traffic.guest.driven = false;
   }
 
@@ -92,7 +100,7 @@ export class Player {
     this.walker.block = (w, x, z) => this.keepOut(w, x, z);
     this.tail = new Tail(figure.rig, ["tail2", "tail3", "tail4"], [0, 1.3, -0.105], [0.42, 0.2, 0.12]);
     this.hem = new Hem(figure.rig);
-    this.seat = new Seat(figure.rig);
+    this.seat = new Seat(figure.rig); this.entry = new Entry(figure.rig, this.seat); this.blend = new Fade(figure.rig);
     this.lampShade = new LampShade(this.scene, figure.rig, this.env, this.lamps, ground.level);
     figure.looks.lamp = this.lampShade.lamp;
     await this.lampShade.ready();
@@ -128,6 +136,51 @@ export class Player {
     return false;
   }
 
+  /** a place in the car's axes, in the world */
+  private beside(x: number, z: number): [number, number] {
+    const m = this.traffic.guest!.m, y = Math.hypot(m[8], m[10]) || 1, s = m[8] / y, c = m[10] / y;
+    return [m[12] + c * x + s * z, m[14] - s * x + c * z];
+  }
+
+  /** Gets in or out through the door, if there is a way to it; false: it has to go without. */
+  private steps(go: () => void): boolean {
+    const { drive, walker: w, traffic } = this, g = traffic.guest;
+    if (this.act) return true;                                          // in the middle of it
+    if (!w || !g || !this.stands || this.lost) return false;
+    if (drive.on) {
+      if (drive.view === 2 || !this.room()) return false;
+      this.act = { way: -1, walks: 0, t: SPAN, go, via: [], near: 1e9, stuck: 0 }; this.blend!.keep(this.figure!.world, 0.2);
+      return true;
+    }
+    if (!this.on || !this.room()) return false;
+    // round the car, by the nearer end of it
+    const m = g.m, rx = w.x - m[12], rz = w.z - m[14], y = Math.hypot(m[8], m[10]) || 1, s = m[8] / y, c = m[10] / y, x = rx * c - rz * s, z = rx * s + rz * c;
+    if (Math.hypot(x, z) > 9) return false;
+    const via: number[][] = [], end = z > 0.4 ? 2.75 : -2.8;
+    if (x > -0.9) { if (Math.abs(z) < 2.6 && x > 0) via.push([1.5, end]); via.push([-1.5, end]); }
+    else if (z > 0.6 && x > -1.9) via.push([-1.75, 0.3]);
+    via.push([BESIDE[0], BESIDE[1]]);
+    this.act = { way: 1, walks: 7, t: 0, go, via, near: 1e9, stuck: 0 };
+    return true;
+  }
+
+  /** Is there room to stand at the driver's door? */
+  private room(): boolean {
+    const [x, z] = this.beside(BESIDE[0], BESIDE[1]), near: Box[] = [];
+    this.props.solids(x, z, 4, near);
+    for (const o of this.traffic.sim?.cars ?? []) if (Math.hypot(o.x - x, o.z - z) < 9) near.push({ x: o.x, z: o.z, heading: o.heading, length: o.length + (o.v > 1 ? 6 : 0), width: 1.82, v: o.v });
+    return !this.taken(x, z) && !near.some((o) => { const dx = x - o.x, dz = z - o.z, s = Math.sin(o.heading), c = Math.cos(o.heading); return Math.abs(dx * s + dz * c) < o.length / 2 + 0.4 && Math.abs(dx * c - dz * s) < o.width / 2 + 0.4; });
+  }
+
+  /** The car has just come from elsewhere: she stands at its door and gets in like everybody. */
+  private waits(go: () => void): void {
+    if (!this.room()) return;
+    go();                                                              // out of it again
+    const [x, z] = this.beside(BESIDE[0], BESIDE[1]), c = this.camera, m = this.traffic.guest!.m, yaw = Math.atan2(m[8], m[10]);
+    this.walker!.reset(x, z, yaw + FACING); this.stands = this.wished = this.on = true; c.walking = false; this.inCar = false; this.ty = NaN; this.back = 0; c.yaw = yaw + 0.45; c.pitch = 0.14; this.sx = 1e9;
+    this.act = { way: 1, walks: 0, t: 0, go, via: [], near: 1e9, stuck: 0 };
+  }
+
   private fade(go: () => void): void {
     if (!this.on && !(this.drive.on && this.stands)) { go(); return; }
     this.dark.style.opacity = "1";
@@ -136,15 +189,18 @@ export class Player {
 
   /** once per frame, after the camera's own step and the car's */
   step(dt: number): void {
+    if (this.soon && --this.soon.n <= 0) { const { go } = this.soon; this.soon = null; if (this.drive.on) this.waits(go); }
     const { figure, walker, drive, camera: c } = this;
     if (!figure || !walker) return;
     const t0 = performance.now(), guest = this.traffic.guest;
     if (guest) guest.driven = true;
-    if (drive.on && guest) {
+    if (this.act && !this.act.walks && guest) this.through(dt);
+    else if (drive.on && guest) {
       this.inCar = true; this.on = false; this.person = null;
       this.seat!.pose(guest.turn ?? 0, drive.car.u, dt);
       figure.hang(this.seat!.place(guest.m));
       figure.looks.blink = 0; figure.looks.shops.fill(0);
+      this.blend!.mix(figure.world, dt);
       figure.finish(false);
       this.lampShade!.update(0, 0, 0, figure.world, false);
       figure.shown = drive.view !== 2;
@@ -159,7 +215,8 @@ export class Player {
       const far = Math.hypot(walker.x - c.position.x, walker.z - c.position.z);
       if (!this.on && far > 220) { figure.shown = false; this.lampShade!.update(0, 0, 0, figure.world, false); return; }
       let wx = 0, wz = 0, pace = WALK;
-      if (this.on) {
+      if (this.on && this.act) [wx, wz] = this.goes(dt);
+      else if (this.on) {
         const k = (q: string) => (c.keys.has(q) ? 1 : 0), pad = navigator.getGamepads?.()[0], dead = (v = 0) => (Math.abs(v) < 0.15 ? 0 : v);
         const f = k("KeyW") - k("KeyS") - dead(pad?.axes[1]), r = k("KeyD") - k("KeyA") + dead(pad?.axes[0]), sy = Math.sin(c.yaw), cy = Math.cos(c.yaw), l = Math.max(1, Math.hypot(f, r));
         c.yaw += (k("ArrowRight") - k("ArrowLeft") + dead(pad?.axes[2]) * 1.6) * dt * 1.7;
@@ -179,12 +236,84 @@ export class Player {
       this.hem!.step(dt, figure.world);
       figure.looks.blink = walker.blink;
       this.shops?.at(walker.x, walker.z, this.env.hours, this.env.night, figure.looks.shops);
+      this.blend!.mix(figure.world, dt);
       figure.finish();
       if (this.on) this.follow(dt); else figure.shown = true;
       this.lampShade!.update(walker.x, walker.y, walker.z, figure.world, far < 60);
       figure.level(Math.hypot(walker.x - c.position.x, walker.y + 1 - c.position.y, walker.z - c.position.z));
     }
+    this.glide(dt);
     this.cost += (performance.now() - t0 - this.cost) * 0.05;
+  }
+
+  /** on the way to the door: where to walk; whoever steers her off it, stays outside */
+  private goes(dt: number): [number, number] {
+    const a = this.act!, w = this.walker!, k = this.camera.keys;
+    if (k.has("KeyW") || k.has("KeyA") || k.has("KeyS") || k.has("KeyD")) { this.act = null; return [0, 0]; }
+    a.walks = Math.max(0.01, a.walks - dt);
+    const last = a.via.length === 1, [x, z] = this.beside(a.via[0][0], a.via[0][1]), dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz);
+    if (d < a.near - 0.02) { a.near = d; a.stuck = 0; } else if ((a.stuck += dt) > 1) a.walks = 0.01;                        // no way through
+    if (a.walks <= 0.01) { const go = a.go; this.act = null; this.fade(go); return [0, 0]; }
+    if (d < (last ? 0.16 : 0.45)) {
+      if (!last) { a.via.shift(); a.near = 1e9; return [dx / d, dz / d]; }
+      a.walks = 0; a.t = 0;
+      this.blend!.keep(this.figure!.world, 0.4);
+      return [0, 0];
+    }
+    const l = d * Math.max(1, 0.5 / d);                                 // slower for the last half metre
+    return [dx / l, dz / l];
+  }
+
+  /** through the door */
+  private through(dt: number): void {
+    const { figure, walker: w, drive, entry, traffic, camera: c } = this, a = this.act!, g = traffic.guest!, e = entry!;
+    if (a.way < 0 && drive.on) {                                          // the car comes to a stop first, by its handbrake
+      this.keepView(1.1);
+      a.go(); c.walking = false; this.inCar = true; this.wished = this.on = true; c.yaw = drive.car.yaw + 0.5; c.pitch = 0.16; this.ty = NaN; this.idle = 0;
+    }
+    const waits = a.way < 0 && drive.car.speed > 0.35;
+    if (!waits) a.t += dt * a.way;
+    const done = a.way > 0 ? a.t >= SPAN : a.t <= 0, m = g.m, [ox, oz] = this.beside(-1.2, -0.3);
+    // the road beside the car, seen from the car
+    const ground = (this.walls.step(ox, oz, this.heights.walkAt(ox, oz)) - m[13]) / Math.max(0.5, m[5]) - (m[1] * -1.2 + m[9] * -0.3);
+    const world = e.pose(Math.max(0, Math.min(SPAN, a.t)), Math.max(-0.2, Math.min(0.25, ground)), m, g.turn ?? 0);
+    figure!.hang(world);
+    g.door = { left: e.door, right: 0 };
+    this.blend!.mix(world, dt);
+    figure!.looks.blink = 0;
+    figure!.finish(false);
+    // where the camera and the cars think she is
+    const [hx, hz] = this.beside(e.hip[0], e.hip[2]), yaw = Math.atan2(m[8], m[10]);
+    w!.x = hx; w!.z = hz; w!.y = Math.min(this.heights.walkAt(ox, oz), m[13] + 0.3) - Math.max(0, 0.9 - e.hip[1]) * 0.35;
+    const o = (this.person = e.t > 2 ? null : this.own); if (o) { o.x = hx; o.z = hz; o.vx = o.vz = 0; }
+    this.walls.around(hx, hz);
+    this.follow(dt); figure!.shown = true;
+    this.lampShade!.update(hx, w!.y, hz, figure!.world, true);
+    figure!.level(Math.hypot(hx - c.position.x, w!.y + 1 - c.position.y, hz - c.position.z));
+    if (!done) return;
+    this.act = null; g.door = { left: 0, right: 0 };
+    this.blend!.keep(figure!.world, 0.35);
+    if (a.way > 0) { this.keepView(1.2); a.go(); return; }
+    this.inCar = false;
+    const [x, z] = this.beside(BESIDE[0], BESIDE[1]);
+    w!.reset(x, z, yaw + FACING); this.tail!.reset(); this.hem!.reset(); this.stands = this.wished = this.on = true; c.walking = false; this.sx = 1e9;
+  }
+
+  private keepView(seconds: number): void {
+    const { camera: c, view: v } = this;
+    v.x = c.position.x; v.y = c.position.y; v.z = c.position.z; v.yaw = c.rotation.y; v.pitch = c.rotation.x; v.fov = c.fov; v.left = seconds; v.span = seconds;
+  }
+
+  /** the camera goes over from where it was to where it wants to be */
+  private glide(dt: number): void {
+    const { camera: c, view: v } = this;
+    if (v.left <= 0) return;
+    v.left -= dt;
+    const u = Math.max(0, v.left / v.span), k = u * u * (3 - 2 * u), p = c.position, yaw = c.rotation.y, d = turned(v.yaw - yaw);
+    p.set(p.x + (v.x - p.x) * k, p.y + (v.y - p.y) * k, p.z + (v.z - p.z) * k);
+    p.y = Math.max(p.y, this.heights.walkAt(p.x, p.z) + 0.4);
+    c.rotation.set(c.rotation.x + (v.pitch - c.rotation.x) * k, yaw + d * k, 0);
+    c.fov += (v.fov - c.fov) * k;
   }
 
   /** what stands around her, looked up again now and then */

@@ -36,7 +36,7 @@ async function main(): Promise<void> {
 
   const meta = JSON.parse(readFileSync(`${data}/height.json`, "utf8")) as HeightMeta, raw = readFileSync(`${data}/height.bin`), T = new Uint16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer), ground = T.slice(), top = readFileSync(solid);
   for (let i = 0; i < T.length; i++) T[i] = Math.max(0, Math.min(65535, T[i] - Math.round(0.4 / meta.scale) + (top[i] * 0.5) / meta.scale));
-  const guard: { onmessage?: (e: unknown) => void; postMessage(m: { x: number; y: number; z: number; lift: number; slope: Float32Array }): void } = { postMessage(m) { soon.push(() => { const known = lookAround(T, meta, m.x, m.y, m.z, m.lift, m.slope); this.onmessage?.({ data: { ...m, known, cost: 0 } }); }); } };
+  const guard: { onmessage?: (e: unknown) => void; postMessage(m: { x: number; y: number; z: number; lift: number; slope: Float32Array }): void } = { postMessage(m) { soon.push(() => { const known = lookAround(T, T, meta, m.x, m.y, m.z, m.lift, m.slope); this.onmessage?.({ data: { ...m, known, cost: 0 } }); }); } };
   view.horizon = new (Horizon as unknown as new (w: unknown) => Horizon)(guard);
   const high = (x: number, z: number) => meta.base + meta.scale * ground[Math.round((z - meta.z0) / meta.step) * meta.nx + Math.round((x - meta.x0) / meta.step)] + 1.7;
 

@@ -19,8 +19,9 @@ import { FRAME_ORDER, ONE_CUT } from "../props-dev/trees";
 import { casterLayers } from "../core/shadowCull";
 import { cost, refine } from "../core/finer";
 import { loadArray } from "../core/textures";
+import { whenIdle } from "../core/turns";
 import { enlist } from "../core/crew";
-import { byChoice, Pieces, view } from "../core/view";
+import { byChoice, Pieces, view, type News } from "../core/view";
 import { type Form, type Library, REACH, STRIDE } from "./itemBuild";
 import { fromPack, openPack } from "./itemFile";
 import { TilePool } from "./tilePool";
@@ -271,7 +272,9 @@ const GLOW = NIGHT.item;
 const GLOW_IN = 2.4;
 
 /** All of one form in one square of the map. */
-interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean }
+interface Square { form: Form; i: number; j: number; d: number; far: number; meshes: Mesh[]; state: "asked" | "coming" | "there"; left: number; gone: boolean;
+  /** the sky form: whether it shows */
+  shows: boolean }
 /** 64 m of the map: which forms show, and the parts of 16 m, one bit each, that show fine */
 interface Cell { d: number; shows: "large" | "small" | "coarse" | "first"; fine: number }
 
@@ -283,6 +286,8 @@ export class Items {
   /** squares of 256 m with something that stands above the roofs or lies on the bay, and how far away it is still worth drawing */
   private high: [i: number, j: number, far: number][] = [];
   private readonly cells = new Map<number, Cell>();
+  /** counts whenever another form shows somewhere */
+  private readonly news: News = { n: 0 };
   /** built, but not on the graphics card yet */
   private readonly queue: { q: Square; data: MeshData }[] = [];
   private solid: PBRMaterial | null = null;
@@ -347,15 +352,10 @@ export class Items {
     return this.solid !== null && this.x < 1e9 && !this.stir && this.settled;
   }
 
-  /** What can wait until the first picture is there: small steps in what a frame leaves over, at most four in one, and one while somebody drives. */
+  /** What can wait until the first picture is there. */
   private async later(work: (turn: () => Promise<void>) => Promise<void>): Promise<void> {
     while (this.early) await new Promise((go) => setTimeout(go, 500));
-    let left: IdleDeadline | null = null, had = 0;
-    await work(async () => {
-      if (left && ++had < 4 && view.speed <= 3 && left.timeRemaining() > 3) return;
-      left = await new Promise<IdleDeadline | null>((go) => (typeof requestIdleCallback === "function" ? requestIdleCallback(go, { timeout: 120 }) : requestAnimationFrame(() => go(null))));
-      had = 0;
-    }).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
+    await work(whenIdle()).catch((e: Error) => console.warn("the large pictures of the items didn't come:", e));
   }
 
   /** The coarse and fine forms around the camera are there. */
@@ -394,7 +394,7 @@ export class Items {
       const d = this.away(size, i, j, x, z, up), k = key(i, j);
       // whatever shows in the first form also gets its coarse one, or it would lose something in the next moment
       if (d > Math.min(form === "coarse" && !this.early && this.squares.first.has(k) ? RING : reach, far) || all.has(k)) return;
-      const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
+      const q: Square = { form, i, j, d, far, meshes: [], state: "asked", left: 0, gone: false, shows: false }, ti = high ? 0 : Math.floor(i / per), tj = high ? 0 : Math.floor(j / per);
       all.set(k, q);
       void this.pool.request({ type: "items", url: `data/items/${high ? "tall" : `${ti}_${tj}`}.json`, lib: new URL("assets/items/", document.baseURI).href, form, cell: [i - ti * per, j - tj * per, size], ...(form === "first" ? { eye: [x - ti * TILE, z - tj * TILE], first } : {}) }, () => (q.gone ? Infinity : q.d)).then((got) => {
         if (q.gone) return;
@@ -422,15 +422,21 @@ export class Items {
   /** Which form shows in each cell. A finer one takes over in the frame in which all of it is there. */
   private show(x: number, z: number, up: number): void {
     const size = 64, { reach, keep } = FORMS.large, r = Math.ceil(reach / size), i0 = Math.floor(x / size), j0 = Math.floor(z / size);
-    for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) if (!this.cells.has(key(i, j)) && this.away(size, i, j, x, z, up) <= reach) this.cells.set(key(i, j), { d: 0, shows: "large", fine: 0 });
+    for (let j = j0 - r; j <= j0 + r; j++) for (let i = i0 - r; i <= i0 + r; i++) if (!this.cells.has(key(i, j)) && this.away(size, i, j, x, z, up) <= reach) { this.cells.set(key(i, j), { d: 0, shows: "large", fine: 0 }); this.news.n++; }
     for (const [k, q] of this.squares.first) if (this.there("coarse", q.i, q.j)) { this.drop(q); this.squares.first.delete(k); }
     for (const [k, c] of this.cells) {
       const i = Math.floor(k / 8192) - 4096, j = (k % 8192) - 4096;
       c.d = this.away(size, i, j, x, z, up);
-      if (c.d > keep) { this.cells.delete(k); continue; }
+      if (c.d > keep) { this.cells.delete(k); this.news.n++; continue; }
+      const { shows, fine } = c;
       c.shows = this.there("coarse", i, j) ? "coarse" : this.there("first", i, j) ? "first" : this.there("small", i, j) ? "small" : "large";
       c.fine = 0;
       if (c.shows === "coarse" && c.d <= FORMS.fine.keep) for (let b = 0; b < 16; b++) if (this.there("fine", i * 4 + (b & 3), j * 4 + (b >> 2))) c.fine |= 1 << b;
+      if (c.shows !== shows || c.fine !== fine) this.news.n++;
+    }
+    for (const q of this.squares.sky.values()) {
+      const shows = q.d < q.far + 100 && !this.there("tall", q.i, q.j);
+      if (shows !== q.shows) { q.shows = shows; this.news.n++; }
     }
   }
 
@@ -475,7 +481,7 @@ export class Items {
     // the cells of this mesh; they come and go, so they are looked up
     const cells = this.cells, part = q.form === "fine" ? 1 << ((((q.i % 4) + 4) % 4) + 4 * (((q.j % 4) + 4) % 4)) : 0, own = q.form === "fine" ? key(q.i >> 2, q.j >> 2) : key(q.i, q.j);
     const shows: Record<Form, (tag: number) => boolean> = {
-      sky: () => q.d < q.far + 100 && !this.there("tall", q.i, q.j),
+      sky: () => q.shows,
       tall: () => true,
       fine: () => { const c = cells.get(own); return c !== undefined && (c.fine & part) !== 0; },
       coarse: (tag) => { const c = cells.get(own); return c?.shows === "coarse" && !((c.fine >> tag) & 1) && (view.pass !== "shadow" || view.map === 0 || c.fine !== 0); },
@@ -484,8 +490,8 @@ export class Items {
       // beyond the reach of small things there is nothing that casts a shadow either
       large: (tag) => { const c = cells.get(key(q.i * 2 + (tag & 1), q.j * 2 + (tag >> 1))); return c !== undefined && (c.shows === "small" || (c.shows === "large" && view.pass !== "shadow")); },
     };
-    byChoice(m, new Pieces(d.pieces!, x, 0, z, shows[q.form]));
-    enlist("items", m, { shadows: q.form === "sky" ? null : this.shadows });
+    byChoice(m, new Pieces(d.pieces!, x, 0, z, shows[q.form], this.news));
+    enlist("items", m, { shadows: q.form === "sky" ? null : this.shadows, news: this.news });
     return m;
   }
 }

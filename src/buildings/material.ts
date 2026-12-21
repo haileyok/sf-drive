@@ -13,7 +13,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Env } from "../core/env";
 import type { Sky } from "../core/sky";
 import { quality } from "../core/quality";
-import { fillArray, LayerTexture } from "../core/textures";
+import { type Bundle, fillArray, LayerTexture, openBundle } from "../core/textures";
 import { CITY_LIGHT_GLSL, bindCityLight, CITY_LIGHT_SAMPLERS, CITY_LIGHT_UNIFORMS } from "../world/cityLight";
 import { FarArray } from "./far";
 import { DEEP_ROOMS, LAYERS, ROOMS, USE } from "./layers";
@@ -32,7 +32,7 @@ export const roomSeen = new WeakSet<AbstractMesh>();
 /** The facades' texture arrays (core/textures.ts); `left`: how many layers are still to come. */
 class LayerArray extends LayerTexture {
   left: number;
-  constructor(scene: Scene, name: string, private readonly size: number, private readonly urls: string[], aniso: number, later = false) {
+  constructor(scene: Scene, name: string, private readonly size: number, private readonly urls: string[], aniso: number, later = false, private readonly bundle?: Bundle) {
     super(scene, name);
     this.wrapU = this.wrapV = Texture.WRAP_ADDRESSMODE;
     this.anisotropicFilteringLevel = aniso;
@@ -40,7 +40,7 @@ class LayerArray extends LayerTexture {
     if (!later) void this.fill();
   }
   fill(turn?: () => Promise<void>): Promise<void> {
-    return fillArray(this, this.size, this.urls, { had: () => this.left--, lenient: true }, turn).finally(() => this.left--);
+    return fillArray(this, this.size, this.urls, { had: () => this.left--, lenient: true, many: 16, bundle: this.bundle }, turn).finally(() => this.left--);
   }
 }
 
@@ -70,7 +70,7 @@ export class FacadePlugin extends MaterialPluginBase {
     if (walls) { this._enable(true); return; }
     this.albedo = new LayerArray(scene, "facade albedo", 1024, LAYERS.map((l) => `${DIR}a_${l.name}.webp`), 12);
     this.detail = new LayerArray(scene, "facade detail", 1024, LAYERS.map((l) => `${DIR}n_${l.name}.webp`), 8);
-    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1);
+    this.rooms = new LayerArray(scene, "facade rooms", 512, Array.from({ length: ROOMS }, (_, i) => `${DIR}w_${i}.webp`), 1, false, openBundle(`${DIR}rooms.bin`));
     this.shops = new LayerArray(scene, "facade shops", quality(scene.getEngine() as Engine, new URLSearchParams(location.search)).tex < 2048 ? 512 : 1024, Array.from({ length: DEEP_ROOMS * 4 }, (_, i) => `${DIR}r_${(i >> 2) * 5 + (i & 3)}.webp`), 2, true);
     this.far = new FarArray(scene, "facade far", Array.from({ length: DEEP_ROOMS }, (_, i) => `${DIR}d_${i}.webp`));
     this._enable(true);

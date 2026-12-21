@@ -16,7 +16,8 @@ const LUX = 0.0031;
 /**
  * Dirt and floodlight of a landmark, both baked (blender/landmarks/weather.py) and laid over its walls by a second set of UVs.
  * `dirt`: 204 = clean, less = soot, rain marks, a damp foot, more = washed. `light`: the root of what falls on the wall at night, with the shadows of
- * cornices and columns. Small pieces have both in their corners: colour, and in alpha the root of the light.
+ * cornices and columns. Small pieces have both in their corners: colour, and in alpha the root of the light. A second UV below zero is no place in the
+ * sheets but the strength of what the corner gives off: the hulls of all buildings share one material.
  */
 export class Wear extends MaterialPluginBase {
   dirt: BaseTexture;
@@ -49,19 +50,21 @@ export class Wear extends MaterialPluginBase {
   override getCustomCode(type: string): Record<string, string> {
     return type === "vertex"
       ? {
-          CUSTOM_VERTEX_DEFINITIONS: "varying vec3 vWear;",
+          CUSTOM_VERTEX_DEFINITIONS: "varying vec3 vWear; varying float vGlow;",
           CUSTOM_VERTEX_MAIN_END: `vWear = vec3(0.0, 0.0, 1.0);
+          vGlow = 1.0;
           #ifdef UV2
-          vWear.xy = uv2;
+          if (uv2.x < 0.0) vGlow = -uv2.x; else vWear.xy = uv2;
           #endif
           #ifdef VERTEXCOLOR
           vWear.z = color.a;
           #endif`,
         }
       : {
-          CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vWear; uniform sampler2D lmDirt; uniform sampler2D lmLight;",
+          CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vWear; varying float vGlow; uniform sampler2D lmDirt; uniform sampler2D lmLight;",
           CUSTOM_FRAGMENT_UPDATE_ALPHA: `surfaceAlbedo *= pow(vec3(texture2D(lmDirt, vWear.xy).r * 1.25), vec3(0.90, 1.0, 1.14)); // soot is brown`,
-          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
+          CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive *= vGlow;
+          if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
             vec3 lm_root = texture2D(lmLight, vWear.xy).rgb * vWear.z;
             finalDiffuse += baseColor * lm_root * lm_root * lmLamp.rgb;
           }`,

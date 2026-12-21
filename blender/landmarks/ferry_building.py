@@ -1032,24 +1032,24 @@ def night():
     L, W = [], "#ffd9a6"
     P = [AX + q * (P0 + P1 * i) for q in (-1, 1) for i in range(NB + 1)]
     for x in P:
-        L.append(dict(at=(x, -VF - 1.75, .5), to=(x, -VF - .3, 13.4), cd=9000, cone=50, blend=1.0, size=.12, color=W))
+        L.append(dict(at=(x, -VF - 1.75, .8), to=(x, -VF - .3, 13.4), cd=6500, cone=50, blend=1.0, size=.12, color=W))
     for q in (-1, 1):
         for b in PAIR:
-            L.append(dict(at=(AX + q * b, -VP - 2.4, .5), to=(AX + q * b, -VP - .5, 14.5), cd=15000, cone=52, blend=1.0, size=.12, color=W))
+            L.append(dict(at=(AX + q * b, -VP - 2.4, .8), to=(AX + q * b, -VP - .5, 14.5), cd=10500, cone=52, blend=1.0, size=.12, color=W))
     for x in (-88, -54, -20, 20, 54, 88):
-        L.append(dict(at=(x, -58, 9), to=(x, -20, 11), cd=46000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
+        L.append(dict(at=(x, -46, 5), to=(x, -20, 9), cd=20000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
     for x in (-80, -40, 0, 40, 80):  # quay
-        L.append(dict(at=(x, 58, 8), to=(x, 29, 9), cd=24000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
+        L.append(dict(at=(x, 50, 6), to=(x, 29, 9), cd=14000, cone=100, blend=1.0, size=.4, color="#ffe2ba"))
     for a in (0, 90, 180, 270):
         c, s = math.cos(math.radians(a)), math.sin(math.radians(a))
         p = lambda x, y, z: (AX + x * c - y * s, -TV + x * s + y * c, z)
         far_ = 13 if a else 14
         for q in (-1, 1):
-            L.append(dict(at=p(q * 6, -far_, 17.5), to=p(q * 1.5, -5, 40), cd=62000, cone=100, blend=1.0, size=.3, color=W))
-            L.append(dict(at=p(q * 2.2, -5.05, 45.95), to=p(q * 2.0, -4.6, 53), cd=1500, cone=100, blend=1.0, size=.1, color=W))
-            L.append(dict(at=p(q * 2.0, -4.55, 53.9), to=p(q * 1.6, -2.9, 60), cd=2600, cone=100, blend=1.0, size=.1, color=W))
-        L.append(dict(at=p(0, -2.9, 61.9), to=p(0, -1.7, 66), cd=1300, cone=110, blend=1.0, size=.1, color=W))
-        L.append(dict(at=p(0, -2.05, 66.9), to=p(0, -1.0, 71), cd=900, cone=110, blend=1.0, size=.1, color=W))
+            L.append(dict(at=p(q * 6, -far_, 17.5), to=p(q * 1.5, -5, 32), cd=27000, cone=96, blend=1.0, size=.3, color=W))
+            L.append(dict(at=p(q * 2.2, -5.05, 45.95), to=p(q * 2.0, -4.6, 53), cd=1000, cone=100, blend=1.0, size=.1, color=W))
+            L.append(dict(at=p(q * 2.0, -4.55, 53.9), to=p(q * 1.6, -2.9, 60), cd=1700, cone=100, blend=1.0, size=.1, color=W))
+        L.append(dict(at=p(0, -2.9, 61.9), to=p(0, -1.7, 66), cd=900, cone=110, blend=1.0, size=.1, color=W))
+        L.append(dict(at=p(0, -2.05, 66.9), to=p(0, -1.0, 71), cd=620, cone=110, blend=1.0, size=.1, color=W))
     return dict(lamps=L)
 
 

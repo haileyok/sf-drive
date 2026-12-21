@@ -1,10 +1,11 @@
-"""Squares and forecourts with their own paving, where the map says that people walk on an area (highway=pedestrian, place=square).
+"""Squares and forecourts with their own paving, where the map says that people walk on an area (highway=pedestrian, place=square), and the concrete lids
+of the covered reservoirs.
 
   from ground_plazas import load, split, sign
   load()       # [(polygon, sign, number)], none over another
 
-What a path's two numbers mean (groundMaterial.ts, plazaSurf): sign 6 slabs in panels, 7 brick, 8 stripes of light and dark setts;
-number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1).
+What a path's two numbers mean (groundMaterial.ts, plazaSurf): sign 6 slabs in panels, 7 brick, 8 stripes of light and dark setts, 9 a reservoir's lid;
+number = direction in radians, 0 .. pi, + 4 * variant: how bright the slabs and lids are (0 .. 7), bands across the brick (1), dark brick at the foot of a wall (2), wide stripes (1).
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from shapely.geometry import Polygon
 
 from common import CORE, WORK
 
-SLABS, BRICK, STRIPES = 6, 7, 8
+SLABS, BRICK, STRIPES, LID = 6, 7, 8, 9
 # seen in the picture from the air; these come first
 HAND = [
     (Polygon([(1893.6, 1854.7), (1904.7, 1845.7), (1874.5, 1813.0), (1863.4, 1822.4)]), STRIPES, 0.82, 0),      # the way to the Ferry Building
@@ -41,6 +42,12 @@ def load():
     px = (CORE[2] - CORE[0]) / air.shape[1]
     rows = []
     for g, t in areas:
+        if lid(g, t) and core.contains(g):
+            x, z = (v.ravel() for v in np.meshgrid(np.arange(g.bounds[0], g.bounds[2], 1.5), np.arange(g.bounds[1], g.bounds[3], 1.5)))
+            m = shapely.contains_xy(g, x, z)
+            c = air[((z[m] - CORE[1]) / px).astype(int), ((x[m] - CORE[0]) / px).astype(int)].astype(float).mean(1)
+            rows.append((len(HAND), g.area, g, LID, _turn(g), int(np.clip(round((np.median(c) - 125) / 10), 0, 7))))
+            continue
         if not (t.get("highway") == "pedestrian" or t.get("place") == "square" or t.get("highway") == "footway" and t.get("area") == "yes"):
             continue
         by = next((h for h in HAND if h[0] in (t.get("osm"), t.get("name"))), None)
@@ -68,6 +75,33 @@ def load():
             if p.geom_type == "Polygon" and p.area > 3:
                 out.append((p, s, float(np.round(a % np.pi, 3)) + 4 * v))
         taken = taken.union(g)
+    return out
+
+
+def lid(g, t):
+    """Is the area a covered reservoir with its lid in the open?"""
+    return t.get("man_made") == "reservoir_covered" and t.get("location") != "underground" and "building" not in t and g.area > 300
+
+
+def rims(level):
+    """A low upstand of concrete round each lid, in the form of ground_walls.py. level(p) -> height of the ground at points."""
+    import ground_walls as gw
+
+    out = []
+    for g, s, _ in load():
+        if s != LID:
+            continue
+        c = np.asarray(shapely.geometry.polygon.orient(g.simplify(0.1)).exterior.coords)
+        for a, b in zip(c[:-1], c[1:]):
+            L = float(np.hypot(*(b - a)))
+            if L < 0.3:
+                continue
+            k = max(int(round(L / 6)), 1) + 1
+            p = a + (b - a) * np.linspace(0, 1, k)[:, None]
+            n = np.tile([-(b - a)[1] / L, (b - a)[0] / L], (k, 1))
+            y = level(p)
+            out.append(dict(p=p, off=n, foot=y, back=y - 0.02, top=np.full(k, y.max() + 0.34), s=np.linspace(0, L, k), up=True, cap=0.08, over=0.0, thick=0.35, wild=False,
+                            look=(gw.POURED, 2), fp=p, fn=n, fy=y))
     return out
 
 
