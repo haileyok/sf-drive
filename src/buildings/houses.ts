@@ -13,6 +13,7 @@ import type { Scene } from "@babylonjs/core/scene";
 import "@babylonjs/core/Shaders/shadowMap.vertex";
 import { I0, I1, J0, J1, TILE, X0, X1, Z0, Z1 } from "../core/extent";
 import type { MeshData } from "../core/sfm";
+import { facing, GROUPS, lit, NOON, PAIRS, UNIT } from "./facing";
 import type { HouseMesh } from "./sink";
 import { trouble } from "../core/report";
 import { byChoice, view } from "../core/view";
@@ -20,7 +21,7 @@ import type { TilePool } from "../world/tilePool";
 import { type FacadeMaterial, nearFade, roomSeen } from "./material";
 import { PLACE_GLSL } from "./pack";
 import { PER, ROOM } from "./space";
-import { BLOCK, ROW } from "./types";
+import { BLOCK, HOUSES, ROW } from "./types";
 
 /*
  * All houses lie in a few large buffers, whatever their level of detail, and one call per buffer draws those that a pass sees: some twenty
@@ -33,6 +34,8 @@ import { BLOCK, ROW } from "./types";
  * over everything that stands in it, the glass with what it mirrors. Neither throws a shadow. From afar room and glass are one picture.
  *
  * The maps of the sun get plainer forms (sink.ts), and only of houses whose shadow falls on something that can be seen from here.
+ *
+ * What looks away from the eye, or from the sun, isn't drawn at all: the triangles are sorted by where they look (facing.ts), house by house, block by block or tile by tile.
  */
 
 /** Walls and glass: two shaders of one material. Panes to look through: two more. */
@@ -92,7 +95,11 @@ class Runs {
   n = 0;
   all = 0;
   private end = -1;
-  clear(): void { this.n = this.all = 0; this.end = -1; }
+  /** nothing between the last piece and the next may be drawn */
+  private apart = true;
+  clear(): void { this.n = this.all = 0; this.end = -1; this.apart = true; }
+  /** What comes next belongs to something else. */
+  part(): void { this.apart = true; }
   add(start: number, count: number): void {
     if (!count) return;
     this.all += count;
@@ -103,6 +110,25 @@ class Runs {
       this.count[this.n++] = count;
     }
     this.end = start + count;
+    this.apart = false;
+  }
+  /**
+   * Of the triangles that begin at `start` those of the groups `see` has from place `at` on (how many numbers, then pairs). C: where in them each group begins, from place `o` on, `step`
+   * numbers for each. What looks away and lies between two pieces of one tile or house is drawn as well where that is cheaper than one piece more.
+   */
+  faces(start: number, C: Uint32Array, o: number, step: number, see: Uint8Array, at: number): void {
+    for (let i = at + 1, n = see[at] + at; i <= n; i += 2) {
+      const a = C[o + see[i] * step], b = C[o + see[i + 1] * step], gap = start + a - this.end;
+      if (a === b) continue;
+      if (gap > 0 && gap <= BRIDGE && !this.apart) { this.count[this.n - 1] += gap; this.all += gap; this.end += gap; }
+      this.add(start + a, b - a);
+    }
+  }
+  /** The same for the houses h0 to h1 - 1 of a block. */
+  some(start: number, C: Uint32Array, o: number, h0: number, h1: number, see: Uint8Array, at: number): void {
+    const n = see[at] + at;
+    for (let i = at + 1; i <= n; i += 2)
+      for (let q = o + see[i] * HOUSES, e = o + see[i + 1] * HOUSES; q < e; q += HOUSES) this.add(start + C[q + h0], C[q + h1] - C[q + h0]);
   }
   draw(e: AbstractEngine): void {
     const E = e as unknown as { _gl: WebGL2RenderingContext; applyStates(): void; _reportDrawCall(): void }, gl = E._gl;
@@ -141,6 +167,8 @@ class Page {
   private readonly vb: WebGLBuffer;
   private readonly ib: WebGLBuffer;
   readonly bytes: number;
+  /** whether it is in the maps of the sun */
+  casts = false;
 
   constructor(readonly name: string, scene: Scene, material: Material, over: Material | null, readonly layout: Attribute[], nv: number, ni: number, rank: number, lists: () => void) {
     const engine = scene.getEngine(), gl = (this.gl = (engine as unknown as { _gl: WebGL2RenderingContext })._gl), T = gl.COPY_WRITE_BUFFER;
@@ -228,10 +256,20 @@ class Shifter {
   }
 }
 
-/** Where a tile or a house lies in the buffers. `uses`: which part of its indices is for the picture, the finest map and the other maps (sink.ts). */
-interface Span { page: Page; v: number; nv: number; start: number; count: number; uses: number[] }
-const PICTURE = 0, FINEST = 2, MAPS = 4;
-type Body = [walls: Span | null, glass: Span | null, panes: Span | null];
+/** So many indices are drawn for nothing rather than begin another piece: on a Mac each is a call of its own, and that costs as much as some hundred triangles. */
+const BRIDGE = 3 * Number(new URLSearchParams(location.search).get("bridge") ?? 150);
+
+/** Where a tile or a house lies in the buffers. `faces`, `shade`: where in its indices each group of triangles begins, for the picture and for the maps of the sun (sink.ts). */
+interface Span { page: Page; v: number; nv: number; start: number; count: number; faces: Uint32Array; shade: Uint32Array | null }
+/** Numbers for each unit in `seen`, and for each block in the tables of a tile. */
+const SEEN = 1 + PAIRS * 2, SIZE = GROUPS * HOUSES;
+/** All groups. */
+const ALL = new Uint8Array([2, 0, GROUPS]);
+/**
+ * The meshes of a tile or a house: walls, glass, panes. For each of its units (a block of a tile, a part of a house, or all of it) what is known of it (facing.ts), which groups the eye may see, how
+ * many numbers first, and up to which `path` that holds; then the same for the sun, and for which `day`. `step`: numbers per group in the tables.
+ */
+interface Body { spans: (Span | null)[]; units: Float32Array; n: number; step: number; seen: Uint8Array; good: Float64Array; lit: Uint8Array; day: number }
 
 /** Forms of a house: part of its tile, level 0, level 0 with joinery. */
 const TILED = 0, OWN = 1, FINE = 2;
@@ -319,6 +357,8 @@ export class Houses {
   calmBytes = 0.9e6;
   /** ?thick: the maps of the sun get all that the picture gets, for comparing pictures. */
   private readonly thick = new URLSearchParams(location.search).has("thick");
+  /** ?allfaces: what looks away gets drawn as well, for the same purpose. */
+  private every = new URLSearchParams(location.search).has("allfaces");
   /** Tiles farther away than this aren't loaded at all: for tests. */
   limit = Infinity;
 
@@ -398,6 +438,11 @@ export class Houses {
   private readonly open = new Int32Array(16);
   private opens = 0;
   private wide = 0.035;
+  /** metres that the eye has gone from one list of the picture to the next */
+  private path = 0;
+  /** where the sun stood when everybody was asked last what it lights: direction, then the way to it and the tangent of its height; and how often they have been asked */
+  private readonly sun = [0, 0, 0, 0, 0];
+  private day = 0;
 
   constructor(private readonly scene: Scene, private readonly pool: TilePool, private readonly material: FacadeMaterial, private readonly shadows: CascadedShadowGenerator | null, detail = 1) {
     this.reach = { fine: 27 * Math.min(1, detail + 0.1), own: 120 * detail, one: 500 * detail, two: 1400 * detail };
@@ -445,6 +490,8 @@ export class Houses {
   get settled(): boolean {
     return this.calm;
   }
+  get allFaces(): boolean { return this.every; }
+  set allFaces(v: boolean) { this.every = v; this.pictured++; this.formed++; }
 
   /** `yaw`: where the first picture looks, in radians from north to the east. */
   update(x: number, y: number, z: number, yaw = -Infinity): void {
@@ -621,7 +668,7 @@ export class Houses {
     if (!S) return;
     for (let b = 0, o = 0; b < S.own.length; b++, o += BLOCK) {
       let any = 0;
-      for (let h = S.B[o + 12], e = h + S.B[o + 13]; h < e; h++) if (S.now[h] !== TILED || S.next[h] !== NONE) any = 1;
+      for (let h = S.B[o + 6], e = h + S.B[o + 7]; h < e; h++) if (S.now[h] !== TILED || S.next[h] !== NONE) any = 1;
       S.own[b] = any;
     }
   }
@@ -648,7 +695,7 @@ export class Houses {
           if (level === 3) { t.state[3] = "there"; this.fit(k, d); } else t.state[level] = "none";
           return;
         }
-        t.body[level] = b.some((e) => e) ? b : null;
+        t.body[level] = b.spans.some((e) => e) ? b : null;
         t.state[level] = "there";
         if (level === 1) t.street = this.street(of("table"), of("blocks"));
         else if (level === 3) this.fit(k, d);
@@ -711,16 +758,17 @@ export class Houses {
   // ------------------------------------------------------------------------------------------------ buffers
 
   private free(b: Body | null): void {
-    for (const s of b ?? []) if (s) { s.page.verts.give(s.v, s.nv); s.page.index.give(s.start, s.count); }
+    for (const s of b?.spans ?? []) if (s) { s.page.verts.give(s.v, s.nv); s.page.index.give(s.start, s.count); }
   }
 
   /** Room for all meshes of a job, or for none. */
   private place(j: Job): boolean {
-    const b: Body = [null, null, null], by: number[] = [];
+    const units = (j.meshes[0] as HouseMesh | undefined)?.units ?? new Float32Array(0), n = units.length / UNIT, b: Body = { spans: [null, null, null], units, n, step: j.group === 1 ? HOUSES : 1, seen: new Uint8Array(n * SEEN), good: new Float64Array(n).fill(-1), lit: new Uint8Array(n * SEEN), day: 0 }, by: number[] = [];
     for (const d of j.meshes) {
       const kind = kindOf(d), page = this.pages[j.group][kind], nv = d.vertexCount, count = d.index.length, v = page.verts.take(nv), start = v < 0 ? -1 : page.index.take(count);
       if (start < 0) { if (v >= 0) page.verts.give(v, nv); this.free(b); return false; }
-      b[kind] = { page, v, nv, start, count, uses: (d as HouseMesh).uses };
+      const { faces, shade } = d as HouseMesh;
+      b.spans[kind] = { page, v, nv, start, count, faces, shade };
       by.push(v);
     }
     j.body = b;
@@ -749,7 +797,7 @@ export class Houses {
   private page(group: number, kind: number, size: number): Page {
     const page = new Page(`${["near", "1", "2", "3"][group]} ${NAMES[kind]}`, this.scene, this.material, kind === PANES ? this.material.panes : null, kind ? [...base(group > 0), ...GLASS] : base(group > 0), Math.ceil(size), Math.ceil(size * PER[group]), group * 10 + kind, () => this.lists());
     // near by, the walls' plain forms close the windows as well
-    if (kind === 0 || group > 1 || (this.thick && kind !== PANES)) this.shadows?.addShadowCaster(page.meshes[STEADY]);
+    if ((page.casts = kind === 0 || group > 1 || (this.thick && kind !== PANES))) this.shadows?.addShadowCaster(page.meshes[STEADY]);
     return page;
   }
 
@@ -782,7 +830,7 @@ export class Houses {
       }
       begun++;
       while (left > 3 && j.mesh < j.meshes.length) {
-        const d = j.meshes[j.mesh], { page, v, start } = j.body![kindOf(d)]!, last = page.layout.length;
+        const d = j.meshes[j.mesh], { page, v, start } = j.body!.spans[kindOf(d)]!, last = page.layout.length;
         if (j.part === last && !j.shifted) break;
         const n = page.write(d, j.part, v, start, j.from, left);
         left -= n;
@@ -896,7 +944,7 @@ export class Houses {
     if (!S) return 0;
     let n = 0, seen = false;
     for (let b = 0, q = 0; b < S.hid.length; b++, q += BLOCK)
-      for (let h = S.B[q + 12], e = h + S.B[q + 13]; h < e; h++) {
+      for (let h = S.B[q + 6], e = h + S.B[q + 7]; h < e; h++) {
         const o = h * ROW + 7, T = S.T, hid = S.hid[b] || (n++, H.hides(T[o], T[o + 1], T[o + 2], T[o + 3], T[o + 4] + slack * 0.15, T[o + 5], slack)) ? 1 : 0;
         if (hid === S.hidden[h]) continue;
         S.hidden[h] = hid;
@@ -921,8 +969,10 @@ export class Houses {
   private lists(): void {
     if (view.turn === this.turn) return;
     this.turn = view.turn;
-    const q = view.pass === "picture" ? 0 : view.map < 0 ? 5 : 1 + view.map, M = this.made[q], forms = q ? this.formed : this.pictured, veil = M.veil !== this.veiled && (this.rush || this.frame - M.frame >= PATIENCE);
-    if (M.forms === forms && !veil && !this.moved(q)) return;
+    const q = view.pass === "picture" ? 0 : view.map < 0 ? 5 : 1 + view.map, M = this.made[q], veil = M.veil !== this.veiled && (this.rush || this.frame - M.frame >= PATIENCE), gone = this.moved(q);
+    if (q && q < 5) this.noon();
+    const forms = q ? this.formed : this.pictured;
+    if (M.forms === forms && !veil && !gone) return;
     if (q) this.others(q); else this.picture();
     M.forms = forms;
     M.veil = this.veiled;
@@ -964,6 +1014,7 @@ export class Houses {
       for (let k = 0; k < 3; k++) S[o + k] = ((f * V[k * 4 + up] + V[k * 4 + 2]) / l) * c + V[k * 4 + 2] * s;
       S[o + 3] = room - (S[o] * e.x + S[o + 1] * e.y + S[o + 2] * e.z);
     }
+    this.path += went;
     K.set([V[2], V[6], V[10], V[1], V[5], V[9], e.x, e.y, e.z, P[0] + P[5] * 100, room, c]);
     return true;
   }
@@ -985,41 +1036,106 @@ export class Houses {
     return true;
   }
 
-  private add(b: Body | null | undefined, to: number, use: number): void {
+  /** Has the sun gone farther than what is known of its light allows? */
+  private noon(): void {
+    const d = this.shadows!.getLight().getShadowDirection(), S = this.sun;
+    if (d.x * S[0] + d.y * S[1] + d.z * S[2] > NOON) return;
+    const l = Math.hypot(d.x, d.y, d.z) || 1, flat = Math.hypot(d.x, d.z);
+    S[0] = d.x / l; S[1] = d.y / l; S[2] = d.z / l;
+    S[3] = Math.atan2(-d.z, -d.x); S[4] = Math.min(1e3, Math.max(0, -d.y) / Math.max(flat, 1e-6));
+    this.day++;
+    this.formed++;
+  }
+
+  /** Where in `seen` it says which groups of this unit the eye may see until the next lists are made. */
+  private faces(b: Body, unit: number): number {
+    const at = unit * SEEN, K = this.made[0].for, room = K[10];
+    if (this.path + room <= b.good[unit]) return at;
+    const o = unit * UNIT, U = b.units, d = Math.hypot(K[6] - U[o], K[8] - U[o + 1]) - U[o + 4] - U[o + 5], slack = room + Math.max(3, d * 0.04);
+    b.seen[at] = facing(U, o, K[6], K[7], K[8], slack, b.seen, at + 1);
+    b.good[unit] = this.path + slack;
+    return at;
+  }
+
+  /** Is this unit in the picture? */
+  private holds(U: Float32Array, o: number): boolean {
+    const S = this.sides, x = U[o], z = U[o + 1], c = U[o + 2], s = U[o + 3], hu = U[o + 4], hv = U[o + 5];
+    for (let i = 0; i < 16; i += 4) {
+      const a = S[i], e = S[i + 2];
+      if (a * x + e * z + S[i + 3] + S[i + 1] * (S[i + 1] > 0 ? U[o + 7] : U[o + 6]) + Math.abs(a * c + e * s) * hu + Math.abs(e * c - a * s) * hv < 0) return false;
+    }
+    return true;
+  }
+
+  /** All that the eye sees of a tile or of a house. */
+  private show(b: Body | null | undefined, to: number): void {
     if (!b) return;
-    for (let i = 0; i < 3; i++) { const s = b[i]; if (s) s.page.runs[to].add(s.start + s.uses[use], s.uses[use + 1]); }
+    const every = this.every, see = every ? ALL : b.seen, step = b.step;
+    for (const s of b.spans) s?.page.runs[to].part();
+    for (let u = 0; u < b.n; u++) {
+      if (b.n > 1 && !view.off && !this.holds(b.units, u * UNIT)) continue;
+      const at = every ? 0 : this.faces(b, u);
+      for (let i = 0; i < 3; i++) { const s = b.spans[i]; if (s) s.page.runs[to].faces(s.start, s.faces, u * GROUPS * step, step, see, at); }
+    }
+  }
+
+  /** The same for a map of the sun, or for the mirror. `whole`: all that is in the picture; `fine`: what only the finest map gets as well. */
+  private cast(b: Body | null | undefined, to: number, whole: boolean, fine: boolean): void {
+    if (!b) return;
+    const some = !whole && !this.every, see = some ? this.sunlit(b) : ALL, { step, n } = b;
+    for (let i = 0; i < 3; i++) {
+      const s = b.spans[i], C = !s ? null : whole || (!s.shade && s.page.casts) ? s.faces : s.shade;
+      if (!s || !C) continue;
+      // a single house has two lists for the sun, the first of them for the finest map alone
+      const two = C === s.shade && step === 1, R = s.page.runs[to];
+      R.part();
+      for (let k = two && !fine ? n : 0, e = two ? 2 * n : n; k < e; k++) R.faces(s.start, C, k * GROUPS * step, step, see, some ? (k < n ? k : k - n) * SEEN : 0);
+    }
+  }
+  /** Says for each unit which groups the sun may light. */
+  private sunlit(b: Body): Uint8Array {
+    if (b.day !== this.day) { b.day = this.day; for (let u = 0; u < b.n; u++) b.lit[u * SEEN] = lit(b.units, u * UNIT, this.sun[3], this.sun[4], b.lit, u * SEEN + 1); }
+    return b.lit;
   }
 
   private picture(): void {
     for (const p of this.flat) for (let i = 0; i < 3; i++) p.runs[i].clear();
-    const all = view.off, box = this.box;
+    const all = view.off, box = this.box, every = this.every;
     for (const k of this.order) {
       const t = this.tiles[k];
       if (t.now === NOTHING || (this.hid[k] && !all)) continue;
       if (!all && !this.through(box, k * 6)) continue;
-      if (t.next >= 0) { this.add(t.body[t.now], GOING, PICTURE); this.add(t.body[t.next], COMING, PICTURE); continue; }
+      if (t.next >= 0) { this.show(t.body[t.now], GOING); this.show(t.body[t.next], COMING); continue; }
       const one = t.now === 1 ? t.body[1] : null, S = t.street;
-      if (!one || !S) { this.add(t.body[t.now], STEADY, PICTURE); continue; }
-      const [walls, glass] = one, W = walls?.page.runs[STEADY], G = glass?.page.runs[STEADY], ws = walls?.start ?? 0, gs = glass?.start ?? 0, { B, T } = S;
+      if (!one || !S) { this.show(t.body[t.now], STEADY); continue; }
+      const [walls, glass] = one.spans, W = walls?.page.runs, G = glass?.page.runs, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = walls?.faces as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = every ? ALL : one.seen;
+      W?.[STEADY].part(); G?.[STEADY].part();
       for (let b = 0, q = 0; b < S.hid.length; b++, q += BLOCK) {
         if ((S.hid[b] && !all) || (!all && !this.inside(B, q))) continue;
-        if (!S.own[b]) { W?.add(ws + B[q + 6], B[q + 7]); G?.add(gs + B[q + 8], B[q + 9]); continue; }
-        for (let h = B[q + 12], e = h + B[q + 13]; h < e; h++) {
-          const f = S.now[h], n = S.next[h], o = h * ROW;
-          if (f !== TILED && !all && !this.inside(T, o + 7)) continue;
-          if (n === NONE) { if (f === TILED) { W?.add(ws + T[o + 13], T[o + 14]); G?.add(gs + T[o + 15], T[o + 16]); } else this.add(S.body[f][h], STEADY, PICTURE); continue; }
-          for (const [form, to] of [[f, GOING], [n, COMING]]) {
-            if (form !== TILED) this.add(S.body[form][h], to, PICTURE);
-            else { walls?.page.runs[to].add(ws + T[o + 13], T[o + 14]); glass?.page.runs[to].add(gs + T[o + 15], T[o + 16]); }
+        const at = every ? 0 : this.faces(one, b), o = b * SIZE;
+        if (!S.own[b]) { W?.[STEADY].faces(ws, wf, o, HOUSES, see, at); G?.[STEADY].faces(gs, gf, o, HOUSES, see, at); continue; }
+        // neighbours that are part of the tile go together, and nothing that lies between them
+        W?.[STEADY].part(); G?.[STEADY].part();
+        const first = B[q + 6], n = B[q + 7];
+        for (let i = 0, from = -1; i <= n; i++) {
+          const h = first + i, f = i < n ? S.now[h] : NONE, c = i < n ? S.next[h] : NONE;
+          if (f === TILED && c === NONE) { if (from < 0) from = i; continue; }
+          if (from >= 0) { W?.[STEADY].some(ws, wf, o, from, i, see, at); G?.[STEADY].some(gs, gf, o, from, i, see, at); from = -1; }
+          if (i === n || (f !== TILED && !all && !this.inside(T, h * ROW + 7))) continue;
+          if (c === NONE) { this.show(S.body[f][h], STEADY); continue; }
+          for (const [form, to] of [[f, GOING], [c, COMING]]) {
+            if (form !== TILED) this.show(S.body[form][h], to);
+            else { W?.[to].some(ws, wf, o, i, i + 1, see, at); G?.[to].some(gs, gf, o, i, i + 1, see, at); }
           }
         }
+        W?.[STEADY].part(); G?.[STEADY].part();
       }
     }
   }
 
   /** The lists of a map of the sun (1 to 4), or of the mirror (5). */
   private others(q: number): void {
-    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, use = whole ? PICTURE : MAPS, box = this.box;
+    const to = MAP + q - 1, map = q - 1, mirror = q === 5, K = this.made[q].for, all = view.off, whole = mirror || this.thick, box = this.box, some = !whole && !this.every;
     for (const p of this.flat) p.runs[to].clear();
     // half the width of what the map covers, and how much wider it is taken
     const u = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[0], K[1], K[2]), v = mirror ? 1 : 1 + DRIFT[map] * Math.hypot(K[4], K[5], K[6]), a = Math.abs(K[0]), b = Math.abs(K[1]), c = Math.abs(K[2]), d = Math.abs(K[4]), e = Math.abs(K[5]), f = Math.abs(K[6]);
@@ -1033,18 +1149,27 @@ export class Houses {
       const t = this.tiles[k];
       if (t.now === NOTHING || (!all && (mirror ? this.hid[k] : this.dark[k])) || !(all || sees(box, k * 6))) continue;
       // the mirror of the cars, and the widest map
-      if ((mirror || map === 3) && t.state[3] === "there") { this.add(t.body[3], to, PICTURE); continue; }
+      if ((mirror || map === 3) && t.state[3] === "there") { this.cast(t.body[3], to, whole, false); continue; }
       const one = t.now === 1 ? t.body[1] : null, S = t.street;
-      if (!one || !S) { this.add(t.body[t.now], to, use); continue; }
-      const [walls, glass] = one, W = walls?.page.runs[to], G = whole ? glass?.page.runs[to] : undefined, ws = walls?.start ?? 0, gs = glass?.start ?? 0, { B, T } = S, i = whole ? 0 : 4;
+      if (!one || !S) { this.cast(t.body[t.now], to, whole, false); continue; }
+      const [walls, glass] = one.spans, W = walls?.page.runs[to], G = whole ? glass?.page.runs[to] : undefined, ws = walls?.start ?? 0, gs = glass?.start ?? 0, wf = (whole ? walls?.faces : walls?.shade) as Uint32Array, gf = glass?.faces as Uint32Array, { B, T } = S, see = some ? this.sunlit(one) : ALL;
+      W?.part(); G?.part();
       for (let r = 0, p = 0; r < S.dark.length; r++, p += BLOCK) {
         if (!all && ((S.dark[r] && !mirror) || !sees(B, p))) continue;
-        if (!S.own[r] || map === 2) { W?.add(ws + B[p + 6 + i], B[p + 7 + i]); G?.add(gs + B[p + 8], B[p + 9]); continue; }
-        for (let h = B[p + 12], end = h + B[p + 13]; h < end; h++) {
-          const form = S.now[h], o = h * ROW;
-          // level 0 stands farther off than the finest map reaches: only what is large throws a shadow into it
-          if (form === TILED) { W?.add(ws + T[o + 13 + i], T[o + 14 + i]); G?.add(gs + T[o + 15], T[o + 16]); } else if (all || sees(T, o + 7)) this.add(S.body[form][h], to, whole ? PICTURE : map === 0 && form === FINE ? FINEST : MAPS);
+        const o = r * SIZE, at = some ? r * SEEN : 0;
+        if (!S.own[r] || map === 2) { W?.faces(ws, wf, o, HOUSES, see, at); G?.faces(gs, gf, o, HOUSES, see, at); continue; }
+        const first = B[p + 6], n = B[p + 7];
+        for (let i = 0, from = -1; i <= n; i++) {
+          if (i < n && S.now[first + i] === TILED) { if (from < 0) from = i; continue; }
+          if (from >= 0) { W?.some(ws, wf, o, from, i, see, at); G?.some(gs, gf, o, from, i, see, at); from = -1; }
         }
+        for (let h = first; h < first + n; h++) {
+          const form = S.now[h];
+          if (form === TILED || !(all || sees(T, h * ROW + 7))) continue;
+          // level 0 stands farther off than the finest map reaches: only what is large throws a shadow into it
+          this.cast(S.body[form][h], to, whole, map === 0 && form === FINE);
+        }
+        W?.part(); G?.part();
       }
     }
   }

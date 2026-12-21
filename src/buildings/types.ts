@@ -72,6 +72,6 @@ export interface TileJson {
 export type Lod = 0 | 1 | 2 | 3;
 
 /** Numbers per building in the table of `buildTile`. */
-export const ROW = 19;
-/** Numbers per block of neighbouring houses: box, first index and count in the walls, in the glass, and in the walls for the sun, then the first of its rows and how many. */
-export const BLOCK = 14;
+export const ROW = 13;
+/** Numbers per block of neighbouring houses: box, the first of its rows and how many, HOUSES at the most. */
+export const BLOCK = 8, HOUSES = 8;

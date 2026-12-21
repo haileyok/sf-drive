@@ -6,7 +6,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { TILE, X0, X1, Z0, Z1 } from "../../core/extent";
 import { buildTile, furnish } from "../index";
 import { PER, ROOM } from "../space";
-import type { TileJson } from "../types";
+import { ROW, type TileJson } from "../types";
 
 const [dir, share = "0.55", goods] = process.argv.slice(2), city = share === "city", KEEP = [156, 625, 1750, 1e9], FINE = 46;
 /** vertices and indices of walls, glass, panes */
@@ -23,7 +23,7 @@ for (const f of readdirSync(dir).filter((n) => /^-?\d+_-?\d+\.json$/.test(n))) {
   const json = JSON.parse(readFileSync(`${dir}/${f}`, "utf8")) as TileJson, [i, j] = f.slice(0, -5).split("_").map(Number);
   if (city) { tiles.push({ x: 0, z: 0, by: [none(), none(), none(), count(buildTile(json, 3))], houses: [] }); continue; }
   const one = buildTile(json, 1, { rows: true }), T = (one.pop(), one.pop()!).attributes.table.data, t = { x: i * TILE, z: j * TILE, by: [none(), count(one), count(buildTile(json, 2)), count(buildTile(json, 3))], houses: [] as (typeof tiles)[0]["houses"] };
-  for (let k = 0; k < T.length; k += 19) {
+  for (let k = 0; k < T.length; k += ROW) {
     const at = (o: number) => [T[k + o] + t.x, T[k + o + 2] + t.z, T[k + o + 3] + t.x, T[k + o + 5] + t.z];
     if (T[k + 10] > T[k + 7]) t.houses.push({ front: at(1), box: at(7), by: [count(buildTile(json, 0, { ids: [T[k]] })), count(buildTile(json, 0, { ids: [T[k]], fine: true }))] });
   }

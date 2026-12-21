@@ -239,7 +239,7 @@ call per buffer draws the parts that a pass sees (`byChoice` in `core/view.ts`):
 how full they get over the city, `?room=0.4` makes them smaller for tests); if one is full, the houses farthest away go back to a plainer form. Vertices are packed (`pack.ts`): 28 bytes near by, 24 from level 1
 on, 12 more with windows. While one drives at most 0.9 MB a frame go to the card, and above 12 m/s no new joinery and level 0 only within 70 m.
 Script: nothing is looked at again before the eye has gone far enough to change the answer (`way`, `due`), houses are numbers in typed arrays, eight neighbours are one block with one box and
-one piece of the index list, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
+one piece of the index list that is sorted by where the triangles look, and each pass keeps its list until its view has moved out of the margin it was made with. `dev/cost.ts` measures it in Node without a compiler, as the player's browser
 runs it: 0.3 ms a picture at 15 m/s, 0.03 standing. New per-house work in a frame has to go through the same doors. The page of a tile
 (`data/buildings/{i}_{j}.json`) is all that is fetched, 9 MB for the whole city, the nearest first; the workers build the rest.
 Before the first picture only the tiles come that it shows: near ones, and farther away those ahead that the horizon doesn't hide, whose height `solid.webp` tells beforehand (`Horizon.roofs`,
@@ -254,8 +254,14 @@ pixels a start at another place would need.
 - level 0, to 120 m: bay windows, cornices, insets, doors, garages, stoops as geometry. 3,000 to 4,000 triangles.
 - level 1, to 500 m: flat walls with the full facade shader, bays and roofs in shape. 340 triangles.
 - level 2, to 1400 m, and level 3 beyond: one sheet per wall with its windows, on ever simpler outlines. 60 and 23 triangles.
-Joinery and level 0 are built house by house (`ask.ids`, `ask.fine`); the table that comes with level 1 (`ask.rows`) says where each house lies in its tile,
+Joinery and level 0 are built house by house (`ask.ids`, `ask.fine`); the tables that come with level 1 (`ask.rows`) say where each house lies in its tile,
 so that it can be left out there. A change of level dissolves within 0.35 s: the shader compares the same noise with both forms, so each pixel shows one of them.
+What looks away from the eye isn't drawn: half of all triangles, and near the camera, where large houses are cut up into parts of some 16 m and those beside the picture stay away as well, up to
+two thirds. `facing.ts` sorts the triangles of each unit (a block of eight houses, a far tile, a house or a part of it) into 33 groups by where they face, in an order that makes what is seen at once
+few pieces of the index list, and answers from ten numbers a unit which groups an eye may see that stays within so many metres; `houses.ts` keeps the answer until the eye has gone farther. Pieces with
+less than 150 triangles between them are drawn as one (`?bridge`), because on a Mac each is a call of its own. The maps of the sun do the same with its direction. What stands in a shop counts as looking
+where the shop's front looks. A vertex shader that moves corners has to be known to `kinds()`, or its triangles go missing. `?allfaces` (or `houses.allFaces = true`) draws everything, for comparing;
+`dev/facing.ts` looks for triangles that are left out and could be seen, from random places.
 The mirror of the cars and the widest shadow map see level 3. No program is new after loading: all levels share two, the shops' panes add two.
 Shadows: the maps of the sun don't get what the picture shows. `sink.ts` sorts the triangles of the three finest levels by what they are for (`SEEN`, `NEAR`, `CAST`, `SHADE`):
 whatever is too thin to throw a shadow (window frames, mouldings, dentils) is for the picture alone, a cornice or a post gets an outline of a few edges, a bracket a

@@ -7,5 +7,5 @@ const TILES = (I1 - I0) * (J1 - J0);
  * finds no room there cannot be seen from afar. dev/room.ts says how full they get; run it whenever there are new tiles, and keep the last one below 80 %.
  */
 export const ROOM = [[1700e3, 160e3, 24e3], [1900e3, 340e3], [1300e3, 320e3], [4100 * TILES, 2150 * TILES]];
-/** Indices for each vertex. */
-export const PER = [1.75, 1.95, 1.6, 1.6];
+/** Indices for each vertex. Next to the camera the walls list the triangles of the sun's maps a second time, see sink.ts. */
+export const PER = [2.3, 1.95, 1.6, 1.6];
