@@ -629,6 +629,7 @@ def beds():
     on = ~np.isnan(surface(c, True)[0])
     c, under = c[on], under[on]
     gx, gz = m.grad(c[:, 0], c[:, 1], 1.0)
+    gx = np.where(np.hypot(gx, gz) < .5, 1.0, gx)                    # as far from one kerb as from the other
     u = np.c_[gx, gz]                                                # across the sidewalk, towards the road
     t = np.c_[gz, -gx]
     room = -m.curb(c[:, 0], c[:, 1])                                 # to the kerb line
