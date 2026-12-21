@@ -1851,7 +1851,16 @@ def _plain(p):
     face = np.abs(n @ a) > .9 * np.linalg.norm(n, axis=1).clip(1e-12)
     if np.ptp(p["V"] @ a) > .12 or face.sum() < .2 * len(face):
         return p
-    return dict(p, T=p["T"][face], uv=p["uv"][face])
+    V, T, C = p["V"], p["T"][face], p["uv"][face]
+    if len(T) > 260:            # rounded letters of a long line: points nearer together than a twentieth of their height become one
+        _, one, inv = np.unique(np.rint(V / (p["text"] * .05)).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        T = one[inv.ravel()[T]]
+        ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
+        old = face_normals(V, p["T"][face])[ok]
+        T, C = T[ok], C[ok]
+        ok = (face_normals(V, T) * old).sum(1) > 0
+        T, C = T[ok], C[ok]
+    return dict(p, T=T, uv=C)
 
 
 def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
@@ -1866,7 +1875,7 @@ def _crush(parts, want, small, rng, ground, wall, form, grown=False, memo=None):
     # a line of letters stays whole or goes: nobody reads CAB E CAR. The larger ones first
     said, room = [], max((1000, 90)[form - 1], .5 * want) if form == 2 or want < 2200 else 3400
     for p in sorted((_plain(p) if form == 2 else p for p in parts if p.get("text")), key=lambda p: -p["text"]):
-        if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= (room if p["text"] < .2 else max(room, (3000, 700)[form - 1])):      # letters as high as a hand is long are the sign itself
+        if p["text"] >= (.026, .10)[form - 1] and len(p["T"]) <= (room if p["text"] < (.2, .15)[form - 1] else max(room, (3000, 700)[form - 1])):      # letters as high as a hand is long are the sign itself
             said.append(p)
             room -= len(p["T"])
     parts = [p for p in parts if not p.get("text")]

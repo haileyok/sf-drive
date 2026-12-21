@@ -936,7 +936,10 @@ def scoreboard(k):
         for s, (a, b, lie) in box_.items():
             on = s in seg[d]
             if on or not k.lod:
+                m = len(k.parts)
                 k.box((x + a * h * .22, -.077, zc + b * h * .44), (h * .34, .006, h * .09) if lie else (h * .09, .006, h * .34), lamp if on else off, 0)
+                for p in k.parts[m:] if k.lod else ():      # the score is read from across the field
+                    p["text"] = float(h)
     r = np.random.default_rng(n)
     for t, x in (("HOME", -W * .33), ("GUEST", W * .33)):
         words(k, t, "BebasNeue", .20, "#f0ece0", x, -.0705, z + H - .18, W * .24)
