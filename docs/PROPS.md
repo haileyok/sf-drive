@@ -444,10 +444,14 @@ None of this needs the graphics card: numpy surfaces, `look.py` for a preview on
    refused). Exporting or publishing a kind takes it out of its bundle: run this again afterwards (of each file it keeps only the forms that the manifest names there). `--clean` deletes the files nothing names any more.
 
 5. After new pictures: `python soft.py <folder>`; after new parked cars: `python bundle.py <folder> cars`. Both only add files and keys that an older page doesn't look at.
+6. `python first.py <folder>` last, and its new name into `FIRST_FILES` (`loader.ts`). Until then what was published anew comes from the files of the manifest, larger but right.
 
 **What comes first.** Until the first picture the page fetches only what stands near enough to be seen in it, the nearest first; the rest follows once somebody looks around, three files at a time.
-- `soft.<hash>.bin` holds every picture of the props small (7 MB instead of 58). Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
-  it off). The exchange happens inside the engine's texture, so no material changes and no program is made.
+- `first.<hash>.json` (`first.py`) names smaller portions of the same forms and is laid over the manifest (`withFirst` in `loader.ts`; `?nofirst` leaves it out), kind by kind, as long as the kind is still what it was: far forms of trees
+  one look a file, furniture as `light` (LOD2 of everything), `mid` (LOD1 by sort of thing) and `near` (LOD0 of each), all with fewer bits (`coarser.py`: 4 mm for what is 20 m away).
+- `soft.<hash>.bin` holds every picture of the props small (3 MB instead of 58), as AVIF. Everything is drawn with these first; the large ones take their places later, the nearest first (`src/props-dev/soft.ts`; `?nosoft` switches
+  it off). The exchange happens inside the engine's texture, so no material changes and no program is made. At this size AVIF needs half the bytes of WebP for the same error.
+- The forms of a tree are fetched when it stands within its LOD1's reach and 45 m more. If they come while somebody looks they spread outwards from the eye within 1.2 s, dissolving into the far pictures as they always do (`spread()` in `props.ts`).
 - Close-up files and the finer far forms (`mid` of the parked cars) are ordered by how near their kinds stand (`Order` in `props.ts`). Until one is there the next coarser form is drawn, for trees their picture: never a hole.
 - Kinds in `LATE` (`props.ts`) don't hold up the first picture at all.
 
@@ -458,7 +462,7 @@ drawn as `v0`, unless the entry has `own: true` (covers, motorcycles): so `v0` i
 **Few meshes in the scene.** The browser has no just-in-time compiler for this game, so every mesh the engine walks over costs time. `gang.ts` puts all kinds with the same material and the same kinds of vertex data
 behind one leader mesh; the leader draws its members one after the other, each with its own buffers and matrices. Parked cars, furniture and traffic are all drawn that way.
 
-**Few materials.** Binding a material costs Babylon about a hundred calls and, without the compiler, some tenths of a millisecond per hundred uniforms. Materials that differ
+**Few materials.** Each material that is bound costs the processor some time, much more without the compiler. Materials that differ
 only in their pictures and a few numbers therefore share a leader as well: each of them has a `Look` (`gang.ts`), two to four textures and the numbers that lie outside of the
 material's block, and the leader puts it on between two draws. Leaves and bark of all trees (`TreeLook` in `trees.ts`), all far trees (`FarLook` in `farTrees.ts`), and the
 materials of the manifest by their flags: plain, mirroring, paint, glass, lamps (`PlainLook` in `plain.ts`). A material with something else of its own (a cut-out, `emissive`,

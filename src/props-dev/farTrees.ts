@@ -28,7 +28,7 @@ import { Gangs, type Hand, Look, type Troop } from "./gang";
 import { soft } from "./soft";
 import { casterLayers } from "../core/shadowCull";
 import type { Manifest } from "./loader";
-import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_LODS, TREE_MOTION_GLSL, wind } from "./trees";
+import { FRAME_ORDER, ONE_CUT, TREE_GLSL, TREE_MOTION_GLSL, wind } from "./trees";
 
 const LOOKS = 20;
 const CLOSE = 320;
@@ -300,7 +300,7 @@ export class FarTrees {
     };
   }
 
-  /** Does this look have far pictures? Then its LOD1 ends at TREE_LODS.far(height). */
+  /** Does this look have far pictures? Then its LOD1 ends at TREE_LODS.far(height) (trees.ts). */
   has(key: string): boolean {
     return !!this.manifest().kinds[key]?.far;
   }
@@ -345,10 +345,10 @@ export class FarTrees {
       return t;
     };
     const looks = new Array<number>(LOOKS * 12).fill(0);
-    for (const e of Object.values(this.manifest().kinds)) {
+    for (const [key, e] of Object.entries(this.manifest().kinds)) {
       const f = e.far as Far | undefined;
       if (e.family !== family || !f || f[0] >= LOOKS) continue;
-      const [a, b] = this.here.has(family as string) ? TREE_LODS.far(e.height as number) : [-2, -1];
+      const [a, b] = this.limits.get(key) ?? [-2, -1];
       looks.splice(f[0] * 12, 12, f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], a, b, 0);
     }
     const all = new Float32Array(looks);
@@ -372,17 +372,14 @@ export class FarTrees {
     return l;
   }
 
-  /** Families whose own forms are here. The others stand as their far pictures from the first metre on. */
-  private readonly here = new Set<string>();
+  /** Looks whose own forms are here, and from where to where the far pictures take over from them. The others stand as their far pictures from the first metre on. */
+  private readonly limits = new Map<string, readonly [number, number]>();
   /** what the shaders know about the looks of a family, twelve numbers each */
   private readonly looks = new Map<string, Float32Array>();
-  grew(family: string): void {
-    this.here.add(family);
-    const all = this.looks.get(family);
-    if (all) for (const e of Object.values(this.manifest().kinds)) {
-      const f = e.far as Far | undefined;
-      if (e.family === family && f && f[0] < LOOKS) [all[f[0] * 12 + 9], all[f[0] * 12 + 10]] = TREE_LODS.far(e.height as number);
-    }
+  from(key: string, a: number, b: number): void {
+    this.limits.set(key, [a, b]);
+    const e = this.manifest().kinds[key], f = e.far as Far | undefined, all = this.looks.get(e.family as string);
+    if (all && f && f[0] < LOOKS) { all[f[0] * 12 + 9] = a; all[f[0] * 12 + 10] = b; }
   }
   /** The pictures of the families that stand somewhere in this round. */
   pictures(tell: (name: string) => void): void {

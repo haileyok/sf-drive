@@ -70,6 +70,24 @@ export async function loadManifest(base: string): Promise<Manifest> {
   return (await fetch(base + "manifest.json", { cache: "no-cache" })).json();
 }
 
+/** Smaller portions of the same forms and small copies of the same pictures: what a street needs comes first and takes a third of the bytes. blender/props/first.py makes
+ *  them and this list, under a new name each time. */
+const FIRST_FILES = "first.e0a8bc41.json";
+interface First { kinds: Record<string, { was: string; glb?: string; light?: string; mid?: string; near?: string }>; soft: SoftIndex }
+/** The manifest with those files in place of its own, wherever a kind still is what it was when they were made. */
+export async function withFirst(base: string, all: Promise<Manifest>): Promise<Manifest> {
+  const list = /[?&]nofirst\b/.test(location.search) ? null : fetch(base + FIRST_FILES).then((r) => (r.ok ? (r.json() as Promise<First>) : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .catch((e: Error) => { console.error(`${FIRST_FILES}: ${e.message}. The files of manifest.json stay.`); return null; });
+  const [m, f] = await Promise.all([all, list]);
+  if (!f) return m;
+  const kinds = { ...m.kinds };
+  for (const [key, { was, ...files }] of Object.entries(f.kinds)) {
+    const e = kinds[key];
+    if (e && was === [e.glb, e.near ?? "", e.light ?? "", ...e.lods.map((l) => l.tris)].join("|")) kinds[key] = { ...e, ...files };
+  }
+  return { ...m, kinds, soft: f.soft };
+}
+
 /** The file with the forms that everything needs. */
 export const farFile = (e: ManifestEntry): string => e.light ?? e.glb;
 

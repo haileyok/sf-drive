@@ -7,12 +7,12 @@ import type { Scene } from "@babylonjs/core/scene";
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture";
 import { sharper, texture } from "../core/net";
 
-/** `of`: where a picture begins in the file and how many bytes it has. */
-export interface SoftIndex { file: string; of: Record<string, [number, number]> }
+/** `of`: where a picture begins in the file and how many bytes it has; `type`: what sort of pictures they are, WebP if it isn't said. */
+export interface SoftIndex { file: string; type?: string; of: Record<string, [number, number]> }
 /** One picture that still is the small one. `d`: how near something with it stands, m; `told`: somebody says so in every round. */
 export interface Soft { t: Texture; d: number; told: boolean; on: boolean }
 
-const packs = new Map<string, { of: SoftIndex["of"]; all: Promise<ArrayBuffer> }>();
+const packs = new Map<string, { of: SoftIndex["of"]; type: string; all: Promise<ArrayBuffer> }>();
 /** those that wait for their large picture, by address */
 const small = new Map<string, Soft>();
 let busy = 0;
@@ -20,7 +20,7 @@ let busy = 0;
 /** From now on the textures of this folder begin small. */
 export function softly(base: string, index: SoftIndex | undefined): void {
   if (!index || packs.has(base) || /[?&]nosoft\b/.test(location.search)) return;
-  packs.set(base, { of: index.of, all: fetch(base + index.file).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${index.file}: HTTP ${r.status}`)))) });
+  packs.set(base, { of: index.of, type: index.type ?? "image/webp", all: fetch(base + index.file).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${index.file}: HTTP ${r.status}`)))) });
 }
 
 /** A texture of the folder `base`; `soft` looks after its large picture if it begins small. */
@@ -28,7 +28,7 @@ export function soft(base: string, url: string, scene: Scene): Texture {
   const pack = packs.get(base), at = pack?.of[url], name = base + url;
   if (!pack || !at) return texture(name, scene, { invertY: false });
   // without the file the picture itself will do
-  const t = texture(name, scene, { invertY: false }, pack.all.then((b) => new Blob([new Uint8Array(b, at[0], at[1])], { type: "image/webp" }), async () => (await fetch(name)).blob()));
+  const t = texture(name, scene, { invertY: false }, pack.all.then((b) => new Blob([new Uint8Array(b, at[0], at[1])], { type: pack.type }), async () => (await fetch(name)).blob()));
   if (!small.has(name) && !done.has(name)) small.set(name, { t, d: TREE.test(url) ? 1e9 : 60, told: TREE.test(url), on: false });
   return t;
 }
