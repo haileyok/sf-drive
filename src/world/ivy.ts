@@ -34,7 +34,7 @@ class Defines {
 
 class IvyPlugin extends MaterialPluginBase {
   constructor(m: PBRMaterial) {
-    super(m, "SfIvy", 200, new Defines() as unknown as Record<string, boolean>, false);
+    super(m, "SfIvy", 510, new Defines() as unknown as Record<string, boolean>, false);
     this._pluginManager._addPlugin(this);
     this._enable(true);
   }
@@ -53,11 +53,14 @@ class IvyPlugin extends MaterialPluginBase {
       return { CUSTOM_VERTEX_DEFINITIONS: "attribute vec4 gtuft; attribute vec2 gslope; varying vec3 vLeaf;\n#ifndef UV2\nattribute vec2 uv2;\n#endif\n", CUSTOM_VERTEX_UPDATE_POSITION: MOVE };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vLeaf;",
-      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= mix(0.62, 1.30, vLeaf.x) * mix(vec3(1.0), vec3(1.25, 1.18, 0.85), step(0.82, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
+      CUSTOM_FRAGMENT_UPDATE_ALBEDO: "surfaceAlbedo *= vec3(0.34, 0.38, 0.36) * mix(0.55, 1.35, vLeaf.x) * mix(vec3(1.0), vec3(1.55, 1.40, 0.90), step(0.93, vLeaf.z)) * mix(0.45, 1.0, vLeaf.y);",
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: "if (dot(normalW, vEyePosition.xyz - vPositionW) < 0.0) normalW = -normalW;",
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: /* glsl */ `
-        #ifdef REFLECTION                                    // the city's own light comes from haze.ts
-        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.6 * mix(0.35, 1.0, vLeaf.y);
+        #ifdef REFLECTION                                    // after haze.ts (500), which puts the light of the sky in here
+        finalIrradiance *= mix(0.35, 1.0, vLeaf.y); finalRadianceScaled *= 0.28 * mix(0.35, 1.0, vLeaf.y);
+        #endif
+        #ifdef SPECULARTERM                                  // wax gives a soft gloss. All of them lie nearly flat and would turn white together towards the sun, a few shine more
+        finalSpecularScaled *= mix(0.07, 0.30, vLeaf.z * vLeaf.z) * vLeaf.y;
         #endif`,
     };
   }
@@ -73,7 +76,7 @@ function leaves(name: string, flat: boolean, make: (leaf: Leaf, rnd: () => numbe
   const unit = (v: number[]) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
   const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   make((x, y, z, out, up, size, n, depth) => {
-    const d = unit(out), s = unit(cross(up, d)), u = cross(d, s), k = Math.floor(n * 7.999), kind = k === 7 && n * 97 % 1 > 0.4 ? 1 : k, cu = (kind % 4) / 4, cv = 0.5 - Math.floor(kind / 4) / 2, v = data.length / 10;
+    const d = unit(out), s = unit(cross(up, d)), u = cross(d, s), k = Math.floor(n * 7.999), kind = k === 7 && n * 97 % 1 > 0.12 ? 1 : k, cu = (kind % 4) / 4, cv = 0.5 - Math.floor(kind / 4) / 2, v = data.length / 10;
     for (let r = 0; r < 2; r++)
       for (const c of flat ? [-1, 1] : [-1, 0, 1]) {
         const a = c * size * 0.5, l = r * size, h = (flat ? 0.06 : Math.abs(c) * 0.13) * size - r * size * 0.10, q = unit([0, 1, 2].map((i) => u[i] - s[i] * c * 0.35));
@@ -107,7 +110,7 @@ export class Ivy extends Scatter {
     const m = new PBRMaterial("ivy", scene), t = texture("assets/ground/ivy_leaves.webp", scene, { noMipmap: false, invertY: true, samplingMode: Texture.TRILINEAR_SAMPLINGMODE });
     t.hasAlpha = true; t.anisotropicFilteringLevel = 4; t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
     m.albedoTexture = t; m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST; m.alphaCutOff = 0.45;
-    m.metallic = 0; m.roughness = 0.55; m.specularIntensity = 0.45; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
+    m.metallic = 0; m.roughness = 0.55; m.specularIntensity = 0.22; m.maxSimultaneousLights = 4; m.backFaceCulling = false;
     new IvyPlugin(m);
     super(scene, {
       plant: "ivy", material: m, perM2: PER_M2, cell: 16, plots: 2, wide: 0, far: FAR, reach: [0.6, 0.3], split: true, share,

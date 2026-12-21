@@ -151,6 +151,23 @@ interface Plants { lawn: Lawn[]; ivy: Lawn[]; rim: { lawn: Float32Array; ivy: Fl
 const plants = new Map<string, Promise<Plants>>();
 const RIM_PER_M = { lawn: 11, ivy: 7 };
 
+/** The pieces of an edge where runners can go: over a wall or out on level paving, but not over the steps of a house (path lies under them) nor into a slope. */
+function openEdge(rim: number[], meshes: MeshData[]): number[] {
+  const ends = rim.length / 4, open = new Uint8Array(ends), cells = new Map<number, number[]>();        // two ends to each piece
+  const x = (e: number) => rim[(e >> 1) * 8 + (e & 1) * 3], y = (e: number) => rim[(e >> 1) * 8 + (e & 1) * 3 + 1], z = (e: number) => rim[(e >> 1) * 8 + (e & 1) * 3 + 2];
+  for (let e = 0; e < ends; e++)
+    for (const c of new Set([-0.03, 0.03].flatMap((u) => [-0.03, 0.03].map((v) => Math.floor((x(e) + u) * 8) * 8192 + Math.floor((z(e) + v) * 8))))) { const l = cells.get(c); if (l) l.push(e); else cells.set(c, [e]); }
+  if (ends) for (const m of meshes) {
+    if (/^(path|retaining|stairs|curb|ramp|pond)/.test(m.name)) continue;
+    const p = m.attributes.position.data, most = m.name === "yard" ? -0.2 : 0.08;
+    for (let k = 0; k < p.length; k += 3) {
+      const l = cells.get(Math.floor(p[k] * 8) * 8192 + Math.floor(p[k + 2] * 8));
+      if (l) for (const e of l) if (p[k + 1] < y(e) + most && Math.abs(p[k] - x(e)) < 0.03 && Math.abs(p[k + 2] - z(e)) < 0.03) open[e] = 1;
+    }
+  }
+  return rim.filter((_, i) => { const e = (i >> 3) * 2; return open[e] && open[e + 1]; });
+}
+
 function plantsOf(meshes: MeshData[]): Plants {
   const at = (m: MeshData) => (m.attributes.position.data as Float32Array).slice();
   const lawn = meshes.filter((m) => m.material === "grass" || (m.material === "lot" && m.name === "lot")).map((m) => ({ p: at(m), index: m.index.slice(), lot: m.material === "lot", wild: m.name === "meadow" }));
@@ -186,7 +203,7 @@ function plantsOf(meshes: MeshData[]): Plants {
     if (mine.length) ivy.push({ p, index: new Uint32Array(mine), lot: false });
     for (const [a, b, c] of sides.values()) out(brim, p, a, b, c);
   }
-  return { lawn, ivy, rim: { lawn: new Float32Array(edge), ivy: new Float32Array(brim) } };
+  return { lawn, ivy, rim: { lawn: new Float32Array(edge), ivy: new Float32Array(openEdge(brim, meshes)) } };
 }
 
 async function grass(q: TileRequest & { type: "grass" }): Promise<MeshData[]> {
