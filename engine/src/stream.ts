@@ -20,7 +20,7 @@ interface CellsJson { levels: { size: number; from: number }[]; /** the level th
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
 /** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
 export const GENTLE = 1.5;
-const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500;
+const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m */ LEAVE = 22;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
 class Room {
@@ -30,14 +30,14 @@ class Room {
 }
 
 export class Stream {
-  scene!: Scene; gauge!: Gauge; masks!: Masks; /** the materials, and the pictures of those with more than four */ mats!: Uint32Array; refs!: Uint32Array; /** compressed bytes that came so far */ bytes = 0; /** units drawn, triangles in them, things */ drawn = { units: 0, triangles: 0, things: 0 };
+  scene!: Scene; gauge!: Gauge; masks!: Masks; /** where the means of the pictures lie in `words`, counted in single numbers; 0: there are none */ means = 0; /** the materials, and the pictures of those with more than four */ mats!: Uint32Array; refs!: Uint32Array; /** compressed bytes that came so far */ bytes = 0; /** units drawn, triangles in them, things */ drawn = { units: 0, triangles: 0, things: 0 };
   private j!: CellsJson; private state!: Uint8Array; private place!: Int32Array; private used!: Float64Array; private rooms!: Room[]; private things!: Float32Array<ArrayBuffer>; private thingsU!: Uint32Array; private device!: GPUDevice; private roots: number[] = []; private open = new Set<number>();
   private loaders: Worker[] = []; private flying = 0; private got: { unit: number; data: ArrayBuffer }[] = []; private pipes!: GPUComputePipeline[]; private layout!: GPUBindGroupLayout; private trees!: Worker; private building: { units: Set<number>; triangles: number; list: [number, number, number][] } | null = null; /** cell, thing or -1, unit of everything that is drawn now */ list: [number, number, number][] = []; private onCard = new Set<number>(); private changed = true; private at: [number, number, number] = [NaN, 0, 0]; private asked = 0; /** what moves: unit, level, whether it is the car one drives, which comes first */ private pinned: [number, number, boolean][] = []; private last = 0;
   private most = 8192;
 
   static async open(device: GPUDevice, base: string, json: SceneJson, eye: [number, number, number], yaw: number): Promise<Stream> {
     const s = new Stream(), file = (f: string) => fetchPacked(`${base}/${f}`); s.base = base; s.device = device; s.gauge = new Gauge(device);
-    const [cells, things, mats, recs, refs, sight] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer())), file("sight.bin").then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
+    const [cells, things, mats, recs, refs, sight, means] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer())), ...["sight.bin", "means.bin"].map((f) => file(f).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0)))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
     if (!new URLSearchParams(location.search).has("noopening")) { const o = await fetch(`${base}/opening.json`).then((r) => (r.ok ? r.json() as Promise<Opening> : null)).catch(() => null); if (o && Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]) < 0.5 && Math.abs(((yaw - o.at[3] + 540) % 360) - 180) < 8) { s.opening = o; s.extra = cells.units.length; for (const u of o.units) cells.units.push([cells.packs.length, ...u] as Unit); } }
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);
     const child = new Set(cells.cells.flatMap((c) => c[8])); cells.cells.forEach((_, i) => { if (!child.has(i)) s.roots.push(i); });
@@ -47,8 +47,8 @@ export class Stream {
     const off: Record<string, number> = {}; let w = 0; const part = (name: string, vec4s: number) => { off[name] = w; w += vec4s; }; part("inst", (s.most + SPARE) * 8); part("mats", Math.ceil(mats.byteLength / 16)); part("recs", Math.ceil(recs.byteLength / 16)); part("refs", Math.ceil(refs.byteLength / 16)); part("tlas", s.most + SPARE / 4); part("lights", MOST_LIGHTS * 4); part("grid", TREE_WORDS / 4); part("air", AIR * 2);
     // cut-out materials by their picture (the first of a material's 32 words are family, flags, colour), and room for a mask for each such picture
     const of = new Map<number, number[]>(), pic = new Map(((json as SceneJson & { pics?: Pic[] }).pics ?? []).map((p, i) => [((p.class << 16) | p.layer) >>> 0, i])), count = s.mats.length / 32; for (let i = 0; i < count; i++) { const p = s.mats[i * 32 + 1] & 1 ? pic.get(s.mats[i * 32 + 2]) : undefined; if (p !== undefined) (of.get(p) ?? of.set(p, []).get(p)!).push(i); }
-    w = Math.ceil(w / 16) * 16; part("masks", Math.ceil(count / 64) * 16); part("mask", (of.size * MASK) / 16); s.masks = { at: off.masks * 16, first: off.mask * 16, of };
-    const words = buf("words", w * 16); device.queue.writeBuffer(words, off.masks * 16, new Uint32Array(Math.ceil(count / 64) * 64).fill(0xffffffff)); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
+    w = Math.ceil(w / 16) * 16; part("masks", Math.ceil(count / 64) * 16); part("mask", (of.size * MASK) / 16); part("means", Math.ceil(pic.size / 4)); s.means = means.byteLength === pic.size * 4 && pic.size ? off.means * 4 : 0; s.masks = { at: off.masks * 16, first: off.mask * 16, of };
+    const words = buf("words", w * 16); device.queue.writeBuffer(words, off.masks * 16, new Uint32Array(Math.ceil(count / 64) * 64).fill(0xffffffff)); if (s.means) device.queue.writeBuffer(words, off.means * 16, means); for (const [f, b] of [["mats", mats], ["recs", recs], ["refs", refs]] as const) device.queue.writeBuffer(words, off[f] * 16, b, 0, b.byteLength & ~3);
     s.scene = { lamps: new Float32Array(0), json: { ...json, instances: s.most, tris: 0, moving: cells.moving.map((m) => ({ name: m.name, node: 0, tri: 0, box: [] })) }, verts: buf("verts", R0 * 32), tris: buf("tris", R1 * 16), btris: buf("btris", R1 * 48), nodes: buf("nodes", (R2 + TOP_FREE + s.most) * 80), words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.refs, tlas: off.tlas, lights: off.lights, grid: off.grid, air: off.air, masks: off.masks }, textures: [], bytes: 0, top: R2, moves: s.most * 4, stream: s };
     const C = GPUShaderStage.COMPUTE, module = device.createShaderModule({ code: unitCode }); s.layout = device.createBindGroupLayout({ entries: (["uniform", "read-only-storage", "storage", "storage", "storage", "storage", "read-only-storage"] as GPUBufferBindingType[]).map((type, binding) => ({ binding, visibility: C, buffer: { type, hasDynamicOffset: !binding } })) }); const pl = device.createPipelineLayout({ bindGroupLayouts: [s.layout] });
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
@@ -65,22 +65,26 @@ export class Stream {
   /** Asks for a unit; what has the lowest number comes first. Says whether it is there. */
   private need(u: number, first: number): boolean { if (u < 0) return true; this.used[u] = this.now; if (this.state[u] === HERE) return true; const w = this.want.get(u); if (this.state[u] === NOT && (w === undefined || first < w)) this.want.set(u, first); return false; }
   private now = 0;
+  /** `over`, `seen`: how near the cell above is and whether one sees it: it can only give way when all below it are there, so none of them may be asked for later than it deserves. */
   /** What is to be drawn of a cell: itself or its children. False: something of it is still missing; then what is there is drawn. */
-  private cut(i: number, out: number[], coarse: boolean): boolean {
+  private cut(i: number, out: number[], coarse: boolean, over = Infinity, seen = false): boolean {
     const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])), from = this.j.levels[c[0]].from, kids = c[8], near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.j.first) && d < from * (this.open.has(i) ? 1.12 : 1)));
     if (near) {
-      if (c[5] >= -1 && c[0] === this.j.first) this.ask(c, d);                              // the coarse picture of what is near comes first
-      const n = out.length; let all = true; for (const k of kids) all = this.cut(k, out, coarse) && all; if (all) { this.open.add(i); return true; } if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false; out.length = n; out.push(i); return true;
+      if (c[5] >= -1 && !this.playing && c[0] === this.j.first) this.ask(c, d);                              // the coarse picture of what is near comes first
+      const n = out.length; let all = true; const gives = this.playing && c[5] >= 0, see = gives && (seen || this.sees(c, d)); for (const k of kids) all = this.cut(k, out, coarse, gives ? d : Infinity, see) && all; if (all) { this.open.add(i); return true; } if (c[5] >= -1 && this.playing) this.ask(c, Math.min(d, over), seen); /* until the finer ones are all there, this one is good enough */ if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false; out.length = n; out.push(i); return true;
     }
-    if (this.ask(c, d)) { this.open.delete(i); out.push(i); return true; }
+    if (this.ask(c, Math.min(d, over), seen)) { this.open.delete(i); out.push(i); return true; }
     if (!kids.length || coarse) return false; const n = out.length; for (const k of kids) if (!this.there(k, out)) { out.length = n; return false; } return true;
   }
   /** While one goes away from a cell, its children stay until the coarser one has come. */
   private there(i: number, out: number[]): boolean { const c = this.j.cells[i]; if (c[5] === -1 || (c[5] >= 0 && this.state[c[5]] === HERE)) { if (c[5] >= 0) this.used[c[5]] = this.now; out.push(i); return true; } if (!c[8].length) return false; for (const k of c[8]) if (!this.there(k, out)) return false; return true; }
-  /** What comes first: coarse cells one looks at (under BEFORE: the first picture waits for them), then coarse ones all round, so that turning finds something, then what is finer. */
-  private ask(c: Cell, d: number): boolean {
-    const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2], sees = d < 24 || (x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z) && this.visible(c));
-    const first = c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
+  private sees(c: Cell, d: number): boolean { const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2]; return d < 24 || (x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z) && this.visible(c)); }
+  /** What comes first. For a first picture without an opening: coarse cells one looks at (under BEFORE, for it waits for them), then the others. Once one is there: the rough picture all round, then the
+   *  nearest, whatever its level; what one doesn't see from here later. */
+  private ask(c: Cell, d: number, seen = false): boolean {
+    const sees = seen || this.sees(c, d);
+    // rough and near: 10..22 | the far city, which is light: 100..180 | the rest by distance, coarse before fine
+    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 30) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
@@ -88,19 +92,20 @@ export class Stream {
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
     const a = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; if (a[0] * this.ahead[0] + a[1] * this.ahead[1] < 0.85) { this.ahead = a; if (this.want.size) this.changed = true; }
     this.now = performance.now(); this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
-    if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l, mine] of this.pinned) this.need(u, mine ? BEFORE + l : BEFORE + 3 + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
+    if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l, mine] of this.pinned) this.need(u, mine ? 2 - l : this.playing ? (l === 2 ? 260 : BEFORE + 1000 - l) : BEFORE + 3 + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
   }
   /** the opening, while it is what one sees */ opening: Opening | null = null; private extra = 0;
   /** Waits until what one looks at first is there, if only coarsely, and in the tree. */
-  async begin(eye: [number, number, number], yaw: number) {
+  async begin(eye: [number, number, number], yaw: number) { await this.first(eye, yaw); this.playing = true; this.changed = true; }
+  private async first(eye: [number, number, number], yaw: number) {
     const o = this.opening; if (o) { this.at = [...eye]; this.ahead = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; const us = o.units.map((_, i) => this.extra + i); for (const u of us) { this.state[u] = ASKED; this.asked++; this.flying += this.j.units[u][2]; this.way.set(u, 0); } this.fetchPack(this.j.packs.length, us); while (us.some((u) => this.state[u] !== HERE)) { this.now = performance.now(); this.take(60e6); await new Promise((r) => setTimeout(r, 8)); } this.build([]); while (!this.shows) await new Promise((r) => setTimeout(r, 4)); return; }
     let from = -1; for (;;) { this.update(eye, 60e6, yaw); if (this.drawn.units && !this.left().first) { if (from < 0) { from = this.shows + (this.building ? 1 : 0); this.changed = true; } else if (this.shows > from) return; } else from = -1; await new Promise((r) => setTimeout(r, 8)); }
   }
-  private shows = 0;
+  private shows = 0; /** the first picture stands */ private playing = false;
   /** Waits until everything that belongs to a place is there. */
   async settle(eye: [number, number, number]) { this.changed = true; for (;;) { this.update(eye, 200e6); if (!this.changed && !this.building && !this.want.size && !this.asked && !this.got.length) { this.changed = true; this.last = 0; this.update(eye, 200e6); while (this.building) await new Promise((r) => setTimeout(r, 4)); if (!this.want.size && !this.asked) return; } await this.device.queue.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, 10)); } }
   /** Bytes still to come for a first, coarse picture round the eye, and for everything. */
-  left(): { first: number; all: number } { let first = 0, all = 0; for (const [u, p] of this.want) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; } for (const [u, p] of this.way) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; } return { first, all }; }
+  left(): { first: number; all: number; near: number } { let first = 0, all = 0, near = 0; for (const list of [this.want, this.way]) for (const [u, p] of list) { const b = this.j.units[u][2]; all += b; if (p < BEFORE) first += b; if (p < LEAVE) near += b; } return { first, all, near }; }
   /** from each square of 32 m in the block, how much one sees of each of 64 x 64 squares of 64 m round the origin (tools/sight.mjs) */ private sight!: Uint8Array; /** everything only as for a first picture (tools/sight.mjs) */ private coarse = new URLSearchParams(location.search).has("coarse");
   get block(): number[] { return this.j.block ?? [-160, -128, 160, 128]; }
   /** Can any of a cell be seen from here, with the houses in between? */
@@ -111,8 +116,8 @@ export class Stream {
   private way = new Map<number, number>(); private ahead = [0, 0];
 
   private send() {
-    if (!this.want.size || this.flying > 40e6 || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
-    for (const [u, p] of list) { if (this.flying > 40e6) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
+    const most = this.opening ? 12e6 : 40e6; if (!this.want.size || this.flying > most || this.asked > 96) return; const alone = this.left().first > 0, list = [...this.want].filter((w) => !alone || w[1] < BEFORE).sort((a, b) => a[1] - b[1]), packs = new Map<number, number[]>();
+    for (const [u, p] of list) { if (this.flying > most) break; this.want.delete(u); if (this.state[u] !== NOT) continue; this.state[u] = ASKED; this.asked++; this.way.set(u, p); const q = this.j.units[u]; this.flying += q[2]; (packs.get(q[0]) ?? packs.set(q[0], []).get(q[0])!).push(u); }
     for (const [p, us] of packs) this.fetchPack(p, us);
   }
   private fetchPack(p: number, us: number[]) {
@@ -151,10 +156,10 @@ export class Stream {
   private drop(u: number) { const q = this.j.units[u]; this.rooms.forEach((r, k) => r.give(this.place[u * 3 + k], q[3 + k])); this.state[u] = NOT; this.onCard.delete(u); }
   private shown = new Set<number>();
 
-  /** The opening goes when the cells are as good: all there, or one has left the spot and at least the coarse ones ahead are there. */
+  /** The opening goes when the cells are as good: all there, or one has left the spot and at least the coarse ones near by are there. */
   private until() {
     const o = this.opening; if (!o) return; const away = Math.hypot(this.at[0] - o.at[0], this.at[2] - o.at[2]) > 1.5 || this.ahead[0] * Math.sin((o.at[3] * Math.PI) / 180) + this.ahead[1] * Math.cos((o.at[3] * Math.PI) / 180) < 0.85, left = this.left();
-    if (left.all ? away && !left.first : !this.asked && !this.got.length) this.opening = null;
+    if (left.all ? away && !left.near : !this.asked && !this.got.length) this.opening = null;
   }
   /** Does a cell lie aside of what the opening shows? */
   private aside(c: Cell): boolean { const o = this.opening!, a = [Math.sin((o.at[3] * Math.PI) / 180), Math.cos((o.at[3] * Math.PI) / 180)]; for (const x of [c[1], c[3]]) for (const z of [c[2], c[4]]) { const dx = x - o.at[0], dz = z - o.at[2]; if (dx * a[0] + dz * a[1] > 0.62 * Math.hypot(dx, dz)) return false; } return !(o.at[0] > c[1] - 8 && o.at[0] < c[3] + 8 && o.at[2] > c[2] - 8 && o.at[2] < c[4] + 8); }

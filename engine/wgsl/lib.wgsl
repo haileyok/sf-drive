@@ -85,8 +85,10 @@ fn tell(r: u32, dx: vec2f, dy: vec2f) {
   if (!telling || tolds >= 8u) { return; } let a = dot(dx, dx); let b = dot(dy, dy); let g = max(min(a, b), max(a, b) / 64.0);
   told[tolds] = vec2u((r >> 16u) * 2048u + (r & 0xffffu), u32(clamp(ceil(-0.5 * log2(max(g, 1e-12)) - 0.35), 0.0, 12.0)) + 1u); tolds++;
 }
+/** A picture that hasn't come yet: its mean, four bytes in `words` at the place the number names. */
+fn mean_of(r: u32) -> vec4f { let i = r & 0x7fffffffu; return unpack4x8unorm(words[i >> 2u][i & 3u]); }
 fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
-  if (r == NONE) { return vec4f(1.0); }
+  if (r >= 0x80000000u) { if (r == NONE) { return vec4f(1.0); } let q = mean_of(r); return vec4f(select(pow((q.rgb + 0.055) / 1.055, vec3f(2.4)), q.rgb / 12.92, q.rgb <= vec3f(0.04045)), q.a); }
   let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(colour0, smp, uv, l, dx, dy); }
@@ -99,7 +101,7 @@ fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   }
 }
 fn tex_detail(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
-  if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); }
+  if (r >= 0x80000000u) { if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); } return mean_of(r); }
   let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(plain0, smp, uv, l, dx, dy); }
@@ -115,7 +117,7 @@ fn tex_part(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { ret
 fn tex_part_detail(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_detail(texref(m, n), uv, dx, dy); }
 /** Only the opacity, for rays that ask in passing. `w`: width of the ray there in uv. */
 fn tex_alpha(r: u32, uv: vec2f, w: f32) -> f32 {
-  if (r == NONE) { return 1.0; }
+  if (r >= 0x80000000u) { if (r == NONE) { return 1.0; } return mean_of(r).a; }
   let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> min(c, 5u))));
   switch (c) {
     case 0u: { return textureSampleLevel(plain0, smp, uv, l, lod).a; }

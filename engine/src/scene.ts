@@ -39,7 +39,7 @@ async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pi
   const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words, stream.masks, stream.gauge);
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
-  await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; }, o?.pics);
+  await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; }, o?.pics, stream.means);
   await shapes; clearInterval(tick); s.textures = pictures.textures; s.pictures = pictures; s.lamps = q.has("nolamps") ? new Float32Array(0) : await lamps; s.bytes = stream.bytes + pictures.bytes; return s;
 }
 

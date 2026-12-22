@@ -4,6 +4,7 @@ import importlib.util, io, json, os, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from PIL import Image
+import numpy as np
 scene, parts, base, out, quality = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), int(sys.argv[5])
 spec = importlib.util.spec_from_file_location("textures_shared", Path(__file__).parent / "textures_shared.py"); shared = importlib.util.module_from_spec(spec); spec.loader.exec_module(shared)
 info = json.loads((scene / "scene.json").read_text()); CLASSES = info["classes"]; cache = base / "cache/avif"; cache.mkdir(parents=True, exist_ok=True)
@@ -16,6 +17,9 @@ def make(t, size=0):
         part = f"{f}.{os.getpid()}.{t['class']}.{t['layer']}"; b = io.BytesIO(); im.save(b, "AVIF", quality=q, subsampling="4:4:4", speed=6, max_threads=1); Path(part).write_bytes(b.getvalue()); os.replace(part, f)
     return f
 
+def mean(b):                                  # what a picture shows until it has come: four bytes; colours weighed by how much of them is there
+    a = np.asarray(Image.open(io.BytesIO(b)).convert("RGBA")).reshape(-1, 4).astype(float); w = a[:, 3:] + 1e-3; return bytes(int(round(v)) for v in (*((a[:, :3] * w).sum(0) / w.sum()), a[:, 3].mean()))
+
 todo = info["pictures"]; pool = ThreadPoolExecutor(int(os.environ.get("SF_THREADS", "12"))); listed, bags = [], {}
 if "sizes" in sys.argv[6:]:                   # for src/pictures.ts: a small one of each in a few files, and one file for each size above, named by what is in it
     steps = [[s for s in (256, 512, 1024, 2048, 4096) if s <= CLASSES[t["class"]]] for t in todo]
@@ -25,6 +29,7 @@ if "sizes" in sys.argv[6:]:                   # for src/pictures.ts: a small one
         listed.append({"class": t["class"], "layer": t["layer"], "use": t["use"], "small": [f"pic/small_{len(bag) - 1}.bin", len(bag[-1]), len(b)], "more": [[s, g.stat().st_size, f"pic/{g.name}"] for s, g in zip(st, m)]}); bag[-1] += b
         for g in m: (out / f"pic/{g.name}").exists() or os.link(g, out / f"pic/{g.name}")
     for i, b in enumerate(bag): (out / f"pic/small_{i}.bin").write_bytes(b)
+    (out / "means.bin").write_bytes(b"".join(pool.map(lambda f: mean(f.read_bytes()), small)))
     (out / "pictures.json").write_text(json.dumps(listed)); print(f"  {len(listed)} pictures, small {sum(map(len, bag)) / 1e6:.0f} MB, all sizes {sum(x[1] for p in listed for x in p['more']) / 1e6:.0f} MB"); sys.exit()
 files = list(pool.map(make, todo))
 for t, f in zip(todo, files):
