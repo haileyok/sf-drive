@@ -22,6 +22,7 @@ import { LAYERS, METAL, FURNITURE, USE, SASH, SASH_TABLE, SASH_COLORS, BARE } fr
 import type { Building, TileJson } from "../../src/buildings/types";
 import { shapeOf, ringOf } from "../../src/buildings/roof";
 import { outline } from "../../src/buildings/outline";
+import { bare, type BareWall } from "../../src/buildings/building";
 import { ORIGIN, PARTS, Part } from "./part.mjs";
 import earcut from "earcut";
 
@@ -1717,6 +1718,391 @@ const BLADE_NAMES: Record<string, string[]> = {
   Broadway: ["MOONGLOW", "CABARET", "PELICAN", "FLAMINGO", "STARLITE", "NITE OWL", "CASBAH", "JAZZ", "LUCKY STAR", "TROPIC", "VELVET", "LANTERN", "PARADISO", "TOPAZ", "ZANZIBAR", "SHOWBOAT", "COMEDY", "BURLESQUE", "DANCING", "COCKTAILS", "LIQUORS", "HOTEL", "LOUNGE", "SAPPHIRE", "GIRLS GIRLS"],
   "Columbus Avenue": ["CAFFE", "TRATTORIA", "PIZZA", "GELATO", "VOLPE", "AURORA", "OSTERIA", "BAR", "LIQUORS", "HOTEL", "DELI", "SALUMERIA", "BUONASERA", "ESPRESSO", "VINO", "AMALFI", "CINZIA", "BELLAVISTA", "COCKTAILS", "RAVIOLI"],
 };
+// ------------------------------------------------------------------------------------------------ bare walls
+
+/**
+ * Walls towards a neighbour, seen over his roof or across a lot (building.ts `bare`), dressed as San Francisco's are with what happened to them: where the neighbour's roof
+ * meets the wall its flashing, tarred, silvered or a grey sheet; the outline of a house torn down, the paint of its rooms, its floors, the tar of its roof and its chimney's
+ * soot; signs painted on the brick long ago and faded to ghosts (invented firms); patches of cement, tar or other paint; vent pipes and flues with soot over them; downpipes
+ * from the roof with the stain of their leaks; cables. Paint is laid over the wall's own picture (wall.wgsl, p[5]: the wall's tint stays the vertex colour, the paint's
+ * is the material's), dirt is the wall itself in a darker tint that fades into it at its edges.
+ */
+const PAINT_RGB = [[0.8, 0.75, 0.62], [0.84, 0.83, 0.78], [0.09, 0.085, 0.08], [0.68, 0.52, 0.26], [0.42, 0.15, 0.11], [0.22, 0.34, 0.25], [0.27, 0.35, 0.48], [0.76, 0.6, 0.54], [0.62, 0.72, 0.62], [0.66, 0.74, 0.8], [0.05, 0.048, 0.045], [0.8, 0.68, 0.36]];
+const PT = { cream: 0, white: 1, black: 2, ochre: 3, oxblood: 4, green: 5, blue: 6, pink: 7, mint: 8, pale: 9, soot: 10, yellow: 11 };
+/** One over the mean brightness of the colour pictures that keep their own colour (the others are grey with a mean of 0.5). */
+const PIC_SHADE: Record<string, number> = { brickred: 8, brickdark: 12, brickbuff: 3.6 };
+function paintMat(l: number, i: number): number {
+  const Ly = LAYERS[l], S = SCANS[Ly.name], c = PAINT_RGB[i];
+  const files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
+  return asWall(mat(`${Ly.name} paint ${i}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 1, c[0], c[1], c[2], PIC_SHADE[Ly.name] ?? 2, 0, 0] }));
+}
+const BW = {
+  pipe: () => mat("galvanized pipe", { family: "pbr", base: [0.5, 0.51, 0.5], rough: 0.5, metal: 1 }),
+  painted: () => mat("painted pipe", { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.55, metal: 0 }),
+  silver: () => mat("silver roof coat", { family: "pbr", base: [0.6, 0.61, 0.6], rough: 0.5, metal: 0.5 }),
+  cable: () => WM.cable(),
+};
+const LI = (name: string) => LAYERS.findIndex((l) => l.name === name);
+const TAR = LI("tar"), MEMBRANE = LI("membrane"), CONCRETE = LI("concrete"), STUCCO = LI("stucco"), BRICKS_L = ["brickred", "brickdark", "brickbuff", "brickpaint"].map(LI), WOOD_L = ["lap", "drop", "shake"].map(LI);
+const FLATS = new Set(["apartment_old", "edwardian", "victorian", "marina", "midcentury", "commercial_old"]);
+const GHOST_SIGNS: [string, string][] = [
+  ["FERRANTE BROS.", "MACARONI"], ["BAYSIDE", "STEAM LAUNDRY"], ["PACIFIC", "FIREPROOF STORAGE"], ["HOTEL CALABRIA", "ROOMS BY THE WEEK"], ["DRINK", "TIDEWATER SODA"],
+  ["CASTELLANO", "OLIVE OIL"], ["UNION", "COAL & WOOD"], ["MONTEFIORE", "FURNITURE CO."], ["ROSSETTI & CO.", "WINES & LIQUORS"], ["FAIRWIND", "CIGARS 5 CENTS"],
+  ["NORTH STAR", "PAINTS"], ["HARBORVIEW", "TRANSFER & STORAGE"], ["SEAFOAM", "FLOUR"], ["DR. ALBANO'S", "STOMACH BITTERS"], ["VALENTI", "SHOES"], ["GOLDEN FOG", "COFFEE"],
+];
+const GHOST_FONTS = ["AlfaSlabOne-Regular.ttf", "Anton-Regular.ttf", "BebasNeue-Regular.ttf", "AbrilFatface-Regular.ttf", "Rye-Regular.ttf", "Staatliches-Regular.ttf"];
+const bareStats = { walls: 0, seen: 0, flashing: 0, murals: 0, ghosts: 0, signs: 0, patches: 0, vents: 0, flues: 0, downpipes: 0, leaks: 0, cables: 0, tris: 0, byRing: { A: 0, B: 0, C: 0, D: 0 } as Record<string, number> };
+let baresNow: BareWall[] = [];
+/** Murals (houses_murals.py): name and width over height. */
+const MURALS: [string, number][] = [["bay", 2], ["parrots", 2], ["geo", 2], ["waves", 2], ["poppies", 1], ["hillsfog", 1]];
+const muralTex = new Map<string, number>();
+const BOARDFORM = LAYERS.findIndex((q) => q.name === "boardform");
+/** What one house has had already: one old house torn down beside it, one sign and one mural at most. */
+const dressNow = { ghost: 0, sign: 0, mural: 0 };
+
+function dressBare(out: Mesh, o: BareWall, ox: number, oz: number, ring: string, key: number, hk: number) {
+  const F = o.F, len = F.len, m = o.m, l = m.layer, size = sizeOf(l) || 1, wear = Math.round(m.wear * 255) >> 1, b = o.b, t0 = out.idx.n / 3;
+  const r = (q: number) => fh(key * 0.917 + q * 5.3);
+  const B = o.bottom, top = o.top, mid = top(len / 2), E = mid - B, old = !b.year || b.year < 1942, near = ring === "A" || ring === "B";
+  bareStats.walls++;
+  if (E < 0.8 || len < 2) return;
+  bareStats.seen++;
+  const brick = BRICKS_L.includes(l), wood = WOOD_L.includes(l), tint = [Math.round(m.r), Math.round(m.g), Math.round(m.b), 255], area = len * E, big = Math.min(1, Math.max(0, (area - 25) / 60));
+  const log = (what: string, u: number, v: number) => { if (process.env.WALL_LOG) { const q = P(u, v, 0); console.log("bare", what, b.id, (q[0] + ORIGIN[0]).toFixed(1), v.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", F.nx.toFixed(2), F.nz.toFixed(2), "len", len.toFixed(1), "E", E.toFixed(1), LAYERS[l].name); } };
+  const N = [F.nx, 0, F.nz];
+  let lift = 0.003;
+  const W = () => (lift += 0.0012);
+  const P = (u: number, v: number, w: number) => [F.x(u, w) + ox - ORIGIN[0], v - ORIGIN[1], F.z(u, w) + oz - ORIGIN[2]];
+  const X = (layer: number, byte2: number) => (layer | (o.seed << 8) | (Math.max(0, Math.min(255, Math.round(byte2))) << 16) | (wear << 24)) >>> 0;
+  /** A flat shape on the wall (outer ring and holes in u, v), at w, in material mt whose pictures are `lay`'s, tinted c. */
+  const shape = (rings: number[][], w: number, mt: number, lay: number, c: ArrayLike<number>, x: number) => {
+    const flat = rings.flat(), holes: number[] = [];
+    let n = 0;
+    for (let i = 0; i < rings.length; i++) { if (i) holes.push(n); n += rings[i].length / 2; }
+    const tri = earcut(flat, holes.length ? holes : undefined, 2);
+    if (!tri.length) return;
+    const sz = sizeOf(lay) || 1, v0 = out.verts;
+    for (let i = 0; i < flat.length; i += 2) out.vert(P(flat[i], flat[i + 1], w), N, (flat[i] + o.shift) / sz, flat[i + 1] / sz, c, x);
+    // earcut winds as it likes: each triangle faces out
+    for (let i = 0; i < tri.length; i += 3) {
+      const a = tri[i], c2 = tri[i + 1], d = tri[i + 2], cr = (flat[c2 * 2] - flat[a * 2]) * (flat[d * 2 + 1] - flat[a * 2 + 1]) - (flat[d * 2] - flat[a * 2]) * (flat[c2 * 2 + 1] - flat[a * 2 + 1]);
+      // u to the right and v up as seen from outside: counter-clockwise in (u, v) faces out (sink.ts)
+      if (cr > 0) out.tri(v0 + a, v0 + c2, v0 + d, mt); else out.tri(v0 + a, v0 + d, v0 + c2, mt);
+    }
+  };
+  const rect = (u0: number, u1: number, v0: number, v1: number) => [u0, v0, u1, v0, u1, v1, u0, v1];
+  /** Paint of colour i, `left` of it (0..1) still there. */
+  const paint = (rings: number[][], i: number, left: number) => shape(rings, W(), paintMat(l, i), l, tint, X(l, left * 255));
+  /** The wall itself in another tint (a repair), or another material laid on it. */
+  const patch = (rings: number[][], mt: number, lay: number, c: ArrayLike<number>) => shape(rings, W(), mt, lay, c, X(lay, 0));
+  /**
+   * Dirt: the wall darker, by k at the source and fading out to nothing at the edges. From (u, v) over h (up if h > 0) widening from w0 to w1, darkened by `dk` (a colour
+   * multiplied in at full strength), in a grid of nu x nv.
+   */
+  const dirt = (u: number, v: number, h: number, w0: number, w1: number, k: number, dk: number[], fade = 1.4) => {
+    const nu = 5, nv = 6, v0 = out.verts, w = W(), mt = layerMat(l), x = X(l, 0);
+    for (let j = 0; j <= nv; j++) {
+      const sv = j / nv, half = (w0 + (w1 - w0) * sv) / 2, vv = v + h * sv;
+      for (let i = 0; i <= nu; i++) {
+        const su = (i / nu) * 2 - 1, uu = u + su * half, f = k * (1 - Math.abs(su) ** 1.6) * (1 - sv) ** fade * (j === nv ? 0 : 1) * (i === 0 || i === nu ? 0 : 1);
+        const c = [0, 1, 2].map((q) => Math.round(tint[q] * (1 - f * (1 - dk[q])))).concat(255);
+        const cu = Math.min(len, Math.max(0, uu)), cv = Math.min(top(cu) - 0.01, Math.max(B, vv));
+        out.vert(P(cu, cv, w), N, (cu + o.shift) / size, cv / size, c, x);
+      }
+    }
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) {
+      const a = v0 + j * (nu + 1) + i, b2 = a + 1, c = a + nu + 1, d = c + 1;
+      // (u, v) counter-clockwise when h > 0
+      if (h > 0) { out.tri(a, b2, d, mt); out.tri(a, d, c, mt); } else { out.tri(a, d, b2, mt); out.tri(a, c, d, mt); }
+    }
+  };
+  /** A round pipe along pts (u, v, w), closed at both ends. */
+  const tube = (pts: number[][], rad: number, mt: number, c: ArrayLike<number>, sides = 8) => {
+    const v0 = out.verts, k = pts.length;
+    for (let i = 0; i < k; i++) {
+      const p = pts[Math.max(0, i - 1)], q = pts[Math.min(k - 1, i + 1)], du = q[0] - p[0], dv = q[1] - p[1], dw = q[2] - p[2], dl = Math.hypot(du, dv, dw) || 1;
+      // two directions square to the line: one level along the wall or out of it, and the other
+      const d = [du / dl, dv / dl, dw / dl], a = Math.abs(d[1]) > 0.7 ? [1, 0, 0] : [0, 1, 0], ax = [d[1] * a[2] - d[2] * a[1], d[2] * a[0] - d[0] * a[2], d[0] * a[1] - d[1] * a[0]], al = Math.hypot(ax[0], ax[1], ax[2]) || 1;
+      const e1 = ax.map((z) => z / al), e2 = [d[1] * e1[2] - d[2] * e1[1], d[2] * e1[0] - d[0] * e1[2], d[0] * e1[1] - d[1] * e1[0]];
+      for (let j = 0; j <= sides; j++) {
+        const th = (j / sides) * Math.PI * 2, nu = e1[0] * Math.cos(th) + e2[0] * Math.sin(th), nv = e1[1] * Math.cos(th) + e2[1] * Math.sin(th), nw = e1[2] * Math.cos(th) + e2[2] * Math.sin(th);
+        const pp = P(pts[i][0] + nu * rad, pts[i][1] + nv * rad, pts[i][2] + nw * rad), nn = [F.tx * nu + F.nx * nw, nv, F.tz * nu + F.nz * nw];
+        out.vert(pp, nn, j / sides, i, c, 0);
+      }
+    }
+    for (let i = 0; i + 1 < k; i++) for (let j = 0; j < sides; j++) {
+      const a = v0 + i * (sides + 1) + j, b2 = a + 1, c2 = a + sides + 1, d = c2 + 1;
+      out.tri(a, c2, d, mt); out.tri(a, d, b2, mt);
+    }
+    for (const [i, s] of [[0, -1], [k - 1, 1]]) {
+      const p = pts[i], q = pts[i - s] ?? p, d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]], dl = Math.hypot(d[0], d[1], d[2]) || 1, nn = [(F.tx * d[0] + F.nx * d[2]) / dl, d[1] / dl, (F.tz * d[0] + F.nz * d[2]) / dl];
+      const c0 = out.verts;
+      out.vert(P(p[0], p[1], p[2]), nn, 0.5, 0.5, c, 0);
+      for (let j = 0; j < sides; j++) { const a = v0 + i * (sides + 1) + j; if (s > 0) out.tri(c0, a, a + 1, mt); else out.tri(c0, a + 1, a, mt); }
+    }
+  };
+  /** A box standing out of the wall: u0..u1, v0..v1, from w0 out to w1. */
+  const box = (u0: number, u1: number, v0: number, v1: number, w0: number, w1: number, mt: number, c: ArrayLike<number>) => {
+    const q = (pts: number[][], n: number[]) => out.quad(pts.map(([u, v, w]) => P(u, v, w)), n, [0, 0, 0, 1, 1, 1, 1, 0], c, 0, mt);
+    q([[u0, v0, w1], [u0, v1, w1], [u1, v1, w1], [u1, v0, w1]], N);
+    q([[u0, v1, w0], [u0, v1, w1], [u1, v1, w1], [u1, v1, w0]], [0, 1, 0]);
+    q([[u0, v0, w0], [u0, v0, w1], [u1, v0, w1], [u1, v0, w0]], [0, -1, 0]);
+    q([[u0, v0, w0], [u0, v0, w1], [u0, v1, w1], [u0, v1, w0]], [-F.tx, 0, -F.tz]);
+    q([[u1, v0, w0], [u1, v0, w1], [u1, v1, w1], [u1, v1, w0]], [F.tx, 0, F.tz]);
+  };
+  // what is already on the wall: its openings, and what is laid here
+  const busy: number[][] = o.holes.map((h) => [h[0] - 0.15, h[1] + 0.15, h[2] - 0.25, h[3] + 0.15]);
+  const free = (u0: number, u1: number, v0: number, v1: number) => u0 >= 0.15 && u1 <= len - 0.15 && v0 >= B && v1 <= Math.min(top(u0), top(u1)) && !busy.some((q) => u0 < q[1] && u1 > q[0] && v0 < q[3] && v1 > q[2]);
+  /** A free place for a thing of width w and height h, tried n times: its u. */
+  const place = (w: number, v0: number, v1: number, n: number, q: number) => { for (let i = 0; i < n; i++) { const u = 0.4 + w / 2 + r(q + i) * (len - 0.8 - w); if (free(u - w / 2, u + w / 2, v0, v1)) return u; } return -1; };
+
+  // ---- flashing where the neighbour's roof meets the wall
+  let flashTop = B;
+  if (Number.isFinite(o.lo) && o.lo > o.ground + 1.5 && Math.abs(B - o.lo) < 0.3) {
+    const h = Math.min(0.2 + 0.25 * r(1), E - 0.35);
+    if (h > 0.12) {
+      const q = r(2), y0 = o.lo - 0.03;
+      if (q < 0.55) {
+        // tar mopped up the wall: its top edge ragged
+        const pts: number[] = [0, y0, len, y0], n = Math.max(2, Math.round(len / 0.45));
+        for (let i = n; i >= 0; i--) pts.push((len * i) / n, y0 + h + (r(10 + i) - 0.5) * 0.08 + (i % 3 === 0 ? 0.03 : 0));
+        patch([pts], layerMat(TAR), TAR, [22, 21, 20, 255]);
+      } else if (q < 0.8) {
+        // silver coat over it
+        patch([rect(0, len, y0, y0 + h)], BW.silver(), MEMBRANE, [255, 255, 255, 255]);
+      } else {
+        // a grey sheet turned up the wall under a bar
+        patch([rect(0, len, y0, y0 + h)], layerMat(MEMBRANE), MEMBRANE, [120, 120, 116, 255]);
+        box(0, len, y0 + h - 0.02, y0 + h + 0.015, 0, 0.012, BW.pipe(), [255, 255, 255, 255]);
+      }
+      busy.push([0, len, B - 1, y0 + h + 0.1]);
+      flashTop = y0 + h + 0.02;
+      bareStats.flashing++;
+    }
+  }
+
+  // ---- a mural, on a few large walls of brick, stucco or concrete
+  const lot = !Number.isFinite(o.lo) || o.lo < o.ground + 1;
+  let muralHere = false;
+  if (near && !dressNow.mural && (brick || l === STUCCO || l === CONCRETE || l === BOARDFORM) && area > 35 && r(400) < (lot ? 0.3 : 0.12)) {
+    const [name, aspect] = MURALS[(bareStats.murals + Math.floor(fh(hk * 3.7 + 0.1) * MURALS.length)) % MURALS.length];
+    const v0 = Math.max(flashTop + 0.2, lot ? o.ground + 0.5 : B + 0.3), avail = Math.min(top(0.5), top(len - 0.5)) - 0.4 - v0;
+    let Wm = (len - 1) * (0.7 + 0.3 * r(401)), Hm = Wm / aspect;
+    if (Hm > avail) { Hm = avail; Wm = Hm * aspect; }
+    if (Wm > 4 && Hm > 2.5) {
+      const u0 = 0.5 + r(402) * (len - 1 - Wm), vb = v0 + r(403) * (avail - Hm) * 0.3;
+      if (free(u0, u0 + Wm, vb, vb + Hm)) {
+        const file = `mural_${name}.webp`;
+        if (!muralTex.has(file)) muralTex.set(file, part ? part.texture(pic(file)) : 0);
+        const Ly = LAYERS[l], S = SCANS[Ly.name], files = S ? { color: pic(`${Ly.name}_sc.webp`), detail: pic(`${Ly.name}_sd.png`), height: pic(`${Ly.name}_sh.png`) } : { color: pic(`${Ly.name}_c.webp`), detail: pic(`${Ly.name}_d.png`) };
+        const mt = asWall(mat(`mural ${name} ${b.id} ${key}`, { family: "wall", ...files, base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [S ? S.size : Ly.size, Ly.gain, l, S ? S.depth : 0, S ? S.cavity : 0, 2, u0 + o.shift, vb, Wm, Hm, muralTex.get(file)!, PIC_SHADE[Ly.name] ?? 2] }));
+        shape([rect(u0, u0 + Wm, vb, vb + Hm)], W(), mt, l, tint, X(l, (0.82 + 0.15 * r(404)) * 255));
+        busy.push([u0 - 0.3, u0 + Wm + 0.3, vb - 0.3, vb + Hm + 0.3]);
+        log(`mural ${name}`, u0 + Wm / 2, vb);
+        bareStats.murals++; dressNow.mural++; muralHere = true;
+      }
+    }
+  }
+
+  // ---- a house torn down: its outline, the paint of its rooms, its floors and its chimney's soot
+  let ghostTop = -Infinity;
+  if (old && E > 3.6 && len > 5 && !dressNow.ghost && !muralHere && r(20) < (lot ? 0.5 : 0.3) + 0.25 * big && !o.pitched) {
+    const base = lot ? Math.max(B, o.ground) : flashTop, D = len * (0.55 + 0.45 * r(21)), fromStart = o.ends[0] ? true : o.ends[1] ? false : r(22) < 0.5;
+    const Ho = base + Math.max(2.8, Math.min(E - 0.8, (mid - base) * (0.45 + 0.4 * r(23))));
+    const U = (s: number) => (fromStart ? s : len - s), kind = r(24), fh_ = 3.0 + 0.5 * r(25), step = D * (0.55 + 0.15 * r(26));
+    /** The old roof's height at s from the street end. */
+    const roofAt = (s: number) => kind < 0.4 ? Ho : kind < 0.7 ? Ho - (s / D) * (0.6 + 0.9 * r(27)) : s < step ? Ho : Math.max(base + 2.4, Ho - fh_);
+    if (Ho > base + 2.4) {
+      const prof: number[][] = [];
+      for (let i = 0; i <= 24; i++) { const s = (D * i) / 24; prof.push([s, roofAt(s)]); }
+      if (kind >= 0.7) prof.splice(0, prof.length, [0, Ho], [step, Ho], [step, roofAt(D)], [D, roofAt(D)]);
+      // rooms: storeys of the old house, one to three rooms each, parted by bare strips where its walls stood. A wooden wall was its own house's, not shared: where
+      // the other stood against it the boards kept their first paint
+      const ROOM = [PT.pink, PT.mint, PT.pale, PT.cream, PT.yellow, PT.white, PT.green, PT.pale, PT.pink];
+      if (wood) {
+        const ring: number[] = [U(0), base, U(D), base];
+        for (let i = prof.length - 1; i >= 0; i--) ring.push(U(prof[i][0]), prof[i][1]);
+        paint([ring], [PT.cream, PT.white, PT.pale, PT.yellow][Math.floor(r(29) * 4)], 0.8);
+      }
+      if (!wood) {
+        // the plaster of its rooms, left in patches over the whole of it
+        const ring: number[] = [U(0), base, U(D), base];
+        for (let i = prof.length - 1; i >= 0; i--) ring.push(U(prof[i][0]), prof[i][1]);
+        paint([ring], r(28) < 0.6 ? PT.white : PT.cream, 0.35 + 0.2 * r(29));
+      }
+      let f = base, row = 0;
+      while (!wood && f < Ho - 0.6) {
+        const f1 = f + fh_, rooms = 1 + Math.floor(r(30 + row) * 2.6), cuts = [0, ...Array.from({ length: rooms - 1 }, (_, i) => D * ((i + 1) / rooms + (r(40 + row * 3 + i) - 0.5) * 0.2)), D];
+        for (let i = 0; i + 1 < cuts.length; i++) {
+          const s0 = cuts[i] + (i ? 0.07 : 0), s1 = cuts[i + 1] - (i + 1 < rooms ? 0.07 : 0);
+          if (s1 - s0 < 0.4) continue;
+          // the room's top: the ceiling, or the old roof where it comes lower
+          const ring: number[] = [U(s0), f + 0.06, U(s1), f + 0.06];
+          const ns = 6;
+          for (let j = ns; j >= 0; j--) { const s = s0 + ((s1 - s0) * j) / ns; ring.push(U(s), Math.min(f1 - 0.06, roofAt(s) - 0.08)); }
+          if (Math.min(...ring.filter((_, k) => k % 2 === 1).slice(2)) < f + 0.3) continue;
+          paint([ring], ROOM[Math.floor(r(50 + row * 5 + i) * ROOM.length)], 0.45 + 0.35 * r(60 + row * 5 + i));
+        }
+        // the floor: a dark line where its joists sat in the wall, as far as the roof is over it
+        let sEnd = 0;
+        for (let i = 0; i <= 48; i++) { const s2 = (D * i) / 48; if (roofAt(s2) > f + 0.15) sEnd = s2; }
+        if (f > base + 0.5 && sEnd > 0.5) paint([rect(Math.min(U(0), U(sEnd)), Math.max(U(0), U(sEnd)), f - 0.06, f + 0.06)], PT.black, 0.4);
+        f = f1; row++;
+      }
+      // the tar of its roof along the outline, and its back wall
+      const band: number[] = [];
+      for (const [s, v] of prof) band.push(U(s), v + 0.08);
+      for (let i = prof.length - 1; i >= 0; i--) band.push(U(prof[i][0]), prof[i][1] - 0.1);
+      paint([band], PT.soot, 0.75);
+      const sb = D, ub = U(sb);
+      paint([rect(Math.min(ub, U(sb - 0.14)), Math.max(ub, U(sb - 0.14)), base, roofAt(D))], PT.soot, 0.45);
+      // its chimney: the flue's soot up the wall and the stack over the old roof
+      const sc = D * (0.3 + 0.4 * r(70)), wc = 0.45 + 0.25 * r(71), uc = U(sc), ctop = roofAt(sc) + 0.8 + 0.4 * r(72);
+      if (!wood && ctop < top(uc) - 0.2) paint([rect(uc - wc / 2, uc + wc / 2, base + 0.3, ctop)], PT.soot, 0.5);
+      // and a stair's stringer, slanting up a storey
+      if (!wood && r(73) < 0.4 && base + fh_ < Ho - 0.3) {
+        const s0 = D * (0.15 + 0.3 * r(74)), s1 = s0 + 2.6;
+        if (s1 < D - 0.2) paint([[U(s0), base + 0.1, U(s0 + 0.18), base + 0.1, U(s1 + 0.18), base + fh_ - 0.1, U(s1), base + fh_ - 0.1]], PT.black, 0.35);
+      }
+      ghostTop = Math.max(Ho, ctop) + 0.3;
+      log("ghost", U(D / 2), Ho);
+      busy.push([Math.min(U(0), U(D)), Math.max(U(0), U(D)), base, ghostTop]);
+      bareStats.ghosts++; dressNow.ghost++;
+    }
+  }
+
+  // ---- a sign painted on the wall long ago
+  const signable = brick || (l === STUCCO && r(80) < 0.3) || (wood && r(80) < 0.2);
+  if (old && signable && (b.style === "commercial_old" || b.style === "apartment_old" || b.style === "warehouse" || b.style === "storefront" || b.style === "edwardian") && near && !dressNow.sign && r(81) < 0.35 + 0.3 * big) {
+    const v1 = Math.min(top(0.5), top(len - 0.5)) - 0.35 - 0.3 * r(82), v0 = Math.max(B + 0.6, ghostTop, o.ground + 3);
+    const Ws = Math.min(len - 1.2, 4 + 8 * r(83)), Hs = Math.min(v1 - v0, Ws * (0.3 + 0.2 * r(84)));
+    if (Ws > 3.5 && Hs > 1.6) {
+      const uc = 0.6 + Ws / 2 + r(85) * (len - 1.2 - Ws), vb = v1 - Hs;
+      if (free(uc - Ws / 2, uc + Ws / 2, vb, v1)) {
+        const dark = r(86) < 0.6, panel = r(87) < 0.65, bg = dark ? [PT.black, PT.oxblood, PT.green, PT.blue][Math.floor(r(88) * 4)] : [PT.cream, PT.white][Math.floor(r(88) * 2)];
+        const ink = dark ? [PT.white, PT.cream, PT.yellow][Math.floor(r(89) * 3)] : [PT.black, PT.oxblood, PT.green][Math.floor(r(89) * 3)], left = 0.45 + 0.25 * r(90);
+        if (panel) {
+          paint([rect(uc - Ws / 2, uc + Ws / 2, vb, v1)], bg, left);
+          const e = 0.12, t = 0.07;
+          paint([rect(uc - Ws / 2 + e, uc + Ws / 2 - e, vb + e, v1 - e), rect(uc - Ws / 2 + e + t, uc + Ws / 2 - e - t, vb + e + t, v1 - e - t)], ink, left * 0.9);
+        }
+        const [l1, l2] = GHOST_SIGNS[(bareStats.signs * 5 + Math.floor(fh(hk * 1.37 + 0.5) * GHOST_SIGNS.length)) % GHOST_SIGNS.length], font = glyphs()[GHOST_FONTS[Math.floor(fh(hk * 2.11 + 0.25) * GHOST_FONTS.length)]], pad = panel ? 0.35 : 0.1;
+        const big = r(93) < 0.5, h1 = (Hs - 2 * pad) * (big ? 0.34 : 0.5), h2 = (Hs - 2 * pad) * (big ? 0.5 : 0.34);
+        const lines: [string, number, number][] = [[l1, h1, v1 - pad - h1 / 2], [l2, h2, vb + pad + h2 / 2]];
+        for (const [str, h, vc] of lines) {
+          const { shapes } = setText(font, str, Ws - 2 * pad, h, 0.004);
+          for (const sh of shapes) paint(sh.map((c) => c.map((z, k) => (k % 2 ? z + vc : z + uc))), ink, Math.min(1, left + 0.1));
+        }
+        busy.push([uc - Ws / 2, uc + Ws / 2, vb, v1]);
+        log(`sign ${l1} ${l2}`, uc, vb);
+        bareStats.signs++; dressNow.sign++;
+      }
+    }
+  }
+
+  // ---- patches: cement, a repair in another tone (in brick, course by course), new boards; tar run down over the parapet
+  const np = near ? Math.min(7, Math.floor(r(100) * (2.5 + area / 14))) : r(100) < 0.5 ? 1 : 0;
+  for (let i = 0; i < np; i++) {
+    const rw = 0.35 + 1.1 * r(101 + i), rh = 0.3 + 0.9 * r(110 + i), u = 0.5 + rw + r(120 + i) * (len - 1 - 2 * rw), v = B + 0.3 + rh + r(130 + i) * Math.max(0, E - 0.6 - 2 * rh);
+    if (!free(u - rw, u + rw, v - rh, v + rh)) continue;
+    const q = r(140 + i);
+    /** A ragged rectangle: each side wanders a little, in steps of bricks (su x sv) where it follows courses. */
+    const ragged = (su: number, sv: number, j: number) => {
+      const rows = Math.max(2, Math.round((2 * rh) / sv)), xl: number[] = [], xr: number[] = [], out2: number[] = [];
+      let a = 0, e = 0;
+      for (let k = 0; k < rows; k++) {
+        a = Math.max(-2, Math.min(2, a + (r(j + k * 2) < 0.5 ? -1 : 1) * (r(j + k * 2 + 1) < 0.55 ? 1 : 0)));
+        e = Math.max(-2, Math.min(2, e + (r(j + 40 + k * 2) < 0.5 ? -1 : 1) * (r(j + 41 + k * 2) < 0.55 ? 1 : 0)));
+        xl.push(u - rw + a * su); xr.push(u + rw + e * su);
+      }
+      const vy = (k: number) => v - rh + (k * 2 * rh) / rows;
+      for (let k = 0; k < rows; k++) out2.push(xr[k], vy(k), xr[k], vy(k + 1));
+      for (let k = rows - 1; k >= 0; k--) out2.push(xl[k], vy(k + 1), xl[k], vy(k));
+      return out2;
+    };
+    if (wood) patch([rect(u - rw, u + rw, v - rh, v + rh)], layerMat(l), l, tint.map((z, k) => (k < 3 ? Math.min(255, Math.round(z * (q < 0.5 ? 1.12 : 0.86))) : z)));
+    else if (brick) {
+      if (q < 0.4) patch([ragged(0.06, 0.12, 300 + i * 97)], layerMat(STUCCO), STUCCO, [176, 170, 160, 255]);
+      else patch([ragged(0.115, 0.077, 300 + i * 97)], layerMat(l), l, tint.map((z, k) => (k < 3 ? Math.round(z * (q < 0.7 ? 0.82 + 0.06 * r(170 + i) : 1.06 + 0.06 * r(170 + i))) : z)));
+    } else if (q < 0.7) patch([ragged(0.04, 0.2, 300 + i * 97)], layerMat(l), l, tint.map((z, k) => (k < 3 ? Math.min(255, Math.round(z * (r(171 + i) < 0.5 ? 0.9 + 0.05 * r(170 + i) : 1.04 + 0.06 * r(170 + i)))) : z)));
+    else patch([ragged(0.04, 0.2, 300 + i * 97)], layerMat(l === CONCRETE ? CONCRETE : STUCCO), l === CONCRETE ? CONCRETE : STUCCO, [168, 164, 156, 255]);
+    busy.push([u - rw - 0.25, u + rw + 0.25, v - rh, v + rh]);
+    bareStats.patches++;
+  }
+  if (!o.pitched && r(180) < (near ? 0.35 : 0.15) && E > 1.2) {
+    // tar mopped over the parapet's top, run down the wall in a ragged edge and a few drips
+    const w = Math.min(len - 0.4, 1.2 + 3 * r(181)), u0 = 0.2 + r(182) * (len - 0.4 - w), pts: number[] = [], n = Math.max(3, Math.round(w / 0.12));
+    for (let k = 0; k <= n; k++) { const uu = u0 + (w * k) / n; pts.push(uu, top(uu) + 0.01); }
+    for (let k = n; k >= 0; k--) { const uu = u0 + (w * k) / n, drip = r(190 + k) < 0.12 ? 0.15 + 0.35 * r(200 + k) : 0; pts.push(uu, top(uu) - 0.12 - 0.18 * r(210 + k) * (k > 0 && k < n ? 1 : 0.2) - drip); }
+    patch([pts], layerMat(TAR), TAR, [24, 23, 22, 255]);
+    bareStats.patches++;
+  }
+  if (!near) { bareStats.tris += out.idx.n / 3 - t0; bareStats.byRing[ring] += out.idx.n / 3 - t0; return; }
+
+  // ---- a vent pipe up over the roof, and a flue's soot
+  const flats = FLATS.has(b.style);
+  if (flats && E > 2 && !o.pitched && r(200) < 0.5) {
+    const rad = 0.035 + 0.02 * r(201), off = rad + 0.03, v0 = Math.max(flashTop + 0.3, B + 0.4, mid - 2.5 - 4 * r(202)), u = place(0.3, v0, mid, 6, 203);
+    if (u >= 0) {
+      const tp = top(u) + 0.5 + 0.4 * r(210), mt = BW.pipe(), white = [255, 255, 255, 255];
+      tube([[u, v0, 0], [u, v0, off], [u, v0 + 0.02, off], [u, tp, off]], rad, mt, white);
+      // straps, and a hat on top
+      for (let v = v0 + 0.8; v < tp - 0.6; v += 1.5) box(u - rad - 0.012, u + rad + 0.012, v, v + 0.03, 0, off + rad + 0.006, mt, white);
+      tube([[u, tp - 0.02, off], [u, tp + 0.07, off]], rad * 1.9, mt, white);
+      const flue = r(211) < 0.5;
+      if (flue) dirt(u, top(u) - 0.02, -(0.9 + 0.8 * r(212)), 1.1, 0.35, 0.55, [0.25, 0.24, 0.23], 1.2);
+      busy.push([u - 0.25, u + 0.25, v0 - 0.2, tp]);
+      bareStats.vents++;
+    }
+  }
+  if (flats && E > 2.2 && r(220) < 0.35) {
+    const v = Math.max(flashTop + 0.5, B + 0.8 + r(221) * Math.max(0, E - 2.6)), u = place(1.2, v - 0.2, v + 1.8, 6, 222);
+    if (u >= 0) {
+      const mt = BW.pipe(), white = [255, 255, 255, 255];
+      if (r(230) < 0.5) box(u - 0.12, u + 0.12, v - 0.12, v + 0.12, 0, 0.1, mt, white);
+      else tube([[u, v, 0], [u, v, 0.12]], 0.07, mt, white);
+      dirt(u, v + 0.05, 1.3 + 1.2 * r(231), 0.22, 1.0 + 0.5 * r(232), 0.6 + 0.2 * r(233), [0.2, 0.19, 0.18], 1.0);
+      busy.push([u - 0.6, u + 0.6, v - 0.2, v + 2.5]);
+      bareStats.flues++;
+    }
+  }
+
+  // ---- a downpipe from the roof, and where it leaks
+  if (!o.pitched && r(240) < 0.45 && E > 2) {
+    const endU = o.ends[0] ? len - 0.5 - 0.8 * r(241) : o.ends[1] ? 0.5 + 0.8 * r(241) : 0.5 + r(241) * (len - 1), tp = top(endU) - 0.55, foot = Math.max(B + 0.05, o.ground + 0.15);
+    if (tp - foot > 1.5 && free(endU - 0.2, endU + 0.2, Math.max(foot, flashTop + 0.12), tp)) {
+      const q = r(242), mt = q < 0.55 ? BW.pipe() : BW.painted(), c = q < 0.55 ? [255, 255, 255, 255] : q < 0.8 ? tint : [150, 96, 70, 255], rad = 0.042, off = rad + 0.025;
+      box(endU - 0.16, endU + 0.16, tp - 0.35, tp, 0, 0.22, mt, c);
+      tube([[endU, tp - 0.33, off + 0.05], [endU, foot + 0.12, off], [endU, foot + 0.02, off + 0.12]], rad, mt, c);
+      for (let v = foot + 1.2; v < tp - 0.6; v += 1.8) box(endU - rad - 0.01, endU + rad + 0.01, v, v + 0.035, 0, off + rad + 0.006, mt, c);
+      // what runs over from the head, and a joint that leaks
+      if (r(243) < 0.6) dirt(endU, tp - 0.3, -(1.2 + 1.5 * r(244)), 0.5, 0.25, 0.5, [0.55, 0.6, 0.5], 0.8);
+      if (r(245) < 0.55) {
+        const vj = foot + 0.8 + r(246) * (tp - foot - 1.6), green = r(247) < 0.6;
+        for (let s = 0; s < 4; s++) dirt(endU + (r(250 + s) - 0.5) * 0.25, vj, -(0.6 + 1.8 * r(255 + s)), 0.06 + 0.06 * r(260 + s), 0.04, 0.45 + 0.25 * r(265 + s), green ? [0.5, 0.6, 0.45] : [0.7, 0.45, 0.3], 0.6);
+        bareStats.leaks++;
+      }
+      busy.push([endU - 0.3, endU + 0.3, foot, tp + 0.4]);
+      bareStats.downpipes++;
+    }
+  }
+
+  // ---- cables: along the wall from one end, then down
+  if (ring === "A" && r(270) < 0.4 && E > 1.5) {
+    const vc = Math.max(flashTop + 0.3, B + 0.6 + r(271) * Math.max(0, E - 1.2)), fromStart = r(272) < 0.5, u1 = len * (0.35 + 0.5 * r(273)), ua = fromStart ? 0.05 : len - 0.05, ub = fromStart ? u1 : len - u1;
+    const pts: number[][] = [], n = Math.max(2, Math.round(Math.abs(ub - ua) / 0.5)), w = 0.012;
+    for (let i = 0; i <= n * 2; i++) { const s = i / (n * 2), sag = i % 2 ? 0.006 + 0.008 * r(280 + i) : 0; pts.push([ua + (ub - ua) * s, vc - sag, w]); }
+    const down = Math.max(B + 0.1, o.ground + 2.2);
+    if (vc - down > 0.8) for (let v = vc - 0.5; v > down; v -= 0.5) pts.push([ub, v, w]);
+    if (free(Math.max(0.15, Math.min(ua, ub)), Math.min(len - 0.15, Math.max(ua, ub)), vc - 0.05, vc + 0.05) && (vc - down <= 0.8 || free(ub - 0.05, ub + 0.05, down, vc))) {
+      tube(pts, 0.005, BW.cable(), [255, 255, 255, 255], 5);
+      bareStats.cables++;
+    }
+  }
+  bareStats.tris += out.idx.n / 3 - t0;
+  bareStats.byRing[ring] += out.idx.n / 3 - t0;
+}
+
 const BLADE_FONTS = ["Anton-Regular.ttf", "BebasNeue-Regular.ttf", "AlfaSlabOne-Regular.ttf", "Staatliches-Regular.ttf", "Righteous-Regular.ttf", "Limelight-Regular.ttf", "AbrilFatface-Regular.ttf", "Rye-Regular.ttf"];
 /** Painted sheet metal of the boxes (sRGB) and the paint of their letters on it. */
 const BLADE_BODY = [[112, 20, 18], [24, 24, 26], [20, 30, 72], [16, 72, 70], [226, 212, 178], [232, 180, 40], [220, 220, 214], [70, 18, 60]];
@@ -2109,6 +2495,8 @@ for (const { tile, json, i, ring, d, north } of want) {
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
   escapeLook.plain = ring === "C";
+  baresNow = [];
+  bare.on = ring !== "D" ? (o) => baresNow.push(o) : null;
   escapes.on = (F, u0, u1, y) => { const e = { a: [F.x(u0, 0) + ox - ORIGIN[0], F.z(u0, 0) + oz - ORIGIN[2]], b: [F.x(u1, 0) + ox - ORIGIN[0], F.z(u1, 0) + oz - ORIGIN[2]], y }; ESCAPES.push(e); escapeCount[ring]++; };
   try { gen = buildTile(json, ring === "D" ? (d > FAR2 ? 2 : 1) : 0, { ids: [i], fine: ring === "A" }) as unknown as Gen[]; } catch (e) { console.warn("house", tile, i, e); continue; }
   const key = near ? `house ${json.buildings![i].id}` : `${ring === "C" ? "near" : "far"} ${tile}`;
@@ -2127,6 +2515,7 @@ for (const { tile, json, i, ring, d, north } of want) {
   }
   bayRooms(out, foot, probe);
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
+  if (!process.env.NO_BARE) { const hk = Number(String(json.buildings![i].id).replace(/\D/g, "")) || i; dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); }
   grounded(out, f0);
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
@@ -2169,6 +2558,7 @@ if (part && ONLY.includes("A") && ONLY.includes("B")) {
 if (part && bladeOut.idx.n) bladeOut.write(part, "blade signs");
 console.log("blade signs:", blades.length, "triangles", bladeTris, "things of items and props in the way read:", OBST.length, "places given up for a fire escape:", bladeEscapes);
 console.log("cables and conduits on ring A's fronts:", JSON.stringify(wireStats));
+console.log("walls towards neighbours, seen:", JSON.stringify(bareStats));
 console.log("fire escapes by ring", escapeCount, "blade signs within 0.8 m of one along its wall (must be 0):", blades.filter((b) => byEscape([b.x, b.z])).length);
 console.log("window walls whose normal points the other way than their corners (glass, shop panes):", flips);
 console.log("shop rooms that ITEMS lights with lamps of their own (no panels from here):", shopsLitByItems, "of their lamps read:", [...theirLamps.values()].reduce((s, v) => s + v.length, 0));

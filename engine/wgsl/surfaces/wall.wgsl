@@ -5,7 +5,7 @@
 // eye as if it were that deep (8 steps along the ray into it), and dirt gathers in the joints.
 // col.rgb: tint. col.a: height above the pavement, col.a * 255 * 0.15 - 2 metres.
 // x, all of the triangle's first corner: layer | seed << 8 | byte 2 << 16 | wear 0..127 << 24 | under a sill << 31. Where bit 31 is set byte 2 is the height of the
-// sill's underside above the pavement (as col.a), else the height in decimetres or a sign's mark.
+// sill's underside above the pavement (as col.a); in paint (p[5] set) how much of the paint is left; else the height in decimetres or a sign's mark.
 // What a street does to a wall is drawn here: a dirty band at its foot with splashes, patches of other paint over cleaned tags, streaks under sills and from rain,
 // dirt on the ledges of trim and paint flaking from it, and large unevenness in every coat.
 
@@ -68,6 +68,28 @@ fn surface_wall(h: Hit, m: Material) -> Surface {
   var bump = m.bump;
   var tilt = vec3f(0.0);
   if (layer >= 4u && layer <= 7u && !relief) { bump *= 1.6; }
+  // paint over the wall (houses.ts lays it on walls towards neighbours: old signs, the rooms of a house torn down, patches): its colour is p[6..8], and byte 2 of x says
+  // how much of it is left. It is gone in blotches where it was thin and faded where it is left, and the picture shows in it as light and shade (p[9]: one over its mean)
+  // A mural (p[5] = 2) is paint whose colour is a picture, texture p[10] of the part, laid over p[8] x p[9] metres from (p[6], p[7]) in the wall's uv times p[0]; then
+  // p[11] is the one over the mean.
+  if (m.p[5] > 0.5) {
+    let cover = f32((h.x >> 16u) & 255u) / 255.0;
+    let pn = noise3(P * 1.7 + vec3f(13.0)) * 0.45 + noise3(P * 6.5 + vec3f(29.0)) * 0.35 + (noise3(P * 27.0) - 0.5) * 0.4 * fine + 0.1;
+    let tq = 0.5 + (0.5 - cover) * 0.6;
+    var pk = smoothstep(tq - 0.07, tq + 0.07, pn) * (0.55 + 0.45 * cover);
+    var pc = vec3f(m.p[6], m.p[7], m.p[8]);
+    var shade = clamp(lum(c.rgb) * m.p[9], 0.7, 1.25);
+    if (m.p[5] > 1.5) {
+      let mu = (uv * m.p[0] - vec2f(m.p[6], m.p[7])) / vec2f(m.p[8], m.p[9]);
+      let sc = vec2f(m.p[0] / m.p[8], m.p[0] / m.p[9]);
+      pc = tex_part(m, u32(m.p[10] + 0.5), vec2f(mu.x, 1.0 - mu.y), h.ddx * sc, h.ddy * sc).rgb;
+      shade = clamp(lum(c.rgb) * m.p[11], 0.7, 1.25);
+      pk *= select(0.0, 1.0, all(mu >= vec2f(0.0)) && all(mu <= vec2f(1.0)));
+    }
+    base = mix(base, pc * shade * m.base, pk);
+    rough = mix(rough, 0.95, pk * 0.5);
+  }
+
   // the hollows of a scan: joints and pits get less light than the faces (the paths do not see this relief), and hold dirt
   let hollow = select(0.0, 1.0 - smoothstep(0.08, 0.55, hgt), relief);
   base *= 1.0 - m.p[4] * hollow;
