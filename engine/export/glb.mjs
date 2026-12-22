@@ -232,6 +232,7 @@ function picture(part, file, tag) {
  * opts.nodes: array of node names, a RegExp or a function; default: the finest form of each (.l0, or nodes without a level).
  * opts.materials: slot -> manifest material; opts.tex: folder the manifest's `tex/...` paths are in (default: the GLB's folder).
  * opts.sources: folders with full-size pictures (default SOURCES). opts.override(slot, m, gltfMaterial) -> m. opts.prefix: before every mesh name.
+ * opts.cut(node) -> [{ name, inside(x, y, z) }]: triangles with all corners inside go into a mesh of their own, `${node} ${name}` in the returned map.
  * opts.col: false leaves the vertex colours out (our trees carry wind data in them, not a tint).
  * opts.tag: materials are made anew for each tag (so that override can differ, e.g. a lit lens); materials that come out the same are shared anyway.
  * Returns { meshes: Map(node -> mesh number), materials: Map(slot -> material number), tris }.
@@ -264,8 +265,30 @@ export async function addGlb(part, file, opts = {}) {
       else m16.fill(mn, t0, t0 + t);
       v0 += c; t0 += t;
     }
-    const one = m16.every((x) => x === m16[0]);
-    meshes.set(n.name, part.mesh({ name: (opts.prefix ?? '') + n.name, pos, nrm, uv, col, idx, ...(one ? { mat: m16[0] } : { mats: m16 }) }));
+    const put = (name, P, N, U, C, I, M) => { const one = M.every((x) => x === M[0]); meshes.set(name, part.mesh({ name: (opts.prefix ?? '') + name, pos: P, nrm: N, uv: U, col: C, idx: I, ...(one ? { mat: M[0] } : { mats: M }) })); };
+    const cuts = opts.cut?.(n.name) ?? [];
+    if (!cuts.length) put(n.name, pos, nrm, uv, col, idx, m16);
+    else {
+      // pieces cut out to be placed on their own (a car's front wheels, to be turned): every triangle with all three corners inside
+      const group = new Uint8Array(nt);
+      for (let t = 0; t < nt; t++)
+        for (let k = 0; k < cuts.length && !group[t]; k++) {
+          let all = true;
+          for (let c = 0; c < 3 && all; c++) { const v = idx[t * 3 + c] * 3; all = cuts[k].inside(pos[v], pos[v + 1], pos[v + 2]); }
+          if (all) group[t] = k + 1;
+        }
+      for (let g = 0; g <= cuts.length; g++) {
+        const ts = []; for (let t = 0; t < nt; t++) if (group[t] === g) ts.push(t);
+        if (!ts.length) continue;
+        const map = new Int32Array(nv).fill(-1), order = [];
+        for (const t of ts) for (let c = 0; c < 3; c++) { const v = idx[t * 3 + c]; if (map[v] < 0) { map[v] = order.length; order.push(v); } }
+        const P = new Float32Array(order.length * 3), N = new Float32Array(order.length * 3), U = uv && new Float32Array(order.length * 2), C = col && new Uint8Array(order.length * 4);
+        order.forEach((v, i) => { P.set(pos.subarray(v * 3, v * 3 + 3), i * 3); N.set(nrm.subarray(v * 3, v * 3 + 3), i * 3); if (U) U.set(uv.subarray(v * 2, v * 2 + 2), i * 2); if (C) C.set(col.subarray(v * 4, v * 4 + 4), i * 4); });
+        const I = new Uint32Array(ts.length * 3), M = new Uint16Array(ts.length);
+        ts.forEach((t, i) => { for (let c = 0; c < 3; c++) I[i * 3 + c] = map[idx[t * 3 + c]]; M[i] = m16[t]; });
+        put(g ? `${n.name} ${cuts[g - 1].name}` : n.name, P, N, U, C, I, M);
+      }
+    }
     tris += nt;
   }
   const bySlot = new Map(used.map((i) => [slotOf(i), mats.get(i)]));

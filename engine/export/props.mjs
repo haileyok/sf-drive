@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { groundAt } from './props_ground.mjs';
+import { carShape, rackMesh, decalMesh } from './props_cars.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
@@ -106,6 +107,10 @@ function tree(kind, x, z, scale, ring) {
 // src/props-dev/carPaint.ts
 const PAINTS = [0xeceae5, 0x1d2f4d, 0x9ea2a5, 0x17181b, 0x6e1416, 0x4c5054, 0x2f5b8c, 0xc9c0ad, 0x35443a, 0x2a2d31, 0x71858f, 0xb3282a];
 const cars = [];
+/** Colours that are about, but fewer: maroon, red, blues, greens, sage, gold, bronze, cream, plum, teal, orange, yellow, brown. */
+const COLOURFUL = [0x7a1f22, 0x9b2a1f, 0x23466b, 0x3c6e8f, 0x2e4a3a, 0x5f7a52, 0xb89b6a, 0x8c5a2b, 0xd8c7a0, 0x4b2e4f, 0x1f5c5a, 0xc46a2a, 0xe2c13a, 0x6c8f9e, 0x5a3a22, 0x30507a];
+/** The instance word of a car for car_paint.wgsl: paint 0xRRGGBB, dirt 0..1 in the top byte. */
+const carWord = (paint, dirt) => (((paint & 0xffffff) || 1) | (Math.round(Math.min(1, Math.max(0, dirt)) * 255) << 24)) >>> 0;
 const luma = (c) => (0.3 * (c >> 16) + 0.59 * ((c >> 8) & 255) + 0.11 * (c & 255)) / 255;
 const alikePaint = (a, b) => { const d = Math.abs((a >> 16) - (b >> 16)) + Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) + Math.abs((a & 255) - (b & 255)); return d < 78 || (d < 130 && Math.abs(luma(a) - luma(b)) < 0.09); };
 const body = (key) => key.replace(/^(\w+\.v\d+)\..*$/, '$1');
@@ -148,14 +153,66 @@ function always(slot, m) {
 
 const meshes = new Map(); // `${file}>${node}>${tag}` -> mesh
 /** The mesh of a form; `tag` and `override` make a version with other materials (a lit lens). */
-async function mesh(file, node, tag = '', override) {
-  const k = `${file}>${node}>${tag}`;
+const pieces = new Map(); // same key -> Map(name -> mesh) with the pieces cut out
+async function mesh(file, node, tag = '', override, cut) {
+  const k = `${file}>${node}>${tag}${cut ? '>cut' : ''}`;
   if (!meshes.has(k)) {
     const both = (slot, m, g) => (override ? override(slot, always(slot, m), g) : always(slot, m));
-    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node) });
+    const r = await addGlb(part, file, { nodes: [node], materials: man.materials, tag, override: both, prefix: tag ? `${tag} ` : '', col: !/^(tree|palm)_/.test(node), cut: cut && (() => cut) });
     meshes.set(k, r.meshes.get(node));
+    pieces.set(k, r.meshes);
   }
   return meshes.get(k);
+}
+
+/** A parked car's front wheels, cut out of its body to be turned (the traffic body of the same shape knows where its hubs are). Null where that isn't sure. */
+function frontWheels(key) {
+  const pk = man.kinds[key], body = man.kinds[key.replace(/^parked_car(\.v\d+)\..*/, 'car$1')];
+  if (!body?.wheels || Math.abs(pk.size[0] - body.size[0]) > 0.02 || Math.abs(pk.size[2] - body.size[2]) > 0.02) return null;
+  const dx = (pk.min[0] + pk.max[0]) / 2 - (body.min[0] + body.max[0]) / 2, dz = (pk.min[2] + pk.max[2]) / 2 - (body.min[2] + body.max[2]) / 2, r = body.radius;
+  return body.wheels.filter((w) => w[2] > 0).map((w, i) => {
+    const c = [w[0] + dx, w[1], w[2] + dz];
+    return { name: i ? 'wheel b' : 'wheel a', hub: c, pivot: [c[0] - Math.sign(c[0]) * 0.08, c[1], c[2]], inside: (x, y, z) => Math.abs(x - c[0]) < 0.17 && Math.hypot(y - c[1], z - c[2]) < r + 0.015 };
+  });
+}
+// roof racks and stickers for the parked cars of ring A (props_cars.mjs, props_stickers.py)
+const STICKERS = JSON.parse(execFileSync(PYTHON, ['-I', join(import.meta.dirname, 'props_stickers.py')], { input: JSON.stringify({ out: join(CACHE, 'stickers') }) }).toString());
+const RACK = part.material({ name: 'roof rack', base: [0.03, 0.03, 0.032], rough: 0.42, metal: 0 });
+const stickerMat = new Map(), extras = new Map();
+const stickerOf = (st) => stickerMat.get(st.file) ?? stickerMat.set(st.file, part.material({ name: `sticker ${st.file.replace(/^.*\/|\.png$/g, '')}`, color: part.picture(st.file), rough: 0.32, metal: 0 })).get(st.file);
+/** Meshes of what is added to one look, made once: the rack, or a sticker at a place */
+async function extra(what, file, node, make) {
+  const k = `${what}>${file}>${node}`;
+  if (!extras.has(k)) extras.set(k, make(await carShape(file, node)));
+  return extras.get(k);
+}
+async function dressCar(file, node, key, M, word, h) {
+  const k = man.kinds[key], r = (bits) => ((h >>> bits) & 255) / 255;
+  if (k.size[1] > 1.38 && r(3) < 0.25) {
+    const m = await extra('rack', file, node, (sh) => rackMesh(part, sh, RACK, `${node} rack`));
+    if (m !== null) { part.instance(m, M, { x: word }); bump(count, 'parked cars with a roof rack'); }
+  }
+  for (const [kind, x, chance, bits] of [['sticker', 0.27, 0.3, 11], ['permit', -0.42, 0.35, 19]]) {
+    if (r(bits) >= chance) continue;
+    const pool = STICKERS.filter((q) => q.kind === kind), st = pool[Math.floor(r(bits + 3) * pool.length) % pool.length];
+    let m = null;
+    for (const y of [0.55, 0.5, 0.62, 0.45, 0.7, 0.8]) {
+      m = await extra(`${st.file}@${x},${y}`, file, node, (sh) => decalMesh(part, sh, st.w, st.h, x, y, stickerOf(st), `${node} ${kind}`));
+      if (m !== null) break;
+    }
+    if (m !== null) { part.instance(m, M, { x: word }); bump(count, `parked cars with a ${kind}`); }
+  }
+}
+
+/** M (rows of 3x4) times a turn by `a` about the upright line through p, in the model's frame (a > 0 turns the front towards +x, the right) */
+function turned(M, p, a) {
+  const c = Math.cos(a), s = Math.sin(a), R = [c, 0, s, 0, 1, 0, -s, 0, c], t = [p[0] - (R[0] * p[0] + R[2] * p[2]), 0, p[2] - (R[6] * p[0] + R[8] * p[2])];
+  const out = new Array(12);
+  for (let i = 0; i < 3; i++) {
+    for (let j = 0; j < 3; j++) out[i * 4 + j] = M[i * 4] * R[j] + M[i * 4 + 1] * R[3 + j] + M[i * 4 + 2] * R[6 + j];
+    out[i * 4 + 3] = M[i * 4] * t[0] + M[i * 4 + 1] * t[1] + M[i * 4 + 2] * t[2] + M[i * 4 + 3];
+  }
+  return out;
 }
 
 /** Babylon's yaw-pitch-roll as props.ts make() has it, as the contract's rows of a 3x4 matrix, relative to the origin. */
@@ -249,13 +306,28 @@ for (const { kind, n, x, z } of rows) {
   const M = matrix(x, onGround(x, n[1], z), z, n[3], t?.scale ?? n[4], car ? n[7] ?? 0 : 0, car ? n[8] ?? 0 : 0, sx);
   const lit = isLamp || kind in LENS ? await lamp(key.replace(/\.v\d+.*$/, ''), key, file, node, M) : null;
   const named = name?.text ? { tag: `blade ${name.text} ${name.block}${name.big ? ' big' : ''}`, override: (slot, mat) => (slot === 'blade_face' ? { ...mat, color: part.picture(bladeFile(name)), base: [1, 1, 1] } : mat) } : null;
-  const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override);
+  const wheels = kind === 'parked_car' && ring === 0 && node.endsWith('.l0') ? frontWheels(key) : null;
+  const m = await mesh(file, node, (lit ?? named)?.tag, (lit ?? named)?.override, wheels);
   if (m === undefined) { bump(fell, `${key} (empty)`); continue; }
   const more = {};
   if (kind === 'parked_car') {
-    const tint = paintFor(key, n[6] ?? 0xeceae5, x, z);
+    // near the block more colour than the city's mostly white, black and grey: half of them from the colours one also sees
+    let h = placeHash(x, z);
+    h = Math.imul(h ^ (h >>> 16), 2246822519) >>> 0;
+    const want = ring === 0 && (h & 255) < 140 ? COLOURFUL[(h >>> 8) % COLOURFUL.length] : n[6] ?? 0xeceae5;
+    const tint = paintFor(key, want, x, z);
     cars.push({ key, x, z, tint });
-    more.x = (tint >>> 0) || 1; // the paint, 0xRRGGBB, for the car_paint family (0 would mean the material's own)
+    more.x = carWord(tint, 0.15 + ((h >>> 20) & 255) / 255 * 0.8);
+    if (wheels) {
+      // front wheels as San Francisco wants them on a hill: downhill into the kerb, uphill away from it; on the flat a little either way, or straight
+      const hd = n[3], side = (d) => ground(x + Math.cos(hd) * d, z - Math.sin(hd) * d, n[1]) ?? n[1];
+      const kerb = side(1.6) > side(-1.6) ? 1 : -1, pitch = n[7] ?? 0, d = ((h >>> 4) & 255) / 255;
+      const a = Math.abs(pitch) > 0.03 ? kerb * (pitch > 0 ? 1 : -1) * (0.38 + 0.14 * d) : (d < 0.45 ? 0 : (d - 0.72) * 0.5);
+      const got = pieces.get(`${file}>${node}>${(lit ?? named)?.tag ?? ''}>cut`);
+      for (const w of wheels) if (got?.has(`${node} ${w.name}`)) part.instance(got.get(`${node} ${w.name}`), turned(M, w.pivot, a), { x: more.x });
+      bump(count, Math.abs(a) > 0.3 ? 'parked wheels into or away from the kerb' : a ? 'parked wheels turned a little' : 'parked wheels straight');
+    }
+    if (ring === 0 && node.endsWith('.l0')) await dressCar(file, node, key, M, more.x, h);
   }
   part.instance(m, M, more);
   bump(count, `${kind} ${'ABC'[ring]}`);
@@ -378,14 +450,15 @@ async function placeCar(key, lane, centre, { paint = pickPaint(), stopped = fals
   const [file, node, lev] = await form(key, r), slots = k.lods[lev].slots;
   const brake = stopped && slots.includes('brake'), blink = hazard && slots.includes('blink_l'); // coarse forms have no brake lamps
   const m = await mesh(file, node, `${brake ? 'stopped' : 'going'}${blink ? ' hazard' : ''}`, carLamps(brake, blink));
-  part.instance(m, M, { x: paint });
+  const word = carWord(paint, 0.1 + rnd() * 0.7);
+  part.instance(m, M, { x: word });
   tris += part.json.meshes[m].tris;
   // wheels: the left ones turned round to show their outside
   if (`${key}.wheel` in man.kinds) {
     const [wf, wn] = await form(`${key}.wheel`, r), wm = await mesh(wf, wn);
     for (const hub of hubs) {
       const f = hub[0] < 0 ? -1 : 1, H = apply(M, hub);
-      part.instance(wm, [M[0] * f, M[1], M[2] * f, H[0], M[4] * f, M[5], M[6] * f, H[1], M[8] * f, M[9], M[10] * f, H[2]], { x: paint });
+      part.instance(wm, [M[0] * f, M[1], M[2] * f, H[0], M[4] * f, M[5], M[6] * f, H[1], M[8] * f, M[9], M[10] * f, H[2]], { x: word });
       tris += part.json.meshes[wm].tris;
     }
   }
