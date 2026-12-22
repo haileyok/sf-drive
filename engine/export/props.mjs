@@ -301,9 +301,14 @@ const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && 
 /** Places other parts fill: [x, z, kinds, metres, why] (a car whose middle is nearer than that would touch the coupe). */
 const fineNodes = new Set();
 const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
+/** Street trees that part `trees` (engine/export/trees.mjs, ITEMS) plants in rings A and B, from the same rows and by the same rings: left out here.
+ *  --own-trees keeps them (a scene without part trees). */
+const TREES_PART = new Set(['tree_ficus', 'tree_pittosporum', 'tree_olive', 'tree_young', 'tree_cherry', 'tree_elm', 'tree_brisbane', 'tree_magnolia', 'tree_plane', 'tree_ginkgo', 'tree_plum', 'tree_metrosideros']);
+const OWN_TREES = process.argv.includes('--own-trees');
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
+  if (!OWN_TREES && ring <= 1 && TREES_PART.has(kind)) { bump(count, `${kind} ${'ABC'[ring]}: part trees`); continue; }
   const out = LEAVE_OUT.find(([lx, lz, k, r]) => k.test(kind) && Math.hypot(x - lx, z - lz) < r);
   if (out) { bump(count, `left out for ${out[4]}`); continue; }
   const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
