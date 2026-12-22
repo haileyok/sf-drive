@@ -31,16 +31,16 @@ shadows.
 | | |
 | --- | --- |
 | ![Columbus Avenue at Broadway in the afternoon](docs/pictures/engine-day.jpg) | ![The same corner on a wet night](docs/pictures/engine-night.jpg) |
-| ![A woman at a café table](docs/pictures/engine-cafe.jpg) | ![Broadway](docs/pictures/engine-broadway.jpg) |
+| ![A woman at a café table](docs/pictures/engine-cafe.jpg) | ![Down Columbus in the coupe](docs/pictures/engine-drive.jpg) |
 
-All are live, 12 to 20 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
+All are live, 7 to 11 ms of an RTX 4090 at 1920 x 1080, of which 1280 x 720 are traced.
 
 The city comes in cells with seven levels of detail. What one sees comes first and coarse, then what is near gets fine; pictures start small, and the card asks for
 those it wants sharper.
 
 There are two renderers over the same scene. A path tracer in a compute shader shows how good the block can look; the live picture, a few rays per pixel with
 a memory of light in the world and the noise taken out, is measured against it. `engine/CONTRACT.md` says how parts of the scene are written and how
-materials are programmed. Eighty cars and a bus or two drive through it; people stand and sit, and will walk.
+materials are programmed. Eighty cars and a bus or two drive through it; people stand and sit, and will walk. `F` gets you into the coupe.
 
 ## Keys
 
