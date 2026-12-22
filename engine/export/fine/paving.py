@@ -23,7 +23,7 @@ from geo import polys, triangulate
 from tiles import R7
 
 KERB_W = 0.17           # the kerb's own top, from the line of its foot (as slabs.py)
-LIFT = 1.8              # m from a tree inside which roots lift the units
+LIFT = 1.8              # m from a tree inside which roots lift the units (for a trunk of 30 cm: slabs.reach() scales it by the trunk)
 
 # unit: length along the course, width across it (pitch, joint included); joint: its width; depth: the sand under the top; bevel: the
 # chamfer's width; settle and tip: how far a unit sinks (sd, m) and how steeply it may lie (largest slope); wave: the bed's own undulation (m)
@@ -252,6 +252,8 @@ def lay(zone, pattern, kerbs, axis, holes, trees, surface, rng):
     frame = _frame(zone, kerbs, axis)
     C = shapely.difference(cells(zone, pattern, frame, rng), hole)
     C = shapely.buffer(C, -P["joint"] / 2, join_style="mitre")
+    from slabs import reach
+    trees, lift, most = reach(trees)                      # (x, z), how far and how much each tree's roots lift, by its trunk
     tk = cKDTree(trees) if len(trees) else None
     seed = int(rng.integers(1 << 30))
     Vs, Ns, Fs, Cs, nv, count = [], [], [], [], 0, 0
@@ -267,9 +269,9 @@ def lay(zone, pattern, kerbs, axis, holes, trees, surface, rng):
             g = rng.uniform(0, P["tip"]) * (1 if rng.random() > 0.08 else 2.5)
             y = base + _wave(V2, seed, P["wave"]) + np.clip(rng.normal(-0.0005, P["settle"]), -0.004, 0.002) + g * ((V2 - c0) @ np.array([np.cos(t), np.sin(t)]))
             if tk is not None:
-                d, _ = tk.query(c0)
-                if d < LIFT:
-                    y = y + rng.uniform(0.0, 0.03) * (1 - d / LIFT) ** 1.5 * (1 + 0.3 * ((V2 - c0) @ (c0 - trees[tk.query(c0)[1]])) / max(d, 0.3))
+                d, k = tk.query(c0)
+                if d < lift[k]:
+                    y = y + rng.uniform(0.0, most[k] - 0.005) * (1 - d / lift[k]) ** 1.5 * (1 + 0.3 * ((V2 - c0) @ (c0 - trees[k])) / max(d, 0.3))
             y = np.maximum(y, base - P["depth"] + 0.001) - drop
             y = np.where(out == 1, np.minimum(y, base - P["depth"]), y)         # the chamfer's foot on the sand, however the unit lies
             V = np.column_stack([V2[:, 0], y, V2[:, 1]])

@@ -8,6 +8,7 @@ With --box any other region (world metres): the city's tiles are built as one re
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ import gutters as gt
 import potholes as ph
 import paving as pv
 import stairs as st
+import cutout as co
 import sfm
 
 def tiles_of(box):
@@ -45,6 +47,85 @@ def beds(wear):
         for p in polys(g, 0.05):
             out.append(p)
     return out
+
+
+# ITEMS' trees (trees@<i>_<j>/rows.json, trunk = radius at 1 m): a street tree on the walk with no bed of roadwear.py's under it gets a square
+# well, at least WELL m and wide enough for its trunk; a bed too small for the trunk standing in it is widened the same way
+TREES = Path(os.environ.get("SF_TREE_ROWS", Path.home() / "scratch-ref/sf-drive/work/items/trees/stage"))
+WELL, ROOM, MOST = 1.2, 0.25, 2.5         # m: the least side; soil round the trunk; the largest side
+FROZEN = Path(__file__).with_name("tree_wells.json")   # wells made before: a tree standing in one keeps it as it is
+
+
+def street_trees(box):
+    """ITEMS' street trees in the box: [(x, z, trunk radius)]."""
+    rows = []
+    for f in sorted(TREES.glob("trees@*/rows.json")):
+        rows += [(r["x"], r["z"], float(r.get("trunk") or 0.25)) for r in json.loads(f.read_text())
+                 if not r.get("park") and box[0] <= r["x"] <= box[2] and box[1] <= r["z"] <= box[3]]
+    return np.array(rows).reshape(-1, 3)
+
+
+def tree_wells(box, Wa, B, kerbs, R):
+    """B with wells for ITEMS' street trees: new ones (square, sides along the nearest kerb run) where a tree on the walk has no bed within
+    0.3 m, wider ones where the trunk (+ 10 cm) reaches past its bed's edge; kept off the road (35 cm: the kerb) and the other beds. A tree
+    too near the kerb for its well gets the well moved back from the kerb by up to 1 m (the tree is to stand at the well's middle). A well
+    may reach over the walk's back edge: whoever lays the floor there goes round it. A tree standing in one of the wells of FROZEN keeps
+    that well as it is (ITEMS moves its trees to the wells' middles, which would otherwise move some wells again). Returns (beds, new,
+    widened, {well's wkb: tree x, z})."""
+    rows = []
+    for f in sorted(TREES.glob("trees@*/rows.json")):
+        rows += [r for r in json.loads(f.read_text()) if not r.get("park") and box[0] <= r["x"] <= box[2] and box[1] <= r["z"] <= box[3]]
+    if not rows or not kerbs:
+        return B, 0, 0, {}
+    B = list(B)
+    tree = shapely.STRtree(B) if B else None
+    A = np.array([a for a, _ in kerbs]); D = np.array([b - a for a, b in kerbs])
+    road = R.buffer(0.35)
+    new, wide, made = [], 0, {}
+    frozen = [shapely.Polygon(w["ring"]) for w in json.loads(FROZEN.read_text())["wells"]] if FROZEN.exists() else []
+    ftree = shapely.STRtree(frozen) if frozen else None
+    for r in rows:
+        p = np.array([r["x"], r["z"]])
+        pt = shapely.Point(p)
+        if not Wa.contains(pt):
+            continue
+        near = list(tree.query(pt, predicate="dwithin", distance=0.3)) if tree is not None else []
+        trunk = float(r.get("trunk") or 0.15)
+        if near and min(B[k].exterior.distance(pt) for k in near) >= trunk + 0.1 and any(B[k].contains(pt) for k in near):
+            continue
+        hit = [frozen[j] for j in ftree.query(pt, predicate="within")] if ftree is not None else []
+        if hit:
+            got = [hit[0]]
+            made[got[0].wkb] = (r["x"], r["z"])
+            if near:
+                for j in near:
+                    B[j] = got[0]
+                wide += 1
+            else:
+                new.append(got[0])
+            continue
+        h = min(max(WELL / 2, trunk + ROOM), MOST / 2)
+        t = np.clip(((p - A) * D).sum(1) / np.maximum((D * D).sum(1), 1e-9), 0, 1)
+        k = np.argmin(np.hypot(*(A + t[:, None] * D - p).T))
+        d = D[k] / np.hypot(*D[k]); n = np.array([-d[1], d[0]])
+        if R.distance(shapely.Point(p + 0.5 * n)) < R.distance(shapely.Point(p - 0.5 * n)):
+            n = -n                                                      # n points away from the road
+        c = p + min(max(0.0, 0.35 + h - R.distance(pt)), 1.0) * n
+        sq = shapely.Polygon([c + h * (sa * d + sb * n) for sa, sb in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+        others = [B[j] for j in (tree.query(sq.buffer(0.2)) if tree is not None else []) if j not in near]
+        sq = shapely.union_all([sq] + [B[j] for j in near]).difference(shapely.union_all([road] + [o.buffer(0.15) for o in others]))
+        got = [q for q in polys(sq, 0.05) if q.contains(shapely.Point(c))]
+        if not got:
+            continue
+        made[got[0].wkb] = (r["x"], r["z"])
+        if near:
+            for j in near:
+                B[j] = got[0]                     # (the same polygon for every bed it took in: duplicates go below)
+            wide += 1
+        else:
+            new.append(got[0])
+    uniq = {q.wkb: q for q in B + new}
+    return list(uniq.values()), len(new), wide, made
 
 
 def main(out, box=RING_A):
@@ -71,13 +152,25 @@ def main(out, box=RING_A):
     B = [b for t in TILES for b in beds(Wr[t])]
     B = [b.intersection(Wa.buffer(-0.05)) for b in B if b.intersects(Wa)]
     B = [p for b in B for p in polys(b, 0.05)]
+    B, n_new, n_wide, for_tree = tree_wells(box, Wa, B, kerbs, R)
     trees = np.array([b.centroid.coords[0] for b in B]) if B else np.zeros((0, 2))
+    ST = street_trees(box)                                  # each bed's tree's trunk (ITEMS' within 1 m of its middle, else 25 cm): roots lift by it
+    if len(trees) and len(ST):
+        from scipy.spatial import cKDTree
+        d, k = cKDTree(ST[:, :2]).query(trees)
+        trees = np.column_stack([trees, np.where(d < 1.0, ST[k, 2], 0.25)])
     wells = list(B)
-    print(f"{len(comps)} pieces of walk, {Wa.area:.0f} m2; {len(kerbs)} kerb runs; {len(B)} beds; {time.time() - t0:.1f} s", flush=True)
+    print(f"{len(comps)} pieces of walk, {Wa.area:.0f} m2; {len(kerbs)} kerb runs; {len(B)} beds ({n_new} new and {n_wide} widened for ITEMS' trees); {time.time() - t0:.1f} s", flush=True)
     surface = sl.Surface(Heights(walk))
     rng = np.random.default_rng(7)
     # the lids, boxes and grates that ITEMS sets into the ground: the slabs are cut round those in the walk
     C = cv.rows(box)
+    # over the city's nine tiles ITEMS lays its own grates on the wells and drops its placement's grates within 1.3 m of one (laid round
+    # round7's trunks before there were wells): no box for those
+    if wells:
+        wt = shapely.STRtree(wells)
+        C = [c for c in C if not (c.kind == "tree_grate" and cv.CITY[0] <= c.plan.centroid.x < cv.CITY[2] and cv.CITY[1] <= c.plan.centroid.y < cv.CITY[3]
+                                  and len(wt.query(c.plan.centroid, predicate="dwithin", distance=1.3)))]
     boxes = cv.walk_boxes(C, Wa)
     print(f"covers: {len(C)}, {len(boxes)} in the walk", flush=True)
     # walks of brick and stone (Jackson Square), and walks laid as stairs where they climb too steeply (Kearny's Macchiarini Steps): the slabs
@@ -172,7 +265,8 @@ def main(out, box=RING_A):
     (out / "places.json").write_text(json.dumps({
         "frame": "world x, z, y in metres",
         "wells": [dict(ring=ring(b), x=round(b.centroid.x, 3), z=round(b.centroid.y, 3), y_walk=round(float(surface(np.array([b.centroid.coords[0]]))[0]), 3),
-                       y_soil=round(float(surface(np.array([b.centroid.coords[0]]))[0]) - 0.045, 3)) for b in wells],
+                       y_soil=round(float(surface(np.array([b.centroid.coords[0]]))[0]) - 0.045, 3),
+                       **({"tree": [round(v, 3) for v in for_tree[b.wkb]]} if b.wkb in for_tree else {})) for b in wells],
         "lids": [dict(kind=c.kind, look=c.look, x=round(c.plan.centroid.x, 3), z=round(c.plan.centroid.y, 3), y=round(c.y, 3),
                       where="road" if road_plan.contains(c.plan.centroid) else "walk" if Wa.contains(c.plan.centroid) else "other") for c in C],
         "kerbs": klines,
@@ -199,6 +293,7 @@ def main(out, box=RING_A):
     # the tiles without the walk, the kerbs and the plates that were rebuilt
     Wb, Kb, Pb = Wa.buffer(1e-4), kplan.buffer(0.01), pplan.buffer(0.002)
     shapely.prepare(Wb); shapely.prepare(Kb); shapely.prepare(Pb)
+    WB = shapely.union_all(wells) if wells else None          # nothing of the round's lots, yards and paths in a well (some reach past the walk)
     for t in TILES:
         keep = []
         for m in G[t]:
@@ -212,6 +307,8 @@ def main(out, box=RING_A):
                 m = tiles.Mesh(m.name, m.material, m.V, m.N, F, m.uv)
             d = dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F)
             keep.append(d)
+        if WB is not None:
+            keep = co.cut(keep, WB, (t[0] * TILE, t[1] * TILE))[0]
         for m in marks[t]:
             if not m.material.startswith("paint_"):                # rails stay as they were, the paint is rebuilt whole below
                 keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
