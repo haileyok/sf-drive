@@ -107,8 +107,8 @@ def garages(lotline):
     return [(q["id"], q["x"], q["z"]) for q in lotline if q["kind"] == "garage"]
 
 
-def match(old, new, far=12.0):
-    """for each old garage the index of the new one of the same house that lies nearest, if within `far`, each new one taken once; nearest pairs first"""
+def match(old, new, far=4.0):
+    """for each old garage the index of the new one of the same house that lies nearest, if within `far` (a door moves along its own stretch of wall), each new one taken once; nearest pairs first"""
     by = {}
     for k, (h, x, z) in enumerate(new):
         by.setdefault(h, []).append(k)
