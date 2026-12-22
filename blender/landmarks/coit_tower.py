@@ -19,7 +19,9 @@ DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 C1, C2, C3 = col("#a19580"), col("#968a75"), col("#8b8069")
 Z0, Z1 = 15.2, 57.8
+FL = 6                           # corners across one flute
 AP, HW = 4.72, 1.55              # faces of the loggias: distance from the middle, half width
+CX, CZ0, CZS = .86, 53.85, 56.0   # arches of the crown: half width, sill, where the round head starts
 polar = lambda r, a: (r * math.sin(math.radians(a)), -r * math.cos(math.radians(a)))
 
 
@@ -67,9 +69,9 @@ def shaft(B):
     B.tint = C1
     B.lathe([(5.32, 14.2), (5.32, 15.75), (5.24, 15.88), (5.05, 15.92)], T, 48)
     pts = []
-    for i in range(24):
-        a = 15 * i
-        pts += [polar(5.13, a - 7.5), polar(5.045, a - 3.6), polar(5.02, a), polar(5.045, a + 3.6)]
+    for i in range(24):  # 24 flutes, 11 cm deep, with sharp arrises between them (they bend by 38 degrees, the flutes by 11 and less)
+        a = 15 * i - 7.5
+        pts += [polar(5.13 - .11 * math.sin(math.pi * t / FL) ** .6, a + 15 * t / FL) for t in range(FL)]
     zs = [15.9 + 1.76 * k for k in range(16)] + [43.2]
     prof = [(0, z) for z in (zs[0], 17, 26, 36, 43.2)]  # the joints between the lifts are on the sheet
     n = len(pts)
@@ -107,7 +109,7 @@ def loggia(B, shaft_ring):
             # the space behind the arch
             with B.paint(raw("#a08f73"), 0):
                 b = Wall(B, (-1.42, -3.3), (1.42, -3.3))
-                shape(B, b, [[(0, 43.6), (b.L, 43.6), (b.L, 50.7), (0, 50.7)], arc(b.L / 2, 48.55, .5, 0, 360, 14)[:-1]], N)
+                shape(B, b, [[(0, 43.6), (b.L, 43.6), (b.L, 50.7), (0, 50.7)], arc(b.L / 2, 48.55, .5, 0, 360, 20)[:-1]], N)
                 f = [(-1.42, -3.3), (1.42, -3.3), polar(4.75, 22.5), polar(4.75, -22.5)]
                 B.flat([f], 43.66, N)
                 B.flat([f], 50.65, N, up=False)
@@ -116,8 +118,13 @@ def loggia(B, shaft_ring):
                     g = Wall(B, a, e) if s > 0 else Wall(B, e, a)
                     g = Wall(B, e, a) if s > 0 else Wall(B, a, e)
                     B.opening(g, (0, g.L), (43.6, 50.7), [(g.L / 2 - .42, g.L / 2 + .42, 43.66, 46.2)], N, .22, .1)
+            with B.paint(raw("#a08f73"), 0):  # the round window's frame and its cross
+                oc = arc(b.L / 2, 48.55, .5, 0, 360, 20)[:-1]
+                rim(B, b, oc, [(-.11, 0), (-.09, .07), (.02, .07), (.02, -.15)], N, True)
+                b.slab(b.L / 2 - .03, b.L / 2 + .03, 48.07, 49.03, -.15, -.06, N, "FLR")
+                b.slab(b.L / 2 - .48, b.L / 2 + .48, 48.52, 48.58, -.15, -.06, N, "FTB")
             with B.paint(raw("#1c1a18"), 0):
-                shape(B, b, arc(b.L / 2, 48.55, .5, 0, 360, 14)[:-1], DARK(), -.15)
+                shape(B, b, arc(b.L / 2, 48.55, .5, 0, 360, 20)[:-1], DARK(), -.15)
                 for s in (-1, 1):
                     a, e = polar(3.45, 22.5 * s), polar(4.8, 22.5 * s)
                     g = Wall(B, e, a) if s > 0 else Wall(B, a, e)
@@ -142,23 +149,30 @@ def loggia(B, shaft_ring):
 
 
 def crown(B):
-    """drum with eight open arches"""
+    """drum with eight tall open arches, the piers between them hardly wider than the arches; a cap with a drip on top"""
     T = TOWER()
     o, i = Round(B, 4.2), Round(B, 3.45, True)
+    flat = hole(0, CX, CZ0, CZS, 16)
+    on = lambda r, x, z: (x, -math.sqrt(r * r - x * x), z)
     for k in range(8):
         with B.put(angle=45 * k), B.paint(C1):
-            q = 4.2 * math.pi / 8
-            shape(B, o, [[(-q, 53.2), (q, 53.2), (q, 57.35), (-q, 57.35)], hole(0, .66, 53.9, 55.3, 14)], T, 0, None, .62)
-            q = 3.45 * math.pi / 8
-            shape(B, i, [[(-q, 53.2), (q, 53.2), (q, 57.45), (-q, 57.45)], hole(0, .60, 53.9, 55.3, 10)], T, 0, None, .75)
-            w = Wall(B, (-1, -4.2), (1, -4.2))
-            slot(B, w, 1, .66, 53.9, 55.3, -.02, -.80, T, 14)
-        with B.put(angle=45 * k + 22.5), B.paint(C2):
-            w = Wall(B, (-.46, -4.47), (.46, -4.47))
-            w.slab(0, .92, 53.2, 56.1, -.4, 0, T, "FLR")
-            B.raw([w.P(0, 56.1, 0), w.P(.92, 56.1, 0), w.P(.92, 56.35, -.34), w.P(0, 56.35, -.34)], [[0, 1, 2, 3]], [[(0, 0)] * 4], T)
+            for R, wall, top in ((4.2, o, 57.35), (3.45, i, 57.45)):
+                q = R * math.pi / 8
+                h = [(R * math.asin(x / R), z) for x, z in flat]
+                shape(B, wall, [[(-q, 53.2), (q, 53.2), (q, top), (-q, top)], h], T, 0, None, .62)
+            # reveals, sill and soffit: straight through the drum
+            for (xa, za), (xb, zb) in zip(flat, flat[1:] + flat[:1]):
+                V = [on(4.2, xb, zb), on(3.45, xb, zb), on(3.45, xa, za), on(4.2, xa, za)]
+                e1 = [V[1][j] - V[0][j] for j in range(3)]
+                e2 = [V[3][j] - V[0][j] for j in range(3)]
+                n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+                m = [sum(v[j] for v in V) / 4 for j in range(3)]
+                if n[0] * -m[0] + n[2] * (CZS - .4 - m[2]) < 0:
+                    V = V[::-1]
+                B.raw(V, [[0, 1, 2, 3]], [[(0, 0)] * 4], T)
     with B.paint(C1):
-        B.lathe([(4.2, 57.34), (4.17, 57.52), (4.06, 57.6), (3.6, 57.62), (3.48, 57.56), (3.45, 57.44)], T, 48)
+        B.lathe([(4.2, 57.10), (4.30, 57.15), (4.31, 57.30), (4.25, 57.36), (4.17, 57.52), (4.06, 57.6), (3.6, 57.62), (3.48, 57.56), (3.45, 57.44)], T, 48)
+        B.lathe([(4.2, 53.85), (4.26, 53.85), (4.26, 53.75)], T, 48)  # the drum's foot on the loggias' roof
 
 
 def outline(k=0.0):
@@ -297,8 +311,8 @@ def far(B):
             for R, ins in ((4.25, False), (3.45, True)):
                 o = Round(B, R, ins)
                 q = R * math.pi / 8
-                h = .64 if not ins else .56
-                for x0, x1, z0, z1 in ((-q, -h, 53.2, 57.6), (h, q, 53.2, 57.6), (-h, h, 53.2, 53.9), (-h, h, 55.85, 57.6)):
+                h = R * math.asin(CX / R)
+                for x0, x1, z0, z1 in ((-q, -h, 53.2, 57.6), (h, q, 53.2, 57.6), (-h, h, 53.2, CZ0), (-h, h, CZS + CX * .8, 57.6)):
                     o.rect(x0, x1, z0, z1, F)
     B.flat([[polar(4.85, 45 * k + s) for k in range(8) for s in (-18, 18)], [polar(3.45, 22.5 * k) for k in range(16)]], 53.5, F)
     B.flat([[polar(4.25, 22.5 * k) for k in range(16)], [polar(3.45, 22.5 * k) for k in range(16)]], 57.6, F)
