@@ -1,6 +1,7 @@
 // The live picture, first half: what each pixel sees, and a few rays for its light. The second half (clean.wgsl) takes the noise out.
 //   see: the first surface through panes of glass, with sharp reflections traced at once
-//   lit: one ray to the sun, one to a lamp, one for light from everywhere; the places these hit remember their light in cells in the world, so that one ray has seen many bounces
+//   lit: one ray to the sun, one to a lamp
+//   send: rays for what is mirrored and for light from everywhere; the places these hit remember their light in cells in the world, so that one ray has seen many bounces
 // A pixel of `seen`: 0: distance, normal, normal of the triangle, colour + roughness | 1: mirror colour + coat, what panes let through + flags, -, - | 2: light that is ready (rgb), share of matt light
 @group(2) @binding(0) var<storage, read_write> seen: array<vec4u>;          // this frame's and the last one's, one behind the other
 @group(2) @binding(1) var<storage, read_write> cells: array<atomic<u32>>;      // key, last used, samples, light r, g, b, -, -
@@ -63,32 +64,39 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 
 /** Hands on in what sizes pictures were needed: behind the cells, one number for each place in the lists of pictures. */
 fn note() { let at = (u32(env.live.w) + 1u) * 8u; for (var i = 0u; i < tolds; i++) { atomicMax(&cells[at + told[i].x], told[i].y); } tolds = 0u; }
-/** A ray to be sent for what a pane or lacquer mirrors: what it counts, from where, how wide, whether in a room. */
-struct Mirror { w: vec3f, o: vec3f, d: vec3f, width: f32, inside: bool }
+/** Notes a ray for what a pane or lacquer mirrors, the `k`th of this pixel (at most two): how far off it begins, the surface there, its direction, what it counts and whether it begins in a room. */
+fn mirror_at(px: vec2u, k: u32) -> u32 { let n = env.size.x * env.size.y; return n * (5u + k) + px.y * env.size.x + px.x; }
+// Lists of rays to be sent, so that the card works through them without gaps: how many groups of 64 and how many in all stand behind the pictures' sizes in `cells` (src/live.ts copies the
+// first number to where the card reads how much to do), the entries behind everything else in `noisy`. List 0: mirrors (pixel * 2 + which), list 1: pixels that want a ray of their own or send one for four.
+fn enlist(list: u32, what: u32) {
+  let c = (u32(env.live.w) + 1u) * 8u + 14336u + list * 4u; let i = atomicAdd(&cells[c + 1u], 1u); atomicMax(&cells[c], (i >> 6u) + 1u); let at = list_at(list, i); noisy[at >> 2u][at & 3u] = bitcast<f32>(what);
+}
+fn list_at(list: u32, i: u32) -> u32 { let n = env.size.x * env.size.y; return n * 28u + select(0u, n * 2u, list == 1u) + i; }
+fn listed(list: u32, i: u32) -> u32 { if (i >= atomicLoad(&cells[(u32(env.live.w) + 1u) * 8u + 14336u + list * 4u + 1u])) { return NONE; } let at = list_at(list, i); return bitcast<u32>(noisy[at >> 2u][at & 3u]); }
+fn note_mirror(px: vec2u, k: u32, t: f32, ng: vec3f, l: vec3f, w: vec3f, inside: bool) { enlist(0u, (px.y * env.size.x + px.x) * 2u + k); noisy[mirror_at(px, k)] = bitcast<vec4f>(vec4u(bitcast<u32>(t), to_oct(ng), to_oct(l), pack4x8unorm(vec4f(sqrt(clamp(w, vec3f(0.0), vec3f(1.0))), select(0.0, 1.0, inside))))); }
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = seen_at(g.xy); sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
   telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var inside = false; var glows = false; var under = 0.0;
-  // the surfaces first; what mirrors is only noted, so that the long way of a mirrored ray stands here once (it would be compiled anew at every place that calls it)
-  var A = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); var B = vec4u(0u); var mirrors: array<Mirror, 2>; var n = 0u; var pane = false;
+  // what mirrors is only noted; `send` follows it
+  var A = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); var B = vec4u(0u); var n = 0u; var pane = false;
   for (var i = 0u; i < 6u; i++) {
     if (tolds > 0u) { note(); } spread = vec2f(fan * t, fan); let f = closest(o, d, 1e30);
     if (f.tri == NONE) { var e = sky_seen(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } add += T * e + glow_of_air(env.eye.xyz, d, 400.0); break; }
     t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3); if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; }
     if ((m.flags & GLASS) != 0u) {
       add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
-      if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } mirrors[n] = Mirror(T * R, away(h.p, h.ng), l, fan * t, inside); n++; pane = true; }
+      if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } note_mirror(g.xy, n, t, h.ng, l, T * R, inside); n++; pane = true; }
       T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; continue;
     }
     let air = exp(-t * env.haze.w); add += T * env.haze.rgb * (1.0 - air); T *= air; add += T * s.emit; add += glow_of_air(env.eye.xyz, d, t); under = 1.0;
-    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { mirrors[n] = Mirror(T * Fc, away(h.p, h.ng), l, fan * t, inside); n++; } under = 1.0 - Fc; }
+    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { note_mirror(g.xy, n, t, h.ng, l, T * Fc, inside); } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
     A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
     B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), select(0u, f.inst + 1u - env.moving, f.inst >= env.moving));
     break;
   }
   if (tolds > 0u) { note(); }
-  for (var i = 0u; i < n; i++) { let q = mirrors[i]; indoors = q.inside; add += q.w * come(q.o, q.d, q.width, fan, true).L; }
-  if (tolds > 0u) { note(); } if (bad(add)) { add = vec3f(0.0); } seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
+  if (bad(add)) { add = vec3f(0.0); } seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
 }
 
 struct Parts { matt: f32, mirror: vec3f }                                 // both with the cosine; matt without the surface's colour
@@ -169,13 +177,11 @@ fn ray_from(x: Spot) -> Ray {
 fn tame(L: vec3f) -> vec3f { return L * min(1.0, env.clamp_ / max(lum(L), 1e-9)); }
 
 @compute @workgroup_size(8, 8) fn lit(@builtin(global_invocation_id) g: vec3u) {
-  if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; let x = spot(g.xy); if (x.t > 9e5) { noisy[at] = vec4f(0.0); noisy[at + 1u] = vec4f(0.0); noisy[kept_at(g.xy, false)] = vec4f(0.0); return; }
+  if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; let x = spot(g.xy); if (x.t > 9e5) { noisy[at] = vec4f(0.0); noisy[at + 1u] = vec4f(0.0); noisy[kept_at(g.xy, false)] = vec4f(0.0); let q = g.xy / 2u; if (all(q * 2u + 1u < env.size.xy) && all(of_four(q) == g.xy)) { noisy[third(q * 2u + vec2u(0u, 1u))] = vec4f(0.0); } return; }
   sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 40u; indoors = x.inside; var D = vec3f(0.0); var S = vec3f(0.0); var sun = 0.0; let W = env.up.w * x.t; let ls = sun_way(rnd2()); let toward = dot(x.ng, ls) > 0.0;
   if (env.sunLight.y > 1e-6 && ((toward && dot(x.s.n, ls) > 0.0) || x.thin > 0.0 || x.hair)) { passed = vec3f(1.0); spread = vec2f(W, 0.0093); if (shadow(select(away(x.p, -x.ng), x.o, toward), ls, 1e30).tri == NONE) { sun = passed.y; } }
   lamps_kept(g.xy, x, &D, &S);
-  if (x.own) {
-    let r = ray_from(x); if (r.pdf > 1e-6) { let c = come(select(x.o, away(x.p, -x.ng), r.back), r.l, W, 0.03 + x.s.rough * 0.25, false); let L = tame(c.L); let f = parts(x.s, x.k, -x.d, r.l, x.thin); D += L * f.matt / r.pdf; S += L * f.mirror / r.pdf; }
-  }
+  let four = g.xy / 2u; if (x.own || (all(four * 2u + 1u < env.size.xy) && all(of_four(four) == g.xy))) { enlist(1u, g.y * env.size.x + g.x); }
   if (bad(D)) { D = vec3f(0.0); } if (bad(S)) { S = vec3f(0.0); }
   noisy[at] = vec4f(D * PI, sun); noisy[at + 1u] = vec4f(S * x.to_spec, select(0.0, 1.0, stirred));
 }
@@ -184,12 +190,6 @@ fn tame(L: vec3f) -> vec3f { return L * min(1.0, env.clamp_ / max(lum(L), 1e-9))
 // 2 the pixel (1..4; 0 nothing), length of the ray, -, -
 fn third(px: vec2u) -> u32 { return (px.y * env.size.x + px.x) * 3u + 2u; }
 fn of_four(q: vec2u) -> vec2u { let k = (hashu(q.x + q.y * 4099u) + u32(env.frame)) & 3u; return min(q * 2u + vec2u(k & 1u, k >> 1u), env.size.xy - 1u); }
-@compute @workgroup_size(8, 8) fn bounce(@builtin(global_invocation_id) g: vec3u) {
-  let b = g.xy * 2u; if (any(b + 1u >= env.size.xy)) { return; } let px = of_four(g.xy); let x = spot(px); let i2 = third(b + vec2u(0u, 1u)); noisy[i2] = vec4f(0.0); if (x.t > 9e5) { return; }
-  sample_ = u32(env.frame); seed = hashu(px.x + px.y * 65537u); dim_ = 80u; indoors = x.inside; let r = ray_from(x); noisy[i2] = vec4f(1.0, 0.0, 0.0, 0.0); let i1 = third(b + vec2u(1u, 0u)); noisy[i1] = vec4f(0.0); if (!(r.pdf > 1e-6) || r.back) { return; }
-  let c = come(x.o, r.l, env.up.w * x.t, 0.03 + x.s.rough * 0.25, false); var L = tame(c.L); if (bad(L)) { L = vec3f(0.0); }
-  noisy[third(b)] = select(vec4f(r.l, 0.0), vec4f(c.p, bitcast<f32>((to_oct(c.n) & 0xfffffffeu) | select(0u, 1u, indoors))), c.some); noisy[i1] = vec4f(L, r.pdf); noisy[i2] = vec4f(1.0, c.t, select(0.0, 1.0, c.some), select(0.0, 1.0, stirred));
-}
 /** Every pixel takes what the rays of its own four and of the three nearest fours found, as seen from its own place and by its own surface. */
 @compute @workgroup_size(8, 8) fn share(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let x = spot(g.xy); if (x.t > 9e5 || x.own) { return; } let at = (g.y * env.size.x + g.x) * 3u; let v = -x.d; var D = vec3f(0.0); var S = vec3f(0.0); var w = 0.0; var stir = 0.0; var eD: array<vec3f, 4>; var eS: array<vec3f, 4>; var eK: array<f32, 4>; let side = vec2i(select(-1, 1, (g.x & 1u) == 1u), select(-1, 1, (g.y & 1u) == 1u)); let q0 = vec2i(g.xy / 2u); let n = vec2i(env.size.xy);
@@ -207,11 +207,35 @@ fn of_four(q: vec2u) -> vec2u { let k = (hashu(q.x + q.y * 4099u) + u32(env.fram
   D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S * x.to_spec, stir / w);
 }
 
-/** One of every sixteen places that were hit looks round itself and tells its cell what falls there. A step of its own, so that all rays of a group have work. */
-@compute @workgroup_size(8, 8) fn learn_(@builtin(global_invocation_id) g: vec3u) {
-  let k = hashu(u32(env.frame)) & 3u; let b = (g.xy * 2u + vec2u(k & 1u, k >> 1u)) * 2u; if (any(b + 1u >= env.size.xy)) { return; } if (!(noisy[third(b + vec2u(0u, 1u))].z > 0.5)) { return; }
-  let q = noisy[third(b)]; let w = bitcast<u32>(q.w); let n = from_oct(w); indoors = (w & 1u) != 0u; sample_ = u32(env.frame) / 4u; seed = hashu(b.x + b.y * 65537u + 99u); dim_ = 0u;
-  let was = indoors; let r = come(away(q.xyz, n), basis(n) * cosine(rnd2()), 0.1, 0.3, false); var E = r.L * PI; indoors = was; var D = vec3f(0.0); var S = vec3f(0.0); var f: Lobes; f.a2 = 1.0; f.comp = vec3f(1.0); lamp_parts(q.xyz, n, default_surface_n(n), f, n, 0.0, &D, &S);
-  learn(q.xyz, n, rnd2(), min(E + D * PI, vec3f(env.clamp_ * 3.0)), select(160u, 24u, stirred));
+/** Sends the rays of the second order, all from this one place, for what they need is long and would be compiled anew wherever it is called. By `how.x`:
+ *  0 what panes and lacquer mirror (up to two a pixel, noted by `see`) | 1 light from everywhere: a ray for each pixel that wants its own, and one for every four of the others |
+ *  2 one of every sixteen places those rays met looks round itself and tells its cell what falls there */
+@group(2) @binding(3) var<uniform> how: vec4u;
+@compute @workgroup_size(8, 8) fn send(@builtin(global_invocation_id) g: vec3u, @builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_index) li: u32) {
+  let what = how.x; var px: vec2u; var which = 0u; if (what < 2u) { var e = listed(what, wg.x * 64u + li); if (e == NONE) { return; } if (what == 0u) { which = e & 1u; e >>= 1u; } px = vec2u(e % env.size.x, e / env.size.x); }
+  if (what == 2u) { let k = hashu(u32(env.frame)) & 3u; px = (g.xy * 2u + vec2u(k & 1u, k >> 1u)) * 2u; if (any(px + 1u >= env.size.xy)) { return; } } if (any(px >= env.size.xy)) { return; }
+  let at = (px.y * env.size.x + px.x) * 3u; let four = px / 2u; let b = four * 2u; let whole = all(b + 1u < env.size.xy); sample_ = u32(env.frame); seed = hashu(px.x + px.y * 65537u); dim_ = 80u;
+  var o: vec3f; var l: vec3f; var width = 0.1; var fan = 0.3; var weight = vec3f(1.0); var x: Spot; var r: Ray; var n = vec3f(0.0); var place = vec3f(0.0); var mine = false; var room = false;
+  if (what == 0u) {
+    telling = ((px.x + px.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let q = bitcast<vec4u>(noisy[mirror_at(px, which)]); let w = unpack4x8unorm(q.w); let t = bitcast<f32>(q.x); room = w.w > 0.5; weight = w.rgb * w.rgb; o = away(env.eye.xyz + eye_ray(px) * t, from_oct(q.y)); l = from_oct(q.z); fan = env.up.w * env.more.x; width = fan * t; dim_ = 60u + which * 20u;
+  }
+  else if (what == 1u) {
+    let chosen = whole && all(of_four(four) == px); let i2 = third(b + vec2u(0u, 1u)); x = spot(px);
+    r = ray_from(x); if (chosen) { noisy[i2] = vec4f(1.0, 0.0, 0.0, 0.0); noisy[third(b + vec2u(1u, 0u))] = vec4f(0.0); } if (!(r.pdf > 1e-6) || (r.back && !x.own)) { return; }
+    mine = chosen && !r.back; room = x.inside; o = select(x.o, away(x.p, -x.ng), r.back); l = r.l; width = env.up.w * x.t; fan = 0.03 + x.s.rough * 0.25;
+  } else {
+    if (!(noisy[third(b + vec2u(0u, 1u))].z > 0.5)) { return; } let q = noisy[third(b)]; let w = bitcast<u32>(q.w); n = from_oct(w); place = q.xyz; room = (w & 1u) != 0u; sample_ = u32(env.frame) / 4u; seed = hashu(b.x + b.y * 65537u + 99u); dim_ = 0u; o = away(place, n); l = basis(n) * cosine(rnd2());
+  }
+  {
+    indoors = room; let c = come(o, l, width, fan, what == 0u); var L = c.L; if (bad(L)) { L = vec3f(0.0); }
+    if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); return; }
+    if (what == 1u) {
+      L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let D = L * f.matt / r.pdf * PI; let S = L * f.mirror / r.pdf * x.to_spec; if (!bad(D) && !bad(S)) { noisy[at] += vec4f(D, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
+      if (mine) { noisy[third(b)] = select(vec4f(l, 0.0), vec4f(c.p, bitcast<f32>((to_oct(c.n) & 0xfffffffeu) | select(0u, 1u, indoors))), c.some); noisy[third(b + vec2u(1u, 0u))] = vec4f(L, r.pdf); noisy[third(b + vec2u(0u, 1u))] = vec4f(1.0, c.t, select(0.0, 1.0, c.some), select(0.0, 1.0, stirred)); }
+      return;
+    }
+    indoors = room; var D = vec3f(0.0); var S = vec3f(0.0); var f: Lobes; f.a2 = 1.0; f.comp = vec3f(1.0); lamp_parts(place, n, default_surface_n(n), f, n, 0.0, &D, &S);
+    learn(place, n, rnd2(), min((L + D) * PI, vec3f(env.clamp_ * 3.0)), select(160u, 24u, stirred));
+  }
 }
 fn default_surface_n(n: vec3f) -> Surface { return surface_of(vec3f(1.0), n, 1.0); }

@@ -152,7 +152,7 @@ const most = [0, 0, 0]; let mean = 0, places = 0; for (let x = BLOCK[0]; x <= BL
   const s = [0, 0, 0]; for (const u of use) if (u >= 0) for (let k = 0; k < 3; k++) s[k] += table[u][3 + k]; for (let k = 0; k < 3; k++) most[k] = Math.max(most[k], s[k]); mean += s[1]; places++;
 }
 const levelBytes = LEVELS.map((_, l) => table.reduce((a, u, i) => a + (units[i].what.endsWith(` ${l}`) ? u[2] : 0), 0) / 1e6);
-writeFileSync(join(tmp, 'things.bin'), new Uint8Array(Uint32Array.from(things).buffer));
+writeFileSync(join(tmp, 'families.json'), JSON.stringify(json.families)); writeFileSync(join(tmp, 'things.bin'), new Uint8Array(Uint32Array.from(things).buffer));
 writeFileSync(join(tmp, 'cells.json'), JSON.stringify({ levels: LEVELS, first: FIRST, cells, units: table, packs: fill, kinds: kinds2.map((m) => lib.get(m)), moving: (json.moving ?? []).map((g) => ({ name: g.name, kind: kindAt.get(g.mesh) })), most }));
 for (const f of ['mats', 'recs', 'texrefs']) copyFileSync(join(from, `${f}.bin`), join(tmp, `${f}.bin`)); for (const f of ['ground', 'sight']) copyFileSync(join(from, `${f}.bin`), join(tmp, `${f}.bin`)); for (const m of json.movers ?? []) if (existsSync(join(from, `moves_${m}.json`))) copyFileSync(join(from, `moves_${m}.json`), join(tmp, `moves_${m}.json`));
 say(`${packs.length} packs, ${(raw / 1e6).toFixed(0)} -> ${(sent / 1e6).toFixed(0)} MB; by level: ${levelBytes.map((b) => b.toFixed(0)).join(', ')} MB; at once at most ${(most[1] / 1e6).toFixed(2)} M triangles, on average ${(mean / places / 1e6).toFixed(2)} M`);

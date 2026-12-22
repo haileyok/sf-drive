@@ -17,13 +17,16 @@ async function main() {
   const { device, adapter } = await openCard(); const errors: string[] = [];
   device.addEventListener("uncapturederror", (e) => { const m = (e as GPUUncapturedErrorEvent).error.message; if (errors.length < 8) { errors.push(m); console.error("card:", m.slice(0, 1200)); } });
   void device.lost.then((i) => { console.error("card lost:", i.message); $("what").textContent = `The graphics card stopped: ${i.message}. Reload the page.`; $("load").hidden = false; });
-  const named = q.get("scene"), base = named ? (named.includes("/") ? named : `scene/${named}`) : import.meta.env.PROD ? "columbus" : "scene/columbus", t0 = performance.now(), scene = await loadScene(device, base, (s, w) => bar(s * 0.97, w));
-  const r = new Renderer(device, scene); await r.start((w) => bar(0.98, w));
+  const named = q.get("scene"), base = named ? (named.includes("/") ? named : `scene/${named}`) : import.meta.env.PROD ? "columbus" : "scene/columbus", t0 = performance.now();
+  // the programs are compiled while the city comes over the line
+  const families = await fetch(`${base}/families.json`).then((r) => (r.ok ? (r.json() as Promise<string[]>) : Promise.reject())).catch(async () => ((await (await fetch(`${base}/scene.json`)).json()) as { families: string[] }).families), r = new Renderer(device, families); let ready = false; let share = 0;
+  const live = new Live(r), programs = Promise.all([r.start(() => undefined), live.start()]).then(() => { ready = true; }), scene = await loadScene(device, base, (s, w) => { share = s; bar(s * 0.97, w); }); r.place(scene); void share;
+  if (!ready) bar(0.98, "programs"); await programs;
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");
   const size = () => { const w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * devicePixelRatio) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * devicePixelRatio); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);
   const v: View = { ...usual, x: num("x", 797) - ORIGIN[0], z: num("z", 2193) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", 135), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
-  const movers = new Movers(r); await movers.start(base, () => v.hour); const live = new Live(r, movers); await live.start(); live.share = num("share", 0.667);
+  const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667);
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
   /** height of the ground, scene coordinates */
@@ -45,7 +48,7 @@ async function main() {
       const { h, ...rest } = change; Object.assign(v, rest); if (h !== undefined) v.y = ground(v.x, v.z) + h; r.look(v); if (warm) await stream?.settle([v.x, v.y, v.z]); else stream?.update([v.x, v.y, v.z]); for (let k = 0; k <= warm; k++) { movers.step(dt, [v.x, v.y, v.z]); live.draw(); if (k % 12 === 9) r.develop(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } return keep ? (await picture("image/jpeg")).data : "";
     },
     async shot(change: Partial<View> & { h?: number }, passes: number, type = "image/jpeg") {
-      const { h, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.look(v); await stream?.settle([v.x, v.y, v.z]); movers.step(0, [v.x, v.y, v.z]); const t = performance.now(); for (let k = 0; k < passes; k++) { r.pass(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); const ms = (performance.now() - t) / passes;
+      const { h, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.look(v); await r.reference(); await stream?.settle([v.x, v.y, v.z]); movers.step(0, [v.x, v.y, v.z]); const t = performance.now(); for (let k = 0; k < passes; k++) { r.pass(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); const ms = (performance.now() - t) / passes;
       return { ...(await picture(type)), ms };
     },
   };
@@ -56,7 +59,7 @@ async function main() {
   canvas.addEventListener("pointermove", (e) => { if (e.buttons) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
   canvas.addEventListener("wheel", (e) => { v.hour = (v.hour + e.deltaY * 0.002 + 24) % 24; e.preventDefault(); }, { passive: false });
   const coming = () => { const n = stream!.left().all; return n > 1e5 ? `, ${(n / 1e6).toFixed(0)} MB still to come` : ""; };
-  let last = performance.now(), busy = false, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") reference = !reference; if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
+  let last = performance.now(), busy = false, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
   // as many pixels are traced as the card can do in time: watched for a while, changed seldom, for each change starts the picture's memory anew
   const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
   const suit = () => {
