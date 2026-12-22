@@ -41,7 +41,40 @@
 | People on the streets, how they walk: clips 16_58 and 35_01 of the CMU Graphics Lab Motion Capture Database (see the girl's walking for source and thanks) | mocap.cs.cmu.edu, github.com/una-dinosauria/cmu-mocap | free for research and commercial projects, no restrictions |
 | People on the streets, how they stand and how they walk in a hurry (Rushed_FW): clips of the 100STYLE dataset by Ian Mason, Sebastian Starke and Taku Komura ("Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations and Local Motion Phases", 2022), cut, closed to loops and laid on our skeletons | zenodo.org/records/8127870 | CC BY 4.0 |
 
+## The new engine
+
+| What | From | Licence |
+| --- | --- | --- |
+| Search trees for rays: built with tinybvh by Jacco Bikker, a helper program that isn't in this repository; the way of a ray through the eight-wide nodes (`engine/wgsl/rays.wgsl`) follows its kernels, which go back to CUDA code by AlanWBFT and to Ylitie, Karras and Laine, "Efficient Incoherent Ray Traversal on GPUs Through Compressed Wide BVHs" (2017) | github.com/jbikker/tinybvh | MIT, notice below |
+| Packing of pictures into BC7 ahead of time: bc7enc by Richard Geldreich, a helper program that isn't in this repository | github.com/richgel999/bc7enc_rdo | MIT or public domain |
+| Film curve: AgX by Troy Sobotka, in the short form by Benjamin Wrensch | github.com/sobotka/AgX, iolite-engine.com | MIT |
+| Sky after Hillaire (2020); random numbers after Burley (2020); visible normals after Dupuy and Benyoub (2023); taking out noise after Schied et al. (2017); light on hair after Marschner et al. (2003), d'Eon et al. (2011) and Karis (2016) | the papers | |
+
 ## Notices
+
+tinybvh (the engine's way through the search trees):
+
+> MIT License
+>
+> Copyright (c) 2024 Jacco Bikker
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ICT-FaceKit (the girl's head):
 
