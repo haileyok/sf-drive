@@ -79,7 +79,7 @@ def detail(sheet):
             O = O.resize((N.shape[1], N.shape[0]), Image.BILINEAR)
         O = np.asarray(O)
         D = np.dstack([N[..., 0], 255 - N[..., 1], O[..., 1], O[..., 2]])
-        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90)
+        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90, exact=True)          # exact: keep x, y and roughness where metal (alpha) is 0
     return "tex/" + name
 
 
@@ -121,6 +121,8 @@ def material(name, info=None):
         m.update({k: v for k, v in e.items() if k in ("flags", "rough", "metal", "emit", "family", "p")})
         if "base" in e:
             m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
+        if "files" in e:                                     # a sheet of the engine's own (colour, normal, orm), e.g. lm_mosaic.py's
+            m["color"], m["detail"], m["rough"] = "src:" + e["files"]["color"], detail(e["files"]), 1.0
     MATS.append(m)
     MIDX[key] = len(MATS) - 1
     return MIDX[key]

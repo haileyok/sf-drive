@@ -1,14 +1,23 @@
-"""Blender, CPU: the Broadway tunnel for the engine (blender/landmarks/broadway_tunnel.py): its lamp strips as lit glass that burns always, and a
-rect light under each 24 m of strip in both bores (inside)."""
+"""Blender, CPU: the Broadway tunnel for the engine (blender/landmarks/broadway_tunnel.py): its lamp strips as lit glass that burns always, a
+rect light under each 24 m of strip in both bores (inside), and the walls' tiles with their joints (lm_tiles.py)."""
+from pathlib import Path
+
 import landmarks_engine as LE
 import broadway_tunnel as BT
 
 RUN = 24.0
+TEX = Path.home() / "scratch-ref/sf-drive/work/landmarks/eng/tex"        # lm_tiles.py's sheets
+
+
+def tiles():
+    f = {k: str(TEX / f"tunnel_tiles_{c}.webp") for k, c in (("color", "c"), ("normal", "n"), ("orm", "m"))}
+    return LE.emat("lme_tunnel_tiles", "#ffffff", .2, 0, files=f)
 
 
 def build(B):
     LE.engine_mode(windows=False)
     BT.LAMP = lambda: LE.lamp_mat("lme_tunnel_lamp", 3000, (1, .97, .9))
+    BT.TILE = tiles
     B.word = LE.word((0, 24))
     BT.build(B)
     B.word = 0
