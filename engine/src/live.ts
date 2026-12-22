@@ -48,7 +48,7 @@ export class Live {
 
   /** Draws one frame and leaves its light where the reference would, ready for `develop`. */
   draw(time = false) {
-    const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % 32), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
+    const r = this.r, d = r.device; this.size(); const e = r.env, u = r.envU, cur = this.frame & 1, old = 1 - cur, n = 1 + (this.frame % Math.max(32, Math.min(96, Math.round((8 * r.width * r.height) / (this.w * this.h))))), shift = [halton(n, 2) - 0.5, halton(n, 3) - 0.5];
     const mine = Float32Array.from(e), mu = new Uint32Array(mine.buffer); mu.set([this.w, this.h, 0, this.h], 24); mine[11] = (e[11] * r.height) / this.h; mine[43] = this.cut; mine[48] = r.clampAt(); mine[50] = this.thrift; mine[51] = this.frame + 1;
     mine.set(this.anew ? e.subarray(0, 16) : this.was, 52); mine.set([...shift, ...(this.anew ? shift : this.shift), 48, this.anew, r.part, CELLS - 1, Math.min(1, this.h / r.height), this.lampHour === r.hourOfLamps ? 0 : 1, cur * this.w * this.h * 3], 68); this.lampHour = r.hourOfLamps; mu.set(r.begin, 80); d.queue.writeBuffer(r.envBuf, 0, mine); this.was = e.slice(0, 16); this.shift = shift; void u;
     const enc = d.createCommandEncoder(); this.names = []; let k = 0;

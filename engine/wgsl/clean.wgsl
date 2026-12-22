@@ -83,12 +83,18 @@ fn hard(c: vec3f, k: f32) -> vec3f { return min(c / max(k * (1.0 - min(lum(c), 0
 fn past(uv: vec2f, k: f32) -> vec4f { let h = textureSampleLevel(old, smp, uv, 0.0); return vec4f(soft(h.rgb, k), h.a); }
 fn ycc(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), dot(c, vec3f(0.5, 0.0, -0.5)), dot(c, vec3f(-0.25, 0.5, -0.25))); }
 fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+// How a found point counts for a place in the finished picture: how narrow the kernel is while nothing moves and while something does (2.26 is a Gauss as wide as one finished pixel), and for
+// how many frames it is remembered. Measured against pictures traced at full size: the finest detail is twice as strong as with a kernel as wide as a traced pixel.
+const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
 @group(0) @binding(11) var<storage, read_write> out_: array<vec4f>;
 @compute @workgroup_size(8, 8) fn gather(@builtin(global_invocation_id) g: vec3u) {
   let N = vec2u(S.w, S.h); if (any(g.xy >= N)) { return; } let n = vec2f(env.size.xy); let uv = (vec2f(g.xy) + 0.5) / vec2f(N); let ex = bitcast<f32>(S.last) * 0.2;      // little pressed together: dark leaves before a bright wall must not swallow its light
   let at = uv * n - env.shift.xy; let c0 = floor(at); 
+  // how near a found point must lie to count: `wide` in traced pixels, `keen` in pixels of the finished picture (each goes by columns times rows). What the narrow one misses the wide one fills in
+  let e3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).x; let f3 = vec3f(-0.5, 0.5, 1.5) - (at - c0).y; let ratio = f32(N.x) / n.x; let kw = exp(-2.9 * e3 * e3); let kv = exp(-2.9 * f3 * f3); let ks = max(2.9, KEEN.x * ratio * ratio); let km = max(2.9, KEEN.y * ratio * ratio);
+  let sx = exp(-ks * e3 * e3); let sy = exp(-ks * f3 * f3); let mx_ = exp(-km * e3 * e3); let my = exp(-km * f3 * f3); var sumS = vec3f(0.0); var sumM = vec3f(0.0); var mostS = 0.0; var mostM = 0.0;
   var sum = vec3f(0.0); var w = 0.0; var m1 = vec3f(0.0); var m2 = vec3f(0.0); var near = 1e9; var np = vec2f(0.0); var most = 0.0; var calm = true; var open_ = true;
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let d = q + 0.5 - at; let k = exp(-2.9 * dot(d, d)); let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; m1 += v; m2 += v * v; most = max(most, k); let far = abs(c.a); calm = calm && c.a > 0.0; open_ = open_ && far > 9e5; if (far < near) { near = far; np = q; } } }
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = clamp(c0 + vec2f(f32(x), f32(y)), vec2f(0.0), n - 1.0); let c = textureLoad(from_, vec2i(q), 0); let k = kw[x + 1] * kv[y + 1]; let v = ycc(soft(c.rgb, ex)); sum += v * k; w += k; let k1 = sx[x + 1] * sy[y + 1]; let k2 = mx_[x + 1] * my[y + 1]; sumS += v * k1; sumM += v * k2; mostS += k1; mostM += k2; m1 += v; m2 += v * v; most = max(most, k); let far = abs(c.a); calm = calm && c.a > 0.0; open_ = open_ && far > 9e5; if (far < near) { near = far; np = q; } } }
   let mean = m1 / 9.0; let sd = sqrt(max(vec3f(0.0), m2 / 9.0 - mean * mean)); let now = sum / w;
   let r = ray(np + (uv * n - (np + 0.5)) * 0.0); let q0 = (uv * 2.0 - 1.0); let r1 = normalize(env.ahead.xyz + env.right.xyz * q0.x - env.up.xyz * q0.y); let far = near > 9e5; let p = select(moved_back(env.eye.xyz + r1 * near, seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w), r1, far); let b = before(p, far); let bu = b.xy / n; _ = r;
   var c = now; var k = 1.0; var g15 = 0.0;                             // g15: for how many more frames this place counts as glowing
@@ -96,7 +102,7 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
     // the old picture with a sharp filter (Catmull-Rom in five reads)
     let P = bu * vec2f(N); let t1 = floor(P - 0.5) + 0.5; let f = P - t1; let w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); let w1 = 1.0 + f * f * (-2.5 + 1.5 * f); let w2 = f * (0.5 + f * (2.0 - 1.5 * f)); let w3 = f * f * (-0.5 + 0.5 * f); let w12 = w1 + w2; let a0 = (t1 - 1.0) / vec2f(N); let a3 = (t1 + 2.0) / vec2f(N); let a12 = (t1 + w2 / w12) / vec2f(N);
     var h = past(vec2f(a12.x, a0.y), ex) * (w12.x * w0.y) + past(vec2f(a0.x, a12.y), ex) * (w0.x * w12.y) + past(a12, ex) * (w12.x * w12.y) + past(vec2f(a3.x, a12.y), ex) * (w3.x * w12.y) + past(vec2f(a12.x, a3.y), ex) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
-    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.25, 1.8, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
+    let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.9, 1.8, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
     // while nothing moves, what isn't there in this frame may be there in the next: tubes and wires thinner than a traced pixel
     if (still) {
       var glows = false; var moves = false; let me = vec2i(at);
@@ -105,7 +111,9 @@ fn rgb(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y -
       // nor may leaves run together: what the last frames gathered is cut back to what this one happens to find round here only where something can have changed
       let was = ycc(max(past(bu, ex).rgb, vec3f(0.0))); if (calm && !open_ && !moves && abs(was.x - mean.x) < 0.5 * max(was.x, mean.x)) { hc = hy; }
     }
-    let len = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still) + 1.0, select(12.0, 48.0, still)); k = clamp(max(1.0 / len, 0.02) * mix(0.35, 1.0, most) , 0.015, 1.0); if (mx > 1.0 && !still) { k = max(k, 0.09); } c = mix(hc, now, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), len + 64.0 * g15));
-  } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0)); }
+    let keen = select(sumM, sumS, still); let kn = select(mostM, mostS, still); let fresh = (keen + sum * 0.03) / (kn + w * 0.03); let gain = min(kn, 1.0) + 0.01;       // gain: how much this frame has to say about this very place
+    let full = select(KEEN.w, KEEN.z, still) * min(1.0, 3.14159 / (select(km, ks, still))); let had = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still), full);
+    k = gain / (had + gain); if (mx > 1.0 && !still) { k = max(k, 0.09 * min(1.0, gain * 2.0)); } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(had + gain, 63.0) + 64.0 * g15));
+  } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 0.3)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }
