@@ -199,7 +199,7 @@ SPECIES = {
                             yellow=.02, brown=.01, eaten=.02, leaves=100000),
     # conifers and gums: the redwoods beside the Pyramid, Washington Square and the hill's wood, the rows' pines, cypresses and gums
     "redwood": Species("redwood", 26, shape="cone", width=.3, clear=.32, lead=1.0, limbs=(5, 8), limb_up=-5, up=-.04, clumps=90, clump=.12, shell=.75,
-                       gaps=.18, dbh=.042, pipe=2.6, bark="metasequoia_bark", bark_tile=1.0, bark_tint="#7c4f39", relief="fibre", flare=1.2,
+                       gaps=.18, dbh=.029, pipe=2.6, bark="metasequoia_bark", bark_tile=1.0, bark_tint="#7c4f39", relief="fibre", flare=1.0,
                        twig_tint="#6a4a34", twig_len=(.15, .35), twigs=(2, 4), twig_angle=55, leaf="redwood", leaf_len=.32, leaf_wid=.16, arrange="alt",
                        per_shoot=(3, 6), petiole=.004, droop=.25, fold=.04, face_light=.55, leaf_top="#2b3d22", leaf_new="#6f8a3e", leaf_under="#5d7055",
                        under_mix=.6, gloss=.5, coat=.15, through=.12, yellow=0, brown=.05, eaten=0, leaves=22000, spray=22, sleaf=(.017, .0028),

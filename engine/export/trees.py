@@ -189,15 +189,110 @@ def osm_parks():
     return areas
 
 
+def osm_keepout():
+    """where no trunk may stand in a park: paths and steps (lines), fountains and seating (rings), benches and bins (points); cached in keepout.json"""
+    f = WORK / "keepout.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    import osmium
+    from pyproj import Transformer
+    fwd = Transformer.from_crs(4326, 26910, always_xy=True)
+    box = (AREA[0] - 60, AREA[1] - 60, AREA[2] + 60, AREA[3] + 60)
+    out = dict(lines=[], rings=[], points=[])
+
+    def xz(lon, lat):
+        e, n = fwd.transform(lon, lat)
+        return [round(e - 551424.0, 2), round(n - 4181376.0, 2)]
+
+    def near(P):
+        return any(box[0] <= x <= box[2] and box[1] <= z <= box[3] for x, z in P)
+
+    class H(osmium.SimpleHandler):
+        def way(self, w):
+            t = dict(w.tags)
+            try:
+                P = [xz(n.lon, n.lat) for n in w.nodes]
+            except osmium.InvalidLocationError:
+                return
+            if not near(P):
+                return
+            if t.get("highway") in ("footway", "path", "steps", "pedestrian", "cycleway", "service"):
+                out["lines"].append(P)
+            elif t.get("amenity") in ("fountain", "bench") or t.get("leisure") in ("outdoor_seating", "playground", "pitch") or t.get("man_made") == "water_well":
+                out["rings"].append(P)
+
+        def node(self, n):
+            t = dict(n.tags)
+            if t.get("amenity") in ("bench", "waste_basket", "drinking_water", "fountain", "bicycle_parking") or t.get("leisure") == "picnic_table":
+                P = xz(n.location.lon, n.location.lat)
+                if near([P]):
+                    out["points"].append(P)
+    H().apply_file(str(SF / "raw/osm/SanFrancisco.osm.pbf"), locations=True)
+    f.write_text(json.dumps(out))
+    return out
+
+
+def clear_of(p, keep, line=2.0, ring=1.5, point=1.5):
+    """True when p stands clear of the paths, rings and points in keep"""
+    from matplotlib.path import Path as MPath
+    x, z = float(p[0]), float(p[1])
+    for P in keep["lines"]:
+        A = np.array(P)
+        if len(A) < 2:
+            continue
+        a, b = A[:-1], A[1:]
+        ab = b - a
+        t = np.clip(((x - a[:, 0]) * ab[:, 0] + (z - a[:, 1]) * ab[:, 1]) / np.maximum((ab ** 2).sum(1), 1e-9), 0, 1)
+        if np.min(np.hypot(a[:, 0] + t * ab[:, 0] - x, a[:, 1] + t * ab[:, 1] - z)) < line:
+            return False
+    for P in keep["rings"]:
+        A = np.array(P)
+        if len(A) >= 3 and (MPath(A).contains_point((x, z)) or np.min(np.hypot(A[:, 0] - x, A[:, 1] - z)) < ring):
+            return False
+    return all(math.hypot(q[0] - x, q[1] - z) >= point for q in keep["points"])
+
+
 # which trees stand in which green place, by their height in the lidar (metres): [(least height, species or shares)]
 PARK_TREES = {
-    "Transamerica Redwood Park": dict(spacing=4, least=12, pick=lambda h, r, edge: "redwood", height=(22, 32)),
-    "Washington Square Park": dict(spacing=7, least=8, pick=lambda h, r, edge: ("cypress" if r < .6 else "pine") if h > 15 else ("poplar" if edge < 14 else "pine"),
+    "Transamerica Redwood Park": dict(spacing=4, least=12, pick=lambda h, r, edge: "redwood", height=(24, 32), grove=3.6),
+    "Washington Square Park": dict(spacing=5, least=6, pick=lambda h, r, edge: ("cypress" if r < .6 else "pine") if h > 15 else ("poplar" if edge < 14 else "pine"),
                                    height=(8, 24)),
     "Marini Plaza": dict(spacing=6, least=6, pick=lambda h, r, edge: "cypress" if h > 12 else "olive", height=(5, 18)),
     "Woh Hei Yuen Recreation Center": dict(spacing=6, least=5, pick=lambda h, r, edge: "brisbane" if r < .5 else "ficus", height=(5, 14)),
     "wood": dict(spacing=7, least=7, pick=lambda h, r, edge: "eucalyptus" if h > 18 else ("cypress" if r < .5 else "pine"), height=(8, 34)),
 }
+
+
+REDWOODS = SF / "work/landmarks/pyr/redwoods.json"      # LANDMARKS: the grove's crowns from the 2023 lidar (0.5 m)
+
+
+def grove_rows(street, keep):
+    """Transamerica Redwood Park from LANDMARKS' crowns: coast redwoods planted in 1974 stand in clumps, 2 to 4 trunks to one crown of the lidar,
+    on a ring of 1.0 to 1.8 m round it; the tallest as high as the crown's top, the others lower. None on a path, none where a street tree stands."""
+    from scipy.spatial import cKDTree
+    st = cKDTree(np.array([[r["x"], r["z"]] for r in street])) if street else None
+    out, have = [], []
+    for c in json.loads(REDWOODS.read_text())["trees"]:
+        x, z, h, R = c["x"], c["z"], c["height"], c["crown_r"]
+        if st is not None and st.query([x, z])[0] < 3.0:
+            continue
+        hsh = lambda *a: (math.sin(sum(v * k for v, k in zip(a, (12.9898, 78.233, 37.719, 4.581)))) * 43758.5453) % 1.0  # noqa: E731
+        n = min(4, 2 + int(R > 5.5) + int(hsh(x, z, 1) < .6))
+        a0 = hsh(x, z, 2) * TAU
+        for k in range(n):
+            if k == 0 and hsh(x, z, 3) < .3:
+                q = np.array([x, z])                           # one trunk at the crown's middle now and then
+            else:
+                a = a0 + TAU * k / n + (hsh(x, z, k, 4) - .5) * .8
+                rr = 1.0 + .8 * hsh(x, z, k, 5)
+                q = np.array([x + rr * math.sin(a), z + rr * math.cos(a)])
+            if any(float(np.hypot(*(q - p))) < 1.1 for p in have) or not clear_of(q, keep, line=1.6, ring=1.2, point=1.2):
+                continue
+            have.append(q)
+            want = h * (1.0 if k == 0 else .78 + .17 * hsh(x, z, k, 6))
+            out.append(dict(kind="park Transamerica Redwood Park", species="redwood", x=round(float(q[0]), 2), y=None, z=round(float(q[1]), 2),
+                            heading=hsh(x, z, k, 7) * TAU, want=float(np.clip(want, 16, 37)), park=True, crown=[round(x, 2), round(z, 2)]))
+    return out
 
 
 def park_rows(street):
@@ -214,10 +309,14 @@ def park_rows(street):
         if key is None:
             continue
         cfg = PARK_TREES[key]
+        if cfg.get("grove") and REDWOODS.exists():
+            if not any(r["kind"] == f"park {key}" for r in out):
+                out += grove_rows(street, osm_keepout())
+            continue
         P = np.array(a["ring"])
         x0, z0 = np.floor(P.min(0)).astype(int) - 3
         x1, z1 = np.ceil(P.max(0)).astype(int) + 3
-        x0, z0, x1, z1 = max(x0, int(AREA[0])), max(z0, int(AREA[1]) - 40), min(x1, int(AREA[2]) + 40), min(z1, int(AREA[3]))
+        x0, z0, x1, z1 = max(x0, int(AREA[0]) - 60), max(z0, int(AREA[1]) - 60), min(x1, int(AREA[2]) + 60), min(z1, int(AREA[3]) + 60)    # and 60 m round the tiles: trees@far
         if x1 <= x0 or z1 <= z0:
             continue
         A = gaussian_filter(np.array(C[z0 - Z0:z1 - Z0, x0 - X0:x1 - X0], np.float32), 1.0)
@@ -226,7 +325,23 @@ def park_rows(street):
         X, Z, Hh = xx + x0 + .5, zz + z0 + .5, A[zz, xx]
         poly = MPath(P)
         inside = poly.contains_points(np.column_stack([X, Z]))
-        for x, z, h in zip(X[inside], Z[inside], Hh[inside]):
+        X, Z, Hh = X[inside], Z[inside], Hh[inside]
+        if cfg.get("grove"):
+            # a grove stands closer than the lidar's tops tell: fill the canopy with trunks in clumps, blue noise at grove metres
+            gz, gx = np.nonzero(A > cfg["least"] * .8)
+            G = np.column_stack([gx + x0 + .5, gz + z0 + .5])
+            keep = poly.contains_points(G)
+            G, gh = G[keep], A[gz[keep], gx[keep]]
+            keep = osm_keepout()
+            have = [p for p in np.column_stack([X, Z])]
+            o = np.argsort([(math.sin(a * 91.7 + b * 47.3) * 43758.5) % 1 for a, b in G])
+            for i in o:
+                p = G[i]
+                d = min((float(np.hypot(*(p - q))) for q in have), default=1e9)
+                if d >= cfg["grove"] and float(np.min(np.hypot(P[:, 0] - p[0], P[:, 1] - p[1]))) > 1.5 and clear_of(p, keep):
+                    have.append(p)
+                    X, Z, Hh = np.append(X, p[0]), np.append(Z, p[1]), np.append(Hh, max(gh[i], cfg["height"][0] - 1 + 6 * ((p[0] * 7.13 + p[1] * 3.71) % 1)))
+        for x, z, h in zip(X, Z, Hh):
             if st is not None and st.query([x, z])[0] < 3.5:
                 continue
             edge = float(np.min(np.hypot(P[:, 0] - x, P[:, 1] - z)))
@@ -239,19 +354,28 @@ def park_rows(street):
 
 def all_rows():
     s = street_rows()
+    if REDWOODS.exists():
+        # round7's rows in Redwood Park are small street trees the city's list puts there, and its tall ones are the redwoods under other names:
+        # the grove (grove_rows) takes their place, and that of those on Clay Street under a crown of the lidar
+        from matplotlib.path import Path as MPath
+        crowns = np.array([[c["x"], c["z"]] for c in json.loads(REDWOODS.read_text())["trees"] if c["height"] > 15])
+        park = [MPath(np.array(a["ring"])) for a in osm_parks() if a["name"] == "Transamerica Redwood Park"]
+        s = [r for r in s if not any(P.contains_point((r["x"], r["z"]), radius=-1.0) or P.contains_point((r["x"], r["z"]), radius=1.0) for P in park)
+             and float(np.min(np.hypot(crowns[:, 0] - r["x"], crowns[:, 1] - r["z"]))) > 2.5]
     return s + park_rows(s)
 
 
 def look_plan(rows, looks=4):
     """the looks of every species over the 3 x 3 tiles: [(key, v, species, height, young)]; fixed once in the cache (looks.json)"""
     f = WORK / "cache" / f"looks_{VERSION}.json"
-    if f.exists():
-        return [tuple(x) for x in json.loads(f.read_text())]
-    plan = []
+    plan = [tuple(x) for x in json.loads(f.read_text())] if f.exists() else []
+    have = {"young" if x[4] else x[2] for x in plan}
     by = {}
     for r in rows:
         by.setdefault(r["species"], []).append(r["want"])
-    for spn in sorted(by):
+    if not set(by) - have:
+        return plan
+    for spn in sorted(set(by) - have):                  # a species the plan lacks gets its looks added; those there stay as they are
         want = np.array(by[spn])
         key = "tree_young" if spn == "young" else spn if spn.startswith("palm") else f"tree_{spn}"
         if spn == "young":
@@ -308,6 +432,17 @@ def main():
         R = [r for r in rows if r.get("park") and not (AREA[0] <= r["x"] < AREA[2] and AREA[1] <= r["z"] < AREA[3])]
     else:
         R = [r for r in rows if tile_of(r["x"], r["z"]) == (ti, tj)]
+    wf = SF / "engine/cache/tiles_r2/places.json"         # GROUND's wells round the street trees: a trunk within 0.6 m of a well's middle stands in it
+    if wf.exists():
+        from scipy.spatial import cKDTree
+        W = json.loads(wf.read_text())["wells"]
+        if W:
+            kd, WP = cKDTree(np.array([[w["x"], w["z"]] for w in W])), np.array([[w["x"], w["z"]] for w in W])
+            for r in R:
+                if not r.get("park"):
+                    d, i = kd.query([r["x"], r["z"]])
+                    if .005 < d < .6:
+                        r["x"], r["z"] = round(float(WP[i][0]), 3), round(float(WP[i][1]), 3)
     print(f"{name}: {len(R)} trees", dict(sorted(__import__('collections').Counter(r['species'] for r in R).items())), flush=True)
     # the looks this tile can afford: one a species to start with (nearest its middle height), then more while there is room
     looks = {}
@@ -361,7 +496,7 @@ def main():
             info["kinds"][f"{key}.{v}"] = dict(species=s, height=round(h, 2), tris=st.meshes[m]["tris"])
             print(f"  {key}.{v} {s} {h:.1f} m: {st.meshes[m]['tris']} triangles", flush=True)
     placed = []
-    rng = np.random.default_rng(7 + (0 if far else 1000 * ti + tj))
+    rng = np.random.default_rng((7 + (0 if far else 1000 * ti + tj)) % 2 ** 32)        # the west tiles: the same number, kept positive
     for r in sorted(R, key=lambda r: (r["x"], r["z"])):
         L = chosen[r["species"]]
         near = {p["look"] for p in placed if p["species"] == r["species"] and math.hypot(p["x"] - r["x"], p["z"] - r["z"]) < 15}
