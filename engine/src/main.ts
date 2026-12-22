@@ -3,6 +3,8 @@ import { openCard, Renderer, usual, type View } from "./renderer";
 import { loadScene } from "./scene";
 import { Live } from "./live";
 import { Movers } from "./movers";
+import { MOST } from "./figures";
+import { Her } from "./her";
 import { fetchPacked } from "./packed";
 import { mark } from "./mark";
 import { opening } from "./opening";
@@ -41,6 +43,16 @@ async function main() {
     return (floor[k] * (1 - u) + floor[k + 1] * u) * (1 - w) + (floor[k + 513] * (1 - u) + floor[k + 514] * u) * w;
   };
   coupe.ground = ground;
+  // her whom one plays, if the city has her: she stands before the first view
+  const her = movers.figures?.names.has("her") && coupe.solid && coupe.floor ? new Her(coupe.floor, coupe.solid, movers.figures.json as unknown as ConstructorParameters<typeof Her>[2]) : null, walk = { ahead: 0, side: 0, run: false };
+  if (her) {
+    const a = (v.yaw * Math.PI) / 180; her.place(v.x + Math.sin(a) * 3 - Math.cos(a) * 0.55, v.z + Math.cos(a) * 3 + Math.sin(a) * 0.55, a);
+    movers.guest = (put, dt) => {
+      if (coupe.driving) return; const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
+      if (c && k < S.cars.length / 8) { const p = c.pose, L = c.layout, s = Math.sin(p.yaw), q = Math.cos(p.yaw), o = k * 8; S.cars[o] = p.x + s * L.centre; S.cars[o + 1] = p.z + q * L.centre; S.cars[o + 2] = L.size[2]; S.cars[o + 3] = L.size[0]; S.cars[o + 4] = q; S.cars[o + 5] = s; S.cars[o + 6] = 0; S.cars[o + 7] = 0; S.carCount = k + 1; }
+      her.step(dt, walk); her.put(put, MOST - 1); S.carCount = k;
+    };
+  }
   let eye = num("eye", 1.7); if (!q.has("y")) v.y = ground(v.x, v.z) + eye;
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const stream = scene.stream;
@@ -48,7 +60,7 @@ async function main() {
     sight: async (rounds: number) => { r.look(v); await stream!.settle([0, v.y, 0]); return sight(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), stream!.block, rounds); },
     stream, coupe, opening: async (rounds: number, stray?: number, light?: number, round?: number) => { r.look(v); await stream!.settle([v.x, v.y, v.z]); for (let k = 0; k < 900 && !(k > 60 && scene.pictures!.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } return opening(r, stream!, v, rounds, stray, light, round); },
     /** what is on the screen just now */ now: async () => { const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.93 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); },
-    v, r, errors, live, movers, mark: async (rounds: number) => { r.look(v); return mark(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), rounds); },
+    v, r, errors, live, movers, her, walk, mark: async (rounds: number) => { r.look(v); return mark(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), rounds); },
     /** The live picture after `frames` frames; `move` is added to the view in each of them. */
     async liveShot(change: Partial<View> & { h?: number; part?: number; share?: number; cut?: number }, frames: number, move: Partial<View> = {}, type = "image/jpeg") {
       const { h, part, share, cut, ...rest } = change; live.cut = cut ?? 0; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; await stream?.settle([v.x, v.y, v.z]); if (scene.pictures) { r.look(v); for (let k = 0; k < 900 && !(k > 60 && scene.pictures.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } live.forget(); } const t = performance.now();
@@ -73,9 +85,17 @@ async function main() {
   };
   window.__engine = api; $("load").hidden = true;
   if (still) return;
-  // walk: W A S D, E and Q up and down, drag to look, wheel for the hour
+  // on foot: W A S D and the mouse (a click takes it, Esc gives it back), Shift runs. V: the camera by itself, then W A S D, E and Q up and down, drag to look. Wheel for the hour
+  let free = !her, begun = false, blend = 1, ahead = 0, side = 0; const from: number[] = [], held = () => { from.splice(0, 6, v.x, v.y, v.z, v.yaw, v.pitch, v.fov); blend = 0; }, onFoot = () => !!her && !free && !coupe.driving;
+  /** The view goes over from where it was to `c` in a good half second. */
+  const over = (c: { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }, dt: number) => {
+    blend = Math.min(1, blend + dt / 0.6); const t = blend * blend * (3 - 2 * blend), m = (a: number, b: number) => a + (b - a) * t; if (blend >= 1) { v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; return; }
+    v.x = m(from[0], c.x); v.y = m(from[1], c.y); v.z = m(from[2], c.z); v.yaw = from[3] + (((c.yaw - from[3] + 540) % 360 + 360) % 360 - 180) * t; v.pitch = m(from[4], c.pitch); v.fov = m(from[5], c.fov);
+  };
+  const begin = () => { if (!begun && onFoot()) { begun = true; held(); } };
+  addEventListener("keydown", (e) => { if (e.code === "KeyV" && !e.repeat && her && !coupe.driving) { free = !free; if (free) { eye = Math.max(0.3, v.y - ground(v.x, v.z)); v.fov = usualFov; document.exitPointerLock(); } else { begun = true; held(); } keys.clear(); } });
   const keys = new Set<string>(); addEventListener("keydown", (e) => { keys.add(e.code); }); addEventListener("keyup", (e) => keys.delete(e.code)); addEventListener("blur", () => keys.clear());
-  canvas.addEventListener("pointermove", (e) => { if (e.buttons) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
+  canvas.addEventListener("pointermove", (e) => { if (onFoot()) { if (document.pointerLockElement === canvas || e.buttons) { begin(); her!.look(e.movementX * 0.0024, -e.movementY * 0.0024); } return; } if (e.buttons && !coupe.driving) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => { if (onFoot() && e.pointerType === "mouse") void Promise.resolve(canvas.requestPointerLock()).catch(() => canvas.setPointerCapture(e.pointerId)); else canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener("wheel", (e) => { v.hour = (v.hour + e.deltaY * 0.002 + 24) % 24; e.preventDefault(); }, { passive: false });
   const coming = () => { const n = stream!.left().all; return n > 1e5 ? `, ${(n / 1e6).toFixed(0)} MB still to come` : ""; };
   let told = 0, waited = 0, drawn = 0, drawnAt = performance.now(), last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
@@ -92,19 +112,23 @@ async function main() {
   // F: into the coupe and out of it
   // M: sound, off until somebody wants it
   const sound = new Sound(); addEventListener("keydown", (e) => { if (e.code === "KeyM" && !e.repeat) { sound.on = !sound.on; note = sound.on ? "sound on" : "sound off"; setTimeout(() => { note = ""; }, 1500); } });
-  let note = ""; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
+  let note = "", padY = false; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; held(); if (coupe.driving) document.exitPointerLock(); else if (her && !free) { const p = car.pose, s = Math.sin(p.yaw), c = Math.cos(p.yaw); begun = true; her.place(p.x - c * 1.55 - s * 0.2, p.z + s * 1.55 - c * 0.2, p.yaw); } else { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
   const frame = () => {
     requestAnimationFrame(frame); if (busy > (cost() > 14 ? 0 : 1)) return; busy++; drawn++; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
-    if (!coupe.driving) {
+    if (onFoot()) {
+      ahead = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0); side = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0); walk.run = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      for (const p of navigator.getGamepads?.() ?? []) { if (!p?.connected || p.mapping !== "standard") continue; const near = (x: number) => (Math.abs(x) < 0.12 ? 0 : x); if (near(p.axes[0]) || near(p.axes[1])) { side = near(p.axes[0]); ahead = -near(p.axes[1]); walk.run = (p.buttons[7]?.value ?? 0) > 0.3 || p.buttons[0]?.pressed; } if (near(p.axes[2]) || near(p.axes[3])) { begin(); her!.look(near(p.axes[2]) * dt * 2.6, -near(p.axes[3]) * dt * 1.8); } const y = !!p.buttons[3]?.pressed; if (y && !padY) enter(); padY = y; break; }
+      if (ahead || side) begin(); walk.ahead = ahead; walk.side = side;
+    } else if (!coupe.driving) {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
-    if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) { const c = coupe.car!.camera(coupe.hands!.view, dt); v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; } }
+    if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) over(coupe.car!.camera(coupe.hands!.view, dt), dt); else if (onFoot() && begun) over(her!.camera(dt), dt); }
     timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (sound.on) timed("sound", () => sound.step(dt, [v.x, v.y, v.z], v.yaw, coupe.driving ? coupe.car : null, road, { hour: v.hour, mist: v.mist, rain: v.wet, wind: 3 }));
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;
-    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out, M sound  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, M sound, R for the reference`;
+    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out, M sound  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  ${onFoot() ? "W A S D walk, Shift runs, click and move the mouse to look, V camera by itself" : `W A S D walk, Shift fast, drag to look${her ? ", V back to her" : ""}`}, wheel for the hour, F into the red coupe, M sound, R for the reference`;
   };
   r.play(); if (scene.pictures) scene.pictures.hurry = false; frame();
   // tells the server how it runs here: numbers only. Frames that came late are listed with what was done in them, and a very late one is told at once

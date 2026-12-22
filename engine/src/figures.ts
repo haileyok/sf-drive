@@ -3,7 +3,7 @@ import code from "../wgsl/figure.wgsl?raw";
 import { pipeline } from "./renderer";
 import type { Scene } from "./scene";
 
-/** What a figure is doing: up to three clips at once with their shares (sum 1), the frame each is at, how it leans (forward, sideways) and looks (left, up), in radians. */
+/** What a figure is doing: up to three clips at once with their shares (sum 1), the frame each is at, how it leans (forward; sideways, to its left) and looks (right, up), in radians. */
 export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
 export interface Clip { name: string; first: number; frames: number; loop: boolean; metres?: number; feet?: number[][] }
 /** moves_<name>.json of a mover with figures */

@@ -31,8 +31,8 @@ const RUN = 4.3;
 const SPEED_UP = 3.2, SLOW_DOWN = 6.5, TURN_STILL = 7.0, TURN_RUN = 3.2;
 /** below this speed she stands (the stand clip all), above the walk clip's share is full */
 const STILL = 0.15, WALKING = 0.9;
-/** the camera: how far behind, how high its target on her, its height over her feet, field of view */
-const ARM = 3.4, AIM = 1.45, CAM_UP = 1.75, FOV = 58;
+/** the camera: how far behind, how high its target on her, its height over her feet, field of view, and how far it looks past her right shoulder */
+const ARM = 2.5, AIM = 1.42, CAM_UP = 1.6, FOV = 50, PAST = 0.42;
 /** her size round the middle, to keep out of walls and poles */
 const RADIUS = 0.25;
 
@@ -40,7 +40,7 @@ export class Her {
   /** where she stands (feet), heading, speed along it */
   x = 0; y = 0; z = 0; yaw = 0; speed = 0;
   /** the camera's turn about her (heading, pitch: radians) */
-  camYaw = 0; camPitch = -0.12;
+  camYaw = 0; camPitch = -0.06;
   /** where the figure is in its cycle (0 .. 1) and in the stand clip (frames) */
   private phase = 0; private still = 0; private spin = 0; private leanF = 0; private leanS = 0; private lastSpeed = 0;
   private readonly clips: number[]; private readonly c: ClipJ[]; private readonly hip: number; private readonly cycle: number[]; private readonly natural: number[];
@@ -142,7 +142,7 @@ export class Her {
   /** Behind her on a soft arm, turned by the mouse, kept out of houses and above the ground. */
   camera(dt: number): Shot {
     dt = Math.min(Math.max(dt, 0), 0.1);
-    const o = this.shot, tx = this.x, ty = this.y + AIM, tz = this.z, sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw);
+    const o = this.shot, sy = Math.sin(this.camYaw), cy = Math.cos(this.camYaw), past = this.solid?.inside(this.x + cy * (PAST + 0.2), this.z - sy * (PAST + 0.2), this.y + AIM) ? 0 : PAST, tx = this.x + cy * past, ty = this.y + AIM, tz = this.z - sy * past;
     const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch), far = ARM + Math.min(0.8, this.speed * 0.15);
     let room = far;
     if (this.solid) for (let r = 0.6; r <= far; r += 0.25) if (this.solid.inside(tx - sy * cp * r, tz - cy * cp * r, ty - sp * r)) { room = Math.max(0.9, r - 0.35); break; }

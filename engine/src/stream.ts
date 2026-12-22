@@ -58,7 +58,7 @@ export class Stream {
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
     s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) { s.got.push(m); s.trees.postMessage({ unit: m.unit, tops: m.tops } satisfies Job, [m.tops.buffer]); } else if ("bytes" in m) s.bytes += m.bytes; else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
     s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Laid>) => s.show(e.data); { const boxes = new Float32Array(n * 6); cells.units.forEach((u, i) => { for (let k = 0; k < 6; k++) boxes[i * 6 + k] = u[6 + k]; }); s.trees.postMessage({ things: s.things, boxes } satisfies Job, [boxes.buffer]); }
-    for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, m.name.startsWith("coupe/")]); });
+    for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, /^(coupe\/|walkers\/her )/.test(m.name)]); });
     return s;
   }
   private base = ""; private tell: Tell | null = null;

@@ -9,7 +9,7 @@ struct Fig {
   long: vec4u,                  // how many frames each has; w: number of the person
   at: vec4f,                    // frame of each, with a fraction
   share: vec4f,                 // how much each counts
-  turn: vec4f,                  // leaning forward and sideways, looking left and up (radians)
+  turn: vec4f,                  // leaning forward and to its left, looking right and up (radians)
   src: vec4u,                   // the unit's first corner, triangle, node; w: tint
   num: vec4u,                   // how many of each; w: how many tiers its tree has
   dst: vec4u,                   // the copy's first corner, triangle, node; w: number among the moving meshes

@@ -33,7 +33,7 @@ interface Walker { person: PersonJ; name: string; clip: number; walk: WalkJ; len
 export default function start(raw: unknown, _clock: () => number, _files = ""): Mover {
   const data = (raw ?? { bones: [], head: 0, people: [], clips: [], walks: [] }) as Data;
   const walkers: Walker[] = [];
-  const walk = data.walks[0], person = data.people[0], clip = data.clips.findIndex((c) => c.loop && c.metres > 0);
+  const walk = data.walks[0], person = data.people.find((p) => p.name !== "her"), clip = data.clips.findIndex((c) => c.loop && c.metres > 0);
   if (walk && person && clip >= 0) {
     const c = data.clips[clip], scale = 1, speed = 1.25, cycle = c.metres * person.hip * scale;   // metres a cycle
     walkers.push({ person, name: person.name, clip, walk, len: (walk.y.length - 1) * 0.5, s: 1, way: 1, speed, rate: speed / cycle * c.seconds, frame: 0, scale, tint: 0xffffffff,

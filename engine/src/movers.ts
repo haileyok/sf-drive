@@ -50,6 +50,9 @@ export class Movers {
   here(name: string): boolean { for (const [k, i] of this.meshes) if (k.startsWith(`${name}/`) && !this.ready.subarray(i * LEVELS, i * LEVELS + LEVELS).some((r) => r)) return false; return this.any; }
   private lamps = new Float32Array(MOVING_LIGHTS * 16);
 
+  /** somebody who isn't in any program's hands, e.g. her whom one plays: called once in every step with what puts figures */ guest: ((put: Put, dt: number) => void) | null = null;
+  /** Is this moving mesh on the card, at least coarsely? */
+  has(name: string): boolean { const i = this.meshes.get(name); return i !== undefined && this.ready.subarray(i * LEVELS, i * LEVELS + LEVELS).some((r) => r > 0); }
   private eye: [number, number, number] = [0, 0, 0]; private of!: { m: Mover; first: number; meshes: Map<string, number> };
   private put_ = ((slot: number, mesh: string, a: ArrayLike<number>, x = 0, tint = 0xffffffff) => {
     const { eye, data, u } = this, { m, first, meshes } = this.of, n = meshes.get(mesh); if (n === undefined || slot >= m.slots) return; const l = this.level(n, Math.hypot(a[3] - eye[0], a[7] - eye[1], a[11] - eye[2])); if (l < 0) return; const o = (first + slot) * 16;
@@ -66,6 +69,7 @@ export class Movers {
   step(dt: number, eye: [number, number, number]) {
     if (!this.any) return; this.time += dt; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
     const F = this.figures; F?.begin(); this.tails = 0; this.eye = eye; this.put_.figure = this.figure; for (const g of this.list) { this.of = g; g.m.step(this.time, dt, eye, this.put_); }
+    if (this.guest) { const g = this.list.find((q) => q.meshes.has("her body")); if (g) { this.of = g; this.guest(this.put_, dt); } }
     const d = this.r.device, L = this.lamps; let n = 0;
     for (const { m } of this.list) m.lights?.((l) => {
       if (n >= MOVING_LIGHTS) return; const c = l.color, sum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], a = Math.cos((l.angle[0] * Math.PI) / 180), b = Math.cos((l.angle[1] * Math.PI) / 180), k = l.lumens / (2 * Math.PI * (1 - (a + b) / 2)) / sum, o = n++ * 16, q = Math.hypot(l.dir[0], l.dir[1], l.dir[2]) || 1;

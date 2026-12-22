@@ -17,7 +17,7 @@ interface Mover { slots: number; step(time: number, dt: number, eye: [number, nu
 interface Data { layout?: Layout; start?: { x: number; z: number; yaw: number }; near?: Pack; far?: Pack; solid?: string | null; ground?: Heights | null; coarse?: Heights | null }
 
 /** what the page holds of it */
-export const coupe = { car: null as Drive | null, hands: null as Input | null, ground: null as ((x: number, z: number) => number) | null, driving: false };
+export const coupe = { car: null as Drive | null, hands: null as Input | null, ground: null as ((x: number, z: number) => number) | null, driving: false, /** what one runs into and stands on, for others too (her.ts) */ solid: null as Solid | null, floor: null as { grids: Grid[]; beyond: (x: number, z: number) => number } | null };
 
 /** hours with the head lamps on whether switched or not */
 const DUSK = 19.6, DAWN = 6.6;
@@ -41,7 +41,7 @@ export default function start(raw: unknown, clock: () => number, files = ""): Mo
   if (data.near) void take(data.near).then(() => { near = true; });
   const ground = { grids, beyond: (x: number, z: number): number => (coupe.ground ? coupe.ground(x, z) : 0) };
   const hands = typeof window === "undefined" ? null : new Input();
-  coupe.hands = hands;
+  coupe.hands = hands; coupe.solid = solid; coupe.floor = ground;
   let car: Drive | null = null;
   const me = road.me;
   return {
