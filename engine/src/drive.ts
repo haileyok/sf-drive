@@ -25,7 +25,8 @@ export type Ground = ((x: number, z: number) => number) | { grids: Grid[]; beyon
 export interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 /** gas, brake, hand 0..1; steer -1 (left) .. 1 (right) */
 export interface Controls { gas: number; brake: number; steer: number; hand: number }
-export interface Lamp { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }
+/** near: within so many metres of the lamp its beam is not yet formed, so that its middle is less hot (movers.ts and light.wgsl, where they take it) */
+export interface Lamp { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number]; near?: number }
 export type View = "behind" | "bonnet" | "inside";
 /** what camera() gives: an eye, where it looks (yaw clockwise from north, pitch up, both in degrees) and the vertical field of view in degrees */
 export interface Shot { x: number; y: number; z: number; yaw: number; pitch: number; fov: number }
@@ -33,6 +34,8 @@ export interface Shot { x: number; y: number; z: number; yaw: number; pitch: num
 /** The model's layout (moves_coupe.json can bring its own, as engine/export/coupe.mjs measured it). */
 export interface Layout {
   hubs: number[][]; radius: number; helm: number[]; doors: number[][]; dials: number[][]; lamps: number[]; size: number[]; centre: number;
+  /** the little lamp under the dash in the passenger's footwell (x, y, z; the driver's mirrored) */
+  foot?: number[];
   meshes: { body: string; wheel: string; brakeL: string; brakeR: string; steer: string; doorL: string; doorR: string; speed: string; revs: string; driver: string };
 }
 export const LAYOUT: Layout = {
@@ -43,6 +46,7 @@ export const LAYOUT: Layout = {
   dials: [[-0.492, 0.83, 0.39, 0.029], [-0.431, 0.83, 0.39, 0.033], [-0.355, 0.83, 0.39, 0.041], [-0.279, 0.83, 0.39, 0.033], [-0.218, 0.83, 0.39, 0.029]],  // they face the driver (-z)
   lamps: [0.655, 0.645, 1.93],                                            // middle of the right head lamp's glass (the left one mirrored)
   size: [0.946, 1.291, 2.254], centre: -0.021,                            // half width, height, half length; the middle of the length
+  foot: [0.36, 0.49, 0.44],
   meshes: { body: "coupe body", wheel: "coupe wheel", brakeL: "coupe brake l", brakeR: "coupe brake r", steer: "coupe steer", doorL: "coupe door l", doorR: "coupe door r", speed: "coupe needle speed", revs: "coupe needle revs", driver: "coupe driver" },
 };
 /** places it fills: body, 4 wheels, 4 brakes, steering wheel, 2 doors, 2 needles, the driver */
@@ -116,7 +120,9 @@ export class Drive {
   private readonly R = new Float64Array(12); private readonly M = new Float64Array(12); private readonly A = new Float64Array(12); private readonly B = new Float64Array(12); private readonly C = new Float64Array(12);
   private readonly out = new Float32Array(12);
   private readonly shot: Shot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 60 };
-  private readonly beams: Lamp[] = [{ pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34] }, { pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34] }];
+  private readonly beams: Lamp[] = [{ pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34], near: 3 }, { pos: [0, 0, 0], dir: [0, 0, 1], lumens: 1400, color: [1, 0.94, 0.86], angle: [11, 34], near: 3 }];
+  /** a warm glow in each footwell at night, a few lumens, down onto the mats and pedals */
+  private readonly feet: Lamp[] = [{ pos: [0, 0, 0], dir: [0, -1, 0], lumens: 5, color: [1, 0.86, 0.68], angle: [45, 80] }, { pos: [0, 0, 0], dir: [0, -1, 0], lumens: 5, color: [1, 0.86, 0.68], angle: [45, 80] }];
   // ---- camera
   private camYaw = 0; private camX = NaN; private camY = 0; private camZ = 0; private camBack = 5; private camPitch = 0;
   readonly layout: Layout;
@@ -141,6 +147,10 @@ export class Drive {
     // the load on each wheel at rest, from where the centre of mass lies between the axles
     const a = layout.hubs[0][2] - CG[2], b = CG[2] - layout.hubs[2][2];
     this.rest[0] = this.rest[1] = (MASS * G * b) / (a + b) / 2; this.rest[2] = this.rest[3] = (MASS * G * a) / (a + b) / 2;
+    // every number field that will hold fractions holds one from the start: a field that has only seen whole numbers changes its kind (and the object's shape)
+    // at its first fraction, and all the code compiled for that shape is thrown away, mid-drive (the first kerb taken fast, the first knock)
+    const self = this as unknown as Record<string, unknown>;
+    for (const k of Object.keys(self)) if (typeof self[k] === "number" && k !== "gear" && k !== "blink") { const v = self[k]; self[k] = 0.5; self[k] = v; }
   }
 
   // ------------------------------------------------------------------------------------------------ where it is
@@ -170,6 +180,9 @@ export class Drive {
     this.travel.fill(0); this.spin.fill(0); this.ux.fill(0); this.uy.fill(0); this.last.fill(NaN); this.abs.fill(1);
     for (let i = 0; i < 4; i++) this.load[i] = this.rest[i];
     this.gear = 1; this.rpm = IDLE; this.shifting = 0; this.steer = 0; this.angle.fill(0); this.camX = NaN;
+    // and nothing of before carries on: pedals, slips, the wheels' turn, timers
+    this.throttle = this.braking = this.handbrake = this.backFor = this.upset = this.crash = this.deep = 0;
+    this.roll.fill(0); this.slipX.fill(0); this.slipY.fill(0); this.touching.fill(0);
   }
 
   /** where the car stands and how: heading, pitch and roll (rad), speed along its heading (m/s), km/h for the dial */
@@ -584,14 +597,20 @@ export class Drive {
     rot(A, 2, a - Math.PI / 2, d[0], d[1], d[2]); mul(this.M, A, B); this.emit(put, slot, name, B, word);
   }
 
-  /** the head lamps' beams, when they are on */
+  /** the head lamps' beams and the footwells' glow, when the lamps are on */
   lights(add: (l: Lamp) => void): void {
     if (!this.lampsOn) return;
-    const M = this.body(), p = this.layout.lamps;
+    const M = this.body(), p = this.layout.lamps, f = this.layout.foot ?? LAYOUT.foot!;
     for (let k = 0; k < 2; k++) {
       const l = this.beams[k], x = k ? p[0] : -p[0], o = l.pos, d = l.dir;
       o[0] = M[0] * x + M[1] * p[1] + M[2] * p[2] + M[3]; o[1] = M[4] * x + M[5] * p[1] + M[6] * p[2] + M[7]; o[2] = M[8] * x + M[9] * p[1] + M[10] * p[2] + M[11];
       d[0] = M[2] - M[1] * 0.035; d[1] = M[6] - M[5] * 0.035; d[2] = M[10] - M[9] * 0.035;   // a little down
+      add(l);
+    }
+    for (let k = 0; k < 2; k++) {
+      const l = this.feet[k], x = k ? f[0] : -f[0], o = l.pos, d = l.dir;
+      o[0] = M[0] * x + M[1] * f[1] + M[2] * f[2] + M[3]; o[1] = M[4] * x + M[5] * f[1] + M[6] * f[2] + M[7]; o[2] = M[8] * x + M[9] * f[1] + M[10] * f[2] + M[11];
+      d[0] = -M[1] * 0.85 - M[2] * 0.53; d[1] = -M[5] * 0.85 - M[6] * 0.53; d[2] = -M[9] * 0.85 - M[10] * 0.53;   // down and back, onto the floor
       add(l);
     }
   }
