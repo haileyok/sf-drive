@@ -36,8 +36,12 @@ async function main() {
       const { h, part, share, cut, ...rest } = change; live.cut = cut ?? 0; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; const t = performance.now();
       for (let k = 0; k < frames; k++) { movers.step(1 / 60, [v.x, v.y, v.z]); const w = v as unknown as Record<string, number>; if (k) for (const [m, x] of Object.entries(move)) w[m] += x as number; r.look(v); live.draw(k > 4); if (k % 2) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); await new Promise((s) => setTimeout(s, 50)); return { ...(await picture(type)), ms: (performance.now() - t) / frames, times: live.times };
     },
+    /** One frame of the live picture as it follows on the last, for films. */
+    async frame(change: Partial<View> & { h?: number }, dt: number, warm = 0, keep = true) {
+      const { h, ...rest } = change; Object.assign(v, rest); if (h !== undefined) v.y = ground(v.x, v.z) + h; r.look(v); for (let k = 0; k <= warm; k++) { movers.step(dt, [v.x, v.y, v.z]); live.draw(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } return keep ? (await picture("image/jpeg")).data : "";
+    },
     async shot(change: Partial<View> & { h?: number }, passes: number, type = "image/jpeg") {
-      const { h, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.look(v); const t = performance.now(); for (let k = 0; k < passes; k++) { r.pass(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); const ms = (performance.now() - t) / passes;
+      const { h, ...rest } = change; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.look(v); movers.step(0, [v.x, v.y, v.z]); const t = performance.now(); for (let k = 0; k < passes; k++) { r.pass(); if (k % 4 === 3) await device.queue.onSubmittedWorkDone(); } await device.queue.onSubmittedWorkDone(); const ms = (performance.now() - t) / passes;
       return { ...(await picture(type)), ms };
     },
   };
