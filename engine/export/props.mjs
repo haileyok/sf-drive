@@ -286,14 +286,14 @@ let tris = 0;
 // what stands on the ground stands on the drawn ground (GROUND's part): rows within 30 cm of it are set onto it, a tree into its bed
 const ground = groundAt([BLOCK[0] - REACH[1] - 20, BLOCK[1] - REACH[1] - 20, BLOCK[2] + REACH[1] + 20, BLOCK[3] + REACH[1] + 20]);
 const onGround = (x, y, z) => { const g = ground(x, z, y); return g !== null && Math.abs(g - y) < 0.3 ? g : y; };
-/** Places other parts fill: [x, z, kinds, why]. */
+/** Places other parts fill: [x, z, kinds, metres, why] (a car whose middle is nearer than that would touch the coupe). */
 const fineNodes = new Set();
-const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, "PLAYER's coupe"]];
+const LEAVE_OUT = [[863.57, 2194.25, /^parked_car$/, 4.8, "PLAYER's coupe"]];
 for (const { kind, n, x, z } of rows) {
   const ring = ringOf(x, z);
   if (ring > RINGS) continue;
-  const out = LEAVE_OUT.find(([lx, lz, k]) => k.test(kind) && Math.hypot(x - lx, z - lz) < 1.5);
-  if (out) { bump(count, `left out for ${out[3]}`); continue; }
+  const out = LEAVE_OUT.find(([lx, lz, k, r]) => k.test(kind) && Math.hypot(x - lx, z - lz) < r);
+  if (out) { bump(count, `left out for ${out[4]}`); continue; }
   const tall = /^(tree|palm)_/.test(kind), car = /^(parked_car|scooter|cable_)/.test(kind), isLamp = kind.startsWith('lamp_');
   const t = tall ? tree(kind, x, z, n[4], ring) : null;
   let key = t?.key ?? look(`${kind}.v${n[5] ?? 0}`, x, z) ?? look(kind, x, z) ?? resolve(kind, n[5] ?? 0);
