@@ -1,6 +1,6 @@
 """What a face says, and how wide its jaw is; laid on the baked forms by touch.py, so that it can be changed without a new bake. The modeller's heads are as wide at the jaw as at the cheekbones and look all alike
 tired: here every look gets a jaw of its own and one of a dozen expressions, never quite the same on both sides. Nothing opens the mouth: there is nothing behind the lips."""
-import random
+import os, random
 import numpy as np
 from scipy.spatial import cKDTree
 from mh import norm, target
@@ -48,6 +48,53 @@ def moved(p, look, F):
     return m
 
 
+def lid(x, f, e, g, F, side, down_, s):
+    """how high the edge of the upper lid lies over the middle of the iris, above that middle, as seen from the front: x, f the skin, e, g the eyes; None where no opening is found"""
+    o = np.array([s * F["ex"], F["ey"], F["ez"]]); c = o[0] + F["er"] * np.sin(side); yc = o[1] + F["er"] * np.sin(down_); ys = yc + np.arange(-.012, .014, .0001); top = np.full(len(ys), -1e9); eye = np.full(len(ys), -1e9)
+    for X, T, best in ((x, f, top), (e, g, eye)):
+        q = X[T]; m = (q[..., 0].min(1) <= c) & (q[..., 0].max(1) >= c) & (q[..., 1].max(1) > ys[0]) & (q[..., 1].min(1) < ys[-1]) & (q[..., 2].mean(1) > o[2]); q = q[m]
+        A, B, C = q[:, 0], q[:, 1], q[:, 2]; d = (B[:, 1] - C[:, 1]) * (A[:, 0] - C[:, 0]) + (C[:, 0] - B[:, 0]) * (A[:, 1] - C[:, 1]); ok = np.abs(d) > 1e-14; A, B, C, d = A[ok], B[ok], C[ok], d[ok]
+        l1 = ((B[:, 1] - C[:, 1])[:, None] * (c - C[:, 0])[:, None] + (C[:, 0] - B[:, 0])[:, None] * (ys[None] - C[:, 1][:, None])) / d[:, None]; l2 = ((C[:, 1] - A[:, 1])[:, None] * (c - C[:, 0])[:, None] + (A[:, 0] - C[:, 0])[:, None] * (ys[None] - C[:, 1][:, None])) / d[:, None]; l3 = 1 - l1 - l2
+        z = l1 * A[:, 2:3] + l2 * B[:, 2:3] + l3 * C[:, 2:3]; z = np.where((l1 >= 0) & (l2 >= 0) & (l3 >= 0), z, -1e9); best[:] = z.max(0) if len(z) else best
+    see = eye > top
+    if not see.any(): return None
+    k = np.flatnonzero(see); j = k[np.argmin(np.abs(ys[k] - yc))]
+    while j + 1 < len(ys) and see[j + 1]: j += 1
+    return ys[j] - yc
+
+
+def awake(p, look, x, F, eyes):
+    """the lids as moved so far hung half over the iris and every face looked sleepy: an awake grown-up shows most of it, the upper lid covers its top millimetre or two. Each side is brought there,
+    a little more or less by look and by side, more where the face smiles or is old; first by taking back the closing that bake.smile gave, then by opening further"""
+    import random
+    from touch import irises
+    rg = random.Random(look["name"] + "awake"); _, side, down_ = irises(look); race = look.get("as", {}).get("race") or (0, 0, 1); kind = ("african", "asian", "caucasian")[int(np.argmax(race))]
+    a0 = (.09 if "man" in look["body"].split("_") else .14) - .05 * race[1] + random.Random(look["name"] + "lids").uniform(-.04, .05); K = F["k"] * .1; ri = F["er"] * np.sin(np.radians(22)); age = look.get("age", 40)
+    want = rg.uniform(.6, 1.9) + (.5 if says(look) in ("smile", "sunny", "content") else 0) + (rg.uniform(.2, 1.1) if age > 58 else 0)
+    want = max(want, 1.1) if age < 30 else want; out = np.zeros_like(x); got = []
+    for nm in ("left", "right"):
+        cl = target(f"expression/units/{kind}/eye-{nm}-closure") or target(f"expression/units/caucasian/eye-{nm}-closure"); op = target(f"expression/units/{kind}/eye-{nm}-opened-up") or target(f"expression/units/caucasian/eye-{nm}-opened-up")
+        if cl is None or op is None: continue
+        s = np.sign((x[cl[0], 0] * np.abs(cl[1][:, 1])).sum()); w = want + rg.uniform(-.2, .2)
+        def extra(t):
+            e = np.zeros_like(x); c = .15 * -t if t < 0 else -a0 * min(t, 1.); e[cl[0]] += cl[1] * c * K
+            if t > 1: e[op[0]] += op[1] * (t - 1) * .6 * K
+            return e
+        def cover(t): h = lid(x + extra(t), p["f"], eyes["x"], eyes["f"], F, side, down_, s); return None if h is None else (ri - h) * 1e3
+        lo, hi = -1., 2.5; c_lo, c_hi = cover(lo), cover(hi)
+        if c_lo is None or c_hi is None: continue
+        if c_hi >= w: t = hi
+        elif c_lo <= w: t = lo
+        else:
+            for _ in range(9):
+                t = (lo + hi) / 2; c = cover(t)
+                if c is None: break
+                lo, hi = (t, hi) if c > w else (lo, t)
+        out += extra(t); got.append((round(cover(0.) or 0, 1), round(cover(t) or 0, 1)))
+    if os.environ.get("LIDS"): print(look["name"], "upper lid over the iris, mm, before and after:", got, flush=True)
+    return out
+
+
 def corner_normals(x, f, n):
     g = np.cross(x[f[:, 1]] - x[f[:, 0]], x[f[:, 2]] - x[f[:, 0]]); o = np.zeros((n, 3))
     for j in range(3): np.add.at(o, f[:, j], g)
@@ -58,7 +105,7 @@ def faces(z, k, P, look):
     """v and n of form k, changed in place; P: the pieces as made, the body lifted (bake.lift)"""
     p = P[0]; from bake import carried, upright
     if "lifted" in p: return ""
-    x = p["x"]; m = moved(p, look, p["face"]); f = p["f"]; dn = corner_normals(x + m, f, len(x)) - corner_normals(x, f, len(x)); on = np.linalg.norm(m, axis=1) > 1e-6; near = np.flatnonzero(x[:, 1] > p["face"]["chin"][1] - .08)
+    x = p["x"]; m = moved(p, look, p["face"]); m = m + awake(p, look, x + m, p["face"], P[1]); f = p["f"]; dn = corner_normals(x + m, f, len(x)) - corner_normals(x, f, len(x)); on = np.linalg.norm(m, axis=1) > 1e-6; near = np.flatnonzero(x[:, 1] > p["face"]["chin"][1] - .08)
     V, N, part = z[f"v{k}"], z[f"n{k}"], z[f"p{k}"]; t = cKDTree(x[near]); top = V[:, 1] > p["face"]["chin"][1] - .07
     for q in (0, 1):
         i = np.flatnonzero((part == q) & top)

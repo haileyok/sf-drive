@@ -3,7 +3,10 @@
 // Search engines are asked to leave it out. With SF_KEY set only a link with ?key=<SF_KEY> gets in; a cookie remembers it, and the key leaves the address bar.
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { appendFile, stat } from "node:fs/promises";
+import { appendFile, readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 import { files } from "./static.mjs";
 const [root, port = "5190"] = process.argv.slice(2), KEY = process.env.SF_KEY ?? "";
 const send = files(root, { fresh: 60 });
@@ -23,6 +26,25 @@ function allowed(req, res) {
   res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" });
   res.end("This page opens only with its full link.");
   return false;
+}
+
+/** The page itself. A link shown elsewhere has a picture (og:image), and that needs a whole address: the one the page was asked for at. */
+const pages = new Map(), pack = promisify(brotliCompress), HOST = /^[a-z0-9.-]{1,120}(?::\d{1,5})?$/i;
+async function page(req, res) {
+  const host = HOST.test(req.headers.host ?? "") ? req.headers.host.toLowerCase() : "127.0.0.1", file = join(root, "index.html"), st = await stat(file), key = `${host} ${st.mtimeMs} ${st.size}`;
+  let p = pages.get(key);
+  if (!p) {
+    const raw = Buffer.from((await readFile(file, "utf8")).replaceAll("https://__ORIGIN__", `${/^(127\.|localhost)/.test(host) ? "http" : "https"}://${host}`));
+    p = { raw, br: await pack(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }), tag: `"${createHash("sha256").update(raw).digest("hex").slice(0, 16)}"` };
+    pages.set(key, p);
+    if (pages.size > 8) pages.delete(pages.keys().next().value);
+  }
+  const br = /\bbr\b/.test(req.headers["accept-encoding"] ?? ""), body = br ? p.br : p.raw;
+  res.setHeader("Content-Type", "text/html; charset=utf-8"); res.setHeader("Cache-Control", "no-cache"); res.setHeader("Vary", "Accept-Encoding"); res.setHeader("ETag", p.tag);
+  if (req.headers["if-none-match"] === p.tag) { res.statusCode = 304; return res.end(); }
+  if (br) res.setHeader("Content-Encoding", "br");
+  res.setHeader("Content-Length", body.length);
+  res.end(req.method === "HEAD" ? undefined : body);
 }
 
 /** What a page tells about itself (src/core/report.ts): one line each in reports.log beside the served folder, at most 64 KB per message and 20 MB in all. */
@@ -48,5 +70,6 @@ createServer((req, res) => {
   } catch { res.statusCode = 400; return res.end(); }
   if (req.method === "POST") return report(req, res);
   res.setHeader("X-Robots-Tag", "noindex");
+  if (/^\/(?:index\.html)?(?:\?|$)/.test(req.url) && (req.method === "GET" || req.method === "HEAD")) return void page(req, res).catch((e) => { console.error(req.url, e.message); res.statusCode = 500; res.end("error"); });
   void send(req, res, (e) => { res.statusCode = e ? 500 : 404; res.end(e ? "error" : "not found"); if (e) console.error(req.url, e.message); });
 }).listen(Number(port), "127.0.0.1", () => console.log(`http://127.0.0.1:${port}/`));

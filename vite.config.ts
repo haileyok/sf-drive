@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { files } from "./tools/static.mjs";
 
@@ -12,6 +13,8 @@ export default defineConfig({
         server.middlewares.use(files("public", { prefixes: ["/data/", "/assets/"] }));
       },
     },
+    // the picture of a link to this page: a plain name, others keep it for long
+    { name: "card", generateBundle() { this.emitFile({ type: "asset", fileName: "card.jpg", source: readFileSync("src/card.jpg") }); } },
   ],
   optimizeDeps: { entries: ["index.html", "src/**/*.ts", "!src/**/*.d.ts"] },
   // several people edit at once: a reload in the middle of a screenshot helps nobody, so no hot updates

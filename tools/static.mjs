@@ -6,7 +6,7 @@ import { gzip } from "node:zlib";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
-  ".jpg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm",
+  ".jpg": "image/jpeg", ".webp": "image/webp", ".avif": "image/avif", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2", ".svg": "image/svg+xml", ".wasm": "application/wasm", ".mp4": "video/mp4",
 };
 const PACK = new Set([".sfm", ".bin", ".z", ".json", ".js", ".html", ".css", ".wasm", ".glb"]);
 const zip = promisify(gzip);
@@ -61,6 +61,15 @@ export function files(root, { prefixes = null, spa = false, fresh = 0 } = {}) {
         res.setHeader("Vary", "Accept-Encoding");
         res.setHeader("Content-Length", z.length);
         return res.end(req.method === "HEAD" ? undefined : z);
+      }
+      const part = ext === ".mp4" && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");          // players ask for films piece by piece
+      if (ext === ".mp4") res.setHeader("Accept-Ranges", "bytes");
+      if (part && (part[1] || part[2])) {
+        const from = part[1] ? Number(part[1]) : Math.max(0, st.size - Number(part[2])), to = part[1] && part[2] ? Math.min(st.size - 1, Number(part[2])) : st.size - 1;
+        if (from > to) { res.statusCode = 416; res.setHeader("Content-Range", `bytes */${st.size}`); return res.end(); }
+        res.statusCode = 206; res.setHeader("Content-Range", `bytes ${from}-${to}/${st.size}`); res.setHeader("Content-Length", to - from + 1);
+        if (req.method === "HEAD") return res.end();
+        return void createReadStream(file, { start: from, end: to }).on("error", next).pipe(res);
       }
       res.setHeader("Content-Length", st.size);
       if (req.method === "HEAD") return res.end();
