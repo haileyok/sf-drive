@@ -70,9 +70,9 @@ async function loadPictures(device: GPUDevice, base: string, json: SceneJson & {
 
 /** A scene in cells: first a coarse picture of everything round `eye`, the rest comes while one looks. */
 async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pics: Sized[] }, progress: (share: number, what: string) => void): Promise<Scene> {
-  const q = new URLSearchParams(location.search), eye: [number, number, number] = [Number(q.get("x") ?? 797) - 830, 0, Number(q.get("z") ?? 2193) - 2135], stream = await Stream.open(device, base, json), s = stream.scene, small = json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
+  const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? 135), eye: [number, number, number] = [Number(q.get("x") ?? 797) - 830, 0, Number(q.get("z") ?? 2193) - 2135], stream = await Stream.open(device, base, json), s = stream.scene, small = json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
   const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words);
-  const shapes = (async () => { for (;;) { stream.update(eye, 60e6); if (stream.drawn.units && !stream.left().first) return; await new Promise((r) => setTimeout(r, 8)); } })();
+  const shapes = stream.begin(eye, yaw);
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
   await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; });
   await shapes; clearInterval(tick); s.textures = pictures.textures; s.pictures = pictures; s.bytes = stream.bytes + pictures.bytes; return s;
