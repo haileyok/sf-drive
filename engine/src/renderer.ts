@@ -42,6 +42,7 @@ export async function pipeline(device: GPUDevice, label: string, code: string, e
   return device.createComputePipelineAsync({ label, layout, compute: { module, entryPoint: entry } });
 }
 
+const q = new URLSearchParams(location.search);
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
@@ -131,7 +132,7 @@ export class Renderer {
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
     u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
-    this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air, 0], 84);
+    this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air], 84); u[87] = q.has("nomasks") ? 0 : s.at.masks;
     e.set([v.hour, this.night, v.wet, 0, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];

@@ -58,3 +58,7 @@ fn line(fine: bool) -> f32 {
   }
   blocks[H.first + g.y * max(16u, across) + g.x] = vec4u(block[0], block[1], block[2], block[3]);
 }
+/** The mask of a cut-out picture: a line of 128 bits each, set where something is. */
+@compute @workgroup_size(32) fn mask(@builtin(global_invocation_id) g: vec3u) {
+  var l = vec4u(0u); for (var x = 0u; x < 128u; x++) { if (textureLoad(src, vec2u(x, g.x), 0).a >= 0.5) { l[x >> 5u] |= 1u << (x & 31u); } } blocks[g.x] = l;
+}

@@ -5,12 +5,14 @@ var<private> st: array<u32, 32>;       // what waits: a node and its branches; w
 var<private> passed: vec3f;          // what glass left of the light, for shadow rays
 var<private> spread: vec2f;          // width of the ray: at its start, and more per metre
 
-fn opening(prim: u32, uv: vec2f, t: f32, len: f32) -> f32 {      // opacity of a cut-out surface at this place
-  let q = tris[prim]; let a = verts[q.x * 2u + 1u]; let b = verts[q.y * 2u + 1u]; let c = verts[q.z * 2u + 1u];
-  let ta = bitcast<vec2f>(a.xy); let e1 = bitcast<vec2f>(b.xy) - ta; let e2 = bitcast<vec2f>(c.xy) - ta;
-  let pa = bitcast<vec3f>(verts[q.x * 2u].xyz); let pb = bitcast<vec3f>(verts[q.y * 2u].xyz); let pc = bitcast<vec3f>(verts[q.z * 2u].xyz);
-  let k = sqrt(abs(e1.x * e2.y - e1.y * e2.x) / max(1e-12, length(cross(pb - pa, pc - pa))));      // uv per metre
-  return tex_alpha(words[env.at0.y + q.w * 8u].z, ta + e1 * uv.x + e2 * uv.y, k * (spread.x + spread.y * t) * len);
+/** Is a cut-out surface there at this place? `E1`, `E2`: two edges of the triangle. The way to a picture is long (a ray through a tree goes it again and again, and the whole pass waits for the slowest),
+ *  so each such picture has a mask of 128 x 128 bits in `words` (src/pictures.ts), and the picture itself is asked only from so near that the mask would show. */
+fn there(prim: u32, mat: u32, E1: vec3f, E2: vec3f, uv: vec2f, t: f32) -> bool {
+  let q = tris[prim]; let ta = bitcast<vec2f>(verts[q.x * 2u + 1u].xy); let e1 = bitcast<vec2f>(verts[q.y * 2u + 1u].xy) - ta; let e2 = bitcast<vec2f>(verts[q.z * 2u + 1u].xy) - ta; let at = ta + e1 * uv.x + e2 * uv.y;
+  let w = sqrt(abs(e1.x * e2.y - e1.y * e2.x) / max(1e-12, length(cross(E1, E2)))) * (spread.x + spread.y * t);      // width of the ray in the picture
+  let M = bitcast<u32>(env.mist.w);
+  if (M != 0u && w > 1.0 / 128.0) { let k = words[M + (mat >> 2u)][mat & 3u]; if (k != NONE) { let x = min(vec2u(fract(at) * 128.0), vec2u(127u)); return ((words[M + k + x.y][x.x >> 5u] >> (x.x & 31u)) & 1u) != 0u; } }
+  return tex_alpha(words[env.at0.y + mat * 8u].z, at, w) >= 0.5;
 }
 fn inverse(d: vec3f) -> vec3f { return 1.0 / select(d, select(vec3f(-1e-12), vec3f(1e-12), d >= vec3f(0.0)), abs(d) < vec3f(1e-12)); }
 
@@ -70,7 +72,7 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         let u = dot(T, P) * id; let Q = cross(T, e1); let v = dot(D, Q) * id; let t = dot(e2, Q) * id;
         if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < f.t)) { continue; }
         if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT)) != 0u) {
-          if ((w0.w & CUTOUT) != 0u && opening(w2.w, vec2f(u, v), t, 1.0) < 0.5) { continue; }
+          if ((w0.w & CUTOUT) != 0u && !there(w2.w, w1.w, e1, e2, vec2f(u, v), t)) { continue; }
           if (SHADOW && (w0.w & (NOCAST | LIT)) != 0u) { continue; }      // a shade doesn't stand in the way of the lamp in it
           if (SHADOW && (w0.w & GLASS) != 0u) {
             let n = normalize(cross(e1, e2)); let c = abs(dot(n, normalize(D))); let r = 0.04 + 0.96 * pow(1.0 - c, 5.0);

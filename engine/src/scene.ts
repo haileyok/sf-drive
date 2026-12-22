@@ -10,7 +10,7 @@ import { MOST_LIGHTS, MOVING_LIGHTS } from "./most";
 export interface SceneJson { scene: string; tris: number; verts: number; instances: number; families: string[]; classes: number[]; layers: number[]; materials: string[]; meshes: string[]; /** in a scene in cells they come as numbers instead (lamps.bin) */ lights?: LightJson[]; movers?: string[]; moving?: { name: string; node: number; tri: number; box: number[] }[] }
 export interface Scene {
   json: SceneJson; verts: GPUBuffer; tris: GPUBuffer; nodes: GPUBuffer; btris: GPUBuffer; words: GPUBuffer;
-  /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number; air: number };
+  /** where in `words`, in fours */ at: { inst: number; mats: number; recs: number; refs: number; tlas: number; lights: number; grid: number; air: number; /** 0: none */ masks: number };
   textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
 }
 /** Room behind the instances and their tree for what moves. */
@@ -36,7 +36,7 @@ async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: numbe
 /** A scene in cells: first a coarse picture of everything round `eye`, the rest comes while one looks. */
 async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pics: Pic[] }, progress: (share: number, what: string) => void): Promise<Scene> {
   const q = new URLSearchParams(location.search), yaw = Number(q.get("yaw") ?? 135), eye: [number, number, number] = [Number(q.get("x") ?? 797) - 830, 0, Number(q.get("z") ?? 2193) - 2135], stream = await Stream.open(device, base, json, eye, yaw), s = stream.scene, o = stream.opening, small = o ? o.pics.reduce((a, p) => a + p[3], 0) : json.pics.reduce((a, p) => a + p.small[2], 0); let got = 0;
-  const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words);
+  const tick = setInterval(() => progress((stream.bytes + got) / Math.max(1, stream.bytes + stream.left().first + small), "city"), 150), pictures = new Pictures(device, base, json.pics, json.classes, s.words, stream.masks);
   const shapes = stream.begin(eye, yaw), lamps = fetchPacked(`${base}/lamps.bin`).then(async (r) => new Float32Array(await r.arrayBuffer()));
   // in a material's 32 words the third, fourth, fifth and sixth name pictures (wgsl/lib.wgsl), and the list for those with more
   await pictures.start([{ data: stream.mats, at: s.at.mats * 16, is: (i) => (i & 31) >= 2 && (i & 31) <= 5 }, { data: stream.refs, at: s.at.refs * 16, is: () => true }], (n) => { got += n; }, o?.pics);
@@ -80,7 +80,7 @@ export async function loadScene(device: GPUDevice, base: string, progress: (shar
     }, step("pictures"));
   }
   await device.queue.onSubmittedWorkDone();
-  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas, lights, grid, air }, textures, bytes: all, top, moves, lamps: numbersOf(json.lights ?? []) };
+  return { json, verts, tris, nodes, btris, words, at: { inst: off.inst, mats: off.mats, recs: off.recs, refs: off.texrefs, tlas, lights, grid, air, masks: 0 }, textures, bytes: all, top, moves, lamps: numbersOf(json.lights ?? []) };
 }
 
 /** Puts the lamps that burn (src/burning.ts) into `words`; the trees' first branches are then counted from the start of it. */

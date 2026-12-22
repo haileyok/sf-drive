@@ -7,6 +7,10 @@ import type { Look, Opened } from "./open.worker";
 
 /** Sizes of the lists of pictures; the last two are for the small ones that are always there. */
 export const SIZES = [4096, 2048, 1024, 512, 256, 128, 128], SLOTS = SIZES.length * 2048;
+/** Bytes of a mask: 128 x 128 bits. */
+export const MASK = 2048;
+/** Where the masks of cut-out pictures lie in `words` (bytes): first a number for each material (how many fours further on its mask lies), then the masks; and which pictures have one, with their materials. */
+export interface Masks { at: number; first: number; of: Map<number, number[]> }
 const USES = ["color", "cutout", "detail", "linear"];
 
 /** Makes the smaller steps of a picture and packs it into blocks, on the card. */
@@ -16,7 +20,7 @@ export class Bench {
     const C = GPUShaderStage.COMPUTE, T = GPUTextureUsage; this.lay = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, buffer: { type: "uniform", hasDynamicOffset: true } }, { binding: 1, visibility: C, texture: {} }, { binding: 2, visibility: C, storageTexture: { format: "rgba8unorm" } }, { binding: 3, visibility: C, buffer: { type: "storage" } }] });
     this.spare = d.createTexture({ size: [1, 1], format: "rgba8unorm", usage: T.STORAGE_BINDING | T.TEXTURE_BINDING }); this.spareBuf = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
   }
-  async start() { const module = this.d.createShaderModule({ code: pictureCode }), layout = this.d.createPipelineLayout({ bindGroupLayouts: [this.lay] }); this.pipes = await Promise.all(["copy", "half_", "pack"].map((entryPoint) => this.d.createComputePipelineAsync({ layout, compute: { module, entryPoint } }))); return this; }
+  async start() { const module = this.d.createShaderModule({ code: pictureCode }), layout = this.d.createPipelineLayout({ bindGroupLayouts: [this.lay] }); this.pipes = await Promise.all(["copy", "half_", "pack", "mask"].map((entryPoint) => this.d.createComputePipelineAsync({ layout, compute: { module, entryPoint } }))); return this; }
   private at(size: number) {
     let b = this.places.get(size); const d = this.d, T = GPUTextureUsage, B = GPUBufferUsage;
     if (!b) { b = { raw: d.createTexture({ size: [size, size], format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.COPY_DST | T.RENDER_ATTACHMENT }), work: d.createTexture({ size: [size, size], mipLevelCount: Math.log2(size) + 1, format: "rgba8unorm", usage: T.TEXTURE_BINDING | T.STORAGE_BINDING }), packed: d.createBuffer({ size: size * size * 2, usage: B.STORAGE | B.COPY_SRC }), how: d.createBuffer({ size: 256 * 48, usage: B.UNIFORM | B.COPY_DST }) }; this.places.set(size, b); }
@@ -38,6 +42,8 @@ export class Bench {
     jobs.push(() => run((_, e, end) => { end(); for (let m = 0; m < steps; m++) { const b = Math.max(1, (size >> m) / 4); e.copyBufferToTexture({ buffer: packed, offset: firsts[m] * 16, bytesPerRow: row(b), rowsPerImage: b }, { texture: to, mipLevel: m, origin: [0, 0, layer] }, [b * 4, b * 4, 1]); } }));
     return jobs;
   }
+  /** Writes the mask of the picture of 128 pixels that was put last into `to`, from byte `at` on. */
+  mask(to: GPUBuffer, at: number) { const d = this.d, { work, how } = this.at(128), e = d.createCommandEncoder(), p = e.beginComputePass(); p.setPipeline(this.pipes[3]); p.setBindGroup(0, d.createBindGroup({ layout: this.lay, entries: [{ binding: 0, resource: { buffer: how, size: 32 } }, { binding: 1, resource: work.createView({ baseMipLevel: 0, mipLevelCount: 1 }) }, { binding: 2, resource: this.spare.createView() }, { binding: 3, resource: { buffer: to, offset: at, size: MASK } }] }), [0]); p.dispatchWorkgroups(4); p.end(); d.queue.submit([e.finish()]); }
   end() { for (const b of this.places.values()) { b.raw.destroy(); b.work.destroy(); b.packed.destroy(); b.how.destroy(); } this.places.clear(); }
 }
 /** a picture that is open: four bytes a pixel, or a bitmap */
@@ -55,7 +61,7 @@ interface State { /** where it lies in the materials' words */ at: number[]; bas
 
 export class Pictures {
   textures: GPUTexture[] = []; bytes = 0; private bench: Bench; private st: State[] = []; private owner: Int32Array; private free: number[][] = []; private frames = 0; private read: GPUBuffer; private reading = false; private jobs = 0; private ready: { p: number; size: number; image: Plain }[] = []; private openers = new Openers(); /** small ones that came, still to be put onto the card */ private smalls: { p: number; image: Plain }[] = []; private awaited = 0; /** while nobody watches, all that is there goes onto the card at once */ hurry = true; private quiet = 0; private work: (() => void)[] = [];
-  constructor(private readonly d: GPUDevice, private readonly base: string, private readonly pics: Pic[], private readonly native: number[], private readonly words: GPUBuffer) {
+  constructor(private readonly d: GPUDevice, private readonly base: string, private readonly pics: Pic[], private readonly native: number[], private readonly words: GPUBuffer, private readonly masks?: Masks) {
     this.bench = new Bench(d); this.owner = new Int32Array(SLOTS).fill(-1); this.read = d.createBuffer({ size: SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
   }
   /** `lists`: the materials' words and where each lies in `words` (bytes); every one that names a picture is rewritten. */
@@ -66,10 +72,13 @@ export class Pictures {
     for (const l of lists) { for (let i = 0; i < l.data.length; i++) if (l.is(i)) { const p = byRef.get(l.data[i]); if (p === undefined) continue; this.st[p].at.push(l.at + i * 4); l.data[i] = this.st[p].base; } d.queue.writeBuffer(this.words, l.at, l.data as Uint32Array<ArrayBuffer>); }
     const bags = new Map<string, Promise<Blob>>(), bag = (f: string) => { let b = bags.get(f); if (!b) { b = fetch(`${this.base}/${f}`).then(async (r) => { if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.blob(); }); bags.set(f, b); } return b; }; let i = 0, k = 0;
     // those of the opening come first, each in the size the first picture wants, from a file of their own
-    const had = new Set<number>(); if (first) { const b = await fetch(`${this.base}/opening_pics.bin`).then((r) => { if (!r.ok) throw new Error(`opening_pics.bin: ${r.status}`); return r.blob(); }); let q = 0; await Promise.all(Array.from({ length: 12 }, async () => { while (q < first.length) { const [p, size, at, bytes] = first[q++], image = (await this.openers.open(b.slice(at, at + bytes))).plain, s = this.st[p]; step(bytes); this.bytes += bytes; const c = SIZES.indexOf(size), l = size > 128 ? this.free[c].pop() : undefined; if (l === undefined) { if (size > 128) { drop(image); continue; } had.add(p); for (const job of this.bench.put(image, 128, this.pics[p].use, this.textures[s.base >> 16], s.base & 0xffff)) job(); } else { for (const job of this.bench.put(image, size, this.pics[p].use, this.textures[c], l)) job(); s.slot = c * 2048 + l; s.now = c; this.owner[s.slot] = p; this.point(p, (c << 16) | l); } if (++k % 32 === 0) await d.queue.onSubmittedWorkDone(); } })); }
+    const had = new Set<number>(); if (first) { const b = await fetch(`${this.base}/opening_pics.bin`).then((r) => { if (!r.ok) throw new Error(`opening_pics.bin: ${r.status}`); return r.blob(); }); let q = 0; await Promise.all(Array.from({ length: 12 }, async () => { while (q < first.length) { const [p, size, at, bytes] = first[q++], image = (await this.openers.open(b.slice(at, at + bytes))).plain, s = this.st[p]; step(bytes); this.bytes += bytes; const c = SIZES.indexOf(size), l = size > 128 ? this.free[c].pop() : undefined; if (l === undefined) { if (size > 128) { drop(image); continue; } had.add(p); for (const job of this.bench.put(image, 128, this.pics[p].use, this.textures[s.base >> 16], s.base & 0xffff)) job(); this.mask(p); } else { for (const job of this.bench.put(image, size, this.pics[p].use, this.textures[c], l)) job(); s.slot = c * 2048 + l; s.now = c; this.owner[s.slot] = p; this.point(p, (c << 16) | l); } if (++k % 32 === 0) await d.queue.onSubmittedWorkDone(); } })); }
     this.awaited = n - had.size; const rest = Promise.all(Array.from({ length: 12 }, async () => { while (i < n) { const me = i++, p = this.pics[me]; if (had.has(me)) continue; const b = await bag(p.small[0]), image = (await this.openers.open(b.slice(p.small[1], p.small[1] + p.small[2]))).plain; step(p.small[2]); this.bytes += p.small[2]; if (first) { this.smalls.push({ p: me, image }); while (this.smalls.length > 200) await new Promise((r) => setTimeout(r, 30)); } else { this.small(me, image); if (++k % 64 === 0) await d.queue.onSubmittedWorkDone(); } } })); if (first) void rest.catch((e) => { console.warn("small pictures:", String(e)); this.awaited = this.smalls.length; }); else await rest;
   }
-  private small(p: number, image: Plain) { const r = this.st[p].base; for (const job of this.bench.put(image, 128, this.pics[p].use, this.textures[r >> 16], r & 0xffff)) job(); this.owner[(r >> 16) * 2048 + (r & 0xffff)] = p; this.awaited--; }
+  /** The picture that was just put in its small size: if materials are cut out by it, they get its mask. */
+  private mask(p: number) { const m = this.masks, mats = m?.of.get(p); if (!m || !mats) return; let k = this.masked.get(p); if (k === undefined) { k = this.masked.size; this.masked.set(p, k); } const at = m.first + k * MASK; this.bench.mask(this.words, at); const w = new Uint32Array([(at - m.at) / 16]); for (const i of mats) this.d.queue.writeBuffer(this.words, m.at + i * 4, w); }
+  private masked = new Map<number, number>();
+  private small(p: number, image: Plain) { const r = this.st[p].base; for (const job of this.bench.put(image, 128, this.pics[p].use, this.textures[r >> 16], r & 0xffff)) job(); this.mask(p); this.owner[(r >> 16) * 2048 + (r & 0xffff)] = p; this.awaited--; }
   /** the size every picture has now, for the opening */ sizes(): number[] { return this.st.map((s) => (s.seen > 0 && s.now >= 0 ? SIZES[s.now] : 128)); }
   private point(p: number, ref: number) { const w = new Uint32Array([ref]); for (const a of this.st[p].at) this.d.queue.writeBuffer(this.words, a, w); }
 
