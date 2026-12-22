@@ -131,7 +131,7 @@ def split_mesh(m, off, cells_in):
         for k, w in zip(keys, width):
             a = Ac[:, at:at + w]; at += w
             if k == "normal":
-                a = (a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-12)).astype(np.float32)
+                a = fix_normals(Vc, np.concatenate(Fs), a)
             elif k == "color":
                 a = np.clip(np.rint(a), 0, 255).astype(np.uint8)
             elif k == "word":
@@ -172,6 +172,21 @@ def main(region, cells):
     (region / "rest" / "tiles.json").write_text(json.dumps({"tiles": rtiles, "cells": [i0, i1, j0, j1], "rest": sorted(map(list, rest)), "frame": "scene"}))
     n = sum(np.asarray(m['index']).size // 3 for ms in rest.values() for m in ms)
     print(f"rest: {n / 1e6:.2f} M triangles in {len(rest)} cells; {time.time() - t0:.1f} s", flush=True)
+
+
+def fix_normals(V, F, N):
+    """Unit normals; where one has no length (a corner whose faces point all ways, or a cut between opposite ones) that of its faces."""
+    l = np.linalg.norm(N, axis=1)
+    bad = l < 1e-3
+    N = N / np.maximum(l, 1e-12)[:, None]
+    if bad.any():
+        fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+        acc = np.zeros_like(V)
+        for q in range(3):
+            np.add.at(acc, F[:, q], fn)
+        la = np.linalg.norm(acc, axis=1)
+        N[bad] = np.where(la[bad, None] > 1e-12, acc[bad] / np.maximum(la[bad, None], 1e-12), [0.0, 1.0, 0.0])
+    return N.astype(np.float32)
 
 
 def merge_names(ms):
