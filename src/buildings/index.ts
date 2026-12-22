@@ -50,9 +50,14 @@ export function buildTile(json: TileJson, lod: Lod, ask: Ask = {}): MeshData[] {
   paintStreet(list);
   if (ask.ids) {
     // the slabs asked for of one house all at once, so that it is made once (`slabs`)
-    const some = new Map<number, number[]>();
-    for (const id of ask.ids) { const i = Math.floor(id), p = Math.round((id - i) * SLABS) - 1; if (p >= 0 && list[i]) some.set(i, [...(some.get(i) ?? []), p]); }
-    for (const [i, P] of some) for (const [p, made] of slabs(list[i], P, lod, !!ask.fine, ask.at ? MOST : Infinity, ask.at)) for (const m of made) out.push({ ...m, name: `${m.name} ${i + (p + 1) / SLABS}` });
+    const some = new Map<number, number[]>(), was = new Map<number, number>();
+    for (const [k, id] of ask.ids.entries()) { const i = Math.floor(id), p = Math.round((id - i) * SLABS) - 1; if (p >= 0 && list[i]) { some.set(i, [...(some.get(i) ?? []), p]); was.set(i, Math.max(was.get(i) ?? 0, ask.from?.[k] ?? 0)); } }
+    for (const [i, P] of some)
+      for (const [p, { made, cut }] of slabs(list[i], P, lod, !!ask.fine, ask.at ? MOST : Infinity, ask.at, ask.fine && ask.eye, was.get(i))) {
+        const id = i + (p + 1) / SLABS;
+        for (const m of made) out.push({ ...m, name: `${m.name} ${id}` });
+        if (cut) out.push(numbers(`cut:${id}`, 2, cut));
+      }
     for (const [k, id] of ask.ids.entries()) {
       const i = Math.floor(id), b = list[i];
       if (id !== i) continue;
@@ -126,26 +131,34 @@ export function pieces(b: Building): Slabs | null {
  * The large house made last, whole and laid out in slabs: those of one house are mostly asked for together, or one after the other. With joinery it has that only between lo and hi along the
  * slabs' direction, where the slabs were that it was made for. Forgotten after a while.
  */
-let last: { b: Building; lod: Lod; fine: boolean; less: number; lo: number; hi: number; s: Sink; ends: ReturnType<Sink["layOut"]> } | null = null, forget: ReturnType<typeof setTimeout> | undefined;
+let last: { b: Building; lod: Lod; fine: boolean; less: number; lo: number; hi: number; eye: readonly number[]; s: Sink; ends: ReturnType<Sink["layOut"]> } | null = null, forget: ReturnType<typeof setTimeout> | undefined;
 
-/** Slabs P of a large house, each with its joinery all over it (`fine`): those that came out, by slab. */
-function slabs(b: Building, P: number[], lod: Lod, fine: boolean, most: number, at?: [number, number]): Map<number, MeshData[]> {
-  const sl = pieces(b), out = new Map<number, MeshData[]>();
+/**
+ * Slabs P of a large house: those that came out, by slab, with the try they took when it is one with a reach. With joinery (`fine`) the house has it only between the outer cuts of P,
+ * and when somebody looks from `eye` (the tile's coordinates) only within the reach of a try of AROUND, from the second on or from `from`, each slab within its share of MOST, all
+ * those asked for together on the same try: as the whole house had it before it came in slabs. With all of it in every slab near the eye the near page filled up (282k triangles near
+ * one corner of Mission Bay instead of 128k) and the others lost theirs.
+ */
+function slabs(b: Building, P: number[], lod: Lod, fine: boolean, most: number, at?: [number, number], eye?: readonly [number, number] | false, from = 0): Map<number, { made: MeshData[]; cut?: [number, number] }> {
+  const sl = pieces(b), out = new Map<number, { made: MeshData[]; cut?: [number, number] }>();
   if (!sl) return out;
   // upwards every slab gets all of its joinery
   const level = !sl.d[1], lo = fine && level ? Math.min(...P.map((p) => sl.at[p - 1] ?? -Infinity)) : -Infinity, hi = fine && level ? Math.max(...P.map((p) => sl.at[p] ?? Infinity)) : Infinity;
-  for (const p of P) {
-    if (p > sl.at.length) continue;
-    for (const [less] of ALL) {
-      if (!last || last.b !== b || last.lod !== lod || last.fine !== fine || last.less !== less || last.lo > lo || last.hi < hi) {
-        last = null;
-        const s = new Sink(fine ? 40000 : 9000, fine ? 0 : 1);
-        put(s, b, lod, fine, less, lo > -Infinity || hi < Infinity ? [sl.d[0], 0, sl.d[2], lo, hi] : undefined);
-        last = { b, lod, fine, less, lo, hi, s, ends: s.layOut(sl.d, sl.at) };
-      }
-      const made = last.s.piece(last.ends, p).finish(undefined, at);
-      if (made.reduce((a, m) => a + m.vertexCount, 0) <= most) { out.set(p, made); break; }
+  // each its share of what the whole house may have (the cuts make the slabs about equally heavy), and a half more: those far off have no joinery
+  const band = lo > -Infinity || hi < Infinity, seen = fine && eye, tries = seen ? AROUND : ALL, left = new Set(P.filter((p) => p <= sl.at.length)), share = Math.min(1, 1.5 / (sl.at.length + 1));
+  for (let n = seen ? Math.max(1, from) : 0; n < tries.length && left.size; n++) {
+    const [less, reach, more] = tries[n], r = seen && reach < Infinity ? reach : Infinity;
+    const lim: readonly number[] = [...(band ? [sl.d[0], 0, sl.d[2], lo, hi] : []), ...(seen && r < Infinity ? [...seen, r] : [])];
+    if (!last || last.b !== b || last.lod !== lod || last.fine !== fine || last.less !== less || last.lo > lo || last.hi < hi || last.eye.length !== lim.length || last.eye.some((v, k) => k >= 5 || lim.length === 3 ? v !== lim[k] : false)) {
+      last = null;
+      const s = new Sink(fine ? 40000 : 9000, fine ? 0 : 1);
+      put(s, b, lod, fine, less, lim.length ? (lim as unknown as Eye) : undefined);
+      last = { b, lod, fine, less, lo, hi, eye: lim, s, ends: s.layOut(sl.d, sl.at) };
     }
+    // all those asked for together take the same try, or the relief above would change at a cut
+    const all = [...left].map((p) => [p, last!.s.piece(last!.ends, p).finish(undefined, at)] as const), fit = all.filter(([, made]) => made.reduce((a, m) => a + m.vertexCount, 0) <= most * more * (seen ? share : 1));
+    if (seen && fit.length < all.length && n + 1 < tries.length) continue;
+    for (const [p, made] of fit) { out.set(p, { made, cut: r < Infinity ? [n, r] : undefined }); left.delete(p); }
   }
   clearTimeout(forget);
   forget = setTimeout(() => { last = null; }, 20000);

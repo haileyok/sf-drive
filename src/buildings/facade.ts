@@ -1080,17 +1080,19 @@ function within(b: Ctx["b"], F: Frame, u0: number, u1: number): 0 | 1 | 2 {
 }
 
 /**
- * A house too large to have its joinery everywhere has it only around whoever looks (`buildTile`), or only in some of its slabs (index.ts `slab`): is this piece of a wall farther away than that,
- * or wholly outside the band of those slabs?
+ * A house too large to have its joinery everywhere has it only around whoever looks (`buildTile`), only in some of its slabs (index.ts `slabs`), or both: is this piece of a wall wholly
+ * outside the band of those slabs, or farther away than that from the eye?
  */
 function beyond(x: Ctx, F: Frame, u0: number, u1: number): boolean {
-  if (!x.eye) return false;
-  if (x.eye.length === 5) {
-    const [dx, , dz, lo, hi] = x.eye, a = F.x(u0, 0) * dx + F.z(u0, 0) * dz, b = F.x(u1, 0) * dx + F.z(u1, 0) * dz;
-    return Math.max(a, b) < lo - 6 || Math.min(a, b) > hi + 6;
+  const e = x.eye;
+  if (!e) return false;
+  if (e.length > 3) {
+    const [dx, , dz, lo, hi] = e as readonly number[], a = F.x(u0, 0) * dx + F.z(u0, 0) * dz, b = F.x(u1, 0) * dx + F.z(u1, 0) * dz;
+    if (Math.max(a, b) < lo - 6 || Math.min(a, b) > hi + 6) return true;
+    if (e.length === 5) return false;
   }
-  const u = clamp((x.eye[0] - F.ox) * F.tx + (x.eye[1] - F.oz) * F.tz, u0, u1);
-  return Math.hypot(F.x(u, 0) - x.eye[0], F.z(u, 0) - x.eye[1]) > x.eye[2];
+  const [ex, ez, reach] = e.length === 8 ? [e[5], e[6], e[7]] : e, u = clamp((ex - F.ox) * F.tx + (ez - F.oz) * F.tz, u0, u1);
+  return Math.hypot(F.x(u, 0) - ex, F.z(u, 0) - ez) > reach;
 }
 
 /** A rain pipe is painted like the trim or like the wall it runs down, never made of what the wall is made of. */
