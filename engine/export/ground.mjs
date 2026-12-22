@@ -21,15 +21,16 @@ import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
-const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex4');
+const TEX = process.env.SF_GROUND_TEX ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/ground_tex2048');   // python engine/export/ground_tex.py <it> 2048
 const TILE = 256;
 const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
 const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
 const PATCH = process.env.SF_GROUND_PATCH ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/patch');  // far tiles mended for the engine (tunnel.py)
-const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r4');   // fine/build.py and split.py
+const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r5');   // fine/build.py and split.py
 // (made by: fine/build.py <dir> --box 406,1711,1254,2559; fine/cutout.py <dir> fine/cutout_pyramid.json; fine/split.py <dir> -1,1,-1,1;
-// tunnel.py on <dir>/rest/-2_0.sfm, frame 830,2135; fine/map.py <dir>/map/<i>_<j>.png <dir> --tile i,j --bin <dir>/map/<i>_<j>.bin for each of the nine)
+// tunnel.py on <dir>/rest/-2_0.sfm, frame 830,2135; fine/map.py <dir>/map/<i>_<j>.png <dir> --tile i,j --bin <dir>/map/<i>_<j>.bin for each of the nine;
+// fine/floor.py <dir> <parts>/landmarks@1_-1 fine/cutout_pyramid.json: the plaza's floor in the bins)
 const MODE = process.env.SF_TILE;               // unset: ring A as it was; 'i,j': the city's tile i, j; 'far': all beyond the region's tiles
 const CELL = MODE && MODE !== 'far' ? MODE.split(',').map(Number) : null;
 if (CELL && (CELL.length !== 2 || !CELL.every(Number.isInteger))) throw new Error(`SF_TILE=${MODE}: i,j or far`);
