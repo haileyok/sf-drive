@@ -22,7 +22,7 @@ export interface Opening { at: [number, number, number, number]; bytes: number; 
 export const GENTLE = 1.5;
 /** Into so many pieces the tree over everything may take cells and things apart, and places in the list of what its leaves name. */
 const PIECES = 16384, TABLE = PIECES * 8, APART = Number(new URLSearchParams(location.search).get("pieces") ?? 0);
-const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m */ LEAVE = 22;
+const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m, a better one within 50 */ LEAVE = 30;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
 class Room {
@@ -87,8 +87,8 @@ export class Stream {
    *  nearest, whatever its level; what one doesn't see from here later. */
   private ask(c: Cell, d: number, seen = false): boolean {
     const sees = seen || this.sees(c, d);
-    // rough and near: 10..22 | the far city, which is light: 100..180 | the rest by distance, coarse before fine
-    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 30) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
+    // rough and near: 10..22, a level better and very near: 24..29 | the far city, which is light: 100..180 | the rest by distance, coarse before fine
+    const L = c[0], first = this.playing ? (L === ROUGH && d < 120 ? 10 + d / 10 : L === this.j.first && d < 50 ? 24 + d / 10 : L > ROUGH ? 100 + Math.min(d, 5000) / 100 + (sees ? 0 : 30) : Math.min(BEFORE - 100, 300 + (L === ROUGH ? d : d * 3 + (this.j.first - L) * 25) + (sees ? 0 : 400) + (this.opening && !this.aside(c) ? 200 : 0))) : c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
   /** Bytes that may go onto the card in one picture while one plays. */
   get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
