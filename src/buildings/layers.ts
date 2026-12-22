@@ -101,9 +101,10 @@ export const FURNITURE = 101;
 export const FURNISHED = 128;
 /**
  * What makes the board over a shop shine. Letters, boards and lenses say it in the byte where walls have their height above the ground:
- * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out.
+ * this times 32, a colour (TONES, shader.ts) times 4, and two bits for the hour when it goes out. `band`: the lit band round the roof of a filling station, a box without
+ * letters that burns all night; with 1 in the hour bits its ceiling, which shines much less.
  */
-export const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6 } as const;
+export const BOARD = { plain: 0, lamps: 1, box: 2, letters: 3, halo: 4, neon: 5, lens: 6, band: 7 } as const;
 /** Light that shops throw on what is around them (Sink.spill): on the ground before them, evenly on what is right beside the glass, around a board; and what the windows of flats throw on their reveals and sills. */
 export const SPILL = { ground: 0, near: 1, board: 2, home: 3 } as const;
 /** Sash paint, index stored with the trim colour. */

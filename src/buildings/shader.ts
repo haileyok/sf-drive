@@ -48,10 +48,12 @@ vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 const vec3 F_TONES[8] = vec3[8](vec3(1.0, 0.07, 0.035), vec3(1.0, 0.27, 0.04), vec3(1.0, 0.72, 0.43), vec3(1.0, 0.13, 0.36), vec3(0.10, 0.72, 1.0), vec3(0.10, 0.22, 1.0), vec3(0.08, 1.0, 0.30), vec3(0.92, 0.97, 1.0));
 vec3 boardLight(int mark, float seed) {
   int kind = mark >> 5; float h = seed * 0.173 + float(mark & 31) * 0.37, t = fClock.x < 12.0 ? fClock.x + 24.0 : fClock.x;
-  if (kind == ${BOARD.plain} || t > (kind == ${BOARD.neon} || kind == ${BOARD.box} ? 22.2 : 20.9) + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) return vec3(0.0);
-  float e = kind == ${BOARD.lamps} || kind == ${BOARD.lens} ? 0.05 + 0.13 * fh1(h + 0.13) : kind == ${BOARD.box} ? 0.07 + 0.06 * fh1(h + 0.13) : 0.13 + 0.10 * fh1(h + 0.13);
+  if (kind == ${BOARD.plain} || kind != ${BOARD.band} && t > (kind == ${BOARD.neon} || kind == ${BOARD.box} ? 22.2 : 20.9) + 4.5 * fh1(h + 0.31) * fh1(h + 0.77)) return vec3(0.0);
+  float e = kind == ${BOARD.lamps} || kind == ${BOARD.lens} ? 0.05 + 0.13 * fh1(h + 0.13) : kind == ${BOARD.box} ? 0.07 + 0.06 * fh1(h + 0.13) : kind == ${BOARD.band} ? 0.11 + 0.03 * fh1(h + 0.13) : 0.13 + 0.10 * fh1(h + 0.13);
   // one tube in fifteen is about to go
   if (kind == ${BOARD.neon} && fh1(h + 0.5) > 0.93) e *= 0.55 + 0.45 * step(0.12, fh1(floor(fClock.w * 11.0) * 0.17 + h));
+  // the ceiling of a filling station is only lit by its lamps
+  if (kind == ${BOARD.band} && (mark & 3) == 1) e *= 0.07;
   return F_TONES[(mark >> 2) & 7] * e * ${f(NIGHT.sign)} * fClock.z * max(fClock.y, kind == ${BOARD.neon} ? 0.10 : 0.0);
 }
 /** How much ink there is at a place on a sheet of names. */
@@ -66,14 +68,15 @@ void boardSurf(vec2 uvm, vec3 N, vec3 T, vec3 B) {
   vec3 at = vec3((clamp(uvm, 0.004, 0.996) + cell) / vec2(2.0, 16.0), ${f(L.names0)} + floor(name / 32.0));
   float raw = inked(texture(fAlb, at).rgb) * in_, m = smoothstep(0.08, 0.55, raw * (1.0 + 0.4 * min(lod, 3.0))), lum = dot(tint, vec3(0.2126, 0.7152, 0.0722)), k5 = float(mark & 31) * 0.31 + vFid.y;
   vec3 tone = F_TONES[(mark >> 2) & 7];
-  if (kind <= ${BOARD.box}) {
+  bool box = kind == ${BOARD.box} || kind == ${BOARD.band};
+  if (kind <= ${BOARD.box} || box) {
     // letters on a painted board or on a glowing one
     int hue = int(fh1(k5) * 4.99); hue += hue > 2 ? 2 : hue > 1 ? 1 : 0;   // no white and nothing pale
     vec3 ink = lum > 0.22 ? mix(vec3(0.03, 0.035, 0.04), F_TONES[hue] * vec3(0.42, 0.18, 0.34), step(0.55, fh1(k5 + 0.7)) * step(1.5, float(kind)) * step(0.55, lum)) : vec3(0.86, 0.82, 0.72);
     f_alb = mix(tint, ink, m);
-    vec3 d = texture(fNrm, at).xyz; vec2 n = (d.xy * 2.0 - 1.0) * (kind == ${BOARD.box} ? 0.2 : 1.0); f_nrm = normalize(N + T * n.x + B * n.y); if (kind == ${BOARD.box}) f_rough = 0.22;
+    vec3 d = texture(fNrm, at).xyz; vec2 n = (d.xy * 2.0 - 1.0) * (box ? 0.2 : 1.0); f_nrm = normalize(N + T * n.x + B * n.y); if (box) f_rough = 0.22;
     // the lamps stand above it; or tubes lie behind the face, one over the other
-    f_emit = f_alb * on * (kind == ${BOARD.box} ? 1.0 + 0.10 * sin(uvm.y * 9.0) : 0.35 + 1.3 * smoothstep(-0.4, 1.3, uvm.y));
+    f_emit = f_alb * on * (box ? 1.0 + (kind == ${BOARD.band} && (mark & 3) == 1 ? 0.0 : 0.10 * sin(uvm.y * 9.0)) : 0.35 + 1.3 * smoothstep(-0.4, 1.3, uvm.y));
     return;
   }
   // what the letters throw on the board: the same picture, blurred; the next names begin right beside it, half a texel away from the rim they are not in it yet

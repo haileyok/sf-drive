@@ -1,5 +1,5 @@
 import { type Wall, outline, simplify, wallLength } from "./outline";
-import { L, SASH, USE } from "./layers";
+import { BOARD, L, SASH, USE } from "./layers";
 import { type Scheme, rnd, roofMat, scheme } from "./palette";
 import { type RoofShape, domeRoof, flatRoof, offsetRing, pitchedRoof, ringOf, shapeOf } from "./roof";
 import { clutter } from "./clutter";
@@ -299,24 +299,45 @@ const inRing = (r: number[], x: number, z: number): boolean => {
 /** Metal of canopies: charcoal, white, green, bronze; glass ones have charcoal or green frames. */
 const CANOPY = [[62, 66, 68], [214, 216, 213], [70, 88, 78], [116, 106, 90]];
 const GLASSY: Mat = { layer: L.trim, r: 150, g: 168, b: 170, wear: 0.05 };
+/** The three companies of the filling stations (blender/items/recipes_lots.py gas_pump, price_sign): face of the fascia and posts, and its band, white tubes behind coloured glass. */
+const FUEL = [
+  { face: [232, 230, 224], band: [31, 93, 140] },
+  { face: [43, 46, 51], band: [217, 131, 28] },
+  { face: [236, 231, 216], band: [168, 50, 42] },
+];
+/** Light of the band and of the ceiling under it: a box without letters (BOARD.band) that burns all night, in white (F_TONES, shader.ts); the colour is that of the glass. */
+const BAND = BOARD.band * 32 + 7 * 4;
+/** How deep the fascia of a filling station is: its underside is where the data have the roof begin, and where the lamps of items_courts.py hang. */
+const FASCIA = 0.8;
 /**
  * Roof on posts (building=roof): filling stations, bus stops, market and stage canopies. The data have 0.8 m for all, but each is a plate of 15 to 30 cm on slim posts: folded metal, or glass
- * on a frame of bars where it is small and low enough to be over a door or some tables.
+ * on a frame of bars where it is small and low enough to be over a door, some tables or a stage. A filling station (`fuel`) has a box 0.8 m deep instead, its fascia in the company's colours with a
+ * band round it that is lit all night, on posts as thick as a man, and a ceiling of pale panels.
  */
 function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
   const { s, b, c, lod, r } = x, h = part.y0 - b.base;
   let area = 0;
   for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) area += ring[j] * ring[i + 1] - ring[i] * ring[j + 1];
   area = Math.abs(area) / 2;
-  const T = Math.min(0.3, 0.15 + area / 2500), top = part.y1, y0 = top - T, glass = area < 150 && h < 4.5 && r(23) < 0.55;
-  const q = CANOPY[glass ? (r(22) < 0.5 ? 0 : 2) : Math.floor(r(22) * CANOPY.length)], skin: Mat = { layer: L.trim, r: q[0], g: q[1], b: q[2], wear: 0.15 };
+  const co = b.fuel === undefined ? null : FUEL[b.fuel % FUEL.length];
+  const T = co ? FASCIA : Math.min(0.3, 0.15 + area / 2500), top = part.y1, y0 = top - T, glass = !co && area < 150 && h < 6 && r(23) < 0.55;
+  const q = co ? co.face : CANOPY[glass ? (r(22) < 0.5 ? 0 : 2) : Math.floor(r(22) * CANOPY.length)], skin: Mat = { layer: L.trim, r: q[0], g: q[1], b: q[2], wear: co ? 0.08 : 0.15 };
   const edge = offsetRing(walls, () => 0);
   s.use(skin);
   if (lod === 2) for (const w of walls) s.front(Frame.between(w.x0, w.z0, w.x1, w.z1), 0, wallLength(w), y0, top, 0, 0.95, 1);
-  // its edge a folded sheet with a drip; a glass one has a thin bar round it
-  else s.sweep(edge, true, y0, glass ? [0, 0, 0, T, -0.06, T] : [-0.02, 0.025, -0.02, 0, 0, 0, 0, T - 0.04, 0.015, T - 0.035, 0.015, T, -0.1, T]);
+  // its edge a folded sheet with a drip; a glass one has a thin bar round it; the fascia of a filling station has a lip at the top
+  else s.sweep(edge, true, y0, co ? [-0.03, 0, 0, 0, 0, T - 0.05, 0.025, T - 0.045, 0.025, T, -0.12, T] : glass ? [0, 0, 0, T, -0.06, T] : [-0.02, 0.025, -0.02, 0, 0, 0, 0, T - 0.04, 0.015, T - 0.035, 0.015, T, -0.1, T]);
+  if (co) {
+    // the band: a lit box without letters (uv beyond the sheet of names), from afar too, since that is what one knows them by
+    s.use({ layer: L.names0, r: co.band[0], g: co.band[1], b: co.band[2], wear: 0 });
+    s.mark = BAND;
+    for (const w of walls) { const len = wallLength(w); if (len > 0.3) s.decal(Frame.between(w.x0, w.z0, w.x1, w.z1), 0, len, y0 + 0.2, y0 + 0.5, 0.012, 1.2, 1.2, 1.8, 1.8); }
+    s.mark = -1;
+  }
   flatRoof(s, offsetRing(walls, () => -0.02), part.holes, top - 0.015, glass ? GLASSY : { ...c.roof, layer: L.corr }, true);
-  flatRoof(s, offsetRing(walls, () => -0.02), part.holes, y0 + 0.02, glass ? GLASSY : { ...skin, r: Math.min(255, q[0] + 18), g: Math.min(255, q[1] + 18), b: Math.min(255, q[2] + 18) }, false);
+  // the ceiling of a filling station: pale panels that its lamps light all night, so it glows a little itself (BOARD.band with 1 in the hour bits)
+  if (co) { s.mark = BAND + 1; flatRoof(s, offsetRing(walls, () => -0.03), part.holes, y0 + 0.004, { layer: L.names0, r: 206, g: 207, b: 203, wear: 0 }, false); s.mark = -1; }
+  else flatRoof(s, offsetRing(walls, () => -0.02), part.holes, y0 + 0.02, glass ? GLASSY : { ...skin, r: Math.min(255, q[0] + 18), g: Math.min(255, q[1] + 18), b: Math.min(255, q[2] + 18) }, false);
   if (lod === 2) return;
   // posts on a grid along the longest side, set in from the edge
   const l = walls.reduce((a, w) => (wallLength(w) > wallLength(a) ? w : a)), F = Frame.between(l.x0, l.z0, l.x1, l.z1);
@@ -328,11 +349,15 @@ function canopy(x: Ctx, part: Part, walls: Wall[], ring: number[]): void {
   const lu = u1 - u0, small = Math.min(lu, d1) < 7, e = Math.min(1.8, lu * 0.18, d1 * 0.22), nu = Math.max(1, Math.round((lu - 2 * e) / 8)), nd = small && d1 < 7 ? 0 : Math.max(1, Math.round((d1 - 2 * e) / 8));
   // under glass, bars across it every metre and a bit
   if (glass && lod === 0) for (let k = 1, n = Math.round(lu / 1.25); k < n; k++) { const u = u0 + (lu * k) / n; s.box(new Frame(F.x(u, 0), F.z(u, 0), -F.nx, -F.nz, 1), 0.04, d1 - 0.04, y0 - 0.06, y0 + 0.02, -0.025, 0.025, F_FRONT | F_BACK | F_BOTTOM, 0.9); }
-  const m = h > 6 ? 0.11 : h > 3.4 ? 0.075 : 0.05;
+  const m = co ? 0.19 : h > 6 ? 0.11 : h > 3.4 ? 0.075 : 0.05, foot: Mat = { layer: L.concrete, r: 172, g: 170, b: 163, wear: 0.45 };
+  if (co) s.use(skin);
   const posts: number[] = [], post = (X: number, Z: number) => {
     if (!inRing(ring, X, Z) || part.holes?.some((o) => inRing(o, X, Z))) return;
     posts.push(X, Z);
-    s.box(new Frame(X, Z, F.tx, F.tz, 1), -m, m, b.base - 0.6, y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
+    const P = new Frame(X, Z, F.tx, F.tz, 1);
+    s.box(P, -m, m, b.base - 0.6, y0 + 0.01, -m, m, F_FRONT | F_LEFT | F_RIGHT | F_BACK, 0.9);
+    // at a filling station a concrete foot against the bumpers
+    if (co) { s.use(foot); s.box(P, -m - 0.07, m + 0.07, b.base - 0.6, b.base + 0.9, -m - 0.07, m + 0.07, F_FRONT | F_LEFT | F_RIGHT | F_BACK | F_TOP, 0.8); s.use(skin); }
   };
   for (let i = 0; i <= nu; i++) for (let j = 0; j <= nd; j++) { const u = u0 + e + ((lu - 2 * e) * i) / nu, d = nd ? e + ((d1 - 2 * e) * j) / nd : d1 / 2; post(F.x(u, -d), F.z(u, -d)); }
   // one of angular shape would hang in the air where the grid misses it
