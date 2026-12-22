@@ -1045,11 +1045,14 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         // the panes of one shop share its room: the first of them makes it (or finds that none fits), the others look it up
         const s0 = pt(lo, 0, 0), was = together ? seen.find((q) => Math.abs(q.x - s0[0]) < 0.4 && Math.abs(q.z - s0[2]) < 0.4 && Math.abs(q.wide - wide) < 0.3 && Math.abs(q.y0 - look.y0) < 0.3) : undefined;
         if (was?.k !== undefined) shopRoomsNow[was.k].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
+        const glassAt = { c: [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], n };
+        if (was?.fr) was.fr.panes.push(glassAt);
         if (was?.room) continue;
         const o = pt((x0 + x1) / 2, 0, -R), hw = (x1 - x0) / 2;
         coveredNow = false;
         const got = was ? null : room(out, foot, [o[0], o[2]], t, n, lo - (x0 + x1) / 2 + 0.03, hi - (x0 + x1) / 2 - 0.03, -0.12, look, probe, -hw, hw, [pt(x0, y0, 0)[1], pt(x0, y1, 0)[1]]), made = !!got;
-        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, k: got && shop && !coveredNow && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [], inside: lastInside }) - 1 : undefined });
+        if (got && lastFront) lastFront.panes.push(glassAt);
+        if (together && !was) seen.push({ x: s0[0], z: s0[2], wide, y0: look.y0, room: made, fr: got ? lastFront : null, k: got && shop && !coveredNow && (ringNow === "A" || ringNow === "B") ? shopRoomsNow.push({ o, t, n, got, panes: [], inside: lastInside, fr: lastFront }) - 1 : undefined });
         // the shop's first pane, for items: where its glass runs
         const sk = together && !was ? seen[seen.length - 1]?.k : undefined;
         if (sk !== undefined) shopRoomsNow[sk].panes.push([...pt(x0, y0, -R), ...pt(x1, y0, -R), pt(x0, y1, 0)[1]]);
@@ -1061,7 +1064,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
         dark(out, [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], n);
       } else {
         // a bay, or a shop pane at an angle: the room stands square to the outer wall nearest to it, and the bay's floor and ceiling close the space in front of that wall
-        const e = foot.nearest(C[0], C[2]);
+        const e = foot.nearest(C[0], C[2], -1, n, shop);
         bays.push({ pane: [pt(x0, y0, -R), pt(x0, y1, -R), pt(x1, y1, -R), pt(x1, y0, -R)], n, e, a: [b0, b1].map((p) => (p[0] - e.o[0]) * e.t[0] + (p[2] - e.o[1]) * e.t[2]), d: [b0, b1].map((p) => (p[0] - e.o[0]) * e.n[0] + (p[2] - e.o[1]) * e.n[2]), look,
           shop: together ? { mid: (C[0] - e.o[0]) * e.t[0] + (C[2] - e.o[1]) * e.t[2] - off, wide } : null });
       }
@@ -1070,7 +1073,7 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
 }
 
 type Edge = { o: number[]; t: number[]; n: number[]; k: number };
-type Shops = { x: number; z: number; wide: number; y0: number; room: boolean; k?: number }[];
+type Shops = { x: number; z: number; wide: number; y0: number; room: boolean; k?: number; fr?: FrontRoom | null }[];
 type Look = { paint: number[]; floor: number[]; depth: number; y0: number; y1: number; use: number; key: number; house: number; storey: number };
 const bays: { pane: number[][]; n: number[]; e: Edge; a: number[]; d: number[]; look: Look; shop: { mid: number; wide: number } | null }[] = [];
 
@@ -1110,7 +1113,10 @@ let ringNow = "A";
  */
 const FOR_ITEMS = { shops: [] as Record<string, unknown>[], windows: [] as Record<string, unknown>[] };
 type Inside = { kind: number | null; fixed: Record<string, unknown>[]; backDoor: Record<string, unknown> | null; floor: string; walls: string; ceiling: string; second: boolean };
-type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null };
+type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null; fr?: FrontRoom | null };
+/** A room as made (frame o (x, z), along t, outwards n; got as room() returns it; w0 its front), its finish, the lowest a door's glass in front of it may reach, and the panes in front of it (corners lower left, upper left, upper right, lower right; outward normal): closeFront closes what lies between. */
+type FrontRoom = { o: number[]; t: number[]; n: number[]; got: number[]; w0: number; fin: NonNullable<typeof lastFinish>; low: number; panes: { c: number[][]; n: number[] }[] };
+let frontsNow: FrontRoom[] = [], lastFront: FrontRoom | null = null;
 let ringTrueNow = "A";
 let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -1346,19 +1352,30 @@ class Foot {
     for (const p of this.b?.parts ?? []) { const n = p.ring.length / 2; if (k < i + n) return p.edges?.[(k - i - 1 + n) % n]?.k ?? ""; i += n; }
     return "";
   }
-  nearest(x: number, z: number, skip = -1): Edge {
+  /** `want`: no edge that faces away from it (by more than 110 degrees), for a pane that faces that way; an edge between two parts of the house, inside on both sides, is turned.
+   * `square`: nor one more than 60 degrees off it that the point stands in front of (a shop's pane at the corner, out beyond the other front's line, is not that front's; the
+   * side panes of its door's recess stand behind it) */
+  nearest(x: number, z: number, skip = -1, want?: number[], square = false): Edge {
     let best = Infinity, e: Edge = { o: [x, z], t: [1, 0, 0], n: [0, 0, -1], k: -1 }, k = 0;
     for (const r of this.rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2, k++) {
       const ax = r[j], az = r[j + 1], dx = r[i] - ax, dz = r[i + 1] - az, l = Math.hypot(dx, dz);
       if (l < 0.3 || k === skip) continue;
       const s = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (l * l))), d = Math.hypot(ax + dx * s - x, az + dz * s - z);
       if (d < best) {
-        best = d; const tx = dx / l, tz = dz / l, mx = ax + dx / 2, mz = az + dz / 2;
+        const tx = dx / l, tz = dz / l, mx = ax + dx / 2, mz = az + dz / 2;
         // outwards: the side of the edge that is not inside
-        const out = this.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1;
+        let out = this.inside(mx + tz * 0.05, mz - tx * 0.05) ? -1 : 1;
+        if (want) {
+          const along = (o: number) => tz * o * want[0] - tx * o * want[2];
+          if (along(out) < -0.34 && this.inside(mx - tz * 0.05, mz + tx * 0.05) && this.inside(mx + tz * 0.05, mz - tx * 0.05)) out = -out;
+          if (along(out) < -0.34) continue;
+          if (square && along(out) < 0.5 && (x - ax) * tz * out - (z - az) * tx * out > 0.1) continue;
+        }
+        best = d;
         e = { o: [ax, az], t: [tx, 0, tz], n: [tz * out, 0, -tx * out], k };
       }
     }
+    if (want && e.k < 0) return square ? this.nearest(x, z, skip, want) : this.nearest(x, z, skip);
     return e;
   }
   /** How far one can go from (x, z) along -n before leaving the house (from where one first is inside), at most `most`. */
@@ -1405,6 +1422,8 @@ const VCT_TINTS = [[1, 1, 1], [0.96, 0.92, 0.82], [0.86, 0.9, 0.84], [0.84, 0.88
 const DOOR_PAINT = [[0.06, 0.14, 0.09], [0.04, 0.04, 0.04], [0.28, 0.05, 0.04], [0.78, 0.78, 0.74], [0.38, 0.4, 0.4], [0.12, 0.2, 0.32]];
 const COUNTER_FRONT = ["in_bead", "in_beadp", "in_subway", "paint", "in_bead"];
 let lastInside: Inside | null = null;
+/** The floor and wall finish of the room made last (material, picture for planar uv or null, tint): what closes the space between it and its panes (closeFront) is made of. */
+let lastFinish: { floor: [number, string | null, number[]]; wall: [number, string | null, number[]] } | null = null;
 const insideCount = { rooms: 0, counters: 0, doors: 0, second: 0, tris: 0 }, insideFloors: Record<string, number> = {};
 /** The shop front nearest to a point (scene coordinates, within 3 m), with the world-to-scene shift of its tile. */
 function spotNear(x: number, z: number) {
@@ -1448,6 +1467,7 @@ function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[],
   const floor = pick(L.floors, 1), ftint = floor === "in_vct" ? pick(VCT_TINTS, 2) : floor === "in_oak" ? pick(OAK_TINTS, 2) : [1, 1, 1];
   insideFloors[floor] = (insideFloors[floor] ?? 0) + 1;
   face([[a0, y0, w0], [a1, y0, w0], [a1, y0, w1], [a0, y0, w1]], [0, 1, 0], RM(floor), floor, tint(ftint), "aw");
+  lastFinish = { floor: [RM(floor), floor, tint(ftint)], wall: [RM("in_plaster"), "in_plaster", tint(pick(L.paints, 5))] };
   // the ceiling: pressed tin in two of three old shops, painted
   const tin = r(3) < 0.62, ctint = kind === 8 && r(4) < 0.5 ? [0.24, 0.08, 0.06] : r(4) < 0.7 ? [0.86, 0.85, 0.8] : [0.8, 0.76, 0.66];
   face([[a0, y1, w1], [a1, y1, w1], [a1, y1, w0], [a0, y1, w0]], [0, -1, 0], RM(tin ? "in_tin" : "in_plaster"), tin ? "in_tin" : "in_plaster", tint(ctint), "aw");
@@ -1530,6 +1550,7 @@ function shopInside(out: Mesh, P: (a: number, y: number, w: number) => number[],
  * ceiling it got, or null when nothing fits: then whoever asked puts a dark wall behind the pane instead.
  */
 function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: number, a1: number, w0: number, k: Look, probe: number[][] | null, p0 = a0, p1 = a1, win = [k.y0 + 0.3, k.y1 - 0.3]): number[] | null {
+  lastFinish = null; lastFront = null;
   // returns floor, ceiling, from and to along the wall, and the depth of the back wall
   const P = (a: number, y: number, w: number) => [o[0] + t[0] * a + n[0] * w, y, o[1] + t[2] * a + n[2] * w];
   const fits = (b0: number, b1: number, wb: number, step: number, ...insets: number[]) => {
@@ -1572,9 +1593,23 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
     }
   }
   if (!depth) { if (process.env.RECESS_LOG && inRecess(rectOf(o, t, n, a0, a1, w0, w0 - 0.6), k.y0, k.y1)) { const q = P((a0 + a1) / 2, k.y0, w0); console.log("room given up for a recess", (q[0] + ORIGIN[0]).toFixed(1), k.y0.toFixed(1), (q[2] + ORIGIN[2]).toFixed(1), "n", n[0].toFixed(2), n[2].toFixed(2), "use", k.use, "w0", w0, "a", a0.toFixed(2), a1.toFixed(2)); } return null; }
-  // a shop's pane (a door's glass, a sidelight) whose room would stand in a shop room already made: that room is behind it, nothing is made
-  coveredNow = k.use === USE.shop && shopRoomsNow.some((q) => overlaps(rectOf(o, t, n, a0, a1, w0, w0 - depth), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])));
-  if (coveredNow) { roomsCovered++; lastInside = null; return [y0, y1, a0, a1, w0 - depth]; }
+  // a shop's pane (a door's glass, a sidelight) whose room would stand in a shop room already made: that room is behind it, nothing is made. Behind it means right behind the
+  // panes, all along them (within the room's width, in front of its back wall), not only at a corner (that room stands behind other panes), and not with the pane deep
+  // inside it (a pane that stands in that room, whose front is further out, has nothing of it before it)
+  const behind = (q: (typeof shopRoomsNow)[0]) => {
+    const qf = q.w0 ?? -0.12, at = (p: number[]) => [(p[0] - q.o[0]) * q.t[0] + (p[2] - q.o[2]) * q.t[2], (p[0] - q.o[0]) * q.n[0] + (p[2] - q.o[2]) * q.n[2]];
+    for (let i = 0; i <= 4; i++) {
+      const p = P(p0 + ((p1 - p0) * i) / 4, 0, w0 - 0.15), [qa, qw] = at(p);
+      if (qa < q.got[2] - 0.05 || qa > q.got[3] + 0.05 || qw < q.got[4] + 0.05) return false;
+      if (qw > qf) continue;
+      const [ua, uw] = at([p[0] + n[0] * 0.45, 0, p[2] + n[2] * 0.45]);
+      if (ua > q.got[2] && ua < q.got[3] && uw > q.got[4] && uw < qf) return false;
+    }
+    return true;
+  };
+  const cover = k.use === USE.shop ? shopRoomsNow.find((q) => overlaps(rectOf(o, t, n, a0, a1, w0, w0 - depth), rectOf([q.o[0], q.o[2]], q.t, q.n, q.got[2], q.got[3], q.w0 ?? -0.12, q.got[4])) && behind(q)) : undefined;
+  coveredNow = !!cover;
+  if (coveredNow) { roomsCovered++; lastInside = null; lastFront = cover!.fr ?? null; return [y0, y1, a0, a1, w0 - depth]; }
   roomsMade++;
   if (y1 < k.y1 - 0.01) roomsLowered++;
   const w1 = w0 - depth;
@@ -1588,6 +1623,7 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
   lastInside = null;
   if (k.use === USE.shop && (ringNow === "A" || ringNow === "B")) lastInside = shopInside(out, P, t, n, a0, a1, w0, w1, y0, y1, k);
   else {
+    lastFinish = { floor: [M.roomFloor(), null, fc], wall: [M.roomWall(), null, pc] };
     out.quad([P(a0, y0, w1), P(a1, y0, w1), P(a1, y1, w1), P(a0, y1, w1)], n, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
     out.quad([P(a0, y0, w0), P(a0, y0, w1), P(a0, y1, w1), P(a0, y1, w0)], t, [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
     out.quad([P(a1, y0, w1), P(a1, y0, w0), P(a1, y1, w0), P(a1, y1, w1)], [-t[0], 0, -t[2]], [0, 0, 1, 0, 1, 1, 0, 1], pc, 0, M.roomWall());
@@ -1596,6 +1632,7 @@ function room(out: Mesh, foot: Foot, o: number[], t: number[], n: number[], a0: 
   }
   // an empty shop stays dark
   if (!(k.use === USE.shop && lastInside?.kind === 10)) lamps(out, P, a0, a1, w0, w1, { ...k, y0, y1 });
+  if (lastFinish) frontsNow.push((lastFront = { o: [o[0], o[1]], t, n, got: [y0, y1, a0, a1, w1], w0, fin: lastFinish, low: k.y0 + 0.3, panes: [] }));
   return [y0, y1, a0, a1, w1];
 }
 let roomsMade = 0, roomsLeft = 0, roomsLowered = 0, roomsCovered = 0, coveredNow = false, roomsByDoors = 0;
@@ -1704,6 +1741,164 @@ function lamps(out: Mesh, P: (a: number, y: number, w: number) => number[], a0: 
   part.light({ kind: "point", pos: c.map(r2), radius: 0.04, lumens: Math.round(1500 + 1500 * h[3]), kelvin, when: when.map(r2), inside: true, why });
 }
 
+/**
+ * What lies between the panes in front of a room and the room's front (w0, in the frame of its wall), closed so that no look through a pane goes down into nothing: a floor
+ * from the glass back to the room (a shop's display behind its window, the floor under the door between the panes of its recess); where a pane reaches lower than the room's
+ * floor (the pavement falls along the front, or a door's glass), that floor lies under the pane's foot and a riser goes up to the room's floor, with steps between
+ * neighbours at different heights; at the room's ends a wall from the room to the glass (also with no floor to make, where a low pane ends so near the room's end that a look
+ * slanting along the wall would get past its corner, unless another room goes on there); the part of a pane beside the room gets a dark box behind it. Only what a look
+ * through a pane can reach (down at most 4 in 1 behind the glass) is made: behind most windows of a wall that is nothing. Each room's front and both its ends are such a
+ * side; every pane goes to the side it stands in front of and faces (its own room's first, a room made from the other street sometimes).
+ */
+function closeFront(out: Mesh, fronts: FrontRoom[]) {
+  // each room's front and its two ends, each as a front of its own (o, along, outwards, the wall's line, the room's extent along it)
+  type Side = { f: FrontRoom; o: number[]; t: number[]; n: number[]; w0: number; r0: number; r1: number };
+  const sidesOf = (f: FrontRoom): Side[] => {
+    const [, , a0, a1, w1] = f.got, { o, t, n } = f, at = (a: number) => [o[0] + t[0] * a, o[1] + t[2] * a];
+    return [{ f, o, t, n, w0: f.w0, r0: a0, r1: a1 }, { f, o: at(a0), t: n, n: [-t[0], 0, -t[2]], w0: 0, r0: w1, r1: f.w0 }, { f, o: at(a1), t: [-n[0], 0, -n[2]], n: t, w0: 0, r0: -f.w0, r1: -w1 }];
+  };
+  const all = fronts.map(sidesOf), by = new Map<Side, FrontRoom["panes"]>(), seen = new Set<string>();
+  for (const [fi, f] of fronts.entries()) for (const p of f.panes) {
+    const key = p.c.flatMap((q) => q.map((v) => Math.round(v * 50))).join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // the front of a room it looks at most squarely and stands right in front of, over the most of its width, or an end of its own room: the room it was made with is not
+    // always that (a shop's pane at a corner put with the other front; one whose room was made from the other street looks at its end); else the side of its own room it faces
+    // most, if any
+    let best: Side | null = null, most = 0.02, near = Infinity;
+    const foot = Math.min(p.c[0][1], p.c[3][1]), head = Math.max(p.c[1][1], p.c[2][1]), wide = Math.hypot(p.c[3][0] - p.c[0][0], p.c[3][2] - p.c[0][2]);
+    // its own room first: where that one has it in front of its front or an end over half its width, it stays
+    for (const [fj, sides] of [fi, ...all.keys()].map((k) => [k, all[k]] as const)) for (const [si, s] of sides.entries()) {
+      if (fj !== fi && best && best.f === f && most > 0.5 * wide) break;
+      if ((si && fj !== fi) || p.n[0] * s.n[0] + p.n[2] * s.n[2] < 0.7 || foot > s.f.got[1] || foot < s.f.got[0] - 3) continue;
+      const A = (q: number[]) => (q[0] - s.o[0]) * s.t[0] + (q[2] - s.o[1]) * s.t[2], D = (q: number[]) => (q[0] - s.o[0]) * s.n[0] + (q[2] - s.o[1]) * s.n[2];
+      // (of rooms as near, the one whose floor and ceiling the pane's middle is between)
+      const a = [A(p.c[0]), A(p.c[3])], d = Math.max(D(p.c[0]), D(p.c[3])) - s.w0, over = Math.min(Math.max(...a), s.r1) - Math.max(Math.min(...a), s.r0), mid = (foot + head) / 2;
+      const far = d + Math.max(0, s.f.got[0] - mid, mid - s.f.got[1]);
+      if (d < 0.005 || d > (si ? 1 : 1.7) || over < most - 1e-3 || (over < most + 1e-3 && far >= near)) continue;
+      best = s; most = over; near = far;
+    }
+    if (!best) { const own = all[fi], dots = own.map((s) => p.n[0] * s.n[0] + p.n[2] * s.n[2]), b = dots.indexOf(Math.max(...dots)); if (dots[b] >= 0.3) best = own[b]; }
+    if (best) by.set(best, [...(by.get(best) ?? []), p]);
+  }
+  for (const [s, panes] of by) closeSide(out, s.f, s.o, s.t, s.n, s.w0, s.r0, s.r1, panes, fronts);
+}
+/** Whether scene point c lies in the room of front g (between its floor and ceiling, its ends, its back and its front). */
+const inBox = (g: FrontRoom, c: number[]) => {
+  const x = c[0] - g.o[0], z = c[2] - g.o[1], a = x * g.t[0] + z * g.t[2], w = x * g.n[0] + z * g.n[2];
+  return c[1] >= g.got[0] && c[1] <= g.got[1] && a >= g.got[2] && a <= g.got[3] && w >= g.got[4] && w <= g.w0;
+};
+/** closeFront for one side of the room: o, t, n its frame (n outwards), w0 the room's wall on it, ra0 to ra1 the room's extent along it. */
+function closeSide(out: Mesh, f: FrontRoom, o: number[], t: number[], n: number[], w0: number, ra0: number, ra1: number, panes: FrontRoom["panes"], fronts: FrontRoom[]) {
+  const { got, fin, low } = f, [y0, y1] = got, SMAX = 4;
+  const P = (a: number, y: number, w: number) => [o[0] + t[0] * a + n[0] * w, y, o[1] + t[2] * a + n[2] * w], nt = [-t[0], 0, -t[2]];
+  const face = (cs: number[][], nrm: number[], [m, name, col]: [number, string | null, number[]], plane: "aw" | "ay" | "wy") => {
+    const sz = name ? ROOM_TEX[name].size : [1, 1];
+    out.quad(cs.map((c) => P(c[0], c[1], c[2])), nrm, cs.flatMap((c) => [(plane === "wy" ? c[2] : c[0]) / sz[0], (plane === "aw" ? c[2] : y0 - c[1]) / sz[1]]), col, 0, m);
+  };
+  const A = (q: number[]) => (q[0] - o[0]) * t[0] + (q[2] - o[1]) * t[2], D = (q: number[]) => (q[0] - o[0]) * n[0] + (q[2] - o[1]) * n[2];
+  // the panes' feet as one line from left to right: each pane once (a sash's two glasses are one), turned so that it goes on from where the one before it ended
+  const seen = new Map<string, { a: number[]; d: number[]; foot: number }>();
+  for (const p of panes) {
+    const a = [A(p.c[0]), A(p.c[3])], d = [D(p.c[0]), D(p.c[3])], foot = Math.min(p.c[0][1], p.c[3][1]);
+    if (Math.max(...d) < w0 + 0.005) continue;
+    const key = [a[0], d[0], a[1], d[1]].map((v) => Math.round(v * 50)).join(","), was = seen.get(key);
+    if (was) was.foot = Math.min(was.foot, foot); else seen.set(key, { a, d, foot });
+  }
+  // panes over one another (a door and the transom over it, a sash's two glasses a little apart) are one column, with the lower foot: the line goes on from left to right
+  const cols: { a: number[]; d: number[]; foot: number }[] = [];
+  for (const p of [...seen.values()].sort((p, q) => Math.min(...p.a) - Math.min(...q.a))) {
+    const lo = Math.min(...p.a), hi = Math.max(...p.a), dm = (p.d[0] + p.d[1]) / 2;
+    const was = hi - lo > 0.05 ? cols.find((q) => { const l = Math.min(...q.a), h = Math.max(...q.a); return h - l > 0.05 && Math.min(h, hi) - Math.max(l, lo) > 0.5 * Math.min(h - l, hi - lo) && Math.abs((q.d[0] + q.d[1]) / 2 - dm) < 0.15; }) : undefined;
+    if (!was) { cols.push({ a: [...p.a], d: [...p.d], foot: p.foot }); continue; }
+    // the wider ends of the two, each with its depth
+    const ends = [[p.a[0], p.d[0]], [p.a[1], p.d[1]], [was.a[0], was.d[0]], [was.a[1], was.d[1]]].sort((u, v) => u[0] - v[0]), up = was.a[1] >= was.a[0];
+    const L = ends[0], R = ends[3];
+    was.a = up ? [L[0], R[0]] : [R[0], L[0]]; was.d = up ? [L[1], R[1]] : [R[1], L[1]]; was.foot = Math.min(was.foot, p.foot);
+  }
+  const order = cols.sort((p, q) => p.a[0] + p.a[1] - (q.a[0] + q.a[1])), line: { a: number; d: number; foot: number; own: boolean; gap?: number }[] = [];
+  for (const p of order) {
+    let e = p.a[1] < p.a[0] ? [1, 0] : [0, 1];
+    const last = line[line.length - 1];
+    if (Math.abs(p.a[1] - p.a[0]) < 0.05) e = last ? (Math.hypot(p.a[1] - last.a, p.d[1] - last.d) < Math.hypot(p.a[0] - last.a, p.d[0] - last.d) ? [1, 0] : [0, 1]) : p.d[1] > p.d[0] ? [1, 0] : [0, 1];
+    // a gap to the pane before (a door, a pier) takes the lower foot of the two, and no higher than a door's glass would reach
+    const a0 = p.a[e[0]], d0 = p.d[e[0]];
+    line.push({ a: a0, d: d0, foot: p.foot, own: false, gap: last && Math.hypot(a0 - last.a, d0 - last.d) > 0.3 ? Math.min(last.foot, p.foot, low) : undefined }, { a: p.a[e[1]], d: p.d[e[1]], foot: p.foot, own: true });
+  }
+  if (!line.length) return;
+  // as far as a look through a pane gets sideways before it is down at the floor or in the room
+  const deep = Math.max(...line.map((q) => q.d)) - w0, reach = SMAX * deep, aMin = Math.min(...line.map((q) => q.a)) - reach, aMax = Math.max(...line.map((q) => q.a)) + reach;
+  // the room's ends, or a hand's breadth beyond them where a pane goes on past them (the end's wall stands at the pane's end then)
+  const lim0 = Math.max(ra0 - 0.1, Math.min(ra0, ...line.map((q) => q.a - 0.005))), lim1 = Math.min(ra1 + 0.1, Math.max(ra1, ...line.map((q) => q.a + 0.005)));
+  const slabs: { aL: number; aR: number; dL: number; dR: number; h: number; foot: number }[] = [];
+  const add = (aL: number, dL: number, aR: number, dR: number, foot: number) => {
+    const l = Math.max(aL, lim0, aMin), r = Math.min(aR, lim1, aMax);
+    if (r - l < 1e-3) return;
+    // (the ends out to the room's ends, from or to an infinity, keep their depth)
+    const at = (a: number) => (!(aR - aL < Infinity) || aR - aL < 1e-6 ? dL : dL + ((dR - dL) * (a - aL)) / (aR - aL));
+    slabs.push({ aL: l, aR: r, dL: Math.max(w0, at(l) - 0.01), dR: Math.max(w0, at(r) - 0.01), h: Math.min(y0, foot - 0.03), foot });
+  };
+  add(-Infinity, line[0].d, line[0].a, line[0].d, line[0].foot);
+  for (let i = 0; i + 1 < line.length; i++) { const q = line[i + 1]; add(line[i].a, line[i].d, q.a, q.d, q.own ? q.foot : q.gap ?? Math.min(line[i].foot, q.foot)); }
+  const end = line[line.length - 1];
+  add(end.a, end.d, Infinity, end.d, end.foot);
+  slabs.sort((p, q) => p.aL - q.aL);
+  // a slab no look reaches before it is in the room: none (the room's floor is there, at the same height)
+  const needed = (q: (typeof slabs)[0]) => q.h < y0 - 0.005 || (q.foot - q.h) / SMAX < Math.max(q.dL, q.dR) - w0;
+  const made = slabs.filter((q) => Math.max(q.dL, q.dR) > w0 + 0.005 && needed(q));
+  const dAt = (q: (typeof slabs)[0], a: number) => (q.aR - q.aL < 1e-6 ? q.dL : q.dL + ((q.dR - q.dL) * (Math.min(Math.max(a, q.aL), q.aR) - q.aL)) / (q.aR - q.aL));
+  for (const [i, q] of made.entries()) {
+    const { aL, aR, dL, dR, h } = q;
+    // 3 cm on under the room's floor (a hair under it where the two are level), so that no look slips through the seam where they meet
+    const hs = h > y0 - 0.005 ? y0 - 0.002 : h;
+    face([[aL, hs, dL], [aR, hs, dR], [aR, hs, w0 - 0.03], [aL, hs, w0 - 0.03]], [0, 1, 0], fin.floor, "aw");
+    if (h < y0 - 0.005 && Math.min(aR, ra1) > Math.max(aL, ra0)) face([[Math.max(aL, ra0), h, w0], [Math.min(aR, ra1), h, w0], [Math.min(aR, ra1), y0, w0], [Math.max(aL, ra0), y0, w0]], n, fin.floor, "ay");
+    // beyond the room's end (where a pane goes on past it) a wall at the room's front line, up to its ceiling
+    for (const [l, r] of [[aL, Math.min(aR, ra0)], [Math.max(aL, ra1), aR]]) if (r - l > 1e-3) face([[l, h, w0], [r, h, w0], [r, y1, w0], [l, y1, w0]], n, fin.wall, "ay");
+    // at each end: at the room's end a wall up to its ceiling (and a little under the floor, so that no look slips through the corner); elsewhere, where what lies beside
+    // it is higher (a slab over it, as under a recess's splayed side, or the room's floor where none was needed), a step up to that
+    for (const [a, d, nrm, end] of [[aL, dL, t, aL <= lim0 + 1e-3], [aR, dR, nt, aR >= lim1 - 1e-3]] as const) {
+      if (d < w0 + 0.005) continue;
+      if (end) { face([[a, h - 0.1, w0], [a, h - 0.1, d + 0.01], [a, y1, d + 0.01], [a, y1, w0]], nrm, fin.wall, "wy"); continue; }
+      let top = -Infinity, fd = d;
+      for (const [j, o] of made.entries()) if (j !== i && o.aL - 0.01 <= a && a <= o.aR + 0.01) { top = Math.max(top, o.h); fd = Math.min(fd, Math.max(w0, dAt(o, a))); }
+      if (top === -Infinity) top = y0;
+      if (top > h + 0.005 && fd > w0 + 0.005) face([[a, h - 0.05, w0], [a, h - 0.05, fd], [a, top, fd], [a, top, w0]], nrm, fin.floor, "wy");
+    }
+  }
+  // an end no slab reaches, where a pane ends near it: a look slanting along the wall from the pavement gets past the room's corner, between the glass and the room's front, before
+  // it is in the room. A wall there from the front to the glass, for panes low enough to be looked down through from the pavement
+  const dm = Math.max(...line.map((q) => q.d)), fm = Math.min(...line.map((q) => q.foot)), am = (line[0].a + end.a) / 2;
+  if (dm - w0 > 0.005 && fm < paveAt(P(am, 0, dm + 1.2), Infinity) + 1.8) {
+    const bot = Math.min(y0, ...made.map((q) => q.h)) - 0.1;
+    for (const [lim, q, nrm, left] of [[lim0, line[0], t, true], [lim1, end, nt, false]] as const) {
+      if (made.some((s) => (left ? s.aL <= lim0 + 1e-3 : s.aR >= lim1 - 1e-3) && (left ? s.dL : s.dR) > w0 + 0.005)) continue;
+      const lo = Math.min(...line.map((p) => p.a)), hi = Math.max(...line.map((p) => p.a));
+      if ((left ? lo - lim : lim - hi) > SMAX * (dm - w0) || q.d < w0 + 0.005) continue;
+      // (none where another room of the house goes on beyond the corner: the look ends in that one)
+      const c = P(lim + (left ? -0.1 : 0.1), Math.max(y0 + 0.05, fm), w0 - 0.1);
+      if (fronts.some((g) => g !== f && inBox(g, c))) continue;
+      face([[lim, bot, w0], [lim, bot, q.d + 0.01], [lim, y1, q.d + 0.01], [lim, y1, w0]], nrm, fin.wall, "wy");
+      closedJambs++;
+    }
+  }
+  if (made.length) closedFronts++;
+  // the part of a pane beside the room: dark behind it
+  for (const p of panes) {
+    const a = [A(p.c[0]), A(p.c[3])], al = Math.min(...a), ar = Math.max(...a);
+    if (ar - al < 0.05 || Math.max(D(p.c[0]), D(p.c[3])) < w0 + 0.005) continue;
+    const [l, r] = a[0] <= a[1] ? [0, 3] : [3, 0], up = p.c[1][1] - p.c[0][1];
+    const cut = (x: number) => { const s = (x - al) / (ar - al); return [0, 1, 2].map((q) => p.c[l][q] + (p.c[r][q] - p.c[l][q]) * s); };
+    for (const [x0, x1] of [[al, Math.min(ar, lim0 - 0.005)], [Math.max(al, lim1 + 0.005), ar]]) {
+      if (x1 - x0 < 0.02) continue;
+      const b0 = cut(x0), b1 = cut(x1);
+      dark(out, [b0, [b0[0], b0[1] + up, b0[2]], [b1[0], b1[1] + up, b1[2]], b1], p.n);
+      closedBeside++;
+    }
+  }
+}
+let closedFronts = 0, closedBeside = 0, closedJambs = 0;
+
 /** The bays and turned shop panes of one house: per outer wall and floor one room behind the wall, and the bay's floor and ceiling out to its panes. */
 function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
   const groups = new Map<string, typeof bays>();
@@ -1715,15 +1910,18 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
     const win = [Math.min(...g.map((p) => p.pane[0][1])), Math.max(...g.map((p) => p.pane[1][1]))], w0 = sh ? Math.min(0, ...g.flatMap((p) => p.d)) - 0.12 : -0.02;
     // the room for all the panes; where that does not fit (a bay round a corner, a shop's front on a cut corner), for as many of them side by side as fit, the others dark
     const order = [...g].sort((p, q) => Math.min(...p.a) - Math.min(...q.a)), A0 = (p: (typeof g)[0]) => Math.min(...p.a), A1 = (p: (typeof g)[0]) => Math.max(...p.a);
-    let got: number[] | null = null, keep = order;
+    let got: number[] | null = null, keep = order, fr: FrontRoom | null = null;
     coveredNow = false;
     const ownRoom = new Set<(typeof g)[0]>();
     for (let len = order.length; len >= 1 && !got; len--) for (let i = 0; i + len <= order.length && !got; i++) {
       const sub = order.slice(i, i + len), all = len === order.length, b0 = all ? lo : A0(sub[0]) - 0.25, b1 = all ? hi : A1(sub[len - 1]) + 0.25;
       got = room(out, foot, e.o, e.t, e.n, b0 + 0.03, b1 - 0.03, w0, k, probe, A0(sub[0]), A1(sub[len - 1]), win);
-      if (got) keep = sub;
+      if (got) { keep = sub; fr = lastFront; }
     }
-    if (sh && got && !coveredNow && (ringNow === "A" || ringNow === "B")) shopRoomsNow.push({ o: [e.o[0], 0, e.o[1]], t: e.t, n: e.n, got, w0, panes: keep.map((p) => [...p.pane[0], ...p.pane[3], p.pane[1][1]]), inside: lastInside });
+    if (sh && got && !coveredNow && (ringNow === "A" || ringNow === "B")) shopRoomsNow.push({ o: [e.o[0], 0, e.o[1]], t: e.t, n: e.n, got, w0, panes: keep.map((p) => [...p.pane[0], ...p.pane[3], p.pane[1][1]]), inside: lastInside, fr });
+    // (a bay that gets a floor and ceiling of its own out to its panes needs nothing more)
+    const fan = !sh && keep.length === g.length && !g.some((p) => p.d.some((d) => d > 1.5));
+    if (got && fr && !fan) for (const p of keep) fr.panes.push({ c: p.pane, n: p.n });
     // a pane left over (the slanted one of a bay on a corner): a room of its own against the other wall it faces, else dark
     for (const p of g) {
       if (got && keep.includes(p)) continue;
@@ -1731,7 +1929,7 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
       const along = (q: number[]) => (q[0] - e2.o[0]) * e2.t[0] + (q[2] - e2.o[1]) * e2.t[2], a2 = [along(p.pane[0]), along(p.pane[3])].sort((u, v) => u - v);
       const own = e2.k >= 0 && e2.n[0] * p.n[0] + e2.n[2] * p.n[2] > 0.2 &&
         room(out, foot, e2.o, e2.t, e2.n, a2[0] - 0.22, a2[1] + 0.22, sh ? Math.min(0, ...[p.pane[0], p.pane[3]].map((q) => (q[0] - e2.o[0]) * e2.n[0] + (q[2] - e2.o[1]) * e2.n[2])) - 0.12 : -0.02, k, probe, a2[0], a2[1], win);
-      if (own) { ownRoom.add(p); continue; }
+      if (own) { ownRoom.add(p); lastFront?.panes.push({ c: p.pane, n: p.n }); continue; }
       if (!got) { roomsLeft++; got = null; }
       dark(out, p.pane, p.n);
     }
@@ -1756,13 +1954,25 @@ function bayRooms(out: Mesh, foot: Foot, probe: number[][] | null) {
     // floor and ceiling of the bay: from the wall line out to the bottoms of its panes, a fan from the middle of the wall line
     const pts = g.flatMap((p) => [[p.a[0], p.d[0]], [p.a[1], p.d[1]]]).filter((q) => q[1] > 0.01).sort((p, q) => p[0] - q[0]);
     if (!pts.length) continue;
-    // one fan for each bay of the group, from the wall line under its outermost panes: one over all of them closed the wall between two bays too, standing out of it
-    const each: number[][][] = [[pts[0]]];
-    for (let q = 1; q < pts.length; q++) { if (pts[q][0] - pts[q - 1][0] > 0.3) each.push([]); each[each.length - 1].push(pts[q]); }
+    // one fan for each bay of the group, from the wall line under its outermost panes: one over all of them closed the wall between two bays too, standing out of it.
+    // Bays are told apart by the wall between their panes (more than 0.3 m where no pane is), not by the distance between corners: a wide pane has its two far apart.
+    // A pier between two front panes of one bay (both corners out at the front, less than a metre apart) is no such wall: the bay's floor goes on behind it.
+    const spans = g.map((p) => [Math.min(...p.a), Math.max(...p.a)]).sort((u, v) => u[0] - v[0]), cuts: number[] = [], dMax = Math.max(...pts.map((q) => q[1]));
+    const depthAt = (a: number) => Math.min(...pts.filter((q) => Math.abs(q[0] - a) < 0.02).map((q) => q[1]), Infinity);
+    for (let q = 1, reach = spans[0][1]; q < spans.length; q++) {
+      const gap = spans[q][0] - reach, pier = gap < 1 && depthAt(reach) > 0.6 * dMax && depthAt(spans[q][0]) > 0.6 * dMax;
+      if (gap > 0.3 && !pier) cuts.push((spans[q][0] + reach) / 2);
+      reach = Math.max(reach, spans[q][1]);
+    }
+    const each: number[][][] = cuts.map(() => []).concat([[]]);
+    for (const q of pts) each[cuts.filter((c) => q[0] > c).length].push(q);
     const P = (q: number[], y: number) => [e.o[0] + e.t[0] * q[0] + e.n[0] * q[1], y, e.o[1] + e.t[2] * q[0] + e.n[2] * q[1]];
     const fc = [...k.floor.map((v) => srgb(v / 0.85)), 255], cc = [245, 244, 240, 255];
-    for (const one of each) {
-      const a0 = one[0][0], a1 = one[one.length - 1][0], ring = [[a0, 0], ...one, [a1, 0]], c = [(a0 + a1) / 2, 0];
+    for (const one of each.filter((o) => o.length)) {
+      const a0 = one[0][0], a1 = one[one.length - 1][0], c = [(a0 + a1) / 2, 0];
+      // round the middle of the wall line from one end to the other (corners at one a, such as a side pane's, in the order they are met)
+      one.sort((p, q) => Math.atan2(q[1], q[0] - c[0]) - Math.atan2(p[1], p[0] - c[0]));
+      const ring = [[a0, 0], ...one, [a1, 0]];
       for (let q = 0; q + 1 < ring.length; q++) {
         for (const [y, nn, col, m] of [[k.y0, [0, 1, 0], fc, M.roomFloor()], [k.y1, [0, -1, 0], cc, M.roomCeiling()]] as const) {
           const v = out.verts;
@@ -4789,7 +4999,7 @@ for (const w of want) {
   ringTrueNow = w.ring;
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
-  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
+  houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; frontsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
   shopProbe.on = near ? (spot) => spotsNow.push({ spot, ox, oz }) : null;
   // ring C is 120 m and more away: a fire escape's bars, uprights and treads would be a tenth of a pixel, so it is drawn as ring D's
   escapeLook.plain = ring === "C";
@@ -4821,6 +5031,8 @@ for (const w of want) {
     if (!g.name.startsWith("facade ") && g.name !== "facade") glassTris[ring] += (out.idx.n - w0) / 3;
   }
   bayRooms(out, foot, probe);
+  closeFront(out, frontsNow);
+  frontsNow = [];
   if (sidingNow) { boardUp(out, f0, sidingNow, foot); sidingNow = null; }
   if (!process.env.NO_BARE) { dressNow.ghost = dressNow.sign = dressNow.mural = 0; baresNow.forEach((o, k) => dressBare(out, o, ox, oz, ring, hk * 7 + k * 131, hk)); }
   if (near && !process.env.NO_YEARS) { rusts(out, ox, oz, hk); streetTags(out, f0, foot, hk, ring === "A"); cracks(out, f0); }
@@ -4900,6 +5112,7 @@ console.log("lights for signs (neon points, lit letters, halos, light boxes):", 
 console.log("insides of shops:", JSON.stringify(insideCount), "floors", JSON.stringify(insideFloors), "shop panes whose room is another shop's:", roomsCovered);
 { const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
+console.log("shop fronts closed down to their panes:", closedFronts, "panes partly beside their room, dark behind that part:", closedBeside, "room ends walled between glass and front:", closedJambs);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 if (FAR_MODE) console.log(`ring C of houses@far: houses and triangles made in full (within ${FAR_FULL} m of the nine tiles), in middle forms (further):`, JSON.stringify(farLevels));
 console.log("siding as boards: walls", sidingStats.walls, "triangles", sidingStats.tris, "left flat: not upright or their picture aslant", sidingStats.kept, "not on a street front", sidingStats.back, JSON.stringify(sidingStats.why));
