@@ -55,7 +55,12 @@ function pavement(x: number, z: number) {
 }
 /** Height above the pavement as wall.wgsl reads it from col.a and from the sill byte of x: 15 cm steps from 2 m under it to 36 m over it. */
 const hagByte = (h: number) => Math.max(0, Math.min(255, Math.round((h + 2) / 0.15)));
-const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD", DRY = args.includes("--dry");
+const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD";
+/**
+ * --rooms-tiles: data only, for items. The shop rooms and upper windows of every house in the nine tiles of 256 m round ORIGIN, ring C's too (made as ring B's, their
+ * geometry thrown away), one file per tile in work/houses/rooms_for_items@i_j.json. Writes no part.
+ */
+const ROOMS_TILES = args.includes("--rooms-tiles"), DRY = args.includes("--dry") || ROOMS_TILES;
 
 // ------------------------------------------------------------------------------------------------ growing arrays
 
@@ -998,6 +1003,7 @@ let ringNow = "A";
 const FOR_ITEMS = { shops: [] as Record<string, unknown>[], windows: [] as Record<string, unknown>[] };
 type Inside = { kind: number | null; fixed: Record<string, unknown>[]; backDoor: Record<string, unknown> | null; floor: string; walls: string; ceiling: string; second: boolean };
 type ShopRoom = { o: number[]; t: number[]; n: number[]; got: number[]; panes: number[][]; w0?: number; inside?: Inside | null };
+let ringTrueNow = "A";
 let houseNow = "", shopRoomsNow: ShopRoom[] = [], spotsNow: { spot: ShopSpot; ox: number; oz: number }[] = [];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: number[], n: number[], half: number, yb: number, yt: number, room: number[] | null, use: number, house: number, floor: number, h: number, hide = !room, push = false) {
@@ -1027,7 +1033,7 @@ function dress(out: Mesh, P: (a: number, y: number, w: number) => number[], t: n
   }
   if (ringNow === "A" || ringNow === "B") {
     const c = P(0, (yb + yt) / 2, 0);
-    FOR_ITEMS.windows.push({ house: houseNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
+    FOR_ITEMS.windows.push({ house: houseNow, ring: ringTrueNow, c: c.map(r3), w: r3(half * 2), sill: r3(yb), top: r3(yt), n: [r3(n[0]), r3(n[2])], ledge: r3(ledge), ledgeTop: r3(yb + 0.02), depth: room ? r3(-0.12 - room[4]) : null,
       dress: DRESS_NAMES[kind], drawn: r3(drawn), hangsAt: DRESS_AT[kind] });
   }
   // now and then a cat on the inner sill, between the glass and the curtains, looking out
@@ -2691,7 +2697,7 @@ function shopsForItems() {
     for (const q of spotsNow) { const p = at(q, (q.spot.u0 + q.spot.u1) / 2), d = Math.hypot(p[0] - fr[0], p[1] - fr[1]); if (d < bd) { bd = d; best = q; } }
     const sp = best?.spot, dw = sp?.dw ?? 1.05;
     FOR_ITEMS.shops.push({
-      house: houseNow, kind: sp ? sp.kind : null, kindName: sp ? SHOP_KIND_NAMES[sp.kind] : null, name: sp ? (SIGN_NAMES[sp.name] ?? null) : null,
+      house: houseNow, ring: ringTrueNow, kind: sp ? sp.kind : null, kindName: sp ? SHOP_KIND_NAMES[sp.kind] : null, name: sp ? (SIGN_NAMES[sp.name] ?? null) : null,
       floor: r3(y0), ceiling: r3(y1), centre: [r3(fr[0] + r.n[0] * ((w0 + w1) / 2)), r3(fr[1] + r.n[2] * ((w0 + w1) / 2))], width: r3(a1 - a0), depth: r3(w0 - w1),
       normal: [r3(r.n[0]), r3(r.n[2])], along: [r3(r.t[0]), r3(r.t[2])], front: r3(w0),
       glass: r.panes.map((p) => ({ from: [r3(p[0]), r3(p[2])], to: [r3(p[3]), r3(p[5])], sill: r3(p[1]), head: r3(p[6]) })),
@@ -3794,7 +3800,10 @@ function falseFront(b: Building) {
 }
 
 const dist = (b: number[]) => Math.hypot(Math.max(BLOCK[0] - b[2], 0, b[0] - BLOCK[2]), Math.max(BLOCK[1] - b[3], 0, b[1] - BLOCK[3]));
-const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean }[] = [];
+const want: { tile: string; json: TileJson; i: number; ring: "A" | "B" | "C" | "D"; d: number; north: boolean; it: string }[] = [];
+/** The tiles for items: 256 m square, tile 0_0 has its middle at ORIGIN, i along x (east), j along z (north); in the order items asked for them. */
+const ITEM_TILES = ["0_-1", "1_-1", "-1_0", "0_1", "-1_1", "1_0", "-1_-1", "1_1", "0_0"];
+const itemTile = (x: number, z: number) => `${Math.floor((x - ORIGIN[0] + 128) / 256)}_${Math.floor((z - ORIGIN[2] + 128) / 256)}`;
 let northCount = 0;
 const northTally = [0, 0];
 const count = { A: 0, B: 0, C: 0, D: 0 }, t0 = Date.now();
@@ -3812,9 +3821,10 @@ for (const tile of tiles) {
       let da = Math.atan2(cx, cz) - LOOK; da = Math.atan2(Math.sin(da), Math.cos(da));
       if (Math.abs(da) > WIDE) return;
     }
-    if (!ONLY.includes(ring)) return;
+    const it = itemTile((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2);
+    if (ROOMS_TILES ? ring === "D" || !ITEM_TILES.includes(it) : !ONLY.includes(ring)) return;
     falseFront(b);
-    want.push({ tile, json, i, ring, d, north }); count[ring]++;
+    want.push({ tile, json, i, ring, d, north, it }); count[ring]++;
     if (north) northCount++;
   });
 }
@@ -3825,7 +3835,36 @@ const tally = { A: [0, 0], B: [0, 0], C: [0, 0], D: [0, 0] } as Record<string, n
 const byTile = new Map<string, Mesh>(), glassTris: Record<string, number> = { A: 0, B: 0, C: 0, D: 0 };
 let made = 0;
 const byFar: Record<string, number> = {};
-for (const { tile, json, i, ring, d, north } of want) {
+if (ROOMS_TILES) want.sort((a, b) => ITEM_TILES.indexOf(a.it) - ITEM_TILES.indexOf(b.it));
+/** Writes what items gets of one tile and starts the next empty: a house's records are in the tile of its middle. */
+let tileNow: string | null = null;
+const tilesDone = new Set<string>();
+function flushTile() {
+  if (!ROOMS_TILES || tileNow === null) return;
+  const [i, j] = tileNow.split("_").map(Number), f = join(HOME, `scratch-ref/sf-drive/work/houses/rooms_for_items@${tileNow}.json`);
+  // what ring C draws (windows(), not near): the glass flat 6 cm behind the face of the wall, a dark plane 1.3 m behind it and 0.3 m wider all round; no ledge, nothing hung
+  const asC = { glass: 0.06, backing: 1.3, backingWider: 0.3, room: false };
+  for (const q of FOR_ITEMS.shops) if (q.ring === "C") q.ringC = asC;
+  for (const q of FOR_ITEMS.windows) if (q.ring === "C") Object.assign(q, { ledge: 0, ledgeTop: null, dress: "none", drawn: 0, hangsAt: null, ringC: asC });
+  mkdirSync(dirname(f), { recursive: true });
+  writeFileSync(f, JSON.stringify({
+    about: "shop rooms and upper windows of the houses of one tile (houses.ts --rooms-tiles, FOR_ITEMS); a house's records are all in the tile of its middle, so a few lie a little outside it",
+    rings: "ring A and B rooms are made with walls, floor and ceiling. Ring C (houses 120 to 400 m from the block) draws no rooms: its records are the rooms ring B would make there, and ringC says what is drawn instead: the glass flat, ringC.glass m behind the face of the wall, and a dark plane ringC.backing m behind the face, ringC.backingWider m wider than the opening all round; its windows have no ledge and nothing hung",
+    coords: "scene: world minus ORIGIN [830, 0, 2135], metres, x east, y up, z north", tile: tileNow,
+    scene: { x: [256 * i - 128, 256 * i + 128], z: [256 * j - 128, 256 * j + 128] }, world: { x: [ORIGIN[0] + 256 * i - 128, ORIGIN[0] + 256 * i + 128], z: [ORIGIN[2] + 256 * j - 128, ORIGIN[2] + 256 * j + 128] },
+    ...FOR_ITEMS,
+  }));
+  const by = (a: Record<string, unknown>[]) => JSON.stringify(Object.fromEntries(["A", "B", "C"].map((r) => [r, a.filter((q) => q.ring === r).length])));
+  console.log("tile for items written:", tileNow, "shop rooms", FOR_ITEMS.shops.length, by(FOR_ITEMS.shops), "windows", FOR_ITEMS.windows.length, by(FOR_ITEMS.windows), f);
+  tilesDone.add(tileNow);
+  FOR_ITEMS.shops.length = 0; FOR_ITEMS.windows.length = 0;
+}
+for (const w of want) {
+  const { tile, json, i, d, north } = w;
+  if (ROOMS_TILES && w.it !== tileNow) { flushTile(); tileNow = w.it; }
+  // for items ring C's houses are made as ring B's, for their rooms
+  const ring = ROOMS_TILES && w.ring === "C" ? "B" : w.ring;
+  ringTrueNow = w.ring;
   const [ti, tj] = tile.split("_").map(Number), ox = ti * 256, oz = tj * 256, near = ring === "A" || ring === "B";
   let gen: Gen[];
   houseNow = String(json.buildings![i].id); shopRoomsNow = []; spotsNow = []; sidingNow = ring === "A" && !process.env.NO_BOARDS ? [] : null;
@@ -3896,6 +3935,8 @@ for (const { tile, json, i, ring, d, north } of want) {
   if (near && part) out.write(part, key);
   if (++made % 500 === 0) console.log(made, "of", want.length, `${((Date.now() - t0) / 1000).toFixed(0)} s`, JSON.stringify(tally));
 }
+flushTile();
+for (const t of ITEM_TILES) if (ROOMS_TILES && !tilesDone.has(t)) { tileNow = t; flushTile(); }
 for (const [key, m] of byTile) if (part) m.write(part, key);
 if (part && ONLY.includes("A") && ONLY.includes("B")) {
   const f = process.env.SF_ITEMS_OUT ?? join(HOME, "scratch-ref/sf-drive/work/houses/rooms_for_items.json");
