@@ -55,10 +55,10 @@ def clay(n=1024):
 
 
 def plaster(n=1024):
-    """2 m square: lime plaster over adobe, by hand: waves of the wall under it, trowel marks, sand, crazing and a few long cracks, patches of newer
+    """3 m square: lime plaster over adobe, by hand: waves of the wall under it, trowel marks, sand, crazing and a few long cracks, patches of newer
     plaster with a raised edge, small spalls down to the clay. Tinted by the vertex colour; mean albedo about 0.75"""
     r = np.random.default_rng(11)
-    px = n / 2.0                                                                           # pixels per metre
+    px = n / 3.0                                                                           # pixels per metre
     sand = blur(r.standard_normal((n, n)), .7)
     sand /= sand.std()
     wave, trowel, slow = noise(n, 4.4, 1), noise(n, 4.0, 3, 1.0, 1.8), noise(n, 2.2, 2)     # steep spectra: the slopes must come from the large forms
@@ -71,7 +71,7 @@ def plaster(n=1024):
     craze = iso(3.0, 3, .8) * smooth(noise(n, 2.0, 2), .66, .76)
     long = iso(3.4, 2, 1.1) * smooth(noise(n, 2.4, 1, 1, 3), .70, .78)
     crack = np.maximum(craze * .6, long) * (1 - patch)
-    spall = smooth(blur(noise(n, 2.4, 5), 2.0), .985, .995) * (1 - patch)
+    spall = smooth(blur(noise(n, 2.4, 5), 1.6), .990, .997) * (1 - patch)
     H = (.010 * (wave - .5) + .0016 * (trowel - .5) + .00008 * sand * (1 - .7 * patch) + .0010 * patch + .0005 * rim
          - .0024 * blur(crack, .6) - .0035 * blur(spall, 1.5))
     t = .755 * (1 + .05 * (slow - .5) + .008 * sand + .07 * patch - .03 * (trowel - .5))

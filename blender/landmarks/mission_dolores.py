@@ -21,7 +21,7 @@ RED = col("#6d2f24")
 HP = 1.70                                   # platform before the doors
 FY0, FY1, FY2 = -25.8, -27.1, -25.3         # towers, lower and upper storey of the front
 TX, TY, TH = 9.05, -22.65, 3.12             # towers
-A, ST, R_ = lambda: sheet_mat("plaster", 2.0), lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
+A, ST, R_ = lambda: sheet_mat("plaster", 3.0), lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
 CLAY = lambda: sheet_mat("lm_clay", 1.0, base="clay")
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)

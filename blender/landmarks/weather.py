@@ -526,9 +526,14 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
                 S[y] = run
             S *= .7 + .6 * fine_noise((H, W), (.8 * sy, max(1.2, .06 * sx)), 2)
             b *= 1 - f * k * np.clip(S, 0, 1.15)
+        # height above the ground, for the foot below and for the birds: they don't sit on steps and plinths
+        q = 6
+        U, V = np.meshgrid((np.arange(0, W + q, q) + .5) / sx + p["lo"][0], (np.arange(0, H + q, q) + .5) / sy + p["lo"][1])
+        pts = U[..., None] * p["u"] + V[..., None] * p["v"] + p["d"] * p["n"]
+        h = up2(below(pts.reshape(-1, 3), p["n"]).reshape(U.shape), ((U.shape[0] - 1) * q, (U.shape[1] - 1) * q))[:H, :W]
         # birds sit on ledges
         n = int(edge.sum() / max(sx * a, 1) / 7)
-        ys, xs = np.nonzero(edge > .6)
+        ys, xs = np.nonzero((edge > .6) & (h > 1.2))
         for _ in range(min(n, 40) if len(ys) else 0):
             q = R.integers(len(ys))
             l, r = int(R.uniform(.12, .7) * sy) + 1, max(.5, R.uniform(.015, .05) * sx)
@@ -536,10 +541,6 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
             g = np.exp(-((np.arange(W) - xs[q]) / r) ** 2)
             b[yy] += .16 * g[None] * np.linspace(.3, 1, len(yy))[:, None]
         # the foot: damp, splashed, scuffed
-        q = 6
-        U, V = np.meshgrid((np.arange(0, W + q, q) + .5) / sx + p["lo"][0], (np.arange(0, H + q, q) + .5) / sy + p["lo"][1])
-        pts = U[..., None] * p["u"] + V[..., None] * p["v"] + p["d"] * p["n"]
-        h = up2(below(pts.reshape(-1, 3), p["n"]).reshape(U.shape), ((U.shape[0] - 1) * q, (U.shape[1] - 1) * q))[:H, :W]
         nz = fine_noise((H, W), (.35 * sy, .5 * sx), 3)
         b *= 1 - k * (.30 * np.exp(-h / .16) + .22 * np.exp(-h / (.35 + 1.1 * nz)) * (.5 + nz))
         if "splash" in w:  # rain thrown up from the pavement: a darker band with a ragged top, single drops above it
@@ -547,6 +548,8 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
             top = hs * (.8 + .4 * fine_noise((1, W), (1, max(2.0, .5 * sx)), 2)[0])[None]
             drop = smooth(fine_noise((H, W), max(1.5, .025 * sx), 1), .62, .78) * np.exp(-np.clip(h - top, 0, None) / .12)
             b *= 1 - s * np.maximum(smooth(top - h, -.02, .04) * (.75 + .25 * nz), .8 * drop)
+            chip = smooth(fine_noise((H, W), max(1.5, .04 * sx), 1), .80, .86) * np.exp(-h / .30)     # knocked off near the pavement, the plaster dark below
+            b *= 1 - .9 * s * chip
     else:
         b *= 1 - .16 * k * fine_noise((H, W), 1.1 * sx, 3)
     if "blocks" in w and wall:
