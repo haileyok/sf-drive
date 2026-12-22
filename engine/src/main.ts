@@ -7,7 +7,7 @@ import { fetchPacked } from "./packed";
 import { mark } from "./mark";
 import { opening } from "./opening";
 import { sight } from "./sight";
-import { GENTLE } from "./stream";
+import { spent, timed } from "./gauge";
 import { coupe } from "./moves/coupe";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
@@ -76,7 +76,7 @@ async function main() {
   canvas.addEventListener("pointermove", (e) => { if (e.buttons) { v.yaw += e.movementX * 0.12; v.pitch = Math.max(-85, Math.min(85, v.pitch - e.movementY * 0.12)); } }); canvas.addEventListener("pointerdown", (e) => canvas.setPointerCapture(e.pointerId));
   canvas.addEventListener("wheel", (e) => { v.hour = (v.hour + e.deltaY * 0.002 + 24) % 24; e.preventDefault(); }, { passive: false });
   const coming = () => { const n = stream!.left().all; return n > 1e5 ? `, ${(n / 1e6).toFixed(0)} MB still to come` : ""; };
-  let told = 0, last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
+  let told = 0, waited = 0, last = performance.now(), busy = 0, reference = false, hour = v.hour, ms = 16; addEventListener("keydown", (e) => { if (e.code === "KeyR") void r.reference().then(() => { reference = !reference; }); if (/^Digit[0-7]$/.test(e.code)) r.part = Number(e.code[5]); });
   // as many pixels are traced as the card can do in time: watched for a while, changed seldom, for each change starts the picture's memory anew
   const target = num("ms", 11), fixed = q.has("share"); let since = 0; if (!fixed) live.share = 0.5;
   const suit = () => {
@@ -84,7 +84,7 @@ async function main() {
     const next = Math.max(0.3, Math.min(0.8, Math.round(now * Math.sqrt(target / t) * 20) / 20)); since = 0; if (Math.abs(next - now) > 0.04) { live.share = next; live.times = {}; }
   };
   // F: into the coupe and out of it
-  const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car) return; coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
+  let note = ""; const usualFov = v.fov, enter = () => { const car = coupe.car; if (!car || (!coupe.driving && !movers.here("coupe"))) { note = "the coupe is still on its way"; setTimeout(() => { note = ""; }, 4000); return; } coupe.driving = !coupe.driving; if (!coupe.driving) { const p = car.pose; v.x = p.x - Math.cos(p.yaw) * 1.9; v.z = p.z + Math.sin(p.yaw) * 1.9; eye = 1.7; v.yaw = (p.yaw * 180) / Math.PI; v.pitch = 0; v.fov = usualFov; } keys.clear(); };
   addEventListener("keydown", (e) => { if (e.code === "KeyF" && !e.repeat) enter(); });
   const frame = () => {
     requestAnimationFrame(frame); if (busy > 1) return; busy++; const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -92,16 +92,20 @@ async function main() {
       const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0), s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0), up = (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0), k = dt * (keys.has("ShiftLeft") ? 25 : 4), a = (v.yaw * Math.PI) / 180;
       v.x += (Math.sin(a) * f + Math.cos(a) * s) * k; v.z += (Math.cos(a) * f - Math.sin(a) * s) * k; eye = Math.max(0.3, eye + up * k); v.y = ground(v.x, v.z) + eye;
     }
-    if (!reference) { movers.step(dt, [v.x, v.y, v.z]); if (coupe.driving) { const c = coupe.car!.camera(coupe.hands!.view, dt); v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; } }
-    stream?.update([v.x, v.y, v.z], GENTLE, v.yaw); r.look(v); if (reference) r.pass(); else { r.skyTick(dt); live.draw(true); suit(); } r.develop(ctx.getCurrentTexture()); void device.queue.onSubmittedWorkDone().then(() => { busy--; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
+    if (!reference) { timed("move", () => movers.step(dt, [v.x, v.y, v.z])); if (coupe.driving) { const c = coupe.car!.camera(coupe.hands!.view, dt); v.x = c.x; v.y = c.y; v.z = c.z; v.yaw = c.yaw; v.pitch = c.pitch; v.fov = c.fov; } }
+    timed("stream", () => stream?.update([v.x, v.y, v.z], stream.gentle, v.yaw)); timed("look", () => r.look(v)); if (reference) r.pass(); else { timed("sky", () => r.skyTick(dt)); timed("draw", () => live.draw(true)); suit(); } timed("develop", () => r.develop(ctx.getCurrentTexture())); const sent = performance.now(); void device.queue.onSubmittedWorkDone().then(() => { busy--; waited = performance.now() - sent; }); ms = ms * 0.95 + dt * 50; hour = v.hour;
     if (++told % 6) return; const clockText = `${Math.floor(hour)}:${String(Math.floor((hour % 1) * 60)).padStart(2, "0")}`, how = reference ? `reference, ${r.passes} paths a pixel` : `${(1000 / ms).toFixed(0)} pictures a second, card ${(live.times.all ?? 0).toFixed(1)} ms, ${live.w} x ${live.h} traced${stream ? `, ${(stream.drawn.triangles / 1e6).toFixed(1)} M triangles${coming()}` : ""}`;
-    $("info").textContent = coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, R for the reference`;
+    $("info").textContent = note ? note : coupe.driving ? `${Math.abs(coupe.car!.pose.speed * 2.23694).toFixed(0)} mph  ·  W S gas and brake, A D steer, Space hand brake, C camera, L lamps, Q E blinkers, F get out  ·  ${how}  ·  ${clockText}` : `${how}  ·  ${clockText}  ·  W A S D walk, Shift fast, drag to look, wheel for the hour, F into the red coupe, R for the reference`;
   };
   r.play(); if (scene.pictures) scene.pictures.hurry = false; frame();
-  // tells the server how it runs here: numbers only
-  const paces: number[] = []; let lastT = performance.now(); const tick = () => { const now = performance.now(); paces.push(now - lastT); lastT = now; requestAnimationFrame(tick); }; tick();
-  const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }) }).catch(() => undefined); };
+  // tells the server how it runs here: numbers only. Frames that came late are listed with what was done in them, and a very late one is told at once
+  const paces: number[] = [], slow: Record<string, number>[] = []; let lastT = performance.now(), cried = 0;
+  const tick = () => { const now = performance.now(), ms = now - lastT; lastT = now; requestAnimationFrame(tick); if (document.hidden) return; paces.push(ms); if (ms > 45) { slow.push({ ms: Math.round(ms), card: Math.round(waited), ...Object.fromEntries(Object.entries(spent).filter(([, t]) => t > 1).map(([k, t]) => [k, Math.round(t)])), left: Math.round(stream ? stream.left().all / 1e6 : 0), pics: scene.pictures?.left ?? 0 }); if (ms > 400 && now - cried > 4000) { cried = now; pace("engine-slow"); } } for (const k in spent) delete spent[k]; }; tick();
+  const tell = (what: string, more: object) => { void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what, ...more }), keepalive: true }).catch(() => undefined); };
   const L = adapter.limits; tell("engine-start", { loaded: Math.round(performance.now() - t0), card: `${adapter.info.vendor} ${adapter.info.architecture}`, size: [canvas.width, canvas.height], limits: { sampled: L.maxSampledTexturesPerShaderStage, storage: L.maxStorageBuffersPerShaderStage, binding: L.maxStorageBufferBindingSize, buffer: L.maxBufferSize }, features: [...adapter.features].join(" "), errors });
-  setInterval(() => { if (document.hidden || paces.length < 30) { paces.length = 0; return; } const p = paces.splice(0).sort((a, b) => a - b), q = (x: number) => Math.round(p[Math.floor((p.length - 1) * x)] * 10) / 10; tell("engine-pace", { n: p.length, median: q(0.5), p95: q(0.95), worst: q(1), card: Object.fromEntries(Object.entries(live.times).map(([k, v]) => [k, Math.round(v * 100) / 100])), traced: [live.w, live.h], size: [canvas.width, canvas.height], hour: v.hour, errors }); }, 10000);
+  // how fast this browser runs plain script: some do without a compiler
+  let x = 0; const t1 = performance.now(); for (let i = 0; i < 1e6; i++) x = (x * 31 + i) % 1000003; const script = Math.round((performance.now() - t1) * 10) / 10 + (x < 0 ? 1 : 0);
+  function pace(what: string) { if (!paces.length) return; const p = paces.splice(0).sort((a, b) => a - b), q = (x: number) => Math.round(p[Math.floor((p.length - 1) * x)] * 10) / 10; tell(what, { n: p.length, median: q(0.5), p95: q(0.95), worst: q(1), slow: slow.splice(0).sort((a, b) => b.ms - a.ms).slice(0, 8), rates: stream?.gauge.rates, script, card: Object.fromEntries(Object.entries(live.times).map(([k, v]) => [k, Math.round(v * 100) / 100])), traced: [live.w, live.h], size: [canvas.width, canvas.height], hour: v.hour, at: [Math.round(v.x + ORIGIN[0]), Math.round(v.z + ORIGIN[2]), Math.round(v.yaw), coupe.driving ? 1 : 0], errors }); }
+  setInterval(() => pace("engine-pace"), 10000); addEventListener("pagehide", () => pace("engine-pace"));
 }
 main().catch((e: Error) => { console.error(e.message); void fetch("/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ what: "engine-failed", why: e.message.slice(0, 1500) }) }).catch(() => undefined); window.__failed = e.message; $("load").hidden = false; $("what").textContent = e.message; });

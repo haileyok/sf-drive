@@ -3,6 +3,7 @@
  * a unit; units come in packs over the line, are opened in workers, get their full size on the card (wgsl/unit.wgsl), and leave it when something else needs the room.
  */
 import unitCode from "../wgsl/unit.wgsl?raw";
+import { Gauge } from "./gauge";
 import type { Ask, Got } from "./load.worker";
 import type { Job, Laid } from "./tree.worker";
 import { fetchPacked } from "./packed";
@@ -17,8 +18,8 @@ type Unit = [number, number, number, number, number, number, number, number, num
 interface CellsJson { levels: { size: number; from: number }[]; /** the level that does for a first picture of what is near */ first: number; cells: Cell[]; units: Unit[]; packs: number[]; kinds: number[][]; moving: { name: string; kind: number }[]; most: [number, number, number]; /** where the eye may be: x, z, x, z */ block?: number[] }
 /** What one sees from where one starts, in one small file (engine/tools/opening.mjs): place and compass | its units: place in the file, bytes, corners, triangles, nodes, box | thing or -1 and unit | pictures: number, size, place, bytes */
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
-/** Bytes that go onto the card in one picture while one plays. */
-export const GENTLE = 5e6;
+/** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
+export const GENTLE = 1.5;
 const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
@@ -29,13 +30,13 @@ class Room {
 }
 
 export class Stream {
-  scene!: Scene; masks!: Masks; /** the materials, and the pictures of those with more than four */ mats!: Uint32Array; refs!: Uint32Array; /** compressed bytes that came so far */ bytes = 0; /** units drawn, triangles in them, things */ drawn = { units: 0, triangles: 0, things: 0 };
+  scene!: Scene; gauge!: Gauge; masks!: Masks; /** the materials, and the pictures of those with more than four */ mats!: Uint32Array; refs!: Uint32Array; /** compressed bytes that came so far */ bytes = 0; /** units drawn, triangles in them, things */ drawn = { units: 0, triangles: 0, things: 0 };
   private j!: CellsJson; private state!: Uint8Array; private place!: Int32Array; private used!: Float64Array; private rooms!: Room[]; private things!: Float32Array<ArrayBuffer>; private thingsU!: Uint32Array; private device!: GPUDevice; private roots: number[] = []; private open = new Set<number>();
-  private loaders: Worker[] = []; private flying = 0; private got: { unit: number; data: ArrayBuffer }[] = []; private pipes!: GPUComputePipeline[]; private layout!: GPUBindGroupLayout; private trees!: Worker; private building: { units: Set<number>; triangles: number; list: [number, number, number][] } | null = null; /** cell, thing or -1, unit of everything that is drawn now */ list: [number, number, number][] = []; private onCard = new Set<number>(); private changed = true; private at: [number, number, number] = [NaN, 0, 0]; private asked = 0; private pinned: [number, number][] = []; private last = 0;
+  private loaders: Worker[] = []; private flying = 0; private got: { unit: number; data: ArrayBuffer }[] = []; private pipes!: GPUComputePipeline[]; private layout!: GPUBindGroupLayout; private trees!: Worker; private building: { units: Set<number>; triangles: number; list: [number, number, number][] } | null = null; /** cell, thing or -1, unit of everything that is drawn now */ list: [number, number, number][] = []; private onCard = new Set<number>(); private changed = true; private at: [number, number, number] = [NaN, 0, 0]; private asked = 0; /** what moves: unit, level, whether it is the car one drives, which comes first */ private pinned: [number, number, boolean][] = []; private last = 0;
   private most = 8192;
 
   static async open(device: GPUDevice, base: string, json: SceneJson, eye: [number, number, number], yaw: number): Promise<Stream> {
-    const s = new Stream(), file = (f: string) => fetchPacked(`${base}/${f}`); s.base = base; s.device = device;
+    const s = new Stream(), file = (f: string) => fetchPacked(`${base}/${f}`); s.base = base; s.device = device; s.gauge = new Gauge(device);
     const [cells, things, mats, recs, refs, sight] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin"].map((f) => file(f).then((r) => r.arrayBuffer())), file("sight.bin").then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
     if (!new URLSearchParams(location.search).has("noopening")) { const o = await fetch(`${base}/opening.json`).then((r) => (r.ok ? r.json() as Promise<Opening> : null)).catch(() => null); if (o && Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]) < 0.5 && Math.abs(((yaw - o.at[3] + 540) % 360) - 180) < 8) { s.opening = o; s.extra = cells.units.length; for (const u of o.units) cells.units.push([cells.packs.length, ...u] as Unit); } }
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);
@@ -53,7 +54,7 @@ export class Stream {
     s.pipes = await Promise.all(["corners", "triangles", "branches", "edges"].map((entryPoint) => device.createComputePipelineAsync({ layout: pl, compute: { module, entryPoint } })));
     s.loaders = Array.from({ length: 4 }, () => { const l = new Worker(new URL("./load.worker.ts", import.meta.url), { type: "module" }); l.onmessage = (e: MessageEvent<Got>) => { const m = e.data; if ("data" in m) s.got.push(m); else if ("bytes" in m) s.bytes += m.bytes; else { console.warn("a part of the city didn't come:", m.failed); for (const u of m.units) { s.state[u] = NOT; s.flying -= s.j.units[u][2]; } s.changed = true; } }; return l; });
     s.trees = new Worker(new URL("./tree.worker.ts", import.meta.url), { type: "module" }); s.trees.onmessage = (e: MessageEvent<Laid>) => s.show(e.data); { const boxes = new Float32Array(n * 6); cells.units.forEach((u, i) => { for (let k = 0; k < 6; k++) boxes[i * 6 + k] = u[6 + k]; }); s.trees.postMessage({ things: s.things, boxes } satisfies Job, [boxes.buffer]); }
-    for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l]); });
+    for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, m.name.startsWith("coupe/")]); });
     return s;
   }
   private base = ""; private tell: ((name: string, level: number, node: number, tri: number, box: number[]) => void) | null = null;
@@ -81,11 +82,13 @@ export class Stream {
     const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2], sees = d < 24 || (x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z) && this.visible(c));
     const first = c[0] >= this.j.first ? Math.min(d, BEFORE - 100) + (sees ? 0 : BEFORE) : 2 * BEFORE + d * 10 + (this.j.first - c[0]) * 60 + (sees ? 0 : 1000), here = this.need(c[5], first); for (let k = c[6]; k < c[6] + c[7]; k++) this.need(this.j.kinds[this.thingsU[k * 16 + 12]][c[0]], first + 40); return here; }
 
+  /** Bytes that may go onto the card in one picture while one plays. */
+  get gentle(): number { return Math.max(2e5, Math.min(8e6, this.gauge.room("unpack", GENTLE, 5e5))); }
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
     const a = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; if (a[0] * this.ahead[0] + a[1] * this.ahead[1] < 0.85) { this.ahead = a; if (this.want.size) this.changed = true; }
     this.now = performance.now(); this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
-    if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l] of this.pinned) this.need(u, BEFORE + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
+    if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l, mine] of this.pinned) this.need(u, mine ? BEFORE + l : BEFORE + 3 + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
   }
   /** the opening, while it is what one sees */ opening: Opening | null = null; private extra = 0;
   /** Waits until what one looks at first is there, if only coarsely, and in the tree. */
@@ -130,11 +133,11 @@ export class Stream {
         this.now_ = g = { unit: u, data: c.data, raw, how, place, sent: 0, todo, k: 0, group: d.createBindGroup({ layout: this.layout, entries: [how, raw, S.verts, S.tris, S.nodes, S.btris, S.words].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 32 } })) }) };
       }
       const left = g.data.byteLength - g.sent; if (left) { const n = Math.min(left, Math.max(65536, Math.ceil(most / 4) * 4)); d.queue.writeBuffer(g.raw, g.sent, g.data, g.sent, n); g.sent += n; most -= n; if (n < left) break; }
-      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); const pass = enc.beginComputePass(); while (g.k < g.todo.length && most > 0) { const [step, , n, cost] = g.todo[g.k]; pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [g.k * 256]); pass.dispatchWorkgroups(Math.ceil(n / (step === 2 ? 64 : 256) / (step === 0 ? 32 : 1))); most -= cost; g.k++; } pass.end(); }
+      if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const [step, , n, cost] = g.todo[g.k]; pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [g.k * 256]); pass.dispatchWorkgroups(Math.ceil(n / (step === 2 ? 64 : 256) / (step === 0 ? 32 : 1))); most -= cost; g.k++; } pass.end(); }
       if (g.k < g.todo.length) break;
       const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.tell?.(m.name, l, p[2], p[1], q.slice(6)); }
     }
-    if (enc) d.queue.submit([enc.finish()]); for (const b of done) b.destroy();
+    if (enc) this.gauge.send(enc); for (const b of done) b.destroy();
   }
   private fit(n: number[]): number[] | null {
     let old: number[] | null = null;

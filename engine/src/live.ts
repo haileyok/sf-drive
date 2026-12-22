@@ -3,6 +3,7 @@ import liveCode from "../wgsl/live.wgsl?raw";
 import cleanCode from "../wgsl/clean.wgsl?raw";
 import hairCode from "../wgsl/hair.wgsl?raw";
 import { SLOTS } from "./pictures";
+import { timed } from "./gauge";
 import { shared } from "./programs";
 import type { Movers } from "./movers";
 import { pipeline, type Renderer } from "./renderer";
@@ -61,7 +62,7 @@ export class Live {
     const [A, B] = this.tmp; step("settle", "remember", this.noisy, A, 0, { was: this.hist[old] }); step("smooth_", "smooth", A, this.hist[cur], 0); step("smooth_", "smooth", this.hist[cur], A, 1); step("smooth_", "smooth", A, B, 2); step("smooth_", "smooth", B, A, 3); step("smooth_", "smooth", A, B, 4);
     step("compose", "compose", r.part === 7 ? this.noisy : B, N[2], 0, { to: this.colour }); step("gather", "gather", N[3], N[2], 0, { from: this.colour, old: this.kept[old], to: this.kept[cur], out: r.sum }, Math.ceil(r.width / 8), Math.ceil(r.height / 8));
     if (time && this.query && !this.reading) { enc.resolveQuerySet(this.query, 0, this.names.length * 2, this.qBuf, 0); enc.copyBufferToBuffer(this.qBuf, 0, this.qRead, 0, 256); }
-    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; r.scene.pictures?.update(this.cells, CELLS * 32);
+    d.queue.submit([enc.finish()]); this.frame++; this.anew = 0; timed("pics", () => r.scene.pictures?.update(this.cells, CELLS * 32));
     if (time && this.query && !this.reading) { this.reading = true; const names = this.names; void this.qRead.mapAsync(GPUMapMode.READ).then(() => { const q = new BigInt64Array(this.qRead.getMappedRange()), t: Record<string, number> = {}; names.forEach((m, i) => { t[m] = (t[m] ?? 0) + Number(q[i * 2 + 1] - q[i * 2]) / 1e6; }); t.all = Number(q[names.length * 2 - 1] - q[0]) / 1e6; for (const m in t) this.times[m] = this.times[m] === undefined ? t[m] : this.times[m] * 0.9 + t[m] * 0.1; this.qRead.unmap(); this.reading = false; }); }
   }
 }

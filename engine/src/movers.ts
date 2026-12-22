@@ -39,6 +39,8 @@ export class Movers {
     this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S), s.nodes].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   }
   private ready!: Uint8Array;
+  /** Is everything of one of them on the card, at least coarsely? */
+  here(name: string): boolean { for (const [k, i] of this.meshes) if (k.startsWith(`${name}/`) && !this.ready.subarray(i * LEVELS, i * LEVELS + LEVELS).some((r) => r)) return false; return this.any; }
   private lamps = new Float32Array(MOVING_LIGHTS * 16);
 
   /** One step in time; to be called before the frame is drawn. */
