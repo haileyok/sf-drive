@@ -32,6 +32,8 @@ def main():
                 print(f"{'ok ' if not inside and not houses else 'BAD'} the coupe{'':34s} houses {houses:3d}  in {','.join(inside) or '-'}")
                 bad += bool(inside or houses)
             continue
+        if me["name"].startswith("the player's hair"):
+            continue                                           # her hair goes with her body, which is checked
         feet = p[:, 1].min()
         low = p[p[:, 1] < feet + .02]
         g = ground.at(low[:, 0], low[:, 2])
@@ -42,7 +44,7 @@ def main():
         ok = houses == 0 and not inside and (sitting or (np.nanmin(gap) > -.01 and np.nanmin(gap) < .01))
         bad += not ok
         print(f"{'ok ' if ok else 'BAD'} {me['name'][:44]:44s} houses {houses:3d}  in {','.join(inside) or '-':24s} soles {np.nanmin(gap):+.3f} .. {np.nanmax(gap):+.3f} m")
-    print(f"{sum(not j['meshes'][i['mesh']]['name'].startswith('coupe ') for i in j['instances'])} people and the coupe, {bad} with something wrong")
+    print(f"{sum(not j['meshes'][i['mesh']]['name'].startswith(('coupe ', "the player's hair")) for i in j['instances'])} people and the coupe, {bad} with something wrong")
 
 
 if __name__ == "__main__":
