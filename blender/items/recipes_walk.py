@@ -562,7 +562,7 @@ def scarf_ladder(k):
     price(k, k.each(["WOOL $18", "SILKY! $9", "SHAWLS", "BLANKETS $30", "RUGS FROM $45"]), W * .22 if n < 4 else -.3, yb(H) - (.03 if n < 4 else -.0), H + (.07 if n < 4 else .10), .28, .12)
 
 
-@kind("toy_tiers", 5, OUT, "shop goods", scale=(1, 1), budget=8500, coarse=1100, back=True)
+@kind("toy_tiers", 5, OUT, "shop goods", scale=(1, 1), budget=8500, coarse=1500, back=True, own=(3,))
 def toy_tiers(k):
     """steps covered with cloth or paint, on them 0 cars of the cable line, 1 globes with snow in them, 2 mugs, 3 little wooden houses in a row, 4 paper fans and small drums"""
     n = k.n
@@ -637,7 +637,16 @@ def toy_tiers(k):
                 c, t = pal[(j * 3 + i * 5) % 8], ("#efe9d8", "#e6dfc8")[j % 2]
                 h = k.u(.105, .135)
                 C, T = Mat("paint", c, .5, wear=.05, dirt=.1), Mat("paint", t, .5, wear=0, dirt=.1)
-                with k.at(x + w / 2, y, z, rz=k.u(-6, 6)):
+                rz = k.u(-6, 6)
+                if k.lod:                        # a gable house and the dark of its windows: larger ones in their place would be the first thing one sees change
+                    q, d = w / 2 - .003, .044
+                    with k.at(x + w / 2, y, z, rz=rz):
+                        k.add([(-q, -d, 0), (q, -d, 0), (q, -d, h), (0, -d, h + w * .6), (-q, -d, h), (q, d, 0), (q, d, h), (0, d, h + w * .6), (-q, d, 0), (-q, d, h)], [[0, 1, 2, 3, 4], [1, 5, 6, 2], [8, 0, 4, 9]], C, solid=False)
+                        k.add([(-w / 2, -d - .008, h), (0, -d - .008, h + w * .62), (w / 2, -d - .008, h), (-w / 2, d, h), (0, d, h + w * .62), (w / 2, d, h)], [[0, 1, 4, 3], [1, 2, 5, 4]], Mat("paint", "#4a4038", .6), solid=False)
+                        k.add([(-w * .32, -d - .002, h * .22), (-w * .08, -d - .002, h * .22), (-w * .08, -d - .002, h * .86), (-w * .32, -d - .002, h * .86), (w * .13, -d - .002, h * .04), (w * .35, -d - .002, h * .04), (w * .35, -d - .002, h * .78), (w * .13, -d - .002, h * .78)], [[0, 1, 2, 3], [4, 5, 6, 7]], Mat("paint", "#5f6264", .5), solid=False)
+                    x, j = x + w + .006, j + 1
+                    continue
+                with k.at(x + w / 2, y, z, rz=rz):
                     k.box((0, 0, h / 2), (w - .006, .080, h), C, .001)
                     with k.at(0, .040, h, rx=90):
                         k.prism([(-w / 2, 0), (w / 2, 0), (0, w * .62)], 0, .080, Mat("paint", "#4a4038", .6), .0)
@@ -1135,7 +1144,7 @@ def lucky_bamboo(k):
         price(k, "LUCK  $4", 0, -.218, .275, .22, .08)
 
 
-@kind("paper_parasols", 4, OUT, "shop goods", scale=(1, 1), budget=8000, coarse=1000)
+@kind("paper_parasols", 4, OUT, "shop goods", scale=(1, 1), budget=8000, coarse=1500, own=(0, 1))
 def paper_parasols(k):
     """0 a jar of parasols, one open above it, 1 three open ones on a stand, 2 kites and wind socks on a pole, 3 umbrellas with ruffles hung by their crooks"""
     n = k.n
@@ -1154,7 +1163,7 @@ def paper_parasols(k):
             col = np.where((v > .93)[:, None], lin(c2), lin(c) * (.92 + .16 * (np.floor(u * ribs) % 2))[:, None])
             col = np.where(((v > .46) & (v < .62))[:, None], lin(c2) if blossoms else lin(c) * .6, col)
             return col
-        k.grid(f, ribs * 2, 13, Mat("paper", "#ffffff", .55, wear=0, dirt=.05, dust=.05), tint=t, closed_u=True, thick=.0012)
+        k.grid(f, ribs * 2, 13, Mat("paper", "#ffffff", .55, wear=0, dirt=.05, dust=.05), tint=t, closed_u=True, thick=.0012 if not k.lod else 0)
         for i in range(ribs):
             a = i * TAU / ribs
             k.beam((.03 * math.cos(a), .03 * math.sin(a), -.008), (R * .98 * math.cos(a), R * .98 * math.sin(a), -rise * R - .006), .004, .0022, BAMBOO, bev=0, detail=i % 2 > 0)

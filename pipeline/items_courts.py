@@ -13,7 +13,7 @@ import items_ground
 from items_windows import street
 from common import OUT, WORK
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_base import masks
 
 OPEN = {"path", "paved", "park", "lawn", "soil", "bed", "median", "asphalt"}
@@ -386,7 +386,7 @@ def art(P, near):
             what = ("drinking_fountain", None, .4)
         if not what or what[0] not in P.cat:
             continue
-        for a in range(17):                                                            # at the place itself, or as near to it as there is room
+        for a in range(41 if what[0] == "heart_sculpture" else 17):                    # at the place itself, or as near to it as there is room
             r, h = (0, 0) if not a else (.8 + .8 * ((a - 1) // 8), (a - 1) % 8 * np.pi / 4)
             s = p + r * np.array([np.sin(h), np.cos(h)])
             if items_ground.name(s) not in OPEN | {"sidewalk"} or masks().curb(*s) > -.7 or masks().in_building(*s) or not P.free(s, what[2] + .3):

@@ -190,7 +190,8 @@ function building(b: Building, rows: Row[], tile: string): void {
         return 0;
       };
       if (o.kind === "garage") {
-        beside("wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1); beside("exit_warning", home && b.units < 4 ? 0.02 : 0.26);
+        beside(has("garage_sign") && rnd(b.seed, 90300) < 0.7 ? "garage_sign" : "wall_sign", 0.34); beside("flood_light", 0.12); beside("porch_lamp", 0.16); beside("camera", 0.05); beside("house_number", 0.1); beside("exit_warning", home && b.units < 4 ? 0.02 : 0.26);
+        if (has("garage_mirror") && rnd(b.seed, 90310) < 0.025) beside("garage_mirror", 1);
         continue;
       }
       const side = r() < 0.5 ? -1 : 1, lamp = r();
@@ -200,7 +201,7 @@ function building(b: Building, rows: Row[], tile: string): void {
       }
       beside("house_number", home ? 0.93 : 0.55, -side);
       if (b.units > 3) { beside("intercom", 0.85, side); beside("letter_box", 0.2); } else if (home) { beside("doorbell", 0.85, side); if (!beside("letter_box", 0.5)) beside("mail_slot", 0.35); }
-      beside("camera", 0.1); beside("key_box", 0.07); beside("wall_plaque", 0.02); beside("wall_sign", home ? 0.05 : 0.12);
+      beside("camera", 0.1); beside("key_box", 0.07); beside("wall_plaque", 0.02); beside(home && has("door_sign") ? "door_sign" : "wall_sign", home ? 0.11 : 0.12);
       if (shop) { beside("menu_case", 0.16); beside("wall_ashtray", 0.08); }
       if (home && has("house_flag") && rnd(b.seed, 90001) < (castro ? 0.13 : 0.035)) {
         const c = CAT.house_flag;
@@ -249,7 +250,8 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     // ---- pipes, meters and what installers leave
     const edge = r() < 0.5 ? 0.13 : len - 0.13;
-    if (has("downspout") && r() < (res() ? 0.42 : 0.3)) { const look = r(); for (const u of [edge, len - edge]) if (fix("downspout", u, groundAt(w, u, len), look)) break; }
+    // these pipes are one storey high: only where the wall is no higher. The fronts of higher houses have rain pipes of their own (relief.ts)
+    if (has("downspout") && r() < 0.36 && tall < 5.2) { const look = r(); for (const u of [edge, len - edge]) if (fix("downspout", u, groundAt(w, u, len), look)) break; }
     const n = Math.max(1, Math.round(len / 9));
     for (let q = 0; q < n; q++) {
       const a = (len * q) / n + 0.1, e = (len * (q + 1)) / n - 0.1;
@@ -268,6 +270,8 @@ function building(b: Building, rows: Row[], tile: string): void {
     }
     // ---- at the windows
     const boxes = home && r() < 0.11, cool = b.units > 3 ? 0.035 : 0.012, look = r();
+    const garden = has("window_garden") && rnd(b.seed, 90200) < 0.62, sort = Math.floor(rnd(b.seed, 90201) * 8);      // one sort of box on a house, planted in its two ways in turn
+    let hung = 0;
     for (const q of face.windows()) {
       const wide = q.u1 - q.u0, uc = (q.u0 + q.u1) / 2, y = q.v0 - groundAt(w, uc, len);
       if (wide > 0.72 && wide < 1.35 && q.v1 - q.v0 > 0.9 && y > 2.6) {
@@ -276,7 +280,7 @@ function building(b: Building, rows: Row[], tile: string): void {
           let at = -1e9;
           const i0 = Math.floor((uc - 0.5) / CELL), i1 = Math.floor((uc + 0.5) / CELL), j0 = Math.floor((q.v0 - 0.55 - face.v0) / CELL), j1 = Math.floor((q.v0 - 0.12 - face.v0) / CELL);
           for (let j = Math.max(0, j0); j <= j1; j++) for (let i = Math.max(0, i0); i <= Math.min(face.nu - 1, i1); i++) at = Math.max(at, face.h[j * face.nu + i]);
-          if (at > -0.6 && at < 1.3) put("flower_box", F, uc, q.v0 - 0.3, at, Math.min(0.999, look + 0.2 * r()));
+          if (at > -0.6 && at < 1.3) { const l = Math.min(0.999, look + 0.2 * r()); if (garden) put("window_garden", F, uc, q.v0 - 0.3, at, (sort * 2 + (hung++ % 2) + 0.5) / CAT.window_garden.looks); else put("flower_box", F, uc, q.v0 - 0.3, at, l); }
         }
       }
     }
@@ -510,10 +514,6 @@ function building(b: Building, rows: Row[], tile: string): void {
     key = kept;
   }
 
-  function res(): boolean {
-    return home;
-  }
-
   function roof(part: Building["parts"][number]): void {
     if ((part.roof && part.roof.type !== "flat") || b.style === "church" || b.style === "shed") return;
     const R = part.ring, y = part.y1;
@@ -537,6 +537,7 @@ function building(b: Building, rows: Row[], tile: string): void {
     for (let i = 0; i < want; i++) {
       let sum = 0;
       const weight = (k: string, q: Kind) => {
+        if (y - b.base < 7 && /cell_antenna|radio_mast|big_dish|water_tank|cooling_tower/.test(k)) return 0; // the roof of a kiosk or a pavilion doesn't bear these
         const big = /air_handler|roof_duct|water_tank|cell_antenna|exhaust_fan/.test(k), small = /chimney|flue|turbine|tv_antenna|skylight|roof_vent|solar/.test(k);
         return ((q.places.roof * (home ? (big ? 0.04 : small ? 1.5 : 0.8) : big ? 1 : 0.6)) * (k === "water_tank" ? 0.12 : k === "roof_hatch" ? 0.4 : 1)) / (1 + 1.5 * (used[k] ?? 0));
       };

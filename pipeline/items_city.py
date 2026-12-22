@@ -12,7 +12,7 @@ import shapely
 import items_ground
 from common import RAW, WORK, ll_to_xz
 from items_rnd import rnd
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_base import masks
 
 RING, PIECES = 4.45, 24                                                                # as in recipes_city.py

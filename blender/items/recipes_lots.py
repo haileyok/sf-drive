@@ -181,35 +181,72 @@ def squeegee_stand(k):
             k.tube([(0, 0, 0), (0, 0, .50)], .010, Mat("wood", "#a5814d", .7, wear=.4, dirt=.4), 7), k.box((0, 0, .02), (.03, .15, .03), RUBBER, .005)
 
 
-@kind("pay_station", 4, {}, "parking", scale=(1, 1), budget=4800, coarse=360, lit=True)
+@kind("pay_station", 4, {}, "parking", scale=(1, 1), budget=5600, coarse=420, lit=True)
 def pay_station(k):
-    """the machine that takes the money for a lot: 0 with a small roof of solar cells, 1 grey, 2 old yellow, 3 a slim one with a light on top"""
+    """the machine that takes the money for a lot: 0 with a short wide panel of solar cells close above the head, 1 grey, 2 old yellow, 3 a slim one with a light on top.
+    In front a screen, keys, a slot for cards, one for coins, one for the ticket and a bowl for change; behind a door for the man who empties it"""
     a = k.each(["#2f4a5f", "#8d9294", "#c79a1e", "#3a3d42"])
     A = pc(a)
     k.box((0, 0, .04), (.5, .42, .08), CONCRETE, .01)
     H = k.each([1.62, 1.5, 1.45, 1.75])
     w = .36 if k.n != 3 else .28
     k.box((0, 0, .08 + H / 2), (w, .30, H), A, .03, (2, 2, 5))
+    k.box((0, -.01, .08 + H + .015), (w + .05, .36, .03), A, .008)                        # the hood over it all
     f = -.151
     k.box((0, f, .08 + H * .70), (w - .06, .012, H * .42), pc("#d8d6ce") if k.n != 1 else BLACK, .008)
-    screen(k, 0, .08 + H * .80, .17, .10, f - .006, "#b8cf9a")
+    k.box((0, f - .03, .08 + H * .905), (w - .04, .07, .012), A, .003)                     # a peak over the screen against the sun
+    sz = .08 + H * .80                                                                     # the screen: a dim page of the lot's own, or asleep and dark in daylight
+    k.box((0, f - .010, sz), (.215, .01, .145), Mat("plastic", "#0c0d0e", .3, wear=.15, dirt=.35), .004)
+    if k.n in (1, 2):
+        k.box((0, f - .0155, sz), (.17, .002, .10), Mat("plastic", "#0b0d0f", .06, wear=0, dirt=.25), 0)
+    else:
+        bg, ink = k.each([("#8fa886", "#16201a"), None, None, ("#9eb2c4", "#131a24")])
+        k.box((0, f - .0155, sz), (.17, .002, .10), Mat("ceramic", lin(bg) * .16, .08, wear=0, dirt=.2, glow=True), 0)
+        k.box((0, f - .0167, sz + .039), (.17, .0004, .022), Mat("plastic", ink, .3, wear=0, dirt=0), 0, detail=True)          # a bar along the top
+        words(k, "ZONE 4172", "Inter", .0085, bg, -.045, f - .0171, sz + .038, .07, detail=True, deep=.0003)
+        words(k, "ENTER PLATE", "Inter", .016, ink, 0, f - .0167, sz + .005, .15, detail=True, deep=.0003)
+        words(k, "$3.50 / HOUR   MAX 4 HRS", "Inter", .0085, ink, 0, f - .0167, sz - .026, .15, detail=True, deep=.0003)
     for i in range(4):
         for j in range(3):
-            k.box(((j - 1) * .034 - .04, f - .012, .08 + H * .70 - i * .03), (.025, .01, .021), STEEL, .002, detail=True)
-    k.box((.085, f - .01, .08 + H * .67), (.05, .02, .03), BLACK, .004), k.box((.085, f - .01, .08 + H * .60), (.012, .008, .035), BLACK, .001)
-    k.box((0, f - .008, .08 + H * .52), (.16, .03, .07), BLACK, .008)
-    words(k, "PAY HERE", "ArchivoBlack", .034, "#f3efe4", 0, f + .0002, .08 + H * .40, w * .8), words(k, "ZONE 4172", "Inter", .026, "#f3efe4", 0, f + .0002, .08 + H * .355, w * .7, detail=True)
-    if k.n == 0:
-        k.tube([(0, .03, H + .06), (0, .03, H + .32)], .02, GALV, 9)
-        with k.at(0, .03, H + .35, rx=24):
-            k.box((0, 0, 0), (.42, .30, .02), GALV, .004), k.box((0, 0, .0105), (.40, .28, .002), Mat("ceramic", "#101c33", .1, wear=0, dirt=.3), 0)
+            k.box(((j - 1) * .034 - .04, f - .012, .08 + H * .70 - i * .03), (.025, .01, .021), STEEL, .003)
+    k.box((-.04, f - .012, .08 + H * .70 + .035), (.10, .006, .02), Mat("plastic", "#2e6b3a", .4, wear=.2), .002)   # green key and red key below the others
+    k.box((.085, f - .015, .08 + H * .67), (.06, .03, .045), BLACK, .006), k.box((.085, f - .031, .08 + H * .672), (.042, .003, .004), Mat("plastic", "#0b0b0c", .3), 0)       # card reader and its slot
+    k.box((.085, f - .015, .08 + H * .62), (.035, .02, .03), STEEL, .004), k.box((.085, f - .026, .08 + H * .62), (.005, .002, .02), BLACK, 0)        # the coins go in here
+    k.box((0, f - .008, .08 + H * .52), (.16, .03, .07), BLACK, .008), k.box((0, f - .024, .08 + H * .53), (.11, .002, .006), Mat("plastic", "#050505", .3), 0)       # the ticket comes out here
+    k.box((0, f - .02, .08 + H * .25), (.12, .05, .07), STEEL, .006), k.box((0, f - .046, .08 + H * .245), (.10, .002, .05), Mat("plastic", "#09090a", .4), 0)        # bowl for the change
+    words(k, "PAY HERE", "ArchivoBlack", .034, "#f3efe4", 0, f + .0002, .08 + H * .40, w * .8), words(k, "ZONE 4172", "Inter", .026, "#f3efe4", 0, f + .0002, .08 + H * .355, w * .7)
+    words(k, "1 TICKET  2 PAY  3 TAKE IT", "Inter", .014, "#f3efe4", 0, f + .0002, .08 + H * .31, w * .78, detail=True)
+    b = .151                                                                               # behind: the service door, its lock and hinges, a grille and the number of the machine
+    with k.at(rz=180):
+        k.box((0, -b - .003, .08 + H * .48), (w - .07, .006, H * .74), A, .004, (1, 1, 3))
+        for z in (.2, .78):
+            k.tube([(-(w - .07) / 2 - .004, -b - .008, .08 + H * z - .04), (-(w - .07) / 2 - .004, -b - .008, .08 + H * z + .04)], .009, STEEL, 8)
+        with k.at((w - .07) / 2 - .04, -b - .007, .08 + H * .55, rx=90):
+            k.lathe([(0, 0), (.016, 0), (.016, .008), (.006, .012), (0, .012)], STEEL, 12)
+        k.box(((w - .07) / 2 - .04, -b - .0195, .08 + H * .55), (.003, .002, .012), BLACK, 0)
+        for i in range(6):
+            k.box((0, -b - .008, .08 + H * .16 + i * .022), (w * .5, .01, .008), A.but(tint=lin(a) * .6), .002, detail=i % 2 == 1)
+        k.box((0, -b - .0065, .08 + H * .82), (.09, .002, .04), Mat("steel", "#bdbdb6", .4, wear=.2), 0)
+        words(k, "No. 0%d%d" % (3 + k.n, 7 - k.n), "Inter", .014, "#1a1a1a", 0, -b - .0078, .08 + H * .82, .08)
+        words(k, "SERVICE", "ArchivoBlack", .024, "#f3efe4", 0, -b - .0062, .08 + H * .68, w * .5)
+    if k.n == 0:                                                                           # the panel: a frame round dark cells, close over the head, turned to the south
+        for s in (-1, 1):
+            k.box((s * .13, .05, H + .152), (.03, .04, .125), GALV, .004)
+        with k.at(0, .05, H + .24, rx=22):                                                   # its cells to the front, where one stands
+            W, L = .38, .27                                                          # a little narrower than the hood
+            fr = Mat("steel", "#b0b2b2", .4, wear=.2, dirt=.4)
+            for s in (-1, 1):
+                k.box((s * (W / 2 - .012), 0, 0), (.024, L, .032), fr, .002, grain=1), k.box((0, s * (L / 2 - .012), 0), (W - .048, .024, .032), fr, .002, grain=0)
+            k.box((0, 0, -.006), (W - .04, L - .04, .006), Mat("plastic", "#d9d9d4", .6, dirt=.3), 0)
+            k.decal("solar", (0, 0, .011), (0, 0, 1), (0, 1, 0), w=W - .046, h=L - .046, mat=Mat(label="solar", rough=.12, wear=0, dirt=.2, dust=.35), flat=True, nu=3, nv=2)
     if k.n in (1, 2):
         k.box((0, 0, H + .24), (.30, .06, .30), pc("#24599a"), .02)
+        k.box((0, 0, H + .105), (.04, .04, .05), A, .004)
         for q in (0, 180):
             with k.at(rz=q):
                 words(k, "P", "ArchivoBlack", .20, "#f3efe4", 0, -.031, H + .24, glow=True)
     if k.n == 3:
-        k.lathe(fillet([(.05, 0), (.05, .10), (0, .11)], .02), Mat("ceramic", lin("#7fd0ff") * .4, .2, wear=0, dirt=.2, glow=True), 16, c=(0, 0, H + .08))
+        k.lathe(fillet([(.05, 0), (.05, .10), (0, .11)], .02), Mat("ceramic", lin("#7fd0ff") * .4, .2, wear=0, dirt=.2, glow=True), 16, c=(0, 0, H + .11))
 
 
 @kind("gate_arm", 3, {}, "parking", scale=(1, 1), budget=2600, coarse=320)

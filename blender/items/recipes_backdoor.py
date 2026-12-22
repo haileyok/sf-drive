@@ -201,14 +201,15 @@ def wrapped_pallet(k):
         fm = Mat("film", "#17191b" if n == 1 else "#c2c9ca", .22, wear=0, dirt=.3)
 
         def skin(u, v):
-            a = u * L[-1]
+            a = u * L[-1] if not k.lod else np.interp(u, np.linspace(0, 1, len(L)), L)      # few points: at the corners and at the upper edge
+            v = v if not k.lod else np.interp(v, [0, .5, 1], [0, .9, 1])
             b = np.column_stack([np.interp(a, L, q[:, 0]), np.interp(a, L, q[:, 1])])
             g = np.column_stack([a * 3, v * 5 + a * .35, 0 * a])
             top = np.clip((v - .90) / .10, 0, 1)
             f = 1 - .012 * vnoise(np.column_stack([a, v * H * 3 + a * .5, 0 * a]), .16, 3 + n) - .006 * np.abs(np.sin(g[:, 1] * 4.5)) * (1 - top) - .16 * top
             z = z0 - .045 + (H + .049) * np.minimum(v / .90, 1) + .006 * top * vnoise(g, .4, 5)
             return np.column_stack([b * f[:, None], z])
-        k.grid(skin, 56 if k.lod == 0 else 14, 18 if k.lod == 0 else 5, fm, sharp=75)
+        k.grid(skin, 56 if k.lod == 0 else 2 * (len(q) - 1), 18 if k.lod == 0 else 4, fm, sharp=75)
         P = spline([(W / 2 + .004, -.20, z0 + H * .62), (W / 2 + .03, -.24, z0 + H * .40), (W / 2 + .03, -.22, .16), (W / 2 + .12, -.32, .02), (W / 2 + .26, -.29, .012)], 5)
         k.tube(P, [.05, *([.035] * (len(P) - 2)), .06], fm, 5, flat=.10, simplify=False)
     else:      # corner boards and bands
@@ -316,7 +317,7 @@ def chained_tables(k):
     k.box(A[-1] + [0, 0, -.045], (.05, .022, .045), Mat("steel", "#b8963a", .3, wear=.2, dirt=.3), .005), k.tube([A[-1] + [-.015, 0, -.024], A[-1] + [-.015, 0, .008], A[-1] + [.015, 0, .008], A[-1] + [.015, 0, -.024]], .0045, STEEL, 6)
 
 
-@kind("egg_cases", 3, {"grocery": 1.5, "restaurant": 1.5, "market": 1}, "food", scale=(1, 1), budget=8000, coarse=900)
+@kind("egg_cases", 3, {"grocery": 1.5, "restaurant": 1.5, "market": 1}, "food", scale=(1, 1), budget=8000, coarse=1900, own=True)
 def egg_cases(k):
     """eggs on trays of grey pulp: in their case, in a tower, with a few eggs still in the topmost"""
     n = k.n
@@ -331,10 +332,10 @@ def egg_cases(k):
         k.grid(f, m, m, pulp, thick=.002 if near else 0, sharp=75)
         for i in range(N if eggs else 0):
             for j in range(N):
-                if eggs(i, j) and (near or (i + j) % 2 == 0):
+                if eggs(i, j):
                     c = ["#c98f66", "#d8a882", "#e9e0d0", "#b87a52"][(i * 3 + j * 5 + n) % 4] if n != 1 else "#ece6da"
                     with k.at((i - 2.5) * s, (j - 2.5) * s, z + .036, k.u(-7, 7), k.u(-7, 7)):
-                        k.lathe([(.0195, -.006), (.0212, .004), (.0185, .015), (.0105, .0232), (0, .026)] if near else [(.021, 0), (.013, .02), (0, .026)], Mat("ceramic", c, .55, wear=0, dirt=.04, var=.05), 9 if near else 5, sharp=180)
+                        k.lathe([(.0195, -.006), (.0212, .004), (.0185, .015), (.0105, .0232), (0, .026)] if near else [(.0215, .002), (.0125, .021), (0, .025)], Mat("ceramic", c, .55, wear=0, dirt=.04, var=.05), 9 if near else 5, sharp=180)
     if n == 0:
         k.box((0, 0, .15), (.64, .33, .30), KRAFT, .004, (4, 3, 3)), k.box((0, -.1665, .17), (.30, .001, .12), Mat("paper", "#c8402c", .8, wear=0, dirt=.1), 0)
         words(k, "FRESH EGGS", "ArchivoBlack", .040, "#f0ece0", 0, -.168, .19, .26, deep=.001), words(k, "30 DOZEN", "ArchivoBlack", .024, "#f0ece0", 0, -.168, .14, .16, deep=.001)
@@ -349,6 +350,8 @@ def egg_cases(k):
                 tray(0, lambda a, b, i=i: a in (0, 5) or b in (0, 5) or i == 4, i == 4)
     else:
         for x, m in ((-.17, 13), (.17, 8)):
+            if not near:
+                k.box((x, 0, .0145 * m / 2 + .012), (W * .97, W * .97, .0145 * m + .006), pulp, 0)
             for i in range(m):
                 with k.at(x + k.u(-.004, .004), k.u(-.004, .004), .0145 * i, rz=k.u(-1, 1)):
                     if i in (0, m - 1):

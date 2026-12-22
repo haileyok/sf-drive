@@ -579,7 +579,7 @@ def shop_counter(k):
     if k.n in (0, 3, 5):
         n = 14 if k.n == 0 else 5
         for i in range(n):
-            k.box(((i - (n - 1) / 2) * W / n, -D / 2 - .008, .52), (W / n * (.55 if k.n == 0 else .82), .016, .80), m, .003, (1, 1, 2), grain=2)
+            k.box(((i - (n - 1) / 2) * W / n, -D / 2 - .008, .52), (W / n * ((.55 if k.n == 0 else .82) if not k.lod else .98), .016, .80), m, .003, (1, 1, 2), grain=2)      # far away without gaps: the points of the front behind them are all in the dark, and the gaps would be black
     z = H + .035
     with k.at(k.u(-.2, .2), .02, z, rz=180 + k.u(-12, 12)):       # the screen looks at who works here
         k.box((0, 0, .012), (.18, .16, .024), WHITE, .006), k.beam((0, .02, .02), (0, .05, .16), .05, .012, WHITE)
@@ -626,6 +626,10 @@ def window_paper(k):
                     x, z = (i - 1.5) * .39 + k.u(-.02, .02), .28 + j * .53 + k.u(-.02, .02)
                     with k.at(x, -.0016 * ((i + j) % 3), z, ry=k.u(-3, 3) + (90 if (i * 3 + j) % 5 == 0 else 0)):
                         k.box((0, 0, 0), (.42, .0008, .58), Mat("paper", "#cfc9b8", .9, wear=0, dirt=.15), 0), k.box((0, -.0008, .235), (.36, .0005, .045), Mat("paint", "#3a3a3a", .9, wear=0), 0, detail=True)
+                        for q in range(5 if k.lod else 0):      # from across the street a column of print is a grey patch
+                            a, b, c, d = (-.18, .18, .2125, .2575) if q == 4 else ((q - 1.5) * .092 - .04, (q - 1.5) * .092 + .04, -.22, .196)
+                            k.add([(a, -.0012, c), (b, -.0012, c), (b, -.0012, d), (a, -.0012, d)], [[0, 1, 2, 3]], Mat("paint", "#3a3a3a" if q == 4 else "#a39e92", .9, wear=0), solid=False)
+                            k.parts[-1]["text"] = .1
                         for c in range(4):
                             for r in range(9):
                                 if (c + r * 2 + i + j) % 7:

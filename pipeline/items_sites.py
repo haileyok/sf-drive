@@ -24,7 +24,7 @@ import items_hills
 from common import OUT, WORK
 from items_rnd import rnd
 from streets_base import base, masks, tree_of
-from streets_base import ground as on_ground
+from items_ground import on_ground
 from streets_data import right_of
 
 FLAT = {"commercial_old", "office_mid", "storefront", "midcentury", "modern_res", "warehouse", "civic"}      # fronts without bay windows
