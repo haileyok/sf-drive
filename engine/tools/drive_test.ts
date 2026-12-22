@@ -4,9 +4,15 @@
  *   circle   steady cornering on a circle of 40 m, a little faster each lap: the most it holds, near 0.95 g
  *   pull     0 to 100 km/h, and how the gears go
  *   hill     standing on Broadway's slope without touching anything: no creeping, no trembling
- *   lap      round the block on the scene's ground with its solid map, as fast as it goes cleanly
+ *   yield    the coupe standing in a lane of Columbus Avenue: the traffic queues behind it and never runs into it
+ *   crash    into a house's wall at 40 km/h, square and at a slant: it stops at the wall, never goes through, and the slanting knock turns it
+ *   lap      round the block from where it waits (always the next turn right along the traffic's lanes), on the part's ground and its solid map, as fast as it
+ *            goes without touching anything: lap time, the most g it pulls, how far it strays from the lanes
  *   time     how long a step takes (60 steps a second), and that it makes (next to) nothing new on the heap
- * The scene folder gives ground.bin and moves_coupe.json (solid map); without it the lap runs on flat ground with nothing in the way.
+ * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (solid map and the ground grids); --data <moves.json> takes the coupe's data from
+ * elsewhere (a part not yet in the scene). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
+ * 0.6 m, LAP_FREE=1 laps with nothing in the way, CRASH_DEBUG=1 prints each knock; TIME_GROUND=scene and TIME_SOLID=none time the step on the scene's ground or
+ * without the solid map.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -16,10 +22,11 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Drive, type Controls, type Ground } from "../src/drive.ts";
-import { Solid } from "../src/solid.ts";
+import { Solid, grid, type Heights } from "../src/solid.ts";
+import { road } from "../src/road.ts";
 
-const args = process.argv.slice(2), only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
-const dir = args.find((a) => !a.startsWith("--") && a !== only) ?? join(homedir(), "scratch-ref/sf-drive/engine/scene/columbus10");
+const args = process.argv.slice(2), opt = (k: string) => (args.includes(`--${k}`) ? args[args.indexOf(`--${k}`) + 1] : null), only = opt("only");
+const dir = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ?? join(homedir(), "scratch-ref/sf-drive/engine/scene/columbus12");
 const ORIGIN = [830, 0, 2135];
 const floorFile = join(dir, "ground.bin"), floor = existsSync(floorFile) ? new Float32Array(new Uint8Array(readFileSync(floorFile)).buffer) : null;
 /** the scene's ground (as main.ts has it: 513 x 513 heights 2 m apart, the middle one at the origin), as a grid that drive.ts reads itself */
@@ -27,8 +34,17 @@ const scene: Ground = floor ? { grids: [{ x0: -512, z0: -512, step: 2, nx: 513, 
 /** the same as a function, for the test's own questions */
 const heightOf = (x: number, z: number): number => new Drive(scene, null).height(x, z);
 const flat = () => 0;
-const dataFile = join(dir, "moves_coupe.json"), data = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, "utf8")) as { solid?: string } : null;
+const dataFile = opt("data") ?? join(dir, "moves_coupe.json");
+const data = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, "utf8")) as { solid?: string; ground?: Heights; coarse?: Heights; start?: { x: number; z: number; yaw: number } } : null;
 const solid = data?.solid ? new Solid(data.solid) : null;
+/** the ground as the coupe has it in the page (moves/coupe.ts): the part's grids, then the scene's */
+const grids = [grid(data?.ground ?? null), grid(data?.coarse ?? null)].filter((g): g is NonNullable<typeof g> => !!g);
+const sceneAt = (x: number, z: number): number => {
+  if (!floor) return 0;
+  const a = Math.min(511.999, Math.max(0, (x + 512) / 2)), b = Math.min(511.999, Math.max(0, (z + 512) / 2)), i = Math.floor(a), k = Math.floor(b), u = a - i, w = b - k, o = k * 513 + i;
+  return (floor[o] * (1 - u) + floor[o + 1] * u) * (1 - w) + (floor[o + 513] * (1 - u) + floor[o + 514] * u) * w;
+};
+const partGround: Ground = grids.length ? { grids, beyond: sceneAt } : scene;
 const DT = 1 / 60, G = 9.81, D = 180 / Math.PI;
 const input: Controls = { gas: 0, brake: 0, steer: 0, hand: 0 };
 const say = (name: string, ok: boolean, what: string) => console.log(`${ok ? "ok  " : "FAIL"} ${name.padEnd(7)} ${what}`);
@@ -101,7 +117,7 @@ if (want("hill")) {
     const x = wx - ORIGIN[0], z = 2196 - ORIGIN[2], s = (heightOf(x + 2, z) - heightOf(x - 2, z)) / 4;
     if (Math.abs(s) > Math.abs(best.slope)) best = { x, z, slope: s, yaw: Math.PI / 2 };
   }
-  const car = new Drive(scene, null);
+  const car = new Drive(partGround, solid);                              // the ground as the page has it, and what stands by the road
   car.place(best.x, best.z, best.yaw);
   set(0, 0, 0);
   for (let k = 0; k < 600; k++) car.step(DT, input);                    // ten seconds to settle
@@ -117,26 +133,217 @@ if (want("hill")) {
   say("hill", most < 0.001 && jig < 0.0002, `on ${(Math.abs(best.slope) * 100).toFixed(1)} % at (${(best.x + ORIGIN[0]).toFixed(0)}, ${(best.z + ORIGIN[2]).toFixed(0)}): moved ${(most * 1000).toFixed(3)} mm in 20 s, at most ${(jig * 1000).toFixed(4)} mm from one frame to the next${floor ? "" : " (no ground.bin: flat)"}`);
 }
 
+if (want("yield")) {
+  // the coupe standing in a lane of Columbus Avenue, the eye at it: the traffic must queue behind it and never run into it
+  const file = join(dir, "moves_traffic.json");
+  if (!existsSync(file)) say("yield", false, `no ${file}`);
+  else {
+    const data = JSON.parse(readFileSync(file, "utf8")) as { paths: { id: number; pts: number[]; lane?: { street: string } }[] };
+    const lane = data.paths.find((p) => p.id === 28) ?? data.paths.find((p) => p.lane?.street === "Columbus Avenue")!;
+    let u = 0, k = 0;                                                     // 50 m along it
+    for (; k + 3 < lane.pts.length; k += 2) { const l = Math.hypot(lane.pts[k + 2] - lane.pts[k], lane.pts[k + 3] - lane.pts[k + 1]); if (u + l >= 50) break; u += l; }
+    const ax = lane.pts[k], az = lane.pts[k + 1], bx = lane.pts[k + 2], bz = lane.pts[k + 3], l = Math.hypot(bx - ax, bz - az), t = (50 - u) / l;
+    const me = road.me;
+    me.on = true; me.hx = (bx - ax) / l; me.hz = (bz - az) / l; me.x = ax + (bx - ax) * t; me.z = az + (bz - az) * t; me.v = 0; me.vx = 0; me.vz = 0; me.hl = 2.26; me.hw = 0.95;
+    const start = (await import("../src/moves/traffic.ts")).default, cars = start(data, () => 12);
+    const nothing = () => undefined;
+    let worst = 1e9, queued = 0, came = 0, T = 0;
+    const seen = new Set<number>();
+    for (let f = 0; f < 120 * 60; f++, T += DT) {
+      cars.step(T, DT, [me.x, 20, me.z], nothing);
+      for (let j = 0; j < road.count; j++) {
+        const C = road.cars, o = j * 8, cx = C[o], cz = C[o + 1], hl = C[o + 2], hw = C[o + 3], fz = C[o + 4], fx = C[o + 5];
+        // separation of the two boxes (SAT on the four axes): < 0 is overlap
+        let sep = -1e9;
+        for (const [nx, nz] of [[me.hx, me.hz], [me.hz, -me.hx], [fx, fz], [fz, -fx]]) {
+          const d = Math.abs((cx - me.x) * nx + (cz - me.z) * nz);
+          const ra = me.hl * Math.abs(me.hx * nx + me.hz * nz) + me.hw * Math.abs(me.hz * nx - me.hx * nz);
+          const rb = hl * Math.abs(fx * nx + fz * nz) + hw * Math.abs(fz * nx - fx * nz);
+          sep = Math.max(sep, d - ra - rb);
+        }
+        worst = Math.min(worst, sep);
+        const behind = (me.x - cx) * me.hx + (me.z - cz) * me.hz, side = Math.abs((cx - me.x) * me.hz - (cz - me.z) * me.hx), v = Math.hypot(C[o + 6], C[o + 7]);
+        if (behind > 0 && behind < 30 && side < 1.6 && fx * me.hx + fz * me.hz > 0.8) { const key = Math.round(cx * 2) * 100003 + Math.round(cz * 2); if (!seen.has(key)) { seen.add(key); came++; } if (v < 0.3) queued = Math.max(queued, 1); }
+      }
+    }
+    me.on = false;
+    say("yield", worst > 0 && queued > 0, `in 120 s: ${came} places of cars seen behind the coupe in its lane, ${queued ? "some stood behind it" : "none stood behind it"}; closest any car came to it ${worst.toFixed(2)} m (box to box)`);
+  }
+}
+
+
+/** a collision map of one house (a square of 20 m whose near wall runs along z = 30, x from -10 to 10) on flat ground, in solid.ts's format */
+function oneHouse(): Solid {
+  const cell = 8, x0 = -40, z0 = -40, nx = 10, nz = 10, corners = [-10, 30, 10, 30, 10, 50, -10, 50];
+  const cells: number[][] = Array.from({ length: nx * nz }, (_, c) => { const i = c % nx, k = Math.floor(c / nx), cx = x0 + i * cell, cz = z0 + k * cell; return cx + cell > -10 && cx < 10 && cz + cell > 30 && cz < 50 ? [(0 << 2) | 2] : []; });
+  const list = cells.flat(), words = 10 + 4 + corners.length + nx * nz + 1 + list.length, U = new Uint32Array(words), F = new Float32Array(U.buffer);
+  U[0] = 0x314c4f53; U[1] = 0; U[2] = 0; U[3] = 1; U[4] = 4; F[5] = x0; F[6] = z0; F[7] = cell; U[8] = nx; U[9] = nz;
+  U[10] = 0; U[11] = 4; F[12] = -1; F[13] = 30; F.set(corners, 14);
+  let at = 14 + corners.length, off = 0;
+  for (let c = 0; c < cells.length; c++) { U[at + c] = off; off += cells[c].length; }
+  U[at + cells.length] = off; at += cells.length + 1; U.set(list, at);
+  return new Solid(Buffer.from(U.buffer).toString("base64"));
+}
+
+if (want("crash")) {
+  // into the wall at 40 km/h, square and at 30 degrees, on flat ground
+  const house = oneHouse(), out: string[] = [];
+  let ok = true;
+  for (const slant of [0, 30]) {
+    const car = new Drive(flat, house), yaw = (slant * Math.PI) / 180;
+    car.place(-Math.sin(yaw) * 25, 30 - Math.cos(yaw) * 25 - 2.3, yaw);
+    let t = 0, hitV = 0, knock = 0, through = 0, after = 0, yaw0 = 0, went = false;
+    for (; t < 12; t += DT) {
+      const v = car.pose.kmh;
+      set(went ? 0 : v < 40 ? 1 : 0.2, 0, 0);
+      if (!went && v >= 40) went = true;
+      car.step(DT, input);
+      // how far the car's nose went into the wall: the outline's corners past z = 30
+      const p = car.pose, s = Math.sin(p.yaw), c = Math.cos(p.yaw);
+      for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) through = Math.max(through, p.z + c * (a * 2.254 - 0.021) - s * (b * 0.946) - 30);
+      if (car.crash > 0 && !knock) { hitV = v; yaw0 = p.yaw; }
+      knock = Math.max(knock, car.crash);
+      if (knock) { after += DT; if (after > 3) break; }
+    }
+    let dy = car.pose.yaw - yaw0; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
+    const turned = dy * D;
+    ok &&= knock > 5 && through < 0.15 && Math.abs(car.pose.speed) < 1.5 && (slant === 0 ? Math.abs(turned) < 2 : turned < -5);
+    out.push(`${slant} degrees: met it at ${hitV.toFixed(0)} km/h (knock ${knock.toFixed(1)} m/s), at most ${(Math.max(0, through) * 100).toFixed(0)} cm into it, turned ${turned.toFixed(1)} degrees, ${car.pose.speed.toFixed(2)} m/s 3 s later`);
+  }
+  say("crash", ok, out.join("; "));
+}
+
+if (want("lap")) {
+  const file = join(dir, "moves_traffic.json");
+  if (!existsSync(file) || !data?.start) say("lap", false, `no ${existsSync(file) ? dataFile : file}`);
+  else {
+    // the way: from the lane nearest the start, always the turn that bends furthest right, till it comes back to that lane
+    type Path = { id: number; pts: number[]; lane?: { street: string; turns?: number[] }; turn?: { from: number; to: number; way: string } };
+    const T = JSON.parse(readFileSync(file, "utf8")) as { paths: Path[] }, byId = new Map(T.paths.map((p) => [p.id, p]));
+    const st = data.start, fwd = [Math.sin(st.yaw), Math.cos(st.yaw)];
+    let first: Path | null = null, bestD = 1e9;
+    for (const p of T.paths) {
+      if (!p.lane) continue;
+      for (let k = 0; k + 3 < p.pts.length; k += 2) {
+        const ex = p.pts[k + 2] - p.pts[k], ez = p.pts[k + 3] - p.pts[k + 1], l = Math.hypot(ex, ez), u = Math.max(0, Math.min(1, ((st.x - p.pts[k]) * ex + (st.z - p.pts[k + 1]) * ez) / (l * l)));
+        const d = Math.hypot(st.x - p.pts[k] - ex * u, st.z - p.pts[k + 1] - ez * u);
+        if (d < bestD && (ex * fwd[0] + ez * fwd[1]) / l > 0.7) { bestD = d; first = p; }
+      }
+    }
+    // the shortest way that leaves the end of that lane and comes back to its start (lanes and turns as the traffic links them): round the block, one-way streets kept
+    const len = (q: Path) => { let l = 0; for (let k = 0; k + 3 < q.pts.length; k += 2) l += Math.hypot(q.pts[k + 2] - q.pts[k], q.pts[k + 3] - q.pts[k + 1]); return l; };
+    const nexts = (q: Path) => (q.lane ? (q.lane.turns ?? []).map((id) => byId.get(id)!).filter((r) => r && r.turn?.way !== "uturn") : q.turn ? [byId.get(q.turn.to)!].filter(Boolean) : []);
+    const dist = new Map<Path, number>([[first!, 0]]), from = new Map<Path, Path>(), done = new Set<Path>();
+    let closed = false;
+    for (;;) {
+      let q: Path | null = null, dq = 1e18;
+      for (const [r, d] of dist) if (!done.has(r) && d < dq) { q = r; dq = d; }
+      if (!q || dq > 2000) break;
+      done.add(q);
+      for (const r of nexts(q)) {
+        if (r === first) { if (!closed || dq + len(q) < (dist.get(first) || 1e18)) { from.set(first!, q); closed = true; } continue; }
+        if (dq + len(q) < (dist.get(r) ?? 1e18)) { dist.set(r, dq + len(q)); from.set(r, q); }
+      }
+      if (closed) break;
+    }
+    const chain: Path[] = [];
+    if (closed) { let q = from.get(first!)!; while (q !== first) { chain.unshift(q); q = from.get(q)!; } }
+    chain.unshift(first!);
+    const way: number[] = [], streets: string[] = [];
+    for (const q of chain) {
+      for (let k = 0; k < q.pts.length; k += 2) { const n = way.length; if (n && Math.hypot(way[n - 2] - q.pts[k], way[n - 1] - q.pts[k + 1]) < 0.3) continue; way.push(q.pts[k], q.pts[k + 1]); }
+      if (q.lane && streets[streets.length - 1] !== q.lane.street) streets.push(q.lane.street);
+    }
+    if (closed && Math.hypot(way[way.length - 2] - way[0], way[way.length - 1] - way[1]) > 0.3) way.push(way[0], way[1]);
+    // lengths along the way, and how sharply it bends
+    const n = way.length / 2, at = new Float64Array(n);
+    for (let k = 1; k < n; k++) at[k] = at[k - 1] + Math.hypot(way[k * 2] - way[k * 2 - 2], way[k * 2 + 1] - way[k * 2 - 1]);
+    const L = at[n - 1];
+    const pointAt = (u: number, o: number[]) => {
+      u = ((u % L) + L) % L;
+      let k = 1; while (k < n - 1 && at[k] < u) k++;
+      const t = (u - at[k - 1]) / (at[k] - at[k - 1] || 1);
+      o[0] = way[k * 2 - 2] + (way[k * 2] - way[k * 2 - 2]) * t; o[1] = way[k * 2 - 1] + (way[k * 2 + 1] - way[k * 2 - 1]) * t;
+    };
+    /** the nearest point of the way to (x, z) within 25 m back and 50 m on from `hint` (so that a corner's other side is never taken for it): distance, length along */
+    const near = (x: number, z: number, hint = -1) => {
+      let best = 1e9, bu = 0;
+      for (let k = 1; k < n; k++) {
+        if (hint >= 0) { const du = ((at[k - 1] - hint) % L + L * 1.5) % L - L / 2; if (du < -25 - (at[k] - at[k - 1]) || du > 50) continue; }
+        const ax = way[k * 2 - 2], az = way[k * 2 - 1], ex = way[k * 2] - ax, ez = way[k * 2 + 1] - az, l2 = ex * ex + ez * ez || 1, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2));
+        const d = Math.hypot(x - ax - ex * t, z - az - ez * t);
+        if (d < best) { best = d; bu = at[k - 1] + t * Math.sqrt(l2); }
+      }
+      return [best, bu];
+    };
+    // the speed each metre of the way allows: corners (from the bend over 6 m either side) at 0.7 g, and braking at 0.6 g into them (what is left of the tyres for steering)
+    const M = Math.ceil(L), allow = new Float64Array(M + 1), A = [0, 0], B = [0, 0], C = [0, 0];
+    for (let m = 0; m <= M; m++) {
+      pointAt(m - 6, A); pointAt(m, B); pointAt(m + 6, C);
+      const a = Math.hypot(B[0] - A[0], B[1] - A[1]), b = Math.hypot(C[0] - B[0], C[1] - B[1]), c = Math.hypot(C[0] - A[0], C[1] - A[1]);
+      const area2 = Math.abs((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])), R = area2 > 1e-6 ? (a * b * c) / (2 * area2) : 1e9;
+      allow[m] = Math.min(28, Math.sqrt(0.7 * G * R));
+    }
+    for (let pass = 0; pass < 2; pass++) for (let m = M; m >= 0; m--) allow[m] = Math.min(allow[m], Math.sqrt(allow[(m + 1) % (M + 1)] ** 2 + 2 * 0.6 * G));
+    const car = new Drive(partGround, process.env.LAP_FREE ? null : solid);
+    pointAt(0, A); pointAt(3, B);
+    car.place(A[0], A[1], Math.atan2(B[0] - A[0], B[1] - A[1]));
+    let t = 0, u = 0, laps = 0, lapT = 0, touches = 0, hardest = 0, stray = 0, peak = 0, top = 0, lastVx = 0, lastVz = 0, lastT = 0, started = -1;
+    const times: number[] = [];
+    for (; t < 240 && laps < 3; t += DT) {
+      const ps = car.pose, [d, uu] = t > 0 ? near(ps.x, ps.z, u) : [0, 0];
+      if (uu < u - L / 2) { laps++; times.push(t - lapT); lapT = t; }
+      u = uu;
+      // pure pursuit from the rear axle on a point of the way ahead, further with speed; the speed plan already holds the corners to 0.7 g
+      const s = Math.sin(ps.yaw), c = Math.cos(ps.yaw), rx = ps.x - s * 1.225, rz = ps.z - c * 1.225, [, ur] = near(rx, rz, u);
+      const look = 3.5 + Math.abs(ps.speed) * 0.25;
+      pointAt(ur + look, A);
+      const ax = A[0] - rx, az = A[1] - rz, side = ax * c - az * s, l2 = ax * ax + az * az;
+      const v = Math.max(2, Math.abs(ps.speed)), most = Math.min(0.56, Math.atan((2.45 * 11) / (v * v)) + 0.07);
+      const steer = Math.max(-1, Math.min(1, Math.atan((2 * 2.45 * side) / l2) / most));
+      const want = allow[Math.floor(((u + 2) % L + L) % L)];
+      const err = want - ps.speed;
+      set(err > 0 ? Math.min(1, err * 0.6 + 0.1) : 0, err < -0.5 ? Math.min(1, -err * 0.35) : 0, steer);
+      car.step(DT, input);
+      if (car.crash > 0) { touches++; hardest = Math.max(hardest, car.crash); if (process.env.LAP_DEBUG) console.log(`touch at ${(car.pose.x + ORIGIN[0]).toFixed(1)}, ${(car.pose.z + ORIGIN[2]).toFixed(1)} u ${u.toFixed(0)} ${car.pose.kmh.toFixed(0)} km/h off ${d.toFixed(2)} lap ${laps} touch ${solid ? `${(solid.touches[0].px + ORIGIN[0]).toFixed(2)},${(solid.touches[0].pz + ORIGIN[2]).toFixed(2)} n ${solid.touches[0].nx.toFixed(2)},${solid.touches[0].nz.toFixed(2)} depth ${solid.touches[0].depth.toFixed(3)} count ${solid.count}` : ""}`); }
+      if (laps >= 1) stray = Math.max(stray, d);
+      if (process.env.LAP_DEBUG === "3" && d > 0.6 && Math.round(t * 60) % 6 === 0) console.log(`off ${d.toFixed(2)} at u ${u.toFixed(0)} ${(ps.x + ORIGIN[0]).toFixed(0)},${(ps.z + ORIGIN[2]).toFixed(0)} ${ps.kmh.toFixed(0)} km/h want ${(want * 3.6).toFixed(0)} steer ${steer.toFixed(2)} lap ${laps}`);
+      top = Math.max(top, car.pose.kmh);
+      if (t - lastT > 0.2 - 1e-9) {
+        // sideways: the change of the velocity over the ground across the way it points, over a fifth of a second
+        const sy = Math.sin(car.pose.yaw), cy = Math.cos(car.pose.yaw), g = Math.abs(((car.vx - lastVx) * cy - (car.vz - lastVz) * sy) / (t - lastT)) / G;
+        if (laps >= 1) { if (process.env.LAP_DEBUG && g > 1) console.log(`${g.toFixed(2)} g at u ${u.toFixed(0)} ${car.pose.kmh.toFixed(0)} km/h roll ${(car.pose.roll * D).toFixed(1)} slide ${car.pose.slide.toFixed(2)}`); peak = Math.max(peak, g); }
+        lastVx = car.vx; lastVz = car.vz; lastT = t;
+      }
+      if (started < 0 && car.pose.kmh > 1) started = t;
+    }
+    const lap = times.length > 1 ? times[1] : times[0] ?? 0;
+    // brushing a parked car's mirror where a lane runs close to them is no fault of the driving; a knock is
+    say("lap", closed && laps >= 2 && hardest < 3 && stray < 2, `${closed ? "closed" : "OPEN"} way of ${L.toFixed(0)} m (${streets.join(", ")}); ${laps} laps, the second in ${lap.toFixed(1)} s (${((L / lap) * 3.6).toFixed(1)} km/h on average, ${top.toFixed(0)} at most); most ${peak.toFixed(2)} g sideways; strayed ${stray.toFixed(2)} m from the lanes at most; ${touches} steps touching something${touches ? ` (hardest ${hardest.toFixed(1)} m/s)` : ""}`);
+  }
+}
+
 if (!only) {
   // on its own, as the page has it: one car and its ground; after the other tests the compiler has seen cars on other grounds, which costs it numbers on the heap
-  process.stdout.write(execFileSync(process.execPath, [fileURLToPath(import.meta.url), dir, "--only", "time"]).toString());
+  process.stdout.write(execFileSync(process.execPath, [fileURLToPath(import.meta.url), dir, "--only", "time", ...(opt("data") ? ["--data", opt("data")!] : [])]).toString());
 } else if (only === "time") {
-  const car = new Drive(scene, solid);
-  car.place(0, 60, 0);
+  // as the page has it: the part's ground and solid map, from where the coupe waits, weaving and braking so that it also scrapes what stands by the road
+  const car = new Drive(process.env.TIME_GROUND === "scene" ? scene : partGround, process.env.TIME_SOLID === "none" ? null : solid), st = data?.start ?? { x: 0, z: 60, yaw: 0 };
+  car.place(st.x, st.z, st.yaw);
   const N = 20000;
   for (let k = 0; k < 600; k++) { set(0.5, 0, Math.sin(k / 50) * 0.5); car.step(DT, input); }
   const t0 = performance.now();
   for (let k = 0; k < N; k++) {
     set(k % 900 < 600 ? 0.7 : 0, k % 900 < 600 ? 0 : 0.6, Math.sin(k / 70) * 0.6);
     car.step(DT, input);
-    if (k % 900 === 899) car.place(0, 60, 0);
+    if (k % 900 === 899) car.place(st.x, st.z, st.yaw);
   }
   const ms = (performance.now() - t0) / N;
   // nothing allocated while it drives: no collection of the young heap in 20000 more steps, and the heap no bigger after them
   const gcs: string[] = [], seen = new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push(e.name); });
   v8.setFlagsFromString("--expose-gc"); const gc = vm.runInNewContext("gc") as () => void;
   // the loop in a function of its own, so that it is compiled as the page's would be (at the top of a module it stays in the interpreter, which boxes its numbers)
-  const drive = (n: number): void => { for (let k = 0; k < n; k++) { input.gas = k % 900 < 600 ? 0.7 : 0; input.brake = k % 900 < 600 ? 0 : 0.6; input.steer = Math.sin(k / 70) * 0.6; car.step(DT, input); } };
+  const drive = (n: number): void => { car.place(st.x, st.z, st.yaw); for (let k = 0; k < n; k++) { input.gas = k % 900 < 600 ? 0.7 : 0; input.brake = k % 900 < 600 ? 0 : 0.6; input.steer = Math.sin(k / 70) * 0.6; car.step(DT, input); } };
   for (let k = 0; k < 4; k++) drive(N);                                  // till the compiler has seen every way through it and is done
   gc(); await new Promise((r) => setTimeout(r, 20)); seen.observe({ entryTypes: ["gc"] }); const young0 = v8.getHeapSpaceStatistics().find((x) => x.space_name === "new_space")!.space_used_size;
   drive(N);

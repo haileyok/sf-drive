@@ -422,10 +422,11 @@ export class Drive {
       if (d > lift) lift = d;
       const pvx = this.vx + this.wy * lz - this.wz * ly, pvy = this.vy + this.wz * lx - this.wx * lz, pvz = this.vz + this.wx * ly - this.wy * lx;
       if (pvy >= 0) continue;
-      const j = (-1.1 * pvy) / this.mass(lx, ly, lz, 0, 1, 0);
-      this.impulse(lx, ly, lz, 0, j, 0);
+      this.lx = lx; this.ly = ly; this.lz = lz; this.dx = 0; this.dy = 1; this.dz = 0; this.mass();
+      const j = (-1.1 * pvy) / this.km;
+      this.dy = j; this.impulse();
       const qx = pvx, qz = pvz, q = Math.sqrt(qx * qx + qz * qz);
-      if (q > 1e-3) { const ex = qx / q, ez = qz / q, jt = Math.min(0.6 * j, q / this.mass(lx, ly, lz, ex, 0, ez)); this.impulse(lx, ly, lz, -ex * jt, 0, -ez * jt); }
+      if (q > 1e-3) { const ex = qx / q, ez = qz / q; this.dx = ex; this.dy = 0; this.dz = ez; this.mass(); const jt = Math.min(0.6 * j, q / this.km); this.dx = -ex * jt; this.dz = -ez * jt; this.impulse(); }
     }
     if (lift > 0) this.py += Math.min(lift, 1);
     const v2 = this.vx * this.vx + this.vy * this.vy + this.vz * this.vz, w2 = this.wx * this.wx + this.wy * this.wy + this.wz * this.wz;
@@ -470,7 +471,8 @@ export class Drive {
       const R = this.R, Ls = this.layout.size, s = R[2], c = R[10], l = Math.sqrt(s * s + c * c) || 1, sh = s / l, ch = c / l;
       const mx = this.px + R[2] * (this.layout.centre - CG[2]) - R[1] * CG[1], mz = this.pz + R[10] * (this.layout.centre - CG[2]) - R[9] * CG[1];
       const floor = this.py - CG[1] + 0.12, top = this.py - CG[1] + Ls[1] * 0.85;
-      const n = solid.query(mx, mz, sh, ch, Ls[2], Ls[0], floor, top);
+      solid.qx = mx; solid.qz = mz; solid.qs = sh; solid.qc = ch; solid.qhl = Ls[2]; solid.qhw = Ls[0]; solid.qlo = floor; solid.qhi = top;
+      const n = solid.ask();
       if (!n) return;
       for (let j = 0; j < n; j++) {
         const t = solid.touches[j];
@@ -482,32 +484,40 @@ export class Drive {
         const into = pvx * t.nx + pvz * t.nz;
         if (into >= 0) continue;
         this.crash = Math.max(this.crash, -into);
-        const j1 = (-(1 + (-into > 2 ? 0.25 : 0.05)) * into) / this.mass(lx, ly, lz, t.nx, 0, t.nz);
-        this.impulse(lx, ly, lz, t.nx * j1, 0, t.nz * j1);
+        this.lx = lx; this.ly = ly; this.lz = lz; this.dx = t.nx; this.dy = 0; this.dz = t.nz; this.mass();
+        const j1 = (-(1 + (-into > 2 ? 0.15 : 0.05)) * into) / this.km;
+        this.dx = t.nx * j1; this.dz = t.nz * j1; this.impulse();
         // rubbing along the surface
         const ex = -t.nz, ez = t.nx, qvx = this.vx + this.wy * lz - this.wz * ly - t.vx, qvz = this.vz + this.wx * ly - this.wy * lx - t.vz, along = qvx * ex + qvz * ez;
-        const jt = Math.max(-0.4 * j1, Math.min(0.4 * j1, -along / this.mass(lx, ly, lz, ex, 0, ez)));
-        this.impulse(lx, ly, lz, ex * jt, 0, ez * jt);
+        this.dx = ex; this.dy = 0; this.dz = ez; this.mass();
+        const jt = Math.max(-0.4 * j1, Math.min(0.4 * j1, -along / this.km));
+        this.dx = ex * jt; this.dz = ez * jt; this.impulse();
       }
     }
   }
 
-  /** how heavy the car seems at a point (l from the centre of mass) pushed along d: 1 / (1/m + d . ((I^-1 (l x d)) x l)) */
-  private mass(lx: number, ly: number, lz: number, dx: number, dy: number, dz: number): number {
-    const cx = ly * dz - lz * dy, cy = lz * dx - lx * dz, cz = lx * dy - ly * dx;
-    this.inverse(cx, cy, cz);
+  /** a push on the body: where (l, from the centre of mass), along or how much (d); km: 1 / how heavy the car seems there along d. By fields, so nothing is made new. */
+  private lx = 0; private ly = 0; private lz = 0; private dx = 0; private dy = 0; private dz = 0; private km = 0;
+  /** km = 1/m + d . ((I^-1 (l x d)) x l) */
+  private mass(): void {
+    const lx = this.lx, ly = this.ly, lz = this.lz, dx = this.dx, dy = this.dy, dz = this.dz;
+    this.ix = ly * dz - lz * dy; this.iy = lz * dx - lx * dz; this.iz = lx * dy - ly * dx;
+    this.inverse();
     const ix = this.ix, iy = this.iy, iz = this.iz, kx = iy * lz - iz * ly, ky = iz * lx - ix * lz, kz = ix * ly - iy * lx;
-    return 1 / MASS + dx * kx + dy * ky + dz * kz;
+    this.km = 1 / MASS + dx * kx + dy * ky + dz * kz;
   }
   private ix = 0; private iy = 0; private iz = 0;
-  /** I^-1 v in the scene's axes */
-  private inverse(x: number, y: number, z: number): void {
-    const R = this.R, a = (R[0] * x + R[4] * y + R[8] * z) / IX, b = (R[1] * x + R[5] * y + R[9] * z) / IY, c = (R[2] * x + R[6] * y + R[10] * z) / IZ;
+  /** (ix, iy, iz) = I^-1 (ix, iy, iz), in the scene's axes */
+  private inverse(): void {
+    const R = this.R, x = this.ix, y = this.iy, z = this.iz, a = (R[0] * x + R[4] * y + R[8] * z) / IX, b = (R[1] * x + R[5] * y + R[9] * z) / IY, c = (R[2] * x + R[6] * y + R[10] * z) / IZ;
     this.ix = R[0] * a + R[1] * b + R[2] * c; this.iy = R[4] * a + R[5] * b + R[6] * c; this.iz = R[8] * a + R[9] * b + R[10] * c;
   }
-  private impulse(lx: number, ly: number, lz: number, jx: number, jy: number, jz: number): void {
+  /** the impulse d at l */
+  private impulse(): void {
+    const lx = this.lx, ly = this.ly, lz = this.lz, jx = this.dx, jy = this.dy, jz = this.dz;
     this.vx += jx / MASS; this.vy += jy / MASS; this.vz += jz / MASS;
-    this.inverse(ly * jz - lz * jy, lz * jx - lx * jz, lx * jy - ly * jx);
+    this.ix = ly * jz - lz * jy; this.iy = lz * jx - lx * jz; this.iz = lx * jy - ly * jx;
+    this.inverse();
     this.wx += this.ix; this.wy += this.iy; this.wz += this.iz;
   }
 
