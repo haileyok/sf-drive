@@ -31,6 +31,8 @@ export interface Opening {
   porch: boolean;
 }
 export const probe: { on: ((o: Opening) => void) | null } = { on: null };
+/** Every fire escape, for tools that ask where its lowest deck hangs (dev/escapes.ts): from u0 to u1 on F, the underside of the deck at y, d metres out. */
+export const escapes: { on: ((F: Frame, u0: number, u1: number, y: number, d: number) => void) | null } = { on: null };
 
 const ALL = F_FRONT | F_TOP | F_BOTTOM | F_LEFT | F_RIGHT, SIDES = F_FRONT | F_LEFT | F_RIGHT;
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
@@ -480,13 +482,20 @@ function residential(x: Ctx, k: Look, f: Front, floors: number[], n: number, top
     }
   }
   // ---- fire escape
-  if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8) {
+  if (st === "apartment_old" && n >= 3 && len > 6 && r(53) < 0.8 && b.escape !== 0) {
     const gaps: [number, number][] = [];
     let at = 0.2;
     for (const y of bays) { gaps.push([at, y.u0 - 0.1]); at = y.u1 + 0.1; }
     gaps.push([at, len - 0.2]);
     const g = gaps.filter((p) => p[1] - p[0] > 2.0).sort((p, o) => Math.abs((p[0] + p[1]) / 2 - len / 2) - Math.abs((o[0] + o[1]) / 2 - len / 2))[0];
-    if (g) { const m = (g[0] + g[1]) / 2, h = Math.min(1.7, (g[1] - g[0]) / 2); fireEscape(k, F, m - h, m + h, floors, f0 - f.gmin > 2.4 ? 0 : 1, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+    if (g) {
+      // the lowest deck hangs 2.4 m clear of the highest ground under it, not of the lowest along the wall: on a hill that is a storey or two higher
+      const m = (g[0] + g[1]) / 2, h = Math.min(1.7, (g[1] - g[0]) / 2);
+      let top = -Infinity;
+      for (let u = m - h; u <= m + h + 1e-6; u += h / 4) top = Math.max(top, f.gnd(u));
+      const first = floors.findIndex((y, i) => i < n && y - 0.11 - top >= 2.4);
+      if (first >= 0 && first < n - 1) { escapes.on?.(F, m - h, m + h, floors[first] - 0.11, 1.0); fireEscape(k, F, m - h, m + h, floors, first, n - 1, r(54) < 0.5 ? undefined : { ...c.trim, wear: 0.6 }); }
+    }
   }
 }
 
