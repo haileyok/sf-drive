@@ -63,26 +63,32 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 
 /** Hands on in what sizes pictures were needed: behind the cells, one number for each place in the lists of pictures. */
 fn note() { let at = (u32(env.live.w) + 1u) * 8u; for (var i = 0u; i < tolds; i++) { atomicMax(&cells[at + told[i].x], told[i].y); } tolds = 0u; }
+/** A ray to be sent for what a pane or lacquer mirrors: what it counts, from where, how wide, whether in a room. */
+struct Mirror { w: vec3f, o: vec3f, d: vec3f, width: f32, inside: bool }
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = seen_at(g.xy); sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
-  telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var mirrored = false; var inside = false; var glows = false;
+  telling = ((g.x + g.y * 7u + u32(env.frame) * 5u) & 31u) == 0u; let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var inside = false; var glows = false; var under = 0.0;
+  // the surfaces first; what mirrors is only noted, so that the long way of a mirrored ray stands here once (it would be compiled anew at every place that calls it)
+  var A = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); var B = vec4u(0u); var mirrors: array<Mirror, 2>; var n = 0u; var pane = false;
   for (var i = 0u; i < 6u; i++) {
     if (tolds > 0u) { note(); } spread = vec2f(fan * t, fan); let f = closest(o, d, 1e30);
-    if (f.tri == NONE) { var e = sky_seen(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add + T * e + glow_of_air(env.eye.xyz, d, 400.0), 0.0)); return; }
-    t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3);
+    if (f.tri == NONE) { var e = sky_seen(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } add += T * e + glow_of_air(env.eye.xyz, d, 400.0); break; }
+    t += f.t; let h = hit_of(f, o, d, fan * t); let m = material(h.mat); let s = surface(h, m); let v = h.v; let nv = max(dot(s.n, v), 1e-3); if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; }
     if ((m.flags & GLASS) != 0u) {
-      if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; } add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
-      if (!mirrored) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } add += T * R * come(away(h.p, h.ng), l, fan * t, fan, true).L; mirrored = true; }
-      T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; indoors = inside; continue;
+      add += T * s.emit; let q = 0.04 + 0.96 * pow(1.0 - clamp(nv, 0.0, 1.0), 5.0); let R = 2.0 * q / (1.0 + q);
+      if (!pane) { var l = reflect(d, s.n); if (dot(l, h.ng) <= 0.0) { l = normalize(l - h.ng * (dot(l, h.ng) - 0.01)); } mirrors[n] = Mirror(T * R, away(h.p, h.ng), l, fan * t, inside); n++; pane = true; }
+      T *= s.through * (1.0 - R); o = away(h.p, -h.ng); inside = !inside; continue;
     }
-    let air = exp(-t * env.haze.w); add += T * env.haze.rgb * (1.0 - air); T *= air; if (lum(s.emit) > env.clamp_ * 0.05) { glows = true; } add += T * s.emit; add += glow_of_air(env.eye.xyz, d, t); var under = 1.0; var coat = s.coat;
-    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { add += T * Fc * come(away(h.p, h.ng), l, fan * t, fan, true).L; } under = 1.0 - Fc; }
+    let air = exp(-t * env.haze.w); add += T * env.haze.rgb * (1.0 - air); T *= air; add += T * s.emit; add += glow_of_air(env.eye.xyz, d, t); under = 1.0;
+    if (s.coat > 0.0) { let tn = top_of(s); let Fc = s.coat * fresnel(vec3f(0.04), max(dot(tn, v), 1e-3)).x; let l = reflect(d, tn); if (dot(l, h.ng) > 0.0) { mirrors[n] = Mirror(T * Fc, away(h.p, h.ng), l, fan * t, inside); n++; } under = 1.0 - Fc; }
     let k = select(mix(vec3f(s.f0), s.base, s.metal), s.base, is_hair(s)); let thin = lum(s.through) / max(lum(s.base), 0.02);
-    seen[at] = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
-    seen[at + 1u] = vec4u(pack4x8unorm(vec4f(sqrt(k), coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), select(0u, f.inst + 1u - env.moving, f.inst >= env.moving));
-    if (tolds > 0u) { note(); } if (bad(add)) { add = vec3f(0.0); } seen[at + 2u] = bitcast<vec4u>(vec4f(add, under)); return;
+    A = vec4u(bitcast<u32>(t), to_oct(select(s.n, s.hair, is_hair(s))), to_oct(h.ng), pack4x8unorm(vec4f(sqrt(s.base * (1.0 - s.metal)), s.rough)));
+    B = vec4u(pack4x8unorm(vec4f(sqrt(k), s.coat)), pack4x8unorm(vec4f(sqrt(clamp(T, vec3f(0.0), vec3f(1.0))), clamp(thin, 0.0, 1.0))), select(0u, 1u, inside) | select(0u, 2u, is_hair(s)) | (u32(clamp(s.skin, 0.0, 1.0) * 255.0) << 8u) | select(0u, 0x10000u, glows) | (u32(clamp(h.lift * 100000.0, 0.0, 16383.0)) << 17u), select(0u, f.inst + 1u - env.moving, f.inst >= env.moving));
+    break;
   }
-  seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add, 0.0));
+  if (tolds > 0u) { note(); }
+  for (var i = 0u; i < n; i++) { let q = mirrors[i]; indoors = q.inside; add += q.w * come(q.o, q.d, q.width, fan, true).L; }
+  if (tolds > 0u) { note(); } if (bad(add)) { add = vec3f(0.0); } seen[at] = A; seen[at + 1u] = B; seen[at + 2u] = bitcast<vec4u>(vec4f(add, under));
 }
 
 struct Parts { matt: f32, mirror: vec3f }                                 // both with the cosine; matt without the surface's colour

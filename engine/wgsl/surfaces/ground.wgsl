@@ -40,9 +40,24 @@ fn ground_layer(h: Hit, cref: u32, dref: u32, metres: f32, gain: f32, a: f32, o:
   let n = transpose(R) * (d.xy * 2.0 - 1.0);
   return GroundLayer(c, n, d.w, d.z);
 }
-fn ground_part_layer(h: Hit, m: Material, k: f32, metres: f32, gain: f32, a: f32, o: vec2f) -> GroundLayer {
-  let i = u32(k);
-  return ground_layer(h, texref(m, i), texref(m, i + 1u), metres, gain, a, o);
+// The scans a surface is laid from: 0 its own, 1 its own again, larger and turned, 2 and 3 others of the part (m.p[3], m.p[6]). All in one loop with one place where pictures are read:
+// written out for every kind of ground they made the program ten times as long.
+var<private> GL: array<GroundLayer, 4>;
+fn ground_layers(h: Hit, m: Material, kind: u32) {
+  var turn = vec4f(0.0, 0.0, 0.0, 0.0); var o1 = vec2f(0.0); var o2 = vec2f(0.0); var o3 = vec2f(0.0); var k = 1.0; var ask = 1u;           // turn: angles of the four
+  if (kind == 1u || kind == 3u || kind == 7u) { ask |= 14u; k = 1.37; turn = vec4f(0.0, 2.13, 0.83, 0.52); o1 = vec2f(0.37, 0.71); o2 = vec2f(0.19, 0.53); }
+  else if (kind == 2u) { ask |= 12u; turn = vec4f(0.0, 0.0, 1.31, 2.7); o2 = vec2f(0.61, 0.17); o3 = vec2f(0.33, 0.9); }
+  else if (kind == 4u) { ask |= 4u; turn.z = 1.9; o2 = vec2f(0.4, 0.2); }
+  else if (kind == 9u) { ask |= 4u; turn.z = 1.3; o2 = vec2f(0.21, 0.67); }
+  else if (kind == 8u) { turn.x = 0.7; }
+  else if (kind != 6u) { ask |= 6u; k = 1.41; turn = vec4f(0.0, 1.7, 0.6, 0.0); o1 = vec2f(0.29, 0.63); o2 = vec2f(0.5, 0.1); }
+  if (m.p[3] < 0.0) { ask &= ~4u; } if (m.p[6] < 0.0) { ask &= ~8u; }
+  while (ask != 0u) {
+    let i = firstTrailingBit(ask); ask &= ask - 1u; var c = m.color; var d = m.detail; var metres = m.p[1]; var gain = m.p[2]; var o = vec2f(0.0);
+    if (i == 0u && kind == 8u) { metres *= 0.5; gain = 1.0; o = vec2f(0.3, 0.6); } else if (i == 1u) { metres *= k; o = o1; }
+    else if (i == 2u) { let n = u32(m.p[3]); c = texref(m, n); d = texref(m, n + 1u); metres = m.p[4]; gain = m.p[5]; o = o2; } else if (i == 3u) { let n = u32(m.p[6]); c = texref(m, n); d = texref(m, n + 1u); metres = m.p[7]; gain = 1.0; o = o3; }
+    GL[i] = ground_layer(h, c, d, metres, gain, turn[i], o);
+  }
 }
 // height blend: the layer that stands higher (its own height plus its share) wins, softly over `s`
 fn ground_mix(a: GroundLayer, b: GroundLayer, w: f32, s: f32) -> GroundLayer {
@@ -113,16 +128,15 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
   let w = ground_world(h).xz;
   // three asphalts: the material's own at its size, the same 1.37 times larger and turned, a finer one of the same lightness (fresher
   // asphalt is darker, but it comes in patches with straight edges: those are geometry); under the road's own 30 m scan
-  let a = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
-  let b = ground_layer(h, m.color, m.detail, m.p[1] * 1.37, m.p[2], 2.13, vec2f(0.37, 0.71));
+  let a = GL[0]; let b = GL[1];
   var l = ground_mix(a, b, ground_fbm(w + vec2f(13.0, 7.0), 2.6), 0.08);
   if (m.p[3] >= 0.0) {
-    let c = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 0.83, vec2f(0.19, 0.53));
+    let c = GL[2];
     l = ground_mix(l, c, smoothstep(0.4, 0.8, ground_fbm(w + vec2f(71.0, 3.0), 7.0)), 0.1);
   }
   var col = l.c;
   if (m.p[6] >= 0.0) {
-    let big = ground_part_layer(h, m, m.p[6], m.p[7], 1.0, 0.52, vec2f(0.0));
+    let big = GL[3];
     col *= mix(vec3f(1.0), big.c / m.p[8], 0.55);
     l.n += big.n * 0.15;
   }
@@ -150,22 +164,21 @@ fn ground_asphalt_dry(h: Hit, m: Material, mp: vec4f) -> GroundDry {
 fn ground_asphalt_depth(w: vec2f, mp: vec4f, hs: f32) -> f32 {
   return mp.a * 25.5 + mp.r * 0.8 + (ground_fbm(w + 5.0, 0.35) - 0.5) * 0.8 - (hs - 0.5) * 0.8 - 0.5;
 }
-fn ground_asphalt(h: Hit, m: Material, mp: vec4f) -> Surface {
-  let d = ground_asphalt_dry(h, m, mp);
+fn ground_asphalt(h: Hit, m: Material, mp: vec4f, d: GroundDry) -> Surface {
   return ground_wet(d.s, h, m.p[11], ground_asphalt_depth(ground_world(h).xz, mp, d.h));
 }
 
 fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h).xz;
-  var l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  var l = GL[0];
   if (m.p[3] >= 0.0) {
-    let b = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 1.31, vec2f(0.61, 0.17));
+    let b = GL[2];
     l = ground_mix(l, b, ground_fbm(w + vec2f(3.0, 29.0), 3.3), 0.1);
   }
   var col = l.c;
   // stains: the old floor's mottle, only where large noise wants it, and the slab's own dirt
   if (m.p[6] >= 0.0) {
-    let st = ground_part_layer(h, m, m.p[6], m.p[7], 1.0, 2.7, vec2f(0.33, 0.9));
+    let st = GL[3];
     let k = smoothstep(0.45, 0.75, ground_fbm(w + vec2f(51.0, 11.0), 4.0)) * 0.7 + h.col.a * 0.5;
     col *= mix(vec3f(1.0), st.c / m.p[8], k);
   }
@@ -184,12 +197,8 @@ fn ground_walk(h: Hit, m: Material, mp: vec4f) -> Surface {
   return ground_wet(s, h, m.p[11], depth);
 }
 
-fn ground_paint(h: Hit, m: Material, mp: vec4f) -> Surface {
+fn ground_paint(h: Hit, m: Material, mp: vec4f, a: GroundDry) -> Surface {
   let w = ground_world(h).xz;
-  // the asphalt under it, laid exactly as the road beside it is laid: where the paint has gone it is that asphalt
-  var ma = m; ma.base = vec3f(1.0); ma.rough = 1.0;
-  var ha = h; ha.col = vec4f(1.0);
-  let a = ground_asphalt_dry(ha, ma, mp);
   // col: rg the way cars go over it (cos and sin of twice its angle), a its age (0..0.3)
   let age = h.col.a; let k = age / 0.3;
   let d2 = h.col.rg * 2.0 - 1.0; let th = 0.5 * atan2(d2.y, d2.x);
@@ -225,9 +234,9 @@ fn ground_paint(h: Hit, m: Material, mp: vec4f) -> Surface {
 
 fn ground_kerb(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h);
-  var l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  var l = GL[0];
   if (m.p[3] >= 0.0) {
-    let b = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 1.9, vec2f(0.4, 0.2));
+    let b = GL[2];
     l = ground_mix(l, b, ground_fbm(w.xz + vec2f(5.0, 2.0), 1.9), 0.1);
   }
   var col = l.c * (1.0 + m.p[9] * (ground_fbm(w.xz, 9.0) - 0.5) * 2.0);
@@ -284,11 +293,11 @@ fn ground_kerb(h: Hit, m: Material, mp: vec4f) -> Surface {
 
 fn ground_plain(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h).xz;
-  var l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
-  let b = ground_layer(h, m.color, m.detail, m.p[1] * 1.41, m.p[2], 1.7, vec2f(0.29, 0.63));
+  var l = GL[0];
+  let b = GL[1];
   l = ground_mix(l, b, ground_fbm(w + vec2f(23.0, 1.0), 3.0), 0.1);
   if (m.p[3] >= 0.0) {
-    let c = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 0.6, vec2f(0.5, 0.1));
+    let c = GL[2];
     l = ground_mix(l, c, ground_fbm(w + vec2f(2.0, 41.0), 6.0), 0.1);
   }
   var s = default_surface(h);
@@ -306,7 +315,7 @@ fn ground_plain(h: Hit, m: Material, mp: vec4f) -> Surface {
 // steel: bare where it is grey, rusty where the scan is brown. m.p[9] > 0: a kerb's steel angle, its arris polished bright by tyres and
 // shoes, and painted with the kerb (col) except where it is polished
 fn ground_steel(h: Hit, m: Material) -> Surface {
-  let l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  let l = GL[0];
   let w = ground_world(h);
   var rust = clamp((l.c.r - l.c.b) / max(lum(l.c), 0.02) * 1.5, 0.0, 1.0);
   var polish = 0.0; var paint = 0.0;
@@ -333,7 +342,7 @@ fn ground_tactile(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h).xz;
   let own = h.col.b < 0.5;
   let rr = hash3(vec3f(h.col.r * 255.0, 3.0, select(floor(w.x * 0.5), 7.0, own)));
-  let l = ground_layer(h, m.color, m.detail, m.p[1] * 0.5, 1.0, 0.7, vec2f(0.3, 0.6));
+  let l = GL[0];
   let top = 1.0 - h.col.a;
   let n1 = ground_fbm(w + 3.0, 0.7); let n2 = ground_fbm(w * 1.7 + 11.0, 0.12); let n3 = ground_fbm(w + 17.0, 0.05);
   // faded: from the new yellow to a pale, greyish mustard, unevenly
@@ -391,8 +400,8 @@ fn ground_cells(q: vec2f) -> vec2f {
 // share of a pixel `w` wide that a band of half width `hw` round 0 covers at distance d
 fn ground_cover(d: f32, hw: f32, w: f32) -> f32 { return clamp((hw - abs(d)) / max(w, 1e-6) + 0.5, 0.0, 1.0); }
 
-fn ground_tar(h: Hit, m: Material, mp: vec4f) -> Surface {
-  var s = ground_asphalt(ground_plan_hit(h), m, mp);
+fn ground_tar(h: Hit, m: Material, mp: vec4f, road: Surface) -> Surface {
+  var s = road;
   let wp = ground_world(h).xz;
   var code = floor((h.uv.y + 2.0) * 0.25); let v = h.uv.y - 4.0 * code; let sl = h.uv.x;
   if (code > 2.5) { code = 0.0; }
@@ -446,9 +455,9 @@ fn ground_tar(h: Hit, m: Material, mp: vec4f) -> Surface {
 fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
   let w = ground_world(h);
   let su = h.uv.x; let o = h.uv.y;
-  var l = ground_layer(h, m.color, m.detail, m.p[1], m.p[2], 0.0, vec2f(0.0));
+  var l = GL[0];
   if (m.p[3] >= 0.0) {
-    let b = ground_part_layer(h, m, m.p[3], m.p[4], m.p[5], 1.3, vec2f(0.21, 0.67));
+    let b = GL[2];
     l = ground_mix(l, b, ground_fbm(w.xz + vec2f(9.0, 4.0), 1.7), 0.1);
   }
   var col = l.c * (1.0 + m.p[9] * (ground_fbm(w.xz, 5.0) - 0.5) * 2.0);
@@ -488,16 +497,17 @@ fn ground_gutter(h: Hit, m: Material, mp: vec4f) -> Surface {
   return ground_wet(s, h, m.p[11], depth);
 }
 
-fn surface_ground(h: Hit, m: Material) -> Surface {
-  let kind = u32(m.p[0] + 0.5);
-  let mp = ground_map(h, m);
+fn surface_ground(h0: Hit, m: Material) -> Surface {
+  let kind = u32(m.p[0] + 0.5); let mp = ground_map(h0, m); var h = h0; if (kind == 7u) { h = ground_plan_hit(h0); } ground_layers(h, m, kind);
+  if (kind == 1u || kind == 3u || kind == 7u) {
+    // under paint and tar lies the asphalt exactly as the road beside it is laid: where the paint has gone it is that asphalt
+    var ma = m; var ha = h; if (kind == 3u) { ma.base = vec3f(1.0); ma.rough = 1.0; ha.col = vec4f(1.0); } let dry = ground_asphalt_dry(ha, ma, mp); if (kind == 3u) { return ground_paint(h, m, mp, dry); }
+    let road = ground_asphalt(h, m, mp, dry); if (kind == 7u) { return ground_tar(h0, m, mp, road); } return road;
+  }
   switch (kind) {
-    case 1u: { return ground_asphalt(h, m, mp); }
     case 2u: { return ground_walk(h, m, mp); }
-    case 3u: { return ground_paint(h, m, mp); }
     case 4u: { return ground_kerb(h, m, mp); }
     case 6u: { return ground_steel(h, m); }
-    case 7u: { return ground_tar(h, m, mp); }
     case 8u: { return ground_tactile(h, m, mp); }
     case 9u: { return ground_gutter(h, m, mp); }
     default: { return ground_plain(h, m, mp); }

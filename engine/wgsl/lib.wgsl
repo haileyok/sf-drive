@@ -49,6 +49,7 @@ struct Env {
 @group(1) @binding(14) var plain6: texture_2d_array<f32>;
 @group(1) @binding(15) var skyMap: texture_2d<f32>;
 @group(1) @binding(16) var skySmp: sampler;
+@group(1) @binding(17) var noiseMap: texture_2d<f32>;       // 256 x 256 numbers by chance; g is r from 37, 17 further on
 
 struct Material {
   id: u32, family: u32, flags: u32, color: u32, detail: u32, height: u32, emissive: u32, tex0: u32, rec0: u32,
@@ -136,15 +137,13 @@ fn hashu(x0: u32) -> u32 { var x = x0; x ^= x >> 16u; x *= 0x7feb352du; x ^= x >
 fn hash1(p: vec3f) -> f32 { let q = bitcast<vec3u>(vec3i(floor(p))); return f32(hashu(q.x ^ hashu(q.y ^ hashu(q.z ^ 0x9e3779b9u)))) * 2.3283064e-10; }
 fn hash2(p: vec3f) -> vec2f { return vec2f(hash1(p), hash1(p + vec3f(57.0, 113.0, 7.0))); }
 fn hash3(p: vec3f) -> vec3f { return vec3f(hash1(p), hash1(p + vec3f(57.0, 113.0, 7.0)), hash1(p + vec3f(17.0, 59.0, 83.0))); }
+// Smooth noise 0..1, repeating after 256 cells: read from a picture, for worked out by hand it made the programs so long that a card took a minute and a half to compile them.
 fn noise3(p: vec3f) -> f32 {
-  let i = floor(p); let f = p - i; let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-  let a = mix(hash1(i), hash1(i + vec3f(1.0, 0.0, 0.0)), u.x); let b = mix(hash1(i + vec3f(0.0, 1.0, 0.0)), hash1(i + vec3f(1.0, 1.0, 0.0)), u.x);
-  let c = mix(hash1(i + vec3f(0.0, 0.0, 1.0)), hash1(i + vec3f(1.0, 0.0, 1.0)), u.x); let d = mix(hash1(i + vec3f(0.0, 1.0, 1.0)), hash1(i + vec3f(1.0)), u.x);
-  return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+  let i = floor(p); let f = p - i; let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let q = i.xy + i.z * vec2f(37.0, 17.0);
+  let t = textureSampleLevel(noiseMap, smp, (q - 256.0 * floor(q / 256.0) + u.xy + 0.5) / 256.0, 0.0).rg; return mix(t.x, t.y, u.z);
 }
 fn noise2(p: vec2f) -> f32 {
-  let i = floor(p); let f = p - i; let u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash1(vec3f(i, 0.0)), hash1(vec3f(i.x + 1.0, i.y, 0.0)), u.x), mix(hash1(vec3f(i.x, i.y + 1.0, 0.0)), hash1(vec3f(i + 1.0, 0.0)), u.x), u.y);
+  let i = floor(p); let f = p - i; return textureSampleLevel(noiseMap, smp, (i - 256.0 * floor(i / 256.0) + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0, 0.0).r;
 }
 fn fbm3(p0: vec3f) -> f32 { var p = p0; var a = 0.5; var s = 0.0; for (var i = 0; i < 5; i++) { s += a * noise3(p); p = p * 2.03 + vec3f(1.7, 9.2, 3.1); a *= 0.5; } return s; }
 
