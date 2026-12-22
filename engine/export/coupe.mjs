@@ -137,7 +137,8 @@ const solid = existsSync(SOLID) ? readFileSync(SOLID) : null;
 const { ground = null, coarse = null } = existsSync(GROUND) ? JSON.parse(readFileSync(GROUND, 'utf8')) : {};
 const data = {
   why: 'part coupe: engine/src/moves/coupe.ts and engine/src/drive.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
-  layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid, ground, coarse,
+  layout, start: { x: 0.4, z: 15.96, yaw: 2.276 },      // at the kerb on Columbus before the first view (src/main.ts), not where the old game parked it
+  paint: PAINT, dirt: DIRT, solid, ground, coarse,
 };
 part.json.files = writeMoves(part.dir, data);
 part.json.moving = moving;

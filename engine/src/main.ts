@@ -33,7 +33,7 @@ async function main() {
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");
   const size = () => { const w = q.has("w") ? num("w", 1600) : Math.round((innerWidth * devicePixelRatio) / 8) * 8, h = q.has("h") ? num("h", 900) : Math.round(innerHeight * devicePixelRatio); canvas.width = w; canvas.height = h; ctx.configure({ device, format: "rgba8unorm", usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT }); r.resize(w, h); };
   size(); addEventListener("resize", size);
-  const v: View = { ...usual, x: num("x", 797) - ORIGIN[0], z: num("z", 2193) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", 135), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
+  const v: View = { ...usual, x: num("x", 823.5) - ORIGIN[0], z: num("z", 2155.2) - ORIGIN[2], y: num("y", 12), yaw: num("yaw", 135), pitch: num("pitch", 2), fov: num("fov", 47), hour: num("t", 17), cloud: num("cloud", 0.15), kind: num("kind", 2), wet: num("wet", 0), ev: num("ev", 0), focus: num("focus", 14), lens: num("lens", 0), bounces: num("bounces", 6), mist: num("mist", 0.35) };
   const movers = new Movers(r); await movers.start(base, () => v.hour); live.movers = movers; live.share = num("share", 0.667); live.thrift = num("thrift", 1);
   console.log(`ready after ${((performance.now() - t0) / 1000).toFixed(1)} s: ${(scene.json.tris / 1e6).toFixed(2)} M triangles, ${(scene.bytes / 1e6).toFixed(0)} MB, ${adapter.info.vendor} ${adapter.info.architecture}`);
   const floor = new Float32Array(await (await fetch(`${base}/ground.bin`)).arrayBuffer());
@@ -46,7 +46,7 @@ async function main() {
   // her whom one plays, if the city has her: she stands before the first view
   const her = movers.figures?.names.has("her") && coupe.solid && coupe.floor ? new Her(coupe.floor, coupe.solid, movers.figures.json as unknown as ConstructorParameters<typeof Her>[2]) : null, walk = { ahead: 0, side: 0, run: false };
   if (her) {
-    const a = (v.yaw * Math.PI) / 180; her.place(v.x + Math.sin(a) * 3 - Math.cos(a) * 0.55, v.z + Math.cos(a) * 3 + Math.sin(a) * 0.55, a);
+    const a = (v.yaw * Math.PI) / 180; her.place(v.x + Math.sin(a) * 3 + Math.cos(a) * 0.6, v.z + Math.cos(a) * 3 - Math.sin(a) * 0.6, a);
     movers.guest = (put, dt) => {
       const R = road.her; R.on = !coupe.driving; if (coupe.driving) return; const S = coupe.solid!, c = coupe.car, k = S.carCount;                      // the parked coupe stands in her way like any car
       if (c && k < S.cars.length / 8) { const p = c.pose, L = c.layout, s = Math.sin(p.yaw), q = Math.cos(p.yaw), o = k * 8; S.cars[o] = p.x + s * L.centre; S.cars[o + 1] = p.z + q * L.centre; S.cars[o + 2] = L.size[2]; S.cars[o + 3] = L.size[0]; S.cars[o + 4] = q; S.cars[o + 5] = s; S.cars[o + 6] = 0; S.cars[o + 7] = 0; S.carCount = k + 1; }
