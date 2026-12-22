@@ -316,10 +316,12 @@ def pictures(her, out):
 
 # steps of Loop subdivision for her meshes as the game has them
 FINER = {"skin": 1, "cloth": 1}
-# light, while the engine's speed comes first: no finer division, her hair as the game's cards (not strands), the whole of her under MOST
-# triangles (people_mesh.slim: skin and cloth thinned where it does not show; eyes, lashes and hair whole), faces' pictures at most FACE_SIDE, clothes' CLOTH_PIC
+# light, while the engine's speed comes first: no finer division; her hair in one form of fewer, wider strands (LIGHT_HAIR: every 40th strand, 16 times
+# as wide, every third point along it but at the root), her brows the game's cards; her body under BODY_MOST triangles (people_mesh.slim: skin and cloth thinned where
+# it does not show, the face least; eyes and lashes whole), so that with the strands she stays under 60 000; faces' pictures at most FACE_SIDE, clothes' CLOTH_PIC
 LIGHT = True
-MOST = 58000
+BODY_MOST = 37500
+LIGHT_HAIR = dict(every=40, widen=16.0, along=3)
 FACE_SIDE, CLOTH_PIC = 2048, 1024
 
 
@@ -358,7 +360,7 @@ def skin_sheets(uv, v, n, f):
 
 def mesh(her, out, strands=None):
     """one mesh of her in her own frame, soles on y = 0: positions, normals, uv, triangles, material names per triangle, materials"""
-    strands = not LIGHT if strands is None else strands
+    strands = True if strands is None else strands
     files = pictures(her, out)
     L = her.label
     posed = her.skinned()
@@ -383,9 +385,9 @@ def mesh(her, out, strands=None):
         elif key == "hair":
             # the cards of her hair give way to strands (people_hair.py, a mesh of their own); the lashes stay, ribbons already; her brows are in the skin
             z = m["k"][:, 2][f[:, 0]]
-            if strands:
-                f = f[z < .02]
-                z = z[z < .02]
+            if strands:                                 # the brows stay cards while LIGHT (no single hairs then)
+                k_ = z < (.1 if LIGHT else .02)
+                f, z = f[k_], z[k_]
             names = np.where(z < .02, L + " lashes", np.where(z < .1, L + " brows", L + " hair"))
             mats.update({L + " hair": dict(kind="hair", files=files["hair"], rough=1, metal=0), L + " brows": dict(kind="hair", files=files["hair"], rough=1, metal=0, base=[.56] * 3),
                          L + " lashes": dict(kind="lashes", files=files["hair"], rough=1, metal=0, base=[.13] * 3)})
@@ -419,8 +421,8 @@ def mesh(her, out, strands=None):
     V.append(tv); N.append(tn); U.append(np.full((len(tv), 2), .5)); F.append(her.meshes["tear"]["f"] + at); T.append(np.full(len(her.meshes["tear"]["f"]), L + " tear line"))
     mats[L + " tear line"] = dict(kind="eyes", files=(None, None), rough=.03, metal=0, base=[1, 1, 1], flags=["glass"])
     V, N, U, F, T = np.concatenate(V), np.concatenate(N), np.concatenate(U), np.concatenate(F), np.concatenate(T)
-    if LIGHT and len(F) > MOST:
-        F, T = people_mesh.slim(F, T, MOST, V, keep=[L + k for k in (" eyes", " cornea", " tear line", " lashes", " hair", " brows")],
+    if LIGHT and len(F) > BODY_MOST:
+        F, T = people_mesh.slim(F, T, BODY_MOST, V, keep=[L + k for k in (" eyes", " cornea", " tear line", " lashes", " hair", " brows")],
                                 favour={L + " face": 2.5, L + " hands": 1.4})        # the face is what 1.5 m looks at
         u, inv = np.unique(F, return_inverse=True); V, N, U, F = V[u], N[u], U[u], inv.reshape(-1, 3)
     return V, N, U, F, T, mats
@@ -475,6 +477,8 @@ def hair(her):
     reference (every strand) and the live picture (every fourth, twice as wide)"""
     import people_hair
     S, M = people_hair.strands(name=her.name), her.pose()
+    if LIGHT:                                          # one form, no single hairs in the brows
+        return [(None, people_hair.ribbons(her, M, S=S, **LIGHT_HAIR))]
     B = people_hair.brows(her, M)                      # the brows as single hairs, the same in both forms
 
     def with_brows(r):
