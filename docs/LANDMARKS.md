@@ -99,7 +99,8 @@ Position, heading and size come from the USGS lidar of 2023 (each script says wh
 
 - `tex/<name>_w.webp`: 204 = clean. Rain streaks below sills, cornices and heads, from the depth and width of what sticks out above; a damp dark foot; soot
   in the corners (from the occlusion); 3-6 % between the blocks (`blocks=(length, height, joint, z0)`); patches of repair; bird dirt on ledges; pour joints and
-  lime on raw concrete (`lifts=(height, strength)`). `strength` 1 is meant to be seen at 10 m and not at first glance at 80 m.
+  lime on raw concrete (`lifts=(height, strength)`); rain thrown up from the pavement on plaster, a darker band with a ragged top and drops above it
+  (`splash=(height, strength)`, Mission Dolores: 40 cm). `strength` 1 is meant to be seen at 10 m and not at first glance at 80 m.
 - `tex/<name>_l.webp`: root of the illuminance over `lux`. The lamps stand in the script (`night()`: positions, candela, cone, area panels in lumen) and are
   rendered once in Cycles with the real shadows of cornices and columns. In the game: albedo x light x `env.night`, 1 lux = 0.0031 (`accents.ts`). No light sources.
   Floodlights stand low and near (10 to 15 m before a front), so that a wall is brightest near its foot and dim at the cornice; `under` (0.45) takes light off

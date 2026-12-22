@@ -542,6 +542,11 @@ def patch_dirt(P, p, ao, soot, rain, below, w):
         h = up2(below(pts.reshape(-1, 3), p["n"]).reshape(U.shape), ((U.shape[0] - 1) * q, (U.shape[1] - 1) * q))[:H, :W]
         nz = fine_noise((H, W), (.35 * sy, .5 * sx), 3)
         b *= 1 - k * (.30 * np.exp(-h / .16) + .22 * np.exp(-h / (.35 + 1.1 * nz)) * (.5 + nz))
+        if "splash" in w:  # rain thrown up from the pavement: a darker band with a ragged top, single drops above it
+            hs, s = w["splash"]
+            top = hs * (.8 + .4 * fine_noise((1, W), (1, max(2.0, .5 * sx)), 2)[0])[None]
+            drop = smooth(fine_noise((H, W), max(1.5, .025 * sx), 1), .62, .78) * np.exp(-np.clip(h - top, 0, None) / .12)
+            b *= 1 - s * np.maximum(smooth(top - h, -.02, .04) * (.75 + .25 * nz), .8 * drop)
     else:
         b *= 1 - .16 * k * fine_noise((H, W), 1.1 * sx, 3)
     if "blocks" in w and wall:

@@ -21,7 +21,7 @@ RED = col("#6d2f24")
 HP = 1.70                                   # platform before the doors
 FY0, FY1, FY2 = -25.8, -27.1, -25.3         # towers, lower and upper storey of the front
 TX, TY, TH = 9.05, -22.65, 3.12             # towers
-A, ST, R_ = lambda: M.stucco, lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
+A, ST, R_ = lambda: sheet_mat("plaster", 2.0), lambda: M.stucco_rain, lambda: sheet_mat("lm_mission", 1.0, base="mission")
 CLAY = lambda: sheet_mat("lm_clay", 1.0, base="clay")
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
 DARK = lambda: plain("lm_dark", "#ffffff", .8, 0)
@@ -1473,7 +1473,7 @@ def heed(p):
     return WE.street(p, 9, .45) * (1.0 if p["n"][1] < -.7 else .7)
 
 
-WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), q=62))
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .30), q=62))
 V = [(-60, 14, 110, (0, -5, 16), 45), (-20, 5, 70, (0, -28, 12), 55), (110, 40, 120, (0, 0, 14), 45)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((10, -66, 1.7), (3, -28, 15), 66, 0), ((9.5, -36.5, 1.7), (7.4, -27, 8.6), 84, 0), ((-16.5, -39, 1.7), (-12.2, -29, 5.4), 82, 0), ((22, -34, 1.7), (15, -26, 9), 80, 0), ((62, 10, 1.7), (16, 6, 11), 62, 0), ((26, -40, 34), (12, -23, 27), 56, 0),

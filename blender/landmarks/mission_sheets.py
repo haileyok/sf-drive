@@ -1,4 +1,4 @@
-"""Sheet for the two churches of Mission Dolores, own work.   venv/bin/python blender/landmarks/mission_sheets.py [--look]
+"""Sheets for the two churches of Mission Dolores, own work.   venv/bin/python blender/landmarks/mission_sheets.py [--look | plaster]
   -> tex/clay_{c,m,n}.webp   u 0 to .5: eight rows of old clay tiles, 2.08 m wide, 4.16 m up the slope (ten tiles), in their own colours; u .5 to 1: four weathered boards of 0.25 m, grain along v, 2.6 m, grey, mean 0.75"""
 import sys
 from pathlib import Path
@@ -54,7 +54,39 @@ def clay(n=1024):
     TX.save("clay", C, np.clip(ao, 0, 1), np.clip(ro, 0, 1), 0, N, q=80, nq=82)
 
 
+def plaster(n=1024):
+    """2 m square: lime plaster over adobe, by hand: waves of the wall under it, trowel marks, sand, crazing and a few long cracks, patches of newer
+    plaster with a raised edge, small spalls down to the clay. Tinted by the vertex colour; mean albedo about 0.75"""
+    r = np.random.default_rng(11)
+    px = n / 2.0                                                                           # pixels per metre
+    sand = blur(r.standard_normal((n, n)), .7)
+    sand /= sand.std()
+    wave, trowel, slow = noise(n, 4.4, 1), noise(n, 4.0, 3, 1.0, 1.8), noise(n, 2.2, 2)     # steep spectra: the slopes must come from the large forms
+    patch = smooth(noise(n, 3.8, 2) + .015 * noise(n, 2.4, 30), .74, .755)                                            # newer plaster, about a tenth of the wall
+    rim = np.clip(blur(patch, 2.0) - blur(patch, 6.0), 0, None) * 3
+    def iso(beta, lo, w):                                                                  # a line of about w px along the half level of smooth noise, wiggled
+        a = noise(n, beta, lo) + .02 * (noise(n, 1.8, 40) - .5)
+        g = np.hypot(*np.gradient(a)) + 1e-6
+        return np.clip(1 - np.abs(a - .5) / g / w, 0, 1)
+    craze = iso(3.0, 3, .8) * smooth(noise(n, 2.0, 2), .66, .76)
+    long = iso(3.4, 2, 1.1) * smooth(noise(n, 2.4, 1, 1, 3), .70, .78)
+    crack = np.maximum(craze * .6, long) * (1 - patch)
+    spall = smooth(blur(noise(n, 2.4, 5), 2.0), .985, .995) * (1 - patch)
+    H = (.010 * (wave - .5) + .0016 * (trowel - .5) + .00008 * sand * (1 - .7 * patch) + .0010 * patch + .0005 * rim
+         - .0024 * blur(crack, .6) - .0035 * blur(spall, 1.5))
+    t = .755 * (1 + .05 * (slow - .5) + .008 * sand + .07 * patch - .03 * (trowel - .5))
+    c = np.stack([t, t * .992, t * .975], -1)
+    c = mix(c, np.array([.50, .40, .31]), .85 * spall)                                    # the clay under it
+    c = c * (1 - .65 * blur(crack, .7))[..., None]
+    ao = 1 - .35 * blur(crack, .8) - .25 * spall
+    ro = .88 + .04 * (sand / 3) - .08 * patch
+    TX.save("plaster", np.clip(c, 0, 1), np.clip(ao, 0, 1), np.clip(ro, 0, 1), 0, normal(H, px * 1.3), q=80, nq=82)
+
+
 if __name__ == "__main__":
+    if "plaster" in sys.argv:
+        plaster()
+        sys.exit()
     clay()
     if "--look" in sys.argv:
         q = np.asarray(Image.open(OUT / "clay_n.webp").convert("RGB"), float) / 127.5 - 1
