@@ -1,0 +1,14 @@
+/** What is seen of a mesh in any tile stays in all of them, so that it is one mesh for the whole city.   node engine/tools/unite.ts <packed scene> [<packed scene> ...]
+ *  Reads each scene's marks.bin and writes keep.bin: one bit for every triangle that tools/cull.ts keeps. */
+import { readFileSync, writeFileSync } from 'node:fs'; import { join } from 'node:path'; import { homedir } from 'node:os';
+const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine'), scenes = process.argv.slice(2), shared = new Map<string, Uint8Array>(), load = (s: string, f: string) => { const x = readFileSync(join(BASE, 'scene', s, f)); return new Uint32Array(x.buffer, x.byteOffset, x.byteLength >> 2); };
+/** a triangle beside one that was seen is seen as well: rays miss the smallest, and holes would show. People and what moves stay whole */
+function keeps(s: string): { keep: Uint8Array; names: string[]; M: Uint32Array } {
+  const T = load(s, 'tris.bin'), K = load(s, 'marks.bin'), M = load(s, 'meshes.bin'), json = JSON.parse(readFileSync(join(BASE, 'scene', s, 'scene.json'), 'utf8')) as { meshes: string[]; verts: number; moving?: { mesh: number }[] }, n = T.length / 4, beside = new Uint8Array(json.verts), keep = new Uint8Array(n), seen = (i: number) => (K[i >> 9] >>> ((i >> 4) & 31)) & 1, whole = new Set((json.moving ?? []).map((m) => m.mesh));
+  for (let i = 0; i < n; i++) if (seen(i)) { beside[T[i * 4]] = 1; beside[T[i * 4 + 1]] = 1; beside[T[i * 4 + 2]] = 1; } for (let i = 0; i < n; i++) keep[i] = seen(i) || beside[T[i * 4]] || beside[T[i * 4 + 1]] || beside[T[i * 4 + 2]] ? 1 : 0;
+  json.meshes.forEach((name, m) => { if (whole.has(m) || name.startsWith('people/')) keep.fill(1, M[m * 2], M[m * 2] + M[m * 2 + 1]); }); return { keep, names: json.meshes, M };
+}
+const key = (n: string, count: number) => `${n}|${count}`;
+for (const s of scenes) { const { keep, names, M } = keeps(s); names.forEach((n, m) => { if (!m) return; const k = key(n, M[m * 2 + 1]), a = keep.subarray(M[m * 2], M[m * 2] + M[m * 2 + 1]), had = shared.get(k); if (!had) shared.set(k, a.slice()); else for (let i = 0; i < a.length; i++) had[i] |= a[i]; }); writeFileSync(join(BASE, 'scene', s, 'keep.bin'), keep); }
+let all = 0, kept = 0; for (const s of scenes) { const f = join(BASE, 'scene', s, 'keep.bin'), keep = new Uint8Array(readFileSync(f)), M = load(s, 'meshes.bin'), names = (JSON.parse(readFileSync(join(BASE, 'scene', s, 'scene.json'), 'utf8')) as { meshes: string[] }).meshes; names.forEach((n, m) => { if (m) keep.set(shared.get(key(n, M[m * 2 + 1]))!, M[m * 2]); }); writeFileSync(f, keep); for (const v of keep) kept += v; all += keep.length; }
+console.log(`${scenes.length} scenes, ${shared.size} different things; ${(kept / 1e6).toFixed(2)} of ${(all / 1e6).toFixed(2)} M triangles stay`);

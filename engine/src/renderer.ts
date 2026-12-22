@@ -118,6 +118,8 @@ export class Renderer {
   look(v: View) {
     this.view = { ...this.view, ev: v.ev, auto: v.auto }; const key = JSON.stringify({ ...v, ev: 0, auto: 0 }); if (key === this.last) return; const before = this.view, first = !this.last; this.last = key; this.view = { ...v }; this.passes = 0;
     if (first || before.hour !== v.hour || before.cloud !== v.cloud || before.mist !== v.mist || (before.kind ?? -1) !== (v.kind ?? -1)) this.drawSky(v);
+    // the lamps of this hour round here; looked up again after some steps
+    if (this.lampAt[2] !== v.hour || Math.hypot(v.x - this.lampAt[0], v.z - this.lampAt[1]) > 40) { this.lamps = placeLights(this.device, this.scene, v.hour, this.night, [v.x, v.z]); this.lampAt = [v.x, v.z, v.hour]; this.lampHour = ++this.lampTimes; }
     const e = this.env, u = this.envU, s = this.scene, r = Math.PI / 180, cy = Math.cos(v.yaw * r), sy = Math.sin(v.yaw * r), cp = Math.cos(v.pitch * r), sp = Math.sin(v.pitch * r), th = Math.tan((v.fov * r) / 2), tw = (th * this.width) / this.height;
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
@@ -146,7 +148,6 @@ export class Renderer {
     d.queue.submit([enc.finish()]); this.skyTimes = [this.skyClock, this.skyClock, this.skyClock]; this.skyTile = 0;
     const h: [number, number, number] = [0, 0, 0], a = [0, 0, 0]; for (let i = 0; i < 8; i++) { const w = (i / 8) * 2 * Math.PI; this.model.radiance(Math.sin(w) * 0.9987, 0.05, Math.cos(w) * 0.9987, s[0], s[1], s[2], h); for (let c = 0; c < 3; c++) a[c] += (h[c] * 128000) / 8; }
     this.air = [a[0] + 0.018 * k, a[1] + 0.014 * k, a[2] + 0.012 * k];
-    if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
   /** While one plays: lets the clouds drift. Each frame a few tiles of the next map are drawn (for a moment one round of tiles ahead), and the
@@ -164,7 +165,8 @@ export class Renderer {
     this.skyTile += n; if (this.skyTile >= SKY_TILES) { this.skyTile = 0; this.skyCur = (c + 1) % 3; this.skyTimes = [t1, t2, t2]; }
   }
 
-  get hourOfLamps() { return this.lampHour; }
+  /** another number whenever the list of lamps is another */
+  get hourOfLamps() { return this.lampHour; } private lampAt = [NaN, 0, NaN]; private lampTimes = 0;
   private airAt = [NaN, 0, 0]; private airHour = NaN;
   /** The lamps round the eye whose glow in the air one sees; looked up again after a few steps. */
   private lampsInAir(v: View) {

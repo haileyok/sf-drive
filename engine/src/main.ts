@@ -6,6 +6,7 @@ import { Movers } from "./movers";
 import { fetchPacked } from "./packed";
 import { mark } from "./mark";
 import { opening } from "./opening";
+import { sight } from "./sight";
 import { coupe } from "./moves/coupe";
 
 const q = new URLSearchParams(location.search), $ = (id: string) => document.getElementById(id)!;
@@ -41,9 +42,10 @@ async function main() {
   const picture = async (type: string) => { r.develop(); const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type, quality: 0.95 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return { data: btoa(s), meter: g.meter, errors }; };
   const stream = scene.stream;
   const api = {
+    sight: async (rounds: number) => { r.look(v); await stream!.settle([0, v.y, 0]); return sight(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), stream!.block, rounds); },
     stream, coupe, opening: async (rounds: number, stray?: number, light?: number, round?: number) => { r.look(v); await stream!.settle([v.x, v.y, v.z]); for (let k = 0; k < 900 && !(k > 60 && scene.pictures!.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } return opening(r, stream!, v, rounds, stray, light, round); },
     /** what is on the screen just now */ now: async () => { const g = await r.grab(), c = new OffscreenCanvas(g.w, g.h); c.getContext("2d")!.putImageData(new ImageData(g.data, g.w, g.h), 0, 0); const b = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.93 })).arrayBuffer()); let s = ""; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(s); },
-    v, r, errors, live, movers, mark: (rounds: number) => { r.look(v); return mark(r, floor, rounds); },
+    v, r, errors, live, movers, mark: async (rounds: number) => { r.look(v); return mark(r, new Float32Array(await (await fetch(`${base}/eyes.bin`)).arrayBuffer()), rounds); },
     /** The live picture after `frames` frames; `move` is added to the view in each of them. */
     async liveShot(change: Partial<View> & { h?: number; part?: number; share?: number; cut?: number }, frames: number, move: Partial<View> = {}, type = "image/jpeg") {
       const { h, part, share, cut, ...rest } = change; live.cut = cut ?? 0; Object.assign(v, rest); if (change.y === undefined && (h !== undefined || change.x !== undefined)) v.y = ground(v.x, v.z) + (h ?? 1.7); r.part = part ?? 0; if (share) live.share = share; live.forget(); live.times = {}; await stream?.settle([v.x, v.y, v.z]); if (scene.pictures) { r.look(v); for (let k = 0; k < 900 && !(k > 60 && scene.pictures.calm); k++) { live.draw(); await device.queue.onSubmittedWorkDone(); } live.forget(); } const t = performance.now();
