@@ -15,7 +15,7 @@
  *   node engine/export/ground.mjs
  *   SF_TILE=0,-1 node engine/export/ground.mjs
  */
-import { readFileSync, readdirSync, existsSync, copyFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
@@ -27,7 +27,9 @@ const BLOCK = [700, 2010, 960, 2260];          // x0, z0, x1, z1
 const NEAR = 120;                              // m from the block: near tiles up to here
 const FINE = process.env.SF_GROUND_FINE ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/fine');   // ring A rebuilt by fine/build.py
 const PATCH = process.env.SF_GROUND_PATCH ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/patch');  // far tiles mended for the engine (tunnel.py)
-const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r0');   // fine/build.py and split.py
+const REGION = process.env.SF_GROUND_REGION ?? join(homedir(), 'scratch-ref/sf-drive/engine/cache/tiles_r2');   // fine/build.py and split.py
+// (made by: fine/build.py <dir> --box 406,1711,1254,2559; fine/split.py <dir> -1,1,-1,1; tunnel.py on <dir>/rest/-2_0.sfm, frame 830,2135;
+// fine/map.py <dir>/map/<i>_<j>.png <dir> --tile i,j --bin <dir>/map/<i>_<j>.bin for each of the nine)
 const MODE = process.env.SF_TILE;               // unset: ring A as it was; 'i,j': the city's tile i, j; 'far': all beyond the region's tiles
 const CELL = MODE && MODE !== 'far' ? MODE.split(',').map(Number) : null;
 if (CELL && (CELL.length !== 2 || !CELL.every(Number.isInteger))) throw new Error(`SF_TILE=${MODE}: i,j or far`);
@@ -76,6 +78,8 @@ const KINDS = {
   rock: { kind: 0, scan: 'granular_concrete', refl: 0.20, vary: 0.1, soak: 0.3 },
   concrete: { kind: 0, scan: 'concrete_wall_008', refl: 0.35, b: ['dirty_concrete', 0.3], vary: 0.08, soak: 0.4 },
   collar: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['concrete_floor_02', 0.18], vary: 0.1, soak: 0.4 },
+  paver: { kind: 0, scan: 'concrete_floor_02', refl: 0.22, tint: [1.0, 0.52, 0.40], b: ['dirty_concrete', 0.2], vary: 0.05, soak: 0.5 },
+  flag: { kind: 0, scan: 'granular_concrete', refl: 0.30, tint: [0.96, 0.96, 0.98], b: ['gravel_concrete', 0.3], vary: 0.04, soak: 0.25 },
   pothole: { kind: 0, scan: 'dirty_concrete', refl: 0.2, b: ['gravel_concrete', 0.18], vary: 0.12, soak: 0.45 },
   gutter: { kind: 9, scan: 'dirty_concrete', refl: 0.25, b: ['concrete_floor_02', 0.22], vary: 0.08, soak: 0.4, ownUv: true },
   tactile: { kind: 8, scan: 'granular_concrete', refl: 0.3, color: [0.60, 0.36, 0.025], rough: 0.58, soak: 0.08, ownUv: true },
@@ -95,6 +99,7 @@ const BY_NAME = {
   water: 'water', pond: 'water', paint_white: 'paint_white', paint_yellow: 'paint_yellow', paint_red: 'paint_red', paint_green: 'paint_green',
   rail: 'steel', stairs_rail: 'steel', well_rail: 'steel', terrain: 'terrain', sea: 'water',
   slab: 'walk', 'slab side': 'walk', joint: 'joint', 'bed soil': 'soil', 'bed side': 'walk', tar: 'tar', patch: 'patch', domes: 'tactile', 'kerb steel': 'kerb_steel', 'box floor': 'joint', collar: 'collar', gutter: 'gutter', pothole: 'pothole', 'pothole wall': 'asphalt', 'pothole fill': 'patch', 'pothole stones': 'asphalt', plate: 'tactile', 'plate bed': 'joint', 'plate bed side': 'joint',
+  paver: 'paver', 'paver joint': 'joint', flag: 'flag', 'flag joint': 'joint', step: 'walk', 'step riser': 'walk', 'step side': 'walk',
 };
 const BY_MATERIAL = { lot: 'lot', path: 'paving', grass: 'grass', dirt: 'dirt', structure: 'concrete', asphalt: 'asphalt', sidewalk: 'walk', water: 'water', backdrop: 'terrain' };
 const kindOf = (m) => (m.name === 'lot' || m.name === 'yard' || m.name === 'stairs' ? BY_MATERIAL[m.material] : BY_NAME[m.name] ?? BY_MATERIAL[m.material]) ?? 'concrete';
@@ -190,11 +195,39 @@ if (CELL) {
     const x0 = CITY0[0] + CITY * ci, z0 = CITY0[1] + CITY * cj;
     part.json.ground = {
       file: 'ground.bin', x0, z0, sceneX0: x0 - ORIGIN[0], sceneZ0: z0 - ORIGIN[2], step: 0.25, n: 1024,
-      layout: 'n * n f32 heights (world y of the highest flat ground in the middle of each cell, NaN where none: buildings), row k at z0 + (k + 0.5) step, '
+      layout: 'n * n f32 heights (world y of the highest flat ground in the middle of each cell, bridges\' decks and walls\' tops left out, NaN where none: buildings), row k at z0 + (k + 0.5) step, '
         + 'column c at x0 + (c + 0.5) step; then n * n u8 kinds in the same order: 0 other ground, 1 road, 2 kerb top, 3 walk, 255 none',
     };
   }
-  console.log(`tile ${ci}, ${cj}: ${n} meshes${existsSync(bin) ? ', ground.bin' : ''}`);
+  // what the others need from the ground (fine/build.py's places.json), of this tile: wells and lids by their middle, kerbs' feet by the
+  // stations in the tile (one more at each end, so that the pieces of a line meet), flights and walks that reach into it
+  const pl = join(REGION, 'places.json');
+  if (existsSync(pl)) {
+    const P = JSON.parse(readFileSync(pl, 'utf8')), x0 = CITY0[0] + CITY * ci, z0 = CITY0[1] + CITY * cj;
+    const inT = (x, z) => x >= x0 && x < x0 + CITY && z >= z0 && z < z0 + CITY;
+    const kerbs = [];
+    for (const k of P.kerbs) {
+      const on = k.foot.map(([x, z]) => inT(x, z));
+      for (let i = 0; i < on.length;) {
+        if (!on[i]) { i++; continue; }
+        let j = i; while (j + 1 < on.length && on[j + 1]) j++;
+        const a = Math.max(0, i - 1), b = Math.min(on.length - 1, j + 1), s = (v) => v.slice(a, b + 1);
+        kerbs.push({ foot: s(k.foot), y_foot: s(k.y_foot), y_top: s(k.y_top), paint: s(k.paint) });
+        i = j + 1;
+      }
+    }
+    const reaches = (ring) => Math.min(...ring.map((v) => v[0])) < x0 + CITY && Math.max(...ring.map((v) => v[0])) >= x0
+      && Math.min(...ring.map((v) => v[1])) < z0 + CITY && Math.max(...ring.map((v) => v[1])) >= z0;
+    const mine = {
+      frame: P.frame, tile: [ci, cj], box: [x0, z0, x0 + CITY, z0 + CITY],
+      wells: P.wells.filter((w) => inT(w.x, w.z)), lids: P.lids.filter((l) => inT(l.x, l.z)), kerbs,
+      flights: P.flights.filter((f) => reaches(f.ring)), paving: P.paving.filter((f) => reaches(f.ring)),
+      kinds: { paint: 'kerb paint: 0 bare, 1 red, 2 yellow, 3 white, 4 green, 5 blue', lid_where: 'road, walk or other' },
+    };
+    writeFileSync(join(part.dir, 'places.json'), JSON.stringify(mine));
+    part.json.places = { file: 'places.json', wells: mine.wells.length, lids: mine.lids.length, kerbs: kerbs.length, flights: mine.flights.length, paving: mine.paving.length };
+  }
+  console.log(`tile ${ci}, ${cj}: ${n} meshes${existsSync(bin) ? ', ground.bin' : ''}${part.json.places ? `, places (${JSON.stringify(part.json.places)})` : ''}`);
   part.done();
   process.exit(0);
 }
