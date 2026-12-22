@@ -16,7 +16,7 @@ from shapely.geometry.polygon import orient
 S = Site("mission_dolores", -946.55, -1556.66, 85.39, 23.5, "lidar 2023; front = Dolores Street", lots=[1563, 5375])
 AX = 7.6
 OX, OY, OA = -12.72, -29.2, 3.7            # the old church: middle of its front, turned
-W1, W2, OR, WH = col("#e2d3b6"), col("#d3c2a2"), col("#eadcc2"), col("#dedbd2")
+W1, W2, OR, WH = col("#ded3bf"), col("#cec2ac"), col("#e6dcca"), col("#dedbd2")   # lime wash going grey, not cream
 RED = col("#6d2f24")
 HP = 1.70                                   # platform before the doors
 FY0, FY1, FY2 = -25.8, -27.1, -25.3         # towers, lower and upper storey of the front
@@ -1479,7 +1479,7 @@ def heed(p):
     return WE.street(p, 9, .45) * (1.0 if p["n"][1] < -.7 else .7)
 
 
-WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .30), q=62))
+WEAR = dict(N=2048, weight=heed, dirt=dict(strength=.62, repairs=.6, blocks=(3.0, 1.5, .02), splash=(.40, .45), q=62))
 V = [(-60, 14, 110, (0, -5, 16), 45), (-20, 5, 70, (0, -28, 12), 55), (110, 40, 120, (0, 0, 14), 45)]
 #   eye (x, y, above the ground), target, fov, night
 EYES = [((10, -66, 1.7), (3, -28, 15), 66, 0), ((9.5, -36.5, 1.7), (7.4, -27, 8.6), 84, 0), ((-16.5, -39, 1.7), (-12.2, -29, 5.4), 82, 0), ((22, -34, 1.7), (15, -26, 9), 80, 0), ((62, 10, 1.7), (16, 6, 11), 62, 0), ((26, -40, 34), (12, -23, 27), 56, 0),
