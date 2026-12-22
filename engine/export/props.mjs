@@ -11,15 +11,18 @@
  */
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest, openGlb, flatten, PYTHON, CACHE } from './glb.mjs';
 import { fineLeaves } from './props_leaves.mjs';
 import { groundAt } from './props_ground.mjs';
 import { carShape, rackMesh, decalMesh, driverSeat } from './props_cars.mjs';
+import { POLE, poleDresser } from './props_poles.mjs';
 
 const R7 = process.env.SF_ROUND ?? join(homedir(), 'scratch-ref/sf-drive/round7');
+/** The cars as built again (blender/props/cars, export.py): where a kind is there it takes the place of round7's. */
+const CARS = process.env.SF_CARS ?? join(homedir(), 'scratch-ref/sf-drive/work/props/cars/out8');
 const arg = (name, d) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : d; };
 const DEFAULT_TIME = 26.6, TIME = +arg('time', DEFAULT_TIME), RINGS = +arg('rings', 2), NAME = arg('part', 'props');
 /** Part traffic drives the cars and shows the signals' colours, so this part has no standing traffic and no lit lens near the block. --standing: as before part traffic, cars standing in their lanes and lenses lit as at TIME. */
@@ -49,9 +52,16 @@ const LIT = {
 };
 
 const man = readManifest(join(R7, 'assets/props'));
+if (existsSync(join(CARS, 'manifest.json'))) {
+  const c = readManifest(CARS, { trees: false }), rel = (f) => f && relative(man.dir, join(CARS, f));
+  for (const [k, e] of Object.entries(c.kinds)) if (/^(parked_)?car\.v\d+/.test(k)) man.kinds[k] = { ...e, glb: rel(e.glb), near: rel(e.near), mid: rel(e.mid) };
+  for (const [k, n] of Object.entries(c.looks ?? {})) if (/^parked_car\.v\d+$/.test(k)) man.looks[k] = n;
+  Object.assign(man.materials, c.materials);
+}
 const part = new Part(NAME);
 const count = new Map(), fell = new Map(), leafStats = {}, drivers = [];
 const bump = (m, k, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
+const dressPole = poleDresser(part, (k) => bump(count, k));
 
 // ---------------------------------------------------------------- looks (as src/world/props.ts)
 
@@ -341,6 +351,7 @@ for (const { kind, n, x, z } of rows) {
     if (ring === 0 && node.endsWith('.l0')) await dressCar(file, node, key, M, more.x, h);
   }
   part.instance(m, M, more);
+  if (ring === 0 && POLE.test(kind)) await dressPole(kind, key, file, node, M, placeHash(x, z));
   bump(count, `${kind} ${'ABC'[ring]}`);
   tris += part.json.meshes[m].tris;
 }
