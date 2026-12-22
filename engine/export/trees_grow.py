@@ -565,6 +565,7 @@ class Mesher:
         self.out = Pieces()
         self.seed = tree.seed
         self.leaf_k = 1.0
+        self.fewer = 1.0
 
     # -------------------------------------------------- bark
     def relief(self, Q, A, R, y, s, base):
@@ -775,7 +776,9 @@ class Mesher:
     def leaves(self):
         t, sp, g = self.t, self.sp, self.g
         S = self.shoots()
-        want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k)
+        own = outlined(sp)
+        self.fewer = 1.0 if own is None else 2 / (own.shape[1] - 2)
+        want = int(min(sp.leaves * t.leafiness, sp.leaves * 1.15, 125000) * (.35 if t.young else 1) * self.leaf_k * self.fewer)
         # leaves per shoot so that the tree has about as many as it should
         per = np.array([g.integers(sp.per_shoot[0], sp.per_shoot[1] + 1) for _ in S], float)
         k = want / max(per.sum(), 1)
@@ -858,15 +861,36 @@ class Mesher:
         sp, g, t = self.sp, self.g, self.t
         n = len(A)
         tpl = template(sp)
-        U = np.array(tpl["uv"])
         TR = np.array(tpl["tris"])
         lcell = (sp.petiole + sp.leaf_len) * sz
         wcell = sp.leaf_wid * tpl["w"] * sz
-        du = U[:, 0] - .5
+        bk = g.uniform(.4, 1.4, n)
+        # which picture: healthy ones, eaten, yellowed, dry
+        r = g.random(n)
+        cell = g.integers(0, 12, n)
+        cell = np.where(r < sp.eaten, g.integers(12, 14, n), cell)
+        cell = np.where((r >= sp.eaten) & (r < sp.eaten + sp.yellow), 14, cell)
+        cell = np.where((r >= sp.eaten + sp.yellow) & (r < sp.eaten + sp.yellow + sp.brown), 15, cell)
+        if cell_is is not None:
+            cell = np.full(n, cell_is)
+        # the card: the template's, or drawn tight round the blade of its cell (CELLS, trees_tex.leaf_outlines: corners from the lowest round),
+        # so that rays meet less of it empty; such a blade sits on the shoot without its stalk, larger, and there are fewer (outlined())
+        U0 = np.array(tpl["uv"], float)
+        own = outlined(sp)
+        if own is not None:
+            U = own[cell]
+            TR = np.array([(0, i, i + 1) for i in range(1, U.shape[1] - 1)])
+            g_ = 1 / math.sqrt(self.fewer)
+            lcell, wcell = lcell * g_, wcell * g_
+            V = U[..., 1] - U[:, :1, 1]
+        else:
+            U = np.broadcast_to(U0, (n, *U0.shape))
+            V = U[..., 1]
+        du = U[..., 0] - .5
         # folded along the midrib, bent down towards the tip
-        fold = sp.fold * np.abs(du)[None] * wcell[:, None]
-        bend = -sp.droop * .35 * (U[:, 1] ** 2)[None] * lcell[:, None] * g.uniform(.4, 1.4, n)[:, None]
-        pos = (A[:, None] + Bd[:, None] * (U[:, 1][None] * lcell[:, None])[..., None] + Sd[:, None] * (du[None] * wcell[:, None])[..., None]
+        fold = sp.fold * np.abs(du) * wcell[:, None]
+        bend = -sp.droop * .35 * (U[..., 1] ** 2) * lcell[:, None] * bk[:, None]
+        pos = (A[:, None] + Bd[:, None] * (V * lcell[:, None])[..., None] + Sd[:, None] * (du * wcell[:, None])[..., None]
                + Nl[:, None] * (fold + bend)[..., None])
         # normals from the folded shape
         F = pos[:, TR]                                     # n, tris, 3, 3
@@ -877,16 +901,8 @@ class Mesher:
                 vn[:, c] += fn[:, j]
         vn = norm(vn)
         vn[np.sum(vn * Nl[:, None], 2) < 0] *= -1
-        # which picture: healthy ones, eaten, yellowed, dry
-        r = g.random(n)
-        cell = g.integers(0, 12, n)
-        cell = np.where(r < sp.eaten, g.integers(12, 14, n), cell)
-        cell = np.where((r >= sp.eaten) & (r < sp.eaten + sp.yellow), 14, cell)
-        cell = np.where((r >= sp.eaten + sp.yellow) & (r < sp.eaten + sp.yellow + sp.brown), 15, cell)
-        if cell_is is not None:
-            cell = np.full(n, cell_is)
         cu, cv = cell % 4, cell // 4
-        uv = np.stack([(cu[:, None] + U[:, 0][None]) / 4, (cv[:, None] + 1 - U[:, 1][None]) / 4], -1)
+        uv = np.stack([(cu[:, None] + U[..., 0]) / 4, (cv[:, None] + 1 - U[..., 1]) / 4], -1)
         # colour: tree, shoot (neighbours alike), leaf
         top = leaf_top(sp)
         tree_k = np.exp(g.normal(0, .08, 3)) * g.uniform(.9, 1.1)
@@ -899,9 +915,9 @@ class Mesher:
             pick = (g.random(n) < share * 2) & (vnoise(A, 1.2, self.seed + len(hexc), 1) > .5)
             c = np.where(pick[:, None], lin(hexc)[None] * np.exp(g.normal(0, .12, (n, 1))), c)
         c = np.where((cell >= 14)[:, None], .5, c)          # those pictures carry their own colour
-        col = srgb8(np.repeat(c[:, None], len(U), 1).reshape(-1, 3))
+        col = srgb8(np.repeat(c[:, None], U.shape[1], 1).reshape(-1, 3))
         col = np.column_stack([col, np.full(len(col), 255, np.uint8)])
-        idx = (np.arange(n)[:, None, None] * len(U) + TR[None]).reshape(-1, 3)
+        idx = (np.arange(n)[:, None, None] * U.shape[1] + TR[None]).reshape(-1, 3)
         self.out.add(f"{sp.name} leaves", pos.reshape(-1, 3), vn.reshape(-1, 3), uv.reshape(-1, 2), col, idx)
 
     def fruit(self, S):
@@ -1044,6 +1060,18 @@ TEMPLATES = {
     "spray": dict(uv=[(.5, 0), (.12, .2), (0, .62), (.3, 1), (.7, 1), (1, .62), (.88, .2)], tris=[(0, 2, 1), (0, 3, 2), (0, 4, 3), (0, 5, 4), (0, 6, 5)],
                   w=1.0, outline=[0, 1, 2, 3, 4, 5, 6]),
 }
+
+
+CELLS = {}      # species -> the outlines of the blades of its 16 cells, k corners each: trees.py fills it from trees_tex.leaf_outlines
+
+
+def outlined(sp):
+    """(16, k, 2) corners of the species' blades, or None: then the template's card. A blade of k corners has k - 2 triangles, where the
+    template's has 2: so the tree has 2 / (k - 2) as many leaves, each as much larger, and the same leaf area (Mesher.fewer)"""
+    c = CELLS.get(sp.name)
+    if c is None or sp.spray or len(template(sp)["uv"]) != 4 or any(q is None for q in c) or len({len(q) for q in c}) != 1:
+        return None
+    return np.array(c, float)
 
 
 def template(sp):
