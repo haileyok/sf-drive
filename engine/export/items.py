@@ -136,6 +136,49 @@ def in_area(x, z):
 TREES = SF / "work/items/trees/stage"                       # trees@i_j/rows.json: where the trees stand, their trunks (radius at 1 m)
 
 
+def fronts(rows, tile, cat):
+    """What BUILDINGS hangs on its fronts (work/houses/rooms_for_items@i_j.json, windows): iron shutters, shut over the opening or open
+    (swung square to the wall at the jambs, or folded flat on it beside the window), and balconies before windows. Behind shut shutters the
+    goods on the sill go, and outside whatever stands in a leaf or in a balcony's room. -> (rows, Counter of what went)"""
+    from scipy.spatial import cKDTree
+    f = SF / f"work/houses/rooms_for_items@{tile[0]}_{tile[1]}.json"
+    W = [w for w in json.loads(f.read_text())["windows"] if w.get("shutters") or w.get("balcony")] if f.exists() else []
+    if not W:
+        return rows, Counter()
+    kw = cKDTree(np.array([[w["c"][0] + ORIGIN[0], w["c"][2] + ORIGIN[2]] for w in W]))
+    gone, keep = Counter(), []
+    for q in rows:
+        kind, X, Y, Z = q[:4]
+        sz = cat.get(kind, {}).get("size", [.3, .3, .3])
+        half, why = max(sz[0], sz[2]) / 2, None
+        for i in kw.query_ball_point([X, Z], 2.5):
+            w = W[i]
+            n = np.array(w["n"], float)
+            d = np.array([X - w["c"][0] - ORIGIN[0], Z - w["c"][2] - ORIGIN[2]])
+            a, o, hw = abs(d @ np.array([-n[1], n[0]])), d @ n, w["w"] / 2
+            sh, ba = w.get("shutters"), w.get("balcony")
+            if sh and sh["state"] == "shut":
+                if o < 0 and a < hw and w["sill"] - .05 < Y < w["top"]:
+                    why = "goods behind shut shutters"
+                elif -.02 < o < .1 + half and a < hw + .05 and w["sill"] - .1 < Y < w["top"]:
+                    why = "on shut shutters"
+            elif sh and w["sill"] - .3 < Y < w["top"] + .1:
+                if "square" in sh["sides"][0]:
+                    if hw - half - .05 < a < hw + half + .05 and 0 < o < .6 + half:
+                        why = "in an open shutter"
+                elif hw - .02 < a < hw + .69 + half and 0 < o < .08 + half:
+                    why = "on a shutter folded on the wall"
+            if why is None and ba and a < hw + .6 + half and 0 < o < ba["depth"] + .05 + half and ba["floorTop"] - .35 < Y < ba["railTop"] + .3:
+                why = "in a balcony"
+            if why:
+                break
+        if why:
+            gone[why] += 1
+        else:
+            keep.append(q)
+    return keep, gone
+
+
 def grates(rows, tile):
     """The iron grates round the street trees lie on GROUND's wells (places.json of its tiles): the placement's grates near a well go (they were
     laid round round7's trunks, before there were wells), and the trees' rows say which well has one (trees.py grate(): which look, which
@@ -610,6 +653,9 @@ class Export:
         elif tile == "far":                      # outside the tiles: ring B and C round them
             rg = np.array([3 if in_area(r[1], r[3]) else max(1, int(g)) for r, g in zip(rows, ring(np.array([r[1] for r in rows]), np.array([r[3] for r in rows]), AREA))], int)
         else:                                    # in the tile: ring A, whose origin is in it
+            rows, gone = fronts(rows, (ti, tj), self.cat)
+            for k, v in gone.items():
+                self.n[f"gone for BUILDINGS' fronts: {k}"] = v
             before = sum(1 for q in rows if q[0] == "tree_grate")
             rows, laid = grates(rows, (ti, tj))
             self.n["grates of the placement gone for GROUND's wells"] = before - sum(1 for q in rows if q[0] == "tree_grate") + len(laid)
