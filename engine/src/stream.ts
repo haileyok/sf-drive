@@ -21,7 +21,7 @@ export interface Opening { at: [number, number, number, number]; bytes: number; 
 /** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
 export const GENTLE = 1.5;
 /** Into so many pieces the tree over everything may take cells and things apart, and places in the list of what its leaves name. */
-const PIECES = 16384, TABLE = PIECES * 8, APART = Number(new URLSearchParams(location.search).get("pieces") ?? PIECES);
+const PIECES = 16384, TABLE = PIECES * 8, APART = Number(new URLSearchParams(location.search).get("pieces") ?? 0);
 const NOT = 0, ASKED = 1, HERE = 2, BEFORE = 1500, /** the levels whose few cells give a rough picture all round */ ROUGH = 4, /** what must be there before the opening may go when one walks off: the rough picture within some 120 m */ LEAVE = 22;
 
 /** Room for so many places in one of the big lists; keeps what is free in order. */
@@ -178,7 +178,7 @@ export class Stream {
         put(k, u, i);
       }
     }
-    if (!n) return; this.building = { units, triangles, list }; this.drawn.things = count; const b = ask.slice(0, n * 4); this.trees.postMessage({ list: b, most: Math.min(PIECES, APART) } satisfies Job, [b.buffer]);
+    if (!n) return; this.building = { units, triangles, list }; this.drawn.things = count; const b = ask.slice(0, n * 4); this.trees.postMessage({ list: b, most: Math.min(PIECES, APART), eye: this.at, near: Number(new URLSearchParams(location.search).get("near") ?? 40) } satisfies Job, [b.buffer]);
   }
   private show(tree: Laid) { const b = this.building!, S = this.scene, q = this.device.queue; if (tree.nodes.length / 20 > TOP_FREE + PIECES || tree.table.length > S.moves) { console.warn("the tree over the city is too large:", tree.nodes.length / 20, tree.table.length); this.building = null; return; } q.writeBuffer(S.words, S.at.inst * 16, tree.inst); q.writeBuffer(S.words, S.at.tlas * 16, tree.table); q.writeBuffer(S.nodes, S.top * 80, tree.nodes); this.shown = b.units; this.list = b.list; this.drawn.units = b.units.size; this.drawn.triangles = b.triangles; this.building = null; this.shows++; }
 }

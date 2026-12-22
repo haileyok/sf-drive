@@ -3,6 +3,10 @@
 struct Found { t: f32, u: f32, v: f32, tri: u32, inst: u32 }
 var<private> st: array<u32, 32>;       // what waits: a node and its branches; with the top bit: a node and its things
 var<private> passed: vec3f;          // what glass left of the light, for shadow rays
+// Behind the first pane of glass a ray may go through all others at once instead of beginning anew at each: `closest` then notes up to four of them, what they let through and how far off they are.
+var<private> through_: bool = false; var<private> panes: array<vec4f, 4>; var<private> paned: u32 = 0u;
+/** What the panes before `t` let through; w: whether their number is odd (one is in a room then, or out of one). */
+fn through_panes(t: f32) -> vec4f { var T = vec3f(1.0); var odd = 0.0; for (var k = 0u; k < paned; k++) { let q = panes[k]; if (q.w < t) { T *= q.rgb; odd = 1.0 - odd; } } return vec4f(T, odd); }
 var<private> spread: vec2f;          // width of the ray: at its start, and more per metre
 
 /** Is a cut-out surface there at this place? `E1`, `E2`: two edges of the triangle. The way to a picture is long (a ray through a tree goes it again and again, and the whole pass waits for the slowest),
@@ -17,7 +21,7 @@ fn there(prim: u32, mat: u32, E1: vec3f, E2: vec3f, uv: vec2f, t: f32) -> bool {
 fn inverse(d: vec3f) -> vec3f { return 1.0 / select(d, select(vec3f(-1e-12), vec3f(1e-12), d >= vec3f(0.0)), abs(d) < vec3f(1e-12)); }
 
 fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
-  var f = Found(far, 0.0, 0.0, NONE, 0u); let r0 = inverse(d0); let n0_ = r0 < vec3f(0.0); let oct0 = 7u - (select(0u, 4u, n0_.x) | select(0u, 2u, n0_.y) | select(0u, 1u, n0_.z));
+  var f = Found(far, 0.0, 0.0, NONE, 0u); if (!SHADOW) { paned = 0u; } let r0 = inverse(d0); let n0_ = r0 < vec3f(0.0); let oct0 = 7u - (select(0u, 4u, n0_.x) | select(0u, 2u, n0_.y) | select(0u, 1u, n0_.z));
   // first among cells and things (inst NONE), then in one of them, in its own space
   var O = o0; var D = d0; var R = r0; var neg = n0_; var octinv = oct0 * 0x01010101u; var len = 1.0; var base = vec2u(env.start, 0u); var inst = NONE;
   var sp = 0u; var ground_ = 0u; var parent = 0u; var ng = vec2u(0u, 0x80000000u); var tg = 0u; var tb = 0u;
@@ -73,6 +77,9 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         if (!(u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < f.t)) { continue; }
         if ((w0.w & (CUTOUT | GLASS | NOCAST | LIT)) != 0u) {
           if ((w0.w & CUTOUT) != 0u && !there(w2.w, w1.w, e1, e2, vec2f(u, v), t)) { continue; }
+          if (!SHADOW && through_ && (w0.w & (GLASS | LIT)) == GLASS) {
+            if (paned < 4u) { let c = abs(dot(normalize(cross(e1, e2)), normalize(D))); let r = 0.04 + 0.96 * pow(1.0 - c, 5.0); panes[paned] = vec4f(bitcast<vec3f>(words[env.at0.y + w1.w * 8u + 2u].xyz) * (1.0 - r) / (1.0 + r), t); paned++; } continue;
+          }
           if (SHADOW && (w0.w & (NOCAST | LIT)) != 0u) { continue; }      // a shade doesn't stand in the way of the lamp in it
           if (SHADOW && (w0.w & GLASS) != 0u) {
             let n = normalize(cross(e1, e2)); let c = abs(dot(n, normalize(D))); let r = 0.04 + 0.96 * pow(1.0 - c, 5.0);
