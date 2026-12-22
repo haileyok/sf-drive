@@ -2,7 +2,8 @@ import type { Grid } from "./drive";
 
 /**
  * What the coupe (drive.ts) bumps into: building outlines, poles, trees, parked cars, hydrants, benches as shapes seen from above, each with the heights between which it
- * stands, and the cars of the traffic as boxes that move. Made by engine/export/coupe_solid.mjs, read from the coupe's data (`solid`, base64). Scene coordinates.
+ * stands, and the cars of the traffic as boxes that move. Made by engine/export/coupe_solid.mjs, read from the coupe's data files (unpack() below; older scenes
+ * carry it base64 as `solid`). Scene coordinates.
  *
  * Binary, little-endian, 32-bit words:
  *   header  "SOL1", circles, boxes, polygons, corners, x0, z0, cell, nx, nz              (counts u32, x0 z0 cell f32, nx nz u32)
@@ -21,17 +22,20 @@ const MOST_TOUCHES = 8, MOST_CARS = 128;
 const SAMPLES = [1, 1, 1, -1, -1, 1, -1, -1, 1, 0, -1, 0, 0.5, 1, 0.5, -1, 0, 1, 0, -1, -0.5, 1, -0.5, -1];
 
 export class Solid {
-  readonly circles: Float32Array; readonly boxes: Float32Array; readonly polys: Uint32Array; readonly polyH: Float32Array; readonly corners: Float32Array;
-  readonly x0: number; readonly z0: number; readonly cell: number; readonly nx: number; readonly nz: number;
-  private readonly start: Uint32Array; private readonly list: Uint32Array;
+  circles!: Float32Array; boxes!: Float32Array; polys!: Uint32Array; polyH!: Float32Array; corners!: Float32Array;
+  x0 = 0; z0 = 0; cell = 1; nx = 1; nz = 1;
+  private start!: Uint32Array; private list!: Uint32Array;
   /** shapes seen in this query, so that one in several cells counts once */
-  private readonly stamp: Uint32Array; private now = 0;
+  private stamp!: Uint32Array; private now = 0;
   /** the cars of the traffic near the coupe as boxes, set by them (traffic.ts) in every step: x, z, half along, half across, cos, sin, vx, vz */
   readonly cars = new Float32Array(MOST_CARS * 8); carCount = 0;
   /** what the last query found */
   readonly touches: Touch[] = Array.from({ length: MOST_TOUCHES }, () => ({ px: 0, pz: 0, nx: 0, nz: 0, depth: 0, vx: 0, vz: 0 })); count = 0;
 
-  constructor(data: ArrayBuffer | Uint8Array | string | null) {
+  constructor(data: ArrayBuffer | Uint8Array | string | null) { this.load(data); }
+
+  /** Another map in place of this one (the nearer part comes first, all of it later): the format above, base64 or bytes; null for nothing to bump into. */
+  load(data: ArrayBuffer | Uint8Array | string | null): void {
     const bytes = typeof data === "string" ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0)) : data instanceof Uint8Array ? data : data ? new Uint8Array(data) : new Uint8Array(0);
     if (bytes.length < 40 || bytes[0] !== 83 || bytes[1] !== 79 || bytes[2] !== 76 || bytes[3] !== 49) {
       // nothing to bump into: an empty map of one cell
@@ -50,7 +54,7 @@ export class Solid {
     const cells = this.nx * this.nz;
     this.start = new Uint32Array(buf, at, cells + 1); at += (cells + 1) * 4;
     this.list = new Uint32Array(buf, at, this.start[cells]);
-    this.stamp = new Uint32Array(nc + nb + np);
+    this.stamp = new Uint32Array(nc + nb + np); this.now = 0;
   }
 
   /** Is the point inside a building's outline (that stands higher than y)? For the camera's arm. */
@@ -221,4 +225,26 @@ export function grid(h: Heights | null | undefined): Grid | null {
   const raw = Uint8Array.from(atob(h.data), (c) => c.charCodeAt(0)), H = new Uint16Array(raw.buffer, 0, raw.length >> 1);
   if (H.length < h.nx * h.nz) return null;
   return { x0: h.x0, z0: h.z0, step: h.step, nx: h.nx, nz: h.nz, base: h.base, scale: 0.001, h: H, none: 65535 };
+}
+
+/**
+ * The coupe's data in files of its own (moves_coupe.json names them; engine/export/coupe_moves.mjs writes them): `near` holds the collision map and the ground
+ * within some 128 m of where it waits and comes first, `far` holds all of it and comes after the first picture. Each file is arrays one after another (every one
+ * on a 4-byte boundary): the collision map (format above) and grids of heights as u16 mm above base (65535: no ground there), each height stored as its
+ * difference (mod 65536) from the plane through the three before it (left, below, below left), which packs well.
+ */
+export interface Pack { file: string; bytes: number; solid: [number, number] | null; grids: { x0: number; z0: number; step: number; nx: number; nz: number; base: number; at: number }[] }
+
+/** What one of those files holds: the collision map's bytes (for Solid.load) and the grids as drive.ts reads them, the finest first. */
+export function unpack(p: Pack, file: ArrayBuffer): { solid: Uint8Array | null; grids: Grid[] } {
+  const grids: Grid[] = p.grids.map((g) => {
+    const n = g.nx * g.nz, d = new Uint16Array(file, g.at, n), h = new Uint16Array(n), nx = g.nx;
+    for (let i = 0; i < nx && i < n; i++) h[i] = ((i ? h[i - 1] : 0) + d[i]) & 0xffff;
+    for (let o = nx; o < n; o += nx) {
+      h[o] = (h[o - nx] + d[o]) & 0xffff;
+      for (let i = 1; i < nx; i++) h[o + i] = (h[o + i - 1] + h[o + i - nx] - h[o + i - nx - 1] + d[o + i]) & 0xffff;
+    }
+    return { x0: g.x0, z0: g.z0, step: g.step, nx: g.nx, nz: g.nz, base: g.base, scale: 0.001, h, none: 65535 };
+  });
+  return { solid: p.solid ? new Uint8Array(file, p.solid[0], p.solid[1]) : null, grids };
 }

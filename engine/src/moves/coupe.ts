@@ -1,17 +1,20 @@
 /**
  * The coupe one drives (part coupe, engine/export/coupe.mjs): a program for movers.ts round drive.ts. It waits where the old game parked it until somebody gets in.
- * The page: `coupe.ground = ground` once it has the scene's ground (the coupe stands on part ground's own surface where moves_coupe.json has it, on this beyond);
+ * The page: `coupe.ground = ground` once it has the scene's ground (the coupe stands on part ground's own surface where its data has it, on this beyond);
  * `coupe.driving = true` gives it the keys and the pad (input.ts); the camera is then `coupe.car.camera(coupe.hands.view, dt)`.
  * It tells the traffic where it is (road.ts) and runs into the traffic's cars.
+ * moves_coupe.json is small (layout, where it waits); the collision map and part ground's surface come in two files beside it (solid.ts unpack): the one
+ * round where it waits right away, all of it after the first pictures. Until they are here it stands on the page's ground and bumps into nothing.
  */
 import { Drive, LAYOUT, SLOTS, type Grid, type Layout } from "../drive";
 import { Input } from "../input";
 import { road } from "../road";
-import { Solid, grid, type Heights } from "../solid";
+import { fetchPacked } from "../packed";
+import { Solid, grid, unpack, type Heights, type Pack } from "../solid";
 
 interface Put { (slot: number, mesh: string, m: ArrayLike<number>, x?: number, tint?: number): void }
 interface Mover { slots: number; step(time: number, dt: number, eye: [number, number, number], put: Put): void; lights?(add: (l: { pos: number[]; dir: number[]; lumens: number; color: number[]; angle: [number, number] }) => void): void }
-interface Data { layout?: Layout; start?: { x: number; z: number; yaw: number }; solid?: string | null; ground?: Heights | null; coarse?: Heights | null }
+interface Data { layout?: Layout; start?: { x: number; z: number; yaw: number }; near?: Pack; far?: Pack; solid?: string | null; ground?: Heights | null; coarse?: Heights | null }
 
 /** what the page holds of it */
 export const coupe = { car: null as Drive | null, hands: null as Input | null, ground: null as ((x: number, z: number) => number) | null, driving: false };
@@ -19,10 +22,23 @@ export const coupe = { car: null as Drive | null, hands: null as Input | null, g
 /** hours with the head lamps on whether switched or not */
 const DUSK = 19.6, DAWN = 6.6;
 
-export default function start(raw: unknown, clock: () => number): Mover {
+/** after how many frames the rest of the data is asked for (by then the first pictures are out) */
+const LATER = 20;
+
+/** `files`: where its data files lie, the name of moves_coupe.json without ".json" (movers.ts) */
+export default function start(raw: unknown, clock: () => number, files = ""): Mover {
   const data = (raw ?? {}) as Data, solid = new Solid(data.solid ?? null), at = data.start ?? { x: 33.57, z: 59.25, yaw: -1.728 };
   // part ground's surface, every half metre round the block and every two metres further out; beyond them the page's ground, once it has given it
   const grids = [grid(data.ground), grid(data.coarse)].filter((g): g is Grid => g !== null), fine = grids.length > 0;
+  // the data in files: near now, far later; each in place of what was there (drive.ts reads the same list of grids)
+  let near = !data.near, frames = 0, far = !data.far;
+  const take = async (p: Pack): Promise<boolean> => {
+    try {
+      const got = unpack(p, await (await fetchPacked(`${files}.${p.file}`)).arrayBuffer());
+      solid.load(got.solid); grids.splice(0, grids.length, ...got.grids); return true;
+    } catch (e) { console.warn(`the coupe's ${p.file} didn't come:`, e); return false; }
+  };
+  if (data.near) void take(data.near).then(() => { near = true; });
   const ground = { grids, beyond: (x: number, z: number): number => (coupe.ground ? coupe.ground(x, z) : 0) };
   const hands = typeof window === "undefined" ? null : new Input();
   coupe.hands = hands;
@@ -31,6 +47,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   return {
     slots: SLOTS,
     step(_time, dt, _eye, put) {
+      if (!far && near && ++frames > LATER) { far = true; void take(data.far!); }
       if (!car) {
         if (!fine && !coupe.ground) return;                                    // nothing to stand on yet
         car = new Drive(ground, solid, data.layout ?? LAYOUT);

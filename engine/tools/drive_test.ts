@@ -10,8 +10,8 @@
  *   lap      round the block from where it waits (always the next turn right along the traffic's lanes), on the part's ground and its solid map, as fast as it
  *            goes without touching anything: lap time, the most g it pulls, how far it strays from the lanes
  *   time     how long a step takes (60 steps a second), and that it makes (next to) nothing new on the heap
- * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (solid map and the ground grids); --data <moves.json> takes the coupe's data from
- * elsewhere (a part not yet in the scene). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
+ * The scene folder gives ground.bin, moves_traffic.json and moves_coupe.json (with moves_coupe.far.bin: solid map and the ground grids); --data <moves.json>
+ * takes the coupe's data from elsewhere (a part not yet in the scene; its moves.far.bin beside it). To look closer: LAP_DEBUG=1 prints each touch on the lap and every moment over 1 g, LAP_DEBUG=3 where it strays over
  * 0.6 m, LAP_FREE=1 laps with nothing in the way, CRASH_DEBUG=1 prints each knock; TIME_GROUND=scene and TIME_SOLID=none time the step on the scene's ground or
  * without the solid map, TIME_PROFILE=1 lists where what a step makes new comes from, TIME_MARK=1 where each warm-up drive ends (all in one place, or the runs differ); SPREAD_DEBUG=1 prints where two cars of the traffic overlap.
  */
@@ -23,7 +23,7 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Drive, type Controls, type Ground } from "../src/drive.ts";
-import { Solid, grid, type Heights } from "../src/solid.ts";
+import { Solid, grid, unpack, type Heights, type Pack } from "../src/solid.ts";
 import { road } from "../src/road.ts";
 
 const args = process.argv.slice(2), opt = (k: string) => (args.includes(`--${k}`) ? args[args.indexOf(`--${k}`) + 1] : null), only = opt("only");
@@ -36,10 +36,12 @@ const scene: Ground = floor ? { grids: [{ x0: -512, z0: -512, step: 2, nx: 513, 
 const heightOf = (x: number, z: number): number => new Drive(scene, null).height(x, z);
 const flat = () => 0;
 const dataFile = opt("data") ?? join(dir, "moves_coupe.json");
-const data = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, "utf8")) as { solid?: string; ground?: Heights; coarse?: Heights; start?: { x: number; z: number; yaw: number } } : null;
-const solid = data?.solid ? new Solid(data.solid) : null;
+const data = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, "utf8")) as { solid?: string; ground?: Heights; coarse?: Heights; far?: Pack; start?: { x: number; z: number; yaw: number } } : null;
+/** all of the data, as the page has it once moves_coupe.far.bin has come (older data carries it in the JSON) */
+const far = data?.far ? (() => { const b = readFileSync(`${dataFile.replace(/\.json$/, "")}.${data.far.file}`); return unpack(data.far, b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); })() : null;
+const solid = far?.solid ? new Solid(far.solid) : data?.solid ? new Solid(data.solid) : null;
 /** the ground as the coupe has it in the page (moves/coupe.ts): the part's grids, then the scene's */
-const grids = [grid(data?.ground ?? null), grid(data?.coarse ?? null)].filter((g): g is NonNullable<typeof g> => !!g);
+const grids = far ? far.grids : [grid(data?.ground ?? null), grid(data?.coarse ?? null)].filter((g): g is NonNullable<typeof g> => !!g);
 const sceneAt = (x: number, z: number): number => {
   if (!floor) return 0;
   const a = Math.min(511.999, Math.max(0, (x + 512) / 2)), b = Math.min(511.999, Math.max(0, (z + 512) / 2)), i = Math.floor(a), k = Math.floor(b), u = a - i, w = b - k, o = k * 513 + i;

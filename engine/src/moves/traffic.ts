@@ -22,7 +22,8 @@ interface BodyJ { key: string; kind: string; body: string; wheel: string; rear: 
 interface PlanJ { id: string; cycle: number; offset: number; phases: { green: number; yellow: number; allred: number; approaches: string[] }[] }
 interface LaneJ { name: string; street: string; ctl: string; group: string | null; left: string | null; stop: number; busy: number; turns: number[]; entry: boolean; halts: number[] | null }
 interface TurnJ { from: number; to: number; way: string; skip: number; lead: number[] | null; trail: number[] | null; conflicts: number[] }
-interface PathJ { id: number; pts: number[]; speed: number; y: number[]; bends?: number[]; lane?: LaneJ; turn?: TurnJ }
+/** y: the ground every metre along it, [left, middle, right], world y; or yc: the same in cm, each the difference from the one a metre before on its side (export/traffic.mjs) */
+interface PathJ { id: number; pts: number[]; speed: number; y?: number[]; yc?: number[]; bends?: number[]; lane?: LaneJ; turn?: TurnJ }
 interface Data {
   bodies: BodyJ[]; paints: [number, number][]; plans: PlanJ[]; clear: number; start: number; paths: PathJ[]; cars?: number; night?: number; main?: string[]; drivers?: string[];
   carLenses: { plan: string; segs: [number, string | null][] }[];
@@ -108,6 +109,9 @@ const ID = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
 const pull = (v: number, g: number, vl: number, s0: number): number => { const s = (s0 + Math.max(0, v * HEAD + (v * (v - vl)) / (2 * Math.sqrt(ACC * DEC)))) / Math.max(0.2, g); return s * s; };
 const clamp = (v: number, a: number): number => (v < -a ? -a : v > a ? a : v);
 
+/** heights from cm steps (PathJ yc) */
+function fromCm(c: number[]): number[] { const cm: number[] = [], y: number[] = []; for (let i = 0; i < c.length; i++) { const v = (i < 3 ? 0 : cm[i - 3]) + c[i]; cm.push(v); y.push(v / 100); } return y; }
+
 export default function start(raw: unknown, clock: () => number): Mover {
   const data = raw as Data;
   // ---- signals
@@ -138,7 +142,7 @@ export default function start(raw: unknown, clock: () => number): Mover {
   for (const j of data.paths) {
     const pts = Float64Array.from(j.pts), cum = new Float64Array(pts.length / 2);
     for (let i = 1; i < cum.length; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i * 2] - pts[i * 2 - 2], pts[i * 2 + 1] - pts[i * 2 - 1]);
-    byId.set(j.id, { id: j.id, pts, cum, len: cum[cum.length - 1], speed: j.speed, lane: null, turn: null, bends: j.bends ?? null, y: j.y, on: [], held: [], feeds: [] });
+    byId.set(j.id, { id: j.id, pts, cum, len: cum[cum.length - 1], speed: j.speed, lane: null, turn: null, bends: j.bends ?? null, y: j.y ?? fromCm(j.yc ?? [0, 0, 0]), on: [], held: [], feeds: [] });
   }
   const streets = new Map<string, number>();
   for (const j of data.paths) {

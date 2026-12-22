@@ -3,17 +3,19 @@
  * Part `coupe` (engine/CONTRACT.md, "Things that move"): the coupe that one drives (engine/src/drive.ts, engine/src/moves/coupe.ts).
  * All of it moves, nothing stands: the body with its lamps (car_lamp, lit by the instance word) and a glass dome on each projector, one wheel (the left
  * ones turned round), a brake caliper for each side, the steering wheel, the two doors, the needles of the speed and rev dials, the driver.
- * moves.json (moves_coupe.json in the scene): the model's layout as measured here (hubs, steering wheel, hinges, dials, lamps, size), where it waits,
- * the collision map and the drawn ground as heights (engine/export/coupe_solid.mjs writes both: `solid` base64, `ground` every 0.5 m round the block, `coarse`
- * every 2 m out to ring C, as engine/src/solid.ts's Heights).
+ * moves.json (moves_coupe.json in the scene): the model's layout as measured here (hubs, steering wheel, hinges, dials, lamps, size), where it waits;
+ * the collision map and the drawn ground as heights (engine/export/coupe_solid.mjs writes both: every 0.5 m round the block, every 2 m out to ring C) lie in
+ * moves.near.bin (round where it waits) and moves.far.bin (all), engine/export/coupe_moves.mjs.
  *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>] [--ground <ground.json>]
  * The model: blender/props/cars (body "sport", hero.py), built with build.py sport --drive and written by export.py --drive --textures.
+ * Then engine/export/coupe_seen.py and engine/export/coupe_trim.mjs take out the triangles that nobody ever sees (14 % of them).
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { Part, ORIGIN } from './part.mjs';
 import { addGlb, readManifest } from './glb.mjs';
+import { writeMoves } from './coupe_moves.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const NAME = arg('part', 'coupe');
@@ -131,13 +133,13 @@ const layout = {
   size: [r4(e.size[0] / 2), r4(e.max[1]), r4(e.size[2] / 2)], centre: r4((e.max[2] + e.min[2]) / 2),
   meshes: Object.fromEntries([['body', 'coupe body'], ['wheel', 'coupe wheel'], ['brakeL', 'coupe brake l'], ['brakeR', 'coupe brake r'], ['steer', 'coupe steer'], ['doorL', 'coupe door l'], ['doorR', 'coupe door r'], ['speed', 'coupe needle speed'], ['revs', 'coupe needle revs'], ['driver', 'coupe driver']]),
 };
-const solid = existsSync(SOLID) ? readFileSync(SOLID).toString('base64') : null;
+const solid = existsSync(SOLID) ? readFileSync(SOLID) : null;
 const { ground = null, coarse = null } = existsSync(GROUND) ? JSON.parse(readFileSync(GROUND, 'utf8')) : {};
 const data = {
   why: 'part coupe: engine/src/moves/coupe.ts and engine/src/drive.ts', frame: 'scene: world minus ORIGIN, metres; y world', origin: ORIGIN,
   layout, start: { x: +(START.x - ORIGIN[0]).toFixed(2), z: +(START.z - ORIGIN[2]).toFixed(2), yaw: START.yaw }, paint: PAINT, dirt: DIRT, solid, ground, coarse,
 };
-writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
+part.json.files = writeMoves(part.dir, data);
 part.json.moving = moving;
 part.json.data = 'moves.json';
 part.done();

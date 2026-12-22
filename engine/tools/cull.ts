@@ -1,5 +1,5 @@
 /** Leaves out of a packed scene what tools/mark.mjs never saw (after tools/unite.ts); for tools/cells.ts.   node engine/tools/cull.ts <scene> <new scene> [triangles that may be written more than once] */
-import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync, linkSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync, linkSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -55,6 +55,6 @@ save('tris.bin', T3.subarray(0, tn * 4)); save('verts.bin', V3.subarray(0, vn * 
 if (existsSync(join(from, 'src'))) execFileSync('cp', ['-al', join(from, 'src'), join(tmp, 'src')]);
 const json = JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')); for (const f of ['mats.bin', 'recs.bin', 'texrefs.bin', 'ground.bin', ...json.classes.map((c: number) => `tex_${c}.bin`)]) linkSync(join(from, f), join(tmp, f));
 const described = { ...json, meshes: names3, scene: b, tris: n, verts: nv, instances: p2.length / 16, moving: goes.map((g) => ({ name: g.name, mesh: (g as { to?: number }).to ?? 0 })) };
-for (const m of json.movers ?? []) if (existsSync(join(from, `moves_${m}.json`))) linkSync(join(from, `moves_${m}.json`), join(tmp, `moves_${m}.json`));
+for (const m of json.movers ?? []) for (const f of readdirSync(from)) if (f.startsWith(`moves_${m}.`) && !f.endsWith('.gz')) linkSync(join(from, f), join(tmp, f));   // moves_<m>.json and its further files
 console.log(`${(n / 1e6).toFixed(2)} of ${(nt / 1e6).toFixed(2)} M triangles, ${(nv / 1e6).toFixed(2)} of ${(V.length / 8e6).toFixed(2)} M corners, ${p2.length / 16} things, ${gone} gone`);
 writeFileSync(join(tmp, 'scene.json'), JSON.stringify(described)); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(tmp, to);

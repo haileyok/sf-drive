@@ -5,7 +5,7 @@
  * of its own with levels of its own; far off, small things are built into the cells. Triangles, corners and search trees of one cell or thing at one level are a unit: it comes over the
  * line, onto the card and off it as a whole.
  */
-import { openSync, writeSync, closeSync, readSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync, copyFileSync } from 'node:fs';
+import { openSync, writeSync, closeSync, readSync, statSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync, copyFileSync, readdirSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -173,10 +173,10 @@ writeFileSync(join(tmp, 'families.json'), JSON.stringify(json.families)); writeF
 writeFileSync(join(tmp, 'cells.json'), JSON.stringify({ levels: LEVELS, first: FIRST, cells, units: table, packs: fill, kinds: kinds2.map((m) => lib.get(m)), moving: [...moves].map(([m, name]) => ({ name, kind: kindAt.get(m) })), most, block: BLOCK }));
 // lamps as numbers, by squares of 32 m, so that the page finds those round the eye
 const lamps = said.flatMap((j) => j.lights), lampBin = new Float32Array(lamps.length * LAMP); lamps.map((l) => ({ l, k: Math.floor(l.pos[2] / 32) * 4096 + Math.floor(l.pos[0] / 32) })).sort((a, b) => a.k - b.k).forEach(({ l }, i) => lampNumbers(l, lampBin, i * LAMP)); writeFileSync(join(tmp, 'lamps.bin'), new Uint8Array(lampBin.buffer));
-for (const f of ['mats', 'recs', 'texrefs']) copyFileSync(join(from, `${f}.bin`), join(tmp, `${f}.bin`)); const home = scenes.map((n) => join(BASE, 'scene', n)), movers = [...new Set(said.flatMap((j) => j.movers ?? []))]; copyFileSync(join(home[0], 'ground.bin'), join(tmp, 'ground.bin')); for (const m of movers) for (const d of home) if (existsSync(join(d, `moves_${m}.json`))) copyFileSync(join(d, `moves_${m}.json`), join(tmp, `moves_${m}.json`));
+for (const f of ['mats', 'recs', 'texrefs']) copyFileSync(join(from, `${f}.bin`), join(tmp, `${f}.bin`)); const home = scenes.map((n) => join(BASE, 'scene', n)), movers = [...new Set(said.flatMap((j) => j.movers ?? []))]; copyFileSync(join(home[0], 'ground.bin'), join(tmp, 'ground.bin')); for (const m of movers) for (const d of home) if (existsSync(join(d, `moves_${m}.json`))) for (const f of readdirSync(d)) if (f.startsWith(`moves_${m}.`) && !f.endsWith('.gz')) copyFileSync(join(d, f), join(tmp, f));
 say(`${packs.length} packs, ${(raw / 1e6).toFixed(0)} -> ${(sent / 1e6).toFixed(0)} MB; by level: ${levelBytes.map((b) => b.toFixed(0)).join(', ')} MB; at once at most ${(most[1] / 1e6).toFixed(2)} M triangles, on average ${(mean / places / 1e6).toFixed(2)} M`);
 execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'ship_pictures.py'), from, join(from, 'src'), BASE, tmp, '72', 'sizes'], { stdio: 'inherit' });
 writeFileSync(join(tmp, 'scene.json'), JSON.stringify({ families: json.families, classes: json.classes, layers: json.layers, materials: json.materials, movers, lamps: lamps.length, cells: true, pics: JSON.parse(readFileSync(join(tmp, 'pictures.json'), 'utf8')) })); rmSync(join(tmp, 'pictures.json'));
 // text and lists go packed over the line
-for (const f of ['scene.json', 'cells.json', 'things.bin', 'mats.bin', 'lamps.bin', ...movers.map((m) => `moves_${m}.json`)]) if (existsSync(join(tmp, f))) { writeFileSync(join(tmp, `${f}.gz`), gzipSync(readFileSync(join(tmp, f)), { level: 9 })); }
+for (const f of ['scene.json', 'cells.json', 'things.bin', 'mats.bin', 'lamps.bin', ...readdirSync(tmp).filter((f) => movers.some((m) => f.startsWith(`moves_${m}.`)) && !f.endsWith('.gz'))]) if (existsSync(join(tmp, f))) { writeFileSync(join(tmp, `${f}.gz`), gzipSync(readFileSync(join(tmp, f)), { level: 9 })); }
 if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(tmp, to); say(to);

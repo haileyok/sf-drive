@@ -176,7 +176,7 @@ for (const p of parts) for (const i of p.json.instances) {
 
 const goes: { name: string; mesh: number }[] = [];
 for (const [key, name] of moving) { const w = where.get(key); if (!w) continue; let k = number.get(key); if (k === undefined) { k = names2.length; number.set(key, k); meshes.push(w.first, w.count); names2.push(name); } goes.push({ name, mesh: k }); }
-for (const p of parts) if (p.json.data) writeFileSync(join(out, `moves_${p.n}.json`), readFileSync(join(p.dir, p.json.data)));
+for (const p of parts) if (p.json.data) { writeFileSync(join(out, `moves_${p.n}.json`), readFileSync(join(p.dir, p.json.data))); for (const f of p.json.files ?? []) writeFileSync(join(out, `moves_${p.n}${f.replace(/^moves/, '')}`), readFileSync(join(p.dir, f))); }
 const movers = parts.filter((p) => p.json.moving?.length).map((p) => p.n);
 
 const save = (f: string, a: ArrayBufferView) => writeFileSync(join(out, f), new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength));
