@@ -1,5 +1,6 @@
 """Which triangles of the coupe can anybody see? Z-buffer pictures of triangle numbers from many places (round it, above, below, the driver's seat, the
-bonnet camera), glass not in the way; a triangle that wins no pixel in any picture is never seen. Below counts too: the coupe can lie on its roof.
+bonnet camera), glass not in the way; a triangle that wins no pixel in any picture is never seen. Not from below the ground: what only shows from there
+(through the openings of the floor) goes, though the coupe may lie on its roof for a moment (drive.ts puts it back after 2.5 s).
   python engine/export/coupe_seen.py <parts>/coupe hidden.json [threads] [body|rest]
 (body: only the body and doors; rest: only the other meshes; what the file already holds for the same part.bin is kept.)
 The body and the doors together as the car stands (doors shut); every other mesh by itself, seen from all round (only what is shut inside it goes).
@@ -150,6 +151,7 @@ if __name__ == '__main__':
         views = views_round(centre, (2.6,), n_az=16) + [v + (800,) for v in views_round(centre, (5.0,), n_az=16)] + views_near(lay['size'], centre[2])
         views += views_cube(eye, [(0, 0, 0), (0.1, 0.05, 0.08), (-0.08, -0.05, -0.08), (0.12, -0.08, 0.1), (0.25, 0.0, 0.0), (0.0, 0.08, -0.15)])
         views += views_cube([0, 0.93, 1.0], [(0, 0, 0), (0.2, 0.05, 0), (-0.2, 0.05, 0), (0, 0.15, 0.2)])
+        views = [v for v in views if v[0][1] >= 0.05]       # nobody looks from under the street
         seen = run('body and doors', V, occ, views, 1200)
         n0 = 0
         for (name, P, I, M, t) in parts:

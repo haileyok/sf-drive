@@ -8,7 +8,7 @@
  * moves.near.bin (round where it waits) and moves.far.bin (all), engine/export/coupe_moves.mjs.
  *   node engine/export/coupe.mjs [--part coupe] [--from <export.py --drive folder>] [--solid <solid.bin>] [--ground <ground.json>]
  * The model: blender/props/cars (body "sport", hero.py), built with build.py sport --drive and written by export.py --drive --textures.
- * Then engine/export/coupe_seen.py and engine/export/coupe_trim.mjs take out the triangles that nobody ever sees (12 % of them).
+ * Then engine/export/coupe_seen.py and engine/export/coupe_trim.mjs take out the triangles that nobody ever sees (14 % of them).
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
