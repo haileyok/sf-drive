@@ -17,6 +17,7 @@ X0, X1, YF, YB = -29.4, C[0] + R, C[1] - R, 10.9
 CON = lambda: M.smooth
 K1, K2, K3 = col("#a19a8b"), col("#a9a294"), col("#8f8879")
 ALU_ = raw("#3b3a36")
+DOOR_, STEEL_ = raw("#8f8d87"), raw("#b4b2ac")        # the doors' frames anodised light, as on the photographs at Grove Street; brushed steel
 GOLD = raw("#c79a45")
 TIN = lambda: plain("lm_tin", "#ffffff", .42, 0)
 IRON = lambda: plain("lm_iron", "#ffffff", .42, 0)
@@ -66,6 +67,23 @@ def foyer(B, w, i, j, a, b, n, z0, z1, d):
         w.rect(a, b, m, m + .22, CON(), d)
 
 
+def doors(B, w, a, b, z0, z1, d):
+    """a pair of glass doors of 1980 in a bay: light anodised frames, a glazed transom, steel kick plates, long pulls at the meeting stiles; the lit lobby behind"""
+    f, t, P = B.fine, TIN(), w.P
+    zt = 2.24
+    B.window(w, a + .02, b - .02, z0, z1, d, HALL(1.0, w=min(1, (b - a) / (z1 - z0) * 1.9), top=.03, bottom=.98), t, DOOR_, (.5,), ((zt - z0) / (z1 - z0),), .075, .08, None, .07)
+    if not f:
+        return
+    m = (a + b) / 2
+    with B.paint(STEEL_, 0):
+        for u0, u1 in ((a + .095, m - .035), (m + .035, b - .095)):
+            w.slab(u0, u1, z0 + .1, z0 + .34, d + .06, d + .075, t, "FTLR")
+        for u in (m - .11, m + .11):
+            B.cyl(P(u, z0 + .72, d + .135), P(u, z0 + 1.82, d + .135), .016, .016, t, 8, True, True)
+            for z in (z0 + .82, z0 + 1.72):
+                B.cyl(P(u, z, d + .06), P(u, z, d + .135), .011, .011, t, 6)
+
+
 def front(B):
     f = B.fine
     W = walls(B)
@@ -84,7 +102,7 @@ def front(B):
                     if not e:
                         P = [w.P(u, -.6, -.12), w.P(u, -.6, -1.0), w.P(u, 2.72, -1.0), w.P(u, 2.72, -.12)]
                         B.raw(P if q else P[::-1], [[0, 1, 2, 3]], [[(0, 0), (.9, 0), (.9, 3), (0, 3)][:: 1 if q else -1]], g)
-            shop(B, w, (a + b) / 2, (b - a) / 2 - .03, ground(w, a) + .03, 2.70, -.98, HALL, 1, 1.0, tint=ALU_)
+            doors(B, w, a, b, ground(w, a) + .03, 2.70, -.98)
             w.rect(a, b, ground(w, a) - .1, 2.72, DARK(), -1.01)
             with B.paint(raw("#5a5850"), 0):
                 B.raw([w.P(a, ground(w, a) + .015, .3), w.P(b, ground(w, a) + .015, .3), w.P(b, ground(w, a) + .015, -1.0), w.P(a, ground(w, a) + .015, -1.0)], [[0, 1, 2, 3]], [[(a, 0), (b, 0), (b, 1), (a, 1)]], M.granite)
