@@ -276,20 +276,20 @@ def pictures(her, out):
     out.mkdir(parents=True, exist_ok=True)
     rd = lambda f: np.asarray(Image.open(f)).astype(np.float32) / 255
     save_c = lambda a, f: Image.fromarray(np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)).save(out / f, quality=95, method=6, exact=True)
-    save_d = lambda a, f: Image.fromarray(np.round(np.clip(a, 0, 1) * 255).astype(np.uint8), "RGBA").save(out / f, lossless=True, method=4, exact=True)
+    save_d = lambda a, f, side=4096: capped(Image.fromarray(np.round(np.clip(a, 0, 1) * 255).astype(np.uint8), "RGBA"), side).save(out / f, lossless=True, method=4, exact=True)
     files = {}
     # skin: the full-size sources of skin.py and skin_body.py, each sheet a material of its own (face 4096, back of the head and neck 2048, hands 2048).
     # detail for the family `skin`: normal (green turned round: the sources have it pointing up the picture, the engine along +v, down it), roughness,
     # a = thickness of the tissue / 40 mm. The cavity shade of the sources is left out (no baked occlusion)
     for tag in SKIN_SHEETS:
         n, m = rd(PLAYER / f"{her.name}_skin_{tag}_n.png"), rd(PLAYER / f"{her.name}_skin_{tag}_m.png")
-        Image.open(PLAYER / f"{her.name}_skin_{tag}_c.png").convert("RGB").save(out / f"{her.tag}_skin_{tag}_c.webp", quality=95, method=6)
-        save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"{her.tag}_skin_{tag}_d.webp")
+        capped(Image.open(PLAYER / f"{her.name}_skin_{tag}_c.png").convert("RGB"), FACE_SIDE).save(out / f"{her.tag}_skin_{tag}_c.webp", quality=95, method=6)
+        save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"{her.tag}_skin_{tag}_d.webp", FACE_SIDE)
         files[f"skin {tag}"] = (f"{her.tag}_skin_{tag}_c.webp", f"{her.tag}_skin_{tag}_d.webp")
     # cloth: the lossless sources; roughness and metal come with the materials (by kind of cloth)
     c, n = rd(PLAYER / f"{her.name}_cloth_c.png"), rd(PLAYER / f"{her.name}_cloth_n.png")
-    Image.open(PLAYER / f"{her.name}_cloth_c.png").convert("RGB").save(out / f"{her.tag}_cloth_c.webp", quality=95, method=6)
-    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), f"{her.tag}_cloth_d.webp")
+    capped(Image.open(PLAYER / f"{her.name}_cloth_c.png").convert("RGB"), CLOTH_PIC).save(out / f"{her.tag}_cloth_c.webp", quality=95, method=6)
+    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.ones(n.shape[:2]), np.ones(n.shape[:2])], 2), f"{her.tag}_cloth_d.webp", CLOTH_PIC)
     files["cloth"] = (f"{her.tag}_cloth_c.webp", f"{her.tag}_cloth_d.webp")
     # the threads, tiling (weave.py: twill 4.2 cm, jersey 2.5 cm a tile), for the family `cloth`: normal turned round as above, b = brightness
     for i in (0, 1):
@@ -308,14 +308,27 @@ def pictures(her, out):
     col = np.clip(col, .02, .85)
     srgb = np.where(col < .0031308, col * 12.92, 1.055 * col ** (1 / 2.4) - .055)
     alpha = smooth(.30, .46, hp[..., 2])
-    Image.fromarray(np.round(np.concatenate([srgb, alpha[..., None]], 2) * 255).astype(np.uint8), "RGBA").save(out / f"{her.tag}_hair_c.webp", quality=95, method=6, exact=True)
-    save_d(np.stack([np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .5), np.full(hp.shape[:2], .42), np.zeros(hp.shape[:2])], 2), f"{her.tag}_hair_d.webp")
+    capped(Image.fromarray(np.round(np.concatenate([srgb, alpha[..., None]], 2) * 255).astype(np.uint8), "RGBA"), FACE_SIDE).save(out / f"{her.tag}_hair_c.webp", quality=95, method=6, exact=True)
+    save_d(np.full((64, 64, 4), [.5, .5, .42, 0.]), f"{her.tag}_hair_d.webp")
     files["hair"] = (f"{her.tag}_hair_c.webp", f"{her.tag}_hair_d.webp")
     return files
 
 
 # steps of Loop subdivision for her meshes as the game has them
 FINER = {"skin": 1, "cloth": 1}
+# light, while the engine's speed comes first: no finer division, her hair as the game's cards (not strands), the whole of her under MOST
+# triangles (people_mesh.slim: skin and cloth thinned where it does not show; eyes, lashes and hair whole), faces' pictures at most FACE_SIDE, clothes' CLOTH_PIC
+LIGHT = True
+MOST = 58000
+FACE_SIDE, CLOTH_PIC = 2048, 1024
+
+
+def capped(img, side):
+    """at most `side` across; each channel by itself (PIL takes an alpha for cover and weights the colours with it, but in a detail picture a is data)"""
+    if max(img.size) <= side:
+        return img
+    size = (side, side * img.size[1] // img.size[0])
+    return Image.merge(img.mode, [c.resize(size, Image.LANCZOS) for c in img.split()])
 
 # the sheets of her skin, by the name of their sources (<person>_skin_<tag>_*.png), and what the material is called after her label
 SKIN_SHEETS = {"face": "face", "back": "head and neck", "b2": "hands"}
@@ -343,8 +356,9 @@ def skin_sheets(uv, v, n, f):
     return np.clip(q, 0, 1), v[corner], n[corner], inv.reshape(-1, 3), names
 
 
-def mesh(her, out, strands=True):
+def mesh(her, out, strands=None):
     """one mesh of her in her own frame, soles on y = 0: positions, normals, uv, triangles, material names per triangle, materials"""
+    strands = not LIGHT if strands is None else strands
     files = pictures(her, out)
     L = her.label
     posed = her.skinned()
@@ -391,7 +405,7 @@ def mesh(her, out, strands=True):
             names = np.char.add(L + " ", names)
             for tag, name in SKIN_SHEETS.items():
                 mats[L + " " + name] = dict(kind="skin", family="skin", files=files[f"skin {tag}"], rough=1, metal=0, p=SKIN_P)
-        if key in FINER:
+        if key in FINER and not LIGHT:
             # smoother: no facets on the jaw, the neck, the fingers, collars and hems
             for _ in range(FINER[key]):
                 v, f, uv, src = people_mesh.loop(v, f, uv)
@@ -405,6 +419,10 @@ def mesh(her, out, strands=True):
     V.append(tv); N.append(tn); U.append(np.full((len(tv), 2), .5)); F.append(her.meshes["tear"]["f"] + at); T.append(np.full(len(her.meshes["tear"]["f"]), L + " tear line"))
     mats[L + " tear line"] = dict(kind="eyes", files=(None, None), rough=.03, metal=0, base=[1, 1, 1], flags=["glass"])
     V, N, U, F, T = np.concatenate(V), np.concatenate(N), np.concatenate(U), np.concatenate(F), np.concatenate(T)
+    if LIGHT and len(F) > MOST:
+        F, T = people_mesh.slim(F, T, MOST, V, keep=[L + k for k in (" eyes", " cornea", " tear line", " lashes", " hair", " brows")],
+                                favour={L + " face": 2.5, L + " hands": 1.4})        # the face is what 1.5 m looks at
+        u, inv = np.unique(F, return_inverse=True); V, N, U, F = V[u], N[u], U[u], inv.reshape(-1, 3)
     return V, N, U, F, T, mats
 
 

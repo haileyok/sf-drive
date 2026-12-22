@@ -69,10 +69,10 @@ def srgb(x): return np.where(x < .0031308, x * 12.92, 1.055 * np.maximum(x, 1e-9
 def linear(x): return np.where(x < .04045, x / 12.92, ((x + .055) / 1.055) ** 2.4)
 
 
-def head(name, out, gain=None, body=0, hair=None, most=90000):
+def head(name, out, gain=None, body=0, hair=None, most=90000, skin=None):
     """the head of the near look `name`: (V, N, U, F, names, mats, info, X) in the look's posed frame, before the look's scale. hair: its colour
-    (linear), for the cards over the look's hair (cards()), as many as `most` triangles leave beside the body's (`body`) and the head's; X: the
-    vertex words (family `hair`: card | lightness << 16; 0 elsewhere)"""
+    (linear), for the cards over the look's hair (cards()), as many as `most` triangles leave beside the body's (`body`) and the head's; skin: if given, the
+    triangles of face and neck thinned to as many (people_mesh.slim); X: the vertex words (family `hair`: card | lightness << 16; 0 elsewhere)"""
     D = np.load(PW / f"near_{name}_head.npz"); fit = np.load(CROWD / f"near/{name}_fit.npz"); M = matrices(name); t = fit["t"]; W = fit["W"].astype(float)
     W /= np.maximum(W.sum(1, keepdims=True), 1e-9)
     tag = f"near_{name}"
@@ -96,6 +96,9 @@ def head(name, out, gain=None, body=0, hair=None, most=90000):
     su = np.c_[su[:, 0], 1 - su[:, 1]]                          # the engine counts v from the top row
     names = np.where(back, f"{tag} head and neck", f"{tag} face")
     sn = people_mesh.normals(sv, sf, people_mesh.weld(sv), ref=sn)       # one normal where the sheets meet (no division: 90k triangles a person)
+    if skin is not None and len(sf) > skin:                              # fewer where it is flat; the corners left keep their normal and uv
+        sf, names = people_mesh.slim(sf, names, skin, sv)
+        u_, inv = np.unique(sf, return_inverse=True); sv, sn, su, sf = sv[u_], sn[u_], su[u_], inv.reshape(-1, 3)
     for which, fl in (("face", "face"), ("head and neck", "back")):
         mats[f"{tag} {which}"] = dict(kind="skin", family="skin", files=files[fl], rough=1, metal=0, p=SKIN_P)
     V.append(sv); N.append(sn); U.append(su); F.append(sf); T.append(names); at += len(sv)
