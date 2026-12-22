@@ -1,0 +1,53 @@
+/** People whose bodies bend: which clips each of them is in is decided here, the rest is done on the card (wgsl/figure.wgsl). */
+import code from "../wgsl/figure.wgsl?raw";
+import { pipeline } from "./renderer";
+import type { Scene } from "./scene";
+
+/** What a figure is doing: up to three clips at once with their shares (sum 1), the frame each is at, how it leans (forward, sideways) and looks (left, up), in radians. */
+export interface Pose { clip: number[]; at: number[]; share: number[]; lean: number[]; look: number[] }
+export interface Clip { name: string; first: number; frames: number; loop: boolean; metres?: number; feet?: number[][] }
+/** moves_<name>.json of a mover with figures */
+export interface People { bones: { name: string; parent: number; /** share of the leaning (below 1) or, from 1 on, 1 + share of the looking */ bend?: number }[]; head: number; people: { name: string; hip: number; offsets: number[] }[]; clips: Clip[] }
+/** A unit on the card: its first corner, triangle and node, how many it has, and the first node of each tier of its tree. */
+export interface Body { at: [number, number, number]; n: [number, number, number]; tiers: number[] }
+
+export const MOST: number = 80, BONES: number = 64;
+export const /** room for the bent copies: corners, triangles, nodes */ ROOM: [number, number, number] = [520000, 560000, 170000];
+const WORDS = 76, ROUNDS = 12;
+export class Figures {
+  readonly names = new Map<string, number>(); private data = new Float32Array(MOST * WORDS); private u = new Uint32Array(this.data.buffer); private n = 0; private used = [0, 0, 0]; private frame = 1; private how: GPUBuffer; private figs: GPUBuffer; private group!: GPUBindGroup; private pipes!: GPUComputePipeline[];
+  private first = [0, 0, 0]; private clip: Uint32Array; private bones: number; private head = new Uint32Array(64 * (ROUNDS + 1)); private groups = new Uint32Array(2 + ROUNDS);
+
+  private constructor(private readonly d: GPUDevice, readonly json: People, private readonly back: number, /** number of the first of our own places among the moving meshes */ private readonly mesh: number) {
+    json.people.forEach((p, i) => this.names.set(p.name, i)); this.bones = json.bones.length; this.clip = Uint32Array.from(json.clips.flatMap((c) => [c.first, c.frames, c.loop ? 1 : 0]));
+    this.how = d.createBuffer({ label: "figures how", size: 256 * (ROUNDS + 1), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.figs = d.createBuffer({ label: "figures", size: MOST * WORDS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  }
+  /** `back`: what moves, one frame ago; `slots`: how many rigid things stand in it first. Null: the city has no room for bent copies. */
+  static async open(d: GPUDevice, s: Scene, json: People, clips: ArrayBuffer, buffers: { back: GPUBuffer; meshes: GPUBuffer; now: GPUBuffer }, slots: number, mesh: number): Promise<Figures | null> {
+    const at = s.stream?.reserve(ROOM); if (!at || json.bones.length > BONES) { console.warn("no room for people who move"); return null; } const f = new Figures(d, json, slots, mesh); f.first = at;
+    const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, buf = (label: string, size: number, usage: number = S) => d.createBuffer({ label, size, usage }), people = new Float32Array(json.people.length * BONES * 2 * 4);
+    json.people.forEach((p, i) => { const rest = [[0, p.hip, 0]]; json.bones.forEach((b, k) => { const o = (i * 2 * BONES + k) * 4, q = o + BONES * 4, own = [p.offsets[k * 3], p.offsets[k * 3 + 1], p.offsets[k * 3 + 2]], up = rest[b.parent]; if (k) rest[k] = [up[0] + own[0], up[1] + own[1], up[2] + own[2]]; people.set([...own, Math.max(0, b.parent)], o); people.set([...rest[k], k ? b.bend ?? 0 : p.hip], q); }); });
+    const table = buf("people", people.byteLength, S | D), motion = buf("clips", clips.byteLength & ~3, S | D); d.queue.writeBuffer(table, 0, people); d.queue.writeBuffer(motion, 0, clips, 0, clips.byteLength & ~3);
+    const C = GPUShaderStage.COMPUTE, ro = [1, 2, 3], layout = d.createBindGroupLayout({ entries: Array.from({ length: 14 }, (_, binding) => ({ binding, visibility: C, buffer: { type: (binding ? (ro.includes(binding) ? "read-only-storage" : "storage") : "uniform") as GPUBufferBindingType, hasDynamicOffset: !binding } })) }), pl = d.createPipelineLayout({ bindGroupLayouts: [layout] });
+    f.pipes = await Promise.all(["pose", "skin", "faces", "fit", "stand"].map((e) => pipeline(d, e, code, e, pl)));
+    f.group = d.createBindGroup({ layout, entries: [f.how, f.figs, motion, table, buf("bones", MOST * BONES * 48), buf("bones before", MOST * 193 * 16), buffers.back, s.verts, s.tris, s.btris, s.nodes, buf("boxes of bodies", ROOM[2] * 32), buffers.meshes, buffers.now].map((buffer, binding) => ({ binding, resource: binding ? { buffer } : { buffer, size: 32 } })) });
+    return f;
+  }
+  begin() { this.n = 0; this.used[0] = this.used[1] = this.used[2] = 0; this.groups.fill(0); }
+  /** Is there still room for a copy of this body? */
+  fits(b: Body): boolean { return this.n < MOST && this.used[0] + b.n[0] <= ROOM[0] && this.used[1] + b.n[1] <= ROOM[1] && this.used[2] + b.n[2] <= ROOM[2]; }
+  /** One figure of this frame. `slot`: its number, the same from frame to frame; `places`: of body and head among what moves; `head`: the head's mesh + 1, 0: none. */
+  add(slot: number, person: number, m: ArrayLike<number>, tint: number, p: Pose, b: Body, places: number, head: number) {
+    const i = this.n++, o = i * WORDS, { data, u, clip, groups, used, first } = this; for (let k = 0; k < 12; k++) data[o + k] = m[k]; let round = 0;
+    for (let k = 0; k < 3; k++) { const c = (p.clip[k] ?? 0) * 3, s = p.share[k] ?? 0; u[o + 12 + k] = clip[c]; u[o + 16 + k] = clip[c + 1]; if (clip[c + 2]) round |= 1 << k; data[o + 20 + k] = p.at[k] ?? 0; data[o + 24 + k] = s; } u[o + 15] = round; u[o + 19] = person; data[o + 28] = p.lean[0]; data[o + 29] = p.lean[1]; data[o + 30] = p.look[0]; data[o + 31] = p.look[1];
+    for (let k = 0; k < 3; k++) { u[o + 32 + k] = b.at[k]; u[o + 36 + k] = b.n[k]; u[o + 40 + k] = first[k] + used[k]; used[k] += b.n[k]; } const t = b.tiers, T = t.length; u[o + 35] = tint; u[o + 39] = T; u[o + 43] = this.mesh + i; u[o + 44] = places; u[o + 45] = places + 1; u[o + 46] = head; u[o + 47] = slot;
+    u[o + 48] = groups[0]; u[o + 49] = groups[1]; groups[0] += (b.n[0] + 63) >> 6; groups[1] += (b.n[1] + 63) >> 6; for (let k = 0; k < ROUNDS; k++) { u[o + 52 + k] = k < T ? t[k] : 0; u[o + 64 + k] = groups[2 + k]; if (k < T) { const q = T - 1 - k; groups[2 + k] += ((q + 1 < T ? t[q + 1] : b.n[2]) - t[q] + 31) >> 5; } }
+  }
+  /** Bends them all; to be sent before what moves gets its places. */
+  draw(e: GPUComputePassEncoder) {
+    this.frame++; if (!this.n) return; const { head, groups, d } = this; let rounds = 0; while (rounds < ROUNDS && groups[2 + rounds]) rounds++; for (let k = 0; k < rounds; k++) head.set([this.bones, this.frame, this.n, this.json.head, k, this.first[2], this.back, 0], k * 64);
+    d.queue.writeBuffer(this.how, 0, head, 0, rounds * 64); d.queue.writeBuffer(this.figs, 0, this.data, 0, this.n * WORDS); const go = (p: number, k: number, n: number) => { e.setPipeline(this.pipes[p]); e.setBindGroup(0, this.group, [k * 256]); e.dispatchWorkgroups(n); };
+    go(0, 0, this.n); go(1, 0, groups[0]); go(2, 0, groups[1]); for (let k = 0; k < rounds; k++) go(3, k, groups[2 + k]); go(4, 0, (this.n + 15) >> 4);
+  }
+  /** how many bent this frame, with how many triangles, for the reports */ get now(): [number, number] { return [this.n, this.used[1]]; }
+}

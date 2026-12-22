@@ -1,0 +1,112 @@
+// People whose bodies bend. Script says for each figure where it stands and which clips it is in (src/figures.ts); everything per bone, corner, triangle and node happens here, anew in every frame:
+//   pose   blends the clips, turns the bones, and notes for each bone the way from now to one frame ago (the picture's memory follows every limb by it)
+//   skin   bends the corners   faces  the triangles as rays want them   fit  the boxes of the search tree, from its lowest nodes to its root   stand  puts body and head among the things that move
+// A bent body is a copy of its unit (stream.ts) at a place of its own in the big lists, which are given out anew in every frame.
+struct How { bones: u32, frame: u32, figures: u32, head: u32, round: u32, firstNode: u32, back: u32, a: u32 }          // round: how many times `fit` has run before; firstNode: where the copies' nodes begin; back: number of the first bone among what moves
+struct Fig {
+  m: array<vec4f, 3>,           // where it stands: three rows, body to scene
+  clip: vec4u,                  // first frames of three clips; w: a bit for each that goes in circles
+  long: vec4u,                  // how many frames each has; w: number of the person
+  at: vec4f,                    // frame of each, with a fraction
+  share: vec4f,                 // how much each counts
+  turn: vec4f,                  // leaning forward and sideways, looking left and up (radians)
+  src: vec4u,                   // the unit's first corner, triangle, node; w: tint
+  num: vec4u,                   // how many of each; w: how many tiers its tree has
+  dst: vec4u,                   // the copy's first corner, triangle, node; w: number among the moving meshes
+  slot: vec4u,                  // places of body and head among what moves; the head's mesh + 1; number of the figure, the same from frame to frame
+  first: vec4u,                 // first group of 64 corners and of 64 triangles
+  tier: array<vec4u, 3>,        // first node of each tier, from the root on
+  fit: array<vec4u, 3>,         // first group of 64 nodes in each round
+}
+struct Slot { m: array<vec4f, 3>, what: vec4u }
+@group(0) @binding(0) var<uniform> H: How;
+@group(0) @binding(1) var<storage, read> figs: array<Fig>;
+@group(0) @binding(2) var<storage, read> clips: array<vec2u>;                 // per frame: place of the hips by hip height, then a turn for each bone
+@group(0) @binding(3) var<storage, read> people: array<vec4f>;                // per person 64 times: from the parent's joint to this one, its number; then 64 times: joint at rest, share of leaning; w of bone 0: height of the hips
+@group(0) @binding(4) var<storage, read_write> bones: array<vec4f>;           // per figure 64 times three rows, rest to posed in the body's space
+@group(0) @binding(5) var<storage, read_write> was: array<vec4f>;             // the same in the scene, one frame ago; per figure one row more: which frame and person
+@group(0) @binding(6) var<storage, read_write> back: array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> verts: array<vec4u>;
+@group(0) @binding(8) var<storage, read_write> tris: array<vec4u>;
+@group(0) @binding(9) var<storage, read_write> btris: array<vec4u>;
+@group(0) @binding(10) var<storage, read_write> nodes: array<vec4u>;
+@group(0) @binding(11) var<storage, read_write> boxes: array<vec4f>;          // two for each node of the copies
+@group(0) @binding(12) var<storage, read_write> meshes: array<vec4u>;
+@group(0) @binding(13) var<storage, read_write> now: array<Slot>;
+const B = 64u; const ROWS = 193u;
+
+fn times(a: vec4f, b: vec4f) -> vec4f { return vec4f(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
+fn turned(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+fn about(axis: vec3f, a: f32) -> vec4f { return vec4f(axis * sin(a * 0.5), cos(a * 0.5)); }
+var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; var<workgroup> joint: array<vec4f, 64>; var<workgroup> hips: vec3f;
+@compute @workgroup_size(64) fn pose(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) b: u32) {
+  let f = figs[g.x]; let n = H.bones; let who = f.long.w * 128u;
+  if (b < n) {
+    var q = vec4f(0.0); var h = vec3f(0.0); var like = vec4f(0.0);
+    for (var k = 0u; k < 3u; k++) {
+      let s = f.share[k]; if (!(s > 0.0)) { continue; } let i = min(u32(max(f.at[k], 0.0)), f.long[k] - 1u); let part = clamp(f.at[k] - f32(i), 0.0, 1.0); let next = select(min(i + 1u, f.long[k] - 1u), (i + 1u) % f.long[k], ((f.clip.w >> k) & 1u) != 0u);
+      for (var e = 0u; e < 2u; e++) {
+        let row = (f.clip[k] + select(i, next, e == 1u)) * (n + 1u); let w = s * select(1.0 - part, part, e == 1u); let c = clips[row + 1u + b]; let t = vec4f(unpack2x16snorm(c.x), unpack2x16snorm(c.y));
+        if (dot(like, like) == 0.0) { like = t; } q += t * w * select(1.0, -1.0, dot(like, t) < 0.0); if (b == 0u) { let p = clips[row]; h += vec3f(unpack2x16snorm(p.x), unpack2x16snorm(p.y).x) * (32767.0 / 8192.0) * w; }
+      }
+    }
+    q = normalize(q + vec4f(0.0, 0.0, 0.0, 1e-9)); let bend = people[who + B + b].w; let own = people[who + b].w; if (b == 0u) { hips = h; }
+    // leaning is spread over the spine (a share below 1), looking over neck and head (1 and more)
+    if (b > 0u && bend > 0.0) { if (bend < 1.0) { q = times(times(about(vec3f(1.0, 0.0, 0.0), f.turn.x * bend), about(vec3f(0.0, 0.0, 1.0), f.turn.y * bend)), q); } else { q = times(times(about(vec3f(0.0, 1.0, 0.0), f.turn.z * (bend - 1.0)), about(vec3f(1.0, 0.0, 0.0), -f.turn.w * (bend - 1.0))), q); } }
+    local[b] = q; joint[b] = vec4f(people[who + b].xyz, own);
+  }
+  workgroupBarrier();
+  if (b == 0u) { turn_[0] = local[0]; let high = people[who + B].w; joint[0] = vec4f(hips * high, 0.0); for (var i = 1u; i < n; i++) { let p = u32(joint[i].w); turn_[i] = times(turn_[p], local[i]); joint[i] = vec4f(joint[p].xyz + turned(turn_[p], joint[i].xyz), joint[i].w); } }
+  workgroupBarrier();
+  let p = f.slot.w * ROWS; let old = vec4u(bitcast<vec4u>(was[p + 192u]));
+  if (b < n) {
+  let q = turn_[b]; let x = turned(q, vec3f(1.0, 0.0, 0.0)); let y = turned(q, vec3f(0.0, 1.0, 0.0)); let z = turned(q, vec3f(0.0, 0.0, 1.0)); let t = joint[b].xyz - turned(q, people[who + B + b].xyz); let o = (g.x * B + b) * 3u;
+  let S = array<vec4f, 3>(vec4f(x.x, y.x, z.x, t.x), vec4f(x.y, y.y, z.y, t.y), vec4f(x.z, y.z, z.z, t.z)); var W: array<vec4f, 3>;
+  for (var r = 0u; r < 3u; r++) { bones[o + r] = S[r]; let m = f.m[r]; W[r] = vec4f(m.x * S[0].xyz + m.y * S[1].xyz + m.z * S[2].xyz, dot(m.xyz, t) + m.w); }
+  // one frame ago; whoever was not there then, or was somebody else, stands still. The stamp is read by all before one writes it
+  let there = old.x + 1u == H.frame && old.y == f.long.w; var A = W; if (there) { for (var r = 0u; r < 3u; r++) { A[r] = was[p + b * 3u + r]; } }
+  let X = cross(W[1].xyz, W[2].xyz); let Y = cross(W[2].xyz, W[0].xyz); let Z = cross(W[0].xyz, W[1].xyz); let d = 1.0 / dot(W[0].xyz, X); let T = vec3f(W[0].w, W[1].w, W[2].w); let at = (H.back + f.slot.w * B + b) * 3u;
+  for (var r = 0u; r < 3u; r++) { let a = A[r]; let row = (a.x * vec3f(X.x, Y.x, Z.x) + a.y * vec3f(X.y, Y.y, Z.y) + a.z * vec3f(X.z, Y.z, Z.z)) * d; back[at + r] = vec4f(row, a.w - dot(row, T)); was[p + b * 3u + r] = W[r]; }
+  }
+  storageBarrier(); workgroupBarrier(); if (b == 0u) { was[p + 192u] = bitcast<vec4f>(vec4u(H.frame, f.long.w, 0u, 0u)); }
+}
+
+fn unoct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
+fn octed(n0: vec3f) -> u32 { let n = n0 / (abs(n0.x) + abs(n0.y) + abs(n0.z)); var e = n.xy; if (n.z < 0.0) { e = (1.0 - abs(n.yx)) * select(vec2f(-1.0), vec2f(1.0), n.xy >= vec2f(0.0)); } return pack2x16snorm(e); }
+@compute @workgroup_size(64) fn skin(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32) {
+  var a = 0u; var z = H.figures; while (z - a > 1u) { let k = (a + z) >> 1u; if (figs[k].first.x <= g.x) { a = k; } else { z = k; } }      // whose group is this?
+  let i = (g.x - figs[a].first.x) * 64u + l; if (i >= figs[a].num.x) { return; } let from_ = (figs[a].src.x + i) * 2u; let to = (figs[a].dst.x + i) * 2u; let v = verts[from_]; let w = verts[from_ + 1u];
+  let q = w.w; let ka = f32((q >> 18u) & 127u) / 127.0; let kb = f32(q >> 25u) / 127.0; let kc = max(0.0, 1.0 - ka - kb); let oa = (a * B + (q & 63u)) * 3u; let ob = (a * B + ((q >> 6u) & 63u)) * 3u; let oc = (a * B + ((q >> 12u) & 63u)) * 3u;
+  let r0 = bones[oa] * ka + bones[ob] * kb + bones[oc] * kc; let r1 = bones[oa + 1u] * ka + bones[ob + 1u] * kb + bones[oc + 1u] * kc; let r2 = bones[oa + 2u] * ka + bones[ob + 2u] * kb + bones[oc + 2u] * kc;
+  let p = vec4f(bitcast<vec3f>(v.xyz), 1.0); let n = unoct(v.w); verts[to] = vec4u(bitcast<vec3u>(vec3f(dot(r0, p), dot(r1, p), dot(r2, p))), octed(normalize(vec3f(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)) + vec3f(0.0, 1e-9, 0.0)))); verts[to + 1u] = w;
+}
+fn corner(i: u32) -> vec3f { return bitcast<vec3f>(verts[i * 2u].xyz); }
+@compute @workgroup_size(64) fn faces(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32) {
+  var a = 0u; var z = H.figures; while (z - a > 1u) { let k = (a + z) >> 1u; if (figs[k].first.y <= g.x) { a = k; } else { z = k; } }
+  let i = (g.x - figs[a].first.y) * 64u + l; if (i >= figs[a].num.y) { return; } let from_ = figs[a].src.y + i; let to = figs[a].dst.y + i; let t = tris[from_]; let q = t.xyz - figs[a].src.x + figs[a].dst.x; tris[to] = vec4u(q, t.w);
+  let A = corner(q.x); btris[to * 3u] = vec4u(bitcast<vec3u>(corner(q.y) - A), btris[from_ * 3u].w); btris[to * 3u + 1u] = vec4u(bitcast<vec3u>(corner(q.z) - A), t.w); btris[to * 3u + 2u] = vec4u(bitcast<vec3u>(A), to);
+}
+/** The lowest tier of every tree first: a node's boxes are those of its triangles, or of the nodes below it. */
+@compute @workgroup_size(32) fn fit(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32) {
+  let r = H.round; var a = 0u; var z = H.figures; while (z - a > 1u) { let k = (a + z) >> 1u; if (figs[k].fit[r >> 2u][r & 3u] <= g.x) { a = k; } else { z = k; } }
+  let tiers = figs[a].num.w; if (r >= tiers) { return; } let tier = tiers - 1u - r; let begin = figs[a].tier[tier >> 2u][tier & 3u]; var end = figs[a].num.z; if (tier + 1u < tiers) { end = figs[a].tier[(tier + 1u) >> 2u][(tier + 1u) & 3u]; }
+  let i = begin + (g.x - figs[a].fit[r >> 2u][r & 3u]) * 32u + l; if (i >= end) { return; }
+  let s = (figs[a].src.z + i) * 5u; let n0 = nodes[s]; let n1 = nodes[s + 1u]; let mask = n0.w >> 24u; let own = figs[a].dst.z - H.firstNode; let T = figs[a].dst.y + n1.y;
+  var lo = vec3f(1e30); var hi = vec3f(-1e30); var p: array<vec3f, 8>; var q: array<vec3f, 8>; var some = 0u;
+  for (var k = 0u; k < 8u; k++) {
+    let what = (select(n1.z, n1.w, k > 3u) >> ((k & 3u) * 8u)) & 255u; if (what == 0u) { continue; } var A = vec3f(1e30); var Z = vec3f(-1e30);
+    if (((mask >> k) & 1u) != 0u) { let o = (own + n1.x + countOneBits(mask & ((1u << k) - 1u))) * 2u; A = boxes[o].xyz; Z = boxes[o + 1u].xyz; }
+    else { let c = countOneBits(what >> 5u); for (var t = 0u; t < c; t++) { let o = (T + (what & 31u) + t) * 3u; let c0 = bitcast<vec3f>(btris[o + 2u].xyz); let c1 = c0 + bitcast<vec3f>(btris[o].xyz); let c2 = c0 + bitcast<vec3f>(btris[o + 1u].xyz); A = min(A, min(c0, min(c1, c2))); Z = max(Z, max(c0, max(c1, c2))); } A -= 1e-5; Z += 1e-5; }
+    p[k] = A; q[k] = Z; some |= 1u << k; lo = min(lo, A); hi = max(hi, Z);
+  }
+  boxes[(own + i) * 2u] = vec4f(lo, 0.0); boxes[(own + i) * 2u + 1u] = vec4f(hi, 0.0);
+  let e = ceil(log2(max(hi - lo, vec3f(1e-5)) / 254.0)); let step = exp2(e); var w: array<u32, 12>;
+  for (var k = 0u; k < 8u; k++) { if (((some >> k) & 1u) == 0u) { continue; } let x = k >> 2u; let sh = (k & 3u) * 8u; let l8 = vec3u(clamp(floor((p[k] - lo) / step), vec3f(0.0), vec3f(255.0))); let h8 = vec3u(clamp(ceil((q[k] - lo) / step), vec3f(0.0), vec3f(255.0))); for (var c = 0u; c < 3u; c++) { w[c * 2u + x] |= l8[c] << sh; w[6u + c * 2u + x] |= h8[c] << sh; } }
+  let d = (figs[a].dst.z + i) * 5u; let ex = vec3u(vec3i(e) + 127); nodes[d] = vec4u(bitcast<vec3u>(lo), ex.x | (ex.y << 8u) | (ex.z << 16u) | (mask << 24u)); nodes[d + 1u] = n1; nodes[d + 2u] = vec4u(w[0], w[1], w[2], w[3]); nodes[d + 3u] = vec4u(w[4], w[5], w[6], w[7]); nodes[d + 4u] = vec4u(w[8], w[9], w[10], w[11]);
+}
+@compute @workgroup_size(16) fn stand(@builtin(global_invocation_id) g: vec3u) {
+  let i = g.x; if (i >= H.figures) { return; } let f = figs[i]; let o = (f.dst.z - H.firstNode) * 2u; let e = f.dst.w * 3u;
+  meshes[e] = vec4u(f.dst.z, f.dst.y, 0u, 0u); meshes[e + 1u] = bitcast<vec4u>(boxes[o]); meshes[e + 2u] = bitcast<vec4u>(boxes[o + 1u]);
+  now[f.slot.x] = Slot(f.m, vec4u(f.dst.w + 1u, 0u, f.src.w, H.back + f.slot.w * B + 1u));
+  if (f.slot.z != 0u) { let h = (i * B + H.head) * 3u; var W: array<vec4f, 3>; let a = bones[h]; let b = bones[h + 1u]; let c = bones[h + 2u]; for (var r = 0u; r < 3u; r++) { let m = f.m[r]; W[r] = m.x * a + m.y * b + m.z * c + vec4f(0.0, 0.0, 0.0, m.w); } now[f.slot.y] = Slot(W, vec4u(f.slot.z, 0u, 0xffffffffu, 0u)); }
+}

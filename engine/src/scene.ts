@@ -14,7 +14,7 @@ export interface Scene {
   textures: GPUTexture[]; bytes: number; /** the node above all, where rays begin; and where the places of what moves begin in the tree's list of things (`at.tlas`) */ top: number; moves: number; /** the city comes in cells */ stream?: Stream; pictures?: Pictures; /** all lamps, LAMP numbers each (src/lamp.ts) */ lamps: Float32Array<ArrayBuffer>;
 }
 /** Room behind the instances and their tree for what moves. */
-export const SPARE = 512;
+export const SPARE = 1024;
 export { MOST_LIGHTS, MOVING_LIGHTS };
 export const TREE_WORDS = MOST_LIGHTS * 16;
 /** Lamps that shine into the air near the eye. */

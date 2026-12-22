@@ -8,6 +8,7 @@ import type { Ask, Got } from "./load.worker";
 import type { Job, Laid } from "./tree.worker";
 import { fetchPacked } from "./packed";
 import { TOP_FREE } from "./tree";
+import { ROOM, type Body } from "./figures";
 import { MASK, type Masks, type Pic } from "./pictures";
 import { AIR, MOST_LIGHTS, TREE_WORDS, SPARE, type Scene, type SceneJson } from "./scene";
 
@@ -15,8 +16,9 @@ import { AIR, MOST_LIGHTS, TREE_WORDS, SPARE, type Scene, type SceneJson } from 
 type Cell = [number, number, number, number, number, number, number, number, number[]];
 /** pack, place in it, bytes, corners, triangles, nodes, box */
 type Unit = [number, number, number, number, number, number, number, number, number, number, number, number];
-interface CellsJson { levels: { size: number; from: number }[]; /** the level that does for a first picture of what is near */ first: number; cells: Cell[]; units: Unit[]; packs: number[]; kinds: number[][]; moving: { name: string; kind: number }[]; most: [number, number, number]; /** where the eye may be: x, z, x, z */ block?: number[] }
+interface CellsJson { levels: { size: number; from: number }[]; /** the level that does for a first picture of what is near */ first: number; cells: Cell[]; units: Unit[]; packs: number[]; kinds: number[][]; moving: { name: string; kind: number }[]; /** of units that bend: the first node of each tier of their tree */ tiers?: Record<string, number[]>; most: [number, number, number]; /** where the eye may be: x, z, x, z */ block?: number[] }
 /** What one sees from where one starts, in one small file (engine/tools/opening.mjs): place and compass | its units: place in the file, bytes, corners, triangles, nodes, box | thing or -1 and unit | pictures: number, size, place, bytes */
+type Tell = (name: string, level: number, node: number, tri: number, box: number[], body?: Body) => void;
 export interface Opening { at: [number, number, number, number]; bytes: number; units: number[][]; list: [number, number][]; pics: [number, number, number, number][] }
 /** Milliseconds of the card that new parts of the city may take in one picture while one plays. */
 export const GENTLE = 1.5;
@@ -44,7 +46,7 @@ export class Stream {
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);
     const child = new Set(cells.cells.flatMap((c) => c[8])); cells.cells.forEach((_, i) => { if (!child.has(i)) s.roots.push(i); });
     // room: the most that any place in the block needs, and half as much again for what comes before the old goes
-    const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize), room = (k: number, per: number) => Math.min(Math.ceil(cells.most[k] * 1.5) + 4096, Math.floor(limit / per)); s.rooms = [new Room(room(0, 32)), new Room(room(1, 48)), new Room(room(2, 80))];
+    const S = GPUBufferUsage.STORAGE, D = GPUBufferUsage.COPY_DST, limit = Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize), room = (k: number, per: number) => Math.min(Math.ceil(cells.most[k] * 1.5) + 4096 + (cells.tiers ? ROOM[k] : 0), Math.floor(limit / per)); s.rooms = [new Room(room(0, 32)), new Room(room(1, 48)), new Room(room(2, 80))];
     const buf = (label: string, size: number, more = 0) => device.createBuffer({ label, size: Math.ceil(size / 16) * 16, usage: S | D | more }), [R0, R1, R2] = s.rooms.map((r) => r.size);
     const off: Record<string, number> = {}; let w = 0; const part = (name: string, vec4s: number) => { off[name] = w; w += vec4s; }; part("inst", (s.most + SPARE) * 8); part("mats", Math.ceil(mats.byteLength / 16)); part("recs", Math.ceil(recs.byteLength / 16)); part("refs", Math.ceil(refs.byteLength / 16)); part("tlas", TABLE / 4 + SPARE / 4); part("lights", MOST_LIGHTS * 4); part("grid", TREE_WORDS / 4); part("air", AIR * 2);
     // cut-out materials by their picture (the first of a material's 32 words are family, flags, colour), and room for a mask for each such picture
@@ -59,9 +61,12 @@ export class Stream {
     for (const m of cells.moving) cells.kinds[m.kind].forEach((u, l) => { if (u >= 0) s.pinned.push([u, l, m.name.startsWith("coupe/")]); });
     return s;
   }
-  private base = ""; private tell: ((name: string, level: number, node: number, tri: number, box: number[]) => void) | null = null;
+  private base = ""; private tell: Tell | null = null;
   /** Calls back for every level of a moving thing that is on the card, now and later. */
-  watch(f: (name: string, level: number, node: number, tri: number, box: number[]) => void) { this.tell = f; for (const m of this.j.moving) this.j.kinds[m.kind].forEach((u, l) => { if (u >= 0 && this.state[u] === HERE) f(m.name, l, this.place[u * 3 + 2], this.place[u * 3 + 1], this.j.units[u].slice(6)); }); }
+  watch(f: Tell) { this.tell = f; for (const m of this.j.moving) this.j.kinds[m.kind].forEach((u, l) => { if (u >= 0 && this.state[u] === HERE) this.told(m.name, l, u); }); }
+  private told(name: string, l: number, u: number) { const p = this.place, q = this.j.units[u], t = this.j.tiers?.[u]; this.tell?.(name, l, p[u * 3 + 2], p[u * 3 + 1], q.slice(6), t && { at: [p[u * 3], p[u * 3 + 1], p[u * 3 + 2]], n: [q[3], q[4], q[5]], tiers: t }); }
+  /** Room in the big lists for corners, triangles and nodes that are made on the card. */
+  reserve(n: [number, number, number]): [number, number, number] | null { return this.fit(n) as [number, number, number] | null; }
 
   private want = new Map<number, number>();
   /** Asks for a unit; what has the lowest number comes first. Says whether it is there. */
@@ -148,7 +153,7 @@ export class Stream {
       const left = g.data.byteLength - g.sent; if (left) { const n = Math.min(left, Math.max(65536, Math.ceil(most / 4) * 4)); d.queue.writeBuffer(g.raw, g.sent, g.data, g.sent, n); g.sent += n; most -= n; if (n < left) break; }
       if (g.k < g.todo.length) { enc ??= d.createCommandEncoder(); let sum = 0, k = g.k; for (let left = most; k < g.todo.length && left > 0; k++) { left -= g.todo[k][3]; sum += g.todo[k][3]; } const pass = enc.beginComputePass(this.gauge.watch("unpack", sum)); while (g.k < g.todo.length && most > 0) { const [step, , n, cost] = g.todo[g.k]; pass.setPipeline(this.pipes[step]); pass.setBindGroup(0, g.group, [g.k * 256]); pass.dispatchWorkgroups(Math.ceil(n / (step === 2 ? 64 : 256) / (step === 0 ? 32 : 1))); most -= cost; g.k++; } pass.end(); }
       if (g.k < g.todo.length) break;
-      const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.tell?.(m.name, l, p[2], p[1], q.slice(6)); }
+      const u = g.unit, q = this.j.units[u], p = g.place; done.push(g.raw, g.how); this.now_ = null; this.asked--; this.flying -= q[2]; this.way.delete(u); this.place.set(p, u * 3); this.state[u] = HERE; this.onCard.add(u); this.used[u] = this.now; this.changed = true; for (const m of this.j.moving) { const l = this.j.kinds[m.kind].indexOf(u); if (l >= 0) this.told(m.name, l, u); }
     }
     if (enc) this.gauge.send(enc); for (const b of done) b.destroy();
   }

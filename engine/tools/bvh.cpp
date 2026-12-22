@@ -48,6 +48,7 @@ int main(int argc, char** argv) {
   auto verts = load<V>(d + "verts.bin"); auto tris = load<T>(d + "tris.bin"); auto meshes = load<M>(d + "meshes.bin"); auto place = load<P>(d + "place.bin"); auto mats = load<uint32_t>(d + "mats.bin");
   FILE* fn = fopen((d + "nodes.bin").c_str(), "wb"); FILE* ft = fopen((d + "btris.bin").c_str(), "wb"); if (!fn || !ft) return 4;
   vector<uint32_t> nodeAt(meshes.size()), triAt(meshes.size()); size_t nn = 0, nt = 0; vector<Box> mb(meshes.size());
+  std::vector<uint32_t> whole; if (FILE* fw = fopen((d + "whole.bin").c_str(), "rb")) { fclose(fw); whole = load<uint32_t>(d + "whole.bin"); }      // meshes that bend: their boxes are worked out anew from whole triangles, so none may be cut in two
   const auto t0 = std::chrono::steady_clock::now(); auto sec = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
   for (size_t k = 0; k < meshes.size(); k++) {
     const M& m = meshes[k];
@@ -56,7 +57,7 @@ int main(int argc, char** argv) {
     for (uint32_t i = 0; i < count; i++) { const T& t = tris[m.first + std::min(i, m.count - 1)]; const uint32_t c[3] = {t.a, t.b, t.c}; for (int j = 0; j < 3; j++) { const V& q = verts[c[i < m.count ? j : 0]]; v[(size_t)i * 3 + j] = bvhvec4(q.p[0], q.p[1], q.p[2], 0); if (i < m.count) mb[k].add(q.p); } }
     // how finely it looks for places to cut, from how much overlap on (as a share of the whole box) a triangle may be cut in two, and what a step costs beside a triangle
     BVH8_CWBVH b; b.bvh8.bvh.hqbvhbins = BINS; b.settings.minSpatialOverlap = OVERLAP; b.settings.binnedBVH = CUT; b.settings.bonsaiTopTree = CUT ? BONSAI_TOP_BINNED : BONSAI_TOP_CHEAPEST; b.settings.postOptimize = BETTER > 0; b.settings.optimizeIterations = BETTER; b.settings.spatialSkipSmallestAxis = SKIP; b.c_int = COST;
-    const double b0 = sec(); if (m.count < split) b.BuildHQ(v, count); else b.Build(v, count);
+    const double b0 = sec(); const bool bends = std::find(whole.begin(), whole.end(), (uint32_t)k) != whole.end(); if (m.count < split && !bends) b.BuildHQ(v, count); else b.Build(v, count);
     if (getenv("SF_TRY")) {                               // how many steps do rays need that leave its surfaces in all directions?
       uint32_t r = 7; auto rnd = [&] { r ^= r << 13; r ^= r >> 17; r ^= r << 5; return (r & 0xffffff) / 16777216.0f; }; double steps = 0; const int N = 300000; int hit = 0;
       for (int k2 = 0; k2 < N; k2++) { const uint32_t i = (uint32_t)(rnd() * count); const bvhvec3 A = v[i * 3], B = v[i * 3 + 1], C = v[i * 3 + 2]; bvhvec3 n = tinybvh_cross(B - A, C - A); const float l = tinybvh_length(n); if (!(l > 1e-9f)) continue; n = n * (1 / l); float u = rnd(), w = rnd(); if (u + w > 1) u = 1 - u, w = 1 - w; bvhvec3 d; do d = bvhvec3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1); while (tinybvh_dot(d, d) > 1); d = tinybvh_normalize(tinybvh_normalize(d) * 0.999f + n); Ray ray(A + (B - A) * u + (C - A) * w + n * 1e-3f, d); steps += b.bvh8.bvh.Intersect(ray); hit += ray.hit.t < 1e29f; }
