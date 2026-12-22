@@ -163,6 +163,18 @@ from 40 m on small things are built into their cell. What this asks of you:
 
 Pictures are there in 128 px from the start; the card asks for them in the size it needs. So a large picture costs nobody anything until somebody stands before it.
 
+## Tiles of the city
+
+The city grows in squares of 256 m. Tile (i, j) has its middle at scene (256 i, 256 j), world (830 + 256 i, 2135 + 256 j), and covers from 128 m before it to 128 m behind it in x and z.
+
+- A part for one tile lies in `parts/<part>@<i>_<j>/`, same contract. In it is only what lies in that tile, good enough to stand beside (what ring A was). A thing belongs to the tile where its origin is.
+- The ground is cut exactly at the tile's border, and both sides have the same corners there, bit for bit.
+- What lies outside all tiles stays in `parts/<part>@far`.
+- Heights for whoever walks (`ground.bin`) and other data come per tile.
+- Budget before slimming: ground 4 M triangles, houses 6 M, things 4 M, props 3 M, trees 3 M a tile. Meshes that several tiles use have the same name and content in each, so that they come over the line once.
+
+The first goal is 3 x 3 tiles, i and j from -1 to 1: world x 446 to 1214, z 1751 to 2519, Columbus from Washington Square down to the Pyramid.
+
 ## Checking your part without the card
 
 `node engine/tools/check.mjs <part>`: sizes, offsets, normals, values out of range, lights inside walls; writes `check.txt`. `node engine/tools/look.mjs <part> --at x,z --yaw … --hour …`:
