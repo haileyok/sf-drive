@@ -22,7 +22,7 @@ struct Env {
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
-  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels
+  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels, y: 1 = the lamps are others than one frame ago, z: where this frame begins in `seen`
   start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
   mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`
 }
@@ -38,13 +38,17 @@ struct Env {
 @group(1) @binding(3) var colour2: texture_2d_array<f32>;
 @group(1) @binding(4) var colour3: texture_2d_array<f32>;
 @group(1) @binding(5) var colour4: texture_2d_array<f32>;
-@group(1) @binding(6) var plain0: texture_2d_array<f32>;
-@group(1) @binding(7) var plain1: texture_2d_array<f32>;
-@group(1) @binding(8) var plain2: texture_2d_array<f32>;
-@group(1) @binding(9) var plain3: texture_2d_array<f32>;
-@group(1) @binding(10) var plain4: texture_2d_array<f32>;
-@group(1) @binding(11) var skyMap: texture_2d<f32>;
-@group(1) @binding(12) var skySmp: sampler;
+@group(1) @binding(6) var colour5: texture_2d_array<f32>;
+@group(1) @binding(7) var colour6: texture_2d_array<f32>;
+@group(1) @binding(8) var plain0: texture_2d_array<f32>;
+@group(1) @binding(9) var plain1: texture_2d_array<f32>;
+@group(1) @binding(10) var plain2: texture_2d_array<f32>;
+@group(1) @binding(11) var plain3: texture_2d_array<f32>;
+@group(1) @binding(12) var plain4: texture_2d_array<f32>;
+@group(1) @binding(13) var plain5: texture_2d_array<f32>;
+@group(1) @binding(14) var plain6: texture_2d_array<f32>;
+@group(1) @binding(15) var skyMap: texture_2d<f32>;
+@group(1) @binding(16) var skySmp: sampler;
 
 struct Material {
   id: u32, family: u32, flags: u32, color: u32, detail: u32, height: u32, emissive: u32, tex0: u32, rec0: u32,
@@ -59,6 +63,7 @@ struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
   skin: f32,           // light goes in and comes out beside, redder: 0..1
   hair: vec3f,         // the way a hair runs, unit length; 0: no hair
+  top: vec3f,          // normal of the lacquer or water on top where it is smoother than what lies under it; 0: the same
 }
 
 fn material(i: u32) -> Material {
@@ -73,26 +78,36 @@ fn material(i: u32) -> Material {
 fn record(m: Material, i: u32) -> vec4u { return words[env.at0.z + m.rec0 + i]; }
 fn texref(m: Material, n: u32) -> u32 { let i = m.tex0 + n; return words[env.at0.w + (i >> 2u)][i & 3u]; }
 
+// Pictures lie in lists by size: 4096, 2048, 1024, 512, 256, and 128 twice (src/pictures.ts). While `telling`, every look at one notes in what size it would have been sharp.
+var<private> telling: bool = false; var<private> told: array<vec2u, 8>; var<private> tolds: u32 = 0u;
+fn tell(r: u32, dx: vec2f, dy: vec2f) {
+  if (!telling || tolds >= 8u) { return; } let a = dot(dx, dx); let b = dot(dy, dy); let g = max(min(a, b), max(a, b) / 64.0);
+  told[tolds] = vec2u((r >> 16u) * 2048u + (r & 0xffffu), u32(clamp(ceil(-0.5 * log2(max(g, 1e-12)) - 0.35), 0.0, 12.0)) + 1u); tolds++;
+}
 fn tex_color(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   if (r == NONE) { return vec4f(1.0); }
-  let l = r & 0xffffu;
+  let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(colour0, smp, uv, l, dx, dy); }
     case 1u: { return textureSampleGrad(colour1, smp, uv, l, dx, dy); }
     case 2u: { return textureSampleGrad(colour2, smp, uv, l, dx, dy); }
     case 3u: { return textureSampleGrad(colour3, smp, uv, l, dx, dy); }
-    default: { return textureSampleGrad(colour4, smp, uv, l, dx, dy); }
+    case 4u: { return textureSampleGrad(colour4, smp, uv, l, dx, dy); }
+    case 5u: { return textureSampleGrad(colour5, smp, uv, l, dx, dy); }
+    default: { return textureSampleGrad(colour6, smp, uv, l, dx, dy); }
   }
 }
 fn tex_detail(r: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f {
   if (r == NONE) { return vec4f(0.5, 0.5, 1.0, 1.0); }
-  let l = r & 0xffffu;
+  let l = r & 0xffffu; tell(r, dx, dy);
   switch (r >> 16u) {
     case 0u: { return textureSampleGrad(plain0, smp, uv, l, dx, dy); }
     case 1u: { return textureSampleGrad(plain1, smp, uv, l, dx, dy); }
     case 2u: { return textureSampleGrad(plain2, smp, uv, l, dx, dy); }
     case 3u: { return textureSampleGrad(plain3, smp, uv, l, dx, dy); }
-    default: { return textureSampleGrad(plain4, smp, uv, l, dx, dy); }
+    case 4u: { return textureSampleGrad(plain4, smp, uv, l, dx, dy); }
+    case 5u: { return textureSampleGrad(plain5, smp, uv, l, dx, dy); }
+    default: { return textureSampleGrad(plain6, smp, uv, l, dx, dy); }
   }
 }
 fn tex_part(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4f { return tex_color(texref(m, n), uv, dx, dy); }
@@ -100,13 +115,15 @@ fn tex_part_detail(m: Material, n: u32, uv: vec2f, dx: vec2f, dy: vec2f) -> vec4
 /** Only the opacity, for rays that ask in passing. `w`: width of the ray there in uv. */
 fn tex_alpha(r: u32, uv: vec2f, w: f32) -> f32 {
   if (r == NONE) { return 1.0; }
-  let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> c)));
+  let l = r & 0xffffu; let c = r >> 16u; let lod = max(0.0, log2(max(w, 1e-9) * f32(4096u >> min(c, 5u))));
   switch (c) {
     case 0u: { return textureSampleLevel(plain0, smp, uv, l, lod).a; }
     case 1u: { return textureSampleLevel(plain1, smp, uv, l, lod).a; }
     case 2u: { return textureSampleLevel(plain2, smp, uv, l, lod).a; }
     case 3u: { return textureSampleLevel(plain3, smp, uv, l, lod).a; }
-    default: { return textureSampleLevel(plain4, smp, uv, l, lod).a; }
+    case 4u: { return textureSampleLevel(plain4, smp, uv, l, lod).a; }
+    case 5u: { return textureSampleLevel(plain5, smp, uv, l, lod).a; }
+    default: { return textureSampleLevel(plain6, smp, uv, l, lod).a; }
   }
 }
 /** `nxy`: -1..1, along growing u and v */
@@ -169,7 +186,8 @@ fn burns(m: Material, x: u32) -> bool {
   if (a.x < 0.0) { return env.night > 0.35; } if (a.x == a.y) { return true; }
   if (a.x < a.y) { return env.hour >= a.x && env.hour < a.y; } return env.hour >= a.x || env.hour < a.y;
 }
-fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0)); }
+fn surface_of(base: vec3f, n: vec3f, rough: f32) -> Surface { return Surface(base, n, rough, 0.0, 0.04, 0.0, vec3f(0.0), vec3f(0.0), 0.0, vec3f(0.0), vec3f(0.0)); }
+fn top_of(s: Surface) -> vec3f { return select(s.n, s.top, dot(s.top, s.top) > 0.5); }
 fn default_surface(h: Hit) -> Surface { return surface_of(vec3f(0.5), h.ns, 0.8); }
 fn surface_pbr(h: Hit, m: Material) -> Surface {
   var s = default_surface(h);

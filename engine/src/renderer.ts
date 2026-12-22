@@ -58,7 +58,7 @@ export class Renderer {
     this.smp = d.createSampler({ magFilter: "linear", minFilter: "linear" });
     const C = GPUShaderStage.COMPUTE, buf = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: C, buffer: { type } });
     const l0 = d.createBindGroupLayout({ entries: [buf(0, "uniform"), ...[1, 2, 3, 4, 5].map((b) => buf(b, "read-only-storage"))] });
-    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 10 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 11, visibility: C, texture: {} }, { binding: 12, visibility: C, sampler: {} }] });
+    const l1 = d.createBindGroupLayout({ entries: [{ binding: 0, visibility: C, sampler: {} }, ...Array.from({ length: 14 }, (_, i): GPUBindGroupLayoutEntry => ({ binding: i + 1, visibility: C, texture: { viewDimension: "2d-array" } })), { binding: 15, visibility: C, texture: {} }, { binding: 16, visibility: C, sampler: {} }] });
     const l2 = d.createBindGroupLayout({ entries: [buf(0, "storage"), buf(1, "storage")] }); this.l0 = l0; this.l1 = l1; this.l2 = l2;
     say("programs");
     const layout = d.createPipelineLayout({ bindGroupLayouts: [l0, l1, l2] });
@@ -69,10 +69,11 @@ export class Renderer {
     const s = this.scene, res = (b: GPUBuffer) => ({ buffer: b });
     this.g0 = d.createBindGroup({ layout: l0, entries: [this.envBuf, s.verts, s.tris, s.nodes, s.btris, s.words].map((b, binding) => ({ binding, resource: res(b) })) });
     const fine = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 8 }), round = d.createSampler({ magFilter: "linear", minFilter: "linear", addressModeU: "repeat" });
-    this.g1 = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: fine }, ...s.textures.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...s.textures.map((t, i) => ({ binding: i + 6, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 11, resource: this.skyTex.createView() }, { binding: 12, resource: round }] });
+    const lists = [...s.textures]; while (lists.length < 7) lists.push(d.createTexture({ size: [4, 4, 1], format: "bc7-rgba-unorm", viewFormats: ["bc7-rgba-unorm-srgb"], usage: GPUTextureUsage.TEXTURE_BINDING }));
+    this.g1 = d.createBindGroup({ layout: l1, entries: [{ binding: 0, resource: fine }, ...lists.map((t, i) => ({ binding: i + 1, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm-srgb" }) })), ...lists.map((t, i) => ({ binding: i + 8, resource: t.createView({ dimension: "2d-array", format: "bc7-rgba-unorm" }) })), { binding: 15, resource: this.skyTex.createView() }, { binding: 16, resource: round }] });
     const tiny = (format: GPUTextureFormat) => d.createTexture({ size: [1, 1], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING });
     this.blank = tiny("rgba16float"); this.blank2 = tiny("rgba16float"); this.spare = tiny("rgba8unorm");
-    this.meter = d.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.meter = d.createBuffer({ size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   }
   private l2!: GPUBindGroupLayout;
 
@@ -109,6 +110,7 @@ export class Renderer {
     if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
+  get hourOfLamps() { return this.lampHour; }
   private airAt = [NaN, 0, 0]; private airHour = NaN;
   /** The lamps round the eye whose glow in the air one sees; looked up again after a few steps. */
   private lampsInAir(v: View) {
@@ -135,6 +137,7 @@ export class Renderer {
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
     const p = enc.beginComputePass(); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
+  /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;
@@ -143,7 +146,9 @@ export class Renderer {
     for (let k = R.length - 1; k >= 0; k--) this.step(enc, "up", R[k].width, R[k].height, k === R.length - 1 ? B[k + 1] : R[k + 1], B[k], R[k], null);
     this.step(enc, "finish", this.width, this.height, this.hdr, R[0], null, this.done);
     if (show) enc.copyTextureToTexture({ texture: this.done }, { texture: show }, [this.width, this.height]);
+    const ask = !this.metering; if (ask) { this.meterRead ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); enc.copyBufferToBuffer(this.meter, 0, this.meterRead, 0, 32); }
     this.device.queue.submit([enc.finish()]);
+    if (ask) { this.metering = true; void this.meterRead.mapAsync(GPUMapMode.READ).then(() => { const e = new Float32Array(this.meterRead.getMappedRange())[2]; if (e > 0 && Number.isFinite(e)) this.exposure = e; this.meterRead.unmap(); this.metering = false; }); }
   }
   /** The finished picture as bytes, four per pixel. */
   async grab(): Promise<{ w: number; h: number; data: Uint8ClampedArray<ArrayBuffer>; meter: number[] }> {

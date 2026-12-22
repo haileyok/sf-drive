@@ -5,7 +5,7 @@
 | Elevation, lidar | USGS 3DEP, CA_SanFrancisco_B23 (2023) | public domain |
 | Aerial imagery | USDA NAIP through USGS | public domain |
 | Curbs, buildings, trees, signs, signals, land use, parcels, meters | City and County of San Francisco, data.sf.gov | PDDL |
-| Roads, crossings, lamps, building parts | OpenStreetMap contributors | ODbL (attribution shown in the game) |
+| Roads, crossings, lamps, building parts; the East Bay's streets, port and towers for the lights across the bay | OpenStreetMap contributors | ODbL (attribution shown in the game) |
 | Ground textures: Asphalt031, Asphalt025C, Asphalt026C, Concrete042A, PavingStones092, Grass004, Ground037, Ground103, Rock061 | ambientCG.com | CC0 |
 | Ground textures: asphalt_02, asphalt_04, asphalt_06, aerial_asphalt_01, clean_asphalt, worn_asphalt, wood_chips, park_dirt, granular_concrete, gravel_concrete, concrete_floor_02, red_brick_03, stone_wall_05 | polyhaven.com | CC0 |
 | Ground of the engine (with asphalt_02, aerial_asphalt_01, clean_asphalt, gravel_concrete, concrete_floor_02, park_dirt, granular_concrete, Grass004 from above): concrete_pavement_02, floor_pavement, dirty_concrete, concrete_wall_008, brushed_concrete, concrete_floor_worn_001, rusty_metal_02 | polyhaven.com | CC0 |

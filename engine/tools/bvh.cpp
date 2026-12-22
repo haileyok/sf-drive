@@ -82,7 +82,12 @@ int main(int argc, char** argv) {
   }
   Box all;
   if (ids.size() == 1) { tl.assign(16, 0); const uint32_t l = 0x80000000u; memcpy(&tl[0], ib[0].lo, 12); memcpy(&tl[3], &l, 4); memcpy(&tl[4], ib[0].hi, 12); memcpy(&tl[7], &l, 4); memcpy(&tl[8], all.lo, 12); memcpy(&tl[12], all.hi, 12); }
-  else top(ids, 0, (int)ids.size(), all);
+  else {
+    // what stands still comes first, as the left child of the root: it holds the walls that end most rays, before anybody asks the thousands of single things
+    size_t big = 0; for (size_t i = 0; i < place.size(); i++) if (meshes[place[i].mesh].count > meshes[place[big].mesh].count) big = i;
+    std::swap(ids[0], ids[big]); tl.resize(16); Box a = ib[ids[0]], b; const uint32_t l = 0x80000000u | ids[0], r = top(ids, 1, (int)ids.size(), b);
+    memcpy(&tl[0], a.lo, 12); memcpy(&tl[3], &l, 4); memcpy(&tl[4], a.hi, 12); memcpy(&tl[7], &r, 4); memcpy(&tl[8], b.lo, 12); tl[11] = 0; memcpy(&tl[12], b.hi, 12); tl[15] = 0;
+  }
   save(d + "tlas.bin", tl.data(), tl.size() * 4); save(d + "inst.bin", g.data(), g.size() * sizeof(G));
   printf("  %zu trees, %zu instances, nodes %.0f MB, triangles %.0f MB, %.0f s\n", meshes.size(), place.size(), nn * 16 / 1e6, nt * 16 / 1e6, sec());
 }

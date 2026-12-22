@@ -22,7 +22,7 @@ fn surface_car_paint(h: Hit, m: Material) -> Surface {
   if (metallic) {
     // flakes are a tenth of a millimetre: what shows is the glitter of the few that face the light, so each cell of 0.25 mm tilts the normal a little,
     // fading out where a pixel covers many cells
-    let j = hash3(floor(h.p * 4000.0)) - vec3f(0.5);
+    s.top = s.n; let j = hash3(floor(h.p * 4000.0)) - vec3f(0.5);
     let fine = clamp(0.0005 / max(h.px, 1e-6), 0.0, 1.0);
     s.n = normalize(s.n + (j - s.n * dot(j, s.n)) * 0.5 * fine);
     s.metal = 0.55;

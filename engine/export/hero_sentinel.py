@@ -8,6 +8,7 @@ to the rooms at the tip."""
 import math
 import random
 import zlib
+from pathlib import Path
 
 from mathutils import Vector
 
@@ -26,6 +27,7 @@ BAYS = {"k": [("rect", .2, 3.4, 1.0), ("round", 6.15, 1.8, 1.1), ("rect", 8.45, 
 PARTS = {"k": (4.35, 8.2), "l": (3.45, 8.05, 12.72)}
 PAINTS = ((.72, .68, .58), (.78, .77, .73), (.56, .62, .53), (.55, .60, .64), (.74, .66, .55), (.80, .79, .76))
 V2 = lambda p: Vector((p[0], p[1]))
+TEX = Path.home() / "scratch-ref/sf-drive/work/landmarks/eng/tex"        # lm_mosaic.py's sheets
 H = lambda *x: zlib.crc32(repr(x).encode())
 
 
@@ -162,8 +164,8 @@ def build(B):
     for key, f0, c0 in bands:
         cafe = key == "cafe"
         here = [w for w in wins if f0 - (.9 if cafe else .2) <= w[3] < c0 and w[4] > f0]
-        with B.paint((.42, .28, .16) if not cafe else (.30, .19, .11), .03):
-            B.flat([P.ring], f0, M["floor"])
+        with B.paint((.42, .28, .16) if not cafe else (1, 1, 1), .03 if not cafe else 0):
+            B.flat([P.ring], f0, M["floor"] if not cafe else mosaic())
         with B.paint((.80, .79, .76) if not cafe else (.70, .64, .50), 0):
             B.flat([P.ring], c0, M["ceil"], up=False)
         bays = key != "cafe" and key < 5
@@ -175,6 +177,12 @@ def build(B):
     attic(B, M)
     brackets(B)
     LE.night_lamps(SB.night()["lamps"], "floodlight of the Sentinel Building")
+
+
+def mosaic():
+    """white hexagonal tiles with black flowers (lm_mosaic.py), for the café"""
+    f = {k: str(TEX / f"cafe_mosaic_{c}.webp") for k, c in (("color", "c"), ("normal", "n"), ("orm", "m"))}
+    return LE.emat("lme_cafe_mosaic", "#ffffff", .3, 0, files=f)
 
 
 def rooms(B, P, M, key, f0, c0, wins, bays, r, sill):
@@ -242,11 +250,34 @@ def rooms(B, P, M, key, f0, c0, wins, bays, r, sill):
         if b - a > 1.6:
             m = (a + b) / 2
             doors.append((m - .45, m + .45, 2.1))
-    wall(B, P.S0, P.S1, f0, c0, M, doors, PAINTS[H(key, "s0") % len(PAINTS)], PAINTS[H(key, "s1") % len(PAINTS)])
+    spine(B, P, f0, c0, M, doors, ends, key, sp, dK)
     for s, W, d in (("k", P.k, dK), ("l", P.l, dL)):
         us = [P.u_of(W, P.KT if s == "k" else P.RL)] + list(PARTS[s]) + [P.u_of(W, P.KR if s == "k" else P.LT)]
         for i, (u0, u1) in enumerate(zip(us, us[1:])):
             furnish(B, P, M, W, d, u0 + .15, u1 - .15, f0, c0, random.Random(H(key, s, i)), key)
+
+
+def spine(B, P, f0, c0, M, doors, ends, key, sp, dK):
+    """the wall down the middle, cut where the partitions meet it, so that each stretch of each face takes the paint of the room it is in"""
+    t = V2(sp.t)
+    pos = {s: [(ends[(s, u)] - P.S0).dot(t) for u in PARTS[s]] for s in ("k", "l")}
+
+    def room(s, x):
+        q = pos[s]
+        up = q[0] < q[-1]
+        i = sum(1 for v in q if (v < x if up else v > x))
+        return PAINTS[H(key, s, i) % len(PAINTS)]
+    right_k = V2(sp.n).dot(-dK) > 0
+    cuts = [0.0]
+    for v in sorted(v for q in pos.values() for v in q):
+        if cuts[-1] + .25 < v < sp.L - .25:                   # pieces shorter than this would be dropped by wall() and leave a slit
+            cuts.append(v)
+    cuts.append(sp.L)
+    for a, b in zip(cuts, cuts[1:]):
+        m = (a + b) / 2
+        ta, tb = (room("k", m), room("l", m)) if right_k else (room("l", m), room("k", m))
+        here = [(max(0, d0 - a), min(b - a, d1 - a), h) for d0, d1, h in doors if d1 > a + .1 and d0 < b - .1]
+        wall(B, P.S0 + t * a, P.S0 + t * b, f0, c0, M, here, ta, tb)
 
 
 def wall(B, a, b, z0, z1, M, doors, ta, tb):
@@ -263,7 +294,14 @@ def wall(B, a, b, z0, z1, M, doors, ta, tb):
         for u0, u1, z_, h in holes:
             for u in (u0, u1 - .06):
                 w.slab(u, u + .06, z0, h, -.07, .07, M["oak"], "FLR")
+                back(w, u, u + .06, z0, h, -.07, M["oak"])
             w.slab(u0, u1, h - .06, h, -.07, .07, M["oak"], "FB")
+            back(w, u0, u1, h - .06, h, -.07, M["oak"])
+
+
+def back(w, u0, u1, z0, z1, d, mat):
+    """the face of a slab that looks the other way, at d"""
+    LE.quad(w.B, [w.P(u1, z0, d), w.P(u0, z0, d), w.P(u0, z1, d), w.P(u1, z1, d)], mat)
 
 
 def furnish(B, P, M, W, d, u0, u1, f0, c0, r, key):
@@ -276,17 +314,20 @@ def furnish(B, P, M, W, d, u0, u1, f0, c0, r, key):
     if L < 1.5 or D < 1.6:
         return
     h = LE.hours(r)
+    if r.random() < 1 / 3:                       # a third work late: the tower stands in the middle of the night views
+        h = (h[0] if h and h[1] < 24 else r.choice((8, 8.5, 9)), r.choice((21.5, 22, 22, 22.5, 23)))
     if D > 2.6:
         LE.desk(B, R, .3 + r.random() * max(0, L - 2.2), .7 + r.random() * .4, f0, r, M)
     if D > 3.4 and L > 2.2:
         LE.desk(B, R, max(.2, L - 1.8 - r.random() * .4), 1.0 + r.random() * .5, f0, r, M)
-    x = .1
+    x, busy = .1, []
     while x < L - 1.0:
         k = r.random()
         dd = depth(x + .5)
         if dd > 2.2:
             if k < .45:
                 LE.shelf(B, R, x, dd - .34, f0, r, M)
+                busy.append((x - .05, x + 1.0))
                 x += .95
             elif k < .7:
                 LE.cabinet(B, R, x, dd - .64, f0, r, M)
@@ -297,11 +338,53 @@ def furnish(B, P, M, W, d, u0, u1, f0, c0, r, key):
             x += .5
     if r.random() < .6:
         LE.plant(B, R, L - .5, .3, f0, r, M)
+    extras(B, R, M, L, D, f0, r, busy)
     n = 1 if L < 4.6 else 2
     for i in range(n):
         u = L * (i + .5) / n
         p = R.P(u, min(D, depth(u)) / 2, 0)
         LE.pendant(B, (p[0], p[1]), c0, .75, r, M, h)
+
+
+RUGS = (((.36, .08, .06), (.12, .07, .05)), ((.1, .14, .3), (.45, .36, .2)), ((.2, .26, .14), (.5, .42, .28)), ((.42, .2, .1), (.18, .1, .06)))
+ART = ((.45, .5, .42), (.55, .48, .36), (.32, .38, .45), (.6, .55, .45), (.25, .22, .18))
+
+
+def extras(B, R, M, L, D, f0, r, busy):
+    """a rug under the desks, a picture or two on the middle wall, a coat stand in a corner"""
+    if r.random() < .75 and L > 2.4 and D > 2.6:
+        a, b = r.choice(RUGS)
+        w, d = min(L - .6, r.choice((2.0, 2.4, 3.0))), min(D - 1.0, r.choice((1.4, 1.8, 2.0)))
+        u, v = (L - w) / 2, .5 + r.random() * max(0, D - 1.6 - d)
+        with B.paint(b, .04):
+            R.box(B, u, v, f0 + .004, w, d, .006, M["paper"], "Z")
+        with B.paint(a, .04):
+            R.box(B, u + .16, v + .16, f0 + .006, w - .32, d - .32, .006, M["paper"], "Z")
+    free = lambda a, b: a > .3 and b < L - .3 and all(b < x0 or a > x1 for x0, x1 in busy)
+    for i in range(r.choice((0, 1, 1, 2))):
+        sw, sh = r.choice(((.6, .45), (.45, .6), (.8, .55), (.4, .5)))
+        spots = [u for u in (L * k / 8 for k in range(1, 8)) if free(u, u + sw)]
+        if not spots:
+            break
+        u = r.choice(spots)
+        busy.append((u - .2, u + sw + .2))
+        z = f0 + 1.45 + r.random() * .2
+        with B.paint(r.choice(((.12, .08, .05), (.45, .34, .16), (.08, .07, .06))), .04):
+            R.box(B, u, D - .04, z, sw, .03, sh, M["oak"], "xXyzZ")
+        with B.paint(r.choice(ART), .1):
+            R.box(B, u + .05, D - .045, z + .05, sw - .1, .005, sh - .1, M["paper"], "y")
+    corner = [u for u in (.35, L - .35) if free(u - .3, u + .3)]
+    if r.random() < .5 and D > 2.2 and corner:
+        c = R.P(corner[0], D - .3, 0)
+        with B.paint((.14, .09, .05), .04):
+            B.cyl((c[0], c[1], f0), (c[0], c[1], f0 + 1.85), .022, .018, M["oak"], 6)
+            for k in range(4):
+                t = k * math.pi / 2
+                B.cyl((c[0], c[1], f0 + .25), (c[0] + .25 * math.cos(t), c[1] + .25 * math.sin(t), f0), .014, .012, M["oak"], 5)
+                B.cyl((c[0], c[1], f0 + 1.7), (c[0] + .16 * math.cos(t + .8), c[1] + .16 * math.sin(t + .8), f0 + 1.82), .01, .01, M["oak"], 4)
+        if r.random() < .5:                                    # a coat on it
+            with B.paint(r.choice(((.1, .1, .12), (.25, .2, .15), (.18, .18, .2))), .05):
+                B.sphere((c[0] + .1, c[1], f0 + 1.4), .18, M["paper"], 8, 6, sz=2.2)
 
 
 def bay(B, W, b, f0, c0, wins, M, r):
@@ -384,17 +467,20 @@ def brackets(B):
 
 
 def attic(B, M):
-    """the drum under the cupola: dark boards behind its eight little windows"""
+    """the drum under the cupola: plastered walls behind its eight little windows, a board floor and ceiling, a bulb that burns in the evening"""
     D = 1.93 - .25
     r = Round(None, *SB.C, 1.93, -180, 180, step=.4)
     holes = [(w[1], w[2], w[3], w[4]) for w in LE.WINDOWS if isinstance(w[0], Round) and abs(w[0].r - 1.93) < .01]
     rin = Round(None, *SB.C, D, -180, 180, step=.4)
     k = D / 1.93
-    with B.paint((.18, .14, .1), .05):
-        LE.lining(B, lambda u, z: rin.P(u * k, z), (0, r.L), (27.7, 28.9), holes, M["oak"], .3)
-        ring = [rin.P(rin.L * i / 24, 0)[:2] for i in range(24)]
-        B.flat([ring], 27.7, M["oak"])
-        B.flat([ring], 28.9, M["oak"], up=False)
+    with B.paint((.74, .70, .60), .03):
+        LE.lining(B, lambda u, z: rin.P(u * k, z), (0, r.L), (27.7, 28.9), holes, M["wall"], .3)
+    ring = [rin.P(rin.L * i / 24, 0)[:2] for i in range(24)]
+    with B.paint((.36, .25, .15), .05):
+        B.flat([ring], 27.7, M["floor"])
+    with B.paint((.62, .56, .46), .03):
+        B.flat([ring], 28.9, M["ceil"], up=False)
+    LE.pendant(B, SB.C[:2], 28.9, .3, random.Random(1907), M, (17.5, 1.0))
 
 
 def cafe_inside(B, P, M, f0, c0, r):

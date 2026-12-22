@@ -286,6 +286,8 @@ def levels(H):
     for b, names in gl.windows():
         i0, k0, i1, k1 = int(b[0] - X0), int(b[1] - Z0), int(b[2] - X0) + 1, int(b[3] - Z0) + 1
         i1, k1 = min(i1, NX), min(k1, NZ)
+        if i1 + P <= 0 or k1 + P <= 0 or i0 - P >= NX or k0 - P >= NZ:
+            continue                                         # not in this core (SF_CORE)
         sl = np.s_[max(k0 - P, 0):min(k1 + P, NZ), max(i0 - P, 0):min(i1 + P, NX)]
         zz, xx = np.mgrid[sl]
         x, z = (xx + X0).ravel(), (zz + Z0).ravel()

@@ -79,7 +79,7 @@ def detail(sheet):
             O = O.resize((N.shape[1], N.shape[0]), Image.BILINEAR)
         O = np.asarray(O)
         D = np.dstack([N[..., 0], 255 - N[..., 1], O[..., 1], O[..., 2]])
-        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90)
+        Image.fromarray(D, "RGBA").save(OUT / "tex" / name, lossless=True, quality=90, exact=True)          # exact: keep x, y and roughness where metal (alpha) is 0
     return "tex/" + name
 
 
@@ -121,6 +121,8 @@ def material(name, info=None):
         m.update({k: v for k, v in e.items() if k in ("flags", "rough", "metal", "emit", "family", "p")})
         if "base" in e:
             m["base"] = [float(v) for v in e["base"]] if "glass" in e.get("flags", ()) else clamp_ref(e["base"])
+        if "files" in e:                                     # a sheet of the engine's own (colour, normal, orm), e.g. lm_mosaic.py's
+            m["color"], m["detail"], m["rough"] = "src:" + e["files"]["color"], detail(e["files"]), 1.0
     MATS.append(m)
     MIDX[key] = len(MATS) - 1
     return MIDX[key]
@@ -402,6 +404,93 @@ def lamps():
 
 
 print(f"bridge ropes {ropes()} triangles, lamps {lamps()} triangles")
+
+
+# ------------------------------------------------------------------ the lights across the bay (far_lights.py)
+FAR = H / "scratch-ref/sf-drive/work/landmarks/eng/far_lights.npz"
+
+
+def far_lights():
+    """small squares that glow at night, each turned to the block's upper views; one luminance per kind and band of distance, each square as
+    large as its lamp's intensity asks (about a pixel for a typical lamp of its kind at the band's middle), so that what reaches the eye is right. The
+    towers of downtown Oakland are plain blocks; their lit windows lie flat on the faces that look west."""
+    if not FAR.exists():
+        return 0
+    import mapbox_earcut as earcut
+    d = np.load(FAR)
+    eye = np.array([830.0, 40.0, 2135.0])
+    up = np.array([0.0, 1.0, 0.0])
+    looks = {"led": [1.0, .88, .76], "warm": [1.0, .78, .55], "sodium": [1.0, .62, .28], "home": [1.0, .72, .45], "mast": [1.0, .9, .8],
+             "red": [1.0, .06, .03]}
+    typical = {"led": 600, "warm": 600, "sodium": 600, "home": 100, "mast": 2500, "red": 500}         # cd towards the block
+    bands = ((0, 5000, 3500.0), (5000, 9500, 7500.0), (9500, 1e9, 12500.0))
+    quad = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float) / 2
+    tri = np.array([[0, 1, 2], [0, 2, 3]])
+    n = 0
+
+    def squares(name, c, nrm, right, upv, w, h, L, rgb):
+        nonlocal n
+        V = c[:, None] + right[:, None] * (quad[None, :, :1] * w[:, None, None]) + upv[:, None] * (quad[None, :, 1:] * h[:, None, None])
+        I = (tri[None] + 4 * np.arange(len(c))[:, None, None]).reshape(-1, 3)
+        mi = bridge_mat(name, [.8, .8, .8], .5, flags=["nocast"], when="night")
+        rgb = np.array(rgb)
+        MATS[mi]["emit"] = (L / (.2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2]) * rgb).round(2).tolist()
+        mesh(name, V.reshape(-1, 3) - ORIGIN, np.repeat(nrm, 4, 0), I.astype(np.uint32), None, None, None, mi)
+        n += len(I)
+
+    for k, rgb in looks.items():
+        p = d[k]
+        if not len(p):
+            continue
+        dist = np.linalg.norm(p[:, :3] - eye, axis=1)
+        for b, (d0, d1, dm) in enumerate(bands):
+            sel = (dist >= d0) & (dist < d1)
+            if not sel.any():
+                continue
+            L = typical[k] / (.0006 * dm) ** 2                # a typical lamp of the kind is about a pixel wide at the band's middle
+            c, cd = p[sel, :3], p[sel, 3]
+            nrm = eye - c
+            nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+            right = np.cross(up, nrm)
+            right /= np.linalg.norm(right, axis=1, keepdims=True)
+            upv = np.cross(nrm, right)
+            s = np.sqrt(cd / L)
+            squares(f"far {k} {b}", c, nrm, right, upv, s, s, L, rgb)
+    if len(d["window"]):
+        c = d["window"][:, :3]
+        nrm = np.column_stack([d["window_n"][:, 0], np.zeros(len(c)), d["window_n"][:, 1]])
+        right = np.cross(up, nrm)
+        squares("far windows", c, nrm, right, np.tile(up, (len(c), 1)), np.full(len(c), 1.6), np.full(len(c), 1.4), 120.0, [1.0, .9, .76])
+    # the towers: walls and a flat roof
+    P, N, I = [], [], []
+    rings = np.split(d["tower_ring"], np.cumsum(d["tower_len"])[:-1])
+    for ring, (z0, z1) in zip(rings, d["tower_h"]):
+        for a, c in zip(ring, np.roll(ring, -1, 0)):
+            e = c - a
+            L = np.linalg.norm(e)
+            if L < .01:
+                continue
+            nn = np.array([e[1], 0.0, -e[0]]) / L
+            base = sum(len(q) for q in P)
+            P.append(np.array([[a[0], z0, a[1]], [c[0], z0, c[1]], [c[0], z1, c[1]], [a[0], z1, a[1]]]))
+            N.append(np.tile(nn, (4, 1)))
+            I.append(np.array([[0, 2, 1], [0, 3, 2]]) + base)
+        t = np.asarray(earcut.triangulate_float64(ring.astype(np.float64), np.array([len(ring)], np.uint32))).reshape(-1, 3)
+        base = sum(len(q) for q in P)
+        P.append(np.column_stack([ring[:, 0], np.full(len(ring), z1), ring[:, 1]]))
+        N.append(np.tile(up, (len(ring), 1)))
+        r3 = np.column_stack([ring[:, 0], np.zeros(len(ring)), ring[:, 1]])
+        ny = np.cross(r3[t[:, 1]] - r3[t[:, 0]], r3[t[:, 2]] - r3[t[:, 0]])[:, 1]
+        I.append(np.where((ny < 0)[:, None], t[:, ::-1], t) + base)          # each triangle of the roof turned up
+    if P:
+        mi = bridge_mat("far towers", [.40, .40, .39], .55)
+        I = np.concatenate(I)
+        mesh("far towers", np.concatenate(P) - ORIGIN, np.concatenate(N), I.astype(np.uint32), None, None, None, mi)
+        n += len(I)
+    return n
+
+
+print(f"lights across the bay {far_lights()} triangles")
 fh.close()
 json.dump(dict(meshes=MESHES, materials=MATS, lights=LIGHTS), open(OUT / "prep.json", "w"))
 print(f"landmarks {total} triangles; {len(MESHES)} meshes, {len(MATS)} materials, {len(LIGHTS)} lights, {at / 1e6:.0f} MB")

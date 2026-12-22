@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
@@ -19,6 +20,7 @@ import paint as pt
 import slabs as sl
 import tactile
 import kerbs as kb
+import covers as cv
 import sfm
 
 TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
@@ -63,7 +65,11 @@ def main(out, box=RING_A):
     print(f"{len(comps)} pieces of walk, {Wa.area:.0f} m2; {len(kerbs)} kerb runs; {len(B)} beds; {time.time() - t0:.1f} s", flush=True)
     surface = sl.Surface(Heights(walk))
     rng = np.random.default_rng(7)
-    tops, walls, bottoms, n = sl.slabs(Wa, kerbs, B, trees, rng, surface)
+    # the lids, boxes and grates that ITEMS sets into the ground: the slabs are cut round those in the walk
+    C = cv.rows(box)
+    boxes = cv.walk_boxes(C, Wa)
+    print(f"covers: {len(C)}, {len(boxes)} in the walk", flush=True)
+    tops, walls, bottoms, n = sl.slabs(Wa, kerbs, B + boxes, trees, rng, surface)
     M = sl.meshes(tops, walls, bottoms, surface)
     print(f"{n} slabs; " + ", ".join(f"{k} {len(v[2])} t" for k, v in M.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     # beds: the soil 4 cm down, walls from the joint
@@ -79,6 +85,13 @@ def main(out, box=RING_A):
                 c = c[::-1]
             side.append((c, surface(c) - sl.DEPTH, surface(c) - 0.045))
     M["bed soil"] = (np.concatenate(soil_V), np.concatenate(soil_N), np.concatenate(soil_F)) if soil_V else None
+    # under each box in the walk a floor at the joints' depth, so that nothing shows through before its lid is there
+    Vs, Fs, n0 = [], [], 0
+    for b in boxes:
+        V2, F = triangulate(b)
+        if len(F):
+            Vs.append(np.column_stack([V2[:, 0], surface(V2) - sl.DEPTH, V2[:, 1]])); Fs.append(F + n0); n0 += len(V2)
+    M["box floor"] = (np.concatenate(Vs), np.tile([0, 1.0, 0], (n0, 1)), np.concatenate(Fs)) if Vs else None
     Vs, Ns, Fs, n0 = [], [], [], 0
     for c, yt, yb in side:
         m = len(c)
@@ -95,15 +108,18 @@ def main(out, box=RING_A):
     K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0))
     M.update(K)
     print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v[2])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
-    # the tiles without the walk and the kerbs that were rebuilt
-    Wb, Kb = Wa.buffer(1e-4), kplan.buffer(0.01)
-    shapely.prepare(Wb); shapely.prepare(Kb)
+    # the warning plates, rebuilt with their domes
+    d = tactile.domes([m for t in TILES for m in G[t]], box)
+    plates, pplan = d if d is not None else ({}, shapely.Polygon())
+    # the tiles without the walk, the kerbs and the plates that were rebuilt
+    Wb, Kb, Pb = Wa.buffer(1e-4), kplan.buffer(0.01), pplan.buffer(0.002)
+    shapely.prepare(Wb); shapely.prepare(Kb); shapely.prepare(Pb)
     for t in TILES:
         keep = []
         for m in G[t]:
-            if m.name in ("sidewalk", "curb"):
+            if m.name in ("sidewalk", "curb", "tactile"):
                 c = m.V[m.F].mean(1)[:, [0, 2]]
-                gone = shapely.contains_xy(Wb if m.name == "sidewalk" else Kb, c[:, 0], c[:, 1])
+                gone = shapely.contains_xy({"sidewalk": Wb, "curb": Kb, "tactile": Pb}[m.name], c[:, 0], c[:, 1])
                 F = m.F[~gone]
                 if not len(F):
                     continue
@@ -118,9 +134,10 @@ def main(out, box=RING_A):
     x0, z0 = min(t[0] for t in TILES) * TILE, min(t[1] for t in TILES) * TILE
     x1, z1 = (max(t[0] for t in TILES) + 1) * TILE, (max(t[1] for t in TILES) + 1) * TILE
     B = pt.bands((x0, z0, x1, z1), pad=0)
-    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR))
+    ways = {}
+    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR), ways)
     ot = pt.others([m for t in TILES for m in marks[t]], B)
-    P = pt.meshes(pt.Road(road), {k: cw.get(k, []) + ot.get(k, []) for k in set(cw) | set(ot)})
+    P = pt.meshes(pt.Road(road), {k: cw.get(k, []) + ot.get(k, []) for k in set(cw) | set(ot)}, pt.Lanes([m for t in TILES for m in Wr[t]]), ways)
     print(f"paint: {len(B)} crosswalks, {sum(map(len, cw.values()))} bars and lines, {sum(map(len, ot.values()))} other shapes; "
           + ", ".join(f"{k} {len(v[2])} t" for k, v in P.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     for k, v in P.items():
@@ -140,6 +157,12 @@ def main(out, box=RING_A):
         for p in polys(footprint([m], up=0.0), 0.05):
             inside = shapely.contains_xy(p.buffer(0.01), m.V[:, 0], m.V[:, 2])
             cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
+    # collars round some lids in the road: newer asphalt (a patch like the others) or concrete, both 4 mm proud, the lid a little below
+    road_plan = R.buffer(0)
+    col = cv.collars(C, road_plan, rng)
+    cuts += [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
+    conc = [p for p, k in col if k == "concrete"]
+    (out / "covers.json").write_text(json.dumps({"dips": cv.dips(C, road_plan, rng)}))
     Vs, Ns, Fs, Cs, n0 = [], [], [], [], 0
     for p, tone in cuts:
         v, nn, f = pt.drape(rd, p, 0.004)
@@ -150,12 +173,19 @@ def main(out, box=RING_A):
         n0 += sum(len(a) for a in v)
     if Vs:
         extra.append(dict(name="patch", material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
-    print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {n0} v; {time.time() - t0:.1f} s", flush=True)
-    # the warning plates' domes
-    d = tactile.domes([m for t in TILES for m in G[t]], box)
-    if d is not None:
-        extra.append(dict(name="domes", material="tactile", position=d[0], normal=d[1], index=d[2], color=d[3]))
-    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
+    npv = n0
+    Vs, Ns, Fs, n0 = [], [], [], 0
+    for p in conc:
+        v, nn, f = pt.drape(rd, p, 0.004)
+        for a, b, ff in zip(v, nn, f):
+            Vs.append(a); Ns.append(b); Fs.append(ff + n0)
+        n0 += sum(len(a) for a in v)
+    if Vs:
+        extra.append(dict(name="collar", material="collar", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs)))
+    print(f"collars: {len(col) - len(conc)} of asphalt, {len(conc)} of concrete", flush=True)
+    print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {npv} v; {time.time() - t0:.1f} s", flush=True)
+    extra += [dict(name=k, **d) for k, d in plates.items()]
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
                                  for k, v in M.items() if v is not None] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)

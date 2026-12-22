@@ -8,17 +8,25 @@ scene, parts, base, out, quality = Path(sys.argv[1]), Path(sys.argv[2]), Path(sy
 spec = importlib.util.spec_from_file_location("textures_shared", Path(__file__).parent / "textures_shared.py"); shared = importlib.util.module_from_spec(spec); spec.loader.exec_module(shared)
 info = json.loads((scene / "scene.json").read_text()); CLASSES = info["classes"]; cache = base / "cache/avif"; cache.mkdir(parents=True, exist_ok=True)
 
-def make(t):
-    size = CLASSES[t["class"]]; key = shared.key(parts, t, size, f"avif2 {quality}"); f = cache / f"{key}.avif"
+def make(t, size=0):
+    size = size or CLASSES[t["class"]]; key = shared.key(parts, t, size, f"avif2 {quality}"); f = cache / f"{key}.avif"
     if not f.exists():
         raw = shared.raw(parts, t, size); q = {"detail": min(100, quality + 8), "linear": quality}.get(t["use"], quality)
         flat = raw[..., 3].min() == raw[..., 3].max(); im = Image.fromarray(raw[..., :3] if flat and raw[0, 0, 3] == 255 else raw)
         part = f"{f}.{os.getpid()}.{t['class']}.{t['layer']}"; b = io.BytesIO(); im.save(b, "AVIF", quality=q, subsampling="4:4:4", speed=6, max_threads=1); Path(part).write_bytes(b.getvalue()); os.replace(part, f)
     return f
 
-todo = info["pictures"]
-with ThreadPoolExecutor(int(os.environ.get("SF_THREADS", "12"))) as pool: files = list(pool.map(make, todo))
-listed, bags = [], {}
+todo = info["pictures"]; pool = ThreadPoolExecutor(int(os.environ.get("SF_THREADS", "12"))); listed, bags = [], {}
+if "sizes" in sys.argv[6:]:                   # for src/pictures.ts: a small one of each in a few files, and one file for each size above, named by what is in it
+    steps = [[s for s in (256, 512, 1024, 2048, 4096) if s <= CLASSES[t["class"]]] for t in todo]
+    small = list(pool.map(lambda t: make(t, 128), todo)); more = list(pool.map(lambda ts: [make(ts[0], s) for s in ts[1]], zip(todo, steps))); bag = [b""]
+    for t, f, m, st in zip(todo, small, more, steps):
+        b = f.read_bytes(); bag.append(b"") if len(bag[-1]) + len(b) > 1_000_000 else None
+        listed.append({"class": t["class"], "layer": t["layer"], "use": t["use"], "small": [f"pic/small_{len(bag) - 1}.bin", len(bag[-1]), len(b)], "more": [[s, g.stat().st_size, f"pic/{g.name}"] for s, g in zip(st, m)]}); bag[-1] += b
+        for g in m: (out / f"pic/{g.name}").exists() or os.link(g, out / f"pic/{g.name}")
+    for i, b in enumerate(bag): (out / f"pic/small_{i}.bin").write_bytes(b)
+    (out / "pictures.json").write_text(json.dumps(listed)); print(f"  {len(listed)} pictures, small {sum(map(len, bag)) / 1e6:.0f} MB, all sizes {sum(x[1] for p in listed for x in p['more']) / 1e6:.0f} MB"); sys.exit()
+files = list(pool.map(make, todo))
 for t, f in zip(todo, files):
     b = f.read_bytes(); size = CLASSES[t["class"]]
     if size >= 1024: name = f"pic/{f.name}"; (out / name).write_bytes(b); at = 0

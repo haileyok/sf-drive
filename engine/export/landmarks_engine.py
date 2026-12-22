@@ -271,25 +271,55 @@ class Frame:
 # ------------------------------------------------------------------ furniture
 
 def desk(B, R, u, v, z, r, mats):
+    """an oak desk of about 1910: a top with a lip, a pedestal of drawers with brass knobs on the right, two turned legs on the left; a swivel
+    chair of bent wood with a round seat and a back of spindles; papers, now and then a green-shaded lamp"""
     W, D = r.choice(((1.4, .7), (1.6, .8), (1.2, .65)))
-    top, leg = mats["oak"], mats["dark"]
-    with B.paint(r.choice(((.42, .27, .14), (.33, .2, .1), (.5, .36, .2))), .04):
+    top, leg, brass = mats["oak"], mats["dark"], mats["brass"]
+    wood = r.choice(((.30, .18, .09), (.24, .14, .07), (.36, .23, .12)))
+    with B.paint(wood, .04):
         R.box(B, u, v, z + .71, W, D, .035, top)
-        R.box(B, u + .02, v + .03, z, .03, D - .06, .71, top, "xXyY")
-        R.box(B, u + W - .43, v + .03, z, .40, D - .06, .71, top, "xXyY")
-        R.box(B, u + .05, v + D - .05, z + .3, W - .48, .02, .41, top, "yY")
-    with B.paint((.06, .06, .065), .1):            # a chair
-        cu, cv = u + W * .4, v + D + .2 + r.random() * .25
-        R.box(B, cu - .03, cv - .03, z, .06, .06, .44, leg, "xXyY")
-        R.box(B, cu - .3, cv - .3, z, .6, .6, .03, leg, "Z")
-        R.box(B, cu - .24, cv - .24, z + .44, .48, .46, .07, leg)
-        R.box(B, cu - .22, cv + .2, z + .55, .44, .05, .45, leg)
-    if r.random() < .6:                            # papers, a lamp, a screen
+        R.box(B, u + .03, v + .03, z + .66, W - .06, D - .06, .05, top, "xXyY")         # the apron under the top
+        R.box(B, u + W - .45, v + .04, z, .42, D - .08, .66, top, "xXyY")               # the pedestal
+        for x in (u + .07, ):
+            for y in (v + .07, v + D - .07):
+                p = R.P(x, y, 0)
+                B.cyl((p[0], p[1], z), (p[0], p[1], z + .66), .022, .032, top, 8)
+        R.box(B, u + .05, v + D - .05, z + .3, W - .5, .02, .36, top, "yY")              # the modesty board
+    with B.paint(tuple(c * .72 for c in wood), .03):                                     # drawer fronts, set in a little
+        for i in range(3):
+            R.box(B, u + W - .42, v + D - .045, z + .06 + i * .2, .36, .01, .17, top, "Y")
+    with B.paint((.45, .33, .16), 0):
+        for i in range(3):
+            R.box(B, u + W - .25, v + D - .03, z + .14 + i * .2, .025, .02, .02, brass, "xXYZ")
+    cu, cv = u + W * .4, v + D + .22 + r.random() * .25                                  # the chair
+    c = R.P(cu, cv, 0)
+    with B.paint((.08, .06, .05), .05):
+        B.cyl((c[0], c[1], z + .12), (c[0], c[1], z + .40), .025, .025, leg, 6)
+        for k in range(4):
+            a = .6 + k * math.pi / 2
+            q = (c[0] + .28 * math.cos(a), c[1] + .28 * math.sin(a))
+            B.cyl((c[0], c[1], z + .12), (q[0], q[1], z + .02), .016, .012, leg, 5)
+    with B.paint(tuple(x * .9 for x in wood), .04):
+        B.cyl((c[0], c[1], z + .40), (c[0], c[1], z + .45), .23, .23, top, 14, True, True)
+        f = -1 if R.flip else 1
+        back = [(c[0] + .21 * (R.eu.x * math.cos(t) + R.ev.x * math.sin(t)), c[1] + .21 * (R.eu.y * math.cos(t) + R.ev.y * math.sin(t))) for t in [math.pi * (.15 + .7 * i / 6) for i in range(7)]]
+        B.tube([(x, y, z + .80) for x, y in back], .022, top, 6)
+        for x, y in back[1:-1]:
+            B.cyl((x, y, z + .45), (x, y, z + .80), .008, .008, top, 4)
+        for x, y in (back[0], back[-1]):
+            B.cyl((x, y, z + .45), (x, y, z + .80), .016, .016, top, 5)
+    if r.random() < .6:                                                                  # papers, a blotter, a lamp
         with B.paint((.75, .74, .7), .1):
             R.box(B, u + .2, v + .15, z + .745, .3, .22, .015, mats["paper"], "Z")
+        with B.paint((.16, .22, .14), .05):
+            R.box(B, u + W * .3, v + .18, z + .745, .5, .36, .004, mats["paper"], "Z")
         if r.random() < .5:
-            with B.paint((.05, .05, .05), 0):
-                R.box(B, u + W * .45, v + .08, z + .745, .55, .05, .36, leg)
+            g = R.P(u + W * .75, v + .15, 0)
+            with B.paint((.45, .33, .16), 0):
+                B.cyl((g[0], g[1], z + .745), (g[0], g[1], z + .76), .07, .07, brass, 10, False, True)
+                B.cyl((g[0], g[1], z + .76), (g[0], g[1], z + .98), .01, .01, brass, 5)
+            with B.paint((.05, .22, .1), .05):
+                B.cyl((g[0], g[1], z + .96), (g[0], g[1], z + 1.04), .12, .05, mats["paper"], 10, True, True)
 
 
 def shelf(B, R, u, v, z, r, mats, w=.9, d=.32, h=2.0):
