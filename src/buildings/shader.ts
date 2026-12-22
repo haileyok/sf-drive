@@ -1,4 +1,5 @@
 import { BOARD, FURNITURE, LAYERS, L, METAL, USE } from "./layers";
+import { NOISE_GLSL } from "./mirror";
 import { LAMPS_GLSL, WINDOW_GLSL } from "./window";
 import { NIGHT } from "../core/accents";
 
@@ -37,12 +38,7 @@ vec3 f_alb, f_nrm, f_emit, f_wallN; float f_rough, f_ao, f_sun, f_f0, f_glass, f
 const float F_SCALE[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.size ? 1 / l.size : 1)))};
 const float F_GAIN[${LAYERS.length}] = ${farr(LAYERS.map((l) => (l.gain === 2 ? 1.5 : l.gain)))};
 
-float fh1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
-float fh2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float fh3(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
-/** Noise needs no reading along the slant of a wall: one level, from the shorter side of the pixel. */
-vec4 fnoise4(vec2 p) { vec2 a = dFdx(p), b = dFdy(p); float u = dot(a, a), v = dot(b, b); return textureLod(fNoise, p, 0.5 * log2(max(min(u, v), 0.09 * max(u, v)) * 1048576.0 + 1e-12)); }
-float fnoise(vec2 p) { return fnoise4(p).r; }
+${NOISE_GLSL}
 vec3 flin(vec3 c) { return pow(c, vec3(2.2)); }
 
 /**

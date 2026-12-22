@@ -21,6 +21,7 @@ import { FURNITURE_GLSL } from "./furniture";
 import { DEEP_ROOMS, FURNITURE, LAYERS, ROOMS, USE } from "./layers";
 import { PLACE_GLSL, PLACE_UV_GLSL } from "./pack";
 import { FACADE_GLSL } from "./shader";
+import { MIRROR_UNIFORMS } from "./mirror";
 import { loadSkyline } from "./skyline";
 
 const DIR = "assets/facades/";
@@ -135,14 +136,12 @@ export class FacadePlugin extends MaterialPluginBase {
     return {
       ubo: [
         ...CITY_LIGHT_UNIFORMS.ubo,
-        { name: "fClock", size: 4, type: "vec4" },
-        { name: "fSunDir", size: 4, type: "vec4" },
-        { name: "fSunCol", size: 4, type: "vec4" },
+        ...MIRROR_UNIFORMS.ubo,
         { name: "fFade", size: 1, type: "float" },
         { name: "fDeep", size: 1, type: "float" },
       ],
       vertex: "uniform vec4 fClock;",
-      fragment: `${CITY_LIGHT_UNIFORMS.fragment} uniform vec4 fClock; uniform vec4 fSunDir; uniform vec4 fSunCol; uniform float fFade; uniform float fDeep;`,
+      fragment: `${CITY_LIGHT_UNIFORMS.fragment} ${MIRROR_UNIFORMS.fragment} uniform float fFade; uniform float fDeep;`,
     };
   }
   override bindForSubMesh(u: UniformBuffer, _scene: Scene, _engine: AbstractEngine, sub: SubMesh) {
