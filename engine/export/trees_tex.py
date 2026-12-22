@@ -438,3 +438,68 @@ if __name__ == "__main__":
     print(bark_means(o))
     for n in (sys.argv[2:] or SPECIES):
         print(leaf_sheet(n, o))
+
+
+def _meet(p1, d1, p2, d2):
+    A = np.array([d1, -d2]).T
+    if abs(np.linalg.det(A)) < 1e-12:
+        return None
+    return p1 + d1 * np.linalg.solve(A, p2 - p1)[0]
+
+
+def outline(a, k=5, thr=.5):
+    """the smallest polygon of k corners round the blade drawn in a cell (alpha a, rows from the top; the stalk left out) that stays in the
+    cell: its convex hull, then again and again the side whose neighbours, drawn on until they meet, add the least. Corners in the cell's u
+    (across, 0..1) and v (from the bottom, 0..1), the lowest first, then round; None if there is none"""
+    from scipy.spatial import ConvexHull
+    N = a.shape[0]
+    a = a.copy()
+    w = (a > thr).sum(1)
+    r = int(np.nonzero(w)[0].max())
+    while w[r] < .2 * w.max():                             # the stalk: narrower than a fifth of the blade
+        r -= 1
+    a[r + 1:] = 0
+    ys, xs = np.nonzero(a > thr)
+    P = np.vstack([np.column_stack([xs + dx, ys + dy]) for dx in (0, 1) for dy in (0, 1)]).astype(float)
+    H = [P[i] for i in ConvexHull(P).vertices]
+    while len(H) > k:
+        best = None
+        for i in range(len(H)):
+            q0, q1, q2, q3 = H[i - 1], H[i], H[(i + 1) % len(H)], H[(i + 2) % len(H)]
+            x = _meet(q1, q1 - q0, q2, q2 - q3)
+            if x is None or np.dot(x - q1, q1 - q0) < -1e-9 or np.dot(x - q2, q2 - q3) < -1e-9 or x.min() < 0 or x.max() > N:
+                continue
+            u, v = q1 - x, q2 - x
+            add = abs(u[0] * v[1] - u[1] * v[0]) / 2
+            if best is None or add < best[0]:
+                best = (add, i, x)
+        if best is None:
+            return None
+        _, i, x = best
+        j = (i + 1) % len(H)
+        H[i] = x
+        del H[j]
+    U = np.clip(np.array([[q[0] / N, 1 - q[1] / N] for q in H]), 0, 1)
+    return np.roll(U, -int(np.argmin(U[:, 1])), 0)
+
+
+def leaf_outlines(name, out: Path, k=5):
+    """the outline of each of the 16 leaves of a species' sheet (outline()), kept beside it as leaf_<name>_cells<k>.json"""
+    import json
+    f = out / f"leaf_{name}_cells{k}.json"
+    if f.exists():
+        return [None if c is None else np.array(c) for c in json.loads(f.read_text())]
+    a = np.asarray(Image.open(out / f"leaf_{name}_c.png").convert("RGBA"))[..., 3] / 255
+    N = a.shape[0] // 4
+    cells = [outline(a[(c // 4) * N:(c // 4 + 1) * N, (c % 4) * N:(c % 4 + 1) * N], k) for c in range(16)]
+    f.write_text(json.dumps([None if c is None else np.round(c, 5).tolist() for c in cells]))
+    return cells
+
+
+def smaller(src: Path, out: Path, size=512):
+    """a copy of a picture with sides of size px (alpha averaged as it is, so that the cut keeps its place): out/<stem>_<size>.png"""
+    f = out / f"{src.stem}_{size}.png"
+    if not f.exists() or f.stat().st_mtime < src.stat().st_mtime:
+        im = Image.open(src)
+        im.resize((size, size * im.size[1] // im.size[0]), Image.BOX).save(f)
+    return f
