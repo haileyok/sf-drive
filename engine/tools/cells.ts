@@ -9,7 +9,7 @@ import { openSync, writeSync, closeSync, readSync, statSync, readFileSync, write
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { gzip } from 'node:zlib';
+import { gzip, gzipSync } from 'node:zlib';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { small } from './unitpack.ts';
@@ -159,4 +159,6 @@ say(`${packs.length} packs, ${(raw / 1e6).toFixed(0)} -> ${(sent / 1e6).toFixed(
 rmSync(work, { recursive: true, force: true });
 execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'ship_pictures.py'), from, join(from, 'src'), BASE, tmp, '72', 'sizes'], { stdio: 'inherit' });
 writeFileSync(join(tmp, 'scene.json'), JSON.stringify({ ...json, pictures: undefined, cells: true, pics: JSON.parse(readFileSync(join(tmp, 'pictures.json'), 'utf8')) })); rmSync(join(tmp, 'pictures.json'));
+// text and lists go packed over the line
+for (const f of ['scene.json', 'cells.json', 'things.bin', 'mats.bin', 'sight.bin', ...(json.movers ?? []).map((m) => `moves_${m}.json`)]) if (existsSync(join(tmp, f))) { writeFileSync(join(tmp, `${f}.gz`), gzipSync(readFileSync(join(tmp, f)), { level: 9 })); }
 if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(tmp, to); say(to);

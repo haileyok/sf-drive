@@ -4,6 +4,7 @@
  */
 import unitCode from "../wgsl/unit.wgsl?raw";
 import type { Ask, Got } from "./load.worker";
+import { fetchPacked } from "./packed";
 import { TOP_FREE } from "./tree";
 import { AIR, MOST_LIGHTS, TREE_WORDS, SPARE, type Scene, type SceneJson } from "./scene";
 
@@ -31,7 +32,7 @@ export class Stream {
   private most = 8192;
 
   static async open(device: GPUDevice, base: string, json: SceneJson, eye: [number, number, number], yaw: number): Promise<Stream> {
-    const s = new Stream(), file = async (f: string) => { const r = await fetch(`${base}/${f}`); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r; }; s.base = base; s.device = device;
+    const s = new Stream(), file = (f: string) => fetchPacked(`${base}/${f}`); s.base = base; s.device = device;
     const [cells, things, mats, recs, refs, sight] = await Promise.all([file("cells.json").then((r) => r.json()) as Promise<CellsJson>, ...["things.bin", "mats.bin", "recs.bin", "texrefs.bin", "sight.bin"].map((f) => file(f).then((r) => r.arrayBuffer()))]) as [CellsJson, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer, ArrayBuffer]; s.j = cells; s.sight = new Uint8Array(sight); s.mats = new Uint32Array(mats); s.refs = new Uint32Array(refs);
     if (!new URLSearchParams(location.search).has("noopening")) { const o = await fetch(`${base}/opening.json`).then((r) => (r.ok ? r.json() as Promise<Opening> : null)).catch(() => null); if (o && Math.hypot(o.at[0] - eye[0], o.at[2] - eye[2]) < 0.5 && Math.abs(((yaw - o.at[3] + 540) % 360) - 180) < 8) { s.opening = o; s.extra = cells.units.length; for (const u of o.units) cells.units.push([cells.packs.length, ...u] as Unit); } }
     const n = cells.units.length; s.state = new Uint8Array(n); s.place = new Int32Array(n * 3).fill(-1); s.used = new Float64Array(n); s.things = new Float32Array(things); s.thingsU = new Uint32Array(things); s.most = Math.min(16384, s.things.length / 16 + cells.cells.length);

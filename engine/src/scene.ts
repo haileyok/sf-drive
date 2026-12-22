@@ -1,5 +1,6 @@
 import { Pictures, type Pic } from "./pictures";
 import { Stream } from "./stream";
+import { fetchPacked } from "./packed";
 import { wideTree } from "./tree";
 
 /** Loads a packed scene (engine/tools/pack.ts) into the card's memory. */
@@ -41,7 +42,7 @@ async function loadCells(device: GPUDevice, base: string, json: SceneJson & { pi
 }
 
 export async function loadScene(device: GPUDevice, base: string, progress: (share: number, what: string) => void): Promise<Scene> {
-  const json = await (await fetch(`${base}/scene.json`)).json() as SceneJson, sizes: Record<string, number> = {}; if ("cells" in json) return loadCells(device, base, json as unknown as SceneJson & { pics: Pic[] }, progress);
+  const json = await (await fetchPacked(`${base}/scene.json`)).json() as SceneJson, sizes: Record<string, number> = {}; if ("cells" in json) return loadCells(device, base, json as unknown as SceneJson & { pics: Pic[] }, progress);
   const names = ["verts", "tris", "nodes", "btris", "inst", "mats", "recs", "texrefs", ...json.classes.map((c) => `tex_${c}`)];
   await Promise.all(names.map(async (n) => { sizes[n] = Number((await fetch(`${base}/${n}.bin`, { method: "HEAD" })).headers.get("content-length")); }));
   const all = Object.values(sizes).reduce((a, b) => a + b, 0); let got = 0;

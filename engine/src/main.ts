@@ -3,6 +3,7 @@ import { openCard, Renderer, usual, type View } from "./renderer";
 import { loadScene } from "./scene";
 import { Live } from "./live";
 import { Movers } from "./movers";
+import { fetchPacked } from "./packed";
 import { mark } from "./mark";
 import { opening } from "./opening";
 import { coupe } from "./moves/coupe";
@@ -20,7 +21,7 @@ async function main() {
   void device.lost.then((i) => { console.error("card lost:", i.message); $("what").textContent = `The graphics card stopped: ${i.message}. Reload the page.`; $("load").hidden = false; });
   const named = q.get("scene"), base = named ? (named.includes("/") ? named : `scene/${named}`) : import.meta.env.PROD ? "columbus" : "scene/columbus", t0 = performance.now();
   // the programs are compiled while the city comes over the line
-  const families = await fetch(`${base}/families.json`).then((r) => (r.ok ? (r.json() as Promise<string[]>) : Promise.reject())).catch(async () => ((await (await fetch(`${base}/scene.json`)).json()) as { families: string[] }).families), r = new Renderer(device, families); let ready = false; let share = 0;
+  const families = await fetch(`${base}/families.json`).then((r) => (r.ok ? (r.json() as Promise<string[]>) : Promise.reject())).catch(async () => ((await (await fetchPacked(`${base}/scene.json`)).json()) as { families: string[] }).families), r = new Renderer(device, families); let ready = false; let share = 0;
   const live = new Live(r), programs = Promise.all([r.start(() => undefined), live.start()]).then(() => { ready = true; }), scene = await loadScene(device, base, (s, w) => { share = s; bar(s * 0.97, w); }); r.place(scene); void share;
   if (!ready) bar(0.98, "programs"); await programs;
   const canvas = $("view") as HTMLCanvasElement, ctx = canvas.getContext("webgpu")!, still = q.has("still");

@@ -138,7 +138,11 @@ fn packed(u: vec2f) -> f32 { return floor(u.x * 255.99) * 256.0 + floor(u.y * 25
 fn unpacked(f: f32) -> vec2f { return (vec2f(floor(f / 256.0), f % 256.0) + 0.5) / 256.0; }
 fn lamps_kept(px: vec2u, x: Spot, D: ptr<function, vec3f>, S: ptr<function, vec3f>) {
   let mine = kept_at(px, false); noisy[mine] = vec4f(0.0); if (!indoors && env.sunLight.y * env.sun.y > 800.0) { return; } let tree = which_tree(rnd1()); if (tree.x == 0.0) { return; }
-  let both = x.thin > 0.0 || x.hair; const M = 4u; var ws = 0.0; var many = f32(M); var best: Worth; var id = 0u; var bu = vec2f(0.0); let r0 = rnd2(); var pick = r0.x; let u = unpacked(packed(rnd2()));
+  let both = x.thin > 0.0 || x.hair;
+  // where did this place stand in the last frame? If it is new, it has nobody to ask and draws four times as many lamps by itself
+  let still = env.live.y < 0.5 && env.more.y < 0.5 && seen[seen_at(px) + 1u].w == 0u; let to = x.p - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); let R = env.wasRight.xyz; let U = env.wasUp.xyz; let c = (vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / max(z, 1e-3) * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw; let far = length(to); var M = 16u;
+  if (still && z > 0.0) { let q = vec2i(floor(c)); if (all(q >= vec2i(0)) && all(q < vec2i(env.size.xy))) { let g = seen[seen_was(vec2u(q))]; if (abs(bitcast<f32>(g.x) - far) < 0.03 * far && dot(from_oct(g.z), x.ng) > 0.8) { M = 4u; } } }
+  var ws = 0.0; var many = f32(M); var best: Worth; var id = 0u; var bu = vec2f(0.0); let r0 = rnd2(); var pick = r0.x; let u = unpacked(packed(rnd2()));
   for (var i = 0u; i < M; i++) {
     let c = draw_from(tree, x.p, x.ng, both, (f32(i) + r0.y) / f32(M)); if (c.y <= 0.0) { continue; } let w = worth(u32(c.x), u, x, both); let v = w.l * tree.y / c.y; if (!(v > 0.0)) { continue; }
     ws += v; let q = v / ws; if (pick < q) { best = w; id = u32(c.x); bu = u; pick /= q; } else { pick = (pick - q) / (1.0 - q); }
@@ -146,8 +150,8 @@ fn lamps_kept(px: vec2u, x: Spot, D: ptr<function, vec3f>, S: ptr<function, vec3
   // what is blocked counts as looked at, but gives nothing: so the new find is asked before it joins what is remembered
   if (ws > 0.0) { if (free(x, best.to)) { best.d *= passed; best.s *= passed; } else { ws = 0.0; best.l = 0.0; } }
   // from the last frame: this place itself, and one near it
-  if (env.live.y < 0.5 && env.more.y < 0.5 && seen[seen_at(px) + 1u].w == 0u) {
-    let to = x.p - env.wasEye.xyz; let z = dot(to, env.wasAhead.xyz); let R = env.wasRight.xyz; let U = env.wasUp.xyz; let c = (vec2f(dot(to, R) / dot(R, R), -dot(to, U) / dot(U, U)) / max(z, 1e-3) * 0.5 + 0.5) * vec2f(env.size.xy) - env.shift.zw; let far = length(to); let again = ((px.x + px.y * 3u + u32(env.frame)) & 3u) == 0u;
+  if (still) {
+    let again = ((px.x + px.y * 3u + u32(env.frame)) & 3u) == 0u;
     for (var i = 0; i < 2 && z > 0.0; i++) {
       if (i == 1 && (again || ((px.x ^ px.y ^ u32(env.frame)) & 1u) == 1u)) { break; } var o = vec2f(0.0); if (i > 0) { let e = rnd2(); o = vec2f(cos(e.x * 2.0 * PI), sin(e.x * 2.0 * PI)) * (2.0 + 18.0 * sqrt(e.y)); } let q = vec2i(floor(c + o)); if (any(q < vec2i(0)) || any(q >= vec2i(env.size.xy))) { continue; }
       let j = seen_was(vec2u(q)); let g = seen[j]; if (abs(bitcast<f32>(g.x) - far) > (0.02 + 0.03 * f32(i)) * far || dot(from_oct(g.z), x.ng) < 0.9 || ((seen[j + 1u].z & 1u) != 0u) != x.inside) { continue; }

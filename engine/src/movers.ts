@@ -1,5 +1,6 @@
 /** Things that move: asks the programs in src/moves for this frame's places and has the card put them there (wgsl/place.wgsl). */
 import placeCode from "../wgsl/place.wgsl?raw";
+import { fetchPacked } from "./packed";
 import { pipeline, type Renderer } from "./renderer";
 import { MOST_LIGHTS, MOVING_LIGHTS } from "./scene";
 
@@ -25,7 +26,7 @@ export class Movers {
     let first = 0;
     for (const name of json.movers) {
       const p = programs[`./moves/${name}.ts`]; if (!p) { console.warn(`nothing moves "${name}": src/moves/${name}.ts is missing`); continue; }
-      const file = await fetch(`${base}/moves_${name}.json`), m = (await p())(file.ok ? await file.json() : null, clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
+      const m = (await p())(await fetchPacked(`${base}/moves_${name}.json`).then((f) => f.json()).catch(() => null), clock); if (first + m.slots > SLOTS) { console.warn(`no room for "${name}": ${m.slots} places`); continue; }
       const mine = new Map<string, number>(); for (const [k, n] of this.meshes) if (k.startsWith(`${name}/`)) mine.set(k.slice(name.length + 1), n); this.list.push({ m, first, meshes: mine }); first += m.slots;
     }
     if (!this.list.length) return; this.any = true;
