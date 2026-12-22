@@ -31,7 +31,9 @@ SF = HOME / "scratch-ref/sf-drive"
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 BLOCK = (700.0, 960.0, 2010.0, 2260.0)
 RINGS = (25.0, 120.0, 400.0)
-GROUND_OWNS = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights", "steel_plate"}
+GROUND_OWNS = set()      # what GROUND would build itself in ring A: nothing now (it gives the ground a dip and a collar round the lids instead)
+# lids set into the ground: in ring A lowered by their own thickness less 1 mm, so that their tops stand 1 mm proud and the ground hides their sides (agreed with GROUND)
+SET_IN = {"manhole_lid", "water_box", "pull_box", "cleanout", "trench_drain", "tree_grate", "cistern_ring", "cistern_lid", "vault_lights"}
 FAR_SMALL = 0.5          # ring C: what is smaller than this (and does not shine) is not seen from 120 m on
 
 # Surfaces that let light through (share of what comes through). Paper, cloth and film always; plastic only as an open sheet.
@@ -83,6 +85,26 @@ LAMP = {
 LAMP_DEFAULT = (300, "all", "evening", "point")
 MOST_LIGHTS = 8          # an item with more lenses (a string of bulbs) gets at most this many lights, each for its neighbours
 SPLIT_FAR = 500          # ring C: only lights of at least this many lumens
+INSIDE_MERGE, INSIDE_LEAST = .7, 60.0   # behind a shop's glass the lamps of one thing nearer than this become one; less light than this is left to its glowing surface
+
+
+def merged(lamps):
+    """the lamps of one thing in a shop: neighbours as one (lumens summed, the middle of their light), the faint ones left out"""
+    out, used = [], [False] * len(lamps)
+    for i, (p, d, rad, lum, col) in enumerate(lamps):
+        if used[i]:
+            continue
+        grp = [j for j in range(i, len(lamps)) if not used[j] and np.linalg.norm(np.asarray(lamps[j][0]) - np.asarray(p)) < INSIDE_MERGE]
+        for j in grp:
+            used[j] = True
+        tot = sum(lamps[j][3] for j in grp)
+        if tot < INSIDE_LEAST:
+            continue
+        w = [lamps[j][3] / tot for j in grp]
+        b = max(grp, key=lambda j: lamps[j][3])
+        out.append((sum(q * np.asarray(lamps[j][0], float) for q, j in zip(w, grp)), lamps[b][1], max(lamps[j][2] for j in grp), tot,
+                    sum(q * np.asarray(lamps[j][4], float) for q, j in zip(w, grp))))
+    return out
 
 
 def ring(x, z):
@@ -298,6 +320,12 @@ class Export:
             self.npz[kind] = {k: z[k] for k in z.files}
         return self.npz[kind]
 
+    def thick(self, kind, look):
+        """height of the finest form of a look, metres"""
+        z = self.form(kind)
+        ys = [z[f"{look}.0.{part}.position"][:, 1] for part in ("item", "item_cut", "glow") if f"{look}.0.{part}.position" in z and len(z[f"{look}.0.{part}.position"])]
+        return float(max(y.max() for y in ys) - min(y.min() for y in ys)) if ys else 0.0
+
     def mesh(self, kind, look, lod):
         key = (kind, look, lod)
         if key in self.mesh_of:
@@ -479,6 +507,9 @@ class Export:
             sz = r[8] if len(r) > 8 else 0.0
             s, c = math.sin(h), math.cos(h)
             t = np.array([X, Y, Z]) - ORIGIN
+            if g == 0 and kind in SET_IN:
+                t[1] -= max(0.0, self.thick(kind, look) - .001) * k
+                self.n["set into the ground, in ring A"] += 1
             M = np.array([[c * k, 0, s * k, t[0]],                                  # as itemBuild.ts: turned, scaled, and the foot follows the slope
                           [(c * sx - s * sz) * k, k, (s * sx + c * sz) * k, t[1]],
                           [-s * k, 0, c * k, t[2]]])
@@ -487,7 +518,10 @@ class Export:
             self.n[f"ring {'ABC'[g]}"] += 1
             seen[(g, kind)] += 1
             when, how = LAMP.get(kind, LAMP_DEFAULT)[2:]
-            for p, d, rad, lum, col in self.lamps_of[(kind, look, g)]:
+            shop = len(r) > 9 and r[9]
+            if shop and (kind, look, g, "in") not in self.lamps_of:
+                self.lamps_of[(kind, look, g, "in")] = merged(self.lamps_of[(kind, look, g)])
+            for p, d, rad, lum, col in self.lamps_of[(kind, look, g, "in") if shop else (kind, look, g)]:
                 if g == 2 and lum < SPLIT_FAR:
                     continue
                 D = M[:, :3] @ d
@@ -496,7 +530,7 @@ class Export:
                 if how.startswith("spot"):
                     _, a0, a1 = how.split(":")
                     l.update(kind="spot", dir=[round(float(v), 4) for v in D / max(np.linalg.norm(D), 1e-9)], angle=[float(a0), float(a1)])
-                if len(r) > 9 and r[9]:                         # it stands in a shop (the row's light of the shop): behind glass
+                if shop:                                        # it stands in a shop (the row's light of the shop): behind glass
                     l["inside"] = True
                 st.lights.append(l)
                 self.n[f"lights {'ABC'[g]}"] += 1
