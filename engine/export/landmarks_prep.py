@@ -24,6 +24,7 @@ DUMP = Path(sys.argv[1]) if len(sys.argv) > 1 else H / "scratch-ref/sf-drive/wor
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else H / "scratch-ref/sf-drive/work/landmarks/eng/prep"
 R7 = H / "scratch-ref/sf-drive/round7"
 LMA = R7 / "assets/landmarks"
+LWT = H / "worktrees/sf-drive/landmarks/public/assets/landmarks/tex"     # sheets made since round7 (blender/landmarks writes them here)
 ORIGIN = np.array([830.0, 0.0, 2135.0])
 sys.path.insert(0, str(H / "worktrees/sf-drive/landmarks/pipeline"))
 import sfm  # noqa: E402
@@ -67,7 +68,8 @@ def detail(sheet):
     """normal + orm of a landmark sheet -> one detail picture; the green of the normal turned round, since v runs downwards here"""
     n, o = sheet["normal"], sheet["orm"]
     name = Path(n).stem.removesuffix("_n") + "_d.webp"
-    if not (OUT / "tex" / name).exists():
+    f = OUT / "tex" / name
+    if not f.exists() or f.stat().st_mtime < max((LMA / n).stat().st_mtime, (LMA / o).stat().st_mtime):
         N = np.asarray(Image.open(LMA / n).convert("RGB"))
         O = Image.open(LMA / o).convert("RGB")
         if O.size != (N.shape[1], N.shape[0]):
@@ -86,10 +88,12 @@ def material(name, info=None):
     if key in MIDX:
         return MIDX[key]
     s = SHEETS.get(name, {})
-    if sheet and (LMA / f"tex/{sheet}_c.webp").exists():
-        s = dict(color=f"tex/{sheet}_c.webp")
-        if (LMA / f"tex/{sheet}_n.webp").exists() and (LMA / f"tex/{sheet}_m.webp").exists():
-            s.update(normal=f"tex/{sheet}_n.webp", orm=f"tex/{sheet}_m.webp")
+    ds = [d for d in (LMA / "tex", LWT) if (d / f"{sheet}_c.webp").exists()] if sheet else []
+    if ds:
+        d = max(ds, key=lambda d: (d / f"{sheet}_c.webp").stat().st_mtime)          # the newer of round7's and the one made since
+        s = dict(color=str(d / f"{sheet}_c.webp"))
+        if (d / f"{sheet}_n.webp").exists() and (d / f"{sheet}_m.webp").exists():
+            s.update(normal=str(d / f"{sheet}_n.webp"), orm=str(d / f"{sheet}_m.webp"))
     m = dict(name=key, family="pbr", flags=[], base=[1, 1, 1], rough=1, metal=1, bump=1, emit=[0, 0, 0])
     col = s.get("color", None)
     if isinstance(col, str) and not col.startswith("#"):
