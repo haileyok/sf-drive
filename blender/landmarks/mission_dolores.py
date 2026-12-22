@@ -1025,7 +1025,13 @@ def steps_(B):
             q = Wall(B, (-12.95, y), (10.55, y))
             q.rect(0, q.L, z0 - (.3 if i == 0 else 0), z1, M.stone)
             B.flat([[(-12.95, y), (10.55, y), (10.55, y + (y1 + 31.0) / n), (-12.95, y + (y1 + 31.0) / n)]], z1, M.stone)
-        B.flat([[(-12.95, y1), (10.55, y1), (13.5, -25.6), (13.5, TY + TH + .3), (-13.3, TY + TH + .3), (-13.3, -25.6)]], HP, M.stone)
+        # the platform ends at the cheeks and goes on only inside the towers and the nave: nothing of it may stand out
+        # over the pavement of 16th Street or the passage, where the ground is a metre lower
+        xo, yf, yb, e = TX + TH, TY - TH, TY + TH, .05
+        B.flat([[(-12.95, y1), (10.55, y1), (10.55, yf + e), (xo - e, yf + e), (xo - e, yb - e), (10.5, yb - e), (10.5, yb + .3),
+                 (-10.5, yb + .3), (-10.5, yb - e), (-xo + e, yb - e), (-xo + e, yf + e), (-xo, yf + e), (-xo, -26.0), (-12.95, -26.0)]], HP, M.stone)
+        Wall(B, (-xo, -26.0), (-12.95, -26.0)).rect(0, 12.95 - xo, -.5, HP, M.stone)       # the end of the platform beside the south tower
+        Wall(B, (10.55, -26.0), (10.55, yf)).rect(0, yf + 26.0, -.5, HP, M.stone)          # behind the north cheek, under the gap to the tower
     for x0, x1 in ((-13.45, -12.95), (10.55, 11.05)):
         with B.paint(W1, .03):
             B.band([(x0, -31.0), (x1, -31.0), (x1, -26.0), (x0, -26.0)], [(0, -1), (0, HP + .75), (.08, HP + .78), (.10, HP + .92), (-.2, HP + .98)], A())
