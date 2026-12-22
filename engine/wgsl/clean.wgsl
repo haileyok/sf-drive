@@ -2,7 +2,7 @@
 // 2017, "Spatiotemporal Variance-Guided Filtering"), puts light and colour together (compose), and gathers the shifted small pictures into a big sharp one (gather).
 struct Env {
   eye: vec4f, right: vec4f, up: vec4f, ahead: vec4f, sun: vec4f, sunLight: vec4f, size: vec4u, at0: vec4u, at1: vec4u, trees: vec4u, hour: f32, night: f32, wet: f32, time: f32, haze: vec4f, clamp_: f32, bounces: f32, mode: f32, frame: f32,
-  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f,
+  wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f, shift: vec4f, live: vec4f, more: vec4f,
 }
 struct Step { step_: u32, w: u32, h: u32, last: u32 }
 @group(0) @binding(0) var<uniform> env: Env;

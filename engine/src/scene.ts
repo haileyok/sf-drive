@@ -12,8 +12,8 @@ export interface Scene {
 const MOST_LIGHTS = 65536, TREE_WORDS = MOST_LIGHTS * 16;
 
 async function pour(url: string, sink: (part: Uint8Array<ArrayBuffer>, at: number) => void, step: (n: number) => void, bytes = 0) {
-  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  const size = bytes || Number(r.headers.get("content-length")), read = r.body!.getReader(); let hold = new Uint8Array(1 << 22), n = 0, at = 0;
+  const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); const flow = url.endsWith(".gz") ? r.body!.pipeThrough(new DecompressionStream("gzip")) : r.body!;
+  const size = bytes || Number(r.headers.get("content-length")), read = flow.getReader(); let hold = new Uint8Array(1 << 22), n = 0, at = 0;
   for (;;) {
     const { done, value } = await read.read(); if (done) break; let from = 0; step(value.length);
     while (from < value.length) { const k = Math.min(hold.length - n, value.length - from); hold.set(value.subarray(from, from + k), n); n += k; from += k; if (n === hold.length) { sink(hold, at); at += n; n = 0; } }
@@ -35,7 +35,7 @@ async function loadSmall(device: GPUDevice, base: string, json: SceneJson & { sm
   };
   /** One file, its bytes woven back into words; into `to` from word `first`, or into a buffer of its own. */
   const words = async (f: string, to?: GPUBuffer, first = 0, more = 0) => {
-    const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.bin`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
+    const n = small.files[f], raw = buf(n, f); await pour(`${base}/${f}.gz`, (p, at) => device.queue.writeBuffer(raw, at, p), step("shapes", small.sent[f] / n), n); const out = to ?? buf(n, f, more); await run("weave", n / 4, raw, out, first); raw.destroy(); return out;
   };
   const off: Record<string, number> = {}; let w = 0; for (const n of ["inst", "mats", "recs", "texrefs", "tlas"]) { off[n] = w; w += Math.ceil(small.files[n] / 16); } const lights = w; w += MOST_LIGHTS * 4; const grid = w; w += TREE_WORDS / 4;
   const wordsBuf = buf(w * 16, "words"); await Promise.all(["inst", "mats", "recs", "texrefs", "tlas"].map((n) => words(n, wordsBuf, off[n] * 4)));

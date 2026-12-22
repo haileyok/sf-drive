@@ -5,8 +5,8 @@
  * --slim: leaves out what nobody inside the block can see: shapes may move by so many pixels of a 1440 lines high picture, seen from the nearest place in the block, and what is
  * smaller than half of that goes.
  */
-import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, existsSync, statSync, linkSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
@@ -195,6 +195,8 @@ save('recs.bin', rec); save('texrefs.bin', Uint32Array.from(texrefs.length ? tex
 const surfaces = join(import.meta.dirname, '../wgsl/surfaces');
 for (const f of families) if (f !== 'pbr' && !existsSync(join(surfaces, `${f}.wgsl`))) say(`no surface program for "${f}" yet: pbr takes its place`);
 writeFileSync(join(out, 'scene.json'), JSON.stringify({ scene, parts: names, tris: tr0, verts: v0, instances: place.length / 16, families, classes: CLASSES, layers: perClass, pictures: [...pics.values()].map(({ class: c, layer, use, from }) => ({ class: c, layer, use, from })), materials: matNames, meshes: names2, lights }));
-execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, PARTS, BASE], { stdio: 'inherit' }); say('pictures');
+// the parts go on changing while others work on them: the pictures of this scene stay with it, as links
+for (const t of pics.values()) for (const v of Object.values(t.from as Record<string, unknown>)) { const f = Array.isArray(v) ? v[0] as string : v; if (typeof f !== 'string') continue; const l = join(out, 'src', f); if (!existsSync(l)) { mkdirSync(dirname(l), { recursive: true }); linkSync(join(PARTS, f), l); } }
+execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, join(out, 'src'), BASE], { stdio: 'inherit' }); say('pictures');
 const to = join(BASE, 'scene', scene); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(out, to);
 say(`${to}: ${pics.size} pictures ${perClass.map((n, i) => `${n}x${CLASSES[i]}`).join(' ')}, ${mats.length / 32} materials, ${lights.length} lights, ${['verts', 'tris', 'nodes', 'btris'].reduce((s, f) => s + statSync(join(to, `${f}.bin`)).size, 0) / 1e6 | 0} MB`);

@@ -57,7 +57,7 @@ fn come(o0: vec3f, d: vec3f, w0: f32, fan: f32, sharp: bool) -> Far {
 
 @compute @workgroup_size(8, 8) fn see(@builtin(global_invocation_id) g: vec3u) {
   if (any(g.xy >= env.size.xy)) { return; } let at = (g.y * env.size.x + g.x) * 3u; sample_ = u32(env.frame); seed = hashu(g.x + g.y * 65537u); dim_ = 0u;
-  let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w; var mirrored = false; var inside = false;
+  let d = eye_ray(g.xy); var o = env.eye.xyz; var T = vec3f(1.0); var add = vec3f(0.0); var t = 0.0; let fan = env.up.w * env.more.x; var mirrored = false; var inside = false;
   for (var i = 0u; i < 6u; i++) {
     spread = vec2f(fan * t, fan); let f = closest(o, d, 1e30);
     if (f.tri == NONE) { var e = sky(d); if (dot(d, env.sun.xyz) > env.sun.w) { e += min(env.sunLight.rgb * env.sunLight.w, vec3f(4e5)); } seen[at] = vec4u(bitcast<u32>(1e6), 0u, 0u, 0u); seen[at + 1u] = vec4u(0u); seen[at + 2u] = bitcast<vec4u>(vec4f(add + T * e, 0.0)); return; }

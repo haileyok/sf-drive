@@ -22,6 +22,7 @@ struct Env {
   wasEye: vec4f, wasRight: vec4f, wasUp: vec4f, wasAhead: vec4f,
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
+  more: vec4f,         // x: width of a pixel of the finished picture in traced pixels
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;

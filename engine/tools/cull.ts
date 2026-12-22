@@ -50,6 +50,7 @@ m3.push(0, tn); p3.push(...id.map((v) => { f32[0] = v; return u32[0]; }), 0, 0, 
 for (const [m, l] of many) { if (m === still || bake.has(m)) continue; const first = tn; take(m, null, 0xffffffff); const k = m3.length / 2; m3.push(first, tn - first); for (const i of l) p3.push(...p2.slice(i * 16, i * 16 + 12), k, p2[i * 16 + 13], p2[i * 16 + 14], p2[i * 16 + 15]); }
 console.log(`${bake.size} kinds of things built in, ${(bt / 1e6).toFixed(2)} M triangles; ${p3.length / 16} things of ${m3.length / 2} kinds stay by themselves`);
 save('tris.bin', T3.subarray(0, tn * 4)); save('verts.bin', V3.subarray(0, vn * 8)); save('meshes.bin', Uint32Array.from(m3)); save('place.bin', Uint32Array.from(p3)); n = tn; nv = vn; p2.length = 0; for (const w of p3) p2.push(w);
+execFileSync('cp', ['-al', join(from, 'src'), join(tmp, 'src')]);
 const json = JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')); for (const f of ['mats.bin', 'recs.bin', 'texrefs.bin', 'ground.bin', ...json.classes.map((c: number) => `tex_${c}.bin`)]) linkSync(join(from, f), join(tmp, f));
 writeFileSync(join(tmp, 'scene.json'), JSON.stringify({ ...json, scene: b, tris: n, verts: nv, instances: p2.length / 16 }));
 console.log(`${(n / 1e6).toFixed(2)} of ${(nt / 1e6).toFixed(2)} M triangles, ${(nv / 1e6).toFixed(2)} of ${(V.length / 8e6).toFixed(2)} M corners, ${p2.length / 16} things, ${gone} gone`);

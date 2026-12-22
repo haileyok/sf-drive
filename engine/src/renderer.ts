@@ -37,7 +37,7 @@ export async function pipeline(device: GPUDevice, label: string, code: string, e
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(76); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(80); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyTex!: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
