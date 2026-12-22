@@ -29,6 +29,8 @@ const BODIES = [
   ['car.v12', 'taxi'], ['car.v16', 'van'], ['car.v19', 'bus'],
 ];
 const KEEP = { car: 50000, taxi: 50000, van: 55000, bus: 56000 }, SHARE = { car: 1, taxi: 0.45, van: 0.3, bus: 1 };
+/** Beyond 100 m (traffic.ts NEAR_WHEELS) a car is one mesh with its four wheels standing in it, thinned to so many triangles. */
+const WHOLE = { car: 16000, taxi: 16000, van: 18000, bus: 22000 };
 /** Lamps: role for car_lamp.wgsl and how bright they burn, cd/m2 by channel (as part props' standing traffic). */
 const LAMPS = {
   head: [0, [24000, 23500, 22000]], tail: [1, [380, 20, 8]], brake: [2, [2600, 140, 50]], blink_l: [3, [3200, 1250, 90]], blink_r: [4, [3200, 1250, 90]],
@@ -97,6 +99,27 @@ for (const [key] of BODIES) for (const k of [key, `${key}.wheel`]) {
   for (const f of [e.near, e.mid, e.glb].filter(Boolean)) { const file = join(man.dir, f); if (existsSync(file) && !nodeSets.has(file)) nodeSets.set(file, new Set((await openGlb(file)).json.nodes.map((n) => n.name))); }
 }
 
+/** The body with its four wheels standing in it, at the hubs (those on the left turned half round, as traffic.ts puts them). */
+function whole(body, wheel, hubs) {
+  const parts = [[body, null], ...hubs.map((h) => [wheel, h])];
+  const nv = parts.reduce((s, [g]) => s + g.pos.length / 3, 0), nt = parts.reduce((s, [g]) => s + g.idx.length / 3, 0);
+  const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), col = new Uint8Array(nv * 4).fill(255), idx = new Uint32Array(nt * 3), m16 = new Uint16Array(nt);
+  let v0 = 0, t0 = 0;
+  for (const [g, h] of parts) {
+    const n = g.pos.length / 3, fl = h && h[0] < 0 ? -1 : 1, o = h ?? [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      pos[(v0 + i) * 3] = fl * g.pos[i * 3] + o[0]; pos[(v0 + i) * 3 + 1] = g.pos[i * 3 + 1] + o[1]; pos[(v0 + i) * 3 + 2] = fl * g.pos[i * 3 + 2] + o[2];
+      nrm[(v0 + i) * 3] = fl * g.nrm[i * 3]; nrm[(v0 + i) * 3 + 1] = g.nrm[i * 3 + 1]; nrm[(v0 + i) * 3 + 2] = fl * g.nrm[i * 3 + 2];
+      if (g.uv) { uv[(v0 + i) * 2] = g.uv[i * 2]; uv[(v0 + i) * 2 + 1] = g.uv[i * 2 + 1]; }
+      if (g.col) col.set(g.col.subarray(i * 4, i * 4 + 4), (v0 + i) * 4);
+    }
+    const k = g.idx.length / 3;
+    for (let t = 0; t < k * 3; t++) idx[t0 * 3 + t] = g.idx[t] + v0;
+    for (let t = 0; t < k; t++) m16[t0 + t] = g.m16 ? g.m16[t] : g.mat ?? 0;
+    v0 += n; t0 += k;
+  }
+  return { pos, nrm, uv: body.uv || wheel.uv ? uv : undefined, col: body.col || wheel.col ? col : undefined, idx, m16 };
+}
 /** Two wheels from one: at x = l (turned half round, its outside to the left) and at x = r. */
 function axle(g, l, r) {
   const nv = g.pos.length / 3, nt = g.idx.length / 3, pos = new Float32Array(nv * 6), nrm = new Float32Array(nv * 6), idx = new Uint32Array(nt * 6), mats = new Uint16Array(nt * 2);
@@ -122,7 +145,8 @@ part.json.meshes[dr.meshes.get(dn)].name = 'driver';
 moving.push('driver');
 for (const [key, kind] of BODIES) {
   const e = man.kinds[key], [file, node] = formOf(key);
-  const r = await addGlb(part, file, { nodes: [node], materials: man.materials, override, reshape: simplify(KEEP[kind], thinned) });
+  let near = null;
+  const r = await addGlb(part, file, { nodes: [node], materials: man.materials, override, reshape: (n, geo) => (near = simplify(KEEP[kind], thinned)(n, geo)) });
   const body = r.meshes.get(node);
   part.json.meshes[body].name = `${key} body`;
   let got = null;
@@ -132,12 +156,14 @@ for (const [key, kind] of BODIES) {
   const hubs = e.wheels, seat = driverSeat(await carShape(file, node));
   // the rear wheels as one mesh, the two of them about the middle of their axle: they turn together and never steer (one place fewer for each car)
   part.mesh({ name: `${key} rear`, ...axle(got, hubs[2][0], hubs[3][0]) });
-  moving.push(`${key} body`, `${key} wheel`, `${key} rear`);
+  const far = simplify(WHOLE[kind], thinned)(`${key} whole`, whole(near, got, hubs)), one = far.m16.every((m) => m === far.m16[0]);
+  const wholeMesh = part.mesh({ name: `${key} whole`, pos: far.pos, nrm: far.nrm, uv: far.uv, col: far.col, idx: far.idx, ...(one ? { mat: far.m16[0] } : { mats: far.m16 }) });
+  moving.push(`${key} body`, `${key} wheel`, `${key} rear`, `${key} whole`);
   bodies.push({
-    key, kind, body: `${key} body`, wheel: `${key} wheel`, rear: `${key} rear`, length: r2(e.size[2]), width: r2(e.size[0]), height: r2(e.size[1]), base: r2(Math.abs(hubs[0][2] - hubs[2][2])), front: r2(e.max[2]), back: r2(-e.min[2]),
+    key, kind, body: `${key} body`, wheel: `${key} wheel`, rear: `${key} rear`, whole: `${key} whole`, length: r2(e.size[2]), width: r2(e.size[0]), height: r2(e.size[1]), base: r2(Math.abs(hubs[0][2] - hubs[2][2])), front: r2(e.max[2]), back: r2(-e.min[2]),
     hubs, radius: e.radius ?? 0.33, share: SHARE[kind], own: e.lods[0].slots.some((s) => s.startsWith('paint_')), seat, lamp: [0, r2(e.size[1] * 0.42), r2(e.max[2] - 0.15)],
     driver: seat ? seat.wheel.map((v, i) => r2(v - sat[i])) : null,
-    tris: part.json.meshes[body].tris, wheelTris: part.json.meshes[wheel].tris,
+    tris: part.json.meshes[body].tris, wheelTris: part.json.meshes[wheel].tris, wholeTris: part.json.meshes[wholeMesh].tris,
   });
 }
 
@@ -179,6 +205,19 @@ function under(p) {
 }
 const into = new Map();
 for (const p of net.paths) if (p.turn) into.set(p.turn.to, (into.get(p.turn.to) ?? 0) + 1);
+// Stop lines pulled back (4 m at most) where a way through the junction from another lane sweeps within 2.2 m of a car waiting at them (narrow two-way streets).
+const sweeps = net.paths.filter((p) => p.turn);
+const off = (x, z, P) => { let best = 1e9; for (let i = 0; i + 3 < P.length; i += 2) { const ax = P[i], az = P[i + 1], ex = P[i + 2] - ax, ez = P[i + 3] - az, l = ex * ex + ez * ez, u = l > 0 ? Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l)) : 0; best = Math.min(best, Math.hypot(x - ax - ex * u, z - az - ez * u)); } return best; };
+let pulled = 0, pulledBy = 0;
+for (const p of net.paths) {
+  if (!p.lane || !p.lane.turns.length) continue;
+  const l = p.lane, n = p.pts.length, ex = p.pts[n - 2], ez = p.pts[n - 1];
+  const near = sweeps.filter((t) => t.turn.from !== p && t.turn.to !== p && off(ex, ez, t.pts) < 12);
+  const clear = (s1) => { for (let s = s1 - 5.5; s <= s1; s += 0.5) { at(p, Math.max(0, Math.min(p.len, s)), spot); for (const t of near) if (off(spot.x, spot.z, t.pts) < 2.2) return false; } return true; };
+  let s1 = l.stop;
+  while (s1 > l.stop - 4 && s1 > 6 && !clear(s1)) s1 -= 0.25;
+  if (s1 < l.stop && clear(s1)) { pulledBy = Math.max(pulledBy, l.stop - s1); l.stop = s1; pulled++; }
+}
 const paths = net.paths.map((p) => {
   const pts = [];
   for (let i = 0; i < p.pts.length; i += 2) pts.push(...scene([p.pts[i], p.pts[i + 1]]));
@@ -308,8 +347,10 @@ const data = {
   bodies, paints: PAINT, plans: planList, clear: CLEAR, carLenses, pedLenses, paths,
   /** seconds of the signal plans at time 0 of the program: the moment part props showed (props.mjs DEFAULT_TIME) */
   start: 26.6,
-  /** how many cars drive at a time (each takes 5 places: body, two front wheels, rear wheels, driver) */
-  cars: 56,
+  /** how many cars drive at a time by day, and from midnight to five (each takes 4 places: body, two front wheels, rear wheels; 24 more for drivers) */
+  cars: 80, night: 32,
+  /** the streets most cars come along */
+  main: ['Columbus Avenue', 'Broadway'],
 };
 writeFileSync(join(part.dir, 'moves.json'), JSON.stringify(data));
 part.json.moving = moving;
@@ -317,7 +358,7 @@ part.json.data = 'moves.json';
 part.done();
 
 const lanes = paths.filter((p) => p.lane), turns = paths.filter((p) => p.turn), len = (p) => { let l = 0; for (let i = 2; i < p.pts.length; i += 2) l += Math.hypot(p.pts[i] - p.pts[i - 2], p.pts[i + 1] - p.pts[i - 1]); return l; };
-console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}+${b.wheelTris}`).join(', ')}`);
+console.log(`bodies: ${bodies.map((b) => `${b.key} ${b.kind} ${b.tris}+${b.wheelTris}, whole ${b.wholeTris}`).join(', ')}`);
 console.log(`thinned: ${thinned.join('; ')}`);
 console.log(`lanes ${lanes.length} (${(lanes.reduce((s, p) => s + len(p), 0) / 1000).toFixed(1)} km, ${lanes.filter((p) => p.lane.entry).length} entries, ${lanes.filter((p) => !p.lane.turns.length).length} exits), turns ${turns.length}; signal plans ${planList.length}, ${near.length} heads lit in ${carLenses.length} + ${pedLenses.length} places by ${made.size} lens meshes of ${lensTris} triangles; ground from the coarse grid at ${fromGrid} of ${samples} samples`);
-console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB`);
+console.log(`moves.json ${(JSON.stringify(data).length / 1e6).toFixed(2)} MB; ${pulled} stop lines pulled back, by ${pulledBy.toFixed(2)} m at most`);
