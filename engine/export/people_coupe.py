@@ -12,10 +12,9 @@ import people_world as world  # noqa: E402
 STAGE = Path.home() / "scratch-ref/sf-drive/work/player/engine/stage"
 MANIFEST = world.ROUND / "assets/props/manifest.json"
 KEY = "car.v11"
-# The kerb by the player's corner is no place to park: a stop line, the scramble crossing and three lanes where the traffic queues (props puts its stopped
-# cars there); east of it a driveway (x 855..862) and round7's parked rows, full up to x 880 on the south side. So: the next free stall of the south
-# row, Broadway eastbound, nose east, one stall on from round7's last car there (878.48, 2181.36).
-AT = dict(x=884.55, z=2182.30, heading=1.40)               # the kerb at z 2181.0 here; 0.3 m from the tyres to it
+# The kerb by the player's corner is no place to park: a stop line, the scramble crossing and three lanes where the traffic queues. The coupe takes the
+# first stall of Broadway's north row instead, nose west as the traffic on that side goes; round7's car there is left out (props, people_world.GONE).
+AT = dict(x=863.57, z=2194.25, heading=-1.728)
 PAINT = 0x6E0D10                                            # the coupe's red, as src/game/drive.ts has it
 
 

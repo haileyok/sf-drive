@@ -23,6 +23,8 @@ struct Env {
   shift: vec4f,        // this frame's x, y, last frame's x, y, in pixels
   live: vec4f,         // most frames of memory, 1 = start anew, view (0 finished, 1.. parts of it), cells - 1
   more: vec4f,         // x: width of a pixel of the finished picture in traced pixels
+  start: u32, moving: u32, lampsMoving: u32, firstLamp: u32,      // node at which rays begin; number of the first moving instance; how many lamps move, and the number of the first
+  mist: vec4f,         // x: share of light that air turns aside in a metre, y: how many lamps shine into it, z: where they lie in `words`
 }
 @group(0) @binding(0) var<uniform> env: Env;
 @group(0) @binding(1) var<storage, read> verts: array<vec4u>;
@@ -51,6 +53,7 @@ struct Material {
 struct Hit {
   p: vec3f, ng: vec3f, ns: vec3f, t: vec3f, b: vec3f, uv: vec2f, ddx: vec2f, ddy: vec2f, px: f32,
   col: vec4f, x: u32, ix: u32, v: vec3f, mat: u32, front: bool,
+  lift: f32,           // how far the rounded surface that the normals tell of stands above the flat triangle here, metres
 }
 struct Surface {
   base: vec3f, n: vec3f, rough: f32, metal: f32, f0: f32, coat: f32, through: vec3f, emit: vec3f,
@@ -139,6 +142,16 @@ fn basis(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -
 fn sky_uv(d: vec3f) -> vec2f { let e = asin(clamp(d.y, -1.0, 1.0)) / (0.5 * PI); return vec2f(atan2(d.x, d.z) / (2.0 * PI) + 0.5, 0.5 - 0.5 * sign(e) * sqrt(abs(e))); }
 fn sky(d: vec3f) -> vec3f { return textureSampleLevel(skyMap, skySmp, sky_uv(d), 0.0).rgb; }
 
+/** What the air between here and there sends to the eye from the lamps around: every lamp has its glow, without a ray (nobody asks what stands between). */
+fn glow_of_air(o: vec3f, d: vec3f, t: f32) -> vec3f {
+  var L = vec3f(0.0); let n = u32(env.mist.y); let at = u32(env.mist.z);
+  for (var i = 0u; i < n; i++) {
+    let a = bitcast<vec4f>(words[at + i * 2u]); let c = bitcast<vec4f>(words[at + i * 2u + 1u]); let v = a.xyz - o; let b = dot(v, d); let h = sqrt(max(dot(v, v) - b * b, 0.0) + 0.02); var s = (atan((t - b) / h) + atan(b / h)) / h;
+    if (c.w > 0.0) { s *= mix(0.12, 1.0, smoothstep(-0.2, 1.2, (a.y - (o.y + d.y * clamp(b, 0.0, t))) / h + 0.4)); }            // a lamp that shines down lights the air under it
+    L += c.rgb * s;
+  }
+  return L * env.mist.x * 0.0796;
+}
 // --- chance: Sobol points, shuffled and scrambled per pixel (Burley 2020), two numbers at a time
 var<private> seed: u32; var<private> dim_: u32; var<private> sample_: u32;
 fn owen(x0: u32, s: u32) -> u32 { var x = reverseBits(x0); x += s; x ^= x * 0x6c50b47cu; x ^= x * 0xb82f1e52u; x ^= x * 0xc7afe638u; x ^= x * 0x8d22f6e6u; return reverseBits(x); }

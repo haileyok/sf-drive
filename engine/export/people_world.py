@@ -1,6 +1,6 @@
 """What the people of the block stand on and must keep out of, from round7: the ground's own triangles, the houses' outlines at the height of a
 walker, props (poles, trees, parked cars), items (café furniture and the like) and the walk net. Used by people.py."""
-import json, struct, sys
+import json, math, struct, sys
 from collections import defaultdict
 from pathlib import Path
 
@@ -21,6 +21,15 @@ TILES = [(i, j) for i in (2, 3) for j in (7, 8)]
 POLE = {"signal_pole": .18, "signal_post": .12, "signal_cabinet": .45, "signal_mast": .25, "sign_post": .06, "street_blade": 0, "sign": 0, "lamp_cobra": .16,
         "lamp_acorn": .18, "lamp_dragon": .2, "hydrant": .22, "hydrant_awss": .25, "meter": .1, "paystation": .3, "bus_stop_pole": .08, "mailbox": .32, "bin": .32,
         "bike_rack": .45, "news_rack": .4}
+
+
+PARTS = Path.home() / "scratch-ref/sf-drive/engine/parts"
+ORIGIN = np.array([830.0, 0.0, 2135.0])
+# meshes of the parts that nobody stands in anyway, or that are not on the pavement
+SKIP_PARTS = ("road_", "marking", "manhole")
+
+# round7's parked cars that the props part leaves out: the player's coupe stands in that stall (people_coupe.py)
+GONE = [(863.57, 2194.25)]
 
 
 def inside(x, z):
@@ -133,6 +142,8 @@ class Things:
             pr = json.load(open(ROUND / f"data/props/{i}_{j}.json"))
             for c in pr.get("parked_car", []):
                 x, y, z, h = c[0] + ox, c[1], c[2] + oz, c[3]
+                if any(math.hypot(x - a, z - b) < .5 for a, b in GONE):
+                    continue
                 if inside(x, z):
                     self.box(x, z, h, 2.45, 1.0, y - 1, y + 1.6, "parked car")
             for kind, rows in pr.items():
@@ -158,6 +169,43 @@ class Things:
                     continue
                 self.items.append(dict(kind=kind, variant=row[1], x=x, y=y, z=z, heading=row[5], scale=sc))
                 self.box(x, z, row[5], s[2] / 2 * sc, s[0] / 2 * sc, y - .3, y + s[1] * sc, kind, ref=len(self.items) - 1)
+
+        self.from_parts()
+
+    def from_parts(self, parts=("items", "props"), head=2.1):
+        """what the engine's own parts set on the street (they may hold more than round7, or move it): for each instance, the outline of what its
+        mesh has below `head` metres over its lowest point (so a tree is its trunk, not its crown), from its lowest point up; things that lie flat, and
+        things that hang higher than a head (window boxes, awnings), are left out"""
+        from scipy.spatial import ConvexHull
+        for part in parts:
+            folder = PARTS / part
+            if not (folder / "part.json").exists():
+                continue
+            j = json.loads((folder / "part.json").read_text())
+            raw = (folder / j["bin"]).read_bytes()
+            local = {}
+            for n, inst in enumerate(j["instances"]):
+                M = np.array(inst["m"], float).reshape(3, 4)
+                x, z = M[0, 3] + ORIGIN[0], M[2, 3] + ORIGIN[2]
+                if not inside(x, z):
+                    continue
+                me = j["meshes"][inst["mesh"]]
+                if me["name"].startswith(SKIP_PARTS):
+                    continue
+                if inst["mesh"] not in local:
+                    local[inst["mesh"]] = np.frombuffer(raw, "<f4", me["verts"] * 3, me["pos"]).reshape(-1, 3).astype(float)
+                v = local[inst["mesh"]] @ M[:, :3].T + M[:, 3] + ORIGIN
+                y0 = v[:, 1].min()
+                if v[:, 1].max() - y0 < .12 or y0 > self.ground.at(np.array([x]), np.array([z]))[0] + head:
+                    continue
+                q = v[v[:, 1] < y0 + head][:, [0, 2]]
+                if len(q) < 3 or np.ptp(q[:, 0]) < .01 or np.ptp(q[:, 1]) < .01:
+                    continue
+                try:
+                    h = ConvexHull(q)
+                except Exception:
+                    continue
+                self.shapes.append((Outline(q[h.vertices]), y0 - .02, min(v[:, 1].max(), y0 + head), f"{part}: {me['name']} #{n}"))
 
     def box(self, x, z, h, half_len, half_wid, y0, y1, what, ref=None):
         f, s = np.array([np.sin(h), np.cos(h)]), np.array([np.cos(h), -np.sin(h)])

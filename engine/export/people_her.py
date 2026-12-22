@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+import people_mesh
+
 PLAYER = Path.home() / "scratch-ref/sf-drive/work/player"
 PUB = PLAYER / "pub"
 
@@ -14,6 +16,9 @@ EASE = {"hips": [2, -4, -4.5], "spine1": [-3, 1, 3], "spine2": [0, 1, 2.6], "che
         "clavL": [0, 0, 1], "uarmL": [2, 0, 7], "farmL": [-6, 0, 16], "handL": [13, 0, 8],
         "clavR": [0, 0, 0], "uarmR": [4, 0, -13], "farmR": [-9, 0, -16], "handR": [12, 0, -8]}
 EASE_HIPS = [-0.036, -0.012, 0.004]
+# standing by her car: the left arm a little out from the body, so that the hand is near the door
+BY_THE_CAR = {"uarmL": [2, 0, 1], "farmL": [-10, 0, 14], "handL": [10, 0, 4]}   # z: below 0 the left arm goes out
+EASE.update(BY_THE_CAR)
 #        beside  ahead  h  pitch  yaw  roll toe knee
 FEET = {"L": [-0.074, -0.012, 0, 0, -0.02, 0, 0, -0.04], "R": [0.092, 0.045, 0, 0, 0.12, 0, 0, 0.16]}
 
@@ -169,12 +174,14 @@ def pictures(her, out):
     save_c = lambda a, f: Image.fromarray(np.round(np.clip(a, 0, 1) * 255).astype(np.uint8)).save(out / f, quality=95, method=6, exact=True)
     save_d = lambda a, f: Image.fromarray(np.round(np.clip(a, 0, 1) * 255).astype(np.uint8), "RGBA").save(out / f, lossless=True, method=4, exact=True)
     files = {}
-    # skin: colour as painted; the normal's y turns round (the game's B runs against v); roughness from the third picture; the cavity shade is left out
-    c, n, m = rd(PUB / "girl_skin_c.webp"), rd(PUB / "girl_skin_n.webp"), Image.open(PUB / "girl_skin_m.webp")
-    r = np.asarray(m.resize((c.shape[1], c.shape[0]), Image.BICUBIC)).astype(np.float32)[..., 0] / 255
-    Image.open(PUB / "girl_skin_c.webp").save(out / "her_skin_c.webp", quality=96, method=6)
-    save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(r, .2, 1), np.zeros_like(r)], 2), "her_skin_d.webp")
-    files["skin"] = ("her_skin_c.webp", "her_skin_d.webp")
+    # skin: the full-size sources of skin.py and skin_body.py, each sheet a material of its own (face 4096, back of the head and neck 2048, hands 2048).
+    # detail for the family `skin`: normal (green turned round: the sources have it pointing up the picture, the engine along +v, down it), roughness,
+    # a = thickness of the tissue / 40 mm. The cavity shade of the sources is left out (no baked occlusion)
+    for tag in SKIN_SHEETS:
+        n, m = rd(PLAYER / f"girl_skin_{tag}_n.png"), rd(PLAYER / f"girl_skin_{tag}_m.png")
+        Image.open(PLAYER / f"girl_skin_{tag}_c.png").convert("RGB").save(out / f"her_skin_{tag}_c.webp", quality=95, method=6)
+        save_d(np.stack([n[..., 0], 1 - n[..., 1], np.clip(m[..., 0], .2, 1), m[..., 2]], 2), f"her_skin_{tag}_d.webp")
+        files[f"skin {tag}"] = (f"her_skin_{tag}_c.webp", f"her_skin_{tag}_d.webp")
     # cloth: the lossless sources; roughness and metal come with the materials (by kind of cloth)
     c, n = rd(PLAYER / "girl_cloth_c.png"), rd(PLAYER / "girl_cloth_n.png")
     Image.open(PLAYER / "girl_cloth_c.png").convert("RGB").save(out / "her_cloth_c.webp", quality=95, method=6)
@@ -183,7 +190,9 @@ def pictures(her, out):
     # eyes
     Image.open(PLAYER / "girl_eye.png").convert("RGB").save(out / "her_eye_c.webp", quality=95, method=6)
     e = np.asarray(Image.open(PLAYER / "girl_eye.png")).shape
-    save_d(np.stack([np.full(e[:2], .5), np.full(e[:2], .5), np.full(e[:2], .08), np.zeros(e[:2])], 2), "her_eye_d.webp")
+    yy, xx = (np.mgrid[:e[0], :e[1]] + .5) / np.array(e[:2])[:, None, None]
+    rr = np.hypot(xx - .5, yy - .5)
+    save_d(np.stack([np.full(e[:2], .5), np.full(e[:2], .5), np.where(rr < IRIS, .45, .12), np.zeros(e[:2])], 2), "her_eye_d.webp")     # the white is wet, the iris lies under the cornea
     files["eyes"] = ("her_eye_c.webp", "her_eye_d.webp")
     # hair: the game makes its colour from her hair colour and the picture (r: lighter or darker lock, g: root to tip, b: how much hair)
     hp = rd(PUB / "hair.webp")
@@ -197,7 +206,36 @@ def pictures(her, out):
     return files
 
 
-def mesh(her, out):
+# steps of Loop subdivision for her meshes as the game has them
+FINER = {"skin": 1, "cloth": 1}
+
+# the sheets of her skin, by the name of their sources (girl_skin_<tag>_*.png), and the material each becomes
+SKIN_SHEETS = {"face": "her face", "back": "her head and neck", "b2": "her hands"}
+# family skin: depth of scattering (mm), oiliness
+SKIN_P = [1.2, .35, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+
+def skin_sheets(uv, v, n, f):
+    """uv of the game's skin sheet (v from the top) to those of the three sources; corners that more than one sheet uses are doubled"""
+    c = uv[f].mean(1)
+    sheet = np.where(c[:, 0] < 2 / 3, 0, np.where(c[:, 1] < .5, 1, 2))
+    tags = list(SKIN_SHEETS)
+    key = f * 3 + sheet[:, None]
+    u, inv = np.unique(key.ravel(), return_inverse=True)
+    corner, which = u // 3, u % 3
+    q = uv[corner].copy()
+    face, back, hand = which == 0, which == 1, which == 2
+    q[face, 0] *= 1.5
+    q[back, 0] = (q[back, 0] - 2 / 3) * 3
+    q[back, 1] *= 2
+    q[hand, 0] = (q[hand, 0] - 2 / 3) * 3
+    q[hand, 1] = (q[hand, 1] - .5) * 2
+    assert q.min() > -.002 and q.max() < 1.002, (q.min(0), q.max(0))
+    names = np.array([SKIN_SHEETS[tags[k]] for k in sheet])
+    return np.clip(q, 0, 1), v[corner], n[corner], inv.reshape(-1, 3), names
+
+
+def mesh(her, out, strands=True):
     """one mesh of her in her own frame, soles on y = 0: positions, normals, uv, triangles, material names per triangle, materials"""
     files = pictures(her, out)
     posed = her.skinned()
@@ -214,17 +252,91 @@ def mesh(her, out):
             mats.update({"her cloth": dict(kind="cloth", files=files["cloth"], rough=.86, metal=0), "her leather": dict(kind="cloth", files=files["cloth"], rough=.62, metal=0),
                          "her metal": dict(kind="metal", files=files["cloth"], rough=.42, metal=1)})
         elif key == "hair":
+            # the cards of her hair give way to strands (people_hair.py, a mesh of their own); the lashes stay, ribbons already; her brows are in the skin
             z = m["k"][:, 2][f[:, 0]]
+            if strands:
+                f = f[z < .02]
+                z = z[z < .02]
             names = np.where(z < .02, "her lashes", np.where(z < .1, "her brows", "her hair"))
             mats.update({"her hair": dict(kind="hair", files=files["hair"], rough=1, metal=0), "her brows": dict(kind="hair", files=files["hair"], rough=1, metal=0, base=[.56] * 3),
                          "her lashes": dict(kind="lashes", files=files["hair"], rough=1, metal=0, base=[.13] * 3)})
         elif key == "eyes":
-            names = np.full(len(f), "her eyes")
+            # the iris laid back onto its plane, under a clear cornea of its own; the white stays where it is
+            v, n, f, names, cv, cn, cu, cf = eyes(m["uv"], v, n, f, m["b"][:, 0])
             mats["her eyes"] = dict(kind="eyes", files=files["eyes"], rough=1, metal=0)
-        else:
-            names = np.full(len(f), "her skin")
-            mats["her skin"] = dict(kind="skin", files=files["skin"], rough=1, metal=0)
-        V.append(v); N.append(n); U.append(m["uv"]); F.append(f + at); T.append(names)
+            mats["her cornea"] = dict(kind="eyes", files=(None, None), rough=.02, metal=0, base=[.98, .98, .98], flags=["glass"])
+            V.append(cv); N.append(cn); U.append(cu); F.append(cf + at); T.append(np.full(len(cf), "her cornea"))
+            at += len(cv)
+        # girl.bin counts v from the bottom row of a picture (Babylon turns the pictures over as it loads them); the engine counts from the top row
+        uv = np.c_[m["uv"][:, 0], 1 - m["uv"][:, 1]]
+        if key == "skin":
+            # the game's one sheet (export.py: face on the left two thirds, back of the head above and hands below on the right) back to its sources
+            uv, v, n, f, names = skin_sheets(uv, v, n, f)
+            for tag, name in SKIN_SHEETS.items():
+                mats[name] = dict(kind="skin", family="skin", files=files[f"skin {tag}"], rough=1, metal=0, p=SKIN_P)
+        if key in FINER:
+            # smoother: no facets on the jaw, the neck, the fingers, collars and hems
+            for _ in range(FINER[key]):
+                v, f, uv, src = people_mesh.loop(v, f, uv)
+                n = n[src].sum(1)
+                names = np.tile(names, 4)
+            n = people_mesh.normals(v, f, people_mesh.weld(v), ref=n)
+        V.append(v); N.append(n); U.append(uv); F.append(f + at); T.append(names)
         at += len(v)
+    # the line of water along the lower lids
+    tv, tn = posed["tear"]
+    V.append(tv); N.append(tn); U.append(np.full((len(tv), 2), .5)); F.append(her.meshes["tear"]["f"] + at); T.append(np.full(len(her.meshes["tear"]["f"]), "her tear line"))
+    mats["her tear line"] = dict(kind="eyes", files=(None, None), rough=.03, metal=0, base=[1, 1, 1], flags=["glass"])
     V, N, U, F, T = np.concatenate(V), np.concatenate(N), np.concatenate(U), np.concatenate(F), np.concatenate(T)
     return V, N, U, F, T, mats
+
+
+IRIS = .142                      # radius of the iris in the eye's picture (eye.py: middle = pole, .5 = 90 degrees from it)
+
+
+def eyes(uv, v, n, f, side):
+    """her eyes as the engine needs them: the iris (inside IRIS in the picture) moved back onto a plane through the limbus, a little forward in the middle as
+    a real iris is; the cornea as a copy of the dome that was there, a hair's breadth outside it, for the material `glass`. Returns the eyes (v, n, f,
+    material names) and the cornea (v, n, uv, f)"""
+    v, n = v.copy(), n.copy()
+    r = np.linalg.norm(uv - .5, axis=1)
+    CV, CN, CU, CF = [], [], [], []
+    at = 0
+    for k in np.unique(side):
+        on = side == k
+        P = v[on & (r > .2)]
+        A = np.c_[2 * P, np.ones(len(P))]
+        c, *_ = np.linalg.lstsq(A, (P ** 2).sum(1), rcond=None)
+        C = c[:3]
+        pole = v[on][np.argmin(r[on])]
+        a = (pole - C) / np.linalg.norm(pole - C)
+        rim = on & (np.abs(r - IRIS) < .012)
+        d0 = ((v[rim] - C) @ a).mean()
+        # the cornea: the dome as it was
+        tri = f[on[f].all(1) & (r[f] < IRIS + .004).all(1)]
+        ids = np.unique(tri)
+        mp = np.full(len(v), -1)
+        mp[ids] = np.arange(len(ids))
+        CV.append(v[ids] + n[ids] * 2e-5); CN.append(n[ids]); CU.append(np.c_[uv[ids, 0], 1 - uv[ids, 1]]); CF.append(mp[tri] + at)
+        at += len(ids)
+        # the iris: onto its plane, 0.35 mm forward at the pupil
+        q = on & (r < IRIS)
+        depth = d0 + .00035 * (1 - r[q] / IRIS)
+        v[q] -= (((v[q] - C) @ a) - depth)[:, None] * a
+        n[q] = n[q] * .25 + a * .75
+        n[q] /= np.linalg.norm(n[q], axis=1, keepdims=True)
+    names = np.full(len(f), "her eyes")
+    return v, n, f, names, np.concatenate(CV), np.concatenate(CN), np.concatenate(CU), np.concatenate(CF)
+
+
+# her hair as the family `hair` will shade it (Chiang et al. 2016 style parameters): copper, as her hair colour in the game; the lightness of each lock in
+# the vertex word (people_hair.py) varies it
+HAIR = dict(kind="strands", family="hair", base=[0.37, 0.118, 0.034], rough=.3, metal=0, p=[0.38, 0.92, 0.28, 0.36, 0, 0, 0, 0, 0, 0, 0, 0])
+
+
+def hair(her):
+    """her hair as strands, posed as mesh() poses her, in two forms: (form, (positions, normals, uv, triangles, vertex words, what was checked)) for the
+    reference (every strand) and the live picture (every fourth, twice as wide)"""
+    import people_hair
+    S, M = people_hair.strands(), her.pose()
+    return [("reference", people_hair.ribbons(her, M, S=S)), ("live", people_hair.ribbons(her, M, every=4, widen=2.0, S=S))]

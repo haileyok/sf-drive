@@ -5,14 +5,14 @@ import postCode from "../wgsl/post.wgsl?raw";
 import { AtmosphereModel, RB } from "../../src/core/atmosphere";
 import tablesUrl from "../../src/core/atmosphere.bin?url";
 import { shared } from "./programs";
-import { placeLights, type Scene } from "./scene";
+import { AIR, placeLights, type Scene } from "./scene";
 import { sunAt } from "./sun";
 
 export interface View {
   x: number; y: number; z: number; /** compass, degrees, clockwise from north */ yaw: number; /** up is positive */ pitch: number; /** height of the picture, degrees */ fov: number;
-  hour: number; cloud: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number;
+  hour: number; cloud: number; wet: number; /** metres to what is sharp, and the opening's radius in metres */ focus: number; lens: number; /** stops darker than the meter says, or the exposure itself */ ev: number; auto: boolean; bounces: number; /** mist from the sea, 0 clear .. 1 */ mist: number;
 }
-export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6 };
+export const usual: View = { x: -33, y: 0, z: 58, yaw: 135, pitch: 0, fov: 47, hour: 17, cloud: 0.35, wet: 0, focus: 14, lens: 0, ev: 0, auto: true, bounces: 6, mist: 0.35 };
 
 const SKY: [number, number] = [2048, 1024];
 
@@ -37,12 +37,13 @@ export async function pipeline(device: GPUDevice, label: string, code: string, e
 export class Renderer {
   passes = 0; width = 0; height = 0;
   /** how many lines of the picture one job takes */ lines = 0;
-  env = new Float32Array(80); envU = new Uint32Array(this.env.buffer);
+  env = new Float32Array(88); envU = new Uint32Array(this.env.buffer);
   envBuf!: GPUBuffer; private skyTex!: GPUTexture; private skyPipe!: GPUComputePipeline; private skyBuf!: GPUBuffer; private tables!: GPUBuffer; private path!: GPUComputePipeline;
   g0!: GPUBindGroup; g1!: GPUBindGroup; l0!: GPUBindGroupLayout; l1!: GPUBindGroupLayout; /** which part of the live picture is shown, 0 = all */ part = 0; private g2!: GPUBindGroup;
+  /** node at which rays begin, number of the first moving instance, how many lamps move, number of the first of them */ begin: [number, number, number, number] = [0, 0xffffffff, 0, 0];
   sum!: GPUBuffer; private aux!: GPUBuffer; private meter!: GPUBuffer; private post: Record<string, GPUComputePipeline> = {}; private postLayout!: GPUBindGroupLayout;
   private hdr!: GPUTexture; private blur: GPUTexture[] = []; private rise: GPUTexture[] = []; done!: GPUTexture; private smp!: GPUSampler; blank!: GPUTexture; blank2!: GPUTexture; private spare!: GPUTexture;
-  private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number] }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
+  private model!: AtmosphereModel; private last = ""; private view: View = { ...usual }; private lamps = { n: 0, trees: [0, 0, 0, 0] as [number, number, number, number], open: new Float32Array(0) as Float32Array<ArrayBuffer> }; private lampHour = NaN; sun: [number, number, number] = [0, 1, 0]; night = 0;
   private postN = 0; private postBufs: GPUBuffer[] = [];
   constructor(readonly device: GPUDevice, readonly scene: Scene) {}
 
@@ -93,7 +94,8 @@ export class Renderer {
     e.set([v.x, v.y, v.z, v.lens, cy * tw, 0, -sy * tw, v.focus, -sy * sp * th, cp * th, -cy * sp * th, (2 * th) / this.height, sy * cp, sp, cy * cp, 0], 0);
     e.set([...this.sun, Math.cos(0.00465), ...this.sunLight, 1 / (2 * Math.PI * (1 - Math.cos(0.00465)))], 16);
     u.set([s.at.inst, s.at.mats, s.at.recs, s.at.refs, s.at.tlas, s.at.lights, s.at.grid, this.lamps.n, ...this.lamps.trees], 28);
-    e.set([v.hour, this.night, v.wet, 0, ...this.air, 1 / 26000, 0, v.bounces, 0, 0], 40);
+    this.lampsInAir(v); e.set([(0.4 + v.mist * 3) / 3500, this.airN, s.at.air, 0], 84);
+    e.set([v.hour, this.night, v.wet, 0, ...this.air, (1 + v.mist * 3) / 26000, 0, v.bounces, 0, 0], 40);
   }
   sunLight = [0, 0, 0]; private air = [0, 0, 0];
 
@@ -107,11 +109,20 @@ export class Renderer {
     if (this.lampHour !== v.hour) { this.lamps = placeLights(d, this.scene, v.hour, this.night); this.lampHour = v.hour; }
   }
 
+  private airAt = [NaN, 0, 0]; private airHour = NaN;
+  /** The lamps round the eye whose glow in the air one sees; looked up again after a few steps. */
+  private lampsInAir(v: View) {
+    if (this.airHour === this.lampHour && Math.hypot(v.x - this.airAt[0], v.y - this.airAt[1], v.z - this.airAt[2]) < 3) return; this.airAt = [v.x, v.y, v.z]; this.airHour = this.lampHour; const a = this.lamps.open, n = a.length / 8, best: { k: number; w: number }[] = [];
+    for (let k = 0; k < n; k++) { const x = a[k * 8] - v.x, y = a[k * 8 + 1] - v.y, z = a[k * 8 + 2] - v.z, w = a[k * 8 + 3] / (x * x + y * y + z * z + 60); if (best.length < AIR) { best.push({ k, w }); if (best.length === AIR) best.sort((p, q) => q.w - p.w); } else if (w > best[AIR - 1].w) { let i = AIR - 1; while (i > 0 && best[i - 1].w < w) { best[i] = best[i - 1]; i--; } best[i] = { k, w }; } }
+    const o = new Float32Array(AIR * 8); best.forEach((b, i) => o.set(a.subarray(b.k * 8, b.k * 8 + 8), i * 8)); this.device.queue.writeBuffer(this.scene.words, this.scene.at.air * 16, o); this.airN = best.length;
+  }
+  private airN = 0;
+
   /** One more path for every pixel. */
   pass() {
     const d = this.device, e = this.env, u = this.envU, G = [8, Math.ceil(this.width / 8)];
     for (let y = 0; y < this.height; y += this.lines) {
-      const n = Math.min(this.lines, this.height - y); u.set([this.width, this.height, y, n], 24); e[15] = this.passes; e[48] = this.clampAt(); e[50] = this.passes ? 1 : 0; d.queue.writeBuffer(this.envBuf, 0, e);
+      const n = Math.min(this.lines, this.height - y); u.set([this.width, this.height, y, n], 24); e[15] = this.passes; e[48] = this.clampAt(); e[50] = this.passes ? 1 : 0; u.set(this.begin, 80); d.queue.writeBuffer(this.envBuf, 0, e);
       const enc = d.createCommandEncoder(), p = enc.beginComputePass(); p.setPipeline(this.path); p.setBindGroup(0, this.g0); p.setBindGroup(1, this.g1); p.setBindGroup(2, this.g2); p.dispatchWorkgroups(G[1], Math.ceil(n / 8)); p.end(); d.queue.submit([enc.finish()]);
     }
     this.passes++;

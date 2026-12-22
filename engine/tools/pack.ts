@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import type { Job } from './slim.worker.ts';
+import { withPlaces } from './places.ts';
 
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine');
 const PARTS = process.env.SF_PARTS ?? join(BASE, 'parts');
@@ -23,7 +24,7 @@ export const FLAG = { cutout: 1, thin: 2, glass: 4, lit: 8, nocast: 16, timed: 3
 interface Mesh { name: string; verts: number; tris: number; pos: number; nrm: number; nrmFormat?: string; uv?: number; col?: number; x?: number; idx: number; mat?: number; mats?: number }
 type Map1 = string | [string, number];
 interface Mat { name: string; family?: string; flags?: string[]; color?: string; detail?: string | { normal?: string; gl?: boolean; rough?: Map1; metal?: Map1 }; height?: string; emissive?: string; base?: number[]; rough?: number; metal?: number; bump?: number; emit?: number[]; p?: number[]; when?: string | number[] }
-interface PartFile { bin: string; meshes: Mesh[]; instances: { mesh: number; m: number[]; x?: number; tint?: number[] }[]; records?: { offset: number; count: number }; materials: Mat[]; textures?: { file: string; use: string }[]; lights?: object[] }
+interface PartFile { bin: string; meshes: Mesh[]; instances: { mesh: number; m: number[]; x?: number; tint?: number[] }[]; records?: { offset: number; count: number }; materials: Mat[]; textures?: { file: string; use: string }[]; lights?: object[]; moving?: string[]; data?: string }
 
 const parts = names.map((n) => {
   const dir = join(PARTS, n), json = JSON.parse(readFileSync(join(dir, 'part.json'), 'utf8')) as PartFile;
@@ -67,7 +68,8 @@ function picture(p: (typeof parts)[number], from: string | object | undefined, u
 // --- how much there is
 const same = (m: number[]) => m.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-7);
 const still = new Set<string>(), used = new Set<string>(); let nv = 0, nt = 0;
-for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`);
+const moving = new Map<string, string>(); for (const p of parts) for (const n of p.json.moving ?? []) { const k = p.json.meshes.findIndex((m) => m.name === n); if (k < 0) throw new Error(`${p.n}: no mesh "${n}" to move`); moving.set(`${p.n}:${k}`, `${p.n}/${n}`); }
+for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`); for (const k of moving.keys()) used.add(k);
 for (const p of parts) for (const i of p.json.instances) if (same(i.m) && !i.x && !i.tint && p.json.instances.filter((q) => q.mesh === i.mesh).length === 1) still.add(`${p.n}:${i.mesh}`);
 for (const p of parts) p.json.meshes.forEach((m, k) => { if (used.has(`${p.n}:${k}`)) { nv += m.verts; nt += m.tris; } });
 say(`${parts.length} parts, ${(nt / 1e6).toFixed(2)} M triangles, ${(nv / 1e6).toFixed(2)} M corners, ${still.size} meshes that stand still`);
@@ -90,7 +92,7 @@ if (SLIM) {
       const s = Math.hypot(i.m[0], i.m[4], i.m[8]) || 1, key = `${p.n}:${i.mesh}`; reachOf.set(key, Math.min(reachOf.get(key) ?? Infinity, d / s)); return true;
     });
   }
-  used.clear(); for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`);
+  used.clear(); for (const p of parts) for (const i of p.json.instances) used.add(`${p.n}:${i.mesh}`); for (const k of moving.keys()) { used.add(k); reachOf.set(k, 2.5); }
 }
 const thin = new Map<string, { idx: Uint32Array<ArrayBuffer>; mm: Uint16Array<ArrayBuffer> | null }>();
 if (SLIM) {
@@ -178,6 +180,11 @@ for (const p of parts) for (const i of p.json.instances) {
   place.push(k, i.x ?? 0, (s8(c[0]) | (s8(c[1]) << 8) | (s8(c[2]) << 16) | 0xff000000) >>> 0, k);
 }
 
+const goes: { name: string; mesh: number }[] = [];
+for (const [key, name] of moving) { const w = where.get(key); if (!w) continue; let k = number.get(key); if (k === undefined) { k = names2.length; number.set(key, k); meshes.push(w.first, w.count); names2.push(name); } goes.push({ name, mesh: k }); }
+for (const p of parts) if (p.json.data) writeFileSync(join(out, `moves_${p.n}.json`), readFileSync(join(p.dir, p.json.data)));
+const movers = parts.filter((p) => p.json.moving?.length).map((p) => p.n);
+
 const save = (f: string, a: ArrayBufferView) => writeFileSync(join(out, f), new Uint8Array(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength));
 save('verts.bin', new Uint8Array(vb, 0, v0 * 32)); save('tris.bin', tris.subarray(0, tr0 * 4)); save('mats.bin', Uint32Array.from(mats));
 save('meshes.bin', Uint32Array.from(meshes)); save('place.bin', Uint32Array.from(place));
@@ -194,9 +201,10 @@ save('recs.bin', rec); save('texrefs.bin', Uint32Array.from(texrefs.length ? tex
 }
 const surfaces = join(import.meta.dirname, '../wgsl/surfaces');
 for (const f of families) if (f !== 'pbr' && !existsSync(join(surfaces, `${f}.wgsl`))) say(`no surface program for "${f}" yet: pbr takes its place`);
-writeFileSync(join(out, 'scene.json'), JSON.stringify({ scene, parts: names, tris: tr0, verts: v0, instances: place.length / 16, families, classes: CLASSES, layers: perClass, pictures: [...pics.values()].map(({ class: c, layer, use, from }) => ({ class: c, layer, use, from })), materials: matNames, meshes: names2, lights }));
+writeFileSync(join(out, 'scene.json'), JSON.stringify({ scene, parts: names, tris: tr0, verts: v0, instances: place.length / 16, families, classes: CLASSES, layers: perClass, pictures: [...pics.values()].map(({ class: c, layer, use, from }) => ({ class: c, layer, use, from })), materials: matNames, meshes: names2, lights, movers, moving: goes }));
 // the parts go on changing while others work on them: the pictures of this scene stay with it, as links
 for (const t of pics.values()) for (const v of Object.values(t.from as Record<string, unknown>)) { const f = Array.isArray(v) ? v[0] as string : v; if (typeof f !== 'string') continue; const l = join(out, 'src', f); if (!existsSync(l)) { mkdirSync(dirname(l), { recursive: true }); linkSync(join(PARTS, f), l); } }
 execFileSync(join(homedir(), 'scratch-ref/sf-drive/venv/bin/python'), ['-I', join(import.meta.dirname, 'textures.py'), out, join(out, 'src'), BASE], { stdio: 'inherit' }); say('pictures');
+{ const f = join(out, 'scene.json'), j = JSON.parse(readFileSync(f, 'utf8')); writeFileSync(f, JSON.stringify(withPlaces(j, join(out, 'meshat.bin')))); }
 const to = join(BASE, 'scene', scene); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(out, to);
 say(`${to}: ${pics.size} pictures ${perClass.map((n, i) => `${n}x${CLASSES[i]}`).join(' ')}, ${mats.length / 32} materials, ${lights.length} lights, ${['verts', 'tris', 'nodes', 'btris'].reduce((s, f) => s + statSync(join(to, `${f}.bin`)).size, 0) / 1e6 | 0} MB`);

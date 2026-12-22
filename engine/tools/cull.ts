@@ -4,14 +4,16 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, existsSync,
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { withPlaces } from './places.ts';
 const BASE = process.env.SF_ENGINE ?? join(homedir(), 'scratch-ref/sf-drive/engine'), [a, b] = process.argv.slice(2), from = join(BASE, 'scene', a), to = join(BASE, 'scene', b), tmp = `${to}.new`;
 const load = (f: string) => { const x = readFileSync(join(from, f)); return new Uint32Array(x.buffer, x.byteOffset, x.byteLength >> 2); }, save = (f: string, x: Uint32Array) => writeFileSync(join(tmp, f), new Uint8Array(x.buffer, x.byteOffset, x.byteLength));
 const T = load('tris.bin'), V = load('verts.bin'), M = load('meshes.bin'), P = load('place.bin'), K = load('marks.bin'), nt = T.length / 4, bits = Math.ceil(nt / 16 / 32) * 32, seen = (i: number) => (K[i >> 5] >>> (i & 31)) & 1;
 rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true });
+const goes = (JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')) as { moving?: { name: string; mesh: number }[] }).moving ?? [], stays = new Set(goes.map((g) => g.mesh)), after = new Map<number, number>();
 const number = new Int32Array(V.length / 8).fill(-1), t2 = new Uint32Array(T.length), order = new Uint32Array(V.length / 8), m2: number[] = [], p2: number[] = [], mesh = new Int32Array(M.length / 2).fill(-1); let n = 0, nv = 0;
 for (let m = 0; m < M.length / 2; m++) {
-  const first = n; for (let i = M[m * 2]; i < M[m * 2] + M[m * 2 + 1]; i++) if (seen(i >> 4)) { for (let c = 0; c < 3; c++) { const v = T[i * 4 + c]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } t2[n * 4 + c] = number[v]; } t2[n * 4 + 3] = T[i * 4 + 3]; n++; }
-  if (n > first) { mesh[m] = m2.length / 2; m2.push(first, n - first); }
+  const first = n; for (let i = M[m * 2]; i < M[m * 2] + M[m * 2 + 1]; i++) if (stays.has(m) || seen(i >> 4)) { for (let c = 0; c < 3; c++) { const v = T[i * 4 + c]; if (number[v] < 0) { number[v] = nv; order[nv++] = v; } t2[n * 4 + c] = number[v]; } t2[n * 4 + 3] = T[i * 4 + 3]; n++; }
+  if (n > first) { if (stays.has(m)) after.set(m2.length / 2, m); mesh[m] = m2.length / 2; m2.push(first, n - first); }
 }
 let gone = 0; for (let i = 0; i < P.length / 16; i++) { const m = mesh[P[i * 16 + 12]]; if (m < 0 || !seen(bits + i)) { gone++; continue; } const o = P.subarray(i * 16, i * 16 + 16); p2.push(...o.subarray(0, 12), m, o[13], o[14], o[15]); }
 // things that stand there once or a few times become part of what stands still: one tree for all of them is quicker to search than thousands side by side
@@ -48,10 +50,12 @@ const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]; if (still === 0) take(0, null, 
 for (const m of bake) for (const i of many.get(m)!) take(m, p2.slice(i * 16, i * 16 + 12).map(F), p2[i * 16 + 15 - 1]);
 m3.push(0, tn); p3.push(...id.map((v) => { f32[0] = v; return u32[0]; }), 0, 0, 0xffffffff, 0);
 for (const [m, l] of many) { if (m === still || bake.has(m)) continue; const first = tn; take(m, null, 0xffffffff); const k = m3.length / 2; m3.push(first, tn - first); for (const i of l) p3.push(...p2.slice(i * 16, i * 16 + 12), k, p2[i * 16 + 13], p2[i * 16 + 14], p2[i * 16 + 15]); }
+for (const [m, was] of after) { if (many.has(m)) continue; const first = tn; take(m, null, 0xffffffff); for (const g of goes) if (g.mesh === was) (g as { to?: number }).to = m3.length / 2; m3.push(first, tn - first); }      // what moves
 console.log(`${bake.size} kinds of things built in, ${(bt / 1e6).toFixed(2)} M triangles; ${p3.length / 16} things of ${m3.length / 2} kinds stay by themselves`);
 save('tris.bin', T3.subarray(0, tn * 4)); save('verts.bin', V3.subarray(0, vn * 8)); save('meshes.bin', Uint32Array.from(m3)); save('place.bin', Uint32Array.from(p3)); n = tn; nv = vn; p2.length = 0; for (const w of p3) p2.push(w);
 execFileSync('cp', ['-al', join(from, 'src'), join(tmp, 'src')]);
 const json = JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')); for (const f of ['mats.bin', 'recs.bin', 'texrefs.bin', 'ground.bin', ...json.classes.map((c: number) => `tex_${c}.bin`)]) linkSync(join(from, f), join(tmp, f));
-writeFileSync(join(tmp, 'scene.json'), JSON.stringify({ ...json, scene: b, tris: n, verts: nv, instances: p2.length / 16 }));
+const described = { ...json, scene: b, tris: n, verts: nv, instances: p2.length / 16, moving: goes.map((g) => ({ name: g.name, mesh: (g as { to?: number }).to ?? 0 })) };
+for (const m of json.movers ?? []) if (existsSync(join(from, `moves_${m}.json`))) linkSync(join(from, `moves_${m}.json`), join(tmp, `moves_${m}.json`));
 console.log(`${(n / 1e6).toFixed(2)} of ${(nt / 1e6).toFixed(2)} M triangles, ${(nv / 1e6).toFixed(2)} of ${(V.length / 8e6).toFixed(2)} M corners, ${p2.length / 16} things, ${gone} gone`);
-execFileSync(join(BASE, 'bin/bvh'), [tmp, process.argv[5] ?? '3000000'], { stdio: 'inherit' }); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(tmp, to);
+execFileSync(join(BASE, 'bin/bvh'), [tmp, process.argv[5] ?? '3000000'], { stdio: 'inherit' }); writeFileSync(join(tmp, 'scene.json'), JSON.stringify(withPlaces(described, join(tmp, 'meshat.bin')))); if (existsSync(to)) { rmSync(`${to}.old`, { recursive: true, force: true }); renameSync(to, `${to}.old`); } renameSync(tmp, to);

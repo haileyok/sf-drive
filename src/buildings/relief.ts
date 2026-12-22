@@ -5,7 +5,7 @@
  */
 import { furniture } from "./furniture";
 import { BARE, FURNISHED, L, METAL, SASH, SASH_COLORS, SASH_TABLE, USE, BOARD, SPILL } from "./layers";
-import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopSpill, signText, world } from "./parts";
+import { AWNINGS, boardPlan, type Look, type Op, type Shop, q, ramp, shopPlan, shopProbe, shopSpill, signText, world } from "./parts";
 import { rnd } from "./palette";
 import { F_BACK, F_BOTTOM, F_FRONT, F_LEFT, F_RIGHT, F_TOP, Frame, type Mat, SEEN, SHADE, SHADE_NEAR, type Sink, type WinSpec } from "./sink";
 
@@ -732,6 +732,7 @@ export function shopF(k: Look, F: Frame, o: Shop, wall: Mat, bulk: Mat): void {
     glass(o.u0, o.u1);
     s.use(bulk); s.flat(F, o.u0, o.u1, -rev, 0, floor + 0.02, true, 0.8);
   }
+  if (!o.steel) shopProbe.on?.({ F, u0: o.u0, u1: o.u1, ground: Math.min(o.g0, o.g1), head, top: o.top, door: dc, dw, recess: dc > 0 ? rev + D : 0, sign: o.sign, awning: false, floor, glass: floor + bh, kind: plan.kind, name, byte: shop, key: o.key });
   if (o.sign) {
     const { kind, col, u0, u1, v0, v1, d, mark } = boardPlan(k, o, plan), sw = u1 - u0, uc = (u0 + u1) / 2;
     if (kind === BOARD.box) s.use(fm); else s.use({ layer: L.trim, r: col[0], g: col[1], b: col[2], wear: 0.1 });

@@ -17,6 +17,8 @@ from tiles import load, Heights, RING_A, TILE
 from geo import footprint, polys, runs, triangulate
 import paint as pt
 import slabs as sl
+import tactile
+import kerbs as kb
 import sfm
 
 TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
@@ -88,14 +90,20 @@ def main(out, box=RING_A):
         F = np.concatenate([np.column_stack([k, k + m, k + 2 * m]), np.column_stack([k, k + 2 * m, k + 3 * m])])
         Vs.append(P); Ns.append(np.tile(nrm, (4, 1))); Fs.append(F + n0); n0 += len(P)
     M["bed side"] = (np.concatenate(Vs), np.concatenate(Ns), np.concatenate(Fs)) if Vs else None
-    # the tiles without the walk that was rebuilt
-    done = shapely.prepared.prep(Wa.buffer(1e-4)) if hasattr(shapely, "prepared") else None
+    # kerbs: swept along every kerb line of the rebuilt walk, with their arris, joints, chips, steel and paint
+    curb = [m for t in TILES for m in G[t] if m.name == "curb"]
+    K, kplan, kstat = kb.build(curb, road, surface, Wa.buffer(1.0))
+    M.update(K)
+    print(f"kerbs: {kstat}; " + ", ".join(f"{k} {len(v[2])} t" for k, v in K.items()) + f"; {time.time() - t0:.1f} s", flush=True)
+    # the tiles without the walk and the kerbs that were rebuilt
+    Wb, Kb = Wa.buffer(1e-4), kplan.buffer(0.01)
+    shapely.prepare(Wb); shapely.prepare(Kb)
     for t in TILES:
         keep = []
         for m in G[t]:
-            if m.name == "sidewalk":
+            if m.name in ("sidewalk", "curb"):
                 c = m.V[m.F].mean(1)[:, [0, 2]]
-                gone = shapely.contains_xy(Wa.buffer(1e-4), c[:, 0], c[:, 1])
+                gone = shapely.contains_xy(Wb if m.name == "sidewalk" else Kb, c[:, 0], c[:, 1])
                 F = m.F[~gone]
                 if not len(F):
                     continue
@@ -143,7 +151,11 @@ def main(out, box=RING_A):
     if Vs:
         extra.append(dict(name="patch", material="patch", position=np.concatenate(Vs), normal=np.concatenate(Ns), index=np.concatenate(Fs), color=np.concatenate(Cs)))
     print(f"tar {sum(len(e['index']) for e in extra if e['name'] == 'tar')} t, {len(cuts)} patches {n0} v; {time.time() - t0:.1f} s", flush=True)
-    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", **{k: k for k in P}}
+    # the warning plates' domes
+    d = tactile.domes([m for t in TILES for m in G[t]], box)
+    if d is not None:
+        extra.append(dict(name="domes", material="tactile", position=d[0], normal=d[1], index=d[2], color=d[3]))
+    mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
                                  for k, v in M.items() if v is not None] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)

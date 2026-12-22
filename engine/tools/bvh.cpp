@@ -1,7 +1,7 @@
 // Search trees for the rays: one 8-wide compressed tree per mesh (tinybvh, MIT, Jacco Bikker) and a 2-wide one over the instances.
 // bvh <folder>, called by pack.ts. Reads verts.bin (32 bytes each, place first), tris.bin (u32 x4: corners, material), meshes.bin (u32 x2: first triangle, how many),
 // place.bin (16 words: rows of the matrix f32 x12, mesh, x, tint, name), mats.bin (32 words, the second is the flags).
-// Writes nodes.bin, btris.bin, tlas.bin, inst.bin as engine/wgsl/rays.wgsl wants them.
+// Writes nodes.bin, btris.bin, tlas.bin, inst.bin and meshat.bin (node, triangle, low and high corner of every mesh) as engine/wgsl/rays.wgsl wants them.
 #define ENABLE_THREADED_BUILDS
 #define TINYBVH_IMPLEMENTATION
 #include "tiny_bvh.h"
@@ -66,6 +66,7 @@ int main(int argc, char** argv) {
     if (m.count > 200000) { printf("  %.2f M triangles, ready after %.0f s\n", m.count / 1e6, sec()); fflush(stdout); }
   }
   fclose(fn); fclose(ft);
+  { vector<uint32_t> at; for (size_t k = 0; k < meshes.size(); k++) { uint32_t w[8] = {nodeAt[k], triAt[k]}; memcpy(w + 2, mb[k].lo, 12); memcpy(w + 5, mb[k].hi, 12); at.insert(at.end(), w, w + 8); } save(d + "meshat.bin", at.data(), at.size() * 4); }   // for what moves
   vector<G> g(place.size()); ib.resize(place.size()); vector<uint32_t> ids;
   for (size_t i = 0; i < place.size(); i++) {
     const P& s = place[i]; G& o = g[i]; const float* m = s.m; memset(&o, 0, sizeof o); memcpy(o.m, m, 48);
