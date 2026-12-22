@@ -70,7 +70,7 @@ export class Stream {
   /** `over`, `seen`: how near the cell above is and whether one sees it: it can only give way when all below it are there, so none of them may be asked for later than it deserves. */
   /** What is to be drawn of a cell: itself or its children. False: something of it is still missing; then what is there is drawn. */
   private cut(i: number, out: number[], coarse: boolean, over = Infinity, seen = false): boolean {
-    const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])), from = this.j.levels[c[0]].from, kids = c[8], near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.j.first) && d < from * (this.open.has(i) ? 1.12 : 1)));
+    const c = this.j.cells[i], d = Math.hypot(Math.max(0, c[1] - this.at[0], this.at[0] - c[3]), Math.max(0, c[2] - this.at[2], this.at[2] - c[4])) * this.bias, from = this.j.levels[c[0]].from, kids = c[8], near = kids.length > 0 && (c[5] === -2 || (!(coarse && c[0] <= this.j.first) && d < from * (this.open.has(i) ? 1.12 : 1)));
     if (near) {
       if (c[5] >= -1 && !this.playing && c[0] === this.j.first) this.ask(c, d);                              // the coarse picture of what is near comes first
       const n = out.length; let all = true; const gives = this.playing && c[5] >= 0, see = gives && (seen || this.sees(c, d)); for (const k of kids) all = this.cut(k, out, coarse, gives ? d : Infinity, see) && all; if (all) { this.open.add(i); return true; } if (c[5] >= -1 && this.playing) this.ask(c, Math.min(d, over), seen); /* until the finer ones are all there, this one is good enough */ if (c[5] < -1 || (c[5] >= 0 && this.state[c[5]] !== HERE)) return false; out.length = n; out.push(i); return true;
@@ -78,8 +78,10 @@ export class Stream {
     if (this.ask(c, Math.min(d, over), seen)) { this.open.delete(i); out.push(i); return true; }
     if (!kids.length || coarse) return false; const n = out.length; for (const k of kids) if (!this.there(k, out)) { out.length = n; return false; } return true;
   }
+  /** when there was no room last, and since when; how many times each distance counts */
+  private tight = -1e9; private since = 0; private bias = 1;
   /** While one goes away from a cell, its children stay until the coarser one has come. */
-  private there(i: number, out: number[]): boolean { const c = this.j.cells[i]; if (c[5] === -1 || (c[5] >= 0 && this.state[c[5]] === HERE)) { if (c[5] >= 0) this.used[c[5]] = this.now; out.push(i); return true; } if (!c[8].length) return false; for (const k of c[8]) if (!this.there(k, out)) return false; return true; }
+  private there(i: number, out: number[]): boolean { if (this.now - this.tight < 1500) return false; const c = this.j.cells[i]; if (c[5] === -1 || (c[5] >= 0 && this.state[c[5]] === HERE)) { if (c[5] >= 0) this.used[c[5]] = this.now; out.push(i); return true; } if (!c[8].length) return false; for (const k of c[8]) if (!this.there(k, out)) return false; return true; }
   private sees(c: Cell, d: number): boolean { const x = Math.max(c[1], Math.min(c[3], this.at[0] + this.ahead[0] * 60)) - this.at[0], z = Math.max(c[2], Math.min(c[4], this.at[2] + this.ahead[1] * 60)) - this.at[2]; return d < 24 || (x * this.ahead[0] + z * this.ahead[1] > 0.6 * Math.hypot(x, z) && this.visible(c)); }
   /** What comes first. For a first picture without an opening: coarse cells one looks at (under BEFORE, for it waits for them), then the others. Once one is there: the rough picture all round, then the
    *  nearest, whatever its level; what one doesn't see from here later. */
@@ -93,7 +95,7 @@ export class Stream {
   /** To be called before every frame. `most`: bytes that may go onto the card now. */
   update(eye: [number, number, number], most = 12e6, yaw = 0) {
     const a = [Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)]; if (a[0] * this.ahead[0] + a[1] * this.ahead[1] < 0.85) { this.ahead = a; if (this.want.size) this.changed = true; }
-    this.now = performance.now(); this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
+    this.now = performance.now(); if (this.bias > 1 && this.now - this.tight > 8000 && this.now - this.since > 4000) { this.bias = Math.max(1, this.bias / 1.15); this.since = this.now; this.changed = true; } this.take(most); if (!this.changed && Math.hypot(eye[0] - this.at[0], eye[2] - this.at[2]) < 1.5 && !Number.isNaN(this.at[0])) { this.send(); return; }
     if (this.building || this.now - this.last < 120) { this.send(); return; } this.last = this.now; this.at = [...eye]; this.changed = false; this.want.clear(); const out: number[] = []; for (const r of this.roots) this.cut(r, out, this.coarse); this.until(); for (const [u, l, mine] of this.pinned) this.need(u, mine ? 2 - l : this.playing ? (l === 2 ? 260 : BEFORE + 1000 - l) : BEFORE + 3 + (l === 2 ? 0 : 1000 - l)); this.build(out); this.send();
   }
   /** the opening, while it is what one sees */ opening: Opening | null = null; private extra = 0;
@@ -133,7 +135,11 @@ export class Stream {
     while (most > 0) {
       let g = this.now_;
       if (!g) {
-        const c = this.got.shift(); if (!c) break; const u = c.unit, q = this.j.units[u], n = [q[3], q[4], q[5]], place = this.fit(n); if (!place) { this.asked--; this.flying -= q[2]; this.way.delete(u); this.state[u] = NOT; console.warn("no room on the card for a part of the city"); continue; }
+        const c = this.got.shift(); if (!c) break; const u = c.unit, q = this.j.units[u], n = [q[3], q[4], q[5]], place = this.fit(n); if (!place) {
+          // no room: what one has left behind goes first, even before what replaces it has come; if that has been so for four seconds, everything is drawn as if it were a little further off
+          this.got.unshift(c); if (this.now - this.tight > 3000) this.since = this.now; else if (this.now - this.since > 4000) { this.bias = Math.min(4, this.bias * 1.15); this.since = this.now; console.warn(`no room on the card for all of the city: distances count ${this.bias.toFixed(2)} times`); }
+          this.tight = this.now; this.changed = true; break;
+        }
         // corners by blocks of 256, triangles, nodes, then what the rays test; what each writes is its cost
         const todo: [number, number, number, number][] = []; [[n[0], 8192, 32], [n[1], 32768, 16], [n[2], 8192, 80], [n[1], 32768, 48]].forEach(([all, some, bytes], step) => { for (let k = 0; k < all; k += some) { const m = Math.min(some, all - k); todo.push([step, k, m, (m * bytes) / 4]); } });
         const how = d.createBuffer({ size: Math.max(1, todo.length) * 256, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true }), h = new Uint32Array(how.getMappedRange()); todo.forEach((t, k) => h.set([...n, S.at.mats, ...place, t[1]], k * 64)); how.unmap(); const raw = d.createBuffer({ size: c.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
