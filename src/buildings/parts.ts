@@ -334,8 +334,12 @@ export function railAlong(k: Look, F: Frame, u0: number, u1: number, w: number, 
 
 export const IRON: Mat = { layer: L.trim, r: 38, g: 38, b: 40, wear: 0.5 };
 
+/** For tools that make houses seen only from afar but at full detail otherwise: their fire escapes plain (decks, two rails as strips and a slanting stair, as at a lower level), not bar by bar. */
+export const escapeLook = { plain: false };
+
 /** Balconies with ladders over the floors of an old apartment house. */
 export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors: number[], first: number, last: number, color: Mat = IRON): void {
+  if (escapeLook.plain && look.hi) look = { ...look, hi: false, fine: false };
   const { s } = look, d = 1.0;
   for (let i = first; i <= last; i++) {
     const y = floors[i] - 0.05, k = lookAt(look, y);
@@ -352,6 +356,13 @@ export function fireEscape(look: Look, F: Frame, u0: number, u1: number, floors:
       if (k.hi) s.bar(F.x(u, 0.02), y + 0.9, F.z(u, 0.02), F.x(u, d), y + 0.9, F.z(u, d), 0.035);
       if (k.hi) for (let j = 1; j < 6; j++) upright(k, F, u, (j / 6) * d, y, y + 0.9, 0.008);
       if (k.hi) s.bar(F.x(u, 0.02), y - 0.75, F.z(u, 0.02), F.x(u, d * 0.85), y - 0.06, F.z(u, d * 0.85), 0.03);
+    }
+    if (i === first && k.hi) {
+      // the drop ladder of the lowest deck, held up in its guides over the deck until somebody lets it down; it stands in a gap of the rail at the free end
+      const uL = i % 2 === 0 ? u1 - 0.62 : u0 + 0.22, wL = d + 0.05, y0 = y - 0.35, y1 = y + 2.25;
+      for (const u of [uL, uL + 0.4]) s.bar(F.x(u, wL), y0, F.z(u, wL), F.x(u, wL), y1, F.z(u, wL), 0.032);
+      for (let v = y0 + 0.15; v < y1 - 0.05; v += 0.3) s.bar(F.x(uL, wL), v, F.z(uL, wL), F.x(uL + 0.4, wL), v, F.z(uL + 0.4, wL), 0.02);
+      for (const v of [y - 0.04, y + 0.95]) for (const u of [uL - 0.03, uL + 0.43]) s.bar(F.x(u, d - 0.03), v, F.z(u, d - 0.03), F.x(u, wL + 0.03), v, F.z(u, wL + 0.03), 0.03);
     }
     if (i < last) {
       // stair up to the next balcony
