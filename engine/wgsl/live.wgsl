@@ -43,7 +43,7 @@ fn learn(p: vec3f, n: vec3f, u: vec2f, e: vec3f, most: u32) {
 /** Whether this pixel's light in this frame came from, or was blocked by, something that moves. */
 var<private> stirred: bool = false;
 /** Which row of what moves tells where this place was one frame ago (+ 1; 0: it stands still): the thing's own, or that of the bone it hangs on most (wgsl/figure.wgsl). */
-fn who_moves(inst: u32, x: u32) -> u32 { if (inst < env.moving) { return 0u; } let b = words[env.at0.x + inst * 8u + 7u].y; return select(inst + 1u - env.moving, b + (x & 63u), b != 0u); }
+fn who_moves(inst: u32, x: u32) -> u32 { if (inst < env.moving) { return 0u; } let b = words[env.at0.x + inst * 8u + 7u].y; return select(select(inst + 1u - env.moving, b + (x & 63u), b != 0u), b & 0x7fffffffu, b >= 0x80000000u); }
 fn stirs(inst: u32) -> bool { return inst >= env.moving && words[env.at0.x + inst * 8u + 7u].x != 0u; }
 struct Far { L: vec3f, t: f32, p: vec3f, n: vec3f, some: bool, base: vec3f }
 /** What comes along a ray, with one ray to the sun where it ends and the cell's memory for the rest. `sharp`: the reflection itself will be seen. */

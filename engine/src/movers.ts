@@ -12,7 +12,7 @@ type Start = (data: unknown, clock: () => number, files: string) => Mover;
 const programs = import.meta.glob("./moves/*.ts", { import: "default" }) as Record<string, () => Promise<Start>>;
 
 export const SLOTS = 1024, LEVELS = 3;
-/** the last places are for people: body and head of each */ const FIGURES = SLOTS - MOST * 2;
+/** the last places are for people: body and head of each, then the tails */ const TAILS = 8, FIGURES = SLOTS - MOST * 2 - TAILS;
 /** From how many metres on the coarser levels do for what moves. */
 const FROM = [16, 40];
 export class Movers {
@@ -43,7 +43,7 @@ export class Movers {
     const found = (await Promise.all(datas)) as (People | null)[], folk = found.findIndex((x) => !!x?.people?.length); if (folk >= 0) { const clips = await fetchPacked(`${base}/moves_${json.movers[folk]}.bin`).then((f) => f.arrayBuffer()).catch(() => null); if (clips) this.figures = await Figures.open(d, s, found[folk]!, clips, { back: this.back, meshes, now: this.now }, SLOTS, goes.length * LEVELS); }
     this.group = d.createBindGroup({ layout, entries: [how, this.now, buf("places before", SLOTS * 64, S), meshes, s.words, this.back, buf("boxes", (SLOTS * 2 + SLOTS * 4) * 16, S), s.nodes].map((buffer, binding) => ({ binding, resource: { buffer } })) });
   }
-  private ready!: Uint8Array; private bodies: Body[] = []; figures: Figures | null = null; private kin = new Map<string, [number, number, number]>();
+  private ready!: Uint8Array; private bodies: Body[] = []; figures: Figures | null = null; private kin = new Map<string, [number, number, number, number]>(); private tails = 0;
   /** Which level of moving mesh `n` does from so far away, of those that are here; -1: none. */
   private level(n: number, far: number): number { const best = far < FROM[0] ? 0 : far < FROM[1] ? 1 : 2, R = this.ready, k = n * LEVELS; let l = best; while (l < LEVELS && !R[k + l]) l++; if (l === LEVELS) { l = best - 1; while (l >= 0 && !R[k + l]) l--; } return l; }
   /** Is everything of one of them on the card, at least coarsely? */
@@ -56,15 +56,16 @@ export class Movers {
     for (let k = 0; k < 12; k++) data[o + k] = a[k]; u[o + 12] = n * LEVELS + l + 1; u[o + 13] = x; u[o + 14] = tint;
   }) as Put;
   private figure = (slot: number, person: string, a: ArrayLike<number>, tint: number, pose: Pose) => {
-    const F = this.figures, eye = this.eye; if (!F || slot >= MOST) return; let k = this.kin.get(person); if (!k) { const { meshes } = this.of; k = [F.names.get(person) ?? -1, meshes.get(`${person} body`) ?? -1, meshes.get(`${person} head`) ?? -1]; this.kin.set(person, k); } if (k[0] < 0 || k[1] < 0) return;
+    const F = this.figures, eye = this.eye; if (!F || slot >= MOST) return; let k = this.kin.get(person); if (!k) { const { meshes } = this.of; k = [F.names.get(person) ?? -1, meshes.get(`${person} body`) ?? -1, meshes.get(`${person} head`) ?? -1, F.json.tail ? meshes.get(`${person} tail`) ?? -1 : -1]; this.kin.set(person, k); } if (k[0] < 0 || k[1] < 0) return;
     const far = Math.hypot(a[3] - eye[0], a[7] - eye[1], a[11] - eye[2]); let l = this.level(k[1], far); if (l < 0) return; while (l < LEVELS && !(this.ready[k[1] * LEVELS + l] && F.fits(this.bodies[k[1] * LEVELS + l]))) l++; if (l >= LEVELS) return;
-    const h = k[2] < 0 ? -1 : this.level(k[2], far); F.add(slot, k[0], a, tint, pose, this.bodies[k[1] * LEVELS + l], FIGURES + slot * 2, h < 0 ? 0 : k[2] * LEVELS + h + 1);
+    const h = k[2] < 0 ? -1 : this.level(k[2], far); const mine = F.add(slot, k[0], a, tint, pose, this.bodies[k[1] * LEVELS + l], FIGURES + slot * 2, h < 0 ? 0 : k[2] * LEVELS + h + 1);
+    if (k[3] >= 0 && this.tails < TAILS) { const t = this.level(k[3], far), b = this.bodies[k[3] * LEVELS + t]; if (t >= 0 && b && F.fits(b)) F.add(slot, k[0], a, 0xffffffff, pose, b, SLOTS - TAILS + this.tails++, 0, mine); }
   };
 
   /** One step in time; to be called before the frame is drawn. */
   step(dt: number, eye: [number, number, number]) {
     if (!this.any) return; this.time += dt; const { u, data } = this; for (let i = 0; i < SLOTS; i++) u[i * 16 + 12] = 0;
-    const F = this.figures; F?.begin(); this.eye = eye; this.put_.figure = this.figure; for (const g of this.list) { this.of = g; g.m.step(this.time, dt, eye, this.put_); }
+    const F = this.figures; F?.begin(); this.tails = 0; this.eye = eye; this.put_.figure = this.figure; for (const g of this.list) { this.of = g; g.m.step(this.time, dt, eye, this.put_); }
     const d = this.r.device, L = this.lamps; let n = 0;
     for (const { m } of this.list) m.lights?.((l) => {
       if (n >= MOVING_LIGHTS) return; const c = l.color, sum = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], a = Math.cos((l.angle[0] * Math.PI) / 180), b = Math.cos((l.angle[1] * Math.PI) / 180), k = l.lumens / (2 * Math.PI * (1 - (a + b) / 2)) / sum, o = n++ * 16, q = Math.hypot(l.dir[0], l.dir[1], l.dir[2]) || 1;

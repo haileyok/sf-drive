@@ -26,7 +26,7 @@ const LEVELS = [{ size: 32, from: 0 }, { size: 32, from: 16 }, { size: 64, from:
 /** how far a shape may be off, metres: so many pixels of a picture 1440 lines high */
 const tolAt = (l: number) => LEVELS[l].from * 0.0006 * [0, 1.4, 1.8, 2, 2, 2, 2][l], leafAt = (l: number) => (l < 2 ? 0 : LEVELS[l].from * 0.0006 * [0, 0, 4, 5, 6, 9, 9][l]);
 /** what moves and bends: bodies, whose corners' words are bones and weights */
-const BENDS = /^walkers\/.* body$/, popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
+const BENDS = /^walkers\/.* (body|tail)$/, popcount = (v: number) => { let n = 0; for (; v; v &= v - 1) n++; return n; };
 /** where the eye may be, scene coordinates: x, z, x, z */
 const BLOCK = tiles.length ? [Math.min(...tiles.map((t) => t[0])) * 256 - 128, Math.min(...tiles.map((t) => t[1])) * 256 - 128, Math.max(...tiles.map((t) => t[0])) * 256 + 128, Math.max(...tiles.map((t) => t[1])) * 256 + 128] : [-130, -125, 130, 125], farthest = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[0], BLOCK[2] - a[2]), Math.max(0, a[1] - BLOCK[1], BLOCK[3] - a[3])), gap = (a: number[]) => Math.hypot(Math.max(0, a[0] - BLOCK[2], BLOCK[0] - a[2]), Math.max(0, a[1] - BLOCK[3], BLOCK[1] - a[3]));
 

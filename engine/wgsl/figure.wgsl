@@ -14,7 +14,7 @@ struct Fig {
   num: vec4u,                   // how many of each; w: how many tiers its tree has
   dst: vec4u,                   // the copy's first corner, triangle, node; w: number among the moving meshes
   slot: vec4u,                  // places of body and head among what moves; the head's mesh + 1; number of the figure, the same from frame to frame
-  first: vec4u,                 // first group of 64 corners and of 64 triangles
+  first: vec4u,                 // first group of 64 corners and of 64 triangles; number of the entry whose bones it hangs on; 1 + three bones by eights of bits: it is a tail (long hair), whose corners say how far down it they are
   tier: array<vec4u, 3>,        // first node of each tier, from the root on
   fit: array<vec4u, 3>,         // first group of 64 nodes in each round
 }
@@ -40,7 +40,7 @@ fn turned(q: vec4f, v: vec3f) -> vec3f { let t = 2.0 * cross(q.xyz, v); return v
 fn about(axis: vec3f, a: f32) -> vec4f { return vec4f(axis * sin(a * 0.5), cos(a * 0.5)); }
 var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; var<workgroup> joint: array<vec4f, 64>; var<workgroup> hips: vec3f;
 @compute @workgroup_size(64) fn pose(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) b: u32) {
-  let f = figs[g.x]; let n = H.bones; let who = f.long.w * 128u;
+  let f = figs[g.x]; let mine = f.first.z == g.x; let n = select(0u, H.bones, mine); let who = f.long.w * 128u;      // a tail takes the bones of its figure
   if (b < n) {
     var q = vec4f(0.0); var h = vec3f(0.0); var like = vec4f(0.0);
     for (var k = 0u; k < 3u; k++) {
@@ -56,7 +56,7 @@ var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; 
     local[b] = q; joint[b] = vec4f(people[who + b].xyz, own);
   }
   workgroupBarrier();
-  if (b == 0u) { turn_[0] = local[0]; let high = people[who + B].w; joint[0] = vec4f(hips * high, 0.0); for (var i = 1u; i < n; i++) { let p = u32(joint[i].w); turn_[i] = times(turn_[p], local[i]); joint[i] = vec4f(joint[p].xyz + turned(turn_[p], joint[i].xyz), joint[i].w); } }
+  if (b == 0u && mine) { turn_[0] = local[0]; let high = people[who + B].w; joint[0] = vec4f(hips * high, 0.0); for (var i = 1u; i < n; i++) { let p = u32(joint[i].w); turn_[i] = times(turn_[p], local[i]); joint[i] = vec4f(joint[p].xyz + turned(turn_[p], joint[i].xyz), joint[i].w); } }
   workgroupBarrier();
   let p = f.slot.w * ROWS; let old = vec4u(bitcast<vec4u>(was[p + 192u]));
   if (b < n) {
@@ -68,7 +68,7 @@ var<workgroup> local: array<vec4f, 64>; var<workgroup> turn_: array<vec4f, 64>; 
   let X = cross(W[1].xyz, W[2].xyz); let Y = cross(W[2].xyz, W[0].xyz); let Z = cross(W[0].xyz, W[1].xyz); let d = 1.0 / dot(W[0].xyz, X); let T = vec3f(W[0].w, W[1].w, W[2].w); let at = (H.back + f.slot.w * B + b) * 3u;
   for (var r = 0u; r < 3u; r++) { let a = A[r]; let row = (a.x * vec3f(X.x, Y.x, Z.x) + a.y * vec3f(X.y, Y.y, Z.y) + a.z * vec3f(X.z, Y.z, Z.z)) * d; back[at + r] = vec4f(row, a.w - dot(row, T)); was[p + b * 3u + r] = W[r]; }
   }
-  storageBarrier(); workgroupBarrier(); if (b == 0u) { was[p + 192u] = bitcast<vec4f>(vec4u(H.frame, f.long.w, 0u, 0u)); }
+  storageBarrier(); workgroupBarrier(); if (b == 0u && mine) { was[p + 192u] = bitcast<vec4f>(vec4u(H.frame, f.long.w, 0u, 0u)); }
 }
 
 fn unoct(w: u32) -> vec3f { let e = unpack2x16snorm(w); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); let t = max(-n.z, 0.0); n.x += select(t, -t, n.x >= 0.0); n.y += select(t, -t, n.y >= 0.0); return normalize(n); }
@@ -76,7 +76,9 @@ fn octed(n0: vec3f) -> u32 { let n = n0 / (abs(n0.x) + abs(n0.y) + abs(n0.z)); v
 @compute @workgroup_size(64) fn skin(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_index) l: u32) {
   var a = 0u; var z = H.figures; while (z - a > 1u) { let k = (a + z) >> 1u; if (figs[k].first.x <= g.x) { a = k; } else { z = k; } }      // whose group is this?
   let i = (g.x - figs[a].first.x) * 64u + l; if (i >= figs[a].num.x) { return; } let from_ = (figs[a].src.x + i) * 2u; let to = (figs[a].dst.x + i) * 2u; let v = verts[from_]; let w = verts[from_ + 1u];
-  let q = w.w; let ka = f32((q >> 18u) & 127u) / 127.0; let kb = f32(q >> 25u) / 127.0; let kc = max(0.0, 1.0 - ka - kb); let oa = (a * B + (q & 63u)) * 3u; let ob = (a * B + ((q >> 6u) & 63u)) * 3u; let oc = (a * B + ((q >> 12u) & 63u)) * 3u;
+  let q = w.w; var ka = f32((q >> 18u) & 127u) / 127.0; var kb = f32(q >> 25u) / 127.0; var which = vec3u(q, q >> 6u, q >> 12u) & vec3u(63u); let tail = figs[a].first.w;
+  if (tail != 0u) { let down = f32(q >> 24u) / 127.5; which = (vec3u(tail - 1u) >> vec3u(0u, 8u, 16u)) & vec3u(63u); ka = max(0.0, 1.0 - down); kb = 1.0 - abs(1.0 - down); }
+  let kc = max(0.0, 1.0 - ka - kb); let of_ = (figs[a].first.z * B + which) * 3u; let oa = of_.x; let ob = of_.y; let oc = of_.z;
   let r0 = bones[oa] * ka + bones[ob] * kb + bones[oc] * kc; let r1 = bones[oa + 1u] * ka + bones[ob + 1u] * kb + bones[oc + 1u] * kc; let r2 = bones[oa + 2u] * ka + bones[ob + 2u] * kb + bones[oc + 2u] * kc;
   let p = vec4f(bitcast<vec3f>(v.xyz), 1.0); let n = unoct(v.w); verts[to] = vec4u(bitcast<vec3u>(vec3f(dot(r0, p), dot(r1, p), dot(r2, p))), octed(normalize(vec3f(dot(r0.xyz, n), dot(r1.xyz, n), dot(r2.xyz, n)) + vec3f(0.0, 1e-9, 0.0)))); verts[to + 1u] = w;
 }
@@ -107,6 +109,6 @@ fn corner(i: u32) -> vec3f { return bitcast<vec3f>(verts[i * 2u].xyz); }
 @compute @workgroup_size(16) fn stand(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x; if (i >= H.figures) { return; } let f = figs[i]; let o = (f.dst.z - H.firstNode) * 2u; let e = f.dst.w * 3u;
   meshes[e] = vec4u(f.dst.z, f.dst.y, 0u, 0u); meshes[e + 1u] = bitcast<vec4u>(boxes[o]); meshes[e + 2u] = bitcast<vec4u>(boxes[o + 1u]);
-  now[f.slot.x] = Slot(f.m, vec4u(f.dst.w + 1u, 0u, f.src.w, H.back + f.slot.w * B + 1u));
+  let bone = H.back + f.slot.w * B + 1u; now[f.slot.x] = Slot(f.m, vec4u(f.dst.w + 1u, 0u, f.src.w, select(bone, 0x80000000u | (bone + ((f.first.w - 1u) & 63u)), f.first.w != 0u)));
   if (f.slot.z != 0u) { let h = (i * B + H.head) * 3u; var W: array<vec4f, 3>; let a = bones[h]; let b = bones[h + 1u]; let c = bones[h + 2u]; for (var r = 0u; r < 3u; r++) { let m = f.m[r]; W[r] = m.x * a + m.y * b + m.z * c + vec4f(0.0, 0.0, 0.0, m.w); } now[f.slot.y] = Slot(W, vec4u(f.slot.z, 0u, 0xffffffffu, 0u)); }
 }
