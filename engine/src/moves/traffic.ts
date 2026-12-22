@@ -94,6 +94,8 @@ const NEAR_WHEELS = 100 * 100;
 const DRIVERS = 24, SEATED = 70 * 70;
 /** Spawning: the main streets weigh so much more than the rest. */
 const MAIN = 4;
+/** so many places the traffic may take (movers.ts) */
+const ROOM = 450;
 /** How often every car looks and moves, seconds. */
 const TICK = 1 / 15;
 const CELL = 32, ROW = 64;
@@ -182,7 +184,8 @@ export default function start(raw: unknown, clock: () => number): Mover {
   const rnd = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
 
   // ---- the cars: one place in the pool each, for as long as they live
-  const N = data.cars ?? 48, pool: Car[] = [];
+  // all that moves in the city shares 512 places: the coupe and the people on foot need some too
+  const N = Math.min(data.cars ?? 48, Math.floor((ROOM - DRIVERS - data.carLenses.length - data.pedLenses.length) / 4)), pool: Car[] = [];
   for (let i = 0; i < N; i++) pool.push({
     slot: i, live: false, id: 0, body: bodies[0], path: lanes[0], s: 0, v: 0, a: 0, length: 4, base: 2.6, next: null, go: false, since: 0, stood: 0, stuck: 0, prev: null, tail: [], tailLeft: [],
     bold: 1, side: 0, still: 0, x: 0, z: 0, heading: 0, steer: 0, hx: 0, hz: 1, brake: false, blink: 0, halt: 0, wait: 0, over: 0, seat: -1, gone: -1, who: 'driver', word: 0, dusk: 18, beat: 0,

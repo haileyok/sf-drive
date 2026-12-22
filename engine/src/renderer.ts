@@ -179,8 +179,8 @@ export class Renderer {
     // what is shown lags one round behind the clock: it goes from the older map to the newer while the next is drawn
     const [t0, t1, t2] = this.skyTimes, n = Math.min(SKY_TILES_A_FRAME, SKY_TILES - this.skyTile), shown = this.skyClock - (t2 - t1), f = t1 > t0 ? (shown - t0) / (t1 - t0) : 1;
     this.skyNumbers(v, t2); this.skyTileInfo(this.skyTile, SKY_TILE); d.queue.writeBuffer(this.skyBuf, 0, this.skyU);
-    const c = this.skyCur, enc = d.createCommandEncoder(), p = enc.beginComputePass();
-    p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[(c + 2) % 3]); p.dispatchWorkgroups(SKY_TILE / 8, SKY_TILE / 8, n); p.end(); d.queue.submit([enc.finish()]);
+    const c = this.skyCur, g = this.scene?.stream?.gauge, enc = d.createCommandEncoder(), p = enc.beginComputePass(g?.watch("sky", 1));
+    p.setPipeline(this.skyPipe); p.setBindGroup(0, this.skyDraw[(c + 2) % 3]); p.dispatchWorkgroups(SKY_TILE / 8, SKY_TILE / 8, n); p.end(); if (g) g.send(enc); else d.queue.submit([enc.finish()]);
     this.skyShown(c, (c + 1) % 3, Math.min(1, Math.max(0, f)), shown - t0, t1 - shown);   // past the newer's moment (a slow round) the newer map is moved on
     this.skyTile += n; if (this.skyTile >= SKY_TILES) { this.skyTile = 0; this.skyCur = (c + 1) % 3; this.skyTimes = [t1, t2, t2]; }
   }
@@ -211,22 +211,22 @@ export class Renderer {
   /** Sparks: the most that light that came round corners may add in one path. In the noon sun a white wall has some 25,000. */
   clampAt() { const day = Math.max(this.sunLight[1] * Math.max(this.sun[1], 0.05), 30); return Math.min(60000, day * 1.6 + 700); }
 
-  private step(enc: GPUCommandEncoder, name: string, w: number, h: number, from: GPUTexture, add: GPUTexture, to: GPUTexture | null, done: GPUTexture | null, k = 0) {
+  private step(enc: GPUCommandEncoder, name: string, w: number, h: number, from: GPUTexture, add: GPUTexture, to: GPUTexture | null, done: GPUTexture | null, k = 0, clock = "") {
     const d = this.device, i = this.postN++; let b = this.postBufs[i]; if (!b) this.postBufs[i] = b = d.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const v = this.view, a = new Float32Array([0, 0, 0, 0, v.ev, 0.045, 0.012, v.auto ? 1 : 0]); new Uint32Array(a.buffer).set([this.width, this.height, k, 0]); d.queue.writeBuffer(b, 0, a);
-    const p = enc.beginComputePass(); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
+    const p = enc.beginComputePass(clock ? this.scene?.stream?.gauge.watch(clock, w * h) : undefined); p.setPipeline(this.post[name]); p.setBindGroup(0, d.createBindGroup({ layout: this.postLayout, entries: [{ binding: 0, resource: { buffer: b } }, { binding: 1, resource: { buffer: this.sum } }, { binding: 2, resource: { buffer: this.meter } }, { binding: 3, resource: from.createView() }, { binding: 4, resource: add.createView() }, { binding: 5, resource: (to ?? this.blank2).createView() }, { binding: 6, resource: this.smp }, { binding: 7, resource: (done ?? this.spare).createView() }] })); if (name === "measure") p.dispatchWorkgroups(1); else p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); p.end();
   }
   /** what the meter chose last (a few frames old); 0: not yet */ exposure = 0; private meterRead!: GPUBuffer; private metering = false;
   /** Develops what has gathered so far into `done`, and shows it. */
   develop(show?: GPUTexture) {
     const enc = this.device.createCommandEncoder(), B = this.blur, R = this.rise, o = this.blank; this.postN = 0;
-    this.step(enc, "measure", 1, 1, o, o, null, null); this.step(enc, "expose", this.width, this.height, o, o, this.hdr, null);
-    B.forEach((t, k) => this.step(enc, "down", t.width, t.height, k ? B[k - 1] : this.hdr, o, t, null, k));
+    this.step(enc, "measure", 1, 1, o, o, null, null, 0, "measure"); this.step(enc, "expose", this.width, this.height, o, o, this.hdr, null, 0, "expose");
+    B.forEach((t, k) => this.step(enc, "down", t.width, t.height, k ? B[k - 1] : this.hdr, o, t, null, k, k ? "" : "glare"));
     for (let k = R.length - 1; k >= 0; k--) this.step(enc, "up", R[k].width, R[k].height, k === R.length - 1 ? B[k + 1] : R[k + 1], B[k], R[k], null);
-    this.step(enc, "finish", this.width, this.height, this.hdr, R[0], null, this.done);
+    this.step(enc, "finish", this.width, this.height, this.hdr, R[0], null, this.done, 0, "film");
     if (show) enc.copyTextureToTexture({ texture: this.done }, { texture: show }, [this.width, this.height]);
     const ask = !this.metering; if (ask) { this.meterRead ??= this.device.createBuffer({ size: 32, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); enc.copyBufferToBuffer(this.meter, 0, this.meterRead, 0, 32); }
-    this.device.queue.submit([enc.finish()]);
+    const g = this.scene?.stream?.gauge; if (g) g.send(enc); else this.device.queue.submit([enc.finish()]);
     if (ask) { this.metering = true; void this.meterRead.mapAsync(GPUMapMode.READ).then(() => { const e = new Float32Array(this.meterRead.getMappedRange())[2]; if (e > 0 && Number.isFinite(e)) this.exposure = e; this.meterRead.unmap(); this.metering = false; }); }
   }
   /** The finished picture as bytes, four per pixel. */

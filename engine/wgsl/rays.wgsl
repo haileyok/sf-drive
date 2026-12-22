@@ -61,11 +61,11 @@ fn NAME(o0: vec3f, d0: vec3f, far: f32) -> Found {
         let k = firstLeadingBit(q) ^ oct0; tg &= ~(1u << k);
         if (ng.y > 0x00ffffffu && sp < 32u) { st[sp] = (parent << 8u) | (ng.y >> 24u); sp++; }
         if (tg != 0u && sp < 32u) { st[sp] = 0x80000000u | (parent << 8u) | tg; sp++; }
-        let at = tb + k; let which = words[env.at1.x + (at >> 2u)][at & 3u]; inst = which & 0x7fffu; let ii = env.at0.x + inst * 8u;
+        let at = tb + k; let which = words[env.at1.x + (at >> 2u)][at & 3u]; inst = which & 0x1ffffu; let ii = env.at0.x + inst * 8u;
         let m0 = bitcast<vec4f>(words[ii]); let m1 = bitcast<vec4f>(words[ii + 1u]); let m2 = bitcast<vec4f>(words[ii + 2u]); base = words[ii + 6u].xy;
         O = vec3f(dot(m0, vec4f(o0, 1.0)), dot(m1, vec4f(o0, 1.0)), dot(m2, vec4f(o0, 1.0))); D = vec3f(dot(m0.xyz, d0), dot(m1.xyz, d0), dot(m2.xyz, d0));
         R = inverse(D); neg = R < vec3f(0.0); len = length(D); octinv = (7u - (select(0u, 4u, neg.x) | select(0u, 2u, neg.y) | select(0u, 1u, neg.z))) * 0x01010101u;
-        ground_ = sp; parent = 0u; ng = vec2u(which >> 15u, 0x80000000u); tg = 0u; continue;      // it goes on at the node in there which the tree above names
+        ground_ = sp; parent = 0u; ng = vec2u(which >> 17u, 0x80000000u); tg = 0u; continue;      // it goes on at the node in there which the tree above names
       }
     } else {
       while (tg != 0u) {

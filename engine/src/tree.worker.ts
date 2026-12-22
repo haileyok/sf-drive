@@ -25,9 +25,9 @@ function apart(n: number, box: Float32Array, inst: Float32Array, list: Int32Arra
   const enter = (e: number, i: number, k: number) => { const o = e * 6, x = out[o + 3] - out[o], y = out[o + 4] - out[o + 1], z = out[o + 5] - out[o + 2]; const a = Math.max(0, out[o] - eye[0], eye[0] - out[o + 3]), b = Math.max(0, out[o + 1] - eye[1], eye[1] - out[o + 4]), c = Math.max(0, out[o + 2] - eye[2], eye[2] - out[o + 5]); area[e] = (x * y + y * z + z * x) / (1 + (a * a + b * b + c * c) / (near * near)); from[e] = k; const t = upper.get(list[i * 4 + 1]); if (t && t[k * 10 + 7] > 0) up(e); };
   for (let i = 0; i < n; i++) { const e = count++; for (let c = 0; c < 6; c++) out[e * 6 + c] = box[i * 6 + c]; ids[e] = i; enter(e, i, 0); }
   while (size && count + 7 <= most) {
-    const e = pop(), i = ids[e] & 0x7fff, t = upper.get(list[i * 4 + 1])!, k = from[e], first = t[k * 10 + 7], many = t[k * 10 + 8], m = i * 32 + 12; if (t[(first + many - 1) * 10] > 131071) continue;
+    const e = pop(), i = ids[e] & 0x1ffff, t = upper.get(list[i * 4 + 1])!, k = from[e], first = t[k * 10 + 7], many = t[k * 10 + 8], m = i * 32 + 12; if (t[(first + many - 1) * 10] > 32767) continue;
     for (let q = 0; q < many; q++) {
-      const at = q ? count++ : e, s = (first + q) * 10; ids[at] = (i | (t[s] << 15)) >>> 0;
+      const at = q ? count++ : e, s = (first + q) * 10; ids[at] = (i | (t[s] << 17)) >>> 0;
       for (let g = 0; g < 3; g++) { const x = inst[m + g * 4], y = inst[m + g * 4 + 1], z = inst[m + g * 4 + 2], c = inst[m + g * 4 + 3] + (x * (t[s + 1] + t[s + 4]) + y * (t[s + 2] + t[s + 5]) + z * (t[s + 3] + t[s + 6])) / 2, h = (Math.abs(x) * (t[s + 4] - t[s + 1]) + Math.abs(y) * (t[s + 5] - t[s + 2]) + Math.abs(z) * (t[s + 6] - t[s + 3])) / 2 + 0.002; out[at * 6 + g] = c - h; out[at * 6 + 3 + g] = c + h; }
       enter(at, i, first + q);
     }
