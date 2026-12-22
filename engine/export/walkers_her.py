@@ -355,10 +355,49 @@ class Shape:
 RECIPES = {
     "her_walk": dict(src="cmu/07_01", cyc=dict(many=3, straight=15), lay=dict(), close=.1, steady=.5),
     "her_jog": dict(src="cmu/02_03", cyc=dict(least=.4, many=3, straight=20, half=True), landed=True, lay=dict(run=True, apart=.035, wide=2), close=.45, steady=.5),
-    "her_sprint": dict(src="cmu/104_37", cyc=dict(least=.3, many=3, straight=25, half=True), landed=True, lay=dict(run=True, apart=.03, wide=3), longer=1.15, close=.7,
-                       steady=.5),
+    # the take's left step is the even one (its right one reaches far and sinks): both steps from it, a little quicker, the body over the
+    # foot that comes down (hips 7 cm further ahead, the trunk 7 degrees forward) and rising and sinking 8 to 9 cm
+    "her_sprint": dict(src="cmu/104_37", cyc=dict(least=.3, many=3, straight=25), step="L", faster=1.08, landed=True, ahead=.07, bob=1.25,
+                       lay=dict(run=True, apart=.03, wide=3, lean=7), close=.7, steady=.5),
     "her_stand": dict(src="Neutral_ID", stand=12, lay=dict(feet=dict(L=(-.115, .02, 12), R=(.11, -.02, 14))), sway=(1, .036), close=.0),
 }
+
+
+def one_step(M, keep):
+    """a running cycle from one of its two steps: `keep` (L or R) is the step that stays, the other is it mirrored (left and right change
+    places, x turns over), so that a take with one long and one short step runs evenly. A cycle of moves.cycles runs from the left foot
+    farthest ahead to the right one (the first half, the left step) and on to the left again; the miss where the halves meet is spread over each"""
+    n = len(M["@hips"]); h = n // 2
+    sw = lambda k: k[:-1] + {"L": "R", "R": "L"}[k[-1]] if k[-1] in "LR" else k
+    quat = lambda k: k[0] != "@"
+    mir = lambda k, a: a * ([1, -1, -1, 1] if quat(k) else [-1, 1, 1])
+    def part(k, first):                                                       # the half from M with its end, h + 1 moments
+        a = M[k]; a = np.vstack([a, a[:1]]); q = a[:h + 1] if first else a[h:]
+        if quat(k):
+            q = q * np.sign((q * q[:1]).sum(-1, keepdims=True))
+        return q
+    out = dict(M); arrays = [k for k in M if isinstance(M[k], np.ndarray) and M[k].shape[:1] == (n,)]
+    first = keep == "L"
+    for k in arrays:
+        own, other = part(k, first), mir(k, part(sw(k), first))             # the kept step for this bone, and the mirrored step of its twin
+        A, B = (own, other) if first else (other, own)                        # A runs 0..h, B runs h..n
+        if quat(k):
+            B = B * np.sign((B[:1] * A[-1:]).sum(-1, keepdims=True))
+        w = np.linspace(0, 1, h + 1)[:, None]
+        if first:                                                             # A stays; B ends where A begins
+            end = A[:1] * (np.sign((A[:1] * B[-1:]).sum()) if quat(k) else 1)
+            B = B + (end - B[-1:]) * w + (A[-1:] - B[:1]) * (1 - w)
+        else:                                                                 # B stays; A begins where B ends and ends where B begins
+            end = B[-1:] * (np.sign((B[-1:] * A[:1]).sum()) if quat(k) else 1)
+            A = A + (end - A[:1]) * (1 - w) + (B[:1] - A[-1:]) * w
+        q = np.vstack([A[:h], B[:h]])
+        if quat(k):
+            q = q / np.linalg.norm(q, axis=-1, keepdims=True)
+        out[k] = q
+    half = M["first"] if first else M["secs"] - M["first"]
+    out["speed"] = M["speed"]; out["secs"] = 2 * half; out["first"] = half
+    print(f"   one step: the {keep} one, {half:.3f} s of {M['secs']:.3f} s, the cycle now {2 * half:.3f} s")
+    return out
 
 
 def clips(J, tip, back, only=None):
@@ -376,12 +415,17 @@ def clips(J, tip, back, only=None):
             A = A[::2]                                                                   # four moments a second are enough for standing
         else:
             M = mv.cycles(c, **r["cyc"])
+            if r.get("step"):
+                M = one_step(M, r["step"])
+            if r.get("faster"):                                                          # the same steps, quicker (a sprint has a higher cadence)
+                M = dict(M); M["secs"] /= r["faster"]; M["speed"] *= r["faster"]
             if r.get("landed"):
                 M = mv.landed(M)
+            if r.get("ahead") or r.get("bob"):                                           # the hips further over the feet, or rising and sinking more
+                leg = np.linalg.norm(B.J["shinL"] - B.J["thighL"]) + np.linalg.norm(B.J["footL"] - B.J["shinL"]); M = dict(M)
+                for b in ("@hips", "@thighL", "@thighR"):
+                    a = M[b].copy(); a[:, 2] += r.get("ahead", 0) * M["leg"] / leg; y = a[:, 1]; a[:, 1] = y.mean() + (y - y.mean()) * r.get("bob", 1); M[b] = a
             k = dict(r["lay"]); wide = k.pop("wide", 0)
-            if "longer" in r:                                                            # longer steps at the same pace than the recording's
-                leg = np.linalg.norm(B.J["shinL"] - B.J["thighL"]) + np.linalg.norm(B.J["footL"] - B.J["shinL"])
-                k["stride"] = M["speed"] * M["secs"] * leg / M["leg"] * r["longer"]
             A, meta = mv.lay(B, M, True, B.wide + wide, **k)
         c = out[name] = W.from_matrices(A, J, meta["stride"], meta["seconds"], loop=True, close=r["close"])
         if r.get("steady"):
