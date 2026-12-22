@@ -22,6 +22,7 @@ import tactile
 import kerbs as kb
 import covers as cv
 import gutters as gt
+import potholes as ph
 import sfm
 
 TILES = [(i, j) for i in range(int(RING_A[0] // TILE), int(RING_A[2] // TILE) + 1) for j in range(int(RING_A[1] // TILE), int(RING_A[3] // TILE) + 1)]
@@ -119,6 +120,36 @@ def main(out, box=RING_A):
                                                     for k, v in GU.items()]
     print(f"gutters: {gstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in GU.items())
           + f"; road cut in {len(cut)} meshes, {sum(len(m.F) for m in road_was)} -> {sum(len(cut.get(id(m), m).F) for m in road_was)} t; {time.time() - t0:.1f} s", flush=True)
+    # the paint's shapes, the patches' outlines and the collars round lids, worked out before the potholes, which keep off them
+    B = pt.bands((x0, z0, x1, z1), pad=0)
+    ways = {}
+    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR), ways)
+    ot = pt.others([m for t in TILES for m in marks[t]], B)
+    cuts = []
+    for m in (m for t in TILES for m in Wr[t] if m.name == "patch"):
+        tone = np.floor(m.uv[:, 1] / 64)
+        for p in polys(footprint([m], up=0.0), 0.05):
+            inside = shapely.contains_xy(p.buffer(0.01), m.V[:, 0], m.V[:, 2])
+            cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
+    road_plan = R.buffer(0)
+    col = cv.collars(C, road_plan, rng)
+    cuts += [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
+    conc = [p for p, k in col if k == "concrete"]
+    (out / "covers.json").write_text(json.dumps({"dips": cv.dips(C, road_plan, rng)}))
+    # potholes: in old asphalt in the wheel paths, off paint, patches, lids, rails and gutters; the open ones cut out of the road
+    rails = [m for t in TILES for m in marks[t] if m.material == "rail"]
+    avoid = shapely.union_all([shapely.union_all([p for v in list(cw.values()) + list(ot.values()) for p in v]).buffer(0.1),
+                               shapely.union_all([p for p, _ in cuts] + conc).buffer(0.15), shapely.union_all([c.plan for c in C]).buffer(0.5),
+                               shapely.union_all(gchunks).buffer(0.3) if gchunks else shapely.Polygon(),
+                               footprint(rails, up=0.0).buffer(0.3) if rails else shapely.Polygon()])
+    holes = ph.place(R, avoid, [m for t in TILES for m in Wr[t]], np.random.default_rng(13), box)
+    hr = Heights(road)
+    PH, hplan, hstat = ph.build(holes, lambda x, z: hr(x, z)[0])
+    cut2 = gt.cut(road, [p for q in hplan for p in polys(shapely.make_valid(q), 1e-6)])
+    now = {id(m): cut.get(id(m), m) for m in road_was}
+    cut = {k: cut2.get(id(v), v) for k, v in now.items() if cut2.get(id(v), v) is not v or k in cut}
+    road = [cut.get(id(m), m) for m in road_was] + road[len(road_was):]
+    print(f"potholes: {hstat}; " + ", ".join(f"{k} {len(v['index'])} t" for k, v in PH.items()) + f"; {time.time() - t0:.1f} s", flush=True)
     # the warning plates, rebuilt with their domes
     d = tactile.domes([m for t in TILES for m in G[t]], box)
     plates, pplan = d if d is not None else ({}, shapely.Polygon())
@@ -143,10 +174,6 @@ def main(out, box=RING_A):
                 keep.append(dict(name=m.name, material=m.material, position=m.V - [t[0] * TILE, 0, t[1] * TILE], normal=m.N, index=m.F))
         sfm.write(out / f"{t[0]}_{t[1]}.sfm", keep)
     # paint: whole bars and lines, 2.5 mm thick on the road's triangles (the gutters' too)
-    B = pt.bands((x0, z0, x1, z1), pad=0)
-    ways = {}
-    cw = pt.crosswalks(B, R.buffer(-pt.CLEAR), ways)
-    ot = pt.others([m for t in TILES for m in marks[t]], B)
     P = pt.meshes(pt.Road(road), {k: cw.get(k, []) + ot.get(k, []) for k in set(cw) | set(ot)}, pt.Lanes([m for t in TILES for m in Wr[t]]), ways)
     print(f"paint: {len(B)} crosswalks, {sum(map(len, cw.values()))} bars and lines, {sum(map(len, ot.values()))} other shapes; "
           + ", ".join(f"{k} {len(v[2])} t" for k, v in P.items()) + f"; {time.time() - t0:.1f} s", flush=True)
@@ -160,19 +187,8 @@ def main(out, box=RING_A):
         d = pt.drape_tris(rd, np.concatenate([m.V[m.F][:, :, [0, 2]] for m in tar]), np.concatenate([m.uv[m.F] for m in tar]), 0.001)
         if d is not None:
             extra.append(dict(name="tar", material="tar", position=d[0], normal=d[1], index=d[2], uv=d[3].astype(np.float32)))
-    # utility cuts and patches: each its own slab of newer asphalt 4 mm proud of the road, its age (0 new .. 7 as old as the road) as a tint
-    cuts = []
-    for m in (m for t in TILES for m in Wr[t] if m.name == "patch"):
-        tone = np.floor(m.uv[:, 1] / 64)
-        for p in polys(footprint([m], up=0.0), 0.05):
-            inside = shapely.contains_xy(p.buffer(0.01), m.V[:, 0], m.V[:, 2])
-            cuts.append((p.simplify(0.003), float(np.median(tone[inside])) if inside.any() else 3.0))
-    # collars round some lids in the road: newer asphalt (a patch like the others) or concrete, both 4 mm proud, the lid a little below
-    road_plan = R.buffer(0)
-    col = cv.collars(C, road_plan, rng)
-    cuts += [(p, float(rng.uniform(1.5, 6.5))) for p, k in col if k == "asphalt"]
-    conc = [p for p, k in col if k == "concrete"]
-    (out / "covers.json").write_text(json.dumps({"dips": cv.dips(C, road_plan, rng)}))
+    # utility cuts and patches (their outlines worked out above): each its own slab of newer asphalt 4 mm proud of the road, its age (0 new ..
+    # 7 as old as the road) as a tint; collars round some lids, of newer asphalt (a patch like the others) or concrete
     Vs, Ns, Fs, Cs, n0 = [], [], [], [], 0
     for p, tone in cuts:
         v, nn, f = pt.drape(rd, p, 0.004)
@@ -198,7 +214,8 @@ def main(out, box=RING_A):
     mats = {"slab": "walk", "slab side": "walk", "joint": "joint", "bed soil": "soil", "bed side": "walk", "box floor": "joint", "kerb": "kerb", "kerb steel": "kerb_steel", **{k: k for k in P}}
     sfm.write(out / "fine.sfm", [dict(name=k, material=mats[k], position=v[0], normal=v[1], index=v[2], **({"color": v[3]} if len(v) > 3 else {}))
                                  for k, v in M.items() if v is not None] + [dict(name=k, material=mats[k], **v) for k, v in K.items()]
-              + [dict(name=k, material="gutter" if k == "gutter" else "asphalt", **v) for k, v in GU.items()] + extra)
+              + [dict(name=k, material="gutter" if k == "gutter" else "asphalt", **v) for k, v in GU.items()]
+              + [dict(name=k, material={"pothole": "pothole", "pothole fill": "patch"}.get(k, "asphalt"), **v) for k, v in PH.items()] + extra)
     print(f"written {out}; {time.time() - t0:.1f} s", flush=True)
 
 
