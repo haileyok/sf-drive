@@ -252,7 +252,7 @@ fn sixteenths() -> vec2u { return (env.size.xy + 31u) / 32u; }
   }
   {
     indoors = room; let c = come(o, l, width, fan, what == 0u); var L = c.L; if (bad(L)) { L = vec3f(0.0); }
-    if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); return; }
+    if (what == 0u) { if (tolds > 0u) { note(); } let i = seen_at(px) + 2u; let was = bitcast<vec4f>(seen[i]); seen[i] = bitcast<vec4u>(was + vec4f(weight * L, 0.0)); if (stirred) { seen[i - 1u].z |= 8u; } return; }      // 8: what one sees mirrored here moves
     if (what == 1u) {
       L = tame(L); if (x.own) { let f = parts(x.s, x.k, -x.d, l, x.thin); let D = L * f.matt / r.pdf * PI * select(vec3f(1.0), x.tint, dot(x.s.n, l) < 0.0); let S = L * f.mirror / r.pdf * x.to_spec; if (!bad(D) && !bad(S)) { noisy[at] += vec4f(D, 0.0); let was = noisy[at + 1u]; noisy[at + 1u] = vec4f(was.rgb + S, max(was.w, select(0.0, 1.0, stirred))); } }
       if (mine) { noisy[third(b)] = select(vec4f(l, 0.0), vec4f(c.p, bitcast<f32>((to_oct(c.n) & 0xfffffffeu) | select(0u, 1u, indoors))), c.some); noisy[third(b + vec2u(1u, 0u))] = vec4f(L, r.pdf); noisy[third(b + vec2u(0u, 1u))] = vec4f(1.0 + f32((px.x & 1u) + (px.y & 1u) * 2u), c.t, select(0.0, 1.0, c.some), select(0.0, 1.0, stirred)); }

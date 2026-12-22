@@ -44,13 +44,15 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   if (w > 0.02) { hd /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { hd = D; hm = M; hx = vec4f(l1.x, l1.x * l1.x, 1.0, D.w); }
   // has the light itself changed? What the neighbourhood finds now against what the same neighbourhood remembers; if they differ by more than chance, forget faster (head lamps, shadows
   // of cars). Neighbours share their rays (share in live.wgsl), so 25 of them are no more than about five finds. A new place has only its neighbours to tell how rough the picture is.
-  let there = vec2i(floor(b.xy - env.shift.zw)) - vec2i(g.xy); let young = len < 6.0; var stir = 0.0; var sum = 0.0; var sq = 0.0; var past_ = 0.0; var pn = 0.0; var cn = 0.0;
+  let there = vec2i(floor(b.xy - env.shift.zw)) - vec2i(g.xy); let young = len < 6.0; var stir = 0.0; var sum = 0.0; var sq = 0.0; var past_ = 0.0; var pn = 0.0; var cn = 0.0; var vs = 0.0; var vq = 0.0;
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
     let q = vec2i(g.xy) + vec2i(x, y); if (any(q < vec2i(0)) || any(q >= vec2i(n))) { continue; } let k = (u32(q.y) * n.x + u32(q.x)) * 3u; let z = seen[k]; if (abs(bitcast<f32>(z.x) - t) > 0.03 * t || dot(from_oct(z.y), nn) < 0.9 || seen[k + 1u].w != id) { continue; }
-    let l = min(lum(a[k].rgb), hiD * 4.0 + 1e-6); sum += l; sq += l * l; cn += 1.0; stir += a[k + 1u].w; if (young) { continue; } let qw = q + there; if (any(qw < vec2i(0)) || any(qw >= vec2i(n))) { continue; } let kw = (u32(qw.y) * n.x + u32(qw.x)) * 3u; if (was[kw + 2u].z > 3.0 && seenWas[kw + 1u].w == id) { past_ += lum(was[kw].rgb); pn += 1.0; }
+    let l = min(lum(a[k].rgb), hiD * 4.0 + 1e-6); sum += l; sq += l * l; cn += 1.0; vs += a[k].w; vq += a[k].w * a[k].w; stir += a[k + 1u].w; if (young) { continue; } let qw = q + there; if (any(qw < vec2i(0)) || any(qw >= vec2i(n))) { continue; } let kw = (u32(qw.y) * n.x + u32(qw.x)) * 3u; if (was[kw + 2u].z > 3.0 && seenWas[kw + 1u].w == id) { past_ += lum(was[kw].rgb); pn += 1.0; }
   } }
   let mean = sum / max(cn, 1.0); let vary = max(0.0, sq / max(cn, 1.0) - mean * mean);
   if (len > 6.0 && cn > 8.0 && pn > 8.0) { let h = past_ / pn; let off = abs(mean - h); len = mix(len, 2.0, smoothstep(3.0, 6.0, off / (sqrt(vary / cn) * select(2.8, 1.2, rough < 0.3) + 0.03 * h + 1e-6))); }
+  // whether the sun reaches this place: what is remembered must fit what is found all round, or the shadows of those who walk are wiped away
+  if (cn > 5.0) { let m = vs / cn; let e = sqrt(max(0.0, vq / cn - m * m)); hd.w = clamp(hd.w, m - e, m + e); }
   // light that comes from things that move, or is taken away by them, is remembered for a shorter time (M.w: the share of rays that met such things)
   M.w = mix(hm.w, min(1.0, stir / max(cn, 1.0)), 0.25); len = min(len, mix(env.live.x, 5.0, clamp(M.w * 3.0, 0.0, 1.0) * select(0.6, 1.0, id == 0u)));
   // mirrored light moves with the eye, so it may remember less the smoother the surface and the faster the eye
@@ -75,7 +77,7 @@ fn env_ab(rough: f32, nv: f32) -> vec2f { let r = rough * vec4f(-1.0, -0.0275, -
   c += sun * env.sunLight.rgb * D.w; c = add.rgb + T * c * add.w;
   if (view == 1u) { c = D.rgb; } else if (view == 2u) { c = M.rgb; } else if (view == 3u) { c = vec3f(D.w) * 5000.0; } else if (view == 4u) { c = base * 5000.0; } else if (view == 5u) { c = (nn * 0.5 + 0.5) * 5000.0; } else if (view == 6u) { c = vec3f(a[i + 2u].z / 32.0) * 5000.0; }
   if (view == 8u) { c = vec3f(b.w) * 5000.0; } else if (view == 9u) { c = f0 * 5000.0; } else if (view == 10u) { c = add.rgb; }
-  textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), select(t, -t, M.w > 0.015)));      // a minus: something that moves has a part in its light
+  textureStore(to, g.xy, vec4f(min(c, vec3f(65000.0)), select(t, -t, M.w > 0.015 || (s1.z & 8u) != 0u)));      // a minus: something that moves has a part in its light
 }
 
 fn soft(c0: vec3f, k: f32) -> vec3f { let l = lum(c0) * k; let c = c0 * min(1.0, 80.0 / max(l, 1e-9)); return c * k / (1.0 + min(l, 80.0)); }
@@ -104,16 +106,20 @@ const KEEN = vec4f(2.4, 2.0, 48.0, 10.0);
     var h = past(vec2f(a12.x, a0.y), ex) * (w12.x * w0.y) + past(vec2f(a0.x, a12.y), ex) * (w0.x * w12.y) + past(a12, ex) * (w12.x * w12.y) + past(vec2f(a3.x, a12.y), ex) * (w3.x * w12.y) + past(vec2f(a12.x, a3.y), ex) * (w12.x * w3.y); h /= (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y);
     let still = length((bu - uv) * vec2f(N)) < 0.02; let gm = select(1.9, 1.8, still); let lo = mean - sd * gm; let hi = mean + sd * gm; let hy = ycc(max(h.rgb, vec3f(0.0))); let mid = (lo + hi) * 0.5; let e = (hi - lo) * 0.5 + 1e-5; let dv = abs((hy - mid) / e); let mx = max(dv.x, max(dv.y, dv.z)); var hc = select(hy, mid + (hy - mid) / mx, mx > 1.0);
     // while nothing moves, what isn't there in this frame may be there in the next: tubes and wires thinner than a traced pixel
+    var moves = false;
     if (still) {
-      var glows = false; var moves = false; let me = vec2i(at);
-      for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w) != 0u; } }
+      var glows = false; let me = vec2i(at);
+      for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let q = vec2u(clamp(me + vec2i(x, y), vec2i(0), vec2i(n) - 1)); let j = (q.y * env.size.x + q.x) * 3u + 1u; let z = seen[j]; let zw = seenWas[j]; glows |= ((z.z | zw.z) & 0x10000u) != 0u; moves |= (z.w | zw.w | ((z.z | zw.z) & 8u)) != 0u; } }
       let held = floor(textureLoad(old, g.xy, 0).a / 64.0); g15 = select(max(0.0, held - 1.0), 24.0, glows); if (g15 > 0.0 && !moves) { hc = mix(hc, hy, 0.96); }
       // nor may leaves run together: what the last frames gathered is cut back to what this one happens to find round here only where something can have changed
       let was = ycc(max(past(bu, ex).rgb, vec3f(0.0))); if (calm && !open_ && !moves && abs(was.x - mean.x) < 0.5 * max(was.x, mean.x)) { hc = hy; }
     }
     let keen = select(sumM, sumS, still); let kn = select(mostM, mostS, still); let fresh = (keen + sum * 0.03) / (kn + w * 0.03); let gain = min(kn, 1.0) + 0.01;       // gain: how much this frame has to say about this very place
     let full = select(KEEN.w, KEEN.z, still) * min(1.0, 3.14159 / (select(km, ks, still))); let had = min(select(h.a % 64.0, textureLoad(old, g.xy, 0).a % 64.0, still), full);
-    k = gain / (had + gain); if (mx > 1.0 && !still) { k = max(k, 0.09 * min(1.0, gain * 2.0)); } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(had + gain, 63.0) + 64.0 * g15));
+    k = gain / (had + gain); if (mx > 1.0 && !still) { k = max(k, 0.09 * min(1.0, gain * 2.0)); }
+    // what is remembered has nothing to do with what is here now: something went away. Then this frame counts, even if it found nothing very near
+    let wx = vec2u(clamp(b.xy, vec2f(0.0), n - 1.0)); let left_ = seen[(u32(np.y) * env.size.x + u32(np.x)) * 3u + 1u].w == 0u && seenWas[(wx.y * env.size.x + wx.x) * 3u + 1u].w != 0u;      // somebody stood here one frame ago
+    if (!still || moves) { k = max(k, smoothstep(1.6, 3.0, mx) * 0.8); } if (left_) { k = max(k, 0.9); } c = mix(hc, fresh, k); textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), min(select(had, had * (1.0 - k), k > 0.3) + gain, 63.0) + 64.0 * g15));
   } else { textureStore(to, g.xy, vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 0.3)); }
   out_[g.y * N.x + g.x] = vec4f(hard(max(rgb(c), vec3f(0.0)), ex), 1.0);
 }
