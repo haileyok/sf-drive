@@ -101,6 +101,10 @@ export class Wear extends MaterialPluginBase {
             float lod = log2(max(max(length(px), fwidth(vPositionW.y)) / lmRoom.x * float(textureSize(lmRooms, 0).x), 1.0)), pic = lmPick[int(mod(code, 4.0))];
             surfaceAlbedo = lm_room(vec3(at, pic), lod) * 0.4;
             lm_in = lm_room(vec3(at, pic + 1.0), lod) * mod(floor(code * 0.25), 2.0) * mix(vec3(1.0, 0.78, 0.53), vec3(0.94, 0.97, 1.0), hue) * lmRoom.w;
+            // glass reflects more the flatter one looks at it (Schlick, n = 1.5): what comes through from the room is that much less, by day and by night,
+            // the reflection itself is the material's own, from its roughness
+            float lm_f = 0.04 + 0.96 * pow(1.0 - clamp(dot(lm_v, lm_n), 0.0, 1.0), 5.0);
+            surfaceAlbedo *= 1.0 - lm_f; lm_in *= 1.0 - lm_f;
           }`,
           CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `finalEmissive = finalEmissive * vGlow + lm_in;
           if (lmLamp.x + lmLamp.y + lmLamp.z > 0.0) {
