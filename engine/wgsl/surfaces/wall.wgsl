@@ -1,14 +1,112 @@
 // Walls, roofs and trim of the houses (part houses): one of the tiling layers of the facades, tinted per vertex.
 // uv is in pictures (metres / m.p[0]), so the pictures tile as they come. The pictures are grey with a mean of 0.5 (brick and slats keep their own colour):
-// m.p[1] is how much a white tint brightens them, so that tint times picture times gain is the reflectance. col.rgb: tint, col.a: wear 0..1.
-// x: layer | seed << 8 | height above the ground in decimetres (or a sign's mark) << 16 | wear << 24, all of the triangle's first corner.
+// m.p[1] is how much a white tint brightens them, so that tint times picture times gain is the reflectance. m.p[2]: the layer (LAYERS in layers.ts).
+// col.rgb: tint. col.a: height above the pavement, col.a * 255 * 0.15 - 2 metres.
+// x, all of the triangle's first corner: layer | seed << 8 | byte 2 << 16 | wear 0..127 << 24 | under a sill << 31. Where bit 31 is set byte 2 is the height of the
+// sill's underside above the pavement (as col.a), else the height in decimetres or a sign's mark.
+// What a street does to a wall is drawn here: a dirty band at its foot with splashes, patches of other paint over cleaned tags, streaks under sills and from rain,
+// dirt on the ledges of trim and paint flaking from it, and large unevenness in every coat.
+
+/** Streaks that run down: noise drawn out up and down, k across per metre. */
+fn wall_streak(p: vec3f, k: f32) -> f32 { return noise3(vec3f(p.x * k, p.y * 0.3, p.z * k)); }
+
 fn surface_wall(h: Hit, m: Material) -> Surface {
   let c = tex_color(m.color, h.uv, h.ddx, h.ddy);
   let d = tex_detail(m.detail, h.uv, h.ddx, h.ddy);
   var s = default_surface(h);
-  s.base = clamp(c.rgb * m.p[1] * h.col.rgb * m.base, vec3f(0.02), vec3f(0.85));
-  s.n = normal_from(h, d.xy * 2.0 - 1.0, m.bump);
-  s.rough = clamp(d.b * m.rough, 0.04, 1.0);
+  let layer = u32(m.p[2] + 0.5);
+  let seed = f32((h.x >> 8u) & 255u);
+  let wear = f32((h.x >> 24u) & 127u) / 127.0;
+  let hag = h.col.a * 255.0 * 0.15 - 2.0;
+  let P = h.p + vec3f(seed * 7.13, 0.0, seed * 3.71);
+  let up = h.ng.y;
+  let roof = layer >= 15u && layer <= 19u;
+  let wall = (1.0 - smoothstep(0.35, 0.6, abs(up))) * select(1.0, 0.0, roof);
+  let fine = clamp(1.0 - h.px * 20.0, 0.0, 1.0);
+  let mid = clamp(1.0 - h.px * 4.0, 0.0, 1.0);
+
+  var base = c.rgb * m.p[1] * h.col.rgb * m.base;
+  var rough = d.b * m.rough;
+  var bump = m.bump;
+  var tilt = vec3f(0.0);
+  if (layer >= 4u && layer <= 7u) { bump *= 1.6; }
+
+  // no coat is even: large soft blotches, a little warmer or cooler
+  let big = noise3(P * 0.31) - 0.5 + 0.5 * (noise3(P * 1.3 + vec3f(5.0)) - 0.5);
+  base *= vec3f(1.0 + 0.16 * big, 1.0 + 0.14 * big, 1.0 + 0.11 * big);
+
+  if (layer == 3u) {
+    // trim: brushed paint over wood, sheet metal or cast stone, never flat
+    base *= 1.0 + (noise3(P * 2.7) - 0.5) * 0.16 + (noise3(P * 11.0) - 0.5) * 0.08 * fine;
+    tilt = (vec3f(noise3(P * 5.0), noise3(P * 5.0 + vec3f(17.0)), noise3(P * 5.0 + vec3f(31.0))) - 0.5) * 0.1;
+    // dirt settles on what faces up, more where the house is worn
+    let dirt = smoothstep(0.5, 0.85, up) * (0.35 + 0.4 * wear) * (0.6 + 0.4 * noise3(P * 3.0));
+    base *= 1.0 - dirt * vec3f(0.55, 0.58, 0.62);
+    rough = mix(rough, 1.0, dirt);
+    // flakes: the paint gone from small spots, the grey coat under it or bare wood
+    let fl = noise3(P * 9.0) * 0.65 + noise3(P * 31.0) * 0.35;
+    let flake = smoothstep(0.8 - 0.08 * wear, 0.83 - 0.08 * wear, fl) * smoothstep(0.55, 0.7, noise3(P * 0.9 + vec3f(9.0))) * fine * (0.4 + wear);
+    base = mix(base, vec3f(0.22, 0.2, 0.17), flake * 0.8);
+    rough = mix(rough, 0.95, flake);
+  }
+
+  // patches of other paint up to 2.6 m: tags painted over, repairs. In cells 2.3 m along the wall, more of them where the house is worn
+  if (wall > 0.5 && hag < 2.6 && hag > 0.04) {
+    let al = normalize(vec2f(-h.ng.z, h.ng.x) + vec2f(1e-5, 0.0));
+    let sa = dot(P.xz, al);
+    let cell = floor(sa / 2.3);
+    let row = floor(dot(P.xz, vec2f(h.ng.x, h.ng.z)) * 0.5 + 0.25);
+    let r = hash3(vec3f(cell, seed + row * 17.0, 11.0));
+    if (r.x < 0.16 + 0.3 * wear) {
+      let r2 = hash3(vec3f(cell, seed + row * 17.0, 23.0));
+      let cx = (cell + 0.15 + 0.7 * r.y) * 2.3;
+      let edge = 0.015 * (noise3(P * 23.0) - 0.5);
+      if (abs(sa - cx) < 0.3 + 0.7 * r.z + edge && hag < 0.7 + 1.6 * r2.x + edge) {
+        let flat_ = h.col.rgb * m.p[1] * 0.5 * m.base;
+        var pc = flat_ * select(0.84, 1.12, r2.y < 0.25);
+        if (r2.y >= 0.5 && r2.y < 0.75) { pc = select(vec3f(0.3, 0.3, 0.29), vec3f(0.44, 0.4, 0.33), r2.z < 0.5); }
+        if (r2.y >= 0.75) { pc = select(vec3f(0.12, 0.11, 0.1), vec3f(0.55, 0.53, 0.49), r2.z < 0.4); }
+        base = pc * mix(1.0, clamp(lum(c.rgb) * 2.0, 0.6, 1.4), 0.35);
+        rough = 0.8;
+      }
+    }
+  }
+
+  // the foot of the wall: splashed from the pavement, kicked and wiped. A dark band about 40 cm high with a ragged top, darkest at the bottom, specks above it
+  if (wall > 0.0 && hag < 1.2) {
+    let hz = vec3f(P.x, 0.0, P.z);
+    let top = 0.4 + (noise3(hz * 1.9) - 0.5) * 0.24 + (noise3(hz * 7.0 + vec3f(3.0)) - 0.5) * 0.08 * mid;
+    let band = (1.0 - smoothstep(top - 0.15, top + 0.04, hag)) * wall;
+    let foot = (1.0 - smoothstep(0.0, 0.16, hag)) * wall;
+    let k = ((0.5 + 0.3 * wear) * band * (0.65 + 0.7 * noise3(P * 4.0)) + 0.3 * foot);
+    base *= 1.0 - clamp(k, 0.0, 0.85) * vec3f(0.6, 0.63, 0.68);
+    rough = mix(rough, 1.0, band * 0.5);
+    let sp = smoothstep(0.69, 0.75, noise3(P * 41.0)) * (1.0 - smoothstep(0.05, 0.6 + 0.25 * noise3(hz * 3.0), hag)) * wall * fine;
+    base *= 1.0 - 0.5 * sp;
+  }
+
+  // under a sill: what rain washes off it runs down in streaks, and a shadow of dirt just under it
+  if ((h.x & 0x80000000u) != 0u && wall > 0.0) {
+    let below = max(f32((h.x >> 16u) & 255u) * 0.15 - 2.0 - hag, 0.0);
+    let st = smoothstep(0.42, 0.78, wall_streak(P, 7.0)) * exp(-below * 1.3) * (0.35 + 0.65 * wear);
+    let k = clamp(st * 0.85 + exp(-below * 7.0) * 0.15, 0.0, 0.75) * wall;
+    base *= 1.0 - k * vec3f(0.55, 0.57, 0.6);
+    rough = mix(rough, 1.0, k * 0.5);
+  }
+
+  // rain down the whole face, faint
+  base *= 1.0 - smoothstep(0.55, 0.9, wall_streak(P, 2.2)) * wall * (0.04 + 0.08 * wear);
+
+  // wet: the foot soaks it up, and what faces up
+  if (env.wet > 0.0) {
+    let w = env.wet * max((1.0 - smoothstep(0.0, 0.5, hag)) * wall, smoothstep(0.5, 0.9, up) * select(1.0, 0.6, roof));
+    base *= 1.0 - 0.35 * w;
+    rough = mix(rough, 0.25, w * 0.6);
+  }
+
+  s.base = clamp(base, vec3f(0.02), vec3f(0.85));
+  s.n = normalize(normal_from(h, d.xy * 2.0 - 1.0, bump) + tilt);
+  s.rough = clamp(rough, 0.04, 1.0);
   s.metal = 0.0;
   s.f0 = 0.04;
   return s;

@@ -28,6 +28,20 @@ const BLOCK = [700, 2010, 960, 2260], RING = { A: 25, B: 120, C: 400 };
 /** Beyond this many metres from the block houses come at the generator's coarsest level: walls simplified to 0.8 m, no cornices, roofs from the outline (a pixel there is 0.9 m). */
 const FAR2 = 1500;
 const EYE = [797, 2193], LOOK = (135 * Math.PI) / 180, WIDE = (Number(process.env.WIDE ?? 44) * Math.PI) / 180;
+/**
+ * The height of the pavement (round7 height.json and .bin: a grid of u16 at road level, a kerb's height to add behind kerbs), bilinear, in the scene's coordinates. Walls get
+ * their height above it in col.a, for the dirt that gathers at their foot and the streaks under sills (wall.wgsl).
+ */
+const HGT = JSON.parse(readFileSync(join(R7, "data/height.json"), "utf8")) as { x0: number; z0: number; step: number; nx: number; nz: number; base: number; scale: number; curb: number };
+const HGT_A = (() => { const b = readFileSync(join(R7, "data/height.bin")); return new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); })();
+function pavement(x: number, z: number) {
+  const fx = Math.min(HGT.nx - 1.001, Math.max(0, (x + ORIGIN[0] - HGT.x0) / HGT.step)), fz = Math.min(HGT.nz - 1.001, Math.max(0, (z + ORIGIN[2] - HGT.z0) / HGT.step));
+  const i = Math.floor(fx), k = Math.floor(fz), u = fx - i, v = fz - k, A = HGT_A, n = HGT.nx;
+  const q = (A[k * n + i] * (1 - u) + A[k * n + i + 1] * u) * (1 - v) + (A[(k + 1) * n + i] * (1 - u) + A[(k + 1) * n + i + 1] * u) * v;
+  return HGT.base + q * HGT.scale + HGT.curb - ORIGIN[1];
+}
+/** Height above the pavement as wall.wgsl reads it from col.a and from the sill byte of x: 15 cm steps from 2 m under it to 36 m over it. */
+const hagByte = (h: number) => Math.max(0, Math.min(255, Math.round((h + 2) / 0.15)));
 const args = process.argv.slice(2), ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "ABCD", DRY = args.includes("--dry");
 
 // ------------------------------------------------------------------------------------------------ growing arrays
@@ -78,12 +92,14 @@ function mat(name: string, m: Record<string, unknown>) {
 }
 const pic = (file: string) => (part ? part.picture(join(TEX, file)) : file);
 /** The tiling layers: colour and detail pictures, metres per picture in p[0], how bright a white tint makes them in p[1] (the pictures are grey with a mean of 0.5). */
+const wallMats = new Set<number>();
 function layerMat(l: number): number {
   const L = LAYERS[l];
-  if (L.size > 0) return mat(L.name, { family: "wall", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [L.size, L.gain, l, 0, 0, 0, 0, 0, 0, 0, 0, 0] });
+  if (L.size > 0) return asWall(mat(L.name, { family: "wall", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [1, 1, 1], rough: 1, metal: 0, bump: 1, p: [L.size, L.gain, l, 0, 0, 0, 0, 0, 0, 0, 0, 0] }));
   // doors, garage doors, ornament and the sheets of names: pictures over the whole thing, tinted
   return mat(L.name, { family: "pbr", color: pic(`${L.name}_c.webp`), detail: pic(`${L.name}_d.png`), base: [Math.min(0.85, L.gain * 0.42)].flatMap((g) => [g, g, g]), rough: 1, metal: 0, bump: 1 });
 }
+const asWall = (m: number) => (wallMats.add(m), m);
 const M = {
   metal: () => mat("metal", { family: "pbr", base: [0.85, 0.85, 0.85], rough: 0.38, metal: 1 }),
   furniture: () => mat("furniture", { family: "pbr", base: [0.8, 0.8, 0.8], rough: 0.6, metal: 0 }),
@@ -139,12 +155,35 @@ function solid(out: Mesh, g: Gen, ox: number, oz: number, boards: Board[] | null
         const nx = N[v * 4] / 127, ny = N[v * 4 + 1] / 127, nz = N[v * 4 + 2] / 127, nl = Math.hypot(nx, ny, nz) || 1;
         n[0] = nx / nl; n[1] = ny / nl; n[2] = nz / nl;
         c[0] = T[v * 4]; c[1] = T[v * 4 + 1]; c[2] = T[v * 4 + 2]; c[3] = D[v * 4 + 3];
-        out.vert(p, n, size > 0 ? U[v * 2] / size : U[v * 2], size > 0 ? U[v * 2 + 1] / size : U[v * 2 + 1], c, D[v * 4] | (D[v * 4 + 1] << 8) | (D[v * 4 + 2] << 16) | (D[v * 4 + 3] << 24));
+        out.vert(p, n, size > 0 ? U[v * 2] / size : U[v * 2], size > 0 ? U[v * 2 + 1] / size : U[v * 2 + 1], c, D[v * 4] | (D[v * 4 + 1] << 8) | (D[v * 4 + 2] << 16) | ((D[v * 4 + 3] >> 1) << 24));
       }
       vs[k] = map[v];
     }
     out.tri(vs[0], vs[1], vs[2], m);
   }
+}
+
+/**
+ * After a house is made: the vertices of its walls, trim and roofs (family wall) get their height above the pavement in col.a (hagByte), and the walls made here (windows), which
+ * have no wear from the generator, the house's own.
+ */
+const hagLow: number[] = [];
+function grounded(out: Mesh, f0: number) {
+  const I = out.idx.a, Mt = out.mats.a, P = out.pos.a, C = out.col.a, X = out.x.a, f1 = out.idx.n / 3, ws: number[] = [];
+  for (let f = f0; f < f1; f++) if (wallMats.has(Mt[f])) { const w = (X[I[f * 3]] >>> 24) & 127; if (w) ws.push(w); }
+  ws.sort((a, b) => a - b);
+  const wm = ws.length ? ws[ws.length >> 1] : 40;
+  let low = Infinity;
+  for (let f = f0; f < f1; f++) {
+    if (!wallMats.has(Mt[f])) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = I[f * 3 + k], h = P[v * 3 + 1] - pavement(P[v * 3], P[v * 3 + 2]);
+      C[v * 4 + 3] = hagByte(h);
+      if (h < low) low = h;
+      if (!((X[v] >>> 24) & 127)) X[v] = ((X[v] & 0x80ffffff) | (wm << 24)) >>> 0;
+    }
+  }
+  if (low < Infinity) hagLow.push(low);
 }
 
 const flips = [0, 0];
@@ -214,16 +253,28 @@ function windows(out: Mesh, g: Gen, ox: number, oz: number, fine: boolean, own: 
       const x0 = Math.max(U0, i * cw + (cw - ow) / 2), x1 = Math.min(U1, i * cw + (cw + ow) / 2), y0 = Math.max(V0, j * ch + sill), y1 = Math.min(V1, j * ch + sill + oh);
       if (x1 - x0 > 0.08 && y1 - y0 > 0.08) ops.push([x0, x1, y0, y1, fh(i * 3.7 + j * 11.3 + seed * 1.31)]);
     }
-    // the wall around them, in bands
+    // the wall around them, in bands. Under a window (not in shop fronts) the wall is marked for the streaks that rain washes off its sill: bit 31 of x, and the height of the
+    // sill's underside above the pavement in place of the height byte (wall.wgsl)
     const ys = [...new Set([V0, V1, ...ops.flatMap((o) => [o[2], o[3]])])].sort((p, q) => p - q), xs = [...new Set([U0, U1, ...ops.flatMap((o) => [o[0], o[1]])])].sort((p, q) => p - q);
+    const drips = !shop && !curtain && fine, under = (xm: number, yt: number) => {
+      let best = -1;
+      if (drips) for (let q = 0; q < ops.length; q++) { const o = ops[q]; if (xm > o[0] && xm < o[1] && o[2] >= yt - 1e-4 && o[2] - yt < 3.5 && (best < 0 || o[2] < ops[best][2])) best = q; }
+      return best;
+    };
+    const xOf = (q: number, xm: number) => {
+      if (q < 0) return wallX;
+      const p = pt(xm, ops[q][2] - cas * 0.8, 0);
+      return (wallX | (hagByte(p[1] - pavement(p[0], p[2])) << 16) | 0x80000000) >>> 0;
+    };
     for (let j = 0; j + 1 < ys.length; j++) {
       const ym = (ys[j] + ys[j + 1]) / 2;
-      let run = -1;
+      let run = -1, owner = -1;
       for (let i = 0; i + 1 < xs.length; i++) {
-        const xm = (xs[i] + xs[i + 1]) / 2, hole = ops.some((o) => xm > o[0] && xm < o[1] && ym > o[2] && ym < o[3]);
-        if (!hole && run < 0) run = i;
-        if ((hole || i + 2 === xs.length) && run >= 0) { const e = hole ? i : i + 1; flat(xs[run], xs[e], ys[j], ys[j + 1], 0, tint, wallMat, wallX, size); run = -1; }
+        const xm = (xs[i] + xs[i + 1]) / 2, hole = ops.some((o) => xm > o[0] && xm < o[1] && ym > o[2] && ym < o[3]), q = hole ? -1 : under(xm, ys[j + 1]);
+        if (run >= 0 && (hole || q !== owner)) { flat(xs[run], xs[i], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[i]) / 2), size); run = -1; }
+        if (!hole && run < 0) { run = i; owner = q; }
       }
+      if (run >= 0) flat(xs[run], xs[xs.length - 1], ys[j], ys[j + 1], 0, tint, wallMat, xOf(owner, (xs[run] + xs[xs.length - 1]) / 2), size);
     }
     for (const [x0, x1, y0, y1, hh] of ops) {
       const R = rev > 0 ? rev : shop ? 0.02 : 0.05;
@@ -788,12 +839,13 @@ function along(cs: number[][], len: number, n: number) {
 }
 let signLights = [0, 0, 0, 0];
 /**
- * Point lights along neon: for a letter 2 or 3 along its strokes (1 for a dot), for a rim one every 40 cm. lmcm lumens per cm of tube in the tube's colour, at the hours of the
- * tube; P gives a place from a point of the outline.
+ * Point lights along neon: for a letter 2 or 3 along its strokes (1 for a dot), for a rim one every 40 cm, at the hours of the tube; P gives a place from a point of the outline.
+ * A tube d across that shows L cd/m² sends out L·π²·d lumens per metre (L the luminance of its emit: the engine weighs a light's colour by its luminance); each lamp its share.
  */
-function neonLights(cs: number[][], len: number, P: (a: number, b: number) => number[], tone: number, lmcm: number, rim: boolean) {
+const neonPerMetre = (tone: number, d: number) => NEON_EMIT[tone] * TONE_LUM[tone] * Math.PI * Math.PI * d;
+function neonLights(cs: number[][], len: number, P: (a: number, b: number) => number[], tone: number, d: number, rim: boolean) {
   const n = rim ? Math.max(1, Math.round(len / 0.4)) : len < 0.15 ? 1 : len < 1.2 ? 2 : 3;
-  for (const [a, b] of along(cs, len, n)) part?.light({ kind: "point", pos: P(a, b).map(r3), radius: 0.02, lumens: Math.round((lmcm * 100 * len) / n), color: TONES[tone], when: "night", why: rim ? "neon round a sign" : "neon letter" });
+  for (const [a, b] of along(cs, len, n)) part?.light({ kind: "point", pos: P(a, b).map(r3), radius: 0.02, lumens: Math.max(1, Math.round((neonPerMetre(tone, d) * len) / n)), color: TONES[tone], when: "night", why: rim ? "neon round a sign" : "neon letter" });
   signLights[0] += n;
 }
 /** A flat glowing face (a lit letter, a light box, the back of a halo letter) as a rect light: centre c, facing d, w along t, h up; luminance in cd/m² over area a, colour col. */
@@ -899,9 +951,9 @@ function signs(out: Mesh, boards: Board[], fine: boolean) {
       for (const e of byLetter(contours)) faceLight(Q((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, 0.028), [-n[0], 0, -n[2]], t, e.box[2] - e.box[0], e.box[3] - e.box[1], 1500 * TONE_LUM[tone], e.area, TONES[tone], "halo of a letter", 2);
     } else if (kind === BOARD.neon) {
       // neon tubes along the letters, 4 cm off the board
-      tubes(0.04, fine ? 0.006 : 0.008, SM.neon(tone));
-      const lmcm = 8 + 4 * fh(b.name * 0.37 + C[0] * 0.11 + C[2] * 0.07);
-      for (const e of byLetter(contours)) neonLights(e.cs, e.len, (a, q) => Q(a, q, 0.04), tone, lmcm, false);
+      const tr = fine ? 0.006 : 0.008;
+      tubes(0.04, tr, SM.neon(tone));
+      for (const e of byLetter(contours)) neonLights(e.cs, e.len, (a, q) => Q(a, q, 0.04), tone, 2 * tr, false);
     } else {
       // painted by hand: gold leaf on dark boards now and then, else a paint that stands out from the board
       const gold = lum < 0.08 && fh(b.name * 1.7 + C[0]) < 0.45;
@@ -1168,7 +1220,7 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
   for (let q = 1; taken.has(word) && q < names.length; q++) word = names[(Math.floor(r(7) * names.length) + q * 7) % names.length];
   const chars = [...word], m0 = 0.16, top = topKind === 1 ? yt - Pw * 0.42 : topKind === 2 ? yt - 0.55 : yt - m0, bot = pointed ? yb + Pw * 0.5 : yb + m0;
   const pitch = (top - bot) / chars.length, maxW = Pw - 0.3, hL = Math.min(pitch * 0.78, maxW * 1.35), k0 = hL / capOf(F), tol = fine ? 0.003 : 0.006;
-  const cMid = S + Pw / 2, lmcm = 8 + 4 * r(9);
+  const cMid = S + Pw / 2;
   for (let i = 0; i < chars.length; i++) {
     if (chars[i] === " ") continue;
     let g = capital(F, chars[i], k0, tol);
@@ -1188,14 +1240,14 @@ function bladeBuild(sp: { n: number[]; t: number[]; name: string }, E: number[],
       const cs = g.contours.map(({ c }) => c.map((x, q) => (q % 2 ? bc + x : cMid + rc * x)));
       for (const c of cs) bladeTube(c, s * (T / 2 + 0.045), 0.0075, SM.neon(toneL), W, sp);
       const len = cs.reduce((sum, c) => { for (let q = 0, j = c.length - 2; q < c.length; j = q, q += 2) sum += Math.hypot(c[q] - c[j], c[q + 1] - c[j + 1]); return sum; }, 0);
-      if (len > 0) neonLights(cs, len, (a, b) => W(s * (T / 2 + 0.045), b, a), toneL, lmcm, false);
+      if (len > 0) neonLights(cs, len, (a, b) => W(s * (T / 2 + 0.045), b, a), toneL, 0.015, false);
     }
   }
   // neon round the edge of both faces
   const rim = outline(0.075);
   let rimLen = 0;
   for (let q = 0, j = rim.length - 2; q < rim.length; j = q, q += 2) rimLen += Math.hypot(rim[q] - rim[j], rim[q + 1] - rim[j + 1]);
-  for (const s of [-1, 1]) { bladeTube(rim, s * (T / 2 + 0.04), 0.0075, SM.neon(toneB), W, sp); neonLights([rim], rimLen, (a, b) => W(s * (T / 2 + 0.04), b, a), toneB, lmcm, true); }
+  for (const s of [-1, 1]) { bladeTube(rim, s * (T / 2 + 0.04), 0.0075, SM.neon(toneB), W, sp); neonLights([rim], rimLen, (a, b) => W(s * (T / 2 + 0.04), b, a), toneB, 0.015, true); }
   // bulbs down the outer edge
   const bt = topKind === 1 ? yt - Pw / 2 : topKind === 2 ? yt - 0.5 : yt - 0.1, bb = pointed ? yb + Pw * 0.5 : yb + 0.1, nb = Math.max(2, Math.floor((bt - bb) / 0.16));
   for (let q = 0; q <= nb; q++) {
@@ -1320,6 +1372,7 @@ for (const { tile, json, i, ring, d } of want) {
     if (!g.name.startsWith("facade ") && g.name !== "facade") glassTris[ring] += (out.idx.n - w0) / 3;
   }
   bayRooms(out, foot, probe);
+  grounded(out, f0);
   if (process.env.SLABS && String(json.buildings![i].id) === process.env.SLABS) {
     // what of this house stands out of its outline, tilted: by material and how far out
     const P = out.pos.a, N = out.nrm.a, I = out.idx.a, C = out.col.a, X = out.x.a, groups = new Map<string, { n: number; box: number[]; col: number[]; nrm: number[]; out: number; x: number }>();
@@ -1362,6 +1415,7 @@ console.log("shop rooms that ITEMS lights with lamps of their own (no panels fro
 console.log("windows dressed (none, sheer, roller, venetian, curtains, curtains and sheer, heavy):", dressed.join(", "));
 console.log("sign boards (plain, lamps, box, letters, halo, neon, lenses):", signCount.join(", "), "triangles", signTris, signTrisBy.join(", "));
 console.log("lights for signs (neon points, lit letters, halos, light boxes):", signLights.join(", "));
+{ const s = [...hagLow].sort((a, b) => a - b), at = (q: number) => s[Math.floor(q * (s.length - 1))]?.toFixed(2); console.log("lowest wall point of a house over the pavement, m (5, 25, 50, 75, 95%):", [0.05, 0.25, 0.5, 0.75, 0.95].map(at).join(", ")); }
 console.log("rooms", roomsMade, "of them with the ceiling lowered under a lower part:", roomsLowered, "no room fits (a dark wall instead):", roomsLeft, "dark walls", darks);
 console.log("ring D by distance from the block", JSON.stringify(byFar));
 console.log("vertices and triangles by ring", JSON.stringify(tally), "of them from windows", JSON.stringify(glassTris), `${((Date.now() - t0) / 1000).toFixed(0)} s`);
