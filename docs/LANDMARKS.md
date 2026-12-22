@@ -159,7 +159,8 @@ in `landmark_mask.npz`; make it again when a landmark or the ground round it has
 
 For somebody on foot the same mask goes into `assets/landmarks/walls.bin` (`SF_OUT=<public/data> pipeline/landmark_walls.py <assets/landmarks>`, right after the mask): the edges between where
 the walker can go and where not as lines in world metres, and the heights of the models' own paving, steps and plinths as runs of 0.25 m cells. `src/player/walls.ts` fetches
-it once, when one first comes near a landmark. The script's first lines describe the file.
+it once, when one first comes near a landmark. The script's first lines describe the file. The ground it measures steps against is the walker's
+(height.bin and the kerbs of surface.png, as `walkAt`), so the file belongs to the `public/data` of the round it ships with: build it again whenever height.bin changes.
 
 ## Shared code
 
