@@ -20,6 +20,10 @@ S = Site("broadway_tunnel", 50.0, 2250.0, 170.2, 0.0, "lidar 2023; frame as russ
 XE, XW, ZE, ZW = 326.0, -256.0, 40.4, 55.4          # the faces of the two mouths and the road there
 BORES = ((-209.6, True), (-198.4, False))           # middle of each bore, walkway on its south side
 HW, JAMB = 4.6, 3.2                                  # half the span, the height where the vault starts
+# Behind the east mouth's block the bores run under Mason Street with only 4.3 to 4.7 m between the road and the lidar's ground (46.2 m at
+# X 270): there they are boxes, cut and covered, 3.8 m clear under a flat roof 0.3 m thick (its top 45.96 m at X 269, world x 350, and under
+# the ground all the way west to X 226, where the ground stands 8 m over the road and the vault begins again)
+XB, HC, ROOF = (302.4, 226.0), 3.8, 0.3                # the box starts 0.4 m inside the block's back
 TILE = lambda: plain("lm_tunnel_tiles", "#ffffff", .22, 0)
 VAULT = lambda: M.smooth
 ROAD = lambda: plain("lm_tunnel_road", "#ffffff", .85, 0)
@@ -70,12 +74,49 @@ def profile(walk):
     return a + [(HW, JAMB), (HW, GRIME), (HW, 0.0)]
 
 
+def box_profile():
+    """(y, z) round the inside of a box from its south foot to its north foot: tiles to the vault's height, then pale walls and a flat ceiling"""
+    return [(-HW, 0.0), (-HW, GRIME), (-HW, JAMB), (-HW, HC), (HW, HC), (HW, JAMB), (HW, GRIME), (HW, 0.0)]
+
+
+def in_box(x0, x1):
+    return min(x0, x1) >= XB[1] - 1e-6 and max(x0, x1) <= XB[0] + 1e-6
+
+
+def poly_to(B, V, q, mat):
+    """a flat polygon whose front looks towards q"""
+    n = [0.0, 0.0, 0.0]
+    for a, b in zip(V, V[1:] + V[:1]):
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    m = [sum(v[j] for v in V) / len(V) for j in range(3)]
+    if sum(n[j] * (q[j] - m[j]) for j in range(3)) < 0:
+        V = V[::-1]
+    B.raw(V, [list(range(len(V)))], [[(v[1], v[2]) for v in V]], mat)
+
+
+def headwall(B, yc, x, s):
+    """where vault and box meet: the vault's end above the box's ceiling, facing the box's way (s = +1 east, -1 west)"""
+    P = profile(False)
+    pts = [(-HW, HC)]
+    for (ya, za), (yb, zb) in zip(P, P[1:]):
+        if (za - HC) * (zb - HC) < 0:
+            pts.append((ya + (yb - ya) * (HC - za) / (zb - za), HC))
+        if zb > HC:
+            pts.append((yb, zb))
+    pts.append((HW, HC))
+    z = zr(x)
+    with B.paint(PALE, .04):
+        poly_to(B, [(x, yc + y, z + zz) for y, zz in pts], (x + 5 * s, yc, z + HC + 1), VAULT())
+
+
 def bore(B, yc, walk):
     P = profile(walk)
-    xs = [XE - i * STEP for i in range(int((XE - XW) / STEP) + 1)] + [XW]
+    xs = [XE - i * STEP for i in range(int((XE - XW) / STEP) + 1)] + [XW, XB[1]]
     xs = sorted(set(xs), reverse=True)
     for x0, x1 in zip(xs, xs[1:]):
         z0, z1 = zr(x0), zr(x1)
+        box = in_box(x0, x1)
+        P = box_profile() if box else profile(walk)
         for (ya, za), (yb, zb) in zip(P, P[1:]):
             V = [(x0, yc + ya, z0 + za), (x1, yc + ya, z1 + za), (x1, yc + yb, z1 + zb), (x0, yc + yb, z0 + zb)]
             low = max(za, zb) <= JAMB + 1e-6
@@ -94,10 +135,27 @@ def bore(B, yc, walk):
                 for x in (x0, ):
                     B.box((x, y0 - .08, zr(x) + .25 + .5), (.06, .06, 1.0), IRON(), faces="xXyY")
                 B.raw([(x0, y0 - .08, z0 + 1.25), (x1, y0 - .08, z1 + 1.25), (x1, y0 - .08, z1 + 1.30), (x0, y0 - .08, z0 + 1.30)], [[0, 1, 2, 3], [3, 2, 1, 0]], [[(0, 0)] * 4] * 2, IRON())
-        # the lamp strip along the crown
+        # the lamp strip along the crown (in the boxes under the ceiling)
         with B.paint((1, 1, 1), 0):
-            zc = JAMB + HW - .04
+            zc = (HC if box else JAMB + HW) - .04
             B.raw([(x0, yc - .15, z0 + zc), (x1, yc - .15, z1 + zc), (x1, yc + .15, z1 + zc), (x0, yc + .15, z0 + zc)], [[0, 1, 2, 3]], [[(0, 0)] * 4], LAMP())
+
+
+    headwall(B, yc, XB[0], 1)
+    headwall(B, yc, XB[1], -1)
+
+
+def deck(B):
+    """the boxes' roof over both bores, 0.3 m thick, with an edge down its long sides; it shows over the yards behind the east mouth's block
+    (X 290 to 302), where the ground lies lower than the roof"""
+    y0, y1 = BORES[0][0] - HW - .3, BORES[-1][0] + HW + .3
+    xs = sorted({XB[0], XB[1]} | {x for x in (XE - i * STEP for i in range(20)) if XB[1] < x < XB[0]}, reverse=True)
+    with B.paint(CONC, .05):
+        for x0, x1 in zip(xs, xs[1:]):
+            t0, t1 = zr(x0) + HC + ROOF, zr(x1) + HC + ROOF
+            face_up(B, [(x0, y0, t0), (x1, y0, t1), (x1, y1, t1), (x0, y1, t0)], VAULT(), [(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+            for y, s in ((y0, -1), (y1, 1)):
+                face_to(B, [(x0, y, t0 - 1.8), (x1, y, t1 - 1.8), (x1, y, t1), (x0, y, t0)], ((x0 + x1) / 2, y + 5 * s, t0), VAULT(), [(x0, t0 - 1.8), (x1, t1 - 1.8), (x1, t1), (x0, t0)])
 
 
 def arch_hole(c, h, z0, zs, n=20):
@@ -105,10 +163,11 @@ def arch_hole(c, h, z0, zs, n=20):
 
 
 MOUTHS = {   # face, road, which way it looks, the front from wall to wall, the attic, its top, the block's depth, the cut's walls (y, length, tops)
-    "east": dict(x=XE, z=ZE, s=1, y=(-219.5, -185.5), a=(-216.0, -192.0), top=18.6, deep=24.0,
-                 walls=((-219.5, 1, 36.0, 53.0, 47.5), (-185.5, -1, 48.0, 53.0, 42.5))),
+    "east": dict(x=XE, z=ZE, s=1, y=(-219.5, -185.5), a=(-216.0, -192.0), top=18.6, deep=24.0,          # the walls' tops: the lidar's ground behind
+                 walls=((-219.5, 1, 36.0, (41.87, 41.75, 41.62, 41.46, 42.03, 43.04, 42.40, 41.41, 40.71)),     # them (median 0.8 to 3.2 m back)
+                        (-185.5, -1, 48.0, (42.08, 41.86, 41.72, 41.54, 41.39, 41.66, 41.69, 41.75, 40.21)))),  # plus 1 m: a parapet
     "west": dict(x=XW, z=ZW, s=-1, y=(-217.5, -190.5), a=(-214.5, -193.0), top=15.6, deep=16.0,      # lidar: front to 71, block to 73,
-                 walls=((-217.5, 1, 40.0, 65.6, 64.6), (-190.5, -1, 40.0, 65.6, 64.4))),         # the cut's walls up to the cornice
+                 walls=((-217.5, 1, 40.0, (65.6, 64.6)), (-190.5, -1, 40.0, (65.6, 64.4)))),     # the cut's walls up to the cornice
 }
 
 
@@ -171,24 +230,39 @@ def mouth(B, k):
         B.flat([[(xl, a1), (xh, a1), (xh, y1), (xl, y1)]], zt, a)
         if sd < 0:                                            # the block's back, where it meets the hill
             Wall(B, (xh, a0), (xh, a1)).rect(0, a1 - a0, za, zb, a)
+        else:                                                 # the east block's back stands over the yards: the attic's back, and the low block's
+            Wall(B, (xl, a1), (xl, a0)).rect(0, a1 - a0, za, zb, a)       # with the boxes' roof coming out of it
+            wb = Wall(B, (xl, y1), (xl, y0))
+            d0, d1 = BORES[0][0] - HW - .3, BORES[-1][0] + HW + .3
+            tb = zr(xl) + HC + ROOF
+            wb.rect(0, y1 - d1, ZF - .5, zt, a)
+            wb.rect(y1 - d0, y1 - y0, ZF - .5, zt, a)
+            wb.rect(y1 - d1, y1 - d0, tb, zt, a)
+            with B.paint(CONC, .03):
+                rain_band(B, wb, 0, y1 - y0, zt, .9, .004)
         # the cut's retaining walls, 0.6 m thick, a face to the road, a back, and a coping on top
-        for y, s, ln, t0, t1 in m["walls"]:
+        for y, s, ln, T in m["walls"]:
             x1, n = XF + sd * ln, 8
+            T = T if len(T) == n + 1 else [T[0] + (T[1] - T[0]) * i / n for i in range(n + 1)]
+            t1 = T[-1]
             for i in range(n):
                 xa, xb = XF + (x1 - XF) * i / n, XF + (x1 - XF) * (i + 1) / n
-                ta, tb = t0 + (t1 - t0) * i / n, t0 + (t1 - t0) * (i + 1) / n
+                ta, tb = T[i], T[i + 1]
                 face_to(B, [(xa, y, zcut(xa) - .5), (xb, y, zcut(xb) - .5), (xb, y, tb), (xa, y, ta)], ((xa + xb) / 2, -204, ta), a, [(xa, 0), (xb, 0), (xb, tb), (xa, ta)])
                 face_to(B, [(xa, y - .6 * s, zcut(xa) - .5), (xb, y - .6 * s, zcut(xb) - .5), (xb, y - .6 * s, tb), (xa, y - .6 * s, ta)], ((xa + xb) / 2, -204 - 60 * s, ta), a)
             face_to(B, [(x1, y, zcut(x1) - .5), (x1, y - .6 * s, zcut(x1) - .5), (x1, y - .6 * s, t1), (x1, y, t1)], (x1 + 5 * sd, y, t1), a)
-            coping(B, y, s, XF, x1, t0, t1)
-            o = B.rng.uniform(0, 3.2)
-            for i in range(n):                                 # water off the coping down the face to the road
+            for i in range(n):
                 xa, xb = XF + (x1 - XF) * i / n, XF + (x1 - XF) * (i + 1) / n
-                ta, tb = t0 + (t1 - t0) * i / n - .06, t0 + (t1 - t0) * (i + 1) / n - .06
+                coping(B, y, s, xa, xb, T[i], T[i + 1])
+            o = B.rng.uniform(0, 3.2)
+            for i in range(n):                                 # water off the coping down the face, not below the road
+                xa, xb = XF + (x1 - XF) * i / n, XF + (x1 - XF) * (i + 1) / n
+                ta, tb = T[i] - .06, T[i + 1] - .06
+                ha, hb = min(1.6, ta - zcut(xa)), min(1.6, tb - zcut(xb))
                 yy = y + .004 * s
                 ua, ub = o + abs(xa - XF), o + abs(xb - XF)
-                face_to(B, [(xa, yy, ta - 1.6), (xb, yy, tb - 1.6), (xb, yy, tb), (xa, yy, ta)], ((xa + xb) / 2, -204, ta), M.rain,
-                        [(ua, 0), (ub, 0), (ub, 3.2), (ua, 3.2)])
+                face_to(B, [(xa, yy, ta - ha), (xb, yy, tb - hb), (xb, yy, tb), (xa, yy, ta)], ((xa + xb) / 2, -204, ta), M.rain,
+                        [(ua, 3.2 - 2 * ha), (ub, 3.2 - 2 * hb), (ub, 3.2), (ua, 3.2)])
 
 
 def coping(B, y, s, xa, xb, ta, tb):
@@ -213,11 +287,12 @@ def coping(B, y, s, xa, xb, ta, tb):
 def build(B):
     for yc, walk in BORES:
         bore(B, yc, walk)
+    deck(B)
     for k in MOUTHS:
         mouth(B, k)
 
 
-EYES = [((470, -204, 46), (326, -204, 47), 40, 0), ((380, -195, 43), (300, -205, 44), 60, 0)]
+EYES = [((470, -204, 46), (326, -204, 47), 40, 0), ((380, -195, 43), (300, -205, 44), 60, 0), ((262, -250, 30), (300, -204, 46), 50, 0)]
 if __name__ == "__main__":
     reset()
     lkit.LM = CM
