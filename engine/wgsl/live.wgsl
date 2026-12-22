@@ -220,11 +220,11 @@ fn turn(q: vec2u) -> bool { let n = u32(env.mode); return n < 2u || (q.x + q.y *
     let k1 = u32(c.x) - 1u; let px = bu + vec2u(k1 & 1u, k1 >> 1u); let z = seen[seen_at(px)]; let tc = bitcast<f32>(z.x); let pc = env.eye.xyz + eye_ray(px) * tc; let same = max(0.0, dot(from_oct(z.z), x.ng)); var k = exp(-abs(dot(pc - x.p, x.ng)) / (env.up.w * x.t * 1.5 + 0.002)) * pow(same, 8.0) * select(0.6, 1.0, i == 0); if (tc > 9e5 || k < 0.02) { continue; }
     w += k; let e = noisy[third(bu + vec2u(1u, 0u))]; if (e.w <= 0.0) { continue; } let h = noisy[third(bu)]; var l = h.xyz; var J = 1.0;
     if (c.z > 0.5) { let to = h.xyz - x.p; let d2 = max(dot(to, to), 1e-6); l = to / sqrt(d2); let hn = from_oct(bitcast<u32>(h.w)); let tc2 = pc - h.xyz; let dc2 = max(dot(tc2, tc2), 1e-6); J = clamp(dc2 / d2 * abs(dot(hn, l)) / max(abs(dot(hn, tc2 / sqrt(dc2))), 0.05), 0.1, 4.0); }
-    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); D += e.rgb * f.matt * J / e.w * k; S += e.rgb * f.mirror * J / e.w * k; stir += c.w * k;
+    if (dot(l, x.ng) <= 0.0) { continue; } let f = parts(x.s, x.k, v, l, 0.0); D += e.rgb * f.matt * J / e.w * k; let m = f.mirror * (J / e.w) * x.to_spec; S += e.rgb * m * min(1.0, 3.5 / max(lum(m), 1e-9)) * k; stir += c.w * k;      // at its own place a ray counts at most some three times; a neighbour's, seen from here, could count for a hundred
   }
   // no find is cut back to what the others found, though a lucky one lights sixteen pixels at once: that took a third of the light from shady places, where it comes from a few bright ones
   if (!(w > 0.0)) { return; }
-  D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S * x.to_spec, stir / w);
+  D /= w; S /= w; if (bad(D) || bad(S)) { return; } noisy[at] += vec4f(D * PI, 0.0); noisy[at + 1u] += vec4f(S, stir / w);
 }
 
 /** Counts how many groups `send` needs in all, behind the two lists' numbers. */

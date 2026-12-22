@@ -40,6 +40,9 @@ fn before(p: vec3f, far: bool) -> vec3f { let v = select(p - env.wasEye.xyz, p, 
   // a rare bright find is real light when it keeps coming: the more this place remembers, the more of it is believed
   if (w > 0.02 && hx.z / w > 3.0) { hiD = max(hiD, lum(hd.rgb) / w * 12.0); hiM = max(hiM, lum(hm.rgb) / w * 12.0); }
   D = vec4f(D.rgb * min(1.0, (hiD + 1e-6) / max(lum(D.rgb), 1e-9)), D.w); M = vec4f(M.rgb * min(1.0, (hiM + 1e-6) / max(lum(M.rgb), 1e-9)), M.w);
+  // sixteen pixels share a ray, so a lucky mirrored find has neighbours as bright as itself: it is measured by those six pixels away, and by what this place remembers
+  if (lum(M.rgb) > 0.0) { var ring = 0.0; let odd = i32(env.frame) & 1; for (var k = 0; k < 4; k++) { let e = select(-6, 6, (k & 1) == 1); let o6 = select(select(vec2i(0, e), vec2i(e, 0), k > 1), vec2i(e, select(-6, 6, k > 1)), odd == 1); let q = vec2u(clamp(vec2i(g.xy) + o6, vec2i(0), vec2i(n) - 1)); ring = max(ring, lum(a[(q.y * n.x + q.x) * 3u + 1u].rgb)); }
+    let most = max(ring * 4.0, select(0.0, lum(hm.rgb) / max(w, 1e-6) * 10.0, w > 0.02)); if (most > 0.0) { M = vec4f(M.rgb * min(1.0, most / lum(M.rgb)), M.w); } }
   let l1 = vec2f(lum(D.rgb), lum(M.rgb)); var len = 1.0;
   if (w > 0.02) { hd /= w; hm /= w; hx /= w; len = min(hx.z + 1.0, env.live.x); } else { hd = D; hm = M; hx = vec4f(l1.x, l1.x * l1.x, 1.0, D.w); }
   // has the light itself changed? What the neighbourhood finds now against what the same neighbourhood remembers; if they differ by more than chance, forget faster (head lamps, shadows
